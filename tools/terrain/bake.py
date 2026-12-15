@@ -326,9 +326,11 @@ def bake_imagery(cfg: dict, cache: sources.Cache, out: Path, jobs: int):
             f"{sum(it.state != 's2' for it in items)} NAIP items at 1/{reg['overview']}, "
             f"{sum(it.state == 's2' for it in items)} Sentinel-2 scenes")
         files = {}
-        # Full-resolution copies are large: fewer at once keeps memory bounded.
-        with cf.ThreadPoolExecutor(8 if min(factor.values()) >= 4 else 2) as ex:
-            futs = {ex.submit(imagery.reduced_copy, cache, it, factor[it.id]): it for it in items}
+        # Overview reads are small and latency-bound, so many run at once;
+        # full-resolution copies are large, so only two (memory stays bounded).
+        with cf.ThreadPoolExecutor(16) as small, cf.ThreadPoolExecutor(2) as large:
+            futs = {(small if factor[it.id] >= 4 else large).submit(imagery.reduced_copy, cache, it, factor[it.id]): it
+                    for it in items}
             for k, f in enumerate(cf.as_completed(futs)):
                 files[futs[f].id] = f.result()
                 if (k + 1) % 50 == 0:

@@ -109,7 +109,8 @@ def _copy_reduced(item: Item, factor: int, tmp: Path) -> None:
     if item.state != "s2":
         url += "?" + sources.naip_token()
     env = {"GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR", "GDAL_HTTP_MAX_RETRY": "5", "GDAL_HTTP_RETRY_DELAY": "2",
-           "GDAL_CACHEMAX": 256}
+           "GDAL_CACHEMAX": 256, "GDAL_HTTP_MERGE_CONSECUTIVE_RANGES": "YES", "GDAL_HTTP_MULTIPLEX": "YES",
+           "GDAL_HTTP_VERSION": "2", "CPL_VSIL_CURL_CHUNK_SIZE": "1048576"}
     with rasterio.Env(**env), rasterio.open(url) as ds:
         h, w = ds.height // factor, ds.width // factor
         t = ds.transform * ds.transform.scale(ds.width / w, ds.height / h)
