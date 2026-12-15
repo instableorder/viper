@@ -1,0 +1,62 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Sky irradiance at the eye as second-order spherical harmonics (9 rgb
+// coefficients in ECEF axes), already convolved with the cosine lobe
+// (Ramamoorthi and Hanrahan 2001), so shading reads E(n) directly. Projected
+// from the sky-view table (sky and the planet's ground below the horizon)
+// with 1024 directions on a Fibonacci sphere; the sun's disc is not in it.
+#include "atmosphere.glsl"
+
+layout(local_size_x = 64) in;
+layout(set = 1, binding = 4, std430) writeonly buffer SkyIrradianceOut {
+    vec4 sh[9];
+} result;
+
+const uint DIRS = 1024u;
+shared vec3 partial[64][9];
+
+void main() {
+    uint t = gl_LocalInvocationIndex;
+    float r = frame.atmo.z;
+    mat3 to_local = sky_frame(frame.views[0].eye_up.xyz, frame.sun_dir.xyz);
+    vec3 acc[9];
+    for (int k = 0; k < 9; ++k) {
+        acc[k] = vec3(0.0);
+    }
+    const float golden = 2.39996323;  // pi * (3 - sqrt(5))
+    for (uint i = t; i < DIRS; i += 64u) {
+        float z = 1.0 - (float(i) + 0.5) * 2.0 / float(DIRS);
+        float s = sqrt(max(1.0 - z * z, 0.0));
+        float phi = golden * float(i);
+        vec3 ld = vec3(s * cos(phi), s * sin(phi), z);  // local: z up
+        vec3 d = transpose(to_local) * ld;              // ECEF
+        vec3 L = texture(skyview_lut, skyview_uv(ld, r)).rgb * frame.sun_illum.rgb;
+        acc[0] += L * 0.282095;
+        acc[1] += L * 0.488603 * d.y;
+        acc[2] += L * 0.488603 * d.z;
+        acc[3] += L * 0.488603 * d.x;
+        acc[4] += L * 1.092548 * d.x * d.y;
+        acc[5] += L * 1.092548 * d.y * d.z;
+        acc[6] += L * 0.315392 * (3.0 * d.z * d.z - 1.0);
+        acc[7] += L * 1.092548 * d.x * d.z;
+        acc[8] += L * 0.546274 * (d.x * d.x - d.y * d.y);
+    }
+    for (int k = 0; k < 9; ++k) {
+        partial[t][k] = acc[k];
+    }
+    barrier();
+    if (t != 0u) {
+        return;
+    }
+    const float w = 4.0 * PI / float(DIRS);
+    // Cosine-lobe convolution per band: pi, 2 pi / 3, pi / 4.
+    const float band[9] = float[](PI, 2.0 * PI / 3.0, 2.0 * PI / 3.0, 2.0 * PI / 3.0, PI / 4.0,
+                                  PI / 4.0, PI / 4.0, PI / 4.0, PI / 4.0);
+    for (int k = 0; k < 9; ++k) {
+        vec3 sum = vec3(0.0);
+        for (int j = 0; j < 64; ++j) {
+            sum += partial[j][k];
+        }
+        result.sh[k] = vec4(sum * w * band[k], 0.0);
+    }
+}

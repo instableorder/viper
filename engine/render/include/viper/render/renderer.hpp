@@ -13,7 +13,6 @@
 
 #include <viper/core/log.hpp>
 #include <viper/platform/window.hpp>
-#include <viper/render/cockpit.hpp>
 #include <viper/render/gpu.hpp>
 #include <viper/render/graph.hpp>
 #include <viper/render/math.hpp>
@@ -45,11 +44,14 @@ struct SceneView {
 
 // Settings a pilot or developer may change at run time (console `render`).
 struct RenderSettings {
-    double exposure = 6.0;
+    double fixed_ev100 = 0.0;            // exposure value; 0: automatic exposure
+    double exposure_compensation = 0.0;  // EV added to the automatic exposure; + is brighter
     double relief = 0.6;  // share of terrain relief lighting (imagery has its own shading)
     double mie = 1.0;     // aerosol (haze) density scale
     double hud_brightness = 1.0;
-    double near_plane = 0.05;  // m
+    double near_plane = 0.05;   // m
+    double render_scale = 1.0;  // scene target size / window size (0.25..2)
+    std::uint32_t msaa = 4;     // samples per pixel in the scene pass (1 = off; 2, 4, 8)
 };
 
 struct Scene {
@@ -90,10 +92,8 @@ public:
 
     // Write the next frame (without the debug UI) to a PNG file once the GPU
     // has finished it.
-    void request_screenshot(const std::filesystem::path& png) { screenshot_request_ = png; }
-    [[nodiscard]] bool screenshot_pending() const noexcept {
-        return !screenshot_request_.empty() || shot_slot_ != UINT32_MAX;
-    }
+    void request_screenshot(const std::filesystem::path& png);
+    [[nodiscard]] bool screenshot_pending() const noexcept;
 
     [[nodiscard]] std::uint32_t width() const noexcept { return swapchain_.extent().width; }
     [[nodiscard]] std::uint32_t height() const noexcept { return swapchain_.extent().height; }
@@ -103,85 +103,42 @@ public:
     [[nodiscard]] const TerrainStats* terrain_stats() const noexcept;
     [[nodiscard]] bool terrain_idle() const;
     [[nodiscard]] std::uint64_t gpu_memory_bytes() const noexcept;
+    struct Exposure {
+        double ev100 = 0.0;              // in use (a frame or two old)
+        double average_luminance = 0.0;  // metered, cd/m2
+    };
+    [[nodiscard]] Exposure exposure() const noexcept;
 
 private:
-    static constexpr std::uint32_t kFramesInFlight = 2;
-    static constexpr std::uint32_t kMaxViews = 2;
-    static constexpr std::uint32_t kMaxHudSegments = 16384;
-    static constexpr VkDeviceSize kStagingBytes = 24ull << 20;
-
     struct Frame {
         VkCommandPool pool = VK_NULL_HANDLE;
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         VkFence in_flight = VK_NULL_HANDLE;
         VkSemaphore image_acquired = VK_NULL_HANDLE;
         Buffer uniforms;
-        Buffer hud;
-        Buffer staging;
-        VkDescriptorSet set = VK_NULL_HANDLE;
-        bool set_written = false;
+        VkDescriptorSet set = VK_NULL_HANDLE;  // frame set (set 0)
     };
+    struct Modules;  // the feature modules (renderer.cpp)
 
+    bool create_frames();
     bool rebuild_swapchain();
-    bool create_scene_resources();
-    void create_targets(std::uint32_t width, std::uint32_t height, std::uint32_t views);
-    void destroy_targets();
-    void write_descriptors(Frame& f);
-    void finish_screenshot(std::uint32_t slot);
-    void record_scene(Frame& f, const Scene& scene, Image& swap);
+    void record_scene(const Scene& scene, Image& swap);
 
     platform::Window& window_;
     platform::VulkanDevice& dev_;
-    std::unique_ptr<Gpu> gpu_;
-    std::unique_ptr<RenderGraph> graph_;
     RendererOptions options_;
     platform::Swapchain swapchain_;
-    std::array<Frame, kFramesInFlight> frames_{};
+    std::unique_ptr<Gpu> gpu_;
+    std::unique_ptr<RenderGraph> graph_;
+    std::unique_ptr<Modules> m_;
+    std::vector<Frame> frames_;
     std::uint32_t frame_index_ = 0;
     std::uint32_t image_index_ = 0;
-    VkFormat color_format_ = VK_FORMAT_UNDEFINED;  // ImGui keeps a pointer to it
     bool ok_ = false;
-    bool imgui_ready_ = false;
     bool resize_pending_ = false;
     bool frame_started_ = false;
     std::uint64_t rebuilds_ = 0;
-
-    // Scene resources.
-    VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
-    VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;
-    VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
-    VkSampler linear_clamp_ = VK_NULL_HANDLE;
-    VkSampler terrain_sampler_ = VK_NULL_HANDLE;
-    VkPipeline transmittance_pipe_ = VK_NULL_HANDLE;
-    VkPipeline multiscatter_pipe_ = VK_NULL_HANDLE;
-    VkPipeline skyview_pipe_ = VK_NULL_HANDLE;
-    VkPipeline aerial_pipe_ = VK_NULL_HANDLE;
-    VkPipeline sky_pipe_ = VK_NULL_HANDLE;
-    VkPipeline terrain_pipe_ = VK_NULL_HANDLE;
-    VkPipeline hud_pipe_ = VK_NULL_HANDLE;
-    VkPipeline cockpit_pipe_ = VK_NULL_HANDLE;
-    VkPipeline glass_pipe_ = VK_NULL_HANDLE;
-    VkPipeline tonemap_pipe_ = VK_NULL_HANDLE;
-    Image transmittance_;
-    Image multiscatter_;
-    Image skyview_;
-    Image aerial_;
-    Image hdr_;
-    Image depth_;
-    std::uint32_t target_views_ = 0;
-    Buffer cockpit_vertices_;
-    std::uint32_t cockpit_opaque_count_ = 0;
-    std::uint32_t cockpit_glass_count_ = 0;
-    std::unique_ptr<TerrainRenderer> terrain_;
-    double tables_mie_ = -1.0;  // aerosol scale the static tables were built for
-
-    // Screenshots.
-    std::filesystem::path screenshot_request_;
-    std::filesystem::path shot_path_;
-    std::uint32_t shot_slot_ = UINT32_MAX;
-    Buffer shot_buffer_;
-    VkExtent2D shot_extent_{};
-    VkFormat shot_format_ = VK_FORMAT_UNDEFINED;
+    std::uint64_t last_frame_ns_ = 0;  // for the exposure's adaptation speed
 };
 
 // The in-game tuning console and profiler overlay (Dear ImGui).

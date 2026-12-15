@@ -51,6 +51,7 @@ struct ImageDesc {
     VkExtent3D extent{1, 1, 1};
     std::uint32_t layers = 1;
     std::uint32_t mips = 1;
+    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT;
     VkImageType type = VK_IMAGE_TYPE_2D;
     VkImageViewType view_type = VK_IMAGE_VIEW_TYPE_2D;
@@ -73,6 +74,8 @@ public:
     [[nodiscard]] const VkPhysicalDeviceLimits& limits() const noexcept { return limits_; }
     [[nodiscard]] float timestamp_period_ns() const noexcept { return limits_.timestampPeriod; }
     [[nodiscard]] bool timestamps() const noexcept { return timestamps_; }
+    // Anisotropic filtering was enabled on the device.
+    [[nodiscard]] bool anisotropy() const noexcept { return dev_.anisotropy(); }
     // Device-local bytes allocated through this object.
     [[nodiscard]] std::uint64_t allocated_bytes() const noexcept { return allocated_; }
 
@@ -148,6 +151,7 @@ struct GraphicsPipelineDesc {
     std::vector<VkFormat> color_formats;
     VkFormat depth_format = VK_FORMAT_UNDEFINED;
     std::uint32_t view_mask = 0;  // multiview: one bit per view
+    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
 };
 
 [[nodiscard]] VkPipeline create_graphics_pipeline(Gpu& gpu, const GraphicsPipelineDesc& d);

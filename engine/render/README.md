@@ -12,10 +12,59 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | terrain upload | new terrain nodes: vertices and imagery from the staging buffer |
 | transmittance + multiple scattering | atmosphere tables, only when the haze setting changes |
 | sky view | sky radiance by direction for the eye (192 x 108) |
+| sky irradiance | ambient light from the sky and ground, as spherical harmonics (9 coefficients) |
 | aerial perspective | in-scattering and transmittance along each view's pixels, 32 x 32 x 32 per view |
-| scene | terrain, sky, HUD, cockpit, combiner glass into an HDR target (RGBA16F, D32) |
-| tonemap | exposure and ACES fit to the swapchain |
+| scene | terrain, sky, cockpit, combiner glass into an HDR target (RGBA16F, D32), 4x MSAA |
+| resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014) |
+| tonemap | ACES fit and dither to the swapchain |
+| hud | HUD lines on the swapchain at full resolution, where the combiner glass is seen |
+| exposure | meters the scene (luminance histogram) and sets the next frame's exposure |
 | debug ui | Dear ImGui overlay and console |
+
+Code layout: `renderer.cpp` owns the frames in flight, the frame uniforms
+and the scene target, and puts the passes in order; each feature is a module
+in `src/` with its own GPU resources, pipelines and descriptor set:
+
+| Module | What |
+| --- | --- |
+| `context` | shared device helpers: frame set layout, descriptor pool, samplers, `TargetFormat` |
+| `view_target` | the scene target: HDR colour and depth, one layer per view, sized by the render scale |
+| `atmosphere` | the four atmosphere tables, sky irradiance, their compute passes, the sky |
+| `exposure` | automatic exposure: metering pass and the exposure buffer every shader reads |
+| `resolve_pass` | the MSAA resolve |
+| `terrain_pass` | the terrain streamer (`terrain_renderer`), its upload pass and pipeline |
+| `hud_pass` | HUD segment buffers and the line pipeline (drawn on the output) |
+| `cockpit_pass` | the placeholder cockpit mesh, opaque and glass pipelines |
+| `tonemap_pass` | scene target layer to an output image (swapchain now, VR eyes later) |
+| `screenshot` | copy of the output before the debug UI, written as PNG |
+| `ui_layer` | the Dear ImGui backends |
+
+Light is in physical units: the sun is 128,000 lux at the top of the
+atmosphere, surfaces are Lambertian (luminance in cd/m2). Every shader that
+writes the scene target multiplies by the pre-exposure (`exposure.pre_exposure`
+in `common.glsl`), so the HDR target holds values near display range. The
+exposure is metered like a camera (EV100 from the average luminance, 30th to
+95th percentile, centre-weighted) and adapts with a time constant of about
+0.7 s; the console
+sets a fixed value (`render ev100 15`) or a compensation (`render ev 0.5`).
+The HUD is written already exposed, so its brightness only follows its knob.
+
+Descriptor sets: set 0 is the frame set (uniforms, atmosphere tables, the
+exposure and the sky irradiance,
+`shaders/common.glsl`), bound for every pipeline; set 1 belongs to the module
+that draws (terrain imagery, HUD segments, tonemap source, the atmosphere's
+storage images). `FrameUniforms` lives in `src/frame_uniforms.hpp`, with its
+std140 offsets checked at compile time. Scene pipelines are built for a
+`TargetFormat` (formats, view count) and rebuilt only when it changes, not
+on a resize. MSAA (`--msaa 1|2|4|8`, default 4, the largest the GPU
+supports at or below that) draws into multisampled colour and depth; the
+resolve pass averages the colour into the target. The render scale (`--render-scale`, console `render scale`)
+sizes the scene target relative to the window; the tonemap pass resamples.
+
+To add a feature: a module with `create_pipelines(const TargetFormat&)` and
+draw or `add_pass` functions, constructed in `Renderer::Modules`, called from
+`Renderer::record_scene` in the right place. Screenshots in CI are compared
+with `tests/render/golden` (see `tests/render/README.md`).
 
 Conventions: positions are ECEF doubles on the CPU and reach the GPU
 relative to the first view's eye (camera-relative, DR-03); depth is reverse-Z
@@ -37,7 +86,11 @@ atmosphere shaders are km.
   frame, sills, consoles, canopy arch), relative to the design eye.
 * HUD (`game/hud` builds the lines): segments between body-axis directions,
   drawn at infinity (collimated), widened to constant pixel width, clipped
-  to the combiner's field, before the cockpit so the frame covers them.
+  to the combiner's field. They are drawn on the output after tonemapping,
+  at full resolution, so the render scale (or a future upscaler) never
+  blurs them; the scene target's alpha marks where the combiner glass is
+  seen (the glass is drawn last and writes it), and symbols show only
+  there, so the canopy frame and glareshield hide them in every view.
 * Screenshots: `request_screenshot(png)` copies the next swapchain image
   (without the debug UI) and writes it once the GPU is done.
 

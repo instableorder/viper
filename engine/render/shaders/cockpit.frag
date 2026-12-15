@@ -1,7 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// Placeholder cockpit: matte colours lit by the sun and the sky; no
-// shadows yet. Alpha below 1 is glass (combiner, canopy).
+// Placeholder cockpit: matte colours lit by the sun and the sky, in
+// physical units like the rest of the scene; no shadows yet. Alpha below 1 is glass (combiner, canopy).
 #include "atmosphere.glsl"
 
 layout(location = 0) in vec3 in_normal;
@@ -20,8 +20,14 @@ void main() {
     vec3 up = frame.views[0].eye_up.xyz;
     float r = frame.atmo.z;
     vec3 sun_t = sun_transmittance(r, dot(up, sun));
-    vec3 sky = texture(skyview_lut, skyview_uv(vec3(0.0, 0.0, 1.0), r)).rgb * PI;
     vec3 albedo = in_color.rgb;
-    vec3 lit = albedo / PI * (sun_t * max(dot(n, sun), 0.0) + sky * (0.35 + 0.25 * dot(n, up)));
-    out_color = vec4(lit * frame.sun_illum.rgb, in_color.a);
+    // Sun plus sky irradiance; the cockpit shades itself, which the placeholder
+    // approximates by letting in 60% of the open sky's light (no shadows yet).
+    vec3 e = frame.sun_illum.rgb * sun_t * max(dot(n, sun), 0.0) + 0.6 * sky_irradiance_at(n);
+    vec3 lit = albedo / PI * e;
+    // Alpha: glass blends with its own alpha, and the scene target's alpha
+    // then marks where the combiner glass is seen (the HUD's mask, see
+    // src/hud_pass.hpp); opaque parts clear it.
+    out_color = vec4(min(lit * exposure.pre_exposure, vec3(HDR_MAX)),
+                     in_color.a < 1.0 ? in_color.a : 0.0);
 }

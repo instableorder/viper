@@ -1,0 +1,98 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Automatic exposure (src/exposure.hpp): one workgroup meters view 0 of the
+// scene target on a 128 x 72 grid into a histogram of log2 luminance,
+// averages its 30th to 95th percentile, and moves the exposure towards
+// that, all on the GPU.
+#include "common.glsl"
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(set = 1, binding = 0) uniform sampler2DArray scene;
+layout(set = 1, binding = 1, std430) buffer ExposureState {
+    float pre_exposure;
+    float ev100;
+    float average_luminance;
+    float initialised;
+} state;
+
+layout(push_constant) uniform Push {
+    float dt;            // s since the last frame
+    float fixed_ev100;   // 0: automatic
+    float compensation;  // EV, positive brighter
+    float pad;
+} pc;
+
+const int BINS = 64;
+const float LOG_MIN = -10.0;  // log2 cd/m2 of bin 0's lower edge
+const float LOG_MAX = 22.0;   // ... of the last bin's upper edge
+const uvec2 GRID = uvec2(128, 72);
+const float LOW = 0.30;   // ignore the darkest 30% ...
+const float HIGH = 0.95;  // ... and the brightest 5%
+const float EV_MIN = -1.0;
+const float EV_MAX = 17.0;
+const float SPEED = 1.5;  // 1/s, towards the metered value
+
+shared uint histogram[BINS];
+
+void main() {
+    uint t = gl_LocalInvocationIndex;
+    if (t < BINS) {
+        histogram[t] = 0u;
+    }
+    barrier();
+
+    float pre = max(state.pre_exposure, 1e-12);
+    for (uint y = gl_LocalInvocationID.y; y < GRID.y; y += 16u) {
+        for (uint x = gl_LocalInvocationID.x; x < GRID.x; x += 16u) {
+            vec2 uv = (vec2(x, y) + 0.5) / vec2(GRID);
+            vec3 c = textureLod(scene, vec3(uv, 0.0), 0.0).rgb;
+            float lum = dot(c, vec3(0.2126, 0.7152, 0.0722)) / pre;
+            float l2 = log2(max(lum, 1e-9));
+            int bin = int(clamp((l2 - LOG_MIN) / (LOG_MAX - LOG_MIN) * float(BINS), 0.0,
+                                float(BINS - 1)));
+            // Centre-weighted: the middle of the view counts up to 4 times.
+            float centre = 1.0 - min(length(uv - 0.5) * 2.0, 1.0);
+            atomicAdd(histogram[bin], 1u + uint(3.0 * centre));
+        }
+    }
+    barrier();
+
+    if (t != 0u) {
+        return;
+    }
+    float total = 0.0;
+    for (int i = 0; i < BINS; ++i) {
+        total += float(histogram[i]);
+    }
+    float lo = total * LOW;
+    float hi = total * HIGH;
+    float seen = 0.0;
+    float sum = 0.0;
+    float weight = 0.0;
+    for (int i = 0; i < BINS; ++i) {
+        float n = float(histogram[i]);
+        // The part of this bin inside [lo, hi].
+        float take = clamp(seen + n, lo, hi) - clamp(seen, lo, hi);
+        float centre = LOG_MIN + (float(i) + 0.5) * (LOG_MAX - LOG_MIN) / float(BINS);
+        sum += take * centre;
+        weight += take;
+        seen += n;
+    }
+    float avg_log2 = weight > 0.0 ? sum / weight : 0.0;
+    // Reflected-light meter: EV100 = log2(L * S / K), S = 100, K = 12.5.
+    float target = clamp(avg_log2 + log2(100.0 / 12.5), EV_MIN, EV_MAX);
+    float ev = state.ev100;
+    if (pc.fixed_ev100 != 0.0) {
+        ev = pc.fixed_ev100;
+    } else if (state.initialised == 0.0) {
+        ev = target;
+    } else {
+        ev += (target - ev) * (1.0 - exp(-max(pc.dt, 0.0) * SPEED));
+    }
+    state.ev100 = ev;
+    state.average_luminance = exp2(avg_log2);
+    // Saturation-based exposure (Lagarde and de Rousiers 2014): 1 / (1.2 * 2^EV100).
+    state.pre_exposure = exp2(pc.compensation) / (1.2 * exp2(ev));
+    state.initialised = 1.0;
+}
