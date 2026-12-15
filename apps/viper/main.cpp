@@ -35,7 +35,7 @@
 //     --air LAT,LON,FT,HDG,KT  start in the air (trimmed, gear up) instead of the runway
 //     --view LAT,LON,FT,HDG,PITCH  free camera at a fixed place (no cockpit)
 //     --fov DEG            vertical field of view (default 70)
-//     --exposure X         exposure (default 6)
+//     --exposure EV100     fixed exposure value (default: automatic exposure)
 //     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
 //     --msaa N             anti-aliasing samples per pixel: 1 (off), 2, 4, 8 (default 4)
 //     --terrain-slots N    resident terrain nodes (default 1024, ~440 KB each)
@@ -128,7 +128,7 @@ struct Options {
     std::optional<std::array<double, 5>> air;
     std::optional<viper::app::FreeCamera> view;
     double fov = 70.0;
-    double exposure = 6.0;
+    double exposure = 0.0;  // EV100; 0: automatic
     double render_scale = 1.0;
     std::uint32_t msaa = 4;
     bool paused = false;
@@ -227,7 +227,7 @@ std::optional<Options> parse_args(int argc, char** argv) {
         } else if (a == "--fov") {
             ok = parse_number(value(), o.fov) && o.fov >= 10.0 && o.fov <= 120.0;
         } else if (a == "--exposure") {
-            ok = parse_number(value(), o.exposure) && o.exposure > 0.0;
+            ok = parse_number(value(), o.exposure) && o.exposure >= -6.0 && o.exposure <= 20.0;
         } else if (a == "--paused") {
             o.paused = true;
         } else if (a == "--msaa") {
@@ -625,7 +625,7 @@ int main(int argc, char** argv) {
 
     // What the renderer shows; changed from the console and the mouse.
     render::RenderSettings settings;
-    settings.exposure = o.exposure;
+    settings.fixed_ev100 = o.exposure;
     settings.render_scale = o.render_scale;
     settings.msaa = o.msaa;
     double utc_days = o.utc_days;
@@ -643,14 +643,17 @@ int main(int argc, char** argv) {
         }
     }
     console.add_command(
-        "render", "render NAME VALUE: exposure, relief, mie, hud, fov, scale (no value: show all)",
+        "render",
+        "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
+        "mie, hud, fov, scale (no value: show all)",
         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
             struct Knob {
                 std::string_view name;
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 6> knobs{{{"exposure", &settings.exposure, 0.01, 1000.0},
+            const std::array<Knob, 7> knobs{{{"ev100", &settings.fixed_ev100, -6.0, 20.0},
+                                             {"ev", &settings.exposure_compensation, -6.0, 6.0},
                                              {"relief", &settings.relief, 0.0, 1.0},
                                              {"mie", &settings.mie, 0.0, 20.0},
                                              {"hud", &settings.hud_brightness, 0.0, 4.0},
@@ -671,7 +674,7 @@ int main(int argc, char** argv) {
                     return;
                 }
             }
-            out.emplace_back("usage: render exposure|relief|mie|hud|fov|scale VALUE");
+            out.emplace_back("usage: render ev100|ev|relief|mie|hud|fov|scale VALUE");
         });
     console.add_command("time", "time YYYY-MM-DDTHH:MM or HH:MM: UTC date/time for the sun",
                         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
@@ -951,8 +954,10 @@ int main(int argc, char** argv) {
                 (renderer->terrain_idle() || t >= 3.0 * o.screenshot_after + 2.0)) {
                 renderer->request_screenshot(o.screenshot);
                 shot_requested = true;
-                VIPER_LOG_INFO("app", "screenshot {} at {:.1f} s (terrain {})", o.screenshot, t,
-                               renderer->terrain_idle() ? "loaded" : "still loading");
+                VIPER_LOG_INFO("app", "screenshot {} at {:.1f} s (terrain {}, EV {:.1f})",
+                               o.screenshot, t,
+                               renderer->terrain_idle() ? "loaded" : "still loading",
+                               renderer->exposure().ev100);
             } else if (shot_requested && !renderer->screenshot_pending()) {
                 quit = true;
             }
@@ -975,6 +980,10 @@ int main(int argc, char** argv) {
                 {"tick", std::format("{:.3f} ms (peak {:.3f})", stats.tick_ms, stats.tick_ms_peak)},
                 {"frame", std::format("{:.2f} ms (peak {:.2f}), {:.0f} fps", stats.frame_ms,
                                       stats.frame_ms_peak, stats.fps)},
+                {"exposure",
+                 std::format("EV {:.1f}{}, scene {:.0f} cd/m2", renderer->exposure().ev100,
+                             settings.fixed_ev100 != 0.0 ? " (fixed)" : "",
+                             renderer->exposure().average_luminance)},
             };
             const double aspect = renderer->height() > 0
                                       ? static_cast<double>(renderer->width()) /

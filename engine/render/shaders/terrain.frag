@@ -41,10 +41,10 @@ void main() {
     // Imagery already carries the shading of its own sun, so only part of
     // the relief lighting is applied (frame.params.z).
     float ndl = mix(max(dot(pu, sun), 0.0), max(dot(n, sun), 0.0), frame.params.z);
-    mat3 to_local = sky_frame(frame.views[0].eye_up.xyz, sun);
-    vec3 sky = texture(skyview_lut, skyview_uv(vec3(0.0, 0.0, 1.0), frame.atmo.z)).rgb * PI;
-    float sky_vis = 0.5 + 0.5 * dot(n, pu);
-    vec3 lit = albedo / PI * (sun_t * ndl + sky * sky_vis);
+    // Illuminance (lux) from the sun through the atmosphere and from the sky.
+    vec3 e = frame.sun_illum.rgb * sun_t * ndl + sky_irradiance_at(n);
+    vec3 lit = albedo / PI * e;  // Lambertian: luminance, cd/m2
     vec4 ap = aerial(view, length(in_rel) * 1e-3);
-    out_color = vec4((lit * ap.a + ap.rgb) * frame.sun_illum.rgb, 1.0);
+    vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb;
+    out_color = vec4(min(L * exposure.pre_exposure, vec3(HDR_MAX)), 1.0);
 }

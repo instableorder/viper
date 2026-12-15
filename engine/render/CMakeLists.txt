@@ -6,10 +6,12 @@ add_library(viper_render STATIC
   src/cockpit_pass.cpp
   src/context.cpp
   src/debug_ui.cpp
+  src/exposure.cpp
   src/gpu.cpp
   src/graph.cpp
   src/hud_pass.cpp
   src/renderer.cpp
+  src/resolve_pass.cpp
   src/screenshot.cpp
   src/stb.cpp
   src/terrain_pass.cpp
@@ -24,14 +26,17 @@ target_link_libraries(viper_render PUBLIC viper::platform_window viper::sim vipe
 viper_target(viper_render)
 viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   atmo_aerial.comp
+  atmo_irradiance.comp
   atmo_multiscatter.comp
   atmo_skyview.comp
   atmo_transmittance.comp
   cockpit.frag
   cockpit.vert
+  exposure.comp
   fullscreen.vert
   hud.frag
   hud.vert
+  resolve.frag
   sky.frag
   terrain.frag
   terrain.vert

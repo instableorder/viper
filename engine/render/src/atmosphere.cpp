@@ -14,6 +14,7 @@ constexpr std::uint32_t kTransmittance = 0;
 constexpr std::uint32_t kMultiscatter = 1;
 constexpr std::uint32_t kSkyview = 2;
 constexpr std::uint32_t kAerial = 3;
+constexpr std::uint32_t kIrradiance = 4;
 
 std::uint32_t groups(std::uint32_t n, std::uint32_t size) {
     return (n + size - 1) / size;
@@ -36,19 +37,22 @@ Atmosphere::Atmosphere(RenderContext& ctx) : ctx_(ctx) {
     lut.type = VK_IMAGE_TYPE_3D;
     lut.view_type = VK_IMAGE_VIEW_TYPE_3D;
     aerial_ = g.create_image(lut, "aerial perspective");
+    irradiance_ = g.create_buffer(VkDeviceSize{9} * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false,
+                                  "sky irradiance");
 
     const BindingDesc bindings[] = {
         {kTransmittance, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_SHADER_STAGE_COMPUTE_BIT},
         {kMultiscatter, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_SHADER_STAGE_COMPUTE_BIT},
         {kSkyview, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_SHADER_STAGE_COMPUTE_BIT},
         {kAerial, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_SHADER_STAGE_COMPUTE_BIT},
+        {kIrradiance, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_COMPUTE_BIT},
     };
     set_layout_ = create_set_layout(g, bindings);
     layout_ = ctx_.pipeline_layout(set_layout_);
     set_ = ctx_.allocate(set_layout_);
     if (set_ == VK_NULL_HANDLE || aerial_.image == VK_NULL_HANDLE ||
         skyview_.image == VK_NULL_HANDLE || multiscatter_.image == VK_NULL_HANDLE ||
-        transmittance_.image == VK_NULL_HANDLE) {
+        transmittance_.image == VK_NULL_HANDLE || irradiance_.buffer == VK_NULL_HANDLE) {
         return;
     }
     DescriptorWriter()
@@ -58,20 +62,23 @@ Atmosphere::Atmosphere(RenderContext& ctx) : ctx_(ctx) {
                VK_IMAGE_LAYOUT_GENERAL)
         .image(kSkyview, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, skyview_.view, VK_IMAGE_LAYOUT_GENERAL)
         .image(kAerial, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, aerial_.view, VK_IMAGE_LAYOUT_GENERAL)
+        .buffer(kIrradiance, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, irradiance_)
         .write(ctx_.device(), set_);
 
     transmittance_pipe_ = create_compute_pipeline(g, "atmo_transmittance.comp", layout_);
     multiscatter_pipe_ = create_compute_pipeline(g, "atmo_multiscatter.comp", layout_);
     skyview_pipe_ = create_compute_pipeline(g, "atmo_skyview.comp", layout_);
     aerial_pipe_ = create_compute_pipeline(g, "atmo_aerial.comp", layout_);
+    irradiance_pipe_ = create_compute_pipeline(g, "atmo_irradiance.comp", layout_);
     ok_ = transmittance_pipe_ != VK_NULL_HANDLE && multiscatter_pipe_ != VK_NULL_HANDLE &&
-          skyview_pipe_ != VK_NULL_HANDLE && aerial_pipe_ != VK_NULL_HANDLE;
+          skyview_pipe_ != VK_NULL_HANDLE && aerial_pipe_ != VK_NULL_HANDLE &&
+          irradiance_pipe_ != VK_NULL_HANDLE;
 }
 
 Atmosphere::~Atmosphere() {
     const VkDevice d = ctx_.device();
-    for (VkPipeline* p :
-         {&transmittance_pipe_, &multiscatter_pipe_, &skyview_pipe_, &aerial_pipe_, &sky_pipe_}) {
+    for (VkPipeline* p : {&transmittance_pipe_, &multiscatter_pipe_, &skyview_pipe_, &aerial_pipe_,
+                          &sky_pipe_, &irradiance_pipe_}) {
         destroy_pipeline(d, *p);
     }
     destroy_layout(d, layout_);
@@ -79,6 +86,7 @@ Atmosphere::~Atmosphere() {
     for (Image* i : {&transmittance_, &multiscatter_, &skyview_, &aerial_}) {
         ctx_.gpu().destroy(*i);
     }
+    ctx_.gpu().destroy(irradiance_);
 }
 
 void Atmosphere::add_passes(RenderGraph& graph, VkDescriptorSet frame_set, std::uint32_t views,
@@ -116,6 +124,17 @@ void Atmosphere::add_passes(RenderGraph& graph, VkDescriptorSet frame_set, std::
                        dispatch(c, skyview_pipe_, groups(kSkyviewSize.width, 8),
                                 groups(kSkyviewSize.height, 8));
                    });
+    graph.add_pass(
+        "sky irradiance", {{&skyview_, Use::SampledCompute}}, [this, dispatch](PassContext& c) {
+            // Earlier frames' reads of the coefficients come first.
+            memory_barrier(c.cmd, VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT, VK_ACCESS_2_NONE,
+                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            dispatch(c, irradiance_pipe_, 1, 1);
+            memory_barrier(
+                c.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        });
     graph.add_pass("aerial perspective",
                    {{&transmittance_, Use::SampledCompute},
                     {&multiscatter_, Use::SampledCompute},

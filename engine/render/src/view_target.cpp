@@ -17,7 +17,7 @@ ViewTarget create_view_target(Gpu& gpu, VkExtent2D extent, const TargetFormat& f
     if (msaa) {
         ImageDesc m = c;
         m.samples = format.samples;
-        m.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+        m.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         t.msaa = gpu.create_image(m, "hdr colour (msaa)");
     }
     ImageDesc d = c;

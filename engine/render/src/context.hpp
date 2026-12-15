@@ -27,6 +27,8 @@ inline constexpr std::uint32_t kTransmittanceLut = 1;
 inline constexpr std::uint32_t kMultiscatterLut = 2;
 inline constexpr std::uint32_t kSkyviewLut = 3;
 inline constexpr std::uint32_t kAerialLut = 4;
+inline constexpr std::uint32_t kExposureBuffer = 5;
+inline constexpr std::uint32_t kSkyIrradianceBuffer = 6;
 
 // The scene target's formats: pipelines are built for these and rebuilt
 // only when they change (never on a plain resize).

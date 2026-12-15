@@ -44,7 +44,8 @@ struct SceneView {
 
 // Settings a pilot or developer may change at run time (console `render`).
 struct RenderSettings {
-    double exposure = 6.0;
+    double fixed_ev100 = 0.0;            // exposure value; 0: automatic exposure
+    double exposure_compensation = 0.0;  // EV added to the automatic exposure; + is brighter
     double relief = 0.6;  // share of terrain relief lighting (imagery has its own shading)
     double mie = 1.0;     // aerosol (haze) density scale
     double hud_brightness = 1.0;
@@ -102,6 +103,11 @@ public:
     [[nodiscard]] const TerrainStats* terrain_stats() const noexcept;
     [[nodiscard]] bool terrain_idle() const;
     [[nodiscard]] std::uint64_t gpu_memory_bytes() const noexcept;
+    struct Exposure {
+        double ev100 = 0.0;              // in use (a frame or two old)
+        double average_luminance = 0.0;  // metered, cd/m2
+    };
+    [[nodiscard]] Exposure exposure() const noexcept;
 
 private:
     struct Frame {
@@ -132,6 +138,7 @@ private:
     bool resize_pending_ = false;
     bool frame_started_ = false;
     std::uint64_t rebuilds_ = 0;
+    std::uint64_t last_frame_ns_ = 0;  // for the exposure's adaptation speed
 };
 
 // The in-game tuning console and profiler overlay (Dear ImGui).

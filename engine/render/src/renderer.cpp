@@ -5,8 +5,10 @@
 #include "atmosphere.hpp"
 #include "cockpit_pass.hpp"
 #include "context.hpp"
+#include "exposure.hpp"
 #include "frame_uniforms.hpp"
 #include "hud_pass.hpp"
+#include "resolve_pass.hpp"
 #include "screenshot.hpp"
 #include "terrain_pass.hpp"
 #include "tonemap_pass.hpp"
@@ -15,6 +17,7 @@
 
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
+#include <viper/platform/platform.hpp>
 #include <viper/render/renderer.hpp>
 #include <viper/sim/geo.hpp>
 
@@ -29,6 +32,10 @@ namespace {
 
 constexpr double kSunAngularRadius = 0.2666 * 3.14159265358979323846 / 180.0;
 constexpr double kD2R = 3.14159265358979323846 / 180.0;
+// Solar illuminance at the top of the atmosphere, lux (the solar constant,
+// about 1361 W/m2, times the sun's luminous efficacy of about 94 lm/W; the
+// atmosphere tables then take away what the air scatters and absorbs).
+constexpr float kSunIlluminance = 128000.0F;
 
 void viewport_scissor(VkCommandBuffer cmd, VkExtent2D e) {
     const VkViewport vp{0.0F, 0.0F, static_cast<float>(e.width), static_cast<float>(e.height),
@@ -50,12 +57,21 @@ VkExtent2D scaled(VkExtent2D out, double scale) {
 // Declared in order of construction; destroyed in reverse, the context last.
 struct Renderer::Modules {
     explicit Modules(Gpu& gpu)
-        : ctx(gpu), atmosphere(ctx), hud(ctx), cockpit(ctx), tonemap(ctx), screenshot(gpu) {}
+        : ctx(gpu),
+          atmosphere(ctx),
+          exposure(ctx),
+          hud(ctx),
+          cockpit(ctx),
+          resolve(ctx),
+          tonemap(ctx),
+          screenshot(gpu) {}
 
     RenderContext ctx;
     Atmosphere atmosphere;
+    AutoExposure exposure;
     HudPass hud;
     CockpitPass cockpit;
+    ResolvePass resolve;
     TonemapPass tonemap;
     Screenshot screenshot;
     std::unique_ptr<TerrainPass> terrain;  // null without a theatre
@@ -76,8 +92,8 @@ Renderer::Renderer(platform::Window& window, platform::VulkanDevice& device,
         return;
     }
     m_ = std::make_unique<Modules>(*gpu_);
-    if (!m_->ctx.ok() || !m_->atmosphere.ok() || !m_->hud.ok() || !m_->cockpit.ok() ||
-        !m_->tonemap.ok()) {
+    if (!m_->ctx.ok() || !m_->atmosphere.ok() || !m_->exposure.ok() || !m_->hud.ok() ||
+        !m_->cockpit.ok() || !m_->resolve.ok() || !m_->tonemap.ok()) {
         VIPER_LOG_ERROR("render", "cannot create the renderer's GPU resources");
         return;
     }
@@ -150,6 +166,8 @@ bool Renderer::create_frames() {
             .image(kMultiscatterLut, kSampled, a.multiscatter().view, kRead, s)
             .image(kSkyviewLut, kSampled, a.skyview().view, kRead, s)
             .image(kAerialLut, kSampled, a.aerial().view, kRead, s)
+            .buffer(kExposureBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_->exposure.buffer())
+            .buffer(kSkyIrradianceBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, a.sky_irradiance())
             .write(d, f.set);
     }
     return true;
@@ -267,6 +285,8 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
         destroy_view_target(*gpu_, m.target);  // waits for the GPU
         m.target = create_view_target(*gpu_, ext, format);
         m.tonemap.set_source(m.target);
+        m.resolve.set_source(m.target);
+        m.exposure.set_source(m.target);
     }
     if (!m.target.valid()) {
         return;
@@ -276,6 +296,7 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
         m.atmosphere.create_pipelines(format);
         m.hud.create_pipelines(format);
         m.cockpit.create_pipelines(format);
+        m.resolve.create_pipelines(format);
         if (m.terrain) {
             m.terrain->create_pipelines(format);
         }
@@ -308,7 +329,7 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
     u.body_to_ecef = to_float4x4(scene.body_to_ecef);
     u.sun_dir =
         to_float4(sim::normalized(scene.sun_dir), static_cast<float>(std::cos(kSunAngularRadius)));
-    u.sun_illum = {1.0F, 1.0F, 1.0F, static_cast<float>(rs.exposure)};
+    u.sun_illum = {kSunIlluminance, kSunIlluminance, kSunIlluminance, 0.0F};
     const double eye_h = std::max(sim::geo::to_geodetic(ref).height.si(), 1.0);
     u.atmo = {static_cast<float>(Atmosphere::kBottomRadiusKm),
               static_cast<float>(Atmosphere::kTopRadiusKm),
@@ -318,9 +339,9 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
                   static_cast<float>(scene.hud_field[1] * kD2R),
                   static_cast<float>(scene.hud_field[2] * kD2R),
                   static_cast<float>(scene.hud_field[3] * kD2R)};
-    // HUD green, as radiance divided by the exposure so its brightness does
-    // not follow the scene's.
-    const auto hud_k = static_cast<float>(rs.hud_brightness / rs.exposure);
+    // HUD green, written as an already exposed value so its brightness does
+    // not follow the scene's (the pilot sets it with the brightness knob).
+    const auto hud_k = static_cast<float>(rs.hud_brightness);
     u.hud_color = {0.25F * hud_k, 1.6F * hud_k, 0.45F * hud_k,
                    std::max(0.8F, static_cast<float>(ext.height) / 1080.0F)};
     u.params = {0.0F, static_cast<float>(views), static_cast<float>(rs.relief),
@@ -342,28 +363,25 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
     std::vector<ImageUse> uses = m.atmosphere.scene_uses();
     uses.push_back({&m.target.color, Use::ColorWrite});  // drawn, or resolved into
     uses.push_back({&m.target.depth, Use::DepthWrite});
-    if (m.target.multisampled()) {
+    const bool msaa = m.target.multisampled();
+    if (msaa) {
+        uses.pop_back();
+        uses.pop_back();
         uses.push_back({&m.target.msaa, Use::ColorWrite});
+        uses.push_back({&m.target.depth, Use::DepthWrite});
     }
     const std::uint32_t slot = frame_index_;
     const bool draw_cockpit = scene.cockpit;
     graph_->add_pass(
-        "scene", std::move(uses), [&m, set, ext, ref, slot, draw_cockpit](PassContext& c) {
-            // With MSAA: draw into the multisampled image, average its samples
-            // into the target's colour at the end, and keep neither the
-            // samples nor the depth.
-            const bool msaa = m.target.multisampled();
+        "scene", std::move(uses), [&m, set, ext, ref, slot, draw_cockpit, msaa](PassContext& c) {
+            // With MSAA the scene goes into the multisampled image; the
+            // resolve pass averages it into the target's colour after.
             VkRenderingAttachmentInfo color{};
             color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
             color.imageView = msaa ? m.target.msaa.view : m.target.color.view;
             color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            color.storeOp = msaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
-            if (msaa) {
-                color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
-                color.resolveImageView = m.target.color.view;
-                color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            }
+            color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
             VkRenderingAttachmentInfo depth{};
             depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
             depth.imageView = m.target.depth.view;
@@ -395,7 +413,18 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
             vkCmdEndRendering(c.cmd);
         });
 
+    if (msaa) {
+        m.resolve.add_pass(*graph_, set, m.target);
+    }
     m.tonemap.add_pass(*graph_, set, m.target, 0, swap, swapchain_.extent());
+    // Meter this frame for the next one.
+    const std::uint64_t now = platform::monotonic_ns();
+    ExposureControl ec;
+    ec.dt = last_frame_ns_ != 0 ? static_cast<double>(now - last_frame_ns_) * 1e-9 : 1.0 / 60.0;
+    ec.fixed_ev100 = rs.fixed_ev100;
+    ec.compensation = rs.exposure_compensation;
+    last_frame_ns_ = now;
+    m.exposure.add_pass(*graph_, set, m.target, ec);
 }
 
 void Renderer::end_frame(const Scene* scene, const std::array<float, 4>& clear_rgba) {
@@ -502,6 +531,14 @@ const TerrainStats* Renderer::terrain_stats() const noexcept {
 
 bool Renderer::terrain_idle() const {
     return !m_ || !m_->terrain || m_->terrain->streamer().idle();
+}
+
+Renderer::Exposure Renderer::exposure() const noexcept {
+    if (!m_) {
+        return {};
+    }
+    const ExposureGpu e = m_->exposure.last();
+    return {static_cast<double>(e.ev100), static_cast<double>(e.average_luminance)};
 }
 
 std::uint64_t Renderer::gpu_memory_bytes() const noexcept {
