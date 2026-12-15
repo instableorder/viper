@@ -87,6 +87,9 @@ private:
     ByDh1 cm_ds_;
     Table1 mach_cz_, mach_cx0_, mach_xac_, mach_cdi_;
     double gear_dcx_ = 0.0;
+    // Estimated correction to the printed speed-brake normal force
+    // (data/fm/estimated/speedbrake.csv).
+    double sb_cz_factor_ = 1.0;
 };
 
 }  // namespace viper::fm

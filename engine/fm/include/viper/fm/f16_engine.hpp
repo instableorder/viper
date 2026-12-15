@@ -4,7 +4,8 @@
 // figure 66): throttle gearing to commanded power P1, a first-order power
 // lag P3 whose time constant depends on the power error, military at
 // P3 = 50 and maximum afterburner at 100. The thrust levels are the
-// TP-1538 Table VI idle/military/maximum deck scaled to the F110 class
+// TP-1538 Table VI idle/military/maximum deck, military and maximum each
+// scaled by the ratio of the published F110-GE-129 and F100 ratings
 // (data/fm/estimated/f110_engine.csv), with an estimated supersonic
 // extension above M1.0 and density scaling above 15 240 m.
 #pragma once
@@ -43,7 +44,8 @@ private:
 
     Table2 idle_, mil_, max_;
     Table1 gearing_, inv_tau_;
-    double scale_ = 1.0;
+    double scale_mil_ = 1.0;
+    double scale_max_ = 1.0;
     double tsfc_mil_ = 0.0;  // kg/(N s)
     double tsfc_max_ = 0.0;
     double idle_ff_ = 0.0;
