@@ -168,6 +168,15 @@ private:
         return ok;
     }
 
+    // Pitch axis for a vertical speed: flight-path angle error with pitch
+    // rate damping (the FLCS holds 1 g with the stick neutral).
+    static double stick_for_vs(double target_vs, const Sample& s, double gain) {
+        const double v = std::max(s.gs_kt * kKt, 30.0);
+        const double gamma_cmd = std::asin(std::clamp(target_vs / v, -0.5, 0.5)) / kD2R;
+        const double gamma = std::asin(std::clamp(s.vs / v, -0.9, 0.9)) / kD2R;
+        return std::clamp(gain * (gamma_cmd - gamma) - 0.03 * s.q, -0.5, 0.5);
+    }
+
     // Roll axis for a bank angle (the FLCS commands roll rate).
     static double roll_for_bank(double bank_cmd, const Sample& s) {
         return std::clamp((bank_cmd - s.roll) * 0.04, -0.6, 0.6);
@@ -212,7 +221,7 @@ bool Robot::takeoff() {
                 s.along, s.cross, s.agl, s.hdg, rwy_.heading_deg);
 
     double max_cross = 0.0, liftoff_along = -1.0, liftoff_kt = 0.0, max_roll_ground = 0.0;
-    double vs_int = 0.0, spd_int = 0.0, thr = 0.77, max_nz_roll = 0.0;
+    double spd_int = 0.0, thr = 0.77, max_nz_roll = 0.0;
     bool gear_up = false;
     std::optional<double> t_1500;
     const sim::Tick end = static_cast<sim::Tick>(150.0 / sim::kTickSeconds);
@@ -241,8 +250,7 @@ bool Robot::takeoff() {
             }
             // Climb at 10 degrees pitch, then level at 1500 ft above the field.
             const double target_vs = std::clamp((1500.0 * kFt - s.hfield) * 0.1, -5.0, 25.0);
-            vs_int = std::clamp(vs_int + (target_vs - s.vs) * sim::kTickSeconds, -20.0, 20.0);
-            pitch = std::clamp(0.04 * (target_vs - s.vs) + 0.01 * vs_int, -0.5, 0.5);
+            pitch = stick_for_vs(target_vs, s, 0.05);
             const double track_cmd = std::clamp(-0.5 * s.cross, -10.0, 10.0);
             roll_cmd = roll_for_bank(
                 std::clamp(2.0 * (wrap180(rwy_.heading_deg + track_cmd - s.hdg)), -20.0, 20.0), s);
@@ -335,12 +343,12 @@ bool Robot::landing() {
                 thr = 0.0;
             }
             // Neutral stick holds 1 g (the FLCS commands g), so no integral.
-            pitch = std::clamp((flare ? 0.1 : 0.03) * (target_vs - s.vs), -0.5, 0.5);
+            pitch = stick_for_vs(target_vs, s, flare ? 0.1 : 0.05);
             // Approach AoA on the throttle: too much AoA means too slow.
             if (!flare) {
                 const double aoa_err = s.alpha - kApproachAoa;
                 aoa_int = std::clamp(aoa_int + aoa_err * sim::kTickSeconds, -50.0, 50.0);
-                thr = std::clamp(f->jet().trim_throttle() + 0.08 * aoa_err + 0.01 * aoa_int, 0.0,
+                thr = std::clamp(f->jet().trim_throttle() + 0.02 * aoa_err + 0.004 * aoa_int, 0.0,
                                  0.77);
             }
             const double track_cmd = std::clamp(-0.02 * s.cross, -10.0, 10.0);

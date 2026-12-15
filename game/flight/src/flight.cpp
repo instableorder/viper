@@ -1,6 +1,7 @@
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/flight/flight.hpp>
+#include <viper/fm/f16_flcs.hpp>
 #include <viper/sim/components.hpp>
 
 #include <algorithm>
@@ -17,6 +18,28 @@ using input::OnLoss;
 constexpr double kPitchTrimLimit = 2.4;
 constexpr double kRollTrimLimit = 40.0;
 constexpr double kYawTrimLimit = 8.0;
+
+// Breakout forces of the FLCS stick gradients (data/fm/tp1538/
+// flcs_pitch_gradient.csv and flcs_roll_gradient.csv: no command within
+// +-9 N in pitch and +-5.5 N in roll), as fractions of full stick.
+constexpr double kPitchBreakoutAft = 9.0 / fm::F16Flcs::kPitchForceAft;
+constexpr double kPitchBreakoutFwd = 9.0 / fm::F16Flcs::kPitchForceFwd;
+constexpr double kRollBreakout = 5.5 / fm::F16Flcs::kRollForce;
+
+// The flight model reads the stick as force (the F-16's side stick barely
+// moves). A HOTAS stick is moved instead, and the breakout would be dead
+// travel: 11 % of the forward throw commands nothing. With the breakout
+// skipped, any deflection outside the binding's dead zone starts just past
+// it, so small inputs act at once and full stick is still full force.
+double skip_breakout(double x, double breakout_pos, double breakout_neg) noexcept {
+    if (x > 0.0) {
+        return breakout_pos + x * (1.0 - breakout_pos);
+    }
+    if (x < 0.0) {
+        return -breakout_neg + x * (1.0 - breakout_neg);
+    }
+    return 0.0;
+}
 
 }  // namespace
 
@@ -140,6 +163,7 @@ struct Flight::Tunings {
     sim::TunableHandle pitch_trim_rate;
     sim::TunableHandle roll_trim_rate;
     sim::TunableHandle yaw_trim_rate;
+    sim::TunableHandle displacement_stick;
 };
 
 Flight::Flight(sim::World& world, const std::filesystem::path& data_dir)
@@ -158,6 +182,9 @@ Flight::Flight(sim::World& world, const std::filesystem::path& data_dir)
         t.add({"flight.roll_trim_rate", 8.0, 0.0, 40.0, "deg/s/s", "roll trim speed while held"});
     tunings_->yaw_trim_rate =
         t.add({"flight.yaw_trim_rate", 2.0, 0.0, 10.0, "deg/s", "yaw trim speed while held"});
+    tunings_->displacement_stick =
+        t.add({"flight.displacement_stick", 1.0, 0.0, 1.0, "",
+               "1: stick moves (HOTAS), skip the FLCS breakout; 0: stick is a force (as TP-1538)"});
 
     world.add_system(sim::RateGroup::Physics, "flight.physics",
                      [this](sim::World& w) { physics(w); });
@@ -247,6 +274,7 @@ void Flight::physics(sim::World& world) {
     const double pitch_rate = t.get(tunings_->pitch_trim_rate);
     const double roll_rate = t.get(tunings_->roll_trim_rate);
     const double yaw_rate = t.get(tunings_->yaw_trim_rate);
+    const bool displacement = t.get(tunings_->displacement_stick) >= 0.5;
 
     world.ecs().each<PilotControls, FmState>([&](sim::Entity, PilotControls& pc, FmState& st) {
         const auto held = [&](std::size_t a) { return pc.held[a] != 0 ? 1.0 : 0.0; };
@@ -266,6 +294,10 @@ void Flight::physics(sim::World& world) {
         fm::Controls c;
         c.pitch = pc.axes[axis::kPitch];
         c.roll = pc.axes[axis::kRoll];
+        if (displacement) {
+            c.pitch = skip_breakout(c.pitch, kPitchBreakoutAft, kPitchBreakoutFwd);
+            c.roll = skip_breakout(c.roll, kRollBreakout, kRollBreakout);
+        }
         c.yaw = pc.axes[axis::kYaw];
         c.throttle = pc.axes[axis::kThrottle];
         const double both = held(action::kWheelBrakes);
