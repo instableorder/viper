@@ -284,12 +284,20 @@ def _init_img(items, files):
 
 
 class _LazyRaster:
+    """Opens its file on first use; at most 64 stay open per worker."""
+    _open: list["_LazyRaster"] = []
+
     def __init__(self, path, epsg):
         self.path, self.epsg, self.r = path, epsg, None
 
     def sample(self, lon, lat):
         if self.r is None:
+            if len(_LazyRaster._open) >= 64:
+                old = _LazyRaster._open.pop(0)
+                old.r.close()
+                old.r = None
             self.r = imagery.ItemRaster(self.path, self.epsg)
+            _LazyRaster._open.append(self)
         return self.r.sample(lon, lat)
 
 
@@ -318,7 +326,8 @@ def bake_imagery(cfg: dict, cache: sources.Cache, out: Path, jobs: int):
             recs.append({"id": it.id, "datetime": it.datetime, "url": it.href, "overview": reg["overview"],
                          "sha256": r.sha256})
         jobs_list = []
-        for key in rect.keys():
+        # Blocks of 16 x 16 tiles keep each worker on the same NAIP files.
+        for key in sorted(rect.keys(), key=lambda k: (k.y // 16, k.x // 16, k.y, k.x)):
             ids = [it.id for it in items
                    if not (it.bbox[2] < key.west or it.bbox[0] > key.east or it.bbox[3] < key.south or it.bbox[1] > key.north)]
             if ids:
@@ -326,7 +335,7 @@ def bake_imagery(cfg: dict, cache: sources.Cache, out: Path, jobs: int):
         ctx = mp.get_context("spawn")
         with ctx.Pool(jobs, initializer=_init_img, initargs=(items, files)) as pool:
             done = 0
-            for key, jpg in pool.imap(_image_tile, jobs_list, chunksize=8):
+            for key, jpg in pool.imap(_image_tile, jobs_list, chunksize=32):
                 done += 1
                 if jpg is not None:
                     write_bytes(out / "image" / key.rel_path("jpg"), jpg)

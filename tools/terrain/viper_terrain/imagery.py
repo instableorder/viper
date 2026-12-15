@@ -49,7 +49,15 @@ def pick_items(raw: list[dict], prefer: list[str]) -> list[Item]:
             out.append(Item(r["id"], r["href"], r["datetime"], r["year"], r["state"], int(r["epsg"]),
                             r["bbox"], order[key]))
     out.sort(key=lambda i: (i.rank, i.id))
-    return out
+    # The same quarter quadrangle (id like "nv_m_3611556_ne_11_060_2024...")
+    # appears once per year; keep only the preferred one. Neighbouring
+    # states' quads overlap only at borders, where both are kept.
+    best: dict[str, Item] = {}
+    for it in out:
+        parts = it.id.split("_")
+        quad = "_".join(parts[:4]) if len(parts) >= 4 else it.id
+        best.setdefault(quad, it)
+    return sorted(best.values(), key=lambda i: (i.rank, i.id))
 
 
 def reduced_copy(cache: sources.Cache, item: Item, factor: int) -> Path:
@@ -80,38 +88,46 @@ def reduced_copy(cache: sources.Cache, item: Item, factor: int) -> Path:
 
 
 class ItemRaster:
+    """A cached NAIP copy, read window by window (memory stays small)."""
+
     def __init__(self, path: Path, epsg: int):
         import rasterio
         from pyproj import Transformer
-        with rasterio.open(path) as ds:
-            self.a = ds.read()  # (3, h, w) uint8
-            t = ds.transform
+        self.ds = rasterio.open(path)
+        t = self.ds.transform
         self.x0, self.dx, self.y0, self.dy = t.c, t.a, t.f, t.e
         self.tf = Transformer.from_crs("EPSG:4269", f"EPSG:{epsg}", always_xy=True)
 
+    def close(self) -> None:
+        self.ds.close()
+
     def sample(self, lon: np.ndarray, lat: np.ndarray):
+        from rasterio.windows import Window
         x, y = self.tf.transform(lon, lat)
         col = (np.asarray(x) - self.x0) / self.dx - 0.5
         row = (np.asarray(y) - self.y0) / self.dy - 0.5
-        _, h, w = self.a.shape
+        h, w = self.ds.height, self.ds.width
         ok = (col >= 0) & (row >= 0) & (col < w - 1) & (row < h - 1)
         out = np.zeros(lon.shape + (3,), np.float64)
-        if ok.any():
-            c, r = col[ok], row[ok]
-            i, j = np.floor(r).astype(np.int64), np.floor(c).astype(np.int64)
-            fr, fc = (r - i)[:, None], (c - j)[:, None]
-            a = self.a
-            p00 = a[:, i, j].T.astype(np.float64)
-            p01 = a[:, i, j + 1].T.astype(np.float64)
-            p10 = a[:, i + 1, j].T.astype(np.float64)
-            p11 = a[:, i + 1, j + 1].T.astype(np.float64)
-            top = p00 + fc * (p01 - p00)
-            bot = p10 + fc * (p11 - p10)
-            out[ok] = top + fr * (bot - top)
-            # Black collar pixels are nodata in NAIP mosaics.
-            black = (p00.sum(1) == 0) | (p01.sum(1) == 0) | (p10.sum(1) == 0) | (p11.sum(1) == 0)
-            ok_idx = np.flatnonzero(ok)
-            ok[ok_idx[black]] = False
+        if not ok.any():
+            return out, ok
+        c, r = col[ok], row[ok]
+        c0, r0 = int(np.floor(c.min())), int(np.floor(r.min()))
+        c1, r1 = int(np.floor(c.max())) + 2, int(np.floor(r.max())) + 2
+        a = self.ds.read([1, 2, 3], window=Window(c0, r0, c1 - c0, r1 - r0))
+        i, j = np.floor(r).astype(np.int64) - r0, np.floor(c).astype(np.int64) - c0
+        fr, fc = (r - np.floor(r))[:, None], (c - np.floor(c))[:, None]
+        p00 = a[:, i, j].T.astype(np.float64)
+        p01 = a[:, i, j + 1].T.astype(np.float64)
+        p10 = a[:, i + 1, j].T.astype(np.float64)
+        p11 = a[:, i + 1, j + 1].T.astype(np.float64)
+        top = p00 + fc * (p01 - p00)
+        bot = p10 + fc * (p11 - p10)
+        out[ok] = top + fr * (bot - top)
+        # Black collar pixels are nodata in NAIP files.
+        black = (p00.sum(1) == 0) | (p01.sum(1) == 0) | (p10.sum(1) == 0) | (p11.sum(1) == 0)
+        ok_idx = np.flatnonzero(ok)
+        ok[ok_idx[black]] = False
         return out, ok
 
 
