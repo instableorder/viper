@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import io
 import json
+import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -74,7 +76,6 @@ def item_rel(item: Item, factor: int) -> str:
 
 def reduced_copy(cache: sources.Cache, item: Item, factor: int) -> Path:
     """Cached RGB copy of an item at 1/factor resolution (an overview level)."""
-    import rasterio
     rel = item_rel(item, factor)
     rec = cache.records.get(rel)
     dest = cache.root / rel
@@ -83,13 +84,32 @@ def reduced_copy(cache: sources.Cache, item: Item, factor: int) -> Path:
     if cache.offline:
         raise FileNotFoundError(f"{rel} not in cache and --offline given")
     dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(".part.tif")
+    # GDAL retries HTTP errors itself but not a truncated body ("got 0 bytes"),
+    # so the whole copy is retried with backoff (and a fresh NAIP token).
+    for attempt in range(5):
+        try:
+            _copy_reduced(item, factor, tmp)
+            break
+        except Exception as e:  # rasterio raises RasterioIOError / CPLE_* types
+            tmp.unlink(missing_ok=True)
+            if attempt == 4:
+                raise
+            print(f"  retry {item.id}: {e}", file=sys.stderr)
+            time.sleep(2 ** (attempt + 1))
+    tmp.replace(dest)
+    cache.put(rel, item.href, dest)
+    return dest
+
+
+def _copy_reduced(item: Item, factor: int, tmp: Path) -> None:
+    import rasterio
+    from rasterio.windows import Window
     url = "/vsicurl/" + item.href
     if item.state != "s2":
         url += "?" + sources.naip_token()
     env = {"GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR", "GDAL_HTTP_MAX_RETRY": "5", "GDAL_HTTP_RETRY_DELAY": "2",
            "GDAL_CACHEMAX": 256}
-    from rasterio.windows import Window
-    tmp = dest.with_suffix(".part.tif")
     with rasterio.Env(**env), rasterio.open(url) as ds:
         h, w = ds.height // factor, ds.width // factor
         t = ds.transform * ds.transform.scale(ds.width / w, ds.height / h)
@@ -103,9 +123,6 @@ def reduced_copy(cache: sources.Cache, item: Item, factor: int) -> Path:
                 src = Window(0, r0 * ds.height / h, ds.width, rows * ds.height / h)
                 a = ds.read([1, 2, 3], window=src, out_shape=(3, rows, w))
                 out.write(a, window=Window(0, r0, w, rows))
-    tmp.replace(dest)
-    cache.put(rel, item.href, dest)
-    return dest
 
 
 class ItemRaster:
