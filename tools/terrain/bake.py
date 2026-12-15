@@ -305,7 +305,7 @@ def bake_imagery(cfg: dict, cache: sources.Cache, out: Path, jobs: int):
     t = cfg["theatre"]
     im = cfg["imagery"]
     rects, recs = [], []
-    region_tiles: dict[TileKey, bytes] = {}
+    region_tiles: dict[TileKey, bool] = {}
     for reg in im["region"]:
         s = reg.get("south", t["south"]); n = reg.get("north", t["north"])
         w = reg.get("west", t["west"]); e = reg.get("east", t["east"])
@@ -341,32 +341,35 @@ def bake_imagery(cfg: dict, cache: sources.Cache, out: Path, jobs: int):
                 if jpg is not None:
                     write_bytes(out / "image" / key.rel_path("jpg"), jpg)
                     if reg is im["region"][0]:
-                        region_tiles[key] = jpg
+                        region_tiles[key] = True
                 if done % 5000 == 0:
                     log(f"  {done}/{len(jobs_list)} tiles")
         rects.append(rect)
     # Pyramid below the first (theatre-wide) region.
     first = im["region"][0]
     level = first["level"]
-    tiles = {k: imagery.decode_jpeg(v) for k, v in region_tiles.items()}
-    rect0 = rects[0]
+    # Each level is built from the JPEGs just written for the level below, four
+    # children at a time, so memory stays small (the theatre region alone is
+    # ~60k tiles, 12 GB as RGB).
+    keys = sorted(region_tiles)
     while level > im.get("pyramid_min_level", level):
-        parents: dict[TileKey, dict] = {}
-        for k, v in tiles.items():
-            parents.setdefault(k.parent(), {})[(k.x & 1, k.y & 1)] = v
-        nxt = {}
+        parents: dict[TileKey, list[TileKey]] = {}
+        for k in keys:
+            parents.setdefault(k.parent(), []).append(k)
+        nxt = []
         for pk in sorted(parents):
-            ch = parents[pk]
+            ch = {(k.x & 1, k.y & 1): imagery.decode_jpeg((out / "image" / k.rel_path("jpg")).read_bytes())
+                  for k in parents[pk]}
             rgb = imagery.downsample({(dx, dy): ch.get((dx, dy)) for dx in (0, 1) for dy in (0, 1)})
             if rgb is not None:
                 write_bytes(out / "image" / pk.rel_path("jpg"), imagery.encode_jpeg(rgb))
-                nxt[pk] = rgb
+                nxt.append(pk)
         level -= 1
-        tiles = nxt
-        ks = sorted(tiles)
-        rect0 = Rect(level, min(k.x for k in ks), min(k.y for k in ks), max(k.x for k in ks), max(k.y for k in ks))
+        keys = nxt
+        rect0 = Rect(level, min(k.x for k in keys), min(k.y for k in keys),
+                     max(k.x for k in keys), max(k.y for k in keys))
         rects.append(rect0)
-        log(f"imagery pyramid level {level}: {len(tiles)} tiles")
+        log(f"imagery pyramid level {level}: {len(keys)} tiles")
     return rects, recs
 
 
