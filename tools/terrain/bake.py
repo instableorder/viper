@@ -339,8 +339,10 @@ def bake_imagery(cfg: dict, cache: sources.Cache, out: Path, jobs: int):
             # Washed-out NAIP quads (see imagery.mean_chroma) give way to
             # Sentinel-2 where a fill scene covers the whole quad.
             fill_boxes = [it.bbox for it in items if it.state == "s2"]
-            grey = {it.id for it in items if it.state != "s2" and imagery.inside_any(it.bbox, fill_boxes)
-                    and imagery.mean_chroma(files[it.id]) < s2["min_chroma"]}
+            cand = [it for it in items if it.state != "s2" and imagery.inside_any(it.bbox, fill_boxes)]
+            with cf.ThreadPoolExecutor(jobs) as ex:  # each read decodes a whole copy; GDAL releases the GIL
+                chroma = list(ex.map(lambda it: imagery.mean_chroma(files[it.id]), cand))
+            grey = {it.id for it, c in zip(cand, chroma) if c < s2["min_chroma"]}
             items = [it for it in items if it.id not in grey]
             log(f"  {len(grey)} washed-out NAIP items replaced by Sentinel-2")
         for it in items:
