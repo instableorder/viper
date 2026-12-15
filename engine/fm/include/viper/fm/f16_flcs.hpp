@@ -78,6 +78,33 @@ public:
     static constexpr double kRollForce = 75.0;
     static constexpr double kPedalForce = 470.0;
 
+    // Everything step() and reset() change, for FM state snapshots
+    // (filter memories, integrator, actuators, surface positions).
+    template <typename Self, typename V>
+    static void visit_state(Self& self, V&& v) {
+        for (auto* f :
+             {&self.pitch_force_lag_, &self.n_cmd_lag_, &self.alpha_f_, &self.q_washout_,
+              &self.an_lag_, &self.pitch_lead_, &self.roll_force_lag_, &self.roll_cmd_lag_,
+              &self.roll_shape_pos_, &self.roll_shape_neg_, &self.p_lag_, &self.pedal_lag_,
+              &self.r_lag_, &self.yaw_lead_, &self.yaw_washout_, &self.lef_lead_}) {
+            Tf1::visit_state(*f, v);
+        }
+        Tf2::visit_state(self.p_lead_, v);
+        v(self.integrator_);
+        v(self.dh_cmd_);
+        v(self.on_ground_);
+        v(self.roll_ff_on_);
+        for (auto* a :
+             {&self.stab_left_, &self.stab_right_, &self.aileron_, &self.rudder_, &self.lef_}) {
+            v(a->pos);
+        }
+        v(self.pos_.dh);
+        v(self.pos_.dd);
+        v(self.pos_.da);
+        v(self.pos_.dr);
+        v(self.pos_.dlef);
+    }
+
 private:
     double dt_;
     Table1 pitch_gradient_, neg_g_limit_, pitch_rate_gain_, pitch_loop_gain_;

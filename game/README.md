@@ -1,7 +1,14 @@
 # game
 
-Aircraft and mission content code: the F-16 (flight model glue, FLCS, HUD)
-arrives in M3 and M5.
+Aircraft and mission content code.
+
+`flight/` (M6) is the F-16 world: one jet (the M3 flight model in
+`engine/fm`) on the Nellis runway, flown by pilot commands from the input
+layer. It defines the F-16's controls (axes and actions), the keyboard
+default bindings, the trim, gear, speed brake and wheel brake logic, and
+keeps the flight model's whole dynamic state in a saved component, so
+snapshots, state hashes and replays cover the jet. The ground is flat at
+field elevation until the M4 terrain service; the HUD arrives in M5.
 
 `testbed/` (M2) is a stand-in world for the engine: 1,000 dummy aircraft
 integrated in ECEF with WGS-84 gravity, fuel and stock records in the registry,

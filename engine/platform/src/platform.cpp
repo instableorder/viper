@@ -109,6 +109,22 @@ std::filesystem::path state_dir() {
     return std::filesystem::current_path() / "viper-state";
 }
 
+std::filesystem::path config_dir() {
+#if defined(_WIN32)
+    if (auto base = env_path("APPDATA"); !base.empty()) {
+        return base / "Viper";
+    }
+#else
+    if (auto base = env_path("XDG_CONFIG_HOME"); !base.empty()) {
+        return base / "viper";
+    }
+    if (auto home = env_path("HOME"); !home.empty()) {
+        return home / ".config" / "viper";
+    }
+#endif
+    return std::filesystem::current_path() / "viper-config";
+}
+
 std::filesystem::path default_log_dir() {
     return state_dir() / "logs";
 }

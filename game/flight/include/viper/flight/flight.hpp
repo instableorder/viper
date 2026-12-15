@@ -1,0 +1,185 @@
+// The flight world (M6): one F-16 (the M3 flight model) flown by the pilot's
+// controls, which arrive only as sim commands (DR-02). This is what the
+// HOTAS drives, what recordings capture and what replays reproduce; M7
+// builds the first playable on it (terrain from M4, cockpit and HUD from M5).
+//
+// The controls the pilot can bind are the ControlSet below. Its order is
+// part of the recording format: only append to it.
+//
+// The flight model's dynamic state lives in a saved component, written after
+// every step and read back after a snapshot load, so snapshots, state hashes
+// and replays cover the whole jet (FLCS filters, actuators and engine too).
+// One aircraft for now; the ground is flat at Nellis field elevation until
+// the M4 terrain service.
+#pragma once
+
+#include <viper/fm/f16.hpp>
+#include <viper/input/controls.hpp>
+#include <viper/sim/command.hpp>
+#include <viper/sim/ecs.hpp>
+#include <viper/sim/vec.hpp>
+#include <viper/sim/world.hpp>
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string_view>
+
+namespace viper::flight {
+
+// --- controls ----------------------------------------------------------------
+
+namespace axis {
+inline constexpr std::size_t kPitch = 0;
+inline constexpr std::size_t kRoll = 1;
+inline constexpr std::size_t kYaw = 2;
+inline constexpr std::size_t kThrottle = 3;
+inline constexpr std::size_t kBrakeLeft = 4;
+inline constexpr std::size_t kBrakeRight = 5;
+inline constexpr std::size_t kCount = 6;
+}  // namespace axis
+
+namespace action {
+inline constexpr std::size_t kGearToggle = 0;
+inline constexpr std::size_t kGearUp = 1;
+inline constexpr std::size_t kGearDown = 2;
+inline constexpr std::size_t kSpeedBrakeOut = 3;
+inline constexpr std::size_t kSpeedBrakeIn = 4;
+inline constexpr std::size_t kSpeedBrakeToggle = 5;
+inline constexpr std::size_t kTrimNoseDown = 6;
+inline constexpr std::size_t kTrimNoseUp = 7;
+inline constexpr std::size_t kTrimLeftWingDown = 8;
+inline constexpr std::size_t kTrimRightWingDown = 9;
+inline constexpr std::size_t kTrimNoseLeft = 10;
+inline constexpr std::size_t kTrimNoseRight = 11;
+inline constexpr std::size_t kWheelBrakes = 12;
+inline constexpr std::size_t kNwsToggle = 13;
+// Local (app) actions: never sim commands.
+inline constexpr std::size_t kPause = 14;
+inline constexpr std::size_t kConsole = 15;
+inline constexpr std::size_t kBindingScreen = 16;
+inline constexpr std::size_t kCount = 17;
+}  // namespace action
+
+[[nodiscard]] const input::ControlSet& control_set();
+
+// Bindings used when the pilot has none yet: keyboard only. The binding
+// screen adds devices; known HOTAS profiles are added on top (see
+// default_bindings_text()).
+[[nodiscard]] std::string_view default_bindings_text();
+
+// --- commands ----------------------------------------------------------------
+
+namespace command {
+inline constexpr sim::CommandType kAxis = sim::kFirstGameCommand + 16;    // target axis, value
+inline constexpr sim::CommandType kAction = sim::kFirstGameCommand + 17;  // target action, 1/0
+}  // namespace command
+
+// --- components (ids 16+) ----------------------------------------------------
+
+struct PilotControls {
+    static constexpr sim::ComponentId kComponentId = 16;
+    static constexpr std::string_view kComponentName = "flight.PilotControls";
+    static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
+    static constexpr std::uint32_t kVersion = 1;
+
+    std::array<double, axis::kCount> axes{};          // as commanded
+    std::array<std::uint8_t, action::kCount> held{};  // momentary actions held down
+    bool gear_down = true;
+    bool speed_brake = false;
+    bool nosewheel_steering = true;
+    double pitch_trim = 0.0;  // g
+    double roll_trim = 0.0;   // deg/s, + right wing down
+    double yaw_trim = 0.0;    // deg, + nose right
+
+    template <typename S, typename V>
+    static void fields(S& s, V&& v) {
+        v("axes", s.axes);
+        v("held", s.held);
+        v("gear_down", s.gear_down);
+        v("speed_brake", s.speed_brake);
+        v("nosewheel_steering", s.nosewheel_steering);
+        v("pitch_trim", s.pitch_trim);
+        v("roll_trim", s.roll_trim);
+        v("yaw_trim", s.yaw_trim);
+    }
+};
+
+struct FmState {
+    static constexpr sim::ComponentId kComponentId = 17;
+    static constexpr std::string_view kComponentName = "flight.FmState";
+    static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
+    static constexpr std::uint32_t kVersion = 1;
+
+    double ground_elevation = 0.0;  // m, the flat ground until M4
+    std::uint32_t size = 0;
+    std::array<double, fm::F16::kMaxStateSize> values{};
+
+    template <typename S, typename V>
+    static void fields(S& s, V&& v) {
+        v("ground_elevation", s.ground_elevation);
+        v("size", s.size);
+        v("values", s.values);
+    }
+};
+
+// --- setup -------------------------------------------------------------------
+
+// Nellis AFB, runway 03L threshold area (approximate, as in the M3 tests),
+// until M4 provides surveyed runway coordinates.
+struct Spawn {
+    double lat_deg = 36.2236;
+    double lon_deg = -115.0525;
+    double heading_deg = 28.0;
+    double elevation = 570.0;  // m, flat ground
+    double fuel_fraction = 1.0;
+};
+
+// What the HUD and overlay read about the jet (presentation, DR-02).
+struct JetView {
+    sim::Vec3 ecef{};
+    sim::Quat attitude{};
+    fm::FlightData data{};
+    std::array<double, axis::kCount> axes{};
+    double power = 0.0;  // engine, percent
+    double gear = 1.0;   // 0 up .. 1 down
+    bool speed_brake = false;
+    bool nws = true;
+    double pitch_trim = 0.0, roll_trim = 0.0, yaw_trim = 0.0;
+
+    static JetView lerp(const JetView& a, const JetView& b, double t);
+};
+
+// The flight game for one world: owns the flight model object behind the
+// saved state. Create it for every world, also for one about to load a
+// snapshot or replay a recording; it registers types, systems and command
+// handlers.
+class Flight {
+public:
+    Flight(sim::World& world, const std::filesystem::path& data_dir);
+    Flight(const Flight&) = delete;
+    Flight& operator=(const Flight&) = delete;
+    Flight(Flight&&) = delete;
+    Flight& operator=(Flight&&) = delete;
+    ~Flight();
+
+    // Put the jet on the runway, engine running at idle, in a new world.
+    void populate(sim::World& world, const Spawn& spawn = {});
+
+    [[nodiscard]] JetView view(const sim::World& world) const;
+    [[nodiscard]] const fm::F16& jet() const noexcept { return *jet_; }
+
+private:
+    struct Tunings;
+    void physics(sim::World& world);
+    void on_command(sim::World& world, const sim::Command& c);
+    void restore(sim::World& world);
+
+    std::unique_ptr<fm::F16> jet_;
+    fm::FlatTerrain terrain_;
+    fm::Atmosphere atm_;
+    std::unique_ptr<Tunings> tunings_;
+};
+
+}  // namespace viper::flight
