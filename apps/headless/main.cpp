@@ -1,6 +1,9 @@
 // viper_headless: the sim with no window (CI, tests, benchmarks, replays).
 //
 //   viper_headless [options]
+//     --world W             testbed (default) or flight (the M6 F-16 world; use it
+//                           also to replay recordings made with the viper app)
+//     --data DIR            data directory for --world flight (default: the source tree's)
 //     --entities N          testbed aircraft (default 1000)
 //     --seed S              world seed (default 20261215)
 //     --seconds S           sim seconds to run (default 60); or --ticks N
@@ -18,6 +21,7 @@
 //
 // Exit code 0 on success, 1 on a failed replay or load, 2 on bad arguments.
 #include <viper/core/log.hpp>
+#include <viper/flight/flight.hpp>
 #include <viper/platform/platform.hpp>
 #include <viper/sim/console.hpp>
 #include <viper/sim/replay.hpp>
@@ -40,9 +44,12 @@ namespace {
 namespace sim = viper::sim;
 namespace platform = viper::platform;
 namespace testbed = viper::testbed;
+namespace flight = viper::flight;
 using viper::core::LogLevel;
 
 struct Options {
+    bool flight = false;  // --world flight: the M6 F-16 world instead of the testbed
+    std::string data_dir = VIPER_SOURCE_DATA_DIR;
     std::uint32_t entities = 1000;
     std::uint64_t seed = 20261215;
     std::optional<sim::Tick> ticks;
@@ -78,7 +85,13 @@ std::optional<Options> parse_args(int argc, char** argv) {
             return argv[++i];
         };
         bool ok = true;
-        if (a == "--entities") {
+        if (a == "--world") {
+            const std::string_view w = value();
+            ok = w == "flight" || w == "testbed";
+            o.flight = w == "flight";
+        } else if (a == "--data") {
+            o.data_dir = value();
+        } else if (a == "--entities") {
             ok = parse_number(value(), o.entities) && o.entities > 0;
         } else if (a == "--seed") {
             ok = parse_number(value(), o.seed);
@@ -175,7 +188,12 @@ int run_replay(const Options& o) {
                        rec.platform, platform::platform_tag());
     }
     sim::World world{0};
-    testbed::register_types(world);
+    std::unique_ptr<flight::Flight> game;
+    if (o.flight) {
+        game = std::make_unique<flight::Flight>(world, o.data_dir);
+    } else {
+        testbed::register_types(world);
+    }
     const std::uint64_t t0 = platform::monotonic_ns();
     const sim::ReplayResult r = sim::replay(world, rec);
     const double wall = static_cast<double>(platform::monotonic_ns() - t0) * 1e-9;
@@ -210,12 +228,23 @@ int main(int argc, char** argv) {
     }
 
     sim::World world{o.seed};
-    if (o.load.empty()) {
+    std::unique_ptr<flight::Flight> game;
+    if (o.flight) {
+        game = std::make_unique<flight::Flight>(world, o.data_dir);
+        if (o.load.empty()) {
+            game->populate(world);
+        }
+    }
+    if (o.flight && o.load.empty()) {
+        VIPER_LOG_INFO("headless", "new flight world: one F-16 on the runway");
+    } else if (o.load.empty()) {
         testbed::setup(world, {.entities = o.entities});
         VIPER_LOG_INFO("headless", "new testbed world: seed {}, {} entities, {} registry tables",
                        o.seed, world.ecs().alive_count(), world.registry().table_count());
     } else {
-        testbed::register_types(world);
+        if (!o.flight) {
+            testbed::register_types(world);
+        }
         const sim::LoadResult r = sim::load_snapshot_file(world, o.load);
         if (!r.ok) {
             VIPER_LOG_ERROR("headless", "cannot load {}: {}", o.load, r.error);

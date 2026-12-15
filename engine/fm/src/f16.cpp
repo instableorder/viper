@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <type_traits>
 
 namespace viper::fm {
 namespace {
@@ -535,6 +536,70 @@ void F16::settle_on_ground(const Terrain& terrain, double throttle) {
     s_.velocity = {};
     s_.omega = to_body(s_.attitude, kEarthOmega);
     time_ = 0.0;
+}
+
+// --- state snapshots -----------------------------------------------------------
+
+template <typename Self, typename V>
+void F16::visit_state(Self& self, V&& v) {
+    const auto vec = [&](auto& x) {
+        v(x.x);
+        v(x.y);
+        v(x.z);
+    };
+    vec(self.s_.position);
+    vec(self.s_.velocity);
+    v(self.s_.attitude.w);
+    v(self.s_.attitude.x);
+    v(self.s_.attitude.y);
+    v(self.s_.attitude.z);
+    vec(self.s_.omega);
+    v(self.fuel_);
+    v(self.gear_pos_);
+    v(self.sb_pos_);
+    v(self.trim_throttle_);
+    v(self.time_);
+    vec(self.specific_force_);
+    v(self.on_ground_);
+    F16Engine::visit_state(self.engine_, v);
+    F16Flcs::visit_state(self.flcs_, v);
+}
+
+std::size_t F16::state_size() const {
+    std::size_t n = 0;
+    visit_state(*this, [&n](const auto&) { ++n; });
+    return n;
+}
+
+std::size_t F16::save_state(std::span<double> out) const {
+    const std::size_t n = state_size();
+    if (out.size() < n) {
+        return 0;
+    }
+    std::size_t i = 0;
+    visit_state(*this, [&](const auto& x) {
+        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(x)>, bool>) {
+            out[i++] = x ? 1.0 : 0.0;
+        } else {
+            out[i++] = x;
+        }
+    });
+    return n;
+}
+
+bool F16::load_state(std::span<const double> in) {
+    if (in.size() != state_size()) {
+        return false;
+    }
+    std::size_t i = 0;
+    visit_state(*this, [&](auto& x) {
+        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(x)>, bool>) {
+            x = in[i++] != 0.0;
+        } else {
+            x = in[i++];
+        }
+    });
+    return true;
 }
 
 }  // namespace viper::fm

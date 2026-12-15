@@ -16,7 +16,9 @@
 #include <viper/sim/vec.hpp>
 
 #include <array>
+#include <cstddef>
 #include <filesystem>
+#include <span>
 
 namespace viper::fm {
 
@@ -124,6 +126,18 @@ public:
     [[nodiscard]] const F16Aero& aero() const noexcept { return aero_; }
     [[nodiscard]] double time() const noexcept { return time_; }
 
+    // Dynamic state (everything step() changes: rigid body, fuel, gear,
+    // speed brake, engine, FLCS filters and actuators) as a flat list of
+    // doubles, for snapshots, replay and state hashes. Tables and constants
+    // are not included: they come from data_fm. Restoring the state into an
+    // F16 built from the same data continues the run bit for bit.
+    static constexpr std::size_t kMaxStateSize = 160;
+    [[nodiscard]] std::size_t state_size() const;
+    // Returns the number of values written (state_size()), or 0 if `out` is too small.
+    std::size_t save_state(std::span<double> out) const;
+    // Returns false (and changes nothing) if `in` has the wrong size.
+    bool load_state(std::span<const double> in);
+
 private:
     struct Mass {
         double m;
@@ -157,6 +171,8 @@ private:
                                    double steer_deg) const;
     [[nodiscard]] FlcsSensors sensors(const Atmosphere& atm) const;
     void settle_on_ground(const Terrain& terrain, double throttle);
+    template <typename Self, typename V>
+    static void visit_state(Self& self, V&& v);
 
     F16Aero aero_;
     F16Flcs flcs_;
