@@ -191,7 +191,7 @@ def crops(pdf: Path, page: int) -> None:
             part = tiles[k:k + per]
             half = (len(part) + 1) // 2
             left = np.vstack(part[:half])
-            right = np.vstack(part[half:]) if part[half:] else np.full((0, w), 255, np.uint8)
+            right = np.vstack(part[half:]) if part[half:] else np.full((left.shape[0], w), 255, np.uint8)
             hh = max(left.shape[0], right.shape[0])
             left, right = (cv2.copyMakeBorder(x, 0, hh - x.shape[0], 0, 0, cv2.BORDER_CONSTANT,
                                               value=255) for x in (left, right))

@@ -3,14 +3,6 @@
   "margin": 0.043,
   "problem": ""
  },
- "3,9": {
-  "margin": 0.142,
-  "problem": "dot-misplaced"
- },
- "7,0": {
-  "margin": 0.151,
-  "problem": "dot-misplaced"
- },
  "7,1": {
   "margin": 0.03,
   "problem": ""
@@ -19,32 +11,20 @@
   "margin": 0.025,
   "problem": ""
  },
- "9,9": {
-  "margin": 0.014,
-  "problem": ""
- },
  "14,0": {
   "margin": 0.0,
   "problem": ""
  },
  "15,7": {
   "margin": 0.019,
-  "problem": "dot-misplaced"
- },
- "15,9": {
-  "margin": 0.004,
   "problem": ""
  },
- "20,6": {
-  "margin": 0.018,
-  "problem": "dot-misplaced"
+ "15,9": {
+  "margin": 0.028,
+  "problem": ""
  },
  "21,6": {
   "margin": 0.005,
-  "problem": ""
- },
- "21,8": {
-  "margin": 0.026,
   "problem": ""
  },
  "27,4": {
@@ -55,10 +35,6 @@
   "margin": 0.052,
   "problem": ""
  },
- "27,8": {
-  "margin": 0.118,
-  "problem": "dot-misplaced"
- },
  "27,9": {
   "margin": 0.027,
   "problem": ""
@@ -66,9 +42,5 @@
  "35,8": {
   "margin": 0.01,
   "problem": ""
- },
- "39,0": {
-  "margin": 0.182,
-  "problem": "dot-misplaced"
  }
 }

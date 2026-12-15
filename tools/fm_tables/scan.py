@@ -48,7 +48,27 @@ def load(png: Path, rotation: int) -> tuple[np.ndarray, np.ndarray]:
         img = cv2.warpAffine(img, rot, (w, h), flags=cv2.INTER_LINEAR,
                              borderMode=cv2.BORDER_CONSTANT, borderValue=255)
     _, ink = cv2.threshold(img, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-    return img, ink
+    return img, remove_rules(ink)
+
+
+def remove_rules(ink: np.ndarray) -> np.ndarray:
+    """Erase hand-ruled guide lines drawn along some printed rows.
+
+    A rule is a horizontal run longer than any glyph stroke (the minus is
+    under one pitch wide). Erasing it leaves small gaps in the digits it
+    crossed; a short vertical closing bridges them.
+    """
+    rule = cv2.morphologyEx(ink, cv2.MORPH_OPEN,
+                            cv2.getStructuringElement(cv2.MORPH_RECT, (int(2 * PITCH), 1)))
+    rule = cv2.dilate(rule, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 3)))
+    if not rule.any():
+        return ink
+    clean = cv2.bitwise_and(ink, cv2.bitwise_not(rule))
+    closed = cv2.morphologyEx(clean, cv2.MORPH_CLOSE,
+                              cv2.getStructuringElement(cv2.MORPH_RECT, (1, 7)))
+    # only bridge where the rule was, keep the rest of the page untouched
+    band = cv2.dilate(rule, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 9)))
+    return np.where(band > 0, closed, clean).astype(np.uint8)
 
 
 def skew_angle(img: np.ndarray) -> float:

@@ -1,0 +1,10 @@
+# TP-1538 Table III, CX(alpha,beta,dh=-10), PDF page 52. Decisions from the zoomed cell images.
+3 9 -.12240    # minus present (pass A missed it next to a guide line)
+9 9 -.04660    # guide line through digits in pass A
+14 0 .07350    # no minus: mark below the row (pass A false minus)
+15 9 .07350    # guide line through last digit in pass A
+21 3 .16240    # no minus: guide-line dash (pass A false minus)
+21 6 .15300    # guide line through digits in pass A
+21 7 .13900    # guide line through digits in pass A
+27 5 .15690    # guide line through digits in pass A
+35 8 .12810    # printer mark after last digit in pass A

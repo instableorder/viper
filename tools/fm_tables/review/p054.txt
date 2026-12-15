@@ -1,0 +1,3 @@
+# TP-1538 Table III, CX(alpha,beta,dh=10), PDF page 54. Decisions from the zoomed cell images.
+35 8 .06180    # printer mark after last digit in pass A (seen on the page image)
+9 9 -.04550    # minus present under a ruled guide line

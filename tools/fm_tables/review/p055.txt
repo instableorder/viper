@@ -1,0 +1,21 @@
+# TP-1538 Table III, CX(alpha,beta,dh=25), PDF page 55. Decisions from the zoomed cell images.
+# This page has hand-ruled guide lines through many rows; pass A loses minus signs and digits under them.
+3 3 -.14080   # image reads this value; ruled guide line through the cell in pass A
+3 6 -.13240   # image reads this value; ruled guide line through the cell in pass A
+3 8 -.12120   # image reads this value; ruled guide line through the cell in pass A
+7 8 -.10260   # image reads this value; ruled guide line through the cell in pass A
+9 4 -.10240   # image reads this value; ruled guide line through the cell in pass A
+9 5 -.10030   # image reads this value; ruled guide line through the cell in pass A
+9 6 -.09860   # image reads this value; ruled guide line through the cell in pass A
+9 7 -.09430   # image reads this value; ruled guide line through the cell in pass A
+9 8 -.08770   # image reads this value; ruled guide line through the cell in pass A
+9 9 -.07990   # image reads this value; ruled guide line through the cell in pass A
+11 5 -.06690   # image reads this value; ruled guide line through the cell in pass A
+13 5 -.02360   # image reads this value; ruled guide line through the cell in pass A
+15 2 .01310   # image reads this value; ruled guide line through the cell in pass A
+15 6 .01710   # image reads this value; ruled guide line through the cell in pass A
+15 7 .01890   # image reads this value; ruled guide line through the cell in pass A
+15 8 .01710   # image reads this value; ruled guide line through the cell in pass A
+21 3 .03890   # image reads this value; ruled guide line through the cell in pass A
+27 8 .04280   # image reads this value; ruled guide line through the cell in pass A
+27 9 .04500   # image reads this value; ruled guide line through the cell in pass A
