@@ -35,7 +35,7 @@ from viper_terrain.tilefile import QUANTUM, encode, quantize  # noqa: E402,F401
 from viper_terrain.tiling import BLOCKS, Rect, TileKey, cover  # noqa: E402
 
 # Source table rows. Tiles name their sources by these ids (DR-12 provenance).
-SRC_DEM13, SRC_DEM1M, SRC_GEOID, SRC_WORLDCOVER, SRC_RUNWAYS, SRC_NAIP = range(6)
+SRC_DEM13, SRC_DEM1M, SRC_GEOID, SRC_WORLDCOVER, SRC_RUNWAYS, SRC_NAIP, SRC_S2 = range(7)
 SOURCE_INFO = {
     SRC_DEM13: ("USGS 3DEP 1/3 arc-second DEM", "https://www.usgs.gov/3d-elevation-program", "Public domain (U.S. Geological Survey)"),
     SRC_DEM1M: ("USGS 3DEP 1 m DEM", "https://www.usgs.gov/3d-elevation-program", "Public domain (U.S. Geological Survey)"),
@@ -43,6 +43,7 @@ SOURCE_INFO = {
     SRC_WORLDCOVER: ("ESA WorldCover 10 m 2021 v200", "https://esa-worldcover.org/", "CC BY 4.0, (c) ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"),
     SRC_RUNWAYS: ("FAA airport data (5010/NASR) runway thresholds", "https://www.faa.gov/airports/airport_safety/airportdata_5010", "Public domain (FAA)"),
     SRC_NAIP: ("USDA NAIP aerial imagery via Microsoft Planetary Computer", "https://naip-usdaonline.hub.arcgis.com/", "Public domain (USDA Farm Service Agency)"),
+    SRC_S2: ("Copernicus Sentinel-2 L2A true colour (fill where NAIP has none), AWS Open Data", "https://registry.opendata.aws/sentinel-2-l2a-cogs/", "Free and open (Copernicus Sentinel data legal notice): Contains modified Copernicus Sentinel data [year]"),
 }
 
 _inputs: heights.Inputs | None = None
@@ -219,9 +220,9 @@ def bake(cfg: dict, cfg_path: Path, out: Path, cache: sources.Cache, jobs: int, 
             _write_level(pool, out, mos, db, rect.keys(), sorted(base_src + lc_src))
 
     image_rects: list[Rect] = []
-    naip_recs: list[dict] = []
+    image_recs: dict[int, list[dict]] = {}
     if not skip_imagery and cfg.get("imagery", {}).get("region"):
-        image_rects, naip_recs = bake_imagery(cfg, cache, out, jobs)
+        image_rects, image_recs = bake_imagery(cfg, cache, out, jobs)
 
     # --- index and manifest ------------------------------------------------------
     hmin = int(base.q.min())
@@ -253,7 +254,7 @@ def bake(cfg: dict, cfg_path: Path, out: Path, cache: sources.Cache, jobs: int, 
         "config_sha256": hashlib.sha256(cfg_path.read_bytes()).hexdigest(),
         "sources": [
             {"id": sid, "title": title, "url": url, "licence": lic,
-             "files": [r.__dict__ for r in recs.get(sid, [])] + (naip_recs if sid == SRC_NAIP else [])}
+             "files": [r.__dict__ for r in recs.get(sid, [])] + image_recs.get(sid, [])}
             for sid, (title, url, lic) in SOURCE_INFO.items()
         ],
         "geoid": {"model": "GEOID18", "note": "h_ellipsoid = H_NAVD88 + N; NAD83(2011) treated as WGS-84"},
@@ -304,7 +305,8 @@ class _LazyRaster:
 def bake_imagery(cfg: dict, cache: sources.Cache, out: Path, jobs: int):
     t = cfg["theatre"]
     im = cfg["imagery"]
-    rects, recs = [], []
+    rects: list[Rect] = []
+    recs: dict[int, list[dict]] = {}
     region_tiles: dict[TileKey, bool] = {}
     for reg in im["region"]:
         s = reg.get("south", t["south"]); n = reg.get("north", t["north"])
@@ -312,20 +314,37 @@ def bake_imagery(cfg: dict, cache: sources.Cache, out: Path, jobs: int):
         rect = cover(reg["level"], s, n, w, e)
         years = sorted({p.split(":")[1] for p in im["prefer"]})
         raw = imagery.item_list_cached(cache, [w, s, e, n], years)
-        items = imagery.pick_items(raw, im["prefer"])
-        log(f"imagery '{reg['name']}': level {rect.z}, {rect.count} tiles, {len(items)} NAIP items at 1/{reg['overview']}")
+        items = [it for it in imagery.pick_items(raw, im["prefer"]) if it.id not in set(im.get("exclude", []))]
+        factor = {it.id: reg["overview"] for it in items}
+        s2 = im.get("sentinel2")
+        if s2 and reg.get("sentinel2_fill"):
+            scenes = imagery.s2_scenes_cached(cache, s2["tiles"], s2["year"], s2["months"])
+            fill = imagery.pick_s2(scenes, len(im["prefer"]), tuple(s2.get("colour", ())))
+            items += fill
+            factor.update({it.id: s2.get("overview", 1) for it in fill})
+        log(f"imagery '{reg['name']}': level {rect.z}, {rect.count} tiles, "
+            f"{sum(it.state != 's2' for it in items)} NAIP items at 1/{reg['overview']}, "
+            f"{sum(it.state == 's2' for it in items)} Sentinel-2 scenes")
         files = {}
         # Full-resolution copies are large: fewer at once keeps memory bounded.
-        with cf.ThreadPoolExecutor(8 if reg["overview"] >= 4 else 2) as ex:
-            futs = {ex.submit(imagery.reduced_copy, cache, it, reg["overview"]): it for it in items}
+        with cf.ThreadPoolExecutor(8 if min(factor.values()) >= 4 else 2) as ex:
+            futs = {ex.submit(imagery.reduced_copy, cache, it, factor[it.id]): it for it in items}
             for k, f in enumerate(cf.as_completed(futs)):
                 files[futs[f].id] = f.result()
                 if (k + 1) % 50 == 0:
                     log(f"  fetched {k + 1}/{len(items)}")
+        if s2 and reg.get("sentinel2_fill") and s2.get("min_chroma"):
+            # Washed-out NAIP quads (see imagery.mean_chroma) give way to
+            # Sentinel-2 where a fill scene covers the whole quad.
+            fill_boxes = [it.bbox for it in items if it.state == "s2"]
+            grey = {it.id for it in items if it.state != "s2" and imagery.inside_any(it.bbox, fill_boxes)
+                    and imagery.mean_chroma(files[it.id]) < s2["min_chroma"]}
+            items = [it for it in items if it.id not in grey]
+            log(f"  {len(grey)} washed-out NAIP items replaced by Sentinel-2")
         for it in items:
-            r = cache.records[f"naip/{it.state}/{it.year}/{it.id}_r{reg['overview']}.tif"]
-            recs.append({"id": it.id, "datetime": it.datetime, "url": it.href, "overview": reg["overview"],
-                         "sha256": r.sha256})
+            r = cache.records[imagery.item_rel(it, factor[it.id])]
+            recs.setdefault(SRC_S2 if it.state == "s2" else SRC_NAIP, []).append(
+                {"id": it.id, "datetime": it.datetime, "url": it.href, "overview": factor[it.id], "sha256": r.sha256})
         jobs_list = []
         # Blocks of 16 x 16 tiles keep each worker on the same NAIP files.
         for key in sorted(rect.keys(), key=lambda k: (k.y // 16, k.x // 16, k.y, k.x)):

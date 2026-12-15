@@ -13,3 +13,4 @@ source 2 NOAA NGS GEOID18 (PROJ-data us_noaa_g2018u0) | https://geodesy.noaa.gov
 source 3 ESA WorldCover 10 m 2021 v200 | https://esa-worldcover.org/ | CC BY 4.0, (c) ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium
 source 4 FAA airport data (5010/NASR) runway thresholds | https://www.faa.gov/airports/airport_safety/airportdata_5010 | Public domain (FAA)
 source 5 USDA NAIP aerial imagery via Microsoft Planetary Computer | https://naip-usdaonline.hub.arcgis.com/ | Public domain (USDA Farm Service Agency)
+source 6 Copernicus Sentinel-2 L2A true colour (fill where NAIP has none), AWS Open Data | https://registry.opendata.aws/sentinel-2-l2a-cogs/ | Free and open (Copernicus Sentinel data legal notice): Contains modified Copernicus Sentinel data [year]

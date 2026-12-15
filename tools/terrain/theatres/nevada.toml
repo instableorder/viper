@@ -59,10 +59,21 @@ width_ft = 150
 prefer = ["nv:2024", "nv:2022", "ca:2024", "ca:2022", "az:2025", "az:2023", "az:2021"]
 pyramid_min_level = 8
 
+[imagery.sentinel2]
+# NAIP is not flown over the Nevada Test and Training Range. These MGRS tiles
+# cover it; the clearest complete summer 2024 scene of each fills the gap.
+tiles = ["11SMB", "11SNA", "11SNB", "11SPA", "11SPB"]
+year = 2024
+months = [5, 6, 7, 8, 9]
+overview = 1                      # full 10 m
+min_chroma = 14                   # NAIP quads greyer than this are replaced (see imagery.mean_chroma)
+colour = [0.681, 25.1, 0.641, 42.8, 0.669, 37.4]  # R, G, B gain/offset to NAIP (least squares over 160k NAIP 2024 overlap samples)
+
 [[imagery.region]]
 name = "theatre"                  # about 4.8 m by 3.9 m per pixel
 level = 14
 overview = 8                      # read NAIP at 1/8 resolution (4.8 m)
+sentinel2_fill = true
 
 [[imagery.region]]
 name = "las-vegas"                # about 1.2 m by 1.0 m per pixel

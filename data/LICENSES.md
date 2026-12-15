@@ -23,6 +23,7 @@ Expected sources for Phase 1 (rows are added when the files land):
 | Flight model tables (M3) | NASA TP-1538, https://ntrs.nasa.gov/citations/19800005879 | US Government work, public use permitted |
 | Terrain elevation (M4) | USGS 3DEP, https://www.usgs.gov/3d-elevation-program | Public domain |
 | Terrain imagery (M4) | USDA NAIP, https://naip-usdaonline.hub.arcgis.com/ (read from Microsoft Planetary Computer's copy) | Public domain |
+| Terrain imagery fill where NAIP has none (M4) | Copernicus Sentinel-2 L2A true colour, AWS Open Data copy https://registry.opendata.aws/sentinel-2-l2a-cogs/ | Free and open (Copernicus Sentinel data legal notice), attribution: "Contains modified Copernicus Sentinel data 2024" |
 | Geoid for NAVD88 to ellipsoid heights (M4) | NOAA NGS GEOID18, https://geodesy.noaa.gov/GEOID/GEOID18/ (PROJ-data grid us_noaa_g2018u0) | Public domain |
 | Land cover for surface materials (M4) | ESA WorldCover 10 m 2021 v200, https://esa-worldcover.org/ | CC BY 4.0, attribution: "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium" |
 | Runway thresholds (M4) | FAA airport data (5010/NASR), https://www.faa.gov/airports/airport_safety/airportdata_5010 | Public domain |

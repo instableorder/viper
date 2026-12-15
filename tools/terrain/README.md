@@ -28,14 +28,17 @@ heights only (a few minutes).
 | Surface material | ESA WorldCover 10 m 2021 v200, `esa-worldcover.s3.eu-central-1.amazonaws.com` | CC BY 4.0 (attribution below) |
 | Runways | FAA 5010 threshold positions and elevations (config file) | Public domain |
 | Imagery | USDA NAIP, cloud-optimised copies on Microsoft Planetary Computer | Public domain |
+| Imagery fill | Copernicus Sentinel-2 L2A true colour (`TCI`), `sentinel-cogs.s3.us-west-2.amazonaws.com` | Free and open, attribution below |
 
 WorldCover attribution: © ESA WorldCover project 2021 / Contains modified
 Copernicus Sentinel data (2021) processed by ESA WorldCover consortium.
+Sentinel-2 attribution: Contains modified Copernicus Sentinel data 2024.
 
 Every input file is recorded in the output's `manifest.json` with its URL,
 size, SHA-256, Last-Modified and ETag; every height tile names the sources it
-was built from (rows of the `source` table in `theatre.vtx`). NAIP items are
-recorded by STAC id, date and the SHA-256 of the reduced copy the bake used.
+was built from (rows of the `source` table in `theatre.vtx`). NAIP items and
+Sentinel-2 scenes are recorded by id, date and the SHA-256 of the copy the
+bake used.
 
 ## What the bake does
 
@@ -60,7 +63,15 @@ recorded by STAC id, date and the SHA-256 of the reduced copy the bake used.
 6. **Imagery.** NAIP at about 4.8 m for the theatre (level 14), 1.2 m over
    the Las Vegas valley (level 16) and 0.6 m over Nellis (level 17), as
    256 x 256 JPEG tiles, plus a pyramid down to level 8. Only the needed
-   overview of each NAIP file is downloaded. No colour balancing yet.
+   overview of each NAIP file is downloaded. No colour balancing between
+   NAIP quads yet.
+7. **Sentinel-2 fill.** NAIP is not flown over the Nevada Test and Training
+   Range, and the quads around it were delivered washed out to near grey.
+   There the theatre region uses Sentinel-2 true colour at 10 m: per MGRS tile
+   the clearest complete scene of summer 2024, mapped to NAIP colours with a
+   per-band gain and offset fitted on overlap samples (config
+   `imagery.sentinel2`). A NAIP quad whose mean chroma is below
+   `min_chroma` gives way to Sentinel-2 where a fill scene covers it.
 
 ## Format
 

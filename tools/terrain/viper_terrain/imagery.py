@@ -9,7 +9,8 @@ re-bake never downloads again.
 Mosaic rule: items are ranked by the configured state/year preference, then
 by id; for each pixel the first item with a non-black sample wins. Pixels are
 sampled bilinearly in the item's UTM grid at the pixel centre. Imagery is RGB
-only (the NIR band is dropped) and not colour balanced yet.
+only (the NIR band is dropped); NAIP quads are not colour balanced yet.
+Sentinel-2 fills the gaps NAIP leaves (see the end of this file).
 """
 from __future__ import annotations
 
@@ -37,6 +38,10 @@ class Item:
     epsg: int
     bbox: list[float]
     rank: int
+    # Per-band linear colour map (r_gain, r_off, g_gain, g_off, b_gain, b_off)
+    # applied when sampling; empty = as stored. Used to bring Sentinel-2
+    # true colour close to NAIP.
+    colour: tuple = ()
 
 
 def pick_items(raw: list[dict], prefer: list[str]) -> list[Item]:
@@ -60,10 +65,17 @@ def pick_items(raw: list[dict], prefer: list[str]) -> list[Item]:
     return sorted(best.values(), key=lambda i: (i.rank, i.id))
 
 
+def item_rel(item: Item, factor: int) -> str:
+    """Cache path of an item's reduced copy."""
+    if item.state == "s2":
+        return f"s2/{item.id[4:9]}/{item.id}_r{factor}.tif"
+    return f"naip/{item.state}/{item.year}/{item.id}_r{factor}.tif"
+
+
 def reduced_copy(cache: sources.Cache, item: Item, factor: int) -> Path:
     """Cached RGB copy of an item at 1/factor resolution (an overview level)."""
     import rasterio
-    rel = f"naip/{item.state}/{item.year}/{item.id}_r{factor}.tif"
+    rel = item_rel(item, factor)
     rec = cache.records.get(rel)
     dest = cache.root / rel
     if rec and dest.exists():
@@ -71,9 +83,11 @@ def reduced_copy(cache: sources.Cache, item: Item, factor: int) -> Path:
     if cache.offline:
         raise FileNotFoundError(f"{rel} not in cache and --offline given")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    url = "/vsicurl/" + item.href + "?" + sources.naip_token()
+    url = "/vsicurl/" + item.href
+    if item.state != "s2":
+        url += "?" + sources.naip_token()
     env = {"GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR", "GDAL_HTTP_MAX_RETRY": "5", "GDAL_HTTP_RETRY_DELAY": "2",
-           "GDAL_CACHEMAX": "256"}
+           "GDAL_CACHEMAX": 256}
     from rasterio.windows import Window
     tmp = dest.with_suffix(".part.tif")
     with rasterio.Env(**env), rasterio.open(url) as ds:
@@ -151,6 +165,10 @@ def bake_tile_rgb(key: TileKey, items: list[Item], rasters: dict[str, ItemRaster
             continue
         todo = ~have
         vals, ok = rasters[it.id].sample(LON[todo], LAT[todo])
+        if it.colour:
+            g = np.array(it.colour[0::2], np.float64)
+            o = np.array(it.colour[1::2], np.float64)
+            vals = vals * g + o
         idx = np.flatnonzero(todo.ravel())[ok]
         rgb.reshape(-1, 3)[idx] = vals[ok]
         have.ravel()[idx] = True
@@ -199,3 +217,59 @@ def item_list_cached(cache: sources.Cache, bbox: list[float], years: list[str]) 
     p.write_text(json.dumps(raw, indent=1))
     cache.put(rel, sources.PC_STAC, p)
     return raw
+
+
+# --- Sentinel-2 fill where NAIP has no imagery -------------------------------
+#
+# NAIP is not flown over some restricted areas (in Nevada the test and
+# training range). There the theatre region falls back to Sentinel-2 L2A
+# true colour (10 m, Copernicus data, free and open). Per MGRS tile the
+# clearest complete scene of the configured months wins (nodata <= 0.5 %,
+# then lowest cloud cover, then id); if no complete scene exists the next
+# clearest one is added to fill the swath edge.
+
+
+def s2_scenes_cached(cache: sources.Cache, tiles: list[str], year: int, months: list[int]) -> list[dict]:
+    rel = f"s2/scenes_{'_'.join(sorted(tiles))}_{year}_{'_'.join(str(m) for m in months)}.json"
+    p = cache.root / rel
+    if p.exists():
+        return json.loads(p.read_text())
+    if cache.offline:
+        raise FileNotFoundError(f"{rel} not in cache and --offline given")
+    raw = [sc for t in sorted(tiles) for sc in sources.s2_scenes(t, year, months)]
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(raw, indent=1))
+    cache.put(rel, sources.S2_COGS, p)
+    return raw
+
+
+def pick_s2(scenes: list[dict], rank: int, colour: tuple) -> list[Item]:
+    out = []
+    for tile in sorted({sc["tile"] for sc in scenes}):
+        cand = sorted((sc for sc in scenes if sc["tile"] == tile),
+                      key=lambda sc: (sc["nodata"] > 0.5, sc["cloud"], sc["id"]))
+        chosen = cand[:1] if cand and cand[0]["nodata"] <= 0.5 else cand[:2]
+        for sc in chosen:
+            out.append(Item(sc["id"], sc["href"], sc["datetime"], sc["datetime"][:4], "s2", sc["epsg"],
+                            sc["bbox"], rank, tuple(colour)))
+    return out
+
+
+def mean_chroma(path: Path) -> float:
+    """Mean (max - min) over RGB of a 96 x 96 preview of an item, nodata excluded.
+
+    NAIP quads around the Nevada test range were delivered washed out to
+    near grey (about 2-10, against 15-40 for normal desert imagery).
+    """
+    import rasterio
+    with rasterio.open(path) as d:
+        a = d.read([1, 2, 3], out_shape=(3, 96, 96)).astype(np.float64)
+    m = a.sum(0) > 0
+    return float((a.max(0) - a.min(0))[m].mean()) if m.any() else 0.0
+
+
+def inside_any(bbox: list[float], others: list[list[float]]) -> bool:
+    """Whether every corner of bbox lies in one of the other boxes."""
+    w, s, e, n = bbox
+    return all(any(o[0] <= x <= o[2] and o[1] <= y <= o[3] for o in others)
+               for x, y in ((w, s), (w, n), (e, s), (e, n)))

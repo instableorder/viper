@@ -65,7 +65,7 @@ VIPER_TEST("terrain: test theatre opens with sources and levels") {
     CHECK(t.sim_level() == 12);
     CHECK(t.sim_levels().size() == 2);
     CHECK(!t.sim_levels().empty() && t.sim_levels().front() == 15);
-    CHECK(t.sources().size() == 6);
+    CHECK(t.sources().size() == 7);
     CHECK(t.geoid().rows > 2);
 }
 
