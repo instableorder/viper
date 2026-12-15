@@ -19,7 +19,10 @@ Controls for the pilot (M6, DR-02 commands, DR-08 recordings).
     independent of the devices.
 * `viper_input_sdl` (built with the window): SDL3 raw joysticks with
   hot-plug, and the keyboard by scancode. Joystick events are read even
-  without window focus.
+  without window focus. In `viper` the sim thread reads the joysticks
+  (`SDL_UpdateJoysticks`, then only the joystick events) right before each
+  400 Hz tick, so an axis move reaches a tick within 2.5 ms at any frame
+  rate; the main thread takes the other events (window, keyboard).
 
 `apps/input_probe` (`viper_input_probe`) lists the connected devices with
 their ids and prints every axis, button and hat change: the quickest way to

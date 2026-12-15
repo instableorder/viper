@@ -2,6 +2,14 @@
 // the keyboard, with the binding screen; the numbers are shown in the debug
 // overlay until M5 draws the world and the HUD. --testbed runs the M2 world.
 //
+// Threads: the sim runs on its own thread (platform::SimThread), woken for
+// every 400 Hz tick whatever the frame rate. It reads the joysticks itself
+// (SDL_UpdateJoysticks, then the joystick events) right before each tick, so
+// an axis move reaches the flight controls within one tick (2.5 ms). The main
+// thread pumps the window and keyboard events, and renders. One mutex guards
+// the world, the input state and the stats; the main thread holds it to handle
+// events and to build the overlay and the debug UI, never across a present.
+//
 //   viper [options]
 //     --testbed            the M2 testbed world (1,000 dummy aircraft) instead
 //     --data DIR           data directory (default: the source tree's data/)
@@ -36,6 +44,7 @@
 #include <viper/input/mapper.hpp>
 #include <viper/input/sdl_input.hpp>
 #include <viper/platform/platform.hpp>
+#include <viper/platform/sim_thread.hpp>
 #include <viper/platform/window.hpp>
 #include <viper/render/renderer.hpp>
 #include <viper/sim/console.hpp>
@@ -48,12 +57,15 @@
 
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -200,7 +212,10 @@ struct OverlayStats {
 };
 
 // Input-to-tick latency (M6 acceptance: under 5 ms): from the SDL timestamp
-// of the oldest input event a tick consumed to the start of that tick.
+// of the oldest input event a tick consumed to the start of that tick. On
+// Linux SDL stamps joystick events with the kernel's event time, so this
+// includes the wait until the sim thread reads the device. Also shown: how
+// late the sim thread woke past its deadline (OS timer jitter).
 struct LatencyStats {
     std::uint64_t count = 0;
     double sum_ms = 0.0;
@@ -208,6 +223,8 @@ struct LatencyStats {
     double mean_shown = 0.0;
     double max_shown = 0.0;
     std::uint64_t count_shown = 0;
+    double wake_late_mean_shown = 0.0;
+    double wake_late_max_shown = 0.0;
     double window_start = 0.0;
 
     void add(double ms) {
@@ -215,25 +232,40 @@ struct LatencyStats {
         sum_ms += ms;
         max_ms = std::max(max_ms, ms);
     }
-    // Every 5 s: publish and log the window, then start a new one.
-    void update(double now) {
+    // Every 5 s: publish and log the window, then start a new one. Call
+    // with the sim thread's mutex held.
+    void update(double now, platform::SimThread& sim_thread) {
         if (now - window_start < 5.0) {
             return;
+        }
+        const platform::SimThread::Stats wake = sim_thread.take_stats();
+        if (wake.wakes > 0) {
+            wake_late_mean_shown =
+                static_cast<double>(wake.sum_late_ns) * 1e-6 / static_cast<double>(wake.wakes);
+            wake_late_max_shown = static_cast<double>(wake.max_late_ns) * 1e-6;
         }
         if (count > 0) {
             mean_shown = sum_ms / static_cast<double>(count);
             max_shown = max_ms;
             count_shown = count;
             VIPER_LOG_INFO("input",
-                           "latency event->tick: mean {:.2f} ms, max {:.2f} ms over {} ticks",
-                           mean_shown, max_shown, count);
+                           "latency event->tick: mean {:.2f} ms, max {:.2f} ms over {} ticks; "
+                           "sim thread woke late by {:.3f} ms mean, {:.3f} ms max",
+                           mean_shown, max_shown, count, wake_late_mean_shown, wake_late_max_shown);
         }
         *this = LatencyStats{.mean_shown = mean_shown,
                              .max_shown = max_shown,
                              .count_shown = count_shown,
+                             .wake_late_mean_shown = wake_late_mean_shown,
+                             .wake_late_max_shown = wake_late_max_shown,
                              .window_start = now};
     }
 };
+
+// SDL's joystick events (axis, ball, hat, buttons, added, removed, battery,
+// update complete); the sim thread takes these, the main thread the rest.
+constexpr Uint32 kFirstJoystickEvent = SDL_EVENT_JOYSTICK_AXIS_MOTION;
+constexpr Uint32 kLastJoystickEvent = SDL_EVENT_GAMEPAD_AXIS_MOTION - 1;
 
 std::string axis_text(double v) {
     return std::format("{:+.2f}", v);
@@ -329,7 +361,11 @@ int main(int argc, char** argv) {
         recorder = std::make_unique<sim::Recorder>(world, platform::platform_tag());
     }
 
-    platform::FixedStepClock clock;
+    // The sim thread; its body is set below and it starts right before the
+    // main loop. Everything the body touches is guarded by its mutex.
+    std::function<void(const platform::SimThread::Wake&)> sim_body;
+    platform::SimThread sim_thread{[&](const platform::SimThread::Wake& w) { sim_body(w); }};
+    platform::FixedStepClock& clock = sim_thread.clock();  // only with the mutex held
     sim::PresentationBuffer<testbed::PlayerView> player;
     sim::PresentationBuffer<flight::JetView> jet;
     const auto reset_views = [&] {
@@ -416,7 +452,6 @@ int main(int argc, char** argv) {
     double throttle = 0.0;  // the testbed player starts at idle
     std::size_t next_test_step = 0;
     const double start_s = platform::seconds_since_start();
-    std::uint64_t last_ns = platform::monotonic_ns();
     std::uint64_t frames = 0;
 
     const auto submit = [&](sim::CommandType type, double value) {
@@ -426,6 +461,7 @@ int main(int argc, char** argv) {
     // Read the controls for the next tick and queue their commands. Returns
     // the SDL timestamp of the oldest input event behind them (0 if none).
     std::vector<sim::Command> commands;
+    std::vector<std::size_t> local_actions;  // UI actions for the main thread
     const auto sample_input = [&](double dt) -> std::uint64_t {
         if (devices->generation() != attached_generation) {
             attached_generation = devices->generation();
@@ -442,8 +478,8 @@ int main(int argc, char** argv) {
                     clock.set_paused(!clock.paused());
                     VIPER_LOG_INFO("app", "{}", clock.paused() ? "paused" : "running");
                     break;
-                case flight::action::kConsole: ui.toggle_console(); break;
-                case flight::action::kBindingScreen: binding_screen->toggle(); break;
+                case flight::action::kConsole:
+                case flight::action::kBindingScreen: local_actions.push_back(e.action); break;
                 default: break;
             }
         }
@@ -456,12 +492,67 @@ int main(int argc, char** argv) {
         return commands.empty() ? 0 : oldest;
     };
 
+    // Sim thread body: read the joysticks, then run the ticks owed, each
+    // with the controls read right before it.
+    sim_body = [&](const platform::SimThread::Wake& w) {
+        profiler.record_dropped(w.dropped);
+        if (devices) {
+            SDL_UpdateJoysticks();
+            std::array<SDL_Event, 64> joystick_events{};
+            int n = 0;
+            while ((n = SDL_PeepEvents(joystick_events.data(),
+                                       static_cast<int>(joystick_events.size()), SDL_GETEVENT,
+                                       kFirstJoystickEvent, kLastJoystickEvent)) > 0) {
+                for (int i = 0; i < n; ++i) {
+                    devices->handle_event(joystick_events[static_cast<std::size_t>(i)], false);
+                }
+            }
+        }
+        for (std::uint32_t i = 0; i < w.ticks; ++i) {
+            if (game) {
+                if (const std::uint64_t oldest = sample_input(sim::kTickSeconds); oldest != 0) {
+                    const std::uint64_t now = SDL_GetTicksNS();
+                    latency.add(now > oldest ? static_cast<double>(now - oldest) * 1e-6 : 0.0);
+                }
+            }
+            const std::uint64_t t0 = platform::monotonic_ns();
+            world.step();
+            const std::uint64_t dt = platform::monotonic_ns() - t0;
+            profiler.record_tick(dt);
+            stats.tick(static_cast<double>(dt) * 1e-6);
+            if (game) {
+                jet.publish(game->view(world));
+            } else {
+                player.publish(testbed::player_view(world));
+            }
+        }
+        if (game && w.ticks == 0) {
+            // No tick owed (paused, or a poll-only wake): still read the
+            // controls, so pause and the binding screen work; commands queue
+            // for the next tick.
+            (void)sample_input(0.0);
+        }
+    };
+
+    // Main-thread events: everything but the joysticks, which the sim
+    // thread takes (testbed: no joysticks are opened, so take everything).
+    const auto next_event = [&](SDL_Event& ev) {
+        if (!devices) {
+            return SDL_PollEvent(&ev);
+        }
+        return SDL_PeepEvents(&ev, 1, SDL_GETEVENT, SDL_EVENT_FIRST, kFirstJoystickEvent - 1) > 0 ||
+               SDL_PeepEvents(&ev, 1, SDL_GETEVENT, kLastJoystickEvent + 1, SDL_EVENT_LAST) > 0;
+    };
+
+    sim_thread.start();
     while (!quit) {
         VIPER_PROFILE_FRAME();
         const std::uint64_t frame_start = platform::monotonic_ns();
 
+        SDL_PumpEvents();
+        std::unique_lock lock{sim_thread.mutex()};
         SDL_Event ev;
-        while (SDL_PollEvent(&ev)) {
+        while (next_event(ev)) {
             if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
                 (ev.key.key == SDLK_GRAVE || ev.key.key == SDLK_F1)) {
                 ui.toggle_console();
@@ -520,6 +611,16 @@ int main(int argc, char** argv) {
             }
         }
 
+        if (devices) {
+            for (const std::size_t action : local_actions) {
+                if (action == flight::action::kConsole) {
+                    ui.toggle_console();
+                } else if (action == flight::action::kBindingScreen) {
+                    binding_screen->toggle();
+                }
+            }
+            local_actions.clear();
+        }
         const double now_s = platform::seconds_since_start();
         if (o.self_test && next_test_step < std::size(kSelfTest) &&
             now_s - start_s >= kSelfTest[next_test_step].first) {
@@ -547,38 +648,13 @@ int main(int argc, char** argv) {
             quit = true;
         }
 
-        // Fixed-step sim: run the ticks owed, publish presentation state.
-        const std::uint64_t now_ns = platform::monotonic_ns();
-        const auto adv = clock.advance(now_ns - last_ns);
-        last_ns = now_ns;
-        profiler.record_dropped(adv.dropped);
-        for (std::uint32_t i = 0; i < adv.ticks; ++i) {
-            if (game) {
-                if (const std::uint64_t oldest = sample_input(sim::kTickSeconds); oldest != 0) {
-                    const std::uint64_t now = SDL_GetTicksNS();
-                    latency.add(now > oldest ? static_cast<double>(now - oldest) * 1e-6 : 0.0);
-                }
-            }
-            const std::uint64_t t0 = platform::monotonic_ns();
-            world.step();
-            const std::uint64_t dt = platform::monotonic_ns() - t0;
-            profiler.record_tick(dt);
-            stats.tick(static_cast<double>(dt) * 1e-6);
-            if (game) {
-                jet.publish(game->view(world));
-            } else {
-                player.publish(testbed::player_view(world));
-            }
-        }
-        if (game && adv.ticks == 0) {
-            // No tick this frame (paused, or a fast frame): still read the
-            // controls, so pause and the binding screen work; commands queue
-            // for the next tick.
-            (void)sample_input(0.0);
-        }
+        lock.unlock();
 
-        // Render: interpolate between the last two ticks.
+        // Render: interpolate between the last two ticks. The lock is held
+        // while the overlay and the debug UI are built, not across the present.
         if (renderer->begin_frame()) {
+            lock.lock();
+            const double alpha = sim_thread.alpha(platform::monotonic_ns());
             std::vector<std::pair<std::string, std::string>> overlay{
                 {"sim",
                  std::format("tick {}  t {:.2f} s{}", world.tick(), sim::seconds(world.tick()),
@@ -591,7 +667,7 @@ int main(int argc, char** argv) {
                                       stats.frame_ms_peak, stats.fps)},
             };
             if (game) {
-                const flight::JetView v = jet.interpolated(adv.alpha);
+                const flight::JetView v = jet.interpolated(alpha);
                 const auto& d = v.data;
                 constexpr double kDeg = 57.29577951308232;
                 overlay.emplace_back("flight",
@@ -630,8 +706,12 @@ int main(int argc, char** argv) {
                     "input",
                     std::format("{} device(s); latency {:.2f} ms mean, {:.2f} max (5 s)",
                                 devices->devices().size(), latency.mean_shown, latency.max_shown));
+                overlay.emplace_back(
+                    "sim thread",
+                    std::format("wakes late {:.3f} ms mean, {:.3f} max (5 s)",
+                                latency.wake_late_mean_shown, latency.wake_late_max_shown));
             } else {
-                const testbed::PlayerView pv = player.interpolated(adv.alpha);
+                const testbed::PlayerView pv = player.interpolated(alpha);
                 const sim::geo::Geodetic g = sim::geo::to_geodetic(pv.ecef);
                 overlay.emplace_back("entities", std::format("{}", world.ecs().alive_count()));
                 overlay.emplace_back(
@@ -652,6 +732,7 @@ int main(int argc, char** argv) {
             if (binding_screen) {
                 binding_screen->draw(frame);
             }
+            lock.unlock();
             renderer->end_frame({0.05F, 0.09F, 0.16F, 1.0F});
             ++frames;
         } else {
@@ -659,12 +740,14 @@ int main(int argc, char** argv) {
         }
 
         const std::uint64_t frame_ns = platform::monotonic_ns() - frame_start;
+        lock.lock();
         profiler.record_frame(frame_ns);
         stats.frame(static_cast<double>(frame_ns) * 1e-6);
         stats.update(now_s);
-        latency.update(now_s);
+        latency.update(now_s, sim_thread);
         (void)profiler.maybe_report(platform::seconds_since_start());
     }
+    sim_thread.stop();
     profiler.report_now(platform::seconds_since_start());
 
     if (recorder) {

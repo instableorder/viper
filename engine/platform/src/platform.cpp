@@ -2,11 +2,25 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <ctime>
 #include <format>
 #include <system_error>
 #include <thread>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+#endif
 
 #ifndef VIPER_PLATFORM_TAG
 #define VIPER_PLATFORM_TAG "unknown"
@@ -77,6 +91,47 @@ double seconds_since_start() noexcept {
 
 void sleep_for_ns(std::uint64_t ns) {
     std::this_thread::sleep_for(std::chrono::nanoseconds{static_cast<std::int64_t>(ns)});
+}
+
+void sleep_until_ns(std::uint64_t deadline_ns) {
+#if defined(_WIN32)
+    // Sleep() and the default timer tick are 1-16 ms; a high-resolution
+    // waitable timer (Windows 10 1803+) wakes within about 0.5 ms.
+    struct Timer {
+        HANDLE handle = CreateWaitableTimerExW(
+            nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        Timer() = default;
+        Timer(const Timer&) = delete;
+        Timer& operator=(const Timer&) = delete;
+        Timer(Timer&&) = delete;
+        Timer& operator=(Timer&&) = delete;
+        ~Timer() {
+            if (handle != nullptr) {
+                CloseHandle(handle);
+            }
+        }
+    };
+    thread_local const Timer timer;
+    const std::uint64_t now = monotonic_ns();
+    if (now >= deadline_ns) {
+        return;
+    }
+    if (timer.handle == nullptr) {
+        sleep_for_ns(deadline_ns - now);
+        return;
+    }
+    LARGE_INTEGER due{};
+    due.QuadPart = -static_cast<LONGLONG>((deadline_ns - now + 99) / 100);  // relative, 100 ns
+    if (SetWaitableTimerEx(timer.handle, &due, 0, nullptr, nullptr, nullptr, 0) != 0) {
+        (void)WaitForSingleObject(timer.handle, INFINITE);
+    } else {
+        sleep_for_ns(deadline_ns - now);
+    }
+#else
+    // steady_clock is CLOCK_MONOTONIC here, so an absolute sleep has no drift.
+    std::this_thread::sleep_until(
+        Clock::time_point{std::chrono::nanoseconds{static_cast<std::int64_t>(deadline_ns)}});
+#endif
 }
 
 std::string local_time_text() {
@@ -213,6 +268,24 @@ FixedStepClock::Advance FixedStepClock::advance(std::uint64_t wall_dt_ns) {
     a.ticks = static_cast<std::uint32_t>(n);
     a.alpha = static_cast<double>(accumulator_ns_) / static_cast<double>(tick_ns_);
     return a;
+}
+
+std::uint64_t FixedStepClock::wall_ns_to_next_tick() const noexcept {
+    if (paused_ || time_scale_ <= 0.0) {
+        return ~std::uint64_t{0};
+    }
+    if (accumulator_ns_ >= tick_ns_) {
+        return 0;
+    }
+    const double owed = static_cast<double>(tick_ns_ - accumulator_ns_) - scale_remainder_ns_;
+    return owed <= 0.0 ? 0 : static_cast<std::uint64_t>(std::ceil(owed / time_scale_));
+}
+
+double FixedStepClock::alpha_after(std::uint64_t wall_ns) const noexcept {
+    const double scaled = paused_ ? 0.0 : static_cast<double>(wall_ns) * time_scale_;
+    const double a = (static_cast<double>(accumulator_ns_) + scale_remainder_ns_ + scaled) /
+                     static_cast<double>(tick_ns_);
+    return std::clamp(a, 0.0, 1.0);
 }
 
 // --- profiler --------------------------------------------------------------------
