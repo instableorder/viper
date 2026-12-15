@@ -57,11 +57,12 @@ const input::ControlSet& control_set() {
 }
 
 std::string_view default_bindings_text() {
-    // Keyboard flying (M6 acceptance: a whole flight without a HOTAS).
+    // Keyboard flying (M6 acceptance: a whole flight without a HOTAS), plus
+    // known HOTAS profiles; a profile whose device is not connected is inert.
     // Arrows: stick, returning to centre when released. Z/X: rudder.
     // Page Up/Down or +/- (keypad): throttle, which stays where it is put.
     return R"(# Viper bindings, format 1 (see engine/input/include/viper/input/bindings.hpp)
-# Keyboard defaults. Add a HOTAS from the binding screen (F2).
+# Keyboard defaults and known HOTAS profiles. Change them in the binding screen (F2).
 
 keyaxis pitch keyboard minus=Up plus=Down rate=1.5 return=3
 keyaxis roll keyboard minus=Left plus=Right rate=2 return=4
@@ -83,6 +84,19 @@ button pause keyboard key=Pause
 button pause keyboard key=P
 button console keyboard key=F1
 button binding_screen keyboard key=F2
+
+# WinWing Orion 2 with the F-16 grips: stick base (pid 0xbeaa) and throttle
+# base II (pid 0xbe68), numbered as SDL reports them on Linux (measured with
+# viper_input_probe, 2026-12-15). Stick: axis 0 roll (+ right), axis 1 pitch
+# (- forward). Throttle: axes 3 and 4 are the two levers (+1 at OFF, idle
+# near +0.87, -1 at full afterburner); buttons 40/41 the gear handle up/down.
+device winwing-stick vid=0x4098 pid=0xbeaa instance=0 name="WinWing Orion Joystick Base 2 + F-16 grip"
+device winwing-throttle vid=0x4098 pid=0xbe68 instance=0 name="WinWing Orion Throttle Base II + F-16 grip"
+axis roll winwing-stick axis=0 deadzone=0.02
+axis pitch winwing-stick axis=1 deadzone=0.02
+axis throttle winwing-throttle axis=3 invert deadzone=0.07 map=0:0,0.8:0.77,1:1
+button gear_up winwing-throttle button=40
+button gear_down winwing-throttle button=41
 )";
 }
 
