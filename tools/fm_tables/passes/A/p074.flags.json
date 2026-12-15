@@ -1,0 +1,37 @@
+{
+ "0,0": {
+  "problem": "no-cell"
+ },
+ "12,1": {
+  "margin": 0.052,
+  "problem": ""
+ },
+ "14,1": {
+  "margin": 0.007,
+  "problem": ""
+ },
+ "17,0": {
+  "margin": 0.06,
+  "problem": ""
+ },
+ "20,4": {
+  "margin": 0.053,
+  "problem": ""
+ },
+ "21,0": {
+  "margin": 0.096,
+  "problem": "dot-misplaced"
+ },
+ "21,9": {
+  "margin": 0.079,
+  "problem": "dot-misplaced"
+ },
+ "24,1": {
+  "margin": 0.026,
+  "problem": ""
+ },
+ "31,6": {
+  "margin": 0.192,
+  "problem": "dot-misplaced"
+ }
+}

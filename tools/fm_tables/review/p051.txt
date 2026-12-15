@@ -1,0 +1,11 @@
+# TP-1538 Table III, CX(alpha,beta,dh=-25), PDF page 51. Decisions from the zoomed cell images.
+3 4 -.18480    # pass B misread 8 as 6; image reads .18480
+9 5 -.10920    # dotted guide line fused with the minus in pass A; image shows minus
+9 6 -.10650    # pass B misread 6 as 4; image reads .10650
+9 7 -.10150    # dotted guide line fused with the minus in pass A; image shows minus
+15 5 .04850    # guide line through last digit in pass A; image reads .04850
+15 9 .03620    # guide line through digits in pass A; image reads .03620
+21 8 .11450    # guide line through digits in pass A; image reads .11450
+21 9 .10500    # guide line through digits in pass A; image reads .10500
+23 1 .16670    # pass A read 6 as 4; image reads .16670
+39 8 .15490    # guide line through last digit in pass A; image reads .15490

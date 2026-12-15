@@ -1,0 +1,250 @@
+{
+ "0,0": {
+  "margin": 0.034,
+  "problem": ""
+ },
+ "0,2": {
+  "margin": 0.106,
+  "problem": "dot-misplaced"
+ },
+ "2,1": {
+  "margin": 0.009,
+  "problem": ""
+ },
+ "2,4": {
+  "margin": 0.087,
+  "problem": "dot-misplaced"
+ },
+ "2,6": {
+  "margin": 0.128,
+  "problem": "dot-misplaced"
+ },
+ "2,7": {
+  "margin": 0.01,
+  "problem": ""
+ },
+ "3,2": {
+  "margin": 0.005,
+  "problem": ""
+ },
+ "3,4": {
+  "margin": 0.106,
+  "problem": "dot-misplaced"
+ },
+ "3,5": {
+  "margin": 0.016,
+  "problem": "dot-misplaced"
+ },
+ "3,6": {
+  "margin": 0.002,
+  "problem": "dot-misplaced"
+ },
+ "3,8": {
+  "margin": 0.001,
+  "problem": "dot-misplaced"
+ },
+ "3,9": {
+  "margin": 0.001,
+  "problem": ""
+ },
+ "4,2": {
+  "margin": 0.164,
+  "problem": "dot-misplaced"
+ },
+ "7,0": {
+  "margin": 0.115,
+  "problem": "dot-misplaced"
+ },
+ "7,5": {
+  "margin": 0.121,
+  "problem": "dot-misplaced"
+ },
+ "9,0": {
+  "margin": 0.112,
+  "problem": "dot-misplaced"
+ },
+ "9,4": {
+  "margin": 0.001,
+  "problem": "dot-misplaced"
+ },
+ "9,5": {
+  "margin": 0.005,
+  "problem": "dot-misplaced"
+ },
+ "9,6": {
+  "margin": 0.006,
+  "problem": ""
+ },
+ "9,8": {
+  "margin": 0.046,
+  "problem": "dot-misplaced"
+ },
+ "9,9": {
+  "margin": 0.015,
+  "problem": "dot-misplaced"
+ },
+ "11,6": {
+  "margin": 0.104,
+  "problem": "dot-misplaced"
+ },
+ "11,8": {
+  "margin": 0.046,
+  "problem": ""
+ },
+ "14,1": {
+  "margin": 0.05,
+  "problem": ""
+ },
+ "14,3": {
+  "margin": 0.073,
+  "problem": "dot-misplaced"
+ },
+ "14,6": {
+  "margin": 0.05,
+  "problem": ""
+ },
+ "15,2": {
+  "margin": 0.01,
+  "problem": ""
+ },
+ "15,3": {
+  "margin": 0.003,
+  "problem": "dot-misplaced"
+ },
+ "15,4": {
+  "margin": 0.0,
+  "problem": "dot-misplaced"
+ },
+ "15,5": {
+  "margin": 0.033,
+  "problem": ""
+ },
+ "15,6": {
+  "margin": 0.029,
+  "problem": "dot-misplaced"
+ },
+ "15,7": {
+  "margin": 0.051,
+  "problem": ""
+ },
+ "16,3": {
+  "margin": 0.198,
+  "problem": "dot-misplaced"
+ },
+ "17,4": {
+  "margin": 0.058,
+  "problem": ""
+ },
+ "17,7": {
+  "margin": 0.056,
+  "problem": ""
+ },
+ "18,0": {
+  "margin": 0.119,
+  "problem": "dot-misplaced"
+ },
+ "20,0": {
+  "margin": 0.131,
+  "problem": "dot-misplaced"
+ },
+ "20,5": {
+  "margin": 0.043,
+  "problem": ""
+ },
+ "20,6": {
+  "margin": 0.013,
+  "problem": ""
+ },
+ "21,0": {
+  "margin": 0.086,
+  "problem": "dot-misplaced"
+ },
+ "21,1": {
+  "margin": 0.05,
+  "problem": ""
+ },
+ "21,2": {
+  "margin": 0.058,
+  "problem": ""
+ },
+ "21,3": {
+  "margin": 0.012,
+  "problem": ""
+ },
+ "21,4": {
+  "margin": 0.007,
+  "problem": "dot-misplaced"
+ },
+ "21,5": {
+  "margin": 0.022,
+  "problem": ""
+ },
+ "21,6": {
+  "margin": 0.011,
+  "problem": "dot-misplaced"
+ },
+ "21,7": {
+  "margin": 0.005,
+  "problem": ""
+ },
+ "21,8": {
+  "margin": 0.016,
+  "problem": "dot-misplaced"
+ },
+ "22,3": {
+  "margin": 0.024,
+  "problem": ""
+ },
+ "22,4": {
+  "margin": 0.166,
+  "problem": "dot-misplaced"
+ },
+ "22,6": {
+  "margin": 0.055,
+  "problem": ""
+ },
+ "22,8": {
+  "margin": 0.04,
+  "problem": ""
+ },
+ "23,3": {
+  "margin": 0.048,
+  "problem": ""
+ },
+ "23,4": {
+  "margin": 0.007,
+  "problem": ""
+ },
+ "23,6": {
+  "margin": 0.037,
+  "problem": "dot-misplaced"
+ },
+ "24,1": {
+  "margin": 0.047,
+  "problem": ""
+ },
+ "25,2": {
+  "margin": 0.127,
+  "problem": "dot-misplaced"
+ },
+ "27,0": {
+  "margin": 0.108,
+  "problem": "dot-misplaced"
+ },
+ "27,1": {
+  "margin": 0.042,
+  "problem": ""
+ },
+ "27,3": {
+  "margin": 0.057,
+  "problem": ""
+ },
+ "27,5": {
+  "margin": 0.014,
+  "problem": "dot-misplaced"
+ },
+ "27,6": {
+  "margin": 0.021,
+  "problem": ""
+ }
+}

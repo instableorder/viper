@@ -30,3 +30,4 @@ Expected sources for Phase 1 (rows are added when the files land):
 
 | Path (relative to `data/`) | Source | Licence | Notes |
 | --- | --- | --- | --- |
+| `fm/tp1538/` | https://ntrs.nasa.gov/citations/19800005879 | US Government work, public use permitted | NASA TP-1538 Tables I, III, VI, transcribed from the scan by `tools/fm_tables`; per-value page and status in each CSV |

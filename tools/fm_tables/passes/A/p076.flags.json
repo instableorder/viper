@@ -1,0 +1,69 @@
+{
+ "0,1": {
+  "problem": "no-cell"
+ },
+ "8,1": {
+  "margin": 0.053,
+  "problem": ""
+ },
+ "9,4": {
+  "problem": "no-cell"
+ },
+ "10,1": {
+  "margin": 0.032,
+  "problem": ""
+ },
+ "11,0": {
+  "margin": 0.003,
+  "problem": ""
+ },
+ "11,3": {
+  "margin": 0.028,
+  "problem": ""
+ },
+ "13,0": {
+  "margin": 0.05,
+  "problem": ""
+ },
+ "13,3": {
+  "margin": 0.028,
+  "problem": ""
+ },
+ "15,1": {
+  "problem": "no-cell"
+ },
+ "15,4": {
+  "problem": "no-cell"
+ },
+ "17,6": {
+  "problem": "no-cell"
+ },
+ "22,0": {
+  "problem": "no-cell"
+ },
+ "25,2": {
+  "margin": 0.12,
+  "problem": "dot-misplaced"
+ },
+ "27,4": {
+  "margin": 0.002,
+  "problem": ""
+ },
+ "30,7": {
+  "problem": "no-cell"
+ },
+ "32,3": {
+  "problem": "no-cell"
+ },
+ "33,1": {
+  "margin": 0.054,
+  "problem": ""
+ },
+ "34,2": {
+  "margin": 0.047,
+  "problem": ""
+ },
+ "35,5": {
+  "problem": "no-cell"
+ }
+}

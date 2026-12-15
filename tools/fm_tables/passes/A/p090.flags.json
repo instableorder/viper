@@ -1,0 +1,50 @@
+{
+ "3,3": {
+  "margin": 0.133,
+  "problem": "dot-misplaced"
+ },
+ "3,6": {
+  "margin": 0.065,
+  "problem": "dot-misplaced"
+ },
+ "3,8": {
+  "margin": 0.014,
+  "problem": ""
+ },
+ "11,1": {
+  "margin": 0.009,
+  "problem": ""
+ },
+ "18,1": {
+  "margin": 0.022,
+  "problem": ""
+ },
+ "27,8": {
+  "margin": 0.033,
+  "problem": ""
+ },
+ "31,8": {
+  "margin": 0.14,
+  "problem": "dot-misplaced"
+ },
+ "33,8": {
+  "margin": 0.123,
+  "problem": "dot-misplaced"
+ },
+ "33,9": {
+  "margin": 0.093,
+  "problem": "dot-misplaced"
+ },
+ "35,9": {
+  "margin": 0.003,
+  "problem": ""
+ },
+ "37,9": {
+  "margin": 0.129,
+  "problem": "dot-misplaced"
+ },
+ "38,8": {
+  "margin": 0.149,
+  "problem": "dot-misplaced"
+ }
+}

@@ -1,0 +1,36 @@
+{
+ "1,4": {
+  "margin": 0.0,
+  "problem": "slot4-twice"
+ },
+ "6,0": {
+  "margin": 0.028,
+  "problem": ""
+ },
+ "7,6": {
+  "problem": "no-cell"
+ },
+ "8,0": {
+  "problem": "no-cell"
+ },
+ "14,0": {
+  "margin": 0.048,
+  "problem": ""
+ },
+ "17,0": {
+  "margin": 0.022,
+  "problem": ""
+ },
+ "32,2": {
+  "margin": 0.035,
+  "problem": ""
+ },
+ "38,1": {
+  "margin": 0.059,
+  "problem": ""
+ },
+ "38,8": {
+  "margin": 0.161,
+  "problem": "dot-misplaced"
+ }
+}

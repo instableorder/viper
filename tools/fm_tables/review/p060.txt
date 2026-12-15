@@ -1,0 +1,3 @@
+# TP-1538 Table III, CZ(alpha,beta,dh=0), PDF page 60. Decisions from the zoomed cell images.
+29 1 -2.31200   # pass A found no cell (touches neighbour); image reads -2.31200
+39 6 -2.07400   # minus fused with point in pass A; image shows minus
