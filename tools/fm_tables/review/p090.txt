@@ -1,0 +1,6 @@
+# TP-1538 Table III, PDF page 90. Decisions from the zoomed cell images (transcribe.py crops).
+3 8 .00150   # image reads .00150 (pass A .00180, pass B .00150)
+11 1 -.00370   # image reads -.00370 (pass A -.00070, pass B -.00370)
+27 8 -.06080   # image reads -.06080 (pass A -.06081, pass B -.06080)
+35 9 -.06380   # pen mark over the second digit; 6 fits the alpha neighbours (-.06090, -.06610), UNCERTAIN; reads -.06380 (pass A -.01140, pass B -.06380)
+2 3 .01453   # both passes read .01453 (printed as such; odd last digit kept as printed)
