@@ -3,6 +3,7 @@
 #include <viper/core/log.hpp>
 
 #include <cstring>
+#include <type_traits>
 
 #if defined(_WIN32)
 #include <winsock2.h>
@@ -80,7 +81,7 @@ bool OpenTrackReceiver::poll(HeadPose& pose) {
 #else
         const auto n = ::recv(static_cast<int>(socket_), v, sizeof(v), 0);
 #endif
-        if (n != static_cast<decltype(n)>(sizeof(v))) {
+        if (n != static_cast<std::remove_const_t<decltype(n)>>(sizeof(v))) {
             break;  // nothing waiting (or a malformed datagram)
         }
         pose = {v[0], v[1], v[2], v[3], v[4], v[5]};
