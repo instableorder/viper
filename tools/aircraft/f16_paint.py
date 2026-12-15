@@ -13,11 +13,11 @@ import math
 import numpy as np
 
 # sRGB colours
-FS36118 = (0.400, 0.420, 0.440)  # gunship grey: upper mid fuselage, wings
-FS36270 = (0.500, 0.525, 0.540)  # medium grey: forward fuselage, fin
-FS36375 = (0.615, 0.640, 0.650)  # light ghost grey: undersides
-RADOME = (0.455, 0.470, 0.475)
-MARKING = (0.25, 0.265, 0.28)  # low-visibility markings
+FS36118 = (0.300, 0.320, 0.340)  # gunship grey: upper mid fuselage, wings
+FS36270 = (0.420, 0.445, 0.460)  # medium grey: forward fuselage, fin
+FS36375 = (0.540, 0.560, 0.570)  # light ghost grey: undersides
+RADOME = (0.380, 0.392, 0.400)
+MARKING = (0.19, 0.20, 0.215)  # low-visibility markings
 FORMATION = (0.74, 0.76, 0.47)  # electroluminescent formation strips
 METAL = (0.34, 0.32, 0.30)
 

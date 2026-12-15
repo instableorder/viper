@@ -477,6 +477,15 @@ def upper_half(x):
     hump = smoothstep(5.9, 7.2, x) * (1 - smoothstep(12.0, 13.5, x))
     cz = max(cn * (1.0 - hump), 0.55 * hump)
     zc = zm + cz * (zs - zm)
+    # Behind the canopy the body is close to a barrel: a near-circular arc
+    # from the spine down to the wing, centred just above the wing plane.
+    bar = smoothstep(5.9, 7.0, x) * (1 - smoothstep(12.7, 13.4, x))
+    aw = W_BODY(x) + 0.03
+    if bar > 0.0:
+        zcb = zu + 0.08
+        ys = lerp(ys, aw * 0.7071, bar)
+        zs = lerp(zs, zcb + (zt - zcb) * 0.7071, bar)
+        zc = lerp(zc, zcb, bar)
     b = max(zt - zc, 1e-4)
     ths = math.acos(min(max((zs - zc) / b, -0.999), 0.999))
     a = ys / max(math.sin(ths), 1e-3)
@@ -506,6 +515,13 @@ def upper_half(x):
         pa = (ya + 0.03, zu + rf + 0.012)
         pb = (ya + 0.03 + rf, zu + 0.012)
         pm = (ya + 0.03 + 0.32 * rf, zu + 0.32 * rf + 0.012)
+        if bar > 0.0:
+            a80 = math.radians(80.0)
+            qa = (aw * math.sin(a80), zc + b * math.cos(a80))
+            rb = min(0.15, 0.5 * max(yu - aw, 0.0))
+            qm = (aw + 0.12 * rb, zu + 0.45 * rb + 0.012)
+            qb = (aw + rb, zu + 0.012)
+            pa, pm, pb = (lerp2(pa, qa, bar), lerp2(pm, qm, bar), lerp2(pb, qb, bar))
         boxy = [s, pa, pm, pb, (yu, zu)]
         cvx = resample(conic(s, (yu, zu), k_cvx, 0.707, 24),
                        [0.0, 0.27, 0.54, 0.8, 1.0])
