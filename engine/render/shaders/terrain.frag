@@ -42,8 +42,8 @@ vec4 aerial(int view, float dist_km) {
 // Sun visibility (0..1) along a ray from this point through the height
 // field: steps grow geometrically to ~60 km; the earth's curvature lowers the
 // ground under the ray. The penumbra is widened past the real sun's (0.5 deg)
-// to hide the 60 m field's texels.
-float terrain_shadow(vec2 uv0, float dist_m) {
+// to hide the 40 m field's texels.
+float terrain_shadow(vec2 uv0, float frag_h, float dist_m) {
     if (pc.sun.z <= 0.0) {
         return 0.0;  // sun below the horizon: the relief term is already dark
     }
@@ -52,9 +52,12 @@ float terrain_shadow(vec2 uv0, float dist_m) {
     }
     const float R = 6371000.0;
     const float k_penumbra = 0.02;  // rad
-    float h0 = textureLod(shadow_heights, uv0, 0.0).r + 2.0;
+    // Start from the drawn surface (it carries the detail) or the field,
+    // whichever is higher, a little out and up, so the 40 m field's own
+    // facets do not shadow the slope they sit on.
+    float h0 = max(textureLod(shadow_heights, uv0, 0.0).r, frag_h) + 4.0;
     float vis = 1.0;
-    float s = 30.0 + dist_m * 0.002;  // start a little out, further for far pixels
+    float s = 50.0 + dist_m * 0.002;
     for (int i = 0; i < 64; ++i) {
         vec2 uv = uv0 + pc.sun.xy * s;
         if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
@@ -85,7 +88,11 @@ void main() {
             n = normalize(rel.xyz * 2.0 - 1.0);
             cavity = rel.a;
         }
-        shadow = terrain_shadow(in_shadow_uv, length(in_rel));
+        // Height above the ellipsoid from the eye's, with the earth's curvature.
+        float u = dot(in_rel, v.eye_up.xyz);
+        float horiz2 = max(dot(in_rel, in_rel) - u * u, 0.0);
+        float frag_h = v.eye_up.w + u + horiz2 / (2.0 * 6371000.0);
+        shadow = terrain_shadow(in_shadow_uv, frag_h, length(in_rel));
     }
     vec3 sun = frame.sun_dir.xyz;
     vec3 up = v.eye_up.xyz;

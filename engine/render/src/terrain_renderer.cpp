@@ -184,7 +184,7 @@ void build_mips(std::vector<std::uint8_t>& texels) {
 
 }  // namespace
 
-// Theatre-wide height field for the shadow rays (sharp mode): about 60 m
+// Theatre-wide height field for the shadow rays (sharp mode): about 40 m
 // per texel, heights above the ellipsoid from the sim level, built on a few
 // threads at startup.
 struct ShadowField {
@@ -194,7 +194,7 @@ struct ShadowField {
 
 ShadowField build_shadow_field(const std::filesystem::path& dir, double south, double north,
                                double west, double east, std::uint32_t max_dim) {
-    constexpr double kTexel = 60.0;
+    constexpr double kTexel = 40.0;
     const double mid = 0.5 * (south + north) * (3.14159265358979323846 / 180.0);
     ShadowField f;
     f.width = std::clamp(static_cast<std::uint32_t>((east - west) * kMetresPerDegree *
