@@ -28,6 +28,29 @@ render::Mat3d look_axes(double yaw_deg, double pitch_deg, double roll_deg) {
     return render::Mat3d{{right, down, fwd}};
 }
 
+// Rotate v by the unit quaternion q (x, y, z, w).
+sim::Vec3 rotate(const std::array<double, 4>& q, const sim::Vec3& v) {
+    const sim::Vec3 u{q[0], q[1], q[2]};
+    const double w = q[3];
+    const sim::Vec3 t = sim::cross(u, v) * 2.0;
+    return v + t * w + sim::cross(u, t);
+}
+
+// OpenXR axes (x right, y up, z back) to body axes (x forward, y right, z down).
+sim::Vec3 xr_to_body(const sim::Vec3& v) {
+    return {-v.z, v.x, -v.y};
+}
+
+// Turn by -yaw about OpenXR's up axis (undo the seated origin's heading).
+sim::Vec3 unyaw(const sim::Vec3& v, double yaw) {
+    const double c = std::cos(yaw), s = std::sin(yaw);
+    return {v.x * c - v.z * s, v.y, v.x * s + v.z * c};
+}
+
+sim::Vec3 vec(const std::array<double, 3>& a) {
+    return {a[0], a[1], a[2]};
+}
+
 template <typename T>
 bool number(std::string_view s, T& out) {
     const auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
@@ -54,13 +77,47 @@ void ViewControl::slew(double dx, double dy, double dt) {
 void ViewControl::centre() {
     head = Head{};
     vfov_deg = default_vfov_deg;
+    vr_origin.reset();  // VR: recentre on the next frame's head pose
 }
 
-void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene& scene) const {
+void ViewControl::set_vr_origin(const std::array<xr::EyeView, 2>& eyes) {
+    xr::Pose o = eyes[0].pose;
+    for (std::size_t i = 0; i < 3; ++i) {
+        o.position[i] = 0.5 * (eyes[0].pose.position[i] + eyes[1].pose.position[i]);
+    }
+    // Heading of the left eye's forward axis (-z), about OpenXR's up axis.
+    const sim::Vec3 fwd = rotate(o.orientation, {0.0, 0.0, -1.0});
+    const double yaw = std::atan2(-fwd.x, -fwd.z);
+    o.orientation = {0.0, std::sin(yaw * 0.5), 0.0, std::cos(yaw * 0.5)};
+    vr_origin = o;
+}
+
+void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene& scene,
+                        const std::array<xr::EyeView, 2>* eyes) const {
     scene.views.clear();
     scene.hud.clear();
     render::SceneView v;
     v.fov = render::Fov::symmetric(vfov_deg * kD2R, aspect);
+
+    // VR: the eyes relative to the seated origin, in a frame with x forward,
+    // y right, z down whose axes in ECEF are the columns of `base`, placed
+    // at `at`.
+    const auto add_eyes = [&](const render::Mat3d& base, const sim::Vec3& at) {
+        const xr::Pose o = vr_origin.value_or(xr::Pose{});
+        const double yaw = 2.0 * std::atan2(o.orientation[1], o.orientation[3]);
+        for (const xr::EyeView& e : *eyes) {
+            render::SceneView ev;
+            ev.fov = {e.fov.left, e.fov.right, e.fov.up, e.fov.down};
+            const auto axis = [&](const sim::Vec3& a) {
+                return base * xr_to_body(unyaw(rotate(e.pose.orientation, a), yaw));
+            };
+            ev.ecef_to_cam.r[0] = axis({1.0, 0.0, 0.0});   // right
+            ev.ecef_to_cam.r[1] = axis({0.0, -1.0, 0.0});  // down
+            ev.ecef_to_cam.r[2] = axis({0.0, 0.0, -1.0});  // forward
+            ev.eye = at + base * xr_to_body(unyaw(vec(e.pose.position) - vec(o.position), yaw));
+            scene.views.push_back(ev);
+        }
+    };
 
     if (free) {
         const sim::geo::Geodetic g{sim::degrees(free->lat_deg), sim::degrees(free->lon_deg),
@@ -76,7 +133,13 @@ void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene
             v.ecef_to_cam.r[i] = ned_to_ecef * local.r[i];
         }
         scene.cockpit = false;
-        scene.views.push_back(v);
+        if (eyes != nullptr) {
+            // Level, facing the camera's heading.
+            const render::Mat3d h = look_axes(free->heading_deg, 0.0, 0.0);
+            add_eyes(ned_to_ecef * render::Mat3d{{h.r[2], h.r[0], h.r[1]}}.transposed(), v.eye);
+        } else {
+            scene.views.push_back(v);
+        }
         return;
     }
 
@@ -94,11 +157,15 @@ void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene
     }
     const render::Mat3d cam = look_axes(yaw, pitch, roll);  // body axes
     scene.design_eye = jet.ecef + b2e * kDesignEye;
-    v.eye = scene.design_eye + b2e * offset;
-    for (std::size_t i = 0; i < 3; ++i) {
-        v.ecef_to_cam.r[i] = b2e * cam.r[i];
+    if (eyes != nullptr) {
+        add_eyes(b2e, scene.design_eye);
+    } else {
+        v.eye = scene.design_eye + b2e * offset;
+        for (std::size_t i = 0; i < 3; ++i) {
+            v.ecef_to_cam.r[i] = b2e * cam.r[i];
+        }
+        scene.views.push_back(v);
     }
-    scene.views.push_back(v);
     scene.cockpit = true;
     scene.body_to_ecef = b2e;
 

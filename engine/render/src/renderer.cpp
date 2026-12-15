@@ -52,6 +52,45 @@ VkExtent2D scaled(VkExtent2D out, double scale) {
             std::max(1U, static_cast<std::uint32_t>(std::lround(out.height * s)))};
 }
 
+// The window shows the left eye (VR): the middle of the eye image with the
+// window's shape, scaled to fill it.
+void add_mirror_pass(RenderGraph& graph, Image& eye, Image& window, VkExtent2D out) {
+    graph.add_pass("mirror", {{&eye, Use::TransferSrc}, {&window, Use::TransferDst}},
+                   [&eye, &window, out](PassContext& c) {
+                       const double ew = eye.extent.width;
+                       const double eh = eye.extent.height;
+                       const double aspect =
+                           static_cast<double>(out.width) / std::max(1U, out.height);
+                       double w = ew;
+                       double h = ew / aspect;
+                       if (h > eh) {
+                           h = eh;
+                           w = eh * aspect;
+                       }
+                       const auto x0 = static_cast<std::int32_t>((ew - w) * 0.5);
+                       const auto y0 = static_cast<std::int32_t>((eh - h) * 0.5);
+                       VkImageBlit2 region{};
+                       region.sType = VK_STRUCTURE_TYPE_IMAGE_BLIT_2;
+                       region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                       region.srcOffsets[0] = {x0, y0, 0};
+                       region.srcOffsets[1] = {x0 + static_cast<std::int32_t>(w),
+                                               y0 + static_cast<std::int32_t>(h), 1};
+                       region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                       region.dstOffsets[1] = {static_cast<std::int32_t>(out.width),
+                                               static_cast<std::int32_t>(out.height), 1};
+                       VkBlitImageInfo2 bi{};
+                       bi.sType = VK_STRUCTURE_TYPE_BLIT_IMAGE_INFO_2;
+                       bi.srcImage = eye.image;
+                       bi.srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                       bi.dstImage = window.image;
+                       bi.dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                       bi.regionCount = 1;
+                       bi.pRegions = &region;
+                       bi.filter = VK_FILTER_LINEAR;
+                       vkCmdBlitImage2(c.cmd, &bi);
+                   });
+}
+
 }  // namespace
 
 // Declared in order of construction; destroyed in reverse, the context last.
@@ -236,13 +275,15 @@ bool Renderer::rebuild_swapchain() {
     return true;
 }
 
-bool Renderer::begin_frame() {
+bool Renderer::begin_frame(bool headset) {
     VIPER_PROFILE_ZONE("render.begin_frame");
     if (!ok_) {
         return false;
     }
+    bool window = true;
     if (resize_pending_ || swapchain_.handle() == VK_NULL_HANDLE) {
-        if (!rebuild_swapchain()) {
+        window = rebuild_swapchain();
+        if (!window && !headset) {
             return false;
         }
     }
@@ -251,16 +292,26 @@ bool Renderer::begin_frame() {
     vkWaitForFences(d, 1, &f.in_flight, VK_TRUE, UINT64_MAX);
     m_->screenshot.finish(frame_index_);
 
-    const VkResult acquired = vkAcquireNextImageKHR(
-        d, swapchain_.handle(), UINT64_MAX, f.image_acquired, VK_NULL_HANDLE, &image_index_);
-    if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
-        resize_pending_ = true;
-        return false;
+    // With the headset setting the pace, take a window image only if one is
+    // free now (timeout 0): a 60 Hz window must not hold back a 90 Hz headset.
+    window_image_ = false;
+    if (window && swapchain_.handle() != VK_NULL_HANDLE) {
+        const VkResult acquired =
+            vkAcquireNextImageKHR(d, swapchain_.handle(), headset ? 0 : UINT64_MAX,
+                                  f.image_acquired, VK_NULL_HANDLE, &image_index_);
+        if (acquired == VK_SUCCESS) {
+            window_image_ = true;
+        } else if (acquired == VK_SUBOPTIMAL_KHR) {
+            window_image_ = true;
+            resize_pending_ = true;  // draw this one, rebuild after present
+        } else if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
+            resize_pending_ = true;
+        } else if (acquired != VK_NOT_READY && acquired != VK_TIMEOUT) {
+            VIPER_LOG_ERROR("render", "vkAcquireNextImageKHR: {}",
+                            platform::vk_result_name(acquired));
+        }
     }
-    if (acquired == VK_SUBOPTIMAL_KHR) {
-        resize_pending_ = true;  // draw this one, rebuild after present
-    } else if (acquired != VK_SUCCESS) {
-        VIPER_LOG_ERROR("render", "vkAcquireNextImageKHR: {}", platform::vk_result_name(acquired));
+    if (!window_image_ && !headset) {
         return false;
     }
     vkResetFences(d, 1, &f.in_flight);
@@ -270,18 +321,20 @@ bool Renderer::begin_frame() {
     return true;
 }
 
-void Renderer::record_scene(const Scene& scene, Image& swap) {
+void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const EyeOutput> eyes) {
     Modules& m = *m_;
     Frame& f = frames_[frame_index_];
     const VkDescriptorSet set = f.set;
     const RenderSettings& rs = scene.settings;
+    const bool vr = eyes.size() == 2 && scene.views.size() >= 2;
 
     // --- scene target and pipelines ------------------------------------------------------
     TargetFormat format;
     format.views =
-        static_cast<std::uint32_t>(std::clamp<std::size_t>(scene.views.size(), 1, kMaxViews));
+        vr ? 2U
+           : static_cast<std::uint32_t>(std::clamp<std::size_t>(scene.views.size(), 1, kMaxViews));
     format.samples = supported_samples(*gpu_, rs.msaa);
-    const VkExtent2D ext = scaled(swapchain_.extent(), rs.render_scale);
+    const VkExtent2D ext = scaled(vr ? eyes[0].extent : swapchain_.extent(), rs.render_scale);
     if (!m.target.valid() || m.target.extent.width != ext.width ||
         m.target.extent.height != ext.height || !(m.target.format == format)) {
         destroy_view_target(*gpu_, m.target);  // waits for the GPU
@@ -344,8 +397,7 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
     // HUD green, written as an already exposed value so its brightness does
     // not follow the scene's (the pilot sets it with the brightness knob).
     const auto hud_k = static_cast<float>(rs.hud_brightness);
-    u.hud_color = {0.25F * hud_k, 1.6F * hud_k, 0.45F * hud_k,
-                   std::max(0.8F, static_cast<float>(swapchain_.extent().height) / 1080.0F)};
+    u.hud_color = {0.25F * hud_k, 1.6F * hud_k, 0.45F * hud_k, 0.0F};
     u.params = {0.0F, static_cast<float>(views), static_cast<float>(rs.relief),
                 static_cast<float>(rs.mie)};
     u.ground_albedo = {0.35F, 0.30F, 0.24F, 0.0F};
@@ -416,8 +468,35 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
     if (msaa) {
         m.resolve.add_pass(*graph_, set, m.target);
     }
-    m.tonemap.add_pass(*graph_, set, m.target, 0, swap, swapchain_.extent());
-    m.hud.add_pass(*graph_, set, frame_index_, m.target, 0, swap, swapchain_.extent());
+    if (vr) {
+        // Each eye: its layer of the scene target, then its HUD. The HUD
+        // lines are about as wide in angle as on a 1080p monitor's 70 deg.
+        for (std::uint32_t i = 0; i < 2; ++i) {
+            const EyeOutput& e = eyes[i];
+            m.tonemap.create_pipelines(e.format);
+            m.hud.create_pipelines(e.format);
+            Image& img = eyes_[i];
+            img = {};
+            img.image = e.image;
+            img.view = e.view;
+            img.format = e.format;
+            img.extent = {e.extent.width, e.extent.height, 1};
+            img.owned = false;  // layout UNDEFINED: every pixel is drawn again
+            m.tonemap.add_pass(*graph_, set, m.target, i, img, e.extent);
+            m.hud.add_pass(*graph_, set, frame_index_, m.target, i, img, e.extent,
+                           std::max(0.8F, static_cast<float>(e.extent.height) / 2160.0F));
+        }
+        if (swap != nullptr) {
+            add_mirror_pass(*graph_, eyes_[0], *swap, swapchain_.extent());
+        }
+        // OpenXR takes the images back in colour attachment layout.
+        graph_->add_pass("eyes to runtime",
+                         {{&eyes_[0], Use::ColorWrite}, {&eyes_[1], Use::ColorWrite}}, {});
+    } else if (swap != nullptr) {
+        m.tonemap.add_pass(*graph_, set, m.target, 0, *swap, swapchain_.extent());
+        m.hud.add_pass(*graph_, set, frame_index_, m.target, 0, *swap, swapchain_.extent(),
+                       std::max(0.8F, static_cast<float>(swapchain_.extent().height) / 1080.0F));
+    }
     // Meter this frame for the next one.
     const std::uint64_t now = platform::monotonic_ns();
     ExposureControl ec;
@@ -428,7 +507,8 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
     m.exposure.add_pass(*graph_, set, m.target, ec);
 }
 
-void Renderer::end_frame(const Scene* scene, const std::array<float, 4>& clear_rgba) {
+void Renderer::end_frame(const Scene* scene, const std::array<float, 4>& clear_rgba,
+                         std::span<const EyeOutput> eyes) {
     VIPER_PROFILE_ZONE("render.end_frame");
     if (!frame_started_) {
         return;
@@ -443,16 +523,20 @@ void Renderer::end_frame(const Scene* scene, const std::array<float, 4>& clear_r
     vkBeginCommandBuffer(f.cmd, &bi);
 
     Image swap;
-    swap.image = swapchain_.image(image_index_);
-    swap.view = swapchain_.view(image_index_);
-    swap.format = swapchain_.format();
-    swap.extent = {swapchain_.extent().width, swapchain_.extent().height, 1};
-    swap.owned = false;
+    if (window_image_) {
+        swap.image = swapchain_.image(image_index_);
+        swap.view = swapchain_.view(image_index_);
+        swap.format = swapchain_.format();
+        swap.extent = {swapchain_.extent().width, swapchain_.extent().height, 1};
+        swap.owned = false;
+    }
+    Image* window = window_image_ ? &swap : nullptr;
     const VkExtent2D ext = swapchain_.extent();
+    const bool vr = eyes.size() == 2;
 
-    if (scene != nullptr && !scene->views.empty()) {
-        record_scene(*scene, swap);
-    } else {
+    if (scene != nullptr && !scene->views.empty() && (window != nullptr || vr)) {
+        record_scene(*scene, window, eyes);
+    } else if (window != nullptr) {
         graph_->add_pass("clear", {{&swap, Use::ColorWrite}}, [&](PassContext& c) {
             VkRenderingAttachmentInfo color{};
             color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -472,10 +556,14 @@ void Renderer::end_frame(const Scene* scene, const std::array<float, 4>& clear_r
         });
     }
 
-    // The screenshot is taken before the UI goes on top.
-    m_->screenshot.add_pass(*graph_, swap, ext, swapchain_.transfer_src(), frame_index_);
-    m_->ui->add_pass(*graph_, swap, ext);
-    graph_->add_pass("present", {{&swap, Use::Present}}, {});
+    if (window != nullptr) {
+        // The screenshot is taken before the UI goes on top.
+        m_->screenshot.add_pass(*graph_, swap, ext, swapchain_.transfer_src(), frame_index_);
+        m_->ui->add_pass(*graph_, swap, ext);
+        graph_->add_pass("present", {{&swap, Use::Present}}, {});
+    } else {
+        m_->ui->skip();
+    }
     graph_->execute(f.cmd);
     vkEndCommandBuffer(f.cmd);
 
@@ -485,36 +573,39 @@ void Renderer::end_frame(const Scene* scene, const std::array<float, 4>& clear_r
     wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     VkSemaphoreSubmitInfo signal{};
     signal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-    signal.semaphore = swapchain_.render_done(image_index_);
+    signal.semaphore = window_image_ ? swapchain_.render_done(image_index_) : VK_NULL_HANDLE;
     signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     VkCommandBufferSubmitInfo cbi{};
     cbi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
     cbi.commandBuffer = f.cmd;
     VkSubmitInfo2 si{};
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
-    si.waitSemaphoreInfoCount = 1;
+    si.waitSemaphoreInfoCount = window_image_ ? 1 : 0;
     si.pWaitSemaphoreInfos = &wait;
     si.commandBufferInfoCount = 1;
     si.pCommandBufferInfos = &cbi;
-    si.signalSemaphoreInfoCount = 1;
+    si.signalSemaphoreInfoCount = window_image_ ? 1 : 0;
     si.pSignalSemaphoreInfos = &signal;
     vk_ok(vkQueueSubmit2(dev_.queue(), 1, &si, f.in_flight), "vkQueueSubmit2");
 
-    const VkSemaphore render_done = swapchain_.render_done(image_index_);
-    const VkSwapchainKHR sc = swapchain_.handle();
-    VkPresentInfoKHR pi{};
-    pi.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-    pi.waitSemaphoreCount = 1;
-    pi.pWaitSemaphores = &render_done;
-    pi.swapchainCount = 1;
-    pi.pSwapchains = &sc;
-    pi.pImageIndices = &image_index_;
-    const VkResult presented = vkQueuePresentKHR(dev_.queue(), &pi);
-    if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR) {
-        resize_pending_ = true;
-    } else {
-        vk_ok(presented, "vkQueuePresentKHR");
+    if (window_image_) {
+        const VkSemaphore render_done = swapchain_.render_done(image_index_);
+        const VkSwapchainKHR sc = swapchain_.handle();
+        VkPresentInfoKHR pi{};
+        pi.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+        pi.waitSemaphoreCount = 1;
+        pi.pWaitSemaphores = &render_done;
+        pi.swapchainCount = 1;
+        pi.pSwapchains = &sc;
+        pi.pImageIndices = &image_index_;
+        const VkResult presented = vkQueuePresentKHR(dev_.queue(), &pi);
+        if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR) {
+            resize_pending_ = true;
+        } else {
+            vk_ok(presented, "vkQueuePresentKHR");
+        }
     }
+    window_image_ = false;
     frame_index_ = (frame_index_ + 1) % kFramesInFlight;
 }
 

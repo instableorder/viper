@@ -87,6 +87,25 @@ jobs:
           for s in runway air; do
             build/${{ matrix.preset }}/tests/viper_image_diff $shots/$s.png tests/render/golden/$s.png
           done
+      - name: VR smoke test (OpenXR, Monado's simulated headset and null compositor)
+        if: matrix.preset == 'ci-linux-clang'
+        run: |
+          set -o pipefail
+          sudo apt-get install -y -q libopenxr-loader1 libopenxr1-monado monado-service
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+          export XR_RUNTIME_JSON=/usr/share/openxr/1/openxr_monado.json
+          logs=build/${{ matrix.preset }}/logs
+          mkdir -p $logs
+          # monado-service wants a stdin that stays open; the null compositor
+          # shows nothing and needs no display.
+          (sleep 600 | XRT_COMPOSITOR_NULL=1 monado-service > $logs/monado.txt 2>&1 &)
+          sleep 3
+          xvfb-run -a -s "-screen 0 1920x1080x24" build/${{ matrix.preset }}/apps/viper --vr \
+            --validation --paused --video-driver x11 --log-dir $logs \
+            --screenshot build/${{ matrix.preset }}/screenshots/vr-mirror.png | tee $logs/vr.txt
+          # It must have drawn for the headset, not fallen back to the flat screen.
+          grep -q "session focused" $logs/vr.txt
+          ! grep -q "flat screen only" $logs/vr.txt
       - name: clang-tidy
         if: matrix.preset == 'ci-linux-clang'
         run: git ls-files 'engine/*.cpp' 'game/*.cpp' 'tests/*.cpp' | xargs clang-tidy-18 -p build/${{ matrix.preset }} --quiet

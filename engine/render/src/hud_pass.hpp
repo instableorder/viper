@@ -17,6 +17,7 @@
 #include <array>
 #include <span>
 #include <utility>
+#include <vector>
 
 namespace viper::render {
 
@@ -38,12 +39,14 @@ public:
     // Read the combiner mask from this target from now on (only while the
     // GPU is idle).
     void set_source(const ViewTarget& target);
-    // Pipeline for the output's format.
+    // Pipeline for an output format (kept with those made before: the
+    // window and the headset may differ).
     void create_pipelines(VkFormat output_format);
 
-    // Draw view `view`'s HUD onto `output`.
+    // Draw view `view`'s HUD onto `output`, lines `line_px` pixels wide.
     void add_pass(RenderGraph& graph, VkDescriptorSet frame_set, std::uint32_t slot,
-                  ViewTarget& source, std::uint32_t view, Image& output, VkExtent2D output_extent);
+                  ViewTarget& source, std::uint32_t view, Image& output, VkExtent2D output_extent,
+                  float line_px);
 
 private:
     RenderContext& ctx_;
@@ -53,8 +56,7 @@ private:
     std::array<std::uint32_t, kFramesInFlight> counts_{};
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
-    VkPipeline pipe_ = VK_NULL_HANDLE;
-    VkFormat output_format_ = VK_FORMAT_UNDEFINED;
+    std::vector<std::pair<VkFormat, VkPipeline>> pipes_;  // by output format
 };
 
 }  // namespace viper::render

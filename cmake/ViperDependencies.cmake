@@ -144,6 +144,45 @@ endforeach()
 add_library(viper_stb INTERFACE)
 target_include_directories(viper_stb SYSTEM INTERFACE "${VIPER_STB_DIR}")
 
+# --- OpenXR headers (VR, DR-10) -----------------------------------------------
+# Only the three API headers (Apache-2.0) from the OpenXR SDK, pinned by
+# commit and SHA-256. The OpenXR loader is opened at run time
+# (engine/xr), like Vulkan's through volk: building needs no OpenXR SDK and
+# the app runs without one; --vr needs the loader (Arch: openxr, Ubuntu:
+# libopenxr-loader1, Windows: openxr_loader.dll next to viper.exe) and a
+# runtime (SteamVR, Monado).
+set(VIPER_OPENXR_COMMIT 24a1f2b92d212501a2b1b8d30ffd53abf55fcfa8)  # release-1.1.65
+set(VIPER_OPENXR_DIR "${CMAKE_BINARY_DIR}/_deps/openxr/include")
+foreach(_oxr IN ITEMS
+    "openxr.h=183fce845edd297790082fd23b49f78f023be6438eb529ae59e2af5fbc6d8ee4"
+    "openxr_platform.h=f17e6d752e0065ede9f2a4c8932155acff96462306a2468a67a6ad77484641d8"
+    "openxr_platform_defines.h=a458ba5777415f2de518fdcdcc87fcf8651ba0468c9f69a101378672aad80946")
+  string(REPLACE "=" ";" _oxr "${_oxr}")
+  list(GET _oxr 0 _oxr_file)
+  list(GET _oxr 1 _oxr_hash)
+  set(_oxr_out "${VIPER_OPENXR_DIR}/openxr/${_oxr_file}")
+  if(FETCHCONTENT_SOURCE_DIR_OPENXR)
+    configure_file("${FETCHCONTENT_SOURCE_DIR_OPENXR}/${_oxr_file}" "${_oxr_out}" COPYONLY)
+  elseif(NOT EXISTS "${_oxr_out}")
+    file(DOWNLOAD
+      "https://raw.githubusercontent.com/KhronosGroup/OpenXR-SDK/${VIPER_OPENXR_COMMIT}/include/openxr/${_oxr_file}"
+      "${_oxr_out}"
+      EXPECTED_HASH SHA256=${_oxr_hash}
+      STATUS _oxr_status)
+    list(GET _oxr_status 0 _oxr_code)
+    if(NOT _oxr_code EQUAL 0)
+      message(FATAL_ERROR "cannot download ${_oxr_file}: ${_oxr_status}")
+    endif()
+  endif()
+  file(SHA256 "${_oxr_out}" _oxr_actual)
+  if(NOT _oxr_actual STREQUAL _oxr_hash)
+    message(FATAL_ERROR "${_oxr_file}: SHA-256 ${_oxr_actual}, expected ${_oxr_hash}")
+  endif()
+endforeach()
+add_library(viper_openxr_headers INTERFACE)
+target_include_directories(viper_openxr_headers SYSTEM INTERFACE "${VIPER_OPENXR_DIR}")
+target_compile_definitions(viper_openxr_headers INTERFACE XR_NO_PROTOTYPES)
+
 # --- Shader compiler (GLSL to SPIR-V at build time) ---------------------------
 # A glslang already installed (Arch: glslang, Ubuntu: glslang-tools, or the
 # Vulkan SDK) is used when found; otherwise glslang's command-line compiler is
