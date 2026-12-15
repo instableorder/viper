@@ -100,3 +100,13 @@ add_test(NAME terrain_survey_nellis
   COMMAND viper_terrain_tool ${PROJECT_SOURCE_DIR}/data/terrain/nellis-test survey
           ${PROJECT_SOURCE_DIR}/tools/terrain/theatres/nellis-test-survey.csv)
 add_test(NAME terrain_bench COMMAND viper_terrain_tool ${PROJECT_SOURCE_DIR}/data/terrain/nellis-test bench)
+
+# --- First-playable flight (M7) -------------------------------------------------
+# A robot pilot takes off from Nellis 03L and lands on it through the same
+# commands the HOTAS sends, over the committed Nellis test theatre.
+add_executable(viper_robot_pilot flight/robot_pilot.cpp)
+target_link_libraries(viper_robot_pilot PRIVATE viper::flight viper::terrain viper::sim)
+target_compile_definitions(viper_robot_pilot PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+viper_target(viper_robot_pilot)
+add_test(NAME robot_pilot_nellis
+  COMMAND viper_robot_pilot ${PROJECT_SOURCE_DIR}/data/terrain/nellis-test)

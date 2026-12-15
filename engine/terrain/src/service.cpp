@@ -15,7 +15,82 @@ namespace {
 constexpr double kRadToDeg = 180.0 / dm::kPi;
 constexpr double kDegToRad = dm::kPi / 180.0;
 
+constexpr double kFt = 0.3048;
+
 }  // namespace
+
+EnvironmentService::EnvironmentService(const Theatre& theatre) : theatre_(&theatre) {
+    // The same construction as tools/terrain/viper_terrain/airfields.py.
+    for (const RunwayInfo& r : theatre.runways()) {
+        RunwaySurface rs;
+        rs.lat_m = 0.5 * (r.lat[0] + r.lat[1]);
+        rs.lon_m = 0.5 * (r.lon[0] + r.lon[1]);
+        const double sl = dm::sin(rs.lat_m * kDegToRad);
+        const double w = std::sqrt(1.0 - geo::kE2 * sl * sl);
+        rs.m_lat = kDegToRad * geo::kSemiMajor * (1.0 - geo::kE2) / (w * w * w);
+        rs.m_lon = kDegToRad * geo::kSemiMajor / w * dm::cos(rs.lat_m * kDegToRad);
+        rs.e1 = (r.lon[0] - rs.lon_m) * rs.m_lon;
+        rs.n1 = (r.lat[0] - rs.lat_m) * rs.m_lat;
+        const double e2 = (r.lon[1] - rs.lon_m) * rs.m_lon;
+        const double n2 = (r.lat[1] - rs.lat_m) * rs.m_lat;
+        rs.length = std::sqrt((e2 - rs.e1) * (e2 - rs.e1) + (n2 - rs.n1) * (n2 - rs.n1));
+        if (!(rs.length > 1.0) || !(r.width_ft > 0.0)) {
+            continue;
+        }
+        rs.ue = (e2 - rs.e1) / rs.length;
+        rs.un = (n2 - rs.n1) / rs.length;
+        rs.h1 = r.elev_ft[0] * kFt + theatre.geoid().undulation(r.lat[0], r.lon[0]);
+        rs.h2 = r.elev_ft[1] * kFt + theatre.geoid().undulation(r.lat[1], r.lon[1]);
+        rs.half = 0.5 * r.width_ft * kFt;
+        rs.shoulder = r.shoulder_m;
+        rs.overrun = r.overrun_m;
+        rs.blend = std::max(r.blend_m, 0.0);
+        // Bounding box of the blend zone, with a metre to spare.
+        const double reach = rs.overrun + rs.half + rs.shoulder + rs.blend + 1.0;
+        rs.south = std::min(r.lat[0], r.lat[1]) - reach / rs.m_lat;
+        rs.north = std::max(r.lat[0], r.lat[1]) + reach / rs.m_lat;
+        rs.west = std::min(r.lon[0], r.lon[1]) - reach / rs.m_lon;
+        rs.east = std::max(r.lon[0], r.lon[1]) + reach / rs.m_lon;
+        runways_.push_back(rs);
+    }
+}
+
+double EnvironmentService::apply_runways(double lat_deg, double lon_deg, double h,
+                                         sim::Vec3* normal, const geo::NedFrame* frame) const {
+    if (!runways_on_) {
+        return h;
+    }
+    for (const RunwaySurface& r : runways_) {
+        if (lat_deg < r.south || lat_deg > r.north || lon_deg < r.west || lon_deg > r.east) {
+            continue;
+        }
+        const double e = (lon_deg - r.lon_m) * r.m_lon - r.e1;
+        const double n = (lat_deg - r.lat_m) * r.m_lat - r.n1;
+        const double along = e * r.ue + n * r.un;
+        const double across = -e * r.un + n * r.ue;
+        const double da =
+            std::max(std::max(-r.overrun - along, along - (r.length + r.overrun)), 0.0);
+        const double dc = std::max(std::abs(across) - (r.half + r.shoulder), 0.0);
+        const double d = std::sqrt(da * da + dc * dc);
+        const double x =
+            r.blend > 0.0 ? std::clamp(1.0 - d / r.blend, 0.0, 1.0) : (d > 0.0 ? 0.0 : 1.0);
+        const double w = x * x * (3.0 - 2.0 * x);
+        if (!(w > 0.0)) {
+            continue;
+        }
+        const double t = std::clamp(along / r.length, 0.0, 1.0);
+        const double hs = r.h1 + t * (r.h2 - r.h1);
+        h = w * hs + (1.0 - w) * h;
+        if (normal != nullptr && frame != nullptr) {
+            // Slope along the runway between the thresholds, level beyond them.
+            const double slope = (along > 0.0 && along < r.length) ? (r.h2 - r.h1) / r.length : 0.0;
+            const sim::Vec3 nr = sim::normalized(frame->north * (-slope * r.un) +
+                                                 frame->east * (-slope * r.ue) - frame->down);
+            *normal = sim::normalized(nr * w + *normal * (1.0 - w));
+        }
+    }
+    return h;
+}
 
 bool EnvironmentService::locate(double lat_deg, double lon_deg, Cell& c) const {
     for (const int z : theatre_->sim_levels()) {
@@ -62,10 +137,12 @@ double EnvironmentService::interpolate(const Cell& c) noexcept {
 
 double EnvironmentService::height(sim::Angle latitude, sim::Angle longitude) const {
     Cell c;
-    if (!locate(latitude.si() * kRadToDeg, longitude.si() * kRadToDeg, c)) {
+    const double lat_deg = latitude.si() * kRadToDeg;
+    const double lon_deg = longitude.si() * kRadToDeg;
+    if (!locate(lat_deg, lon_deg, c)) {
         return 0.0;
     }
-    return interpolate(c);
+    return apply_runways(lat_deg, lon_deg, interpolate(c), nullptr, nullptr);
 }
 
 GroundSample EnvironmentService::ground(sim::Angle latitude, sim::Angle longitude) const {
@@ -104,6 +181,8 @@ GroundSample EnvironmentService::ground(sim::Angle latitude, sim::Angle longitud
     const double dh_de = du / (cell_rad * n_radius * cl);
     const double dh_dn = -dv / (cell_rad * m_radius);
     s.normal = sim::normalized(f.north * (-dh_dn) + f.east * (-dh_de) - f.down);
+    s.height = apply_runways(latitude.si() * kRadToDeg, longitude.si() * kRadToDeg, s.height,
+                             &s.normal, &f);
     return s;
 }
 
@@ -194,7 +273,9 @@ const HeightTile* EnvironmentService::tile_at(int z, double lat_deg, double lon_
 
 double EnvironmentService::height_deg(double lat_deg, double lon_deg) const {
     Cell c;
-    return locate(lat_deg, lon_deg, c) ? interpolate(c) : 0.0;
+    return locate(lat_deg, lon_deg, c)
+               ? apply_runways(lat_deg, lon_deg, interpolate(c), nullptr, nullptr)
+               : 0.0;
 }
 
 RayHit EnvironmentService::raycast(const Vec3& origin, const Vec3& direction,

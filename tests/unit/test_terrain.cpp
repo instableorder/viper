@@ -70,7 +70,8 @@ VIPER_TEST("terrain: test theatre opens with sources and levels") {
 }
 
 VIPER_TEST("terrain: heights match the bake's reader bit for bit") {
-    const terrain::EnvironmentService env(theatre());
+    terrain::EnvironmentService env(theatre());
+    env.use_runway_surfaces(false);  // the stored heights, as the bake wrote them
     std::ifstream in(std::filesystem::path(VIPER_SOURCE_DIR) / "tests" / "terrain" /
                      "nellis_expected.csv");
     CHECK(in.good());
@@ -110,6 +111,37 @@ VIPER_TEST("terrain: Nellis thresholds within 2 ft of FAA elevations") {
         const auto s = env.ground(deg(th.lat), deg(th.lon));
         CHECK(s.level == 15);
     }
+}
+
+VIPER_TEST("terrain: runways are smooth and match the stored heights within a step") {
+    const terrain::EnvironmentService env(theatre());
+    terrain::EnvironmentService raw(theatre());
+    raw.use_runway_surfaces(false);
+    CHECK(env.runway_count() == 2);
+    // Along the 03L/21R centre line every 2 m: the surface is a straight
+    // line (no 1/16 m steps), within half a height step and a few
+    // centimetres of geoid interpolation of what the bake stored.
+    double worst_kink = 0.0, worst_diff = 0.0;
+    double prev = 0.0, prev2 = 0.0;
+    constexpr int kSamples = 1500;
+    for (int i = 0; i <= kSamples; ++i) {
+        const double t = 0.02 + 0.96 * i / kSamples;
+        const double lat = kNellis[0].lat + t * (kNellis[1].lat - kNellis[0].lat);
+        const double lon = kNellis[0].lon + t * (kNellis[1].lon - kNellis[0].lon);
+        const double h = env.height(deg(lat), deg(lon));
+        worst_diff = std::max(worst_diff, std::abs(h - raw.height(deg(lat), deg(lon))));
+        if (i >= 2) {
+            worst_kink = std::max(worst_kink, std::abs(h - 2.0 * prev + prev2));
+        }
+        prev2 = prev;
+        prev = h;
+        // ground() agrees with height().
+        CHECK(std::abs(env.ground(deg(lat), deg(lon)).height - h) < 1e-9);
+    }
+    std::printf("  03L: worst second difference %.2g m, worst difference to stored %.3f m\n",
+                worst_kink, worst_diff);
+    CHECK(worst_kink < 1e-6);
+    CHECK(worst_diff < 0.06);
 }
 
 VIPER_TEST("terrain: runway normal points up, off-runway material is natural") {

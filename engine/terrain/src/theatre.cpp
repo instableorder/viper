@@ -1,3 +1,5 @@
+#include "json_lite.hpp"
+
 #include <viper/core/binary_io.hpp>
 #include <viper/core/log.hpp>
 #include <viper/terrain/theatre.hpp>
@@ -5,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 namespace viper::terrain {
@@ -67,6 +70,62 @@ bool read_geoid(const std::filesystem::path& p, GeoidGrid& g, std::string& error
         return false;
     }
     return true;
+}
+
+// Runways from manifest.json. A theatre without a manifest or runways is
+// valid: the runways are then whatever the stored heights say.
+std::vector<RunwayInfo> read_runways(const std::filesystem::path& p) {
+    std::vector<RunwayInfo> out;
+    std::ifstream in(p, std::ios::binary);
+    if (!in) {
+        return out;
+    }
+    const std::string text{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+    json::Value root;
+    json::Parser parser{text};
+    if (!parser.parse(root)) {
+        VIPER_LOG_WARN("terrain", "{}: {}; runway surfaces not used", p.string(), parser.error());
+        return out;
+    }
+    const json::Value* list = root.find("runways");
+    if (list == nullptr || !list->is_array()) {
+        return out;
+    }
+    const auto pair = [](const json::Value* v, double(&dst)[2]) {
+        if (v == nullptr || !v->is_array() || v->array.size() != 2 || !v->array[0].is_number() ||
+            !v->array[1].is_number()) {
+            return false;
+        }
+        dst[0] = v->array[0].number;
+        dst[1] = v->array[1].number;
+        return true;
+    };
+    const auto num = [](const json::Value* v, double& dst) {
+        if (v != nullptr && v->is_number()) {
+            dst = v->number;
+        }
+    };
+    for (const json::Value& r : list->array) {
+        RunwayInfo rw;
+        if (!pair(r.find("lat"), rw.lat) || !pair(r.find("lon"), rw.lon) ||
+            !pair(r.find("elev_ft"), rw.elev_ft) || r.find("width_ft") == nullptr ||
+            !r.find("width_ft")->is_number()) {
+            VIPER_LOG_WARN("terrain", "{}: skipping a runway with missing fields", p.string());
+            continue;
+        }
+        if (const json::Value* a = r.find("airport"); a != nullptr) {
+            rw.airport = a->string;
+        }
+        if (const json::Value* id = r.find("ident"); id != nullptr) {
+            rw.ident = id->string;
+        }
+        num(r.find("width_ft"), rw.width_ft);
+        num(r.find("shoulder_m"), rw.shoulder_m);
+        num(r.find("overrun_m"), rw.overrun_m);
+        num(r.find("blend_m"), rw.blend_m);
+        out.push_back(std::move(rw));
+    }
+    return out;
 }
 
 }  // namespace
@@ -155,8 +214,10 @@ bool Theatre::open(const std::filesystem::path& dir, std::string& error) {
         }
     }
     std::sort(sim_levels_.begin(), sim_levels_.end(), std::greater<>());
-    VIPER_LOG_INFO("terrain", "theatre '{}' at {}: sim level {}, {} levels, {} sources", name_,
-                   dir.string(), sim_level_, heights_.size(), sources_.size());
+    runways_ = read_runways(dir / "manifest.json");
+    VIPER_LOG_INFO("terrain", "theatre '{}' at {}: sim level {}, {} levels, {} sources, {} runways",
+                   name_, dir.string(), sim_level_, heights_.size(), sources_.size(),
+                   runways_.size());
     return true;
 }
 
