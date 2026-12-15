@@ -1,0 +1,89 @@
+# tools/terrain: theatre bake (M4, DR-12)
+
+Turns public elevation, land-cover and imagery data into a Viper theatre
+database: tiles on a geographic quadtree that the sim's environment service
+(`engine/terrain`) queries and the renderer (M5) streams.
+
+```sh
+python -m pip install -r tools/terrain/requirements.txt     # Python 3.11+
+python tools/terrain/bake.py tools/terrain/theatres/nevada.toml --out ~/viper-data/nevada
+build/linux-clang/tests/viper_terrain ~/viper-data/nevada survey tools/terrain/theatres/nevada-survey.csv
+build/linux-clang/tests/viper_terrain ~/viper-data/nevada bench
+python tools/terrain/check_theatre.py ~/viper-data/nevada
+```
+
+Raw downloads are cached in `~/.cache/viper/terrain` (`--cache` or
+`VIPER_TERRAIN_CACHE` to move it) and never committed. Only the first run
+needs the network; `--offline` refuses to download. With the same cache a
+re-bake is byte-identical, whatever `--jobs` is. `--skip-imagery` bakes
+heights only (a few minutes).
+
+## Sources
+
+| Layer | Source | Licence |
+| --- | --- | --- |
+| Elevation, whole theatre | USGS 3DEP 1/3 arc-second DEM (about 10 m), `prd-tnm.s3.amazonaws.com` | Public domain |
+| Elevation, Nellis | USGS 3DEP 1 m DEM, projects NV_ClarkCounty_B22 then NV_Las_Vegas_Region_2016_A16 | Public domain |
+| Geoid | NOAA GEOID18 (grid `us_noaa_g2018u0.tif` from PROJ-data 1.25.0) | Public domain |
+| Surface material | ESA WorldCover 10 m 2021 v200, `esa-worldcover.s3.eu-central-1.amazonaws.com` | CC BY 4.0 (attribution below) |
+| Runways | FAA 5010 threshold positions and elevations (config file) | Public domain |
+| Imagery | USDA NAIP, cloud-optimised copies on Microsoft Planetary Computer | Public domain |
+
+WorldCover attribution: © ESA WorldCover project 2021 / Contains modified
+Copernicus Sentinel data (2021) processed by ESA WorldCover consortium.
+
+Every input file is recorded in the output's `manifest.json` with its URL,
+size, SHA-256, Last-Modified and ETag; every height tile names the sources it
+was built from (rows of the `source` table in `theatre.vtx`). NAIP items are
+recorded by STAC id, date and the SHA-256 of the reduced copy the bake used.
+
+## What the bake does
+
+1. **Heights.** Posts are sampled bilinearly from the DEM (NAVD88), then
+   converted to WGS-84 ellipsoid heights with GEOID18 (h = H + N). NAD83(2011)
+   is treated as WGS-84 (about 1 m apart in Nevada, consistent across all
+   sources). The theatre's geoid grid is written alongside (`geoid.vgd`), so
+   the sim converts back to mean sea level with the same numbers.
+2. **Levels.** Level 12 (posts about 19 m by 15 m) covers the theatre and is
+   what the sim uses. Detail areas (Nellis: level 15, about 2.4 m by 1.9 m,
+   from the 1 m DEM) are blended into the level-12 surface over their outer
+   32 posts, so there is no step where the sim switches level. Levels 6 to 11
+   are for the renderer's level of detail only.
+3. **Runways.** The Nellis runways are flattened from their published
+   threshold elevations (straight along, level across), with a shoulder and a
+   120 m blend, and their cells get the `runway` material.
+4. **Materials.** WorldCover classes map to Viper's surface classes
+   (`viper_terrain/materials.py`, `engine/terrain/.../material.hpp`).
+5. **Maxima.** Each tile stores 16 x 16-cell block maxima dilated by one
+   block (finer levels included) and a dilated tile maximum, so rays can skip
+   safely.
+6. **Imagery.** NAIP at about 4.8 m for the theatre (level 14), 1.2 m over
+   the Las Vegas valley (level 16) and 0.6 m over Nellis (level 17), as
+   256 x 256 JPEG tiles, plus a pyramid down to level 8. Only the needed
+   overview of each NAIP file is downloaded. No colour balancing yet.
+
+## Format
+
+Tile addressing and the `.vht` byte layout are documented in
+`viper_terrain/tiling.py` and `viper_terrain/tilefile.py`; `geoid.vgd` in
+`viper_terrain/geoid.py`. In short: level z tiles span 180/2^z degrees, 257 x
+257 posts with shared edges, heights in 1/16 m above the ellipsoid stored as
+predictor residuals in a zlib stream with an FNV-1a check, one material byte
+per cell. Each cell is two triangles split north-west to south-east; the
+bake, the sim and (M5) the renderer use the same surface.
+
+## Test theatre
+
+`data/terrain/nellis-test/` (under 1 MB) is baked from
+`theatres/nellis-test.toml` and committed for CI. After changing the bake,
+re-bake it and refresh the C++ reference points:
+
+```sh
+python tools/terrain/bake.py tools/terrain/theatres/nellis-test.toml --out data/terrain/nellis-test
+python tools/terrain/expected_points.py data/terrain/nellis-test tests/terrain/nellis_expected.csv
+```
+
+## Packaging
+
+The full theatre is too large for git. It ships as a release download (an
+archive plus its SHA-256); `SHA256SUMS` inside the theatre covers every file.

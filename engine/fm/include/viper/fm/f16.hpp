@@ -13,6 +13,7 @@
 #include <viper/fm/f16_aero.hpp>
 #include <viper/fm/f16_engine.hpp>
 #include <viper/fm/f16_flcs.hpp>
+#include <viper/sim/ground.hpp>
 #include <viper/sim/vec.hpp>
 
 #include <array>
@@ -25,25 +26,10 @@ namespace viper::fm {
 using sim::Quat;
 using sim::Vec3;
 
-// Ground under the aircraft. height_above returns the height of an ECEF
-// point over the surface (negative below it) and the surface normal.
-class Terrain {
-public:
-    virtual ~Terrain() = default;
-    [[nodiscard]] virtual double height_above(const Vec3& ecef, Vec3& up_ecef) const = 0;
-};
-
-// Level ground at a fixed height above the WGS-84 ellipsoid (M3 stand-in
-// until the M4 terrain service).
-class FlatTerrain final : public Terrain {
-public:
-    explicit FlatTerrain(double elevation) : elevation_(elevation) {}
-    [[nodiscard]] double height_above(const Vec3& ecef, Vec3& up_ecef) const override;
-    [[nodiscard]] double elevation() const noexcept { return elevation_; }
-
-private:
-    double elevation_;
-};
+// Ground under the aircraft: any sim::Ground, normally the terrain service
+// (engine/terrain); FlatTerrain is the level plane used by tests.
+using Terrain = sim::Ground;
+using FlatTerrain = sim::FlatGround;
 
 // Pilot controls, normalized.
 struct Controls {
@@ -72,7 +58,7 @@ struct BodyState {
 struct FlightData {
     double latitude = 0.0;   // rad
     double longitude = 0.0;  // rad
-    double altitude = 0.0;   // m above the ellipsoid
+    double altitude = 0.0;   // m above mean sea level (ellipsoid - Atmosphere::geoid_undulation)
     double heading = 0.0;    // rad, true
     double pitch = 0.0;      // rad
     double roll = 0.0;       // rad

@@ -1,0 +1,7 @@
+# Survey points inside the Nellis test theatre: runway thresholds, FAA 5010
+# data for KLSV via https://airnav.com/airport/KLSV (effective 2026-11-26).
+# name,lat_deg,lon_deg,elevation_ft,tolerance_m
+KLSV 03L,36.22669445,-115.04680278,1833.6,0.6
+KLSV 21R,36.24758055,-115.02416667,1869.1,0.6
+KLSV 03R,36.22488333,-115.04425555,1825.9,0.6
+KLSV 21L,36.24562778,-115.02177222,1865.1,0.6

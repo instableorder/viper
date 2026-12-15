@@ -1,0 +1,201 @@
+"""NAIP aerial imagery to 256x256 JPEG tiles on the theatre quadtree.
+
+NAIP (USDA Farm Service Agency, public domain) is read from the cloud-
+optimised GeoTIFFs that Microsoft's Planetary Computer hosts. Only the
+overview level a region needs is fetched (for example 1/8 resolution, 4.8 m,
+for the whole theatre), and that reduced copy is what the cache keeps, so a
+re-bake never downloads again.
+
+Mosaic rule: items are ranked by the configured state/year preference, then
+by id; for each pixel the first item with a non-black sample wins. Pixels are
+sampled bilinearly in the item's UTM grid at the pixel centre. Imagery is RGB
+only (the NIR band is dropped) and not colour balanced yet.
+"""
+from __future__ import annotations
+
+import io
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from . import sources
+from .tiling import TileKey, cell_centre_lonlat
+
+PX = 256
+JPEG_QUALITY = 88
+
+
+@dataclass
+class Item:
+    id: str
+    href: str
+    datetime: str
+    year: str
+    state: str
+    epsg: int
+    bbox: list[float]
+    rank: int
+
+
+def pick_items(raw: list[dict], prefer: list[str]) -> list[Item]:
+    """prefer: ['nv:2024', 'nv:2022', 'ca:2024', ...] earlier wins."""
+    order = {p: i for i, p in enumerate(prefer)}
+    out = []
+    for r in raw:
+        key = f"{r['state']}:{r['year']}"
+        if key in order:
+            out.append(Item(r["id"], r["href"], r["datetime"], r["year"], r["state"], int(r["epsg"]),
+                            r["bbox"], order[key]))
+    out.sort(key=lambda i: (i.rank, i.id))
+    # The same quarter quadrangle (id like "nv_m_3611556_ne_11_060_2024...")
+    # appears once per year; keep only the preferred one. Neighbouring
+    # states' quads overlap only at borders, where both are kept.
+    best: dict[str, Item] = {}
+    for it in out:
+        parts = it.id.split("_")
+        quad = "_".join(parts[:4]) if len(parts) >= 4 else it.id
+        best.setdefault(quad, it)
+    return sorted(best.values(), key=lambda i: (i.rank, i.id))
+
+
+def reduced_copy(cache: sources.Cache, item: Item, factor: int) -> Path:
+    """Cached RGB copy of an item at 1/factor resolution (an overview level)."""
+    import rasterio
+    rel = f"naip/{item.state}/{item.year}/{item.id}_r{factor}.tif"
+    rec = cache.records.get(rel)
+    dest = cache.root / rel
+    if rec and dest.exists():
+        return dest
+    if cache.offline:
+        raise FileNotFoundError(f"{rel} not in cache and --offline given")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    url = "/vsicurl/" + item.href + "?" + sources.naip_token()
+    env = {"GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR", "GDAL_HTTP_MAX_RETRY": "5", "GDAL_HTTP_RETRY_DELAY": "2",
+           "GDAL_CACHEMAX": "256"}
+    from rasterio.windows import Window
+    tmp = dest.with_suffix(".part.tif")
+    with rasterio.Env(**env), rasterio.open(url) as ds:
+        h, w = ds.height // factor, ds.width // factor
+        t = ds.transform * ds.transform.scale(ds.width / w, ds.height / h)
+        prof = dict(driver="GTiff", width=w, height=h, count=3, dtype="uint8", crs=ds.crs, transform=t,
+                    compress="deflate", tiled=True, blockxsize=256, blockysize=256)
+        # Copy in strips of 1024 output rows so a full-resolution item never
+        # sits in memory whole (GDAL picks the matching overview).
+        with rasterio.open(tmp, "w", **prof) as out:
+            for r0 in range(0, h, 1024):
+                rows = min(1024, h - r0)
+                src = Window(0, r0 * ds.height / h, ds.width, rows * ds.height / h)
+                a = ds.read([1, 2, 3], window=src, out_shape=(3, rows, w))
+                out.write(a, window=Window(0, r0, w, rows))
+    tmp.replace(dest)
+    cache.put(rel, item.href, dest)
+    return dest
+
+
+class ItemRaster:
+    """A cached NAIP copy, read window by window (memory stays small)."""
+
+    def __init__(self, path: Path, epsg: int):
+        import rasterio
+        from pyproj import Transformer
+        self.ds = rasterio.open(path)
+        t = self.ds.transform
+        self.x0, self.dx, self.y0, self.dy = t.c, t.a, t.f, t.e
+        self.tf = Transformer.from_crs("EPSG:4269", f"EPSG:{epsg}", always_xy=True)
+
+    def close(self) -> None:
+        self.ds.close()
+
+    def sample(self, lon: np.ndarray, lat: np.ndarray):
+        from rasterio.windows import Window
+        x, y = self.tf.transform(lon, lat)
+        col = (np.asarray(x) - self.x0) / self.dx - 0.5
+        row = (np.asarray(y) - self.y0) / self.dy - 0.5
+        h, w = self.ds.height, self.ds.width
+        ok = (col >= 0) & (row >= 0) & (col < w - 1) & (row < h - 1)
+        out = np.zeros(lon.shape + (3,), np.float64)
+        if not ok.any():
+            return out, ok
+        c, r = col[ok], row[ok]
+        c0, r0 = int(np.floor(c.min())), int(np.floor(r.min()))
+        c1, r1 = int(np.floor(c.max())) + 2, int(np.floor(r.max())) + 2
+        a = self.ds.read([1, 2, 3], window=Window(c0, r0, c1 - c0, r1 - r0))
+        i, j = np.floor(r).astype(np.int64) - r0, np.floor(c).astype(np.int64) - c0
+        fr, fc = (r - np.floor(r))[:, None], (c - np.floor(c))[:, None]
+        p00 = a[:, i, j].T.astype(np.float64)
+        p01 = a[:, i, j + 1].T.astype(np.float64)
+        p10 = a[:, i + 1, j].T.astype(np.float64)
+        p11 = a[:, i + 1, j + 1].T.astype(np.float64)
+        top = p00 + fc * (p01 - p00)
+        bot = p10 + fc * (p11 - p10)
+        out[ok] = top + fr * (bot - top)
+        # Black collar pixels are nodata in NAIP files.
+        black = (p00.sum(1) == 0) | (p01.sum(1) == 0) | (p10.sum(1) == 0) | (p11.sum(1) == 0)
+        ok_idx = np.flatnonzero(ok)
+        ok[ok_idx[black]] = False
+        return out, ok
+
+
+def bake_tile_rgb(key: TileKey, items: list[Item], rasters: dict[str, ItemRaster]) -> np.ndarray | None:
+    lon, lat = cell_centre_lonlat(key, PX)
+    LON, LAT = np.meshgrid(lon, lat)
+    rgb = np.zeros((PX, PX, 3), np.float64)
+    have = np.zeros((PX, PX), bool)
+    for it in items:
+        if have.all():
+            break
+        w, s, e, n = it.bbox
+        if e < key.west or w > key.east or n < key.south or s > key.north:
+            continue
+        todo = ~have
+        vals, ok = rasters[it.id].sample(LON[todo], LAT[todo])
+        idx = np.flatnonzero(todo.ravel())[ok]
+        rgb.reshape(-1, 3)[idx] = vals[ok]
+        have.ravel()[idx] = True
+    if not have.any():
+        return None
+    return np.clip(np.floor(rgb + 0.5), 0, 255).astype(np.uint8)
+
+
+def encode_jpeg(rgb: np.ndarray) -> bytes:
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.fromarray(rgb, "RGB").save(buf, "JPEG", quality=JPEG_QUALITY, optimize=False, progressive=False)
+    return buf.getvalue()
+
+
+def decode_jpeg(data: bytes) -> np.ndarray:
+    from PIL import Image
+    return np.asarray(Image.open(io.BytesIO(data)).convert("RGB"))
+
+
+def downsample(children: dict[tuple[int, int], np.ndarray | None]) -> np.ndarray | None:
+    """Parent tile from its four children ((dx, dy) -> rgb), 2x2 box filter."""
+    if all(v is None for v in children.values()):
+        return None
+    big = np.zeros((2 * PX, 2 * PX, 3), np.float64)
+    wsum = np.zeros((2 * PX, 2 * PX, 1), np.float64)
+    for (dx, dy), v in children.items():
+        if v is not None:
+            big[dy * PX:(dy + 1) * PX, dx * PX:(dx + 1) * PX] = v
+            wsum[dy * PX:(dy + 1) * PX, dx * PX:(dx + 1) * PX] = 1.0
+    s = big.reshape(PX, 2, PX, 2, 3).sum(axis=(1, 3))
+    n = wsum.reshape(PX, 2, PX, 2, 1).sum(axis=(1, 3))
+    return np.clip(np.floor(s / np.maximum(n, 1) + 0.5), 0, 255).astype(np.uint8)
+
+
+def item_list_cached(cache: sources.Cache, bbox: list[float], years: list[str]) -> list[dict]:
+    """The STAC search result is cached too, so a re-bake uses the same items."""
+    rel = f"naip/items_{'_'.join(f'{v:g}' for v in bbox)}_{'_'.join(sorted(years))}.json"
+    p = cache.root / rel
+    if p.exists():
+        return json.loads(p.read_text())
+    if cache.offline:
+        raise FileNotFoundError(f"{rel} not in cache and --offline given")
+    raw = sources.naip_items(bbox, years)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(raw, indent=1))
+    cache.put(rel, sources.PC_STAC, p)
+    return raw

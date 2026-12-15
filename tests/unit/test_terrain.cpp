@@ -1,0 +1,216 @@
+// M4 terrain tests against the committed Nellis test theatre
+// (data/terrain/nellis-test, baked by tools/terrain from USGS 3DEP, GEOID18,
+// ESA WorldCover and FAA runway data).
+#include "../fm/pilot.hpp"
+#include "test_harness.hpp"
+
+#include <viper/fm/f16.hpp>
+#include <viper/terrain/service.hpp>
+#include <viper/terrain/theatre.hpp>
+
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
+
+using namespace viper;
+namespace geo = sim::geo;
+
+namespace {
+
+const terrain::Theatre& theatre() {
+    static terrain::Theatre t;
+    static bool opened = [] {
+        std::string err;
+        const bool ok =
+            t.open(std::filesystem::path(VIPER_DATA_DIR) / "terrain" / "nellis-test", err);
+        if (!ok) {
+            std::fprintf(stderr, "terrain: %s\n", err.c_str());
+        }
+        return ok;
+    }();
+    (void)opened;
+    return t;
+}
+
+sim::Angle deg(double d) {
+    return sim::degrees(d);
+}
+
+// Degrees and decimal minutes as published by the FAA.
+double dm_deg(int d, double m, bool negative) {
+    const double v = d + m / 60.0;
+    return negative ? -v : v;
+}
+
+struct Threshold {
+    const char* name;
+    double lat, lon, elev_ft;
+};
+
+// FAA 5010 data for KLSV (effective 2026-11-26), as in tools/terrain/theatres.
+const Threshold kNellis[] = {
+    {"03L", dm_deg(36, 13.601667, false), dm_deg(115, 2.808167, true), 1833.6},
+    {"21R", dm_deg(36, 14.854833, false), dm_deg(115, 1.450000, true), 1869.1},
+    {"03R", dm_deg(36, 13.493000, false), dm_deg(115, 2.655333, true), 1825.9},
+    {"21L", dm_deg(36, 14.737667, false), dm_deg(115, 1.306333, true), 1865.1},
+};
+
+}  // namespace
+
+VIPER_TEST("terrain: test theatre opens with sources and levels") {
+    const auto& t = theatre();
+    CHECK(t.name() == "nellis-test");
+    CHECK(t.sim_level() == 12);
+    CHECK(t.sim_levels().size() == 2);
+    CHECK(!t.sim_levels().empty() && t.sim_levels().front() == 15);
+    CHECK(t.sources().size() == 6);
+    CHECK(t.geoid().rows > 2);
+}
+
+VIPER_TEST("terrain: heights match the bake's reader bit for bit") {
+    const terrain::EnvironmentService env(theatre());
+    std::ifstream in(std::filesystem::path(VIPER_SOURCE_DIR) / "tests" / "terrain" /
+                     "nellis_expected.csv");
+    CHECK(in.good());
+    std::string line;
+    int n = 0;
+    double worst = 0.0;
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#') {
+            continue;
+        }
+        std::istringstream ls(line);
+        double lat = 0, lon = 0, h = 0, n_geoid = 0;
+        int level = 0;
+        char c = 0;
+        ls >> lat >> c >> lon >> c >> h >> c >> level >> c >> n_geoid;
+        const auto s = env.ground(deg(lat), deg(lon));
+        // Points exactly on the edge of the detail area may resolve to either
+        // level; the detail surface meets the base surface there within one
+        // height step.
+        const double tol = s.level == level ? 1e-6 : 0.1;
+        const double err = std::abs(s.height - h);
+        worst = std::max(worst, s.level == level ? err : 0.0);
+        CHECK(err <= tol);
+        CHECK(std::abs(env.geoid_undulation(deg(lat), deg(lon)) - n_geoid) <= 1e-9);
+        ++n;
+    }
+    std::printf("  %d reference points, worst same-level difference %.3g m\n", n, worst);
+    CHECK(n > 200);
+}
+
+VIPER_TEST("terrain: Nellis thresholds within 2 ft of FAA elevations") {
+    const terrain::EnvironmentService env(theatre());
+    for (const auto& th : kNellis) {
+        const double msl_ft = env.elevation_msl(deg(th.lat), deg(th.lon)) / 0.3048;
+        std::printf("  %s: %.2f ft (FAA %.1f)\n", th.name, msl_ft, th.elev_ft);
+        CHECK(std::abs(msl_ft - th.elev_ft) <= 2.0);
+        const auto s = env.ground(deg(th.lat), deg(th.lon));
+        CHECK(s.level == 15);
+    }
+}
+
+VIPER_TEST("terrain: runway normal points up, off-runway material is natural") {
+    const terrain::EnvironmentService env(theatre());
+    // Mid-point of 03L/21R.
+    const double lat = 0.5 * (kNellis[0].lat + kNellis[1].lat);
+    const double lon = 0.5 * (kNellis[0].lon + kNellis[1].lon);
+    const auto s = env.ground(deg(lat), deg(lon));
+    const auto f = geo::ned_frame(deg(lat), deg(lon));
+    const double cos_tilt = -sim::dot(s.normal, f.down);
+    CHECK(cos_tilt > std::cos(1.0 * 3.141592653589793 / 180.0));  // runway slope < 1 deg
+    CHECK(std::abs(sim::norm(s.normal) - 1.0) < 1e-12);
+    CHECK(s.material == terrain::Material::Runway);
+    const auto r2 = env.ground(deg(0.5 * (kNellis[2].lat + kNellis[3].lat)),
+                               deg(0.5 * (kNellis[2].lon + kNellis[3].lon)));
+    CHECK(r2.material == terrain::Material::Runway);
+    // Desert a kilometre north-west of the runways is not paved.
+    const auto d = env.ground(deg(36.2440), deg(-115.0480));
+    CHECK(d.material != terrain::Material::Runway);
+    CHECK(d.material != terrain::Material::Unknown);
+    // Outside the theatre: ellipsoid, level -1.
+    const auto o = env.ground(deg(40.0), deg(-100.0));
+    CHECK(!o.in_theatre());
+    CHECK(o.height == 0.0);
+}
+
+VIPER_TEST("terrain: height_above agrees with ground() and rays hit where heights say") {
+    const terrain::EnvironmentService env(theatre());
+    const double lat = 36.2360, lon = -115.0350;
+    const double hg = env.height(deg(lat), deg(lon));
+    const sim::Vec3 p = geo::to_ecef({deg(lat), deg(lon), sim::metres(hg + 100.0)});
+    sim::Vec3 up;
+    const double above = env.height_above(p, up);
+    CHECK(std::abs(above - 100.0) < 1e-6);
+
+    // Straight down from 1,000 m: hit at about 1,000 m minus terrain relief.
+    const auto f = geo::ned_frame(deg(lat), deg(lon));
+    const sim::Vec3 top = geo::to_ecef({deg(lat), deg(lon), sim::metres(hg + 1000.0)});
+    const auto hit = env.raycast(top, f.down, 5000.0);
+    CHECK(hit.hit);
+    CHECK(std::abs(hit.distance - 1000.0) < 0.05);
+
+    // A shallow descending ray from 300 m: the hit point lies on the surface.
+    const sim::Vec3 dir = f.north * 0.995 + f.down * 0.0998;
+    const sim::Vec3 start = geo::to_ecef({deg(36.2240), deg(-115.0480), sim::metres(hg + 300.0)});
+    const auto h2 = env.raycast(start, dir, 20000.0);
+    if (h2.hit) {
+        sim::Vec3 n;
+        CHECK(std::abs(env.height_above(h2.point, n)) < 0.05);
+    }
+    // Line of sight: two points 50 m above the runway see each other, and a
+    // ray aimed into the ground does not reach its target.
+    const auto a =
+        geo::to_ecef({deg(kNellis[0].lat), deg(kNellis[0].lon),
+                      sim::metres(env.height(deg(kNellis[0].lat), deg(kNellis[0].lon)) + 50.0)});
+    const auto b =
+        geo::to_ecef({deg(kNellis[1].lat), deg(kNellis[1].lon),
+                      sim::metres(env.height(deg(kNellis[1].lat), deg(kNellis[1].lon)) + 50.0)});
+    CHECK(env.line_of_sight(a, b));
+    const auto below =
+        geo::to_ecef({deg(kNellis[1].lat), deg(kNellis[1].lon),
+                      sim::metres(env.height(deg(kNellis[1].lat), deg(kNellis[1].lon)) - 20.0)});
+    CHECK(!env.line_of_sight(a, below));
+}
+
+VIPER_TEST("terrain: results do not depend on what is cached") {
+    terrain::Theatre cold;
+    std::string err;
+    CHECK(cold.open(std::filesystem::path(VIPER_DATA_DIR) / "terrain" / "nellis-test", err));
+    cold.set_cache_capacity(16);  // forces evictions on the way
+    const terrain::EnvironmentService a(theatre());
+    const terrain::EnvironmentService b(cold);
+    a.prefetch(deg(36.236), deg(-115.035), 5000.0);
+    bool same = true;
+    for (int i = 0; i < 400; ++i) {
+        const double lat = 36.2225 + 0.000068 * i;
+        const double lon = -115.0495 + 0.000071 * ((i * 37) % 400);
+        const auto sa = a.ground(deg(lat), deg(lon));
+        const auto sb = b.ground(deg(lat), deg(lon));
+        same =
+            same && sa.height == sb.height && sa.normal == sb.normal && sa.material == sb.material;
+    }
+    CHECK(same);
+}
+
+VIPER_TEST("terrain: F-16 on runway 03L reads field elevation at standard pressure") {
+    const terrain::EnvironmentService env(theatre());
+    fm::F16 jet{fmtest::data_fm()};
+    const double lat = kNellis[0].lat, lon = kNellis[0].lon;
+    fm::Atmosphere atm{};
+    atm.geoid_undulation = env.geoid_undulation(deg(lat), deg(lon));
+    jet.place_on_ground(deg(lat).si(), deg(lon).si(), deg(41.0).si(), env, 0.0, 0.5);
+    const auto fd = jet.flight_data(atm);
+    CHECK(fd.weight_on_wheels);
+    // Altitude is the body reference point; the ground under it is what an
+    // altimeter at the static port sees, less the port height.
+    const double ground_ft =
+        env.elevation_msl(sim::radians(fd.latitude), sim::radians(fd.longitude)) / 0.3048;
+    const double ref_above_ground_ft = fd.altitude / 0.3048 - ground_ft;
+    std::printf("  03L: ground %.2f ft MSL (FAA 1833.6), reference point %.2f ft above it\n",
+                ground_ft, ref_above_ground_ft);
+    CHECK(std::abs(ground_ft - 1833.6) <= 2.0);
+    CHECK(ref_above_ground_ft > 0.0 && ref_above_ground_ft < 15.0);
+}

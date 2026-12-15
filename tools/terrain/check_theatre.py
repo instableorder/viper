@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Check a baked theatre: checksums, tile decoding, provenance.
+
+    python tools/terrain/check_theatre.py data/terrain/nellis-test
+
+Fails if a file differs from SHA256SUMS, a height tile does not decode or
+names a source missing from the index, or the manifest lacks a licence for a
+source. Needs numpy only.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from viper_terrain.tilefile import decode  # noqa: E402
+
+
+def main() -> int:
+    root = Path(sys.argv[1])
+    problems = []
+    sums = {}
+    for line in (root / "SHA256SUMS").read_text().splitlines():
+        digest, rel = line.split("  ", 1)
+        sums[rel] = digest
+    files = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
+    for rel in files:
+        if rel == "SHA256SUMS":
+            continue
+        if rel not in sums:
+            problems.append(f"{rel}: not in SHA256SUMS")
+        elif hashlib.sha256((root / rel).read_bytes()).hexdigest() != sums[rel]:
+            problems.append(f"{rel}: checksum mismatch")
+    for rel in sums:
+        if rel not in files:
+            problems.append(f"{rel}: listed in SHA256SUMS but missing")
+    ids = set()
+    for line in (root / "theatre.vtx").read_text().splitlines():
+        w = line.split()
+        if w and w[0] == "source":
+            ids.add(int(w[1]))
+    manifest = json.loads((root / "manifest.json").read_text())
+    for s in manifest["sources"]:
+        if not s.get("licence") or not s.get("url"):
+            problems.append(f"source {s['id']}: no licence or URL in manifest")
+    used = set()
+    tiles = sorted((root / "height").rglob("*.vht"))
+    for p in tiles:
+        try:
+            t = decode(p.read_bytes())
+        except ValueError as e:
+            problems.append(f"{p.relative_to(root)}: {e}")
+            continue
+        z, x, y = p.relative_to(root / "height").with_suffix("").parts
+        if (t.key.z, t.key.x, t.key.y) != (int(z), int(x), int(y)):
+            problems.append(f"{p.relative_to(root)}: header key {t.key} does not match path")
+        if not t.sources:
+            problems.append(f"{p.relative_to(root)}: no sources recorded")
+        used.update(t.sources)
+    missing = used - ids
+    if missing:
+        problems.append(f"tiles name sources {sorted(missing)} that the index lacks")
+    for sid in used:
+        s = next((s for s in manifest["sources"] if s["id"] == sid), None)
+        if s is None or not s["files"]:
+            problems.append(f"source {sid} is used by tiles but has no input files in manifest.json")
+    if problems:
+        print(f"FAIL: {root}")
+        for m in problems:
+            print(f"  {m}")
+        return 1
+    print(f"PASS: {root}: {len(files)} files, {len(tiles)} height tiles, sources {sorted(used)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

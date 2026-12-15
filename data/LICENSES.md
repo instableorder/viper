@@ -22,7 +22,10 @@ Expected sources for Phase 1 (rows are added when the files land):
 | --- | --- | --- |
 | Flight model tables (M3) | NASA TP-1538, https://ntrs.nasa.gov/citations/19800005879 | US Government work, public use permitted |
 | Terrain elevation (M4) | USGS 3DEP, https://www.usgs.gov/3d-elevation-program | Public domain |
-| Terrain imagery (M4) | USDA NAIP, https://naip-usdaonline.hub.arcgis.com/ | Public domain |
+| Terrain imagery (M4) | USDA NAIP, https://naip-usdaonline.hub.arcgis.com/ (read from Microsoft Planetary Computer's copy) | Public domain |
+| Geoid for NAVD88 to ellipsoid heights (M4) | NOAA NGS GEOID18, https://geodesy.noaa.gov/GEOID/GEOID18/ (PROJ-data grid us_noaa_g2018u0) | Public domain |
+| Land cover for surface materials (M4) | ESA WorldCover 10 m 2021 v200, https://esa-worldcover.org/ | CC BY 4.0, attribution: "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium" |
+| Runway thresholds (M4) | FAA airport data (5010/NASR), https://www.faa.gov/airports/airport_safety/airportdata_5010 | Public domain |
 | Global elevation fallback | Copernicus DEM GLO-30, https://dataspace.copernicus.eu/ | Copernicus licence, attribution required |
 | Roads and features | OpenStreetMap, https://www.openstreetmap.org/copyright | ODbL 1.0 (kept separate) |
 
@@ -32,3 +35,4 @@ Expected sources for Phase 1 (rows are added when the files land):
 | --- | --- | --- | --- |
 | `fm/tp1538/` | https://ntrs.nasa.gov/citations/19800005879 | US Government work, public use permitted | NASA TP-1538 Tables I, III, VI, transcribed from the scan by `tools/fm_tables`, plus break points digitized from figures 62-66 (FLCS, engine); per-value page and status in each CSV |
 | `fm/estimated/` | https://github.com/instableorder/viper | MIT (this project) | Viper's own estimates (Mach trends, F110 deck scaling, Block 50 mass, gear); each value has a basis naming its method and public anchors |
+| `terrain/nellis-test/` | https://www.usgs.gov/3d-elevation-program | Public domain (USGS 3DEP 1/3 arc-second and 1 m DEMs, NOAA GEOID18, FAA runway data) with surface materials from ESA WorldCover 2021 under CC BY 4.0 (© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium) | Small theatre around the Nellis runways for CI, baked by `tools/terrain` from `tools/terrain/theatres/nellis-test.toml`; `manifest.json` lists every input file with URL and SHA-256 |

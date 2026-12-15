@@ -5,9 +5,10 @@ Windows: deterministic 400 Hz sim, flight model from public NASA data, Vulkan
 renderer, and later a dynamic campaign, radar and VR.
 
 Status: **Phase 1**: engine core (M2), the F-16 flight model from NASA
-TP-1538 (M3) and HOTAS and keyboard input (M6). The jet can be flown, but
-there is no picture yet: the window shows the flight numbers over a clear
-colour until terrain (M4) and the cockpit and HUD (M5) arrive. The first
+TP-1538 (M3), terrain for southern Nevada (M4) and HOTAS and keyboard input
+(M6). The jet can be flown, but there is no picture yet: the window shows the
+flight numbers over a clear colour until the terrain renderer and the cockpit
+and HUD (M5) arrive. The first
 playable (take off from Nellis, fly southern Nevada, land) is the goal of
 Phase 1.
 
@@ -105,14 +106,26 @@ After an intended change to sim behaviour, re-record the goldens:
 `tests/CMakeLists.txt`). For platforms you cannot run locally, CI uploads the
 produced hashes as the `determinism-*` artifact.
 
+## Terrain
+
+The sim's ground comes from a baked theatre database (M4, design record
+DR-12): USGS 3DEP elevation (1/3 arc-second everywhere, 1 m around Nellis)
+converted to ellipsoid heights with NOAA GEOID18, ESA WorldCover surface
+materials, the Nellis runways flattened from FAA threshold data, and NAIP
+imagery for the renderer. `engine/terrain` answers height, normal, material,
+ray and line-of-sight queries. A small Nellis theatre is committed in
+`data/terrain/nellis-test/` for the tests; the full southern Nevada theatre
+(35.5 to 38 N, 114.5 to 117.5 W) is baked with one command, see
+[tools/terrain/README.md](tools/terrain/README.md).
+
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `engine/` | core (logging, math, binary I/O), sim (ECS, registry, world, snapshots, replay, console), platform, render, input |
+| `engine/` | core (logging, math, binary I/O), sim (ECS, registry, world, snapshots, replay, console), fm (flight model), terrain (environment service), platform, render, input |
 | `game/` | `flight` (the F-16 world flown with HOTAS or keyboard) and the M2 `testbed` world |
 | `apps/` | `viper` (windowed), `viper_headless`, `viper_input_probe` |
-| `tools/` | Python tools: CI checks, lint, later table and terrain bakes |
+| `tools/` | Python tools: CI checks, lint, flight-model table transcription, terrain bake |
 | `data/` | tables and theatre data, each with its own licence |
 | `tests/` | unit and determinism tests |
 

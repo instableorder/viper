@@ -30,6 +30,10 @@ jobs:
         run: python3 tools/ci/check_data_licenses.py data
       - name: Flight-model data provenance
         run: python3 tools/ci/check_fm_provenance.py data/fm
+      - name: Terrain test theatre (checksums, tiles, provenance)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q python3-numpy
+          python3 tools/terrain/check_theatre.py data/terrain/nellis-test
 
   linux:
     name: Linux ${{ matrix.preset }}
