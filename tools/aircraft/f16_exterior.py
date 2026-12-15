@@ -1166,10 +1166,7 @@ def make_paint_textures(out_dir=None):
         img = bpy.data.images.new(name, TEX_SIZE, TEX_SIZE, alpha=False)
         img.colorspace_settings.name = cs
         rgba = np.ones((TEX_SIZE, TEX_SIZE, 4), np.float32)
-        a = arr[::-1]
-        if cs == "sRGB":  # image buffers are scene linear
-            a = np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)
-        rgba[..., :3] = a
+        rgba[..., :3] = arr[::-1]  # byte images hold display-space values
         img.pixels.foreach_set(rgba.ravel())
         img.file_format = "PNG"
         if out_dir:
