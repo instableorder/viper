@@ -27,8 +27,8 @@ const double kCosRef = std::cos(36.75 * kPi / 180.0);
 }
 
 [[nodiscard]] std::uint32_t hash2(std::int64_t x, std::int64_t y, std::uint32_t seed) {
-    auto h = static_cast<std::uint32_t>(x) * 0x8da6b343U ^ static_cast<std::uint32_t>(y) * 0xd8163841U ^
-             seed * 0xcb1ab31fU;
+    auto h = static_cast<std::uint32_t>(x) * 0x8da6b343U ^
+             static_cast<std::uint32_t>(y) * 0xd8163841U ^ seed * 0xcb1ab31fU;
     h ^= h >> 16;
     h *= 0x7feb352dU;
     h ^= h >> 15;
@@ -37,7 +37,9 @@ const double kCosRef = std::cos(36.75 * kPi / 180.0);
     return h;
 }
 
-[[nodiscard]] double unit(std::uint32_t h) { return static_cast<double>(h >> 8) / 16777216.0; }
+[[nodiscard]] double unit(std::uint32_t h) {
+    return static_cast<double>(h >> 8) / 16777216.0;
+}
 
 [[nodiscard]] double catmull_rom(double p0, double p1, double p2, double p3, double t) {
     const double t2 = t * t;
@@ -74,10 +76,10 @@ double PostSampler::post(std::int64_t row, std::int64_t col) const {
     const std::int64_t tx = std::clamp<std::int64_t>(floor_div(lc, terrain::kCells), -1, 1);
     const terrain::HeightTile* t = tiles_[static_cast<std::size_t>((ty + 1) * 3 + tx + 1)];
     if (t != nullptr) {
-        const auto r = static_cast<int>(std::clamp<std::int64_t>(lr - ty * terrain::kCells, 0,
-                                                                 terrain::kCells));
-        const auto c = static_cast<int>(std::clamp<std::int64_t>(lc - tx * terrain::kCells, 0,
-                                                                 terrain::kCells));
+        const auto r = static_cast<int>(
+            std::clamp<std::int64_t>(lr - ty * terrain::kCells, 0, terrain::kCells));
+        const auto c = static_cast<int>(
+            std::clamp<std::int64_t>(lc - tx * terrain::kCells, 0, terrain::kCells));
         return t->height(r, c);
     }
     // Neighbour missing (theatre edge): clamp into the home tile.
@@ -97,13 +99,15 @@ double PostSampler::height(double lat_deg, double lon_deg) const {
     std::array<double, 4> rows{};
     for (int j = 0; j < 4; ++j) {
         const std::int64_t rr = r - 1 + j;
-        rows[static_cast<std::size_t>(j)] = catmull_rom(post(rr, c - 1), post(rr, c),
-                                                        post(rr, c + 1), post(rr, c + 2), tx);
+        rows[static_cast<std::size_t>(j)] =
+            catmull_rom(post(rr, c - 1), post(rr, c), post(rr, c + 1), post(rr, c + 2), tx);
     }
     return catmull_rom(rows[0], rows[1], rows[2], rows[3], ty);
 }
 
-double rock_mask(double slope) { return smoothstep(0.30, 0.65, slope); }
+double rock_mask(double slope) {
+    return smoothstep(0.30, 0.65, slope);
+}
 
 double erosion(double lat_deg, double lon_deg, double gx, double gy, double min_wavelength_m) {
     const double mask = rock_mask(std::hypot(gx, gy));
@@ -144,7 +148,8 @@ double erosion(double lat_deg, double lon_deg, double gx, double gy, double min_
                 const double ddx = cx - px;
                 const double ddy = cy - py;
                 const double w = std::exp(-(ddx * ddx + ddy * ddy) * 1.5);
-                const double phase = (ddx * bx + ddy * by) * 2.0 * kPi + unit(hh * 747796405U) * 2.0 * kPi;
+                const double phase =
+                    (ddx * bx + ddy * by) * 2.0 * kPi + unit(hh * 747796405U) * 2.0 * kPi;
                 const double s = std::sin(phase * 0.5);
                 acc += w * (1.0 - 2.0 * std::abs(s) - kMean);
                 dacc += w * (s >= 0.0 ? -1.0 : 1.0) * std::cos(phase * 0.5);

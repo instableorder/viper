@@ -1,8 +1,9 @@
+#include "terrain_detail.hpp"
+
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/platform/platform.hpp>
 #include <viper/render/terrain_renderer.hpp>
-#include "terrain_detail.hpp"
 #include <viper/sim/geo.hpp>
 #include <viper/terrain/theatre.hpp>
 
@@ -13,8 +14,8 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
-#include <thread>
 #include <stb_image.h>
+#include <thread>
 
 namespace viper::render {
 
@@ -197,11 +198,11 @@ ShadowField build_shadow_field(const std::filesystem::path& dir, double south, d
     constexpr double kTexel = 40.0;
     const double mid = 0.5 * (south + north) * (3.14159265358979323846 / 180.0);
     ShadowField f;
-    f.width = std::clamp(static_cast<std::uint32_t>((east - west) * kMetresPerDegree *
-                                                    std::cos(mid) / kTexel),
-                         2U, max_dim);
-    f.height = std::clamp(
-        static_cast<std::uint32_t>((north - south) * kMetresPerDegree / kTexel), 2U, max_dim);
+    f.width = std::clamp(
+        static_cast<std::uint32_t>((east - west) * kMetresPerDegree * std::cos(mid) / kTexel), 2U,
+        max_dim);
+    f.height = std::clamp(static_cast<std::uint32_t>((north - south) * kMetresPerDegree / kTexel),
+                          2U, max_dim);
     f.h.assign(static_cast<std::size_t>(f.width) * f.height, 0.0F);
     const std::uint32_t threads = std::clamp(std::thread::hardware_concurrency(), 1U, 16U);
     std::vector<std::thread> pool;
@@ -506,10 +507,10 @@ void build_relief(const detail::PostSampler& ps, double north, double west, doub
             const int x1 = std::min(x + 1, E - 1);
             const int y0 = std::max(y - 1, 0);
             const int y1 = std::min(y + 1, E - 1);
-            const double gx =
-                (base[terrain::idx(y, E, x1)] - base[terrain::idx(y, E, x0)]) / ((x1 - x0) * cell_ew);
-            const double gy =
-                (base[terrain::idx(y0, E, x)] - base[terrain::idx(y1, E, x)]) / ((y1 - y0) * cell_ns);
+            const double gx = (base[terrain::idx(y, E, x1)] - base[terrain::idx(y, E, x0)]) /
+                              ((x1 - x0) * cell_ew);
+            const double gy = (base[terrain::idx(y0, E, x)] - base[terrain::idx(y1, E, x)]) /
+                              ((y1 - y0) * cell_ns);
             hh[terrain::idx(y, E, x)] +=
                 detail::erosion(lat, west + (x - 0.5) * step, gx, gy, 2.0 * cell_ns);
         }
@@ -678,9 +679,8 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
         sh_north_ = th.north();
         field = build_shadow_field(options_.theatre, sh_south_, sh_north_, sh_west_, sh_east_,
                                    std::min(8192U, gpu_.limits().maxImageDimension2D));
-        VIPER_LOG_INFO("render", "terrain: shadow height field {} x {} in {:.0f} ms",
-                       field.width, field.height,
-                       static_cast<double>(platform::monotonic_ns() - t0) * 1e-6);
+        VIPER_LOG_INFO("render", "terrain: shadow height field {} x {} in {:.0f} ms", field.width,
+                       field.height, static_cast<double>(platform::monotonic_ns() - t0) * 1e-6);
     } else {
         field.width = 1;
         field.height = 1;
@@ -742,13 +742,13 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
         workers_.emplace_back([this, w] { worker_main(w); });
     }
     ok_ = true;
-    VIPER_LOG_INFO("render",
-                   "terrain: theatre {} ({} root nodes at level {}), {} node slots "
-                   "({:.0f} MB), {} loading threads",
-                   th.name(), roots_.size(), root_level, options_.slots,
-                   static_cast<double>(vbytes + albedo_.bytes + relief_.bytes + shadow_.bytes) /
-                       1048576.0,
-                   workers_.size());
+    VIPER_LOG_INFO(
+        "render",
+        "terrain: theatre {} ({} root nodes at level {}), {} node slots "
+        "({:.0f} MB), {} loading threads",
+        th.name(), roots_.size(), root_level, options_.slots,
+        static_cast<double>(vbytes + albedo_.bytes + relief_.bytes + shadow_.bytes) / 1048576.0,
+        workers_.size());
 }
 
 void TerrainRenderer::set_sun(const sim::Vec3& sun_ecef) {
