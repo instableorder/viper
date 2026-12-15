@@ -64,7 +64,8 @@ PostSampler::PostSampler(const terrain::Theatre& th, std::uint32_t level, std::u
                 t = th.height_tile(
                     {level, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y)});
             }
-            tiles_[static_cast<std::size_t>((dy + 1) * 3 + dx + 1)] = t;
+            tiles_.at((static_cast<std::size_t>(dy + 1) * 3) + static_cast<std::size_t>(dx + 1)) =
+                t;
         }
     }
 }

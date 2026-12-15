@@ -1157,7 +1157,7 @@ void TerrainRenderer::draw(PassContext& ctx, VkPipelineLayout layout,
             push[1] = {static_cast<float>((-180.0 + k.x * span - sh_west_) / w),
                        static_cast<float>((sh_north_ - (90.0 - k.y * span)) / h),
                        static_cast<float>(span / w), static_cast<float>(span / h)};
-            push[2] = sun_step_;
+            push[2] = {sun_step_[0], sun_step_[1], sun_step_[2], sun_step_[3]};
         }
         vkCmdPushConstants(ctx.cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(push), push.data());
         vkCmdDrawIndexed(ctx.cmd, index_count_, 1, 0, static_cast<std::int32_t>(n.slot * kVertices),

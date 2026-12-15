@@ -22,6 +22,7 @@
 #include <viper/render/math.hpp>
 #include <viper/terrain/tile.hpp>
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -157,7 +158,7 @@ private:
     // Shadow height field bounds (degrees) and the sun step in its texture
     // coordinates per metre, tangent of the sun's elevation, mode flag.
     double sh_west_ = 0.0, sh_east_ = 0.0, sh_south_ = 0.0, sh_north_ = 0.0;
-    float4 sun_step_{};
+    std::array<float, 4> sun_step_{};
 
     std::map<terrain::TileKey, Node> nodes_;
     std::vector<std::uint32_t> free_slots_;
