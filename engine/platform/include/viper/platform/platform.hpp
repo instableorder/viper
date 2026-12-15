@@ -42,6 +42,10 @@ void sleep_until_ns(std::uint64_t deadline_ns);
 // ~/.config/viper on Linux, %APPDATA%\Viper on Windows. Falls back to
 // ./viper-config.
 [[nodiscard]] std::filesystem::path config_dir();
+// Per-user cache (downloads, baked data): $XDG_CACHE_HOME/viper or
+// ~/.cache/viper on Linux, %LOCALAPPDATA%\Viper\cache on Windows. Falls back
+// to ./viper-cache.
+[[nodiscard]] std::filesystem::path cache_dir();
 
 // --- session log -------------------------------------------------------------
 

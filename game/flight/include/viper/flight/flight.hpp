@@ -134,12 +134,17 @@ struct Spawn {
     double heading_deg = 28.0;
     double elevation = 570.0;  // m, flat ground
     double fuel_fraction = 1.0;
+    // In the air instead (trimmed, gear up) when altitude > 0: metres above
+    // the ellipsoid, true airspeed m/s.
+    double altitude = 0.0;
+    double tas = 0.0;
 };
 
 // What the HUD and overlay read about the jet (presentation, DR-02).
 struct JetView {
     sim::Vec3 ecef{};
-    sim::Quat attitude{};
+    sim::Vec3 velocity{};  // relative to the Earth, ECEF axes
+    sim::Quat attitude{};  // body -> ECEF
     fm::FlightData data{};
     std::array<double, axis::kCount> axes{};
     double power = 0.0;  // engine, percent
@@ -167,6 +172,16 @@ public:
     // Put the jet on the runway, engine running at idle, in a new world.
     void populate(sim::World& world, const Spawn& spawn = {});
 
+    // Fly over this ground (the M4 terrain service) instead of the flat
+    // plane at the spawn elevation, with mean sea level this far above the
+    // ellipsoid (geoid undulation N, m; for the air data and altitude). Call
+    // before populate(); the ground must outlive this object. Recordings
+    // replay only over the same ground.
+    void use_ground(const sim::Ground* ground, double geoid_undulation = 0.0) noexcept {
+        ground_ = ground;
+        atm_.geoid_undulation = geoid_undulation;
+    }
+
     [[nodiscard]] JetView view(const sim::World& world) const;
     [[nodiscard]] const fm::F16& jet() const noexcept { return *jet_; }
 
@@ -176,8 +191,13 @@ private:
     void on_command(sim::World& world, const sim::Command& c);
     void restore(sim::World& world);
 
+    [[nodiscard]] const sim::Ground& ground() const noexcept {
+        return ground_ != nullptr ? *ground_ : terrain_;
+    }
+
     std::unique_ptr<fm::F16> jet_;
     fm::FlatTerrain terrain_;
+    const sim::Ground* ground_ = nullptr;
     fm::Atmosphere atm_;
     std::unique_ptr<Tunings> tunings_;
 };

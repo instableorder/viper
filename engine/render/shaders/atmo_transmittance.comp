@@ -1,0 +1,29 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Transmittance table (256 x 64): from (r, mu) to the top of the atmosphere.
+#include "atmosphere.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 8, rgba16f) uniform writeonly image2D out_transmittance;
+
+void main() {
+    ivec2 size = imageSize(out_transmittance);
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= size.x || p.y >= size.y) {
+        return;
+    }
+    vec2 uv = (vec2(p) + 0.5) / vec2(size);
+    float r, mu;
+    transmittance_r_mu(uv, r, mu);
+    vec3 o = vec3(0.0, 0.0, r);
+    vec3 d = vec3(sqrt(max(1.0 - mu * mu, 0.0)), 0.0, mu);
+    float t_max = ray_sphere(o, d, top_radius());
+    vec3 optical = vec3(0.0);
+    const int steps = 40;
+    float dt = max(t_max, 0.0) / float(steps);
+    for (int i = 0; i < steps; ++i) {
+        vec3 x = o + d * ((float(i) + 0.5) * dt);
+        optical += medium_at(length(x)).extinction * dt;
+    }
+    imageStore(out_transmittance, p, vec4(exp(-optical), 1.0));
+}

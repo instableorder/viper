@@ -55,7 +55,7 @@ jobs:
           sudo apt-get install -y -q libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
             libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
             wayland-protocols libegl-dev libdrm-dev libgbm-dev libdbus-1-dev libudev-dev \
-            mesa-vulkan-drivers vulkan-validationlayers xvfb
+            mesa-vulkan-drivers vulkan-validationlayers xvfb glslang-tools
       - name: Build and test (incl. determinism)
         run: cmake --workflow --preset ${{ matrix.preset }}
       - name: Window smoke test (lavapipe, Xvfb, validation layers)
@@ -67,6 +67,20 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/apps/viper --self-test --validation --video-driver x11 \
             --log-dir build/${{ matrix.preset }}/logs
+      - name: Screenshots (lavapipe, test theatre)
+        if: matrix.preset == 'ci-linux-clang'
+        run: |
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+          app=build/${{ matrix.preset }}/apps/viper
+          shots=build/${{ matrix.preset }}/screenshots
+          mkdir -p $shots
+          # Exit code 3: a validation message; the run fails on any.
+          xvfb-run -a -s "-screen 0 1920x1080x24" $app --validation --video-driver x11 \
+            --log-dir build/${{ matrix.preset }}/logs --screenshot $shots/runway.png
+          xvfb-run -a -s "-screen 0 1920x1080x24" $app --validation --video-driver x11 \
+            --log-dir build/${{ matrix.preset }}/logs --air 36.20,-115.08,6000,30,350 \
+            --screenshot $shots/air.png
+          ls -l $shots
       - name: clang-tidy
         if: matrix.preset == 'ci-linux-clang'
         run: git ls-files 'engine/*.cpp' 'game/*.cpp' 'tests/*.cpp' | xargs clang-tidy-18 -p build/${{ matrix.preset }} --quiet
@@ -79,6 +93,7 @@ jobs:
             build/${{ matrix.preset }}/determinism/*.txt
             build/${{ matrix.preset }}/fm/*.csv
             build/${{ matrix.preset }}/logs/*.log
+            build/${{ matrix.preset }}/screenshots/*.png
           if-no-files-found: ignore
 
   windows:

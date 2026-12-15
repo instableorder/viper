@@ -4,9 +4,12 @@ target_compile_definitions(viper_headless PRIVATE VIPER_SOURCE_DATA_DIR="${PROJE
 viper_target(viper_headless)
 
 if(VIPER_WITH_WINDOW)
-  add_executable(viper viper/main.cpp viper/binding_screen.cpp)
+  add_executable(viper viper/main.cpp viper/binding_screen.cpp viper/opentrack.cpp viper/view.cpp)
   target_link_libraries(viper PRIVATE viper::testbed viper::flight viper::input_sdl viper::platform
-    viper::render)
+    viper::render viper::hud viper::terrain)
+  if(WIN32)
+    target_link_libraries(viper PRIVATE ws2_32)
+  endif()
   target_compile_definitions(viper PRIVATE VIPER_SOURCE_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
   viper_target(viper)
 

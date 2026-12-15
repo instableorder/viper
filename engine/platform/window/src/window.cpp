@@ -324,15 +324,31 @@ bool VulkanDevice::create_device() {
     qci.queueCount = 1;
     qci.pQueuePriorities = &priority;
 
+    // Multiview (one pass for both eyes, DR-10) is required from Vulkan 1.1;
+    // anisotropic filtering is used when the GPU has it.
+    VkPhysicalDeviceFeatures have{};
+    vkGetPhysicalDeviceFeatures(physical_, &have);
+    anisotropy_ = have.samplerAnisotropy == VK_TRUE;
     VkPhysicalDeviceVulkan13Features f13{};
     f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     f13.dynamicRendering = VK_TRUE;
     f13.synchronization2 = VK_TRUE;
+    // GLSL discard compiles to OpDemoteToHelperInvocation for Vulkan 1.3
+    // (a required 1.3 feature).
+    f13.shaderDemoteToHelperInvocation = VK_TRUE;
+    VkPhysicalDeviceVulkan11Features f11{};
+    f11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
+    f11.pNext = &f13;
+    f11.multiview = VK_TRUE;
+    VkPhysicalDeviceFeatures2 f2{};
+    f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    f2.pNext = &f11;
+    f2.features.samplerAnisotropy = anisotropy_ ? VK_TRUE : VK_FALSE;
 
     const std::array<const char*, 1> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     VkDeviceCreateInfo ci{};
     ci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    ci.pNext = &f13;
+    ci.pNext = &f2;
     ci.queueCreateInfoCount = 1;
     ci.pQueueCreateInfos = &qci;
     ci.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
@@ -432,7 +448,10 @@ bool Swapchain::create(std::uint32_t width, std::uint32_t height) {
     ci.imageColorSpace = chosen.colorSpace;
     ci.imageExtent = extent;
     ci.imageArrayLayers = 1;
-    ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    // Copies out of the swapchain are for screenshots, where supported.
+    transfer_src_ = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+    ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                    (transfer_src_ ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0U);
     ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ci.preTransform = caps.currentTransform;
     ci.compositeAlpha = (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) != 0

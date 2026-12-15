@@ -108,6 +108,19 @@ button gear_down winwing-throttle button=41
 JetView JetView::lerp(const JetView& a, const JetView& b, double t) {
     JetView v = b;
     v.ecef = a.ecef + (b.ecef - a.ecef) * t;
+    v.velocity = a.velocity + (b.velocity - a.velocity) * t;
+    // Attitude: normalised linear blend of the quaternions on the same
+    // hemisphere (one tick apart, so as good as a slerp).
+    {
+        sim::Quat q1 = b.attitude;
+        if (a.attitude.w * q1.w + a.attitude.x * q1.x + a.attitude.y * q1.y + a.attitude.z * q1.z <
+            0.0) {
+            q1 = {-q1.w, -q1.x, -q1.y, -q1.z};
+        }
+        v.attitude = sim::normalized(sim::Quat{
+            a.attitude.w + (q1.w - a.attitude.w) * t, a.attitude.x + (q1.x - a.attitude.x) * t,
+            a.attitude.y + (q1.y - a.attitude.y) * t, a.attitude.z + (q1.z - a.attitude.z) * t});
+    }
     const auto mix = [t](double x, double y) { return x + (y - x) * t; };
     v.data.altitude = mix(a.data.altitude, b.data.altitude);
     v.data.cas = mix(a.data.cas, b.data.cas);
@@ -118,7 +131,7 @@ JetView JetView::lerp(const JetView& a, const JetView& b, double t) {
     v.data.vertical_speed = mix(a.data.vertical_speed, b.data.vertical_speed);
     v.power = mix(a.power, b.power);
     v.gear = mix(a.gear, b.gear);
-    return v;  // angles and the attitude snap to the newer tick (no wrap-around lerp here)
+    return v;  // the Euler angles snap to the newer tick (no wrap-around lerp here)
 }
 
 // --- the world -------------------------------------------------------------------
@@ -159,16 +172,30 @@ Flight::~Flight() = default;
 void Flight::populate(sim::World& world, const Spawn& spawn) {
     constexpr double kRad = 0.017453292519943295;
     terrain_ = fm::FlatTerrain{spawn.elevation};
-    jet_->place_on_ground(spawn.lat_deg * kRad, spawn.lon_deg * kRad, spawn.heading_deg * kRad,
-                          terrain_, 0.0, spawn.fuel_fraction);
+    const bool airborne = spawn.altitude > 0.0;
+    if (airborne) {
+        if (!jet_->place_in_air(spawn.lat_deg * kRad, spawn.lon_deg * kRad, spawn.altitude,
+                                spawn.heading_deg * kRad, spawn.tas, atm_, spawn.fuel_fraction)) {
+            VIPER_LOG_WARN("flight", "no trim at {:.0f} m, {:.0f} m/s", spawn.altitude, spawn.tas);
+        }
+    } else {
+        jet_->place_on_ground(spawn.lat_deg * kRad, spawn.lon_deg * kRad, spawn.heading_deg * kRad,
+                              ground(), 0.0, spawn.fuel_fraction);
+    }
     sim::Ecs& ecs = world.ecs();
     const sim::Entity e = ecs.create<PilotControls, FmState>();
     ecs.get<PilotControls>(e) = PilotControls{};  // create() zero-fills
+    if (airborne) {
+        PilotControls& pc = ecs.get<PilotControls>(e);
+        pc.gear_down = false;
+        pc.axes[axis::kThrottle] = jet_->trim_throttle();
+    }
     FmState& st = ecs.get<FmState>(e);
     st.ground_elevation = spawn.elevation;
     st.size = static_cast<std::uint32_t>(jet_->save_state(st.values));
-    VIPER_LOG_INFO("flight", "F-16 on the ground at {:.4f} {:.4f}, heading {:.0f}, {} state values",
-                   spawn.lat_deg, spawn.lon_deg, spawn.heading_deg, st.size);
+    VIPER_LOG_INFO("flight", "F-16 {} at {:.4f} {:.4f}, heading {:.0f}, {} state values",
+                   airborne ? "in the air" : "on the ground", spawn.lat_deg, spawn.lon_deg,
+                   spawn.heading_deg, st.size);
 }
 
 void Flight::restore(sim::World& world) {
@@ -250,7 +277,7 @@ void Flight::physics(sim::World& world) {
         c.speed_brake = pc.speed_brake;
         c.gear_down = pc.gear_down;
         c.nosewheel_steering = pc.nosewheel_steering;
-        jet_->step(c, terrain_, atm_);
+        jet_->step(c, ground(), atm_);
         st.size = static_cast<std::uint32_t>(jet_->save_state(st.values));
     });
 }
@@ -271,6 +298,7 @@ JetView Flight::view(const sim::World& world) const {
             v.yaw_trim = pc.yaw_trim;
         });
     v.ecef = jet_->state().position;
+    v.velocity = jet_->state().velocity;
     v.attitude = jet_->state().attitude;
     v.data = jet_->flight_data(atm_);
     v.power = jet_->engine().power();

@@ -164,6 +164,22 @@ std::filesystem::path state_dir() {
     return std::filesystem::current_path() / "viper-state";
 }
 
+std::filesystem::path cache_dir() {
+#if defined(_WIN32)
+    if (auto base = env_path("LOCALAPPDATA"); !base.empty()) {
+        return base / "Viper" / "cache";
+    }
+#else
+    if (auto base = env_path("XDG_CACHE_HOME"); !base.empty()) {
+        return base / "viper";
+    }
+    if (auto home = env_path("HOME"); !home.empty()) {
+        return home / ".cache" / "viper";
+    }
+#endif
+    return std::filesystem::current_path() / "viper-cache";
+}
+
 std::filesystem::path config_dir() {
 #if defined(_WIN32)
     if (auto base = env_path("APPDATA"); !base.empty()) {

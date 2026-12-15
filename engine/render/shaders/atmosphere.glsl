@@ -1,0 +1,205 @@
+// Physically based atmosphere after Hillaire, "A Scalable and Production
+// Ready Sky and Atmosphere Rendering Technique" (EGSR 2020): transmittance
+// and multiple-scattering tables, a sky-view table per frame and an aerial
+// perspective volume per view. Lengths in km. The planet is a sphere of
+// radius frame.atmo.x centred below the eye along the geodetic up, at the
+// eye's ellipsoid height, which is accurate to metres over the theatre.
+#ifndef VIPER_ATMOSPHERE_GLSL
+#define VIPER_ATMOSPHERE_GLSL
+
+#include "common.glsl"
+
+// Earth's clear-sky constituents (per km), the usual reference values.
+const vec3 RAYLEIGH_SCATTERING = vec3(5.802e-3, 13.558e-3, 33.1e-3);
+const float RAYLEIGH_SCALE_HEIGHT = 8.0;
+const float MIE_SCATTERING = 3.996e-3;
+const float MIE_EXTINCTION = 4.40e-3;
+const float MIE_SCALE_HEIGHT = 1.2;
+const float MIE_G = 0.8;
+const vec3 OZONE_ABSORPTION = vec3(0.650e-3, 1.881e-3, 0.085e-3);
+
+float bottom_radius() { return frame.atmo.x; }
+float top_radius() { return frame.atmo.y; }
+
+struct Medium {
+    vec3 scattering;   // rayleigh + mie
+    vec3 extinction;
+    vec3 rayleigh;     // scattering parts, for the phase functions
+    float mie;
+};
+
+Medium medium_at(float r) {
+    float h = max(r - bottom_radius(), 0.0);
+    float dr = exp(-h / RAYLEIGH_SCALE_HEIGHT);
+    float dm = exp(-h / MIE_SCALE_HEIGHT) * frame.params.w;
+    float doz = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
+    Medium m;
+    m.rayleigh = RAYLEIGH_SCATTERING * dr;
+    m.mie = MIE_SCATTERING * dm;
+    m.scattering = m.rayleigh + vec3(m.mie);
+    m.extinction = m.rayleigh + vec3(MIE_EXTINCTION * dm) + OZONE_ABSORPTION * doz;
+    return m;
+}
+
+float rayleigh_phase(float c) { return 3.0 / (16.0 * PI) * (1.0 + c * c); }
+
+float mie_phase(float c) {
+    // Cornette-Shanks
+    float g = MIE_G, g2 = g * g;
+    float k = 3.0 / (8.0 * PI) * (1.0 - g2) / (2.0 + g2);
+    return k * (1.0 + c * c) / pow(max(1.0 + g2 - 2.0 * g * c, 1e-4), 1.5);
+}
+
+// Distance along a ray from origin o (|o| = r) in direction d to a sphere
+// of radius R: nearest positive hit, or -1.
+float ray_sphere(vec3 o, vec3 d, float R) {
+    float b = dot(o, d);
+    float c = dot(o, o) - R * R;
+    float disc = b * b - c;
+    if (disc < 0.0) {
+        return -1.0;
+    }
+    float s = sqrt(disc);
+    float t0 = -b - s;
+    float t1 = -b + s;
+    if (t0 > 0.0) {
+        return t0;
+    }
+    return t1 > 0.0 ? t1 : -1.0;
+}
+
+// Transmittance table parameterisation (Bruneton 2017): (r, mu) <-> uv.
+vec2 transmittance_uv(float r, float mu) {
+    float Rb = bottom_radius(), Rt = top_radius();
+    float H = sqrt(Rt * Rt - Rb * Rb);
+    float rho = sqrt(max(r * r - Rb * Rb, 0.0));
+    float disc = r * r * (mu * mu - 1.0) + Rt * Rt;
+    float d = max(0.0, -r * mu + sqrt(max(disc, 0.0)));
+    float d_min = Rt - r;
+    float d_max = rho + H;
+    return vec2((d - d_min) / max(d_max - d_min, 1e-6), rho / H);
+}
+
+void transmittance_r_mu(vec2 uv, out float r, out float mu) {
+    float Rb = bottom_radius(), Rt = top_radius();
+    float H = sqrt(Rt * Rt - Rb * Rb);
+    float rho = H * uv.y;
+    r = sqrt(rho * rho + Rb * Rb);
+    float d_min = Rt - r;
+    float d_max = rho + H;
+    float d = d_min + uv.x * (d_max - d_min);
+    mu = d == 0.0 ? 1.0 : (H * H - rho * rho - d * d) / (2.0 * r * d);
+    mu = clamp(mu, -1.0, 1.0);
+}
+
+// Transmittance from radius r along mu to the top of the atmosphere (0 if
+// the ray meets the ground).
+vec3 transmittance_to_top(float r, float mu) {
+    float Rb = bottom_radius();
+    float mu_horizon = -sqrt(max(1.0 - (Rb * Rb) / (r * r), 0.0));
+    if (mu < mu_horizon) {
+        return vec3(0.0);
+    }
+    return texture(transmittance_lut, transmittance_uv(r, mu)).rgb;
+}
+
+// Sun light reaching a point at radius r with sun cosine mu_s, softened
+// over the sun's disc at the horizon.
+vec3 sun_transmittance(float r, float mu_s) {
+    float Rb = bottom_radius();
+    float mu_horizon = -sqrt(max(1.0 - (Rb * Rb) / (r * r), 0.0));
+    float t = smoothstep(mu_horizon - 0.0047, mu_horizon + 0.0047, mu_s);
+    vec2 uv = transmittance_uv(r, max(mu_s, mu_horizon));
+    return texture(transmittance_lut, uv).rgb * t;
+}
+
+vec3 multiscatter(float r, float mu_s) {
+    vec2 uv = vec2(mu_s * 0.5 + 0.5, (r - bottom_radius()) / (top_radius() - bottom_radius()));
+    return texture(multiscatter_lut, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
+}
+
+// In-scattered radiance and transmittance along a ray segment, raymarched.
+// Sun illuminance 1; multiply by frame.sun_illum.rgb.
+struct Scatter {
+    vec3 radiance;
+    vec3 transmittance;
+};
+
+Scatter integrate(vec3 o, vec3 d, float t_max, vec3 sun, int steps) {
+    Scatter s;
+    s.radiance = vec3(0.0);
+    s.transmittance = vec3(1.0);
+    float c = dot(d, sun);
+    float pr = rayleigh_phase(c);
+    float pm = mie_phase(c);
+    float dt = t_max / float(steps);
+    for (int i = 0; i < steps; ++i) {
+        float t = (float(i) + 0.5) * dt;
+        vec3 p = o + d * t;
+        float r = max(length(p), bottom_radius() + 1e-3);
+        vec3 up = p / length(p);
+        float mu_s = dot(up, sun);
+        Medium m = medium_at(r);
+        vec3 sun_t = sun_transmittance(r, mu_s);
+        vec3 ms = multiscatter(r, mu_s);
+        vec3 S = (m.rayleigh * pr + vec3(m.mie * pm)) * sun_t + m.scattering * ms;
+        vec3 step_t = exp(-m.extinction * dt);
+        vec3 ext = max(m.extinction, vec3(1e-7));
+        s.radiance += s.transmittance * (S - S * step_t) / ext;
+        s.transmittance *= step_t;
+    }
+    return s;
+}
+
+// The local frame used by the sky-view table: z up at the eye, sun in the
+// x-z plane. Returns the matrix whose rows are the local axes in ECEF.
+mat3 sky_frame(vec3 up, vec3 sun) {
+    vec3 x = sun - up * dot(sun, up);
+    if (dot(x, x) < 1e-8) {
+        x = abs(up.z) < 0.9 ? cross(up, vec3(0.0, 0.0, 1.0)) : cross(up, vec3(1.0, 0.0, 0.0));
+    }
+    x = normalize(x);
+    vec3 y = cross(up, x);
+    return transpose(mat3(x, y, up));  // rows x, y, up
+}
+
+// Sky-view table mapping: (azimuth from the sun 0..pi, elevation relative
+// to the ground horizon) <-> uv, with more texels near the horizon and the sun.
+vec2 skyview_uv(vec3 local_dir, float r) {
+    float Rb = bottom_radius();
+    float beta = acos(clamp(sqrt(max(r * r - Rb * Rb, 0.0)) / r, -1.0, 1.0));
+    float el = asin(clamp(local_dir.z, -1.0, 1.0)) + beta;
+    float v;
+    if (el >= 0.0) {
+        v = 0.5 + 0.5 * sqrt(el / (0.5 * PI + beta));
+    } else {
+        v = 0.5 - 0.5 * sqrt(-el / max(0.5 * PI - beta, 1e-4));
+    }
+    float az = atan(abs(local_dir.y), local_dir.x);  // 0 .. pi
+    return vec2(sqrt(az / PI), v);
+}
+
+vec3 skyview_dir(vec2 uv, float r) {
+    float Rb = bottom_radius();
+    float beta = acos(clamp(sqrt(max(r * r - Rb * Rb, 0.0)) / r, -1.0, 1.0));
+    float el;
+    if (uv.y >= 0.5) {
+        float k = (uv.y - 0.5) * 2.0;
+        el = k * k * (0.5 * PI + beta);
+    } else {
+        float k = (0.5 - uv.y) * 2.0;
+        el = -k * k * (0.5 * PI - beta);
+    }
+    el -= beta;
+    float az = uv.x * uv.x * PI;
+    return vec3(cos(el) * cos(az), cos(el) * sin(az), sin(el));
+}
+
+// Aerial perspective volume: slice k holds the scattering from the eye to
+// distance range * ((k + 0.5) / AP_SLICES)^2.
+float ap_slice_distance(float k) {
+    float w = (k + 0.5) / float(AP_SLICES);
+    return frame.atmo.w * w * w;
+}
+
+#endif
