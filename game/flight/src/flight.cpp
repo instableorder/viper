@@ -90,11 +90,14 @@ button binding_screen keyboard key=F2
 # viper_input_probe, 2026-12-15). Stick: axis 0 roll (+ right), axis 1 pitch
 # (- forward). Throttle: axes 3 and 4 are the two levers (+1 at OFF, idle
 # near +0.87, -1 at full afterburner); buttons 40/41 the gear handle up/down.
+# The afterburner detent sits at 75 % of the travel past idle (checked on
+# the owner's unit: 72 % with a guessed 80 %), mapped to military (77 %).
+# Below the idle detent (OFF) reads 0 until engine start/stop exists.
 device winwing-stick vid=0x4098 pid=0xbeaa instance=0 name="WinWing Orion Joystick Base 2 + F-16 grip"
 device winwing-throttle vid=0x4098 pid=0xbe68 instance=0 name="WinWing Orion Throttle Base II + F-16 grip"
 axis roll winwing-stick axis=0 deadzone=0.02
 axis pitch winwing-stick axis=1 deadzone=0.02
-axis throttle winwing-throttle axis=3 invert deadzone=0.07 map=0:0,0.8:0.77,1:1
+axis throttle winwing-throttle axis=3 invert deadzone=0.07 map=0:0,0.75:0.77,1:1
 button gear_up winwing-throttle button=40
 button gear_down winwing-throttle button=41
 )";
