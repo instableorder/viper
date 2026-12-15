@@ -27,8 +27,9 @@ enum class RateGroup : std::uint8_t {
 
 inline constexpr std::array<std::uint32_t, 4> kGroupDivisor{1, 4, 40, 400};
 
-// Order in which groups run when several fall due on the same tick.
-// Provisional for M1; M2 confirms it with the engine skeleton.
+// Order in which groups run when several fall due on the same tick: slow to
+// fast, so a campaign, AI or systems decision made on a tick reaches that
+// same tick's physics step rather than the next one (fixed in M2).
 inline constexpr std::array<RateGroup, 4> kGroupOrder{RateGroup::Campaign, RateGroup::Tactical,
                                                       RateGroup::Systems, RateGroup::Physics};
 

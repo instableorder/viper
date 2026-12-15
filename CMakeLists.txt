@@ -21,6 +21,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(ViperCompilerFlags)
 
 add_subdirectory(engine)
+add_subdirectory(game)
 
 if(VIPER_BUILD_TESTS)
   enable_testing()

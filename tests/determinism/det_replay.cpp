@@ -1,5 +1,6 @@
-// viper_det_replay: run a recorded command file through the determinism world
-// headless and print the state hash every N ticks.
+// viper_det_replay: run a recorded command file through the engine's testbed
+// world headless (the real World, ECS, registry, tunables and rate groups)
+// and print the state hash every N ticks.
 //
 // Usage: viper_det_replay <input.cmd> [output.txt]
 //
@@ -7,9 +8,16 @@
 //   seed <u64>
 //   ticks <u64>
 //   hash_every <u64>
+//   entities <u32>                         (optional, default 1000)
 //   <tick> <throttle|pitch|roll> <value in thousandths>
+//   <tick> tune <tunable name> <value in thousandths>
 // Lines starting with '#' are comments. Commands must be in tick order.
-#include "det_world.hpp"
+//
+// The drift variants (tests/CMakeLists.txt) compile the testbed with a
+// perturbed summation order or with FP contraction allowed; their hashes must
+// differ from this build's, which proves the check sees such drift.
+#include <viper/sim/world.hpp>
+#include <viper/testbed/testbed.hpp>
 
 #include <charconv>
 #include <cinttypes>
@@ -24,11 +32,19 @@
 
 namespace {
 
+struct ScriptCommand {
+    viper::sim::Tick tick = 0;
+    std::string kind;  // throttle, pitch, roll or tune
+    std::string tunable;
+    std::int32_t milli = 0;
+};
+
 struct Script {
     std::uint64_t seed = 0;
     std::uint64_t ticks = 0;
     std::uint64_t hash_every = 1000;
-    std::vector<viper::det::Command> commands;
+    std::uint32_t entities = 1000;
+    std::vector<ScriptCommand> commands;
 };
 
 template <typename T>
@@ -61,7 +77,8 @@ std::optional<Script> load(const char* path) {
         std::string a;
         std::string b;
         std::string c;
-        fields >> a >> b >> c;
+        std::string d;
+        fields >> a >> b >> c >> d;
         bool ok = false;
         if (a == "seed") {
             ok = parse_int(b, s.seed);
@@ -69,15 +86,17 @@ std::optional<Script> load(const char* path) {
             ok = parse_int(b, s.ticks);
         } else if (a == "hash_every") {
             ok = parse_int(b, s.hash_every) && s.hash_every > 0;
+        } else if (a == "entities") {
+            ok = parse_int(b, s.entities) && s.entities > 0;
         } else {
-            viper::det::Command cmd;
-            ok = parse_int(a, cmd.tick) && parse_int(c, cmd.milli) && cmd.tick >= last_tick;
-            if (b == "throttle") {
-                cmd.kind = viper::det::CommandKind::Throttle;
-            } else if (b == "pitch") {
-                cmd.kind = viper::det::CommandKind::Pitch;
-            } else if (b == "roll") {
-                cmd.kind = viper::det::CommandKind::Roll;
+            ScriptCommand cmd;
+            cmd.kind = b;
+            ok = parse_int(a, cmd.tick) && cmd.tick >= last_tick;
+            if (b == "throttle" || b == "pitch" || b == "roll") {
+                ok = ok && parse_int(c, cmd.milli) && d.empty();
+            } else if (b == "tune") {
+                cmd.tunable = c;
+                ok = ok && !c.empty() && parse_int(d, cmd.milli);
             } else {
                 ok = false;
             }
@@ -101,6 +120,8 @@ std::optional<Script> load(const char* path) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    namespace sim = viper::sim;
+    namespace testbed = viper::testbed;
     if (argc < 2 || argc > 3) {
         std::fprintf(stderr, "usage: %s <input.cmd> [output.txt]\n", argv[0]);
         return 2;
@@ -110,20 +131,42 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    std::ostringstream out;
-    viper::det::World world{script->seed};
-    std::size_t next = 0;
-    while (world.tick() < script->ticks) {
-        // Commands are stamped with the tick they apply to (DR-02).
-        while (next < script->commands.size() && script->commands[next].tick == world.tick()) {
-            world.apply(script->commands[next]);
-            ++next;
+    sim::World world{script->seed};
+    testbed::setup(world, {.entities = script->entities});
+
+    // Commands are stamped with the tick they apply to (DR-02).
+    for (const ScriptCommand& sc : script->commands) {
+        sim::Command c;
+        c.tick = sc.tick;
+        c.value = static_cast<double>(sc.milli) / 1000.0;
+        if (sc.kind == "throttle") {
+            c.type = testbed::command::kThrottle;
+        } else if (sc.kind == "pitch") {
+            c.type = testbed::command::kPitch;
+        } else if (sc.kind == "roll") {
+            c.type = testbed::command::kRoll;
+        } else {
+            const auto index = world.tunables().find(sc.tunable);
+            if (!index) {
+                std::fprintf(stderr, "unknown tunable '%s'\n", sc.tunable.c_str());
+                return 2;
+            }
+            c.type = sim::command_type::kSetTunable;
+            c.target = *index;
         }
+        if (!world.submit(c)) {
+            std::fprintf(stderr, "command at tick %" PRIu64 " rejected\n", c.tick);
+            return 2;
+        }
+    }
+
+    std::ostringstream out;
+    while (world.tick() < script->ticks) {
         world.step();
         if (world.tick() % script->hash_every == 0) {
             char buf[64];
             std::snprintf(buf, sizeof buf, "%" PRIu64 " %016" PRIx64 "\n", world.tick(),
-                          world.hash());
+                          world.state_hash());
             out << buf;
         }
     }

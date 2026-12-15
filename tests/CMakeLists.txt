@@ -1,27 +1,34 @@
 # --- Unit tests --------------------------------------------------------------
 add_executable(viper_unit_tests
   unit/test_main.cpp
+  unit/test_acceptance.cpp
   unit/test_core.cpp
+  unit/test_ecs.cpp
   unit/test_fp_rules.cpp
-  unit/test_tick.cpp)
-target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim)
+  unit/test_math.cpp
+  unit/test_tick.cpp
+  unit/test_world.cpp)
+target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::testbed)
 viper_target(viper_unit_tests)
 add_test(NAME unit COMMAND viper_unit_tests)
 
 # --- Determinism replay ------------------------------------------------------
 add_executable(viper_det_replay determinism/det_replay.cpp)
-target_link_libraries(viper_det_replay PRIVATE viper::core viper::sim)
+target_link_libraries(viper_det_replay PRIVATE viper::testbed)
 viper_target(viper_det_replay)
 
-# Drift variants: the same program with a deliberate change that must alter
-# the hashes. If either one still matches, the determinism check is blind.
-add_executable(viper_det_replay_drift_order determinism/det_replay.cpp)
-target_link_libraries(viper_det_replay_drift_order PRIVATE viper::core viper::sim)
+# Drift variants: the same program with the testbed compiled with a deliberate
+# change that must alter the hashes. If either one still matches, the
+# determinism check is blind.
+add_executable(viper_det_replay_drift_order determinism/det_replay.cpp ${VIPER_TESTBED_SOURCES})
+target_include_directories(viper_det_replay_drift_order PRIVATE ${VIPER_TESTBED_INCLUDE})
+target_link_libraries(viper_det_replay_drift_order PRIVATE viper::sim)
 target_compile_definitions(viper_det_replay_drift_order PRIVATE VIPER_DET_PERTURB_ORDER)
 viper_target(viper_det_replay_drift_order)
 
-add_executable(viper_det_replay_drift_fma determinism/det_replay.cpp)
-target_link_libraries(viper_det_replay_drift_fma PRIVATE viper::core viper::sim viper_flags_drift_fma)
+add_executable(viper_det_replay_drift_fma determinism/det_replay.cpp ${VIPER_TESTBED_SOURCES})
+target_include_directories(viper_det_replay_drift_fma PRIVATE ${VIPER_TESTBED_INCLUDE})
+target_link_libraries(viper_det_replay_drift_fma PRIVATE viper::sim viper_flags_drift_fma)
 target_compile_features(viper_det_replay_drift_fma PRIVATE cxx_std_20)
 
 find_package(Python3 3.10 COMPONENTS Interpreter)
