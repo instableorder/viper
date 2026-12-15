@@ -1,13 +1,7 @@
 {
- "0,1": {
-  "problem": "no-cell"
- },
  "8,1": {
   "margin": 0.053,
   "problem": ""
- },
- "9,4": {
-  "problem": "no-cell"
  },
  "10,1": {
   "margin": 0.032,
@@ -29,31 +23,13 @@
   "margin": 0.028,
   "problem": ""
  },
- "15,1": {
-  "problem": "no-cell"
- },
- "15,4": {
-  "problem": "no-cell"
- },
- "17,6": {
-  "problem": "no-cell"
- },
- "22,0": {
-  "problem": "no-cell"
- },
- "25,2": {
-  "margin": 0.12,
-  "problem": "dot-misplaced"
- },
  "27,4": {
   "margin": 0.002,
   "problem": ""
  },
- "30,7": {
-  "problem": "no-cell"
- },
  "32,3": {
-  "problem": "no-cell"
+  "margin": 0.0,
+  "problem": "slot2-twice"
  },
  "33,1": {
   "margin": 0.054,
@@ -62,8 +38,5 @@
  "34,2": {
   "margin": 0.047,
   "problem": ""
- },
- "35,5": {
-  "problem": "no-cell"
  }
 }

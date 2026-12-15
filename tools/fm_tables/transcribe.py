@@ -93,6 +93,22 @@ def read_cell(ink, box, clf) -> tuple[str, float, str]:
     return text, min(margins), ",".join(probs)
 
 
+def fallback_box(ink, g, r, c):
+    """A number the grid missed (narrow digits such as -.01130 fall under the
+    width filter): look for any glyph cluster at the expected slot."""
+    if r >= len(g.rows) or c >= len(g.cols):
+        return None
+    near = [b for b in scan.find_boxes(ink, min_w=10)
+            if abs(b.cx - g.cols[c]) < 110 and abs(b.cy - g.rows[r]) < 14]
+    if not near:
+        return None
+    x0 = min(b.x for b in near)
+    y0 = min(b.y for b in near)
+    x1 = max(b.x + b.w for b in near)
+    y1 = max(b.y + b.h for b in near)
+    return scan.Box(x0, y0, x1 - x0, y1 - y0)
+
+
 def pass_a(pdf: Path, page: int) -> None:
     e, img, ink, g = page_grid(pdf, page)
     clf = glyphs.Classifier()
@@ -101,7 +117,7 @@ def pass_a(pdf: Path, page: int) -> None:
     for r in range(nrows):
         vals = []
         for c in range(9 if r % 2 == 0 else 10):
-            box = g.cells.get((r, c))
+            box = g.cells.get((r, c)) or fallback_box(ink, g, r, c)
             if box is None:
                 vals.append("?")
                 flags[f"{r},{c}"] = {"problem": "no-cell"}

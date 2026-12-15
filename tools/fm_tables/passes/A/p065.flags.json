@@ -20,7 +20,8 @@
   "problem": "slot4-twice"
  },
  "35,3": {
-  "problem": "no-cell"
+  "margin": 0.057,
+  "problem": ""
  },
  "35,4": {
   "margin": 0.049,
@@ -29,8 +30,5 @@
  "36,1": {
   "margin": 0.018,
   "problem": ""
- },
- "38,0": {
-  "problem": "no-cell"
  }
 }
