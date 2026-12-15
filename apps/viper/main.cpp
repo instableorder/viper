@@ -1,6 +1,11 @@
-// viper: the windowed app (M2: the testbed world, a clear colour, the debug UI).
+// viper: the windowed app. M6: the F-16 flight world flown with a HOTAS or
+// the keyboard, with the binding screen; the numbers are shown in the debug
+// overlay until M5 draws the world and the HUD. --testbed runs the M2 world.
 //
 //   viper [options]
+//     --testbed            the M2 testbed world (1,000 dummy aircraft) instead
+//     --data DIR           data directory (default: the source tree's data/)
+//     --bindings FILE      bindings file (default: <config dir>/bindings.txt)
 //     --entities N         testbed aircraft (default 1000)
 //     --seed S             world seed (default 20261215)
 //     --load FILE          start from a snapshot
@@ -14,11 +19,22 @@
 //                          exit code 3 if any validation message was seen
 //     --log-dir DIR, --log-level LEVEL   as viper_headless
 //
-// Keys: ` or F1 console, F11 or Alt+Enter fullscreen, Page Up/Down throttle,
-// arrows pitch and roll, Pause pause. Console: help, set/get/reset tunables,
-// save FILE, load FILE, pause, resume, timescale X, fullscreen, quit.
+// Keys: ` or F1 console, F11 or Alt+Enter fullscreen. Flight world: the
+// bindings (defaults: arrows stick, Z/X rudder, Page Up/Down throttle, G gear,
+// B speed brake, W wheel brakes, P pause, F2 binding screen). Testbed: Page
+// Up/Down throttle, arrows pitch and roll, Pause pause. Console: help,
+// set/get/reset tunables, save FILE, load FILE, pause, resume, timescale X,
+// fullscreen, quit.
+//
+// Recordings of the flight world replay with
+//   viper_headless --world flight --replay FILE
+#include "binding_screen.hpp"
+
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
+#include <viper/flight/flight.hpp>
+#include <viper/input/mapper.hpp>
+#include <viper/input/sdl_input.hpp>
 #include <viper/platform/platform.hpp>
 #include <viper/platform/window.hpp>
 #include <viper/render/renderer.hpp>
@@ -33,7 +49,9 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <format>
 #include <memory>
 #include <optional>
@@ -48,9 +66,14 @@ namespace sim = viper::sim;
 namespace platform = viper::platform;
 namespace render = viper::render;
 namespace testbed = viper::testbed;
+namespace flight = viper::flight;
+namespace input = viper::input;
 using viper::core::LogLevel;
 
 struct Options {
+    bool testbed = false;
+    std::string data_dir = VIPER_SOURCE_DATA_DIR;
+    std::string bindings;
     std::uint32_t entities = 1000;
     std::uint64_t seed = 20261215;
     std::string load;
@@ -81,7 +104,13 @@ std::optional<Options> parse_args(int argc, char** argv) {
             return argv[++i];
         };
         bool ok = true;
-        if (a == "--entities") {
+        if (a == "--testbed") {
+            o.testbed = true;
+        } else if (a == "--data") {
+            o.data_dir = value();
+        } else if (a == "--bindings") {
+            o.bindings = value();
+        } else if (a == "--entities") {
             ok = parse_number(value(), o.entities) && o.entities > 0;
         } else if (a == "--seed") {
             ok = parse_number(value(), o.seed);
@@ -170,13 +199,55 @@ struct OverlayStats {
     }
 };
 
+// Input-to-tick latency (M6 acceptance: under 5 ms): from the SDL timestamp
+// of the oldest input event a tick consumed to the start of that tick.
+struct LatencyStats {
+    std::uint64_t count = 0;
+    double sum_ms = 0.0;
+    double max_ms = 0.0;
+    double mean_shown = 0.0;
+    double max_shown = 0.0;
+    std::uint64_t count_shown = 0;
+    double window_start = 0.0;
+
+    void add(double ms) {
+        ++count;
+        sum_ms += ms;
+        max_ms = std::max(max_ms, ms);
+    }
+    // Every 5 s: publish and log the window, then start a new one.
+    void update(double now) {
+        if (now - window_start < 5.0) {
+            return;
+        }
+        if (count > 0) {
+            mean_shown = sum_ms / static_cast<double>(count);
+            max_shown = max_ms;
+            count_shown = count;
+            VIPER_LOG_INFO("input",
+                           "latency event->tick: mean {:.2f} ms, max {:.2f} ms over {} ticks",
+                           mean_shown, max_shown, count);
+        }
+        *this = LatencyStats{.mean_shown = mean_shown,
+                             .max_shown = max_shown,
+                             .count_shown = count_shown,
+                             .window_start = now};
+    }
+};
+
+std::string axis_text(double v) {
+    return std::format("{:+.2f}", v);
+}
+
 // Steps of --self-test: (wall seconds, action). Covers the M2 acceptance
-// checks that need a window: fullscreen both ways, resizes, the console.
-enum class TestStep { FullscreenOn, FullscreenOff, Resize1, Resize2, Console, Quit };
+// checks that need a window: fullscreen both ways, resizes, the console;
+// and, for M6, the binding screen.
+enum class TestStep { FullscreenOn, FullscreenOff, Resize1, Resize2, Console, Bindings, Quit };
 
 constexpr std::pair<double, TestStep> kSelfTest[] = {
     {1.0, TestStep::FullscreenOn}, {2.0, TestStep::FullscreenOff}, {2.6, TestStep::Resize1},
-    {3.2, TestStep::Resize2},      {3.8, TestStep::Console},       {4.6, TestStep::Quit},
+    {3.2, TestStep::Resize2},      {3.8, TestStep::Console},       {4.4, TestStep::Bindings},
+    {5.2, TestStep::Quit},
 };
 
 }  // namespace
@@ -196,18 +267,28 @@ int main(int argc, char** argv) {
     const platform::Session session{so};
 
     sim::World world{o.seed};
+    std::unique_ptr<flight::Flight> game;
+    if (!o.testbed) {
+        game = std::make_unique<flight::Flight>(world, o.data_dir);
+    }
     if (o.load.empty()) {
-        testbed::setup(world, {.entities = o.entities});
+        if (game) {
+            game->populate(world);
+        } else {
+            testbed::setup(world, {.entities = o.entities});
+        }
     } else {
-        testbed::register_types(world);
+        if (!game) {
+            testbed::register_types(world);
+        }
         const sim::LoadResult r = sim::load_snapshot_file(world, o.load);
         if (!r.ok) {
             VIPER_LOG_ERROR("app", "cannot load {}: {}", o.load, r.error);
             return 1;
         }
     }
-    VIPER_LOG_INFO("app", "world: seed {}, tick {}, {} entities", world.seed(), world.tick(),
-                   world.ecs().alive_count());
+    VIPER_LOG_INFO("app", "{} world: seed {}, tick {}, {} entities", game ? "flight" : "testbed",
+                   world.seed(), world.tick(), world.ecs().alive_count());
 
     platform::Window window{o.window};
     if (!window.ok()) {
@@ -222,6 +303,27 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // Input (flight world): devices -> mapper -> commands, once per tick.
+    std::unique_ptr<input::SdlInput> devices;
+    std::unique_ptr<input::Mapper> mapper;
+    std::unique_ptr<input::CommandEmitter> emitter;
+    std::unique_ptr<viper::app::BindingScreen> binding_screen;
+    input::ControlFrame frame;
+    std::uint64_t attached_generation = ~std::uint64_t{0};
+    if (game) {
+        devices = std::make_unique<input::SdlInput>();
+        mapper = std::make_unique<input::Mapper>(flight::control_set());
+        emitter = std::make_unique<input::CommandEmitter>(
+            flight::control_set(), flight::command::kAxis, flight::command::kAction);
+        const std::filesystem::path bindings_file = o.bindings.empty()
+                                                        ? platform::config_dir() / "bindings.txt"
+                                                        : std::filesystem::path{o.bindings};
+        binding_screen =
+            std::make_unique<viper::app::BindingScreen>(*mapper, *devices, bindings_file);
+        binding_screen->load();
+        attached_generation = devices->generation();
+    }
+
     std::unique_ptr<sim::Recorder> recorder;
     if (!o.record.empty()) {
         recorder = std::make_unique<sim::Recorder>(world, platform::platform_tag());
@@ -229,7 +331,15 @@ int main(int argc, char** argv) {
 
     platform::FixedStepClock clock;
     sim::PresentationBuffer<testbed::PlayerView> player;
-    player.reset(testbed::player_view(world));
+    sim::PresentationBuffer<flight::JetView> jet;
+    const auto reset_views = [&] {
+        if (game) {
+            jet.reset(game->view(world));
+        } else {
+            player.reset(testbed::player_view(world));
+        }
+    };
+    reset_views();
     bool quit = false;
 
     sim::Console console{world};
@@ -280,17 +390,29 @@ int main(int argc, char** argv) {
                                 out.push_back(std::format("cannot load {}: {}", path, r.error));
                                 return;
                             }
-                            player.reset(testbed::player_view(world));
+                            reset_views();
+                            if (emitter) {
+                                emitter->resend_all();  // the snapshot has its own controls
+                            }
                             out.push_back(std::format("loaded {} at tick {}, hash {:016x}", path,
                                                       world.tick(), world.state_hash()));
                         });
     console.add_command("fullscreen", "toggle borderless fullscreen",
                         [&](auto, sim::Console::Output&) { window.toggle_fullscreen(); });
+    console.add_command("bindings", "open or close the binding screen",
+                        [&](auto, sim::Console::Output& out) {
+                            if (binding_screen) {
+                                binding_screen->toggle();
+                            } else {
+                                out.emplace_back("no bindings in the testbed world");
+                            }
+                        });
     console.add_command("quit", "quit", [&](auto, sim::Console::Output&) { quit = true; });
 
     render::DebugUi ui{console, session.ring()};
     platform::RunProfiler profiler{5.0};
     OverlayStats stats;
+    LatencyStats latency;
     double throttle = 0.0;  // the testbed player starts at idle
     std::size_t next_test_step = 0;
     const double start_s = platform::seconds_since_start();
@@ -299,6 +421,39 @@ int main(int argc, char** argv) {
 
     const auto submit = [&](sim::CommandType type, double value) {
         (void)world.submit({.tick = world.tick(), .type = type, .target = 0, .value = value});
+    };
+
+    // Read the controls for the next tick and queue their commands. Returns
+    // the SDL timestamp of the oldest input event behind them (0 if none).
+    std::vector<sim::Command> commands;
+    const auto sample_input = [&](double dt) -> std::uint64_t {
+        if (devices->generation() != attached_generation) {
+            attached_generation = devices->generation();
+            const auto connected = devices->connected();
+            mapper->attach(connected);
+        }
+        mapper->update(dt, devices->keyboard(), frame);
+        for (const input::ActionEdge& e : frame.edges) {
+            if (!e.pressed) {
+                continue;
+            }
+            switch (e.action) {
+                case flight::action::kPause:
+                    clock.set_paused(!clock.paused());
+                    VIPER_LOG_INFO("app", "{}", clock.paused() ? "paused" : "running");
+                    break;
+                case flight::action::kConsole: ui.toggle_console(); break;
+                case flight::action::kBindingScreen: binding_screen->toggle(); break;
+                default: break;
+            }
+        }
+        commands.clear();
+        emitter->emit(frame, world.tick(), commands);
+        for (const sim::Command& c : commands) {
+            (void)world.submit(c);
+        }
+        const std::uint64_t oldest = devices->take_oldest_event_ns();
+        return commands.empty() ? 0 : oldest;
     };
 
     while (!quit) {
@@ -316,6 +471,10 @@ int main(int argc, char** argv) {
                 continue;  // the console toggle, not text
             }
             const bool ui_wants = renderer->handle_event(ev);
+            if (devices) {
+                // Keys go to the UI while it has keyboard focus; joysticks always reach the jet.
+                devices->handle_event(ev, ui_wants || ui.console_open());
+            }
             switch (ev.type) {
                 case SDL_EVENT_QUIT:
                 case SDL_EVENT_WINDOW_CLOSE_REQUESTED: quit = true; break;
@@ -329,8 +488,8 @@ int main(int argc, char** argv) {
                         if (!ev.key.repeat) {
                             window.toggle_fullscreen();
                         }
-                    } else if (ui_wants) {
-                        break;
+                    } else if (ui_wants || game) {
+                        break;  // the flight world's keys come from the bindings
                     } else if (ev.key.key == SDLK_PAUSE && !ev.key.repeat) {
                         clock.set_paused(!clock.paused());
                         VIPER_LOG_INFO("app", "{}", clock.paused() ? "paused" : "running");
@@ -348,6 +507,9 @@ int main(int argc, char** argv) {
                     break;
                 }
                 case SDL_EVENT_KEY_UP:
+                    if (game) {
+                        break;
+                    }
                     if (ev.key.key == SDLK_UP || ev.key.key == SDLK_DOWN) {
                         submit(testbed::command::kPitch, 0.0);
                     } else if (ev.key.key == SDLK_LEFT || ev.key.key == SDLK_RIGHT) {
@@ -370,7 +532,13 @@ int main(int argc, char** argv) {
                 case TestStep::Resize2: SDL_SetWindowSize(window.sdl(), 960, 600); break;
                 case TestStep::Console:
                     ui.toggle_console();
-                    (void)console.execute("set testbed.climb_gain 0.03");
+                    (void)console.execute(game ? "set flight.pitch_trim_rate 0.6"
+                                               : "set testbed.climb_gain 0.03");
+                    break;
+                case TestStep::Bindings:
+                    if (binding_screen) {
+                        binding_screen->toggle();
+                    }
                     break;
                 case TestStep::Quit: quit = true; break;
             }
@@ -385,18 +553,32 @@ int main(int argc, char** argv) {
         last_ns = now_ns;
         profiler.record_dropped(adv.dropped);
         for (std::uint32_t i = 0; i < adv.ticks; ++i) {
+            if (game) {
+                if (const std::uint64_t oldest = sample_input(sim::kTickSeconds); oldest != 0) {
+                    const std::uint64_t now = SDL_GetTicksNS();
+                    latency.add(now > oldest ? static_cast<double>(now - oldest) * 1e-6 : 0.0);
+                }
+            }
             const std::uint64_t t0 = platform::monotonic_ns();
             world.step();
             const std::uint64_t dt = platform::monotonic_ns() - t0;
             profiler.record_tick(dt);
             stats.tick(static_cast<double>(dt) * 1e-6);
-            player.publish(testbed::player_view(world));
+            if (game) {
+                jet.publish(game->view(world));
+            } else {
+                player.publish(testbed::player_view(world));
+            }
+        }
+        if (game && adv.ticks == 0) {
+            // No tick this frame (paused, or a fast frame): still read the
+            // controls, so pause and the binding screen work; commands queue
+            // for the next tick.
+            (void)sample_input(0.0);
         }
 
         // Render: interpolate between the last two ticks.
         if (renderer->begin_frame()) {
-            const testbed::PlayerView pv = player.interpolated(adv.alpha);
-            const sim::geo::Geodetic g = sim::geo::to_geodetic(pv.ecef);
             std::vector<std::pair<std::string, std::string>> overlay{
                 {"sim",
                  std::format("tick {}  t {:.2f} s{}", world.tick(), sim::seconds(world.tick()),
@@ -407,19 +589,69 @@ int main(int argc, char** argv) {
                 {"tick", std::format("{:.3f} ms (peak {:.3f})", stats.tick_ms, stats.tick_ms_peak)},
                 {"frame", std::format("{:.2f} ms (peak {:.2f}), {:.0f} fps", stats.frame_ms,
                                       stats.frame_ms_peak, stats.fps)},
-                {"entities", std::format("{}", world.ecs().alive_count())},
-                {"player", std::format("{:.0f} ft, {:.0f} kt, engine {:.0f}%, fuel {:.0f} kg",
-                                       sim::to_feet(g.height),
-                                       sim::to_knots(sim::Speed{sim::norm(pv.velocity)}),
-                                       pv.engine * 100.0, pv.fuel_kg)},
-                {"throttle", std::format("{:.0f}%", throttle * 100.0)},
-                {"gpu", std::format("{} ({}x{}, {})", device.device_name(), renderer->width(),
-                                    renderer->height(), window.video_driver())},
-                {"validation", std::format("{} warnings, {} errors",
-                                           platform::VulkanDevice::validation_warnings(),
-                                           platform::VulkanDevice::validation_errors())},
             };
+            if (game) {
+                const flight::JetView v = jet.interpolated(adv.alpha);
+                const auto& d = v.data;
+                constexpr double kDeg = 57.29577951308232;
+                overlay.emplace_back("flight",
+                                     std::format("{:.0f} ft, {:.0f} KCAS, M{:.2f}, {:+.0f} ft/min",
+                                                 sim::to_feet(sim::Length{d.altitude}),
+                                                 sim::to_knots(sim::Speed{d.cas}), d.mach,
+                                                 d.vertical_speed * 196.850394));
+                overlay.emplace_back("attitude",
+                                     std::format("hdg {:03.0f}, pitch {:+.1f}, bank {:+.1f}",
+                                                 std::fmod(d.heading * kDeg + 360.0, 360.0),
+                                                 d.pitch * kDeg, d.roll * kDeg));
+                overlay.emplace_back("aero",
+                                     std::format("AoA {:.1f}, {:.2f} g{}", d.alpha_deg, d.nz,
+                                                 d.weight_on_wheels ? ", on wheels" : ""));
+                overlay.emplace_back(
+                    "engine", std::format("throttle {:.0f}%, power {:.0f}%{}, fuel {:.0f} kg",
+                                          v.axes[flight::axis::kThrottle] * 100.0, v.power,
+                                          v.power > 50.0 ? " AB" : "", d.fuel));
+                overlay.emplace_back(
+                    "config", std::format("gear {}, speed brake {}, NWS {}",
+                                          v.gear >= 1.0   ? "down"
+                                          : v.gear <= 0.0 ? "up"
+                                                          : "moving",
+                                          v.speed_brake ? "out" : "in", v.nws ? "on" : "off"));
+                overlay.emplace_back("stick",
+                                     std::format("pitch {} roll {} yaw {}  brakes {} {}",
+                                                 axis_text(v.axes[flight::axis::kPitch]),
+                                                 axis_text(v.axes[flight::axis::kRoll]),
+                                                 axis_text(v.axes[flight::axis::kYaw]),
+                                                 axis_text(v.axes[flight::axis::kBrakeLeft]),
+                                                 axis_text(v.axes[flight::axis::kBrakeRight])));
+                overlay.emplace_back(
+                    "trim", std::format("pitch {:+.2f} g, roll {:+.1f} deg/s, yaw {:+.1f} deg",
+                                        v.pitch_trim, v.roll_trim, v.yaw_trim));
+                overlay.emplace_back(
+                    "input",
+                    std::format("{} device(s); latency {:.2f} ms mean, {:.2f} max (5 s)",
+                                devices->devices().size(), latency.mean_shown, latency.max_shown));
+            } else {
+                const testbed::PlayerView pv = player.interpolated(adv.alpha);
+                const sim::geo::Geodetic g = sim::geo::to_geodetic(pv.ecef);
+                overlay.emplace_back("entities", std::format("{}", world.ecs().alive_count()));
+                overlay.emplace_back(
+                    "player", std::format("{:.0f} ft, {:.0f} kt, engine {:.0f}%, fuel {:.0f} kg",
+                                          sim::to_feet(g.height),
+                                          sim::to_knots(sim::Speed{sim::norm(pv.velocity)}),
+                                          pv.engine * 100.0, pv.fuel_kg));
+                overlay.emplace_back("throttle", std::format("{:.0f}%", throttle * 100.0));
+            }
+            overlay.emplace_back(
+                "gpu", std::format("{} ({}x{}, {})", device.device_name(), renderer->width(),
+                                   renderer->height(), window.video_driver()));
+            overlay.emplace_back(
+                "validation",
+                std::format("{} warnings, {} errors", platform::VulkanDevice::validation_warnings(),
+                            platform::VulkanDevice::validation_errors()));
             ui.draw(overlay);
+            if (binding_screen) {
+                binding_screen->draw(frame);
+            }
             renderer->end_frame({0.05F, 0.09F, 0.16F, 1.0F});
             ++frames;
         } else {
@@ -430,6 +662,7 @@ int main(int argc, char** argv) {
         profiler.record_frame(frame_ns);
         stats.frame(static_cast<double>(frame_ns) * 1e-6);
         stats.update(now_s);
+        latency.update(now_s);
         (void)profiler.maybe_report(platform::seconds_since_start());
     }
     profiler.report_now(platform::seconds_since_start());
@@ -437,7 +670,8 @@ int main(int argc, char** argv) {
     if (recorder) {
         const sim::Recording rec = recorder->finish();
         if (sim::save_recording_file(rec, o.record)) {
-            VIPER_LOG_INFO("app", "recorded {} commands to {}", rec.commands.size(), o.record);
+            VIPER_LOG_INFO("app", "recorded {} commands to {}{}", rec.commands.size(), o.record,
+                           game ? " (replay: viper_headless --world flight --replay FILE)" : "");
         } else {
             VIPER_LOG_ERROR("app", "cannot write {}", o.record);
         }
@@ -450,6 +684,7 @@ int main(int argc, char** argv) {
                    "warnings / {} errors, final hash {:016x}",
                    frames, world.tick(), renderer->swapchain_rebuilds(), warnings, errors,
                    world.state_hash());
+    binding_screen.reset();
     renderer.reset();
     if (o.self_test && (errors > 0 || warnings > 0 || frames == 0)) {
         VIPER_LOG_ERROR("selftest", "FAILED: {} frames, {} validation warnings, {} errors", frames,

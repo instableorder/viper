@@ -114,7 +114,7 @@ private:
     ControlSet controls_;
     Bindings bindings_;
     std::vector<std::string> aliases_;
-    std::vector<std::optional<ConnectedDevice>> attached_;  // per alias
+    std::vector<ConnectedDevice> attached_;  // per alias; info == nullptr: not attached
     std::vector<AxisSource> axis_sources_;
     std::vector<KeySource> key_sources_;
     std::vector<ButtonSrc> button_sources_;
@@ -143,7 +143,8 @@ private:
     std::vector<bool> local_;
     sim::CommandType axis_type_;
     sim::CommandType action_type_;
-    std::vector<std::optional<double>> sent_;
+    std::vector<double> sent_;
+    std::vector<std::uint8_t> sent_valid_;
 };
 
 }  // namespace viper::input

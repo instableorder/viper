@@ -122,7 +122,7 @@ std::optional<std::size_t> Mapper::match(const DeviceRef& ref,
 
 void Mapper::attach(std::span<const ConnectedDevice> devices) {
     for (std::size_t a = 0; a < aliases_.size(); ++a) {
-        attached_[a].reset();
+        attached_[a] = {};
         if (const DeviceRef* ref = bindings_.device(aliases_[a])) {
             if (const auto i = match(*ref, devices)) {
                 attached_[a] = devices[*i];
@@ -133,8 +133,8 @@ void Mapper::attach(std::span<const ConnectedDevice> devices) {
 
 const ConnectedDevice* Mapper::attached(std::string_view alias) const {
     for (std::size_t a = 0; a < aliases_.size(); ++a) {
-        if (aliases_[a] == alias && attached_[a]) {
-            return &*attached_[a];
+        if (aliases_[a] == alias && attached_[a].info != nullptr) {
+            return &attached_[a];
         }
     }
     return nullptr;
@@ -160,9 +160,9 @@ void Mapper::update(double dt, const KeyboardState& keyboard, ControlFrame& out)
     // Device axes.
     for (std::size_t s = 0; s < axis_sources_.size(); ++s) {
         AxisSource& src = axis_sources_[s];
-        const auto& dev = attached_[src.alias];
+        const ConnectedDevice& dev = attached_[src.alias];
         const AxisBinding& b = bindings_.axes[src.binding];
-        if (!dev || b.axis >= static_cast<int>(dev->state->axes.size())) {
+        if (dev.info == nullptr || b.axis >= static_cast<int>(dev.state->axes.size())) {
             src.last.reset();
             if (active_[src.control] == s) {
                 // Lost: neutral or hold, until a source claims the axis again.
@@ -173,7 +173,7 @@ void Mapper::update(double dt, const KeyboardState& keyboard, ControlFrame& out)
             }
             continue;
         }
-        const double v = shape_axis(dev->state->axes[static_cast<std::size_t>(b.axis)], b.shape,
+        const double v = shape_axis(dev.state->axes[static_cast<std::size_t>(b.axis)], b.shape,
                                     unipolar(src.control));
         const bool fresh = !src.last.has_value();
         const bool moved = !fresh && std::abs(v - *src.last) > kTakeOver;
@@ -221,8 +221,8 @@ void Mapper::update(double dt, const KeyboardState& keyboard, ControlFrame& out)
         bool down = false;
         if (b.kind == SourceKind::Key) {
             down = keyboard.down[static_cast<std::size_t>(b.scancode)] != 0;
-        } else if (const auto& dev = attached_[b.alias]) {
-            const DeviceState& st = *dev->state;
+        } else if (const ConnectedDevice& dev = attached_[b.alias]; dev.info != nullptr) {
+            const DeviceState& st = *dev.state;
             const auto i = static_cast<std::size_t>(b.index);
             if (b.kind == SourceKind::Button) {
                 down = i < st.buttons.size() && st.buttons[i] != 0;
@@ -251,7 +251,10 @@ void Mapper::update(double dt, const KeyboardState& keyboard, ControlFrame& out)
 
 CommandEmitter::CommandEmitter(const ControlSet& controls, sim::CommandType axis_type,
                                sim::CommandType action_type)
-    : axis_type_(axis_type), action_type_(action_type), sent_(controls.axes.size()) {
+    : axis_type_(axis_type),
+      action_type_(action_type),
+      sent_(controls.axes.size(), 0.0),
+      sent_valid_(controls.axes.size(), 0) {
     local_.reserve(controls.actions.size());
     for (const ActionDef& a : controls.actions) {
         local_.push_back(a.local);
@@ -263,15 +266,16 @@ double CommandEmitter::quantise(double v) noexcept {
 }
 
 void CommandEmitter::resend_all() {
-    std::fill(sent_.begin(), sent_.end(), std::nullopt);
+    std::fill(sent_valid_.begin(), sent_valid_.end(), 0);
 }
 
 void CommandEmitter::emit(const ControlFrame& frame, sim::Tick tick,
                           std::vector<sim::Command>& out) {
     for (std::size_t i = 0; i < sent_.size() && i < frame.axes.size(); ++i) {
         const double q = quantise(frame.axes[i]);
-        if (!sent_[i] || *sent_[i] != q) {
+        if (sent_valid_[i] == 0 || sent_[i] != q) {
             sent_[i] = q;
+            sent_valid_[i] = 1;
             out.push_back({.tick = tick,
                            .type = axis_type_,
                            .target = static_cast<std::uint32_t>(i),
