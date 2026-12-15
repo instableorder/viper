@@ -4,7 +4,7 @@
   "problem": ""
  },
  "1,6": {
-  "margin": 0.059,
+  "margin": 0.04,
   "problem": ""
  },
  "1,7": {
@@ -56,17 +56,5 @@
  "37,1": {
   "margin": 0.056,
   "problem": ""
- },
- "39,6": {
-  "margin": 0.139,
-  "problem": "dot-misplaced"
- },
- "39,7": {
-  "margin": 0.122,
-  "problem": "dot-misplaced"
- },
- "39,8": {
-  "margin": 0.152,
-  "problem": "dot-misplaced"
  }
 }

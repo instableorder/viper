@@ -11,17 +11,13 @@
   "margin": 0.023,
   "problem": ""
  },
- "31,9": {
-  "margin": 0.179,
-  "problem": "dot-misplaced"
+ "27,6": {
+  "margin": 0.055,
+  "problem": ""
  },
  "32,2": {
   "margin": 0.0,
   "problem": "slot4-twice"
- },
- "33,8": {
-  "margin": 0.185,
-  "problem": "dot-misplaced"
  },
  "35,3": {
   "problem": "no-cell"

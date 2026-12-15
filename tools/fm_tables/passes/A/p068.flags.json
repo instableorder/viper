@@ -22,16 +22,8 @@
  "24,2": {
   "problem": "no-cell"
  },
- "30,6": {
-  "margin": 0.133,
-  "problem": "dot-misplaced"
- },
  "36,0": {
   "margin": 0.0,
   "problem": "slot3-twice"
- },
- "38,7": {
-  "margin": 0.159,
-  "problem": "dot-misplaced"
  }
 }
