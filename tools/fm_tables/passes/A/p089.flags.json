@@ -1,30 +1,14 @@
 {
  "3,6": {
   "margin": 0.015,
-  "problem": ""
- },
- "3,7": {
-  "margin": 0.092,
-  "problem": "dot-misplaced"
- },
- "3,8": {
-  "margin": 0.109,
   "problem": "dot-misplaced"
  },
  "3,9": {
-  "margin": 0.015,
+  "margin": 0.007,
   "problem": ""
- },
- "5,1": {
-  "margin": 0.155,
-  "problem": "dot-misplaced"
  },
  "8,1": {
   "margin": 0.045,
-  "problem": ""
- },
- "9,0": {
-  "margin": 0.055,
   "problem": ""
  },
  "9,1": {
@@ -33,15 +17,7 @@
  },
  "9,2": {
   "margin": 0.055,
-  "problem": "dot-misplaced"
- },
- "9,3": {
-  "margin": 0.142,
-  "problem": "dot-misplaced"
- },
- "9,6": {
-  "margin": 0.085,
-  "problem": "dot-misplaced"
+  "problem": ""
  },
  "9,7": {
   "margin": 0.048,
@@ -49,10 +25,6 @@
  },
  "9,8": {
   "margin": 0.032,
-  "problem": ""
- },
- "9,9": {
-  "margin": 0.008,
   "problem": ""
  },
  "15,1": {
@@ -67,17 +39,9 @@
   "margin": 0.011,
   "problem": ""
  },
- "15,4": {
-  "margin": 0.082,
-  "problem": "dot-misplaced"
- },
  "15,5": {
   "margin": 0.019,
   "problem": ""
- },
- "15,9": {
-  "margin": 0.073,
-  "problem": "dot-misplaced"
  },
  "19,1": {
   "margin": 0.057,
@@ -87,17 +51,9 @@
   "margin": 0.055,
   "problem": ""
  },
- "21,2": {
-  "margin": 0.108,
-  "problem": "dot-misplaced"
- },
  "21,5": {
   "margin": 0.005,
-  "problem": "dot-misplaced"
- },
- "21,8": {
-  "margin": 0.072,
-  "problem": "dot-misplaced"
+  "problem": ""
  },
  "21,9": {
   "margin": 0.051,
@@ -111,8 +67,8 @@
   "margin": 0.028,
   "problem": ""
  },
- "27,2": {
-  "margin": 0.126,
+ "27,3": {
+  "margin": 0.12,
   "problem": "dot-misplaced"
  },
  "27,8": {
@@ -127,44 +83,16 @@
   "margin": 0.038,
   "problem": ""
  },
- "30,0": {
-  "margin": 0.158,
-  "problem": "dot-misplaced"
- },
  "31,1": {
   "margin": 0.048,
   "problem": ""
- },
- "31,4": {
-  "margin": 0.091,
-  "problem": "dot-misplaced"
- },
- "31,7": {
-  "margin": 0.159,
-  "problem": "dot-misplaced"
  },
  "33,2": {
   "margin": 0.035,
   "problem": ""
  },
- "33,7": {
-  "margin": 0.152,
-  "problem": "dot-misplaced"
- },
- "37,3": {
-  "margin": 0.145,
-  "problem": "dot-misplaced"
- },
  "39,1": {
   "margin": 0.015,
   "problem": ""
- },
- "39,2": {
-  "margin": 0.154,
-  "problem": "dot-misplaced"
- },
- "39,9": {
-  "margin": 0.118,
-  "problem": "dot-misplaced"
  }
 }

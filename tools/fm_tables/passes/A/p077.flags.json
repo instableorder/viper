@@ -15,6 +15,10 @@
   "margin": 0.034,
   "problem": ""
  },
+ "21,9": {
+  "margin": 0.077,
+  "problem": "dot-misplaced"
+ },
  "22,1": {
   "margin": 0.046,
   "problem": ""

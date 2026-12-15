@@ -9,23 +9,11 @@
  },
  "21,9": {
   "margin": 0.011,
-  "problem": ""
- },
- "24,4": {
-  "problem": "no-cell"
+  "problem": "dot-misplaced"
  },
  "28,1": {
   "margin": 0.053,
   "problem": ""
- },
- "29,1": {
-  "problem": "no-cell"
- },
- "31,0": {
-  "problem": "no-cell"
- },
- "31,4": {
-  "problem": "no-cell"
  },
  "33,0": {
   "margin": 0.04,
@@ -38,9 +26,5 @@
  "38,0": {
   "margin": 0.015,
   "problem": ""
- },
- "39,9": {
-  "margin": 0.175,
-  "problem": "dot-misplaced"
  }
 }

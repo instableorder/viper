@@ -7,14 +7,12 @@
   "margin": 0.028,
   "problem": ""
  },
- "7,6": {
-  "problem": "no-cell"
- },
- "8,0": {
-  "problem": "no-cell"
- },
  "14,0": {
-  "margin": 0.048,
+  "margin": 0.049,
+  "problem": ""
+ },
+ "14,3": {
+  "margin": 0.057,
   "problem": ""
  },
  "17,0": {
@@ -28,9 +26,5 @@
  "38,1": {
   "margin": 0.059,
   "problem": ""
- },
- "38,8": {
-  "margin": 0.161,
-  "problem": "dot-misplaced"
  }
 }

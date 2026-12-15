@@ -7,10 +7,6 @@
   "margin": 0.0,
   "problem": "slot0-twice"
  },
- "2,8": {
-  "margin": 0.118,
-  "problem": "dot-misplaced"
- },
  "3,1": {
   "margin": 0.011,
   "problem": ""
@@ -20,12 +16,8 @@
   "problem": ""
  },
  "3,9": {
-  "margin": 0.002,
+  "margin": 0.033,
   "problem": ""
- },
- "4,2": {
-  "margin": 0.13,
-  "problem": "dot-misplaced"
  },
  "8,6": {
   "margin": 0.054,
@@ -37,10 +29,6 @@
  },
  "21,0": {
   "margin": 0.051,
-  "problem": ""
- },
- "21,6": {
-  "margin": 0.033,
   "problem": ""
  },
  "21,8": {

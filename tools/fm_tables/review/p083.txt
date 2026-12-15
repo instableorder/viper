@@ -1,0 +1,4 @@
+# TP-1538 Table III, PDF page 83. Decisions from the zoomed cell images (transcribe.py crops).
+2 3 -.05390   # image reads -.05390 (pass A -.05391, pass B -.05390)
+3 1 .00570   # third digit is an ink blot; 5 chosen from odd symmetry with beta=-2 (-.00580), UNCERTAIN; reads .00570 (pass A .00870, pass B .00570)
+27 9 -.02800   # image reads -.02800 (pass A -.02200, pass B -.02800)

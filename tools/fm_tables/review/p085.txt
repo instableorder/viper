@@ -1,0 +1,2 @@
+# TP-1538 Table III, PDF page 85. Decisions from the zoomed cell images (transcribe.py crops).
+4 0 -.07750   # image reads -.07750 (pass A -.07750, pass B -.07780)
