@@ -13,7 +13,7 @@ Nevada, land) is the goal of Phase 1.
 Requirements: CMake 3.28+, Python 3.10+, and
 
 * **Linux:** Clang 17+ and Ninja (CachyOS/Arch: `sudo pacman -S clang cmake ninja python`)
-* **Windows 11:** Visual Studio 2022 with the *Desktop development with C++*
+* **Windows 11:** Visual Studio 2022 or 2026 with the *Desktop development with C++*
   workload and the *C++ Clang tools for Windows* component (clang-cl)
 
 One command configures, builds and runs every test, including the

@@ -58,9 +58,8 @@
     },
     {
       "name": "windows-clang-cl",
-      "displayName": "Windows, clang-cl (primary)",
+      "displayName": "Windows, clang-cl (primary; newest Visual Studio found)",
       "inherits": "base",
-      "generator": "Visual Studio 17 2022",
       "architecture": {
         "value": "x64",
         "strategy": "set"
