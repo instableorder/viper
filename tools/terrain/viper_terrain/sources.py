@@ -187,18 +187,28 @@ def naip_items(bbox: list[float], years: list[str]) -> list[dict]:
 
 
 _token: tuple[float, str] | None = None
+_token_lock = threading.Lock()
 
 
-def naip_token() -> str:
+def naip_token(renew: bool = False) -> str:
+    """Planetary Computer SAS token for NAIP, reused until 3 min before expiry.
+
+    The endpoint hands out a shared token that may expire in minutes, so the
+    returned msft:expiry is used rather than a fixed lifetime. renew=True drops
+    the cached token (after a 403).
+    """
     global _token
-    now = time.time()
-    if _token is None or now > _token[0]:
-        with urllib.request.urlopen(urllib.request.Request(PC_TOKEN, headers={"User-Agent": USER_AGENT}), timeout=60) as r:
-            tok = json.load(r)["token"]
-        _token = (now + 20 * 60, tok)  # tokens last about an hour; renew early
-    return _token[1]
-
-
+    from datetime import datetime
+    with _token_lock:
+        now = time.time()
+        if renew or _token is None or now > _token[0]:
+            with urllib.request.urlopen(urllib.request.Request(PC_TOKEN, headers={"User-Agent": USER_AGENT}),
+                                        timeout=60) as r:
+                d = json.load(r)
+            exp = d.get("msft:expiry")
+            until = datetime.fromisoformat(exp.replace("Z", "+00:00")).timestamp() if exp else now + 20 * 60
+            _token = (max(now + 30, until - 180), d["token"])
+        return _token[1]
 
 
 # --- Sentinel-2 L2A on AWS (Copernicus data, free and open) -----------------

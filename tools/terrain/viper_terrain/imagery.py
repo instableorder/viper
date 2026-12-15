@@ -89,7 +89,7 @@ def reduced_copy(cache: sources.Cache, item: Item, factor: int) -> Path:
     # so the whole copy is retried with backoff (and a fresh NAIP token).
     for attempt in range(5):
         try:
-            _copy_reduced(item, factor, tmp)
+            _copy_reduced(item, factor, tmp, renew_token=attempt > 0)
             break
         except Exception as e:  # rasterio raises RasterioIOError / CPLE_* types
             tmp.unlink(missing_ok=True)
@@ -102,12 +102,12 @@ def reduced_copy(cache: sources.Cache, item: Item, factor: int) -> Path:
     return dest
 
 
-def _copy_reduced(item: Item, factor: int, tmp: Path) -> None:
+def _copy_reduced(item: Item, factor: int, tmp: Path, renew_token: bool = False) -> None:
     import rasterio
     from rasterio.windows import Window
     url = "/vsicurl/" + item.href
     if item.state != "s2":
-        url += "?" + sources.naip_token()
+        url += "?" + sources.naip_token(renew=renew_token)
     env = {"GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR", "GDAL_HTTP_MAX_RETRY": "5", "GDAL_HTTP_RETRY_DELAY": "2",
            "GDAL_CACHEMAX": 256, "GDAL_HTTP_MERGE_CONSECUTIVE_RANGES": "YES", "GDAL_HTTP_MULTIPLEX": "YES",
            "GDAL_HTTP_VERSION": "2", "CPL_VSIL_CURL_CHUNK_SIZE": "1048576"}
