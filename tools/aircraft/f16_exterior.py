@@ -1572,11 +1572,12 @@ def build_nozzle(root):
             out.append((x0 + t, rr * math.cos(a), rr * math.sin(a)))
         return out
 
-    outer = [(0.0, 0.552, 0), (0.10, 0.548, 0), (0.105, 0.530, 0),
-             (0.13, 0.530, 0), (0.135, 0.545, 1), (0.45, 0.520, 1),
-             (ln - 0.02, 0.452, 1), (ln, 0.444, 1)]
-    inner = [(ln, 0.432, 1), (0.52, 0.365, 1), (0.50, 0.360, 0),
-             (0.30, 0.42, 0), (0.06, 0.47, 0)]
+    # outer flaps start as wide as the body end (rear three-quarter photos)
+    outer = [(0.0, 0.585, 0), (0.10, 0.581, 0), (0.105, 0.562, 0),
+             (0.13, 0.562, 0), (0.135, 0.578, 1), (0.45, 0.545, 1),
+             (ln - 0.02, 0.462, 1), (ln, 0.454, 1)]
+    inner = [(ln, 0.442, 1), (0.52, 0.375, 1), (0.50, 0.370, 0),
+             (0.30, 0.44, 0), (0.06, 0.50, 0)]
     rings = [ring(*q) for q in outer + inner]
     no = len(outer)
     v, f, m = loft(rings, close_end=True,
