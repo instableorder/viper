@@ -28,6 +28,8 @@ jobs:
         run: python3 tools/lint/check_sim_rules.py .
       - name: Data licences
         run: python3 tools/ci/check_data_licenses.py data
+      - name: Flight-model data provenance
+        run: python3 tools/ci/check_fm_provenance.py data/fm
 
   linux:
     name: Linux ${{ matrix.preset }}
