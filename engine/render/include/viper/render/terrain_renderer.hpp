@@ -43,6 +43,11 @@ struct TerrainOptions {
     std::uint32_t workers = 2;   // loading threads
     double lod_pixels = 3.0;     // split while a cell spans more pixels than this
     std::uint32_t uploads_per_frame = 24;
+    // Proof of concept (--sharp-terrain): per-pixel normals from bicubic
+    // heights at full post resolution, procedural erosion detail on steep
+    // rock (mesh and normals), cavity darkening and ray-marched terrain
+    // shadows. Off: the M5 look, unchanged.
+    bool sharp = false;
 };
 
 // One view as the terrain selection needs it.
@@ -88,6 +93,13 @@ public:
     [[nodiscard]] bool ok() const noexcept { return ok_; }
     [[nodiscard]] const std::string& error() const noexcept { return error_; }
     [[nodiscard]] Image& albedo() noexcept { return albedo_; }
+    // Sharp mode: per-node normal (rgb, ECEF) and cavity (a); theatre-wide
+    // height field for the shadow rays. 1 x 1 placeholders otherwise.
+    [[nodiscard]] Image& relief() noexcept { return relief_; }
+    [[nodiscard]] Image& shadow_heights() noexcept { return shadow_; }
+    [[nodiscard]] bool sharp() const noexcept { return options_.sharp; }
+    // Direction to the sun (ECEF) for this frame's shadow rays.
+    void set_sun(const sim::Vec3& sun_ecef);
     [[nodiscard]] const TerrainStats& stats() const noexcept { return stats_; }
 
     // Choose the nodes to draw for these views and queue what is missing.
@@ -140,6 +152,12 @@ private:
     Buffer indices_;
     std::uint32_t index_count_ = 0;
     Image albedo_;
+    Image relief_;
+    Image shadow_;
+    // Shadow height field bounds (degrees) and the sun step in its texture
+    // coordinates per metre, tangent of the sun's elevation, mode flag.
+    double sh_west_ = 0.0, sh_east_ = 0.0, sh_south_ = 0.0, sh_north_ = 0.0;
+    float4 sun_step_{};
 
     std::map<terrain::TileKey, Node> nodes_;
     std::vector<std::uint32_t> free_slots_;

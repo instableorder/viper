@@ -354,6 +354,7 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
     m.hud.update(frame_index_, scene.hud);
     if (m.terrain) {
         m.terrain->update(cull);
+        m.terrain->set_sun(scene.sun_dir);
     }
 
     // --- passes --------------------------------------------------------------------------

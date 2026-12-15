@@ -40,6 +40,8 @@ TerrainPass::TerrainPass(RenderContext& ctx, const TerrainOptions& options) : ct
 
     const BindingDesc bindings[] = {
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
+        {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
     };
     set_layout_ = create_set_layout(g, bindings);
     layout_ = ctx_.pipeline_layout(set_layout_);
@@ -49,6 +51,10 @@ TerrainPass::TerrainPass(RenderContext& ctx, const TerrainOptions& options) : ct
     }
     DescriptorWriter()
         .image(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->albedo().view,
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, sampler_)
+        .image(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->relief().view,
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, sampler_)
+        .image(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->shadow_heights().view,
                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, sampler_)
         .write(ctx_.device(), set_);
     ok_ = true;

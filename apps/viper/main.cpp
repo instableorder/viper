@@ -39,6 +39,8 @@
 //     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
 //     --msaa N             anti-aliasing samples per pixel: 1 (off), 2, 4, 8 (default 4)
 //     --terrain-slots N    resident terrain nodes (default 1024, ~440 KB each)
+//     --sharp-terrain      proof of concept: per-pixel terrain normals, erosion
+//                          detail on steep rock, terrain shadows
 //     --opentrack [PORT]   head tracking from OpenTrack's UDP output (default 4242)
 //     --screenshot FILE    write a PNG once the terrain has loaded (or after
 //                          --screenshot-after S, default 4 s, at the latest
@@ -133,6 +135,7 @@ struct Options {
     std::uint32_t msaa = 4;
     bool paused = false;
     std::uint32_t terrain_slots = 1024;
+    bool sharp_terrain = false;
     std::optional<std::uint16_t> opentrack;
     std::string screenshot;
     double screenshot_after = 4.0;
@@ -236,6 +239,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
         } else if (a == "--render-scale") {
             ok = parse_number(value(), o.render_scale) && o.render_scale >= 0.25 &&
                  o.render_scale <= 2.0;
+        } else if (a == "--sharp-terrain") {
+            o.sharp_terrain = true;
         } else if (a == "--terrain-slots") {
             ok = parse_number(value(), o.terrain_slots) && o.terrain_slots >= 64;
         } else if (a == "--opentrack") {
@@ -499,6 +504,7 @@ int main(int argc, char** argv) {
     render::RendererOptions ropt;
     ropt.theatre = theatre_dir;
     ropt.terrain.slots = o.terrain_slots;
+    ropt.terrain.sharp = o.sharp_terrain;
     std::unique_ptr<render::Renderer> renderer =
         std::make_unique<render::Renderer>(window, device, ropt);
     if (!renderer->ok()) {

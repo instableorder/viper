@@ -26,6 +26,8 @@ public:
 
     // Select nodes for these views and queue what is missing.
     void update(std::span<const CullView> views) { terrain_->update(views); }
+    // Sun direction (ECEF) for the sharp mode's terrain shadows.
+    void set_sun(const sim::Vec3& sun_ecef) { terrain_->set_sun(sun_ecef); }
     // Copy finished nodes to the GPU through this frame slot's staging buffer.
     void add_upload_pass(RenderGraph& graph, std::uint32_t slot);
 
