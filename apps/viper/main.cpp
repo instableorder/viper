@@ -23,6 +23,7 @@
 //     --fullscreen         start in borderless fullscreen
 //     --no-vsync           mailbox/immediate present instead of FIFO
 //     --seconds S          quit after S wall seconds
+//     --paused             start with the sim clock paused (repeatable screenshots)
 //     --self-test          toggle fullscreen, resize, use the console, then quit;
 //                          exit code 3 if any validation message was seen
 //     --log-dir DIR, --log-level LEVEL   as viper_headless
@@ -128,6 +129,7 @@ struct Options {
     double fov = 70.0;
     double exposure = 6.0;
     double render_scale = 1.0;
+    bool paused = false;
     std::uint32_t terrain_slots = 1024;
     std::optional<std::uint16_t> opentrack;
     std::string screenshot;
@@ -224,6 +226,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             ok = parse_number(value(), o.fov) && o.fov >= 10.0 && o.fov <= 120.0;
         } else if (a == "--exposure") {
             ok = parse_number(value(), o.exposure) && o.exposure > 0.0;
+        } else if (a == "--paused") {
+            o.paused = true;
         } else if (a == "--render-scale") {
             ok = parse_number(value(), o.render_scale) && o.render_scale >= 0.25 &&
                  o.render_scale <= 2.0;
@@ -537,6 +541,9 @@ int main(int argc, char** argv) {
         }
     };
     reset_views();
+    if (o.paused) {
+        clock.set_paused(true);  // the sim thread has not started yet
+    }
     bool quit = false;
     bool mouse_look = false;
     bool shot_requested = false;
