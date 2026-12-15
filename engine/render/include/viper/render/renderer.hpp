@@ -3,8 +3,10 @@
 // placeholder cockpit and the collimated HUD; then tonemaps to the
 // swapchain and draws the Dear ImGui debug UI on top.
 //
-// Views: flat screen is one view; VR (later) is two, drawn in one pass with
-// multiview. Positions reach the GPU relative to the first view's eye
+// Views: flat screen is one view; VR is two, drawn in one pass with
+// multiview into a two-layer scene target, then tonemapped into each eye's
+// image (EyeOutput, from the OpenXR swapchains); the window then mirrors the
+// left eye. Positions reach the GPU relative to the first view's eye
 // (camera-relative, DR-03) and depth is reverse-Z with an infinite far plane.
 //
 // The renderer only reads: what it shows comes from presentation snapshots
@@ -23,6 +25,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -66,6 +69,16 @@ struct Scene {
     RenderSettings settings;
 };
 
+// An image the renderer draws one view into: a VR eye's swapchain image
+// (engine/xr), owned by the runtime. Its contents are replaced each frame;
+// it is left in COLOR_ATTACHMENT_OPTIMAL layout, as OpenXR requires.
+struct EyeOutput {
+    VkImage image = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    VkExtent2D extent{};
+};
+
 class Renderer {
 public:
     Renderer(platform::Window& window, platform::VulkanDevice& device,
@@ -85,10 +98,21 @@ public:
 
     // Start a frame. False when there is nothing to draw (minimised); then
     // skip the UI calls and end_frame() for this iteration.
-    bool begin_frame();
+    //
+    // `headset`: the headset paces the loop (VR). The window must not block
+    // it: if no window image is free right now, or the window is
+    // minimised, the frame is drawn for the eyes only (never false then,
+    // unless the renderer failed).
+    bool begin_frame(bool headset = false);
     // Draw the scene (or clear to clear_rgba if there is none), the UI
     // built since begin_frame(), and present.
-    void end_frame(const Scene* scene, const std::array<float, 4>& clear_rgba = {0, 0, 0, 1});
+    //
+    // With two `eyes` (and two views in the scene) the views are drawn into
+    // the eye images, sized by the eyes' extent times the render scale, and
+    // the window shows the left eye cropped to its shape. The GPU work is
+    // submitted when this returns, so the eye images can be released.
+    void end_frame(const Scene* scene, const std::array<float, 4>& clear_rgba = {0, 0, 0, 1},
+                   std::span<const EyeOutput> eyes = {});
 
     // Write the next frame (without the debug UI) to a PNG file once the GPU
     // has finished it.
@@ -122,7 +146,8 @@ private:
 
     bool create_frames();
     bool rebuild_swapchain();
-    void record_scene(const Scene& scene, Image& swap);
+    // `swap`: the window's image this frame, or null (VR without one).
+    void record_scene(const Scene& scene, Image* swap, std::span<const EyeOutput> eyes);
 
     platform::Window& window_;
     platform::VulkanDevice& dev_;
@@ -137,6 +162,8 @@ private:
     bool ok_ = false;
     bool resize_pending_ = false;
     bool frame_started_ = false;
+    bool window_image_ = false;    // a window image was acquired for this frame
+    std::array<Image, 2> eyes_{};  // this frame's eye images, as the render graph tracks them
     std::uint64_t rebuilds_ = 0;
     std::uint64_t last_frame_ns_ = 0;  // for the exposure's adaptation speed
 };

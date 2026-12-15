@@ -51,9 +51,30 @@ private:
     bool fullscreen_ = false;
 };
 
+// Lets another API create the Vulkan instance and device, and choose the
+// GPU: OpenXR's XR_KHR_vulkan_enable2 (engine/xr) adds the extensions its
+// runtime needs and must use the GPU the headset is connected to. Called
+// with Vulkan's create infos as the window would pass them.
+class VulkanHooks {
+public:
+    VulkanHooks() = default;
+    VulkanHooks(const VulkanHooks&) = delete;
+    VulkanHooks& operator=(const VulkanHooks&) = delete;
+    VulkanHooks(VulkanHooks&&) = delete;
+    VulkanHooks& operator=(VulkanHooks&&) = delete;
+    virtual ~VulkanHooks() = default;
+
+    virtual VkResult create_instance(const VkInstanceCreateInfo& info, VkInstance& out) = 0;
+    // The GPU to use, or VK_NULL_HANDLE to let the window choose.
+    virtual VkPhysicalDevice physical_device(VkInstance instance) = 0;
+    virtual VkResult create_device(VkPhysicalDevice physical, const VkDeviceCreateInfo& info,
+                                   VkDevice& out) = 0;
+};
+
 struct VulkanOptions {
     bool validation = false;
     bool vsync = true;
+    VulkanHooks* hooks = nullptr;  // not owned; outlives the device's creation
 };
 
 // Instance, surface, physical and logical device, one graphics+present queue.
@@ -85,6 +106,8 @@ private:
     bool create_instance(Window& window, bool validation);
     bool pick_physical_device();
     bool create_device();
+
+    VulkanHooks* hooks_ = nullptr;  // only during construction
 
     VkInstance instance_ = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT messenger_ = VK_NULL_HANDLE;

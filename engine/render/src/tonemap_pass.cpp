@@ -14,7 +14,9 @@ TonemapPass::TonemapPass(RenderContext& ctx) : ctx_(ctx) {
 
 TonemapPass::~TonemapPass() {
     const VkDevice d = ctx_.device();
-    destroy_pipeline(d, pipe_);
+    for (auto& [format, pipe] : pipes_) {
+        destroy_pipeline(d, pipe);
+    }
     destroy_layout(d, layout_);
     destroy_layout(d, set_layout_);
 }
@@ -30,11 +32,11 @@ void TonemapPass::set_source(const ViewTarget& target) {
 }
 
 void TonemapPass::create_pipelines(VkFormat output_format) {
-    if (pipe_ != VK_NULL_HANDLE && output_format == output_format_) {
-        return;
+    for (const auto& [format, pipe] : pipes_) {
+        if (format == output_format && pipe != VK_NULL_HANDLE) {
+            return;
+        }
     }
-    destroy_pipeline(ctx_.device(), pipe_);
-    output_format_ = output_format;
     GraphicsPipelineDesc d;
     d.vertex = "fullscreen.vert";
     d.fragment = "tonemap.frag";
@@ -43,14 +45,20 @@ void TonemapPass::create_pipelines(VkFormat output_format) {
     d.depth_test = false;
     d.depth_write = false;
     d.color_formats = {output_format};
-    pipe_ = create_graphics_pipeline(ctx_.gpu(), d);
+    pipes_.emplace_back(output_format, create_graphics_pipeline(ctx_.gpu(), d));
 }
 
 void TonemapPass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTarget& source,
                            std::uint32_t layer, Image& output, VkExtent2D output_extent) {
+    VkPipeline pipe = VK_NULL_HANDLE;
+    for (const auto& [format, p] : pipes_) {
+        if (format == output.format) {
+            pipe = p;
+        }
+    }
     graph.add_pass("tonemap", {{&source.color, Use::SampledGraphics}, {&output, Use::ColorWrite}},
-                   [this, frame_set, layer, &output, output_extent](PassContext& c) {
-                       if (pipe_ == VK_NULL_HANDLE) {
+                   [this, frame_set, layer, pipe, &output, output_extent](PassContext& c) {
+                       if (pipe == VK_NULL_HANDLE) {
                            return;
                        }
                        VkRenderingAttachmentInfo color{};
@@ -76,7 +84,7 @@ void TonemapPass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTa
                        vkCmdSetViewport(c.cmd, 0, 1, &vp);
                        vkCmdSetScissor(c.cmd, 0, 1, &sc);
                        const VkDescriptorSet sets[] = {frame_set, set_};
-                       vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe_);
+                       vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
                        vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0,
                                                2, sets, 0, nullptr);
                        const auto l = static_cast<std::int32_t>(layer);

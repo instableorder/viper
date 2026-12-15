@@ -41,6 +41,8 @@
 //     --msaa N             anti-aliasing samples per pixel: 1 (off), 2, 4, 8 (default 4)
 //     --terrain-slots N    resident terrain nodes (default 1024, ~440 KB each)
 //     --opentrack [PORT]   head tracking from OpenTrack's UDP output (default 4242)
+//     --vr                 VR through OpenXR (SteamVR, Monado): the headset shows the
+//                          cockpit, the window mirrors the left eye; keypad 5 recentres
 //     --screenshot FILE    write a PNG once the terrain has loaded (or after
 //                          --screenshot-after S, default 4 s, at the latest
 //                          three times that), then quit
@@ -80,6 +82,7 @@
 #include <viper/terrain/service.hpp>
 #include <viper/terrain/theatre.hpp>
 #include <viper/testbed/testbed.hpp>
+#include <viper/xr/xr.hpp>
 
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -137,6 +140,7 @@ struct Options {
     bool paused = false;
     std::uint32_t terrain_slots = 1024;
     std::optional<std::uint16_t> opentrack;
+    bool vr = false;
     std::string screenshot;
     double screenshot_after = 4.0;
 };
@@ -249,6 +253,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
                 ok = parse_number(std::string_view{argv[++i]}, port);
             }
             o.opentrack = port;
+        } else if (a == "--vr") {
+            o.vr = true;
         } else if (a == "--screenshot") {
             o.screenshot = value();
         } else if (a == "--screenshot-after") {
@@ -520,7 +526,19 @@ int main(int argc, char** argv) {
     if (!window.ok()) {
         return 1;
     }
-    platform::VulkanDevice device{window, o.vulkan};
+    // VR: the OpenXR runtime first; it creates the Vulkan instance and
+    // device (on the headset's GPU). Without a runtime or headset: flat screen.
+    std::unique_ptr<viper::xr::Runtime> xr_runtime;
+    platform::VulkanOptions vulkan_options = o.vulkan;
+    if (o.vr) {
+        xr_runtime = viper::xr::Runtime::create(false);
+        if (xr_runtime) {
+            vulkan_options.hooks = &xr_runtime->vulkan_hooks();
+        } else {
+            VIPER_LOG_WARN("app", "--vr: no OpenXR runtime or headset; flat screen only");
+        }
+    }
+    platform::VulkanDevice device{window, vulkan_options};
     if (!device.ok()) {
         return 1;
     }
@@ -531,6 +549,13 @@ int main(int argc, char** argv) {
         std::make_unique<render::Renderer>(window, device, ropt);
     if (!renderer->ok()) {
         return 1;
+    }
+    std::unique_ptr<viper::xr::Session> xr_session;
+    if (xr_runtime) {
+        xr_session = viper::xr::Session::create(*xr_runtime, device);
+        if (!xr_session) {
+            VIPER_LOG_WARN("app", "--vr: no OpenXR session; flat screen only");
+        }
     }
 
     // Input (flight world): devices -> mapper -> commands, once per tick.
@@ -1017,9 +1042,24 @@ int main(int argc, char** argv) {
 
         lock.unlock();
 
+        // VR: the headset paces the loop (xrWaitFrame blocks until it is time
+        // to draw the next frame) and gives the eye poses for when the frame
+        // will be shown.
+        std::optional<viper::xr::Frame> xr_frame;
+        if (xr_session) {
+            xr_session->poll();
+            if (xr_session->exit_requested()) {
+                quit = true;
+            } else if (xr_session->running()) {
+                xr_frame = xr_session->wait_frame();
+            }
+        }
+        const bool vr_draw =
+            xr_frame && xr_frame->began && xr_frame->should_render && xr_frame->poses_valid;
+
         // Render: interpolate between the last two ticks. The lock is held
         // while the overlay and the debug UI are built, not across the present.
-        if (renderer->begin_frame()) {
+        if (renderer->begin_frame(xr_frame.has_value())) {
             lock.lock();
             const double alpha = sim_thread.alpha(platform::monotonic_ns());
             std::vector<std::pair<std::string, std::string>> overlay{
@@ -1042,8 +1082,12 @@ int main(int argc, char** argv) {
                                             static_cast<double>(renderer->height())
                                       : 16.0 / 9.0;
             const bool draw_scene = game != nullptr || view.free.has_value();
+            if (vr_draw && !view.vr_origin) {
+                view.set_vr_origin(xr_frame->eyes);
+            }
             if (draw_scene) {
-                view.build(game ? jet.interpolated(alpha) : flight::JetView{}, aspect, scene);
+                view.build(game ? jet.interpolated(alpha) : flight::JetView{}, aspect, scene,
+                           vr_draw ? &xr_frame->eyes : nullptr);
                 scene.sun_dir = sim::sun_direction_ecef(utc_days);
                 scene.settings = settings;
             }
@@ -1121,6 +1165,20 @@ int main(int argc, char** argv) {
             if (view.free) {
                 overlay.emplace_back("camera", "free (--view)");
             }
+            if (xr_session) {
+                const VkExtent2D e = xr_session->eye_extent();
+                overlay.emplace_back(
+                    "vr",
+                    std::format("{}, {}x{} per eye, {}{}", xr_runtime->system_name(), e.width,
+                                e.height,
+                                xr_session->focused()   ? "focused"
+                                : xr_session->running() ? "running"
+                                                        : "waiting for the headset",
+                                xr_frame && xr_frame->period_ns > 0
+                                    ? std::format(", runtime period {:.2f} ms",
+                                                  static_cast<double>(xr_frame->period_ns) * 1e-6)
+                                    : std::string{}));
+            }
             overlay.emplace_back(
                 "validation",
                 std::format("{} warnings, {} errors", platform::VulkanDevice::validation_warnings(),
@@ -1130,7 +1188,16 @@ int main(int argc, char** argv) {
                 binding_screen->draw(frame);
             }
             lock.unlock();
-            renderer->end_frame(draw_scene ? &scene : nullptr, {0.05F, 0.09F, 0.16F, 1.0F});
+            std::vector<render::EyeOutput> eyes;
+            if (vr_draw && draw_scene) {
+                for (const viper::xr::EyeImage& e : xr_session->acquire()) {
+                    eyes.push_back({e.image, e.view, e.format, e.extent});
+                }
+            }
+            renderer->end_frame(draw_scene ? &scene : nullptr, {0.05F, 0.09F, 0.16F, 1.0F}, eyes);
+            if (xr_frame) {
+                xr_session->end_frame(*xr_frame);  // the eyes' GPU work is submitted
+            }
             if (now_s - start_s >= next_pass_log) {
                 next_pass_log += 5.0;
                 std::string line = std::format("gpu {:.2f} ms:", renderer->gpu_ms());
@@ -1145,6 +1212,9 @@ int main(int argc, char** argv) {
             }
             ++frames;
         } else {
+            if (xr_frame) {
+                xr_session->end_frame(*xr_frame);  // nothing drawn: no layer
+            }
             platform::sleep_for_ns(5'000'000);  // minimised: don't spin
         }
 
@@ -1178,6 +1248,7 @@ int main(int argc, char** argv) {
                    world.state_hash());
     binding_screen.reset();
     const bool renderer_shot_pending = renderer->screenshot_pending();
+    xr_session.reset();  // before the renderer and the device it draws with
     renderer.reset();
     if (!o.screenshot.empty() &&
         (!shot_requested || renderer_shot_pending || !std::filesystem::exists(o.screenshot))) {

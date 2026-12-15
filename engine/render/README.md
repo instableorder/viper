@@ -2,8 +2,13 @@
 
 Vulkan 1.3 renderer (M5, DR-10): dynamic rendering, synchronization2, two
 frames in flight, and a small render graph. The app hands it a `Scene` each
-frame: one view for the flat screen (two for VR later, drawn in one pass
-with multiview), the sun, and the aircraft's cockpit and HUD lines.
+frame: one view for the flat screen (two for VR, drawn in one pass with
+multiview), the sun, and the aircraft's cockpit and HUD lines. For VR the app
+also hands it the two eye images of the OpenXR swapchains (`EyeOutput`,
+from `engine/xr`): each layer of the scene target is tonemapped into its eye
+with its own HUD, and the window shows the left eye (a blit, cropped to the
+window's shape). The headset sets the pace, so the window only gets a
+frame when one of its images is free.
 
 Passes, in order (timed with GPU timestamps, shown with F3):
 
@@ -35,7 +40,7 @@ in `src/` with its own GPU resources, pipelines and descriptor set:
 | `terrain_pass` | the terrain streamer (`terrain_renderer`), its upload pass and pipeline |
 | `hud_pass` | HUD segment buffers and the line pipeline (drawn on the output) |
 | `cockpit_pass` | the placeholder cockpit mesh, opaque and glass pipelines |
-| `tonemap_pass` | scene target layer to an output image (swapchain now, VR eyes later) |
+| `tonemap_pass` | scene target layer to an output image (the window's swapchain or a VR eye) |
 | `screenshot` | copy of the output before the debug UI, written as PNG |
 | `ui_layer` | the Dear ImGui backends |
 

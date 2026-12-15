@@ -28,7 +28,7 @@ struct FrameUniforms {
     float4 sun_illum;       // rgb solar illuminance at the top of the atmosphere, w exposure
     float4 atmo;            // bottom radius km, top radius km, camera radius km, AP range km
     float4 hud_rect;        // HUD field: az min, az max, el min, el max (radians, body)
-    float4 hud_color;       // rgb radiance (pre-exposure), w line half width in pixels
+    float4 hud_color;       // rgb radiance (pre-exposure), w unused (line width: hud_pass)
     float4 params;          // x unused, y view count, z terrain relief lighting, w mie scale
     float4 ground_albedo;   // rgb albedo of the sphere beyond the theatre
 };

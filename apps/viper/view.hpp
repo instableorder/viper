@@ -5,6 +5,11 @@
 // Cockpit camera: the design eye point fixed in the aircraft plus the head
 // (mouse look, the keypad or OpenTrack). Free camera (--view): a fixed
 // geodetic position and direction, for screenshots and terrain checks.
+//
+// VR (--vr): two views, one per eye, from the headset's eye poses. The
+// seated origin (where the head was at the last recentre, turned to face
+// forward) is put at the design eye, so the pilot sits where the F-16's
+// design eye is; keypad 5 recentres.
 #pragma once
 
 #include "opentrack.hpp"
@@ -12,7 +17,9 @@
 #include <viper/flight/flight.hpp>
 #include <viper/render/renderer.hpp>
 #include <viper/sim/geo.hpp>
+#include <viper/xr/xr.hpp>
 
+#include <array>
 #include <optional>
 
 namespace viper::app {
@@ -44,6 +51,9 @@ public:
     Head head;       // mouse and keypad
     HeadPose track;  // OpenTrack, added on top
     bool tracking = false;
+    // VR: the head pose (runtime's LOCAL space) taken as the design eye,
+    // looking forward. Empty: take the next valid one.
+    std::optional<xr::Pose> vr_origin;
 
     // Mouse look (relative motion in pixels) and zoom (wheel steps).
     void look(double dx_px, double dy_px);
@@ -52,8 +62,11 @@ public:
     void slew(double dx, double dy, double dt);
     void centre();
 
-    // The scene for this frame.
-    void build(const flight::JetView& jet, double aspect, render::Scene& scene) const;
+    // The scene for this frame. With `eyes` (VR): one view per eye.
+    void build(const flight::JetView& jet, double aspect, render::Scene& scene,
+               const std::array<xr::EyeView, 2>* eyes = nullptr) const;
+    // VR: set the seated origin from the two eyes' poses (between them, yaw only).
+    void set_vr_origin(const std::array<xr::EyeView, 2>& eyes);
 };
 
 // Days since J2000.0 parsed from "YYYY-MM-DDTHH:MM" (UTC); nullopt if malformed.

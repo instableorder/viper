@@ -15,8 +15,8 @@ struct SegmentGpu {
 // Push constants of hud.vert / hud.frag.
 struct HudPush {
     std::int32_t view;
-    float pad;
-    float width;  // output size, pixels
+    float line_px;  // half width of a line, pixels
+    float width;    // output size, pixels
     float height;
 };
 
@@ -46,7 +46,9 @@ HudPass::HudPass(RenderContext& ctx) : ctx_(ctx) {
 
 HudPass::~HudPass() {
     const VkDevice d = ctx_.device();
-    destroy_pipeline(d, pipe_);
+    for (auto& [format, pipe] : pipes_) {
+        destroy_pipeline(d, pipe);
+    }
     destroy_layout(d, layout_);
     destroy_layout(d, set_layout_);
     for (Buffer& b : segments_) {
@@ -82,11 +84,11 @@ void HudPass::set_source(const ViewTarget& target) {
 }
 
 void HudPass::create_pipelines(VkFormat output_format) {
-    if (pipe_ != VK_NULL_HANDLE && output_format == output_format_) {
-        return;
+    for (const auto& [format, pipe] : pipes_) {
+        if (format == output_format && pipe != VK_NULL_HANDLE) {
+            return;
+        }
     }
-    destroy_pipeline(ctx_.device(), pipe_);
-    output_format_ = output_format;
     GraphicsPipelineDesc d;
     d.vertex = "hud.vert";
     d.fragment = "hud.frag";
@@ -96,22 +98,28 @@ void HudPass::create_pipelines(VkFormat output_format) {
     d.depth_write = false;
     d.blend = GraphicsPipelineDesc::Blend::Additive;
     d.color_formats = {output_format};
-    pipe_ = create_graphics_pipeline(ctx_.gpu(), d);
+    pipes_.emplace_back(output_format, create_graphics_pipeline(ctx_.gpu(), d));
 }
 
 void HudPass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, std::uint32_t slot,
                        ViewTarget& source, std::uint32_t view, Image& output,
-                       VkExtent2D output_extent) {
+                       VkExtent2D output_extent, float line_px) {
     slot %= kFramesInFlight;
     const std::uint32_t n = counts_[slot];
-    if (n == 0 || pipe_ == VK_NULL_HANDLE) {
+    VkPipeline pipe = VK_NULL_HANDLE;
+    for (const auto& [format, p] : pipes_) {
+        if (format == output.format) {
+            pipe = p;
+        }
+    }
+    if (n == 0 || pipe == VK_NULL_HANDLE) {
         return;
     }
-    const HudPush push{static_cast<std::int32_t>(view), 0.0F,
+    const HudPush push{static_cast<std::int32_t>(view), line_px,
                        static_cast<float>(output_extent.width),
                        static_cast<float>(output_extent.height)};
     graph.add_pass("hud", {{&source.color, Use::SampledGraphics}, {&output, Use::ColorWrite}},
-                   [this, frame_set, slot, n, push, &output, output_extent](PassContext& c) {
+                   [this, frame_set, slot, n, push, pipe, &output, output_extent](PassContext& c) {
                        VkRenderingAttachmentInfo color{};
                        color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
                        color.imageView = output.view;
@@ -130,7 +138,7 @@ void HudPass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, std::uint3
                        vkCmdSetViewport(c.cmd, 0, 1, &vp);
                        vkCmdSetScissor(c.cmd, 0, 1, &sc);
                        const VkDescriptorSet sets[] = {frame_set, sets_[slot]};
-                       vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe_);
+                       vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
                        vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0,
                                                2, sets, 0, nullptr);
                        vkCmdPushConstants(c.cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push),
