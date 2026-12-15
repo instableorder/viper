@@ -1,0 +1,293 @@
+// M3 flight-model tests: data loading, ISA, and the acceptance manoeuvres
+// of the Phase 1 plan, checked against TP-1538 and public anchors.
+#include "../fm/pilot.hpp"
+#include "test_harness.hpp"
+
+#include <viper/fm/atmosphere.hpp>
+#include <viper/fm/f16.hpp>
+#include <viper/fm/table.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+using namespace viper;
+using namespace viper::fmtest;
+
+namespace {
+
+bool near(double a, double b, double tol) {
+    return std::abs(a - b) <= tol;
+}
+
+struct Flight {
+    fm::F16 jet{data_fm()};
+    fm::Atmosphere atm{};
+    fm::FlatTerrain ground{kNellisElevation};
+    fm::Controls c{};
+    fm::FlightData fd{};
+
+    void sync() { fd = jet.flight_data(atm); }
+    void step() {
+        jet.step(c, ground, atm);
+        fd = jet.flight_data(atm);
+    }
+};
+
+// Airspeed that trims at a given alpha (bisection on TAS).
+double tas_for_alpha(Flight& f, double alt, double alpha, double fuel, double gamma = 0.0) {
+    double lo = 50.0, hi = 350.0;
+    for (int i = 0; i < 40; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        const bool ok =
+            f.jet.place_in_air(kNellisLat, kNellisLon, alt, 0.0, mid, f.atm, fuel, gamma);
+        const double a = ok ? f.jet.flight_data(f.atm).alpha_deg : 99.0;
+        (a > alpha ? lo : hi) = mid;
+    }
+    return 0.5 * (lo + hi);
+}
+
+}  // namespace
+
+VIPER_TEST("fm: tables load and interpolate") {
+    const auto cx = fm::load_table2(data_fm() / "tp1538" / "CX_dh0.csv");
+    CHECK(cx.a.size() == 20 && cx.b.size() == 19);
+    CHECK(cx(0.0, 0.0) == -0.0489);  // printed -.04890, TP-1538 p. 47
+    const double mid = cx(2.5, 0.0);
+    CHECK(near(mid, 0.5 * (cx(0.0, 0.0) + cx(5.0, 0.0)), 1e-15));
+    CHECK(cx(-40.0, 0.0) == cx(-20.0, 0.0));  // clamped
+    const auto c = fm::load_constants(data_fm() / "tp1538" / "table1_mass_geometry.csv");
+    CHECK(fm::constant(c, "wing_area") == 27.87);
+}
+
+VIPER_TEST("fm: ISA") {
+    const fm::Air sl = fm::isa(0.0);
+    CHECK(near(sl.pressure, 101325.0, 1e-6) && near(sl.density, 1.225, 1e-3) &&
+          near(sl.sound_speed, 340.294, 1e-2));
+    const fm::Air trop = fm::isa(11019.1);  // geopotential 11 000 m
+    CHECK(near(trop.temperature, 216.65, 1e-3) && near(trop.pressure, 22632.06, 1.0));
+    const fm::Air h20 = fm::isa(20063.1);  // geopotential 20 000 m
+    CHECK(near(h20.pressure, 5474.89, 1.0));
+}
+
+// The trim solver and the FLCS agree: a trimmed start flown stick-free
+// keeps its alpha and stabilator (within 5 %) at sea-level speeds.
+VIPER_TEST("fm: trimmed flight holds trim (sea level)") {
+    for (double kcas : {200.0, 300.0, 400.0, 500.0}) {
+        Flight f;
+        f.atm = {};
+        CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 300.0, 0.0, kcas * kKt, f.atm, 0.5));
+        const double a0 = f.jet.flight_data(f.atm).alpha_deg;
+        const double dh0 = f.jet.surfaces().dh;
+        f.c.gear_down = false;
+        f.c.throttle = f.jet.trim_throttle();
+        for (int i = 0; i < 400 * 10; ++i) {
+            f.step();
+        }
+        const double tol_a = std::max(0.05 * std::abs(a0), 0.1);
+        const double tol_dh = std::max(0.05 * std::abs(dh0), 0.1);
+        CHECK(near(f.fd.alpha_deg, a0, tol_a));
+        CHECK(near(f.jet.surfaces().dh, dh0, tol_dh));
+        CHECK(near(f.fd.nz, 1.0, 0.03));
+        std::printf("  trim %3.0f KTAS: alpha %.2f -> %.2f, dh %.2f -> %.2f\n", kcas, a0,
+                    f.fd.alpha_deg, dh0, f.jet.surfaces().dh);
+    }
+}
+
+// TP-1538 figure 25 (printed p. 128): maximum roll rate in a 360 deg roll
+// from 1 g flight at 9144 m, control system A, roll-control-limited curves.
+// Reference: the mean of the SM = 0.02 and -0.04 curves read from the figure.
+VIPER_TEST("fm: roll rate vs TP-1538 figure 25") {
+    const double alphas[] = {10.0, 15.0, 20.0};
+    const double ref[] = {162.0, 129.0, 113.0};
+    for (int k = 0; k < 3; ++k) {
+        Flight f;
+        const double tas = tas_for_alpha(f, 9144.0, alphas[k], 0.5);
+        CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 9144.0, 0.0, tas, f.atm, 0.5));
+        f.c.gear_down = false;
+        f.c.throttle = f.jet.trim_throttle();
+        f.c.roll = 1.0;
+        f.sync();
+        double pmax = 0.0;
+        for (int i = 0; i < 400 * 4; ++i) {
+            f.step();
+            pmax = std::max(pmax, f.fd.rates_dps.x);
+        }
+        std::printf("  alpha %.0f: max roll rate %.1f deg/s (TP-1538 fig. 25 about %.0f)\n",
+                    alphas[k], pmax, ref[k]);
+        CHECK(near(pmax, ref[k], 0.15 * ref[k]));
+    }
+}
+
+// Full lateral stick at medium altitude and speed: TP-1538 control system A
+// commands at most 308 deg/s (figure 64(b)); report what it achieves.
+VIPER_TEST("fm: full-stick roll rate") {
+    Flight f;
+    CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 3000.0, 0.0, 400.0 * kKt, f.atm, 0.5));
+    f.c.gear_down = false;
+    f.c.throttle = f.jet.trim_throttle();
+    f.c.roll = 1.0;
+    double pmax = 0.0;
+    for (int i = 0; i < 400 * 3; ++i) {
+        f.step();
+        pmax = std::max(pmax, f.fd.rates_dps.x);
+    }
+    std::printf("  full-stick roll rate at 400 KTAS, 3000 m: %.1f deg/s (command limit 308)\n",
+                pmax);
+    CHECK(pmax > 180.0 && pmax <= 308.0 * 1.1);
+}
+
+// Sustained 9 g (+-0.3) in a level max-afterburner turn near corner speed,
+// and the 25 deg alpha limit in 1 g.
+VIPER_TEST("fm: sustained 9 g turn") {
+    Flight f;
+    CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 1500.0, 0.0, 285.0, f.atm, 0.5));
+    f.sync();
+    f.c.gear_down = false;
+    f.c.throttle = 1.0;
+    const double h0 = 1500.0;
+    double nz_min = 99.0, nz_max = 0.0, v_start = 0.0;
+    for (int i = 0; i < 400 * 25; ++i) {
+        const double t = f.jet.time();
+        const double bank =
+            std::acos(std::min(1.0, 1.0 / std::max(f.fd.nz, 1.0))) +
+            std::clamp(0.002 * (f.fd.altitude - h0) + 0.01 * f.fd.vertical_speed, -0.3, 0.3);
+        f.c.roll = roll_to(f.fd, std::clamp(bank, 0.0, 1.5));
+        f.c.pitch = t > 1.0 ? 1.0 : 0.0;
+        f.step();
+        if (t > 10.0) {
+            if (v_start == 0.0) {
+                v_start = f.fd.tas;
+            }
+            nz_min = std::min(nz_min, f.fd.nz);
+            nz_max = std::max(nz_max, f.fd.nz);
+        }
+    }
+    std::printf("  9 g turn: nz %.2f..%.2f over 15 s, TAS %.0f -> %.0f m/s, Mach %.2f\n", nz_min,
+                nz_max, v_start, f.fd.tas, f.fd.mach);
+    CHECK(nz_min > 8.7 && nz_max < 9.3);
+    CHECK(f.fd.tas > 0.9 * v_start);  // sustained: no large energy bleed
+}
+
+VIPER_TEST("fm: alpha limit in 1 g deceleration") {
+    // TP-1538 appendix A: alpha limit in 1 g flight of about 25 deg. The pilot
+    // holds altitude at idle until the stick is fully aft.
+    Flight f;
+    CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 9144.0, 0.0, 160.0, f.atm, 0.5));
+    f.sync();
+    f.c.gear_down = false;
+    f.c.throttle = 0.0;
+    double amax = -99.0;
+    for (int i = 0; i < 400 * 90; ++i) {
+        // Hold altitude, then bring the stick smoothly to the aft stop.
+        const double ramp = std::clamp((f.jet.time() - 40.0) / 20.0, 0.0, 1.0);
+        f.c.pitch = std::max(pitch_for_altitude(f.fd, 9144.0), ramp);
+        f.step();
+        amax = std::max(amax, f.fd.alpha_deg);
+    }
+    std::printf("  1 g deceleration: max alpha %.2f deg, final %.1f m/s, stick %.2f\n", amax,
+                f.fd.tas, f.c.pitch);
+    CHECK(amax > 22.0);
+    CHECK(amax <= 26.0);
+}
+
+// AFMAN 11-2F-16 V3: final approach on speed at 11 deg AoA. With a light
+// landing weight the speed must be plausible for the jet (about 140-175 KCAS).
+VIPER_TEST("fm: 11 deg approach") {
+    for (double fuel : {0.15, 0.4}) {
+        Flight f;
+        const double tas = tas_for_alpha(f, 1000.0, 11.0, fuel, -3.0 / kDeg);
+        CHECK(
+            f.jet.place_in_air(kNellisLat, kNellisLon, 1000.0, 0.0, tas, f.atm, fuel, -3.0 / kDeg));
+        f.sync();
+        f.c.gear_down = true;
+        // Fly the 3 deg path; the throttle flies the AoA (gear drag is not in the trim).
+        double throttle = f.jet.trim_throttle() + 0.05;
+        for (int i = 0; i < 400 * 40; ++i) {
+            f.c.pitch = pitch_for_gamma(f.fd, -3.0 / kDeg);
+            throttle =
+                std::clamp(throttle + 0.02 * (f.fd.alpha_deg - 11.0) * fm::F16::kStep, 0.0, 0.77);
+            f.c.throttle = std::clamp(throttle + 0.05 * (f.fd.alpha_deg - 11.0), 0.0, 0.77);
+            f.step();
+        }
+        const double kcas = f.fd.cas / kKt;
+        std::printf("  approach, %.0f kg: %.1f KCAS at alpha %.1f, gear %.1f\n", f.fd.mass, kcas,
+                    f.fd.alpha_deg, f.jet.gear_position());
+        CHECK(kcas > 135.0 && kcas < 180.0);
+        CHECK(f.fd.alpha_deg > 9.0 && f.fd.alpha_deg < 13.5);
+    }
+}
+
+// Take-off from Nellis in full afterburner, rotating at 150 KCAS.
+VIPER_TEST("fm: afterburner take-off") {
+    Flight f;
+    f.jet.place_on_ground(kNellisLat, kNellisLon, kRunwayHeading, f.ground, 0.0, 1.0);
+    f.fd = f.jet.flight_data(f.atm);
+    CHECK(f.fd.weight_on_wheels);
+    CHECK(std::abs(f.fd.pitch * kDeg) < 1.0);
+    const auto p0 = f.jet.state().position;
+    f.c.throttle = 1.0;
+    double liftoff_kcas = 0.0, liftoff_dist = 0.0, max_pitch_on_ground = -99.0, heading_dev = 0.0;
+    for (int i = 0; i < 400 * 40 && f.fd.altitude < kNellisElevation + 150.0; ++i) {
+        if (f.fd.cas > 150.0 * kKt) {
+            const double want = 10.0 / kDeg;
+            f.c.pitch = std::clamp(2.5 * (want - f.fd.pitch) - 0.02 * f.fd.rates_dps.y, -0.2, 0.6);
+        }
+        f.c.yaw = std::clamp(-3.0 * wrap_pi(f.fd.heading - kRunwayHeading), -1.0, 1.0);
+        f.step();
+        if (f.fd.weight_on_wheels) {
+            max_pitch_on_ground = std::max(max_pitch_on_ground, f.fd.pitch * kDeg);
+        }
+        heading_dev =
+            std::max(heading_dev, std::abs(wrap_pi(f.fd.heading - kRunwayHeading)) * kDeg);
+        if (liftoff_kcas == 0.0 && !f.fd.weight_on_wheels && f.jet.time() > 5.0) {
+            liftoff_kcas = f.fd.cas / kKt;
+            liftoff_dist = sim::norm(f.jet.state().position - p0);
+        }
+    }
+    std::printf(
+        "  take-off: lift-off %.0f KCAS after %.0f m, max pitch on ground %.1f deg, heading error "
+        "%.2f deg\n",
+        liftoff_kcas, liftoff_dist, max_pitch_on_ground, heading_dev);
+    CHECK(liftoff_kcas > 150.0 && liftoff_kcas < 200.0);
+    CHECK(liftoff_dist > 300.0 && liftoff_dist < 900.0);
+    CHECK(max_pitch_on_ground < 14.0);  // no tail strike
+    CHECK(heading_dev < 2.0);
+    CHECK(f.fd.altitude > kNellisElevation + 100.0);
+}
+
+VIPER_TEST("fm: fuel burn moves the CG") {
+    Flight f;
+    CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 3000.0, 0.0, 200.0, f.atm, 1.0));
+    f.sync();
+    const auto d0 = f.fd;
+    f.c.gear_down = false;
+    f.c.throttle = 1.0;
+    for (int i = 0; i < 400 * 60; ++i) {
+        f.c.pitch = pitch_for_altitude(f.fd, 3000.0);
+        f.step();
+    }
+    std::printf("  60 s full AB: fuel %.0f -> %.0f kg, xcg %.4f -> %.4f\n", d0.fuel, f.fd.fuel,
+                d0.xcg, f.fd.xcg);
+    CHECK(f.fd.fuel < d0.fuel - 300.0);
+    CHECK(f.fd.xcg > d0.xcg);
+}
+
+VIPER_TEST("fm: deterministic") {
+    auto run = [] {
+        Flight f;
+        f.jet.place_in_air(kNellisLat, kNellisLon, 3000.0, 0.3, 180.0, f.atm, 0.7);
+        f.c.gear_down = false;
+        f.c.throttle = 0.9;
+        for (int i = 0; i < 400 * 5; ++i) {
+            f.c.roll = i < 800 ? 0.6 : -0.4;
+            f.c.pitch = 0.3;
+            f.step();
+        }
+        return f.jet.state();
+    };
+    const auto a = run();
+    const auto b = run();
+    CHECK(a.position == b.position && a.velocity == b.velocity && a.attitude == b.attitude &&
+          a.omega == b.omega);
+}

@@ -1,0 +1,7 @@
+# flcs_neg_g_limit: NASA TP-1538 figure 62(b), negative g limit vs dynamic pressure, printed page 211 (PDF page 217 of the NTRS scan), https://ntrs.nasa.gov/citations/19800005879
+# status figure: break points of the plotted straight-line segments, digitized from the page image (about 1% of full scale)
+qbar_kpa,value,page,status
+0,-1.0,211,figure
+1.6,-1.0,211,figure
+8.8,-4.0,211,figure
+10,-4.0,211,figure

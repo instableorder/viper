@@ -1,0 +1,18 @@
+# f16_gear: landing gear geometry and strut/tyre model constants. Body axes at the 0.35 c reference CG (x fwd, y right, z down). Gear is not drawn in the TP-1538 three-view (https://ntrs.nasa.gov/citations/19800005879, figure 2); all values are assumptions sized to the jet, to be replaced by a public gear-geometry source
+key,value,unit,page,status,basis
+nose_x,3.40,m,,estimated,wheelbase about 4.0 m with the main gear 0.6 m behind the CG (assumption)
+main_x,-0.60,m,,estimated,main gear just aft of the CG (assumption)
+main_y,1.18,m,,estimated,half of a 2.36 m wheel track (assumption)
+gear_z,1.95,m,,estimated,"CG height over the ground contact point with struts fully extended (assumption, about 1.8 m static)"
+main_k,350000,N/m,,estimated,about 0.15 m static stroke under 45 percent of gross weight per main strut
+main_c,52000,N s/m,,estimated,damping ratio about 0.6 on the main strut
+nose_k,120000,N/m,,estimated,about 0.15 m static stroke under the 15 percent of gross weight on the nose gear
+nose_c,16000,N s/m,,estimated,damping ratio about 0.6 on the nose strut
+stroke,0.3,m,,estimated,strut travel (assumption)
+mu_roll,0.02,-,,estimated,tyre rolling resistance on dry concrete (textbook value)
+mu_brake,0.45,-,,estimated,"maximum braking friction, anti-skid, dry concrete (textbook value)"
+mu_side,0.6,-,,estimated,"maximum tyre side friction, dry concrete (textbook value)"
+slip_speed,0.3,m/s,,estimated,sliding speed at which tyre friction saturates (numerical regularisation)
+nws_max,32,deg,,estimated,nosewheel steering authority (assumption)
+transit_time,4.0,s,,estimated,gear extension/retraction time (assumption)
+gear_dcx,-0.020,-,,estimated,"axial-force increment of the extended landing gear (assumption, typical fighter gear drag coefficient about 0.02 on wing area)"

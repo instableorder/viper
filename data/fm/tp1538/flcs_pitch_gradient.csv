@@ -1,0 +1,9 @@
+# flcs_pitch_gradient: NASA TP-1538 figure 62(e), pitch command (g) vs stick force, printed page 212 (PDF page 218 of the NTRS scan), https://ntrs.nasa.gov/citations/19800005879
+# status figure: break points of the plotted straight-line segments, digitized from the page image (about 1% of full scale)
+force_n,value,page,status
+-80,-4.0,212,figure
+-32,-0.9,212,figure
+-9,0.0,212,figure
+9,0.0,212,figure
+33,0.4,212,figure
+180,10.5,212,figure

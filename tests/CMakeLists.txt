@@ -4,12 +4,14 @@ add_executable(viper_unit_tests
   unit/test_acceptance.cpp
   unit/test_core.cpp
   unit/test_ecs.cpp
+  unit/test_fm.cpp
   unit/test_fp_rules.cpp
   unit/test_math.cpp
   unit/test_platform.cpp
   unit/test_tick.cpp
   unit/test_world.cpp)
-target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::testbed viper::platform)
+target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::testbed viper::platform)
+target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
 viper_target(viper_unit_tests)
 add_test(NAME unit COMMAND viper_unit_tests)
 
@@ -56,4 +58,27 @@ if(Python3_FOUND)
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/lint/check_sim_rules.py ${PROJECT_SOURCE_DIR})
 else()
   message(WARNING "Python 3.10+ not found: determinism and licence checks will not run in ctest.")
+endif()
+
+# --- Flight-model regression (M3) ---------------------------------------------
+add_executable(viper_fm_regression fm/fm_regression.cpp)
+target_link_libraries(viper_fm_regression PRIVATE viper::fm)
+target_compile_definitions(viper_fm_regression PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+viper_target(viper_fm_regression)
+if(Python3_FOUND)
+  # One golden for all golden platforms: the Linux clang, Linux GCC and
+  # Windows clang-cl traces were bit-identical when it was recorded. GCC
+  # still only checks itself, as for the determinism hashes (DR-02).
+  set(_viper_fm_args
+    --run $<TARGET_FILE:viper_fm_regression>
+    --golden ${CMAKE_CURRENT_SOURCE_DIR}/fm/golden/trace.csv
+    --keep ${CMAKE_BINARY_DIR}/fm/trace-${VIPER_PLATFORM_TAG}.csv)
+  if(VIPER_COMPILER STREQUAL "gcc")
+    list(APPEND _viper_fm_args --no-golden)
+  endif()
+  add_test(NAME fm_regression
+    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/fm_regression_check.py ${_viper_fm_args})
+  set_tests_properties(fm_regression PROPERTIES TIMEOUT 600)
+  add_test(NAME fm_provenance
+    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/check_fm_provenance.py ${PROJECT_SOURCE_DIR}/data/fm)
 endif()

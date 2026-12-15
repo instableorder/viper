@@ -30,4 +30,5 @@ Expected sources for Phase 1 (rows are added when the files land):
 
 | Path (relative to `data/`) | Source | Licence | Notes |
 | --- | --- | --- | --- |
-| `fm/tp1538/` | https://ntrs.nasa.gov/citations/19800005879 | US Government work, public use permitted | NASA TP-1538 Tables I, III, VI, transcribed from the scan by `tools/fm_tables`; per-value page and status in each CSV |
+| `fm/tp1538/` | https://ntrs.nasa.gov/citations/19800005879 | US Government work, public use permitted | NASA TP-1538 Tables I, III, VI, transcribed from the scan by `tools/fm_tables`, plus break points digitized from figures 62-66 (FLCS, engine); per-value page and status in each CSV |
+| `fm/estimated/` | https://github.com/instableorder/viper | MIT (this project) | Viper's own estimates (Mach trends, F110 deck scaling, Block 50 mass, gear); each value has a basis naming its method and public anchors |

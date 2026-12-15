@@ -1,0 +1,95 @@
+// F-16 flight control system: "control system A" of NASA TP-1538,
+// appendix A and figures 62-65 (printed pages 34-35, 210-217).
+//
+// Pitch: g-command CAS with alpha limiter (0.322 g/deg above 15 deg, 1.322
+// g/deg above 20.4 deg, about 25 deg in 1 g), pitch-rate and normal
+// acceleration feedback, forward-loop integrator and alpha feedback for
+// static stability. Roll: roll-rate command, up to 308 deg/s. Yaw: rudder
+// command faded out from 20 to 30 deg alpha, stability-axis yaw damper,
+// lateral acceleration feedback and the aileron-rudder interconnect. Above
+// 29 deg alpha the departure/spin-prevention mode drives ailerons and rudder
+// from yaw rate. Leading-edge flaps follow alpha and qbar/ps.
+//
+// Gains and filters are as printed in the block diagrams; the schedules are
+// the digitized figures in data/fm/tp1538/flcs_*.csv. The pilot inputs are
+// stick and pedal forces in newtons, as in the report.
+#pragma once
+
+#include <viper/fm/filters.hpp>
+#include <viper/fm/table.hpp>
+
+#include <filesystem>
+
+namespace viper::fm {
+
+struct FlcsSensors {
+    double alpha_deg = 0.0;
+    double p_dps = 0.0;  // body rates, deg/s
+    double q_dps = 0.0;
+    double r_dps = 0.0;
+    double an_g = 1.0;     // normal load factor (positive up), g
+    double ay_g = 0.0;     // lateral load factor (positive right), g
+    double qbar = 0.0;     // dynamic pressure, Pa
+    double ps = 101325.0;  // static pressure, Pa
+};
+
+struct FlcsPilot {
+    double pitch_force = 0.0;  // N, positive aft (nose up)
+    double roll_force = 0.0;   // N, positive right
+    double pedal_force = 0.0;  // N, positive right pedal
+    double pitch_trim = 0.0;   // g
+    double roll_trim = 0.0;    // deg/s
+    double yaw_trim = 0.0;     // deg
+};
+
+// Surface positions, degrees, TP-1538 sign conventions.
+struct Surfaces {
+    double dh = 0.0;    // symmetric stabilator, + trailing edge down
+    double dd = 0.0;    // differential stabilator, + left roll
+    double da = 0.0;    // aileron (flaperon), + left roll
+    double dr = 0.0;    // rudder, + left yaw
+    double dlef = 0.0;  // leading-edge flap, + leading edge down
+};
+
+class F16Flcs {
+public:
+    F16Flcs(const std::filesystem::path& data_fm, double dt);
+
+    // Start in a steady state for the given flight condition, with the
+    // stabilator already at dh (used for trimmed starts).
+    void reset(const FlcsSensors& s, double dh_trim_deg);
+    const Surfaces& step(const FlcsPilot& pilot, const FlcsSensors& s);
+    [[nodiscard]] const Surfaces& surfaces() const noexcept { return pos_; }
+    void set_weight_on_wheels(bool on_ground) noexcept { on_ground_ = on_ground; }
+    [[nodiscard]] double alpha_filtered() const noexcept { return alpha_f_.output(); }
+
+    // Maximum stick and pedal forces of the command gradients (figures
+    // 62(e), 64(b), 65(b)), for mapping normalized controls.
+    static constexpr double kPitchForceAft = 180.0;
+    static constexpr double kPitchForceFwd = 80.0;
+    static constexpr double kRollForce = 75.0;
+    static constexpr double kPedalForce = 470.0;
+
+private:
+    double dt_;
+    Table1 pitch_gradient_, neg_g_limit_, pitch_rate_gain_, pitch_loop_gain_;
+    Table1 roll_gradient_, rudder_gradient_;
+
+    // Pitch
+    Tf1 pitch_force_lag_, n_cmd_lag_, alpha_f_, q_washout_, an_lag_, pitch_lead_;
+    double integrator_ = 0.0;
+    double dh_cmd_ = 0.0;
+    bool on_ground_ = false;
+    // Roll
+    Tf1 roll_force_lag_, roll_cmd_lag_, roll_shape_pos_, roll_shape_neg_, p_lag_;
+    Tf2 p_lead_;
+    // Yaw
+    Tf1 pedal_lag_, r_lag_, yaw_lead_, yaw_washout_;
+    // Leading-edge flap
+    Tf1 lef_lead_;
+
+    Actuator stab_left_, stab_right_, aileron_, rudder_, lef_;
+    Surfaces pos_;
+};
+
+}  // namespace viper::fm

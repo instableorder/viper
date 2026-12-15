@@ -7,8 +7,8 @@ Each CSV under data/fm/ needs:
   * 'value', 'page' and 'status' columns, and a non-empty page and status
     on every row;
   * a status from the known set: values read from a scan are A=B, B=B2,
-    review, SI=US or B=text (see tools/fm_tables/README.md) and need a
-    page; values that are not from a published table are 'estimated' and
+    review, SI=US, B=text or figure (see tools/fm_tables/README.md), and
+    values stated in a public document are 'published'; these need a page; values that are not from a published table are 'estimated' and
     need a non-empty 'basis' column naming the method and its anchors.
 
     check_fm_provenance.py data/fm
@@ -20,7 +20,7 @@ import math
 import sys
 from pathlib import Path
 
-READ = {"A=B", "B=B2", "review", "SI=US", "B=text"}
+READ = {"A=B", "B=B2", "review", "SI=US", "B=text", "figure", "published"}
 ESTIMATED = "estimated"
 
 

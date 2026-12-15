@@ -1,0 +1,9 @@
+# mach_xac: aft shift of the aerodynamic centre (fraction of mac), applied as Cm += CZ * dx. DATCOM-style trend (USAF Stability and Control DATCOM methods, applied to the TP-1538 base data https://ntrs.nasa.gov/citations/19800005879): ac moves from about 0.25 c toward 0.4 c supersonic
+mach,value,status,basis
+0.0,0.0,estimated,low speed
+0.6,0.0,estimated,low speed
+0.9,0.01,estimated,transonic onset
+1.0,0.04,estimated,transonic
+1.2,0.08,estimated,supersonic
+1.5,0.1,estimated,supersonic
+2.0,0.11,estimated,supersonic
