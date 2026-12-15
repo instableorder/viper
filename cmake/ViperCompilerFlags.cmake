@@ -78,7 +78,7 @@ function(_viper_make_flags name contract)
       /clang:-ffp-contract=${contract}   # /fp:precise alone lets clang-cl contract to FMA
       # Overriding the contraction part of /fp:precise is the point; the
       # Visual Studio generator always adds /fp:precise, so silence that note.
-      /clang:-Wno-overriding-option
+      -Wno-overriding-option             # plain form: the driver reads diagnostics before expanding /clang:
       /clang:-fno-fast-math
       /arch:AVX2                         # x86-64-v3 baseline
       /clang:-march=x86-64-v3
