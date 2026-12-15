@@ -38,7 +38,9 @@ jobs:
   linux:
     name: Linux ${{ matrix.preset }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # apt alone has taken 13 minutes on a slow mirror; build, screenshots
+    # and clang-tidy take about 8 more.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
