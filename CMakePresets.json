@@ -34,7 +34,6 @@
       "displayName": "Linux, Clang (primary)",
       "inherits": "linux-base",
       "cacheVariables": {
-        "CMAKE_C_COMPILER": "clang",
         "CMAKE_CXX_COMPILER": "clang++"
       }
     },
@@ -51,7 +50,6 @@
       "displayName": "Linux, GCC (secondary, no goldens)",
       "inherits": "linux-base",
       "cacheVariables": {
-        "CMAKE_C_COMPILER": "gcc",
         "CMAKE_CXX_COMPILER": "g++",
         "VIPER_ALLOW_GCC": "ON"
       }
