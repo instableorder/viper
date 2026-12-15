@@ -15,6 +15,8 @@
 #include <viper/terrain/material.hpp>
 #include <viper/terrain/theatre.hpp>
 
+#include <vector>
+
 namespace viper::terrain {
 
 using sim::Vec3;
@@ -37,7 +39,13 @@ struct RayHit {
 
 class EnvironmentService final : public sim::Ground {
 public:
-    explicit EnvironmentService(const Theatre& theatre) noexcept : theatre_(&theatre) {}
+    // Rebuilds the theatre's runway surfaces (Theatre::runways()) exactly.
+    explicit EnvironmentService(const Theatre& theatre);
+
+    // Runway surfaces on (default) or off: off gives the stored, quantized
+    // heights everywhere (for checks against the bake's own reader).
+    void use_runway_surfaces(bool on) noexcept { runways_on_ = on; }
+    [[nodiscard]] std::size_t runway_count() const noexcept { return runways_.size(); }
 
     // sim::Ground: height of an ECEF point above the terrain (vertical, along
     // the ellipsoid normal) and the terrain normal under it. Outside the
@@ -84,7 +92,26 @@ private:
     [[nodiscard]] static TileKey key_at(int z, double lat_deg, double lon_deg) noexcept;
     [[nodiscard]] double height_deg(double lat_deg, double lon_deg) const;
 
+    // A runway surface as the bake built it, in a local tangent plane at the
+    // runway midpoint (see RunwayInfo).
+    struct RunwaySurface {
+        double lat_m = 0, lon_m = 0;  // midpoint, degrees
+        double m_lat = 0, m_lon = 0;  // metres per degree
+        double e1 = 0, n1 = 0;        // threshold 1, metres from the midpoint
+        double ue = 0, un = 0;        // unit vector along the runway
+        double length = 0;
+        double h1 = 0, h2 = 0;  // threshold heights above the ellipsoid
+        double half = 0, shoulder = 0, overrun = 0, blend = 0;
+        double south = 0, north = 0, west = 0, east = 0;  // where the weight can be > 0
+    };
+    // Blends the runway surfaces into a terrain height (and normal, if given)
+    // at a point; returns the new height.
+    double apply_runways(double lat_deg, double lon_deg, double h, sim::Vec3* normal,
+                         const sim::geo::NedFrame* frame) const;
+
     const Theatre* theatre_;
+    std::vector<RunwaySurface> runways_;
+    bool runways_on_ = true;
 };
 
 }  // namespace viper::terrain

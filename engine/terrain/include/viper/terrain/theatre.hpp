@@ -33,6 +33,25 @@ struct SourceInfo {
     std::string licence;
 };
 
+// A runway the bake flattened into the heights (tools/terrain/viper_terrain/
+// airfields.py, listed in manifest.json): a straight strip between two
+// thresholds, its surface linear between the published threshold elevations
+// and level across, over the paved width plus a shoulder and overruns, then
+// blended back to the terrain with a smoothstep. The terrain service
+// rebuilds that surface exactly, because the stored heights are quantized to
+// 1/16 m: on a sloping runway they form steps a rolling jet feels as bumps.
+struct RunwayInfo {
+    std::string airport;
+    std::string ident;
+    double lat[2] = {0, 0};  // thresholds, degrees
+    double lon[2] = {0, 0};
+    double elev_ft[2] = {0, 0};  // threshold elevations above mean sea level, feet
+    double width_ft = 0.0;
+    double shoulder_m = 15.0;
+    double overrun_m = 60.0;
+    double blend_m = 120.0;
+};
+
 // Geoid undulation grid, bilinear, clamped at its edges.
 struct GeoidGrid {
     double north = 0.0;  // degrees, first row
@@ -63,6 +82,8 @@ public:
     [[nodiscard]] double max_height() const noexcept { return max_height_; }
     [[nodiscard]] const GeoidGrid& geoid() const noexcept { return geoid_; }
     [[nodiscard]] const std::vector<SourceInfo>& sources() const noexcept { return sources_; }
+    // Runways flattened by the bake (from manifest.json; empty if it has none).
+    [[nodiscard]] const std::vector<RunwayInfo>& runways() const noexcept { return runways_; }
     [[nodiscard]] const std::vector<TileRect>& height_rects() const noexcept { return heights_; }
     // Imagery tile ranges (image/<z>/<x>/<y>.jpg), for the renderer.
     [[nodiscard]] const std::vector<TileRect>& image_rects() const noexcept { return images_; }
@@ -93,6 +114,7 @@ private:
     double min_height_ = 0, max_height_ = 0;
     GeoidGrid geoid_;
     std::vector<SourceInfo> sources_;
+    std::vector<RunwayInfo> runways_;
     std::vector<TileRect> heights_;
     std::vector<TileRect> images_;
     std::vector<int> sim_levels_;
