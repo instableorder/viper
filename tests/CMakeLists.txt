@@ -6,6 +6,7 @@ add_executable(viper_unit_tests
   unit/test_ecs.cpp
   unit/test_fm.cpp
   unit/test_fp_rules.cpp
+  unit/test_hud.cpp
   unit/test_input.cpp
   unit/test_math.cpp
   unit/test_platform.cpp
@@ -13,7 +14,7 @@ add_executable(viper_unit_tests
   unit/test_tick.cpp
   unit/test_world.cpp)
 target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::input
-  viper::flight viper::testbed viper::platform)
+  viper::flight viper::hud viper::testbed viper::platform)
 target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data"
   VIPER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 viper_target(viper_unit_tests)

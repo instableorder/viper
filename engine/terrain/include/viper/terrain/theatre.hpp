@@ -64,6 +64,8 @@ public:
     [[nodiscard]] const GeoidGrid& geoid() const noexcept { return geoid_; }
     [[nodiscard]] const std::vector<SourceInfo>& sources() const noexcept { return sources_; }
     [[nodiscard]] const std::vector<TileRect>& height_rects() const noexcept { return heights_; }
+    // Imagery tile ranges (image/<z>/<x>/<y>.jpg), for the renderer.
+    [[nodiscard]] const std::vector<TileRect>& image_rects() const noexcept { return images_; }
     // Sim levels present, finest first (sim_level and any finer detail levels).
     [[nodiscard]] const std::vector<int>& sim_levels() const noexcept { return sim_levels_; }
 

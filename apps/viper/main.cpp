@@ -1,6 +1,6 @@
-// viper: the windowed app. M6: the F-16 flight world flown with a HOTAS or
-// the keyboard, with the binding screen; the numbers are shown in the debug
-// overlay until M5 draws the world and the HUD. --testbed runs the M2 world.
+// viper: the windowed app. The F-16 flight world flown with a HOTAS or the
+// keyboard (M6), drawn from the cockpit with the HUD over the baked theatre's
+// terrain and a physically based sky (M5). --testbed runs the M2 world.
 //
 // Threads: the sim runs on its own thread (platform::SimThread), woken for
 // every 400 Hz tick whatever the frame rate. It reads the joysticks itself
@@ -26,8 +26,24 @@
 //     --self-test          toggle fullscreen, resize, use the console, then quit;
 //                          exit code 3 if any validation message was seen
 //     --log-dir DIR, --log-level LEVEL   as viper_headless
+//   Rendering (M5):
+//     --theatre DIR        baked theatre (default: $VIPER_THEATRE, else
+//                          <cache dir>/out/nevada if baked, else data/terrain/nellis-test)
+//     --no-terrain         no terrain: flat ground for the jet, sky only
+//     --utc YYYY-MM-DDTHH:MM   date and time for the sun (default 2026-10-15T18:30)
+//     --air LAT,LON,FT,HDG,KT  start in the air (trimmed, gear up) instead of the runway
+//     --view LAT,LON,FT,HDG,PITCH  free camera at a fixed place (no cockpit)
+//     --fov DEG            vertical field of view (default 70)
+//     --exposure X         exposure (default 6)
+//     --terrain-slots N    resident terrain nodes (default 1024, ~440 KB each)
+//     --opentrack [PORT]   head tracking from OpenTrack's UDP output (default 4242)
+//     --screenshot FILE    write a PNG once the terrain has loaded (or after
+//                          --screenshot-after S, default 4 s, at the latest
+//                          three times that), then quit
 //
-// Keys: ` or F1 console, F11 or Alt+Enter fullscreen. Flight world: the
+// Keys: ` or F1 console, F11 or Alt+Enter fullscreen, F3 overlay, F12
+// screenshot (to the log directory), right mouse drag to look around, wheel
+// to zoom, keypad 4/6/8/2 to slew the head, keypad 5 to centre. Flight world: the
 // bindings (defaults: arrows stick, Z/X rudder, Page Up/Down throttle, G gear,
 // B speed brake, W wheel brakes, P pause, F2 binding screen). Testbed: Page
 // Up/Down throttle, arrows pitch and roll, Pause pause. Console: help,
@@ -37,6 +53,8 @@
 // Recordings of the flight world replay with
 //   viper_headless --world flight --replay FILE
 #include "binding_screen.hpp"
+#include "opentrack.hpp"
+#include "view.hpp"
 
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
@@ -52,7 +70,10 @@
 #include <viper/sim/presentation.hpp>
 #include <viper/sim/replay.hpp>
 #include <viper/sim/snapshot.hpp>
+#include <viper/sim/sun.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/terrain/service.hpp>
+#include <viper/terrain/theatre.hpp>
 #include <viper/testbed/testbed.hpp>
 
 #include <SDL3/SDL.h>
@@ -61,6 +82,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <functional>
@@ -96,7 +118,38 @@ struct Options {
     bool self_test = false;
     std::string log_dir;
     LogLevel log_level = LogLevel::Info;
+    // Rendering.
+    std::string theatre;
+    bool no_terrain = false;
+    double utc_days = viper::sim::days_since_j2000(2026, 10, 15, 18.5);
+    std::optional<std::array<double, 5>> air;
+    std::optional<viper::app::FreeCamera> view;
+    double fov = 70.0;
+    double exposure = 6.0;
+    std::uint32_t terrain_slots = 1024;
+    std::optional<std::uint16_t> opentrack;
+    std::string screenshot;
+    double screenshot_after = 4.0;
 };
+
+// "a,b,c,..." into exactly N numbers.
+template <std::size_t N>
+std::optional<std::array<double, N>> parse_list(std::string_view s) {
+    std::array<double, N> out{};
+    for (std::size_t i = 0; i < N; ++i) {
+        const std::size_t comma = s.find(',');
+        const std::string_view part = s.substr(0, comma);
+        const auto [ptr, ec] = std::from_chars(part.data(), part.data() + part.size(), out[i]);
+        if (ec != std::errc{} || ptr != part.data() + part.size()) {
+            return std::nullopt;
+        }
+        if ((comma == std::string_view::npos) != (i + 1 == N)) {
+            return std::nullopt;
+        }
+        s.remove_prefix(comma == std::string_view::npos ? s.size() : comma + 1);
+    }
+    return out;
+}
 
 template <typename T>
 bool parse_number(std::string_view s, T& out) {
@@ -148,6 +201,39 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.log_dir = value();
         } else if (a == "--log-level") {
             ok = viper::core::parse_log_level(value(), o.log_level);
+        } else if (a == "--theatre") {
+            o.theatre = value();
+        } else if (a == "--no-terrain") {
+            o.no_terrain = true;
+        } else if (a == "--utc") {
+            const auto d = viper::app::parse_utc(value());
+            ok = d.has_value();
+            o.utc_days = d.value_or(o.utc_days);
+        } else if (a == "--air") {
+            o.air = parse_list<5>(value());
+            ok = o.air.has_value();
+        } else if (a == "--view") {
+            const auto v = parse_list<5>(value());
+            ok = v.has_value();
+            if (v) {
+                o.view = viper::app::FreeCamera{(*v)[0], (*v)[1], (*v)[2], (*v)[3], (*v)[4]};
+            }
+        } else if (a == "--fov") {
+            ok = parse_number(value(), o.fov) && o.fov >= 10.0 && o.fov <= 120.0;
+        } else if (a == "--exposure") {
+            ok = parse_number(value(), o.exposure) && o.exposure > 0.0;
+        } else if (a == "--terrain-slots") {
+            ok = parse_number(value(), o.terrain_slots) && o.terrain_slots >= 64;
+        } else if (a == "--opentrack") {
+            std::uint16_t port = 4242;
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                ok = parse_number(std::string_view{argv[++i]}, port);
+            }
+            o.opentrack = port;
+        } else if (a == "--screenshot") {
+            o.screenshot = value();
+        } else if (a == "--screenshot-after") {
+            ok = parse_number(value(), o.screenshot_after) && o.screenshot_after >= 0.0;
         } else if (a == "--help" || a == "-h") {
             std::fprintf(stderr, "see apps/viper/main.cpp for options\n");
             return std::nullopt;
@@ -282,6 +368,37 @@ constexpr std::pair<double, TestStep> kSelfTest[] = {
     {5.2, TestStep::Quit},
 };
 
+// Nellis runway 03L, 100 m in from the threshold (FAA: threshold
+// 36-13.601667N 115-02.808167W, far end 36-14.854833N 115-01.450000W), or
+// in the air with --air.
+flight::Spawn spawn_point(const Options& o, const viper::terrain::EnvironmentService* env) {
+    flight::Spawn s;
+    if (o.air) {
+        const auto& a = *o.air;
+        s.lat_deg = a[0];
+        s.lon_deg = a[1];
+        s.heading_deg = a[3];
+        const double undulation =
+            env != nullptr ? env->geoid_undulation(sim::degrees(a[0]), sim::degrees(a[1])) : -30.0;
+        s.altitude = a[2] * 0.3048 + undulation;
+        s.tas = a[4] * 1852.0 / 3600.0;  // knots as true airspeed
+        return s;
+    }
+    constexpr double kLat0 = 36.0 + 13.601667 / 60.0, kLon0 = -(115.0 + 2.808167 / 60.0);
+    constexpr double kLat1 = 36.0 + 14.854833 / 60.0, kLon1 = -(115.0 + 1.450000 / 60.0);
+    constexpr double kD2R = 0.017453292519943295;
+    const double north = (kLat1 - kLat0) * 111'000.0;
+    const double east = (kLon1 - kLon0) * 111'000.0 * std::cos(kLat0 * kD2R);
+    const double len = std::hypot(north, east);
+    s.heading_deg = std::atan2(east, north) / kD2R;
+    s.lat_deg = kLat0 + (kLat1 - kLat0) * 100.0 / len;
+    s.lon_deg = kLon0 + (kLon1 - kLon0) * 100.0 / len;
+    if (env != nullptr) {
+        s.elevation = env->height(sim::degrees(s.lat_deg), sim::degrees(s.lon_deg));
+    }
+    return s;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -298,14 +415,49 @@ int main(int argc, char** argv) {
     so.args.assign(argv, argv + argc);
     const platform::Session session{so};
 
+    // The baked theatre: the jet's ground (DR-12) and the terrain the renderer draws.
+    std::filesystem::path theatre_dir;
+    if (!o.no_terrain) {
+        if (!o.theatre.empty()) {
+            theatre_dir = o.theatre;
+        } else if (const char* env = std::getenv("VIPER_THEATRE"); env != nullptr && *env != 0) {
+            theatre_dir = env;
+        } else if (std::error_code ec; std::filesystem::exists(
+                       platform::cache_dir() / "out" / "nevada" / "theatre.vtx", ec)) {
+            theatre_dir = platform::cache_dir() / "out" / "nevada";
+        } else {
+            theatre_dir = std::filesystem::path{o.data_dir} / "terrain" / "nellis-test";
+        }
+    }
+    viper::terrain::Theatre theatre;
+    std::unique_ptr<viper::terrain::EnvironmentService> environment;
+    if (!theatre_dir.empty()) {
+        std::string error;
+        if (theatre.open(theatre_dir, error)) {
+            environment = std::make_unique<viper::terrain::EnvironmentService>(theatre);
+            VIPER_LOG_INFO("app", "theatre {} from {}", theatre.name(), theatre_dir.string());
+        } else {
+            VIPER_LOG_WARN("app", "no terrain: cannot open theatre {}: {}", theatre_dir.string(),
+                           error);
+            theatre_dir.clear();
+        }
+    }
+
     sim::World world{o.seed};
     std::unique_ptr<flight::Flight> game;
     if (!o.testbed) {
         game = std::make_unique<flight::Flight>(world, o.data_dir);
     }
+    const flight::Spawn spawn = spawn_point(o, environment.get());
+    if (game && environment) {
+        // One undulation for the flight (it changes by a few metres across Nevada).
+        game->use_ground(environment.get(),
+                         environment->geoid_undulation(sim::degrees(spawn.lat_deg),
+                                                       sim::degrees(spawn.lon_deg)));
+    }
     if (o.load.empty()) {
         if (game) {
-            game->populate(world);
+            game->populate(world, spawn);
         } else {
             testbed::setup(world, {.entities = o.entities});
         }
@@ -330,7 +482,11 @@ int main(int argc, char** argv) {
     if (!device.ok()) {
         return 1;
     }
-    std::unique_ptr<render::Renderer> renderer = std::make_unique<render::Renderer>(window, device);
+    render::RendererOptions ropt;
+    ropt.theatre = theatre_dir;
+    ropt.terrain.slots = o.terrain_slots;
+    std::unique_ptr<render::Renderer> renderer =
+        std::make_unique<render::Renderer>(window, device, ropt);
     if (!renderer->ok()) {
         return 1;
     }
@@ -377,6 +533,11 @@ int main(int argc, char** argv) {
     };
     reset_views();
     bool quit = false;
+    bool mouse_look = false;
+    bool shot_requested = false;
+    render::Scene scene;
+    double next_pass_log = 5.0;
+    std::uint32_t screenshots_taken = 0;
 
     sim::Console console{world};
     console.add_command("pause", "pause the sim clock", [&](auto, sim::Console::Output& out) {
@@ -444,6 +605,75 @@ int main(int argc, char** argv) {
                             }
                         });
     console.add_command("quit", "quit", [&](auto, sim::Console::Output&) { quit = true; });
+
+    // What the renderer shows; changed from the console and the mouse.
+    render::RenderSettings settings;
+    settings.exposure = o.exposure;
+    double utc_days = o.utc_days;
+    viper::app::ViewControl view;
+    view.vfov_deg = view.default_vfov_deg = o.fov;
+    view.free = o.view;
+    std::unique_ptr<viper::app::OpenTrackReceiver> opentrack;
+    if (o.opentrack) {
+        opentrack = std::make_unique<viper::app::OpenTrackReceiver>(*o.opentrack);
+        if (opentrack->ok()) {
+            view.tracking = true;
+            VIPER_LOG_INFO("app", "OpenTrack: listening on UDP port {}", *o.opentrack);
+        } else {
+            VIPER_LOG_WARN("app", "OpenTrack: cannot listen on UDP port {}", *o.opentrack);
+        }
+    }
+    console.add_command(
+        "render", "render NAME VALUE: exposure, relief, mie, hud, fov (no value: show all)",
+        [&](std::span<const std::string_view> args, sim::Console::Output& out) {
+            struct Knob {
+                std::string_view name;
+                double* value;
+                double lo, hi;
+            };
+            const std::array<Knob, 5> knobs{{{"exposure", &settings.exposure, 0.01, 1000.0},
+                                             {"relief", &settings.relief, 0.0, 1.0},
+                                             {"mie", &settings.mie, 0.0, 20.0},
+                                             {"hud", &settings.hud_brightness, 0.0, 4.0},
+                                             {"fov", &view.vfov_deg, 10.0, 120.0}}};
+            if (args.empty()) {
+                for (const Knob& k : knobs) {
+                    out.push_back(std::format("{} {}", k.name, *k.value));
+                }
+                return;
+            }
+            double x = 0.0;
+            for (const Knob& k : knobs) {
+                if (args.size() == 2 && args[0] == k.name && sim::parse_double(args[1], x) &&
+                    x >= k.lo && x <= k.hi) {
+                    *k.value = x;
+                    out.push_back(std::format("{} {}", k.name, x));
+                    return;
+                }
+            }
+            out.emplace_back("usage: render exposure|relief|mie|hud|fov VALUE");
+        });
+    console.add_command("time", "time YYYY-MM-DDTHH:MM or HH:MM: UTC date/time for the sun",
+                        [&](std::span<const std::string_view> args, sim::Console::Output& out) {
+                            if (args.size() == 1 && args[0].size() == 5) {
+                                const auto d =
+                                    viper::app::parse_utc(std::format("2026-10-15T{}", args[0]));
+                                if (d) {
+                                    // Keep the date, change the time of day.
+                                    utc_days = std::floor(utc_days - 0.5) + 0.5 +
+                                               (*d - (std::floor(*d - 0.5) + 0.5));
+                                    out.push_back(std::format("time {} UTC", args[0]));
+                                    return;
+                                }
+                            } else if (args.size() == 1) {
+                                if (const auto d = viper::app::parse_utc(args[0])) {
+                                    utc_days = *d;
+                                    out.push_back(std::format("time {} UTC", args[0]));
+                                    return;
+                                }
+                            }
+                            out.emplace_back("usage: time HH:MM or time YYYY-MM-DDTHH:MM (UTC)");
+                        });
 
     render::DebugUi ui{console, session.ring()};
     platform::RunProfiler profiler{5.0};
@@ -573,12 +803,41 @@ int main(int argc, char** argv) {
                 case SDL_EVENT_WINDOW_RESTORED:
                 case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
                 case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: renderer->request_resize(); break;
+                case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                case SDL_EVENT_MOUSE_BUTTON_UP:
+                    if (ev.button.button == SDL_BUTTON_RIGHT) {
+                        mouse_look = ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !ui_wants;
+                        SDL_SetWindowRelativeMouseMode(window.sdl(), mouse_look);
+                    }
+                    break;
+                case SDL_EVENT_MOUSE_MOTION:
+                    if (mouse_look) {
+                        view.look(static_cast<double>(ev.motion.xrel),
+                                  static_cast<double>(ev.motion.yrel));
+                    }
+                    break;
+                case SDL_EVENT_MOUSE_WHEEL:
+                    if (!ui_wants) {
+                        view.zoom(static_cast<double>(ev.wheel.y));
+                    }
+                    break;
                 case SDL_EVENT_KEY_DOWN: {
                     const bool alt = (ev.key.mod & SDL_KMOD_ALT) != 0;
                     if (ev.key.key == SDLK_F11 || (alt && ev.key.key == SDLK_RETURN)) {
                         if (!ev.key.repeat) {
                             window.toggle_fullscreen();
                         }
+                    } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F3) {
+                        ui.toggle_overlay();
+                    } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F12) {
+                        const std::filesystem::path shot =
+                            session.log_path().parent_path() /
+                            std::format("{}-{}.png", session.log_path().stem().string(),
+                                        ++screenshots_taken);
+                        renderer->request_screenshot(shot);
+                        VIPER_LOG_INFO("app", "screenshot {}", shot.string());
+                    } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_KP_5) {
+                        view.centre();
                     } else if (ui_wants || game) {
                         break;  // the flight world's keys come from the bindings
                     } else if (ev.key.key == SDLK_PAUSE && !ev.key.repeat) {
@@ -648,6 +907,37 @@ int main(int argc, char** argv) {
             quit = true;
         }
 
+        // Head: keypad slew (held keys), OpenTrack.
+        const double frame_dt = std::min(stats.frame_ms > 0.0 ? stats.frame_ms * 1e-3 : 0.016, 0.1);
+        if (!ui.console_open()) {
+            const bool* keys = SDL_GetKeyboardState(nullptr);
+            const double sx =
+                (keys[SDL_SCANCODE_KP_6] ? 1.0 : 0.0) - (keys[SDL_SCANCODE_KP_4] ? 1.0 : 0.0);
+            const double sy =
+                (keys[SDL_SCANCODE_KP_8] ? 1.0 : 0.0) - (keys[SDL_SCANCODE_KP_2] ? 1.0 : 0.0);
+            if (sx != 0.0 || sy != 0.0) {
+                view.slew(sx, sy, frame_dt);
+            }
+        }
+        if (opentrack) {
+            (void)opentrack->poll(view.track);
+        }
+
+        // --screenshot: once the terrain has loaded (or the time is up), take
+        // the shot, then quit once it is written.
+        if (!o.screenshot.empty()) {
+            const double t = now_s - start_s;
+            if (!shot_requested && t >= o.screenshot_after &&
+                (renderer->terrain_idle() || t >= 3.0 * o.screenshot_after + 2.0)) {
+                renderer->request_screenshot(o.screenshot);
+                shot_requested = true;
+                VIPER_LOG_INFO("app", "screenshot {} at {:.1f} s (terrain {})", o.screenshot, t,
+                               renderer->terrain_idle() ? "loaded" : "still loading");
+            } else if (shot_requested && !renderer->screenshot_pending()) {
+                quit = true;
+            }
+        }
+
         lock.unlock();
 
         // Render: interpolate between the last two ticks. The lock is held
@@ -666,6 +956,16 @@ int main(int argc, char** argv) {
                 {"frame", std::format("{:.2f} ms (peak {:.2f}), {:.0f} fps", stats.frame_ms,
                                       stats.frame_ms_peak, stats.fps)},
             };
+            const double aspect = renderer->height() > 0
+                                      ? static_cast<double>(renderer->width()) /
+                                            static_cast<double>(renderer->height())
+                                      : 16.0 / 9.0;
+            const bool draw_scene = game != nullptr || view.free.has_value();
+            if (draw_scene) {
+                view.build(game ? jet.interpolated(alpha) : flight::JetView{}, aspect, scene);
+                scene.sun_dir = sim::sun_direction_ecef(utc_days);
+                scene.settings = settings;
+            }
             if (game) {
                 const flight::JetView v = jet.interpolated(alpha);
                 const auto& d = v.data;
@@ -724,6 +1024,22 @@ int main(int argc, char** argv) {
             overlay.emplace_back(
                 "gpu", std::format("{} ({}x{}, {})", device.device_name(), renderer->width(),
                                    renderer->height(), window.video_driver()));
+            overlay.emplace_back("gpu time", std::format("{:.2f} ms, {} MB", renderer->gpu_ms(),
+                                                         renderer->gpu_memory_bytes() >> 20));
+            for (const render::PassStats& ps : renderer->pass_stats()) {
+                overlay.emplace_back(std::format("  {}", ps.name),
+                                     std::format("{:.3f} ms, {} draws, {} k tris", ps.gpu_ms,
+                                                 ps.draws, ps.triangles / 1000));
+            }
+            if (const render::TerrainStats* ts = renderer->terrain_stats()) {
+                overlay.emplace_back(
+                    "terrain",
+                    std::format("{} drawn, {} resident, {} pending, deepest level {}", ts->drawn,
+                                ts->resident, ts->pending, ts->deepest_level));
+            }
+            if (view.free) {
+                overlay.emplace_back("camera", "free (--view)");
+            }
             overlay.emplace_back(
                 "validation",
                 std::format("{} warnings, {} errors", platform::VulkanDevice::validation_warnings(),
@@ -733,7 +1049,19 @@ int main(int argc, char** argv) {
                 binding_screen->draw(frame);
             }
             lock.unlock();
-            renderer->end_frame({0.05F, 0.09F, 0.16F, 1.0F});
+            renderer->end_frame(draw_scene ? &scene : nullptr, {0.05F, 0.09F, 0.16F, 1.0F});
+            if (now_s - start_s >= next_pass_log) {
+                next_pass_log += 5.0;
+                std::string line = std::format("gpu {:.2f} ms:", renderer->gpu_ms());
+                for (const render::PassStats& ps : renderer->pass_stats()) {
+                    line += std::format(" {} {:.3f}", ps.name, ps.gpu_ms);
+                }
+                if (const render::TerrainStats* ts = renderer->terrain_stats()) {
+                    line += std::format("; terrain {} drawn, {} resident, {} pending, level {}",
+                                        ts->drawn, ts->resident, ts->pending, ts->deepest_level);
+                }
+                VIPER_LOG_INFO("render", "{}", line);
+            }
             ++frames;
         } else {
             platform::sleep_for_ns(5'000'000);  // minimised: don't spin
@@ -768,8 +1096,14 @@ int main(int argc, char** argv) {
                    frames, world.tick(), renderer->swapchain_rebuilds(), warnings, errors,
                    world.state_hash());
     binding_screen.reset();
+    const bool renderer_shot_pending = renderer->screenshot_pending();
     renderer.reset();
-    if (o.self_test && (errors > 0 || warnings > 0 || frames == 0)) {
+    if (!o.screenshot.empty() &&
+        (!shot_requested || renderer_shot_pending || !std::filesystem::exists(o.screenshot))) {
+        VIPER_LOG_ERROR("app", "screenshot {} was not written", o.screenshot);
+        return 4;
+    }
+    if ((o.self_test || !o.screenshot.empty()) && (errors > 0 || warnings > 0 || frames == 0)) {
         VIPER_LOG_ERROR("selftest", "FAILED: {} frames, {} validation warnings, {} errors", frames,
                         warnings, errors);
         return 3;

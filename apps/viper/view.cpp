@@ -1,0 +1,140 @@
+#include "view.hpp"
+
+#include <viper/hud/hud.hpp>
+#include <viper/sim/sun.hpp>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <string_view>
+
+namespace viper::app {
+namespace {
+
+constexpr double kD2R = 0.017453292519943295;
+
+// Camera axes (right, down, forward) for a look direction given by yaw
+// (right +), pitch (up +) and roll about the line of sight, in a frame with
+// x forward, y right, z down.
+render::Mat3d look_axes(double yaw_deg, double pitch_deg, double roll_deg) {
+    const double cy = std::cos(yaw_deg * kD2R), sy = std::sin(yaw_deg * kD2R);
+    const double cp = std::cos(pitch_deg * kD2R), sp = std::sin(pitch_deg * kD2R);
+    const double cr = std::cos(roll_deg * kD2R), sr = std::sin(roll_deg * kD2R);
+    const sim::Vec3 fwd{cp * cy, cp * sy, -sp};
+    const sim::Vec3 right0{-sy, cy, 0.0};
+    const sim::Vec3 down0 = sim::cross(fwd, right0);
+    const sim::Vec3 right = right0 * cr + down0 * sr;
+    const sim::Vec3 down = down0 * cr - right0 * sr;
+    return render::Mat3d{{right, down, fwd}};
+}
+
+template <typename T>
+bool number(std::string_view s, T& out) {
+    const auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
+    return ec == std::errc{} && p == s.data() + s.size();
+}
+
+}  // namespace
+
+void ViewControl::look(double dx_px, double dy_px) {
+    const double k = 0.12 * vfov_deg / 70.0;  // deg per pixel, slower when zoomed in
+    head.yaw_deg = std::clamp(head.yaw_deg + dx_px * k, -170.0, 170.0);
+    head.pitch_deg = std::clamp(head.pitch_deg - dy_px * k, -60.0, 89.0);
+}
+
+void ViewControl::zoom(double steps) {
+    vfov_deg = std::clamp(vfov_deg * std::pow(0.9, steps), 15.0, 110.0);
+}
+
+void ViewControl::slew(double dx, double dy, double dt) {
+    head.yaw_deg = std::clamp(head.yaw_deg + dx * 90.0 * dt, -170.0, 170.0);
+    head.pitch_deg = std::clamp(head.pitch_deg + dy * 60.0 * dt, -60.0, 89.0);
+}
+
+void ViewControl::centre() {
+    head = Head{};
+    vfov_deg = default_vfov_deg;
+}
+
+void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene& scene) const {
+    scene.views.clear();
+    scene.hud.clear();
+    render::SceneView v;
+    v.fov = render::Fov::symmetric(vfov_deg * kD2R, aspect);
+
+    if (free) {
+        const sim::geo::Geodetic g{sim::degrees(free->lat_deg), sim::degrees(free->lon_deg),
+                                   sim::metres(free->alt_ft * 0.3048 - 30.0)};
+        v.eye = sim::geo::to_ecef(g);
+        const sim::geo::NedFrame ned = sim::geo::ned_frame(g.latitude, g.longitude);
+        // Look axes in NED (x north, y east, z down) with heading as yaw.
+        const render::Mat3d local =
+            look_axes(free->heading_deg + head.yaw_deg, free->pitch_deg + head.pitch_deg, 0.0);
+        const render::Mat3d ned_to_ecef =
+            render::Mat3d{{ned.north, ned.east, ned.down}}.transposed();
+        for (std::size_t i = 0; i < 3; ++i) {
+            v.ecef_to_cam.r[i] = ned_to_ecef * local.r[i];
+        }
+        scene.cockpit = false;
+        scene.views.push_back(v);
+        return;
+    }
+
+    const render::Mat3d b2e = render::to_matrix(sim::normalized(jet.attitude));
+    double yaw = head.yaw_deg;
+    double pitch = head.pitch_deg;
+    double roll = head.roll_deg;
+    sim::Vec3 offset = head.offset;
+    if (tracking) {
+        yaw += track.yaw_deg;
+        pitch += track.pitch_deg;
+        roll += track.roll_deg;
+        // OpenTrack: x right, y up, z back (cm) -> body x forward, y right, z down (m).
+        offset = offset + sim::Vec3{-track.z_cm, track.x_cm, -track.y_cm} * 0.01;
+    }
+    const render::Mat3d cam = look_axes(yaw, pitch, roll);  // body axes
+    scene.design_eye = jet.ecef + b2e * kDesignEye;
+    v.eye = scene.design_eye + b2e * offset;
+    for (std::size_t i = 0; i < 3; ++i) {
+        v.ecef_to_cam.r[i] = b2e * cam.r[i];
+    }
+    scene.views.push_back(v);
+    scene.cockpit = true;
+    scene.body_to_ecef = b2e;
+
+    hud::Input in;
+    in.ecef = jet.ecef;
+    in.attitude = jet.attitude;
+    in.velocity = jet.velocity;
+    in.cas = jet.data.cas;
+    in.mach = jet.data.mach;
+    in.altitude = jet.data.altitude;
+    in.nz = jet.data.nz;
+    in.alpha_deg = jet.data.alpha_deg;
+    in.heading = jet.data.heading;
+    in.gear_down = jet.gear > 0.5;
+    const hud::Frame f = hud::build(in);
+    scene.hud_field = {f.field.az_min, f.field.az_max, f.field.el_min, f.field.el_max};
+    scene.hud.reserve(f.lines.size());
+    for (const hud::Segment& s : f.lines) {
+        scene.hud.emplace_back(render::to_float(hud::direction(s.a)),
+                               render::to_float(hud::direction(s.b)));
+    }
+}
+
+std::optional<double> parse_utc(std::string_view t) {
+    // YYYY-MM-DDTHH:MM
+    if (t.size() != 16 || t[4] != '-' || t[7] != '-' || (t[10] != 'T' && t[10] != ' ') ||
+        t[13] != ':') {
+        return std::nullopt;
+    }
+    int y = 0, mo = 0, d = 0, h = 0, mi = 0;
+    if (!number(t.substr(0, 4), y) || !number(t.substr(5, 2), mo) || !number(t.substr(8, 2), d) ||
+        !number(t.substr(11, 2), h) || !number(t.substr(14, 2), mi) || mo < 1 || mo > 12 || d < 1 ||
+        d > 31 || h > 23 || mi > 59) {
+        return std::nullopt;
+    }
+    return sim::days_since_j2000(y, mo, d, h + mi / 60.0);
+}
+
+}  // namespace viper::app

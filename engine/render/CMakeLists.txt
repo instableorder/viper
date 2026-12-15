@@ -1,7 +1,29 @@
-# M2: one pass that clears the swapchain image and draws the Dear ImGui debug
-# UI. The render graph of views (DR-10) replaces the pass in M5.
-add_library(viper_render STATIC src/renderer.cpp src/debug_ui.cpp)
+# The renderer (M5, DR-10): render graph, terrain streaming, atmosphere, HUD,
+# placeholder cockpit, tonemapping, and the Dear ImGui debug UI on top.
+add_library(viper_render STATIC
+  src/cockpit.cpp
+  src/debug_ui.cpp
+  src/gpu.cpp
+  src/graph.cpp
+  src/renderer.cpp
+  src/stb.cpp
+  src/terrain_renderer.cpp)
 add_library(viper::render ALIAS viper_render)
 target_include_directories(viper_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(viper_render PUBLIC viper::platform_window viper::sim viper_imgui)
+target_link_libraries(viper_render PUBLIC viper::platform_window viper::sim viper::terrain viper_imgui
+  PRIVATE viper_stb)
 viper_target(viper_render)
+viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+  atmo_aerial.comp
+  atmo_multiscatter.comp
+  atmo_skyview.comp
+  atmo_transmittance.comp
+  cockpit.frag
+  cockpit.vert
+  fullscreen.vert
+  hud.frag
+  hud.vert
+  sky.frag
+  terrain.frag
+  terrain.vert
+  tonemap.frag)

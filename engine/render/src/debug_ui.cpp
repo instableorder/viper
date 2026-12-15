@@ -34,7 +34,9 @@ void DebugUi::draw(const std::vector<std::pair<std::string, std::string>>& overl
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
         ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
-    if (ImGui::Begin("##overlay", nullptr, overlay_flags)) {
+    if (!overlay_open_) {
+        // hidden (F3)
+    } else if (ImGui::Begin("##overlay", nullptr, overlay_flags)) {
         if (ImGui::BeginTable("##stats", 2)) {
             for (const auto& [label, value] : overlay) {
                 ImGui::TableNextRow();
@@ -45,9 +47,11 @@ void DebugUi::draw(const std::vector<std::pair<std::string, std::string>>& overl
             }
             ImGui::EndTable();
         }
-        ImGui::TextDisabled("` or F1: console   F11 or Alt+Enter: fullscreen");
+        ImGui::TextDisabled("` or F1: console   F3: this overlay   F11 or Alt+Enter: fullscreen");
+        ImGui::End();
+    } else {
+        ImGui::End();
     }
-    ImGui::End();
 
     if (console_open_) {
         draw_console();

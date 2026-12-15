@@ -1,0 +1,52 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Aerial perspective volume: 32 x 32 columns per view, 32 slices in depth.
+// Each invocation marches one pixel column from the eye outwards and stores
+// in-scattered radiance (rgb) and mean transmittance (a) at every slice.
+#include "atmosphere.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 11, rgba16f) uniform writeonly image3D out_aerial;
+
+void main() {
+    ivec3 size = imageSize(out_aerial);
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= size.x || p.y >= size.y) {
+        return;
+    }
+    int view = p.x / AP_SIZE;
+    int px = p.x % AP_SIZE;
+    ViewData v = frame.views[view];
+    vec2 ndc = (vec2(px, p.y) + 0.5) / float(AP_SIZE) * 2.0 - 1.0;
+    vec3 dir = view_ray(v, ndc);
+    float r0 = bottom_radius() + v.eye_up.w * 1e-3;
+    vec3 up = v.eye_up.xyz;
+    vec3 sun = frame.sun_dir.xyz;
+    vec3 o = up * r0;  // planet centre at the origin, ECEF axes
+    float c = dot(dir, sun);
+    float pr = rayleigh_phase(c);
+    float pm = mie_phase(c);
+    vec3 T = vec3(1.0);
+    vec3 L = vec3(0.0);
+    float t = 0.0;
+    const int sub = 2;
+    for (int k = 0; k < AP_SLICES; ++k) {
+        float t_end = ap_slice_distance(float(k));
+        float dt = (t_end - t) / float(sub);
+        for (int i = 0; i < sub; ++i) {
+            vec3 x = o + dir * (t + (float(i) + 0.5) * dt);
+            float rx = max(length(x), bottom_radius() + 1e-3);
+            vec3 xu = x / length(x);
+            float mu_s = dot(xu, sun);
+            Medium m = medium_at(rx);
+            vec3 S = (m.rayleigh * pr + vec3(m.mie * pm)) * sun_transmittance(rx, mu_s) +
+                     m.scattering * multiscatter(rx, mu_s);
+            vec3 step_t = exp(-m.extinction * dt);
+            vec3 ext = max(m.extinction, vec3(1e-7));
+            L += T * (S - S * step_t) / ext;
+            T *= step_t;
+        }
+        t = t_end;
+        imageStore(out_aerial, ivec3(p, k), vec4(L, dot(T, vec3(1.0 / 3.0))));
+    }
+}

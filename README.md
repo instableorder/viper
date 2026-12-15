@@ -38,8 +38,9 @@ Other presets: `linux-clang-debug`, `linux-gcc` (secondary compiler, no
 goldens), and `ci-*` variants that treat warnings as errors. Build output goes
 to `build/<preset>/`.
 
-Third-party code (SDL3, Vulkan-Headers, volk, Dear ImGui, optionally Tracy) is
-fetched at configure time, pinned by tag and SHA-256, in
+Third-party code (SDL3, Vulkan-Headers, volk, Dear ImGui, stb_image, glslang
+for the shaders unless `glslangValidator` is installed, optionally Tracy) is
+fetched at configure time, pinned by tag and SHA-256 (glslang by commit), in
 `cmake/ViperDependencies.cmake`. Running needs a Vulkan 1.3 driver; building
 needs no Vulkan SDK. `-DVIPER_WITH_WINDOW=OFF` builds only the sim, the
 headless app and the tests; `-DVIPER_WITH_TRACY=ON` adds the Tracy profiler
@@ -49,6 +50,9 @@ client (connect with the Tracy GUI v0.15).
 
 ```sh
 build/linux-clang/apps/viper                 # the F-16 on the Nellis runway, engine running
+build/linux-clang/apps/viper --air 36.2,-115.08,6000,30,350   # in the air: lat,lon,ft,hdg,kt
+build/linux-clang/apps/viper --view 36.0,-115.3,9000,60,-8    # free camera, no cockpit
+build/linux-clang/apps/viper --screenshot shot.png            # PNG once the terrain has loaded, then quit
 build/linux-clang/apps/viper --record flight.vrec
 build/linux-clang/apps/viper_headless --world flight --replay flight.vrec  # no devices needed
 build/linux-clang/apps/viper --testbed       # the M2 world, 1,000 test aircraft
@@ -70,9 +74,19 @@ button pressed, and *Save* writes `~/.config/viper/bindings.txt`
 (`%APPDATA%\Viper\bindings.txt` on Windows), a plain text file described in
 `engine/input/include/viper/input/bindings.hpp`.
 
-Keys: <kbd>`</kbd> or <kbd>F1</kbd> console, <kbd>F11</kbd> or
+The world drawn is the baked theatre: `--theatre DIR`, else `$VIPER_THEATRE`,
+else `~/.cache/viper/out/nevada` if baked there, else the small test theatre
+in `data/terrain/nellis-test`. Looking around: right mouse drag, wheel to zoom,
+keypad 4/6/8/2 and 5 to centre, or OpenTrack (`--opentrack`, its "UDP over
+network" output on port 4242). `--utc 2026-10-15T18:30` sets the sun.
+
+Keys: <kbd>`</kbd> or <kbd>F1</kbd> console, <kbd>F3</kbd> overlay (frame and
+per-pass GPU times, terrain streaming), <kbd>F12</kbd> screenshot (next to the
+log), <kbd>F11</kbd> or
 <kbd>Alt</kbd>+<kbd>Enter</kbd> fullscreen, <kbd>Pause</kbd> pause (testbed). In the
-console, `help` lists commands and `list` the tunables; `set` changes go
+console, `help` lists commands and `list` the tunables, `render` shows and sets
+exposure, relief, haze (`mie`), HUD brightness and field of view, `time HH:MM`
+moves the sun; `set` changes go
 through the command queue, so recordings replay them. Each run writes one log
 file (path printed at start) with the tick rate, frame times and every
 warning.
@@ -123,7 +137,7 @@ ray and line-of-sight queries. A small Nellis theatre is committed in
 | Path | Contents |
 | --- | --- |
 | `engine/` | core (logging, math, binary I/O), sim (ECS, registry, world, snapshots, replay, console), fm (flight model), terrain (environment service), platform, render, input |
-| `game/` | `flight` (the F-16 world flown with HOTAS or keyboard) and the M2 `testbed` world |
+| `game/` | `flight` (the F-16 world flown with HOTAS or keyboard), `hud` (F-16 HUD symbology as lines) and the M2 `testbed` world |
 | `apps/` | `viper` (windowed), `viper_headless`, `viper_input_probe` |
 | `tools/` | Python tools: CI checks, lint, flight-model table transcription, terrain bake |
 | `data/` | tables and theatre data, each with its own licence |

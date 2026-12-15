@@ -75,6 +75,7 @@ public:
     [[nodiscard]] std::uint32_t queue_family() const noexcept { return queue_family_; }
     [[nodiscard]] const std::string& device_name() const noexcept { return device_name_; }
     [[nodiscard]] bool vsync() const noexcept { return vsync_; }
+    [[nodiscard]] bool anisotropy() const noexcept { return anisotropy_; }
 
     // Validation messages of warning or error severity seen so far.
     [[nodiscard]] static std::uint64_t validation_warnings() noexcept;
@@ -94,6 +95,7 @@ private:
     std::uint32_t queue_family_ = 0;
     std::string device_name_;
     bool vsync_ = true;
+    bool anisotropy_ = false;
 };
 
 class Swapchain {
@@ -121,6 +123,8 @@ public:
     // Signalled when rendering to image i finishes; waited on by present.
     [[nodiscard]] VkSemaphore render_done(std::uint32_t i) const { return render_done_[i]; }
     [[nodiscard]] VkPresentModeKHR present_mode() const noexcept { return present_mode_; }
+    // The images can be copied from (screenshots).
+    [[nodiscard]] bool transfer_src() const noexcept { return transfer_src_; }
 
 private:
     VulkanDevice& dev_;
@@ -128,6 +132,7 @@ private:
     VkFormat format_ = VK_FORMAT_UNDEFINED;
     VkExtent2D extent_{};
     VkPresentModeKHR present_mode_ = VK_PRESENT_MODE_FIFO_KHR;
+    bool transfer_src_ = false;
     std::uint32_t min_image_count_ = 2;
     std::vector<VkImage> images_;
     std::vector<VkImageView> views_;

@@ -1,0 +1,84 @@
+// F-16 head-up display symbology, first version (M5): the symbols needed to
+// fly and land. Layout and behaviour follow public descriptions of the F-16
+// HUD (flight manual style descriptions in AFMAN 11-2F-16 and public photos);
+// sizes and positions are approximations until checked against better
+// public sources. No artwork from other simulators.
+//
+// Everything is in HUD angles: azimuth (right +) and elevation (up +) in
+// degrees from the aircraft's x axis (the fuselage reference line). The HUD
+// is collimated: a symbol at a given angle overlies the same direction in
+// the world whatever the pilot's head position, so the renderer projects
+// these angles as directions at infinity.
+//
+// build() is pure: the same input gives the same lines and readouts. The
+// readouts are what the digits show, so tests can compare them with the
+// flight model.
+#pragma once
+
+#include <viper/sim/vec.hpp>
+
+#include <array>
+#include <string>
+#include <vector>
+
+namespace viper::hud {
+
+struct Input {
+    sim::Vec3 ecef{};      // aircraft position
+    sim::Quat attitude{};  // body -> ECEF
+    sim::Vec3 velocity{};  // relative to the Earth, ECEF axes, m/s
+    double cas = 0.0;      // m/s
+    double mach = 0.0;
+    double altitude = 0.0;  // m above mean sea level
+    double nz = 1.0;        // g
+    double alpha_deg = 0.0;
+    double heading = 0.0;  // rad, true
+    bool gear_down = true;
+};
+
+// The combiner's instantaneous field of view.
+struct Field {
+    double az_min = -15.0, az_max = 15.0;  // deg
+    double el_min = -15.0, el_max = 5.0;   // deg
+};
+
+// Digits shown, at display resolution.
+struct Readouts {
+    int airspeed_kt = 0;  // calibrated, 1 kt
+    int altitude_ft = 0;  // barometric (standard), 10 ft
+    int heading_deg = 0;  // true, 1 deg, 0..359
+    double mach = 0.0;    // 0.01
+    double g = 0.0;       // 0.1
+    double alpha = 0.0;   // deg, 0.1
+};
+
+struct Point {
+    double az = 0.0;
+    double el = 0.0;
+};
+
+struct Segment {
+    Point a, b;
+};
+
+struct Frame {
+    Field field;
+    Readouts readouts;
+    Point fpm;      // flight path marker centre
+    Point horizon;  // where the horizon line crosses the ladder centre
+    std::vector<Segment> lines;
+};
+
+[[nodiscard]] Frame build(const Input& in, const Field& field = {});
+
+// Unit direction in body axes (x forward, y right, z down) for HUD angles, and back.
+[[nodiscard]] sim::Vec3 direction(Point p) noexcept;
+[[nodiscard]] Point angles(const sim::Vec3& body_dir) noexcept;
+
+// Stroke text: appends the segments of `text` with its baseline-left corner
+// at `at` (anchor 0 left, 0.5 centre, 1 right), `height` degrees tall.
+void text(std::vector<Segment>& out, Point at, const std::string& text, double height,
+          double anchor = 0.0);
+[[nodiscard]] double text_width(const std::string& text, double height) noexcept;
+
+}  // namespace viper::hud
