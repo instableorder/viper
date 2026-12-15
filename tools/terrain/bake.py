@@ -315,7 +315,8 @@ def bake_imagery(cfg: dict, cache: sources.Cache, out: Path, jobs: int):
         items = imagery.pick_items(raw, im["prefer"])
         log(f"imagery '{reg['name']}': level {rect.z}, {rect.count} tiles, {len(items)} NAIP items at 1/{reg['overview']}")
         files = {}
-        with cf.ThreadPoolExecutor(8) as ex:
+        # Full-resolution copies are large: fewer at once keeps memory bounded.
+        with cf.ThreadPoolExecutor(8 if reg["overview"] >= 4 else 2) as ex:
             futs = {ex.submit(imagery.reduced_copy, cache, it, reg["overview"]): it for it in items}
             for k, f in enumerate(cf.as_completed(futs)):
                 files[futs[f].id] = f.result()

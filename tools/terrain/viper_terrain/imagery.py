@@ -72,16 +72,23 @@ def reduced_copy(cache: sources.Cache, item: Item, factor: int) -> Path:
         raise FileNotFoundError(f"{rel} not in cache and --offline given")
     dest.parent.mkdir(parents=True, exist_ok=True)
     url = "/vsicurl/" + item.href + "?" + sources.naip_token()
-    env = {"GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR", "GDAL_HTTP_MAX_RETRY": "5", "GDAL_HTTP_RETRY_DELAY": "2"}
+    env = {"GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR", "GDAL_HTTP_MAX_RETRY": "5", "GDAL_HTTP_RETRY_DELAY": "2",
+           "GDAL_CACHEMAX": "256"}
+    from rasterio.windows import Window
+    tmp = dest.with_suffix(".part.tif")
     with rasterio.Env(**env), rasterio.open(url) as ds:
         h, w = ds.height // factor, ds.width // factor
-        a = ds.read([1, 2, 3], out_shape=(3, h, w))  # GDAL picks the matching overview
         t = ds.transform * ds.transform.scale(ds.width / w, ds.height / h)
         prof = dict(driver="GTiff", width=w, height=h, count=3, dtype="uint8", crs=ds.crs, transform=t,
                     compress="deflate", tiled=True, blockxsize=256, blockysize=256)
-    tmp = dest.with_suffix(".part.tif")
-    with rasterio.open(tmp, "w", **prof) as out:
-        out.write(a)
+        # Copy in strips of 1024 output rows so a full-resolution item never
+        # sits in memory whole (GDAL picks the matching overview).
+        with rasterio.open(tmp, "w", **prof) as out:
+            for r0 in range(0, h, 1024):
+                rows = min(1024, h - r0)
+                src = Window(0, r0 * ds.height / h, ds.width, rows * ds.height / h)
+                a = ds.read([1, 2, 3], window=src, out_shape=(3, rows, w))
+                out.write(a, window=Window(0, r0, w, rows))
     tmp.replace(dest)
     cache.put(rel, item.href, dest)
     return dest

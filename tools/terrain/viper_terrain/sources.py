@@ -89,8 +89,11 @@ class Cache:
 
     def put(self, rel: str, url: str, data_path: Path, last_modified: str = "", etag: str = "") -> FileRecord:
         """Record a file the caller derived from url (for example an overview read)."""
-        h = hashlib.sha256(data_path.read_bytes()).hexdigest()
-        rec = FileRecord(url, rel, data_path.stat().st_size, h, last_modified, etag)
+        h = hashlib.sha256()
+        with open(data_path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        rec = FileRecord(url, rel, data_path.stat().st_size, h.hexdigest(), last_modified, etag)
         with self._lock:
             self.records[rel] = rec
         self.save()
