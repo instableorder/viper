@@ -112,9 +112,9 @@ void RenderGraph::begin(std::uint32_t slot) {
     stats_ = std::move(next);
 }
 
-void RenderGraph::add_pass(std::string_view name, std::initializer_list<ImageUse> uses,
+void RenderGraph::add_pass(std::string_view name, std::vector<ImageUse> uses,
                            std::function<void(PassContext&)> record) {
-    passes_.push_back({std::string{name}, std::vector<ImageUse>(uses), std::move(record)});
+    passes_.push_back({std::string{name}, std::move(uses), std::move(record)});
 }
 
 void RenderGraph::execute(VkCommandBuffer cmd) {

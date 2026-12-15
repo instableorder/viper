@@ -1,7 +1,8 @@
-// Shared declarations for every Viper shader: the per-frame uniform block
-// and the descriptor bindings (one set for all pipelines; a pipeline only
-// touches the bindings it uses). Keep in sync with FrameUniforms in
-// src/frame_uniforms.hpp.
+// Shared declarations for every Viper shader: the frame set (set 0, bound
+// for every pipeline): the per-frame uniform block and the atmosphere
+// tables. A module's own resources are in set 1, declared in its shaders.
+// Keep FrameUniforms in sync with src/frame_uniforms.hpp (offsets checked
+// there).
 #ifndef VIPER_COMMON_GLSL
 #define VIPER_COMMON_GLSL
 
@@ -24,7 +25,7 @@ layout(set = 0, binding = 0, std140) uniform FrameUniforms {
     vec4 atmo;          // x bottom radius km, y top radius km, z camera radius km, w AP range km
     vec4 hud_rect;      // HUD field: az min, az max, el min, el max (radians, body)
     vec4 hud_color;     // rgb radiance (pre-exposure), w line half width in pixels
-    vec4 params;        // x time s, y view count, z terrain relief lighting, w mie scale
+    vec4 params;        // x unused, y view count, z terrain relief lighting, w mie scale
     vec4 ground_albedo; // rgb albedo of the sphere beyond the theatre, w unused
 } frame;
 
@@ -32,8 +33,6 @@ layout(set = 0, binding = 1) uniform sampler2D transmittance_lut;
 layout(set = 0, binding = 2) uniform sampler2D multiscatter_lut;
 layout(set = 0, binding = 3) uniform sampler2D skyview_lut;
 layout(set = 0, binding = 4) uniform sampler3D aerial_lut;
-layout(set = 0, binding = 5) uniform sampler2DArray terrain_albedo;
-layout(set = 0, binding = 7) uniform sampler2DArray hdr_color;
 
 const float PI = 3.14159265358979;
 const int AP_SLICES = 32;

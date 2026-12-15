@@ -1,13 +1,22 @@
 # The renderer (M5, DR-10): render graph, terrain streaming, atmosphere, HUD,
 # placeholder cockpit, tonemapping, and the Dear ImGui debug UI on top.
 add_library(viper_render STATIC
+  src/atmosphere.cpp
   src/cockpit.cpp
+  src/cockpit_pass.cpp
+  src/context.cpp
   src/debug_ui.cpp
   src/gpu.cpp
   src/graph.cpp
+  src/hud_pass.cpp
   src/renderer.cpp
+  src/screenshot.cpp
   src/stb.cpp
-  src/terrain_renderer.cpp)
+  src/terrain_pass.cpp
+  src/terrain_renderer.cpp
+  src/tonemap_pass.cpp
+  src/ui_layer.cpp
+  src/view_target.cpp)
 add_library(viper::render ALIAS viper_render)
 target_include_directories(viper_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(viper_render PUBLIC viper::platform_window viper::sim viper::terrain viper_imgui

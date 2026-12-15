@@ -4,6 +4,8 @@
 // by the sky, then aerial perspective from the per-view volume.
 #include "atmosphere.glsl"
 
+layout(set = 1, binding = 0) uniform sampler2DArray terrain_albedo;
+
 layout(location = 0) in vec3 in_rel;
 layout(location = 1) in vec3 in_normal;
 layout(location = 2) in vec2 in_uv;

@@ -83,6 +83,10 @@ jobs:
             --log-dir build/${{ matrix.preset }}/logs --air 36.20,-115.08,6000,30,350 \
             --screenshot $shots/air.png
           ls -l $shots
+          # Compare with the reference pictures (tests/render/README.md).
+          for s in runway air; do
+            build/${{ matrix.preset }}/tests/viper_image_diff $shots/$s.png tests/render/golden/$s.png
+          done
       - name: clang-tidy
         if: matrix.preset == 'ci-linux-clang'
         run: git ls-files 'engine/*.cpp' 'game/*.cpp' 'tests/*.cpp' | xargs clang-tidy-18 -p build/${{ matrix.preset }} --quiet

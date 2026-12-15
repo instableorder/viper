@@ -73,6 +73,8 @@ public:
     [[nodiscard]] const VkPhysicalDeviceLimits& limits() const noexcept { return limits_; }
     [[nodiscard]] float timestamp_period_ns() const noexcept { return limits_.timestampPeriod; }
     [[nodiscard]] bool timestamps() const noexcept { return timestamps_; }
+    // Anisotropic filtering was enabled on the device.
+    [[nodiscard]] bool anisotropy() const noexcept { return dev_.anisotropy(); }
     // Device-local bytes allocated through this object.
     [[nodiscard]] std::uint64_t allocated_bytes() const noexcept { return allocated_; }
 

@@ -17,6 +17,36 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | tonemap | exposure and ACES fit to the swapchain |
 | debug ui | Dear ImGui overlay and console |
 
+Code layout: `renderer.cpp` owns the frames in flight, the frame uniforms
+and the scene target, and puts the passes in order; each feature is a module
+in `src/` with its own GPU resources, pipelines and descriptor set:
+
+| Module | What |
+| --- | --- |
+| `context` | shared device helpers: frame set layout, descriptor pool, samplers, `TargetFormat` |
+| `view_target` | the scene target: HDR colour and depth, one layer per view, sized by the render scale |
+| `atmosphere` | the four atmosphere tables, their compute passes, the sky |
+| `terrain_pass` | the terrain streamer (`terrain_renderer`), its upload pass and pipeline |
+| `hud_pass` | HUD segment buffers and the line pipeline |
+| `cockpit_pass` | the placeholder cockpit mesh, opaque and glass pipelines |
+| `tonemap_pass` | scene target layer to an output image (swapchain now, VR eyes later) |
+| `screenshot` | copy of the output before the debug UI, written as PNG |
+| `ui_layer` | the Dear ImGui backends |
+
+Descriptor sets: set 0 is the frame set (uniforms and atmosphere tables,
+`shaders/common.glsl`), bound for every pipeline; set 1 belongs to the module
+that draws (terrain imagery, HUD segments, tonemap source, the atmosphere's
+storage images). `FrameUniforms` lives in `src/frame_uniforms.hpp`, with its
+std140 offsets checked at compile time. Scene pipelines are built for a
+`TargetFormat` (formats, view count) and rebuilt only when it changes, not
+on a resize. The render scale (`--render-scale`, console `render scale`)
+sizes the scene target relative to the window; the tonemap pass resamples.
+
+To add a feature: a module with `create_pipelines(const TargetFormat&)` and
+draw or `add_pass` functions, constructed in `Renderer::Modules`, called from
+`Renderer::record_scene` in the right place. Screenshots in CI are compared
+with `tests/render/golden` (see `tests/render/README.md`).
+
 Conventions: positions are ECEF doubles on the CPU and reach the GPU
 relative to the first view's eye (camera-relative, DR-03); depth is reverse-Z
 with an infinite far plane (clear 0, test GREATER); lengths in the

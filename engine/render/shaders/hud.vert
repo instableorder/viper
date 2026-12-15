@@ -10,7 +10,7 @@ struct Segment {
     vec4 a;  // xyz unit direction (body), w unused
     vec4 b;
 };
-layout(set = 0, binding = 6, std430) readonly buffer HudSegments {
+layout(set = 1, binding = 0, std430) readonly buffer HudSegments {
     Segment segments[];
 };
 

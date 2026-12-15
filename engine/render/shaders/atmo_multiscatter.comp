@@ -6,7 +6,7 @@
 #include "atmosphere.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
-layout(set = 0, binding = 9, rgba16f) uniform writeonly image2D out_multiscatter;
+layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D out_multiscatter;
 
 void main() {
     ivec2 size = imageSize(out_multiscatter);

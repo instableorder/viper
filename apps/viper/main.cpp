@@ -35,6 +35,7 @@
 //     --view LAT,LON,FT,HDG,PITCH  free camera at a fixed place (no cockpit)
 //     --fov DEG            vertical field of view (default 70)
 //     --exposure X         exposure (default 6)
+//     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
 //     --terrain-slots N    resident terrain nodes (default 1024, ~440 KB each)
 //     --opentrack [PORT]   head tracking from OpenTrack's UDP output (default 4242)
 //     --screenshot FILE    write a PNG once the terrain has loaded (or after
@@ -126,6 +127,7 @@ struct Options {
     std::optional<viper::app::FreeCamera> view;
     double fov = 70.0;
     double exposure = 6.0;
+    double render_scale = 1.0;
     std::uint32_t terrain_slots = 1024;
     std::optional<std::uint16_t> opentrack;
     std::string screenshot;
@@ -222,6 +224,9 @@ std::optional<Options> parse_args(int argc, char** argv) {
             ok = parse_number(value(), o.fov) && o.fov >= 10.0 && o.fov <= 120.0;
         } else if (a == "--exposure") {
             ok = parse_number(value(), o.exposure) && o.exposure > 0.0;
+        } else if (a == "--render-scale") {
+            ok = parse_number(value(), o.render_scale) && o.render_scale >= 0.25 &&
+                 o.render_scale <= 2.0;
         } else if (a == "--terrain-slots") {
             ok = parse_number(value(), o.terrain_slots) && o.terrain_slots >= 64;
         } else if (a == "--opentrack") {
@@ -609,6 +614,7 @@ int main(int argc, char** argv) {
     // What the renderer shows; changed from the console and the mouse.
     render::RenderSettings settings;
     settings.exposure = o.exposure;
+    settings.render_scale = o.render_scale;
     double utc_days = o.utc_days;
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;
@@ -624,18 +630,19 @@ int main(int argc, char** argv) {
         }
     }
     console.add_command(
-        "render", "render NAME VALUE: exposure, relief, mie, hud, fov (no value: show all)",
+        "render", "render NAME VALUE: exposure, relief, mie, hud, fov, scale (no value: show all)",
         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
             struct Knob {
                 std::string_view name;
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 5> knobs{{{"exposure", &settings.exposure, 0.01, 1000.0},
+            const std::array<Knob, 6> knobs{{{"exposure", &settings.exposure, 0.01, 1000.0},
                                              {"relief", &settings.relief, 0.0, 1.0},
                                              {"mie", &settings.mie, 0.0, 20.0},
                                              {"hud", &settings.hud_brightness, 0.0, 4.0},
-                                             {"fov", &view.vfov_deg, 10.0, 120.0}}};
+                                             {"fov", &view.vfov_deg, 10.0, 120.0},
+                                             {"scale", &settings.render_scale, 0.25, 2.0}}};
             if (args.empty()) {
                 for (const Knob& k : knobs) {
                     out.push_back(std::format("{} {}", k.name, *k.value));
@@ -651,7 +658,7 @@ int main(int argc, char** argv) {
                     return;
                 }
             }
-            out.emplace_back("usage: render exposure|relief|mie|hud|fov VALUE");
+            out.emplace_back("usage: render exposure|relief|mie|hud|fov|scale VALUE");
         });
     console.add_command("time", "time YYYY-MM-DDTHH:MM or HH:MM: UTC date/time for the sun",
                         [&](std::span<const std::string_view> args, sim::Console::Output& out) {

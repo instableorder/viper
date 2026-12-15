@@ -1,0 +1,163 @@
+#include "atmosphere.hpp"
+
+namespace viper::render {
+
+namespace {
+
+constexpr VkExtent3D kTransmittanceSize{256, 64, 1};
+constexpr VkExtent3D kMultiscatterSize{32, 32, 1};
+constexpr VkExtent3D kSkyviewSize{192, 108, 1};
+constexpr std::uint32_t kAerialSize = 32;  // AP_SIZE and AP_SLICES in common.glsl
+
+// Set 1 bindings: storage views of the tables, for the compute passes.
+constexpr std::uint32_t kTransmittance = 0;
+constexpr std::uint32_t kMultiscatter = 1;
+constexpr std::uint32_t kSkyview = 2;
+constexpr std::uint32_t kAerial = 3;
+
+std::uint32_t groups(std::uint32_t n, std::uint32_t size) {
+    return (n + size - 1) / size;
+}
+
+}  // namespace
+
+Atmosphere::Atmosphere(RenderContext& ctx) : ctx_(ctx) {
+    Gpu& g = ctx_.gpu();
+    ImageDesc lut;
+    lut.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    lut.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+    lut.extent = kTransmittanceSize;
+    transmittance_ = g.create_image(lut, "transmittance");
+    lut.extent = kMultiscatterSize;
+    multiscatter_ = g.create_image(lut, "multiple scattering");
+    lut.extent = kSkyviewSize;
+    skyview_ = g.create_image(lut, "sky view");
+    lut.extent = {kAerialSize * kMaxViews, kAerialSize, kAerialSize};
+    lut.type = VK_IMAGE_TYPE_3D;
+    lut.view_type = VK_IMAGE_VIEW_TYPE_3D;
+    aerial_ = g.create_image(lut, "aerial perspective");
+
+    const BindingDesc bindings[] = {
+        {kTransmittance, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_SHADER_STAGE_COMPUTE_BIT},
+        {kMultiscatter, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_SHADER_STAGE_COMPUTE_BIT},
+        {kSkyview, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_SHADER_STAGE_COMPUTE_BIT},
+        {kAerial, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_SHADER_STAGE_COMPUTE_BIT},
+    };
+    set_layout_ = create_set_layout(g, bindings);
+    layout_ = ctx_.pipeline_layout(set_layout_);
+    set_ = ctx_.allocate(set_layout_);
+    if (set_ == VK_NULL_HANDLE || aerial_.image == VK_NULL_HANDLE ||
+        skyview_.image == VK_NULL_HANDLE || multiscatter_.image == VK_NULL_HANDLE ||
+        transmittance_.image == VK_NULL_HANDLE) {
+        return;
+    }
+    DescriptorWriter()
+        .image(kTransmittance, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, transmittance_.view,
+               VK_IMAGE_LAYOUT_GENERAL)
+        .image(kMultiscatter, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, multiscatter_.view,
+               VK_IMAGE_LAYOUT_GENERAL)
+        .image(kSkyview, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, skyview_.view, VK_IMAGE_LAYOUT_GENERAL)
+        .image(kAerial, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, aerial_.view, VK_IMAGE_LAYOUT_GENERAL)
+        .write(ctx_.device(), set_);
+
+    transmittance_pipe_ = create_compute_pipeline(g, "atmo_transmittance.comp", layout_);
+    multiscatter_pipe_ = create_compute_pipeline(g, "atmo_multiscatter.comp", layout_);
+    skyview_pipe_ = create_compute_pipeline(g, "atmo_skyview.comp", layout_);
+    aerial_pipe_ = create_compute_pipeline(g, "atmo_aerial.comp", layout_);
+    ok_ = transmittance_pipe_ != VK_NULL_HANDLE && multiscatter_pipe_ != VK_NULL_HANDLE &&
+          skyview_pipe_ != VK_NULL_HANDLE && aerial_pipe_ != VK_NULL_HANDLE;
+}
+
+Atmosphere::~Atmosphere() {
+    const VkDevice d = ctx_.device();
+    for (VkPipeline* p :
+         {&transmittance_pipe_, &multiscatter_pipe_, &skyview_pipe_, &aerial_pipe_, &sky_pipe_}) {
+        destroy_pipeline(d, *p);
+    }
+    destroy_layout(d, layout_);
+    destroy_layout(d, set_layout_);
+    for (Image* i : {&transmittance_, &multiscatter_, &skyview_, &aerial_}) {
+        ctx_.gpu().destroy(*i);
+    }
+}
+
+void Atmosphere::add_passes(RenderGraph& graph, VkDescriptorSet frame_set, std::uint32_t views,
+                            double mie) {
+    const VkPipelineLayout layout = layout_;
+    const VkDescriptorSet sets[] = {frame_set, set_};
+    const auto dispatch = [layout, sets](PassContext& c, VkPipeline pipe, std::uint32_t gx,
+                                         std::uint32_t gy) {
+        vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
+        vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 2, sets, 0,
+                                nullptr);
+        vkCmdDispatch(c.cmd, gx, gy, 1);
+        c.dispatch_groups += std::uint64_t{gx} * gy;
+    };
+    if (tables_mie_ != mie) {
+        tables_mie_ = mie;
+        graph.add_pass("transmittance", {{&transmittance_, Use::StorageWrite}},
+                       [this, dispatch](PassContext& c) {
+                           dispatch(c, transmittance_pipe_, groups(kTransmittanceSize.width, 8),
+                                    groups(kTransmittanceSize.height, 8));
+                       });
+        graph.add_pass(
+            "multiple scattering",
+            {{&transmittance_, Use::SampledCompute}, {&multiscatter_, Use::StorageWrite}},
+            [this, dispatch](PassContext& c) {
+                dispatch(c, multiscatter_pipe_, groups(kMultiscatterSize.width, 8),
+                         groups(kMultiscatterSize.height, 8));
+            });
+    }
+    graph.add_pass("sky view",
+                   {{&transmittance_, Use::SampledCompute},
+                    {&multiscatter_, Use::SampledCompute},
+                    {&skyview_, Use::StorageWrite}},
+                   [this, dispatch](PassContext& c) {
+                       dispatch(c, skyview_pipe_, groups(kSkyviewSize.width, 8),
+                                groups(kSkyviewSize.height, 8));
+                   });
+    graph.add_pass("aerial perspective",
+                   {{&transmittance_, Use::SampledCompute},
+                    {&multiscatter_, Use::SampledCompute},
+                    {&aerial_, Use::StorageWrite}},
+                   [this, dispatch, views](PassContext& c) {
+                       dispatch(c, aerial_pipe_, groups(kAerialSize * views, 8),
+                                groups(kAerialSize, 8));
+                   });
+}
+
+std::vector<ImageUse> Atmosphere::scene_uses() {
+    return {{&transmittance_, Use::SampledGraphics},
+            {&multiscatter_, Use::SampledGraphics},
+            {&skyview_, Use::SampledGraphics},
+            {&aerial_, Use::SampledGraphics}};
+}
+
+void Atmosphere::create_pipelines(const TargetFormat& format) {
+    destroy_pipeline(ctx_.device(), sky_pipe_);
+    GraphicsPipelineDesc sky;
+    sky.vertex = "fullscreen.vert";
+    sky.fragment = "sky.frag";
+    sky.layout = layout_;
+    sky.cull = VK_CULL_MODE_NONE;
+    sky.depth_write = false;
+    sky.depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;  // only where depth is still cleared
+    sky.color_formats = {format.color};
+    sky.depth_format = format.depth;
+    sky.view_mask = format.view_mask();
+    sky_pipe_ = create_graphics_pipeline(ctx_.gpu(), sky);
+}
+
+void Atmosphere::draw_sky(PassContext& ctx, VkDescriptorSet frame_set) const {
+    if (sky_pipe_ == VK_NULL_HANDLE) {
+        return;
+    }
+    vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, sky_pipe_);
+    vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &frame_set, 0,
+                            nullptr);
+    vkCmdDraw(ctx.cmd, 3, 1, 0, 0);
+    ++ctx.draws;
+    ctx.triangles += 1;
+}
+
+}  // namespace viper::render

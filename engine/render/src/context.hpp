@@ -1,0 +1,79 @@
+// What the renderer's feature modules share: the device helpers, the frame
+// descriptor set layout (set 0 of every pipeline: the frame uniforms and the
+// atmosphere tables), one descriptor pool, the common samplers, and the
+// format of the scene target that every scene pipeline must match.
+//
+// Descriptor sets: set 0 is the frame set, written by the renderer once per
+// frame in flight; set 1, where a module needs one, belongs to that module
+// (its own images and buffers). Every pipeline layout has the same 64-byte
+// push constant range for all stages.
+#pragma once
+
+#include <viper/render/gpu.hpp>
+#include <viper/render/graph.hpp>
+
+#include <cstdint>
+#include <string_view>
+
+namespace viper::render {
+
+inline constexpr std::uint32_t kFramesInFlight = 2;
+inline constexpr std::uint32_t kMaxViews = 2;
+inline constexpr std::uint32_t kPushBytes = 64;
+
+// Set 0 bindings (shaders/common.glsl).
+inline constexpr std::uint32_t kFrameUniforms = 0;
+inline constexpr std::uint32_t kTransmittanceLut = 1;
+inline constexpr std::uint32_t kMultiscatterLut = 2;
+inline constexpr std::uint32_t kSkyviewLut = 3;
+inline constexpr std::uint32_t kAerialLut = 4;
+
+// The scene target's formats: pipelines are built for these and rebuilt
+// only when they change (never on a plain resize).
+struct TargetFormat {
+    VkFormat color = VK_FORMAT_R16G16B16A16_SFLOAT;
+    VkFormat depth = VK_FORMAT_D32_SFLOAT;
+    std::uint32_t views = 1;
+
+    [[nodiscard]] std::uint32_t view_mask() const noexcept { return (1U << views) - 1U; }
+    friend bool operator==(const TargetFormat&, const TargetFormat&) = default;
+};
+
+// Logs a failed Vulkan call; true on success.
+bool vk_ok(VkResult r, std::string_view what);
+
+class RenderContext {
+public:
+    explicit RenderContext(Gpu& gpu);
+    RenderContext(const RenderContext&) = delete;
+    RenderContext& operator=(const RenderContext&) = delete;
+    RenderContext(RenderContext&&) = delete;
+    RenderContext& operator=(RenderContext&&) = delete;
+    ~RenderContext();
+
+    [[nodiscard]] bool ok() const noexcept { return ok_; }
+    [[nodiscard]] Gpu& gpu() const noexcept { return gpu_; }
+    [[nodiscard]] VkDevice device() const noexcept { return gpu_.device(); }
+    [[nodiscard]] VkDescriptorSetLayout frame_layout() const noexcept { return frame_layout_; }
+    [[nodiscard]] VkSampler linear_clamp() const noexcept { return linear_clamp_; }
+
+    // A descriptor set from the shared pool (freed with the pool).
+    [[nodiscard]] VkDescriptorSet allocate(VkDescriptorSetLayout layout);
+    // Pipeline layout {frame set, `feature` set (may be null)} with the
+    // common push constant range.
+    [[nodiscard]] VkPipelineLayout pipeline_layout(VkDescriptorSetLayout feature);
+
+private:
+    Gpu& gpu_;
+    bool ok_ = false;
+    VkDescriptorSetLayout frame_layout_ = VK_NULL_HANDLE;
+    VkDescriptorPool pool_ = VK_NULL_HANDLE;
+    VkSampler linear_clamp_ = VK_NULL_HANDLE;
+};
+
+// Destroy helpers that accept null handles and reset them.
+void destroy_pipeline(VkDevice d, VkPipeline& p);
+void destroy_layout(VkDevice d, VkPipelineLayout& l);
+void destroy_layout(VkDevice d, VkDescriptorSetLayout& l);
+
+}  // namespace viper::render
