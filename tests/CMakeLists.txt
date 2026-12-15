@@ -8,10 +8,11 @@ add_executable(viper_unit_tests
   unit/test_fp_rules.cpp
   unit/test_math.cpp
   unit/test_platform.cpp
+  unit/test_terrain.cpp
   unit/test_tick.cpp
   unit/test_world.cpp)
-target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::testbed viper::platform)
-target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::testbed viper::platform)
+target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data" VIPER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 viper_target(viper_unit_tests)
 add_test(NAME unit COMMAND viper_unit_tests)
 
@@ -82,3 +83,16 @@ if(Python3_FOUND)
   add_test(NAME fm_provenance
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/check_fm_provenance.py ${PROJECT_SOURCE_DIR}/data/fm)
 endif()
+
+# --- Terrain (M4) ---------------------------------------------------------------
+# viper_terrain inspects a baked theatre, times the queries and runs the
+# survey check. CI runs the survey on the committed Nellis test theatre; the
+# full Nevada theatre is checked the same way after a bake (tools/terrain/README.md).
+add_executable(viper_terrain_tool terrain/terrain_tool.cpp)
+target_link_libraries(viper_terrain_tool PRIVATE viper::terrain)
+set_target_properties(viper_terrain_tool PROPERTIES OUTPUT_NAME viper_terrain)
+viper_target(viper_terrain_tool)
+add_test(NAME terrain_survey_nellis
+  COMMAND viper_terrain_tool ${PROJECT_SOURCE_DIR}/data/terrain/nellis-test survey
+          ${PROJECT_SOURCE_DIR}/tools/terrain/theatres/nellis-test-survey.csv)
+add_test(NAME terrain_bench COMMAND viper_terrain_tool ${PROJECT_SOURCE_DIR}/data/terrain/nellis-test bench)

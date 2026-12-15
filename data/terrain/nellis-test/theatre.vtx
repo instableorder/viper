@@ -1,0 +1,15 @@
+viper-theatre 1
+name nellis-test
+bounds 36.222 36.25 -115.05 -115.02
+sim_level 12
+height_range 522.1875 557.0
+geoid geoid.vgd
+height 12 1477 1223 1478 1223
+height 15 11823 9784 11829 9789
+height 11 738 611 739 611
+source 0 USGS 3DEP 1/3 arc-second DEM | https://www.usgs.gov/3d-elevation-program | Public domain (U.S. Geological Survey)
+source 1 USGS 3DEP 1 m DEM | https://www.usgs.gov/3d-elevation-program | Public domain (U.S. Geological Survey)
+source 2 NOAA NGS GEOID18 (PROJ-data us_noaa_g2018u0) | https://geodesy.noaa.gov/GEOID/GEOID18/ | Public domain (NOAA)
+source 3 ESA WorldCover 10 m 2021 v200 | https://esa-worldcover.org/ | CC BY 4.0, (c) ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium
+source 4 FAA airport data (5010/NASR) runway thresholds | https://www.faa.gov/airports/airport_safety/airportdata_5010 | Public domain (FAA)
+source 5 USDA NAIP aerial imagery via Microsoft Planetary Computer | https://naip-usdaonline.hub.arcgis.com/ | Public domain (USDA Farm Service Agency)

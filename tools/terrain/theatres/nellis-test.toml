@@ -1,0 +1,46 @@
+# Small test theatre around the Nellis runways, baked into
+# data/terrain/nellis-test/ for CI (unit tests and the survey check).
+# Same sources and rules as nevada.toml, much smaller box, no imagery.
+
+[theatre]
+name = "nellis-test"
+title = "Nellis AFB runways (CI test set)"
+south = 36.222
+north = 36.250
+west = -115.050
+east = -115.020
+
+[elevation]
+sim_level = 12
+render_min_level = 11
+dem13 = true
+geoid = "https://raw.githubusercontent.com/OSGeo/PROJ-data/1.25.0/us_noaa/us_noaa_g2018u0.tif"
+
+[[elevation.detail]]
+name = "nellis"
+level = 15
+south = 36.222
+north = 36.250
+west = -115.050
+east = -115.020
+feather_posts = 32
+dem1m = [
+  { project = "NV_ClarkCounty_B22", tiles = ["11_x67y401", "11_x67y402", "11_x68y401", "11_x68y402"] },
+  { project = "NV_Las_Vegas_Region_2016_A16", tiles = ["11_x67y401", "11_x67y402", "11_x68y401", "11_x68y402"] },
+]
+
+[landcover]
+worldcover_version = "v200"
+worldcover_year = 2021
+
+[[runway]]
+airport = "KLSV"
+ident = "03L/21R"
+ends = [["36-13.601667N", "115-02.808167W", 1833.6], ["36-14.854833N", "115-01.450000W", 1869.1]]
+width_ft = 200
+
+[[runway]]
+airport = "KLSV"
+ident = "03R/21L"
+ends = [["36-13.493000N", "115-02.655333W", 1825.9], ["36-14.737667N", "115-01.306333W", 1865.1]]
+width_ft = 150

@@ -1,0 +1,90 @@
+// The environment service (DR-12): every sim query against the ground goes
+// through here, never through the renderer.
+//
+// Heights come from the finest sim level baked at a point (the level-12
+// theatre grid, or a finer detail level such as the 1 m-sourced Nellis
+// area). Each cell is two triangles split along its north-west to south-east
+// diagonal, the same surface the renderer will draw (M5) and the bake uses
+// for its checks. All arithmetic is IEEE double with core::dm trig, so
+// results are bit-identical for the same theatre files on the same build.
+#pragma once
+
+#include <viper/sim/geo.hpp>
+#include <viper/sim/ground.hpp>
+#include <viper/sim/vec.hpp>
+#include <viper/terrain/material.hpp>
+#include <viper/terrain/theatre.hpp>
+
+namespace viper::terrain {
+
+using sim::Vec3;
+
+struct GroundSample {
+    double height = 0.0;  // metres above the WGS-84 ellipsoid
+    Vec3 normal;          // ECEF unit vector, up out of the ground
+    Material material = Material::Unknown;
+    int level = -1;  // tile level used; -1 outside the theatre
+    [[nodiscard]] bool in_theatre() const noexcept { return level >= 0; }
+};
+
+struct RayHit {
+    bool hit = false;
+    double distance = 0.0;  // metres along the ray
+    Vec3 point;             // ECEF
+    Vec3 normal;            // ECEF
+    Material material = Material::Unknown;
+};
+
+class EnvironmentService final : public sim::Ground {
+public:
+    explicit EnvironmentService(const Theatre& theatre) noexcept : theatre_(&theatre) {}
+
+    // sim::Ground: height of an ECEF point above the terrain (vertical, along
+    // the ellipsoid normal) and the terrain normal under it. Outside the
+    // theatre the ground is the ellipsoid itself.
+    [[nodiscard]] double height_above(const Vec3& ecef, Vec3& up_ecef) const override;
+
+    // Ground at a geodetic position: height, normal, material.
+    [[nodiscard]] GroundSample ground(sim::Angle latitude, sim::Angle longitude) const;
+    // Height only (cheapest query), metres above the ellipsoid; 0 outside.
+    [[nodiscard]] double height(sim::Angle latitude, sim::Angle longitude) const;
+    // Mean sea level above the ellipsoid (geoid undulation N), metres.
+    [[nodiscard]] double geoid_undulation(sim::Angle latitude, sim::Angle longitude) const;
+    // Terrain height above mean sea level, metres.
+    [[nodiscard]] double elevation_msl(sim::Angle latitude, sim::Angle longitude) const;
+
+    // First intersection of a straight ECEF ray with the terrain within
+    // max_distance metres. direction need not be normalized. Features
+    // narrower than half a post spacing can be stepped over.
+    [[nodiscard]] RayHit raycast(const Vec3& origin, const Vec3& direction,
+                                 double max_distance) const;
+    // True if the straight segment between two ECEF points clears the
+    // terrain (no curvature bending: sensors add refraction on top, DR-03).
+    [[nodiscard]] bool line_of_sight(const Vec3& a, const Vec3& b) const;
+
+    // Load every sim tile within radius_m of a point (saves time, changes no
+    // result).
+    void prefetch(sim::Angle latitude, sim::Angle longitude, double radius_m) const;
+
+    [[nodiscard]] const Theatre& theatre() const noexcept { return *theatre_; }
+
+private:
+    struct Cell {
+        const HeightTile* tile = nullptr;
+        int level = -1;
+        int row = 0, col = 0;   // cell
+        double fu = 0, fv = 0;  // position in the cell: east, south, 0..1
+    };
+    [[nodiscard]] bool locate(double lat_deg, double lon_deg, Cell& c) const;
+    [[nodiscard]] static double interpolate(const Cell& c) noexcept;
+    // The tile at level z under a point (nullptr if not baked), and the
+    // point's position in it (0..1 east and south).
+    [[nodiscard]] const HeightTile* tile_at(int z, double lat_deg, double lon_deg, double& fx,
+                                            double& fy) const;
+    [[nodiscard]] static TileKey key_at(int z, double lat_deg, double lon_deg) noexcept;
+    [[nodiscard]] double height_deg(double lat_deg, double lon_deg) const;
+
+    const Theatre* theatre_;
+};
+
+}  // namespace viper::terrain

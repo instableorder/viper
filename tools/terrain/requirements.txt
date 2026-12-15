@@ -1,0 +1,6 @@
+# Terrain bake (tools/terrain). Python 3.11 or newer (tomllib).
+# rasterio wheels bundle GDAL on Linux, Windows and macOS.
+numpy>=1.26
+rasterio>=1.4
+pyproj>=3.6
+Pillow>=10.0

@@ -1,0 +1,83 @@
+# Southern Nevada theatre (Phase 1 M4): Nellis, the Las Vegas valley and the
+# Nevada Test and Training Range up to Tonopah. Bake with:
+#   python tools/terrain/bake.py tools/terrain/theatres/nevada.toml --out <dir>
+# Every source here is public domain or openly licensed; see data/LICENSES.md.
+
+[theatre]
+name = "nevada"
+title = "Southern Nevada: Nellis AFB, Las Vegas valley, NTTR"
+south = 35.5
+north = 38.0
+west = -117.5
+east = -114.5
+
+[elevation]
+# Sim heights: level 12 everywhere (posts about 19 m north-south by 15 m
+# east-west), finer levels where flown (below). Lower levels feed only the
+# renderer's level of detail.
+sim_level = 12
+render_min_level = 6
+dem13 = true                      # USGS 3DEP 1/3 arc-second, whole theatre
+geoid = "https://raw.githubusercontent.com/OSGeo/PROJ-data/1.25.0/us_noaa/us_noaa_g2018u0.tif"
+
+[[elevation.detail]]
+name = "nellis"
+level = 15                        # posts about 2.4 m by 1.9 m
+south = 36.200
+north = 36.270
+west = -115.080
+east = -114.990
+feather_posts = 32                # blend to the level-12 surface at the edge
+# USGS 3DEP 1 m DEM, newest project first; gaps fall back to the next, then to 1/3".
+dem1m = [
+  { project = "NV_ClarkCounty_B22", tiles = ["11_x67y401", "11_x67y402", "11_x68y401", "11_x68y402"] },
+  { project = "NV_Las_Vegas_Region_2016_A16", tiles = ["11_x67y401", "11_x67y402", "11_x68y401", "11_x68y402"] },
+]
+
+[landcover]
+worldcover_version = "v200"
+worldcover_year = 2021
+
+# Runways flattened into the DEM. Threshold positions (NAD83, degrees and
+# decimal minutes) and elevations (ft NAVD88) from FAA airport data
+# (5010/NASR), as published on https://airnav.com/airport/KLSV, effective
+# 2026-11-26. Lengths and widths: 03L/21R 10,120 x 200 ft, 03R/21L 10,051 x 150 ft.
+[[runway]]
+airport = "KLSV"
+ident = "03L/21R"
+ends = [["36-13.601667N", "115-02.808167W", 1833.6], ["36-14.854833N", "115-01.450000W", 1869.1]]
+width_ft = 200
+
+[[runway]]
+airport = "KLSV"
+ident = "03R/21L"
+ends = [["36-13.493000N", "115-02.655333W", 1825.9], ["36-14.737667N", "115-01.306333W", 1865.1]]
+width_ft = 150
+
+[imagery]
+# NAIP state/year preference, earlier first; later entries fill gaps.
+prefer = ["nv:2024", "nv:2022", "ca:2024", "ca:2022", "az:2025", "az:2023", "az:2021"]
+pyramid_min_level = 8
+
+[[imagery.region]]
+name = "theatre"                  # about 4.8 m by 3.9 m per pixel
+level = 14
+overview = 8                      # read NAIP at 1/8 resolution (4.8 m)
+
+[[imagery.region]]
+name = "las-vegas"                # about 1.2 m by 1.0 m per pixel
+level = 16
+overview = 2
+south = 35.95
+north = 36.35
+west = -115.35
+east = -114.90
+
+[[imagery.region]]
+name = "nellis"                   # about 0.6 m per pixel
+level = 17
+overview = 1
+south = 36.21
+north = 36.26
+west = -115.07
+east = -115.00

@@ -31,9 +31,15 @@ struct Air {
 
 // Air mass state used by the flight model: ISA plus a wind that is constant
 // in the local north-east-down frame (m/s, the direction the air moves to).
+//
+// geoid_undulation is the height of mean sea level above the WGS-84
+// ellipsoid at the aircraft (N, from the terrain service's geoid; about
+// -28 m at Nellis). Air data and the altitude output are heights above mean
+// sea level, so they subtract it. 0 keeps the M3 behaviour (ellipsoid = MSL).
 struct Atmosphere {
     double delta_temperature = 0.0;
     sim::Vec3 wind_ned{};
+    double geoid_undulation = 0.0;
 };
 
 }  // namespace viper::fm

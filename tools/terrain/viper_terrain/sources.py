@@ -1,0 +1,207 @@
+"""Raw source data: listing, download cache and provenance records.
+
+Every file the bake reads comes through here. Downloads land in the cache
+directory (never in the repository) and are reused on the next run; each one
+gets a provenance record (URL, size, SHA-256, server Last-Modified and ETag)
+that goes into the theatre manifest, so a baked tile can be traced to the
+exact input bytes. Delete a cache file to fetch it again.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import shutil
+import sys
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+USER_AGENT = "viper-terrain-bake/1 (+https://github.com/instableorder/viper)"
+
+
+@dataclass
+class FileRecord:
+    url: str
+    path: str          # relative to the cache root
+    size: int
+    sha256: str
+    last_modified: str
+    etag: str
+
+
+class Cache:
+    def __init__(self, root: Path, offline: bool = False):
+        self.root = root
+        self.offline = offline
+        self.root.mkdir(parents=True, exist_ok=True)
+        self._records_path = root / "records.json"
+        self.records: dict[str, FileRecord] = {}
+        if self._records_path.exists():
+            for k, v in json.loads(self._records_path.read_text()).items():
+                self.records[k] = FileRecord(**v)
+
+    def save(self) -> None:
+        tmp = self._records_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({k: asdict(v) for k, v in sorted(self.records.items())}, indent=1))
+        tmp.replace(self._records_path)
+
+    def fetch(self, url: str, rel: str) -> FileRecord:
+        """Download url to cache/rel once; return its provenance record."""
+        dest = self.root / rel
+        rec = self.records.get(rel)
+        if rec and dest.exists() and dest.stat().st_size == rec.size:
+            return rec
+        if self.offline:
+            raise FileNotFoundError(f"{rel} not in cache and --offline given")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        part = dest.with_suffix(dest.suffix + ".part")
+        for attempt in range(5):
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+                with urllib.request.urlopen(req, timeout=120) as r, open(part, "wb") as f:
+                    lm = r.headers.get("Last-Modified", "")
+                    etag = r.headers.get("ETag", "").strip('"')
+                    shutil.copyfileobj(r, f, 1 << 20)
+                break
+            except OSError as e:  # network hiccup: back off and retry
+                if attempt == 4:
+                    raise
+                print(f"  retry {url}: {e}", file=sys.stderr)
+                time.sleep(2 ** attempt)
+        h = hashlib.sha256()
+        with open(part, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        part.replace(dest)
+        rec = FileRecord(url, rel, dest.stat().st_size, h.hexdigest(), lm, etag)
+        self.records[rel] = rec
+        self.save()
+        return rec
+
+    def put(self, rel: str, url: str, data_path: Path, last_modified: str = "", etag: str = "") -> FileRecord:
+        """Record a file the caller derived from url (for example an overview read)."""
+        h = hashlib.sha256(data_path.read_bytes()).hexdigest()
+        rec = FileRecord(url, rel, data_path.stat().st_size, h, last_modified, etag)
+        self.records[rel] = rec
+        self.save()
+        return rec
+
+    def path(self, rec: FileRecord) -> Path:
+        return self.root / rec.path
+
+
+# --- USGS 3DEP on The National Map's public S3 bucket ------------------------
+
+TNM = "https://prd-tnm.s3.amazonaws.com"
+
+
+def s3_list(prefix: str) -> list[str]:
+    keys: list[str] = []
+    token = None
+    ns = {"s3": "http://s3.amazonaws.com/doc/2006-03-01/"}
+    while True:
+        q = {"list-type": "2", "prefix": prefix}
+        if token:
+            q["continuation-token"] = token
+        url = f"{TNM}/?{urllib.parse.urlencode(q)}"
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=60) as r:
+            root = ET.fromstring(r.read())
+        keys += [e.text for e in root.findall("s3:Contents/s3:Key", ns)]
+        nxt = root.find("s3:NextContinuationToken", ns)
+        if nxt is None:
+            return keys
+        token = nxt.text
+
+
+def dem13_cells(south: float, north: float, west: float, east: float) -> list[tuple[int, int]]:
+    """1x1 degree 3DEP cells (named by their north-west corner) covering a box."""
+    cells = []
+    for lat in range(math.floor(south) + 1, math.ceil(north) + 1):
+        for lon in range(math.floor(west), math.ceil(east)):
+            cells.append((lat, lon))
+    return cells
+
+
+def dem13_url(lat: int, lon: int) -> str:
+    name = f"n{lat:02d}w{-lon:03d}"
+    return f"{TNM}/StagedProducts/Elevation/13/TIFF/current/{name}/USGS_13_{name}.tif"
+
+
+def dem1m_urls(project: str, tiles: list[str]) -> list[str]:
+    return [f"{TNM}/StagedProducts/Elevation/1m/Projects/{project}/TIFF/USGS_1M_{t}_{project}.tif" for t in tiles]
+
+
+# --- ESA WorldCover 10 m on AWS (CC BY 4.0) ---------------------------------
+
+WORLDCOVER = "https://esa-worldcover.s3.eu-central-1.amazonaws.com"
+
+
+def worldcover_urls(version: str, year: int, south: float, north: float, west: float, east: float) -> list[str]:
+    out = []
+    for lat in range(int(math.floor(south / 3) * 3), int(math.ceil(north / 3) * 3), 3):
+        for lon in range(int(math.floor(west / 3) * 3), int(math.ceil(east / 3) * 3), 3):
+            ns = f"N{lat:02d}" if lat >= 0 else f"S{-lat:02d}"
+            ew = f"E{lon:03d}" if lon >= 0 else f"W{-lon:03d}"
+            out.append(f"{WORLDCOVER}/{version}/{year}/map/ESA_WorldCover_10m_{year}_{version}_{ns}{ew}_Map.tif")
+    return out
+
+
+# --- NAIP on Microsoft Planetary Computer -----------------------------------
+
+PC_STAC = "https://planetarycomputer.microsoft.com/api/stac/v1/search"
+PC_TOKEN = "https://planetarycomputer.microsoft.com/api/sas/v1/token/naip"
+
+
+def _post_json(url: str, body: dict) -> dict:
+    req = urllib.request.Request(url, data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return json.load(r)
+
+
+def naip_items(bbox: list[float], years: list[str]) -> list[dict]:
+    """STAC items (id, href, datetime, state, gsd, bbox, epsg) intersecting bbox."""
+    items = []
+    lo, hi = min(years), max(years)
+    body = {"collections": ["naip"], "bbox": bbox, "limit": 1000, "datetime": f"{lo}-01-01/{hi}-12-31"}
+    while True:
+        d = _post_json(PC_STAC, body)
+        for f in d["features"]:
+            p = f["properties"]
+            items.append({
+                "id": f["id"],
+                "href": f["assets"]["image"]["href"],
+                "datetime": p["datetime"],
+                "year": p["datetime"][:4],
+                "state": p.get("naip:state", f["id"][:2]),
+                "gsd": p.get("gsd"),
+                "epsg": p.get("proj:epsg") or int(str(p.get("proj:code", "EPSG:0")).split(":")[-1]),
+                "bbox": f["bbox"],
+            })
+        nxt = [l for l in d.get("links", []) if l.get("rel") == "next"]
+        if not nxt:
+            break
+        body = nxt[0]["body"]
+    items = [i for i in items if i["year"] in years]
+    items.sort(key=lambda i: i["id"])
+    return items
+
+
+_token: tuple[float, str] | None = None
+
+
+def naip_token() -> str:
+    global _token
+    now = time.time()
+    if _token is None or now > _token[0]:
+        with urllib.request.urlopen(urllib.request.Request(PC_TOKEN, headers={"User-Agent": USER_AGENT}), timeout=60) as r:
+            tok = json.load(r)["token"]
+        _token = (now + 20 * 60, tok)  # tokens last about an hour; renew early
+    return _token[1]
+
+

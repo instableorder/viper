@@ -1,0 +1,205 @@
+{
+ "config": "nellis-test.toml",
+ "config_sha256": "74a07a082101663925a87015e57380d8cd507c546f5659c6f8cbb841ab3f2d45",
+ "format": "viper-theatre 1",
+ "geoid": {
+  "model": "GEOID18",
+  "note": "h_ellipsoid = H_NAVD88 + N; NAD83(2011) treated as WGS-84"
+ },
+ "runways": [
+  {
+   "airport": "KLSV",
+   "blend_m": 120.0,
+   "elev_ft": [
+    1833.6,
+    1869.1
+   ],
+   "ident": "03L/21R",
+   "lat": [
+    36.22669445,
+    36.24758055
+   ],
+   "lon": [
+    -115.04680278333333,
+    -115.02416666666667
+   ],
+   "overrun_m": 60.0,
+   "shoulder_m": 15.0,
+   "width_ft": 200.0
+  },
+  {
+   "airport": "KLSV",
+   "blend_m": 120.0,
+   "elev_ft": [
+    1825.9,
+    1865.1
+   ],
+   "ident": "03R/21L",
+   "lat": [
+    36.22488333333333,
+    36.24562778333333
+   ],
+   "lon": [
+    -115.04425555,
+    -115.02177221666666
+   ],
+   "overrun_m": 60.0,
+   "shoulder_m": 15.0,
+   "width_ft": 150.0
+  }
+ ],
+ "sources": [
+  {
+   "files": [
+    {
+     "etag": "1cd6b385f6ce9cd5fcaa569a5c1291f7-80",
+     "last_modified": "Thu, 11 Jun 2026 18:10:16 GMT",
+     "path": "3dep13/n37w116.tif",
+     "sha256": "54b4061b7e79510bb3470a4b21919e309cd3bf7fc9b83db69978fc2302e97d7b",
+     "size": 419233870,
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n37w116/USGS_13_n37w116.tif"
+    }
+   ],
+   "id": 0,
+   "licence": "Public domain (U.S. Geological Survey)",
+   "title": "USGS 3DEP 1/3 arc-second DEM",
+   "url": "https://www.usgs.gov/3d-elevation-program"
+  },
+  {
+   "files": [
+    {
+     "etag": "cf90efe5666a22c2d4e6a356d24a7cf3-51",
+     "last_modified": "Sat, 14 Feb 2026 01:42:14 GMT",
+     "path": "3dep1m/NV_ClarkCounty_B22/11_x67y401.tif",
+     "sha256": "a10feeb6e379424fcc085a190534aa82a294af71282fb2988b1a5ff3d522242c",
+     "size": 262992897,
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/NV_ClarkCounty_B22/TIFF/USGS_1M_11_x67y401_NV_ClarkCounty_B22.tif"
+    },
+    {
+     "etag": "7c60f9b80a11e090e5f12dd0778062ef-50",
+     "last_modified": "Sat, 14 Feb 2026 01:42:16 GMT",
+     "path": "3dep1m/NV_ClarkCounty_B22/11_x67y402.tif",
+     "sha256": "4d24cbd7f1d442f9b6264821383f753b376332b72e3f3cd5e65cecdd745aac58",
+     "size": 258947704,
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/NV_ClarkCounty_B22/TIFF/USGS_1M_11_x67y402_NV_ClarkCounty_B22.tif"
+    },
+    {
+     "etag": "f3339dad174d070d7dcb9f5c16da7d08",
+     "last_modified": "Sat, 14 Feb 2026 01:42:30 GMT",
+     "path": "3dep1m/NV_ClarkCounty_B22/11_x68y401.tif",
+     "sha256": "a135617f47338824e8dc5574acf775b38bb91de684a6e0877bacc59e45846a3d",
+     "size": 27050710,
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/NV_ClarkCounty_B22/TIFF/USGS_1M_11_x68y401_NV_ClarkCounty_B22.tif"
+    },
+    {
+     "etag": "365453085af3d2f47bda2e7054b7295b",
+     "last_modified": "Sat, 14 Feb 2026 01:42:31 GMT",
+     "path": "3dep1m/NV_ClarkCounty_B22/11_x68y402.tif",
+     "sha256": "804e93ce3c1cd319f8afc23d55e1262dfa07530601625b21edec12024ab2aa52",
+     "size": 53660272,
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/NV_ClarkCounty_B22/TIFF/USGS_1M_11_x68y402_NV_ClarkCounty_B22.tif"
+    },
+    {
+     "etag": "14a58076563e7f01e0b1d8825d9998c1-54",
+     "last_modified": "Sat, 14 Feb 2026 02:16:25 GMT",
+     "path": "3dep1m/NV_Las_Vegas_Region_2016_A16/11_x67y401.tif",
+     "sha256": "7b816c3d3284a80f3fa9b343a2a37f36ad25eccb942823dd22b5729c1d5a6e9e",
+     "size": 278743619,
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/NV_Las_Vegas_Region_2016_A16/TIFF/USGS_1M_11_x67y401_NV_Las_Vegas_Region_2016_A16.tif"
+    },
+    {
+     "etag": "84623ce818d183ff252e4295b638de93-53",
+     "last_modified": "Sat, 14 Feb 2026 02:16:27 GMT",
+     "path": "3dep1m/NV_Las_Vegas_Region_2016_A16/11_x67y402.tif",
+     "sha256": "4c68b789996a47e619a0a5a5a72df0ce135d53a12ea6cdce96a94b28febb5ef7",
+     "size": 273482379,
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/NV_Las_Vegas_Region_2016_A16/TIFF/USGS_1M_11_x67y402_NV_Las_Vegas_Region_2016_A16.tif"
+    },
+    {
+     "etag": "4ce536d4cbb0d667409635aa2e17f679",
+     "last_modified": "Sat, 14 Feb 2026 02:16:38 GMT",
+     "path": "3dep1m/NV_Las_Vegas_Region_2016_A16/11_x68y401.tif",
+     "sha256": "bf5d63bcd746d484541a34b361cb364f6632b29e69f10dea8d1e9f64bdb5d3ab",
+     "size": 136380438,
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/NV_Las_Vegas_Region_2016_A16/TIFF/USGS_1M_11_x68y401_NV_Las_Vegas_Region_2016_A16.tif"
+    },
+    {
+     "etag": "a2509c525be379e214a02faa402a3c26-59",
+     "last_modified": "Sat, 14 Feb 2026 02:16:40 GMT",
+     "path": "3dep1m/NV_Las_Vegas_Region_2016_A16/11_x68y402.tif",
+     "sha256": "c00f04949f932a12a913dac9b84eec250a23e45bd19c819a18fdc6824450209e",
+     "size": 306800507,
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/NV_Las_Vegas_Region_2016_A16/TIFF/USGS_1M_11_x68y402_NV_Las_Vegas_Region_2016_A16.tif"
+    }
+   ],
+   "id": 1,
+   "licence": "Public domain (U.S. Geological Survey)",
+   "title": "USGS 3DEP 1 m DEM",
+   "url": "https://www.usgs.gov/3d-elevation-program"
+  },
+  {
+   "files": [
+    {
+     "etag": "0f7bad8512fac8b2053581ee07bc6a144c31c6ee3129a8aba22f612918a945cb",
+     "last_modified": "",
+     "path": "geoid/us_noaa_g2018u0.tif",
+     "sha256": "fa9a407ac7ee3f5a3694008e4bcd09ce9cc250452f0c3b11700a4960340abce2",
+     "size": 16742155,
+     "url": "https://raw.githubusercontent.com/OSGeo/PROJ-data/1.25.0/us_noaa/us_noaa_g2018u0.tif"
+    }
+   ],
+   "id": 2,
+   "licence": "Public domain (NOAA)",
+   "title": "NOAA NGS GEOID18 (PROJ-data us_noaa_g2018u0)",
+   "url": "https://geodesy.noaa.gov/GEOID/GEOID18/"
+  },
+  {
+   "files": [
+    {
+     "etag": "419ab172f059bea7721a92466547af3d-14",
+     "last_modified": "Wed, 26 Oct 2022 12:54:40 GMT",
+     "path": "worldcover/ESA_WorldCover_10m_2021_v200_N36W117_Map.tif",
+     "sha256": "e65917c19cb4e525029e719768f9b66b574c74d894490d19d5737f1ed770edce",
+     "size": 114433385,
+     "url": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N36W117_Map.tif"
+    }
+   ],
+   "id": 3,
+   "licence": "CC BY 4.0, (c) ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium",
+   "title": "ESA WorldCover 10 m 2021 v200",
+   "url": "https://esa-worldcover.org/"
+  },
+  {
+   "files": [
+    {
+     "etag": "",
+     "last_modified": "FAA data effective 2026-11-26",
+     "path": "nellis-test.toml#runway",
+     "sha256": "74a07a082101663925a87015e57380d8cd507c546f5659c6f8cbb841ab3f2d45",
+     "size": 0,
+     "url": "https://airnav.com/airport/KLSV"
+    }
+   ],
+   "id": 4,
+   "licence": "Public domain (FAA)",
+   "title": "FAA airport data (5010/NASR) runway thresholds",
+   "url": "https://www.faa.gov/airports/airport_safety/airportdata_5010"
+  },
+  {
+   "files": [],
+   "id": 5,
+   "licence": "Public domain (USDA Farm Service Agency)",
+   "title": "USDA NAIP aerial imagery via Microsoft Planetary Computer",
+   "url": "https://naip-usdaonline.hub.arcgis.com/"
+  }
+ ],
+ "theatre": {
+  "east": -115.02,
+  "name": "nellis-test",
+  "north": 36.25,
+  "south": 36.222,
+  "title": "Nellis AFB runways (CI test set)",
+  "west": -115.05
+ },
+ "tool_version": "1.0.0"
+}

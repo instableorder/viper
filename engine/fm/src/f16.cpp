@@ -79,7 +79,7 @@ AirData air_data(const BodyState& s, const Atmosphere& atm) {
     geo::Geodetic g;
     const geo::NedFrame f = ned_at(s.position, &g);
     AirData d{};
-    d.altitude = g.height.si();
+    d.altitude = g.height.si() - atm.geoid_undulation;
     d.air = isa(d.altitude, atm.delta_temperature);
     const Vec3 wind = ned_to_ecef(f, atm.wind_ned);
     d.v_body = to_body(s.attitude, s.velocity - wind);
@@ -93,13 +93,6 @@ AirData air_data(const BodyState& s, const Atmosphere& atm) {
 }
 
 }  // namespace
-
-double FlatTerrain::height_above(const Vec3& ecef, Vec3& up) const {
-    geo::Geodetic g;
-    const geo::NedFrame f = ned_at(ecef, &g);
-    up = -f.down;
-    return g.height.si() - elevation_;
-}
 
 Quat attitude_from_euler(double lat, double lon, double heading, double pitch, double roll) {
     const geo::NedFrame f = geo::ned_frame(sim::radians(lat), sim::radians(lon));
@@ -348,7 +341,7 @@ FlightData F16::flight_data(const Atmosphere& atm) const {
     const geo::NedFrame f = ned_at(s_.position, &g);
     d.latitude = g.latitude.si();
     d.longitude = g.longitude.si();
-    d.altitude = g.height.si();
+    d.altitude = g.height.si() - atm.geoid_undulation;
     const Vec3 xb = to_ecef(s_.attitude, {1, 0, 0});
     const Vec3 yb = to_ecef(s_.attitude, {0, 1, 0});
     const Vec3 zb = to_ecef(s_.attitude, {0, 0, 1});

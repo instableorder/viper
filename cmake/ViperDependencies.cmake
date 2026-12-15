@@ -1,5 +1,5 @@
-# Third-party dependencies: the windowed build (VIPER_WITH_WINDOW) and the
-# optional Tracy profiler client (VIPER_WITH_TRACY).
+# Third-party dependencies: zlib (terrain tiles, always), the windowed build
+# (VIPER_WITH_WINDOW) and the optional Tracy profiler client (VIPER_WITH_TRACY).
 #
 # Each one is pinned by release tag and SHA-256 and fetched with FetchContent
 # at configure time. SDL3 is taken from the system first when a compatible one
@@ -31,6 +31,31 @@ if(VIPER_WITH_TRACY)
     3d57da54aa67d7875da1e8fecd0bd5957675cef73c27dd52bffb6ab8d290a5e6)
   FetchContent_MakeAvailable(tracy)
 endif()
+
+# --- zlib (inflate only), for terrain tiles (M4) ------------------------------
+# Built from the release sources as a small static library, like volk below,
+# so it needs no install step and no system package on Windows.
+viper_fetch(zlib
+  https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
+  9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
+  SOURCE_SUBDIR do-not-configure)
+FetchContent_MakeAvailable(zlib)
+enable_language(C)
+add_library(viper_zlib STATIC
+  "${zlib_SOURCE_DIR}/adler32.c"
+  "${zlib_SOURCE_DIR}/crc32.c"
+  "${zlib_SOURCE_DIR}/inffast.c"
+  "${zlib_SOURCE_DIR}/inflate.c"
+  "${zlib_SOURCE_DIR}/inftrees.c"
+  "${zlib_SOURCE_DIR}/uncompr.c"
+  "${zlib_SOURCE_DIR}/zutil.c")
+target_include_directories(viper_zlib SYSTEM PUBLIC "${zlib_SOURCE_DIR}")
+if(MSVC OR CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+  target_compile_definitions(viper_zlib PRIVATE _CRT_SECURE_NO_DEPRECATE _CRT_NONSTDC_NO_DEPRECATE)
+else()
+  target_compile_definitions(viper_zlib PRIVATE HAVE_UNISTD_H)
+endif()
+set_target_properties(viper_zlib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(NOT VIPER_WITH_WINDOW)
   return()

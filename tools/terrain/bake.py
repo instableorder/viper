@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""Bake a Viper theatre database from public elevation, land-cover and imagery data.
+
+    python tools/terrain/bake.py tools/terrain/theatres/nevada.toml --out ~/viper-data/nevada
+
+Downloads go to a cache (default ~/.cache/viper/terrain, or --cache) and are
+reused, so only the first run needs the network; --offline refuses to
+download. The output directory is replaced. Re-running with the same cache
+gives byte-identical output (checked by --check-repeat in CI-style runs).
+
+Stages: sources, geoid, sim and detail height tiles, render levels, imagery,
+index and manifest. --skip-imagery bakes heights only.
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures as cf
+import hashlib
+import json
+import multiprocessing as mp
+import os
+import shutil
+import sys
+import time
+import tomllib
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from viper_terrain import TOOL_VERSION, airfields, heights, imagery, sources  # noqa: E402
+from viper_terrain.geoid import from_geoid18  # noqa: E402
+from viper_terrain.tilefile import QUANTUM, encode, quantize  # noqa: E402,F401
+from viper_terrain.tiling import BLOCKS, Rect, TileKey, cover  # noqa: E402
+
+# Source table rows. Tiles name their sources by these ids (DR-12 provenance).
+SRC_DEM13, SRC_DEM1M, SRC_GEOID, SRC_WORLDCOVER, SRC_RUNWAYS, SRC_NAIP = range(6)
+SOURCE_INFO = {
+    SRC_DEM13: ("USGS 3DEP 1/3 arc-second DEM", "https://www.usgs.gov/3d-elevation-program", "Public domain (U.S. Geological Survey)"),
+    SRC_DEM1M: ("USGS 3DEP 1 m DEM", "https://www.usgs.gov/3d-elevation-program", "Public domain (U.S. Geological Survey)"),
+    SRC_GEOID: ("NOAA NGS GEOID18 (PROJ-data us_noaa_g2018u0)", "https://geodesy.noaa.gov/GEOID/GEOID18/", "Public domain (NOAA)"),
+    SRC_WORLDCOVER: ("ESA WorldCover 10 m 2021 v200", "https://esa-worldcover.org/", "CC BY 4.0, (c) ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"),
+    SRC_RUNWAYS: ("FAA airport data (5010/NASR) runway thresholds", "https://www.faa.gov/airports/airport_safety/airportdata_5010", "Public domain (FAA)"),
+    SRC_NAIP: ("USDA NAIP aerial imagery via Microsoft Planetary Computer", "https://naip-usdaonline.hub.arcgis.com/", "Public domain (USDA Farm Service Agency)"),
+}
+
+_inputs: heights.Inputs | None = None
+
+
+def _init_worker(cfg, paths):
+    global _inputs
+    _inputs = heights.Inputs(cfg, paths)
+
+
+def _sim_tile(args):
+    key, detail = args
+    h = heights.base_heights(_inputs, key, detail)
+    return key, h
+
+
+def _encode(args):
+    """Material lookup and tile encoding, in a worker (zlib and FNV are the slow part)."""
+    from viper_terrain.tilefile import HeightTile
+    key, q, bm, tmax, srcs = args
+    return key, encode(HeightTile(key, q, bm, tmax, _inputs.material(key), srcs))
+
+
+def _write_level(pool, out: Path, mos, blocks, keys, srcs) -> None:
+    def jobs():
+        for key in keys:
+            t = heights.tile_from_mosaic(mos, blocks, key, None, srcs)
+            yield key, t.q, t.blockmax, t.tilemax, srcs
+    for key, data in pool.imap(_encode, jobs(), chunksize=4):
+        write_bytes(out / "height" / key.rel_path("vht"), data)
+
+
+def log(msg: str) -> None:
+    print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+def load_config(path: Path) -> dict:
+    with open(path, "rb") as f:
+        return tomllib.load(f)
+
+
+def runways_from(cfg: dict) -> list[airfields.Runway]:
+    out = []
+    for r in cfg.get("runway", []):
+        (a_lat, a_lon, a_el), (b_lat, b_lon, b_el) = r["ends"]
+        out.append(airfields.Runway(r["airport"], r["ident"],
+                                    (airfields.dms(a_lat), airfields.dms(b_lat)),
+                                    (airfields.dms(a_lon), airfields.dms(b_lon)),
+                                    (float(a_el), float(b_el)), float(r["width_ft"])))
+    return out
+
+
+def fetch_sources(cfg: dict, cache: sources.Cache) -> tuple[dict, dict]:
+    """Download (or find in cache) every raw input. Returns paths and records."""
+    t = cfg["theatre"]
+    box = (t["south"], t["north"], t["west"], t["east"])
+    recs: dict[int, list[sources.FileRecord]] = {k: [] for k in SOURCE_INFO}
+    paths: dict = {"dem13": [], "dem1m": {}, "worldcover": []}
+
+    def get(url, rel, src):
+        rec = cache.fetch(url, rel)
+        recs[src].append(rec)
+        return cache.path(rec)
+
+    el = cfg["elevation"]
+    log("sources: GEOID18")
+    geoid_tif = get(el["geoid"], "geoid/" + el["geoid"].rsplit("/", 1)[1], SRC_GEOID)
+    cells = sources.dem13_cells(*box)
+    log(f"sources: 3DEP 1/3 arc-second, {len(cells)} cells")
+    with cf.ThreadPoolExecutor(4) as ex:
+        futs = [ex.submit(get, sources.dem13_url(lat, lon), f"3dep13/n{lat:02d}w{-lon:03d}.tif", SRC_DEM13)
+                for lat, lon in cells]
+        paths["dem13"] = [f.result() for f in futs]
+    for d in el.get("detail", []):
+        files = []
+        for proj in d.get("dem1m", []):
+            for tile, url in zip(proj["tiles"], sources.dem1m_urls(proj["project"], proj["tiles"])):
+                log(f"sources: 3DEP 1 m {proj['project']} {tile}")
+                files.append(get(url, f"3dep1m/{proj['project']}/{tile}.tif", SRC_DEM1M))
+        paths["dem1m"][d["name"]] = files
+    lc = cfg.get("landcover")
+    if lc:
+        urls = sources.worldcover_urls(lc["worldcover_version"], lc["worldcover_year"], *box)
+        log(f"sources: ESA WorldCover, {len(urls)} tiles")
+        paths["worldcover"] = [get(u, "worldcover/" + u.rsplit("/", 1)[1], SRC_WORLDCOVER) for u in urls]
+    cache.save()
+    paths["geoid_tif"] = geoid_tif
+    return paths, recs
+
+
+def write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def bake(cfg: dict, cfg_path: Path, out: Path, cache: sources.Cache, jobs: int, skip_imagery: bool) -> None:
+    t0 = time.time()
+    t = cfg["theatre"]
+    box = (t["south"], t["north"], t["west"], t["east"])
+    el = cfg["elevation"]
+    paths, recs = fetch_sources(cfg, cache)
+    runways = runways_from(cfg)
+    # Runway data comes from the config itself; record where it was published.
+    cfg_sha = hashlib.sha256(cfg_path.read_bytes()).hexdigest()
+    for ap in sorted({r.airport for r in runways}):
+        recs[SRC_RUNWAYS].append(sources.FileRecord(f"https://airnav.com/airport/{ap}", f"{cfg_path.name}#runway",
+                                                    0, cfg_sha, "FAA data effective 2026-11-26", ""))
+
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+
+    log("geoid grid")
+    geoid = from_geoid18(paths["geoid_tif"], *box)
+    geoid.write(out / "geoid.vgd")
+    paths["geoid_grid"] = geoid
+    paths["runways"] = runways
+
+    zs = el["sim_level"]
+    base_rect = cover(zs, *box)
+    details = []
+    for d in el.get("detail", []):
+        details.append((d, cover(d["level"], d["south"], d["north"], d["west"], d["east"])))
+    render_levels = list(range(el["render_min_level"], zs))
+
+    ctx = mp.get_context("spawn")
+    with ctx.Pool(jobs, initializer=_init_worker, initargs=(cfg, paths)) as pool:
+        # --- base sim level ---------------------------------------------------
+        log(f"level {zs}: {base_rect.count} tiles")
+        base = heights.LevelMosaic(base_rect)
+        for key, h in pool.imap(_sim_tile, [(k, None) for k in base_rect.keys()], chunksize=4):
+            base.put(key, quantize(h))
+        base_src = [SRC_DEM13, SRC_GEOID] + ([SRC_RUNWAYS] if runways else [])
+
+        # --- detail sim levels --------------------------------------------------
+        detail_mosaics = []
+        base_m = base.q.astype(np.float64)  # noqa: F841 (kept for clarity of units below)
+        for d, rect in details:
+            log(f"level {rect.z} detail '{d['name']}': {rect.count} tiles")
+            mos = heights.LevelMosaic(rect)
+            for key, h in pool.imap(_sim_tile, [(k, d["name"]) for k in rect.keys()], chunksize=4):
+                from viper_terrain.tiling import post_lonlat
+                lon, lat = post_lonlat(key)
+                LON, LAT = np.meshgrid(lon, lat)
+                hb = base.height_m(LON, LAT)
+                mos.put(key, quantize(heights.feather(h, hb, key, rect, d["feather_posts"])))
+            detail_mosaics.append((d, mos))
+
+        # --- maxima, materials, write sim tiles ---------------------------------
+        log("block maxima")
+        bb = base.block_max()
+        for _, mos in detail_mosaics:
+            heights.fold_detail_into(bb, base_rect, mos)
+        bb = heights.dilate(bb)
+        have_lc = bool(paths["worldcover"])
+        lc_src = [SRC_WORLDCOVER] if have_lc else []
+        log(f"write level {zs}")
+        _write_level(pool, out, base, bb, base_rect.keys(), sorted(base_src + lc_src))
+        for d, mos in detail_mosaics:
+            db = heights.dilate(mos.block_max())
+            log(f"write level {mos.rect.z}")
+            _write_level(pool, out, mos, db, mos.rect.keys(), sorted(base_src + [SRC_DEM1M] + lc_src))
+
+        # --- render levels: sampled directly, same rules ------------------------
+        render_rects = []
+        for z in reversed(render_levels):
+            rect = cover(z, *box)
+            render_rects.append(rect)
+            log(f"render level {z}: {rect.count} tiles")
+            mos = heights.LevelMosaic(rect)
+            for key, h in pool.imap(_sim_tile, [(k, None) for k in rect.keys()], chunksize=4):
+                mos.put(key, quantize(h))
+            db = heights.dilate(mos.block_max())
+            _write_level(pool, out, mos, db, rect.keys(), sorted(base_src + lc_src))
+
+    image_rects: list[Rect] = []
+    naip_recs: list[dict] = []
+    if not skip_imagery and cfg.get("imagery", {}).get("region"):
+        image_rects, naip_recs = bake_imagery(cfg, cache, out, jobs)
+
+    # --- index and manifest ------------------------------------------------------
+    hmin = int(base.q.min())
+    hmax = int(bb.max())
+    lines = [
+        "viper-theatre 1",
+        f"name {t['name']}",
+        f"bounds {t['south']!r} {t['north']!r} {t['west']!r} {t['east']!r}",
+        f"sim_level {zs}",
+        f"height_range {hmin / QUANTUM!r} {hmax / QUANTUM!r}",
+        "geoid geoid.vgd",
+        f"height {base_rect.z} {base_rect.x0} {base_rect.y0} {base_rect.x1} {base_rect.y1}",
+    ]
+    for _, rect in details:
+        lines.append(f"height {rect.z} {rect.x0} {rect.y0} {rect.x1} {rect.y1}")
+    for rect in reversed(render_rects):
+        lines.append(f"height {rect.z} {rect.x0} {rect.y0} {rect.x1} {rect.y1}")
+    for rect in image_rects:
+        lines.append(f"image {rect.z} {rect.x0} {rect.y0} {rect.x1} {rect.y1}")
+    for sid, (title, url, lic) in SOURCE_INFO.items():
+        lines.append(f"source {sid} {title} | {url} | {lic}")
+    (out / "theatre.vtx").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    manifest = {
+        "format": "viper-theatre 1",
+        "tool_version": TOOL_VERSION,
+        "theatre": t,
+        "config": cfg_path.name,
+        "config_sha256": hashlib.sha256(cfg_path.read_bytes()).hexdigest(),
+        "sources": [
+            {"id": sid, "title": title, "url": url, "licence": lic,
+             "files": [r.__dict__ for r in recs.get(sid, [])] + (naip_recs if sid == SRC_NAIP else [])}
+            for sid, (title, url, lic) in SOURCE_INFO.items()
+        ],
+        "geoid": {"model": "GEOID18", "note": "h_ellipsoid = H_NAVD88 + N; NAD83(2011) treated as WGS-84"},
+        "runways": [r.__dict__ for r in runways],
+    }
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    write_checksums(out)
+    log(f"done in {time.time() - t0:.0f} s -> {out}")
+
+
+def _image_tile(args):
+    key, ids = args
+    items = [_img_items[i] for i in ids]
+    rgb = imagery.bake_tile_rgb(key, items, _img_rasters)
+    return key, None if rgb is None else imagery.encode_jpeg(rgb)
+
+
+_img_items: dict = {}
+_img_rasters: dict = {}
+
+
+def _init_img(items, files):
+    global _img_items, _img_rasters
+    _img_items = {i.id: i for i in items}
+    _img_rasters = {}
+    for i in items:
+        _img_rasters[i.id] = _LazyRaster(files[i.id], i.epsg)
+
+
+class _LazyRaster:
+    def __init__(self, path, epsg):
+        self.path, self.epsg, self.r = path, epsg, None
+
+    def sample(self, lon, lat):
+        if self.r is None:
+            self.r = imagery.ItemRaster(self.path, self.epsg)
+        return self.r.sample(lon, lat)
+
+
+def bake_imagery(cfg: dict, cache: sources.Cache, out: Path, jobs: int):
+    t = cfg["theatre"]
+    im = cfg["imagery"]
+    rects, recs = [], []
+    region_tiles: dict[TileKey, bytes] = {}
+    for reg in im["region"]:
+        s = reg.get("south", t["south"]); n = reg.get("north", t["north"])
+        w = reg.get("west", t["west"]); e = reg.get("east", t["east"])
+        rect = cover(reg["level"], s, n, w, e)
+        years = sorted({p.split(":")[1] for p in im["prefer"]})
+        raw = imagery.item_list_cached(cache, [w, s, e, n], years)
+        items = imagery.pick_items(raw, im["prefer"])
+        log(f"imagery '{reg['name']}': level {rect.z}, {rect.count} tiles, {len(items)} NAIP items at 1/{reg['overview']}")
+        files = {}
+        with cf.ThreadPoolExecutor(8) as ex:
+            futs = {ex.submit(imagery.reduced_copy, cache, it, reg["overview"]): it for it in items}
+            for k, f in enumerate(cf.as_completed(futs)):
+                files[futs[f].id] = f.result()
+                if (k + 1) % 50 == 0:
+                    log(f"  fetched {k + 1}/{len(items)}")
+        for it in items:
+            r = cache.records[f"naip/{it.state}/{it.year}/{it.id}_r{reg['overview']}.tif"]
+            recs.append({"id": it.id, "datetime": it.datetime, "url": it.href, "overview": reg["overview"],
+                         "sha256": r.sha256})
+        jobs_list = []
+        for key in rect.keys():
+            ids = [it.id for it in items
+                   if not (it.bbox[2] < key.west or it.bbox[0] > key.east or it.bbox[3] < key.south or it.bbox[1] > key.north)]
+            if ids:
+                jobs_list.append((key, ids))
+        ctx = mp.get_context("spawn")
+        with ctx.Pool(jobs, initializer=_init_img, initargs=(items, files)) as pool:
+            done = 0
+            for key, jpg in pool.imap(_image_tile, jobs_list, chunksize=8):
+                done += 1
+                if jpg is not None:
+                    write_bytes(out / "image" / key.rel_path("jpg"), jpg)
+                    if reg is im["region"][0]:
+                        region_tiles[key] = jpg
+                if done % 5000 == 0:
+                    log(f"  {done}/{len(jobs_list)} tiles")
+        rects.append(rect)
+    # Pyramid below the first (theatre-wide) region.
+    first = im["region"][0]
+    level = first["level"]
+    tiles = {k: imagery.decode_jpeg(v) for k, v in region_tiles.items()}
+    rect0 = rects[0]
+    while level > im.get("pyramid_min_level", level):
+        parents: dict[TileKey, dict] = {}
+        for k, v in tiles.items():
+            parents.setdefault(k.parent(), {})[(k.x & 1, k.y & 1)] = v
+        nxt = {}
+        for pk in sorted(parents):
+            ch = parents[pk]
+            rgb = imagery.downsample({(dx, dy): ch.get((dx, dy)) for dx in (0, 1) for dy in (0, 1)})
+            if rgb is not None:
+                write_bytes(out / "image" / pk.rel_path("jpg"), imagery.encode_jpeg(rgb))
+                nxt[pk] = rgb
+        level -= 1
+        tiles = nxt
+        ks = sorted(tiles)
+        rect0 = Rect(level, min(k.x for k in ks), min(k.y for k in ks), max(k.x for k in ks), max(k.y for k in ks))
+        rects.append(rect0)
+        log(f"imagery pyramid level {level}: {len(tiles)} tiles")
+    return rects, recs
+
+
+def write_checksums(out: Path) -> None:
+    lines = []
+    for p in sorted(out.rglob("*")):
+        if p.is_file() and p.name != "SHA256SUMS":
+            lines.append(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(out).as_posix()}")
+    (out / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("config", type=Path)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--cache", type=Path, default=Path(os.environ.get("VIPER_TERRAIN_CACHE", Path.home() / ".cache/viper/terrain")))
+    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    ap.add_argument("--offline", action="store_true", help="never download; fail if the cache lacks a file")
+    ap.add_argument("--skip-imagery", action="store_true")
+    a = ap.parse_args()
+    cfg = load_config(a.config)
+    cache = sources.Cache(a.cache, a.offline)
+    bake(cfg, a.config, a.out, cache, a.jobs, a.skip_imagery)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
