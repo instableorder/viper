@@ -91,6 +91,22 @@
    20,
    25,
    30
+  ],
+  "dh_eta": [
+   -25,
+   -10,
+   0,
+   10,
+   25
+  ],
+  "dh_ds": [
+   -25,
+   -10,
+   0,
+   10,
+   15,
+   20,
+   25
   ]
  },
  "pages": {
@@ -164,7 +180,23 @@
    "rotation": 180,
    "printed_page": 51,
    "layout": "columns",
-   "tables": []
+   "tables": [
+    {
+     "id": "CX_sb",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CXq",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CXq_lef",
+     "alpha": "lef",
+     "print": "machine"
+    }
+   ]
   },
   "58": {
    "rotation": 0,
@@ -236,7 +268,23 @@
    "rotation": 180,
    "printed_page": 58,
    "layout": "columns",
-   "tables": []
+   "tables": [
+    {
+     "id": "CZ_sb",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CZq",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CZq_lef",
+     "alpha": "lef",
+     "print": "machine"
+    }
+   ]
   },
   "65": {
    "rotation": 180,
@@ -308,19 +356,82 @@
    "rotation": 180,
    "printed_page": 65,
    "layout": "columns",
-   "tables": []
+   "tables": [
+    {
+     "id": "CM_sb",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CM_delta",
+     "alpha": "full",
+     "print": "short"
+    },
+    {
+     "id": "CM_eta_dh",
+     "alpha": "dh_eta",
+     "print": "short"
+    }
+   ]
   },
   "72": {
    "rotation": 180,
    "printed_page": 66,
    "layout": "columns",
-   "tables": []
+   "tables": [
+    {
+     "id": "CMq",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CMq_lef",
+     "alpha": "lef",
+     "print": "machine"
+    }
+   ]
   },
   "73": {
    "rotation": 180,
    "printed_page": 67,
    "layout": "columns",
-   "tables": []
+   "tables": [
+    {
+     "id": "CM_ds_dhm25",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CM_ds_dhm10",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CM_ds_dh0",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CM_ds_dh10",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CM_ds_dh15",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CM_ds_dh20",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CM_ds_dh25",
+     "alpha": "full",
+     "print": "machine"
+    }
+   ]
   },
   "74": {
    "rotation": 0,
@@ -381,7 +492,28 @@
    "rotation": 180,
    "printed_page": 73,
    "layout": "columns",
-   "tables": []
+   "tables": [
+    {
+     "id": "CYr",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CYr_lef",
+     "alpha": "lef",
+     "print": "machine"
+    },
+    {
+     "id": "CYp",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CYp_lef",
+     "alpha": "lef",
+     "print": "machine"
+    }
+   ]
   },
   "80": {
    "rotation": 180,
@@ -464,13 +596,45 @@
    "rotation": 180,
    "printed_page": 81,
    "layout": "columns",
-   "tables": []
+   "tables": [
+    {
+     "id": "CNr",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CN_dbeta",
+     "alpha": "full",
+     "print": "short"
+    },
+    {
+     "id": "CN_dda",
+     "alpha": "full",
+     "print": "short"
+    }
+   ]
   },
   "88": {
    "rotation": 180,
    "printed_page": 82,
    "layout": "columns",
-   "tables": []
+   "tables": [
+    {
+     "id": "CNr_lef",
+     "alpha": "lef",
+     "print": "machine"
+    },
+    {
+     "id": "CNp",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CNp_lef",
+     "alpha": "lef",
+     "print": "machine"
+    }
+   ]
   },
   "89": {
    "rotation": 180,
@@ -553,13 +717,40 @@
    "rotation": 180,
    "printed_page": 90,
    "layout": "columns",
-   "tables": []
+   "tables": [
+    {
+     "id": "CLr",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CL_dbeta",
+     "alpha": "full",
+     "print": "short"
+    },
+    {
+     "id": "CLr_lef",
+     "alpha": "lef",
+     "print": "machine"
+    }
+   ]
   },
   "97": {
    "rotation": 180,
    "printed_page": 91,
    "layout": "columns",
-   "tables": []
+   "tables": [
+    {
+     "id": "CLp",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CLp_lef",
+     "alpha": "lef",
+     "print": "machine"
+    }
+   ]
   }
  }
 }

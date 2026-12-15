@@ -43,7 +43,85 @@ def page_grid(pdf: Path, page: int):
 
 
 def alpha_list(kind: str) -> list[float]:
-    return CFG["breakpoints"]["alpha_" + kind]
+    """Breakpoints of a list table: 'full' / 'lef' alpha, or a named list."""
+    bp = CFG["breakpoints"]
+    return bp["alpha_" + kind] if kind in ("full", "lef") else bp[kind]
+
+
+def list_layout(pdf: Path, page: int):
+    """Row y positions and value-column boxes of a 'columns' page.
+
+    Value columns are the clusters of number boxes at least 140 px wide
+    (the alpha labels such as '-20.0' are narrower). Headings are dropped
+    because they have no decimal point. Row positions come from the label
+    boxes from the first value down, clustered by y.
+    """
+    e = CFG["pages"][str(page)]
+    img, ink = scan.load(scan.render(pdf, page, CACHE / "pages"), e["rotation"])
+    def number(b):          # printed numbers carry a decimal point; headings do not
+        return b.h < 45 and scan.cut(ink, b).dot_x is not None
+    vals = [b for b in scan.find_boxes(ink, min_w=140) if number(b)]
+    cols = [c for c in scan.columns(vals) if len(c) >= 5]
+    top = min(b.cy for c in cols for b in c) - 14
+    labels = sorted((b for b in scan.find_boxes(ink, min_w=60)
+                     if b.w < 140 and b.h < 45 and b.cy >= top), key=lambda b: b.cy)
+    rows: list[list[float]] = []
+    for b in labels:
+        if rows and b.cy - np.mean(rows[-1]) < 14:
+            rows[-1].append(b.cy)
+        else:
+            rows.append([b.cy])
+    ys = [float(np.mean(r)) for r in rows]
+    return e, img, ink, ys, cols
+
+
+def column_box(ink, col, x, y):
+    hit = [b for b in col if abs(b.cy - y) < 14]
+    if hit:
+        return hit[0]
+    near = [b for b in scan.find_boxes(ink, min_w=10)
+            if abs(b.cx - x) < 110 and abs(b.cy - y) < 14]
+    if not near:
+        return None
+    x0, y0 = min(b.x for b in near), min(b.y for b in near)
+    x1, y1 = max(b.x + b.w for b in near), max(b.y + b.h for b in near)
+    return scan.Box(x0, y0, x1 - x0, y1 - y0)
+
+
+def pass_a_columns(pdf: Path, page: int) -> None:
+    """One output line per table in page order. Short hand-set columns
+    ('print': 'short', e.g. .019) are not machine read: their second
+    reading is the independent visual pass B2."""
+    e, img, ink, ys, cols = list_layout(pdf, page)
+    clf = glyphs.Classifier()
+    machine = [t for t in e["tables"] if t["print"] == "machine"]
+    if len(cols) != len(machine):
+        raise SystemExit(f"p{page}: {len(cols)} value columns found, expected {len(machine)}")
+    lines, flags, k = [], {}, 0
+    for i, t in enumerate(e["tables"]):
+        if t["print"] != "machine":
+            lines.append("SHORT")
+            continue
+        col = cols[k]
+        k += 1
+        x = float(np.median([b.cx for b in col]))
+        vals = []
+        for r in range(len(alpha_list(t["alpha"]))):
+            box = column_box(ink, col, x, ys[r]) if r < len(ys) else None
+            if box is None:
+                vals.append("?")
+                flags[f"{i},{r}"] = {"problem": "no-cell"}
+                continue
+            text, margin, probs = read_cell(ink, box, clf)
+            vals.append(text)
+            if probs or margin < LOW_MARGIN:
+                flags[f"{i},{r}"] = {"margin": round(margin, 3), "problem": probs}
+        lines.append(" ".join(vals))
+    d = HERE / "passes" / "A"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"p{page:03d}.txt").write_text("\n".join(lines) + "\n")
+    (d / f"p{page:03d}.flags.json").write_text(json.dumps(flags, indent=1) + "\n")
+    print(f"p{page}: pass A written ({len(ys)} label rows), {len(flags)} flagged cells")
 
 
 def slots(e: dict) -> list[tuple[int, int, float, float]]:
@@ -110,6 +188,8 @@ def fallback_box(ink, g, r, c):
 
 
 def pass_a(pdf: Path, page: int) -> None:
+    if CFG["pages"][str(page)]["layout"] == "columns":
+        return pass_a_columns(pdf, page)
     e, img, ink, g = page_grid(pdf, page)
     clf = glyphs.Classifier()
     nrows = 2 * len(alpha_list(e["tables"][0]["alpha"]))
@@ -170,6 +250,9 @@ def open_cells(page: int) -> dict[tuple[int, int], tuple[str, str, str]]:
     pass B is accepted (two independent readings agree)."""
     a, b = read_pass("A", page), read_pass("B", page)
     flags = json.loads((HERE / "passes" / "A" / f"p{page:03d}.flags.json").read_text())
+    if CFG["pages"][str(page)]["layout"] == "columns":
+        b2 = iter(read_pass("B2", page)) if (HERE / "passes" / "B2" / f"p{page:03d}.txt").exists() else iter(())
+        a = [next(b2, ["?"] * len(rb)) if ra == ["SHORT"] else ra for ra, rb in zip(a, b, strict=True)]
     out = {}
     for r, (ra, rb) in enumerate(zip(a, b, strict=True)):
         for c, (va, vb) in enumerate(zip(ra, rb, strict=True)):
@@ -178,8 +261,29 @@ def open_cells(page: int) -> dict[tuple[int, int], tuple[str, str, str]]:
     return out
 
 
+def column_cells(pdf: Path, page: int):
+    """(image, {(table, row): box}) for the machine columns of a list page."""
+    e, img, ink, ys, cols = list_layout(pdf, page)
+    out, k = {}, 0
+    for i, t in enumerate(e["tables"]):
+        if t["print"] != "machine":
+            continue
+        col = cols[k]
+        k += 1
+        x = float(np.median([b.cx for b in col]))
+        for r in range(min(len(alpha_list(t["alpha"])), len(ys))):
+            box = column_box(ink, col, x, ys[r])
+            if box is not None:
+                out[(i, r)] = box
+    return img, out
+
+
 def crops(pdf: Path, page: int) -> None:
-    e, img, ink, g = page_grid(pdf, page)
+    if CFG["pages"][str(page)]["layout"] == "columns":
+        img, cells = column_cells(pdf, page)
+        g = scan.Grid(rows=[], cols=[], cells=cells, extras=[])
+    else:
+        e, img, ink, g = page_grid(pdf, page)
     rev = read_review(page)
     todo = {k: v for k, v in open_cells(page).items() if k not in rev}
     d = CACHE / "crops"
@@ -224,6 +328,8 @@ def reconcile(pdf: Path, page: int) -> bool:
     if missing:
         print(f"p{page}: {len(missing)} cells unresolved: {missing[:10]}")
         return False
+    if e["layout"] == "columns":
+        return reconcile_columns(page, e, b, rev)
     tab = e["tables"][0]
     rows = []
     for r, c, al, be in slots(e):
@@ -247,6 +353,44 @@ def reconcile(pdf: Path, page: int) -> bool:
         for al, be, v, txt, st in rows:
             w.writerow([al, be, repr(v), txt, e["printed_page"], st])
     print(f"p{page}: wrote {path.relative_to(ROOT)} ({len(rows)} values, {len(rev)} reviewed)")
+    return True
+
+
+def write_table(tab_id: str, page: int, e: dict, header: list[str], rows: list[list]) -> Path:
+    OUT.mkdir(parents=True, exist_ok=True)
+    src = CFG["source"]
+    path = OUT / f"{tab_id}.csv"
+    with path.open("w", newline="") as f:
+        f.write(f"# {tab_id}: {src['report']}, {src['table']}\n")
+        f.write(f"# printed page {e['printed_page']} (PDF page {page} of the NTRS scan), {src['url']}\n")
+        f.write("# Transcribed by tools/fm_tables (pass A machine, pass B visual, review); "
+                "status per value: A=B both passes agree, B=B2 two independent visual "
+                "readings agree (short hand-set columns), review = decided from the page image "
+                f"(tools/fm_tables/review/p{page:03d}.txt)\n")
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(header + ["value", "printed", "page", "status"])
+        for r in rows:
+            w.writerow(r)
+    return path
+
+
+def reconcile_columns(page: int, e: dict, b: list[list[str]], rev: dict) -> bool:
+    for i, t in enumerate(e["tables"]):
+        bps = alpha_list(t["alpha"])
+        if len(b[i]) != len(bps):
+            print(f"p{page}: {t['id']} has {len(b[i])} values, expected {len(bps)}")
+            return False
+        key = "dh_deg" if t["alpha"].startswith("dh") else "alpha_deg"
+        same = "A=B" if t["print"] == "machine" else "B=B2"
+        rows = []
+        for r, bp in enumerate(bps):
+            if (i, r) in rev:
+                txt, status = rev[(i, r)][0], "review"
+            else:
+                txt, status = b[i][r], same
+            rows.append([bp, repr(value(txt)), txt, e["printed_page"], status])
+        path = write_table(t["id"], page, e, [key], rows)
+        print(f"p{page}: wrote {path.relative_to(ROOT)} ({len(rows)} values)")
     return True
 
 

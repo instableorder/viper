@@ -1,0 +1,24 @@
+# CN_dda: NASA TP-1538, Table III - Aerodynamic data used in simulation
+# printed page 81 (PDF page 87 of the NTRS scan), https://ntrs.nasa.gov/citations/19800005879
+# Transcribed by tools/fm_tables (pass A machine, pass B visual, review); status per value: A=B both passes agree, B=B2 two independent visual readings agree (short hand-set columns), review = decided from the page image (tools/fm_tables/review/p087.txt)
+alpha_deg,value,printed,page,status
+-20,0.0,.0,81,B=B2
+-15,0.0,.0,81,B=B2
+-10,0.0,.0,81,B=B2
+-5,0.0,.0,81,B=B2
+0,0.0001,.0001,81,B=B2
+5,8e-05,.00008,81,B=B2
+10,0.00016,.00016,81,B=B2
+15,0.0001,.00010,81,B=B2
+20,0.0,.0,81,B=B2
+25,0.0,.0,81,B=B2
+30,0.0,.0,81,B=B2
+35,0.0,.0,81,B=B2
+40,0.0,.0,81,B=B2
+45,0.0,.0,81,B=B2
+50,0.0,.0,81,B=B2
+55,0.0,.0,81,B=B2
+60,0.0,.0,81,B=B2
+70,0.0,.0,81,B=B2
+80,0.0,.0,81,B=B2
+90,0.0,.0,81,B=B2
