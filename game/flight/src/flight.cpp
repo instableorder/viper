@@ -221,6 +221,7 @@ void Flight::populate(sim::World& world, const Spawn& spawn) {
     }
     FmState& st = ecs.get<FmState>(e);
     st.ground_elevation = spawn.elevation;
+    st.geoid_undulation = atm_.geoid_undulation;
     st.size = static_cast<std::uint32_t>(jet_->save_state(st.values));
     VIPER_LOG_INFO("flight", "F-16 {} at {:.4f} {:.4f}, heading {:.0f}, {} state values",
                    airborne ? "in the air" : "on the ground", spawn.lat_deg, spawn.lon_deg,
@@ -230,6 +231,7 @@ void Flight::populate(sim::World& world, const Spawn& spawn) {
 void Flight::restore(sim::World& world) {
     world.ecs().each<FmState>([&](sim::Entity, const FmState& st) {
         terrain_ = fm::FlatTerrain{st.ground_elevation};
+        atm_.geoid_undulation = st.geoid_undulation;
         const std::span<const double> values{st.values.data(), st.size};
         if (!jet_->load_state(values)) {
             VIPER_LOG_ERROR("flight", "snapshot FM state has {} values, this build expects {}",

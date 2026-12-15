@@ -1,7 +1,8 @@
 // viper_robot_pilot: the M7 first-playable flight flown by a simple robot
 // pilot through the same commands the HOTAS sends, over a baked theatre.
 //
-//   viper_robot_pilot THEATRE_DIR [--data DIR] [--trace FILE] [--phase takeoff|landing|all]
+//   viper_robot_pilot THEATRE_DIR [--data DIR] [--trace FILE] [--acmi PREFIX] [--flat]
+//                     [--phase takeoff|landing|all]
 //
 // takeoff: Nellis 03L, engine running, military power, rotate, climb to
 //          1500 ft above the field, gear up.
@@ -11,6 +12,7 @@
 // It checks what a pilot would notice: the jet stays on the runway, lifts
 // off within the runway, climbs, touches down gently inside the runway and
 // stops on it. Exit code 0 when every check passes, 1 otherwise.
+#include <viper/flight/acmi.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/fm/f16_flcs.hpp>
 #include <viper/sim/geo.hpp>
@@ -87,6 +89,7 @@ struct Options {
     std::string theatre;
     std::string data = VIPER_DATA_DIR;
     std::string trace;
+    std::string acmi;  // prefix: <prefix>-takeoff.acmi, <prefix>-landing.acmi
     std::string phase = "all";
     bool flat = false;  // a level plane at the threshold height instead of the terrain
 };
@@ -202,6 +205,22 @@ private:
     double field_h_ = 0.0;  // runway threshold, m above the ellipsoid
     std::FILE* trace_ = nullptr;
     std::unique_ptr<sim::FlatGround> flat_;
+    std::unique_ptr<flight::AcmiWriter> acmi_;
+
+    void open_acmi(const char* phase) {
+        acmi_.reset();
+        if (!o_.acmi.empty()) {
+            acmi_ = std::make_unique<flight::AcmiWriter>(o_.acmi + "-" + phase + ".acmi",
+                                                         std::string{"Viper robot pilot: "} + phase,
+                                                         "2026-10-15T18:30:00Z");
+        }
+    }
+    void acmi_sample(const sim::World& w, const flight::Flight& f) {
+        if (acmi_ && w.tick() % (sim::kBaseRateHz / flight::AcmiWriter::kRateHz) == 0) {
+            const Sample s = sample(w, f);
+            acmi_->frame(s.t, f.view(w), s.agl);
+        }
+    }
 
 public:
     bool all_ok_ = true;
@@ -228,6 +247,7 @@ bool Robot::takeoff() {
     sp.heading_deg = rwy_.heading_deg;
     sp.elevation = env_.height(sim::degrees(sp.lat_deg), sim::degrees(sp.lon_deg));
     auto f = make(w, sp);
+    open_acmi("takeoff");
 
     Sample s = sample(w, *f);
     std::printf("  start: along %.0f m, cross %.2f m, agl %.2f m, heading %.1f (runway %.1f)\n",
@@ -290,6 +310,7 @@ bool Robot::takeoff() {
         if (w.tick() % 40 == 0) {
             log("takeoff", s, pitch, roll_cmd, yaw, thr);
         }
+        acmi_sample(w, *f);
         w.step();
     }
     s = sample(w, *f);
@@ -327,6 +348,7 @@ bool Robot::landing() {
     sp.tas = 145.0 * kKt;
     sp.fuel_fraction = 0.3;  // coming back from a sortie
     auto f = make(w, sp);
+    open_acmi("landing");
     action(w, flight::action::kGearDown, true);
     action(w, flight::action::kGearDown, false);
 
@@ -410,6 +432,7 @@ bool Robot::landing() {
         if (w.tick() % 40 == 0) {
             log("landing", s, pitch, roll_cmd, yaw, thr);
         }
+        acmi_sample(w, *f);
         w.step();
     }
     check(touched, "touches down");
@@ -433,6 +456,8 @@ int main(int argc, char** argv) {
             o.trace = argv[++i];
         } else if (a == "--phase" && i + 1 < argc) {
             o.phase = argv[++i];
+        } else if (a == "--acmi" && i + 1 < argc) {
+            o.acmi = argv[++i];
         } else if (a == "--flat") {
             o.flat = true;
         } else if (o.theatre.empty() && !a.starts_with("--")) {

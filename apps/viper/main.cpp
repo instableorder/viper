@@ -18,6 +18,7 @@
 //     --seed S             world seed (default 20261215)
 //     --load FILE          start from a snapshot
 //     --record FILE        record the session; written on quit
+//     --acmi FILE          write the flight as a Tacview ACMI file (10 samples/s)
 //     --video-driver NAME  wayland, x11 or windows (default: SDL's choice)
 //     --validation         enable Vulkan validation layers (warnings go to the log)
 //     --fullscreen         start in borderless fullscreen
@@ -61,6 +62,7 @@
 
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
+#include <viper/flight/acmi.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/input/mapper.hpp>
 #include <viper/input/sdl_input.hpp>
@@ -115,6 +117,7 @@ struct Options {
     std::uint64_t seed = 20261215;
     std::string load;
     std::string record;
+    std::string acmi;
     platform::WindowOptions window;
     platform::VulkanOptions vulkan;
     std::optional<double> seconds;
@@ -187,6 +190,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             ok = parse_number(value(), o.seed);
         } else if (a == "--load") {
             o.load = value();
+        } else if (a == "--acmi") {
+            o.acmi = value();
         } else if (a == "--record") {
             o.record = value();
         } else if (a == "--video-driver") {
@@ -382,6 +387,29 @@ constexpr std::pair<double, TestStep> kSelfTest[] = {
     {5.2, TestStep::Quit},
 };
 
+// Days since J2000 (2000-01-01 12:00 UTC) as ISO 8601 UTC, to the second.
+std::string iso_utc(double j2000_days) {
+    const auto secs = static_cast<long long>(std::llround(j2000_days * 86400.0)) + 43200;
+    long long days = secs / 86400;
+    long long sod = secs % 86400;
+    if (sod < 0) {
+        sod += 86400;
+        --days;
+    }
+    // civil_from_days (H. Hinnant): z counts days from 0000-03-01.
+    const long long z = days + 730425;
+    const long long era = (z >= 0 ? z : z - 146096) / 146097;
+    const long long doe = z - era * 146097;
+    const long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const long long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const long long mp = (5 * doy + 2) / 153;
+    const long long d = doy - (153 * mp + 2) / 5 + 1;
+    const long long m = mp < 10 ? mp + 3 : mp - 9;
+    const long long y = yoe + era * 400 + (m <= 2 ? 1 : 0);
+    return std::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y, m, d, sod / 3600, sod / 60 % 60,
+                       sod % 60);
+}
+
 // Nellis runway 03L, 100 m in from the threshold (FAA: threshold
 // 36-13.601667N 115-02.808167W, far end 36-14.854833N 115-01.450000W), or
 // in the air with --air.
@@ -524,6 +552,16 @@ int main(int argc, char** argv) {
             std::make_unique<viper::app::BindingScreen>(*mapper, *devices, bindings_file);
         binding_screen->load();
         attached_generation = devices->generation();
+    }
+
+    std::unique_ptr<flight::AcmiWriter> acmi;
+    const sim::Tick acmi_start = world.tick();
+    if (game && !o.acmi.empty()) {
+        acmi = std::make_unique<flight::AcmiWriter>(o.acmi, "Viper flight", iso_utc(o.utc_days));
+        if (!acmi->ok()) {
+            VIPER_LOG_ERROR("app", "cannot write {}", o.acmi);
+            acmi.reset();
+        }
     }
 
     std::unique_ptr<sim::Recorder> recorder;
@@ -774,7 +812,21 @@ int main(int argc, char** argv) {
             profiler.record_tick(dt);
             stats.tick(static_cast<double>(dt) * 1e-6);
             if (game) {
-                jet.publish(game->view(world));
+                const flight::JetView v = game->view(world);
+                jet.publish(v);
+                if (acmi && (world.tick() - acmi_start) %
+                                    (sim::kBaseRateHz / flight::AcmiWriter::kRateHz) ==
+                                0) {
+                    double agl = -1.0;
+                    if (environment) {
+                        const auto lat = sim::radians(v.data.latitude);
+                        const auto lon = sim::radians(v.data.longitude);
+                        agl = v.data.altitude + environment->geoid_undulation(lat, lon) -
+                              environment->height(lat, lon);
+                    }
+                    acmi->frame(static_cast<double>(world.tick() - acmi_start) * sim::kTickSeconds,
+                                v, agl);
+                }
             } else {
                 player.publish(testbed::player_view(world));
             }

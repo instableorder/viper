@@ -14,6 +14,11 @@
 //     --save-at TICK
 //     --record FILE         record the run (initial snapshot + commands + hashes)
 //     --replay FILE         replay a recording and check every hash
+//     --theatre DIR         with --world flight: fly over this baked theatre (replays
+//                           default to the viper app's: $VIPER_THEATRE, else
+//                           <cache dir>/out/nevada if baked, else data/terrain/nellis-test)
+//     --no-terrain          with --world flight: flat ground, as viper --no-terrain
+//     --acmi FILE           with --world flight: write the flight as a Tacview ACMI file
 //     --console-script FILE lines "<tick> <console command>", run when the sim reaches <tick>
 //     --hashes FILE         write "<tick> <hash>" every sim second
 //     --log-dir DIR         session log directory (default: per-user state dir)
@@ -21,16 +26,21 @@
 //
 // Exit code 0 on success, 1 on a failed replay or load, 2 on bad arguments.
 #include <viper/core/log.hpp>
+#include <viper/flight/acmi.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/platform/platform.hpp>
 #include <viper/sim/console.hpp>
 #include <viper/sim/replay.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/terrain/service.hpp>
+#include <viper/terrain/theatre.hpp>
 #include <viper/testbed/testbed.hpp>
 
 #include <charconv>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <memory>
@@ -61,6 +71,9 @@ struct Options {
     std::optional<sim::Tick> save_at;
     std::string record;
     std::string replay;
+    std::string theatre;
+    bool no_terrain = false;
+    std::string acmi;
     std::string console_script;
     std::string hashes;
     std::string log_dir;
@@ -117,6 +130,12 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.record = value();
         } else if (a == "--replay") {
             o.replay = value();
+        } else if (a == "--theatre") {
+            o.theatre = value();
+        } else if (a == "--no-terrain") {
+            o.no_terrain = true;
+        } else if (a == "--acmi") {
+            o.acmi = value();
         } else if (a == "--console-script") {
             o.console_script = value();
         } else if (a == "--hashes") {
@@ -174,6 +193,84 @@ bool load_console_script(const std::string& path, std::vector<ScriptLine>& out) 
     return true;
 }
 
+// The theatre a flight world flies over: --theatre, or for a replay the
+// viper app's default (so recordings made with it replay as flown).
+std::filesystem::path theatre_dir(const Options& o, bool replaying) {
+    if (o.no_terrain) {
+        return {};
+    }
+    if (!o.theatre.empty()) {
+        return o.theatre;
+    }
+    if (!replaying) {
+        return {};
+    }
+    if (const char* env = std::getenv("VIPER_THEATRE"); env != nullptr && *env != 0) {
+        return env;
+    }
+    if (std::error_code ec;
+        std::filesystem::exists(platform::cache_dir() / "out" / "nevada" / "theatre.vtx", ec)) {
+        return platform::cache_dir() / "out" / "nevada";
+    }
+    return std::filesystem::path{o.data_dir} / "terrain" / "nellis-test";
+}
+
+// Terrain and ACMI export for a flight world.
+struct FlightExtras {
+    viper::terrain::Theatre theatre;
+    std::unique_ptr<viper::terrain::EnvironmentService> environment;
+    std::unique_ptr<flight::AcmiWriter> acmi;
+    sim::Tick acmi_start = 0;
+
+    bool open_theatre(const std::filesystem::path& dir) {
+        if (dir.empty()) {
+            return true;
+        }
+        std::string error;
+        if (!theatre.open(dir, error)) {
+            VIPER_LOG_ERROR("headless", "cannot open theatre {}: {}", dir.string(), error);
+            return false;
+        }
+        environment = std::make_unique<viper::terrain::EnvironmentService>(theatre);
+        return true;
+    }
+    // Ground and mean sea level for the jet, as the viper app sets them
+    // (geoid undulation at the start position).
+    void use_ground(flight::Flight& game, double lat_rad, double lon_rad) const {
+        if (environment) {
+            game.use_ground(environment.get(), environment->geoid_undulation(
+                                                   sim::radians(lat_rad), sim::radians(lon_rad)));
+        }
+    }
+    bool open_acmi(const std::string& path, sim::Tick start) {
+        if (path.empty()) {
+            return true;
+        }
+        acmi = std::make_unique<flight::AcmiWriter>(path, "Viper flight", "2026-10-15T18:30:00Z");
+        acmi_start = start;
+        if (!acmi->ok()) {
+            VIPER_LOG_ERROR("headless", "cannot write {}", path);
+            return false;
+        }
+        return true;
+    }
+    void sample(const sim::World& world, const flight::Flight& game) const {
+        if (!acmi ||
+            (world.tick() - acmi_start) % (sim::kBaseRateHz / flight::AcmiWriter::kRateHz) != 0) {
+            return;
+        }
+        const flight::JetView v = game.view(world);
+        double agl = -1.0;
+        if (environment) {
+            const auto lat = sim::radians(v.data.latitude);
+            const auto lon = sim::radians(v.data.longitude);
+            agl = v.data.altitude + environment->geoid_undulation(lat, lon) -
+                  environment->height(lat, lon);
+        }
+        acmi->frame(static_cast<double>(world.tick() - acmi_start) * sim::kTickSeconds, v, agl);
+    }
+};
+
 int run_replay(const Options& o) {
     sim::Recording rec;
     std::string error;
@@ -189,13 +286,35 @@ int run_replay(const Options& o) {
     }
     sim::World world{0};
     std::unique_ptr<flight::Flight> game;
+    FlightExtras extras;
     if (o.flight) {
         game = std::make_unique<flight::Flight>(world, o.data_dir);
+        const std::filesystem::path dir = theatre_dir(o, true);
+        if (!extras.open_theatre(dir)) {
+            return 1;
+        }
+        if (extras.environment) {
+            // Mean sea level comes back with the jet's saved state.
+            game->use_ground(extras.environment.get());
+            VIPER_LOG_INFO("replay", "flying over theatre {}", dir.string());
+        }
+        if (!extras.open_acmi(o.acmi, 0)) {
+            return 1;
+        }
     } else {
         testbed::register_types(world);
     }
     const std::uint64_t t0 = platform::monotonic_ns();
-    const sim::ReplayResult r = sim::replay(world, rec);
+    bool acmi_started = false;
+    const sim::ReplayResult r = sim::replay(world, rec, 0, [&](const sim::World& w) {
+        if (game && extras.acmi) {
+            if (!acmi_started) {
+                extras.acmi_start = w.tick() - 1;
+                acmi_started = true;
+            }
+            extras.sample(w, *game);
+        }
+    });
     const double wall = static_cast<double>(platform::monotonic_ns() - t0) * 1e-9;
     if (!r.ok) {
         VIPER_LOG_ERROR("replay", "FAILED: {}", r.error);
@@ -229,10 +348,26 @@ int main(int argc, char** argv) {
 
     sim::World world{o.seed};
     std::unique_ptr<flight::Flight> game;
+    FlightExtras extras;
     if (o.flight) {
         game = std::make_unique<flight::Flight>(world, o.data_dir);
+        if (!extras.open_theatre(theatre_dir(o, false))) {
+            return 1;
+        }
         if (o.load.empty()) {
-            game->populate(world);
+            flight::Spawn spawn;
+            if (extras.environment) {
+                spawn.elevation = extras.environment->height(sim::degrees(spawn.lat_deg),
+                                                             sim::degrees(spawn.lon_deg));
+            }
+            extras.use_ground(*game, spawn.lat_deg * 0.017453292519943295,
+                              spawn.lon_deg * 0.017453292519943295);
+            game->populate(world, spawn);
+        } else {
+            VIPER_LOG_WARN("headless", "--load: the ground is the theatre given, if any");
+        }
+        if (!extras.open_acmi(o.acmi, world.tick())) {
+            return 1;
         }
     }
     if (o.flight && o.load.empty()) {
@@ -290,6 +425,9 @@ int main(int argc, char** argv) {
         const std::uint64_t t0 = platform::monotonic_ns();
         world.step();
         profiler.record_tick(platform::monotonic_ns() - t0);
+        if (game) {
+            extras.sample(world, *game);
+        }
         if (hash_file && world.tick() % sim::kBaseRateHz == 0) {
             *hash_file << std::format("{} {:016x}\n", world.tick(), world.state_hash());
         }

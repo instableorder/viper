@@ -196,7 +196,8 @@ bool load_recording_file(const std::filesystem::path& path, Recording& out, std:
     return load_recording(bytes, out, error);
 }
 
-ReplayResult replay(World& world, const Recording& rec, Tick from) {
+ReplayResult replay(World& world, const Recording& rec, Tick from,
+                    const std::function<void(const World&)>& after_tick) {
     ReplayResult result;
 
     // Pick the starting snapshot: the latest keyframe at or before `from`.
@@ -243,6 +244,9 @@ ReplayResult replay(World& world, const Recording& rec, Tick from) {
     });
     while (world.tick() < rec.end_tick && mismatch.empty()) {
         world.step();
+        if (after_tick) {
+            after_tick(world);
+        }
     }
     world.set_hash_observer({});
 
