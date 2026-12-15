@@ -4,14 +4,21 @@
 // Pitch: g-command CAS with alpha limiter (0.322 g/deg above 15 deg, 1.322
 // g/deg above 20.4 deg, about 25 deg in 1 g), pitch-rate and normal
 // acceleration feedback, forward-loop integrator and alpha feedback for
-// static stability. Roll: roll-rate command, up to 308 deg/s. Yaw: rudder
+// static stability. Roll: roll-rate command, up to 308 deg/s, plus an
+// estimated aileron feed-forward that is not in TP-1538 (see below). Yaw: rudder
 // command faded out from 20 to 30 deg alpha, stability-axis yaw damper,
 // lateral acceleration feedback and the aileron-rudder interconnect. Above
 // 29 deg alpha the departure/spin-prevention mode drives ailerons and rudder
 // from yaw rate. Leading-edge flaps follow alpha and qbar/ps.
 //
 // Gains and filters are as printed in the block diagrams; the schedules are
-// the digitized figures in data/fm/tp1538/flcs_*.csv. The pilot inputs are
+// the digitized figures in data/fm/tp1538/flcs_*.csv.
+//
+// Roll feed-forward (estimated, data/fm/estimated/flcs_roll_feedforward.csv):
+// system A's proportional rate loop settles well below its own command, at
+// about 210-230 deg/s for full stick. The feed-forward adds the aileron that
+// the commanded rate needs, so full stick gives about 300 deg/s like the
+// Block 50. set_roll_feedforward(false) flies system A as published. The pilot inputs are
 // stick and pedal forces in newtons, as in the report.
 #pragma once
 
@@ -61,6 +68,7 @@ public:
     const Surfaces& step(const FlcsPilot& pilot, const FlcsSensors& s);
     [[nodiscard]] const Surfaces& surfaces() const noexcept { return pos_; }
     void set_weight_on_wheels(bool on_ground) noexcept { on_ground_ = on_ground; }
+    void set_roll_feedforward(bool on) noexcept { roll_ff_on_ = on; }
     [[nodiscard]] double alpha_filtered() const noexcept { return alpha_f_.output(); }
 
     // Maximum stick and pedal forces of the command gradients (figures
@@ -73,7 +81,7 @@ public:
 private:
     double dt_;
     Table1 pitch_gradient_, neg_g_limit_, pitch_rate_gain_, pitch_loop_gain_;
-    Table1 roll_gradient_, rudder_gradient_;
+    Table1 roll_gradient_, rudder_gradient_, roll_feedforward_;
 
     // Pitch
     Tf1 pitch_force_lag_, n_cmd_lag_, alpha_f_, q_washout_, an_lag_, pitch_lead_;
@@ -83,6 +91,7 @@ private:
     // Roll
     Tf1 roll_force_lag_, roll_cmd_lag_, roll_shape_pos_, roll_shape_neg_, p_lag_;
     Tf2 p_lead_;
+    bool roll_ff_on_ = true;
     // Yaw
     Tf1 pedal_lag_, r_lag_, yaw_lead_, yaw_washout_;
     // Leading-edge flap

@@ -112,6 +112,9 @@ public:
     [[nodiscard]] const BodyState& state() const noexcept { return s_; }
     [[nodiscard]] FlightData flight_data(const Atmosphere& atm) const;
     [[nodiscard]] const Surfaces& surfaces() const noexcept { return flcs_.surfaces(); }
+    // Fly TP-1538 control system A without the estimated roll feed-forward
+    // (for comparisons with the report).
+    void set_roll_feedforward(bool on) noexcept { flcs_.set_roll_feedforward(on); }
     [[nodiscard]] const F16Engine& engine() const noexcept { return engine_; }
     [[nodiscard]] double trim_throttle() const noexcept { return trim_throttle_; }
     [[nodiscard]] double gear_position() const noexcept { return gear_pos_; }

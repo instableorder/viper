@@ -1,0 +1,8 @@
+# flcs_roll_feedforward: aileron feed-forward gain (deg of aileron per deg/s of filtered roll-rate command) added to TP-1538 control system A (figure 64, https://ntrs.nasa.gov/citations/19800005879). Not in TP-1538: system A is a proportional rate loop (gain 0.12) that reaches only about 210-230 deg/s against its 308 deg/s command, while the Block 50 rolls at about 300 deg/s (Phase 1 acceptance target, owner decision 2026-12-15). Method: the aileron per deg/s that system A itself holds in a steady small-input roll on this flight model (1,000-9,144 m, 200-600 KTAS), scheduled on Mach from qbar/ps, times 0.75, so that full stick gives 290-320 deg/s at 400-600 KTAS from 1,000 to 9,144 m (0.95 gave up to 348 deg/s: the small-input ratio overstates the aileron needed at high rate). Below about 300 KTAS the aileron limit (21.5 deg) bounds the rate. Values above M1.0 are held (no supersonic roll data).
+mach,value,status,basis
+0.30,0.116,estimated,"steady da/p 0.150-0.157 at M0.31 (1,000 and 3,000 m), x0.75"
+0.50,0.073,estimated,"steady da/p 0.093-0.101 at M0.46-0.51, x0.75"
+0.65,0.051,estimated,"steady da/p 0.065-0.071 at M0.61-0.68, x0.75"
+0.80,0.039,estimated,"steady da/p 0.051-0.054 at M0.76-0.85, x0.75"
+0.95,0.032,estimated,"steady da/p 0.041-0.043 at M0.92-0.98, x0.75"
+1.02,0.033,estimated,"steady da/p 0.044 at M1.02 and 9,144 m, x0.75; held above"
