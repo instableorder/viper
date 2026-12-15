@@ -285,11 +285,13 @@ Y_EDGE = pchip([(0.0, 0.0), (0.33, 0.155), (0.85, 0.275), (1.5, 0.375),
 # Canopy sill / shoulder line, plan view.
 Y_SILL = pchip([(0.0, 0.0), (0.33, 0.105), (0.85, 0.19), (1.5, 0.255),
                 (2.27, 0.30), (2.62, 0.31), (3.0, 0.37), (3.5, 0.405),
-                (4.3, 0.42), (5.2, 0.40), (5.85, 0.34), (6.4, 0.31),
-                (7.5, 0.33), (9.0, 0.36), (11.0, 0.37), (13.53, 0.375)])
+                (4.3, 0.42), (5.2, 0.40), (5.85, 0.37), (6.4, 0.58),
+                (7.2, 0.66), (9.0, 0.70), (11.0, 0.69), (12.6, 0.58),
+                (13.2, 0.46), (13.53, 0.375)])
 # Sill height as a fraction of the way from Z_MID to Z_SPINE.
 R_SILL = pchip([(0.0, 0.707), (2.0, 0.72), (2.7, 0.90), (5.6, 0.88),
-                (6.4, 0.72), (13.53, 0.707)])
+                (6.4, 0.74), (7.2, 0.80), (11.0, 0.80), (12.6, 0.74),
+                (13.53, 0.707)])
 # Intake trunk: half-width, bottom, height of the widest line.
 TR_W = pchip([(3.7, 0.725), (4.45, 0.725), (5.5, 0.72), (7.5, 0.71), (10.0, 0.69)])
 TR_BOT = pchip([(3.7, -1.20), (4.45, -1.15), (6.0, -1.05), (10.4, -0.99)])
@@ -490,6 +492,25 @@ def upper_half(x):
     k_ccv = (s[0] + 0.34 * (yu - s[0]), zu + 0.10 * (s[1] - zu))
     su = resample(conic(s, (yu, zu), lerp2(k_cvx, k_ccv, m),
                         lerp(0.707, 0.62, m), 24), [0.0, 0.27, 0.54, 0.8, 1.0])
+    # Behind the canopy the body is a slab-sided box with a rounded top: a
+    # steep wall down from the shoulder, a tight fillet, then the flat wing
+    # root or aft shelf out to the edge (USAF in-flight photos from above).
+    box = smoothstep(2.7, 3.7, x)
+    if box > 0.0:
+        ya = max(s[0] + 0.05, W_BODY(x) + 0.04)
+        shelf = smoothstep(0.10, 0.35, yu - ya)
+        # fillet radius: tight beside the cockpit, broad over the wing where
+        # the body flows into the wing in a soft S
+        rmax = lerp(0.20, 0.38, smoothstep(5.6, 7.4, x) * (1 - smoothstep(11.0, 12.4, x)))
+        rf = min(rmax, 0.55 * max(yu - ya, 0.0), 0.7 * max(s[1] - zu, 0.01))
+        pa = (ya + 0.03, zu + rf + 0.012)
+        pb = (ya + 0.03 + rf, zu + 0.012)
+        pm = (ya + 0.03 + 0.32 * rf, zu + 0.32 * rf + 0.012)
+        boxy = [s, pa, pm, pb, (yu, zu)]
+        cvx = resample(conic(s, (yu, zu), k_cvx, 0.707, 24),
+                       [0.0, 0.27, 0.54, 0.8, 1.0])
+        tgt = [lerp2(p, q, shelf) for p, q in zip(cvx, boxy)]
+        su = [lerp2(p, q, box) for p, q in zip(su, tgt)]
     return ts_pts + su[1:]
 
 
@@ -570,6 +591,8 @@ class Cage:
         self.parts = {}  # part -> list of (keys, material)
         self.creases = {}  # part -> list of (key, key, value)
         self.corners = set()  # keys of vertices kept sharp in every part
+        self.ring_x = []  # station of each ring
+        self.cowl_arc = {}  # cowl key -> arc length from the keel
 
     def face(self, part, keys, mat="paint_light"):
         self.parts.setdefault(part, []).append((tuple(keys), mat))
@@ -600,6 +623,7 @@ def _lip_rake(z):
 def build_airframe_cage():
     cg = Cage()
     xs, wing_st, fin_st = build_stations()
+    cg.ring_x = list(xs)
     n = len(xs)
 
     def near(v):
@@ -633,7 +657,7 @@ def build_airframe_cage():
                     hh = kk if kk < NH else NR - 1 - kk
                     if hh == I_C:
                         return rk(i + 1, kk)
-                    return ("w", hh - I_C, 1 if kk < NH else -1)
+                    return ("wd", hh - I_C, 1 if kk < NH else -1)
                 cg.face("airframe", [rk(i, k), rk(i, k2), wk(k2), wk(k)])
                 continue
             if (lo_h, hi_h) == (I_U, I_L) and i_lefh <= i < i_flph:
@@ -660,7 +684,7 @@ def build_airframe_cage():
 
     # sharp LEX and shelf edge, crisp canopy rail
     for i in range(n - 1):
-        v = 0.75 * smoothstep(1.8, 3.2, xs[i]) * (1 - smoothstep(12.8, 13.4, xs[i]))
+        v = 0.75 * smoothstep(2.7, 3.5, xs[i]) * (1 - smoothstep(12.8, 13.4, xs[i]))
         if v > 0.01 and not (i_w0 <= i < i_w1):
             for s in (1, -1):
                 for h in (I_U, I_L):
@@ -722,12 +746,25 @@ def _build_intake(cg, xs, i_div):
             b = (a + 1) % len(la)
             cg.face(part, [la[a], la[b], lb[b], lb[a]], mat)
 
+    def arcs(tag):
+        for side in (1, -1):
+            chain = [(tag, "k", side)] + [(tag, "o", j, side) for j in range(1, nseg + 1)]
+            a = abs(cg.pos[chain[-1]][1])
+            cg.cowl_arc[chain[-1]] = a
+            for u, v in zip(chain[-2::-1], chain[:0:-1]):
+                a += math.dist(cg.pos[u][1:], cg.pos[v][1:])
+                cg.cowl_arc[u] = a
+            for j in range(1, len(COWL_TOP_T)):
+                cg.cowl_arc[(tag, "t", j, side)] = a
+
     x_div = xs[i_div]
     xm = 0.5 * (X_LIP + x_div)
     put("ln", lambda z: X_LIP + _lip_rake(z), loop_pts(X_LIP, t_lip * 0.5))
     put("c0", lambda z: X_LIP + 0.05 + _lip_rake(z), loop_pts(X_LIP))
     put("c1", lambda z: xm + 0.45 * _lip_rake(z), loop_pts(xm))
     put("d0", lambda z: X_LIP + 0.06 + _lip_rake(z), loop_pts(X_LIP, t_lip))
+    for tag in COWL_TAGS:
+        arcs(tag)
     # diverter wedge line: plate top and forebody belly meet at x_div
     _, tp, _ = loop_pts(x_div)
     belly = resample(_belly_arc(x_div), ts)
@@ -738,10 +775,10 @@ def _build_intake(cg, xs, i_div):
             q = tp[j - 1]
             zb = belly[j][1]
             y = max(q[0], 0.035) if j == nt else q[0]
-            cg.pos[("w", j, side)] = (x_div, y * side, 0.5 * (q[1] + zb))
+            cg.pos[("wd", j, side)] = (x_div, y * side, 0.5 * (q[1] + zb))
     c_r, c_l = rkey(i_div, I_C, 1), rkey(i_div, I_C, -1)
-    join = ([c_r] + [("w", j, 1) for j in range(1, nt + 1)]
-            + [("w", j, -1) for j in range(nt, 0, -1)] + [c_l]
+    join = ([c_r] + [("wd", j, 1) for j in range(1, nt + 1)]
+            + [("wd", j, -1) for j in range(nt, 0, -1)] + [c_l]
             + [rkey(i_div, I_C + j, -1) for j in range(1, nseg + 1)]
             + [rkey(i_div, I_C + j, 1) for j in range(nseg, 0, -1)])
     strip("airframe", loop("c0"), loop("c1"))
@@ -929,6 +966,239 @@ def _build_fin(cg, fin_st):
 # Blender objects
 # ==========================================================================
 
+# --------------------------------------------------------------------------
+# Texture atlas: the skin unrolled into paint space (metres)
+# --------------------------------------------------------------------------
+
+_ARC_CACHE = {}
+
+
+def ring_arcs(x):
+    """Arc lengths round the half ring at station x: from the top centre
+    (per vertex), from the keel (per vertex), and the ring points."""
+    key = round(x, 4)
+    hit = _ARC_CACHE.get(key)
+    if hit is None:
+        pts = [(p[1], p[2]) for p in ring_half(x)]
+        top = [pts[0][0]]
+        for h in range(1, NH):
+            top.append(top[-1] + math.dist(pts[h - 1], pts[h]))
+        bot = [0.0] * NH
+        bot[NH - 1] = pts[NH - 1][0]
+        for h in range(NH - 2, -1, -1):
+            bot[h] = bot[h + 1] + math.dist(pts[h + 1], pts[h])
+        hit = _ARC_CACHE[key] = (top, bot, pts)
+    return hit
+
+
+STATIONS = []
+
+
+def ring_arcs_at(x):
+    """ring_arcs interpolated between the cage stations, the way the UVs of
+    a cage face interpolate, so painted lines land where they are meant."""
+    if not STATIONS:
+        STATIONS.extend(build_stations()[0])
+    xs = STATIONS
+    x = min(max(x, xs[0]), xs[-1])
+    i = max(j for j in range(len(xs) - 1) if xs[j] <= x)
+    t = (x - xs[i]) / (xs[i + 1] - xs[i])
+    a, b = ring_arcs(xs[i]), ring_arcs(xs[i + 1])
+    return ([lerp(p, q, t) for p, q in zip(a[0], b[0])],
+            [lerp(p, q, t) for p, q in zip(a[1], b[1])],
+            [lerp2(p, q, t) for p, q in zip(a[2], b[2])])
+
+
+def ring_edge_y(x):
+    """Plan half-width of the upper and lower skin at station x."""
+    _, _, pts = ring_arcs_at(x)
+    return pts[I_U][0], pts[I_L][0]
+
+
+def _interp_arc(pts, arcs, idxs, val, comp):
+    for a, b in zip(idxs[:-1], idxs[1:]):
+        va, vb = pts[a][comp], pts[b][comp]
+        if (va - val) * (vb - val) <= 0 and abs(vb - va) > 1e-9:
+            return lerp(arcs[a], arcs[b], (val - va) / (vb - va))
+    return arcs[idxs[-1]]
+
+
+def v_top(x, y):
+    """Top-island coordinate of the plan point (x, y), signed like y."""
+    top, _, pts = ring_arcs_at(x)
+    ay = abs(y)
+    if ay >= pts[I_U][0]:
+        v = top[I_U] + ay - pts[I_U][0]
+    else:
+        v = _interp_arc(pts, top, list(range(I_U, -1, -1)), ay, 0)
+    return math.copysign(v, y) if y else v
+
+
+def v_top_z(x, z):
+    """Top-island coordinate (unsigned) of the body side at height z."""
+    top, _, pts = ring_arcs_at(x)
+    return _interp_arc(pts, top, list(range(I_U, I_S - 3, -1)), z, 1)
+
+
+def v_bot(x, y):
+    """Bottom-island coordinate (mirrored) of the plan point (x, |y|)."""
+    _, bot, pts = ring_arcs_at(x)
+    ay = abs(y)
+    if ay >= pts[I_L][0]:
+        return bot[I_L] + ay - pts[I_L][0]
+    return _interp_arc(pts, bot, list(range(NH - 1, I_L - 1, -1)), ay, 0)
+
+
+class Atlas:
+    """Square atlas: top island (both sides), mirrored bottom island below
+    it, fin sides in the top island's free forward corners, stabilators in
+    the free aft corners."""
+    margin = 0.10
+    x0 = 0.30
+    fin_x0, fin_v0, fin_z0 = 10.75, 2.05, 0.60
+    stab_dv_top, stab_dv_bot = 1.30, 1.05
+
+    def __init__(self):
+        xs = [X_LEXJ + (X_TE - X_LEXJ) * i / 40 for i in range(41)]
+        wing_top = max(abs(v_top(x, HALF_SPAN)) for x in xs)
+        wing_bot = max(v_bot(x, HALF_SPAN) for x in xs)
+        fin_top = self.fin_v0 + FIN_Z1 + 0.05 - self.fin_z0
+        self.h_top = max(wing_top, fin_top, HT_Y1 + self.stab_dv_top) + self.margin
+        self.h_bot = max(wing_bot, HT_Y1 + self.stab_dv_bot) + self.margin
+        self.bot_y0 = 2 * self.h_top + self.margin
+        height = self.bot_y0 + self.h_bot + 0.45
+        width = self.x0 + LEN_RADOME_TO_NOZZLE + 0.35
+        self.size_m = max(width, height)
+        self.swatch_m = (0.35, self.bot_y0 + self.h_bot + 0.25)
+
+    def top_m(self, x, v):
+        return (x + self.x0, self.h_top - v)
+
+    def bot_m(self, x, v):
+        return (x + self.x0, self.bot_y0 + abs(v))
+
+    def fin_m(self, x, z, side):
+        return self.top_m(x - self.fin_x0, side * (self.fin_v0 + z - self.fin_z0))
+
+    def stab_top_m(self, x, y):
+        return self.top_m(x, math.copysign(abs(y) + self.stab_dv_top, y))
+
+    def stab_bot_m(self, x, y):
+        return self.bot_m(x, abs(y) + self.stab_dv_bot)
+
+    def uv(self, m):
+        return (m[0] / self.size_m, 1.0 - m[1] / self.size_m)
+
+
+ATLAS = None  # built in build(), once all dimensions exist
+TEX_SIZE = 4096  # 0 disables the painted livery
+TEX_OUT = None  # directory for the texture PNGs
+PAINTED = ("paint_light", "radome")
+COWL_TAGS = ("c0", "c1", "ln")
+
+
+def paint_mat():
+    return "paint" if TEX_SIZE else "paint_light"
+
+
+def face_island(cg, fk, mat):
+    """Atlas island of a painted cage face, or None."""
+    if mat not in PAINTED:
+        return None
+    tags = {k[0] for k in fk}
+    if "f" in tags:
+        return ("fin", next(k[1] for k in fk if k[0] == "f"))
+    if "w" in tags:
+        return "top" if any(k[0] == "w" and k[4] for k in fk) else "bottom"
+    if "wd" in tags or any(k[0] in COWL_TAGS and k[1] == "t" for k in fk):
+        return "slot"
+    if tags & set(COWL_TAGS):
+        return "bottom"
+    hs = [(k[2] if k[2] < NH else NR - 1 - k[2]) for k in fk if k[0] == "r"]
+    if min(hs) < I_L:
+        return "top"
+    rx = [cg.ring_x[k[1]] for k in fk if k[0] == "r"]
+    if min(hs) >= I_C and min(rx) >= X_LIP - 1e-6 and max(rx) < X_DIV - 1e-6:
+        return "slot"
+    return "bottom"
+
+
+def key_uv(cg, island, k):
+    p = cg.pos[k]
+    if island == "slot":
+        return ATLAS.uv(ATLAS.swatch_m)
+    if island[0] == "fin":
+        return ATLAS.uv(ATLAS.fin_m(p[0], p[2], island[1]))
+    if k[0] == "nose":
+        v = 0.0
+    elif k[0] == "r":
+        h, side = (k[2], 1) if k[2] < NH else (NR - 1 - k[2], -1)
+        top, bot, _ = ring_arcs(cg.ring_x[k[1]])
+        v = side * top[h] if island == "top" else bot[h]
+    elif k[0] == "w":
+        v = v_top(p[0], p[1]) if island == "top" else v_bot(p[0], p[1])
+    else:  # cowl: arc from the keel along its lower chain
+        v = cg.cowl_arc[k]
+    return ATLAS.uv(ATLAS.top_m(p[0], v) if island == "top" else ATLAS.bot_m(p[0], v))
+
+
+def planar_uv(ob, fn):
+    """UVs for a finished part: fn(station point, faces_up) -> uv."""
+    me = ob.data
+    uvl = me.uv_layers.new(name="UVMap")
+    for poly in me.polygons:
+        up = poly.normal.z > 0
+        for li in poly.loop_indices:
+            co = me.vertices[me.loops[li].vertex_index].co
+            uvl.data[li].uv = fn((co.y + X_CG, -co.x, co.z + Z_CG), up)
+
+
+def make_paint_textures(out_dir=None):
+    """Paint the atlas and wire it into the 'paint' material."""
+    import importlib
+    import numpy as np
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    f16_paint = importlib.import_module("f16_paint")
+    base, normal, orm = f16_paint.paint(sys.modules[__name__], ATLAS, TEX_SIZE)
+    imgs = {}
+    for name, arr, cs in (("f16c_base", base, "sRGB"), ("f16c_normal", normal, "Non-Color"),
+                          ("f16c_orm", orm, "Non-Color")):
+        img = bpy.data.images.new(name, TEX_SIZE, TEX_SIZE, alpha=False)
+        img.colorspace_settings.name = cs
+        rgba = np.ones((TEX_SIZE, TEX_SIZE, 4), np.float32)
+        a = arr[::-1]
+        if cs == "sRGB":  # image buffers are scene linear
+            a = np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)
+        rgba[..., :3] = a
+        img.pixels.foreach_set(rgba.ravel())
+        img.file_format = "PNG"
+        if out_dir:
+            img.filepath_raw = os.path.join(out_dir, name + ".png")
+            img.save()
+        img.pack()
+        imgs[name] = img
+    m = bpy.data.materials.new("paint")
+    m.use_nodes = True
+    nt = m.node_tree
+    bsdf = nt.nodes.get("Principled BSDF")
+    tb = nt.nodes.new("ShaderNodeTexImage")
+    tb.image = imgs["f16c_base"]
+    nt.links.new(tb.outputs["Color"], bsdf.inputs["Base Color"])
+    to = nt.nodes.new("ShaderNodeTexImage")
+    to.image = imgs["f16c_orm"]
+    sep = nt.nodes.new("ShaderNodeSeparateColor")
+    nt.links.new(to.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
+    nt.links.new(sep.outputs["Blue"], bsdf.inputs["Metallic"])
+    tn = nt.nodes.new("ShaderNodeTexImage")
+    tn.image = imgs["f16c_normal"]
+    nm = nt.nodes.new("ShaderNodeNormalMap")
+    nm.inputs["Strength"].default_value = 1.0
+    nt.links.new(tn.outputs["Color"], nm.inputs["Color"])
+    nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
+    MATS["paint"] = m
+
+
 MATS = {}
 RIG = {}
 SUBDIV = 2
@@ -956,7 +1226,7 @@ def material(name, color, rough=0.5, metal=0.0, transmission=0.0, ior=1.45,
 
 
 def make_materials():
-    material("paint_light", (0.17, 0.185, 0.20), rough=0.5)
+    material("paint_light", (0.34, 0.37, 0.38), rough=0.55)
     material("paint_dark", (0.075, 0.085, 0.095), rough=0.5)
     material("radome", (0.14, 0.15, 0.16), rough=0.45)
     material("canopy", (0.93, 0.80, 0.55), rough=0.02, transmission=1.0, ior=1.5)
@@ -973,6 +1243,7 @@ def make_materials():
     material("tyre", (0.015, 0.015, 0.015), rough=0.85)
     material("missile", (0.62, 0.63, 0.62), rough=0.45)
     material("pitot", (0.55, 0.55, 0.55), rough=0.3, metal=1.0)
+    material("lamp", (0.9, 0.9, 0.85), rough=0.1, emission=(0.5, 0.5, 0.45))
     material("light_red", (0.8, 0.02, 0.02), rough=0.2, emission=(0.6, 0, 0))
     material("light_green", (0.02, 0.8, 0.05), rough=0.2, emission=(0, 0.5, 0))
 
@@ -1000,9 +1271,14 @@ def cage_to_objects(cg, root):
         bm = bmesh.new()
         vl = bm.verts.layers.float.new("crease_vert")
         cl = bm.edges.layers.float.new("crease_edge")
+        uvl = bm.loops.layers.uv.new("UVMap")
         bv = [bm.verts.new(to_model(cg.pos[k])) for k in keys]
+        bm.verts.index_update()
         mats = []
         for fk, mat in faces:
+            island = face_island(cg, fk, mat) if TEX_SIZE else None
+            if island is not None:
+                mat = "paint"
             if mat not in mats:
                 mats.append(mat)
             try:
@@ -1011,6 +1287,9 @@ def cage_to_objects(cg, root):
                 continue
             f.material_index = mats.index(mat)
             f.smooth = True
+            if island is not None:
+                for lp in f.loops:
+                    lp[uvl].uv = key_uv(cg, island, keys[lp.vert.index])
         for k in cg.corners:
             if k in index:
                 bv[index[k]][vl] = 1.0
@@ -1159,9 +1438,13 @@ HT_Y0, HT_Y1 = 1.20, 2.79  # stabilator root (inside the shelf edge) and tip
 HT_ANHEDRAL = math.radians(10.0)
 
 
+def stab_le(y):
+    return 11.93 + (abs(y) - 1.255) * TAN_LE
+
+
 def build_stabilators(root):
     y0, y1, z0, x_te = HT_Y0, HT_Y1, -0.09, 13.86
-    x_le_root = 11.93 - (1.255 - y0) * TAN_LE
+    x_le_root = stab_le(y0)
 
     def p(x, y):
         return (x, y, z0 - (y - y0) * math.tan(HT_ANHEDRAL))
@@ -1174,7 +1457,9 @@ def build_stabilators(root):
         if sgn < 0:
             part = mirror_y(part)
         ob = new_object(f"stabilator_{side}", root)
-        build_mesh(ob, *part, ["paint_light"], smooth_angle=35)
+        build_mesh(ob, *part, [paint_mat()], smooth_angle=35)
+        planar_uv(ob, lambda q, up: ATLAS.uv(ATLAS.stab_top_m(q[0], q[1]) if up
+                                             else ATLAS.stab_bot_m(q[0], q[1])))
         a, b = Vector(p(12.90, y0)), Vector(p(12.90, y1))
         a.y *= sgn
         b.y *= sgn
@@ -1198,26 +1483,42 @@ def build_ventrals(root):
 
 
 def build_nozzle(root):
+    """Variable nozzle: 12 divergent flaps with seals between, convergent
+    throat inside, flame holder and turbine cone at the bottom."""
     x0 = X_FUS_END - 0.03
     ln = LEN_RADOME_TO_NOZZLE - x0
-    n = 72
+    n_flap, per = 12, 8
+    n = n_flap * per
 
-    def ring(t, r, ripple):
+    def ring(t, r, petal):
         out = []
         for k in range(n):
-            a = 2 * math.pi * k / n
-            rr = r * (1 + ripple * 0.010 * math.cos(18 * a) * min(1.0, t / 0.3))
+            a = 2 * math.pi * (k + 0.5) / n
+            seal = (k % per) >= per - 2
+            rr = r - (0.012 * petal if seal else 0.0)
             out.append((x0 + t, rr * math.cos(a), rr * math.sin(a)))
         return out
 
-    rings = [ring(t, r, 1) for t, r in
-             [(0.0, 0.555), (0.22, 0.55), (0.50, 0.52), (ln, 0.46)]]
-    rings += [ring(t, r, 0) for t, r in
-              [(ln - 0.01, 0.435), (0.60, 0.42), (0.20, 0.40)]]
+    outer = [(0.0, 0.552, 0), (0.10, 0.548, 0), (0.105, 0.530, 0),
+             (0.13, 0.530, 0), (0.135, 0.545, 1), (0.45, 0.520, 1),
+             (ln - 0.02, 0.452, 1), (ln, 0.444, 1)]
+    inner = [(ln, 0.432, 1), (0.52, 0.365, 1), (0.50, 0.360, 0),
+             (0.30, 0.42, 0), (0.06, 0.47, 0)]
+    rings = [ring(*q) for q in outer + inner]
+    no = len(outer)
     v, f, m = loft(rings, close_end=True,
-                   ring_mats=lambda i, j: 0 if i < 3 else 1, cap_mats=(0, 1))
+                   ring_mats=lambda i, j: 0 if i < no - 1 else 1, cap_mats=(0, 1))
+    cone = lathe([(0.07, 0.30), (0.10, 0.20), (0.42, 0.0)], (x0, 0, 0),
+                 (1, 0, 0), n=24, close_start=False, close_end=False, mat=1)
+    spokes = []
+    for k in range(8):
+        a = 2 * math.pi * k / 8
+        d = Vector((0, math.cos(a), math.sin(a)))
+        spokes.append(lathe([(0.0, 0.018), (0.25, 0.018)],
+                            Vector((x0 + 0.12, 0, 0)) + d * 0.21, d, n=6, mat=1))
+    v, f, m = merge((v, f, m), cone, *spokes)
     ob = new_object("nozzle", root)
-    build_mesh(ob, v, f, m, ["nozzle", "nozzle_inner"], smooth_angle=40)
+    build_mesh(ob, v, f, m, ["nozzle", "nozzle_inner"], smooth_angle=30)
 
 
 def build_pitot(root):
@@ -1299,30 +1600,199 @@ def strut(name, top, bottom, r, root, mat="gear_white"):
     build_mesh(ob, v, f, m, [mat], smooth_angle=50)
 
 
+def prism(outline, y0, y1, place=None):
+    """Extrude an (x, z) outline from y0 to y1; place maps each point."""
+    n = len(outline)
+    verts = [(q[0], y0, q[1]) for q in outline] + [(q[0], y1, q[1]) for q in outline]
+    if place:
+        verts = [tuple(place(Vector(q))) for q in verts]
+    faces = [[i, (i + 1) % n, n + (i + 1) % n, n + i] for i in range(n)]
+    faces += [list(range(n - 1, -1, -1)), list(range(n, 2 * n))]
+    return verts, faces, [0] * len(faces)
+
+
+def part(name, root, geo, mats, smooth_angle=30):
+    ob = new_object(name, root)
+    build_mesh(ob, *geo, mats, smooth_angle=smooth_angle)
+    return ob
+
+
+def rod(a, b, r, n=12, mat=0):
+    a, b = Vector(a), Vector(b)
+    return lathe([(0.0, r), ((b - a).length, r)], a, b - a, n=n, mat=mat)
+
+
 def build_gear(root):
+    """Landing gear, down and locked, with the doors open. The wells are
+    not cut into the skin; in flight the gear objects are simply hidden."""
+    mats = ["gear_white", "chrome", "tyre", "lamp"]
+    # ---- nose gear -------------------------------------------------------
     r_nose = 0.23  # 18 x 5.5 tyre
     zc = Z_CONTACT_NOSE + r_nose
-    strut("nose_strut", (NOSE_X, 0, TR_BOT(NOSE_X) + 0.04),
-          (NOSE_X, 0, zc + 0.12), 0.055, root)
-    strut("nose_oleo", (NOSE_X, 0, zc + 0.30), (NOSE_X + 0.05, 0, zc), 0.035,
-          root, mat="chrome")
-    for sgn in (1, -1):
-        strut(f"nose_fork_{'r' if sgn > 0 else 'l'}",
-              (NOSE_X + 0.05, 0.10 * sgn, zc + 0.18),
-              (NOSE_X + 0.05, 0.10 * sgn, zc), 0.02, root)
-    wheel("nose_wheel", (NOSE_X + 0.05, 0, zc), 0.14, r_nose, 0.11, root)
+    ax = NOSE_X + 0.06
+    top = (NOSE_X - 0.06, 0, TR_BOT(NOSE_X) + 0.05)
+    knee = (NOSE_X + 0.01, 0, zc + 0.46)
+    geo = merge(
+        rod(top, knee, 0.055, 16),
+        rod(knee, (ax - 0.01, 0, zc + 0.16), 0.036, 14, mat=1),
+        rod((ax - 0.01, 0, zc + 0.20), (ax - 0.01, 0, zc + 0.10), 0.05, 14),
+        rod((ax, -0.115, zc), (ax, 0.115, zc), 0.028, 10, mat=1),
+        # fork arms
+        rod((ax - 0.01, 0.0, zc + 0.14), (ax, 0.10, zc + 0.02), 0.024, 8),
+        rod((ax - 0.01, 0.0, zc + 0.14), (ax, -0.10, zc + 0.02), 0.024, 8),
+        # torque links
+        rod((NOSE_X + 0.03, 0, zc + 0.44), (NOSE_X + 0.19, 0, zc + 0.31), 0.016, 6),
+        rod((NOSE_X + 0.19, 0, zc + 0.31), (ax + 0.02, 0, zc + 0.17), 0.016, 6),
+        # drag brace up into the well
+        rod((NOSE_X - 0.01, 0, zc + 0.52), (NOSE_X + 0.62, 0, TR_BOT(NOSE_X + 0.6) + 0.03),
+            0.026, 8),
+        # steering collar
+        rod((NOSE_X - 0.005, 0, zc + 0.50), (NOSE_X + 0.012, 0, zc + 0.42), 0.068, 14))
+    part("nose_gear", root, geo, mats, 40)
+    wheel("nose_wheel", (ax, 0, zc), 0.14, r_nose, 0.11, root)
+    # door on the right side with landing and taxi lights
+    zt = TR_BOT(NOSE_X) + 0.02
+    door = prism([(NOSE_X - 0.52, zt), (NOSE_X + 0.72, zt + 0.03),
+                  (NOSE_X + 0.72, zt - 0.36), (NOSE_X + 0.50, zt - 0.47),
+                  (NOSE_X - 0.38, zt - 0.47), (NOSE_X - 0.52, zt - 0.36)],
+                 0.185, 0.20)
+    lamps = merge(*[lathe([(0.0, 0.0), (0.004, 0.052), (0.05, 0.058), (0.09, 0.03)],
+                          (NOSE_X - 0.50, 0.13, zt - dz), (1, 0, 0), n=14, mat=3)
+                    for dz in (0.16, 0.30)])
+    part("nose_gear_door", root, merge(door, lamps), mats, 30)
+    # ---- main gear -------------------------------------------------------
     r_main = 0.35  # 27.75 x 8.75 tyre
     zc = Z_CONTACT_MAIN + r_main
     for side, sgn in (("r", 1), ("l", -1)):
-        hub = (MAIN_X, (MAIN_Y - 0.16) * sgn, zc)
-        strut(f"main_strut_{side}", (MAIN_X - 0.15, 0.62 * sgn, -0.80), hub,
-              0.07, root)
-        strut(f"main_brace_{side}", (MAIN_X + 0.45, 0.60 * sgn, -0.85),
-              (MAIN_X + 0.02, (MAIN_Y - 0.22) * sgn, zc + 0.35), 0.035, root)
-        strut(f"main_axle_{side}", hub, (MAIN_X, (MAIN_Y + 0.02) * sgn, zc),
-              0.04, root, mat="chrome")
-        wheel(f"main_wheel_{side}", (MAIN_X, MAIN_Y * sgn, zc), 0.22, r_main,
-              0.18, root)
+        def m(q):
+            return (q[0], q[1] * sgn, q[2])
+        yw = MAIN_Y
+        piv = m((MAIN_X - 0.10, 0.60, -0.80))
+        low = m((MAIN_X, yw - 0.21, zc + 0.06))
+        mid = lerp2(piv[1:], low[1:], 0.55)
+        midp = (lerp(piv[0], low[0], 0.55), mid[0], mid[1])
+        geo = merge(
+            rod(piv, midp, 0.065, 16),
+            rod(midp, low, 0.045, 14, mat=1),
+            rod(m((MAIN_X, yw - 0.26, zc)), m((MAIN_X, yw + 0.02, zc)), 0.045, 12, mat=1),
+            rod(m((MAIN_X, yw - 0.24, zc + 0.10)), m((MAIN_X, yw - 0.24, zc - 0.02)), 0.06, 12),
+            # drag brace running forward to the trunk
+            rod(m((MAIN_X - 0.95, 0.58, -0.93)), m((MAIN_X - 0.02, yw - 0.33, zc + 0.30)),
+                0.032, 10),
+            # side brace and retraction actuator
+            rod(m((MAIN_X + 0.05, 0.30, -0.96)), midp, 0.028, 8),
+            rod(m((MAIN_X + 0.42, 0.56, -0.86)), m((MAIN_X + 0.03, yw - 0.38, zc + 0.42)),
+                0.024, 8),
+            # torque links
+            rod(midp, m((MAIN_X + 0.17, yw - 0.36, zc + 0.30)), 0.016, 6),
+            rod(m((MAIN_X + 0.17, yw - 0.36, zc + 0.30)), m((MAIN_X + 0.02, yw - 0.23, zc + 0.10)),
+                0.016, 6),
+            # brake stack
+            rod(m((MAIN_X, yw - 0.17, zc)), m((MAIN_X, yw - 0.10, zc)), 0.15, 20))
+        part(f"main_gear_{side}", root, geo, mats, 40)
+        wheel(f"main_wheel_{side}", (MAIN_X, yw * sgn, zc), 0.22, r_main, 0.18, root)
+        # forward door: hinged along the trunk chine, hanging down and out
+        hinge = Vector((0.0, 0.66, -0.90))
+        ca, sa = math.cos(math.radians(62)), math.sin(math.radians(62))
+
+        def place(q, hinge=hinge, ca=ca, sa=sa, sgn=sgn):
+            d, t = -q.z, q.y  # distance down the door, thickness
+            return Vector((q.x, (hinge.y + d * ca + t * sa) * sgn,
+                           hinge.z - d * sa + t * ca))
+        door = prism([(MAIN_X - 1.05, 0.0), (MAIN_X + 0.30, 0.0),
+                      (MAIN_X + 0.30, -0.40), (MAIN_X + 0.05, -0.56),
+                      (MAIN_X - 0.80, -0.56), (MAIN_X - 1.05, -0.36)],
+                     -0.008, 0.008, place)
+        part(f"main_gear_door_{side}", root, door, mats, 30)
+
+
+PYLONS = [  # name, span station, length, depth, chord offset from the LE
+    ("pylon_4_6", 1.80, 2.45, 0.27, 0.30),
+    ("pylon_3_7", 3.05, 1.80, 0.23, 0.22),
+]
+
+
+def build_pylons(root):
+    for name, y, ln, dp, off in PYLONS:
+        x0 = wing_le(y) + off
+        zt = wing_point(y, 0.4, False)[2] + 0.015
+        outline = [(x0, zt), (x0 + ln, zt), (x0 + ln + 0.10, zt - 0.05),
+                   (x0 + ln - 0.18, zt - dp), (x0 + 0.50, zt - dp),
+                   (x0 + 0.10, zt - 0.55 * dp)]
+        for side, sgn in (("r", 1), ("l", -1)):
+            def place(q, y=y, sgn=sgn, x0=x0, ln=ln):
+                # plan-view taper to a sharp nose and tail
+                f = (q.x - x0) / ln
+                k = min(1.0, 0.25 + 4.0 * f, 0.25 + 5.0 * (1.02 - f))
+                return Vector((q.x, (y + q.y * max(k, 0.2)) * sgn, q.z))
+            part(f"{name}_{side}", root, prism(outline, -0.042, 0.042, place),
+                 ["paint_light"], 40)
+    # LAU-129 rails on stations 2 and 8
+    y = 3.99
+    x0 = wing_le(y) - 0.55
+    zt = wing_point(y, 0.4, False)[2] + 0.01
+    for side, sgn in (("r", 1), ("l", -1)):
+        ad = prism([(x0 + 0.75, zt), (x0 + 1.95, zt), (x0 + 1.90, zt - 0.07),
+                    (x0 + 0.85, zt - 0.07)], (y - 0.03) * sgn, (y + 0.03) * sgn)
+        rail = prism([(x0, zt - 0.07), (x0 + 2.62, zt - 0.07), (x0 + 2.62, zt - 0.15),
+                      (x0 + 0.12, zt - 0.15), (x0, zt - 0.11)],
+                     (y - 0.045) * sgn, (y + 0.045) * sgn)
+        part(f"launcher_2_8_{side}", root, merge(ad, rail), ["paint_light"], 40)
+
+
+def build_details(root):
+    """Probes, antennas, intake strut, hook, lights and static wicks."""
+    mats = ["paint_light", "pitot", "paint_dark", "lamp", "light_red",
+            "light_green", "intake_inner"]
+    geo = []
+    # angle-of-attack probes on the radome's aft edge, both sides
+    for sgn in (1, -1):
+        x = X_RADOME + 0.10
+        y = W_BODY(x) * sgn
+        geo.append(lathe([(0.0, 0.016), (0.035, 0.011), (0.085, 0.004)],
+                         (x, y * 0.985, Z_MID(x)), (-0.25, sgn, 0.0), n=10, mat=1))
+    # four IFF blades ahead of the windscreen
+    for yb in (-0.21, -0.07, 0.07, 0.21):
+        x = 2.30
+        zb = Z_SPINE(x) - 0.55 * (yb / max(Y_SILL(x), 0.1)) ** 2 * 0.12
+        geo.append(prism([(x, zb - 0.02), (x + 0.11, zb - 0.02), (x + 0.10, zb + 0.035),
+                          (x + 0.045, zb + 0.05)], yb - 0.006, yb + 0.006))
+    # UHF/VHF blades: spine and under the intake trunk
+    for (x, up, h, c) in ((7.55, 1, 0.20, 0.26), (5.55, -1, 0.17, 0.24),
+                          (7.30, -1, 0.15, 0.20)):
+        z0 = Z_SPINE(x) - 0.02 if up > 0 else TR_BOT(x) + 0.02
+        geo.append(prism([(x, z0), (x + c, z0), (x + c * 0.95, z0 + up * h),
+                          (x + c * 0.45, z0 + up * h)], -0.008, 0.008))
+    # inlet strut
+    zt, zb = cowl_top_z(X_LIP) - 0.03, TR_BOT(4.2) + 0.03
+    st = prism([(X_LIP + 0.36, zt), (X_LIP + 1.35, zt), (X_LIP + 1.35, zb + 0.06),
+                (X_LIP + 0.72, zb)], -0.016, 0.016)
+    geo.append((st[0], st[1], [6] * len(st[1])))
+    # arrestor hook between the ventral fins
+    geo.append(rod((11.15, 0, -0.71), (12.95, 0, -0.66), 0.03, 10, mat=2))
+    geo.append(prism([(12.90, -0.63), (13.08, -0.64), (13.10, -0.72),
+                      (12.92, -0.70)], -0.03, 0.03))
+    g2 = geo.pop()
+    geo.append((g2[0], g2[1], [2] * len(g2[1])))
+    # static wicks: wing tips, stabilators, fin
+    for sgn in (1, -1):
+        for y in (3.55, 3.95, 4.35):
+            pt = wing_point(y, 1.0, True)
+            geo.append(rod((pt[0] - 0.01, y * sgn, pt[2]),
+                           (pt[0] + 0.14, y * sgn, pt[2]), 0.004, 5, mat=2))
+        for y in (2.2, 2.6):
+            z = -0.09 - (y - HT_Y0) * math.tan(HT_ANHEDRAL)
+            geo.append(rod((13.85, y * sgn, z), (13.99, y * sgn, z), 0.004, 5, mat=2))
+    for z in (2.3, 2.75, 3.05):
+        x = fin_le(z) + fin_chord(z)
+        geo.append(rod((x - 0.01, 0, z), (x + 0.14, 0, z), 0.004, 5, mat=2))
+    # fin-tip and tail position lights
+    xt = fin_le(FIN_Z1) + fin_chord(FIN_Z1)
+    geo.append(lathe([(0.0, 0.022), (0.03, 0.02), (0.05, 0.0)], (xt - 0.01, 0, FIN_Z1 - 0.06),
+                     (1, 0, 0), n=10, close_start=False, close_end=False, mat=3))
+    # anti-collision light on the fin base fairing top is omitted (Block 50
+    # carries it on the fin tip cap).
+    part("details", root, merge(*geo), mats, 35)
 
 
 def _sill_z(x):
@@ -1376,7 +1846,11 @@ def build():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     MATS.clear()
     RIG.clear()
+    global ATLAS
+    ATLAS = Atlas()
     make_materials()
+    if TEX_SIZE:
+        make_paint_textures(TEX_OUT)
     root = bpy.data.objects.new("f16c", None)
     bpy.context.scene.collection.objects.link(root)
     cg, _ = build_airframe_cage()
@@ -1387,6 +1861,8 @@ def build():
     build_pitot(root)
     build_tip_stations(root)
     build_gear(root)
+    build_pylons(root)
+    build_details(root)
     build_cockpit(root)
     return root, apply_rig()
 
@@ -1548,15 +2024,20 @@ def parse_args(argv):
     ap.add_argument("--gpu", action="store_true")
     ap.add_argument("--subdiv", type=int, default=2)
     ap.add_argument("--no-ground", action="store_true")
+    ap.add_argument("--tex", type=int, default=4096,
+                    help="livery texture size in pixels, 0 for flat colours")
     return ap.parse_args(argv)
 
 
 def main():
-    global SUBDIV
+    global SUBDIV, TEX_SIZE, TEX_OUT
     args = parse_args(sys.argv[1:])
     SUBDIV = args.subdiv
-    _, rig = build()
+    TEX_SIZE = args.tex
     out = os.path.abspath(args.out)
+    os.makedirs(out, exist_ok=True)
+    TEX_OUT = out
+    _, rig = build()
     glb = export(out, rig)
     print(f"model: {stats()} triangles at subdivision {SUBDIV}, wrote {glb}")
     print(f"model: CG station {X_CG:.3f} m, MAC {MAC:.3f} m")
