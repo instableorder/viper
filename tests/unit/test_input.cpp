@@ -393,3 +393,52 @@ VIPER_TEST("flight: snapshot mid-flight resumes bit for bit") {
     fly_scripted(b, 6ULL * 400, 22ULL * 400);
     CHECK(a.world->state_hash() == b.world->state_hash());
 }
+
+VIPER_TEST("input: WinWing Orion 2 default profile (probe values from a real unit)") {
+    input::Bindings b;
+    std::vector<input::ParseError> errors;
+    CHECK(input::parse_bindings(flight::default_bindings_text(), b, errors));
+    input::Mapper m{flight::control_set()};
+    (void)m.set_bindings(b, fake_key);  // fake_key knows few key names: warnings expected
+    // The probe reported these devices (serials differ per unit; the profile matches by id).
+    input::DeviceInfo stick{"Winwing WINCTRL Orion Joystick Base Metal 2 + JGRIP-F16 + MFSSB",
+                            0x4098,
+                            0xbeaa,
+                            "7D38",
+                            "/dev/input/event259",
+                            6,
+                            42,
+                            1};
+    input::DeviceInfo throttle{"Winwing WINCTRL Orion Throttle Base II + TGRIP-F16",
+                               0x4098,
+                               0xbe68,
+                               "5487",
+                               "/dev/input/event19",
+                               8,
+                               79,
+                               0};
+    input::DeviceState ss{std::vector<double>(6, 0.0), std::vector<std::uint8_t>(42, 0), {0}};
+    input::DeviceState ts{std::vector<double>(8, 0.0), std::vector<std::uint8_t>(79, 0), {}};
+    std::vector<input::ConnectedDevice> devs{{&stick, &ss}, {&throttle, &ts}};
+    m.attach(devs);
+    input::KeyboardState kb{};
+    input::ControlFrame f;
+    // Stick full forward and right; throttle at the idle detent.
+    ss.axes[0] = 0.987;
+    ss.axes[1] = -0.975;
+    ts.axes[3] = 0.866;
+    ts.buttons[41] = 1;  // gear handle down
+    m.update(sim::kTickSeconds, kb, f);
+    CHECK(f.axes[flight::axis::kRoll] > 0.98 && f.axes[flight::axis::kPitch] < -0.97);
+    CHECK(f.axes[flight::axis::kThrottle] == 0.0);
+    CHECK(f.held[flight::action::kGearDown] == 1);
+    // Full afterburner.
+    ts.axes[3] = -0.976;
+    m.update(sim::kTickSeconds, kb, f);
+    CHECK(f.axes[flight::axis::kThrottle] > 0.97);
+    // Gear handle up.
+    ts.buttons[41] = 0;
+    ts.buttons[40] = 1;
+    m.update(sim::kTickSeconds, kb, f);
+    CHECK(f.held[flight::action::kGearUp] == 1 && f.held[flight::action::kGearDown] == 0);
+}
