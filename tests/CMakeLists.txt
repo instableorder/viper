@@ -101,6 +101,20 @@ add_test(NAME terrain_survey_nellis
           ${PROJECT_SOURCE_DIR}/tools/terrain/theatres/nellis-test-survey.csv)
 add_test(NAME terrain_bench COMMAND viper_terrain_tool ${PROJECT_SOURCE_DIR}/data/terrain/nellis-test bench)
 
+# --- Renderer -------------------------------------------------------------------
+# viper_image_diff compares the CI screenshots (lavapipe) with the reference
+# images in tests/render/golden. Update those when a change is meant to alter
+# the picture (tests/render/README.md).
+if(TARGET viper_stb)
+  add_executable(viper_image_diff render/image_diff.cpp)
+  target_link_libraries(viper_image_diff PRIVATE viper_stb)
+  viper_target(viper_image_diff)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # stb's PNG decoder trips GCC's flow analysis (tc16 in stbi__parse_png_file).
+    target_compile_options(viper_image_diff PRIVATE -Wno-maybe-uninitialized)
+  endif()
+endif()
+
 # --- First-playable flight (M7) -------------------------------------------------
 # A robot pilot takes off from Nellis 03L and lands on it through the same
 # commands the HOTAS sends, over the committed Nellis test theatre.

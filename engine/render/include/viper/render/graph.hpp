@@ -16,7 +16,6 @@
 #include <array>
 #include <cstdint>
 #include <functional>
-#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -71,7 +70,7 @@ public:
     // Start declaring the frame for a frame-in-flight slot whose fence has
     // been waited on: picks up that slot's timestamps from its last use.
     void begin(std::uint32_t slot);
-    void add_pass(std::string_view name, std::initializer_list<ImageUse> uses,
+    void add_pass(std::string_view name, std::vector<ImageUse> uses,
                   std::function<void(PassContext&)> record);
     // Record every declared pass with its barriers and timestamps.
     void execute(VkCommandBuffer cmd);
