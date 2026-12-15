@@ -254,7 +254,8 @@ def bake(cfg: dict, cfg_path: Path, out: Path, cache: sources.Cache, jobs: int, 
         "config_sha256": hashlib.sha256(cfg_path.read_bytes()).hexdigest(),
         "sources": [
             {"id": sid, "title": title, "url": url, "licence": lic,
-             "files": [r.__dict__ for r in recs.get(sid, [])] + image_recs.get(sid, [])}
+             "files": [r.__dict__ for r in sorted(recs.get(sid, []), key=lambda r: r.path)]
+             + image_recs.get(sid, [])}
             for sid, (title, url, lic) in SOURCE_INFO.items()
         ],
         "geoid": {"model": "GEOID18", "note": "h_ellipsoid = H_NAVD88 + N; NAD83(2011) treated as WGS-84"},
