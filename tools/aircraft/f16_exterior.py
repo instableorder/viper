@@ -340,7 +340,7 @@ def ridge_h(x):
 
 def ridge_dx(x):
     """Aft shear of the fin base fairing so it overhangs the nozzle."""
-    return 0.10 * smoothstep(12.2, X_FUS_END, x)
+    return 0.35 * smoothstep(12.6, X_FUS_END, x)
 
 
 def z_top(x):
@@ -482,7 +482,7 @@ def barrel(x):
     (_, zu), _ = edge_points(x)
     bar = smoothstep(5.9, 7.0, x) * (1 - smoothstep(12.7, 13.4, x))
     zcb = zu + 0.08
-    return bar, W_BODY(x) + 0.07, zcb, max(z_top(x) - zcb, 1e-4)
+    return bar, W_BODY(x) + lerp(0.07, 0.03, smoothstep(11.5, 13.4, x)), zcb, max(z_top(x) - zcb, 1e-4)
 
 
 def bar_end(x):
@@ -509,6 +509,9 @@ def upper_half(x):
     hump = smoothstep(5.9, 7.2, x) * (1 - smoothstep(12.0, 13.5, x))
     cz = max(cn * (1.0 - hump), 0.55 * hump)
     zc = zm + cz * (zs - zm)
+    # bubble canopy: the section is widest a little above the rail, so the
+    # glass leans out from the sill before it closes over the top
+    zc += 0.16 * cn * (1.0 - hump) * (zt - zs)
     # Behind the canopy the body is close to a barrel: a near-circular arc
     # from the spine down to the wing, centred just above the wing plane.
     # The ring vertices sit at equal angles on it, so the subdivided surface
@@ -522,7 +525,7 @@ def upper_half(x):
     b = max(zt - zc, 1e-4)
     ths = math.acos(min(max((zs - zc) / b, -0.999), 0.999))
     a = ys / max(math.sin(ths), 1e-3)
-    tt = [lerp(p, q, cn) for p, q in zip([0.32, 0.62, 0.84], [0.36, 0.70, 0.965])]
+    tt = [lerp(p, q, cn) for p, q in zip([0.32, 0.62, 0.84], [0.27, 0.54, 0.80])]
     tt = [lerp(p, q, bar) for p, q in zip(tt, [0.25, 0.50, 0.75])]
     ts_pts = [(a * math.sin(ths * t), zc + b * math.cos(ths * t))
               for t in [0.0] + tt + [1.0]]
@@ -727,7 +730,7 @@ def build_airframe_cage():
                 mat = "radome"
             if i_c0 <= i < i_c1 and (hi_h <= I_S or is_top):
                 part, mat = "canopy", "canopy"
-                if hi_h == I_S or i == i_b0 or i == i_c0:
+                if hi_h == I_S or i == i_b0:
                     mat = "canopy_frame"
             cg.face(part, [rk(i, k), rk(i, k2), rk(i + 1, k2), rk(i + 1, k)], mat)
     cg.pos[("nose",)] = (0.0, 0.0, Z_MID(0.0))
@@ -735,7 +738,7 @@ def build_airframe_cage():
         cg.face("airframe", [("nose",), rk(0, k + 1), rk(0, k)], "radome")
     for k in range(NR):  # aft rim; the nozzle closes it
         p = cg.pos[rk(n - 1, k)]
-        cg.pos[("rim", k)] = (p[0] + 0.02, p[1] * 0.88, p[2] * 0.88)
+        cg.pos[("rim", k)] = (p[0] + 0.02, p[1] * 0.94, p[2] * 0.94)
         cg.face("airframe", [rk(n - 1, k), rk(n - 1, k + 1),
                              ("rim", (k + 1) % NR), ("rim", k)], "nozzle_inner")
     cg.face("airframe", [("rim", k) for k in range(NR)], "nozzle_inner")
@@ -832,6 +835,8 @@ def _build_intake(cg, xs, i_div):
     put("ln", lambda z: X_LIP + _lip_rake(z), loop_pts(X_LIP, t_lip * 0.5))
     put("c0", lambda z: X_LIP + 0.05 + _lip_rake(z), loop_pts(X_LIP))
     put("c1", lambda z: xm + 0.45 * _lip_rake(z), loop_pts(xm))
+    xh = x_div - 0.16
+    put("c2", lambda z: xh + 0.12 * _lip_rake(z), loop_pts(xh))
     put("d0", lambda z: X_LIP + 0.06 + _lip_rake(z), loop_pts(X_LIP, t_lip))
     for tag in COWL_TAGS:
         arcs(tag)
@@ -852,7 +857,8 @@ def _build_intake(cg, xs, i_div):
             + [rkey(i_div, I_C + j, -1) for j in range(1, nseg + 1)]
             + [rkey(i_div, I_C + j, 1) for j in range(nseg, 0, -1)])
     strip("airframe", loop("c0"), loop("c1"))
-    strip("airframe", loop("c1"), join)
+    strip("airframe", loop("c1"), loop("c2"))
+    strip("airframe", loop("c2"), join)
     strip("airframe", loop("ln"), loop("c0"))
     strip("airframe", loop("d0"), loop("ln"), "intake_inner")
     # duct: stays inside the plate up to the slot end, then rises to the fan
@@ -1164,7 +1170,7 @@ ATLAS = None  # built in build(), once all dimensions exist
 TEX_SIZE = 4096  # 0 disables the painted livery
 TEX_OUT = None  # directory for the texture PNGs
 PAINTED = ("paint_light", "radome")
-COWL_TAGS = ("c0", "c1", "ln")
+COWL_TAGS = ("c0", "c1", "c2", "ln")
 
 
 def paint_mat():
