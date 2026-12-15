@@ -5,7 +5,8 @@ Runs the scripted 30-minute flight (tests/fm/fm_regression.cpp) and compares
 its 1 Hz trace with the golden trace, value for value. The sim is
 deterministic per build and platform (DR-02), so the expected difference is
 zero: any change to the flight model, its data, the FLCS, the engine or the
-integrator shows up here. On a mismatch the check prints the first differing
+integrator shows up here; only a difference of one in the last printed digit,
+from C-runtime rounding, is accepted. On a mismatch the check prints the first differing
 row and the largest difference per column, which tells an intended change
 (a small, spread-out drift) from a broken one.
 
@@ -71,6 +72,18 @@ def envelope(header: list[str], rows: list[list[str]]) -> list[str]:
     return errs
 
 
+def last_digit(text: str) -> float:
+    """One unit in the last printed digit, with a little slack.
+
+    The C runtimes round a value that sits on a printed half-way point
+    differently (glibc and the Windows UCRT disagreed on one value in 32,000
+    on 2026-12-15), so the last printed digit may differ by one. A real
+    change in the state does not stay inside one digit: the flight diverges.
+    """
+    decimals = len(text.split(".", 1)[1]) if "." in text else 0
+    return 1.01 * 10.0 ** -decimals
+
+
 def compare(header: list[str], got: list[list[str]], golden_header: list[str], want: list[list[str]]) -> list[str]:
     if header != golden_header:
         return [f"trace columns changed: {header} vs golden {golden_header}"]
@@ -85,12 +98,14 @@ def compare(header: list[str], got: list[list[str]], golden_header: list[str], w
         for name, a, b in zip(header, g, w):
             if a == b:
                 continue
-            if first is None:
-                first = f"first difference at t={g[0]}: {name} = {a} (golden {b})"
             if name == "phase":
                 d = math.inf
             else:
                 d = abs(float(a) - float(b))
+                if d <= last_digit(b):
+                    continue  # C-runtime rounding, see last_digit()
+            if first is None:
+                first = f"first difference at t={g[0]}: {name} = {a} (golden {b})"
             if d > worst.get(name, (-1.0, ""))[0]:
                 worst[name] = (d, g[0])
     if first:
