@@ -24,6 +24,10 @@ namespace viper::platform {
 // Seconds since the first call to any clock function in this process.
 [[nodiscard]] double seconds_since_start() noexcept;
 void sleep_for_ns(std::uint64_t ns);
+// Sleeps until monotonic_ns() >= deadline_ns, with sub-millisecond precision
+// where the OS allows it (a high-resolution waitable timer on Windows, an
+// absolute clock_nanosleep on Linux). Returns at once if the deadline passed.
+void sleep_until_ns(std::uint64_t deadline_ns);
 // Local time as "2026-12-15 03:04:05" and "20261215-030405".
 [[nodiscard]] std::string local_time_text();
 [[nodiscard]] std::string local_time_stamp();
@@ -104,6 +108,12 @@ public:
     // Nanoseconds of sim time owed but not yet run.
     [[nodiscard]] std::uint64_t pending_ns() const noexcept { return accumulator_ns_; }
     [[nodiscard]] std::uint64_t tick_ns() const noexcept { return tick_ns_; }
+    // Wall nanoseconds after the last advance() until the next tick is owed
+    // (rounded up); UINT64_MAX while paused or at time scale 0.
+    [[nodiscard]] std::uint64_t wall_ns_to_next_tick() const noexcept;
+    // Interpolation factor wall_ns after the last advance(), in [0, 1]: what
+    // advance(wall_ns) would give as alpha, without running the ticks.
+    [[nodiscard]] double alpha_after(std::uint64_t wall_ns) const noexcept;
 
 private:
     std::uint64_t tick_ns_;

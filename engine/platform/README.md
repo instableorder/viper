@@ -8,7 +8,10 @@ enforces that everywhere else.
   monotonic clock, per-user state and log directories, the session log (one
   file per run, console + file + in-memory ring for the console UI),
   `FixedStepClock` (wall time to whole 400 Hz ticks plus the render alpha,
-  time scale, pause, a cap that drops ticks after a hitch and logs it) and
+  time scale, pause, a cap that drops ticks after a hitch and logs it),
+  `SimThread` (runs the sim on its own thread, woken for each tick by a
+  precise sleep, `sleep_until_ns`: a high-resolution waitable timer on
+  Windows, 1 ns timer slack on Linux; one mutex guards what it touches) and
   `RunProfiler` (tick and frame timing, logged every 5 s under `perf`).
 * `viper_platform_window` (built with `VIPER_WITH_WINDOW`, the default):
   SDL3 window (Wayland, X11, Windows; borderless fullscreen toggle), Vulkan
