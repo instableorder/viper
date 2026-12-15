@@ -123,6 +123,7 @@ VIPER_TEST("ecs: SimIds come from a counter and find() resolves them") {
     CHECK(ecs.sim_id(c).value == 3U);  // never reused
     // Many inserts and erases keep the index consistent.
     std::vector<Entity> es;
+    es.reserve(500);
     for (int i = 0; i < 500; ++i) {
         es.push_back(ecs.create<A>());
     }

@@ -114,7 +114,9 @@ VIPER_TEST("console: set goes through a command at the next tick") {
     auto w = make_world(10);
     sim::Console con{*w};
     w->run_until(100);
-    const auto index = *w->tunables().find("testbed.climb_gain");
+    const auto found = w->tunables().find("testbed.climb_gain");
+    CHECK(found.has_value());
+    const auto index = found.value_or(0);
     const auto out = con.execute("set testbed.climb_gain 0.5");
     CHECK(!out.empty() && out[0].find("at tick 100") != std::string::npos);
     CHECK(w->tunables().value(index) == 0.02);  // not yet: applies at tick 100
@@ -231,8 +233,9 @@ VIPER_TEST("replay: a changed tunable is detected as divergence") {
     const sim::Recording recording = rec.finish();
     auto fresh = make_empty_world();
     sim::Recording tampered = recording;
-    tampered.commands.push_back(
-        {800, sim::command_type::kSetTunable, *fresh->tunables().find("testbed.climb_gain"), 0.9});
+    const auto climb_gain = fresh->tunables().find("testbed.climb_gain");
+    CHECK(climb_gain.has_value());
+    tampered.commands.push_back({800, sim::command_type::kSetTunable, climb_gain.value_or(0), 0.9});
     const auto result = sim::replay(*fresh, tampered);
     CHECK(!result.ok);
     CHECK(result.error.find("diverged at tick 1200") != std::string::npos);

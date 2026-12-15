@@ -131,8 +131,8 @@ public:
     Ecs() = default;
     Ecs(const Ecs&) = delete;
     Ecs& operator=(const Ecs&) = delete;
-    Ecs(Ecs&&) = default;
-    Ecs& operator=(Ecs&&) = default;
+    Ecs(Ecs&&) noexcept = default;
+    Ecs& operator=(Ecs&&) noexcept = default;
     ~Ecs() = default;
 
     template <Component T>

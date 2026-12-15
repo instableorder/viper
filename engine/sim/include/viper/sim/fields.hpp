@@ -97,12 +97,10 @@ void write_field(core::ByteWriter& w, const T& v) {
     if constexpr (std::is_same_v<T, Entity>) {
         static_assert(detail::kAlwaysFalse<T>,
                       "ECS Entity handles are transient (DR-01): store a SimId instead");
-    } else if constexpr (std::is_same_v<T, bool>) {
-        w.put(v);
     } else if constexpr (std::is_enum_v<T>) {
         w.put(static_cast<std::underlying_type_t<T>>(v));
     } else if constexpr (std::is_integral_v<T> || std::is_floating_point_v<T>) {
-        w.put(v);
+        w.put(v);  // bool included: ByteWriter writes it as one byte
     } else if constexpr (std::is_same_v<T, Vec3>) {
         w.put(v.x);
         w.put(v.y);
