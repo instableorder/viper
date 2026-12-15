@@ -33,6 +33,13 @@ public:
     }
     [[nodiscard]] double output() const noexcept { return y1_; }
 
+    // The filter memory (not the coefficients), for FM state snapshots.
+    template <typename Self, typename V>
+    static void visit_state(Self& self, V&& v) {
+        v(self.x1_);
+        v(self.y1_);
+    }
+
 private:
     double n0_ = 1.0, n1_ = 0.0, d1_ = 0.0;
     double x1_ = 0.0, y1_ = 0.0;
@@ -64,6 +71,14 @@ public:
         x1_ = x2_ = x;
         const double dc = (n0_ + n1_ + n2_) / (1.0 + d1_ + d2_);
         y1_ = y2_ = dc * x;
+    }
+
+    template <typename Self, typename V>
+    static void visit_state(Self& self, V&& v) {
+        v(self.x1_);
+        v(self.x2_);
+        v(self.y1_);
+        v(self.y2_);
     }
 
 private:

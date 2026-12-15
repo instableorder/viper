@@ -31,6 +31,12 @@ public:
 
     static constexpr double kMilitaryThrottle = 0.77;
 
+    // Dynamic state, for FM state snapshots (h_ is a constant).
+    template <typename Self, typename V>
+    static void visit_state(Self& self, V&& v) {
+        v(self.p3_);
+    }
+
 private:
     [[nodiscard]] double level(const Table2& t, double mach, double alt,
                                double mach_slope) const noexcept;

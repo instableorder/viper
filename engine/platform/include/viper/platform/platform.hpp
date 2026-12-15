@@ -34,6 +34,10 @@ void sleep_for_ns(std::uint64_t ns);
 // Linux, %LOCALAPPDATA%\Viper on Windows. Falls back to ./viper-state.
 [[nodiscard]] std::filesystem::path state_dir();
 [[nodiscard]] std::filesystem::path default_log_dir();
+// Per-user settings (input bindings): $XDG_CONFIG_HOME/viper or
+// ~/.config/viper on Linux, %APPDATA%\Viper on Windows. Falls back to
+// ./viper-config.
+[[nodiscard]] std::filesystem::path config_dir();
 
 // --- session log -------------------------------------------------------------
 
