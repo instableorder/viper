@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from viper_terrain import TOOL_VERSION, airfields, heights, imagery, sources  # noqa: E402
 from viper_terrain.geoid import from_geoid18  # noqa: E402
 from viper_terrain.tilefile import QUANTUM, encode, quantize  # noqa: E402,F401
-from viper_terrain.tiling import BLOCKS, Rect, TileKey, cover  # noqa: E402
+from viper_terrain.tiling import BLOCKS, Rect, TileKey, cover, span_deg  # noqa: E402
 
 # Source table rows. Tiles name their sources by these ids (DR-12 provenance).
 SRC_DEM13, SRC_DEM1M, SRC_GEOID, SRC_WORLDCOVER, SRC_RUNWAYS, SRC_NAIP, SRC_S2 = range(7)
@@ -347,13 +347,23 @@ def bake_imagery(cfg: dict, cache: sources.Cache, out: Path, jobs: int):
             r = cache.records[imagery.item_rel(it, factor[it.id])]
             recs.setdefault(SRC_S2 if it.state == "s2" else SRC_NAIP, []).append(
                 {"id": it.id, "datetime": it.datetime, "url": it.href, "overview": factor[it.id], "sha256": r.sha256})
-        jobs_list = []
+        # Items per tile, in item (preference) order. Each item visits only
+        # the tiles its bbox can touch (one tile of margin, then the exact
+        # overlap test), instead of every tile testing every item.
+        span = span_deg(rect.z)
+        per_tile: dict[TileKey, list[str]] = {}
+        for it in items:
+            bw, bs, be, bn = it.bbox
+            xa, xb = max(rect.x0, int((bw + 180.0) / span) - 1), min(rect.x1, int((be + 180.0) / span) + 1)
+            ya, yb = max(rect.y0, int((90.0 - bn) / span) - 1), min(rect.y1, int((90.0 - bs) / span) + 1)
+            for y in range(ya, yb + 1):
+                for x in range(xa, xb + 1):
+                    key = TileKey(rect.z, x, y)
+                    if not (be < key.west or bw > key.east or bn < key.south or bs > key.north):
+                        per_tile.setdefault(key, []).append(it.id)
         # Blocks of 16 x 16 tiles keep each worker on the same NAIP files.
-        for key in sorted(rect.keys(), key=lambda k: (k.y // 16, k.x // 16, k.y, k.x)):
-            ids = [it.id for it in items
-                   if not (it.bbox[2] < key.west or it.bbox[0] > key.east or it.bbox[3] < key.south or it.bbox[1] > key.north)]
-            if ids:
-                jobs_list.append((key, ids))
+        jobs_list = [(key, per_tile[key])
+                     for key in sorted(per_tile, key=lambda k: (k.y // 16, k.x // 16, k.y, k.x))]
         ctx = mp.get_context("spawn")
         with ctx.Pool(jobs, initializer=_init_img, initargs=(items, files)) as pool:
             done = 0
