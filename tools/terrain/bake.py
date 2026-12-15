@@ -32,10 +32,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from viper_terrain import TOOL_VERSION, airfields, heights, imagery, sources  # noqa: E402
 from viper_terrain.geoid import from_geoid18  # noqa: E402
 from viper_terrain.tilefile import QUANTUM, encode, quantize  # noqa: E402,F401
-from viper_terrain.tiling import BLOCKS, Rect, TileKey, cover  # noqa: E402
+from viper_terrain.tiling import BLOCKS, Rect, TileKey, cover, span_deg  # noqa: E402
 
 # Source table rows. Tiles name their sources by these ids (DR-12 provenance).
-SRC_DEM13, SRC_DEM1M, SRC_GEOID, SRC_WORLDCOVER, SRC_RUNWAYS, SRC_NAIP = range(6)
+SRC_DEM13, SRC_DEM1M, SRC_GEOID, SRC_WORLDCOVER, SRC_RUNWAYS, SRC_NAIP, SRC_S2 = range(7)
 SOURCE_INFO = {
     SRC_DEM13: ("USGS 3DEP 1/3 arc-second DEM", "https://www.usgs.gov/3d-elevation-program", "Public domain (U.S. Geological Survey)"),
     SRC_DEM1M: ("USGS 3DEP 1 m DEM", "https://www.usgs.gov/3d-elevation-program", "Public domain (U.S. Geological Survey)"),
@@ -43,6 +43,7 @@ SOURCE_INFO = {
     SRC_WORLDCOVER: ("ESA WorldCover 10 m 2021 v200", "https://esa-worldcover.org/", "CC BY 4.0, (c) ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"),
     SRC_RUNWAYS: ("FAA airport data (5010/NASR) runway thresholds", "https://www.faa.gov/airports/airport_safety/airportdata_5010", "Public domain (FAA)"),
     SRC_NAIP: ("USDA NAIP aerial imagery via Microsoft Planetary Computer", "https://naip-usdaonline.hub.arcgis.com/", "Public domain (USDA Farm Service Agency)"),
+    SRC_S2: ("Copernicus Sentinel-2 L2A true colour (fill where NAIP has none), AWS Open Data", "https://registry.opendata.aws/sentinel-2-l2a-cogs/", "Free and open (Copernicus Sentinel data legal notice): Contains modified Copernicus Sentinel data [year]"),
 }
 
 _inputs: heights.Inputs | None = None
@@ -219,9 +220,9 @@ def bake(cfg: dict, cfg_path: Path, out: Path, cache: sources.Cache, jobs: int, 
             _write_level(pool, out, mos, db, rect.keys(), sorted(base_src + lc_src))
 
     image_rects: list[Rect] = []
-    naip_recs: list[dict] = []
+    image_recs: dict[int, list[dict]] = {}
     if not skip_imagery and cfg.get("imagery", {}).get("region"):
-        image_rects, naip_recs = bake_imagery(cfg, cache, out, jobs)
+        image_rects, image_recs = bake_imagery(cfg, cache, out, jobs)
 
     # --- index and manifest ------------------------------------------------------
     hmin = int(base.q.min())
@@ -253,7 +254,8 @@ def bake(cfg: dict, cfg_path: Path, out: Path, cache: sources.Cache, jobs: int, 
         "config_sha256": hashlib.sha256(cfg_path.read_bytes()).hexdigest(),
         "sources": [
             {"id": sid, "title": title, "url": url, "licence": lic,
-             "files": [r.__dict__ for r in recs.get(sid, [])] + (naip_recs if sid == SRC_NAIP else [])}
+             "files": [r.__dict__ for r in sorted(recs.get(sid, []), key=lambda r: r.path)]
+             + image_recs.get(sid, [])}
             for sid, (title, url, lic) in SOURCE_INFO.items()
         ],
         "geoid": {"model": "GEOID18", "note": "h_ellipsoid = H_NAVD88 + N; NAD83(2011) treated as WGS-84"},
@@ -304,35 +306,67 @@ class _LazyRaster:
 def bake_imagery(cfg: dict, cache: sources.Cache, out: Path, jobs: int):
     t = cfg["theatre"]
     im = cfg["imagery"]
-    rects, recs = [], []
-    region_tiles: dict[TileKey, bytes] = {}
+    rects: list[Rect] = []
+    recs: dict[int, list[dict]] = {}
+    region_tiles: dict[TileKey, bool] = {}
     for reg in im["region"]:
         s = reg.get("south", t["south"]); n = reg.get("north", t["north"])
         w = reg.get("west", t["west"]); e = reg.get("east", t["east"])
         rect = cover(reg["level"], s, n, w, e)
         years = sorted({p.split(":")[1] for p in im["prefer"]})
         raw = imagery.item_list_cached(cache, [w, s, e, n], years)
-        items = imagery.pick_items(raw, im["prefer"])
-        log(f"imagery '{reg['name']}': level {rect.z}, {rect.count} tiles, {len(items)} NAIP items at 1/{reg['overview']}")
+        items = [it for it in imagery.pick_items(raw, im["prefer"]) if it.id not in set(im.get("exclude", []))]
+        factor = {it.id: reg["overview"] for it in items}
+        s2 = im.get("sentinel2")
+        if s2 and reg.get("sentinel2_fill"):
+            scenes = imagery.s2_scenes_cached(cache, s2["tiles"], s2["year"], s2["months"])
+            fill = imagery.pick_s2(scenes, len(im["prefer"]), tuple(s2.get("colour", ())))
+            items += fill
+            factor.update({it.id: s2.get("overview", 1) for it in fill})
+        log(f"imagery '{reg['name']}': level {rect.z}, {rect.count} tiles, "
+            f"{sum(it.state != 's2' for it in items)} NAIP items at 1/{reg['overview']}, "
+            f"{sum(it.state == 's2' for it in items)} Sentinel-2 scenes")
         files = {}
-        # Full-resolution copies are large: fewer at once keeps memory bounded.
-        with cf.ThreadPoolExecutor(8 if reg["overview"] >= 4 else 2) as ex:
-            futs = {ex.submit(imagery.reduced_copy, cache, it, reg["overview"]): it for it in items}
+        # Overview reads are small and latency-bound, so many run at once;
+        # full-resolution copies are large, so only two (memory stays bounded).
+        with cf.ThreadPoolExecutor(16) as small, cf.ThreadPoolExecutor(2) as large:
+            futs = {(small if factor[it.id] >= 4 else large).submit(imagery.reduced_copy, cache, it, factor[it.id]): it
+                    for it in items}
             for k, f in enumerate(cf.as_completed(futs)):
                 files[futs[f].id] = f.result()
                 if (k + 1) % 50 == 0:
                     log(f"  fetched {k + 1}/{len(items)}")
+        if s2 and reg.get("sentinel2_fill") and s2.get("min_chroma"):
+            # Washed-out NAIP quads (see imagery.mean_chroma) give way to
+            # Sentinel-2 where a fill scene covers the whole quad.
+            fill_boxes = [it.bbox for it in items if it.state == "s2"]
+            cand = [it for it in items if it.state != "s2" and imagery.inside_any(it.bbox, fill_boxes)]
+            with cf.ThreadPoolExecutor(jobs) as ex:  # each read decodes a whole copy; GDAL releases the GIL
+                chroma = list(ex.map(lambda it: imagery.mean_chroma(files[it.id]), cand))
+            grey = {it.id for it, c in zip(cand, chroma) if c < s2["min_chroma"]}
+            items = [it for it in items if it.id not in grey]
+            log(f"  {len(grey)} washed-out NAIP items replaced by Sentinel-2")
         for it in items:
-            r = cache.records[f"naip/{it.state}/{it.year}/{it.id}_r{reg['overview']}.tif"]
-            recs.append({"id": it.id, "datetime": it.datetime, "url": it.href, "overview": reg["overview"],
-                         "sha256": r.sha256})
-        jobs_list = []
+            r = cache.records[imagery.item_rel(it, factor[it.id])]
+            recs.setdefault(SRC_S2 if it.state == "s2" else SRC_NAIP, []).append(
+                {"id": it.id, "datetime": it.datetime, "url": it.href, "overview": factor[it.id], "sha256": r.sha256})
+        # Items per tile, in item (preference) order. Each item visits only
+        # the tiles its bbox can touch (one tile of margin, then the exact
+        # overlap test), instead of every tile testing every item.
+        span = span_deg(rect.z)
+        per_tile: dict[TileKey, list[str]] = {}
+        for it in items:
+            bw, bs, be, bn = it.bbox
+            xa, xb = max(rect.x0, int((bw + 180.0) / span) - 1), min(rect.x1, int((be + 180.0) / span) + 1)
+            ya, yb = max(rect.y0, int((90.0 - bn) / span) - 1), min(rect.y1, int((90.0 - bs) / span) + 1)
+            for y in range(ya, yb + 1):
+                for x in range(xa, xb + 1):
+                    key = TileKey(rect.z, x, y)
+                    if not (be < key.west or bw > key.east or bn < key.south or bs > key.north):
+                        per_tile.setdefault(key, []).append(it.id)
         # Blocks of 16 x 16 tiles keep each worker on the same NAIP files.
-        for key in sorted(rect.keys(), key=lambda k: (k.y // 16, k.x // 16, k.y, k.x)):
-            ids = [it.id for it in items
-                   if not (it.bbox[2] < key.west or it.bbox[0] > key.east or it.bbox[3] < key.south or it.bbox[1] > key.north)]
-            if ids:
-                jobs_list.append((key, ids))
+        jobs_list = [(key, per_tile[key])
+                     for key in sorted(per_tile, key=lambda k: (k.y // 16, k.x // 16, k.y, k.x))]
         ctx = mp.get_context("spawn")
         with ctx.Pool(jobs, initializer=_init_img, initargs=(items, files)) as pool:
             done = 0
@@ -341,32 +375,35 @@ def bake_imagery(cfg: dict, cache: sources.Cache, out: Path, jobs: int):
                 if jpg is not None:
                     write_bytes(out / "image" / key.rel_path("jpg"), jpg)
                     if reg is im["region"][0]:
-                        region_tiles[key] = jpg
+                        region_tiles[key] = True
                 if done % 5000 == 0:
                     log(f"  {done}/{len(jobs_list)} tiles")
         rects.append(rect)
     # Pyramid below the first (theatre-wide) region.
     first = im["region"][0]
     level = first["level"]
-    tiles = {k: imagery.decode_jpeg(v) for k, v in region_tiles.items()}
-    rect0 = rects[0]
+    # Each level is built from the JPEGs just written for the level below, four
+    # children at a time, so memory stays small (the theatre region alone is
+    # ~60k tiles, 12 GB as RGB).
+    keys = sorted(region_tiles)
     while level > im.get("pyramid_min_level", level):
-        parents: dict[TileKey, dict] = {}
-        for k, v in tiles.items():
-            parents.setdefault(k.parent(), {})[(k.x & 1, k.y & 1)] = v
-        nxt = {}
+        parents: dict[TileKey, list[TileKey]] = {}
+        for k in keys:
+            parents.setdefault(k.parent(), []).append(k)
+        nxt = []
         for pk in sorted(parents):
-            ch = parents[pk]
+            ch = {(k.x & 1, k.y & 1): imagery.decode_jpeg((out / "image" / k.rel_path("jpg")).read_bytes())
+                  for k in parents[pk]}
             rgb = imagery.downsample({(dx, dy): ch.get((dx, dy)) for dx in (0, 1) for dy in (0, 1)})
             if rgb is not None:
                 write_bytes(out / "image" / pk.rel_path("jpg"), imagery.encode_jpeg(rgb))
-                nxt[pk] = rgb
+                nxt.append(pk)
         level -= 1
-        tiles = nxt
-        ks = sorted(tiles)
-        rect0 = Rect(level, min(k.x for k in ks), min(k.y for k in ks), max(k.x for k in ks), max(k.y for k in ks))
+        keys = nxt
+        rect0 = Rect(level, min(k.x for k in keys), min(k.y for k in keys),
+                     max(k.x for k in keys), max(k.y for k in keys))
         rects.append(rect0)
-        log(f"imagery pyramid level {level}: {len(tiles)} tiles")
+        log(f"imagery pyramid level {level}: {len(keys)} tiles")
     return rects, recs
 
 

@@ -109,21 +109,7 @@ TNM = "https://prd-tnm.s3.amazonaws.com"
 
 
 def s3_list(prefix: str) -> list[str]:
-    keys: list[str] = []
-    token = None
-    ns = {"s3": "http://s3.amazonaws.com/doc/2006-03-01/"}
-    while True:
-        q = {"list-type": "2", "prefix": prefix}
-        if token:
-            q["continuation-token"] = token
-        url = f"{TNM}/?{urllib.parse.urlencode(q)}"
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=60) as r:
-            root = ET.fromstring(r.read())
-        keys += [e.text for e in root.findall("s3:Contents/s3:Key", ns)]
-        nxt = root.find("s3:NextContinuationToken", ns)
-        if nxt is None:
-            return keys
-        token = nxt.text
+    return _s3_list(TNM, prefix)
 
 
 def dem13_cells(south: float, north: float, west: float, east: float) -> list[tuple[int, int]]:
@@ -201,15 +187,75 @@ def naip_items(bbox: list[float], years: list[str]) -> list[dict]:
 
 
 _token: tuple[float, str] | None = None
+_token_lock = threading.Lock()
 
 
-def naip_token() -> str:
+def naip_token(renew: bool = False) -> str:
+    """Planetary Computer SAS token for NAIP, reused until 3 min before expiry.
+
+    The endpoint hands out a shared token that may expire in minutes, so the
+    returned msft:expiry is used rather than a fixed lifetime. renew=True drops
+    the cached token (after a 403).
+    """
     global _token
-    now = time.time()
-    if _token is None or now > _token[0]:
-        with urllib.request.urlopen(urllib.request.Request(PC_TOKEN, headers={"User-Agent": USER_AGENT}), timeout=60) as r:
-            tok = json.load(r)["token"]
-        _token = (now + 20 * 60, tok)  # tokens last about an hour; renew early
-    return _token[1]
+    from datetime import datetime
+    with _token_lock:
+        now = time.time()
+        if renew or _token is None or now > _token[0]:
+            with urllib.request.urlopen(urllib.request.Request(PC_TOKEN, headers={"User-Agent": USER_AGENT}),
+                                        timeout=60) as r:
+                d = json.load(r)
+            exp = d.get("msft:expiry")
+            until = datetime.fromisoformat(exp.replace("Z", "+00:00")).timestamp() if exp else now + 20 * 60
+            _token = (max(now + 30, until - 180), d["token"])
+        return _token[1]
 
 
+# --- Sentinel-2 L2A on AWS (Copernicus data, free and open) -----------------
+
+S2_COGS = "https://sentinel-cogs.s3.us-west-2.amazonaws.com"
+
+
+def s2_scenes(tile: str, year: int, months: list[int]) -> list[dict]:
+    """L2A scenes of one MGRS tile (e.g. '11SNB'): id, TCI href, cloud and nodata %."""
+    zone, band, sq = tile[:2], tile[2], tile[3:]
+    out = []
+    for m in months:
+        prefix = f"sentinel-s2-l2a-cogs/{int(zone)}/{band}/{sq}/{year}/{m}/"
+        ids = sorted({k[len(prefix):].split("/")[0] for k in _s3_list(S2_COGS, prefix)})
+        for sid in ids:
+            url = f"{S2_COGS}/{prefix}{sid}/{sid}.json"
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}),
+                                        timeout=60) as r:
+                d = json.load(r)
+            p = d["properties"]
+            out.append({
+                "id": sid,
+                "tile": tile,
+                "href": d["assets"]["visual"]["href"],
+                "datetime": p["datetime"],
+                "cloud": float(p.get("eo:cloud_cover", 100.0)),
+                "nodata": float(p.get("s2:nodata_pixel_percentage", 100.0)),
+                "epsg": int(p.get("proj:epsg") or str(p.get("proj:code", "EPSG:0")).split(":")[-1]),
+                "bbox": d["bbox"],
+            })
+    out.sort(key=lambda s: s["id"])
+    return out
+
+
+def _s3_list(base: str, prefix: str) -> list[str]:
+    keys: list[str] = []
+    token = None
+    ns = {"s3": "http://s3.amazonaws.com/doc/2006-03-01/"}
+    while True:
+        q = {"list-type": "2", "prefix": prefix}
+        if token:
+            q["continuation-token"] = token
+        url = f"{base}/?{urllib.parse.urlencode(q)}"
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=60) as r:
+            root = ET.fromstring(r.read())
+        keys += [e.text for e in root.findall("s3:Contents/s3:Key", ns)]
+        nxt = root.find("s3:NextContinuationToken", ns)
+        if nxt is None:
+            return keys
+        token = nxt.text

@@ -191,6 +191,13 @@
    "licence": "Public domain (USDA Farm Service Agency)",
    "title": "USDA NAIP aerial imagery via Microsoft Planetary Computer",
    "url": "https://naip-usdaonline.hub.arcgis.com/"
+  },
+  {
+   "files": [],
+   "id": 6,
+   "licence": "Free and open (Copernicus Sentinel data legal notice): Contains modified Copernicus Sentinel data [year]",
+   "title": "Copernicus Sentinel-2 L2A true colour (fill where NAIP has none), AWS Open Data",
+   "url": "https://registry.opendata.aws/sentinel-2-l2a-cogs/"
   }
  ],
  "theatre": {
