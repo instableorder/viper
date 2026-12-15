@@ -169,8 +169,10 @@ int run_replay(const Options& o) {
         return 1;
     }
     if (rec.platform != platform::platform_tag()) {
-        VIPER_LOG_WARN("replay", "recorded on {}, replaying on {}: bit identity is only promised "
-                       "on the same platform (DR-02)", rec.platform, platform::platform_tag());
+        VIPER_LOG_WARN("replay",
+                       "recorded on {}, replaying on {}: bit identity is only promised "
+                       "on the same platform (DR-02)",
+                       rec.platform, platform::platform_tag());
     }
     sim::World world{0};
     testbed::register_types(world);
@@ -241,8 +243,8 @@ int main(int argc, char** argv) {
     }
 
     const sim::Tick end =
-        world.tick() + (o.ticks ? *o.ticks
-                                : static_cast<sim::Tick>(o.seconds * sim::kBaseRateHz + 0.5));
+        world.tick() +
+        (o.ticks ? *o.ticks : static_cast<sim::Tick>(o.seconds * sim::kBaseRateHz + 0.5));
     platform::RunProfiler profiler{5.0};
     platform::FixedStepClock pacer;
     pacer.set_time_scale(o.time_scale);

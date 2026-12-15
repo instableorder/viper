@@ -57,7 +57,9 @@ std::filesystem::path env_path(const char* name) {
 #endif
 }
 
-double wall_clock_for_logger() { return seconds_since_start(); }
+double wall_clock_for_logger() {
+    return seconds_since_start();
+}
 
 }  // namespace
 
@@ -107,9 +109,13 @@ std::filesystem::path state_dir() {
     return std::filesystem::current_path() / "viper-state";
 }
 
-std::filesystem::path default_log_dir() { return state_dir() / "logs"; }
+std::filesystem::path default_log_dir() {
+    return state_dir() / "logs";
+}
 
-std::string platform_tag() { return VIPER_PLATFORM_TAG; }
+std::string platform_tag() {
+    return VIPER_PLATFORM_TAG;
+}
 
 // --- session -------------------------------------------------------------------
 
@@ -128,8 +134,7 @@ Session::Session(SessionOptions options) {
     ring_->min_level = core::LogLevel::Info;
     log.add_sink(ring_);
 
-    const std::filesystem::path dir =
-        options.log_dir.empty() ? default_log_dir() : options.log_dir;
+    const std::filesystem::path dir = options.log_dir.empty() ? default_log_dir() : options.log_dir;
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     const std::string stem = options.app_name + "-" + local_time_stamp();
@@ -208,8 +213,9 @@ TimingStats summarize(std::vector<double>& samples_ms) {
     }
     s.mean_ms = sum / static_cast<double>(samples_ms.size());
     std::sort(samples_ms.begin(), samples_ms.end());
-    const auto p99 = std::min(samples_ms.size() - 1,
-                              static_cast<std::size_t>(0.99 * static_cast<double>(samples_ms.size())));
+    const auto p99 =
+        std::min(samples_ms.size() - 1,
+                 static_cast<std::size_t>(0.99 * static_cast<double>(samples_ms.size())));
     s.p99_ms = samples_ms[p99];
     s.max_ms = samples_ms.back();
     return s;

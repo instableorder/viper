@@ -83,8 +83,8 @@ class FixedStepClock {
 public:
     struct Advance {
         std::uint32_t ticks = 0;
-        double alpha = 0.0;           // [0, 1): position between the last two ticks
-        std::uint64_t dropped = 0;    // ticks skipped this time because we fell behind
+        double alpha = 0.0;         // [0, 1): position between the last two ticks
+        std::uint64_t dropped = 0;  // ticks skipped this time because we fell behind
     };
 
     explicit FixedStepClock(std::uint64_t tick_ns = 2'500'000, std::uint32_t max_ticks = 200)

@@ -6,9 +6,10 @@ add_executable(viper_unit_tests
   unit/test_ecs.cpp
   unit/test_fp_rules.cpp
   unit/test_math.cpp
+  unit/test_platform.cpp
   unit/test_tick.cpp
   unit/test_world.cpp)
-target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::testbed)
+target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::testbed viper::platform)
 viper_target(viper_unit_tests)
 add_test(NAME unit COMMAND viper_unit_tests)
 

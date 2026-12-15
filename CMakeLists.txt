@@ -16,9 +16,12 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(VIPER_WARNINGS_AS_ERRORS "Treat compiler warnings as errors (on in CI)" OFF)
 option(VIPER_BUILD_TESTS "Build unit and determinism tests" ON)
+option(VIPER_WITH_WINDOW "Build the SDL3/Vulkan window, renderer and the viper app" ON)
+option(VIPER_WITH_TRACY "Instrument with the Tracy profiler client (on demand)" OFF)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(ViperCompilerFlags)
+include(ViperDependencies)
 
 add_subdirectory(engine)
 add_subdirectory(game)

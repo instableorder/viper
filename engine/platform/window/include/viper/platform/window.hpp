@@ -1,0 +1,140 @@
+// Window, Vulkan 1.3 device and swapchain (Phase 1 M2 platform layer).
+//
+// SDL3 provides the window and input events on Linux (Wayland or X11) and
+// Windows; Vulkan is loaded at run time through volk, so no Vulkan SDK or
+// import library is needed to build. Requires Vulkan 1.3 with dynamic
+// rendering and synchronization2.
+//
+// Validation layers are enabled on request (--validation); their messages go
+// to the log under "vk" and are counted, so a run can assert it saw none.
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+#include <volk.h>
+
+struct SDL_Window;
+union SDL_Event;
+
+namespace viper::platform {
+
+struct WindowOptions {
+    std::string title = "Viper";
+    int width = 1600;
+    int height = 900;
+    bool fullscreen = false;
+    std::string video_driver;  // "wayland", "x11", "windows"; empty: SDL's choice
+};
+
+class Window {
+public:
+    explicit Window(const WindowOptions& options);
+    Window(const Window&) = delete;
+    Window& operator=(const Window&) = delete;
+    Window(Window&&) = delete;
+    Window& operator=(Window&&) = delete;
+    ~Window();
+
+    [[nodiscard]] bool ok() const noexcept { return window_ != nullptr; }
+    [[nodiscard]] SDL_Window* sdl() const noexcept { return window_; }
+
+    // Size of the drawable area in pixels (0 x 0 while minimised).
+    void pixel_size(std::uint32_t& width, std::uint32_t& height) const;
+
+    void toggle_fullscreen();
+    [[nodiscard]] bool fullscreen() const noexcept { return fullscreen_; }
+    [[nodiscard]] std::string video_driver() const;
+
+private:
+    SDL_Window* window_ = nullptr;
+    bool fullscreen_ = false;
+};
+
+struct VulkanOptions {
+    bool validation = false;
+    bool vsync = true;
+};
+
+// Instance, surface, physical and logical device, one graphics+present queue.
+class VulkanDevice {
+public:
+    VulkanDevice(Window& window, const VulkanOptions& options);
+    VulkanDevice(const VulkanDevice&) = delete;
+    VulkanDevice& operator=(const VulkanDevice&) = delete;
+    VulkanDevice(VulkanDevice&&) = delete;
+    VulkanDevice& operator=(VulkanDevice&&) = delete;
+    ~VulkanDevice();
+
+    [[nodiscard]] bool ok() const noexcept { return device_ != VK_NULL_HANDLE; }
+    [[nodiscard]] VkInstance instance() const noexcept { return instance_; }
+    [[nodiscard]] VkSurfaceKHR surface() const noexcept { return surface_; }
+    [[nodiscard]] VkPhysicalDevice physical() const noexcept { return physical_; }
+    [[nodiscard]] VkDevice device() const noexcept { return device_; }
+    [[nodiscard]] VkQueue queue() const noexcept { return queue_; }
+    [[nodiscard]] std::uint32_t queue_family() const noexcept { return queue_family_; }
+    [[nodiscard]] const std::string& device_name() const noexcept { return device_name_; }
+    [[nodiscard]] bool vsync() const noexcept { return vsync_; }
+
+    // Validation messages of warning or error severity seen so far.
+    [[nodiscard]] static std::uint64_t validation_warnings() noexcept;
+    [[nodiscard]] static std::uint64_t validation_errors() noexcept;
+
+private:
+    bool create_instance(Window& window, bool validation);
+    bool pick_physical_device();
+    bool create_device();
+
+    VkInstance instance_ = VK_NULL_HANDLE;
+    VkDebugUtilsMessengerEXT messenger_ = VK_NULL_HANDLE;
+    VkSurfaceKHR surface_ = VK_NULL_HANDLE;
+    VkPhysicalDevice physical_ = VK_NULL_HANDLE;
+    VkDevice device_ = VK_NULL_HANDLE;
+    VkQueue queue_ = VK_NULL_HANDLE;
+    std::uint32_t queue_family_ = 0;
+    std::string device_name_;
+    bool vsync_ = true;
+};
+
+class Swapchain {
+public:
+    explicit Swapchain(VulkanDevice& device) : dev_(device) {}
+    Swapchain(const Swapchain&) = delete;
+    Swapchain& operator=(const Swapchain&) = delete;
+    Swapchain(Swapchain&&) = delete;
+    Swapchain& operator=(Swapchain&&) = delete;
+    ~Swapchain() { destroy(); }
+
+    // (Re)create for the given drawable size. Waits for the device to idle.
+    bool create(std::uint32_t width, std::uint32_t height);
+    void destroy();
+
+    [[nodiscard]] VkSwapchainKHR handle() const noexcept { return swapchain_; }
+    [[nodiscard]] VkFormat format() const noexcept { return format_; }
+    [[nodiscard]] VkExtent2D extent() const noexcept { return extent_; }
+    [[nodiscard]] std::uint32_t image_count() const noexcept {
+        return static_cast<std::uint32_t>(images_.size());
+    }
+    [[nodiscard]] std::uint32_t min_image_count() const noexcept { return min_image_count_; }
+    [[nodiscard]] VkImage image(std::uint32_t i) const { return images_[i]; }
+    [[nodiscard]] VkImageView view(std::uint32_t i) const { return views_[i]; }
+    // Signalled when rendering to image i finishes; waited on by present.
+    [[nodiscard]] VkSemaphore render_done(std::uint32_t i) const { return render_done_[i]; }
+    [[nodiscard]] VkPresentModeKHR present_mode() const noexcept { return present_mode_; }
+
+private:
+    VulkanDevice& dev_;
+    VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
+    VkFormat format_ = VK_FORMAT_UNDEFINED;
+    VkExtent2D extent_{};
+    VkPresentModeKHR present_mode_ = VK_PRESENT_MODE_FIFO_KHR;
+    std::uint32_t min_image_count_ = 2;
+    std::vector<VkImage> images_;
+    std::vector<VkImageView> views_;
+    std::vector<VkSemaphore> render_done_;
+};
+
+// Human-readable VkResult for logs.
+[[nodiscard]] const char* vk_result_name(VkResult r) noexcept;
+
+}  // namespace viper::platform
