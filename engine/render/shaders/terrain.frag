@@ -51,7 +51,7 @@ float terrain_shadow(vec2 uv0, float frag_h, float dist_m) {
         return 1.0;
     }
     const float R = 6371000.0;
-    const float k_penumbra = 0.02;  // rad
+    const float k_penumbra = 0.035;  // rad
     // Start from the drawn surface (it carries the detail) or the field,
     // whichever is higher, a little out and up, so the 40 m field's own
     // facets do not shadow the slope they sit on.
@@ -106,6 +106,14 @@ void main() {
     float ndl = mix(max(dot(pu, sun), 0.0), max(dot(n, sun), 0.0), frame.params.z) * shadow;
     // Illuminance (lux) from the sun through the atmosphere and from the sky.
     vec3 e = frame.sun_illum.rgb * sun_t * ndl + sky_irradiance_at(n) * cavity;
+    if (sharp) {
+        // Light bounced off the sunlit ground around: what keeps real
+        // shadows in the desert from going black. More for steep faces
+        // (they see more ground), some even on flat ground among hills.
+        float sees_ground = 0.5 * (1.0 - dot(n, pu)) + 0.5;
+        e += frame.sun_illum.rgb * sun_t * max(dot(pu, sun), 0.0) * frame.ground_albedo.rgb *
+             sees_ground * cavity;
+    }
     vec3 lit = albedo / PI * e;  // Lambertian: luminance, cd/m2
     vec4 ap = aerial(view, length(in_rel) * 1e-3);
     vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb;
