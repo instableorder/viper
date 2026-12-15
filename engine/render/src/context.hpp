@@ -34,10 +34,15 @@ struct TargetFormat {
     VkFormat color = VK_FORMAT_R16G16B16A16_SFLOAT;
     VkFormat depth = VK_FORMAT_D32_SFLOAT;
     std::uint32_t views = 1;
+    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;  // MSAA in the scene pass
 
     [[nodiscard]] std::uint32_t view_mask() const noexcept { return (1U << views) - 1U; }
     friend bool operator==(const TargetFormat&, const TargetFormat&) = default;
 };
+
+// The largest sample count at or below `wanted` that colour and depth
+// attachments both support (1 if MSAA is not wanted).
+[[nodiscard]] VkSampleCountFlagBits supported_samples(const Gpu& gpu, std::uint32_t wanted);
 
 // Logs a failed Vulkan call; true on success.
 bool vk_ok(VkResult r, std::string_view what);

@@ -4,12 +4,12 @@
 //
 // Both must be the same size. Prints the mean absolute difference per
 // channel (0..255) and the share of pixels where any channel differs by
-// more than 16. Fails (exit 1) when the mean exceeds MAX_MEAN (default 1.0)
-// or the share exceeds MAX_SHARE (default 0.005, half a percent).
+// more than 16. Fails (exit 1) when the mean exceeds MAX_MEAN (default 0.5)
+// or the share exceeds MAX_SHARE (default 0.001, a tenth of a percent).
 //
-// The CI screenshots are taken on lavapipe while the sim runs in real time,
-// so two runs differ a little (HUD digits, terrain streaming order); the
-// defaults allow that and catch a missing or broken pass.
+// The CI screenshots are taken with the sim paused, so two runs on the same
+// machine give the same pixels; the defaults leave room for small driver
+// differences and still catch a change of anti-aliasing or a broken pass.
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #include <cstdio>
@@ -42,8 +42,8 @@ int main(int argc, char** argv) {
                      argv[0]);
         return 2;
     }
-    const double max_mean = argc > 3 ? std::strtod(argv[3], nullptr) : 1.0;
-    const double max_share = argc > 4 ? std::strtod(argv[4], nullptr) : 0.005;
+    const double max_mean = argc > 3 ? std::strtod(argv[3], nullptr) : 0.5;
+    const double max_share = argc > 4 ? std::strtod(argv[4], nullptr) : 0.001;
     int aw = 0, ah = 0, rw = 0, rh = 0;
     const Pixels a = load(argv[1], aw, ah);
     const Pixels r = load(argv[2], rw, rh);

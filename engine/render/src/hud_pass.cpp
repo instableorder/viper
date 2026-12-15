@@ -73,6 +73,7 @@ void HudPass::create_pipelines(const TargetFormat& format) {
     d.color_formats = {format.color};
     d.depth_format = format.depth;
     d.view_mask = format.view_mask();
+    d.samples = format.samples;
     pipe_ = create_graphics_pipeline(ctx_.gpu(), d);
 }
 

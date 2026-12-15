@@ -13,8 +13,9 @@ and compares them with the reference pictures in `golden/` using
 Both are 1600 x 900 (the default window), taken with the sim paused at its
 first state so the picture does not depend on how fast the machine renders;
 two runs on the same machine give the same pixels. The comparison still
-allows a mean difference of 1/255 and 0.5 % of pixels differing by more than
-16/255, for small differences between Mesa versions.
+allows a mean difference of 0.5/255 and 0.1 % of pixels differing by more
+than 16/255, for small differences between Mesa versions. Both pictures use
+the default 4x MSAA.
 
 When a change is meant to alter the picture, take the two screenshots the
 same way (see the "Screenshots" step in `.github/workflows/ci.yml`; on a

@@ -145,6 +145,7 @@ void Atmosphere::create_pipelines(const TargetFormat& format) {
     sky.color_formats = {format.color};
     sky.depth_format = format.depth;
     sky.view_mask = format.view_mask();
+    sky.samples = format.samples;
     sky_pipe_ = create_graphics_pipeline(ctx_.gpu(), sky);
 }
 

@@ -50,6 +50,7 @@ struct RenderSettings {
     double hud_brightness = 1.0;
     double near_plane = 0.05;   // m
     double render_scale = 1.0;  // scene target size / window size (0.25..2)
+    std::uint32_t msaa = 4;     // samples per pixel in the scene pass (1 = off; 2, 4, 8)
 };
 
 struct Scene {

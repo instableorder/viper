@@ -13,7 +13,7 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | transmittance + multiple scattering | atmosphere tables, only when the haze setting changes |
 | sky view | sky radiance by direction for the eye (192 x 108) |
 | aerial perspective | in-scattering and transmittance along each view's pixels, 32 x 32 x 32 per view |
-| scene | terrain, sky, HUD, cockpit, combiner glass into an HDR target (RGBA16F, D32) |
+| scene | terrain, sky, HUD, cockpit, combiner glass into an HDR target (RGBA16F, D32), 4x MSAA resolved at the end of the pass |
 | tonemap | exposure and ACES fit to the swapchain |
 | debug ui | Dear ImGui overlay and console |
 
@@ -39,7 +39,10 @@ that draws (terrain imagery, HUD segments, tonemap source, the atmosphere's
 storage images). `FrameUniforms` lives in `src/frame_uniforms.hpp`, with its
 std140 offsets checked at compile time. Scene pipelines are built for a
 `TargetFormat` (formats, view count) and rebuilt only when it changes, not
-on a resize. The render scale (`--render-scale`, console `render scale`)
+on a resize. MSAA (`--msaa 1|2|4|8`, default 4, the largest the GPU
+supports at or below that) draws into multisampled colour and depth that
+are never stored; the colour is averaged into the target at the end of the
+scene pass. The render scale (`--render-scale`, console `render scale`)
 sizes the scene target relative to the window; the tonemap pass resamples.
 
 To add a feature: a module with `create_pipelines(const TargetFormat&)` and

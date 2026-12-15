@@ -14,6 +14,17 @@ bool vk_ok(VkResult r, std::string_view what) {
     return true;
 }
 
+VkSampleCountFlagBits supported_samples(const Gpu& gpu, std::uint32_t wanted) {
+    const VkSampleCountFlags have =
+        gpu.limits().framebufferColorSampleCounts & gpu.limits().framebufferDepthSampleCounts;
+    for (std::uint32_t s = 8; s > 1; s /= 2) {
+        if (s <= wanted && (have & s) != 0) {
+            return static_cast<VkSampleCountFlagBits>(s);
+        }
+    }
+    return VK_SAMPLE_COUNT_1_BIT;
+}
+
 RenderContext::RenderContext(Gpu& gpu) : gpu_(gpu) {
     const BindingDesc frame[] = {
         {kFrameUniforms, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_SHADER_STAGE_ALL},

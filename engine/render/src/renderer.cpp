@@ -260,6 +260,7 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
     TargetFormat format;
     format.views =
         static_cast<std::uint32_t>(std::clamp<std::size_t>(scene.views.size(), 1, kMaxViews));
+    format.samples = supported_samples(*gpu_, rs.msaa);
     const VkExtent2D ext = scaled(swapchain_.extent(), rs.render_scale);
     if (!m.target.valid() || m.target.extent.width != ext.width ||
         m.target.extent.height != ext.height || !(m.target.format == format)) {
@@ -339,18 +340,30 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
     m.atmosphere.add_passes(*graph_, set, views, rs.mie);
 
     std::vector<ImageUse> uses = m.atmosphere.scene_uses();
-    uses.push_back({&m.target.color, Use::ColorWrite});
+    uses.push_back({&m.target.color, Use::ColorWrite});  // drawn, or resolved into
     uses.push_back({&m.target.depth, Use::DepthWrite});
+    if (m.target.multisampled()) {
+        uses.push_back({&m.target.msaa, Use::ColorWrite});
+    }
     const std::uint32_t slot = frame_index_;
     const bool draw_cockpit = scene.cockpit;
     graph_->add_pass(
         "scene", std::move(uses), [&m, set, ext, ref, slot, draw_cockpit](PassContext& c) {
+            // With MSAA: draw into the multisampled image, average its samples
+            // into the target's colour at the end, and keep neither the
+            // samples nor the depth.
+            const bool msaa = m.target.multisampled();
             VkRenderingAttachmentInfo color{};
             color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-            color.imageView = m.target.color.view;
+            color.imageView = msaa ? m.target.msaa.view : m.target.color.view;
             color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            color.storeOp = msaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
+            if (msaa) {
+                color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+                color.resolveImageView = m.target.color.view;
+                color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            }
             VkRenderingAttachmentInfo depth{};
             depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
             depth.imageView = m.target.depth.view;

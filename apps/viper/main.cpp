@@ -37,6 +37,7 @@
 //     --fov DEG            vertical field of view (default 70)
 //     --exposure X         exposure (default 6)
 //     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
+//     --msaa N             anti-aliasing samples per pixel: 1 (off), 2, 4, 8 (default 4)
 //     --terrain-slots N    resident terrain nodes (default 1024, ~440 KB each)
 //     --opentrack [PORT]   head tracking from OpenTrack's UDP output (default 4242)
 //     --screenshot FILE    write a PNG once the terrain has loaded (or after
@@ -129,6 +130,7 @@ struct Options {
     double fov = 70.0;
     double exposure = 6.0;
     double render_scale = 1.0;
+    std::uint32_t msaa = 4;
     bool paused = false;
     std::uint32_t terrain_slots = 1024;
     std::optional<std::uint16_t> opentrack;
@@ -228,6 +230,9 @@ std::optional<Options> parse_args(int argc, char** argv) {
             ok = parse_number(value(), o.exposure) && o.exposure > 0.0;
         } else if (a == "--paused") {
             o.paused = true;
+        } else if (a == "--msaa") {
+            ok = parse_number(value(), o.msaa) &&
+                 (o.msaa == 1 || o.msaa == 2 || o.msaa == 4 || o.msaa == 8);
         } else if (a == "--render-scale") {
             ok = parse_number(value(), o.render_scale) && o.render_scale >= 0.25 &&
                  o.render_scale <= 2.0;
@@ -622,6 +627,7 @@ int main(int argc, char** argv) {
     render::RenderSettings settings;
     settings.exposure = o.exposure;
     settings.render_scale = o.render_scale;
+    settings.msaa = o.msaa;
     double utc_days = o.utc_days;
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;

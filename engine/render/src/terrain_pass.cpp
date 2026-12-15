@@ -85,6 +85,7 @@ void TerrainPass::create_pipelines(const TargetFormat& format) {
     d.color_formats = {format.color};
     d.depth_format = format.depth;
     d.view_mask = format.view_mask();
+    d.samples = format.samples;
     d.bindings = {{0, sizeof(TerrainRenderer::Vertex), VK_VERTEX_INPUT_RATE_VERTEX}};
     d.attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
                     {1, 0, VK_FORMAT_R8G8B8A8_SNORM, 12},

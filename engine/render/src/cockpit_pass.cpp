@@ -44,6 +44,7 @@ void CockpitPass::create_pipelines(const TargetFormat& format) {
     p.color_formats = {format.color};
     p.depth_format = format.depth;
     p.view_mask = format.view_mask();
+    p.samples = format.samples;
     p.bindings = {{0, sizeof(CockpitVertex), VK_VERTEX_INPUT_RATE_VERTEX}};
     p.attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
                     {1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12},

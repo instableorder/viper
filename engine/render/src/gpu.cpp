@@ -112,7 +112,7 @@ Image Gpu::create_image(const ImageDesc& d, std::string_view name) {
     ci.extent = d.extent;
     ci.mipLevels = d.mips;
     ci.arrayLayers = d.layers;
-    ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.samples = d.samples;
     ci.tiling = VK_IMAGE_TILING_OPTIMAL;
     ci.usage = d.usage;
     ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -324,7 +324,7 @@ VkPipeline create_graphics_pipeline(Gpu& gpu, const GraphicsPipelineDesc& d) {
 
     VkPipelineMultisampleStateCreateInfo ms{};
     ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    ms.rasterizationSamples = d.samples;
 
     VkPipelineDepthStencilStateCreateInfo ds{};
     ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
