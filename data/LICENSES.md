@@ -1,0 +1,32 @@
+# Data licences
+
+Viper's **code** is MIT-licensed (see `/LICENSE`). **Data and assets** under
+`data/` are not covered by that licence: each keeps the licence of its source,
+listed below. CI (`tools/ci/check_data_licenses.py`) fails if any file under
+`data/` has no row here.
+
+Rules:
+
+* One row per file, or one row per directory (path ending in `/`) for a large
+  generated set that comes from a single source.
+* `Source` is a URL to the dataset or document the values came from.
+* Only public-domain, permissively licensed or original data. No code, data
+  or text from Falcon BMS, DCS or other closed simulators (see
+  `CONTRIBUTING.md`).
+* Share-alike data (for example OpenStreetMap, ODbL) stays in its own
+  directory with its own notice and is never mixed into other files.
+
+Expected sources for Phase 1 (rows are added when the files land):
+
+| Planned data | Source | Licence |
+| --- | --- | --- |
+| Flight model tables (M3) | NASA TP-1538, https://ntrs.nasa.gov/citations/19800005879 | US Government work, public use permitted |
+| Terrain elevation (M4) | USGS 3DEP, https://www.usgs.gov/3d-elevation-program | Public domain |
+| Terrain imagery (M4) | USDA NAIP, https://naip-usdaonline.hub.arcgis.com/ | Public domain |
+| Global elevation fallback | Copernicus DEM GLO-30, https://dataspace.copernicus.eu/ | Copernicus licence, attribution required |
+| Roads and features | OpenStreetMap, https://www.openstreetmap.org/copyright | ODbL 1.0 (kept separate) |
+
+## Files
+
+| Path (relative to `data/`) | Source | Licence | Notes |
+| --- | --- | --- | --- |

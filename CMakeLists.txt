@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.28)
+
+project(Viper
+  VERSION 0.1.0
+  DESCRIPTION "Viper: an original F-16 study simulator"
+  LANGUAGES CXX)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
+  message(FATAL_ERROR "In-source builds are not allowed. Use a preset: cmake --workflow --preset <name>")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(VIPER_WARNINGS_AS_ERRORS "Treat compiler warnings as errors (on in CI)" OFF)
+option(VIPER_BUILD_TESTS "Build unit and determinism tests" ON)
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+include(ViperCompilerFlags)
+
+add_subdirectory(engine)
+
+if(VIPER_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()

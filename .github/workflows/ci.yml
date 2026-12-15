@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint (format, sim rules, data licences)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: clang-format
+        run: |
+          clang-format-18 --version
+          git ls-files '*.cpp' '*.hpp' '*.h' | xargs clang-format-18 --dry-run --Werror
+      - name: DR-02 source rules
+        run: python3 tools/lint/check_sim_rules.py .
+      - name: Data licences
+        run: python3 tools/ci/check_data_licenses.py data
+
+  linux:
+    name: Linux ${{ matrix.preset }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [ci-linux-clang, ci-linux-gcc]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q ninja-build clang-18 clang-tidy-18
+      - name: Build and test (incl. determinism)
+        run: cmake --workflow --preset ${{ matrix.preset }}
+      - name: clang-tidy
+        if: matrix.preset == 'ci-linux-clang'
+        run: git ls-files 'engine/*.cpp' 'game/*.cpp' 'tests/*.cpp' | xargs clang-tidy-18 -p build/${{ matrix.preset }} --quiet
+      - name: Upload determinism hashes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: determinism-${{ matrix.preset }}
+          path: build/${{ matrix.preset }}/determinism/*.txt
+          if-no-files-found: ignore
+
+  windows:
+    name: Windows ci-windows-clang-cl
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain versions
+        run: |
+          cmake --version
+          python --version
+      - name: Build and test (incl. determinism)
+        run: cmake --workflow --preset ci-windows-clang-cl
+      - name: Upload determinism hashes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: determinism-ci-windows-clang-cl
+          path: build/ci-windows-clang-cl/determinism/*.txt
+          if-no-files-found: ignore
