@@ -12,6 +12,7 @@
 // off within the runway, climbs, touches down gently inside the runway and
 // stops on it. Exit code 0 when every check passes, 1 otherwise.
 #include <viper/flight/flight.hpp>
+#include <viper/fm/f16_flcs.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/ground.hpp>
 #include <viper/sim/units.hpp>
@@ -121,6 +122,18 @@ private:
     };
 
     void axis(sim::World& w, std::size_t a, double v) {
+        // Like a pilot on a force stick, push through the FLCS breakout
+        // (9 N in pitch, 5.5 N in roll) so small corrections act at once.
+        const auto through = [](double x, double pos, double neg) {
+            return x > 0.0 ? pos + x * (1.0 - pos) : (x < 0.0 ? -neg + x * (1.0 - neg) : 0.0);
+        };
+        if (a == flight::axis::kPitch) {
+            v = through(v, 9.0 / viper::fm::F16Flcs::kPitchForceAft,
+                        9.0 / viper::fm::F16Flcs::kPitchForceFwd);
+        } else if (a == flight::axis::kRoll) {
+            v = through(v, 5.5 / viper::fm::F16Flcs::kRollForce,
+                        5.5 / viper::fm::F16Flcs::kRollForce);
+        }
         w.submit({w.tick(), flight::command::kAxis, static_cast<std::uint32_t>(a), v});
     }
     void action(sim::World& w, std::size_t a, bool down) {
