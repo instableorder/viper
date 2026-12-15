@@ -264,7 +264,8 @@ def fin_tc(z):
 Z_SPINE = pchip([(0.0, -0.47), (0.33, -0.34), (0.85, -0.16), (1.5, 0.04),
                  (2.2, 0.21), (2.75, 0.33), (3.8, 0.41), (4.9, 0.47),
                  (5.5, 0.55), (6.15, 0.66), (7.1, 0.66), (8.5, 0.625),
-                 (10.4, 0.59), (11.9, 0.57), (12.9, 0.54), (13.53, 0.50)])
+                 (10.4, 0.59), (11.9, 0.57), (12.6, 0.545), (13.1, 0.50),
+                 (13.53, 0.45)])
 Z_CANTOP = pchip([(2.25, 0.20), (2.5, 0.36), (2.8, 0.52), (3.15, 0.68),
                   (3.6, 0.82), (4.1, 0.895), (4.6, 0.90), (5.2, 0.86),
                   (5.7, 0.79), (6.15, 0.70), (6.5, 0.66)])
@@ -274,7 +275,7 @@ Z_BELLY = pchip([(0.0, -0.47), (0.38, -0.57), (1.14, -0.625), (2.27, -0.625),
 W_BODY = pchip([(0.0, 0.0), (0.33, 0.15), (0.85, 0.265), (1.5, 0.36),
                 (2.27, 0.435), (3.2, 0.50), (4.35, 0.555), (5.7, 0.58),
                 (7.1, 0.64), (9.0, 0.70), (10.9, 0.70), (12.1, 0.66),
-                (12.9, 0.59), (13.53, 0.53)])
+                (12.9, 0.57), (13.53, 0.49)])
 Z_MID = pchip([(0.0, -0.47), (0.95, -0.40), (2.27, -0.245), (3.2, -0.19),
                (7.0, Z_WING), (10.9, -0.13), (12.8, -0.07), (13.53, 0.0)])
 # Plan-view outline: LEX edge, wing junction line, aft shelf edge.
@@ -302,7 +303,8 @@ TR_ZMW = pchip([(3.7, -0.76), (4.45, -0.72), (5.5, -0.60), (10.4, -0.55)])
 # FIN_BASE_Z (side photo of a Block 50 in flight).
 H_RIDGE = pchip([(9.2, 0.0), (9.6, 0.05), (10.2, 0.19), (10.7, 0.33),
                  (11.0, 0.41), (14.2, 1.30)])
-RIDGE_HW = 0.14
+RIDGE_HW = 0.10
+RIDGE_TAIL_H = 0.36  # depth of the fairing where it runs free over the nozzle
 
 # Ring layout (right half): T, 3 on the top arc, S, 3 on the upper side, U,
 # L, 3 on the lower side, C, 4 on the belly arc, B.
@@ -340,7 +342,7 @@ def ridge_h(x):
 
 def ridge_dx(x):
     """Aft shear of the fin base fairing so it overhangs the nozzle."""
-    return 0.35 * smoothstep(12.6, X_FUS_END, x)
+    return 0.42 * smoothstep(12.6, X_FUS_END, x)
 
 
 def z_top(x):
@@ -593,8 +595,14 @@ def ring_half(x):
         tgt = {0: (x + dx, pts[I_T][1], zr),
                1: (x + dx, hw, zr),
                2: (x + dx, yf, zc + b * math.cos(th_f) + 0.01)}
+        free = x >= X_FUS_END - 1e-6
+        if free:
+            # the last stretch of the fairing is a free beam: its underside
+            # lifts off the body and clears the nozzle
+            tgt[2] = (x + dx, hw, zr - RIDGE_TAIL_H)
         for j in range(1, 5):
-            q = barrel_pt(x, th_f + (bar_end(x) - th_f) * j / 4.0)
+            t = (j - 1) / 3.0 if free else j / 4.0
+            q = barrel_pt(x, th_f + (bar_end(x) - th_f) * t)
             tgt[2 + j] = tuple(lerp(u, v, bar) for u, v in
                                zip(pts[2 + j], (x, q[0], q[1])))
         for i, q in tgt.items():
@@ -736,12 +744,19 @@ def build_airframe_cage():
     cg.pos[("nose",)] = (0.0, 0.0, Z_MID(0.0))
     for k in range(NR):
         cg.face("airframe", [("nose",), rk(0, k + 1), rk(0, k)], "radome")
-    for k in range(NR):  # aft rim; the nozzle closes it
+    # aft rim; the nozzle closes it. The fin base fairing (top three ring
+    # vertices a side) runs on past the rim as a free beam with its own end.
+    body = list(range(3, NR - 3))
+    for k in body:
         p = cg.pos[rk(n - 1, k)]
         cg.pos[("rim", k)] = (p[0] + 0.02, p[1] * 0.94, p[2] * 0.94)
-        cg.face("airframe", [rk(n - 1, k), rk(n - 1, k + 1),
-                             ("rim", (k + 1) % NR), ("rim", k)], "nozzle_inner")
-    cg.face("airframe", [("rim", k) for k in range(NR)], "nozzle_inner")
+    for a, b in zip(body, body[1:] + body[:1]):
+        cg.face("airframe", [rk(n - 1, a), rk(n - 1, b), ("rim", b), ("rim", a)],
+                "nozzle_inner")
+    cg.face("airframe", [("rim", k) for k in body], "nozzle_inner")
+    cg.face("airframe", [rk(n - 1, 3), rk(n - 1, 2), rk(n - 1, NR - 3),
+                         rk(n - 1, NR - 4)])
+    cg.face("airframe", [rk(n - 1, k) for k in (2, 1, 0, NR - 1, NR - 2, NR - 3)])
 
     # sharp LEX and shelf edge, crisp canopy rail
     for i in range(n - 1):
@@ -760,12 +775,16 @@ def build_airframe_cage():
         v = smoothstep(0.05, 0.30, min(ridge_h(xs[i]), ridge_h(xs[i + 1])))
         if v > 0.01:
             for s in (1, -1):
-                cg.crease("airframe", rkey(i, 1, s), rkey(i + 1, 1, s), 0.6 * v)
-                cg.crease("airframe", rkey(i, 2, s), rkey(i + 1, 2, s), 0.5 * v)
+                cg.crease("airframe", rkey(i, 1, s), rkey(i + 1, 1, s), 0.7 * v)
+                cg.crease("airframe", rkey(i, 2, s), rkey(i + 1, 2, s), 1.0 * v)
     for s in (1, -1):
-        for h in (0, 1):
+        for h in (0, 1, 2):
             cg.crease("airframe", rkey(n - 1, h, s), rkey(n - 1, h + 1, s), 1.0)
+        cg.crease("airframe", rkey(n - 2, 2, s), rkey(n - 1, 2, s), 1.0)
         cg.corners.add(rkey(n - 1, 1, s))
+        cg.corners.add(rkey(n - 1, 2, s))
+    cg.crease("airframe", rkey(n - 1, 2, 1), rkey(n - 1, 2, -1), 1.0)
+    cg.crease("airframe", rkey(n - 1, 0, 1), rkey(n - 1, 0, -1), 1.0)
 
     _build_intake(cg, xs, i_lip)
     _build_wing(cg, xs, wing_st)
@@ -1572,12 +1591,11 @@ def build_nozzle(root):
             out.append((x0 + t, rr * math.cos(a), rr * math.sin(a)))
         return out
 
-    # outer flaps start as wide as the body end (rear three-quarter photos)
-    outer = [(0.0, 0.585, 0), (0.10, 0.581, 0), (0.105, 0.562, 0),
-             (0.13, 0.562, 0), (0.135, 0.578, 1), (0.45, 0.545, 1),
-             (ln - 0.02, 0.462, 1), (ln, 0.454, 1)]
-    inner = [(ln, 0.442, 1), (0.52, 0.375, 1), (0.50, 0.370, 0),
-             (0.30, 0.44, 0), (0.06, 0.50, 0)]
+    outer = [(0.0, 0.485, 0), (0.10, 0.482, 0), (0.105, 0.468, 0),
+             (0.13, 0.468, 0), (0.135, 0.480, 1), (0.45, 0.455, 1),
+             (ln - 0.02, 0.405, 1), (ln, 0.398, 1)]
+    inner = [(ln, 0.386, 1), (0.52, 0.330, 1), (0.50, 0.325, 0),
+             (0.30, 0.38, 0), (0.06, 0.42, 0)]
     rings = [ring(*q) for q in outer + inner]
     no = len(outer)
     v, f, m = loft(rings, close_end=True,
