@@ -1,6 +1,7 @@
 #include <viper/fm/f16_flcs.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 namespace viper::fm {
 namespace {
@@ -31,6 +32,7 @@ F16Flcs::F16Flcs(const std::filesystem::path& data_fm, double dt) : dt_(dt) {
     pitch_loop_gain_ = load_table1(tp / "flcs_pitch_loop_gain.csv");
     roll_gradient_ = load_table1(tp / "flcs_roll_gradient.csv");
     rudder_gradient_ = load_table1(tp / "flcs_rudder_gradient.csv");
+    roll_feedforward_ = load_table1(data_fm / "estimated" / "flcs_roll_feedforward.csv");
 
     // Figure 62(a)
     pitch_force_lag_ = Tf1::lag(60.0, dt);
@@ -136,6 +138,12 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
         const double r_f = r_lag_.output();
         if (alpha_f < 29.0) {
             da_cmd = 0.12 * (p_fb - y_new - 1.67 * std::clamp(in.roll_trim, -40.0, 40.0));
+            if (roll_ff_on_) {
+                // Estimated feed-forward (not in TP-1538), scheduled on Mach
+                // from qbar/ps = 0.7 M^2.
+                const double mach = std::sqrt(std::max(0.0, s.qbar / (0.7 * s.ps)));
+                da_cmd -= roll_feedforward_(mach) * y_new;
+            }
         } else {
             da_cmd = 0.12 * 8.34 * r_f;  // departure/spin prevention
         }

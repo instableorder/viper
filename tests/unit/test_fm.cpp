@@ -104,6 +104,7 @@ VIPER_TEST("fm: roll rate vs TP-1538 figure 25") {
         Flight f;
         const double tas = tas_for_alpha(f, 9144.0, alphas[k], 0.5);
         CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 9144.0, 0.0, tas, f.atm, 0.5));
+        f.jet.set_roll_feedforward(false);  // system A exactly as published
         f.c.gear_down = false;
         f.c.throttle = f.jet.trim_throttle();
         f.c.roll = 1.0;
@@ -119,22 +120,30 @@ VIPER_TEST("fm: roll rate vs TP-1538 figure 25") {
     }
 }
 
-// Full lateral stick at medium altitude and speed: TP-1538 control system A
-// commands at most 308 deg/s (figure 64(b)); report what it achieves.
+// Full lateral stick: about 308 deg/s (the figure 64(b) command limit and the
+// Phase 1 target), reached with the estimated roll feed-forward
+// (data/fm/estimated/flcs_roll_feedforward.csv). Within 10% at medium and
+// high altitude and speed.
 VIPER_TEST("fm: full-stick roll rate") {
-    Flight f;
-    CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 3000.0, 0.0, 400.0 * kKt, f.atm, 0.5));
-    f.c.gear_down = false;
-    f.c.throttle = f.jet.trim_throttle();
-    f.c.roll = 1.0;
-    double pmax = 0.0;
-    for (int i = 0; i < 400 * 3; ++i) {
-        f.step();
-        pmax = std::max(pmax, f.fd.rates_dps.x);
+    struct Case {
+        double alt, kt;
+    };
+    const Case cases[] = {{3000.0, 400.0}, {3000.0, 500.0}, {9144.0, 500.0}};
+    for (const Case& k : cases) {
+        Flight f;
+        CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, k.alt, 0.0, k.kt * kKt, f.atm, 0.5));
+        f.c.gear_down = false;
+        f.c.throttle = f.jet.trim_throttle();
+        f.c.roll = 1.0;
+        double pmax = 0.0;
+        for (int i = 0; i < 400 * 3; ++i) {
+            f.step();
+            pmax = std::max(pmax, f.fd.rates_dps.x);
+        }
+        std::printf("  full-stick roll rate at %.0f KTAS, %.0f m: %.1f deg/s (target 308)\n", k.kt,
+                    k.alt, pmax);
+        CHECK(near(pmax, 308.0, 0.1 * 308.0));
     }
-    std::printf("  full-stick roll rate at 400 KTAS, 3000 m: %.1f deg/s (command limit 308)\n",
-                pmax);
-    CHECK(pmax > 180.0 && pmax <= 308.0 * 1.1);
 }
 
 // Sustained 9 g (+-0.3) in a level max-afterburner turn near corner speed,
