@@ -1,0 +1,7 @@
+# engine_inv_tau: NASA TP-1538 figure 66(c), inverse thrust time constant (1/s) vs power error P2-P3 (percent), printed page 220 (PDF page 226 of the NTRS scan), https://ntrs.nasa.gov/citations/19800005879
+# status figure: break points of the plotted straight-line segments, digitized from the page image (about 1% of full scale)
+dpower_pct,value,page,status
+-100,1.0,220,figure
+25,1.0,220,figure
+50,0.1,220,figure
+100,0.1,220,figure

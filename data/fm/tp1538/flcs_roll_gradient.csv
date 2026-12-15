@@ -1,0 +1,11 @@
+# flcs_roll_gradient: NASA TP-1538 figure 64(b), roll-rate command (deg/s) vs stick force, printed page 215 (PDF page 221 of the NTRS scan), https://ntrs.nasa.gov/citations/19800005879
+# status figure: break points of the plotted straight-line segments, digitized from the page image (about 1% of full scale); the plot is antisymmetric to within the reading precision and is entered symmetric
+force_n,value,page,status
+-75,-308,215,figure
+-48.5,-80,215,figure
+-26,-20,215,figure
+-5.5,0,215,figure
+5.5,0,215,figure
+26,20,215,figure
+48.5,80,215,figure
+75,308,215,figure

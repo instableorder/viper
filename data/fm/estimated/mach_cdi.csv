@@ -1,0 +1,11 @@
+# mach_cdi: growth of drag due to lift above M0.6, applied as CX -= k * CZ^2. DATCOM-style trend (USAF Stability and Control DATCOM methods, applied to the TP-1538 base data https://ntrs.nasa.gov/citations/19800005879): transonic drag rise of the lifting wing and the supersonic loss of leading-edge suction
+# Tuning target (assumption, to be checked against public energy-manoeuvrability data): clean jet sustains about 9 g with zero excess power near M0.85 at low altitude.
+mach,value,status,basis
+0.0,0.0,estimated,TP-1538 data used unchanged up to M0.6 (DR-07)
+0.6,0.0,estimated,as above
+0.8,0.012,estimated,transonic onset (tuned)
+0.9,0.03,estimated,transonic (tuned to the 9 g target)
+1.0,0.05,estimated,transonic
+1.2,0.08,estimated,supersonic loss of leading-edge suction
+1.5,0.11,estimated,supersonic trend
+2.0,0.15,estimated,supersonic trend

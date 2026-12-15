@@ -1,0 +1,18 @@
+# Table I mass and dimensional characteristics: NASA TP-1538, printed page 43 (PDF page 49 of the NTRS scan), https://ntrs.nasa.gov/citations/19800005879
+# Transcribed by tools/fm_tables/tables_i_vi.py; status SI=US: SI and customary printings agree after conversion; B=text: visual reading equals the PDF text layer
+key,value,unit,printed,page,status
+weight,91188.0,N,91 188,43,SI=US
+Ixx,12875.0,kg m2,12 875,43,SI=US
+Iyy,75674.0,kg m2,75 674,43,SI=US
+Izz,85552.0,kg m2,85 552,43,SI=US
+Ixz,1331.0,kg m2,1331,43,SI=US
+span,9.144,m,9.144,43,SI=US
+wing_area,27.87,m2,27.87,43,SI=US
+mac,3.45,m,3.45,43,SI=US
+cg_ref,0.35,fraction of mac,0.35,43,B=text
+dh_limit,25.0,deg (+/-),25,43,B=text
+dd_limit,5.375,"deg (+/-, per surface)",5.375,43,B=text
+da_limit,21.5,deg (+/-),21.5,43,B=text
+dr_limit,30.0,deg (+/-),30,43,B=text
+lef_max,25.0,deg,25,43,B=text
+sb_max,60.0,deg,60,43,B=text

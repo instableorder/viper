@@ -1,0 +1,46 @@
+{
+ "3,1": {
+  "margin": 0.043,
+  "problem": ""
+ },
+ "7,1": {
+  "margin": 0.03,
+  "problem": ""
+ },
+ "9,6": {
+  "margin": 0.025,
+  "problem": ""
+ },
+ "14,0": {
+  "margin": 0.0,
+  "problem": ""
+ },
+ "15,7": {
+  "margin": 0.019,
+  "problem": ""
+ },
+ "15,9": {
+  "margin": 0.028,
+  "problem": ""
+ },
+ "21,6": {
+  "margin": 0.005,
+  "problem": ""
+ },
+ "27,4": {
+  "margin": 0.056,
+  "problem": ""
+ },
+ "27,5": {
+  "margin": 0.052,
+  "problem": ""
+ },
+ "27,9": {
+  "margin": 0.027,
+  "problem": ""
+ },
+ "35,8": {
+  "margin": 0.01,
+  "problem": ""
+ }
+}

@@ -1,5 +1,6 @@
 add_subdirectory(core)
 add_subdirectory(sim)
+add_subdirectory(fm)
 add_subdirectory(platform)
 if(VIPER_WITH_WINDOW)
   add_subdirectory(render)

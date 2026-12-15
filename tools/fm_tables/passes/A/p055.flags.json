@@ -1,0 +1,166 @@
+{
+ "3,0": {
+  "margin": 0.009,
+  "problem": ""
+ },
+ "3,3": {
+  "margin": 0.021,
+  "problem": "dot-misplaced"
+ },
+ "3,6": {
+  "margin": 0.0,
+  "problem": ""
+ },
+ "3,8": {
+  "margin": 0.011,
+  "problem": ""
+ },
+ "5,9": {
+  "margin": 0.038,
+  "problem": ""
+ },
+ "6,8": {
+  "margin": 0.028,
+  "problem": ""
+ },
+ "7,8": {
+  "margin": 0.049,
+  "problem": "dot-misplaced"
+ },
+ "7,9": {
+  "margin": 0.029,
+  "problem": ""
+ },
+ "9,4": {
+  "margin": 0.031,
+  "problem": "dot-misplaced"
+ },
+ "9,5": {
+  "margin": 0.02,
+  "problem": ""
+ },
+ "9,7": {
+  "margin": 0.006,
+  "problem": ""
+ },
+ "9,8": {
+  "margin": 0.009,
+  "problem": ""
+ },
+ "11,1": {
+  "margin": 0.038,
+  "problem": ""
+ },
+ "13,5": {
+  "margin": 0.072,
+  "problem": "dot-misplaced"
+ },
+ "13,8": {
+  "margin": 0.058,
+  "problem": ""
+ },
+ "14,5": {
+  "margin": 0.012,
+  "problem": ""
+ },
+ "14,6": {
+  "margin": 0.009,
+  "problem": ""
+ },
+ "15,1": {
+  "margin": 0.011,
+  "problem": ""
+ },
+ "15,2": {
+  "margin": 0.003,
+  "problem": ""
+ },
+ "15,4": {
+  "margin": 0.053,
+  "problem": ""
+ },
+ "15,6": {
+  "margin": 0.004,
+  "problem": ""
+ },
+ "15,7": {
+  "margin": 0.018,
+  "problem": ""
+ },
+ "15,8": {
+  "margin": 0.021,
+  "problem": ""
+ },
+ "15,9": {
+  "margin": 0.049,
+  "problem": ""
+ },
+ "19,9": {
+  "margin": 0.057,
+  "problem": ""
+ },
+ "21,0": {
+  "margin": 0.042,
+  "problem": ""
+ },
+ "21,3": {
+  "margin": 0.028,
+  "problem": ""
+ },
+ "22,5": {
+  "margin": 0.036,
+  "problem": ""
+ },
+ "23,8": {
+  "margin": 0.031,
+  "problem": ""
+ },
+ "23,9": {
+  "margin": 0.011,
+  "problem": ""
+ },
+ "25,6": {
+  "margin": 0.03,
+  "problem": ""
+ },
+ "25,8": {
+  "margin": 0.037,
+  "problem": ""
+ },
+ "27,1": {
+  "margin": 0.017,
+  "problem": ""
+ },
+ "27,8": {
+  "margin": 0.0,
+  "problem": "dot-misplaced"
+ },
+ "27,9": {
+  "margin": 0.024,
+  "problem": ""
+ },
+ "32,4": {
+  "margin": 0.056,
+  "problem": ""
+ },
+ "33,5": {
+  "margin": 0.013,
+  "problem": ""
+ },
+ "33,6": {
+  "margin": 0.007,
+  "problem": ""
+ },
+ "34,1": {
+  "margin": 0.06,
+  "problem": ""
+ },
+ "36,1": {
+  "margin": 0.008,
+  "problem": ""
+ },
+ "39,1": {
+  "margin": 0.03,
+  "problem": ""
+ }
+}

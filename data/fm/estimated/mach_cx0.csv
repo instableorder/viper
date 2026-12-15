@@ -1,0 +1,12 @@
+# mach_cx0: zero-lift axial-force increment (wave drag, negative = more drag) added to CX. DATCOM-style trend (USAF Stability and Control DATCOM methods, applied to the TP-1538 base data https://ntrs.nasa.gov/citations/19800005879); peak about M1.1
+mach,value,status,basis
+0.0,0.0,estimated,no increment at low speed
+0.6,0.0,estimated,drag-divergence onset
+0.8,-0.002,estimated,creep drag
+0.9,-0.008,estimated,drag rise
+0.95,-0.016,estimated,drag rise
+1.0,-0.025,estimated,transonic
+1.1,-0.03,estimated,wave-drag peak
+1.2,-0.029,estimated,wave drag
+1.5,-0.025,estimated,wave drag falls
+2.0,-0.02,estimated,wave drag falls

@@ -1,0 +1,7 @@
+# TP-1538 Table III, PDF page 66. Decisions from the zoomed cell images (transcribe.py crops).
+1 4 .08470   # second digit faint: 8 by both passes and by classifier distance (8: 0.25, 9: 0.34); fourth digit 7 from the image; reads .08470 (pass A .08400, pass B .08470)
+8 7 .04300   # image reads .04300 (pass A .04700, pass B .04300)
+15 5 .06300   # image reads .06300 (pass A .06100, pass B .06300)
+30 5 .01340   # image reads .01340 (pass A ?, pass B .01340)
+30 8 -.01130   # image reads -.01130 (pass A ?, pass B -.01130)
+35 7 -.30340   # image reads -.30340 (pass A -.10340, pass B -.30340)

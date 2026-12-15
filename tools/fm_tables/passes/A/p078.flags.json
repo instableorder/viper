@@ -1,0 +1,30 @@
+{
+ "1,1": {
+  "margin": 0.053,
+  "problem": ""
+ },
+ "6,1": {
+  "margin": 0.04,
+  "problem": ""
+ },
+ "21,9": {
+  "margin": 0.011,
+  "problem": "dot-misplaced"
+ },
+ "28,1": {
+  "margin": 0.053,
+  "problem": ""
+ },
+ "33,0": {
+  "margin": 0.04,
+  "problem": ""
+ },
+ "33,3": {
+  "margin": 0.026,
+  "problem": ""
+ },
+ "38,0": {
+  "margin": 0.015,
+  "problem": ""
+ }
+}

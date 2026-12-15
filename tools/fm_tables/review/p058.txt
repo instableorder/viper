@@ -1,0 +1,3 @@
+# TP-1538 Table III, CZ(alpha,beta,dh=-25), PDF page 58. Decisions from the zoomed cell images.
+8 2 .13500     # pass A missed the cell (no box); image reads .13500
+33 4 -1.95200  # image reads 2 (open top, flat base), pass A read 3

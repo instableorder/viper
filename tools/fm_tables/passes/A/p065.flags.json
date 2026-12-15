@@ -1,0 +1,34 @@
+{
+ "3,0": {
+  "margin": 0.056,
+  "problem": ""
+ },
+ "18,1": {
+  "margin": 0.0,
+  "problem": "slot1-twice"
+ },
+ "18,6": {
+  "margin": 0.023,
+  "problem": ""
+ },
+ "27,6": {
+  "margin": 0.055,
+  "problem": ""
+ },
+ "32,2": {
+  "margin": 0.0,
+  "problem": "slot4-twice"
+ },
+ "35,3": {
+  "margin": 0.057,
+  "problem": ""
+ },
+ "35,4": {
+  "margin": 0.049,
+  "problem": ""
+ },
+ "36,1": {
+  "margin": 0.018,
+  "problem": ""
+ }
+}

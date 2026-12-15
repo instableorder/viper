@@ -1,0 +1,26 @@
+{
+ "3,9": {
+  "margin": 0.004,
+  "problem": ""
+ },
+ "5,3": {
+  "margin": 0.026,
+  "problem": ""
+ },
+ "9,9": {
+  "margin": 0.045,
+  "problem": ""
+ },
+ "15,9": {
+  "margin": 0.0,
+  "problem": ""
+ },
+ "19,3": {
+  "margin": 0.0,
+  "problem": "slot0-twice"
+ },
+ "21,9": {
+  "margin": 0.071,
+  "problem": "dot-misplaced"
+ }
+}

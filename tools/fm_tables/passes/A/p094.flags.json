@@ -1,0 +1,150 @@
+{
+ "0,0": {
+  "margin": 0.034,
+  "problem": ""
+ },
+ "2,1": {
+  "margin": 0.009,
+  "problem": ""
+ },
+ "2,7": {
+  "margin": 0.01,
+  "problem": ""
+ },
+ "3,2": {
+  "margin": 0.005,
+  "problem": ""
+ },
+ "3,7": {
+  "margin": 0.066,
+  "problem": "dot-misplaced"
+ },
+ "3,9": {
+  "margin": 0.001,
+  "problem": ""
+ },
+ "9,4": {
+  "margin": 0.001,
+  "problem": ""
+ },
+ "11,8": {
+  "margin": 0.046,
+  "problem": ""
+ },
+ "14,1": {
+  "margin": 0.05,
+  "problem": ""
+ },
+ "14,3": {
+  "margin": 0.073,
+  "problem": "dot-misplaced"
+ },
+ "14,6": {
+  "margin": 0.05,
+  "problem": ""
+ },
+ "15,2": {
+  "margin": 0.01,
+  "problem": ""
+ },
+ "15,5": {
+  "margin": 0.033,
+  "problem": ""
+ },
+ "15,6": {
+  "margin": 0.029,
+  "problem": ""
+ },
+ "15,7": {
+  "margin": 0.051,
+  "problem": "dot-misplaced"
+ },
+ "17,4": {
+  "margin": 0.058,
+  "problem": ""
+ },
+ "17,7": {
+  "margin": 0.056,
+  "problem": ""
+ },
+ "20,5": {
+  "margin": 0.043,
+  "problem": ""
+ },
+ "20,6": {
+  "margin": 0.022,
+  "problem": ""
+ },
+ "21,1": {
+  "margin": 0.05,
+  "problem": ""
+ },
+ "21,2": {
+  "margin": 0.058,
+  "problem": ""
+ },
+ "21,3": {
+  "margin": 0.012,
+  "problem": ""
+ },
+ "21,4": {
+  "margin": 0.007,
+  "problem": ""
+ },
+ "21,6": {
+  "margin": 0.011,
+  "problem": ""
+ },
+ "21,7": {
+  "margin": 0.004,
+  "problem": ""
+ },
+ "21,8": {
+  "margin": 0.016,
+  "problem": ""
+ },
+ "22,3": {
+  "margin": 0.024,
+  "problem": ""
+ },
+ "22,6": {
+  "margin": 0.055,
+  "problem": ""
+ },
+ "22,8": {
+  "margin": 0.04,
+  "problem": ""
+ },
+ "23,3": {
+  "margin": 0.048,
+  "problem": "dot-misplaced"
+ },
+ "23,4": {
+  "margin": 0.007,
+  "problem": ""
+ },
+ "23,6": {
+  "margin": 0.037,
+  "problem": ""
+ },
+ "23,7": {
+  "margin": 0.063,
+  "problem": "dot-misplaced"
+ },
+ "24,1": {
+  "margin": 0.047,
+  "problem": ""
+ },
+ "27,0": {
+  "margin": 0.108,
+  "problem": "dot-misplaced"
+ },
+ "27,5": {
+  "margin": 0.046,
+  "problem": ""
+ },
+ "27,6": {
+  "margin": 0.021,
+  "problem": "dot-misplaced"
+ }
+}

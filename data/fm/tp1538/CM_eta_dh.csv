@@ -1,0 +1,9 @@
+# CM_eta_dh: NASA TP-1538, Table III - Aerodynamic data used in simulation
+# printed page 65 (PDF page 71 of the NTRS scan), https://ntrs.nasa.gov/citations/19800005879
+# Transcribed by tools/fm_tables (pass A machine, pass B visual, review); status per value: A=B both passes agree, B=B2 two independent visual readings agree (short hand-set columns), review = decided from the page image (tools/fm_tables/review/p071.txt)
+dh_deg,value,printed,page,status
+-25,1.0,1.00,65,B=B2
+-10,1.0,1.00,65,B=B2
+0,1.0,1.00,65,B=B2
+10,1.0,1.00,65,B=B2
+25,0.95,.95,65,B=B2

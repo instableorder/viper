@@ -1,0 +1,756 @@
+{
+ "source": {
+  "report": "NASA TP-1538",
+  "title": "Simulator Study of Stall/Post-Stall Characteristics of a Fighter Airplane With Relaxed Longitudinal Static Stability",
+  "authors": "Nguyen, Ogburn, Gilbert, Kibler, Brown, Deal",
+  "year": 1979,
+  "url": "https://ntrs.nasa.gov/citations/19800005879",
+  "table": "Table III - Aerodynamic data used in simulation",
+  "pdf_page_offset": 6,
+  "note": "pdf_page = printed_page + 6 in the NTRS scan (233 pages)"
+ },
+ "breakpoints": {
+  "alpha_full": [
+   -20,
+   -15,
+   -10,
+   -5,
+   0,
+   5,
+   10,
+   15,
+   20,
+   25,
+   30,
+   35,
+   40,
+   45,
+   50,
+   55,
+   60,
+   70,
+   80,
+   90
+  ],
+  "alpha_lef": [
+   -20,
+   -15,
+   -10,
+   -5,
+   0,
+   5,
+   10,
+   15,
+   20,
+   25,
+   30,
+   35,
+   40,
+   45
+  ],
+  "beta": [
+   -30,
+   -25,
+   -20,
+   -15,
+   -10,
+   -8,
+   -6,
+   -4,
+   -2,
+   0,
+   2,
+   4,
+   6,
+   8,
+   10,
+   15,
+   20,
+   25,
+   30
+  ],
+  "beta_row1": [
+   -30,
+   -25,
+   -20,
+   -15,
+   -10,
+   -8,
+   -6,
+   -4,
+   -2
+  ],
+  "beta_row2": [
+   0,
+   2,
+   4,
+   6,
+   8,
+   10,
+   15,
+   20,
+   25,
+   30
+  ],
+  "dh_eta": [
+   -25,
+   -10,
+   0,
+   10,
+   25
+  ],
+  "dh_ds": [
+   -25,
+   -10,
+   0,
+   10,
+   15,
+   20,
+   25
+  ]
+ },
+ "pages": {
+  "51": {
+   "rotation": 0,
+   "printed_page": 45,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CX_dhm25",
+     "alpha": "full"
+    }
+   ]
+  },
+  "52": {
+   "rotation": 0,
+   "printed_page": 46,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CX_dhm10",
+     "alpha": "full"
+    }
+   ]
+  },
+  "53": {
+   "rotation": 180,
+   "printed_page": 47,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CX_dh0",
+     "alpha": "full"
+    }
+   ]
+  },
+  "54": {
+   "rotation": 0,
+   "printed_page": 48,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CX_dh10",
+     "alpha": "full"
+    }
+   ]
+  },
+  "55": {
+   "rotation": 180,
+   "printed_page": 49,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CX_dh25",
+     "alpha": "full"
+    }
+   ]
+  },
+  "56": {
+   "rotation": 180,
+   "printed_page": 50,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CX_lef",
+     "alpha": "lef"
+    }
+   ]
+  },
+  "57": {
+   "rotation": 180,
+   "printed_page": 51,
+   "layout": "columns",
+   "tables": [
+    {
+     "id": "CX_sb",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CXq",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CXq_lef",
+     "alpha": "lef",
+     "print": "machine"
+    }
+   ]
+  },
+  "58": {
+   "rotation": 0,
+   "printed_page": 52,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CZ_dhm25",
+     "alpha": "full"
+    }
+   ]
+  },
+  "59": {
+   "rotation": 180,
+   "printed_page": 53,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CZ_dhm10",
+     "alpha": "full"
+    }
+   ]
+  },
+  "60": {
+   "rotation": 180,
+   "printed_page": 54,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CZ_dh0",
+     "alpha": "full"
+    }
+   ]
+  },
+  "61": {
+   "rotation": 180,
+   "printed_page": 55,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CZ_dh10",
+     "alpha": "full"
+    }
+   ]
+  },
+  "62": {
+   "rotation": 180,
+   "printed_page": 56,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CZ_dh25",
+     "alpha": "full"
+    }
+   ]
+  },
+  "63": {
+   "rotation": 0,
+   "printed_page": 57,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CZ_lef",
+     "alpha": "lef"
+    }
+   ]
+  },
+  "64": {
+   "rotation": 180,
+   "printed_page": 58,
+   "layout": "columns",
+   "tables": [
+    {
+     "id": "CZ_sb",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CZq",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CZq_lef",
+     "alpha": "lef",
+     "print": "machine"
+    }
+   ]
+  },
+  "65": {
+   "rotation": 180,
+   "printed_page": 59,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CM_dhm25",
+     "alpha": "full"
+    }
+   ]
+  },
+  "66": {
+   "rotation": 0,
+   "printed_page": 60,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CM_dhm10",
+     "alpha": "full"
+    }
+   ]
+  },
+  "67": {
+   "rotation": 0,
+   "printed_page": 61,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CM_dh0",
+     "alpha": "full"
+    }
+   ]
+  },
+  "68": {
+   "rotation": 0,
+   "printed_page": 62,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CM_dh10",
+     "alpha": "full"
+    }
+   ]
+  },
+  "69": {
+   "rotation": 0,
+   "printed_page": 63,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CM_dh25",
+     "alpha": "full"
+    }
+   ]
+  },
+  "70": {
+   "rotation": 0,
+   "printed_page": 64,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CM_lef",
+     "alpha": "lef"
+    }
+   ]
+  },
+  "71": {
+   "rotation": 180,
+   "printed_page": 65,
+   "layout": "columns",
+   "tables": [
+    {
+     "id": "CM_sb",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CM_delta",
+     "alpha": "full",
+     "print": "short"
+    },
+    {
+     "id": "CM_eta_dh",
+     "alpha": "dh_eta",
+     "print": "short"
+    }
+   ]
+  },
+  "72": {
+   "rotation": 180,
+   "printed_page": 66,
+   "layout": "columns",
+   "tables": [
+    {
+     "id": "CMq",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CMq_lef",
+     "alpha": "lef",
+     "print": "machine"
+    }
+   ]
+  },
+  "73": {
+   "rotation": 180,
+   "printed_page": 67,
+   "layout": "columns",
+   "tables": [
+    {
+     "id": "CM_ds_dhm25",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CM_ds_dhm10",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CM_ds_dh0",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CM_ds_dh10",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CM_ds_dh15",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CM_ds_dh20",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CM_ds_dh25",
+     "alpha": "full",
+     "print": "machine"
+    }
+   ]
+  },
+  "74": {
+   "rotation": 0,
+   "printed_page": 68,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CY",
+     "alpha": "full"
+    }
+   ]
+  },
+  "75": {
+   "rotation": 180,
+   "printed_page": 69,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CY_lef",
+     "alpha": "lef"
+    }
+   ]
+  },
+  "76": {
+   "rotation": 180,
+   "printed_page": 70,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CY_da20",
+     "alpha": "full"
+    }
+   ]
+  },
+  "77": {
+   "rotation": 180,
+   "printed_page": 71,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CY_da20_lef",
+     "alpha": "lef"
+    }
+   ]
+  },
+  "78": {
+   "rotation": 0,
+   "printed_page": 72,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CY_dr30",
+     "alpha": "full"
+    }
+   ]
+  },
+  "79": {
+   "rotation": 180,
+   "printed_page": 73,
+   "layout": "columns",
+   "tables": [
+    {
+     "id": "CYr",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CYr_lef",
+     "alpha": "lef",
+     "print": "machine"
+    },
+    {
+     "id": "CYp",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CYp_lef",
+     "alpha": "lef",
+     "print": "machine"
+    }
+   ]
+  },
+  "80": {
+   "rotation": 180,
+   "printed_page": 74,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CN_dhm25",
+     "alpha": "full"
+    }
+   ]
+  },
+  "81": {
+   "rotation": 180,
+   "printed_page": 75,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CN_dh0",
+     "alpha": "full"
+    }
+   ]
+  },
+  "82": {
+   "rotation": 180,
+   "printed_page": 76,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CN_dh25",
+     "alpha": "full"
+    }
+   ]
+  },
+  "83": {
+   "rotation": 180,
+   "printed_page": 77,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CN_lef",
+     "alpha": "lef"
+    }
+   ]
+  },
+  "84": {
+   "rotation": 180,
+   "printed_page": 78,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CN_da20",
+     "alpha": "full"
+    }
+   ]
+  },
+  "85": {
+   "rotation": 0,
+   "printed_page": 79,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CN_da20_lef",
+     "alpha": "lef"
+    }
+   ]
+  },
+  "86": {
+   "rotation": 180,
+   "printed_page": 80,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CN_dr30",
+     "alpha": "full"
+    }
+   ]
+  },
+  "87": {
+   "rotation": 180,
+   "printed_page": 81,
+   "layout": "columns",
+   "tables": [
+    {
+     "id": "CNr",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CN_dbeta",
+     "alpha": "full",
+     "print": "short"
+    },
+    {
+     "id": "CN_dda",
+     "alpha": "full",
+     "print": "short"
+    }
+   ]
+  },
+  "88": {
+   "rotation": 180,
+   "printed_page": 82,
+   "layout": "columns",
+   "tables": [
+    {
+     "id": "CNr_lef",
+     "alpha": "lef",
+     "print": "machine"
+    },
+    {
+     "id": "CNp",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CNp_lef",
+     "alpha": "lef",
+     "print": "machine"
+    }
+   ]
+  },
+  "89": {
+   "rotation": 180,
+   "printed_page": 83,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CL_dhm25",
+     "alpha": "full"
+    }
+   ]
+  },
+  "90": {
+   "rotation": 180,
+   "printed_page": 84,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CL_dh0",
+     "alpha": "full"
+    }
+   ]
+  },
+  "91": {
+   "rotation": 180,
+   "printed_page": 85,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CL_dh25",
+     "alpha": "full"
+    }
+   ]
+  },
+  "92": {
+   "rotation": 180,
+   "printed_page": 86,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CL_lef",
+     "alpha": "lef"
+    }
+   ]
+  },
+  "93": {
+   "rotation": 180,
+   "printed_page": 87,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CL_da20",
+     "alpha": "full"
+    }
+   ]
+  },
+  "94": {
+   "rotation": 180,
+   "printed_page": 88,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CL_da20_lef",
+     "alpha": "lef"
+    }
+   ]
+  },
+  "95": {
+   "rotation": 180,
+   "printed_page": 89,
+   "layout": "alpha_beta",
+   "tables": [
+    {
+     "id": "CL_dr30",
+     "alpha": "full"
+    }
+   ]
+  },
+  "96": {
+   "rotation": 180,
+   "printed_page": 90,
+   "layout": "columns",
+   "tables": [
+    {
+     "id": "CLr",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CL_dbeta",
+     "alpha": "full",
+     "print": "short"
+    },
+    {
+     "id": "CLr_lef",
+     "alpha": "lef",
+     "print": "machine"
+    }
+   ]
+  },
+  "97": {
+   "rotation": 180,
+   "printed_page": 91,
+   "layout": "columns",
+   "tables": [
+    {
+     "id": "CLp",
+     "alpha": "full",
+     "print": "machine"
+    },
+    {
+     "id": "CLp_lef",
+     "alpha": "lef",
+     "print": "machine"
+    }
+   ]
+  }
+ }
+}

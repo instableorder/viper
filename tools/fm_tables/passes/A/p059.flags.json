@@ -1,0 +1,62 @@
+{
+ "4,1": {
+  "margin": 0.059,
+  "problem": ""
+ },
+ "4,3": {
+  "margin": 0.041,
+  "problem": ""
+ },
+ "5,3": {
+  "margin": 0.038,
+  "problem": ""
+ },
+ "7,1": {
+  "margin": 0.009,
+  "problem": ""
+ },
+ "9,3": {
+  "margin": 0.0,
+  "problem": "slot4-twice"
+ },
+ "14,3": {
+  "margin": 0.035,
+  "problem": ""
+ },
+ "16,1": {
+  "margin": 0.012,
+  "problem": ""
+ },
+ "18,0": {
+  "margin": 0.0,
+  "problem": "slot1-twice"
+ },
+ "18,1": {
+  "margin": 0.006,
+  "problem": ""
+ },
+ "19,1": {
+  "margin": 0.0,
+  "problem": "slot0-twice"
+ },
+ "22,1": {
+  "margin": 0.0,
+  "problem": "slot1-twice"
+ },
+ "28,1": {
+  "margin": 0.044,
+  "problem": ""
+ },
+ "30,3": {
+  "margin": 0.014,
+  "problem": ""
+ },
+ "37,1": {
+  "margin": 0.019,
+  "problem": ""
+ },
+ "38,2": {
+  "margin": 0.037,
+  "problem": ""
+ }
+}

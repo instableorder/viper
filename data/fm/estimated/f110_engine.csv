@@ -1,0 +1,9 @@
+# f110_engine: F110-GE-129 class engine deck derived from the TP-1538 Table VI deck (https://ntrs.nasa.gov/citations/19800005879). Anchors: USAF fact sheet https://www.af.mil/About-Us/Fact-Sheets/Display/Article/104505/f-16-fighting-falcon/ ; GE datasheet https://www.geaerospace.com/sites/default/files/datasheet-F110-GE-129.pdf
+key,value,unit,page,status,basis
+thrust_scale,1.3406,-,,estimated,"27,000 lbf installed (USAF fact sheet, F-16C/D) / 20,140 lbf (TP-1538 Table VI T_max at sea level linearly extrapolated from M0.2 and M0.4 to M0); applied to T_mil and T_max"
+tsfc_mil,0.76,1/h,,estimated,typical dry TSFC of a low-bypass afterburning turbofan at military power (textbook range 0.7-0.8 lb/lbf/h)
+tsfc_max,2.05,1/h,,estimated,typical afterburning TSFC (textbook range 1.9-2.2 lb/lbf/h)
+idle_fuel_flow,0.075,kg/s,,estimated,about 600 lb/h at ground idle (assumption)
+angular_momentum,216.9,kg m2/s,40,estimated,"TP-1538 appendix B engine angular momentum (F100), kept for the F110 class"
+thrust_mach_slope_max,0.55,1/Mach,,estimated,"above M1.0 T_max grows by this fraction of its M1.0 value per Mach (ram recovery trend), tuned so that the clean jet reaches about M2 at 12 km (fact sheet: Mach 2 at altitude)"
+thrust_mach_slope_mil,0.05,1/Mach,,estimated,above M1.0 T_mil grows slowly with ram pressure (assumption)

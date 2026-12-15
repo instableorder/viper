@@ -1,0 +1,10 @@
+# f16_block50_mass: clean F-16C Block 50 mass properties. Sources: USAF F-16 fact sheet https://www.af.mil/About-Us/Fact-Sheets/Display/Article/104505/f-16-fighting-falcon/ ; NASA TP-1538 Table I https://ntrs.nasa.gov/citations/19800005879
+# published = stated in the cited public document; estimated = derived here, method in basis
+key,value,unit,page,status,basis
+empty_mass,8936,kg,General Characteristics,published,"USAF fact sheet: 19,700 pounds without fuel (8,936 kilograms)"
+internal_fuel,3175,kg,General Characteristics,published,"USAF fact sheet: 7,000 pounds internal (3,175 kilograms)"
+pilot_and_gear,100,kg,,estimated,pilot with flight gear; not in the fact sheet's weight without fuel (assumption)
+inertia_ref_mass,9299.0,kg,43,estimated,TP-1538 Table I weight 91 188 N divided by 9.80665
+cg_full_fuel,0.35,fraction of mac,43,estimated,TP-1538 reference CG 0.35 c used at full internal fuel
+cg_no_fuel,0.36,fraction of mac,,estimated,assumed 0.01 c aft shift as fuel burns; placeholder until a public fuel-system CG source is found
+x_ref_cg,0.0,m,,estimated,body origin placed at the 0.35 c reference CG; x forward

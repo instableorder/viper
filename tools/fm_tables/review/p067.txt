@@ -1,0 +1,4 @@
+# TP-1538 Table III, Cm(alpha,beta,dh=0), PDF page 67. Decisions from the zoomed cell images.
+13 4 -.04900    # pass A split a stray mark into the last-but-one slot; image reads .04900
+37 8 -.51450    # minus fused with point in pass A; image shows minus
+39 6 -.62090    # minus fused with point in pass A; image shows minus

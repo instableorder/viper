@@ -1,0 +1,7 @@
+# flcs_rudder_gradient: NASA TP-1538 figure 65(b), rudder command (deg, positive left yaw) vs pedal force, printed page 217 (PDF page 223 of the NTRS scan), https://ntrs.nasa.gov/citations/19800005879
+# status figure: break points of the plotted straight-line segments, digitized from the page image (about 1% of full scale)
+force_n,value,page,status
+-470,30,217,figure
+-65,0,217,figure
+65,0,217,figure
+470,-30,217,figure
