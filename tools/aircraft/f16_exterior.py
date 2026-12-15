@@ -72,7 +72,7 @@ WING_TWIST_TIP = math.radians(-3.0)
 FIN_Z0, FIN_Z1 = 0.57, 3.136  # theoretical root on the spine, tip
 FIN_XLE0, FIN_LE_SLOPE = 10.61, math.tan(math.radians(47.5))
 FIN_CR, FIN_CT = 2.76, 1.207
-FIN_BASE_Z = 1.10  # top of the fin base fairing, where the thin fin starts
+FIN_BASE_Z = 0.97  # top of the fin base fairing, where the thin fin starts
 
 # Gear stations from data/fm/estimated/f16_gear.csv (body axes at the CG).
 MAIN_Y = 1.18
@@ -297,9 +297,12 @@ TR_W = pchip([(3.7, 0.725), (4.45, 0.725), (5.5, 0.72), (7.5, 0.71), (10.0, 0.69
 TR_BOT = pchip([(3.7, -1.20), (4.45, -1.15), (6.0, -1.05), (10.4, -0.99)])
 TR_ZMW = pchip([(3.7, -0.76), (4.45, -0.72), (5.5, -0.60), (10.4, -0.55)])
 # Fin base fairing / dorsal fillet: height above the spine, half-width.
-H_RIDGE = pchip([(9.2, 0.0), (9.8, 0.06), (10.4, 0.22), (10.85, 0.42),
-                 (11.15, 0.53), (14.2, 0.53)])
-RIDGE_HW = 0.13
+# The ridge climbs in a straight line from the blade antenna to the fin
+# leading edge; from there the fairing is a box with a level top at
+# FIN_BASE_Z (side photo of a Block 50 in flight).
+H_RIDGE = pchip([(9.2, 0.0), (9.6, 0.05), (10.2, 0.19), (10.7, 0.33),
+                 (11.0, 0.41), (14.2, 1.30)])
+RIDGE_HW = 0.14
 
 # Ring layout (right half): T, 3 on the top arc, S, 3 on the upper side, U,
 # L, 3 on the lower side, C, 4 on the belly arc, B.
@@ -328,9 +331,16 @@ def trunk_ness(x):
     return 1.0 - smoothstep(10.6, 12.4, x)
 
 
+def ridge_h(x):
+    """Height of the fin base fairing above the spine."""
+    if x <= 9.2:
+        return 0.0
+    return max(min(H_RIDGE(x + ridge_dx(x)), FIN_BASE_Z - Z_SPINE(x)), 0.0)
+
+
 def ridge_dx(x):
     """Aft shear of the fin base fairing so it overhangs the nozzle."""
-    return 0.50 * smoothstep(12.2, X_FUS_END, x)
+    return 0.10 * smoothstep(12.2, X_FUS_END, x)
 
 
 def z_top(x):
@@ -465,6 +475,28 @@ def lower_half(x, force_trunk=False):
     return lc[:-1] + cbp
 
 
+def barrel(x):
+    """Barrel behind the canopy: (blend, half-width, centre z, height).
+    A near-circular arc from the spine down to the wing, centred just above
+    the wing plane."""
+    (_, zu), _ = edge_points(x)
+    bar = smoothstep(5.9, 7.0, x) * (1 - smoothstep(12.7, 13.4, x))
+    zcb = zu + 0.08
+    return bar, W_BODY(x) + 0.07, zcb, max(z_top(x) - zcb, 1e-4)
+
+
+def bar_end(x):
+    """How far down from the top the barrel arc runs: over the wing it
+    sweeps out early into a soft blend, aft it is a cylinder standing on the
+    shelf."""
+    return math.radians(lerp(72.0, 85.0, smoothstep(9.4, 11.2, x)))
+
+
+def barrel_pt(x, th):
+    _, a, zc, b = barrel(x)
+    return (a * math.sin(th), zc + b * math.cos(th))
+
+
 def upper_half(x):
     """[T, 3 on TS, S, 3 on SU, U] at station x as (y, z), no fin fairing."""
     (yu, zu), _ = edge_points(x)
@@ -479,17 +511,19 @@ def upper_half(x):
     zc = zm + cz * (zs - zm)
     # Behind the canopy the body is close to a barrel: a near-circular arc
     # from the spine down to the wing, centred just above the wing plane.
-    bar = smoothstep(5.9, 7.0, x) * (1 - smoothstep(12.7, 13.4, x))
-    aw = W_BODY(x) + 0.03
+    # The ring vertices sit at equal angles on it, so the subdivided surface
+    # is as round at the sides as on top.
+    bar, aw, zcb, _ = barrel(x)
+    th_s = bar_end(x) * 4.0 / 6.0
     if bar > 0.0:
-        zcb = zu + 0.08
-        ys = lerp(ys, aw * 0.7071, bar)
-        zs = lerp(zs, zcb + (zt - zcb) * 0.7071, bar)
+        ys = lerp(ys, aw * math.sin(th_s), bar)
+        zs = lerp(zs, zcb + (zt - zcb) * math.cos(th_s), bar)
         zc = lerp(zc, zcb, bar)
     b = max(zt - zc, 1e-4)
     ths = math.acos(min(max((zs - zc) / b, -0.999), 0.999))
     a = ys / max(math.sin(ths), 1e-3)
     tt = [lerp(p, q, cn) for p, q in zip([0.32, 0.62, 0.84], [0.36, 0.70, 0.965])]
+    tt = [lerp(p, q, bar) for p, q in zip(tt, [0.25, 0.50, 0.75])]
     ts_pts = [(a * math.sin(ths * t), zc + b * math.cos(ths * t))
               for t in [0.0] + tt + [1.0]]
     ts_pts[0] = (min(0.035, 0.25 * ys + 0.001), zt)
@@ -516,10 +550,10 @@ def upper_half(x):
         pb = (ya + 0.03 + rf, zu + 0.012)
         pm = (ya + 0.03 + 0.32 * rf, zu + 0.32 * rf + 0.012)
         if bar > 0.0:
-            a80 = math.radians(80.0)
-            qa = (aw * math.sin(a80), zc + b * math.cos(a80))
-            rb = min(0.15, 0.5 * max(yu - aw, 0.0))
-            qm = (aw + 0.12 * rb, zu + 0.45 * rb + 0.012)
+            qa = barrel_pt(x, bar_end(x) * 5.0 / 6.0)
+            qm = barrel_pt(x, bar_end(x))
+            rb = min(lerp(0.32, 0.12, smoothstep(9.4, 11.2, x)),
+                     0.6 * max(yu - aw, 0.0))
             qb = (aw + rb, zu + 0.012)
             pa, pm, pb = (lerp2(pa, qa, bar), lerp2(pm, qm, bar), lerp2(pb, qb, bar))
         boxy = [s, pa, pm, pb, (yu, zu)]
@@ -541,19 +575,27 @@ def ring_half(x):
             xi = x - 0.34 * g * wgt
             p = upper_half(xi)[i]
             pts[i] = (xi, p[0], p[1])
-    # fin base fairing / dorsal fillet on the top arc
+    # fin base fairing: a box on top of the barrel. T and the next vertex are
+    # its top, the third its foot on the barrel; the rest of the arc is
+    # spaced evenly again from the foot down.
     dx = ridge_dx(x)
-    hr = H_RIDGE(x + dx) if x > 9.2 else 0.0
+    hr = ridge_h(x)
     if hr > 1e-4:
-        zsp = Z_SPINE(x)
-        hw = max(RIDGE_HW * smoothstep(0.0, 0.30, hr), 0.03)
-        ridge = [(x + dx, pts[I_T][1], zsp + hr),
-                 (x + dx, hw, zsp + hr - min(0.05, 0.3 * hr)),
-                 (x + 0.8 * dx, hw * 1.12, zsp + min(0.10, 0.25 * hr)),
-                 (x + 0.25 * dx, lerp(pts[3][1], hw * 2.2, 0.5), pts[3][2])]
+        bar, a, zc, b = barrel(x)
+        zr = Z_SPINE(x) + hr
+        hw = max(RIDGE_HW * smoothstep(0.0, 0.25, hr), 0.03)
+        yf = hw * 1.08
+        th_f = math.asin(min(yf / a, 0.9))
         g = smoothstep(0.0, 0.10, hr)
-        for i in range(4):
-            pts[i] = tuple(lerp(p, q, g) for p, q in zip(pts[i], ridge[i]))
+        tgt = {0: (x + dx, pts[I_T][1], zr),
+               1: (x + dx, hw, zr),
+               2: (x + dx, yf, zc + b * math.cos(th_f) + 0.01)}
+        for j in range(1, 5):
+            q = barrel_pt(x, th_f + (bar_end(x) - th_f) * j / 4.0)
+            tgt[2 + j] = tuple(lerp(u, v, bar) for u, v in
+                               zip(pts[2 + j], (x, q[0], q[1])))
+        for i, q in tgt.items():
+            pts[i] = tuple(lerp(u, v, g) for u, v in zip(pts[i], q))
     return pts
 
 
@@ -569,7 +611,7 @@ J_FLAP_END = 5  # flaperon ends at WING_RIBS[J_FLAP_END - 1]
 FIN_F = [0.008, 0.10, 0.25, 0.42, 0.58, 0.72, 0.86, 1.0]
 FC_HINGE = 5
 FIN_F_HINGE_TIP = 0.70
-FIN_ROWS = [1.24, 1.70, 2.15, 2.55, 2.90, FIN_Z1]
+FIN_ROWS = [1.01, 1.50, 1.98, 2.42, 2.82, FIN_Z1]
 R_RUD0, R_RUD1 = 1, 5  # rudder between these rows
 
 
@@ -709,6 +751,18 @@ def build_airframe_cage():
             for s in (1, -1):
                 for part in ("airframe", "canopy"):
                     cg.crease(part, rkey(i, I_S, s), rkey(i + 1, I_S, s), 0.5)
+
+    # fin base fairing: crisp top corner and foot, square aft end
+    for i in range(n - 1):
+        v = smoothstep(0.05, 0.30, min(ridge_h(xs[i]), ridge_h(xs[i + 1])))
+        if v > 0.01:
+            for s in (1, -1):
+                cg.crease("airframe", rkey(i, 1, s), rkey(i + 1, 1, s), 0.6 * v)
+                cg.crease("airframe", rkey(i, 2, s), rkey(i + 1, 2, s), 0.5 * v)
+    for s in (1, -1):
+        for h in (0, 1):
+            cg.crease("airframe", rkey(n - 1, h, s), rkey(n - 1, h + 1, s), 1.0)
+        cg.corners.add(rkey(n - 1, 1, s))
 
     _build_intake(cg, xs, i_lip)
     _build_wing(cg, xs, wing_st)
