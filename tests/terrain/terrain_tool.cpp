@@ -89,7 +89,6 @@ int bench(terrain::Theatre& t, const terrain::EnvironmentService& env) {
     // The first pass loads the tiles (as the sim's prefetch would), the
     // second is timed.
     constexpr int kRays = 2000;
-    int hits = 0;
     const auto rays = [&] {
         int n = 0;
         for (int i = 0; i < kRays; ++i) {
@@ -107,16 +106,20 @@ int bench(terrain::Theatre& t, const terrain::EnvironmentService& env) {
     };
     const std::uint64_t loaded0 = t.tiles_loaded();
     const auto tc = clock::now();
-    hits = rays();
+    const int cold_hits = rays();
     const auto tc1 = clock::now();
     const std::uint64_t cold = t.tiles_loaded() - loaded0;
     auto t3 = clock::now();
-    hits = rays();
+    const int hits = rays();
     auto t4 = clock::now();
     const double us_ray = std::chrono::duration<double, std::micro>(t4 - t3).count() / kRays;
     std::printf("height(lat, lon):      %8.1f ns per query\n", ns_ll);
     std::printf("height_above(ECEF):    %8.1f ns per query (with normal)\n", ns_ecef);
     std::printf("raycast 20 km:         %8.2f us per ray (%d of %d hit)\n", us_ray, hits, kRays);
+    if (cold_hits != hits) {
+        std::fprintf(stderr, "cold and warm passes disagree: %d vs %d hits\n", cold_hits, hits);
+        return 1;
+    }
     if (cold > 0) {
         std::printf(
             "tile load (cold pass): %8.2f ms per tile, %llu tiles\n",
