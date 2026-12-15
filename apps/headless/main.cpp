@@ -1,0 +1,320 @@
+// viper_headless: the sim with no window (CI, tests, benchmarks, replays).
+//
+//   viper_headless [options]
+//     --entities N          testbed aircraft (default 1000)
+//     --seed S              world seed (default 20261215)
+//     --seconds S           sim seconds to run (default 60); or --ticks N
+//     --realtime            pace to the wall clock at 400 Hz (default: as fast as possible)
+//     --time-scale X        with --realtime: sim seconds per wall second (default 1)
+//     --load FILE           start from a snapshot instead of a new world
+//     --save FILE           write a snapshot at the end (or at --save-at TICK)
+//     --save-at TICK
+//     --record FILE         record the run (initial snapshot + commands + hashes)
+//     --replay FILE         replay a recording and check every hash
+//     --console-script FILE lines "<tick> <console command>", run when the sim reaches <tick>
+//     --hashes FILE         write "<tick> <hash>" every sim second
+//     --log-dir DIR         session log directory (default: per-user state dir)
+//     --log-level LEVEL     console level: trace, debug, info, warn, error (default info)
+//
+// Exit code 0 on success, 1 on a failed replay or load, 2 on bad arguments.
+#include <viper/core/log.hpp>
+#include <viper/platform/platform.hpp>
+#include <viper/sim/console.hpp>
+#include <viper/sim/replay.hpp>
+#include <viper/sim/snapshot.hpp>
+#include <viper/sim/world.hpp>
+#include <viper/testbed/testbed.hpp>
+
+#include <charconv>
+#include <cstdio>
+#include <format>
+#include <fstream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+namespace sim = viper::sim;
+namespace platform = viper::platform;
+namespace testbed = viper::testbed;
+using viper::core::LogLevel;
+
+struct Options {
+    std::uint32_t entities = 1000;
+    std::uint64_t seed = 20261215;
+    std::optional<sim::Tick> ticks;
+    double seconds = 60.0;
+    bool realtime = false;
+    double time_scale = 1.0;
+    std::string load;
+    std::string save;
+    std::optional<sim::Tick> save_at;
+    std::string record;
+    std::string replay;
+    std::string console_script;
+    std::string hashes;
+    std::string log_dir;
+    LogLevel log_level = LogLevel::Info;
+};
+
+template <typename T>
+bool parse_number(std::string_view s, T& out) {
+    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
+    return ec == std::errc{} && ptr == s.data() + s.size();
+}
+
+std::optional<Options> parse_args(int argc, char** argv) {
+    Options o;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view a = argv[i];
+        const auto value = [&]() -> std::string_view {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "%s needs a value\n", argv[i]);
+                return {};
+            }
+            return argv[++i];
+        };
+        bool ok = true;
+        if (a == "--entities") {
+            ok = parse_number(value(), o.entities) && o.entities > 0;
+        } else if (a == "--seed") {
+            ok = parse_number(value(), o.seed);
+        } else if (a == "--seconds") {
+            ok = parse_number(value(), o.seconds) && o.seconds > 0.0;
+        } else if (a == "--ticks") {
+            sim::Tick t = 0;
+            ok = parse_number(value(), t);
+            o.ticks = t;
+        } else if (a == "--realtime") {
+            o.realtime = true;
+        } else if (a == "--time-scale") {
+            ok = parse_number(value(), o.time_scale) && o.time_scale > 0.0;
+        } else if (a == "--load") {
+            o.load = value();
+        } else if (a == "--save") {
+            o.save = value();
+        } else if (a == "--save-at") {
+            sim::Tick t = 0;
+            ok = parse_number(value(), t);
+            o.save_at = t;
+        } else if (a == "--record") {
+            o.record = value();
+        } else if (a == "--replay") {
+            o.replay = value();
+        } else if (a == "--console-script") {
+            o.console_script = value();
+        } else if (a == "--hashes") {
+            o.hashes = value();
+        } else if (a == "--log-dir") {
+            o.log_dir = value();
+        } else if (a == "--log-level") {
+            ok = viper::core::parse_log_level(value(), o.log_level);
+        } else if (a == "--help" || a == "-h") {
+            std::fprintf(stderr, "see apps/headless/main.cpp for options\n");
+            return std::nullopt;
+        } else {
+            std::fprintf(stderr, "unknown option %s\n", argv[i]);
+            ok = false;
+        }
+        if (!ok) {
+            std::fprintf(stderr, "bad value for %s\n", argv[i]);
+            return std::nullopt;
+        }
+    }
+    return o;
+}
+
+struct ScriptLine {
+    sim::Tick tick = 0;
+    std::string command;
+};
+
+bool load_console_script(const std::string& path, std::vector<ScriptLine>& out) {
+    std::ifstream in{path};
+    if (!in) {
+        VIPER_LOG_ERROR("headless", "cannot open console script {}", path);
+        return false;
+    }
+    std::string line;
+    int no = 0;
+    while (std::getline(in, line)) {
+        ++no;
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.empty() || line.front() == '#') {
+            continue;
+        }
+        const auto space = line.find(' ');
+        ScriptLine s;
+        if (space == std::string::npos ||
+            !parse_number(std::string_view{line}.substr(0, space), s.tick)) {
+            VIPER_LOG_ERROR("headless", "{}:{}: expected '<tick> <command>'", path, no);
+            return false;
+        }
+        s.command = line.substr(space + 1);
+        out.push_back(std::move(s));
+    }
+    return true;
+}
+
+int run_replay(const Options& o) {
+    sim::Recording rec;
+    std::string error;
+    if (!sim::load_recording_file(o.replay, rec, error)) {
+        VIPER_LOG_ERROR("replay", "{}", error);
+        return 1;
+    }
+    if (rec.platform != platform::platform_tag()) {
+        VIPER_LOG_WARN("replay",
+                       "recorded on {}, replaying on {}: bit identity is only promised "
+                       "on the same platform (DR-02)",
+                       rec.platform, platform::platform_tag());
+    }
+    sim::World world{0};
+    testbed::register_types(world);
+    const std::uint64_t t0 = platform::monotonic_ns();
+    const sim::ReplayResult r = sim::replay(world, rec);
+    const double wall = static_cast<double>(platform::monotonic_ns() - t0) * 1e-9;
+    if (!r.ok) {
+        VIPER_LOG_ERROR("replay", "FAILED: {}", r.error);
+        return 1;
+    }
+    VIPER_LOG_INFO("replay", "OK: ticks {} to {}, {} hashes checked, final hash {:016x}, {:.2f} s",
+                   r.start_tick, r.end_tick, r.hashes_checked, r.final_hash, wall);
+    std::printf("final_hash=%016llx\n", static_cast<unsigned long long>(r.final_hash));
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const auto parsed = parse_args(argc, argv);
+    if (!parsed) {
+        return 2;
+    }
+    const Options& o = *parsed;
+
+    platform::SessionOptions so;
+    so.app_name = "viper-headless";
+    so.log_dir = o.log_dir;
+    so.console_level = o.log_level;
+    so.args.assign(argv, argv + argc);
+    const platform::Session session{so};
+
+    if (!o.replay.empty()) {
+        return run_replay(o);
+    }
+
+    sim::World world{o.seed};
+    if (o.load.empty()) {
+        testbed::setup(world, {.entities = o.entities});
+        VIPER_LOG_INFO("headless", "new testbed world: seed {}, {} entities, {} registry tables",
+                       o.seed, world.ecs().alive_count(), world.registry().table_count());
+    } else {
+        testbed::register_types(world);
+        const sim::LoadResult r = sim::load_snapshot_file(world, o.load);
+        if (!r.ok) {
+            VIPER_LOG_ERROR("headless", "cannot load {}: {}", o.load, r.error);
+            return 1;
+        }
+        VIPER_LOG_INFO("headless", "loaded {} at tick {} ({} entities), hash {:016x}", o.load,
+                       world.tick(), world.ecs().alive_count(), world.state_hash());
+    }
+
+    sim::Console console{world};
+    std::vector<ScriptLine> script;
+    if (!o.console_script.empty() && !load_console_script(o.console_script, script)) {
+        return 2;
+    }
+    std::size_t next_script = 0;
+
+    std::unique_ptr<sim::Recorder> recorder;
+    if (!o.record.empty()) {
+        recorder = std::make_unique<sim::Recorder>(world, platform::platform_tag());
+    }
+
+    std::unique_ptr<std::ofstream> hash_file;
+    if (!o.hashes.empty()) {
+        hash_file = std::make_unique<std::ofstream>(o.hashes, std::ios::binary);
+    }
+
+    const sim::Tick end =
+        world.tick() +
+        (o.ticks ? *o.ticks : static_cast<sim::Tick>(o.seconds * sim::kBaseRateHz + 0.5));
+    platform::RunProfiler profiler{5.0};
+    platform::FixedStepClock pacer;
+    pacer.set_time_scale(o.time_scale);
+    std::uint64_t last_ns = platform::monotonic_ns();
+    VIPER_LOG_INFO("headless", "running to tick {} ({}){}", end,
+                   o.realtime ? "real time" : "as fast as possible",
+                   o.time_scale != 1.0 ? std::format(" at {}x", o.time_scale) : std::string{});
+
+    const auto one_tick = [&] {
+        while (next_script < script.size() && script[next_script].tick <= world.tick()) {
+            (void)console.execute(script[next_script].command);
+            ++next_script;
+        }
+        const std::uint64_t t0 = platform::monotonic_ns();
+        world.step();
+        profiler.record_tick(platform::monotonic_ns() - t0);
+        if (hash_file && world.tick() % sim::kBaseRateHz == 0) {
+            *hash_file << std::format("{} {:016x}\n", world.tick(), world.state_hash());
+        }
+        if (o.save_at && world.tick() == *o.save_at && !o.save.empty()) {
+            if (sim::save_snapshot_file(world, o.save)) {
+                VIPER_LOG_INFO("headless", "saved {} at tick {}, hash {:016x}", o.save,
+                               world.tick(), world.state_hash());
+            } else {
+                VIPER_LOG_ERROR("headless", "cannot write {}", o.save);
+            }
+        }
+    };
+
+    const std::uint64_t run_start = platform::monotonic_ns();
+    while (world.tick() < end) {
+        if (o.realtime) {
+            const std::uint64_t now = platform::monotonic_ns();
+            const auto adv = pacer.advance(now - last_ns);
+            last_ns = now;
+            profiler.record_dropped(adv.dropped);
+            for (std::uint32_t i = 0; i < adv.ticks && world.tick() < end; ++i) {
+                one_tick();
+            }
+            const std::uint64_t owed = pacer.pending_ns();
+            const std::uint64_t until_next = pacer.tick_ns() - owed;
+            platform::sleep_for_ns(until_next > 200'000 ? until_next - 100'000 : 0);
+        } else {
+            one_tick();
+        }
+        (void)profiler.maybe_report(platform::seconds_since_start());
+    }
+    profiler.report_now(platform::seconds_since_start());
+    const double wall = static_cast<double>(platform::monotonic_ns() - run_start) * 1e-9;
+
+    if (!o.save.empty() && !o.save_at) {
+        if (!sim::save_snapshot_file(world, o.save)) {
+            VIPER_LOG_ERROR("headless", "cannot write {}", o.save);
+            return 1;
+        }
+        VIPER_LOG_INFO("headless", "saved {} at tick {}", o.save, world.tick());
+    }
+    if (recorder) {
+        const sim::Recording rec = recorder->finish();
+        if (!sim::save_recording_file(rec, o.record)) {
+            VIPER_LOG_ERROR("headless", "cannot write {}", o.record);
+            return 1;
+        }
+        VIPER_LOG_INFO("headless", "recorded {} commands and {} hashes to {}", rec.commands.size(),
+                       rec.hashes.size(), o.record);
+    }
+
+    const std::uint64_t h = world.state_hash();
+    VIPER_LOG_INFO("headless", "done: tick {}, {:.2f} s wall, final hash {:016x}", world.tick(),
+                   wall, h);
+    std::printf("final_hash=%016llx\n", static_cast<unsigned long long>(h));
+    return 0;
+}

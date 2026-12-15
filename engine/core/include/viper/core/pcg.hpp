@@ -42,6 +42,22 @@ public:
         }
     }
 
+    // Restore a stream from its saved state (DR-08 snapshots).
+    [[nodiscard]] static constexpr Pcg32 from_state(std::uint64_t state,
+                                                    std::uint64_t increment) noexcept {
+        Pcg32 p;
+        p.state_ = state;
+        p.inc_ = increment | 1U;
+        return p;
+    }
+
+    // Uniform double in [lo, hi), from 53 random bits.
+    constexpr double next_double(double lo, double hi) noexcept {
+        const std::uint64_t bits = (static_cast<std::uint64_t>(next()) << 21U) ^ next();
+        const double unit = static_cast<double>(bits & ((1ULL << 53U) - 1U)) * 0x1p-53;
+        return lo + (hi - lo) * unit;
+    }
+
     [[nodiscard]] constexpr std::uint64_t state() const noexcept { return state_; }
     [[nodiscard]] constexpr std::uint64_t increment() const noexcept { return inc_; }
 

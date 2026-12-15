@@ -1,9 +1,16 @@
 ---
 # Kept deliberately small in M1; widen as the engine grows.
+# CI runs clang-tidy 18. The three bugprone checks switched off below only
+# exist in newer versions; they fire on C API flag enums (Vulkan, SDL, ImGui:
+# int-typed flags, zero-initialised Vk*FlagBits) and on the test registration
+# macro, which is noise rather than findings.
 Checks: >
   -*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
+  -bugprone-signed-bitwise,
+  -bugprone-invalid-enum-default-initialization,
+  -bugprone-throwing-static-initialization,
   clang-analyzer-*,
   misc-redundant-expression,
   misc-unused-using-decls,

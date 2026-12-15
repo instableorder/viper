@@ -4,15 +4,20 @@ An original, open-source, high-fidelity F-16 study simulator for Linux and
 Windows: deterministic 400 Hz sim, flight model from public NASA data, Vulkan
 renderer, and later a dynamic campaign, radar and VR.
 
-Status: **Phase 1, milestone M1** (repository, build rules and CI). There is
-nothing to fly yet. The first playable (take off from Nellis, fly southern
+Status: **Phase 1, milestone M2** (engine core: fixed-tick sim, entity
+system and registry, snapshots and replay, logging, tuning console, window and
+Vulkan device). There is nothing to fly yet: the window shows a test world's
+numbers over a clear colour. The first playable (take off from Nellis, fly southern
 Nevada, land) is the goal of Phase 1.
 
 ## Build
 
 Requirements: CMake 3.28+, Python 3.10+, and
 
-* **Linux:** Clang 17+ and Ninja (CachyOS/Arch: `sudo pacman -S clang cmake ninja python`)
+* **Linux:** Clang 17+ and Ninja (CachyOS/Arch: `sudo pacman -S clang cmake ninja python`).
+  The window needs SDL3: the system's if installed (`sudo pacman -S sdl3`),
+  otherwise it is built from source, which needs the X11/Wayland development
+  files (see the apt list in `.github/workflows/ci.yml` for Ubuntu).
 * **Windows 11:** Visual Studio 2022 or 2026 with the *Desktop development with C++*
   workload and the *C++ Clang tools for Windows* component (clang-cl)
 
@@ -30,6 +35,30 @@ cmake --workflow --preset windows-clang-cl
 Other presets: `linux-clang-debug`, `linux-gcc` (secondary compiler, no
 goldens), and `ci-*` variants that treat warnings as errors. Build output goes
 to `build/<preset>/`.
+
+Third-party code (SDL3, Vulkan-Headers, volk, Dear ImGui, optionally Tracy) is
+fetched at configure time, pinned by tag and SHA-256, in
+`cmake/ViperDependencies.cmake`. Running needs a Vulkan 1.3 driver; building
+needs no Vulkan SDK. `-DVIPER_WITH_WINDOW=OFF` builds only the sim, the
+headless app and the tests; `-DVIPER_WITH_TRACY=ON` adds the Tracy profiler
+client (connect with the Tracy GUI v0.15).
+
+## Run
+
+```sh
+build/linux-clang/apps/viper                 # window, 1,000 test aircraft
+build/linux-clang/apps/viper --validation    # with Vulkan validation layers
+build/linux-clang/apps/viper --self-test --validation   # fullscreen/resize/console check
+build/linux-clang/apps/viper_headless --seconds 60 --record run.vrec
+build/linux-clang/apps/viper_headless --replay run.vrec  # checks every hash
+```
+
+Keys: <kbd>`</kbd> or <kbd>F1</kbd> console, <kbd>F11</kbd> or
+<kbd>Alt</kbd>+<kbd>Enter</kbd> fullscreen, <kbd>Pause</kbd> pause. In the
+console, `help` lists commands and `list` the tunables; `set` changes go
+through the command queue, so recordings replay them. Each run writes one log
+file (path printed at start) with the tick rate, frame times and every
+warning.
 
 ## Determinism
 
@@ -49,7 +78,11 @@ platform (design record DR-02). The build enforces this:
   (reassociated sum, FMA contraction allowed) are caught.
 * `tools/lint/check_sim_rules.py` bans wall-clock reads outside
   `engine/platform`, unordered containers and unseeded random sources in
-  engine code.
+  engine and game code.
+* The unit tests include the M2 acceptance checks: 1,000 entities at a mean
+  tick under 0.5 ms (Release), save at random ticks then load and run 10,000
+  ticks to identical hashes, and a console tunable change that replays to the
+  same hash.
 
 After an intended change to sim behaviour, re-record the goldens:
 `python3 tools/ci/determinism_check.py --record ...` (the arguments are in
@@ -60,8 +93,9 @@ produced hashes as the `determinism-*` artifact.
 
 | Path | Contents |
 | --- | --- |
-| `engine/` | core, sim, render, input, platform |
-| `game/` | F-16 and HUD code |
+| `engine/` | core (logging, math, binary I/O), sim (ECS, registry, world, snapshots, replay, console), platform, render, input |
+| `game/` | F-16 and HUD code; for now the M2 `testbed` world |
+| `apps/` | `viper` (windowed) and `viper_headless` |
 | `tools/` | Python tools: CI checks, lint, later table and terrain bakes |
 | `data/` | tables and theatre data, each with its own licence |
 | `tests/` | unit and determinism tests |
