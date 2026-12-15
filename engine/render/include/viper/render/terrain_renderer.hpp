@@ -140,7 +140,6 @@ private:
     Buffer indices_;
     std::uint32_t index_count_ = 0;
     Image albedo_;
-    bool albedo_initialised_ = false;
 
     std::map<terrain::TileKey, Node> nodes_;
     std::vector<std::uint32_t> free_slots_;
