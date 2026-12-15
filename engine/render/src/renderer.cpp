@@ -113,6 +113,7 @@ Renderer::Renderer(platform::Window& window, platform::VulkanDevice& device,
         return;
     }
     m_->tonemap.create_pipelines(swapchain_.format());
+    m_->hud.create_pipelines(swapchain_.format());
     m_->ui = std::make_unique<UiLayer>(window_, dev_, swapchain_);
     if (!m_->ui->ok()) {
         return;
@@ -228,6 +229,7 @@ bool Renderer::rebuild_swapchain() {
     }
     m_->ui->swapchain_rebuilt(swapchain_);
     m_->tonemap.create_pipelines(swapchain_.format());
+    m_->hud.create_pipelines(swapchain_.format());
     resize_pending_ = false;
     ++rebuilds_;
     VIPER_LOG_DEBUG("render", "swapchain rebuilt: {}x{}", w, h);
@@ -287,6 +289,7 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
         m.tonemap.set_source(m.target);
         m.resolve.set_source(m.target);
         m.exposure.set_source(m.target);
+        m.hud.set_source(m.target);
     }
     if (!m.target.valid()) {
         return;
@@ -294,7 +297,6 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
     if (!m.pipelines || !(*m.pipelines == format)) {
         vkDeviceWaitIdle(dev_.device());
         m.atmosphere.create_pipelines(format);
-        m.hud.create_pipelines(format);
         m.cockpit.create_pipelines(format);
         m.resolve.create_pipelines(format);
         if (m.terrain) {
@@ -343,7 +345,7 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
     // not follow the scene's (the pilot sets it with the brightness knob).
     const auto hud_k = static_cast<float>(rs.hud_brightness);
     u.hud_color = {0.25F * hud_k, 1.6F * hud_k, 0.45F * hud_k,
-                   std::max(0.8F, static_cast<float>(ext.height) / 1080.0F)};
+                   std::max(0.8F, static_cast<float>(swapchain_.extent().height) / 1080.0F)};
     u.params = {0.0F, static_cast<float>(views), static_cast<float>(rs.relief),
                 static_cast<float>(rs.mie)};
     u.ground_albedo = {0.35F, 0.30F, 0.24F, 0.0F};
@@ -370,10 +372,9 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
         uses.push_back({&m.target.msaa, Use::ColorWrite});
         uses.push_back({&m.target.depth, Use::DepthWrite});
     }
-    const std::uint32_t slot = frame_index_;
     const bool draw_cockpit = scene.cockpit;
     graph_->add_pass(
-        "scene", std::move(uses), [&m, set, ext, ref, slot, draw_cockpit, msaa](PassContext& c) {
+        "scene", std::move(uses), [&m, set, ext, ref, draw_cockpit, msaa](PassContext& c) {
             // With MSAA the scene goes into the multisampled image; the
             // resolve pass averages it into the target's colour after.
             VkRenderingAttachmentInfo color{};
@@ -403,10 +404,9 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
                 m.terrain->draw(c, set, ref);
             }
             m.atmosphere.draw_sky(c, set);  // where the terrain left depth cleared
-            m.hud.draw(c, set, slot);
             if (draw_cockpit) {
-                // After the HUD, so the canopy frame and the combiner posts cover
-                // the symbols; the combiner glass last.
+                // The combiner glass last: where it is seen, it marks the
+                // scene target's alpha for the HUD pass.
                 m.cockpit.draw_opaque(c, set);
                 m.cockpit.draw_glass(c, set);
             }
@@ -417,6 +417,7 @@ void Renderer::record_scene(const Scene& scene, Image& swap) {
         m.resolve.add_pass(*graph_, set, m.target);
     }
     m.tonemap.add_pass(*graph_, set, m.target, 0, swap, swapchain_.extent());
+    m.hud.add_pass(*graph_, set, frame_index_, m.target, 0, swap, swapchain_.extent());
     // Meter this frame for the next one.
     const std::uint64_t now = platform::monotonic_ns();
     ExposureControl ec;

@@ -14,9 +14,10 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | sky view | sky radiance by direction for the eye (192 x 108) |
 | sky irradiance | ambient light from the sky and ground, as spherical harmonics (9 coefficients) |
 | aerial perspective | in-scattering and transmittance along each view's pixels, 32 x 32 x 32 per view |
-| scene | terrain, sky, HUD, cockpit, combiner glass into an HDR target (RGBA16F, D32), 4x MSAA |
+| scene | terrain, sky, cockpit, combiner glass into an HDR target (RGBA16F, D32), 4x MSAA |
 | resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014) |
 | tonemap | ACES fit and dither to the swapchain |
+| hud | HUD lines on the swapchain at full resolution, where the combiner glass is seen |
 | exposure | meters the scene (luminance histogram) and sets the next frame's exposure |
 | debug ui | Dear ImGui overlay and console |
 
@@ -32,7 +33,7 @@ in `src/` with its own GPU resources, pipelines and descriptor set:
 | `exposure` | automatic exposure: metering pass and the exposure buffer every shader reads |
 | `resolve_pass` | the MSAA resolve |
 | `terrain_pass` | the terrain streamer (`terrain_renderer`), its upload pass and pipeline |
-| `hud_pass` | HUD segment buffers and the line pipeline |
+| `hud_pass` | HUD segment buffers and the line pipeline (drawn on the output) |
 | `cockpit_pass` | the placeholder cockpit mesh, opaque and glass pipelines |
 | `tonemap_pass` | scene target layer to an output image (swapchain now, VR eyes later) |
 | `screenshot` | copy of the output before the debug UI, written as PNG |
@@ -85,7 +86,11 @@ atmosphere shaders are km.
   frame, sills, consoles, canopy arch), relative to the design eye.
 * HUD (`game/hud` builds the lines): segments between body-axis directions,
   drawn at infinity (collimated), widened to constant pixel width, clipped
-  to the combiner's field, before the cockpit so the frame covers them.
+  to the combiner's field. They are drawn on the output after tonemapping,
+  at full resolution, so the render scale (or a future upscaler) never
+  blurs them; the scene target's alpha marks where the combiner glass is
+  seen (the glass is drawn last and writes it), and symbols show only
+  there, so the canopy frame and glareshield hide them in every view.
 * Screenshots: `request_screenshot(png)` copies the next swapchain image
   (without the debug UI) and writes it once the GPU is done.
 

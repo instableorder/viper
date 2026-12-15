@@ -19,11 +19,13 @@ void main() {
     ivec3 p = ivec3(ivec2(gl_FragCoord.xy), gl_ViewIndex);
     vec3 sum = vec3(0.0);
     float weight = 0.0;
+    float alpha = 0.0;  // the HUD's combiner mask: a plain average
     for (int s = 0; s < pc.samples; ++s) {
-        vec3 c = texelFetch(scene_ms, p, s).rgb;
+        vec4 c = texelFetch(scene_ms, p, s);
         float w = 1.0 / (1.0 + max(c.r, max(c.g, c.b)));
-        sum += c * w;
+        sum += c.rgb * w;
         weight += w;
+        alpha += c.a;
     }
-    out_color = vec4(sum / weight, 1.0);
+    out_color = vec4(sum / weight, alpha / float(pc.samples));
 }

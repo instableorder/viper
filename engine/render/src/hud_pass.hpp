@@ -1,8 +1,16 @@
 // The collimated HUD: line segments between body-axis directions, one
 // instanced quad each, drawn at infinity and clipped to the combiner's field.
+//
+// It is drawn on the output image after tonemapping, at the output's full
+// resolution, so it stays sharp whatever the render scale (and an upscaler
+// added later never smears it). Symbols show only where the scene pass saw
+// the combiner glass: the glass writes coverage into the scene target's
+// alpha, so the canopy frame, the glareshield or anything else in front of
+// the combiner hides them, per view.
 #pragma once
 
 #include "context.hpp"
+#include "view_target.hpp"
 
 #include <viper/render/math.hpp>
 
@@ -27,9 +35,15 @@ public:
 
     // Copy this frame's segments into the frame slot's buffer.
     void update(std::uint32_t slot, std::span<const std::pair<float3, float3>> segments);
+    // Read the combiner mask from this target from now on (only while the
+    // GPU is idle).
+    void set_source(const ViewTarget& target);
+    // Pipeline for the output's format.
+    void create_pipelines(VkFormat output_format);
 
-    void create_pipelines(const TargetFormat& format);
-    void draw(PassContext& ctx, VkDescriptorSet frame_set, std::uint32_t slot) const;
+    // Draw view `view`'s HUD onto `output`.
+    void add_pass(RenderGraph& graph, VkDescriptorSet frame_set, std::uint32_t slot,
+                  ViewTarget& source, std::uint32_t view, Image& output, VkExtent2D output_extent);
 
 private:
     RenderContext& ctx_;
@@ -40,6 +54,7 @@ private:
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline pipe_ = VK_NULL_HANDLE;
+    VkFormat output_format_ = VK_FORMAT_UNDEFINED;
 };
 
 }  // namespace viper::render

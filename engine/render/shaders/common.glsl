@@ -69,6 +69,10 @@ vec3 sky_irradiance_at(vec3 n) {
     return max(e, vec3(0.0));
 }
 
+// Alpha of the scene target: 0 everywhere except where the combiner glass is
+// seen, where it holds the glass's alpha (the HUD's mask).
+const float COMBINER_ALPHA = 18.0 / 255.0;
+
 // Largest value written to the half-float scene target.
 const float HDR_MAX = 60000.0;
 

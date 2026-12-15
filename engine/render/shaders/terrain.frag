@@ -46,5 +46,5 @@ void main() {
     vec3 lit = albedo / PI * e;  // Lambertian: luminance, cd/m2
     vec4 ap = aerial(view, length(in_rel) * 1e-3);
     vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb;
-    out_color = vec4(min(L * exposure.pre_exposure, vec3(HDR_MAX)), 1.0);
+    out_color = vec4(min(L * exposure.pre_exposure, vec3(HDR_MAX)), 0.0);
 }

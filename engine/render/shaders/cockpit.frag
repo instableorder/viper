@@ -25,5 +25,9 @@ void main() {
     // approximates by letting in 60% of the open sky's light (no shadows yet).
     vec3 e = frame.sun_illum.rgb * sun_t * max(dot(n, sun), 0.0) + 0.6 * sky_irradiance_at(n);
     vec3 lit = albedo / PI * e;
-    out_color = vec4(min(lit * exposure.pre_exposure, vec3(HDR_MAX)), in_color.a);
+    // Alpha: glass blends with its own alpha, and the scene target's alpha
+    // then marks where the combiner glass is seen (the HUD's mask, see
+    // src/hud_pass.hpp); opaque parts clear it.
+    out_color = vec4(min(lit * exposure.pre_exposure, vec3(HDR_MAX)),
+                     in_color.a < 1.0 ? in_color.a : 0.0);
 }

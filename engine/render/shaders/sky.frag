@@ -21,5 +21,5 @@ void main() {
         float edge = smoothstep(cos_radius - 2e-5, cos_radius + 2e-5, c);
         L += transmittance_to_top(r, ld.z) * (edge / solid_angle);
     }
-    out_color = vec4(min(L * frame.sun_illum.rgb * exposure.pre_exposure, vec3(HDR_MAX)), 1.0);
+    out_color = vec4(min(L * frame.sun_illum.rgb * exposure.pre_exposure, vec3(HDR_MAX)), 0.0);
 }
