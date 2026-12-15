@@ -14,6 +14,7 @@ import math
 import os
 import shutil
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -41,14 +42,16 @@ class Cache:
         self.root.mkdir(parents=True, exist_ok=True)
         self._records_path = root / "records.json"
         self.records: dict[str, FileRecord] = {}
+        self._lock = threading.Lock()  # imagery fetches records from several threads
         if self._records_path.exists():
             for k, v in json.loads(self._records_path.read_text()).items():
                 self.records[k] = FileRecord(**v)
 
     def save(self) -> None:
-        tmp = self._records_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({k: asdict(v) for k, v in sorted(self.records.items())}, indent=1))
-        tmp.replace(self._records_path)
+        with self._lock:
+            tmp = self._records_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({k: asdict(v) for k, v in sorted(self.records.items())}, indent=1))
+            tmp.replace(self._records_path)
 
     def fetch(self, url: str, rel: str) -> FileRecord:
         """Download url to cache/rel once; return its provenance record."""
@@ -79,7 +82,8 @@ class Cache:
                 h.update(chunk)
         part.replace(dest)
         rec = FileRecord(url, rel, dest.stat().st_size, h.hexdigest(), lm, etag)
-        self.records[rel] = rec
+        with self._lock:
+            self.records[rel] = rec
         self.save()
         return rec
 
@@ -87,7 +91,8 @@ class Cache:
         """Record a file the caller derived from url (for example an overview read)."""
         h = hashlib.sha256(data_path.read_bytes()).hexdigest()
         rec = FileRecord(url, rel, data_path.stat().st_size, h, last_modified, etag)
-        self.records[rel] = rec
+        with self._lock:
+            self.records[rel] = rec
         self.save()
         return rec
 
