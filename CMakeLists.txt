@@ -22,6 +22,7 @@ include(ViperCompilerFlags)
 
 add_subdirectory(engine)
 add_subdirectory(game)
+add_subdirectory(apps)
 
 if(VIPER_BUILD_TESTS)
   enable_testing()
