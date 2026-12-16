@@ -1,5 +1,7 @@
 #include "tonemap_pass.hpp"
 
+#include "shader_types.hpp"
+
 namespace viper::render {
 
 TonemapPass::TonemapPass(RenderContext& ctx) : ctx_(ctx) {
@@ -87,8 +89,9 @@ void TonemapPass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTa
                        vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
                        vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0,
                                                2, sets, 0, nullptr);
-                       const auto l = static_cast<std::int32_t>(layer);
-                       vkCmdPushConstants(c.cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(l), &l);
+                       const gpu::TonemapPush push{static_cast<std::int32_t>(layer)};
+                       vkCmdPushConstants(c.cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push),
+                                          &push);
                        vkCmdDraw(c.cmd, 3, 1, 0, 0);
                        ++c.draws;
                        vkCmdEndRendering(c.cmd);

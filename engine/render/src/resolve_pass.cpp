@@ -1,5 +1,7 @@
 #include "resolve_pass.hpp"
 
+#include "shader_types.hpp"
+
 namespace viper::render {
 
 ResolvePass::ResolvePass(RenderContext& ctx) : ctx_(ctx) {
@@ -80,8 +82,8 @@ void ResolvePass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTa
             vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe_);
             vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0,
                                     nullptr);
-            const auto samples = static_cast<std::int32_t>(target.format.samples);
-            vkCmdPushConstants(c.cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(samples), &samples);
+            const gpu::ResolvePush push{static_cast<std::int32_t>(target.format.samples)};
+            vkCmdPushConstants(c.cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
             vkCmdDraw(c.cmd, 3, 1, 0, 0);
             ++c.draws;
             vkCmdEndRendering(c.cmd);

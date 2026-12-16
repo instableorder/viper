@@ -6,19 +6,13 @@
 // constant pixel width. Drawn on the output image (src/hud_pass.hpp).
 #include "common.glsl"
 
-struct Segment {
-    vec4 a;  // xyz unit direction (body), w unused
-    vec4 b;
-};
 layout(set = 1, binding = 0, std430) readonly buffer HudSegments {
-    Segment segments[];
+    HudSegment segments[];
 };
 
-layout(push_constant) uniform Push {
-    int view;
-    float line_px;  // half width of a line, pixels
-    vec2 size;  // output, pixels
-} pc;
+layout(push_constant) uniform PushBlock {
+    HudPush pc;
+};
 
 layout(location = 0) out vec3 out_dir;       // body direction, for the HUD field clip
 layout(location = 1) out vec2 out_line;      // x across the line, y along it from the start (px)
@@ -27,7 +21,7 @@ layout(location = 2) flat out float out_len; // segment length (px)
 void main() {
     const vec2 corners[6] = vec2[](vec2(0, -1), vec2(1, -1), vec2(1, 1), vec2(0, -1), vec2(1, 1),
                                    vec2(0, 1));
-    Segment s = segments[gl_InstanceIndex];
+    HudSegment s = segments[gl_InstanceIndex];
     ViewData v = frame.views[pc.view];
     mat3 b2e = mat3(frame.body_to_ecef);
     vec4 ca = v.view_proj * vec4(b2e * s.a.xyz, 0.0);

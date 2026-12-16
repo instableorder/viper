@@ -1,0 +1,102 @@
+// Structures shared by the C++ renderer and its GLSL shaders (R5): the frame
+// uniforms, the exposure state, the HUD segments and every pass's push
+// constants are declared once here. C++ includes it through
+// src/shader_types.hpp (namespace viper::render::gpu, with the layouts checked
+// there); GLSL through common.glsl and the shaders that need one of the push
+// blocks.
+//
+// Rules, so both languages lay a structure out the same way (std140 for the
+// uniform block, std430 for buffers and push constants): only float, int,
+// vec2, vec4 and mat4 members, vec4 and mat4 on 16-byte offsets, arrays with
+// VIPER_ARRAY of structures whose size is a multiple of 16.
+#ifndef VIPER_SHARED_H
+#define VIPER_SHARED_H
+
+#ifdef __cplusplus
+#include <viper/render/math.hpp>
+
+#include <array>
+
+namespace viper::render::gpu {
+using vec4 = float4;
+using mat4 = float4x4;
+struct alignas(8) vec2 {
+    float x;
+    float y;
+};
+#define VIPER_ARRAY(type, name, n) std::array<type, n> name
+#else
+#define VIPER_ARRAY(type, name, n) type name[n]
+#endif
+
+#define VIPER_MAX_VIEWS 2
+
+struct ViewData {
+    mat4 view_proj;    // camera-relative ECEF metres -> clip (reverse-Z, infinite far)
+    mat4 cam_to_ecef;  // rotation: camera axes (x right, y down, z forward) -> ECEF
+    vec4 fov;          // tangents: left, right, up, down
+    vec4 eye_up;       // xyz geodetic up at the eye (ECEF), w eye height above ellipsoid (m)
+    vec4 viewport;     // width, height, 1/width, 1/height (pixels of the scene target)
+};
+
+// Set 0 binding 0, every pipeline (std140).
+struct FrameUniforms {
+    VIPER_ARRAY(ViewData, views, VIPER_MAX_VIEWS);
+    mat4 cockpit;  // cockpit model (body axes, metres from the design eye) -> camera-relative ECEF
+    mat4 body_to_ecef;   // rotation, aircraft body axes (x fwd, y right, z down) -> ECEF
+    vec4 sun_dir;        // ECEF unit vector to the sun, w = cos of the sun's angular radius
+    vec4 sun_illum;      // rgb solar illuminance at the top of the atmosphere (lux), w unused
+    vec4 atmo;           // x bottom radius km, y top radius km, z camera radius km, w haze range km
+    vec4 hud_rect;       // HUD field: az min, az max, el min, el max (radians, body)
+    vec4 hud_color;      // rgb, already exposed (does not follow the scene), w unused
+    vec4 params;         // x unused, y view count, z terrain relief lighting, w mie scale
+    vec4 ground_albedo;  // rgb albedo of the backdrop and the sphere beyond, w unused
+    mat4 sky_frame;      // rotation ECEF -> sky frame at the reference eye (x towards the
+                         // sun's azimuth, z geodetic up): mat3(sky_frame) * d
+};
+
+// Set 0 binding 5 (std430): written by exposure.comp at the end of a frame.
+struct ExposureData {
+    float pre_exposure;       // scene target value per cd/m2
+    float ev100;              // exposure value the pre-exposure was made from
+    float average_luminance;  // metered, cd/m2
+    float initialised;        // 0 until the first metering: the next one snaps
+};
+
+// One HUD line (std430 storage buffer of hud.vert).
+struct HudSegment {
+    vec4 a;  // xyz unit direction (body), w unused
+    vec4 b;
+};
+
+// Push constants, one structure per pipeline layout that uses them.
+struct HudPush {
+    int view;
+    float line_px;  // half width of a line, pixels
+    vec2 size;      // output, pixels
+};
+
+struct ResolvePush {
+    int samples;
+};
+
+struct TonemapPush {
+    int layer;
+};
+
+struct TerrainPush {
+    vec4 origin;  // xyz node origin relative to the reference eye (m), w texture layer
+};
+
+struct ExposurePush {
+    float dt;            // s since the last frame
+    float fixed_ev100;   // 0: automatic
+    float compensation;  // EV, positive brighter
+    float pad;
+};
+
+#ifdef __cplusplus
+}  // namespace viper::render::gpu
+#endif
+
+#endif

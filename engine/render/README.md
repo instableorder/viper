@@ -58,8 +58,10 @@ Descriptor sets: set 0 is the frame set (uniforms, atmosphere tables, the
 exposure and the sky irradiance,
 `shaders/common.glsl`), bound for every pipeline; set 1 belongs to the module
 that draws (terrain imagery, HUD segments, tonemap source, the atmosphere's
-storage images). `FrameUniforms` lives in `src/frame_uniforms.hpp`, with its
-std140 offsets checked at compile time. Scene pipelines are built for a
+storage images). Every structure the C++ side and the shaders share (frame
+uniforms, exposure state, HUD segments, push constants) is declared once in
+`shaders/shared.h`, which both languages include; `src/shader_types.hpp`
+checks its std140/std430 layout at compile time. Scene pipelines are built for a
 `TargetFormat` (formats, view count) and rebuilt only when it changes, not
 on a resize. MSAA (`--msaa 1|2|4|8`, default 4, the largest the GPU
 supports at or below that) draws into multisampled colour and depth; the

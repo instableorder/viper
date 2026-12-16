@@ -11,9 +11,9 @@ layout(set = 1, binding = 0) uniform sampler2DMSArray scene_ms;
 
 layout(location = 0) in vec2 in_ndc;
 layout(location = 0) out vec4 out_color;
-layout(push_constant) uniform Push {
-    int samples;
-} pc;
+layout(push_constant) uniform PushBlock {
+    ResolvePush pc;
+};
 
 void main() {
     ivec3 p = ivec3(ivec2(gl_FragCoord.xy), gl_ViewIndex);

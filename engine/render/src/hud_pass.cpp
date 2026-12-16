@@ -1,24 +1,15 @@
 #include "hud_pass.hpp"
 
+#include "shader_types.hpp"
+
 #include <algorithm>
 
 namespace viper::render {
 
 namespace {
 
-// Mirrors Segment in shaders/hud.vert (std430).
-struct SegmentGpu {
-    float4 a;
-    float4 b;
-};
-
-// Push constants of hud.vert / hud.frag.
-struct HudPush {
-    std::int32_t view;
-    float line_px;  // half width of a line, pixels
-    float width;    // output size, pixels
-    float height;
-};
+using gpu::HudPush;
+using SegmentGpu = gpu::HudSegment;
 
 }  // namespace
 
@@ -115,9 +106,10 @@ void HudPass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, std::uint3
     if (n == 0 || pipe == VK_NULL_HANDLE) {
         return;
     }
-    const HudPush push{static_cast<std::int32_t>(view), line_px,
-                       static_cast<float>(output_extent.width),
-                       static_cast<float>(output_extent.height)};
+    const HudPush push{
+        static_cast<std::int32_t>(view),
+        line_px,
+        {static_cast<float>(output_extent.width), static_cast<float>(output_extent.height)}};
     graph.add_pass("hud", {{&source.color, Use::SampledGraphics}, {&output, Use::ColorWrite}},
                    [this, frame_set, slot, n, push, pipe, &output, output_extent](PassContext& c) {
                        VkRenderingAttachmentInfo color{};
@@ -133,7 +125,7 @@ void HudPass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, std::uint3
                        ri.colorAttachmentCount = 1;
                        ri.pColorAttachments = &color;
                        vkCmdBeginRendering(c.cmd, &ri);
-                       const VkViewport vp{0.0F, 0.0F, push.width, push.height, 0.0F, 1.0F};
+                       const VkViewport vp{0.0F, 0.0F, push.size.x, push.size.y, 0.0F, 1.0F};
                        const VkRect2D sc{{0, 0}, output_extent};
                        vkCmdSetViewport(c.cmd, 0, 1, &vp);
                        vkCmdSetScissor(c.cmd, 0, 1, &sc);

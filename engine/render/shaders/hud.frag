@@ -6,11 +6,9 @@
 
 layout(set = 1, binding = 1) uniform sampler2DArray scene;  // alpha: combiner mask
 
-layout(push_constant) uniform Push {
-    int view;
-    float line_px;  // half width of a line, pixels
-    vec2 size;  // output, pixels
-} pc;
+layout(push_constant) uniform PushBlock {
+    HudPush pc;
+};
 
 layout(location = 0) in vec3 in_dir;
 layout(location = 1) in vec2 in_line;

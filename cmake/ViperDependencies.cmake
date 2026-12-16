@@ -218,10 +218,10 @@ endif()
 
 # viper_add_shaders(<target> <dir> <files...>): compile each GLSL file in
 # <dir> (stage from its extension) to SPIR-V and link the words into
-# <target>; viper::render::shader("<file>") returns them. Every *.glsl file in
-# <dir> is a dependency (shared includes).
+# <target>; viper::render::shader("<file>") returns them. Every *.glsl and
+# *.h file in <dir> is a dependency (shared includes).
 function(viper_add_shaders target dir)
-  file(GLOB _includes CONFIGURE_DEPENDS "${dir}/*.glsl")
+  file(GLOB _includes CONFIGURE_DEPENDS "${dir}/*.glsl" "${dir}/*.h")
   set(_out_dir "${CMAKE_CURRENT_BINARY_DIR}/shaders")
   set(_headers)
   set(_table "")

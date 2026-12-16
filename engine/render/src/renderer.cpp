@@ -6,10 +6,10 @@
 #include "cockpit_pass.hpp"
 #include "context.hpp"
 #include "exposure.hpp"
-#include "frame_uniforms.hpp"
 #include "hud_pass.hpp"
 #include "resolve_pass.hpp"
 #include "screenshot.hpp"
+#include "shader_types.hpp"
 #include "terrain_pass.hpp"
 #include "tonemap_pass.hpp"
 #include "ui_layer.hpp"
@@ -646,7 +646,7 @@ Renderer::Exposure Renderer::exposure() const noexcept {
     if (!m_) {
         return {};
     }
-    const ExposureGpu e = m_->exposure.last();
+    const ExposureData e = m_->exposure.last();
     return {static_cast<double>(e.ev100), static_cast<double>(e.average_luminance)};
 }
 

@@ -8,9 +8,9 @@ layout(location = 0) in vec3 in_pos;
 layout(location = 1) in vec4 in_normal;  // snorm8, ECEF
 layout(location = 2) in vec2 in_uv;      // unorm16
 
-layout(push_constant) uniform Push {
-    vec4 origin;  // xyz node origin relative to the reference eye (m), w texture layer
-} pc;
+layout(push_constant) uniform PushBlock {
+    TerrainPush pc;
+};
 
 layout(location = 0) out vec3 out_rel;
 layout(location = 1) out vec3 out_normal;

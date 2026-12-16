@@ -9,9 +9,9 @@ layout(set = 1, binding = 0) uniform sampler2DArray hdr_color;  // the scene tar
 
 layout(location = 0) in vec2 in_ndc;
 layout(location = 0) out vec4 out_color;
-layout(push_constant) uniform Push {
-    int layer;
-} pc;
+layout(push_constant) uniform PushBlock {
+    TonemapPush pc;
+};
 
 vec3 to_srgb(vec3 c) {
     return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
