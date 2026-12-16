@@ -141,19 +141,36 @@ double erosion(double lat_deg, double lon_deg, double gx, double gy, double min_
         double acc = 0.0;
         double dacc = 0.0;
         double wsum = 0.0;
-        for (int j = -1; j <= 1; ++j) {
-            for (int i = -1; i <= 1; ++i) {
+        // Every cell point within the kernel's radius (1.5 cells) lies in
+        // the 4 x 4 cells picked by which half of its cell the place is in,
+        // and the kernel falls to zero there: the sum has no steps where
+        // the cell set changes. (A Gaussian over 3 x 3 cells dropped points
+        // at a weight of 0.2 and left a height step along every cell edge:
+        // thin dark lines close up.)
+        const int i0 = cx - static_cast<double>(ix) < 0.5 ? -2 : -1;
+        const int j0 = cy - static_cast<double>(iy) < 0.5 ? -2 : -1;
+        for (int j = j0; j < j0 + 4; ++j) {
+            for (int i = i0; i < i0 + 4; ++i) {
                 const std::uint32_t hh = hash2(ix + i, iy + j, o);
-                const double px = static_cast<double>(ix + i) + unit(hh);
-                const double py = static_cast<double>(iy + j) + unit(hash2(ix + i, iy + j, o + 97));
+                const double px = static_cast<double>(ix + i) + 0.2 + 0.6 * unit(hh);
+                const double py =
+                    static_cast<double>(iy + j) + 0.2 + 0.6 * unit(hash2(ix + i, iy + j, o + 97));
                 const double ddx = cx - px;
                 const double ddy = cy - py;
-                const double w = std::exp(-(ddx * ddx + ddy * ddy) * 1.5);
+                const double q = 1.0 - (ddx * ddx + ddy * ddy) / 2.25;
+                if (q <= 0.0) {
+                    continue;
+                }
+                const double w = q * q * q;
                 const double phase =
                     (ddx * bx + ddy * by) * 2.0 * kPi + unit(hh * 747796405U) * 2.0 * kPi;
                 const double s = std::sin(phase * 0.5);
                 acc += w * (1.0 - 2.0 * std::abs(s) - kMean);
-                dacc += w * (s >= 0.0 ? -1.0 : 1.0) * std::cos(phase * 0.5);
+                // Steer the next octaves by the slope of the smooth wave
+                // under the ridge (-sin): the ridged profile's own slope
+                // flips sign at each crest, which turned the finer gullies
+                // abruptly there and left a height step along the crest.
+                dacc += w * -0.5 * std::sin(phase);
                 wsum += w;
             }
         }

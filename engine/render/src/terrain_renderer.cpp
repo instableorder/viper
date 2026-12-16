@@ -487,20 +487,23 @@ void build_node(const terrain::Theatre& th, const std::vector<TileRect>& image_r
 void build_relief(const detail::PostSampler& ps, double north, double west, double span,
                   TerrainRenderer::NodeData& out) {
     constexpr int S = static_cast<int>(TerrainRenderer::kTexSize);
-    constexpr int E = S + 2;  // one texel border
+    // Two texels of border: the detail's slope and then the normal each take
+    // central differences, so edge texels match the neighbour node's exactly
+    // (a one-sided slope there showed as thin dark lines between nodes).
+    constexpr int E = S + 4;
     constexpr double kD2R = 3.14159265358979323846 / 180.0;
     const double step = span / S;
     const double cell_ns = step * kMetresPerDegree;
     std::vector<double> base(static_cast<std::size_t>(E) * E);
     for (int y = 0; y < E; ++y) {
-        const double lat = north - (y - 0.5) * step;
+        const double lat = north - (y - 1.5) * step;
         for (int x = 0; x < E; ++x) {
-            base[terrain::idx(y, E, x)] = ps.height(lat, west + (x - 0.5) * step);
+            base[terrain::idx(y, E, x)] = ps.height(lat, west + (x - 1.5) * step);
         }
     }
     std::vector<double> hh(base);
     for (int y = 0; y < E; ++y) {
-        const double lat = north - (y - 0.5) * step;
+        const double lat = north - (y - 1.5) * step;
         const double cell_ew = cell_ns * std::cos(lat * kD2R);
         for (int x = 0; x < E; ++x) {
             const int x0 = std::max(x - 1, 0);
@@ -512,7 +515,7 @@ void build_relief(const detail::PostSampler& ps, double north, double west, doub
             const double gy = (base[terrain::idx(y0, E, x)] - base[terrain::idx(y1, E, x)]) /
                               ((y1 - y0) * cell_ns);
             hh[terrain::idx(y, E, x)] +=
-                detail::erosion(lat, west + (x - 0.5) * step, gx, gy, 2.0 * cell_ns);
+                detail::erosion(lat, west + (x - 1.5) * step, gx, gy, 2.0 * cell_ns);
         }
     }
     out.relief.assign(kTexelBytes, 255);
@@ -525,7 +528,7 @@ void build_relief(const detail::PostSampler& ps, double north, double west, doub
             const double lon = west + (x + 0.5) * step;
             const double slo = std::sin(lon * kD2R);
             const double clo = std::cos(lon * kD2R);
-            const auto at = [&](int xx, int yy) { return hh[terrain::idx(yy + 1, E, xx + 1)]; };
+            const auto at = [&](int xx, int yy) { return hh[terrain::idx(yy + 2, E, xx + 2)]; };
             const double gx = (at(x + 1, y) - at(x - 1, y)) / (2.0 * cell_ew);
             const double gy = (at(x, y - 1) - at(x, y + 1)) / (2.0 * cell_ns);
             const sim::Vec3 east{-slo, clo, 0.0};
