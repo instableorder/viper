@@ -272,9 +272,10 @@ bool Robot::takeoff() {
                 // Before rotation: the runway should feel smooth.
                 max_nz_roll = std::max(max_nz_roll, std::abs(s.nz - 1.0));
             }
-            // Rotate at 150 KCAS toward 10 degrees pitch (the FLCS commands g).
+            // Rotate at 150 KCAS to 12 degrees pitch and hold it (the gear-down
+            // law commands pitch rate).
             if (s.cas_kt > 150.0) {
-                pitch = std::clamp(0.08 * (10.0 - s.pitch), -0.5, 0.6);
+                pitch = std::clamp(0.1 * (12.0 - s.pitch) - 0.03 * s.q, -0.5, 0.6);
             }
         } else {
             if (liftoff_along < 0.0) {
@@ -377,8 +378,9 @@ bool Robot::landing() {
                 target_vs = std::max(target_vs, -std::max(0.5, 0.3 * (s.agl - 1.8)));
                 thr = 0.0;
             }
-            // Neutral stick holds 1 g (the FLCS commands g), so no integral.
-            pitch = stick_for_vs(target_vs, s, flare ? 0.1 : 0.05);
+            // Neutral stick holds the pitch rate at zero (gear-down law), so no
+            // integral; the flare needs more stick than the glide path.
+            pitch = stick_for_vs(target_vs, s, flare ? 0.2 : 0.05);
             // Approach AoA on the throttle: too much AoA means too slow.
             if (!flare) {
                 const double aoa_err = s.alpha - kApproachAoa;

@@ -1,3 +1,4 @@
+#include <viper/core/dmath.hpp>
 #include <viper/fm/f16_aero.hpp>
 
 #include <algorithm>
@@ -108,6 +109,12 @@ F16Aero::F16Aero(const std::filesystem::path& data_fm) {
     mach_cdi_ = load_table1(est / "mach_cdi.csv");
     gear_dcx_ = constant(load_constants(est / "f16_gear.csv"), "gear_dcx");
     sb_cz_factor_ = constant(load_constants(est / "speedbrake.csv"), "cz_factor");
+    const auto tef = load_constants(est / "tef.csv");
+    tef_dcl_ = constant(tef, "dcl_per_deg");
+    tef_dcd_ = constant(tef, "dcd_per_deg2");
+    tef_dcm_ = constant(tef, "dcm_per_deg");
+    tef_alpha_full_ = constant(tef, "alpha_full");
+    tef_alpha_zero_ = constant(tef, "alpha_zero");
 }
 
 AeroCoefficients F16Aero::evaluate(const AeroInput& in) const noexcept {
@@ -138,12 +145,27 @@ AeroCoefficients F16Aero::evaluate(const AeroInput& in) const noexcept {
     cz_static *= kz;
     c.cz = cz_static + cq * (czq_(a) + czq_lef_(a) * lef);
     c.cx += mach_cx0_(in.mach) - mach_cdi_(in.mach) * c.cz * c.cz + gear_dcx_ * in.gear_down;
+    // Trailing-edge flaps (estimated, tef.csv): lift and drag in wind axes,
+    // turned into body axes; the effectiveness fades at high alpha.
+    double tef_fade = 0.0;
+    if (in.dtef_deg != 0.0) {
+        tef_fade =
+            std::clamp((tef_alpha_zero_ - a) / (tef_alpha_zero_ - tef_alpha_full_), 0.0, 1.0);
+        const double dcl = tef_dcl_ * in.dtef_deg * tef_fade;
+        const double dcd = tef_dcd_ * in.dtef_deg * in.dtef_deg;
+        constexpr double kRadPerDeg = 0.017453292519943295;
+        const double ca = core::dm::cos(a * kRadPerDeg);
+        const double sa = core::dm::sin(a * kRadPerDeg);
+        c.cz -= dcl * ca + dcd * sa;
+        c.cx += dcl * sa - dcd * ca;
+    }
 
     // Pitching moment
     const double cm0 = cm_.at_zero(a, b);
     c.cm = cm_(a, b, dh) * eta_dh_(dh) + c.cz * dx + (cm_lef_(a, b) - cm0) * lef + cm_sb_(a) * sb +
            cq * (cmq_(a) + cmq_lef_(a) * lef) + cm_delta_(a) + cm_ds_(a, dh);
     c.cm += c.cz * mach_xac_(in.mach);  // aft shift of the aerodynamic centre
+    c.cm += tef_dcm_ * in.dtef_deg * tef_fade;
 
     // Y axis
     const double cy = cy_(a, b);

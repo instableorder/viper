@@ -1,0 +1,9 @@
+# tef: trailing-edge flaps (the flaperons used as flaps) with the landing gear handle down, and their aerodynamic increments. NASA TP-1538 (https://ntrs.nasa.gov/citations/19800005879) has no flap data: its tables are for flaps up. All values are estimates sized with USAF Stability and Control DATCOM plain-flap methods, to be replaced by a public source (research thread) and checked against public HUD footage of approaches
+key,value,unit,page,status,basis
+gear_down_deflection,20,deg,,estimated,"flaperons drooped with the gear handle down, as commonly described for the F-16 (assumption until a public-release source is found)"
+rate,10,deg/s,,estimated,flap travel speed when the gear handle moves (assumption; the flaperon actuators are much faster)
+dcl_per_deg,0.0075,1/deg,,estimated,"lift increment, 0.15 at 20 deg: DATCOM plain flap, flap chord about 25 percent of local chord (tau about 0.6, 0.7 efficiency at 20 deg), flapped wing about 40 percent of the reference area, wing lift slope 3.4 per rad (aspect ratio 3.0)"
+dcd_per_deg2,0.00005,1/deg2,,estimated,"drag increment, about 0.02 at 20 deg (DATCOM plain-flap profile drag)"
+dcm_per_deg,-0.0018,1/deg,,estimated,"pitching moment increment about the 0.35 c reference, -0.036 at 20 deg: flap lift acting about 0.24 mean chord behind the reference"
+alpha_full,15,deg,,estimated,flap effectiveness full up to this angle of attack (assumption)
+alpha_zero,35,deg,,estimated,flap effectiveness fades linearly to zero at this angle of attack as the flow over the flap separates (assumption)

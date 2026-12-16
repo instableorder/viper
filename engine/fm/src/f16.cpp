@@ -174,6 +174,7 @@ F16::Forces F16::forces(const BodyState& s, const Mass& m, const Controls& c,
     in.da_deg = sf.da;
     in.dr_deg = sf.dr;
     in.dlef_deg = sf.dlef;
+    in.dtef_deg = sf.dtef;
     in.dsb_deg = sb_pos_;
     in.xcg = m.xcg;
     in.gear_down = gear_pos_;
@@ -280,6 +281,7 @@ void F16::step(const Controls& c, const Terrain& terrain, const Atmosphere& atm)
     pilot.pitch_trim = c.pitch_trim;
     pilot.roll_trim = c.roll_trim;
     pilot.yaw_trim = c.yaw_trim;
+    pilot.gear_handle_down = c.gear_down || on_ground_;
     flcs_.set_weight_on_wheels(on_ground_);
     flcs_.step(pilot, sensors(atm));
     engine_.step(c.throttle, kStep);
@@ -512,7 +514,7 @@ void F16::place_on_ground(double lat, double lon, double heading, const Terrain&
     engine_.reset(throttle);
     FlcsSensors fs;
     fs.qbar = 0.0;
-    flcs_.reset(fs, 0.0);
+    flcs_.reset(fs, 0.0, true);
     specific_force_ = {0.0, 0.0, -kG0};
     on_ground_ = true;
     settle_on_ground(terrain, throttle);
