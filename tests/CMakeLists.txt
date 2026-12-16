@@ -10,6 +10,7 @@ add_executable(viper_unit_tests
   unit/test_input.cpp
   unit/test_math.cpp
   unit/test_platform.cpp
+  unit/test_presentation.cpp
   unit/test_render_graph.cpp
   unit/test_terrain.cpp
   unit/test_tick.cpp

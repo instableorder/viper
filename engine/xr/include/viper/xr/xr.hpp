@@ -54,9 +54,14 @@ struct EyeView {
 
 struct Frame {
     std::int64_t display_time = 0;  // XrTime, ns
-    std::int64_t period_ns = 0;     // as the runtime reports it (may differ from the real one)
-    bool began = false;             // xrBeginFrame succeeded: end_frame() is due
-    bool should_render = false;     // the runtime shows what is drawn this frame
+    // The same instant on platform::monotonic_ns()'s clock: converted by the
+    // runtime when it can (XR_KHR_convert_timespec_time, or the Win32
+    // performance counter one), else estimated as one period after
+    // xrWaitFrame returned. Sim state is interpolated for this time.
+    std::uint64_t display_monotonic_ns = 0;
+    std::int64_t period_ns = 0;  // as the runtime reports it (may differ from the real one)
+    bool began = false;          // xrBeginFrame succeeded: end_frame() is due
+    bool should_render = false;  // the runtime shows what is drawn this frame
     bool poses_valid = false;
     std::array<EyeView, 2> eyes{};
     // What end_frame() submits as the projection layer (the poses and fields

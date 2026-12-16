@@ -73,6 +73,10 @@ double SimThread::alpha(std::uint64_t now_ns) const noexcept {
     return clock_.alpha_after(now_ns > last_advance_ns_ ? now_ns - last_advance_ns_ : 0);
 }
 
+double SimThread::ticks_after(std::uint64_t t_ns) const noexcept {
+    return clock_.ticks_after(t_ns > last_advance_ns_ ? t_ns - last_advance_ns_ : 0);
+}
+
 SimThread::Stats SimThread::take_stats() noexcept {
     return std::exchange(stats_, Stats{});
 }

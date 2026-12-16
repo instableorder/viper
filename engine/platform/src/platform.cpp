@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <format>
 #include <system_error>
@@ -83,6 +84,32 @@ std::uint64_t monotonic_ns() noexcept {
     return static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch())
             .count());
+}
+
+std::uint64_t monotonic_ns(const OsTimestamp& t) noexcept {
+#if defined(_WIN32)
+    // steady_clock is the performance counter scaled to ns on MSVC.
+    LARGE_INTEGER counter{};
+    static_assert(sizeof(counter) <= sizeof(t.bytes));
+    std::memcpy(&counter, t.bytes, sizeof(counter));
+    LARGE_INTEGER freq{};
+    if (!QueryPerformanceFrequency(&freq) || counter.QuadPart < 0 || freq.QuadPart <= 0) {
+        return 0;
+    }
+    const auto c = static_cast<std::uint64_t>(counter.QuadPart);
+    const auto f = static_cast<std::uint64_t>(freq.QuadPart);
+    return (c / f) * 1'000'000'000ULL + (c % f) * 1'000'000'000ULL / f;
+#else
+    // steady_clock is CLOCK_MONOTONIC with libstdc++ and libc++ on Linux.
+    timespec ts{};
+    static_assert(sizeof(ts) <= sizeof(t.bytes));
+    std::memcpy(&ts, t.bytes, sizeof(ts));
+    if (ts.tv_sec < 0) {
+        return 0;
+    }
+    return static_cast<std::uint64_t>(ts.tv_sec) * 1'000'000'000ULL +
+           static_cast<std::uint64_t>(ts.tv_nsec);
+#endif
 }
 
 double seconds_since_start() noexcept {
@@ -298,10 +325,13 @@ std::uint64_t FixedStepClock::wall_ns_to_next_tick() const noexcept {
 }
 
 double FixedStepClock::alpha_after(std::uint64_t wall_ns) const noexcept {
+    return std::clamp(ticks_after(wall_ns), 0.0, 1.0);
+}
+
+double FixedStepClock::ticks_after(std::uint64_t wall_ns) const noexcept {
     const double scaled = paused_ ? 0.0 : static_cast<double>(wall_ns) * time_scale_;
-    const double a = (static_cast<double>(accumulator_ns_) + scale_remainder_ns_ + scaled) /
-                     static_cast<double>(tick_ns_);
-    return std::clamp(a, 0.0, 1.0);
+    return (static_cast<double>(accumulator_ns_) + scale_remainder_ns_ + scaled) /
+           static_cast<double>(tick_ns_);
 }
 
 // --- profiler --------------------------------------------------------------------

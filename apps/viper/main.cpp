@@ -629,13 +629,16 @@ int main(int argc, char** argv) {
     std::function<void(const platform::SimThread::Wake&)> sim_body;
     platform::SimThread sim_thread{[&](const platform::SimThread::Wake& w) { sim_body(w); }};
     platform::FixedStepClock& clock = sim_thread.clock();  // only with the mutex held
-    sim::PresentationBuffer<testbed::PlayerView> player;
-    sim::PresentationBuffer<flight::JetView> jet;
+    // What each tick publishes (presentation, DR-02): every entity plus the
+    // player's own data. Written by the sim thread, sampled by the main
+    // thread, both with the mutex held.
+    sim::PresentationBuffer<sim::Published<testbed::PlayerView>> player;
+    sim::PresentationBuffer<sim::Published<flight::JetView>> jet;
     const auto reset_views = [&] {
         if (game) {
-            jet.reset(game->view(world));
+            jet.reset(world.tick(), {game->entities(world), game->view(world)});
         } else {
-            player.reset(testbed::player_view(world));
+            player.reset(world.tick(), {testbed::entities(world), testbed::player_view(world)});
         }
     };
     reset_views();
@@ -901,7 +904,7 @@ int main(int argc, char** argv) {
             stats.tick(static_cast<double>(dt) * 1e-6);
             if (game) {
                 const flight::JetView v = game->view(world);
-                jet.publish(v);
+                jet.publish(world.tick(), {game->entities(world), v});
                 if (acmi && (world.tick() - acmi_start) %
                                     (sim::kBaseRateHz / flight::AcmiWriter::kRateHz) ==
                                 0) {
@@ -916,7 +919,8 @@ int main(int argc, char** argv) {
                                 v, agl);
                 }
             } else {
-                player.publish(testbed::player_view(world));
+                player.publish(world.tick(),
+                               {testbed::entities(world), testbed::player_view(world)});
             }
         }
         if (game && w.ticks == 0) {
@@ -937,6 +941,8 @@ int main(int argc, char** argv) {
                SDL_PeepEvents(&ev, 1, SDL_GETEVENT, kLastJoystickEvent + 1, SDL_EVENT_LAST) > 0;
     };
 
+    sim::LeadFilter display_lead;  // VR: how far ahead the headset shows a frame
+    std::uint64_t vr_samples = 0;
     sim_thread.start();
     bool renderer_failed = false;
     while (!quit) {
@@ -1138,21 +1144,64 @@ int main(int argc, char** argv) {
         const bool vr_draw =
             xr_frame && xr_frame->began && xr_frame->should_render && xr_frame->poses_valid;
 
-        // Render: interpolate between the last two ticks. The lock is held
-        // while the overlay and the debug UI are built, not across the present.
+        // Render. Under the lock only the published sim state is sampled
+        // and the overlay's numbers copied; the scene and the overlay are
+        // built after it. On a monitor the state is interpolated between the
+        // last two ticks; in VR it is sampled at the headset's predicted
+        // display time less a smoothed lead, so the sim time shown steps with
+        // the display. The debug UI takes the lock again (console commands
+        // and the binding screen touch the sim).
         if (renderer->begin_frame(xr_frame.has_value())) {
             lock.lock();
-            const double alpha = sim_thread.alpha(platform::monotonic_ns());
+            const std::uint64_t now_ns = platform::monotonic_ns();
+            sim::Published<flight::JetView> jet_now;
+            sim::Published<testbed::PlayerView> player_now;
+            if (vr_draw && xr_frame->display_monotonic_ns != 0) {
+                const double lead_ns =
+                    display_lead.update(static_cast<double>(xr_frame->display_monotonic_ns) -
+                                        static_cast<double>(now_ns));
+                if (vr_samples++ % 1000 == 0) {
+                    VIPER_LOG_INFO("xr", "display {:.2f} ms ahead (smoothed) at frame {}",
+                                   lead_ns * 1e-6, frames);
+                }
+                const double lead_ticks = clock.paused() ? 0.0
+                                                         : lead_ns * clock.time_scale() /
+                                                               static_cast<double>(clock.tick_ns());
+                const double past_newest =
+                    sim_thread.ticks_after(xr_frame->display_monotonic_ns) - lead_ticks;
+                if (game) {
+                    jet_now =
+                        jet.sample(static_cast<double>(jet.newest_tick()) - 1.0 + past_newest);
+                } else {
+                    player_now = player.sample(static_cast<double>(player.newest_tick()) - 1.0 +
+                                               past_newest);
+                }
+            } else {
+                const double alpha = sim_thread.alpha(now_ns);
+                if (game) {
+                    jet_now = jet.interpolated(alpha);
+                } else {
+                    player_now = player.interpolated(alpha);
+                }
+            }
+            const sim::Tick tick = world.tick();
+            const bool paused = clock.paused();
+            const double time_scale = clock.time_scale();
+            const OverlayStats shown = stats;
+            const LatencyStats lat = latency;
+            const std::size_t device_count = devices ? devices->devices().size() : 0;
+            const std::size_t alive = world.ecs().alive_count();
+            lock.unlock();
+
             std::vector<std::pair<std::string, std::string>> overlay{
-                {"sim",
-                 std::format("tick {}  t {:.2f} s{}", world.tick(), sim::seconds(world.tick()),
-                             clock.paused()              ? "  PAUSED"
-                             : clock.time_scale() != 1.0 ? std::format("  x{}", clock.time_scale())
-                                                         : std::string{})},
-                {"tick rate", std::format("{:.1f} /s", stats.ticks_per_s)},
-                {"tick", std::format("{:.3f} ms (peak {:.3f})", stats.tick_ms, stats.tick_ms_peak)},
-                {"frame", std::format("{:.2f} ms (peak {:.2f}), {:.0f} fps", stats.frame_ms,
-                                      stats.frame_ms_peak, stats.fps)},
+                {"sim", std::format("tick {}  t {:.2f} s{}", tick, sim::seconds(tick),
+                                    paused              ? "  PAUSED"
+                                    : time_scale != 1.0 ? std::format("  x{}", time_scale)
+                                                        : std::string{})},
+                {"tick rate", std::format("{:.1f} /s", shown.ticks_per_s)},
+                {"tick", std::format("{:.3f} ms (peak {:.3f})", shown.tick_ms, shown.tick_ms_peak)},
+                {"frame", std::format("{:.2f} ms (peak {:.2f}), {:.0f} fps", shown.frame_ms,
+                                      shown.frame_ms_peak, shown.fps)},
                 {"exposure",
                  std::format("EV {:.1f}{}, scene {:.0f} cd/m2", renderer->exposure().ev100,
                              settings.fixed_ev100 != 0.0 ? " (fixed)" : "",
@@ -1167,7 +1216,7 @@ int main(int argc, char** argv) {
                 view.set_vr_origin(xr_frame->eyes);
             }
             if (draw_scene) {
-                view.build(game ? jet.interpolated(alpha) : flight::JetView{}, aspect, scene,
+                view.build(game ? jet_now.player : flight::JetView{}, aspect, scene,
                            vr_draw ? &xr_frame->eyes : nullptr);
                 scene.sun_dir = sim::sun_direction_ecef(utc_days);
                 scene.settings = settings;
@@ -1190,7 +1239,7 @@ int main(int argc, char** argv) {
                 }
             }
             if (game) {
-                const flight::JetView v = jet.interpolated(alpha);
+                const flight::JetView& v = jet_now.player;
                 const auto& d = v.data;
                 constexpr double kDeg = 57.29577951308232;
                 overlay.emplace_back("flight",
@@ -1226,17 +1275,18 @@ int main(int argc, char** argv) {
                     "trim", std::format("pitch {:+.2f} g, roll {:+.1f} deg/s, yaw {:+.1f} deg",
                                         v.pitch_trim, v.roll_trim, v.yaw_trim));
                 overlay.emplace_back(
-                    "input",
-                    std::format("{} device(s); latency {:.2f} ms mean, {:.2f} max (5 s)",
-                                devices->devices().size(), latency.mean_shown, latency.max_shown));
+                    "input", std::format("{} device(s); latency {:.2f} ms mean, {:.2f} max (5 s)",
+                                         device_count, lat.mean_shown, lat.max_shown));
+                overlay.emplace_back("entities",
+                                     std::format("{} ({} shown)", alive, jet_now.entities.size()));
                 overlay.emplace_back(
-                    "sim thread",
-                    std::format("wakes late {:.3f} ms mean, {:.3f} max (5 s)",
-                                latency.wake_late_mean_shown, latency.wake_late_max_shown));
+                    "sim thread", std::format("wakes late {:.3f} ms mean, {:.3f} max (5 s)",
+                                              lat.wake_late_mean_shown, lat.wake_late_max_shown));
             } else {
-                const testbed::PlayerView pv = player.interpolated(alpha);
+                const testbed::PlayerView& pv = player_now.player;
                 const sim::geo::Geodetic g = sim::geo::to_geodetic(pv.ecef);
-                overlay.emplace_back("entities", std::format("{}", world.ecs().alive_count()));
+                overlay.emplace_back(
+                    "entities", std::format("{} ({} shown)", alive, player_now.entities.size()));
                 overlay.emplace_back(
                     "player", std::format("{:.0f} ft, {:.0f} kt, engine {:.0f}%, fuel {:.0f} kg",
                                           sim::to_feet(g.height),
@@ -1270,20 +1320,22 @@ int main(int argc, char** argv) {
                 const VkExtent2D e = xr_session->eye_extent();
                 overlay.emplace_back(
                     "vr",
-                    std::format("{}, {}x{} per eye, {}{}", xr_runtime->system_name(), e.width,
-                                e.height,
-                                xr_session->focused()   ? "focused"
-                                : xr_session->running() ? "running"
-                                                        : "waiting for the headset",
-                                xr_frame && xr_frame->period_ns > 0
-                                    ? std::format(", runtime period {:.2f} ms",
-                                                  static_cast<double>(xr_frame->period_ns) * 1e-6)
-                                    : std::string{}));
+                    std::format(
+                        "{}, {}x{} per eye, {}{}", xr_runtime->system_name(), e.width, e.height,
+                        xr_session->focused()   ? "focused"
+                        : xr_session->running() ? "running"
+                                                : "waiting for the headset",
+                        xr_frame && xr_frame->period_ns > 0
+                            ? std::format(", runtime period {:.2f} ms, display {:.1f} ms ahead",
+                                          static_cast<double>(xr_frame->period_ns) * 1e-6,
+                                          display_lead.value() * 1e-6)
+                            : std::string{}));
             }
             overlay.emplace_back(
                 "validation",
                 std::format("{} warnings, {} errors", platform::VulkanDevice::validation_warnings(),
                             platform::VulkanDevice::validation_errors()));
+            lock.lock();
             ui.draw(overlay);
             if (const std::uint64_t t = mirror ? renderer->view_texture("mirror") : 0; t != 0) {
                 ImGui::SetNextWindowSize(ImVec2{496.0F, 310.0F}, ImGuiCond_FirstUseEver);

@@ -4,10 +4,25 @@
 // chapters on instance, system, session lifecycle, view configurations,
 // swapchains, frame submission and XR_KHR_vulkan_enable2.
 #include <viper/core/log.hpp>
+#include <viper/platform/platform.hpp>
 #include <viper/xr/xr.hpp>
 
 #include <volk.h>  // before OpenXR's platform header, which uses Vulkan's types
 #define XR_USE_GRAPHICS_API_VULKAN
+// The clock conversion extensions; their OS time types stay opaque here
+// (platform::OsTimestamp), so no time header is needed (DR-02 source rules).
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>  // LARGE_INTEGER
+#define XR_USE_PLATFORM_WIN32
+#else
+#define XR_USE_TIMESPEC  // the prototypes take a struct timespec*, never dereferenced here
+#endif
 #include <SDL3/SDL_loadso.h>
 #include <algorithm>
 #include <cmath>
@@ -168,10 +183,41 @@ XrFovf to_xr(const FovTan& f) {
 
 // --- Runtime -------------------------------------------------------------------------
 
+#if defined(_WIN32)
+constexpr const char* kClockExtension =
+    XR_KHR_WIN32_CONVERT_PERFORMANCE_COUNTER_TIME_EXTENSION_NAME;
+#else
+constexpr const char* kClockExtension = XR_KHR_CONVERT_TIMESPEC_TIME_EXTENSION_NAME;
+#endif
+
 struct Runtime::Impl final : platform::VulkanHooks {
     Api api;
     XrInstance instance = XR_NULL_HANDLE;
     XrSystemId system = XR_NULL_SYSTEM_ID;
+    // XrTime -> the OS clock behind platform::monotonic_ns() (null when the
+    // runtime lacks the extension).
+#if defined(_WIN32)
+    PFN_xrConvertTimeToWin32PerformanceCounterKHR to_os_clock = nullptr;
+#else
+    PFN_xrConvertTimeToTimespecTimeKHR to_os_clock = nullptr;
+#endif
+
+    // The monotonic_ns() time of an XrTime, or 0 when it cannot be converted.
+    [[nodiscard]] std::uint64_t monotonic_ns(XrTime t) const {
+        if (to_os_clock == nullptr) {
+            return 0;
+        }
+        platform::OsTimestamp os;
+#if defined(_WIN32)
+        auto* out = static_cast<LARGE_INTEGER*>(os.data());
+#else
+        auto* out = static_cast<struct timespec*>(os.data());
+#endif
+        if (XR_FAILED(to_os_clock(instance, t, out))) {
+            return 0;
+        }
+        return platform::monotonic_ns(os);
+    }
 
     [[nodiscard]] std::string result(XrResult r) const {
         char buf[XR_MAX_RESULT_STRING_SIZE] = {};
@@ -279,19 +325,21 @@ std::unique_ptr<Runtime> Runtime::create(bool debug) {
         n, make<XrExtensionProperties>(XR_TYPE_EXTENSION_PROPERTIES));
     api.xrEnumerateInstanceExtensionProperties(nullptr, n, &n, exts.data());
     bool vulkan2 = false;
+    bool clock = false;
     for (const XrExtensionProperties& e : exts) {
         if (debug) {
             VIPER_LOG_INFO("xr", "extension {} v{}", e.extensionName, e.extensionVersion);
         }
         vulkan2 =
             vulkan2 || std::strcmp(e.extensionName, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME) == 0;
+        clock = clock || std::strcmp(e.extensionName, kClockExtension) == 0;
     }
     if (!vulkan2) {
         VIPER_LOG_ERROR("xr", "the OpenXR runtime has no {}", XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME);
         return nullptr;
     }
 
-    const char* const enabled[] = {XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME};
+    const char* const enabled[] = {XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, kClockExtension};
     auto ci = make<XrInstanceCreateInfo>(XR_TYPE_INSTANCE_CREATE_INFO);
     constexpr char kName[] = "Viper";
     static_assert(sizeof(kName) <= XR_MAX_APPLICATION_NAME_SIZE);
@@ -301,7 +349,7 @@ std::unique_ptr<Runtime> Runtime::create(bool debug) {
     ci.applicationInfo.engineVersion = 1;
     // OpenXR 1.0: what SteamVR offers (2.19); 1.1 runtimes accept it too.
     ci.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
-    ci.enabledExtensionCount = 1;
+    ci.enabledExtensionCount = clock ? 2 : 1;
     ci.enabledExtensionNames = enabled;
     if (!x.check(api.xrCreateInstance(&ci, &x.instance), "xrCreateInstance")) {
         x.instance = XR_NULL_HANDLE;
@@ -309,6 +357,20 @@ std::unique_ptr<Runtime> Runtime::create(bool debug) {
     }
     if (!load_instance_functions(api, x.instance)) {
         return nullptr;
+    }
+    if (clock) {
+#if defined(_WIN32)
+        const char* const fn = "xrConvertTimeToWin32PerformanceCounterKHR";
+#else
+        const char* const fn = "xrConvertTimeToTimespecTimeKHR";
+#endif
+        if (XR_FAILED(api.xrGetInstanceProcAddr(
+                x.instance, fn, reinterpret_cast<PFN_xrVoidFunction*>(&x.to_os_clock)))) {
+            x.to_os_clock = nullptr;
+        }
+    }
+    if (x.to_os_clock == nullptr) {
+        VIPER_LOG_WARN("xr", "the runtime has no {}: display times are estimated", kClockExtension);
     }
     auto ip = make<XrInstanceProperties>(XR_TYPE_INSTANCE_PROPERTIES);
     if (XR_SUCCEEDED(api.xrGetInstanceProperties(x.instance, &ip))) {
@@ -561,6 +623,11 @@ Frame Session::wait_frame() {
     }
     f.display_time = fs.predictedDisplayTime;
     f.period_ns = fs.predictedDisplayPeriod;
+    f.display_monotonic_ns = s.rt->monotonic_ns(fs.predictedDisplayTime);
+    if (f.display_monotonic_ns == 0) {
+        f.display_monotonic_ns = platform::monotonic_ns() +
+                                 static_cast<std::uint64_t>(std::max<XrDuration>(f.period_ns, 0));
+    }
     if (!s.check(api.xrBeginFrame(s.session, nullptr), "xrBeginFrame")) {
         return f;
     }

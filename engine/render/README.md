@@ -10,6 +10,19 @@ with its own HUD, and the window shows the left eye (a blit, cropped to the
 window's shape). The headset sets the pace, so the window only gets a
 frame when one of its images is free.
 
+Views (R1): besides the main view (the window, or both eyes), a `Scene`
+can carry `extra_views`: `ViewSpec`s with a name, a camera, the features to
+draw, a size, a quality (render scale) and a refresh rate. Each gets its own
+scene target, frame uniforms and an RGBA8 output image, drawn when due
+(`rate_hz`, 0 = every frame) and shown in the debug UI with
+`view_texture(name)` (an ImGui texture id). Work that does not depend on the
+view (atmosphere tables, terrain uploads, the exposure) runs once per frame;
+the sky frame and the haze volume follow the main view's eye. Pipelines are
+cached per target format, so a view with another format costs one build the
+first time. The app's `--mirror` (console `render mirror on|off`) adds a
+rear-view mirror as the test case. The number of passes is not limited (the
+timestamp pool grows).
+
 Passes, in order (timed with GPU timestamps, shown with F3):
 
 | Pass | What |
@@ -24,15 +37,23 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | tonemap | ACES fit and dither to the swapchain |
 | hud | HUD lines on the swapchain at full resolution, where the combiner glass is seen |
 | exposure | meters the scene (luminance histogram) and sets the next frame's exposure |
+| (per extra view) scene, resolve, tonemap | the same passes into the view's target and output |
 | debug ui | Dear ImGui overlay and console |
 
-Code layout: `renderer.cpp` owns the frames in flight, the frame uniforms
-and the scene target, and puts the passes in order; each feature is a module
-in `src/` with its own GPU resources, pipelines and descriptor set:
+Code layout: `renderer.cpp` owns the frames in flight, the views (target,
+uniforms, frame sets) and puts the passes in order. Terrain, atmosphere,
+cockpit and HUD implement one interface (`src/feature.hpp`, R2): `extract`
+(copy what they need from the scene, cull per view), `prepare` (once per
+frame, within a CPU time and upload budget), `scene_uses` and `draw_scene`
+(inside each view's scene pass) and `add_output_passes` (after tonemapping,
+on the window or an eye). Each feature has a bit (`features::kTerrain`, ...)
+that views select. Modules in `src/` own their GPU resources, pipelines and
+descriptor sets:
 
 | Module | What |
 | --- | --- |
-| `context` | shared device helpers: frame set layout, descriptor pool, samplers, `TargetFormat`, the material table |
+| `context` | shared device helpers: frame set layout, descriptor pool, samplers, `TargetFormat`, `FormatCache` (pipelines per format), the material table |
+| `feature` | the feature interface and the contexts passed to it |
 | `material_table` | the bindless material table (set 2): texture slots, fixed samplers, material records |
 | `view_target` | the scene target: HDR colour, depth (kept, resolved with MSAA) and optional velocity, one layer per view, sized by the render scale |
 | `atmosphere` | the four atmosphere tables, sky irradiance, their compute passes, the sky |
@@ -94,9 +115,17 @@ saturation = length up to 63 px, mid grey = still, dark grey = none) and `lumina
 18). Every graph pass has a debug label (RenderDoc, validation messages) and
 `render passes` in the console lists the frame's passes with their images.
 
-To add a feature: a module with `create_pipelines(const TargetFormat&)` and
-draw or `add_pass` functions, constructed in `Renderer::Modules`, called from
-`Renderer::record_scene` in the right place. Screenshots in CI are compared
+Render graph (R4): a pass declares the images it uses (`ImageUse`) and the
+buffers (`BufferAccess`: vertex, index, uniform, storage read or write in
+graphics or compute, transfer, host read); the graph derives every image
+and buffer barrier from the state each resource carries
+(`derive_barriers`, which needs no device and is unit-tested in
+`tests/unit/test_render_graph.cpp`). There are no hand-written barriers in
+the passes. The graph does not cull, reorder or alias memory.
+
+To add a feature: a class deriving from `Feature` with its pipelines in a
+`FormatCache`, registered in `list_features` in `renderer.cpp` with a new
+bit in `features`. Screenshots in CI are compared
 with `tests/render/golden` (see `tests/render/README.md`).
 
 Conventions: positions are ECEF doubles on the CPU and reach the GPU
@@ -140,3 +169,11 @@ Shaders are GLSL in `shaders/`, compiled to SPIR-V at build time
 (`viper_add_shaders` in `cmake/ViperDependencies.cmake`) and embedded.
 
 The renderer reads presentation snapshots and never writes sim state (DR-02).
+The sim publishes after each tick a list of entities (id, kind, position,
+velocity, attitude) plus the player's own data into a short history
+(`sim/presentation.hpp`, R3). The app samples it under the sim mutex and
+builds the scene and the overlay after releasing it: on a monitor between
+the last two ticks, in VR at the headset's predicted display time
+(converted to the monotonic clock with `XR_KHR_convert_timespec_time` or
+its Win32 counterpart) less a smoothed lead, so the sim time shown steps
+with the display.

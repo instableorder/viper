@@ -3,6 +3,7 @@
 #include <viper/core/log.hpp>
 
 #include <SDL3/SDL_events.h>
+#include <bit>
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_vulkan.h>
@@ -104,7 +105,7 @@ std::uint64_t UiLayer::add_texture(VkImageView view) {
     }
     const VkDescriptorSet set =
         ImGui_ImplVulkan_AddTexture(view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    return reinterpret_cast<std::uint64_t>(set);
+    return std::bit_cast<std::uint64_t>(set);
 }
 
 void UiLayer::remove_texture_later(Gpu& gpu, std::uint64_t texture) {
@@ -115,7 +116,7 @@ void UiLayer::remove_texture_later(Gpu& gpu, std::uint64_t texture) {
         // Only while the Vulkan backend is up (its pool holds the set).
         if (ImGui::GetCurrentContext() != nullptr &&
             ImGui::GetIO().BackendRendererUserData != nullptr) {
-            ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(texture));
+            ImGui_ImplVulkan_RemoveTexture(std::bit_cast<VkDescriptorSet>(texture));
         }
     });
 }

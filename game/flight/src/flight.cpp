@@ -136,18 +136,7 @@ JetView JetView::lerp(const JetView& a, const JetView& b, double t) {
     JetView v = b;
     v.ecef = a.ecef + (b.ecef - a.ecef) * t;
     v.velocity = a.velocity + (b.velocity - a.velocity) * t;
-    // Attitude: normalised linear blend of the quaternions on the same
-    // hemisphere (one tick apart, so as good as a slerp).
-    {
-        sim::Quat q1 = b.attitude;
-        if (a.attitude.w * q1.w + a.attitude.x * q1.x + a.attitude.y * q1.y + a.attitude.z * q1.z <
-            0.0) {
-            q1 = {-q1.w, -q1.x, -q1.y, -q1.z};
-        }
-        v.attitude = sim::normalized(sim::Quat{
-            a.attitude.w + (q1.w - a.attitude.w) * t, a.attitude.x + (q1.x - a.attitude.x) * t,
-            a.attitude.y + (q1.y - a.attitude.y) * t, a.attitude.z + (q1.z - a.attitude.z) * t});
-    }
+    v.attitude = sim::lerp_attitude(a.attitude, b.attitude, t);
     const auto mix = [t](double x, double y) { return x + (y - x) * t; };
     v.data.altitude = mix(a.data.altitude, b.data.altitude);
     v.data.cas = mix(a.data.cas, b.data.cas);
@@ -338,6 +327,19 @@ void Flight::physics(sim::World& world) {
         jet_->step(c, ground(), atm_);
         st.size = static_cast<std::uint32_t>(jet_->save_state(st.values));
     });
+}
+
+std::vector<sim::EntityPose> Flight::entities(const sim::World& world) const {
+    std::vector<sim::EntityPose> out;
+    world.ecs().each_chunk<PilotControls>(
+        [&](std::uint32_t n, const sim::Entity* entities, const PilotControls*) {
+            if (n == 0) {
+                return;
+            }
+            out.push_back({entities[0].bits, kind::kF16, jet_->state().position,
+                           jet_->state().velocity, jet_->state().attitude});
+        });
+    return out;
 }
 
 JetView Flight::view(const sim::World& world) const {

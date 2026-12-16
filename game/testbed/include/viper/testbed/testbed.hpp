@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 namespace viper::testbed {
 
@@ -188,5 +189,8 @@ struct PlayerView {
 };
 
 [[nodiscard]] PlayerView player_view(const sim::World& world);
+// Every aircraft (position and velocity; attitude level, along the velocity
+// is not modelled in the testbed), sorted by entity.
+[[nodiscard]] std::vector<sim::EntityPose> entities(const sim::World& world);
 
 }  // namespace viper::testbed
