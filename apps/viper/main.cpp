@@ -725,7 +725,7 @@ int main(int argc, char** argv) {
     console.add_command(
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
-        "mie, hud, fov, scale (no value: show all)",
+        "mie, hud, fov, scale, msaa (no value: show all); render passes: the frame's passes",
         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
             struct Knob {
                 std::string_view name;
@@ -743,6 +743,20 @@ int main(int argc, char** argv) {
                 for (const Knob& k : knobs) {
                     out.push_back(std::format("{} {}", k.name, *k.value));
                 }
+                out.push_back(std::format("msaa {}", settings.msaa));
+                return;
+            }
+            if (args.size() == 1 && args[0] == "passes") {
+                for (const std::string& line : renderer->pass_list()) {
+                    out.push_back(line);
+                }
+                return;
+            }
+            std::uint32_t n = 0;
+            if (args.size() == 2 && args[0] == "msaa" && parse_number(args[1], n) &&
+                (n == 1 || n == 2 || n == 4 || n == 8)) {
+                settings.msaa = n;
+                out.push_back(std::format("msaa {}", n));
                 return;
             }
             double x = 0.0;
@@ -754,7 +768,9 @@ int main(int argc, char** argv) {
                     return;
                 }
             }
-            out.emplace_back("usage: render ev100|ev|relief|mie|hud|fov|scale VALUE");
+            out.emplace_back(
+                "usage: render ev100|ev|relief|mie|hud|fov|scale VALUE, render msaa 1|2|4|8, "
+                "render passes");
         });
     console.add_command("time", "time YYYY-MM-DDTHH:MM or HH:MM: UTC date/time for the sun",
                         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
@@ -1012,11 +1028,18 @@ int main(int argc, char** argv) {
                     ui.toggle_console();
                     (void)console.execute(game ? "set flight.pitch_trim_rate 0.6"
                                                : "set testbed.climb_gain 0.03");
+                    // Scene pipelines rebuilt while frames are in flight
+                    // (deferred destruction), and the pass list.
+                    (void)console.execute("render msaa 2");
+                    for (const std::string& line : console.execute("render passes")) {
+                        VIPER_LOG_INFO("selftest", "pass {}", line);
+                    }
                     break;
                 case TestStep::Bindings:
                     if (binding_screen) {
                         binding_screen->toggle();
                     }
+                    (void)console.execute(std::format("render msaa {}", o.msaa));
                     break;
                 case TestStep::Quit: quit = true; break;
             }

@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <functional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -55,6 +56,7 @@ struct Image {
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     VkDeviceSize bytes = 0;
     bool owned = true;  // false for swapchain images
+    std::string name;   // for debuggers, the pass list and validation messages
 
     // Tracked state (render graph).
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;

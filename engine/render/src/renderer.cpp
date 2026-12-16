@@ -537,6 +537,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
             img.format = e.format;
             img.extent = {e.extent.width, e.extent.height, 1};
             img.owned = false;  // layout UNDEFINED: every pixel is drawn again
+            img.name = i == 0 ? "left eye" : "right eye";
             m.tonemap.add_pass(*graph_, set, m.target, i, img, e.extent);
             m.hud.add_pass(*graph_, set, frame_index_, m.target, i, img, e.extent,
                            std::max(0.8F, static_cast<float>(e.extent.height) / 2160.0F));
@@ -584,6 +585,7 @@ void Renderer::end_frame(const Scene* scene, const std::array<float, 4>& clear_r
         swap.format = swapchain_.format();
         swap.extent = {swapchain_.extent().width, swapchain_.extent().height, 1};
         swap.owned = false;
+        swap.name = "window";
     }
     Image* window = window_image_ ? &swap : nullptr;
     const VkExtent2D ext = swapchain_.extent();
@@ -666,6 +668,10 @@ void Renderer::end_frame(const Scene* scene, const std::array<float, 4>& clear_r
 
 const std::vector<PassStats>& Renderer::pass_stats() const noexcept {
     return graph_->stats();
+}
+
+const std::vector<std::string>& Renderer::pass_list() const noexcept {
+    return graph_->describe();
 }
 
 double Renderer::gpu_ms() const noexcept {

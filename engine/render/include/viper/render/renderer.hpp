@@ -131,6 +131,8 @@ public:
     // view-count change; a resize builds none).
     [[nodiscard]] std::uint64_t pipeline_builds() const noexcept { return pipeline_builds_; }
     [[nodiscard]] const std::vector<PassStats>& pass_stats() const noexcept;
+    // The last frame's passes in order, each with its images and their use.
+    [[nodiscard]] const std::vector<std::string>& pass_list() const noexcept;
     [[nodiscard]] double gpu_ms() const noexcept;
     [[nodiscard]] const TerrainStats* terrain_stats() const noexcept;
     [[nodiscard]] bool terrain_idle() const;

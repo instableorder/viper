@@ -279,6 +279,7 @@ Image Gpu::create_image(const ImageDesc& d, std::string_view name) {
         vmaDestroyImage(allocator_, img.image, img.allocation);
         return {};
     }
+    img.name = name;
     set_name(VK_OBJECT_TYPE_IMAGE, reinterpret_cast<std::uint64_t>(img.image), name);
     vmaSetAllocationName(allocator_, img.allocation, std::string{name}.c_str());
     return img;
