@@ -612,6 +612,11 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
         }
     }
 
+    if (options_.sharp) {
+        // The deeper levels near the eye need more resident nodes: at
+        // 2560 x 1080 the default 1024 fill up and loading never finishes.
+        options_.slots = std::max(options_.slots, 2560U);
+    }
     options_.slots = std::min(options_.slots, gpu_.limits().maxImageArrayLayers);
     const VkDeviceSize vbytes = VkDeviceSize{options_.slots} * kVertices * sizeof(Vertex);
     vertices_ = gpu_.create_buffer(

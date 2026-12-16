@@ -72,7 +72,7 @@ void main() {
         // Light bounced off the sunlit ground around: what keeps real
         // shadows in the desert from going black. More for steep faces
         // (they see more ground), some even on flat ground among hills.
-        float sees_ground = 0.5 * (1.0 - dot(n, pu)) + 0.5;
+        float sees_ground = 0.5 * (1.0 - dot(n, pu)) + 0.12;
         e += frame.sun_illum.rgb * sun_t * max(dot(pu, sun), 0.0) * frame.ground_albedo.rgb *
              sees_ground * cavity;
     }
