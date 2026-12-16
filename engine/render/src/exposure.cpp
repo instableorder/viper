@@ -69,18 +69,17 @@ void AutoExposure::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewT
     // Every shader reads the exposure (pre-exposure), the next frames' too,
     // and the CPU reads it back for the overlay: the graph orders this
     // frame's write after all of those and before the next ones.
-    graph.add_pass("exposure", {{&source.color, Use::SampledCompute}},
-                   {{&buffer_, BufferUse::StorageReadWriteCompute}},
-                   [this, frame_set, push](PassContext& c) {
-                       const VkDescriptorSet sets[] = {frame_set, set_};
-                       vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_);
-                       vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0,
-                                               2, sets, 0, nullptr);
-                       vkCmdPushConstants(c.cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push),
-                                          &push);
-                       vkCmdDispatch(c.cmd, 1, 1, 1);
-                       c.dispatch_groups += 1;
-                   });
+    graph.add_pass(
+        "exposure", {{&source.color, Use::SampledCompute}},
+        {{&buffer_, BufferUse::StorageReadWriteCompute}}, [this, frame_set, push](PassContext& c) {
+            const VkDescriptorSet sets[] = {frame_set, set_};
+            vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_);
+            vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 2, sets, 0,
+                                    nullptr);
+            vkCmdPushConstants(c.cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+            vkCmdDispatch(c.cmd, 1, 1, 1);
+            c.dispatch_groups += 1;
+        });
     graph.add_pass("exposure out", {},
                    {{&buffer_, BufferUse::StorageReadAll}, {&buffer_, BufferUse::HostRead}}, {});
 }

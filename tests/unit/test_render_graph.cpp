@@ -83,8 +83,8 @@ VIPER_TEST("render graph: a write after reads waits for every reader, without ac
     (void)derive_barriers(std::vector<ImageUse>{{&img, Use::SampledCompute}}, {});
     const PassBarriers b = derive_barriers(std::vector<ImageUse>{{&img, Use::ColorWrite}}, {});
     CHECK(b.images.size() == 1);
-    CHECK(has(b.images[0].srcStageMask, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
-                                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT));
+    CHECK(has(b.images[0].srcStageMask,
+              VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT));
     CHECK(b.images[0].srcAccessMask == VK_ACCESS_2_NONE);
 }
 

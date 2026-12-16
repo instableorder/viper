@@ -90,7 +90,8 @@ State required(BufferUse use) {
         case BufferUse::Index:
             return s(VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT);
         case BufferUse::Uniform: return s(kShaders, VK_ACCESS_2_UNIFORM_READ_BIT);
-        case BufferUse::StorageReadGraphics: return s(kGraphics, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        case BufferUse::StorageReadGraphics:
+            return s(kGraphics, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         case BufferUse::StorageReadCompute:
             return s(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         case BufferUse::StorageWriteCompute:
@@ -185,8 +186,7 @@ PassBarriers derive_barriers(std::span<const ImageUse> images,
         b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         b.image = img.image;
-        b.subresourceRange = {img.aspect, 0, VK_REMAINING_MIP_LEVELS, 0,
-                              VK_REMAINING_ARRAY_LAYERS};
+        b.subresourceRange = {img.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
         out.images.push_back(b);
     }
     for (const BufferAccess& u : buffers) {
