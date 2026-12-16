@@ -58,6 +58,7 @@ TerrainPass::~TerrainPass() {
     const VkDevice d = ctx_.device();
     terrain_.reset();
     destroy_pipeline(d, pipe_);
+    destroy_pipeline(d, backdrop_pipe_);
     destroy_layout(d, layout_);
     destroy_layout(d, set_layout_);
     if (sampler_ != VK_NULL_HANDLE) {
@@ -77,6 +78,7 @@ void TerrainPass::add_upload_pass(RenderGraph& graph, std::uint32_t slot) {
 
 void TerrainPass::create_pipelines(const TargetFormat& format) {
     destroy_pipeline(ctx_.device(), pipe_);
+    destroy_pipeline(ctx_.device(), backdrop_pipe_);
     GraphicsPipelineDesc d;
     d.vertex = "terrain.vert";
     d.fragment = "terrain.frag";
@@ -91,6 +93,8 @@ void TerrainPass::create_pipelines(const TargetFormat& format) {
                     {1, 0, VK_FORMAT_R8G8B8A8_SNORM, 12},
                     {2, 0, VK_FORMAT_R16G16_UNORM, 16}};
     pipe_ = create_graphics_pipeline(ctx_.gpu(), d);
+    d.fragment = "backdrop.frag";
+    backdrop_pipe_ = create_graphics_pipeline(ctx_.gpu(), d);
 }
 
 void TerrainPass::draw(PassContext& ctx, VkDescriptorSet frame_set,
@@ -103,6 +107,11 @@ void TerrainPass::draw(PassContext& ctx, VkDescriptorSet frame_set,
     vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0,
                             nullptr);
     terrain_->draw(ctx, layout_, ref_eye);
+    // Near to far: the backdrop after the nodes it surrounds.
+    if (backdrop_pipe_ != VK_NULL_HANDLE) {
+        vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, backdrop_pipe_);
+        terrain_->draw_backdrop(ctx, layout_, ref_eye);
+    }
 }
 
 }  // namespace viper::render

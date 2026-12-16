@@ -510,6 +510,8 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
     gpu_.destroy(staging);
     albedo_.access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
 
+    build_backdrop(th, root_level);
+
     free_slots_.reserve(options_.slots);
     for (std::uint32_t s = options_.slots; s > 0; --s) {
         free_slots_.push_back(s - 1);
@@ -538,6 +540,181 @@ TerrainRenderer::~TerrainRenderer() {
     gpu_.destroy(vertices_);
     gpu_.destroy(indices_);
     gpu_.destroy(albedo_);
+    gpu_.destroy(backdrop_vertices_);
+    gpu_.destroy(backdrop_indices_);
+}
+
+namespace {
+
+// Grid lines along one axis of the backdrop: the root rectangle [lo, hi]
+// split into cells of about `inner` degrees, then lines outwards on both
+// sides whose spacing grows by a third per line up to `coarsest`, until
+// `reach` degrees beyond the rectangle.
+std::vector<double> backdrop_lines(double lo, double hi, double inner, double coarsest,
+                                   double reach) {
+    const int n = std::clamp(static_cast<int>(std::ceil((hi - lo) / inner)), 4, 512);
+    std::vector<double> out;
+    double step = (hi - lo) / n;
+    std::vector<double> below;
+    for (double p = lo, s = step; lo - p < reach;) {
+        s = std::min(s * 1.35, coarsest);
+        p -= s;
+        below.push_back(p);
+    }
+    out.assign(below.rbegin(), below.rend());
+    for (int i = 0; i <= n; ++i) {
+        out.push_back(lo + (hi - lo) * i / n);
+    }
+    for (double p = hi, s = step; p - hi < reach;) {
+        s = std::min(s * 1.35, coarsest);
+        p += s;
+        out.push_back(p);
+    }
+    return out;
+}
+
+}  // namespace
+
+void TerrainRenderer::build_backdrop(const terrain::Theatre& th, std::uint32_t root_level) {
+    if (roots_.empty()) {
+        return;
+    }
+    // The root tiles' rectangle: the terrain draws all of it (the theatre's
+    // edge extended beyond the box), the backdrop everything around it.
+    std::uint32_t x0 = UINT32_MAX, x1 = 0, y0 = UINT32_MAX, y1 = 0;
+    for (const TileKey& k : roots_) {
+        x0 = std::min(x0, k.x);
+        x1 = std::max(x1, k.x);
+        y0 = std::min(y0, k.y);
+        y1 = std::max(y1, k.y);
+    }
+    const double span = span_deg(static_cast<int>(root_level));
+    const double west = -180.0 + x0 * span;
+    const double east = -180.0 + (x1 + 1) * span;
+    const double north = 90.0 - y0 * span;
+    const double south = 90.0 - (y1 + 1) * span;
+
+    // Height at the terrain's edge nearest a point, as the nodes extend it.
+    const auto edge_height = [&](double lat, double lon) -> std::optional<double> {
+        lat = std::clamp(std::clamp(lat, south, north), th.south(), th.north());
+        lon = std::clamp(std::clamp(lon, west, east), th.west(), th.east());
+        return sample_height(th, root_level, lat, lon);
+    };
+    // Mean height around the theatre's border: where the backdrop settles.
+    double sum = 0.0;
+    int count = 0;
+    for (int i = 0; i < 256; ++i) {
+        const double f = (i + 0.5) / 256.0;
+        for (const auto& [lat, lon] :
+             {std::pair{th.south(), th.west() + f * (th.east() - th.west())},
+              std::pair{th.north(), th.west() + f * (th.east() - th.west())},
+              std::pair{th.south() + f * (th.north() - th.south()), th.west()},
+              std::pair{th.south() + f * (th.north() - th.south()), th.east()}}) {
+            if (const auto h = edge_height(lat, lon)) {
+                sum += *h;
+                ++count;
+            }
+        }
+    }
+    const double base = count > 0 ? sum / count : 0.0;
+
+    // About one root node cell (64 per root tile) along the rectangle, up to
+    // 0.5 deg of latitude far out (the chord then sags under 60 m), and 8 deg
+    // (about 900 km) beyond: the horizon from 60,000 ft is under 500 km.
+    const double lat_c = 0.5 * (south + north);
+    const double coslat = std::max(std::cos(lat_c * (3.14159265358979323846 / 180.0)), 0.2);
+    constexpr double kReachDeg = 8.0;
+    constexpr double kCoarsestDeg = 0.5;
+    const std::vector<double> lats =
+        backdrop_lines(south, north, span / 64.0, kCoarsestDeg, kReachDeg);
+    const std::vector<double> lons =
+        backdrop_lines(west, east, span / 64.0, kCoarsestDeg / coslat, kReachDeg / coslat);
+    // Edge heights fade into the mean height with this distance (m).
+    constexpr double kSettle = 20000.0;
+
+    backdrop_origin_ = ecef(lat_c, 0.5 * (west + east), base);
+    const auto nlat = static_cast<std::uint32_t>(lats.size());
+    const auto nlon = static_cast<std::uint32_t>(lons.size());
+    std::vector<Vertex> verts(static_cast<std::size_t>(nlat) * nlon);
+    for (std::uint32_t j = 0; j < nlat; ++j) {
+        for (std::uint32_t i = 0; i < nlon; ++i) {
+            const double lat = std::clamp(lats[j], -89.0, 89.0);
+            const double lon = lons[i];
+            const double dn = std::max({south - lat, lat - north, 0.0}) * kMetresPerDegree;
+            const double de = std::max({west - lon, lon - east, 0.0}) * kMetresPerDegree * coslat;
+            const double w = std::exp(-std::hypot(dn, de) / kSettle);
+            const double h = base + (edge_height(lat, lon).value_or(base) - base) * w;
+            const sim::Vec3 r = ecef(lat, lon, h) - backdrop_origin_;
+            const sim::Vec3 up = geodetic_up(lat, lon);
+            Vertex& v = verts[(static_cast<std::size_t>(j) * nlon) + i];
+            v = {};
+            v.pos[0] = static_cast<float>(r.x);
+            v.pos[1] = static_cast<float>(r.y);
+            v.pos[2] = static_cast<float>(r.z);
+            v.normal[0] = static_cast<std::int8_t>(std::lround(up.x * 127.0));
+            v.normal[1] = static_cast<std::int8_t>(std::lround(up.y * 127.0));
+            v.normal[2] = static_cast<std::int8_t>(std::lround(up.z * 127.0));
+        }
+    }
+    std::vector<std::uint32_t> idx;
+    for (std::uint32_t j = 0; j + 1 < nlat; ++j) {
+        for (std::uint32_t i = 0; i + 1 < nlon; ++i) {
+            const double clat = 0.5 * (lats[j] + lats[j + 1]);
+            const double clon = 0.5 * (lons[i] + lons[i + 1]);
+            if (clat > south && clat < north && clon > west && clon < east) {
+                continue;  // the terrain's
+            }
+            const std::uint32_t a = (j * nlon) + i;
+            const std::uint32_t b = a + 1;
+            const std::uint32_t c = a + nlon;
+            const std::uint32_t d = c + 1;
+            idx.insert(idx.end(), {a, b, d, a, d, c});
+        }
+    }
+    const VkDeviceSize vbytes = verts.size() * sizeof(Vertex);
+    const VkDeviceSize ibytes = idx.size() * sizeof(std::uint32_t);
+    backdrop_vertices_ = gpu_.create_buffer(
+        vbytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false,
+        "backdrop vertices");
+    backdrop_indices_ = gpu_.create_buffer(
+        ibytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false,
+        "backdrop indices");
+    Buffer staging =
+        gpu_.create_buffer(vbytes + ibytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, "staging");
+    if (backdrop_vertices_.buffer == VK_NULL_HANDLE || backdrop_indices_.buffer == VK_NULL_HANDLE ||
+        staging.buffer == VK_NULL_HANDLE) {
+        gpu_.destroy(staging);
+        return;
+    }
+    std::memcpy(staging.mapped, verts.data(), vbytes);
+    std::memcpy(static_cast<std::uint8_t*>(staging.mapped) + vbytes, idx.data(), ibytes);
+    gpu_.submit_now([&](VkCommandBuffer cmd) {
+        const VkBufferCopy cv{0, 0, vbytes};
+        vkCmdCopyBuffer(cmd, staging.buffer, backdrop_vertices_.buffer, 1, &cv);
+        const VkBufferCopy ci{vbytes, 0, ibytes};
+        vkCmdCopyBuffer(cmd, staging.buffer, backdrop_indices_.buffer, 1, &ci);
+    });
+    gpu_.destroy(staging);
+    backdrop_index_count_ = static_cast<std::uint32_t>(idx.size());
+    VIPER_LOG_INFO("render",
+                   "terrain: backdrop {} x {} lines, {} triangles, settles to {:.0f} m around "
+                   "the theatre",
+                   nlat, nlon, backdrop_index_count_ / 3, base);
+}
+
+void TerrainRenderer::draw_backdrop(PassContext& ctx, VkPipelineLayout layout,
+                                    const sim::Vec3& ref_eye) const {
+    if (backdrop_index_count_ == 0) {
+        return;
+    }
+    const VkDeviceSize zero = 0;
+    vkCmdBindVertexBuffers(ctx.cmd, 0, 1, &backdrop_vertices_.buffer, &zero);
+    vkCmdBindIndexBuffer(ctx.cmd, backdrop_indices_.buffer, 0, VK_INDEX_TYPE_UINT32);
+    const float4 push = to_float4(backdrop_origin_ - ref_eye, 0.0F);
+    vkCmdPushConstants(ctx.cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+    vkCmdDrawIndexed(ctx.cmd, backdrop_index_count_, 1, 0, 0, 0);
+    ++ctx.draws;
+    ctx.triangles += backdrop_index_count_ / 3;
 }
 
 bool TerrainRenderer::can_split(const TileKey& k) const {

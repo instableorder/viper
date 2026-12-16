@@ -1,13 +1,20 @@
 #include "atmosphere.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 namespace viper::render {
 
 namespace {
 
 constexpr VkExtent3D kTransmittanceSize{256, 64, 1};
 constexpr VkExtent3D kMultiscatterSize{32, 32, 1};
-constexpr VkExtent3D kSkyviewSize{192, 108, 1};
-constexpr std::uint32_t kAerialSize = 32;  // AP_SIZE and AP_SLICES in common.glsl
+// More rows than Hillaire's 192 x 108: the rows near the horizon carry the
+// distant ground and haze at altitude, where too few showed as stripes.
+constexpr VkExtent3D kSkyviewSize{256, 192, 1};
+// Haze volume: azimuth from the sun, elevation, distance (AP_SLICES in
+// common.glsl). One for all views: it is aligned with the sky, not a screen.
+constexpr VkExtent3D kAerialSize{64, 64, 32};
 
 // Set 1 bindings: storage views of the tables, for the compute passes.
 constexpr std::uint32_t kTransmittance = 0;
@@ -33,7 +40,7 @@ Atmosphere::Atmosphere(RenderContext& ctx) : ctx_(ctx) {
     multiscatter_ = g.create_image(lut, "multiple scattering");
     lut.extent = kSkyviewSize;
     skyview_ = g.create_image(lut, "sky view");
-    lut.extent = {kAerialSize * kMaxViews, kAerialSize, kAerialSize};
+    lut.extent = kAerialSize;
     lut.type = VK_IMAGE_TYPE_3D;
     lut.view_type = VK_IMAGE_VIEW_TYPE_3D;
     aerial_ = g.create_image(lut, "aerial perspective");
@@ -89,8 +96,7 @@ Atmosphere::~Atmosphere() {
     ctx_.gpu().destroy(irradiance_);
 }
 
-void Atmosphere::add_passes(RenderGraph& graph, VkDescriptorSet frame_set, std::uint32_t views,
-                            double mie) {
+void Atmosphere::add_passes(RenderGraph& graph, VkDescriptorSet frame_set, double mie) {
     const VkPipelineLayout layout = layout_;
     const VkDescriptorSet sets[] = {frame_set, set_};
     const auto dispatch = [layout, sets](PassContext& c, VkPipeline pipe, std::uint32_t gx,
@@ -139,10 +145,19 @@ void Atmosphere::add_passes(RenderGraph& graph, VkDescriptorSet frame_set, std::
                    {{&transmittance_, Use::SampledCompute},
                     {&multiscatter_, Use::SampledCompute},
                     {&aerial_, Use::StorageWrite}},
-                   [this, dispatch, views](PassContext& c) {
-                       dispatch(c, aerial_pipe_, groups(kAerialSize * views, 8),
-                                groups(kAerialSize, 8));
+                   [this, dispatch](PassContext& c) {
+                       dispatch(c, aerial_pipe_, groups(kAerialSize.width, 8),
+                                groups(kAerialSize.height, 8));
                    });
+}
+
+double Atmosphere::aerial_range_km(double eye_height_m) {
+    // Distance to the horizon from the eye plus from a 4.5 km summit beyond
+    // it: everything the eye can see of the ground lies inside the volume.
+    const auto horizon = [](double h_km) {
+        return std::sqrt(std::max(h_km, 0.0) * (2.0 * kBottomRadiusKm + std::max(h_km, 0.0)));
+    };
+    return std::clamp(horizon(eye_height_m * 1e-3) + horizon(4.5), 150.0, 1200.0);
 }
 
 std::vector<ImageUse> Atmosphere::scene_uses() {

@@ -1,5 +1,6 @@
 // Terrain in the scene pass: the streaming quadtree (TerrainRenderer), its
-// upload pass, and the pipeline that draws the selected nodes.
+// upload pass, and the pipelines that draw the selected nodes and the
+// backdrop around the theatre.
 #pragma once
 
 #include "context.hpp"
@@ -44,6 +45,7 @@ private:
     VkDescriptorSet set_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline pipe_ = VK_NULL_HANDLE;
+    VkPipeline backdrop_pipe_ = VK_NULL_HANDLE;
 };
 
 }  // namespace viper::render

@@ -126,7 +126,8 @@ void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene
         const sim::geo::NedFrame ned = sim::geo::ned_frame(g.latitude, g.longitude);
         // Look axes in NED (x north, y east, z down) with heading as yaw.
         const render::Mat3d local =
-            look_axes(free->heading_deg + head.yaw_deg, free->pitch_deg + head.pitch_deg, 0.0);
+            look_axes(free->heading_deg + head.yaw_deg, free->pitch_deg + head.pitch_deg,
+                      free->roll_deg + head.roll_deg);
         const render::Mat3d ned_to_ecef =
             render::Mat3d{{ned.north, ned.east, ned.down}}.transposed();
         for (std::size_t i = 0; i < 3; ++i) {

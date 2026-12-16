@@ -18,7 +18,7 @@ shared vec3 partial[64][9];
 void main() {
     uint t = gl_LocalInvocationIndex;
     float r = frame.atmo.z;
-    mat3 to_local = sky_frame(frame.views[0].eye_up.xyz, frame.sun_dir.xyz);
+    mat3 to_local = mat3(frame.sky_frame);
     vec3 acc[9];
     for (int k = 0; k < 9; ++k) {
         acc[k] = vec3(0.0);

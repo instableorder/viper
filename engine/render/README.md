@@ -16,10 +16,10 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | --- | --- |
 | terrain upload | new terrain nodes: vertices and imagery from the staging buffer |
 | transmittance + multiple scattering | atmosphere tables, only when the haze setting changes |
-| sky view | sky radiance by direction for the eye (192 x 108) |
+| sky view | sky radiance by direction for the eye (256 x 192, rows concentrated at the horizon) |
 | sky irradiance | ambient light from the sky and ground, as spherical harmonics (9 coefficients) |
-| aerial perspective | in-scattering and transmittance along each view's pixels, 32 x 32 x 32 per view |
-| scene | terrain, sky, cockpit, combiner glass into an HDR target (RGBA16F, D32), 4x MSAA |
+| aerial perspective | the haze volume: in-scattering and transmittance by direction and distance from the eye, 64 x 64 x 32, aligned with the sky (azimuth from the sun, elevation from the horizon) and shared by all views |
+| scene | terrain, backdrop, sky, cockpit, combiner glass into an HDR target (RGBA16F, D32), 4x MSAA |
 | resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014) |
 | tonemap | ACES fit and dither to the swapchain |
 | hud | HUD lines on the swapchain at full resolution, where the combiner glass is seen |
@@ -83,10 +83,19 @@ atmosphere shaders are km.
   worker threads from the baked heights and imagery (JPEG, stb_image), with
   material colours where there is no imagery, and evicted least recently
   used. Outside the theatre box the edge is extended (the sim's ground there
-  is the ellipsoid, DR-12).
+  is the ellipsoid, DR-12). Around the root tiles, the backdrop: one mesh on
+  the ellipsoid out to 8 degrees (about 900 km), its heights starting at the
+  terrain's edge and settling to the mean height around the theatre within
+  about 20 km, shaded with the uniform ground albedo and hazed like the
+  terrain (`backdrop.frag`), so the ground reaches the horizon at any height.
 * Atmosphere: Hillaire, "A Scalable and Production Ready Sky and Atmosphere
   Rendering Technique" (EGSR 2020), Earth reference constituents; the sun
-  from `sim/sun.hpp` (Astronomical Almanac low-precision formulae).
+  from `sim/sun.hpp` (Astronomical Almanac low-precision formulae). The
+  sky-view table and the haze volume are laid out in the sky frame at the
+  reference eye (x towards the sun's azimuth, z up; `frame.sky_frame`), so
+  turning or rolling the head does not change them and both eyes share one
+  haze volume. The volume reaches past the horizon and the summits beyond it
+  (`Atmosphere::aerial_range_km`), so all visible ground is inside it.
 * `cockpit.*`: a placeholder cockpit built in code (glareshield, panel, HUD
   frame, sills, consoles, canopy arch), relative to the design eye.
 * HUD (`game/hud` builds the lines): segments between body-axis directions,

@@ -1,8 +1,11 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// Aerial perspective volume: 32 x 32 columns per view, 32 slices in depth.
-// Each invocation marches one pixel column from the eye outwards and stores
-// in-scattered radiance (rgb) and mean transmittance (a) at every slice.
+// Haze volume (aerial perspective), one for all views: each column is a
+// direction from the reference eye in the sky frame (the sky-view table's
+// mapping: azimuth from the sun, elevation from the horizon), marched
+// outwards; every slice stores in-scattered radiance (rgb) and mean
+// transmittance (a). The atmosphere is symmetric about the plane through
+// the sun and the zenith, so azimuth runs over 0..pi only.
 #include "atmosphere.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -14,15 +17,11 @@ void main() {
     if (p.x >= size.x || p.y >= size.y) {
         return;
     }
-    int view = p.x / AP_SIZE;
-    int px = p.x % AP_SIZE;
-    ViewData v = frame.views[view];
-    vec2 ndc = (vec2(px, p.y) + 0.5) / float(AP_SIZE) * 2.0 - 1.0;
-    vec3 dir = view_ray(v, ndc);
-    float r0 = bottom_radius() + v.eye_up.w * 1e-3;
-    vec3 up = v.eye_up.xyz;
-    vec3 sun = frame.sun_dir.xyz;
-    vec3 o = up * r0;  // planet centre at the origin, ECEF axes
+    vec2 uv = (vec2(p) + 0.5) / vec2(size.xy);
+    float r0 = frame.atmo.z;
+    vec3 o = vec3(0.0, 0.0, r0);  // sky frame, planet centre at the origin
+    vec3 dir = skyview_dir(uv, r0);
+    vec3 sun = sky_local(frame.sun_dir.xyz);
     float c = dot(dir, sun);
     float pr = rayleigh_phase(c);
     float pm = mie_phase(c);

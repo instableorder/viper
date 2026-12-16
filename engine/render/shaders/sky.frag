@@ -11,7 +11,7 @@ void main() {
     vec3 dir = view_ray(v, in_ndc);
     vec3 sun = frame.sun_dir.xyz;
     float r = frame.atmo.z;
-    mat3 to_local = sky_frame(frame.views[0].eye_up.xyz, sun);
+    mat3 to_local = mat3(frame.sky_frame);
     vec3 ld = to_local * dir;
     vec3 L = texture(skyview_lut, skyview_uv(ld, r)).rgb;
     float c = dot(dir, sun);

@@ -45,6 +45,22 @@ void viewport_scissor(VkCommandBuffer cmd, VkExtent2D e) {
     vkCmdSetScissor(cmd, 0, 1, &sc);
 }
 
+// The sky frame at an eye (rows in ECEF): x towards the sun's azimuth, y
+// completing the right-handed set, z the geodetic up. The sky-view table and
+// the haze volume are laid out in it.
+Mat3d sky_frame(const sim::Vec3& eye, const sim::Vec3& sun_dir) {
+    const sim::geo::Geodetic geo = sim::geo::to_geodetic(eye);
+    const sim::Vec3 up = -sim::geo::ned_frame(geo.latitude, geo.longitude).down;
+    const sim::Vec3 sun = sim::normalized(sun_dir);
+    sim::Vec3 x = sun - up * sim::dot(sun, up);
+    if (sim::dot(x, x) < 1e-12) {  // sun at the zenith or nadir: any horizontal axis
+        x = std::abs(up.z) < 0.9 ? sim::cross(up, sim::Vec3{0, 0, 1})
+                                 : sim::cross(up, sim::Vec3{1, 0, 0});
+    }
+    x = sim::normalized(x);
+    return Mat3d{{x, sim::cross(up, x), up}};
+}
+
 // Scene target size for an output size and render scale.
 VkExtent2D scaled(VkExtent2D out, double scale) {
     const double s = std::clamp(scale, 0.25, 2.0);
@@ -389,7 +405,8 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     u.atmo = {static_cast<float>(Atmosphere::kBottomRadiusKm),
               static_cast<float>(Atmosphere::kTopRadiusKm),
               static_cast<float>(Atmosphere::kBottomRadiusKm + eye_h * 1e-3),
-              static_cast<float>(Atmosphere::kAerialRangeKm)};
+              static_cast<float>(Atmosphere::aerial_range_km(eye_h))};
+    u.sky_frame = to_float4x4(sky_frame(scene.views[0].eye, scene.sun_dir));
     u.hud_rect = {static_cast<float>(scene.hud_field[0] * kD2R),
                   static_cast<float>(scene.hud_field[1] * kD2R),
                   static_cast<float>(scene.hud_field[2] * kD2R),
@@ -412,7 +429,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     if (m.terrain) {
         m.terrain->add_upload_pass(*graph_, frame_index_);
     }
-    m.atmosphere.add_passes(*graph_, set, views, rs.mie);
+    m.atmosphere.add_passes(*graph_, set, rs.mie);
 
     std::vector<ImageUse> uses = m.atmosphere.scene_uses();
     uses.push_back({&m.target.color, Use::ColorWrite});  // drawn, or resolved into
