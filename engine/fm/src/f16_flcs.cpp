@@ -10,6 +10,9 @@ constexpr double kDegPerRad = 57.29577951308232;
 // Dynamic pressure below which the pitch integrator is held on the ground:
 // about 60 kt at sea level (assumption).
 constexpr double kGroundQbarHold = 590.0;
+// Time constant of the pitch integrator leak with weight on wheels, s
+// (assumption, tuned so that the rotation follows the stick).
+constexpr double kGroundLeakTime = 1.0;
 
 // Stabilator, aileron and rudder actuators, TP-1538 appendix A and figures
 // 62(a), 64(a), 65(a): 20.2 rad/s first-order lags.
@@ -117,12 +120,14 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
     const double total_prev = dh_cmd_;
     integrator_ = std::clamp(integrator_ + dt_ * 5.0 * (error - 5.0 * dead_zone(total_prev, 25.0)),
                              -25.0, 25.0);
-    if (on_ground_ && s.qbar < kGroundQbarHold) {
-        // Not in TP-1538 (no ground model): on the ground at low speed, where
-        // alpha has no meaning, the pitch integrator is held at zero so it
-        // cannot wind up while taxiing. It runs during the take-off roll so
-        // that aft stick can rotate the jet.
-        integrator_ = 0.0;
+    if (on_ground_) {
+        // Not in TP-1538 (no ground model): with weight on wheels the jet
+        // cannot answer a g command, so an integrator left alone winds up and
+        // keeps rotating the jet after the stick is released. On the ground it
+        // leaks to zero instead (below the taxi speed it is held at zero):
+        // aft stick still drives the stabilator far enough to rotate, and the
+        // stabilator comes back when the stick does.
+        integrator_ = s.qbar < kGroundQbarHold ? 0.0 : integrator_ * (1.0 - dt_ / kGroundLeakTime);
     }
     dh_cmd_ = integrator_ + error + 0.5 * alpha_f;
 

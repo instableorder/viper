@@ -357,7 +357,7 @@ bool Robot::landing() {
                 s.hfield / kFt, s.cas_kt);
     double thr = f->jet().trim_throttle();
     double td_along = 0.0, td_vs = 0.0, td_cross = 0.0, td_pitch = 0.0, stop_along = 0.0;
-    double max_cross_ground = 0.0, aoa_int = 0.0;
+    double max_cross_ground = 0.0, aoa_int = 0.0, aero_int = 0.0;
     bool touched = false, stopped = false, flare = false, nose_down = false;
     const sim::Tick end = static_cast<sim::Tick>(240.0 / sim::kTickSeconds);
     while (w.tick() < end) {
@@ -406,10 +406,15 @@ bool Robot::landing() {
             yaw = std::clamp(-0.08 * s.cross - 0.15 * hdg_err, -1.0, 1.0);
             roll_cmd = roll_for_bank(0.0, s);
             max_cross_ground = std::max(max_cross_ground, std::abs(s.cross));
-            // Aerobrake at 13 degrees pitch until the nose will not stay up
-            // (about 100 KCAS), then fly the nose down and brake.
-            if (!nose_down && s.cas_kt > 100.0) {
-                pitch = std::clamp(0.05 * (13.0 - s.pitch) - 0.08 * s.q, -0.4, 1.0);
+            // Aerobrake at 13 degrees pitch until 100 KCAS or until full aft
+            // stick no longer holds the nose up, then fly the nose down and
+            // brake. With weight on wheels the FLCS does not hold an attitude,
+            // so the pilot adds the stick it takes (integral term).
+            const bool nose_falls = pitch >= 1.0 && s.pitch < 10.0;
+            if (!nose_down && s.cas_kt > 100.0 && !nose_falls) {
+                aero_int =
+                    std::clamp(aero_int + 0.08 * (13.0 - s.pitch) * sim::kTickSeconds, 0.0, 1.0);
+                pitch = std::clamp(aero_int + 0.05 * (13.0 - s.pitch) - 0.08 * s.q, -0.4, 1.0);
             } else {
                 nose_down = true;
                 pitch = std::clamp(0.03 * (0.0 - s.pitch) - 0.05 * s.q, -0.3, 0.0);

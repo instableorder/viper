@@ -140,6 +140,10 @@ struct Spawn {
     // the ellipsoid, true airspeed m/s.
     double altitude = 0.0;
     double tas = 0.0;
+    // Steady wind at all altitudes: the true direction it blows from and its
+    // speed in knots (sets the flight.wind_from and flight.wind_speed tunables).
+    double wind_from_deg = 0.0;
+    double wind_kt = 0.0;
 };
 
 // What the HUD and overlay read about the jet (presentation, DR-02).
@@ -193,6 +197,7 @@ private:
     void physics(sim::World& world);
     void on_command(sim::World& world, const sim::Command& c);
     void restore(sim::World& world);
+    void update_wind(const sim::World& world);
 
     [[nodiscard]] const sim::Ground& ground() const noexcept {
         return ground_ != nullptr ? *ground_ : terrain_;

@@ -107,6 +107,7 @@ F16Aero::F16Aero(const std::filesystem::path& data_fm) {
     mach_xac_ = load_table1(est / "mach_xac.csv");
     mach_cdi_ = load_table1(est / "mach_cdi.csv");
     gear_dcx_ = constant(load_constants(est / "f16_gear.csv"), "gear_dcx");
+    sb_cz_factor_ = constant(load_constants(est / "speedbrake.csv"), "cz_factor");
 }
 
 AeroCoefficients F16Aero::evaluate(const AeroInput& in) const noexcept {
@@ -131,7 +132,7 @@ AeroCoefficients F16Aero::evaluate(const AeroInput& in) const noexcept {
 
     // Z axis
     const double cz0 = cz_.at_zero(a, b);
-    double cz_static = cz_(a, b, dh) + (cz_lef_(a, b) - cz0) * lef + cz_sb_(a) * sb;
+    double cz_static = cz_(a, b, dh) + (cz_lef_(a, b) - cz0) * lef + cz_sb_(a) * sb_cz_factor_ * sb;
     // Mach (DR-07, estimated): lift-curve ratio on the static part, wave drag.
     const double kz = mach_cz_(in.mach);
     cz_static *= kz;
