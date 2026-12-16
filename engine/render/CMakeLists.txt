@@ -30,6 +30,7 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   atmo_multiscatter.comp
   atmo_skyview.comp
   atmo_transmittance.comp
+  backdrop.frag
   cockpit.frag
   cockpit.vert
   exposure.comp

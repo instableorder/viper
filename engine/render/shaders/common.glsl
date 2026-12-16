@@ -27,6 +27,8 @@ layout(set = 0, binding = 0, std140) uniform FrameUniforms {
     vec4 hud_color;     // rgb, already exposed (does not follow the scene), w unused
     vec4 params;        // x unused, y view count, z terrain relief lighting, w mie scale
     vec4 ground_albedo; // rgb albedo of the sphere beyond the theatre, w unused
+    mat4 sky_frame;     // rotation ECEF -> sky frame at the reference eye (x towards the
+                        // sun's azimuth, z geodetic up): mat3(sky_frame) * d
 } frame;
 
 layout(set = 0, binding = 1) uniform sampler2D transmittance_lut;
@@ -47,7 +49,6 @@ layout(set = 0, binding = 6, std430) readonly buffer SkyIrradiance {
 
 const float PI = 3.14159265358979;
 const int AP_SLICES = 32;
-const int AP_SIZE = 32;
 
 // Unit ECEF direction of a pixel (ndc in -1..1, y down) for a view.
 vec3 view_ray(ViewData v, vec2 ndc) {

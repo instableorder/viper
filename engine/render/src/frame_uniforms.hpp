@@ -31,6 +31,8 @@ struct FrameUniforms {
     float4 hud_color;       // rgb radiance (pre-exposure), w unused (line width: hud_pass)
     float4 params;          // x unused, y view count, z terrain relief lighting, w mie scale
     float4 ground_albedo;   // rgb albedo of the sphere beyond the theatre
+    float4x4 sky_frame;     // rotation ECEF -> sky frame at the reference eye: x towards the
+                            // sun's azimuth, z geodetic up (sky-view table, haze volume)
 };
 
 static_assert(sizeof(ViewGpu) == 176);
@@ -41,6 +43,7 @@ static_assert(offsetof(FrameUniforms, body_to_ecef) == 416);
 static_assert(offsetof(FrameUniforms, sun_dir) == 480);
 static_assert(offsetof(FrameUniforms, hud_color) == 544);
 static_assert(offsetof(FrameUniforms, ground_albedo) == 576);
-static_assert(sizeof(FrameUniforms) == 592);
+static_assert(offsetof(FrameUniforms, sky_frame) == 592);
+static_assert(sizeof(FrameUniforms) == 656);
 
 }  // namespace viper::render

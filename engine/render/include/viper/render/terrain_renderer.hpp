@@ -15,12 +15,22 @@
 // environment service is separate, DR-12); the render thread only selects
 // nodes, copies finished ones into fixed GPU slots and draws. A node is only
 // split once all four children are resident, so the surface never has holes.
+//
+// Beyond the root tiles the backdrop takes over: one mesh on the ellipsoid
+// around the theatre, out to about 900 km, so the ground reaches the horizon
+// from any height a jet flies at. Its heights start at the terrain's edge and
+// settle to the mean height around the theatre within a few tens of km; it is
+// shaded with the uniform ground albedo, lit and hazed like the terrain.
 #pragma once
 
 #include <viper/render/gpu.hpp>
 #include <viper/render/graph.hpp>
 #include <viper/render/math.hpp>
 #include <viper/terrain/tile.hpp>
+
+namespace viper::terrain {
+class Theatre;
+}
 
 #include <atomic>
 #include <condition_variable>
@@ -97,6 +107,9 @@ public:
     void upload(VkCommandBuffer cmd, Buffer& staging, VkDeviceSize& offset);
     // Draw the selected nodes; positions relative to `ref_eye`.
     void draw(PassContext& ctx, VkPipelineLayout layout, const sim::Vec3& ref_eye) const;
+    // Draw the backdrop: the ground around the theatre out to the horizon
+    // (same vertex format; uv and layer unused).
+    void draw_backdrop(PassContext& ctx, VkPipelineLayout layout, const sim::Vec3& ref_eye) const;
 
     [[nodiscard]] const Buffer& vertex_buffer() const noexcept { return vertices_; }
     [[nodiscard]] const Buffer& index_buffer() const noexcept { return indices_; }
@@ -119,6 +132,7 @@ private:
     };
 
     void worker_main(std::uint32_t index);
+    void build_backdrop(const terrain::Theatre& th, std::uint32_t root_level);
     [[nodiscard]] bool can_split(const terrain::TileKey& k) const;
     void bounds(const terrain::TileKey& k, sim::Vec3& center, double& radius) const;
     void select(const terrain::TileKey& k, std::span<const CullView> views, int depth);
@@ -140,6 +154,12 @@ private:
     Buffer indices_;
     std::uint32_t index_count_ = 0;
     Image albedo_;
+
+    // Backdrop ring (build_backdrop): its own vertices and indices.
+    Buffer backdrop_vertices_;
+    Buffer backdrop_indices_;
+    std::uint32_t backdrop_index_count_ = 0;
+    sim::Vec3 backdrop_origin_{};
 
     std::map<terrain::TileKey, Node> nodes_;
     std::vector<std::uint32_t> free_slots_;

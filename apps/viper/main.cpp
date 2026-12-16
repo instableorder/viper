@@ -35,7 +35,7 @@
 //     --utc YYYY-MM-DDTHH:MM   date and time for the sun (default 2026-10-15T18:30)
 //     --air LAT,LON,FT,HDG,KT  start in the air (trimmed, gear up) instead of the runway
 //     --wind FROM,KT           steady wind: true direction it blows from, knots
-//     --view LAT,LON,FT,HDG,PITCH  free camera at a fixed place (no cockpit)
+//     --view LAT,LON,FT,HDG,PITCH[,ROLL]  free camera at a fixed place (no cockpit)
 //     --fov DEG            vertical field of view (default 70)
 //     --exposure EV100     fixed exposure value (default: automatic exposure)
 //     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
@@ -235,10 +235,16 @@ std::optional<Options> parse_args(int argc, char** argv) {
                  (*v)[1] <= 150.0;
             o.wind = v.value_or(o.wind);
         } else if (a == "--view") {
-            const auto v = parse_list<5>(value());
-            ok = v.has_value();
+            // Five values, or six with the roll.
+            const std::string_view text = value();
+            const auto v = parse_list<5>(text);
+            const auto r = parse_list<6>(text);
+            ok = v.has_value() || r.has_value();
             if (v) {
                 o.view = viper::app::FreeCamera{(*v)[0], (*v)[1], (*v)[2], (*v)[3], (*v)[4]};
+            } else if (r) {
+                o.view =
+                    viper::app::FreeCamera{(*r)[0], (*r)[1], (*r)[2], (*r)[3], (*r)[4], (*r)[5]};
             }
         } else if (a == "--fov") {
             ok = parse_number(value(), o.fov) && o.fov >= 10.0 && o.fov <= 120.0;

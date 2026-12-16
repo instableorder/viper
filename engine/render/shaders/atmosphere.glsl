@@ -151,16 +151,10 @@ Scatter integrate(vec3 o, vec3 d, float t_max, vec3 sun, int steps) {
     return s;
 }
 
-// The local frame used by the sky-view table: z up at the eye, sun in the
-// x-z plane. Returns the matrix whose rows are the local axes in ECEF.
-mat3 sky_frame(vec3 up, vec3 sun) {
-    vec3 x = sun - up * dot(sun, up);
-    if (dot(x, x) < 1e-8) {
-        x = abs(up.z) < 0.9 ? cross(up, vec3(0.0, 0.0, 1.0)) : cross(up, vec3(1.0, 0.0, 0.0));
-    }
-    x = normalize(x);
-    vec3 y = cross(up, x);
-    return transpose(mat3(x, y, up));  // rows x, y, up
+// A direction (ECEF unit vector) in the sky frame at the reference eye:
+// z up, the sun in the x-z plane (frame.sky_frame, built on the CPU).
+vec3 sky_local(vec3 d) {
+    return mat3(frame.sky_frame) * d;
 }
 
 // Sky-view table mapping: (azimuth from the sun 0..pi, elevation relative
@@ -195,11 +189,31 @@ vec3 skyview_dir(vec2 uv, float r) {
     return vec3(cos(el) * cos(az), cos(el) * sin(az), sin(el));
 }
 
-// Aerial perspective volume: slice k holds the scattering from the eye to
-// distance range * ((k + 0.5) / AP_SLICES)^2.
+// Haze volume (aerial perspective), shared by every view: aligned with the
+// sky frame at the reference eye, not with the screen, so a turn or a roll
+// of the head does not change it. x and y are the sky-view table's mapping
+// (azimuth from the sun, elevation from the horizon), slice k holds
+// in-scattered radiance (rgb) and mean transmittance (a) from the eye to
+// distance range * ((k + 0.5) / AP_SLICES)^2 (range: frame.atmo.w).
 float ap_slice_distance(float k) {
     float w = (k + 0.5) / float(AP_SLICES);
     return frame.atmo.w * w * w;
+}
+
+// Haze between the reference eye and a point `rel` metres from it (the
+// camera-relative position every scene shader has): rgb in-scattered
+// radiance for a sun of illuminance 1, a transmittance.
+vec4 aerial_perspective(vec3 rel) {
+    float dist = length(rel);
+    if (dist < 1e-3) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    vec2 uv = skyview_uv(sky_local(rel / dist), frame.atmo.z);
+    float w = sqrt(dist * 1e-3 / frame.atmo.w);
+    vec4 ap = texture(aerial_lut, vec3(uv, w));
+    // Inside the first slice: fade to no haze at the eye.
+    float fade = clamp(w * float(AP_SLICES) * 2.0, 0.0, 1.0);
+    return vec4(ap.rgb * fade, mix(1.0, ap.a, fade));
 }
 
 #endif

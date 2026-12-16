@@ -1,7 +1,8 @@
 // Atmosphere (Hillaire 2020): the transmittance and multiple-scattering
 // tables (rebuilt when the haze changes), the sky-view table, the sky's
-// irradiance (spherical harmonics, for ambient light) and the aerial
-// perspective volume every frame, and the sky drawn where nothing else was.
+// irradiance (spherical harmonics, for ambient light) and the haze volume
+// (aerial perspective, one for all views, aligned with the sky) every frame,
+// and the sky drawn where nothing else was.
 // The tables are bound for every pipeline through the frame set.
 #pragma once
 
@@ -17,7 +18,10 @@ class Atmosphere {
 public:
     static constexpr double kBottomRadiusKm = 6360.0;
     static constexpr double kTopRadiusKm = 6460.0;
-    static constexpr double kAerialRangeKm = 400.0;
+
+    // Depth of the haze volume (frame.atmo.w) for an eye at this height
+    // above the ellipsoid: past the horizon and the summits beyond it.
+    [[nodiscard]] static double aerial_range_km(double eye_height_m);
 
     explicit Atmosphere(RenderContext& ctx);
     Atmosphere(const Atmosphere&) = delete;
@@ -37,7 +41,7 @@ public:
 
     // The compute passes for this frame. `mie` is the haze scale the frame
     // uniforms carry; the static tables are rebuilt when it changes.
-    void add_passes(RenderGraph& graph, VkDescriptorSet frame_set, std::uint32_t views, double mie);
+    void add_passes(RenderGraph& graph, VkDescriptorSet frame_set, double mie);
     // The tables as read by the scene pass.
     [[nodiscard]] std::vector<ImageUse> scene_uses();
 
