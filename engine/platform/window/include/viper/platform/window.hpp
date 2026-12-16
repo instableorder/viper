@@ -97,6 +97,13 @@ public:
     [[nodiscard]] const std::string& device_name() const noexcept { return device_name_; }
     [[nodiscard]] bool vsync() const noexcept { return vsync_; }
     [[nodiscard]] bool anisotropy() const noexcept { return anisotropy_; }
+    // Per-attachment blend state and write masks (the velocity target).
+    [[nodiscard]] bool independent_blend() const noexcept { return independent_blend_; }
+    // VK_EXT_memory_budget is enabled: the allocator reads real heap budgets.
+    [[nodiscard]] bool memory_budget() const noexcept { return memory_budget_; }
+    // Descriptor indexing for one bindless texture table (sampled image
+    // arrays: runtime size, partially bound, update after bind, non-uniform).
+    [[nodiscard]] bool bindless() const noexcept { return bindless_; }
 
     // Validation messages of warning or error severity seen so far.
     [[nodiscard]] static std::uint64_t validation_warnings() noexcept;
@@ -119,6 +126,9 @@ private:
     std::string device_name_;
     bool vsync_ = true;
     bool anisotropy_ = false;
+    bool independent_blend_ = false;
+    bool memory_budget_ = false;
+    bool bindless_ = false;
 };
 
 class Swapchain {

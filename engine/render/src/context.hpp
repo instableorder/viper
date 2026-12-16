@@ -13,13 +13,17 @@
 #include <viper/render/graph.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <string_view>
+#include <vector>
 
 namespace viper::render {
 
-inline constexpr std::uint32_t kFramesInFlight = 2;
 inline constexpr std::uint32_t kMaxViews = 2;
 inline constexpr std::uint32_t kPushBytes = 64;
+// Velocity target value where nothing moving was drawn (pixels; far
+// beyond any real motion, and exact in half floats).
+inline constexpr float kVelocityNone = 32768.0F;
 
 // Set 0 bindings (shaders/common.glsl).
 inline constexpr std::uint32_t kFrameUniforms = 0;
@@ -35,10 +39,31 @@ inline constexpr std::uint32_t kSkyIrradianceBuffer = 6;
 struct TargetFormat {
     VkFormat color = VK_FORMAT_R16G16B16A16_SFLOAT;
     VkFormat depth = VK_FORMAT_D32_SFLOAT;
+    // Screen motion (pixels, previous frame to this one) of what moves
+    // relative to the world; kVelocityNone where nothing wrote it (terrain,
+    // sky: derive it from depth and the camera). UNDEFINED: no velocity
+    // target (nothing reads it this frame).
+    VkFormat velocity = VK_FORMAT_UNDEFINED;
     std::uint32_t views = 1;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;  // MSAA in the scene pass
 
     [[nodiscard]] std::uint32_t view_mask() const noexcept { return (1U << views) - 1U; }
+    [[nodiscard]] bool has_velocity() const noexcept { return velocity != VK_FORMAT_UNDEFINED; }
+    // The scene pass's colour attachments: colour, then velocity if any.
+    [[nodiscard]] std::vector<VkFormat> color_formats() const {
+        return has_velocity() ? std::vector<VkFormat>{color, velocity}
+                              : std::vector<VkFormat>{color};
+    }
+    // Write masks to go with color_formats(): `writes_velocity` false for
+    // pipelines that leave the velocity target alone (the static world).
+    [[nodiscard]] std::vector<VkColorComponentFlags> write_masks(bool writes_velocity) const {
+        constexpr VkColorComponentFlags kAll = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                               VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        if (!has_velocity()) {
+            return {kAll};
+        }
+        return {kAll, writes_velocity ? VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT : 0U};
+    }
     friend bool operator==(const TargetFormat&, const TargetFormat&) = default;
 };
 
@@ -48,6 +73,12 @@ struct TargetFormat {
 
 // Logs a failed Vulkan call; true on success.
 bool vk_ok(VkResult r, std::string_view what);
+
+class MaterialTable;
+
+// Albedo of the ground beyond the theatre: the backdrop's material and the
+// sphere the atmosphere tables see below the horizon (until backdrop data).
+inline constexpr float kGroundAlbedo[3] = {0.35F, 0.30F, 0.24F};
 
 class RenderContext {
 public:
@@ -63,16 +94,20 @@ public:
     [[nodiscard]] VkDevice device() const noexcept { return gpu_.device(); }
     [[nodiscard]] VkDescriptorSetLayout frame_layout() const noexcept { return frame_layout_; }
     [[nodiscard]] VkSampler linear_clamp() const noexcept { return linear_clamp_; }
+    // The bindless material table (set 2 of pipelines that ask for it).
+    [[nodiscard]] MaterialTable& materials() const noexcept { return *materials_; }
 
     // A descriptor set from the shared pool (freed with the pool).
     [[nodiscard]] VkDescriptorSet allocate(VkDescriptorSetLayout layout);
-    // Pipeline layout {frame set, `feature` set (may be null)} with the
-    // common push constant range.
-    [[nodiscard]] VkPipelineLayout pipeline_layout(VkDescriptorSetLayout feature);
+    // Pipeline layout {frame set, `feature` set (may be null), and with
+    // `materials` the material table} with the common push constant range.
+    [[nodiscard]] VkPipelineLayout pipeline_layout(VkDescriptorSetLayout feature,
+                                                   bool materials = false);
 
 private:
     Gpu& gpu_;
     bool ok_ = false;
+    std::unique_ptr<MaterialTable> materials_;
     VkDescriptorSetLayout frame_layout_ = VK_NULL_HANDLE;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     VkSampler linear_clamp_ = VK_NULL_HANDLE;

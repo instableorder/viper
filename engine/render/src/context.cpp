@@ -1,5 +1,7 @@
 #include "context.hpp"
 
+#include "material_table.hpp"
+
 #include <viper/core/log.hpp>
 
 #include <iterator>
@@ -63,10 +65,12 @@ RenderContext::RenderContext(Gpu& gpu) : gpu_(gpu) {
     sci.maxLod = VK_LOD_CLAMP_NONE;
     const bool sampler =
         vk_ok(vkCreateSampler(device(), &sci, nullptr, &linear_clamp_), "vkCreateSampler");
-    ok_ = pool && sampler && frame_layout_ != VK_NULL_HANDLE;
+    materials_ = std::make_unique<MaterialTable>(gpu_);
+    ok_ = pool && sampler && frame_layout_ != VK_NULL_HANDLE && materials_->ok();
 }
 
 RenderContext::~RenderContext() {
+    materials_.reset();
     const VkDevice d = device();
     if (linear_clamp_ != VK_NULL_HANDLE) {
         vkDestroySampler(d, linear_clamp_, nullptr);
@@ -90,9 +94,16 @@ VkDescriptorSet RenderContext::allocate(VkDescriptorSetLayout layout) {
     return set;
 }
 
-VkPipelineLayout RenderContext::pipeline_layout(VkDescriptorSetLayout feature) {
-    const VkDescriptorSetLayout sets[] = {frame_layout_, feature};
-    return create_pipeline_layout(gpu_, {sets, feature != VK_NULL_HANDLE ? 2U : 1U}, kPushBytes);
+VkPipelineLayout RenderContext::pipeline_layout(VkDescriptorSetLayout feature, bool materials) {
+    // Set numbers are fixed (shaders name them): the material table needs a
+    // set 1, so a feature without its own set cannot ask for it.
+    if (materials && feature == VK_NULL_HANDLE) {
+        VIPER_LOG_ERROR("render", "pipeline layout: the material table needs a feature set");
+        return VK_NULL_HANDLE;
+    }
+    const VkDescriptorSetLayout sets[] = {frame_layout_, feature, materials_->layout()};
+    const std::uint32_t count = materials ? 3U : (feature != VK_NULL_HANDLE ? 2U : 1U);
+    return create_pipeline_layout(gpu_, {sets, count}, kPushBytes);
 }
 
 void destroy_pipeline(VkDevice d, VkPipeline& p) {

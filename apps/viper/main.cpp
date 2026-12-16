@@ -26,7 +26,8 @@
 //     --seconds S          quit after S wall seconds
 //     --paused             start with the sim clock paused (repeatable screenshots)
 //     --self-test          toggle fullscreen, resize, use the console, then quit;
-//                          exit code 3 if any validation message was seen
+//                          exit code 3 if any validation message was seen,
+//                          5 if the renderer stopped (a pipeline could not be built)
 //     --log-dir DIR, --log-level LEVEL   as viper_headless
 //   Rendering (M5):
 //     --theatre DIR        baked theatre (default: $VIPER_THEATRE, else
@@ -38,6 +39,7 @@
 //     --view LAT,LON,FT,HDG,PITCH[,ROLL]  free camera at a fixed place (no cockpit)
 //     --fov DEG            vertical field of view (default 70)
 //     --exposure EV100     fixed exposure value (default: automatic exposure)
+//     --debug-view NAME    depth, velocity or luminance in false colour (default: final)
 //     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
 //     --msaa N             anti-aliasing samples per pixel: 1 (off), 2, 4, 8 (default 4)
 //     --terrain-slots N    resident terrain nodes (default 1024, ~440 KB each)
@@ -139,6 +141,7 @@ struct Options {
     double exposure = 0.0;  // EV100; 0: automatic
     double render_scale = 1.0;
     std::uint32_t msaa = 4;
+    viper::render::DebugView debug_view = viper::render::DebugView::Final;
     bool paused = false;
     std::uint32_t terrain_slots = 1024;
     std::optional<std::uint16_t> opentrack;
@@ -250,6 +253,10 @@ std::optional<Options> parse_args(int argc, char** argv) {
             ok = parse_number(value(), o.fov) && o.fov >= 10.0 && o.fov <= 120.0;
         } else if (a == "--exposure") {
             ok = parse_number(value(), o.exposure) && o.exposure >= -6.0 && o.exposure <= 20.0;
+        } else if (a == "--debug-view") {
+            const auto v = viper::render::parse_debug_view(value());
+            ok = v.has_value();
+            o.debug_view = v.value_or(o.debug_view);
         } else if (a == "--paused") {
             o.paused = true;
         } else if (a == "--msaa") {
@@ -559,6 +566,7 @@ int main(int argc, char** argv) {
     }
     render::RendererOptions ropt;
     ropt.theatre = theatre_dir;
+    ropt.pipeline_cache_dir = platform::cache_dir() / "pipelines";
     ropt.terrain.slots = o.terrain_slots;
     std::unique_ptr<render::Renderer> renderer =
         std::make_unique<render::Renderer>(window, device, ropt);
@@ -706,6 +714,7 @@ int main(int argc, char** argv) {
     settings.fixed_ev100 = o.exposure;
     settings.render_scale = o.render_scale;
     settings.msaa = o.msaa;
+    settings.debug_view = o.debug_view;
     double utc_days = o.utc_days;
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;
@@ -723,7 +732,8 @@ int main(int argc, char** argv) {
     console.add_command(
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
-        "mie, hud, fov, scale (no value: show all)",
+        "mie, hud, fov, scale, msaa, view (no value: show all); render passes: the frame's "
+        "passes",
         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
             struct Knob {
                 std::string_view name;
@@ -741,6 +751,28 @@ int main(int argc, char** argv) {
                 for (const Knob& k : knobs) {
                     out.push_back(std::format("{} {}", k.name, *k.value));
                 }
+                out.push_back(std::format("msaa {}", settings.msaa));
+                out.push_back(std::format("view {}", render::debug_view_name(settings.debug_view)));
+                return;
+            }
+            if (args.size() == 2 && args[0] == "view") {
+                if (const auto v = render::parse_debug_view(args[1])) {
+                    settings.debug_view = *v;
+                    out.push_back(std::format("view {}", args[1]));
+                    return;
+                }
+            }
+            if (args.size() == 1 && args[0] == "passes") {
+                for (const std::string& line : renderer->pass_list()) {
+                    out.push_back(line);
+                }
+                return;
+            }
+            std::uint32_t n = 0;
+            if (args.size() == 2 && args[0] == "msaa" && parse_number(args[1], n) &&
+                (n == 1 || n == 2 || n == 4 || n == 8)) {
+                settings.msaa = n;
+                out.push_back(std::format("msaa {}", n));
                 return;
             }
             double x = 0.0;
@@ -752,7 +784,9 @@ int main(int argc, char** argv) {
                     return;
                 }
             }
-            out.emplace_back("usage: render ev100|ev|relief|mie|hud|fov|scale VALUE");
+            out.emplace_back(
+                "usage: render ev100|ev|relief|mie|hud|fov|scale VALUE, render msaa 1|2|4|8, "
+                "render view final|depth|velocity|luminance, render passes");
         });
     console.add_command("time", "time YYYY-MM-DDTHH:MM or HH:MM: UTC date/time for the sun",
                         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
@@ -890,6 +924,7 @@ int main(int argc, char** argv) {
     };
 
     sim_thread.start();
+    bool renderer_failed = false;
     while (!quit) {
         VIPER_PROFILE_FRAME();
         const std::uint64_t frame_start = platform::monotonic_ns();
@@ -1009,11 +1044,21 @@ int main(int argc, char** argv) {
                     ui.toggle_console();
                     (void)console.execute(game ? "set flight.pitch_trim_rate 0.6"
                                                : "set testbed.climb_gain 0.03");
+                    // Scene pipelines rebuilt while frames are in flight
+                    // (deferred destruction), a velocity target and the
+                    // depth resolve (debug view), and the pass list.
+                    (void)console.execute("render msaa 2");
+                    (void)console.execute("render view velocity");
+                    for (const std::string& line : console.execute("render passes")) {
+                        VIPER_LOG_INFO("selftest", "pass {}", line);
+                    }
                     break;
                 case TestStep::Bindings:
                     if (binding_screen) {
                         binding_screen->toggle();
                     }
+                    (void)console.execute(std::format("render msaa {}", o.msaa));
+                    (void)console.execute("render view depth");
                     break;
                 case TestStep::Quit: quit = true; break;
             }
@@ -1164,8 +1209,11 @@ int main(int argc, char** argv) {
             overlay.emplace_back(
                 "gpu", std::format("{} ({}x{}, {})", device.device_name(), renderer->width(),
                                    renderer->height(), window.video_driver()));
-            overlay.emplace_back("gpu time", std::format("{:.2f} ms, {} MB", renderer->gpu_ms(),
-                                                         renderer->gpu_memory_bytes() >> 20));
+            const render::MemoryBudget mem = renderer->gpu_memory_budget();
+            overlay.emplace_back("gpu time", std::format("{:.2f} ms", renderer->gpu_ms()));
+            overlay.emplace_back("gpu memory",
+                                 std::format("{} MB ours, {} of {} MB budget", mem.ours >> 20,
+                                             mem.used >> 20, mem.budget >> 20));
             for (const render::PassStats& ps : renderer->pass_stats()) {
                 overlay.emplace_back(std::format("  {}", ps.name),
                                      std::format("{:.3f} ms, {} draws, {} k tris", ps.gpu_ms,
@@ -1227,6 +1275,10 @@ int main(int argc, char** argv) {
             }
             ++frames;
         } else {
+            if (!renderer->ok()) {
+                quit = true;  // logged by the renderer: a pipeline or target failed
+                renderer_failed = true;
+            }
             if (xr_frame) {
                 xr_session->end_frame(*xr_frame);  // nothing drawn: no layer
             }
@@ -1257,14 +1309,18 @@ int main(int argc, char** argv) {
     const std::uint64_t warnings = platform::VulkanDevice::validation_warnings();
     const std::uint64_t errors = platform::VulkanDevice::validation_errors();
     VIPER_LOG_INFO("app",
-                   "quit: {} frames, tick {}, {} swapchain rebuilds, validation {} "
-                   "warnings / {} errors, final hash {:016x}",
-                   frames, world.tick(), renderer->swapchain_rebuilds(), warnings, errors,
-                   world.state_hash());
+                   "quit: {} frames, tick {}, {} swapchain rebuilds, {} scene pipeline builds, "
+                   "validation {} warnings / {} errors, final hash {:016x}",
+                   frames, world.tick(), renderer->swapchain_rebuilds(),
+                   renderer->pipeline_builds(), warnings, errors, world.state_hash());
     binding_screen.reset();
     const bool renderer_shot_pending = renderer->screenshot_pending();
     xr_session.reset();  // before the renderer and the device it draws with
     renderer.reset();
+    if (renderer_failed) {
+        VIPER_LOG_ERROR("app", "the renderer stopped (see the log above)");
+        return 5;
+    }
     if (!o.screenshot.empty() &&
         (!shot_requested || renderer_shot_pending || !std::filesystem::exists(o.screenshot))) {
         VIPER_LOG_ERROR("app", "screenshot {} was not written", o.screenshot);

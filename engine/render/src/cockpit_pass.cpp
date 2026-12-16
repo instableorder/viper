@@ -32,16 +32,19 @@ CockpitPass::~CockpitPass() {
     ctx_.gpu().destroy(vertices_);
 }
 
-void CockpitPass::create_pipelines(const TargetFormat& format) {
-    const VkDevice d = ctx_.device();
-    destroy_pipeline(d, opaque_pipe_);
-    destroy_pipeline(d, glass_pipe_);
+bool CockpitPass::create_pipelines(const TargetFormat& format) {
+    ctx_.gpu().destroy_later(opaque_pipe_);
+    ctx_.gpu().destroy_later(glass_pipe_);
     GraphicsPipelineDesc p;
     p.vertex = "cockpit.vert";
     p.fragment = "cockpit.frag";
     p.layout = layout_;
     p.cull = VK_CULL_MODE_NONE;  // placeholder geometry has no consistent winding
-    p.color_formats = {format.color};
+    p.color_formats = format.color_formats();
+    p.write_masks = format.write_masks(true);
+    if (format.has_velocity()) {
+        p.fragment = "cockpit_velocity.frag";
+    }
     p.depth_format = format.depth;
     p.view_mask = format.view_mask();
     p.samples = format.samples;
@@ -52,7 +55,10 @@ void CockpitPass::create_pipelines(const TargetFormat& format) {
     opaque_pipe_ = create_graphics_pipeline(ctx_.gpu(), p);
     p.depth_write = false;
     p.blend = GraphicsPipelineDesc::Blend::Alpha;
+    p.fragment = "cockpit.frag";  // glass leaves the velocity of what is behind it
+    p.write_masks = format.write_masks(false);
     glass_pipe_ = create_graphics_pipeline(ctx_.gpu(), p);
+    return opaque_pipe_ != VK_NULL_HANDLE && glass_pipe_ != VK_NULL_HANDLE;
 }
 
 void CockpitPass::draw(PassContext& ctx, VkDescriptorSet frame_set, VkPipeline pipe,

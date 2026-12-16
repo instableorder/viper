@@ -109,7 +109,8 @@ public:
     void draw(PassContext& ctx, VkPipelineLayout layout, const sim::Vec3& ref_eye) const;
     // Draw the backdrop: the ground around the theatre out to the horizon
     // (same vertex format; uv and layer unused).
-    void draw_backdrop(PassContext& ctx, VkPipelineLayout layout, const sim::Vec3& ref_eye) const;
+    void draw_backdrop(PassContext& ctx, VkPipelineLayout layout, const sim::Vec3& ref_eye,
+                       std::uint32_t material) const;
 
     [[nodiscard]] const Buffer& vertex_buffer() const noexcept { return vertices_; }
     [[nodiscard]] const Buffer& index_buffer() const noexcept { return indices_; }

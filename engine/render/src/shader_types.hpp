@@ -1,0 +1,35 @@
+// The structures shared with the shaders (shaders/shared.h), in C++
+// (namespace gpu), with their layouts checked against std140 / std430: a
+// member added in shared.h that breaks the rules fails the build here.
+#pragma once
+
+#include "context.hpp"
+
+#include <cstddef>
+#include <shared.h>
+
+namespace viper::render {
+
+using gpu::ExposureData;
+using gpu::FrameUniforms;
+using gpu::ViewData;
+
+static_assert(VIPER_MAX_VIEWS == kMaxViews);
+static_assert(sizeof(ViewData) == 176);
+static_assert(offsetof(ViewData, fov) == 128);
+static_assert(offsetof(ViewData, viewport) == 160);
+static_assert(offsetof(FrameUniforms, cockpit) == 352);
+static_assert(offsetof(FrameUniforms, body_to_ecef) == 416);
+static_assert(offsetof(FrameUniforms, sun_dir) == 480);
+static_assert(offsetof(FrameUniforms, hud_color) == 544);
+static_assert(offsetof(FrameUniforms, ground_albedo) == 576);
+static_assert(offsetof(FrameUniforms, sky_frame) == 592);
+static_assert(sizeof(FrameUniforms) == 656);
+static_assert(sizeof(ExposureData) == 16);
+static_assert(sizeof(gpu::HudSegment) == 32);
+static_assert(sizeof(gpu::HudPush) == 16 && offsetof(gpu::HudPush, size) == 8);
+static_assert(sizeof(gpu::TerrainPush) == 16);
+static_assert(sizeof(gpu::ExposurePush) == 16);
+static_assert(sizeof(gpu::Material) == 32 && offsetof(gpu::Material, albedo) == 16);
+
+}  // namespace viper::render

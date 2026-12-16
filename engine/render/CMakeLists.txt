@@ -8,6 +8,7 @@ add_library(viper_render STATIC
   src/debug_ui.cpp
   src/exposure.cpp
   src/gpu.cpp
+  src/material_table.cpp
   src/graph.cpp
   src/hud_pass.cpp
   src/renderer.cpp
@@ -18,11 +19,13 @@ add_library(viper_render STATIC
   src/terrain_renderer.cpp
   src/tonemap_pass.cpp
   src/ui_layer.cpp
+  src/vma.cpp
   src/view_target.cpp)
 add_library(viper::render ALIAS viper_render)
-target_include_directories(viper_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(viper_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
 target_link_libraries(viper_render PUBLIC viper::platform_window viper::sim viper::terrain viper_imgui
-  PRIVATE viper_stb)
+  PRIVATE viper_stb viper_vma)
 viper_target(viper_render)
 viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   atmo_aerial.comp
@@ -33,12 +36,15 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   backdrop.frag
   cockpit.frag
   cockpit.vert
+  cockpit_velocity.frag
   exposure.comp
   fullscreen.vert
   hud.frag
   hud.vert
   resolve.frag
+  resolve_velocity.frag
   sky.frag
   terrain.frag
   terrain.vert
-  tonemap.frag)
+  tonemap.frag
+  tonemap_debug.frag)

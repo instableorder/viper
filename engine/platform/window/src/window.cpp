@@ -11,6 +11,7 @@
 #include <cstring>
 #include <format>
 #include <string_view>
+#include <vector>
 
 namespace viper::platform {
 
@@ -341,6 +342,7 @@ bool VulkanDevice::create_device() {
     VkPhysicalDeviceFeatures have{};
     vkGetPhysicalDeviceFeatures(physical_, &have);
     anisotropy_ = have.samplerAnisotropy == VK_TRUE;
+    independent_blend_ = have.independentBlend == VK_TRUE;
     VkPhysicalDeviceVulkan13Features f13{};
     f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     f13.dynamicRendering = VK_TRUE;
@@ -348,16 +350,43 @@ bool VulkanDevice::create_device() {
     // GLSL discard compiles to OpDemoteToHelperInvocation for Vulkan 1.3
     // (a required 1.3 feature).
     f13.shaderDemoteToHelperInvocation = VK_TRUE;
+    // Descriptor indexing (the renderer's bindless texture table), when the
+    // GPU has all of it.
+    VkPhysicalDeviceVulkan12Features have12{};
+    have12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    VkPhysicalDeviceFeatures2 have2{};
+    have2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    have2.pNext = &have12;
+    vkGetPhysicalDeviceFeatures2(physical_, &have2);
+    bindless_ = have12.runtimeDescriptorArray == VK_TRUE &&
+                have12.descriptorBindingPartiallyBound == VK_TRUE &&
+                have12.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE &&
+                have12.shaderSampledImageArrayNonUniformIndexing == VK_TRUE;
+    // The separate descriptor indexing structure, not Vulkan12Features: an
+    // OpenXR runtime may add its own 1.2 structures (Monado adds timeline
+    // semaphores), which may not sit beside Vulkan12Features.
+    VkPhysicalDeviceDescriptorIndexingFeatures fdi{};
+    fdi.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+    fdi.pNext = &f13;
+    fdi.runtimeDescriptorArray = VK_TRUE;
+    fdi.descriptorBindingPartiallyBound = VK_TRUE;
+    fdi.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+    fdi.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
     VkPhysicalDeviceVulkan11Features f11{};
     f11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
-    f11.pNext = &f13;
+    f11.pNext = bindless_ ? static_cast<void*>(&fdi) : static_cast<void*>(&f13);
     f11.multiview = VK_TRUE;
     VkPhysicalDeviceFeatures2 f2{};
     f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     f2.pNext = &f11;
     f2.features.samplerAnisotropy = anisotropy_ ? VK_TRUE : VK_FALSE;
+    f2.features.independentBlend = independent_blend_ ? VK_TRUE : VK_FALSE;
 
-    const std::array<const char*, 1> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    std::vector<const char*> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    memory_budget_ = has_device_extension(physical_, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (memory_budget_) {
+        extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    }
     VkDeviceCreateInfo ci{};
     ci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     ci.pNext = &f2;

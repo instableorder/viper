@@ -2,6 +2,7 @@
 #include <viper/render/graph.hpp>
 
 #include <algorithm>
+#include <format>
 
 namespace viper::render {
 
@@ -19,8 +20,19 @@ constexpr VkAccessFlags2 kWrites = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
                                    VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
 
 State required(Use use, VkImageAspectFlags aspect) {
-    (void)aspect;
+    const bool depth = (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
     switch (use) {
+        case Use::ResolveWrite:
+            // Resolves happen in the colour attachment output stage, also for
+            // depth; the depth stages are added so either reading holds.
+            return {
+                depth ? VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL
+                      : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+                    (depth ? VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT
+                           : VK_PIPELINE_STAGE_2_NONE),
+                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
+                    (depth ? VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT : VK_ACCESS_2_NONE)};
         case Use::ColorWrite:
             return {VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -128,9 +140,16 @@ void RenderGraph::execute(VkCommandBuffer cmd) {
     slot_names_[slot_].clear();
     slot_counts_[slot_].assign(count, PassContext{});
     std::vector<VkImageMemoryBarrier2> barriers;
+    described_.clear();
     for (std::uint32_t p = 0; p < passes_.size(); ++p) {
         Pass& pass = passes_[p];
         barriers.clear();
+        std::string line = std::format("{:2} {}:", p, pass.name);
+        for (const ImageUse& u : pass.uses) {
+            line += std::format(" {} ({})", u.image->name.empty() ? "?" : u.image->name,
+                                use_name(u.use));
+        }
+        described_.push_back(std::move(line));
         for (const ImageUse& u : pass.uses) {
             Image& img = *u.image;
             const State want = required(u.use, img.aspect);
@@ -175,10 +194,20 @@ void RenderGraph::execute(VkCommandBuffer cmd) {
             vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, queries_,
                                  slot_ * kMaxPasses * 2 + p * 2);
         }
+        const bool label = vkCmdBeginDebugUtilsLabelEXT != nullptr;
+        if (label) {
+            VkDebugUtilsLabelEXT l{};
+            l.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT;
+            l.pLabelName = pass.name.c_str();
+            vkCmdBeginDebugUtilsLabelEXT(cmd, &l);
+        }
         PassContext ctx;
         ctx.cmd = cmd;
         if (pass.record) {
             pass.record(ctx);
+        }
+        if (label) {
+            vkCmdEndDebugUtilsLabelEXT(cmd);
         }
         if (timed) {
             vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, queries_,
@@ -190,6 +219,22 @@ void RenderGraph::execute(VkCommandBuffer cmd) {
         }
     }
     passes_.clear();
+}
+
+std::string_view use_name(Use use) noexcept {
+    switch (use) {
+        case Use::ColorWrite: return "colour write";
+        case Use::DepthWrite: return "depth write";
+        case Use::DepthTest: return "depth test";
+        case Use::ResolveWrite: return "resolve";
+        case Use::SampledGraphics: return "sampled";
+        case Use::SampledCompute: return "sampled, compute";
+        case Use::StorageWrite: return "storage write";
+        case Use::TransferSrc: return "copy from";
+        case Use::TransferDst: return "copy to";
+        case Use::Present: return "present";
+    }
+    return "?";
 }
 
 double RenderGraph::gpu_total_ms() const noexcept {

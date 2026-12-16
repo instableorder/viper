@@ -7,6 +7,10 @@
 // pass with GPU timestamps and counts its draws and triangles (DR-10: budget
 // by work as well as by milliseconds).
 //
+// Every pass is a debug label in the command buffer (RenderDoc, Nsight and
+// validation messages name it), and describe() lists the last frame's passes
+// with the images each used (console: render passes).
+//
 // Not yet: reordering, transient memory aliasing and the async compute queue.
 // Passes run in declaration order on the graphics queue.
 #pragma once
@@ -26,6 +30,7 @@ enum class Use : std::uint8_t {
     ColorWrite,       // colour attachment (load or clear, store)
     DepthWrite,       // depth attachment, test and write
     DepthTest,        // depth attachment, test only (read-only layout)
+    ResolveWrite,     // resolve attachment of a pass (written at its end)
     SampledGraphics,  // sampled in vertex or fragment shaders
     SampledCompute,   // sampled in compute shaders
     StorageWrite,     // storage image written by compute
@@ -77,6 +82,8 @@ public:
 
     // Per pass, in the order of the last executed frame.
     [[nodiscard]] const std::vector<PassStats>& stats() const noexcept { return stats_; }
+    // The last executed frame: one line per pass, its images and their use.
+    [[nodiscard]] const std::vector<std::string>& describe() const noexcept { return described_; }
     [[nodiscard]] double gpu_total_ms() const noexcept;
 
 private:
@@ -93,6 +100,9 @@ private:
     std::array<std::vector<PassContext>, kSlots> slot_counts_{};
     std::vector<Pass> passes_;
     std::vector<PassStats> stats_;
+    std::vector<std::string> described_;
 };
+
+[[nodiscard]] std::string_view use_name(Use use) noexcept;
 
 }  // namespace viper::render

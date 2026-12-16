@@ -30,7 +30,9 @@ public:
     // Copy finished nodes to the GPU through this frame slot's staging buffer.
     void add_upload_pass(RenderGraph& graph, std::uint32_t slot);
 
-    void create_pipelines(const TargetFormat& format);
+    // False (logged) if a pipeline cannot be built.
+
+    [[nodiscard]] bool create_pipelines(const TargetFormat& format);
     void draw(PassContext& ctx, VkDescriptorSet frame_set, const sim::Vec3& ref_eye) const;
 
 private:
@@ -46,6 +48,7 @@ private:
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline pipe_ = VK_NULL_HANDLE;
     VkPipeline backdrop_pipe_ = VK_NULL_HANDLE;
+    std::uint32_t backdrop_material_ = UINT32_MAX;  // in the material table
 };
 
 }  // namespace viper::render

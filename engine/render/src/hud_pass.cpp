@@ -1,24 +1,15 @@
 #include "hud_pass.hpp"
 
+#include "shader_types.hpp"
+
 #include <algorithm>
 
 namespace viper::render {
 
 namespace {
 
-// Mirrors Segment in shaders/hud.vert (std430).
-struct SegmentGpu {
-    float4 a;
-    float4 b;
-};
-
-// Push constants of hud.vert / hud.frag.
-struct HudPush {
-    std::int32_t view;
-    float line_px;  // half width of a line, pixels
-    float width;    // output size, pixels
-    float height;
-};
+using gpu::HudPush;
+using SegmentGpu = gpu::HudSegment;
 
 }  // namespace
 
@@ -83,10 +74,12 @@ void HudPass::set_source(const ViewTarget& target) {
     }
 }
 
-void HudPass::create_pipelines(VkFormat output_format) {
+bool HudPass::create_pipelines(VkFormat output_format) {
+    // One pipeline per output format, kept: a resize or a new swapchain of
+    // the same format reuses it.
     for (const auto& [format, pipe] : pipes_) {
-        if (format == output_format && pipe != VK_NULL_HANDLE) {
-            return;
+        if (format == output_format) {
+            return pipe != VK_NULL_HANDLE;
         }
     }
     GraphicsPipelineDesc d;
@@ -98,7 +91,9 @@ void HudPass::create_pipelines(VkFormat output_format) {
     d.depth_write = false;
     d.blend = GraphicsPipelineDesc::Blend::Additive;
     d.color_formats = {output_format};
-    pipes_.emplace_back(output_format, create_graphics_pipeline(ctx_.gpu(), d));
+    const VkPipeline pipe = create_graphics_pipeline(ctx_.gpu(), d);
+    pipes_.emplace_back(output_format, pipe);
+    return pipe != VK_NULL_HANDLE;
 }
 
 void HudPass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, std::uint32_t slot,
@@ -115,9 +110,10 @@ void HudPass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, std::uint3
     if (n == 0 || pipe == VK_NULL_HANDLE) {
         return;
     }
-    const HudPush push{static_cast<std::int32_t>(view), line_px,
-                       static_cast<float>(output_extent.width),
-                       static_cast<float>(output_extent.height)};
+    const HudPush push{
+        static_cast<std::int32_t>(view),
+        line_px,
+        {static_cast<float>(output_extent.width), static_cast<float>(output_extent.height)}};
     graph.add_pass("hud", {{&source.color, Use::SampledGraphics}, {&output, Use::ColorWrite}},
                    [this, frame_set, slot, n, push, pipe, &output, output_extent](PassContext& c) {
                        VkRenderingAttachmentInfo color{};
@@ -133,7 +129,7 @@ void HudPass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, std::uint3
                        ri.colorAttachmentCount = 1;
                        ri.pColorAttachments = &color;
                        vkCmdBeginRendering(c.cmd, &ri);
-                       const VkViewport vp{0.0F, 0.0F, push.width, push.height, 0.0F, 1.0F};
+                       const VkViewport vp{0.0F, 0.0F, push.size.x, push.size.y, 0.0F, 1.0F};
                        const VkRect2D sc{{0, 0}, output_extent};
                        vkCmdSetViewport(c.cmd, 0, 1, &vp);
                        vkCmdSetScissor(c.cmd, 0, 1, &sc);

@@ -8,12 +8,6 @@ namespace viper::render {
 namespace {
 
 // Push constants of exposure.comp.
-struct ExposurePush {
-    float dt;
-    float fixed_ev100;
-    float compensation;
-    float pad;
-};
 
 constexpr double kStartEv100 = 14.0;  // a sunny day, until the first metering
 
@@ -22,7 +16,7 @@ constexpr double kStartEv100 = 14.0;  // a sunny day, until the first metering
 AutoExposure::AutoExposure(RenderContext& ctx) : ctx_(ctx) {
     Gpu& g = ctx_.gpu();
     buffer_ =
-        g.create_buffer(sizeof(ExposureGpu), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, "exposure");
+        g.create_buffer(sizeof(ExposureData), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, "exposure");
     const BindingDesc bindings[] = {
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_COMPUTE_BIT},
         {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_COMPUTE_BIT},
@@ -33,8 +27,8 @@ AutoExposure::AutoExposure(RenderContext& ctx) : ctx_(ctx) {
     if (buffer_.buffer == VK_NULL_HANDLE || set_ == VK_NULL_HANDLE) {
         return;
     }
-    const ExposureGpu start{static_cast<float>(1.0 / (1.2 * std::exp2(kStartEv100))),
-                            static_cast<float>(kStartEv100), 0.0F, 0.0F};
+    const ExposureData start{static_cast<float>(1.0 / (1.2 * std::exp2(kStartEv100))),
+                             static_cast<float>(kStartEv100), 0.0F, 0.0F};
     std::memcpy(buffer_.mapped, &start, sizeof(start));
     pipe_ = create_compute_pipeline(g, "exposure.comp", layout_);
     ok_ = pipe_ != VK_NULL_HANDLE;
@@ -48,8 +42,8 @@ AutoExposure::~AutoExposure() {
     ctx_.gpu().destroy(buffer_);
 }
 
-ExposureGpu AutoExposure::last() const noexcept {
-    ExposureGpu e{};
+ExposureData AutoExposure::last() const noexcept {
+    ExposureData e{};
     if (buffer_.mapped != nullptr) {
         std::memcpy(&e, buffer_.mapped, sizeof(e));
     }
@@ -69,8 +63,9 @@ void AutoExposure::set_source(const ViewTarget& target) {
 
 void AutoExposure::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTarget& source,
                             const ExposureControl& control) {
-    const ExposurePush push{static_cast<float>(control.dt), static_cast<float>(control.fixed_ev100),
-                            static_cast<float>(control.compensation), 0.0F};
+    const gpu::ExposurePush push{static_cast<float>(control.dt),
+                                 static_cast<float>(control.fixed_ev100),
+                                 static_cast<float>(control.compensation), 0.0F};
     graph.add_pass(
         "exposure", {{&source.color, Use::SampledCompute}},
         [this, frame_set, push](PassContext& c) {

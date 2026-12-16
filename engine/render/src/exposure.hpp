@@ -12,17 +12,10 @@
 #pragma once
 
 #include "context.hpp"
+#include "shader_types.hpp"
 #include "view_target.hpp"
 
 namespace viper::render {
-
-// Mirrors Exposure in shaders/common.glsl (std430).
-struct ExposureGpu {
-    float pre_exposure;       // scene target value per cd/m2
-    float ev100;              // exposure value the pre-exposure was made from
-    float average_luminance;  // metered, cd/m2
-    float initialised;        // 0 until the first metering: the next one snaps
-};
 
 struct ExposureControl {
     double dt = 1.0 / 60.0;     // s since the last frame
@@ -42,9 +35,10 @@ public:
     [[nodiscard]] bool ok() const noexcept { return ok_; }
     [[nodiscard]] const Buffer& buffer() const noexcept { return buffer_; }
     // The last value the GPU wrote (a frame or two old): for the overlay.
-    [[nodiscard]] ExposureGpu last() const noexcept;
+    [[nodiscard]] gpu::ExposureData last() const noexcept;
 
-    // Read from this target from now on (only while the GPU is idle).
+    // Read from this target from now on (only when no frame in flight
+    // still reads the old one).
     void set_source(const ViewTarget& target);
     // Meter the scene target (view 0) and update the exposure for the next frame.
     void add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTarget& source,

@@ -20,7 +20,7 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | sky irradiance | ambient light from the sky and ground, as spherical harmonics (9 coefficients) |
 | aerial perspective | the haze volume: in-scattering and transmittance by direction and distance from the eye, 64 x 64 x 32, aligned with the sky (azimuth from the sun, elevation from the horizon) and shared by all views |
 | scene | terrain, backdrop, sky, cockpit, combiner glass into an HDR target (RGBA16F, D32), 4x MSAA |
-| resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014) |
+| resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014); velocity takes sample 0 |
 | tonemap | ACES fit and dither to the swapchain |
 | hud | HUD lines on the swapchain at full resolution, where the combiner glass is seen |
 | exposure | meters the scene (luminance histogram) and sets the next frame's exposure |
@@ -32,15 +32,16 @@ in `src/` with its own GPU resources, pipelines and descriptor set:
 
 | Module | What |
 | --- | --- |
-| `context` | shared device helpers: frame set layout, descriptor pool, samplers, `TargetFormat` |
-| `view_target` | the scene target: HDR colour and depth, one layer per view, sized by the render scale |
+| `context` | shared device helpers: frame set layout, descriptor pool, samplers, `TargetFormat`, the material table |
+| `material_table` | the bindless material table (set 2): texture slots, fixed samplers, material records |
+| `view_target` | the scene target: HDR colour, depth (kept, resolved with MSAA) and optional velocity, one layer per view, sized by the render scale |
 | `atmosphere` | the four atmosphere tables, sky irradiance, their compute passes, the sky |
 | `exposure` | automatic exposure: metering pass and the exposure buffer every shader reads |
 | `resolve_pass` | the MSAA resolve |
 | `terrain_pass` | the terrain streamer (`terrain_renderer`), its upload pass and pipeline |
 | `hud_pass` | HUD segment buffers and the line pipeline (drawn on the output) |
 | `cockpit_pass` | the placeholder cockpit mesh, opaque and glass pipelines |
-| `tonemap_pass` | scene target layer to an output image (the window's swapchain or a VR eye) |
+| `tonemap_pass` | scene target layer to an output image (the window's swapchain or a VR eye), or a debug view |
 | `screenshot` | copy of the output before the debug UI, written as PNG |
 | `ui_layer` | the Dear ImGui backends |
 
@@ -58,13 +59,40 @@ Descriptor sets: set 0 is the frame set (uniforms, atmosphere tables, the
 exposure and the sky irradiance,
 `shaders/common.glsl`), bound for every pipeline; set 1 belongs to the module
 that draws (terrain imagery, HUD segments, tonemap source, the atmosphere's
-storage images). `FrameUniforms` lives in `src/frame_uniforms.hpp`, with its
-std140 offsets checked at compile time. Scene pipelines are built for a
-`TargetFormat` (formats, view count) and rebuilt only when it changes, not
-on a resize. MSAA (`--msaa 1|2|4|8`, default 4, the largest the GPU
+storage images); set 2, for pipelines that ask for it, is the bindless
+material table (`shaders/materials.glsl`): up to 4096 sampled textures by
+slot, the fixed samplers and the material records, written while frames are
+in flight (slots are freed `kFramesInFlight` frames after removal). The
+backdrop's ground is its first material. Every structure the C++ side and the shaders share (frame
+uniforms, exposure state, HUD segments, push constants) is declared once in
+`shaders/shared.h`, which both languages include; `src/shader_types.hpp`
+checks its std140/std430 layout at compile time. Scene pipelines are built for a
+`TargetFormat` (formats, view count, samples, velocity) and rebuilt only when
+it changes, not on a resize; old pipelines, images and buffers go to the
+GPU's deferred destruction queue and are destroyed `kFramesInFlight` frames
+later, so a rebuild never waits for the device to idle. Pipelines come from
+an on-disk pipeline cache (`~/.cache/viper/pipelines/<vendor>-<device>.bin`,
+checked against the driver's cache UUID). Memory comes from the Vulkan Memory
+Allocator (VMA, with `VK_EXT_memory_budget` where available; the F3 overlay
+shows use and budget). A pipeline or resource that cannot be made is logged
+with its `VkResult` and stops the renderer (the app exits with code 5)
+instead of drawing a wrong picture. MSAA (`--msaa 1|2|4|8`, default 4, the largest the GPU
 supports at or below that) draws into multisampled colour and depth; the
 resolve pass averages the colour into the target. The render scale (`--render-scale`, console `render scale`)
 sizes the scene target relative to the window; the tonemap pass resamples.
+
+Depth is kept after the scene pass: stored without MSAA, resolved with MSAA
+into a single-sample image (`ViewTarget::resolved_depth`, maximum of the
+samples where the GPU supports it). The velocity target (RG16F, screen
+pixels to last frame, off unless asked for) is written by moving geometry
+(the cockpit, zero) and holds `kVelocityNone` elsewhere, where static
+geometry will be reprojected from depth; it is groundwork for an upscaler.
+
+Debug views (`--debug-view NAME`, console `render view NAME`): `final`,
+`depth` (log ramp, 10 cm to 1,000 km), `velocity` (hue = direction,
+saturation = length up to 63 px, mid grey = still, dark grey = none) and `luminance` (false colour, EV100 -2 to
+18). Every graph pass has a debug label (RenderDoc, validation messages) and
+`render passes` in the console lists the frame's passes with their images.
 
 To add a feature: a module with `create_pipelines(const TargetFormat&)` and
 draw or `add_pass` functions, constructed in `Renderer::Modules`, called from
