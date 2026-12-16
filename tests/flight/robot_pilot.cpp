@@ -412,8 +412,8 @@ bool Robot::landing() {
             // so the pilot adds the stick it takes (integral term).
             const bool nose_falls = pitch >= 1.0 && s.pitch < 10.0;
             if (!nose_down && s.cas_kt > 100.0 && !nose_falls) {
-                aero_int = std::clamp(aero_int + 0.08 * (13.0 - s.pitch) * sim::kTickSeconds, 0.0,
-                                      1.0);
+                aero_int =
+                    std::clamp(aero_int + 0.08 * (13.0 - s.pitch) * sim::kTickSeconds, 0.0, 1.0);
                 pitch = std::clamp(aero_int + 0.05 * (13.0 - s.pitch) - 0.08 * s.q, -0.4, 1.0);
             } else {
                 nose_down = true;
