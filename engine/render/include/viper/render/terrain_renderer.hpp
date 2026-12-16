@@ -76,6 +76,7 @@ public:
     static constexpr std::uint32_t kVertices = kPosts * kPosts + 4 * kPosts;
     static constexpr std::uint32_t kTexSize = 256;
     static constexpr std::uint32_t kTexMips = 9;
+    static constexpr std::uint32_t kSunVisSize = 128;  // sharp mode: cached sun visibility per node
 
     struct Vertex {
         float pos[3];
@@ -98,8 +99,19 @@ public:
     // height field for the shadow rays. 1 x 1 placeholders otherwise.
     [[nodiscard]] Image& relief() noexcept { return relief_; }
     [[nodiscard]] Image& shadow_heights() noexcept { return shadow_; }
+    // Sharp mode: sun visibility per node (R32F, GENERAL layout), written by
+    // a compute pass for the nodes in shadow_jobs() and sampled by the
+    // terrain shader: the shadow rays run once per node and sun position,
+    // not per pixel and frame.
+    [[nodiscard]] Image& sun_visibility() noexcept { return sunvis_; }
+    struct ShadowJob {
+        std::uint32_t slot;
+        float4 rect;  // node's corner and size in the shadow height field (uv)
+    };
+    [[nodiscard]] const std::vector<ShadowJob>& shadow_jobs() const noexcept { return jobs_; }
+    [[nodiscard]] const std::array<float, 4>& sun_step() const noexcept { return sun_step_; }
     [[nodiscard]] bool sharp() const noexcept { return options_.sharp; }
-    // Direction to the sun (ECEF) for this frame's shadow rays.
+    // Direction to the sun (ECEF) for this frame's shadow rays (before update()).
     void set_sun(const sim::Vec3& sun_ecef);
     [[nodiscard]] const TerrainStats& stats() const noexcept { return stats_; }
 
@@ -129,6 +141,7 @@ private:
         sim::Vec3 center{};  // bounding sphere
         double radius = 0.0;
         std::uint64_t last_used = 0;
+        std::uint32_t sun_version = 0;  // sharp mode: sun the visibility was made for (0: none)
     };
 
     void worker_main(std::uint32_t index);
@@ -155,6 +168,10 @@ private:
     Image albedo_;
     Image relief_;
     Image shadow_;
+    Image sunvis_;
+    std::vector<ShadowJob> jobs_;
+    sim::Vec3 sun_ref_{};            // sun of sun_version_
+    std::uint32_t sun_version_ = 1;  // bumped when the sun has moved
     // Shadow height field bounds (degrees) and the sun step in its texture
     // coordinates per metre, tangent of the sun's elevation, mode flag.
     double sh_west_ = 0.0, sh_east_ = 0.0, sh_south_ = 0.0, sh_north_ = 0.0;

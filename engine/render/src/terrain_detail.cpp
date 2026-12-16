@@ -124,7 +124,7 @@ double erosion(double lat_deg, double lon_deg, double gx, double gy, double min_
     double dx = gx;  // running slope: each octave's gullies follow the slope so far
     double dy = gy;
     double wl = 160.0;
-    for (std::uint32_t o = 0; o < 7; ++o, wl *= 0.5) {
+    for (std::uint32_t o = 0; o < 10; ++o, wl *= 0.5) {  // 160 m down to 0.3 m
         const double fade = smoothstep(min_wavelength_m, 2.0 * min_wavelength_m, wl);
         if (fade <= 0.0) {
             break;

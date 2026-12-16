@@ -670,6 +670,13 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
         rd.mips = 1;
     }
     relief_ = gpu_.create_image(rd, "terrain relief");
+    ImageDesc vd;
+    vd.format = VK_FORMAT_R32_SFLOAT;
+    vd.extent = options_.sharp ? VkExtent3D{kSunVisSize, kSunVisSize, 1} : VkExtent3D{1, 1, 1};
+    vd.layers = options_.sharp ? options_.slots : 1;
+    vd.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+    vd.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    sunvis_ = gpu_.create_image(vd, "terrain sun visibility");
     ShadowField field;
     if (options_.sharp) {
         const std::uint64_t t0 = platform::monotonic_ns();
@@ -700,7 +707,7 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
     if (vertices_.buffer == VK_NULL_HANDLE || indices_.buffer == VK_NULL_HANDLE ||
         albedo_.image == VK_NULL_HANDLE || staging.buffer == VK_NULL_HANDLE ||
         relief_.image == VK_NULL_HANDLE || shadow_.image == VK_NULL_HANDLE ||
-        field_staging.buffer == VK_NULL_HANDLE) {
+        sunvis_.image == VK_NULL_HANDLE || field_staging.buffer == VK_NULL_HANDLE) {
         error_ = "cannot allocate terrain GPU memory";
         gpu_.destroy(staging);
         gpu_.destroy(field_staging);
@@ -714,6 +721,9 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         transition(cmd, relief_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        transition(cmd, sunvis_, VK_IMAGE_LAYOUT_GENERAL,
+                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                   VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         transition(cmd, shadow_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
                    VK_ACCESS_2_TRANSFER_WRITE_BIT);
         VkBufferImageCopy fc{};
@@ -742,13 +752,14 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
         workers_.emplace_back([this, w] { worker_main(w); });
     }
     ok_ = true;
-    VIPER_LOG_INFO(
-        "render",
-        "terrain: theatre {} ({} root nodes at level {}), {} node slots "
-        "({:.0f} MB), {} loading threads",
-        th.name(), roots_.size(), root_level, options_.slots,
-        static_cast<double>(vbytes + albedo_.bytes + relief_.bytes + shadow_.bytes) / 1048576.0,
-        workers_.size());
+    VIPER_LOG_INFO("render",
+                   "terrain: theatre {} ({} root nodes at level {}), {} node slots "
+                   "({:.0f} MB), {} loading threads",
+                   th.name(), roots_.size(), root_level, options_.slots,
+                   static_cast<double>(vbytes + albedo_.bytes + relief_.bytes + shadow_.bytes +
+                                       sunvis_.bytes) /
+                       1048576.0,
+                   workers_.size());
 }
 
 void TerrainRenderer::set_sun(const sim::Vec3& sun_ecef) {
@@ -772,6 +783,12 @@ void TerrainRenderer::set_sun(const sim::Vec3& sun_ecef) {
     const double h_m = (sh_north_ - sh_south_) * kMetresPerDegree;
     sun_step_ = {static_cast<float>(e / hl / w_m), static_cast<float>(-n / hl / h_m),
                  static_cast<float>(u / hl), 1.0F};
+    // Recompute the cached visibility once the sun has moved about 0.1 deg
+    // (a few seconds of sim time; shadows creep, they do not jump).
+    if (sim::dot(s, sun_ref_) < std::cos(0.002)) {
+        sun_ref_ = s;
+        ++sun_version_;
+    }
 }
 
 TerrainRenderer::~TerrainRenderer() {
@@ -788,6 +805,7 @@ TerrainRenderer::~TerrainRenderer() {
     gpu_.destroy(albedo_);
     gpu_.destroy(relief_);
     gpu_.destroy(shadow_);
+    gpu_.destroy(sunvis_);
 }
 
 bool TerrainRenderer::can_split(const TileKey& k) const {
@@ -800,8 +818,11 @@ bool TerrainRenderer::can_split(const TileKey& k) const {
             return true;
         }
     }
+    // Sharp mode refines two levels further (about 1 m cells, 0.3 m
+    // relief texels near the eye): the erosion detail fills them in.
+    const std::uint32_t below = options_.sharp ? 4U : 2U;
     for (const TileRect& r : height_rects_) {
-        if (r.z + 2 >= c && intersects(r, k)) {
+        if (r.z + below >= c && intersects(r, k)) {
             return true;
         }
     }
@@ -948,6 +969,31 @@ void TerrainRenderer::update(std::span<const CullView> views) {
     }
     wake_.notify_all();
     stats_.drawn = static_cast<std::uint32_t>(draw_list_.size());
+    // Sharp mode: nodes whose sun visibility is missing (all of them, before
+    // they are drawn) or stale (a few per frame, nearest first).
+    jobs_.clear();
+    if (options_.sharp) {
+        constexpr std::size_t kStalePerFrame = 32;
+        std::size_t stale = 0;
+        const double w = sh_east_ - sh_west_;
+        const double h = sh_north_ - sh_south_;
+        for (const TileKey& k : draw_list_) {
+            Node& n = nodes_.at(k);
+            if (n.sun_version == sun_version_) {
+                continue;
+            }
+            if (n.sun_version != 0 && stale >= kStalePerFrame) {
+                continue;
+            }
+            stale += n.sun_version != 0 ? 1 : 0;
+            n.sun_version = sun_version_;
+            const double span = span_deg(static_cast<int>(k.z));
+            jobs_.push_back({n.slot,
+                             {static_cast<float>((-180.0 + k.x * span - sh_west_) / w),
+                              static_cast<float>((sh_north_ - (90.0 - k.y * span)) / h),
+                              static_cast<float>(span / w), static_cast<float>(span / h)}});
+        }
+    }
     stats_.resident = options_.slots - static_cast<std::uint32_t>(free_slots_.size());
 }
 

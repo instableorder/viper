@@ -1,0 +1,64 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Sharp terrain (proof of concept): sun visibility for one node, cached in
+// its layer of the visibility array. A ray from each texel towards the sun
+// is marched through the theatre's 40 m height field: steps grow
+// geometrically to ~60 km and the earth's curvature lowers the ground under
+// the ray. Run when a node arrives and when the sun has moved ~0.1 deg, not
+// per pixel and frame.
+#include "common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 1, binding = 0) uniform sampler2D shadow_heights;
+layout(set = 1, binding = 1, r32f) uniform writeonly image2DArray sun_vis;
+
+layout(push_constant) uniform Push {
+    vec4 rect;  // node's corner and size in the height field (uv)
+    vec4 sun;   // xy uv per metre towards the sun, z tan(elevation), w layer
+} pc;
+
+void main() {
+    ivec2 size = imageSize(sun_vis).xy;
+    ivec2 id = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(id, size))) {
+        return;
+    }
+    ivec3 at = ivec3(id, int(pc.sun.w));
+    vec2 uv0 = pc.rect.xy + (vec2(id) + 0.5) / vec2(size) * pc.rect.zw;
+    if (pc.sun.z <= 0.0) {
+        imageStore(sun_vis, at, vec4(0.0));
+        return;
+    }
+    if (any(lessThan(uv0, vec2(0.0))) || any(greaterThan(uv0, vec2(1.0)))) {
+        imageStore(sun_vis, at, vec4(1.0));
+        return;
+    }
+    const float R = 6371000.0;
+    const float k_penumbra = 0.035;  // rad, wider than the sun's to hide the field's texels
+    // Start from the highest of the field around the texel, a little up: the
+    // field's own facets must not shadow the slope they sit on.
+    vec2 texel = 1.0 / vec2(textureSize(shadow_heights, 0));
+    float h0 = textureLod(shadow_heights, uv0, 0.0).r;
+    h0 = max(h0, textureLod(shadow_heights, uv0 + vec2(0.5, 0.0) * texel, 0.0).r);
+    h0 = max(h0, textureLod(shadow_heights, uv0 - vec2(0.5, 0.0) * texel, 0.0).r);
+    h0 = max(h0, textureLod(shadow_heights, uv0 + vec2(0.0, 0.5) * texel, 0.0).r);
+    h0 = max(h0, textureLod(shadow_heights, uv0 - vec2(0.0, 0.5) * texel, 0.0).r);
+    h0 += 3.0;
+    float vis = 1.0;
+    float s = 40.0;
+    for (int i = 0; i < 80; ++i) {
+        vec2 uv = uv0 + pc.sun.xy * s;
+        if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+            break;
+        }
+        float ray = h0 + s * pc.sun.z + s * s / (2.0 * R);
+        float ground = textureLod(shadow_heights, uv, 0.0).r;
+        vis = min(vis, clamp(0.5 + (ray - ground) / (s * k_penumbra), 0.0, 1.0));
+        if (vis <= 0.0 || s > 60000.0) {
+            break;
+        }
+        s *= 1.1;
+    }
+    imageStore(sun_vis, at, vec4(vis));
+}

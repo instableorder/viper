@@ -405,13 +405,14 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
 
     m.hud.update(frame_index_, scene.hud);
     if (m.terrain) {
-        m.terrain->update(cull);
         m.terrain->set_sun(scene.sun_dir);
+        m.terrain->update(cull);
     }
 
     // --- passes --------------------------------------------------------------------------
     if (m.terrain) {
         m.terrain->add_upload_pass(*graph_, frame_index_);
+        m.terrain->add_shadow_pass(*graph_, set);
     }
     m.atmosphere.add_passes(*graph_, set, views, rs.mie);
 

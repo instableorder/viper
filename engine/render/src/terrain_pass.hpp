@@ -30,6 +30,8 @@ public:
     void set_sun(const sim::Vec3& sun_ecef) { terrain_->set_sun(sun_ecef); }
     // Copy finished nodes to the GPU through this frame slot's staging buffer.
     void add_upload_pass(RenderGraph& graph, std::uint32_t slot);
+    // Sharp mode: refresh the cached sun visibility of this frame's jobs.
+    void add_shadow_pass(RenderGraph& graph, VkDescriptorSet frame_set);
 
     void create_pipelines(const TargetFormat& format);
     void draw(PassContext& ctx, VkDescriptorSet frame_set, const sim::Vec3& ref_eye) const;
@@ -46,6 +48,11 @@ private:
     VkDescriptorSet set_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline pipe_ = VK_NULL_HANDLE;
+    // Sun visibility compute (sharp mode).
+    VkDescriptorSetLayout shadow_set_layout_ = VK_NULL_HANDLE;
+    VkDescriptorSet shadow_set_ = VK_NULL_HANDLE;
+    VkPipelineLayout shadow_layout_ = VK_NULL_HANDLE;
+    VkPipeline shadow_pipe_ = VK_NULL_HANDLE;
 };
 
 }  // namespace viper::render

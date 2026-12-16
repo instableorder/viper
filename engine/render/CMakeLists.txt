@@ -40,5 +40,6 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   resolve.frag
   sky.frag
   terrain.frag
+  terrain_shadow.comp
   terrain.vert
   tonemap.frag)

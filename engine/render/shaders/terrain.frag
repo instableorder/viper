@@ -5,12 +5,13 @@
 //
 // Sharp mode (--sharp-terrain, proof of concept): the normal and a cavity
 // term come per pixel from the node's relief texture, and the sun is
-// occluded by a ray marched through the theatre's height field.
+// occluded per the node's cached sun visibility (terrain_shadow.comp).
 #include "atmosphere.glsl"
 
 layout(set = 1, binding = 0) uniform sampler2DArray terrain_albedo;
 layout(set = 1, binding = 1) uniform sampler2DArray terrain_relief;
-layout(set = 1, binding = 2) uniform sampler2D shadow_heights;
+layout(set = 1, binding = 2) uniform sampler2D shadow_heights;   // (used by terrain_shadow.comp)
+layout(set = 1, binding = 3) uniform sampler2DArray sun_visibility;  // per node, cached
 
 layout(push_constant) uniform Push {
     vec4 origin;
@@ -39,41 +40,6 @@ vec4 aerial(int view, float dist_km) {
     return vec4(ap.rgb * fade, mix(1.0, ap.a, fade));
 }
 
-// Sun visibility (0..1) along a ray from this point through the height
-// field: steps grow geometrically to ~60 km; the earth's curvature lowers the
-// ground under the ray. The penumbra is widened past the real sun's (0.5 deg)
-// to hide the 40 m field's texels.
-float terrain_shadow(vec2 uv0, float frag_h, float dist_m) {
-    if (pc.sun.z <= 0.0) {
-        return 0.0;  // sun below the horizon: the relief term is already dark
-    }
-    if (any(lessThan(uv0, vec2(0.0))) || any(greaterThan(uv0, vec2(1.0)))) {
-        return 1.0;
-    }
-    const float R = 6371000.0;
-    const float k_penumbra = 0.035;  // rad
-    // Start from the drawn surface (it carries the detail) or the field,
-    // whichever is higher, a little out and up, so the 40 m field's own
-    // facets do not shadow the slope they sit on.
-    float h0 = max(textureLod(shadow_heights, uv0, 0.0).r, frag_h) + 4.0;
-    float vis = 1.0;
-    float s = 50.0 + dist_m * 0.002;
-    for (int i = 0; i < 64; ++i) {
-        vec2 uv = uv0 + pc.sun.xy * s;
-        if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
-            break;
-        }
-        float ray = h0 + s * pc.sun.z + s * s / (2.0 * R);
-        float ground = textureLod(shadow_heights, uv, 0.0).r;
-        vis = min(vis, clamp(0.5 + (ray - ground) / (s * k_penumbra), 0.0, 1.0));
-        if (vis <= 0.0 || s > 60000.0) {
-            break;
-        }
-        s *= 1.12;
-    }
-    return vis;
-}
-
 void main() {
     int view = gl_ViewIndex;
     ViewData v = frame.views[view];
@@ -88,11 +54,7 @@ void main() {
             n = normalize(rel.xyz * 2.0 - 1.0);
             cavity = rel.a;
         }
-        // Height above the ellipsoid from the eye's, with the earth's curvature.
-        float u = dot(in_rel, v.eye_up.xyz);
-        float horiz2 = max(dot(in_rel, in_rel) - u * u, 0.0);
-        float frag_h = v.eye_up.w + u + horiz2 / (2.0 * 6371000.0);
-        shadow = terrain_shadow(in_shadow_uv, frag_h, length(in_rel));
+        shadow = textureLod(sun_visibility, vec3(in_uv, in_layer), 0.0).r;
     }
     vec3 sun = frame.sun_dir.xyz;
     vec3 up = v.eye_up.xyz;
