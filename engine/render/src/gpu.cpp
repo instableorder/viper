@@ -19,6 +19,15 @@ Gpu::Gpu(platform::VulkanDevice& device, const std::filesystem::path& pipeline_c
     : dev_(device) {
     vkGetPhysicalDeviceMemoryProperties(dev_.physical(), &memory_);
     vkGetPhysicalDeviceProperties(dev_.physical(), &props_);
+    VkPhysicalDeviceDepthStencilResolveProperties dsr{};
+    dsr.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES;
+    VkPhysicalDeviceProperties2 p2{};
+    p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    p2.pNext = &dsr;
+    vkGetPhysicalDeviceProperties2(dev_.physical(), &p2);
+    if ((dsr.supportedDepthResolveModes & VK_RESOLVE_MODE_MAX_BIT) != 0) {
+        depth_resolve_ = VK_RESOLVE_MODE_MAX_BIT;
+    }
     if (!pipeline_cache_dir.empty()) {
         cache_file_ =
             pipeline_cache_dir / std::format("{:04x}-{:04x}.bin", props_.vendorID, props_.deviceID);
@@ -512,9 +521,15 @@ VkPipeline create_graphics_pipeline(Gpu& gpu, const GraphicsPipelineDesc& d) {
     ds.depthCompareOp = d.depth_compare;
 
     std::vector<VkPipelineColorBlendAttachmentState> blends(d.color_formats.size());
-    for (VkPipelineColorBlendAttachmentState& b : blends) {
-        b.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-                           VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    for (std::size_t i = 0; i < blends.size(); ++i) {
+        VkPipelineColorBlendAttachmentState& b = blends[i];
+        b.colorWriteMask = i < d.write_masks.size()
+                               ? d.write_masks[i]
+                               : VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                     VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        if (i > 0) {
+            continue;  // velocity and other data targets are never blended
+        }
         if (d.blend == GraphicsPipelineDesc::Blend::Alpha) {
             b.blendEnable = VK_TRUE;
             b.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;

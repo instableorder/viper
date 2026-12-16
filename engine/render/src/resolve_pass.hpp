@@ -19,7 +19,8 @@ public:
 
     [[nodiscard]] bool ok() const noexcept { return ok_; }
 
-    // Read from this target's samples from now on (only while the GPU is idle).
+    // Read from this target's samples from now on (only when no frame in flight
+    // still reads the old one).
     void set_source(const ViewTarget& target);
     // False (logged) if a pipeline cannot be built.
     [[nodiscard]] bool create_pipelines(const TargetFormat& format);

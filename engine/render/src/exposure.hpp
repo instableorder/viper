@@ -37,7 +37,8 @@ public:
     // The last value the GPU wrote (a frame or two old): for the overlay.
     [[nodiscard]] gpu::ExposureData last() const noexcept;
 
-    // Read from this target from now on (only while the GPU is idle).
+    // Read from this target from now on (only when no frame in flight
+    // still reads the old one).
     void set_source(const ViewTarget& target);
     // Meter the scene target (view 0) and update the exposure for the next frame.
     void add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTarget& source,

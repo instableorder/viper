@@ -35,12 +35,15 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   backdrop.frag
   cockpit.frag
   cockpit.vert
+  cockpit_velocity.frag
   exposure.comp
   fullscreen.vert
   hud.frag
   hud.vert
   resolve.frag
+  resolve_velocity.frag
   sky.frag
   terrain.frag
   terrain.vert
-  tonemap.frag)
+  tonemap.frag
+  tonemap_debug.frag)

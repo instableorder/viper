@@ -342,6 +342,7 @@ bool VulkanDevice::create_device() {
     VkPhysicalDeviceFeatures have{};
     vkGetPhysicalDeviceFeatures(physical_, &have);
     anisotropy_ = have.samplerAnisotropy == VK_TRUE;
+    independent_blend_ = have.independentBlend == VK_TRUE;
     VkPhysicalDeviceVulkan13Features f13{};
     f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     f13.dynamicRendering = VK_TRUE;
@@ -378,6 +379,7 @@ bool VulkanDevice::create_device() {
     f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     f2.pNext = &f11;
     f2.features.samplerAnisotropy = anisotropy_ ? VK_TRUE : VK_FALSE;
+    f2.features.independentBlend = independent_blend_ ? VK_TRUE : VK_FALSE;
 
     std::vector<const char*> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     memory_budget_ = has_device_extension(physical_, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);

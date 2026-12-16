@@ -176,7 +176,8 @@ bool Atmosphere::create_pipelines(const TargetFormat& format) {
     sky.cull = VK_CULL_MODE_NONE;
     sky.depth_write = false;
     sky.depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;  // only where depth is still cleared
-    sky.color_formats = {format.color};
+    sky.color_formats = format.color_formats();
+    sky.write_masks = format.write_masks(false);
     sky.depth_format = format.depth;
     sky.view_mask = format.view_mask();
     sky.samples = format.samples;

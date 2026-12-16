@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -42,6 +43,12 @@ struct RendererOptions {
     TerrainOptions terrain;
 };
 
+// What the window shows: the picture, or a debug view of the scene target
+// in false colour (console: render view NAME).
+enum class DebugView : std::uint8_t { Final, Depth, Velocity, Luminance };
+[[nodiscard]] std::string_view debug_view_name(DebugView v) noexcept;
+[[nodiscard]] std::optional<DebugView> parse_debug_view(std::string_view name) noexcept;
+
 struct SceneView {
     sim::Vec3 eye{};    // ECEF
     Mat3d ecef_to_cam;  // rows: camera x (right), y (down), z (forward) in ECEF
@@ -58,6 +65,8 @@ struct RenderSettings {
     double near_plane = 0.05;   // m
     double render_scale = 1.0;  // scene target size / window size (0.25..2)
     std::uint32_t msaa = 4;     // samples per pixel in the scene pass (1 = off; 2, 4, 8)
+    DebugView debug_view = DebugView::Final;
+    bool velocity = false;  // keep a velocity target (on by itself for the velocity view)
 };
 
 struct Scene {

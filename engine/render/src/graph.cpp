@@ -20,8 +20,19 @@ constexpr VkAccessFlags2 kWrites = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
                                    VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
 
 State required(Use use, VkImageAspectFlags aspect) {
-    (void)aspect;
+    const bool depth = (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
     switch (use) {
+        case Use::ResolveWrite:
+            // Resolves happen in the colour attachment output stage, also for
+            // depth; the depth stages are added so either reading holds.
+            return {depth ? VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL
+                          : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                    VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+                        (depth ? VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT
+                               : VK_PIPELINE_STAGE_2_NONE),
+                    VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
+                        (depth ? VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                               : VK_ACCESS_2_NONE)};
         case Use::ColorWrite:
             return {VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -215,6 +226,7 @@ std::string_view use_name(Use use) noexcept {
         case Use::ColorWrite: return "colour write";
         case Use::DepthWrite: return "depth write";
         case Use::DepthTest: return "depth test";
+        case Use::ResolveWrite: return "resolve";
         case Use::SampledGraphics: return "sampled";
         case Use::SampledCompute: return "sampled, compute";
         case Use::StorageWrite: return "storage write";

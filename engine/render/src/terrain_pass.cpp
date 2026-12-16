@@ -84,7 +84,8 @@ bool TerrainPass::create_pipelines(const TargetFormat& format) {
     d.fragment = "terrain.frag";
     d.layout = layout_;
     d.cull = VK_CULL_MODE_NONE;
-    d.color_formats = {format.color};
+    d.color_formats = format.color_formats();
+    d.write_masks = format.write_masks(false);  // the static world: no velocity
     d.depth_format = format.depth;
     d.view_mask = format.view_mask();
     d.samples = format.samples;

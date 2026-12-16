@@ -109,6 +109,26 @@ void add_mirror_pass(RenderGraph& graph, Image& eye, Image& window, VkExtent2D o
 
 }  // namespace
 
+std::string_view debug_view_name(DebugView v) noexcept {
+    switch (v) {
+        case DebugView::Final: return "final";
+        case DebugView::Depth: return "depth";
+        case DebugView::Velocity: return "velocity";
+        case DebugView::Luminance: return "luminance";
+    }
+    return "final";
+}
+
+std::optional<DebugView> parse_debug_view(std::string_view name) noexcept {
+    for (const DebugView v :
+         {DebugView::Final, DebugView::Depth, DebugView::Velocity, DebugView::Luminance}) {
+        if (name == debug_view_name(v)) {
+            return v;
+        }
+    }
+    return std::nullopt;
+}
+
 // Declared in order of construction; destroyed in reverse, the context last.
 struct Renderer::Modules {
     explicit Modules(Gpu& gpu)
@@ -378,6 +398,11 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         vr ? 2U
            : static_cast<std::uint32_t>(std::clamp<std::size_t>(scene.views.size(), 1, kMaxViews));
     format.samples = supported_samples(*gpu_, rs.msaa);
+    // The velocity target needs its own write mask (independentBlend, on
+    // every desktop GPU); without it there is no velocity.
+    if ((rs.velocity || rs.debug_view == DebugView::Velocity) && gpu_->independent_blend()) {
+        format.velocity = VK_FORMAT_R16G16_SFLOAT;
+    }
     const VkExtent2D ext = scaled(vr ? eyes[0].extent : swapchain_.extent(), rs.render_scale);
     if (!m.target.valid() || m.target.extent.width != ext.width ||
         m.target.extent.height != ext.height || !(m.target.format == format)) {
@@ -467,41 +492,55 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     }
     m.atmosphere.add_passes(*graph_, set, rs.mie);
 
-    std::vector<ImageUse> uses = m.atmosphere.scene_uses();
-    uses.push_back({&m.target.color, Use::ColorWrite});  // drawn, or resolved into
-    uses.push_back({&m.target.depth, Use::DepthWrite});
     const bool msaa = m.target.multisampled();
+    const bool velocity = m.target.format.has_velocity();
+    std::vector<ImageUse> uses = m.atmosphere.scene_uses();
+    uses.push_back({msaa ? &m.target.msaa : &m.target.color, Use::ColorWrite});
+    uses.push_back({&m.target.depth, Use::DepthWrite});
     if (msaa) {
-        uses.pop_back();
-        uses.pop_back();
-        uses.push_back({&m.target.msaa, Use::ColorWrite});
-        uses.push_back({&m.target.depth, Use::DepthWrite});
+        uses.push_back({&m.target.depth_resolved, Use::ResolveWrite});
+    }
+    if (velocity) {
+        uses.push_back({msaa ? &m.target.velocity_msaa : &m.target.velocity, Use::ColorWrite});
     }
     const bool draw_cockpit = scene.cockpit;
+    const VkResolveModeFlagBits depth_resolve = gpu_->depth_resolve_mode();
     graph_->add_pass(
-        "scene", std::move(uses), [&m, set, ext, ref, draw_cockpit, msaa](PassContext& c) {
-            // With MSAA the scene goes into the multisampled image; the
-            // resolve pass averages it into the target's colour after.
-            VkRenderingAttachmentInfo color{};
+        "scene", std::move(uses),
+        [&m, set, ext, ref, draw_cockpit, msaa, velocity, depth_resolve](PassContext& c) {
+            // With MSAA the scene goes into the multisampled images; the
+            // resolve pass averages the colour into the target's after, and
+            // depth is resolved here, at the end of the pass.
+            std::array<VkRenderingAttachmentInfo, 2> colors{};
+            VkRenderingAttachmentInfo& color = colors[0];
             color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
             color.imageView = msaa ? m.target.msaa.view : m.target.color.view;
             color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            VkRenderingAttachmentInfo& vel = colors[1];
+            vel = color;
+            vel.imageView = msaa ? m.target.velocity_msaa.view : m.target.velocity.view;
+            vel.clearValue.color = {{kVelocityNone, kVelocityNone, 0.0F, 0.0F}};
             VkRenderingAttachmentInfo depth{};
             depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
             depth.imageView = m.target.depth.view;
             depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
             depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            depth.storeOp = msaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
             depth.clearValue.depthStencil = {0.0F, 0};  // reverse-Z: 0 is infinitely far
+            if (msaa) {
+                depth.resolveMode = depth_resolve;
+                depth.resolveImageView = m.target.depth_resolved.view;
+                depth.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+            }
             VkRenderingInfo ri{};
             ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
             ri.renderArea = {{0, 0}, ext};
             ri.layerCount = 1;
             ri.viewMask = m.target.format.view_mask();
-            ri.colorAttachmentCount = 1;
-            ri.pColorAttachments = &color;
+            ri.colorAttachmentCount = velocity ? 2 : 1;
+            ri.pColorAttachments = colors.data();
             ri.pDepthAttachment = &depth;
             vkCmdBeginRendering(c.cmd, &ri);
             viewport_scissor(c.cmd, ext);
@@ -521,6 +560,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     if (msaa) {
         m.resolve.add_pass(*graph_, set, m.target);
     }
+    const TonemapPass::DebugView debug{static_cast<int>(rs.debug_view), rs.near_plane};
     if (vr) {
         // Each eye: its layer of the scene target, then its HUD. The HUD
         // lines are about as wide in angle as on a 1080p monitor's 70 deg.
@@ -538,7 +578,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
             img.extent = {e.extent.width, e.extent.height, 1};
             img.owned = false;  // layout UNDEFINED: every pixel is drawn again
             img.name = i == 0 ? "left eye" : "right eye";
-            m.tonemap.add_pass(*graph_, set, m.target, i, img, e.extent);
+            m.tonemap.add_pass(*graph_, set, m.target, i, img, e.extent, debug);
             m.hud.add_pass(*graph_, set, frame_index_, m.target, i, img, e.extent,
                            std::max(0.8F, static_cast<float>(e.extent.height) / 2160.0F));
         }
@@ -549,7 +589,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         graph_->add_pass("eyes to runtime",
                          {{&eyes_[0], Use::ColorWrite}, {&eyes_[1], Use::ColorWrite}}, {});
     } else if (swap != nullptr) {
-        m.tonemap.add_pass(*graph_, set, m.target, 0, *swap, swapchain_.extent());
+        m.tonemap.add_pass(*graph_, set, m.target, 0, *swap, swapchain_.extent(), debug);
         m.hud.add_pass(*graph_, set, frame_index_, m.target, 0, *swap, swapchain_.extent(),
                        std::max(0.8F, static_cast<float>(swapchain_.extent().height) / 1080.0F));
     }

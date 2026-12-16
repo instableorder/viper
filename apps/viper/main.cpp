@@ -39,6 +39,7 @@
 //     --view LAT,LON,FT,HDG,PITCH[,ROLL]  free camera at a fixed place (no cockpit)
 //     --fov DEG            vertical field of view (default 70)
 //     --exposure EV100     fixed exposure value (default: automatic exposure)
+//     --debug-view NAME    depth, velocity or luminance in false colour (default: final)
 //     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
 //     --msaa N             anti-aliasing samples per pixel: 1 (off), 2, 4, 8 (default 4)
 //     --terrain-slots N    resident terrain nodes (default 1024, ~440 KB each)
@@ -140,6 +141,7 @@ struct Options {
     double exposure = 0.0;  // EV100; 0: automatic
     double render_scale = 1.0;
     std::uint32_t msaa = 4;
+    viper::render::DebugView debug_view = viper::render::DebugView::Final;
     bool paused = false;
     std::uint32_t terrain_slots = 1024;
     std::optional<std::uint16_t> opentrack;
@@ -251,6 +253,10 @@ std::optional<Options> parse_args(int argc, char** argv) {
             ok = parse_number(value(), o.fov) && o.fov >= 10.0 && o.fov <= 120.0;
         } else if (a == "--exposure") {
             ok = parse_number(value(), o.exposure) && o.exposure >= -6.0 && o.exposure <= 20.0;
+        } else if (a == "--debug-view") {
+            const auto v = viper::render::parse_debug_view(value());
+            ok = v.has_value();
+            o.debug_view = v.value_or(o.debug_view);
         } else if (a == "--paused") {
             o.paused = true;
         } else if (a == "--msaa") {
@@ -708,6 +714,7 @@ int main(int argc, char** argv) {
     settings.fixed_ev100 = o.exposure;
     settings.render_scale = o.render_scale;
     settings.msaa = o.msaa;
+    settings.debug_view = o.debug_view;
     double utc_days = o.utc_days;
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;
@@ -725,7 +732,8 @@ int main(int argc, char** argv) {
     console.add_command(
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
-        "mie, hud, fov, scale, msaa (no value: show all); render passes: the frame's passes",
+        "mie, hud, fov, scale, msaa, view (no value: show all); render passes: the frame's "
+        "passes",
         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
             struct Knob {
                 std::string_view name;
@@ -744,7 +752,15 @@ int main(int argc, char** argv) {
                     out.push_back(std::format("{} {}", k.name, *k.value));
                 }
                 out.push_back(std::format("msaa {}", settings.msaa));
+                out.push_back(std::format("view {}", render::debug_view_name(settings.debug_view)));
                 return;
+            }
+            if (args.size() == 2 && args[0] == "view") {
+                if (const auto v = render::parse_debug_view(args[1])) {
+                    settings.debug_view = *v;
+                    out.push_back(std::format("view {}", args[1]));
+                    return;
+                }
             }
             if (args.size() == 1 && args[0] == "passes") {
                 for (const std::string& line : renderer->pass_list()) {
@@ -770,7 +786,7 @@ int main(int argc, char** argv) {
             }
             out.emplace_back(
                 "usage: render ev100|ev|relief|mie|hud|fov|scale VALUE, render msaa 1|2|4|8, "
-                "render passes");
+                "render view final|depth|velocity|luminance, render passes");
         });
     console.add_command("time", "time YYYY-MM-DDTHH:MM or HH:MM: UTC date/time for the sun",
                         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
@@ -1029,8 +1045,10 @@ int main(int argc, char** argv) {
                     (void)console.execute(game ? "set flight.pitch_trim_rate 0.6"
                                                : "set testbed.climb_gain 0.03");
                     // Scene pipelines rebuilt while frames are in flight
-                    // (deferred destruction), and the pass list.
+                    // (deferred destruction), a velocity target and the
+                    // depth resolve (debug view), and the pass list.
                     (void)console.execute("render msaa 2");
+                    (void)console.execute("render view velocity");
                     for (const std::string& line : console.execute("render passes")) {
                         VIPER_LOG_INFO("selftest", "pass {}", line);
                     }
@@ -1040,6 +1058,7 @@ int main(int argc, char** argv) {
                         binding_screen->toggle();
                     }
                     (void)console.execute(std::format("render msaa {}", o.msaa));
+                    (void)console.execute("render view depth");
                     break;
                 case TestStep::Quit: quit = true; break;
             }

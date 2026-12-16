@@ -2,11 +2,16 @@
 
 #include "shader_types.hpp"
 
+#include <array>
+#include <utility>
+#include <vector>
+
 namespace viper::render {
 
 ResolvePass::ResolvePass(RenderContext& ctx) : ctx_(ctx) {
     const BindingDesc bindings[] = {
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
     };
     set_layout_ = create_set_layout(ctx_.gpu(), bindings);
     layout_ = ctx_.pipeline_layout(set_layout_);
@@ -25,8 +30,13 @@ void ResolvePass::set_source(const ViewTarget& target) {
     if (!ok_ || !target.multisampled() || target.msaa.view == VK_NULL_HANDLE) {
         return;
     }
+    // Without a velocity target, binding 1 holds the colour (never read).
+    const VkImageView velocity =
+        target.velocity_msaa.view != VK_NULL_HANDLE ? target.velocity_msaa.view : target.msaa.view;
     DescriptorWriter()
         .image(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, target.msaa.view,
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, ctx_.linear_clamp())
+        .image(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, velocity,
                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, ctx_.linear_clamp())
         .write(ctx_.device(), set_);
 }
@@ -38,21 +48,26 @@ bool ResolvePass::create_pipelines(const TargetFormat& format) {
     }
     GraphicsPipelineDesc d;
     d.vertex = "fullscreen.vert";
-    d.fragment = "resolve.frag";
+    d.fragment = format.has_velocity() ? "resolve_velocity.frag" : "resolve.frag";
     d.layout = layout_;
     d.cull = VK_CULL_MODE_NONE;
     d.depth_test = false;
     d.depth_write = false;
-    d.color_formats = {format.color};
+    d.color_formats = format.color_formats();
     d.view_mask = format.view_mask();
     pipe_ = create_graphics_pipeline(ctx_.gpu(), d);
     return pipe_ != VK_NULL_HANDLE;
 }
 
 void ResolvePass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTarget& target) {
+    std::vector<ImageUse> uses{{&target.msaa, Use::SampledGraphics},
+                               {&target.color, Use::ColorWrite}};
+    if (target.format.has_velocity()) {
+        uses.push_back({&target.velocity_msaa, Use::SampledGraphics});
+        uses.push_back({&target.velocity, Use::ColorWrite});
+    }
     graph.add_pass(
-        "resolve", {{&target.msaa, Use::SampledGraphics}, {&target.color, Use::ColorWrite}},
-        [this, frame_set, &target](PassContext& c) {
+        "resolve", std::move(uses), [this, frame_set, &target](PassContext& c) {
             if (pipe_ == VK_NULL_HANDLE) {
                 return;
             }
@@ -62,13 +77,15 @@ void ResolvePass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTa
             color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
             color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            std::array<VkRenderingAttachmentInfo, 2> colors{color, color};
+            colors[1].imageView = target.velocity.view;
             VkRenderingInfo ri{};
             ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
             ri.renderArea = {{0, 0}, target.extent};
             ri.layerCount = 1;
             ri.viewMask = target.format.view_mask();
-            ri.colorAttachmentCount = 1;
-            ri.pColorAttachments = &color;
+            ri.colorAttachmentCount = target.format.has_velocity() ? 2 : 1;
+            ri.pColorAttachments = colors.data();
             vkCmdBeginRendering(c.cmd, &ri);
             const VkViewport vp{0.0F,
                                 0.0F,

@@ -103,10 +103,16 @@ public:
     [[nodiscard]] bool timestamps() const noexcept { return timestamps_; }
     // Anisotropic filtering was enabled on the device.
     [[nodiscard]] bool anisotropy() const noexcept { return dev_.anisotropy(); }
+    [[nodiscard]] bool independent_blend() const noexcept { return dev_.independent_blend(); }
     // Device-local bytes allocated through this object.
     [[nodiscard]] std::uint64_t allocated_bytes() const noexcept;
     [[nodiscard]] MemoryBudget memory_budget() const noexcept;
     [[nodiscard]] VkPipelineCache pipeline_cache() const noexcept { return pipeline_cache_; }
+    // How MSAA depth is resolved at the end of the scene pass: the nearest
+    // sample (MAX in reverse-Z) where the GPU can, else sample 0.
+    [[nodiscard]] VkResolveModeFlagBits depth_resolve_mode() const noexcept {
+        return depth_resolve_;
+    }
     [[nodiscard]] const platform::VulkanDevice& device_info() const noexcept { return dev_; }
 
     [[nodiscard]] Buffer create_buffer(VkDeviceSize size, VkBufferUsageFlags usage,
@@ -163,6 +169,7 @@ private:
     VkPhysicalDeviceMemoryProperties memory_{};
     VkPhysicalDeviceLimits limits_{};
     VkPhysicalDeviceProperties props_{};
+    VkResolveModeFlagBits depth_resolve_ = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
     bool timestamps_ = false;
     VmaAllocator_T* allocator_ = nullptr;
     VkCommandPool once_pool_ = VK_NULL_HANDLE;
@@ -204,6 +211,9 @@ struct GraphicsPipelineDesc {
     VkCompareOp depth_compare = VK_COMPARE_OP_GREATER;  // reverse-Z
     enum class Blend : std::uint8_t { None, Alpha, Additive } blend = Blend::None;
     std::vector<VkFormat> color_formats;
+    // Per colour attachment (empty: all components everywhere). Blending
+    // applies to attachment 0 only.
+    std::vector<VkColorComponentFlags> write_masks;
     VkFormat depth_format = VK_FORMAT_UNDEFINED;
     std::uint32_t view_mask = 0;  // multiview: one bit per view
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;

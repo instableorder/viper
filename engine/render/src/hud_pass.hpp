@@ -36,8 +36,8 @@ public:
 
     // Copy this frame's segments into the frame slot's buffer.
     void update(std::uint32_t slot, std::span<const std::pair<float3, float3>> segments);
-    // Read the combiner mask from this target from now on (only while the
-    // GPU is idle).
+    // Read the combiner mask from this target from now on (only when no
+    // frame in flight still reads the old one).
     void set_source(const ViewTarget& target);
     // Pipeline for an output format (kept with those made before: the
     // window and the headset may differ).

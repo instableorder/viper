@@ -80,8 +80,17 @@ struct ResolvePush {
     int samples;
 };
 
+// Debug views (console: render view NAME), drawn by the tonemap pass.
+#define VIPER_VIEW_FINAL 0
+#define VIPER_VIEW_DEPTH 1
+#define VIPER_VIEW_VELOCITY 2
+#define VIPER_VIEW_LUMINANCE 3
+
 struct TonemapPush {
     int layer;
+    int view;          // VIPER_VIEW_*
+    float near_plane;  // m (depth view)
+    float pad;
 };
 
 struct TerrainPush {
