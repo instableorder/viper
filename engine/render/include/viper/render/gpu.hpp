@@ -104,6 +104,7 @@ public:
     // Anisotropic filtering was enabled on the device.
     [[nodiscard]] bool anisotropy() const noexcept { return dev_.anisotropy(); }
     [[nodiscard]] bool independent_blend() const noexcept { return dev_.independent_blend(); }
+    [[nodiscard]] bool bindless() const noexcept { return dev_.bindless(); }
     // Device-local bytes allocated through this object.
     [[nodiscard]] std::uint64_t allocated_bytes() const noexcept;
     [[nodiscard]] MemoryBudget memory_budget() const noexcept;

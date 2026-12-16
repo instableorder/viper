@@ -48,6 +48,7 @@ private:
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline pipe_ = VK_NULL_HANDLE;
     VkPipeline backdrop_pipe_ = VK_NULL_HANDLE;
+    std::uint32_t backdrop_material_ = UINT32_MAX;  // in the material table
 };
 
 }  // namespace viper::render

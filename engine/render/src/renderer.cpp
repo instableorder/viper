@@ -478,7 +478,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     u.hud_color = {0.25F * hud_k, 1.6F * hud_k, 0.45F * hud_k, 0.0F};
     u.params = {0.0F, static_cast<float>(views), static_cast<float>(rs.relief),
                 static_cast<float>(rs.mie)};
-    u.ground_albedo = {0.35F, 0.30F, 0.24F, 0.0F};
+    u.ground_albedo = {kGroundAlbedo[0], kGroundAlbedo[1], kGroundAlbedo[2], 0.0F};
     std::memcpy(f.uniforms.mapped, &u, sizeof(u));
 
     m.hud.update(frame_index_, scene.hud);

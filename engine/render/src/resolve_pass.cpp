@@ -66,46 +66,45 @@ void ResolvePass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTa
         uses.push_back({&target.velocity_msaa, Use::SampledGraphics});
         uses.push_back({&target.velocity, Use::ColorWrite});
     }
-    graph.add_pass(
-        "resolve", std::move(uses), [this, frame_set, &target](PassContext& c) {
-            if (pipe_ == VK_NULL_HANDLE) {
-                return;
-            }
-            VkRenderingAttachmentInfo color{};
-            color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-            color.imageView = target.color.view;
-            color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-            color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            std::array<VkRenderingAttachmentInfo, 2> colors{color, color};
-            colors[1].imageView = target.velocity.view;
-            VkRenderingInfo ri{};
-            ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-            ri.renderArea = {{0, 0}, target.extent};
-            ri.layerCount = 1;
-            ri.viewMask = target.format.view_mask();
-            ri.colorAttachmentCount = target.format.has_velocity() ? 2 : 1;
-            ri.pColorAttachments = colors.data();
-            vkCmdBeginRendering(c.cmd, &ri);
-            const VkViewport vp{0.0F,
-                                0.0F,
-                                static_cast<float>(target.extent.width),
-                                static_cast<float>(target.extent.height),
-                                0.0F,
-                                1.0F};
-            const VkRect2D sc{{0, 0}, target.extent};
-            vkCmdSetViewport(c.cmd, 0, 1, &vp);
-            vkCmdSetScissor(c.cmd, 0, 1, &sc);
-            const VkDescriptorSet sets[] = {frame_set, set_};
-            vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe_);
-            vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0,
-                                    nullptr);
-            const gpu::ResolvePush push{static_cast<std::int32_t>(target.format.samples)};
-            vkCmdPushConstants(c.cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-            vkCmdDraw(c.cmd, 3, 1, 0, 0);
-            ++c.draws;
-            vkCmdEndRendering(c.cmd);
-        });
+    graph.add_pass("resolve", std::move(uses), [this, frame_set, &target](PassContext& c) {
+        if (pipe_ == VK_NULL_HANDLE) {
+            return;
+        }
+        VkRenderingAttachmentInfo color{};
+        color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        color.imageView = target.color.view;
+        color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        std::array<VkRenderingAttachmentInfo, 2> colors{color, color};
+        colors[1].imageView = target.velocity.view;
+        VkRenderingInfo ri{};
+        ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        ri.renderArea = {{0, 0}, target.extent};
+        ri.layerCount = 1;
+        ri.viewMask = target.format.view_mask();
+        ri.colorAttachmentCount = target.format.has_velocity() ? 2 : 1;
+        ri.pColorAttachments = colors.data();
+        vkCmdBeginRendering(c.cmd, &ri);
+        const VkViewport vp{0.0F,
+                            0.0F,
+                            static_cast<float>(target.extent.width),
+                            static_cast<float>(target.extent.height),
+                            0.0F,
+                            1.0F};
+        const VkRect2D sc{{0, 0}, target.extent};
+        vkCmdSetViewport(c.cmd, 0, 1, &vp);
+        vkCmdSetScissor(c.cmd, 0, 1, &sc);
+        const VkDescriptorSet sets[] = {frame_set, set_};
+        vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe_);
+        vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0,
+                                nullptr);
+        const gpu::ResolvePush push{static_cast<std::int32_t>(target.format.samples)};
+        vkCmdPushConstants(c.cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+        vkCmdDraw(c.cmd, 3, 1, 0, 0);
+        ++c.draws;
+        vkCmdEndRendering(c.cmd);
+    });
 }
 
 }  // namespace viper::render

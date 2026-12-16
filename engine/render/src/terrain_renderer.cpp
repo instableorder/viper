@@ -703,14 +703,15 @@ void TerrainRenderer::build_backdrop(const terrain::Theatre& th, std::uint32_t r
 }
 
 void TerrainRenderer::draw_backdrop(PassContext& ctx, VkPipelineLayout layout,
-                                    const sim::Vec3& ref_eye) const {
+                                    const sim::Vec3& ref_eye, std::uint32_t material) const {
     if (backdrop_index_count_ == 0) {
         return;
     }
     const VkDeviceSize zero = 0;
     vkCmdBindVertexBuffers(ctx.cmd, 0, 1, &backdrop_vertices_.buffer, &zero);
     vkCmdBindIndexBuffer(ctx.cmd, backdrop_indices_.buffer, 0, VK_INDEX_TYPE_UINT32);
-    const float4 push = to_float4(backdrop_origin_ - ref_eye, 0.0F);
+    // w: the material (backdrop.frag), where the nodes put their texture layer.
+    const float4 push = to_float4(backdrop_origin_ - ref_eye, static_cast<float>(material));
     vkCmdPushConstants(ctx.cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
     vkCmdDrawIndexed(ctx.cmd, backdrop_index_count_, 1, 0, 0, 0);
     ++ctx.draws;

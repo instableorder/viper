@@ -51,7 +51,7 @@ private:
     struct Pipes {
         VkFormat format = VK_FORMAT_UNDEFINED;
         VkPipeline picture = VK_NULL_HANDLE;  // the picture
-        VkPipeline debug = VK_NULL_HANDLE;  // debug views
+        VkPipeline debug = VK_NULL_HANDLE;    // debug views
     };
     std::vector<Pipes> pipes_;  // by output format
 };

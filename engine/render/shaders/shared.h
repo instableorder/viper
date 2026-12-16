@@ -104,6 +104,22 @@ struct ExposurePush {
     float pad;
 };
 
+// Fixed samplers of the material table (set 2 binding 1).
+#define VIPER_SAMPLER_LINEAR_REPEAT 0  // trilinear, anisotropic where available
+#define VIPER_SAMPLER_LINEAR_CLAMP 1
+#define VIPER_SAMPLER_NEAREST_CLAMP 2
+#define VIPER_SAMPLER_COUNT 3
+
+// One material record (set 2 binding 2, std430), by index. Texture fields
+// are slots of the table's texture array, -1 for none.
+struct Material {
+    vec4 base_color;  // rgb albedo (multiplies the albedo texture), a unused
+    int albedo;       // texture slot
+    int normal;       // texture slot (tangent-space normal map)
+    int sampler_id;   // VIPER_SAMPLER_*
+    float pad;
+};
+
 #ifdef __cplusplus
 }  // namespace viper::render::gpu
 #endif

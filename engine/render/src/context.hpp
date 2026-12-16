@@ -13,6 +13,7 @@
 #include <viper/render/graph.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -56,8 +57,7 @@ struct TargetFormat {
     // Write masks to go with color_formats(): `writes_velocity` false for
     // pipelines that leave the velocity target alone (the static world).
     [[nodiscard]] std::vector<VkColorComponentFlags> write_masks(bool writes_velocity) const {
-        constexpr VkColorComponentFlags kAll = VK_COLOR_COMPONENT_R_BIT |
-                                               VK_COLOR_COMPONENT_G_BIT |
+        constexpr VkColorComponentFlags kAll = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                                                VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
         if (!has_velocity()) {
             return {kAll};
@@ -74,6 +74,12 @@ struct TargetFormat {
 // Logs a failed Vulkan call; true on success.
 bool vk_ok(VkResult r, std::string_view what);
 
+class MaterialTable;
+
+// Albedo of the ground beyond the theatre: the backdrop's material and the
+// sphere the atmosphere tables see below the horizon (until backdrop data).
+inline constexpr float kGroundAlbedo[3] = {0.35F, 0.30F, 0.24F};
+
 class RenderContext {
 public:
     explicit RenderContext(Gpu& gpu);
@@ -88,16 +94,20 @@ public:
     [[nodiscard]] VkDevice device() const noexcept { return gpu_.device(); }
     [[nodiscard]] VkDescriptorSetLayout frame_layout() const noexcept { return frame_layout_; }
     [[nodiscard]] VkSampler linear_clamp() const noexcept { return linear_clamp_; }
+    // The bindless material table (set 2 of pipelines that ask for it).
+    [[nodiscard]] MaterialTable& materials() const noexcept { return *materials_; }
 
     // A descriptor set from the shared pool (freed with the pool).
     [[nodiscard]] VkDescriptorSet allocate(VkDescriptorSetLayout layout);
-    // Pipeline layout {frame set, `feature` set (may be null)} with the
-    // common push constant range.
-    [[nodiscard]] VkPipelineLayout pipeline_layout(VkDescriptorSetLayout feature);
+    // Pipeline layout {frame set, `feature` set (may be null), and with
+    // `materials` the material table} with the common push constant range.
+    [[nodiscard]] VkPipelineLayout pipeline_layout(VkDescriptorSetLayout feature,
+                                                   bool materials = false);
 
 private:
     Gpu& gpu_;
     bool ok_ = false;
+    std::unique_ptr<MaterialTable> materials_;
     VkDescriptorSetLayout frame_layout_ = VK_NULL_HANDLE;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     VkSampler linear_clamp_ = VK_NULL_HANDLE;

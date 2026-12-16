@@ -8,6 +8,7 @@ add_library(viper_render STATIC
   src/debug_ui.cpp
   src/exposure.cpp
   src/gpu.cpp
+  src/material_table.cpp
   src/graph.cpp
   src/hud_pass.cpp
   src/renderer.cpp
