@@ -903,12 +903,15 @@ std::uint32_t TerrainRenderer::take_slot() {
     return s;
 }
 
-void TerrainRenderer::upload(VkCommandBuffer cmd, Buffer& staging, VkDeviceSize& offset) {
+bool TerrainRenderer::prepare_upload(Buffer& staging) {
     VIPER_PROFILE_ZONE("terrain.upload");
     stats_.uploaded_this_frame = 0;
+    copies_.clear();
+    staging_ = &staging;
     if (!ok_) {
-        return;
+        return false;
     }
+    VkDeviceSize offset = 0;
     std::vector<std::unique_ptr<NodeData>> ready;
     {
         std::lock_guard lock{mutex_};
@@ -917,12 +920,7 @@ void TerrainRenderer::upload(VkCommandBuffer cmd, Buffer& staging, VkDeviceSize&
                   std::back_inserter(ready));
         done_.erase(done_.begin(), done_.begin() + static_cast<std::ptrdiff_t>(n));
     }
-    struct Copy {
-        std::uint32_t slot;
-        VkDeviceSize vtx;
-        VkDeviceSize tex;
-    };
-    std::vector<Copy> copies;
+    std::vector<Copy>& copies = copies_;
     std::vector<std::unique_ptr<NodeData>> later;
     const VkDeviceSize vbytes = VkDeviceSize{kVertices} * sizeof(Vertex);
     for (auto& d : ready) {
@@ -973,9 +971,17 @@ void TerrainRenderer::upload(VkCommandBuffer cmd, Buffer& staging, VkDeviceSize&
             done_.push_back(std::move(d));
         }
     }
-    if (copies.empty()) {
+    stats_.uploaded_this_frame = static_cast<std::uint32_t>(copies.size());
+    return !copies.empty();
+}
+
+void TerrainRenderer::record_upload(VkCommandBuffer cmd) {
+    if (copies_.empty() || staging_ == nullptr) {
         return;
     }
+    const std::vector<Copy>& copies = copies_;
+    const Buffer& staging = *staging_;
+    const VkDeviceSize vbytes = VkDeviceSize{kVertices} * sizeof(Vertex);
     std::vector<VkImageMemoryBarrier2> to_dst;
     std::vector<VkImageMemoryBarrier2> to_read;
     for (const Copy& c : copies) {
@@ -1000,15 +1006,8 @@ void TerrainRenderer::upload(VkCommandBuffer cmd, Buffer& staging, VkDeviceSize&
         b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         to_read.push_back(b);
     }
-    VkMemoryBarrier2 war{};
-    war.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-    war.srcStageMask = VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT;
-    war.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-    war.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
     VkDependencyInfo dep{};
     dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-    dep.memoryBarrierCount = 1;
-    dep.pMemoryBarriers = &war;
     dep.imageMemoryBarrierCount = static_cast<std::uint32_t>(to_dst.size());
     dep.pImageMemoryBarriers = to_dst.data();
     vkCmdPipelineBarrier2(cmd, &dep);
@@ -1029,17 +1028,10 @@ void TerrainRenderer::upload(VkCommandBuffer cmd, Buffer& staging, VkDeviceSize&
                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kTexMips, regions.data());
     }
 
-    VkMemoryBarrier2 raw{};
-    raw.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-    raw.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-    raw.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    raw.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT;
-    raw.dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT;
-    dep.pMemoryBarriers = &raw;
     dep.imageMemoryBarrierCount = static_cast<std::uint32_t>(to_read.size());
     dep.pImageMemoryBarriers = to_read.data();
     vkCmdPipelineBarrier2(cmd, &dep);
-    stats_.uploaded_this_frame = static_cast<std::uint32_t>(copies.size());
+    copies_.clear();
 }
 
 void TerrainRenderer::draw(PassContext& ctx, VkPipelineLayout layout,

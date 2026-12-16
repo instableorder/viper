@@ -102,9 +102,13 @@ public:
 
     // Choose the nodes to draw for these views and queue what is missing.
     void update(std::span<const CullView> views);
-    // Copy finished nodes to the GPU (records copies and their barriers).
-    // `staging` is host-visible; `offset` advances.
-    void upload(VkCommandBuffer cmd, Buffer& staging, VkDeviceSize& offset);
+    // Take finished nodes into `staging` (host-visible) and make them
+    // resident; true if there is anything to copy this frame.
+    bool prepare_upload(Buffer& staging);
+    // Record the copies prepare_upload() staged. The vertex buffer's
+    // barriers come from the render graph (the upload pass declares it);
+    // the albedo layers, one per node, get their own here.
+    void record_upload(VkCommandBuffer cmd);
     // Draw the selected nodes; positions relative to `ref_eye`.
     void draw(PassContext& ctx, VkPipelineLayout layout, const sim::Vec3& ref_eye) const;
     // Draw the backdrop: the ground around the theatre out to the horizon
@@ -112,6 +116,7 @@ public:
     void draw_backdrop(PassContext& ctx, VkPipelineLayout layout, const sim::Vec3& ref_eye,
                        std::uint32_t material) const;
 
+    [[nodiscard]] Buffer& vertex_buffer() noexcept { return vertices_; }
     [[nodiscard]] const Buffer& vertex_buffer() const noexcept { return vertices_; }
     [[nodiscard]] const Buffer& index_buffer() const noexcept { return indices_; }
     [[nodiscard]] std::uint32_t index_count() const noexcept { return index_count_; }
@@ -153,6 +158,13 @@ private:
 
     Buffer vertices_;
     Buffer indices_;
+    struct Copy {
+        std::uint32_t slot;
+        VkDeviceSize vtx;
+        VkDeviceSize tex;
+    };
+    std::vector<Copy> copies_;  // staged by prepare_upload()
+    Buffer* staging_ = nullptr;
     std::uint32_t index_count_ = 0;
     Image albedo_;
 

@@ -24,6 +24,7 @@ public:
 
     [[nodiscard]] bool ok() const noexcept { return ok_; }
     [[nodiscard]] const TerrainRenderer& streamer() const noexcept { return *terrain_; }
+    [[nodiscard]] TerrainRenderer& streamer() noexcept { return *terrain_; }
 
     // Select nodes for these views and queue what is missing.
     void update(std::span<const CullView> views) { terrain_->update(views); }

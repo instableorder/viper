@@ -81,10 +81,14 @@ TerrainPass::~TerrainPass() {
 }
 
 void TerrainPass::add_upload_pass(RenderGraph& graph, std::uint32_t slot) {
-    graph.add_pass("terrain upload", {}, [this, slot](PassContext& c) {
-        VkDeviceSize offset = 0;
-        terrain_->upload(c.cmd, staging_[slot % kFramesInFlight], offset);
-    });
+    Buffer& staging = staging_[slot % kFramesInFlight];
+    if (!terrain_->prepare_upload(staging)) {
+        return;  // nothing new: no pass, no barriers
+    }
+    graph.add_pass("terrain upload", {},
+                   {{&staging, BufferUse::TransferSrc},
+                    {&terrain_->vertex_buffer(), BufferUse::TransferDst}},
+                   [this](PassContext& c) { terrain_->record_upload(c.cmd); });
 }
 
 bool TerrainPass::create_pipelines(const TargetFormat& format) {

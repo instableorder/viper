@@ -130,17 +130,10 @@ void Atmosphere::add_passes(RenderGraph& graph, VkDescriptorSet frame_set, doubl
                        dispatch(c, skyview_pipe_, groups(kSkyviewSize.width, 8),
                                 groups(kSkyviewSize.height, 8));
                    });
-    graph.add_pass(
-        "sky irradiance", {{&skyview_, Use::SampledCompute}}, [this, dispatch](PassContext& c) {
-            // Earlier frames' reads of the coefficients come first.
-            memory_barrier(c.cmd, VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT, VK_ACCESS_2_NONE,
-                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                           VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-            dispatch(c, irradiance_pipe_, 1, 1);
-            memory_barrier(
-                c.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        });
+    // The coefficients are read by the scene's shaders (scene_buffers()).
+    graph.add_pass("sky irradiance", {{&skyview_, Use::SampledCompute}},
+                   {{&irradiance_, BufferUse::StorageWriteCompute}},
+                   [this, dispatch](PassContext& c) { dispatch(c, irradiance_pipe_, 1, 1); });
     graph.add_pass("aerial perspective",
                    {{&transmittance_, Use::SampledCompute},
                     {&multiscatter_, Use::SampledCompute},
@@ -158,6 +151,10 @@ double Atmosphere::aerial_range_km(double eye_height_m) {
         return std::sqrt(std::max(h_km, 0.0) * (2.0 * kBottomRadiusKm + std::max(h_km, 0.0)));
     };
     return std::clamp(horizon(eye_height_m * 1e-3) + horizon(4.5), 150.0, 1200.0);
+}
+
+std::vector<BufferAccess> Atmosphere::scene_buffers() {
+    return {{&irradiance_, BufferUse::StorageReadGraphics}};
 }
 
 std::vector<ImageUse> Atmosphere::scene_uses() {

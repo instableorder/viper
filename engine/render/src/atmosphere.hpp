@@ -44,6 +44,7 @@ public:
     void add_passes(RenderGraph& graph, VkDescriptorSet frame_set, double mie);
     // The tables as read by the scene pass.
     [[nodiscard]] std::vector<ImageUse> scene_uses();
+    [[nodiscard]] std::vector<BufferAccess> scene_buffers();
 
     // False (logged) if a pipeline cannot be built.
 

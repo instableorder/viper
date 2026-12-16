@@ -503,10 +503,14 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     if (velocity) {
         uses.push_back({msaa ? &m.target.velocity_msaa : &m.target.velocity, Use::ColorWrite});
     }
+    std::vector<BufferAccess> buffers = m.atmosphere.scene_buffers();
+    if (m.terrain) {
+        buffers.push_back({&m.terrain->streamer().vertex_buffer(), BufferUse::Vertex});
+    }
     const bool draw_cockpit = scene.cockpit;
     const VkResolveModeFlagBits depth_resolve = gpu_->depth_resolve_mode();
     graph_->add_pass(
-        "scene", std::move(uses),
+        "scene", std::move(uses), std::move(buffers),
         [&m, set, ext, ref, draw_cockpit, msaa, velocity, depth_resolve](PassContext& c) {
             // With MSAA the scene goes into the multisampled images; the
             // resolve pass averages the colour into the target's after, and
