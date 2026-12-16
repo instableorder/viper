@@ -362,18 +362,19 @@ bool VulkanDevice::create_device() {
                 have12.descriptorBindingPartiallyBound == VK_TRUE &&
                 have12.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE &&
                 have12.shaderSampledImageArrayNonUniformIndexing == VK_TRUE;
-    VkPhysicalDeviceVulkan12Features f12{};
-    f12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    f12.pNext = &f13;
-    if (bindless_) {
-        f12.runtimeDescriptorArray = VK_TRUE;
-        f12.descriptorBindingPartiallyBound = VK_TRUE;
-        f12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
-        f12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
-    }
+    // The separate descriptor indexing structure, not Vulkan12Features: an
+    // OpenXR runtime may add its own 1.2 structures (Monado adds timeline
+    // semaphores), which may not sit beside Vulkan12Features.
+    VkPhysicalDeviceDescriptorIndexingFeatures fdi{};
+    fdi.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+    fdi.pNext = &f13;
+    fdi.runtimeDescriptorArray = VK_TRUE;
+    fdi.descriptorBindingPartiallyBound = VK_TRUE;
+    fdi.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+    fdi.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
     VkPhysicalDeviceVulkan11Features f11{};
     f11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
-    f11.pNext = &f12;
+    f11.pNext = bindless_ ? static_cast<void*>(&fdi) : static_cast<void*>(&f13);
     f11.multiview = VK_TRUE;
     VkPhysicalDeviceFeatures2 f2{};
     f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
