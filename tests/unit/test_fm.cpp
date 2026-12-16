@@ -224,6 +224,12 @@ VIPER_TEST("fm: 11 deg approach") {
                     f.fd.alpha_deg, f.jet.gear_position());
         CHECK(kcas > 135.0 && kcas < 180.0);
         CHECK(f.fd.alpha_deg > 9.0 && f.fd.alpha_deg < 13.5);
+        // Public anchor: USAF accident report, Dayton 2017 (F-16D Block 52,
+        // 22,288 lb = 10,110 kg): computed approach speed 150 KCAS on the
+        // 11 deg on-speed AoA (AFMAN 11-2F-16 V3). Scaled to that weight.
+        const double kcas_10110 = kcas * std::sqrt(10110.0 / f.fd.mass);
+        std::printf("  approach scaled to 10,110 kg: %.1f KCAS (report: 150)\n", kcas_10110);
+        CHECK(std::abs(kcas_10110 - 150.0) < 8.0);
     }
 }
 
