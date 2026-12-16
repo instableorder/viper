@@ -1,3 +1,4 @@
+#include <viper/core/dmath.hpp>
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/flight/flight.hpp>
@@ -165,6 +166,8 @@ struct Flight::Tunings {
     sim::TunableHandle roll_trim_rate;
     sim::TunableHandle yaw_trim_rate;
     sim::TunableHandle displacement_stick;
+    sim::TunableHandle wind_from;
+    sim::TunableHandle wind_speed;
 };
 
 Flight::Flight(sim::World& world, const std::filesystem::path& data_dir)
@@ -187,6 +190,9 @@ Flight::Flight(sim::World& world, const std::filesystem::path& data_dir)
         t.add({"flight.displacement_stick", 0.0, 0.0, 1.0, "",
                "0: stick reads force (force-sensing sticks, TP-1538); 1: stick moves, skip the "
                "FLCS breakout"});
+    tunings_->wind_from = t.add({"flight.wind_from", 0.0, 0.0, 360.0, "deg",
+                                 "direction the wind blows from, true (steady, all altitudes)"});
+    tunings_->wind_speed = t.add({"flight.wind_speed", 0.0, 0.0, 150.0, "kt", "wind speed"});
 
     world.add_system(sim::RateGroup::Physics, "flight.physics",
                      [this](sim::World& w) { physics(w); });
@@ -198,8 +204,20 @@ Flight::Flight(sim::World& world, const std::filesystem::path& data_dir)
 
 Flight::~Flight() = default;
 
+void Flight::update_wind(const sim::World& world) {
+    constexpr double kRad = 0.017453292519943295;
+    const sim::Tunables& t = world.tunables();
+    const double from = t.get(tunings_->wind_from) * kRad;
+    const double speed = t.get(tunings_->wind_speed) * (1852.0 / 3600.0);
+    // The air moves away from where the wind comes from.
+    atm_.wind_ned = {-speed * core::dm::cos(from), -speed * core::dm::sin(from), 0.0};
+}
+
 void Flight::populate(sim::World& world, const Spawn& spawn) {
     constexpr double kRad = 0.017453292519943295;
+    world.tunables().set(tunings_->wind_from.index, spawn.wind_from_deg);
+    world.tunables().set(tunings_->wind_speed.index, spawn.wind_kt);
+    update_wind(world);
     terrain_ = fm::FlatTerrain{spawn.elevation};
     const bool airborne = spawn.altitude > 0.0;
     if (airborne) {
@@ -229,6 +247,7 @@ void Flight::populate(sim::World& world, const Spawn& spawn) {
 }
 
 void Flight::restore(sim::World& world) {
+    update_wind(world);
     world.ecs().each<FmState>([&](sim::Entity, const FmState& st) {
         terrain_ = fm::FlatTerrain{st.ground_elevation};
         atm_.geoid_undulation = st.geoid_undulation;
@@ -279,6 +298,7 @@ void Flight::physics(sim::World& world) {
     const double roll_rate = t.get(tunings_->roll_trim_rate);
     const double yaw_rate = t.get(tunings_->yaw_trim_rate);
     const bool displacement = t.get(tunings_->displacement_stick) >= 0.5;
+    update_wind(world);
 
     world.ecs().each<PilotControls, FmState>([&](sim::Entity, PilotControls& pc, FmState& st) {
         const auto held = [&](std::size_t a) { return pc.held[a] != 0 ? 1.0 : 0.0; };

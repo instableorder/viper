@@ -34,6 +34,7 @@
 //     --no-terrain         no terrain: flat ground for the jet, sky only
 //     --utc YYYY-MM-DDTHH:MM   date and time for the sun (default 2026-10-15T18:30)
 //     --air LAT,LON,FT,HDG,KT  start in the air (trimmed, gear up) instead of the runway
+//     --wind FROM,KT           steady wind: true direction it blows from, knots
 //     --view LAT,LON,FT,HDG,PITCH  free camera at a fixed place (no cockpit)
 //     --fov DEG            vertical field of view (default 70)
 //     --exposure EV100     fixed exposure value (default: automatic exposure)
@@ -132,6 +133,7 @@ struct Options {
     bool no_terrain = false;
     double utc_days = viper::sim::days_since_j2000(2026, 10, 15, 18.5);
     std::optional<std::array<double, 5>> air;
+    std::array<double, 2> wind{};  // from (deg true), knots
     std::optional<viper::app::FreeCamera> view;
     double fov = 70.0;
     double exposure = 0.0;  // EV100; 0: automatic
@@ -227,6 +229,11 @@ std::optional<Options> parse_args(int argc, char** argv) {
         } else if (a == "--air") {
             o.air = parse_list<5>(value());
             ok = o.air.has_value();
+        } else if (a == "--wind") {
+            const auto v = parse_list<2>(value());
+            ok = v.has_value() && (*v)[0] >= 0.0 && (*v)[0] <= 360.0 && (*v)[1] >= 0.0 &&
+                 (*v)[1] <= 150.0;
+            o.wind = v.value_or(o.wind);
         } else if (a == "--view") {
             const auto v = parse_list<5>(value());
             ok = v.has_value();
@@ -421,6 +428,8 @@ std::string iso_utc(double j2000_days) {
 // in the air with --air.
 flight::Spawn spawn_point(const Options& o, const viper::terrain::EnvironmentService* env) {
     flight::Spawn s;
+    s.wind_from_deg = o.wind[0];
+    s.wind_kt = o.wind[1];
     if (o.air) {
         const auto& a = *o.air;
         s.lat_deg = a[0];

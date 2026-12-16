@@ -118,3 +118,35 @@ VIPER_TEST("sun: elevation at Nellis on the June solstice and the equinox") {
     CHECK(sim::dot(s, ned.north) < 0.0);
     CHECK(std::abs(sim::dot(s, ned.east)) < 0.05);
 }
+
+VIPER_TEST("hud: a crosswind moves the flight path marker sideways, not the airspeed") {
+    const auto fly = [](double wind_kt) {
+        sim::World world{1};
+        flight::Flight f{world, std::filesystem::path(VIPER_DATA_DIR)};
+        flight::Spawn s;
+        s.lat_deg = 36.5;
+        s.lon_deg = -115.5;
+        s.heading_deg = 0.0;
+        s.altitude = 3048.0;
+        s.tas = 240.0 * 1852.0 / 3600.0;
+        s.wind_from_deg = 270.0;  // from the left
+        s.wind_kt = wind_kt;
+        f.populate(world, s);
+        for (int i = 0; i < 400; ++i) {
+            world.step();
+        }
+        return f.view(world);
+    };
+    const flight::JetView calm = fly(0.0);
+    const flight::JetView windy = fly(10.0);
+    // The jet flies in the air mass: same airspeed, alpha and sideslip.
+    CHECK(std::abs(windy.data.tas - calm.data.tas) < 0.05);
+    CHECK(std::abs(windy.data.alpha_deg - calm.data.alpha_deg) < 0.02);
+    CHECK(std::abs(windy.data.beta_deg) < 0.05);
+    // Over the ground it drifts right: atan(10 / 240) = 2.4 degrees.
+    const hud::Frame fc = hud::build(input_from(calm));
+    const hud::Frame fw = hud::build(input_from(windy));
+    CHECK(std::abs(fc.fpm.az) < 0.05);
+    CHECK(std::abs(fw.fpm.az - 2.39) < 0.1);
+    CHECK(std::abs(fw.fpm.el - fc.fpm.el) < 0.05);
+}
