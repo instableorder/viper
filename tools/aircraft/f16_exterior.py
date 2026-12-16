@@ -294,7 +294,8 @@ R_SILL = pchip([(0.0, 0.707), (2.0, 0.72), (2.7, 0.90), (5.6, 0.88),
                 (6.4, 0.74), (7.2, 0.80), (11.0, 0.80), (12.6, 0.74),
                 (13.53, 0.707)])
 # Intake trunk: half-width, bottom, height of the widest line.
-TR_W = pchip([(3.7, 0.725), (4.45, 0.725), (5.5, 0.72), (7.5, 0.71), (10.0, 0.69)])
+# Block 50 wide inlet (front photo of a Shaw jet: about 1.54 m across the lip)
+TR_W = pchip([(3.7, 0.77), (4.45, 0.765), (5.5, 0.74), (7.5, 0.71), (10.0, 0.69)])
 TR_BOT = pchip([(3.7, -1.20), (4.45, -1.15), (6.0, -1.05), (10.4, -0.99)])
 TR_ZMW = pchip([(3.7, -0.76), (4.45, -0.72), (5.5, -0.60), (10.4, -0.55)])
 # Fin base fairing / dorsal fillet: height above the spine, half-width.
@@ -797,7 +798,7 @@ def _build_intake(cg, xs, i_div):
     diverter slot closing in a wedge, lip and duct down to the fan face."""
     nseg = N_CB + 1
     ts = [0.0] + CB_T + [1.0]
-    t_lip = 0.045
+    t_lip = 0.032
 
     def loop_pts(x, d=0.0):
         """22-point closed cowl section, optionally inset by d (duct)."""
@@ -890,7 +891,18 @@ def _build_intake(cg, xs, i_div):
             loop_pts(X_LIP + d, t_lip), sx, dz)
         strip("airframe", loop(f"d{m}"), loop(prev), "intake_inner")
         prev = f"d{m}"
-    cg.face("airframe", loop(prev), "fan_face")
+    # fan face: an inner ring first, so the dark disc has a clean round rim
+    lp = loop(prev)
+    cen = [sum(cg.pos[k][i] for k in lp) / len(lp) for i in range(3)]
+    inner = []
+    for k in lp:
+        q = cg.pos[k]
+        kk = ("fan",) + tuple(k)
+        cg.pos[kk] = (q[0] + 0.04, cen[1] + 0.55 * (q[1] - cen[1]),
+                      cen[2] + 0.55 * (q[2] - cen[2]))
+        inner.append(kk)
+    strip("airframe", inner, lp, "fan_face")
+    cg.face("airframe", inner, "fan_face")
     # crisp splitter plate edge and slot end
     for tag in ("ln",):
         lp = loop(tag)
