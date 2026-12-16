@@ -473,6 +473,14 @@ def lower_half(x, force_trunk=False):
         lc = [lerp2(p, q, mc * g) for p, q in zip(lc_b, lc_t)]
         cbp = [lerp2(p, q, g) for p, q in zip(belly_b, tr)]
         lc[-1] = cbp[0]
+        # Behind the slot the cowl stays a pod under the body for a while:
+        # its flat top stands out to the side of a narrower neck, and the
+        # channel between the two fills in going aft (walk-around stills).
+        if x >= X_DIV - 1e-6 and not force_trunk:
+            ch = 1.0 - smoothstep(X_DIV, X_DIV + 1.4, x)
+            zp = cowl_top_z(X_DIV)
+            lc[3] = lerp2(lc[3], (0.60, zp + 0.01), ch)
+            lc[2] = lerp2(lc[2], (min(w, 0.56), zp + 0.17), ch)
     yb = min(0.04, 0.3 * w + 0.002)
     cbp[-1] = (yb, cbp[-1][1])
     return lc[:-1] + cbp
@@ -870,7 +878,8 @@ def _build_intake(cg, xs, i_div):
             q = tp[j - 1]
             zb = belly[j][1]
             y = max(q[0], 0.035) if j == nt else q[0]
-            cg.pos[("wd", j, side)] = (x_div, y * side, 0.5 * (q[1] + zb))
+            # outside the neck the plate top runs on; inside, the belly does
+            cg.pos[("wd", j, side)] = (x_div, y * side, q[1] if j <= 2 else zb)
     c_r, c_l = rkey(i_div, I_C, 1), rkey(i_div, I_C, -1)
     join = ([c_r] + [("wd", j, 1) for j in range(1, nt + 1)]
             + [("wd", j, -1) for j in range(nt, 0, -1)] + [c_l]
@@ -1872,6 +1881,17 @@ def build_details(root):
     st = prism([(X_LIP + 0.36, zt), (X_LIP + 1.35, zt), (X_LIP + 1.35, zb + 0.06),
                 (X_LIP + 0.72, zb)], -0.016, 0.016)
     geo.append((st[0], st[1], [6] * len(st[1])))
+    # speedbrake fairings: the shelf runs on past the body end as a slab
+    # either side of the nozzle, inboard of the stabilator roots, and closes
+    # in a wedge about mid-nozzle (walk-around stills, rear-quarter photos)
+    x0 = 13.12
+    (_, zu), (_, zl) = edge_points(x0)
+    zm = 0.5 * (zu + zl)
+    for sgn in (1, -1):
+        ya, yb = sorted((0.50 * sgn, (HT_Y0 - 0.04) * sgn))
+        geo.append(prism([(x0, zl - 0.004), (x0, zu + 0.004), (13.72, zu + 0.004),
+                          (14.02, zm + 0.012), (14.02, zm - 0.012),
+                          (13.72, zl - 0.004)], ya, yb))
     # arrestor hook between the ventral fins
     geo.append(rod((11.15, 0, -0.71), (12.95, 0, -0.66), 0.03, 10, mat=2))
     geo.append(prism([(12.90, -0.63), (13.08, -0.64), (13.10, -0.72),
