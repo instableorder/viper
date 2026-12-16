@@ -903,7 +903,7 @@ std::uint32_t TerrainRenderer::take_slot() {
     return s;
 }
 
-bool TerrainRenderer::prepare_upload(Buffer& staging) {
+bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
     VIPER_PROFILE_ZONE("terrain.upload");
     stats_.uploaded_this_frame = 0;
     copies_.clear();
@@ -932,7 +932,7 @@ bool TerrainRenderer::prepare_upload(Buffer& staging) {
             continue;
         }
         const VkDeviceSize need = vbytes + kTexelBytes + 16;
-        if (offset + need > staging.size) {
+        if (offset + need > std::min<VkDeviceSize>(staging.size, max_bytes)) {
             later.push_back(std::move(d));
             continue;
         }

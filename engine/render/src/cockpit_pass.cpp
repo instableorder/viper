@@ -26,15 +26,16 @@ CockpitPass::CockpitPass(RenderContext& ctx) : ctx_(ctx) {
 
 CockpitPass::~CockpitPass() {
     const VkDevice d = ctx_.device();
-    destroy_pipeline(d, opaque_pipe_);
-    destroy_pipeline(d, glass_pipe_);
+    pipes_.destroy_all(ctx_.gpu());
     destroy_layout(d, layout_);
     ctx_.gpu().destroy(vertices_);
 }
 
 bool CockpitPass::create_pipelines(const TargetFormat& format) {
-    ctx_.gpu().destroy_later(opaque_pipe_);
-    ctx_.gpu().destroy_later(glass_pipe_);
+    if (pipes_.contains(format)) {
+        return true;
+    }
+    Pipes pipes;
     GraphicsPipelineDesc p;
     p.vertex = "cockpit.vert";
     p.fragment = "cockpit.frag";
@@ -52,13 +53,31 @@ bool CockpitPass::create_pipelines(const TargetFormat& format) {
     p.attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
                     {1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12},
                     {2, 0, VK_FORMAT_R8G8B8A8_UNORM, 24}};
-    opaque_pipe_ = create_graphics_pipeline(ctx_.gpu(), p);
+    pipes.opaque = create_graphics_pipeline(ctx_.gpu(), p);
     p.depth_write = false;
     p.blend = GraphicsPipelineDesc::Blend::Alpha;
     p.fragment = "cockpit.frag";  // glass leaves the velocity of what is behind it
     p.write_masks = format.write_masks(false);
-    glass_pipe_ = create_graphics_pipeline(ctx_.gpu(), p);
-    return opaque_pipe_ != VK_NULL_HANDLE && glass_pipe_ != VK_NULL_HANDLE;
+    pipes.glass = create_graphics_pipeline(ctx_.gpu(), p);
+    const bool ok = pipes.opaque != VK_NULL_HANDLE && pipes.glass != VK_NULL_HANDLE;
+    pipes_.add(format, pipes);
+    return ok;
+}
+
+void CockpitPass::retain_pipelines(std::span<const TargetFormat> used) {
+    pipes_.retain(ctx_.gpu(), used);
+}
+
+void CockpitPass::extract(const Scene& scene, std::span<const CullView> /*cull*/,
+                          std::uint32_t /*slot*/) {
+    visible_ = scene.cockpit;
+}
+
+void CockpitPass::scene_uses(std::vector<ImageUse>& /*images*/,
+                             std::vector<BufferAccess>& buffers) {
+    if (visible_) {
+        buffers.push_back({&vertices_, BufferUse::Vertex});
+    }
 }
 
 void CockpitPass::draw(PassContext& ctx, VkDescriptorSet frame_set, VkPipeline pipe,
@@ -76,12 +95,13 @@ void CockpitPass::draw(PassContext& ctx, VkDescriptorSet frame_set, VkPipeline p
     ctx.triangles += count / 3;
 }
 
-void CockpitPass::draw_opaque(PassContext& ctx, VkDescriptorSet frame_set) const {
-    draw(ctx, frame_set, opaque_pipe_, 0, opaque_count_);
-}
-
-void CockpitPass::draw_glass(PassContext& ctx, VkDescriptorSet frame_set) const {
-    draw(ctx, frame_set, glass_pipe_, opaque_count_, glass_count_);
+void CockpitPass::draw_scene(PassContext& pass, const ViewContext& view) const {
+    const Pipes* p = pipes_.find(view.target.format);
+    if (!visible_ || p == nullptr) {
+        return;
+    }
+    draw(pass, view.frame_set, p->opaque, 0, opaque_count_);
+    draw(pass, view.frame_set, p->glass, opaque_count_, glass_count_);
 }
 
 }  // namespace viper::render

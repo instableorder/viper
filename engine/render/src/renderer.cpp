@@ -6,6 +6,7 @@
 #include "cockpit_pass.hpp"
 #include "context.hpp"
 #include "exposure.hpp"
+#include "feature.hpp"
 #include "hud_pass.hpp"
 #include "resolve_pass.hpp"
 #include "screenshot.hpp"
@@ -24,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <optional>
 
 namespace viper::render {
@@ -129,6 +131,24 @@ std::optional<DebugView> parse_debug_view(std::string_view name) noexcept {
     return std::nullopt;
 }
 
+// One view's GPU state (R1): its scene target, the sets that read it, its
+// frame sets (uniforms: its cameras), and for views beyond the main one the
+// image it is tonemapped into, as the UI's texture. Kept by name across
+// frames; a view that leaves the scene is retired (deferred destruction).
+struct ViewState {
+    std::string name;
+    ViewTarget target;
+    VkDescriptorSet resolve_source = VK_NULL_HANDLE;
+    VkDescriptorSet tonemap_source = VK_NULL_HANDLE;
+    std::array<Buffer, kFramesInFlight> uniforms{};
+    std::array<VkDescriptorSet, kFramesInFlight> sets{};  // frame set (set 0) per slot
+    Image output;                                         // extra views only
+    std::uint64_t ui_texture = 0;
+    std::uint64_t last_drawn_ns = 0;
+    bool drawn_once = false;
+    sim::Vec3 ref_eye{};  // its first camera: positions on the GPU are relative to it
+};
+
 // Declared in order of construction; destroyed in reverse, the context last.
 struct Renderer::Modules {
     explicit Modules(Gpu& gpu)
@@ -139,7 +159,8 @@ struct Renderer::Modules {
           cockpit(ctx),
           resolve(ctx),
           tonemap(ctx),
-          screenshot(gpu) {}
+          screenshot(gpu),
+          view_shot(gpu) {}
 
     RenderContext ctx;
     Atmosphere atmosphere;
@@ -149,10 +170,25 @@ struct Renderer::Modules {
     ResolvePass resolve;
     TonemapPass tonemap;
     Screenshot screenshot;
+    Screenshot view_shot;  // an extra view's picture
+    std::string view_shot_name;
     std::unique_ptr<TerrainPass> terrain;  // null without a theatre
     std::unique_ptr<UiLayer> ui;
-    ViewTarget target;
-    std::optional<TargetFormat> pipelines;  // what the scene pipelines were built for
+    // The features in the order they draw (R2): adding one is one line here.
+    std::vector<Feature*> features;
+    std::vector<ViewState> views;            // [0] is the main view
+    std::vector<TargetFormat> formats;       // what the scene pipelines were built for
+    const Image* main_hud_source = nullptr;  // target the HUD and exposure sets read
+
+    void list_features() {
+        features.clear();
+        if (terrain) {
+            features.push_back(terrain.get());
+        }
+        features.push_back(&atmosphere);  // the sky, where the terrain left depth cleared
+        features.push_back(&cockpit);     // then the cockpit, its combiner glass last
+        features.push_back(&hud);         // on the output
+    }
 };
 
 Renderer::Renderer(platform::Window& window, platform::VulkanDevice& device,
@@ -184,11 +220,11 @@ Renderer::Renderer(platform::Window& window, platform::VulkanDevice& device,
         VIPER_LOG_WARN("render", "no terrain: {}",
                        options_.theatre.empty() ? "no theatre given" : "theatre failed to load");
     }
+    m_->list_features();
     if (!create_frames()) {
         return;
     }
-    if (!m_->tonemap.create_pipelines(swapchain_.format()) ||
-        !m_->hud.create_pipelines(swapchain_.format())) {
+    if (!create_output_pipelines(swapchain_.format())) {
         VIPER_LOG_ERROR("render", "cannot build the output pipelines");
         return;
     }
@@ -229,25 +265,6 @@ bool Renderer::create_frames() {
             !vk_ok(vkCreateSemaphore(d, &sci, nullptr, &f.image_acquired), "vkCreateSemaphore")) {
             return false;
         }
-        f.uniforms = gpu_->create_buffer(sizeof(FrameUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                                         true, "frame uniforms");
-        f.set = m_->ctx.allocate(m_->ctx.frame_layout());
-        if (f.uniforms.buffer == VK_NULL_HANDLE || f.set == VK_NULL_HANDLE) {
-            return false;
-        }
-        const Atmosphere& a = m_->atmosphere;
-        const VkSampler s = m_->ctx.linear_clamp();
-        constexpr VkImageLayout kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        constexpr VkDescriptorType kSampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        DescriptorWriter()
-            .buffer(kFrameUniforms, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, f.uniforms)
-            .image(kTransmittanceLut, kSampled, a.transmittance().view, kRead, s)
-            .image(kMultiscatterLut, kSampled, a.multiscatter().view, kRead, s)
-            .image(kSkyviewLut, kSampled, a.skyview().view, kRead, s)
-            .image(kAerialLut, kSampled, a.aerial().view, kRead, s)
-            .buffer(kExposureBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_->exposure.buffer())
-            .buffer(kSkyIrradianceBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, a.sky_irradiance())
-            .write(d, f.set);
     }
     return true;
 }
@@ -259,11 +276,12 @@ Renderer::~Renderer() {
     vkDeviceWaitIdle(dev_.device());
     const VkDevice d = dev_.device();
     if (m_) {
-        m_->ui.reset();  // ImGui first: it holds swapchain-format pipelines
-        destroy_view_target(*gpu_, m_->target);
-        for (Frame& f : frames_) {
-            gpu_->destroy(f.uniforms);
+        for (ViewState& v : m_->views) {
+            retire_view(v);
         }
+        m_->views.clear();
+        gpu_->flush_deferred();  // the device is idle: the views' UI textures go now
+        m_->ui.reset();          // ImGui first: it holds swapchain-format pipelines
         m_.reset();
     }
     for (Frame& f : frames_) {
@@ -292,7 +310,14 @@ void Renderer::request_screenshot(const std::filesystem::path& png) {
 }
 
 bool Renderer::screenshot_pending() const noexcept {
-    return m_ && m_->screenshot.pending();
+    return m_ && (m_->screenshot.pending() || m_->view_shot.pending());
+}
+
+void Renderer::request_view_screenshot(std::string_view view, const std::filesystem::path& png) {
+    if (m_) {
+        m_->view_shot_name = std::string{view};
+        m_->view_shot.request(png);
+    }
 }
 
 void Renderer::fail(std::string_view what) {
@@ -327,8 +352,7 @@ bool Renderer::rebuild_swapchain() {
     }
     m_->ui->swapchain_rebuilt(swapchain_);
     // Kept per output format: a resize builds nothing new.
-    if (!m_->tonemap.create_pipelines(swapchain_.format()) ||
-        !m_->hud.create_pipelines(swapchain_.format())) {
+    if (!create_output_pipelines(swapchain_.format())) {
         fail("cannot build the output pipelines");
         return false;
     }
@@ -355,6 +379,7 @@ bool Renderer::begin_frame(bool headset) {
     vkWaitForFences(d, 1, &f.in_flight, VK_TRUE, UINT64_MAX);
     gpu_->begin_frame();  // destroys what the frames before were the last to use
     m_->screenshot.finish(frame_index_);
+    m_->view_shot.finish(frame_index_);
 
     // With the headset setting the pace, take a window image only if one is
     // free now (timeout 0): a 60 Hz window must not hold back a 90 Hz headset.
@@ -385,226 +410,465 @@ bool Renderer::begin_frame(bool headset) {
     return true;
 }
 
+bool Renderer::create_output_pipelines(VkFormat format) {
+    if (!m_->tonemap.create_pipelines(format)) {
+        return false;
+    }
+    return std::all_of(m_->features.begin(), m_->features.end(),
+                       [format](Feature* f) { return f->create_output_pipelines(format); });
+}
+
+bool Renderer::create_view_sets(ViewState& v) {
+    const Atmosphere& a = m_->atmosphere;
+    const VkSampler s = m_->ctx.linear_clamp();
+    constexpr VkImageLayout kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    constexpr VkDescriptorType kSampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    for (std::uint32_t i = 0; i < kFramesInFlight; ++i) {
+        v.uniforms[i] =
+            gpu_->create_buffer(sizeof(FrameUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true,
+                                std::format("frame uniforms ({})", v.name));
+        v.sets[i] = m_->ctx.allocate(m_->ctx.frame_layout());
+        if (v.uniforms[i].buffer == VK_NULL_HANDLE || v.sets[i] == VK_NULL_HANDLE) {
+            return false;
+        }
+        DescriptorWriter()
+            .buffer(kFrameUniforms, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, v.uniforms[i])
+            .image(kTransmittanceLut, kSampled, a.transmittance().view, kRead, s)
+            .image(kMultiscatterLut, kSampled, a.multiscatter().view, kRead, s)
+            .image(kSkyviewLut, kSampled, a.skyview().view, kRead, s)
+            .image(kAerialLut, kSampled, a.aerial().view, kRead, s)
+            .buffer(kExposureBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_->exposure.buffer())
+            .buffer(kSkyIrradianceBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, a.sky_irradiance())
+            .write(dev_.device(), v.sets[i]);
+    }
+    return true;
+}
+
+void Renderer::retire_target(ViewState& v) {
+    m_->ctx.free_later(v.resolve_source);
+    m_->ctx.free_later(v.tonemap_source);
+    destroy_view_target(*gpu_, v.target);
+}
+
+void Renderer::retire_view(ViewState& v) {
+    retire_target(v);
+    for (std::uint32_t i = 0; i < kFramesInFlight; ++i) {
+        gpu_->destroy_later(v.uniforms[i]);
+        m_->ctx.free_later(v.sets[i]);
+    }
+    if (v.ui_texture != 0 && m_->ui) {
+        m_->ui->remove_texture_later(*gpu_, v.ui_texture);
+        v.ui_texture = 0;
+    }
+    gpu_->destroy_later(v.output);
+}
+
+// The views drawn this frame, in order: the main view, then each extra view
+// that is due (its rate). Their states are found or made by name; extra
+// views no longer in the scene are retired.
 void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const EyeOutput> eyes) {
     Modules& m = *m_;
-    Frame& f = frames_[frame_index_];
-    const VkDescriptorSet set = f.set;
     const RenderSettings& rs = scene.settings;
     const bool vr = eyes.size() == 2 && scene.views.size() >= 2;
+    const std::uint64_t now_ns = platform::monotonic_ns();
 
-    // --- scene target and pipelines ------------------------------------------------------
-    TargetFormat format;
-    format.views =
+    // --- the views and their formats ------------------------------------------------------
+    struct Drawn {
+        ViewState* state;
+        std::vector<SceneView> cameras;
+        FeatureMask features;
+        VkExtent2D extent;  // scene target
+        TargetFormat format;
+        const ViewSpec* spec;  // null for the main view
+    };
+    TargetFormat main_format;
+    main_format.views =
         vr ? 2U
            : static_cast<std::uint32_t>(std::clamp<std::size_t>(scene.views.size(), 1, kMaxViews));
-    format.samples = supported_samples(*gpu_, rs.msaa);
+    main_format.samples = supported_samples(*gpu_, rs.msaa);
     // The velocity target needs its own write mask (independentBlend, on
     // every desktop GPU); without it there is no velocity.
     if ((rs.velocity || rs.debug_view == DebugView::Velocity) && gpu_->independent_blend()) {
-        format.velocity = VK_FORMAT_R16G16_SFLOAT;
+        main_format.velocity = VK_FORMAT_R16G16_SFLOAT;
     }
-    const VkExtent2D ext = scaled(vr ? eyes[0].extent : swapchain_.extent(), rs.render_scale);
-    if (!m.target.valid() || m.target.extent.width != ext.width ||
-        m.target.extent.height != ext.height || !(m.target.format == format)) {
-        // The modules' descriptor sets that read the target are rewritten
-        // below: the other frame in flight must be done with them.
-        wait_other_frames();
-        destroy_view_target(*gpu_, m.target);
-        m.target = create_view_target(*gpu_, ext, format);
-        m.tonemap.set_source(m.target);
-        m.resolve.set_source(m.target);
-        m.exposure.set_source(m.target);
-        m.hud.set_source(m.target);
+    if (m.views.empty() || m.views[0].name != "main") {
+        m.views.insert(m.views.begin(), ViewState{});
+        m.views[0].name = "main";
+        if (!create_view_sets(m.views[0])) {
+            fail("cannot create the main view's frame sets");
+            return;
+        }
     }
-    if (!m.target.valid()) {
-        fail("cannot create the scene target");
-        return;
+    // Extra views: keep the ones still in the scene, make the new ones.
+    for (std::size_t i = 1; i < m.views.size();) {
+        const bool wanted =
+            std::any_of(scene.extra_views.begin(), scene.extra_views.end(),
+                        [&](const ViewSpec& s) { return s.name == m.views[i].name; });
+        if (wanted) {
+            ++i;
+            continue;
+        }
+        retire_view(m.views[i]);
+        m.views.erase(m.views.begin() + static_cast<std::ptrdiff_t>(i));
     }
-    if (!m.pipelines || !(*m.pipelines == format)) {
-        // Only when the formats change (MSAA, view count), never on a resize;
-        // the old pipelines are destroyed once the frames in flight are done.
-        const bool built = m.atmosphere.create_pipelines(format) &&
-                           m.cockpit.create_pipelines(format) &&
-                           m.resolve.create_pipelines(format) &&
-                           (!m.terrain || m.terrain->create_pipelines(format));
+    std::vector<Drawn> drawn;
+    FeatureMask main_features = features::kAll;
+    if (!scene.cockpit) {
+        main_features &= ~features::kCockpit;
+    }
+    drawn.push_back({&m.views[0],
+                     {scene.views.begin(), scene.views.begin() + main_format.views},
+                     main_features,
+                     scaled(vr ? eyes[0].extent : swapchain_.extent(), rs.render_scale),
+                     main_format,
+                     nullptr});
+    for (const ViewSpec& spec : scene.extra_views) {
+        auto it = std::find_if(m.views.begin() + 1, m.views.end(),
+                               [&](const ViewState& v) { return v.name == spec.name; });
+        if (it == m.views.end()) {
+            ViewState v;
+            v.name = spec.name;
+            if (!create_view_sets(v)) {
+                fail("cannot create a view's frame sets");
+                return;
+            }
+            m.views.push_back(std::move(v));
+            it = m.views.end() - 1;
+            drawn[0].state = &m.views[0];  // the vector may have moved
+        }
+        const bool due =
+            !it->drawn_once || spec.rate_hz <= 0.0 ||
+            static_cast<double>(now_ns - it->last_drawn_ns) * 1e-9 >= 1.0 / spec.rate_hz - 0.002;
+        if (!due) {
+            continue;
+        }
+        TargetFormat f = main_format;
+        f.views = 1;
+        f.velocity = VK_FORMAT_UNDEFINED;
+        drawn.push_back({&*it,
+                         {spec.camera},
+                         spec.features & ~features::kHud,  // the HUD is the main view's
+                         scaled(spec.size, spec.quality),
+                         f,
+                         &spec});
+    }
+    // Pointers into m.views are final now.
+    for (Drawn& d : drawn) {
+        if (d.spec == nullptr) {
+            d.state = &m.views[0];
+        } else {
+            d.state = &*std::find_if(m.views.begin(), m.views.end(),
+                                     [&](const ViewState& v) { return v.name == d.spec->name; });
+        }
+    }
+
+    // --- pipelines: only when the set of formats changes (never on a resize) ---------------
+    std::vector<TargetFormat> formats;
+    for (const Drawn& d : drawn) {
+        if (std::find(formats.begin(), formats.end(), d.format) == formats.end()) {
+            formats.push_back(d.format);
+        }
+    }
+    for (const TargetFormat& f : formats) {
+        if (std::find(m.formats.begin(), m.formats.end(), f) != m.formats.end()) {
+            continue;
+        }
+        bool built = m.resolve.create_pipelines(f);
+        for (Feature* feature : m.features) {
+            built = feature->create_pipelines(f) && built;
+        }
         if (!built) {
             fail("cannot build the scene pipelines");
             return;
         }
-        m.pipelines = format;
+        m.formats.push_back(f);
         ++pipeline_builds_;
     }
-    const std::uint32_t views = format.views;
+    if (m.formats.size() > formats.size()) {
+        // A format no view uses (MSAA or a view count changed): its
+        // pipelines go once the frames in flight are done with them.
+        m.formats = formats;
+        m.resolve.retain_pipelines(formats);
+        for (Feature* feature : m.features) {
+            feature->retain_pipelines(formats);
+        }
+    }
 
-    // --- uniforms ----------------------------------------------------------------------
-    FrameUniforms u{};
-    const sim::Vec3 ref = scene.views[0].eye;
+    // --- targets -------------------------------------------------------------------------
+    for (Drawn& d : drawn) {
+        ViewState& v = *d.state;
+        if (v.target.valid() && v.target.extent.width == d.extent.width &&
+            v.target.extent.height == d.extent.height && v.target.format == d.format) {
+            continue;
+        }
+        if (d.spec == nullptr) {
+            // The HUD's and exposure's sets read the main target: the other
+            // frame in flight must be done with them before they change.
+            wait_other_frames();
+        }
+        retire_target(v);
+        v.target = create_view_target(*gpu_, d.extent, d.format);
+        if (!v.target.valid()) {
+            fail("cannot create a view's scene target");
+            return;
+        }
+        for (Image* img : {&v.target.color, &v.target.depth, &v.target.msaa,
+                           &v.target.depth_resolved, &v.target.velocity, &v.target.velocity_msaa}) {
+            if (img->image != VK_NULL_HANDLE && d.spec != nullptr) {
+                img->name = std::format("{} ({})", img->name, v.name);
+            }
+        }
+        v.resolve_source = m.resolve.create_source(v.target);
+        v.tonemap_source = m.tonemap.create_source(v.target);
+        if (v.tonemap_source == VK_NULL_HANDLE) {
+            fail("cannot create a view's descriptor sets");
+            return;
+        }
+        if (d.spec == nullptr) {
+            m.hud.set_source(v.target);
+            m.exposure.set_source(v.target);
+        }
+    }
+    for (Drawn& d : drawn) {
+        if (d.spec == nullptr) {
+            continue;
+        }
+        ViewState& v = *d.state;
+        if (v.output.image != VK_NULL_HANDLE && v.output.extent.width == d.spec->size.width &&
+            v.output.extent.height == d.spec->size.height) {
+            continue;
+        }
+        if (v.ui_texture != 0) {
+            m.ui->remove_texture_later(*gpu_, v.ui_texture);
+            v.ui_texture = 0;
+        }
+        gpu_->destroy_later(v.output);
+        ImageDesc od;
+        od.format = VK_FORMAT_R8G8B8A8_UNORM;
+        od.extent = {std::max(1U, d.spec->size.width), std::max(1U, d.spec->size.height), 1};
+        od.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        v.output = gpu_->create_image(od, std::format("{} output", v.name));
+        if (v.output.image == VK_NULL_HANDLE || !create_output_pipelines(od.format)) {
+            fail("cannot create a view's output image");
+            return;
+        }
+        v.ui_texture = m.ui->add_texture(v.output.view);
+        v.drawn_once = false;
+    }
+
+    // --- uniforms, one frame set per view ---------------------------------------------------
+    // The sky tables and the haze volume are built once, around the main
+    // view's first eye: every view reads them in that frame.
+    const sim::Vec3 shared_ref = scene.views[0].eye;
+    const double eye_h = std::max(sim::geo::to_geodetic(shared_ref).height.si(), 1.0);
     std::vector<CullView> cull;
-    for (std::uint32_t i = 0; i < views; ++i) {
-        const SceneView& v = scene.views[i];
-        const sim::Vec3 offset = v.ecef_to_cam * (ref - v.eye);
-        const float4x4 view = to_float4x4(v.ecef_to_cam, to_float(offset));
-        u.views[i].view_proj = reverse_z_infinite(v.fov, rs.near_plane) * view;
-        u.views[i].cam_to_ecef = to_float4x4(v.ecef_to_cam.transposed());
-        u.views[i].fov = {static_cast<float>(v.fov.left), static_cast<float>(v.fov.right),
-                          static_cast<float>(v.fov.up), static_cast<float>(v.fov.down)};
-        const sim::geo::Geodetic geo = sim::geo::to_geodetic(v.eye);
-        const sim::geo::NedFrame ned = sim::geo::ned_frame(geo.latitude, geo.longitude);
-        u.views[i].eye_up = to_float4(-ned.down, static_cast<float>(geo.height.si()));
-        u.views[i].viewport = {static_cast<float>(ext.width), static_cast<float>(ext.height),
-                               1.0F / static_cast<float>(ext.width),
-                               1.0F / static_cast<float>(ext.height)};
-        cull.push_back({v.eye, v.ecef_to_cam, v.fov,
-                        static_cast<double>(ext.height) / (v.fov.up + v.fov.down)});
+    for (const Drawn& d : drawn) {
+        ViewState& v = *d.state;
+        const VkExtent2D ext = d.extent;
+        FrameUniforms u{};
+        const sim::Vec3 ref = d.cameras[0].eye;
+        v.ref_eye = ref;
+        for (std::uint32_t i = 0; i < d.format.views; ++i) {
+            const SceneView& c = d.cameras[i];
+            const sim::Vec3 offset = c.ecef_to_cam * (ref - c.eye);
+            const float4x4 view = to_float4x4(c.ecef_to_cam, to_float(offset));
+            u.views[i].view_proj = reverse_z_infinite(c.fov, rs.near_plane) * view;
+            u.views[i].cam_to_ecef = to_float4x4(c.ecef_to_cam.transposed());
+            u.views[i].fov = {static_cast<float>(c.fov.left), static_cast<float>(c.fov.right),
+                              static_cast<float>(c.fov.up), static_cast<float>(c.fov.down)};
+            const sim::geo::Geodetic geo = sim::geo::to_geodetic(c.eye);
+            const sim::geo::NedFrame ned = sim::geo::ned_frame(geo.latitude, geo.longitude);
+            u.views[i].eye_up = to_float4(-ned.down, static_cast<float>(geo.height.si()));
+            u.views[i].viewport = {static_cast<float>(ext.width), static_cast<float>(ext.height),
+                                   1.0F / static_cast<float>(ext.width),
+                                   1.0F / static_cast<float>(ext.height)};
+            cull.push_back({c.eye, c.ecef_to_cam, c.fov,
+                            static_cast<double>(ext.height) / (c.fov.up + c.fov.down)});
+        }
+        u.cockpit = to_float4x4(scene.body_to_ecef, to_float(scene.design_eye - ref));
+        u.body_to_ecef = to_float4x4(scene.body_to_ecef);
+        u.sun_dir = to_float4(sim::normalized(scene.sun_dir),
+                              static_cast<float>(std::cos(kSunAngularRadius)));
+        u.sun_illum = {kSunIlluminance, kSunIlluminance, kSunIlluminance, 0.0F};
+        u.atmo = {static_cast<float>(Atmosphere::kBottomRadiusKm),
+                  static_cast<float>(Atmosphere::kTopRadiusKm),
+                  static_cast<float>(Atmosphere::kBottomRadiusKm + eye_h * 1e-3),
+                  static_cast<float>(Atmosphere::aerial_range_km(eye_h))};
+        u.sky_frame = to_float4x4(sky_frame(shared_ref, scene.sun_dir));
+        u.hud_rect = {static_cast<float>(scene.hud_field[0] * kD2R),
+                      static_cast<float>(scene.hud_field[1] * kD2R),
+                      static_cast<float>(scene.hud_field[2] * kD2R),
+                      static_cast<float>(scene.hud_field[3] * kD2R)};
+        // HUD green, written as an already exposed value so its brightness
+        // does not follow the scene's (the pilot sets it with the knob).
+        const auto hud_k = static_cast<float>(rs.hud_brightness);
+        u.hud_color = {0.25F * hud_k, 1.6F * hud_k, 0.45F * hud_k, 0.0F};
+        u.params = {0.0F, static_cast<float>(d.format.views), static_cast<float>(rs.relief),
+                    static_cast<float>(rs.mie)};
+        u.ground_albedo = {kGroundAlbedo[0], kGroundAlbedo[1], kGroundAlbedo[2], 0.0F};
+        std::memcpy(v.uniforms[frame_index_].mapped, &u, sizeof(u));
     }
-    u.cockpit = to_float4x4(scene.body_to_ecef, to_float(scene.design_eye - ref));
-    u.body_to_ecef = to_float4x4(scene.body_to_ecef);
-    u.sun_dir =
-        to_float4(sim::normalized(scene.sun_dir), static_cast<float>(std::cos(kSunAngularRadius)));
-    u.sun_illum = {kSunIlluminance, kSunIlluminance, kSunIlluminance, 0.0F};
-    const double eye_h = std::max(sim::geo::to_geodetic(ref).height.si(), 1.0);
-    u.atmo = {static_cast<float>(Atmosphere::kBottomRadiusKm),
-              static_cast<float>(Atmosphere::kTopRadiusKm),
-              static_cast<float>(Atmosphere::kBottomRadiusKm + eye_h * 1e-3),
-              static_cast<float>(Atmosphere::aerial_range_km(eye_h))};
-    u.sky_frame = to_float4x4(sky_frame(scene.views[0].eye, scene.sun_dir));
-    u.hud_rect = {static_cast<float>(scene.hud_field[0] * kD2R),
-                  static_cast<float>(scene.hud_field[1] * kD2R),
-                  static_cast<float>(scene.hud_field[2] * kD2R),
-                  static_cast<float>(scene.hud_field[3] * kD2R)};
-    // HUD green, written as an already exposed value so its brightness does
-    // not follow the scene's (the pilot sets it with the brightness knob).
-    const auto hud_k = static_cast<float>(rs.hud_brightness);
-    u.hud_color = {0.25F * hud_k, 1.6F * hud_k, 0.45F * hud_k, 0.0F};
-    u.params = {0.0F, static_cast<float>(views), static_cast<float>(rs.relief),
-                static_cast<float>(rs.mie)};
-    u.ground_albedo = {kGroundAlbedo[0], kGroundAlbedo[1], kGroundAlbedo[2], 0.0F};
-    std::memcpy(f.uniforms.mapped, &u, sizeof(u));
+    const VkDescriptorSet main_set = m.views[0].sets[frame_index_];
 
-    m.hud.update(frame_index_, scene.hud);
-    if (m.terrain) {
-        m.terrain->update(cull);
+    // --- 1. extract, 2. prepare: once for all views ----------------------------------------
+    for (Feature* f : m.features) {
+        f->extract(scene, cull, frame_index_);
+    }
+    PrepareContext prep{*graph_, main_set, frame_index_, {}};
+    for (Feature* f : m.features) {
+        f->prepare(prep);
     }
 
-    // --- passes --------------------------------------------------------------------------
-    if (m.terrain) {
-        m.terrain->add_upload_pass(*graph_, frame_index_);
+    // --- 3. each view's passes -------------------------------------------------------------
+    const TonemapPass::DebugView debug{static_cast<int>(rs.debug_view), rs.near_plane};
+    for (const Drawn& d : drawn) {
+        ViewState& v = *d.state;
+        add_view_passes(v, d.features, d.spec != nullptr ? d.spec->name : "main");
+        v.last_drawn_ns = now_ns;
+        v.drawn_once = true;
+        const VkDescriptorSet set = v.sets[frame_index_];
+        if (d.spec != nullptr) {
+            const VkExtent2D out{v.output.extent.width, v.output.extent.height};
+            m.tonemap.add_pass(*graph_, set, v.tonemap_source, v.target, 0, v.output, out,
+                               TonemapPass::DebugView{});
+            if (m.view_shot_name == v.name) {
+                m.view_shot.add_pass(*graph_, v.output, out, true, frame_index_);
+            }
+            continue;
+        }
+        const auto output_features = [&](Image& img, std::uint32_t layer, VkExtent2D extent,
+                                         bool headset) {
+            OutputContext oc{*graph_, set, v.target, layer, img, extent, frame_index_, headset};
+            for (Feature* f : m.features) {
+                if ((d.features & f->bit()) != 0) {
+                    f->add_output_passes(oc);
+                }
+            }
+        };
+        if (vr) {
+            // Each eye: its layer of the scene target, then what is drawn on
+            // the output (the HUD).
+            for (std::uint32_t i = 0; i < 2; ++i) {
+                const EyeOutput& e = eyes[i];
+                if (!create_output_pipelines(e.format)) {
+                    fail("cannot build the pipelines for the headset's images");
+                    return;
+                }
+                Image& img = eyes_[i];
+                img = {};
+                img.image = e.image;
+                img.view = e.view;
+                img.format = e.format;
+                img.extent = {e.extent.width, e.extent.height, 1};
+                img.owned = false;  // layout UNDEFINED: every pixel is drawn again
+                img.name = i == 0 ? "left eye" : "right eye";
+                m.tonemap.add_pass(*graph_, set, v.tonemap_source, v.target, i, img, e.extent,
+                                   debug);
+                output_features(img, i, e.extent, true);
+            }
+            if (swap != nullptr) {
+                add_mirror_pass(*graph_, eyes_[0], *swap, swapchain_.extent());
+            }
+            // OpenXR takes the images back in colour attachment layout.
+            graph_->add_pass("eyes to runtime",
+                             {{&eyes_[0], Use::ColorWrite}, {&eyes_[1], Use::ColorWrite}}, {});
+        } else if (swap != nullptr) {
+            m.tonemap.add_pass(*graph_, set, v.tonemap_source, v.target, 0, *swap,
+                               swapchain_.extent(), debug);
+            output_features(*swap, 0, swapchain_.extent(), false);
+        }
     }
-    m.atmosphere.add_passes(*graph_, set, rs.mie);
+    views_drawn_ = static_cast<std::uint32_t>(drawn.size());
 
-    const bool msaa = m.target.multisampled();
-    const bool velocity = m.target.format.has_velocity();
-    std::vector<ImageUse> uses = m.atmosphere.scene_uses();
-    uses.push_back({msaa ? &m.target.msaa : &m.target.color, Use::ColorWrite});
-    uses.push_back({&m.target.depth, Use::DepthWrite});
+    // Meter the main view for the next frame.
+    ExposureControl ec;
+    ec.dt = last_frame_ns_ != 0 ? static_cast<double>(now_ns - last_frame_ns_) * 1e-9 : 1.0 / 60.0;
+    ec.fixed_ev100 = rs.fixed_ev100;
+    ec.compensation = rs.exposure_compensation;
+    last_frame_ns_ = now_ns;
+    m.exposure.add_pass(*graph_, main_set, m.views[0].target, ec);
+}
+
+// One view's scene pass (its features' draws, in the fixed order) and,
+// with MSAA, its resolve.
+void Renderer::add_view_passes(ViewState& v, FeatureMask mask, std::string_view name) {
+    Modules& m = *m_;
+    ViewTarget& t = v.target;
+    const VkDescriptorSet set = v.sets[frame_index_];
+    const bool msaa = t.multisampled();
+    const bool velocity = t.format.has_velocity();
+    std::vector<ImageUse> uses;
+    std::vector<BufferAccess> buffers;
+    m.atmosphere.table_uses(uses, buffers);  // frame data: every scene pass reads it
+    uses.push_back({msaa ? &t.msaa : &t.color, Use::ColorWrite});
+    uses.push_back({&t.depth, Use::DepthWrite});
     if (msaa) {
-        uses.push_back({&m.target.depth_resolved, Use::ResolveWrite});
+        uses.push_back({&t.depth_resolved, Use::ResolveWrite});
     }
     if (velocity) {
-        uses.push_back({msaa ? &m.target.velocity_msaa : &m.target.velocity, Use::ColorWrite});
+        uses.push_back({msaa ? &t.velocity_msaa : &t.velocity, Use::ColorWrite});
     }
-    std::vector<BufferAccess> buffers = m.atmosphere.scene_buffers();
-    if (m.terrain) {
-        buffers.push_back({&m.terrain->streamer().vertex_buffer(), BufferUse::Vertex});
+    std::vector<Feature*> active;
+    for (Feature* f : m.features) {
+        if ((mask & f->bit()) != 0) {
+            f->scene_uses(uses, buffers);
+            active.push_back(f);
+        }
     }
-    const bool draw_cockpit = scene.cockpit;
     const VkResolveModeFlagBits depth_resolve = gpu_->depth_resolve_mode();
+    const std::string pass_name = name == "main" ? "scene" : std::format("scene ({})", name);
+    const std::uint32_t slot = frame_index_;
     graph_->add_pass(
-        "scene", std::move(uses), std::move(buffers),
-        [&m, set, ext, ref, draw_cockpit, msaa, velocity, depth_resolve](PassContext& c) {
+        pass_name, std::move(uses), std::move(buffers),
+        [this, &t, set, msaa, velocity, depth_resolve, active = std::move(active), slot,
+         ref = v.ref_eye, name = std::string{name}](PassContext& c) {
             // With MSAA the scene goes into the multisampled images; the
             // resolve pass averages the colour into the target's after, and
             // depth is resolved here, at the end of the pass.
+            const VkExtent2D ext = t.extent;
             std::array<VkRenderingAttachmentInfo, 2> colors{};
             VkRenderingAttachmentInfo& color = colors[0];
             color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-            color.imageView = msaa ? m.target.msaa.view : m.target.color.view;
+            color.imageView = msaa ? t.msaa.view : t.color.view;
             color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
             VkRenderingAttachmentInfo& vel = colors[1];
             vel = color;
-            vel.imageView = msaa ? m.target.velocity_msaa.view : m.target.velocity.view;
+            vel.imageView = msaa ? t.velocity_msaa.view : t.velocity.view;
             vel.clearValue.color = {{kVelocityNone, kVelocityNone, 0.0F, 0.0F}};
             VkRenderingAttachmentInfo depth{};
             depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-            depth.imageView = m.target.depth.view;
+            depth.imageView = t.depth.view;
             depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
             depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             depth.storeOp = msaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
             depth.clearValue.depthStencil = {0.0F, 0};  // reverse-Z: 0 is infinitely far
             if (msaa) {
                 depth.resolveMode = depth_resolve;
-                depth.resolveImageView = m.target.depth_resolved.view;
+                depth.resolveImageView = t.depth_resolved.view;
                 depth.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
             }
             VkRenderingInfo ri{};
             ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
             ri.renderArea = {{0, 0}, ext};
             ri.layerCount = 1;
-            ri.viewMask = m.target.format.view_mask();
+            ri.viewMask = t.format.view_mask();
             ri.colorAttachmentCount = velocity ? 2 : 1;
             ri.pColorAttachments = colors.data();
             ri.pDepthAttachment = &depth;
             vkCmdBeginRendering(c.cmd, &ri);
             viewport_scissor(c.cmd, ext);
-            if (m.terrain) {
-                m.terrain->draw(c, set, ref);
-            }
-            m.atmosphere.draw_sky(c, set);  // where the terrain left depth cleared
-            if (draw_cockpit) {
-                // The combiner glass last: where it is seen, it marks the
-                // scene target's alpha for the HUD pass.
-                m.cockpit.draw_opaque(c, set);
-                m.cockpit.draw_glass(c, set);
+            const ViewContext vc{*graph_, name, set, ref, t, slot};
+            for (const Feature* f : active) {
+                f->draw_scene(c, vc);
             }
             vkCmdEndRendering(c.cmd);
         });
-
     if (msaa) {
-        m.resolve.add_pass(*graph_, set, m.target);
+        m.resolve.add_pass(*graph_, set, v.resolve_source, t);
     }
-    const TonemapPass::DebugView debug{static_cast<int>(rs.debug_view), rs.near_plane};
-    if (vr) {
-        // Each eye: its layer of the scene target, then its HUD. The HUD
-        // lines are about as wide in angle as on a 1080p monitor's 70 deg.
-        for (std::uint32_t i = 0; i < 2; ++i) {
-            const EyeOutput& e = eyes[i];
-            if (!m.tonemap.create_pipelines(e.format) || !m.hud.create_pipelines(e.format)) {
-                fail("cannot build the pipelines for the headset's images");
-                return;
-            }
-            Image& img = eyes_[i];
-            img = {};
-            img.image = e.image;
-            img.view = e.view;
-            img.format = e.format;
-            img.extent = {e.extent.width, e.extent.height, 1};
-            img.owned = false;  // layout UNDEFINED: every pixel is drawn again
-            img.name = i == 0 ? "left eye" : "right eye";
-            m.tonemap.add_pass(*graph_, set, m.target, i, img, e.extent, debug);
-            m.hud.add_pass(*graph_, set, frame_index_, m.target, i, img, e.extent,
-                           std::max(0.8F, static_cast<float>(e.extent.height) / 2160.0F));
-        }
-        if (swap != nullptr) {
-            add_mirror_pass(*graph_, eyes_[0], *swap, swapchain_.extent());
-        }
-        // OpenXR takes the images back in colour attachment layout.
-        graph_->add_pass("eyes to runtime",
-                         {{&eyes_[0], Use::ColorWrite}, {&eyes_[1], Use::ColorWrite}}, {});
-    } else if (swap != nullptr) {
-        m.tonemap.add_pass(*graph_, set, m.target, 0, *swap, swapchain_.extent(), debug);
-        m.hud.add_pass(*graph_, set, frame_index_, m.target, 0, *swap, swapchain_.extent(),
-                       std::max(0.8F, static_cast<float>(swapchain_.extent().height) / 1080.0F));
-    }
-    // Meter this frame for the next one.
-    const std::uint64_t now = platform::monotonic_ns();
-    ExposureControl ec;
-    ec.dt = last_frame_ns_ != 0 ? static_cast<double>(now - last_frame_ns_) * 1e-9 : 1.0 / 60.0;
-    ec.fixed_ev100 = rs.fixed_ev100;
-    ec.compensation = rs.exposure_compensation;
-    last_frame_ns_ = now;
-    m.exposure.add_pass(*graph_, set, m.target, ec);
 }
 
 void Renderer::end_frame(const Scene* scene, const std::array<float, 4>& clear_rgba,
@@ -660,7 +924,13 @@ void Renderer::end_frame(const Scene* scene, const std::array<float, 4>& clear_r
     if (window != nullptr) {
         // The screenshot is taken before the UI goes on top.
         m_->screenshot.add_pass(*graph_, swap, ext, swapchain_.transfer_src(), frame_index_);
-        m_->ui->add_pass(*graph_, swap, ext);
+        std::vector<Image*> shown;
+        for (std::size_t i = 1; i < m_->views.size(); ++i) {
+            if (m_->views[i].drawn_once && m_->views[i].output.image != VK_NULL_HANDLE) {
+                shown.push_back(&m_->views[i].output);
+            }
+        }
+        m_->ui->add_pass(*graph_, swap, ext, shown);
         graph_->add_pass("present", {{&swap, Use::Present}}, {});
     } else {
         m_->ui->skip();
@@ -740,6 +1010,18 @@ Renderer::Exposure Renderer::exposure() const noexcept {
 
 std::uint64_t Renderer::gpu_memory_bytes() const noexcept {
     return gpu_->allocated_bytes();
+}
+
+std::uint64_t Renderer::view_texture(std::string_view name) const {
+    if (!m_) {
+        return 0;
+    }
+    for (std::size_t i = 1; i < m_->views.size(); ++i) {
+        if (m_->views[i].name == name && m_->views[i].drawn_once) {
+            return m_->views[i].ui_texture;
+        }
+    }
+    return 0;
 }
 
 MemoryBudget Renderer::gpu_memory_budget() const noexcept {

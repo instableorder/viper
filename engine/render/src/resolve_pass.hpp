@@ -19,21 +19,27 @@ public:
 
     [[nodiscard]] bool ok() const noexcept { return ok_; }
 
-    // Read from this target's samples from now on (only when no frame in flight
-    // still reads the old one).
-    void set_source(const ViewTarget& target);
-    // False (logged) if a pipeline cannot be built.
+    // A descriptor set reading this target's samples, one per view target
+    // (the caller frees it with RenderContext::free_later when the target
+    // goes). Null without MSAA.
+    [[nodiscard]] VkDescriptorSet create_source(const ViewTarget& target);
+    // False (logged) if a pipeline cannot be built. Kept per format.
     [[nodiscard]] bool create_pipelines(const TargetFormat& format);
-    // Resolve target.msaa into target.color.
-    void add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTarget& target);
+    void retain_pipelines(std::span<const TargetFormat> used);
+    // Resolve target.msaa into target.color, reading through `source`.
+    void add_pass(RenderGraph& graph, VkDescriptorSet frame_set, VkDescriptorSet source,
+                  ViewTarget& target);
 
 private:
     RenderContext& ctx_;
     bool ok_ = false;
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
-    VkDescriptorSet set_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
-    VkPipeline pipe_ = VK_NULL_HANDLE;
+    struct Pipes {
+        VkPipeline resolve = VK_NULL_HANDLE;
+        void destroy(Gpu& gpu) { gpu.destroy_later(resolve); }
+    };
+    FormatCache<Pipes> pipes_;
 };
 
 }  // namespace viper::render

@@ -6,6 +6,7 @@
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_vulkan.h>
+#include <vector>
 
 namespace viper::render {
 
@@ -97,27 +98,53 @@ void UiLayer::skip() {
     ImGui::EndFrame();
 }
 
-void UiLayer::add_pass(RenderGraph& graph, Image& output, VkExtent2D extent) {
+std::uint64_t UiLayer::add_texture(VkImageView view) {
+    if (!ok_ || view == VK_NULL_HANDLE) {
+        return 0;
+    }
+    const VkDescriptorSet set =
+        ImGui_ImplVulkan_AddTexture(view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    return reinterpret_cast<std::uint64_t>(set);
+}
+
+void UiLayer::remove_texture_later(Gpu& gpu, std::uint64_t texture) {
+    if (texture == 0) {
+        return;
+    }
+    gpu.defer([texture] {
+        // Only while the Vulkan backend is up (its pool holds the set).
+        if (ImGui::GetCurrentContext() != nullptr &&
+            ImGui::GetIO().BackendRendererUserData != nullptr) {
+            ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(texture));
+        }
+    });
+}
+
+void UiLayer::add_pass(RenderGraph& graph, Image& output, VkExtent2D extent,
+                       std::span<Image* const> shown) {
     ImGui::Render();
     ImDrawData* draw = ImGui::GetDrawData();
-    graph.add_pass("debug ui", {{&output, Use::ColorWrite}},
-                   [&output, extent, draw](PassContext& c) {
-                       VkRenderingAttachmentInfo color{};
-                       color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-                       color.imageView = output.view;
-                       color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-                       color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-                       color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-                       VkRenderingInfo ri{};
-                       ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-                       ri.renderArea = {{0, 0}, extent};
-                       ri.layerCount = 1;
-                       ri.colorAttachmentCount = 1;
-                       ri.pColorAttachments = &color;
-                       vkCmdBeginRendering(c.cmd, &ri);
-                       ImGui_ImplVulkan_RenderDrawData(draw, c.cmd);
-                       vkCmdEndRendering(c.cmd);
-                   });
+    std::vector<ImageUse> uses{{&output, Use::ColorWrite}};
+    for (Image* img : shown) {
+        uses.push_back({img, Use::SampledGraphics});
+    }
+    graph.add_pass("debug ui", std::move(uses), [&output, extent, draw](PassContext& c) {
+        VkRenderingAttachmentInfo color{};
+        color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        color.imageView = output.view;
+        color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo ri{};
+        ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        ri.renderArea = {{0, 0}, extent};
+        ri.layerCount = 1;
+        ri.colorAttachmentCount = 1;
+        ri.pColorAttachments = &color;
+        vkCmdBeginRendering(c.cmd, &ri);
+        ImGui_ImplVulkan_RenderDrawData(draw, c.cmd);
+        vkCmdEndRendering(c.cmd);
+    });
 }
 
 }  // namespace viper::render

@@ -25,9 +25,9 @@ public:
 
     [[nodiscard]] bool ok() const noexcept { return ok_; }
 
-    // Read from this target from now on (only when no frame in flight
-    // still reads the old one: the renderer waits for them first).
-    void set_source(const ViewTarget& target);
+    // A descriptor set reading this target, one per view target (the
+    // caller frees it with RenderContext::free_later when the target goes).
+    [[nodiscard]] VkDescriptorSet create_source(const ViewTarget& target);
     // Pipeline for an output format (kept with those made before).
     // False (logged) if a pipeline cannot be built.
     [[nodiscard]] bool create_pipelines(VkFormat output_format);
@@ -37,15 +37,14 @@ public:
         int view = 0;
         double near_plane = 0.05;  // m, for the depth view
     };
-    void add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTarget& source,
-                  std::uint32_t layer, Image& output, VkExtent2D output_extent,
+    void add_pass(RenderGraph& graph, VkDescriptorSet frame_set, VkDescriptorSet source_set,
+                  ViewTarget& source, std::uint32_t layer, Image& output, VkExtent2D output_extent,
                   const DebugView& debug);
 
 private:
     RenderContext& ctx_;
     bool ok_ = false;
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
-    VkDescriptorSet set_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkSampler nearest_ = VK_NULL_HANDLE;
     struct Pipes {

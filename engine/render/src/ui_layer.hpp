@@ -3,7 +3,11 @@
 #pragma once
 
 #include <viper/platform/window.hpp>
+#include <viper/render/gpu.hpp>
 #include <viper/render/graph.hpp>
+
+#include <cstdint>
+#include <span>
 
 union SDL_Event;
 
@@ -25,8 +29,14 @@ public:
     bool handle_event(const SDL_Event& event);
     void swapchain_rebuilt(const platform::Swapchain& swapchain);
     void new_frame();
-    // Finish the UI built since new_frame() and draw it onto `output`.
-    void add_pass(RenderGraph& graph, Image& output, VkExtent2D extent);
+    // Finish the UI built since new_frame() and draw it onto `output`;
+    // `shown` are images the UI samples (views' pictures, add_texture).
+    void add_pass(RenderGraph& graph, Image& output, VkExtent2D extent,
+                  std::span<Image* const> shown = {});
+    // An image (SHADER_READ_ONLY layout when drawn) as an ImTextureID.
+    [[nodiscard]] std::uint64_t add_texture(VkImageView view);
+    // Forget a texture once the frames in flight are done with it.
+    void remove_texture_later(Gpu& gpu, std::uint64_t texture);
     // Finish the UI built since new_frame() without drawing it (no window
     // image this frame, while the headset sets the pace).
     void skip();

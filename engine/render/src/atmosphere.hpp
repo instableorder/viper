@@ -4,9 +4,15 @@
 // (aerial perspective, one for all views, aligned with the sky) every frame,
 // and the sky drawn where nothing else was.
 // The tables are bound for every pipeline through the frame set.
+//
+// A feature (feature.hpp, kSky): prepare runs the table passes once for
+// all views, and views that ask for the sky get it drawn. The tables
+// themselves are frame data: every view's scene pass reads them
+// (table_uses), whatever it draws.
 #pragma once
 
 #include "context.hpp"
+#include "feature.hpp"
 
 #include <viper/render/graph.hpp>
 
@@ -14,7 +20,7 @@
 
 namespace viper::render {
 
-class Atmosphere {
+class Atmosphere final : public Feature {
 public:
     static constexpr double kBottomRadiusKm = 6360.0;
     static constexpr double kTopRadiusKm = 6460.0;
@@ -24,11 +30,7 @@ public:
     [[nodiscard]] static double aerial_range_km(double eye_height_m);
 
     explicit Atmosphere(RenderContext& ctx);
-    Atmosphere(const Atmosphere&) = delete;
-    Atmosphere& operator=(const Atmosphere&) = delete;
-    Atmosphere(Atmosphere&&) = delete;
-    Atmosphere& operator=(Atmosphere&&) = delete;
-    ~Atmosphere();
+    ~Atmosphere() override;
 
     [[nodiscard]] bool ok() const noexcept { return ok_; }
 
@@ -39,17 +41,19 @@ public:
     // Sky irradiance at the eye, second-order spherical harmonics (9 x vec4).
     [[nodiscard]] const Buffer& sky_irradiance() const noexcept { return irradiance_; }
 
-    // The compute passes for this frame. `mie` is the haze scale the frame
-    // uniforms carry; the static tables are rebuilt when it changes.
-    void add_passes(RenderGraph& graph, VkDescriptorSet frame_set, double mie);
-    // The tables as read by the scene pass.
-    [[nodiscard]] std::vector<ImageUse> scene_uses();
-    [[nodiscard]] std::vector<BufferAccess> scene_buffers();
-
-    // False (logged) if a pipeline cannot be built.
-
-    [[nodiscard]] bool create_pipelines(const TargetFormat& format);
-    void draw_sky(PassContext& ctx, VkDescriptorSet frame_set) const;
+    [[nodiscard]] std::string_view name() const override { return "sky"; }
+    [[nodiscard]] FeatureMask bit() const override { return features::kSky; }
+    // The haze scale the frame uniforms carry; the static tables are
+    // rebuilt when it changes.
+    void extract(const Scene& scene, std::span<const CullView> cull, std::uint32_t slot) override;
+    // The table passes, once for all views.
+    void prepare(PrepareContext& ctx) override;
+    // The tables and the sky irradiance as every scene pass reads them.
+    void table_uses(std::vector<ImageUse>& images, std::vector<BufferAccess>& buffers);
+    [[nodiscard]] bool create_pipelines(const TargetFormat& format) override;
+    void retain_pipelines(std::span<const TargetFormat> used) override;
+    // The sky, where the terrain left depth cleared.
+    void draw_scene(PassContext& pass, const ViewContext& view) const override;
 
 private:
     RenderContext& ctx_;
@@ -67,7 +71,12 @@ private:
     VkPipeline aerial_pipe_ = VK_NULL_HANDLE;
     VkPipeline irradiance_pipe_ = VK_NULL_HANDLE;
     Buffer irradiance_;
-    VkPipeline sky_pipe_ = VK_NULL_HANDLE;
+    struct Pipes {
+        VkPipeline sky = VK_NULL_HANDLE;
+        void destroy(Gpu& gpu) { gpu.destroy_later(sky); }
+    };
+    FormatCache<Pipes> pipes_;
+    double mie_ = 1.0;
     double tables_mie_ = -1.0;  // haze scale the static tables were built for
 };
 

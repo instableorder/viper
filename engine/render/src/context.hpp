@@ -12,13 +12,18 @@
 #include <viper/render/gpu.hpp>
 #include <viper/render/graph.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace viper::render {
 
+// Cameras drawn together into one target with multiview (a VR view's two
+// eyes). A frame may have any number of views (Renderer, ViewSpec).
 inline constexpr std::uint32_t kMaxViews = 2;
 inline constexpr std::uint32_t kPushBytes = 64;
 // Velocity target value where nothing moving was drawn (pixels; far
@@ -97,8 +102,11 @@ public:
     // The bindless material table (set 2 of pipelines that ask for it).
     [[nodiscard]] MaterialTable& materials() const noexcept { return *materials_; }
 
-    // A descriptor set from the shared pool (freed with the pool).
+    // A descriptor set from the shared pool (freed with the pool, or with
+    // free_later()).
     [[nodiscard]] VkDescriptorSet allocate(VkDescriptorSetLayout layout);
+    // Free a set once the frames in flight are done with it.
+    void free_later(VkDescriptorSet& set);
     // Pipeline layout {frame set, `feature` set (may be null), and with
     // `materials` the material table} with the common push constant range.
     [[nodiscard]] VkPipelineLayout pipeline_layout(VkDescriptorSetLayout feature,
@@ -111,6 +119,43 @@ private:
     VkDescriptorSetLayout frame_layout_ = VK_NULL_HANDLE;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     VkSampler linear_clamp_ = VK_NULL_HANDLE;
+};
+
+// Pipelines kept per scene target format: views with different formats
+// (a VR view's two layers, a one-layer display view) each get their own.
+// `P` holds a feature's pipelines and has destroy(Gpu&) (deferred).
+template <typename P>
+class FormatCache {
+public:
+    [[nodiscard]] const P* find(const TargetFormat& f) const {
+        for (const auto& [format, p] : entries_) {
+            if (format == f) {
+                return &p;
+            }
+        }
+        return nullptr;
+    }
+    [[nodiscard]] bool contains(const TargetFormat& f) const { return find(f) != nullptr; }
+    void add(const TargetFormat& f, P p) { entries_.emplace_back(f, std::move(p)); }
+    // Destroy (deferred) the pipelines of formats no view uses any more.
+    void retain(Gpu& gpu, std::span<const TargetFormat> used) {
+        std::erase_if(entries_, [&](auto& e) {
+            const bool keep = std::find(used.begin(), used.end(), e.first) != used.end();
+            if (!keep) {
+                e.second.destroy(gpu);
+            }
+            return !keep;
+        });
+    }
+    void destroy_all(Gpu& gpu) {
+        for (auto& e : entries_) {
+            e.second.destroy(gpu);
+        }
+        entries_.clear();
+    }
+
+private:
+    std::vector<std::pair<TargetFormat, P>> entries_;
 };
 
 // Destroy helpers that accept null handles and reset them.

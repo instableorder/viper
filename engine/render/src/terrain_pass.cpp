@@ -68,8 +68,7 @@ TerrainPass::~TerrainPass() {
     const VkDevice d = ctx_.device();
     ctx_.materials().remove_material(backdrop_material_);
     terrain_.reset();
-    destroy_pipeline(d, pipe_);
-    destroy_pipeline(d, backdrop_pipe_);
+    pipes_.destroy_all(ctx_.gpu());
     destroy_layout(d, layout_);
     destroy_layout(d, set_layout_);
     if (sampler_ != VK_NULL_HANDLE) {
@@ -80,20 +79,38 @@ TerrainPass::~TerrainPass() {
     }
 }
 
-void TerrainPass::add_upload_pass(RenderGraph& graph, std::uint32_t slot) {
-    Buffer& staging = staging_[slot % kFramesInFlight];
-    if (!terrain_->prepare_upload(staging)) {
+void TerrainPass::extract(const Scene& /*scene*/, std::span<const CullView> cull,
+                          std::uint32_t /*slot*/) {
+    terrain_->update(cull);
+}
+
+void TerrainPass::prepare(PrepareContext& ctx) {
+    Buffer& staging = staging_[ctx.slot % kFramesInFlight];
+    if (!terrain_->prepare_upload(staging, ctx.budget.upload_bytes)) {
         return;  // nothing new: no pass, no barriers
     }
-    graph.add_pass("terrain upload", {},
-                   {{&staging, BufferUse::TransferSrc},
-                    {&terrain_->vertex_buffer(), BufferUse::TransferDst}},
-                   [this](PassContext& c) { terrain_->record_upload(c.cmd); });
+    ctx.graph.add_pass(
+        "terrain upload", {},
+        {{&staging, BufferUse::TransferSrc}, {&terrain_->vertex_buffer(), BufferUse::TransferDst}},
+        [this](PassContext& c) { terrain_->record_upload(c.cmd); });
+}
+
+void TerrainPass::scene_uses(std::vector<ImageUse>& /*images*/,
+                             std::vector<BufferAccess>& buffers) {
+    // The albedo array keeps its read layout; uploads change single layers
+    // and restore them (TerrainRenderer::record_upload).
+    buffers.push_back({&terrain_->vertex_buffer(), BufferUse::Vertex});
+}
+
+void TerrainPass::retain_pipelines(std::span<const TargetFormat> used) {
+    pipes_.retain(ctx_.gpu(), used);
 }
 
 bool TerrainPass::create_pipelines(const TargetFormat& format) {
-    ctx_.gpu().destroy_later(pipe_);
-    ctx_.gpu().destroy_later(backdrop_pipe_);
+    if (pipes_.contains(format)) {
+        return true;
+    }
+    Pipes pipes;
     GraphicsPipelineDesc d;
     d.vertex = "terrain.vert";
     d.fragment = "terrain.frag";
@@ -108,27 +125,27 @@ bool TerrainPass::create_pipelines(const TargetFormat& format) {
     d.attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
                     {1, 0, VK_FORMAT_R8G8B8A8_SNORM, 12},
                     {2, 0, VK_FORMAT_R16G16_UNORM, 16}};
-    pipe_ = create_graphics_pipeline(ctx_.gpu(), d);
+    pipes.nodes = create_graphics_pipeline(ctx_.gpu(), d);
     d.fragment = "backdrop.frag";
-    backdrop_pipe_ = create_graphics_pipeline(ctx_.gpu(), d);
-    return pipe_ != VK_NULL_HANDLE && backdrop_pipe_ != VK_NULL_HANDLE;
+    pipes.backdrop = create_graphics_pipeline(ctx_.gpu(), d);
+    const bool ok = pipes.nodes != VK_NULL_HANDLE && pipes.backdrop != VK_NULL_HANDLE;
+    pipes_.add(format, pipes);
+    return ok;
 }
 
-void TerrainPass::draw(PassContext& ctx, VkDescriptorSet frame_set,
-                       const sim::Vec3& ref_eye) const {
-    if (pipe_ == VK_NULL_HANDLE) {
+void TerrainPass::draw_scene(PassContext& pass, const ViewContext& view) const {
+    const Pipes* p = pipes_.find(view.target.format);
+    if (p == nullptr) {
         return;
     }
-    const VkDescriptorSet sets[] = {frame_set, set_, ctx_.materials().set()};
-    vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe_);
-    vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 3, sets, 0,
+    const VkDescriptorSet sets[] = {view.frame_set, set_, ctx_.materials().set()};
+    vkCmdBindPipeline(pass.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p->nodes);
+    vkCmdBindDescriptorSets(pass.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 3, sets, 0,
                             nullptr);
-    terrain_->draw(ctx, layout_, ref_eye);
+    terrain_->draw(pass, layout_, view.ref_eye);
     // Near to far: the backdrop after the nodes it surrounds.
-    if (backdrop_pipe_ != VK_NULL_HANDLE) {
-        vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, backdrop_pipe_);
-        terrain_->draw_backdrop(ctx, layout_, ref_eye, backdrop_material_);
-    }
+    vkCmdBindPipeline(pass.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p->backdrop);
+    terrain_->draw_backdrop(pass, layout_, view.ref_eye, backdrop_material_);
 }
 
 }  // namespace viper::render

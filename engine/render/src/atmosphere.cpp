@@ -84,8 +84,9 @@ Atmosphere::Atmosphere(RenderContext& ctx) : ctx_(ctx) {
 
 Atmosphere::~Atmosphere() {
     const VkDevice d = ctx_.device();
+    pipes_.destroy_all(ctx_.gpu());
     for (VkPipeline* p : {&transmittance_pipe_, &multiscatter_pipe_, &skyview_pipe_, &aerial_pipe_,
-                          &sky_pipe_, &irradiance_pipe_}) {
+                          &irradiance_pipe_}) {
         destroy_pipeline(d, *p);
     }
     destroy_layout(d, layout_);
@@ -96,7 +97,15 @@ Atmosphere::~Atmosphere() {
     ctx_.gpu().destroy(irradiance_);
 }
 
-void Atmosphere::add_passes(RenderGraph& graph, VkDescriptorSet frame_set, double mie) {
+void Atmosphere::extract(const Scene& scene, std::span<const CullView> /*cull*/,
+                         std::uint32_t /*slot*/) {
+    mie_ = scene.settings.mie;
+}
+
+void Atmosphere::prepare(PrepareContext& ctx) {
+    RenderGraph& graph = ctx.graph;
+    const VkDescriptorSet frame_set = ctx.frame_set;
+    const double mie = mie_;
     const VkPipelineLayout layout = layout_;
     const VkDescriptorSet sets[] = {frame_set, set_};
     const auto dispatch = [layout, sets](PassContext& c, VkPipeline pipe, std::uint32_t gx,
@@ -153,19 +162,18 @@ double Atmosphere::aerial_range_km(double eye_height_m) {
     return std::clamp(horizon(eye_height_m * 1e-3) + horizon(4.5), 150.0, 1200.0);
 }
 
-std::vector<BufferAccess> Atmosphere::scene_buffers() {
-    return {{&irradiance_, BufferUse::StorageReadGraphics}};
-}
-
-std::vector<ImageUse> Atmosphere::scene_uses() {
-    return {{&transmittance_, Use::SampledGraphics},
-            {&multiscatter_, Use::SampledGraphics},
-            {&skyview_, Use::SampledGraphics},
-            {&aerial_, Use::SampledGraphics}};
+void Atmosphere::table_uses(std::vector<ImageUse>& images, std::vector<BufferAccess>& buffers) {
+    images.push_back({&transmittance_, Use::SampledGraphics});
+    images.push_back({&multiscatter_, Use::SampledGraphics});
+    images.push_back({&skyview_, Use::SampledGraphics});
+    images.push_back({&aerial_, Use::SampledGraphics});
+    buffers.push_back({&irradiance_, BufferUse::StorageReadGraphics});
 }
 
 bool Atmosphere::create_pipelines(const TargetFormat& format) {
-    ctx_.gpu().destroy_later(sky_pipe_);
+    if (pipes_.contains(format)) {
+        return true;
+    }
     GraphicsPipelineDesc sky;
     sky.vertex = "fullscreen.vert";
     sky.fragment = "sky.frag";
@@ -178,17 +186,24 @@ bool Atmosphere::create_pipelines(const TargetFormat& format) {
     sky.depth_format = format.depth;
     sky.view_mask = format.view_mask();
     sky.samples = format.samples;
-    sky_pipe_ = create_graphics_pipeline(ctx_.gpu(), sky);
-    return sky_pipe_ != VK_NULL_HANDLE;
+    const Pipes p{create_graphics_pipeline(ctx_.gpu(), sky)};
+    pipes_.add(format, p);
+    return p.sky != VK_NULL_HANDLE;
 }
 
-void Atmosphere::draw_sky(PassContext& ctx, VkDescriptorSet frame_set) const {
-    if (sky_pipe_ == VK_NULL_HANDLE) {
+void Atmosphere::retain_pipelines(std::span<const TargetFormat> used) {
+    pipes_.retain(ctx_.gpu(), used);
+}
+
+void Atmosphere::draw_scene(PassContext& pass, const ViewContext& view) const {
+    const Pipes* p = pipes_.find(view.target.format);
+    if (p == nullptr) {
         return;
     }
-    vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, sky_pipe_);
-    vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &frame_set, 0,
-                            nullptr);
+    PassContext& ctx = pass;
+    vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p->sky);
+    vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1,
+                            &view.frame_set, 0, nullptr);
     vkCmdDraw(ctx.cmd, 3, 1, 0, 0);
     ++ctx.draws;
     ctx.triangles += 1;

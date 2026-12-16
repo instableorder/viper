@@ -40,15 +40,17 @@ RenderContext::RenderContext(Gpu& gpu) : gpu_(gpu) {
     frame_layout_ = create_set_layout(gpu_, frame);
 
     // Room for the frame sets and every module's own sets, with spare.
+    // Views come and go (their frame sets and target sets are freed).
     const VkDescriptorPoolSize sizes[] = {
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 8},
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 32},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16},
-        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 8},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 128},
+        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 16},
     };
     VkDescriptorPoolCreateInfo dpi{};
     dpi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    dpi.maxSets = 24;
+    dpi.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+    dpi.maxSets = 128;
     dpi.poolSizeCount = static_cast<std::uint32_t>(std::size(sizes));
     dpi.pPoolSizes = sizes;
     const bool pool =
@@ -70,6 +72,9 @@ RenderContext::RenderContext(Gpu& gpu) : gpu_(gpu) {
 }
 
 RenderContext::~RenderContext() {
+    // The renderer has waited for the device: run what was deferred now,
+    // while the pool its descriptor sets came from still exists.
+    gpu_.flush_deferred();
     materials_.reset();
     const VkDevice d = device();
     if (linear_clamp_ != VK_NULL_HANDLE) {
@@ -92,6 +97,15 @@ VkDescriptorSet RenderContext::allocate(VkDescriptorSetLayout layout) {
         return VK_NULL_HANDLE;
     }
     return set;
+}
+
+void RenderContext::free_later(VkDescriptorSet& set) {
+    if (set != VK_NULL_HANDLE) {
+        gpu_.defer([d = device(), pool = pool_, s = set]() mutable {
+            vkFreeDescriptorSets(d, pool, 1, &s);
+        });
+        set = VK_NULL_HANDLE;
+    }
 }
 
 VkPipelineLayout RenderContext::pipeline_layout(VkDescriptorSetLayout feature, bool materials) {

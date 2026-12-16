@@ -38,6 +38,9 @@
 //     --wind FROM,KT           steady wind: true direction it blows from, knots
 //     --view LAT,LON,FT,HDG,PITCH[,ROLL]  free camera at a fixed place (no cockpit)
 //     --fov DEG            vertical field of view (default 70)
+//     --mirror             a rear-view mirror window (a second view; console:
+//                          render mirror on|off); with --screenshot also
+//                          writes FILE's name with -mirror added
 //     --exposure EV100     fixed exposure value (default: automatic exposure)
 //     --debug-view NAME    depth, velocity or luminance in false colour (default: final)
 //     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
@@ -97,6 +100,7 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <imgui.h>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -143,6 +147,7 @@ struct Options {
     std::uint32_t msaa = 4;
     viper::render::DebugView debug_view = viper::render::DebugView::Final;
     bool paused = false;
+    bool mirror = false;
     std::uint32_t terrain_slots = 1024;
     std::optional<std::uint16_t> opentrack;
     bool vr = false;
@@ -249,6 +254,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
                 o.view =
                     viper::app::FreeCamera{(*r)[0], (*r)[1], (*r)[2], (*r)[3], (*r)[4], (*r)[5]};
             }
+        } else if (a == "--mirror") {
+            o.mirror = true;
         } else if (a == "--fov") {
             ok = parse_number(value(), o.fov) && o.fov >= 10.0 && o.fov <= 120.0;
         } else if (a == "--exposure") {
@@ -711,6 +718,7 @@ int main(int argc, char** argv) {
 
     // What the renderer shows; changed from the console and the mouse.
     render::RenderSettings settings;
+    bool mirror = o.mirror;  // console: render mirror on (a second view)
     settings.fixed_ev100 = o.exposure;
     settings.render_scale = o.render_scale;
     settings.msaa = o.msaa;
@@ -733,7 +741,7 @@ int main(int argc, char** argv) {
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
         "mie, hud, fov, scale, msaa, view (no value: show all); render passes: the frame's "
-        "passes",
+        "passes; render mirror on|off: a rear-view mirror (a second view, 20 Hz)",
         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
             struct Knob {
                 std::string_view name;
@@ -762,6 +770,11 @@ int main(int argc, char** argv) {
                     return;
                 }
             }
+            if (args.size() == 2 && args[0] == "mirror" && (args[1] == "on" || args[1] == "off")) {
+                mirror = args[1] == "on";
+                out.push_back(std::format("mirror {}", args[1]));
+                return;
+            }
             if (args.size() == 1 && args[0] == "passes") {
                 for (const std::string& line : renderer->pass_list()) {
                     out.push_back(line);
@@ -786,7 +799,8 @@ int main(int argc, char** argv) {
             }
             out.emplace_back(
                 "usage: render ev100|ev|relief|mie|hud|fov|scale VALUE, render msaa 1|2|4|8, "
-                "render view final|depth|velocity|luminance, render passes");
+                "render view final|depth|velocity|luminance, render passes, "
+                "render mirror on|off");
         });
     console.add_command("time", "time YYYY-MM-DDTHH:MM or HH:MM: UTC date/time for the sun",
                         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
@@ -1049,6 +1063,7 @@ int main(int argc, char** argv) {
                     // depth resolve (debug view), and the pass list.
                     (void)console.execute("render msaa 2");
                     (void)console.execute("render view velocity");
+                    (void)console.execute("render mirror on");
                     for (const std::string& line : console.execute("render passes")) {
                         VIPER_LOG_INFO("selftest", "pass {}", line);
                     }
@@ -1059,6 +1074,7 @@ int main(int argc, char** argv) {
                     }
                     (void)console.execute(std::format("render msaa {}", o.msaa));
                     (void)console.execute("render view depth");
+                    (void)console.execute("render mirror off");
                     break;
                 case TestStep::Quit: quit = true; break;
             }
@@ -1090,6 +1106,11 @@ int main(int argc, char** argv) {
             if (!shot_requested && t >= o.screenshot_after &&
                 (renderer->terrain_idle() || t >= 3.0 * o.screenshot_after + 2.0)) {
                 renderer->request_screenshot(o.screenshot);
+                if (mirror) {
+                    std::filesystem::path m = o.screenshot;
+                    m.replace_filename(m.stem().string() + "-mirror" + m.extension().string());
+                    renderer->request_view_screenshot("mirror", m);
+                }
                 shot_requested = true;
                 VIPER_LOG_INFO("app", "screenshot {} at {:.1f} s (terrain {}, EV {:.1f})",
                                o.screenshot, t,
@@ -1150,6 +1171,23 @@ int main(int argc, char** argv) {
                            vr_draw ? &xr_frame->eyes : nullptr);
                 scene.sun_dir = sim::sun_direction_ecef(utc_days);
                 scene.settings = settings;
+                scene.extra_views.clear();
+                if (mirror && !scene.views.empty()) {
+                    // A rear-view mirror: the pilot's eye looking back, terrain
+                    // and sky only, at a quarter of the pixels and 20 Hz.
+                    render::ViewSpec m;
+                    m.name = "mirror";
+                    m.camera = scene.views[0];
+                    const render::Mat3d& c = scene.views[0].ecef_to_cam;
+                    m.camera.ecef_to_cam = render::Mat3d{{-c.r[0], c.r[1], -c.r[2]}};
+                    m.camera.fov =
+                        render::Fov::symmetric(25.0 * 3.14159265358979323846 / 180.0, 16.0 / 9.0);
+                    m.features = render::features::kTerrain | render::features::kSky;
+                    m.size = {480, 270};
+                    m.quality = 0.5;
+                    m.rate_hz = 20.0;
+                    scene.extra_views.push_back(m);
+                }
             }
             if (game) {
                 const flight::JetView v = jet.interpolated(alpha);
@@ -1247,6 +1285,13 @@ int main(int argc, char** argv) {
                 std::format("{} warnings, {} errors", platform::VulkanDevice::validation_warnings(),
                             platform::VulkanDevice::validation_errors()));
             ui.draw(overlay);
+            if (const std::uint64_t t = mirror ? renderer->view_texture("mirror") : 0; t != 0) {
+                ImGui::SetNextWindowSize(ImVec2{496.0F, 310.0F}, ImGuiCond_FirstUseEver);
+                if (ImGui::Begin("Mirror")) {
+                    ImGui::Image(static_cast<ImTextureID>(t), ImVec2{480.0F, 270.0F});
+                }
+                ImGui::End();
+            }
             if (binding_screen) {
                 binding_screen->draw(frame);
             }

@@ -102,9 +102,10 @@ public:
 
     // Choose the nodes to draw for these views and queue what is missing.
     void update(std::span<const CullView> views);
-    // Take finished nodes into `staging` (host-visible) and make them
-    // resident; true if there is anything to copy this frame.
-    bool prepare_upload(Buffer& staging);
+    // Take finished nodes into `staging` (host-visible), at most
+    // `max_bytes`, and make them resident; true if there is anything to
+    // copy this frame.
+    bool prepare_upload(Buffer& staging, std::uint64_t max_bytes);
     // Record the copies prepare_upload() staged. The vertex buffer's
     // barriers come from the render graph (the upload pass declares it);
     // the albedo layers, one per node, get their own here.
