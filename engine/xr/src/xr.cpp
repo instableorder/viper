@@ -18,6 +18,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <unknwn.h>   // IUnknown, which the Win32 part of openxr_platform.h names
 #include <windows.h>  // LARGE_INTEGER
 #define XR_USE_PLATFORM_WIN32
 #else
