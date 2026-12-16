@@ -271,20 +271,30 @@ VIPER_TEST("fm: afterburner take-off") {
     CHECK(f.fd.altitude > kNellisElevation + 100.0);
 }
 
+// Slow-flight gains of the F-16A/B (Dykhoff 1989, data/fm/dykhoff1989): with
+// the gear handle down the stick commands pitch rate below 10 deg angle of
+// attack, so neutral stick holds the attitude.
 VIPER_TEST("fm: gear-down law holds the attitude and drops the flaps") {
     Flight f;
-    CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 1500.0, 0.0, 85.0, f.atm, 0.3));
+    CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 1500.0, 0.0, 100.0, f.atm, 0.3));
     f.sync();
     f.c.gear_down = true;
-    f.c.throttle = f.jet.trim_throttle();
-    for (int i = 0; i < 400 * 3; ++i) {  // gear handle down: law blends in, flaps run
-        f.c.pitch = 0.0;
+    f.c.throttle = f.jet.trim_throttle() + 0.1;
+    for (int i = 0; i < 400 * 3; ++i) {
         f.step();
     }
-    CHECK(std::abs(f.jet.surfaces().dtef - 20.0) < 1e-6);
+    // Flap command rate 5 deg/s: on the way after 3 s, down after 30 s (the
+    // gains fade over an 8 s lag).
+    CHECK(f.jet.surfaces().dtef > 12.0 && f.jet.surfaces().dtef < 16.0);
+    for (int i = 0; i < 400 * 27; ++i) {
+        f.c.pitch = pitch_for_gamma(f.fd, 0.0);
+        f.step();
+    }
+    CHECK(std::abs(f.jet.surfaces().dtef - 20.0) < 1e-3);
+    CHECK(f.fd.alpha_deg < 9.0);
     // A one-second pull, then neutral stick: the nose stops and stays.
     for (int i = 0; i < 400; ++i) {
-        f.c.pitch = 0.3;
+        f.c.pitch = 0.2;  // 36 N = 8.1 lb: 1.4 g of command = 2.8 deg/s
         f.step();
     }
     const double q_pull = f.fd.rates_dps.y;
@@ -298,9 +308,80 @@ VIPER_TEST("fm: gear-down law holds the attitude and drops the flaps") {
     }
     std::printf("  gear-down: pull %.1f deg/s, pitch %.1f -> %.1f deg 2 s after release\n", q_pull,
                 pitch_1s, f.fd.pitch * kDeg);
-    CHECK(q_pull > 2.0);
-    CHECK(std::abs(f.fd.rates_dps.y) < 0.5);
-    CHECK(std::abs(f.fd.pitch * kDeg - pitch_1s) < 1.0);
+    CHECK(near(q_pull, 2.8, 0.6));
+    CHECK(std::abs(f.fd.rates_dps.y) < 0.3);
+    CHECK(std::abs(f.fd.pitch * kDeg - pitch_1s) < 0.5);
+}
+
+// Dykhoff 1989, printed pages 39-40 (flight test, gear down): trimmed at
+// 135 KIAS / 11 deg angle of attack, it took 14 lb of aft stick to hold
+// 110 KIAS / 18 deg. Above 10 deg the law feeds back angle of attack.
+VIPER_TEST("fm: gear-down stick force at 18 deg angle of attack") {
+    // Stick force for a pitch command in g units, published gradient (lb).
+    auto force_for = [](double g) {
+        const double a = std::abs(g);
+        const double lb = a < 0.4427 ? 1.75 + 9.6 * a : 6.0 + (a - 0.4427) * (g > 0 ? 2.2 : 2.8);
+        return g >= 0.0 ? lb : -lb;
+    };
+    double force_lb[2] = {};
+    const double alphas[2] = {11.0, 18.0};
+    for (int k = 0; k < 2; ++k) {
+        Flight f;
+        const double tas = tas_for_alpha(f, 2700.0, alphas[k], 0.3);
+        CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 2700.0, 0.0, tas, f.atm, 0.3));
+        f.sync();
+        f.c.gear_down = true;
+        f.c.throttle = f.jet.trim_throttle() + 0.1;
+        // Hold the angle of attack with the stick at a fixed throttle: a
+        // pitch command with an integral, because the law needs a held force
+        // above 10 deg. The path is left alone and swings slowly (phugoid),
+        // so the force is the mean of the last 60 s.
+        double held = 0.0, sum = 0.0, alpha_sum = 0.0;
+        const int n = 400 * 150, n_mean = 400 * 60;
+        for (int i = 0; i < n; ++i) {
+            const double err = alphas[k] - f.fd.alpha_deg;
+            held = std::clamp(held + 0.3 * err * fm::F16::kStep, -2.0, 8.0);
+            const double lb = std::clamp(force_for(held + 0.6 * err), -17.0, 32.0);
+            f.c.pitch = lb * 4.4482216 / fm::F16Flcs::kPitchForceAft;
+            f.step();
+            if (i >= n - n_mean) {
+                sum += lb;
+                alpha_sum += f.fd.alpha_deg;
+            }
+        }
+        force_lb[k] = sum / n_mean;
+        std::printf("  gear down, alpha %.1f at about %.0f KCAS: %.1f lb aft stick\n",
+                    alpha_sum / n_mean, f.fd.cas / kKt, force_lb[k]);
+        CHECK(near(alpha_sum / n_mean, alphas[k], 0.5));
+    }
+    // The test pilot had trimmed the 11 deg force away (about 0.1 g of trim,
+    // 1 lb on the 9.6 lb/g part of the gradient).
+    CHECK(std::abs(force_lb[0]) < 4.0);
+    CHECK(near(force_lb[1], 14.0, 3.0));
+}
+
+// Flap schedules of Dykhoff 1989: trailing-edge flaps 20 deg below 240 KCAS
+// with the gear handle down, none at 370 KCAS, linear in impact pressure
+// between; 2 deg up above Mach 1.05; leading-edge flap limit -2 deg above
+// 15,000 ft.
+VIPER_TEST("fm: flap schedules") {
+    const fm::F16Flcs flcs(data_fm(), fm::F16::kStep);
+    const double ps = 101325.0;
+    auto qbar_at_kcas = [&](double kcas) {
+        const double m = kcas * kKt / 340.294;
+        return 0.7 * ps * m * m;
+    };
+    CHECK(near(flcs.tef_command(qbar_at_kcas(150.0), ps, true), 20.0, 1e-9));
+    CHECK(near(flcs.tef_command(qbar_at_kcas(240.0), ps, true), 20.0, 0.15));
+    CHECK(near(flcs.tef_command(qbar_at_kcas(305.0), ps, true), 11.3, 0.5));
+    CHECK(near(flcs.tef_command(qbar_at_kcas(370.0), ps, true), 0.0, 0.15));
+    CHECK(flcs.tef_command(qbar_at_kcas(240.0), ps, false) == 0.0);
+    CHECK(flcs.tef_command(0.7 * ps * 0.9 * 0.9, ps, false) == 0.0);
+    CHECK(near(flcs.tef_command(0.7 * ps * 1.0 * 1.0, ps, false), -1.0, 0.1));
+    CHECK(near(flcs.tef_command(0.7 * ps * 1.2 * 1.2, ps, false), -2.0, 1e-9));
+    CHECK(flcs.lef_min(101325.0) == 0.0);
+    CHECK(near(flcs.lef_min(fm::isa(3810.0, 0.0).pressure), -1.0, 0.05));  // 12,500 ft
+    CHECK(flcs.lef_min(fm::isa(6000.0, 0.0).pressure) == -2.0);
 }
 
 VIPER_TEST("fm: fuel burn moves the CG") {

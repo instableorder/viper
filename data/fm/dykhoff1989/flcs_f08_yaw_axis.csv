@@ -1,0 +1,7 @@
+# flcs_f08_yaw_axis: Dykhoff, "Evaluation and analysis of the F-16B flight control system", MS thesis, University of Tennessee Space Institute, 1989, https://trace.tennessee.edu/bitstreams/ec878657-7e88-4756-9bb9-1f430c687e37/download, appendix A figure 5 (flight control functional block diagram), printed page 102 (PDF page 112); schedule F8 "yaw axis" gain vs qc/ps
+# status figure: break points as labelled on the plot, read from the 300 dpi page image and checked against the plot scale; status review: label hard to read in the scan, value is the best reading (see README.md)
+qc_over_ps,value,page,status
+0,0.5,102,figure
+2.04,0.5,102,figure
+3.23,1.0,102,figure
+3.5,1.0,102,figure

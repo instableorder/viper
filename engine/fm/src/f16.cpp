@@ -409,7 +409,8 @@ bool F16::place_in_air(double lat, double lon, double altitude, double heading, 
         in.airspeed = tas;
         in.mach = mach;
         in.dh_deg = dh;
-        in.dlef_deg = std::clamp(1.38 * alpha - 9.05 * qbar / air.pressure + 1.45, 0.0, 25.0);
+        in.dlef_deg = flcs_.lef_steady(alpha, qbar, air.pressure);
+        in.dtef_deg = flcs_.tef_command(qbar, air.pressure, false);
         in.xcg = m.xcg;
         return aero_.evaluate(in);
     };
