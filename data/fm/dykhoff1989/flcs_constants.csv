@@ -33,3 +33,5 @@ lef_min_alt_high,15000.0,ft,23,published,table X
 lef_ground,-2.0,deg,23,published,"table X note 2: with weight on wheels, or wheel speed above 60 kt and throttle at idle, the leading-edge flaps are fixed at -2 deg"
 lef_max,25.0,deg,23,published,table X: lower deflection limit 25 deg leading edge down
 roll_limit_slow,167.0,deg/s,18,published,maximum commanded roll rate with slow-flight gains (cruise 324 deg/s); not modelled yet
+stick_max_aft,25.0,lb,9,published,"table I: stick force for maximum command, aft (gear up and down); Viper maps full aft stick to this force in the slow-flight law"
+stick_max_fwd,17.0,lb,9,published,"table I: stick force for maximum command, forward; full forward stick in the slow-flight law"

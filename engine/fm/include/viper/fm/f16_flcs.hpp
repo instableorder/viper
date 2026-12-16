@@ -148,6 +148,7 @@ private:
     double sf_q_gain_ = 0.0, sf_alpha_gain_ = 0.0, sf_alpha_bias_ = 0.0, sf_fade_time_ = 1.0;
     double sf_neg_limit_ = -4.0, sf_limiter_alpha_ = 0.0, sf_static_add_ = 0.0;
     double ground_cmd_gain_ = 1.0, ground_int_feedback_ = 0.0;
+    double stick_lb_per_n_aft_ = 0.0, stick_lb_per_n_fwd_ = 0.0;
     double lef_min_low_ = 0.0, lef_min_high_ = 0.0, lef_ground_ = 0.0;
     // Roll
     Tf1 roll_force_lag_, roll_cmd_lag_, roll_shape_pos_, roll_shape_neg_, p_lag_;

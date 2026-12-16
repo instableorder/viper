@@ -86,7 +86,8 @@ down.
 
 `engine/fm/src/f16_flcs.cpp` keeps the gear-up law of NASA TP-1538 unchanged
 and uses, from this directory, the slow-flight feedback and limits, the fade,
-the stick gradient (slow-flight law only), the ground gains, the flap
+the stick gradient (slow-flight law only; full stick is the force for
+maximum command of table I, 25 lb aft and 17 lb forward), the ground gains, the flap
 schedules F9 and F11 with the 5 deg/s rate, and the leading-edge flap limits.
 Schedules F1-F3 and F12 are kept for a later move of the gear-up law to this
 source; F4-F8 and F10 (gun compensation, yaw, roll) are transcribed only.

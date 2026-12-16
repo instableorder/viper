@@ -10,7 +10,6 @@ constexpr double kDegPerRad = 57.29577951308232;
 // Dynamic pressure below which the pitch integrator is held on the ground:
 // about 60 kt at sea level (assumption).
 constexpr double kGroundQbarHold = 590.0;
-constexpr double kNewtonPerLb = 4.4482216152605;
 constexpr double kPaPerPsf = 47.88025898;
 // Upper angle-of-attack limiter threshold of the gear-up law (TP-1538).
 constexpr double kCruiseLimiterAlpha = 20.4;
@@ -69,6 +68,10 @@ F16Flcs::F16Flcs(const std::filesystem::path& data_fm, double dt) : dt_(dt) {
     sf_static_add_ = constant(k, "slow_static_gain_add");
     ground_cmd_gain_ = constant(k, "ground_command_gain");
     ground_int_feedback_ = constant(k, "ground_integrator_feedback");
+    // Full stick (kPitchForceAft, kPitchForceFwd) is the force for maximum
+    // command of table I: 25 lb aft, 17 lb forward.
+    stick_lb_per_n_aft_ = constant(k, "stick_max_aft") / kPitchForceAft;
+    stick_lb_per_n_fwd_ = constant(k, "stick_max_fwd") / kPitchForceFwd;
     lef_min_low_ = constant(k, "lef_min_low");
     lef_min_high_ = constant(k, "lef_min_high");
     lef_ground_ = constant(k, "lef_ground");
@@ -171,7 +174,9 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
     // The gear-up law keeps the TP-1538 stick gradient, the slow-flight law
     // uses the F-16A/B gradient (the fade between the two is ours).
     const double n_pilot =
-        cruise * pitch_gradient_(force) + slow * slow_gradient_(force / kNewtonPerLb) + trim;
+        cruise * pitch_gradient_(force) +
+        slow * slow_gradient_(force * (force >= 0.0 ? stick_lb_per_n_aft_ : stick_lb_per_n_fwd_)) +
+        trim;
     const double n_lim =
         std::clamp(n_pilot, in.gear_handle_down ? sf_neg_limit_ : neg_g_limit_(qbar_kpa), 8.0);
     // With slow-flight gains the pitch command counts double on the ground.

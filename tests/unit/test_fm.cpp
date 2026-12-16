@@ -246,7 +246,7 @@ VIPER_TEST("fm: afterburner take-off") {
     for (int i = 0; i < 400 * 40 && f.fd.altitude < kNellisElevation + 150.0; ++i) {
         if (f.fd.cas > 150.0 * kKt) {
             const double want = 12.0 / kDeg;  // rotate to 12 deg pitch and hold
-            f.c.pitch = std::clamp(2.5 * (want - f.fd.pitch) - 0.02 * f.fd.rates_dps.y, -0.2, 0.6);
+            f.c.pitch = std::clamp(4.0 * (want - f.fd.pitch) - 0.03 * f.fd.rates_dps.y, -0.2, 1.0);
         }
         f.c.yaw = std::clamp(-3.0 * wrap_pi(f.fd.heading - kRunwayHeading), -1.0, 1.0);
         f.step();
@@ -294,7 +294,7 @@ VIPER_TEST("fm: gear-down law holds the attitude and drops the flaps") {
     CHECK(f.fd.alpha_deg < 9.0);
     // A one-second pull, then neutral stick: the nose stops and stays.
     for (int i = 0; i < 400; ++i) {
-        f.c.pitch = 0.2;  // 36 N = 8.1 lb: 1.4 g of command = 2.8 deg/s
+        f.c.pitch = 0.4;  // 10 lb of the 25 lb full stick: 2.26 g of command = 4.5 deg/s
         f.step();
     }
     const double q_pull = f.fd.rates_dps.y;
@@ -308,7 +308,7 @@ VIPER_TEST("fm: gear-down law holds the attitude and drops the flaps") {
     }
     std::printf("  gear-down: pull %.1f deg/s, pitch %.1f -> %.1f deg 2 s after release\n", q_pull,
                 pitch_1s, f.fd.pitch * kDeg);
-    CHECK(near(q_pull, 2.8, 0.6));
+    CHECK(near(q_pull, 4.5, 0.8));
     CHECK(std::abs(f.fd.rates_dps.y) < 0.3);
     CHECK(std::abs(f.fd.pitch * kDeg - pitch_1s) < 0.5);
 }
@@ -341,8 +341,9 @@ VIPER_TEST("fm: gear-down stick force at 18 deg angle of attack") {
         for (int i = 0; i < n; ++i) {
             const double err = alphas[k] - f.fd.alpha_deg;
             held = std::clamp(held + 0.3 * err * fm::F16::kStep, -2.0, 8.0);
-            const double lb = std::clamp(force_for(held + 0.6 * err), -17.0, 32.0);
-            f.c.pitch = lb * 4.4482216 / fm::F16Flcs::kPitchForceAft;
+            // Full stick is the force for maximum command: 25 lb aft, 17 lb forward.
+            const double lb = std::clamp(force_for(held + 0.6 * err), -17.0, 25.0);
+            f.c.pitch = lb >= 0.0 ? lb / 25.0 : lb / 17.0;
             f.step();
             if (i >= n - n_mean) {
                 sum += lb;
