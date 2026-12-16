@@ -18,6 +18,28 @@ layout(push_constant) uniform Push {
     vec4 sun;   // xy uv per metre towards the sun, z tan(elevation), w layer
 } pc;
 
+// The height field through a cubic B-spline (four bilinear taps): smooth in
+// value and slope, so grazing rays do not catch on the kinks between the
+// field's 40 m texels (they showed as thin stair-stepped lines).
+float field(vec2 uv) {
+    vec2 size = vec2(textureSize(shadow_heights, 0));
+    vec2 p = uv * size - 0.5;
+    vec2 i = floor(p);
+    vec2 f = p - i;
+    vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0;
+    vec2 w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+    vec2 w2 = (1.0 + 3.0 * f + 3.0 * f * f - 3.0 * f * f * f) / 6.0;
+    vec2 w3 = f * f * f / 6.0;
+    vec2 g0 = w0 + w1;
+    vec2 g1 = w2 + w3;
+    vec2 t0 = (i - 0.5 + w1 / g0) / size;
+    vec2 t1 = (i + 1.5 + w3 / g1) / size;
+    return g0.y * (g0.x * textureLod(shadow_heights, vec2(t0.x, t0.y), 0.0).r +
+                   g1.x * textureLod(shadow_heights, vec2(t1.x, t0.y), 0.0).r) +
+           g1.y * (g0.x * textureLod(shadow_heights, vec2(t0.x, t1.y), 0.0).r +
+                   g1.x * textureLod(shadow_heights, vec2(t1.x, t1.y), 0.0).r);
+}
+
 void main() {
     ivec2 size = imageSize(sun_vis).xy;
     ivec2 id = ivec2(gl_GlobalInvocationID.xy);
@@ -35,30 +57,24 @@ void main() {
         return;
     }
     const float R = 6371000.0;
-    const float k_penumbra = 0.035;  // rad, wider than the sun's to hide the field's texels
-    // Start from the highest of the field around the texel, a little up: the
-    // field's own facets must not shadow the slope they sit on.
-    vec2 texel = 1.0 / vec2(textureSize(shadow_heights, 0));
-    float h0 = textureLod(shadow_heights, uv0, 0.0).r;
-    h0 = max(h0, textureLod(shadow_heights, uv0 + vec2(0.5, 0.0) * texel, 0.0).r);
-    h0 = max(h0, textureLod(shadow_heights, uv0 - vec2(0.5, 0.0) * texel, 0.0).r);
-    h0 = max(h0, textureLod(shadow_heights, uv0 + vec2(0.0, 0.5) * texel, 0.0).r);
-    h0 = max(h0, textureLod(shadow_heights, uv0 - vec2(0.0, 0.5) * texel, 0.0).r);
-    h0 += 3.0;
+    // Penumbra half-width (rad): a little wider than the sun's 0.0046, and
+    // the ray starts just above the smooth field at the texel itself, so a
+    // ridge a hundred metres away still shadows the slope behind it.
+    const float k_penumbra = 0.012;
+    float h0 = field(uv0) + 1.0;
     float vis = 1.0;
-    float s = 40.0;
-    for (int i = 0; i < 80; ++i) {
+    float s = 20.0;
+    for (int i = 0; i < 96; ++i) {
         vec2 uv = uv0 + pc.sun.xy * s;
         if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
             break;
         }
         float ray = h0 + s * pc.sun.z + s * s / (2.0 * R);
-        float ground = textureLod(shadow_heights, uv, 0.0).r;
-        vis = min(vis, clamp(0.5 + (ray - ground) / (s * k_penumbra), 0.0, 1.0));
+        vis = min(vis, clamp(0.5 + (ray - field(uv)) / (s * 2.0 * k_penumbra), 0.0, 1.0));
         if (vis <= 0.0 || s > 60000.0) {
             break;
         }
-        s *= 1.1;
+        s *= 1.09;
     }
     imageStore(sun_vis, at, vec4(vis));
 }
