@@ -76,9 +76,9 @@ void TerrainPass::add_upload_pass(RenderGraph& graph, std::uint32_t slot) {
     });
 }
 
-void TerrainPass::create_pipelines(const TargetFormat& format) {
-    destroy_pipeline(ctx_.device(), pipe_);
-    destroy_pipeline(ctx_.device(), backdrop_pipe_);
+bool TerrainPass::create_pipelines(const TargetFormat& format) {
+    ctx_.gpu().destroy_later(pipe_);
+    ctx_.gpu().destroy_later(backdrop_pipe_);
     GraphicsPipelineDesc d;
     d.vertex = "terrain.vert";
     d.fragment = "terrain.frag";
@@ -95,6 +95,7 @@ void TerrainPass::create_pipelines(const TargetFormat& format) {
     pipe_ = create_graphics_pipeline(ctx_.gpu(), d);
     d.fragment = "backdrop.frag";
     backdrop_pipe_ = create_graphics_pipeline(ctx_.gpu(), d);
+    return pipe_ != VK_NULL_HANDLE && backdrop_pipe_ != VK_NULL_HANDLE;
 }
 
 void TerrainPass::draw(PassContext& ctx, VkDescriptorSet frame_set,

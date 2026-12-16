@@ -28,7 +28,8 @@ public:
     // target was just created, after the device waited).
     void set_source(const ViewTarget& target);
     // Pipeline for an output format (kept with those made before).
-    void create_pipelines(VkFormat output_format);
+    // False (logged) if a pipeline cannot be built.
+    [[nodiscard]] bool create_pipelines(VkFormat output_format);
 
     void add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTarget& source,
                   std::uint32_t layer, Image& output, VkExtent2D output_extent);

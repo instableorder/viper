@@ -17,7 +17,6 @@
 
 namespace viper::render {
 
-inline constexpr std::uint32_t kFramesInFlight = 2;
 inline constexpr std::uint32_t kMaxViews = 2;
 inline constexpr std::uint32_t kPushBytes = 64;
 

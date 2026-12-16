@@ -11,6 +11,7 @@
 #include <cstring>
 #include <format>
 #include <string_view>
+#include <vector>
 
 namespace viper::platform {
 
@@ -348,16 +349,41 @@ bool VulkanDevice::create_device() {
     // GLSL discard compiles to OpDemoteToHelperInvocation for Vulkan 1.3
     // (a required 1.3 feature).
     f13.shaderDemoteToHelperInvocation = VK_TRUE;
+    // Descriptor indexing (the renderer's bindless texture table), when the
+    // GPU has all of it.
+    VkPhysicalDeviceVulkan12Features have12{};
+    have12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    VkPhysicalDeviceFeatures2 have2{};
+    have2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    have2.pNext = &have12;
+    vkGetPhysicalDeviceFeatures2(physical_, &have2);
+    bindless_ = have12.runtimeDescriptorArray == VK_TRUE &&
+                have12.descriptorBindingPartiallyBound == VK_TRUE &&
+                have12.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE &&
+                have12.shaderSampledImageArrayNonUniformIndexing == VK_TRUE;
+    VkPhysicalDeviceVulkan12Features f12{};
+    f12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    f12.pNext = &f13;
+    if (bindless_) {
+        f12.runtimeDescriptorArray = VK_TRUE;
+        f12.descriptorBindingPartiallyBound = VK_TRUE;
+        f12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+        f12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+    }
     VkPhysicalDeviceVulkan11Features f11{};
     f11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
-    f11.pNext = &f13;
+    f11.pNext = &f12;
     f11.multiview = VK_TRUE;
     VkPhysicalDeviceFeatures2 f2{};
     f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     f2.pNext = &f11;
     f2.features.samplerAnisotropy = anisotropy_ ? VK_TRUE : VK_FALSE;
 
-    const std::array<const char*, 1> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    std::vector<const char*> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    memory_budget_ = has_device_extension(physical_, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (memory_budget_) {
+        extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    }
     VkDeviceCreateInfo ci{};
     ci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     ci.pNext = &f2;

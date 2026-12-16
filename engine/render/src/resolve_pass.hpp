@@ -21,7 +21,8 @@ public:
 
     // Read from this target's samples from now on (only while the GPU is idle).
     void set_source(const ViewTarget& target);
-    void create_pipelines(const TargetFormat& format);
+    // False (logged) if a pipeline cannot be built.
+    [[nodiscard]] bool create_pipelines(const TargetFormat& format);
     // Resolve target.msaa into target.color.
     void add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTarget& target);
 

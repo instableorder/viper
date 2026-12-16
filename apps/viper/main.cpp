@@ -26,7 +26,8 @@
 //     --seconds S          quit after S wall seconds
 //     --paused             start with the sim clock paused (repeatable screenshots)
 //     --self-test          toggle fullscreen, resize, use the console, then quit;
-//                          exit code 3 if any validation message was seen
+//                          exit code 3 if any validation message was seen,
+//                          5 if the renderer stopped (a pipeline could not be built)
 //     --log-dir DIR, --log-level LEVEL   as viper_headless
 //   Rendering (M5):
 //     --theatre DIR        baked theatre (default: $VIPER_THEATRE, else
@@ -559,6 +560,7 @@ int main(int argc, char** argv) {
     }
     render::RendererOptions ropt;
     ropt.theatre = theatre_dir;
+    ropt.pipeline_cache_dir = platform::cache_dir() / "pipelines";
     ropt.terrain.slots = o.terrain_slots;
     std::unique_ptr<render::Renderer> renderer =
         std::make_unique<render::Renderer>(window, device, ropt);
@@ -890,6 +892,7 @@ int main(int argc, char** argv) {
     };
 
     sim_thread.start();
+    bool renderer_failed = false;
     while (!quit) {
         VIPER_PROFILE_FRAME();
         const std::uint64_t frame_start = platform::monotonic_ns();
@@ -1164,8 +1167,11 @@ int main(int argc, char** argv) {
             overlay.emplace_back(
                 "gpu", std::format("{} ({}x{}, {})", device.device_name(), renderer->width(),
                                    renderer->height(), window.video_driver()));
-            overlay.emplace_back("gpu time", std::format("{:.2f} ms, {} MB", renderer->gpu_ms(),
-                                                         renderer->gpu_memory_bytes() >> 20));
+            const render::MemoryBudget mem = renderer->gpu_memory_budget();
+            overlay.emplace_back("gpu time", std::format("{:.2f} ms", renderer->gpu_ms()));
+            overlay.emplace_back("gpu memory",
+                                 std::format("{} MB ours, {} of {} MB budget", mem.ours >> 20,
+                                             mem.used >> 20, mem.budget >> 20));
             for (const render::PassStats& ps : renderer->pass_stats()) {
                 overlay.emplace_back(std::format("  {}", ps.name),
                                      std::format("{:.3f} ms, {} draws, {} k tris", ps.gpu_ms,
@@ -1227,6 +1233,10 @@ int main(int argc, char** argv) {
             }
             ++frames;
         } else {
+            if (!renderer->ok()) {
+                quit = true;  // logged by the renderer: a pipeline or target failed
+                renderer_failed = true;
+            }
             if (xr_frame) {
                 xr_session->end_frame(*xr_frame);  // nothing drawn: no layer
             }
@@ -1257,14 +1267,18 @@ int main(int argc, char** argv) {
     const std::uint64_t warnings = platform::VulkanDevice::validation_warnings();
     const std::uint64_t errors = platform::VulkanDevice::validation_errors();
     VIPER_LOG_INFO("app",
-                   "quit: {} frames, tick {}, {} swapchain rebuilds, validation {} "
-                   "warnings / {} errors, final hash {:016x}",
-                   frames, world.tick(), renderer->swapchain_rebuilds(), warnings, errors,
-                   world.state_hash());
+                   "quit: {} frames, tick {}, {} swapchain rebuilds, {} scene pipeline builds, "
+                   "validation {} warnings / {} errors, final hash {:016x}",
+                   frames, world.tick(), renderer->swapchain_rebuilds(),
+                   renderer->pipeline_builds(), warnings, errors, world.state_hash());
     binding_screen.reset();
     const bool renderer_shot_pending = renderer->screenshot_pending();
     xr_session.reset();  // before the renderer and the device it draws with
     renderer.reset();
+    if (renderer_failed) {
+        VIPER_LOG_ERROR("app", "the renderer stopped (see the log above)");
+        return 5;
+    }
     if (!o.screenshot.empty() &&
         (!shot_requested || renderer_shot_pending || !std::filesystem::exists(o.screenshot))) {
         VIPER_LOG_ERROR("app", "screenshot {} was not written", o.screenshot);

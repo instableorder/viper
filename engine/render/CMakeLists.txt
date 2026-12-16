@@ -18,12 +18,13 @@ add_library(viper_render STATIC
   src/terrain_renderer.cpp
   src/tonemap_pass.cpp
   src/ui_layer.cpp
+  src/vma.cpp
   src/view_target.cpp)
 add_library(viper::render ALIAS viper_render)
 target_include_directories(viper_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
 target_link_libraries(viper_render PUBLIC viper::platform_window viper::sim viper::terrain viper_imgui
-  PRIVATE viper_stb)
+  PRIVATE viper_stb viper_vma)
 viper_target(viper_render)
 viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   atmo_aerial.comp

@@ -31,10 +31,10 @@ void ResolvePass::set_source(const ViewTarget& target) {
         .write(ctx_.device(), set_);
 }
 
-void ResolvePass::create_pipelines(const TargetFormat& format) {
-    destroy_pipeline(ctx_.device(), pipe_);
+bool ResolvePass::create_pipelines(const TargetFormat& format) {
+    ctx_.gpu().destroy_later(pipe_);
     if (format.samples == VK_SAMPLE_COUNT_1_BIT) {
-        return;
+        return true;  // not needed
     }
     GraphicsPipelineDesc d;
     d.vertex = "fullscreen.vert";
@@ -46,6 +46,7 @@ void ResolvePass::create_pipelines(const TargetFormat& format) {
     d.color_formats = {format.color};
     d.view_mask = format.view_mask();
     pipe_ = create_graphics_pipeline(ctx_.gpu(), d);
+    return pipe_ != VK_NULL_HANDLE;
 }
 
 void ResolvePass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTarget& target) {

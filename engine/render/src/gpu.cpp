@@ -1,16 +1,29 @@
 #include <viper/core/log.hpp>
+#include <viper/platform/platform.hpp>
 #include <viper/render/gpu.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cstring>
+#include <format>
+#include <fstream>
+#include <iterator>
 #include <string>
+#include <system_error>
+#include <vk_mem_alloc.h>
+#include <volk.h>  // before VMA: the Vulkan declarations without prototypes
 
 namespace viper::render {
 
-Gpu::Gpu(platform::VulkanDevice& device) : dev_(device) {
+Gpu::Gpu(platform::VulkanDevice& device, const std::filesystem::path& pipeline_cache_dir)
+    : dev_(device) {
     vkGetPhysicalDeviceMemoryProperties(dev_.physical(), &memory_);
-    VkPhysicalDeviceProperties props{};
-    vkGetPhysicalDeviceProperties(dev_.physical(), &props);
-    limits_ = props.limits;
+    vkGetPhysicalDeviceProperties(dev_.physical(), &props_);
+    if (!pipeline_cache_dir.empty()) {
+        cache_file_ =
+            pipeline_cache_dir / std::format("{:04x}-{:04x}.bin", props_.vendorID, props_.deviceID);
+    }
+    limits_ = props_.limits;
     std::uint32_t qn = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(dev_.physical(), &qn, nullptr);
     std::vector<VkQueueFamilyProperties> qf(qn);
@@ -21,22 +34,144 @@ Gpu::Gpu(platform::VulkanDevice& device) : dev_(device) {
     pci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     pci.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
     pci.queueFamilyIndex = dev_.queue_family();
-    vkCreateCommandPool(dev_.device(), &pci, nullptr, &once_pool_);
+    if (vkCreateCommandPool(dev_.device(), &pci, nullptr, &once_pool_) != VK_SUCCESS) {
+        VIPER_LOG_ERROR("render", "cannot create the one-off command pool");
+    }
+
+    VmaVulkanFunctions fns{};
+    fns.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
+    fns.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
+    VmaAllocatorCreateInfo ai{};
+    ai.physicalDevice = dev_.physical();
+    ai.device = dev_.device();
+    ai.instance = dev_.instance();
+    ai.vulkanApiVersion = VK_API_VERSION_1_3;
+    ai.pVulkanFunctions = &fns;
+    if (dev_.memory_budget()) {
+        ai.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+    }
+    if (const VkResult r = vmaCreateAllocator(&ai, &allocator_); r != VK_SUCCESS) {
+        VIPER_LOG_ERROR("render", "cannot create the memory allocator: {}",
+                        platform::vk_result_name(r));
+        allocator_ = nullptr;
+    }
+    load_pipeline_cache();
 }
 
 Gpu::~Gpu() {
+    flush_deferred();
+    save_pipeline_cache();
+    if (pipeline_cache_ != VK_NULL_HANDLE) {
+        vkDestroyPipelineCache(dev_.device(), pipeline_cache_, nullptr);
+    }
     if (once_pool_ != VK_NULL_HANDLE) {
         vkDestroyCommandPool(dev_.device(), once_pool_, nullptr);
     }
+    if (allocator_ != nullptr) {
+        vmaDestroyAllocator(allocator_);
+    }
 }
 
-std::uint32_t Gpu::memory_type(std::uint32_t bits, VkMemoryPropertyFlags want) const {
-    for (std::uint32_t i = 0; i < memory_.memoryTypeCount; ++i) {
-        if ((bits & (1U << i)) != 0 && (memory_.memoryTypes[i].propertyFlags & want) == want) {
-            return i;
+namespace {
+
+// The header Vulkan writes at the start of pipeline cache data (version one).
+struct CacheHeader {
+    std::uint32_t length;
+    std::uint32_t version;
+    std::uint32_t vendor;
+    std::uint32_t device;
+    std::array<std::uint8_t, VK_UUID_SIZE> uuid;
+};
+
+}  // namespace
+
+void Gpu::load_pipeline_cache() {
+    std::vector<char> data;
+    if (!cache_file_.empty()) {
+        std::ifstream in(cache_file_, std::ios::binary);
+        data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        // Only data this driver wrote: another GPU's or driver version's is
+        // dropped here rather than trusted to the driver's own check.
+        CacheHeader h{};
+        if (data.size() >= sizeof(h)) {
+            std::memcpy(&h, data.data(), sizeof(h));
+        }
+        if (data.size() < sizeof(h) || h.version != VK_PIPELINE_CACHE_HEADER_VERSION_ONE ||
+            h.vendor != props_.vendorID || h.device != props_.deviceID ||
+            std::memcmp(h.uuid.data(), props_.pipelineCacheUUID, VK_UUID_SIZE) != 0) {
+            if (!data.empty()) {
+                VIPER_LOG_INFO("render", "pipeline cache {} is for another driver: starting anew",
+                               cache_file_.string());
+            }
+            data.clear();
         }
     }
-    return UINT32_MAX;
+    VkPipelineCacheCreateInfo ci{};
+    ci.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+    ci.initialDataSize = data.size();
+    ci.pInitialData = data.empty() ? nullptr : data.data();
+    if (const VkResult r = vkCreatePipelineCache(device(), &ci, nullptr, &pipeline_cache_);
+        r != VK_SUCCESS) {
+        VIPER_LOG_WARN("render", "no pipeline cache: {}", platform::vk_result_name(r));
+        pipeline_cache_ = VK_NULL_HANDLE;
+        return;
+    }
+    VIPER_LOG_INFO("render", "pipeline cache: {} ({} KB loaded)",
+                   cache_file_.empty() ? std::string{"in memory"} : cache_file_.string(),
+                   data.size() / 1024);
+}
+
+void Gpu::save_pipeline_cache() const {
+    if (pipeline_cache_ == VK_NULL_HANDLE || cache_file_.empty()) {
+        return;
+    }
+    std::size_t size = 0;
+    if (vkGetPipelineCacheData(device(), pipeline_cache_, &size, nullptr) != VK_SUCCESS ||
+        size == 0) {
+        return;
+    }
+    std::vector<char> data(size);
+    if (vkGetPipelineCacheData(device(), pipeline_cache_, &size, data.data()) != VK_SUCCESS) {
+        return;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(cache_file_.parent_path(), ec);
+    // Written next to the file and renamed: a crash never leaves half a cache.
+    const std::filesystem::path tmp = cache_file_.string() + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out.write(data.data(), static_cast<std::streamsize>(size));
+        if (!out) {
+            VIPER_LOG_WARN("render", "cannot write the pipeline cache {}", tmp.string());
+            return;
+        }
+    }
+    std::filesystem::rename(tmp, cache_file_, ec);
+    if (ec) {
+        VIPER_LOG_WARN("render", "cannot write the pipeline cache {}: {}", cache_file_.string(),
+                       ec.message());
+    }
+}
+
+std::uint64_t Gpu::allocated_bytes() const noexcept {
+    return memory_budget().ours;
+}
+
+MemoryBudget Gpu::memory_budget() const noexcept {
+    MemoryBudget m;
+    if (allocator_ == nullptr) {
+        return m;
+    }
+    std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> b{};
+    vmaGetHeapBudgets(allocator_, b.data());
+    for (std::uint32_t i = 0; i < memory_.memoryHeapCount; ++i) {
+        if ((memory_.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0) {
+            m.used += b[i].usage;
+            m.budget += b[i].budget;
+            m.ours += b[i].statistics.allocationBytes;
+        }
+    }
+    return m;
 }
 
 void Gpu::set_name(VkObjectType type, std::uint64_t handle, std::string_view name) {
@@ -55,56 +190,51 @@ void Gpu::set_name(VkObjectType type, std::uint64_t handle, std::string_view nam
 Buffer Gpu::create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, bool host_visible,
                           std::string_view name) {
     Buffer b;
+    if (allocator_ == nullptr) {
+        return b;
+    }
     VkBufferCreateInfo ci{};
     ci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     ci.size = size;
     ci.usage = usage;
     ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    if (vkCreateBuffer(device(), &ci, nullptr, &b.buffer) != VK_SUCCESS) {
-        VIPER_LOG_ERROR("render", "cannot create buffer {} ({} bytes)", name, size);
-        return {};
-    }
-    VkMemoryRequirements req{};
-    vkGetBufferMemoryRequirements(device(), b.buffer, &req);
-    const VkMemoryPropertyFlags want =
-        host_visible ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
-                     : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-    VkMemoryAllocateInfo ai{};
-    ai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    ai.allocationSize = req.size;
-    ai.memoryTypeIndex = memory_type(req.memoryTypeBits, want);
-    if (ai.memoryTypeIndex == UINT32_MAX ||
-        vkAllocateMemory(device(), &ai, nullptr, &b.memory) != VK_SUCCESS) {
-        VIPER_LOG_ERROR("render", "cannot allocate {} bytes for buffer {}", req.size, name);
-        vkDestroyBuffer(device(), b.buffer, nullptr);
-        return {};
-    }
-    vkBindBufferMemory(device(), b.buffer, b.memory, 0);
+    VmaAllocationCreateInfo ai{};
+    ai.usage = VMA_MEMORY_USAGE_AUTO;
     if (host_visible) {
-        vkMapMemory(device(), b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped);
+        // Written by the CPU in order (uniforms, staging, HUD lines), read
+        // back only for small results (exposure): kept mapped.
+        ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        ai.requiredFlags =
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     } else {
-        allocated_ += req.size;
+        ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     }
+    VmaAllocationInfo info{};
+    if (const VkResult r = vmaCreateBuffer(allocator_, &ci, &ai, &b.buffer, &b.allocation, &info);
+        r != VK_SUCCESS) {
+        VIPER_LOG_ERROR("render", "cannot create buffer {} ({} bytes): {}", name, size,
+                        platform::vk_result_name(r));
+        return {};
+    }
+    b.mapped = host_visible ? info.pMappedData : nullptr;
     b.size = size;
     set_name(VK_OBJECT_TYPE_BUFFER, reinterpret_cast<std::uint64_t>(b.buffer), name);
+    vmaSetAllocationName(allocator_, b.allocation, std::string{name}.c_str());
     return b;
 }
 
 void Gpu::destroy(Buffer& b) {
-    if (b.buffer != VK_NULL_HANDLE) {
-        vkDestroyBuffer(device(), b.buffer, nullptr);
-    }
-    if (b.memory != VK_NULL_HANDLE) {
-        if (b.mapped == nullptr) {
-            allocated_ -= std::min<std::uint64_t>(allocated_, b.size);
-        }
-        vkFreeMemory(device(), b.memory, nullptr);
+    if (b.buffer != VK_NULL_HANDLE && allocator_ != nullptr) {
+        vmaDestroyBuffer(allocator_, b.buffer, b.allocation);
     }
     b = {};
 }
 
 Image Gpu::create_image(const ImageDesc& d, std::string_view name) {
     Image img;
+    if (allocator_ == nullptr) {
+        return img;
+    }
     VkImageCreateInfo ci{};
     ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     ci.imageType = d.type;
@@ -117,25 +247,20 @@ Image Gpu::create_image(const ImageDesc& d, std::string_view name) {
     ci.usage = d.usage;
     ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (vkCreateImage(device(), &ci, nullptr, &img.image) != VK_SUCCESS) {
-        VIPER_LOG_ERROR("render", "cannot create image {}", name);
+    VmaAllocationCreateInfo ai{};
+    ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    // Render targets get their own memory block (drivers place them better).
+    if ((d.usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0) {
+        ai.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+    }
+    VmaAllocationInfo info{};
+    if (const VkResult r = vmaCreateImage(allocator_, &ci, &ai, &img.image, &img.allocation, &info);
+        r != VK_SUCCESS) {
+        VIPER_LOG_ERROR("render", "cannot create image {}: {}", name, platform::vk_result_name(r));
         return {};
     }
-    VkMemoryRequirements req{};
-    vkGetImageMemoryRequirements(device(), img.image, &req);
-    VkMemoryAllocateInfo ai{};
-    ai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    ai.allocationSize = req.size;
-    ai.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (ai.memoryTypeIndex == UINT32_MAX ||
-        vkAllocateMemory(device(), &ai, nullptr, &img.memory) != VK_SUCCESS) {
-        VIPER_LOG_ERROR("render", "cannot allocate {} bytes for image {}", req.size, name);
-        vkDestroyImage(device(), img.image, nullptr);
-        return {};
-    }
-    allocated_ += req.size;
-    img.bytes = req.size;
-    vkBindImageMemory(device(), img.image, img.memory, 0);
+    img.bytes = info.size;
     img.format = d.format;
     img.extent = d.extent;
     img.layers = d.layers;
@@ -148,8 +273,14 @@ Image Gpu::create_image(const ImageDesc& d, std::string_view name) {
     vi.viewType = d.view_type;
     vi.format = d.format;
     vi.subresourceRange = {d.aspect, 0, d.mips, 0, d.layers};
-    vkCreateImageView(device(), &vi, nullptr, &img.view);
+    if (const VkResult r = vkCreateImageView(device(), &vi, nullptr, &img.view); r != VK_SUCCESS) {
+        VIPER_LOG_ERROR("render", "cannot create the view of image {}: {}", name,
+                        platform::vk_result_name(r));
+        vmaDestroyImage(allocator_, img.image, img.allocation);
+        return {};
+    }
     set_name(VK_OBJECT_TYPE_IMAGE, reinterpret_cast<std::uint64_t>(img.image), name);
+    vmaSetAllocationName(allocator_, img.allocation, std::string{name}.c_str());
     return img;
 }
 
@@ -158,15 +289,62 @@ void Gpu::destroy(Image& img) {
         if (img.view != VK_NULL_HANDLE) {
             vkDestroyImageView(device(), img.view, nullptr);
         }
-        if (img.image != VK_NULL_HANDLE) {
-            vkDestroyImage(device(), img.image, nullptr);
-        }
-        if (img.memory != VK_NULL_HANDLE) {
-            vkFreeMemory(device(), img.memory, nullptr);
-            allocated_ -= std::min<std::uint64_t>(allocated_, img.bytes);
+        if (img.image != VK_NULL_HANDLE && allocator_ != nullptr) {
+            vmaDestroyImage(allocator_, img.image, img.allocation);
         }
     }
     img = {};
+}
+
+void Gpu::defer(std::function<void()> destroy) {
+    deferred_.push_back({frame_, std::move(destroy)});
+}
+
+void Gpu::destroy_later(Buffer& b) {
+    if (b.buffer != VK_NULL_HANDLE) {
+        defer([this, b]() mutable { destroy(b); });
+    }
+    b = {};
+}
+
+void Gpu::destroy_later(Image& image) {
+    if (image.image != VK_NULL_HANDLE && image.owned) {
+        defer([this, image]() mutable { destroy(image); });
+    }
+    image = {};
+}
+
+void Gpu::destroy_later(VkPipeline& pipeline) {
+    if (pipeline != VK_NULL_HANDLE) {
+        defer([d = device(), p = pipeline] { vkDestroyPipeline(d, p, nullptr); });
+    }
+    pipeline = VK_NULL_HANDLE;
+}
+
+void Gpu::destroy_later(VkImageView& view) {
+    if (view != VK_NULL_HANDLE) {
+        defer([d = device(), v = view] { vkDestroyImageView(d, v, nullptr); });
+    }
+    view = VK_NULL_HANDLE;
+}
+
+void Gpu::begin_frame() {
+    ++frame_;
+    // Queued during frame f: the GPU is done with it once frame
+    // f + kFramesInFlight starts (its fence covered frame f).
+    std::size_t done = 0;
+    while (done < deferred_.size() && deferred_[done].frame + kFramesInFlight <= frame_) {
+        deferred_[done].destroy();
+        ++done;
+    }
+    deferred_.erase(deferred_.begin(), deferred_.begin() + static_cast<std::ptrdiff_t>(done));
+}
+
+void Gpu::flush_deferred() {
+    for (Deferred& d : deferred_) {
+        d.destroy();
+    }
+    deferred_.clear();
 }
 
 VkImageView Gpu::create_view(const Image& image, VkImageViewType type, std::uint32_t base_layer,
@@ -387,9 +565,11 @@ VkPipeline create_graphics_pipeline(Gpu& gpu, const GraphicsPipelineDesc& d) {
     ci.pDynamicState = &dyn;
     ci.layout = d.layout;
     VkPipeline p = VK_NULL_HANDLE;
-    if (vkCreateGraphicsPipelines(gpu.device(), VK_NULL_HANDLE, 1, &ci, nullptr, &p) !=
-        VK_SUCCESS) {
-        VIPER_LOG_ERROR("render", "cannot create pipeline {} / {}", d.vertex, d.fragment);
+    if (const VkResult r =
+            vkCreateGraphicsPipelines(gpu.device(), gpu.pipeline_cache(), 1, &ci, nullptr, &p);
+        r != VK_SUCCESS) {
+        VIPER_LOG_ERROR("render", "cannot create pipeline {} / {}: {}", d.vertex, d.fragment,
+                        platform::vk_result_name(r));
         p = VK_NULL_HANDLE;
     }
     vkDestroyShaderModule(gpu.device(), vs, nullptr);
@@ -411,8 +591,11 @@ VkPipeline create_compute_pipeline(Gpu& gpu, std::string_view shader_name,
     ci.stage.pName = "main";
     ci.layout = layout;
     VkPipeline p = VK_NULL_HANDLE;
-    if (vkCreateComputePipelines(gpu.device(), VK_NULL_HANDLE, 1, &ci, nullptr, &p) != VK_SUCCESS) {
-        VIPER_LOG_ERROR("render", "cannot create compute pipeline {}", shader_name);
+    if (const VkResult r =
+            vkCreateComputePipelines(gpu.device(), gpu.pipeline_cache(), 1, &ci, nullptr, &p);
+        r != VK_SUCCESS) {
+        VIPER_LOG_ERROR("render", "cannot create compute pipeline {}: {}", shader_name,
+                        platform::vk_result_name(r));
         p = VK_NULL_HANDLE;
     }
     vkDestroyShaderModule(gpu.device(), cs, nullptr);

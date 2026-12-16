@@ -144,6 +144,36 @@ endforeach()
 add_library(viper_stb INTERFACE)
 target_include_directories(viper_stb SYSTEM INTERFACE "${VIPER_STB_DIR}")
 
+# --- Vulkan Memory Allocator (GPU memory, MIT) ----------------------------------
+# One header, pinned by commit (release v3.5.0) and SHA-256.
+set(VIPER_VMA_COMMIT 0f1a757da579831283413295cc7f3b47eb521c77)
+set(VIPER_VMA_HASH 41a5897caee36a46d636873a1f6a2518371d4d419cd299d40457e63bde64ecea)
+set(VIPER_VMA_DIR "${CMAKE_BINARY_DIR}/_deps/vma")
+if(FETCHCONTENT_SOURCE_DIR_VMA)
+  configure_file("${FETCHCONTENT_SOURCE_DIR_VMA}/include/vk_mem_alloc.h"
+                 "${VIPER_VMA_DIR}/vk_mem_alloc.h" COPYONLY)
+elseif(NOT EXISTS "${VIPER_VMA_DIR}/vk_mem_alloc.h")
+  file(DOWNLOAD
+    "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/${VIPER_VMA_COMMIT}/include/vk_mem_alloc.h"
+    "${VIPER_VMA_DIR}/vk_mem_alloc.h"
+    EXPECTED_HASH SHA256=${VIPER_VMA_HASH}
+    STATUS _vma_status)
+  list(GET _vma_status 0 _vma_code)
+  if(NOT _vma_code EQUAL 0)
+    message(FATAL_ERROR "cannot download vk_mem_alloc.h: ${_vma_status}")
+  endif()
+endif()
+file(SHA256 "${VIPER_VMA_DIR}/vk_mem_alloc.h" _vma_actual)
+if(NOT _vma_actual STREQUAL VIPER_VMA_HASH)
+  message(FATAL_ERROR "vk_mem_alloc.h: SHA-256 ${_vma_actual}, expected ${VIPER_VMA_HASH}")
+endif()
+add_library(viper_vma INTERFACE)
+target_include_directories(viper_vma SYSTEM INTERFACE "${VIPER_VMA_DIR}")
+# Vulkan functions come from volk at run time.
+target_compile_definitions(viper_vma INTERFACE VMA_STATIC_VULKAN_FUNCTIONS=0
+                                               VMA_DYNAMIC_VULKAN_FUNCTIONS=1)
+target_link_libraries(viper_vma INTERFACE viper_volk)
+
 # --- OpenXR headers (VR, DR-10) -----------------------------------------------
 # Only the three API headers (Apache-2.0) from the OpenXR SDK, pinned by
 # commit and SHA-256. The OpenXR loader is opened at run time

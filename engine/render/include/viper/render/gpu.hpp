@@ -1,20 +1,36 @@
 // Vulkan resource helpers for the renderer: buffers, images, shader modules,
 // graphics and compute pipelines, barriers.
 //
-// Memory: one dedicated allocation per resource. The renderer owns a few
-// dozen long-lived resources (pools for terrain vertices and textures, the
-// atmosphere tables, per-frame buffers), so a general-purpose allocator is not
-// needed yet; it becomes one when objects and clouds arrive.
+// Memory: the Vulkan Memory Allocator (VMA) places buffers and images in
+// large blocks, and reports the heap budget (VK_EXT_memory_budget where the
+// driver has it). Pipelines are created through one pipeline cache, loaded
+// from and saved to disk, so the driver compiles each pipeline once per
+// driver version rather than at every start.
+//
+// Deferred destruction: an object the GPU may still use (a frame in flight)
+// is handed to destroy_later() and destroyed kFramesInFlight frames later,
+// so nothing waits for the GPU to go idle in the middle of a session.
+//
+// Failure is loud: a pipeline that cannot be built is logged with the
+// Vulkan error, and the module that asked for it reports failure.
 #pragma once
 
 #include <viper/platform/window.hpp>
 
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <span>
 #include <string_view>
 #include <vector>
 
+struct VmaAllocator_T;
+struct VmaAllocation_T;
+
 namespace viper::render {
+
+// Frames the CPU may record ahead of the GPU.
+inline constexpr std::uint32_t kFramesInFlight = 2;
 
 // SPIR-V words of a compiled shader (src/shaders, built by viper_add_shaders),
 // empty if there is no such shader.
@@ -22,7 +38,7 @@ namespace viper::render {
 
 struct Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VmaAllocation_T* allocation = nullptr;
     VkDeviceSize size = 0;
     void* mapped = nullptr;  // host-visible buffers stay mapped
 };
@@ -30,7 +46,7 @@ struct Buffer {
 // An image and the state the render graph tracks for it between passes.
 struct Image {
     VkImage image = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VmaAllocation_T* allocation = nullptr;
     VkImageView view = VK_NULL_HANDLE;  // all layers and mips
     VkFormat format = VK_FORMAT_UNDEFINED;
     VkExtent3D extent{};
@@ -58,9 +74,18 @@ struct ImageDesc {
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
 };
 
+struct MemoryBudget {
+    std::uint64_t used = 0;    // bytes in use on the device-local heaps (all processes, if known)
+    std::uint64_t budget = 0;  // bytes the driver says this process may use there
+    std::uint64_t ours = 0;    // bytes of the renderer's own allocations there
+};
+
 class Gpu {
 public:
-    explicit Gpu(platform::VulkanDevice& device);
+    // `pipeline_cache_dir`: where the pipeline cache is loaded from and saved
+    // to, one file per GPU (empty: in memory only).
+    explicit Gpu(platform::VulkanDevice& device,
+                 const std::filesystem::path& pipeline_cache_dir = {});
     Gpu(const Gpu&) = delete;
     Gpu& operator=(const Gpu&) = delete;
     Gpu(Gpu&&) = delete;
@@ -77,7 +102,10 @@ public:
     // Anisotropic filtering was enabled on the device.
     [[nodiscard]] bool anisotropy() const noexcept { return dev_.anisotropy(); }
     // Device-local bytes allocated through this object.
-    [[nodiscard]] std::uint64_t allocated_bytes() const noexcept { return allocated_; }
+    [[nodiscard]] std::uint64_t allocated_bytes() const noexcept;
+    [[nodiscard]] MemoryBudget memory_budget() const noexcept;
+    [[nodiscard]] VkPipelineCache pipeline_cache() const noexcept { return pipeline_cache_; }
+    [[nodiscard]] const platform::VulkanDevice& device_info() const noexcept { return dev_; }
 
     [[nodiscard]] Buffer create_buffer(VkDeviceSize size, VkBufferUsageFlags usage,
                                        bool host_visible, std::string_view name);
@@ -85,6 +113,21 @@ public:
 
     [[nodiscard]] Image create_image(const ImageDesc& desc, std::string_view name);
     void destroy(Image& image);
+
+    // Destroy once the frames now in flight are done with it (the handles
+    // are reset here). Runs at the start of the frame kFramesInFlight later.
+    void destroy_later(Buffer& b);
+    void destroy_later(Image& image);
+    void destroy_later(VkPipeline& pipeline);
+    void destroy_later(VkImageView& view);
+    void defer(std::function<void()> destroy);
+    // A frame begins (its fence has been waited on): run what is due.
+    void begin_frame();
+    // Run everything deferred now (the GPU must be idle).
+    void flush_deferred();
+
+    // Write the pipeline cache to its file (also done on destruction).
+    void save_pipeline_cache() const;
 
     // A view of one layer and one mip (for compute writes or attachments).
     [[nodiscard]] VkImageView create_view(const Image& image, VkImageViewType type,
@@ -105,16 +148,26 @@ public:
     }
 
 private:
-    [[nodiscard]] std::uint32_t memory_type(std::uint32_t bits, VkMemoryPropertyFlags want) const;
     VkCommandBuffer begin_once();
     void end_once(VkCommandBuffer cmd);
+    void load_pipeline_cache();
+
+    struct Deferred {
+        std::uint64_t frame = 0;
+        std::function<void()> destroy;
+    };
 
     platform::VulkanDevice& dev_;
     VkPhysicalDeviceMemoryProperties memory_{};
     VkPhysicalDeviceLimits limits_{};
+    VkPhysicalDeviceProperties props_{};
     bool timestamps_ = false;
-    std::uint64_t allocated_ = 0;
+    VmaAllocator_T* allocator_ = nullptr;
     VkCommandPool once_pool_ = VK_NULL_HANDLE;
+    std::filesystem::path cache_file_;
+    VkPipelineCache pipeline_cache_ = VK_NULL_HANDLE;
+    std::uint64_t frame_ = 0;
+    std::vector<Deferred> deferred_;
 };
 
 // Image barrier from the image's tracked state to a new one; updates it.

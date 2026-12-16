@@ -27,6 +27,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -36,6 +37,8 @@ namespace viper::render {
 
 struct RendererOptions {
     std::filesystem::path theatre;  // empty: no terrain
+    // Where compiled pipelines are kept between runs (empty: not kept).
+    std::filesystem::path pipeline_cache_dir;
     TerrainOptions terrain;
 };
 
@@ -89,6 +92,8 @@ public:
     Renderer& operator=(Renderer&&) = delete;
     ~Renderer();
 
+    // False if the renderer could not start, or stopped: a pipeline or a
+    // render target could not be built (logged). The app should quit.
     [[nodiscard]] bool ok() const noexcept { return ok_; }
 
     // Feed an SDL event to the UI. Returns true if the UI wants this input.
@@ -122,11 +127,16 @@ public:
     [[nodiscard]] std::uint32_t width() const noexcept { return swapchain_.extent().width; }
     [[nodiscard]] std::uint32_t height() const noexcept { return swapchain_.extent().height; }
     [[nodiscard]] std::uint64_t swapchain_rebuilds() const noexcept { return rebuilds_; }
+    // Times the scene pipelines were built (once, plus once per MSAA or
+    // view-count change; a resize builds none).
+    [[nodiscard]] std::uint64_t pipeline_builds() const noexcept { return pipeline_builds_; }
     [[nodiscard]] const std::vector<PassStats>& pass_stats() const noexcept;
     [[nodiscard]] double gpu_ms() const noexcept;
     [[nodiscard]] const TerrainStats* terrain_stats() const noexcept;
     [[nodiscard]] bool terrain_idle() const;
     [[nodiscard]] std::uint64_t gpu_memory_bytes() const noexcept;
+    // Device-local memory: ours, all in use, and the driver's budget.
+    [[nodiscard]] MemoryBudget gpu_memory_budget() const noexcept;
     struct Exposure {
         double ev100 = 0.0;              // in use (a frame or two old)
         double average_luminance = 0.0;  // metered, cd/m2
@@ -146,6 +156,9 @@ private:
 
     bool create_frames();
     bool rebuild_swapchain();
+    void fail(std::string_view what);
+    // Wait for the frames in flight other than the current one.
+    void wait_other_frames();
     // `swap`: the window's image this frame, or null (VR without one).
     void record_scene(const Scene& scene, Image* swap, std::span<const EyeOutput> eyes);
 
@@ -165,6 +178,7 @@ private:
     bool window_image_ = false;    // a window image was acquired for this frame
     std::array<Image, 2> eyes_{};  // this frame's eye images, as the render graph tracks them
     std::uint64_t rebuilds_ = 0;
+    std::uint64_t pipeline_builds_ = 0;
     std::uint64_t last_frame_ns_ = 0;  // for the exposure's adaptation speed
 };
 

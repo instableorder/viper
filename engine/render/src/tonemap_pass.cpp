@@ -33,10 +33,12 @@ void TonemapPass::set_source(const ViewTarget& target) {
         .write(ctx_.device(), set_);
 }
 
-void TonemapPass::create_pipelines(VkFormat output_format) {
+bool TonemapPass::create_pipelines(VkFormat output_format) {
+    // One pipeline per output format, kept: a resize or a new swapchain of
+    // the same format reuses it.
     for (const auto& [format, pipe] : pipes_) {
-        if (format == output_format && pipe != VK_NULL_HANDLE) {
-            return;
+        if (format == output_format) {
+            return pipe != VK_NULL_HANDLE;
         }
     }
     GraphicsPipelineDesc d;
@@ -47,7 +49,9 @@ void TonemapPass::create_pipelines(VkFormat output_format) {
     d.depth_test = false;
     d.depth_write = false;
     d.color_formats = {output_format};
-    pipes_.emplace_back(output_format, create_graphics_pipeline(ctx_.gpu(), d));
+    const VkPipeline pipe = create_graphics_pipeline(ctx_.gpu(), d);
+    pipes_.emplace_back(output_format, pipe);
+    return pipe != VK_NULL_HANDLE;
 }
 
 void TonemapPass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTarget& source,

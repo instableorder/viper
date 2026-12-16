@@ -138,7 +138,7 @@ struct Renderer::Modules {
 Renderer::Renderer(platform::Window& window, platform::VulkanDevice& device,
                    const RendererOptions& options)
     : window_(window), dev_(device), options_(options), swapchain_(device) {
-    gpu_ = std::make_unique<Gpu>(device);
+    gpu_ = std::make_unique<Gpu>(device, options.pipeline_cache_dir);
     graph_ = std::make_unique<RenderGraph>(*gpu_);
     std::uint32_t w = 0;
     std::uint32_t h = 0;
@@ -167,8 +167,11 @@ Renderer::Renderer(platform::Window& window, platform::VulkanDevice& device,
     if (!create_frames()) {
         return;
     }
-    m_->tonemap.create_pipelines(swapchain_.format());
-    m_->hud.create_pipelines(swapchain_.format());
+    if (!m_->tonemap.create_pipelines(swapchain_.format()) ||
+        !m_->hud.create_pipelines(swapchain_.format())) {
+        VIPER_LOG_ERROR("render", "cannot build the output pipelines");
+        return;
+    }
     m_->ui = std::make_unique<UiLayer>(window_, dev_, swapchain_);
     if (!m_->ui->ok()) {
         return;
@@ -272,6 +275,26 @@ bool Renderer::screenshot_pending() const noexcept {
     return m_ && m_->screenshot.pending();
 }
 
+void Renderer::fail(std::string_view what) {
+    if (ok_) {
+        VIPER_LOG_ERROR("render", "the renderer stops: {}", what);
+    }
+    ok_ = false;
+}
+
+void Renderer::wait_other_frames() {
+    std::vector<VkFence> fences;
+    for (std::uint32_t i = 0; i < frames_.size(); ++i) {
+        if (i != frame_index_) {
+            fences.push_back(frames_[i].in_flight);
+        }
+    }
+    if (!fences.empty()) {
+        vkWaitForFences(dev_.device(), static_cast<std::uint32_t>(fences.size()), fences.data(),
+                        VK_TRUE, UINT64_MAX);
+    }
+}
+
 bool Renderer::rebuild_swapchain() {
     std::uint32_t w = 0;
     std::uint32_t h = 0;
@@ -283,8 +306,12 @@ bool Renderer::rebuild_swapchain() {
         return false;
     }
     m_->ui->swapchain_rebuilt(swapchain_);
-    m_->tonemap.create_pipelines(swapchain_.format());
-    m_->hud.create_pipelines(swapchain_.format());
+    // Kept per output format: a resize builds nothing new.
+    if (!m_->tonemap.create_pipelines(swapchain_.format()) ||
+        !m_->hud.create_pipelines(swapchain_.format())) {
+        fail("cannot build the output pipelines");
+        return false;
+    }
     resize_pending_ = false;
     ++rebuilds_;
     VIPER_LOG_DEBUG("render", "swapchain rebuilt: {}x{}", w, h);
@@ -306,6 +333,7 @@ bool Renderer::begin_frame(bool headset) {
     Frame& f = frames_[frame_index_];
     const VkDevice d = dev_.device();
     vkWaitForFences(d, 1, &f.in_flight, VK_TRUE, UINT64_MAX);
+    gpu_->begin_frame();  // destroys what the frames before were the last to use
     m_->screenshot.finish(frame_index_);
 
     // With the headset setting the pace, take a window image only if one is
@@ -353,7 +381,10 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     const VkExtent2D ext = scaled(vr ? eyes[0].extent : swapchain_.extent(), rs.render_scale);
     if (!m.target.valid() || m.target.extent.width != ext.width ||
         m.target.extent.height != ext.height || !(m.target.format == format)) {
-        destroy_view_target(*gpu_, m.target);  // waits for the GPU
+        // The modules' descriptor sets that read the target are rewritten
+        // below: the other frame in flight must be done with them.
+        wait_other_frames();
+        destroy_view_target(*gpu_, m.target);
         m.target = create_view_target(*gpu_, ext, format);
         m.tonemap.set_source(m.target);
         m.resolve.set_source(m.target);
@@ -361,17 +392,22 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         m.hud.set_source(m.target);
     }
     if (!m.target.valid()) {
+        fail("cannot create the scene target");
         return;
     }
     if (!m.pipelines || !(*m.pipelines == format)) {
-        vkDeviceWaitIdle(dev_.device());
-        m.atmosphere.create_pipelines(format);
-        m.cockpit.create_pipelines(format);
-        m.resolve.create_pipelines(format);
-        if (m.terrain) {
-            m.terrain->create_pipelines(format);
+        // Only when the formats change (MSAA, view count), never on a resize;
+        // the old pipelines are destroyed once the frames in flight are done.
+        const bool built = m.atmosphere.create_pipelines(format) &&
+                           m.cockpit.create_pipelines(format) &&
+                           m.resolve.create_pipelines(format) &&
+                           (!m.terrain || m.terrain->create_pipelines(format));
+        if (!built) {
+            fail("cannot build the scene pipelines");
+            return;
         }
         m.pipelines = format;
+        ++pipeline_builds_;
     }
     const std::uint32_t views = format.views;
 
@@ -490,8 +526,10 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         // lines are about as wide in angle as on a 1080p monitor's 70 deg.
         for (std::uint32_t i = 0; i < 2; ++i) {
             const EyeOutput& e = eyes[i];
-            m.tonemap.create_pipelines(e.format);
-            m.hud.create_pipelines(e.format);
+            if (!m.tonemap.create_pipelines(e.format) || !m.hud.create_pipelines(e.format)) {
+                fail("cannot build the pipelines for the headset's images");
+                return;
+            }
             Image& img = eyes_[i];
             img = {};
             img.image = e.image;
@@ -652,6 +690,10 @@ Renderer::Exposure Renderer::exposure() const noexcept {
 
 std::uint64_t Renderer::gpu_memory_bytes() const noexcept {
     return gpu_->allocated_bytes();
+}
+
+MemoryBudget Renderer::gpu_memory_budget() const noexcept {
+    return gpu_->memory_budget();
 }
 
 }  // namespace viper::render

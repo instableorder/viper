@@ -41,7 +41,8 @@ public:
     void set_source(const ViewTarget& target);
     // Pipeline for an output format (kept with those made before: the
     // window and the headset may differ).
-    void create_pipelines(VkFormat output_format);
+    // False (logged) if a pipeline cannot be built.
+    [[nodiscard]] bool create_pipelines(VkFormat output_format);
 
     // Draw view `view`'s HUD onto `output`, lines `line_px` pixels wide.
     void add_pass(RenderGraph& graph, VkDescriptorSet frame_set, std::uint32_t slot,

@@ -45,7 +45,9 @@ public:
     // The tables as read by the scene pass.
     [[nodiscard]] std::vector<ImageUse> scene_uses();
 
-    void create_pipelines(const TargetFormat& format);
+    // False (logged) if a pipeline cannot be built.
+
+    [[nodiscard]] bool create_pipelines(const TargetFormat& format);
     void draw_sky(PassContext& ctx, VkDescriptorSet frame_set) const;
 
 private:

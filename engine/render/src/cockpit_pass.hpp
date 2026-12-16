@@ -17,7 +17,9 @@ public:
 
     [[nodiscard]] bool ok() const noexcept { return ok_; }
 
-    void create_pipelines(const TargetFormat& format);
+    // False (logged) if a pipeline cannot be built.
+
+    [[nodiscard]] bool create_pipelines(const TargetFormat& format);
     void draw_opaque(PassContext& ctx, VkDescriptorSet frame_set) const;
     void draw_glass(PassContext& ctx, VkDescriptorSet frame_set) const;
 

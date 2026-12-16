@@ -37,13 +37,9 @@ ViewTarget create_view_target(Gpu& gpu, VkExtent2D extent, const TargetFormat& f
 }
 
 void destroy_view_target(Gpu& gpu, ViewTarget& target) {
-    if (target.color.image != VK_NULL_HANDLE || target.depth.image != VK_NULL_HANDLE ||
-        target.msaa.image != VK_NULL_HANDLE) {
-        vkDeviceWaitIdle(gpu.device());
-    }
-    gpu.destroy(target.color);
-    gpu.destroy(target.depth);
-    gpu.destroy(target.msaa);
+    gpu.destroy_later(target.color);
+    gpu.destroy_later(target.depth);
+    gpu.destroy_later(target.msaa);
     target = {};
 }
 

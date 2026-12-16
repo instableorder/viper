@@ -28,7 +28,7 @@ struct ViewTarget {
 // An invalid target (no images) if the GPU memory cannot be had.
 [[nodiscard]] ViewTarget create_view_target(Gpu& gpu, VkExtent2D extent,
                                             const TargetFormat& format);
-// Waits for the device to go idle first, so a target in use can be replaced.
+// Destroyed once the frames in flight are done with it (Gpu::destroy_later).
 void destroy_view_target(Gpu& gpu, ViewTarget& target);
 
 }  // namespace viper::render

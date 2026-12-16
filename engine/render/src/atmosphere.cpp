@@ -167,8 +167,8 @@ std::vector<ImageUse> Atmosphere::scene_uses() {
             {&aerial_, Use::SampledGraphics}};
 }
 
-void Atmosphere::create_pipelines(const TargetFormat& format) {
-    destroy_pipeline(ctx_.device(), sky_pipe_);
+bool Atmosphere::create_pipelines(const TargetFormat& format) {
+    ctx_.gpu().destroy_later(sky_pipe_);
     GraphicsPipelineDesc sky;
     sky.vertex = "fullscreen.vert";
     sky.fragment = "sky.frag";
@@ -181,6 +181,7 @@ void Atmosphere::create_pipelines(const TargetFormat& format) {
     sky.view_mask = format.view_mask();
     sky.samples = format.samples;
     sky_pipe_ = create_graphics_pipeline(ctx_.gpu(), sky);
+    return sky_pipe_ != VK_NULL_HANDLE;
 }
 
 void Atmosphere::draw_sky(PassContext& ctx, VkDescriptorSet frame_set) const {
