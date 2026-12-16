@@ -115,14 +115,16 @@ button binding_screen keyboard key=F2
 # (- forward), no dead zone: the F-16 base senses force, and the FLCS
 # breakout does that job, as in the jet. Throttle: axes 3 and 4 are the two levers (+1 at OFF, idle
 # near +0.87, -1 at full afterburner); buttons 40/41 the gear handle up/down.
-# The afterburner detent sits at 75 % of the travel past idle (checked on
-# the owner's unit: 72 % with a guessed 80 %), mapped to military (77 %).
+# The afterburner detent sits at about 70 % of the travel past idle (owner's
+# unit, recorded flight: the lever resting on it read 70.3 %). A short flat
+# band around it maps to military (77 %), so resting on the detent is
+# always full MIL and never a few percent short.
 # Below the idle detent (OFF) reads 0 until engine start/stop exists.
 device winwing-stick vid=0x4098 pid=0xbeaa instance=0 name="WinWing Orion Joystick Base 2 + F-16 grip"
 device winwing-throttle vid=0x4098 pid=0xbe68 instance=0 name="WinWing Orion Throttle Base II + F-16 grip"
 axis roll winwing-stick axis=0
 axis pitch winwing-stick axis=1
-axis throttle winwing-throttle axis=3 invert deadzone=0.07 map=0:0,0.75:0.77,1:1
+axis throttle winwing-throttle axis=3 invert deadzone=0.07 map=0:0,0.68:0.77,0.73:0.77,1:1
 button gear_up winwing-throttle button=40
 button gear_down winwing-throttle button=41
 )";
