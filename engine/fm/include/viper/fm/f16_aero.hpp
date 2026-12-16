@@ -30,6 +30,7 @@ struct AeroInput {
     double dr_deg = 0.0;
     double dlef_deg = 0.0;
     double dsb_deg = 0.0;
+    double dtef_deg = 0.0;   // trailing-edge flaps, + down (estimated increments, tef.csv)
     double xcg = 0.35;       // CG, fraction of the mean aerodynamic chord
     double gear_down = 0.0;  // 0 retracted .. 1 extended
 };
@@ -87,6 +88,12 @@ private:
     ByDh1 cm_ds_;
     Table1 mach_cz_, mach_cx0_, mach_xac_, mach_cdi_;
     double gear_dcx_ = 0.0;
+    // Estimated correction to the printed speed-brake normal force
+    // (data/fm/estimated/speedbrake.csv).
+    double sb_cz_factor_ = 1.0;
+    // Trailing-edge flap increments (estimated, tef.csv)
+    double tef_dcl_ = 0.0, tef_dcd_ = 0.0, tef_dcm_ = 0.0, tef_alpha_full_ = 15.0,
+           tef_alpha_zero_ = 35.0;
 };
 
 }  // namespace viper::fm

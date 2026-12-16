@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <utility>
@@ -87,6 +88,9 @@ struct ReplayResult {
 // Replay `rec` into `world`, which must be freshly set up by the same setup
 // code. With from > start, starts at the latest keyframe at or before `from`
 // (seeking). Runs to rec.end_tick and compares every recorded hash.
-[[nodiscard]] ReplayResult replay(World& world, const Recording& rec, Tick from = 0);
+// after_tick, if given, sees the world after every tick (exports; it must
+// not change the world).
+[[nodiscard]] ReplayResult replay(World& world, const Recording& rec, Tick from = 0,
+                                  const std::function<void(const World&)>& after_tick = {});
 
 }  // namespace viper::sim

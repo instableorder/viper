@@ -1,11 +1,15 @@
 // Exposure and the filmic curve, from one layer of the scene target to an
-// output image (the swapchain, later a VR eye), scaled to the output's size.
+// output image (the window's swapchain or a VR eye), scaled to the output's
+// size. One pipeline per output format (the window and the headset may differ).
 #pragma once
 
 #include "context.hpp"
 #include "view_target.hpp"
 
 #include <viper/render/graph.hpp>
+
+#include <utility>
+#include <vector>
 
 namespace viper::render {
 
@@ -23,7 +27,7 @@ public:
     // Read from this target from now on. Only while the GPU is idle (the
     // target was just created, after the device waited).
     void set_source(const ViewTarget& target);
-    // Pipeline for the output's format.
+    // Pipeline for an output format (kept with those made before).
     void create_pipelines(VkFormat output_format);
 
     void add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTarget& source,
@@ -35,8 +39,7 @@ private:
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkDescriptorSet set_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
-    VkPipeline pipe_ = VK_NULL_HANDLE;
-    VkFormat output_format_ = VK_FORMAT_UNDEFINED;
+    std::vector<std::pair<VkFormat, VkPipeline>> pipes_;  // by output format
 };
 
 }  // namespace viper::render

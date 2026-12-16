@@ -11,6 +11,11 @@
 // 29 deg alpha the departure/spin-prevention mode drives ailerons and rudder
 // from yaw rate. Leading-edge flaps follow alpha and qbar/ps.
 //
+// Gear handle down (estimated, data/fm/estimated/flcs_gear_down.csv and
+// tef.csv; not in TP-1538): an unwashed pitch-rate feedback fades into the
+// pitch inner loop, so the stick commands mostly pitch rate and neutral stick
+// holds the attitude, and the trailing-edge flaps (flaperons) droop.
+//
 // Gains and filters are as printed in the block diagrams; the schedules are
 // the digitized figures in data/fm/tp1538/flcs_*.csv.
 //
@@ -41,12 +46,13 @@ struct FlcsSensors {
 };
 
 struct FlcsPilot {
-    double pitch_force = 0.0;  // N, positive aft (nose up)
-    double roll_force = 0.0;   // N, positive right
-    double pedal_force = 0.0;  // N, positive right pedal
-    double pitch_trim = 0.0;   // g
-    double roll_trim = 0.0;    // deg/s
-    double yaw_trim = 0.0;     // deg
+    double pitch_force = 0.0;       // N, positive aft (nose up)
+    double roll_force = 0.0;        // N, positive right
+    double pedal_force = 0.0;       // N, positive right pedal
+    double pitch_trim = 0.0;        // g
+    double roll_trim = 0.0;         // deg/s
+    double yaw_trim = 0.0;          // deg
+    bool gear_handle_down = false;  // take-off and landing law, flaps down
 };
 
 // Surface positions, degrees, TP-1538 sign conventions.
@@ -56,6 +62,7 @@ struct Surfaces {
     double da = 0.0;    // aileron (flaperon), + left roll
     double dr = 0.0;    // rudder, + left yaw
     double dlef = 0.0;  // leading-edge flap, + leading edge down
+    double dtef = 0.0;  // trailing-edge flap (symmetric flaperon), + trailing edge down
 };
 
 class F16Flcs {
@@ -64,7 +71,7 @@ public:
 
     // Start in a steady state for the given flight condition, with the
     // stabilator already at dh (used for trimmed starts).
-    void reset(const FlcsSensors& s, double dh_trim_deg);
+    void reset(const FlcsSensors& s, double dh_trim_deg, bool gear_handle_down = false);
     const Surfaces& step(const FlcsPilot& pilot, const FlcsSensors& s);
     [[nodiscard]] const Surfaces& surfaces() const noexcept { return pos_; }
     void set_weight_on_wheels(bool on_ground) noexcept { on_ground_ = on_ground; }
@@ -92,10 +99,11 @@ public:
         Tf2::visit_state(self.p_lead_, v);
         v(self.integrator_);
         v(self.dh_cmd_);
+        v(self.gear_blend_);
         v(self.on_ground_);
         v(self.roll_ff_on_);
-        for (auto* a :
-             {&self.stab_left_, &self.stab_right_, &self.aileron_, &self.rudder_, &self.lef_}) {
+        for (auto* a : {&self.stab_left_, &self.stab_right_, &self.aileron_, &self.rudder_,
+                        &self.lef_, &self.tef_}) {
             v(a->pos);
         }
         v(self.pos_.dh);
@@ -103,6 +111,7 @@ public:
         v(self.pos_.da);
         v(self.pos_.dr);
         v(self.pos_.dlef);
+        v(self.pos_.dtef);
     }
 
 private:
@@ -115,6 +124,9 @@ private:
     double integrator_ = 0.0;
     double dh_cmd_ = 0.0;
     bool on_ground_ = false;
+    // Gear-down law (estimated): 0 gear-up law .. 1 gear-down law
+    double gear_blend_ = 0.0;
+    double gd_q_gain_ = 0.0, gd_blend_time_ = 1.0, tef_down_ = 0.0;
     // Roll
     Tf1 roll_force_lag_, roll_cmd_lag_, roll_shape_pos_, roll_shape_neg_, p_lag_;
     Tf2 p_lead_;
@@ -124,7 +136,7 @@ private:
     // Leading-edge flap
     Tf1 lef_lead_;
 
-    Actuator stab_left_, stab_right_, aileron_, rudder_, lef_;
+    Actuator stab_left_, stab_right_, aileron_, rudder_, lef_, tef_;
     Surfaces pos_;
 };
 

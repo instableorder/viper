@@ -16,7 +16,7 @@ layout(set = 1, binding = 0, std430) readonly buffer HudSegments {
 
 layout(push_constant) uniform Push {
     int view;
-    float pad;
+    float line_px;  // half width of a line, pixels
     vec2 size;  // output, pixels
 } pc;
 
@@ -46,7 +46,7 @@ void main() {
     float len = length(d);
     vec2 t = len > 1e-3 ? d / len : vec2(1.0, 0.0);
     vec2 n = vec2(-t.y, t.x);
-    float hw = frame.hud_color.w + 1.0;
+    float hw = pc.line_px + 1.0;
     vec2 c = corners[gl_VertexIndex];
     vec2 pos = mix(sa, sb, c.x) + n * c.y * hw + t * (c.x * 2.0 - 1.0) * hw;
     gl_Position = vec4(pos / vp * 2.0 - 1.0, 0.0, 1.0);

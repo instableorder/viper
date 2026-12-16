@@ -1,3 +1,4 @@
+#include <viper/core/dmath.hpp>
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/flight/flight.hpp>
@@ -114,14 +115,16 @@ button binding_screen keyboard key=F2
 # (- forward), no dead zone: the F-16 base senses force, and the FLCS
 # breakout does that job, as in the jet. Throttle: axes 3 and 4 are the two levers (+1 at OFF, idle
 # near +0.87, -1 at full afterburner); buttons 40/41 the gear handle up/down.
-# The afterburner detent sits at 75 % of the travel past idle (checked on
-# the owner's unit: 72 % with a guessed 80 %), mapped to military (77 %).
+# The afterburner detent sits at about 70 % of the travel past idle (owner's
+# unit, recorded flight: the lever resting on it read 70.3 %). A short flat
+# band around it maps to military (77 %), so resting on the detent is
+# always full MIL and never a few percent short.
 # Below the idle detent (OFF) reads 0 until engine start/stop exists.
 device winwing-stick vid=0x4098 pid=0xbeaa instance=0 name="WinWing Orion Joystick Base 2 + F-16 grip"
 device winwing-throttle vid=0x4098 pid=0xbe68 instance=0 name="WinWing Orion Throttle Base II + F-16 grip"
 axis roll winwing-stick axis=0
 axis pitch winwing-stick axis=1
-axis throttle winwing-throttle axis=3 invert deadzone=0.07 map=0:0,0.75:0.77,1:1
+axis throttle winwing-throttle axis=3 invert deadzone=0.07 map=0:0,0.68:0.77,0.73:0.77,1:1
 button gear_up winwing-throttle button=40
 button gear_down winwing-throttle button=41
 )";
@@ -165,6 +168,8 @@ struct Flight::Tunings {
     sim::TunableHandle roll_trim_rate;
     sim::TunableHandle yaw_trim_rate;
     sim::TunableHandle displacement_stick;
+    sim::TunableHandle wind_from;
+    sim::TunableHandle wind_speed;
 };
 
 Flight::Flight(sim::World& world, const std::filesystem::path& data_dir)
@@ -187,6 +192,9 @@ Flight::Flight(sim::World& world, const std::filesystem::path& data_dir)
         t.add({"flight.displacement_stick", 0.0, 0.0, 1.0, "",
                "0: stick reads force (force-sensing sticks, TP-1538); 1: stick moves, skip the "
                "FLCS breakout"});
+    tunings_->wind_from = t.add({"flight.wind_from", 0.0, 0.0, 360.0, "deg",
+                                 "direction the wind blows from, true (steady, all altitudes)"});
+    tunings_->wind_speed = t.add({"flight.wind_speed", 0.0, 0.0, 150.0, "kt", "wind speed"});
 
     world.add_system(sim::RateGroup::Physics, "flight.physics",
                      [this](sim::World& w) { physics(w); });
@@ -198,8 +206,20 @@ Flight::Flight(sim::World& world, const std::filesystem::path& data_dir)
 
 Flight::~Flight() = default;
 
+void Flight::update_wind(const sim::World& world) {
+    constexpr double kRad = 0.017453292519943295;
+    const sim::Tunables& t = world.tunables();
+    const double from = t.get(tunings_->wind_from) * kRad;
+    const double speed = t.get(tunings_->wind_speed) * (1852.0 / 3600.0);
+    // The air moves away from where the wind comes from.
+    atm_.wind_ned = {-speed * core::dm::cos(from), -speed * core::dm::sin(from), 0.0};
+}
+
 void Flight::populate(sim::World& world, const Spawn& spawn) {
     constexpr double kRad = 0.017453292519943295;
+    world.tunables().set(tunings_->wind_from.index, spawn.wind_from_deg);
+    world.tunables().set(tunings_->wind_speed.index, spawn.wind_kt);
+    update_wind(world);
     terrain_ = fm::FlatTerrain{spawn.elevation};
     const bool airborne = spawn.altitude > 0.0;
     if (airborne) {
@@ -221,6 +241,7 @@ void Flight::populate(sim::World& world, const Spawn& spawn) {
     }
     FmState& st = ecs.get<FmState>(e);
     st.ground_elevation = spawn.elevation;
+    st.geoid_undulation = atm_.geoid_undulation;
     st.size = static_cast<std::uint32_t>(jet_->save_state(st.values));
     VIPER_LOG_INFO("flight", "F-16 {} at {:.4f} {:.4f}, heading {:.0f}, {} state values",
                    airborne ? "in the air" : "on the ground", spawn.lat_deg, spawn.lon_deg,
@@ -228,8 +249,10 @@ void Flight::populate(sim::World& world, const Spawn& spawn) {
 }
 
 void Flight::restore(sim::World& world) {
+    update_wind(world);
     world.ecs().each<FmState>([&](sim::Entity, const FmState& st) {
         terrain_ = fm::FlatTerrain{st.ground_elevation};
+        atm_.geoid_undulation = st.geoid_undulation;
         const std::span<const double> values{st.values.data(), st.size};
         if (!jet_->load_state(values)) {
             VIPER_LOG_ERROR("flight", "snapshot FM state has {} values, this build expects {}",
@@ -277,6 +300,7 @@ void Flight::physics(sim::World& world) {
     const double roll_rate = t.get(tunings_->roll_trim_rate);
     const double yaw_rate = t.get(tunings_->yaw_trim_rate);
     const bool displacement = t.get(tunings_->displacement_stick) >= 0.5;
+    update_wind(world);
 
     world.ecs().each<PilotControls, FmState>([&](sim::Entity, PilotControls& pc, FmState& st) {
         const auto held = [&](std::size_t a) { return pc.held[a] != 0 ? 1.0 : 0.0; };

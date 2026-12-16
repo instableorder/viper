@@ -18,6 +18,7 @@
 //     --seed S             world seed (default 20261215)
 //     --load FILE          start from a snapshot
 //     --record FILE        record the session; written on quit
+//     --acmi FILE          write the flight as a Tacview ACMI file (10 samples/s)
 //     --video-driver NAME  wayland, x11 or windows (default: SDL's choice)
 //     --validation         enable Vulkan validation layers (warnings go to the log)
 //     --fullscreen         start in borderless fullscreen
@@ -33,6 +34,7 @@
 //     --no-terrain         no terrain: flat ground for the jet, sky only
 //     --utc YYYY-MM-DDTHH:MM   date and time for the sun (default 2026-10-15T18:30)
 //     --air LAT,LON,FT,HDG,KT  start in the air (trimmed, gear up) instead of the runway
+//     --wind FROM,KT           steady wind: true direction it blows from, knots
 //     --view LAT,LON,FT,HDG,PITCH  free camera at a fixed place (no cockpit)
 //     --fov DEG            vertical field of view (default 70)
 //     --exposure EV100     fixed exposure value (default: automatic exposure)
@@ -42,6 +44,8 @@
 //     --sharp-terrain      proof of concept: per-pixel terrain normals, erosion
 //                          detail on steep rock, terrain shadows
 //     --opentrack [PORT]   head tracking from OpenTrack's UDP output (default 4242)
+//     --vr                 VR through OpenXR (SteamVR, Monado): the headset shows the
+//                          cockpit, the window mirrors the left eye; keypad 5 recentres
 //     --screenshot FILE    write a PNG once the terrain has loaded (or after
 //                          --screenshot-after S, default 4 s, at the latest
 //                          three times that), then quit
@@ -63,6 +67,7 @@
 
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
+#include <viper/flight/acmi.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/input/mapper.hpp>
 #include <viper/input/sdl_input.hpp>
@@ -80,6 +85,7 @@
 #include <viper/terrain/service.hpp>
 #include <viper/terrain/theatre.hpp>
 #include <viper/testbed/testbed.hpp>
+#include <viper/xr/xr.hpp>
 
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -117,6 +123,7 @@ struct Options {
     std::uint64_t seed = 20261215;
     std::string load;
     std::string record;
+    std::string acmi;
     platform::WindowOptions window;
     platform::VulkanOptions vulkan;
     std::optional<double> seconds;
@@ -128,6 +135,7 @@ struct Options {
     bool no_terrain = false;
     double utc_days = viper::sim::days_since_j2000(2026, 10, 15, 18.5);
     std::optional<std::array<double, 5>> air;
+    std::array<double, 2> wind{};  // from (deg true), knots
     std::optional<viper::app::FreeCamera> view;
     double fov = 70.0;
     double exposure = 0.0;  // EV100; 0: automatic
@@ -137,6 +145,7 @@ struct Options {
     std::uint32_t terrain_slots = 1024;
     bool sharp_terrain = false;
     std::optional<std::uint16_t> opentrack;
+    bool vr = false;
     std::string screenshot;
     double screenshot_after = 4.0;
 };
@@ -190,6 +199,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             ok = parse_number(value(), o.seed);
         } else if (a == "--load") {
             o.load = value();
+        } else if (a == "--acmi") {
+            o.acmi = value();
         } else if (a == "--record") {
             o.record = value();
         } else if (a == "--video-driver") {
@@ -221,6 +232,11 @@ std::optional<Options> parse_args(int argc, char** argv) {
         } else if (a == "--air") {
             o.air = parse_list<5>(value());
             ok = o.air.has_value();
+        } else if (a == "--wind") {
+            const auto v = parse_list<2>(value());
+            ok = v.has_value() && (*v)[0] >= 0.0 && (*v)[0] <= 360.0 && (*v)[1] >= 0.0 &&
+                 (*v)[1] <= 150.0;
+            o.wind = v.value_or(o.wind);
         } else if (a == "--view") {
             const auto v = parse_list<5>(value());
             ok = v.has_value();
@@ -249,6 +265,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
                 ok = parse_number(std::string_view{argv[++i]}, port);
             }
             o.opentrack = port;
+        } else if (a == "--vr") {
+            o.vr = true;
         } else if (a == "--screenshot") {
             o.screenshot = value();
         } else if (a == "--screenshot-after") {
@@ -387,11 +405,36 @@ constexpr std::pair<double, TestStep> kSelfTest[] = {
     {5.2, TestStep::Quit},
 };
 
+// Days since J2000 (2000-01-01 12:00 UTC) as ISO 8601 UTC, to the second.
+std::string iso_utc(double j2000_days) {
+    const auto secs = static_cast<long long>(std::llround(j2000_days * 86400.0)) + 43200;
+    long long days = secs / 86400;
+    long long sod = secs % 86400;
+    if (sod < 0) {
+        sod += 86400;
+        --days;
+    }
+    // civil_from_days (H. Hinnant): z counts days from 0000-03-01.
+    const long long z = days + 730425;
+    const long long era = (z >= 0 ? z : z - 146096) / 146097;
+    const long long doe = z - era * 146097;
+    const long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const long long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const long long mp = (5 * doy + 2) / 153;
+    const long long d = doy - (153 * mp + 2) / 5 + 1;
+    const long long m = mp < 10 ? mp + 3 : mp - 9;
+    const long long y = yoe + era * 400 + (m <= 2 ? 1 : 0);
+    return std::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y, m, d, sod / 3600, sod / 60 % 60,
+                       sod % 60);
+}
+
 // Nellis runway 03L, 100 m in from the threshold (FAA: threshold
 // 36-13.601667N 115-02.808167W, far end 36-14.854833N 115-01.450000W), or
 // in the air with --air.
 flight::Spawn spawn_point(const Options& o, const viper::terrain::EnvironmentService* env) {
     flight::Spawn s;
+    s.wind_from_deg = o.wind[0];
+    s.wind_kt = o.wind[1];
     if (o.air) {
         const auto& a = *o.air;
         s.lat_deg = a[0];
@@ -497,7 +540,19 @@ int main(int argc, char** argv) {
     if (!window.ok()) {
         return 1;
     }
-    platform::VulkanDevice device{window, o.vulkan};
+    // VR: the OpenXR runtime first; it creates the Vulkan instance and
+    // device (on the headset's GPU). Without a runtime or headset: flat screen.
+    std::unique_ptr<viper::xr::Runtime> xr_runtime;
+    platform::VulkanOptions vulkan_options = o.vulkan;
+    if (o.vr) {
+        xr_runtime = viper::xr::Runtime::create(false);
+        if (xr_runtime) {
+            vulkan_options.hooks = &xr_runtime->vulkan_hooks();
+        } else {
+            VIPER_LOG_WARN("app", "--vr: no OpenXR runtime or headset; flat screen only");
+        }
+    }
+    platform::VulkanDevice device{window, vulkan_options};
     if (!device.ok()) {
         return 1;
     }
@@ -509,6 +564,13 @@ int main(int argc, char** argv) {
         std::make_unique<render::Renderer>(window, device, ropt);
     if (!renderer->ok()) {
         return 1;
+    }
+    std::unique_ptr<viper::xr::Session> xr_session;
+    if (xr_runtime) {
+        xr_session = viper::xr::Session::create(*xr_runtime, device);
+        if (!xr_session) {
+            VIPER_LOG_WARN("app", "--vr: no OpenXR session; flat screen only");
+        }
     }
 
     // Input (flight world): devices -> mapper -> commands, once per tick.
@@ -530,6 +592,16 @@ int main(int argc, char** argv) {
             std::make_unique<viper::app::BindingScreen>(*mapper, *devices, bindings_file);
         binding_screen->load();
         attached_generation = devices->generation();
+    }
+
+    std::unique_ptr<flight::AcmiWriter> acmi;
+    const sim::Tick acmi_start = world.tick();
+    if (game && !o.acmi.empty()) {
+        acmi = std::make_unique<flight::AcmiWriter>(o.acmi, "Viper flight", iso_utc(o.utc_days));
+        if (!acmi->ok()) {
+            VIPER_LOG_ERROR("app", "cannot write {}", o.acmi);
+            acmi.reset();
+        }
     }
 
     std::unique_ptr<sim::Recorder> recorder;
@@ -780,7 +852,21 @@ int main(int argc, char** argv) {
             profiler.record_tick(dt);
             stats.tick(static_cast<double>(dt) * 1e-6);
             if (game) {
-                jet.publish(game->view(world));
+                const flight::JetView v = game->view(world);
+                jet.publish(v);
+                if (acmi && (world.tick() - acmi_start) %
+                                    (sim::kBaseRateHz / flight::AcmiWriter::kRateHz) ==
+                                0) {
+                    double agl = -1.0;
+                    if (environment) {
+                        const auto lat = sim::radians(v.data.latitude);
+                        const auto lon = sim::radians(v.data.longitude);
+                        agl = v.data.altitude + environment->geoid_undulation(lat, lon) -
+                              environment->height(lat, lon);
+                    }
+                    acmi->frame(static_cast<double>(world.tick() - acmi_start) * sim::kTickSeconds,
+                                v, agl);
+                }
             } else {
                 player.publish(testbed::player_view(world));
             }
@@ -971,9 +1057,24 @@ int main(int argc, char** argv) {
 
         lock.unlock();
 
+        // VR: the headset paces the loop (xrWaitFrame blocks until it is time
+        // to draw the next frame) and gives the eye poses for when the frame
+        // will be shown.
+        std::optional<viper::xr::Frame> xr_frame;
+        if (xr_session) {
+            xr_session->poll();
+            if (xr_session->exit_requested()) {
+                quit = true;
+            } else if (xr_session->running()) {
+                xr_frame = xr_session->wait_frame();
+            }
+        }
+        const bool vr_draw =
+            xr_frame && xr_frame->began && xr_frame->should_render && xr_frame->poses_valid;
+
         // Render: interpolate between the last two ticks. The lock is held
         // while the overlay and the debug UI are built, not across the present.
-        if (renderer->begin_frame()) {
+        if (renderer->begin_frame(xr_frame.has_value())) {
             lock.lock();
             const double alpha = sim_thread.alpha(platform::monotonic_ns());
             std::vector<std::pair<std::string, std::string>> overlay{
@@ -996,8 +1097,12 @@ int main(int argc, char** argv) {
                                             static_cast<double>(renderer->height())
                                       : 16.0 / 9.0;
             const bool draw_scene = game != nullptr || view.free.has_value();
+            if (vr_draw && !view.vr_origin) {
+                view.set_vr_origin(xr_frame->eyes);
+            }
             if (draw_scene) {
-                view.build(game ? jet.interpolated(alpha) : flight::JetView{}, aspect, scene);
+                view.build(game ? jet.interpolated(alpha) : flight::JetView{}, aspect, scene,
+                           vr_draw ? &xr_frame->eyes : nullptr);
                 scene.sun_dir = sim::sun_direction_ecef(utc_days);
                 scene.settings = settings;
             }
@@ -1075,6 +1180,20 @@ int main(int argc, char** argv) {
             if (view.free) {
                 overlay.emplace_back("camera", "free (--view)");
             }
+            if (xr_session) {
+                const VkExtent2D e = xr_session->eye_extent();
+                overlay.emplace_back(
+                    "vr",
+                    std::format("{}, {}x{} per eye, {}{}", xr_runtime->system_name(), e.width,
+                                e.height,
+                                xr_session->focused()   ? "focused"
+                                : xr_session->running() ? "running"
+                                                        : "waiting for the headset",
+                                xr_frame && xr_frame->period_ns > 0
+                                    ? std::format(", runtime period {:.2f} ms",
+                                                  static_cast<double>(xr_frame->period_ns) * 1e-6)
+                                    : std::string{}));
+            }
             overlay.emplace_back(
                 "validation",
                 std::format("{} warnings, {} errors", platform::VulkanDevice::validation_warnings(),
@@ -1084,7 +1203,16 @@ int main(int argc, char** argv) {
                 binding_screen->draw(frame);
             }
             lock.unlock();
-            renderer->end_frame(draw_scene ? &scene : nullptr, {0.05F, 0.09F, 0.16F, 1.0F});
+            std::vector<render::EyeOutput> eyes;
+            if (vr_draw && draw_scene) {
+                for (const viper::xr::EyeImage& e : xr_session->acquire()) {
+                    eyes.push_back({e.image, e.view, e.format, e.extent});
+                }
+            }
+            renderer->end_frame(draw_scene ? &scene : nullptr, {0.05F, 0.09F, 0.16F, 1.0F}, eyes);
+            if (xr_frame) {
+                xr_session->end_frame(*xr_frame);  // the eyes' GPU work is submitted
+            }
             if (now_s - start_s >= next_pass_log) {
                 next_pass_log += 5.0;
                 std::string line = std::format("gpu {:.2f} ms:", renderer->gpu_ms());
@@ -1099,6 +1227,9 @@ int main(int argc, char** argv) {
             }
             ++frames;
         } else {
+            if (xr_frame) {
+                xr_session->end_frame(*xr_frame);  // nothing drawn: no layer
+            }
             platform::sleep_for_ns(5'000'000);  // minimised: don't spin
         }
 
@@ -1132,6 +1263,7 @@ int main(int argc, char** argv) {
                    world.state_hash());
     binding_screen.reset();
     const bool renderer_shot_pending = renderer->screenshot_pending();
+    xr_session.reset();  // before the renderer and the device it draws with
     renderer.reset();
     if (!o.screenshot.empty() &&
         (!shot_requested || renderer_shot_pending || !std::filesystem::exists(o.screenshot))) {

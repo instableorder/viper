@@ -224,6 +224,12 @@ VIPER_TEST("fm: 11 deg approach") {
                     f.fd.alpha_deg, f.jet.gear_position());
         CHECK(kcas > 135.0 && kcas < 180.0);
         CHECK(f.fd.alpha_deg > 9.0 && f.fd.alpha_deg < 13.5);
+        // Public anchor: USAF accident report, Dayton 2017 (F-16D Block 52,
+        // 22,288 lb = 10,110 kg): computed approach speed 150 KCAS on the
+        // 11 deg on-speed AoA (AFMAN 11-2F-16 V3). Scaled to that weight.
+        const double kcas_10110 = kcas * std::sqrt(10110.0 / f.fd.mass);
+        std::printf("  approach scaled to 10,110 kg: %.1f KCAS (report: 150)\n", kcas_10110);
+        CHECK(std::abs(kcas_10110 - 150.0) < 8.0);
     }
 }
 
@@ -239,7 +245,7 @@ VIPER_TEST("fm: afterburner take-off") {
     double liftoff_kcas = 0.0, liftoff_dist = 0.0, max_pitch_on_ground = -99.0, heading_dev = 0.0;
     for (int i = 0; i < 400 * 40 && f.fd.altitude < kNellisElevation + 150.0; ++i) {
         if (f.fd.cas > 150.0 * kKt) {
-            const double want = 10.0 / kDeg;
+            const double want = 12.0 / kDeg;  // rotate to 12 deg pitch and hold
             f.c.pitch = std::clamp(2.5 * (want - f.fd.pitch) - 0.02 * f.fd.rates_dps.y, -0.2, 0.6);
         }
         f.c.yaw = std::clamp(-3.0 * wrap_pi(f.fd.heading - kRunwayHeading), -1.0, 1.0);
@@ -263,6 +269,38 @@ VIPER_TEST("fm: afterburner take-off") {
     CHECK(max_pitch_on_ground < 14.0);  // no tail strike
     CHECK(heading_dev < 2.0);
     CHECK(f.fd.altitude > kNellisElevation + 100.0);
+}
+
+VIPER_TEST("fm: gear-down law holds the attitude and drops the flaps") {
+    Flight f;
+    CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 1500.0, 0.0, 85.0, f.atm, 0.3));
+    f.sync();
+    f.c.gear_down = true;
+    f.c.throttle = f.jet.trim_throttle();
+    for (int i = 0; i < 400 * 3; ++i) {  // gear handle down: law blends in, flaps run
+        f.c.pitch = 0.0;
+        f.step();
+    }
+    CHECK(std::abs(f.jet.surfaces().dtef - 20.0) < 1e-6);
+    // A one-second pull, then neutral stick: the nose stops and stays.
+    for (int i = 0; i < 400; ++i) {
+        f.c.pitch = 0.3;
+        f.step();
+    }
+    const double q_pull = f.fd.rates_dps.y;
+    for (int i = 0; i < 400; ++i) {
+        f.c.pitch = 0.0;
+        f.step();
+    }
+    const double pitch_1s = f.fd.pitch * kDeg;
+    for (int i = 0; i < 400 * 2; ++i) {
+        f.step();
+    }
+    std::printf("  gear-down: pull %.1f deg/s, pitch %.1f -> %.1f deg 2 s after release\n", q_pull,
+                pitch_1s, f.fd.pitch * kDeg);
+    CHECK(q_pull > 2.0);
+    CHECK(std::abs(f.fd.rates_dps.y) < 0.5);
+    CHECK(std::abs(f.fd.pitch * kDeg - pitch_1s) < 1.0);
 }
 
 VIPER_TEST("fm: fuel burn moves the CG") {

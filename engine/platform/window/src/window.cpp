@@ -165,7 +165,8 @@ std::uint64_t VulkanDevice::validation_errors() noexcept {
     return g_validation_errors.load();
 }
 
-VulkanDevice::VulkanDevice(Window& window, const VulkanOptions& options) : vsync_(options.vsync) {
+VulkanDevice::VulkanDevice(Window& window, const VulkanOptions& options)
+    : hooks_(options.hooks), vsync_(options.vsync) {
     const auto get_proc =
         reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
     if (get_proc == nullptr) {
@@ -187,8 +188,10 @@ VulkanDevice::VulkanDevice(Window& window, const VulkanOptions& options) : vsync
         return;
     }
     if (!pick_physical_device() || !create_device()) {
+        hooks_ = nullptr;
         return;
     }
+    hooks_ = nullptr;
 }
 
 bool VulkanDevice::create_instance(Window& /*window*/, bool validation) {
@@ -238,7 +241,9 @@ bool VulkanDevice::create_instance(Window& /*window*/, bool validation) {
     if (debug_utils) {
         ci.pNext = &dbg;  // also reports problems during instance creation
     }
-    if (const VkResult r = vkCreateInstance(&ci, nullptr, &instance_); r != VK_SUCCESS) {
+    const VkResult created = hooks_ != nullptr ? hooks_->create_instance(ci, instance_)
+                                               : vkCreateInstance(&ci, nullptr, &instance_);
+    if (const VkResult r = created; r != VK_SUCCESS) {
         VIPER_LOG_ERROR("vk", "vkCreateInstance failed: {}", vk_result_name(r));
         instance_ = VK_NULL_HANDLE;
         return false;
@@ -257,6 +262,13 @@ bool VulkanDevice::pick_physical_device() {
     vkEnumeratePhysicalDevices(instance_, &n, nullptr);
     std::vector<VkPhysicalDevice> devices(n);
     vkEnumeratePhysicalDevices(instance_, &n, devices.data());
+    if (hooks_ != nullptr) {
+        // The headset's GPU (OpenXR) or none: the others cannot drive it.
+        const VkPhysicalDevice wanted = hooks_->physical_device(instance_);
+        if (wanted != VK_NULL_HANDLE) {
+            devices.assign(1, wanted);
+        }
+    }
 
     int best_score = -1;
     for (VkPhysicalDevice pd : devices) {
@@ -353,7 +365,9 @@ bool VulkanDevice::create_device() {
     ci.pQueueCreateInfos = &qci;
     ci.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
     ci.ppEnabledExtensionNames = extensions.data();
-    if (const VkResult r = vkCreateDevice(physical_, &ci, nullptr, &device_); r != VK_SUCCESS) {
+    const VkResult created = hooks_ != nullptr ? hooks_->create_device(physical_, ci, device_)
+                                               : vkCreateDevice(physical_, &ci, nullptr, &device_);
+    if (const VkResult r = created; r != VK_SUCCESS) {
         VIPER_LOG_ERROR("vk", "vkCreateDevice failed: {}", vk_result_name(r));
         device_ = VK_NULL_HANDLE;
         return false;

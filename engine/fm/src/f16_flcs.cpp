@@ -10,6 +10,9 @@ constexpr double kDegPerRad = 57.29577951308232;
 // Dynamic pressure below which the pitch integrator is held on the ground:
 // about 60 kt at sea level (assumption).
 constexpr double kGroundQbarHold = 590.0;
+// Time constant of the pitch integrator leak with weight on wheels, s
+// (assumption, tuned so that the rotation follows the stick).
+constexpr double kGroundLeakTime = 1.0;
 
 // Stabilator, aileron and rudder actuators, TP-1538 appendix A and figures
 // 62(a), 64(a), 65(a): 20.2 rad/s first-order lags.
@@ -33,6 +36,11 @@ F16Flcs::F16Flcs(const std::filesystem::path& data_fm, double dt) : dt_(dt) {
     roll_gradient_ = load_table1(tp / "flcs_roll_gradient.csv");
     rudder_gradient_ = load_table1(tp / "flcs_rudder_gradient.csv");
     roll_feedforward_ = load_table1(data_fm / "estimated" / "flcs_roll_feedforward.csv");
+    const auto gd = load_constants(data_fm / "estimated" / "flcs_gear_down.csv");
+    gd_q_gain_ = constant(gd, "q_gain");
+    gd_blend_time_ = constant(gd, "blend_time");
+    const auto tef = load_constants(data_fm / "estimated" / "tef.csv");
+    tef_down_ = constant(tef, "gear_down_deflection");
 
     // Figure 62(a)
     pitch_force_lag_ = Tf1::lag(60.0, dt);
@@ -63,9 +71,12 @@ F16Flcs::F16Flcs(const std::filesystem::path& data_fm, double dt) : dt_(dt) {
     // Flap actuator: 0.136 s lag, 25 deg/s, 0..25 deg (appendix A)
     lef_ = make(1.0 / 0.136, 25.0, 25.0);
     lef_.lo = 0.0;
+    // Trailing-edge flaps: rate from tef.csv, 0..gear_down_deflection.
+    tef_ = make(20.2, constant(tef, "rate"), tef_down_);
+    tef_.lo = 0.0;
 }
 
-void F16Flcs::reset(const FlcsSensors& s, double dh_trim) {
+void F16Flcs::reset(const FlcsSensors& s, double dh_trim, bool gear_handle_down) {
     pitch_force_lag_.reset(0.0);
     n_cmd_lag_.reset(0.0);
     alpha_f_.reset(std::clamp(s.alpha_deg, -5.0, 30.0));
@@ -93,7 +104,9 @@ void F16Flcs::reset(const FlcsSensors& s, double dh_trim) {
     rudder_.pos = 0.0;
     const double lef = std::clamp(1.38 * s.alpha_deg - 9.05 * s.qbar / s.ps + 1.45, 0.0, 25.0);
     lef_.pos = lef;
-    pos_ = {dh_trim, 0.0, 0.0, 0.0, lef};
+    gear_blend_ = gear_handle_down ? 1.0 : 0.0;
+    tef_.pos = gear_handle_down ? tef_down_ : 0.0;
+    pos_ = {dh_trim, 0.0, 0.0, 0.0, lef, tef_.pos};
 }
 
 const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
@@ -109,7 +122,11 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
     const double q_term = 0.7 * pitch_rate_gain_(qbar_kpa) * q_wo;
     const double limiter_hi = std::max(0.0, alpha_f + q_term - 20.4);          // gain 1
     const double limiter_lo = 0.322 * std::max(0.0, alpha_f + q_term - 15.0);  // gain 0.322
-    const double inner = limiter_lo + 0.334 * q_wo + an_lag_.step(s.an_g - 1.0);
+    // Gear-down law (estimated, see the header): unwashed pitch-rate feedback.
+    gear_blend_ =
+        std::clamp(gear_blend_ + (in.gear_handle_down ? dt_ : -dt_) / gd_blend_time_, 0.0, 1.0);
+    const double inner =
+        limiter_lo + 0.334 * q_wo + gear_blend_ * gd_q_gain_ * s.q_dps + an_lag_.step(s.an_g - 1.0);
     const double error =
         1.5 * pitch_loop_gain_(qbar_kpa) * (-n_f + limiter_hi + pitch_lead_.step(inner));
     // Forward-loop integrator 5/s, limited to +-25 deg, bled by 5 x the
@@ -117,12 +134,14 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
     const double total_prev = dh_cmd_;
     integrator_ = std::clamp(integrator_ + dt_ * 5.0 * (error - 5.0 * dead_zone(total_prev, 25.0)),
                              -25.0, 25.0);
-    if (on_ground_ && s.qbar < kGroundQbarHold) {
-        // Not in TP-1538 (no ground model): on the ground at low speed, where
-        // alpha has no meaning, the pitch integrator is held at zero so it
-        // cannot wind up while taxiing. It runs during the take-off roll so
-        // that aft stick can rotate the jet.
-        integrator_ = 0.0;
+    if (on_ground_) {
+        // Not in TP-1538 (no ground model): with weight on wheels the jet
+        // cannot answer a g command, so an integrator left alone winds up and
+        // keeps rotating the jet after the stick is released. On the ground it
+        // leaks to zero instead (below the taxi speed it is held at zero):
+        // aft stick still drives the stabilator far enough to rotate, and the
+        // stabilator comes back when the stick does.
+        integrator_ = s.qbar < kGroundQbarHold ? 0.0 : integrator_ * (1.0 - dt_ / kGroundLeakTime);
     }
     dh_cmd_ = integrator_ + error + 0.5 * alpha_f;
 
@@ -180,6 +199,7 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
     pos_.da = aileron_.step(da_cmd, dt_);
     pos_.dr = rudder_.step(dr_cmd, dt_);
     pos_.dlef = lef_.step(lef_cmd, dt_);
+    pos_.dtef = tef_.step(in.gear_handle_down ? tef_down_ : 0.0, dt_);
     return pos_;
 }
 

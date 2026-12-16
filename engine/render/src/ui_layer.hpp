@@ -27,6 +27,9 @@ public:
     void new_frame();
     // Finish the UI built since new_frame() and draw it onto `output`.
     void add_pass(RenderGraph& graph, Image& output, VkExtent2D extent);
+    // Finish the UI built since new_frame() without drawing it (no window
+    // image this frame, while the headset sets the pace).
+    void skip();
 
 private:
     bool ok_ = false;

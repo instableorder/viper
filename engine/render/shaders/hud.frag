@@ -8,7 +8,7 @@ layout(set = 1, binding = 1) uniform sampler2DArray scene;  // alpha: combiner m
 
 layout(push_constant) uniform Push {
     int view;
-    float pad;
+    float line_px;  // half width of a line, pixels
     vec2 size;  // output, pixels
 } pc;
 
@@ -24,7 +24,7 @@ void main() {
     if (az < f.x || az > f.y || el < f.z || el > f.w) {
         discard;
     }
-    float hw = frame.hud_color.w;
+    float hw = pc.line_px;
     float across = abs(in_line.x);
     float beyond = max(max(-in_line.y, in_line.y - in_len), 0.0);  // past an end (px)
     float cover = clamp(hw + 0.5 - across, 0.0, 1.0) * clamp(hw + 0.5 - beyond, 0.0, 1.0);

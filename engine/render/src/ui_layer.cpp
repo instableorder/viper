@@ -93,6 +93,10 @@ void UiLayer::new_frame() {
     ImGui::NewFrame();
 }
 
+void UiLayer::skip() {
+    ImGui::EndFrame();
+}
+
 void UiLayer::add_pass(RenderGraph& graph, Image& output, VkExtent2D extent) {
     ImGui::Render();
     ImDrawData* draw = ImGui::GetDrawData();

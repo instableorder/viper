@@ -124,3 +124,6 @@ target_compile_definitions(viper_robot_pilot PRIVATE VIPER_DATA_DIR="${PROJECT_S
 viper_target(viper_robot_pilot)
 add_test(NAME robot_pilot_nellis
   COMMAND viper_robot_pilot ${PROJECT_SOURCE_DIR}/data/terrain/nellis-test)
+add_test(NAME headless_flight_terrain_acmi
+  COMMAND viper_headless --world flight --theatre ${PROJECT_SOURCE_DIR}/data/terrain/nellis-test
+          --seconds 5 --acmi ${CMAKE_BINARY_DIR}/flight-test.acmi)

@@ -51,6 +51,7 @@ client (connect with the Tracy GUI v0.15).
 ```sh
 build/linux-clang/apps/viper                 # the F-16 on the Nellis runway, engine running
 build/linux-clang/apps/viper --air 36.2,-115.08,6000,30,350   # in the air: lat,lon,ft,hdg,kt
+build/linux-clang/apps/viper --wind 300,15                      # steady wind: from 300 true at 15 kt
 build/linux-clang/apps/viper --view 36.0,-115.3,9000,60,-8    # free camera, no cockpit
 build/linux-clang/apps/viper --screenshot shot.png            # PNG once the terrain has loaded, then quit
 build/linux-clang/apps/viper --record flight.vrec
@@ -62,6 +63,16 @@ build/linux-clang/apps/viper_headless --seconds 60 --record run.vrec
 build/linux-clang/apps/viper_headless --replay run.vrec  # checks every hash
 build/linux-clang/apps/viper_input_probe     # list joysticks, print what they send
 ```
+
+VR: `viper --vr` draws the cockpit in the headset through OpenXR (SteamVR or
+Monado as the active OpenXR runtime) and mirrors the left eye in the window.
+It needs the OpenXR loader at run time (Arch: `sudo pacman -S openxr`,
+Ubuntu: `libopenxr-loader1`, Windows: `openxr_loader.dll` next to
+`viper.exe`); building does not. The headset sets the frame rate; each eye
+is drawn at the runtime's recommended size times `--render-scale`, with 4x
+MSAA. Your head sits at the F-16's design eye when the app starts; keypad
+<kbd>5</kbd> recentres. Without a runtime or headset it says so and runs on
+the flat screen.
 
 Flying (default keyboard bindings): arrows stick, <kbd>Z</kbd>/<kbd>X</kbd>
 rudder, <kbd>Page Up</kbd>/<kbd>Page Down</kbd> throttle (military at 77 %,

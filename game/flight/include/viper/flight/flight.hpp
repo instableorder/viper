@@ -110,15 +110,17 @@ struct FmState {
     static constexpr sim::ComponentId kComponentId = 17;
     static constexpr std::string_view kComponentName = "flight.FmState";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    static constexpr std::uint32_t kVersion = 1;
+    static constexpr std::uint32_t kVersion = 2;  // 2: geoid_undulation
 
-    double ground_elevation = 0.0;  // m, the flat ground until M4
+    double ground_elevation = 0.0;  // m, the flat ground when no terrain is used
+    double geoid_undulation = 0.0;  // m, mean sea level above the ellipsoid (air data)
     std::uint32_t size = 0;
     std::array<double, fm::F16::kMaxStateSize> values{};
 
     template <typename S, typename V>
     static void fields(S& s, V&& v) {
         v("ground_elevation", s.ground_elevation);
+        v("geoid_undulation", s.geoid_undulation);
         v("size", s.size);
         v("values", s.values);
     }
@@ -138,6 +140,10 @@ struct Spawn {
     // the ellipsoid, true airspeed m/s.
     double altitude = 0.0;
     double tas = 0.0;
+    // Steady wind at all altitudes: the true direction it blows from and its
+    // speed in knots (sets the flight.wind_from and flight.wind_speed tunables).
+    double wind_from_deg = 0.0;
+    double wind_kt = 0.0;
 };
 
 // What the HUD and overlay read about the jet (presentation, DR-02).
@@ -176,7 +182,8 @@ public:
     // plane at the spawn elevation, with mean sea level this far above the
     // ellipsoid (geoid undulation N, m; for the air data and altitude). Call
     // before populate(); the ground must outlive this object. Recordings
-    // replay only over the same ground.
+    // replay only over the same ground; the undulation is saved with the
+    // jet, so a replay restores it from the recording.
     void use_ground(const sim::Ground* ground, double geoid_undulation = 0.0) noexcept {
         ground_ = ground;
         atm_.geoid_undulation = geoid_undulation;
@@ -190,6 +197,7 @@ private:
     void physics(sim::World& world);
     void on_command(sim::World& world, const sim::Command& c);
     void restore(sim::World& world);
+    void update_wind(const sim::World& world);
 
     [[nodiscard]] const sim::Ground& ground() const noexcept {
         return ground_ != nullptr ? *ground_ : terrain_;
