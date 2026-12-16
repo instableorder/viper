@@ -89,8 +89,12 @@ struct ReplayResult {
 // code. With from > start, starts at the latest keyframe at or before `from`
 // (seeking). Runs to rec.end_tick and compares every recorded hash.
 // after_tick, if given, sees the world after every tick (exports; it must
-// not change the world).
+// not change the world). With keep_going the replay does not stop at the
+// first hash mismatch: the recorded commands are fed to the end (to see how
+// a changed sim answers the same inputs); the result still reports the
+// first mismatch and is not ok.
 [[nodiscard]] ReplayResult replay(World& world, const Recording& rec, Tick from = 0,
-                                  const std::function<void(const World&)>& after_tick = {});
+                                  const std::function<void(const World&)>& after_tick = {},
+                                  bool keep_going = false);
 
 }  // namespace viper::sim
