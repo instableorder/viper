@@ -6,6 +6,7 @@
 
 #include <viper/fm/f16.hpp>
 #include <viper/terrain/service.hpp>
+#include <viper/terrain/surface.hpp>
 #include <viper/terrain/theatre.hpp>
 
 #include <cmath>
@@ -245,4 +246,87 @@ VIPER_TEST("terrain: F-16 on runway 03L reads field elevation at standard pressu
                 ground_ft, ref_above_ground_ft);
     CHECK(std::abs(ground_ft - 1833.6) <= 2.0);
     CHECK(ref_above_ground_ft > 0.0 && ref_above_ground_ft < 15.0);
+}
+
+VIPER_TEST("terrain: base surface passes through the posts and is smooth between them") {
+    const terrain::Theatre& th = theatre();
+    const terrain::BaseSurface surface(th);
+    const terrain::EnvironmentService raw = [&] {
+        terrain::EnvironmentService e(th);
+        e.use_runway_surfaces(false);
+        return e;
+    }();
+    // On posts of the finest level: the stored heights exactly.
+    const double span = terrain::span_deg(15) / terrain::kCells;
+    int on_post = 0;
+    for (int j = 0; j < 40; ++j) {
+        for (int i = 0; i < 40; ++i) {
+            // Post coordinates inside the Nellis box, away from its edge.
+            const double lon = std::floor((-115.045 + 180.0) / span + i * 7) * span - 180.0;
+            const double lat = 90.0 - std::floor((90.0 - 36.245) / span + j * 7) * span;
+            const auto h = surface.height(lat, lon);
+            CHECK(h.has_value());
+            if (h && std::abs(*h - raw.height(deg(lat), deg(lon))) < 1e-9) {
+                ++on_post;
+            }
+        }
+    }
+    CHECK(on_post == 1600);
+    // Between posts: close to the triangle surface, and continuous (no
+    // jump larger than the slope allows over a centimetre).
+    double worst = 0.0;
+    double jump = 0.0;
+    for (int n = 0; n < 4000; ++n) {
+        const double lat = 36.2225 + 0.027 * ((n * 7919) % 4000) / 4000.0;
+        const double lon = -115.0495 + 0.029 * ((n * 104729) % 4000) / 4000.0;
+        const double a = surface.height(lat, lon).value_or(-1e9);
+        worst = std::max(worst, std::abs(a - raw.height(deg(lat), deg(lon))));
+        jump = std::max(jump, std::abs(surface.height(lat + 1e-7, lon).value_or(1e9) - a));
+    }
+    CHECK(worst < 1.0);
+    CHECK(jump < 0.05);
+    // Outside every tile: nothing.
+    CHECK(!surface.height(10.0, 10.0).has_value());
+    // Coarser data on request: a level-12 post equals the level-12 tile.
+    const double s12 = terrain::span_deg(12) / terrain::kCells;
+    const double lat12 = 90.0 - std::floor((90.0 - 36.24) / s12) * s12;
+    const double lon12 = std::floor((-115.04 + 180.0) / s12) * s12 - 180.0;
+    const auto h12 = surface.height(lat12, lon12, 12);
+    const auto t12 = surface.height_at_level(12, lat12, lon12);
+    CHECK(h12 && t12 && *h12 == *t12);
+}
+
+VIPER_TEST("terrain: base surface on a grid matches it point by point, bit for bit") {
+    const terrain::BaseSurface surface(theatre());
+    // Grids inside the level-15 area, across its edge into level 12, and
+    // partly outside the theatre, at several sample spacings.
+    const double starts[][2] = {
+        {36.248, -115.048}, {36.2265, -115.0335}, {36.256, -115.056}, {36.2401, -115.0249}};
+    for (const auto& st : starts) {
+        for (const double step : {1e-5, 7.3e-5, 4e-4}) {
+            for (const int max_level : {15, 13, 12, 11}) {
+                std::vector<double> lats(37);
+                std::vector<double> lons(41);
+                for (std::size_t j = 0; j < lats.size(); ++j) {
+                    lats[j] = st[0] - static_cast<double>(j) * step;
+                }
+                for (std::size_t i = 0; i < lons.size(); ++i) {
+                    lons[i] = st[1] + static_cast<double>(i) * step;
+                }
+                std::vector<double> out(lats.size() * lons.size());
+                surface.grid(lats, lons, max_level, out);
+                int same = 0;
+                for (std::size_t j = 0; j < lats.size(); ++j) {
+                    for (std::size_t i = 0; i < lons.size(); ++i) {
+                        const auto h = surface.height(lats[j], lons[i], max_level);
+                        const double g = out[j * lons.size() + i];
+                        if (h ? (g == *h) : std::isnan(g)) {
+                            ++same;
+                        }
+                    }
+                }
+                CHECK(same == static_cast<int>(lats.size() * lons.size()));
+            }
+        }
+    }
 }

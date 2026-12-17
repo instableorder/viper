@@ -2,6 +2,7 @@
 # normal, surface and ray queries for the sim.
 add_library(viper_terrain STATIC
   src/service.cpp
+  src/surface.cpp
   src/theatre.cpp
   src/tile.cpp)
 add_library(viper::terrain ALIAS viper_terrain)

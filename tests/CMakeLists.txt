@@ -13,6 +13,7 @@ add_executable(viper_unit_tests
   unit/test_presentation.cpp
   unit/test_render_graph.cpp
   unit/test_terrain.cpp
+  unit/test_terrain_lod.cpp
   unit/test_tick.cpp
   unit/test_world.cpp)
 target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::input

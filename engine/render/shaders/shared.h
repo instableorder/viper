@@ -93,8 +93,38 @@ struct TonemapPush {
     float pad;
 };
 
+// Terrain nodes and the backdrop share one pipeline layout. Nodes: xyz the
+// terrain origin (where the nodes' level of detail was chosen) relative to
+// the view's reference eye, w unused. Backdrop: xyz its origin relative to
+// the reference eye, w its material.
 struct TerrainPush {
-    vec4 origin;  // xyz node origin relative to the reference eye (m), w texture layer
+    vec4 origin;
+};
+
+// Terrain node grid: 64 x 64 cells over a node's tile, 65 x 65 posts, then
+// four skirts of 65 vertices (north, south, west, east). The height texture
+// holds 4 samples per cell and a border of one: 259 x 259 texels, texel
+// i + 1 at post coordinate i (0..256).
+#define VIPER_TERRAIN_GRID 64
+#define VIPER_TERRAIN_HEIGHT_SIZE 259
+
+// One per resident node slot (set 1 binding 2, std430), written when the
+// node is uploaded. The node's curved frame is a biquadratic patch through
+// nine points on the ellipsoid at (u, v) = (i / 2, j / 2), u east, v south,
+// index 3 j + i.
+struct TerrainSlot {
+    VIPER_ARRAY(vec4, frame, 9);  // xyz ellipsoid point, m from the node origin; w unused
+    VIPER_ARRAY(vec4, up, 9);     // xyz geodetic up at the same points; w unused
+    vec4 height;                  // x height of texel value 0 (m above the ellipsoid), y metres
+                                  // per unit of the unorm texel, z skirt depth (m), w level
+};
+
+// One per drawn node (set 1 binding 3, std430), rewritten every frame.
+struct TerrainInstance {
+    vec4 origin;  // xyz node origin relative to the terrain origin (m), w slot
+    vec4 morph;   // x distance where the morph to the parent grid starts (m), y 1 / (end -
+                  // start), 0 for a root (never morphs), z parent slot, w quadrant in the
+                  // parent: x + 2 y of the child's position (0..3)
 };
 
 struct ExposurePush {

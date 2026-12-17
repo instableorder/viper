@@ -45,7 +45,7 @@
 //     --debug-view NAME    depth, velocity or luminance in false colour (default: final)
 //     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
 //     --msaa N             anti-aliasing samples per pixel: 1 (off), 2, 4, 8 (default 4)
-//     --terrain-slots N    resident terrain nodes (default 1024, ~440 KB each)
+//     --terrain-slots N    resident terrain nodes (default 1024, ~480 KB each)
 //     --opentrack [PORT]   head tracking from OpenTrack's UDP output (default 4242)
 //     --vr                 VR through OpenXR (SteamVR, Monado): the headset shows the
 //                          cockpit, the window mirrors the left eye; keypad 5 recentres
@@ -1309,9 +1309,10 @@ int main(int argc, char** argv) {
             }
             if (const render::TerrainStats* ts = renderer->terrain_stats()) {
                 overlay.emplace_back(
-                    "terrain",
-                    std::format("{} drawn, {} resident, {} pending, deepest level {}", ts->drawn,
-                                ts->resident, ts->pending, ts->deepest_level));
+                    "terrain", std::format("{} drawn, {} resident, {} pending, deepest level {}, "
+                                           "{:.1f} ms per node load",
+                                           ts->drawn, ts->resident, ts->pending, ts->deepest_level,
+                                           ts->load_ms_mean));
             }
             if (view.free) {
                 overlay.emplace_back("camera", "free (--view)");
@@ -1365,8 +1366,9 @@ int main(int argc, char** argv) {
                     line += std::format(" {} {:.3f}", ps.name, ps.gpu_ms);
                 }
                 if (const render::TerrainStats* ts = renderer->terrain_stats()) {
-                    line += std::format("; terrain {} drawn, {} resident, {} pending, level {}",
-                                        ts->drawn, ts->resident, ts->pending, ts->deepest_level);
+                    line += std::format(
+                        "; terrain {} drawn, {} resident, {} pending, level {}, load {:.1f} ms",
+                        ts->drawn, ts->resident, ts->pending, ts->deepest_level, ts->load_ms_mean);
                 }
                 VIPER_LOG_INFO("render", "{}", line);
             }
