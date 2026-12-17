@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <type_traits>
+#include <utility>
 
 namespace viper::fm {
 namespace {
@@ -103,53 +104,26 @@ Quat attitude_from_euler(double lat, double lon, double heading, double pitch, d
     return sim::normalized(ned_to_ecef_q * body_to_ned);
 }
 
-F16::F16(const std::filesystem::path& data_fm)
-    : aero_(data_fm), flcs_(data_fm, kStep), engine_(data_fm) {
-    const auto est = data_fm / "estimated";
-    const auto gear = load_constants(est / "f16_gear.csv");
-    const double nose_x = constant(gear, "nose_x");
-    const double main_x = constant(gear, "main_x");
-    const double main_y = constant(gear, "main_y");
-    const double z = constant(gear, "gear_z");
-    wheels_[0] = {nose_x, 0.0, z, constant(gear, "nose_k"), constant(gear, "nose_c"), false, true};
-    wheels_[1] = {main_x, -main_y, z, constant(gear, "main_k"), constant(gear, "main_c"),
-                  true,   false};
-    wheels_[2] = {main_x, main_y, z, constant(gear, "main_k"), constant(gear, "main_c"),
-                  true,   false};
-    stroke_ = constant(gear, "stroke");
-    mu_roll_ = constant(gear, "mu_roll");
-    mu_brake_ = constant(gear, "mu_brake");
-    mu_side_ = constant(gear, "mu_side");
-    slip_ = constant(gear, "slip_speed");
-    nws_max_ = constant(gear, "nws_max");
-    transit_ = constant(gear, "transit_time");
+F16::F16(const std::filesystem::path& data_fm) : F16(F16Data::load(data_fm)) {}
 
-    const auto mass = load_constants(est / "f16_block50_mass.csv");
-    empty_mass_ = constant(mass, "empty_mass") + constant(mass, "pilot_and_gear");
-    fuel_max_ = constant(mass, "internal_fuel");
-    ref_mass_ = constant(mass, "inertia_ref_mass");
-    cg_full_ = constant(mass, "cg_full_fuel");
-    cg_empty_ = constant(mass, "cg_no_fuel");
-    const auto t1 = load_constants(data_fm / "tp1538" / "table1_mass_geometry.csv");
-    ixx_ = constant(t1, "Ixx");
-    iyy_ = constant(t1, "Iyy");
-    izz_ = constant(t1, "Izz");
-    ixz_ = constant(t1, "Ixz");
-    fuel_ = fuel_max_;
+F16::F16(std::shared_ptr<const F16Data> data)
+    : data_(std::move(data)), flcs_(data_->flcs, kStep), engine_(data_->engine) {
+    fuel_ = data_->mass.fuel_max;
 }
 
 F16::Mass F16::mass() const noexcept {
     Mass m{};
-    m.m = empty_mass_ + fuel_;
+    m.m = data_->mass.empty_mass + fuel_;
     // Inertia scaled with mass from the TP-1538 airplane (estimated).
-    const double k = m.m / ref_mass_;
-    m.ixx = ixx_ * k;
-    m.iyy = iyy_ * k;
-    m.izz = izz_ * k;
-    m.ixz = ixz_ * k;
-    const double f = fuel_max_ > 0.0 ? std::clamp(fuel_ / fuel_max_, 0.0, 1.0) : 0.0;
-    m.xcg = cg_empty_ + (cg_full_ - cg_empty_) * f;
-    m.cg_aft = (m.xcg - aero_.geometry().xcg_ref) * aero_.geometry().mac;
+    const double k = m.m / data_->mass.ref_mass;
+    m.ixx = data_->mass.ixx * k;
+    m.iyy = data_->mass.iyy * k;
+    m.izz = data_->mass.izz * k;
+    m.ixz = data_->mass.ixz * k;
+    const double f =
+        data_->mass.fuel_max > 0.0 ? std::clamp(fuel_ / data_->mass.fuel_max, 0.0, 1.0) : 0.0;
+    m.xcg = data_->mass.cg_empty + (data_->mass.cg_full - data_->mass.cg_empty) * f;
+    m.cg_aft = (m.xcg - data_->aero->geometry().xcg_ref) * data_->aero->geometry().mac;
     return m;
 }
 
@@ -157,7 +131,7 @@ F16::Forces F16::forces(const BodyState& s, const Mass& m, const Controls& c,
                         const Terrain& terrain, const Atmosphere& atm, double steer_deg) const {
     Forces out;
     const AirData ad = air_data(s, atm);
-    const F16Geometry& g = aero_.geometry();
+    const F16Geometry& g = data_->aero->geometry();
     const Surfaces& sf = flcs_.surfaces();
     const Vec3 w_rel = s.omega - to_body(s.attitude, kEarthOmega);
 
@@ -178,7 +152,7 @@ F16::Forces F16::forces(const BodyState& s, const Mass& m, const Controls& c,
     in.dsb_deg = sb_pos_;
     in.xcg = m.xcg;
     in.gear_down = gear_pos_;
-    const AeroCoefficients ac = aero_.evaluate(in);
+    const AeroCoefficients ac = data_->aero->evaluate(in);
     const double qs = ad.qbar * g.wing_area;
     out.force = {qs * ac.cx, qs * ac.cy, qs * ac.cz};
     out.moment = {qs * g.span * ac.cl, qs * g.mac * ac.cm, qs * g.span * ac.cn};
@@ -188,7 +162,7 @@ F16::Forces F16::forces(const BodyState& s, const Mass& m, const Controls& c,
 
     // Landing gear
     if (gear_pos_ >= 1.0) {
-        for (const Wheel& w : wheels_) {
+        for (const F16GearData::Wheel& w : data_->gear.wheels) {
             const Vec3 r_b{w.x + m.cg_aft, w.y, w.z};
             const Vec3 p = s.position + to_ecef(s.attitude, r_b);
             Vec3 up;
@@ -200,8 +174,8 @@ F16::Forces F16::forces(const BodyState& s, const Mass& m, const Controls& c,
             const Vec3 v_p = s.velocity + to_ecef(s.attitude, sim::cross(w_rel, r_b));
             const double comp_rate = -sim::dot(v_p, up);
             double n = w.k * comp + w.c * comp_rate;
-            if (comp > stroke_) {
-                n += kBumpStop * w.k * (comp - stroke_);
+            if (comp > data_->gear.stroke) {
+                n += kBumpStop * w.k * (comp - data_->gear.stroke);
             }
             n = std::max(n, 0.0);
             if (n <= 0.0) {
@@ -216,13 +190,15 @@ F16::Forces F16::forces(const BodyState& s, const Mass& m, const Controls& c,
             const Vec3 side = sim::cross(up, fwd) * -1.0;  // to the right of the wheel
             const double v_long = sim::dot(v_p, fwd);
             const double v_lat = sim::dot(v_p, side);
-            double mu_long = mu_roll_;
+            double mu_long = data_->gear.mu_roll;
             if (w.braked) {
                 const double brake = w.y < 0.0 ? c.brake_left : c.brake_right;
-                mu_long += std::clamp(brake, 0.0, 1.0) * (mu_brake_ - mu_roll_);
+                mu_long +=
+                    std::clamp(brake, 0.0, 1.0) * (data_->gear.mu_brake - data_->gear.mu_roll);
             }
-            const double f_long = -mu_long * n * std::clamp(v_long / slip_, -1.0, 1.0);
-            const double f_lat = -mu_side_ * n * std::clamp(v_lat / slip_, -1.0, 1.0);
+            const double f_long = -mu_long * n * std::clamp(v_long / data_->gear.slip, -1.0, 1.0);
+            const double f_lat =
+                -data_->gear.mu_side * n * std::clamp(v_lat / data_->gear.slip, -1.0, 1.0);
             const Vec3 f_ecef = up * n + fwd * f_long + side * f_lat;
             const Vec3 f_b = to_body(s.attitude, f_ecef);
             out.force += f_b;
@@ -286,15 +262,17 @@ void F16::step(const Controls& c, const Terrain& terrain, const Atmosphere& atm)
     flcs_.step(pilot, sensors(atm));
     engine_.step(c.throttle, kStep);
     const double gear_target = (c.gear_down || on_ground_) ? 1.0 : 0.0;
-    gear_pos_ = std::clamp(
-        gear_pos_ + std::clamp(gear_target - gear_pos_, -kStep / transit_, kStep / transit_), 0.0,
-        1.0);
+    gear_pos_ =
+        std::clamp(gear_pos_ + std::clamp(gear_target - gear_pos_, -kStep / data_->gear.transit,
+                                          kStep / data_->gear.transit),
+                   0.0, 1.0);
     const double sb_target = c.speed_brake ? 60.0 : 0.0;
     sb_pos_ = std::clamp(sb_pos_ + std::clamp(sb_target - sb_pos_, -kSpeedBrakeRate * kStep,
                                               kSpeedBrakeRate * kStep),
                          0.0, 60.0);
-    const double steer =
-        (c.nosewheel_steering && on_ground_) ? std::clamp(c.yaw, -1.0, 1.0) * nws_max_ : 0.0;
+    const double steer = (c.nosewheel_steering && on_ground_)
+                             ? std::clamp(c.yaw, -1.0, 1.0) * data_->gear.nws_max
+                             : 0.0;
 
     // RK4 on the rigid body.
     const Mass m = mass();
@@ -389,7 +367,7 @@ FlightData F16::flight_data(const Atmosphere& atm) const {
 
 bool F16::place_in_air(double lat, double lon, double altitude, double heading, double tas,
                        const Atmosphere& atm, double fuel_fraction, double gamma) {
-    fuel_ = std::clamp(fuel_fraction, 0.0, 1.0) * fuel_max_;
+    fuel_ = std::clamp(fuel_fraction, 0.0, 1.0) * data_->mass.fuel_max;
     gear_pos_ = 0.0;
     sb_pos_ = 0.0;
     on_ground_ = false;
@@ -398,7 +376,7 @@ bool F16::place_in_air(double lat, double lon, double altitude, double heading, 
     const Air air = isa(altitude, atm.delta_temperature);
     const double qbar = 0.5 * air.density * tas * tas;
     const double mach = tas / air.sound_speed;
-    const F16Geometry& g = aero_.geometry();
+    const F16Geometry& g = data_->aero->geometry();
     const double qs = qbar * g.wing_area;
     const Vec3 p0 = geo::to_ecef({sim::radians(lat), sim::radians(lon), sim::metres(altitude)});
     const double grav = sim::norm(geo::gravity_ecef(p0));
@@ -412,7 +390,7 @@ bool F16::place_in_air(double lat, double lon, double altitude, double heading, 
         in.dlef_deg = flcs_.lef_steady(alpha, qbar, air.pressure);
         in.dtef_deg = flcs_.tef_command(qbar, air.pressure, false);
         in.xcg = m.xcg;
-        return aero_.evaluate(in);
+        return data_->aero->evaluate(in);
     };
     // Pitch trim for a given alpha: bisection on dh (Cm falls with dh).
     auto dh_for = [&](double alpha) {
@@ -498,7 +476,7 @@ bool F16::place_in_air(double lat, double lon, double altitude, double heading, 
 
 void F16::place_on_ground(double lat, double lon, double heading, const Terrain& terrain,
                           double throttle, double fuel_fraction) {
-    fuel_ = std::clamp(fuel_fraction, 0.0, 1.0) * fuel_max_;
+    fuel_ = std::clamp(fuel_fraction, 0.0, 1.0) * data_->mass.fuel_max;
     gear_pos_ = 1.0;
     sb_pos_ = 0.0;
     time_ = 0.0;
@@ -507,8 +485,8 @@ void F16::place_on_ground(double lat, double lon, double heading, const Terrain&
     const Vec3 surface = geo::to_ecef({sim::radians(lat), sim::radians(lon), sim::metres(0.0)});
     const double h0 = terrain.height_above(surface, up);
     const double elevation = -h0;
-    s_.position = geo::to_ecef(
-        {sim::radians(lat), sim::radians(lon), sim::metres(elevation + wheels_[0].z - 0.05)});
+    s_.position = geo::to_ecef({sim::radians(lat), sim::radians(lon),
+                                sim::metres(elevation + data_->gear.wheels[0].z - 0.05)});
     s_.attitude = attitude_from_euler(lat, lon, heading, 0.0, 0.0);
     s_.velocity = {};
     s_.omega = to_body(s_.attitude, kEarthOmega);

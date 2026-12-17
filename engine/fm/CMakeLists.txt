@@ -3,6 +3,7 @@ add_library(viper_fm STATIC
   src/atmosphere.cpp
   src/f16.cpp
   src/f16_aero.cpp
+  src/f16_data.cpp
   src/f16_engine.cpp
   src/f16_flcs.cpp
   src/table.cpp)

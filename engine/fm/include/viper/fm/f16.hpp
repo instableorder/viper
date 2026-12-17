@@ -10,15 +10,14 @@
 #pragma once
 
 #include <viper/fm/atmosphere.hpp>
-#include <viper/fm/f16_aero.hpp>
-#include <viper/fm/f16_engine.hpp>
-#include <viper/fm/f16_flcs.hpp>
+#include <viper/fm/f16_data.hpp>
 #include <viper/sim/ground.hpp>
 #include <viper/sim/vec.hpp>
 
 #include <array>
 #include <cstddef>
 #include <filesystem>
+#include <memory>
 #include <span>
 
 namespace viper::fm {
@@ -84,7 +83,11 @@ class F16 {
 public:
     static constexpr double kStep = 1.0 / 400.0;
 
+    // Reads data/fm for this aircraft alone (tests, tools).
     explicit F16(const std::filesystem::path& data_fm);
+    // Shares data that was read once (F16Data::load); the usual way when
+    // more than one aircraft flies.
+    explicit F16(std::shared_ptr<const F16Data> data);
 
     // Parked or lined up: wheels on the terrain, struts settled, engine at
     // the given throttle.
@@ -108,8 +111,9 @@ public:
     [[nodiscard]] double gear_position() const noexcept { return gear_pos_; }
     [[nodiscard]] double fuel() const noexcept { return fuel_; }
     void set_fuel(double kg) noexcept { fuel_ = kg; }
-    [[nodiscard]] double max_fuel() const noexcept { return fuel_max_; }
-    [[nodiscard]] const F16Aero& aero() const noexcept { return aero_; }
+    [[nodiscard]] double max_fuel() const noexcept { return data_->mass.fuel_max; }
+    [[nodiscard]] const F16Aero& aero() const noexcept { return *data_->aero; }
+    [[nodiscard]] const F16Data& data() const noexcept { return *data_; }
     [[nodiscard]] double time() const noexcept { return time_; }
 
     // Dynamic state (everything step() changes: rigid body, fuel, gear,
@@ -141,12 +145,6 @@ private:
         Quat datt;
         Vec3 domega;
     };
-    struct Wheel {
-        double x, y, z;
-        double k, c;
-        bool braked;
-        bool steered;
-    };
 
     [[nodiscard]] Mass mass() const noexcept;
     [[nodiscard]] Forces forces(const BodyState& s, const Mass& m, const Controls& c,
@@ -160,15 +158,9 @@ private:
     template <typename Self, typename V>
     static void visit_state(Self& self, V&& v);
 
-    F16Aero aero_;
+    std::shared_ptr<const F16Data> data_;
     F16Flcs flcs_;
     F16Engine engine_;
-    std::array<Wheel, 3> wheels_{};
-    double stroke_ = 0.3, mu_roll_ = 0.02, mu_brake_ = 0.45, mu_side_ = 0.6, slip_ = 0.3;
-    double nws_max_ = 32.0, transit_ = 4.0;
-    double empty_mass_ = 0.0, fuel_max_ = 0.0, ref_mass_ = 0.0;
-    double cg_full_ = 0.35, cg_empty_ = 0.36;
-    double ixx_ = 0.0, iyy_ = 0.0, izz_ = 0.0, ixz_ = 0.0;
 
     BodyState s_{};
     double fuel_ = 0.0;
