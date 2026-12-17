@@ -22,7 +22,6 @@ struct AeroInput {
     double beta_deg = 0.0;
     double airspeed = 100.0;  // m/s, true
     double mach = 0.3;
-    double qbar = 0.0;  // dynamic pressure, Pa (aeroelastic zero-lift shift; 0 = rigid)
     double p = 0.0;
     double q = 0.0;
     double r = 0.0;
@@ -88,8 +87,6 @@ private:
     Table1 cm_delta_, eta_dh_, cn_dbeta_, cl_dbeta_;
     ByDh1 cm_ds_;
     Table1 mach_cz_, mach_cx0_, mach_xac_, mach_cdi_;
-    // Zero-lift angle shift with dynamic pressure (estimated, aeroelastic_alpha0.csv)
-    Table1 alpha0_shift_;
     double gear_dcx_ = 0.0;
     // Estimated correction to the printed speed-brake normal force
     // (data/fm/estimated/speedbrake.csv).
