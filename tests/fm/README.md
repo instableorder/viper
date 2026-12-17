@@ -72,6 +72,9 @@ and drag, digitized from NASA figures into `data/fm/cr3053/` and
 `data/fm/tp3355/`) with the Mach number, flap setting and moment reference of
 each. `viper_fm_tunnel_report` (ctest `fm_tunnel_report`) evaluates the
 aerodynamic model at the same condition and writes `build/<preset>/fm/tunnel.md`
-with both side by side. It is report only and never fails on a difference: a
+with both side by side. The Mach drag tables (`mach_cx0.csv`, `mach_cdi.csv`) are a least-squares fit
+of the model to these polars, written by `viper_fm_tunnel_report <tunnel.csv>
+--write-drag` (repeat until a plain run passes); the test fails if the tables
+in use differ from the fit. Otherwise it is report only and never fails on a difference: a
 tunnel model is rigid, has no engine flow and runs at a low Reynolds number, so
 it shows where the model's Mach trends stand, not a pass mark.

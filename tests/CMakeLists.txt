@@ -108,7 +108,8 @@ add_test(NAME fm_validation
           --report ${CMAKE_BINARY_DIR}/fm/validation.md)
 set_tests_properties(fm_validation PROPERTIES TIMEOUT 600)
 
-# The aerodynamic model next to public wind tunnel curves (report only).
+# The aerodynamic model next to public wind tunnel curves. Report only,
+# except that the Mach drag tables must equal the fit of the tunnel polars.
 add_executable(viper_fm_tunnel_report fm/fm_tunnel_report.cpp)
 target_link_libraries(viper_fm_tunnel_report PRIVATE viper::fm)
 target_compile_definitions(viper_fm_tunnel_report PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")

@@ -149,7 +149,7 @@ AeroCoefficients F16Aero::evaluate(const AeroInput& in) const noexcept {
         cz_(az, b, dh) + (cz_lef_(az, b) - cz0) * lef + cz_sb_(a) * sb_cz_factor_ * sb;
     cz_static *= mach_lift_(az, in.mach);
     c.cz = cz_static + cq * (czq_(a) + czq_lef_(a) * lef);
-    c.cx += mach_cx0_(in.mach) - mach_cdi_(in.mach) * c.cz * c.cz + gear_dcx_ * in.gear_down;
+    c.cx += gear_dcx_ * in.gear_down;
     // Trailing-edge flaps (estimated, tef.csv): lift and drag in wind axes,
     // turned into body axes; the effectiveness fades at high alpha.
     double tef_fade = 0.0;
@@ -164,6 +164,10 @@ AeroCoefficients F16Aero::evaluate(const AeroInput& in) const noexcept {
         c.cz -= dcl * ca + dcd * sa;
         c.cx += dcl * sa - dcd * ca;
     }
+
+    // Mach part of the drag (fitted to tunnel polars, see mach_drag_cx), on
+    // the complete normal force.
+    c.cx += mach_drag_cx(in.mach, c.cz);
 
     // Pitching moment
     const double cm0 = cm_.at_zero(a, b);
