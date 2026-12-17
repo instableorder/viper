@@ -173,7 +173,8 @@ VIPER_TEST("fm: roll rate vs TP-1538 figure 25") {
         const double tas = tas_for_alpha(f, 9144.0, alphas[k], 0.5);
         CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 9144.0, 0.0, tas, f.atm, 0.5));
         f.jet.set_roll_feedforward(false);  // system A exactly as published:
-        f.jet.set_roll_limit(false);        // no feed-forward, no F-16A/B roll limit
+        f.jet.set_roll_limit(false);        // no feed-forward, no F-16A/B roll limit,
+        f.jet.set_digital_servos(false);    // first-order actuators
         f.c.gear_down = false;
         f.c.throttle = f.jet.trim_throttle();
         f.c.roll = 1.0;
@@ -187,6 +188,42 @@ VIPER_TEST("fm: roll rate vs TP-1538 figure 25") {
                     alphas[k], pmax, ref[k]);
         CHECK(near(pmax, ref[k], 0.15 * ref[k]));
     }
+}
+
+// The servoactuator of the digital system against the polynomial form printed
+// in the same drawing, 1/(1 + 0.077 s + ...): the area between a unit step
+// and the response is the first-order coefficient, 0.077 s. A large step
+// runs at the rate limit of the ram behind the software rate limit.
+VIPER_TEST("fm: servoactuator matches Kassan 1987 figure 3.5") {
+    const double dt = fm::F16::kStep;
+    fm::Servo sv;
+    sv.fast1 = fm::Tf1::lag(144.8, dt);
+    sv.fast2 = fm::Tf2(0.0, 0.0, 71.4 * 71.4, 2.0 * 0.736 * 71.4, 71.4 * 71.4, dt);
+    sv.ram.bandwidth = 20.2;
+    sv.ram.rate = 60.0;
+    sv.reset(0.0);
+    double area = 0.0, peak = 0.0;
+    for (int i = 0; i < 400 * 2; ++i) {
+        const double y = sv.step(1.0, dt);
+        area += (1.0 - y) * dt;
+        peak = std::max(peak, y);
+    }
+    std::printf("  unit step: lag area %.4f s (drawing 0.077), peak %.4f\n", area, peak);
+    CHECK(near(area, 0.077, 0.004));  // sampled at 400 Hz: about 2.5 ms short
+    CHECK(peak < 1.001);
+    CHECK(near(sv.pos(), 1.0, 1e-6));
+
+    sv.software_rate = 70.0;
+    sv.reset(0.0);
+    double fastest = 0.0, prev = 0.0;
+    for (int i = 0; i < 400; ++i) {
+        const double y = sv.step(20.0, dt);
+        fastest = std::max(fastest, (y - prev) / dt);
+        prev = y;
+    }
+    std::printf("  20 deg step: fastest %.1f deg/s, %.2f deg after 1 s\n", fastest, prev);
+    CHECK(near(fastest, 60.0, 1e-6));
+    CHECK(near(prev, 20.0, 0.01));
 }
 
 // Full lateral stick: about 324 deg/s (the roll command limit of the F-16A/B,
@@ -536,8 +573,10 @@ VIPER_TEST("fm: roll command limit, flaperons, pedal fade") {
     CHECK(near(flcs.roll_limit(0.0, 30.0, 25.0, false), 80.0, 1e-9));
     CHECK(near(flcs.roll_limit(0.0, 30.0, 25.0, true), 167.0, 1e-9));
 
-    // Gear down at 150 KCAS: flaps at 20 deg; full roll stick takes the
-    // up-going flaperon up and leaves the other one at 20 deg.
+    // Gear down at 150 KCAS: flaps at 20 deg. Digital mixer (Kassan 1987
+    // figure 3.5): what the down-going flaperon cannot give is taken from
+    // the other side, so full roll stick keeps the full difference. F-16A/B
+    // mixer: only the up-going flaperon moves.
     fm::FlcsSensors s;
     s.alpha_deg = 8.0;
     s.qbar = 0.7 * s.ps * 0.227 * 0.227;
@@ -550,6 +589,16 @@ VIPER_TEST("fm: roll command limit, flaperons, pedal fade") {
         out = flcs.step(in, s);
     }
     std::printf("  gear down, full roll stick: roll %.2f, flap %.2f deg\n", out.da, out.dtef);
+    CHECK(near(out.dtef - out.da, 20.0, 1e-9) || near(out.dtef + out.da, 20.0, 1e-9));
+    CHECK(near(std::abs(out.da), 0.5 * (20.0 + 21.5), 0.01));
+
+    fm::F16Flcs old(data_fm(), fm::F16::kStep);
+    old.set_digital_servos(false);
+    old.reset(s, -2.0, true);
+    for (int i = 0; i < 400; ++i) {
+        out = old.step(in, s);
+    }
+    std::printf("  the same without the crossover: roll %.2f, flap %.2f deg\n", out.da, out.dtef);
     CHECK(near(out.dtef - out.da, 20.0, 1e-9) || near(out.dtef + out.da, 20.0, 1e-9));
     CHECK(std::abs(out.da) > 5.0);
     CHECK(std::abs(out.da) <= 0.5 * 21.5 + 1e-9);

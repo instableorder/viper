@@ -121,6 +121,7 @@ public:
     // (for comparisons with the report).
     void set_roll_feedforward(bool on) noexcept { flcs_.set_roll_feedforward(on); }
     void set_roll_limit(bool on) noexcept { flcs_.set_roll_limit(on); }
+    void set_digital_servos(bool on) noexcept { flcs_.set_digital_servos(on); }
     [[nodiscard]] const F16Engine& engine() const noexcept { return engine_; }
     [[nodiscard]] double trim_throttle() const noexcept { return trim_throttle_; }
     [[nodiscard]] double gear_position() const noexcept { return gear_pos_; }
