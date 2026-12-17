@@ -5,6 +5,7 @@
 #include <viper/core/log.hpp>
 
 #include <algorithm>
+#include <array>
 
 namespace viper::render {
 
@@ -46,6 +47,7 @@ TerrainPass::TerrainPass(RenderContext& ctx, const TerrainOptions& options) : ct
         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kBoth},
         {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBoth},
         {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBoth},
+        {4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
     };
     set_layout_ = create_set_layout(g, bindings);
     layout_ = ctx_.pipeline_layout(set_layout_, true);
@@ -68,7 +70,37 @@ TerrainPass::TerrainPass(RenderContext& ctx, const TerrainOptions& options) : ct
                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, sampler_)
         .buffer(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, terrain_->slot_buffer())
         .buffer(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, terrain_->instance_buffer())
+        .image(4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->horizon().view,
+               VK_IMAGE_LAYOUT_GENERAL, ctx_.linear_clamp())
         .write(ctx_.device(), set_);
+
+    if (terrain_->shadows()) {
+        const BindingDesc sb[] = {
+            {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_COMPUTE_BIT},
+            {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_COMPUTE_BIT},
+            {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_COMPUTE_BIT},
+            {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_SHADER_STAGE_COMPUTE_BIT},
+        };
+        shadow_set_layout_ = create_set_layout(g, sb);
+        shadow_layout_ = ctx_.pipeline_layout(shadow_set_layout_);
+        shadow_set_ = ctx_.allocate(shadow_set_layout_);
+        if (shadow_set_ == VK_NULL_HANDLE || shadow_layout_ == VK_NULL_HANDLE) {
+            return;
+        }
+        DescriptorWriter()
+            .image(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->heights().view,
+                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, sampler_)
+            .buffer(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, terrain_->slot_buffer())
+            .image(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->shadow_field().view,
+                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, ctx_.linear_clamp())
+            .image(3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, terrain_->horizon().view,
+                   VK_IMAGE_LAYOUT_GENERAL)
+            .write(ctx_.device(), shadow_set_);
+        shadow_pipe_ = create_compute_pipeline(g, "terrain_horizon.comp", shadow_layout_);
+        if (shadow_pipe_ == VK_NULL_HANDLE) {
+            return;
+        }
+    }
     ok_ = true;
 }
 
@@ -79,6 +111,9 @@ TerrainPass::~TerrainPass() {
     pipes_.destroy_all(ctx_.gpu());
     destroy_layout(d, layout_);
     destroy_layout(d, set_layout_);
+    destroy_pipeline(d, shadow_pipe_);
+    destroy_layout(d, shadow_layout_);
+    destroy_layout(d, shadow_set_layout_);
     if (sampler_ != VK_NULL_HANDLE) {
         vkDestroySampler(d, sampler_, nullptr);
     }
@@ -102,18 +137,52 @@ void TerrainPass::extract(const Scene& scene, std::span<const CullView> cull, st
         }
         eye = eye * (1.0 / static_cast<double>(main_views));
     }
+    terrain_->set_sun(scene.sun_dir);
     terrain_->update(cull, eye, ppt, slot);
 }
 
 void TerrainPass::prepare(PrepareContext& ctx) {
     Buffer& staging = staging_[ctx.slot % kFramesInFlight];
-    if (!terrain_->prepare_upload(staging, ctx.budget.upload_bytes)) {
-        return;  // nothing new: no pass, no barriers
+    if (terrain_->prepare_upload(staging, ctx.budget.upload_bytes)) {
+        ctx.graph.add_pass("terrain upload", {},
+                           {{&staging, BufferUse::TransferSrc},
+                            {&terrain_->slot_buffer(), BufferUse::TransferDst}},
+                           [this](PassContext& c) { terrain_->record_upload(c.cmd); });
     }
+    add_shadow_pass(ctx);
+}
+
+void TerrainPass::add_shadow_pass(PrepareContext& ctx) {
+    if (shadow_pipe_ == VK_NULL_HANDLE || terrain_->shadow_jobs().empty()) {
+        return;
+    }
+    // The node heights arrive by the upload pass (its barriers include the
+    // compute stage); the horizon layers are tracked here.
     ctx.graph.add_pass(
-        "terrain upload", {},
-        {{&staging, BufferUse::TransferSrc}, {&terrain_->slot_buffer(), BufferUse::TransferDst}},
-        [this](PassContext& c) { terrain_->record_upload(c.cmd); });
+        "terrain shadows", {}, {{&terrain_->slot_buffer(), BufferUse::StorageReadCompute}},
+        [this, frame_set = ctx.frame_set](PassContext& c) {
+            // Earlier frames' terrain draws read the layers rewritten here.
+            memory_barrier(c.cmd, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_NONE,
+                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            const VkDescriptorSet sets[] = {frame_set, shadow_set_};
+            vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shadow_pipe_);
+            vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shadow_layout_, 0, 2,
+                                    sets, 0, nullptr);
+            const float4 scale = terrain_->field_scale();
+            constexpr std::uint32_t kGroups = TerrainRenderer::kHorizonSize / 8;
+            for (const TerrainRenderer::ShadowJob& j : terrain_->shadow_jobs()) {
+                const std::array<float4, 3> push{
+                    j.rect, j.step, float4{static_cast<float>(j.slot), scale.x, scale.y, 0.0F}};
+                vkCmdPushConstants(c.cmd, shadow_layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push),
+                                   push.data());
+                vkCmdDispatch(c.cmd, kGroups, kGroups, 1);
+                c.dispatch_groups += std::uint64_t{kGroups} * kGroups;
+            }
+            memory_barrier(
+                c.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        });
 }
 
 void TerrainPass::scene_uses(std::vector<ImageUse>& /*images*/,

@@ -17,6 +17,7 @@
 #include <limits>
 #include <optional>
 #include <stb_image.h>
+#include <thread>
 
 namespace viper::render {
 
@@ -202,6 +203,7 @@ void build_mips(std::vector<std::uint8_t>& texels) {
 
 namespace {
 
+static_assert(TerrainRenderer::kHorizonSize == VIPER_TERRAIN_HORIZON_SIZE);
 static_assert(TerrainRenderer::kHeightSize == VIPER_TERRAIN_HEIGHT_SIZE &&
               TerrainRenderer::kGrid == VIPER_TERRAIN_GRID);
 
@@ -513,9 +515,18 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
     d.extent = {kHeightSize, kHeightSize, 1};
     d.mips = 1;
     heights_ = gpu_.create_image(d, "terrain heights");
+    // Shadow cache: written by the compute pass where the GPU can store r8
+    // images; elsewhere it stays cleared (open sky, no terrain shadows).
+    shadows_ = gpu_.storage_image_extended();
+    d.format = VK_FORMAT_R8_UNORM;
+    d.extent = {kHorizonSize, kHorizonSize, 1};
+    d.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+              (shadows_ ? VkImageUsageFlags{VK_IMAGE_USAGE_STORAGE_BIT} : VkImageUsageFlags{0});
+    horizon_ = gpu_.create_image(d, "terrain horizon");
     if (indices_.buffer == VK_NULL_HANDLE || slot_table_.buffer == VK_NULL_HANDLE ||
         instances_.buffer == VK_NULL_HANDLE || albedo_.image == VK_NULL_HANDLE ||
-        heights_.image == VK_NULL_HANDLE || staging.buffer == VK_NULL_HANDLE) {
+        heights_.image == VK_NULL_HANDLE || horizon_.image == VK_NULL_HANDLE ||
+        staging.buffer == VK_NULL_HANDLE) {
         error_ = "cannot allocate terrain GPU memory";
         gpu_.destroy(staging);
         return;
@@ -530,10 +541,26 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
                 VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                 VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
+        transition(cmd, horizon_, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                   VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        const VkClearColorValue zero{};
+        const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, options_.slots};
+        vkCmdClearColorImage(cmd, horizon_.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &all);
+        transition(cmd, horizon_, VK_IMAGE_LAYOUT_GENERAL,
+                   VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                   VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     });
     gpu_.destroy(staging);
     albedo_.access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
     heights_.access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    field_south_ = th.south();
+    field_north_ = th.north();
+    field_west_ = th.west();
+    field_east_ = th.east();
+    if (!build_shadow_field(th)) {
+        error_ = "cannot build the terrain shadow field";
+        return;
+    }
 
     build_backdrop(th, root_level);
 
@@ -554,6 +581,93 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
                    th.name(), roots_.size(), root_level, options_.slots, mb, workers_.size());
 }
 
+// The theatre-wide height field the shadow rays march through: about 40 m
+// per texel, the base surface at the sim level, 16-bit over the theatre's
+// height range; built on a few threads at startup.
+bool TerrainRenderer::build_shadow_field(const terrain::Theatre& th) {
+    std::uint32_t w = 1;
+    std::uint32_t h = 1;
+    std::vector<std::uint16_t> texels(1, 0);
+    const double lo = min_height_ - 1.0;
+    const double range = std::max(max_height_ - min_height_ + 2.0, 1.0);
+    if (shadows_) {
+        constexpr double kTexel = 40.0;
+        constexpr double kD2R = 3.14159265358979323846 / 180.0;
+        const std::uint32_t max_dim = std::min(gpu_.limits().maxImageDimension2D, 8192U);
+        const double cl = std::cos(0.5 * (field_south_ + field_north_) * kD2R);
+        w = std::clamp(static_cast<std::uint32_t>((field_east_ - field_west_) * kMetresPerDegree *
+                                                  cl / kTexel),
+                       2U, max_dim);
+        h = std::clamp(
+            static_cast<std::uint32_t>((field_north_ - field_south_) * kMetresPerDegree / kTexel),
+            2U, max_dim);
+        texels.assign(static_cast<std::size_t>(w) * h, 0);
+        const std::uint32_t threads = std::clamp(std::thread::hardware_concurrency(), 1U, 16U);
+        std::vector<std::thread> pool;
+        const int level = th.sim_level();
+        for (std::uint32_t t = 0; t < threads; ++t) {
+            pool.emplace_back([&, t] {
+                terrain::Theatre own;
+                std::string err;
+                if (!own.open(options_.theatre, err)) {
+                    return;
+                }
+                own.set_cache_capacity(512);
+                const terrain::BaseSurface surface(own);
+                std::vector<double> lons(w);
+                for (std::uint32_t x = 0; x < w; ++x) {
+                    lons[x] = field_west_ + (x + 0.5) * (field_east_ - field_west_) / w;
+                }
+                std::vector<double> row(w);
+                for (std::uint32_t y = h * t / threads; y < h * (t + 1) / threads; ++y) {
+                    const double lat[1] = {field_north_ -
+                                           (y + 0.5) * (field_north_ - field_south_) / h};
+                    surface.grid(lat, lons, level, row);
+                    for (std::uint32_t x = 0; x < w; ++x) {
+                        const double v = std::isnan(row[x]) ? 0.0 : (row[x] - lo) / range;
+                        texels[static_cast<std::size_t>(y) * w + x] = static_cast<std::uint16_t>(
+                            std::lround(std::clamp(v, 0.0, 1.0) * 65535.0));
+                    }
+                }
+            });
+        }
+        for (std::thread& t : pool) {
+            t.join();
+        }
+    }
+    field_scale_ = {static_cast<float>(lo), static_cast<float>(range), 0.0F, 0.0F};
+
+    ImageDesc d;
+    d.format = VK_FORMAT_R16_UNORM;
+    d.extent = {w, h, 1};
+    d.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    field_ = gpu_.create_image(d, "terrain shadow field");
+    const VkDeviceSize bytes = texels.size() * sizeof(std::uint16_t);
+    Buffer staging = gpu_.create_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, "staging");
+    if (field_.image == VK_NULL_HANDLE || staging.buffer == VK_NULL_HANDLE) {
+        gpu_.destroy(staging);
+        return false;
+    }
+    std::memcpy(staging.mapped, texels.data(), bytes);
+    gpu_.submit_now([&](VkCommandBuffer cmd) {
+        transition(cmd, field_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
+                   VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        VkBufferImageCopy c{};
+        c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        c.imageExtent = {w, h, 1};
+        vkCmdCopyBufferToImage(cmd, staging.buffer, field_.image,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+        transition(cmd, field_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    });
+    gpu_.destroy(staging);
+    if (shadows_) {
+        VIPER_LOG_INFO("render", "terrain: shadow field {} x {} ({:.0f} MB)", w, h,
+                       static_cast<double>(bytes) / 1048576.0);
+    }
+    return true;
+}
+
 TerrainRenderer::~TerrainRenderer() {
     {
         std::lock_guard lock{mutex_};
@@ -568,6 +682,8 @@ TerrainRenderer::~TerrainRenderer() {
     gpu_.destroy(instances_);
     gpu_.destroy(heights_);
     gpu_.destroy(albedo_);
+    gpu_.destroy(horizon_);
+    gpu_.destroy(field_);
     gpu_.destroy(backdrop_vertices_);
     gpu_.destroy(backdrop_indices_);
 }
@@ -935,6 +1051,73 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
     }
     stats_.drawn = n;
     stats_.resident = options_.slots - static_cast<std::uint32_t>(free_slots_.size());
+
+    // Shadow caches made for an older sun azimuth: a few per frame. Nodes
+    // that arrive this frame are added by prepare_upload().
+    jobs_.clear();
+    if (shadows_) {
+        constexpr std::size_t kStalePerFrame = 32;
+        for (const TileKey& k : draw_list_) {
+            if (jobs_.size() >= kStalePerFrame) {
+                break;
+            }
+            Node& node = nodes_.at(k);
+            if (node.sun_version != sun_version_) {
+                node.sun_version = sun_version_;
+                jobs_.push_back(shadow_job(k, node.slot));
+            }
+        }
+    }
+    stats_.shadow_updates = static_cast<std::uint32_t>(jobs_.size());
+}
+
+void TerrainRenderer::set_sun(const sim::Vec3& sun_ecef) {
+    sun_ecef_ = sun_ecef;
+    // The sun's compass direction at the middle of the theatre.
+    constexpr double kD2R = 3.14159265358979323846 / 180.0;
+    const double lat = 0.5 * (field_south_ + field_north_) * kD2R;
+    const double lon = 0.5 * (field_west_ + field_east_) * kD2R;
+    const sim::Vec3 east{-std::sin(lon), std::cos(lon), 0.0};
+    const sim::Vec3 north{-std::sin(lat) * std::cos(lon), -std::sin(lat) * std::sin(lon),
+                          std::cos(lat)};
+    const double e = sim::dot(sun_ecef, east);
+    const double n = sim::dot(sun_ecef, north);
+    const double h = std::hypot(e, n);
+    if (!(h > 1e-6)) {
+        return;  // sun overhead: keep the last azimuth
+    }
+    // Refresh the caches once the azimuth has drifted half a degree (about
+    // two minutes of sun motion): shadows creep, they do not jump. The
+    // first sun only sets the reference (no node has a cache yet).
+    if (!sun_known_ || (e * sun_east_ + n * sun_north_) / h < std::cos(0.5 * kD2R)) {
+        sun_east_ = e / h;
+        sun_north_ = n / h;
+        sun_version_ += sun_known_ ? 1 : 0;
+        sun_known_ = true;
+    }
+}
+
+TerrainRenderer::ShadowJob TerrainRenderer::shadow_job(const TileKey& k, std::uint32_t slot) const {
+    constexpr double kD2R = 3.14159265358979323846 / 180.0;
+    const double span = span_deg(static_cast<int>(k.z));
+    const double west = -180.0 + k.x * span;
+    const double north = 90.0 - k.y * span;
+    const double fw = field_east_ - field_west_;
+    const double fh = field_north_ - field_south_;
+    const double cl = std::cos((north - 0.5 * span) * kD2R);
+    const double node_x = span * kMetresPerDegree * cl;  // metres across the node
+    const double node_y = span * kMetresPerDegree;
+    const double field_x = fw * kMetresPerDegree * cl;
+    const double field_y = fh * kMetresPerDegree;
+    ShadowJob j;
+    j.slot = slot;
+    j.rect = {static_cast<float>((west - field_west_) / fw),
+              static_cast<float>((field_north_ - north) / fh), static_cast<float>(span / fw),
+              static_cast<float>(span / fh)};
+    // v and the field's rows run south.
+    j.step = {static_cast<float>(sun_east_ / node_x), static_cast<float>(-sun_north_ / node_y),
+              static_cast<float>(sun_east_ / field_x), static_cast<float>(-sun_north_ / field_y)};
+    return j;
 }
 
 std::uint32_t TerrainRenderer::take_slot() {
@@ -1024,6 +1207,11 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
         n.radius = d->radius;
         n.detail = d->detail;
         n.last_used = frame_;
+        if (shadows_) {
+            n.sun_version = sun_version_;
+            jobs_.push_back(shadow_job(d->key, slot));
+            stats_.shadow_updates = static_cast<std::uint32_t>(jobs_.size());
+        }
         std::lock_guard lock{mutex_};
         ++loads_;
         load_ms_sum_ += d->build_ms;
@@ -1053,8 +1241,9 @@ void TerrainRenderer::record_upload(VkCommandBuffer cmd) {
             b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             b.image = img->image;
             b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, img->mips, c.slot, 1};
-            b.srcStageMask =
-                VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            b.srcStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                             VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
             b.srcAccessMask = VK_ACCESS_2_NONE;
             b.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
             b.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
@@ -1063,8 +1252,9 @@ void TerrainRenderer::record_upload(VkCommandBuffer cmd) {
             to_dst.push_back(b);
             b.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
             b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-            b.dstStageMask =
-                VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            b.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                             VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
             b.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
             b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
             b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;

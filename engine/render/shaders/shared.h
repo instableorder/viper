@@ -108,6 +108,12 @@ struct TerrainPush {
 #define VIPER_TERRAIN_GRID 64
 #define VIPER_TERRAIN_HEIGHT_SIZE 259
 
+// Terrain shadow cache: per node 128 x 128 horizon elevation angles, stored
+// 8-bit unorm over -0.2 .. 1.2 rad (about 0.3 degrees a step).
+#define VIPER_TERRAIN_HORIZON_SIZE 128
+#define VIPER_TERRAIN_HORIZON_MIN (-0.2)
+#define VIPER_TERRAIN_HORIZON_SPAN 1.4
+
 // One per resident node slot (set 1 binding 2, std430), written when the
 // node is uploaded. The node's curved frame is a biquadratic patch through
 // nine points on the ellipsoid at (u, v) = (i / 2, j / 2), u east, v south,

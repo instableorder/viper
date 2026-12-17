@@ -1367,8 +1367,10 @@ int main(int argc, char** argv) {
                 }
                 if (const render::TerrainStats* ts = renderer->terrain_stats()) {
                     line += std::format(
-                        "; terrain {} drawn, {} resident, {} pending, level {}, load {:.1f} ms",
-                        ts->drawn, ts->resident, ts->pending, ts->deepest_level, ts->load_ms_mean);
+                        "; terrain {} drawn, {} resident, {} pending, level {}, load {:.1f} ms, "
+                        "{} shadow updates",
+                        ts->drawn, ts->resident, ts->pending, ts->deepest_level, ts->load_ms_mean,
+                        ts->shadow_updates);
                 }
                 VIPER_LOG_INFO("render", "{}", line);
             }

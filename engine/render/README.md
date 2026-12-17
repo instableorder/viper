@@ -28,6 +28,7 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | Pass | What |
 | --- | --- |
 | terrain upload | new terrain nodes: slot records, heights and imagery from the staging buffer |
+| terrain shadows | horizon-angle cache of new nodes, and of up to 32 drawn nodes once the sun's azimuth has moved half a degree (`terrain_horizon.comp`) |
 | transmittance + multiple scattering | atmosphere tables, only when the haze setting changes |
 | sky view | sky radiance by direction for the eye (256 x 192, rows concentrated at the horizon) |
 | sky irradiance | ambient light from the sky and ground, as spherical harmonics (9 coefficients) |
@@ -148,10 +149,17 @@ atmosphere shaders are km.
   neighbours meet without cracks and splits do not pop (the rule is checked
   in `test_terrain_lod.cpp`). Normals are per pixel from the height texture
   (`terrain.frag`). Nodes are built on worker threads from the theatre's
-  bicubic base surface (`terrain::BaseSurface`) and imagery (JPEG,
+  surface function S (`terrain::Surface`, the sim's own ground) and imagery (JPEG,
   stb_image), with material colours where there is no imagery, refine down
-  to four levels below the finest heights (or the finest imagery), at most
-  level 18, and are evicted least recently used. Outside the theatre box the
+  to four levels below the finest heights (or the finest imagery; level 18
+  where S has detail), at most level 18, and are evicted least recently
+  used. Cast shadows come from a per-node 128 x 128 R8 cache of the terrain
+  horizon angle towards the sun's azimuth (terrain plan PR 6), marched
+  through the node's heights and a theatre-wide 40 m R16 field out to 60 km;
+  the fragment shader compares it with the sun's elevation over a 0.012 rad
+  penumbra and adds a little bounce light in shadow. It needs storage images
+  in r8 (`shaderStorageImageExtendedFormats`); without it there are no cast
+  shadows. Outside the theatre box the
   edge is extended (the sim's ground there is the ellipsoid, DR-12). Around
   the root tiles, the backdrop: one mesh on the ellipsoid out to 8 degrees
   (about 900 km), its heights starting at the terrain's edge and settling to
