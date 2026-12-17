@@ -36,6 +36,12 @@ jobs:
         run: python3 tools/fm_tables/mach_tables.py data/fm --check
       - name: Store drag tables match the method
         run: python3 tools/fm_stores/store_drag.py data/fm --check
+      - name: Model validator tests
+        run: python3 -I tools/art/test_check_model.py
+      - name: Committed models pass the validator
+        run: |
+          shopt -s globstar nullglob
+          for f in assets/**/*.glb; do python3 tools/art/check_model.py "$f" --quiet; done
       - name: Terrain test theatre (checksums, tiles, provenance)
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q python3-numpy
