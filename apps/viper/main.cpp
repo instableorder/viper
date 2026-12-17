@@ -50,6 +50,7 @@
 //     --opentrack [PORT]   head tracking from OpenTrack's UDP output (default 4242)
 //     --vr                 VR through OpenXR (SteamVR, Monado): the headset shows the
 //                          cockpit, the window mirrors the left eye; keypad 5 recentres
+//     --menu               show the main menu (RmlUi product UI spike; Esc toggles it)
 //   Sound (plan B; flight world):
 //     --no-sound           no audio device, no sound
 //     --audio-device NAME  play on the device whose name contains NAME (default:
@@ -102,8 +103,10 @@
 #include <viper/terrain/service.hpp>
 #include <viper/terrain/theatre.hpp>
 #include <viper/testbed/testbed.hpp>
+#include <viper/ui/ui.hpp>
 #include <viper/xr/xr.hpp>
 
+#include <RmlUi/Core/ElementDocument.h>
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
@@ -165,6 +168,7 @@ struct Options {
     std::uint32_t terrain_slots = 1024;
     std::optional<std::uint16_t> opentrack;
     bool vr = false;
+    bool menu = false;
     std::string screenshot;
     double screenshot_after = 4.0;
     // Sound.
@@ -312,6 +316,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.opentrack = port;
         } else if (a == "--vr") {
             o.vr = true;
+        } else if (a == "--menu") {
+            o.menu = true;
         } else if (a == "--screenshot") {
             o.screenshot = value();
         } else if (a == "--screenshot-after") {
@@ -662,6 +668,32 @@ int main(int argc, char** argv) {
         if (o.sound_bench) {
             sound_panel->open_bench();
         }
+    }
+
+    // The product UI (RmlUi, Plan F): the main menu, for now a spike shown
+    // with --menu. Declared after the renderer: it goes first.
+    std::unique_ptr<viper::ui::Ui> menu;
+    Rml::ElementDocument* main_menu = nullptr;
+    bool quit_from_menu = false;
+    if (o.menu && renderer->ui_render_interface() != nullptr) {
+        const std::filesystem::path data{o.data_dir};
+        const std::filesystem::path fonts[] = {data / "fonts" / "b612" / "B612-Regular.ttf",
+                                               data / "fonts" / "b612" / "B612-Bold.ttf"};
+        menu =
+            std::make_unique<viper::ui::Ui>(window.sdl(), *renderer->ui_render_interface(), fonts);
+        main_menu = menu->ok() ? menu->show(data / "ui" / "main_menu.rml") : nullptr;
+        menu->on_click([&](std::string_view id) {
+            VIPER_LOG_INFO("ui", "menu: {}", id);
+            if (id == "exit") {
+                quit_from_menu = true;
+            } else if (id == "bindings" && binding_screen) {
+                menu->hide(main_menu);
+                binding_screen->toggle();
+            } else if (id.starts_with("start-")) {
+                // Presets are wired in F2; for now the menu just gets out of the way.
+                menu->hide(main_menu);
+            }
+        });
     }
 
     std::unique_ptr<flight::AcmiWriter> acmi;
@@ -1018,6 +1050,19 @@ int main(int argc, char** argv) {
             }
             if (ev.type == SDL_EVENT_TEXT_INPUT && std::string_view{ev.text.text} == "`") {
                 continue;  // the console toggle, not text
+            }
+            if (menu && main_menu != nullptr) {
+                if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat && ev.key.key == SDLK_ESCAPE) {
+                    if (menu->visible()) {
+                        menu->hide(main_menu);
+                    } else {
+                        main_menu->Show();
+                    }
+                    continue;
+                }
+                if (!ui.console_open() && menu->handle_event(ev)) {
+                    continue;  // the menu used it
+                }
             }
             const bool ui_wants = renderer->handle_event(ev);
             if (devices) {
@@ -1419,6 +1464,13 @@ int main(int argc, char** argv) {
                 sound_panel->draw();
             }
             lock.unlock();
+            if (menu) {
+                const auto h = static_cast<float>(renderer->height());
+                menu->update(static_cast<int>(renderer->width()),
+                             static_cast<int>(renderer->height()), std::max(0.75F, h / 1080.0F));
+                menu->render();
+                quit = quit || quit_from_menu;
+            }
             std::vector<render::EyeOutput> eyes;
             if (vr_draw && draw_scene) {
                 for (const viper::xr::EyeImage& e : xr_session->acquire()) {
@@ -1496,6 +1548,7 @@ int main(int argc, char** argv) {
     audio_device.reset();  // stop the audio thread first
     const bool renderer_shot_pending = renderer->screenshot_pending();
     xr_session.reset();  // before the renderer and the device it draws with
+    menu.reset();        // RmlUi releases its textures through the renderer
     renderer.reset();
     if (renderer_failed) {
         VIPER_LOG_ERROR("app", "the renderer stopped (see the log above)");

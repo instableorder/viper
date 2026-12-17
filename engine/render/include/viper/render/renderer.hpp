@@ -38,6 +38,9 @@
 #include <vector>
 
 union SDL_Event;
+namespace Rml {
+class RenderInterface;
+}
 
 namespace viper::render {
 
@@ -136,6 +139,12 @@ public:
     // False if the renderer could not start, or stopped: a pipeline or a
     // render target could not be built (logged). The app should quit.
     [[nodiscard]] bool ok() const noexcept { return ok_; }
+
+    // RmlUi's render interface for the product UI (menus, settings), or
+    // null if it could not start. What a Rml::Context renders between
+    // begin_frame() and end_frame() is drawn on the window, above the HUD
+    // and below the debug UI. Shut RmlUi down before the renderer goes.
+    [[nodiscard]] Rml::RenderInterface* ui_render_interface() noexcept;
 
     // Feed an SDL event to the UI. Returns true if the UI wants this input.
     bool handle_event(const SDL_Event& event);
