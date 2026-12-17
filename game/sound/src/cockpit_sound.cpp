@@ -141,6 +141,8 @@ void CockpitSound::control(const CockpitInput& in) noexcept {
     // Slow random drift of the tones, and the afterburner's flicker.
     wander_ = 0.999F * wander_ + 0.0001F * rng_.white();
     flicker_ = 0.93F * flicker_ + 0.12F * rng_.white();
+    wobble_fan_ = 0.985F * wobble_fan_ + 0.05F * rng_.white();
+    wobble_core_ = 0.985F * wobble_core_ + 0.05F * rng_.white();
 
     // Speed brakes: about 2 s from closed to open.
     const float sb = in.speed_brake ? 1.0F : 0.0F;
@@ -225,6 +227,22 @@ void CockpitSound::control(const CockpitInput& in) noexcept {
     const double air_hz = static_cast<double>(
         lerp(t.airflow_low_hz, t.airflow_high_hz, std::min(std::sqrt(q) / 2.0F, 1.0F)));
     const double ab_hz = static_cast<double>(t.ab_hz) * (1.0 + 0.5 * static_cast<double>(ab));
+    // Narrow noise bands around the tones, scaled to a unit sine's RMS: white
+    // noise (RMS 1/sqrt(3)) through a band-pass of quality Q keeps about
+    // (pi/2)(f/Q)/(fs/2) of its power.
+    constexpr double kFanQ = 14.0;
+    constexpr double kCoreQ = 9.0;
+    const double fan_hz = static_cast<double>(target_[gFanHz] * (1.0F + wander_));
+    const double core_hz = static_cast<double>(target_[gCoreHz] * (1.0F + 0.7F * wander_));
+    fan_bp_.set(Biquad::Type::BandPass, kSampleRate, fan_hz, kFanQ);
+    fan_bp2_.set(Biquad::Type::BandPass, kSampleRate, fan_hz, kFanQ);
+    core_bp_.set(Biquad::Type::BandPass, kSampleRate, core_hz, kCoreQ);
+    const auto norm = [](double f, double q) {
+        const double share = (audio::kPi / 2.0) * (f / q) / (kSampleRate / 2.0);
+        return static_cast<float>(std::sqrt(0.5) / (std::sqrt(1.0 / 3.0) * std::sqrt(share)));
+    };
+    fan_noise_norm_ = norm(fan_hz, kFanQ) * 1.4F;  // two cascaded sections narrow the band
+    core_noise_norm_ = norm(core_hz, kCoreQ);
     for (std::size_t c = 0; c < 2; ++c) {
         roar_lp_[c].set(Biquad::Type::LowPass, kSampleRate, roar_hz, 0.707);
         roar_lp2_[c].set(Biquad::Type::LowPass, kSampleRate, roar_hz * 4.0, 0.6);
@@ -273,11 +291,21 @@ void CockpitSound::render(float* out, std::size_t frames) noexcept {
             }
             const float fan_hz = g[gFanHz] * (1.0F + wander_);
             const float core_hz = g[gCoreHz] * (1.0F + 0.7F * wander_);
-            const float fan = g[gFan] * (0.62F * fan_a_.next(fan_hz, kSampleRate) +
-                                         0.45F * fan_b_.next(fan_hz * beat, kSampleRate) +
-                                         0.2F * fan_h2_.next(2.0F * fan_hz, kSampleRate));
-            const float core = g[gCore] * (0.8F * core_a_.next(core_hz, kSampleRate) +
-                                           0.45F * core_b_.next(core_hz * 1.0031F, kSampleRate));
+            const float pure = std::clamp(t_.tone_purity, 0.0F, 1.0F);
+            const float wob = std::clamp(t_.tone_wobble, 0.0F, 1.0F);
+            const float fan_sine = 0.75F * fan_a_.next(fan_hz, kSampleRate) +
+                                   0.25F * fan_b_.next(fan_hz * beat, kSampleRate) +
+                                   0.15F * fan_h2_.next(2.0F * fan_hz, kSampleRate);
+            const float fan_band =
+                fan_noise_norm_ * fan_bp2_.process(fan_bp_.process(rng_.white()));
+            const float fan = g[gFan] * (1.0F + wob * std::clamp(wobble_fan_ * 2.5F, -1.0F, 1.0F)) *
+                              (pure * fan_sine + (1.0F - pure) * fan_band);
+            const float core_sine = 0.8F * core_a_.next(core_hz, kSampleRate) +
+                                    0.3F * core_b_.next(core_hz * 1.0031F, kSampleRate);
+            const float core_band = core_noise_norm_ * core_bp_.process(rng_.white());
+            const float core = g[gCore] *
+                               (1.0F + wob * std::clamp(wobble_core_ * 2.5F, -1.0F, 1.0F)) *
+                               (pure * core_sine + (1.0F - pure) * core_band);
             const float mech = lightoff_.next(kSampleRate) + nose_thump_.next(kSampleRate) +
                                main_thump_.next(kSampleRate) + clunk_.next(kSampleRate);
             const float motor = g[gMotor] * gear_motor_bp_.process(rng_.white());

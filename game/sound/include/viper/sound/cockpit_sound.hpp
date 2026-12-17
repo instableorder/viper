@@ -2,8 +2,10 @@
 // state, no recordings). What the pilot hears under the helmet:
 //
 //   engine   roar  broadband exhaust and structure noise, brighter and louder with power
-//            fan   the fan's blade tone and its beat, rising with engine speed
-//            core  the compressor's whine, higher and fainter
+//            fan   the fan's blade tone, rising with engine speed: part sine, part
+//                  narrow-band noise around it, with a slow level wobble (a pure
+//                  sine sounds like an electronic beep)
+//            core  the compressor's whine, higher and fainter, made the same way
 //            AB    afterburner rumble with a flickering level, and a thump at light-off
 //   air      airflow  boundary-layer noise over the canopy, amplitude ~ dynamic pressure
 //            drag     extra rumble from the gear and the speed brakes in the airflow
@@ -65,11 +67,13 @@ struct CockpitTuning {
     float roar_idle_db = -15.0F;  // relative to MIL, at idle
     float roar_idle_hz = 250.0F;  // low-pass corner
     float roar_mil_hz = 700.0F;
-    float fan_db = -28.0F;
+    float fan_db = -31.0F;
     float fan_idle_hz = 1250.0F;  // blade tone (estimated)
     float fan_mil_hz = 2650.0F;
-    float fan_beat = 0.006F;  // relative detune of the second partial
-    float core_db = -36.0F;
+    float fan_beat = 0.003F;    // relative detune of the second partial
+    float tone_purity = 0.3F;   // share of the tones that is a pure sine; the rest narrow noise
+    float tone_wobble = 0.35F;  // depth of the tones' slow random level change, 0..1
+    float core_db = -44.0F;
     float core_idle_hz = 3900.0F;  // compressor whine (estimated)
     float core_mil_hz = 6100.0F;
     float ab_db = -18.0F;  // at max AB
@@ -109,6 +113,8 @@ struct CockpitTuning {
         v("fan_idle_hz", s.fan_idle_hz, 200.0F, 8000.0F);
         v("fan_mil_hz", s.fan_mil_hz, 200.0F, 12000.0F);
         v("fan_beat", s.fan_beat, 0.0F, 0.05F);
+        v("tone_purity", s.tone_purity, 0.0F, 1.0F);
+        v("tone_wobble", s.tone_wobble, 0.0F, 1.0F);
         v("core_db", s.core_db, -80.0F, 0.0F);
         v("core_idle_hz", s.core_idle_hz, 500.0F, 16000.0F);
         v("core_mil_hz", s.core_mil_hz, 500.0F, 20000.0F);
@@ -201,7 +207,7 @@ private:
     std::array<audio::BrownNoise, 2> brown_{};
     std::array<audio::Biquad, 2> roar_lp_{}, roar_lp2_{}, air_bp_{}, air_hp_{}, ab_lp_{},
         drag_lp_{}, buffet_lp_{}, ecs_hp_{}, runway_lp_{}, helmet_shelf_{}, helmet_lp_{}, sub_hp_{};
-    audio::Biquad gear_motor_bp_{};
+    audio::Biquad gear_motor_bp_{}, fan_bp_{}, fan_bp2_{}, core_bp_{};
     audio::Oscillator fan_a_, fan_b_, fan_h2_, core_a_, core_b_;
     audio::Thump lightoff_, nose_thump_, main_thump_, clunk_;
 
@@ -225,8 +231,12 @@ private:
     std::array<audio::Smoother, gCount> sm_{};
     std::array<float, gCount> target_{};
 
-    float wander_ = 0.0F;     // slow random pitch drift of the tones
-    float flicker_ = 0.0F;    // afterburner level flicker
+    float wander_ = 0.0F;      // slow random pitch drift of the tones
+    float flicker_ = 0.0F;     // afterburner level flicker
+    float wobble_fan_ = 0.0F;  // slow random level change of the tones
+    float wobble_core_ = 0.0F;
+    float fan_noise_norm_ = 1.0F;  // scales narrow-band noise to a unit sine's RMS
+    float core_noise_norm_ = 1.0F;
     float brake_pos_ = 0.0F;  // speed brake position, 0..1 (smoothed command)
     float last_gear_ = -1.0F;
     float gear_moving_ = 0.0F;
