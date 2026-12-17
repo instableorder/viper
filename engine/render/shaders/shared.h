@@ -158,7 +158,7 @@ struct TerrainDetail {
     VIPER_ARRAY(vec4, materials,
                 VIPER_TERRAIN_MAX_MATERIALS);  // x repeats per metre, y mean height, zw unused
     VIPER_ARRAY(vec4, mean, VIPER_TERRAIN_MAX_MATERIALS);  // rgb mean albedo (linear), w unused
-    vec4 runway_info;  // x runway count, yzw unused
+    vec4 runway_info;                                      // x runway count, yzw unused
     VIPER_ARRAY(TerrainRunway, runways, VIPER_TERRAIN_MAX_RUNWAYS);
 };
 
