@@ -10,9 +10,26 @@ constexpr double kDegPerRad = 57.29577951308232;
 // Dynamic pressure below which the pitch integrator is held on the ground:
 // about 60 kt at sea level (assumption).
 constexpr double kGroundQbarHold = 590.0;
-// Time constant of the pitch integrator leak with weight on wheels, s
-// (assumption, tuned so that the rotation follows the stick).
-constexpr double kGroundLeakTime = 1.0;
+constexpr double kPaPerPsf = 47.88025898;
+// Upper angle-of-attack limiter threshold of the gear-up law (TP-1538).
+constexpr double kCruiseLimiterAlpha = 20.4;
+// ISA static pressure at 10,000 and 15,000 ft, Pa (leading-edge flap limit
+// of table X; linear in pressure between the two, within 0.05 deg of linear
+// in altitude).
+constexpr double kPs10kFt = 69681.7;
+constexpr double kPs15kFt = 57182.0;
+
+// Impact pressure over static pressure from the incompressible qbar the sim
+// carries: Mach from qbar = 0.7 ps M^2, then the pitot formulas.
+double impact_ratio(double qbar, double ps) noexcept {
+    const double m2 = std::max(0.0, qbar / (0.7 * ps));
+    if (m2 <= 1.0) {
+        const double x = 1.0 + 0.2 * m2;
+        return x * x * x * std::sqrt(x) - 1.0;  // (1 + 0.2 M^2)^3.5 - 1
+    }
+    const double y = 7.0 * m2 - 1.0;
+    return 166.9215801 * m2 * m2 * m2 * std::sqrt(m2) / (y * y * std::sqrt(y)) - 1.0;  // Rayleigh
+}
 
 // Stabilator, aileron and rudder actuators, TP-1538 appendix A and figures
 // 62(a), 64(a), 65(a): 20.2 rad/s first-order lags.
@@ -36,11 +53,28 @@ F16Flcs::F16Flcs(const std::filesystem::path& data_fm, double dt) : dt_(dt) {
     roll_gradient_ = load_table1(tp / "flcs_roll_gradient.csv");
     rudder_gradient_ = load_table1(tp / "flcs_rudder_gradient.csv");
     roll_feedforward_ = load_table1(data_fm / "estimated" / "flcs_roll_feedforward.csv");
-    const auto gd = load_constants(data_fm / "estimated" / "flcs_gear_down.csv");
-    gd_q_gain_ = constant(gd, "q_gain");
-    gd_blend_time_ = constant(gd, "blend_time");
-    const auto tef = load_constants(data_fm / "estimated" / "tef.csv");
-    tef_down_ = constant(tef, "gear_down_deflection");
+    // Dykhoff 1989 (F-16A/B): slow-flight gains, flap schedules and limits.
+    const auto dy = data_fm / "dykhoff1989";
+    slow_gradient_ = load_table1(dy / "flcs_pitch_gradient.csv");
+    tef_f11_ = load_table1(dy / "flcs_f11_te_flap.csv");
+    tef_f9_ = load_table1(dy / "flcs_f09_transonic_flap.csv");
+    const auto k = load_constants(dy / "flcs_constants.csv");
+    sf_q_gain_ = constant(k, "slow_q_gain");
+    sf_alpha_gain_ = constant(k, "slow_alpha_gain");
+    sf_alpha_bias_ = constant(k, "slow_alpha_bias");
+    sf_fade_time_ = constant(k, "slow_fade_time");
+    sf_neg_limit_ = constant(k, "slow_neg_limit");
+    sf_limiter_alpha_ = constant(k, "slow_limiter_alpha");
+    sf_static_add_ = constant(k, "slow_static_gain_add");
+    ground_cmd_gain_ = constant(k, "ground_command_gain");
+    ground_int_feedback_ = constant(k, "ground_integrator_feedback");
+    // Full stick (kPitchForceAft, kPitchForceFwd) is the force for maximum
+    // command of table I: 25 lb aft, 17 lb forward.
+    stick_lb_per_n_aft_ = constant(k, "stick_max_aft") / kPitchForceAft;
+    stick_lb_per_n_fwd_ = constant(k, "stick_max_fwd") / kPitchForceFwd;
+    lef_min_low_ = constant(k, "lef_min_low");
+    lef_min_high_ = constant(k, "lef_min_high");
+    lef_ground_ = constant(k, "lef_ground");
 
     // Figure 62(a)
     pitch_force_lag_ = Tf1::lag(60.0, dt);
@@ -70,10 +104,26 @@ F16Flcs::F16Flcs(const std::filesystem::path& data_fm, double dt) : dt_(dt) {
     rudder_ = make(20.2, 120.0, 30.0);
     // Flap actuator: 0.136 s lag, 25 deg/s, 0..25 deg (appendix A)
     lef_ = make(1.0 / 0.136, 25.0, 25.0);
-    lef_.lo = 0.0;
-    // Trailing-edge flaps: rate from tef.csv, 0..gear_down_deflection.
-    tef_ = make(20.2, constant(tef, "rate"), tef_down_);
-    tef_.lo = 0.0;
+    lef_.lo = std::min(lef_min_high_, lef_ground_);
+    // Trailing-edge flap command: 8/s loop with a 5 deg/s rate limit, 2 deg
+    // up to 20 deg down (Dykhoff 1989 figure 5).
+    tef_ = make(constant(k, "tef_bandwidth"), constant(k, "tef_rate"), 20.0);
+    tef_.lo = -2.0;
+}
+
+double F16Flcs::tef_command(double qbar, double ps, bool gear_handle_down) const noexcept {
+    const double qc_ps = impact_ratio(qbar, ps);
+    const double f11 = gear_handle_down ? tef_f11_(qc_ps * ps / kPaPerPsf) : 0.0;
+    return f11 + tef_f9_(qc_ps);
+}
+
+double F16Flcs::lef_min(double ps) const noexcept {
+    const double t = std::clamp((kPs10kFt - ps) / (kPs10kFt - kPs15kFt), 0.0, 1.0);
+    return lef_min_low_ + (lef_min_high_ - lef_min_low_) * t;
+}
+
+double F16Flcs::lef_steady(double alpha_deg, double qbar, double ps) const noexcept {
+    return std::clamp(1.38 * alpha_deg - 9.05 * qbar / ps + 1.45, lef_min(ps), 25.0);
 }
 
 void F16Flcs::reset(const FlcsSensors& s, double dh_trim, bool gear_handle_down) {
@@ -97,15 +147,15 @@ void F16Flcs::reset(const FlcsSensors& s, double dh_trim, bool gear_handle_down)
     // Steady state: the proportional path carries the error of a 1 g
     // condition (zero once settled), the integrator holds the trim.
     const double alpha_f = alpha_f_.output();
-    integrator_ = std::clamp(dh_trim - 0.5 * alpha_f, -25.0, 25.0);
     dh_cmd_ = dh_trim;
     stab_left_.pos = stab_right_.pos = dh_trim;
     aileron_.pos = 0.0;
     rudder_.pos = 0.0;
-    const double lef = std::clamp(1.38 * s.alpha_deg - 9.05 * s.qbar / s.ps + 1.45, 0.0, 25.0);
-    lef_.pos = lef;
     gear_blend_ = gear_handle_down ? 1.0 : 0.0;
-    tef_.pos = gear_handle_down ? tef_down_ : 0.0;
+    const double lef = lef_steady(s.alpha_deg, s.qbar, s.ps);
+    lef_.pos = lef;
+    integrator_ = std::clamp(dh_trim - (0.5 + sf_static_add_ * gear_blend_) * alpha_f, -25.0, 25.0);
+    tef_.pos = tef_command(s.qbar, s.ps, gear_handle_down);
     pos_ = {dh_trim, 0.0, 0.0, 0.0, lef, tef_.pos};
 }
 
@@ -113,37 +163,56 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
     const double qbar_kpa = s.qbar / 1000.0;
     const double alpha_f = alpha_f_.step(std::clamp(s.alpha_deg, -5.0, 30.0));
 
-    // ---- Pitch (figure 62) ----------------------------------------------
-    const double n_pilot = pitch_gradient_(pitch_force_lag_.step(in.pitch_force)) +
-                           std::clamp(in.pitch_trim, -2.4, 2.4);
-    const double n_lim = std::clamp(n_pilot, neg_g_limit_(qbar_kpa), 8.0);
-    const double n_f = n_cmd_lag_.step(n_lim);
+    // ---- Pitch (TP-1538 figure 62; slow-flight gains Dykhoff 1989 figure 5) ----
+    // Cruise or slow-flight gains: the switch behind a 1/(Ts+1) lag.
+    gear_blend_ +=
+        (dt_ / (sf_fade_time_ + 0.5 * dt_)) * ((in.gear_handle_down ? 1.0 : 0.0) - gear_blend_);
+    const double slow = gear_blend_;
+    const double cruise = 1.0 - slow;
+    const double force = pitch_force_lag_.step(in.pitch_force);
+    const double trim = std::clamp(in.pitch_trim, -2.4, 2.4);
+    // The gear-up law keeps the TP-1538 stick gradient, the slow-flight law
+    // uses the F-16A/B gradient (the fade between the two is ours).
+    const double n_pilot =
+        cruise * pitch_gradient_(force) +
+        slow * slow_gradient_(force * (force >= 0.0 ? stick_lb_per_n_aft_ : stick_lb_per_n_fwd_)) +
+        trim;
+    const double n_lim =
+        std::clamp(n_pilot, in.gear_handle_down ? sf_neg_limit_ : neg_g_limit_(qbar_kpa), 8.0);
+    // With slow-flight gains the pitch command counts double on the ground.
+    const double n_f =
+        n_cmd_lag_.step(n_lim * (on_ground_ ? 1.0 + (ground_cmd_gain_ - 1.0) * slow : 1.0));
     const double q_wo = q_washout_.step(s.q_dps);
     const double q_term = 0.7 * pitch_rate_gain_(qbar_kpa) * q_wo;
-    const double limiter_hi = std::max(0.0, alpha_f + q_term - 20.4);          // gain 1
+    // Unity-gain alpha limiter: from 20.4 deg (cruise) down to 13.9 deg.
+    const double limiter_hi =
+        std::max(0.0, alpha_f + q_term -
+                          (sf_limiter_alpha_ + (kCruiseLimiterAlpha - sf_limiter_alpha_) * cruise));
     const double limiter_lo = 0.322 * std::max(0.0, alpha_f + q_term - 15.0);  // gain 0.322
-    // Gear-down law (estimated, see the header): unwashed pitch-rate feedback.
-    gear_blend_ =
-        std::clamp(gear_blend_ + (in.gear_handle_down ? dt_ : -dt_) / gd_blend_time_, 0.0, 1.0);
-    const double inner =
-        limiter_lo + 0.334 * q_wo + gear_blend_ * gd_q_gain_ * s.q_dps + an_lag_.step(s.an_g - 1.0);
+    // Cruise: load factor, washed-out pitch rate and the lower alpha limiter.
+    // Slow flight: pitch rate, and angle of attack above 10 deg.
+    const double inner_cruise = limiter_lo + 0.334 * q_wo + an_lag_.step(s.an_g - 1.0);
+    const double inner_slow =
+        sf_q_gain_ * s.q_dps + sf_alpha_gain_ * std::max(0.0, alpha_f - sf_alpha_bias_);
+    const double inner = cruise * inner_cruise + slow * inner_slow;
     const double error =
         1.5 * pitch_loop_gain_(qbar_kpa) * (-n_f + limiter_hi + pitch_lead_.step(inner));
     // Forward-loop integrator 5/s, limited to +-25 deg, bled by 5 x the
     // part of the total command beyond +-25 deg.
     const double total_prev = dh_cmd_;
-    integrator_ = std::clamp(integrator_ + dt_ * 5.0 * (error - 5.0 * dead_zone(total_prev, 25.0)),
-                             -25.0, 25.0);
+    double integrator_in = error - 5.0 * dead_zone(total_prev, 25.0);
     if (on_ground_) {
-        // Not in TP-1538 (no ground model): with weight on wheels the jet
-        // cannot answer a g command, so an integrator left alone winds up and
-        // keeps rotating the jet after the stick is released. On the ground it
-        // leaks to zero instead (below the taxi speed it is held at zero):
-        // aft stick still drives the stabilator far enough to rotate, and the
-        // stabilator comes back when the stick does.
-        integrator_ = s.qbar < kGroundQbarHold ? 0.0 : integrator_ * (1.0 - dt_ / kGroundLeakTime);
+        // Weight on wheels (Dykhoff 1989 figure 5, note C): the integrator
+        // output is fed back to its input, so it is the lag 5/(s+2.5) and
+        // cannot wind up against a jet that cannot answer on the ground.
+        integrator_in -= ground_int_feedback_ * integrator_;
     }
-    dh_cmd_ = integrator_ + error + 0.5 * alpha_f;
+    integrator_ = std::clamp(integrator_ + dt_ * 5.0 * integrator_in, -25.0, 25.0);
+    if (on_ground_ && s.qbar < kGroundQbarHold) {
+        integrator_ = 0.0;  // below the taxi speed (assumption)
+    }
+    // Static stability: 0.5 alpha, doubled with the gear handle down (F2 + 0.5).
+    dh_cmd_ = integrator_ + error + (0.5 + sf_static_add_ * slow) * alpha_f;
 
     // ---- Roll (figure 64) -----------------------------------------------
     double da_cmd = 0.0;
@@ -188,8 +257,10 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
     }
 
     // ---- Leading-edge flaps (appendix A) --------------------------------
-    const double lef_cmd =
-        std::clamp(lef_lead_.step(s.alpha_deg) - 9.05 * s.qbar / s.ps + 1.45, 0.0, 25.0);
+    // Limits of Dykhoff 1989 table X: fixed at -2 deg with weight on wheels,
+    // least deflection 0 deg below 10,000 ft falling to -2 deg at 15,000 ft.
+    const double lef_sched = lef_lead_.step(s.alpha_deg) - 9.05 * s.qbar / s.ps + 1.45;
+    const double lef_cmd = on_ground_ ? lef_ground_ : std::clamp(lef_sched, lef_min(s.ps), 25.0);
 
     // ---- Actuators ------------------------------------------------------
     const double left = stab_left_.step(dh_cmd_ + dd_cmd, dt_);
@@ -199,7 +270,7 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
     pos_.da = aileron_.step(da_cmd, dt_);
     pos_.dr = rudder_.step(dr_cmd, dt_);
     pos_.dlef = lef_.step(lef_cmd, dt_);
-    pos_.dtef = tef_.step(in.gear_handle_down ? tef_down_ : 0.0, dt_);
+    pos_.dtef = tef_.step(tef_command(s.qbar, s.ps, in.gear_handle_down), dt_);
     return pos_;
 }
 
