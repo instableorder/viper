@@ -345,3 +345,10 @@ class Engine:
             tt4 = self.full_power_tt4(mach, t0, p0)
         return self._run(mach, t0, p0, tt4, wet)
 
+    def corrected(self, mach, theta, wet: bool) -> Point:
+        """Full power at air temperature theta x 288.15 K and sea level
+        pressure. Thrust, fuel flow and airflow at another pressure are these
+        values times the pressure ratio: with no Reynolds number effects in
+        the model, the engine runs at the same corrected point."""
+        t0, p0 = theta * 288.15, 101325.0
+        return self._run(mach, t0, p0, self.full_power_tt4(mach, t0, p0), wet)

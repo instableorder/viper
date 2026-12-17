@@ -1,10 +1,10 @@
 # Engine tables (flight model step 3, DR-44)
 
-`make_tables.py` writes the thrust and fuel flow tables of the F110-GE-129
-class engine that `engine/fm` reads at run time:
+`make_tables.py` writes the tables of the F110-GE-129 class engine that
+`engine/fm` reads at run time:
 
-    data/fm/estimated/f110_thrust_mil.csv   f110_fuel_mil.csv
-    data/fm/estimated/f110_thrust_max.csv   f110_fuel_max.csv
+    data/fm/estimated/f110_thrust_mil.csv   f110_fuel_mil.csv   f110_deck_ratio_mil.csv
+    data/fm/estimated/f110_thrust_max.csv   f110_fuel_max.csv   f110_deck_ratio_max.csv
 
     python3 tools/fm_engine/make_tables.py data/fm            # write
     python3 tools/fm_engine/make_tables.py data/fm --check    # CI: files match
@@ -30,10 +30,16 @@ misses, it stays a known gap.
    (`f100_cycle.csv` on top of the same component values).
 2. **NASA deck**: TP-1538 table VI is the only public thrust deck of an F-16.
    It is for the F100 and covers Mach 0.2 to 1.0, sea level to 15 240 m.
-3. **Table** = NASA deck x (F110 model / F100 model) where the deck exists.
-   Outside it (below Mach 0.2, above Mach 1, above 15 240 m) the F110 model
-   continues with the deck / F100 model ratio of the nearest deck edge.
-   Fuel flow is the F110 model's fuel flow times the same ratio, so fuel per
+3. **At run time** thrust = F110 model x pressure ratio x (NASA deck / F100
+   model). The F110 model is stored in corrected form: thrust and fuel flow
+   at sea level pressure against Mach number and air temperature ratio
+   (`f110_thrust_*.csv`, `f110_fuel_*.csv`). With no Reynolds number effects
+   in the model the engine runs at the same corrected point at any pressure,
+   so multiplying by the pressure ratio is exact for the model, and the
+   actual air temperature (hot day, cold day) enters directly. The deck /
+   F100 model ratio (`f110_deck_ratio_*.csv`) is looked up by Mach number and
+   altitude and held at the nearest edge outside the deck (below Mach 0.2,
+   above Mach 1, above 15 240 m). Fuel flow takes the same ratio, so fuel per
    unit thrust is the model's.
 
 So the model supplies what no public source gives (the step from F100 to
@@ -109,5 +115,14 @@ F100-PW-229, a contemporary engine of the same class, is listed with 0.76 and
 * The model's turbine inlet temperature (about 1 510 K) is a model quantity.
   It is not comparable with the published 1 780 K, because the model has no
   cooling air.
-* Air temperature other than standard, and outputs for the gauges (speeds,
-  nozzle, temperature), come with the next step.
+* Hot and cold days: the model loses about 1 percent of full-power thrust
+  per kelvin above standard and gains thrust in cold air only where the fan
+  is below its design corrected airflow. This follows from the control
+  assumption (design turbine inlet temperature at sea level static on a
+  standard day). Real engines are often rated flat over some temperature
+  range; no public number exists for the F110, so the hot-day loss may be
+  overstated near sea level. The tables cover 202 K to 328 K air temperature
+  and hold the edge value outside.
+* Outputs for the gauges (speeds, nozzle, temperature) and part power from
+  the model are not done: the model computes them (`cycle.Point`), but idle
+  and the part-power schedule need a definition first.
