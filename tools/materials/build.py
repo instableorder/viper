@@ -20,7 +20,7 @@ File layout (.vmt), little-endian:
     33   3  zero
     36  N x 48  records: name (24 bytes, UTF-8, zero padded), f32 metres per
             repeat, f32 x 3 mean albedo (linear RGB), f32 mean height (0..1),
-            f32 zero
+            f32 gloss (0 matte .. 1 mirror; files before 2026-12-17 have 0)
     then per material: albedo, BC7 (sRGB colour, alpha = height), every mip;
             normal, BC5 (x east, y north as in an OpenGL normal map), every
             mip. Mips under 4 x 4 take one block, like the imagery tiles.
@@ -44,7 +44,7 @@ from viper_terrain import materials as classes  # noqa: E402
 
 MAGIC = b"VMT1"
 HEADER = struct.Struct("<4sIII16sB3x")
-RECORD = struct.Struct("<24sfffffxxxx")
+RECORD = struct.Struct("<24sffffff")
 MAX_MATERIALS = 16
 NONE = 255
 # Ground coordinates wrap every PERIOD metres (VIPER_TERRAIN_DETAIL_PERIOD in
@@ -252,7 +252,7 @@ def write(out: Path, lib: list[dict], pictures: list[tuple[np.ndarray, np.ndarra
     for m, (rgba, _) in zip(lib, pictures):
         mean = srgb_to_linear(rgba[..., :3]).reshape(-1, 3).mean(axis=0)
         parts.append(RECORD.pack(m["name"].encode()[:23], float(m["repeat_m"]), *map(float, mean),
-                                 float(rgba[..., 3].mean() / 255.0)))
+                                 float(rgba[..., 3].mean() / 255.0), float(m.get("gloss", 0.0))))
     for rgba, rg in pictures:
         a = encode_bc7(rgba)
         n = encode_bc5(rg)

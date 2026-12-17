@@ -53,7 +53,7 @@ void main() {
 
     // Detail materials close up: texture in the colour, relief in the light.
     vec3 ratio;
-    vec3 bump;
+    vec3 bump = vec3(0.0);
     float detail_shade = 1.0;
     DetailFrame fr = DetailFrame(ground, dgx, dgy, normalize(in_tu), -normalize(in_tv), up);
     // Skirts (the walls hiding cracks between levels) stay plain imagery:
@@ -96,6 +96,29 @@ void main() {
                  (ndl * detail_shade * vis + k_bounce * sun_flat * (1.0 - vis)) +
              sky_irradiance_at(n);
     vec3 lit = albedo / PI * e;  // Lambertian: luminance, cd/m2
+
+    // Sun glint off glossy ground (asphalt, snow, playa): GGX with the
+    // height-correlated Smith term and Schlick's Fresnel for a dielectric
+    // (F0 0.04), on the detail-bumped normal where there is one.
+    float gloss = terrain_gloss(layer, uv, dot(n, up));
+    if (gloss > 0.0) {
+        vec3 ns = normalize(n + bump);  // bump is zero without detail
+        vec3 vdir = -normalize(in_rel);
+        vec3 h = normalize(vdir + sun);
+        float nl = max(dot(ns, sun), 0.0);
+        float nv = max(dot(ns, vdir), 1e-3);
+        float nh = max(dot(ns, h), 0.0);
+        float rough = max(1.0 - gloss, 0.08);
+        float a2 = rough * rough * rough * rough;
+        float dd = nh * nh * (a2 - 1.0) + 1.0;
+        float D = a2 / (PI * dd * dd);
+        float V = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2) +
+                         1e-5);
+        float F = 0.04 + 0.96 * pow(1.0 - max(dot(vdir, h), 0.0), 5.0);
+        // Fades in over the first tenth of gloss so matte ground is unchanged.
+        float spec = D * V * F * nl * vis * smoothstep(0.0, 0.1, gloss);
+        lit += frame.sun_illum.rgb * sun_t * spec;
+    }
     vec4 ap = aerial_perspective(in_rel);
     vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb;
     out_color = vec4(min(L * exposure.pre_exposure, vec3(HDR_MAX)), 0.0);

@@ -210,3 +210,28 @@ bool terrain_detail(int layer, TerrainSlot s, vec2 uv, DetailFrame fr, vec3 n, f
 }
 
 #endif
+
+// Gloss (0 matte .. 1 mirror) of the ground at a pixel of a node, from its
+// surface classes' materials, at any distance: the sun glints off asphalt,
+// snow and dry lake beds far beyond where the textures fade. 0 without
+// materials.
+float terrain_gloss(int layer, vec2 uv, float flatness) {
+    if (detail.info.x <= 0.0) {
+        return 0.0;
+    }
+    vec2 t = uv * float(VIPER_TERRAIN_CLASS_SIZE) - 0.5;
+    ivec2 i0 = ivec2(floor(t));
+    vec2 f = t - vec2(i0);
+    float g[4];
+    for (int q = 0; q < 4; ++q) {
+        ivec2 c = clamp(i0 + ivec2(q & 1, q >> 1), ivec2(0), ivec2(VIPER_TERRAIN_CLASS_SIZE - 1));
+        int m = detail_material_of(texelFetch(terrain_classes, ivec3(c, layer), 0).r);
+        g[q] = m < 0 ? 0.0 : detail.materials[m].z;
+    }
+    float gloss = mix(mix(g[0], g[1], f.x), mix(g[2], g[3], f.x), f.y);
+    int slope_m = int(detail.info.w);
+    if (slope_m >= 0) {
+        gloss = mix(gloss, detail.materials[slope_m].z, 1.0 - smoothstep(0.80, 0.90, flatness));
+    }
+    return gloss;
+}

@@ -89,9 +89,11 @@ bool load_terrain_materials(const std::filesystem::path& path, TerrainMaterialSe
         e.repeat_m = f32(r + 24);
         e.mean_albedo = {f32(r + 28), f32(r + 32), f32(r + 36)};
         e.mean_height = f32(r + 40);
+        e.gloss = f32(r + 44);
         const bool good = e.repeat_m > 0.0F && e.repeat_m < 1000.0F &&
                           std::all_of(e.mean_albedo.begin(), e.mean_albedo.end(),
-                                      [](float a) { return a >= 0.0F && a <= 1.0F; });
+                                      [](float a) { return a >= 0.0F && a <= 1.0F; }) &&
+                          e.gloss >= 0.0F && e.gloss <= 1.0F;
         if (!good) {
             error = "material " + e.name + ": bad record";
             return false;
