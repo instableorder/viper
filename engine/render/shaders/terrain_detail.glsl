@@ -65,13 +65,57 @@ void detail_sample(int m, vec2 p, vec2 dpx, vec2 dpy, out vec4 albedo, out vec2 
     normal = mix(n0, n1, t) * 2.0 - 1.0;
 }
 
+// Frame for the detail: ground metres east and south, height (m), and the
+// ECEF directions east, north and up at the pixel.
+struct DetailFrame {
+    vec3 p;    // east, south, height (m; x and y wrap every VIPER_TERRAIN_DETAIL_PERIOD)
+    vec3 dpx;  // screen derivatives of p
+    vec3 dpy;
+    vec3 east;
+    vec3 north;
+    vec3 up;
+};
+
+// The slope material, triplanar: projected along up (as the flat
+// materials), east and north, weighted by how much the surface faces each
+// way, so cliffs keep the texture's scale instead of stretching it down the
+// slope. The bump comes back as an ECEF vector.
+void detail_sample_triplanar(int m, DetailFrame f, vec3 n, out vec4 albedo, out vec3 bump) {
+    vec3 a = abs(vec3(dot(n, f.east), dot(n, f.north), dot(n, f.up)));
+    vec3 w = a * a * a * a;
+    w /= max(w.x + w.y + w.z, 1e-6);
+    albedo = vec4(0.0);
+    bump = vec3(0.0);
+    vec4 t;
+    vec2 b;
+    // The height wraps too (every repeat divides the period): no seam.
+    float z = mod(f.p.z, VIPER_TERRAIN_DETAIL_PERIOD);
+    if (w.z > 0.02) {
+        detail_sample(m, f.p.xy, f.dpx.xy, f.dpy.xy, t, b);
+        albedo += t * w.z;
+        bump += (f.east * b.x + f.north * b.y) * w.z;
+    }
+    if (w.x > 0.02) {  // facing east or west: a wall along north, texture (north, up)
+        detail_sample(m, vec2(-f.p.y, -z), -vec2(f.dpx.y, f.dpx.z), -vec2(f.dpy.y, f.dpy.z), t, b);
+        albedo += t * w.x;
+        bump += (f.north * b.x + f.up * b.y) * w.x;
+    }
+    if (w.y > 0.02) {  // facing north or south: a wall along east, texture (east, up)
+        detail_sample(m, vec2(f.p.x, -z), vec2(f.dpx.x, -f.dpx.z), vec2(f.dpy.x, -f.dpy.z), t, b);
+        albedo += t * w.y;
+        bump += (f.east * b.x + f.up * b.y) * w.y;
+    }
+}
+
 // Detail at a pixel of a node: `ratio` multiplies the imagery's albedo,
-// `bump` (x east, y north) tilts the normal; both already faded by
-// distance. False where there is nothing to add.
-bool terrain_detail(int layer, TerrainSlot s, vec2 uv, vec2 p, vec2 dpx, vec2 dpy, float dist,
-                    float flatness, out vec3 ratio, out vec2 bump) {
+// `bump` (ECEF) tilts the normal n; both already faded by distance. False
+// where there is nothing to add.
+bool terrain_detail(int layer, TerrainSlot s, vec2 uv, DetailFrame fr, vec3 n, float dist,
+                    out vec3 ratio, out vec3 bump) {
     ratio = vec3(1.0);
-    bump = vec2(0.0);
+    bump = vec3(0.0);
+    vec2 p = fr.p.xy;
+    float flatness = dot(n, fr.up);
     float fade = 1.0 - smoothstep(detail.info.y, detail.info.z, dist);
     if (detail.info.x <= 0.0 || fade <= 0.0) {
         return false;
@@ -89,7 +133,7 @@ bool terrain_detail(int layer, TerrainSlot s, vec2 uv, vec2 p, vec2 dpx, vec2 dp
     float w[5];
     float cw[4] = float[4]((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y,
                            f.x * f.y);
-    int n = 0;
+    int count = 0;
     float steep = 1.0 - smoothstep(0.80, 0.90, flatness);  // about 37 to 26 degrees
     int slope_m = int(detail.info.w);
     if (slope_m < 0) {
@@ -101,52 +145,57 @@ bool terrain_detail(int layer, TerrainSlot s, vec2 uv, vec2 p, vec2 dpx, vec2 dp
         int m = detail_material_of(texelFetch(terrain_classes, ivec3(c, layer), 0).r);
         float wq = cw[q] * (1.0 - steep);
         bool merged = false;
-        for (int e = 0; e < n; ++e) {
+        for (int e = 0; e < count; ++e) {
             if (mats[e] == m) {
                 w[e] += wq;
                 merged = true;
             }
         }
         if (!merged) {
-            mats[n] = m;
-            w[n] = wq;
-            ++n;
+            mats[count] = m;
+            w[count] = wq;
+            ++count;
         }
     }
     if (steep > 0.0) {
         bool merged = false;
-        for (int e = 0; e < n; ++e) {
+        for (int e = 0; e < count; ++e) {
             if (mats[e] == slope_m) {
                 w[e] += steep;
                 merged = true;
             }
         }
         if (!merged) {
-            mats[n] = slope_m;
-            w[n] = steep;
-            ++n;
+            mats[count] = slope_m;
+            w[count] = steep;
+            ++count;
         }
     }
 
     // Each material's texture, then the blend: where two meet, the one
     // whose height stands higher shows (stones through sand, not a fade).
     vec4 a[5];
-    vec2 nm[5];
+    vec3 nm[5];
     float top = -1.0;
-    for (int e = 0; e < n; ++e) {
+    for (int e = 0; e < count; ++e) {
         if (mats[e] < 0 || w[e] <= 0.0) {
             a[e] = vec4(1.0, 1.0, 1.0, 0.5);  // no material here: the imagery as it is
-            nm[e] = vec2(0.0);
+            nm[e] = vec3(0.0);
+        } else if (mats[e] == slope_m) {
+            detail_sample_triplanar(mats[e], fr, n, a[e], nm[e]);
+            a[e].rgb /= max(detail.mean[mats[e]].rgb, vec3(0.01));
         } else {
-            detail_sample(mats[e], p, dpx, dpy, a[e], nm[e]);
+            vec2 b2;
+            detail_sample(mats[e], p, fr.dpx.xy, fr.dpy.xy, a[e], b2);
+            nm[e] = fr.east * b2.x + fr.north * b2.y;
             a[e].rgb /= max(detail.mean[mats[e]].rgb, vec3(0.01));
         }
         top = max(top, a[e].a + w[e]);
     }
     float sum = 0.0;
     vec3 r = vec3(0.0);
-    vec2 b = vec2(0.0);
-    for (int e = 0; e < n; ++e) {
+    vec3 b = vec3(0.0);
+    for (int e = 0; e < count; ++e) {
         float we = w[e] > 0.0 ? max(a[e].a + w[e] - top + 0.25, 0.0) : 0.0;
         r += a[e].rgb * we;
         b += nm[e] * we;

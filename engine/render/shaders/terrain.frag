@@ -26,9 +26,9 @@ void main() {
     vec2 uv = clamp(in_uv, 0.0, 1.0);
     // Ground metres for the detail materials, and their screen derivatives
     // (taken here, before any branch).
-    vec2 ground = s.detail.xy + uv * s.detail.zw;
-    vec2 dgx = dFdx(ground);
-    vec2 dgy = dFdy(ground);
+    vec3 ground = vec3(s.detail.xy + uv * s.detail.zw, terrain_height(layer, s, uv));
+    vec3 dgx = dFdx(ground);
+    vec3 dgy = dFdy(ground);
 
     vec3 albedo =
         texture(terrain_albedo, vec3(uv * inst.albedo.y + inst.albedo.zw, inst.albedo.x)).rgb;
@@ -52,13 +52,12 @@ void main() {
 
     // Detail materials close up: texture in the colour, relief in the light.
     vec3 ratio;
-    vec2 bump;
+    vec3 bump;
     float detail_shade = 1.0;
-    if (terrain_detail(layer, s, uv, ground, dgx, dgy, length(in_rel), dot(n, up), ratio, bump)) {
+    DetailFrame fr = DetailFrame(ground, dgx, dgy, normalize(in_tu), -normalize(in_tv), up);
+    if (terrain_detail(layer, s, uv, fr, n, length(in_rel), ratio, bump)) {
         albedo *= ratio;
-        vec3 east = normalize(in_tu);
-        vec3 north = -normalize(in_tv);
-        vec3 nb = normalize(n + east * bump.x + north * bump.y);
+        vec3 nb = normalize(n + bump);
         // The bump's light relative to the surface's: imagery already
         // carries the larger relief's shading, this adds the small one.
         float base = max(dot(n, frame.sun_dir.xyz), 0.0);
