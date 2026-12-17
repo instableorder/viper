@@ -37,6 +37,9 @@
 //     --utc YYYY-MM-DDTHH:MM   date and time for the sun (default 2026-10-15T18:30)
 //     --air LAT,LON,FT,HDG,KT  start in the air (trimmed, gear up) instead of the runway
 //     --wind FROM,KT           steady wind: true direction it blows from, knots
+//     --loadout S1,...,S9      external stores on stations 1 to 9: - (nothing), aim9,
+//                              aim120 (stations 1-3 and 7-9), tank370 (stations 4 and 6,
+//                              full); e.g. aim120,aim9,-,tank370,-,tank370,-,aim9,aim120
 //     --view LAT,LON,FT,HDG,PITCH[,ROLL]  free camera at a fixed place (no cockpit)
 //     --fov DEG            vertical field of view (default 70)
 //     --mirror             a rear-view mirror window (a second view; console:
@@ -156,7 +159,8 @@ struct Options {
     bool no_terrain = false;
     double utc_days = viper::sim::days_since_j2000(2026, 10, 15, 18.5);
     std::optional<std::array<double, 5>> air;
-    std::array<double, 2> wind{};  // from (deg true), knots
+    std::array<double, 2> wind{};                                  // from (deg true), knots
+    std::array<viper::fm::Store, viper::fm::kStations> loadout{};  // stations 1 to 9
     std::optional<viper::app::FreeCamera> view;
     double fov = 70.0;
     double exposure = 0.0;  // EV100; 0: automatic
@@ -261,6 +265,10 @@ std::optional<Options> parse_args(int argc, char** argv) {
         } else if (a == "--air") {
             o.air = parse_list<5>(value());
             ok = o.air.has_value();
+        } else if (a == "--loadout") {
+            const auto l = viper::fm::parse_loadout(value());
+            ok = l.has_value();
+            o.loadout = l.value_or(o.loadout);
         } else if (a == "--wind") {
             const auto v = parse_list<2>(value());
             ok = v.has_value() && (*v)[0] >= 0.0 && (*v)[0] <= 360.0 && (*v)[1] >= 0.0 &&
@@ -486,6 +494,7 @@ flight::Spawn spawn_point(const Options& o, const viper::terrain::EnvironmentSer
     flight::Spawn s;
     s.wind_from_deg = o.wind[0];
     s.wind_kt = o.wind[1];
+    s.loadout = o.loadout;
     if (o.air) {
         const auto& a = *o.air;
         s.lat_deg = a[0];

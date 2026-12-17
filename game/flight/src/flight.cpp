@@ -211,6 +211,7 @@ void Flight::populate(sim::World& world, const Spawn& spawn) {
     update_wind(world);
     terrain_ = fm::FlatTerrain{spawn.elevation};
     const bool airborne = spawn.altitude > 0.0;
+    jet_->set_loadout(spawn.loadout);
     if (airborne) {
         if (!jet_->place_in_air(spawn.lat_deg * kRad, spawn.lon_deg * kRad, spawn.altitude,
                                 spawn.heading_deg * kRad, spawn.tas, atm_, spawn.fuel_fraction)) {

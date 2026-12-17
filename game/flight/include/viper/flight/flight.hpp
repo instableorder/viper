@@ -143,6 +143,8 @@ struct Spawn {
     double heading_deg = 28.0;
     double elevation = 570.0;  // m, flat ground
     double fuel_fraction = 1.0;
+    // External stores on stations 1 to 9 (none by default); tanks are full.
+    std::array<fm::Store, fm::kStations> loadout{};
     // In the air instead (trimmed, gear up) when altitude > 0: metres above
     // the ellipsoid, true airspeed m/s.
     double altitude = 0.0;

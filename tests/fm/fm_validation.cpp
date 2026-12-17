@@ -77,9 +77,19 @@ double tas_for_alpha(Flight& f, double alt, double alpha, double fuel, double ga
     return 0.5 * (lo + hi);
 }
 
-// Angle of attack in trimmed level flight, clean.
-double level_alpha(double mach, double alt, double fuel) {
+// Two 370 gallon wing tanks on stations 4 and 6, both full.
+void load_two_tanks(Flight& f) {
+    using fm::Store;
+    f.jet.set_loadout({Store::kNone, Store::kNone, Store::kNone, Store::kTank370, Store::kNone,
+                       Store::kTank370, Store::kNone, Store::kNone, Store::kNone});
+}
+
+// Angle of attack in trimmed level flight, clean or with two full tanks.
+double level_alpha(double mach, double alt, double fuel, bool tanks = false) {
     Flight f;
+    if (tanks) {
+        load_two_tanks(f);
+    }
     if (!f.place(alt, mach * fm::isa(alt, 0.0).sound_speed, fuel)) {
         return std::nan("");
     }
@@ -128,9 +138,13 @@ double gear_down_kcas(double mass, double alpha) {
     return sum / n_mean;
 }
 
-// Highest Mach with a level trim at full afterburner, clean, half fuel.
-double max_mach(double alt) {
+// Highest Mach with a level trim at full afterburner, half internal fuel,
+// clean or with two full tanks.
+double max_mach(double alt, bool tanks = false) {
     Flight f;
+    if (tanks) {
+        load_two_tanks(f);
+    }
     const double a = fm::isa(alt, 0.0).sound_speed;
     double best = 0.0;
     for (int i = 60; i <= 300; ++i) {
@@ -306,6 +320,12 @@ std::map<std::string, Measure> measures() {
         {"level_alpha_m080_2300ft", [] { return level_alpha(0.80, 2300.0 * kFt, 1.0); }},
         {"level_alpha_m090_2300ft", [] { return level_alpha(0.90, 2300.0 * kFt, 1.0); }},
         {"level_alpha_m120_2300ft", [] { return level_alpha(1.20, 2300.0 * kFt, 1.0); }},
+        {"level_alpha_m060_2300ft_tanks",
+         [] { return level_alpha(0.60, 2300.0 * kFt, 1.0, true); }},
+        {"level_alpha_m080_2300ft_tanks",
+         [] { return level_alpha(0.80, 2300.0 * kFt, 1.0, true); }},
+        {"level_alpha_m090_2300ft_tanks",
+         [] { return level_alpha(0.90, 2300.0 * kFt, 1.0, true); }},
         {"max_mach_altitude",
          [] {
              double best = 0.0;

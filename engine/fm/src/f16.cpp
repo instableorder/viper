@@ -91,6 +91,17 @@ F16::Forces F16::forces(const BodyState& s, const MassProperties& m, const Contr
             }
         }
     }
+    // External stores: drag along the airflow, at the butt line of each
+    // store (an uneven load yaws the jet). Estimated by method, DR-53.
+    if (const StoreDrag sd = store_drag(data_->stores, stores_, ad.mach);
+        sd.area > 0.0 && ad.tas > 1.0) {
+        const double k = -ad.qbar / ad.tas;
+        const Vec3 drag = ad.v_body * (k * sd.area);
+        const Vec3 drag_right = ad.v_body * (k * sd.area_right);
+        out.force += drag;
+        out.moment.x += drag_right.z;
+        out.moment.z -= drag_right.x;
+    }
     // An uneven load puts the CG beside the plane of symmetry, where the
     // forces above act: their moment about the CG.
     if (m.cg_right != 0.0) {
