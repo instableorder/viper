@@ -326,7 +326,11 @@ void build_node(const terrain::Theatre& th, const std::vector<TileRect>& image_r
         lons[static_cast<std::size_t>(j)] = std::clamp(west + (j - 1) * step, th.west(), th.east());
     }
     std::vector<double> h(static_cast<std::size_t>(H) * H, 0.0);
-    std::vector<double> mask(h.size(), 0.0);
+    // The mask only decides whether a node may split deeper than
+    // kDepthBelowData under the data (can_split), so coarser nodes skip it:
+    // over a coarse node it would gather millions of sim-level posts.
+    const bool want_mask = k.z + 1 > static_cast<std::uint32_t>(th.sim_level()) + kDepthBelowData;
+    std::vector<double> mask(want_mask ? h.size() : 0, 0.0);
     const double min_wavelength = kSamplesPerWavelength * step * kMetresPerDegree;
     surface.grid(lats, lons, static_cast<int>(k.z), min_wavelength, h, mask);
     out.detail = std::any_of(mask.begin(), mask.end(), [](double m) { return m > 0.0; });
@@ -1065,6 +1069,7 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
             if (node.sun_version != sun_version_) {
                 node.sun_version = sun_version_;
                 jobs_.push_back(shadow_job(k, node.slot));
+                ++stats_.shadow_updates_total;
             }
         }
     }
@@ -1211,6 +1216,7 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
             n.sun_version = sun_version_;
             jobs_.push_back(shadow_job(d->key, slot));
             stats_.shadow_updates = static_cast<std::uint32_t>(jobs_.size());
+            ++stats_.shadow_updates_total;
         }
         std::lock_guard lock{mutex_};
         ++loads_;
