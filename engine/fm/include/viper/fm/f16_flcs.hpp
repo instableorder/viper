@@ -22,7 +22,9 @@
 // The trailing-edge flaps follow schedule F11 (20 deg below 240 KCAS, none
 // above 370 KCAS) and F9 (2 deg up above Mach 0.95), and the leading-edge
 // flaps get the limits of table X (-2 deg on the ground and above 15,000 ft).
-// The gear-up pitch law stays system A of TP-1538.
+// The gear-up pitch law keeps the structure and stick gradient of system A
+// of TP-1538 with the gain schedules of the F-16A/B diagram (F1-F3, F12, on
+// impact pressure) and its limiter thresholds (15.8 and 20.7 deg).
 //
 // Roll and yaw details of the F-16A/B (Dykhoff 1989): the stick force
 // gradient of table VII (full stick 17.6 lb), the roll command limit of the
@@ -34,7 +36,8 @@
 // of attack, and no aileron-rudder interconnect on the ground above 60 kt.
 //
 // Gains and filters are as printed in the block diagrams; the schedules are
-// the digitized figures in data/fm/tp1538/flcs_*.csv.
+// the digitized figures in data/fm/dykhoff1989/flcs_f*.csv (the TP-1538 ones
+// in data/fm/tp1538/flcs_*.csv are kept as transcriptions).
 //
 // Roll feed-forward (estimated, data/fm/estimated/flcs_roll_feedforward.csv):
 // system A's proportional rate loop settles well below its own command, at
@@ -89,12 +92,14 @@ struct F16FlcsData {
     explicit F16FlcsData(const std::filesystem::path& data_fm);
 
     Table1 pitch_gradient, neg_g_limit, pitch_rate_gain, pitch_loop_gain;
+    Table1 static_gain, turn_coordination, yaw_gain, roll_tail_ratio;
     Table1 roll_gradient, rudder_gradient, roll_feedforward;
     // Dykhoff 1989: stick gradient of the slow-flight law (lb), flap schedules.
     Table1 slow_gradient, tef_f11, tef_f9;
     // Slow-flight gains and limits (data/fm/dykhoff1989/flcs_constants.csv)
     double sf_q_gain = 0.0, sf_alpha_gain = 0.0, sf_alpha_bias = 0.0, sf_fade_time = 1.0;
     double sf_neg_limit = -4.0, sf_limiter_alpha = 0.0, sf_static_add = 0.0;
+    double limiter_alpha_add = 0.0, limiter_lo_alpha = 0.0;
     double ground_cmd_gain = 1.0, ground_int_feedback = 0.0;
     double stick_lb_per_n_aft = 0.0, stick_lb_per_n_fwd = 0.0;
     double lef_min_low = 0.0, lef_min_high = 0.0, lef_ground = 0.0;

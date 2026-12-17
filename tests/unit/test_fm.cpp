@@ -105,6 +105,30 @@ VIPER_TEST("fm: trimmed flight holds trim (sea level)") {
 // TP-1538 figure 25 (printed p. 128): maximum roll rate in a 360 deg roll
 // from 1 g flight at 9144 m, control system A, roll-control-limited curves.
 // Reference: the mean of the SM = 0.02 and -0.04 curves read from the figure.
+// Supersonic, where schedule F2 turns the angle-of-attack feedback around
+// (the airframe is stable there): trimmed flight stays trimmed, and a stick
+// pulse dies out.
+VIPER_TEST("fm: trimmed flight holds trim (Mach 1.4)") {
+    Flight f;
+    const double tas = 1.4 * fm::isa(11000.0, 0.0).sound_speed;
+    CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 11000.0, 0.0, tas, f.atm, 0.5));
+    f.sync();
+    f.c.gear_down = false;
+    f.c.throttle = f.jet.trim_throttle();
+    const double a0 = f.fd.alpha_deg;
+    double worst = 0.0;
+    for (int i = 0; i < 400 * 12; ++i) {
+        f.c.pitch = (i >= 400 * 2 && i < 400 * 3) ? 0.3 : 0.0;
+        f.step();
+        if (i >= 400 * 8) {
+            worst = std::max(worst, std::abs(f.fd.nz - 1.0));
+        }
+    }
+    std::printf("  Mach 1.4 trim: alpha %.2f -> %.2f, nz error after the pulse %.3f\n", a0,
+                f.fd.alpha_deg, worst);
+    CHECK(worst < 0.1);
+}
+
 VIPER_TEST("fm: roll rate vs TP-1538 figure 25") {
     const double alphas[] = {10.0, 15.0, 20.0};
     const double ref[] = {162.0, 129.0, 113.0};
@@ -240,8 +264,10 @@ VIPER_TEST("fm: sustained 9 g turn") {
 }
 
 VIPER_TEST("fm: alpha limit in 1 g deceleration") {
-    // TP-1538 appendix A: alpha limit in 1 g flight of about 25 deg. The pilot
-    // holds altitude at idle until the stick is fully aft.
+    // Alpha limit in 1 g flight of about 25 deg: with the limiter thresholds
+    // of the F-16A/B diagram (15.8 and 20.7 deg; TP-1538 has 15.0 and 20.4)
+    // full aft stick settles at 25.6 deg. The pilot holds altitude at idle
+    // until the stick is fully aft.
     Flight f;
     CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 9144.0, 0.0, 160.0, f.atm, 0.5));
     f.sync();
@@ -258,7 +284,7 @@ VIPER_TEST("fm: alpha limit in 1 g deceleration") {
     std::printf("  1 g deceleration: max alpha %.2f deg, final %.1f m/s, stick %.2f\n", amax,
                 f.fd.tas, f.c.pitch);
     CHECK(amax > 22.0);
-    CHECK(amax <= 26.0);
+    CHECK(amax <= 26.5);
 }
 
 // AFMAN 11-2F-16 V3: final approach on speed at 11 deg AoA. With a light

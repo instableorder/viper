@@ -114,8 +114,16 @@ down.
 
 ## What Viper uses
 
-`engine/fm/src/f16_flcs.cpp` keeps the gear-up law of NASA TP-1538 unchanged
-and uses, from this directory, the slow-flight feedback and limits, the fade,
+`engine/fm/src/f16_flcs.cpp` keeps the structure, filters and stick gradient
+of the gear-up law of NASA TP-1538 (the diagram of this thesis has the same
+ones) and takes the gain schedules and limiter thresholds from this
+directory: F1, F2 (the angle-of-attack feedback, 0.5 up to Mach 0.8 and
+falling to -1.0 by Mach 1.4; TP-1538 has a constant 0.5), F3 (its third
+segment lowers the loop gain above 900 lb/ft2), F12 (0.3 in place of 0.4),
+F7, F8 and F10 (differential tail 0.294 per flaperon degree, more above Mach
+1; TP-1538 has 0.25), all on impact pressure, and the limiter thresholds 15.8
+and 20.7 deg (TP-1538: 15.0 and 20.4). The forward gain and the static gain
+read as 1.26 and 0.84 are `review` and not used. It also uses the slow-flight feedback and limits, the fade,
 the stick gradient (slow-flight law only; full stick is the force for
 maximum command of table I, 25 lb aft and 17 lb forward), the ground gains, the flap
 schedules F9 and F11 with the 5 deg/s rate, the leading-edge flap limits,
@@ -124,5 +132,4 @@ gradient, `tp1538/flcs_roll_gradient.csv`, which is kept as a transcription),
 the flaperon limits, the pedal fade and the leading-edge flap schedule of
 figure 7 (in place of the TP-1538 formula; its lead filter on the angle of
 attack stays).
-Schedules F1-F3 and F12 are kept for a later move of the gear-up law to this
-source; F4-F8 and F10 (gun compensation, yaw, roll) are transcribed only.
+F4-F6 (gun compensation) are transcribed only.
