@@ -57,6 +57,37 @@ else()
 endif()
 set_target_properties(viper_zlib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# --- cgltf (glTF 2.0 models, MIT), for the model loader (row 16) --------------
+# One header, pinned by commit (release v1.15) and SHA-256, compiled once as
+# C in its own small library so the engine's C++ warning flags stay off it.
+set(VIPER_CGLTF_COMMIT 360db1a95480fe102ae9c69b27c5d101167ff5ba)
+set(VIPER_CGLTF_HASH e378a21c084bf1f288bb799de827bb26906efb024255f1ecf1705ea13f11c6ec)
+set(VIPER_CGLTF_DIR "${CMAKE_BINARY_DIR}/_deps/cgltf")
+if(FETCHCONTENT_SOURCE_DIR_CGLTF)
+  configure_file("${FETCHCONTENT_SOURCE_DIR_CGLTF}/cgltf.h" "${VIPER_CGLTF_DIR}/cgltf.h" COPYONLY)
+else()
+  file(DOWNLOAD
+    "https://raw.githubusercontent.com/jkuhlmann/cgltf/${VIPER_CGLTF_COMMIT}/cgltf.h"
+    "${VIPER_CGLTF_DIR}/cgltf.h"
+    EXPECTED_HASH SHA256=${VIPER_CGLTF_HASH}
+    STATUS _cgltf_status)
+  list(GET _cgltf_status 0 _cgltf_code)
+  if(NOT _cgltf_code EQUAL 0)
+    message(FATAL_ERROR "cannot download cgltf.h: ${_cgltf_status}")
+  endif()
+endif()
+file(SHA256 "${VIPER_CGLTF_DIR}/cgltf.h" _cgltf_actual)
+if(NOT _cgltf_actual STREQUAL VIPER_CGLTF_HASH)
+  message(FATAL_ERROR "cgltf.h: SHA-256 ${_cgltf_actual}, expected ${VIPER_CGLTF_HASH}")
+endif()
+file(WRITE "${VIPER_CGLTF_DIR}/cgltf.c" "#define CGLTF_IMPLEMENTATION\n#include \"cgltf.h\"\n")
+add_library(viper_cgltf STATIC "${VIPER_CGLTF_DIR}/cgltf.c")
+target_include_directories(viper_cgltf SYSTEM PUBLIC "${VIPER_CGLTF_DIR}")
+if(MSVC OR CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+  target_compile_definitions(viper_cgltf PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+set_target_properties(viper_cgltf PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 if(NOT VIPER_WITH_WINDOW)
   return()
 endif()

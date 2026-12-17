@@ -38,7 +38,7 @@ Other presets: `linux-clang-debug`, `linux-gcc` (secondary compiler, no
 goldens), and `ci-*` variants that treat warnings as errors. Build output goes
 to `build/<preset>/`.
 
-Third-party code (SDL3, Vulkan-Headers, volk, Vulkan Memory Allocator, Dear ImGui, stb_image, glslang
+Third-party code (SDL3, Vulkan-Headers, volk, Vulkan Memory Allocator, Dear ImGui, stb_image, cgltf, glslang
 for the shaders unless `glslangValidator` is installed, optionally Tracy) is
 fetched at configure time, pinned by tag and SHA-256 (glslang by commit), in
 `cmake/ViperDependencies.cmake`. Running needs a Vulkan 1.3 driver; building
@@ -160,7 +160,7 @@ ray and line-of-sight queries. A small Nellis theatre is committed in
 
 | Path | Contents |
 | --- | --- |
-| `engine/` | core (logging, math, binary I/O), sim (ECS, registry, world, snapshots, replay, console), fm (flight model), terrain (environment service), platform, render, input, audio (mix, DSP, SDL3 device) |
+| `engine/` | core (logging, math, binary I/O), sim (ECS, registry, world, snapshots, replay, console), fm (flight model), terrain (environment service), asset (glTF models, KTX2), platform, render, input, audio (mix, DSP, SDL3 device) |
 | `game/` | `flight` (the F-16 world flown with HOTAS or keyboard), `hud` (F-16 HUD symbology as lines), `sound` (the synthesised cockpit sound) and the M2 `testbed` world |
 | `apps/` | `viper` (windowed), `viper_headless`, `viper_input_probe` |
 | `tools/` | Python tools: CI checks, lint, flight-model table transcription, terrain bake |
