@@ -1,0 +1,108 @@
+/* Viper's product UI style (Plan F). RmlUi has no built-in style sheet:
+   every element's display comes from here. Sizes in dp (density-independent
+   pixels; the app sets the ratio from the window's height). */
+
+body, div, h1, h2, p, button { display: block; }
+span { display: inline; }
+
+body {
+    font-family: B612;
+    font-size: 16dp;
+    color: #d8e0e8;
+}
+
+#panel {
+    position: absolute;
+    left: 64dp;
+    top: 0;
+    bottom: 0;
+    width: 380dp;
+    padding: 56dp 32dp 32dp 32dp;
+    background-color: #0b1118e6;
+    border-left: 1dp #3a8f5f;
+    border-right: 1dp #1c2a36;
+}
+
+h1 {
+    font-size: 44dp;
+    font-weight: bold;
+    letter-spacing: 6dp;
+    color: #e8f0f6;
+}
+
+.subtitle {
+    margin-top: 4dp;
+    margin-bottom: 32dp;
+    font-size: 14dp;
+    color: #7f93a6;
+}
+
+h2 {
+    margin-top: 24dp;
+    margin-bottom: 8dp;
+    font-size: 12dp;
+    font-weight: bold;
+    letter-spacing: 2dp;
+    color: #5ec48a;
+}
+
+button {
+    position: relative;
+    margin-bottom: 6dp;
+    padding: 10dp 14dp;
+    background-color: #16212c;
+    border: 1dp #243443;
+    border-radius: 4dp;
+    cursor: pointer;
+    transition: background-color 0.12s linear-in-out;
+}
+
+button:hover {
+    background-color: #20313f;
+    border-color: #3a8f5f;
+}
+
+button:active {
+    background-color: #2b4354;
+}
+
+button.primary {
+    background-color: #1d3a2b;
+    border-color: #3a8f5f;
+    color: #eaf6ee;
+}
+
+button.primary:hover { background-color: #26503a; }
+
+button.disabled {
+    color: #5c6b78;
+    cursor: default;
+}
+
+button.disabled:hover {
+    background-color: #16212c;
+    border-color: #243443;
+}
+
+button.exit {
+    position: absolute;
+    left: 32dp;
+    right: 32dp;
+    bottom: 32dp;
+    margin-bottom: 0;
+}
+
+.hint {
+    position: absolute;
+    right: 14dp;
+    font-size: 12dp;
+    color: #7f93a6;
+}
+
+#version {
+    position: absolute;
+    right: 24dp;
+    bottom: 16dp;
+    font-size: 12dp;
+    color: #c0ccd8a0;
+}
