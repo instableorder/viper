@@ -35,6 +35,14 @@ constexpr float kRunwayNorm = 2.9F;
 constexpr float kMotorNorm = 4.0F;
 constexpr float kToneNorm = 1.414F;  // a sine of amplitude sqrt(2) has RMS 1
 
+// The helmet as two high-shelf filters, fitted by least squares to
+// kHelmetAttenuationDb less 10.8 dB (within 1 dB at every band; the unit
+// test checks it).
+struct HelmetShelf {
+    double hz, q, db;
+};
+constexpr std::array<HelmetShelf, 2> kHelmetShelves{{{490.0, 1.0, -22.9}, {3535.0, 0.88, -18.5}}};
+
 std::string_view trim(std::string_view s) {
     while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) {
         s.remove_prefix(1);
@@ -46,6 +54,16 @@ std::string_view trim(std::string_view s) {
 }
 
 }  // namespace
+
+double helmet_response_db(double hz, double helmet) noexcept {
+    double db = 0.0;
+    for (const HelmetShelf& sh : kHelmetShelves) {
+        Biquad b;
+        b.set(Biquad::Type::HighShelf, kSampleRate, sh.hz, sh.q, sh.db * helmet);
+        db += 20.0 * std::log10(b.magnitude(kSampleRate, hz));
+    }
+    return db;
+}
 
 CockpitInput cockpit_input(const flight::JetView& v) noexcept {
     CockpitInput in;
@@ -117,7 +135,6 @@ CockpitSound::CockpitSound(std::uint64_t seed)
     }
     sm_[gFanHz].set_time(0.03, kSampleRate);
     sm_[gCoreHz].set_time(0.03, kSampleRate);
-    sm_[gHelmet].set_time(0.05, kSampleRate);
     fan_b_.set_phase(0.37F);
     fan_h2_.set_phase(0.71F);
     core_b_.set_phase(0.13F);
@@ -219,7 +236,6 @@ void CockpitSound::control(const CockpitInput& in) noexcept {
     target_[gRunway] =
         in.on_ground ? db_to_gain(t.runway_db) * std::min(gs / 70.0F, 1.5F) * kRunwayNorm : 0.0F;
     target_[gMotor] = gear_moving_ * db_to_gain(t.gear_motor_db) * kMotorNorm;
-    target_[gHelmet] = std::clamp(t.helmet, 0.0F, 1.0F);
 
     // Filters whose corners follow the state.
     const double roar_hz = static_cast<double>(lerp(t.roar_idle_hz, t.roar_mil_hz, n)) *
@@ -259,13 +275,13 @@ void CockpitSound::render(float* out, std::size_t frames) noexcept {
             buffet_lp_[c].set(Biquad::Type::LowPass, kSampleRate, 75.0, 1.0);
             ecs_hp_[c].set(Biquad::Type::HighPass, kSampleRate, 2500.0, 0.6);
             runway_lp_[c].set(Biquad::Type::LowPass, kSampleRate, 95.0, 0.8);
-            helmet_shelf_[c].set(Biquad::Type::HighShelf, kSampleRate,
-                                 static_cast<double>(t_.helmet_corner_hz), 0.6,
-                                 static_cast<double>(t_.helmet_hf_db));
+            const double depth = static_cast<double>(std::clamp(t_.helmet, 0.0F, 1.5F));
+            helmet_mid_[c].set(Biquad::Type::HighShelf, kSampleRate, kHelmetShelves[0].hz,
+                               kHelmetShelves[0].q, kHelmetShelves[0].db * depth);
+            helmet_high_[c].set(Biquad::Type::HighShelf, kSampleRate, kHelmetShelves[1].hz,
+                                kHelmetShelves[1].q, kHelmetShelves[1].db * depth);
             // Below ~25 Hz is felt, not heard: keep it out of headphones.
             sub_hp_[c].set(Biquad::Type::HighPass, kSampleRate, 25.0, 0.7);
-            helmet_lp_[c].set(Biquad::Type::LowPass, kSampleRate,
-                              static_cast<double>(t_.helmet_lp_hz), 0.6);
         }
         gear_motor_bp_.set(Biquad::Type::BandPass, kSampleRate, 420.0, 3.0);
     }
@@ -336,8 +352,7 @@ void CockpitSound::render(float* out, std::size_t frames) noexcept {
                     }
                 }
                 x = sub_hp_[c].process(x);
-                const float h = helmet_lp_[c].process(helmet_shelf_[c].process(x));
-                out[(done + i) * 2 + c] += x + g[gHelmet] * (h - x);
+                out[(done + i) * 2 + c] += helmet_high_[c].process(helmet_mid_[c].process(x));
             }
             if (++meter_count_ == 2400) {  // 50 ms windows
                 for (std::size_t k = 0; k < kLayerCount; ++k) {

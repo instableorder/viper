@@ -14,13 +14,15 @@
 //            runway rumble on the ground, a thump at each slab joint (nose, then mains)
 //            gear  hydraulic motor while the gear moves, a clunk when it locks
 //
-// Everything then goes through the helmet: a high-frequency cut (shell and
-// ear cups block highs far better than lows) and a low-pass.
+// Everything then goes through the helmet: the measured sound attenuation of
+// the HGU-55/P flight helmet by octave band (kHelmetAttenuationDb below).
 //
 // The engine model gives only a power level (P3, 0..100; MIL at 50), not
 // spool speeds, so engine speed here is an estimated curve of power and the
 // tone frequencies are estimates tuned by ear (CockpitTuning). All levels are
 // relative and tuned by ear in the headset; none are measured cockpit levels.
+// The helmet is the one part taken from published measurements; README.md
+// lists the sources and what they say about the rest.
 //
 // Threads: submit() from the sim thread (each tick), set_tuning() and
 // set_bench() from the main thread, render() on the audio thread. They meet
@@ -56,6 +58,23 @@ struct CockpitInput {
 };
 
 [[nodiscard]] CockpitInput cockpit_input(const flight::JetView& v) noexcept;
+
+// Passive sound attenuation of the HGU-55/P flight helmet (standard ear cups,
+// no ear plugs), dB by octave band: the mean insertion loss measured with
+// microphones in the ears of human subjects. Source: Gallagher and McKinley,
+// "Noise Attenuation Performance of the Joint Service Aircrew Mask (JSAM)
+// Fixed Wing (FW) Variant with Flight Helmets", AFRL-RH-WP-TR-2013-0015
+// (2013, public release), table 5, row "HGU-55/P alone". The same report's
+// hearing-threshold measurements agree within a few dB, and its subjects
+// differ from each other by 3 to 10 dB.
+inline constexpr std::array<float, 7> kHelmetBandHz{125.0F,  250.0F,  500.0F, 1000.0F,
+                                                    2000.0F, 4000.0F, 8000.0F};
+inline constexpr std::array<float, 7> kHelmetAttenuationDb{10.99F, 10.69F, 22.66F, 33.41F,
+                                                           35.37F, 45.40F, 52.61F};
+// What the helmet filter does at `hz`, dB relative to its level at low
+// frequencies, for helmet = 1. It follows kHelmetAttenuationDb less the 10.8 dB
+// the helmet takes off evenly below 250 Hz (that part is the volume knob).
+[[nodiscard]] double helmet_response_db(double hz, double helmet = 1.0) noexcept;
 
 // Every level and frequency, tunable live (the app's F4 panel) and saved as
 // "name = value" lines. Levels are dB of full scale before the master gain.
@@ -95,10 +114,9 @@ struct CockpitTuning {
     float wheelbase = 4.0F;      // m nose to main gear (approximate)
     float gear_motor_db = -36.0F;
     float gear_clunk_db = -12.0F;
-    float helmet = 1.0F;          // 1 on, 0 off (bare-head comparison)
-    float helmet_hf_db = -20.0F;  // high shelf cut
-    float helmet_corner_hz = 500.0F;
-    float helmet_lp_hz = 2500.0F;
+    // 1 = the measured HGU-55/P attenuation, 0 = bare head; between and above
+    // scale its depth in dB (people and helmet fits differ by several dB).
+    float helmet = 1.0F;
 
     // v(name, field, min, max) for every value, in file and panel order.
     template <typename Self, typename V>
@@ -137,10 +155,7 @@ struct CockpitTuning {
         v("wheelbase", s.wheelbase, 1.0F, 10.0F);
         v("gear_motor_db", s.gear_motor_db, -80.0F, 0.0F);
         v("gear_clunk_db", s.gear_clunk_db, -60.0F, 0.0F);
-        v("helmet", s.helmet, 0.0F, 1.0F);
-        v("helmet_hf_db", s.helmet_hf_db, -40.0F, 0.0F);
-        v("helmet_corner_hz", s.helmet_corner_hz, 100.0F, 4000.0F);
-        v("helmet_lp_hz", s.helmet_lp_hz, 500.0F, 20000.0F);
+        v("helmet", s.helmet, 0.0F, 1.5F);
     }
 };
 
@@ -206,7 +221,7 @@ private:
     std::array<audio::PinkNoise, 2> pink_{};
     std::array<audio::BrownNoise, 2> brown_{};
     std::array<audio::Biquad, 2> roar_lp_{}, roar_lp2_{}, air_bp_{}, air_hp_{}, ab_lp_{},
-        drag_lp_{}, buffet_lp_{}, ecs_hp_{}, runway_lp_{}, helmet_shelf_{}, helmet_lp_{}, sub_hp_{};
+        drag_lp_{}, buffet_lp_{}, ecs_hp_{}, runway_lp_{}, helmet_mid_{}, helmet_high_{}, sub_hp_{};
     audio::Biquad gear_motor_bp_{}, fan_bp_{}, fan_bp2_{}, core_bp_{};
     audio::Oscillator fan_a_, fan_b_, fan_h2_, core_a_, core_b_;
     audio::Thump lightoff_, nose_thump_, main_thump_, clunk_;
@@ -223,7 +238,6 @@ private:
         gEcs,
         gRunway,
         gMotor,
-        gHelmet,
         gFanHz,
         gCoreHz,
         gCount
