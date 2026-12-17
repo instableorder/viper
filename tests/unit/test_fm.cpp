@@ -112,7 +112,8 @@ VIPER_TEST("fm: roll rate vs TP-1538 figure 25") {
         Flight f;
         const double tas = tas_for_alpha(f, 9144.0, alphas[k], 0.5);
         CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 9144.0, 0.0, tas, f.atm, 0.5));
-        f.jet.set_roll_feedforward(false);  // system A exactly as published
+        f.jet.set_roll_feedforward(false);  // system A exactly as published:
+        f.jet.set_roll_limit(false);        // no feed-forward, no F-16A/B roll limit
         f.c.gear_down = false;
         f.c.throttle = f.jet.trim_throttle();
         f.c.roll = 1.0;
@@ -128,8 +129,8 @@ VIPER_TEST("fm: roll rate vs TP-1538 figure 25") {
     }
 }
 
-// Full lateral stick: about 308 deg/s (the figure 64(b) command limit and the
-// Phase 1 target), reached with the estimated roll feed-forward
+// Full lateral stick: about 324 deg/s (the roll command limit of the F-16A/B,
+// Dykhoff 1989), reached with the estimated roll feed-forward
 // (data/fm/estimated/flcs_roll_feedforward.csv). Within 10% at medium and
 // high altitude and speed.
 VIPER_TEST("fm: full-stick roll rate") {
@@ -148,9 +149,9 @@ VIPER_TEST("fm: full-stick roll rate") {
             f.step();
             pmax = std::max(pmax, f.fd.rates_dps.x);
         }
-        std::printf("  full-stick roll rate at %.0f KTAS, %.0f m: %.1f deg/s (target 308)\n", k.kt,
+        std::printf("  full-stick roll rate at %.0f KTAS, %.0f m: %.1f deg/s (target 324)\n", k.kt,
                     k.alt, pmax);
-        CHECK(near(pmax, 308.0, 0.1 * 308.0));
+        CHECK(near(pmax, 324.0, 0.1 * 324.0));
     }
 }
 
@@ -443,6 +444,60 @@ VIPER_TEST("fm: flap schedules") {
     CHECK(flcs.lef_min(101325.0) == 0.0);
     CHECK(near(flcs.lef_min(fm::isa(3810.0, 0.0).pressure), -1.0, 0.05));  // 12,500 ft
     CHECK(flcs.lef_min(fm::isa(6000.0, 0.0).pressure) == -2.0);
+}
+
+// Roll command limit, flaperon limits and pedal fade of the F-16A/B
+// (Dykhoff 1989): 324 deg/s with cruise gains, less at low impact pressure,
+// above 15 deg angle of attack and with the tail trailing edge down, never
+// under 80 deg/s; 167 deg/s with the gear handle down. With the flaps at 20
+// deg only the up-going flaperon answers a roll command. The pedals lose
+// their authority between 14 and 26 deg angle of attack.
+VIPER_TEST("fm: roll command limit, flaperons, pedal fade") {
+    fm::F16Flcs flcs(data_fm(), fm::F16::kStep);
+    const double psf = 47.88025898;
+    CHECK(near(flcs.roll_limit(400.0 * psf, 2.0, -1.0, false), 324.0, 1e-9));
+    CHECK(near(flcs.roll_limit(119.3 * psf, 2.0, -1.0, false), 324.0 - 55.0, 1e-6));
+    CHECK(near(flcs.roll_limit(400.0 * psf, 20.0, -1.0, false), 324.0 - 20.0, 1e-9));
+    CHECK(near(flcs.roll_limit(400.0 * psf, 2.0, 9.2, false), 324.0 - 20.0, 1e-9));
+    CHECK(near(flcs.roll_limit(0.0, 30.0, 25.0, false), 80.0, 1e-9));
+    CHECK(near(flcs.roll_limit(0.0, 30.0, 25.0, true), 167.0, 1e-9));
+
+    // Gear down at 150 KCAS: flaps at 20 deg; full roll stick takes the
+    // up-going flaperon up and leaves the other one at 20 deg.
+    fm::FlcsSensors s;
+    s.alpha_deg = 8.0;
+    s.qbar = 0.7 * s.ps * 0.227 * 0.227;
+    flcs.reset(s, -2.0, true);
+    fm::FlcsPilot in;
+    in.gear_handle_down = true;
+    in.roll_force = fm::F16Flcs::kRollForce;
+    fm::Surfaces out;
+    for (int i = 0; i < 400; ++i) {
+        out = flcs.step(in, s);
+    }
+    std::printf("  gear down, full roll stick: roll %.2f, flap %.2f deg\n", out.da, out.dtef);
+    CHECK(near(out.dtef - out.da, 20.0, 1e-9) || near(out.dtef + out.da, 20.0, 1e-9));
+    CHECK(std::abs(out.da) > 5.0);
+    CHECK(std::abs(out.da) <= 0.5 * 21.5 + 1e-9);
+
+    // Pedal authority against the angle of attack, roll stick centred.
+    const auto rudder = [&](double alpha) {
+        fm::F16Flcs y(data_fm(), fm::F16::kStep);
+        fm::FlcsSensors t;
+        t.alpha_deg = alpha;
+        t.qbar = 0.7 * t.ps * 0.3 * 0.3;
+        y.reset(t, 0.0, false);
+        fm::FlcsPilot p;
+        p.pedal_force = fm::F16Flcs::kPedalForce;
+        double dr = 0.0;
+        for (int i = 0; i < 800; ++i) {
+            dr = y.step(p, t).dr;
+        }
+        return std::abs(dr);
+    };
+    CHECK(near(rudder(10.0), 30.0, 1e-6));
+    CHECK(near(rudder(20.0), 15.0, 0.1));
+    CHECK(near(rudder(26.0), 0.0, 1e-6));
 }
 
 VIPER_TEST("fm: fuel burn moves the CG") {

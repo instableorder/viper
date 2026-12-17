@@ -186,6 +186,45 @@ double roll_rate(double alt, double kt) {
     return pmax;
 }
 
+// True airspeed for a calibrated airspeed (kt) at an altitude (bisection).
+double tas_for_kcas(Flight& f, double alt, double kcas, double fuel) {
+    double lo = 30.0, hi = 400.0;
+    for (int i = 0; i < 40; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        const bool high = !f.place(alt, mid, fuel) || f.fd.cas / kKt > kcas;
+        (high ? hi : lo) = mid;
+    }
+    return 0.5 * (lo + hi);
+}
+
+// Seconds from a full lateral stick step to a bank angle change (deg), from
+// trimmed 1 g flight, no pedal. Gear down: the handle is put down 20 s before
+// the roll so the flaps and the slow-flight gains are in.
+double roll_time(double alt, double kcas, double fuel, double bank_deg, bool gear_down) {
+    Flight f;
+    if (!f.place(alt, tas_for_kcas(f, alt, kcas, fuel), fuel)) {
+        return std::nan("");
+    }
+    f.c.gear_down = gear_down;
+    f.c.throttle = f.jet.trim_throttle();
+    if (gear_down) {
+        for (int i = 0; i < 400 * 20; ++i) {
+            f.step();
+        }
+    }
+    f.c.roll = 1.0;
+    double turned = 0.0;
+    for (int i = 1; i <= 400 * 30; ++i) {
+        const double before = f.fd.roll;
+        f.step();
+        turned += wrap_pi(f.fd.roll - before) * kDeg;
+        if (std::abs(turned) >= bank_deg) {
+            return i * fm::F16::kStep;
+        }
+    }
+    return std::nan("");
+}
+
 // Highest load factor held in a level full-aft-stick turn at full afterburner.
 double max_g() {
     Flight f;
@@ -286,6 +325,20 @@ std::map<std::string, Measure> measures() {
              return f.jet.max_fuel() / kLb;
          }},
         {"roll_rate_full_stick", [] { return roll_rate(3000.0, 400.0); }},
+        {"roll_360_510kias_15kft",
+         [] { return roll_time(15000.0 * kFt, 510.0, 0.5, 360.0, false); }},
+        {"roll_360_400kias_15kft",
+         [] { return roll_time(15000.0 * kFt, 400.0, 0.5, 360.0, false); }},
+        {"roll_360_255kias_41kft",
+         [] { return roll_time(41000.0 * kFt, 255.0, 0.5, 360.0, false); }},
+        {"roll_360_250kias_15kft",
+         [] { return roll_time(15000.0 * kFt, 250.0, 0.5, 360.0, false); }},
+        {"roll_360_140kias_15kft",
+         [] { return roll_time(15000.0 * kFt, 140.0, 0.5, 360.0, false); }},
+        {"roll_360_125kias_15kft",
+         [] { return roll_time(15000.0 * kFt, 125.0, 0.5, 360.0, false); }},
+        {"roll_30_gear_down_140kias",
+         [] { return roll_time(9000.0 * kFt, 140.0, 0.1, 30.0, true); }},
         {"g_limit", [] { return max_g(); }},
         {"alpha_limit_1g", [] { return max_alpha(); }},
         {"stick_force_18deg_gear_down", [] { return gear_down_stick_force(18.0); }},

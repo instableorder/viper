@@ -4,9 +4,9 @@
 // Pitch: g-command CAS with alpha limiter (0.322 g/deg above 15 deg, 1.322
 // g/deg above 20.4 deg, about 25 deg in 1 g), pitch-rate and normal
 // acceleration feedback, forward-loop integrator and alpha feedback for
-// static stability. Roll: roll-rate command, up to 308 deg/s, plus an
-// estimated aileron feed-forward that is not in TP-1538 (see below). Yaw: rudder
-// command faded out from 20 to 30 deg alpha, stability-axis yaw damper,
+// static stability. Roll: roll-rate command, plus an estimated aileron
+// feed-forward that is not in TP-1538 (see below). Yaw: rudder command,
+// faded out at high angle of attack, stability-axis yaw damper,
 // lateral acceleration feedback and the aileron-rudder interconnect. Above
 // 29 deg alpha the departure/spin-prevention mode drives ailerons and rudder
 // from yaw rate. Leading-edge flaps follow alpha and qbar/ps.
@@ -20,7 +20,16 @@
 // The trailing-edge flaps follow schedule F11 (20 deg below 240 KCAS, none
 // above 370 KCAS) and F9 (2 deg up above Mach 0.95), and the leading-edge
 // flaps get the limits of table X (-2 deg on the ground and above 15,000 ft).
-// The gear-up law stays system A of TP-1538.
+// The gear-up pitch law stays system A of TP-1538.
+//
+// Roll and yaw details of the F-16A/B (Dykhoff 1989): the stick force
+// gradient of table VII (full stick 17.6 lb), the roll command limit of the
+// diagram (324 deg/s, less at low impact pressure, above 15 deg angle of
+// attack and with the tail trailing edge down, never under 80 deg/s; 167
+// deg/s with the gear handle down), the flaperon limits of table VI (20 deg
+// down, 23 deg up: with the flaps down only the up-going flaperon answers a
+// roll command), the rudder pedal authority fading from 14 to 26 deg angle
+// of attack, and no aileron-rudder interconnect on the ground above 60 kt.
 //
 // Gains and filters are as printed in the block diagrams; the schedules are
 // the digitized figures in data/fm/tp1538/flcs_*.csv.
@@ -88,6 +97,13 @@ struct F16FlcsData {
     double stick_lb_per_n_aft = 0.0, stick_lb_per_n_fwd = 0.0;
     double lef_min_low = 0.0, lef_min_high = 0.0, lef_ground = 0.0;
     double tef_bandwidth = 8.0, tef_rate = 5.0;
+    // Roll command limit, flaperon limits, pedal fade
+    double roll_limit_cruise = 0.0, roll_limit_slow = 0.0, roll_limit_max_reduction = 0.0;
+    double roll_limit_qc_bias = 0.0, roll_limit_qc_gain = 0.0;
+    double roll_limit_alpha_bias = 0.0, roll_limit_alpha_gain = 0.0;
+    double roll_limit_tail_bias = 0.0, roll_limit_tail_gain = 0.0;
+    double flaperon_max_down = 0.0, flaperon_max_up = 0.0;
+    double pedal_fade_start = 0.0, pedal_fade_end = 1.0;
 };
 
 class F16Flcs {
@@ -103,6 +119,8 @@ public:
     [[nodiscard]] const Surfaces& surfaces() const noexcept { return pos_; }
     void set_weight_on_wheels(bool on_ground) noexcept { on_ground_ = on_ground; }
     void set_roll_feedforward(bool on) noexcept { roll_ff_on_ = on; }
+    // Off: no F-16A/B roll command limit, as in system A of TP-1538.
+    void set_roll_limit(bool on) noexcept { roll_limit_on_ = on; }
     [[nodiscard]] double alpha_filtered() const noexcept { return alpha_f_.output(); }
 
     // Flap schedules (Dykhoff 1989), also used by the trim solver.
@@ -113,13 +131,20 @@ public:
     // this static pressure (table X: 0 below 10,000 ft, -2 above 15,000 ft).
     [[nodiscard]] double lef_min(double ps) const noexcept;
     // Leading-edge flap position for a steady angle of attack in the air.
+    // Largest roll-rate command, deg/s (Dykhoff 1989 figure 5): impact
+    // pressure in Pa, filtered angle of attack and tail command in deg.
+    [[nodiscard]] double roll_limit(double qc, double alpha_deg, double dh_cmd_deg,
+                                    bool gear_handle_down) const noexcept;
     [[nodiscard]] double lef_steady(double alpha_deg, double qbar, double ps) const noexcept;
 
     // Maximum stick and pedal forces of the command gradients (figures
-    // 62(e), 64(b), 65(b)), for mapping normalized controls.
+    // 62(e), 65(b); roll: 17.6 lb, Dykhoff 1989 table VII), for mapping
+    // normalized controls. The roll breakout is 1 lb.
     static constexpr double kPitchForceAft = 180.0;
     static constexpr double kPitchForceFwd = 80.0;
-    static constexpr double kRollForce = 75.0;
+    static constexpr double kNPerLb = 4.4482216152605;
+    static constexpr double kRollForce = 17.6 * kNPerLb;
+    static constexpr double kRollBreakout = 1.0 * kNPerLb;
     static constexpr double kPedalForce = 470.0;
 
     // Everything step() and reset() change, for FM state snapshots
@@ -150,6 +175,7 @@ public:
         v("flcs", "gear_blend", self.gear_blend_);
         v("flcs", "on_ground", self.on_ground_);
         v("flcs", "roll_feedforward_on", self.roll_ff_on_);
+        v("flcs", "roll_limit_on", self.roll_limit_on_);
         v("actuator", "stab_left", self.stab_left_.pos);
         v("actuator", "stab_right", self.stab_right_.pos);
         v("actuator", "aileron", self.aileron_.pos);
@@ -179,6 +205,7 @@ private:
     Tf1 roll_force_lag_, roll_cmd_lag_, roll_shape_pos_, roll_shape_neg_, p_lag_;
     Tf2 p_lead_;
     bool roll_ff_on_ = true;
+    bool roll_limit_on_ = true;
     // Yaw
     Tf1 pedal_lag_, r_lag_, yaw_lead_, yaw_washout_;
     // Leading-edge flap

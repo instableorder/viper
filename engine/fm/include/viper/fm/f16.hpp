@@ -118,6 +118,7 @@ public:
     // Fly TP-1538 control system A without the estimated roll feed-forward
     // (for comparisons with the report).
     void set_roll_feedforward(bool on) noexcept { flcs_.set_roll_feedforward(on); }
+    void set_roll_limit(bool on) noexcept { flcs_.set_roll_limit(on); }
     [[nodiscard]] const F16Engine& engine() const noexcept { return engine_; }
     [[nodiscard]] double trim_throttle() const noexcept { return trim_throttle_; }
     [[nodiscard]] double gear_position() const noexcept { return gear_pos_; }
