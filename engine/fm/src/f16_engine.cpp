@@ -7,26 +7,33 @@
 namespace viper::fm {
 namespace {
 
-constexpr double kTsfcUnit = 1.0 / (3600.0 * kG0);  // (lb/h)/lbf -> kg/(N s)
-constexpr double kDeckTop = 15240.0;                // highest altitude in Table VI, m
+constexpr double kDeckTop = 15240.0;  // highest altitude in Table VI, m
+
+// Cycle-model table: the edge value holds outside the Mach range, and above
+// the top altitude the value scales with air pressure (same Mach number and,
+// in the stratosphere, same temperature: the engine runs at the same
+// corrected point).
+double cycle_table(const Table2& t, double mach, double alt) noexcept {
+    const double top = t.b.back();
+    const double m = std::clamp(mach, t.a.front(), t.a.back());
+    const double v = t(m, std::clamp(alt, t.b.front(), top));
+    return alt > top ? v * (isa(alt).pressure / isa(top).pressure) : v;
+}
 
 }  // namespace
 
 F16EngineData::F16EngineData(const std::filesystem::path& data_fm) {
     const auto tp = data_fm / "tp1538";
     idle = load_table2(tp / "thrust_idle.csv");
-    mil = load_table2(tp / "thrust_mil.csv");
-    max = load_table2(tp / "thrust_max.csv");
     gearing = load_table1(tp / "engine_throttle_gearing.csv");
     inv_tau = load_table1(tp / "engine_inv_tau.csv");
-    const auto c = load_constants(data_fm / "estimated" / "f110_engine.csv");
-    scale_mil = constant(c, "thrust_scale_mil");
-    scale_max = constant(c, "thrust_scale_max");
-    tsfc_mil = constant(c, "tsfc_mil") * kTsfcUnit;
-    tsfc_max = constant(c, "tsfc_max") * kTsfcUnit;
+    const auto est = data_fm / "estimated";
+    mil = load_table2(est / "f110_thrust_mil.csv");
+    max = load_table2(est / "f110_thrust_max.csv");
+    fuel_mil = load_table2(est / "f110_fuel_mil.csv");
+    fuel_max = load_table2(est / "f110_fuel_max.csv");
+    const auto c = load_constants(est / "f110_engine.csv");
     idle_ff = constant(c, "idle_fuel_flow");
-    slope_mil = constant(c, "thrust_mach_slope_mil");
-    slope_max = constant(c, "thrust_mach_slope_max");
     angular_momentum = constant(c, "angular_momentum");
 }
 
@@ -64,22 +71,19 @@ void F16Engine::step(double throttle, double dt) noexcept {
     p3_ = std::clamp(p3_ + dt * inv_tau * (p2 - p3_), 0.0, 100.0);
 }
 
-double F16Engine::level(const Table2& t, double mach, double alt,
-                        double mach_slope) const noexcept {
+double F16Engine::idle_thrust(double mach, double alt) const noexcept {
     // Table VI spans M0.2-1.0 and 0-15 240 m. Below M0.2 the deck is
-    // extrapolated linearly in Mach (the take-off roll); above M1.0 it grows
-    // by the estimated ram slope; above the top altitude it scales with density.
+    // extrapolated linearly in Mach (the take-off roll); above M1.0 the M1.0
+    // value holds; above the top altitude it scales with density.
+    const Table2& t = d_->idle;
     const double h = std::clamp(alt, 0.0, kDeckTop);
     double v = 0.0;
     if (mach < t.a.front()) {
         const double v0 = t(t.a[0], h);
         const double v1 = t(t.a[1], h);
         v = v0 + (mach - t.a[0]) / (t.a[1] - t.a[0]) * (v1 - v0);
-    } else if (mach > t.a.back()) {
-        const double v1 = t(t.a.back(), h);
-        v = v1 * (1.0 + mach_slope * (mach - t.a.back()));
     } else {
-        v = t(mach, h);
+        v = t(std::min(mach, t.a.back()), h);
     }
     if (alt > kDeckTop) {
         v *= isa(alt).density / isa(kDeckTop).density;
@@ -88,23 +92,21 @@ double F16Engine::level(const Table2& t, double mach, double alt,
 }
 
 double F16Engine::thrust(double mach, double alt) const noexcept {
-    const double t_idle = level(d_->idle, mach, alt, 0.0);
-    const double t_mil = d_->scale_mil * level(d_->mil, mach, alt, d_->slope_mil);
+    const double t_idle = idle_thrust(mach, alt);
+    const double t_mil = cycle_table(d_->mil, mach, alt);
     if (p3_ < 50.0) {
         return t_idle + (t_mil - t_idle) * (p3_ / 50.0);
     }
-    const double t_max = d_->scale_max * level(d_->max, mach, alt, d_->slope_max);
+    const double t_max = cycle_table(d_->max, mach, alt);
     return t_mil + (t_max - t_mil) * ((p3_ - 50.0) / 50.0);
 }
 
 double F16Engine::fuel_flow(double mach, double alt) const noexcept {
-    const double t_mil = d_->scale_mil * level(d_->mil, mach, alt, d_->slope_mil);
-    const double ff_mil = std::max(d_->idle_ff, d_->tsfc_mil * t_mil);
+    const double ff_mil = std::max(d_->idle_ff, cycle_table(d_->fuel_mil, mach, alt));
     if (p3_ < 50.0) {
         return d_->idle_ff + (ff_mil - d_->idle_ff) * (p3_ / 50.0);
     }
-    const double t_max = d_->scale_max * level(d_->max, mach, alt, d_->slope_max);
-    const double ff_max = d_->tsfc_max * t_max;
+    const double ff_max = cycle_table(d_->fuel_max, mach, alt);
     return ff_mil + (ff_max - ff_mil) * ((p3_ - 50.0) / 50.0);
 }
 
