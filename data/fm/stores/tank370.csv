@@ -1,0 +1,8 @@
+# tank370: 370 gallon external wing fuel tank. Source: USAF fact sheet "F-16 Fighting Falcon", https://www.af.mil/About-Us/Fact-Sheets/Display/Article/104505/f-16-fighting-falcon/
+# status published: stated in the cited public document; figure: read from a figure of it; review: uncertain reading; estimated: derived here, method in basis
+key,value,unit,page,status,basis
+fuel_capacity,1088.6,kg,General Characteristics,published,"payload line: two 2400-pound external fuel tanks; 2,400 lb is 370 US gallons at 6.5 lb per gallon. The fuel capacity line gives 12,000 pounds typical with two external tanks against 7,000 internal, which is 2,500 lb each rounded"
+mass,170,kg,,estimated,"empty tank: no public figure found; taken as about 1 lb per gallon of capacity (assumption, to be replaced by a published weight)"
+length,0,m,,estimated,"not found in a public document yet; needed for the drag estimate, not for the mass"
+diameter,0,m,,estimated,"not found in a public document yet"
+span,0,m,,estimated,no fins counted

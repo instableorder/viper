@@ -36,7 +36,7 @@ F16::F16(std::shared_ptr<const F16Data> data)
 }
 
 MassProperties F16::mass() const noexcept {
-    return mass_properties(data_->mass, data_->aero->geometry(), fuel_);
+    return mass_properties(data_->mass, data_->aero->geometry(), fuel_, data_->stores, stores_);
 }
 
 F16::Forces F16::forces(const BodyState& s, const MassProperties& m, const Controls& c,
@@ -91,7 +91,28 @@ F16::Forces F16::forces(const BodyState& s, const MassProperties& m, const Contr
             }
         }
     }
+    // An uneven load puts the CG beside the plane of symmetry, where the
+    // forces above act: their moment about the CG.
+    if (m.cg_right != 0.0) {
+        out.moment.x -= m.cg_right * out.force.z;
+        out.moment.z += m.cg_right * out.force.x;
+    }
     return out;
+}
+
+void F16::set_loadout(const std::array<Store, kStations>& stores, double external_fuel_fraction) {
+    const double f = std::clamp(external_fuel_fraction, 0.0, 1.0);
+    for (std::size_t i = 0; i < kStations; ++i) {
+        stores_.store[i] = stores[i];
+        stores_.fuel[i] = f * data_->stores[stores[i]].fuel_capacity;
+    }
+}
+
+void F16::release(std::size_t station) noexcept {
+    if (station < kStations) {
+        stores_.store[station] = Store::kNone;
+        stores_.fuel[station] = 0.0;
+    }
 }
 
 F16::Deriv F16::derivative(const BodyState& s, const MassProperties& m, const Controls& c,
@@ -208,7 +229,9 @@ void F16::step(const Controls& c, const Terrain& terrain, const Atmosphere& atm)
     // 6. Fuel burn (moves the CG: mass() reads fuel_), then 7. the outputs
     // the sensors read on the next step.
     const AirData ad = air_data(s_, atm);
-    fuel_ = std::max(0.0, fuel_ - engine_.fuel_flow(ad.mach, ad.altitude, ad.air) * kStep);
+    // External tanks first, then the internal fuel.
+    const double burned = engine_.fuel_flow(ad.mach, ad.altitude, ad.air) * kStep;
+    fuel_ = std::max(0.0, fuel_ - burn_external(stores_, burned));
     if (fuel_ <= 0.0) {
         engine_.reset(0.0);  // flame-out: no thrust model for windmilling yet
     }
@@ -262,6 +285,7 @@ FlightData F16::flight_data(const Atmosphere& atm) const {
     d.rates_dps = w_rel * kDeg;
     d.thrust = engine_.thrust(ad.mach, ad.altitude, ad.air);
     d.fuel = fuel_;
+    d.fuel_external = stores_.fuel_total();
     const MassProperties m = mass();
     d.mass = m.m;
     d.xcg = m.xcg;

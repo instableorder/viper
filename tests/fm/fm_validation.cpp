@@ -324,6 +324,15 @@ std::map<std::string, Measure> measures() {
              Flight f;
              return f.jet.max_fuel() / kLb;
          }},
+        {"fuel_two_tanks_lb",
+         [] {
+             using fm::Store;
+             Flight f;
+             f.jet.set_loadout({Store::kNone, Store::kNone, Store::kNone, Store::kTank370,
+                                Store::kNone, Store::kTank370, Store::kNone, Store::kNone,
+                                Store::kNone});
+             return (f.jet.max_fuel() + f.jet.stores().fuel_total()) / kLb;
+         }},
         {"roll_rate_full_stick", [] { return roll_rate(3000.0, 400.0); }},
         {"roll_360_510kias_15kft",
          [] { return roll_time(15000.0 * kFt, 510.0, 0.5, 360.0, false); }},

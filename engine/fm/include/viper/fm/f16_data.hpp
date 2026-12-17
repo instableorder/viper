@@ -7,6 +7,7 @@
 #include <viper/fm/f16_aero.hpp>
 #include <viper/fm/f16_engine.hpp>
 #include <viper/fm/f16_flcs.hpp>
+#include <viper/fm/f16_stores.hpp>
 
 #include <array>
 #include <cstdint>
@@ -51,6 +52,7 @@ struct F16Data {
     std::shared_ptr<const F16EngineData> engine;
     F16GearData gear;
     F16MassData mass;
+    F16StoresData stores;
     // FNV-1a over the name and contents of every CSV under data_fm (line
     // endings ignored): two builds with the same fingerprint fly the same
     // data, so a saved state can say which data it belongs to.
