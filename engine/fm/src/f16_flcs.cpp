@@ -20,6 +20,23 @@ constexpr double kCruiseLimiterAlpha = 20.4;
 // in altitude).
 constexpr double kPs10kFt = 69681.7;
 constexpr double kPs15kFt = 57182.0;
+constexpr double kFt = 0.3048;
+
+// ISA static pressure (Pa) at a pressure altitude of 20,000 or 36,089 ft or
+// below, by linear interpolation in a short table (no logarithm, DR-02).
+// Only used for the fixed pressure of lef_fixed_alt.
+double isa_pressure_at(double alt_m) noexcept {
+    static constexpr double kAlt[] = {0.0, 3048.0, 4572.0, 6096.0, 7620.0, 9144.0, 11000.0};
+    static constexpr double kPs[] = {101325.0, 69681.7, 57182.0, 46563.3,
+                                     37600.9,  30089.6, 22632.1};
+    for (int i = 1; i < 7; ++i) {
+        if (alt_m <= kAlt[i]) {
+            const double t = (alt_m - kAlt[i - 1]) / (kAlt[i] - kAlt[i - 1]);
+            return kPs[i - 1] + (kPs[i] - kPs[i - 1]) * t;
+        }
+    }
+    return kPs[6];
+}
 
 // Impact pressure over static pressure from the incompressible qbar the sim
 // carries: Mach from qbar = 0.7 ps M^2, then the pitot formulas.
@@ -58,6 +75,8 @@ F16FlcsData::F16FlcsData(const std::filesystem::path& data_fm) {
     const auto dy = data_fm / "dykhoff1989";
     slow_gradient = load_table1(dy / "flcs_pitch_gradient.csv");
     roll_gradient = load_table1(dy / "flcs_roll_gradient.csv");
+    lef_part1 = load_table1(dy / "flcs_lef_part1.csv");
+    lef_part2 = load_table1(dy / "flcs_lef_part2.csv");
     tef_f11 = load_table1(dy / "flcs_f11_te_flap.csv");
     tef_f9 = load_table1(dy / "flcs_f09_transonic_flap.csv");
     const auto k = load_constants(dy / "flcs_constants.csv");
@@ -77,6 +96,10 @@ F16FlcsData::F16FlcsData(const std::filesystem::path& data_fm) {
     lef_min_low = constant(k, "lef_min_low");
     lef_min_high = constant(k, "lef_min_high");
     lef_ground = constant(k, "lef_ground");
+    lef_part1_slope = constant(k, "lef_part1_slope");
+    lef_part2_slope = constant(k, "lef_part2_slope");
+    lef_fixed_ps = isa_pressure_at(constant(k, "lef_fixed_alt") * kFt);
+    lef_fixed_mach = constant(k, "lef_fixed_mach");
     tef_bandwidth = constant(k, "tef_bandwidth");
     tef_rate = constant(k, "tef_rate");
     roll_limit_cruise = constant(k, "roll_limit_cruise");
@@ -118,8 +141,8 @@ F16Flcs::F16Flcs(std::shared_ptr<const F16FlcsData> data, double dt)
     r_lag_ = Tf1::lag(50.0, dt);
     yaw_lead_ = Tf1(3.0, 15.0, 15.0, dt);   // (3s+15)/(s+15)
     yaw_washout_ = Tf1(1.5, 0.0, 1.0, dt);  // 1.5s/(s+1)
-    // Appendix A: dlef = 1.38 (2s+7.25)/(s+7.25) alpha - 9.05 qbar/ps + 1.45
-    lef_lead_ = Tf1(1.38 * 2.0, 1.38 * 7.25, 7.25, dt);
+    // TP-1538 appendix A: the flap schedule sees (2s+7.25)/(s+7.25) alpha
+    lef_lead_ = Tf1(2.0, 7.25, 7.25, dt);
 
     stab_left_ = make(20.2, 60.0, 25.0);
     stab_right_ = make(20.2, 60.0, 25.0);
@@ -160,7 +183,16 @@ double F16Flcs::lef_min(double ps) const noexcept {
 }
 
 double F16Flcs::lef_steady(double alpha_deg, double qbar, double ps) const noexcept {
-    return std::clamp(1.38 * alpha_deg - 9.05 * qbar / ps + 1.45, lef_min(ps), 25.0);
+    // Above 20,000 ft and at Mach 1 or more: fixed at -2 deg (table X).
+    if (ps < d_->lef_fixed_ps && qbar >= 0.7 * ps * d_->lef_fixed_mach * d_->lef_fixed_mach) {
+        return d_->lef_min_high;
+    }
+    // Figure 7: the more positive of part 1 (by Mach number, here by impact
+    // over static pressure) and part 2 (by altitude, here by static pressure).
+    const double part1 =
+        d_->lef_part1_slope * (alpha_deg - d_->lef_part1.extrapolate(impact_ratio(qbar, ps)));
+    const double part2 = d_->lef_part2_slope * (alpha_deg - d_->lef_part2.extrapolate(ps));
+    return std::clamp(std::max(part1, part2), lef_min(ps), 25.0);
 }
 
 void F16Flcs::reset(const FlcsSensors& s, double dh_trim, bool gear_handle_down) {
@@ -304,11 +336,11 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
         dr_cmd = pilot + aug;
     }
 
-    // ---- Leading-edge flaps (appendix A) --------------------------------
-    // Limits of Dykhoff 1989 table X: fixed at -2 deg with weight on wheels,
-    // least deflection 0 deg below 10,000 ft falling to -2 deg at 15,000 ft.
-    const double lef_sched = lef_lead_.step(s.alpha_deg) - 9.05 * s.qbar / s.ps + 1.45;
-    const double lef_cmd = on_ground_ ? d_->lef_ground : std::clamp(lef_sched, lef_min(s.ps), 25.0);
+    // ---- Leading-edge flaps (Dykhoff 1989 figure 7 and table X) -----------
+    // The schedule on the angle of attack behind the lead filter of TP-1538;
+    // fixed at -2 deg with weight on wheels.
+    const double lef_sched = lef_steady(lef_lead_.step(s.alpha_deg), s.qbar, s.ps);
+    const double lef_cmd = on_ground_ ? d_->lef_ground : lef_sched;
 
     // ---- Actuators ------------------------------------------------------
     const double left = stab_left_.step(dh_cmd_ + dd_cmd, dt_);

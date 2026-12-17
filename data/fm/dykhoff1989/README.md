@@ -70,7 +70,17 @@ down.
   (transonic, 2 deg trailing edge up); rate limit 0.625 x 8 = 5 deg/s. A
   "1.5 deg" bias label at the same sum is not understood and not used.
 * Leading-edge flap limits: table X (printed page 23), in `flcs_constants.csv`.
-  The extension schedule itself (appendix A figure 7) is not transcribed yet.
+* Leading-edge flap schedule: appendix A figure 7 (printed page 104), in
+  `flcs_lef_part1.csv` and `flcs_lef_part2.csv`. The command is the more
+  positive of two straight lines in angle of attack: part 1, one line per
+  Mach number (0.6, 0.8, 0.99; slope 1.38 as in NASA TP-1538), and part 2,
+  one steeper line per altitude (sea level to 22,000 ft; slope 2.52). The
+  lines were fitted to the line pixels of the 300 dpi page image after the
+  grid was calibrated and the shear of the scan removed (vertical grid lines
+  lean 1.2 deg, horizontal ones 0.45 deg). Part 1 gives less flap than the
+  TP-1538 formula at the same Mach number (2.2 deg less at Mach 0.8); part 2
+  is not in TP-1538 and gives more flap at low altitude and high angle of
+  attack (24 against 18 deg at 12 deg angle of attack at sea level).
 
 * Roll axis: the stick gradient of table VII (`flcs_roll_gradient.csv`) and
   the roll command limit of the diagram (`roll_limit_*` in
@@ -111,6 +121,8 @@ maximum command of table I, 25 lb aft and 17 lb forward), the ground gains, the 
 schedules F9 and F11 with the 5 deg/s rate, the leading-edge flap limits,
 the roll stick gradient and roll command limit (in place of the TP-1538
 gradient, `tp1538/flcs_roll_gradient.csv`, which is kept as a transcription),
-the flaperon limits and the pedal fade.
+the flaperon limits, the pedal fade and the leading-edge flap schedule of
+figure 7 (in place of the TP-1538 formula; its lead filter on the angle of
+attack stays).
 Schedules F1-F3 and F12 are kept for a later move of the gear-up law to this
 source; F4-F8 and F10 (gun compensation, yaw, roll) are transcribed only.

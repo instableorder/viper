@@ -32,6 +32,10 @@ lef_min_alt_low,10000.0,ft,23,published,table X
 lef_min_alt_high,15000.0,ft,23,published,table X
 lef_ground,-2.0,deg,23,published,"table X note 2: with weight on wheels, or wheel speed above 60 kt and throttle at idle, the leading-edge flaps are fixed at -2 deg"
 lef_max,25.0,deg,23,published,table X: lower deflection limit 25 deg leading edge down
+lef_part1_slope,1.38,deg per deg,104,figure,"figure 7, part 1 (solid lines, by Mach number): flap deflection per degree of angle of attack; the three lines read 1.38, 1.40 and 1.40, which is the 1.38 printed in NASA TP-1538 appendix A"
+lef_part2_slope,2.52,deg per deg,104,figure,"figure 7, part 2 (dashed lines, by altitude): mean of the eight lines (2.50 to 2.54)"
+lef_fixed_alt,20000.0,ft,23,published,"table X and figure 7 note 1: above 20,000 ft and at Mach 1.0 or more the leading-edge flaps are fixed at -2 deg"
+lef_fixed_mach,1.0,,23,published,table X
 roll_limit_cruise,324.0,deg/s,102,figure,"largest roll-rate command with cruise gains (""clean 324 deg/sec"" on the diagram; text printed page 17)"
 roll_limit_slow,167.0,deg/s,18,published,"roll-rate command limit with slow-flight gains, fixed (the switch of the roll command limit in its DN position)"
 roll_limit_qc_bias,219.3,lb/ft2,102,review,"roll limit reduction, first term: impact pressure qc below this value reduces the limit; read as 219.3 (about 254 kt). The text (printed page 18) says the limit is reduced below 170 kt equivalent airspeed, which would be 98 lb/ft2: the diagram reading is used, the difference is open"

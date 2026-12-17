@@ -9,7 +9,9 @@
 // faded out at high angle of attack, stability-axis yaw damper,
 // lateral acceleration feedback and the aileron-rudder interconnect. Above
 // 29 deg alpha the departure/spin-prevention mode drives ailerons and rudder
-// from yaw rate. Leading-edge flaps follow alpha and qbar/ps.
+// from yaw rate. Leading-edge flaps follow the two-part schedule of the
+// F-16A/B (Dykhoff 1989 figure 7): the more positive of a line by Mach
+// number and a steeper line by altitude, on lead-filtered angle of attack.
 //
 // Gear handle down: the slow-flight gains of the F-16A/B (Dykhoff 1989,
 // appendix A figure 5; data/fm/dykhoff1989, see the README there). The load
@@ -96,6 +98,11 @@ struct F16FlcsData {
     double ground_cmd_gain = 1.0, ground_int_feedback = 0.0;
     double stick_lb_per_n_aft = 0.0, stick_lb_per_n_fwd = 0.0;
     double lef_min_low = 0.0, lef_min_high = 0.0, lef_ground = 0.0;
+    // Leading-edge flap schedule (figure 7): angle of attack of zero flap
+    // against qc/ps (part 1) and against static pressure (part 2), slopes.
+    Table1 lef_part1, lef_part2;
+    double lef_part1_slope = 0.0, lef_part2_slope = 0.0;
+    double lef_fixed_ps = 0.0, lef_fixed_mach = 1.0;
     double tef_bandwidth = 8.0, tef_rate = 5.0;
     // Roll command limit, flaperon limits, pedal fade
     double roll_limit_cruise = 0.0, roll_limit_slow = 0.0, roll_limit_max_reduction = 0.0;
