@@ -1,0 +1,11 @@
+# stations: F-16 external store stations 1 (left wing tip) to 9 (right wing tip), 5 on the centreline. Source: NASA TM 4646, Lokos, Bahm, Heinle, "Determination of stores pointing error due to wing flexibility under flight load", 1995, https://ntrs.nasa.gov/citations/19950012629 (F-16C Block 40)
+# status figure: butt lines printed in figure 5 (PDF page 7); published: printed in the table named in basis; estimated: assumption, see basis
+key,value,unit,page,status,basis
+y_tip,4.6571,m,7,figure,"stations 1 and 9: BL 183.35 in"
+y_outboard,3.9878,m,7,figure,"stations 2 and 8: BL 157.00 in"
+y_mid,3.0480,m,7,figure,"stations 3 and 7: BL 120.00 in"
+y_inboard,1.8034,m,84,published,"stations 4 and 6: B.L. 71 in, column heading of table 11 (store loadings: TIP, B.L. 157, B.L. 120, B.L. 71, CENTERLINE) in NASA CR-172354, Clayton, Haller, Hassler (General Dynamics), Design and Fabrication of the NASA Decoupler Pylon for the F-16 Aircraft, 1985, https://ntrs.nasa.gov/citations/19870000632 (page = PDF page of that report)"
+x_store,0.0,m,,estimated,"fore-and-aft position of a store centre of gravity relative to the 0.35 c reference point: taken at the reference point for every station (assumption; no public figure found), so stores do not move the centre of gravity along the body"
+z_wing,0.45,m,,estimated,"store centre of gravity below the reference point for the underwing stations 2 to 8: wing plane plus pylon and half a store (assumption)"
+z_tip,0.0,m,,estimated,"tip stations in the wing plane (assumption)"
+z_centre,0.75,m,,estimated,"centreline station under the fuselage (assumption)"

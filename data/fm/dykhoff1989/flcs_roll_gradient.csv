@@ -1,0 +1,12 @@
+# flcs_roll_gradient: Dykhoff, "Evaluation and analysis of the F-16B flight control system", MS thesis, University of Tennessee Space Institute, 1989, https://trace.tennessee.edu/bitstreams/ec878657-7e88-4756-9bb9-1f430c687e37/download, table VII "Design roll command force gradients", printed page 17 (PDF page 27): roll-rate command (deg/s) vs lateral stick force (lb), either direction
+# status published: break points of the table; the commanded rate at each break point follows from the printed gradients: breakout to 1 lb, 0.2 lb per deg/s to 5 lb (20 deg/s), 0.067 lb per deg/s to 9 lb (79.7 deg/s), 0.035 lb per deg/s to 17.6 lb (325.4 deg/s; the roll command limit of 324 deg/s cuts this off)
+# same shape as NASA TP-1538 figure 64(b) (breaks at 20 and 80 deg/s), with the forces of the F-16A/B stick
+force_lb,value,page,status
+-17.6,-325.4,17,published
+-9,-79.7,17,published
+-5,-20,17,published
+-1,0,17,published
+1,0,17,published
+5,20,17,published
+9,79.7,17,published
+17.6,325.4,17,published

@@ -113,6 +113,47 @@ target_include_directories(viper_imgui SYSTEM PUBLIC
 target_compile_definitions(viper_imgui PUBLIC IMGUI_IMPL_VULKAN_USE_VOLK IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
 target_link_libraries(viper_imgui PUBLIC viper_volk SDL3::SDL3)
 
+# --- FreeType and RmlUi (product UI: menus, settings; Plan F) -----------------
+# RmlUi (MIT) lays out HTML/CSS-like documents; Viper draws them with its own
+# render interface (engine/render/src/rml_pass.*), not RmlUi's sample Vulkan
+# backend, which owns the instance, device and swapchain. Its only required
+# dependency is FreeType (FreeType Licence, BSD-style with a credit line):
+# the system's when installed (Linux), else built from source, pinned by
+# commit, with its optional codecs (zlib, PNG, HarfBuzz, ...) off.
+# Both are fetched with git (pinned by commit, like glslang below): their
+# release archives are not byte-stable mirrors we can hash.
+find_package(Freetype QUIET)
+if(NOT TARGET Freetype::Freetype)
+  message(STATUS "Viper: no system FreeType, building it from source")
+  set(FT_DISABLE_ZLIB ON CACHE BOOL "" FORCE)
+  set(FT_DISABLE_BZIP2 ON CACHE BOOL "" FORCE)
+  set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)
+  set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
+  set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
+  set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
+  FetchContent_Declare(freetype
+    GIT_REPOSITORY https://github.com/freetype/freetype.git
+    GIT_TAG 526ec5c47b9ebccc4754c85ac0c0cdf7c85a5e9b  # VER-2-14-1
+    SYSTEM
+    EXCLUDE_FROM_ALL)
+  FetchContent_MakeAvailable(freetype)
+  add_library(Freetype::Freetype ALIAS freetype)
+endif()
+
+set(BUILD_SHARED_LIBS OFF)
+set(RMLUI_FONT_ENGINE "freetype" CACHE STRING "" FORCE)
+set(RMLUI_SAMPLES OFF CACHE BOOL "" FORCE)
+set(RMLUI_LUA_BINDINGS OFF CACHE BOOL "" FORCE)
+set(RMLUI_SVG_PLUGIN OFF CACHE BOOL "" FORCE)
+set(RMLUI_LOTTIE_PLUGIN OFF CACHE BOOL "" FORCE)
+set(RMLUI_PRECOMPILED_HEADERS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(rmlui
+  GIT_REPOSITORY https://github.com/mikke89/RmlUi.git
+  GIT_TAG ba95ffe8bfb6370efb2cdcca927eaad4710c5413  # 6.3
+  SYSTEM
+  EXCLUDE_FROM_ALL)
+FetchContent_MakeAvailable(rmlui)
+
 # --- stb_image (JPEG terrain imagery) and stb_image_write (screenshots) -------
 # Two single-file headers (public domain / MIT), pinned by commit and SHA-256.
 set(VIPER_STB_COMMIT 21866938dc8288aec83f31bb02e655a0d3847cd7)

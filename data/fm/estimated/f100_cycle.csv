@@ -1,0 +1,7 @@
+# f100_cycle: F100-PW-100 values that replace the F110 values of f110_cycle.csv when tools/fm_engine runs the cycle model for the engine of the NASA TP-1538 table VI deck (https://ntrs.nasa.gov/citations/19800005879). Source: https://en.wikipedia.org/wiki/Pratt_%26_Whitney_F100 (specifications). Not read by the simulator.
+key,value,unit,page,status,basis
+airflow_lb_s,224,lb/s,Wikipedia F100 specifications (F100-PW-100),published,
+bypass_ratio,0.63,-,,estimated,"the page gives no bypass ratio for the F100-PW-100; 0.63 is its figure for the F100-PW-220, which keeps the same fan and core layout"
+overall_pressure_ratio,24,-,Wikipedia F100 specifications (F100-PW-100),published,
+thrust_mil_lbf,14690,lbf,Wikipedia F100 specifications (F100-PW-100),published,
+thrust_max_lbf,23930,lbf,Wikipedia F100 specifications (F100-PW-100),published,

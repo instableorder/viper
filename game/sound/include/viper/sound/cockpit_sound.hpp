@@ -1,0 +1,271 @@
+// The F-16's interior sound, synthesised (DR-31: from the engine model's
+// state, no recordings). What the pilot hears under the helmet:
+//
+//   engine   roar  broadband exhaust and structure noise, brighter and louder with power
+//            fan   the fan's blade tone, rising with engine speed: part sine, part
+//                  narrow-band noise around it, with a slow level wobble (a pure
+//                  sine sounds like an electronic beep)
+//            core  the compressor's whine, higher and fainter, made the same way
+//            AB    afterburner rumble with a flickering level, and a thump at light-off
+//   air      airflow  boundary-layer noise over the canopy, amplitude ~ dynamic pressure
+//            drag     extra rumble from the gear and the speed brakes in the airflow
+//            buffet   low rumble past the buffet angle of attack
+//   systems  ECS   air-conditioning hiss, a little stronger with engine power
+//            runway rumble on the ground, a thump at each slab joint (nose, then mains)
+//            gear  hydraulic motor while the gear moves, a clunk when it locks
+//
+// Everything then goes through the helmet: the measured sound attenuation of
+// the HGU-55/P flight helmet by octave band (kHelmetAttenuationDb below).
+//
+// The engine model gives only a power level (P3, 0..100; MIL at 50), not
+// spool speeds, so engine speed here is an estimated curve of power and the
+// tone frequencies are estimates tuned by ear (CockpitTuning). All levels are
+// relative and tuned by ear in the headset; none are measured cockpit levels.
+// The helmet is the one part taken from published measurements; README.md
+// lists the sources and what they say about the rest.
+//
+// Threads: submit() from the sim thread (each tick), set_tuning() and
+// set_bench() from the main thread, render() on the audio thread. They meet
+// only in lock-free mailboxes.
+#pragma once
+
+#include <viper/audio/dsp.hpp>
+#include <viper/audio/mailbox.hpp>
+#include <viper/audio/mixer.hpp>
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
+#include <string_view>
+
+namespace viper::flight {
+struct JetView;
+}
+
+namespace viper::sound {
+
+// What the sound needs from one sim tick.
+struct CockpitInput {
+    float power = 0.0F;  // engine P3, percent: 0 idle, 50 MIL, 100 max AB
+    float qbar = 0.0F;   // dynamic pressure, Pa
+    float mach = 0.0F;
+    float alpha_deg = 0.0F;
+    float ground_speed = 0.0F;  // m/s
+    bool on_ground = false;
+    float gear = 1.0F;         // 0 up .. 1 down
+    bool speed_brake = false;  // commanded open
+};
+
+[[nodiscard]] CockpitInput cockpit_input(const flight::JetView& v) noexcept;
+
+// Passive sound attenuation of the HGU-55/P flight helmet (standard ear cups,
+// no ear plugs), dB by octave band: the mean insertion loss measured with
+// microphones in the ears of human subjects. Source: Gallagher and McKinley,
+// "Noise Attenuation Performance of the Joint Service Aircrew Mask (JSAM)
+// Fixed Wing (FW) Variant with Flight Helmets", AFRL-RH-WP-TR-2013-0015
+// (2013, public release), table 5, row "HGU-55/P alone". The same report's
+// hearing-threshold measurements agree within a few dB, and its subjects
+// differ from each other by 3 to 10 dB.
+inline constexpr std::array<float, 7> kHelmetBandHz{125.0F,  250.0F,  500.0F, 1000.0F,
+                                                    2000.0F, 4000.0F, 8000.0F};
+inline constexpr std::array<float, 7> kHelmetAttenuationDb{10.99F, 10.69F, 22.66F, 33.41F,
+                                                           35.37F, 45.40F, 52.61F};
+// What the helmet filter does at `hz`, dB relative to its level at low
+// frequencies, for helmet = 1. It follows kHelmetAttenuationDb less the 10.8 dB
+// the helmet takes off evenly below 250 Hz (that part is the volume knob).
+[[nodiscard]] double helmet_response_db(double hz, double helmet = 1.0) noexcept;
+
+// Every level and frequency, tunable live (the app's F4 panel) and saved as
+// "name = value" lines. Levels are dB of full scale before the master gain.
+struct CockpitTuning {
+    float master_db = 0.0F;
+    // engine speed: n = (min(P3, 50) / 50) ^ rpm_curve, 0 at idle, 1 at MIL
+    float rpm_curve = 0.5F;
+    float roar_db = -20.0F;       // at MIL
+    float roar_idle_db = -10.0F;  // relative to MIL, at idle
+    float roar_idle_hz = 250.0F;  // low-pass corner
+    float roar_mil_hz = 700.0F;
+    float fan_db = -31.0F;
+    float fan_idle_hz = 1250.0F;  // blade tone (estimated)
+    float fan_mil_hz = 2650.0F;
+    float fan_beat = 0.003F;    // relative detune of the second partial
+    float tone_purity = 0.3F;   // share of the tones that is a pure sine; the rest narrow noise
+    float tone_wobble = 0.35F;  // depth of the tones' slow random level change, 0..1
+    float core_db = -44.0F;
+    float core_idle_hz = 3900.0F;  // compressor whine (estimated)
+    float core_mil_hz = 6100.0F;
+    float ab_db = -18.0F;  // at max AB
+    float ab_hz = 110.0F;
+    float ab_flicker = 0.35F;  // depth of the level flicker, 0..1
+    float ab_lightoff_db = -10.0F;
+    float airflow_db = -19.0F;      // at q_ref
+    float airflow_low_hz = 350.0F;  // band centre at low q
+    float airflow_high_hz = 800.0F;
+    float q_ref = 20000.0F;        // Pa: about 350 KCAS at sea level
+    float drag_gear_db = -21.0F;   // gear down at q_ref
+    float drag_brake_db = -19.0F;  // speed brakes open at q_ref
+    float buffet_db = -20.0F;
+    float buffet_alpha = 15.0F;  // deg where it starts (estimated)
+    float ecs_db = -32.0F;
+    float runway_db = -24.0F;  // at 70 m/s
+    float joint_db = -22.0F;
+    float joint_spacing = 7.5F;  // m between slab joints (estimated)
+    float wheelbase = 4.0F;      // m nose to main gear (approximate)
+    float gear_motor_db = -36.0F;
+    float gear_clunk_db = -12.0F;
+    // 1 = the measured HGU-55/P attenuation, 0 = bare head; between and above
+    // scale its depth in dB (people and helmet fits differ by several dB).
+    float helmet = 1.0F;
+
+    // v(name, field, min, max) for every value, in file and panel order.
+    template <typename Self, typename V>
+    static void visit(Self& s, V&& v) {
+        v("master_db", s.master_db, -40.0F, 12.0F);
+        v("rpm_curve", s.rpm_curve, 0.2F, 2.0F);
+        v("roar_db", s.roar_db, -60.0F, 0.0F);
+        v("roar_idle_db", s.roar_idle_db, -40.0F, 0.0F);
+        v("roar_idle_hz", s.roar_idle_hz, 40.0F, 2000.0F);
+        v("roar_mil_hz", s.roar_mil_hz, 40.0F, 4000.0F);
+        v("fan_db", s.fan_db, -80.0F, 0.0F);
+        v("fan_idle_hz", s.fan_idle_hz, 200.0F, 8000.0F);
+        v("fan_mil_hz", s.fan_mil_hz, 200.0F, 12000.0F);
+        v("fan_beat", s.fan_beat, 0.0F, 0.05F);
+        v("tone_purity", s.tone_purity, 0.0F, 1.0F);
+        v("tone_wobble", s.tone_wobble, 0.0F, 1.0F);
+        v("core_db", s.core_db, -80.0F, 0.0F);
+        v("core_idle_hz", s.core_idle_hz, 500.0F, 16000.0F);
+        v("core_mil_hz", s.core_mil_hz, 500.0F, 20000.0F);
+        v("ab_db", s.ab_db, -60.0F, 0.0F);
+        v("ab_hz", s.ab_hz, 20.0F, 1000.0F);
+        v("ab_flicker", s.ab_flicker, 0.0F, 1.0F);
+        v("ab_lightoff_db", s.ab_lightoff_db, -60.0F, 0.0F);
+        v("airflow_db", s.airflow_db, -60.0F, 0.0F);
+        v("airflow_low_hz", s.airflow_low_hz, 50.0F, 4000.0F);
+        v("airflow_high_hz", s.airflow_high_hz, 50.0F, 8000.0F);
+        v("q_ref", s.q_ref, 1000.0F, 80000.0F);
+        v("drag_gear_db", s.drag_gear_db, -60.0F, 0.0F);
+        v("drag_brake_db", s.drag_brake_db, -60.0F, 0.0F);
+        v("buffet_db", s.buffet_db, -60.0F, 0.0F);
+        v("buffet_alpha", s.buffet_alpha, 5.0F, 35.0F);
+        v("ecs_db", s.ecs_db, -80.0F, 0.0F);
+        v("runway_db", s.runway_db, -60.0F, 0.0F);
+        v("joint_db", s.joint_db, -60.0F, 0.0F);
+        v("joint_spacing", s.joint_spacing, 2.0F, 30.0F);
+        v("wheelbase", s.wheelbase, 1.0F, 10.0F);
+        v("gear_motor_db", s.gear_motor_db, -80.0F, 0.0F);
+        v("gear_clunk_db", s.gear_clunk_db, -60.0F, 0.0F);
+        v("helmet", s.helmet, 0.0F, 1.5F);
+    }
+};
+
+// "name = value" lines, '#' comments; unknown names are reported and skipped.
+bool load_tuning(const std::filesystem::path& path, CockpitTuning& out);
+bool save_tuning(const std::filesystem::path& path, const CockpitTuning& t);
+
+class CockpitSound final : public audio::Source {
+public:
+    enum Layer : std::uint8_t {
+        kRoar,
+        kFan,
+        kCore,
+        kAfterburner,
+        kAirflow,
+        kDrag,
+        kBuffet,
+        kEcs,
+        kRunway,
+        kGear,
+        kLayerCount
+    };
+    static constexpr std::array<std::string_view, kLayerCount> kLayerNames{
+        "roar", "fan", "core", "afterburner", "airflow", "drag", "buffet", "ECS", "runway", "gear"};
+
+    explicit CockpitSound(std::uint64_t seed = 0x5EED5EEDULL);
+
+    // Sim thread, after each tick.
+    void submit(const CockpitInput& in) noexcept { input_.write(in); }
+    // Main thread.
+    void set_tuning(const CockpitTuning& t) noexcept { tuning_.write(t); }
+    // Main thread: the tuning bench drives the sound from this input instead
+    // of the sim's while enabled.
+    void set_bench(const CockpitInput& in) noexcept { bench_.write(in); }
+    void set_bench_enabled(bool on) noexcept { bench_on_.store(on, std::memory_order_relaxed); }
+
+    // Audio thread.
+    void render(float* out, std::size_t frames) noexcept override;
+
+    // Any thread: each layer's recent RMS at the ear (after the helmet), dB.
+    [[nodiscard]] float layer_db(Layer l) const noexcept {
+        return audio::gain_to_db(meters_[l].load(std::memory_order_relaxed));
+    }
+
+private:
+    static constexpr std::size_t kBlock = 32;  // control-rate step, 0.67 ms
+
+    void control(const CockpitInput& in) noexcept;
+
+    audio::Mailbox<CockpitInput> input_;
+    audio::Mailbox<CockpitInput> bench_;
+    audio::Mailbox<CockpitTuning> tuning_;
+    std::atomic<bool> bench_on_{false};
+    std::array<std::atomic<float>, kLayerCount> meters_{};
+
+    // --- audio thread state ---
+    CockpitInput sim_in_{};
+    CockpitInput bench_in_{};
+    CockpitTuning t_{};
+    bool first_ = true;
+    audio::Rng rng_;
+    std::array<audio::Rng, 2> rng_ch_;
+    std::array<audio::PinkNoise, 2> pink_{};
+    std::array<audio::BrownNoise, 2> brown_{};
+    std::array<audio::Biquad, 2> roar_lp_{}, roar_hp_{}, air_bp_{}, air_hp_{}, ab_lp_{}, drag_lp_{},
+        buffet_lp_{}, ecs_hp_{}, runway_lp_{}, helmet_mid_{}, helmet_high_{}, sub_hp_{};
+    audio::Biquad gear_motor_bp_{}, fan_bp_{}, fan_bp2_{}, core_bp_{};
+    audio::Oscillator fan_a_, fan_b_, fan_h2_, core_a_, core_b_;
+    audio::Thump lightoff_, nose_thump_, main_thump_, clunk_;
+
+    // Per-sample smoothed gains and frequencies (targets set at control rate).
+    enum Gain : std::uint8_t {
+        gRoar,
+        gFan,
+        gCore,
+        gAb,
+        gAir,
+        gDrag,
+        gBuffet,
+        gEcs,
+        gRunway,
+        gMotor,
+        gFanHz,
+        gCoreHz,
+        gCount
+    };
+    std::array<audio::Smoother, gCount> sm_{};
+    std::array<float, gCount> target_{};
+
+    float wander_ = 0.0F;      // slow random pitch drift of the tones
+    float flicker_ = 0.0F;     // afterburner level flicker
+    float wobble_fan_ = 0.0F;  // slow random level change of the tones
+    float wobble_core_ = 0.0F;
+    float fan_noise_norm_ = 1.0F;  // scales narrow-band noise to a unit sine's RMS
+    float core_noise_norm_ = 1.0F;
+    float brake_pos_ = 0.0F;  // speed brake position, 0..1 (smoothed command)
+    float last_gear_ = -1.0F;
+    float gear_moving_ = 0.0F;
+    bool ab_lit_ = false;
+    bool last_on_ground_ = false;
+    double joint_dist_ = 0.0;   // m since the last joint
+    double main_delay_ = -1.0;  // s until the main gear meets the joint the nose just crossed
+    std::array<float, kLayerCount> energy_{};
+    std::uint32_t meter_count_ = 0;
+};
+
+// A scripted 60 s flight for listening and tests, with no sim: idle on the
+// runway, MIL and afterburner take-off roll, rotation, gear up, acceleration
+// to 500 kt, speed brakes, a high-alpha pull, then back to idle.
+[[nodiscard]] CockpitInput demo_profile(double t) noexcept;
+inline constexpr double kDemoSeconds = 60.0;
+
+}  // namespace viper::sound
