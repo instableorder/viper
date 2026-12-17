@@ -1,12 +1,9 @@
 #include <viper/core/dmath.hpp>
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
+#include <viper/flight/f16_vehicle.hpp>
 #include <viper/flight/flight.hpp>
-#include <viper/fm/f16_flcs.hpp>
 #include <viper/sim/components.hpp>
-
-#include <algorithm>
-#include <cmath>
 
 namespace viper::flight {
 
@@ -14,33 +11,6 @@ namespace {
 
 using input::AxisRange;
 using input::OnLoss;
-
-// Trim limits of the FLCS (f16_flcs.cpp): +-2.4 g, +-40 deg/s, +-8 deg.
-constexpr double kPitchTrimLimit = 2.4;
-constexpr double kRollTrimLimit = 40.0;
-constexpr double kYawTrimLimit = 8.0;
-
-// Breakout forces of the FLCS stick gradients (data/fm/tp1538/
-// flcs_pitch_gradient.csv and flcs_roll_gradient.csv: no command within
-// +-9 N in pitch and +-5.5 N in roll), as fractions of full stick.
-constexpr double kPitchBreakoutAft = 9.0 / fm::F16Flcs::kPitchForceAft;
-constexpr double kPitchBreakoutFwd = 9.0 / fm::F16Flcs::kPitchForceFwd;
-constexpr double kRollBreakout = 5.5 / fm::F16Flcs::kRollForce;
-
-// The flight model reads the stick as force (the F-16's side stick barely
-// moves), which is right for force-sensing sticks (the default). On a stick
-// that moves, the breakout is dead travel: 11 % of the forward throw
-// commands nothing. flight.displacement_stick = 1 skips it: any deflection
-// starts just past the breakout, and full stick is still full force.
-double skip_breakout(double x, double breakout_pos, double breakout_neg) noexcept {
-    if (x > 0.0) {
-        return breakout_pos + x * (1.0 - breakout_pos);
-    }
-    if (x < 0.0) {
-        return -breakout_neg + x * (1.0 - breakout_neg);
-    }
-    return 0.0;
-}
 
 }  // namespace
 
@@ -152,213 +122,52 @@ JetView JetView::lerp(const JetView& a, const JetView& b, double t) {
 
 // --- the world -------------------------------------------------------------------
 
-struct Flight::Tunings {
-    sim::TunableHandle pitch_trim_rate;
-    sim::TunableHandle roll_trim_rate;
-    sim::TunableHandle yaw_trim_rate;
-    sim::TunableHandle displacement_stick;
-    sim::TunableHandle wind_from;
-    sim::TunableHandle wind_speed;
-};
-
-Flight::Flight(sim::World& world, const std::filesystem::path& data_dir)
-    : jet_(std::make_unique<fm::F16>(data_dir / "fm")),
-      terrain_(0.0),
-      tunings_(std::make_unique<Tunings>()) {
-    sim::Ecs& ecs = world.ecs();
-    sim::register_engine_components(ecs);
-    ecs.register_component<PilotControls>();
-    ecs.register_component<FmState>();
-
+Flight::Flight(sim::World& world, const std::filesystem::path& data_dir) {
+    sim::register_engine_components(world.ecs());
+    // The F-16 registers its components and tunables first: tunable order is
+    // part of the saved state.
+    auto f16 = std::make_unique<F16Vehicle>(world, data_dir / "fm", env_);
     sim::Tunables& t = world.tunables();
-    tunings_->pitch_trim_rate =
-        t.add({"flight.pitch_trim_rate", 0.5, 0.0, 5.0, "g/s", "pitch trim speed while held"});
-    tunings_->roll_trim_rate =
-        t.add({"flight.roll_trim_rate", 8.0, 0.0, 40.0, "deg/s/s", "roll trim speed while held"});
-    tunings_->yaw_trim_rate =
-        t.add({"flight.yaw_trim_rate", 2.0, 0.0, 10.0, "deg/s", "yaw trim speed while held"});
-    tunings_->displacement_stick =
-        t.add({"flight.displacement_stick", 0.0, 0.0, 1.0, "",
-               "0: stick reads force (force-sensing sticks, TP-1538); 1: stick moves, skip the "
-               "FLCS breakout"});
-    tunings_->wind_from = t.add({"flight.wind_from", 0.0, 0.0, 360.0, "deg",
-                                 "direction the wind blows from, true (steady, all altitudes)"});
-    tunings_->wind_speed = t.add({"flight.wind_speed", 0.0, 0.0, 150.0, "kt", "wind speed"});
+    wind_from_ = t.add({"flight.wind_from", 0.0, 0.0, 360.0, "deg",
+                        "direction the wind blows from, true (steady, all altitudes)"});
+    wind_speed_ = t.add({"flight.wind_speed", 0.0, 0.0, 150.0, "kt", "wind speed"});
 
-    world.add_system(sim::RateGroup::Physics, "flight.physics",
-                     [this](sim::World& w) { physics(w); });
-    for (const sim::CommandType type : {command::kAxis, command::kAction}) {
-        world.on_command(type, [this](sim::World& w, const sim::Command& c) { on_command(w, c); });
-    }
-    world.on_loaded([this](sim::World& w) { restore(w); });
+    // The air first, then the vehicles flying through it.
+    world.add_system(sim::RateGroup::Physics, "flight.environment",
+                     [this](sim::World& w) { update_wind(w); });
+    vehicles_ = std::make_unique<sim::Vehicles>(world);
+    f16_ = &vehicles_->add(std::move(f16));
+    world.on_loaded([this](sim::World& w) { update_wind(w); });
 }
 
 Flight::~Flight() = default;
 
+const fm::F16& Flight::jet() const noexcept {
+    return f16_->jet();
+}
+
 void Flight::update_wind(const sim::World& world) {
     constexpr double kRad = 0.017453292519943295;
     const sim::Tunables& t = world.tunables();
-    const double from = t.get(tunings_->wind_from) * kRad;
-    const double speed = t.get(tunings_->wind_speed) * (1852.0 / 3600.0);
+    const double from = t.get(wind_from_) * kRad;
+    const double speed = t.get(wind_speed_) * (1852.0 / 3600.0);
     // The air moves away from where the wind comes from.
-    atm_.wind_ned = {-speed * core::dm::cos(from), -speed * core::dm::sin(from), 0.0};
+    env_.atm.wind_ned = {-speed * core::dm::cos(from), -speed * core::dm::sin(from), 0.0};
 }
 
 void Flight::populate(sim::World& world, const Spawn& spawn) {
-    constexpr double kRad = 0.017453292519943295;
-    world.tunables().set(tunings_->wind_from.index, spawn.wind_from_deg);
-    world.tunables().set(tunings_->wind_speed.index, spawn.wind_kt);
+    world.tunables().set(wind_from_.index, spawn.wind_from_deg);
+    world.tunables().set(wind_speed_.index, spawn.wind_kt);
     update_wind(world);
-    terrain_ = fm::FlatTerrain{spawn.elevation};
-    const bool airborne = spawn.altitude > 0.0;
-    jet_->set_loadout(spawn.loadout);
-    if (airborne) {
-        if (!jet_->place_in_air(spawn.lat_deg * kRad, spawn.lon_deg * kRad, spawn.altitude,
-                                spawn.heading_deg * kRad, spawn.tas, atm_, spawn.fuel_fraction)) {
-            VIPER_LOG_WARN("flight", "no trim at {:.0f} m, {:.0f} m/s", spawn.altitude, spawn.tas);
-        }
-    } else {
-        jet_->place_on_ground(spawn.lat_deg * kRad, spawn.lon_deg * kRad, spawn.heading_deg * kRad,
-                              ground(), 0.0, spawn.fuel_fraction);
-    }
-    sim::Ecs& ecs = world.ecs();
-    const sim::Entity e = ecs.create<PilotControls, FmState>();
-    ecs.get<PilotControls>(e) = PilotControls{};  // create() zero-fills
-    if (airborne) {
-        PilotControls& pc = ecs.get<PilotControls>(e);
-        pc.gear_down = false;
-        pc.axes[axis::kThrottle] = jet_->trim_throttle();
-    }
-    FmState& st = ecs.get<FmState>(e);
-    st.ground_elevation = spawn.elevation;
-    st.geoid_undulation = atm_.geoid_undulation;
-    st.layout = jet_->state_layout();
-    st.data = jet_->data().fingerprint;
-    st.size = static_cast<std::uint32_t>(jet_->save_state(st.values));
-    VIPER_LOG_INFO("flight", "F-16 {} at {:.4f} {:.4f}, heading {:.0f}, {} state values",
-                   airborne ? "in the air" : "on the ground", spawn.lat_deg, spawn.lon_deg,
-                   spawn.heading_deg, st.size);
-}
-
-void Flight::restore(sim::World& world) {
-    update_wind(world);
-    world.ecs().each<FmState>([&](sim::Entity, const FmState& st) {
-        terrain_ = fm::FlatTerrain{st.ground_elevation};
-        atm_.geoid_undulation = st.geoid_undulation;
-        const std::span<const double> values{st.values.data(), st.size};
-        if (st.layout != jet_->state_layout()) {
-            VIPER_LOG_ERROR("flight",
-                            "snapshot FM state was saved by a build with another state layout "
-                            "({:016x}, this build {:016x}): not loaded",
-                            st.layout, jet_->state_layout());
-        } else if (st.data != jet_->data().fingerprint) {
-            VIPER_LOG_ERROR("flight",
-                            "snapshot FM state was flown with other flight-model data "
-                            "({:016x}, this build {:016x}): not loaded",
-                            st.data, jet_->data().fingerprint);
-        } else if (!jet_->load_state(values)) {
-            VIPER_LOG_ERROR("flight", "snapshot FM state has {} values, this build expects {}",
-                            st.size, jet_->state_size());
-        }
-    });
-}
-
-void Flight::on_command(sim::World& world, const sim::Command& c) {
-    world.ecs().each<PilotControls>([&](sim::Entity, PilotControls& pc) {
-        if (c.type == command::kAxis) {
-            if (c.target < axis::kCount) {
-                const bool unipolar =
-                    control_set().axes[c.target].range == input::AxisRange::Unipolar;
-                pc.axes[c.target] = std::clamp(c.value, unipolar ? 0.0 : -1.0, 1.0);
-            }
-            return;
-        }
-        if (c.target >= action::kCount || control_set().actions[c.target].local) {
-            return;
-        }
-        const bool pressed = c.value != 0.0;
-        pc.held[c.target] = pressed ? 1 : 0;
-        if (!pressed) {
-            return;
-        }
-        switch (c.target) {
-            case action::kGearToggle: pc.gear_down = !pc.gear_down; break;
-            case action::kGearUp: pc.gear_down = false; break;
-            case action::kGearDown: pc.gear_down = true; break;
-            case action::kSpeedBrakeOut: pc.speed_brake = true; break;
-            case action::kSpeedBrakeIn: pc.speed_brake = false; break;
-            case action::kSpeedBrakeToggle: pc.speed_brake = !pc.speed_brake; break;
-            case action::kNwsToggle: pc.nosewheel_steering = !pc.nosewheel_steering; break;
-            default: break;  // held actions act in physics()
-        }
-    });
-}
-
-void Flight::physics(sim::World& world) {
-    VIPER_PROFILE_ZONE("flight.physics");
-    constexpr double dt = sim::kTickSeconds;
-    const sim::Tunables& t = world.tunables();
-    const double pitch_rate = t.get(tunings_->pitch_trim_rate);
-    const double roll_rate = t.get(tunings_->roll_trim_rate);
-    const double yaw_rate = t.get(tunings_->yaw_trim_rate);
-    const bool displacement = t.get(tunings_->displacement_stick) >= 0.5;
-    update_wind(world);
-
-    world.ecs().each<PilotControls, FmState>([&](sim::Entity, PilotControls& pc, FmState& st) {
-        const auto held = [&](std::size_t a) { return pc.held[a] != 0 ? 1.0 : 0.0; };
-        pc.pitch_trim =
-            std::clamp(pc.pitch_trim + (held(action::kTrimNoseUp) - held(action::kTrimNoseDown)) *
-                                           pitch_rate * dt,
-                       -kPitchTrimLimit, kPitchTrimLimit);
-        pc.roll_trim = std::clamp(
-            pc.roll_trim + (held(action::kTrimRightWingDown) - held(action::kTrimLeftWingDown)) *
-                               roll_rate * dt,
-            -kRollTrimLimit, kRollTrimLimit);
-        pc.yaw_trim =
-            std::clamp(pc.yaw_trim + (held(action::kTrimNoseRight) - held(action::kTrimNoseLeft)) *
-                                         yaw_rate * dt,
-                       -kYawTrimLimit, kYawTrimLimit);
-
-        fm::Controls c;
-        c.pitch = pc.axes[axis::kPitch];
-        c.roll = pc.axes[axis::kRoll];
-        if (displacement) {
-            c.pitch = skip_breakout(c.pitch, kPitchBreakoutAft, kPitchBreakoutFwd);
-            c.roll = skip_breakout(c.roll, kRollBreakout, kRollBreakout);
-        }
-        c.yaw = pc.axes[axis::kYaw];
-        c.throttle = pc.axes[axis::kThrottle];
-        const double both = held(action::kWheelBrakes);
-        c.brake_left = std::max(pc.axes[axis::kBrakeLeft], both);
-        c.brake_right = std::max(pc.axes[axis::kBrakeRight], both);
-        c.pitch_trim = pc.pitch_trim;
-        c.roll_trim = pc.roll_trim;
-        c.yaw_trim = pc.yaw_trim;
-        c.speed_brake = pc.speed_brake;
-        c.gear_down = pc.gear_down;
-        c.nosewheel_steering = pc.nosewheel_steering;
-        const bool was_failed = jet_->failed();
-        jet_->step(c, ground(), atm_);
-        if (jet_->failed() && !was_failed) {
-            VIPER_LOG_ERROR("flight",
-                            "flight model produced a non-finite value at t = {:.2f} s: "
-                            "the aircraft is frozen at its last good state",
-                            jet_->time());
-        }
-        st.size = static_cast<std::uint32_t>(jet_->save_state(st.values));
-    });
+    env_.flat = fm::FlatTerrain{spawn.elevation};
+    (void)f16_->spawn(world, spawn);
 }
 
 std::vector<sim::EntityPose> Flight::entities(const sim::World& world) const {
     std::vector<sim::EntityPose> out;
-    world.ecs().each_chunk<PilotControls>(
-        [&](std::uint32_t n, const sim::Entity* entities, const PilotControls*) {
-            if (n == 0) {
-                return;
-            }
-            out.push_back({entities[0].bits, kind::kF16, jet_->state().position,
-                           jet_->state().velocity, jet_->state().attitude});
-        });
+    for (const sim::VehicleState& v : vehicles_->states(world)) {
+        out.push_back({v.id.value, v.kind, v.ecef, v.velocity, v.attitude});
+    }
     return out;
 }
 
@@ -377,12 +186,13 @@ JetView Flight::view(const sim::World& world) const {
             v.roll_trim = pc.roll_trim;
             v.yaw_trim = pc.yaw_trim;
         });
-    v.ecef = jet_->state().position;
-    v.velocity = jet_->state().velocity;
-    v.attitude = jet_->state().attitude;
-    v.data = jet_->flight_data(atm_);
-    v.power = jet_->engine().power();
-    v.gear = jet_->gear_position();
+    const fm::F16& jet = f16_->jet();
+    v.ecef = jet.state().position;
+    v.velocity = jet.state().velocity;
+    v.attitude = jet.state().attitude;
+    v.data = jet.flight_data(env_.atm);
+    v.power = jet.engine().power();
+    v.gear = jet.gear_position();
     return v;
 }
 

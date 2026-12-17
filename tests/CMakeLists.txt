@@ -14,9 +14,8 @@ add_executable(viper_unit_tests
   unit/test_presentation.cpp
   unit/test_terrain.cpp
   unit/test_terrain_backdrop.cpp
-  unit/test_terrain_lod.cpp
-  unit/test_terrain_materials.cpp
   unit/test_tick.cpp
+  unit/test_vehicle.cpp
   unit/test_world.cpp)
 target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::input
   viper::flight viper::hud viper::testbed viper::platform viper::audio viper::sound)
@@ -24,9 +23,10 @@ target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SO
   VIPER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 viper_target(viper_unit_tests)
 if(TARGET viper::render)
-  # The render-graph tests need the renderer, which a build with
-  # VIPER_WITH_WINDOW=OFF (no SDL or Vulkan) does not have.
-  target_sources(viper_unit_tests PRIVATE unit/test_render_graph.cpp)
+  # The render-graph and terrain render tests need the renderer, which a
+  # build with VIPER_WITH_WINDOW=OFF (no SDL or Vulkan) does not have.
+  target_sources(viper_unit_tests PRIVATE unit/test_render_graph.cpp unit/test_terrain_lod.cpp
+    unit/test_terrain_materials.cpp)
   target_link_libraries(viper_unit_tests PRIVATE viper::render)
 endif()
 add_test(NAME unit COMMAND viper_unit_tests)

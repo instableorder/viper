@@ -6,11 +6,13 @@
 // The controls the pilot can bind are the ControlSet below. Its order is
 // part of the recording format: only append to it.
 //
+// The jet is a vehicle (viper/sim/vehicle.hpp): F16Vehicle (f16_vehicle.hpp)
+// takes the pilot's commands, steps the flight model and reports its pose.
 // The flight model's dynamic state lives in a saved component, written after
 // every step and read back after a snapshot load, so snapshots, state hashes
 // and replays cover the whole jet (FLCS filters, actuators and engine too).
-// One aircraft for now; the ground is flat at Nellis field elevation until
-// the M4 terrain service.
+// One aircraft for now. Flight owns what all vehicles share: the ground (the
+// terrain service, or a flat plane at the spawn elevation) and the air.
 #pragma once
 
 #include <viper/fm/f16.hpp>
@@ -19,6 +21,7 @@
 #include <viper/sim/ecs.hpp>
 #include <viper/sim/presentation.hpp>
 #include <viper/sim/vec.hpp>
+#include <viper/sim/vehicle.hpp>
 #include <viper/sim/world.hpp>
 
 #include <array>
@@ -176,10 +179,25 @@ struct JetView {
     static JetView lerp(const JetView& a, const JetView& b, double t);
 };
 
-// The flight game for one world: owns the flight model object behind the
-// saved state. Create it for every world, also for one about to load a
-// snapshot or replay a recording; it registers types, systems and command
-// handlers.
+// What every vehicle in the flight world flies through: the ground and the
+// air (wind, mean sea level). Flight updates the wind from its tunables at
+// the start of every physics tick, before the vehicles step.
+struct FlightEnvironment {
+    const sim::Ground* ground = nullptr;  // the terrain service, if any
+    fm::FlatTerrain flat{0.0};            // otherwise this level plane
+    fm::Atmosphere atm;
+
+    [[nodiscard]] const sim::Ground& surface() const noexcept {
+        return ground != nullptr ? *ground : flat;
+    }
+};
+
+class F16Vehicle;
+
+// The flight game for one world: the shared environment and the vehicle
+// types (the player's F-16 for now). Create it for every world, also for one
+// about to load a snapshot or replay a recording; it registers types,
+// systems and command handlers.
 class Flight {
 public:
     Flight(sim::World& world, const std::filesystem::path& data_dir);
@@ -199,32 +217,28 @@ public:
     // replay only over the same ground; the undulation is saved with the
     // jet, so a replay restores it from the recording.
     void use_ground(const sim::Ground* ground, double geoid_undulation = 0.0) noexcept {
-        ground_ = ground;
-        atm_.geoid_undulation = geoid_undulation;
+        env_.ground = ground;
+        env_.atm.geoid_undulation = geoid_undulation;
     }
 
     // The player's own data (cockpit, HUD) and every entity to show, for
     // the presentation buffer.
     [[nodiscard]] JetView view(const sim::World& world) const;
     [[nodiscard]] std::vector<sim::EntityPose> entities(const sim::World& world) const;
-    [[nodiscard]] const fm::F16& jet() const noexcept { return *jet_; }
+    [[nodiscard]] const fm::F16& jet() const noexcept;
+
+    // The vehicle types of this world, for adding more (setup only).
+    [[nodiscard]] sim::Vehicles& vehicles() noexcept { return *vehicles_; }
+    [[nodiscard]] const sim::Vehicles& vehicles() const noexcept { return *vehicles_; }
 
 private:
-    struct Tunings;
-    void physics(sim::World& world);
-    void on_command(sim::World& world, const sim::Command& c);
-    void restore(sim::World& world);
     void update_wind(const sim::World& world);
 
-    [[nodiscard]] const sim::Ground& ground() const noexcept {
-        return ground_ != nullptr ? *ground_ : terrain_;
-    }
-
-    std::unique_ptr<fm::F16> jet_;
-    fm::FlatTerrain terrain_;
-    const sim::Ground* ground_ = nullptr;
-    fm::Atmosphere atm_;
-    std::unique_ptr<Tunings> tunings_;
+    FlightEnvironment env_;
+    sim::TunableHandle wind_from_;
+    sim::TunableHandle wind_speed_;
+    std::unique_ptr<sim::Vehicles> vehicles_;
+    F16Vehicle* f16_ = nullptr;  // owned by vehicles_
 };
 
 }  // namespace viper::flight

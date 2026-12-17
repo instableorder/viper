@@ -5,6 +5,7 @@ set(VIPER_SIM_SOURCES
   src/replay.cpp
   src/snapshot.cpp
   src/tunables.cpp
+  src/vehicle.cpp
   src/world.cpp)
 
 add_library(viper_sim STATIC ${VIPER_SIM_SOURCES})
