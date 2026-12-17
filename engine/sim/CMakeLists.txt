@@ -4,6 +4,7 @@ set(VIPER_SIM_SOURCES
   src/ecs.cpp
   src/replay.cpp
   src/snapshot.cpp
+  src/track.cpp
   src/tunables.cpp
   src/vehicle.cpp
   src/world.cpp)
