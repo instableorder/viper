@@ -95,6 +95,8 @@ std::shared_ptr<const F16Data> F16Data::load(const std::filesystem::path& data_f
     m.izz = constant(t1, "Izz");
     m.ixz = constant(t1, "Ixz");
 
+    d->stores = F16StoresData(data_fm);
+
     d->fingerprint = fingerprint_of(data_fm);
     return d;
 }

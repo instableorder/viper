@@ -29,6 +29,12 @@ void F16::visit_state(Self& self, V&& v) {
     vec("body.specific_force", self.specific_force_);
     v("gear", "on_ground", self.on_ground_);
     v("body", "failed", self.failed_);
+    static constexpr std::string_view kStation[kStations] = {"1", "2", "3", "4", "5",
+                                                             "6", "7", "8", "9"};
+    for (std::size_t i = 0; i < kStations; ++i) {
+        v("stores.store", kStation[i], self.stores_.store[i]);
+        v("stores.fuel", kStation[i], self.stores_.fuel[i]);
+    }
     F16Engine::visit_state(self.engine_, v);
     F16Flcs::visit_state(self.flcs_, v);
 }
@@ -73,6 +79,8 @@ std::size_t F16::save_state(std::span<double> out) const {
     visit_state(*this, [&](std::string_view, std::string_view, const auto& x) {
         if constexpr (std::is_same_v<std::remove_cvref_t<decltype(x)>, bool>) {
             out[i++] = x ? 1.0 : 0.0;
+        } else if constexpr (std::is_same_v<std::remove_cvref_t<decltype(x)>, Store>) {
+            out[i++] = static_cast<double>(static_cast<std::uint8_t>(x));
         } else {
             out[i++] = x;
         }
@@ -88,6 +96,11 @@ bool F16::load_state(std::span<const double> in) {
     visit_state(*this, [&](std::string_view, std::string_view, auto& x) {
         if constexpr (std::is_same_v<std::remove_cvref_t<decltype(x)>, bool>) {
             x = in[i++] != 0.0;
+        } else if constexpr (std::is_same_v<std::remove_cvref_t<decltype(x)>, Store>) {
+            const double kind = in[i++];
+            x = kind >= 1.0 && kind < static_cast<double>(kStoreKinds)
+                    ? static_cast<Store>(static_cast<std::uint8_t>(kind))
+                    : Store::kNone;
         } else {
             x = in[i++];
         }

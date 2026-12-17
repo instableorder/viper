@@ -572,6 +572,119 @@ VIPER_TEST("fm: roll command limit, flaperons, pedal fade") {
     CHECK(near(rudder(26.0), 0.0, 1e-6));
 }
 
+// External stores (data/fm/stores): weight, fuel, inertia and balance.
+VIPER_TEST("fm: stores add weight, fuel and inertia") {
+    using fm::Store;
+    const auto data = fm::F16Data::load(data_fm());
+    const fm::F16Geometry& geo = data->aero->geometry();
+    const fm::MassProperties clean = fm::mass_properties(data->mass, geo, data->mass.fuel_max);
+
+    // Two tip AIM-120, two AIM-9 on stations 2 and 8, tanks on 4 and 6.
+    fm::F16 jet(data);
+    jet.set_loadout({Store::kAim120, Store::kAim9, Store::kNone, Store::kTank370, Store::kNone,
+                     Store::kTank370, Store::kNone, Store::kAim9, Store::kAim120});
+    const fm::MassProperties m =
+        fm::mass_properties(data->mass, geo, data->mass.fuel_max, data->stores, jet.stores());
+    const double lb = 0.45359237;
+    const double added =
+        2.0 * (335.0 + 190.0 + 2400.0) * lb + 2.0 * data->stores[Store::kTank370].mass;
+    CHECK(near(m.m - clean.m, added, 0.5));
+    CHECK(near(jet.stores().fuel_total(), 4800.0 * lb, 0.5));
+    CHECK(std::abs(m.cg_right) < 1e-12);
+    CHECK(near(m.xcg, clean.xcg, 1e-9));  // stores sit at the reference point (assumption)
+    // Roll inertia: at least the tip missiles at BL 183.35 in.
+    const double y_tip = 183.35 * 0.0254;
+    CHECK(m.ixx > clean.ixx + 2.0 * 335.0 * lb * y_tip * y_tip);
+    CHECK(m.izz > clean.izz + 2.0 * 335.0 * lb * y_tip * y_tip);
+    std::printf("  loaded: %.0f kg (clean %.0f), Ixx %.0f (clean %.0f), Izz %.0f (clean %.0f)\n",
+                m.m, clean.m, m.ixx, clean.ixx, m.izz, clean.izz);
+
+    // No stores: bit for bit the clean airplane.
+    fm::F16 bare(data);
+    const fm::MassProperties same =
+        fm::mass_properties(data->mass, geo, data->mass.fuel_max, data->stores, bare.stores());
+    CHECK(same.m == clean.m && same.ixx == clean.ixx && same.iyy == clean.iyy);
+
+    // The engine drinks from the external tanks first.
+    Flight f;
+    f.jet.set_loadout({Store::kNone, Store::kNone, Store::kNone, Store::kTank370, Store::kNone,
+                       Store::kTank370, Store::kNone, Store::kNone, Store::kNone},
+                      0.01);
+    CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 3000.0, 0.0, 200.0, f.atm, 0.5));
+    f.sync();
+    const double internal0 = f.fd.fuel;
+    f.c.gear_down = false;
+    f.c.throttle = f.jet.trim_throttle();
+    for (int i = 0; i < 400 * 5; ++i) {
+        f.step();
+    }
+    CHECK(f.fd.fuel == internal0);
+    CHECK(f.fd.fuel_external > 0.0 && f.fd.fuel_external < 0.02 * 4800.0 * lb);
+    for (int i = 0; i < 400 * 60 && f.fd.fuel_external > 0.0; ++i) {
+        f.step();
+    }
+    CHECK(f.fd.fuel_external == 0.0);
+    f.step();
+    CHECK(f.fd.fuel < internal0);
+
+    // Saved and restored with the load.
+    std::array<double, fm::F16::kMaxStateSize> buf{};
+    const std::size_t n = jet.save_state(buf);
+    fm::F16 copy(data);
+    CHECK(copy.load_state(std::span<const double>(buf.data(), n)));
+    CHECK(copy.stores().store[3] == Store::kTank370);
+    CHECK(copy.stores().fuel[5] == jet.stores().fuel[5]);
+}
+
+// A heavier jet flies at a higher angle of attack, and an uneven load (one
+// full tank) rolls the jet toward the tank: the roll-rate command system has
+// no integrator, so the pilot holds the wings level with some stick.
+VIPER_TEST("fm: stores in flight") {
+    using fm::Store;
+    Flight clean;
+    CHECK(clean.place_ok());
+    clean.sync();
+
+    Flight f;
+    f.jet.set_loadout({Store::kNone, Store::kNone, Store::kNone, Store::kTank370, Store::kNone,
+                       Store::kTank370, Store::kNone, Store::kNone, Store::kNone});
+    CHECK(f.place_ok());
+    f.sync();
+    CHECK(f.fd.alpha_deg > clean.fd.alpha_deg + 0.5);
+    CHECK(f.fd.mass > clean.fd.mass + 2400.0);
+
+    Flight u;
+    u.jet.set_loadout({Store::kNone, Store::kNone, Store::kNone, Store::kNone, Store::kNone,
+                       Store::kTank370, Store::kNone, Store::kNone, Store::kNone});
+    CHECK(u.place_ok());
+    u.c.gear_down = false;
+    u.c.throttle = u.jet.trim_throttle();
+    u.sync();
+    for (int i = 0; i < 400 * 3; ++i) {
+        u.step();
+    }
+    const double free_bank = u.fd.roll * kDeg;
+    CHECK(free_bank > 2.0);  // hands off: right wing (the tank) goes down
+    for (int i = 0; i < 400 * 15; ++i) {
+        u.c.roll = roll_to(u.fd, 0.0);
+        u.step();
+    }
+    std::printf(
+        "  one full tank on station 6: bank %.1f deg after 3 s hands off; held at %.1f deg "
+        "with %.2f stick, aileron %.2f deg\n",
+        free_bank, u.fd.roll * kDeg, u.c.roll, u.jet.surfaces().da);
+    // The helper is a plain proportional pilot, so a small steady bank remains.
+    CHECK(std::abs(u.fd.roll * kDeg) < 8.0);
+    CHECK(std::abs(u.fd.rates_dps.x) < 0.5);
+    CHECK(u.c.roll < -0.05);
+    CHECK(!u.jet.failed());
+
+    // Dropping it gives the clean mass back.
+    u.jet.release(5);
+    u.sync();
+    CHECK(near(u.fd.mass, clean.fd.mass, 60.0));
+}
+
 VIPER_TEST("fm: fuel burn moves the CG") {
     Flight f;
     CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 3000.0, 0.0, 200.0, f.atm, 1.0));

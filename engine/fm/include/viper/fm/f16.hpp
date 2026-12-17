@@ -20,6 +20,7 @@
 #include <viper/fm/atmosphere.hpp>
 #include <viper/fm/f16_data.hpp>
 #include <viper/fm/f16_mass.hpp>
+#include <viper/fm/f16_stores.hpp>
 #include <viper/sim/ground.hpp>
 #include <viper/sim/vec.hpp>
 
@@ -81,13 +82,14 @@ struct FlightData {
     double qbar = 0.0;            // Pa
     double vertical_speed = 0.0;  // m/s, up
     double ground_speed = 0.0;
-    double nz = 1.0;      // normal load factor, g (positive up)
-    double ny = 0.0;      // lateral load factor, g
-    Vec3 rates_dps{};     // body p, q, r relative to the Earth, deg/s
-    double thrust = 0.0;  // N
-    double fuel = 0.0;    // kg internal
-    double mass = 0.0;    // kg
-    double xcg = 0.35;    // fraction of mac
+    double nz = 1.0;             // normal load factor, g (positive up)
+    double ny = 0.0;             // lateral load factor, g
+    Vec3 rates_dps{};            // body p, q, r relative to the Earth, deg/s
+    double thrust = 0.0;         // N
+    double fuel = 0.0;           // kg internal
+    double fuel_external = 0.0;  // kg in external tanks
+    double mass = 0.0;           // kg
+    double xcg = 0.35;           // fraction of mac
     bool weight_on_wheels = false;
 };
 
@@ -125,6 +127,14 @@ public:
     [[nodiscard]] double fuel() const noexcept { return fuel_; }
     void set_fuel(double kg) noexcept { fuel_ = kg; }
     [[nodiscard]] double max_fuel() const noexcept { return data_->mass.fuel_max; }
+    // External stores, index 0 = station 1 (left wing tip) .. 8 = station 9.
+    // Tanks are filled to the given fraction. Set the loadout before placing
+    // the aircraft, so the trim belongs to it.
+    void set_loadout(const std::array<Store, kStations>& stores,
+                     double external_fuel_fraction = 1.0);
+    // Drops what hangs on a station (a tank with its fuel).
+    void release(std::size_t station) noexcept;
+    [[nodiscard]] const StoresState& stores() const noexcept { return stores_; }
     [[nodiscard]] const F16Aero& aero() const noexcept { return *data_->aero; }
     [[nodiscard]] const F16Data& data() const noexcept { return *data_; }
     [[nodiscard]] double time() const noexcept { return time_; }
@@ -179,6 +189,7 @@ private:
 
     BodyState s_{};
     double fuel_ = 0.0;
+    StoresState stores_{};
     double gear_pos_ = 1.0;
     double sb_pos_ = 0.0;
     double trim_throttle_ = 0.0;

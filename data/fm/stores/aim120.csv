@@ -1,0 +1,8 @@
+# aim120: AIM-120 AMRAAM. Source: USAF fact sheet "AIM-120 AMRAAM", https://www.af.mil/About-Us/Fact-Sheets/Display/Article/104576/aim-120-amraam/
+# status published: stated in the cited public document; figure: read from a figure of it; review: uncertain reading; estimated: derived here, method in basis
+key,value,unit,page,status,basis
+mass,151.95,kg,General Characteristics,published,"launch weight 335 pounds (the sheet prints 150.75 kilograms; 335 lb is 151.95 kg)"
+length,3.655,m,General Characteristics,published,"143.9 inches"
+diameter,0.1778,m,General Characteristics,published,"7 inches"
+span,0.5258,m,General Characteristics,published,"wingspan 20.7 inches"
+fuel_capacity,0,kg,,estimated,not a tank
