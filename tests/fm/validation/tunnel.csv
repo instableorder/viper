@@ -1,0 +1,16 @@
+# Wind tunnel curves the aerodynamic model is compared with (report only).
+# file is relative to data/fm; kind is lift (alpha_deg -> CL), cm (CL -> Cm)
+# or drag (CL -> CD); mach, lef, tef and xcg set the model to the tunnel
+# condition (stabilator 0, moments about xcg).
+name,file,kind,mach,lef_deg,tef_deg,xcg
+low speed LEF 25,cr3053/fig1_52_lift.csv,lift,0.2,25,0,0.35
+low speed LEF 25,cr3053/fig1_52_cm.csv,cm,0.2,25,0,0.35
+Mach 0.9,cr3053/fig3_78_lift.csv,lift,0.9,0,0,0.25
+Mach 0.9,cr3053/fig3_78_cm.csv,cm,0.9,0,0,0.25
+Mach 0.9,cr3053/fig3_78_drag.csv,drag,0.9,0,0,0.25
+Mach 1.2,cr3053/fig3_82_lift.csv,lift,1.2,0,0,0.25
+Mach 1.2,cr3053/fig3_82_cm.csv,cm,1.2,0,0,0.25
+Mach 1.2,cr3053/fig3_82_drag.csv,drag,1.2,0,0,0.25
+Mach 1.6,tp3355/fig30_lift.csv,lift,1.6,-2,-2,0.35
+Mach 1.6,tp3355/fig30_cm.csv,cm,1.6,-2,-2,0.35
+Mach 1.6,tp3355/fig30_drag.csv,drag,1.6,-2,-2,0.35

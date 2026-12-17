@@ -126,7 +126,7 @@ private:
 
     void axis(sim::World& w, std::size_t a, double v) {
         // Like a pilot on a force stick, push through the FLCS breakout
-        // (9 N in pitch, 5.5 N in roll) so small corrections act at once.
+        // (9 N in pitch, 1 lb in roll) so small corrections act at once.
         const auto through = [](double x, double pos, double neg) {
             return x > 0.0 ? pos + x * (1.0 - pos) : (x < 0.0 ? -neg + x * (1.0 - neg) : 0.0);
         };
@@ -134,8 +134,8 @@ private:
             v = through(v, 9.0 / viper::fm::F16Flcs::kPitchForceAft,
                         9.0 / viper::fm::F16Flcs::kPitchForceFwd);
         } else if (a == flight::axis::kRoll) {
-            v = through(v, 5.5 / viper::fm::F16Flcs::kRollForce,
-                        5.5 / viper::fm::F16Flcs::kRollForce);
+            const double b = viper::fm::F16Flcs::kRollBreakout / viper::fm::F16Flcs::kRollForce;
+            v = through(v, b, b);
         }
         w.submit({w.tick(), flight::command::kAxis, static_cast<std::uint32_t>(a), v});
     }
@@ -275,7 +275,7 @@ bool Robot::takeoff() {
             // Rotate at 150 KCAS to 12 degrees pitch and hold it (the gear-down
             // law commands pitch rate).
             if (s.cas_kt > 150.0) {
-                pitch = std::clamp(0.1 * (12.0 - s.pitch) - 0.03 * s.q, -0.5, 0.6);
+                pitch = std::clamp(0.16 * (12.0 - s.pitch) - 0.05 * s.q, -0.5, 0.9);
             }
         } else {
             if (liftoff_along < 0.0) {
@@ -360,6 +360,7 @@ bool Robot::landing() {
     double td_along = 0.0, td_vs = 0.0, td_cross = 0.0, td_pitch = 0.0, stop_along = 0.0;
     double max_cross_ground = 0.0, aoa_int = 0.0, aero_int = 0.0;
     bool touched = false, stopped = false, flare = false, nose_down = false;
+    double hold = 0.0;
     const sim::Tick end = static_cast<sim::Tick>(240.0 / sim::kTickSeconds);
     while (w.tick() < end) {
         s = sample(w, *f);
@@ -378,9 +379,12 @@ bool Robot::landing() {
                 target_vs = std::max(target_vs, -std::max(0.5, 0.3 * (s.agl - 1.8)));
                 thr = 0.0;
             }
-            // Neutral stick holds the pitch rate at zero (gear-down law), so no
-            // integral; the flare needs more stick than the glide path.
-            pitch = stick_for_vs(target_vs, s, flare ? 0.2 : 0.05);
+            // Neutral stick holds the pitch rate at zero below 10 degrees AoA
+            // (gear-down law); at the approach AoA the law wants a little held
+            // aft stick, which the integral finds. The flare needs more stick
+            // than the glide path.
+            hold = std::clamp(hold + 0.004 * (target_vs - s.vs) * sim::kTickSeconds, 0.0, 0.3);
+            pitch = std::clamp(hold + stick_for_vs(target_vs, s, flare ? 0.32 : 0.08), -0.5, 0.8);
             // Approach AoA on the throttle: too much AoA means too slow.
             if (!flare) {
                 const double aoa_err = s.alpha - kApproachAoa;

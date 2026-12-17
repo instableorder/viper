@@ -13,6 +13,7 @@ add_library(viper_render STATIC
   src/hud_pass.cpp
   src/renderer.cpp
   src/resolve_pass.cpp
+  src/rml_pass.cpp
   src/screenshot.cpp
   src/stb.cpp
   src/terrain_pass.cpp
@@ -26,7 +27,7 @@ add_library(viper::render ALIAS viper_render)
 target_include_directories(viper_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
 target_link_libraries(viper_render PUBLIC viper::platform_window viper::sim viper::terrain viper_imgui
-  PRIVATE viper_stb viper_vma)
+  PRIVATE viper_stb viper_vma RmlUi::Core)
 viper_target(viper_render)
 viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   atmo_aerial.comp
@@ -45,6 +46,8 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   hud.vert
   resolve.frag
   resolve_velocity.frag
+  rml.frag
+  rml.vert
   sky.frag
   terrain.frag
   terrain_horizon.comp

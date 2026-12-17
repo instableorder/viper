@@ -1,0 +1,11 @@
+# Pitching moment coefficient (0.25 c) against lift coefficient, Mach 1.20
+# Source: NASA CR-3053 volume 2 (CR-158922), Smith, Ralston and Mann, Aerodynamic Characteristics of Forebody and Nose Strakes Based on F-16 Wind Tunnel Test Experience, data base, 1979. https://ntrs.nasa.gov/citations/19790003895
+# Figure 3-82(a), PDF page 585. F-16 full-scale-development configuration with forebody strake Z103 (run with strake Z109 overplotted), Mach 1.20, LEF 0, TEF 0, HT 0, Sref 300 ft2, moments about 0.25 c.
+# Marker centres read by tools/fm_tables/figures.py (entry cr3053_fig3_82_cm in figures.json).
+cl,value,status,page
+-0.357,0.1101,figure,585
+-0.178,0.0560,figure,585
+0.201,-0.0592,figure,585
+0.313,-0.0940,figure,585
+0.430,-0.1287,figure,585
+0.535,-0.1590,figure,585

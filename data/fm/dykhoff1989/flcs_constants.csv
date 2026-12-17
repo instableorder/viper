@@ -1,0 +1,58 @@
+# flcs_constants: Dykhoff, "Evaluation and analysis of the F-16B flight control system", MS thesis, University of Tennessee Space Institute, 1989, https://trace.tennessee.edu/bitstreams/ec878657-7e88-4756-9bb9-1f430c687e37/download; gains and limits of the pitch axis, the flap commands and the leading-edge flap limits. Page is the printed page (PDF page = printed + 10); page 102 is appendix A figure 5 (flight control functional block diagram), printed page 102 (PDF page 112)
+# status figure: read from the block diagram; review: hard to read in the scan, best reading; published: stated in the text or a table
+key,value,unit,page,status,note
+slow_q_gain,0.5,g per deg/s,102,figure,"slow-flight gains: gain on the pitch rate (not washed out) in the feedback, so 1 g of stick command is 2 deg/s; with the +8 g and -4 g command limits this gives the +16 and -8 deg/s limits of the text (printed page 14)"
+slow_alpha_gain,0.105,g per deg,102,review,"slow-flight gains: gain on the angle of attack above the bias (blended pitch rate and AoA command above 10 deg, printed page 14); read as 0.105, the first digit is weak in the scan. Checked with the flight test on printed page 40: 14 lb aft stick to hold 18 deg AoA after trimming at 11 deg"
+slow_alpha_bias,10.0,deg,102,figure,"angle of attack above which the slow-flight AoA feedback acts (""10 deg bias""; text printed page 14)"
+slow_fade_time,8.0,s,102,review,time constant of the lag 1/(8s+1) that fades between cruise and slow-flight feedback when the switch of note A moves; read as 8s+1
+slow_neg_limit,-4.0,g,102,figure,"slow-flight gains: fixed negative command limit in place of schedule F1 (-8 deg/s, text printed page 14)"
+pos_limit,8.0,g,102,figure,positive limit of the pitch command (16 deg/s with slow-flight gains)
+slow_limiter_alpha,13.9,deg,102,figure,"threshold of the unity-gain angle-of-attack limiter with slow-flight gains (13.9 bias; 6.8 times the cruise fader is added, so 20.7 deg with cruise gains)"
+cruise_limiter_alpha_add,6.8,deg,102,figure,added to slow_limiter_alpha with cruise gains (20.7 deg; NASA TP-1538 has 20.4)
+limiter_lo_alpha,15.8,deg,102,figure,threshold of the 0.322 g/deg angle-of-attack limiter of the cruise gains (NASA TP-1538 has 15.0)
+limiter_lo_gain,0.322,g per deg,102,figure,gain of the lower angle-of-attack limiter (same in NASA TP-1538)
+slow_static_gain_add,0.5,,102,figure,added to schedule F2 with the gear handle down or the alternate flaps extended (note B)
+ground_command_gain,2.0,,102,figure,gain on the pitch command with weight on the main gear (note C); 1.0 in the air
+integrator_gain,5.0,1/s,102,figure,forward-loop integrator 5/s (same in NASA TP-1538)
+ground_integrator_feedback,0.5,,102,figure,"with weight on the main gear (note C) the integrator output is fed back to its input with gain -0.5, which turns it into the lag 5/(s+2.5)"
+command_prefilter,8.3,rad/s,102,figure,pitch command lag 8.3/(s+8.3) (same in NASA TP-1538)
+q_washout_gain,0.334,g per deg/s,102,figure,cruise gains: gain on the washed-out pitch rate s/(s+1) (same in NASA TP-1538)
+limiter_q_gain,0.7,deg per deg/s,102,figure,"gain on the washed-out pitch rate into the angle-of-attack limiter, times schedule F12 (same in NASA TP-1538)"
+forward_gain,1.26,,102,review,gain ahead of schedule F3; read as 1.26 (NASA TP-1538 has 1.5); not used
+static_stability_gain,0.84,,102,review,gain after schedule F2; read as 0.84 (no such gain in NASA TP-1538); not used
+trim_range,2.4,g,15,published,"longitudinal trim range +-2.4 g, table V"
+tef_rate,5.0,deg/s,102,review,trailing-edge flap command rate: limiter +-0.625 ahead of the 8/s integrator loop (0.625 x 8); limiter labels are small in the scan
+tef_bandwidth,8.0,rad/s,102,figure,trailing-edge flap command loop 8/s
+tef_lag,5.0,rad/s,102,figure,lag 5/(s+5) on the flap command to the flaperons; not modelled (small behind the rate limit)
+tef_full_kcas,240.0,KCAS,24,published,"full 20 deg flap below this speed (text, PDF page 34)"
+tef_zero_kcas,370.0,KCAS,24,published,"no flap at and above this speed (text, PDF page 34)"
+lef_min_low,0.0,deg,23,published,"table X: upper (least leading-edge-down) deflection limit of the leading-edge flaps below 10,000 ft pressure altitude"
+lef_min_high,-2.0,deg,23,published,"table X: upper deflection limit above 15,000 ft; linear in altitude between 10,000 and 15,000 ft"
+lef_min_alt_low,10000.0,ft,23,published,table X
+lef_min_alt_high,15000.0,ft,23,published,table X
+lef_ground,-2.0,deg,23,published,"table X note 2: with weight on wheels, or wheel speed above 60 kt and throttle at idle, the leading-edge flaps are fixed at -2 deg"
+lef_max,25.0,deg,23,published,table X: lower deflection limit 25 deg leading edge down
+lef_part1_slope,1.38,deg per deg,104,figure,"figure 7, part 1 (solid lines, by Mach number): flap deflection per degree of angle of attack; the three lines read 1.38, 1.40 and 1.40, which is the 1.38 printed in NASA TP-1538 appendix A"
+lef_part2_slope,2.52,deg per deg,104,figure,"figure 7, part 2 (dashed lines, by altitude): mean of the eight lines (2.50 to 2.54)"
+lef_fixed_alt,20000.0,ft,23,published,"table X and figure 7 note 1: above 20,000 ft and at Mach 1.0 or more the leading-edge flaps are fixed at -2 deg"
+lef_fixed_mach,1.0,,23,published,table X
+roll_limit_cruise,324.0,deg/s,102,figure,"largest roll-rate command with cruise gains (""clean 324 deg/sec"" on the diagram; text printed page 17)"
+roll_limit_slow,167.0,deg/s,18,published,"roll-rate command limit with slow-flight gains, fixed (the switch of the roll command limit in its DN position)"
+roll_limit_qc_bias,219.3,lb/ft2,102,review,"roll limit reduction, first term: impact pressure qc below this value reduces the limit; read as 219.3 (about 254 kt). The text (printed page 18) says the limit is reduced below 170 kt equivalent airspeed, which would be 98 lb/ft2: the diagram reading is used, the difference is open"
+roll_limit_qc_gain,0.55,deg/s per lb/ft2,102,review,"gain on (219.3 - qc); read as -0.55 behind a one-sided dead zone"
+roll_limit_alpha_bias,15.0,deg,102,figure,"roll limit reduction, second term: angle of attack above 15 deg (text printed page 18)"
+roll_limit_alpha_gain,4.0,deg/s per deg,102,figure,gain on the angle of attack above the bias
+roll_limit_tail_bias,4.2,deg,102,review,"roll limit reduction, third term: horizontal tail command above this value, trailing edge down; read as 4.2 (the text says 5 degrees)"
+roll_limit_tail_gain,4.0,deg/s per deg,102,figure,gain on the horizontal tail command above the bias
+roll_limit_max_reduction,244.0,deg/s,102,figure,"the sum of the reductions is limited to 0..244 deg/s, so the lowest limit is 80 deg/s (text printed page 18)"
+roll_limit_stores_add,136.0,deg/s,102,figure,added to the reduction with the stores configuration switch in CAT III; not modelled yet (stores step)
+roll_stick_max,17.6,lb,17,published,"table VII: lateral stick force at the end of the roll command gradient; Viper maps full lateral stick to this force"
+roll_trim_range,66.7,deg/s,19,published,"table VIII: lateral trim range +-66.7 deg/s (40 x 1.67 in the diagram, as in NASA TP-1538)"
+flaperon_max_down,20.0,deg,16,published,"table VI: flaperon limit trailing edge down; the down-going flaperon stops here and the up-going one continues, so with the flaps at 20 deg only the up-going flaperon answers a roll command"
+flaperon_max_up,23.0,deg,16,published,table VI: flaperon limit trailing edge up
+pedal_fade_start,14.0,deg,19,published,angle of attack where the rudder pedal authority starts to fall (CAT III: 3 deg; not modelled yet)
+pedal_fade_end,26.0,deg,19,published,angle of attack where the rudder pedal authority reaches zero (CAT III: 15 deg)
+pedal_gradient,3.2,deg/lb,19,published,"rudder pedal gradient as printed in the text; not used: 30 deg of rudder at this gradient would be 9 lb of pedal force against the 110 lb pedal force for maximum command of table I, so the NASA TP-1538 pedal gradient stays"
+ari_off_wheel_speed,60.0,kt,21,published,the aileron-rudder interconnect is removed above this wheel speed (and above 29 deg angle of attack)
+stick_max_aft,25.0,lb,9,published,"table I: stick force for maximum command, aft (gear up and down); Viper maps full aft stick to this force in the slow-flight law"
+stick_max_fwd,17.0,lb,9,published,"table I: stick force for maximum command, forward; full forward stick in the slow-flight law"

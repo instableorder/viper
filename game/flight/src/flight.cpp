@@ -211,6 +211,7 @@ void Flight::populate(sim::World& world, const Spawn& spawn) {
     update_wind(world);
     terrain_ = fm::FlatTerrain{spawn.elevation};
     const bool airborne = spawn.altitude > 0.0;
+    jet_->set_loadout(spawn.loadout);
     if (airborne) {
         if (!jet_->place_in_air(spawn.lat_deg * kRad, spawn.lon_deg * kRad, spawn.altitude,
                                 spawn.heading_deg * kRad, spawn.tas, atm_, spawn.fuel_fraction)) {
@@ -231,6 +232,8 @@ void Flight::populate(sim::World& world, const Spawn& spawn) {
     FmState& st = ecs.get<FmState>(e);
     st.ground_elevation = spawn.elevation;
     st.geoid_undulation = atm_.geoid_undulation;
+    st.layout = jet_->state_layout();
+    st.data = jet_->data().fingerprint;
     st.size = static_cast<std::uint32_t>(jet_->save_state(st.values));
     VIPER_LOG_INFO("flight", "F-16 {} at {:.4f} {:.4f}, heading {:.0f}, {} state values",
                    airborne ? "in the air" : "on the ground", spawn.lat_deg, spawn.lon_deg,
@@ -243,7 +246,17 @@ void Flight::restore(sim::World& world) {
         terrain_ = fm::FlatTerrain{st.ground_elevation};
         atm_.geoid_undulation = st.geoid_undulation;
         const std::span<const double> values{st.values.data(), st.size};
-        if (!jet_->load_state(values)) {
+        if (st.layout != jet_->state_layout()) {
+            VIPER_LOG_ERROR("flight",
+                            "snapshot FM state was saved by a build with another state layout "
+                            "({:016x}, this build {:016x}): not loaded",
+                            st.layout, jet_->state_layout());
+        } else if (st.data != jet_->data().fingerprint) {
+            VIPER_LOG_ERROR("flight",
+                            "snapshot FM state was flown with other flight-model data "
+                            "({:016x}, this build {:016x}): not loaded",
+                            st.data, jet_->data().fingerprint);
+        } else if (!jet_->load_state(values)) {
             VIPER_LOG_ERROR("flight", "snapshot FM state has {} values, this build expects {}",
                             st.size, jet_->state_size());
         }
@@ -324,7 +337,14 @@ void Flight::physics(sim::World& world) {
         c.speed_brake = pc.speed_brake;
         c.gear_down = pc.gear_down;
         c.nosewheel_steering = pc.nosewheel_steering;
+        const bool was_failed = jet_->failed();
         jet_->step(c, ground(), atm_);
+        if (jet_->failed() && !was_failed) {
+            VIPER_LOG_ERROR("flight",
+                            "flight model produced a non-finite value at t = {:.2f} s: "
+                            "the aircraft is frozen at its last good state",
+                            jet_->time());
+        }
         st.size = static_cast<std::uint32_t>(jet_->save_state(st.values));
     });
 }

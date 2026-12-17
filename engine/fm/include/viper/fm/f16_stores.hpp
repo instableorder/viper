@@ -1,0 +1,93 @@
+// External stores of the F-16: what hangs on the nine stations, and what it
+// weighs. Weights and dimensions are read from data/fm/stores (USAF fact
+// sheets), the station butt lines from NASA TM 4646. Stores change the mass,
+// the centre of gravity (also sideways, for an uneven load), the inertia and
+// the fuel on board. Their drag is not measured in any public source: it is
+// estimated by a textbook method (tools/fm_stores/store_drag.py, DR-53).
+#pragma once
+
+#include <viper/fm/table.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string_view>
+
+namespace viper::fm {
+
+enum class Store : std::uint8_t { kNone, kAim9, kAim120, kTank370, kCount };
+
+inline constexpr std::size_t kStations = 9;
+inline constexpr std::size_t kStoreKinds = static_cast<std::size_t>(Store::kCount);
+
+// A loadout written as nine names for stations 1 to 9, separated by commas:
+// "-" or "none", "aim9", "aim120", "tank370". Missiles go on the six outer
+// stations and the 370 gallon tank on the inboard wing stations 4 and 6, as
+// in the certified loadings of NASA CR-172354 table 11 and NASA TM 4646;
+// anything else is refused (no value).
+[[nodiscard]] std::optional<std::array<Store, kStations>> parse_loadout(std::string_view text);
+
+// One kind of store (data/fm/stores/<name>.csv).
+struct StoreData {
+    double mass = 0.0;           // kg, without fuel
+    double fuel_capacity = 0.0;  // kg
+    double length = 0.0;         // m
+    double diameter = 0.0;       // m
+    double span = 0.0;           // m
+    // Drag area D/q over Mach, m2 (data/fm/estimated/store_drag_<name>.csv).
+    Table1 drag;
+};
+
+struct F16StoresData {
+    explicit F16StoresData(const std::filesystem::path& data_fm);
+    F16StoresData() = default;
+
+    std::array<StoreData, kStoreKinds> store{};
+    // Centre of gravity of a store on each station, m from the 0.35 c
+    // reference point, body axes (x forward, y right, z down). Index 0 is
+    // station 1, the left wing tip.
+    struct Position {
+        double x = 0.0, y = 0.0, z = 0.0;
+    };
+    std::array<Position, kStations> station{};
+
+    [[nodiscard]] const StoreData& operator[](Store s) const noexcept {
+        return store[static_cast<std::size_t>(s)];
+    }
+};
+
+struct StoresState;
+
+// Drag area D/q of everything loaded, m2, and its first moment about the
+// plane of symmetry (m3, positive when the drag sits on the right wing).
+struct StoreDrag {
+    double area = 0.0;
+    double area_right = 0.0;
+};
+[[nodiscard]] StoreDrag store_drag(const F16StoresData& data, const StoresState& loaded,
+                                   double mach) noexcept;
+
+// What is loaded, and the fuel in each external tank: part of the aircraft
+// state. Index 0 is station 1.
+struct StoresState {
+    std::array<Store, kStations> store{};
+    std::array<double, kStations> fuel{};  // kg
+
+    [[nodiscard]] double fuel_total() const noexcept {
+        double sum = 0.0;
+        for (const double f : fuel) {
+            sum += f;
+        }
+        return sum;
+    }
+};
+
+// Takes dm kg of fuel out of the external tanks, the same amount from every
+// tank that has fuel left (assumption: the real transfer order is not in a
+// public source). Returns what could not be taken (to come from the
+// internal tanks).
+[[nodiscard]] double burn_external(StoresState& s, double dm) noexcept;
+
+}  // namespace viper::fm
