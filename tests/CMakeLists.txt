@@ -2,6 +2,7 @@
 add_executable(viper_unit_tests
   unit/test_main.cpp
   unit/test_acceptance.cpp
+  unit/test_audio.cpp
   unit/test_core.cpp
   unit/test_ecs.cpp
   unit/test_fm.cpp
@@ -15,7 +16,7 @@ add_executable(viper_unit_tests
   unit/test_tick.cpp
   unit/test_world.cpp)
 target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::input
-  viper::flight viper::hud viper::testbed viper::platform)
+  viper::flight viper::hud viper::testbed viper::platform viper::audio viper::sound)
 target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data"
   VIPER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 viper_target(viper_unit_tests)
@@ -146,3 +147,11 @@ add_test(NAME robot_pilot_nellis
 add_test(NAME headless_flight_terrain_acmi
   COMMAND viper_headless --world flight --theatre ${PROJECT_SOURCE_DIR}/data/terrain/nellis-test
           --seconds 5 --acmi ${CMAKE_BINARY_DIR}/flight-test.acmi)
+
+# The cockpit sound rendered offline (plan B): the scripted demo, and a short
+# flight world run with its sound written to a WAV file.
+add_test(NAME headless_sound_demo
+  COMMAND viper_headless --sound-demo ${CMAKE_BINARY_DIR}/sound-demo.wav)
+add_test(NAME headless_flight_sound
+  COMMAND viper_headless --world flight --no-terrain --seconds 5
+          --sound-out ${CMAKE_BINARY_DIR}/flight-sound.wav)
