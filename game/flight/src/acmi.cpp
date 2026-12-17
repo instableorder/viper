@@ -30,7 +30,7 @@ AcmiWriter::~AcmiWriter() {
     }
 }
 
-void AcmiWriter::frame(double seconds, const JetView& v, double agl_m) {
+void AcmiWriter::frame(double seconds, const JetView& v, double agl_m, const AcmiRadar* radar) {
     if (file_ == nullptr) {
         return;
     }
@@ -57,8 +57,26 @@ void AcmiWriter::frame(double seconds, const JetView& v, double agl_m) {
     const double tacview_thr = thr <= 0.77 ? thr / 0.77 : 1.0 + (thr - 0.77) / 0.23;
     std::fprintf(file_,
                  ",VerticalGForce=%.2f,LateralGForce=%.2f,Throttle=%.3f,LandingGear=%.2f,"
-                 "AirBrakes=%d,FuelWeight=%.0f\n",
+                 "AirBrakes=%d,FuelWeight=%.0f",
                  d.nz, d.ny, tacview_thr, v.gear, v.speed_brake ? 1 : 0, d.fuel);
+    if (radar != nullptr) {
+        std::fprintf(file_, ",RadarMode=%d", radar->mode);
+        if (radar->mode != 0) {
+            std::fprintf(file_,
+                         ",RadarAzimuth=%.2f,RadarElevation=%.2f,RadarRange=%.0f,"
+                         "RadarHorizontalBeamwidth=%.2f,RadarVerticalBeamwidth=%.2f",
+                         radar->azimuth, radar->elevation, radar->range,
+                         radar->horizontal_beamwidth, radar->vertical_beamwidth);
+        }
+        std::fprintf(file_, ",LockedTargetMode=%d", radar->locked ? 1 : 0);
+        if (radar->locked) {
+            std::fprintf(file_,
+                         ",LockedTargetAzimuth=%.2f,LockedTargetElevation=%.2f,"
+                         "LockedTargetRange=%.0f",
+                         radar->locked_azimuth, radar->locked_elevation, radar->locked_range);
+        }
+    }
+    std::fputc('\n', file_);
 }
 
 }  // namespace viper::flight

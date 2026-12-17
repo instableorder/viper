@@ -4,6 +4,7 @@
 
 #include <viper/avionics/radar.hpp>
 #include <viper/core/dmath.hpp>
+#include <viper/flight/acmi.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/track.hpp>
@@ -13,8 +14,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
+#include <sstream>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -424,4 +429,228 @@ VIPER_TEST("tracks: a world without sensors has no track table") {
     CHECK(!sim::find_track(w, sim::SimId{1}, 1).has_value());
     CHECK(sim::find_track_entity(w.ecs(), sim::SimId{1}, sim::SensorKind::Radar, sim::SimId{2})
               .is_null());
+}
+
+// --- S11b: lock --------------------------------------------------------------
+
+namespace {
+
+// Search until the platform has a contact, then TMS up on it.
+bool designate_first(RadarWorld& r, sim::SimId jet) {
+    if (!r.run_until_track(jet, 9.0)) {
+        return false;
+    }
+    const av::RadarView v = r.radar->view(*r.world, jet);
+    if (v.contacts.empty()) {
+        return false;
+    }
+    r.set(av::radar_setting::kDesignate,
+          av::radar::pack_cursor(v.contacts[0].range, v.contacts[0].az));
+    return true;
+}
+
+av::RadarMode mode_of(const RadarWorld& r, sim::SimId jet) {
+    return r.radar->view(*r.world, jet).mode;
+}
+
+void run_seconds(RadarWorld& r, double s) {
+    r.world->run_until(r.world->tick() + static_cast<sim::Tick>(s * sim::kBaseRateHz));
+}
+
+}  // namespace
+
+VIPER_TEST("radar: the designate cursor packs range and azimuth exactly") {
+    double range = 0.0;
+    double az = 0.0;
+    av::radar::unpack_cursor(av::radar::pack_cursor(37040.0, -23.45), range, az);
+    CHECK(range == 37040.0);
+    CHECK(std::abs(az + 23.45) < 1e-9);
+    av::radar::unpack_cursor(av::radar::pack_cursor(148160.4, 180.0), range, az);
+    CHECK(range == 148160.0);
+    CHECK(std::abs(az - 180.0) < 1e-9);
+}
+
+VIPER_TEST("radar: TMS up on a contact locks it within 0.5 s and the track converges") {
+    RadarWorld r;
+    const sim::SimId jet = r.add({.speed = 250.0});
+    const sim::SimId bandit = r.add({.north = 12.0 * kNm, .alt = 6500.0, .heading = 180.0});
+    (void)r.radar->install(*r.world, jet);
+    r.set(av::radar_setting::kPower, 1.0);
+    CHECK(designate_first(r, jet));
+    run_seconds(r, 0.6);
+    CHECK(mode_of(r, jet) == av::RadarMode::Track);
+    const std::vector<sim::Track> t = r.tracks(jet);
+    CHECK(t.size() == 1 && t[0].primary && t[0].state == sim::TrackState::Firm);
+    CHECK(t[0].has_velocity);
+    // Closure 500 m/s comes from the Doppler at once.
+    const av::RadarView v0 = r.radar->view(*r.world, jet);
+    CHECK(v0.lock.has_value());
+    CHECK(std::abs(v0.lock.value_or(av::RadarView::Lock{}).closure - 500.0) < 5.0);
+
+    run_seconds(r, 10.0);
+    const av::RadarView v = r.radar->view(*r.world, jet);
+    CHECK(v.mode == av::RadarMode::Track && v.lock.has_value());
+    const av::RadarView::Lock lock = v.lock.value_or(av::RadarView::Lock{});
+    const sim::Track tr = r.tracks(jet)[0];
+    CHECK(distance(tr.ecef, position_of(r, bandit)) < 150.0);
+    const Glider& g = r.world->ecs().get<Glider>(r.world->ecs().find(bandit));
+    CHECK(sim::norm(tr.velocity - g.velocity) < 40.0);
+    CHECK(std::abs(lock.closure - 500.0) < 3.0);
+    CHECK(lock.aspect > 165.0);  // nose-on
+    CHECK(std::abs(lock.heading - 180.0) < 10.0);
+    CHECK(std::abs(lock.ground_speed - 250.0) < 40.0);
+    CHECK(std::abs(lock.altitude - 6500.0) < 150.0);
+    CHECK(std::abs(v.antenna_az - lock.az) < 1.0);
+}
+
+VIPER_TEST("radar: TMS up away from any contact does nothing; TMS down breaks the lock") {
+    RadarWorld r;
+    const sim::SimId jet = r.add({});
+    (void)r.add({.north = 10.0 * kNm, .alt = 6500.0, .heading = 180.0});
+    (void)r.radar->install(*r.world, jet);
+    r.set(av::radar_setting::kPower, 1.0);
+    CHECK(r.run_until_track(jet, 9.0));
+    const av::RadarView v = r.radar->view(*r.world, jet);
+    r.set(av::radar_setting::kDesignate,
+          av::radar::pack_cursor(v.contacts[0].range + 5.0 * kNm, v.contacts[0].az));
+    run_seconds(r, 0.6);
+    CHECK(mode_of(r, jet) == av::RadarMode::Search);
+    r.set(av::radar_setting::kDesignate,
+          av::radar::pack_cursor(v.contacts[0].range, v.contacts[0].az + 4.0));
+    run_seconds(r, 0.6);
+    CHECK(mode_of(r, jet) == av::RadarMode::Track);
+    r.set(av::radar_setting::kBreakLock, 0.0);
+    r.world->step();
+    CHECK(mode_of(r, jet) == av::RadarMode::Search);
+    const std::vector<sim::Track> t = r.tracks(jet);
+    CHECK(t.size() == 1 && !t[0].primary && t[0].state == sim::TrackState::Search);
+}
+
+VIPER_TEST("radar: the lock is lost at once when the target leaves the gimbal") {
+    RadarWorld r;
+    const sim::SimId jet = r.add({.speed = 0.0});
+    (void)r.add({.north = 10.0 * kNm, .alt = 6500.0, .heading = 180.0, .speed = 0.0});
+    (void)r.radar->install(*r.world, jet);
+    r.set(av::radar_setting::kPower, 1.0);
+    CHECK(designate_first(r, jet));
+    run_seconds(r, 0.6);
+    CHECK(mode_of(r, jet) == av::RadarMode::Track);
+    // Turn the jet 70 deg right: the target is now 70 deg off the nose.
+    r.world->ecs().get<Glider>(r.world->ecs().find(jet)).attitude =
+        make_glider({.heading = 70.0}).attitude;
+    r.world->run_until(r.world->tick() + 8);
+    CHECK(mode_of(r, jet) == av::RadarMode::Search);
+    CHECK(!r.radar->view(*r.world, jet).lock.has_value());
+}
+
+VIPER_TEST("radar: behind terrain the lock coasts after 1 s and drops after 3 s") {
+    const RidgeGround ridge;
+    RadarWorld r;
+    const sim::SimId jet = r.add({.alt = 3000.0, .speed = 0.0});
+    // Parked 300 m above the jet, so it is above the horizon and out of the notch.
+    (void)r.add({.north = 10.0 * kNm, .alt = 3300.0, .heading = 180.0, .speed = 0.0});
+    (void)r.radar->install(*r.world, jet);
+    r.set(av::radar_setting::kPower, 1.0);
+    CHECK(designate_first(r, jet));
+    run_seconds(r, 0.6);
+    if (mode_of(r, jet) != av::RadarMode::Track) {
+        CHECK(false);
+        return;
+    }
+    r.radar->use_ground(&ridge);
+    run_seconds(r, 0.8);
+    CHECK(!r.radar->view(*r.world, jet).lock.value_or(av::RadarView::Lock{}).coasting);
+    run_seconds(r, 0.6);  // 1.4 s unseen
+    CHECK(r.radar->view(*r.world, jet).lock.value_or(av::RadarView::Lock{}).coasting);
+    CHECK(r.tracks(jet)[0].state == sim::TrackState::Coast);
+    run_seconds(r, 1.4);  // 2.8 s
+    CHECK(mode_of(r, jet) == av::RadarMode::Track);
+    run_seconds(r, 0.4);  // 3.2 s
+    CHECK(mode_of(r, jet) == av::RadarMode::Search);
+}
+
+VIPER_TEST("radar: a run with a lock replays from a snapshot with equal hashes") {
+    const auto setup = [](RadarWorld& r) {
+        const sim::SimId jet = r.add({});
+        (void)r.add({.north = 15.0 * kNm, .alt = 6500.0, .heading = 200.0});
+        (void)r.radar->install(*r.world, jet);
+        return jet;
+    };
+    RadarWorld a;
+    const sim::SimId jet = setup(a);
+    a.set(av::radar_setting::kPower, 1.0);
+    CHECK(designate_first(a, jet));
+    run_seconds(a, 2.0);
+    CHECK(mode_of(a, jet) == av::RadarMode::Track);
+    const std::vector<std::uint8_t> bytes = sim::save_snapshot(*a.world);
+    RadarWorld b;
+    CHECK(sim::load_snapshot(*b.world, bytes).ok);
+    CHECK(b.world->state_hash() == a.world->state_hash());
+    a.set(av::radar_setting::kBreakLock, 0.0);
+    CHECK(b.world->submit(
+        {b.world->tick(), av::command::kRadar, av::radar_setting::kBreakLock, 0.0}));
+    run_seconds(a, 10.0);
+    run_seconds(b, 10.0);
+    CHECK(b.world->state_hash() == a.world->state_hash());
+}
+
+VIPER_TEST("tracks: only scoring, ACMI, sensors and tests read Track::truth") {
+    // The honesty rule of track.hpp: avionics, HUD, AI and missiles use the
+    // estimates. A new reader of .truth must be added here on purpose.
+    const std::filesystem::path root{VIPER_SOURCE_DIR};
+    const std::vector<std::string> allowed{"engine/sim/include/viper/sim/track.hpp",
+                                           "engine/sim/src/track.cpp",
+                                           "game/avionics/src/radar.cpp"};
+    for (const char* top : {"engine", "game", "apps"}) {
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(root / top)) {
+            const std::string ext = entry.path().extension().string();
+            if (!entry.is_regular_file() || (ext != ".cpp" && ext != ".hpp")) {
+                continue;
+            }
+            const std::string rel = entry.path().lexically_relative(root).generic_string();
+            if (std::find(allowed.begin(), allowed.end(), rel) != allowed.end()) {
+                continue;
+            }
+            std::ifstream in(entry.path());
+            std::stringstream text;
+            text << in.rdbuf();
+            const bool reads_truth = text.str().find(".truth") != std::string::npos ||
+                                     text.str().find("->truth") != std::string::npos;
+            if (reads_truth) {
+                std::printf("reads Track::truth: %s\n", rel.c_str());
+            }
+            CHECK(!reads_truth);
+        }
+    }
+}
+
+VIPER_TEST("acmi: the radar's scan and lock are written as Tacview radar properties") {
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "viper_test_radar.acmi";
+    {
+        viper::flight::AcmiWriter w{path, "radar", "2026-12-17T21:00:00Z"};
+        CHECK(w.ok());
+        viper::flight::AcmiRadar radar;
+        radar.mode = 3;
+        radar.azimuth = -12.5;
+        radar.elevation = 2.0;
+        radar.range = 74080.0;
+        radar.horizontal_beamwidth = 2.9;
+        radar.vertical_beamwidth = 4.4;
+        radar.locked = true;
+        radar.locked_azimuth = -12.5;
+        radar.locked_elevation = 2.0;
+        radar.locked_range = 18520.0;
+        w.frame(0.0, viper::flight::JetView{}, -1.0, &radar);
+        w.frame(0.1, viper::flight::JetView{}, -1.0);
+    }
+    std::ifstream in(path);
+    std::stringstream text;
+    text << in.rdbuf();
+    const std::string s = text.str();
+    CHECK(s.find(",RadarMode=3,RadarAzimuth=-12.50,RadarElevation=2.00,RadarRange=74080,"
+                 "RadarHorizontalBeamwidth=2.90,RadarVerticalBeamwidth=4.40") != std::string::npos);
+    CHECK(s.find(",LockedTargetMode=1,LockedTargetAzimuth=-12.50,LockedTargetElevation=2.00,"
+                 "LockedTargetRange=18520\n") != std::string::npos);
+    std::filesystem::remove(path);
 }
