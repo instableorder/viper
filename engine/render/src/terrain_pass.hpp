@@ -39,8 +39,15 @@ public:
 private:
     static constexpr VkDeviceSize kStagingBytes = 24ULL << 20;
 
+    // The shadow cache pass (terrain_horizon.comp) for this frame's jobs.
+    void add_shadow_pass(PrepareContext& ctx);
+
     RenderContext& ctx_;
     bool ok_ = false;
+    VkDescriptorSetLayout shadow_set_layout_ = VK_NULL_HANDLE;
+    VkDescriptorSet shadow_set_ = VK_NULL_HANDLE;
+    VkPipelineLayout shadow_layout_ = VK_NULL_HANDLE;
+    VkPipeline shadow_pipe_ = VK_NULL_HANDLE;
     std::unique_ptr<TerrainRenderer> terrain_;
     std::array<Buffer, kFramesInFlight> staging_{};
     VkSampler sampler_ = VK_NULL_HANDLE;

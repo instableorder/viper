@@ -121,6 +121,7 @@
 #include <format>
 #include <functional>
 #include <imgui.h>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -746,6 +747,10 @@ int main(int argc, char** argv) {
     bool shot_requested = false;
     render::Scene scene;
     double next_pass_log = 5.0;
+    // Peak GPU time per pass between log lines: passes that only run on
+    // some frames (terrain upload, terrain shadows) are rarely in the
+    // sampled frame.
+    std::map<std::string, double> pass_peak_ms;
     std::uint32_t screenshots_taken = 0;
 
     sim::Console console{world};
@@ -1491,6 +1496,10 @@ int main(int argc, char** argv) {
             if (xr_frame) {
                 xr_session->end_frame(*xr_frame);  // the eyes' GPU work is submitted
             }
+            for (const render::PassStats& ps : renderer->pass_stats()) {
+                double& peak = pass_peak_ms[ps.name];
+                peak = std::max(peak, ps.gpu_ms);
+            }
             if (now_s - start_s >= next_pass_log) {
                 next_pass_log += 5.0;
                 std::string line = std::format("gpu {:.2f} ms:", renderer->gpu_ms());
@@ -1499,9 +1508,16 @@ int main(int argc, char** argv) {
                 }
                 if (const render::TerrainStats* ts = renderer->terrain_stats()) {
                     line += std::format(
-                        "; terrain {} drawn, {} resident, {} pending, level {}, load {:.1f} ms",
-                        ts->drawn, ts->resident, ts->pending, ts->deepest_level, ts->load_ms_mean);
+                        "; terrain {} drawn, {} resident, {} pending, level {}, load {:.1f} ms, "
+                        "{} shadow updates ({} since start)",
+                        ts->drawn, ts->resident, ts->pending, ts->deepest_level, ts->load_ms_mean,
+                        ts->shadow_updates, ts->shadow_updates_total);
                 }
+                line += "; peak since last line:";
+                for (const auto& [name, ms] : pass_peak_ms) {
+                    line += std::format(" {} {:.3f}", name, ms);
+                }
+                pass_peak_ms.clear();
                 VIPER_LOG_INFO("render", "{}", line);
             }
             ++frames;

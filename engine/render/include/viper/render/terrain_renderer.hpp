@@ -25,6 +25,16 @@
 // split once it and all four children are resident, so the surface never
 // has holes, and a parent stays resident while its children are drawn.
 //
+// Shadows of the terrain on itself (terrain plan PR 6) are cached per node:
+// a 128 x 128 layer holds, for each point, the elevation angle of the
+// terrain horizon towards the sun's compass direction. A compute pass fills
+// it when the node arrives (before its first draw) and again, a few nodes
+// a frame, once the sun's azimuth has drifted by half a degree; the sun's
+// elevation can change freely in between. Rays march first through the
+// node's own heights, then through a theatre-wide 40 m height field out to
+// about 60 km, with the earth's curvature. Shading compares the angle with
+// the sun's elevation over a soft penumbra: one texture read.
+//
 // Beyond the root tiles the backdrop takes over: one mesh on the ellipsoid
 // around the theatre, out to about 900 km, so the ground reaches the horizon
 // from any height a jet flies at. Its heights start at the terrain's edge and
@@ -80,7 +90,9 @@ struct TerrainStats {
     std::uint32_t uploaded_this_frame = 0;
     std::uint64_t loads = 0;
     std::uint32_t deepest_level = 0;
-    double load_ms_mean = 0.0;  // worker time per node
+    double load_ms_mean = 0.0;               // worker time per node
+    std::uint32_t shadow_updates = 0;        // shadow caches computed this frame
+    std::uint64_t shadow_updates_total = 0;  // since start (the log samples single frames)
 };
 
 class TerrainRenderer {
@@ -91,6 +103,7 @@ public:
     static constexpr std::uint32_t kHeightSize = 4 * kGrid + 3;  // 259: 4 per cell, border 1
     static constexpr std::uint32_t kTexSize = 256;
     static constexpr std::uint32_t kTexMips = 9;
+    static constexpr std::uint32_t kHorizonSize = 128;  // shadow cache texels per node side
 
     // The backdrop's vertices (the nodes have none: the grid is implicit).
     struct Vertex {
@@ -113,6 +126,23 @@ public:
     [[nodiscard]] Image& heights() noexcept { return heights_; }
     [[nodiscard]] Buffer& slot_buffer() noexcept { return slot_table_; }
     [[nodiscard]] Buffer& instance_buffer() noexcept { return instances_; }
+    // Shadow cache (GENERAL layout) and the theatre-wide height field its
+    // rays march through; shadows() is false if the GPU cannot write it.
+    [[nodiscard]] Image& horizon() noexcept { return horizon_; }
+    [[nodiscard]] Image& shadow_field() noexcept { return field_; }
+    [[nodiscard]] bool shadows() const noexcept { return shadows_; }
+
+    // One node's shadow cache to (re)compute this frame.
+    struct ShadowJob {
+        std::uint32_t slot;
+        float4 rect;  // the node's corner and size in the height field (uv)
+        float4 step;  // xy: node uv per metre towards the sun; zw: field uv per metre
+    };
+    [[nodiscard]] std::span<const ShadowJob> shadow_jobs() const noexcept { return jobs_; }
+    // Field heights: metres = x + y * texel.
+    [[nodiscard]] float4 field_scale() const noexcept { return field_scale_; }
+    // The sun (ECEF unit vector) for this frame, before update().
+    void set_sun(const sim::Vec3& sun_ecef);
     [[nodiscard]] const TerrainStats& stats() const noexcept { return stats_; }
 
     // Choose the nodes to draw for these views and queue what is missing.
@@ -153,11 +183,14 @@ private:
         sim::Vec3 center{};  // bounding sphere
         double radius = 0.0;
         std::uint64_t last_used = 0;
-        bool detail = false;  // surface detail here: may refine to the finest level
+        bool detail = false;            // surface detail here: may refine to the finest level
+        std::uint64_t sun_version = 0;  // shadow cache made for this sun azimuth (0: none)
     };
 
     void worker_main(std::uint32_t index);
     void build_backdrop(const terrain::Theatre& th, std::uint32_t root_level);
+    bool build_shadow_field(const terrain::Theatre& th);
+    [[nodiscard]] ShadowJob shadow_job(const terrain::TileKey& k, std::uint32_t slot) const;
     [[nodiscard]] bool can_split(const terrain::TileKey& k, bool detail) const;
     void bounds(const terrain::TileKey& k, sim::Vec3& center, double& radius) const;
     void select(const terrain::TileKey& k, std::span<const CullView> views, int depth);
@@ -188,6 +221,18 @@ private:
     Buffer* staging_ = nullptr;
     Image heights_;
     Image albedo_;
+    Image horizon_;  // R8 horizon angle per node (kHorizonSize^2 per layer)
+    Image field_;    // R16 theatre-wide heights for the shadow rays
+
+    // Shadow cache state: the field's box, the sun's horizontal direction
+    // the caches were made for, and this frame's jobs.
+    double field_south_ = 0, field_north_ = 0, field_west_ = 0, field_east_ = 0;
+    float4 field_scale_{};
+    sim::Vec3 sun_ecef_{0.0, 0.0, 1.0};
+    double sun_east_ = 0.0, sun_north_ = 1.0;  // unit, at the theatre's middle
+    std::uint64_t sun_version_ = 1;
+    bool sun_known_ = false;
+    std::vector<ShadowJob> jobs_;
 
     // Backdrop ring (build_backdrop): its own vertices and indices.
     Buffer backdrop_vertices_;
@@ -217,6 +262,7 @@ private:
     std::uint32_t instance_base_ = 0;  // first instance of this frame's list
     std::uint32_t in_flight_ = 0;      // worker queue (mutex_)
     bool ok_ = false;
+    bool shadows_ = false;
     bool stop_ = false;  // worker queue (mutex_)
 };
 

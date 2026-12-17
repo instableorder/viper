@@ -1,0 +1,112 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Terrain shadow cache (terrain plan PR 6): for each texel of one node, the
+// elevation angle of the terrain horizon towards the sun's compass
+// direction. The ray first crosses the node's own heights (fine, so a rock
+// shadows the ground right behind it), then the theatre-wide height field
+// out to about 60 km (distant ridges), with the earth's curvature lowering
+// the ground under it. Run when a node arrives and when the sun's azimuth
+// has moved; the sun's elevation is compared at shading time.
+#include "common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 1, binding = 0) uniform sampler2DArray terrain_heights;  // texelFetch only
+layout(set = 1, binding = 1, std430) readonly buffer TerrainSlots {
+    TerrainSlot terrain_slots[];
+};
+layout(set = 1, binding = 2) uniform sampler2D field_heights;
+layout(set = 1, binding = 3, r8) uniform writeonly image2DArray horizon;
+
+layout(push_constant) uniform Push {
+    vec4 rect;   // node corner and size in the field (uv)
+    vec4 step;   // xy: node uv per metre towards the sun; zw: field uv per metre
+    vec4 misc;   // x layer, y field height offset, z field height range
+} pc;
+
+const float T_SAMPLES = float(4 * VIPER_TERRAIN_GRID);
+const float EARTH_R = 6371000.0;
+
+// The node's heights, bilinear between samples (as terrain.glsl).
+float node_height(int layer, TerrainSlot s, vec2 uv) {
+    vec2 p = uv * T_SAMPLES + 1.0;
+    ivec2 i = clamp(ivec2(floor(p)), ivec2(1), ivec2(int(T_SAMPLES)));
+    vec2 f = clamp(p - vec2(i), 0.0, 1.0);
+    float h00 = texelFetch(terrain_heights, ivec3(i, layer), 0).r;
+    float h10 = texelFetch(terrain_heights, ivec3(i + ivec2(1, 0), layer), 0).r;
+    float h01 = texelFetch(terrain_heights, ivec3(i + ivec2(0, 1), layer), 0).r;
+    float h11 = texelFetch(terrain_heights, ivec3(i + ivec2(1, 1), layer), 0).r;
+    return s.height.x + s.height.y * mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+}
+
+// The field through a cubic B-spline (four bilinear taps): smooth in value
+// and slope, so grazing rays do not catch on the kinks between its 40 m
+// texels (they showed as stair-stepped lines in the proof of concept).
+float field(vec2 uv) {
+    vec2 size = vec2(textureSize(field_heights, 0));
+    vec2 p = uv * size - 0.5;
+    vec2 i = floor(p);
+    vec2 f = p - i;
+    vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0;
+    vec2 w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+    vec2 w2 = (1.0 + 3.0 * f + 3.0 * f * f - 3.0 * f * f * f) / 6.0;
+    vec2 w3 = f * f * f / 6.0;
+    vec2 g0 = w0 + w1;
+    vec2 g1 = w2 + w3;
+    vec2 t0 = (i - 0.5 + w1 / g0) / size;
+    vec2 t1 = (i + 1.5 + w3 / g1) / size;
+    float v = g0.y * (g0.x * textureLod(field_heights, vec2(t0.x, t0.y), 0.0).r +
+                      g1.x * textureLod(field_heights, vec2(t1.x, t0.y), 0.0).r) +
+              g1.y * (g0.x * textureLod(field_heights, vec2(t0.x, t1.y), 0.0).r +
+                      g1.x * textureLod(field_heights, vec2(t1.x, t1.y), 0.0).r);
+    return pc.misc.y + pc.misc.z * v;
+}
+
+void main() {
+    ivec2 id = ivec2(gl_GlobalInvocationID.xy);
+    int n = int(VIPER_TERRAIN_HORIZON_SIZE);
+    if (any(greaterThanEqual(id, ivec2(n)))) {
+        return;
+    }
+    int layer = int(pc.misc.x);
+    TerrainSlot s = terrain_slots[layer];
+    vec2 uv0 = (vec2(id) + 0.5) / float(n);
+
+    // Largest tangent of the elevation angle seen along the ray.
+    float best = -1e9;
+
+    // Near: the node's own heights, from half a sample out to its edge.
+    float h0 = node_height(layer, s, uv0);
+    float sample_m = 1.0 / (T_SAMPLES * max(length(pc.step.xy), 1e-12));
+    float d = 0.5 * sample_m;
+    for (int k = 0; k < 64; ++k) {
+        vec2 uv = uv0 + pc.step.xy * d;
+        if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+            break;
+        }
+        float rise = node_height(layer, s, uv) - h0 - d * d / (2.0 * EARTH_R);
+        best = max(best, rise / d);
+        d *= 1.1;
+    }
+
+    // Far: the field, measured from the field's own height here (+1 m) so
+    // its coarser shape does not shadow the point from itself.
+    vec2 f0 = pc.rect.xy + uv0 * pc.rect.zw;
+    if (all(greaterThanEqual(f0, vec2(0.0))) && all(lessThanEqual(f0, vec2(1.0)))) {
+        float hf = field(f0) + 1.0;
+        float t = 40.0;
+        for (int k = 0; k < 96; ++k) {
+            vec2 uv = f0 + pc.step.zw * t;
+            if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) || t > 60000.0) {
+                break;
+            }
+            float rise = field(uv) - hf - t * t / (2.0 * EARTH_R);
+            best = max(best, rise / t);
+            t *= 1.08;
+        }
+    }
+
+    float angle = atan(best);  // -pi/2 when nothing rises: open sky
+    imageStore(horizon, ivec3(id, layer),
+               vec4(clamp((angle - VIPER_TERRAIN_HORIZON_MIN) / VIPER_TERRAIN_HORIZON_SPAN, 0.0, 1.0)));
+}

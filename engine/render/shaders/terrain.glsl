@@ -13,6 +13,7 @@ layout(set = 1, binding = 2, std430) readonly buffer TerrainSlots {
 layout(set = 1, binding = 3, std430) readonly buffer TerrainInstances {
     TerrainInstance terrain_instances[];
 };
+layout(set = 1, binding = 4) uniform sampler2DArray terrain_horizon;  // shadow cache
 
 layout(push_constant) uniform PushBlock {
     TerrainPush pc;

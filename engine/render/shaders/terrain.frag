@@ -1,7 +1,9 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 // Terrain shading: imagery albedo lit by the sun through the atmosphere and
-// by the sky, then haze from the volume all views share. Normals come per
+// by the sky, then haze from the volume all views share. Cast shadows come
+// from the node's horizon cache (terrain_horizon.comp): the sun is hidden
+// where its elevation is below the stored horizon angle, over a soft edge. Normals come per
 // pixel from the height texture; across the morph band albedo and normal
 // fade to the parent's, so a node turns into its parent without a seam.
 #include "atmosphere.glsl"
@@ -48,8 +50,23 @@ void main() {
     // Imagery already carries the shading of its own sun, so only part of
     // the relief lighting is applied (frame.params.z).
     float ndl = mix(max(dot(pu, sun), 0.0), max(dot(n, sun), 0.0), frame.params.z);
+
+    // Cast shadow: sun elevation against the cached horizon, softened over
+    // a little more than the sun's own size (distant ridges blur more in
+    // reality; this keeps near edges crisp).
+    const float k_penumbra = 0.012;  // rad, half width
+    float horizon_angle = VIPER_TERRAIN_HORIZON_MIN +
+                          VIPER_TERRAIN_HORIZON_SPAN *
+                              texture(terrain_horizon, vec3(uv, float(layer))).r;
+    float sun_elev = asin(clamp(dot(up, sun), -1.0, 1.0));
+    float vis = clamp(0.5 + (sun_elev - horizon_angle) / (2.0 * k_penumbra), 0.0, 1.0);
+    // Light the shadowed ground bounces back from the sunlit ground around.
+    const float k_bounce = 0.12;
+    float sun_flat = max(dot(pu, sun), 0.0);
+
     // Illuminance (lux) from the sun through the atmosphere and from the sky.
-    vec3 e = frame.sun_illum.rgb * sun_t * ndl + sky_irradiance_at(n);
+    vec3 e = frame.sun_illum.rgb * sun_t * (ndl * vis + k_bounce * sun_flat * (1.0 - vis)) +
+             sky_irradiance_at(n);
     vec3 lit = albedo / PI * e;  // Lambertian: luminance, cd/m2
     vec4 ap = aerial_perspective(in_rel);
     vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb;
