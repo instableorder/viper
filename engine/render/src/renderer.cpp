@@ -8,6 +8,7 @@
 #include "exposure.hpp"
 #include "feature.hpp"
 #include "hud_pass.hpp"
+#include "model_pass.hpp"
 #include "resolve_pass.hpp"
 #include "rml_pass.hpp"
 #include "screenshot.hpp"
@@ -158,6 +159,7 @@ struct Renderer::Modules {
           exposure(ctx),
           hud(ctx),
           cockpit(ctx),
+          models(ctx),
           resolve(ctx),
           tonemap(ctx),
           screenshot(gpu),
@@ -168,6 +170,7 @@ struct Renderer::Modules {
     AutoExposure exposure;
     HudPass hud;
     CockpitPass cockpit;
+    ModelPass models;
     ResolvePass resolve;
     TonemapPass tonemap;
     Screenshot screenshot;
@@ -187,6 +190,7 @@ struct Renderer::Modules {
         if (terrain) {
             features.push_back(terrain.get());
         }
+        features.push_back(&models);      // before the sky, which then skips them
         features.push_back(&atmosphere);  // the sky, where the terrain left depth cleared
         features.push_back(&cockpit);     // then the cockpit, its combiner glass last
         features.push_back(&hud);         // on the output
@@ -206,7 +210,7 @@ Renderer::Renderer(platform::Window& window, platform::VulkanDevice& device,
     }
     m_ = std::make_unique<Modules>(*gpu_);
     if (!m_->ctx.ok() || !m_->atmosphere.ok() || !m_->exposure.ok() || !m_->hud.ok() ||
-        !m_->cockpit.ok() || !m_->resolve.ok() || !m_->tonemap.ok()) {
+        !m_->cockpit.ok() || !m_->models.ok() || !m_->resolve.ok() || !m_->tonemap.ok()) {
         VIPER_LOG_ERROR("render", "cannot create the renderer's GPU resources");
         return;
     }
@@ -312,6 +316,19 @@ Rml::RenderInterface* Renderer::ui_render_interface() noexcept {
 
 bool Renderer::handle_event(const SDL_Event& event) {
     return ok_ && m_->ui->handle_event(event);
+}
+
+std::optional<ModelId> Renderer::add_model(const asset::Model& model, std::string_view name) {
+    if (!ok_) {
+        return std::nullopt;
+    }
+    return m_->models.add(model, name);
+}
+
+void Renderer::remove_model(ModelId id) {
+    if (m_) {
+        m_->models.remove(id);
+    }
 }
 
 void Renderer::request_screenshot(const std::filesystem::path& png) {

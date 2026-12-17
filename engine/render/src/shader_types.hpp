@@ -34,5 +34,7 @@ static_assert(sizeof(gpu::TerrainDetail) == 1120);
 static_assert(sizeof(gpu::TerrainInstance) == 64);
 static_assert(sizeof(gpu::ExposurePush) == 16);
 static_assert(sizeof(gpu::Material) == 32 && offsetof(gpu::Material, albedo) == 16);
+static_assert(sizeof(gpu::ModelMaterial) == 80 && offsetof(gpu::ModelMaterial, base_tex) == 48);
+static_assert(sizeof(gpu::ModelPush) == 64 && offsetof(gpu::ModelPush, material) == 48);
 
 }  // namespace viper::render
