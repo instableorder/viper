@@ -68,13 +68,29 @@ def _encode(args):
     return key, encode(HeightTile(key, q, bm, tmax, _inputs.material(key), srcs))
 
 
-def _write_level(pool, out: Path, mos, blocks, keys, srcs) -> None:
-    def jobs():
-        for key in keys:
+def _write_level(pool, out: Path, mos, blocks, keys, srcs, batch: int = 256) -> None:
+    # Batches bound the memory: Pool.imap reads its whole input ahead, which
+    # at level 13 over Nevada (16,000 tiles) held every tile's posts at once.
+    keys = list(keys)
+    for b in range(0, len(keys), batch):
+        jobs = []
+        for key in keys[b:b + batch]:
             t = heights.tile_from_mosaic(mos, blocks, key, None, srcs)
-            yield key, t.q, t.blockmax, t.tilemax, srcs
-    for key, data in pool.imap(_encode, jobs(), chunksize=4):
-        write_bytes(out / "height" / key.rel_path("vht"), data)
+            jobs.append((key, t.q, t.blockmax, t.tilemax, srcs))
+        for key, data in pool.imap(_encode, jobs, chunksize=4):
+            write_bytes(out / "height" / key.rel_path("vht"), data)
+
+
+def default_jobs() -> int:
+    """One worker per core but one, and at most one per 3 GB of RAM: each
+    worker holds its own copy of the source rasters (about 1.5 GB for Nevada)
+    and the main process holds a whole level (4 GB at level 13)."""
+    cores = max(1, (os.cpu_count() or 2) - 1)
+    try:
+        ram_gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+    except (AttributeError, ValueError, OSError):
+        return min(cores, 4)
+    return max(1, min(cores, int(ram_gb // 3) - 1))
 
 
 def log(msg: str) -> None:
@@ -182,7 +198,6 @@ def bake(cfg: dict, cfg_path: Path, out: Path, cache: sources.Cache, jobs: int, 
 
         # --- detail sim levels --------------------------------------------------
         detail_mosaics = []
-        base_m = base.q.astype(np.float64)  # noqa: F841 (kept for clarity of units below)
         for d, rect in details:
             log(f"level {rect.z} detail '{d['name']}': {rect.count} tiles")
             mos = heights.LevelMosaic(rect)
@@ -420,7 +435,8 @@ def main() -> int:
     ap.add_argument("config", type=Path)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--cache", type=Path, default=Path(os.environ.get("VIPER_TERRAIN_CACHE", Path.home() / ".cache/viper/terrain")))
-    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    ap.add_argument("--jobs", type=int, default=default_jobs(),
+                    help="worker processes (default: one per core, at most one per 3 GB of RAM)")
     ap.add_argument("--offline", action="store_true", help="never download; fail if the cache lacks a file")
     ap.add_argument("--skip-imagery", action="store_true")
     ap.add_argument("--format", type=int, choices=(1, 2), default=2,
