@@ -90,8 +90,9 @@ struct TerrainStats {
     std::uint32_t uploaded_this_frame = 0;
     std::uint64_t loads = 0;
     std::uint32_t deepest_level = 0;
-    double load_ms_mean = 0.0;         // worker time per node
-    std::uint32_t shadow_updates = 0;  // shadow caches computed this frame
+    double load_ms_mean = 0.0;               // worker time per node
+    std::uint32_t shadow_updates = 0;        // shadow caches computed this frame
+    std::uint64_t shadow_updates_total = 0;  // since start (the log samples single frames)
 };
 
 class TerrainRenderer {

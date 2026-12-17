@@ -1069,6 +1069,7 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
             if (node.sun_version != sun_version_) {
                 node.sun_version = sun_version_;
                 jobs_.push_back(shadow_job(k, node.slot));
+                ++stats_.shadow_updates_total;
             }
         }
     }
@@ -1215,6 +1216,7 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
             n.sun_version = sun_version_;
             jobs_.push_back(shadow_job(d->key, slot));
             stats_.shadow_updates = static_cast<std::uint32_t>(jobs_.size());
+            ++stats_.shadow_updates_total;
         }
         std::lock_guard lock{mutex_};
         ++loads_;
