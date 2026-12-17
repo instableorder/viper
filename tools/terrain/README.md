@@ -62,7 +62,7 @@ bake used.
 5. **Maxima.** Each tile stores 16 x 16-cell block maxima dilated by one
    block (finer levels included) and a dilated tile maximum, so rays can skip
    safely.
-6. **Imagery.** NAIP at about 4.8 m for the theatre (level 14), 1.2 m over
+6. **Imagery.** NAIP at about 2.4 m for the theatre (level 15; 4.8 m, level 14, before 2026-12-17), 1.2 m over
    the Las Vegas valley (level 16) and 0.6 m over Nellis (level 17), as
    256 x 256 JPEG tiles, plus a pyramid down to level 8. Only the needed
    overview of each NAIP file is downloaded. No colour balancing between
