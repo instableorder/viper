@@ -19,8 +19,10 @@
 #include <memory>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace sim = viper::sim;
@@ -601,26 +603,31 @@ VIPER_TEST("tracks: only scoring, ACMI, sensors and tests read Track::truth") {
     const std::vector<std::string> allowed{"engine/sim/include/viper/sim/track.hpp",
                                            "engine/sim/src/track.cpp",
                                            "game/avionics/src/radar.cpp"};
-    for (const char* top : {"engine", "game", "apps"}) {
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(root / top)) {
-            const std::string ext = entry.path().extension().string();
-            if (!entry.is_regular_file() || (ext != ".cpp" && ext != ".hpp")) {
-                continue;
+    try {
+        for (const char* top : {"engine", "game", "apps"}) {
+            for (const auto& entry : std::filesystem::recursive_directory_iterator(root / top)) {
+                const std::string ext = entry.path().extension().string();
+                if (!entry.is_regular_file() || (ext != ".cpp" && ext != ".hpp")) {
+                    continue;
+                }
+                const std::string rel = entry.path().lexically_relative(root).generic_string();
+                if (std::find(allowed.begin(), allowed.end(), rel) != allowed.end()) {
+                    continue;
+                }
+                std::ifstream in(entry.path());
+                std::stringstream text;
+                text << in.rdbuf();
+                const bool reads_truth = text.str().find(".truth") != std::string::npos ||
+                                         text.str().find("->truth") != std::string::npos;
+                if (reads_truth) {
+                    std::printf("reads Track::truth: %s\n", rel.c_str());
+                }
+                CHECK(!reads_truth);
             }
-            const std::string rel = entry.path().lexically_relative(root).generic_string();
-            if (std::find(allowed.begin(), allowed.end(), rel) != allowed.end()) {
-                continue;
-            }
-            std::ifstream in(entry.path());
-            std::stringstream text;
-            text << in.rdbuf();
-            const bool reads_truth = text.str().find(".truth") != std::string::npos ||
-                                     text.str().find("->truth") != std::string::npos;
-            if (reads_truth) {
-                std::printf("reads Track::truth: %s\n", rel.c_str());
-            }
-            CHECK(!reads_truth);
         }
+    } catch (const std::exception& e) {
+        std::printf("source walk failed: %s\n", e.what());
+        CHECK(false);
     }
 }
 
@@ -644,13 +651,17 @@ VIPER_TEST("acmi: the radar's scan and lock are written as Tacview radar propert
         w.frame(0.0, viper::flight::JetView{}, -1.0, &radar);
         w.frame(0.1, viper::flight::JetView{}, -1.0);
     }
-    std::ifstream in(path);
-    std::stringstream text;
-    text << in.rdbuf();
-    const std::string s = text.str();
+    std::string s;
+    {
+        std::ifstream in(path);
+        std::stringstream text;
+        text << in.rdbuf();
+        s = text.str();
+    }  // closed before the remove below: Windows cannot delete an open file
     CHECK(s.find(",RadarMode=3,RadarAzimuth=-12.50,RadarElevation=2.00,RadarRange=74080,"
                  "RadarHorizontalBeamwidth=2.90,RadarVerticalBeamwidth=4.40") != std::string::npos);
     CHECK(s.find(",LockedTargetMode=1,LockedTargetAzimuth=-12.50,LockedTargetElevation=2.00,"
                  "LockedTargetRange=18520\n") != std::string::npos);
-    std::filesystem::remove(path);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
 }
