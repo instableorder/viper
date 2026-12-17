@@ -1,0 +1,24 @@
+# Lift coefficient against angle of attack, Mach 1.60
+# Source: NASA TP-3355, Fox and Forrest, Supersonic Aerodynamic Characteristics of an Advanced F-16 Derivative Aircraft Configuration, 1993. https://ntrs.nasa.gov/citations/19930022544
+# Figure 30, PDF page 99. F-16C 1/15-scale model, tip AIM-9J missiles, Mach 1.60, LEF -2, TEF -2 (the report's standard supersonic flap setting), HT 0, Sref 300 ft2 full scale, moments about 0.35 c. Circle symbols (the square symbols are the report's other configuration).
+# Marker centres read by tools/fm_tables/figures.py (entry tp3355_fig30_lift in figures.json).
+alpha_deg,value,status,page
+-4.11,-0.287,figure,99
+-3.03,-0.219,figure,99
+-2.04,-0.155,figure,99
+-1.47,-0.119,figure,99
+-1.03,-0.088,figure,99
+-0.56,-0.052,figure,99
+0.47,0.016,figure,99
+0.94,0.048,figure,99
+1.45,0.083,figure,99
+1.95,0.116,figure,99
+2.45,0.154,figure,99
+2.90,0.183,figure,99
+3.41,0.219,figure,99
+3.93,0.253,figure,99
+4.93,0.319,figure,99
+5.96,0.385,figure,99
+6.94,0.450,figure,99
+7.96,0.515,figure,99
+9.93,0.641,figure,99

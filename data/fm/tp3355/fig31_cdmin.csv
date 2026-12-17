@@ -1,0 +1,9 @@
+# Minimum drag coefficient against Mach number
+# Source: NASA TP-3355, Fox and Forrest, Supersonic Aerodynamic Characteristics of an Advanced F-16 Derivative Aircraft Configuration, 1993. https://ntrs.nasa.gov/citations/19930022544
+# Figure 31, PDF page 101. F-16C 1/15-scale model, tip AIM-9J missiles, LEF -2, TEF -2, Sref 300 ft2 full scale. Circle symbols.
+# Marker centres read by tools/fm_tables/figures.py (entry tp3355_fig31_cdmin in figures.json).
+mach,value,status,page
+1.60,0.0507,figure,101
+1.80,0.0498,figure,101
+2.00,0.0486,figure,101
+2.16,0.0479,figure,101

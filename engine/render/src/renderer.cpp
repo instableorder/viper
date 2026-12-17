@@ -9,6 +9,7 @@
 #include "feature.hpp"
 #include "hud_pass.hpp"
 #include "resolve_pass.hpp"
+#include "rml_pass.hpp"
 #include "screenshot.hpp"
 #include "shader_types.hpp"
 #include "terrain_pass.hpp"
@@ -174,6 +175,7 @@ struct Renderer::Modules {
     std::string view_shot_name;
     std::unique_ptr<TerrainPass> terrain;  // null without a theatre
     std::unique_ptr<UiLayer> ui;
+    std::unique_ptr<RmlPass> rml;  // product UI (RmlUi); null if it could not start
     // The features in the order they draw (R2): adding one is one line here.
     std::vector<Feature*> features;
     std::vector<ViewState> views;            // [0] is the main view
@@ -231,6 +233,11 @@ Renderer::Renderer(platform::Window& window, platform::VulkanDevice& device,
     m_->ui = std::make_unique<UiLayer>(window_, dev_, swapchain_);
     if (!m_->ui->ok()) {
         return;
+    }
+    m_->rml = std::make_unique<RmlPass>(m_->ctx);
+    if (!m_->rml->ok()) {
+        VIPER_LOG_WARN("render", "no product UI: its GPU resources could not be created");
+        m_->rml.reset();
     }
     ok_ = true;
     VIPER_LOG_INFO("render",
@@ -297,6 +304,10 @@ Renderer::~Renderer() {
     }
     graph_.reset();
     swapchain_.destroy();
+}
+
+Rml::RenderInterface* Renderer::ui_render_interface() noexcept {
+    return m_ ? m_->rml.get() : nullptr;
 }
 
 bool Renderer::handle_event(const SDL_Event& event) {
@@ -922,7 +933,11 @@ void Renderer::end_frame(const Scene* scene, const std::array<float, 4>& clear_r
     }
 
     if (window != nullptr) {
-        // The screenshot is taken before the UI goes on top.
+        // The product UI (menus) is part of the picture; the screenshot is
+        // taken before the debug UI goes on top.
+        if (m_->rml) {
+            m_->rml->add_pass(*graph_, swap, ext);
+        }
         m_->screenshot.add_pass(*graph_, swap, ext, swapchain_.transfer_src(), frame_index_);
         std::vector<Image*> shown;
         for (std::size_t i = 1; i < m_->views.size(); ++i) {
@@ -934,6 +949,9 @@ void Renderer::end_frame(const Scene* scene, const std::array<float, 4>& clear_r
         graph_->add_pass("present", {{&swap, Use::Present}}, {});
     } else {
         m_->ui->skip();
+        if (m_->rml) {
+            m_->rml->skip();  // VR without a window image: menus in the headset come later
+        }
     }
     graph_->execute(f.cmd);
     vkEndCommandBuffer(f.cmd);

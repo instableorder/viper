@@ -1,0 +1,8 @@
+# flcs_f09_transonic_flap: Dykhoff, "Evaluation and analysis of the F-16B flight control system", MS thesis, University of Tennessee Space Institute, 1989, https://trace.tennessee.edu/bitstreams/ec878657-7e88-4756-9bb9-1f430c687e37/download, appendix A figure 5 (flight control functional block diagram), printed page 102 (PDF page 112); schedule F9 "transonic flap": trailing-edge flap command (deg, positive trailing edge down) vs qc/ps
+# status figure: break points as labelled on the plot, read from the 300 dpi page image and checked against the plot scale; status review: label hard to read in the scan, value is the best reading (see README.md)
+# qc/ps 0.787 is Mach 0.95 and 1.008 is Mach 1.05; text printed page 24: "Flaperons are programmed to 2 deg TEU in the transonic region"
+qc_over_ps,value,page,status
+0,0.0,102,figure
+0.787,0.0,102,figure
+1.008,-2.0,102,figure
+3.5,-2.0,102,figure

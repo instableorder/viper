@@ -1,0 +1,1443 @@
+{
+ "figures": [
+  {
+   "pdf": "nasa-cr-158922-vol2.pdf",
+   "source": "NASA CR-3053 volume 2 (CR-158922), Smith, Ralston and Mann, Aerodynamic Characteristics of Forebody and Nose Strakes Based on F-16 Wind Tunnel Test Experience, data base, 1979.",
+   "url": "https://ntrs.nasa.gov/citations/19790003895",
+   "pdf_page": 160,
+   "figure": "Figure 1-52(a)",
+   "conditions": "F-16 with production forebody strake Z120 (runs with nose strakes Z124, Z128 overplotted, same lift below 30 deg), Mach 0.20, LEF 25, TEF 0, HT 0, Sref 300 ft2, moments about 0.35 c.",
+   "panels": [
+    {
+     "id": "cr3053_fig1_52_lift",
+     "title": "Lift coefficient against angle of attack, Mach 0.20, leading-edge flap 25 deg",
+     "out": "data/fm/cr3053/fig1_52_lift.csv",
+     "column": "alpha_deg",
+     "x": {
+      "px": [
+       556.5,
+       650.5,
+       742.9,
+       834.6,
+       929.1,
+       1020.6,
+       1114,
+       1204.5,
+       1296.5,
+       1390.5,
+       1482,
+       1574.6,
+       1665.5,
+       1757.6,
+       1851,
+       1942,
+       2034
+      ],
+      "val": [
+       -10,
+       -5,
+       0,
+       5,
+       10,
+       15,
+       20,
+       25,
+       30,
+       35,
+       40,
+       45,
+       50,
+       55,
+       60,
+       65,
+       70
+      ],
+      "skew": [
+       -0.0044,
+       1235
+      ]
+     },
+     "y": {
+      "px": [
+       1838,
+       1752.1,
+       1662.5,
+       1492.9,
+       1404.7,
+       1317.6,
+       1231.1,
+       1141.7,
+       1054.9,
+       967,
+       878.6,
+       792,
+       702.2
+      ],
+      "val": [
+       -0.4,
+       -0.2,
+       0,
+       0.4,
+       0.6,
+       0.8,
+       1.0,
+       1.2,
+       1.4,
+       1.6,
+       1.8,
+       2.0,
+       2.2
+      ],
+      "skew": [
+       0.0065,
+       1300
+      ]
+     },
+     "area": [
+      540,
+      2040,
+      620,
+      1850
+     ],
+     "x_range": [
+      -6,
+      30
+     ],
+     "markers": {
+      "method": "blobs",
+      "box": 25,
+      "density": 0.5,
+      "area": [
+       600,
+       1500
+      ]
+     },
+     "count": 13
+    },
+    {
+     "id": "cr3053_fig1_52_cm",
+     "title": "Pitching moment coefficient (0.35 c) against lift coefficient, Mach 0.20, leading-edge flap 25 deg",
+     "out": "data/fm/cr3053/fig1_52_cm.csv",
+     "column": "cl",
+     "swap": true,
+     "decimals": [
+      3,
+      4
+     ],
+     "x": {
+      "px": [
+       2052.1,
+       2145.0,
+       2237.5,
+       2332.0,
+       2425.2,
+       2518.0,
+       2610.4,
+       2699.9,
+       2791.5,
+       2882.4,
+       2974
+      ],
+      "val": [
+       0.4,
+       0.3,
+       0.2,
+       0.1,
+       0,
+       -0.1,
+       -0.2,
+       -0.3,
+       -0.4,
+       -0.5,
+       -0.6
+      ],
+      "skew": [
+       -0.0044,
+       1235
+      ]
+     },
+     "y": {
+      "px": [
+       1838,
+       1752.1,
+       1662.5,
+       1492.9,
+       1404.7,
+       1317.6,
+       1231.1,
+       1141.7,
+       1054.9,
+       967,
+       878.6,
+       792,
+       702.2
+      ],
+      "val": [
+       -0.4,
+       -0.2,
+       0,
+       0.4,
+       0.6,
+       0.8,
+       1.0,
+       1.2,
+       1.4,
+       1.6,
+       1.8,
+       2.0,
+       2.2
+      ],
+      "skew": [
+       0.0065,
+       1300
+      ]
+     },
+     "area": [
+      2060,
+      3000,
+      620,
+      1850
+     ],
+     "x_range": [
+      -0.4,
+      0.6
+     ],
+     "markers": {
+      "method": "blobs",
+      "box": 25,
+      "density": 0.5,
+      "area": [
+       600,
+       1500
+      ]
+     },
+     "count": 7
+    }
+   ]
+  },
+  {
+   "pdf": "nasa-cr-158922-vol2.pdf",
+   "source": "NASA CR-3053 volume 2 (CR-158922), Smith, Ralston and Mann, Aerodynamic Characteristics of Forebody and Nose Strakes Based on F-16 Wind Tunnel Test Experience, data base, 1979.",
+   "url": "https://ntrs.nasa.gov/citations/19790003895",
+   "pdf_page": 572,
+   "figure": "Figure 3-78(a)",
+   "conditions": "F-16 full-scale-development configuration with forebody strake Z103 (run with nose strake Z100 overplotted), Mach 0.90, LEF 0, TEF 0, HT 0, Sref 300 ft2, moments about 0.25 c.",
+   "panels": [
+    {
+     "id": "cr3053_fig3_78_lift",
+     "title": "Lift coefficient against angle of attack, Mach 0.90",
+     "out": "data/fm/cr3053/fig3_78_lift.csv",
+     "column": "alpha_deg",
+     "x": {
+      "px": [
+       614.4,
+       787.5,
+       1134.5,
+       1308.0,
+       1482.0,
+       1655.0,
+       1829.0,
+       2005.0
+      ],
+      "val": [
+       -5,
+       0,
+       10,
+       15,
+       20,
+       25,
+       30,
+       35
+      ]
+     },
+     "y": {
+      "px": [
+       1847.5,
+       1762.3,
+       1673.4,
+       1585.0,
+       1498.4,
+       1322.4,
+       1234.6,
+       1057.6,
+       880.1,
+       703.3
+      ],
+      "val": [
+       -0.4,
+       -0.2,
+       0,
+       0.2,
+       0.4,
+       0.8,
+       1.0,
+       1.4,
+       1.8,
+       2.2
+      ]
+     },
+     "area": [
+      600,
+      2015,
+      600,
+      1860
+     ],
+     "skip": [
+      [
+       1050,
+       2015,
+       1380,
+       1560
+      ],
+      [
+       1500,
+       2015,
+       600,
+       760
+      ]
+     ],
+     "markers": {
+      "method": "blobs",
+      "box": 21,
+      "density": 0.55,
+      "area": [
+       250,
+       1500
+      ]
+     },
+     "count": 20
+    },
+    {
+     "id": "cr3053_fig3_78_cm",
+     "title": "Pitching moment coefficient (0.25 c) against lift coefficient, Mach 0.90",
+     "out": "data/fm/cr3053/fig3_78_cm.csv",
+     "column": "cl",
+     "swap": true,
+     "decimals": [
+      3,
+      4
+     ],
+     "x": {
+      "px": [
+       2022.9,
+       2111.5,
+       2197.9,
+       2284.5,
+       2542,
+       2627.5,
+       2714.5,
+       2801,
+       2889
+      ],
+      "val": [
+       0.4,
+       0.3,
+       0.2,
+       0.1,
+       -0.2,
+       -0.3,
+       -0.4,
+       -0.5,
+       -0.6
+      ]
+     },
+     "y": {
+      "px": [
+       1847.5,
+       1762.3,
+       1673.4,
+       1585.0,
+       1498.4,
+       1322.4,
+       1234.6,
+       1057.6,
+       880.1,
+       703.3
+      ],
+      "val": [
+       -0.4,
+       -0.2,
+       0,
+       0.2,
+       0.4,
+       0.8,
+       1.0,
+       1.4,
+       1.8,
+       2.2
+      ]
+     },
+     "area": [
+      2016,
+      3000,
+      600,
+      1860
+     ],
+     "markers": {
+      "method": "blobs",
+      "box": 21,
+      "density": 0.55,
+      "area": [
+       250,
+       1500
+      ]
+     },
+     "x_range": [
+      -0.4,
+      1.6
+     ],
+     "count": 10
+    }
+   ]
+  },
+  {
+   "pdf": "nasa-cr-158922-vol2.pdf",
+   "source": "NASA CR-3053 volume 2 (CR-158922), Smith, Ralston and Mann, Aerodynamic Characteristics of Forebody and Nose Strakes Based on F-16 Wind Tunnel Test Experience, data base, 1979.",
+   "url": "https://ntrs.nasa.gov/citations/19790003895",
+   "pdf_page": 574,
+   "figure": "Figure 3-78(c)",
+   "conditions": "F-16 full-scale-development configuration with forebody strake Z103 (run with nose strake Z100 overplotted), Mach 0.90, LEF 0, TEF 0, HT 0, Sref 300 ft2, moments about 0.25 c.",
+   "panels": [
+    {
+     "id": "cr3053_fig3_78_drag",
+     "title": "Drag coefficient against lift coefficient, Mach 0.90",
+     "out": "data/fm/cr3053/fig3_78_drag.csv",
+     "column": "cl",
+     "swap": true,
+     "decimals": [
+      3,
+      4
+     ],
+     "x": {
+      "px": [
+       643.9,
+       869.5,
+       982,
+       1096,
+       1208,
+       1322,
+       1435.6,
+       1548.5,
+       1660,
+       1771.5,
+       1885,
+       1999,
+       2112,
+       2226.5,
+       2339.5,
+       2452,
+       2564,
+       2677.5,
+       2791.5,
+       2905
+      ],
+      "val": [
+       0,
+       0.02,
+       0.03,
+       0.04,
+       0.05,
+       0.06,
+       0.07,
+       0.08,
+       0.09,
+       0.1,
+       0.11,
+       0.12,
+       0.13,
+       0.14,
+       0.15,
+       0.16,
+       0.17,
+       0.18,
+       0.19,
+       0.2
+      ]
+     },
+     "y": {
+      "px": [
+       1855.6,
+       1741,
+       1626.5,
+       1513.3,
+       1398.5,
+       1284,
+       1169,
+       1054.4,
+       940,
+       825.4,
+       709.4,
+       595.6,
+       482.8
+      ],
+      "val": [
+       -0.2,
+       -0.1,
+       0,
+       0.1,
+       0.2,
+       0.3,
+       0.4,
+       0.5,
+       0.6,
+       0.7,
+       0.8,
+       0.9,
+       1.0
+      ]
+     },
+     "area": [
+      630,
+      2920,
+      470,
+      1870
+     ],
+     "skip": [
+      [
+       1700,
+       2920,
+       1050,
+       1420
+      ],
+      [
+       630,
+       1500,
+       470,
+       720
+      ]
+     ],
+     "markers": {
+      "method": "blobs",
+      "box": 21,
+      "density": 0.55,
+      "area": [
+       250,
+       1500
+      ]
+     },
+     "count": 9
+    }
+   ]
+  },
+  {
+   "pdf": "nasa-cr-158922-vol2.pdf",
+   "source": "NASA CR-3053 volume 2 (CR-158922), Smith, Ralston and Mann, Aerodynamic Characteristics of Forebody and Nose Strakes Based on F-16 Wind Tunnel Test Experience, data base, 1979.",
+   "url": "https://ntrs.nasa.gov/citations/19790003895",
+   "pdf_page": 585,
+   "figure": "Figure 3-82(a)",
+   "conditions": "F-16 full-scale-development configuration with forebody strake Z103 (run with strake Z109 overplotted), Mach 1.20, LEF 0, TEF 0, HT 0, Sref 300 ft2, moments about 0.25 c.",
+   "panels": [
+    {
+     "id": "cr3053_fig3_82_lift",
+     "title": "Lift coefficient against angle of attack, Mach 1.20",
+     "out": "data/fm/cr3053/fig3_82_lift.csv",
+     "column": "alpha_deg",
+     "x": {
+      "px": [
+       676.1,
+       852.5,
+       1027.5,
+       1201.5,
+       1375,
+       1549.5,
+       1722.5,
+       1898.4
+      ],
+      "val": [
+       -5,
+       0,
+       5,
+       10,
+       15,
+       20,
+       25,
+       30
+      ]
+     },
+     "y": {
+      "px": [
+       1803,
+       1716.9,
+       1628.4,
+       1541,
+       1453.5,
+       1278,
+       1190,
+       1101,
+       1014.4,
+       838.5,
+       750.9
+      ],
+      "val": [
+       -0.4,
+       -0.2,
+       0,
+       0.2,
+       0.4,
+       0.8,
+       1.0,
+       1.2,
+       1.4,
+       1.8,
+       2.0
+      ]
+     },
+     "area": [
+      660,
+      2080,
+      570,
+      1815
+     ],
+     "skip": [
+      [
+       1100,
+       2080,
+       1330,
+       1520
+      ],
+      [
+       1500,
+       2080,
+       570,
+       760
+      ]
+     ],
+     "markers": {
+      "method": "blobs",
+      "box": 21,
+      "density": 0.55,
+      "area": [
+       250,
+       1500
+      ]
+     },
+     "count": 11
+    },
+    {
+     "id": "cr3053_fig3_82_cm",
+     "title": "Pitching moment coefficient (0.25 c) against lift coefficient, Mach 1.20",
+     "out": "data/fm/cr3053/fig3_82_cm.csv",
+     "column": "cl",
+     "swap": true,
+     "decimals": [
+      3,
+      4
+     ],
+     "x": {
+      "px": [
+       2087.6,
+       2176.5,
+       2263.9,
+       2352.4,
+       2440.6,
+       2529,
+       2617,
+       2703.1,
+       2790.5,
+       2875.5,
+       2962.6
+      ],
+      "val": [
+       0.4,
+       0.3,
+       0.2,
+       0.1,
+       0,
+       -0.1,
+       -0.2,
+       -0.3,
+       -0.4,
+       -0.5,
+       -0.6
+      ]
+     },
+     "y": {
+      "px": [
+       1803,
+       1716.9,
+       1628.4,
+       1541,
+       1453.5,
+       1278,
+       1190,
+       1101,
+       1014.4,
+       838.5,
+       750.9
+      ],
+      "val": [
+       -0.4,
+       -0.2,
+       0,
+       0.2,
+       0.4,
+       0.8,
+       1.0,
+       1.2,
+       1.4,
+       1.8,
+       2.0
+      ]
+     },
+     "area": [
+      2081,
+      3000,
+      570,
+      1815
+     ],
+     "markers": {
+      "method": "blobs",
+      "box": 21,
+      "density": 0.55,
+      "area": [
+       250,
+       1500
+      ]
+     },
+     "x_range": [
+      -0.4,
+      1.6
+     ],
+     "count": 6
+    }
+   ]
+  },
+  {
+   "pdf": "nasa-cr-158922-vol2.pdf",
+   "source": "NASA CR-3053 volume 2 (CR-158922), Smith, Ralston and Mann, Aerodynamic Characteristics of Forebody and Nose Strakes Based on F-16 Wind Tunnel Test Experience, data base, 1979.",
+   "url": "https://ntrs.nasa.gov/citations/19790003895",
+   "pdf_page": 587,
+   "figure": "Figure 3-82(c)",
+   "conditions": "F-16 full-scale-development configuration with forebody strake Z103 (run with strake Z109 overplotted), Mach 1.20, LEF 0, TEF 0, HT 0, Sref 300 ft2, moments about 0.25 c.",
+   "panels": [
+    {
+     "id": "cr3053_fig3_82_drag",
+     "title": "Drag coefficient against lift coefficient, Mach 1.20",
+     "out": "data/fm/cr3053/fig3_82_drag.csv",
+     "column": "cl",
+     "swap": true,
+     "decimals": [
+      3,
+      4
+     ],
+     "x": {
+      "px": [
+       622.4,
+       848,
+       962.4,
+       1075.5,
+       1187.4,
+       1300.5,
+       1414.9,
+       1529.9,
+       1642.5,
+       1756.8,
+       1870.5,
+       1983.6,
+       2095.6,
+       2210,
+       2324.5,
+       2438.5,
+       2551.5,
+       2665,
+       2777.6,
+       2890.1
+      ],
+      "val": [
+       0,
+       0.02,
+       0.03,
+       0.04,
+       0.05,
+       0.06,
+       0.07,
+       0.08,
+       0.09,
+       0.1,
+       0.11,
+       0.12,
+       0.13,
+       0.14,
+       0.15,
+       0.16,
+       0.17,
+       0.18,
+       0.19,
+       0.2
+      ]
+     },
+     "y": {
+      "px": [
+       1947.1,
+       1832.4,
+       1718.5,
+       1606.1,
+       1491.5,
+       1377,
+       1264,
+       1150.5,
+       1036.5,
+       920.9,
+       807.1,
+       692.6,
+       579.4
+      ],
+      "val": [
+       -0.2,
+       -0.1,
+       0,
+       0.1,
+       0.2,
+       0.3,
+       0.4,
+       0.5,
+       0.6,
+       0.7,
+       0.8,
+       0.9,
+       1.0
+      ]
+     },
+     "area": [
+      610,
+      2900,
+      560,
+      1960
+     ],
+     "skip": [
+      [
+       1700,
+       2900,
+       1150,
+       1500
+      ],
+      [
+       610,
+       1500,
+       560,
+       800
+      ]
+     ],
+     "markers": {
+      "method": "blobs",
+      "box": 21,
+      "density": 0.55,
+      "area": [
+       250,
+       1500
+      ]
+     },
+     "count": 12
+    }
+   ]
+  },
+  {
+   "pdf": "nasa-tp-3355.pdf",
+   "source": "NASA TP-3355, Fox and Forrest, Supersonic Aerodynamic Characteristics of an Advanced F-16 Derivative Aircraft Configuration, 1993.",
+   "url": "https://ntrs.nasa.gov/citations/19930022544",
+   "pdf_page": 99,
+   "figure": "Figure 30",
+   "conditions": "F-16C 1/15-scale model, tip AIM-9J missiles, Mach 1.60, LEF -2, TEF -2 (the report's standard supersonic flap setting), HT 0, Sref 300 ft2 full scale, moments about 0.35 c. Circle symbols (the square symbols are the report's other configuration).",
+   "panels": [
+    {
+     "id": "tp3355_fig30_lift",
+     "title": "Lift coefficient against angle of attack, Mach 1.60",
+     "out": "data/fm/tp3355/fig30_lift.csv",
+     "column": "alpha_deg",
+     "swap": true,
+     "x": {
+      "px": [
+       494.9,
+       637.2,
+       779.9,
+       920.9,
+       1065.0,
+       1206.5,
+       1346.0,
+       1489.4,
+       1631.5,
+       1773.9,
+       1916.5,
+       2060.5,
+       2201.0
+      ],
+      "val": [
+       -0.4,
+       -0.3,
+       -0.2,
+       -0.1,
+       0.0,
+       0.1,
+       0.2,
+       0.3,
+       0.4,
+       0.5,
+       0.6,
+       0.7,
+       0.8
+      ],
+      "skew": [
+       -0.0103,
+       2020
+      ]
+     },
+     "y": {
+      "px": [
+       1525.6,
+       1667.3,
+       1806.6,
+       1946.5,
+       2088.4,
+       2228.1,
+       2368.4,
+       2510.6
+      ],
+      "val": [
+       20,
+       16,
+       12,
+       8,
+       4,
+       0,
+       -4,
+       -8
+      ],
+      "skew": [
+       0.007,
+       860
+      ]
+     },
+     "area": [
+      480,
+      2230,
+      1535,
+      2530
+     ],
+     "guide": [
+      [
+       -4.0,
+       -0.282
+      ],
+      [
+       0.25,
+       0.0
+      ],
+      [
+       10.0,
+       0.645
+      ]
+     ],
+     "tol": 0.012,
+     "markers": {
+      "method": "holes",
+      "size": [
+       14,
+       34
+      ]
+     },
+     "count": 19
+    },
+    {
+     "id": "tp3355_fig30_cm",
+     "title": "Pitching moment coefficient (0.35 c) against lift coefficient, Mach 1.60",
+     "out": "data/fm/tp3355/fig30_cm.csv",
+     "column": "cl",
+     "decimals": [
+      3,
+      4
+     ],
+     "x": {
+      "px": [
+       506.4,
+       649.5,
+       792.0,
+       933.8,
+       1077.0,
+       1218.8,
+       1359.7,
+       1503.2,
+       1645.2,
+       1788.0,
+       1930.2,
+       2073.7,
+       2216.5
+      ],
+      "val": [
+       -0.4,
+       -0.3,
+       -0.2,
+       -0.1,
+       0.0,
+       0.1,
+       0.2,
+       0.3,
+       0.4,
+       0.5,
+       0.6,
+       0.7,
+       0.8
+      ],
+      "skew": [
+       -0.0103,
+       902
+      ]
+     },
+     "y": {
+      "px": [
+       404.5,
+       545.2,
+       686.8,
+       824.2,
+       964.5,
+       1107.6,
+       1246.4
+      ],
+      "val": [
+       0.12,
+       0.08,
+       0.04,
+       0,
+       -0.04,
+       -0.08,
+       -0.12
+      ],
+      "skew": [
+       0.007,
+       860
+      ]
+     },
+     "area": [
+      480,
+      2230,
+      390,
+      1420
+     ],
+     "guide": [
+      [
+       -0.3,
+       0.077
+      ],
+      [
+       -0.1,
+       0.03
+      ],
+      [
+       0.0,
+       0.0075
+      ],
+      [
+       0.6,
+       -0.151
+      ]
+     ],
+     "tol": 0.004,
+     "markers": {
+      "method": "holes",
+      "size": [
+       14,
+       34
+      ]
+     },
+     "drop": [
+      [
+       0.027,
+       0.0044
+      ]
+     ],
+     "count": 15
+    }
+   ]
+  },
+  {
+   "pdf": "nasa-tp-3355.pdf",
+   "source": "NASA TP-3355, Fox and Forrest, Supersonic Aerodynamic Characteristics of an Advanced F-16 Derivative Aircraft Configuration, 1993.",
+   "url": "https://ntrs.nasa.gov/citations/19930022544",
+   "pdf_page": 100,
+   "figure": "Figure 30 (concluded)",
+   "conditions": "F-16C 1/15-scale model, tip AIM-9J missiles, Mach 1.60, LEF -2, TEF -2 (the report's standard supersonic flap setting), HT 0, Sref 300 ft2 full scale, moments about 0.35 c. Circle symbols (the square symbols are the report's other configuration).",
+   "panels": [
+    {
+     "id": "tp3355_fig30_drag",
+     "title": "Drag coefficient against lift coefficient, Mach 1.60",
+     "out": "data/fm/tp3355/fig30_drag.csv",
+     "column": "cl",
+     "decimals": [
+      3,
+      4
+     ],
+     "x": {
+      "px": [
+       501.1,
+       646.5,
+       790.0,
+       932.5,
+       1070.5,
+       1212.8,
+       1355.0,
+       1494.0,
+       1641.0,
+       1782.2,
+       1924.7,
+       2065.7,
+       2211.3
+      ],
+      "val": [
+       -0.4,
+       -0.3,
+       -0.2,
+       -0.1,
+       0.0,
+       0.1,
+       0.2,
+       0.3,
+       0.4,
+       0.5,
+       0.6,
+       0.7,
+       0.8
+      ],
+      "skew": [
+       0.00915,
+       1870
+      ]
+     },
+     "y": {
+      "px": [
+       2574.9,
+       2435.1,
+       2295.0,
+       2154.6,
+       2016.7,
+       1877.0,
+       1736.0,
+       1452.8,
+       1313.4,
+       1171.2
+      ],
+      "val": [
+       0,
+       0.02,
+       0.04,
+       0.06,
+       0.08,
+       0.1,
+       0.12,
+       0.16,
+       0.18,
+       0.2
+      ],
+      "skew": [
+       -0.0096,
+       860
+      ]
+     },
+     "area": [
+      480,
+      2230,
+      1160,
+      2590
+     ],
+     "guide": [
+      [
+       -0.3,
+       0.077
+      ],
+      [
+       -0.2,
+       0.063
+      ],
+      [
+       -0.1,
+       0.054
+      ],
+      [
+       0.0,
+       0.051
+      ],
+      [
+       0.1,
+       0.053
+      ],
+      [
+       0.2,
+       0.059
+      ],
+      [
+       0.3,
+       0.07
+      ],
+      [
+       0.4,
+       0.087
+      ],
+      [
+       0.5,
+       0.11
+      ],
+      [
+       0.6,
+       0.138
+      ],
+      [
+       0.7,
+       0.172
+      ],
+      [
+       0.8,
+       0.212
+      ]
+     ],
+     "tol": 0.005,
+     "markers": {
+      "method": "holes",
+      "size": [
+       14,
+       34
+      ]
+     },
+     "count": 20
+    }
+   ]
+  },
+  {
+   "pdf": "nasa-tp-3355.pdf",
+   "source": "NASA TP-3355, Fox and Forrest, Supersonic Aerodynamic Characteristics of an Advanced F-16 Derivative Aircraft Configuration, 1993.",
+   "url": "https://ntrs.nasa.gov/citations/19930022544",
+   "pdf_page": 101,
+   "figure": "Figure 31",
+   "conditions": "F-16C 1/15-scale model, tip AIM-9J missiles, LEF -2, TEF -2, Sref 300 ft2 full scale. Circle symbols.",
+   "panels": [
+    {
+     "id": "tp3355_fig31_cla",
+     "title": "Lift-curve slope per degree against Mach number",
+     "out": "data/fm/tp3355/fig31_cla.csv",
+     "column": "mach",
+     "decimals": [
+      2,
+      4
+     ],
+     "x": {
+      "px": [
+       641.9,
+       784.4,
+       926.6,
+       1069.2,
+       1211.3,
+       1353.7,
+       1495.8,
+       1638.0,
+       1780.3
+      ],
+      "val": [
+       1.5,
+       1.6,
+       1.7,
+       1.8,
+       1.9,
+       2.0,
+       2.1,
+       2.2,
+       2.3
+      ]
+     },
+     "y": {
+      "px": [
+       604.8,
+       743.2,
+       883.1,
+       1023.4,
+       1164.2,
+       1303.2
+      ],
+      "val": [
+       0.07,
+       0.06,
+       0.05,
+       0.04,
+       0.03,
+       0.02
+      ]
+     },
+     "area": [
+      600,
+      1800,
+      560,
+      1310
+     ],
+     "guide": [
+      [
+       1.6,
+       0.068
+      ],
+      [
+       2.16,
+       0.048
+      ]
+     ],
+     "tol": 0.004,
+     "markers": {
+      "method": "circles",
+      "radius": [
+       8,
+       15
+      ],
+      "votes": 22
+     },
+     "count": 4
+    },
+    {
+     "id": "tp3355_fig31_ldmax",
+     "title": "Maximum lift-to-drag ratio against Mach number",
+     "out": "data/fm/tp3355/fig31_ldmax.csv",
+     "column": "mach",
+     "decimals": [
+      2,
+      2
+     ],
+     "x": {
+      "px": [
+       641.9,
+       784.4,
+       926.6,
+       1069.2,
+       1211.3,
+       1353.7,
+       1495.8,
+       1638.0,
+       1780.3
+      ],
+      "val": [
+       1.5,
+       1.6,
+       1.7,
+       1.8,
+       1.9,
+       2.0,
+       2.1,
+       2.2,
+       2.3
+      ]
+     },
+     "y": {
+      "px": [
+       1303.2,
+       1441.2,
+       1579.7,
+       1721.5
+      ],
+      "val": [
+       6,
+       5,
+       4,
+       3
+      ]
+     },
+     "area": [
+      600,
+      1800,
+      1310,
+      1720
+     ],
+     "guide": [
+      [
+       1.6,
+       4.6
+      ],
+      [
+       2.16,
+       4.0
+      ]
+     ],
+     "tol": 0.25,
+     "markers": {
+      "method": "circles",
+      "radius": [
+       8,
+       15
+      ],
+      "votes": 22
+     },
+     "count": 4
+    },
+    {
+     "id": "tp3355_fig31_cdmin",
+     "title": "Minimum drag coefficient against Mach number",
+     "out": "data/fm/tp3355/fig31_cdmin.csv",
+     "column": "mach",
+     "decimals": [
+      2,
+      4
+     ],
+     "x": {
+      "px": [
+       641.9,
+       784.4,
+       926.6,
+       1069.2,
+       1211.3,
+       1353.7,
+       1495.8,
+       1638.0,
+       1780.3
+      ],
+      "val": [
+       1.5,
+       1.6,
+       1.7,
+       1.8,
+       1.9,
+       2.0,
+       2.1,
+       2.2,
+       2.3
+      ]
+     },
+     "y": {
+      "px": [
+       1721.5,
+       2001.4,
+       2143.1,
+       2283.9,
+       2425.2,
+       2568.0
+      ],
+      "val": [
+       0.06,
+       0.04,
+       0.03,
+       0.02,
+       0.01,
+       0
+      ]
+     },
+     "area": [
+      600,
+      1800,
+      1722,
+      2580
+     ],
+     "guide": [
+      [
+       1.6,
+       0.051
+      ],
+      [
+       2.16,
+       0.048
+      ]
+     ],
+     "tol": 0.006,
+     "markers": {
+      "method": "circles",
+      "radius": [
+       8,
+       15
+      ],
+      "votes": 22
+     },
+     "count": 4
+    }
+   ]
+  }
+ ]
+}

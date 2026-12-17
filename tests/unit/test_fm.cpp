@@ -5,11 +5,16 @@
 
 #include <viper/fm/atmosphere.hpp>
 #include <viper/fm/f16.hpp>
+#include <viper/fm/f16_gear.hpp>
 #include <viper/fm/table.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <limits>
+#include <memory>
+#include <span>
 
 using namespace viper;
 using namespace viper::fmtest;
@@ -31,6 +36,9 @@ struct Flight {
     void step() {
         jet.step(c, ground, atm);
         fd = jet.flight_data(atm);
+    }
+    bool place_ok() {
+        return jet.place_in_air(kNellisLat, kNellisLon, 3000.0, 0.0, 200.0, atm, 0.5);
     }
 };
 
@@ -97,6 +105,64 @@ VIPER_TEST("fm: trimmed flight holds trim (sea level)") {
 // TP-1538 figure 25 (printed p. 128): maximum roll rate in a 360 deg roll
 // from 1 g flight at 9144 m, control system A, roll-control-limited curves.
 // Reference: the mean of the SM = 0.02 and -0.04 curves read from the figure.
+// Supersonic, where schedule F2 turns the angle-of-attack feedback around
+// (the airframe is stable there): trimmed flight stays trimmed, and a stick
+// pulse dies out.
+// The gain schedules read from the thesis diagram against the values printed
+// in table 7 of NASA CR-172354 (F-16A, sea level, Mach 0.6, 0.9 and 1.2).
+VIPER_TEST("fm: gain schedules match NASA CR-172354 table 7") {
+    const auto data = fm::F16Data::load(data_fm());
+    const fm::F16FlcsData& k = *data->flcs;
+    struct Row {
+        double mach, f2, f3, f7, f8, f10;
+    };
+    const Row rows[] = {{0.6, 0.50, 0.728, 0.0934, 0.50, 0.25},
+                        {0.9, 0.322, 0.3395, 0.5446, 0.50, 0.25},
+                        {1.2, -0.536, 0.0835, 1.0, 0.50, 0.50}};
+    const double ps = fm::isa(0.0, 0.0).pressure;
+    for (const Row& r : rows) {
+        const double m2 = r.mach * r.mach;
+        // Impact pressure over static pressure: isentropic below Mach 1,
+        // Rayleigh pitot formula above (computed by repeated products).
+        double ratio = 0.0;
+        if (r.mach <= 1.0) {
+            const double b = 1.0 + 0.2 * m2;
+            ratio = b * b * b * std::sqrt(b) - 1.0;
+        } else {
+            const double a = 1.2 * m2;
+            const double c = 6.0 / (7.0 * m2 - 1.0);
+            ratio = a * a * a * std::sqrt(a) * c * c * std::sqrt(c) - 1.0;
+        }
+        const double qc_psf = ratio * ps / 47.880259;
+        CHECK(near(k.static_gain(ratio), r.f2, 0.02));
+        CHECK(near(k.pitch_loop_gain(qc_psf), r.f3, 0.02));
+        CHECK(near(k.turn_coordination(ratio), r.f7, 0.02));
+        CHECK(near(k.yaw_gain(ratio), r.f8, 0.005));
+        CHECK(near(k.roll_tail_ratio(ratio), r.f10, 0.005));
+    }
+}
+
+VIPER_TEST("fm: trimmed flight holds trim (Mach 1.4)") {
+    Flight f;
+    const double tas = 1.4 * fm::isa(11000.0, 0.0).sound_speed;
+    CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 11000.0, 0.0, tas, f.atm, 0.5));
+    f.sync();
+    f.c.gear_down = false;
+    f.c.throttle = f.jet.trim_throttle();
+    const double a0 = f.fd.alpha_deg;
+    double worst = 0.0;
+    for (int i = 0; i < 400 * 12; ++i) {
+        f.c.pitch = (i >= 400 * 2 && i < 400 * 3) ? 0.3 : 0.0;
+        f.step();
+        if (i >= 400 * 8) {
+            worst = std::max(worst, std::abs(f.fd.nz - 1.0));
+        }
+    }
+    std::printf("  Mach 1.4 trim: alpha %.2f -> %.2f, nz error after the pulse %.3f\n", a0,
+                f.fd.alpha_deg, worst);
+    CHECK(worst < 0.1);
+}
+
 VIPER_TEST("fm: roll rate vs TP-1538 figure 25") {
     const double alphas[] = {10.0, 15.0, 20.0};
     const double ref[] = {162.0, 129.0, 113.0};
@@ -104,7 +170,8 @@ VIPER_TEST("fm: roll rate vs TP-1538 figure 25") {
         Flight f;
         const double tas = tas_for_alpha(f, 9144.0, alphas[k], 0.5);
         CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 9144.0, 0.0, tas, f.atm, 0.5));
-        f.jet.set_roll_feedforward(false);  // system A exactly as published
+        f.jet.set_roll_feedforward(false);  // system A exactly as published:
+        f.jet.set_roll_limit(false);        // no feed-forward, no F-16A/B roll limit
         f.c.gear_down = false;
         f.c.throttle = f.jet.trim_throttle();
         f.c.roll = 1.0;
@@ -120,8 +187,8 @@ VIPER_TEST("fm: roll rate vs TP-1538 figure 25") {
     }
 }
 
-// Full lateral stick: about 308 deg/s (the figure 64(b) command limit and the
-// Phase 1 target), reached with the estimated roll feed-forward
+// Full lateral stick: about 324 deg/s (the roll command limit of the F-16A/B,
+// Dykhoff 1989), reached with the estimated roll feed-forward
 // (data/fm/estimated/flcs_roll_feedforward.csv). Within 10% at medium and
 // high altitude and speed.
 VIPER_TEST("fm: full-stick roll rate") {
@@ -140,9 +207,61 @@ VIPER_TEST("fm: full-stick roll rate") {
             f.step();
             pmax = std::max(pmax, f.fd.rates_dps.x);
         }
-        std::printf("  full-stick roll rate at %.0f KTAS, %.0f m: %.1f deg/s (target 308)\n", k.kt,
+        std::printf("  full-stick roll rate at %.0f KTAS, %.0f m: %.1f deg/s (target 324)\n", k.kt,
                     k.alt, pmax);
-        CHECK(near(pmax, 308.0, 0.1 * 308.0));
+        CHECK(near(pmax, 324.0, 0.1 * 324.0));
+    }
+}
+
+// Engine tables from the cycle model (tools/fm_engine, DR-44): corrected
+// thrust and fuel flow times the pressure ratio and the deck ratio, the
+// effect of air temperature, and the fuel per unit thrust of an afterburning
+// turbofan.
+VIPER_TEST("fm: engine tables") {
+    const auto data = std::make_shared<const fm::F16EngineData>(data_fm());
+    fm::F16Engine e{data};
+    e.reset(1.0);
+    // Sea level, standard day: theta = delta = 1.
+    const fm::Air sl = fm::isa(0.0);
+    CHECK(near(e.thrust(0.0, 0.0), data->max(0.0, 1.0) * data->ratio_max(0.0, 0.0), 1e-6));
+    CHECK(near(e.thrust(0.9, 0.0, sl), e.thrust(0.9, 0.0), 1e-9));
+    // Any altitude: the table at that air temperature times the pressure ratio.
+    const fm::Air hi = fm::isa(10000.0);
+    const double theta = hi.temperature / fm::kSeaLevelTemperature;
+    const double delta = hi.pressure / fm::kSeaLevelPressure;
+    CHECK(near(e.thrust(1.55, 10000.0),
+               data->max(1.55, theta) * delta * data->ratio_max(1.55, 10000.0), 1e-6));
+    CHECK(near(e.fuel_flow(1.55, 10000.0),
+               data->fuel_max(1.55, theta) * delta * data->ratio_max(1.55, 10000.0), 1e-9));
+    // In the stratosphere (constant temperature) thrust follows air pressure.
+    const double p_ratio = fm::isa(18000.0).pressure / fm::isa(16000.0).pressure;
+    CHECK(near(e.thrust(1.2, 18000.0), p_ratio * e.thrust(1.2, 16000.0), 1e-6));
+    // Fuel per unit thrust at sea level static, lb/(lbf h).
+    const double lit = e.fuel_flow(0.0, 0.0) * 3600.0 * fm::kG0 / e.thrust(0.0, 0.0);
+    e.reset(fm::F16Engine::kMilitaryThrottle);
+    const double dry = e.fuel_flow(0.0, 0.0) * 3600.0 * fm::kG0 / e.thrust(0.0, 0.0);
+    std::printf("  fuel per thrust at sea level static: %.3f dry, %.3f lit, lb/(lbf h)\n", dry,
+                lit);
+    CHECK(dry > 0.6 && dry < 0.9);
+    CHECK(lit > 1.7 && lit < 2.2);
+    // A hot day costs thrust, a cold day does not add any at sea level static
+    // (the fan is already at its design corrected airflow; density adds none
+    // because pressure is the same).
+    const double std_day = e.thrust(0.3, 0.0);
+    const double hot = e.thrust(0.3, 0.0, fm::isa(0.0, 30.0));
+    const double cold = e.thrust(0.0, 0.0, fm::isa(0.0, -30.0));
+    std::printf("  military thrust at sea level, Mach 0.3: %.0f N, at +30 K %.0f N (%.1f %%)\n",
+                std_day, hot, 100.0 * (hot / std_day - 1.0));
+    CHECK(hot < 0.95 * std_day && hot > 0.6 * std_day);
+    CHECK(cold > 0.9 * e.thrust(0.0, 0.0) && cold < 1.25 * e.thrust(0.0, 0.0));
+    // The afterburner always adds thrust, and thrust falls with air temperature
+    // at full afterburner.
+    for (int k = 0; k <= 25; ++k) {
+        const double mach = 0.1 * k;
+        for (int j = 0; j < 22; ++j) {
+            const double th = 0.70 + 0.02 * j;
+            CHECK(data->max(mach, th) > data->mil(mach, th));
+        }
     }
 }
 
@@ -179,8 +298,10 @@ VIPER_TEST("fm: sustained 9 g turn") {
 }
 
 VIPER_TEST("fm: alpha limit in 1 g deceleration") {
-    // TP-1538 appendix A: alpha limit in 1 g flight of about 25 deg. The pilot
-    // holds altitude at idle until the stick is fully aft.
+    // Alpha limit in 1 g flight of about 25 deg: with the limiter thresholds
+    // of the F-16A/B diagram (15.8 and 20.7 deg; TP-1538 has 15.0 and 20.4)
+    // full aft stick settles at 25.6 deg. The pilot holds altitude at idle
+    // until the stick is fully aft.
     Flight f;
     CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 9144.0, 0.0, 160.0, f.atm, 0.5));
     f.sync();
@@ -197,7 +318,7 @@ VIPER_TEST("fm: alpha limit in 1 g deceleration") {
     std::printf("  1 g deceleration: max alpha %.2f deg, final %.1f m/s, stick %.2f\n", amax,
                 f.fd.tas, f.c.pitch);
     CHECK(amax > 22.0);
-    CHECK(amax <= 26.0);
+    CHECK(amax <= 26.5);
 }
 
 // AFMAN 11-2F-16 V3: final approach on speed at 11 deg AoA. With a light
@@ -246,7 +367,7 @@ VIPER_TEST("fm: afterburner take-off") {
     for (int i = 0; i < 400 * 40 && f.fd.altitude < kNellisElevation + 150.0; ++i) {
         if (f.fd.cas > 150.0 * kKt) {
             const double want = 12.0 / kDeg;  // rotate to 12 deg pitch and hold
-            f.c.pitch = std::clamp(2.5 * (want - f.fd.pitch) - 0.02 * f.fd.rates_dps.y, -0.2, 0.6);
+            f.c.pitch = std::clamp(4.0 * (want - f.fd.pitch) - 0.03 * f.fd.rates_dps.y, -0.2, 1.0);
         }
         f.c.yaw = std::clamp(-3.0 * wrap_pi(f.fd.heading - kRunwayHeading), -1.0, 1.0);
         f.step();
@@ -271,20 +392,30 @@ VIPER_TEST("fm: afterburner take-off") {
     CHECK(f.fd.altitude > kNellisElevation + 100.0);
 }
 
+// Slow-flight gains of the F-16A/B (Dykhoff 1989, data/fm/dykhoff1989): with
+// the gear handle down the stick commands pitch rate below 10 deg angle of
+// attack, so neutral stick holds the attitude.
 VIPER_TEST("fm: gear-down law holds the attitude and drops the flaps") {
     Flight f;
-    CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 1500.0, 0.0, 85.0, f.atm, 0.3));
+    CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 1500.0, 0.0, 100.0, f.atm, 0.3));
     f.sync();
     f.c.gear_down = true;
-    f.c.throttle = f.jet.trim_throttle();
-    for (int i = 0; i < 400 * 3; ++i) {  // gear handle down: law blends in, flaps run
-        f.c.pitch = 0.0;
+    f.c.throttle = f.jet.trim_throttle() + 0.1;
+    for (int i = 0; i < 400 * 3; ++i) {
         f.step();
     }
-    CHECK(std::abs(f.jet.surfaces().dtef - 20.0) < 1e-6);
+    // Flap command rate 5 deg/s: on the way after 3 s, down after 30 s (the
+    // gains fade over an 8 s lag).
+    CHECK(f.jet.surfaces().dtef > 12.0 && f.jet.surfaces().dtef < 16.0);
+    for (int i = 0; i < 400 * 27; ++i) {
+        f.c.pitch = pitch_for_gamma(f.fd, 0.0);
+        f.step();
+    }
+    CHECK(std::abs(f.jet.surfaces().dtef - 20.0) < 1e-3);
+    CHECK(f.fd.alpha_deg < 9.0);
     // A one-second pull, then neutral stick: the nose stops and stays.
     for (int i = 0; i < 400; ++i) {
-        f.c.pitch = 0.3;
+        f.c.pitch = 0.4;  // 10 lb of the 25 lb full stick: 2.26 g of command = 4.5 deg/s
         f.step();
     }
     const double q_pull = f.fd.rates_dps.y;
@@ -298,9 +429,330 @@ VIPER_TEST("fm: gear-down law holds the attitude and drops the flaps") {
     }
     std::printf("  gear-down: pull %.1f deg/s, pitch %.1f -> %.1f deg 2 s after release\n", q_pull,
                 pitch_1s, f.fd.pitch * kDeg);
-    CHECK(q_pull > 2.0);
-    CHECK(std::abs(f.fd.rates_dps.y) < 0.5);
-    CHECK(std::abs(f.fd.pitch * kDeg - pitch_1s) < 1.0);
+    CHECK(near(q_pull, 4.5, 0.8));
+    CHECK(std::abs(f.fd.rates_dps.y) < 0.3);
+    CHECK(std::abs(f.fd.pitch * kDeg - pitch_1s) < 0.5);
+}
+
+// Dykhoff 1989, printed pages 39-40 (flight test, gear down): trimmed at
+// 135 KIAS / 11 deg angle of attack, it took 14 lb of aft stick to hold
+// 110 KIAS / 18 deg. Above 10 deg the law feeds back angle of attack.
+VIPER_TEST("fm: gear-down stick force at 18 deg angle of attack") {
+    // Stick force for a pitch command in g units, published gradient (lb).
+    auto force_for = [](double g) {
+        const double a = std::abs(g);
+        const double lb = a < 0.4427 ? 1.75 + 9.6 * a : 6.0 + (a - 0.4427) * (g > 0 ? 2.2 : 2.8);
+        return g >= 0.0 ? lb : -lb;
+    };
+    double force_lb[2] = {};
+    const double alphas[2] = {11.0, 18.0};
+    for (int k = 0; k < 2; ++k) {
+        Flight f;
+        const double tas = tas_for_alpha(f, 2700.0, alphas[k], 0.3);
+        CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 2700.0, 0.0, tas, f.atm, 0.3));
+        f.sync();
+        f.c.gear_down = true;
+        f.c.throttle = f.jet.trim_throttle() + 0.1;
+        // Hold the angle of attack with the stick at a fixed throttle: a
+        // pitch command with an integral, because the law needs a held force
+        // above 10 deg. The path is left alone and swings slowly (phugoid),
+        // so the force is the mean of the last 60 s.
+        double held = 0.0, sum = 0.0, alpha_sum = 0.0;
+        const int n = 400 * 150, n_mean = 400 * 60;
+        for (int i = 0; i < n; ++i) {
+            const double err = alphas[k] - f.fd.alpha_deg;
+            held = std::clamp(held + 0.3 * err * fm::F16::kStep, -2.0, 8.0);
+            // Full stick is the force for maximum command: 25 lb aft, 17 lb forward.
+            const double lb = std::clamp(force_for(held + 0.6 * err), -17.0, 25.0);
+            f.c.pitch = lb >= 0.0 ? lb / 25.0 : lb / 17.0;
+            f.step();
+            if (i >= n - n_mean) {
+                sum += lb;
+                alpha_sum += f.fd.alpha_deg;
+            }
+        }
+        force_lb[k] = sum / n_mean;
+        std::printf("  gear down, alpha %.1f at about %.0f KCAS: %.1f lb aft stick\n",
+                    alpha_sum / n_mean, f.fd.cas / kKt, force_lb[k]);
+        CHECK(near(alpha_sum / n_mean, alphas[k], 0.5));
+    }
+    // The test pilot had trimmed the 11 deg force away (about 0.1 g of trim,
+    // 1 lb on the 9.6 lb/g part of the gradient).
+    CHECK(std::abs(force_lb[0]) < 4.0);
+    CHECK(near(force_lb[1], 14.0, 3.0));
+}
+
+// Flap schedules of Dykhoff 1989: trailing-edge flaps 20 deg below 240 KCAS
+// with the gear handle down, none at 370 KCAS, linear in impact pressure
+// between; 2 deg up above Mach 1.05; leading-edge flap limit -2 deg above
+// 15,000 ft; the two-part leading-edge flap schedule of figure 7.
+VIPER_TEST("fm: flap schedules") {
+    const fm::F16Flcs flcs(data_fm(), fm::F16::kStep);
+    const double ps = 101325.0;
+    auto qbar_at_kcas = [&](double kcas) {
+        const double m = kcas * kKt / 340.294;
+        return 0.7 * ps * m * m;
+    };
+    CHECK(near(flcs.tef_command(qbar_at_kcas(150.0), ps, true), 20.0, 1e-9));
+    CHECK(near(flcs.tef_command(qbar_at_kcas(240.0), ps, true), 20.0, 0.15));
+    CHECK(near(flcs.tef_command(qbar_at_kcas(305.0), ps, true), 11.3, 0.5));
+    CHECK(near(flcs.tef_command(qbar_at_kcas(370.0), ps, true), 0.0, 0.15));
+    CHECK(flcs.tef_command(qbar_at_kcas(240.0), ps, false) == 0.0);
+    CHECK(flcs.tef_command(0.7 * ps * 0.9 * 0.9, ps, false) == 0.0);
+    CHECK(near(flcs.tef_command(0.7 * ps * 1.0 * 1.0, ps, false), -1.0, 0.1));
+    CHECK(near(flcs.tef_command(0.7 * ps * 1.2 * 1.2, ps, false), -2.0, 1e-9));
+    CHECK(flcs.lef_min(101325.0) == 0.0);
+    CHECK(near(flcs.lef_min(fm::isa(3810.0, 0.0).pressure), -1.0, 0.05));  // 12,500 ft
+    CHECK(flcs.lef_min(fm::isa(6000.0, 0.0).pressure) == -2.0);
+    // Leading-edge flap schedule, figure 7: part 1 on its Mach 0.8 line at
+    // 22,000 ft, the steeper part 2 at sea level and low speed, 25 deg at
+    // most, and -2 deg fixed above 20,000 ft at Mach 1 or more.
+    const double ps22 = fm::isa(22000.0 * 0.3048, 0.0).pressure;
+    CHECK(near(flcs.lef_steady(10.0, 0.7 * ps22 * 0.64, ps22), 1.38 * (10.0 - 3.44), 0.05));
+    CHECK(near(flcs.lef_steady(10.0, 0.7 * ps * 0.04, ps), 2.52 * (10.0 - 2.51), 0.05));
+    CHECK(near(flcs.lef_steady(6.0, 0.7 * ps * 0.36, ps), 2.52 * (6.0 - 2.51), 0.05));
+    CHECK(flcs.lef_steady(20.0, 0.7 * ps * 0.04, ps) == 25.0);
+    CHECK(flcs.lef_steady(1.0, 0.7 * ps * 0.64, ps) == 0.0);
+    const double ps25 = fm::isa(25000.0 * 0.3048, 0.0).pressure;
+    CHECK(flcs.lef_steady(12.0, 0.7 * ps25 * 1.21, ps25) == -2.0);
+    CHECK(flcs.lef_steady(12.0, 0.7 * ps25 * 0.81, ps25) > 5.0);
+}
+
+// Roll command limit, flaperon limits and pedal fade of the F-16A/B
+// (Dykhoff 1989): 324 deg/s with cruise gains, less at low impact pressure,
+// above 15 deg angle of attack and with the tail trailing edge down, never
+// under 80 deg/s; 167 deg/s with the gear handle down. With the flaps at 20
+// deg only the up-going flaperon answers a roll command. The pedals lose
+// their authority between 14 and 26 deg angle of attack.
+VIPER_TEST("fm: roll command limit, flaperons, pedal fade") {
+    fm::F16Flcs flcs(data_fm(), fm::F16::kStep);
+    const double psf = 47.88025898;
+    CHECK(near(flcs.roll_limit(400.0 * psf, 2.0, -1.0, false), 324.0, 1e-9));
+    CHECK(near(flcs.roll_limit(119.3 * psf, 2.0, -1.0, false), 324.0 - 55.0, 1e-6));
+    CHECK(near(flcs.roll_limit(400.0 * psf, 20.0, -1.0, false), 324.0 - 20.0, 1e-9));
+    CHECK(near(flcs.roll_limit(400.0 * psf, 2.0, 9.2, false), 324.0 - 20.0, 1e-9));
+    CHECK(near(flcs.roll_limit(0.0, 30.0, 25.0, false), 80.0, 1e-9));
+    CHECK(near(flcs.roll_limit(0.0, 30.0, 25.0, true), 167.0, 1e-9));
+
+    // Gear down at 150 KCAS: flaps at 20 deg; full roll stick takes the
+    // up-going flaperon up and leaves the other one at 20 deg.
+    fm::FlcsSensors s;
+    s.alpha_deg = 8.0;
+    s.qbar = 0.7 * s.ps * 0.227 * 0.227;
+    flcs.reset(s, -2.0, true);
+    fm::FlcsPilot in;
+    in.gear_handle_down = true;
+    in.roll_force = fm::F16Flcs::kRollForce;
+    fm::Surfaces out;
+    for (int i = 0; i < 400; ++i) {
+        out = flcs.step(in, s);
+    }
+    std::printf("  gear down, full roll stick: roll %.2f, flap %.2f deg\n", out.da, out.dtef);
+    CHECK(near(out.dtef - out.da, 20.0, 1e-9) || near(out.dtef + out.da, 20.0, 1e-9));
+    CHECK(std::abs(out.da) > 5.0);
+    CHECK(std::abs(out.da) <= 0.5 * 21.5 + 1e-9);
+
+    // Pedal authority against the angle of attack, roll stick centred.
+    const auto rudder = [&](double alpha) {
+        fm::F16Flcs y(data_fm(), fm::F16::kStep);
+        fm::FlcsSensors t;
+        t.alpha_deg = alpha;
+        t.qbar = 0.7 * t.ps * 0.3 * 0.3;
+        y.reset(t, 0.0, false);
+        fm::FlcsPilot p;
+        p.pedal_force = fm::F16Flcs::kPedalForce;
+        double dr = 0.0;
+        for (int i = 0; i < 800; ++i) {
+            dr = y.step(p, t).dr;
+        }
+        return std::abs(dr);
+    };
+    CHECK(near(rudder(10.0), 30.0, 1e-6));
+    CHECK(near(rudder(20.0), 15.0, 0.1));
+    CHECK(near(rudder(26.0), 0.0, 1e-6));
+}
+
+// External stores (data/fm/stores): weight, fuel, inertia and balance.
+VIPER_TEST("fm: stores add weight, fuel and inertia") {
+    using fm::Store;
+    const auto data = fm::F16Data::load(data_fm());
+    const fm::F16Geometry& geo = data->aero->geometry();
+    const fm::MassProperties clean = fm::mass_properties(data->mass, geo, data->mass.fuel_max);
+
+    // Two tip AIM-120, two AIM-9 on stations 2 and 8, tanks on 4 and 6.
+    fm::F16 jet(data);
+    jet.set_loadout({Store::kAim120, Store::kAim9, Store::kNone, Store::kTank370, Store::kNone,
+                     Store::kTank370, Store::kNone, Store::kAim9, Store::kAim120});
+    const fm::MassProperties m =
+        fm::mass_properties(data->mass, geo, data->mass.fuel_max, data->stores, jet.stores());
+    const double lb = 0.45359237;
+    const double added =
+        2.0 * (335.0 + 190.0 + 2400.0) * lb + 2.0 * data->stores[Store::kTank370].mass;
+    CHECK(near(m.m - clean.m, added, 0.5));
+    CHECK(near(jet.stores().fuel_total(), 4800.0 * lb, 0.5));
+    CHECK(std::abs(m.cg_right) < 1e-12);
+    CHECK(near(m.xcg, clean.xcg, 1e-9));  // stores sit at the reference point (assumption)
+    // Roll inertia: at least the tip missiles at BL 183.35 in.
+    const double y_tip = 183.35 * 0.0254;
+    CHECK(m.ixx > clean.ixx + 2.0 * 335.0 * lb * y_tip * y_tip);
+    CHECK(m.izz > clean.izz + 2.0 * 335.0 * lb * y_tip * y_tip);
+    std::printf("  loaded: %.0f kg (clean %.0f), Ixx %.0f (clean %.0f), Izz %.0f (clean %.0f)\n",
+                m.m, clean.m, m.ixx, clean.ixx, m.izz, clean.izz);
+
+    // No stores: bit for bit the clean airplane.
+    fm::F16 bare(data);
+    const fm::MassProperties same =
+        fm::mass_properties(data->mass, geo, data->mass.fuel_max, data->stores, bare.stores());
+    CHECK(same.m == clean.m && same.ixx == clean.ixx && same.iyy == clean.iyy);
+
+    // The engine drinks from the external tanks first.
+    Flight f;
+    f.jet.set_loadout({Store::kNone, Store::kNone, Store::kNone, Store::kTank370, Store::kNone,
+                       Store::kTank370, Store::kNone, Store::kNone, Store::kNone},
+                      0.01);
+    CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 3000.0, 0.0, 200.0, f.atm, 0.5));
+    f.sync();
+    const double internal0 = f.fd.fuel;
+    f.c.gear_down = false;
+    f.c.throttle = f.jet.trim_throttle();
+    for (int i = 0; i < 400 * 5; ++i) {
+        f.step();
+    }
+    CHECK(f.fd.fuel == internal0);
+    CHECK(f.fd.fuel_external > 0.0 && f.fd.fuel_external < 0.02 * 4800.0 * lb);
+    for (int i = 0; i < 400 * 60 && f.fd.fuel_external > 0.0; ++i) {
+        f.step();
+    }
+    CHECK(f.fd.fuel_external == 0.0);
+    f.step();
+    CHECK(f.fd.fuel < internal0);
+
+    // Saved and restored with the load.
+    std::array<double, fm::F16::kMaxStateSize> buf{};
+    const std::size_t n = jet.save_state(buf);
+    fm::F16 copy(data);
+    CHECK(copy.load_state(std::span<const double>(buf.data(), n)));
+    CHECK(copy.stores().store[3] == Store::kTank370);
+    CHECK(copy.stores().fuel[5] == jet.stores().fuel[5]);
+}
+
+// A heavier jet flies at a higher angle of attack, and an uneven load (one
+// full tank) rolls the jet toward the tank: the roll-rate command system has
+// no integrator, so the pilot holds the wings level with some stick.
+VIPER_TEST("fm: stores in flight") {
+    using fm::Store;
+    Flight clean;
+    CHECK(clean.place_ok());
+    clean.sync();
+
+    Flight f;
+    f.jet.set_loadout({Store::kNone, Store::kNone, Store::kNone, Store::kTank370, Store::kNone,
+                       Store::kTank370, Store::kNone, Store::kNone, Store::kNone});
+    CHECK(f.place_ok());
+    f.sync();
+    CHECK(f.fd.alpha_deg > clean.fd.alpha_deg + 0.5);
+    CHECK(f.fd.mass > clean.fd.mass + 2400.0);
+
+    Flight u;
+    u.jet.set_loadout({Store::kNone, Store::kNone, Store::kNone, Store::kNone, Store::kNone,
+                       Store::kTank370, Store::kNone, Store::kNone, Store::kNone});
+    CHECK(u.place_ok());
+    u.c.gear_down = false;
+    u.c.throttle = u.jet.trim_throttle();
+    u.sync();
+    for (int i = 0; i < 400 * 3; ++i) {
+        u.step();
+    }
+    const double free_bank = u.fd.roll * kDeg;
+    CHECK(free_bank > 2.0);  // hands off: right wing (the tank) goes down
+    for (int i = 0; i < 400 * 15; ++i) {
+        u.c.roll = roll_to(u.fd, 0.0);
+        u.step();
+    }
+    std::printf(
+        "  one full tank on station 6: bank %.1f deg after 3 s hands off; held at %.1f deg "
+        "with %.2f stick, aileron %.2f deg\n",
+        free_bank, u.fd.roll * kDeg, u.c.roll, u.jet.surfaces().da);
+    // The helper is a plain proportional pilot, so a small steady bank remains.
+    CHECK(std::abs(u.fd.roll * kDeg) < 8.0);
+    CHECK(std::abs(u.fd.rates_dps.x) < 0.5);
+    CHECK(u.c.roll < -0.05);
+    CHECK(!u.jet.failed());
+
+    // Dropping it gives the clean mass back.
+    u.jet.release(5);
+    u.sync();
+    CHECK(near(u.fd.mass, clean.fd.mass, 60.0));
+}
+
+// Store drag is an estimate by a textbook method (DR-53): the test checks
+// the sums and that the jet needs more thrust, not the size of the drag.
+VIPER_TEST("fm: loadout text") {
+    using fm::Store;
+    const auto l = fm::parse_loadout("aim120,aim9,-,tank370,none,tank370,-,aim9,aim120");
+    CHECK(l.has_value());
+    if (l) {
+        CHECK((*l)[0] == Store::kAim120 && (*l)[1] == Store::kAim9 && (*l)[2] == Store::kNone);
+        CHECK((*l)[3] == Store::kTank370 && (*l)[4] == Store::kNone && (*l)[8] == Store::kAim120);
+    }
+    CHECK(!fm::parse_loadout("aim9,aim9").has_value());                // not nine
+    CHECK(!fm::parse_loadout("-,-,-,-,-,-,-,-,-,-").has_value());      // ten
+    CHECK(!fm::parse_loadout("tank370,-,-,-,-,-,-,-,-").has_value());  // tank on the tip
+    CHECK(!fm::parse_loadout("-,-,-,aim9,-,-,-,-,-").has_value());     // missile inboard
+    CHECK(!fm::parse_loadout("-,-,-,-,bomb,-,-,-,-").has_value());     // unknown
+}
+
+VIPER_TEST("fm: stores add drag") {
+    using fm::Store;
+    const auto data = fm::F16Data::load(data_fm());
+    fm::StoresState two;
+    two.store[3] = Store::kTank370;
+    two.store[5] = Store::kTank370;
+    fm::StoresState one;
+    one.store[5] = Store::kTank370;
+    const fm::StoreDrag none = fm::store_drag(data->stores, fm::StoresState{}, 0.9);
+    const fm::StoreDrag sym = fm::store_drag(data->stores, two, 0.9);
+    const fm::StoreDrag uneven = fm::store_drag(data->stores, one, 0.9);
+    CHECK(none.area == 0.0);
+    CHECK(sym.area > 0.0 && std::abs(sym.area_right) < 1e-12);
+    CHECK(near(uneven.area, 0.5 * sym.area, 1e-12));
+    CHECK(near(uneven.area_right, uneven.area * data->stores.station[5].y, 1e-12));
+    // Above Mach 1 the tanks cost more (wave drag).
+    CHECK(fm::store_drag(data->stores, two, 1.2).area > 2.0 * sym.area);
+
+    // Empty tanks: nearly the clean weight, more throttle for the same speed.
+    Flight clean;
+    CHECK(clean.place_ok());
+    Flight f;
+    f.jet.set_loadout({Store::kNone, Store::kNone, Store::kNone, Store::kTank370, Store::kNone,
+                       Store::kTank370, Store::kNone, Store::kNone, Store::kNone},
+                      0.0);
+    CHECK(f.place_ok());
+    CHECK(f.jet.trim_throttle() > clean.jet.trim_throttle());
+    const double wing = data->aero->geometry().wing_area;
+    std::printf(
+        "  two tanks: drag area %.3f m2 (CD %.4f) at Mach 0.9, %.3f m2 (CD %.4f) at "
+        "Mach 1.2; trim throttle %.3f against %.3f clean\n",
+        sym.area, sym.area / wing, fm::store_drag(data->stores, two, 1.2).area,
+        fm::store_drag(data->stores, two, 1.2).area / wing, f.jet.trim_throttle(),
+        clean.jet.trim_throttle());
+
+    // One empty tank on the right wing pulls the nose to the right.
+    Flight u;
+    u.jet.set_loadout({Store::kNone, Store::kNone, Store::kNone, Store::kNone, Store::kNone,
+                       Store::kTank370, Store::kNone, Store::kNone, Store::kNone},
+                      0.0);
+    CHECK(u.place_ok());
+    u.c.gear_down = false;
+    u.c.throttle = u.jet.trim_throttle();
+    u.sync();
+    const double heading0 = u.fd.heading;
+    for (int i = 0; i < 400 * 2; ++i) {
+        u.c.roll = roll_to(u.fd, 0.0);
+        u.step();
+    }
+    CHECK(u.fd.heading > heading0);
+    CHECK(!u.jet.failed());
 }
 
 VIPER_TEST("fm: fuel burn moves the CG") {
@@ -337,4 +789,123 @@ VIPER_TEST("fm: deterministic") {
     const auto b = run();
     CHECK(a.position == b.position && a.velocity == b.velocity && a.attitude == b.attitude &&
           a.omega == b.omega);
+}
+
+// --- structure (roadmap step 2) -------------------------------------------------
+
+// Data read once and shared: aircraft built from one F16Data fly exactly
+// like an aircraft that read the files itself.
+VIPER_TEST("fm: shared data flies like private data") {
+    const auto data = fm::F16Data::load(data_fm());
+    CHECK(data->fingerprint != 0);
+    CHECK(fm::F16Data::load(data_fm())->fingerprint == data->fingerprint);
+    fm::F16 own{data_fm()};
+    fm::F16 a{data}, b{data};
+    CHECK(&a.data() == &b.data());
+    CHECK(own.data().fingerprint == data->fingerprint);
+    const fm::Atmosphere atm{};
+    const fm::FlatTerrain ground{kNellisElevation};
+    for (fm::F16* jet : {&own, &a, &b}) {
+        CHECK(jet->place_in_air(kNellisLat, kNellisLon, 3000.0, 0.3, 180.0, atm, 0.7));
+    }
+    fm::Controls c;
+    c.gear_down = false;
+    c.throttle = 0.9;
+    for (int i = 0; i < 400 * 3; ++i) {
+        c.roll = i < 500 ? 0.6 : -0.4;
+        c.pitch = 0.3;
+        for (fm::F16* jet : {&own, &a, &b}) {
+            jet->step(c, ground, atm);
+        }
+    }
+    std::array<double, fm::F16::kMaxStateSize> s0{}, s1{}, s2{};
+    const std::size_t n = own.save_state(s0);
+    CHECK(n > 0 && a.save_state(s1) == n && b.save_state(s2) == n);
+    CHECK(s0 == s1 && s1 == s2);
+}
+
+VIPER_TEST("fm: state values have names and a layout hash") {
+    const auto data = fm::F16Data::load(data_fm());
+    const fm::F16 a{data}, b{data};
+    const auto names = a.state_names();
+    CHECK(names.size() == a.state_size());
+    CHECK(names.size() <= fm::F16::kMaxStateSize);
+    CHECK(names.front() == "body.position.x");
+    auto sorted = names;
+    std::sort(sorted.begin(), sorted.end());
+    CHECK(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end());  // all different
+    CHECK(std::find(names.begin(), names.end(), "flcs.integrator") != names.end());
+    CHECK(std::find(names.begin(), names.end(), "engine.power") != names.end());
+    CHECK(a.state_layout() == b.state_layout() && a.state_layout() != 0);
+}
+
+VIPER_TEST("fm: mass part") {
+    const auto data = fm::F16Data::load(data_fm());
+    const fm::F16Geometry& g = data->aero->geometry();
+    const auto full = fm::mass_properties(data->mass, g, data->mass.fuel_max);
+    const auto empty = fm::mass_properties(data->mass, g, 0.0);
+    CHECK(near(full.m, 12211.0, 1.0));  // 8,936 + 100 + 3,175 kg
+    CHECK(near(empty.m, 9036.0, 1.0));
+    CHECK(near(full.xcg, data->mass.cg_full, 1e-12));
+    CHECK(near(empty.xcg, data->mass.cg_empty, 1e-12));
+    CHECK(near(full.ixx / empty.ixx, full.m / empty.m, 1e-12));
+    CHECK(near(full.cg_aft, (full.xcg - g.xcg_ref) * g.mac, 1e-12));
+}
+
+// The gear part alone: no force in the air, and on the ground the three
+// wheels carry the weight of the settled jet.
+VIPER_TEST("fm: gear part carries the weight") {
+    Flight f;
+    f.jet.place_on_ground(kNellisLat, kNellisLon, kRunwayHeading, f.ground, 0.0, 1.0);
+    f.sync();
+    const fm::F16Data& data = f.jet.data();
+    const auto m = fm::mass_properties(data.mass, data.aero->geometry(), f.jet.fuel());
+    fm::GearInput in;
+    in.position = f.jet.state().position;
+    in.velocity = f.jet.state().velocity;
+    in.attitude = f.jet.state().attitude;
+    in.cg_aft = m.cg_aft;
+    in.brake_left = in.brake_right = 1.0;
+    const fm::GearForces on = fm::gear_forces(data.gear, in, f.ground);
+    double lift = 0.0;
+    for (const fm::WheelForce& w : on) {
+        CHECK(w.contact);
+        lift -= w.force.z;  // body z is down
+    }
+    std::printf("  settled: wheels carry %.0f N of %.0f N\n", lift, m.m * 9.80665);
+    CHECK(near(lift, m.m * 9.80665, 0.02 * m.m * 9.80665));
+    // The two main wheels carry the same load, and most of it.
+    CHECK(near(on[1].force.z, on[2].force.z, 0.01 * std::abs(on[1].force.z)));
+    CHECK(std::abs(on[1].force.z) > 2.0 * std::abs(on[0].force.z));
+
+    const fm::FlatTerrain far_below{kNellisElevation - 100.0};
+    for (const fm::WheelForce& w : fm::gear_forces(data.gear, in, far_below)) {
+        CHECK(!w.contact);
+        CHECK(w.force.x == 0.0 && w.force.y == 0.0 && w.force.z == 0.0);
+    }
+}
+
+// A value that is not a finite number stops the aircraft at its last good
+// state instead of spreading.
+VIPER_TEST("fm: non-finite state stops the aircraft") {
+    Flight f;
+    CHECK(f.place_ok());
+    std::array<double, fm::F16::kMaxStateSize> buf{};
+    const std::size_t n = f.jet.save_state(buf);
+    const auto names = f.jet.state_names();
+    const auto it = std::find(names.begin(), names.end(), "body.omega.y");
+    CHECK(it != names.end());
+    buf[static_cast<std::size_t>(it - names.begin())] = std::numeric_limits<double>::quiet_NaN();
+    CHECK(f.jet.load_state(std::span<const double>{buf.data(), n}));
+    CHECK(!f.jet.failed());
+    const double t0 = f.jet.time();
+    const auto p0 = f.jet.state().position;
+    f.jet.step(f.c, f.ground, f.atm);
+    CHECK(f.jet.failed());
+    f.jet.step(f.c, f.ground, f.atm);
+    CHECK(f.jet.time() == t0);
+    CHECK(f.jet.state().position == p0);
+    // A new start clears it.
+    CHECK(f.place_ok());
+    CHECK(!f.jet.failed());
 }
