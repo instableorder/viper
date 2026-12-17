@@ -13,7 +13,8 @@ Little-endian throughout:
 A theatre in format 2 keeps height/<z>.vpk and image/<z>.vpk instead of the
 loose height/<z>/<x>/<y>.vht and image/<z>/<x>/<y>.jpg files of format 1.
 Thousands of small files become a few large ones; the tiles themselves are
-unchanged, so packing is a pure container change.
+unchanged, so packing is a pure container change. Imagery tiles are JPEG, or
+BC7 (.vbc, bc7.py) where theatre.vtx says "image_codec bc7".
 """
 from __future__ import annotations
 
@@ -87,6 +88,8 @@ def pack_kind(root: Path, kind: str, ext: str) -> list[int]:
         tiles: dict[tuple[int, int], Path] = {}
         for f in zdir.rglob(f"*.{ext}"):
             tiles[(int(f.parent.name), int(f.stem))] = f
+        if not tiles:
+            continue
         write_pack(base / f"{z}.vpk", z, tiles)
         shutil.rmtree(zdir)
         levels.append(z)
@@ -117,3 +120,56 @@ def write_checksums(root: Path) -> None:
                     h.update(chunk)
             lines.append(f"{h.hexdigest()}  {p.relative_to(root).as_posix()}")
     (root / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _bc7_job(args):
+    from .bc7 import encode_jpeg
+
+    src, dst = args
+    data = src.read_bytes() if isinstance(src, Path) else src
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(encode_jpeg(data))
+    if isinstance(src, Path):
+        src.unlink()
+    return dst
+
+
+def images_to_bc7(root: Path, jobs: int, log=print) -> int:
+    """Re-encodes every JPEG imagery tile (loose or packed) as a BC7 tile
+    (.vbc, see bc7.py), left loose for pack_kind(root, "image", "vbc"), and
+    records "image_codec bc7" in theatre.vtx. Returns the tile count."""
+    import multiprocessing as mp
+
+    base = root / "image"
+    work: list[tuple[Path | bytes, Path]] = []
+    if base.is_dir():
+        for f in sorted(base.rglob("*.jpg")):
+            work.append((f, f.with_suffix(".vbc")))
+        packs = sorted(base.glob("*.vpk"))
+        for p in packs:
+            pk = Pack(p)
+            for (x, y) in sorted(pk.index):
+                data = pk.read(x, y)
+                if data[:4] == b"VBC7":
+                    raise ValueError(f"{p}: already BC7")
+                work.append((data, base / str(pk.z) / str(x) / f"{y}.vbc"))
+        for p in packs:
+            p.unlink()
+    if work:
+        ctx = mp.get_context("spawn")
+        with ctx.Pool(max(1, jobs)) as pool:
+            for i, _ in enumerate(pool.imap_unordered(_bc7_job, work, chunksize=8), 1):
+                if i % 2000 == 0:
+                    log(f"  BC7 {i}/{len(work)} tiles")
+    if (root / "theatre.vtx").exists():  # the bake writes its index later
+        set_index_line(root, "image_codec", "image_codec bc7")
+    return len(work)
+
+
+def set_index_line(root: Path, key: str, line: str) -> None:
+    """Sets (or adds, after the header) one keyword line of theatre.vtx."""
+    vtx = root / "theatre.vtx"
+    lines = vtx.read_text(encoding="utf-8").splitlines()
+    rest = [ln for ln in lines if ln.split()[:1] != [key]]
+    rest.insert(1, line)
+    vtx.write_text("\n".join(rest) + "\n", encoding="utf-8")

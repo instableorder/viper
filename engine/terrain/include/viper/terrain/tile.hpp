@@ -93,4 +93,23 @@ struct HeightTile {
 [[nodiscard]] bool decode_tile(std::span<const std::uint8_t> bytes, HeightTile& out,
                                std::string& error);
 
+// BC7 imagery tile (.vbc, tools/terrain/viper_terrain/bc7.py): 256 x 256
+// texels, 9 mips, each mip's 4 x 4 blocks of 16 bytes row by row, largest
+// first, mips under 4 x 4 one block.
+inline constexpr std::uint32_t kBc7TileSize = 256;
+inline constexpr std::uint32_t kBc7TileMips = 9;
+// Bytes of BC7 data in one tile (all mips).
+[[nodiscard]] constexpr std::size_t bc7_tile_bytes() noexcept {
+    std::size_t n = 0;
+    for (std::uint32_t m = 0, s = kBc7TileSize; m < kBc7TileMips; ++m, s = s > 1 ? s / 2 : 1) {
+        const std::size_t b = s < 4 ? 1 : s / 4;
+        n += b * b * 16;
+    }
+    return n;
+}
+// Inflate a .vbc tile into its BC7 blocks (bc7_tile_bytes() of them).
+// Returns false and sets error on a wrong header or a bad stream.
+[[nodiscard]] bool decode_bc7_tile(std::span<const std::uint8_t> bytes,
+                                   std::vector<std::uint8_t>& blocks, std::string& error);
+
 }  // namespace viper::terrain

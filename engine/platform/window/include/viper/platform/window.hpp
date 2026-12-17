@@ -101,6 +101,8 @@ public:
     [[nodiscard]] bool independent_blend() const noexcept { return independent_blend_; }
     // Storage images in the extended formats (r8, r16, ...) were enabled.
     [[nodiscard]] bool storage_image_extended() const noexcept { return storage_extended_; }
+    // BC1-7 compressed textures (terrain imagery in BC7).
+    [[nodiscard]] bool texture_bc() const noexcept { return texture_bc_; }
     // VK_EXT_memory_budget is enabled: the allocator reads real heap budgets.
     [[nodiscard]] bool memory_budget() const noexcept { return memory_budget_; }
     // Descriptor indexing for one bindless texture table (sampled image
@@ -130,6 +132,7 @@ private:
     bool anisotropy_ = false;
     bool independent_blend_ = false;
     bool storage_extended_ = false;
+    bool texture_bc_ = false;
     bool memory_budget_ = false;
     bool bindless_ = false;
 };

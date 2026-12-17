@@ -131,6 +131,10 @@ struct TerrainInstance {
     vec4 morph;   // x distance where the morph to the parent grid starts (m), y 1 / (end -
                   // start), 0 for a root (never morphs), z parent slot, w quadrant in the
                   // parent: x + 2 y of the child's position (0..3)
+    vec4 albedo;  // where the node's albedo is: x albedo layer, y scale, zw offset (the
+                  // layer's uv = node uv * y + zw; an ancestor's layer for nodes without
+                  // imagery of their own)
+    vec4 parent_albedo;  // the same for the parent (morph band)
 };
 
 struct ExposurePush {

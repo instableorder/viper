@@ -99,6 +99,15 @@ hundreds of thousands. `viper_terrain/pack.py` documents the layout;
 committed test theatre stays in format 1; a unit test packs a copy and checks
 that every tile reads the same.
 
+**BC7 imagery.** In format 2 the bake stores imagery as BC7 by default
+(`image_codec bc7` in `theatre.vtx`, `.vbc` tiles, `viper_terrain/bc7.py`):
+the GPU's own compressed format with all mips, zlib on disk, encoded with
+etcpak (bc7enc). The renderer uploads it without decoding and uses a quarter
+of the GPU memory of RGBA8. On disk a tile is about 80 KB instead of a 23 KB
+JPEG. `--imagery jpeg` keeps JPEG; `pack.py --bc7` converts an existing
+theatre's JPEG imagery. The tiles are encoded from the bake's JPEGs, so they
+carry both codecs' losses; encoding from the source rasters is a later step.
+
 ## Test theatre
 
 `data/terrain/nellis-test/` (under 1 MB) is baked from

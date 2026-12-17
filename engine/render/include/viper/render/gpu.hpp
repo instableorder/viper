@@ -119,6 +119,7 @@ public:
     [[nodiscard]] bool storage_image_extended() const noexcept {
         return dev_.storage_image_extended();
     }
+    [[nodiscard]] bool texture_bc() const noexcept { return dev_.texture_bc(); }
     [[nodiscard]] bool bindless() const noexcept { return dev_.bindless(); }
     // Device-local bytes allocated through this object.
     [[nodiscard]] std::uint64_t allocated_bytes() const noexcept;

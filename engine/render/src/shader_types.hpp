@@ -30,7 +30,7 @@ static_assert(sizeof(gpu::HudSegment) == 32);
 static_assert(sizeof(gpu::HudPush) == 16 && offsetof(gpu::HudPush, size) == 8);
 static_assert(sizeof(gpu::TerrainPush) == 16);
 static_assert(sizeof(gpu::TerrainSlot) == 304);
-static_assert(sizeof(gpu::TerrainInstance) == 32);
+static_assert(sizeof(gpu::TerrainInstance) == 64);
 static_assert(sizeof(gpu::ExposurePush) == 16);
 static_assert(sizeof(gpu::Material) == 32 && offsetof(gpu::Material, albedo) == 16);
 

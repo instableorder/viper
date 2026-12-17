@@ -147,4 +147,28 @@ bool decode_tile(std::span<const std::uint8_t> bytes, HeightTile& out, std::stri
     return true;
 }
 
+bool decode_bc7_tile(std::span<const std::uint8_t> bytes, std::vector<std::uint8_t>& blocks,
+                     std::string& error) {
+    core::ByteReader r(bytes);
+    const auto magic = r.get_bytes(4);
+    const auto size = r.get<std::uint32_t>();
+    const auto mips = r.get<std::uint32_t>();
+    const auto n = r.get<std::uint32_t>();
+    if (!r.ok() || magic.size() != 4 || magic[0] != 'V' || magic[1] != 'B' || magic[2] != 'C' ||
+        magic[3] != '7') {
+        error = "not a BC7 imagery tile";
+        return false;
+    }
+    if (size != kBc7TileSize || mips != kBc7TileMips || n != bc7_tile_bytes()) {
+        error = "BC7 imagery tile of an unsupported size";
+        return false;
+    }
+    blocks.resize(n);
+    if (!inflate_all(bytes.subspan(16), blocks)) {
+        error = "BC7 imagery tile does not inflate";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace viper::terrain

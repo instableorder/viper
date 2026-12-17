@@ -34,7 +34,8 @@ struct TerrainRenderer::NodeData {
     bool detail = false;  // the surface's detail reaches into this node
     gpu::TerrainSlot slot{};
     std::vector<std::uint16_t> heights;  // kHeightSize^2, unorm
-    std::vector<std::uint8_t> texels;    // RGBA, all mips, largest first
+    std::vector<std::uint8_t> texels;    // RGBA or BC7 blocks, all mips, largest first
+    bool own_albedo = true;  // false: draws an ancestor's albedo layer (BC7 mode), texels empty
     double build_ms = 0.0;
 };
 
@@ -59,6 +60,70 @@ constexpr std::size_t kTexelBytes = [] {
     }
     return n;
 }();
+
+constexpr std::size_t kBc7Bytes = terrain::bc7_tile_bytes();
+static_assert(terrain::kBc7TileSize == TerrainRenderer::kTexSize &&
+              terrain::kBc7TileMips == TerrainRenderer::kTexMips);
+
+// BC7 for albedo built at run time (material colours, which are flat over
+// a block anyway): each 4 x 4 block as one colour, its average, in mode 6
+// with both endpoints equal. 7-bit endpoints share one low bit per endpoint
+// with alpha (255), so a channel comes out as its value with the low bit set.
+void encode_bc7_flat(const std::vector<std::uint8_t>& rgba, std::vector<std::uint8_t>& out) {
+    out.assign(kBc7Bytes, 0);
+    std::size_t src = 0;
+    std::size_t dst = 0;
+    for (std::uint32_t s = TerrainRenderer::kTexSize, m = 0; m < TerrainRenderer::kTexMips;
+         ++m, s = std::max(1U, s / 2)) {
+        const std::uint32_t blocks = std::max(1U, s / 4);
+        const std::uint32_t span = std::min(4U, s);
+        for (std::uint32_t by = 0; by < blocks; ++by) {
+            for (std::uint32_t bx = 0; bx < blocks; ++bx) {
+                unsigned sum[3] = {0, 0, 0};
+                for (std::uint32_t y = 0; y < span; ++y) {
+                    for (std::uint32_t x = 0; x < span; ++x) {
+                        const std::uint8_t* t = &rgba[src + ((std::size_t{by} * span + y) * s +
+                                                             std::size_t{bx} * span + x) *
+                                                                4];
+                        for (int c = 0; c < 3; ++c) {
+                            sum[c] += t[c];
+                        }
+                    }
+                }
+                std::uint64_t lo = 1U << 6U;  // mode 6
+                std::uint64_t hi = 0;
+                std::uint32_t pos = 7;
+                const auto put = [&](std::uint64_t v, std::uint32_t bits) {
+                    for (std::uint32_t b = 0; b < bits; ++b, ++pos) {
+                        const std::uint64_t bit = (v >> b) & 1U;
+                        if (pos < 64) {
+                            lo |= bit << pos;
+                        } else {
+                            hi |= bit << (pos - 64);
+                        }
+                    }
+                };
+                const unsigned n = span * span;
+                for (int c = 0; c < 4; ++c) {
+                    const unsigned v = c < 3 ? (sum[c] + n / 2) / n : 255U;
+                    put(v >> 1U, 7);  // endpoint 0
+                    put(v >> 1U, 7);  // endpoint 1
+                }
+                put(1, 1);  // p-bits: alpha 255
+                put(1, 1);
+                // indices: all 0 (endpoint 0)
+                for (int i = 0; i < 8; ++i) {
+                    out[dst + static_cast<std::size_t>(i)] =
+                        static_cast<std::uint8_t>(lo >> (8 * i));
+                    out[dst + 8 + static_cast<std::size_t>(i)] =
+                        static_cast<std::uint8_t>(hi >> (8 * i));
+                }
+                dst += 16;
+            }
+        }
+        src += static_cast<std::size_t>(s) * s * 4;
+    }
+}
 
 // Colours (sRGB) for terrain without imagery, by surface material.
 constexpr std::array<std::array<std::uint8_t, 3>, terrain::kMaterialCount> kMaterialColours{{
@@ -278,8 +343,45 @@ void build_albedo(const terrain::Theatre& th, const std::vector<TileRect>& image
     build_mips(out.texels);
 }
 
-void build_node(const terrain::Theatre& th, const std::vector<TileRect>& image_rects,
-                TerrainRenderer::NodeData& out) {
+// Albedo with BC7 imagery: the node's own tile as it is; else, if an
+// ancestor that is a node (root level or finer) has imagery, nothing here:
+// the node draws that ancestor's layer (TerrainInstance::albedo); else
+// material colours, encoded flat.
+void build_albedo_bc7(const terrain::Theatre& th, const std::vector<TileRect>& image_rects,
+                      std::uint32_t hz, std::uint32_t root_level, TerrainRenderer::NodeData& out) {
+    const TileKey k = out.key;
+    const auto listed = [&](const TileKey& a) {
+        return std::any_of(image_rects.begin(), image_rects.end(),
+                           [&](const TileRect& r) { return r.contains(a); });
+    };
+    if (listed(k)) {
+        std::vector<std::uint8_t> bytes;
+        std::string err;
+        if (th.image_bytes(k, bytes) && terrain::decode_bc7_tile(bytes, out.texels, err)) {
+            out.own_albedo = true;
+            return;
+        }
+        VIPER_LOG_WARN("render", "terrain: imagery tile {}/{}/{}: {}", k.z, k.x, k.y,
+                       err.empty() ? "cannot read" : err);
+    } else {
+        for (std::uint32_t l = k.z; l > root_level;) {
+            --l;
+            const std::uint32_t d = k.z - l;
+            if (listed({l, k.x >> d, k.y >> d})) {
+                out.own_albedo = false;
+                out.texels.clear();
+                return;
+            }
+        }
+    }
+    build_albedo(th, {}, hz, out);  // material colours only
+    std::vector<std::uint8_t> rgba = std::move(out.texels);
+    encode_bc7_flat(rgba, out.texels);
+    out.own_albedo = true;
+}
+
+void build_node(const terrain::Theatre& th, const std::vector<TileRect>& image_rects, bool bc7,
+                std::uint32_t root_level, TerrainRenderer::NodeData& out) {
     const TileKey k = out.key;
     constexpr int H = static_cast<int>(TerrainRenderer::kHeightSize);
     const double span = span_deg(static_cast<int>(k.z));
@@ -377,7 +479,11 @@ void build_node(const terrain::Theatre& th, const std::vector<TileRect>& image_r
     out.center = f.origin + (bl + bh) * 0.5;
     out.radius = sim::norm(bh - bl) * 0.5 + quarter * quarter / (8.0 * 6.3e6);
 
-    build_albedo(th, image_rects, hz, out);
+    if (bc7) {
+        build_albedo_bc7(th, image_rects, hz, root_level, out);
+    } else {
+        build_albedo(th, image_rects, hz, out);
+    }
     out.ok = true;
 }
 
@@ -405,7 +511,7 @@ void TerrainRenderer::worker_main(std::uint32_t index) {
         const std::uint64_t t0 = platform::monotonic_ns();
         if (opened) {
             VIPER_PROFILE_ZONE("terrain.build_node");
-            build_node(th, image_rects_, *data);
+            build_node(th, image_rects_, bc7_, root_level_, *data);
         }
         data->build_ms = static_cast<double>(platform::monotonic_ns() - t0) * 1e-6;
         {
@@ -492,8 +598,16 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
     Buffer staging = gpu_.create_buffer(idx.size() * sizeof(std::uint16_t),
                                         VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, "staging");
 
+    // BC7 imagery is uploaded as baked (a quarter of RGBA8's memory); a
+    // theatre with JPEG imagery is decoded to RGBA8.
+    bc7_ = th.image_bc7();
+    if (bc7_ && !gpu_.texture_bc()) {
+        error_ = "the theatre's imagery is BC7, which this GPU cannot sample";
+        VIPER_LOG_ERROR("render", "terrain: {}", error_);
+        return;
+    }
     ImageDesc d;
-    d.format = VK_FORMAT_R8G8B8A8_SRGB;
+    d.format = bc7_ ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_R8G8B8A8_SRGB;
     d.extent = {kTexSize, kTexSize, 1};
     d.layers = options_.slots;
     d.mips = kTexMips;
@@ -854,6 +968,29 @@ void TerrainRenderer::draw_backdrop(PassContext& ctx, VkPipelineLayout layout,
     ctx.triangles += backdrop_index_count_ / 3;
 }
 
+float4 TerrainRenderer::albedo_ref(const TileKey& k) const {
+    // The nearest resident node at or above k with an albedo layer of its
+    // own. Ancestors of a drawn node are resident (a parent stays resident
+    // while its children are drawn).
+    for (std::uint32_t d = 0; d <= k.z - root_level_ && d < 32; ++d) {
+        const TileKey a{k.z - d, k.x >> d, k.y >> d};
+        const auto it = nodes_.find(a);
+        if (it == nodes_.end() || it->second.state != State::Resident) {
+            break;
+        }
+        if (it->second.own_albedo) {
+            const double scale = 1.0 / static_cast<double>(1U << d);
+            const auto off = [&](std::uint32_t c, std::uint32_t ac) {
+                return static_cast<float>(static_cast<double>(c - (ac << d)) * scale);
+            };
+            return {static_cast<float>(it->second.slot), static_cast<float>(scale), off(k.x, a.x),
+                    off(k.y, a.y)};
+        }
+    }
+    const auto it = nodes_.find(k);
+    return {static_cast<float>(it != nodes_.end() ? it->second.slot : 0U), 1.0F, 0.0F, 0.0F};
+}
+
 bool TerrainRenderer::can_split(const TileKey& k, bool detail) const {
     const std::uint32_t c = k.z + 1;
     if (c > kMaxLevel) {
@@ -1040,6 +1177,8 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
                    morphs ? static_cast<float>(1.0 / (end - start)) : 0.0F,
                    static_cast<float>(parent_slot),
                    static_cast<float>((k.x & 1U) + 2 * (k.y & 1U))};
+        e.albedo = albedo_ref(k);
+        e.parent_albedo = morphs ? albedo_ref({k.z - 1, k.x / 2, k.y / 2}) : e.albedo;
     }
     stats_.drawn = n;
     stats_.resident = options_.slots - static_cast<std::uint32_t>(free_slots_.size());
@@ -1163,7 +1302,8 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
             }
             continue;
         }
-        const VkDeviceSize need = sizeof(gpu::TerrainSlot) + kHeightBytes + kTexelBytes + 48;
+        const VkDeviceSize texel_bytes = d->own_albedo ? (bc7_ ? kBc7Bytes : kTexelBytes) : 0;
+        const VkDeviceSize need = sizeof(gpu::TerrainSlot) + kHeightBytes + texel_bytes + 48;
         if (offset + need > std::min<VkDeviceSize>(staging.size, max_bytes)) {
             later.push_back(std::move(d));
             continue;
@@ -1190,7 +1330,7 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
         };
         c.slot_data = put(&d->slot, sizeof(gpu::TerrainSlot));
         c.heights = put(d->heights.data(), kHeightBytes);
-        c.texels = put(d->texels.data(), kTexelBytes);
+        c.texels = texel_bytes > 0 ? put(d->texels.data(), texel_bytes) : kNoTexels;
         copies_.push_back(c);
         Node& n = it->second;
         n.state = State::Resident;
@@ -1199,6 +1339,7 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
         n.center = d->center;
         n.radius = d->radius;
         n.detail = d->detail;
+        n.own_albedo = d->own_albedo;
         n.last_used = frame_;
         if (shadows_) {
             n.sun_version = sun_version_;
@@ -1271,6 +1412,9 @@ void TerrainRenderer::record_upload(VkCommandBuffer cmd) {
         hc.imageExtent = {kHeightSize, kHeightSize, 1};
         vkCmdCopyBufferToImage(cmd, staging.buffer, heights_.image,
                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &hc);
+        if (c.texels == kNoTexels) {
+            continue;  // draws an ancestor's albedo
+        }
         std::array<VkBufferImageCopy, kTexMips> regions{};
         VkDeviceSize at = c.texels;
         for (std::uint32_t m = 0; m < kTexMips; ++m) {
@@ -1278,7 +1422,8 @@ void TerrainRenderer::record_upload(VkCommandBuffer cmd) {
             regions[m].bufferOffset = at;
             regions[m].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, c.slot, 1};
             regions[m].imageExtent = {s, s, 1};
-            at += VkDeviceSize{s} * s * 4;
+            const VkDeviceSize blocks = std::max(1U, s / 4);
+            at += bc7_ ? blocks * blocks * 16 : VkDeviceSize{s} * s * 4;
         }
         vkCmdCopyBufferToImage(cmd, staging.buffer, albedo_.image,
                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kTexMips, regions.data());

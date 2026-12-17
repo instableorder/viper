@@ -160,6 +160,14 @@ bool Theatre::open(const std::filesystem::path& dir, std::string& error) {
             }
             format_ = v;
             header = true;
+        } else if (word == "image_codec") {
+            std::string codec;
+            ls >> codec;
+            if (codec != "bc7" && codec != "jpeg") {
+                error = "unsupported imagery codec " + codec;
+                return false;
+            }
+            image_bc7_ = codec == "bc7";
         } else if (word == "name") {
             ls >> name_;
         } else if (word == "bounds") {
@@ -203,6 +211,10 @@ bool Theatre::open(const std::filesystem::path& dir, std::string& error) {
             }
             sources_.push_back(std::move(s));
         }
+    }
+    if (image_bc7_ && format_ < 2) {
+        error = "BC7 imagery needs theatre format 2";
+        return false;
     }
     if (!header || !have_bounds || sim_level_ <= 0 || heights_.empty()) {
         error = "incomplete theatre index in " + dir.string();
@@ -297,7 +309,7 @@ bool Theatre::tile_bytes(const char* kind, const char* ext, const TileKey& k,
 
 bool Theatre::image_bytes(const TileKey& k, std::vector<std::uint8_t>& out) const {
     std::string where;
-    return tile_bytes("image", ".jpg", k, out, where);
+    return tile_bytes("image", image_bc7_ ? ".vbc" : ".jpg", k, out, where);
 }
 
 void Theatre::evict() const {
