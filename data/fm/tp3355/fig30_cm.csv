@@ -1,0 +1,20 @@
+# Pitching moment coefficient (0.35 c) against lift coefficient, Mach 1.60
+# Source: NASA TP-3355, Fox and Forrest, Supersonic Aerodynamic Characteristics of an Advanced F-16 Derivative Aircraft Configuration, 1993. https://ntrs.nasa.gov/citations/19930022544
+# Figure 30, PDF page 99. F-16C 1/15-scale model, tip AIM-9J missiles, Mach 1.60, LEF -2, TEF -2 (the report's standard supersonic flap setting), HT 0, Sref 300 ft2 full scale, moments about 0.35 c. Circle symbols (the square symbols are the report's other configuration).
+# Marker centres read by tools/fm_tables/figures.py (entry tp3355_fig30_cm in figures.json).
+cl,value,status,page
+-0.287,0.0706,figure,99
+-0.156,0.0399,figure,99
+-0.120,0.0317,figure,99
+0.006,0.0073,figure,99
+0.047,-0.0083,figure,99
+0.083,-0.0176,figure,99
+0.116,-0.0267,figure,99
+0.153,-0.0352,figure,99
+0.183,-0.0432,figure,99
+0.218,-0.0522,figure,99
+0.252,-0.0603,figure,99
+0.318,-0.0772,figure,99
+0.384,-0.0931,figure,99
+0.449,-0.1105,figure,99
+0.515,-0.1276,figure,99

@@ -226,7 +226,8 @@ struct GraphicsPipelineDesc {
     bool depth_test = true;
     bool depth_write = true;
     VkCompareOp depth_compare = VK_COMPARE_OP_GREATER;  // reverse-Z
-    enum class Blend : std::uint8_t { None, Alpha, Additive } blend = Blend::None;
+    // Premultiplied: colour already multiplied by alpha (the UI's).
+    enum class Blend : std::uint8_t { None, Alpha, Additive, Premultiplied } blend = Blend::None;
     std::vector<VkFormat> color_formats;
     // Per colour attachment (empty: all components everywhere). Blending
     // applies to attachment 0 only.

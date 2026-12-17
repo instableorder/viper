@@ -1,0 +1,7 @@
+# flcs_lef_part1: Dykhoff, "Evaluation and analysis of the F-16B flight control system", MS thesis, University of Tennessee Space Institute, 1989, https://trace.tennessee.edu/bitstreams/ec878657-7e88-4756-9bb9-1f430c687e37/download, appendix A figure 7 "Leading edge flap extension schedule", printed page 104 (PDF page 114); part 1 of the schedule (solid lines, one per Mach number): angle of attack (deg) at which the line crosses zero flap deflection, against impact pressure over static pressure qc/ps of that Mach number
+# status figure: each line fitted by least squares to the line pixels of the 300 dpi page image, axes calibrated on the grid with the shear of the scan removed; the fit follows the drawn line within 0.1 deg. The three lines are straight and parallel (slope 1.38 to 1.40 deg per deg, see lef_part1_slope in flcs_constants.csv)
+# the three points lie on a straight line in qc/ps within 0.1 deg; Viper interpolates and extrapolates linearly in qc/ps (the extrapolation below Mach 0.6 and above Mach 0.99 is an assumption)
+qc_ps,value,page,status,note
+0.2755,1.04,104,figure,line M=0.60
+0.5243,3.44,104,figure,line M=0.80
+0.8710,6.67,104,figure,line M=0.99

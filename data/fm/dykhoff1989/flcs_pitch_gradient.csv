@@ -1,0 +1,10 @@
+# flcs_pitch_gradient: Dykhoff, "Evaluation and analysis of the F-16B flight control system", MS thesis, University of Tennessee Space Institute, 1989, https://trace.tennessee.edu/bitstreams/ec878657-7e88-4756-9bb9-1f430c687e37/download, table IV "design pitch command gradients", printed page 13 (PDF page 23): breakout 1.75 lb, 9.6 lb/g up to 6 lb, then 2.2 lb/g aft and 2.8 lb/g forward up to 32 lb; pitch command (g) vs longitudinal stick force (lb, positive aft)
+# status published: break points stated in the table; the values at 6 lb and 32 lb follow from the stated gradients ((6 - 1.75) / 9.6 = 0.443 g, plus 26 lb / 2.2 or 2.8 lb/g)
+# cross-check: figure A of the block diagram (printed page 102) shows the same breakout and 0.44 g at 6 lb, but 10.86 g at 32 lb both ways (2.5 lb/g); table IV is used. Table I (printed page 9): force for maximum command 25 lb aft, 17 lb forward
+force_lb,value,page,status
+-32,-9.7284,13,published
+-6,-0.4427,13,published
+-1.75,0.0000,13,published
+1.75,0.0000,13,published
+6,0.4427,13,published
+32,12.2609,13,published

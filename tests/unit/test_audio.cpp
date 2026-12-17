@@ -1,0 +1,319 @@
+// Audio core (plan B): filters, the sim-to-audio mailbox, the mix, WAV files,
+// and the synthesised cockpit sound rendered offline.
+#include "test_harness.hpp"
+
+#include <viper/audio/dsp.hpp>
+#include <viper/audio/mailbox.hpp>
+#include <viper/audio/mixer.hpp>
+#include <viper/audio/wav.hpp>
+#include <viper/sound/cockpit_sound.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <initializer_list>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+using namespace viper;
+
+namespace {
+
+// RMS of the left channel of an interleaved stereo buffer, optionally after
+// a band-pass around `band_hz` with quality q.
+double rms(const std::vector<float>& s, double band_hz = 0.0, double q = 1.0) {
+    audio::Biquad bp;
+    if (band_hz > 0.0) {
+        bp.set(audio::Biquad::Type::BandPass, audio::kSampleRate, band_hz, q);
+    }
+    double e = 0.0;
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < s.size(); i += 2) {
+        const float x = band_hz > 0.0 ? bp.process(s[i]) : s[i];
+        e += static_cast<double>(x) * static_cast<double>(x);
+        ++n;
+    }
+    return n > 0 ? std::sqrt(e / static_cast<double>(n)) : 0.0;
+}
+
+// Render `seconds` of cockpit sound with a steady input (skipping the first
+// 0.3 s while the smoothers settle).
+std::vector<float> render_steady(const sound::CockpitInput& in, double seconds,
+                                 const sound::CockpitTuning& t = {}) {
+    sound::CockpitSound s;
+    s.set_tuning(t);
+    s.submit(in);
+    std::vector<float> warm(static_cast<std::size_t>(0.3 * audio::kSampleRate) * 2, 0.0F);
+    s.render(warm.data(), warm.size() / 2);
+    std::vector<float> out(static_cast<std::size_t>(seconds * audio::kSampleRate) * 2, 0.0F);
+    s.render(out.data(), out.size() / 2);
+    return out;
+}
+
+// A tuning with every layer silent except those named (levels at -80 dB).
+sound::CockpitTuning only(std::initializer_list<std::string_view> keep) {
+    sound::CockpitTuning t;
+    sound::CockpitTuning::visit(t, [&](std::string_view n, float& f, float, float) {
+        const bool level = n.ends_with("_db") && n != "master_db" && n != "roar_idle_db";
+        if (level && std::find(keep.begin(), keep.end(), n) == keep.end()) {
+            f = -80.0F;
+        }
+    });
+    return t;
+}
+
+double db(double x) {
+    return 20.0 * std::log10(std::max(x, 1e-12));
+}
+
+}  // namespace
+
+VIPER_TEST("audio: biquad responses match their design") {
+    audio::Biquad lp;
+    lp.set(audio::Biquad::Type::LowPass, audio::kSampleRate, 1000.0, 0.7071);
+    CHECK(std::abs(lp.magnitude(audio::kSampleRate, 10.0) - 1.0) < 0.01);
+    CHECK(std::abs(lp.magnitude(audio::kSampleRate, 1000.0) - 0.7071) < 0.01);
+    CHECK(lp.magnitude(audio::kSampleRate, 10000.0) < 0.012);  // -12 dB/octave
+
+    audio::Biquad shelf;
+    shelf.set(audio::Biquad::Type::HighShelf, audio::kSampleRate, 800.0, 0.7, -16.0);
+    CHECK(std::abs(db(shelf.magnitude(audio::kSampleRate, 50.0))) < 0.5);
+    CHECK(std::abs(db(shelf.magnitude(audio::kSampleRate, 12000.0)) + 16.0) < 0.5);
+
+    // A filtered sine settles to the designed gain.
+    audio::Biquad bp;
+    bp.set(audio::Biquad::Type::BandPass, audio::kSampleRate, 2000.0, 2.0);
+    audio::Oscillator osc;
+    double e = 0.0;
+    for (int i = 0; i < 48000; ++i) {
+        const float y = bp.process(osc.next(2000.0F, audio::kSampleRate));
+        if (i >= 24000) {
+            e += static_cast<double>(y) * static_cast<double>(y);
+        }
+    }
+    CHECK(std::abs(std::sqrt(e / 24000.0) - std::sqrt(0.5)) < 0.01);
+}
+
+VIPER_TEST("audio: seeded noise repeats and has the expected spread") {
+    audio::Rng a(42), b(42), c(43);
+    bool same = true, differs = false;
+    double sum = 0.0, sq = 0.0;
+    for (int i = 0; i < 100000; ++i) {
+        const float x = a.white();
+        same = same && x == b.white();
+        differs = differs || x != c.white();
+        CHECK(x >= -1.0F && x < 1.0F);
+        sum += static_cast<double>(x);
+        sq += static_cast<double>(x) * static_cast<double>(x);
+    }
+    CHECK(same && differs);
+    CHECK(std::abs(sum / 100000.0) < 0.01);
+    CHECK(std::abs(sq / 100000.0 - 1.0 / 3.0) < 0.01);  // uniform [-1, 1)
+}
+
+VIPER_TEST("audio: mailbox hands over the newest whole value") {
+    struct Pair {
+        std::uint64_t a = 0, b = 0;
+    };
+    audio::Mailbox<Pair> box;
+    Pair p{};
+    CHECK(!box.read(p));
+    box.write({1, 2});
+    box.write({3, 6});
+    CHECK(box.read(p) && p.a == 3 && p.b == 6);  // the newest; the older one is skipped
+    CHECK(!box.read(p) && p.a == 3);
+
+    // Two threads: values never tear and never go backwards.
+    std::atomic<bool> done{false};
+    std::thread writer([&] {
+        for (std::uint64_t i = 1; i <= 200000; ++i) {
+            box.write({i, i * 2});
+        }
+        done.store(true);
+    });
+    std::uint64_t last = 0;
+    bool torn = false, backwards = false;
+    for (;;) {
+        const bool finished = done.load();
+        if (box.read(p)) {
+            torn = torn || p.b != p.a * 2;
+            backwards = backwards || p.a < last;
+            last = p.a;
+        } else if (finished) {
+            break;
+        }
+    }
+    writer.join();
+    CHECK(!torn && !backwards);
+    CHECK(last == 200000);
+}
+
+VIPER_TEST("audio: mixer limits, fades out when inactive and keeps its volume") {
+    for (int i = -800; i <= 800; ++i) {
+        const float x = static_cast<float>(i) * 0.01F;
+        const float y = audio::soft_limit(x);
+        CHECK(std::abs(y) <= 1.0F);
+        CHECK((x >= 0.0F) == (y >= 0.0F));
+    }
+    CHECK(audio::soft_limit(0.3F) == 0.3F);
+
+    struct Dc final : audio::Source {
+        float level = 0.25F;
+        void render(float* out, std::size_t frames) noexcept override {
+            for (std::size_t i = 0; i < frames * 2; ++i) {
+                out[i] += level;
+            }
+        }
+    } dc;
+    audio::Mixer mix;
+    mix.add(dc);
+    std::vector<float> buf(std::size_t{4800} * 2);
+    mix.render(buf);
+    CHECK(std::abs(buf.back() - 0.25F) < 1e-4F);
+    mix.set_volume(2.0F);
+    mix.render(buf);
+    mix.render(buf);
+    CHECK(std::abs(buf.back() - 0.5F) < 1e-3F);
+    mix.set_active(false);
+    mix.render(buf);  // 100 ms: past the 80 ms fade
+    CHECK(buf.back() == 0.0F);
+    const audio::Mixer::Meter m = mix.meter();
+    CHECK(m.peak > 0.49F && m.peak < 0.51F);
+    CHECK(m.frames == std::uint64_t{4800} * 4);
+    dc.level = 3.0F;  // overload: limited, and the meter says so
+    mix.set_active(true);
+    mix.render(buf);
+    mix.render(buf);
+    const audio::Mixer::Meter m2 = mix.meter();
+    CHECK(m2.peak <= 1.0F && m2.limiting < -6.0F);
+}
+
+VIPER_TEST("audio: WAV files round-trip") {
+    std::vector<float> s;
+    audio::Oscillator osc;
+    for (int i = 0; i < 4800; ++i) {
+        const float x = 0.5F * osc.next(440.0F, audio::kSampleRate);
+        s.push_back(x);
+        s.push_back(-x);
+    }
+    const auto path = std::filesystem::temp_directory_path() / "viper_test_audio.wav";
+    CHECK(audio::write_wav(path, s, 2, 48000));
+    audio::WavData d;
+    CHECK(audio::read_wav(path, d));
+    CHECK(d.channels == 2 && d.rate == 48000 && d.samples.size() == s.size());
+    float worst = 0.0F;
+    for (std::size_t i = 0; i < s.size() && i < d.samples.size(); ++i) {
+        worst = std::max(worst, std::abs(s[i] - d.samples[i]));
+    }
+    CHECK(worst < 1.0F / 32767.0F);
+    std::filesystem::remove(path);
+}
+
+VIPER_TEST("sound: cockpit sound follows engine power, airspeed and the helmet") {
+    sound::CockpitInput idle;
+    idle.on_ground = true;
+    sound::CockpitInput mil = idle;
+    mil.power = 50.0F;
+    sound::CockpitInput ab = idle;
+    ab.power = 100.0F;
+
+    const auto s_idle = render_steady(idle, 1.0);
+    const auto s_mil = render_steady(mil, 1.0);
+    const auto s_ab = render_steady(ab, 1.0);
+    CHECK(db(rms(s_mil)) > db(rms(s_idle)) + 6.0);            // MIL clearly louder than idle
+    CHECK(db(rms(s_ab, 80.0)) > db(rms(s_mil, 80.0)) + 3.0);  // AB adds low rumble
+    CHECK(rms(s_ab) < 0.5);
+
+    // The fan's blade tone moves up with engine speed.
+    const sound::CockpitTuning fan = only({"fan_db"});
+    const auto f_idle = render_steady(idle, 1.0, fan);
+    const auto f_mil = render_steady(mil, 1.0, fan);
+    const auto idle_hz = static_cast<double>(fan.fan_idle_hz);
+    const auto mil_hz = static_cast<double>(fan.fan_mil_hz);
+    CHECK(rms(f_mil, mil_hz, 8.0) > 4.0 * rms(f_idle, mil_hz, 8.0));
+    CHECK(rms(f_idle, idle_hz, 8.0) > 4.0 * rms(f_mil, idle_hz, 8.0));
+
+    // Airflow noise grows with dynamic pressure (about 20 dB per tenfold q).
+    sound::CockpitInput slow = mil, fast = mil;
+    slow.on_ground = fast.on_ground = false;
+    slow.gear = fast.gear = 0.0F;
+    slow.qbar = 2000.0F;
+    fast.qbar = 20000.0F;
+    const sound::CockpitTuning air = only({"airflow_db"});
+    const double air_slow = rms(render_steady(slow, 1.0, air));
+    const double air_fast = rms(render_steady(fast, 1.0, air));
+    CHECK(db(air_fast) > db(air_slow) + 15.0);
+
+    // The helmet filter follows the published HGU-55/P attenuation, less the
+    // even 10.8 dB at the bottom, within 1.5 dB at every octave band.
+    for (std::size_t i = 0; i < sound::kHelmetBandHz.size(); ++i) {
+        const double want = 10.8 - static_cast<double>(sound::kHelmetAttenuationDb[i]);
+        const double got = sound::helmet_response_db(static_cast<double>(sound::kHelmetBandHz[i]));
+        CHECK(std::abs(got - want) < 1.5);
+    }
+    CHECK(std::abs(sound::helmet_response_db(1000.0, 0.0)) < 0.01);
+
+    // In the rendered sound it takes out highs, not lows.
+    sound::CockpitTuning bare;
+    bare.helmet = 0.0F;
+    const auto s_bare = render_steady(fast, 1.0, bare);
+    const auto s_helm = render_steady(fast, 1.0);
+    // (The highs are measured on the ECS hiss alone: in the full mix the lows
+    // leak through the measuring band-pass.)
+    sound::CockpitTuning hiss = only({"ecs_db"});
+    const auto h_helm = render_steady(fast, 1.0, hiss);
+    hiss.helmet = 0.0F;
+    const auto h_bare = render_steady(fast, 1.0, hiss);
+    CHECK(db(rms(h_bare, 4000.0, 8.0)) > db(rms(h_helm, 4000.0, 8.0)) + 25.0);
+    CHECK(std::abs(db(rms(s_bare, 100.0)) - db(rms(s_helm, 100.0))) < 2.0);
+}
+
+VIPER_TEST("sound: the demo flight renders the same twice, finite and within full scale") {
+    const auto run = [] {
+        sound::CockpitSound s;
+        audio::Mixer mix;
+        mix.add(s);
+        std::vector<float> all;
+        std::vector<float> tick(std::size_t{120} * 2);  // one 400 Hz tick at 48 kHz
+        for (int k = 0; k < static_cast<int>(sound::kDemoSeconds * 400.0); ++k) {
+            s.submit(sound::demo_profile(k / 400.0));
+            mix.render(tick);
+            all.insert(all.end(), tick.begin(), tick.end());
+        }
+        return all;
+    };
+    const auto a = run();
+    const auto b = run();
+    CHECK(a == b);
+    bool finite = true;
+    float peak = 0.0F;
+    for (const float x : a) {
+        finite = finite && std::isfinite(x);
+        peak = std::max(peak, std::abs(x));
+    }
+    CHECK(finite);
+    CHECK(peak < 1.0F && peak > 0.05F);
+}
+
+VIPER_TEST("sound: tuning files round-trip and clamp") {
+    sound::CockpitTuning t;
+    t.fan_db = -31.5F;
+    t.helmet = 0.0F;
+    const auto path = std::filesystem::temp_directory_path() / "viper_test_sound.txt";
+    CHECK(sound::save_tuning(path, t));
+    sound::CockpitTuning u;
+    CHECK(sound::load_tuning(path, u));
+    CHECK(u.fan_db == -31.5F && u.helmet == 0.0F && u.roar_db == t.roar_db);
+    {
+        std::FILE* f = std::fopen(path.string().c_str(), "w");
+        std::fputs("# comment\nfan_db = 99\nnot_a_setting = 1\n  ecs_db=-50 \n", f);
+        std::fclose(f);
+    }
+    sound::CockpitTuning w;
+    CHECK(sound::load_tuning(path, w));
+    CHECK(w.fan_db == 0.0F && w.ecs_db == -50.0F);
+    std::filesystem::remove(path);
+}

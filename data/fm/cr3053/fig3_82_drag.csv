@@ -1,0 +1,17 @@
+# Drag coefficient against lift coefficient, Mach 1.20
+# Source: NASA CR-3053 volume 2 (CR-158922), Smith, Ralston and Mann, Aerodynamic Characteristics of Forebody and Nose Strakes Based on F-16 Wind Tunnel Test Experience, data base, 1979. https://ntrs.nasa.gov/citations/19790003895
+# Figure 3-82(c), PDF page 587. F-16 full-scale-development configuration with forebody strake Z103 (run with strake Z109 overplotted), Mach 1.20, LEF 0, TEF 0, HT 0, Sref 300 ft2, moments about 0.25 c.
+# Marker centres read by tools/fm_tables/figures.py (entry cr3053_fig3_82_drag in figures.json).
+cl,value,status,page
+-0.058,0.0447,figure,587
+0.001,0.0438,figure,587
+0.145,0.0468,figure,587
+0.311,0.0598,figure,587
+0.436,0.0765,figure,587
+0.538,0.0944,figure,587
+0.608,0.1098,figure,587
+0.634,0.1156,figure,587
+0.662,0.1225,figure,587
+0.806,0.1656,figure,587
+0.820,0.1701,figure,587
+0.896,0.1990,figure,587
