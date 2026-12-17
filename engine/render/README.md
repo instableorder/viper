@@ -27,7 +27,7 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 
 | Pass | What |
 | --- | --- |
-| terrain upload | new terrain nodes: vertices and imagery from the staging buffer |
+| terrain upload | new terrain nodes: slot records, heights and imagery from the staging buffer |
 | transmittance + multiple scattering | atmosphere tables, only when the haze setting changes |
 | sky view | sky radiance by direction for the eye (256 x 192, rows concentrated at the horizon) |
 | sky irradiance | ambient light from the sky and ground, as spherical harmonics (9 coefficients) |
@@ -135,18 +135,31 @@ relative to the first view's eye (camera-relative, DR-03); depth is reverse-Z
 with an infinite far plane (clear 0, test GREATER); lengths in the
 atmosphere shaders are km.
 
-* `terrain_renderer.*`: a quadtree on the theatre's geographic tiles. Every
-  node is 64 x 64 cells (65 x 65 posts plus skirts) with one 256 x 256
-  texture layer; a node splits while a cell would cover more than
-  `lod_pixels` pixels and all four children are loaded. Nodes are built on
-  worker threads from the baked heights and imagery (JPEG, stb_image), with
-  material colours where there is no imagery, and evicted least recently
-  used. Outside the theatre box the edge is extended (the sim's ground there
-  is the ellipsoid, DR-12). Around the root tiles, the backdrop: one mesh on
-  the ellipsoid out to 8 degrees (about 900 km), its heights starting at the
-  terrain's edge and settling to the mean height around the theatre within
-  about 20 km, shaded with the uniform ground albedo and hazed like the
-  terrain (`backdrop.frag`), so the ground reaches the horizon at any height.
+* `terrain_renderer.*`, `terrain_lod.*`: a quadtree on the theatre's
+  geographic tiles (terrain plan PR 3). A node is textures: heights (R16,
+  259 x 259: four samples per mesh cell and a one-sample border) and a
+  256 x 256 albedo layer, plus its curved frame (a biquadratic patch through
+  nine ellipsoid points) in a slot table. All nodes are drawn by one
+  instanced draw of an implicit 64 x 64-cell grid with skirts
+  (`terrain.vert`): no vertex buffer, the vertex shader places each post from
+  the frame and the heights. Level of detail is by distance from the middle
+  of the main view's eyes: level z is drawn out to `range(z)`, half as far
+  for each finer level (about `lod_pixels` pixels per mesh cell, at least
+  320 cells), and across the outer 30 % of that range vertices slide onto
+  the parent's grid while albedo and normals fade to the parent's, so
+  neighbours meet without cracks and splits do not pop (the rule is checked
+  in `test_terrain_lod.cpp`). Normals are per pixel from the height texture
+  (`terrain.frag`). Nodes are built on worker threads from the theatre's
+  bicubic base surface (`terrain::BaseSurface`) and imagery (JPEG,
+  stb_image), with material colours where there is no imagery, refine down
+  to four levels below the finest heights (or the finest imagery), at most
+  level 18, and are evicted least recently used. Outside the theatre box the
+  edge is extended (the sim's ground there is the ellipsoid, DR-12). Around
+  the root tiles, the backdrop: one mesh on the ellipsoid out to 8 degrees
+  (about 900 km), its heights starting at the terrain's edge and settling to
+  the mean height around the theatre within about 20 km, shaded with the
+  uniform ground albedo and hazed like the terrain (`backdrop.vert`,
+  `backdrop.frag`), so the ground reaches the horizon at any height.
 * Atmosphere: Hillaire, "A Scalable and Production Ready Sky and Atmosphere
   Rendering Technique" (EGSR 2020), Earth reference constituents; the sun
   from `sim/sun.hpp` (Astronomical Almanac low-precision formulae). The

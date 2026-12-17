@@ -1,8 +1,11 @@
+#include "shader_types.hpp"
+
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/platform/platform.hpp>
 #include <viper/render/terrain_renderer.hpp>
 #include <viper/sim/geo.hpp>
+#include <viper/terrain/surface.hpp>
 #include <viper/terrain/theatre.hpp>
 
 #include <algorithm>
@@ -11,6 +14,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <stb_image.h>
 
@@ -26,14 +30,21 @@ struct TerrainRenderer::NodeData {
     sim::Vec3 origin{};
     sim::Vec3 center{};
     double radius = 0.0;
-    std::vector<Vertex> vertices;
-    std::vector<std::uint8_t> texels;  // RGBA, all mips, largest first
+    gpu::TerrainSlot slot{};
+    std::vector<std::uint16_t> heights;  // kHeightSize^2, unorm
+    std::vector<std::uint8_t> texels;    // RGBA, all mips, largest first
     double build_ms = 0.0;
 };
 
 namespace {
 
 constexpr double kMetresPerDegree = 111320.0;
+// Levels nodes may refine below the finest heights: the base surface is
+// smooth there (bicubic), so ridges keep their curve instead of showing the
+// data's cells as a zigzag.
+constexpr std::uint32_t kDepthBelowData = 4;
+// Finest node level: about 1.2 m mesh cells, 0.3 m height samples.
+constexpr std::uint32_t kMaxLevel = 18;
 constexpr std::size_t kTexelBytes = [] {
     std::size_t n = 0;
     for (std::uint32_t s = TerrainRenderer::kTexSize; s >= 1; s /= 2) {
@@ -185,125 +196,17 @@ void build_mips(std::vector<std::uint8_t>& texels) {
 
 namespace {
 
-void build_node(const terrain::Theatre& th, const std::vector<TileRect>& image_rects,
-                TerrainRenderer::NodeData& out) {
-    using V = TerrainRenderer::Vertex;
+static_assert(TerrainRenderer::kHeightSize == VIPER_TERRAIN_HEIGHT_SIZE &&
+              TerrainRenderer::kGrid == VIPER_TERRAIN_GRID);
+
+constexpr VkDeviceSize kHeightBytes = VkDeviceSize{TerrainRenderer::kHeightSize} *
+                                      TerrainRenderer::kHeightSize * sizeof(std::uint16_t);
+
+// Albedo: own imagery, else a crop of the nearest ancestor's, else material
+// colours from the heights' level `hz`.
+void build_albedo(const terrain::Theatre& th, const std::vector<TileRect>& image_rects,
+                  std::uint32_t hz, TerrainRenderer::NodeData& out) {
     const TileKey k = out.key;
-    constexpr int G = TerrainRenderer::kGrid;
-    constexpr int P = TerrainRenderer::kPosts;
-    const double span = span_deg(static_cast<int>(k.z));
-    const double west = -180.0 + k.x * span;
-    const double north = 90.0 - k.y * span;
-    const double step = span / G;
-
-    // Height level: the finest baked level at or above the node.
-    std::uint32_t hz = k.z;
-    for (;; --hz) {
-        const std::uint32_t d = k.z - hz;
-        if (th.has_height_tile({hz, k.x >> d, k.y >> d})) {
-            break;
-        }
-        if (hz == 0) {
-            return;  // no heights at all
-        }
-    }
-
-    // Heights on a (P + 2)^2 grid with a one-post border for the normals.
-    constexpr int B = P + 2;
-    std::array<double, static_cast<std::size_t>(B) * B> h{};
-    std::array<bool, static_cast<std::size_t>(B) * B> have{};
-    for (int j = 0; j < B; ++j) {
-        for (int i = 0; i < B; ++i) {
-            // Outside the theatre box the sim's ground is the ellipsoid
-            // (DR-12); the renderer extends the box's edge instead, so the
-            // horizon shows no cliff. Only seen when flying beyond the box.
-            const double lat = std::clamp(north - (j - 1) * step, th.south(), th.north());
-            const double lon = std::clamp(west + (i - 1) * step, th.west(), th.east());
-            std::optional<double> s;
-            for (std::uint32_t l = hz;; --l) {
-                s = sample_height(th, l, lat, lon);
-                if (s || l == 0) {
-                    break;
-                }
-            }
-            const auto at = terrain::idx(j, B, i);
-            if (s) {
-                h[at] = *s;
-                have[at] = true;
-            }
-        }
-    }
-    // Border posts outside the theatre: copy the nearest inner post.
-    for (int j = 0; j < B; ++j) {
-        for (int i = 0; i < B; ++i) {
-            const auto at = terrain::idx(j, B, i);
-            if (!have[at]) {
-                const int jj = std::clamp(j, 1, B - 2);
-                const int ii = std::clamp(i, 1, B - 2);
-                h[at] = h[terrain::idx(jj, B, ii)];
-            }
-        }
-    }
-
-    std::vector<sim::Vec3> p(static_cast<std::size_t>(B) * B);
-    for (int j = 0; j < B; ++j) {
-        for (int i = 0; i < B; ++i) {
-            const auto at = terrain::idx(j, B, i);
-            p[at] = ecef(north - (j - 1) * step, west + (i - 1) * step, h[at]);
-        }
-    }
-    const auto P_at = [&](int i, int j) -> const sim::Vec3& {
-        return p[terrain::idx(j + 1, B, i + 1)];
-    };
-    out.origin = P_at(G / 2, G / 2);
-
-    out.vertices.resize(TerrainRenderer::kVertices);
-    const auto pack_normal = [](const sim::Vec3& n, V& v) {
-        v.normal[0] = static_cast<std::int8_t>(std::lround(std::clamp(n.x, -1.0, 1.0) * 127.0));
-        v.normal[1] = static_cast<std::int8_t>(std::lround(std::clamp(n.y, -1.0, 1.0) * 127.0));
-        v.normal[2] = static_cast<std::int8_t>(std::lround(std::clamp(n.z, -1.0, 1.0) * 127.0));
-        v.normal[3] = 0;
-    };
-    const auto set = [&](V& v, const sim::Vec3& pos, int i, int j) {
-        const sim::Vec3 r = pos - out.origin;
-        v.pos[0] = static_cast<float>(r.x);
-        v.pos[1] = static_cast<float>(r.y);
-        v.pos[2] = static_cast<float>(r.z);
-        v.uv[0] = static_cast<std::uint16_t>((i * 65535) / G);
-        v.uv[1] = static_cast<std::uint16_t>((j * 65535) / G);
-    };
-    sim::Vec3 lo = P_at(0, 0);
-    sim::Vec3 hi = lo;
-    for (int j = 0; j < P; ++j) {
-        for (int i = 0; i < P; ++i) {
-            V& v = out.vertices[terrain::idx(j, P, i)];
-            const sim::Vec3& pos = P_at(i, j);
-            set(v, pos, i, j);
-            const sim::Vec3 east = P_at(i + 1, j) - P_at(i - 1, j);
-            const sim::Vec3 north_v = P_at(i, j - 1) - P_at(i, j + 1);
-            pack_normal(sim::normalized(sim::cross(east, north_v)), v);
-            lo = {std::min(lo.x, pos.x), std::min(lo.y, pos.y), std::min(lo.z, pos.z)};
-            hi = {std::max(hi.x, pos.x), std::max(hi.y, pos.y), std::max(hi.z, pos.z)};
-        }
-    }
-    // Skirts: north, south, west, east edges, hanging below the surface.
-    const double skirt = std::max(20.0, step * kMetresPerDegree);
-    for (int e = 0; e < 4; ++e) {
-        for (int s = 0; s < P; ++s) {
-            const int i = e < 2 ? s : (e == 2 ? 0 : G);
-            const int j = e < 2 ? (e == 0 ? 0 : G) : s;
-            const V& top = out.vertices[terrain::idx(j, P, i)];
-            V& v = out.vertices[terrain::idx(P + e, P, s)];
-            const sim::Vec3 up = geodetic_up(north - j * step, west + i * step);
-            set(v, P_at(i, j) - up * skirt, i, j);
-            std::copy(std::begin(top.normal), std::end(top.normal), std::begin(v.normal));
-        }
-    }
-    out.center = (lo + hi) * 0.5;
-    out.radius = sim::norm(hi - lo) * 0.5 + skirt;
-
-    // Texture: own imagery, else a crop of the nearest ancestor's, else
-    // material colours.
     out.texels.assign(kTexelBytes, 255);
     constexpr std::uint32_t S = TerrainRenderer::kTexSize;
     std::vector<std::uint8_t> rgb;
@@ -377,6 +280,100 @@ void build_node(const terrain::Theatre& th, const std::vector<TileRect>& image_r
         }
     }
     build_mips(out.texels);
+}
+
+void build_node(const terrain::Theatre& th, const std::vector<TileRect>& image_rects,
+                TerrainRenderer::NodeData& out) {
+    const TileKey k = out.key;
+    constexpr int H = static_cast<int>(TerrainRenderer::kHeightSize);
+    const double span = span_deg(static_cast<int>(k.z));
+    const double west = -180.0 + k.x * span;
+    const double north = 90.0 - k.y * span;
+    const double step = span / (H - 3);  // between height samples
+
+    // Height level: the finest baked level at or above the node.
+    std::uint32_t hz = k.z;
+    for (;; --hz) {
+        const std::uint32_t d = k.z - hz;
+        if (th.has_height_tile({hz, k.x >> d, k.y >> d})) {
+            break;
+        }
+        if (hz == 0) {
+            return;  // no heights at all
+        }
+    }
+
+    // Heights from the base surface, data no finer than the node's own
+    // samples (finer data would alias). Outside the theatre box the sim's
+    // ground is the ellipsoid (DR-12); the renderer extends the box's edge
+    // instead, so the horizon shows no cliff. Only seen when flying beyond
+    // the box.
+    const terrain::BaseSurface surface(th);
+    std::vector<double> lats(static_cast<std::size_t>(H));
+    std::vector<double> lons(static_cast<std::size_t>(H));
+    for (int j = 0; j < H; ++j) {
+        lats[static_cast<std::size_t>(j)] =
+            std::clamp(north - (j - 1) * step, th.south(), th.north());
+        lons[static_cast<std::size_t>(j)] = std::clamp(west + (j - 1) * step, th.west(), th.east());
+    }
+    std::vector<double> h(static_cast<std::size_t>(H) * H, 0.0);
+    surface.grid(lats, lons, static_cast<int>(k.z), h);
+    double lo = 1e30;
+    double hi = -1e30;
+    bool any = false;
+    for (const double v : h) {
+        if (!std::isnan(v)) {
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
+            any = true;
+        }
+    }
+    if (!any) {
+        return;
+    }
+    // Samples without data (outside every tile): the node's lowest height.
+    for (std::size_t at = 0; at < h.size(); ++at) {
+        if (std::isnan(h[at])) {
+            h[at] = lo;
+        }
+    }
+    const double range = std::max(hi - lo, 0.01);
+    out.heights.resize(h.size());
+    for (std::size_t at = 0; at < h.size(); ++at) {
+        out.heights[at] = static_cast<std::uint16_t>(
+            std::lround(std::clamp((h[at] - lo) / range, 0.0, 1.0) * 65535.0));
+    }
+
+    const terrain_lod::NodeFrame f = terrain_lod::node_frame(k, 0.5 * (lo + hi));
+    out.origin = f.origin;
+    for (std::size_t c = 0; c < 9; ++c) {
+        out.slot.frame[c] = to_float4(f.points[c], 0.0F);
+        out.slot.up[c] = to_float4(f.ups[c], 0.0F);
+    }
+    const double skirt = std::max(20.0, terrain_lod::cell_m(k.z));
+    out.slot.height = {static_cast<float>(lo), static_cast<float>(range), static_cast<float>(skirt),
+                       static_cast<float>(k.z)};
+
+    // Bounding sphere: the frame's points at both height extremes and the
+    // skirts' depth.
+    sim::Vec3 bl = f.points[0] + f.ups[0] * lo;
+    sim::Vec3 bh = bl;
+    for (int j = 0; j <= 4; ++j) {
+        for (int i = 0; i <= 4; ++i) {
+            for (const double hh : {lo - skirt, hi}) {
+                const sim::Vec3 p = terrain_lod::evaluate(f, i / 4.0, j / 4.0, hh);
+                bl = {std::min(bl.x, p.x), std::min(bl.y, p.y), std::min(bl.z, p.z)};
+                bh = {std::max(bh.x, p.x), std::max(bh.y, p.y), std::max(bh.z, p.z)};
+            }
+        }
+    }
+    // The surface bulges between the 5 x 5 points by up to the sagitta of a
+    // quarter of the node.
+    const double quarter = span * terrain_lod::kMetresPerDegree / 4.0;
+    out.center = f.origin + (bl + bh) * 0.5;
+    out.radius = sim::norm(bh - bl) * 0.5 + quarter * quarter / (8.0 * 6.3e6);
+
+    build_albedo(th, image_rects, hz, out);
     out.ok = true;
 }
 
@@ -444,15 +441,20 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
             }
         }
     }
+    root_level_ = root_level;
+    ranges_ = terrain_lod::Ranges::from_view(1000.0, options_.lod_pixels, root_level_);
 
     options_.slots = std::min(options_.slots, gpu_.limits().maxImageArrayLayers);
-    const VkDeviceSize vbytes = VkDeviceSize{options_.slots} * kVertices * sizeof(Vertex);
-    vertices_ = gpu_.create_buffer(
-        vbytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false,
-        "terrain vertices");
+    slot_table_ =
+        gpu_.create_buffer(VkDeviceSize{options_.slots} * sizeof(gpu::TerrainSlot),
+                           VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                           false, "terrain slots");
+    instances_ = gpu_.create_buffer(
+        VkDeviceSize{kFramesInFlight} * options_.slots * sizeof(gpu::TerrainInstance),
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, "terrain instances");
 
-    // Shared index list: cells split north-west to south-east like the sim's
-    // surface, then the skirts.
+    // Shared index list over the implicit grid (terrain.vert): cells split
+    // north-west to south-east like the sim's surface, then the skirts.
     std::vector<std::uint16_t> idx;
     const auto post = [](int i, int j) { return static_cast<std::uint16_t>(j * kPosts + i); };
     for (int j = 0; j < kGrid; ++j) {
@@ -494,8 +496,16 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
     d.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     d.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
     albedo_ = gpu_.create_image(d, "terrain albedo");
-    if (vertices_.buffer == VK_NULL_HANDLE || indices_.buffer == VK_NULL_HANDLE ||
-        albedo_.image == VK_NULL_HANDLE || staging.buffer == VK_NULL_HANDLE) {
+    // Heights are read with texelFetch and filtered in the shaders, in
+    // full float precision (hardware filtering quantizes its weights, which
+    // shows as banding in the lighting).
+    d.format = VK_FORMAT_R16_UNORM;
+    d.extent = {kHeightSize, kHeightSize, 1};
+    d.mips = 1;
+    heights_ = gpu_.create_image(d, "terrain heights");
+    if (indices_.buffer == VK_NULL_HANDLE || slot_table_.buffer == VK_NULL_HANDLE ||
+        instances_.buffer == VK_NULL_HANDLE || albedo_.image == VK_NULL_HANDLE ||
+        heights_.image == VK_NULL_HANDLE || staging.buffer == VK_NULL_HANDLE) {
         error_ = "cannot allocate terrain GPU memory";
         gpu_.destroy(staging);
         return;
@@ -504,11 +514,16 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
     gpu_.submit_now([&](VkCommandBuffer cmd) {
         VkBufferCopy c{0, 0, idx.size() * sizeof(std::uint16_t)};
         vkCmdCopyBuffer(cmd, staging.buffer, indices_.buffer, 1, &c);
-        transition(cmd, albedo_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                   VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        for (Image* img : {&albedo_, &heights_}) {
+            transition(
+                cmd, *img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        }
     });
     gpu_.destroy(staging);
     albedo_.access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    heights_.access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
 
     build_backdrop(th, root_level);
 
@@ -516,16 +531,17 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
     for (std::uint32_t s = options_.slots; s > 0; --s) {
         free_slots_.push_back(s - 1);
     }
-    slot_owner_.assign(options_.slots, TileKey{});
     for (std::uint32_t w = 0; w < std::max(1U, options_.workers); ++w) {
         workers_.emplace_back([this, w] { worker_main(w); });
     }
     ok_ = true;
+    const double mb =
+        static_cast<double>(slot_table_.size + instances_.size + albedo_.bytes + heights_.bytes) /
+        1048576.0;
     VIPER_LOG_INFO("render",
                    "terrain: theatre {} ({} root nodes at level {}), {} node slots "
                    "({:.0f} MB), {} loading threads",
-                   th.name(), roots_.size(), root_level, options_.slots,
-                   static_cast<double>(vbytes + albedo_.bytes) / 1048576.0, workers_.size());
+                   th.name(), roots_.size(), root_level, options_.slots, mb, workers_.size());
 }
 
 TerrainRenderer::~TerrainRenderer() {
@@ -537,8 +553,10 @@ TerrainRenderer::~TerrainRenderer() {
     for (std::thread& t : workers_) {
         t.join();
     }
-    gpu_.destroy(vertices_);
     gpu_.destroy(indices_);
+    gpu_.destroy(slot_table_);
+    gpu_.destroy(instances_);
+    gpu_.destroy(heights_);
     gpu_.destroy(albedo_);
     gpu_.destroy(backdrop_vertices_);
     gpu_.destroy(backdrop_indices_);
@@ -720,7 +738,7 @@ void TerrainRenderer::draw_backdrop(PassContext& ctx, VkPipelineLayout layout,
 
 bool TerrainRenderer::can_split(const TileKey& k) const {
     const std::uint32_t c = k.z + 1;
-    if (c > 22) {
+    if (c > kMaxLevel) {
         return false;
     }
     for (const TileRect& r : image_rects_) {
@@ -729,7 +747,7 @@ bool TerrainRenderer::can_split(const TileKey& k) const {
         }
     }
     for (const TileRect& r : height_rects_) {
-        if (r.z + 2 >= c && intersects(r, k)) {
+        if (r.z + kDepthBelowData >= c && intersects(r, k)) {
             return true;
         }
     }
@@ -775,14 +793,10 @@ void TerrainRenderer::select(const TileKey& k, std::span<const CullView> views, 
     double r = 0.0;
     bounds(k, c, r);
     bool visible = false;
-    double error_px = 0.0;
-    double nearest = 1e30;
-    const double cell = span_deg(static_cast<int>(k.z)) * kMetresPerDegree / kGrid;
+    double nearest_view = 1e30;
     for (const CullView& v : views) {
         const sim::Vec3 rel = c - v.eye;
-        const double dist = std::max(sim::norm(rel) - r, 1.0);
-        nearest = std::min(nearest, dist);
-        error_px = std::max(error_px, cell / dist * v.pixels_per_tangent);
+        nearest_view = std::min(nearest_view, std::max(sim::norm(rel) - r, 0.0));
         const sim::Vec3 cam = v.ecef_to_cam * rel;
         // Side planes x <= right * z, -x <= left * z, and the same for y.
         const bool culled =
@@ -801,8 +815,11 @@ void TerrainRenderer::select(const TileKey& k, std::span<const CullView> views, 
     if (!visible && depth > 0) {
         return;
     }
-    const double priority = static_cast<double>(k.z) * 1e7 + nearest;
-    if (error_px > options_.lod_pixels && can_split(k)) {
+    // Distance rings (terrain_lod.hpp), measured from the one LOD eye that
+    // every view shares, so both eyes of a headset see the same mesh.
+    const double dist = std::max(sim::norm(c - lod_eye_) - r, 0.0);
+    const double priority = static_cast<double>(k.z) * 1e7 + std::min(dist, nearest_view);
+    if (resident && dist < ranges_.split_distance(k.z) && can_split(k)) {
         bool all = true;
         for (std::uint32_t dy = 0; dy < 2; ++dy) {
             for (std::uint32_t dx = 0; dx < 2; ++dx) {
@@ -838,12 +855,15 @@ void TerrainRenderer::select(const TileKey& k, std::span<const CullView> views, 
     }
 }
 
-void TerrainRenderer::update(std::span<const CullView> views) {
+void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& lod_eye,
+                             double pixels_per_tangent, std::uint32_t frame) {
     VIPER_PROFILE_ZONE("terrain.update");
     if (!ok_) {
         return;
     }
     ++frame_;
+    lod_eye_ = lod_eye;
+    ranges_ = terrain_lod::Ranges::from_view(pixels_per_tangent, options_.lod_pixels, root_level_);
     draw_list_.clear();
     wanted_.clear();
     stats_.deepest_level = 0;
@@ -875,7 +895,32 @@ void TerrainRenderer::update(std::span<const CullView> views) {
         stats_.load_ms_mean = loads_ > 0 ? load_ms_sum_ / static_cast<double>(loads_) : 0.0;
     }
     wake_.notify_all();
-    stats_.drawn = static_cast<std::uint32_t>(draw_list_.size());
+
+    // This frame's instance list, relative to the LOD eye (the terrain
+    // origin): one entry per drawn node with its morph band and parent.
+    instance_base_ = (frame % kFramesInFlight) * options_.slots;
+    auto* inst = static_cast<gpu::TerrainInstance*>(instances_.mapped) + instance_base_;
+    std::uint32_t n = 0;
+    for (const TileKey& k : draw_list_) {
+        const Node& node = nodes_.at(k);
+        gpu::TerrainInstance& e = inst[n++];
+        e.origin = to_float4(node.origin - lod_eye_, static_cast<float>(node.slot));
+        std::uint32_t parent_slot = node.slot;
+        if (k.z > root_level_) {
+            const auto p = nodes_.find({k.z - 1, k.x / 2, k.y / 2});
+            if (p != nodes_.end() && p->second.state == State::Resident) {
+                parent_slot = p->second.slot;
+            }
+        }
+        const bool morphs = k.z > root_level_ && parent_slot != node.slot;
+        const double start = ranges_.morph_start(k.z);
+        const double end = ranges_.morph_end(k.z);
+        e.morph = {morphs ? static_cast<float>(start) : 0.0F,
+                   morphs ? static_cast<float>(1.0 / (end - start)) : 0.0F,
+                   static_cast<float>(parent_slot),
+                   static_cast<float>((k.x & 1U) + 2 * (k.y & 1U))};
+    }
+    stats_.drawn = n;
     stats_.resident = options_.slots - static_cast<std::uint32_t>(free_slots_.size());
 }
 
@@ -920,9 +965,7 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
                   std::back_inserter(ready));
         done_.erase(done_.begin(), done_.begin() + static_cast<std::ptrdiff_t>(n));
     }
-    std::vector<Copy>& copies = copies_;
     std::vector<std::unique_ptr<NodeData>> later;
-    const VkDeviceSize vbytes = VkDeviceSize{kVertices} * sizeof(Vertex);
     for (auto& d : ready) {
         auto it = nodes_.find(d->key);
         if (it == nodes_.end() || !d->ok) {
@@ -931,7 +974,7 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
             }
             continue;
         }
-        const VkDeviceSize need = vbytes + kTexelBytes + 16;
+        const VkDeviceSize need = sizeof(gpu::TerrainSlot) + kHeightBytes + kTexelBytes + 48;
         if (offset + need > std::min<VkDeviceSize>(staging.size, max_bytes)) {
             later.push_back(std::move(d));
             continue;
@@ -947,12 +990,19 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
             }
             continue;
         }
-        offset = (offset + 15) & ~VkDeviceSize{15};
         auto* base = static_cast<std::uint8_t*>(staging.mapped);
-        std::memcpy(base + offset, d->vertices.data(), vbytes);
-        std::memcpy(base + offset + vbytes, d->texels.data(), kTexelBytes);
-        copies.push_back({slot, offset, offset + vbytes});
-        offset += vbytes + kTexelBytes;
+        Copy c{slot, 0, 0, 0};
+        const auto put = [&](const void* src, VkDeviceSize bytes) {
+            offset = (offset + 15) & ~VkDeviceSize{15};
+            std::memcpy(base + offset, src, bytes);
+            const VkDeviceSize at = offset;
+            offset += bytes;
+            return at;
+        };
+        c.slot_data = put(&d->slot, sizeof(gpu::TerrainSlot));
+        c.heights = put(d->heights.data(), kHeightBytes);
+        c.texels = put(d->texels.data(), kTexelBytes);
+        copies_.push_back(c);
         Node& n = it->second;
         n.state = State::Resident;
         n.slot = slot;
@@ -960,7 +1010,6 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
         n.center = d->center;
         n.radius = d->radius;
         n.last_used = frame_;
-        slot_owner_[slot] = d->key;
         std::lock_guard lock{mutex_};
         ++loads_;
         load_ms_sum_ += d->build_ms;
@@ -971,40 +1020,42 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
             done_.push_back(std::move(d));
         }
     }
-    stats_.uploaded_this_frame = static_cast<std::uint32_t>(copies.size());
-    return !copies.empty();
+    stats_.uploaded_this_frame = static_cast<std::uint32_t>(copies_.size());
+    return !copies_.empty();
 }
 
 void TerrainRenderer::record_upload(VkCommandBuffer cmd) {
     if (copies_.empty() || staging_ == nullptr) {
         return;
     }
-    const std::vector<Copy>& copies = copies_;
     const Buffer& staging = *staging_;
-    const VkDeviceSize vbytes = VkDeviceSize{kVertices} * sizeof(Vertex);
     std::vector<VkImageMemoryBarrier2> to_dst;
     std::vector<VkImageMemoryBarrier2> to_read;
-    for (const Copy& c : copies) {
-        VkImageMemoryBarrier2 b{};
-        b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        b.image = albedo_.image;
-        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, kTexMips, c.slot, 1};
-        b.srcStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-        b.srcAccessMask = VK_ACCESS_2_NONE;
-        b.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-        b.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        b.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        to_dst.push_back(b);
-        b.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-        b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        b.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-        b.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
-        b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        to_read.push_back(b);
+    for (const Copy& c : copies_) {
+        for (const Image* img : {&albedo_, &heights_}) {
+            VkImageMemoryBarrier2 b{};
+            b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+            b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.image = img->image;
+            b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, img->mips, c.slot, 1};
+            b.srcStageMask =
+                VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            b.srcAccessMask = VK_ACCESS_2_NONE;
+            b.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+            b.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            b.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            to_dst.push_back(b);
+            b.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+            b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            b.dstStageMask =
+                VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            b.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+            b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            to_read.push_back(b);
+        }
     }
     VkDependencyInfo dep{};
     dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
@@ -1012,11 +1063,18 @@ void TerrainRenderer::record_upload(VkCommandBuffer cmd) {
     dep.pImageMemoryBarriers = to_dst.data();
     vkCmdPipelineBarrier2(cmd, &dep);
 
-    for (const Copy& c : copies) {
-        VkBufferCopy vc{c.vtx, VkDeviceSize{c.slot} * vbytes, vbytes};
-        vkCmdCopyBuffer(cmd, staging.buffer, vertices_.buffer, 1, &vc);
+    for (const Copy& c : copies_) {
+        const VkBufferCopy sc{c.slot_data, VkDeviceSize{c.slot} * sizeof(gpu::TerrainSlot),
+                              sizeof(gpu::TerrainSlot)};
+        vkCmdCopyBuffer(cmd, staging.buffer, slot_table_.buffer, 1, &sc);
+        VkBufferImageCopy hc{};
+        hc.bufferOffset = c.heights;
+        hc.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, c.slot, 1};
+        hc.imageExtent = {kHeightSize, kHeightSize, 1};
+        vkCmdCopyBufferToImage(cmd, staging.buffer, heights_.image,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &hc);
         std::array<VkBufferImageCopy, kTexMips> regions{};
-        VkDeviceSize at = c.tex;
+        VkDeviceSize at = c.texels;
         for (std::uint32_t m = 0; m < kTexMips; ++m) {
             const std::uint32_t s = kTexSize >> m;
             regions[m].bufferOffset = at;
@@ -1039,18 +1097,13 @@ void TerrainRenderer::draw(PassContext& ctx, VkPipelineLayout layout,
     if (!ok_ || draw_list_.empty()) {
         return;
     }
-    const VkDeviceSize zero = 0;
-    vkCmdBindVertexBuffers(ctx.cmd, 0, 1, &vertices_.buffer, &zero);
     vkCmdBindIndexBuffer(ctx.cmd, indices_.buffer, 0, VK_INDEX_TYPE_UINT16);
-    for (const TileKey& k : draw_list_) {
-        const Node& n = nodes_.at(k);
-        const float4 push = to_float4(n.origin - ref_eye, static_cast<float>(n.slot));
-        vkCmdPushConstants(ctx.cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-        vkCmdDrawIndexed(ctx.cmd, index_count_, 1, 0, static_cast<std::int32_t>(n.slot * kVertices),
-                         0);
-        ++ctx.draws;
-        ctx.triangles += index_count_ / 3;
-    }
+    const float4 push = to_float4(lod_eye_ - ref_eye, 0.0F);
+    vkCmdPushConstants(ctx.cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+    const auto n = static_cast<std::uint32_t>(draw_list_.size());
+    vkCmdDrawIndexed(ctx.cmd, index_count_, n, 0, 0, instance_base_);
+    ++ctx.draws;
+    ctx.triangles += std::uint64_t{index_count_ / 3} * n;
 }
 
 bool TerrainRenderer::idle() const {

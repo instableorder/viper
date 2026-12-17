@@ -17,6 +17,7 @@ add_library(viper_render STATIC
   src/screenshot.cpp
   src/stb.cpp
   src/terrain_pass.cpp
+  src/terrain_lod.cpp
   src/terrain_renderer.cpp
   src/tonemap_pass.cpp
   src/ui_layer.cpp
@@ -35,6 +36,7 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   atmo_skyview.comp
   atmo_transmittance.comp
   backdrop.frag
+  backdrop.vert
   cockpit.frag
   cockpit.vert
   cockpit_velocity.frag

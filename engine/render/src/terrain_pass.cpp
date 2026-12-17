@@ -40,8 +40,12 @@ TerrainPass::TerrainPass(RenderContext& ctx, const TerrainOptions& options) : ct
         return;
     }
 
+    constexpr VkShaderStageFlags kBoth = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     const BindingDesc bindings[] = {
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kBoth},
+        {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBoth},
+        {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBoth},
     };
     set_layout_ = create_set_layout(g, bindings);
     layout_ = ctx_.pipeline_layout(set_layout_, true);
@@ -60,6 +64,10 @@ TerrainPass::TerrainPass(RenderContext& ctx, const TerrainOptions& options) : ct
     DescriptorWriter()
         .image(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->albedo().view,
                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, sampler_)
+        .image(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->heights().view,
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, sampler_)
+        .buffer(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, terrain_->slot_buffer())
+        .buffer(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, terrain_->instance_buffer())
         .write(ctx_.device(), set_);
     ok_ = true;
 }
@@ -79,9 +87,22 @@ TerrainPass::~TerrainPass() {
     }
 }
 
-void TerrainPass::extract(const Scene& /*scene*/, std::span<const CullView> cull,
-                          std::uint32_t /*slot*/) {
-    terrain_->update(cull);
+void TerrainPass::extract(const Scene& scene, std::span<const CullView> cull, std::uint32_t slot) {
+    // Level of detail from the main view: distances from the middle of its
+    // eyes, cell size on screen from its resolution. Every view (both eyes,
+    // mirrors) then draws the same mesh.
+    sim::Vec3 eye{};
+    double ppt = 1000.0;
+    const std::size_t main_views = std::min(scene.views.size(), cull.size());
+    if (main_views > 0) {
+        ppt = 0.0;
+        for (std::size_t i = 0; i < main_views; ++i) {
+            eye = eye + cull[i].eye;
+            ppt = std::max(ppt, cull[i].pixels_per_tangent);
+        }
+        eye = eye * (1.0 / static_cast<double>(main_views));
+    }
+    terrain_->update(cull, eye, ppt, slot);
 }
 
 void TerrainPass::prepare(PrepareContext& ctx) {
@@ -91,15 +112,16 @@ void TerrainPass::prepare(PrepareContext& ctx) {
     }
     ctx.graph.add_pass(
         "terrain upload", {},
-        {{&staging, BufferUse::TransferSrc}, {&terrain_->vertex_buffer(), BufferUse::TransferDst}},
+        {{&staging, BufferUse::TransferSrc}, {&terrain_->slot_buffer(), BufferUse::TransferDst}},
         [this](PassContext& c) { terrain_->record_upload(c.cmd); });
 }
 
 void TerrainPass::scene_uses(std::vector<ImageUse>& /*images*/,
                              std::vector<BufferAccess>& buffers) {
-    // The albedo array keeps its read layout; uploads change single layers
-    // and restore them (TerrainRenderer::record_upload).
-    buffers.push_back({&terrain_->vertex_buffer(), BufferUse::Vertex});
+    // The albedo and height arrays keep their read layout; uploads change
+    // single layers and restore them (TerrainRenderer::record_upload). The
+    // instance list is written by the host before the frame is submitted.
+    buffers.push_back({&terrain_->slot_buffer(), BufferUse::StorageReadGraphics});
 }
 
 void TerrainPass::retain_pipelines(std::span<const TargetFormat> used) {
@@ -112,7 +134,7 @@ bool TerrainPass::create_pipelines(const TargetFormat& format) {
     }
     Pipes pipes;
     GraphicsPipelineDesc d;
-    d.vertex = "terrain.vert";
+    d.vertex = "terrain.vert";  // no vertex input: the grid is implicit
     d.fragment = "terrain.frag";
     d.layout = layout_;
     d.cull = VK_CULL_MODE_NONE;
@@ -121,12 +143,13 @@ bool TerrainPass::create_pipelines(const TargetFormat& format) {
     d.depth_format = format.depth;
     d.view_mask = format.view_mask();
     d.samples = format.samples;
+    pipes.nodes = create_graphics_pipeline(ctx_.gpu(), d);
+    d.vertex = "backdrop.vert";
+    d.fragment = "backdrop.frag";
     d.bindings = {{0, sizeof(TerrainRenderer::Vertex), VK_VERTEX_INPUT_RATE_VERTEX}};
     d.attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
                     {1, 0, VK_FORMAT_R8G8B8A8_SNORM, 12},
                     {2, 0, VK_FORMAT_R16G16_UNORM, 16}};
-    pipes.nodes = create_graphics_pipeline(ctx_.gpu(), d);
-    d.fragment = "backdrop.frag";
     pipes.backdrop = create_graphics_pipeline(ctx_.gpu(), d);
     const bool ok = pipes.nodes != VK_NULL_HANDLE && pipes.backdrop != VK_NULL_HANDLE;
     pipes_.add(format, pipes);
