@@ -49,7 +49,7 @@
 //     --debug-view NAME    depth, velocity or luminance in false colour (default: final)
 //     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
 //     --msaa N             anti-aliasing samples per pixel: 1 (off), 2, 4, 8 (default 4)
-//     --terrain-slots N    resident terrain nodes (default 1024, ~480 KB each)
+//     --terrain-slots N    resident terrain nodes (default 2048, ~300 KB each with BC7)
 //     --terrain-materials FILE  detail materials (tools/materials/build.py; default
 //                          <cache dir>/materials/terrain.vmt if built; "none": off)
 //     --opentrack [PORT]   head tracking from OpenTrack's UDP output (default 4242)
@@ -172,7 +172,7 @@ struct Options {
     viper::render::DebugView debug_view = viper::render::DebugView::Final;
     bool paused = false;
     bool mirror = false;
-    std::uint32_t terrain_slots = 1024;
+    std::uint32_t terrain_slots = 2048;
     std::string terrain_materials;
     std::optional<std::uint16_t> opentrack;
     bool vr = false;

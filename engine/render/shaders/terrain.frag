@@ -9,6 +9,7 @@
 #include "atmosphere.glsl"
 #include "terrain.glsl"
 #include "terrain_detail.glsl"
+#include "terrain_markings.glsl"
 
 layout(location = 0) in vec3 in_rel;
 layout(location = 1) in vec2 in_uv;
@@ -30,6 +31,8 @@ void main() {
     vec3 ground = vec3(s.detail.xy + uv * s.detail.zw, terrain_height(layer, s, uv));
     vec3 dgx = dFdx(ground);
     vec3 dgy = dFdy(ground);
+    vec3 drx = dFdx(in_rel);
+    vec3 dry = dFdy(in_rel);
 
     vec3 albedo =
         texture(terrain_albedo, vec3(uv * inst.albedo.y + inst.albedo.zw, inst.albedo.x)).rgb;
@@ -66,6 +69,32 @@ void main() {
         // carries the larger relief's shading, this adds the small one.
         float base = max(dot(n, frame.sun_dir.xyz), 0.0);
         detail_shade = clamp(max(dot(nb, frame.sun_dir.xyz), 0.0) / max(base, 0.05), 0.0, 1.6);
+    }
+
+    // Runway markings: the imagery's own (blurred, maybe a few metres off)
+    // paint is toned down to the pavement's local mean, then the markings
+    // are painted in white.
+    if (in_skirt <= 0.0) {
+        float pavement;
+        vec3 prw = in_rel - pc.origin.xyz - pc.anchor.xyz;
+        float paint = terrain_runway_paint(prw, drx, dry, pavement);
+        if (pavement > 0.0) {
+            // The bare pavement's colour: the darkest of five coarse
+            // samples around the pixel (paint is brighter than pavement,
+            // so a mean would keep some of it; rubber stays, being darker
+            // still at full resolution).
+            vec3 auv = vec3(uv * inst.albedo.y + inst.albedo.zw, inst.albedo.x);
+            const float k_lod = 3.0;
+            vec2 o = 1.5 * exp2(k_lod) / vec2(textureSize(terrain_albedo, 0).xy);
+            vec3 bare = textureLod(terrain_albedo, auv, k_lod).rgb;
+            bare = min(bare, textureLod(terrain_albedo, auv + vec3(o.x, 0.0, 0.0), k_lod).rgb);
+            bare = min(bare, textureLod(terrain_albedo, auv - vec3(o.x, 0.0, 0.0), k_lod).rgb);
+            bare = min(bare, textureLod(terrain_albedo, auv + vec3(0.0, o.y, 0.0), k_lod).rgb);
+            bare = min(bare, textureLod(terrain_albedo, auv - vec3(0.0, o.y, 0.0), k_lod).rgb);
+            albedo = mix(albedo, min(albedo, bare * 1.1), pavement);
+            const vec3 k_paint = vec3(0.60);  // white runway paint, linear albedo
+            albedo = mix(albedo, k_paint * clamp(ratio, vec3(0.8), vec3(1.2)), paint);
+        }
     }
 
     vec3 sun = frame.sun_dir.xyz;
