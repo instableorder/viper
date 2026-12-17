@@ -127,7 +127,9 @@ bool ModelPass::upload_images(const asset::Model& model, Loaded& out) {
     std::vector<bool> srgb(model.images.size(), false);
     for (const asset::Material& m : model.materials) {
         for (int i : {m.base_color_image, m.emissive_image}) {
-            if (i >= 0) srgb[static_cast<std::size_t>(i)] = true;
+            if (i >= 0) {
+                srgb[static_cast<std::size_t>(i)] = true;
+            }
         }
     }
     out.slots.assign(model.images.size(), MaterialTable::kNone);
@@ -265,8 +267,12 @@ bool ModelPass::upload_geometry(const asset::Model& model, Loaded& out) {
                 Vertex x{};
                 std::copy_n(&p.positions[3 * v], 3, x.pos);
                 std::copy_n(&p.normals[3 * v], 3, x.normal);
-                if (!p.uv0.empty()) std::copy_n(&p.uv0[2 * v], 2, x.uv);
-                if (part.tangents) std::copy_n(&p.tangents[4 * v], 4, x.tangent);
+                if (!p.uv0.empty()) {
+                    std::copy_n(&p.uv0[2 * v], 2, x.uv);
+                }
+                if (part.tangents) {
+                    std::copy_n(&p.tangents[4 * v], 4, x.tangent);
+                }
                 vertices.push_back(x);
             }
             indices.insert(indices.end(), p.indices.begin(), p.indices.end());
@@ -380,9 +386,13 @@ void ModelPass::remove(ModelId id) {
     Loaded& m = *models_[id];
     Gpu& g = ctx_.gpu();
     for (std::uint32_t s : m.slots) {
-        if (s != MaterialTable::kNone) ctx_.materials().remove_texture(s);
+        if (s != MaterialTable::kNone) {
+            ctx_.materials().remove_texture(s);
+        }
     }
-    for (Image& image : m.images) g.destroy_later(image);
+    for (Image& image : m.images) {
+        g.destroy_later(image);
+    }
     g.destroy_later(m.vertices);
     g.destroy_later(m.indices);
     // Records are reused only once no frame in flight can read them.
@@ -451,7 +461,10 @@ void ModelPass::extract(const Scene& scene, std::span<const CullView> cull,
             sim::Vec3 origin;
         };
         std::vector<Frame> stack;
-        for (int r : m.roots) stack.push_back({r, inst.body_to_ecef, inst.position});
+        stack.reserve(m.roots.size());
+        for (int r : m.roots) {
+            stack.push_back({r, inst.body_to_ecef, inst.position});
+        }
         while (!stack.empty()) {
             const Frame f = stack.back();
             stack.pop_back();
@@ -460,7 +473,9 @@ void ModelPass::extract(const Scene& scene, std::span<const CullView> cull,
             Mat3d rs = n.rotation_scale;
             if (n.motion != 0) {
                 for (const ModelPose& pose : inst.poses) {
-                    if (pose.node != static_cast<std::uint32_t>(f.node)) continue;
+                    if (pose.node != static_cast<std::uint32_t>(f.node)) {
+                        continue;
+                    }
                     const auto value = static_cast<double>(pose.value);
                     if (n.motion == 1) {
                         rs = n.rotation * axis_angle(kAxis, value) * n.rotation.transposed() * rs;
@@ -480,7 +495,9 @@ void ModelPass::extract(const Scene& scene, std::span<const CullView> cull,
                 }
             }
             // glTF composes whole local matrices, scale included.
-            for (int c : n.children) stack.push_back({c, here.basis, here.origin});
+            for (int c : n.children) {
+                stack.push_back({c, here.basis, here.origin});
+            }
         }
     }
     std::sort(blend_.begin(), blend_.end(),
