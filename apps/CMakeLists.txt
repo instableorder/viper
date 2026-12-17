@@ -8,7 +8,7 @@ if(VIPER_WITH_WINDOW)
   add_executable(viper viper/main.cpp viper/binding_screen.cpp viper/opentrack.cpp viper/sound_panel.cpp
     viper/view.cpp)
   target_link_libraries(viper PRIVATE viper::testbed viper::flight viper::input_sdl viper::platform
-    viper::render viper::hud viper::terrain viper::xr viper::ui viper::audio_sdl viper::sound)
+    viper::render viper::asset viper::hud viper::terrain viper::xr viper::ui viper::audio_sdl viper::sound)
   if(WIN32)
     target_link_libraries(viper PRIVATE ws2_32)
   endif()

@@ -38,6 +38,9 @@
 #include <vector>
 
 union SDL_Event;
+namespace viper::asset {
+struct Model;
+}
 namespace Rml {
 class RenderInterface;
 }
@@ -70,6 +73,7 @@ inline constexpr FeatureMask kTerrain = 1U << 0;
 inline constexpr FeatureMask kSky = 1U << 1;
 inline constexpr FeatureMask kCockpit = 1U << 2;
 inline constexpr FeatureMask kHud = 1U << 3;  // the main view only
+inline constexpr FeatureMask kModels = 1U << 4;
 inline constexpr FeatureMask kAll = ~0U;
 }  // namespace features
 
@@ -101,6 +105,25 @@ struct RenderSettings {
     bool velocity = false;  // keep a velocity target (on by itself for the velocity view)
 };
 
+// A model loaded with Renderer::add_model().
+using ModelId = std::uint32_t;
+
+// Motion of one hinge_ or slide_ node of a model (asset::NodeRole): radians
+// about, or metres along, the node's asset::kMotionAxis.
+struct ModelPose {
+    std::uint32_t node = 0;
+    float value = 0.0F;
+};
+
+// One model drawn in the world: its origin (the flight-model reference
+// point for aircraft) and attitude.
+struct ModelInstance {
+    ModelId model = 0;
+    sim::Vec3 position{};  // ECEF
+    Mat3d body_to_ecef;    // rotation, model body axes -> ECEF
+    std::vector<ModelPose> poses;
+};
+
 struct Scene {
     std::vector<SceneView> views;      // one for the flat screen
     sim::Vec3 sun_dir{0.0, 0.0, 1.0};  // ECEF unit vector
@@ -110,6 +133,7 @@ struct Scene {
     sim::Vec3 design_eye{};                      // ECEF of the cockpit's design eye point
     std::vector<std::pair<float3, float3>> hud;  // segments, unit directions in body axes
     std::array<double, 4> hud_field{-15.0, 15.0, -15.0, 5.0};  // az min/max, el min/max (deg)
+    std::vector<ModelInstance> models;  // views draw them with features::kModels
     RenderSettings settings;
     std::vector<ViewSpec> extra_views;  // drawn after the main view, each into its own image
 };
@@ -168,6 +192,14 @@ public:
     // submitted when this returns, so the eye images can be released.
     void end_frame(const Scene* scene, const std::array<float, 4>& clear_rgba = {0, 0, 0, 1},
                    std::span<const EyeOutput> eyes = {});
+
+    // Upload a model (asset/model.hpp) for Scene::models: geometry,
+    // materials and textures, waited for (load time only). Empty (logged)
+    // if it cannot be uploaded. `name` is for logs and GPU debuggers.
+    [[nodiscard]] std::optional<ModelId> add_model(const asset::Model& model,
+                                                   std::string_view name);
+    // Free a model once the frames in flight are done with it.
+    void remove_model(ModelId id);
 
     // Write the next frame (without the debug UI) to a PNG file once the GPU
     // has finished it.
