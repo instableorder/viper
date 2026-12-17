@@ -17,8 +17,9 @@ using namespace viper;
 namespace {
 
 void put(std::vector<std::uint8_t>& b, const void* p, std::size_t n) {
-    const auto* c = static_cast<const std::uint8_t*>(p);
-    b.insert(b.end(), c, c + n);
+    const std::size_t at = b.size();
+    b.resize(at + n);
+    std::memcpy(b.data() + at, p, n);
 }
 
 // A VBD1 file: 3 columns x 2 rows from (37 N, 116 W), 0.5 deg apart.
