@@ -36,7 +36,7 @@ from viper_terrain.tilefile import QUANTUM, encode, quantize  # noqa: E402,F401
 from viper_terrain.tiling import BLOCKS, Rect, TileKey, cover, span_deg  # noqa: E402
 
 # Source table rows. Tiles name their sources by these ids (DR-12 provenance).
-SRC_DEM13, SRC_DEM1M, SRC_GEOID, SRC_WORLDCOVER, SRC_RUNWAYS, SRC_NAIP, SRC_S2 = range(7)
+SRC_DEM13, SRC_DEM1M, SRC_GEOID, SRC_WORLDCOVER, SRC_RUNWAYS, SRC_NAIP, SRC_S2, SRC_GLO90 = range(8)
 SOURCE_INFO = {
     SRC_DEM13: ("USGS 3DEP 1/3 arc-second DEM", "https://www.usgs.gov/3d-elevation-program", "Public domain (U.S. Geological Survey)"),
     SRC_DEM1M: ("USGS 3DEP 1 m DEM", "https://www.usgs.gov/3d-elevation-program", "Public domain (U.S. Geological Survey)"),
@@ -290,6 +290,9 @@ def bake(cfg: dict, cfg_path: Path, out: Path, cache: sources.Cache, jobs: int, 
         "runways": [r.__dict__ for r in runways],
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    if cfg.get("backdrop") is not None:
+        from backdrop import add as add_backdrop  # tools/terrain/backdrop.py
+        add_backdrop(cfg, out, cache, SRC_GLO90, log)
     write_checksums(out)
     log(f"done in {time.time() - t0:.0f} s -> {out}")
 

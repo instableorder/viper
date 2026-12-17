@@ -28,11 +28,15 @@ heights only (a few minutes).
 | Surface material | ESA WorldCover 10 m 2021 v200, `esa-worldcover.s3.eu-central-1.amazonaws.com` | CC BY 4.0 (attribution below) |
 | Runways | FAA 5010 threshold positions and elevations (config file) | Public domain |
 | Imagery | USDA NAIP, cloud-optimised copies on Microsoft Planetary Computer | Public domain |
+| Backdrop beyond the box | Copernicus DEM GLO-90 (3 arc-seconds), `copernicus-dem-90m.s3.amazonaws.com` | Copernicus DEM licence, attribution below |
 | Imagery fill | Copernicus Sentinel-2 L2A true colour (`TCI`), `sentinel-cogs.s3.us-west-2.amazonaws.com` | Free and open, attribution below |
 
 WorldCover attribution: © ESA WorldCover project 2021 / Contains modified
 Copernicus Sentinel data (2021) processed by ESA WorldCover consortium.
 Sentinel-2 attribution: Contains modified Copernicus Sentinel data 2024.
+GLO-90 attribution: © DLR e.V. 2010-2014 and © Airbus Defence and Space
+GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all
+rights reserved.
 
 Every input file is recorded in the output's `manifest.json` with its URL,
 size, SHA-256, Last-Modified and ETag; every height tile names the sources it
@@ -74,6 +78,15 @@ bake used.
    per-band gain and offset fitted on overlap samples (config
    `imagery.sentinel2`). A NAIP quad whose mean chroma is below
    `min_chroma` gives way to Sentinel-2 where a fill scene covers it.
+8. **Backdrop.** With a `[backdrop]` table in the config, one coarse grid of
+   heights around the box (`backdrop.vbd`, default 600 km out at 30
+   arc-seconds, about 0.9 km): GLO-90 box-filtered to the post spacing,
+   EGM2008 to ellipsoid with GEOID18 where it covers, cells without a file
+   are sea. The renderer draws it beyond the theatre so mountains stand on
+   the horizon; the sim's ground outside the box stays the ellipsoid.
+   `python tools/terrain/backdrop.py CONFIG THEATRE` adds it to a baked
+   theatre without a rebake (about 1 GB of GLO-90 for Nevada, cached; the
+   file is about 4 MB).
 
 ## Format
 

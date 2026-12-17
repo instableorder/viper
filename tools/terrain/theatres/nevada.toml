@@ -35,6 +35,12 @@ dem1m = [
   { project = "NV_Las_Vegas_Region_2016_A16", tiles = ["11_x67y401", "11_x67y402", "11_x68y401", "11_x68y402"] },
 ]
 
+[backdrop]
+# The ground beyond the box, for the horizon (terrain plan PR 5): GLO-90
+# heights out to this distance, posts every step_arcsec (about 0.9 km).
+reach_km = 600
+step_arcsec = 30
+
 [landcover]
 worldcover_version = "v200"
 worldcover_year = 2021

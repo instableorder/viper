@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass
@@ -72,6 +73,8 @@ class Cache:
                     shutil.copyfileobj(r, f, 1 << 20)
                 break
             except OSError as e:  # network hiccup: back off and retry
+                if isinstance(e, urllib.error.HTTPError) and 400 <= e.code < 500 and e.code != 429:
+                    raise  # missing or refused: retrying will not help
                 if attempt == 4:
                     raise
                 print(f"  retry {url}: {e}", file=sys.stderr)
