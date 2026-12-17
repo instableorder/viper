@@ -23,7 +23,7 @@ constexpr double kStartElevationDeg = 12.0;
 // World matrix of every node (column-major, glTF-style) is needed only for the
 // bounds, so a small helper over Model::world_matrix suffices.
 void grow(std::array<double, 3>& lo, std::array<double, 3>& hi, const double p[3]) {
-    for (int k = 0; k < 3; ++k) {
+    for (std::size_t k = 0; k < 3; ++k) {
         lo[k] = std::min(lo[k], p[k]);
         hi[k] = std::max(hi[k], p[k]);
     }
@@ -51,11 +51,11 @@ ModelViewer::ModelViewer(const asset::Model& model, render::ModelId id) : id_(id
              model.meshes[static_cast<std::size_t>(n.mesh)].primitives) {
             // Bounds over the vertices of every primitive (cheap enough at load).
             for (std::size_t v = 0; v + 2 < prim.positions.size(); v += 3) {
-                const double x = prim.positions[v], y = prim.positions[v + 1],
-                             z = prim.positions[v + 2];
-                const double p[3] = {m[0] * x + m[4] * y + m[8] * z + m[12],
-                                     m[1] * x + m[5] * y + m[9] * z + m[13],
-                                     m[2] * x + m[6] * y + m[10] * z + m[14]};
+                const float x = prim.positions[v], y = prim.positions[v + 1],
+                            z = prim.positions[v + 2];
+                const double p[3] = {static_cast<double>(m[0] * x + m[4] * y + m[8] * z + m[12]),
+                                     static_cast<double>(m[1] * x + m[5] * y + m[9] * z + m[13]),
+                                     static_cast<double>(m[2] * x + m[6] * y + m[10] * z + m[14])};
                 grow(lo, hi, p);
             }
         }
@@ -65,10 +65,9 @@ ModelViewer::ModelViewer(const asset::Model& model, render::ModelId id) : id_(id
         hi = {5.0, 5.0, 2.0};
     }
     double diag = 0.0;
-    for (int k = 0; k < 3; ++k) {
-        centre_[static_cast<std::size_t>(k)] =
-            0.5 * (lo[static_cast<std::size_t>(k)] + hi[static_cast<std::size_t>(k)]);
-        const double e = hi[static_cast<std::size_t>(k)] - lo[static_cast<std::size_t>(k)];
+    for (std::size_t k = 0; k < 3; ++k) {
+        centre_[k] = 0.5 * (lo[k] + hi[k]);
+        const double e = hi[k] - lo[k];
         diag += e * e;
     }
     extent_ = std::max(std::sqrt(diag), 0.1);
