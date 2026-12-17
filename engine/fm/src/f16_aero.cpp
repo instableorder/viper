@@ -103,7 +103,8 @@ F16Aero::F16Aero(const std::filesystem::path& data_fm) {
         cm_ds_.dh.push_back(d);
         cm_ds_.t.push_back(t1("CM_ds_dh" + dh_name(d)));
     }
-    mach_cz_ = load_table1(est / "mach_cz_ratio.csv");
+    mach_lift_ = load_table2(est / "mach_lift_ratio.csv");
+    mach_alpha0_ = load_table1(est / "mach_alpha0.csv");
     mach_cx0_ = load_table1(est / "mach_cx0.csv");
     mach_xac_ = load_table1(est / "mach_xac.csv");
     mach_cdi_ = load_table1(est / "mach_cdi.csv");
@@ -137,12 +138,16 @@ AeroCoefficients F16Aero::evaluate(const AeroInput& in) const noexcept {
     c.cx = cx_(a, b, dh) + (cx_lef_(a, b) - cx0) * lef + cx_sb_(a) * sb +
            cq * (cxq_(a) + cxq_lef_(a) * lef);
 
-    // Z axis
-    const double cz0 = cz_.at_zero(a, b);
-    double cz_static = cz_(a, b, dh) + (cz_lef_(a, b) - cz0) * lef + cz_sb_(a) * sb_cz_factor_ * sb;
-    // Mach (DR-07, estimated): lift-curve ratio on the static part, wave drag.
-    const double kz = mach_cz_(in.mach);
-    cz_static *= kz;
+    // Z axis. Mach effects from public wind tunnel curves (DR-45,
+    // tools/fm_tables/mach_tables.py): the static lift tables are read at an
+    // angle moved by the zero-lift shift and scaled by the lift ratio. The
+    // ratio is tabulated by angle from zero lift; the base's zero-lift angle
+    // is within 1.5 deg of zero, which the table does not resolve.
+    const double az = a - mach_alpha0_(in.mach);
+    const double cz0 = cz_.at_zero(az, b);
+    double cz_static =
+        cz_(az, b, dh) + (cz_lef_(az, b) - cz0) * lef + cz_sb_(a) * sb_cz_factor_ * sb;
+    cz_static *= mach_lift_(az, in.mach);
     c.cz = cz_static + cq * (czq_(a) + czq_lef_(a) * lef);
     c.cx += mach_cx0_(in.mach) - mach_cdi_(in.mach) * c.cz * c.cz + gear_dcx_ * in.gear_down;
     // Trailing-edge flaps (estimated, tef.csv): lift and drag in wind axes,

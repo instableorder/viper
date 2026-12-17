@@ -95,3 +95,12 @@ files in the repository or a panel yields another number of points than
 recorded. It needs `pdfimages` (poppler) and the PDFs under the names in
 `figures.json`, so it is run by hand and not in CI. `viper_fm_tunnel_report`
 (ctest `fm_tunnel_report`) prints the aerodynamic model next to these curves.
+
+## Mach tables (`mach_tables.py`)
+
+`mach_tables.py data/fm` derives the Mach tables of the aerodynamic model
+(`data/fm/estimated/mach_lift_ratio.csv`, `mach_alpha0.csv`, `mach_xac.csv`)
+from the digitized curves: ratios and differences between the newer tunnel
+data's own low-speed curve and its Mach 0.9, 1.2 and 1.6 curves, never an
+absolute value (DR-45; the reason is in the tool's header). `--check` runs in
+CI and fails if the tables differ from a fresh run.
