@@ -40,6 +40,24 @@ TerrainPass::TerrainPass(RenderContext& ctx, const TerrainOptions& options) : ct
                "vkCreateSampler (terrain)")) {
         return;
     }
+    // Detail materials tile: repeat, anisotropic.
+    sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    if (!vk_ok(vkCreateSampler(ctx_.device(), &sci, nullptr, &repeat_sampler_),
+               "vkCreateSampler (terrain detail)")) {
+        return;
+    }
+    // Surface classes: integers, read with texelFetch (no filtering).
+    sci.magFilter = VK_FILTER_NEAREST;
+    sci.minFilter = VK_FILTER_NEAREST;
+    sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    sci.anisotropyEnable = VK_FALSE;
+    sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    if (!vk_ok(vkCreateSampler(ctx_.device(), &sci, nullptr, &nearest_sampler_),
+               "vkCreateSampler (terrain classes)")) {
+        return;
+    }
 
     constexpr VkShaderStageFlags kBoth = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     const BindingDesc bindings[] = {
@@ -48,6 +66,10 @@ TerrainPass::TerrainPass(RenderContext& ctx, const TerrainOptions& options) : ct
         {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBoth},
         {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBoth},
         {4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
+        {5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
+        {6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
+        {7, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
+        {8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_FRAGMENT_BIT},
     };
     set_layout_ = create_set_layout(g, bindings);
     layout_ = ctx_.pipeline_layout(set_layout_, true);
@@ -72,6 +94,13 @@ TerrainPass::TerrainPass(RenderContext& ctx, const TerrainOptions& options) : ct
         .buffer(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, terrain_->instance_buffer())
         .image(4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->horizon().view,
                VK_IMAGE_LAYOUT_GENERAL, ctx_.linear_clamp())
+        .image(5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->classes().view,
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, nearest_sampler_)
+        .image(6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->detail_albedo().view,
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, repeat_sampler_)
+        .image(7, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->detail_normal().view,
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, repeat_sampler_)
+        .buffer(8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, terrain_->detail_buffer())
         .write(ctx_.device(), set_);
 
     if (terrain_->shadows()) {
@@ -116,6 +145,11 @@ TerrainPass::~TerrainPass() {
     destroy_layout(d, shadow_set_layout_);
     if (sampler_ != VK_NULL_HANDLE) {
         vkDestroySampler(d, sampler_, nullptr);
+    }
+    for (VkSampler smp : {repeat_sampler_, nearest_sampler_}) {
+        if (smp != VK_NULL_HANDLE) {
+            vkDestroySampler(d, smp, nullptr);
+        }
     }
     for (Buffer& b : staging_) {
         ctx_.gpu().destroy(b);

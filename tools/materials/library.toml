@@ -1,0 +1,62 @@
+# Terrain detail materials (terrain plan PR 7, DR-54): the tiling textures
+# drawn into the ground close up, under the imagery's colour.
+#
+# Each material lists the surface classes it covers (the bake's per-cell
+# classes, tools/terrain/viper_terrain/materials.py), how many metres one
+# repeat of its texture spans, and where its pictures come from. "slope"
+# marks the material steep ground turns into, whatever its class.
+#
+# Sources are CC0 only (public domain; the data licence check records them):
+# "ambientcg:<asset id>" is downloaded by fetch.py from ambientcg.com at 2K.
+# The asset ids are a first choice and are checked by eye before the build
+# is used; build.py --synthetic makes procedural stand-ins that need no
+# download (tests and the cloud).
+
+[[material]]
+name = "gravel"
+classes = ["unknown", "bare"]
+repeat_m = 3.0
+source = "ambientcg:Gravel022"
+
+[[material]]
+name = "soil"
+classes = ["shrub"]
+repeat_m = 3.0
+source = "ambientcg:Ground037"
+
+[[material]]
+name = "grass"
+classes = ["grass", "crop", "wetland"]
+repeat_m = 2.5
+source = "ambientcg:Grass004"
+
+[[material]]
+name = "forest"
+classes = ["trees"]
+repeat_m = 3.0
+source = "ambientcg:Ground026"
+
+[[material]]
+name = "snow"
+classes = ["snow"]
+repeat_m = 4.0
+source = "ambientcg:Snow006"
+
+[[material]]
+name = "asphalt"
+classes = ["runway"]
+repeat_m = 2.0
+source = "ambientcg:Asphalt012"
+
+[[material]]
+name = "concrete"
+classes = ["paved", "built"]
+repeat_m = 3.0
+source = "ambientcg:Concrete034"
+
+[[material]]
+name = "rock"
+classes = []
+slope = true
+repeat_m = 6.0
+source = "ambientcg:Rock030"

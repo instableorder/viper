@@ -51,6 +51,8 @@ private:
     std::unique_ptr<TerrainRenderer> terrain_;
     std::array<Buffer, kFramesInFlight> staging_{};
     VkSampler sampler_ = VK_NULL_HANDLE;
+    VkSampler repeat_sampler_ = VK_NULL_HANDLE;   // detail materials
+    VkSampler nearest_sampler_ = VK_NULL_HANDLE;  // surface classes
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkDescriptorSet set_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;

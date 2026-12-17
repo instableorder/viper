@@ -40,6 +40,16 @@
 // about 60 km, with the earth's curvature. Shading compares the angle with
 // the sun's elevation over a soft penumbra: one texture read.
 //
+// Close up, detail materials (terrain plan PR 7, DR-54) draw tiling
+// textures into the ground: each node carries a 64 x 64 map of its surface
+// classes, each class names one material of the set (steep ground turns to
+// the slope material), and the shader blends the up to five materials around
+// a pixel by their heights. The imagery keeps the colour: a material only
+// adds its variation around its own mean, so the desert keeps its real hues;
+// its normal map adds relief to the lighting. Both fade out with distance
+// (fully on inside about 300 m, gone at about 1.5 km). Without a material
+// set the terrain is drawn from the imagery alone.
+//
 // Beyond the root tiles the backdrop takes over: one mesh on the ellipsoid
 // around the theatre, out to about 900 km, so the ground reaches the horizon
 // from any height a jet flies at. Its heights start at the terrain's edge and
@@ -78,6 +88,9 @@ struct TerrainOptions {
     std::uint32_t workers = 2;   // loading threads
     double lod_pixels = 3.0;     // a mesh cell spans at most this many pixels (terrain_lod.hpp)
     std::uint32_t uploads_per_frame = 24;
+    // Detail material set (tools/materials/build.py); empty or missing:
+    // imagery only.
+    std::filesystem::path materials;
 };
 
 // One view as the terrain selection needs it.
@@ -109,6 +122,7 @@ public:
     static constexpr std::uint32_t kTexSize = 256;
     static constexpr std::uint32_t kTexMips = 9;
     static constexpr std::uint32_t kHorizonSize = 128;  // shadow cache texels per node side
+    static constexpr std::uint32_t kClassSize = 64;     // surface class texels per node side
 
     // The backdrop's vertices (the nodes have none: the grid is implicit).
     struct Vertex {
@@ -129,6 +143,14 @@ public:
     [[nodiscard]] const std::string& error() const noexcept { return error_; }
     [[nodiscard]] Image& albedo() noexcept { return albedo_; }
     [[nodiscard]] Image& heights() noexcept { return heights_; }
+    // Detail materials: classes per node (R8_UINT, texelFetch), the set's
+    // albedo and normal arrays, and its gpu::TerrainDetail record. Present
+    // (as 1-layer stand-ins) without a set too.
+    [[nodiscard]] Image& classes() noexcept { return classes_; }
+    [[nodiscard]] Image& detail_albedo() noexcept { return detail_albedo_; }
+    [[nodiscard]] Image& detail_normal() noexcept { return detail_normal_; }
+    [[nodiscard]] Buffer& detail_buffer() noexcept { return detail_; }
+    [[nodiscard]] bool materials() const noexcept { return materials_; }
     [[nodiscard]] Buffer& slot_buffer() noexcept { return slot_table_; }
     [[nodiscard]] Buffer& instance_buffer() noexcept { return instances_; }
     // Shadow cache (GENERAL layout) and the theatre-wide height field its
@@ -224,6 +246,7 @@ private:
         VkDeviceSize slot_data;
         VkDeviceSize heights;
         VkDeviceSize texels;
+        VkDeviceSize classes;
     };
     static constexpr VkDeviceSize kNoTexels = ~VkDeviceSize{0};  // Copy::texels: no albedo
     std::vector<Copy> copies_;                                   // staged by prepare_upload()
@@ -232,7 +255,12 @@ private:
     Image albedo_;  // RGBA8, or BC7 when the theatre's imagery is (bc7_)
     bool bc7_ = false;
     Image horizon_;  // R8 horizon angle per node (kHorizonSize^2 per layer)
-    Image field_;    // R16 theatre-wide heights for the shadow rays
+    Image classes_;  // R8_UINT surface classes per node (kClassSize^2 per layer)
+    Image detail_albedo_;
+    Image detail_normal_;
+    Buffer detail_;  // gpu::TerrainDetail
+    bool load_materials();
+    Image field_;  // R16 theatre-wide heights for the shadow rays
 
     // Shadow cache state: the field's box, the sun's horizontal direction
     // the caches were made for, and this frame's jobs.
@@ -273,6 +301,7 @@ private:
     std::uint32_t in_flight_ = 0;      // worker queue (mutex_)
     bool ok_ = false;
     bool shadows_ = false;
+    bool materials_ = false;
     bool stop_ = false;  // worker queue (mutex_)
 };
 

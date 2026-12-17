@@ -123,6 +123,27 @@ struct TerrainSlot {
     VIPER_ARRAY(vec4, up, 9);     // xyz geodetic up at the same points; w unused
     vec4 height;                  // x height of texel value 0 (m above the ellipsoid), y metres
                                   // per unit of the unorm texel, z skirt depth (m), w level
+    vec4 detail;  // ground metres of the detail materials: xy at the node's north-west corner
+                  // (east, south; modulo VIPER_TERRAIN_DETAIL_PERIOD), zw the node's size
+};
+
+// Detail materials (terrain plan PR 7): per node 64 x 64 surface classes
+// (R8_UINT, set 1 binding 5), the material set's albedo (alpha height) and
+// normal arrays (bindings 6 and 7), and this record (binding 8, std430).
+// Ground coordinates wrap every VIPER_TERRAIN_DETAIL_PERIOD metres, so every
+// material's repeat must divide it (build.py's repeats do; others show a
+// seam every period).
+#define VIPER_TERRAIN_CLASS_SIZE 64
+#define VIPER_TERRAIN_DETAIL_PERIOD 1200.0
+#define VIPER_TERRAIN_MAX_MATERIALS 16
+
+struct TerrainDetail {
+    vec4 info;  // x material count (0: no materials), y distance where they start to fade (m),
+                // z where they are gone (m), w the slope material (-1: none)
+    VIPER_ARRAY(vec4, classes, 4);  // material per surface class (4 i + c), -1: none
+    VIPER_ARRAY(vec4, materials,
+                VIPER_TERRAIN_MAX_MATERIALS);  // x repeats per metre, y mean height, zw unused
+    VIPER_ARRAY(vec4, mean, VIPER_TERRAIN_MAX_MATERIALS);  // rgb mean albedo (linear), w unused
 };
 
 // One per drawn node (set 1 binding 3, std430), rewritten every frame.
