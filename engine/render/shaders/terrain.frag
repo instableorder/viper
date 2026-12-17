@@ -79,10 +79,19 @@ void main() {
         vec3 prw = in_rel - pc.origin.xyz - pc.anchor.xyz;
         float paint = terrain_runway_paint(prw, drx, dry, pavement);
         if (pavement > 0.0) {
-            vec3 mean = textureLod(terrain_albedo,
-                                   vec3(uv * inst.albedo.y + inst.albedo.zw, inst.albedo.x), 4.0)
-                            .rgb;
-            albedo = mix(albedo, min(albedo, mean * 1.05), pavement);
+            // The bare pavement's colour: the darkest of five coarse
+            // samples around the pixel (paint is brighter than pavement,
+            // so a mean would keep some of it; rubber stays, being darker
+            // still at full resolution).
+            vec3 auv = vec3(uv * inst.albedo.y + inst.albedo.zw, inst.albedo.x);
+            const float k_lod = 3.0;
+            vec2 o = 1.5 * exp2(k_lod) / vec2(textureSize(terrain_albedo, 0).xy);
+            vec3 bare = textureLod(terrain_albedo, auv, k_lod).rgb;
+            bare = min(bare, textureLod(terrain_albedo, auv + vec3(o.x, 0.0, 0.0), k_lod).rgb);
+            bare = min(bare, textureLod(terrain_albedo, auv - vec3(o.x, 0.0, 0.0), k_lod).rgb);
+            bare = min(bare, textureLod(terrain_albedo, auv + vec3(0.0, o.y, 0.0), k_lod).rgb);
+            bare = min(bare, textureLod(terrain_albedo, auv - vec3(0.0, o.y, 0.0), k_lod).rgb);
+            albedo = mix(albedo, min(albedo, bare * 1.1), pavement);
             const vec3 k_paint = vec3(0.60);  // white runway paint, linear albedo
             albedo = mix(albedo, k_paint * clamp(ratio, vec3(0.8), vec3(1.2)), paint);
         }

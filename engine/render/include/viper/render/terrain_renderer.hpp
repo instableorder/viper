@@ -84,7 +84,7 @@ namespace viper::render {
 
 struct TerrainOptions {
     std::filesystem::path theatre;
-    std::uint32_t slots = 1024;  // resident nodes (GPU memory: about 480 KB each)
+    std::uint32_t slots = 2048;  // resident nodes (GPU memory: about 300 KB each with BC7)
     std::uint32_t workers = 2;   // loading threads
     double lod_pixels = 3.0;     // a mesh cell spans at most this many pixels (terrain_lod.hpp)
     std::uint32_t uploads_per_frame = 24;
