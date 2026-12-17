@@ -75,6 +75,9 @@ public:
     [[nodiscard]] const std::string& name() const noexcept { return name_; }
     // Theatre format: 1 loose tile files, 2 one pack file per level.
     [[nodiscard]] int format() const noexcept { return format_; }
+    // Imagery tiles are BC7 (.vbc, tile.hpp) rather than JPEG ("image_codec
+    // bc7" in the index; format 2 only).
+    [[nodiscard]] bool image_bc7() const noexcept { return image_bc7_; }
     [[nodiscard]] const std::filesystem::path& directory() const noexcept { return dir_; }
     // Theatre box in degrees.
     [[nodiscard]] double south() const noexcept { return south_; }
@@ -101,7 +104,7 @@ public:
     // such tile or the file is unreadable (logged once).
     [[nodiscard]] const HeightTile* height_tile(const TileKey& k) const;
 
-    // An imagery tile's encoded bytes (JPEG), from its pack or loose file;
+    // An imagery tile's encoded bytes (JPEG or .vbc), from its pack or loose file;
     // false if there is none. Not cached.
     [[nodiscard]] bool image_bytes(const TileKey& k, std::vector<std::uint8_t>& out) const;
 
@@ -123,6 +126,7 @@ private:
     mutable std::map<std::uint32_t, std::unique_ptr<PackFile>> height_packs_;
     mutable std::map<std::uint32_t, std::unique_ptr<PackFile>> image_packs_;
     int format_ = 1;
+    bool image_bc7_ = false;
 
     std::filesystem::path dir_;
     std::string name_;

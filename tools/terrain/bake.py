@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from viper_terrain import TOOL_VERSION, airfields, heights, imagery, sources  # noqa: E402
 from viper_terrain.geoid import from_geoid18  # noqa: E402
-from viper_terrain.pack import pack_kind, write_checksums  # noqa: E402
+from viper_terrain.pack import images_to_bc7, pack_kind, write_checksums  # noqa: E402
 from viper_terrain.tilefile import QUANTUM, encode, quantize  # noqa: E402,F401
 from viper_terrain.tiling import BLOCKS, Rect, TileKey, cover, span_deg  # noqa: E402
 
@@ -157,7 +157,7 @@ def write_bytes(path: Path, data: bytes) -> None:
 
 
 def bake(cfg: dict, cfg_path: Path, out: Path, cache: sources.Cache, jobs: int, skip_imagery: bool,
-         fmt: int = 2) -> None:
+         fmt: int = 2, codec: str = "bc7") -> None:
     t0 = time.time()
     t = cfg["theatre"]
     box = (t["south"], t["north"], t["west"], t["east"])
@@ -242,9 +242,13 @@ def bake(cfg: dict, cfg_path: Path, out: Path, cache: sources.Cache, jobs: int, 
         image_rects, image_recs = bake_imagery(cfg, cache, out, jobs)
 
     # --- packs: one file per level (format 2) -----------------------------------
+    bc7 = fmt >= 2 and codec == "bc7" and bool(image_rects)
+    if bc7:
+        n = images_to_bc7(out, jobs, log)
+        log(f"imagery as BC7: {n} tiles")
     if fmt >= 2:
         pack_kind(out, "height", "vht")
-        pack_kind(out, "image", "jpg")
+        pack_kind(out, "image", "vbc" if bc7 else "jpg")
         log("packed tiles into one file per level")
 
     # --- index and manifest ------------------------------------------------------
@@ -255,6 +259,7 @@ def bake(cfg: dict, cfg_path: Path, out: Path, cache: sources.Cache, jobs: int, 
         f"name {t['name']}",
         f"bounds {t['south']!r} {t['north']!r} {t['west']!r} {t['east']!r}",
         f"sim_level {zs}",
+        *(["image_codec bc7"] if bc7 else []),
         f"height_range {hmin / QUANTUM!r} {hmax / QUANTUM!r}",
         "geoid geoid.vgd",
         f"height {base_rect.z} {base_rect.x0} {base_rect.y0} {base_rect.x1} {base_rect.y1}",
@@ -441,10 +446,12 @@ def main() -> int:
     ap.add_argument("--skip-imagery", action="store_true")
     ap.add_argument("--format", type=int, choices=(1, 2), default=2,
                     help="2 (default): one pack file per level; 1: loose tile files")
+    ap.add_argument("--imagery", choices=("bc7", "jpeg"), default="bc7",
+                    help="bc7 (default, format 2 only): GPU-ready compressed tiles; jpeg: smaller on disk")
     a = ap.parse_args()
     cfg = load_config(a.config)
     cache = sources.Cache(a.cache, a.offline)
-    bake(cfg, a.config, a.out, cache, a.jobs, a.skip_imagery, a.format)
+    bake(cfg, a.config, a.out, cache, a.jobs, a.skip_imagery, a.format, a.imagery)
     return 0
 
 

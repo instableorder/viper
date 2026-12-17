@@ -12,11 +12,13 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from viper_terrain.tilefile import decode  # noqa: E402
 from viper_terrain.pack import Pack  # noqa: E402
+from viper_terrain.bc7 import decode_blocks  # noqa: E402
 
 
 def main() -> int:
@@ -72,6 +74,19 @@ def main() -> int:
         if not t.sources:
             problems.append(f"{name}: no sources recorded")
         used.update(t.sources)
+    # BC7 imagery tiles must inflate to the right size (JPEGs are not decoded).
+    bc7 = any(ln.split()[:2] == ["image_codec", "bc7"]
+              for ln in (root / "theatre.vtx").read_text().splitlines())
+    images = 0
+    if bc7:
+        for p in sorted((root / "image").glob("*.vpk")):
+            pack = Pack(p)
+            for x, y in sorted(pack.index):
+                images += 1
+                try:
+                    decode_blocks(pack.read(x, y))
+                except (ValueError, zlib.error) as e:
+                    problems.append(f"{p.relative_to(root)}[{x},{y}]: {e}")
     missing = used - ids
     if missing:
         problems.append(f"tiles name sources {sorted(missing)} that the index lacks")
@@ -84,7 +99,8 @@ def main() -> int:
         for m in problems:
             print(f"  {m}")
         return 1
-    print(f"PASS: {root}: {len(files)} files, {len(tiles)} height tiles, sources {sorted(used)}")
+    extra = f", {images} BC7 imagery tiles" if bc7 else ""
+    print(f"PASS: {root}: {len(files)} files, {len(tiles)} height tiles{extra}, sources {sorted(used)}")
     return 0
 
 

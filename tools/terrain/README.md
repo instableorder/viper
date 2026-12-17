@@ -62,7 +62,7 @@ bake used.
 5. **Maxima.** Each tile stores 16 x 16-cell block maxima dilated by one
    block (finer levels included) and a dilated tile maximum, so rays can skip
    safely.
-6. **Imagery.** NAIP at about 4.8 m for the theatre (level 14), 1.2 m over
+6. **Imagery.** NAIP at about 2.4 m for the theatre (level 15; 4.8 m, level 14, before 2026-12-17), 1.2 m over
    the Las Vegas valley (level 16) and 0.6 m over Nellis (level 17), as
    256 x 256 JPEG tiles, plus a pyramid down to level 8. Only the needed
    overview of each NAIP file is downloaded. No colour balancing between
@@ -98,6 +98,15 @@ hundreds of thousands. `viper_terrain/pack.py` documents the layout;
 (tiles unchanged) and rewrites SHA256SUMS. The engine reads both formats. The
 committed test theatre stays in format 1; a unit test packs a copy and checks
 that every tile reads the same.
+
+**BC7 imagery.** In format 2 the bake stores imagery as BC7 by default
+(`image_codec bc7` in `theatre.vtx`, `.vbc` tiles, `viper_terrain/bc7.py`):
+the GPU's own compressed format with all mips, zlib on disk, encoded with
+etcpak (bc7enc). The renderer uploads it without decoding and uses a quarter
+of the GPU memory of RGBA8. On disk a tile is about 80 KB instead of a 23 KB
+JPEG. `--imagery jpeg` keeps JPEG; `pack.py --bc7` converts an existing
+theatre's JPEG imagery. The tiles are encoded from the bake's JPEGs, so they
+carry both codecs' losses; encoding from the source rasters is a later step.
 
 ## Test theatre
 

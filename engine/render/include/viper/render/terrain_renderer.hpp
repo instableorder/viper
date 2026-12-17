@@ -16,6 +16,11 @@
 // bicubic through the posts) of the finest level at or above the node; the
 // albedo is the node's own imagery tile, or a crop of the nearest
 // ancestor's, or a colour per surface material where there is no imagery.
+// With BC7 imagery (theatre format 2, terrain plan PR 5) tiles are uploaded
+// as baked, and a node without a tile of its own has no albedo layer: it
+// samples its nearest ancestor's layer through a uv scale and offset in its
+// instance record (ancestors of drawn nodes are always resident). JPEG
+// theatres keep the RGBA8 path with cropped copies.
 // Nodes refine down to the finest imagery level (0.6 m pixels over Nellis)
 // or two levels below the finest heights, whichever is deeper.
 //
@@ -184,6 +189,7 @@ private:
         double radius = 0.0;
         std::uint64_t last_used = 0;
         bool detail = false;            // surface detail here: may refine to the finest level
+        bool own_albedo = true;         // has an albedo layer (else an ancestor's, BC7 mode)
         std::uint64_t sun_version = 0;  // shadow cache made for this sun azimuth (0: none)
     };
 
@@ -192,6 +198,8 @@ private:
     bool build_shadow_field(const terrain::Theatre& th);
     [[nodiscard]] ShadowJob shadow_job(const terrain::TileKey& k, std::uint32_t slot) const;
     [[nodiscard]] bool can_split(const terrain::TileKey& k, bool detail) const;
+    // Albedo layer and uv transform for a node (gpu::TerrainInstance::albedo).
+    [[nodiscard]] float4 albedo_ref(const terrain::TileKey& k) const;
     void bounds(const terrain::TileKey& k, sim::Vec3& center, double& radius) const;
     void select(const terrain::TileKey& k, std::span<const CullView> views, int depth);
     void request(const terrain::TileKey& k, double priority);
@@ -217,10 +225,12 @@ private:
         VkDeviceSize heights;
         VkDeviceSize texels;
     };
-    std::vector<Copy> copies_;  // staged by prepare_upload()
+    static constexpr VkDeviceSize kNoTexels = ~VkDeviceSize{0};  // Copy::texels: no albedo
+    std::vector<Copy> copies_;                                   // staged by prepare_upload()
     Buffer* staging_ = nullptr;
     Image heights_;
-    Image albedo_;
+    Image albedo_;  // RGBA8, or BC7 when the theatre's imagery is (bc7_)
+    bool bc7_ = false;
     Image horizon_;  // R8 horizon angle per node (kHorizonSize^2 per layer)
     Image field_;    // R16 theatre-wide heights for the shadow rays
 

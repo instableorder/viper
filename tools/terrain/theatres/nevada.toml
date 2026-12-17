@@ -71,9 +71,9 @@ min_chroma = 14                   # NAIP quads greyer than this are replaced (se
 colour = [0.681, 25.1, 0.641, 42.8, 0.669, 37.4]  # R, G, B gain/offset to NAIP (least squares over 160k NAIP 2024 overlap samples)
 
 [[imagery.region]]
-name = "theatre"                  # about 4.8 m by 3.9 m per pixel
-level = 14
-overview = 8                      # read NAIP at 1/8 resolution (4.8 m)
+name = "theatre"                  # about 2.4 m by 1.9 m per pixel
+level = 15
+overview = 4                      # read NAIP at 1/4 resolution (2.4 m)
 sentinel2_fill = true
 
 [[imagery.region]]
@@ -84,6 +84,15 @@ south = 35.95
 north = 36.35
 west = -115.35
 east = -114.90
+
+[[imagery.region]]
+name = "spring-mountains"         # about 1.2 m by 1.0 m per pixel, where low passes are flown
+level = 16
+overview = 2
+south = 36.05
+north = 36.45
+west = -115.85
+east = -115.40
 
 [[imagery.region]]
 name = "nellis"                   # about 0.6 m per pixel

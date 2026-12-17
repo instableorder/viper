@@ -24,14 +24,17 @@ void main() {
     TerrainSlot s = terrain_slots[layer];
     vec2 uv = clamp(in_uv, 0.0, 1.0);
 
-    vec3 albedo = texture(terrain_albedo, vec3(uv, float(layer))).rgb;
+    vec3 albedo =
+        texture(terrain_albedo, vec3(uv * inst.albedo.y + inst.albedo.zw, inst.albedo.x)).rgb;
     vec2 grad = terrain_gradient(layer, s, uv);
     float k = terrain_morph(inst, length(in_rel - pc.origin.xyz));
     if (k > 0.0) {
         int parent = int(inst.morph.z);
         int q = int(inst.morph.w);
         vec2 puv = (uv + vec2(q & 1, q >> 1)) * 0.5;
-        vec3 pa = texture(terrain_albedo, vec3(puv, float(parent))).rgb;
+        vec3 pa = texture(terrain_albedo, vec3(puv * inst.parent_albedo.y + inst.parent_albedo.zw,
+                                               inst.parent_albedo.x))
+                      .rgb;
         vec2 pg = terrain_gradient(parent, terrain_slots[parent], puv) * 0.5;
         albedo = mix(albedo, pa, k);
         grad = mix(grad, pg, k);

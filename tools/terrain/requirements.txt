@@ -4,3 +4,4 @@ numpy>=1.26
 rasterio>=1.4
 pyproj>=3.6
 Pillow>=10.0
+etcpak>=0.9.15                    # BC7 imagery (MIT; encoder bc7enc, MIT / public domain)
