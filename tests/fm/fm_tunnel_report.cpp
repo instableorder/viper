@@ -7,12 +7,16 @@
 // and lift-curve slope, the pitching-moment slope (which gives the
 // aerodynamic centre) and the drag at the tunnel's lift coefficients.
 //
-// It never fails on a difference. The numbers show where the model's Mach
+// It also fits the two Mach drag tables of the model (mach_cx0.csv,
+// mach_cdi.csv) to the tunnel polars: --write-drag writes them, and a run
+// without it fails if the tables in use differ from the fit.
+//
+// Apart from that it never fails on a difference. The numbers show where the model's Mach
 // trends stand against sourced data; a tunnel model is not the aircraft
 // (rigid, no engine flow, low Reynolds number), so the drag columns in
 // particular are a comparison, not a target.
 //
-//   viper_fm_tunnel_report <tunnel.csv> [--report <file.md>]
+//   viper_fm_tunnel_report <tunnel.csv> [--report <file.md>] [--write-drag]
 #include <viper/fm/f16_aero.hpp>
 
 #include <algorithm>
@@ -120,6 +124,141 @@ Line fit(const std::vector<double>& x, const std::vector<double>& y) {
     return l;
 }
 
+// Drag tables from the tunnel polars. For every drag curve: the change of
+// the axial force the model needs, at each tunnel point, to give the tunnel
+// drag at that lift, as a constant plus a part that goes with CZ squared
+// (least squares). TP-3355 drag is first brought to flight Reynolds number
+// (data/fm/estimated/mach_drag_reynolds.csv). The lift of a point depends a
+// little on the axial force, so --write-drag is repeated until the check
+// passes (two or three times).
+struct DragFit {
+    double mach = 0.0, cx0 = 0.0, cdi = 0.0;
+    int n = 0;
+};
+
+double table_at(const Curve& t, double x) {
+    for (std::size_t i = 0; i < t.x.size(); ++i) {
+        if (std::fabs(t.x[i] - x) < 1e-6) {
+            return t.v[i];
+        }
+    }
+    return 0.0;
+}
+
+DragFit fit_drag(const fm::F16Aero& aero, const Curve& c, double tunnel_minus_flight) {
+    std::vector<double> x, y;
+    for (std::size_t i = 0; i < c.x.size(); ++i) {
+        if (c.x[i] < -0.3 || c.x[i] > 0.8) {
+            continue;
+        }
+        const double alpha = alpha_for_cl(aero, c, c.x[i]);
+        fm::AeroInput in;
+        in.alpha_deg = alpha;
+        in.mach = c.mach;
+        in.airspeed = c.mach * 340.0;
+        in.dlef_deg = c.lef;
+        in.dtef_deg = c.tef;
+        in.xcg = c.xcg;
+        const fm::AeroCoefficients k = aero.evaluate(in);
+        const double a = alpha * kRad;
+        const double base = k.cx - aero.mach_drag_cx(c.mach, k.cz);
+        const double target = c.v[i] - tunnel_minus_flight;
+        x.push_back(k.cz * k.cz);
+        y.push_back(-(target + k.cz * std::sin(a)) / std::cos(a) - base);
+    }
+    const Line l = fit(x, y);
+    return {c.mach, l.at_zero, -l.slope, l.n};
+}
+
+struct DragTables {
+    std::vector<double> mach, cx0, cdi;
+    std::vector<std::string> cx0_basis, cdi_basis;
+};
+
+DragTables drag_tables(const fm::F16Aero& aero, const std::vector<Curve>& curves,
+                       const std::string& data) {
+    Curve reynolds, cdmin;
+    read_points(data + "/estimated/mach_drag_reynolds.csv", reynolds);
+    read_points(data + "/tp3355/fig31_cdmin.csv", cdmin);
+    DragFit m09, m12, m16;
+    for (const Curve& c : curves) {
+        if (c.kind != "drag") {
+            continue;
+        }
+        if (c.mach < 1.0) {
+            m09 = fit_drag(aero, c, 0.0);
+        } else if (c.mach < 1.4) {
+            m12 = fit_drag(aero, c, 0.0);
+        } else {
+            m16 = fit_drag(aero, c, table_at(reynolds, c.mach));
+        }
+    }
+    DragTables t;
+    auto row = [&](double m, double cx0, double cdi, const std::string& b0, const std::string& bi) {
+        t.mach.push_back(m);
+        t.cx0.push_back(cx0);
+        t.cdi.push_back(cdi);
+        t.cx0_basis.push_back(b0);
+        t.cdi_basis.push_back(bi);
+    };
+    const std::string base = "TP-1538 data used unchanged up to Mach 0.6 (DR-07)";
+    const std::string shape =
+        "drag-due-to-lift part of the least-squares fit of the model to the "
+        "tunnel polar, ";
+    row(0.0, 0.0, 0.0, base, base);
+    row(0.6, 0.0, 0.0, base, base);
+    row(0.9, 0.0, m09.cdi,
+        "no rise taken at Mach 0.9: the CR-3053 polar (fig 3-78) is not above the base once "
+        "tunnel skin friction is allowed for, and its level is not used (model scale and "
+        "corrections of that test are not published)",
+        shape + "CR-3053 fig 3-78 (Mach 0.90, LEF 0)");
+    row(1.05, m12.cx0 - m09.cx0, m12.cdi,
+        "Mach 1.20 value: the transonic drag rise is taken as complete at Mach 1.05 (assumption "
+        "for the shape between the measured Mach 0.90 and 1.20; textbook transonic drag rise)",
+        "Mach 1.20 value (assumption as for mach_cx0)");
+    row(1.2, m12.cx0 - m09.cx0, m12.cdi,
+        "drag rise from Mach 0.90 to 1.20 in the same test: difference of the fitted levels of "
+        "CR-3053 fig 3-82 and fig 3-78",
+        shape + "CR-3053 fig 3-82 (Mach 1.20, LEF 0)");
+    const double level16 = table_at(cdmin, 1.6) - table_at(reynolds, 1.6);
+    for (std::size_t i = 0; i < cdmin.x.size(); ++i) {
+        const double m = cdmin.x[i];
+        const double level = cdmin.v[i] - table_at(reynolds, m);
+        if (std::fabs(m - 1.6) < 1e-6) {
+            row(m, m16.cx0, m16.cdi,
+                "fitted level of the TP-3355 fig 30 polar (Mach 1.60, tip missiles on) after the "
+                "skin friction correction to flight (mach_drag_reynolds.csv)",
+                shape + "TP-3355 fig 30 (Mach 1.60, LEF -2, TEF -2)");
+        } else {
+            row(m, m16.cx0 - (level - level16), m16.cdi,
+                "Mach 1.60 value moved by the change of minimum drag in TP-3355 fig 31, both "
+                "corrected to flight skin friction",
+                "Mach 1.60 value held (no polar published above Mach 1.6)");
+        }
+    }
+    return t;
+}
+
+std::string drag_csv(const DragTables& t, bool cdi) {
+    std::ostringstream out;
+    out << (cdi ? "# mach_cdi: drag due to lift that changes with Mach number, applied as CX -= "
+                  "k CZ^2."
+                : "# mach_cx0: change of the zero-lift axial force with Mach number (negative = "
+                  "more drag).")
+        << " Fitted to public wind tunnel drag polars (NASA CR-3053 volume 2 "
+           "https://ntrs.nasa.gov/citations/19790003895 and TP-3355 "
+           "https://ntrs.nasa.gov/citations/19930022544, digitized in data/fm/cr3053 and "
+           "data/fm/tp3355). Generated by viper_fm_tunnel_report --write-drag "
+           "(tests/fm/fm_tunnel_report.cpp); do not edit.\n"
+        << "mach,value,page,status,basis\n";
+    char buf[64];
+    for (std::size_t i = 0; i < t.mach.size(); ++i) {
+        std::snprintf(buf, sizeof buf, "%g,%.4f", t.mach[i], cdi ? t.cdi[i] : t.cx0[i]);
+        out << buf << ",,estimated,\"" << (cdi ? t.cdi_basis[i] : t.cx0_basis[i]) << "\"\n";
+    }
+    return out.str();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -128,9 +267,13 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::string report_path;
-    for (int i = 2; i + 1 < argc; ++i) {
-        if (std::string(argv[i]) == "--report") {
+    bool write_drag = false;
+    for (int i = 2; i < argc; ++i) {
+        if (std::string(argv[i]) == "--report" && i + 1 < argc) {
             report_path = argv[i + 1];
+        }
+        if (std::string(argv[i]) == "--write-drag") {
+            write_drag = true;
         }
     }
 
@@ -252,10 +395,36 @@ int main(int argc, char** argv) {
             }
         }
     }
+    // The drag tables the tunnel polars give, next to the ones in use.
+    const DragTables want = drag_tables(aero, curves, data);
+    md << "\n## Drag tables from the tunnel polars\n\n"
+       << "| Mach | zero-lift CX change, fitted | in use | drag due to lift k, fitted | in use "
+          "|\n|---|---|---|---|---|\n";
+    bool tables_match = true;
+    for (std::size_t i = 0; i < want.mach.size(); ++i) {
+        const double m = want.mach[i];
+        const double cx0 = aero.mach_drag_cx(m, 0.0);
+        const double cdi = cx0 - aero.mach_drag_cx(m, 1.0);
+        tables_match = tables_match && std::fabs(cx0 - want.cx0[i]) < 2e-4 &&
+                       std::fabs(cdi - want.cdi[i]) < 2e-3;
+        std::snprintf(buf, sizeof buf, "| %.2f | %+.4f | %+.4f | %.4f | %.4f |\n", m, want.cx0[i],
+                      cx0, want.cdi[i], cdi);
+        md << buf;
+    }
+    if (write_drag) {
+        std::ofstream(data + "/estimated/mach_cx0.csv") << drag_csv(want, false);
+        std::ofstream(data + "/estimated/mach_cdi.csv") << drag_csv(want, true);
+    }
     std::fputs(md.str().c_str(), stdout);
     if (!report_path.empty()) {
         std::ofstream out(report_path);
         out << md.str();
+    }
+    if (!write_drag && !tables_match) {
+        std::fprintf(stderr,
+                     "FAIL: mach_cx0.csv / mach_cdi.csv differ from the fit of the tunnel "
+                     "polars; run viper_fm_tunnel_report <tunnel.csv> --write-drag\n");
+        return 1;
     }
     return 0;
 }
