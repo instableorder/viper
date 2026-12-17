@@ -692,7 +692,7 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
     d.extent = {kClassSize, kClassSize, 1};
     d.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     classes_ = gpu_.create_image(d, "terrain classes");
-    if (!load_materials()) {
+    if (!load_materials(th)) {
         error_ = "cannot allocate the terrain detail materials";
         gpu_.destroy(staging);
         return;
@@ -843,10 +843,77 @@ bool TerrainRenderer::build_shadow_field(const terrain::Theatre& th) {
     return true;
 }
 
+namespace {
+
+// "03L" -> 3 and 1 (L); "21" -> 21 and 0. Number 0 if there is none.
+std::pair<int, int> runway_designator(const std::string& s) {
+    int number = 0;
+    int letter = 0;
+    for (const char c : s) {
+        if (c >= '0' && c <= '9') {
+            number = (number * 10) + (c - '0');
+        } else if (c == 'L') {
+            letter = 1;
+        } else if (c == 'C') {
+            letter = 2;
+        } else if (c == 'R') {
+            letter = 3;
+        }
+    }
+    return {number, letter};
+}
+
+// The theatre's runways for the markings (terrain plan PR 8), relative to
+// an anchor at their mean threshold position, which it returns.
+sim::Vec3 fill_runways(const terrain::Theatre& th, gpu::TerrainDetail& rec) {
+    const auto& rws = th.runways();
+    const std::size_t n = std::min<std::size_t>(rws.size(), VIPER_TERRAIN_MAX_RUNWAYS);
+    if (rws.size() > n) {
+        VIPER_LOG_WARN("render", "terrain: markings on the first {} of {} runways only", n,
+                       rws.size());
+    }
+    std::vector<std::array<sim::Vec3, 2>> ends(n);
+    sim::Vec3 sum{};
+    for (std::size_t i = 0; i < n; ++i) {
+        for (int e = 0; e < 2; ++e) {
+            const terrain::RunwayInfo& r = rws[i];
+            const double h = (r.elev_ft[e] * 0.3048) + th.geoid().undulation(r.lat[e], r.lon[e]);
+            ends[i][static_cast<std::size_t>(e)] = ecef(r.lat[e], r.lon[e], h);
+            sum = sum + ends[i][static_cast<std::size_t>(e)];
+        }
+    }
+    const sim::Vec3 anchor = n > 0 ? sum * (1.0 / (2.0 * static_cast<double>(n))) : sim::Vec3{};
+    rec.runway_info = {static_cast<float>(n), 0.0F, 0.0F, 0.0F};
+    for (std::size_t i = 0; i < n; ++i) {
+        const terrain::RunwayInfo& r = rws[i];
+        const sim::Vec3 a = ends[i][0];
+        const sim::Vec3 b = ends[i][1];
+        const sim::Vec3 up = geodetic_up(0.5 * (r.lat[0] + r.lat[1]), 0.5 * (r.lon[0] + r.lon[1]));
+        sim::Vec3 along = b - a;
+        along = along - up * sim::dot(along, up);  // level: the markings are painted flat
+        const double length = sim::norm(along);
+        along = along * (1.0 / length);
+        const sim::Vec3 across = sim::cross(along, up);
+        const auto slash = r.ident.find('/');
+        const auto [n0, l0] = runway_designator(r.ident.substr(0, slash));
+        const auto [n1, l1] = runway_designator(
+            slash == std::string::npos ? std::string{} : r.ident.substr(slash + 1));
+        gpu::TerrainRunway& g = rec.runways[i];
+        g.origin = to_float4(a - anchor, static_cast<float>(length));
+        g.along = to_float4(along, static_cast<float>(r.width_ft * 0.3048));
+        g.across = to_float4(across, 0.0F);
+        g.ident = {static_cast<float>(n0), static_cast<float>(l0), static_cast<float>(n1),
+                   static_cast<float>(l1)};
+    }
+    return anchor;
+}
+
+}  // namespace
+
 // The detail material set (TerrainOptions::materials), or 1-layer
 // stand-ins and a record that switches the materials off. False only if GPU
 // memory runs out.
-bool TerrainRenderer::load_materials() {
+bool TerrainRenderer::load_materials(const terrain::Theatre& th) {
     TerrainMaterialSet set;
     if (!options_.materials.empty()) {
         std::string err;
@@ -909,6 +976,7 @@ bool TerrainRenderer::load_materials() {
     } else {
         std::memset(bytes, 128, 2 * tex);
     }
+    runway_anchor_ = fill_runways(th, rec);
     std::memcpy(detail_.mapped, &rec, sizeof rec);
 
     gpu_.submit_now([&](VkCommandBuffer cmd) {
@@ -1630,8 +1698,9 @@ void TerrainRenderer::draw(PassContext& ctx, VkPipelineLayout layout,
         return;
     }
     vkCmdBindIndexBuffer(ctx.cmd, indices_.buffer, 0, VK_INDEX_TYPE_UINT16);
-    const float4 push = to_float4(lod_eye_ - ref_eye, 0.0F);
-    vkCmdPushConstants(ctx.cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+    const std::array<float4, 2> push{to_float4(lod_eye_ - ref_eye, 0.0F),
+                                     to_float4(runway_anchor_ - lod_eye_, 0.0F)};
+    vkCmdPushConstants(ctx.cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(push), push.data());
     const auto n = static_cast<std::uint32_t>(draw_list_.size());
     vkCmdDrawIndexed(ctx.cmd, index_count_, n, 0, 0, instance_base_);
     ++ctx.draws;

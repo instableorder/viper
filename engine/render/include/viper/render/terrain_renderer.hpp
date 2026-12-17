@@ -259,7 +259,7 @@ private:
     Image detail_albedo_;
     Image detail_normal_;
     Buffer detail_;  // gpu::TerrainDetail
-    bool load_materials();
+    bool load_materials(const terrain::Theatre& th);
     Image field_;  // R16 theatre-wide heights for the shadow rays
 
     // Shadow cache state: the field's box, the sun's horizontal direction
@@ -276,6 +276,7 @@ private:
     Buffer backdrop_vertices_;
     Buffer backdrop_indices_;
     sim::Vec3 backdrop_origin_{};
+    sim::Vec3 runway_anchor_{};  // TerrainRunway positions are relative to it
 
     std::map<terrain::TileKey, Node> nodes_;
     std::vector<std::uint32_t> free_slots_;

@@ -99,6 +99,7 @@ struct TonemapPush {
 // the reference eye, w its material.
 struct TerrainPush {
     vec4 origin;
+    vec4 anchor;  // nodes: xyz the runway anchor (TerrainRunway) relative to the terrain origin
 };
 
 // Terrain node grid: 64 x 64 cells over a node's tile, 65 x 65 posts, then
@@ -137,6 +138,19 @@ struct TerrainSlot {
 #define VIPER_TERRAIN_DETAIL_PERIOD 1200.0
 #define VIPER_TERRAIN_MAX_MATERIALS 16
 
+// Runway markings (terrain plan PR 8), painted analytically in the terrain
+// shader after the FAA layout (AC 150/5340-1M). Positions are relative to
+// one anchor near the runways, passed per frame in TerrainPush.anchor, so
+// they keep centimetres in float.
+#define VIPER_TERRAIN_MAX_RUNWAYS 8
+struct TerrainRunway {
+    vec4 origin;  // xyz threshold 0 relative to the anchor (m), w length to threshold 1 (m)
+    vec4 along;   // xyz unit vector from threshold 0 to threshold 1, w width (m)
+    vec4 across;  // xyz unit vector to the right looking along, w unused
+    vec4 ident;   // x number painted at threshold 0 (1..36), y its letter (0 none, 1 L, 2 C,
+                  // 3 R), zw the same at threshold 1
+};
+
 struct TerrainDetail {
     vec4 info;  // x material count (0: no materials), y distance where they start to fade (m),
                 // z where they are gone (m), w the slope material (-1: none)
@@ -144,6 +158,8 @@ struct TerrainDetail {
     VIPER_ARRAY(vec4, materials,
                 VIPER_TERRAIN_MAX_MATERIALS);  // x repeats per metre, y mean height, zw unused
     VIPER_ARRAY(vec4, mean, VIPER_TERRAIN_MAX_MATERIALS);  // rgb mean albedo (linear), w unused
+    vec4 runway_info;  // x runway count, yzw unused
+    VIPER_ARRAY(TerrainRunway, runways, VIPER_TERRAIN_MAX_RUNWAYS);
 };
 
 // One per drawn node (set 1 binding 3, std430), rewritten every frame.

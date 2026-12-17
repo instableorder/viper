@@ -9,6 +9,7 @@
 #include "atmosphere.glsl"
 #include "terrain.glsl"
 #include "terrain_detail.glsl"
+#include "terrain_markings.glsl"
 
 layout(location = 0) in vec3 in_rel;
 layout(location = 1) in vec2 in_uv;
@@ -30,6 +31,8 @@ void main() {
     vec3 ground = vec3(s.detail.xy + uv * s.detail.zw, terrain_height(layer, s, uv));
     vec3 dgx = dFdx(ground);
     vec3 dgy = dFdy(ground);
+    vec3 drx = dFdx(in_rel);
+    vec3 dry = dFdy(in_rel);
 
     vec3 albedo =
         texture(terrain_albedo, vec3(uv * inst.albedo.y + inst.albedo.zw, inst.albedo.x)).rgb;
@@ -66,6 +69,23 @@ void main() {
         // carries the larger relief's shading, this adds the small one.
         float base = max(dot(n, frame.sun_dir.xyz), 0.0);
         detail_shade = clamp(max(dot(nb, frame.sun_dir.xyz), 0.0) / max(base, 0.05), 0.0, 1.6);
+    }
+
+    // Runway markings: the imagery's own (blurred, maybe a few metres off)
+    // paint is toned down to the pavement's local mean, then the markings
+    // are painted in white.
+    if (in_skirt <= 0.0) {
+        float pavement;
+        vec3 prw = in_rel - pc.origin.xyz - pc.anchor.xyz;
+        float paint = terrain_runway_paint(prw, drx, dry, pavement);
+        if (pavement > 0.0) {
+            vec3 mean = textureLod(terrain_albedo,
+                                   vec3(uv * inst.albedo.y + inst.albedo.zw, inst.albedo.x), 4.0)
+                            .rgb;
+            albedo = mix(albedo, min(albedo, mean * 1.05), pavement);
+            const vec3 k_paint = vec3(0.60);  // white runway paint, linear albedo
+            albedo = mix(albedo, k_paint * clamp(ratio, vec3(0.8), vec3(1.2)), paint);
+        }
     }
 
     vec3 sun = frame.sun_dir.xyz;
