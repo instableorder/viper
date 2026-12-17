@@ -249,11 +249,11 @@ constexpr double kS = 0.70710678118654752440;
 constexpr double kGradX[8] = {1.0, -1.0, 0.0, 0.0, kS, -kS, kS, -kS};
 constexpr double kGradY[8] = {0.0, 0.0, 1.0, -1.0, kS, kS, -kS, -kS};
 
-double corner(std::int64_t ix, std::int64_t iy, std::uint64_t seed, double dx, double dy) noexcept {
+// Gradient index (0..7) of a lattice point in one octave.
+std::size_t grad_index(std::int64_t ix, std::int64_t iy, std::uint64_t seed) noexcept {
     const std::uint64_t h = mix(static_cast<std::uint64_t>(ix) * 0x8da6b343ULL ^
                                 mix(static_cast<std::uint64_t>(iy) ^ seed));
-    const auto g = static_cast<std::size_t>(h >> 61U);
-    return kGradX[g] * dx + kGradY[g] * dy;
+    return static_cast<std::size_t>(h >> 61U);
 }
 
 constexpr double fade(double t) noexcept {
@@ -261,22 +261,34 @@ constexpr double fade(double t) noexcept {
 }
 
 // 2D gradient noise (C2 between lattice cells), scaled to about -1..1.
-double gradient_noise(double x, double y, std::uint64_t seed) noexcept {
+// `grad(ix, iy)` gives a lattice point's gradient index: hashed on the spot
+// for single points, looked up in a table for grids (same values, so the
+// same result bit for bit).
+template <typename Grad>
+double gradient_noise(double x, double y, Grad&& grad) noexcept {
     const double fx = std::floor(x);
     const double fy = std::floor(y);
     const auto ix = static_cast<std::int64_t>(fx);
     const auto iy = static_cast<std::int64_t>(fy);
     const double tx = x - fx;
     const double ty = y - fy;
-    const double n00 = corner(ix, iy, seed, tx, ty);
-    const double n10 = corner(ix + 1, iy, seed, tx - 1.0, ty);
-    const double n01 = corner(ix, iy + 1, seed, tx, ty - 1.0);
-    const double n11 = corner(ix + 1, iy + 1, seed, tx - 1.0, ty - 1.0);
+    const auto corner = [&](std::int64_t cx, std::int64_t cy, double dx, double dy) {
+        const std::size_t g = grad(cx, cy);
+        return kGradX[g] * dx + kGradY[g] * dy;
+    };
+    const double n00 = corner(ix, iy, tx, ty);
+    const double n10 = corner(ix + 1, iy, tx - 1.0, ty);
+    const double n01 = corner(ix, iy + 1, tx, ty - 1.0);
+    const double n11 = corner(ix + 1, iy + 1, tx - 1.0, ty - 1.0);
     const double u = fade(tx);
     const double v = fade(ty);
     const double a = n00 + u * (n10 - n00);
     const double b = n01 + u * (n11 - n01);
     return std::clamp((a + v * (b - a)) * 1.41421356237309504880, -1.0, 1.0);
+}
+
+std::uint64_t octave_seed(int i) noexcept {
+    return mix(std::uint64_t{0x5eed0000U} + static_cast<std::uint64_t>(i));
 }
 
 // Mean of 1 - 2|n| over the plane, so ridged octaves do not lift the ground
@@ -321,16 +333,21 @@ Surface::Surface(const Theatre& theatre, const DetailParams& params)
     }
 }
 
+double Surface::post_mask(double west, double east, double north, double south, double f00,
+                          double f01, double f10, double f11) const noexcept {
+    const double gx = (east - west) / (2.0 * post_dx_m_);
+    const double gy = (south - north) / (2.0 * post_dy_m_);
+    const double slope = smoothstep(tan_start_, tan_full_, std::sqrt(gx * gx + gy * gy));
+    return slope * (0.25 * (f00 + f01 + f10 + f11));
+}
+
 double Surface::mask_from(const MaskInput& in) const noexcept {
     double m[2][2];
     for (int j = 1; j <= 2; ++j) {
         for (int i = 1; i <= 2; ++i) {
-            const double gx = (in.posts[j][i + 1] - in.posts[j][i - 1]) / (2.0 * post_dx_m_);
-            const double gy = (in.posts[j + 1][i] - in.posts[j - 1][i]) / (2.0 * post_dy_m_);
-            const double slope = smoothstep(tan_start_, tan_full_, std::sqrt(gx * gx + gy * gy));
-            const double f = 0.25 * (in.factor[j - 1][i - 1] + in.factor[j - 1][i] +
-                                     in.factor[j][i - 1] + in.factor[j][i]);
-            m[j - 1][i - 1] = slope * f;
+            m[j - 1][i - 1] = post_mask(in.posts[j][i - 1], in.posts[j][i + 1], in.posts[j - 1][i],
+                                        in.posts[j + 1][i], in.factor[j - 1][i - 1],
+                                        in.factor[j - 1][i], in.factor[j][i - 1], in.factor[j][i]);
         }
     }
     const double a = m[0][0] + in.u * (m[0][1] - m[0][0]);
@@ -379,9 +396,10 @@ double Surface::noise(double lat_deg, double lon_deg, double min_wavelength_m) c
         if (lambda < min_wavelength_m) {
             break;
         }
-        const double n =
-            gradient_noise(x / lambda, y / lambda,
-                           mix(std::uint64_t{0x5eed0000U} + static_cast<std::uint64_t>(i)));
+        const std::uint64_t seed = octave_seed(i);
+        const double n = gradient_noise(
+            x / lambda, y / lambda,
+            [seed](std::int64_t cx, std::int64_t cy) { return grad_index(cx, cy, seed); });
         const double o = i < params_.ridged_octaves ? 1.0 - 2.0 * std::abs(n) - kRidgedMean : n;
         sum += lambda * o;
     }
@@ -417,25 +435,114 @@ void Surface::grid(std::span<const double> lats, std::span<const double> lons, i
     // Detail octaves left: if the longest is shorter than min_wavelength_m
     // there is nothing to add (coarse nodes); the mask is still reported.
     const bool any_octave = params_.octaves > 0 && params_.longest_m >= min_wavelength_m;
-    const auto add = [&](std::size_t j, std::size_t i, double m) {
-        const std::size_t k = j * nx + i;
-        if (!mask_out.empty()) {
-            mask_out[k] = m;
-        }
-        if (any_octave && m > 0.0 && !std::isnan(out[k])) {
-            out[k] += params_.amplitude_m * m * noise(lats[j], lons[i], min_wavelength_m);
-        }
-    };
-    const auto per_point = [&] {
-        for (std::size_t j = 0; j < ny; ++j) {
-            for (std::size_t i = 0; i < nx; ++i) {
-                add(j, i, mask(lats[j], lons[i]));
-            }
-        }
-    };
     if (!any_octave && mask_out.empty()) {
         return;
     }
+    std::vector<double> own_mask;
+    if (mask_out.empty()) {
+        own_mask.resize(nx * ny);
+        mask_out = own_mask;
+    }
+    grid_mask(lats, lons, mask_out);
+    if (any_octave) {
+        add_noise(lats, lons, min_wavelength_m, mask_out, out);
+    }
+}
+
+void Surface::add_noise(std::span<const double> lats, std::span<const double> lons,
+                        double min_wavelength_m, std::span<const double> mask,
+                        std::span<double> out) const {
+    const std::size_t nx = lons.size();
+    const std::size_t ny = lats.size();
+    std::vector<double> xs(nx);
+    std::vector<double> ys(ny);
+    for (std::size_t i = 0; i < nx; ++i) {
+        xs[i] = lons[i] * m_per_deg_lon_;
+    }
+    for (std::size_t j = 0; j < ny; ++j) {
+        ys[j] = lats[j] * m_per_deg_lat_;
+    }
+    const auto [x_lo, x_hi] = std::minmax_element(xs.begin(), xs.end());
+    const auto [y_lo, y_hi] = std::minmax_element(ys.begin(), ys.end());
+    // Per octave, the gradient index of every lattice point the grid
+    // touches, hashed once instead of four times per point and octave. A
+    // grid much wider than its lattice tables would be worth (sparse,
+    // coarse grids) hashes on the spot instead.
+    struct Lattice {
+        double lambda;
+        std::uint64_t seed;
+        std::int64_t ix0, iy0;
+        std::size_t w;
+        std::vector<std::uint8_t> g;  // empty: hash on the spot
+    };
+    std::vector<Lattice> lat;
+    for (int i = 0; i < params_.octaves; ++i) {
+        const double lambda = params_.longest_m / static_cast<double>(1 << i);
+        if (lambda < min_wavelength_m) {
+            break;
+        }
+        Lattice l{lambda, octave_seed(i), 0, 0, 0, {}};
+        const double fx0 = std::floor(*x_lo / lambda);
+        const double fx1 = std::floor(*x_hi / lambda) + 1.0;
+        const double fy0 = std::floor(*y_lo / lambda);
+        const double fy1 = std::floor(*y_hi / lambda) + 1.0;
+        const double cells = (fx1 - fx0 + 1.0) * (fy1 - fy0 + 1.0);
+        if (cells <= 4.0 * static_cast<double>(nx * ny) + 4096.0) {
+            l.ix0 = static_cast<std::int64_t>(fx0);
+            l.iy0 = static_cast<std::int64_t>(fy0);
+            l.w = static_cast<std::size_t>(fx1 - fx0) + 1;
+            const auto h = static_cast<std::size_t>(fy1 - fy0) + 1;
+            l.g.resize(l.w * h);
+            for (std::size_t r = 0; r < h; ++r) {
+                for (std::size_t c = 0; c < l.w; ++c) {
+                    l.g[r * l.w + c] = static_cast<std::uint8_t>(
+                        grad_index(l.ix0 + static_cast<std::int64_t>(c),
+                                   l.iy0 + static_cast<std::int64_t>(r), l.seed));
+                }
+            }
+        }
+        lat.push_back(std::move(l));
+    }
+    for (std::size_t j = 0; j < ny; ++j) {
+        for (std::size_t i = 0; i < nx; ++i) {
+            const std::size_t k = j * nx + i;
+            const double m = mask[k];
+            if (!(m > 0.0) || std::isnan(out[k])) {
+                continue;
+            }
+            // The same sums in the same order as noise().
+            double sum = 0.0;
+            for (std::size_t o = 0; o < lat.size(); ++o) {
+                const Lattice& l = lat[o];
+                const auto grad = [&l](std::int64_t cx, std::int64_t cy) -> std::size_t {
+                    if (l.g.empty()) {
+                        return grad_index(cx, cy, l.seed);
+                    }
+                    return l.g[static_cast<std::size_t>(cy - l.iy0) * l.w +
+                               static_cast<std::size_t>(cx - l.ix0)];
+                };
+                const double n = gradient_noise(xs[i] / l.lambda, ys[j] / l.lambda, grad);
+                const double v = static_cast<int>(o) < params_.ridged_octaves
+                                     ? 1.0 - 2.0 * std::abs(n) - kRidgedMean
+                                     : n;
+                sum += l.lambda * v;
+            }
+            out[k] += params_.amplitude_m * m * std::clamp(sum / octave_sum_, -1.0, 1.0);
+        }
+    }
+}
+
+void Surface::grid_mask(std::span<const double> lats, std::span<const double> lons,
+                        std::span<double> mask_out) const {
+    const std::size_t nx = lons.size();
+    const std::size_t ny = lats.size();
+    const auto per_point = [&] {
+        for (std::size_t j = 0; j < ny; ++j) {
+            for (std::size_t i = 0; i < nx; ++i) {
+                mask_out[j * nx + i] = mask(lats[j], lons[i]);
+            }
+        }
+    };
     // Gather the mask level's posts and materials once if one tile range
     // covers the grid (the usual case), else go point by point.
     const double span = span_deg(mask_level_);
@@ -460,6 +567,11 @@ void Surface::grid(std::span<const double> lats, std::span<const double> lons, i
     const auto gy0 = static_cast<std::int64_t>(y0) - 1;
     const auto w = static_cast<std::size_t>(x1 - x0) + 4;
     const auto h = static_cast<std::size_t>(y1 - y0) + 4;
+    if (static_cast<double>(w) * static_cast<double>(h) >
+        4.0 * static_cast<double>(nx * ny) + 4096.0) {
+        per_point();  // a sparse grid over many posts: cheaper point by point
+        return;
+    }
     std::vector<double> posts(w * h);
     std::vector<double> factor(w * h);  // cells gx0.., gy0.. (one fewer used per side)
     for (std::size_t j = 0; j < h; ++j) {
@@ -471,28 +583,35 @@ void Surface::grid(std::span<const double> lats, std::span<const double> lons, i
                 params_.material[static_cast<std::size_t>(base_.material(rect, gx, gy))];
         }
     }
-    MaskInput in{};
+    // The mask at every inner post once (what mask_from() computes for the
+    // four posts around a point), then bilinear per point, bit for bit as
+    // mask_from().
+    std::vector<double> pm(w * h, 0.0);
+    for (std::size_t j = 1; j + 1 < h; ++j) {
+        for (std::size_t i = 1; i + 1 < w; ++i) {
+            pm[j * w + i] =
+                post_mask(posts[j * w + i - 1], posts[j * w + i + 1], posts[(j - 1) * w + i],
+                          posts[(j + 1) * w + i], factor[(j - 1) * w + i - 1],
+                          factor[(j - 1) * w + i], factor[j * w + i - 1], factor[j * w + i]);
+        }
+    }
     for (std::size_t j = 0; j < ny; ++j) {
         const double fy = (90.0 - lats[j]) / span * kCells;
         const double py = std::floor(fy);
         const auto by = static_cast<std::size_t>(static_cast<std::int64_t>(py) - 1 - gy0);
-        in.v = fy - py;
+        const double v = fy - py;
         for (std::size_t i = 0; i < nx; ++i) {
             const double fx = (lons[i] + 180.0) / span * kCells;
             const double px = std::floor(fx);
             const auto bx = static_cast<std::size_t>(static_cast<std::int64_t>(px) - 1 - gx0);
-            in.u = fx - px;
-            for (std::size_t r = 0; r < 4; ++r) {
-                for (std::size_t c = 0; c < 4; ++c) {
-                    in.posts[r][c] = posts[(by + r) * w + bx + c];
-                }
-            }
-            for (std::size_t r = 0; r < 3; ++r) {
-                for (std::size_t c = 0; c < 3; ++c) {
-                    in.factor[r][c] = factor[(by + r) * w + bx + c];
-                }
-            }
-            add(j, i, mask_from(in));
+            const double u = fx - px;
+            const double m00 = pm[(by + 1) * w + bx + 1];
+            const double m01 = pm[(by + 1) * w + bx + 2];
+            const double m10 = pm[(by + 2) * w + bx + 1];
+            const double m11 = pm[(by + 2) * w + bx + 2];
+            const double a = m00 + u * (m01 - m00);
+            const double b = m10 + u * (m11 - m10);
+            mask_out[j * nx + i] = a + v * (b - a);
         }
     }
 }

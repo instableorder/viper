@@ -157,7 +157,18 @@ private:
         double u, v;
     };
     [[nodiscard]] double mask_from(const MaskInput& in) const noexcept;
+    // The mask at one post from its four neighbours' heights and the
+    // material factors of its four cells.
+    [[nodiscard]] double post_mask(double west, double east, double north, double south, double f00,
+                                   double f01, double f10, double f11) const noexcept;
     [[nodiscard]] double noise(double lat_deg, double lon_deg, double min_wavelength_m) const;
+    // grid() in two steps: the mask per point, then the noise where it is
+    // above zero.
+    void grid_mask(std::span<const double> lats, std::span<const double> lons,
+                   std::span<double> mask_out) const;
+    void add_noise(std::span<const double> lats, std::span<const double> lons,
+                   double min_wavelength_m, std::span<const double> mask,
+                   std::span<double> out) const;
 
     BaseSurface base_;
     DetailParams params_;

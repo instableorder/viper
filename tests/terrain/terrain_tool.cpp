@@ -12,12 +12,14 @@
 // This tool may read the wall clock: it times the sim queries from outside.
 #include <viper/sim/geo.hpp>
 #include <viper/terrain/service.hpp>
+#include <viper/terrain/surface.hpp>
 #include <viper/terrain/theatre.hpp>
 
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -125,6 +127,39 @@ int bench(terrain::Theatre& t, const terrain::EnvironmentService& env) {
             "tile load (cold pass): %8.2f ms per tile, %llu tiles\n",
             std::chrono::duration<double, std::milli>(tc1 - tc).count() / static_cast<double>(cold),
             static_cast<unsigned long long>(cold));
+    }
+    // Renderer node grids (259 x 259 samples of S, as build_node asks for
+    // them) at the theatre's middle, per level: the cost of a node's heights.
+    {
+        const terrain::Surface& surface = env.surface();
+        constexpr std::size_t kH = 259;
+        std::vector<double> lats(kH);
+        std::vector<double> lons(kH);
+        std::vector<double> h(kH * kH);
+        std::vector<double> m(kH * kH);
+        for (int z = 8; z <= 18; z += 2) {
+            const double span = 360.0 / static_cast<double>(1U << static_cast<unsigned>(z));
+            const double step = span / static_cast<double>(kH - 3);
+            for (std::size_t j = 0; j < kH; ++j) {
+                lats[j] = lat0 - static_cast<double>(j) * step;
+                lons[j] = lon0 + static_cast<double>(j) * step;
+            }
+            const bool with_mask = z >= t.sim_level();
+            const double min_wl = 4.0 * step * 111320.0;
+            surface.grid(lats, lons, z, min_wl, h,
+                         with_mask ? std::span<double>{m} : std::span<double>{});
+            const auto g0 = clock::now();
+            surface.grid(lats, lons, z, min_wl, h,
+                         with_mask ? std::span<double>{m} : std::span<double>{});
+            const auto g1 = clock::now();
+            surface.base().grid(lats, lons, z, h);
+            const auto g2 = clock::now();
+            sink += h[kH * kH / 2];
+            std::printf("node grid level %2d:    %8.2f ms (base alone %.2f ms)%s\n", z,
+                        std::chrono::duration<double, std::milli>(g1 - g0).count(),
+                        std::chrono::duration<double, std::milli>(g2 - g1).count(),
+                        with_mask ? ", with mask" : "");
+        }
     }
     std::printf("tiles loaded: %llu (sink %.1f)\n",
                 static_cast<unsigned long long>(t.tiles_loaded()), sink * 0.0);
