@@ -203,6 +203,29 @@ std::optional<double> sample_height(const terrain::Theatre& th, std::uint32_t le
     return (h00 * (1 - fu) + h01 * fu) * (1 - fv) + (h10 * (1 - fu) + h11 * fu) * fv;
 }
 
+// Height of the ground drawn beyond the theatre box: the box's edge height
+// `edge` blends into the theatre's backdrop grid (GLO-90, terrain plan PR 5)
+// over kBackdropRamp metres outside the box; without a grid the edge height
+// stays. Nodes and the backdrop mesh both use it, so they meet. Scenery
+// only: the sim's ground there is the ellipsoid (DR-12).
+constexpr double kBackdropRamp = 3000.0;
+double beyond_box(const terrain::Theatre& th, double lat, double lon, double edge) {
+    const terrain::BackdropGrid& g = th.backdrop();
+    if (g.empty()) {
+        return edge;
+    }
+    const double dn = std::max({th.south() - lat, lat - th.north(), 0.0}) * kMetresPerDegree;
+    const double de = std::max({th.west() - lon, lon - th.east(), 0.0}) * kMetresPerDegree *
+                      std::cos(lat * (3.14159265358979323846 / 180.0));
+    const double d = std::hypot(dn, de);
+    if (d <= 0.0) {
+        return edge;
+    }
+    const double t = std::min(d / kBackdropRamp, 1.0);
+    const double w = t * t * (3.0 - 2.0 * t);
+    return edge + (g.height_clamped(lat, lon) - edge) * w;
+}
+
 // Decoded 256 x 256 RGB imagery tile.
 bool load_image(const terrain::Theatre& th, const TileKey& k, std::vector<std::uint8_t>& rgb) {
     std::vector<std::uint8_t> bytes;
@@ -499,6 +522,20 @@ void build_node(const terrain::Theatre& th, const std::vector<TileRect>& image_r
         if (std::isnan(h[at])) {
             h[at] = lo;
         }
+    }
+    // Beyond the box: the edge blends into the backdrop grid.
+    if (!th.backdrop().empty()) {
+        for (int j = 0; j < H; ++j) {
+            const double lat = north - (j - 1) * step;
+            for (int i = 0; i < H; ++i) {
+                const double lon = west + (i - 1) * step;
+                double& v = h[(static_cast<std::size_t>(j) * static_cast<std::size_t>(H)) +
+                              static_cast<std::size_t>(i)];
+                v = beyond_box(th, lat, lon, v);
+            }
+        }
+        lo = *std::min_element(h.begin(), h.end());
+        hi = *std::max_element(h.begin(), h.end());
     }
     const double range = std::max(hi - lo, 0.01);
     out.heights.resize(h.size());
@@ -979,16 +1016,16 @@ namespace {
 
 // Grid lines along one axis of the backdrop: the root rectangle [lo, hi]
 // split into cells of about `inner` degrees, then lines outwards on both
-// sides whose spacing grows by a third per line up to `coarsest`, until
+// sides whose spacing grows by `growth` per line up to `coarsest`, until
 // `reach` degrees beyond the rectangle.
 std::vector<double> backdrop_lines(double lo, double hi, double inner, double coarsest,
-                                   double reach) {
+                                   double reach, double growth) {
     const int n = std::clamp(static_cast<int>(std::ceil((hi - lo) / inner)), 4, 512);
     std::vector<double> out;
     double step = (hi - lo) / n;
     std::vector<double> below;
     for (double p = lo, s = step; lo - p < reach;) {
-        s = std::min(s * 1.35, coarsest);
+        s = std::min(s * growth, coarsest);
         p -= s;
         below.push_back(p);
     }
@@ -997,7 +1034,7 @@ std::vector<double> backdrop_lines(double lo, double hi, double inner, double co
         out.push_back(lo + (hi - lo) * i / n);
     }
     for (double p = hi, s = step; p - hi < reach;) {
-        s = std::min(s * 1.35, coarsest);
+        s = std::min(s * growth, coarsest);
         p += s;
         out.push_back(p);
     }
@@ -1054,12 +1091,16 @@ void TerrainRenderer::build_backdrop(const terrain::Theatre& th, std::uint32_t r
     // (about 900 km) beyond: the horizon from 60,000 ft is under 500 km.
     const double lat_c = 0.5 * (south + north);
     const double coslat = std::max(std::cos(lat_c * (3.14159265358979323846 / 180.0)), 0.2);
+    // With a backdrop grid the lines grow more slowly and stop at 0.08 deg
+    // (about 9 km), so ranges hundreds of km out keep their shape.
+    const terrain::BackdropGrid& grid = th.backdrop();
     constexpr double kReachDeg = 8.0;
-    constexpr double kCoarsestDeg = 0.5;
+    const double coarsest = grid.empty() ? 0.5 : 0.08;
+    const double growth = grid.empty() ? 1.35 : 1.06;
     const std::vector<double> lats =
-        backdrop_lines(south, north, span / 64.0, kCoarsestDeg, kReachDeg);
+        backdrop_lines(south, north, span / 64.0, coarsest, kReachDeg, growth);
     const std::vector<double> lons =
-        backdrop_lines(west, east, span / 64.0, kCoarsestDeg / coslat, kReachDeg / coslat);
+        backdrop_lines(west, east, span / 64.0, coarsest / coslat, kReachDeg / coslat, growth);
     // Edge heights fade into the mean height with this distance (m).
     constexpr double kSettle = 20000.0;
 
@@ -1067,16 +1108,44 @@ void TerrainRenderer::build_backdrop(const terrain::Theatre& th, std::uint32_t r
     const auto nlat = static_cast<std::uint32_t>(lats.size());
     const auto nlon = static_cast<std::uint32_t>(lons.size());
     std::vector<Vertex> verts(static_cast<std::size_t>(nlat) * nlon);
+    std::vector<sim::Vec3> pos(verts.size());
     for (std::uint32_t j = 0; j < nlat; ++j) {
         for (std::uint32_t i = 0; i < nlon; ++i) {
             const double lat = std::clamp(lats[j], -89.0, 89.0);
             const double lon = lons[i];
             const double dn = std::max({south - lat, lat - north, 0.0}) * kMetresPerDegree;
             const double de = std::max({west - lon, lon - east, 0.0}) * kMetresPerDegree * coslat;
-            const double w = std::exp(-std::hypot(dn, de) / kSettle);
-            const double h = base + (edge_height(lat, lon).value_or(base) - base) * w;
-            const sim::Vec3 r = ecef(lat, lon, h) - backdrop_origin_;
-            const sim::Vec3 up = geodetic_up(lat, lon);
+            double h = 0.0;
+            if (grid.empty()) {
+                const double w = std::exp(-std::hypot(dn, de) / kSettle);
+                h = base + (edge_height(lat, lon).value_or(base) - base) * w;
+            } else {
+                // The grid's heights, settling to the mean beyond its edge.
+                const double gn =
+                    std::max({grid.south() - lat, lat - grid.north, 0.0}) * kMetresPerDegree;
+                const double ge =
+                    std::max({grid.west - lon, lon - grid.east(), 0.0}) * kMetresPerDegree * coslat;
+                const double w = std::exp(-std::hypot(gn, ge) / kSettle);
+                h = base +
+                    (beyond_box(th, lat, lon, edge_height(lat, lon).value_or(base)) - base) * w;
+            }
+            pos[(static_cast<std::size_t>(j) * nlon) + i] = ecef(lat, lon, h) - backdrop_origin_;
+        }
+    }
+    // Normals from the neighbouring vertices (flat ground: the geodetic up).
+    for (std::uint32_t j = 0; j < nlat; ++j) {
+        for (std::uint32_t i = 0; i < nlon; ++i) {
+            const auto at = [&](std::uint32_t jj, std::uint32_t ii) {
+                return pos[(static_cast<std::size_t>(jj) * nlon) + ii];
+            };
+            const sim::Vec3 de = at(j, std::min(i + 1, nlon - 1)) - at(j, i > 0 ? i - 1 : 0);
+            const sim::Vec3 dn = at(std::min(j + 1, nlat - 1), i) - at(j > 0 ? j - 1 : 0, i);
+            sim::Vec3 up = geodetic_up(std::clamp(lats[j], -89.0, 89.0), lons[i]);
+            const sim::Vec3 c = sim::cross(de, dn);
+            if (sim::norm(c) > 0.0 && sim::dot(c, up) > 0.0) {
+                up = c * (1.0 / sim::norm(c));
+            }
+            const sim::Vec3& r = at(j, i);
             Vertex& v = verts[(static_cast<std::size_t>(j) * nlon) + i];
             v = {};
             v.pos[0] = static_cast<float>(r.x);

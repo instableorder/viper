@@ -18,6 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from viper_terrain.tilefile import decode  # noqa: E402
 from viper_terrain.pack import Pack  # noqa: E402
+from viper_terrain import backdrop  # noqa: E402
 from viper_terrain.bc7 import decode_blocks  # noqa: E402
 
 
@@ -87,6 +88,15 @@ def main() -> int:
                     decode_blocks(pack.read(x, y))
                 except (ValueError, zlib.error) as e:
                     problems.append(f"{p.relative_to(root)}[{x},{y}]: {e}")
+    # The backdrop grid (optional) must inflate; its source is the GLO-90 one.
+    for ln in (root / "theatre.vtx").read_text().splitlines():
+        w = ln.split()
+        if w[:1] == ["backdrop"]:
+            try:
+                backdrop.read(root / w[1])
+            except (ValueError, OSError, zlib.error) as e:
+                problems.append(f"{w[1]}: {e}")
+            used.add(7)
     missing = used - ids
     if missing:
         problems.append(f"tiles name sources {sorted(missing)} that the index lacks")

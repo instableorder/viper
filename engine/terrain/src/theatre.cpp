@@ -183,6 +183,12 @@ bool Theatre::open(const std::filesystem::path& dir, std::string& error) {
             if (!read_geoid(dir / file, geoid_, error)) {
                 return false;
             }
+        } else if (word == "backdrop") {
+            std::string file;
+            ls >> file;
+            if (!read_backdrop(dir / file, backdrop_, error)) {
+                return false;
+            }
         } else if (word == "height" || word == "image") {
             TileRect r;
             ls >> r.z >> r.x0 >> r.y0 >> r.x1 >> r.y1;

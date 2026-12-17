@@ -9,6 +9,7 @@
 //   image/<z>/<x>/<y>.jpg    imagery tiles (renderer only, M5; format 1)
 //   height/<z>.vpk, image/<z>.vpk   the same tiles, one pack per level
 //                  (format 2, pack.hpp)
+//   backdrop.vbd   coarse heights beyond the box (optional, backdrop.hpp)
 //   manifest.json, SHA256SUMS   provenance and checksums
 //
 // Tiles load synchronously on first use and stay in a bounded cache. Results
@@ -16,6 +17,7 @@
 // deterministic however the cache is warmed (prefetch only saves time).
 #pragma once
 
+#include <viper/terrain/backdrop.hpp>
 #include <viper/terrain/pack.hpp>
 #include <viper/terrain/tile.hpp>
 
@@ -90,6 +92,9 @@ public:
     [[nodiscard]] double max_height() const noexcept { return max_height_; }
     [[nodiscard]] const GeoidGrid& geoid() const noexcept { return geoid_; }
     [[nodiscard]] const std::vector<SourceInfo>& sources() const noexcept { return sources_; }
+    // Heights beyond the box for the renderer's horizon ("backdrop" line);
+    // empty if the theatre has none. Not used by the sim.
+    [[nodiscard]] const BackdropGrid& backdrop() const noexcept { return backdrop_; }
     // Runways flattened by the bake (from manifest.json; empty if it has none).
     [[nodiscard]] const std::vector<RunwayInfo>& runways() const noexcept { return runways_; }
     [[nodiscard]] const std::vector<TileRect>& height_rects() const noexcept { return heights_; }
@@ -134,6 +139,7 @@ private:
     int sim_level_ = 0;
     double min_height_ = 0, max_height_ = 0;
     GeoidGrid geoid_;
+    BackdropGrid backdrop_;
     std::vector<SourceInfo> sources_;
     std::vector<RunwayInfo> runways_;
     std::vector<TileRect> heights_;

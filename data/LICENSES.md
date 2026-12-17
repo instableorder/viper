@@ -27,6 +27,7 @@ Expected sources for Phase 1 (rows are added when the files land):
 | Geoid for NAVD88 to ellipsoid heights (M4) | NOAA NGS GEOID18, https://geodesy.noaa.gov/GEOID/GEOID18/ (PROJ-data grid us_noaa_g2018u0) | Public domain |
 | Land cover for surface materials (M4) | ESA WorldCover 10 m 2021 v200, https://esa-worldcover.org/ | CC BY 4.0, attribution: "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium" |
 | Runway thresholds (M4) | FAA airport data (5010/NASR), https://www.faa.gov/airports/airport_safety/airportdata_5010 | Public domain |
+| Terrain backdrop beyond the theatre box (terrain plan PR 5) | Copernicus DEM GLO-90, AWS Open Data copy https://registry.opendata.aws/copernicus-dem/ | Copernicus DEM licence (free use with attribution), attribution: "© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved" |
 | Global elevation fallback | Copernicus DEM GLO-30, https://dataspace.copernicus.eu/ | Copernicus licence, attribution required |
 | Roads and features | OpenStreetMap, https://www.openstreetmap.org/copyright | ODbL 1.0 (kept separate) |
 

@@ -13,6 +13,7 @@ add_executable(viper_unit_tests
   unit/test_platform.cpp
   unit/test_presentation.cpp
   unit/test_terrain.cpp
+  unit/test_terrain_backdrop.cpp
   unit/test_terrain_lod.cpp
   unit/test_terrain_materials.cpp
   unit/test_tick.cpp
