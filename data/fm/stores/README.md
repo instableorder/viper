@@ -10,7 +10,7 @@ published method in a later step and marked as such.
 | `aim120.csv` | AIM-120 AMRAAM: weight, length, diameter, span | USAF fact sheet AIM-120 |
 | `aim9.csv` | AIM-9 Sidewinder: weight, length, diameter, fin span | USAF fact sheet AIM-9 |
 | `tank370.csv` | 370 gallon wing tank: fuel capacity | USAF fact sheet F-16 |
-| `stations.csv` | Butt lines of stations 7, 8 and 9 (mirrored to 3, 2, 1) | NASA TM 4646, figure 5 |
+| `stations.csv` | Butt lines of stations 6 to 9 (mirrored to 4 to 1) | NASA TM 4646 figure 5; NASA CR-172354 table 11 |
 
 ## What is not from a public document yet
 
@@ -18,13 +18,15 @@ These values are marked `estimated` or `review` in the files, each with its
 basis. They are placeholders to be replaced when a public figure is found, and
 none was chosen to make a validation row pass.
 
-- Empty weight of the 370 gallon tank (170 kg, about 1 lb per gallon).
+- Empty weight of the 370 gallon tank: 160.8 kg, derived from the published
+  weight of a part-filled tank (NASA CR-172354 table 2) and the fuel gauge
+  reading in that state (NASA TM-87634); good to about 50 kg.
 - Length and diameter of the tank (left at 0; needed only for the drag step).
-- Butt line of the inboard wing station 4 and 6 (87 in, read from the sketch
-  in figure 1 of NASA TM 4646, which carries no dimension for it).
 - Fore-aft and vertical position of every store (carried at the fuel-free
   centre of gravity fore-aft; 0.45 m below the wing plane on pylons).
-- Pylons, launchers and racks have no weight of their own.
+- Pylons, launchers and racks have no weight of their own. NASA CR-172354
+  gives about 262 lb for a production weapon pylon with its MAU-12 rack at
+  station 3 or 7; not used yet because no store here needs that pylon.
 - Order of fuel use: external tanks empty first, in equal shares.
 
 ## How the model uses it
