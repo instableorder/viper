@@ -105,6 +105,64 @@ VIPER_TEST("fm: trimmed flight holds trim (sea level)") {
 // TP-1538 figure 25 (printed p. 128): maximum roll rate in a 360 deg roll
 // from 1 g flight at 9144 m, control system A, roll-control-limited curves.
 // Reference: the mean of the SM = 0.02 and -0.04 curves read from the figure.
+// Supersonic, where schedule F2 turns the angle-of-attack feedback around
+// (the airframe is stable there): trimmed flight stays trimmed, and a stick
+// pulse dies out.
+// The gain schedules read from the thesis diagram against the values printed
+// in table 7 of NASA CR-172354 (F-16A, sea level, Mach 0.6, 0.9 and 1.2).
+VIPER_TEST("fm: gain schedules match NASA CR-172354 table 7") {
+    const auto data = fm::F16Data::load(data_fm());
+    const fm::F16FlcsData& k = *data->flcs;
+    struct Row {
+        double mach, f2, f3, f7, f8, f10;
+    };
+    const Row rows[] = {{0.6, 0.50, 0.728, 0.0934, 0.50, 0.25},
+                        {0.9, 0.322, 0.3395, 0.5446, 0.50, 0.25},
+                        {1.2, -0.536, 0.0835, 1.0, 0.50, 0.50}};
+    const double ps = fm::isa(0.0, 0.0).pressure;
+    for (const Row& r : rows) {
+        const double m2 = r.mach * r.mach;
+        // Impact pressure over static pressure: isentropic below Mach 1,
+        // Rayleigh pitot formula above (computed by repeated products).
+        double ratio = 0.0;
+        if (r.mach <= 1.0) {
+            const double b = 1.0 + 0.2 * m2;
+            ratio = b * b * b * std::sqrt(b) - 1.0;
+        } else {
+            const double a = 1.2 * m2;
+            const double c = 6.0 / (7.0 * m2 - 1.0);
+            ratio = a * a * a * std::sqrt(a) * c * c * std::sqrt(c) - 1.0;
+        }
+        const double qc_psf = ratio * ps / 47.880259;
+        CHECK(near(k.static_gain(ratio), r.f2, 0.02));
+        CHECK(near(k.pitch_loop_gain(qc_psf), r.f3, 0.02));
+        CHECK(near(k.turn_coordination(ratio), r.f7, 0.02));
+        CHECK(near(k.yaw_gain(ratio), r.f8, 0.005));
+        CHECK(near(k.roll_tail_ratio(ratio), r.f10, 0.005));
+    }
+}
+
+VIPER_TEST("fm: trimmed flight holds trim (Mach 1.4)") {
+    Flight f;
+    const double tas = 1.4 * fm::isa(11000.0, 0.0).sound_speed;
+    CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 11000.0, 0.0, tas, f.atm, 0.5));
+    f.sync();
+    f.c.gear_down = false;
+    f.c.throttle = f.jet.trim_throttle();
+    const double a0 = f.fd.alpha_deg;
+    double worst = 0.0;
+    for (int i = 0; i < 400 * 12; ++i) {
+        f.c.pitch = (i >= 400 * 2 && i < 400 * 3) ? 0.3 : 0.0;
+        f.step();
+        if (i >= 400 * 8) {
+            worst = std::max(worst, std::abs(f.fd.nz - 1.0));
+        }
+    }
+    std::printf("  Mach 1.4 trim: alpha %.2f -> %.2f, nz error after the pulse %.3f\n", a0,
+                f.fd.alpha_deg, worst);
+    CHECK(worst < 0.1);
+}
+
 VIPER_TEST("fm: roll rate vs TP-1538 figure 25") {
     const double alphas[] = {10.0, 15.0, 20.0};
     const double ref[] = {162.0, 129.0, 113.0};
@@ -240,8 +298,10 @@ VIPER_TEST("fm: sustained 9 g turn") {
 }
 
 VIPER_TEST("fm: alpha limit in 1 g deceleration") {
-    // TP-1538 appendix A: alpha limit in 1 g flight of about 25 deg. The pilot
-    // holds altitude at idle until the stick is fully aft.
+    // Alpha limit in 1 g flight of about 25 deg: with the limiter thresholds
+    // of the F-16A/B diagram (15.8 and 20.7 deg; TP-1538 has 15.0 and 20.4)
+    // full aft stick settles at 25.6 deg. The pilot holds altitude at idle
+    // until the stick is fully aft.
     Flight f;
     CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 9144.0, 0.0, 160.0, f.atm, 0.5));
     f.sync();
@@ -258,7 +318,7 @@ VIPER_TEST("fm: alpha limit in 1 g deceleration") {
     std::printf("  1 g deceleration: max alpha %.2f deg, final %.1f m/s, stick %.2f\n", amax,
                 f.fd.tas, f.c.pitch);
     CHECK(amax > 22.0);
-    CHECK(amax <= 26.0);
+    CHECK(amax <= 26.5);
 }
 
 // AFMAN 11-2F-16 V3: final approach on speed at 11 deg AoA. With a light

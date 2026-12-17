@@ -1,8 +1,8 @@
 # flcs_f10_roll_tail_ratio: Dykhoff, "Evaluation and analysis of the F-16B flight control system", MS thesis, University of Tennessee Space Institute, 1989, https://trace.tennessee.edu/bitstreams/ec878657-7e88-4756-9bb9-1f430c687e37/download, appendix A figure 5 (flight control functional block diagram), printed page 102 (PDF page 112); schedule F10 "roll - horiz tail": differential tail per flaperon deflection vs qc/ps
 # status figure: break points as labelled on the plot, read from the 300 dpi page image and checked against the plot scale; status review: label hard to read in the scan, value is the best reading (see README.md)
-# the upper level label is unreadable (.37 or .57); 0.57 is from the plot scale
+# the two level labels are hard to read in the scan (.294 or .250, .37 or .57 or .50); the levels are 0.25 and 0.50 as printed in table 7 of NASA CR-172354 (Clayton, Haller, Hassler, General Dynamics 1985, PDF page 81, https://ntrs.nasa.gov/citations/19870000632: F10 = .25, .25, .50 at Mach 0.6, 0.9, 1.2 at sea level), which agree with the plot scale (upper level twice the lower) and with the 0.25 of NASA TP-1538; break points from the thesis plot (thesis page 102); the page column here is the PDF page of NASA CR-172354
 qc_over_ps,value,page,status
-0,0.294,102,figure
-0.691,0.294,102,figure
-1.133,0.57,102,review
-3.5,0.57,102,review
+0,0.25,81,published
+0.691,0.25,81,published
+1.133,0.5,81,published
+3.5,0.5,81,published

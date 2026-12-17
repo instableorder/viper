@@ -13,8 +13,6 @@ constexpr double kDegPerRad = 57.29577951308232;
 // which the aileron-rudder interconnect is removed on the ground.
 constexpr double kGroundQbarHold = 590.0;
 constexpr double kPaPerPsf = 47.88025898;
-// Upper angle-of-attack limiter threshold of the gear-up law (TP-1538).
-constexpr double kCruiseLimiterAlpha = 20.4;
 // ISA static pressure at 10,000 and 15,000 ft, Pa (leading-edge flap limit
 // of table X; linear in pressure between the two, within 0.05 deg of linear
 // in altitude).
@@ -66,14 +64,20 @@ Actuator make(double bw, double rate, double lim) {
 F16FlcsData::F16FlcsData(const std::filesystem::path& data_fm) {
     const auto tp = data_fm / "tp1538";
     pitch_gradient = load_table1(tp / "flcs_pitch_gradient.csv");
-    neg_g_limit = load_table1(tp / "flcs_neg_g_limit.csv");
-    pitch_rate_gain = load_table1(tp / "flcs_pitch_rate_gain.csv");
-    pitch_loop_gain = load_table1(tp / "flcs_pitch_loop_gain.csv");
     rudder_gradient = load_table1(tp / "flcs_rudder_gradient.csv");
     roll_feedforward = load_table1(data_fm / "estimated" / "flcs_roll_feedforward.csv");
     // Dykhoff 1989 (F-16A/B): slow-flight gains, flap schedules and limits.
     const auto dy = data_fm / "dykhoff1989";
     slow_gradient = load_table1(dy / "flcs_pitch_gradient.csv");
+    // Gain schedules F1-F3, F7, F8, F10, F12 of the block diagram, on impact
+    // pressure (lb/ft2) or impact over static pressure.
+    neg_g_limit = load_table1(dy / "flcs_f01_neg_g_limit.csv");
+    static_gain = load_table1(dy / "flcs_f02_static_stability.csv");
+    pitch_loop_gain = load_table1(dy / "flcs_f03_pitch_loop_gain.csv");
+    turn_coordination = load_table1(dy / "flcs_f07_turn_coordination.csv");
+    yaw_gain = load_table1(dy / "flcs_f08_yaw_axis.csv");
+    roll_tail_ratio = load_table1(dy / "flcs_f10_roll_tail_ratio.csv");
+    pitch_rate_gain = load_table1(dy / "flcs_f12_pitch_rate.csv");
     roll_gradient = load_table1(dy / "flcs_roll_gradient.csv");
     lef_part1 = load_table1(dy / "flcs_lef_part1.csv");
     lef_part2 = load_table1(dy / "flcs_lef_part2.csv");
@@ -86,6 +90,8 @@ F16FlcsData::F16FlcsData(const std::filesystem::path& data_fm) {
     sf_fade_time = constant(k, "slow_fade_time");
     sf_neg_limit = constant(k, "slow_neg_limit");
     sf_limiter_alpha = constant(k, "slow_limiter_alpha");
+    limiter_alpha_add = constant(k, "cruise_limiter_alpha_add");
+    limiter_lo_alpha = constant(k, "limiter_lo_alpha");
     sf_static_add = constant(k, "slow_static_gain_add");
     ground_cmd_gain = constant(k, "ground_command_gain");
     ground_int_feedback = constant(k, "ground_integrator_feedback");
@@ -223,14 +229,18 @@ void F16Flcs::reset(const FlcsSensors& s, double dh_trim, bool gear_handle_down)
     gear_blend_ = gear_handle_down ? 1.0 : 0.0;
     const double lef = lef_steady(s.alpha_deg, s.qbar, s.ps);
     lef_.pos = lef;
+    const double f2 = d_->static_gain(impact_ratio(s.qbar, s.ps));
     integrator_ =
-        std::clamp(dh_trim - (0.5 + d_->sf_static_add * gear_blend_) * alpha_f, -25.0, 25.0);
+        std::clamp(dh_trim - (f2 + d_->sf_static_add * gear_blend_) * alpha_f, -25.0, 25.0);
     tef_.pos = tef_command(s.qbar, s.ps, gear_handle_down);
     pos_ = {dh_trim, 0.0, 0.0, 0.0, lef, tef_.pos};
 }
 
 const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
-    const double qbar_kpa = s.qbar / 1000.0;
+    // Impact pressure over static pressure, and impact pressure in lb/ft2:
+    // what the gain schedules of the block diagram are drawn against.
+    const double qc_ps = impact_ratio(s.qbar, s.ps);
+    const double qc_psf = qc_ps * s.ps / kPaPerPsf;
     const double alpha_f = alpha_f_.step(std::clamp(s.alpha_deg, -5.0, 30.0));
 
     // ---- Pitch (TP-1538 figure 62; slow-flight gains Dykhoff 1989 figure 5) ----
@@ -248,18 +258,18 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
         slow * d_->slow_gradient(force *
                                  (force >= 0.0 ? d_->stick_lb_per_n_aft : d_->stick_lb_per_n_fwd)) +
         trim;
-    const double n_lim = std::clamp(
-        n_pilot, in.gear_handle_down ? d_->sf_neg_limit : d_->neg_g_limit(qbar_kpa), 8.0);
+    const double n_lim =
+        std::clamp(n_pilot, in.gear_handle_down ? d_->sf_neg_limit : d_->neg_g_limit(qc_psf), 8.0);
     // With slow-flight gains the pitch command counts double on the ground.
     const double n_f =
         n_cmd_lag_.step(n_lim * (on_ground_ ? 1.0 + (d_->ground_cmd_gain - 1.0) * slow : 1.0));
     const double q_wo = q_washout_.step(s.q_dps);
-    const double q_term = 0.7 * d_->pitch_rate_gain(qbar_kpa) * q_wo;
-    // Unity-gain alpha limiter: from 20.4 deg (cruise) down to 13.9 deg.
-    const double limiter_hi = std::max(
-        0.0, alpha_f + q_term -
-                 (d_->sf_limiter_alpha + (kCruiseLimiterAlpha - d_->sf_limiter_alpha) * cruise));
-    const double limiter_lo = 0.322 * std::max(0.0, alpha_f + q_term - 15.0);  // gain 0.322
+    const double q_term = 0.7 * d_->pitch_rate_gain(qc_psf) * q_wo;
+    // Unity-gain alpha limiter: from 20.7 deg (cruise) down to 13.9 deg.
+    const double limiter_hi =
+        std::max(0.0, alpha_f + q_term - (d_->sf_limiter_alpha + d_->limiter_alpha_add * cruise));
+    const double limiter_lo =
+        0.322 * std::max(0.0, alpha_f + q_term - d_->limiter_lo_alpha);  // gain 0.322
     // Cruise: load factor, washed-out pitch rate and the lower alpha limiter.
     // Slow flight: pitch rate, and angle of attack above 10 deg.
     const double inner_cruise = limiter_lo + 0.334 * q_wo + an_lag_.step(s.an_g - 1.0);
@@ -267,7 +277,7 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
         d_->sf_q_gain * s.q_dps + d_->sf_alpha_gain * std::max(0.0, alpha_f - d_->sf_alpha_bias);
     const double inner = cruise * inner_cruise + slow * inner_slow;
     const double error =
-        1.5 * d_->pitch_loop_gain(qbar_kpa) * (-n_f + limiter_hi + pitch_lead_.step(inner));
+        1.5 * d_->pitch_loop_gain(qc_psf) * (-n_f + limiter_hi + pitch_lead_.step(inner));
     // Forward-loop integrator 5/s, limited to +-25 deg, bled by 5 x the
     // part of the total command beyond +-25 deg.
     const double total_prev = dh_cmd_;
@@ -282,16 +292,17 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
     if (on_ground_ && s.qbar < kGroundQbarHold) {
         integrator_ = 0.0;  // below the taxi speed (assumption)
     }
-    // Static stability: 0.5 alpha, doubled with the gear handle down (F2 + 0.5).
-    dh_cmd_ = integrator_ + error + (0.5 + d_->sf_static_add * slow) * alpha_f;
+    // Static stability: schedule F2 times alpha (0.5 up to Mach 0.8, falling
+    // to -1.0 by Mach 1.4), plus 0.5 with the gear handle down.
+    dh_cmd_ = integrator_ + error + (d_->static_gain(qc_ps) + d_->sf_static_add * slow) * alpha_f;
 
     // ---- Roll (figure 64; gradient and command limit Dykhoff 1989) --------
     double da_cmd = 0.0;
     const double p_fb = p_lead_.step(p_lag_.step(s.p_dps));
     {
-        const double p_max = roll_limit_on_ ? roll_limit(impact_ratio(s.qbar, s.ps) * s.ps, alpha_f,
-                                                         dh_cmd_, in.gear_handle_down)
-                                            : d_->roll_gradient.y.back();
+        const double p_max = roll_limit_on_
+                                 ? roll_limit(qc_ps * s.ps, alpha_f, dh_cmd_, in.gear_handle_down)
+                                 : d_->roll_gradient.y.back();
         const double p_cmd = std::clamp(
             d_->roll_gradient(roll_force_lag_.step(in.roll_force) / kNPerLb), -p_max, p_max);
         const double y = roll_cmd_lag_.output();
@@ -312,7 +323,8 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
         }
         da_cmd = std::clamp(da_cmd, -21.5, 21.5);
     }
-    const double dd_cmd = 0.25 * da_cmd;
+    // Differential tail per flaperon: schedule F10 (TP-1538 has 0.25).
+    const double dd_cmd = d_->roll_tail_ratio(qc_ps) * da_cmd;
 
     // ---- Yaw (figure 65) ------------------------------------------------
     double dr_cmd = 0.0;
@@ -326,9 +338,11 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
         const double r_f = r_lag_.step(s.r_dps);
         const double r_stab = r_f - s.p_dps / kDegPerRad * alpha_f;
         const double damper = yaw_washout_.step(yaw_lead_.step(r_stab));
-        const double sas = 0.5 * (damper + 19.32 * s.ay_g);
+        // Yaw axis gain F8 (0.5, rising to 1.0 at high qc/ps) and the turn
+        // coordination schedule F7 of the interconnect.
+        const double sas = d_->yaw_gain(qc_ps) * (damper + 19.32 * s.ay_g);
         const double tri = std::max(0.0, 1.0 - std::abs(alpha_f) / 10.0);
-        const double ramp = std::clamp((s.qbar / s.ps - 0.187) / (1.129 - 0.187), 0.0, 1.0);
+        const double ramp = d_->turn_coordination(qc_ps);
         // No interconnect with the wheels on the ground above 60 kt.
         const bool ari_off = on_ground_ && s.qbar >= kGroundQbarHold;
         const double ari = ari_off ? 0.0 : da_cmd * (0.075 * alpha_f - tri * ramp);
