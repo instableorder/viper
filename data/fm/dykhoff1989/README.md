@@ -120,8 +120,8 @@ ones) and takes the gain schedules and limiter thresholds from this
 directory: F1, F2 (the angle-of-attack feedback, 0.5 up to Mach 0.8 and
 falling to -1.0 by Mach 1.4; TP-1538 has a constant 0.5), F3 (its third
 segment lowers the loop gain above 900 lb/ft2), F12 (0.3 in place of 0.4),
-F7, F8 and F10 (differential tail 0.25 per flaperon degree, 0.50 above Mach
-1.2 at sea level; TP-1538 has a constant 0.25), all on impact pressure, and the limiter thresholds 15.8
+F7, F8 and F10 (differential tail 0.294 per flaperon degree, 0.370 above Mach
+1.1; TP-1538 has a constant 0.25), all on impact pressure, and the limiter thresholds 15.8
 and 20.7 deg (TP-1538: 15.0 and 20.4). The forward gain and the static gain
 read as 1.26 and 0.84 are `review` and not used. It also uses the slow-flight feedback and limits, the fade,
 the stick gradient (slow-flight law only; full stick is the force for
@@ -149,5 +149,7 @@ prints the gains of the F-16A flight control system at sea level:
 The schedules read from the thesis diagram give 0.50, 0.308, -0.545 (F2),
 0.716, 0.337, 0.083 (F3), 0.094, 0.535, 1.0 (F7) and 0.50 (F8) at the same
 points, so the break points read from the scan hold to about 0.015. The two
-levels of F10 could not be read from the scan and are taken from this table.
-A unit test compares the schedules with the table.
+levels of F10 differ: the table has 0.25 and 0.50, the standard of the early
+F-16A. The thesis diagram and the Block 25 digital diagram (Kassan 1987,
+figure 3.4, N28) both carry 0.294 and 0.370, which the model uses. A unit
+test compares F2, F3, F7 and F8 with the table.
