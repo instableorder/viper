@@ -1,6 +1,6 @@
 add_executable(viper_headless headless/main.cpp)
 target_link_libraries(viper_headless PRIVATE viper::testbed viper::flight viper::platform
-  viper::terrain)
+  viper::terrain viper::audio viper::sound)
 target_compile_definitions(viper_headless PRIVATE VIPER_SOURCE_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
 viper_target(viper_headless)
 

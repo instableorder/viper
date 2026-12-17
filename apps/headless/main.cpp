@@ -19,12 +19,19 @@
 //                           <cache dir>/out/nevada if baked, else data/terrain/nellis-test)
 //     --no-terrain          with --world flight: flat ground, as viper --no-terrain
 //     --acmi FILE           with --world flight: write the flight as a Tacview ACMI file
+//     --sound-out FILE      with --world flight: render the cockpit sound to a WAV file
+//                           (48 kHz stereo, offline, no audio device)
+//     --sound-tuning FILE   cockpit sound tuning (as saved by the viper app's F4 panel)
+//     --sound-demo FILE     render the scripted 60 s demo flight's cockpit sound to a
+//                           WAV file and quit (no sim)
 //     --console-script FILE lines "<tick> <console command>", run when the sim reaches <tick>
 //     --hashes FILE         write "<tick> <hash>" every sim second
 //     --log-dir DIR         session log directory (default: per-user state dir)
 //     --log-level LEVEL     console level: trace, debug, info, warn, error (default info)
 //
 // Exit code 0 on success, 1 on a failed replay or load, 2 on bad arguments.
+#include <viper/audio/mixer.hpp>
+#include <viper/audio/wav.hpp>
 #include <viper/core/log.hpp>
 #include <viper/flight/acmi.hpp>
 #include <viper/flight/flight.hpp>
@@ -33,6 +40,7 @@
 #include <viper/sim/replay.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/sound/cockpit_sound.hpp>
 #include <viper/terrain/service.hpp>
 #include <viper/terrain/theatre.hpp>
 #include <viper/testbed/testbed.hpp>
@@ -74,6 +82,9 @@ struct Options {
     std::string theatre;
     bool no_terrain = false;
     std::string acmi;
+    std::string sound_out;
+    std::string sound_tuning;
+    std::string sound_demo;
     std::string console_script;
     std::string hashes;
     std::string log_dir;
@@ -130,6 +141,12 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.record = value();
         } else if (a == "--replay") {
             o.replay = value();
+        } else if (a == "--sound-out") {
+            o.sound_out = value();
+        } else if (a == "--sound-tuning") {
+            o.sound_tuning = value();
+        } else if (a == "--sound-demo") {
+            o.sound_demo = value();
         } else if (a == "--theatre") {
             o.theatre = value();
         } else if (a == "--no-terrain") {
@@ -215,12 +232,59 @@ std::filesystem::path theatre_dir(const Options& o, bool replaying) {
     return std::filesystem::path{o.data_dir} / "terrain" / "nellis-test";
 }
 
-// Terrain and ACMI export for a flight world.
+// The cockpit sound rendered offline, one 400 Hz tick (120 frames) at a time.
+struct SoundCapture {
+    viper::sound::CockpitSound cockpit;
+    viper::audio::Mixer mixer;
+    std::vector<float> samples;
+    std::string path;
+
+    SoundCapture(std::string out, const std::string& tuning_file) : path(std::move(out)) {
+        viper::sound::CockpitTuning t;
+        if (!tuning_file.empty() && !viper::sound::load_tuning(tuning_file, t)) {
+            VIPER_LOG_WARN("sound", "cannot read {}; default tuning", tuning_file);
+        }
+        cockpit.set_tuning(t);
+        mixer.add(cockpit);
+    }
+    void tick(const viper::sound::CockpitInput& in) {
+        constexpr std::size_t kFrames =
+            static_cast<std::size_t>(viper::audio::kSampleRate) / sim::kBaseRateHz;
+        cockpit.submit(in);
+        const std::size_t at = samples.size();
+        samples.resize(at + kFrames * viper::audio::kChannels, 0.0F);
+        mixer.render(samples.data() + at, kFrames);
+    }
+    bool write() const {
+        if (!viper::audio::write_wav(path, samples, viper::audio::kChannels,
+                                     static_cast<int>(viper::audio::kSampleRate))) {
+            VIPER_LOG_ERROR("sound", "cannot write {}", path);
+            return false;
+        }
+        VIPER_LOG_INFO("sound", "wrote {:.1f} s of cockpit sound to {}",
+                       static_cast<double>(samples.size()) /
+                           (viper::audio::kChannels * viper::audio::kSampleRate),
+                       path);
+        return true;
+    }
+};
+
+int run_sound_demo(const Options& o) {
+    SoundCapture cap{o.sound_demo, o.sound_tuning};
+    const auto ticks = static_cast<int>(viper::sound::kDemoSeconds * sim::kBaseRateHz);
+    for (int k = 0; k < ticks; ++k) {
+        cap.tick(viper::sound::demo_profile(static_cast<double>(k) * sim::kTickSeconds));
+    }
+    return cap.write() ? 0 : 1;
+}
+
+// Terrain, ACMI export and offline sound for a flight world.
 struct FlightExtras {
     viper::terrain::Theatre theatre;
     std::unique_ptr<viper::terrain::EnvironmentService> environment;
     std::unique_ptr<flight::AcmiWriter> acmi;
     sim::Tick acmi_start = 0;
+    std::unique_ptr<SoundCapture> sound;
 
     bool open_theatre(const std::filesystem::path& dir) {
         if (dir.empty()) {
@@ -254,7 +318,10 @@ struct FlightExtras {
         }
         return true;
     }
-    void sample(const sim::World& world, const flight::Flight& game) const {
+    void sample(const sim::World& world, const flight::Flight& game) {
+        if (sound) {
+            sound->tick(viper::sound::cockpit_input(game.view(world)));
+        }
         if (!acmi ||
             (world.tick() - acmi_start) % (sim::kBaseRateHz / flight::AcmiWriter::kRateHz) != 0) {
             return;
@@ -301,13 +368,16 @@ int run_replay(const Options& o) {
         if (!extras.open_acmi(o.acmi, 0)) {
             return 1;
         }
+        if (!o.sound_out.empty()) {
+            extras.sound = std::make_unique<SoundCapture>(o.sound_out, o.sound_tuning);
+        }
     } else {
         testbed::register_types(world);
     }
     const std::uint64_t t0 = platform::monotonic_ns();
     bool acmi_started = false;
     const sim::ReplayResult r = sim::replay(world, rec, 0, [&](const sim::World& w) {
-        if (game && extras.acmi) {
+        if (game && (extras.acmi || extras.sound)) {
             if (!acmi_started) {
                 extras.acmi_start = w.tick() - 1;
                 acmi_started = true;
@@ -322,6 +392,9 @@ int run_replay(const Options& o) {
     }
     VIPER_LOG_INFO("replay", "OK: ticks {} to {}, {} hashes checked, final hash {:016x}, {:.2f} s",
                    r.start_tick, r.end_tick, r.hashes_checked, r.final_hash, wall);
+    if (extras.sound && !extras.sound->write()) {
+        return 1;
+    }
     std::printf("final_hash=%016llx\n", static_cast<unsigned long long>(r.final_hash));
     return 0;
 }
@@ -342,6 +415,13 @@ int main(int argc, char** argv) {
     so.args.assign(argv, argv + argc);
     const platform::Session session{so};
 
+    if (!o.sound_demo.empty()) {
+        return run_sound_demo(o);
+    }
+    if (!o.sound_out.empty() && !o.flight) {
+        VIPER_LOG_ERROR("headless", "--sound-out needs --world flight");
+        return 2;
+    }
     if (!o.replay.empty()) {
         return run_replay(o);
     }
@@ -368,6 +448,9 @@ int main(int argc, char** argv) {
         }
         if (!extras.open_acmi(o.acmi, world.tick())) {
             return 1;
+        }
+        if (!o.sound_out.empty()) {
+            extras.sound = std::make_unique<SoundCapture>(o.sound_out, o.sound_tuning);
         }
     }
     if (o.flight && o.load.empty()) {
@@ -477,6 +560,10 @@ int main(int argc, char** argv) {
         }
         VIPER_LOG_INFO("headless", "recorded {} commands and {} hashes to {}", rec.commands.size(),
                        rec.hashes.size(), o.record);
+    }
+
+    if (extras.sound && !extras.sound->write()) {
+        return 1;
     }
 
     const std::uint64_t h = world.state_hash();
