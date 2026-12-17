@@ -2,23 +2,25 @@
 #include <viper/fm/table.hpp>
 
 #include <algorithm>
+#include <string>
 
 namespace viper::fm {
 
 F16StoresData::F16StoresData(const std::filesystem::path& data_fm) {
     const auto dir = data_fm / "stores";
-    const auto read = [&](Store s, const char* file) {
-        const auto k = load_constants(dir / file);
+    const auto read = [&](Store s, const std::string& name) {
+        const auto k = load_constants(dir / (name + ".csv"));
         StoreData& d = store[static_cast<std::size_t>(s)];
         d.mass = constant(k, "mass");
         d.fuel_capacity = constant(k, "fuel_capacity");
         d.length = constant(k, "length");
         d.diameter = constant(k, "diameter");
         d.span = constant(k, "span");
+        d.drag = load_table1(data_fm / "estimated" / ("store_drag_" + name + ".csv"));
     };
-    read(Store::kAim9, "aim9.csv");
-    read(Store::kAim120, "aim120.csv");
-    read(Store::kTank370, "tank370.csv");
+    read(Store::kAim9, "aim9");
+    read(Store::kAim120, "aim120");
+    read(Store::kTank370, "tank370");
 
     const auto k = load_constants(dir / "stations.csv");
     const double x = constant(k, "x_store");
@@ -31,6 +33,19 @@ F16StoresData::F16StoresData(const std::filesystem::path& data_fm) {
         station[8 - i] = {x, y[i], z};  // stations 9 to 6, right wing
     }
     station[4] = {x, 0.0, constant(k, "z_centre")};
+}
+
+StoreDrag store_drag(const F16StoresData& data, const StoresState& loaded, double mach) noexcept {
+    StoreDrag out;
+    for (std::size_t i = 0; i < kStations; ++i) {
+        if (loaded.store[i] == Store::kNone) {
+            continue;
+        }
+        const double area = data[loaded.store[i]].drag(mach);
+        out.area += area;
+        out.area_right += area * data.station[i].y;
+    }
+    return out;
 }
 
 double burn_external(StoresState& s, double dm) noexcept {

@@ -1,0 +1,28 @@
+# tank370_outline: plan-view outline of the 370 gallon tank as drawn in figure 7 (left-wing survey points) of NASA TM-87634, Cazier and Kehoe, "Ground vibration test of an F-16 airplane with modified decoupler pylons", 1986, https://ntrs.nasa.gov/citations/19860015214 (PDF page 20)
+# station_in: distance aft of the drawn nose; width_in: drawn width at that station. Scale of the drawing from its butt line marks (BL 180 to BL 54 = 126 in over 549 px at 120 dpi; BL 143 fits within 0.3 in, BL 86 within 1.5 in; the wing leading edge is drawn at 40.7 deg). The drawing is a sketch: its tank holds only 300 gallons, so tools/fm_stores/store_drag.py scales the outline to the published 370 gallons
+# status figure: read from the page image at 300 dpi
+station_in,value,page,status
+0.0,0.0,20,figure
+6.2,5.8,20,figure
+13.1,10.7,20,figure
+20.0,14.2,20,figure
+26.9,16.7,20,figure
+33.7,18.6,20,figure
+40.6,19.9,20,figure
+47.5,21.3,20,figure
+54.4,22.4,20,figure
+61.3,23.2,20,figure
+68.2,23.8,20,figure
+82.0,24.5,20,figure
+88.8,24.6,20,figure
+95.7,24.7,20,figure
+109.5,24.6,20,figure
+123.3,24.0,20,figure
+130.2,23.6,20,figure
+150.8,22.3,20,figure
+157.7,21.7,20,figure
+164.6,20.9,20,figure
+171.5,20.0,20,figure
+192.2,17.1,20,figure
+199.1,16.1,20,figure
+201.8,15.6,20,figure

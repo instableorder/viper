@@ -685,6 +685,61 @@ VIPER_TEST("fm: stores in flight") {
     CHECK(near(u.fd.mass, clean.fd.mass, 60.0));
 }
 
+// Store drag is an estimate by a textbook method (DR-53): the test checks
+// the sums and that the jet needs more thrust, not the size of the drag.
+VIPER_TEST("fm: stores add drag") {
+    using fm::Store;
+    const auto data = fm::F16Data::load(data_fm());
+    fm::StoresState two;
+    two.store[3] = Store::kTank370;
+    two.store[5] = Store::kTank370;
+    fm::StoresState one;
+    one.store[5] = Store::kTank370;
+    const fm::StoreDrag none = fm::store_drag(data->stores, fm::StoresState{}, 0.9);
+    const fm::StoreDrag sym = fm::store_drag(data->stores, two, 0.9);
+    const fm::StoreDrag uneven = fm::store_drag(data->stores, one, 0.9);
+    CHECK(none.area == 0.0);
+    CHECK(sym.area > 0.0 && std::abs(sym.area_right) < 1e-12);
+    CHECK(near(uneven.area, 0.5 * sym.area, 1e-12));
+    CHECK(near(uneven.area_right, uneven.area * data->stores.station[5].y, 1e-12));
+    // Above Mach 1 the tanks cost more (wave drag).
+    CHECK(fm::store_drag(data->stores, two, 1.2).area > 2.0 * sym.area);
+
+    // Empty tanks: nearly the clean weight, more throttle for the same speed.
+    Flight clean;
+    CHECK(clean.place_ok());
+    Flight f;
+    f.jet.set_loadout({Store::kNone, Store::kNone, Store::kNone, Store::kTank370, Store::kNone,
+                       Store::kTank370, Store::kNone, Store::kNone, Store::kNone},
+                      0.0);
+    CHECK(f.place_ok());
+    CHECK(f.jet.trim_throttle() > clean.jet.trim_throttle());
+    const double wing = data->aero->geometry().wing_area;
+    std::printf(
+        "  two tanks: drag area %.3f m2 (CD %.4f) at Mach 0.9, %.3f m2 (CD %.4f) at "
+        "Mach 1.2; trim throttle %.3f against %.3f clean\n",
+        sym.area, sym.area / wing, fm::store_drag(data->stores, two, 1.2).area,
+        fm::store_drag(data->stores, two, 1.2).area / wing, f.jet.trim_throttle(),
+        clean.jet.trim_throttle());
+
+    // One empty tank on the right wing pulls the nose to the right.
+    Flight u;
+    u.jet.set_loadout({Store::kNone, Store::kNone, Store::kNone, Store::kNone, Store::kNone,
+                       Store::kTank370, Store::kNone, Store::kNone, Store::kNone},
+                      0.0);
+    CHECK(u.place_ok());
+    u.c.gear_down = false;
+    u.c.throttle = u.jet.trim_throttle();
+    u.sync();
+    const double heading0 = u.fd.heading;
+    for (int i = 0; i < 400 * 2; ++i) {
+        u.c.roll = roll_to(u.fd, 0.0);
+        u.step();
+    }
+    CHECK(u.fd.heading > heading0);
+    CHECK(!u.jet.failed());
+}
+
 VIPER_TEST("fm: fuel burn moves the CG") {
     Flight f;
     CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 3000.0, 0.0, 200.0, f.atm, 1.0));

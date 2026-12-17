@@ -2,8 +2,11 @@
 // weighs. Weights and dimensions are read from data/fm/stores (USAF fact
 // sheets), the station butt lines from NASA TM 4646. Stores change the mass,
 // the centre of gravity (also sideways, for an uneven load), the inertia and
-// the fuel on board; their drag is a later step (DR-53).
+// the fuel on board. Their drag is not measured in any public source: it is
+// estimated by a textbook method (tools/fm_stores/store_drag.py, DR-53).
 #pragma once
+
+#include <viper/fm/table.hpp>
 
 #include <array>
 #include <cstddef>
@@ -24,6 +27,8 @@ struct StoreData {
     double length = 0.0;         // m
     double diameter = 0.0;       // m
     double span = 0.0;           // m
+    // Drag area D/q over Mach, m2 (data/fm/estimated/store_drag_<name>.csv).
+    Table1 drag;
 };
 
 struct F16StoresData {
@@ -43,6 +48,17 @@ struct F16StoresData {
         return store[static_cast<std::size_t>(s)];
     }
 };
+
+struct StoresState;
+
+// Drag area D/q of everything loaded, m2, and its first moment about the
+// plane of symmetry (m3, positive when the drag sits on the right wing).
+struct StoreDrag {
+    double area = 0.0;
+    double area_right = 0.0;
+};
+[[nodiscard]] StoreDrag store_drag(const F16StoresData& data, const StoresState& loaded,
+                                   double mach) noexcept;
 
 // What is loaded, and the fuel in each external tank: part of the aircraft
 // state. Index 0 is station 1.
