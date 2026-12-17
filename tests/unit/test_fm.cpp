@@ -425,7 +425,7 @@ VIPER_TEST("fm: gear-down stick force at 18 deg angle of attack") {
 // Flap schedules of Dykhoff 1989: trailing-edge flaps 20 deg below 240 KCAS
 // with the gear handle down, none at 370 KCAS, linear in impact pressure
 // between; 2 deg up above Mach 1.05; leading-edge flap limit -2 deg above
-// 15,000 ft.
+// 15,000 ft; the two-part leading-edge flap schedule of figure 7.
 VIPER_TEST("fm: flap schedules") {
     const fm::F16Flcs flcs(data_fm(), fm::F16::kStep);
     const double ps = 101325.0;
@@ -444,6 +444,18 @@ VIPER_TEST("fm: flap schedules") {
     CHECK(flcs.lef_min(101325.0) == 0.0);
     CHECK(near(flcs.lef_min(fm::isa(3810.0, 0.0).pressure), -1.0, 0.05));  // 12,500 ft
     CHECK(flcs.lef_min(fm::isa(6000.0, 0.0).pressure) == -2.0);
+    // Leading-edge flap schedule, figure 7: part 1 on its Mach 0.8 line at
+    // 22,000 ft, the steeper part 2 at sea level and low speed, 25 deg at
+    // most, and -2 deg fixed above 20,000 ft at Mach 1 or more.
+    const double ps22 = fm::isa(22000.0 * 0.3048, 0.0).pressure;
+    CHECK(near(flcs.lef_steady(10.0, 0.7 * ps22 * 0.64, ps22), 1.38 * (10.0 - 3.44), 0.05));
+    CHECK(near(flcs.lef_steady(10.0, 0.7 * ps * 0.04, ps), 2.52 * (10.0 - 2.51), 0.05));
+    CHECK(near(flcs.lef_steady(6.0, 0.7 * ps * 0.36, ps), 2.52 * (6.0 - 2.51), 0.05));
+    CHECK(flcs.lef_steady(20.0, 0.7 * ps * 0.04, ps) == 25.0);
+    CHECK(flcs.lef_steady(1.0, 0.7 * ps * 0.64, ps) == 0.0);
+    const double ps25 = fm::isa(25000.0 * 0.3048, 0.0).pressure;
+    CHECK(flcs.lef_steady(12.0, 0.7 * ps25 * 1.21, ps25) == -2.0);
+    CHECK(flcs.lef_steady(12.0, 0.7 * ps25 * 0.81, ps25) > 5.0);
 }
 
 // Roll command limit, flaperon limits and pedal fade of the F-16A/B
