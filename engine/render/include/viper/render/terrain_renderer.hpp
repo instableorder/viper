@@ -153,11 +153,12 @@ private:
         sim::Vec3 center{};  // bounding sphere
         double radius = 0.0;
         std::uint64_t last_used = 0;
+        bool detail = false;  // surface detail here: may refine to the finest level
     };
 
     void worker_main(std::uint32_t index);
     void build_backdrop(const terrain::Theatre& th, std::uint32_t root_level);
-    [[nodiscard]] bool can_split(const terrain::TileKey& k) const;
+    [[nodiscard]] bool can_split(const terrain::TileKey& k, bool detail) const;
     void bounds(const terrain::TileKey& k, sim::Vec3& center, double& radius) const;
     void select(const terrain::TileKey& k, std::span<const CullView> views, int depth);
     void request(const terrain::TileKey& k, double priority);

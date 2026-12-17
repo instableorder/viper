@@ -1,10 +1,14 @@
+#include <viper/core/dmath.hpp>
 #include <viper/terrain/surface.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 
 namespace viper::terrain {
+
+namespace dm = core::dm;
 
 double BaseSurface::post(const TileRect& r, std::int64_t gx, std::int64_t gy) const {
     // Posts of the rectangle run from x0 * kCells to (x1 + 1) * kCells; a
@@ -30,6 +34,16 @@ double BaseSurface::post(const TileRect& r, std::int64_t gx, std::int64_t gy) co
     }
     const HeightTile* t = theatre_->height_tile({r.z, tx, ty});
     return t != nullptr ? t->height(row, col) : 0.0;
+}
+
+Material BaseSurface::material(const TileRect& r, std::int64_t cx, std::int64_t cy) const {
+    cx = std::clamp(cx, std::int64_t{r.x0} * kCells, (std::int64_t{r.x1} + 1) * kCells - 1);
+    cy = std::clamp(cy, std::int64_t{r.y0} * kCells, (std::int64_t{r.y1} + 1) * kCells - 1);
+    const HeightTile* t = theatre_->height_tile(
+        {r.z, static_cast<std::uint32_t>(cx / kCells), static_cast<std::uint32_t>(cy / kCells)});
+    return t != nullptr
+               ? t->material_at(static_cast<int>(cy % kCells), static_cast<int>(cx % kCells))
+               : Material::Unknown;
 }
 
 const TileRect* BaseSurface::rect_at(int z, double px, double py) const {
@@ -214,6 +228,273 @@ void BaseSurface::grid(std::span<const double> lats, std::span<const double> lon
         return;
     }
     per_point();  // no level at all: NaN everywhere
+}
+
+// ---------------------------------------------------------------------------
+// Surface: S = B + D.
+
+namespace {
+
+constexpr double kDegToRad = dm::kPi / 180.0;
+
+// splitmix64: a well-mixed hash of a lattice point and an octave.
+constexpr std::uint64_t mix(std::uint64_t x) noexcept {
+    x += 0x9e3779b97f4a7c15ULL;
+    x = (x ^ (x >> 30U)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27U)) * 0x94d049bb133111ebULL;
+    return x ^ (x >> 31U);
+}
+
+constexpr double kS = 0.70710678118654752440;
+constexpr double kGradX[8] = {1.0, -1.0, 0.0, 0.0, kS, -kS, kS, -kS};
+constexpr double kGradY[8] = {0.0, 0.0, 1.0, -1.0, kS, kS, -kS, -kS};
+
+double corner(std::int64_t ix, std::int64_t iy, std::uint64_t seed, double dx, double dy) noexcept {
+    const std::uint64_t h = mix(static_cast<std::uint64_t>(ix) * 0x8da6b343ULL ^
+                                mix(static_cast<std::uint64_t>(iy) ^ seed));
+    const auto g = static_cast<std::size_t>(h >> 61U);
+    return kGradX[g] * dx + kGradY[g] * dy;
+}
+
+constexpr double fade(double t) noexcept {
+    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+// 2D gradient noise (C2 between lattice cells), scaled to about -1..1.
+double gradient_noise(double x, double y, std::uint64_t seed) noexcept {
+    const double fx = std::floor(x);
+    const double fy = std::floor(y);
+    const auto ix = static_cast<std::int64_t>(fx);
+    const auto iy = static_cast<std::int64_t>(fy);
+    const double tx = x - fx;
+    const double ty = y - fy;
+    const double n00 = corner(ix, iy, seed, tx, ty);
+    const double n10 = corner(ix + 1, iy, seed, tx - 1.0, ty);
+    const double n01 = corner(ix, iy + 1, seed, tx, ty - 1.0);
+    const double n11 = corner(ix + 1, iy + 1, seed, tx - 1.0, ty - 1.0);
+    const double u = fade(tx);
+    const double v = fade(ty);
+    const double a = n00 + u * (n10 - n00);
+    const double b = n01 + u * (n11 - n01);
+    return std::clamp((a + v * (b - a)) * 1.41421356237309504880, -1.0, 1.0);
+}
+
+// Mean of 1 - 2|n| over the plane, so ridged octaves do not lift the ground
+// on average (measured over 4 million points; the unit test checks it).
+constexpr double kRidgedMean = 0.502;
+
+constexpr double smoothstep(double a, double b, double x) noexcept {
+    const double t = std::clamp((x - a) / (b - a), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+}  // namespace
+
+Surface::Surface(const Theatre& theatre, const DetailParams& params)
+    : base_(theatre), params_(params), mask_level_(theatre.sim_level()) {
+    // Metres per degree at the middle latitude of the mask level's tiles
+    // (the noise lattice is fixed per theatre, so it is the same for any
+    // query order).
+    double lo = 90.0;
+    double hi = -90.0;
+    for (const TileRect& r : theatre.height_rects()) {
+        if (static_cast<int>(r.z) == mask_level_) {
+            const double span = span_deg(mask_level_);
+            hi = std::max(hi, 90.0 - r.y0 * span);
+            lo = std::min(lo, 90.0 - (r.y1 + 1.0) * span);
+        }
+    }
+    const double mid = hi >= lo ? 0.5 * (lo + hi) : 0.0;
+    const double sl = dm::sin(mid * kDegToRad);
+    const double w = std::sqrt(1.0 - 6.69437999014e-3 * sl * sl);  // WGS-84 e^2
+    constexpr double kA = 6378137.0;
+    m_per_deg_lat_ = kDegToRad * kA * (1.0 - 6.69437999014e-3) / (w * w * w);
+    m_per_deg_lon_ = kDegToRad * kA / w * dm::cos(mid * kDegToRad);
+    tan_start_ = dm::tan(params_.slope_start_deg * kDegToRad);
+    tan_full_ = dm::tan(params_.slope_full_deg * kDegToRad);
+    const double post_deg = span_deg(mask_level_) / kCells;
+    post_dx_m_ = post_deg * m_per_deg_lon_;
+    post_dy_m_ = post_deg * m_per_deg_lat_;
+    octave_sum_ = 0.0;
+    for (int i = 0; i < params_.octaves; ++i) {
+        octave_sum_ += params_.longest_m / static_cast<double>(1 << i);
+    }
+}
+
+double Surface::mask_from(const MaskInput& in) const noexcept {
+    double m[2][2];
+    for (int j = 1; j <= 2; ++j) {
+        for (int i = 1; i <= 2; ++i) {
+            const double gx = (in.posts[j][i + 1] - in.posts[j][i - 1]) / (2.0 * post_dx_m_);
+            const double gy = (in.posts[j + 1][i] - in.posts[j - 1][i]) / (2.0 * post_dy_m_);
+            const double slope = smoothstep(tan_start_, tan_full_, std::sqrt(gx * gx + gy * gy));
+            const double f = 0.25 * (in.factor[j - 1][i - 1] + in.factor[j - 1][i] +
+                                     in.factor[j][i - 1] + in.factor[j][i]);
+            m[j - 1][i - 1] = slope * f;
+        }
+    }
+    const double a = m[0][0] + in.u * (m[0][1] - m[0][0]);
+    const double b = m[1][0] + in.u * (m[1][1] - m[1][0]);
+    return a + in.v * (b - a);
+}
+
+double Surface::mask(double lat_deg, double lon_deg) const {
+    const double span = span_deg(mask_level_);
+    const double fx = (lon_deg + 180.0) / span * kCells;
+    const double fy = (90.0 - lat_deg) / span * kCells;
+    if (!(fx >= 0.0) || !(fy >= 0.0)) {
+        return 0.0;
+    }
+    const double px = std::floor(fx);
+    const double py = std::floor(fy);
+    const TileRect* rect = base_.rect_at(mask_level_, px, py);
+    if (rect == nullptr) {
+        return 0.0;
+    }
+    const auto gx = static_cast<std::int64_t>(px);
+    const auto gy = static_cast<std::int64_t>(py);
+    MaskInput in{};
+    for (int j = 0; j < 4; ++j) {
+        for (int i = 0; i < 4; ++i) {
+            in.posts[j][i] = base_.post(*rect, gx - 1 + i, gy - 1 + j);
+        }
+    }
+    for (int j = 0; j < 3; ++j) {
+        for (int i = 0; i < 3; ++i) {
+            in.factor[j][i] = params_.material[static_cast<std::size_t>(
+                base_.material(*rect, gx - 1 + i, gy - 1 + j))];
+        }
+    }
+    in.u = fx - px;
+    in.v = fy - py;
+    return mask_from(in);
+}
+
+double Surface::noise(double lat_deg, double lon_deg, double min_wavelength_m) const {
+    const double x = lon_deg * m_per_deg_lon_;
+    const double y = lat_deg * m_per_deg_lat_;
+    double sum = 0.0;
+    for (int i = 0; i < params_.octaves; ++i) {
+        const double lambda = params_.longest_m / static_cast<double>(1 << i);
+        if (lambda < min_wavelength_m) {
+            break;
+        }
+        const double n =
+            gradient_noise(x / lambda, y / lambda,
+                           mix(std::uint64_t{0x5eed0000U} + static_cast<std::uint64_t>(i)));
+        const double o = i < params_.ridged_octaves ? 1.0 - 2.0 * std::abs(n) - kRidgedMean : n;
+        sum += lambda * o;
+    }
+    return std::clamp(sum / octave_sum_, -1.0, 1.0);
+}
+
+double Surface::detail(double lat_deg, double lon_deg, double min_wavelength_m) const {
+    const double m = mask(lat_deg, lon_deg);
+    if (!(m > 0.0)) {
+        return 0.0;
+    }
+    return params_.amplitude_m * m * noise(lat_deg, lon_deg, min_wavelength_m);
+}
+
+std::optional<double> Surface::height(double lat_deg, double lon_deg, int max_level,
+                                      double min_wavelength_m) const {
+    std::optional<double> h = base_.height(lat_deg, lon_deg, max_level);
+    if (h) {
+        *h += detail(lat_deg, lon_deg, min_wavelength_m);
+    }
+    return h;
+}
+
+void Surface::grid(std::span<const double> lats, std::span<const double> lons, int max_level,
+                   double min_wavelength_m, std::span<double> out,
+                   std::span<double> mask_out) const {
+    base_.grid(lats, lons, max_level, out);
+    const std::size_t nx = lons.size();
+    const std::size_t ny = lats.size();
+    if (nx == 0 || ny == 0) {
+        return;
+    }
+    // Detail octaves left: if the longest is shorter than min_wavelength_m
+    // there is nothing to add (coarse nodes); the mask is still reported.
+    const bool any_octave = params_.octaves > 0 && params_.longest_m >= min_wavelength_m;
+    const auto add = [&](std::size_t j, std::size_t i, double m) {
+        const std::size_t k = j * nx + i;
+        if (!mask_out.empty()) {
+            mask_out[k] = m;
+        }
+        if (any_octave && m > 0.0 && !std::isnan(out[k])) {
+            out[k] += params_.amplitude_m * m * noise(lats[j], lons[i], min_wavelength_m);
+        }
+    };
+    const auto per_point = [&] {
+        for (std::size_t j = 0; j < ny; ++j) {
+            for (std::size_t i = 0; i < nx; ++i) {
+                add(j, i, mask(lats[j], lons[i]));
+            }
+        }
+    };
+    if (!any_octave && mask_out.empty()) {
+        return;
+    }
+    // Gather the mask level's posts and materials once if one tile range
+    // covers the grid (the usual case), else go point by point.
+    const double span = span_deg(mask_level_);
+    const auto [lat_lo, lat_hi] = std::minmax_element(lats.begin(), lats.end());
+    const auto [lon_lo, lon_hi] = std::minmax_element(lons.begin(), lons.end());
+    const double x0 = std::floor((*lon_lo + 180.0) / span * kCells);
+    const double x1 = std::floor((*lon_hi + 180.0) / span * kCells);
+    const double y0 = std::floor((90.0 - *lat_hi) / span * kCells);
+    const double y1 = std::floor((90.0 - *lat_lo) / span * kCells);
+    if (!(x0 >= 0.0) || !(y0 >= 0.0)) {
+        per_point();
+        return;
+    }
+    const TileRect* r00 = base_.rect_at(mask_level_, x0, y0);
+    if (r00 == nullptr || r00 != base_.rect_at(mask_level_, x1, y1) ||
+        r00 != base_.rect_at(mask_level_, x1, y0) || r00 != base_.rect_at(mask_level_, x0, y1)) {
+        per_point();
+        return;
+    }
+    const TileRect& rect = *r00;
+    const auto gx0 = static_cast<std::int64_t>(x0) - 1;
+    const auto gy0 = static_cast<std::int64_t>(y0) - 1;
+    const auto w = static_cast<std::size_t>(x1 - x0) + 4;
+    const auto h = static_cast<std::size_t>(y1 - y0) + 4;
+    std::vector<double> posts(w * h);
+    std::vector<double> factor(w * h);  // cells gx0.., gy0.. (one fewer used per side)
+    for (std::size_t j = 0; j < h; ++j) {
+        for (std::size_t i = 0; i < w; ++i) {
+            const std::int64_t gx = gx0 + static_cast<std::int64_t>(i);
+            const std::int64_t gy = gy0 + static_cast<std::int64_t>(j);
+            posts[j * w + i] = base_.post(rect, gx, gy);
+            factor[j * w + i] =
+                params_.material[static_cast<std::size_t>(base_.material(rect, gx, gy))];
+        }
+    }
+    MaskInput in{};
+    for (std::size_t j = 0; j < ny; ++j) {
+        const double fy = (90.0 - lats[j]) / span * kCells;
+        const double py = std::floor(fy);
+        const auto by = static_cast<std::size_t>(static_cast<std::int64_t>(py) - 1 - gy0);
+        in.v = fy - py;
+        for (std::size_t i = 0; i < nx; ++i) {
+            const double fx = (lons[i] + 180.0) / span * kCells;
+            const double px = std::floor(fx);
+            const auto bx = static_cast<std::size_t>(static_cast<std::int64_t>(px) - 1 - gx0);
+            in.u = fx - px;
+            for (std::size_t r = 0; r < 4; ++r) {
+                for (std::size_t c = 0; c < 4; ++c) {
+                    in.posts[r][c] = posts[(by + r) * w + bx + c];
+                }
+            }
+            for (std::size_t r = 0; r < 3; ++r) {
+                for (std::size_t c = 0; c < 3; ++c) {
+                    in.factor[r][c] = factor[(by + r) * w + bx + c];
+                }
+            }
+            add(j, i, mask_from(in));
+        }
+    }
 }
 
 }  // namespace viper::terrain
