@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from viper_terrain.tilefile import decode  # noqa: E402
+from viper_terrain.pack import Pack  # noqa: E402
 
 
 def main() -> int:
@@ -46,18 +47,30 @@ def main() -> int:
         if not s.get("licence") or not s.get("url"):
             problems.append(f"source {s['id']}: no licence or URL in manifest")
     used = set()
-    tiles = sorted((root / "height").rglob("*.vht"))
-    for p in tiles:
+    tiles: list[tuple[str, tuple[int, int, int], bytes]] = []
+    for p in sorted((root / "height").rglob("*.vht")):
+        z, x, y = p.relative_to(root / "height").with_suffix("").parts
+        tiles.append((p.relative_to(root).as_posix(), (int(z), int(x), int(y)), p.read_bytes()))
+    for p in sorted((root / "height").glob("*.vpk")):
         try:
-            t = decode(p.read_bytes())
+            pack = Pack(p)
         except ValueError as e:
             problems.append(f"{p.relative_to(root)}: {e}")
             continue
-        z, x, y = p.relative_to(root / "height").with_suffix("").parts
-        if (t.key.z, t.key.x, t.key.y) != (int(z), int(x), int(y)):
-            problems.append(f"{p.relative_to(root)}: header key {t.key} does not match path")
+        if str(pack.z) != p.stem:
+            problems.append(f"{p.relative_to(root)}: pack level {pack.z} does not match its name")
+        for x, y in sorted(pack.index):
+            tiles.append((f"{p.relative_to(root).as_posix()}[{x},{y}]", (pack.z, x, y), pack.read(x, y)))
+    for name, zxy, data in tiles:
+        try:
+            t = decode(data)
+        except ValueError as e:
+            problems.append(f"{name}: {e}")
+            continue
+        if (t.key.z, t.key.x, t.key.y) != zxy:
+            problems.append(f"{name}: header key {t.key} does not match its place")
         if not t.sources:
-            problems.append(f"{p.relative_to(root)}: no sources recorded")
+            problems.append(f"{name}: no sources recorded")
         used.update(t.sources)
     missing = used - ids
     if missing:

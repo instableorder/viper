@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iterator>
 #include <sstream>
+#include <string_view>
 
 namespace viper::terrain {
 
@@ -153,10 +154,11 @@ bool Theatre::open(const std::filesystem::path& dir, std::string& error) {
         if (word == "viper-theatre") {
             int v = 0;
             ls >> v;
-            if (v != 1) {
-                error = "unsupported theatre format version";
+            if (v != 1 && v != 2) {
+                error = "unsupported theatre format version " + std::to_string(v);
                 return false;
             }
+            format_ = v;
             header = true;
         } else if (word == "name") {
             ls >> name_;
@@ -215,9 +217,10 @@ bool Theatre::open(const std::filesystem::path& dir, std::string& error) {
     }
     std::sort(sim_levels_.begin(), sim_levels_.end(), std::greater<>());
     runways_ = read_runways(dir / "manifest.json");
-    VIPER_LOG_INFO("terrain", "theatre '{}' at {}: sim level {}, {} levels, {} sources, {} runways",
-                   name_, dir.string(), sim_level_, heights_.size(), sources_.size(),
-                   runways_.size());
+    VIPER_LOG_INFO(
+        "terrain",
+        "theatre '{}' at {} (format {}): sim level {}, {} levels, {} sources, {} runways", name_,
+        dir.string(), format_, sim_level_, heights_.size(), sources_.size(), runways_.size());
     return true;
 }
 
@@ -241,17 +244,16 @@ const HeightTile* Theatre::height_tile(const TileKey& k) const {
         }
         evict();
         Entry e;
-        const auto path = dir_ / "height" / std::to_string(k.z) / std::to_string(k.x) /
-                          (std::to_string(k.y) + ".vht");
         std::vector<std::uint8_t> bytes;
+        std::string where;
         std::string err;
         auto tile = std::make_unique<HeightTile>();
-        if (!core::read_file(path, bytes)) {
-            VIPER_LOG_ERROR("terrain", "cannot read {}", path.string());
+        if (!tile_bytes("height", ".vht", k, bytes, where)) {
+            VIPER_LOG_ERROR("terrain", "cannot read {}", where);
         } else if (!decode_tile(bytes, *tile, err)) {
-            VIPER_LOG_ERROR("terrain", "{}: {}", path.string(), err);
+            VIPER_LOG_ERROR("terrain", "{}: {}", where, err);
         } else if (!(tile->key == k)) {
-            VIPER_LOG_ERROR("terrain", "{}: tile key does not match its path", path.string());
+            VIPER_LOG_ERROR("terrain", "{}: tile key does not match its place", where);
         } else {
             e.tile = std::move(tile);
             ++loads_;
@@ -261,6 +263,41 @@ const HeightTile* Theatre::height_tile(const TileKey& k) const {
     it->second.last_use = ++clock_;
     last = it->second.tile.get();
     return last;
+}
+
+bool Theatre::tile_bytes(const char* kind, const char* ext, const TileKey& k,
+                         std::vector<std::uint8_t>& out, std::string& where) const {
+    if (format_ == 1) {
+        const auto path =
+            dir_ / kind / std::to_string(k.z) / std::to_string(k.x) / (std::to_string(k.y) + ext);
+        where = path.string();
+        return core::read_file(path, out) && !out.empty();
+    }
+    auto& packs = std::string_view{kind} == "height" ? height_packs_ : image_packs_;
+    auto it = packs.find(k.z);
+    if (it == packs.end()) {
+        const auto path = dir_ / kind / (std::to_string(k.z) + ".vpk");
+        auto pack = std::make_unique<PackFile>();
+        std::string err;
+        if (!pack->open(path, err) || pack->level() != k.z) {
+            // Imagery may be absent at a level; heights listed in the index
+            // must not be.
+            if (std::string_view{kind} == "height" || std::filesystem::exists(path)) {
+                VIPER_LOG_ERROR("terrain", "{}",
+                                err.empty() ? path.string() + ": wrong level" : err);
+            }
+            pack.reset();
+        }
+        it = packs.emplace(k.z, std::move(pack)).first;
+    }
+    where = (dir_ / kind / (std::to_string(k.z) + ".vpk")).string() + " tile " +
+            std::to_string(k.x) + "," + std::to_string(k.y);
+    return it->second != nullptr && it->second->read(k.x, k.y, out);
+}
+
+bool Theatre::image_bytes(const TileKey& k, std::vector<std::uint8_t>& out) const {
+    std::string where;
+    return tile_bytes("image", ".jpg", k, out, where);
 }
 
 void Theatre::evict() const {

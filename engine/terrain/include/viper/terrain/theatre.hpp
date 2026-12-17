@@ -5,8 +5,10 @@
 //   theatre.vtx    text index: bounds, sim level, tile ranges per level,
 //                  source table
 //   geoid.vgd      geoid undulation grid (mean sea level above the ellipsoid)
-//   height/<z>/<x>/<y>.vht   height and material tiles
-//   image/<z>/<x>/<y>.jpg    imagery tiles (renderer only, M5)
+//   height/<z>/<x>/<y>.vht   height and material tiles (format 1)
+//   image/<z>/<x>/<y>.jpg    imagery tiles (renderer only, M5; format 1)
+//   height/<z>.vpk, image/<z>.vpk   the same tiles, one pack per level
+//                  (format 2, pack.hpp)
 //   manifest.json, SHA256SUMS   provenance and checksums
 //
 // Tiles load synchronously on first use and stay in a bounded cache. Results
@@ -14,6 +16,7 @@
 // deterministic however the cache is warmed (prefetch only saves time).
 #pragma once
 
+#include <viper/terrain/pack.hpp>
 #include <viper/terrain/tile.hpp>
 
 #include <array>
@@ -70,6 +73,8 @@ public:
     [[nodiscard]] bool open(const std::filesystem::path& dir, std::string& error);
 
     [[nodiscard]] const std::string& name() const noexcept { return name_; }
+    // Theatre format: 1 loose tile files, 2 one pack file per level.
+    [[nodiscard]] int format() const noexcept { return format_; }
     [[nodiscard]] const std::filesystem::path& directory() const noexcept { return dir_; }
     // Theatre box in degrees.
     [[nodiscard]] double south() const noexcept { return south_; }
@@ -85,7 +90,7 @@ public:
     // Runways flattened by the bake (from manifest.json; empty if it has none).
     [[nodiscard]] const std::vector<RunwayInfo>& runways() const noexcept { return runways_; }
     [[nodiscard]] const std::vector<TileRect>& height_rects() const noexcept { return heights_; }
-    // Imagery tile ranges (image/<z>/<x>/<y>.jpg), for the renderer.
+    // Imagery tile ranges, for the renderer.
     [[nodiscard]] const std::vector<TileRect>& image_rects() const noexcept { return images_; }
     // Sim levels present, finest first (sim_level and any finer detail levels).
     [[nodiscard]] const std::vector<int>& sim_levels() const noexcept { return sim_levels_; }
@@ -95,6 +100,10 @@ public:
     // The decoded tile, loading it if needed; nullptr if the theatre has no
     // such tile or the file is unreadable (logged once).
     [[nodiscard]] const HeightTile* height_tile(const TileKey& k) const;
+
+    // An imagery tile's encoded bytes (JPEG), from its pack or loose file;
+    // false if there is none. Not cached.
+    [[nodiscard]] bool image_bytes(const TileKey& k, std::vector<std::uint8_t>& out) const;
 
     void set_cache_capacity(std::size_t tiles) noexcept { capacity_ = tiles < 16 ? 16 : tiles; }
     [[nodiscard]] std::size_t cached_tiles() const noexcept { return cache_.size(); }
@@ -106,6 +115,14 @@ private:
         std::uint64_t last_use = 0;
     };
     void evict() const;
+    // A tile's bytes from height/ or image/ in this theatre's format.
+    bool tile_bytes(const char* kind, const char* ext, const TileKey& k,
+                    std::vector<std::uint8_t>& out, std::string& where) const;
+
+    // Packs opened on first use, per kind and level; null: none or bad.
+    mutable std::map<std::uint32_t, std::unique_ptr<PackFile>> height_packs_;
+    mutable std::map<std::uint32_t, std::unique_ptr<PackFile>> image_packs_;
+    int format_ = 1;
 
     std::filesystem::path dir_;
     std::string name_;

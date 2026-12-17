@@ -12,10 +12,11 @@ west = -117.5
 east = -114.5
 
 [elevation]
-# Sim heights: level 12 everywhere (posts about 19 m north-south by 15 m
-# east-west), finer levels where flown (below). Lower levels feed only the
-# renderer's level of detail.
-sim_level = 12
+# Sim heights: level 13 everywhere (posts about 9.6 m north-south by 7.8 m
+# east-west, near the 3DEP 1/3" source's own 10 m; bake format 2, DR-43),
+# finer levels where flown (below). Lower levels feed only the renderer's
+# level of detail.
+sim_level = 13
 render_min_level = 6
 dem13 = true                      # USGS 3DEP 1/3 arc-second, whole theatre
 geoid = "https://raw.githubusercontent.com/OSGeo/PROJ-data/1.25.0/us_noaa/us_noaa_g2018u0.tif"
@@ -27,7 +28,7 @@ south = 36.200
 north = 36.270
 west = -115.080
 east = -114.990
-feather_posts = 32                # blend to the level-12 surface at the edge
+feather_posts = 32                # blend to the level-13 surface at the edge
 # USGS 3DEP 1 m DEM, newest project first; gaps fall back to the next, then to 1/3".
 dem1m = [
   { project = "NV_ClarkCounty_B22", tiles = ["11_x67y401", "11_x67y402", "11_x68y401", "11_x68y402"] },

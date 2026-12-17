@@ -5,6 +5,9 @@ The environment service of DR-12: reads a baked theatre (see
 
 * `Theatre` opens `theatre.vtx` and `geoid.vgd`, and loads `.vht` height
   tiles on first use into a bounded cache. Results never depend on the cache.
+  Format 1 theatres keep loose tile files, format 2 one pack per level
+  (`PackFile`, `pack.hpp`); `image_bytes()` gives the renderer imagery tiles
+  from either.
 * `EnvironmentService` implements `sim::Ground` (used by the flight model's
   gear contact) and adds `ground()` (height, normal, material), `height()`,
   `geoid_undulation()` and `elevation_msl()`, `raycast()`,

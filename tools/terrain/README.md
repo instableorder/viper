@@ -47,11 +47,13 @@ bake used.
    is treated as WGS-84 (about 1 m apart in Nevada, consistent across all
    sources). The theatre's geoid grid is written alongside (`geoid.vgd`), so
    the sim converts back to mean sea level with the same numbers.
-2. **Levels.** Level 12 (posts about 19 m by 15 m) covers the theatre and is
-   what the sim uses. Detail areas (Nellis: level 15, about 2.4 m by 1.9 m,
-   from the 1 m DEM) are blended into the level-12 surface over their outer
-   32 posts, so there is no step where the sim switches level. Levels 6 to 11
-   are for the renderer's level of detail only.
+2. **Levels.** The sim level covers the theatre and is what the sim uses:
+   level 13 for Nevada (posts about 9.6 m by 7.8 m, close to the 10 m of the
+   3DEP 1/3" source; level 12 before bake format 2). Detail areas (Nellis:
+   level 15, about 2.4 m by 1.9 m, from the 1 m DEM) are blended into the
+   sim-level surface over their outer 32 posts, so there is no step where the
+   sim switches level. Coarser levels are for the renderer's level of detail
+   only.
 3. **Runways.** The Nellis runways are flattened from their published
    threshold elevations (straight along, level across), with a shoulder and a
    120 m blend, and their cells get the `runway` material.
@@ -85,6 +87,17 @@ north-west to south-east; the sim and the renderer use the smoother surface
 function of `engine/terrain` (Catmull-Rom through the same posts plus bounded
 detail), which meets the posts exactly and differs from the triangles by
 centimetres on gentle ground.
+
+**Theatre formats.** Format 1 (`viper-theatre 1`) keeps every tile as a loose
+file, `height/<z>/<x>/<y>.vht` and `image/<z>/<x>/<y>.jpg`. Format 2 (the
+bake's default since terrain plan PR 5, `--format 1` for the old layout)
+keeps one pack per level, `height/<z>.vpk` and `image/<z>.vpk`: a small index
+and then the same tile bytes, so a theatre is a few dozen files instead of
+hundreds of thousands. `viper_terrain/pack.py` documents the layout;
+`python tools/terrain/pack.py <theatre>` converts a format-1 theatre in place
+(tiles unchanged) and rewrites SHA256SUMS. The engine reads both formats. The
+committed test theatre stays in format 1; a unit test packs a copy and checks
+that every tile reads the same.
 
 ## Test theatre
 

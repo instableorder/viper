@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from .geoid import GeoidGrid
+from .pack import Pack
 from .heights import tri_interp
 from .tilefile import QUANTUM, decode
 from .tiling import CELLS, Rect, TileKey, span_deg, tile_at
@@ -37,11 +38,25 @@ class TheatreReader:
         vals = np.frombuffer(b, "<f4", rows * cols, 4 + 32).reshape(rows, cols)
         self.geoid = GeoidGrid(n, w_, step, vals)
         self.sim_levels = sorted({r.z for r in self.rects if r.z >= self.sim_level}, reverse=True)
+        self.packs: dict[int, Pack] = {}
+
+    def tile_bytes(self, key: TileKey) -> bytes | None:
+        """A height tile's bytes, from its level's pack (format 2) or its loose
+        file (format 1)."""
+        pack = self.packs.get(key.z)
+        if pack is None:
+            pp = self.root / "height" / f"{key.z}.vpk"
+            if pp.exists():
+                pack = self.packs[key.z] = Pack(pp)
+        if pack is not None:
+            return pack.read(key.x, key.y)
+        p = self.root / "height" / key.rel_path("vht")
+        return p.read_bytes() if p.exists() else None
 
     @lru_cache(maxsize=4096)
     def tile(self, key: TileKey):
-        p = self.root / "height" / key.rel_path("vht")
-        return decode(p.read_bytes()) if p.exists() else None
+        b = self.tile_bytes(key)
+        return decode(b) if b is not None else None
 
     def has(self, key: TileKey) -> bool:
         return any(r.contains(key) for r in self.rects)
