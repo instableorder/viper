@@ -64,3 +64,14 @@ Rules for the file:
   just above the new error in the same change.
 * A new anchor needs a measurement of the same id in `fm_validation.cpp`;
   the program fails on a row without one and on a measurement without a row.
+
+## Wind tunnel curves
+
+`validation/tunnel.csv` lists public wind tunnel curves (lift, pitching moment
+and drag, digitized from NASA figures into `data/fm/cr3053/` and
+`data/fm/tp3355/`) with the Mach number, flap setting and moment reference of
+each. `viper_fm_tunnel_report` (ctest `fm_tunnel_report`) evaluates the
+aerodynamic model at the same condition and writes `build/<preset>/fm/tunnel.md`
+with both side by side. It is report only and never fails on a difference: a
+tunnel model is rigid, has no engine flow and runs at a low Reynolds number, so
+it shows where the model's Mach trends stand, not a pass mark.

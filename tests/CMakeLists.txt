@@ -108,6 +108,15 @@ add_test(NAME fm_validation
           --report ${CMAKE_BINARY_DIR}/fm/validation.md)
 set_tests_properties(fm_validation PROPERTIES TIMEOUT 600)
 
+# The aerodynamic model next to public wind tunnel curves (report only).
+add_executable(viper_fm_tunnel_report fm/fm_tunnel_report.cpp)
+target_link_libraries(viper_fm_tunnel_report PRIVATE viper::fm)
+target_compile_definitions(viper_fm_tunnel_report PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+viper_target(viper_fm_tunnel_report)
+add_test(NAME fm_tunnel_report
+  COMMAND viper_fm_tunnel_report ${CMAKE_CURRENT_SOURCE_DIR}/fm/validation/tunnel.csv
+          --report ${CMAKE_BINARY_DIR}/fm/tunnel.md)
+
 # --- Terrain (M4) ---------------------------------------------------------------
 # viper_terrain inspects a baked theatre, times the queries and runs the
 # survey check. CI runs the survey on the committed Nellis test theatre; the
