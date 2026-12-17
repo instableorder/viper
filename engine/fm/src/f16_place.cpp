@@ -56,7 +56,17 @@ bool F16::place_in_air(double lat, double lon, double altitude, double heading, 
         return qs * coeffs(alpha, dh).cz + m.m * grav * dm::cos((alpha + gamma * kDeg) * kRad);
     };
     double lo = -5.0, hi = 25.0;
-    const double r_lo = z_residual(lo), r_hi = z_residual(hi);
+    double r_lo = z_residual(lo), r_hi = z_residual(hi);
+    // Supersonic, the aerodynamic centre is so far aft that the stabilator
+    // cannot hold the ends of the range: search inside the angles it can hold.
+    while (std::isnan(r_hi) && hi > 1.0) {
+        hi -= 1.0;
+        r_hi = z_residual(hi);
+    }
+    while (std::isnan(r_lo) && lo < -1.0) {
+        lo += 1.0;
+        r_lo = z_residual(lo);
+    }
     if (std::isnan(r_lo) || std::isnan(r_hi) || r_lo < 0.0 || r_hi > 0.0) {
         return false;
     }
