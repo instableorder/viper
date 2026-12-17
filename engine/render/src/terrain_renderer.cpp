@@ -30,6 +30,7 @@ struct TerrainRenderer::NodeData {
     sim::Vec3 origin{};
     sim::Vec3 center{};
     double radius = 0.0;
+    bool detail = false;  // the surface's detail reaches into this node
     gpu::TerrainSlot slot{};
     std::vector<std::uint16_t> heights;  // kHeightSize^2, unorm
     std::vector<std::uint8_t> texels;    // RGBA, all mips, largest first
@@ -43,8 +44,13 @@ constexpr double kMetresPerDegree = 111320.0;
 // smooth there (bicubic), so ridges keep their curve instead of showing the
 // data's cells as a zigzag.
 constexpr std::uint32_t kDepthBelowData = 4;
-// Finest node level: about 1.2 m mesh cells, 0.3 m height samples.
+// Finest node level: about 1.2 m mesh cells, 0.3 m height samples. Nodes
+// with surface detail (steep rough ground) may refine to it; the rest stop
+// kDepthBelowData below their data.
 constexpr std::uint32_t kMaxLevel = 18;
+// Shortest detail wavelength a node shows, in height samples: shorter
+// octaves would alias, and appear as the node's children take over.
+constexpr double kSamplesPerWavelength = 4.0;
 constexpr std::size_t kTexelBytes = [] {
     std::size_t n = 0;
     for (std::uint32_t s = TerrainRenderer::kTexSize; s >= 1; s /= 2) {
@@ -303,12 +309,13 @@ void build_node(const terrain::Theatre& th, const std::vector<TileRect>& image_r
         }
     }
 
-    // Heights from the base surface, data no finer than the node's own
-    // samples (finer data would alias). Outside the theatre box the sim's
-    // ground is the ellipsoid (DR-12); the renderer extends the box's edge
-    // instead, so the horizon shows no cliff. Only seen when flying beyond
-    // the box.
-    const terrain::BaseSurface surface(th);
+    // Heights from the surface function S, the sim's ground: data no finer
+    // than the node's own samples and detail octaves at least
+    // kSamplesPerWavelength samples long (finer would alias). At the finest
+    // levels that is all of S. Outside the theatre box the sim's ground is
+    // the ellipsoid (DR-12); the renderer extends the box's edge instead,
+    // so the horizon shows no cliff. Only seen when flying beyond the box.
+    const terrain::Surface surface(th);
     std::vector<double> lats(static_cast<std::size_t>(H));
     std::vector<double> lons(static_cast<std::size_t>(H));
     for (int j = 0; j < H; ++j) {
@@ -317,7 +324,14 @@ void build_node(const terrain::Theatre& th, const std::vector<TileRect>& image_r
         lons[static_cast<std::size_t>(j)] = std::clamp(west + (j - 1) * step, th.west(), th.east());
     }
     std::vector<double> h(static_cast<std::size_t>(H) * H, 0.0);
-    surface.grid(lats, lons, static_cast<int>(k.z), h);
+    // The mask only decides whether a node may split deeper than
+    // kDepthBelowData under the data (can_split), so coarser nodes skip it:
+    // over a coarse node it would gather millions of sim-level posts.
+    const bool want_mask = k.z + 1 > static_cast<std::uint32_t>(th.sim_level()) + kDepthBelowData;
+    std::vector<double> mask(want_mask ? h.size() : 0, 0.0);
+    const double min_wavelength = kSamplesPerWavelength * step * kMetresPerDegree;
+    surface.grid(lats, lons, static_cast<int>(k.z), min_wavelength, h, mask);
+    out.detail = std::any_of(mask.begin(), mask.end(), [](double m) { return m > 0.0; });
     double lo = 1e30;
     double hi = -1e30;
     bool any = false;
@@ -736,10 +750,13 @@ void TerrainRenderer::draw_backdrop(PassContext& ctx, VkPipelineLayout layout,
     ctx.triangles += backdrop_index_count_ / 3;
 }
 
-bool TerrainRenderer::can_split(const TileKey& k) const {
+bool TerrainRenderer::can_split(const TileKey& k, bool detail) const {
     const std::uint32_t c = k.z + 1;
     if (c > kMaxLevel) {
         return false;
+    }
+    if (detail) {
+        return true;
     }
     for (const TileRect& r : image_rects_) {
         if (r.z >= c && intersects(r, k)) {
@@ -819,7 +836,7 @@ void TerrainRenderer::select(const TileKey& k, std::span<const CullView> views, 
     // every view shares, so both eyes of a headset see the same mesh.
     const double dist = std::max(sim::norm(c - lod_eye_) - r, 0.0);
     const double priority = static_cast<double>(k.z) * 1e7 + std::min(dist, nearest_view);
-    if (resident && dist < ranges_.split_distance(k.z) && can_split(k)) {
+    if (resident && dist < ranges_.split_distance(k.z) && can_split(k, it->second.detail)) {
         bool all = true;
         for (std::uint32_t dy = 0; dy < 2; ++dy) {
             for (std::uint32_t dx = 0; dx < 2; ++dx) {
@@ -1009,6 +1026,7 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
         n.origin = d->origin;
         n.center = d->center;
         n.radius = d->radius;
+        n.detail = d->detail;
         n.last_used = frame_;
         std::lock_guard lock{mutex_};
         ++loads_;

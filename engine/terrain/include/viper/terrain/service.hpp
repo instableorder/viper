@@ -1,18 +1,20 @@
 // The environment service (DR-12): every sim query against the ground goes
 // through here, never through the renderer.
 //
-// Heights come from the finest sim level baked at a point (the level-12
-// theatre grid, or a finer detail level such as the 1 m-sourced Nellis
-// area). Each cell is two triangles split along its north-west to south-east
-// diagonal, the same surface the renderer will draw (M5) and the bake uses
-// for its checks. All arithmetic is IEEE double with core::dm trig, so
-// results are bit-identical for the same theatre files on the same build.
+// The ground is the surface function S = B + D (terrain::Surface): a
+// Catmull-Rom surface through the posts of the finest sim level baked at a
+// point (the level-12 theatre grid, or a finer detail level such as the
+// 1 m-sourced Nellis area), plus bounded detail on steep rough ground. The
+// renderer draws the same function. All arithmetic is IEEE double with
+// core::dm trig, so results are bit-identical for the same theatre files on
+// the same build.
 #pragma once
 
 #include <viper/sim/geo.hpp>
 #include <viper/sim/ground.hpp>
 #include <viper/sim/vec.hpp>
 #include <viper/terrain/material.hpp>
+#include <viper/terrain/surface.hpp>
 #include <viper/terrain/theatre.hpp>
 
 #include <vector>
@@ -40,7 +42,7 @@ struct RayHit {
 class EnvironmentService final : public sim::Ground {
 public:
     // Rebuilds the theatre's runway surfaces (Theatre::runways()) exactly.
-    explicit EnvironmentService(const Theatre& theatre);
+    explicit EnvironmentService(const Theatre& theatre, const DetailParams& detail = {});
 
     // Runway surfaces on (default) or off: off gives the stored, quantized
     // heights everywhere (for checks against the bake's own reader).
@@ -63,7 +65,8 @@ public:
 
     // First intersection of a straight ECEF ray with the terrain within
     // max_distance metres. direction need not be normalized. Features
-    // narrower than half a post spacing can be stepped over.
+    // narrower than half a post spacing (the finer detail octaves among
+    // them) can be stepped over.
     [[nodiscard]] RayHit raycast(const Vec3& origin, const Vec3& direction,
                                  double max_distance) const;
     // True if the straight segment between two ECEF points clears the
@@ -75,6 +78,7 @@ public:
     void prefetch(sim::Angle latitude, sim::Angle longitude, double radius_m) const;
 
     [[nodiscard]] const Theatre& theatre() const noexcept { return *theatre_; }
+    [[nodiscard]] const Surface& surface() const noexcept { return surface_; }
 
 private:
     struct Cell {
@@ -84,7 +88,8 @@ private:
         double fu = 0, fv = 0;  // position in the cell: east, south, 0..1
     };
     [[nodiscard]] bool locate(double lat_deg, double lon_deg, Cell& c) const;
-    [[nodiscard]] static double interpolate(const Cell& c) noexcept;
+    // S at a point known to be in the theatre (locate() succeeded).
+    [[nodiscard]] double surface_deg(double lat_deg, double lon_deg) const;
     // The tile at level z under a point (nullptr if not baked), and the
     // point's position in it (0..1 east and south).
     [[nodiscard]] const HeightTile* tile_at(int z, double lat_deg, double lon_deg, double& fx,
@@ -110,6 +115,10 @@ private:
                          const sim::geo::NedFrame* frame) const;
 
     const Theatre* theatre_;
+    Surface surface_;
+    // Metres a height bound must be raised by to bound S: the detail
+    // amplitude plus the Catmull-Rom overshoot over the posts.
+    double bound_margin_ = 0.0;
     std::vector<RunwaySurface> runways_;
     bool runways_on_ = true;
 };

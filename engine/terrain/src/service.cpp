@@ -19,7 +19,19 @@ constexpr double kFt = 0.3048;
 
 }  // namespace
 
-EnvironmentService::EnvironmentService(const Theatre& theatre) : theatre_(&theatre) {
+EnvironmentService::EnvironmentService(const Theatre& theatre, const DetailParams& detail)
+    : theatre_(&theatre), surface_(theatre, detail) {
+    // Catmull-Rom on a 4x4 patch can exceed its highest post by at most
+    // 0.28 of the patch's height range (the negative weights peak at the
+    // cell middle: 2 * 0.125 * 1.125). On slopes up to 70 degrees the range
+    // over three post spacings is about 2.75 spacings, so 0.77 spacings of
+    // the coarsest sim level covers every level; plus the detail amplitude
+    // and a quarter metre for rounding.
+    {
+        constexpr double kMinRadius = geo::kSemiMajor * (1.0 - geo::kE2);
+        const double spacing = span_deg(theatre.sim_level()) / kCells * kDegToRad * kMinRadius;
+        bound_margin_ = 0.25 + std::max(detail.amplitude_m, 0.0) + 0.77 * spacing;
+    }
     // The same construction as tools/terrain/viper_terrain/airfields.py.
     for (const RunwayInfo& r : theatre.runways()) {
         RunwaySurface rs;
@@ -123,16 +135,8 @@ bool EnvironmentService::locate(double lat_deg, double lon_deg, Cell& c) const {
     return false;
 }
 
-double EnvironmentService::interpolate(const Cell& c) noexcept {
-    const HeightTile& t = *c.tile;
-    const double h00 = t.height(c.row, c.col);
-    const double h11 = t.height(c.row + 1, c.col + 1);
-    if (c.fu >= c.fv) {
-        const double h10 = t.height(c.row, c.col + 1);  // east
-        return h00 + c.fu * (h10 - h00) + c.fv * (h11 - h10);
-    }
-    const double h01 = t.height(c.row + 1, c.col);  // south
-    return h00 + c.fv * (h01 - h00) + c.fu * (h11 - h01);
+double EnvironmentService::surface_deg(double lat_deg, double lon_deg) const {
+    return surface_.height(lat_deg, lon_deg).value_or(0.0);
 }
 
 double EnvironmentService::height(sim::Angle latitude, sim::Angle longitude) const {
@@ -142,7 +146,7 @@ double EnvironmentService::height(sim::Angle latitude, sim::Angle longitude) con
     if (!locate(lat_deg, lon_deg, c)) {
         return 0.0;
     }
-    return apply_runways(lat_deg, lon_deg, interpolate(c), nullptr, nullptr);
+    return apply_runways(lat_deg, lon_deg, surface_deg(lat_deg, lon_deg), nullptr, nullptr);
 }
 
 GroundSample EnvironmentService::ground(sim::Angle latitude, sim::Angle longitude) const {
@@ -153,36 +157,30 @@ GroundSample EnvironmentService::ground(sim::Angle latitude, sim::Angle longitud
         s.normal = -f.down;
         return s;
     }
-    s.height = interpolate(c);
+    const double lat_deg = latitude.si() * kRadToDeg;
+    const double lon_deg = longitude.si() * kRadToDeg;
+    s.height = surface_deg(lat_deg, lon_deg);
     s.level = c.level;
     s.material = c.tile->material_at(c.row, c.col);
 
-    // Plane of the triangle: slopes per cell, then per metre.
-    const HeightTile& t = *c.tile;
-    const double h00 = t.height(c.row, c.col);
-    const double h11 = t.height(c.row + 1, c.col + 1);
-    double du = 0.0;  // dh per cell eastward
-    double dv = 0.0;  // dh per cell southward
-    if (c.fu >= c.fv) {
-        const double h10 = t.height(c.row, c.col + 1);
-        du = h10 - h00;
-        dv = h11 - h10;
-    } else {
-        const double h01 = t.height(c.row + 1, c.col);
-        dv = h01 - h00;
-        du = h11 - h01;
-    }
+    // Normal from central differences of S half a metre to each side (the
+    // shortest detail wavelength is several metres).
     const double sl = dm::sin(latitude.si());
     const double cl = dm::cos(latitude.si());
     const double w = std::sqrt(1.0 - geo::kE2 * sl * sl);
     const double n_radius = geo::kSemiMajor / w;
     const double m_radius = geo::kSemiMajor * (1.0 - geo::kE2) / (w * w * w);
-    const double cell_rad = span_deg(c.level) / kCells * kDegToRad;
-    const double dh_de = du / (cell_rad * n_radius * cl);
-    const double dh_dn = -dv / (cell_rad * m_radius);
+    constexpr double kStep = 0.5;  // metres
+    const double dlat = kStep / m_radius * kRadToDeg;
+    const double dlon = kStep / (n_radius * std::max(cl, 1e-6)) * kRadToDeg;
+    const double dh_dn =
+        (surface_deg(lat_deg + dlat, lon_deg) - surface_deg(lat_deg - dlat, lon_deg)) /
+        (2.0 * kStep);
+    const double dh_de =
+        (surface_deg(lat_deg, lon_deg + dlon) - surface_deg(lat_deg, lon_deg - dlon)) /
+        (2.0 * kStep);
     s.normal = sim::normalized(f.north * (-dh_dn) + f.east * (-dh_de) - f.down);
-    s.height = apply_runways(latitude.si() * kRadToDeg, longitude.si() * kRadToDeg, s.height,
-                             &s.normal, &f);
+    s.height = apply_runways(lat_deg, lon_deg, s.height, &s.normal, &f);
     return s;
 }
 
@@ -274,7 +272,7 @@ const HeightTile* EnvironmentService::tile_at(int z, double lat_deg, double lon_
 double EnvironmentService::height_deg(double lat_deg, double lon_deg) const {
     Cell c;
     return locate(lat_deg, lon_deg, c)
-               ? apply_runways(lat_deg, lon_deg, interpolate(c), nullptr, nullptr)
+               ? apply_runways(lat_deg, lon_deg, surface_deg(lat_deg, lon_deg), nullptr, nullptr)
                : 0.0;
 }
 
@@ -292,7 +290,7 @@ RayHit EnvironmentService::raycast(const Vec3& origin, const Vec3& direction,
     // most one region keeps the ray inside the area its bound covers. Region
     // sizes use lower bounds for the meridian radius and east-west extent.
     constexpr double kMinRadius = geo::kSemiMajor * (1.0 - geo::kE2);
-    constexpr double kMargin = 0.25;  // metres, absorbs rounding
+    const double margin = bound_margin_;  // see the constructor
     std::vector<int> levels(theatre_->sim_levels().rbegin(), theatre_->sim_levels().rend());
 
     double t = 0.0;
@@ -322,7 +320,7 @@ RayHit EnvironmentService::raycast(const Vec3& origin, const Vec3& direction,
         };
 
         double step = 0.0;
-        const double theatre_clear = rp.h - theatre_->max_height() - kMargin;
+        const double theatre_clear = rp.h - theatre_->max_height() - margin;
         if (theatre_clear > 0.0) {
             if (climb >= 0.0) {
                 return result;  // above all terrain and not descending
@@ -343,14 +341,14 @@ RayHit EnvironmentService::raycast(const Vec3& origin, const Vec3& direction,
             const double cell_m = span_deg(z) / kCells * kDegToRad * kMinRadius * cos_lat;
             fine_step = 0.5 * cell_m;
             const double tile_clear =
-                rp.h - static_cast<double>(tile->tile_max) * kQuantum - kMargin;
+                rp.h - static_cast<double>(tile->tile_max) * kQuantum - margin;
             if (tile_clear > 0.0 && skip(tile_clear, cell_m * kCells) >= cell_m * kBlock) {
                 step = skip(tile_clear, cell_m * kCells);
                 break;
             }
             const int bc = std::min(static_cast<int>(fx * kBlocks), kBlocks - 1);
             const int br = std::min(static_cast<int>(fy * kBlocks), kBlocks - 1);
-            const double block_clear = rp.h - tile->block_max_m(br, bc) - kMargin;
+            const double block_clear = rp.h - tile->block_max_m(br, bc) - margin;
             if (block_clear > 0.0 && skip(block_clear, cell_m * kBlock) >= cell_m) {
                 step = skip(block_clear, cell_m * kBlock);
                 break;
@@ -376,7 +374,7 @@ RayHit EnvironmentService::raycast(const Vec3& origin, const Vec3& direction,
                             mx = std::max(mx, c.tile->mip_max_m(m, gr + dr, gc + dc));
                         }
                     }
-                    const double clear = rp.h - mx - kMargin;
+                    const double clear = rp.h - mx - margin;
                     const double region = cell_m * static_cast<double>(1 << m);
                     if (clear > 0.0 && skip(clear, region) >= fine_step) {
                         step = skip(clear, region);
@@ -400,7 +398,7 @@ RayHit EnvironmentService::raycast(const Vec3& origin, const Vec3& direction,
             }
             const double cell_m =
                 span_deg(theatre_->sim_level()) / kCells * kDegToRad * kMinRadius * cos_lat;
-            const double clear = rp.h - (near_theatre ? theatre_->max_height() : 0.0) - kMargin;
+            const double clear = rp.h - (near_theatre ? theatre_->max_height() : 0.0) - margin;
             if (clear > 0.0) {
                 step = skip(clear, cell_m * kCells);
             }

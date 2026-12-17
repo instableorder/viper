@@ -70,8 +70,13 @@ VIPER_TEST("terrain: test theatre opens with sources and levels") {
     CHECK(t.geoid().rows > 2);
 }
 
-VIPER_TEST("terrain: heights match the bake's reader bit for bit") {
-    terrain::EnvironmentService env(theatre());
+VIPER_TEST("terrain: heights match the bake's reader within the interpolation difference") {
+    // The bake's reader interpolates linearly on triangles, the sim uses the
+    // Catmull-Rom base surface through the same posts (detail off here): on
+    // the gentle ground of the reference points they differ by centimetres.
+    terrain::DetailParams no_detail;
+    no_detail.amplitude_m = 0.0;
+    terrain::EnvironmentService env(theatre(), no_detail);
     env.use_runway_surfaces(false);  // the stored heights, as the bake wrote them
     std::ifstream in(std::filesystem::path(VIPER_SOURCE_DIR) / "tests" / "terrain" /
                      "nellis_expected.csv");
@@ -92,7 +97,7 @@ VIPER_TEST("terrain: heights match the bake's reader bit for bit") {
         // Points exactly on the edge of the detail area may resolve to either
         // level; the detail surface meets the base surface there within one
         // height step.
-        const double tol = s.level == level ? 1e-6 : 0.1;
+        const double tol = s.level == level ? 0.1 : 0.2;
         const double err = std::abs(s.height - h);
         worst = std::max(worst, s.level == level ? err : 0.0);
         CHECK(err <= tol);
@@ -329,4 +334,132 @@ VIPER_TEST("terrain: base surface on a grid matches it point by point, bit for b
             }
         }
     }
+}
+
+namespace {
+
+// Detail everywhere in the gentle test theatre: the slope mask opens at a
+// fraction of a degree and every material counts.
+terrain::DetailParams everywhere() {
+    terrain::DetailParams p;
+    p.slope_start_deg = 0.0;
+    p.slope_full_deg = 0.5;
+    p.material.fill(1.0);
+    return p;
+}
+
+}  // namespace
+
+VIPER_TEST("terrain: surface on a grid matches it point by point, bit for bit") {
+    const terrain::Surface surface(theatre(), everywhere());
+    const double starts[][2] = {
+        {36.248, -115.048}, {36.2265, -115.0335}, {36.256, -115.056}, {36.2401, -115.0249}};
+    int with_detail = 0;
+    for (const auto& st : starts) {
+        for (const double step : {3e-6, 7.3e-5, 4e-4}) {
+            for (const int max_level : {15, 12}) {
+                for (const double min_wl : {0.0, 10.0}) {
+                    std::vector<double> lats(23);
+                    std::vector<double> lons(29);
+                    for (std::size_t j = 0; j < lats.size(); ++j) {
+                        lats[j] = st[0] - static_cast<double>(j) * step;
+                    }
+                    for (std::size_t i = 0; i < lons.size(); ++i) {
+                        lons[i] = st[1] + static_cast<double>(i) * step;
+                    }
+                    std::vector<double> out(lats.size() * lons.size());
+                    std::vector<double> mask(out.size());
+                    surface.grid(lats, lons, max_level, min_wl, out, mask);
+                    int same = 0;
+                    for (std::size_t j = 0; j < lats.size(); ++j) {
+                        for (std::size_t i = 0; i < lons.size(); ++i) {
+                            const auto h = surface.height(lats[j], lons[i], max_level, min_wl);
+                            const double g = out[j * lons.size() + i];
+                            const double m = surface.mask(lats[j], lons[i]);
+                            if ((h ? (g == *h) : std::isnan(g)) && m == mask[j * lons.size() + i]) {
+                                ++same;
+                            }
+                            with_detail += surface.detail(lats[j], lons[i], min_wl) != 0.0 ? 1 : 0;
+                        }
+                    }
+                    CHECK(same == static_cast<int>(lats.size() * lons.size()));
+                }
+            }
+        }
+    }
+    CHECK(with_detail > 1000);
+}
+
+VIPER_TEST("terrain: detail is bounded, averages out and stays off runways") {
+    const terrain::Surface surface(theatre(), everywhere());
+    double sum = 0.0;
+    double worst = 0.0;
+    int n = 0;
+    for (int j = 0; j < 200; ++j) {
+        for (int i = 0; i < 200; ++i) {
+            const double lat = 36.2300 - j * 1.1e-4;
+            const double lon = -115.0700 + i * 1.3e-4;
+            const double d = surface.detail(lat, lon);
+            const double m = surface.mask(lat, lon);
+            CHECK(m >= 0.0 && m <= 1.0);
+            CHECK(std::abs(d) <= surface.params().amplitude_m * m + 1e-12);
+            sum += d;
+            worst = std::max(worst, std::abs(d));
+            ++n;
+        }
+    }
+    std::printf("  detail: mean %.3f m, largest %.2f m over %d points\n", sum / n, worst, n);
+    CHECK(std::abs(sum / n) < 0.1 * surface.params().amplitude_m);
+    CHECK(worst > 0.3 * surface.params().amplitude_m);
+
+    // With the shipped rules the runway and the gentle ground around Nellis
+    // get no detail at all.
+    const terrain::Surface shipped(theatre());
+    int zero = 0;
+    for (int i = 0; i <= 100; ++i) {
+        const double t = i / 100.0;
+        const double lat = 36.2267 + t * (36.2476 - 36.2267);
+        const double lon = -115.0468 + t * (-115.0242 + 115.0468);
+        zero += shipped.detail(lat, lon) == 0.0 ? 1 : 0;
+    }
+    CHECK(zero == 101);
+}
+
+VIPER_TEST("terrain: drawn heights meet the sim's ground within 0.25 m") {
+    // The renderer's finest nodes sample S every 0.3 m (level 18) and
+    // interpolate bilinearly between samples; the sim evaluates S exactly.
+    terrain::EnvironmentService env(theatre(), everywhere());
+    env.use_runway_surfaces(false);
+    const terrain::Surface& s = env.surface();
+    const double step = terrain::span_deg(18) / 256.0;
+    std::uint64_t state = 12345;
+    const auto rnd = [&] {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<double>(state >> 11U) * 0x1.0p-53;
+    };
+    double worst = 0.0;
+    int n = 0;
+    for (int k = 0; k < 10000; ++k) {
+        const terrain::Theatre& th = theatre();
+        const double lat0 = th.south() + 1e-3 + rnd() * (th.north() - th.south() - 2e-3);
+        const double lon0 = th.west() + 1e-3 + rnd() * (th.east() - th.west() - 2e-3);
+        // The sample cell around the point, on the renderer's global grid.
+        const double gx = std::floor((lon0 + 180.0) / step);
+        const double gy = std::floor((90.0 - lat0) / step);
+        const double fu = (lon0 + 180.0) / step - gx;
+        const double fv = (90.0 - lat0) / step - gy;
+        const double w = -180.0 + gx * step;
+        const double nn = 90.0 - gy * step;
+        const std::vector<double> lats = {nn, nn - step};
+        const std::vector<double> lons = {w, w + step};
+        std::vector<double> q(4);
+        s.grid(lats, lons, 31, 0.0, q);
+        const double drawn =
+            (1 - fv) * ((1 - fu) * q[0] + fu * q[1]) + fv * ((1 - fu) * q[2] + fu * q[3]);
+        const double sim = env.height(deg(lat0), deg(lon0));
+        worst = std::max(worst, std::abs(drawn - sim));
+        ++n;
+    }
+    std::printf("  %d points, worst drawn-to-sim difference %.3f m\n", n, worst);
+    CHECK(worst <= 0.25);
 }

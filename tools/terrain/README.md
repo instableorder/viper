@@ -80,8 +80,11 @@ Tile addressing and the `.vht` byte layout are documented in
 `viper_terrain/geoid.py`. In short: level z tiles span 180/2^z degrees, 257 x
 257 posts with shared edges, heights in 1/16 m above the ellipsoid stored as
 predictor residuals in a zlib stream with an FNV-1a check, one material byte
-per cell. Each cell is two triangles split north-west to south-east; the
-bake, the sim and (M5) the renderer use the same surface.
+per cell. The bake's own checks interpolate each cell as two triangles split
+north-west to south-east; the sim and the renderer use the smoother surface
+function of `engine/terrain` (Catmull-Rom through the same posts plus bounded
+detail), which meets the posts exactly and differs from the triangles by
+centimetres on gentle ground.
 
 ## Test theatre
 

@@ -10,13 +10,19 @@ The environment service of DR-12: reads a baked theatre (see
   `geoid_undulation()` and `elevation_msl()`, `raycast()`,
   `line_of_sight()` and `prefetch()`.
 
-Heights come from the finest sim level baked at a point; each cell is two
-triangles split along its north-west to south-east diagonal. Everything is
-double precision with `core::dm` trig, so the same theatre gives bit-identical
-answers on the same build.
+* `Surface` (`surface.hpp`) is the ground itself, S = B + D: `BaseSurface` B
+  is a Catmull-Rom surface through the posts of the finest sim level baked at
+  a point, and D is bounded fractal detail (at most 6 m) where the sim-level
+  posts are steep and the material is rough (`DetailParams` holds the rules).
+  The environment service and the renderer's height textures both use it, so
+  what is drawn is what the sim touches.
 
-Measured on the committed test theatre in CI (`viper_terrain ... bench`):
-`height()` about 20 ns, `height_above()` from ECEF with the normal about
-0.6 µs (most of it the exact ECEF to geodetic conversion), 20 km rays well
-under 20 µs over the full theatre (rays skip using dilated tile and block
-maxima, then march at half a post spacing near the ground).
+Everything is double precision with `core::dm` trig, so the same theatre
+gives bit-identical answers on the same build.
+
+Measured on the committed test theatre (`viper_terrain ... bench`, cloud
+container): `height()` about 0.4 µs, `height_above()` from ECEF with the
+normal about 2.4 µs (five surface evaluations and the exact ECEF to geodetic
+conversion), 20 km rays about 45 µs over the full theatre (rays skip using
+dilated tile and block maxima raised by the detail and interpolation bound,
+then march at half a post spacing near the ground).
