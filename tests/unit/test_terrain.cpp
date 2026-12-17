@@ -4,11 +4,13 @@
 #include "../fm/pilot.hpp"
 #include "test_harness.hpp"
 
+#include <viper/core/binary_io.hpp>
 #include <viper/fm/f16.hpp>
 #include <viper/terrain/service.hpp>
 #include <viper/terrain/surface.hpp>
 #include <viper/terrain/theatre.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -462,4 +464,106 @@ VIPER_TEST("terrain: drawn heights meet the sim's ground within 0.25 m") {
     }
     std::printf("  %d points, worst drawn-to-sim difference %.3f m\n", n, worst);
     CHECK(worst <= 0.25);
+}
+
+namespace {
+
+// Writes a format-2 copy of a format-1 theatre (what tools/terrain/pack.py
+// does): one pack per height level, the index header set to version 2.
+bool pack_copy(const std::filesystem::path& src, const std::filesystem::path& dst) {
+    namespace fs = std::filesystem;
+    fs::remove_all(dst);
+    fs::create_directories(dst / "height");
+    for (const char* f : {"geoid.vgd", "manifest.json"}) {
+        fs::copy_file(src / f, dst / f);
+    }
+    std::ifstream in(src / "theatre.vtx");
+    std::ofstream out(dst / "theatre.vtx");
+    std::string line;
+    while (std::getline(in, line)) {
+        out << (line.rfind("viper-theatre ", 0) == 0 ? "viper-theatre 2" : line) << '\n';
+    }
+    for (const auto& zdir : fs::directory_iterator(src / "height")) {
+        if (!zdir.is_directory()) {
+            continue;
+        }
+        const auto z = static_cast<std::uint32_t>(std::stoul(zdir.path().filename().string()));
+        struct Tile {
+            std::uint32_t x, y;
+            std::vector<std::uint8_t> bytes;
+        };
+        std::vector<Tile> tiles;
+        for (const auto& f : fs::recursive_directory_iterator(zdir.path())) {
+            if (f.is_regular_file() && f.path().extension() == ".vht") {
+                Tile t{static_cast<std::uint32_t>(
+                           std::stoul(f.path().parent_path().filename().string())),
+                       static_cast<std::uint32_t>(std::stoul(f.path().stem().string())),
+                       {}};
+                if (!core::read_file(f.path(), t.bytes)) {
+                    return false;
+                }
+                tiles.push_back(std::move(t));
+            }
+        }
+        std::sort(tiles.begin(), tiles.end(),
+                  [](const Tile& a, const Tile& b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
+        core::ByteWriter w;
+        for (const char c : {'V', 'P', 'K', '1'}) {
+            w.put(static_cast<std::uint8_t>(c));
+        }
+        w.put(z);
+        w.put(static_cast<std::uint32_t>(tiles.size()));
+        w.put(std::uint32_t{0});
+        std::uint64_t offset = 16 + 24 * tiles.size();
+        for (const Tile& t : tiles) {
+            w.put(t.x);
+            w.put(t.y);
+            w.put(offset);
+            w.put(static_cast<std::uint64_t>(t.bytes.size()));
+            offset += t.bytes.size();
+        }
+        for (const Tile& t : tiles) {
+            w.put_bytes(t.bytes);
+        }
+        if (!core::write_file(dst / "height" / (std::to_string(z) + ".vpk"), w.bytes())) {
+            return false;
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+VIPER_TEST("terrain: a packed theatre (format 2) reads the same tiles as format 1") {
+    const auto src = std::filesystem::path(VIPER_DATA_DIR) / "terrain" / "nellis-test";
+    const auto dst = std::filesystem::temp_directory_path() / "viper-test-packed-theatre";
+    CHECK(pack_copy(src, dst));
+    terrain::Theatre packed;
+    std::string err;
+    CHECK(packed.open(dst, err));
+    CHECK(packed.format() == 2);
+    const terrain::Theatre& loose = theatre();
+    CHECK(loose.format() == 1);
+    int tiles = 0;
+    int same = 0;
+    for (const terrain::TileRect& r : loose.height_rects()) {
+        for (std::uint32_t y = r.y0; y <= r.y1; ++y) {
+            for (std::uint32_t x = r.x0; x <= r.x1; ++x) {
+                const terrain::TileKey k{r.z, x, y};
+                const terrain::HeightTile* a = loose.height_tile(k);
+                const terrain::HeightTile* b = packed.height_tile(k);
+                ++tiles;
+                if (a != nullptr && b != nullptr && a->base == b->base && a->posts == b->posts &&
+                    a->material == b->material) {
+                    ++same;
+                }
+            }
+        }
+    }
+    std::printf("  %d of %d tiles identical\n", same, tiles);
+    CHECK(tiles > 0 && same == tiles);
+    // A tile outside the pack reads as missing, not as garbage.
+    std::vector<std::uint8_t> bytes;
+    CHECK(!packed.image_bytes({12, 0, 0}, bytes));
+    std::filesystem::remove_all(dst);
 }

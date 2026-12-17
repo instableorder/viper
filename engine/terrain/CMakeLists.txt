@@ -1,6 +1,7 @@
 # Terrain and environment service (M4, DR-12): baked theatre tiles, height,
 # normal, surface and ray queries for the sim.
 add_library(viper_terrain STATIC
+  src/pack.cpp
   src/service.cpp
   src/surface.cpp
   src/theatre.cpp

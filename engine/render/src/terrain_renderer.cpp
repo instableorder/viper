@@ -136,22 +136,10 @@ std::optional<double> sample_height(const terrain::Theatre& th, std::uint32_t le
     return (h00 * (1 - fu) + h01 * fu) * (1 - fv) + (h10 * (1 - fu) + h11 * fu) * fv;
 }
 
-bool read_file(const std::filesystem::path& p, std::vector<std::uint8_t>& out) {
-    std::ifstream f(p, std::ios::binary);
-    if (!f) {
-        return false;
-    }
-    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-    return !out.empty();
-}
-
 // Decoded 256 x 256 RGB imagery tile.
-bool load_image(const std::filesystem::path& dir, const TileKey& k,
-                std::vector<std::uint8_t>& rgb) {
+bool load_image(const terrain::Theatre& th, const TileKey& k, std::vector<std::uint8_t>& rgb) {
     std::vector<std::uint8_t> bytes;
-    const auto path =
-        dir / "image" / std::to_string(k.z) / std::to_string(k.x) / (std::to_string(k.y) + ".jpg");
-    if (!read_file(path, bytes)) {
+    if (!th.image_bytes(k, bytes)) {
         return false;
     }
     int w = 0;
@@ -224,7 +212,7 @@ void build_albedo(const terrain::Theatre& th, const std::vector<TileRect>& image
         const TileKey a{l, k.x >> d, k.y >> d};
         const bool listed = std::any_of(image_rects.begin(), image_rects.end(),
                                         [&](const TileRect& r) { return r.contains(a); });
-        if (listed && load_image(th.directory(), a, rgb)) {
+        if (listed && load_image(th, a, rgb)) {
             const double scale = static_cast<double>(1U << d);
             for (std::uint32_t y = 0; y < S; ++y) {
                 for (std::uint32_t x = 0; x < S; ++x) {

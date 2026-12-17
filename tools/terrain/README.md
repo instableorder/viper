@@ -86,6 +86,17 @@ function of `engine/terrain` (Catmull-Rom through the same posts plus bounded
 detail), which meets the posts exactly and differs from the triangles by
 centimetres on gentle ground.
 
+**Theatre formats.** Format 1 (`viper-theatre 1`) keeps every tile as a loose
+file, `height/<z>/<x>/<y>.vht` and `image/<z>/<x>/<y>.jpg`. Format 2 (the
+bake's default since terrain plan PR 5, `--format 1` for the old layout)
+keeps one pack per level, `height/<z>.vpk` and `image/<z>.vpk`: a small index
+and then the same tile bytes, so a theatre is a few dozen files instead of
+hundreds of thousands. `viper_terrain/pack.py` documents the layout;
+`python tools/terrain/pack.py <theatre>` converts a format-1 theatre in place
+(tiles unchanged) and rewrites SHA256SUMS. The engine reads both formats. The
+committed test theatre stays in format 1; a unit test packs a copy and checks
+that every tile reads the same.
+
 ## Test theatre
 
 `data/terrain/nellis-test/` (under 1 MB) is baked from
