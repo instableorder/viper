@@ -175,6 +175,39 @@ struct TerrainInstance {
     vec4 parent_albedo;  // the same for the parent (morph band)
 };
 
+// Models (row 16, src/model_pass.hpp): one record per material of every
+// loaded model (set 1 binding 0, std430); texture fields are slots of the
+// material table, -1 for none.
+#define VIPER_ALPHA_OPAQUE 0
+#define VIPER_ALPHA_MASK 1
+#define VIPER_ALPHA_BLEND 2
+struct ModelMaterial {
+    vec4 base_color;  // linear rgb, a opacity
+    vec4 emissive;    // rgb emitted luminance per unit (cd/m2 at exposure 1: see model.frag), w
+                      // normal map scale
+    vec4 params;      // x metallic, y roughness, z alpha cutoff, w alpha mode (VIPER_ALPHA_*)
+    int base_tex;     // sRGB
+    int mr_tex;       // glTF metal-rough: g roughness, b metallic
+    int normal_tex;   // tangent-space normal
+    int occlusion_tex;
+    int emissive_tex;  // sRGB
+    int pad0;
+    int pad1;
+    int pad2;
+};
+
+// One draw of a model node: the node's transform to camera-relative ECEF
+// metres (rows of a 3 x 4 matrix) and its material.
+struct ModelPush {
+    vec4 row0;
+    vec4 row1;
+    vec4 row2;
+    int material;
+    int has_tangents;
+    int pad0;
+    int pad1;
+};
+
 struct ExposurePush {
     float dt;            // s since the last frame
     float fixed_ev100;   // 0: automatic

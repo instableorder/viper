@@ -56,6 +56,8 @@
 //     --vr                 VR through OpenXR (SteamVR, Monado): the headset shows the
 //                          cockpit, the window mirrors the left eye; keypad 5 recentres
 //     --menu               show the main menu (RmlUi product UI spike; Esc toggles it)
+//     --place-model FILE   draw a glTF model (.glb/.gltf) 25 m ahead of the first
+//                          view, seen from its front left (model loader check)
 //   Sound (plan B; flight world):
 //     --no-sound           no audio device, no sound
 //     --audio-device NAME  play on the device whose name contains NAME (default:
@@ -85,6 +87,7 @@
 #include "sound_panel.hpp"
 #include "view.hpp"
 
+#include <viper/asset/model.hpp>
 #include <viper/audio/device.hpp>
 #include <viper/audio/mixer.hpp>
 #include <viper/core/log.hpp>
@@ -179,6 +182,7 @@ struct Options {
     bool menu = false;
     std::string screenshot;
     double screenshot_after = 4.0;
+    std::string place_model;
     // Sound.
     bool no_sound = false;
     std::string audio_device;
@@ -332,6 +336,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.vr = true;
         } else if (a == "--menu") {
             o.menu = true;
+        } else if (a == "--place-model") {
+            o.place_model = value();
         } else if (a == "--screenshot") {
             o.screenshot = value();
         } else if (a == "--screenshot-after") {
@@ -639,6 +645,23 @@ int main(int argc, char** argv) {
         std::make_unique<render::Renderer>(window, device, ropt);
     if (!renderer->ok()) {
         return 1;
+    }
+    // --place-model: loaded now, placed ahead of the first view's first frame.
+    std::optional<render::ModelInstance> placed_model;
+    bool model_placed = false;
+    if (!o.place_model.empty()) {
+        viper::asset::Model model;
+        std::string error;
+        if (!viper::asset::load_model(std::filesystem::path(o.place_model), model, error)) {
+            VIPER_LOG_ERROR("app", "--place-model: {}", error);
+            return 2;
+        }
+        const auto id = renderer->add_model(model, o.place_model);
+        if (!id) {
+            return 5;
+        }
+        placed_model.emplace();
+        placed_model->model = *id;
     }
     std::unique_ptr<viper::xr::Session> xr_session;
     if (xr_runtime) {
@@ -1361,6 +1384,29 @@ int main(int argc, char** argv) {
                            vr_draw ? &xr_frame->eyes : nullptr);
                 scene.sun_dir = sim::sun_direction_ecef(utc_days);
                 scene.settings = settings;
+                scene.models.clear();
+                if (placed_model && !scene.views.empty()) {
+                    if (!model_placed) {
+                        // 25 m ahead on the line of sight, level, its nose
+                        // turned 135 degrees from the line of sight towards
+                        // the viewer's left: a front-left three-quarter view.
+                        const render::SceneView& v0 = scene.views[0];
+                        const sim::Vec3 fwd = v0.ecef_to_cam.r[2];
+                        const sim::Vec3 at = v0.eye + fwd * 25.0;
+                        const sim::geo::Geodetic g = sim::geo::to_geodetic(at);
+                        const sim::geo::NedFrame ned = sim::geo::ned_frame(g.latitude, g.longitude);
+                        const double look =
+                            std::atan2(sim::dot(fwd, ned.east), sim::dot(fwd, ned.north));
+                        const double hdg = look + 2.356194490192345;
+                        const sim::Vec3 nose = ned.north * std::cos(hdg) + ned.east * std::sin(hdg);
+                        const sim::Vec3 right = sim::cross(ned.down, nose);
+                        placed_model->position = at;
+                        placed_model->body_to_ecef =
+                            render::Mat3d{{nose, right, ned.down}}.transposed();
+                        model_placed = true;
+                    }
+                    scene.models.push_back(*placed_model);
+                }
                 scene.extra_views.clear();
                 if (mirror && !scene.views.empty()) {
                     // A rear-view mirror: the pilot's eye looking back, terrain

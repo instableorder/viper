@@ -9,6 +9,7 @@ add_library(viper_render STATIC
   src/exposure.cpp
   src/gpu.cpp
   src/material_table.cpp
+  src/model_pass.cpp
   src/graph.cpp
   src/hud_pass.cpp
   src/renderer.cpp
@@ -27,7 +28,7 @@ add_library(viper_render STATIC
 add_library(viper::render ALIAS viper_render)
 target_include_directories(viper_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
-target_link_libraries(viper_render PUBLIC viper::platform_window viper::sim viper::terrain viper_imgui
+target_link_libraries(viper_render PUBLIC viper::platform_window viper::sim viper::terrain viper::asset viper_imgui
   PRIVATE viper_stb viper_vma RmlUi::Core)
 viper_target(viper_render)
 viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
@@ -45,6 +46,8 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   fullscreen.vert
   hud.frag
   hud.vert
+  model.frag
+  model.vert
   resolve.frag
   resolve_velocity.frag
   rml.frag
