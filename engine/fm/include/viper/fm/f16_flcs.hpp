@@ -123,32 +123,45 @@ public:
     static constexpr double kPedalForce = 470.0;
 
     // Everything step() and reset() change, for FM state snapshots
-    // (filter memories, integrator, actuators, surface positions).
+    // (filter memories, integrator, actuators, surface positions), each
+    // value with a group and a name: v(group, name, value). The order is
+    // the state layout.
     template <typename Self, typename V>
     static void visit_state(Self& self, V&& v) {
-        for (auto* f :
-             {&self.pitch_force_lag_, &self.n_cmd_lag_, &self.alpha_f_, &self.q_washout_,
-              &self.an_lag_, &self.pitch_lead_, &self.roll_force_lag_, &self.roll_cmd_lag_,
-              &self.roll_shape_pos_, &self.roll_shape_neg_, &self.p_lag_, &self.pedal_lag_,
-              &self.r_lag_, &self.yaw_lead_, &self.yaw_washout_, &self.lef_lead_}) {
-            Tf1::visit_state(*f, v);
-        }
-        Tf2::visit_state(self.p_lead_, v);
-        v(self.integrator_);
-        v(self.dh_cmd_);
-        v(self.gear_blend_);
-        v(self.on_ground_);
-        v(self.roll_ff_on_);
-        for (auto* a : {&self.stab_left_, &self.stab_right_, &self.aileron_, &self.rudder_,
-                        &self.lef_, &self.tef_}) {
-            v(a->pos);
-        }
-        v(self.pos_.dh);
-        v(self.pos_.dd);
-        v(self.pos_.da);
-        v(self.pos_.dr);
-        v(self.pos_.dlef);
-        v(self.pos_.dtef);
+        Tf1::visit_state(self.pitch_force_lag_, "flcs.pitch_force_lag", v);
+        Tf1::visit_state(self.n_cmd_lag_, "flcs.n_cmd_lag", v);
+        Tf1::visit_state(self.alpha_f_, "flcs.alpha_filter", v);
+        Tf1::visit_state(self.q_washout_, "flcs.q_washout", v);
+        Tf1::visit_state(self.an_lag_, "flcs.an_lag", v);
+        Tf1::visit_state(self.pitch_lead_, "flcs.pitch_lead", v);
+        Tf1::visit_state(self.roll_force_lag_, "flcs.roll_force_lag", v);
+        Tf1::visit_state(self.roll_cmd_lag_, "flcs.roll_cmd_lag", v);
+        Tf1::visit_state(self.roll_shape_pos_, "flcs.roll_shape_pos", v);
+        Tf1::visit_state(self.roll_shape_neg_, "flcs.roll_shape_neg", v);
+        Tf1::visit_state(self.p_lag_, "flcs.p_lag", v);
+        Tf1::visit_state(self.pedal_lag_, "flcs.pedal_lag", v);
+        Tf1::visit_state(self.r_lag_, "flcs.r_lag", v);
+        Tf1::visit_state(self.yaw_lead_, "flcs.yaw_lead", v);
+        Tf1::visit_state(self.yaw_washout_, "flcs.yaw_washout", v);
+        Tf1::visit_state(self.lef_lead_, "flcs.lef_lead", v);
+        Tf2::visit_state(self.p_lead_, "flcs.p_lead", v);
+        v("flcs", "integrator", self.integrator_);
+        v("flcs", "dh_cmd", self.dh_cmd_);
+        v("flcs", "gear_blend", self.gear_blend_);
+        v("flcs", "on_ground", self.on_ground_);
+        v("flcs", "roll_feedforward_on", self.roll_ff_on_);
+        v("actuator", "stab_left", self.stab_left_.pos);
+        v("actuator", "stab_right", self.stab_right_.pos);
+        v("actuator", "aileron", self.aileron_.pos);
+        v("actuator", "rudder", self.rudder_.pos);
+        v("actuator", "lef", self.lef_.pos);
+        v("actuator", "tef", self.tef_.pos);
+        v("surface", "dh", self.pos_.dh);
+        v("surface", "dd", self.pos_.dd);
+        v("surface", "da", self.pos_.da);
+        v("surface", "dr", self.pos_.dr);
+        v("surface", "dlef", self.pos_.dlef);
+        v("surface", "dtef", self.pos_.dtef);
     }
 
 private:

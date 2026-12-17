@@ -5,11 +5,15 @@
 
 #include <viper/fm/atmosphere.hpp>
 #include <viper/fm/f16.hpp>
+#include <viper/fm/f16_gear.hpp>
 #include <viper/fm/table.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <limits>
+#include <span>
 
 using namespace viper;
 using namespace viper::fmtest;
@@ -31,6 +35,9 @@ struct Flight {
     void step() {
         jet.step(c, ground, atm);
         fd = jet.flight_data(atm);
+    }
+    bool place_ok() {
+        return jet.place_in_air(kNellisLat, kNellisLon, 3000.0, 0.0, 200.0, atm, 0.5);
     }
 };
 
@@ -419,4 +426,123 @@ VIPER_TEST("fm: deterministic") {
     const auto b = run();
     CHECK(a.position == b.position && a.velocity == b.velocity && a.attitude == b.attitude &&
           a.omega == b.omega);
+}
+
+// --- structure (roadmap step 2) -------------------------------------------------
+
+// Data read once and shared: aircraft built from one F16Data fly exactly
+// like an aircraft that read the files itself.
+VIPER_TEST("fm: shared data flies like private data") {
+    const auto data = fm::F16Data::load(data_fm());
+    CHECK(data->fingerprint != 0);
+    CHECK(fm::F16Data::load(data_fm())->fingerprint == data->fingerprint);
+    fm::F16 own{data_fm()};
+    fm::F16 a{data}, b{data};
+    CHECK(&a.data() == &b.data());
+    CHECK(own.data().fingerprint == data->fingerprint);
+    const fm::Atmosphere atm{};
+    const fm::FlatTerrain ground{kNellisElevation};
+    for (fm::F16* jet : {&own, &a, &b}) {
+        CHECK(jet->place_in_air(kNellisLat, kNellisLon, 3000.0, 0.3, 180.0, atm, 0.7));
+    }
+    fm::Controls c;
+    c.gear_down = false;
+    c.throttle = 0.9;
+    for (int i = 0; i < 400 * 3; ++i) {
+        c.roll = i < 500 ? 0.6 : -0.4;
+        c.pitch = 0.3;
+        for (fm::F16* jet : {&own, &a, &b}) {
+            jet->step(c, ground, atm);
+        }
+    }
+    std::array<double, fm::F16::kMaxStateSize> s0{}, s1{}, s2{};
+    const std::size_t n = own.save_state(s0);
+    CHECK(n > 0 && a.save_state(s1) == n && b.save_state(s2) == n);
+    CHECK(s0 == s1 && s1 == s2);
+}
+
+VIPER_TEST("fm: state values have names and a layout hash") {
+    const auto data = fm::F16Data::load(data_fm());
+    const fm::F16 a{data}, b{data};
+    const auto names = a.state_names();
+    CHECK(names.size() == a.state_size());
+    CHECK(names.size() <= fm::F16::kMaxStateSize);
+    CHECK(names.front() == "body.position.x");
+    auto sorted = names;
+    std::sort(sorted.begin(), sorted.end());
+    CHECK(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end());  // all different
+    CHECK(std::find(names.begin(), names.end(), "flcs.integrator") != names.end());
+    CHECK(std::find(names.begin(), names.end(), "engine.power") != names.end());
+    CHECK(a.state_layout() == b.state_layout() && a.state_layout() != 0);
+}
+
+VIPER_TEST("fm: mass part") {
+    const auto data = fm::F16Data::load(data_fm());
+    const fm::F16Geometry& g = data->aero->geometry();
+    const auto full = fm::mass_properties(data->mass, g, data->mass.fuel_max);
+    const auto empty = fm::mass_properties(data->mass, g, 0.0);
+    CHECK(near(full.m, 12211.0, 1.0));  // 8,936 + 100 + 3,175 kg
+    CHECK(near(empty.m, 9036.0, 1.0));
+    CHECK(near(full.xcg, data->mass.cg_full, 1e-12));
+    CHECK(near(empty.xcg, data->mass.cg_empty, 1e-12));
+    CHECK(near(full.ixx / empty.ixx, full.m / empty.m, 1e-12));
+    CHECK(near(full.cg_aft, (full.xcg - g.xcg_ref) * g.mac, 1e-12));
+}
+
+// The gear part alone: no force in the air, and on the ground the three
+// wheels carry the weight of the settled jet.
+VIPER_TEST("fm: gear part carries the weight") {
+    Flight f;
+    f.jet.place_on_ground(kNellisLat, kNellisLon, kRunwayHeading, f.ground, 0.0, 1.0);
+    f.sync();
+    const fm::F16Data& data = f.jet.data();
+    const auto m = fm::mass_properties(data.mass, data.aero->geometry(), f.jet.fuel());
+    fm::GearInput in;
+    in.position = f.jet.state().position;
+    in.velocity = f.jet.state().velocity;
+    in.attitude = f.jet.state().attitude;
+    in.cg_aft = m.cg_aft;
+    in.brake_left = in.brake_right = 1.0;
+    const fm::GearForces on = fm::gear_forces(data.gear, in, f.ground);
+    double lift = 0.0;
+    for (const fm::WheelForce& w : on) {
+        CHECK(w.contact);
+        lift -= w.force.z;  // body z is down
+    }
+    std::printf("  settled: wheels carry %.0f N of %.0f N\n", lift, m.m * 9.80665);
+    CHECK(near(lift, m.m * 9.80665, 0.02 * m.m * 9.80665));
+    // The two main wheels carry the same load, and most of it.
+    CHECK(near(on[1].force.z, on[2].force.z, 0.01 * std::abs(on[1].force.z)));
+    CHECK(std::abs(on[1].force.z) > 2.0 * std::abs(on[0].force.z));
+
+    const fm::FlatTerrain far_below{kNellisElevation - 100.0};
+    for (const fm::WheelForce& w : fm::gear_forces(data.gear, in, far_below)) {
+        CHECK(!w.contact);
+        CHECK(w.force.x == 0.0 && w.force.y == 0.0 && w.force.z == 0.0);
+    }
+}
+
+// A value that is not a finite number stops the aircraft at its last good
+// state instead of spreading.
+VIPER_TEST("fm: non-finite state stops the aircraft") {
+    Flight f;
+    CHECK(f.place_ok());
+    std::array<double, fm::F16::kMaxStateSize> buf{};
+    const std::size_t n = f.jet.save_state(buf);
+    const auto names = f.jet.state_names();
+    const auto it = std::find(names.begin(), names.end(), "body.omega.y");
+    CHECK(it != names.end());
+    buf[static_cast<std::size_t>(it - names.begin())] = std::numeric_limits<double>::quiet_NaN();
+    CHECK(f.jet.load_state(std::span<const double>{buf.data(), n}));
+    CHECK(!f.jet.failed());
+    const double t0 = f.jet.time();
+    const auto p0 = f.jet.state().position;
+    f.jet.step(f.c, f.ground, f.atm);
+    CHECK(f.jet.failed());
+    f.jet.step(f.c, f.ground, f.atm);
+    CHECK(f.jet.time() == t0);
+    CHECK(f.jet.state().position == p0);
+    // A new start clears it.
+    CHECK(f.place_ok());
+    CHECK(!f.jet.failed());
 }

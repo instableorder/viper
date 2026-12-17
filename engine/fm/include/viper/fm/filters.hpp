@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <string_view>
 
 namespace viper::fm {
 
@@ -33,11 +34,12 @@ public:
     }
     [[nodiscard]] double output() const noexcept { return y1_; }
 
-    // The filter memory (not the coefficients), for FM state snapshots.
+    // The filter memory (not the coefficients), for FM state snapshots:
+    // v(group, name, value), with the filter's own name as the group.
     template <typename Self, typename V>
-    static void visit_state(Self& self, V&& v) {
-        v(self.x1_);
-        v(self.y1_);
+    static void visit_state(Self& self, std::string_view name, V&& v) {
+        v(name, "x1", self.x1_);
+        v(name, "y1", self.y1_);
     }
 
 private:
@@ -74,11 +76,11 @@ public:
     }
 
     template <typename Self, typename V>
-    static void visit_state(Self& self, V&& v) {
-        v(self.x1_);
-        v(self.x2_);
-        v(self.y1_);
-        v(self.y2_);
+    static void visit_state(Self& self, std::string_view name, V&& v) {
+        v(name, "x1", self.x1_);
+        v(name, "x2", self.x2_);
+        v(name, "y1", self.y1_);
+        v(name, "y2", self.y2_);
     }
 
 private:

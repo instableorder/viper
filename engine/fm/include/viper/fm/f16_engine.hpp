@@ -56,7 +56,7 @@ public:
     // Dynamic state, for FM state snapshots.
     template <typename Self, typename V>
     static void visit_state(Self& self, V&& v) {
-        v(self.p3_);
+        v("engine", "power", self.p3_);
     }
 
 private:

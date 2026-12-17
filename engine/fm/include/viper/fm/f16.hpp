@@ -1,6 +1,14 @@
 // The F-16C Block 50 flight model: rigid body, aerodynamics, FLCS, engine,
 // fuel and mass, landing gear, run at the fixed sim step (DR-02, 400 Hz).
 //
+// Structure: F16Data (f16_data.hpp) is everything read from data/fm, loaded
+// once and shared read-only; an F16 owns only its state. A step runs the
+// parts in a fixed order: sensors and flight controls (f16_flcs), engine
+// (f16_engine), gear and speed-brake actuators, mass (f16_mass), then the
+// rigid body over the forces of aero (f16_aero), propulsion and gear
+// (f16_gear), then fuel burn. Each part is a function or class with its
+// own inputs and outputs and can be tested alone.
+//
 // State is ECEF (DR-03): position and velocity relative to the rotating
 // Earth, attitude as a quaternion from body to ECEF, and body rates relative
 // to inertial space. The equations are the rigid-body equations of TP-1538
@@ -11,14 +19,18 @@
 
 #include <viper/fm/atmosphere.hpp>
 #include <viper/fm/f16_data.hpp>
+#include <viper/fm/f16_mass.hpp>
 #include <viper/sim/ground.hpp>
 #include <viper/sim/vec.hpp>
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <span>
+#include <string>
+#include <vector>
 
 namespace viper::fm {
 
@@ -115,6 +127,9 @@ public:
     [[nodiscard]] const F16Aero& aero() const noexcept { return *data_->aero; }
     [[nodiscard]] const F16Data& data() const noexcept { return *data_; }
     [[nodiscard]] double time() const noexcept { return time_; }
+    // True once a step produced a value that is not a finite number. The
+    // aircraft then stays at its last good state and step() does nothing.
+    [[nodiscard]] bool failed() const noexcept { return failed_; }
 
     // Dynamic state (everything step() changes: rigid body, fuel, gear,
     // speed brake, engine, FLCS filters and actuators) as a flat list of
@@ -123,18 +138,17 @@ public:
     // F16 built from the same data continues the run bit for bit.
     static constexpr std::size_t kMaxStateSize = 160;
     [[nodiscard]] std::size_t state_size() const;
+    // One name per value, in layout order ("body.position.x", "flcs.integrator", ...).
+    [[nodiscard]] std::vector<std::string> state_names() const;
+    // Hash of the names in order: a saved state belongs to a build with the
+    // same layout hash and the same data fingerprint (data().fingerprint).
+    [[nodiscard]] std::uint64_t state_layout() const;
     // Returns the number of values written (state_size()), or 0 if `out` is too small.
     std::size_t save_state(std::span<double> out) const;
     // Returns false (and changes nothing) if `in` has the wrong size.
     bool load_state(std::span<const double> in);
 
 private:
-    struct Mass {
-        double m;
-        double ixx, iyy, izz, ixz;
-        double xcg;     // fraction of mac
-        double cg_aft;  // m, CG aft of the reference point
-    };
     struct Forces {
         Vec3 force{};   // body, N (aero + thrust + gear)
         Vec3 moment{};  // body, N m about the CG
@@ -146,11 +160,11 @@ private:
         Vec3 domega;
     };
 
-    [[nodiscard]] Mass mass() const noexcept;
-    [[nodiscard]] Forces forces(const BodyState& s, const Mass& m, const Controls& c,
+    [[nodiscard]] MassProperties mass() const noexcept;
+    [[nodiscard]] Forces forces(const BodyState& s, const MassProperties& m, const Controls& c,
                                 const Terrain& terrain, const Atmosphere& atm,
                                 double steer_deg) const;
-    [[nodiscard]] Deriv derivative(const BodyState& s, const Mass& m, const Controls& c,
+    [[nodiscard]] Deriv derivative(const BodyState& s, const MassProperties& m, const Controls& c,
                                    const Terrain& terrain, const Atmosphere& atm,
                                    double steer_deg) const;
     [[nodiscard]] FlcsSensors sensors(const Atmosphere& atm) const;
@@ -170,6 +184,7 @@ private:
     double time_ = 0.0;
     Vec3 specific_force_{0.0, 0.0, -kG0};  // body, m/s^2, last step
     bool on_ground_ = false;
+    bool failed_ = false;
 };
 
 // Quaternion from body to ECEF for a heading, pitch and roll (rad) in the
