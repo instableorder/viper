@@ -138,7 +138,9 @@ VIPER_TEST("fm: gain schedules match NASA CR-172354 table 7") {
         CHECK(near(k.pitch_loop_gain(qc_psf), r.f3, 0.02));
         CHECK(near(k.turn_coordination(ratio), r.f7, 0.02));
         CHECK(near(k.yaw_gain(ratio), r.f8, 0.005));
-        CHECK(near(k.roll_tail_ratio(ratio), r.f10, 0.005));
+        // F10: the table is the early F-16A (0.25, 0.50); the model flies
+        // the later 0.294 and 0.370 (Kassan 1987, figure 3.4, N28).
+        CHECK(near(k.roll_tail_ratio(ratio), r.mach < 1.0 ? 0.294 : 0.37, 0.005));
     }
 }
 
