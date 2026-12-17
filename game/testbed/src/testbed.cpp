@@ -4,6 +4,7 @@
 #include <viper/sim/geo.hpp>
 #include <viper/testbed/testbed.hpp>
 
+#include <algorithm>
 #include <vector>
 
 // VIPER_DET_PERTURB_ORDER exists only for the determinism self-test: it sums
@@ -345,6 +346,19 @@ PlayerView player_view(const sim::World& world) {
             }
         });
     return view;
+}
+
+std::vector<sim::EntityPose> entities(const sim::World& world) {
+    std::vector<sim::EntityPose> out;
+    world.ecs().each_chunk<Position, Velocity>(
+        [&](std::uint32_t n, const sim::Entity* e, const Position* p, const Velocity* v) {
+            for (std::uint32_t i = 0; i < n; ++i) {
+                out.push_back({e[i].bits, 0, p[i].ecef, v[i].ecef, {}});
+            }
+        });
+    std::sort(out.begin(), out.end(),
+              [](const sim::EntityPose& a, const sim::EntityPose& b) { return a.id < b.id; });
+    return out;
 }
 
 }  // namespace viper::testbed

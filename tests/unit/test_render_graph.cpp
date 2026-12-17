@@ -1,0 +1,143 @@
+// Render graph barrier derivation (R4): which barriers a sequence of declared
+// uses gets. No GPU: derive_barriers only reads and updates the state that
+// images and buffers carry.
+#include "test_harness.hpp"
+
+#include <viper/render/graph.hpp>
+
+#include <bit>
+#include <cstdint>
+
+using namespace viper::render;
+
+namespace {
+
+// Distinct fake handles; nothing dereferences them.
+template <typename T>
+T fake(std::uintptr_t n) {
+    return std::bit_cast<T>(n);
+}
+
+Image color_image() {
+    Image img;
+    img.image = fake<VkImage>(0x1000);
+    img.name = "colour";
+    return img;
+}
+
+Buffer buffer() {
+    Buffer b;
+    b.buffer = fake<VkBuffer>(0x2000);
+    b.name = "data";
+    return b;
+}
+
+bool has(VkFlags64 mask, VkFlags64 bits) {
+    return (mask & bits) == bits;
+}
+
+}  // namespace
+
+VIPER_TEST("render graph: first write transitions from undefined, a read then waits for it") {
+    Image img = color_image();
+    PassBarriers b = derive_barriers(std::vector<ImageUse>{{&img, Use::ColorWrite}}, {});
+    CHECK(b.images.size() == 1);
+    CHECK(b.images[0].oldLayout == VK_IMAGE_LAYOUT_UNDEFINED);
+    CHECK(b.images[0].newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    CHECK(b.images[0].srcAccessMask == VK_ACCESS_2_NONE);
+
+    b = derive_barriers(std::vector<ImageUse>{{&img, Use::SampledGraphics}}, {});
+    CHECK(b.images.size() == 1);
+    CHECK(b.images[0].srcStageMask == VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
+    CHECK(has(b.images[0].srcAccessMask, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT));
+    CHECK(has(b.images[0].dstStageMask, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT));
+    CHECK(b.images[0].newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+}
+
+VIPER_TEST("render graph: the same read twice needs no barrier") {
+    Image img = color_image();
+    (void)derive_barriers(std::vector<ImageUse>{{&img, Use::ColorWrite}}, {});
+    (void)derive_barriers(std::vector<ImageUse>{{&img, Use::SampledGraphics}}, {});
+    const PassBarriers b = derive_barriers(std::vector<ImageUse>{{&img, Use::SampledGraphics}}, {});
+    CHECK(b.images.empty());
+}
+
+VIPER_TEST("render graph: a new kind of reader waits for the last write, not the readers") {
+    // Colour attachment write, sampled by a fragment shader, then by compute
+    // (the exposure meter): compute must still see the attachment write.
+    Image img = color_image();
+    (void)derive_barriers(std::vector<ImageUse>{{&img, Use::ColorWrite}}, {});
+    (void)derive_barriers(std::vector<ImageUse>{{&img, Use::SampledGraphics}}, {});
+    const PassBarriers b = derive_barriers(std::vector<ImageUse>{{&img, Use::SampledCompute}}, {});
+    CHECK(b.images.size() == 1);
+    CHECK(b.images[0].srcStageMask == VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
+    CHECK(has(b.images[0].srcAccessMask, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT));
+    CHECK(b.images[0].dstStageMask == VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+    CHECK(b.images[0].oldLayout == b.images[0].newLayout);
+}
+
+VIPER_TEST("render graph: a write after reads waits for every reader, without access") {
+    Image img = color_image();
+    (void)derive_barriers(std::vector<ImageUse>{{&img, Use::ColorWrite}}, {});
+    (void)derive_barriers(std::vector<ImageUse>{{&img, Use::SampledGraphics}}, {});
+    (void)derive_barriers(std::vector<ImageUse>{{&img, Use::SampledCompute}}, {});
+    const PassBarriers b = derive_barriers(std::vector<ImageUse>{{&img, Use::ColorWrite}}, {});
+    CHECK(b.images.size() == 1);
+    CHECK(has(b.images[0].srcStageMask,
+              VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT));
+    CHECK(b.images[0].srcAccessMask == VK_ACCESS_2_NONE);
+}
+
+VIPER_TEST("render graph: buffers get barriers like images, without layouts") {
+    // The terrain vertex buffer: copied to, drawn from, copied to again the
+    // next frame (write after read across frames).
+    Buffer vb = buffer();
+    PassBarriers b = derive_barriers({}, std::vector<BufferAccess>{{&vb, BufferUse::TransferDst}});
+    CHECK(b.buffers.size() == 1);
+    CHECK(b.buffers[0].srcAccessMask == VK_ACCESS_2_NONE);
+
+    b = derive_barriers({}, std::vector<BufferAccess>{{&vb, BufferUse::Vertex}});
+    CHECK(b.buffers.size() == 1);
+    CHECK(b.buffers[0].srcStageMask == VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT);
+    CHECK(b.buffers[0].srcAccessMask == VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    CHECK(b.buffers[0].dstStageMask == VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT);
+    CHECK(b.buffers[0].dstAccessMask == VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT);
+    CHECK(b.buffers[0].buffer == vb.buffer && b.buffers[0].size == VK_WHOLE_SIZE);
+
+    b = derive_barriers({}, std::vector<BufferAccess>{{&vb, BufferUse::Vertex}});
+    CHECK(b.buffers.empty());
+
+    b = derive_barriers({}, std::vector<BufferAccess>{{&vb, BufferUse::TransferDst}});
+    CHECK(b.buffers.size() == 1);
+    CHECK(b.buffers[0].srcStageMask == VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT);
+    CHECK(b.buffers[0].srcAccessMask == VK_ACCESS_2_NONE);
+}
+
+VIPER_TEST("render graph: the exposure buffer is written once, then read by shaders and the host") {
+    Buffer e = buffer();
+    (void)derive_barriers({}, std::vector<BufferAccess>{{&e, BufferUse::StorageReadWriteCompute}});
+    const PassBarriers b = derive_barriers(
+        {}, std::vector<BufferAccess>{{&e, BufferUse::StorageReadAll}, {&e, BufferUse::HostRead}});
+    CHECK(b.buffers.size() == 2);
+    // Both readers wait for the compute write.
+    for (const VkBufferMemoryBarrier2& x : b.buffers) {
+        CHECK(x.srcStageMask == VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+        CHECK(has(x.srcAccessMask, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT));
+    }
+    CHECK(b.buffers[1].dstStageMask == VK_PIPELINE_STAGE_2_HOST_BIT);
+    // The next frame's write waits for every reader.
+    const PassBarriers next =
+        derive_barriers({}, std::vector<BufferAccess>{{&e, BufferUse::StorageReadWriteCompute}});
+    CHECK(next.buffers.size() == 1);
+    CHECK(has(next.buffers[0].srcStageMask,
+              VK_PIPELINE_STAGE_2_HOST_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT));
+}
+
+VIPER_TEST("render graph: present ends in the present layout") {
+    Image img = color_image();
+    (void)derive_barriers(std::vector<ImageUse>{{&img, Use::ColorWrite}}, {});
+    const PassBarriers b = derive_barriers(std::vector<ImageUse>{{&img, Use::Present}}, {});
+    CHECK(b.images.size() == 1);
+    CHECK(b.images[0].newLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    CHECK(b.images[0].dstStageMask == VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT);
+}

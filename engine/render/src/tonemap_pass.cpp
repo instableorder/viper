@@ -15,7 +15,6 @@ TonemapPass::TonemapPass(RenderContext& ctx) : ctx_(ctx) {
     };
     set_layout_ = create_set_layout(ctx_.gpu(), bindings);
     layout_ = ctx_.pipeline_layout(set_layout_);
-    set_ = ctx_.allocate(set_layout_);
     // Depth and velocity are read texel by texel (debug views).
     VkSamplerCreateInfo sci{};
     sci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -24,7 +23,7 @@ TonemapPass::TonemapPass(RenderContext& ctx) : ctx_(ctx) {
     sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    ok_ = set_ != VK_NULL_HANDLE && layout_ != VK_NULL_HANDLE &&
+    ok_ = set_layout_ != VK_NULL_HANDLE && layout_ != VK_NULL_HANDLE &&
           vk_ok(vkCreateSampler(ctx_.device(), &sci, nullptr, &nearest_), "vkCreateSampler");
 }
 
@@ -41,9 +40,13 @@ TonemapPass::~TonemapPass() {
     }
 }
 
-void TonemapPass::set_source(const ViewTarget& target) {
+VkDescriptorSet TonemapPass::create_source(const ViewTarget& target) {
     if (!ok_ || !target.valid()) {
-        return;
+        return VK_NULL_HANDLE;
+    }
+    const VkDescriptorSet set = ctx_.allocate(set_layout_);
+    if (set == VK_NULL_HANDLE) {
+        return set;
     }
     // Without a velocity target, binding 2 holds the colour (the velocity
     // view is then never drawn).
@@ -56,7 +59,8 @@ void TonemapPass::set_source(const ViewTarget& target) {
                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, nearest_)
         .image(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, velocity,
                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, nearest_)
-        .write(ctx_.device(), set_);
+        .write(ctx_.device(), set);
+    return set;
 }
 
 bool TonemapPass::create_pipelines(VkFormat output_format) {
@@ -84,9 +88,9 @@ bool TonemapPass::create_pipelines(VkFormat output_format) {
     return p.picture != VK_NULL_HANDLE && p.debug != VK_NULL_HANDLE;
 }
 
-void TonemapPass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTarget& source,
-                           std::uint32_t layer, Image& output, VkExtent2D output_extent,
-                           const DebugView& debug) {
+void TonemapPass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set,
+                           VkDescriptorSet source_set, ViewTarget& source, std::uint32_t layer,
+                           Image& output, VkExtent2D output_extent, const DebugView& debug) {
     const int view =
         debug.view == VIPER_VIEW_VELOCITY && !source.format.has_velocity() ? 0 : debug.view;
     const bool debugging = view != VIPER_VIEW_FINAL;
@@ -106,43 +110,43 @@ void TonemapPass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTa
     }
     const gpu::TonemapPush push{static_cast<std::int32_t>(layer), view,
                                 static_cast<float>(debug.near_plane), 0.0F};
-    graph.add_pass("tonemap", std::move(uses),
-                   [this, frame_set, push, pipe, &output, output_extent](PassContext& c) {
-                       if (pipe == VK_NULL_HANDLE) {
-                           return;
-                       }
-                       VkRenderingAttachmentInfo color{};
-                       color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-                       color.imageView = output.view;
-                       color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-                       color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-                       color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-                       VkRenderingInfo ri{};
-                       ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-                       ri.renderArea = {{0, 0}, output_extent};
-                       ri.layerCount = 1;
-                       ri.colorAttachmentCount = 1;
-                       ri.pColorAttachments = &color;
-                       vkCmdBeginRendering(c.cmd, &ri);
-                       const VkViewport vp{0.0F,
-                                           0.0F,
-                                           static_cast<float>(output_extent.width),
-                                           static_cast<float>(output_extent.height),
-                                           0.0F,
-                                           1.0F};
-                       const VkRect2D sc{{0, 0}, output_extent};
-                       vkCmdSetViewport(c.cmd, 0, 1, &vp);
-                       vkCmdSetScissor(c.cmd, 0, 1, &sc);
-                       const VkDescriptorSet sets[] = {frame_set, set_};
-                       vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-                       vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0,
-                                               2, sets, 0, nullptr);
-                       vkCmdPushConstants(c.cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push),
-                                          &push);
-                       vkCmdDraw(c.cmd, 3, 1, 0, 0);
-                       ++c.draws;
-                       vkCmdEndRendering(c.cmd);
-                   });
+    graph.add_pass(
+        "tonemap", std::move(uses),
+        [this, frame_set, source_set, push, pipe, &output, output_extent](PassContext& c) {
+            if (pipe == VK_NULL_HANDLE || source_set == VK_NULL_HANDLE) {
+                return;
+            }
+            VkRenderingAttachmentInfo color{};
+            color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            color.imageView = output.view;
+            color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            VkRenderingInfo ri{};
+            ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+            ri.renderArea = {{0, 0}, output_extent};
+            ri.layerCount = 1;
+            ri.colorAttachmentCount = 1;
+            ri.pColorAttachments = &color;
+            vkCmdBeginRendering(c.cmd, &ri);
+            const VkViewport vp{0.0F,
+                                0.0F,
+                                static_cast<float>(output_extent.width),
+                                static_cast<float>(output_extent.height),
+                                0.0F,
+                                1.0F};
+            const VkRect2D sc{{0, 0}, output_extent};
+            vkCmdSetViewport(c.cmd, 0, 1, &vp);
+            vkCmdSetScissor(c.cmd, 0, 1, &sc);
+            const VkDescriptorSet sets[] = {frame_set, source_set};
+            vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+            vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0,
+                                    nullptr);
+            vkCmdPushConstants(c.cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+            vkCmdDraw(c.cmd, 3, 1, 0, 0);
+            ++c.draws;
+            vkCmdEndRendering(c.cmd);
+        });
 }
 
 }  // namespace viper::render

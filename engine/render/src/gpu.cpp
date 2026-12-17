@@ -227,6 +227,7 @@ Buffer Gpu::create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, bool host
     }
     b.mapped = host_visible ? info.pMappedData : nullptr;
     b.size = size;
+    b.name = std::string{name};
     set_name(VK_OBJECT_TYPE_BUFFER, reinterpret_cast<std::uint64_t>(b.buffer), name);
     vmaSetAllocationName(allocator_, b.allocation, std::string{name}.c_str());
     return b;

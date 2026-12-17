@@ -3,11 +3,16 @@
 // placeholder cockpit and the collimated HUD; then tonemaps to the
 // swapchain and draws the Dear ImGui debug UI on top.
 //
-// Views: flat screen is one view; VR is two, drawn in one pass with
-// multiview into a two-layer scene target, then tonemapped into each eye's
-// image (EyeOutput, from the OpenXR swapchains); the window then mirrors the
-// left eye. Positions reach the GPU relative to the first view's eye
-// (camera-relative, DR-03) and depth is reverse-Z with an infinite far plane.
+// Views (R1): the main view is the pilot's: one camera for the flat screen,
+// or two for VR, drawn in one pass with multiview into a two-layer scene
+// target, then tonemapped into each eye's image (EyeOutput, from the OpenXR
+// swapchains); the window then mirrors the left eye. Further views
+// (Scene::extra_views: displays, a targeting pod, mirrors) each have their
+// own target, feature list, quality and refresh rate, and are drawn into an
+// image of their own that the UI can show (view_texture). The frame does
+// the work shared by all views once, then each view's passes. Positions
+// reach the GPU relative to each view's first eye (camera-relative, DR-03)
+// and depth is reverse-Z with an infinite far plane.
 //
 // The renderer only reads: what it shows comes from presentation snapshots
 // and the console, never from writing sim state (DR-02).
@@ -55,6 +60,30 @@ struct SceneView {
     Fov fov;
 };
 
+// What a view draws (Feature::bit, src/feature.hpp).
+using FeatureMask = std::uint32_t;
+namespace features {
+inline constexpr FeatureMask kTerrain = 1U << 0;
+inline constexpr FeatureMask kSky = 1U << 1;
+inline constexpr FeatureMask kCockpit = 1U << 2;
+inline constexpr FeatureMask kHud = 1U << 3;  // the main view only
+inline constexpr FeatureMask kAll = ~0U;
+}  // namespace features
+
+// A view beyond the main one: a camera drawn into an image of its own
+// (shown by the UI, later on a cockpit display), with only the features it
+// names, at a lower resolution and a lower rate if it says so. The haze
+// volume and sky tables are the main view's: views are expected near the
+// pilot's eye (mirrors, displays of the jet's own sensors).
+struct ViewSpec {
+    std::string name;  // stable: the view's target, image and texture are kept by name
+    SceneView camera;
+    FeatureMask features = features::kTerrain | features::kSky;
+    VkExtent2D size{480, 270};  // output image, pixels
+    double quality = 1.0;       // scene target size relative to the output (render scale)
+    double rate_hz = 0.0;       // 0: every frame; else at most this often (keeps its picture)
+};
+
 // Settings a pilot or developer may change at run time (console `render`).
 struct RenderSettings {
     double fixed_ev100 = 0.0;            // exposure value; 0: automatic exposure
@@ -79,6 +108,7 @@ struct Scene {
     std::vector<std::pair<float3, float3>> hud;  // segments, unit directions in body axes
     std::array<double, 4> hud_field{-15.0, 15.0, -15.0, 5.0};  // az min/max, el min/max (deg)
     RenderSettings settings;
+    std::vector<ViewSpec> extra_views;  // drawn after the main view, each into its own image
 };
 
 // An image the renderer draws one view into: a VR eye's swapchain image
@@ -90,6 +120,8 @@ struct EyeOutput {
     VkFormat format = VK_FORMAT_UNDEFINED;
     VkExtent2D extent{};
 };
+
+struct ViewState;  // renderer.cpp
 
 class Renderer {
 public:
@@ -132,6 +164,8 @@ public:
     // has finished it.
     void request_screenshot(const std::filesystem::path& png);
     [[nodiscard]] bool screenshot_pending() const noexcept;
+    // The same for an extra view's picture (the next time it is drawn).
+    void request_view_screenshot(std::string_view view, const std::filesystem::path& png);
 
     [[nodiscard]] std::uint32_t width() const noexcept { return swapchain_.extent().width; }
     [[nodiscard]] std::uint32_t height() const noexcept { return swapchain_.extent().height; }
@@ -153,6 +187,11 @@ public:
         double average_luminance = 0.0;  // metered, cd/m2
     };
     [[nodiscard]] Exposure exposure() const noexcept;
+    // An extra view's image as a Dear ImGui texture (ImTextureID), 0 if no
+    // such view was drawn yet. Valid until the view leaves the scene.
+    [[nodiscard]] std::uint64_t view_texture(std::string_view name) const;
+    // Views drawn in the last frame (the main view first).
+    [[nodiscard]] std::uint32_t views_drawn() const noexcept { return views_drawn_; }
 
 private:
     struct Frame {
@@ -160,8 +199,6 @@ private:
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         VkFence in_flight = VK_NULL_HANDLE;
         VkSemaphore image_acquired = VK_NULL_HANDLE;
-        Buffer uniforms;
-        VkDescriptorSet set = VK_NULL_HANDLE;  // frame set (set 0)
     };
     struct Modules;  // the feature modules (renderer.cpp)
 
@@ -172,6 +209,11 @@ private:
     void wait_other_frames();
     // `swap`: the window's image this frame, or null (VR without one).
     void record_scene(const Scene& scene, Image* swap, std::span<const EyeOutput> eyes);
+    [[nodiscard]] bool create_output_pipelines(VkFormat format);
+    [[nodiscard]] bool create_view_sets(ViewState& v);
+    void retire_target(ViewState& v);
+    void retire_view(ViewState& v);
+    void add_view_passes(ViewState& v, FeatureMask mask, std::string_view name);
 
     platform::Window& window_;
     platform::VulkanDevice& dev_;
@@ -191,6 +233,7 @@ private:
     std::uint64_t rebuilds_ = 0;
     std::uint64_t pipeline_builds_ = 0;
     std::uint64_t last_frame_ns_ = 0;  // for the exposure's adaptation speed
+    std::uint32_t views_drawn_ = 0;
 };
 
 // The in-game tuning console and profiler overlay (Dear ImGui).

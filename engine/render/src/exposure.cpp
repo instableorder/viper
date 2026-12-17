@@ -66,15 +66,12 @@ void AutoExposure::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewT
     const gpu::ExposurePush push{static_cast<float>(control.dt),
                                  static_cast<float>(control.fixed_ev100),
                                  static_cast<float>(control.compensation), 0.0F};
+    // Every shader reads the exposure (pre-exposure), the next frames' too,
+    // and the CPU reads it back for the overlay: the graph orders this
+    // frame's write after all of those and before the next ones.
     graph.add_pass(
         "exposure", {{&source.color, Use::SampledCompute}},
-        [this, frame_set, push](PassContext& c) {
-            // Every earlier read of the exposure (this frame's and the frames
-            // before, in submission order) happens before the write.
-            memory_barrier(
-                c.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_NONE,
-                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        {{&buffer_, BufferUse::StorageReadWriteCompute}}, [this, frame_set, push](PassContext& c) {
             const VkDescriptorSet sets[] = {frame_set, set_};
             vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_);
             vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 2, sets, 0,
@@ -82,12 +79,9 @@ void AutoExposure::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewT
             vkCmdPushConstants(c.cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
             vkCmdDispatch(c.cmd, 1, 1, 1);
             c.dispatch_groups += 1;
-            // The write is visible to every later shader and to the host.
-            memory_barrier(c.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                           VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                           VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
-                           VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_HOST_READ_BIT);
         });
+    graph.add_pass("exposure out", {},
+                   {{&buffer_, BufferUse::StorageReadAll}, {&buffer_, BufferUse::HostRead}}, {});
 }
 
 }  // namespace viper::render

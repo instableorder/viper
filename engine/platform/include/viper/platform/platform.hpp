@@ -9,6 +9,7 @@
 
 #include <viper/core/log.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -21,6 +22,16 @@ namespace viper::platform {
 
 // Monotonic nanoseconds since an arbitrary start.
 [[nodiscard]] std::uint64_t monotonic_ns() noexcept;
+// A time stamp in the OS's own monotonic format (Linux: a struct timespec on
+// CLOCK_MONOTONIC; Windows: a performance counter value), for APIs that
+// convert their clocks into it (OpenXR). Opaque, so callers outside
+// engine/platform need no time headers (DR-02 source rules).
+struct OsTimestamp {
+    alignas(8) std::byte bytes[16]{};
+    [[nodiscard]] void* data() noexcept { return bytes; }
+};
+// The monotonic_ns() reading of such a time stamp (0 if it is before the start).
+[[nodiscard]] std::uint64_t monotonic_ns(const OsTimestamp& t) noexcept;
 // Seconds since the first call to any clock function in this process.
 [[nodiscard]] double seconds_since_start() noexcept;
 void sleep_for_ns(std::uint64_t ns);
@@ -118,6 +129,9 @@ public:
     // Interpolation factor wall_ns after the last advance(), in [0, 1]: what
     // advance(wall_ns) would give as alpha, without running the ticks.
     [[nodiscard]] double alpha_after(std::uint64_t wall_ns) const noexcept;
+    // The same without the clamp: ticks past the newest one, wall_ns after
+    // the last advance() (above 1 for a time beyond the next tick).
+    [[nodiscard]] double ticks_after(std::uint64_t wall_ns) const noexcept;
 
 private:
     std::uint64_t tick_ns_;

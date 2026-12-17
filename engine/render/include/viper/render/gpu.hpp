@@ -37,11 +37,20 @@ inline constexpr std::uint32_t kFramesInFlight = 2;
 // empty if there is no such shader.
 [[nodiscard]] std::span<const std::uint32_t> shader(std::string_view name);
 
+// A buffer and the state the render graph tracks for it between passes.
 struct Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
     VmaAllocation_T* allocation = nullptr;
     VkDeviceSize size = 0;
     void* mapped = nullptr;  // host-visible buffers stay mapped
+    std::string name;        // for the pass list
+
+    // Tracked state (render graph): the current users, and the last write
+    // they were made to wait for.
+    VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_NONE;
+    VkAccessFlags2 access = VK_ACCESS_2_NONE;
+    VkPipelineStageFlags2 write_stage = VK_PIPELINE_STAGE_2_NONE;
+    VkAccessFlags2 write_access = VK_ACCESS_2_NONE;
 };
 
 // An image and the state the render graph tracks for it between passes.
@@ -58,10 +67,13 @@ struct Image {
     bool owned = true;  // false for swapchain images
     std::string name;   // for debuggers, the pass list and validation messages
 
-    // Tracked state (render graph).
+    // Tracked state (render graph): layout, the current users, and the
+    // last write they were made to wait for.
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_NONE;
     VkAccessFlags2 access = VK_ACCESS_2_NONE;
+    VkPipelineStageFlags2 write_stage = VK_PIPELINE_STAGE_2_NONE;
+    VkAccessFlags2 write_access = VK_ACCESS_2_NONE;
 };
 
 struct ImageDesc {

@@ -47,7 +47,8 @@ HudPass::~HudPass() {
     }
 }
 
-void HudPass::update(std::uint32_t slot, std::span<const std::pair<float3, float3>> segments) {
+void HudPass::extract(const Scene& scene, std::span<const CullView> /*cull*/, std::uint32_t slot) {
+    const std::span<const std::pair<float3, float3>> segments = scene.hud;
     slot %= kFramesInFlight;
     if (!ok_) {
         counts_[slot] = 0;
@@ -74,7 +75,7 @@ void HudPass::set_source(const ViewTarget& target) {
     }
 }
 
-bool HudPass::create_pipelines(VkFormat output_format) {
+bool HudPass::create_output_pipelines(VkFormat output_format) {
     // One pipeline per output format, kept: a resize or a new swapchain of
     // the same format reuses it.
     for (const auto& [format, pipe] : pipes_) {
@@ -94,6 +95,12 @@ bool HudPass::create_pipelines(VkFormat output_format) {
     const VkPipeline pipe = create_graphics_pipeline(ctx_.gpu(), d);
     pipes_.emplace_back(output_format, pipe);
     return pipe != VK_NULL_HANDLE;
+}
+
+void HudPass::add_output_passes(OutputContext& out) {
+    add_pass(
+        out.graph, out.frame_set, out.slot, out.source, out.layer, out.output, out.extent,
+        std::max(0.8F, static_cast<float>(out.extent.height) / (out.headset ? 2160.0F : 1080.0F)));
 }
 
 void HudPass::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, std::uint32_t slot,

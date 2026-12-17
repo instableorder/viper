@@ -67,6 +67,9 @@ public:
     [[nodiscard]] const FixedStepClock& clock() const noexcept { return clock_; }
     // Render interpolation factor at now_ns, between the last two ticks.
     [[nodiscard]] double alpha(std::uint64_t now_ns) const noexcept;
+    // Ticks past the newest one at wall time t_ns (may be in the future;
+    // not clamped).
+    [[nodiscard]] double ticks_after(std::uint64_t t_ns) const noexcept;
     // Returns the stats since the last call and starts a new window.
     [[nodiscard]] Stats take_stats() noexcept;
 

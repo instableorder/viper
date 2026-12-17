@@ -72,21 +72,177 @@ State required(Use use, VkImageAspectFlags aspect) {
             VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
 }
 
+State required(BufferUse use) {
+    constexpr VkPipelineStageFlags2 kGraphics =
+        VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    constexpr VkPipelineStageFlags2 kShaders = kGraphics | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    const auto s = [](VkPipelineStageFlags2 stage, VkAccessFlags2 access) {
+        return State{VK_IMAGE_LAYOUT_UNDEFINED, stage, access};
+    };
+    switch (use) {
+        case BufferUse::TransferSrc:
+            return s(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        case BufferUse::TransferDst:
+            return s(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        case BufferUse::Vertex:
+            return s(VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT,
+                     VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT);
+        case BufferUse::Index:
+            return s(VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT);
+        case BufferUse::Uniform: return s(kShaders, VK_ACCESS_2_UNIFORM_READ_BIT);
+        case BufferUse::StorageReadGraphics:
+            return s(kGraphics, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        case BufferUse::StorageReadCompute:
+            return s(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        case BufferUse::StorageWriteCompute:
+            return s(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        case BufferUse::StorageReadWriteCompute:
+            return s(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                     VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        case BufferUse::StorageReadAll: return s(kShaders, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        case BufferUse::HostRead: return s(VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+    }
+    return s(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+             VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+}
+
+// The tracked state of an image or a buffer (buffers have no layout).
+struct Tracked {
+    VkImageLayout* layout;  // null for buffers
+    VkPipelineStageFlags2& stage;
+    VkAccessFlags2& access;
+    VkPipelineStageFlags2& write_stage;
+    VkAccessFlags2& write_access;
+};
+
+struct Dependency {
+    VkPipelineStageFlags2 src_stage;
+    VkAccessFlags2 src_access;
+    VkPipelineStageFlags2 dst_stage;
+    VkAccessFlags2 dst_access;
+    VkImageLayout old_layout;
+    VkImageLayout new_layout;
+};
+
+// One use after the tracked state: the dependency it needs, if any.
+bool step(const Tracked& t, const State& want, Dependency& out) {
+    const VkImageLayout layout = t.layout != nullptr ? *t.layout : VK_IMAGE_LAYOUT_UNDEFINED;
+    const bool prior_write = (t.access & kWrites) != 0;
+    const bool now_write = (want.access & kWrites) != 0;
+    if (layout == want.layout && !prior_write && !now_write) {
+        // Read after read: no barrier between the readers, but a new kind
+        // of reader must wait for the last write like the first ones did.
+        const bool covered = (want.stage & ~t.stage) == 0 && (want.access & ~t.access) == 0;
+        t.stage |= want.stage;
+        t.access |= want.access;
+        if (covered || t.write_stage == VK_PIPELINE_STAGE_2_NONE) {
+            return false;
+        }
+        out = {t.write_stage, t.write_access, want.stage, want.access, layout, layout};
+        return true;
+    }
+    out = {t.stage == VK_PIPELINE_STAGE_2_NONE ? VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT : t.stage,
+           t.access & kWrites,
+           want.stage == VK_PIPELINE_STAGE_2_NONE ? VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT
+                                                  : want.stage,
+           want.access,
+           layout,
+           want.layout};
+    if (now_write) {
+        t.write_stage = VK_PIPELINE_STAGE_2_NONE;  // the state itself is the write
+        t.write_access = VK_ACCESS_2_NONE;
+    } else if (prior_write) {
+        t.write_stage = t.stage;  // readers from now on wait for this write
+        t.write_access = t.access & kWrites;
+    }
+    if (t.layout != nullptr) {
+        *t.layout = want.layout;
+    }
+    t.stage = want.stage;
+    t.access = want.access;
+    return true;
+}
+
 }  // namespace
 
-RenderGraph::RenderGraph(Gpu& gpu) : gpu_(gpu) {
-    if (gpu_.timestamps()) {
-        VkQueryPoolCreateInfo ci{};
-        ci.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
-        ci.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        ci.queryCount = kSlots * kMaxPasses * 2;
-        vkCreateQueryPool(gpu_.device(), &ci, nullptr, &queries_);
+PassBarriers derive_barriers(std::span<const ImageUse> images,
+                             std::span<const BufferAccess> buffers) {
+    PassBarriers out;
+    Dependency d{};
+    for (const ImageUse& u : images) {
+        Image& img = *u.image;
+        const Tracked t{&img.layout, img.stage, img.access, img.write_stage, img.write_access};
+        if (!step(t, required(u.use, img.aspect), d)) {
+            continue;
+        }
+        VkImageMemoryBarrier2 b{};
+        b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+        b.srcStageMask = d.src_stage;
+        b.srcAccessMask = d.src_access;
+        b.dstStageMask = d.dst_stage;
+        b.dstAccessMask = d.dst_access;
+        b.oldLayout = d.old_layout;
+        b.newLayout = d.new_layout;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = img.image;
+        b.subresourceRange = {img.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+        out.images.push_back(b);
     }
+    for (const BufferAccess& u : buffers) {
+        Buffer& buf = *u.buffer;
+        const Tracked t{nullptr, buf.stage, buf.access, buf.write_stage, buf.write_access};
+        if (!step(t, required(u.use), d)) {
+            continue;
+        }
+        VkBufferMemoryBarrier2 b{};
+        b.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+        b.srcStageMask = d.src_stage;
+        b.srcAccessMask = d.src_access;
+        b.dstStageMask = d.dst_stage;
+        b.dstAccessMask = d.dst_access;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.buffer = buf.buffer;
+        b.offset = 0;
+        b.size = VK_WHOLE_SIZE;
+        out.buffers.push_back(b);
+    }
+    return out;
+}
+
+RenderGraph::RenderGraph(Gpu& gpu) : gpu_(gpu) {
+    create_queries(32);
 }
 
 RenderGraph::~RenderGraph() {
     if (queries_ != VK_NULL_HANDLE) {
         vkDestroyQueryPool(gpu_.device(), queries_, nullptr);
+    }
+}
+
+void RenderGraph::create_queries(std::uint32_t passes) {
+    if (!gpu_.timestamps()) {
+        return;
+    }
+    if (queries_ != VK_NULL_HANDLE) {
+        // Frames in flight may still write the old pool.
+        gpu_.defer([d = gpu_.device(), q = queries_] { vkDestroyQueryPool(d, q, nullptr); });
+        queries_ = VK_NULL_HANDLE;
+    }
+    VkQueryPoolCreateInfo ci{};
+    ci.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+    ci.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    ci.queryCount = kSlots * passes * 2;
+    if (vkCreateQueryPool(gpu_.device(), &ci, nullptr, &queries_) != VK_SUCCESS) {
+        queries_ = VK_NULL_HANDLE;
+        capacity_ = 0;
+        return;
+    }
+    capacity_ = passes;
+    for (std::uint32_t i = 0; i < kSlots; ++i) {
+        slot_names_[i].clear();  // their timestamps were in the old pool
+        slot_counts_[i].clear();
     }
 }
 
@@ -101,7 +257,7 @@ void RenderGraph::begin(std::uint32_t slot) {
     bool have_times = false;
     if (queries_ != VK_NULL_HANDLE) {
         have_times = vkGetQueryPoolResults(
-                         gpu_.device(), queries_, slot_ * kMaxPasses * 2,
+                         gpu_.device(), queries_, slot_ * capacity_ * 2,
                          static_cast<std::uint32_t>(ts.size()), ts.size() * sizeof(std::uint64_t),
                          ts.data(), sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
     }
@@ -127,72 +283,53 @@ void RenderGraph::begin(std::uint32_t slot) {
 
 void RenderGraph::add_pass(std::string_view name, std::vector<ImageUse> uses,
                            std::function<void(PassContext&)> record) {
-    passes_.push_back({std::string{name}, std::move(uses), std::move(record)});
+    passes_.push_back({std::string{name}, std::move(uses), {}, std::move(record)});
+}
+
+void RenderGraph::add_pass(std::string_view name, std::vector<ImageUse> uses,
+                           std::vector<BufferAccess> buffers,
+                           std::function<void(PassContext&)> record) {
+    passes_.push_back({std::string{name}, std::move(uses), std::move(buffers), std::move(record)});
 }
 
 void RenderGraph::execute(VkCommandBuffer cmd) {
     VIPER_PROFILE_ZONE("render.graph");
-    const auto count =
-        static_cast<std::uint32_t>(std::min<std::size_t>(passes_.size(), kMaxPasses));
+    if (queries_ != VK_NULL_HANDLE && passes_.size() > capacity_) {
+        create_queries(std::max(capacity_ * 2, static_cast<std::uint32_t>(passes_.size())));
+    }
+    const auto count = static_cast<std::uint32_t>(passes_.size());
     if (queries_ != VK_NULL_HANDLE) {
-        vkCmdResetQueryPool(cmd, queries_, slot_ * kMaxPasses * 2, kMaxPasses * 2);
+        vkCmdResetQueryPool(cmd, queries_, slot_ * capacity_ * 2, capacity_ * 2);
     }
     slot_names_[slot_].clear();
     slot_counts_[slot_].assign(count, PassContext{});
-    std::vector<VkImageMemoryBarrier2> barriers;
     described_.clear();
     for (std::uint32_t p = 0; p < passes_.size(); ++p) {
         Pass& pass = passes_[p];
-        barriers.clear();
         std::string line = std::format("{:2} {}:", p, pass.name);
         for (const ImageUse& u : pass.uses) {
             line += std::format(" {} ({})", u.image->name.empty() ? "?" : u.image->name,
                                 use_name(u.use));
         }
-        described_.push_back(std::move(line));
-        for (const ImageUse& u : pass.uses) {
-            Image& img = *u.image;
-            const State want = required(u.use, img.aspect);
-            const bool prior_write = (img.access & kWrites) != 0;
-            const bool now_write = (want.access & kWrites) != 0;
-            if (img.layout == want.layout && !prior_write && !now_write) {
-                img.stage |= want.stage;  // read after read: no barrier, widen the readers
-                img.access |= want.access;
-                continue;
-            }
-            VkImageMemoryBarrier2 b{};
-            b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-            b.srcStageMask = img.stage == VK_PIPELINE_STAGE_2_NONE
-                                 ? VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT
-                                 : img.stage;
-            b.srcAccessMask = img.access & kWrites;
-            b.dstStageMask = want.stage == VK_PIPELINE_STAGE_2_NONE
-                                 ? VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT
-                                 : want.stage;
-            b.dstAccessMask = want.access;
-            b.oldLayout = img.layout;
-            b.newLayout = want.layout;
-            b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b.image = img.image;
-            b.subresourceRange = {img.aspect, 0, VK_REMAINING_MIP_LEVELS, 0,
-                                  VK_REMAINING_ARRAY_LAYERS};
-            barriers.push_back(b);
-            img.layout = want.layout;
-            img.stage = want.stage;
-            img.access = want.access;
+        for (const BufferAccess& u : pass.buffers) {
+            line += std::format(" {} ({})", u.buffer->name.empty() ? "?" : u.buffer->name,
+                                use_name(u.use));
         }
-        if (!barriers.empty()) {
+        described_.push_back(std::move(line));
+        const PassBarriers barriers = derive_barriers(pass.uses, pass.buffers);
+        if (!barriers.images.empty() || !barriers.buffers.empty()) {
             VkDependencyInfo dep{};
             dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-            dep.imageMemoryBarrierCount = static_cast<std::uint32_t>(barriers.size());
-            dep.pImageMemoryBarriers = barriers.data();
+            dep.imageMemoryBarrierCount = static_cast<std::uint32_t>(barriers.images.size());
+            dep.pImageMemoryBarriers = barriers.images.data();
+            dep.bufferMemoryBarrierCount = static_cast<std::uint32_t>(barriers.buffers.size());
+            dep.pBufferMemoryBarriers = barriers.buffers.data();
             vkCmdPipelineBarrier2(cmd, &dep);
         }
         const bool timed = queries_ != VK_NULL_HANDLE && p < count;
         if (timed) {
             vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, queries_,
-                                 slot_ * kMaxPasses * 2 + p * 2);
+                                 slot_ * capacity_ * 2 + p * 2);
         }
         const bool label = vkCmdBeginDebugUtilsLabelEXT != nullptr;
         if (label) {
@@ -211,7 +348,7 @@ void RenderGraph::execute(VkCommandBuffer cmd) {
         }
         if (timed) {
             vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, queries_,
-                                 slot_ * kMaxPasses * 2 + p * 2 + 1);
+                                 slot_ * capacity_ * 2 + p * 2 + 1);
         }
         if (p < count) {
             slot_names_[slot_].push_back(pass.name);
@@ -233,6 +370,23 @@ std::string_view use_name(Use use) noexcept {
         case Use::TransferSrc: return "copy from";
         case Use::TransferDst: return "copy to";
         case Use::Present: return "present";
+    }
+    return "?";
+}
+
+std::string_view use_name(BufferUse use) noexcept {
+    switch (use) {
+        case BufferUse::TransferSrc: return "copy from";
+        case BufferUse::TransferDst: return "copy to";
+        case BufferUse::Vertex: return "vertices";
+        case BufferUse::Index: return "indices";
+        case BufferUse::Uniform: return "uniform";
+        case BufferUse::StorageReadGraphics: return "storage read";
+        case BufferUse::StorageReadCompute: return "storage read, compute";
+        case BufferUse::StorageWriteCompute: return "storage write";
+        case BufferUse::StorageReadWriteCompute: return "storage read/write";
+        case BufferUse::StorageReadAll: return "read by all shaders";
+        case BufferUse::HostRead: return "host read";
     }
     return "?";
 }

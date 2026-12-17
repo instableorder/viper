@@ -17,6 +17,7 @@
 #include <viper/input/controls.hpp>
 #include <viper/sim/command.hpp>
 #include <viper/sim/ecs.hpp>
+#include <viper/sim/presentation.hpp>
 #include <viper/sim/vec.hpp>
 #include <viper/sim/world.hpp>
 
@@ -25,6 +26,7 @@
 #include <filesystem>
 #include <memory>
 #include <string_view>
+#include <vector>
 
 namespace viper::flight {
 
@@ -146,6 +148,11 @@ struct Spawn {
     double wind_kt = 0.0;
 };
 
+// Entity kinds in the published presentation list (sim::EntityPose::kind).
+namespace kind {
+inline constexpr std::uint32_t kF16 = 1;
+}  // namespace kind
+
 // What the HUD and overlay read about the jet (presentation, DR-02).
 struct JetView {
     sim::Vec3 ecef{};
@@ -189,7 +196,10 @@ public:
         atm_.geoid_undulation = geoid_undulation;
     }
 
+    // The player's own data (cockpit, HUD) and every entity to show, for
+    // the presentation buffer.
     [[nodiscard]] JetView view(const sim::World& world) const;
+    [[nodiscard]] std::vector<sim::EntityPose> entities(const sim::World& world) const;
     [[nodiscard]] const fm::F16& jet() const noexcept { return *jet_; }
 
 private:

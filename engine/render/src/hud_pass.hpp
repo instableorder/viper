@@ -7,9 +7,13 @@
 // the combiner glass: the glass writes coverage into the scene target's
 // alpha, so the canopy frame, the glareshield or anything else in front of
 // the combiner hides them, per view.
+//
+// A feature (feature.hpp, kHud) drawn on outputs, for the main view only:
+// it reads the main view's target (set_source).
 #pragma once
 
 #include "context.hpp"
+#include "feature.hpp"
 #include "view_target.hpp"
 
 #include <viper/render/math.hpp>
@@ -21,35 +25,36 @@
 
 namespace viper::render {
 
-class HudPass {
+class HudPass final : public Feature {
 public:
     static constexpr std::uint32_t kMaxSegments = 16384;
 
     explicit HudPass(RenderContext& ctx);
-    HudPass(const HudPass&) = delete;
-    HudPass& operator=(const HudPass&) = delete;
-    HudPass(HudPass&&) = delete;
-    HudPass& operator=(HudPass&&) = delete;
-    ~HudPass();
+    ~HudPass() override;
 
     [[nodiscard]] bool ok() const noexcept { return ok_; }
 
+    [[nodiscard]] std::string_view name() const override { return "hud"; }
+    [[nodiscard]] FeatureMask bit() const override { return features::kHud; }
     // Copy this frame's segments into the frame slot's buffer.
-    void update(std::uint32_t slot, std::span<const std::pair<float3, float3>> segments);
+    void extract(const Scene& scene, std::span<const CullView> cull, std::uint32_t slot) override;
+    // Draw the view's HUD onto the output, lines about as wide in angle as
+    // on a 1080p monitor's 70 degrees.
+    void add_output_passes(OutputContext& out) override;
     // Read the combiner mask from this target from now on (only when no
     // frame in flight still reads the old one).
     void set_source(const ViewTarget& target);
     // Pipeline for an output format (kept with those made before: the
     // window and the headset may differ).
     // False (logged) if a pipeline cannot be built.
-    [[nodiscard]] bool create_pipelines(VkFormat output_format);
+    [[nodiscard]] bool create_output_pipelines(VkFormat output_format) override;
 
-    // Draw view `view`'s HUD onto `output`, lines `line_px` pixels wide.
+private:
+    // Draw camera `view`'s HUD onto `output`, lines `line_px` pixels wide.
     void add_pass(RenderGraph& graph, VkDescriptorSet frame_set, std::uint32_t slot,
                   ViewTarget& source, std::uint32_t view, Image& output, VkExtent2D output_extent,
                   float line_px);
 
-private:
     RenderContext& ctx_;
     bool ok_ = false;
     std::array<Buffer, kFramesInFlight> segments_{};
