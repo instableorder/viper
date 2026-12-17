@@ -11,15 +11,20 @@ add_executable(viper_unit_tests
   unit/test_math.cpp
   unit/test_platform.cpp
   unit/test_presentation.cpp
-  unit/test_render_graph.cpp
   unit/test_terrain.cpp
   unit/test_tick.cpp
   unit/test_world.cpp)
 target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::input
-  viper::flight viper::hud viper::testbed viper::platform viper::render)
+  viper::flight viper::hud viper::testbed viper::platform)
 target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data"
   VIPER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 viper_target(viper_unit_tests)
+if(TARGET viper::render)
+  # The render-graph tests need the renderer, which a build with
+  # VIPER_WITH_WINDOW=OFF (no SDL or Vulkan) does not have.
+  target_sources(viper_unit_tests PRIVATE unit/test_render_graph.cpp)
+  target_link_libraries(viper_unit_tests PRIVATE viper::render)
+endif()
 add_test(NAME unit COMMAND viper_unit_tests)
 
 # --- Determinism replay ------------------------------------------------------
@@ -89,6 +94,18 @@ if(Python3_FOUND)
   add_test(NAME fm_provenance
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/check_fm_provenance.py ${PROJECT_SOURCE_DIR}/data/fm)
 endif()
+
+# --- Flight-model validation against public anchors ----------------------------
+# One row per public number in fm/validation/anchors.csv. Known gaps are
+# reported and fail only when they grow (tests/fm/README.md).
+add_executable(viper_fm_validation fm/fm_validation.cpp)
+target_link_libraries(viper_fm_validation PRIVATE viper::fm)
+target_compile_definitions(viper_fm_validation PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+viper_target(viper_fm_validation)
+add_test(NAME fm_validation
+  COMMAND viper_fm_validation ${CMAKE_CURRENT_SOURCE_DIR}/fm/validation/anchors.csv
+          --report ${CMAKE_BINARY_DIR}/fm/validation.md)
+set_tests_properties(fm_validation PROPERTIES TIMEOUT 600)
 
 # --- Terrain (M4) ---------------------------------------------------------------
 # viper_terrain inspects a baked theatre, times the queries and runs the
