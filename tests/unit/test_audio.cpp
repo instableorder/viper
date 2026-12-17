@@ -57,8 +57,7 @@ std::vector<float> render_steady(const sound::CockpitInput& in, double seconds,
 sound::CockpitTuning only(std::initializer_list<std::string_view> keep) {
     sound::CockpitTuning t;
     sound::CockpitTuning::visit(t, [&](std::string_view n, float& f, float, float) {
-        const bool level =
-            n.ends_with("_db") && n != "master_db" && n != "roar_idle_db" && n != "helmet_hf_db";
+        const bool level = n.ends_with("_db") && n != "master_db" && n != "roar_idle_db";
         if (level && std::find(keep.begin(), keep.end(), n) == keep.end()) {
             f = -80.0F;
         }
@@ -248,12 +247,27 @@ VIPER_TEST("sound: cockpit sound follows engine power, airspeed and the helmet")
     const double air_fast = rms(render_steady(fast, 1.0, air));
     CHECK(db(air_fast) > db(air_slow) + 15.0);
 
-    // The helmet takes out highs, not lows.
+    // The helmet filter follows the published HGU-55/P attenuation, less the
+    // even 10.8 dB at the bottom, within 1.5 dB at every octave band.
+    for (std::size_t i = 0; i < sound::kHelmetBandHz.size(); ++i) {
+        const double want = 10.8 - static_cast<double>(sound::kHelmetAttenuationDb[i]);
+        const double got = sound::helmet_response_db(static_cast<double>(sound::kHelmetBandHz[i]));
+        CHECK(std::abs(got - want) < 1.5);
+    }
+    CHECK(std::abs(sound::helmet_response_db(1000.0, 0.0)) < 0.01);
+
+    // In the rendered sound it takes out highs, not lows.
     sound::CockpitTuning bare;
     bare.helmet = 0.0F;
     const auto s_bare = render_steady(fast, 1.0, bare);
     const auto s_helm = render_steady(fast, 1.0);
-    CHECK(db(rms(s_bare, 4000.0)) > db(rms(s_helm, 4000.0)) + 10.0);
+    // (The highs are measured on the ECS hiss alone: in the full mix the lows
+    // leak through the measuring band-pass.)
+    sound::CockpitTuning hiss = only({"ecs_db"});
+    const auto h_helm = render_steady(fast, 1.0, hiss);
+    hiss.helmet = 0.0F;
+    const auto h_bare = render_steady(fast, 1.0, hiss);
+    CHECK(db(rms(h_bare, 4000.0, 8.0)) > db(rms(h_helm, 4000.0, 8.0)) + 25.0);
     CHECK(std::abs(db(rms(s_bare, 100.0)) - db(rms(s_helm, 100.0))) < 2.0);
 }
 

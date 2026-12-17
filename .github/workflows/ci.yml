@@ -66,7 +66,9 @@ jobs:
           # Mesa 25 names the lavapipe manifest lvp_icd.json (older: lvp_icd.x86_64.json).
           export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
           echo "Vulkan driver manifest: $VK_ICD_FILENAMES"
-          xvfb-run -a -s "-screen 0 1920x1080x24" \
+          # No sound card: SDL's dummy audio driver still runs the audio
+          # thread, so the self-test checks that sound is rendered (exit 6).
+          SDL_AUDIO_DRIVER=dummy xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/apps/viper --self-test --validation --video-driver x11 \
             --log-dir build/${{ matrix.preset }}/logs
       - name: Screenshots (lavapipe, test theatre)

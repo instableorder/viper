@@ -27,7 +27,8 @@
 //     --paused             start with the sim clock paused (repeatable screenshots)
 //     --self-test          toggle fullscreen, resize, use the console, then quit;
 //                          exit code 3 if any validation message was seen,
-//                          5 if the renderer stopped (a pipeline could not be built)
+//                          5 if the renderer stopped (a pipeline could not be built),
+//                          6 if an audio device opened but never played
 //     --log-dir DIR, --log-level LEVEL   as viper_headless
 //   Rendering (M5):
 //     --theatre DIR        baked theatre (default: $VIPER_THEATRE, else
@@ -50,11 +51,20 @@
 //     --vr                 VR through OpenXR (SteamVR, Monado): the headset shows the
 //                          cockpit, the window mirrors the left eye; keypad 5 recentres
 //     --menu               show the main menu (RmlUi product UI spike; Esc toggles it)
+//   Sound (plan B; flight world):
+//     --no-sound           no audio device, no sound
+//     --audio-device NAME  play on the device whose name contains NAME (default:
+//                          the system default; the log lists the devices if none match)
+//     --volume DB          master volume in dB (default 0)
+//     --sound-tuning FILE  cockpit sound tuning (default: <config dir>/sound.txt,
+//                          written by the F4 panel's Save)
+//     --sound-bench        open the sound panel with the bench on: sliders drive
+//                          the cockpit sound instead of the jet
 //     --screenshot FILE    write a PNG once the terrain has loaded (or after
 //                          --screenshot-after S, default 4 s, at the latest
 //                          three times that), then quit
 //
-// Keys: ` or F1 console, F11 or Alt+Enter fullscreen, F3 overlay, F12
+// Keys: ` or F1 console, F11 or Alt+Enter fullscreen, F3 overlay, F4 sound panel, F12
 // screenshot (to the log directory), right mouse drag to look around, wheel
 // to zoom, keypad 4/6/8/2 to slew the head, keypad 5 to centre. Flight world: the
 // bindings (defaults: arrows stick, Z/X rudder, Page Up/Down throttle, G gear,
@@ -67,8 +77,11 @@
 //   viper_headless --world flight --replay FILE
 #include "binding_screen.hpp"
 #include "opentrack.hpp"
+#include "sound_panel.hpp"
 #include "view.hpp"
 
+#include <viper/audio/device.hpp>
+#include <viper/audio/mixer.hpp>
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/flight/acmi.hpp>
@@ -86,6 +99,7 @@
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/sun.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/sound/cockpit_sound.hpp>
 #include <viper/terrain/service.hpp>
 #include <viper/terrain/theatre.hpp>
 #include <viper/testbed/testbed.hpp>
@@ -157,6 +171,12 @@ struct Options {
     bool menu = false;
     std::string screenshot;
     double screenshot_after = 4.0;
+    // Sound.
+    bool no_sound = false;
+    std::string audio_device;
+    double volume_db = 0.0;
+    std::string sound_tuning;
+    bool sound_bench = false;
 };
 
 // "a,b,c,..." into exactly N numbers.
@@ -268,6 +288,16 @@ std::optional<Options> parse_args(int argc, char** argv) {
             const auto v = viper::render::parse_debug_view(value());
             ok = v.has_value();
             o.debug_view = v.value_or(o.debug_view);
+        } else if (a == "--no-sound") {
+            o.no_sound = true;
+        } else if (a == "--audio-device") {
+            o.audio_device = value();
+        } else if (a == "--volume") {
+            ok = parse_number(value(), o.volume_db) && o.volume_db >= -60.0 && o.volume_db <= 12.0;
+        } else if (a == "--sound-tuning") {
+            o.sound_tuning = value();
+        } else if (a == "--sound-bench") {
+            o.sound_bench = true;
         } else if (a == "--paused") {
             o.paused = true;
         } else if (a == "--msaa") {
@@ -615,6 +645,31 @@ int main(int argc, char** argv) {
         attached_generation = devices->generation();
     }
 
+    // Sound (plan B): the cockpit sound fed by the sim thread through a
+    // lock-free mailbox, mixed and played on SDL's audio thread. Declared
+    // after the window (SDL) and before the sim thread, so the device stops
+    // before the sound it plays and the sim thread before the sound it feeds.
+    std::unique_ptr<viper::sound::CockpitSound> cockpit_sound;
+    std::unique_ptr<viper::audio::Mixer> mixer;
+    std::unique_ptr<viper::audio::Device> audio_device;
+    std::unique_ptr<viper::app::SoundPanel> sound_panel;
+    if (game && !o.no_sound) {
+        cockpit_sound = std::make_unique<viper::sound::CockpitSound>();
+        mixer = std::make_unique<viper::audio::Mixer>();
+        mixer->add(*cockpit_sound);
+        mixer->set_volume(viper::audio::db_to_gain(static_cast<float>(o.volume_db)));
+        audio_device = std::make_unique<viper::audio::Device>(
+            *mixer, viper::audio::Device::Options{.name = o.audio_device});
+        sound_panel = std::make_unique<viper::app::SoundPanel>(
+            *cockpit_sound, *mixer, *audio_device,
+            o.sound_tuning.empty() ? platform::config_dir() / "sound.txt"
+                                   : std::filesystem::path{o.sound_tuning});
+        sound_panel->load();
+        if (o.sound_bench) {
+            sound_panel->open_bench();
+        }
+    }
+
     // The product UI (RmlUi, Plan F): the main menu, for now a spike shown
     // with --menu. Declared after the renderer: it goes first.
     std::unique_ptr<viper::ui::Ui> menu;
@@ -937,6 +992,9 @@ int main(int argc, char** argv) {
             if (game) {
                 const flight::JetView v = game->view(world);
                 jet.publish(world.tick(), {game->entities(world), v});
+                if (cockpit_sound) {
+                    cockpit_sound->submit(viper::sound::cockpit_input(v));
+                }
                 if (acmi && (world.tick() - acmi_start) %
                                     (sim::kBaseRateHz / flight::AcmiWriter::kRateHz) ==
                                 0) {
@@ -1044,6 +1102,10 @@ int main(int argc, char** argv) {
                         }
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F3) {
                         ui.toggle_overlay();
+                    } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F4) {
+                        if (sound_panel) {
+                            sound_panel->toggle();
+                        }
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F12) {
                         const std::filesystem::path shot =
                             session.log_path().parent_path() /
@@ -1122,6 +1184,9 @@ int main(int argc, char** argv) {
                 case TestStep::Bindings:
                     if (binding_screen) {
                         binding_screen->toggle();
+                    }
+                    if (sound_panel) {
+                        sound_panel->open_bench();  // drawn until the end of the test
                     }
                     (void)console.execute(std::format("render msaa {}", o.msaa));
                     (void)console.execute("render view depth");
@@ -1231,6 +1296,9 @@ int main(int argc, char** argv) {
             }
             const sim::Tick tick = world.tick();
             const bool paused = clock.paused();
+            if (mixer) {
+                mixer->set_active(!paused);  // the sound fades out while paused
+            }
             const double time_scale = clock.time_scale();
             const OverlayStats shown = stats;
             const LatencyStats lat = latency;
@@ -1392,6 +1460,9 @@ int main(int argc, char** argv) {
             if (binding_screen) {
                 binding_screen->draw(frame);
             }
+            if (sound_panel) {
+                sound_panel->draw();
+            }
             lock.unlock();
             if (menu) {
                 const auto h = static_cast<float>(renderer->height());
@@ -1463,6 +1534,18 @@ int main(int argc, char** argv) {
                    frames, world.tick(), renderer->swapchain_rebuilds(),
                    renderer->pipeline_builds(), warnings, errors, world.state_hash());
     binding_screen.reset();
+    if (audio_device && audio_device->ok()) {
+        const viper::audio::Mixer::Meter am = mixer->meter();
+        VIPER_LOG_INFO("audio", "{} callbacks, {:.1f} s of sound rendered",
+                       audio_device->callbacks(),
+                       static_cast<double>(am.frames) / viper::audio::kSampleRate);
+        if (o.self_test && audio_device->callbacks() == 0) {
+            VIPER_LOG_ERROR("selftest", "FAILED: the audio device never asked for sound");
+            return 6;
+        }
+    }
+    sound_panel.reset();
+    audio_device.reset();  // stop the audio thread first
     const bool renderer_shot_pending = renderer->screenshot_pending();
     xr_session.reset();  // before the renderer and the device it draws with
     menu.reset();        // RmlUi releases its textures through the renderer
