@@ -1,0 +1,9 @@
+# aeroelastic_alpha0: shift of the zero-lift angle of attack (deg) with dynamic pressure, applied to the normal-force lookup of the NASA TP-1538 data (https://ntrs.nasa.gov/citations/19800005879), which is from a rigid low-speed wind-tunnel model. Fitted to public level-flight angle-of-attack data: AFFTC-TIM-10-02 pacer calibration, F-16D 87-0391 with two 370 gal tanks (DTIC ADA536406, distribution A, https://apps.dtic.mil/sti/citations/ADA536406), table B-7, lowest angle of attack per Mach number (lowest test altitude, 2,300 ft): M0.5 4.3, M0.6 3.0, M0.8 1.9, M0.85 1.8, M0.9 1.8 deg, against 2.7, 1.4, 0.0, -0.2, -0.3 deg from the unshifted model at 12.2 t. About a third of the gap at M0.5 and a tenth at M0.9 is taken to be the heavier test aircraft (assumed 14 to 15 t); the rest is this table. The cause is not established (wing twist under load, tip missiles and stores, transonic effects are candidates); the shift is a fit, to be replaced when the Mach effects are redone from NASA TP-3355
+qbar_kpa,value,status,basis
+0,0.0,estimated,rigid low-speed data unchanged at rest
+5,0.2,estimated,"approach speeds: small, keeps the 11 deg approach anchors"
+10,0.4,estimated,high-altitude points of table B-7 are matched by weight alone within their scatter
+20,0.85,estimated,"M0.5 to M0.6 at 2,300 ft: gap 1.6 deg, about 0.6 deg of it weight"
+40,1.6,estimated,"M0.8 at 2,300 ft: gap 1.9 deg, about 0.25 deg of it weight"
+55,1.9,estimated,"M0.9 at 2,300 ft: gap 2.1 deg, about 0.2 deg of it weight"
+75,2.0,estimated,"supersonic low ends of table B-7 (1.7 to 2.1 deg) suggest no further growth"

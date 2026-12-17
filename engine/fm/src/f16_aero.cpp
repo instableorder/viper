@@ -104,6 +104,7 @@ F16Aero::F16Aero(const std::filesystem::path& data_fm) {
         cm_ds_.t.push_back(t1("CM_ds_dh" + dh_name(d)));
     }
     mach_cz_ = load_table1(est / "mach_cz_ratio.csv");
+    alpha0_shift_ = load_table1(est / "aeroelastic_alpha0.csv");
     mach_cx0_ = load_table1(est / "mach_cx0.csv");
     mach_xac_ = load_table1(est / "mach_xac.csv");
     mach_cdi_ = load_table1(est / "mach_cdi.csv");
@@ -138,8 +139,14 @@ AeroCoefficients F16Aero::evaluate(const AeroInput& in) const noexcept {
            cq * (cxq_(a) + cxq_lef_(a) * lef);
 
     // Z axis
-    const double cz0 = cz_.at_zero(a, b);
-    double cz_static = cz_(a, b, dh) + (cz_lef_(a, b) - cz0) * lef + cz_sb_(a) * sb_cz_factor_ * sb;
+    // The rigid low-speed tunnel model makes its lift at a lower angle of
+    // attack than the aircraft does at speed (estimated, aeroelastic_alpha0.csv,
+    // fitted to public flight-test angle-of-attack data): the normal force is
+    // read at an angle of attack reduced by a shift that grows with qbar.
+    const double az = a - alpha0_shift_(in.qbar / 1000.0);
+    const double cz0 = cz_.at_zero(az, b);
+    double cz_static =
+        cz_(az, b, dh) + (cz_lef_(az, b) - cz0) * lef + cz_sb_(a) * sb_cz_factor_ * sb;
     // Mach (DR-07, estimated): lift-curve ratio on the static part, wave drag.
     const double kz = mach_cz_(in.mach);
     cz_static *= kz;

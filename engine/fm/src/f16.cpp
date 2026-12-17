@@ -167,6 +167,7 @@ F16::Forces F16::forces(const BodyState& s, const Mass& m, const Controls& c,
     in.beta_deg = ad.beta * kDeg;
     in.airspeed = ad.tas;
     in.mach = ad.mach;
+    in.qbar = ad.qbar;
     in.p = w_rel.x;
     in.q = w_rel.y;
     in.r = w_rel.z;
@@ -408,6 +409,7 @@ bool F16::place_in_air(double lat, double lon, double altitude, double heading, 
         in.alpha_deg = alpha;
         in.airspeed = tas;
         in.mach = mach;
+        in.qbar = qbar;
         in.dh_deg = dh;
         in.dlef_deg = flcs_.lef_steady(alpha, qbar, air.pressure);
         in.dtef_deg = flcs_.tef_command(qbar, air.pressure, false);

@@ -385,6 +385,25 @@ VIPER_TEST("fm: flap schedules") {
     CHECK(flcs.lef_min(fm::isa(6000.0, 0.0).pressure) == -2.0);
 }
 
+// Level-flight angle of attack at high speed. Public anchor: AFFTC-TIM-10-02
+// pacer calibration (DTIC ADA536406) table B-7, F-16D with two wing tanks at
+// 2,300 ft: 3.0 deg at Mach 0.6, 1.9 at 0.8, 1.8 at 0.9. Viper flies clean and
+// lighter here, so it should sit a little below those, and well above zero:
+// the flight path marker stays below the gun cross.
+VIPER_TEST("fm: level-flight angle of attack at high speed") {
+    struct Point {
+        double mach, lo, hi;
+    };
+    for (const Point k : {Point{0.6, 2.0, 3.0}, Point{0.8, 1.3, 1.9}, Point{0.9, 1.2, 1.8}}) {
+        Flight f;
+        const double tas = k.mach * fm::isa(701.0, 0.0).sound_speed;
+        CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 701.0, 0.0, tas, f.atm, 1.0));
+        f.sync();
+        std::printf("  Mach %.1f at 2,300 ft, full fuel: alpha %.2f deg\n", k.mach, f.fd.alpha_deg);
+        CHECK(f.fd.alpha_deg > k.lo && f.fd.alpha_deg < k.hi);
+    }
+}
+
 VIPER_TEST("fm: fuel burn moves the CG") {
     Flight f;
     CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 3000.0, 0.0, 200.0, f.atm, 1.0));
