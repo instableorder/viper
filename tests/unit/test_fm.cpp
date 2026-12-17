@@ -108,6 +108,40 @@ VIPER_TEST("fm: trimmed flight holds trim (sea level)") {
 // Supersonic, where schedule F2 turns the angle-of-attack feedback around
 // (the airframe is stable there): trimmed flight stays trimmed, and a stick
 // pulse dies out.
+// The gain schedules read from the thesis diagram against the values printed
+// in table 7 of NASA CR-172354 (F-16A, sea level, Mach 0.6, 0.9 and 1.2).
+VIPER_TEST("fm: gain schedules match NASA CR-172354 table 7") {
+    const auto data = fm::F16Data::load(data_fm());
+    const fm::F16FlcsData& k = *data->flcs;
+    struct Row {
+        double mach, f2, f3, f7, f8, f10;
+    };
+    const Row rows[] = {{0.6, 0.50, 0.728, 0.0934, 0.50, 0.25},
+                        {0.9, 0.322, 0.3395, 0.5446, 0.50, 0.25},
+                        {1.2, -0.536, 0.0835, 1.0, 0.50, 0.50}};
+    const double ps = fm::isa(0.0, 0.0).pressure;
+    for (const Row& r : rows) {
+        const double m2 = r.mach * r.mach;
+        // Impact pressure over static pressure: isentropic below Mach 1,
+        // Rayleigh pitot formula above (computed by repeated products).
+        double ratio = 0.0;
+        if (r.mach <= 1.0) {
+            const double b = 1.0 + 0.2 * m2;
+            ratio = b * b * b * std::sqrt(b) - 1.0;
+        } else {
+            const double a = 1.2 * m2;
+            const double c = 6.0 / (7.0 * m2 - 1.0);
+            ratio = a * a * a * std::sqrt(a) * c * c * std::sqrt(c) - 1.0;
+        }
+        const double qc_psf = ratio * ps / 47.880259;
+        CHECK(near(k.static_gain(ratio), r.f2, 0.02));
+        CHECK(near(k.pitch_loop_gain(qc_psf), r.f3, 0.02));
+        CHECK(near(k.turn_coordination(ratio), r.f7, 0.02));
+        CHECK(near(k.yaw_gain(ratio), r.f8, 0.005));
+        CHECK(near(k.roll_tail_ratio(ratio), r.f10, 0.005));
+    }
+}
+
 VIPER_TEST("fm: trimmed flight holds trim (Mach 1.4)") {
     Flight f;
     const double tas = 1.4 * fm::isa(11000.0, 0.0).sound_speed;
