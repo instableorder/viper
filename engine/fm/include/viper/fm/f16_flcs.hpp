@@ -137,11 +137,12 @@ public:
     void set_roll_feedforward(bool on) noexcept { roll_ff_on_ = on; }
     // Off: no F-16A/B roll command limit, as in system A of TP-1538.
     void set_roll_limit(bool on) noexcept { roll_limit_on_ = on; }
-    // On (default): the tail and rudder servoactuators and the flaperon
+    // On (default): the tail servoactuators and the flaperon
     // crossover of the digital system (Kassan 1987 figure 3.5). Off: the
     // first-order actuators of NASA TP-1538 and no crossover.
     void set_digital_servos(bool on) noexcept;
-    // Also the software rate limits and the full flaperon servoactuators
+    // Also the software rate limits and the full flaperon and rudder
+    // servoactuators
     // (off until the digital roll and yaw laws are in, see f16_flcs.cpp).
     void set_full_output_stage(bool on) noexcept;
     [[nodiscard]] double alpha_filtered() const noexcept { return alpha_f_.output(); }

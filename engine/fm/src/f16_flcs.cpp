@@ -192,10 +192,11 @@ F16Flcs::F16Flcs(std::shared_ptr<const F16FlcsData> data, double dt)
 }
 
 // Not yet on by default (set_full_output_stage): the software rate limits
-// and the fast stages of the flaperon servoactuators. With the control laws
-// of NASA TP-1538 they upset the roll and yaw loops of this model (limit
-// cycles at high speed), so they come in with the roll and yaw laws of the
-// same drawings.
+// and the fast stages of the flaperon and rudder servoactuators. With the
+// control laws of NASA TP-1538 they upset the roll and yaw loops of this
+// model (limit cycles at high speed; with the rudder stages alone the yaw
+// loop diverges for some seconds at Mach 1.6), so they come in with the roll
+// and yaw laws of the same drawings.
 void F16Flcs::set_full_output_stage(bool on) noexcept {
     full_output_stage_ = on;
     set_digital_servos(digital_servos_);
@@ -204,8 +205,8 @@ void F16Flcs::set_full_output_stage(bool on) noexcept {
 void F16Flcs::set_digital_servos(bool on) noexcept {
     digital_servos_ = on;
     const bool all = on && full_output_stage_;
-    stab_left_.full = stab_right_.full = rudder_.full = on;
-    flaperon_a_.full = flaperon_b_.full = all;
+    stab_left_.full = stab_right_.full = on;
+    flaperon_a_.full = flaperon_b_.full = rudder_.full = all;
     stab_left_.software_rate = stab_right_.software_rate = all ? d_->srl_tail : 0.0;
     flaperon_a_.software_rate = flaperon_b_.software_rate = all ? d_->srl_flaperon : 0.0;
     rudder_.software_rate = all ? d_->srl_rudder : 0.0;
