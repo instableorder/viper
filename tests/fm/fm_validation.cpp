@@ -133,7 +133,8 @@ double max_mach(double alt) {
     Flight f;
     const double a = fm::isa(alt, 0.0).sound_speed;
     double best = 0.0;
-    for (double m = 0.6; m <= 3.0; m += 0.01) {
+    for (int i = 60; i <= 300; ++i) {
+        const double m = 0.01 * i;
         if (f.place(alt, m * a, 0.5)) {
             best = m;
         }
@@ -146,8 +147,8 @@ double ceiling() {
     Flight f;
     auto flies = [&](double alt) {
         const double a = fm::isa(alt, 0.0).sound_speed;
-        for (double m = 0.6; m <= 2.6; m += 0.05) {
-            if (f.place(alt, m * a, 0.5)) {
+        for (int i = 12; i <= 52; ++i) {
+            if (f.place(alt, 0.05 * i * a, 0.5)) {
                 return true;
             }
         }
