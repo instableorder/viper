@@ -27,6 +27,7 @@ scan, so small digits are often doubtful. Rules for this folder:
 | File | Drawing | PDF pages |
 | --- | --- | --- |
 | `dfcs_mixer_actuators.csv` | 16DFCS5007 control surface mixer, integrated servoactuators, leading-edge flap drive | 48, 49 |
+| `dfcs_roll.csv` | 16DFCS5005 lateral-directional control and 16DFCS5006 its gain functions (so far: roll command prefilter N25, CAT III roll limit) | 44 to 47 |
 
 Open readings in the mixer drawing: the rate limits of the horizontal tail
 (50 or 60 deg/s) and flaperon (possibly 52 deg/s) servoactuators, and the

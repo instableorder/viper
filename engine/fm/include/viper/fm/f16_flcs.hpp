@@ -119,6 +119,8 @@ struct F16FlcsData {
     double servo_pole_1 = 0.0, servo_pole_2 = 0.0, servo_wn = 0.0, servo_zeta = 0.0;
     double srl_tail = 0.0, srl_flaperon = 0.0, srl_rudder = 0.0;
     double flaperon_cross_threshold = 0.0;
+    // Roll non-linear prefilter N25 (kassan1987/dfcs_roll.csv)
+    double roll_prefilter_in = 0.0, roll_prefilter_out = 0.0, roll_prefilter_threshold = 0.0;
     double pedal_fade_start = 0.0, pedal_fade_end = 1.0;
 };
 
@@ -141,6 +143,10 @@ public:
     // crossover of the digital system (Kassan 1987 figure 3.5). Off: the
     // first-order actuators of NASA TP-1538 and no crossover.
     void set_digital_servos(bool on) noexcept;
+    // On (default): the non-linear roll command prefilter of the production
+    // jets (N25: 2.5 rad/s for stick inputs away from neutral, 5 rad/s
+    // otherwise). Off: the 10 rad/s command filter of NASA TP-1538.
+    void set_roll_prefilter(bool on) noexcept { roll_prefilter_on_ = on; }
     // Also the software rate limits and the full flaperon servoactuators
     // (off until the digital roll and yaw laws are in, see f16_flcs.cpp).
     void set_full_output_stage(bool on) noexcept;
@@ -199,6 +205,8 @@ public:
         v("flcs", "on_ground", self.on_ground_);
         v("flcs", "roll_feedforward_on", self.roll_ff_on_);
         v("flcs", "roll_limit_on", self.roll_limit_on_);
+        v("flcs", "roll_prefilter_on", self.roll_prefilter_on_);
+        v("flcs", "roll_prefilter", self.roll_prefilter_);
         v("flcs", "digital_servos", self.digital_servos_);
         v("flcs", "full_output_stage", self.full_output_stage_);
         Servo::visit_state(self.stab_left_, "servo.stab_left", "servo.stab_left.fast1",
@@ -237,6 +245,8 @@ private:
     Tf2 p_lead_;
     bool roll_ff_on_ = true;
     bool roll_limit_on_ = true;
+    bool roll_prefilter_on_ = true;
+    double roll_prefilter_ = 0.0;  // output of the N25 prefilter, deg/s
     // Yaw
     Tf1 pedal_lag_, r_lag_, yaw_lead_, yaw_washout_;
     // Leading-edge flap
