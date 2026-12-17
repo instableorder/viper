@@ -174,7 +174,8 @@ VIPER_TEST("fm: roll rate vs TP-1538 figure 25") {
         CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 9144.0, 0.0, tas, f.atm, 0.5));
         f.jet.set_roll_feedforward(false);  // system A exactly as published:
         f.jet.set_roll_limit(false);        // no feed-forward, no F-16A/B roll limit,
-        f.jet.set_digital_servos(false);    // first-order actuators
+        f.jet.set_digital_servos(false);    // first-order actuators,
+        f.jet.set_roll_prefilter(false);    // 10 rad/s command filter
         f.c.gear_down = false;
         f.c.throttle = f.jet.trim_throttle();
         f.c.roll = 1.0;
@@ -250,6 +251,44 @@ VIPER_TEST("fm: full-stick roll rate") {
                     k.alt, pmax);
         CHECK(near(pmax, 324.0, 0.1 * 324.0));
     }
+}
+
+// Roll stop: with the non-linear command prefilter (2.5 rad/s for stick
+// inputs away from neutral, 5 rad/s when the stick returns; Kassan 1987
+// figure 3.4, Dykhoff 1989 section 2.2.2.2) the roll rate after releasing a
+// full-stick roll is gone in under 3/4 s (Dykhoff 1989 section 3.5.1.3) and
+// does not reverse. The 10 rad/s filter of NASA TP-1538 stops faster.
+VIPER_TEST("fm: roll stop after stick release") {
+    double t10[2] = {0.0, 0.0};
+    for (int mode = 0; mode < 2; ++mode) {
+        Flight f;
+        CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 3000.0, 0.0, 400.0 * kKt, f.atm, 0.5));
+        f.jet.set_roll_prefilter(mode == 1);
+        f.c.gear_down = false;
+        f.c.throttle = f.jet.trim_throttle();
+        f.c.roll = 1.0;
+        for (int i = 0; i < 400 * 2; ++i) {
+            f.step();
+        }
+        const double p0 = f.fd.rates_dps.x;
+        f.c.roll = 0.0;
+        double p_min = p0;
+        for (int i = 1; i <= 400 * 3; ++i) {
+            f.step();
+            p_min = std::min(p_min, f.fd.rates_dps.x);
+            if (t10[mode] == 0.0 && f.fd.rates_dps.x < 0.1 * p0) {
+                t10[mode] = i * fm::F16::kStep;
+            }
+        }
+        std::printf("  %s: from %.0f deg/s to 10 %% in %.2f s, lowest rate %.1f deg/s\n",
+                    mode == 1 ? "non-linear prefilter" : "TP-1538 filter", p0, t10[mode], p_min);
+        CHECK(p0 > 250.0);
+        CHECK(t10[mode] > 0.0 && t10[mode] < 0.75);
+        if (mode == 1) {
+            CHECK(p_min > -3.0);
+        }
+    }
+    CHECK(t10[1] > t10[0] + 0.05);
 }
 
 // Engine tables from the cycle model (tools/fm_engine, DR-44): corrected

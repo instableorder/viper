@@ -129,6 +129,10 @@ F16FlcsData::F16FlcsData(const std::filesystem::path& data_fm) {
     srl_flaperon = constant(ka, "srl_flaperon");
     srl_rudder = constant(ka, "srl_rudder");
     flaperon_cross_threshold = constant(ka, "flaperon_cross_threshold");
+    const auto kr = load_constants(data_fm / "kassan1987" / "dfcs_roll.csv");
+    roll_prefilter_in = constant(kr, "roll_prefilter_in");
+    roll_prefilter_out = constant(kr, "roll_prefilter_out");
+    roll_prefilter_threshold = constant(kr, "roll_prefilter_threshold");
 }
 
 F16Flcs::F16Flcs(const std::filesystem::path& data_fm, double dt)
@@ -258,6 +262,7 @@ void F16Flcs::reset(const FlcsSensors& s, double dh_trim, bool gear_handle_down)
     an_lag_.reset(s.an_g - 1.0);
     roll_force_lag_.reset(0.0);
     roll_cmd_lag_.reset(0.0);
+    roll_prefilter_ = 0.0;
     roll_shape_pos_.reset(0.0);
     roll_shape_neg_.reset(0.0);
     p_lag_.reset(s.p_dps);
@@ -356,10 +361,24 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
                                  : d_->roll_gradient.y.back();
         const double p_cmd = std::clamp(
             d_->roll_gradient(roll_force_lag_.step(in.roll_force) / kNPerLb), -p_max, p_max);
-        const double y = roll_cmd_lag_.output();
-        const double shape_pos = std::max(0.0, roll_shape_pos_.step(std::max(0.0, y)));
-        const double shape_neg = std::min(0.0, roll_shape_neg_.step(std::min(0.0, y)));
-        const double y_new = roll_cmd_lag_.step(p_cmd - shape_pos - shape_neg);
+        double y_new = 0.0;
+        if (roll_prefilter_on_) {
+            // Non-linear prefilter N25/(s+N25) (Kassan 1987 figure 3.4,
+            // Dykhoff 1989 section 2.2.2.2): slow while the stick moves away
+            // from neutral above 20 deg/s, fast otherwise.
+            const double w = roll_prefilter_;
+            const bool away = std::abs(p_cmd) > std::abs(w) &&
+                              std::abs(w) > d_->roll_prefilter_threshold && p_cmd * w > 0.0;
+            const double k = (away ? d_->roll_prefilter_in : d_->roll_prefilter_out) * dt_;
+            roll_prefilter_ = w + k / (1.0 + k) * (p_cmd - w);
+            y_new = roll_prefilter_;
+        } else {
+            // NASA TP-1538 figure 64: 10/(s+10) with a shaping feedback.
+            const double y = roll_cmd_lag_.output();
+            const double shape_pos = std::max(0.0, roll_shape_pos_.step(std::max(0.0, y)));
+            const double shape_neg = std::min(0.0, roll_shape_neg_.step(std::min(0.0, y)));
+            y_new = roll_cmd_lag_.step(p_cmd - shape_pos - shape_neg);
+        }
         const double r_f = r_lag_.output();
         if (alpha_f < 29.0) {
             da_cmd = 0.12 * (p_fb - y_new - 1.67 * std::clamp(in.roll_trim, -40.0, 40.0));
