@@ -32,6 +32,23 @@ lef_min_alt_low,10000.0,ft,23,published,table X
 lef_min_alt_high,15000.0,ft,23,published,table X
 lef_ground,-2.0,deg,23,published,"table X note 2: with weight on wheels, or wheel speed above 60 kt and throttle at idle, the leading-edge flaps are fixed at -2 deg"
 lef_max,25.0,deg,23,published,table X: lower deflection limit 25 deg leading edge down
-roll_limit_slow,167.0,deg/s,18,published,maximum commanded roll rate with slow-flight gains (cruise 324 deg/s); not modelled yet
+roll_limit_cruise,324.0,deg/s,102,figure,"largest roll-rate command with cruise gains (""clean 324 deg/sec"" on the diagram; text printed page 17)"
+roll_limit_slow,167.0,deg/s,18,published,"roll-rate command limit with slow-flight gains, fixed (the switch of the roll command limit in its DN position)"
+roll_limit_qc_bias,219.3,lb/ft2,102,review,"roll limit reduction, first term: impact pressure qc below this value reduces the limit; read as 219.3 (about 254 kt). The text (printed page 18) says the limit is reduced below 170 kt equivalent airspeed, which would be 98 lb/ft2: the diagram reading is used, the difference is open"
+roll_limit_qc_gain,0.55,deg/s per lb/ft2,102,review,"gain on (219.3 - qc); read as -0.55 behind a one-sided dead zone"
+roll_limit_alpha_bias,15.0,deg,102,figure,"roll limit reduction, second term: angle of attack above 15 deg (text printed page 18)"
+roll_limit_alpha_gain,4.0,deg/s per deg,102,figure,gain on the angle of attack above the bias
+roll_limit_tail_bias,4.2,deg,102,review,"roll limit reduction, third term: horizontal tail command above this value, trailing edge down; read as 4.2 (the text says 5 degrees)"
+roll_limit_tail_gain,4.0,deg/s per deg,102,figure,gain on the horizontal tail command above the bias
+roll_limit_max_reduction,244.0,deg/s,102,figure,"the sum of the reductions is limited to 0..244 deg/s, so the lowest limit is 80 deg/s (text printed page 18)"
+roll_limit_stores_add,136.0,deg/s,102,figure,added to the reduction with the stores configuration switch in CAT III; not modelled yet (stores step)
+roll_stick_max,17.6,lb,17,published,"table VII: lateral stick force at the end of the roll command gradient; Viper maps full lateral stick to this force"
+roll_trim_range,66.7,deg/s,19,published,"table VIII: lateral trim range +-66.7 deg/s (40 x 1.67 in the diagram, as in NASA TP-1538)"
+flaperon_max_down,20.0,deg,16,published,"table VI: flaperon limit trailing edge down; the down-going flaperon stops here and the up-going one continues, so with the flaps at 20 deg only the up-going flaperon answers a roll command"
+flaperon_max_up,23.0,deg,16,published,table VI: flaperon limit trailing edge up
+pedal_fade_start,14.0,deg,19,published,angle of attack where the rudder pedal authority starts to fall (CAT III: 3 deg; not modelled yet)
+pedal_fade_end,26.0,deg,19,published,angle of attack where the rudder pedal authority reaches zero (CAT III: 15 deg)
+pedal_gradient,3.2,deg/lb,19,published,"rudder pedal gradient as printed in the text; not used: 30 deg of rudder at this gradient would be 9 lb of pedal force against the 110 lb pedal force for maximum command of table I, so the NASA TP-1538 pedal gradient stays"
+ari_off_wheel_speed,60.0,kt,21,published,the aileron-rudder interconnect is removed above this wheel speed (and above 29 deg angle of attack)
 stick_max_aft,25.0,lb,9,published,"table I: stick force for maximum command, aft (gear up and down); Viper maps full aft stick to this force in the slow-flight law"
 stick_max_fwd,17.0,lb,9,published,"table I: stick force for maximum command, forward; full forward stick in the slow-flight law"

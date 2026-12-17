@@ -72,6 +72,21 @@ down.
 * Leading-edge flap limits: table X (printed page 23), in `flcs_constants.csv`.
   The extension schedule itself (appendix A figure 7) is not transcribed yet.
 
+* Roll axis: the stick gradient of table VII (`flcs_roll_gradient.csv`) and
+  the roll command limit of the diagram (`roll_limit_*` in
+  `flcs_constants.csv`): 324 deg/s less three reductions (impact pressure
+  under 219.3 lb/ft2 x 0.55, angle of attack over 15 deg x 4, tail command
+  over 4.2 deg trailing edge down x 4; the sum limited to 244), 167 deg/s
+  with the slow-flight gains. The diagram and the text differ on two numbers:
+  the text gives "170 KT" for the airspeed term (98 lb/ft2) and "5 degrees"
+  for the tail term. The diagram readings are used and marked `review`. The
+  rest of the roll path on the diagram is the one of NASA TP-1538 figure 64.
+  The 136 deg/s of the stores switch (CAT III) waits for the stores step.
+* Flaperon limits of table VI (20 deg down, 23 deg up) and the rudder pedal
+  fade from 14 to 26 deg angle of attack (text printed page 19). The pedal
+  gradient printed as "3.2 degrees/lb" cannot be right against the 110 lb
+  pedal force of table I and is not used.
+
 ## Flight-test anchors in the thesis (used by the unit tests)
 
 * Printed page 39-40: gear down, trimmed at 135 KIAS / 11 deg angle of attack;
@@ -81,6 +96,11 @@ down.
   release the nose drops smoothly and the jet settles faster than trim with
   the angle of attack below 10 deg, with no return to the trim speed.
 * Table XVI, printed page 41: 15.3 to 17.8 lb/g pull at 135 KIAS gear down.
+* Table XXIII, printed page 58: time to roll 360 deg with full stick in
+  cruise configuration (2.3 s at 510 KIAS, 1.8 s at 400, 2.2 s at 250, 5.2 s
+  at 140, 6.0 s at 125, all at 15,000 ft; 2.1 s at 255 KIAS and 41,000 ft),
+  and printed page 60: 1.0 to 1.1 s to 30 deg of bank gear down at 140 KIAS.
+  These are rows of `tests/fm/validation/anchors.csv`.
 
 ## What Viper uses
 
@@ -88,6 +108,9 @@ down.
 and uses, from this directory, the slow-flight feedback and limits, the fade,
 the stick gradient (slow-flight law only; full stick is the force for
 maximum command of table I, 25 lb aft and 17 lb forward), the ground gains, the flap
-schedules F9 and F11 with the 5 deg/s rate, and the leading-edge flap limits.
+schedules F9 and F11 with the 5 deg/s rate, the leading-edge flap limits,
+the roll stick gradient and roll command limit (in place of the TP-1538
+gradient, `tp1538/flcs_roll_gradient.csv`, which is kept as a transcription),
+the flaperon limits and the pedal fade.
 Schedules F1-F3 and F12 are kept for a later move of the gear-up law to this
 source; F4-F8 and F10 (gun compensation, yaw, roll) are transcribed only.

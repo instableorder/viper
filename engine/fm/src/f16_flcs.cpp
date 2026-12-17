@@ -9,7 +9,8 @@ namespace {
 
 constexpr double kDegPerRad = 57.29577951308232;
 // Dynamic pressure below which the pitch integrator is held on the ground:
-// about 60 kt at sea level (assumption).
+// about 60 kt at sea level (assumption); also the 60 kt wheel speed above
+// which the aileron-rudder interconnect is removed on the ground.
 constexpr double kGroundQbarHold = 590.0;
 constexpr double kPaPerPsf = 47.88025898;
 // Upper angle-of-attack limiter threshold of the gear-up law (TP-1538).
@@ -51,12 +52,12 @@ F16FlcsData::F16FlcsData(const std::filesystem::path& data_fm) {
     neg_g_limit = load_table1(tp / "flcs_neg_g_limit.csv");
     pitch_rate_gain = load_table1(tp / "flcs_pitch_rate_gain.csv");
     pitch_loop_gain = load_table1(tp / "flcs_pitch_loop_gain.csv");
-    roll_gradient = load_table1(tp / "flcs_roll_gradient.csv");
     rudder_gradient = load_table1(tp / "flcs_rudder_gradient.csv");
     roll_feedforward = load_table1(data_fm / "estimated" / "flcs_roll_feedforward.csv");
     // Dykhoff 1989 (F-16A/B): slow-flight gains, flap schedules and limits.
     const auto dy = data_fm / "dykhoff1989";
     slow_gradient = load_table1(dy / "flcs_pitch_gradient.csv");
+    roll_gradient = load_table1(dy / "flcs_roll_gradient.csv");
     tef_f11 = load_table1(dy / "flcs_f11_te_flap.csv");
     tef_f9 = load_table1(dy / "flcs_f09_transonic_flap.csv");
     const auto k = load_constants(dy / "flcs_constants.csv");
@@ -78,6 +79,19 @@ F16FlcsData::F16FlcsData(const std::filesystem::path& data_fm) {
     lef_ground = constant(k, "lef_ground");
     tef_bandwidth = constant(k, "tef_bandwidth");
     tef_rate = constant(k, "tef_rate");
+    roll_limit_cruise = constant(k, "roll_limit_cruise");
+    roll_limit_slow = constant(k, "roll_limit_slow");
+    roll_limit_max_reduction = constant(k, "roll_limit_max_reduction");
+    roll_limit_qc_bias = constant(k, "roll_limit_qc_bias");
+    roll_limit_qc_gain = constant(k, "roll_limit_qc_gain");
+    roll_limit_alpha_bias = constant(k, "roll_limit_alpha_bias");
+    roll_limit_alpha_gain = constant(k, "roll_limit_alpha_gain");
+    roll_limit_tail_bias = constant(k, "roll_limit_tail_bias");
+    roll_limit_tail_gain = constant(k, "roll_limit_tail_gain");
+    flaperon_max_down = constant(k, "flaperon_max_down");
+    flaperon_max_up = constant(k, "flaperon_max_up");
+    pedal_fade_start = constant(k, "pedal_fade_start");
+    pedal_fade_end = constant(k, "pedal_fade_end");
 }
 
 F16Flcs::F16Flcs(const std::filesystem::path& data_fm, double dt)
@@ -124,6 +138,20 @@ double F16Flcs::tef_command(double qbar, double ps, bool gear_handle_down) const
     const double qc_ps = impact_ratio(qbar, ps);
     const double f11 = gear_handle_down ? d_->tef_f11(qc_ps * ps / kPaPerPsf) : 0.0;
     return f11 + d_->tef_f9(qc_ps);
+}
+
+double F16Flcs::roll_limit(double qc, double alpha_deg, double dh_cmd_deg,
+                           bool gear_handle_down) const noexcept {
+    if (gear_handle_down) {
+        return d_->roll_limit_slow;
+    }
+    // Three reductions, summed and limited (0..244 deg/s): low impact
+    // pressure, high angle of attack, tail command trailing edge down.
+    const double reduction =
+        d_->roll_limit_qc_gain * std::max(0.0, d_->roll_limit_qc_bias - qc / kPaPerPsf) +
+        d_->roll_limit_alpha_gain * std::max(0.0, alpha_deg - d_->roll_limit_alpha_bias) +
+        d_->roll_limit_tail_gain * std::max(0.0, dh_cmd_deg - d_->roll_limit_tail_bias);
+    return d_->roll_limit_cruise - std::min(reduction, d_->roll_limit_max_reduction);
 }
 
 double F16Flcs::lef_min(double ps) const noexcept {
@@ -225,11 +253,15 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
     // Static stability: 0.5 alpha, doubled with the gear handle down (F2 + 0.5).
     dh_cmd_ = integrator_ + error + (0.5 + d_->sf_static_add * slow) * alpha_f;
 
-    // ---- Roll (figure 64) -----------------------------------------------
+    // ---- Roll (figure 64; gradient and command limit Dykhoff 1989) --------
     double da_cmd = 0.0;
     const double p_fb = p_lead_.step(p_lag_.step(s.p_dps));
     {
-        const double p_cmd = d_->roll_gradient(roll_force_lag_.step(in.roll_force));
+        const double p_max = roll_limit_on_ ? roll_limit(impact_ratio(s.qbar, s.ps) * s.ps, alpha_f,
+                                                         dh_cmd_, in.gear_handle_down)
+                                            : d_->roll_gradient.y.back();
+        const double p_cmd = std::clamp(
+            d_->roll_gradient(roll_force_lag_.step(in.roll_force) / kNPerLb), -p_max, p_max);
         const double y = roll_cmd_lag_.output();
         const double shape_pos = std::max(0.0, roll_shape_pos_.step(std::max(0.0, y)));
         const double shape_neg = std::min(0.0, roll_shape_neg_.step(std::min(0.0, y)));
@@ -253,7 +285,10 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
     // ---- Yaw (figure 65) ------------------------------------------------
     double dr_cmd = 0.0;
     {
-        const double fade = std::clamp((30.0 - alpha_f) / 10.0, 0.0, 1.0);
+        // Pedal authority falls from 14 deg angle of attack to none at 26 deg
+        // (Dykhoff 1989; TP-1538 has 20 to 30 deg).
+        const double fade = std::clamp(
+            (d_->pedal_fade_end - alpha_f) / (d_->pedal_fade_end - d_->pedal_fade_start), 0.0, 1.0);
         const double pilot = fade * (d_->rudder_gradient(pedal_lag_.step(in.pedal_force)) +
                                      std::clamp(in.yaw_trim, -8.0, 8.0));
         const double r_f = r_lag_.step(s.r_dps);
@@ -262,7 +297,9 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
         const double sas = 0.5 * (damper + 19.32 * s.ay_g);
         const double tri = std::max(0.0, 1.0 - std::abs(alpha_f) / 10.0);
         const double ramp = std::clamp((s.qbar / s.ps - 0.187) / (1.129 - 0.187), 0.0, 1.0);
-        const double ari = da_cmd * (0.075 * alpha_f - tri * ramp);
+        // No interconnect with the wheels on the ground above 60 kt.
+        const bool ari_off = on_ground_ && s.qbar >= kGroundQbarHold;
+        const double ari = ari_off ? 0.0 : da_cmd * (0.075 * alpha_f - tri * ramp);
         const double aug = alpha_f < 29.0 ? sas + ari : 0.75 * r_f;
         dr_cmd = pilot + aug;
     }
@@ -278,10 +315,17 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
     const double right = stab_right_.step(dh_cmd_ - dd_cmd, dt_);
     pos_.dh = 0.5 * (left + right);
     pos_.dd = 0.5 * (left - right);
-    pos_.da = aileron_.step(da_cmd, dt_);
     pos_.dr = rudder_.step(dr_cmd, dt_);
     pos_.dlef = lef_.step(lef_cmd, dt_);
-    pos_.dtef = tef_.step(tef_command(s.qbar, s.ps, in.gear_handle_down), dt_);
+    // Flaperons: flap and roll commands add on each side, 20 deg down and 23
+    // deg up at most (table VI). With the flaps at 20 deg only the up-going
+    // flaperon moves, which halves the roll deflection and takes flap away.
+    const double roll = aileron_.step(da_cmd, dt_);
+    const double flap = tef_.step(tef_command(s.qbar, s.ps, in.gear_handle_down), dt_);
+    const double one = std::clamp(flap + roll, -d_->flaperon_max_up, d_->flaperon_max_down);
+    const double other = std::clamp(flap - roll, -d_->flaperon_max_up, d_->flaperon_max_down);
+    pos_.da = 0.5 * (one - other);
+    pos_.dtef = 0.5 * (one + other);
     return pos_;
 }
 

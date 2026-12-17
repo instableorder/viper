@@ -126,7 +126,7 @@ private:
 
     void axis(sim::World& w, std::size_t a, double v) {
         // Like a pilot on a force stick, push through the FLCS breakout
-        // (9 N in pitch, 5.5 N in roll) so small corrections act at once.
+        // (9 N in pitch, 1 lb in roll) so small corrections act at once.
         const auto through = [](double x, double pos, double neg) {
             return x > 0.0 ? pos + x * (1.0 - pos) : (x < 0.0 ? -neg + x * (1.0 - neg) : 0.0);
         };
@@ -134,8 +134,8 @@ private:
             v = through(v, 9.0 / viper::fm::F16Flcs::kPitchForceAft,
                         9.0 / viper::fm::F16Flcs::kPitchForceFwd);
         } else if (a == flight::axis::kRoll) {
-            v = through(v, 5.5 / viper::fm::F16Flcs::kRollForce,
-                        5.5 / viper::fm::F16Flcs::kRollForce);
+            const double b = viper::fm::F16Flcs::kRollBreakout / viper::fm::F16Flcs::kRollForce;
+            v = through(v, b, b);
         }
         w.submit({w.tick(), flight::command::kAxis, static_cast<std::uint32_t>(a), v});
     }
