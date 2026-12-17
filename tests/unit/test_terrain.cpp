@@ -472,10 +472,15 @@ namespace {
 // does): one pack per height level, the index header set to version 2.
 bool pack_copy(const std::filesystem::path& src, const std::filesystem::path& dst) {
     namespace fs = std::filesystem;
-    fs::remove_all(dst);
-    fs::create_directories(dst / "height");
+    std::error_code ec;
+    fs::remove_all(dst, ec);
+    if (!fs::create_directories(dst / "height", ec)) {
+        return false;
+    }
     for (const char* f : {"geoid.vgd", "manifest.json"}) {
-        fs::copy_file(src / f, dst / f);
+        if (!fs::copy_file(src / f, dst / f, ec)) {
+            return false;
+        }
     }
     std::ifstream in(src / "theatre.vtx");
     std::ofstream out(dst / "theatre.vtx");
@@ -538,32 +543,35 @@ VIPER_TEST("terrain: a packed theatre (format 2) reads the same tiles as format 
     const auto src = std::filesystem::path(VIPER_DATA_DIR) / "terrain" / "nellis-test";
     const auto dst = std::filesystem::temp_directory_path() / "viper-test-packed-theatre";
     CHECK(pack_copy(src, dst));
-    terrain::Theatre packed;
-    std::string err;
-    CHECK(packed.open(dst, err));
-    CHECK(packed.format() == 2);
-    const terrain::Theatre& loose = theatre();
-    CHECK(loose.format() == 1);
-    int tiles = 0;
-    int same = 0;
-    for (const terrain::TileRect& r : loose.height_rects()) {
-        for (std::uint32_t y = r.y0; y <= r.y1; ++y) {
-            for (std::uint32_t x = r.x0; x <= r.x1; ++x) {
-                const terrain::TileKey k{r.z, x, y};
-                const terrain::HeightTile* a = loose.height_tile(k);
-                const terrain::HeightTile* b = packed.height_tile(k);
-                ++tiles;
-                if (a != nullptr && b != nullptr && a->base == b->base && a->posts == b->posts &&
-                    a->material == b->material) {
-                    ++same;
+    {  // closed before the copy is removed (Windows cannot delete open files)
+        terrain::Theatre packed;
+        std::string err;
+        CHECK(packed.open(dst, err));
+        CHECK(packed.format() == 2);
+        const terrain::Theatre& loose = theatre();
+        CHECK(loose.format() == 1);
+        int tiles = 0;
+        int same = 0;
+        for (const terrain::TileRect& r : loose.height_rects()) {
+            for (std::uint32_t y = r.y0; y <= r.y1; ++y) {
+                for (std::uint32_t x = r.x0; x <= r.x1; ++x) {
+                    const terrain::TileKey k{r.z, x, y};
+                    const terrain::HeightTile* a = loose.height_tile(k);
+                    const terrain::HeightTile* b = packed.height_tile(k);
+                    ++tiles;
+                    if (a != nullptr && b != nullptr && a->base == b->base &&
+                        a->posts == b->posts && a->material == b->material) {
+                        ++same;
+                    }
                 }
             }
         }
+        std::printf("  %d of %d tiles identical\n", same, tiles);
+        CHECK(tiles > 0 && same == tiles);
+        // A tile outside the pack reads as missing, not as garbage.
+        std::vector<std::uint8_t> bytes;
+        CHECK(!packed.image_bytes({12, 0, 0}, bytes));
     }
-    std::printf("  %d of %d tiles identical\n", same, tiles);
-    CHECK(tiles > 0 && same == tiles);
-    // A tile outside the pack reads as missing, not as garbage.
-    std::vector<std::uint8_t> bytes;
-    CHECK(!packed.image_bytes({12, 0, 0}, bytes));
-    std::filesystem::remove_all(dst);
+    std::error_code ec;
+    std::filesystem::remove_all(dst, ec);
 }
