@@ -86,6 +86,15 @@ west = -115.35
 east = -114.90
 
 [[imagery.region]]
+name = "spring-mountains"         # about 1.2 m by 1.0 m per pixel, where low passes are flown
+level = 16
+overview = 2
+south = 36.05
+north = 36.45
+west = -115.85
+east = -115.40
+
+[[imagery.region]]
 name = "nellis"                   # about 0.6 m per pixel
 level = 17
 overview = 1
