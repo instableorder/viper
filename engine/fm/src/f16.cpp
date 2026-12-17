@@ -70,7 +70,7 @@ F16::Forces F16::forces(const BodyState& s, const MassProperties& m, const Contr
     out.moment = {qs * g.span * ac.cl, qs * g.mac * ac.cm, qs * g.span * ac.cn};
 
     // Thrust along the body x axis through the CG (as in TP-1538)
-    out.force.x += engine_.thrust(ad.mach, ad.altitude);
+    out.force.x += engine_.thrust(ad.mach, ad.altitude, ad.air);
 
     // Landing gear: the wheels in contact, added in wheel order
     if (gear_pos_ >= 1.0) {
@@ -208,7 +208,7 @@ void F16::step(const Controls& c, const Terrain& terrain, const Atmosphere& atm)
     // 6. Fuel burn (moves the CG: mass() reads fuel_), then 7. the outputs
     // the sensors read on the next step.
     const AirData ad = air_data(s_, atm);
-    fuel_ = std::max(0.0, fuel_ - engine_.fuel_flow(ad.mach, ad.altitude) * kStep);
+    fuel_ = std::max(0.0, fuel_ - engine_.fuel_flow(ad.mach, ad.altitude, ad.air) * kStep);
     if (fuel_ <= 0.0) {
         engine_.reset(0.0);  // flame-out: no thrust model for windmilling yet
     }
@@ -260,7 +260,7 @@ FlightData F16::flight_data(const Atmosphere& atm) const {
     d.ny = specific_force_.y / kG0;
     const Vec3 w_rel = s_.omega - to_body(s_.attitude, kEarthOmega);
     d.rates_dps = w_rel * kDeg;
-    d.thrust = engine_.thrust(ad.mach, ad.altitude);
+    d.thrust = engine_.thrust(ad.mach, ad.altitude, ad.air);
     d.fuel = fuel_;
     const MassProperties m = mass();
     d.mass = m.m;

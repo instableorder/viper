@@ -9,15 +9,12 @@ namespace {
 
 constexpr double kDeckTop = 15240.0;  // highest altitude in Table VI, m
 
-// Cycle-model table: the edge value holds outside the Mach range, and above
-// the top altitude the value scales with air pressure (same Mach number and,
-// in the stratosphere, same temperature: the engine runs at the same
-// corrected point).
-double cycle_table(const Table2& t, double mach, double alt) noexcept {
-    const double top = t.b.back();
-    const double m = std::clamp(mach, t.a.front(), t.a.back());
-    const double v = t(m, std::clamp(alt, t.b.front(), top));
-    return alt > top ? v * (isa(alt).pressure / isa(top).pressure) : v;
+// Corrected cycle-model table in the given air, times a deck ratio.
+double full_power(const Table2& corrected, const Table2& ratio, double mach, double altitude,
+                  const Air& air) noexcept {
+    const double theta = air.temperature / kSeaLevelTemperature;
+    const double delta = air.pressure / kSeaLevelPressure;
+    return corrected(mach, theta) * delta * ratio(mach, altitude);
 }
 
 }  // namespace
@@ -32,9 +29,24 @@ F16EngineData::F16EngineData(const std::filesystem::path& data_fm) {
     max = load_table2(est / "f110_thrust_max.csv");
     fuel_mil = load_table2(est / "f110_fuel_mil.csv");
     fuel_max = load_table2(est / "f110_fuel_max.csv");
+    ratio_mil = load_table2(est / "f110_deck_ratio_mil.csv");
+    ratio_max = load_table2(est / "f110_deck_ratio_max.csv");
     const auto c = load_constants(est / "f110_engine.csv");
     idle_ff = constant(c, "idle_fuel_flow");
     angular_momentum = constant(c, "angular_momentum");
+}
+
+double F16EngineData::thrust_mil(double mach, double altitude, const Air& air) const noexcept {
+    return full_power(mil, ratio_mil, mach, altitude, air);
+}
+double F16EngineData::thrust_max(double mach, double altitude, const Air& air) const noexcept {
+    return full_power(max, ratio_max, mach, altitude, air);
+}
+double F16EngineData::fuel_flow_mil(double mach, double altitude, const Air& air) const noexcept {
+    return full_power(fuel_mil, ratio_mil, mach, altitude, air);
+}
+double F16EngineData::fuel_flow_max(double mach, double altitude, const Air& air) const noexcept {
+    return full_power(fuel_max, ratio_max, mach, altitude, air);
 }
 
 F16Engine::F16Engine(const std::filesystem::path& data_fm)
@@ -91,22 +103,22 @@ double F16Engine::idle_thrust(double mach, double alt) const noexcept {
     return v;
 }
 
-double F16Engine::thrust(double mach, double alt) const noexcept {
+double F16Engine::thrust(double mach, double alt, const Air& air) const noexcept {
     const double t_idle = idle_thrust(mach, alt);
-    const double t_mil = cycle_table(d_->mil, mach, alt);
+    const double t_mil = d_->thrust_mil(mach, alt, air);
     if (p3_ < 50.0) {
         return t_idle + (t_mil - t_idle) * (p3_ / 50.0);
     }
-    const double t_max = cycle_table(d_->max, mach, alt);
+    const double t_max = d_->thrust_max(mach, alt, air);
     return t_mil + (t_max - t_mil) * ((p3_ - 50.0) / 50.0);
 }
 
-double F16Engine::fuel_flow(double mach, double alt) const noexcept {
-    const double ff_mil = std::max(d_->idle_ff, cycle_table(d_->fuel_mil, mach, alt));
+double F16Engine::fuel_flow(double mach, double alt, const Air& air) const noexcept {
+    const double ff_mil = std::max(d_->idle_ff, d_->fuel_flow_mil(mach, alt, air));
     if (p3_ < 50.0) {
         return d_->idle_ff + (ff_mil - d_->idle_ff) * (p3_ / 50.0);
     }
-    const double ff_max = cycle_table(d_->fuel_max, mach, alt);
+    const double ff_max = d_->fuel_flow_max(mach, alt, air);
     return ff_mil + (ff_max - ff_mil) * ((p3_ - 50.0) / 50.0);
 }
 

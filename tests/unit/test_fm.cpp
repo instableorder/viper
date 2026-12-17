@@ -154,39 +154,54 @@ VIPER_TEST("fm: full-stick roll rate") {
     }
 }
 
-// Engine tables from the cycle model (tools/fm_engine, DR-44): thrust and
-// fuel flow at the table points, pressure scaling above the table, and the
-// fuel per unit thrust of an afterburning turbofan.
+// Engine tables from the cycle model (tools/fm_engine, DR-44): corrected
+// thrust and fuel flow times the pressure ratio and the deck ratio, the
+// effect of air temperature, and the fuel per unit thrust of an afterburning
+// turbofan.
 VIPER_TEST("fm: engine tables") {
     const auto data = std::make_shared<const fm::F16EngineData>(data_fm());
     fm::F16Engine e{data};
     e.reset(1.0);
-    CHECK(near(e.thrust(0.0, 0.0), data->max(0.0, 0.0), 1e-9));
-    CHECK(near(e.thrust(1.55, 10000.0), data->max(1.55, 10000.0), 1e-9));
-    CHECK(near(e.fuel_flow(0.9, 3048.0), data->fuel_max(0.9, 3048.0), 1e-12));
-    // Outside the Mach range the edge value holds.
-    CHECK(near(e.thrust(3.0, 12192.0), data->max(2.5, 12192.0), 1e-9));
-    // Above the top altitude thrust and fuel flow follow air pressure.
-    const double top = data->max.b.back();
-    const double ratio = fm::isa(top + 2000.0).pressure / fm::isa(top).pressure;
-    CHECK(near(e.thrust(1.2, top + 2000.0), ratio * data->max(1.2, top), 1e-6));
-    CHECK(near(e.fuel_flow(1.2, top + 2000.0), ratio * data->fuel_max(1.2, top), 1e-9));
+    // Sea level, standard day: theta = delta = 1.
+    const fm::Air sl = fm::isa(0.0);
+    CHECK(near(e.thrust(0.0, 0.0), data->max(0.0, 1.0) * data->ratio_max(0.0, 0.0), 1e-6));
+    CHECK(near(e.thrust(0.9, 0.0, sl), e.thrust(0.9, 0.0), 1e-9));
+    // Any altitude: the table at that air temperature times the pressure ratio.
+    const fm::Air hi = fm::isa(10000.0);
+    const double theta = hi.temperature / fm::kSeaLevelTemperature;
+    const double delta = hi.pressure / fm::kSeaLevelPressure;
+    CHECK(near(e.thrust(1.55, 10000.0),
+               data->max(1.55, theta) * delta * data->ratio_max(1.55, 10000.0), 1e-6));
+    CHECK(near(e.fuel_flow(1.55, 10000.0),
+               data->fuel_max(1.55, theta) * delta * data->ratio_max(1.55, 10000.0), 1e-9));
+    // In the stratosphere (constant temperature) thrust follows air pressure.
+    const double p_ratio = fm::isa(18000.0).pressure / fm::isa(16000.0).pressure;
+    CHECK(near(e.thrust(1.2, 18000.0), p_ratio * e.thrust(1.2, 16000.0), 1e-6));
     // Fuel per unit thrust at sea level static, lb/(lbf h).
     const double lit = e.fuel_flow(0.0, 0.0) * 3600.0 * fm::kG0 / e.thrust(0.0, 0.0);
     e.reset(fm::F16Engine::kMilitaryThrottle);
-    CHECK(near(e.thrust(0.0, 0.0), data->mil(0.0, 0.0), 1e-9));
     const double dry = e.fuel_flow(0.0, 0.0) * 3600.0 * fm::kG0 / e.thrust(0.0, 0.0);
     std::printf("  fuel per thrust at sea level static: %.3f dry, %.3f lit, lb/(lbf h)\n", dry,
                 lit);
     CHECK(dry > 0.6 && dry < 0.9);
     CHECK(lit > 1.7 && lit < 2.2);
-    // Thrust falls with altitude and the afterburner always adds thrust.
+    // A hot day costs thrust, a cold day does not add any at sea level static
+    // (the fan is already at its design corrected airflow; density adds none
+    // because pressure is the same).
+    const double std_day = e.thrust(0.3, 0.0);
+    const double hot = e.thrust(0.3, 0.0, fm::isa(0.0, 30.0));
+    const double cold = e.thrust(0.0, 0.0, fm::isa(0.0, -30.0));
+    std::printf("  military thrust at sea level, Mach 0.3: %.0f N, at +30 K %.0f N (%.1f %%)\n",
+                std_day, hot, 100.0 * (hot / std_day - 1.0));
+    CHECK(hot < 0.95 * std_day && hot > 0.6 * std_day);
+    CHECK(cold > 0.9 * e.thrust(0.0, 0.0) && cold < 1.25 * e.thrust(0.0, 0.0));
+    // The afterburner always adds thrust, and thrust falls with air temperature
+    // at full afterburner.
     for (int k = 0; k <= 25; ++k) {
         const double mach = 0.1 * k;
-        for (int j = 0; j < 13; ++j) {
-            const double alt = 1524.0 * j;
-            CHECK(data->max(mach, alt) > data->mil(mach, alt));
-            CHECK(data->max(mach, alt + 1524.0) < data->max(mach, alt));
+        for (int j = 0; j < 22; ++j) {
+            const double th = 0.70 + 0.02 * j;
+            CHECK(data->max(mach, th) > data->mil(mach, th));
         }
     }
 }

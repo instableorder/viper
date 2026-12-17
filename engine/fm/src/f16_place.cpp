@@ -76,11 +76,11 @@ bool F16::place_in_air(double lat, double lon, double altitude, double heading, 
     // Engine power for that thrust, then the throttle for that power.
     double plo = 0.0, phi = 100.0;
     engine_.reset(0.0);
-    if (engine_.thrust(mach, altitude) > thrust) {
+    if (engine_.thrust(mach, altitude, air) > thrust) {
         trim_throttle_ = 0.0;
     } else {
         engine_.reset(1.0);
-        if (engine_.thrust(mach, altitude) < thrust) {
+        if (engine_.thrust(mach, altitude, air) < thrust) {
             return false;
         }
         for (int i = 0; i < 60; ++i) {
@@ -90,7 +90,7 @@ bool F16::place_in_air(double lat, double lon, double altitude, double heading, 
                                  : F16Engine::kMilitaryThrottle +
                                        (mid - 50.0) / 50.0 * (1.0 - F16Engine::kMilitaryThrottle);
             engine_.reset(t);
-            (engine_.thrust(mach, altitude) < thrust ? plo : phi) = mid;
+            (engine_.thrust(mach, altitude, air) < thrust ? plo : phi) = mid;
         }
         const double p = 0.5 * (plo + phi);
         trim_throttle_ = p <= 50.0 ? p / 50.0 * F16Engine::kMilitaryThrottle
@@ -107,7 +107,7 @@ bool F16::place_in_air(double lat, double lon, double altitude, double heading, 
     s_.omega = to_body(s_.attitude, kEarthOmega);
 
     const AeroCoefficients ac = coeffs(alpha, dh);
-    specific_force_ = Vec3{qs * ac.cx + engine_.thrust(mach, altitude), 0.0, qs * ac.cz} / m.m;
+    specific_force_ = Vec3{qs * ac.cx + engine_.thrust(mach, altitude, air), 0.0, qs * ac.cz} / m.m;
     FlcsSensors fs;
     fs.alpha_deg = alpha;
     fs.an_g = -specific_force_.z / kG0;

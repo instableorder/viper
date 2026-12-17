@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Generate the F110 thrust and fuel flow tables.
+"""Generate the F110 engine tables.
 
-    make_tables.py data/fm            write the four tables
+    make_tables.py data/fm            write the six tables
     make_tables.py data/fm --check    fail if the files differ from what this gives
     make_tables.py data/fm --report   print the deck / model comparison
 
-Where the NASA TP-1538 table VI deck exists (F100, Mach 0.2-1.0, sea level to
-15 240 m) the table is that deck times the ratio of the cycle model run with
-F110 values to the same model run with F100 values. Outside the deck the F110
-model continues from the nearest deck edge (same deck / model ratio). See
-README.md. Python standard library only, so CI can run the check.
+Four tables hold the cycle model with F110 values in corrected form: thrust
+and fuel flow at sea level pressure against Mach number and air temperature
+ratio theta = T / 288.15 K. The simulator multiplies by the pressure ratio.
+Two tables hold the ratio of the NASA TP-1538 table VI deck (F100, Mach
+0.2-1.0, sea level to 15 240 m) to the same model run with F100 values, which
+the simulator applies by Mach number and altitude (held at the nearest edge
+outside the deck). See README.md. Python standard library only, so CI can run
+the check.
 """
 from __future__ import annotations
 
@@ -22,16 +25,19 @@ sys.path.insert(0, str(Path(__file__).parent))
 from cycle import Engine, Inputs  # noqa: E402
 
 MACH = [round(0.1 * k, 1) for k in range(26)]  # 0 .. 2.5
-ALT = [1524.0 * k for k in range(14)]  # 0 .. 19 812 m (65 000 ft), geometric
+THETA = [round(0.70 + 0.02 * k, 2) for k in range(23)]  # 201.7 .. 328.5 K (-71 .. +55 C)
 URL = "https://github.com/instableorder/viper/blob/main/tools/fm_engine/README.md"
-BASIS = ("NASA TP-1538 table VI deck times cycle model ratio F110 / F100 "
-         "(tools/fm_engine/make_tables.py; inputs f110_cycle.csv and f100_cycle.csv)")
+BASIS = "cycle model tools/fm_engine/cycle.py with the inputs of f110_cycle.csv"
+RATIO_BASIS = ("NASA TP-1538 table VI deck divided by the cycle model with the inputs of "
+               "f110_cycle.csv and f100_cycle.csv at the same point")
+# name: (what, afterburner, Point attribute, digits)
 TABLES = {
-    "f110_thrust_mil": ("net thrust at military power, N", False, "thrust", 0),
-    "f110_thrust_max": ("net thrust at maximum afterburner, N", True, "thrust", 0),
-    "f110_fuel_mil": ("fuel flow at military power, kg/s", False, "fuel", 4),
-    "f110_fuel_max": ("fuel flow at maximum afterburner, kg/s", True, "fuel", 4),
+    "f110_thrust_mil": ("net thrust at military power at sea level pressure, N", False, "thrust", 0),
+    "f110_thrust_max": ("net thrust at maximum afterburner at sea level pressure, N", True, "thrust", 0),
+    "f110_fuel_mil": ("fuel flow at military power at sea level pressure, kg/s", False, "fuel", 4),
+    "f110_fuel_max": ("fuel flow at maximum afterburner at sea level pressure, kg/s", True, "fuel", 4),
 }
+RATIOS = {"f110_deck_ratio_mil": ("mil", False), "f110_deck_ratio_max": ("max", True)}
 
 
 def read_deck(path: Path):
@@ -42,29 +48,12 @@ def read_deck(path: Path):
     return sorted({k[0] for k in deck}), sorted({k[1] for k in deck}), deck
 
 
-def bracket(xs, at):
-    at = min(max(at, xs[0]), xs[-1])
-    for k in range(len(xs) - 1):
-        if at <= xs[k + 1]:
-            return k, (at - xs[k]) / (xs[k + 1] - xs[k])
-    return len(xs) - 2, 1.0
-
-
 class DeckRatio:
-    """deck / F100 model at the deck points, bilinear between them and held
-    at the nearest edge outside."""
+    """deck / F100 model at the deck points."""
 
     def __init__(self, data_fm: Path, f100: Engine, name: str, wet: bool):
         self.machs, self.alts, deck = read_deck(data_fm / "tp1538" / f"thrust_{name}.csv")
         self.ratio = {k: v / f100.point(k[0], k[1], wet).thrust for k, v in deck.items()}
-
-    def __call__(self, mach: float, alt: float) -> float:
-        i, s = bracket(self.machs, mach)
-        j, t = bracket(self.alts, alt)
-        r = self.ratio
-        m0, m1, a0, a1 = self.machs[i], self.machs[i + 1], self.alts[j], self.alts[j + 1]
-        return ((1 - s) * (1 - t) * r[(m0, a0)] + s * (1 - t) * r[(m1, a0)]
-                + (1 - s) * t * r[(m0, a1)] + s * t * r[(m1, a1)])
 
 
 def engines(data_fm: Path):
@@ -74,29 +63,40 @@ def engines(data_fm: Path):
     return f110, f100
 
 
-def tables(data_fm: Path) -> dict[str, list[tuple[float, float, float]]]:
+def tables(data_fm: Path) -> dict[str, str]:
+    """File name -> file text."""
     f110, f100 = engines(data_fm)
-    ratio = {False: DeckRatio(data_fm, f100, "mil", False), True: DeckRatio(data_fm, f100, "max", True)}
-    out: dict[str, list[tuple[float, float, float]]] = {k: [] for k in TABLES}
-    for alt in ALT:
-        for mach in MACH:
-            for name, (_, wet, attr, digits) in TABLES.items():
-                v = getattr(f110.point(mach, alt, wet), attr) * ratio[wet](mach, alt)
-                out[name].append((mach, alt, round(v, digits)))
+    out = {}
+    for name, (what, wet, attr, digits) in TABLES.items():
+        lines = [
+            f"# {name}: {what}, F110-GE-129 class engine, against Mach number and air "
+            f"temperature ratio theta = T / 288.15 K; multiply by the air pressure ratio. "
+            f"Generated by tools/fm_engine/make_tables.py ({URL}); do not edit by hand.",
+            "mach,theta,value,page,status,basis",
+        ]
+        for theta in THETA:
+            for mach in MACH:
+                v = getattr(f110.corrected(mach, theta, wet), attr)
+                lines.append(f'{mach:.1f},{theta:.2f},{v:.{digits}f},,estimated,"{BASIS}"')
+        out[name] = "\n".join(lines) + "\n"
+    for name, (rating, wet) in RATIOS.items():
+        r = DeckRatio(data_fm, f100, rating, wet)
+        lines = [
+            f"# {name}: thrust of the NASA TP-1538 table VI deck (F100 in the F-16, "
+            f"https://ntrs.nasa.gov/citations/19800005879) divided by the cycle model with F100 "
+            f"values, {rating}; altitude is geometric height above mean sea level. Generated by "
+            f"tools/fm_engine/make_tables.py ({URL}); do not edit by hand.",
+            "mach,alt_m,value,page,status,basis",
+        ]
+        for alt in r.alts:
+            for mach in r.machs:
+                lines.append(f'{mach:.1f},{alt:.0f},{r.ratio[(mach, alt)]:.4f},,estimated,"{RATIO_BASIS}"')
+        out[name] = "\n".join(lines) + "\n"
     return out
 
 
-def text(name: str, rows) -> str:
-    what, _, _, digits = TABLES[name]
-    lines = [
-        f"# {name}: {what}, F110-GE-129 class engine in the F-16, standard atmosphere, altitude "
-        f"is geometric height above mean sea level. Generated by tools/fm_engine/make_tables.py "
-        f"({URL}); do not edit by hand.",
-        "mach,alt_m,value,page,status,basis",
-    ]
-    for mach, alt, v in rows:
-        lines.append(f'{mach:.1f},{alt:.0f},{v:.{digits}f},,estimated,"{BASIS}"')
-    return "\n".join(lines) + "\n"
+def values(text: str) -> list[float]:
+    return [float(r["value"]) for r in csv.DictReader(ln for ln in text.splitlines() if not ln.startswith("#"))]
 
 
 def report(data_fm: Path) -> None:
@@ -125,20 +125,22 @@ def main() -> int:
         return 0
     check = "--check" in sys.argv
     bad = 0
-    for name, rows in tables(data_fm).items():
+    made = tables(data_fm)
+    for name, body in made.items():
         path = data_fm / "estimated" / f"{name}.csv"
         if not check:
-            path.write_text(text(name, rows))
+            path.write_text(body)
             continue
-        digits = TABLES[name][3]
-        tol = 2.0 * 10.0 ** (-digits)  # last printed digit, for libm differences
-        with open(path, newline="") as f:
-            have = [float(r["value"]) for r in csv.DictReader(ln for ln in f if not ln.startswith("#"))]
-        if len(have) != len(rows) or any(abs(h - r[2]) > tol for h, r in zip(have, rows)):
+        # Compare numbers, not text: the last printed digit may differ with
+        # the platform's math library.
+        want, have = values(body), values(path.read_text())
+        digits = len(body.splitlines()[2].split(",")[2].partition(".")[2])
+        tol = 2.0 * 10.0 ** (-digits)
+        if len(have) != len(want) or any(abs(h - w) > tol for h, w in zip(have, want)):
             print(f"FAIL {path}: not what the cycle model gives; run make_tables.py")
             bad += 1
     if check:
-        print(f"{'FAIL' if bad else 'PASS'}: {len(TABLES)} engine tables match the cycle model")
+        print(f"{'FAIL' if bad else 'PASS'}: {len(made)} engine tables match the cycle model")
     return 1 if bad else 0
 
 
