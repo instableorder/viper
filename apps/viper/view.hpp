@@ -41,10 +41,12 @@ struct Head {
 class ViewControl {
 public:
     // Design eye point relative to the flight model's reference point, body
-    // axes (x forward, y right, z down), metres. An estimate from public
-    // F-16 side views: about 3.6 m ahead of the centre of gravity and 0.95 m
-    // above the fuselage reference line.
-    static constexpr sim::Vec3 kDesignEye{3.6, 0.0, -0.95};
+    // axes (x forward, y right, z down), metres. An estimate: about 3.55 m
+    // aft of the radome tip (the canopy peak in the three-view of NASA
+    // TP-1538, figure 2), with the reference point 8.54 m aft of the radome
+    // tip and 0.15 m below the thrust line; the eye about 0.85 m above the
+    // thrust line. The cockpit model's pt_eye_design point will replace it.
+    static constexpr sim::Vec3 kDesignEye{5.0, 0.0, -1.0};
 
     double vfov_deg = 70.0;
     double default_vfov_deg = 70.0;

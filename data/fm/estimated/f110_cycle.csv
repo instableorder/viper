@@ -1,0 +1,21 @@
+# f110_cycle: inputs of the engine cycle model (tools/fm_engine/cycle.py) that generates f110_thrust_*.csv and f110_fuel_*.csv together with the NASA TP-1538 table VI deck and f100_cycle.csv. Published engine values: GE datasheet https://www.geaerospace.com/sites/default/files/datasheet-F110-GE-129.pdf and https://en.wikipedia.org/wiki/General_Electric_F110 (specifications table). Component values: typical figures for engines of this generation from Mattingly, Heiser and Pratt, Aircraft Engine Design, 2nd edition, AIAA 2002, table 4.4, level of technology 3 (https://doi.org/10.2514/4.861444). They are assumptions for an engine of this class, not F110 data, were chosen before any comparison with flight data and are not adjusted to validation results (DR-44).
+key,value,unit,page,status,basis
+airflow_lb_s,270,lb/s,GE datasheet,published,
+bypass_ratio,0.76,-,GE datasheet,published,
+overall_pressure_ratio,30.7,-,Wikipedia F110 specifications,published,
+thrust_mil_lbf,17155,lbf,Wikipedia F110 specifications,published,
+thrust_max_lbf,29000,lbf,GE datasheet,published,
+e_fan,0.86,-,,estimated,"fan polytropic efficiency, Aircraft Engine Design table 4.4 level 3; to be checked against the printed table"
+e_compressor,0.88,-,,estimated,"compressor polytropic efficiency, same table, level 3; to be checked against the printed table"
+e_turbine,0.87,-,,estimated,"cooled turbine polytropic efficiency, same table, level 3; to be checked against the printed table"
+pi_burner,0.94,-,,estimated,"burner total pressure ratio, same table, level 3; to be checked against the printed table"
+eta_burner,0.99,-,,estimated,"burner efficiency, same table, level 3; to be checked against the printed table"
+eta_mech,0.99,-,,estimated,"shaft mechanical efficiency, same table, level 3; to be checked against the printed table"
+pi_mixer,0.97,-,,estimated,"mixer total pressure ratio, typical value used in Aircraft Engine Design chapter 4 examples; to be checked against the book"
+pi_ab,0.94,-,,estimated,"afterburner total pressure ratio when lit, same table, level 3; unlit the model takes half the loss; to be checked against the printed table"
+eta_ab,0.96,-,,estimated,"afterburner efficiency, same table, level 3; to be checked against the printed table"
+pi_nozzle,0.97,-,,estimated,"variable convergent-divergent nozzle total pressure ratio, same table, level 3; to be checked against the printed table"
+pi_inlet,1.0,-,,estimated,"subsonic inlet pressure recovery taken as 1 in the model itself; the installation in the F-16 enters through the NASA TP-1538 deck (tools/fm_engine/README.md). Above Mach 1 the model multiplies by the normal shock total pressure ratio (fixed pitot inlet, gas dynamics, no chosen number)"
+gamma_hot,1.3,-,,estimated,"ratio of specific heats of the combustion gas, Aircraft Engine Design chapter 4 standard value"
+cp_hot,1235,J/(kg K),,estimated,"specific heat of the combustion gas, Aircraft Engine Design chapter 4 standard value (0.295 Btu/(lbm R))"
+heating_value,42.8e6,J/kg,,estimated,"lower heating value of jet fuel, 18,400 Btu/lbm, standard textbook value"

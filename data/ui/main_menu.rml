@@ -1,0 +1,27 @@
+<rml>
+<head>
+    <title>Viper main menu</title>
+    <link type="text/rcss" href="viper.rcss"/>
+    <style>
+        body { width: 100%; height: 100%; }
+    </style>
+</head>
+<body>
+    <div id="panel">
+        <h1>VIPER</h1>
+        <p class="subtitle">F-16C Block 50 · Nellis AFB</p>
+
+        <h2>Start</h2>
+        <button id="start-runway" class="primary">Runway, engine running<span class="hint">RWY 03L</span></button>
+        <button id="start-air-low">Airborne, 6,000 ft<span class="hint">350 kt</span></button>
+        <button id="start-air-high">Airborne, 20,000 ft<span class="hint">450 kt</span></button>
+
+        <h2>Setup</h2>
+        <button id="settings" class="disabled">Settings<span class="hint">coming soon</span></button>
+        <button id="bindings">Controls</button>
+
+        <button id="exit" class="exit">Exit</button>
+    </div>
+    <div id="version">RmlUi spike · Esc hides the menu</div>
+</body>
+</rml>

@@ -1,0 +1,102 @@
+#include <viper/fm/f16_stores.hpp>
+#include <viper/fm/table.hpp>
+
+#include <algorithm>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace viper::fm {
+
+F16StoresData::F16StoresData(const std::filesystem::path& data_fm) {
+    const auto dir = data_fm / "stores";
+    const auto read = [&](Store s, const std::string& name) {
+        const auto k = load_constants(dir / (name + ".csv"));
+        StoreData& d = store[static_cast<std::size_t>(s)];
+        d.mass = constant(k, "mass");
+        d.fuel_capacity = constant(k, "fuel_capacity");
+        d.length = constant(k, "length");
+        d.diameter = constant(k, "diameter");
+        d.span = constant(k, "span");
+        d.drag = load_table1(data_fm / "estimated" / ("store_drag_" + name + ".csv"));
+    };
+    read(Store::kAim9, "aim9");
+    read(Store::kAim120, "aim120");
+    read(Store::kTank370, "tank370");
+
+    const auto k = load_constants(dir / "stations.csv");
+    const double x = constant(k, "x_store");
+    const double y[] = {constant(k, "y_tip"), constant(k, "y_outboard"), constant(k, "y_mid"),
+                        constant(k, "y_inboard")};
+    const double z_wing = constant(k, "z_wing");
+    for (std::size_t i = 0; i < 4; ++i) {
+        const double z = i == 0 ? constant(k, "z_tip") : z_wing;
+        station[i] = {x, -y[i], z};     // stations 1 to 4, left wing
+        station[8 - i] = {x, y[i], z};  // stations 9 to 6, right wing
+    }
+    station[4] = {x, 0.0, constant(k, "z_centre")};
+}
+
+std::optional<std::array<Store, kStations>> parse_loadout(std::string_view text) {
+    std::array<Store, kStations> out{};
+    for (std::size_t i = 0; i < kStations; ++i) {
+        const std::size_t comma = text.find(',');
+        if ((comma == std::string_view::npos) != (i + 1 == kStations)) {
+            return std::nullopt;  // not nine names
+        }
+        const std::string_view name = text.substr(0, comma);
+        text.remove_prefix(comma == std::string_view::npos ? text.size() : comma + 1);
+        const bool outer = i <= 2 || i >= 6;
+        const bool inboard = i == 3 || i == 5;
+        if (name == "-" || name == "none") {
+            out[i] = Store::kNone;
+        } else if (name == "aim9" && outer) {
+            out[i] = Store::kAim9;
+        } else if (name == "aim120" && outer) {
+            out[i] = Store::kAim120;
+        } else if (name == "tank370" && inboard) {
+            out[i] = Store::kTank370;
+        } else {
+            return std::nullopt;
+        }
+    }
+    return out;
+}
+
+StoreDrag store_drag(const F16StoresData& data, const StoresState& loaded, double mach) noexcept {
+    StoreDrag out;
+    for (std::size_t i = 0; i < kStations; ++i) {
+        if (loaded.store[i] == Store::kNone) {
+            continue;
+        }
+        const double area = data[loaded.store[i]].drag(mach);
+        out.area += area;
+        out.area_right += area * data.station[i].y;
+    }
+    return out;
+}
+
+double burn_external(StoresState& s, double dm) noexcept {
+    // Equal shares from the tanks that still have fuel; a tank that runs dry
+    // within the step leaves its rest to the next pass.
+    for (int pass = 0; pass < 2 && dm > 0.0; ++pass) {
+        int tanks = 0;
+        for (const double f : s.fuel) {
+            tanks += f > 0.0 ? 1 : 0;
+        }
+        if (tanks == 0) {
+            break;
+        }
+        const double share = dm / tanks;
+        for (double& f : s.fuel) {
+            if (f > 0.0) {
+                const double take = std::min(f, share);
+                f -= take;
+                dm -= take;
+            }
+        }
+    }
+    return std::max(dm, 0.0);
+}
+
+}  // namespace viper::fm

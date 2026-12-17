@@ -1,0 +1,8 @@
+# flcs_f11_te_flap: Dykhoff, "Evaluation and analysis of the F-16B flight control system", MS thesis, University of Tennessee Space Institute, 1989, https://trace.tennessee.edu/bitstreams/ec878657-7e88-4756-9bb9-1f430c687e37/download, appendix A figure 5 (flight control functional block diagram), printed page 102 (PDF page 112); schedule F11 "T.E. flap": trailing-edge flap command (deg, trailing edge down) vs qc (lb/ft2), used with the gear handle down or the alternate flaps extended (note B)
+# status figure: break points as labelled on the plot, read from the 300 dpi page image and checked against the plot scale; status review: label hard to read in the scan, value is the best reading (see README.md)
+# text printed page 24 (PDF page 34): 20 deg TED below 240 KCAS, reduced linearly with dynamic pressure to zero at 370 KCAS; qc is 200 psf at 240 KCAS and 500 psf at 370 KCAS
+qc_psf,value,page,status
+0,20.0,102,figure
+200,20.0,102,figure
+500,0.0,102,figure
+600,0.0,102,figure
