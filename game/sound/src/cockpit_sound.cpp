@@ -237,8 +237,8 @@ void CockpitSound::control(const CockpitInput& in) noexcept {
     fan_bp_.set(Biquad::Type::BandPass, kSampleRate, fan_hz, kFanQ);
     fan_bp2_.set(Biquad::Type::BandPass, kSampleRate, fan_hz, kFanQ);
     core_bp_.set(Biquad::Type::BandPass, kSampleRate, core_hz, kCoreQ);
-    const auto norm = [](double f, double q) {
-        const double share = (audio::kPi / 2.0) * (f / q) / (kSampleRate / 2.0);
+    const auto norm = [](double f, double bq) {
+        const double share = (audio::kPi / 2.0) * (f / bq) / (kSampleRate / 2.0);
         return static_cast<float>(std::sqrt(0.5) / (std::sqrt(1.0 / 3.0) * std::sqrt(share)));
     };
     fan_noise_norm_ = norm(fan_hz, kFanQ) * 1.4F;  // two cascaded sections narrow the band
