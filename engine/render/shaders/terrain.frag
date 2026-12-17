@@ -15,6 +15,7 @@ layout(location = 1) in vec2 in_uv;
 layout(location = 2) in vec3 in_tu;
 layout(location = 3) in vec3 in_tv;
 layout(location = 4) flat in int in_instance;
+layout(location = 5) in float in_skirt;
 layout(location = 0) out vec4 out_color;
 
 void main() {
@@ -55,7 +56,10 @@ void main() {
     vec3 bump;
     float detail_shade = 1.0;
     DetailFrame fr = DetailFrame(ground, dgx, dgy, normalize(in_tu), -normalize(in_tv), up);
-    if (terrain_detail(layer, s, uv, fr, n, length(in_rel), ratio, bump)) {
+    // Skirts (the walls hiding cracks between levels) stay plain imagery:
+    // the materials would streak down them.
+    float detail_dist = in_skirt > 0.0 ? 1e9 : length(in_rel);
+    if (terrain_detail(layer, s, uv, fr, n, detail_dist, ratio, bump)) {
         albedo *= ratio;
         vec3 nb = normalize(n + bump);
         // The bump's light relative to the surface's: imagery already
