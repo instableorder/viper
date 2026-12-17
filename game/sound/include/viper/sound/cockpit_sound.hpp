@@ -82,8 +82,8 @@ struct CockpitTuning {
     float master_db = 0.0F;
     // engine speed: n = (min(P3, 50) / 50) ^ rpm_curve, 0 at idle, 1 at MIL
     float rpm_curve = 0.5F;
-    float roar_db = -17.0F;       // at MIL
-    float roar_idle_db = -15.0F;  // relative to MIL, at idle
+    float roar_db = -20.0F;       // at MIL
+    float roar_idle_db = -10.0F;  // relative to MIL, at idle
     float roar_idle_hz = 250.0F;  // low-pass corner
     float roar_mil_hz = 700.0F;
     float fan_db = -31.0F;
@@ -100,14 +100,14 @@ struct CockpitTuning {
     float ab_flicker = 0.35F;  // depth of the level flicker, 0..1
     float ab_lightoff_db = -10.0F;
     float airflow_db = -19.0F;      // at q_ref
-    float airflow_low_hz = 500.0F;  // band centre at low q
-    float airflow_high_hz = 1400.0F;
+    float airflow_low_hz = 350.0F;  // band centre at low q
+    float airflow_high_hz = 800.0F;
     float q_ref = 20000.0F;        // Pa: about 350 KCAS at sea level
     float drag_gear_db = -21.0F;   // gear down at q_ref
     float drag_brake_db = -19.0F;  // speed brakes open at q_ref
     float buffet_db = -20.0F;
     float buffet_alpha = 15.0F;  // deg where it starts (estimated)
-    float ecs_db = -40.0F;
+    float ecs_db = -32.0F;
     float runway_db = -24.0F;  // at 70 m/s
     float joint_db = -22.0F;
     float joint_spacing = 7.5F;  // m between slab joints (estimated)
@@ -220,8 +220,8 @@ private:
     std::array<audio::Rng, 2> rng_ch_;
     std::array<audio::PinkNoise, 2> pink_{};
     std::array<audio::BrownNoise, 2> brown_{};
-    std::array<audio::Biquad, 2> roar_lp_{}, roar_lp2_{}, air_bp_{}, air_hp_{}, ab_lp_{},
-        drag_lp_{}, buffet_lp_{}, ecs_hp_{}, runway_lp_{}, helmet_mid_{}, helmet_high_{}, sub_hp_{};
+    std::array<audio::Biquad, 2> roar_lp_{}, roar_hp_{}, air_bp_{}, air_hp_{}, ab_lp_{}, drag_lp_{},
+        buffet_lp_{}, ecs_hp_{}, runway_lp_{}, helmet_mid_{}, helmet_high_{}, sub_hp_{};
     audio::Biquad gear_motor_bp_{}, fan_bp_{}, fan_bp2_{}, core_bp_{};
     audio::Oscillator fan_a_, fan_b_, fan_h2_, core_a_, core_b_;
     audio::Thump lightoff_, nose_thump_, main_thump_, clunk_;

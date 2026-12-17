@@ -25,12 +25,12 @@ float lerp(float a, float b, float t) noexcept {
 // Layer normalisation: each layer's raw signal scaled so that its level in
 // dB (the tuning value) is roughly its RMS in dBFS at full strength. Measured
 // with the offline renderer (tests/unit/test_audio.cpp checks the roar).
-constexpr float kRoarNorm = 3.9F;
+constexpr float kRoarNorm = 5.5F;
 constexpr float kAirNorm = 5.7F;
 constexpr float kAbNorm = 3.6F;
 constexpr float kDragNorm = 1.4F;
 constexpr float kBuffetNorm = 15.0F;
-constexpr float kEcsNorm = 1.8F;
+constexpr float kEcsNorm = 4.0F;
 constexpr float kRunwayNorm = 2.9F;
 constexpr float kMotorNorm = 4.0F;
 constexpr float kToneNorm = 1.414F;  // a sine of amplitude sqrt(2) has RMS 1
@@ -253,15 +253,15 @@ void CockpitSound::control(const CockpitInput& in) noexcept {
     fan_bp_.set(Biquad::Type::BandPass, kSampleRate, fan_hz, kFanQ);
     fan_bp2_.set(Biquad::Type::BandPass, kSampleRate, fan_hz, kFanQ);
     core_bp_.set(Biquad::Type::BandPass, kSampleRate, core_hz, kCoreQ);
-    const auto norm = [](double f, double q) {
-        const double share = (audio::kPi / 2.0) * (f / q) / (kSampleRate / 2.0);
+    const auto norm = [](double f, double bq) {
+        const double share = (audio::kPi / 2.0) * (f / bq) / (kSampleRate / 2.0);
         return static_cast<float>(std::sqrt(0.5) / (std::sqrt(1.0 / 3.0) * std::sqrt(share)));
     };
     fan_noise_norm_ = norm(fan_hz, kFanQ) * 1.4F;  // two cascaded sections narrow the band
     core_noise_norm_ = norm(core_hz, kCoreQ);
     for (std::size_t c = 0; c < 2; ++c) {
         roar_lp_[c].set(Biquad::Type::LowPass, kSampleRate, roar_hz, 0.707);
-        roar_lp2_[c].set(Biquad::Type::LowPass, kSampleRate, roar_hz * 4.0, 0.6);
+        roar_hp_[c].set(Biquad::Type::HighPass, kSampleRate, 70.0, 0.6);
         air_bp_[c].set(Biquad::Type::BandPass, kSampleRate, air_hz, 0.55);
         ab_lp_[c].set(Biquad::Type::LowPass, kSampleRate, ab_hz, 0.8);
     }
@@ -273,15 +273,15 @@ void CockpitSound::render(float* out, std::size_t frames) noexcept {
         for (std::size_t c = 0; c < 2; ++c) {
             drag_lp_[c].set(Biquad::Type::LowPass, kSampleRate, 260.0, 0.7);
             buffet_lp_[c].set(Biquad::Type::LowPass, kSampleRate, 75.0, 1.0);
-            ecs_hp_[c].set(Biquad::Type::HighPass, kSampleRate, 2500.0, 0.6);
+            ecs_hp_[c].set(Biquad::Type::HighPass, kSampleRate, 1200.0, 0.6);
             runway_lp_[c].set(Biquad::Type::LowPass, kSampleRate, 95.0, 0.8);
             const double depth = static_cast<double>(std::clamp(t_.helmet, 0.0F, 1.5F));
             helmet_mid_[c].set(Biquad::Type::HighShelf, kSampleRate, kHelmetShelves[0].hz,
                                kHelmetShelves[0].q, kHelmetShelves[0].db * depth);
             helmet_high_[c].set(Biquad::Type::HighShelf, kSampleRate, kHelmetShelves[1].hz,
                                 kHelmetShelves[1].q, kHelmetShelves[1].db * depth);
-            // Below ~25 Hz is felt, not heard: keep it out of headphones.
-            sub_hp_[c].set(Biquad::Type::HighPass, kSampleRate, 25.0, 0.7);
+            // Below ~35 Hz is felt, not heard: keep it out of headphones.
+            sub_hp_[c].set(Biquad::Type::HighPass, kSampleRate, 35.0, 0.7);
         }
         gear_motor_bp_.set(Biquad::Type::BandPass, kSampleRate, 420.0, 3.0);
     }
@@ -332,16 +332,15 @@ void CockpitSound::render(float* out, std::size_t frames) noexcept {
                 audio::Rng& r = rng_ch_[c];
                 const float pink = pink_[c].next(r);
                 const float brown = brown_[c].next(r);
-                const float white = r.white();
                 std::array<float, kLayerCount> l{};
-                l[kRoar] = g[gRoar] * roar_lp2_[c].process(roar_lp_[c].process(pink));
+                l[kRoar] = g[gRoar] * roar_hp_[c].process(roar_lp_[c].process(pink));
                 l[kFan] = fan;
                 l[kCore] = core;
                 l[kAfterburner] = g[gAb] * flick * ab_lp_[c].process(pink);
                 l[kAirflow] = g[gAir] * air_bp_[c].process(pink);
                 l[kDrag] = g[gDrag] * drag_lp_[c].process(brown);
                 l[kBuffet] = g[gBuffet] * flick * buffet_lp_[c].process(buff_noise);
-                l[kEcs] = g[gEcs] * ecs_hp_[c].process(white);
+                l[kEcs] = g[gEcs] * ecs_hp_[c].process(pink);
                 l[kRunway] = g[gRunway] * runway_lp_[c].process(brown);
                 l[kGear] = mech + motor;
                 float x = 0.0F;

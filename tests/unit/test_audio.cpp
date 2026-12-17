@@ -261,7 +261,13 @@ VIPER_TEST("sound: cockpit sound follows engine power, airspeed and the helmet")
     bare.helmet = 0.0F;
     const auto s_bare = render_steady(fast, 1.0, bare);
     const auto s_helm = render_steady(fast, 1.0);
-    CHECK(db(rms(s_bare, 4000.0, 8.0)) > db(rms(s_helm, 4000.0, 8.0)) + 25.0);
+    // (The highs are measured on the ECS hiss alone: in the full mix the lows
+    // leak through the measuring band-pass.)
+    sound::CockpitTuning hiss = only({"ecs_db"});
+    const auto h_helm = render_steady(fast, 1.0, hiss);
+    hiss.helmet = 0.0F;
+    const auto h_bare = render_steady(fast, 1.0, hiss);
+    CHECK(db(rms(h_bare, 4000.0, 8.0)) > db(rms(h_helm, 4000.0, 8.0)) + 25.0);
     CHECK(std::abs(db(rms(s_bare, 100.0)) - db(rms(s_helm, 100.0))) < 2.0);
 }
 
