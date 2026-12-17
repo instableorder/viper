@@ -16,7 +16,9 @@ using namespace viper;
 namespace {
 
 void put_u32(std::vector<std::uint8_t>& b, std::uint32_t v) {
-    for (int i = 0; i < 4; ++i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    for (int i = 0; i < 4; ++i) {
+        b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    }
 }
 
 void put_u64(std::vector<std::uint8_t>& b, std::uint64_t v) {
@@ -34,12 +36,17 @@ void put_f32(std::vector<std::uint8_t>& b, float f) {
 // (+Y) axes, a PNG-signed image, under a parent node moved by (1, 2, 3).
 std::vector<std::uint8_t> bin_chunk() {
     std::vector<std::uint8_t> b;
-    for (float f : {0.f, 0.f, 1.f, -1.f, 0.f, 0.f, 0.f, 1.f, 0.f}) put_f32(b, f);  // positions
-    for (int i = 0; i < 3; ++i) {
-        for (float f : {0.f, 1.f, 0.f}) put_f32(b, f);  // normals: glTF up
+    for (float f : {0.f, 0.f, 1.f, -1.f, 0.f, 0.f, 0.f, 1.f, 0.f}) {
+        put_f32(b, f);  // positions
     }
-    for (int i : {0, 0, 1, 0, 2, 0, 0, 0})
-        b.push_back(static_cast<std::uint8_t>(i));                    // u16 indices
+    for (int i = 0; i < 3; ++i) {
+        for (float f : {0.f, 1.f, 0.f}) {
+            put_f32(b, f);  // normals: glTF up
+        }
+    }
+    for (int i : {0, 0, 1, 0, 2, 0, 0, 0}) {
+        b.push_back(static_cast<std::uint8_t>(i));  // u16 indices
+    }
     for (int c : {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}) {  // PNG signature
         b.push_back(static_cast<std::uint8_t>(c));
     }
@@ -69,7 +76,9 @@ std::string json(const std::string& mode_attr = "", const std::string& extra = "
 }
 
 std::vector<std::uint8_t> glb(std::string j) {
-    while (j.size() % 4 != 0) j += ' ';
+    while (j.size() % 4 != 0) {
+        j += ' ';
+    }
     const std::vector<std::uint8_t> bin = bin_chunk();
     std::vector<std::uint8_t> b;
     put_u32(b, 0x46546C67);  // "glTF"
@@ -106,7 +115,9 @@ VIPER_TEST("asset: glTF loads into body axes with node roles") {
     // Nose, right and up corners land on body +x, +y and -z; normals point up.
     const asset::Primitive& p = m.meshes.at(0).primitives.at(0);
     const float expect[9] = {1, 0, 0, 0, 1, 0, 0, 0, -1};
-    for (int i = 0; i < 9; ++i) CHECK(near(p.positions[static_cast<std::size_t>(i)], expect[i]));
+    for (int i = 0; i < 9; ++i) {
+        CHECK(near(p.positions[static_cast<std::size_t>(i)], expect[i]));
+    }
     CHECK(near(p.normals[2], -1.0f));
 
     // glTF (1, 2, 3) is body (3, -1, -2). The child turns 90 degrees about
@@ -157,8 +168,12 @@ namespace {
 std::vector<std::uint8_t> ktx2(std::uint32_t supercompression, std::uint32_t levels) {
     std::vector<std::uint8_t> b = {0xAB, 'K',  'T',  'X',  ' ',  '2',
                                    '0',  0xBB, '\r', '\n', 0x1A, '\n'};
-    for (std::uint32_t v : {145u, 1u, 8u, 8u, 0u, 0u, 1u, levels, supercompression}) put_u32(b, v);
-    for (int i = 0; i < 4; ++i) put_u32(b, 0);  // DFD and key/value data
+    for (std::uint32_t v : {145u, 1u, 8u, 8u, 0u, 0u, 1u, levels, supercompression}) {
+        put_u32(b, v);
+    }
+    for (int i = 0; i < 4; ++i) {
+        put_u32(b, 0);  // DFD and key/value data
+    }
     put_u64(b, 0);
     put_u64(b, 0);
     const std::uint64_t data = 80 + 24 * levels;

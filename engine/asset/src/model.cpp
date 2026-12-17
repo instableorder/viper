@@ -108,10 +108,18 @@ bool load_primitive(const cgltf_data* data, const cgltf_primitive& p, Primitive&
     const cgltf_accessor* uv = nullptr;
     for (cgltf_size i = 0; i < p.attributes_count; ++i) {
         const cgltf_attribute& a = p.attributes[i];
-        if (a.type == cgltf_attribute_type_position) pos = a.data;
-        if (a.type == cgltf_attribute_type_normal) nrm = a.data;
-        if (a.type == cgltf_attribute_type_tangent) tan = a.data;
-        if (a.type == cgltf_attribute_type_texcoord && a.index == 0) uv = a.data;
+        if (a.type == cgltf_attribute_type_position) {
+            pos = a.data;
+        }
+        if (a.type == cgltf_attribute_type_normal) {
+            nrm = a.data;
+        }
+        if (a.type == cgltf_attribute_type_tangent) {
+            tan = a.data;
+        }
+        if (a.type == cgltf_attribute_type_texcoord && a.index == 0) {
+            uv = a.data;
+        }
     }
     if (!read_vec(pos, 3, out.positions)) {
         error = "primitive has no usable POSITION";
@@ -274,7 +282,7 @@ bool convert(const cgltf_data* data, const std::filesystem::path& base, Model& o
         mesh.primitives.resize(src.primitives_count);
         for (cgltf_size p = 0; p < src.primitives_count; ++p) {
             if (!load_primitive(data, src.primitives[p], mesh.primitives[p], error)) {
-                error = "mesh '" + mesh.name + "': " + error;
+                error.insert(0, "mesh '" + mesh.name + "': ");
                 return false;
             }
         }
@@ -295,9 +303,15 @@ bool convert(const cgltf_data* data, const std::filesystem::path& base, Model& o
         if (src.has_matrix) {
             decompose(src.matrix, n);
         } else {
-            if (src.has_translation) std::copy_n(src.translation, 3, n.translation.begin());
-            if (src.has_rotation) std::copy_n(src.rotation, 4, n.rotation.begin());
-            if (src.has_scale) std::copy_n(src.scale, 3, n.scale.begin());
+            if (src.has_translation) {
+                std::copy_n(src.translation, 3, n.translation.begin());
+            }
+            if (src.has_rotation) {
+                std::copy_n(src.rotation, 4, n.rotation.begin());
+            }
+            if (src.has_scale) {
+                std::copy_n(src.scale, 3, n.scale.begin());
+            }
         }
         n.translation = to_body(n.translation.data());
         const Vec3 qv = to_body(n.rotation.data());
@@ -312,7 +326,9 @@ bool convert(const cgltf_data* data, const std::filesystem::path& base, Model& o
         }
     } else {
         for (std::size_t i = 0; i < m.nodes.size(); ++i) {
-            if (m.nodes[i].parent < 0) m.roots.push_back(static_cast<int>(i));
+            if (m.nodes[i].parent < 0) {
+                m.roots.push_back(static_cast<int>(i));
+            }
         }
     }
     out = std::move(m);
@@ -323,8 +339,12 @@ bool finish(cgltf_result r, cgltf_data* raw, const char* path, const std::filesy
             Model& out, std::string& error) {
     DataPtr data(raw);
     cgltf_options options{};
-    if (r == cgltf_result_success) r = cgltf_load_buffers(&options, data.get(), path);
-    if (r == cgltf_result_success) r = cgltf_validate(data.get());
+    if (r == cgltf_result_success) {
+        r = cgltf_load_buffers(&options, data.get(), path);
+    }
+    if (r == cgltf_result_success) {
+        r = cgltf_validate(data.get());
+    }
     if (r != cgltf_result_success) {
         error = result_text(r);
         return false;
@@ -345,7 +365,9 @@ NodeRole role_from_name(std::string_view name) noexcept {
         {"lamp_", NodeRole::lamp},   {"light_", NodeRole::light}, {"pt_", NodeRole::point},
     };
     for (const Prefix& p : kPrefixes) {
-        if (name.starts_with(p.text)) return p.role;
+        if (name.starts_with(p.text)) {
+            return p.role;
+        }
     }
     return NodeRole::plain;
 }
@@ -353,14 +375,18 @@ NodeRole role_from_name(std::string_view name) noexcept {
 int lod_from_name(std::string_view name) noexcept {
     if (name.size() >= 5) {
         const std::string_view tail = name.substr(name.size() - 5);
-        if (tail.starts_with("_lod") && tail[4] >= '0' && tail[4] <= '3') return tail[4] - '0';
+        if (tail.starts_with("_lod") && tail[4] >= '0' && tail[4] <= '3') {
+            return tail[4] - '0';
+        }
     }
     return -1;
 }
 
 int Model::find(std::string_view name) const noexcept {
     for (std::size_t i = 0; i < nodes.size(); ++i) {
-        if (nodes[i].name == name) return static_cast<int>(i);
+        if (nodes[i].name == name) {
+            return static_cast<int>(i);
+        }
     }
     return -1;
 }
@@ -391,7 +417,9 @@ std::array<float, 16> Model::world_matrix(int node) const {
         for (std::size_t c = 0; c < 4; ++c) {
             for (std::size_t row = 0; row < 4; ++row) {
                 float sum = 0.0f;
-                for (std::size_t k = 0; k < 4; ++k) sum += a[4 * k + row] * b[4 * c + k];
+                for (std::size_t k = 0; k < 4; ++k) {
+                    sum += a[4 * k + row] * b[4 * c + k];
+                }
                 r[4 * c + row] = sum;
             }
         }
@@ -408,7 +436,9 @@ std::array<float, 16> Model::world_matrix(int node) const {
 std::size_t Model::triangle_count() const noexcept {
     std::size_t n = 0;
     for (const Mesh& mesh : meshes) {
-        for (const Primitive& p : mesh.primitives) n += p.indices.size() / 3;
+        for (const Primitive& p : mesh.primitives) {
+            n += p.indices.size() / 3;
+        }
     }
     return n;
 }
