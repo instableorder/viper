@@ -1,7 +1,9 @@
 // F-16 aerodynamic model: the total-coefficient build-up of NASA TP-1538,
 // appendix B (printed pages 37-40), on the Table III data in
-// data/fm/tp1538/, plus the estimated Mach trends of DR-07 in
-// data/fm/estimated/ (applied above M0.6 only).
+// data/fm/tp1538/, plus Mach effects above M0.6 from data/fm/estimated/:
+// lift ratio, zero-lift angle, aerodynamic centre and drag derived from
+// public wind tunnel curves (DR-45, tools/fm_tables/mach_tables.py and
+// tests/fm/fm_tunnel_report.cpp).
 //
 // Body axes: x forward, y right, z down. Angles in degrees as in the report:
 // alpha, beta, dh (stabilator, + trailing edge down), da (aileron, + left
@@ -58,6 +60,12 @@ public:
 
     [[nodiscard]] AeroCoefficients evaluate(const AeroInput& in) const noexcept;
     [[nodiscard]] const F16Geometry& geometry() const noexcept { return geom_; }
+    // The Mach part of the axial force that evaluate() adds: zero-lift drag
+    // change and drag due to lift (mach_cx0.csv, mach_cdi.csv). Public so
+    // that the tunnel report can fit and check those two tables.
+    [[nodiscard]] double mach_drag_cx(double mach, double cz) const noexcept {
+        return mach_cx0_(mach) - mach_cdi_(mach) * cz * cz;
+    }
 
 private:
     // Tables with a stabilator dimension: interpolated between break points.
@@ -86,7 +94,8 @@ private:
     Table1 clr_, clr_lef_, clp_, clp_lef_;
     Table1 cm_delta_, eta_dh_, cn_dbeta_, cl_dbeta_;
     ByDh1 cm_ds_;
-    Table1 mach_cz_, mach_cx0_, mach_xac_, mach_cdi_;
+    Table2 mach_lift_;  // (alpha, Mach)
+    Table1 mach_alpha0_, mach_cx0_, mach_xac_, mach_cdi_;
     double gear_dcx_ = 0.0;
     // Estimated correction to the printed speed-brake normal force
     // (data/fm/estimated/speedbrake.csv).

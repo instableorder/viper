@@ -1,0 +1,12 @@
+# flcs_lef_part2: Dykhoff, "Evaluation and analysis of the F-16B flight control system", MS thesis, University of Tennessee Space Institute, 1989, https://trace.tennessee.edu/bitstreams/ec878657-7e88-4756-9bb9-1f430c687e37/download, appendix A figure 7 "Leading edge flap extension schedule", printed page 104 (PDF page 114); part 2 of the schedule (dashed lines, one per pressure altitude): angle of attack (deg) at which the line crosses zero flap deflection, against static pressure (Pa, ISA pressure of the labelled altitude, so the table can be read without a logarithm)
+# status figure: each line fitted by least squares to the line pixels of the 300 dpi page image, axes calibrated on the grid with the shear of the scan removed; the fit follows the drawn line within 0.1 deg. The eight lines are straight and parallel (slope 2.50 to 2.54 deg per deg, see lef_part2_slope in flcs_constants.csv)
+# the flap command is the more positive of part 1 and part 2 (note 1 of the figure). Viper interpolates linearly in pressure and extrapolates above 22,000 ft (assumption; part 1 is the larger one there except at high angle of attack)
+ps_pa,value,page,status,note
+42791.4,16.26,104,figure,"line ALT=22K"
+46563.2,14.36,104,figure,"line ALT=20K"
+50599.8,12.46,104,figure,"line ALT=18K"
+54915.2,10.46,104,figure,"line ALT=16K"
+59523.9,8.08,104,figure,"line ALT=14K"
+64440.8,5.83,104,figure,"line ALT=12K"
+69681.6,3.25,104,figure,"line ALT=10K"
+101325.0,2.51,104,figure,"line ALT=SL"

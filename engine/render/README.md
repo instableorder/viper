@@ -39,6 +39,7 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | hud | HUD lines on the swapchain at full resolution, where the combiner glass is seen |
 | exposure | meters the scene (luminance histogram) and sets the next frame's exposure |
 | (per extra view) scene, resolve, tonemap | the same passes into the view's target and output |
+| ui | the product UI (RmlUi documents: menus), when the app rendered any this frame |
 | debug ui | Dear ImGui overlay and console |
 
 Code layout: `renderer.cpp` owns the frames in flight, the views (target,
@@ -66,6 +67,7 @@ descriptor sets:
 | `tonemap_pass` | scene target layer to an output image (the window's swapchain or a VR eye), or a debug view |
 | `screenshot` | copy of the output before the debug UI, written as PNG |
 | `ui_layer` | the Dear ImGui backends |
+| `rml_pass` | RmlUi's render interface for the product UI (`engine/ui`): geometry and texture uploads, draws recorded during `Rml::Context::Render()`, one `ui` pass on the window; no clip masks, layers or filters yet |
 
 Light is in physical units: the sun is 128,000 lux at the top of the
 atmosphere, surfaces are Lambertian (luminance in cd/m2). Every shader that

@@ -1,0 +1,8 @@
+# flcs_f12_pitch_rate: Dykhoff, "Evaluation and analysis of the F-16B flight control system", MS thesis, University of Tennessee Space Institute, 1989, https://trace.tennessee.edu/bitstreams/ec878657-7e88-4756-9bb9-1f430c687e37/download, appendix A figure 5 (flight control functional block diagram), printed page 102 (PDF page 112); schedule F12 "pitch rate": gain on the washed-out pitch rate into the angle-of-attack limiter vs qc (lb/ft2)
+# status figure: break points as labelled on the plot, read from the 300 dpi page image and checked against the plot scale; status review: label hard to read in the scan, value is the best reading (see README.md)
+# the lower level is 0.3 by the plot scale and by the standby value 0.30 at 1400 psf; NASA TP-1538 figure 62(c) has 0.4 (4.6 kPa = 96 psf, 14.7 kPa = 307 psf)
+qc_psf,value,page,status
+0,1.0,102,figure
+100,1.0,102,figure
+310,0.3,102,figure
+400,0.3,102,figure

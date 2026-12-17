@@ -30,6 +30,12 @@ jobs:
         run: python3 tools/ci/check_data_licenses.py data
       - name: Flight-model data provenance
         run: python3 tools/ci/check_fm_provenance.py data/fm
+      - name: Engine tables match the cycle model
+        run: python3 tools/fm_engine/make_tables.py data/fm --check
+      - name: Mach tables match the digitized tunnel curves
+        run: python3 tools/fm_tables/mach_tables.py data/fm --check
+      - name: Store drag tables match the method
+        run: python3 tools/fm_stores/store_drag.py data/fm --check
       - name: Terrain test theatre (checksums, tiles, provenance)
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q python3-numpy
@@ -66,7 +72,9 @@ jobs:
           # Mesa 25 names the lavapipe manifest lvp_icd.json (older: lvp_icd.x86_64.json).
           export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
           echo "Vulkan driver manifest: $VK_ICD_FILENAMES"
-          xvfb-run -a -s "-screen 0 1920x1080x24" \
+          # No sound card: SDL's dummy audio driver still runs the audio
+          # thread, so the self-test checks that sound is rendered (exit 6).
+          SDL_AUDIO_DRIVER=dummy xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/apps/viper --self-test --validation --video-driver x11 \
             --log-dir build/${{ matrix.preset }}/logs
       - name: Screenshots (lavapipe, test theatre)
@@ -82,6 +90,10 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1080x24" $app --validation --paused --video-driver x11 \
             --log-dir build/${{ matrix.preset }}/logs --air 36.20,-115.08,6000,30,350 \
             --screenshot $shots/air.png
+          # The product UI (RmlUi main menu, --menu) over the runway: no golden
+          # yet (the spike's look will change), but any validation message fails.
+          xvfb-run -a -s "-screen 0 1920x1080x24" $app --validation --paused --video-driver x11 \
+            --log-dir build/${{ matrix.preset }}/logs --menu --screenshot $shots/menu.png
           ls -l $shots
           # Compare with the reference pictures (tests/render/README.md).
           for s in runway air; do

@@ -62,7 +62,20 @@ build/linux-clang/apps/viper --self-test --validation   # fullscreen/resize/cons
 build/linux-clang/apps/viper_headless --seconds 60 --record run.vrec
 build/linux-clang/apps/viper_headless --replay run.vrec  # checks every hash
 build/linux-clang/apps/viper_input_probe     # list joysticks, print what they send
+build/linux-clang/apps/viper --sound-bench   # cockpit sound driven by sliders (F4 panel)
+build/linux-clang/apps/viper_headless --sound-demo demo.wav    # 60 s scripted flight, as sound
+build/linux-clang/apps/viper_headless --world flight --replay flight.vrec --sound-out flight.wav
 ```
+
+Sound: the cockpit sound is synthesised from the flight model's state (no
+recordings): engine roar and blade tones, afterburner, airflow over the
+canopy, gear and speed-brake drag, buffet, air conditioning, runway joints and
+the gear, all heard through a helmet. It plays on the system's default output
+(`--audio-device NAME` picks another, `--volume DB`, `--no-sound`) and fades
+out while paused. <kbd>F4</kbd> opens the sound panel: the device, levels per
+layer, a bench that drives the sound from sliders, and every tuning value;
+*Save* writes `~/.config/viper/sound.txt` (`%APPDATA%\Viper\sound.txt` on
+Windows). See `game/sound/README.md`.
 
 VR: `viper --vr` draws the cockpit in the headset through OpenXR (SteamVR or
 Monado as the active OpenXR runtime) and mirrors the left eye in the window.
@@ -92,7 +105,7 @@ keypad 4/6/8/2 and 5 to centre, or OpenTrack (`--opentrack`, its "UDP over
 network" output on port 4242). `--utc 2026-10-15T18:30` sets the sun.
 
 Keys: <kbd>`</kbd> or <kbd>F1</kbd> console, <kbd>F3</kbd> overlay (frame and
-per-pass GPU times, terrain streaming), <kbd>F12</kbd> screenshot (next to the
+per-pass GPU times, terrain streaming), <kbd>F4</kbd> sound panel, <kbd>F12</kbd> screenshot (next to the
 log), <kbd>F11</kbd> or
 <kbd>Alt</kbd>+<kbd>Enter</kbd> fullscreen, <kbd>Pause</kbd> pause (testbed). In the
 console, `help` lists commands and `list` the tunables, `render` shows and sets
@@ -147,8 +160,8 @@ ray and line-of-sight queries. A small Nellis theatre is committed in
 
 | Path | Contents |
 | --- | --- |
-| `engine/` | core (logging, math, binary I/O), sim (ECS, registry, world, snapshots, replay, console), fm (flight model), terrain (environment service), platform, render, input |
-| `game/` | `flight` (the F-16 world flown with HOTAS or keyboard), `hud` (F-16 HUD symbology as lines) and the M2 `testbed` world |
+| `engine/` | core (logging, math, binary I/O), sim (ECS, registry, world, snapshots, replay, console), fm (flight model), terrain (environment service), platform, render, input, audio (mix, DSP, SDL3 device) |
+| `game/` | `flight` (the F-16 world flown with HOTAS or keyboard), `hud` (F-16 HUD symbology as lines), `sound` (the synthesised cockpit sound) and the M2 `testbed` world |
 | `apps/` | `viper` (windowed), `viper_headless`, `viper_input_probe` |
 | `tools/` | Python tools: CI checks, lint, flight-model table transcription, terrain bake |
 | `data/` | tables and theatre data, each with its own licence |
