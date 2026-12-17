@@ -11,10 +11,16 @@
 // 29 deg alpha the departure/spin-prevention mode drives ailerons and rudder
 // from yaw rate. Leading-edge flaps follow alpha and qbar/ps.
 //
-// Gear handle down (estimated, data/fm/estimated/flcs_gear_down.csv and
-// tef.csv; not in TP-1538): an unwashed pitch-rate feedback fades into the
-// pitch inner loop, so the stick commands mostly pitch rate and neutral stick
-// holds the attitude, and the trailing-edge flaps (flaperons) droop.
+// Gear handle down: the slow-flight gains of the F-16A/B (Dykhoff 1989,
+// appendix A figure 5; data/fm/dykhoff1989, see the README there). The load
+// factor feedback fades out over a 1/(8s+1) lag and a pitch-rate feedback
+// fades in, so the stick commands pitch rate (2 deg/s per g of command, +16
+// to -8 deg/s) below 10 deg angle of attack and a blend of pitch rate and
+// angle of attack above; the unity-gain alpha limiter moves down to 13.9 deg.
+// The trailing-edge flaps follow schedule F11 (20 deg below 240 KCAS, none
+// above 370 KCAS) and F9 (2 deg up above Mach 0.95), and the leading-edge
+// flaps get the limits of table X (-2 deg on the ground and above 15,000 ft).
+// The gear-up law stays system A of TP-1538.
 //
 // Gains and filters are as printed in the block diagrams; the schedules are
 // the digitized figures in data/fm/tp1538/flcs_*.csv.
@@ -78,6 +84,16 @@ public:
     void set_roll_feedforward(bool on) noexcept { roll_ff_on_ = on; }
     [[nodiscard]] double alpha_filtered() const noexcept { return alpha_f_.output(); }
 
+    // Flap schedules (Dykhoff 1989), also used by the trim solver.
+    // Trailing-edge flap command, deg, + down: F11 with the gear handle down
+    // plus the transonic F9.
+    [[nodiscard]] double tef_command(double qbar, double ps, bool gear_handle_down) const noexcept;
+    // Least leading-edge-down deflection the leading-edge flaps may take at
+    // this static pressure (table X: 0 below 10,000 ft, -2 above 15,000 ft).
+    [[nodiscard]] double lef_min(double ps) const noexcept;
+    // Leading-edge flap position for a steady angle of attack in the air.
+    [[nodiscard]] double lef_steady(double alpha_deg, double qbar, double ps) const noexcept;
+
     // Maximum stick and pedal forces of the command gradients (figures
     // 62(e), 64(b), 65(b)), for mapping normalized controls.
     static constexpr double kPitchForceAft = 180.0;
@@ -118,15 +134,22 @@ private:
     double dt_;
     Table1 pitch_gradient_, neg_g_limit_, pitch_rate_gain_, pitch_loop_gain_;
     Table1 roll_gradient_, rudder_gradient_, roll_feedforward_;
+    // Dykhoff 1989: stick gradient of the slow-flight law (lb), flap schedules.
+    Table1 slow_gradient_, tef_f11_, tef_f9_;
 
     // Pitch
     Tf1 pitch_force_lag_, n_cmd_lag_, alpha_f_, q_washout_, an_lag_, pitch_lead_;
     double integrator_ = 0.0;
     double dh_cmd_ = 0.0;
     bool on_ground_ = false;
-    // Gear-down law (estimated): 0 gear-up law .. 1 gear-down law
+    // 0 cruise gains .. 1 slow-flight gains (1 minus the fader of the diagram)
     double gear_blend_ = 0.0;
-    double gd_q_gain_ = 0.0, gd_blend_time_ = 1.0, tef_down_ = 0.0;
+    // Slow-flight gains and limits (data/fm/dykhoff1989/flcs_constants.csv)
+    double sf_q_gain_ = 0.0, sf_alpha_gain_ = 0.0, sf_alpha_bias_ = 0.0, sf_fade_time_ = 1.0;
+    double sf_neg_limit_ = -4.0, sf_limiter_alpha_ = 0.0, sf_static_add_ = 0.0;
+    double ground_cmd_gain_ = 1.0, ground_int_feedback_ = 0.0;
+    double stick_lb_per_n_aft_ = 0.0, stick_lb_per_n_fwd_ = 0.0;
+    double lef_min_low_ = 0.0, lef_min_high_ = 0.0, lef_ground_ = 0.0;
     // Roll
     Tf1 roll_force_lag_, roll_cmd_lag_, roll_shape_pos_, roll_shape_neg_, p_lag_;
     Tf2 p_lead_;

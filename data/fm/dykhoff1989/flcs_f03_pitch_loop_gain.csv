@@ -1,0 +1,9 @@
+# flcs_f03_pitch_loop_gain: Dykhoff, "Evaluation and analysis of the F-16B flight control system", MS thesis, University of Tennessee Space Institute, 1989, https://trace.tennessee.edu/bitstreams/ec878657-7e88-4756-9bb9-1f430c687e37/download, appendix A figure 5 (flight control functional block diagram), printed page 102 (PDF page 112); schedule F3 "pitch axis": forward loop gain vs qc (lb/ft2)
+# status figure: break points as labelled on the plot, read from the 300 dpi page image and checked against the plot scale; status review: label hard to read in the scan, value is the best reading (see README.md)
+# cross-check: NASA TP-1538 figure 62(d) has the first two segments (12.9 kPa = 269 psf, 43.1 kPa = 900 psf, 0.43); the standby value 0.35 at 1400 psf in the same figure fits the third segment
+qc_psf,value,page,status
+0,1.0,102,figure
+270,1.0,102,figure
+895,0.433,102,figure
+2970,0.083,102,figure
+3500,0.083,102,figure

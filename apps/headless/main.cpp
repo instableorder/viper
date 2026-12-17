@@ -14,6 +14,9 @@
 //     --save-at TICK
 //     --record FILE         record the run (initial snapshot + commands + hashes)
 //     --replay FILE         replay a recording and check every hash
+//     --replay-continue     with --replay: do not stop at the first hash mismatch; feed
+//                           the recorded commands to the end (how a changed flight
+//                           model answers the same inputs)
 //     --theatre DIR         with --world flight: fly over this baked theatre (replays
 //                           default to the viper app's: $VIPER_THEATRE, else
 //                           <cache dir>/out/nevada if baked, else data/terrain/nellis-test)
@@ -71,6 +74,7 @@ struct Options {
     std::optional<sim::Tick> save_at;
     std::string record;
     std::string replay;
+    bool replay_continue = false;
     std::string theatre;
     bool no_terrain = false;
     std::string acmi;
@@ -130,6 +134,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.record = value();
         } else if (a == "--replay") {
             o.replay = value();
+        } else if (a == "--replay-continue") {
+            o.replay_continue = true;
         } else if (a == "--theatre") {
             o.theatre = value();
         } else if (a == "--no-terrain") {
@@ -306,16 +312,24 @@ int run_replay(const Options& o) {
     }
     const std::uint64_t t0 = platform::monotonic_ns();
     bool acmi_started = false;
-    const sim::ReplayResult r = sim::replay(world, rec, 0, [&](const sim::World& w) {
-        if (game && extras.acmi) {
-            if (!acmi_started) {
-                extras.acmi_start = w.tick() - 1;
-                acmi_started = true;
+    const sim::ReplayResult r = sim::replay(
+        world, rec, 0,
+        [&](const sim::World& w) {
+            if (game && extras.acmi) {
+                if (!acmi_started) {
+                    extras.acmi_start = w.tick() - 1;
+                    acmi_started = true;
+                }
+                extras.sample(w, *game);
             }
-            extras.sample(w, *game);
-        }
-    });
+        },
+        o.replay_continue);
     const double wall = static_cast<double>(platform::monotonic_ns() - t0) * 1e-9;
+    if (!r.ok && o.replay_continue && r.end_tick >= rec.end_tick) {
+        VIPER_LOG_WARN("replay", "{}; commands replayed to tick {} without checking", r.error,
+                       r.end_tick);
+        return 0;
+    }
     if (!r.ok) {
         VIPER_LOG_ERROR("replay", "FAILED: {}", r.error);
         return 1;
