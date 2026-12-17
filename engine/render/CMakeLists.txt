@@ -18,6 +18,7 @@ add_library(viper_render STATIC
   src/stb.cpp
   src/terrain_pass.cpp
   src/terrain_lod.cpp
+  src/terrain_materials.cpp
   src/terrain_renderer.cpp
   src/tonemap_pass.cpp
   src/ui_layer.cpp

@@ -50,6 +50,8 @@
 //     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
 //     --msaa N             anti-aliasing samples per pixel: 1 (off), 2, 4, 8 (default 4)
 //     --terrain-slots N    resident terrain nodes (default 1024, ~480 KB each)
+//     --terrain-materials FILE  detail materials (tools/materials/build.py; default
+//                          <cache dir>/materials/terrain.vmt if built; "none": off)
 //     --opentrack [PORT]   head tracking from OpenTrack's UDP output (default 4242)
 //     --vr                 VR through OpenXR (SteamVR, Monado): the headset shows the
 //                          cockpit, the window mirrors the left eye; keypad 5 recentres
@@ -171,6 +173,7 @@ struct Options {
     bool paused = false;
     bool mirror = false;
     std::uint32_t terrain_slots = 1024;
+    std::string terrain_materials;
     std::optional<std::uint16_t> opentrack;
     bool vr = false;
     bool menu = false;
@@ -315,6 +318,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
         } else if (a == "--render-scale") {
             ok = parse_number(value(), o.render_scale) && o.render_scale >= 0.25 &&
                  o.render_scale <= 2.0;
+        } else if (a == "--terrain-materials") {
+            o.terrain_materials = value();
         } else if (a == "--terrain-slots") {
             ok = parse_number(value(), o.terrain_slots) && o.terrain_slots >= 64;
         } else if (a == "--opentrack") {
@@ -621,6 +626,15 @@ int main(int argc, char** argv) {
     ropt.theatre = theatre_dir;
     ropt.pipeline_cache_dir = platform::cache_dir() / "pipelines";
     ropt.terrain.slots = o.terrain_slots;
+    if (o.terrain_materials.empty()) {
+        std::error_code ec;
+        const std::filesystem::path built = platform::cache_dir() / "materials" / "terrain.vmt";
+        if (std::filesystem::exists(built, ec)) {
+            ropt.terrain.materials = built;
+        }
+    } else if (o.terrain_materials != "none") {
+        ropt.terrain.materials = o.terrain_materials;
+    }
     std::unique_ptr<render::Renderer> renderer =
         std::make_unique<render::Renderer>(window, device, ropt);
     if (!renderer->ok()) {

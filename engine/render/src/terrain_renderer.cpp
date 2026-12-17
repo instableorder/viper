@@ -3,6 +3,7 @@
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/platform/platform.hpp>
+#include <viper/render/terrain_materials.hpp>
 #include <viper/render/terrain_renderer.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/terrain/surface.hpp>
@@ -35,6 +36,7 @@ struct TerrainRenderer::NodeData {
     gpu::TerrainSlot slot{};
     std::vector<std::uint16_t> heights;  // kHeightSize^2, unorm
     std::vector<std::uint8_t> texels;    // RGBA or BC7 blocks, all mips, largest first
+    std::vector<std::uint8_t> classes;   // kClassSize^2 surface classes (detail materials)
     bool own_albedo = true;  // false: draws an ancestor's albedo layer (BC7 mode), texels empty
     double build_ms = 0.0;
 };
@@ -262,6 +264,9 @@ static_assert(TerrainRenderer::kHeightSize == VIPER_TERRAIN_HEIGHT_SIZE &&
 
 constexpr VkDeviceSize kHeightBytes = VkDeviceSize{TerrainRenderer::kHeightSize} *
                                       TerrainRenderer::kHeightSize * sizeof(std::uint16_t);
+constexpr VkDeviceSize kClassBytes =
+    VkDeviceSize{TerrainRenderer::kClassSize} * TerrainRenderer::kClassSize;
+static_assert(TerrainRenderer::kClassSize == VIPER_TERRAIN_CLASS_SIZE);
 
 // Albedo: own imagery, else a crop of the nearest ancestor's, else material
 // colours from the heights' level `hz`.
@@ -380,6 +385,58 @@ void build_albedo_bc7(const terrain::Theatre& th, const std::vector<TileRect>& i
     out.own_albedo = true;
 }
 
+// Surface classes for the detail materials: the class of the cell of the
+// heights' level `hz` under each texel's centre. Where that tile has no
+// classes they stay Unknown.
+void build_classes(const terrain::Theatre& th, std::uint32_t hz, TerrainRenderer::NodeData& out) {
+    const TileKey k = out.key;
+    constexpr std::uint32_t C = TerrainRenderer::kClassSize;
+    constexpr double kTexelCells = static_cast<double>(terrain::kCells) / C;
+    out.classes.assign(std::size_t{C} * C, 0);
+    const std::uint32_t d = k.z - hz;
+    const terrain::HeightTile* src = th.height_tile({hz, k.x >> d, k.y >> d});
+    if (src == nullptr || src->material.empty()) {
+        return;
+    }
+    const double scale = static_cast<double>(1U << d);
+    const double ax = static_cast<double>(k.x >> d) * terrain::kCells;
+    const double ay = static_cast<double>(k.y >> d) * terrain::kCells;
+    for (std::uint32_t y = 0; y < C; ++y) {
+        const int cy = std::clamp(
+            static_cast<int>(std::floor(
+                (static_cast<double>(k.y) * terrain::kCells + (y + 0.5) * kTexelCells) / scale -
+                ay)),
+            0, terrain::kCells - 1);
+        for (std::uint32_t x = 0; x < C; ++x) {
+            const int cx = std::clamp(
+                static_cast<int>(std::floor(
+                    (static_cast<double>(k.x) * terrain::kCells + (x + 0.5) * kTexelCells) / scale -
+                    ax)),
+                0, terrain::kCells - 1);
+            out.classes[std::size_t{y} * C + x] =
+                static_cast<std::uint8_t>(src->material_at(cy, cx));
+        }
+    }
+}
+
+// Ground metres for the detail materials (gpu::TerrainSlot::detail): east
+// and south of the theatre's north-west corner on a plane with the
+// theatre's middle latitude's scale, so the textures run on across nodes.
+float4 detail_frame(const terrain::Theatre& th, const TileKey& k) {
+    constexpr double kD2R = 3.14159265358979323846 / 180.0;
+    const double kx = kMetresPerDegree * std::cos(0.5 * (th.south() + th.north()) * kD2R);
+    const double span = span_deg(static_cast<int>(k.z));
+    const double x0 = (-180.0 + k.x * span - th.west()) * kx;
+    const double y0 = (th.north() - (90.0 - k.y * span)) * kMetresPerDegree;
+    const auto wrap = [](double v) {
+        const double p = VIPER_TERRAIN_DETAIL_PERIOD;
+        const double r = std::fmod(v, p);
+        return r < 0.0 ? r + p : r;
+    };
+    return {static_cast<float>(wrap(x0)), static_cast<float>(wrap(y0)),
+            static_cast<float>(span * kx), static_cast<float>(span * kMetresPerDegree)};
+}
+
 void build_node(const terrain::Theatre& th, const std::vector<TileRect>& image_rects, bool bc7,
                 std::uint32_t root_level, TerrainRenderer::NodeData& out) {
     const TileKey k = out.key;
@@ -459,6 +516,8 @@ void build_node(const terrain::Theatre& th, const std::vector<TileRect>& image_r
     const double skirt = std::max(20.0, terrain_lod::cell_m(k.z));
     out.slot.height = {static_cast<float>(lo), static_cast<float>(range), static_cast<float>(skirt),
                        static_cast<float>(k.z)};
+    out.slot.detail = detail_frame(th, k);
+    build_classes(th, hz, out);
 
     // Bounding sphere: the frame's points at both height extremes and the
     // skirts' depth.
@@ -629,10 +688,19 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
     d.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
               (shadows_ ? VkImageUsageFlags{VK_IMAGE_USAGE_STORAGE_BIT} : VkImageUsageFlags{0});
     horizon_ = gpu_.create_image(d, "terrain horizon");
+    d.format = VK_FORMAT_R8_UINT;
+    d.extent = {kClassSize, kClassSize, 1};
+    d.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    classes_ = gpu_.create_image(d, "terrain classes");
+    if (!load_materials()) {
+        error_ = "cannot allocate the terrain detail materials";
+        gpu_.destroy(staging);
+        return;
+    }
     if (indices_.buffer == VK_NULL_HANDLE || slot_table_.buffer == VK_NULL_HANDLE ||
         instances_.buffer == VK_NULL_HANDLE || albedo_.image == VK_NULL_HANDLE ||
         heights_.image == VK_NULL_HANDLE || horizon_.image == VK_NULL_HANDLE ||
-        staging.buffer == VK_NULL_HANDLE) {
+        classes_.image == VK_NULL_HANDLE || staging.buffer == VK_NULL_HANDLE) {
         error_ = "cannot allocate terrain GPU memory";
         gpu_.destroy(staging);
         return;
@@ -641,7 +709,7 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
     gpu_.submit_now([&](VkCommandBuffer cmd) {
         VkBufferCopy c{0, 0, idx.size() * sizeof(std::uint16_t)};
         vkCmdCopyBuffer(cmd, staging.buffer, indices_.buffer, 1, &c);
-        for (Image* img : {&albedo_, &heights_}) {
+        for (Image* img : {&albedo_, &heights_, &classes_}) {
             transition(
                 cmd, *img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
@@ -659,6 +727,7 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
     gpu_.destroy(staging);
     albedo_.access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
     heights_.access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    classes_.access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
     field_south_ = th.south();
     field_north_ = th.north();
     field_west_ = th.west();
@@ -774,6 +843,114 @@ bool TerrainRenderer::build_shadow_field(const terrain::Theatre& th) {
     return true;
 }
 
+// The detail material set (TerrainOptions::materials), or 1-layer
+// stand-ins and a record that switches the materials off. False only if GPU
+// memory runs out.
+bool TerrainRenderer::load_materials() {
+    TerrainMaterialSet set;
+    if (!options_.materials.empty()) {
+        std::string err;
+        if (!gpu_.texture_bc()) {
+            VIPER_LOG_WARN("render",
+                           "terrain: no detail materials: the GPU cannot sample BC "
+                           "textures");
+        } else if (load_terrain_materials(options_.materials, set, err)) {
+            materials_ = true;
+        } else {
+            VIPER_LOG_WARN("render", "terrain: no detail materials: {}: {}",
+                           options_.materials.string(), err);
+        }
+    }
+    const auto n = materials_ ? static_cast<std::uint32_t>(set.entries.size()) : 1U;
+    ImageDesc d;
+    d.extent = materials_ ? VkExtent3D{set.size, set.size, 1} : VkExtent3D{4, 4, 1};
+    d.layers = n;
+    d.mips = materials_ ? set.mips : 1;
+    d.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    d.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    d.format = materials_ ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_R8G8B8A8_SRGB;
+    detail_albedo_ = gpu_.create_image(d, "terrain detail albedo");
+    d.format = materials_ ? VK_FORMAT_BC5_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM;
+    detail_normal_ = gpu_.create_image(d, "terrain detail normal");
+    detail_ = gpu_.create_buffer(sizeof(gpu::TerrainDetail), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                 true, "terrain detail");
+    const VkDeviceSize tex = materials_ ? set.texture_bytes() : VkDeviceSize{64};  // 4 x 4 RGBA8
+    Buffer staging = gpu_.create_buffer(VkDeviceSize{2} * n * tex, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                        true, "staging");
+    if (detail_albedo_.image == VK_NULL_HANDLE || detail_normal_.image == VK_NULL_HANDLE ||
+        detail_.buffer == VK_NULL_HANDLE || staging.buffer == VK_NULL_HANDLE) {
+        gpu_.destroy(staging);
+        return false;
+    }
+
+    gpu::TerrainDetail rec{};
+    rec.info = {0.0F, 300.0F, 1500.0F, -1.0F};
+    for (gpu::vec4& c : rec.classes) {
+        c = {-1.0F, -1.0F, -1.0F, -1.0F};
+    }
+    auto* bytes = static_cast<std::uint8_t*>(staging.mapped);
+    if (materials_) {
+        rec.info.x = static_cast<float>(n);
+        rec.info.w = set.slope_material == TerrainMaterialSet::kNone
+                         ? -1.0F
+                         : static_cast<float>(set.slope_material);
+        for (std::size_t c = 0; c < set.class_material.size(); ++c) {
+            const std::uint8_t m = set.class_material[c];
+            float* row = &rec.classes[c / 4].x;
+            row[c % 4] = m == TerrainMaterialSet::kNone ? -1.0F : static_cast<float>(m);
+        }
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const TerrainMaterialSet::Entry& e = set.entries[i];
+            rec.materials[i] = {1.0F / e.repeat_m, e.mean_height, 0.0F, 0.0F};
+            rec.mean[i] = {e.mean_albedo[0], e.mean_albedo[1], e.mean_albedo[2], 0.0F};
+            std::memcpy(bytes + VkDeviceSize{i} * tex, set.albedo(i), tex);
+            std::memcpy(bytes + VkDeviceSize{n + i} * tex, set.normal(i), tex);
+        }
+    } else {
+        std::memset(bytes, 128, 2 * tex);
+    }
+    std::memcpy(detail_.mapped, &rec, sizeof rec);
+
+    gpu_.submit_now([&](VkCommandBuffer cmd) {
+        for (std::uint32_t which = 0; which < 2; ++which) {
+            Image& img = which == 0 ? detail_albedo_ : detail_normal_;
+            transition(cmd, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
+                       VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            std::vector<VkBufferImageCopy> regions;
+            for (std::uint32_t i = 0; i < n; ++i) {
+                VkDeviceSize at = VkDeviceSize{which * n + i} * tex;
+                for (std::uint32_t m = 0; m < img.mips; ++m) {
+                    const std::uint32_t sz = std::max(1U, d.extent.width >> m);
+                    VkBufferImageCopy r{};
+                    r.bufferOffset = at;
+                    r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, i, 1};
+                    r.imageExtent = {sz, sz, 1};
+                    regions.push_back(r);
+                    const VkDeviceSize blocks = std::max(1U, sz / 4);
+                    at += materials_ ? blocks * blocks * 16 : VkDeviceSize{sz} * sz * 4;
+                }
+            }
+            vkCmdCopyBufferToImage(cmd, staging.buffer, img.image,
+                                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                   static_cast<std::uint32_t>(regions.size()), regions.data());
+            transition(cmd, img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        }
+    });
+    gpu_.destroy(staging);
+    if (materials_) {
+        std::string names;
+        for (const TerrainMaterialSet::Entry& e : set.entries) {
+            names += (names.empty() ? "" : ", ") + e.name;
+        }
+        VIPER_LOG_INFO(
+            "render", "terrain: {} detail materials ({}), {} texels, {:.0f} MB", n, names, set.size,
+            static_cast<double>(detail_albedo_.bytes + detail_normal_.bytes) / 1048576.0);
+    }
+    return true;
+}
+
 TerrainRenderer::~TerrainRenderer() {
     {
         std::lock_guard lock{mutex_};
@@ -789,6 +966,10 @@ TerrainRenderer::~TerrainRenderer() {
     gpu_.destroy(heights_);
     gpu_.destroy(albedo_);
     gpu_.destroy(horizon_);
+    gpu_.destroy(classes_);
+    gpu_.destroy(detail_albedo_);
+    gpu_.destroy(detail_normal_);
+    gpu_.destroy(detail_);
     gpu_.destroy(field_);
     gpu_.destroy(backdrop_vertices_);
     gpu_.destroy(backdrop_indices_);
@@ -1303,7 +1484,8 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
             continue;
         }
         const VkDeviceSize texel_bytes = d->own_albedo ? (bc7_ ? kBc7Bytes : kTexelBytes) : 0;
-        const VkDeviceSize need = sizeof(gpu::TerrainSlot) + kHeightBytes + texel_bytes + 48;
+        const VkDeviceSize need =
+            sizeof(gpu::TerrainSlot) + kHeightBytes + texel_bytes + kClassBytes + 64;
         if (offset + need > std::min<VkDeviceSize>(staging.size, max_bytes)) {
             later.push_back(std::move(d));
             continue;
@@ -1320,7 +1502,7 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
             continue;
         }
         auto* base = static_cast<std::uint8_t*>(staging.mapped);
-        Copy c{slot, 0, 0, 0};
+        Copy c{slot, 0, 0, 0, 0};
         const auto put = [&](const void* src, VkDeviceSize bytes) {
             offset = (offset + 15) & ~VkDeviceSize{15};
             std::memcpy(base + offset, src, bytes);
@@ -1331,6 +1513,7 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
         c.slot_data = put(&d->slot, sizeof(gpu::TerrainSlot));
         c.heights = put(d->heights.data(), kHeightBytes);
         c.texels = texel_bytes > 0 ? put(d->texels.data(), texel_bytes) : kNoTexels;
+        c.classes = put(d->classes.data(), kClassBytes);
         copies_.push_back(c);
         Node& n = it->second;
         n.state = State::Resident;
@@ -1369,7 +1552,7 @@ void TerrainRenderer::record_upload(VkCommandBuffer cmd) {
     std::vector<VkImageMemoryBarrier2> to_dst;
     std::vector<VkImageMemoryBarrier2> to_read;
     for (const Copy& c : copies_) {
-        for (const Image* img : {&albedo_, &heights_}) {
+        for (const Image* img : {&albedo_, &heights_, &classes_}) {
             VkImageMemoryBarrier2 b{};
             b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
             b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -1412,6 +1595,12 @@ void TerrainRenderer::record_upload(VkCommandBuffer cmd) {
         hc.imageExtent = {kHeightSize, kHeightSize, 1};
         vkCmdCopyBufferToImage(cmd, staging.buffer, heights_.image,
                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &hc);
+        VkBufferImageCopy cc{};
+        cc.bufferOffset = c.classes;
+        cc.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, c.slot, 1};
+        cc.imageExtent = {kClassSize, kClassSize, 1};
+        vkCmdCopyBufferToImage(cmd, staging.buffer, classes_.image,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cc);
         if (c.texels == kNoTexels) {
             continue;  // draws an ancestor's albedo
         }

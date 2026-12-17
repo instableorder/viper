@@ -8,12 +8,14 @@
 // fade to the parent's, so a node turns into its parent without a seam.
 #include "atmosphere.glsl"
 #include "terrain.glsl"
+#include "terrain_detail.glsl"
 
 layout(location = 0) in vec3 in_rel;
 layout(location = 1) in vec2 in_uv;
 layout(location = 2) in vec3 in_tu;
 layout(location = 3) in vec3 in_tv;
 layout(location = 4) flat in int in_instance;
+layout(location = 5) in float in_skirt;
 layout(location = 0) out vec4 out_color;
 
 void main() {
@@ -23,6 +25,11 @@ void main() {
     int layer = int(inst.origin.w);
     TerrainSlot s = terrain_slots[layer];
     vec2 uv = clamp(in_uv, 0.0, 1.0);
+    // Ground metres for the detail materials, and their screen derivatives
+    // (taken here, before any branch).
+    vec3 ground = vec3(s.detail.xy + uv * s.detail.zw, terrain_height(layer, s, uv));
+    vec3 dgx = dFdx(ground);
+    vec3 dgy = dFdy(ground);
 
     vec3 albedo =
         texture(terrain_albedo, vec3(uv * inst.albedo.y + inst.albedo.zw, inst.albedo.x)).rgb;
@@ -43,6 +50,23 @@ void main() {
     // Surface normal: the frame's tangents tilted by the height gradient.
     vec3 up = normalize(cross(in_tv, in_tu));
     vec3 n = normalize(cross(in_tv + up * grad.y, in_tu + up * grad.x));
+
+    // Detail materials close up: texture in the colour, relief in the light.
+    vec3 ratio;
+    vec3 bump;
+    float detail_shade = 1.0;
+    DetailFrame fr = DetailFrame(ground, dgx, dgy, normalize(in_tu), -normalize(in_tv), up);
+    // Skirts (the walls hiding cracks between levels) stay plain imagery:
+    // the materials would streak down them.
+    float detail_dist = in_skirt > 0.0 ? 1e9 : length(in_rel);
+    if (terrain_detail(layer, s, uv, fr, n, detail_dist, ratio, bump)) {
+        albedo *= ratio;
+        vec3 nb = normalize(n + bump);
+        // The bump's light relative to the surface's: imagery already
+        // carries the larger relief's shading, this adds the small one.
+        float base = max(dot(n, frame.sun_dir.xyz), 0.0);
+        detail_shade = clamp(max(dot(nb, frame.sun_dir.xyz), 0.0) / max(base, 0.05), 0.0, 1.6);
+    }
 
     vec3 sun = frame.sun_dir.xyz;
     float r_eye = bottom_radius() + v.eye_up.w * 1e-3;
@@ -68,7 +92,8 @@ void main() {
     float sun_flat = max(dot(pu, sun), 0.0);
 
     // Illuminance (lux) from the sun through the atmosphere and from the sky.
-    vec3 e = frame.sun_illum.rgb * sun_t * (ndl * vis + k_bounce * sun_flat * (1.0 - vis)) +
+    vec3 e = frame.sun_illum.rgb * sun_t *
+                 (ndl * detail_shade * vis + k_bounce * sun_flat * (1.0 - vis)) +
              sky_irradiance_at(n);
     vec3 lit = albedo / PI * e;  // Lambertian: luminance, cd/m2
     vec4 ap = aerial_perspective(in_rel);

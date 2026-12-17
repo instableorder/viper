@@ -13,6 +13,7 @@ layout(location = 1) out vec2 out_uv;
 layout(location = 2) out vec3 out_tu;  // frame tangents per unit u (east), v (south)
 layout(location = 3) out vec3 out_tv;
 layout(location = 4) flat out int out_instance;
+layout(location = 5) out float out_skirt;  // 0 on the surface, 1 at a skirt's bottom
 
 void main() {
     TerrainInstance inst = terrain_instances[gl_InstanceIndex];
@@ -50,5 +51,6 @@ void main() {
     out_tu = tu;
     out_tv = tv;
     out_instance = gl_InstanceIndex;
+    out_skirt = skirt ? 1.0 : 0.0;
     gl_Position = frame.views[gl_ViewIndex].view_proj * vec4(rel, 1.0);
 }
