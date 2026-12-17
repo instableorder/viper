@@ -115,6 +115,10 @@ struct F16FlcsData {
     double roll_limit_alpha_bias = 0.0, roll_limit_alpha_gain = 0.0;
     double roll_limit_tail_bias = 0.0, roll_limit_tail_gain = 0.0;
     double flaperon_max_down = 0.0, flaperon_max_up = 0.0;
+    // Digital system, Kassan 1987 figure 3.5 (kassan1987/dfcs_mixer_actuators.csv)
+    double servo_pole_1 = 0.0, servo_pole_2 = 0.0, servo_wn = 0.0, servo_zeta = 0.0;
+    double srl_tail = 0.0, srl_flaperon = 0.0, srl_rudder = 0.0;
+    double flaperon_cross_threshold = 0.0;
     double pedal_fade_start = 0.0, pedal_fade_end = 1.0;
 };
 
@@ -133,6 +137,14 @@ public:
     void set_roll_feedforward(bool on) noexcept { roll_ff_on_ = on; }
     // Off: no F-16A/B roll command limit, as in system A of TP-1538.
     void set_roll_limit(bool on) noexcept { roll_limit_on_ = on; }
+    // On (default): the tail servoactuators and the flaperon
+    // crossover of the digital system (Kassan 1987 figure 3.5). Off: the
+    // first-order actuators of NASA TP-1538 and no crossover.
+    void set_digital_servos(bool on) noexcept;
+    // Also the software rate limits and the full flaperon and rudder
+    // servoactuators
+    // (off until the digital roll and yaw laws are in, see f16_flcs.cpp).
+    void set_full_output_stage(bool on) noexcept;
     [[nodiscard]] double alpha_filtered() const noexcept { return alpha_f_.output(); }
 
     // Flap schedules (Dykhoff 1989), also used by the trim solver.
@@ -188,10 +200,18 @@ public:
         v("flcs", "on_ground", self.on_ground_);
         v("flcs", "roll_feedforward_on", self.roll_ff_on_);
         v("flcs", "roll_limit_on", self.roll_limit_on_);
-        v("actuator", "stab_left", self.stab_left_.pos);
-        v("actuator", "stab_right", self.stab_right_.pos);
-        v("actuator", "aileron", self.aileron_.pos);
-        v("actuator", "rudder", self.rudder_.pos);
+        v("flcs", "digital_servos", self.digital_servos_);
+        v("flcs", "full_output_stage", self.full_output_stage_);
+        Servo::visit_state(self.stab_left_, "servo.stab_left", "servo.stab_left.fast1",
+                           "servo.stab_left.fast2", v);
+        Servo::visit_state(self.stab_right_, "servo.stab_right", "servo.stab_right.fast1",
+                           "servo.stab_right.fast2", v);
+        Servo::visit_state(self.flaperon_a_, "servo.flaperon_a", "servo.flaperon_a.fast1",
+                           "servo.flaperon_a.fast2", v);
+        Servo::visit_state(self.flaperon_b_, "servo.flaperon_b", "servo.flaperon_b.fast1",
+                           "servo.flaperon_b.fast2", v);
+        Servo::visit_state(self.rudder_, "servo.rudder", "servo.rudder.fast1", "servo.rudder.fast2",
+                           v);
         v("actuator", "lef", self.lef_.pos);
         v("actuator", "tef", self.tef_.pos);
         v("surface", "dh", self.pos_.dh);
@@ -223,7 +243,11 @@ private:
     // Leading-edge flap
     Tf1 lef_lead_;
 
-    Actuator stab_left_, stab_right_, aileron_, rudder_, lef_, tef_;
+    // Flaperon a carries flap plus roll command, flaperon b flap minus roll.
+    Servo stab_left_, stab_right_, flaperon_a_, flaperon_b_, rudder_;
+    Actuator lef_, tef_;
+    bool digital_servos_ = true;
+    bool full_output_stage_ = false;
     Surfaces pos_;
 };
 

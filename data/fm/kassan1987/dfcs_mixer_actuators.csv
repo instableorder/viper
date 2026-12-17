@@ -1,0 +1,29 @@
+# dfcs_mixer_actuators: General Dynamics drawing 16DFCS5007, "F-16 Digital Flight Control System, primary mode of operation, control surface mixer" (full scale development; baseline: Block 25 flight control functional block diagram of 07/83), reproduced as figure 3.5 of Kassan, "F-16 Simulator for Man-in-the-Loop Testing of Aircraft Control Systems (SIMTACS)", MS thesis AFIT/GE/ENG/87D-30, Air Force Institute of Technology, December 1987, DTIC ADA189675 (approved for public release, distribution unlimited), https://apps.dtic.mil/sti/citations/ADA189675. Page is the PDF page (figure 3.5 is split over PDF pages 48 and 49; printed page 25)
+# status figure: read from the drawing; review: hard to read in the scan, best reading; published: confirmed by a second statement in the same drawing
+key,value,unit,page,status,note
+servo_pole_1,20.2,rad/s,49,published,"integrated servoactuator (both horizontal tails, both flaperons, rudder): (20.2)(144.8)(71.4)^2 / ((s+20.2)(s+144.8)(s^2+2(0.736)(71.4)s+71.4^2)). Confirmed by the polynomial form printed under the rudder servoactuator, 1/(1+0.077s+0.0017s^2+1.8e-5 s^3+6.7e-8 s^4): the factors give 0.0770, 0.00170, 1.81e-5 and 6.71e-8. NASA TP-1538 has the first pole only"
+servo_pole_2,144.8,rad/s,49,published,second real pole of the servoactuator
+servo_wn,71.4,rad/s,49,published,natural frequency of the quadratic pair
+servo_zeta,0.736,,49,published,damping ratio of the quadratic pair
+srl_tail,70.0,deg/s,48,figure,"table SOFTWARE RATE LIMITS: horizontal tail command, each side (block SRL_HT behind the selector)"
+srl_flaperon,70.0,deg/s,48,figure,software rate limit of each flaperon command (SRL_F)
+srl_rudder,100.0,deg/s,48,review,software rate limit of the rudder command (SRL_R); read as 100
+srl_tef,5.0,deg/s,48,figure,software rate limit of the trailing-edge flap command ahead of the mixer (SRL_TEF); the F-16A/B diagram of Dykhoff 1989 has the same 5 deg/s
+flaperon_cross_threshold,21.5,deg,48,figure,"mixer: the part of one flaperon command (flap plus roll) above this threshold is subtracted from the command of the other flaperon, so roll control is kept when the flaps are down"
+flaperon_cmd_limit,21.93,deg,48,review,limiter on each flaperon command behind the crossover (+21.93 and -21.93); not used: the surface travel is the tighter limit
+flaperon_bias,1.5,deg,49,figure,"mechanical bias subtracted behind each flaperon servoactuator; with a stroke of +-21.5 deg it gives the drawn travel of 20 deg down and 23 deg up; not used separately"
+flaperon_max_down,20.0,deg,49,figure,flaperon travel trailing edge down (same in Dykhoff 1989 table VI)
+flaperon_max_up,23.0,deg,49,figure,flaperon travel trailing edge up (same in Dykhoff 1989 table VI)
+rudder_cmd_limit,30.6,deg,48,review,limiter on the rudder command (+30.60 and -30.60); not used: the surface travel is the tighter limit
+rudder_travel,30.0,deg,49,figure,rudder travel to each side (same in NASA TP-1538)
+rudder_rate,120.0,deg/s,49,figure,rate limit of the rudder servoactuator (same in NASA TP-1538)
+tail_rate,60.0,deg/s,49,review,"rate limit of each horizontal tail servoactuator; the first digit is 5 or 6 in the scan, NASA TP-1538 has 60; not used, the model takes the TP-1538 value"
+flaperon_rate,52.0,deg/s,49,review,"rate limit of each flaperon servoactuator; both digits are doubtful in the scan (possibly 52), NASA TP-1538 has 80; not used, the model takes the TP-1538 value until a second source settles it"
+tail_cmd_limit_pos,24.75,deg,48,review,"limiter on each horizontal tail command, trailing edge down; read as +24.75; not used"
+tail_cmd_limit_neg,-21.0,deg,48,review,"limiter on each horizontal tail command, trailing edge up; read as -21.00; not used"
+tail_bias,2.0,deg,49,figure,mechanical bias subtracted behind each horizontal tail servoactuator; not used
+tail_travel,21.0,deg,49,review,"drawn travel of each horizontal tail, +-21 deg; NASA TP-1538 has +-25 deg for the elevator and its aerodynamic tables; not used until the pitch drawing is transcribed"
+lef_servo_gain,35.0,rad/s,49,review,"leading-edge flap command servo 35/(s(s+35)) with a rate limit of +-9600 rpm (two-motor operation), gearing and position follow-up; not used"
+lef_pdu_pole,16.0,rad/s,49,review,"leading-edge flap power drive unit 16/(s+16); read as 16; not used (the model has the 0.136 s lag of NASA TP-1538)"
+lef_travel_up,2.0,deg,49,figure,leading-edge flap travel leading edge up (same as table X of Dykhoff 1989)
+lef_travel_down,25.0,deg,49,figure,leading-edge flap travel leading edge down

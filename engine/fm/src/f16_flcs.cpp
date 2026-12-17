@@ -48,8 +48,6 @@ double impact_ratio(double qbar, double ps) noexcept {
     return 166.9215801 * m2 * m2 * m2 * std::sqrt(m2) / (y * y * std::sqrt(y)) - 1.0;  // Rayleigh
 }
 
-// Stabilator, aileron and rudder actuators, TP-1538 appendix A and figures
-// 62(a), 64(a), 65(a): 20.2 rad/s first-order lags.
 Actuator make(double bw, double rate, double lim) {
     Actuator a;
     a.bandwidth = bw;
@@ -121,6 +119,16 @@ F16FlcsData::F16FlcsData(const std::filesystem::path& data_fm) {
     flaperon_max_up = constant(k, "flaperon_max_up");
     pedal_fade_start = constant(k, "pedal_fade_start");
     pedal_fade_end = constant(k, "pedal_fade_end");
+    // Digital system: mixer and servoactuators (Kassan 1987 figure 3.5).
+    const auto ka = load_constants(data_fm / "kassan1987" / "dfcs_mixer_actuators.csv");
+    servo_pole_1 = constant(ka, "servo_pole_1");
+    servo_pole_2 = constant(ka, "servo_pole_2");
+    servo_wn = constant(ka, "servo_wn");
+    servo_zeta = constant(ka, "servo_zeta");
+    srl_tail = constant(ka, "srl_tail");
+    srl_flaperon = constant(ka, "srl_flaperon");
+    srl_rudder = constant(ka, "srl_rudder");
+    flaperon_cross_threshold = constant(ka, "flaperon_cross_threshold");
 }
 
 F16Flcs::F16Flcs(const std::filesystem::path& data_fm, double dt)
@@ -150,10 +158,30 @@ F16Flcs::F16Flcs(std::shared_ptr<const F16FlcsData> data, double dt)
     // TP-1538 appendix A: the flap schedule sees (2s+7.25)/(s+7.25) alpha
     lef_lead_ = Tf1(2.0, 7.25, 7.25, dt);
 
-    stab_left_ = make(20.2, 60.0, 25.0);
-    stab_right_ = make(20.2, 60.0, 25.0);
-    aileron_ = make(20.2, 80.0, 21.5);
-    rudder_ = make(20.2, 120.0, 30.0);
+    // Servoactuators: dynamics and software rate limits of the digital
+    // system (Kassan 1987 figure 3.5). The rate limits of the rams are those
+    // of NASA TP-1538 appendix A (60, 80 and 120 deg/s): the tail and
+    // flaperon values of the drawing cannot be read with confidence, the
+    // rudder value agrees. Travel: tail as in TP-1538, flaperons 20 deg down
+    // and 23 deg up, rudder 30 deg.
+    const auto servo = [this](double rate, double lo, double hi, double software_rate) {
+        Servo sv;
+        sv.fast1 = Tf1::lag(d_->servo_pole_2, dt_);
+        const double w2 = d_->servo_wn * d_->servo_wn;
+        sv.fast2 = Tf2(0.0, 0.0, w2, 2.0 * d_->servo_zeta * d_->servo_wn, w2, dt_);
+        sv.ram.bandwidth = d_->servo_pole_1;
+        sv.ram.rate = rate;
+        sv.ram.lo = lo;
+        sv.ram.hi = hi;
+        sv.software_rate = software_rate;
+        return sv;
+    };
+    stab_left_ = servo(60.0, -25.0, 25.0, d_->srl_tail);
+    stab_right_ = stab_left_;
+    flaperon_a_ = servo(80.0, -d_->flaperon_max_up, d_->flaperon_max_down, d_->srl_flaperon);
+    flaperon_b_ = flaperon_a_;
+    rudder_ = servo(120.0, -30.0, 30.0, d_->srl_rudder);
+    set_digital_servos(true);
     // Flap actuator: 0.136 s lag, 25 deg/s, 0..25 deg (appendix A)
     lef_ = make(1.0 / 0.136, 25.0, 25.0);
     lef_.lo = std::min(d_->lef_min_high, d_->lef_ground);
@@ -161,6 +189,27 @@ F16Flcs::F16Flcs(std::shared_ptr<const F16FlcsData> data, double dt)
     // up to 20 deg down (Dykhoff 1989 figure 5).
     tef_ = make(d_->tef_bandwidth, d_->tef_rate, 20.0);
     tef_.lo = -2.0;
+}
+
+// Not yet on by default (set_full_output_stage): the software rate limits
+// and the fast stages of the flaperon and rudder servoactuators. With the
+// control laws of NASA TP-1538 they upset the roll and yaw loops of this
+// model (limit cycles at high speed; with the rudder stages alone the yaw
+// loop diverges for some seconds at Mach 1.6), so they come in with the roll
+// and yaw laws of the same drawings.
+void F16Flcs::set_full_output_stage(bool on) noexcept {
+    full_output_stage_ = on;
+    set_digital_servos(digital_servos_);
+}
+
+void F16Flcs::set_digital_servos(bool on) noexcept {
+    digital_servos_ = on;
+    const bool all = on && full_output_stage_;
+    stab_left_.full = stab_right_.full = on;
+    flaperon_a_.full = flaperon_b_.full = rudder_.full = all;
+    stab_left_.software_rate = stab_right_.software_rate = all ? d_->srl_tail : 0.0;
+    flaperon_a_.software_rate = flaperon_b_.software_rate = all ? d_->srl_flaperon : 0.0;
+    rudder_.software_rate = all ? d_->srl_rudder : 0.0;
 }
 
 double F16Flcs::tef_command(double qbar, double ps, bool gear_handle_down) const noexcept {
@@ -223,9 +272,9 @@ void F16Flcs::reset(const FlcsSensors& s, double dh_trim, bool gear_handle_down)
     // condition (zero once settled), the integrator holds the trim.
     const double alpha_f = alpha_f_.output();
     dh_cmd_ = dh_trim;
-    stab_left_.pos = stab_right_.pos = dh_trim;
-    aileron_.pos = 0.0;
-    rudder_.pos = 0.0;
+    stab_left_.reset(dh_trim);
+    stab_right_.reset(dh_trim);
+    rudder_.reset(0.0);
     gear_blend_ = gear_handle_down ? 1.0 : 0.0;
     const double lef = lef_steady(s.alpha_deg, s.qbar, s.ps);
     lef_.pos = lef;
@@ -233,6 +282,8 @@ void F16Flcs::reset(const FlcsSensors& s, double dh_trim, bool gear_handle_down)
     integrator_ =
         std::clamp(dh_trim - (f2 + d_->sf_static_add * gear_blend_) * alpha_f, -25.0, 25.0);
     tef_.pos = tef_command(s.qbar, s.ps, gear_handle_down);
+    flaperon_a_.reset(tef_.pos);
+    flaperon_b_.reset(tef_.pos);
     pos_ = {dh_trim, 0.0, 0.0, 0.0, lef, tef_.pos};
 }
 
@@ -364,12 +415,22 @@ const Surfaces& F16Flcs::step(const FlcsPilot& in, const FlcsSensors& s) {
     pos_.dr = rudder_.step(dr_cmd, dt_);
     pos_.dlef = lef_.step(lef_cmd, dt_);
     // Flaperons: flap and roll commands add on each side, 20 deg down and 23
-    // deg up at most (table VI). With the flaps at 20 deg only the up-going
-    // flaperon moves, which halves the roll deflection and takes flap away.
-    const double roll = aileron_.step(da_cmd, dt_);
+    // deg up at most. Digital mixer (Kassan 1987 figure 3.5): what one side
+    // is commanded beyond 21.5 deg is taken from the other side, so with the
+    // flaps down a roll command keeps its full difference and gives up flap.
+    // Without the crossover (F-16A/B, Dykhoff 1989 table VI) only the
+    // up-going flaperon moves.
     const double flap = tef_.step(tef_command(s.qbar, s.ps, in.gear_handle_down), dt_);
-    const double one = std::clamp(flap + roll, -d_->flaperon_max_up, d_->flaperon_max_down);
-    const double other = std::clamp(flap - roll, -d_->flaperon_max_up, d_->flaperon_max_down);
+    double cmd_a = flap + da_cmd;
+    double cmd_b = flap - da_cmd;
+    if (digital_servos_) {
+        const double over_a = std::max(0.0, cmd_a - d_->flaperon_cross_threshold);
+        const double over_b = std::max(0.0, cmd_b - d_->flaperon_cross_threshold);
+        cmd_a -= over_b;
+        cmd_b -= over_a;
+    }
+    const double one = flaperon_a_.step(cmd_a, dt_);
+    const double other = flaperon_b_.step(cmd_b, dt_);
     pos_.da = 0.5 * (one - other);
     pos_.dtef = 0.5 * (one + other);
     return pos_;
