@@ -30,6 +30,8 @@ jobs:
         run: python3 tools/ci/check_data_licenses.py data
       - name: Flight-model data provenance
         run: python3 tools/ci/check_fm_provenance.py data/fm
+      - name: Engine tables match the cycle model
+        run: python3 tools/fm_engine/make_tables.py data/fm --check
       - name: Terrain test theatre (checksums, tiles, provenance)
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q python3-numpy

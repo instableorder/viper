@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <memory>
 #include <span>
 
 using namespace viper;
@@ -150,6 +151,43 @@ VIPER_TEST("fm: full-stick roll rate") {
         std::printf("  full-stick roll rate at %.0f KTAS, %.0f m: %.1f deg/s (target 308)\n", k.kt,
                     k.alt, pmax);
         CHECK(near(pmax, 308.0, 0.1 * 308.0));
+    }
+}
+
+// Engine tables from the cycle model (tools/fm_engine, DR-44): thrust and
+// fuel flow at the table points, pressure scaling above the table, and the
+// fuel per unit thrust of an afterburning turbofan.
+VIPER_TEST("fm: engine tables") {
+    const auto data = std::make_shared<const fm::F16EngineData>(data_fm());
+    fm::F16Engine e{data};
+    e.reset(1.0);
+    CHECK(near(e.thrust(0.0, 0.0), data->max(0.0, 0.0), 1e-9));
+    CHECK(near(e.thrust(1.55, 10000.0), data->max(1.55, 10000.0), 1e-9));
+    CHECK(near(e.fuel_flow(0.9, 3048.0), data->fuel_max(0.9, 3048.0), 1e-12));
+    // Outside the Mach range the edge value holds.
+    CHECK(near(e.thrust(3.0, 12192.0), data->max(2.5, 12192.0), 1e-9));
+    // Above the top altitude thrust and fuel flow follow air pressure.
+    const double top = data->max.b.back();
+    const double ratio = fm::isa(top + 2000.0).pressure / fm::isa(top).pressure;
+    CHECK(near(e.thrust(1.2, top + 2000.0), ratio * data->max(1.2, top), 1e-6));
+    CHECK(near(e.fuel_flow(1.2, top + 2000.0), ratio * data->fuel_max(1.2, top), 1e-9));
+    // Fuel per unit thrust at sea level static, lb/(lbf h).
+    const double lit = e.fuel_flow(0.0, 0.0) * 3600.0 * fm::kG0 / e.thrust(0.0, 0.0);
+    e.reset(fm::F16Engine::kMilitaryThrottle);
+    CHECK(near(e.thrust(0.0, 0.0), data->mil(0.0, 0.0), 1e-9));
+    const double dry = e.fuel_flow(0.0, 0.0) * 3600.0 * fm::kG0 / e.thrust(0.0, 0.0);
+    std::printf("  fuel per thrust at sea level static: %.3f dry, %.3f lit, lb/(lbf h)\n", dry,
+                lit);
+    CHECK(dry > 0.6 && dry < 0.9);
+    CHECK(lit > 1.7 && lit < 2.2);
+    // Thrust falls with altitude and the afterburner always adds thrust.
+    for (int k = 0; k <= 25; ++k) {
+        const double mach = 0.1 * k;
+        for (int j = 0; j < 13; ++j) {
+            const double alt = 1524.0 * j;
+            CHECK(data->max(mach, alt) > data->mil(mach, alt));
+            CHECK(data->max(mach, alt + 1524.0) < data->max(mach, alt));
+        }
     }
 }
 
