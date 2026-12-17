@@ -1,6 +1,6 @@
 # Flight-model tests (Phase 1 M3)
 
-Two layers check the F-16 flight model in `engine/fm`:
+Three layers check the F-16 flight model in `engine/fm`:
 
 * `tests/unit/test_fm.cpp`: the acceptance manoeuvres (trim, roll rate,
   9 g turn, AoA limit, approach, take-off, fuel/CG, determinism). Each test
@@ -8,6 +8,11 @@ Two layers check the F-16 flight model in `engine/fm`:
 * `fm_regression.cpp`: a scripted 30-minute flight from Nellis, written as a
   1 Hz trace and compared value for value with `golden/trace.csv` by
   `tools/ci/fm_regression_check.py` (ctest `fm_regression`).
+
+* `fm_validation.cpp`: the model against public numbers. Every row of
+  `validation/anchors.csv` is a value from a public document with its source;
+  the program measures the same quantity in the model (ctest `fm_validation`,
+  report in `build/<preset>/fm/validation.md`).
 
 The flight: take-off on 03L, climb to 6,000 m, cruise, a full aileron roll
 each way, a 4 g and a 9 g turn, an afterburner climb to 9,000 m, a dash to
@@ -35,3 +40,27 @@ change:
 The check also enforces an envelope that does not need the golden (flight
 completes, all values finite, above the field, nz within -3..9.5, AoA at most
 30 deg), so a recorded golden cannot hide a broken flight.
+
+## Validation anchors
+
+`validation/anchors.csv` has one row per public number. Its `class` says what
+a miss means:
+
+| class | meaning |
+|-------|---------|
+| `gate` | The model must be within `tolerance`, or the test fails. |
+| `known_gap` | The model is known to miss. The test fails only if the error grows past `gap_limit`, or if the row starts to pass (then make it a `gate`). |
+| `info` | Reported only: the source leaves a condition open (a weight, an angle of attack, installed against bare thrust), named in `note`. |
+
+Rules for the file:
+
+* A row needs a public source and its URL (the project's source rule: US
+  Government works, public releases, openly published academic works).
+* The tolerance says how well the source's condition can be set up in the
+  model (weight, stores, altitude), not how well the model does.
+* The model is never tuned to make a row pass. A miss stays a `known_gap`
+  until a sourced effect explains it; `gap_limit` only stops it from growing
+  unnoticed. When a change to the model moves a known gap, set `gap_limit`
+  just above the new error in the same change.
+* A new anchor needs a measurement of the same id in `fm_validation.cpp`;
+  the program fails on a row without one and on a measurement without a row.
