@@ -48,7 +48,7 @@ std::vector<std::uint8_t> sample_file() {
         put_f32(b, 0.3F);
         put_f32(b, 0.4F);
         put_f32(b, 0.5F);
-        put_u32(b, 0);
+        put_f32(b, m == 0 ? 0.0F : 0.25F);  // gloss (0 in files before it)
     }
     const std::size_t tex = render::bc_texture_bytes(8, 4);
     for (std::size_t i = 0; i < 4 * tex; ++i) {
@@ -84,6 +84,7 @@ VIPER_TEST("terrain materials: a material file reads back as written") {
     CHECK(set.class_material[5] == 0 && set.class_material[6] == 1 &&
           set.class_material[0] == render::TerrainMaterialSet::kNone);
     CHECK(set.slope_material == 1);
+    CHECK(set.entries[0].gloss == 0.0F && set.entries[1].gloss == 0.25F);
     CHECK(set.albedo(1)[0] == 2 && set.normal(1)[0] == 3 && set.normal(0)[0] == 1);
 }
 
@@ -97,6 +98,9 @@ VIPER_TEST("terrain materials: damaged files are refused") {
     CHECK(!load(b, set));
     b = sample_file();
     b[12] = 3;  // mip count does not match the size
+    CHECK(!load(b, set));
+    b = sample_file();
+    b[36 + 44 + 3] = 0x40;  // gloss above 1
     CHECK(!load(b, set));
     b = sample_file();
     b[0] = 'X';

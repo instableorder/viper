@@ -142,7 +142,8 @@ struct TerrainDetail {
                 // z where they are gone (m), w the slope material (-1: none)
     VIPER_ARRAY(vec4, classes, 4);  // material per surface class (4 i + c), -1: none
     VIPER_ARRAY(vec4, materials,
-                VIPER_TERRAIN_MAX_MATERIALS);  // x repeats per metre, y mean height, zw unused
+                VIPER_TERRAIN_MAX_MATERIALS);  // x repeats per metre, y mean height, z gloss
+                                               // (0 matte .. 1 mirror), w unused
     VIPER_ARRAY(vec4, mean, VIPER_TERRAIN_MAX_MATERIALS);  // rgb mean albedo (linear), w unused
 };
 

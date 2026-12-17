@@ -21,6 +21,7 @@ struct TerrainMaterialSet {
         float repeat_m = 1.0F;               // metres per repeat of the texture
         std::array<float, 3> mean_albedo{};  // linear RGB, over the whole texture
         float mean_height = 0.5F;            // 0..1
+        float gloss = 0.0F;                  // 0 matte (no sun glint) .. 1 mirror
     };
 
     std::uint32_t size = 0;  // texels per side of the largest mip

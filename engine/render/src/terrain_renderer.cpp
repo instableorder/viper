@@ -938,7 +938,7 @@ bool TerrainRenderer::load_materials() {
         }
         for (std::uint32_t i = 0; i < n; ++i) {
             const TerrainMaterialSet::Entry& e = set.entries[i];
-            rec.materials[i] = {1.0F / e.repeat_m, e.mean_height, 0.0F, 0.0F};
+            rec.materials[i] = {1.0F / e.repeat_m, e.mean_height, e.gloss, 0.0F};
             rec.mean[i] = {e.mean_albedo[0], e.mean_albedo[1], e.mean_albedo[2], 0.0F};
             std::memcpy(bytes + VkDeviceSize{i} * tex, set.albedo(i), tex);
             std::memcpy(bytes + VkDeviceSize{n + i} * tex, set.normal(i), tex);
