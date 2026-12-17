@@ -1,0 +1,25 @@
+# Drag coefficient against lift coefficient, Mach 1.60
+# Source: NASA TP-3355, Fox and Forrest, Supersonic Aerodynamic Characteristics of an Advanced F-16 Derivative Aircraft Configuration, 1993. https://ntrs.nasa.gov/citations/19930022544
+# Figure 30 (concluded), PDF page 100. F-16C 1/15-scale model, tip AIM-9J missiles, Mach 1.60, LEF -2, TEF -2 (the report's standard supersonic flap setting), HT 0, Sref 300 ft2 full scale, moments about 0.35 c. Circle symbols (the square symbols are the report's other configuration).
+# Marker centres read by tools/fm_tables/figures.py (entry tp3355_fig30_drag in figures.json).
+cl,value,status,page
+-0.288,0.0745,figure,100
+-0.220,0.0652,figure,100
+-0.156,0.0584,figure,100
+-0.120,0.0557,figure,100
+-0.088,0.0537,figure,100
+-0.053,0.0522,figure,100
+-0.018,0.0513,figure,100
+0.015,0.0509,figure,100
+0.047,0.0511,figure,100
+0.082,0.0519,figure,100
+0.116,0.0534,figure,100
+0.154,0.0554,figure,100
+0.183,0.0577,figure,100
+0.253,0.0644,figure,100
+0.319,0.0730,figure,100
+0.385,0.0844,figure,100
+0.451,0.0975,figure,100
+0.515,0.1134,figure,100
+0.641,0.1507,figure,100
+0.766,0.1969,figure,100

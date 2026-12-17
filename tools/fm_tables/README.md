@@ -79,3 +79,19 @@ and the three thrust tables of Table VI).
     `CL_dhm25` at alpha 30, beta 25 (-.0428 here, -.0628 there; the mirrored
     cell at beta -25 reads .0429, which supports -.0428).
 * No value in `data/fm/tp1538/` was changed.
+
+## Curves read from figures (`figures.py`)
+
+Wind tunnel curves that exist only as plots (NASA CR-3053 volume 2 and
+TP-3355, in `data/fm/cr3053/` and `data/fm/tp3355/`) are read by
+`figures.py`. `figures.json` holds one entry per plot panel: PDF and page,
+the pixel positions of labelled grid lines, the plot area and the marker
+method. Every value gets status `figure` and its PDF page.
+
+    python3 tools/fm_tables/figures.py --pdf-dir <folder with the NTRS PDFs> --check
+
+`--write` rewrites the CSVs, `--check` fails if a re-reading differs from the
+files in the repository or a panel yields another number of points than
+recorded. It needs `pdfimages` (poppler) and the PDFs under the names in
+`figures.json`, so it is run by hand and not in CI. `viper_fm_tunnel_report`
+(ctest `fm_tunnel_report`) prints the aerodynamic model next to these curves.
