@@ -2,7 +2,9 @@
 #include <viper/fm/table.hpp>
 
 #include <algorithm>
+#include <optional>
 #include <string>
+#include <string_view>
 
 namespace viper::fm {
 
@@ -33,6 +35,32 @@ F16StoresData::F16StoresData(const std::filesystem::path& data_fm) {
         station[8 - i] = {x, y[i], z};  // stations 9 to 6, right wing
     }
     station[4] = {x, 0.0, constant(k, "z_centre")};
+}
+
+std::optional<std::array<Store, kStations>> parse_loadout(std::string_view text) {
+    std::array<Store, kStations> out{};
+    for (std::size_t i = 0; i < kStations; ++i) {
+        const std::size_t comma = text.find(',');
+        if ((comma == std::string_view::npos) != (i + 1 == kStations)) {
+            return std::nullopt;  // not nine names
+        }
+        const std::string_view name = text.substr(0, comma);
+        text.remove_prefix(comma == std::string_view::npos ? text.size() : comma + 1);
+        const bool outer = i <= 2 || i >= 6;
+        const bool inboard = i == 3 || i == 5;
+        if (name == "-" || name == "none") {
+            out[i] = Store::kNone;
+        } else if (name == "aim9" && outer) {
+            out[i] = Store::kAim9;
+        } else if (name == "aim120" && outer) {
+            out[i] = Store::kAim120;
+        } else if (name == "tank370" && inboard) {
+            out[i] = Store::kTank370;
+        } else {
+            return std::nullopt;
+        }
+    }
+    return out;
 }
 
 StoreDrag store_drag(const F16StoresData& data, const StoresState& loaded, double mach) noexcept {

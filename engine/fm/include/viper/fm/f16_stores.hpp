@@ -12,6 +12,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
+#include <string_view>
 
 namespace viper::fm {
 
@@ -19,6 +21,13 @@ enum class Store : std::uint8_t { kNone, kAim9, kAim120, kTank370, kCount };
 
 inline constexpr std::size_t kStations = 9;
 inline constexpr std::size_t kStoreKinds = static_cast<std::size_t>(Store::kCount);
+
+// A loadout written as nine names for stations 1 to 9, separated by commas:
+// "-" or "none", "aim9", "aim120", "tank370". Missiles go on the six outer
+// stations and the 370 gallon tank on the inboard wing stations 4 and 6, as
+// in the certified loadings of NASA CR-172354 table 11 and NASA TM 4646;
+// anything else is refused (no value).
+[[nodiscard]] std::optional<std::array<Store, kStations>> parse_loadout(std::string_view text);
 
 // One kind of store (data/fm/stores/<name>.csv).
 struct StoreData {

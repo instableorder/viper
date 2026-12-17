@@ -687,6 +687,21 @@ VIPER_TEST("fm: stores in flight") {
 
 // Store drag is an estimate by a textbook method (DR-53): the test checks
 // the sums and that the jet needs more thrust, not the size of the drag.
+VIPER_TEST("fm: loadout text") {
+    using fm::Store;
+    const auto l = fm::parse_loadout("aim120,aim9,-,tank370,none,tank370,-,aim9,aim120");
+    CHECK(l.has_value());
+    if (l) {
+        CHECK((*l)[0] == Store::kAim120 && (*l)[1] == Store::kAim9 && (*l)[2] == Store::kNone);
+        CHECK((*l)[3] == Store::kTank370 && (*l)[4] == Store::kNone && (*l)[8] == Store::kAim120);
+    }
+    CHECK(!fm::parse_loadout("aim9,aim9").has_value());                // not nine
+    CHECK(!fm::parse_loadout("-,-,-,-,-,-,-,-,-,-").has_value());      // ten
+    CHECK(!fm::parse_loadout("tank370,-,-,-,-,-,-,-,-").has_value());  // tank on the tip
+    CHECK(!fm::parse_loadout("-,-,-,aim9,-,-,-,-,-").has_value());     // missile inboard
+    CHECK(!fm::parse_loadout("-,-,-,-,bomb,-,-,-,-").has_value());     // unknown
+}
+
 VIPER_TEST("fm: stores add drag") {
     using fm::Store;
     const auto data = fm::F16Data::load(data_fm());
