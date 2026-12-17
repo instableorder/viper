@@ -1,0 +1,8 @@
+# flcs_f01_neg_g_limit: Dykhoff, "Evaluation and analysis of the F-16B flight control system", MS thesis, University of Tennessee Space Institute, 1989, https://trace.tennessee.edu/bitstreams/ec878657-7e88-4756-9bb9-1f430c687e37/download, appendix A figure 5 (flight control functional block diagram), printed page 102 (PDF page 112); schedule F1 "stick limit": negative limit of the pitch command (g) vs impact pressure qc (lb/ft2), cruise gains
+# status figure: break points as labelled on the plot, read from the 300 dpi page image and checked against the plot scale; status review: label hard to read in the scan, value is the best reading (see README.md)
+# cross-check: NASA TP-1538 figure 62(b) has the same schedule (1.6 kPa = 33 psf, 8.8 kPa = 184 psf)
+qc_psf,value,page,status
+0,-1.0,102,figure
+34,-1.0,102,figure
+184,-4.0,102,figure
+400,-4.0,102,figure
