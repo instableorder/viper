@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from viper_terrain import TOOL_VERSION, airfields, heights, imagery, sources  # noqa: E402
 from viper_terrain.geoid import from_geoid18  # noqa: E402
+from viper_terrain.pack import pack_kind, write_checksums  # noqa: E402
 from viper_terrain.tilefile import QUANTUM, encode, quantize  # noqa: E402,F401
 from viper_terrain.tiling import BLOCKS, Rect, TileKey, cover, span_deg  # noqa: E402
 
@@ -139,7 +140,8 @@ def write_bytes(path: Path, data: bytes) -> None:
     path.write_bytes(data)
 
 
-def bake(cfg: dict, cfg_path: Path, out: Path, cache: sources.Cache, jobs: int, skip_imagery: bool) -> None:
+def bake(cfg: dict, cfg_path: Path, out: Path, cache: sources.Cache, jobs: int, skip_imagery: bool,
+         fmt: int = 2) -> None:
     t0 = time.time()
     t = cfg["theatre"]
     box = (t["south"], t["north"], t["west"], t["east"])
@@ -224,11 +226,17 @@ def bake(cfg: dict, cfg_path: Path, out: Path, cache: sources.Cache, jobs: int, 
     if not skip_imagery and cfg.get("imagery", {}).get("region"):
         image_rects, image_recs = bake_imagery(cfg, cache, out, jobs)
 
+    # --- packs: one file per level (format 2) -----------------------------------
+    if fmt >= 2:
+        pack_kind(out, "height", "vht")
+        pack_kind(out, "image", "jpg")
+        log("packed tiles into one file per level")
+
     # --- index and manifest ------------------------------------------------------
     hmin = int(base.q.min())
     hmax = int(bb.max())
     lines = [
-        "viper-theatre 1",
+        f"viper-theatre {fmt}",
         f"name {t['name']}",
         f"bounds {t['south']!r} {t['north']!r} {t['west']!r} {t['east']!r}",
         f"sim_level {zs}",
@@ -247,7 +255,7 @@ def bake(cfg: dict, cfg_path: Path, out: Path, cache: sources.Cache, jobs: int, 
     (out / "theatre.vtx").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     manifest = {
-        "format": "viper-theatre 1",
+        "format": f"viper-theatre {fmt}",
         "tool_version": TOOL_VERSION,
         "theatre": t,
         "config": cfg_path.name,
@@ -407,14 +415,6 @@ def bake_imagery(cfg: dict, cache: sources.Cache, out: Path, jobs: int):
     return rects, recs
 
 
-def write_checksums(out: Path) -> None:
-    lines = []
-    for p in sorted(out.rglob("*")):
-        if p.is_file() and p.name != "SHA256SUMS":
-            lines.append(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(out).as_posix()}")
-    (out / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("config", type=Path)
@@ -423,10 +423,12 @@ def main() -> int:
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--offline", action="store_true", help="never download; fail if the cache lacks a file")
     ap.add_argument("--skip-imagery", action="store_true")
+    ap.add_argument("--format", type=int, choices=(1, 2), default=2,
+                    help="2 (default): one pack file per level; 1: loose tile files")
     a = ap.parse_args()
     cfg = load_config(a.config)
     cache = sources.Cache(a.cache, a.offline)
-    bake(cfg, a.config, a.out, cache, a.jobs, a.skip_imagery)
+    bake(cfg, a.config, a.out, cache, a.jobs, a.skip_imagery, a.format)
     return 0
 
 
