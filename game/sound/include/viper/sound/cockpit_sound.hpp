@@ -96,9 +96,9 @@ struct CockpitTuning {
     float gear_motor_db = -36.0F;
     float gear_clunk_db = -12.0F;
     float helmet = 1.0F;          // 1 on, 0 off (bare-head comparison)
-    float helmet_hf_db = -12.0F;  // high shelf cut
-    float helmet_corner_hz = 800.0F;
-    float helmet_lp_hz = 5000.0F;
+    float helmet_hf_db = -20.0F;  // high shelf cut
+    float helmet_corner_hz = 500.0F;
+    float helmet_lp_hz = 2500.0F;
 
     // v(name, field, min, max) for every value, in file and panel order.
     template <typename Self, typename V>
