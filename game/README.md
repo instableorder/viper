@@ -4,7 +4,9 @@ Aircraft and mission content code.
 
 `flight/` (M6) is the F-16 world: one jet (the M3 flight model in
 `engine/fm`) on the Nellis runway, flown by pilot commands from the input
-layer. It defines the F-16's controls (axes and actions), the keyboard
+layer. The jet is the first vehicle type on the engine's vehicle interface
+(`engine/sim/include/viper/sim/vehicle.hpp`, `f16_vehicle.hpp`); `Flight`
+keeps the ground and air all vehicles share. It defines the F-16's controls (axes and actions), the keyboard
 default bindings, the trim, gear, speed brake and wheel brake logic, and
 keeps the flight model's whole dynamic state in a saved component, so
 snapshots, state hashes and replays cover the jet. The ground is flat at
