@@ -1,6 +1,14 @@
 // The F-16C Block 50 flight model: rigid body, aerodynamics, FLCS, engine,
 // fuel and mass, landing gear, run at the fixed sim step (DR-02, 400 Hz).
 //
+// Structure: F16Data (f16_data.hpp) is everything read from data/fm, loaded
+// once and shared read-only; an F16 owns only its state. A step runs the
+// parts in a fixed order: sensors and flight controls (f16_flcs), engine
+// (f16_engine), gear and speed-brake actuators, mass (f16_mass), then the
+// rigid body over the forces of aero (f16_aero), propulsion and gear
+// (f16_gear), then fuel burn. Each part is a function or class with its
+// own inputs and outputs and can be tested alone.
+//
 // State is ECEF (DR-03): position and velocity relative to the rotating
 // Earth, attitude as a quaternion from body to ECEF, and body rates relative
 // to inertial space. The equations are the rigid-body equations of TP-1538
@@ -10,16 +18,19 @@
 #pragma once
 
 #include <viper/fm/atmosphere.hpp>
-#include <viper/fm/f16_aero.hpp>
-#include <viper/fm/f16_engine.hpp>
-#include <viper/fm/f16_flcs.hpp>
+#include <viper/fm/f16_data.hpp>
+#include <viper/fm/f16_mass.hpp>
 #include <viper/sim/ground.hpp>
 #include <viper/sim/vec.hpp>
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <span>
+#include <string>
+#include <vector>
 
 namespace viper::fm {
 
@@ -84,7 +95,11 @@ class F16 {
 public:
     static constexpr double kStep = 1.0 / 400.0;
 
+    // Reads data/fm for this aircraft alone (tests, tools).
     explicit F16(const std::filesystem::path& data_fm);
+    // Shares data that was read once (F16Data::load); the usual way when
+    // more than one aircraft flies.
+    explicit F16(std::shared_ptr<const F16Data> data);
 
     // Parked or lined up: wheels on the terrain, struts settled, engine at
     // the given throttle.
@@ -108,9 +123,13 @@ public:
     [[nodiscard]] double gear_position() const noexcept { return gear_pos_; }
     [[nodiscard]] double fuel() const noexcept { return fuel_; }
     void set_fuel(double kg) noexcept { fuel_ = kg; }
-    [[nodiscard]] double max_fuel() const noexcept { return fuel_max_; }
-    [[nodiscard]] const F16Aero& aero() const noexcept { return aero_; }
+    [[nodiscard]] double max_fuel() const noexcept { return data_->mass.fuel_max; }
+    [[nodiscard]] const F16Aero& aero() const noexcept { return *data_->aero; }
+    [[nodiscard]] const F16Data& data() const noexcept { return *data_; }
     [[nodiscard]] double time() const noexcept { return time_; }
+    // True once a step produced a value that is not a finite number. The
+    // aircraft then stays at its last good state and step() does nothing.
+    [[nodiscard]] bool failed() const noexcept { return failed_; }
 
     // Dynamic state (everything step() changes: rigid body, fuel, gear,
     // speed brake, engine, FLCS filters and actuators) as a flat list of
@@ -119,18 +138,17 @@ public:
     // F16 built from the same data continues the run bit for bit.
     static constexpr std::size_t kMaxStateSize = 160;
     [[nodiscard]] std::size_t state_size() const;
+    // One name per value, in layout order ("body.position.x", "flcs.integrator", ...).
+    [[nodiscard]] std::vector<std::string> state_names() const;
+    // Hash of the names in order: a saved state belongs to a build with the
+    // same layout hash and the same data fingerprint (data().fingerprint).
+    [[nodiscard]] std::uint64_t state_layout() const;
     // Returns the number of values written (state_size()), or 0 if `out` is too small.
     std::size_t save_state(std::span<double> out) const;
     // Returns false (and changes nothing) if `in` has the wrong size.
     bool load_state(std::span<const double> in);
 
 private:
-    struct Mass {
-        double m;
-        double ixx, iyy, izz, ixz;
-        double xcg;     // fraction of mac
-        double cg_aft;  // m, CG aft of the reference point
-    };
     struct Forces {
         Vec3 force{};   // body, N (aero + thrust + gear)
         Vec3 moment{};  // body, N m about the CG
@@ -141,18 +159,12 @@ private:
         Quat datt;
         Vec3 domega;
     };
-    struct Wheel {
-        double x, y, z;
-        double k, c;
-        bool braked;
-        bool steered;
-    };
 
-    [[nodiscard]] Mass mass() const noexcept;
-    [[nodiscard]] Forces forces(const BodyState& s, const Mass& m, const Controls& c,
+    [[nodiscard]] MassProperties mass() const noexcept;
+    [[nodiscard]] Forces forces(const BodyState& s, const MassProperties& m, const Controls& c,
                                 const Terrain& terrain, const Atmosphere& atm,
                                 double steer_deg) const;
-    [[nodiscard]] Deriv derivative(const BodyState& s, const Mass& m, const Controls& c,
+    [[nodiscard]] Deriv derivative(const BodyState& s, const MassProperties& m, const Controls& c,
                                    const Terrain& terrain, const Atmosphere& atm,
                                    double steer_deg) const;
     [[nodiscard]] FlcsSensors sensors(const Atmosphere& atm) const;
@@ -160,15 +172,9 @@ private:
     template <typename Self, typename V>
     static void visit_state(Self& self, V&& v);
 
-    F16Aero aero_;
+    std::shared_ptr<const F16Data> data_;
     F16Flcs flcs_;
     F16Engine engine_;
-    std::array<Wheel, 3> wheels_{};
-    double stroke_ = 0.3, mu_roll_ = 0.02, mu_brake_ = 0.45, mu_side_ = 0.6, slip_ = 0.3;
-    double nws_max_ = 32.0, transit_ = 4.0;
-    double empty_mass_ = 0.0, fuel_max_ = 0.0, ref_mass_ = 0.0;
-    double cg_full_ = 0.35, cg_empty_ = 0.36;
-    double ixx_ = 0.0, iyy_ = 0.0, izz_ = 0.0, ixz_ = 0.0;
 
     BodyState s_{};
     double fuel_ = 0.0;
@@ -178,6 +184,7 @@ private:
     double time_ = 0.0;
     Vec3 specific_force_{0.0, 0.0, -kG0};  // body, m/s^2, last step
     bool on_ground_ = false;
+    bool failed_ = false;
 };
 
 // Quaternion from body to ECEF for a heading, pitch and roll (rad) in the

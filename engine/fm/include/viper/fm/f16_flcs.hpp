@@ -37,6 +37,7 @@
 #include <viper/fm/table.hpp>
 
 #include <filesystem>
+#include <memory>
 
 namespace viper::fm {
 
@@ -71,9 +72,29 @@ struct Surfaces {
     double dtef = 0.0;  // trailing-edge flap (symmetric flaperon), + trailing edge down
 };
 
+// Gains, schedules and limits of the control system: read once from
+// data/fm and shared, read-only, by every aircraft of the type.
+struct F16FlcsData {
+    explicit F16FlcsData(const std::filesystem::path& data_fm);
+
+    Table1 pitch_gradient, neg_g_limit, pitch_rate_gain, pitch_loop_gain;
+    Table1 roll_gradient, rudder_gradient, roll_feedforward;
+    // Dykhoff 1989: stick gradient of the slow-flight law (lb), flap schedules.
+    Table1 slow_gradient, tef_f11, tef_f9;
+    // Slow-flight gains and limits (data/fm/dykhoff1989/flcs_constants.csv)
+    double sf_q_gain = 0.0, sf_alpha_gain = 0.0, sf_alpha_bias = 0.0, sf_fade_time = 1.0;
+    double sf_neg_limit = -4.0, sf_limiter_alpha = 0.0, sf_static_add = 0.0;
+    double ground_cmd_gain = 1.0, ground_int_feedback = 0.0;
+    double stick_lb_per_n_aft = 0.0, stick_lb_per_n_fwd = 0.0;
+    double lef_min_low = 0.0, lef_min_high = 0.0, lef_ground = 0.0;
+    double tef_bandwidth = 8.0, tef_rate = 5.0;
+};
+
 class F16Flcs {
 public:
+    // Loads its own copy of the data (tests, tools).
     F16Flcs(const std::filesystem::path& data_fm, double dt);
+    F16Flcs(std::shared_ptr<const F16FlcsData> data, double dt);
 
     // Start in a steady state for the given flight condition, with the
     // stabilator already at dh (used for trimmed starts).
@@ -102,40 +123,50 @@ public:
     static constexpr double kPedalForce = 470.0;
 
     // Everything step() and reset() change, for FM state snapshots
-    // (filter memories, integrator, actuators, surface positions).
+    // (filter memories, integrator, actuators, surface positions), each
+    // value with a group and a name: v(group, name, value). The order is
+    // the state layout.
     template <typename Self, typename V>
     static void visit_state(Self& self, V&& v) {
-        for (auto* f :
-             {&self.pitch_force_lag_, &self.n_cmd_lag_, &self.alpha_f_, &self.q_washout_,
-              &self.an_lag_, &self.pitch_lead_, &self.roll_force_lag_, &self.roll_cmd_lag_,
-              &self.roll_shape_pos_, &self.roll_shape_neg_, &self.p_lag_, &self.pedal_lag_,
-              &self.r_lag_, &self.yaw_lead_, &self.yaw_washout_, &self.lef_lead_}) {
-            Tf1::visit_state(*f, v);
-        }
-        Tf2::visit_state(self.p_lead_, v);
-        v(self.integrator_);
-        v(self.dh_cmd_);
-        v(self.gear_blend_);
-        v(self.on_ground_);
-        v(self.roll_ff_on_);
-        for (auto* a : {&self.stab_left_, &self.stab_right_, &self.aileron_, &self.rudder_,
-                        &self.lef_, &self.tef_}) {
-            v(a->pos);
-        }
-        v(self.pos_.dh);
-        v(self.pos_.dd);
-        v(self.pos_.da);
-        v(self.pos_.dr);
-        v(self.pos_.dlef);
-        v(self.pos_.dtef);
+        Tf1::visit_state(self.pitch_force_lag_, "flcs.pitch_force_lag", v);
+        Tf1::visit_state(self.n_cmd_lag_, "flcs.n_cmd_lag", v);
+        Tf1::visit_state(self.alpha_f_, "flcs.alpha_filter", v);
+        Tf1::visit_state(self.q_washout_, "flcs.q_washout", v);
+        Tf1::visit_state(self.an_lag_, "flcs.an_lag", v);
+        Tf1::visit_state(self.pitch_lead_, "flcs.pitch_lead", v);
+        Tf1::visit_state(self.roll_force_lag_, "flcs.roll_force_lag", v);
+        Tf1::visit_state(self.roll_cmd_lag_, "flcs.roll_cmd_lag", v);
+        Tf1::visit_state(self.roll_shape_pos_, "flcs.roll_shape_pos", v);
+        Tf1::visit_state(self.roll_shape_neg_, "flcs.roll_shape_neg", v);
+        Tf1::visit_state(self.p_lag_, "flcs.p_lag", v);
+        Tf1::visit_state(self.pedal_lag_, "flcs.pedal_lag", v);
+        Tf1::visit_state(self.r_lag_, "flcs.r_lag", v);
+        Tf1::visit_state(self.yaw_lead_, "flcs.yaw_lead", v);
+        Tf1::visit_state(self.yaw_washout_, "flcs.yaw_washout", v);
+        Tf1::visit_state(self.lef_lead_, "flcs.lef_lead", v);
+        Tf2::visit_state(self.p_lead_, "flcs.p_lead", v);
+        v("flcs", "integrator", self.integrator_);
+        v("flcs", "dh_cmd", self.dh_cmd_);
+        v("flcs", "gear_blend", self.gear_blend_);
+        v("flcs", "on_ground", self.on_ground_);
+        v("flcs", "roll_feedforward_on", self.roll_ff_on_);
+        v("actuator", "stab_left", self.stab_left_.pos);
+        v("actuator", "stab_right", self.stab_right_.pos);
+        v("actuator", "aileron", self.aileron_.pos);
+        v("actuator", "rudder", self.rudder_.pos);
+        v("actuator", "lef", self.lef_.pos);
+        v("actuator", "tef", self.tef_.pos);
+        v("surface", "dh", self.pos_.dh);
+        v("surface", "dd", self.pos_.dd);
+        v("surface", "da", self.pos_.da);
+        v("surface", "dr", self.pos_.dr);
+        v("surface", "dlef", self.pos_.dlef);
+        v("surface", "dtef", self.pos_.dtef);
     }
 
 private:
+    std::shared_ptr<const F16FlcsData> d_;
     double dt_;
-    Table1 pitch_gradient_, neg_g_limit_, pitch_rate_gain_, pitch_loop_gain_;
-    Table1 roll_gradient_, rudder_gradient_, roll_feedforward_;
-    // Dykhoff 1989: stick gradient of the slow-flight law (lb), flap schedules.
-    Table1 slow_gradient_, tef_f11_, tef_f9_;
 
     // Pitch
     Tf1 pitch_force_lag_, n_cmd_lag_, alpha_f_, q_washout_, an_lag_, pitch_lead_;
@@ -144,12 +175,6 @@ private:
     bool on_ground_ = false;
     // 0 cruise gains .. 1 slow-flight gains (1 minus the fader of the diagram)
     double gear_blend_ = 0.0;
-    // Slow-flight gains and limits (data/fm/dykhoff1989/flcs_constants.csv)
-    double sf_q_gain_ = 0.0, sf_alpha_gain_ = 0.0, sf_alpha_bias_ = 0.0, sf_fade_time_ = 1.0;
-    double sf_neg_limit_ = -4.0, sf_limiter_alpha_ = 0.0, sf_static_add_ = 0.0;
-    double ground_cmd_gain_ = 1.0, ground_int_feedback_ = 0.0;
-    double stick_lb_per_n_aft_ = 0.0, stick_lb_per_n_fwd_ = 0.0;
-    double lef_min_low_ = 0.0, lef_min_high_ = 0.0, lef_ground_ = 0.0;
     // Roll
     Tf1 roll_force_lag_, roll_cmd_lag_, roll_shape_pos_, roll_shape_neg_, p_lag_;
     Tf2 p_lead_;

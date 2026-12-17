@@ -112,10 +112,13 @@ struct FmState {
     static constexpr sim::ComponentId kComponentId = 17;
     static constexpr std::string_view kComponentName = "flight.FmState";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    static constexpr std::uint32_t kVersion = 2;  // 2: geoid_undulation
+    // 2: geoid_undulation; 3: layout and data (which build and data the values belong to)
+    static constexpr std::uint32_t kVersion = 3;
 
     double ground_elevation = 0.0;  // m, the flat ground when no terrain is used
     double geoid_undulation = 0.0;  // m, mean sea level above the ellipsoid (air data)
+    std::uint64_t layout = 0;       // fm::F16::state_layout() of the build that saved it
+    std::uint64_t data = 0;         // fm::F16Data::fingerprint of the data it flew
     std::uint32_t size = 0;
     std::array<double, fm::F16::kMaxStateSize> values{};
 
@@ -123,6 +126,8 @@ struct FmState {
     static void fields(S& s, V&& v) {
         v("ground_elevation", s.ground_elevation);
         v("geoid_undulation", s.geoid_undulation);
+        v("layout", s.layout);
+        v("data", s.data);
         v("size", s.size);
         v("values", s.values);
     }

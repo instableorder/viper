@@ -13,12 +13,32 @@
 #include <viper/fm/table.hpp>
 
 #include <filesystem>
+#include <memory>
 
 namespace viper::fm {
 
+// Thrust deck and engine constants: read once from data/fm and shared,
+// read-only, by every engine of the type.
+struct F16EngineData {
+    explicit F16EngineData(const std::filesystem::path& data_fm);
+
+    Table2 idle, mil, max;
+    Table1 gearing, inv_tau;
+    double scale_mil = 1.0;
+    double scale_max = 1.0;
+    double tsfc_mil = 0.0;  // kg/(N s)
+    double tsfc_max = 0.0;
+    double idle_ff = 0.0;
+    double slope_mil = 0.0;
+    double slope_max = 0.0;
+    double angular_momentum = 0.0;  // kg m^2/s about body x
+};
+
 class F16Engine {
 public:
+    // Loads its own copy of the data (tests, tools).
     explicit F16Engine(const std::filesystem::path& data_fm);
+    explicit F16Engine(std::shared_ptr<const F16EngineData> data);
 
     // throttle 0 (idle) .. 1 (full afterburner); 0.77 is military (fig. 66(b)).
     void reset(double throttle);
@@ -27,31 +47,23 @@ public:
     [[nodiscard]] double power() const noexcept { return p3_; }                   // percent, 0..100
     [[nodiscard]] double thrust(double mach, double altitude) const noexcept;     // N
     [[nodiscard]] double fuel_flow(double mach, double altitude) const noexcept;  // kg/s
-    [[nodiscard]] double angular_momentum() const noexcept { return h_; }  // kg m^2/s about body x
+    // kg m^2/s about body x
+    [[nodiscard]] double angular_momentum() const noexcept { return d_->angular_momentum; }
     [[nodiscard]] bool afterburner() const noexcept { return p3_ > 50.0; }
 
     static constexpr double kMilitaryThrottle = 0.77;
 
-    // Dynamic state, for FM state snapshots (h_ is a constant).
+    // Dynamic state, for FM state snapshots.
     template <typename Self, typename V>
     static void visit_state(Self& self, V&& v) {
-        v(self.p3_);
+        v("engine", "power", self.p3_);
     }
 
 private:
     [[nodiscard]] double level(const Table2& t, double mach, double alt,
                                double mach_slope) const noexcept;
 
-    Table2 idle_, mil_, max_;
-    Table1 gearing_, inv_tau_;
-    double scale_mil_ = 1.0;
-    double scale_max_ = 1.0;
-    double tsfc_mil_ = 0.0;  // kg/(N s)
-    double tsfc_max_ = 0.0;
-    double idle_ff_ = 0.0;
-    double slope_mil_ = 0.0;
-    double slope_max_ = 0.0;
-    double h_ = 0.0;
+    std::shared_ptr<const F16EngineData> d_;
     double p3_ = 0.0;
 };
 

@@ -2,6 +2,7 @@
 #include <viper/fm/f16_engine.hpp>
 
 #include <algorithm>
+#include <utility>
 
 namespace viper::fm {
 namespace {
@@ -11,31 +12,36 @@ constexpr double kDeckTop = 15240.0;                // highest altitude in Table
 
 }  // namespace
 
-F16Engine::F16Engine(const std::filesystem::path& data_fm) {
+F16EngineData::F16EngineData(const std::filesystem::path& data_fm) {
     const auto tp = data_fm / "tp1538";
-    idle_ = load_table2(tp / "thrust_idle.csv");
-    mil_ = load_table2(tp / "thrust_mil.csv");
-    max_ = load_table2(tp / "thrust_max.csv");
-    gearing_ = load_table1(tp / "engine_throttle_gearing.csv");
-    inv_tau_ = load_table1(tp / "engine_inv_tau.csv");
+    idle = load_table2(tp / "thrust_idle.csv");
+    mil = load_table2(tp / "thrust_mil.csv");
+    max = load_table2(tp / "thrust_max.csv");
+    gearing = load_table1(tp / "engine_throttle_gearing.csv");
+    inv_tau = load_table1(tp / "engine_inv_tau.csv");
     const auto c = load_constants(data_fm / "estimated" / "f110_engine.csv");
-    scale_mil_ = constant(c, "thrust_scale_mil");
-    scale_max_ = constant(c, "thrust_scale_max");
-    tsfc_mil_ = constant(c, "tsfc_mil") * kTsfcUnit;
-    tsfc_max_ = constant(c, "tsfc_max") * kTsfcUnit;
-    idle_ff_ = constant(c, "idle_fuel_flow");
-    slope_mil_ = constant(c, "thrust_mach_slope_mil");
-    slope_max_ = constant(c, "thrust_mach_slope_max");
-    h_ = constant(c, "angular_momentum");
+    scale_mil = constant(c, "thrust_scale_mil");
+    scale_max = constant(c, "thrust_scale_max");
+    tsfc_mil = constant(c, "tsfc_mil") * kTsfcUnit;
+    tsfc_max = constant(c, "tsfc_max") * kTsfcUnit;
+    idle_ff = constant(c, "idle_fuel_flow");
+    slope_mil = constant(c, "thrust_mach_slope_mil");
+    slope_max = constant(c, "thrust_mach_slope_max");
+    angular_momentum = constant(c, "angular_momentum");
 }
 
+F16Engine::F16Engine(const std::filesystem::path& data_fm)
+    : F16Engine(std::make_shared<const F16EngineData>(data_fm)) {}
+
+F16Engine::F16Engine(std::shared_ptr<const F16EngineData> data) : d_(std::move(data)) {}
+
 void F16Engine::reset(double throttle) {
-    p3_ = gearing_(100.0 * std::clamp(throttle, 0.0, 1.0));
+    p3_ = d_->gearing(100.0 * std::clamp(throttle, 0.0, 1.0));
 }
 
 void F16Engine::step(double throttle, double dt) noexcept {
     // Figure 66(a): logic for the commanded power P2 and the time constant.
-    const double p1 = gearing_(100.0 * std::clamp(throttle, 0.0, 1.0));
+    const double p1 = d_->gearing(100.0 * std::clamp(throttle, 0.0, 1.0));
     double p2 = 0.0;
     double inv_tau = 5.0;
     if (p1 >= 50.0) {
@@ -44,7 +50,7 @@ void F16Engine::step(double throttle, double dt) noexcept {
             inv_tau = 5.0;
         } else {
             p2 = 60.0;
-            inv_tau = inv_tau_(p2 - p3_);
+            inv_tau = d_->inv_tau(p2 - p3_);
         }
     } else {
         if (p3_ >= 50.0) {
@@ -52,7 +58,7 @@ void F16Engine::step(double throttle, double dt) noexcept {
             inv_tau = 5.0;
         } else {
             p2 = p1;
-            inv_tau = inv_tau_(p2 - p3_);
+            inv_tau = d_->inv_tau(p2 - p3_);
         }
     }
     p3_ = std::clamp(p3_ + dt * inv_tau * (p2 - p3_), 0.0, 100.0);
@@ -82,23 +88,23 @@ double F16Engine::level(const Table2& t, double mach, double alt,
 }
 
 double F16Engine::thrust(double mach, double alt) const noexcept {
-    const double t_idle = level(idle_, mach, alt, 0.0);
-    const double t_mil = scale_mil_ * level(mil_, mach, alt, slope_mil_);
+    const double t_idle = level(d_->idle, mach, alt, 0.0);
+    const double t_mil = d_->scale_mil * level(d_->mil, mach, alt, d_->slope_mil);
     if (p3_ < 50.0) {
         return t_idle + (t_mil - t_idle) * (p3_ / 50.0);
     }
-    const double t_max = scale_max_ * level(max_, mach, alt, slope_max_);
+    const double t_max = d_->scale_max * level(d_->max, mach, alt, d_->slope_max);
     return t_mil + (t_max - t_mil) * ((p3_ - 50.0) / 50.0);
 }
 
 double F16Engine::fuel_flow(double mach, double alt) const noexcept {
-    const double t_mil = scale_mil_ * level(mil_, mach, alt, slope_mil_);
-    const double ff_mil = std::max(idle_ff_, tsfc_mil_ * t_mil);
+    const double t_mil = d_->scale_mil * level(d_->mil, mach, alt, d_->slope_mil);
+    const double ff_mil = std::max(d_->idle_ff, d_->tsfc_mil * t_mil);
     if (p3_ < 50.0) {
-        return idle_ff_ + (ff_mil - idle_ff_) * (p3_ / 50.0);
+        return d_->idle_ff + (ff_mil - d_->idle_ff) * (p3_ / 50.0);
     }
-    const double t_max = scale_max_ * level(max_, mach, alt, slope_max_);
-    const double ff_max = tsfc_max_ * t_max;
+    const double t_max = d_->scale_max * level(d_->max, mach, alt, d_->slope_max);
+    const double ff_max = d_->tsfc_max * t_max;
     return ff_mil + (ff_max - ff_mil) * ((p3_ - 50.0) / 50.0);
 }
 
