@@ -152,6 +152,9 @@ struct Scene {
     sim::Vec3 sun_dir{0.0, 0.0, 1.0};  // ECEF unit vector
     // The aircraft, for the cockpit and the HUD.
     bool cockpit = false;
+    // Draw the code placeholder cockpit (with cockpit). Off when a cockpit
+    // model is in Scene::models: its glass_hud then carries the HUD's mask.
+    bool cockpit_placeholder = true;
     Mat3d body_to_ecef;                          // rotation, body axes -> ECEF
     sim::Vec3 design_eye{};                      // ECEF of the cockpit's design eye point
     std::vector<std::pair<float3, float3>> hud;  // segments, unit directions in body axes

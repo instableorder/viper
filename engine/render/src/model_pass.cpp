@@ -262,6 +262,7 @@ bool ModelPass::upload_geometry(const asset::Model& model, Loaded& out) {
             if (p.material >= 0) {
                 const asset::Material& m = model.materials[mat];
                 part.blend = m.alpha_mode == asset::AlphaMode::blend;
+                part.hud_glass = part.blend && m.name == "glass_hud";
                 part.double_sided = m.double_sided;
             }
             part.tangents = !p.tangents.empty();
@@ -365,7 +366,7 @@ std::optional<ModelId> ModelPass::add(const asset::Model& model, std::string_vie
         n.parent = s.parent;
         n.children = s.children;
         n.mesh = s.mesh;
-        n.drawn = s.lod <= 0;
+        n.drawn = s.lod <= 0 && s.role != asset::NodeRole::hit;
         n.motion =
             s.role == asset::NodeRole::hinge ? 1 : (s.role == asset::NodeRole::slide ? 2 : 0);
         n.translation = {static_cast<double>(s.translation[0]),
@@ -443,8 +444,11 @@ bool ModelPass::create_pipelines(const TargetFormat& format) {
     p.write_masks[0] = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                        VK_COLOR_COMPONENT_B_BIT;  // keep the HUD mask
     pipes.blend = create_graphics_pipeline(ctx_.gpu(), p);
+    p.fragment = "model_hud_glass.frag";
+    p.write_masks = format.write_masks(false);  // writes the HUD mask
+    pipes.hud_glass = create_graphics_pipeline(ctx_.gpu(), p);
     const bool ok = pipes.opaque != VK_NULL_HANDLE && pipes.double_sided != VK_NULL_HANDLE &&
-                    pipes.blend != VK_NULL_HANDLE;
+                    pipes.blend != VK_NULL_HANDLE && pipes.hud_glass != VK_NULL_HANDLE;
     pipes_.add(format, pipes);
     return ok;
 }
@@ -533,12 +537,13 @@ void ModelPass::scene_uses(std::vector<ImageUse>& /*images*/, std::vector<Buffer
     }
 }
 
-void ModelPass::draw(PassContext& pass, const ViewContext& view, VkPipeline pipe,
-                     const std::vector<Item>& items) const {
+void ModelPass::draw(PassContext& pass, const ViewContext& view, const Pipes& pipes,
+                     VkPipeline pipe, const std::vector<Item>& items) const {
     if (pipe == VK_NULL_HANDLE || items.empty()) {
         return;
     }
     vkCmdBindPipeline(pass.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+    VkPipeline bound_pipe = pipe;
     const VkDescriptorSet sets[] = {view.frame_set, set_, ctx_.materials().set()};
     vkCmdBindDescriptorSets(pass.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 3, sets, 0,
                             nullptr);
@@ -549,6 +554,12 @@ void ModelPass::draw(PassContext& pass, const ViewContext& view, VkPipeline pipe
             vkCmdBindVertexBuffers(pass.cmd, 0, 1, &it.model->vertices.buffer, &zero);
             vkCmdBindIndexBuffer(pass.cmd, it.model->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
             bound = it.model;
+        }
+        // Within the blended parts, the HUD combiner has its own pipeline.
+        const VkPipeline want = it.part->hud_glass ? pipes.hud_glass : pipe;
+        if (want != bound_pipe && want != VK_NULL_HANDLE) {
+            vkCmdBindPipeline(pass.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, want);
+            bound_pipe = want;
         }
         const sim::Vec3 t = it.origin - view.ref_eye;
         gpu::ModelPush push{};
@@ -577,9 +588,9 @@ void ModelPass::draw_scene(PassContext& pass, const ViewContext& view) const {
     if (p == nullptr) {
         return;
     }
-    draw(pass, view, p->opaque, opaque_);
-    draw(pass, view, p->double_sided, double_sided_);
-    draw(pass, view, p->blend, blend_);
+    draw(pass, view, *p, p->opaque, opaque_);
+    draw(pass, view, *p, p->double_sided, double_sided_);
+    draw(pass, view, *p, p->blend, blend_);
 }
 
 }  // namespace viper::render

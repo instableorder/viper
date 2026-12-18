@@ -47,6 +47,8 @@ public:
     // tip and 0.15 m below the thrust line; the eye about 0.85 m above the
     // thrust line. The cockpit model's pt_eye_design point will replace it.
     static constexpr sim::Vec3 kDesignEye{5.0, 0.0, -1.0};
+    // The eye in use: kDesignEye, or a cockpit model's pt_eye_design.
+    sim::Vec3 design_eye = kDesignEye;
 
     double vfov_deg = 70.0;
     double default_vfov_deg = 70.0;

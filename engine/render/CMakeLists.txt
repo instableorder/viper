@@ -50,6 +50,7 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   hud.frag
   hud.vert
   model.frag
+  model_hud_glass.frag
   model.vert
   resolve.frag
   resolve_velocity.frag
