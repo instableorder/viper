@@ -78,6 +78,13 @@ bake used.
    per-band gain and offset fitted on overlap samples (config
    `imagery.sentinel2`). A NAIP quad whose mean chroma is below
    `min_chroma` gives way to Sentinel-2 where a fill scene covers it.
+   Neighbouring scenes are often weeks apart (in Nevada 11SNA is 11 June
+   and 11SPA is 28 July, about 14 levels brighter). So with `feather_km` set,
+   overlapping scenes are blended instead of the first one winning. Each
+   scene's weight rises from 0 at its raster edge to 1 at `feather_km`
+   inside, which spreads the change over the ~10 km MGRS overlap rather
+   than leaving a straight seam. Scene edges inside a swath (nodata wedges)
+   are still hard.
 8. **Backdrop.** With a `[backdrop]` table in the config, one coarse grid of
    heights around the box (`backdrop.vbd`, default 600 km out at 30
    arc-seconds, about 0.9 km): GLO-90 box-filtered to the post spacing,
