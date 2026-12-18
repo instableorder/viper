@@ -74,6 +74,7 @@ inline constexpr FeatureMask kSky = 1U << 1;
 inline constexpr FeatureMask kCockpit = 1U << 2;
 inline constexpr FeatureMask kHud = 1U << 3;  // the main view only
 inline constexpr FeatureMask kModels = 1U << 4;
+inline constexpr FeatureMask kDisplays = 1U << 5;  // cockpit display images (Scene::displays)
 inline constexpr FeatureMask kAll = ~0U;
 }  // namespace features
 
@@ -98,9 +99,10 @@ struct RenderSettings {
     double relief = 0.6;  // share of terrain relief lighting (imagery has its own shading)
     double mie = 1.0;     // aerosol (haze) density scale
     double hud_brightness = 1.0;
-    double near_plane = 0.05;   // m
-    double render_scale = 1.0;  // scene target size / window size (0.25..2)
-    std::uint32_t msaa = 4;     // samples per pixel in the scene pass (1 = off; 2, 4, 8)
+    double display_brightness = 1.0;  // scales every DisplayPicture::luminance
+    double near_plane = 0.05;         // m
+    double render_scale = 1.0;        // scene target size / window size (0.25..2)
+    std::uint32_t msaa = 4;           // samples per pixel in the scene pass (1 = off; 2, 4, 8)
     DebugView debug_view = DebugView::Final;
     bool velocity = false;  // keep a velocity target (on by itself for the velocity view)
 };
@@ -124,6 +126,27 @@ struct ModelInstance {
     std::vector<ModelPose> poses;
 };
 
+// One line of a cockpit display's picture, in the picture's own units
+// (DisplayPicture::extent), from the top-left corner: x right, y down.
+struct DisplayLine {
+    float2 a, b;
+    float3 colour{0.0F, 1.0F, 0.0F};  // linear; 1 is the display's full luminance
+};
+
+// A cockpit display (MFD, DED): 2D lines drawn each frame into an image of
+// its own, which the cockpit shows on its screens: the placeholder
+// cockpit's (mfd_l, mfd_r, ded) and every model node named disp_<name>,
+// over the node's uv (0,0 top-left .. 1,1 bottom-right). The picture fills
+// the image; the image is kept by name while the scene has it.
+struct DisplayPicture {
+    std::string name;
+    VkExtent2D pixels{512, 512};  // the image's size
+    float2 extent{1.0F, 1.0F};    // the line units across and down the whole image
+    float line_px = 1.5F;         // line width, pixels of the image
+    float luminance = 200.0F;     // cd/m2 of a colour of 1, times display_brightness
+    std::vector<DisplayLine> lines;
+};
+
 struct Scene {
     std::vector<SceneView> views;      // one for the flat screen
     sim::Vec3 sun_dir{0.0, 0.0, 1.0};  // ECEF unit vector
@@ -133,7 +156,8 @@ struct Scene {
     sim::Vec3 design_eye{};                      // ECEF of the cockpit's design eye point
     std::vector<std::pair<float3, float3>> hud;  // segments, unit directions in body axes
     std::array<double, 4> hud_field{-15.0, 15.0, -15.0, 5.0};  // az min/max, el min/max (deg)
-    std::vector<ModelInstance> models;  // views draw them with features::kModels
+    std::vector<ModelInstance> models;     // views draw them with features::kModels
+    std::vector<DisplayPicture> displays;  // drawn once a frame, before the views
     RenderSettings settings;
     std::vector<ViewSpec> extra_views;  // drawn after the main view, each into its own image
 };

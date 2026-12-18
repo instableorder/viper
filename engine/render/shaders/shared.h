@@ -76,6 +76,29 @@ struct HudPush {
     vec2 size;      // output, pixels
 };
 
+// One line of a cockpit display's picture (src/display_pass.hpp; std430
+// storage buffer of display.vert), in the display image's pixels.
+struct DisplaySegment {
+    vec4 ab;      // xy start, zw end (pixels, x right, y down)
+    vec4 colour;  // rgb linear (1: the display's full luminance), a unused
+};
+
+struct DisplayPush {
+    vec2 size;      // the display image, pixels
+    float line_px;  // half width of a line, pixels
+    float pad;
+};
+
+// A model or placeholder cockpit surface that shows a display image
+// (CockpitPush; ModelPush.display): the material table's texture slot and
+// the display's luminance (cd/m2) for a texel of 1.
+struct CockpitPush {
+    int display;  // -1: none
+    float display_luminance;
+    float pad0;
+    float pad1;
+};
+
 struct ResolvePush {
     int samples;
 };
@@ -204,8 +227,8 @@ struct ModelPush {
     vec4 row2;
     int material;
     int has_tangents;
-    int pad0;
-    int pad1;
+    int display;              // disp_ nodes: the display image's texture slot, else -1
+    float display_luminance;  // cd/m2 for a texel of 1
 };
 
 struct ExposurePush {

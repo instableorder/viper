@@ -72,6 +72,10 @@ public:
     void set_vr_origin(const std::array<xr::EyeView, 2>& eyes);
 };
 
+// The cockpit displays (MFDs, DED) for this frame into scene.displays;
+// none without a cockpit. `utc_days`: days since J2000.0 (the DED's clock).
+void build_displays(double utc_days, render::Scene& scene);
+
 // Days since J2000.0 parsed from "YYYY-MM-DDTHH:MM" (UTC); nullopt if malformed.
 [[nodiscard]] std::optional<double> parse_utc(std::string_view text);
 

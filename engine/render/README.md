@@ -63,7 +63,8 @@ descriptor sets:
 | `resolve_pass` | the MSAA resolve |
 | `terrain_pass` | the terrain streamer (`terrain_renderer`), its upload pass and pipeline |
 | `hud_pass` | HUD segment buffers and the line pipeline (drawn on the output) |
-| `cockpit_pass` | the placeholder cockpit mesh, opaque and glass pipelines |
+| `display_pass` | cockpit display images (`Scene::displays`: MFDs, DED): 2D lines drawn into mipmapped images in the material table, before the views |
+| `cockpit_pass` | the placeholder cockpit mesh, opaque and glass pipelines; its screens show the display images |
 | `tonemap_pass` | scene target layer to an output image (the window's swapchain or a VR eye), or a debug view |
 | `screenshot` | copy of the output before the debug UI, written as PNG |
 | `ui_layer` | the Dear ImGui backends |
