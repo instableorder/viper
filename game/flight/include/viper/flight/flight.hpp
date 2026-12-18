@@ -230,6 +230,7 @@ public:
 
     // What the vehicles fly through, for vehicle types added later (setup).
     [[nodiscard]] FlightEnvironment& environment() noexcept { return env_; }
+    [[nodiscard]] const FlightEnvironment& environment() const noexcept { return env_; }
 
     // The vehicle types of this world, for adding more (setup only).
     [[nodiscard]] sim::Vehicles& vehicles() noexcept { return *vehicles_; }
