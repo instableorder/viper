@@ -56,6 +56,37 @@ public:
     // (a point on a tile's east or south edge also belongs to the tile
     // before); nullptr if none.
     [[nodiscard]] const TileRect* rect_at(int z, double px, double py) const;
+    // The 4x4 posts gx - 1 .. gx + 2, gy - 1 .. gy + 2 of range r, as post()
+    // gives them, read straight from one tile; false (out untouched) unless
+    // they all lie inside one loaded tile of r away from its last post.
+    // Then the tile's cells gx - 1 .. gx + 1 are in it too.
+    struct PostBlock {
+        double posts[4][4];
+        const HeightTile* tile;
+        int row, col;  // of post (gx, gy) in the tile
+    };
+    [[nodiscard]] bool block(const TileRect& r, std::int64_t gx, std::int64_t gy,
+                             PostBlock& out) const;
+    // A point placed on level z's posts: its range, the post (gx, gy) before
+    // it and the position (u, v) in that cell, and once read its 4x4 posts.
+    struct Located {
+        int z = -1;
+        const TileRect* rect = nullptr;
+        std::int64_t gx = 0, gy = 0;
+        double u = 0.0, v = 0.0;
+        bool have_block = false;
+        PostBlock block;
+    };
+    // false if level z has no tile at the point.
+    [[nodiscard]] bool locate(int z, double lat_deg, double lon_deg, Located& at) const;
+    // Reads at.block if it can (see block()); whether at has it.
+    bool fill_block(Located& at) const;
+    // height_at_level() of a located point.
+    [[nodiscard]] double height_from(Located& at) const;
+    // height(), also telling where the height came from (at.z == -1 never:
+    // at is valid whenever a height is returned).
+    [[nodiscard]] std::optional<double> height(double lat_deg, double lon_deg, int max_level,
+                                               Located& at) const;
 
 private:
     // Levels height() tries, in its order.
@@ -157,6 +188,8 @@ private:
         double u, v;
     };
     [[nodiscard]] double mask_from(const MaskInput& in) const noexcept;
+    // mask() at a point located on the mask level.
+    [[nodiscard]] double mask_at(BaseSurface::Located& at) const;
     // The mask at one post from its four neighbours' heights and the
     // material factors of its four cells.
     [[nodiscard]] double post_mask(double west, double east, double north, double south, double f00,
