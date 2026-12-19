@@ -20,7 +20,15 @@ double laser_spot_visible(const world::Environment& env, const sim::Vec3& design
             return 0.0;
         }
     }
-    if (!env.line_of_sight(designator_pos, spot) || !env.line_of_sight(seeker_pos, spot)) {
+    // Test line of sight to a point kSpotStandoff short of the spot on each leg,
+    // so a spot lying on the surface is not rejected for sitting at its edge.
+    const auto leg_clear = [&](const sim::Vec3& viewer) {
+        const sim::Vec3 d = viewer - spot;
+        const double n = sim::norm(d);
+        const sim::Vec3 end = n > kSpotStandoff ? spot + d * (kSpotStandoff / n) : spot;
+        return env.line_of_sight(viewer, end);
+    };
+    if (!leg_clear(designator_pos) || !leg_clear(seeker_pos)) {
         return 0.0;
     }
     return env.transmission(designator_pos, spot, world::Band::Infrared) *

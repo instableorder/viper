@@ -334,6 +334,42 @@ VIPER_TEST("sensors: emitter signal is strong in the beam, weak outside, zero wh
     CHECK(sn::emitter_signal(e, owner, at(1000.0, 0.0, 1000.0)) == 0.0);
 }
 
+namespace {
+// Flat ground that reports a chosen surface kind.
+struct KindGround final : sim::Ground {
+    sim::FlatGround flat{0.0};
+    sim::SurfaceKind kind;
+    explicit KindGround(sim::SurfaceKind k) : kind(k) {}
+    double height_above(const sim::Vec3& e, sim::Vec3& up) const override {
+        return flat.height_above(e, up);
+    }
+    bool line_of_sight(const sim::Vec3& a, const sim::Vec3& b) const override {
+        return flat.line_of_sight(a, b);
+    }
+    sim::SurfaceKind surface_kind(const sim::Vec3&) const override { return kind; }
+};
+}  // namespace
+
+VIPER_TEST("sensors: surface kind decides multipath error and infrared ground clutter") {
+    using K = sim::SurfaceKind;
+    const sn::IrParams ip = ir_params();
+    sn::RadarParams rp;
+    rp.multipath_height = 100.0;
+    const auto high = kin(at(0.0, 0.0, 3000.0));
+    const auto low = kin(at(5000.0, 0.0, 500.0));
+    const sn::Look down = sn::look(high, north_dir(), low);
+    for (const K k : {K::Unknown, K::Water, K::Bare, K::Vegetation, K::Urban, K::Paved, K::Snow}) {
+        const KindGround g(k);
+        world::Environment env;
+        env.set_ground(&g);
+        const bool multipath = k == K::Water || k == K::Paved || k == K::Bare;
+        CHECK(near(sn::multipath_error(env, rp, kin(at(0.0, 0.0, 25.0))), multipath ? 0.75 : 0.0,
+                   1e-9));
+        const double expect = ip.sensitivity * ip.ground_clutter[static_cast<std::size_t>(k)];
+        CHECK(near(sn::ir_threshold(env, ip, high.ecef, down), expect, 1e-18));
+    }
+}
+
 VIPER_TEST("sensors: laser spot is seen only with line of sight on both legs, in range and view") {
     const world::Environment env = flat_env();
     const sim::Vec3 designator = at(0.0, 0.0, 3000.0);
@@ -343,6 +379,14 @@ VIPER_TEST("sensors: laser spot is seen only with line of sight on both legs, in
     CHECK(sn::laser_spot_visible(env, designator, spot, seeker, 20000.0, 0.5, axis) == 1.0);
     CHECK(sn::laser_spot_visible(env, designator, spot, seeker, 5000.0, 0.5, axis) == 0.0);
     CHECK(sn::laser_spot_visible(env, designator, spot, seeker, 20000.0, 0.5, -axis) == 0.0);
+    // A spot exactly on the ground (height 0) is still seen.
+    const sim::Vec3 ground_spot = curved(8000.0, 0.0);
+    CHECK(sn::laser_spot_visible(env, designator, ground_spot, seeker, 20000.0, 0.5,
+                                 ground_spot - seeker) == 1.0);
+    // A spot below the ground is not.
+    const sim::Vec3 buried = curved(8000.0, -20.0);
+    CHECK(sn::laser_spot_visible(env, designator, buried, seeker, 20000.0, 0.5, buried - seeker) ==
+          0.0);
     // The designator below the ground: no line of sight on its leg.
     CHECK(sn::laser_spot_visible(env, at(0.0, 0.0, -10.0), spot, seeker, 20000.0, 0.5, axis) ==
           0.0);
