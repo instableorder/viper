@@ -1,0 +1,23 @@
+# drone_twr_ab: thrust to weight of the target drone at afterburner power by Mach number and height above mean sea level (m). Fictional: invented for Viper, every value a tuning value chosen for feel, not performance. Project: https://github.com/instableorder/viper
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+mach,altitude,value,unit,page,status,basis
+0,0,0.85,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+0,5000,0.612,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+0,10000,0.374,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+0,15000,0.17,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+0.4,0,0.816,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+0.4,5000,0.595,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+0.4,10000,0.391,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+0.4,15000,0.187,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+0.8,0,0.782,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+0.8,5000,0.595,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+0.8,10000,0.425,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+0.8,15000,0.221,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+1.2,0,0.782,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+1.2,5000,0.629,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+1.2,10000,0.476,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+1.2,15000,0.272,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+1.6,0,0.782,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+1.6,5000,0.646,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+1.6,10000,0.51,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust
+1.6,15000,0.306,-,,tuning,invented for Viper: afterburner about 1.7 times military thrust

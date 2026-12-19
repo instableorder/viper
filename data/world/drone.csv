@@ -1,0 +1,26 @@
+# drone: constants of the target drone point-mass model (game/targets). Fictional: invented for Viper, every value a tuning value chosen for feel, not performance. Project: https://github.com/instableorder/viper
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+key,value,unit,page,status,basis
+mass,6000,kg,,tuning,"invented for Viper: a generic target drone, not any real one"
+wing_area,20,m2,,tuning,invented for Viper
+cl_max,1.2,-,,tuning,invented for Viper
+cd0,0.022,-,,tuning,invented for Viper: subsonic zero-lift drag
+cd0_supersonic,0.05,-,,tuning,invented for Viper: zero-lift drag above mach_supersonic
+mach_drag_rise,0.85,-,,tuning,invented for Viper: Mach where the transonic drag rise starts
+mach_supersonic,1.2,-,,tuning,invented for Viper: Mach where the rise ends
+induced_k,0.15,-,,tuning,invented for Viper: induced drag: CD = cd0 + k CL^2
+n_max,9,g,,tuning,invented for Viper: structural limit
+n_min,-3,g,,tuning,"invented for Viper: structural limit, negative"
+idle_fraction,0.05,-,,tuning,invented for Viper: idle thrust as a fraction of military thrust
+heat_idle,6,heat,,tuning,invented for Viper: engine heat at idle
+heat_mil,25,heat,,tuning,invented for Viper: engine heat at military power
+heat_ab,80,heat,,tuning,invented for Viper: engine heat at afterburner
+heat_nose,0.2,-,,tuning,invented for Viper: aspect multiplier
+heat_beam,0.6,-,,tuning,invented for Viper: aspect multiplier
+heat_tail,1,-,,tuning,invented for Viper: aspect multiplier
+rcs_nose,1.5,m2,,tuning,invented for Viper
+rcs_beam,5,m2,,tuning,invented for Viper
+rcs_tail,2.5,m2,,tuning,invented for Viper
+size,12,m,,tuning,invented for Viper: length for imaging seekers
+hardness,1,-,,tuning,invented for Viper: damage class
+health,1,-,,tuning,invented for Viper: starting health
