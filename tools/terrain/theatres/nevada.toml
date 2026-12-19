@@ -74,6 +74,7 @@ year = 2024
 months = [5, 6, 7, 8, 9]
 overview = 1                      # full 10 m
 min_chroma = 14                   # NAIP quads greyer than this are replaced (see imagery.mean_chroma)
+feather_km = 8                    # blend overlapping scenes over 8 km from each scene edge (MGRS tiles overlap ~10 km)
 colour = [0.681, 25.1, 0.641, 42.8, 0.669, 37.4]  # R, G, B gain/offset to NAIP (least squares over 160k NAIP 2024 overlap samples)
 
 [[imagery.region]]

@@ -63,6 +63,12 @@
 //                          cockpit_blockout.py makes one)
 //     --place-model FILE   draw a glTF model (.glb/.gltf) 25 m ahead of the first
 //                          view, seen from its front left (model loader check)
+//   Fight (crude-fight slice):
+//     --fight              the fight scenario: radar on, an AI bandit ahead; starts
+//                          in the air north of Nellis unless --air is given
+//     --bandit NM,FT,BEHAVIOUR  bandit range ahead, altitude and behaviour
+//                          (straight, weave or fight; default 25,20000,fight)
+//     --bandit-model FILE  draw bandits with this glTF model
 //     --model FILE         view a glTF model (.glb/.gltf): it hangs in the sky and the
 //                          camera orbits it (testbed world, no terrain unless --theatre
 //                          is given). Mouse: right drag orbits, wheel zooms. Keys: Tab and
@@ -105,6 +111,7 @@
 #include <viper/audio/mixer.hpp>
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
+#include <viper/fight/fight.hpp>
 #include <viper/flight/acmi.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/input/mapper.hpp>
@@ -143,6 +150,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -198,7 +206,10 @@ struct Options {
     double screenshot_after = 4.0;
     std::string place_model;
     std::string cockpit;  // cockpit model (.glb)
-    std::string model;    // --model: the viewer
+    bool fight = false;
+    viper::fight::Setup bandit;
+    std::string bandit_model;
+    std::string model;  // --model: the viewer
     // Sound.
     bool no_sound = false;
     std::string audio_device;
@@ -356,6 +367,24 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.vr = true;
         } else if (a == "--menu") {
             o.menu = true;
+        } else if (a == "--fight") {
+            o.fight = true;
+        } else if (a == "--bandit") {
+            const std::string v{value()};
+            const std::size_t c1 = v.find(',');
+            const std::size_t c2 = c1 == std::string::npos ? c1 : v.find(',', c1 + 1);
+            const auto nums = parse_list<2>(c2 == std::string::npos ? v : v.substr(0, c2));
+            const auto behaviour = c2 == std::string::npos
+                                       ? std::optional{viper::flight::BanditBehaviour::Fight}
+                                       : viper::fight::parse_behaviour(v.substr(c2 + 1));
+            ok = nums.has_value() && behaviour.has_value() && (*nums)[0] > 0.0;
+            if (ok) {
+                o.bandit.range_nm = (*nums)[0];
+                o.bandit.altitude = (*nums)[1] * 0.3048;
+                o.bandit.behaviour = *behaviour;
+            }
+        } else if (a == "--bandit-model") {
+            o.bandit_model = value();
         } else if (a == "--place-model") {
             o.place_model = value();
         } else if (a == "--cockpit") {
@@ -377,6 +406,10 @@ std::optional<Options> parse_args(int argc, char** argv) {
             std::fprintf(stderr, "bad value for %s\n", argv[i]);
             return std::nullopt;
         }
+    }
+    if (o.fight && !o.air && !o.testbed) {
+        // North of Nellis over the ranges, 20,000 ft, 400 kt, heading north.
+        o.air = std::array<double, 5>{36.75, -115.45, 20000.0, 0.0, 400.0};
     }
     if (!o.model.empty()) {
         // The viewer: the testbed world (one dummy aircraft), sky only unless
@@ -531,6 +564,27 @@ std::string iso_utc(double j2000_days) {
                        sod % 60);
 }
 
+// Every vehicle but the player's jet as an ACMI object, and the ones gone
+// since the last sample removed.
+void acmi_objects(flight::AcmiWriter& acmi, const flight::Flight& game, const sim::World& world,
+                  std::set<std::uint64_t>& seen) {
+    std::set<std::uint64_t> now;
+    for (const sim::VehicleState& v : game.vehicles().states(world)) {
+        if (v.kind == flight::kind::kF16) {
+            continue;
+        }
+        acmi.object({.id = v.id.value, .ecef = v.ecef, .attitude = v.attitude},
+                    game.environment().atm.geoid_undulation);
+        now.insert(v.id.value);
+    }
+    for (const std::uint64_t id : seen) {
+        if (!now.contains(id)) {
+            acmi.remove(id);
+        }
+    }
+    seen = std::move(now);
+}
+
 // Nellis runway 03L, 100 m in from the threshold (FAA: threshold
 // 36-13.601667N 115-02.808167W, far end 36-14.854833N 115-01.450000W), or
 // in the air with --air.
@@ -621,9 +675,22 @@ int main(int argc, char** argv) {
                          environment->geoid_undulation(sim::degrees(spawn.lat_deg),
                                                        sim::degrees(spawn.lon_deg)));
     }
+    std::unique_ptr<viper::fight::Fight> fight;
+    if (game && o.fight) {
+        try {
+            fight = std::make_unique<viper::fight::Fight>(world, *game, o.data_dir);
+        } catch (const std::exception& e) {
+            VIPER_LOG_ERROR("app", "--fight: {}", e.what());
+            return 2;
+        }
+    }
     if (o.load.empty()) {
         if (game) {
             game->populate(world, spawn);
+            if (fight && !fight->populate(world, o.bandit)) {
+                VIPER_LOG_ERROR("app", "--fight: no F-16 to fight with");
+                return 1;
+            }
         } else {
             testbed::setup(world, {.entities = o.entities});
         }
@@ -726,6 +793,20 @@ int main(int argc, char** argv) {
             VIPER_LOG_WARN("app", "--cockpit: no pt_eye_design; keeping the engine's eye");
         }
     }
+    // --bandit-model: every bandit drawn with it.
+    std::optional<render::ModelId> bandit_model;
+    if (!o.bandit_model.empty()) {
+        viper::asset::Model model;
+        std::string error;
+        if (!viper::asset::load_model(std::filesystem::path(o.bandit_model), model, error)) {
+            VIPER_LOG_ERROR("app", "--bandit-model: {}", error);
+            return 2;
+        }
+        bandit_model = renderer->add_model(model, o.bandit_model);
+        if (!bandit_model) {
+            return 5;
+        }
+    }
     std::unique_ptr<viper::xr::Session> xr_session;
     if (xr_runtime) {
         xr_session = viper::xr::Session::create(*xr_runtime, device);
@@ -807,6 +888,7 @@ int main(int argc, char** argv) {
     }
 
     std::unique_ptr<flight::AcmiWriter> acmi;
+    std::set<std::uint64_t> acmi_seen;  // ACMI objects in the last sample
     const sim::Tick acmi_start = world.tick();
     if (game && !o.acmi.empty()) {
         acmi = std::make_unique<flight::AcmiWriter>(o.acmi, "Viper flight", iso_utc(o.utc_days));
@@ -1127,8 +1209,15 @@ int main(int argc, char** argv) {
                         agl = v.data.altitude + environment->geoid_undulation(lat, lon) -
                               environment->height(lat, lon);
                     }
-                    acmi->frame(static_cast<double>(world.tick() - acmi_start) * sim::kTickSeconds,
-                                v, agl);
+                    const double t =
+                        static_cast<double>(world.tick() - acmi_start) * sim::kTickSeconds;
+                    if (fight) {
+                        const flight::AcmiRadar radar = fight->acmi_radar(world);
+                        acmi->frame(t, v, agl, &radar);
+                        acmi_objects(*acmi, *game, world, acmi_seen);
+                    } else {
+                        acmi->frame(t, v, agl);
+                    }
                 }
             } else {
                 player.publish(world.tick(),
@@ -1509,6 +1598,14 @@ int main(int argc, char** argv) {
                         model_placed = true;
                     }
                     scene.models.push_back(*placed_model);
+                }
+                if (bandit_model) {
+                    for (const sim::EntityPose& e : jet_now.entities) {
+                        if (e.kind == flight::kind::kBandit) {
+                            scene.models.push_back(
+                                {*bandit_model, e.ecef, render::to_matrix(e.attitude), {}});
+                        }
+                    }
                 }
                 scene.extra_views.clear();
                 if (mirror && !scene.views.empty()) {
