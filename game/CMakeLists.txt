@@ -1,5 +1,6 @@
 add_subdirectory(testbed)
 add_subdirectory(world)
+add_subdirectory(sensors)
 add_subdirectory(flight)
 add_subdirectory(session)
 set(VIPER_TESTBED_SOURCES "${VIPER_TESTBED_SOURCES}" PARENT_SCOPE)
