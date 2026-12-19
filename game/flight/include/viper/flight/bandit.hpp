@@ -33,6 +33,7 @@
 #include <viper/sim/ids.hpp>
 #include <viper/sim/vec.hpp>
 #include <viper/sim/vehicle.hpp>
+#include <viper/world/ids.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -86,7 +87,7 @@ enum class BanditPhase : std::uint8_t {
 };
 
 struct Bandit {
-    static constexpr sim::ComponentId kComponentId = 52;  // world/ids.hpp: ai 52-55
+    static constexpr sim::ComponentId kComponentId = world::component::kBandit;
     static constexpr std::string_view kComponentName = "flight.Bandit";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
     static constexpr std::uint32_t kVersion = 1;
@@ -116,7 +117,7 @@ struct Bandit {
 };
 
 struct BanditAi {
-    static constexpr sim::ComponentId kComponentId = 53;
+    static constexpr sim::ComponentId kComponentId = world::component::kBanditAi;
     static constexpr std::string_view kComponentName = "flight.BanditAi";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
     static constexpr std::uint32_t kVersion = 1;

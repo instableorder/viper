@@ -10,6 +10,7 @@
 #include <viper/sim/track.hpp>
 #include <viper/sim/vehicle.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/world/ids.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -678,4 +679,10 @@ VIPER_TEST("acmi: the radar's scan and lock are written as Tacview radar propert
                  "LockedTargetRange=18520\n") != std::string::npos);
     std::error_code ec;
     std::filesystem::remove(path, ec);
+}
+
+// avionics does not link viper::world, so the radar keeps a literal id; this
+// pins it to the allocation table in world/ids.hpp.
+VIPER_TEST("radar: RadarState id matches world/ids.hpp") {
+    CHECK(av::RadarState::kComponentId == viper::world::component::kRadarState);
 }
