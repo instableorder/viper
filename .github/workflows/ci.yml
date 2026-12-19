@@ -312,6 +312,21 @@ jobs:
           $opts = Select-String -Path ccache.log -Pattern 'Compiler option (.+) is unsupported' |
             ForEach-Object { $_.Matches[0].Groups[1].Value -replace '(-clang:-M[FT]).*','$1' } | Sort-Object -Unique
           Write-Output "::notice title=ccache unsupported options::$($opts -join ' ; ')"
+          # Which sources still bypass the cache: per ccache process, the
+          # rejected option and its source file.
+          $bad = @{}
+          foreach ($l in Get-Content ccache.log) {
+            if ($l -match '^\[[^ ]+ (\d+) *\] Compiler option (\S+) is unsupported' -and $Matches[2] -notmatch '^-clang:-M[DFT]') { $bad[$Matches[1]] = $Matches[2] }
+          }
+          $dirs = @{}
+          foreach ($l in Get-Content ccache.log) {
+            if ($l -match '^\[[^ ]+ (\d+) *\] Source file: (.+)$' -and $bad.ContainsKey($Matches[1])) {
+              $d = (Split-Path $Matches[2]) -replace '^.*\\viper\\viper\\',''
+              $dirs["$d  [$($bad[$Matches[1]])]"] += 1
+            }
+          }
+          $top = $dirs.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 6 | ForEach-Object { "$($_.Value) x $($_.Key)" }
+          Write-Output "::notice title=ccache still uncached::$($top -join ' ; ')"
           exit $rc
       - name: Test (incl. determinism)
         run: ctest --preset ci-windows-clang-cl-ninja -j 4
