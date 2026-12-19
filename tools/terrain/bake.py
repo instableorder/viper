@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bake a Viper theatre database from public elevation, land-cover and imagery data.
 
-    python tools/terrain/bake.py tools/terrain/theatres/nevada.toml --out ~/viper-data/nevada
+    python tools/terrain/bake.py tools/terrain/theatres/nevada.toml --out ~/.cache/viper/out/nevada
 
 Downloads go to a cache (default ~/.cache/viper/terrain, or --cache) and are
 reused, so only the first run needs the network; --offline refuses to

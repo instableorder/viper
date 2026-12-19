@@ -6,14 +6,17 @@ database: tiles on a geographic quadtree that the sim's environment service
 
 ```sh
 python -m pip install -r tools/terrain/requirements.txt     # Python 3.11+
-python tools/terrain/bake.py tools/terrain/theatres/nevada.toml --out ~/viper-data/nevada
-build/linux-clang/tests/viper_terrain ~/viper-data/nevada survey tools/terrain/theatres/nevada-survey.csv
-build/linux-clang/tests/viper_terrain ~/viper-data/nevada bench
-python tools/terrain/check_theatre.py ~/viper-data/nevada
+python tools/terrain/bake.py tools/terrain/theatres/nevada.toml --out ~/.cache/viper/out/nevada
+build/linux-clang/tests/viper_terrain ~/.cache/viper/out/nevada survey tools/terrain/theatres/nevada-survey.csv
+build/linux-clang/tests/viper_terrain ~/.cache/viper/out/nevada bench
+python tools/terrain/check_theatre.py ~/.cache/viper/out/nevada
 ```
 
 Raw downloads are cached in `~/.cache/viper/terrain` (`--cache` or
-`VIPER_TERRAIN_CACHE` to move it) and never committed. Only the first run
+`VIPER_TERRAIN_CACHE` to move it) and never committed. The baked theatre goes
+where `--out` says; the examples use `~/.cache/viper/out/<name>`, next to the
+download cache but not inside it. Bake to a new name to keep the old theatre
+for comparison. Only the first run
 needs the network; `--offline` refuses to download. With the same cache a
 re-bake is byte-identical, whatever `--jobs` is. `--skip-imagery` bakes
 heights only (a few minutes).
