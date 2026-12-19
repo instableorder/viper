@@ -1,0 +1,8 @@
+# kestrel: KESTREL, the short-range infrared air-to-air store. Fictional: invented for Viper, no real weapon behind it and no real-world source. Every value is a tuning value chosen for feel, not performance. Project: https://github.com/instableorder/viper
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+key,value,unit,page,status,basis
+mass,90,kg,,tuning,invented for Viper
+length,2.9,m,,tuning,invented for Viper
+diameter,0.13,m,,tuning,invented for Viper
+span,0.65,m,,tuning,invented for Viper
+fuel_capacity,0,kg,,tuning,invented for Viper

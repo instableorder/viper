@@ -4,10 +4,12 @@
     store_drag.py data/fm [--check]
 
 No measured drag of the F-16 stores is public. This tool estimates the drag
-of each store from its public dimensions with the component build-up method
+of each store from its dimensions with the component build-up method
 of Raymer, "Aircraft Design: A Conceptual Approach", chapter 12 (equation
 numbers of the 2nd edition, entered from memory and to be checked against
-the printed book):
+the printed book). The tank dimensions come from a public outline; the two
+missile stores are invented for the game, so their dimensions are the
+tuning values in their store files. The equations:
 
   friction   Cf = 0.455 / (log10 Re)^2.58 / (1 + 0.144 M^2)^0.65  (eq. 12.27)
              on the wetted area, turbulent from the nose
@@ -29,8 +31,9 @@ Assumptions, stated in every row of the output:
   - critical Mach number 0.9, where the airframe table starts its rise
   - missiles: wetted area of a cylinder, a flat base of the full diameter
     (motor not burning); the tank has no base
-  - not included, for lack of public dimensions: missile fins, pylons,
-    launchers. The result is therefore on the low side; NASA's "Summary of
+  - not included: missile fins (the missile stores are invented and have no
+    fin dimensions), pylons, launchers. The result is therefore on the low
+    side; NASA's "Summary of
     External-Store Drag" (Shrout and Kelly 1966, NTRS 19750065530) finds the
     increment of a pylon-mounted single store close to the drag of the
     isolated store below Mach 1.
@@ -118,11 +121,12 @@ def build(fm: Path) -> dict[str, str]:
     out: dict[str, str] = {}
     t_len, t_dia, t_wet = tank_geometry(fm)
     stores = []
-    for name in ("aim9", "aim120"):
+    for name in ("kestrel", "merlin"):
         k = constants(fm / "stores" / f"{name}.csv")
         stores.append((name, k["length"], k["diameter"], math.pi * k["diameter"] * k["length"],
-                       True, "wetted area of a cylinder of the published length and diameter, "
-                       "flat base of the full diameter, no fins"))
+                       True, f"wetted area of a cylinder of the length and diameter in "
+                             f"stores/{name}.csv (invented tuning values), "
+                             "flat base of the full diameter, no fins"))
     stores.append(("tank370", t_len, t_dia, t_wet, False,
                    f"length {t_len:.3f} m, diameter {t_dia:.3f} m and wetted area {t_wet:.2f} m2 "
                    "from the outline of NASA TM-87634 figure 7 scaled to 370 US gallons, "

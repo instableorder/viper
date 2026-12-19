@@ -99,6 +99,8 @@ if(Python3_FOUND)
   set_tests_properties(fm_regression PROPERTIES TIMEOUT 600)
   add_test(NAME fm_provenance
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/check_fm_provenance.py ${PROJECT_SOURCE_DIR}/data/fm)
+  add_test(NAME weapons_provenance
+    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/check_fm_provenance.py ${PROJECT_SOURCE_DIR}/data/weapons)
 endif()
 
 # --- Flight-model validation against public anchors ----------------------------

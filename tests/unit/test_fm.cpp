@@ -669,23 +669,24 @@ VIPER_TEST("fm: stores add weight, fuel and inertia") {
     const fm::F16Geometry& geo = data->aero->geometry();
     const fm::MassProperties clean = fm::mass_properties(data->mass, geo, data->mass.fuel_max);
 
-    // Two tip AIM-120, two AIM-9 on stations 2 and 8, tanks on 4 and 6.
+    // Two tip MERLIN, two KESTREL on stations 2 and 8, tanks on 4 and 6.
     fm::F16 jet(data);
-    jet.set_loadout({Store::kAim120, Store::kAim9, Store::kNone, Store::kTank370, Store::kNone,
-                     Store::kTank370, Store::kNone, Store::kAim9, Store::kAim120});
+    jet.set_loadout({Store::kMerlin, Store::kKestrel, Store::kNone, Store::kTank370, Store::kNone,
+                     Store::kTank370, Store::kNone, Store::kKestrel, Store::kMerlin});
     const fm::MassProperties m =
         fm::mass_properties(data->mass, geo, data->mass.fuel_max, data->stores, jet.stores());
     const double lb = 0.45359237;
-    const double added =
-        2.0 * (335.0 + 190.0 + 2400.0) * lb + 2.0 * data->stores[Store::kTank370].mass;
+    const double added = 2.0 * (data->stores[Store::kKestrel].mass +
+                                data->stores[Store::kMerlin].mass + 2400.0 * lb) +
+                         2.0 * data->stores[Store::kTank370].mass;
     CHECK(near(m.m - clean.m, added, 0.5));
     CHECK(near(jet.stores().fuel_total(), 4800.0 * lb, 0.5));
     CHECK(std::abs(m.cg_right) < 1e-12);
     CHECK(near(m.xcg, clean.xcg, 1e-9));  // stores sit at the reference point (assumption)
     // Roll inertia: at least the tip missiles at BL 183.35 in.
     const double y_tip = 183.35 * 0.0254;
-    CHECK(m.ixx > clean.ixx + 2.0 * 335.0 * lb * y_tip * y_tip);
-    CHECK(m.izz > clean.izz + 2.0 * 335.0 * lb * y_tip * y_tip);
+    CHECK(m.ixx > clean.ixx + 2.0 * data->stores[Store::kMerlin].mass * y_tip * y_tip);
+    CHECK(m.izz > clean.izz + 2.0 * data->stores[Store::kMerlin].mass * y_tip * y_tip);
     std::printf("  loaded: %.0f kg (clean %.0f), Ixx %.0f (clean %.0f), Izz %.0f (clean %.0f)\n",
                 m.m, clean.m, m.ixx, clean.ixx, m.izz, clean.izz);
 
@@ -779,16 +780,16 @@ VIPER_TEST("fm: stores in flight") {
 // the sums and that the jet needs more thrust, not the size of the drag.
 VIPER_TEST("fm: loadout text") {
     using fm::Store;
-    const auto l = fm::parse_loadout("aim120,aim9,-,tank370,none,tank370,-,aim9,aim120");
+    const auto l = fm::parse_loadout("merlin,kestrel,-,tank370,none,tank370,-,kestrel,merlin");
     CHECK(l.has_value());
     if (l) {
-        CHECK((*l)[0] == Store::kAim120 && (*l)[1] == Store::kAim9 && (*l)[2] == Store::kNone);
-        CHECK((*l)[3] == Store::kTank370 && (*l)[4] == Store::kNone && (*l)[8] == Store::kAim120);
+        CHECK((*l)[0] == Store::kMerlin && (*l)[1] == Store::kKestrel && (*l)[2] == Store::kNone);
+        CHECK((*l)[3] == Store::kTank370 && (*l)[4] == Store::kNone && (*l)[8] == Store::kMerlin);
     }
-    CHECK(!fm::parse_loadout("aim9,aim9").has_value());                // not nine
+    CHECK(!fm::parse_loadout("kestrel,kestrel").has_value());          // not nine
     CHECK(!fm::parse_loadout("-,-,-,-,-,-,-,-,-,-").has_value());      // ten
     CHECK(!fm::parse_loadout("tank370,-,-,-,-,-,-,-,-").has_value());  // tank on the tip
-    CHECK(!fm::parse_loadout("-,-,-,aim9,-,-,-,-,-").has_value());     // missile inboard
+    CHECK(!fm::parse_loadout("-,-,-,kestrel,-,-,-,-,-").has_value());  // missile inboard
     CHECK(!fm::parse_loadout("-,-,-,-,bomb,-,-,-,-").has_value());     // unknown
 }
 
