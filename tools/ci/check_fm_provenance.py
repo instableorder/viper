@@ -15,13 +15,14 @@ Each CSV under the checked root needs:
     'basis'; their 'page' may be empty.
 
 The script takes one or more roots (default: data/fm). A root whose name
-is 'weapons' (data/weapons/) is checked in weapons mode: every weapon
-value is invented for Viper, so only the 'tuning' status is allowed
-there and a sourced status is an error; the directory may hold no CSV
-files at all until the first definitions land (the W00 skeleton).
+is 'weapons' (data/weapons/) or 'world' (data/world/) is checked in
+invented-data mode: every value there is invented for Viper, so only the
+'tuning' status is allowed and a sourced status is an error; the
+directory may hold no CSV files at all until the first definitions land
+(a skeleton).
 
     check_fm_provenance.py data/fm
-    check_fm_provenance.py data/fm data/weapons
+    check_fm_provenance.py data/fm data/weapons data/world
 """
 from __future__ import annotations
 
@@ -67,7 +68,7 @@ def check(path: Path, weapons: bool = False) -> list[str]:
             if not (r.get("basis") or "").strip():
                 errs.append(f"line {n}: tuning value without a basis")
         elif weapons:
-            errs.append(f"line {n}: status {st!r} is not allowed under data/weapons (only tuning)")
+            errs.append(f"line {n}: status {st!r} is not allowed here (invented data: only tuning)")
         elif st in READ:
             if not (r.get("page") or "").strip():
                 errs.append(f"line {n}: no page")
@@ -83,7 +84,7 @@ def main() -> int:
     roots = [Path(a) for a in sys.argv[1:]] or [Path("data/fm")]
     bad = 0
     for root in roots:
-        weapons = root.name == "weapons"
+        weapons = root.name in ("weapons", "world")
         files = sorted(root.rglob("*.csv"))
         if not files:
             if weapons:

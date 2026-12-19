@@ -11,8 +11,13 @@
 // The flight model's dynamic state lives in a saved component, written after
 // every step and read back after a snapshot load, so snapshots, state hashes
 // and replays cover the whole jet (FLCS filters, actuators and engine too).
-// One aircraft for now. Flight owns what all vehicles share: the ground (the
-// terrain service, or a flat plane at the spawn elevation) and the air.
+// One aircraft for now. What all vehicles share, the ground (the terrain
+// service, or a flat plane at the spawn elevation) and the air, is the
+// world::Environment the session owns and Flight flies through.
+//
+// The jet is also an ordinary entity to everyone else: its entity carries the
+// shared world components (Kinematics, Signature, Emitter, Designation,
+// Health), written here after every step.
 #pragma once
 
 #include <viper/fm/f16.hpp>
@@ -20,9 +25,12 @@
 #include <viper/sim/command.hpp>
 #include <viper/sim/ecs.hpp>
 #include <viper/sim/presentation.hpp>
+#include <viper/sim/sun.hpp>
 #include <viper/sim/vec.hpp>
 #include <viper/sim/vehicle.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/world/components.hpp>
+#include <viper/world/environment.hpp>
 
 #include <array>
 #include <cstdint>
@@ -156,6 +164,9 @@ struct Spawn {
     // speed in knots (sets the flight.wind_from and flight.wind_speed tunables).
     double wind_from_deg = 0.0;
     double wind_kt = 0.0;
+    // The sim date at tick 0, days since J2000 (sun, sensors); saved in the
+    // world's Clock.
+    double epoch_days = world::kDefaultEpochDays;
 };
 
 // Entity kinds in the published presentation list (sim::EntityPose::kind).
@@ -175,32 +186,22 @@ struct JetView {
     bool speed_brake = false;
     bool nws = true;
     double pitch_trim = 0.0, roll_trim = 0.0, yaw_trim = 0.0;
+    // The sim date, days since J2000: where the renderer puts the sun.
+    double sim_days = 0.0;
 
     static JetView lerp(const JetView& a, const JetView& b, double t);
 };
 
-// What every vehicle in the flight world flies through: the ground and the
-// air (wind, mean sea level). Flight updates the wind from its tunables at
-// the start of every physics tick, before the vehicles step.
-struct FlightEnvironment {
-    const sim::Ground* ground = nullptr;  // the terrain service, if any
-    fm::FlatTerrain flat{0.0};            // otherwise this level plane
-    fm::Atmosphere atm;
-
-    [[nodiscard]] const sim::Ground& surface() const noexcept {
-        return ground != nullptr ? *ground : flat;
-    }
-};
-
 class F16Vehicle;
 
-// The flight game for one world: the shared environment and the vehicle
-// types (the player's F-16 for now). Create it for every world, also for one
-// about to load a snapshot or replay a recording; it registers types,
-// systems and command handlers.
+// The flight game for one world: the vehicle types (the player's F-16 for
+// now), flying through the session's environment. Create it for every world,
+// also for one about to load a snapshot or replay a recording; it registers
+// types, systems and command handlers. The world components must already be
+// registered (the session does it) and the environment must outlive it.
 class Flight {
 public:
-    Flight(sim::World& world, const std::filesystem::path& data_dir);
+    Flight(sim::World& world, const std::filesystem::path& data_dir, world::Environment& env);
     Flight(const Flight&) = delete;
     Flight& operator=(const Flight&) = delete;
     Flight(Flight&&) = delete;
@@ -217,8 +218,8 @@ public:
     // replay only over the same ground; the undulation is saved with the
     // jet, so a replay restores it from the recording.
     void use_ground(const sim::Ground* ground, double geoid_undulation = 0.0) noexcept {
-        env_.ground = ground;
-        env_.atm.geoid_undulation = geoid_undulation;
+        env_.set_ground(ground);
+        env_.atmosphere().geoid_undulation = geoid_undulation;
     }
 
     // The player's own data (cockpit, HUD) and every entity to show, for
@@ -234,7 +235,7 @@ public:
 private:
     void update_wind(const sim::World& world);
 
-    FlightEnvironment env_;
+    world::Environment& env_;
     sim::TunableHandle wind_from_;
     sim::TunableHandle wind_speed_;
     std::unique_ptr<sim::Vehicles> vehicles_;

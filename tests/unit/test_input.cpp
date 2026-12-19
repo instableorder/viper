@@ -7,6 +7,7 @@
 #include <viper/fm/f16.hpp>
 #include <viper/input/bindings.hpp>
 #include <viper/input/mapper.hpp>
+#include <viper/session/session.hpp>
 #include <viper/sim/replay.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
@@ -20,6 +21,7 @@
 
 using namespace viper;
 namespace flight = viper::flight;
+namespace session = viper::session;
 
 namespace {
 
@@ -301,7 +303,9 @@ namespace {
 
 struct FlightWorld {
     std::unique_ptr<sim::World> world = std::make_unique<sim::World>(0xF16);
-    std::unique_ptr<flight::Flight> flight = std::make_unique<flight::Flight>(*world, data_dir());
+    std::unique_ptr<session::Session> session =
+        std::make_unique<session::Session>(*world, data_dir(), nullptr);
+    flight::Flight& flight = session->flight;
 };
 
 // A HOTAS pilot: full afterburner, rotate at about 150 kt, gear up, some
@@ -323,7 +327,7 @@ void fly_scripted(FlightWorld& fw, sim::Tick ticks, sim::Tick from = 0) {
     for (sim::Tick t = from; t < from + ticks; ++t) {
         const double s = sim::seconds(t);
         h.throttle.axes[0] = s < 1.0 ? -1.0 : 1.0;
-        const double cas = fw.flight->view(*fw.world).data.cas;
+        const double cas = fw.flight.view(*fw.world).data.cas;
         h.stick.axes[1] = cas > 77.0 ? 0.5 : 0.0;  // aft stick past ~150 kt
         h.stick.axes[0] = (s > 25.0 && s < 27.0) ? 0.8 : 0.0;
         h.throttle.buttons[12] = (s > 20.0 && s < 20.5) ? 1 : 0;  // gear up
@@ -342,11 +346,11 @@ void fly_scripted(FlightWorld& fw, sim::Tick ticks, sim::Tick from = 0) {
 
 VIPER_TEST("flight: a HOTAS flight replays to the same hash with no devices") {
     FlightWorld live;
-    live.flight->populate(*live.world);
+    live.flight.populate(*live.world);
     sim::Recorder recorder{*live.world, "test", 4000};
     fly_scripted(live, 40ULL * 400);
     const sim::Recording rec = recorder.finish();
-    const flight::JetView v = live.flight->view(*live.world);
+    const flight::JetView v = live.flight.view(*live.world);
     std::printf("  HOTAS take-off: %.0f m, %.0f KCAS, gear %.2f, pitch trim %.2f g, %zu commands\n",
                 v.data.altitude - 570.0, v.data.cas / 0.514444, v.gear, v.pitch_trim,
                 rec.commands.size());
@@ -383,7 +387,7 @@ VIPER_TEST("flight: a HOTAS flight replays to the same hash with no devices") {
 
 VIPER_TEST("flight: snapshot mid-flight resumes bit for bit") {
     FlightWorld a;
-    a.flight->populate(*a.world);
+    a.flight.populate(*a.world);
     fly_scripted(a, 22ULL * 400);
     const std::vector<std::uint8_t> snap = sim::save_snapshot(*a.world);
     fly_scripted(a, 6ULL * 400, 22ULL * 400);

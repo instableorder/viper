@@ -1,0 +1,60 @@
+// Id allocation for the combat modules: one place, so two modules never take
+// the same number. Component ids 8 to 15 belong to the testbed; the ECS holds
+// 64 (ecs.hpp), and 48 to 63 are free until the component space is widened.
+#pragma once
+
+#include <viper/sim/command.hpp>
+#include <viper/sim/ecs.hpp>
+
+#include <cstdint>
+
+namespace viper::world {
+
+namespace component {
+// flight 16-23
+inline constexpr sim::ComponentId kPilotControls = 16;
+inline constexpr sim::ComponentId kFmState = 17;
+inline constexpr sim::ComponentId kStoresControl = 18;
+inline constexpr sim::ComponentId kDispenser = 19;
+// world 24-31
+inline constexpr sim::ComponentId kKinematics = 24;
+inline constexpr sim::ComponentId kSignature = 25;
+inline constexpr sim::ComponentId kEmitter = 26;
+inline constexpr sim::ComponentId kDesignation = 27;
+inline constexpr sim::ComponentId kHealth = 28;
+inline constexpr sim::ComponentId kClock = 29;
+inline constexpr sim::ComponentId kDecoy = 30;
+// weapons 32-39
+inline constexpr sim::ComponentId kMunitionBody = 32;
+inline constexpr sim::ComponentId kMunitionGuidance = 33;
+inline constexpr sim::ComponentId kMunitionSeeker = 34;
+inline constexpr sim::ComponentId kMunitionFuze = 35;
+inline constexpr sim::ComponentId kWeaponsData = 36;
+// targets 40-43
+inline constexpr sim::ComponentId kDrone = 40;
+// sites 44-47
+inline constexpr sim::ComponentId kSite = 44;
+}  // namespace component
+
+// Game command types are kFirstGameCommand plus an offset. Flight owns
+// +16 to +31 (+16 axis, +17 action, +18 master arm, +19 select station,
+// +20 release, +21 dispense); the world module takes +32 to +39.
+namespace command {
+inline constexpr sim::CommandType kSetEpoch = sim::kFirstGameCommand + 32;  // value = epoch_days
+}  // namespace command
+
+// Entity kinds (sim::EntityPose::kind); munitions are 100 plus their type.
+namespace kind {
+inline constexpr std::uint32_t kJet = 1;
+inline constexpr std::uint32_t kDrone = 2;
+inline constexpr std::uint32_t kSite = 10;
+inline constexpr std::uint32_t kFlare = 20;
+inline constexpr std::uint32_t kChaff = 21;
+inline constexpr std::uint32_t kMunitionBase = 100;
+}  // namespace kind
+
+// RNG purposes (World::make_stream): one constant per consumer, added here
+// together with the consumer.
+namespace rng {}
+
+}  // namespace viper::world

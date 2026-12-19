@@ -51,12 +51,6 @@ sim::Vec3 vec(const std::array<double, 3>& a) {
     return {a[0], a[1], a[2]};
 }
 
-template <typename T>
-bool number(std::string_view s, T& out) {
-    const auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
-    return ec == std::errc{} && p == s.data() + s.size();
-}
-
 }  // namespace
 
 void ViewControl::look(double dx_px, double dy_px) {
@@ -191,18 +185,7 @@ void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene
 }
 
 std::optional<double> parse_utc(std::string_view t) {
-    // YYYY-MM-DDTHH:MM
-    if (t.size() != 16 || t[4] != '-' || t[7] != '-' || (t[10] != 'T' && t[10] != ' ') ||
-        t[13] != ':') {
-        return std::nullopt;
-    }
-    int y = 0, mo = 0, d = 0, h = 0, mi = 0;
-    if (!number(t.substr(0, 4), y) || !number(t.substr(5, 2), mo) || !number(t.substr(8, 2), d) ||
-        !number(t.substr(11, 2), h) || !number(t.substr(14, 2), mi) || mo < 1 || mo > 12 || d < 1 ||
-        d > 31 || h > 23 || mi > 59) {
-        return std::nullopt;
-    }
-    return sim::days_since_j2000(y, mo, d, h + mi / 60.0);
+    return sim::parse_utc_days(t);
 }
 
 }  // namespace viper::app

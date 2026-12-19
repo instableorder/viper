@@ -1,0 +1,6 @@
+# signature_jet: engine heat source of the jet in game units by engine power (percent: 0 idle, 50 military, 100 maximum afterburner, the scale of the flight model). Fictional: invented for Viper, every value a tuning value chosen for feel, not performance. Project: https://github.com/instableorder/viper
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+power,value,unit,page,status,basis
+0,8,heat,,tuning,invented for Viper: idle engine
+50,30,heat,,tuning,invented for Viper: military power
+100,100,heat,,tuning,invented for Viper: afterburner burns about three times hotter than military

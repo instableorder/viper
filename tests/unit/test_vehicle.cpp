@@ -3,6 +3,7 @@
 #include "test_harness.hpp"
 
 #include <viper/flight/flight.hpp>
+#include <viper/session/session.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/vehicle.hpp>
 #include <viper/sim/world.hpp>
@@ -17,6 +18,7 @@
 
 namespace sim = viper::sim;
 namespace flight = viper::flight;
+namespace session = viper::session;
 
 namespace {
 
@@ -137,7 +139,8 @@ VIPER_TEST("vehicles: restore runs after a snapshot load and the hash carries ov
 
 VIPER_TEST("vehicles: the F-16 is the flight world's one vehicle type") {
     sim::World w{1};
-    flight::Flight f{w, std::filesystem::path(VIPER_DATA_DIR)};
+    session::Session f_session{w, std::filesystem::path(VIPER_DATA_DIR), nullptr};
+    flight::Flight& f = f_session.flight;
     CHECK(f.vehicles().type_count() == 1);
     CHECK(f.vehicles().type(0).name() == "f16");
     f.populate(w);
@@ -145,12 +148,15 @@ VIPER_TEST("vehicles: the F-16 is the flight world's one vehicle type") {
     const std::vector<sim::VehicleState> s = f.vehicles().states(w);
     CHECK(s.size() == 1);
     CHECK(s[0].kind == flight::kind::kF16);
-    CHECK(s[0].id.value == w.ecs().sim_id(w.ecs().entities()[0]).value);
+    const std::vector<sim::Entity> jets = w.ecs().entities(sim::mask_of<flight::FmState>());
+    CHECK(jets.size() == 1);
+    CHECK(s[0].id.value == w.ecs().sim_id(jets[0]).value);
     const std::vector<sim::EntityPose> poses = f.entities(w);
     CHECK(poses.size() == 1);
     CHECK(poses[0].id == s[0].id.value);
     CHECK(poses[0].ecef.x == f.view(w).ecef.x);
     // One F-16 per world for now: a second one is refused.
     f.populate(w);
-    CHECK(w.ecs().alive_count() == 1);
+    CHECK(w.ecs().entities(sim::mask_of<flight::FmState>()).size() == 1);
+    CHECK(w.ecs().alive_count() == 2);  // the jet and the clock
 }

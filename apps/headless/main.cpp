@@ -3,6 +3,8 @@
 //   viper_headless [options]
 //     --world W             testbed (default) or flight (the M6 F-16 world; use it
 //                           also to replay recordings made with the viper app)
+//     --date YYYY-MM-DDTHH:MM  with --world flight: the sim date at tick 0, UTC (sun,
+//                           sensors; default 2026-10-15T18:30)
 //     --data DIR            data directory for --world flight (default: the source tree's)
 //     --entities N          testbed aircraft (default 1000)
 //     --seed S              world seed (default 20261215)
@@ -39,14 +41,17 @@
 #include <viper/flight/acmi.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/platform/platform.hpp>
+#include <viper/session/session.hpp>
 #include <viper/sim/console.hpp>
 #include <viper/sim/replay.hpp>
 #include <viper/sim/snapshot.hpp>
+#include <viper/sim/sun.hpp>
 #include <viper/sim/world.hpp>
 #include <viper/sound/cockpit_sound.hpp>
 #include <viper/terrain/service.hpp>
 #include <viper/terrain/theatre.hpp>
 #include <viper/testbed/testbed.hpp>
+#include <viper/world/components.hpp>
 
 #include <charconv>
 #include <cstdio>
@@ -66,11 +71,13 @@ namespace sim = viper::sim;
 namespace platform = viper::platform;
 namespace testbed = viper::testbed;
 namespace flight = viper::flight;
+namespace session = viper::session;
 using viper::core::LogLevel;
 
 struct Options {
     bool flight = false;  // --world flight: the M6 F-16 world instead of the testbed
     std::string data_dir = VIPER_SOURCE_DATA_DIR;
+    double epoch_days = viper::world::kDefaultEpochDays;  // --date
     std::uint32_t entities = 1000;
     std::uint64_t seed = 20261215;
     std::optional<sim::Tick> ticks;
@@ -121,6 +128,10 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.data_dir = value();
         } else if (a == "--entities") {
             ok = parse_number(value(), o.entities) && o.entities > 0;
+        } else if (a == "--date") {
+            const auto d = sim::parse_utc_days(value());
+            ok = d.has_value();
+            o.epoch_days = d.value_or(o.epoch_days);
         } else if (a == "--seed") {
             ok = parse_number(value(), o.seed);
         } else if (a == "--seconds") {
@@ -358,10 +369,12 @@ int run_replay(const Options& o) {
                        rec.platform, platform::platform_tag());
     }
     sim::World world{0};
-    std::unique_ptr<flight::Flight> game;
+    std::unique_ptr<session::Session> combat;
+    flight::Flight* game = nullptr;
     FlightExtras extras;
     if (o.flight) {
-        game = std::make_unique<flight::Flight>(world, o.data_dir);
+        combat = std::make_unique<session::Session>(world, o.data_dir, nullptr);
+        game = &combat->flight;
         const std::filesystem::path dir = theatre_dir(o, true);
         if (!extras.open_theatre(dir)) {
             return 1;
@@ -441,15 +454,18 @@ int main(int argc, char** argv) {
     }
 
     sim::World world{o.seed};
-    std::unique_ptr<flight::Flight> game;
+    std::unique_ptr<session::Session> combat;
+    flight::Flight* game = nullptr;
     FlightExtras extras;
     if (o.flight) {
-        game = std::make_unique<flight::Flight>(world, o.data_dir);
+        combat = std::make_unique<session::Session>(world, o.data_dir, nullptr);
+        game = &combat->flight;
         if (!extras.open_theatre(theatre_dir(o, false))) {
             return 1;
         }
         if (o.load.empty()) {
             flight::Spawn spawn;
+            spawn.epoch_days = o.epoch_days;
             if (extras.environment) {
                 spawn.elevation = extras.environment->height(sim::degrees(spawn.lat_deg),
                                                              sim::degrees(spawn.lon_deg));

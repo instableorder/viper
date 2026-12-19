@@ -15,6 +15,7 @@
 #include <viper/flight/acmi.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/fm/f16_flcs.hpp>
+#include <viper/session/session.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/ground.hpp>
 #include <viper/sim/units.hpp>
@@ -34,6 +35,7 @@ namespace {
 
 namespace sim = viper::sim;
 namespace flight = viper::flight;
+namespace session = viper::session;
 namespace terrain = viper::terrain;
 
 constexpr double kD2R = 0.017453292519943295;
@@ -226,8 +228,15 @@ public:
     bool all_ok_ = true;
 
 private:
-    std::unique_ptr<flight::Flight> make(sim::World& w, const flight::Spawn& spawn) {
-        auto f = std::make_unique<flight::Flight>(w, o_.data);
+    // The session the jet flies in; used like the Flight it holds.
+    struct Rig {
+        std::unique_ptr<session::Session> session;
+        flight::Flight* operator->() const { return &session->flight; }
+        flight::Flight& operator*() const { return session->flight; }
+    };
+
+    Rig make(sim::World& w, const flight::Spawn& spawn) {
+        Rig f{std::make_unique<session::Session>(w, o_.data, nullptr)};
         geoid_ = env_.geoid_undulation(sim::degrees(spawn.lat_deg), sim::degrees(spawn.lon_deg));
         double tlat = 0.0, tlon = 0.0;
         rwy_.point(0.0, 0.0, tlat, tlon);

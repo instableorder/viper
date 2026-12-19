@@ -1,0 +1,13 @@
+# signature_jet_body: how the jet looks to sensors, apart from engine and skin heat. Fictional: invented for Viper, every value a tuning value; aspect multipliers and cross-sections are nose, beam, tail. Project: https://github.com/instableorder/viper
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+key,value,unit,page,status,basis
+heat_nose,0.2,-,,tuning,invented for Viper: the engine hides behind the airframe seen head-on
+heat_beam,0.6,-,,tuning,invented for Viper: partly visible from the side
+heat_tail,1,-,,tuning,invented for Viper: the exhaust is seen directly from behind
+rcs_nose,2,m2,,tuning,invented for Viper
+rcs_beam,6,m2,,tuning,invented for Viper
+rcs_tail,3,m2,,tuning,invented for Viper
+size,15,m,,tuning,invented for Viper: length for imaging seekers
+side,0,-,,tuning,invented for Viper: the player's side
+hardness,2,-,,tuning,invented for Viper: damage class of a fighter
+health,100,-,,tuning,invented for Viper: full health

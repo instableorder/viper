@@ -324,10 +324,24 @@ public:
         const bool wall = std::abs(north - 5.0 * kNm) < 500.0;
         return g.height.si() - (wall ? 5000.0 : 0.0);
     }
+    [[nodiscard]] bool line_of_sight(const sim::Vec3& a, const sim::Vec3& b) const override {
+        const double len = sim::norm(b - a);
+        const int n = static_cast<int>(len / 100.0) + 1;
+        sim::Vec3 up;
+        for (int i = 0; i <= n; ++i) {
+            if (height_above(a + (b - a) * (static_cast<double>(i) / n), up) < 0.0) {
+                return false;
+            }
+        }
+        return true;
+    }
+    [[nodiscard]] sim::SurfaceKind surface_kind(const sim::Vec3&) const override {
+        return sim::SurfaceKind::Bare;
+    }
 
 private:
     sim::Vec3 origin_ =
-        sim::geo::to_ecef({sim::radians(kLat * kDeg), sim::radians(kLon* kDeg), sim::metres(0.0)});
+        sim::geo::to_ecef({sim::radians(kLat * kDeg), sim::radians(kLon * kDeg), sim::metres(0.0)});
 };
 
 }  // namespace

@@ -1,0 +1,7 @@
+# signature_jet_skin: skin heat of the jet in game units by Mach number (friction heating of the airframe and canopy). Fictional: invented for Viper, every value a tuning value. Project: https://github.com/instableorder/viper
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+mach,value,unit,page,status,basis
+0,0,heat,,tuning,invented for Viper: cold skin at rest
+0.8,1,heat,,tuning,invented for Viper: barely warm in subsonic flight
+1.2,4,heat,,tuning,invented for Viper: warming through the transonic range
+2,12,heat,,tuning,invented for Viper: hot skin at high supersonic speed

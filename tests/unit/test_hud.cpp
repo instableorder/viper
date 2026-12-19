@@ -4,6 +4,7 @@
 
 #include <viper/flight/flight.hpp>
 #include <viper/hud/hud.hpp>
+#include <viper/session/session.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/sun.hpp>
 #include <viper/sim/units.hpp>
@@ -37,7 +38,8 @@ hud::Input input_from(const flight::JetView& v) {
 // Trimmed level flight at 10,000 ft, 350 kt true, heading 120.
 flight::JetView level_flight() {
     sim::World world{1};
-    flight::Flight f{world, std::filesystem::path(VIPER_DATA_DIR)};
+    session::Session f_session{world, std::filesystem::path(VIPER_DATA_DIR), nullptr};
+    flight::Flight& f = f_session.flight;
     flight::Spawn s;
     s.lat_deg = 36.5;
     s.lon_deg = -115.5;
@@ -122,7 +124,8 @@ VIPER_TEST("sun: elevation at Nellis on the June solstice and the equinox") {
 VIPER_TEST("hud: a crosswind moves the flight path marker sideways, not the airspeed") {
     const auto fly = [](double wind_kt) {
         sim::World world{1};
-        flight::Flight f{world, std::filesystem::path(VIPER_DATA_DIR)};
+        session::Session f_session{world, std::filesystem::path(VIPER_DATA_DIR), nullptr};
+        flight::Flight& f = f_session.flight;
         flight::Spawn s;
         s.lat_deg = 36.5;
         s.lon_deg = -115.5;

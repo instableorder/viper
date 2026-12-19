@@ -4,6 +4,7 @@
 #include <viper/flight/f16_vehicle.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/sim/components.hpp>
+#include <viper/world/components.hpp>
 
 namespace viper::flight {
 
@@ -117,16 +118,18 @@ JetView JetView::lerp(const JetView& a, const JetView& b, double t) {
     v.data.vertical_speed = mix(a.data.vertical_speed, b.data.vertical_speed);
     v.power = mix(a.power, b.power);
     v.gear = mix(a.gear, b.gear);
+    v.sim_days = mix(a.sim_days, b.sim_days);
     return v;  // the Euler angles snap to the newer tick (no wrap-around lerp here)
 }
 
 // --- the world -------------------------------------------------------------------
 
-Flight::Flight(sim::World& world, const std::filesystem::path& data_dir) {
+Flight::Flight(sim::World& world, const std::filesystem::path& data_dir, world::Environment& env)
+    : env_(env) {
     sim::register_engine_components(world.ecs());
     // The F-16 registers its components and tunables first: tunable order is
     // part of the saved state.
-    auto f16 = std::make_unique<F16Vehicle>(world, data_dir / "fm", env_);
+    auto f16 = std::make_unique<F16Vehicle>(world, data_dir, env_);
     sim::Tunables& t = world.tunables();
     wind_from_ = t.add({"flight.wind_from", 0.0, 0.0, 360.0, "deg",
                         "direction the wind blows from, true (steady, all altitudes)"});
@@ -152,14 +155,15 @@ void Flight::update_wind(const sim::World& world) {
     const double from = t.get(wind_from_) * kRad;
     const double speed = t.get(wind_speed_) * (1852.0 / 3600.0);
     // The air moves away from where the wind comes from.
-    env_.atm.wind_ned = {-speed * core::dm::cos(from), -speed * core::dm::sin(from), 0.0};
+    env_.atmosphere().wind_ned = {-speed * core::dm::cos(from), -speed * core::dm::sin(from), 0.0};
 }
 
 void Flight::populate(sim::World& world, const Spawn& spawn) {
     world.tunables().set(wind_from_.index, spawn.wind_from_deg);
     world.tunables().set(wind_speed_.index, spawn.wind_kt);
     update_wind(world);
-    env_.flat = fm::FlatTerrain{spawn.elevation};
+    env_.set_flat_elevation(spawn.elevation);
+    (void)world::ensure_clock(world.ecs(), spawn.epoch_days);
     (void)f16_->spawn(world, spawn);
 }
 
@@ -186,11 +190,17 @@ JetView Flight::view(const sim::World& world) const {
             v.roll_trim = pc.roll_trim;
             v.yaw_trim = pc.yaw_trim;
         });
+    world.ecs().each_chunk<world::Clock>(
+        [&](std::uint32_t n, const sim::Entity*, const world::Clock* rows) {
+            if (n > 0) {
+                v.sim_days = world::sim_days(rows[0].epoch_days, world.tick());
+            }
+        });
     const fm::F16& jet = f16_->jet();
     v.ecef = jet.state().position;
     v.velocity = jet.state().velocity;
     v.attitude = jet.state().attitude;
-    v.data = jet.flight_data(env_.atm);
+    v.data = jet.flight_data(env_.atmosphere());
     v.power = jet.engine().power();
     v.gear = jet.gear_position();
     return v;
