@@ -117,7 +117,8 @@ jobs:
           cmake --build --preset ${{ matrix.preset }}
           ccache -s
       - name: Test (incl. determinism)
-        run: ctest --preset ${{ matrix.preset }}
+        # The tests are independent (each writes its own files) and none times itself.
+        run: ctest --preset ${{ matrix.preset }} -j $(nproc)
       - name: Window smoke test (lavapipe, Xvfb, validation layers)
         if: matrix.preset == 'ci-linux-clang'
         run: |
@@ -184,10 +185,16 @@ jobs:
             build/${{ matrix.preset }}/screenshots/*.png
           if-no-files-found: ignore
 
-  clang-tidy:
-    name: clang-tidy
+  clang-tidy-shard:
+    name: clang-tidy shard ${{ matrix.shard }}
     runs-on: ${{ vars.VIPER_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "viper"]') || 'ubuntu-24.04' }}
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # Four runners each check a quarter of the files: about 5 minutes on
+        # one runner become about 2 including the set-up.
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
@@ -214,20 +221,58 @@ jobs:
             -DFETCHCONTENT_BASE_DIR:PATH=${deps:-$PWD/build/_fetchcontent}/ci-linux-clang
           cmake --build build/ci-linux-clang --target viper_generated
       - name: clang-tidy
-        # Every engine, game and test source in the compilation database,
-        # on all cores (run-clang-tidy fails if any file has findings).
-        run: run-clang-tidy-18 -p build/ci-linux-clang -quiet -j $(nproc) "^${PWD}/(engine|game|tests)/.*\.cpp$"
+        # This shard's share of the engine, game and test sources (every
+        # file in exactly one shard), on all cores; run-clang-tidy fails if
+        # any file has findings.
+        run: |
+          files=$(git ls-files 'engine/*.cpp' 'game/*.cpp' 'tests/*.cpp' | sort \
+                  | awk -v n=${{ strategy.job-total }} -v i=${{ matrix.shard }} 'NR % n == i')
+          [ -n "$files" ] || { echo "no files in this shard"; exit 0; }
+          echo "$files" | wc -l
+          re=$(echo "$files" | sed 's/[.]/\\./g' | paste -sd'|')
+          run-clang-tidy-18 -p build/ci-linux-clang -quiet -j $(nproc) "^${PWD}/(${re})$"
+
+  # One check under the old name, whatever the shard count.
+  clang-tidy:
+    name: clang-tidy
+    needs: clang-tidy-shard
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: All shards passed
+        run: |
+          [ "${{ needs.clang-tidy-shard.result }}" = success ] || { echo "shards: ${{ needs.clang-tidy-shard.result }}"; exit 1; }
 
   windows:
     name: Windows ci-windows-clang-cl
     runs-on: windows-2025
     timeout-minutes: 20
+    env:
+      CCACHE_DIR: ${{ github.workspace }}\.ccache
+      CCACHE_MAXSIZE: 500M
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
       - uses: actions/checkout@v4
-      - name: Toolchain versions
+      - name: Visual Studio environment and clang-cl
+        # The Ninja build needs the compiler, linker and SDK paths that a
+        # developer prompt sets. The compiler is the Visual Studio one (the
+        # ClangCL toolset's), not the separate LLVM on the image's PATH.
         run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang -property installationPath
+          $clang = Join-Path $vs 'VC\Tools\Llvm\x64\bin\clang-cl.exe'
+          if (-not (Test-Path $clang)) { throw "no clang-cl under '$vs'" }
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Add-Content -Path $env:GITHUB_ENV }
+          }
+          "VIPER_CLANG_CL=$($clang.Replace('\', '/'))" | Add-Content -Path $env:GITHUB_ENV
+          & $clang --version
           cmake --version
           python --version
+      - name: Install ccache
+        run: choco install ccache -y --no-progress
       - name: Restore FetchContent sources
         uses: actions/cache@v4
         with:
@@ -235,21 +280,32 @@ jobs:
             build/_fetchcontent/ci-windows-clang-cl/*-src
             build/_fetchcontent/ci-windows-clang-cl/*-subbuild
           key: fetchcontent-ci-windows-clang-cl-${{ hashFiles('cmake/ViperDependencies.cmake') }}
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-ci-windows-clang-cl-${{ github.sha }}
+          restore-keys: ccache-ci-windows-clang-cl-
       - name: Configure
         # Absolute, with forward slashes: CMake keeps a relative PATH as given.
         run: |
+          ccache -z
           $deps = "$($PWD.Path.Replace('\', '/'))/build/_fetchcontent/ci-windows-clang-cl"
-          cmake --preset ci-windows-clang-cl "-DFETCHCONTENT_BASE_DIR:PATH=$deps"
+          cmake --preset ci-windows-clang-cl-ninja "-DCMAKE_C_COMPILER=$env:VIPER_CLANG_CL" "-DCMAKE_CXX_COMPILER=$env:VIPER_CLANG_CL" "-DFETCHCONTENT_BASE_DIR:PATH=$deps"
       - name: Build
-        run: cmake --build --preset ci-windows-clang-cl
+        run: |
+          cmake --build --preset ci-windows-clang-cl-ninja
+          # As an annotation: the job log itself is awkward to fetch.
+          $stats = (ccache -s) -join ' | '
+          Write-Output "::notice title=ccache::$stats"
       - name: Test (incl. determinism)
-        run: ctest --preset ci-windows-clang-cl
+        run: ctest --preset ci-windows-clang-cl-ninja -j 4
       - name: Upload determinism hashes
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: determinism-ci-windows-clang-cl
           path: |
-            build/ci-windows-clang-cl/determinism/*.txt
-            build/ci-windows-clang-cl/fm/*.csv
+            build/ci-windows-clang-cl-ninja/determinism/*.txt
+            build/ci-windows-clang-cl-ninja/fm/*.csv
           if-no-files-found: ignore

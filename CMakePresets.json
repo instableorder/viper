@@ -97,6 +97,24 @@
       "cacheVariables": {
         "VIPER_WARNINGS_AS_ERRORS": "ON"
       }
+    },
+    {
+      "name": "ci-windows-clang-cl-ninja",
+      "displayName": "CI: windows-clang-cl with Ninja (needs a Visual Studio environment), warnings as errors",
+      "description": "Same compiler, flags and goldens as ci-windows-clang-cl; Ninja builds in parallel and works with ccache, the Visual Studio generator does neither. Run from a developer prompt (vcvars64) or set CMAKE_C_COMPILER and CMAKE_CXX_COMPILER to the Visual Studio clang-cl.",
+      "inherits": "base",
+      "generator": "Ninja",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "clang-cl",
+        "CMAKE_CXX_COMPILER": "clang-cl",
+        "VIPER_WARNINGS_AS_ERRORS": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -133,6 +151,11 @@
     {
       "name": "ci-windows-clang-cl",
       "configurePreset": "ci-windows-clang-cl",
+      "configuration": "Release"
+    },
+    {
+      "name": "ci-windows-clang-cl-ninja",
+      "configurePreset": "ci-windows-clang-cl-ninja",
       "configuration": "Release"
     }
   ],
@@ -218,6 +241,19 @@
     {
       "name": "ci-windows-clang-cl",
       "configurePreset": "ci-windows-clang-cl",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true,
+        "verbosity": "default"
+      },
+      "execution": {
+        "noTestsAction": "error",
+        "stopOnFailure": false
+      }
+    },
+    {
+      "name": "ci-windows-clang-cl-ninja",
+      "configurePreset": "ci-windows-clang-cl-ninja",
       "configuration": "Release",
       "output": {
         "outputOnFailure": true,
@@ -346,6 +382,23 @@
         {
           "type": "test",
           "name": "ci-windows-clang-cl"
+        }
+      ]
+    },
+    {
+      "name": "ci-windows-clang-cl-ninja",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ci-windows-clang-cl-ninja"
+        },
+        {
+          "type": "build",
+          "name": "ci-windows-clang-cl-ninja"
+        },
+        {
+          "type": "test",
+          "name": "ci-windows-clang-cl-ninja"
         }
       ]
     }
