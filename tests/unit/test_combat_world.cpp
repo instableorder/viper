@@ -220,7 +220,7 @@ VIPER_TEST("world: engine heat follows the power setting") {
         spawn.lon_deg = -115.5;
         j.session.flight.populate(j.world, spawn);
         (void)j.world.submit({0, flight::command::kAxis, flight::axis::kThrottle, throttle});
-        j.world.run_until(400 * 6);
+        j.world.run_until(sim::Tick{400} * 6);
         double heat = -1.0;
         j.world.ecs().each<world::Signature>(
             [&](sim::Entity, world::Signature& s) { heat = s.heat; });
