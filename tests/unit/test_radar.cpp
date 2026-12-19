@@ -341,7 +341,7 @@ public:
 
 private:
     sim::Vec3 origin_ =
-        sim::geo::to_ecef({sim::radians(kLat * kDeg), sim::radians(kLon * kDeg), sim::metres(0.0)});
+        sim::geo::to_ecef({sim::radians(kLat * kDeg), sim::radians(kLon* kDeg), sim::metres(0.0)});
 };
 
 }  // namespace
