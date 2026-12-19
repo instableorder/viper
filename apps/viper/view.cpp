@@ -1,12 +1,15 @@
 #include "view.hpp"
 
+#include <viper/displays/displays.hpp>
 #include <viper/hud/hud.hpp>
 #include <viper/sim/sun.hpp>
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <string>
 #include <string_view>
+#include <utility>
 
 namespace viper::app {
 namespace {
@@ -57,7 +60,46 @@ bool number(std::string_view s, T& out) {
     return ec == std::errc{} && p == s.data() + s.size();
 }
 
+render::DisplayPicture picture(std::string name, const displays::Picture& p, VkExtent2D pixels,
+                               float line_px, float luminance) {
+    render::DisplayPicture out;
+    out.name = std::move(name);
+    out.pixels = pixels;
+    out.extent = {static_cast<float>(p.width), static_cast<float>(p.height)};
+    out.line_px = line_px;
+    out.luminance = luminance;
+    out.lines.reserve(p.lines.size());
+    for (const displays::Line& l : p.lines) {
+        out.lines.push_back({{static_cast<float>(l.x0), static_cast<float>(l.y0)},
+                             {static_cast<float>(l.x1), static_cast<float>(l.y1)},
+                             {l.colour.r, l.colour.g, l.colour.b}});
+    }
+    return out;
+}
+
 }  // namespace
+
+void build_displays(double utc_days, render::Scene& scene) {
+    scene.displays.clear();
+    if (!scene.cockpit) {
+        return;
+    }
+    // Placeholder pages until the real ones (the FCR page is S12). Symbol
+    // luminance is an estimate for a daylight-readable colour MFD.
+    constexpr float kMfdLuminance = 600.0F;  // cd/m2
+    constexpr float kDedLuminance = 400.0F;
+    scene.displays.push_back(picture("mfd_l",
+                                     displays::mfd_placeholder({"FCR", "TEST", "DTE"}, 0, "STBY"),
+                                     {512, 512}, 1.6F, kMfdLuminance));
+    scene.displays.push_back(picture("mfd_r",
+                                     displays::mfd_placeholder({"SMS", "HSD", "TEST"}, 0, "SMS"),
+                                     {512, 512}, 1.6F, kMfdLuminance));
+    displays::CniInput cni;
+    // Days since J2000.0 start at noon.
+    cni.seconds_of_day = std::fmod(utc_days + 0.5, 1.0) * 86400.0;
+    scene.displays.push_back(
+        picture("ded", displays::ded(displays::cni_page(cni)), {512, 180}, 2.0F, kDedLuminance));
+}
 
 void ViewControl::look(double dx_px, double dy_px) {
     const double k = 0.12 * vfov_deg / 70.0;  // deg per pixel, slower when zoomed in

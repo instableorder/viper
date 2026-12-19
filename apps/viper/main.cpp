@@ -43,6 +43,7 @@
 //                              merlin,kestrel,-,tank370,-,tank370,-,kestrel,merlin
 //     --view LAT,LON,FT,HDG,PITCH[,ROLL]  free camera at a fixed place (no cockpit)
 //     --fov DEG            vertical field of view (default 70)
+//     --look YAW,PITCH     cockpit: start with the head turned (deg, right and up +)
 //     --mirror             a rear-view mirror window (a second view; console:
 //                          render mirror on|off); with --screenshot also
 //                          writes FILE's name with -mirror added
@@ -178,7 +179,8 @@ struct Options {
     std::array<viper::fm::Store, viper::fm::kStations> loadout{};  // stations 1 to 9
     std::optional<viper::app::FreeCamera> view;
     double fov = 70.0;
-    double exposure = 0.0;  // EV100; 0: automatic
+    std::array<double, 2> look{0.0, 0.0};  // head yaw, pitch (deg)
+    double exposure = 0.0;                 // EV100; 0: automatic
     double render_scale = 1.0;
     std::uint32_t msaa = 4;
     viper::render::DebugView debug_view = viper::render::DebugView::Final;
@@ -306,6 +308,10 @@ std::optional<Options> parse_args(int argc, char** argv) {
             }
         } else if (a == "--mirror") {
             o.mirror = true;
+        } else if (a == "--look") {
+            const auto v = parse_list<2>(value());
+            ok = v.has_value() && std::abs((*v)[0]) <= 170.0 && (*v)[1] >= -60.0 && (*v)[1] <= 89.0;
+            o.look = v.value_or(o.look);
         } else if (a == "--fov") {
             ok = parse_number(value(), o.fov) && o.fov >= 10.0 && o.fov <= 120.0;
         } else if (a == "--exposure") {
@@ -892,6 +898,8 @@ int main(int argc, char** argv) {
     double utc_days = o.utc_days;
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;
+    view.head.yaw_deg = o.look[0];
+    view.head.pitch_deg = o.look[1];
     view.free = o.view;
     std::unique_ptr<viper::app::OpenTrackReceiver> opentrack;
     if (o.opentrack) {
@@ -906,7 +914,8 @@ int main(int argc, char** argv) {
     console.add_command(
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
-        "mie, hud, fov, scale, msaa, view (no value: show all); render passes: the frame's "
+        "mie, hud, displays (cockpit display brightness), fov, scale, msaa, view (no value: "
+        "show all); render passes: the frame's "
         "passes; render mirror on|off: a rear-view mirror (a second view, 20 Hz)",
         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
             struct Knob {
@@ -914,11 +923,12 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 7> knobs{{{"ev100", &settings.fixed_ev100, -6.0, 20.0},
+            const std::array<Knob, 8> knobs{{{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                                              {"ev", &settings.exposure_compensation, -6.0, 6.0},
                                              {"relief", &settings.relief, 0.0, 1.0},
                                              {"mie", &settings.mie, 0.0, 20.0},
                                              {"hud", &settings.hud_brightness, 0.0, 4.0},
+                                             {"displays", &settings.display_brightness, 0.0, 8.0},
                                              {"fov", &view.vfov_deg, 10.0, 120.0},
                                              {"scale", &settings.render_scale, 0.25, 2.0}}};
             if (args.empty()) {
@@ -964,7 +974,8 @@ int main(int argc, char** argv) {
                 }
             }
             out.emplace_back(
-                "usage: render ev100|ev|relief|mie|hud|fov|scale VALUE, render msaa 1|2|4|8, "
+                "usage: render ev100|ev|relief|mie|hud|displays|fov|scale VALUE, "
+                "render msaa 1|2|4|8, "
                 "render view final|depth|velocity|luminance, render passes, "
                 "render mirror on|off");
         });
@@ -1429,6 +1440,7 @@ int main(int argc, char** argv) {
                 view.build(game ? jet_now.player : flight::JetView{}, aspect, scene,
                            vr_draw ? &xr_frame->eyes : nullptr);
                 scene.sun_dir = sim::sun_direction_ecef(utc_days);
+                viper::app::build_displays(utc_days + sim::seconds(tick) / 86400.0, scene);
                 scene.settings = settings;
                 scene.models.clear();
                 if (model_viewer) {

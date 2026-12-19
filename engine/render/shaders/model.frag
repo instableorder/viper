@@ -3,7 +3,8 @@
 // Model surfaces: glTF metal-rough materials lit by the sun (GGX specular,
 // Lambert diffuse) and the sky, seen through the haze, in physical units
 // like the rest of the scene. No cast shadows yet (terrain or self).
-// Emission is taken as luminance in cd/m2.
+// Emission is taken as luminance in cd/m2; disp_ nodes add their display
+// image (ModelPush.display).
 #include "atmosphere.glsl"
 #include "materials.glsl"
 
@@ -87,6 +88,10 @@ void main() {
                material_texture(m.emissive_tex, VIPER_SAMPLER_LINEAR_REPEAT, in_uv).rgb;
     } else {
         lit += m.emissive.rgb;
+    }
+    if (pc.display >= 0) {  // a disp_ node: its cockpit display image
+        lit += pc.display_luminance *
+               material_texture(pc.display, VIPER_SAMPLER_LINEAR_CLAMP, in_uv).rgb;
     }
 
     vec4 ap = aerial_perspective(in_rel);

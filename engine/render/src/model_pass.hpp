@@ -18,6 +18,10 @@
 // Not yet: LOD selection (only nodes without a _lodN suffix or with _lod0
 // are drawn), culling, cast shadows, object motion vectors (models leave
 // the velocity target alone, like the terrain).
+//
+// Display nodes (disp_<name>, the modelling guide) show the cockpit display
+// image <name> (display_pass.hpp) over their uv as emitted light, on top of
+// their material.
 #pragma once
 
 #include "context.hpp"
@@ -39,11 +43,14 @@ struct Model;
 
 namespace viper::render {
 
+class DisplayPass;
+
 class ModelPass final : public Feature {
 public:
     static constexpr std::uint32_t kMaxMaterials = 1024;
 
-    explicit ModelPass(RenderContext& ctx);
+    // `displays`: where disp_ nodes find their images (null: none).
+    explicit ModelPass(RenderContext& ctx, const DisplayPass* displays = nullptr);
     ~ModelPass() override;
 
     [[nodiscard]] bool ok() const noexcept { return ok_; }
@@ -78,6 +85,7 @@ private:
         sim::Vec3 translation;
         Mat3d rotation_scale;  // node rotation times scale
         Mat3d rotation;        // node rotation alone (for the motion axis)
+        std::string display;   // disp_ nodes: the display's name
     };
     struct Loaded;
     struct Item {
@@ -86,6 +94,8 @@ private:
         Mat3d basis;       // model node -> ECEF, with scale
         sim::Vec3 origin;  // ECEF
         double distance = 0.0;
+        int display = -1;  // texture slot of the node's display image
+        float luminance = 0.0F;
     };
     struct Pipes {
         VkPipeline opaque = VK_NULL_HANDLE;
@@ -104,6 +114,7 @@ private:
               const std::vector<Item>& items) const;
 
     RenderContext& ctx_;
+    const DisplayPass* displays_;
     bool ok_ = false;
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkDescriptorSet set_ = VK_NULL_HANDLE;
