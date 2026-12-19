@@ -87,15 +87,25 @@ endforeach()
 function(_viper_make_flags name contract)
   add_library(${name} INTERFACE)
   if(VIPER_COMPILER STREQUAL "clang-cl")
+    # clang-cl forwards a gcc-style option to clang as /clang:<option>; ccache
+    # rejects that spelling (every call bypasses the cache), but takes the
+    # plain one. With a ccache launcher use the plain spelling; the
+    # determinism test and the drift test (tests/determinism) prove that the
+    # contraction really is off and that the drift build really is not.
+    if(CMAKE_CXX_COMPILER_LAUNCHER MATCHES "ccache")
+      set(_p "")
+    else()
+      set(_p "/clang:")
+    endif()
     target_compile_options(${name} INTERFACE
       /fp:precise                        # IEEE semantics, no reassociation
-      /clang:-ffp-contract=${contract}   # /fp:precise alone lets clang-cl contract to FMA
+      ${_p}-ffp-contract=${contract}     # /fp:precise alone lets clang-cl contract to FMA
       # Overriding the contraction part of /fp:precise is the point; the
       # Visual Studio generator always adds /fp:precise, so silence that note.
       -Wno-overriding-option             # plain form: the driver reads diagnostics before expanding /clang:
-      /clang:-fno-fast-math
+      ${_p}-fno-fast-math
       /arch:AVX2                         # x86-64-v3 baseline
-      /clang:-march=x86-64-v3
+      ${_p}-march=x86-64-v3
       /W4
       /permissive-
       /utf-8

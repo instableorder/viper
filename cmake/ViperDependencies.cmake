@@ -23,6 +23,40 @@ function(viper_fetch name url sha256)
     ${ARGN})
 endfunction()
 
+# viper_quiet_dependency(<source dir>): no compiler warnings from the
+# dependency's own targets (all subdirectories). They are not ours to fix and
+# can be loud: RmlUi asks clang-cl for /Wall, which is -Weverything, and
+# prints tens of thousands of lines per build. -w (/w for clang-cl) wins over
+# any -W option, whatever the order.
+function(viper_quiet_dependency dir)
+  if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    set(_quiet /w)
+  else()
+    set(_quiet -w)
+  endif()
+  set(_dirs "${dir}")
+  while(_dirs)
+    list(POP_FRONT _dirs _d)
+    get_property(_targets DIRECTORY "${_d}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_t IN LISTS _targets)
+      get_target_property(_type ${_t} TYPE)
+      if(NOT _type STREQUAL "INTERFACE_LIBRARY" AND NOT _type STREQUAL "UTILITY")
+        target_compile_options(${_t} PRIVATE ${_quiet})
+        # A documentation-comment hint some dependencies pass as
+        # /clang:-fcomment-block-commands=...; ccache rejects the /clang:
+        # spelling, which would keep the whole target out of the cache.
+        get_target_property(_opts ${_t} COMPILE_OPTIONS)
+        if(_opts)
+          list(FILTER _opts EXCLUDE REGEX "comment-block-commands")
+          set_target_properties(${_t} PROPERTIES COMPILE_OPTIONS "${_opts}")
+        endif()
+      endif()
+    endforeach()
+    get_property(_sub DIRECTORY "${_d}" PROPERTY SUBDIRECTORIES)
+    list(APPEND _dirs ${_sub})
+  endwhile()
+endfunction()
+
 if(VIPER_WITH_TRACY)
   set(TRACY_ENABLE ON CACHE BOOL "" FORCE)
   set(TRACY_ON_DEMAND ON CACHE BOOL "" FORCE)
@@ -121,6 +155,9 @@ viper_fetch(imgui
   SOURCE_SUBDIR do-not-configure)
 
 FetchContent_MakeAvailable(SDL3 VulkanHeaders volk imgui)
+if(TARGET SDL3-static OR TARGET SDL3-shared)
+  viper_quiet_dependency("${sdl3_SOURCE_DIR}")
+endif()
 
 enable_language(C)
 
@@ -168,6 +205,7 @@ if(NOT TARGET Freetype::Freetype)
     SYSTEM
     EXCLUDE_FROM_ALL)
   FetchContent_MakeAvailable(freetype)
+  viper_quiet_dependency("${freetype_SOURCE_DIR}")
   add_library(Freetype::Freetype ALIAS freetype)
 endif()
 
@@ -184,6 +222,7 @@ FetchContent_Declare(rmlui
   SYSTEM
   EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(rmlui)
+viper_quiet_dependency("${rmlui_SOURCE_DIR}")
 
 # --- stb_image (JPEG terrain imagery) and stb_image_write (screenshots) -------
 # Two single-file headers (public domain / MIT), pinned by commit and SHA-256.
@@ -314,6 +353,7 @@ else()
     SYSTEM
     EXCLUDE_FROM_ALL)
   FetchContent_MakeAvailable(glslang)
+  viper_quiet_dependency("${glslang_SOURCE_DIR}")
   set(VIPER_GLSLANG_COMMAND "$<TARGET_FILE:glslang-standalone>" CACHE INTERNAL "")
   set(VIPER_GLSLANG_DEPENDS glslang-standalone CACHE INTERNAL "")
 endif()
