@@ -44,6 +44,10 @@ class Item:
     # applied when sampling; empty = as stored. Used to bring Sentinel-2
     # true colour close to NAIP.
     colour: tuple = ()
+    # Sentinel-2 only: width (m) of the ramp from the scene's raster edge
+    # over which its weight rises from 0 to 1 when overlapping scenes are
+    # blended (imagery.sentinel2.feather_km); 0 = first scene wins, hard edge.
+    feather_m: float = 0.0
 
 
 def pick_items(raw: list[dict], prefer: list[str]) -> list[Item]:
@@ -140,7 +144,9 @@ class ItemRaster:
     def close(self) -> None:
         self.ds.close()
 
-    def sample(self, lon: np.ndarray, lat: np.ndarray):
+    def sample(self, lon: np.ndarray, lat: np.ndarray, edge: bool = False):
+        """RGB (bilinear) and validity at the points; with edge=True also the
+        distance (m) from each point to the nearest edge of the raster."""
         from rasterio.windows import Window
         x, y = self.tf.transform(lon, lat)
         col = (np.asarray(x) - self.x0) / self.dx - 0.5
@@ -148,8 +154,12 @@ class ItemRaster:
         h, w = self.ds.height, self.ds.width
         ok = (col >= 0) & (row >= 0) & (col < w - 1) & (row < h - 1)
         out = np.zeros(lon.shape + (3,), np.float64)
+        dist = None
+        if edge:
+            d = np.minimum(np.minimum(col, (w - 1) - col), np.minimum(row, (h - 1) - row))
+            dist = np.maximum(d, 0.0) * abs(self.dx)
         if not ok.any():
-            return out, ok
+            return (out, ok, dist) if edge else (out, ok)
         c, r = col[ok], row[ok]
         c0, r0 = int(np.floor(c.min())), int(np.floor(r.min()))
         c1, r1 = int(np.floor(c.max())) + 2, int(np.floor(r.max())) + 2
@@ -167,7 +177,7 @@ class ItemRaster:
         black = (p00.sum(1) == 0) | (p01.sum(1) == 0) | (p10.sum(1) == 0) | (p11.sum(1) == 0)
         ok_idx = np.flatnonzero(ok)
         ok[ok_idx[black]] = False
-        return out, ok
+        return (out, ok, dist) if edge else (out, ok)
 
 
 def bake_tile_rgb(key: TileKey, items: list[Item], rasters: dict[str, ItemRaster]) -> np.ndarray | None:
@@ -175,6 +185,12 @@ def bake_tile_rgb(key: TileKey, items: list[Item], rasters: dict[str, ItemRaster
     LON, LAT = np.meshgrid(lon, lat)
     rgb = np.zeros((PX, PX, 3), np.float64)
     have = np.zeros((PX, PX), bool)
+    # Feathered Sentinel-2 scenes are blended where they overlap, each
+    # weighted by its distance from its own raster edge, so the change from
+    # one scene (date, sun, haze) to the next is spread over the overlap
+    # instead of a straight seam. They come after NAIP in rank order, so
+    # NAIP still wins wherever it has data.
+    acc = wsum = None
     for it in items:
         if have.all():
             break
@@ -182,14 +198,31 @@ def bake_tile_rgb(key: TileKey, items: list[Item], rasters: dict[str, ItemRaster
         if e < key.west or w > key.east or n < key.south or s > key.north:
             continue
         todo = ~have
-        vals, ok = rasters[it.id].sample(LON[todo], LAT[todo])
+        if it.feather_m > 0.0:
+            vals, ok, dist = rasters[it.id].sample(LON[todo], LAT[todo], edge=True)
+        else:
+            vals, ok = rasters[it.id].sample(LON[todo], LAT[todo])
         if it.colour:
             g = np.array(it.colour[0::2], np.float64)
             o = np.array(it.colour[1::2], np.float64)
             vals = vals * g + o
         idx = np.flatnonzero(todo.ravel())[ok]
+        if it.feather_m > 0.0:
+            if acc is None:
+                acc = np.zeros((PX * PX, 3), np.float64)
+                wsum = np.zeros(PX * PX, np.float64)
+            # A small floor keeps a lone scene's own edge (no neighbour to
+            # blend with) at full value.
+            wt = np.clip(dist[ok] / it.feather_m, 1e-3, 1.0)
+            acc[idx] += vals[ok] * wt[:, None]
+            wsum[idx] += wt
+            continue
         rgb.reshape(-1, 3)[idx] = vals[ok]
         have.ravel()[idx] = True
+    if acc is not None:
+        got = (wsum > 0.0) & ~have.ravel()
+        rgb.reshape(-1, 3)[got] = acc[got] / wsum[got, None]
+        have.ravel()[got] = True
     if not have.any():
         return None
     return np.clip(np.floor(rgb + 0.5), 0, 255).astype(np.uint8)
@@ -261,7 +294,7 @@ def s2_scenes_cached(cache: sources.Cache, tiles: list[str], year: int, months: 
     return raw
 
 
-def pick_s2(scenes: list[dict], rank: int, colour: tuple) -> list[Item]:
+def pick_s2(scenes: list[dict], rank: int, colour: tuple, feather_m: float = 0.0) -> list[Item]:
     out = []
     for tile in sorted({sc["tile"] for sc in scenes}):
         cand = sorted((sc for sc in scenes if sc["tile"] == tile),
@@ -269,7 +302,7 @@ def pick_s2(scenes: list[dict], rank: int, colour: tuple) -> list[Item]:
         chosen = cand[:1] if cand and cand[0]["nodata"] <= 0.5 else cand[:2]
         for sc in chosen:
             out.append(Item(sc["id"], sc["href"], sc["datetime"], sc["datetime"][:4], "s2", sc["epsg"],
-                            sc["bbox"], rank, tuple(colour)))
+                            sc["bbox"], rank, tuple(colour), feather_m))
     return out
 
 

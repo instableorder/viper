@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bake a Viper theatre database from public elevation, land-cover and imagery data.
 
-    python tools/terrain/bake.py tools/terrain/theatres/nevada.toml --out ~/viper-data/nevada
+    python tools/terrain/bake.py tools/terrain/theatres/nevada.toml --out ~/.cache/viper/out/nevada
 
 Downloads go to a cache (default ~/.cache/viper/terrain, or --cache) and are
 reused, so only the first run needs the network; --offline refuses to
@@ -323,7 +323,7 @@ class _LazyRaster:
     def __init__(self, path, epsg):
         self.path, self.epsg, self.r = path, epsg, None
 
-    def sample(self, lon, lat):
+    def sample(self, lon, lat, edge=False):
         if self.r is None:
             if len(_LazyRaster._open) >= 64:
                 old = _LazyRaster._open.pop(0)
@@ -331,7 +331,7 @@ class _LazyRaster:
                 old.r = None
             self.r = imagery.ItemRaster(self.path, self.epsg)
             _LazyRaster._open.append(self)
-        return self.r.sample(lon, lat)
+        return self.r.sample(lon, lat, edge)
 
 
 def bake_imagery(cfg: dict, cache: sources.Cache, out: Path, jobs: int):
@@ -351,7 +351,8 @@ def bake_imagery(cfg: dict, cache: sources.Cache, out: Path, jobs: int):
         s2 = im.get("sentinel2")
         if s2 and reg.get("sentinel2_fill"):
             scenes = imagery.s2_scenes_cached(cache, s2["tiles"], s2["year"], s2["months"])
-            fill = imagery.pick_s2(scenes, len(im["prefer"]), tuple(s2.get("colour", ())))
+            fill = imagery.pick_s2(scenes, len(im["prefer"]), tuple(s2.get("colour", ())),
+                                   1000.0 * s2.get("feather_km", 0.0))
             items += fill
             factor.update({it.id: s2.get("overview", 1) for it in fill})
         log(f"imagery '{reg['name']}': level {rect.z}, {rect.count} tiles, "
