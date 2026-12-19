@@ -1,23 +1,34 @@
 # External stores
 
 Weights, dimensions and positions of the stores the jet can carry, and of the
-nine store stations. Step 6 of the flight model roadmap, decision DR-53:
-weights and dimensions come from public documents; drag is estimated by a
-published textbook method and marked as such.
+nine store stations. Step 6 of the flight model roadmap, decision DR-53: the
+fuel tank's weight and dimensions come from public documents, the two missile
+stores are invented for the game, and drag is estimated by a published
+textbook method and marked as such.
 
 | File | Content | Source |
 |---|---|---|
-| `aim120.csv` | AIM-120 AMRAAM: weight, length, diameter, span | USAF fact sheet AIM-120 |
-| `aim9.csv` | AIM-9 Sidewinder: weight, length, diameter, fin span | USAF fact sheet AIM-9 |
+| `kestrel.csv` | KESTREL, the short-range infrared air-to-air store: weight, length, diameter, fin span | invented for Viper (tuning values) |
+| `merlin.csv` | MERLIN, the medium-range radar air-to-air store: weight, length, diameter, span | invented for Viper (tuning values) |
 | `tank370.csv` | 370 gallon wing tank: fuel capacity | USAF fact sheet F-16 |
 | `tank370_outline.csv` | Plan-view outline of the tank as drawn | NASA TM-87634, figure 7 |
 | `stations.csv` | Butt lines of stations 6 to 9 (mirrored to 4 to 1) | NASA TM 4646 figure 5; NASA CR-172354 table 11 |
 
+## The missile stores are invented
+
+`kestrel.csv` and `merlin.csv` are fictional stores. Viper names no real
+weapon anywhere: their mass, length, diameter and span are round tuning
+values invented for the game (status `tuning`, basis "invented for Viper"),
+chosen for feel and not taken from any document about a real weapon. They
+are not placeholders for real data. The codenames and the weapons data
+conventions live in `data/weapons/README.md`.
+
 ## What is not from a public document yet
 
-These values are marked `estimated` or `review` in the files, each with its
-basis. They are placeholders to be replaced when a public figure is found, and
-none was chosen to make a validation row pass.
+These values are marked `estimated`, `review` or `tuning` in the files, each
+with its basis. The `tuning` values are the invented missile stores covered
+above. The `estimated` and `review` ones are placeholders to be replaced when
+a public figure is found, and none was chosen to make a validation row pass.
 
 - Empty weight of the 370 gallon tank: 160.8 kg, derived from the published
   weight of a part-filled tank (NASA CR-172354 table 2) and the fuel gauge
@@ -49,8 +60,8 @@ Conceptual Approach", chapter 12: skin friction with form and interference
 factors, base drag for the missiles, and Sears-Haack wave drag times an
 efficiency factor above Mach 1. `tools/fm_stores/store_drag.py` writes them;
 its header lists the equations and every assumption, and CI checks that the
-tables match it. Missile fins, pylons and launchers are left out because
-their dimensions are not public, so the estimate is on the low side. The
+tables match it. Missile fins, pylons and launchers are left out (the
+invented stores have no fin dimensions), so the estimate is on the low side. The
 stores add drag only: their lift, pitching moment and interference with the
 wing are not modelled. The equations were entered from memory and are to be
 checked against the printed book.

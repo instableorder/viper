@@ -20,8 +20,8 @@ F16StoresData::F16StoresData(const std::filesystem::path& data_fm) {
         d.span = constant(k, "span");
         d.drag = load_table1(data_fm / "estimated" / ("store_drag_" + name + ".csv"));
     };
-    read(Store::kAim9, "aim9");
-    read(Store::kAim120, "aim120");
+    read(Store::kKestrel, "kestrel");
+    read(Store::kMerlin, "merlin");
     read(Store::kTank370, "tank370");
 
     const auto k = load_constants(dir / "stations.csv");
@@ -50,10 +50,10 @@ std::optional<std::array<Store, kStations>> parse_loadout(std::string_view text)
         const bool inboard = i == 3 || i == 5;
         if (name == "-" || name == "none") {
             out[i] = Store::kNone;
-        } else if (name == "aim9" && outer) {
-            out[i] = Store::kAim9;
-        } else if (name == "aim120" && outer) {
-            out[i] = Store::kAim120;
+        } else if (name == "kestrel" && outer) {
+            out[i] = Store::kKestrel;
+        } else if (name == "merlin" && outer) {
+            out[i] = Store::kMerlin;
         } else if (name == "tank370" && inboard) {
             out[i] = Store::kTank370;
         } else {

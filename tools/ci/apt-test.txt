@@ -1,0 +1,13 @@
+# Ubuntu 24.04 packages for the window, screenshot and VR smoke tests.
+# Read by .github/workflows/ci.yml and tools/ci/runner/Containerfile.
+#
+# Lavapipe (software Vulkan), the validation layers and Xvfb draw without a
+# GPU or display; the OpenXR loader and Monado (simulated headset, null
+# compositor) are for the VR test.
+mesa-vulkan-drivers
+vulkan-validationlayers
+xvfb
+xauth
+libopenxr-loader1
+libopenxr1-monado
+monado-service

@@ -318,6 +318,10 @@ else()
   set(VIPER_GLSLANG_DEPENDS glslang-standalone CACHE INTERNAL "")
 endif()
 
+# viper_generated builds every generated source (the SPIR-V headers) without
+# compiling anything else: the CI clang-tidy job needs them, not the build.
+add_custom_target(viper_generated)
+
 # viper_add_shaders(<target> <dir> <files...>): compile each GLSL file in
 # <dir> (stage from its extension) to SPIR-V and link the words into
 # <target>; viper::render::shader("<file>") returns them. Every *.glsl and
@@ -365,4 +369,9 @@ std::span<const std::uint32_t> shader(std::string_view name) {
 " @ONLY)
   target_sources(${target} PRIVATE "${_cpp}" ${_headers})
   target_include_directories(${target} PRIVATE "${_out_dir}")
+  # <target> depends on <target>_shaders, so the two never run the same
+  # glslang rule in parallel (Visual Studio generator).
+  add_custom_target(${target}_shaders DEPENDS ${_headers})
+  add_dependencies(${target} ${target}_shaders)
+  add_dependencies(viper_generated ${target}_shaders)
 endfunction()
