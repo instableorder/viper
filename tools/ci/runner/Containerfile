@@ -1,0 +1,57 @@
+# A self-hosted GitHub Actions runner for Viper's Linux jobs: Ubuntu 24.04,
+# as on GitHub's hosted runners, with every package the jobs install already
+# in the image. Build from tools/ci (the context holds the package lists):
+#
+#   podman build -t viper-runner -f tools/ci/runner/Containerfile tools/ci
+#
+# See tools/ci/runner/README.md for registration and the systemd unit.
+FROM docker.io/library/ubuntu:24.04
+
+# Pinned runner release; the hash is on the release page. The runner updates
+# itself when GitHub publishes a newer one; rebuild with a newer pin now and
+# then so each start does not download the update again.
+ARG RUNNER_VERSION=2.339.1
+ARG RUNNER_SHA256=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+COPY apt-build.txt apt-test.txt /tmp/
+# Besides the CI package lists: git (actions/checkout clones with it), CMake
+# (Noble's 3.28 is the project's declared minimum), Python with numpy for
+# the ctest checks, and clang-format 18 for running the lint job here too.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates curl git cmake python3 python3-numpy clang-format-18 \
+      $(grep -hv '^\s*#' /tmp/apt-build.txt /tmp/apt-test.txt) \
+ && rm -rf /var/lib/apt/lists/* /tmp/apt-*.txt
+
+# Jobs run as this user, without sudo: everything they need is installed.
+RUN useradd -m -s /bin/bash runner \
+ && mkdir -m 1777 -p /tmp/.X11-unix
+
+WORKDIR /home/runner/actions-runner
+RUN curl -fsSL -o /tmp/runner.tar.gz \
+      "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz" \
+ && echo "${RUNNER_SHA256}  /tmp/runner.tar.gz" | sha256sum -c - \
+ && tar xzf /tmp/runner.tar.gz \
+ && rm /tmp/runner.tar.gz \
+ && ./bin/installdependencies.sh \
+ && rm -rf /var/lib/apt/lists/* \
+ && chown -R runner:runner /home/runner/actions-runner
+
+COPY --chmod=755 runner/entrypoint.sh /usr/local/bin/viper-runner
+
+# Named volumes mounted here (README.md) keep the registration, the compiler
+# cache and the fetched dependency sources across restarts and image rebuilds.
+RUN install -d -o runner -g runner \
+      /home/runner/state /home/runner/ccache /home/runner/fetchcontent /home/runner/work
+
+USER runner
+# The workflow reads these (ci.yml): one compiler cache for all jobs and
+# dependency sources outside the workspace, which checkout cleans.
+ENV CCACHE_DIR=/home/runner/ccache \
+    CCACHE_MAXSIZE=5G \
+    VIPER_FETCHCONTENT_ROOT=/home/runner/fetchcontent
+
+ENTRYPOINT ["/usr/local/bin/viper-runner"]
+CMD ["run"]

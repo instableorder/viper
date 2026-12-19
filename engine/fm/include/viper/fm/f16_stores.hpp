@@ -1,7 +1,9 @@
 // External stores of the F-16: what hangs on the nine stations, and what it
-// weighs. Weights and dimensions are read from data/fm/stores (USAF fact
-// sheets), the station butt lines from NASA TM 4646. Stores change the mass,
-// the centre of gravity (also sideways, for an uneven load), the inertia and
+// weighs. Weights and dimensions are read from data/fm/stores: the fuel tank
+// from public documents (USAF fact sheet, NASA reports), the two missile
+// stores invented for the game (tuning values, no real-world source); the
+// station butt lines from NASA TM 4646. Stores change the mass, the centre
+// of gravity (also sideways, for an uneven load), the inertia and
 // the fuel on board. Their drag is not measured in any public source: it is
 // estimated by a textbook method (tools/fm_stores/store_drag.py, DR-53).
 #pragma once
@@ -17,13 +19,13 @@
 
 namespace viper::fm {
 
-enum class Store : std::uint8_t { kNone, kAim9, kAim120, kTank370, kCount };
+enum class Store : std::uint8_t { kNone, kKestrel, kMerlin, kTank370, kCount };
 
 inline constexpr std::size_t kStations = 9;
 inline constexpr std::size_t kStoreKinds = static_cast<std::size_t>(Store::kCount);
 
 // A loadout written as nine names for stations 1 to 9, separated by commas:
-// "-" or "none", "aim9", "aim120", "tank370". Missiles go on the six outer
+// "-" or "none", "kestrel", "merlin", "tank370". Missiles go on the six outer
 // stations and the 370 gallon tank on the inboard wing stations 4 and 6, as
 // in the certified loadings of NASA CR-172354 table 11 and NASA TM 4646;
 // anything else is refused (no value).

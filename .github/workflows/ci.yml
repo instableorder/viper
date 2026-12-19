@@ -13,6 +13,17 @@ concurrency:
 permissions:
   contents: read
 
+# The Linux build jobs run on GitHub's hosted runners, or on the self-hosted
+# runner image (tools/ci/runner) when the repository variable VIPER_RUNNER is
+# "self-hosted". Pull requests from forks always stay on hosted runners: their
+# code must not run on our machine. The image has every package installed and
+# keeps the compiler cache and dependency sources in volumes, so the steps that
+# install packages or restore GitHub caches run on hosted runners only.
+env:
+  # Package lists: tools/ci/apt-build.txt (build) and apt-test.txt (smoke tests).
+  # SDL3 is built with only the X11 video backend the smoke tests use.
+  LINUX_SDL_ARGS: -DSDL_WAYLAND=OFF -DSDL_KMSDRM=OFF
+
 jobs:
   lint:
     name: Lint (format, sim rules, data licences)
@@ -44,34 +55,69 @@ jobs:
           for f in assets/**/*.glb; do python3 tools/art/check_model.py "$f" --quiet; done
       - name: Terrain test theatre (checksums, tiles, provenance)
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q python3-numpy
+          # From PyPI, not apt: apt-get update alone can take minutes.
+          python3 -m pip install --user --break-system-packages -q numpy
           python3 tools/terrain/check_theatre.py data/terrain/nellis-test
 
   linux:
     name: Linux ${{ matrix.preset }}
-    runs-on: ubuntu-24.04
-    # apt alone has taken 13 minutes on a slow mirror; build, screenshots
-    # and clang-tidy take about 8 more.
-    timeout-minutes: 35
+    runs-on: ${{ vars.VIPER_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "viper"]') || 'ubuntu-24.04' }}
+    # apt alone has taken 13 minutes on a slow mirror; build and screenshots
+    # take a few more.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         preset: [ci-linux-clang, ci-linux-gcc]
+    env:
+      # CCACHE_DIR and CCACHE_MAXSIZE: the image's, or set by "Install tools".
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: content
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
+        if: runner.environment == 'github-hosted'
         run: |
+          # Skip the man page index rebuild after every install (slow, unused).
+          sudo rm -f /var/lib/man-db/auto-update
           sudo apt-get update -q
-          sudo apt-get install -y -q ninja-build clang-18 clang-tidy-18
-          # SDL3 is built from source (FetchContent); it needs the X11/Wayland
-          # development files. Lavapipe, validation layers and Xvfb are for the
-          # window smoke test.
-          sudo apt-get install -y -q libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
-            libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
-            wayland-protocols libegl-dev libdrm-dev libgbm-dev libdbus-1-dev libudev-dev \
-            mesa-vulkan-drivers vulkan-validationlayers xvfb glslang-tools
-      - name: Build and test (incl. determinism)
-        run: cmake --workflow --preset ${{ matrix.preset }}
+          sudo apt-get install -y -q --no-install-recommends \
+            $(grep -hv '^\s*#' tools/ci/apt-build.txt tools/ci/apt-test.txt)
+          echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=500M" >> "$GITHUB_ENV"
+      - name: Restore FetchContent sources
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@v4
+        with:
+          # Sources and download stamps only; the build trees are ccache's job.
+          path: |
+            build/_fetchcontent/${{ matrix.preset }}/*-src
+            build/_fetchcontent/${{ matrix.preset }}/*-subbuild
+          key: fetchcontent-${{ matrix.preset }}-${{ hashFiles('cmake/ViperDependencies.cmake') }}
+      - name: Restore ccache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          # Caches are immutable: save a new one per commit, start from the newest.
+          key: ccache-${{ matrix.preset }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.preset }}-
+      - name: Configure
+        run: |
+          ccache -z
+          # Self-hosted: dependency sources outside the workspace (checkout
+          # cleans it), one directory per runner so two never share one.
+          deps=${VIPER_FETCHCONTENT_ROOT:+$VIPER_FETCHCONTENT_ROOT/$RUNNER_NAME}
+          cmake --preset ${{ matrix.preset }} $LINUX_SDL_ARGS \
+            -DFETCHCONTENT_BASE_DIR:PATH=${deps:-$PWD/build/_fetchcontent}/${{ matrix.preset }}
+      - name: Build
+        run: |
+          cmake --build --preset ${{ matrix.preset }}
+          ccache -s
+      - name: Test (incl. determinism)
+        run: ctest --preset ${{ matrix.preset }}
       - name: Window smoke test (lavapipe, Xvfb, validation layers)
         if: matrix.preset == 'ci-linux-clang'
         run: |
@@ -109,7 +155,9 @@ jobs:
         if: matrix.preset == 'ci-linux-clang'
         run: |
           set -o pipefail
-          sudo apt-get install -y -q libopenxr-loader1 libopenxr1-monado monado-service
+          # A fresh runtime directory: Monado's socket lives there, and a
+          # self-hosted runner keeps /tmp between jobs.
+          export XDG_RUNTIME_DIR=$(mktemp -d)
           export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
           export XR_RUNTIME_JSON=/usr/share/openxr/1/openxr_monado.json
           logs=build/${{ matrix.preset }}/logs
@@ -124,9 +172,6 @@ jobs:
           # It must have drawn for the headset, not fallen back to the flat screen.
           grep -q "session focused" $logs/vr.txt
           ! grep -q "flat screen only" $logs/vr.txt
-      - name: clang-tidy
-        if: matrix.preset == 'ci-linux-clang'
-        run: git ls-files 'engine/*.cpp' 'game/*.cpp' 'tests/*.cpp' | xargs clang-tidy-18 -p build/${{ matrix.preset }} --quiet
       - name: Upload determinism hashes
         if: always()
         uses: actions/upload-artifact@v4
@@ -139,6 +184,40 @@ jobs:
             build/${{ matrix.preset }}/screenshots/*.png
           if-no-files-found: ignore
 
+  clang-tidy:
+    name: clang-tidy
+    runs-on: ${{ vars.VIPER_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "viper"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            $(grep -hv '^\s*#' tools/ci/apt-build.txt)
+      - name: Restore FetchContent sources
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/_fetchcontent/ci-linux-clang/*-src
+            build/_fetchcontent/ci-linux-clang/*-subbuild
+          key: fetchcontent-ci-linux-clang-${{ hashFiles('cmake/ViperDependencies.cmake') }}
+      - name: Configure and generate sources
+        # clang-tidy needs compile_commands.json and the generated SPIR-V
+        # headers, not a build.
+        run: |
+          deps=${VIPER_FETCHCONTENT_ROOT:+$VIPER_FETCHCONTENT_ROOT/$RUNNER_NAME}
+          cmake --preset ci-linux-clang $LINUX_SDL_ARGS \
+            -DFETCHCONTENT_BASE_DIR:PATH=${deps:-$PWD/build/_fetchcontent}/ci-linux-clang
+          cmake --build build/ci-linux-clang --target viper_generated
+      - name: clang-tidy
+        # Every engine, game and test source in the compilation database,
+        # on all cores (run-clang-tidy fails if any file has findings).
+        run: run-clang-tidy-18 -p build/ci-linux-clang -quiet -j $(nproc) "^${PWD}/(engine|game|tests)/.*\.cpp$"
+
   windows:
     name: Windows ci-windows-clang-cl
     runs-on: windows-2025
@@ -149,8 +228,22 @@ jobs:
         run: |
           cmake --version
           python --version
-      - name: Build and test (incl. determinism)
-        run: cmake --workflow --preset ci-windows-clang-cl
+      - name: Restore FetchContent sources
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/_fetchcontent/ci-windows-clang-cl/*-src
+            build/_fetchcontent/ci-windows-clang-cl/*-subbuild
+          key: fetchcontent-ci-windows-clang-cl-${{ hashFiles('cmake/ViperDependencies.cmake') }}
+      - name: Configure
+        # Absolute, with forward slashes: CMake keeps a relative PATH as given.
+        run: |
+          $deps = "$($PWD.Path.Replace('\', '/'))/build/_fetchcontent/ci-windows-clang-cl"
+          cmake --preset ci-windows-clang-cl "-DFETCHCONTENT_BASE_DIR:PATH=$deps"
+      - name: Build
+        run: cmake --build --preset ci-windows-clang-cl
+      - name: Test (incl. determinism)
+        run: ctest --preset ci-windows-clang-cl
       - name: Upload determinism hashes
         if: always()
         uses: actions/upload-artifact@v4

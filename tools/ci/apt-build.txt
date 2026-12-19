@@ -1,0 +1,23 @@
+# Ubuntu 24.04 packages to configure and build Viper (every Linux CI job).
+# Read by .github/workflows/ci.yml and tools/ci/runner/Containerfile.
+#
+# SDL3 is built from source (FetchContent; Ubuntu 24.04 has no SDL3) with
+# only the X11 video backend the smoke tests use (SDL_WAYLAND and SDL_KMSDRM
+# off in the workflow), so it needs only the X11 development files.
+# FreeType comes from the system rather than being built.
+ninja-build
+clang-18
+clang-tidy-18
+ccache
+glslang-tools
+libfreetype-dev
+libx11-dev
+libxext-dev
+libxrandr-dev
+libxcursor-dev
+libxfixes-dev
+libxi-dev
+libxss-dev
+libxtst-dev
+libdbus-1-dev
+libudev-dev

@@ -37,9 +37,10 @@
 //     --utc YYYY-MM-DDTHH:MM   date and time for the sun (default 2026-10-15T18:30)
 //     --air LAT,LON,FT,HDG,KT  start in the air (trimmed, gear up) instead of the runway
 //     --wind FROM,KT           steady wind: true direction it blows from, knots
-//     --loadout S1,...,S9      external stores on stations 1 to 9: - (nothing), aim9,
-//                              aim120 (stations 1-3 and 7-9), tank370 (stations 4 and 6,
-//                              full); e.g. aim120,aim9,-,tank370,-,tank370,-,aim9,aim120
+//     --loadout S1,...,S9      external stores on stations 1 to 9: - (nothing),
+//                              kestrel, merlin (stations 1-3 and 7-9), tank370
+//                              (stations 4 and 6, full); e.g.
+//                              merlin,kestrel,-,tank370,-,tank370,-,kestrel,merlin
 //     --view LAT,LON,FT,HDG,PITCH[,ROLL]  free camera at a fixed place (no cockpit)
 //     --fov DEG            vertical field of view (default 70)
 //     --mirror             a rear-view mirror window (a second view; console:

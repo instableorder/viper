@@ -1,17 +1,27 @@
 #!/usr/bin/env python3
-"""Every number in data/fm/ must say where it came from (M3 acceptance).
+"""Every number in the checked data roots must say where it came from (M3
+acceptance).
 
-Each CSV under data/fm/ needs:
+Each CSV under the checked root needs:
   * a comment header (lines starting with '#') naming the source document
     with a URL, or the estimation method for estimated data;
-  * 'value', 'page' and 'status' columns, and a non-empty page and status
-    on every row;
+  * 'value' and 'status' columns, and a non-empty status on every row;
+    'page' is required except for 'tuning' values;
   * a status from the known set: values read from a scan are A=B, B=B2,
     review, SI=US, B=text or figure (see tools/fm_tables/README.md), and
     values stated in a public document are 'published'; these need a page; values that are not from a published table are 'estimated' and
-    need a non-empty 'basis' column naming the method and its anchors.
+    need a non-empty 'basis' column naming the method and its anchors;
+    values invented for the game are 'tuning' and need a non-empty
+    'basis'; their 'page' may be empty.
+
+The script takes one or more roots (default: data/fm). A root whose name
+is 'weapons' (data/weapons/) is checked in weapons mode: every weapon
+value is invented for Viper, so only the 'tuning' status is allowed
+there and a sourced status is an error; the directory may hold no CSV
+files at all until the first definitions land (the W00 skeleton).
 
     check_fm_provenance.py data/fm
+    check_fm_provenance.py data/fm data/weapons
 """
 from __future__ import annotations
 
@@ -22,14 +32,20 @@ from pathlib import Path
 
 READ = {"A=B", "B=B2", "review", "SI=US", "B=text", "figure", "published"}
 ESTIMATED = "estimated"
+TUNING = "tuning"
 
 
-def check(path: Path) -> list[str]:
+def check(path: Path, weapons: bool = False) -> list[str]:
     errs = []
     lines = path.read_text().splitlines()
     head = [ln for ln in lines if ln.startswith("#")]
     body = [ln for ln in lines if ln.strip() and not ln.startswith("#")]
-    if not any("http" in ln for ln in head):
+    if weapons:
+        # Invented data has no source document to cite; the header still
+        # has to say what the file is.
+        if not head:
+            errs.append("no comment header")
+    elif not any("http" in ln for ln in head):
         errs.append("no source URL in the comment header")
     if not body:
         return errs + ["no data"]
@@ -47,7 +63,12 @@ def check(path: Path) -> list[str]:
                 raise ValueError
         except ValueError:
             errs.append(f"line {n}: value {r['value']!r} is not a finite number")
-        if st in READ:
+        if st == TUNING:
+            if not (r.get("basis") or "").strip():
+                errs.append(f"line {n}: tuning value without a basis")
+        elif weapons:
+            errs.append(f"line {n}: status {st!r} is not allowed under data/weapons (only tuning)")
+        elif st in READ:
             if not (r.get("page") or "").strip():
                 errs.append(f"line {n}: no page")
         elif st == ESTIMATED:
@@ -59,20 +80,29 @@ def check(path: Path) -> list[str]:
 
 
 def main() -> int:
-    root = Path(sys.argv[1] if len(sys.argv) > 1 else "data/fm")
-    files = sorted(root.rglob("*.csv"))
+    roots = [Path(a) for a in sys.argv[1:]] or [Path("data/fm")]
     bad = 0
-    values = 0
-    for f in files:
-        errs = check(f)
-        values += sum(1 for ln in f.read_text().splitlines() if ln.strip() and not ln.startswith("#")) - 1
-        for e in errs[:5]:
-            print(f"FAIL {f}: {e}")
-        bad += bool(errs)
-    if not files:
-        print(f"FAIL: no CSV files under {root}")
-        return 1
-    print(f"{'FAIL' if bad else 'PASS'}: {len(files)} files, {values} values, {bad} files without full provenance")
+    for root in roots:
+        weapons = root.name == "weapons"
+        files = sorted(root.rglob("*.csv"))
+        if not files:
+            if weapons:
+                print(f"PASS: {root}: no CSV files yet (skeleton)")
+                continue
+            print(f"FAIL: no CSV files under {root}")
+            bad += 1
+            continue
+        root_bad = 0
+        values = 0
+        for f in files:
+            errs = check(f, weapons=weapons)
+            values += sum(1 for ln in f.read_text().splitlines() if ln.strip() and not ln.startswith("#")) - 1
+            for e in errs[:5]:
+                print(f"FAIL {f}: {e}")
+            root_bad += bool(errs)
+        print(f"{'FAIL' if root_bad else 'PASS'}: {root}: {len(files)} files, {values} values, "
+              f"{root_bad} files without full provenance")
+        bad += root_bad
     return 1 if bad else 0
 
 

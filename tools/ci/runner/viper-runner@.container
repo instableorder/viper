@@ -1,0 +1,38 @@
+# Podman Quadlet template: one GitHub Actions runner per instance, as a
+# rootless systemd user service. viper-runner@1 uses the registration in the
+# volume viper-runner-1 (README.md). Install:
+#
+#   cp tools/ci/runner/viper-runner@.container ~/.config/containers/systemd/
+#   ln -s viper-runner@.container ~/.config/containers/systemd/viper-runner@1.container
+#   systemctl --user daemon-reload && systemctl --user start viper-runner@1
+
+[Unit]
+Description=GitHub Actions runner for Viper (%i)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+Image=localhost/viper-runner:latest
+Pull=never
+ContainerName=viper-runner-%i
+HostName=viper-runner-%i
+# The registration is per runner; the compiler cache and dependency sources
+# are shared (ccache is safe to share; the workflow keeps fetched sources
+# in a directory per runner name).
+Volume=viper-runner-%i:/home/runner/state
+Volume=viper-ci-ccache:/home/runner/ccache
+Volume=viper-ci-fetchcontent:/home/runner/fetchcontent
+# A small init as PID 1: forwards the stop signal and reaps the processes
+# jobs leave behind.
+RunInit=true
+# Uncomment to bound what one runner may take from the machine.
+#PodmanArgs=--cpus=8 --memory=16g
+
+[Service]
+Restart=always
+RestartSec=10
+# A running job gets this long to be cancelled before the container is killed.
+TimeoutStopSec=90
+
+[Install]
+WantedBy=default.target
