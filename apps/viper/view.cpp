@@ -79,9 +79,15 @@ void build_displays(double utc_days, render::Scene& scene) {
         return;
     }
     // Placeholder pages until the real ones (the FCR page is S12). Symbol
-    // luminance is an estimate for a daylight-readable colour MFD.
-    constexpr float kMfdLuminance = 600.0F;  // cd/m2
-    constexpr float kDedLuminance = 400.0F;
+    // luminance, as the renderer sees it: the exposure is metered on the
+    // sunlit scene (white is about 10 times its average, tens of thousands
+    // of cd/m2 by day), so a real panel's few hundred cd/m2 would come out
+    // nearly black. These values draw full-strength lines at about half
+    // brightness under a daylight exposure; at night they are far too bright
+    // for the same reason, and the "displays" brightness setting turns them
+    // down.
+    constexpr float kMfdLuminance = 6000.0F;  // cd/m2
+    constexpr float kDedLuminance = 4000.0F;
     scene.displays.push_back(picture("mfd_l",
                                      displays::mfd_placeholder({"FCR", "TEST", "DTE"}, 0, "STBY"),
                                      {512, 512}, 1.6F, kMfdLuminance));
