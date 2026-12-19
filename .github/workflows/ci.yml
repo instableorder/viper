@@ -303,8 +303,9 @@ jobs:
           Write-Output "::notice title=ccache::$stats"
           # Why calls were not cached: the log's first refusals, as annotations.
           Write-Output "::notice title=ccache version::$((ccache --version | Select-Object -First 1))"
-          Select-String -Path ccache.log -Pattern 'Failed|Unsupported|unsupported|not cach|Compiler type|Result:' |
-            Select-Object -First 8 | ForEach-Object { Write-Output "::notice title=ccache log::$($_.Line)" }
+          $opts = Select-String -Path ccache.log -Pattern 'Compiler option (.+) is unsupported' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value -replace '(-clang:-M[FT]).*','$1' } | Sort-Object -Unique
+          Write-Output "::notice title=ccache unsupported options::$($opts -join ' ; ')"
       - name: Test (incl. determinism)
         run: ctest --preset ci-windows-clang-cl-ninja -j 4
       - name: Upload determinism hashes
