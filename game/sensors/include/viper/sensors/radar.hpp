@@ -44,6 +44,9 @@ inline constexpr double kSidelobeGain = 1e-3;
 
 // Passive: signal of an emitter at a receiver: power / range^2 in the main
 // beam, kSidelobeGain of that outside it. Zero if the emitter is off.
+// There is no line-of-sight check (no Environment is passed): a receiver behind
+// terrain still gets a signal. Callers must test
+// env.line_of_sight(owner.ecef, receiver) themselves.
 [[nodiscard]] double emitter_signal(const world::Emitter&, const world::Kinematics& emitter_owner,
                                     const sim::Vec3& receiver);
 

@@ -150,6 +150,13 @@ VIPER_TEST("sensors: ground behind a source looking down, none looking up") {
     const auto low = kin(at(5000.0, 0.0, 500.0));
     const sn::Look down = sn::look(high, north_dir(), low);
     CHECK(sn::ground_behind(env, high.ecef, down, 5000.0));
+    // A source already below the ground: there is no clear start, so the hit
+    // collapses onto the source itself.
+    const auto buried = kin(at(5000.0, 0.0, -100.0));
+    const sn::Look into = sn::look(high, north_dir(), buried);
+    sim::Vec3 under_hit;
+    CHECK(sn::ground_hit(env, high.ecef, into, 5000.0, under_hit));
+    CHECK(sim::norm(under_hit - buried.ecef) < 1e-3);
     // Too short a ray does not reach the ground.
     CHECK(!sn::ground_behind(env, high.ecef, down, 100.0));
     sim::Vec3 hit;
@@ -182,6 +189,7 @@ VIPER_TEST("sensors: infrared signal is heat over range squared with atmosphere 
     const double mean_density = 0.5 * (env.air(sensor.ecef).density + env.air(beam.ecef).density);
     const double path_km = 1.0 * mean_density / fm::isa(0.0).density;
     CHECK(path_km < 1.0 && path_km > 0.99);
+    // std::exp is a deliberate independent oracle for the library's core::dm::exp.
     CHECK(rel_near(sn::ir_signal(env, p, sensor, beam, sig), 1.2e-4 * std::exp(-0.1 * path_km),
                    1e-6));
     // Tail aspect (nose away from the sensor) uses the tail multiplier of 2.
@@ -193,6 +201,12 @@ VIPER_TEST("sensors: infrared signal is heat over range squared with atmosphere 
     // Hidden by the curve of the Earth: 100 km apart at 10 m.
     const auto far = kin(curved(100000.0, 10.0), {}, facing(north_dir()));
     CHECK(sn::ir_signal(env, p, sensor, far, sig) == 0.0);
+    // Zero distance gives 0, not a NaN or a zero direction into the aspect weights.
+    CHECK(sn::ir_signal(env, p, sensor, kin(sensor.ecef), sig) == 0.0);
+    // Under 1 m the direction still uses the real distance: the aspect is the
+    // tail one (x2), and only the 1/r^2 term is floored at 1 m.
+    const auto close = kin(at(0.5, 0.0, 10.0), {}, facing(north_dir()));
+    CHECK(rel_near(sn::ir_signal(env, p, sensor, close, sig), (200.0 + 20.0) / 1.0, 1e-9));
 }
 
 VIPER_TEST(
@@ -200,13 +214,30 @@ VIPER_TEST(
     const world::Environment env = flat_env();
     const sim::Vec3 away = north_dir();
     const sim::Vec3 toward = -north_dir();
+    // Hand calculation. At sea-level-ish density the path is r km x (mean
+    // density / 1.225) ~ 0.99 r km at 10 m, so signal = E x exp(-0.2 x 0.99 x r_km) / r^2
+    // against the sensitivity 1e-6, stepping 100 m.
+    // Full throttle, tail: E = 100 x 2 = 200. At 7000 m: 200 x e^(-1.386) / 4.9e7
+    // = 1.008e-6 >= 1e-6; at 7100 m: 0.960e-6 < 1e-6. Lock range 7000 m.
     const double full = lock_range(env, 10.0, jet_sig(100.0), away);
+    // Idle: E = 10 x 2 = 20. At 3200 m: 20 x e^(-0.633) / 1.024e7 = 1.031e-6;
+    // at 3300 m: 0.950e-6. Lock range 3200 m.
     const double idle = lock_range(env, 10.0, jet_sig(10.0), away);
+    // Nose on: E = 100 x 0.5 = 50. At 4500 m: 50 x e^(-0.891) / 2.025e7 = 1.005e-6;
+    // at 4600 m: 0.943e-6. Lock range 4500 m.
+    const double nose = lock_range(env, 10.0, jet_sig(100.0), toward);
+    // Full throttle at 10 km: mean air density between the two ends is about
+    // 0.41 kg/m^3 (x0.34 of sea level), so the loss is much smaller. At 10000 m:
+    // 200 x e^(-0.2 x 0.337 x 10) / 1e8 = 1.020e-6; at 10100 m: 0.993e-6. Lock range 10000 m.
+    const double high = lock_range(env, 10000.0, jet_sig(100.0), away);
+    CHECK(near(full, 7000.0, 0.0));
+    CHECK(near(idle, 3200.0, 0.0));
+    CHECK(near(nose, 4500.0, 0.0));
+    CHECK(near(high, 10000.0, 0.0));
+    // The properties behind the numbers.
     CHECK(full > 1000.0);
     CHECK(idle > 0.0 && idle < full);
-    const double nose = lock_range(env, 10.0, jet_sig(100.0), toward);
     CHECK(nose > 0.0 && nose < full);
-    const double high = lock_range(env, 10000.0, jet_sig(100.0), away);
     CHECK(high > full);
 }
 
@@ -238,6 +269,8 @@ VIPER_TEST("sensors: the sun gives a signal inside the half angle and none outsi
     CHECK(sn::ir_sun(s.environment, w, p, tilted(0.09)) == 50.0);
     CHECK(sn::ir_sun(s.environment, w, p, tilted(0.11)) == 0.0);
     CHECK(sn::ir_sun(s.environment, w, p, -sun) == 0.0);
+    // A zero axis has no direction: no signal.
+    CHECK(sn::ir_sun(s.environment, w, p, sim::Vec3{}) == 0.0);
 }
 
 VIPER_TEST("sensors: radar range scales with the fourth root of cross-section") {
@@ -256,7 +289,7 @@ VIPER_TEST("sensors: semi-active seen within the two-leg budget, never without l
     p.reference_range = 50000.0;
     p.reference_rcs = 5.0;
     const sim::Vec3 base = at(0.0, 0.0, 3000.0);
-    // Exactly at the boundary: both legs 50 km at power 1 is radar_range.
+    // Either side of the boundary: both legs 50 km at power 1 is radar_range.
     CHECK(sn::bistatic_seen(env, p, base, 1.0, 5.0, at(49990.0, 0.0, 3000.0), base));
     CHECK(!sn::bistatic_seen(env, p, base, 1.0, 5.0, at(50010.0, 0.0, 3000.0), base));
     // Both legs 49 km: inside the budget at power 1; 51 km: outside.
@@ -303,6 +336,13 @@ VIPER_TEST("sensors: a crossing source over ground is in the notch, against sky 
     // ...unless the filter works without clutter.
     p.filter_without_clutter = true;
     CHECK(sn::in_notch(env, p, low, above, up));
+
+    // Exactly at |v| == notch_speed is outside (the test is >=). Moving along
+    // the look direction at 30 m/s, and just under it.
+    const auto at_limit = kin(at(4000.0, 0.0, 500.0), down.direction * 30.0);
+    CHECK(!sn::in_notch(env, p, high, at_limit, sn::look(high, north_dir(), at_limit)));
+    const auto under = kin(at(4000.0, 0.0, 500.0), down.direction * 29.999);
+    CHECK(sn::in_notch(env, p, high, under, sn::look(high, north_dir(), under)));
 }
 
 VIPER_TEST("sensors: multipath error grows linearly as a low target nears smooth ground") {
@@ -331,6 +371,14 @@ VIPER_TEST("sensors: emitter signal is strong in the beam, weak outside, zero wh
     const double off_beam = sn::emitter_signal(e, owner, at(0.0, 1000.0, 1000.0));
     CHECK(rel_near(off_beam, in_beam * sn::kSidelobeGain, 1e-9));
     e.on = 0;
+    CHECK(sn::emitter_signal(e, owner, at(1000.0, 0.0, 1000.0)) == 0.0);
+    // Kind none: nothing, even switched on.
+    e.on = 1;
+    e.kind = world::emitter::kNone;
+    CHECK(sn::emitter_signal(e, owner, at(1000.0, 0.0, 1000.0)) == 0.0);
+    // A zero boresight has no beam: nothing.
+    e.kind = world::emitter::kTrackRadar;
+    e.boresight_body = sim::Vec3{};
     CHECK(sn::emitter_signal(e, owner, at(1000.0, 0.0, 1000.0)) == 0.0);
 }
 
@@ -393,4 +441,17 @@ VIPER_TEST("sensors: laser spot is seen only with line of sight on both legs, in
     // The seeker beyond the curve of the Earth.
     const sim::Vec3 far = curved(100000.0, 10.0);  // 1 m spot is below its horizon
     CHECK(sn::laser_spot_visible(env, designator, spot, far, 1e7, 3.0, spot - far) == 0.0);
+    // Field of view: the spot's angle off the seeker's axis, either side of the half angle.
+    const sim::Vec3 to_spot = sim::normalized(spot - seeker);
+    const sim::Vec3 side = sim::normalized(sim::cross(to_spot, sim::normalized(seeker)));
+    const double fov = 0.5;
+    const auto tilted_axis = [&](double angle) {
+        return to_spot * core::dm::cos(angle) + side * core::dm::sin(angle);
+    };
+    CHECK(sn::laser_spot_visible(env, designator, spot, seeker, 20000.0, fov,
+                                 tilted_axis(fov - 0.001)) == 1.0);
+    CHECK(sn::laser_spot_visible(env, designator, spot, seeker, 20000.0, fov,
+                                 tilted_axis(fov + 0.001)) == 0.0);
+    // Zero range: the seeker at the spot (no angle to test), seen if both legs are clear.
+    CHECK(sn::laser_spot_visible(env, designator, spot, spot, 20000.0, fov, axis) == 1.0);
 }

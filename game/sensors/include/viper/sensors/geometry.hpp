@@ -25,6 +25,11 @@ inline constexpr double kBehindDistance = 5000.0;
 
 // The point where the ray from the sensor, extended past the source by
 // `beyond` metres, first meets the surface. False if it never does.
+// The hit is found by bisection over line-of-sight tests, so over terrain that
+// rises and falls along the ray (a ridge) it is approximate and may land past
+// the ridge. Cost: one line-of-sight call for the whole ray plus 24 for the
+// bisection (about 0.3 mm over 5 km); on FlatGround each is cheap, on the
+// terrain service each is a raycast.
 [[nodiscard]] bool ground_hit(const world::Environment&, const sim::Vec3& sensor, const Look&,
                               double beyond, sim::Vec3& hit);
 
