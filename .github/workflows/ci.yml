@@ -296,10 +296,19 @@ jobs:
           cmake --preset ci-windows-clang-cl-ninja "-DCMAKE_C_COMPILER=$env:VIPER_CLANG_CL" "-DCMAKE_CXX_COMPILER=$env:VIPER_CLANG_CL" "-DFETCHCONTENT_BASE_DIR:PATH=$deps"
       - name: Build
         run: |
-          cmake --build --preset ci-windows-clang-cl-ninja
-          # As an annotation: the job log itself is awkward to fetch.
-          $stats = (ccache -s) -join ' | '
+          # The build's own exit code decides the step: the commands after it
+          # (ccache, Select-String) would otherwise replace it.
+          cmake --build --preset ci-windows-clang-cl-ninja *> build.log
+          $rc = $LASTEXITCODE
+          Get-Content build.log -Tail 15
+          if ($rc -ne 0) {
+            Select-String -Path build.log -Pattern 'FAILED:|error' | Select-Object -First 12 |
+              ForEach-Object { Write-Output "::error title=build::$($_.Line)" }
+          }
+          # The cache statistics as an annotation (the job log is awkward to fetch).
+          $stats = (ccache -s -v) -join ' | '
           Write-Output "::notice title=ccache::$stats"
+          exit $rc
       - name: Test (incl. determinism)
         run: ctest --preset ci-windows-clang-cl-ninja -j 4
       - name: Upload determinism hashes

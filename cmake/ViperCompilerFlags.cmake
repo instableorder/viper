@@ -37,6 +37,25 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION
   message(FATAL_ERROR "Viper needs Clang 17 or newer (found ${CMAKE_CXX_COMPILER_VERSION}).")
 endif()
 
+# --- ccache with clang-cl -----------------------------------------------------
+# For clang-cl under Ninja, CMake tracks header dependencies with gcc-style
+# depfiles (-clang:-MD -clang:-MT -clang:-MF), which ccache rejects as an
+# unsupported compiler option: every call bypassed the cache. With a ccache
+# launcher, track them with cl-style /showIncludes instead, which ccache
+# handles and CMake supports for this compiler.
+if(VIPER_COMPILER STREQUAL "clang-cl" AND CMAKE_GENERATOR MATCHES "Ninja"
+   AND CMAKE_CXX_COMPILER_LAUNCHER MATCHES "ccache")
+  foreach(_lang C CXX)
+    set(CMAKE_DEPFILE_FLAGS_${_lang} "/showIncludes")
+    set(CMAKE_${_lang}_DEPFILE_FORMAT msvc)
+  endforeach()
+  # No precompiled headers (SDL3 uses one): ccache restores an object that was
+  # compiled against an older .pch, and clang then refuses it because the
+  # recreated .pch has a new timestamp ("modified since the precompiled
+  # header was built"). Caching whole objects is worth more than the PCH.
+  set(CMAKE_DISABLE_PRECOMPILE_HEADERS ON)
+endif()
+
 # --- Architecture ----------------------------------------------------------
 string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _viper_arch)
 if(_viper_arch MATCHES "^(x86_64|amd64|x64)$")
@@ -73,15 +92,31 @@ endforeach()
 function(_viper_make_flags name contract)
   add_library(${name} INTERFACE)
   if(VIPER_COMPILER STREQUAL "clang-cl")
+    # clang-cl takes a gcc-style option as /clang:<option>, which ccache
+    # rejects (every call then bypasses the cache); the plain spelling is an
+    # error for -ffp-contract and -fno-fast-math. With a ccache launcher the
+    # contraction option goes to the compiler proper with -Xclang instead, and
+    # -fno-fast-math is left out: /fp:precise already means no fast-math.
+    # Either way the determinism test and the drift test (tests/determinism)
+    # prove that contraction is off here and on in the drift build.
+    if(CMAKE_CXX_COMPILER_LAUNCHER MATCHES "ccache")
+      set(_contract "SHELL:-Xclang -ffp-contract=${contract}")
+      set(_fast_math "")
+      set(_arch "-march=x86-64-v3")
+    else()
+      set(_contract "/clang:-ffp-contract=${contract}")
+      set(_fast_math "/clang:-fno-fast-math")
+      set(_arch "/clang:-march=x86-64-v3")
+    endif()
     target_compile_options(${name} INTERFACE
       /fp:precise                        # IEEE semantics, no reassociation
-      /clang:-ffp-contract=${contract}   # /fp:precise alone lets clang-cl contract to FMA
+      ${_contract}                       # /fp:precise alone lets clang-cl contract to FMA
       # Overriding the contraction part of /fp:precise is the point; the
       # Visual Studio generator always adds /fp:precise, so silence that note.
       -Wno-overriding-option             # plain form: the driver reads diagnostics before expanding /clang:
-      /clang:-fno-fast-math
+      ${_fast_math}
       /arch:AVX2                         # x86-64-v3 baseline
-      /clang:-march=x86-64-v3
+      ${_arch}
       /W4
       /permissive-
       /utf-8
