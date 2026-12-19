@@ -58,6 +58,9 @@
 //     --vr                 VR through OpenXR (SteamVR, Monado): the headset shows the
 //                          cockpit, the window mirrors the left eye; keypad 5 recentres
 //     --menu               show the main menu (RmlUi product UI spike; Esc toggles it)
+//     --cockpit FILE       a cockpit model (.glb) in place of the code placeholder:
+//                          the head starts at its pt_eye_design (tools/art/
+//                          cockpit_blockout.py makes one)
 //     --place-model FILE   draw a glTF model (.glb/.gltf) 25 m ahead of the first
 //                          view, seen from its front left (model loader check)
 //   Fight (crude-fight slice):
@@ -202,6 +205,7 @@ struct Options {
     std::string screenshot;
     double screenshot_after = 4.0;
     std::string place_model;
+    std::string cockpit;  // cockpit model (.glb)
     bool fight = false;
     viper::fight::Setup bandit;
     std::string bandit_model;
@@ -383,6 +387,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.bandit_model = value();
         } else if (a == "--place-model") {
             o.place_model = value();
+        } else if (a == "--cockpit") {
+            o.cockpit = value();
         } else if (a == "--model") {
             o.model = value();
         } else if (a == "--screenshot") {
@@ -761,6 +767,32 @@ int main(int argc, char** argv) {
             VIPER_LOG_INFO("app", "--model {}: {}", o.model, model_viewer->summary());
         }
     }
+    // --cockpit: drawn in the aircraft's frame every frame; the eye moves to
+    // its pt_eye_design.
+    std::optional<render::ModelId> cockpit_model;
+    std::optional<sim::Vec3> cockpit_eye;
+    if (!o.cockpit.empty()) {
+        viper::asset::Model model;
+        std::string error;
+        if (!viper::asset::load_model(std::filesystem::path(o.cockpit), model, error)) {
+            VIPER_LOG_ERROR("app", "--cockpit: {}", error);
+            return 2;
+        }
+        cockpit_model = renderer->add_model(model, o.cockpit);
+        if (!cockpit_model) {
+            return 5;
+        }
+        if (const int eye = model.find("pt_eye_design"); eye >= 0) {
+            const std::array<float, 16> m = model.world_matrix(eye);
+            cockpit_eye = sim::Vec3{static_cast<double>(m[12]), static_cast<double>(m[13]),
+                                    static_cast<double>(m[14])};
+            VIPER_LOG_INFO(
+                "app", "cockpit: design eye ({:.3f}, {:.3f}, {:.3f}) m from the reference point",
+                cockpit_eye->x, cockpit_eye->y, cockpit_eye->z);
+        } else {
+            VIPER_LOG_WARN("app", "--cockpit: no pt_eye_design; keeping the engine's eye");
+        }
+    }
     // --bandit-model: every bandit drawn with it.
     std::optional<render::ModelId> bandit_model;
     if (!o.bandit_model.empty()) {
@@ -980,6 +1012,9 @@ int main(int argc, char** argv) {
     double utc_days = o.utc_days;
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;
+    if (cockpit_eye) {
+        view.design_eye = *cockpit_eye;
+    }
     view.head.yaw_deg = o.look[0];
     view.head.pitch_deg = o.look[1];
     view.free = o.view;
@@ -1532,6 +1567,14 @@ int main(int argc, char** argv) {
                 viper::app::build_displays(utc_days + sim::seconds(tick) / 86400.0, scene);
                 scene.settings = settings;
                 scene.models.clear();
+                scene.cockpit_placeholder = !cockpit_model;
+                if (cockpit_model && scene.cockpit) {
+                    render::ModelInstance c;
+                    c.model = *cockpit_model;
+                    c.body_to_ecef = scene.body_to_ecef;
+                    c.position = scene.design_eye - scene.body_to_ecef * view.design_eye;
+                    scene.models.push_back(c);
+                }
                 if (model_viewer) {
                     scene.models.push_back(model_viewer->instance());
                 } else if (placed_model && !scene.views.empty()) {

@@ -199,7 +199,7 @@ void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene
         offset = offset + sim::Vec3{-track.z_cm, track.x_cm, -track.y_cm} * 0.01;
     }
     const render::Mat3d cam = look_axes(yaw, pitch, roll);  // body axes
-    scene.design_eye = jet.ecef + b2e * kDesignEye;
+    scene.design_eye = jet.ecef + b2e * design_eye;
     if (eyes != nullptr) {
         add_eyes(b2e, scene.design_eye);
     } else {

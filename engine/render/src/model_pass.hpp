@@ -21,7 +21,9 @@
 //
 // Display nodes (disp_<name>, the modelling guide) show the cockpit display
 // image <name> (display_pass.hpp) over their uv as emitted light, on top of
-// their material.
+// their material. hit_ nodes (click volumes) are never drawn. Parts with
+// the material glass_hud are the HUD combiner: drawn with the blended parts,
+// they mark the scene target's alpha as the HUD's mask (hud_pass.hpp).
 #pragma once
 
 #include "context.hpp"
@@ -73,6 +75,7 @@ private:
         std::int32_t vertex_offset = 0;
         std::uint32_t material = 0;  // record in materials_
         bool blend = false;
+        bool hud_glass = false;  // material glass_hud
         bool double_sided = false;
         bool tangents = false;
     };
@@ -101,7 +104,9 @@ private:
         VkPipeline opaque = VK_NULL_HANDLE;
         VkPipeline double_sided = VK_NULL_HANDLE;
         VkPipeline blend = VK_NULL_HANDLE;
+        VkPipeline hud_glass = VK_NULL_HANDLE;
         void destroy(Gpu& gpu) {
+            gpu.destroy_later(hud_glass);
             gpu.destroy_later(opaque);
             gpu.destroy_later(double_sided);
             gpu.destroy_later(blend);
@@ -110,7 +115,7 @@ private:
 
     bool upload_images(const asset::Model& model, Loaded& out);
     bool upload_geometry(const asset::Model& model, Loaded& out);
-    void draw(PassContext& pass, const ViewContext& view, VkPipeline pipe,
+    void draw(PassContext& pass, const ViewContext& view, const Pipes& pipes, VkPipeline pipe,
               const std::vector<Item>& items) const;
 
     RenderContext& ctx_;

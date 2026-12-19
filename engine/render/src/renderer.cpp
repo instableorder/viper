@@ -546,7 +546,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     }
     std::vector<Drawn> drawn;
     FeatureMask main_features = features::kAll;
-    if (!scene.cockpit) {
+    if (!scene.cockpit || !scene.cockpit_placeholder) {
         main_features &= ~features::kCockpit;
     }
     drawn.push_back({&m.views[0],
