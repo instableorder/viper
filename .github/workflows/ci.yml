@@ -277,9 +277,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            build/_fetchcontent/ci-windows-clang-cl/*-src
-            build/_fetchcontent/ci-windows-clang-cl/*-subbuild
-          key: fetchcontent-ci-windows-clang-cl-${{ hashFiles('cmake/ViperDependencies.cmake') }}
+            build/_fetchcontent/ci-windows-ninja/*-src
+            build/_fetchcontent/ci-windows-ninja/*-subbuild
+          # The sub-builds record the generator: a separate name from the Visual Studio
+          # era's cache, which Ninja cannot reuse.
+          key: fetchcontent-ci-windows-ninja-${{ hashFiles('cmake/ViperDependencies.cmake') }}
       - name: Restore ccache
         uses: actions/cache@v4
         with:
@@ -290,7 +292,7 @@ jobs:
         # Absolute, with forward slashes: CMake keeps a relative PATH as given.
         run: |
           ccache -z
-          $deps = "$($PWD.Path.Replace('\', '/'))/build/_fetchcontent/ci-windows-clang-cl"
+          $deps = "$($PWD.Path.Replace('\', '/'))/build/_fetchcontent/ci-windows-ninja"
           cmake --preset ci-windows-clang-cl-ninja "-DCMAKE_C_COMPILER=$env:VIPER_CLANG_CL" "-DCMAKE_CXX_COMPILER=$env:VIPER_CLANG_CL" "-DFETCHCONTENT_BASE_DIR:PATH=$deps"
       - name: Build
         run: |
