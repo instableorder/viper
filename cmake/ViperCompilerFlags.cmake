@@ -49,6 +49,11 @@ if(VIPER_COMPILER STREQUAL "clang-cl" AND CMAKE_GENERATOR MATCHES "Ninja"
     set(CMAKE_DEPFILE_FLAGS_${_lang} "/showIncludes")
     set(CMAKE_${_lang}_DEPFILE_FORMAT msvc)
   endforeach()
+  # No precompiled headers (SDL3 uses one): ccache restores an object that was
+  # compiled against an older .pch, and clang then refuses it because the
+  # recreated .pch has a new timestamp ("modified since the precompiled
+  # header was built"). Caching whole objects is worth more than the PCH.
+  set(CMAKE_DISABLE_PRECOMPILE_HEADERS ON)
 endif()
 
 # --- Architecture ----------------------------------------------------------
