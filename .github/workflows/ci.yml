@@ -251,6 +251,7 @@ jobs:
     env:
       CCACHE_DIR: ${{ github.workspace }}\.ccache
       CCACHE_MAXSIZE: 500M
+      CCACHE_LOGFILE: ${{ github.workspace }}\ccache.log
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
@@ -298,8 +299,12 @@ jobs:
         run: |
           cmake --build --preset ci-windows-clang-cl-ninja
           # As an annotation: the job log itself is awkward to fetch.
-          $stats = (ccache -s) -join ' | '
+          $stats = (ccache -s -v) -join ' | '
           Write-Output "::notice title=ccache::$stats"
+          # Why calls were not cached: the log's first refusals, as annotations.
+          Write-Output "::notice title=ccache version::$((ccache --version | Select-Object -First 1))"
+          Select-String -Path ccache.log -Pattern 'Failed|Unsupported|unsupported|not cach|Compiler type|Result:' |
+            Select-Object -First 8 | ForEach-Object { Write-Output "::notice title=ccache log::$($_.Line)" }
       - name: Test (incl. determinism)
         run: ctest --preset ci-windows-clang-cl-ninja -j 4
       - name: Upload determinism hashes
