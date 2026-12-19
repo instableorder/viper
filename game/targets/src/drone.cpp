@@ -188,13 +188,20 @@ sim::Entity spawn_drone(sim::World& world, const world::Environment& env, const 
     if (spawn.legs.size() > kMaxLegs) {
         return {};
     }
+    for (const Leg& leg : spawn.legs) {
+        // An unknown trigger or dispense value would freeze the script or
+        // misbehave: refuse the whole spawn rather than fly it half-known.
+        if (leg.trigger > trigger::kOnSeekerActive || leg.dispense > dispense::kChaff) {
+            return {};
+        }
+    }
     const sim::geo::Geodetic g{sim::radians(spawn.lat_deg * kDeg),
                                sim::radians(spawn.lon_deg * kDeg), sim::metres(spawn.altitude)};
     const sim::Vec3 pos = sim::geo::to_ecef(g);
     const Local l = local_at(pos);
     const double h = spawn.heading_deg * kDeg;
     const sim::Vec3 x = sim::normalized(l.north * dm::cos(h) + l.east * dm::sin(h));
-    const double speed = std::max(spawn.tas, 1.0);
+    const double speed = std::max(spawn.speed, 1.0);
 
     // The throttle the drone holds with no script: the one at which thrust
     // equals drag in level 1 g flight at the spawn point.
@@ -287,24 +294,27 @@ void DroneType::step(sim::World& world) {
             const double q = std::max(0.5 * air.density * speed * speed, 1.0);
             const double mach = speed / air.sound_speed;
             const double qs = q * d.wing_area;
-            const double weight = d.mass * kG0;
+            const double weight = drone.mass * kG0;
 
             if (health.dead) {
                 // A dead drone flies ballistically: gravity and zero-lift
                 // drag, no thrust, no lift, no script. The engine is cold.
                 const double drag = qs * d.zero_lift_drag(mach);
-                const sim::Vec3 accel = v * (-drag / d.mass) - l.up * kG0;
+                const sim::Vec3 accel = v * (-drag / drone.mass) - l.up * kG0;
                 kin.velocity += accel * dt;
                 kin.ecef += kin.velocity * dt;
                 kin.acceleration = accel;
                 sig.heat = 0.0;
+                drone.load = 0.0;        // it flies no load factor now
+                drone.lift_limited = 0;  // and cuts none
             } else {
                 // The script: the current leg's commanded load factor, bank
-                // and throttle. Plain legs count from the spawn tick; a
-                // triggered leg waits for its condition and then counts from
-                // the tick it started. While a leg waits, and after the last
-                // leg, the drone holds wings level at 1 g at the throttle of
-                // the leg before.
+                // and throttle. Plain legs count from the spawn tick, or,
+                // once a trigger has fired, from the end tick of the leg
+                // before; a triggered leg waits for its condition and then
+                // counts from the tick it started. While a leg waits, and
+                // after the last leg, the drone holds wings level at 1 g at
+                // the throttle of the leg before.
                 double n_cmd = 1.0;
                 double bank = 0.0;
                 double throttle = static_cast<double>(drone.hold_throttle);
@@ -312,7 +322,11 @@ void DroneType::step(sim::World& world) {
                     const Leg& leg = drone.legs[drone.leg];
                     std::uint64_t end = 0;
                     if (leg.trigger == trigger::kNone) {
-                        end = drone.spawn_tick + leg.until_tick;
+                        // Plain legs count from the spawn tick, or, once a
+                        // trigger has fired, from the end tick of the leg
+                        // before (plain_base).
+                        end = drone.after_trigger ? drone.plain_base + leg.until_tick
+                                                  : drone.spawn_tick + leg.until_tick;
                     } else {
                         if (!drone.armed) {
                             bool fired = false;
@@ -333,6 +347,7 @@ void DroneType::step(sim::World& world) {
                                 break;  // waiting for the trigger
                             }
                             drone.armed = 1;
+                            drone.after_trigger = 1;
                             drone.leg_start_tick = now;
                             VIPER_LOG_INFO("targets", "drone {}: leg {} triggered at tick {}",
                                            id.value, static_cast<unsigned>(drone.leg) + 1U, now);
@@ -347,23 +362,40 @@ void DroneType::step(sim::World& world) {
                         break;
                     }
                     drone.hold_throttle = leg.throttle;  // the leg that just ended
+                    if (drone.after_trigger) {
+                        // The next plain leg counts from this leg's end, so
+                        // a plain leg after a triggered one runs after it
+                        // instead of being dropped as already expired.
+                        drone.plain_base = end;
+                    }
                     ++drone.leg;
                     drone.armed = 0;
                 }
 
                 // The load factor: the structure limit and what the lift the
-                // air can give at this dynamic pressure allows.
+                // air can give at this dynamic pressure allows. The flag and
+                // the log name the limit that actually cut the command: past
+                // the structure alone is structure-limited, not lift-limited.
                 const double n_lift = qs * d.cl_max / weight;
                 const double n_hi = std::min(d.n_max, n_lift);
                 const double n_lo = std::max(d.n_min, -n_lift);
                 const double n = clamp(n_cmd, n_lo, n_hi);
-                drone.lift_limited = n != n_cmd ? 1 : 0;
-                if (drone.lift_limited &&
-                    drone.limit_noted != static_cast<std::uint8_t>(drone.leg + 1U)) {
+                const bool lift_cut =
+                    (n_lift < d.n_max && n_cmd > n_lift) || (n_lift < -d.n_min && n_cmd < -n_lift);
+                drone.lift_limited = lift_cut ? 1 : 0;
+                if (n != n_cmd && drone.limit_noted != static_cast<std::uint8_t>(drone.leg + 1U)) {
                     drone.limit_noted = static_cast<std::uint8_t>(drone.leg + 1U);
-                    VIPER_LOG_WARN("targets",
-                                   "drone {}: leg {} commands {:.1f} g, lift-limited to {:.1f} g",
-                                   id.value, static_cast<unsigned>(drone.leg) + 1U, n_cmd, n);
+                    if (lift_cut) {
+                        VIPER_LOG_WARN("targets",
+                                       "drone {}: leg {} commands {:.1f} g, lift-limited to "
+                                       "{:.1f} g",
+                                       id.value, static_cast<unsigned>(drone.leg) + 1U, n_cmd, n);
+                    } else {
+                        VIPER_LOG_WARN("targets",
+                                       "drone {}: leg {} commands {:.1f} g, structure-limited to "
+                                       "{:.1f} g",
+                                       id.value, static_cast<unsigned>(drone.leg) + 1U, n_cmd, n);
+                    }
                 }
 
                 // The lift vector: wings-level "up" square to the path,
@@ -381,21 +413,27 @@ void DroneType::step(sim::World& world) {
                 // path; the lift (turned by the bank) and gravity turn it.
                 // Semi-implicit Euler.
                 const sim::Vec3 accel =
-                    v * ((thrust - drag) / d.mass) + lift * (n * kG0) - l.up * kG0;
+                    v * ((thrust - drag) / drone.mass) + lift * (n * kG0) - l.up * kG0;
                 kin.velocity += accel * dt;
                 kin.ecef += kin.velocity * dt;
                 kin.acceleration = accel;
                 drone.load = n;
 
                 // The drawn attitude: nose on the new flight path, belly to
-                // the lift vector.
+                // the lift vector. The lift vector is square to the old
+                // velocity, so orthogonalise it against the new path before
+                // building the quaternion: otherwise the axes are off by
+                // about a dt V^-1 rad and the error ends up in hashed state.
                 const sim::Vec3 x = kin.velocity / std::max(sim::norm(kin.velocity), 1.0);
-                kin.attitude = from_axes(x, sim::cross(-lift, x), -lift);
+                const sim::Vec3 z = sim::normalized(-lift + x * sim::dot(lift, x));
+                kin.attitude = from_axes(x, sim::cross(z, x), z);
 
                 sig.heat = d.heat(throttle);
             }
 
-            // The ground: a drone that reaches it is dead and stops.
+            // The ground: a drone that reaches it is dead and stops. The
+            // wreck keeps its category (history) but loses its RCS and its
+            // heat: sensors that read the signature find nothing to track.
             sim::Vec3 up_ground{};
             if (ground.height_above(kin.ecef, up_ground) <= 0.0) {
                 drone.crashed = 1;
@@ -404,6 +442,9 @@ void DroneType::step(sim::World& world) {
                 kin.velocity = {};
                 kin.acceleration = {};
                 sig.heat = 0.0;
+                sig.rcs = {};
+                drone.load = 0.0;
+                drone.lift_limited = 0;
                 VIPER_LOG_WARN("targets", "drone {}: hit the ground at tick {}", id.value, now);
             }
         });

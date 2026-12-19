@@ -9,16 +9,26 @@
 // The drone never decides anything: a script of legs says what load factor,
 // bank and throttle to fly and until when. A leg with a trigger starts when
 // its condition becomes true, and its until_tick then counts from that
-// moment. Plain legs count from the spawn tick. While a triggered leg waits,
-// and after the last leg, the drone flies wings level at 1 g at the throttle
-// of the leg before (the trim throttle at spawn if there was none).
+// moment. Plain legs count from the spawn tick; once a trigger has fired, a
+// plain leg counts from the end tick of the leg before it, so a plain leg
+// after a triggered one runs after it instead of being dropped. While a
+// triggered leg waits, and after the last leg, the drone flies wings level at
+// 1 g at the throttle of the leg before (the trim throttle at spawn if there
+// was none).
 //
 // OnLaunchDetected and OnSeekerActive read the threat feed (W17); until that
 // exists they never fire. OnRangeBelow uses the nearest munition (Signature
 // category Munition) whose side differs from the drone's.
 //
+// The model is a target's, not a flight model's (as for the L1 bandit): the
+// state is the ground velocity (the wind is not read, so the spawn speed is
+// a ground speed), gravity is a constant kG0 along geodetic up, and there is
+// no Coriolis or centrifugal term. That is below what a practice target
+// needs; the F-16 flight model carries the full terms.
+//
 // A drone with Health.dead flies ballistically (gravity and zero-lift drag)
-// to the ground. A drone that reaches the ground is dead and stops.
+// to the ground. A drone that reaches the ground is dead, stops, and loses
+// its RCS: a wreck is no longer a radar target.
 #pragma once
 
 #include <viper/fm/table.hpp>
@@ -54,6 +64,12 @@ inline constexpr std::uint8_t kChaff = 2;
 
 inline constexpr std::size_t kMaxLegs = 16;
 
+// One leg of the script. The plan's beam/drag helper legs ("turn until the
+// nearest threat bears 90/180 degrees") need a runtime end condition this
+// struct cannot express yet; W08 adds until_kind/until_value and bumps
+// Drone::kVersion to 2 when it builds the scenario loader (the snapshot
+// format rejects a version mismatch, so this is a deliberate break while no
+// scenario uses drones).
 struct Leg {
     std::uint32_t until_tick = 0;  // leg ends at this tick (from spawn, or from the trigger)
     float n = 1.0F;                // load factor, g
@@ -111,14 +127,18 @@ struct Drone {
     std::array<Leg, kMaxLegs> legs{};
     std::uint8_t leg = 0;
     std::uint8_t leg_count = 0;
-    std::uint8_t armed = 0;         // the current leg's trigger has fired
-    std::uint8_t lift_limited = 0;  // the load factor was cut by lift this tick
-    std::uint8_t limit_noted = 0;   // leg + 1 when the lift limit was logged for it
-    std::uint8_t crashed = 0;       // reached the ground: stopped, not reported
+    std::uint8_t armed = 0;          // the current leg's trigger has fired
+    std::uint8_t after_trigger = 0;  // a leg's trigger has fired since spawn
+    std::uint8_t lift_limited = 0;   // the load factor was cut by lift this tick
+    std::uint8_t limit_noted = 0;    // leg + 1 when a limit cut was logged for it
+    std::uint8_t crashed = 0;        // reached the ground: stopped, not reported
     std::uint64_t spawn_tick = 0;
     std::uint64_t leg_start_tick = 0;  // when the triggered leg started
+    std::uint64_t plain_base = 0;      // plain legs count from this tick once
+                                       // a trigger has fired, not from spawn
     float hold_throttle = 1.0F;
-    double mass = 0.0;
+    double mass = 0.0;  // kg, this drone's: the step flies this mass, so fuel
+                        // and stores can change it after spawn
     double load = 1.0;  // load factor flown last tick
 
     template <typename S, typename V>
@@ -135,11 +155,13 @@ struct Drone {
         v("leg", s.leg);
         v("leg_count", s.leg_count);
         v("armed", s.armed);
+        v("after_trigger", s.after_trigger);
         v("lift_limited", s.lift_limited);
         v("limit_noted", s.limit_noted);
         v("crashed", s.crashed);
         v("spawn_tick", s.spawn_tick);
         v("leg_start_tick", s.leg_start_tick);
+        v("plain_base", s.plain_base);
         v("hold_throttle", s.hold_throttle);
         v("mass", s.mass);
         v("load", s.load);
@@ -151,15 +173,16 @@ struct DroneSpawn {
     double lon_deg = 0.0;
     double altitude = 6000.0;  // m above the ellipsoid
     double heading_deg = 0.0;  // true
-    double tas = 220.0;        // m/s true
+    double speed = 220.0;      // m/s, ground speed (the model ignores wind)
     std::vector<Leg> legs;     // at most kMaxLegs
     std::uint8_t side = 0;
 };
 
 // Create a drone with Kinematics, Signature, Health, Drone, Emitter and
 // Designation (the last two zeroed). Returns its entity; null if the script
-// is longer than kMaxLegs. The world components and DroneType must be
-// registered first.
+// is longer than kMaxLegs or a leg carries an unknown trigger or dispense
+// value (such a script would freeze or misbehave, so it is refused at
+// spawn). The world components and DroneType must be registered first.
 sim::Entity spawn_drone(sim::World& world, const world::Environment& env, const DroneData& data,
                         const DroneSpawn& spawn);
 
