@@ -511,7 +511,8 @@ VIPER_TEST("targets: a plain leg after a triggered leg runs after it") {
     s.heading_deg = 0.0;
     s.speed = 220.0;
     s.side = 0;
-    // A break, then a roll-out: the classic "break, then ..." script.
+    // A break, then a roll-out, then a second plain leg: the classic
+    // "break, then ..." script.
     s.legs.push_back(tg::Leg{.until_tick = 800,
                              .n = 4.0F,
                              .bank = 1.0F,
@@ -519,6 +520,10 @@ VIPER_TEST("targets: a plain leg after a triggered leg runs after it") {
                              .trigger = tg::trigger::kOnRangeBelow,
                              .trigger_value = 3000.0F});
     s.legs.push_back(tg::Leg{.until_tick = 1600, .n = 1.5F, .bank = 0.0F, .throttle = 1.0F});
+    // The second plain leg chains from the end of the first (4400), not
+    // from the end of the triggered leg: a regression that re-based only
+    // on a triggered leg would drop this one as already expired.
+    s.legs.push_back(tg::Leg{.until_tick = 800, .n = 2.0F, .bank = 0.0F, .throttle = 1.0F});
     const sim::SimId id = w.add(s);
 
     // No munition yet: the triggered leg waits, past the tick (1600) a
@@ -538,9 +543,13 @@ VIPER_TEST("targets: a plain leg after a triggered leg runs after it") {
     CHECK(w.drone(id).armed == 0);
     CHECK(std::abs(w.drone(id).load - 1.5) < 0.01);  // flying the roll-out's 1.5 g
 
-    // The roll-out ends at 2800 + 1600 = 4400: past it, the hold.
+    // The roll-out ends at 2800 + 1600 = 4400: the second plain leg then
+    // runs from 4400, its 800 ticks to 5200.
     w.run(4.0);  // tick 4440
     CHECK(w.drone(id).leg == 2);
+    CHECK(std::abs(w.drone(id).load - 2.0) < 0.01);
+    w.run(2.0);  // tick 5240: past 5200, the hold.
+    CHECK(w.drone(id).leg == 3);
     CHECK(w.drone(id).load < 1.05);
 }
 
@@ -722,7 +731,13 @@ VIPER_TEST("targets: snapshots carry drones, armed legs included; runs stay iden
     CHECK(a.drone(id).armed == 1);
     CHECK(a.drone(id).leg_start_tick == 4800U);
     const std::vector<std::uint8_t> armed = sim::save_snapshot(*a.world);
-    a.run(47.0);  // tick 24000 (60 s)
+    a.run(32.0);  // tick 18000: the triggered leg ended at 4800 + 12000 = 16800,
+                  // so the plain leg counts from there and plain_base is
+                  // non-zero while it flies.
+    CHECK(a.drone(id).leg == 2);
+    CHECK(a.drone(id).plain_base == 16800U);
+    const std::vector<std::uint8_t> flying = sim::save_snapshot(*a.world);
+    a.run(15.0);  // tick 24000 (60 s)
     const std::uint64_t hash_a = a.world->state_hash();
 
     // Reload from the wait: the reload, the munition and the rest of the run
@@ -744,6 +759,16 @@ VIPER_TEST("targets: snapshots carry drones, armed legs included; runs stay iden
     CHECK(c.drone(id).leg_start_tick == 4800U);
     c.run(47.0);  // tick 24000
     CHECK(c.world->state_hash() == hash_a);
+
+    // Reload into the plain leg flying after the trigger: plain_base must
+    // cross the snapshot with its 16800, or the leg would end at 20000
+    // instead of 36800 and the run would diverge.
+    DroneWorld d;
+    setup(d);
+    CHECK(sim::load_snapshot(*d.world, flying).ok);
+    CHECK(d.drone(id).plain_base == 16800U);
+    d.run(15.0);  // tick 24000
+    CHECK(d.world->state_hash() == hash_a);
 }
 
 VIPER_TEST("targets: the same script gives the same final state hash") {
