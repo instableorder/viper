@@ -12,8 +12,10 @@
 
 #include <viper/flight/flight.hpp>
 
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <set>
 #include <string>
 
 namespace viper::flight {
@@ -28,9 +30,22 @@ struct AcmiRadar {
     double horizontal_beamwidth = 0.0;  // deg
     double vertical_beamwidth = 0.0;    // deg
     bool locked = false;
-    double locked_azimuth = 0.0;    // deg
-    double locked_elevation = 0.0;  // deg
-    double locked_range = 0.0;      // m
+    double locked_azimuth = 0.0;      // deg
+    double locked_elevation = 0.0;    // deg
+    double locked_range = 0.0;        // m
+    std::uint64_t locked_object = 0;  // SimId the radar is locked on (0: none), for LockedTarget
+};
+
+// Another aircraft in the sample (bandits, later missiles), drawn from its
+// vehicle state.
+struct AcmiObject {
+    std::uint64_t id = 0;  // SimId
+    sim::Vec3 ecef{};
+    sim::Quat attitude{};  // body -> ECEF
+    const char* type = "Medium+Air+FixedWing";
+    const char* name = "Bandit";
+    const char* coalition = "Enemies";
+    const char* color = "Red";
 };
 
 class AcmiWriter {
@@ -50,12 +65,24 @@ public:
     // the reference point above the ground (negative: unknown, not written).
     void frame(double seconds, const JetView& v, double agl_m, const AcmiRadar* radar = nullptr);
 
+    // Other objects of the same sample: call after frame(), once per object
+    // per sample. undulation: mean sea level above the ellipsoid (m).
+    void object(const AcmiObject& o, double undulation);
+    // An object that has gone (destroyed): its last sample is the last one.
+    void remove(std::uint64_t id);
+
+    // The ACMI object id of a SimId (the player's jet is 0x1001).
+    [[nodiscard]] static std::uint64_t object_id(std::uint64_t sim_id) noexcept {
+        return 0x2000U + sim_id;
+    }
+
     // Samples per sim second that callers should aim for (Tacview interpolates).
     static constexpr int kRateHz = 10;
 
 private:
     std::FILE* file_ = nullptr;
     bool first_ = true;
+    std::set<std::uint64_t> seen_;
 };
 
 }  // namespace viper::flight
