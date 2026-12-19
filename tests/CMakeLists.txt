@@ -5,6 +5,7 @@ add_executable(viper_unit_tests
   unit/test_asset.cpp
   unit/test_audio.cpp
   unit/test_core.cpp
+  unit/test_displays.cpp
   unit/test_ecs.cpp
   unit/test_fm.cpp
   unit/test_fp_rules.cpp
@@ -22,7 +23,7 @@ add_executable(viper_unit_tests
   unit/test_vehicle.cpp
   unit/test_world.cpp)
 target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::asset viper::input
-  viper::flight viper::avionics viper::fight viper::hud viper::testbed viper::platform viper::audio viper::sound)
+  viper::flight viper::avionics viper::fight viper::hud viper::displays viper::testbed viper::platform viper::audio viper::sound)
 target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data"
   VIPER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 viper_target(viper_unit_tests)
@@ -101,6 +102,8 @@ if(Python3_FOUND)
   set_tests_properties(fm_regression PROPERTIES TIMEOUT 600)
   add_test(NAME fm_provenance
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/check_fm_provenance.py ${PROJECT_SOURCE_DIR}/data/fm)
+  add_test(NAME weapons_provenance
+    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/check_fm_provenance.py ${PROJECT_SOURCE_DIR}/data/weapons)
 endif()
 
 # --- Flight-model validation against public anchors ----------------------------

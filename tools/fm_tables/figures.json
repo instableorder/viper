@@ -837,7 +837,7 @@
    "url": "https://ntrs.nasa.gov/citations/19930022544",
    "pdf_page": 99,
    "figure": "Figure 30",
-   "conditions": "F-16C 1/15-scale model, tip AIM-9J missiles, Mach 1.60, LEF -2, TEF -2 (the report's standard supersonic flap setting), HT 0, Sref 300 ft2 full scale, moments about 0.35 c. Circle symbols (the square symbols are the report's other configuration).",
+   "conditions": "F-16C 1/15-scale model, tip missiles, Mach 1.60, LEF -2, TEF -2 (the report's standard supersonic flap setting), HT 0, Sref 300 ft2 full scale, moments about 0.35 c. Circle symbols (the square symbols are the report's other configuration).",
    "panels": [
     {
      "id": "tp3355_fig30_lift",
@@ -1054,7 +1054,7 @@
    "url": "https://ntrs.nasa.gov/citations/19930022544",
    "pdf_page": 100,
    "figure": "Figure 30 (concluded)",
-   "conditions": "F-16C 1/15-scale model, tip AIM-9J missiles, Mach 1.60, LEF -2, TEF -2 (the report's standard supersonic flap setting), HT 0, Sref 300 ft2 full scale, moments about 0.35 c. Circle symbols (the square symbols are the report's other configuration).",
+   "conditions": "F-16C 1/15-scale model, tip missiles, Mach 1.60, LEF -2, TEF -2 (the report's standard supersonic flap setting), HT 0, Sref 300 ft2 full scale, moments about 0.35 c. Circle symbols (the square symbols are the report's other configuration).",
    "panels": [
     {
      "id": "tp3355_fig30_drag",
@@ -1205,7 +1205,7 @@
    "url": "https://ntrs.nasa.gov/citations/19930022544",
    "pdf_page": 101,
    "figure": "Figure 31",
-   "conditions": "F-16C 1/15-scale model, tip AIM-9J missiles, LEF -2, TEF -2, Sref 300 ft2 full scale. Circle symbols.",
+   "conditions": "F-16C 1/15-scale model, tip missiles, LEF -2, TEF -2, Sref 300 ft2 full scale. Circle symbols.",
    "panels": [
     {
      "id": "tp3355_fig31_cla",

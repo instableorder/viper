@@ -1,5 +1,6 @@
 #include "model_pass.hpp"
 
+#include "display_pass.hpp"
 #include "material_table.hpp"
 
 #include <viper/asset/ktx2.hpp>
@@ -90,7 +91,8 @@ struct ModelPass::Loaded {
     std::vector<int> roots;
 };
 
-ModelPass::ModelPass(RenderContext& ctx) : ctx_(ctx) {
+ModelPass::ModelPass(RenderContext& ctx, const DisplayPass* displays)
+    : ctx_(ctx), displays_(displays) {
     Gpu& g = ctx_.gpu();
     const BindingDesc bindings[] = {
         {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_FRAGMENT_BIT}};
@@ -371,6 +373,14 @@ std::optional<ModelId> ModelPass::add(const asset::Model& model, std::string_vie
                          static_cast<double>(s.translation[2])};
         n.rotation = quat_matrix(s.rotation);
         n.rotation_scale = scale_columns(n.rotation, s.scale);
+        if (s.role == asset::NodeRole::display) {
+            // disp_mfd_l, disp_mfd_l_lod0 -> mfd_l
+            std::string_view d = std::string_view(s.name).substr(5);
+            if (s.lod >= 0 && d.size() > 5) {
+                d.remove_suffix(5);
+            }
+            n.display = d;
+        }
     }
     out->roots = model.roots;
     VIPER_LOG_INFO("render", "model {}: {} nodes, {} triangles, {} images", name,
@@ -486,8 +496,14 @@ void ModelPass::extract(const Scene& scene, std::span<const CullView> cull,
             }
             const Frame here{f.node, f.basis * rs, f.origin + f.basis * t};
             if (n.mesh >= 0 && n.drawn) {
+                DisplayPass::Shown shown;  // slot -1: none
+                if (!n.display.empty() && displays_ != nullptr) {
+                    shown = displays_->find(n.display).value_or(shown);
+                }
                 for (const Part& part : m.meshes[static_cast<std::size_t>(n.mesh)]) {
                     Item item{&part, &m, here.basis, here.origin, sim::norm(here.origin - eye)};
+                    item.display = shown.slot;
+                    item.luminance = shown.luminance;
                     (part.blend          ? blend_
                      : part.double_sided ? double_sided_
                                          : opaque_)
@@ -546,6 +562,8 @@ void ModelPass::draw(PassContext& pass, const ViewContext& view, VkPipeline pipe
         push.row2 = row(2, t.z);
         push.material = static_cast<int>(it.part->material);
         push.has_tangents = it.part->tangents ? 1 : 0;
+        push.display = it.display;
+        push.display_luminance = it.luminance;
         vkCmdPushConstants(pass.cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
         vkCmdDrawIndexed(pass.cmd, it.part->index_count, 1, it.part->first_index,
                          it.part->vertex_offset, 0);

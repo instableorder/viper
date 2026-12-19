@@ -12,6 +12,10 @@ endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# No C++20 modules: skip the per-file dependency scan CMake otherwise runs
+# for C++20, and keep its .modmap response files (written only by a build)
+# out of compile_commands.json, so clang-tidy works on a configured tree.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(VIPER_WARNINGS_AS_ERRORS "Treat compiler warnings as errors (on in CI)" OFF)

@@ -1,0 +1,8 @@
+# merlin: MERLIN, the medium-range radar air-to-air store. Fictional: invented for Viper, no real weapon behind it and no real-world source. Every value is a tuning value chosen for feel, not performance. Project: https://github.com/instableorder/viper
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+key,value,unit,page,status,basis
+mass,150,kg,,tuning,invented for Viper
+length,3.7,m,,tuning,invented for Viper
+diameter,0.18,m,,tuning,invented for Viper
+span,0.5,m,,tuning,invented for Viper
+fuel_capacity,0,kg,,tuning,invented for Viper

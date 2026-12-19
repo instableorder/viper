@@ -37,11 +37,13 @@
 //     --utc YYYY-MM-DDTHH:MM   date and time for the sun (default 2026-10-15T18:30)
 //     --air LAT,LON,FT,HDG,KT  start in the air (trimmed, gear up) instead of the runway
 //     --wind FROM,KT           steady wind: true direction it blows from, knots
-//     --loadout S1,...,S9      external stores on stations 1 to 9: - (nothing), aim9,
-//                              aim120 (stations 1-3 and 7-9), tank370 (stations 4 and 6,
-//                              full); e.g. aim120,aim9,-,tank370,-,tank370,-,aim9,aim120
+//     --loadout S1,...,S9      external stores on stations 1 to 9: - (nothing),
+//                              kestrel, merlin (stations 1-3 and 7-9), tank370
+//                              (stations 4 and 6, full); e.g.
+//                              merlin,kestrel,-,tank370,-,tank370,-,kestrel,merlin
 //     --view LAT,LON,FT,HDG,PITCH[,ROLL]  free camera at a fixed place (no cockpit)
 //     --fov DEG            vertical field of view (default 70)
+//     --look YAW,PITCH     cockpit: start with the head turned (deg, right and up +)
 //     --mirror             a rear-view mirror window (a second view; console:
 //                          render mirror on|off); with --screenshot also
 //                          writes FILE's name with -mirror added
@@ -64,6 +66,13 @@
 //     --bandit NM,FT,BEHAVIOUR  bandit range ahead, altitude and behaviour
 //                          (straight, weave or fight; default 25,20000,fight)
 //     --bandit-model FILE  draw bandits with this glTF model
+//     --model FILE         view a glTF model (.glb/.gltf): it hangs in the sky and the
+//                          camera orbits it (testbed world, no terrain unless --theatre
+//                          is given). Mouse: right drag orbits, wheel zooms. Keys: Tab and
+//                          Shift+Tab pick a hinge_ or slide_ part, Left/Right (or - and =)
+//                          move it (Shift: 10 steps; a step is 1 deg or 1 cm), 0 zeroes
+//                          all parts, Home resets the camera, F3 shows the part and the
+//                          model's numbers, F12 or --screenshot takes a picture
 //   Sound (plan B; flight world):
 //     --no-sound           no audio device, no sound
 //     --audio-device NAME  play on the device whose name contains NAME (default:
@@ -89,6 +98,7 @@
 // Recordings of the flight world replay with
 //   viper_headless --world flight --replay FILE
 #include "binding_screen.hpp"
+#include "model_viewer.hpp"
 #include "opentrack.hpp"
 #include "sound_panel.hpp"
 #include "view.hpp"
@@ -177,7 +187,8 @@ struct Options {
     std::array<viper::fm::Store, viper::fm::kStations> loadout{};  // stations 1 to 9
     std::optional<viper::app::FreeCamera> view;
     double fov = 70.0;
-    double exposure = 0.0;  // EV100; 0: automatic
+    std::array<double, 2> look{0.0, 0.0};  // head yaw, pitch (deg)
+    double exposure = 0.0;                 // EV100; 0: automatic
     double render_scale = 1.0;
     std::uint32_t msaa = 4;
     viper::render::DebugView debug_view = viper::render::DebugView::Final;
@@ -194,6 +205,7 @@ struct Options {
     bool fight = false;
     viper::fight::Setup bandit;
     std::string bandit_model;
+    std::string model;  // --model: the viewer
     // Sound.
     bool no_sound = false;
     std::string audio_device;
@@ -307,6 +319,10 @@ std::optional<Options> parse_args(int argc, char** argv) {
             }
         } else if (a == "--mirror") {
             o.mirror = true;
+        } else if (a == "--look") {
+            const auto v = parse_list<2>(value());
+            ok = v.has_value() && std::abs((*v)[0]) <= 170.0 && (*v)[1] >= -60.0 && (*v)[1] <= 89.0;
+            o.look = v.value_or(o.look);
         } else if (a == "--fov") {
             ok = parse_number(value(), o.fov) && o.fov >= 10.0 && o.fov <= 120.0;
         } else if (a == "--exposure") {
@@ -367,6 +383,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.bandit_model = value();
         } else if (a == "--place-model") {
             o.place_model = value();
+        } else if (a == "--model") {
+            o.model = value();
         } else if (a == "--screenshot") {
             o.screenshot = value();
         } else if (a == "--screenshot-after") {
@@ -386,6 +404,14 @@ std::optional<Options> parse_args(int argc, char** argv) {
     if (o.fight && !o.air && !o.testbed) {
         // North of Nellis over the ranges, 20,000 ft, 400 kt, heading north.
         o.air = std::array<double, 5>{36.75, -115.45, 20000.0, 0.0, 400.0};
+    }
+    if (!o.model.empty()) {
+        // The viewer: the testbed world (one dummy aircraft), sky only unless
+        // a theatre was asked for; the model is loaded like --place-model.
+        o.testbed = true;
+        o.entities = 1;
+        o.no_terrain = o.theatre.empty();
+        o.place_model = o.model;
     }
     return o;
 }
@@ -716,6 +742,7 @@ int main(int argc, char** argv) {
     // --place-model: loaded now, placed ahead of the first view's first frame.
     std::optional<render::ModelInstance> placed_model;
     bool model_placed = false;
+    std::unique_ptr<viper::app::ModelViewer> model_viewer;  // --model
     if (!o.place_model.empty()) {
         viper::asset::Model model;
         std::string error;
@@ -729,6 +756,10 @@ int main(int argc, char** argv) {
         }
         placed_model.emplace();
         placed_model->model = *id;
+        if (!o.model.empty()) {
+            model_viewer = std::make_unique<viper::app::ModelViewer>(model, *id);
+            VIPER_LOG_INFO("app", "--model {}: {}", o.model, model_viewer->summary());
+        }
     }
     // --bandit-model: every bandit drawn with it.
     std::optional<render::ModelId> bandit_model;
@@ -949,6 +980,8 @@ int main(int argc, char** argv) {
     double utc_days = o.utc_days;
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;
+    view.head.yaw_deg = o.look[0];
+    view.head.pitch_deg = o.look[1];
     view.free = o.view;
     std::unique_ptr<viper::app::OpenTrackReceiver> opentrack;
     if (o.opentrack) {
@@ -963,7 +996,8 @@ int main(int argc, char** argv) {
     console.add_command(
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
-        "mie, hud, fov, scale, msaa, view (no value: show all); render passes: the frame's "
+        "mie, hud, displays (cockpit display brightness), fov, scale, msaa, view (no value: "
+        "show all); render passes: the frame's "
         "passes; render mirror on|off: a rear-view mirror (a second view, 20 Hz)",
         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
             struct Knob {
@@ -971,11 +1005,12 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 7> knobs{{{"ev100", &settings.fixed_ev100, -6.0, 20.0},
+            const std::array<Knob, 8> knobs{{{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                                              {"ev", &settings.exposure_compensation, -6.0, 6.0},
                                              {"relief", &settings.relief, 0.0, 1.0},
                                              {"mie", &settings.mie, 0.0, 20.0},
                                              {"hud", &settings.hud_brightness, 0.0, 4.0},
+                                             {"displays", &settings.display_brightness, 0.0, 8.0},
                                              {"fov", &view.vfov_deg, 10.0, 120.0},
                                              {"scale", &settings.render_scale, 0.25, 2.0}}};
             if (args.empty()) {
@@ -1021,7 +1056,8 @@ int main(int argc, char** argv) {
                 }
             }
             out.emplace_back(
-                "usage: render ev100|ev|relief|mie|hud|fov|scale VALUE, render msaa 1|2|4|8, "
+                "usage: render ev100|ev|relief|mie|hud|displays|fov|scale VALUE, "
+                "render msaa 1|2|4|8, "
                 "render view final|depth|velocity|luminance, render passes, "
                 "render mirror on|off");
         });
@@ -1224,13 +1260,18 @@ int main(int argc, char** argv) {
                     }
                     break;
                 case SDL_EVENT_MOUSE_MOTION:
-                    if (mouse_look) {
+                    if (mouse_look && model_viewer) {
+                        model_viewer->orbit(static_cast<double>(ev.motion.xrel),
+                                            static_cast<double>(ev.motion.yrel));
+                    } else if (mouse_look) {
                         view.look(static_cast<double>(ev.motion.xrel),
                                   static_cast<double>(ev.motion.yrel));
                     }
                     break;
                 case SDL_EVENT_MOUSE_WHEEL:
-                    if (!ui_wants) {
+                    if (!ui_wants && model_viewer) {
+                        model_viewer->zoom(static_cast<double>(ev.wheel.y));
+                    } else if (!ui_wants) {
                         view.zoom(static_cast<double>(ev.wheel.y));
                     }
                     break;
@@ -1257,6 +1298,19 @@ int main(int argc, char** argv) {
                         view.centre();
                     } else if (ui_wants || game) {
                         break;  // the flight world's keys come from the bindings
+                    } else if (model_viewer) {
+                        const bool shift = (ev.key.mod & SDL_KMOD_SHIFT) != 0;
+                        const double step = shift ? 10.0 : 1.0;
+                        switch (ev.key.key) {
+                            case SDLK_TAB: model_viewer->select(shift ? -1 : 1); break;
+                            case SDLK_LEFT:
+                            case SDLK_MINUS: model_viewer->nudge(-step); break;
+                            case SDLK_RIGHT:
+                            case SDLK_EQUALS: model_viewer->nudge(step); break;
+                            case SDLK_0: model_viewer->reset_poses(); break;
+                            case SDLK_HOME: model_viewer->home(); break;
+                            default: break;
+                        }
                     } else if (ev.key.key == SDLK_PAUSE && !ev.key.repeat) {
                         clock.set_paused(!clock.paused());
                         VIPER_LOG_INFO("app", "{}", clock.paused() ? "paused" : "running");
@@ -1464,6 +1518,9 @@ int main(int argc, char** argv) {
                                       ? static_cast<double>(renderer->width()) /
                                             static_cast<double>(renderer->height())
                                       : 16.0 / 9.0;
+            if (model_viewer) {
+                view.free = model_viewer->camera();
+            }
             const bool draw_scene = game != nullptr || view.free.has_value();
             if (vr_draw && !view.vr_origin) {
                 view.set_vr_origin(xr_frame->eyes);
@@ -1472,9 +1529,12 @@ int main(int argc, char** argv) {
                 view.build(game ? jet_now.player : flight::JetView{}, aspect, scene,
                            vr_draw ? &xr_frame->eyes : nullptr);
                 scene.sun_dir = sim::sun_direction_ecef(utc_days);
+                viper::app::build_displays(utc_days + sim::seconds(tick) / 86400.0, scene);
                 scene.settings = settings;
                 scene.models.clear();
-                if (placed_model && !scene.views.empty()) {
+                if (model_viewer) {
+                    scene.models.push_back(model_viewer->instance());
+                } else if (placed_model && !scene.views.empty()) {
                     if (!model_placed) {
                         // 25 m ahead on the line of sight, level, its nose
                         // turned 135 degrees from the line of sight towards
@@ -1521,6 +1581,9 @@ int main(int argc, char** argv) {
                     m.rate_hz = 20.0;
                     scene.extra_views.push_back(m);
                 }
+            }
+            if (model_viewer && model_viewer->part_count() > 0) {
+                overlay.emplace_back("part (Tab, -/=)", model_viewer->selected_text());
             }
             if (game) {
                 const flight::JetView& v = jet_now.player;

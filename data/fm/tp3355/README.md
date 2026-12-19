@@ -13,8 +13,10 @@ symbols) are kept.
 | `fig30_drag.csv` | 30 concluded, 100 | CD against CL, Mach 1.60 |
 | `fig31_cla.csv`, `fig31_cdmin.csv`, `fig31_ldmax.csv` | 31, 101 | lift-curve slope, minimum drag and best lift-to-drag ratio at Mach 1.60, 1.80, 2.00 and 2.16 |
 
-Configuration: tip AIM-9J missiles, leading-edge flap -2 deg and trailing-edge
-flap -2 deg (the report calls this the standard supersonic setting),
+Configuration: tip missiles (the report names the missile; Viper does not
+repeat real weapon names — see data/fm/stores/README.md), leading-edge flap
+-2 deg and trailing-edge flap -2 deg (the report calls this the standard
+supersonic setting),
 stabilator 0, reference area 300 ft2 full scale, moments about 0.35 c.
 
 ## How the values were read

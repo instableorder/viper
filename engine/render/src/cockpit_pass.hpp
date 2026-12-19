@@ -1,16 +1,23 @@
 // The placeholder cockpit (cockpit.hpp) in the scene pass: the opaque parts,
-// then the combiner glass, blended. A feature (feature.hpp): drawn in views
-// that ask for kCockpit, when the scene has a cockpit.
+// the screens with their display images (display_pass.hpp), then the
+// combiner glass, blended. A feature (feature.hpp): drawn in views that ask
+// for kCockpit, when the scene has a cockpit.
 #pragma once
 
 #include "context.hpp"
 #include "feature.hpp"
+#include "shader_types.hpp"
+
+#include <string>
+#include <vector>
 
 namespace viper::render {
 
+class DisplayPass;
+
 class CockpitPass final : public Feature {
 public:
-    explicit CockpitPass(RenderContext& ctx);
+    CockpitPass(RenderContext& ctx, const DisplayPass& displays);
     ~CockpitPass() override;
 
     [[nodiscard]] bool ok() const noexcept { return ok_; }
@@ -35,14 +42,26 @@ private:
         }
     };
     void draw(PassContext& ctx, VkDescriptorSet frame_set, VkPipeline pipe, std::uint32_t first,
-              std::uint32_t count) const;
+              std::uint32_t count, const gpu::CockpitPush& push) const;
+
+    struct Screen {
+        std::string display;
+        std::uint32_t first = 0;  // vertex
+        gpu::CockpitPush push{-1, 0.0F, 0.0F, 0.0F};
+    };
 
     RenderContext& ctx_;
+    const DisplayPass& displays_;
     bool ok_ = false;
     bool visible_ = false;  // the scene has a cockpit this frame
     Buffer vertices_;
     std::uint32_t opaque_count_ = 0;
     std::uint32_t glass_count_ = 0;
+    std::uint32_t screens_first_ = 0;  // vertex
+    std::vector<Screen> screens_;
+    // An empty set 1: the material table (set 2) needs one under it.
+    VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
+    VkDescriptorSet set_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     FormatCache<Pipes> pipes_;
 };
