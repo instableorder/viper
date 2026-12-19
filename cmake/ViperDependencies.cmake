@@ -40,11 +40,16 @@ function(viper_quiet_dependency dir)
     get_property(_targets DIRECTORY "${_d}" PROPERTY BUILDSYSTEM_TARGETS)
     foreach(_t IN LISTS _targets)
       get_target_property(_type ${_t} TYPE)
+      # A documentation-comment hint some dependencies pass as
+      # /clang:-fcomment-block-commands=...; ccache rejects the /clang:
+      # spelling, which would keep every file that gets it out of the cache.
+      get_target_property(_iopts ${_t} INTERFACE_COMPILE_OPTIONS)
+      if(_iopts)
+        list(FILTER _iopts EXCLUDE REGEX "comment-block-commands")
+        set_target_properties(${_t} PROPERTIES INTERFACE_COMPILE_OPTIONS "${_iopts}")
+      endif()
       if(NOT _type STREQUAL "INTERFACE_LIBRARY" AND NOT _type STREQUAL "UTILITY")
         target_compile_options(${_t} PRIVATE ${_quiet})
-        # A documentation-comment hint some dependencies pass as
-        # /clang:-fcomment-block-commands=...; ccache rejects the /clang:
-        # spelling, which would keep the whole target out of the cache.
         get_target_property(_opts ${_t} COMPILE_OPTIONS)
         if(_opts)
           list(FILTER _opts EXCLUDE REGEX "comment-block-commands")

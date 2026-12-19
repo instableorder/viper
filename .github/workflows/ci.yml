@@ -297,15 +297,22 @@ jobs:
           cmake --preset ci-windows-clang-cl-ninja "-DCMAKE_C_COMPILER=$env:VIPER_CLANG_CL" "-DCMAKE_CXX_COMPILER=$env:VIPER_CLANG_CL" "-DFETCHCONTENT_BASE_DIR:PATH=$deps"
       - name: Build
         run: |
-          cmake --build --preset ci-windows-clang-cl-ninja
-          # As an annotation: the job log itself is awkward to fetch.
+          # The build's own exit code decides the step: the commands after it
+          # (ccache, Select-String) would otherwise replace it.
+          cmake --build --preset ci-windows-clang-cl-ninja *> build.log
+          $rc = $LASTEXITCODE
+          Get-Content build.log -Tail 15
+          if ($rc -ne 0) {
+            Select-String -Path build.log -Pattern 'FAILED:|error' | Select-Object -First 12 |
+              ForEach-Object { Write-Output "::error title=build::$($_.Line)" }
+          }
+          # As annotations: the job log itself is awkward to fetch.
           $stats = (ccache -s -v) -join ' | '
           Write-Output "::notice title=ccache::$stats"
-          # Why calls were not cached: the log's first refusals, as annotations.
-          Write-Output "::notice title=ccache version::$((ccache --version | Select-Object -First 1))"
           $opts = Select-String -Path ccache.log -Pattern 'Compiler option (.+) is unsupported' |
             ForEach-Object { $_.Matches[0].Groups[1].Value -replace '(-clang:-M[FT]).*','$1' } | Sort-Object -Unique
           Write-Output "::notice title=ccache unsupported options::$($opts -join ' ; ')"
+          exit $rc
       - name: Test (incl. determinism)
         run: ctest --preset ci-windows-clang-cl-ninja -j 4
       - name: Upload determinism hashes
