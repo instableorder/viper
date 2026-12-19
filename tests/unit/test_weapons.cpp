@@ -2,13 +2,21 @@
 // numbers in their files, and every defect is an error naming file and key.
 #include "test_harness.hpp"
 
+#include <viper/sim/components.hpp>
+#include <viper/sim/snapshot.hpp>
+#include <viper/sim/world.hpp>
+#include <viper/weapons/library.hpp>
 #include <viper/weapons/params.hpp>
 
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <vector>
 
 using namespace viper;
 namespace fs = std::filesystem;
@@ -278,4 +286,306 @@ VIPER_TEST("weapons: shared-table codename guards name the key") {
         CHECK(has(e, "'cd0_on_from'"));
         CHECK(has(e, "value must be 0"));
     }
+}
+
+// ---- W04 P2: definition, library, fingerprint, snapshot -------------------
+
+namespace {
+
+// Split a CSV line on commas (no quoting in these files).
+std::vector<std::string> split(const std::string& line) {
+    std::vector<std::string> out;
+    std::string cur;
+    for (const char c : line) {
+        if (c == ',') {
+            out.push_back(cur);
+            cur.clear();
+        } else {
+            cur += c;
+        }
+    }
+    out.push_back(cur);
+    return out;
+}
+
+std::string join(const std::vector<std::string>& f) {
+    std::string out;
+    for (std::size_t i = 0; i < f.size(); ++i) {
+        out += (i ? "," : "") + f[i];
+    }
+    return out;
+}
+
+std::string number_text(double v) {
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%.17g", v);
+    return buf;
+}
+
+std::vector<std::string> lines_of(const std::string& text) {
+    std::vector<std::string> out;
+    std::stringstream ss(text);
+    std::string l;
+    while (std::getline(ss, l)) {
+        out.push_back(l);
+    }
+    return out;
+}
+
+// Number of data rows between the comment lines and the end: the first
+// non-comment line is the header.
+bool is_data_line(const std::vector<std::string>& lines, std::size_t i) {
+    if (lines[i].empty() || lines[i][0] == '#') {
+        return false;
+    }
+    for (std::size_t j = 0; j < i; ++j) {
+        if (!lines[j].empty() && lines[j][0] != '#') {
+            return true;  // a header came before
+        }
+    }
+    return false;
+}
+
+// CHECK with a note saying which case failed.
+#define CHECK_MSG(expr, note)                                     \
+    do {                                                          \
+        if (!(expr)) {                                            \
+            std::fprintf(stderr, "  case: %s\n", (note).c_str()); \
+        }                                                         \
+        CHECK(expr);                                              \
+    } while (false)
+
+std::uint64_t library_fingerprint(const fs::path& root) {
+    return wp::WeaponLibrary(root).fingerprint();
+}
+
+struct WeaponWorld {
+    std::unique_ptr<sim::World> world;
+    explicit WeaponWorld(const wp::WeaponLibrary& lib) {
+        world = std::make_unique<sim::World>(5);
+        sim::register_engine_components(world->ecs());
+        wp::register_components(world->ecs());
+        wp::ensure_weapons_data(world->ecs(), lib);
+    }
+};
+
+std::uint64_t stored_fingerprint(const sim::World& w) {
+    std::uint64_t f = 0;
+    const_cast<sim::World&>(w).ecs().each<wp::WeaponsData>(
+        [&](sim::Entity, wp::WeaponsData& d) { f = d.fingerprint; });
+    return f;
+}
+
+}  // namespace
+
+VIPER_TEST("weapons: library numbers types in sorted codename order and finds codenames") {
+    const wp::WeaponLibrary lib(data_weapons());
+    CHECK(lib.size() >= 2);
+    const auto k = lib.find("kestrel");
+    const auto t = lib.find("test_round");
+    CHECK(k.has_value() && t.has_value());
+    if (k && t) {
+        CHECK(*k < *t);  // "kestrel" < "test_round"
+        CHECK(lib[*k].codename == "kestrel");
+        CHECK(lib[*k].type == *k);
+        CHECK(lib[*k].airframe.mass_launch == 90.0);
+        CHECK(lib[*t].airframe.mass_launch == 100.0);
+        CHECK(lib[*t].limits.eject_speed == 5.0);
+        CHECK(lib[*k].seeker.ir.ground_clutter[3] == 1.5);
+        CHECK(lib[*k].fingerprint != lib[*t].fingerprint);
+    }
+    for (std::uint16_t i = 1; i < lib.size(); ++i) {
+        CHECK(lib[static_cast<std::uint16_t>(i - 1)].codename < lib[i].codename);
+    }
+}
+
+VIPER_TEST("weapons: unknown codename is nullopt, unknown type throws out_of_range") {
+    const wp::WeaponLibrary lib(data_weapons());
+    CHECK(!lib.find("nonesuch").has_value());
+    CHECK(!lib.find("").has_value());
+    CHECK(!lib.find("kestre").has_value());
+    bool threw = false;
+    try {
+        (void)lib[static_cast<std::uint16_t>(lib.size())];
+    } catch (const std::out_of_range&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+VIPER_TEST("weapons: a library over a bad directory throws") {
+    bool missing = false;
+    try {
+        wp::WeaponLibrary lib(fs::temp_directory_path() / "viper_weapons_no_such_dir");
+    } catch (const std::runtime_error&) {
+        missing = true;
+    }
+    CHECK(missing);
+
+    const Scratch s;
+    s.write("weapon.csv", s.read("weapon.csv") + "nav_gian,1,,,tuning,x\n");
+    std::string msg;
+    try {
+        wp::WeaponLibrary lib(s.root);
+    } catch (const std::runtime_error& e) {
+        msg = e.what();
+    }
+    CHECK(has(msg, "weapon.csv") && has(msg, "'nav_gian'"));
+}
+
+VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash of the order") {
+    const wp::WeaponLibrary a(data_weapons());
+    const wp::WeaponLibrary b(data_weapons());
+    CHECK(a.fingerprint() == b.fingerprint());
+    CHECK(a.fingerprint() != 0);
+    for (std::uint16_t i = 0; i < a.size(); ++i) {
+        CHECK(a[i].fingerprint == b[i].fingerprint);
+        CHECK(a[i].fingerprint ==
+              wp::fingerprint_of(wp::load_weapon_params(data_weapons() / a[i].codename)));
+    }
+}
+
+VIPER_TEST("weapons: changing any single value changes the fingerprint") {
+    const Scratch base;
+    const std::uint64_t reference = library_fingerprint(base.root);
+    int mutations = 0;
+
+    // Two alternative words per kind selector: one differs from any current word.
+    const std::vector<std::pair<std::string, std::pair<std::string, std::string>>> kinds = {
+        {"propulsion", {"none", "rocket"}},
+        {"guidance", {"none", "pronav"}},
+        {"seeker", {"none", "infrared"}},
+        {"fuze", {"impact", "proximity"}},
+        {"launch", {"eject", "rail"}}};
+
+    for (const char* codename : {"kestrel", "test_round"}) {
+        for (const auto& entry : fs::directory_iterator(base.root / codename)) {
+            const std::string file = entry.path().filename().string();
+            const std::vector<std::string> lines = lines_of([&] {
+                std::ifstream in(entry.path());
+                std::stringstream ss;
+                ss << in.rdbuf();
+                return ss.str();
+            }());
+            for (std::size_t i = 0; i < lines.size(); ++i) {
+                if (!is_data_line(lines, i)) {
+                    continue;
+                }
+                const std::vector<std::string> f = split(lines[i]);
+                // Columns changed one at a time: weapon.csv has the value
+                // (index 1) and, for selectors, the word (index 2); tables
+                // have the break point (0) and the value (1).
+                std::vector<std::pair<std::size_t, std::string>> changes;
+                if (file == "weapon.csv") {
+                    const std::string& key = f[0];
+                    bool is_kind = false;
+                    for (const auto& [k, alts] : kinds) {
+                        if (k == key) {
+                            is_kind = true;
+                            changes.emplace_back(2, f[2] == alts.first ? alts.second : alts.first);
+                        }
+                    }
+                    if (!is_kind) {
+                        const double v = std::stod(f[1]);
+                        const bool flag =
+                            key == "thrust_vectoring" || key == "gravity_compensation" ||
+                            key == "target_accel_term" || key == "radar_filter_without_clutter";
+                        const double nv = flag                         ? 1.0 - v
+                                          : key == "target_categories" ? v + 2.0
+                                                                       : v + 0.125;
+                        changes.emplace_back(1, number_text(nv));
+                    }
+                } else {
+                    changes.emplace_back(0, number_text(std::stod(f[0]) + 1e-4));
+                    changes.emplace_back(1, number_text(std::stod(f[1]) + 0.125));
+                }
+                for (const auto& [col, text] : changes) {
+                    // Fresh copy of the pristine files, one change.
+                    const Scratch m;
+                    std::vector<std::string> ls = lines;
+                    std::vector<std::string> g = f;
+                    g[col] = text;
+                    ls[i] = join(g);
+                    std::string out;
+                    for (const std::string& l : ls) {
+                        out += l + "\n";
+                    }
+                    std::ofstream(m.root / codename / file, std::ios::binary) << out;
+                    std::uint64_t fp = reference;
+                    try {
+                        fp = library_fingerprint(m.root);
+                    } catch (const std::exception& e) {
+                        CHECK_MSG(false, std::string(codename) + "/" + file + " line " +
+                                             std::to_string(i + 1) + ": " + e.what());
+                    }
+                    CHECK_MSG(fp != reference, std::string(codename) + "/" + file + " line " +
+                                                   std::to_string(i + 1) + " col " +
+                                                   std::to_string(col));
+                    ++mutations;
+                }
+            }
+        }
+    }
+    CHECK(mutations > 150);
+}
+
+VIPER_TEST("weapons: the library fingerprint depends on the codenames and their order") {
+    const Scratch s;
+    const std::uint64_t before = library_fingerprint(s.root);
+    fs::rename(s.root / "kestrel", s.root / "zeta");  // sorts after test_round now
+    const wp::WeaponLibrary lib(s.root);
+    CHECK(lib.fingerprint() != before);
+    CHECK(lib.find("zeta") == std::optional<std::uint16_t>{1});
+    CHECK(!lib.find("kestrel").has_value());
+}
+
+VIPER_TEST("weapons: WeaponsData is a Saved singleton with id 36 that round-trips") {
+    static_assert(wp::WeaponsData::kComponentId == 36);
+    static_assert(wp::WeaponsData::kPersistence == sim::Persistence::Saved);
+    const wp::WeaponLibrary lib(data_weapons());
+    WeaponWorld a(lib);
+    // ensure_ is idempotent: still one singleton.
+    const sim::Entity again = wp::ensure_weapons_data(a.world->ecs(), lib);
+    int n = 0;
+    a.world->ecs().each<wp::WeaponsData>([&](sim::Entity e, wp::WeaponsData&) {
+        ++n;
+        CHECK(e == again);
+    });
+    CHECK(n == 1);
+    CHECK(stored_fingerprint(*a.world) == lib.fingerprint());
+
+    const std::vector<std::uint8_t> bytes = sim::save_snapshot(*a.world);
+    WeaponWorld b(lib);
+    CHECK(wp::load_snapshot_checked(*b.world, bytes, lib).ok);
+    CHECK(stored_fingerprint(*b.world) == lib.fingerprint());
+    CHECK(b.world->state_hash() == a.world->state_hash());
+}
+
+VIPER_TEST("weapons: a snapshot saved with another library is refused and the world is kept") {
+    const wp::WeaponLibrary lib(data_weapons());
+    WeaponWorld a(lib);
+    const std::vector<std::uint8_t> bytes = sim::save_snapshot(*a.world);
+
+    const Scratch s;
+    s.replace("weapon.csv", "nav_gain,4,", "nav_gain,5,");
+    const wp::WeaponLibrary other(s.root);
+    CHECK(other.fingerprint() != lib.fingerprint());
+
+    WeaponWorld b(other);
+    const std::uint64_t hash_before = b.world->state_hash();
+    const sim::LoadResult r = wp::load_snapshot_checked(*b.world, bytes, other);
+    CHECK(!r.ok);
+    CHECK(has(r.error, "different weapon library"));
+    CHECK(stored_fingerprint(*b.world) == other.fingerprint());  // restored
+    CHECK(b.world->state_hash() == hash_before);
+
+    // A snapshot of a world without WeaponsData is refused too.
+    sim::World bare(5);
+    sim::register_engine_components(bare.ecs());
+    wp::register_components(bare.ecs());
+    const std::vector<std::uint8_t> bare_bytes = sim::save_snapshot(bare);
+    const sim::LoadResult r2 = wp::load_snapshot_checked(*b.world, bare_bytes, other);
+    CHECK(!r2.ok);
+    CHECK(has(r2.error, "no weapons data"));
+    CHECK(b.world->state_hash() == hash_before);
 }
