@@ -40,7 +40,18 @@ public:
         for (std::size_t r = 0; r < csv.rows.size(); ++r) {
             const std::string& key = csv.rows[r][kc];
             Entry e;
-            e.value = csv.number(r, vc);
+            // fm::parse_number names the file but not the key; re-report with
+            // the row's key and number so every scalar defect names both.
+            try {
+                e.value = csv.number(r, vc);
+            } catch (const std::runtime_error& err) {
+                std::string what = err.what();
+                const std::string prefix = file_.generic_string() + ": ";
+                if (what.rfind(prefix, 0) == 0) {
+                    what.erase(0, prefix.size());
+                }
+                fail(file_, key, "row " + std::to_string(r + 1) + ": " + what);
+            }
             if (!std::isfinite(e.value)) {
                 fail(file, key, "value is not finite");
             }

@@ -87,6 +87,12 @@ Flags (`thrust_vectoring`, `gravity_compensation`, `target_accel_term`,
 an integer 0..15, a bit mask over the `world::category` values (bit 0 air,
 1 ground, 2 decoy, 3 munition).
 
+`hardness_factor_i` multiplies the damage against a target of hardness
+class i (0 soft, 1 medium, 2 hard, 3 very hard); `category_factor_i`
+multiplies it against a target of category i in `world::category` order
+(0 air, 1 ground, 2 decoy, 3 munition). The fuze applies both
+(`docs/plans/W11-fuze-and-damage.md`).
+
 ### Kind selectors
 
 A selector is a row with `value` 0 and the lowercase word in the `unit`

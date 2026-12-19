@@ -153,6 +153,15 @@ VIPER_TEST("weapons: an unknown kind word names file and key") {
     CHECK(has(e, "heatseeker"));
 }
 
+VIPER_TEST("weapons: a kind selector with a non-zero value names the key") {
+    const Scratch s;
+    s.replace("weapon.csv", "seeker,0,infrared", "seeker,1,infrared");
+    const std::string e = error_of(s.dir());
+    CHECK(has(e, "weapon.csv"));
+    CHECK(has(e, "'seeker'"));
+    CHECK(has(e, "must have value 0"));
+}
+
 VIPER_TEST("weapons: a table axis that does not ascend names the file") {
     const Scratch s;
     s.replace("cd0_on.csv", "1.2,0.5", "0.9,0.5");
@@ -161,6 +170,13 @@ VIPER_TEST("weapons: a table axis that does not ascend names the file") {
     CHECK(has(e, "not ascending"));
 }
 
+// `nan`, `inf` and `-inf` are outside the standard from_chars grammar, so
+// whether the loader's "value is not finite" guard or fm::parse_number's
+// "not a number" fires depends on the platform parser: libstdc++ and libc++
+// accept the literals (the strict "not finite" expectation, which is what
+// the Linux CI toolchains hit), a strict parser rejects the literal first.
+// The oracle must not depend on that parser extension, so it accepts either
+// message; both name the file, and the key is always wrapped in by Scalars.
 VIPER_TEST("weapons: a non-finite scalar names file and key") {
     for (const char* bad : {"nan", "inf", "-inf"}) {
         const Scratch s;
@@ -168,16 +184,19 @@ VIPER_TEST("weapons: a non-finite scalar names file and key") {
         const std::string e = error_of(s.dir());
         CHECK(has(e, "weapon.csv"));
         CHECK(has(e, "'nav_gain'"));
-        CHECK(has(e, "not finite"));
+        CHECK(has(e, "not finite") || has(e, "not a number"));
     }
 }
 
+// Same parser-extension caveat as the scalar case above: a strict from_chars
+// rejects "nan" before the table loader's isfinite guard, so accept either
+// message. Both name the file.
 VIPER_TEST("weapons: a non-finite table value names the file") {
     const Scratch s;
     s.replace("thrust.csv", "0,12000", "0,nan");
     const std::string e = error_of(s.dir());
     CHECK(has(e, "thrust.csv"));
-    CHECK(has(e, "not finite"));
+    CHECK(has(e, "not finite") || has(e, "not a number"));
 }
 
 VIPER_TEST("weapons: a missing table file names the file") {
@@ -198,6 +217,17 @@ VIPER_TEST("weapons: a duplicate key and a bad flag name the key") {
         s.replace("weapon.csv", "gravity_compensation,1", "gravity_compensation,2");
         const std::string e = error_of(s.dir());
         CHECK(has(e, "'gravity_compensation'") && has(e, "weapon.csv"));
+    }
+}
+
+VIPER_TEST("weapons: target_categories out of range names the key") {
+    for (const char* bad : {"16", "-1", "1.5"}) {
+        const Scratch s;
+        s.replace("weapon.csv", "target_categories,1", std::string("target_categories,") + bad);
+        const std::string e = error_of(s.dir());
+        CHECK(has(e, "weapon.csv"));
+        CHECK(has(e, "'target_categories'"));
+        CHECK(has(e, "0 to 15"));
     }
 }
 
@@ -228,4 +258,24 @@ VIPER_TEST("weapons: a table shared from another codename") {
     fs::remove(path.dir() / "cd0_on.csv");
     path.write("weapon.csv", path.read("weapon.csv") + "cd0_on_from,0,../x,,tuning,invented\n");
     CHECK(has(error_of(path.dir()), "'cd0_on_from'"));
+}
+
+VIPER_TEST("weapons: shared-table codename guards name the key") {
+    {
+        const Scratch s;  // empty codename
+        s.write("weapon.csv", s.read("weapon.csv") + "cd0_on_from,0,,,tuning,invented for Viper\n");
+        const std::string e = error_of(s.dir());
+        CHECK(has(e, "weapon.csv"));
+        CHECK(has(e, "'cd0_on_from'"));
+        CHECK(has(e, "not a codename"));
+    }
+    {
+        const Scratch s;  // non-zero value
+        s.write("weapon.csv",
+                s.read("weapon.csv") + "cd0_on_from,5,x,,tuning,invented for Viper\n");
+        const std::string e = error_of(s.dir());
+        CHECK(has(e, "weapon.csv"));
+        CHECK(has(e, "'cd0_on_from'"));
+        CHECK(has(e, "value must be 0"));
+    }
 }
