@@ -180,7 +180,7 @@ double BanditData::thrust(double throttle, double density, double mach) const no
 // --- vehicle ------------------------------------------------------------------
 
 BanditType::BanditType(sim::World& world, const sim::Vehicles& vehicles,
-                       const FlightEnvironment& env, const BanditData& data)
+                       const world::Environment& env, const BanditData& data)
     : vehicles_(vehicles), env_(env), data_(data) {
     world.ecs().register_component<Bandit>();
     world.ecs().register_component<BanditAi>();
@@ -228,7 +228,7 @@ bool BanditType::destroy(sim::World& world, sim::SimId id) {
 void BanditType::step(sim::World& world) {
     const BanditData& d = data_;
     const double dt = sim::kTickSeconds;
-    const sim::Ground& ground = env_.surface();
+    const sim::Ground& ground = env_.ground();
     world.ecs().each<Bandit, BanditAi>([&](sim::Entity, Bandit& b, const BanditAi& ai) {
         if (b.status != BanditStatus::Flying) {
             return;
@@ -236,8 +236,8 @@ void BanditType::step(sim::World& world) {
         const Local l = local_at(b.ecef);
         const double speed = std::max(sim::norm(b.velocity), 1.0);
         const sim::Vec3 v = b.velocity / speed;
-        const fm::Air air =
-            fm::isa(l.height - env_.atm.geoid_undulation, env_.atm.delta_temperature);
+        const fm::Air air = fm::isa(l.height - env_.atmosphere().geoid_undulation,
+                                    env_.atmosphere().delta_temperature);
         const double q = std::max(0.5 * air.density * speed * speed, 1.0);
         const double mach = speed / air.sound_speed;
         const double qs = q * d.wing_area;
@@ -303,7 +303,7 @@ void BanditType::collect(const sim::World& world, std::vector<sim::VehicleState>
 
 void BanditType::think(sim::World& world) const {
     const BanditData& d = data_;
-    const sim::Ground& ground = env_.surface();
+    const sim::Ground& ground = env_.ground();
     const std::vector<sim::VehicleState> states = vehicles_.states(world);
     const double now = sim::seconds(world.tick());
 

@@ -4,6 +4,7 @@ add_executable(viper_unit_tests
   unit/test_acceptance.cpp
   unit/test_asset.cpp
   unit/test_audio.cpp
+  unit/test_combat_world.cpp
   unit/test_core.cpp
   unit/test_displays.cpp
   unit/test_ecs.cpp
@@ -23,7 +24,7 @@ add_executable(viper_unit_tests
   unit/test_vehicle.cpp
   unit/test_world.cpp)
 target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::asset viper::input
-  viper::flight viper::avionics viper::fight viper::hud viper::displays viper::testbed viper::platform viper::audio viper::sound)
+  viper::session viper::flight viper::avionics viper::fight viper::hud viper::displays viper::testbed viper::platform viper::audio viper::sound)
 target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data"
   VIPER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 viper_target(viper_unit_tests)
@@ -104,6 +105,8 @@ if(Python3_FOUND)
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/check_fm_provenance.py ${PROJECT_SOURCE_DIR}/data/fm)
   add_test(NAME weapons_provenance
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/check_fm_provenance.py ${PROJECT_SOURCE_DIR}/data/weapons)
+  add_test(NAME world_provenance
+    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/check_fm_provenance.py ${PROJECT_SOURCE_DIR}/data/world)
 endif()
 
 # --- Flight-model validation against public anchors ----------------------------
@@ -159,7 +162,7 @@ endif()
 # A robot pilot takes off from Nellis 03L and lands on it through the same
 # commands the HOTAS sends, over the committed Nellis test theatre.
 add_executable(viper_robot_pilot flight/robot_pilot.cpp)
-target_link_libraries(viper_robot_pilot PRIVATE viper::flight viper::terrain viper::sim)
+target_link_libraries(viper_robot_pilot PRIVATE viper::session viper::flight viper::terrain viper::sim)
 target_compile_definitions(viper_robot_pilot PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
 viper_target(viper_robot_pilot)
 add_test(NAME robot_pilot_nellis

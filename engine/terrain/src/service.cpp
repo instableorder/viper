@@ -446,6 +446,25 @@ bool EnvironmentService::line_of_sight(const Vec3& a, const Vec3& b) const {
     return !raycast(a, d, len).hit;
 }
 
+sim::SurfaceKind EnvironmentService::surface_kind(const Vec3& ecef) const {
+    const geo::Geodetic g = geo::to_geodetic(ecef);
+    switch (ground(g.latitude, g.longitude).material) {
+        case Material::Water:
+        case Material::Wetland: return sim::SurfaceKind::Water;
+        case Material::Runway:
+        case Material::Paved: return sim::SurfaceKind::Paved;
+        case Material::Built: return sim::SurfaceKind::Urban;
+        case Material::Bare: return sim::SurfaceKind::Bare;
+        case Material::Shrub:
+        case Material::Grass:
+        case Material::Crop:
+        case Material::Trees: return sim::SurfaceKind::Vegetation;
+        case Material::Snow: return sim::SurfaceKind::Snow;
+        case Material::Unknown: break;
+    }
+    return sim::SurfaceKind::Unknown;
+}
+
 void EnvironmentService::prefetch(sim::Angle latitude, sim::Angle longitude,
                                   double radius_m) const {
     const double lat = latitude.si() * kRadToDeg;

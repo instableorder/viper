@@ -33,7 +33,7 @@ Fight::Fight(sim::World& world, flight::Flight& flight, const std::filesystem::p
     bandits_ = &flight.vehicles().add(
         std::make_unique<flight::BanditType>(world, flight.vehicles(), flight.environment(), data));
     radar_ = std::make_unique<avionics::Radar>(world, flight.vehicles());
-    radar_->use_ground(&flight.environment().surface());
+    radar_->use_ground(&flight.environment().ground());
 }
 
 Fight::~Fight() = default;

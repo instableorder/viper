@@ -10,6 +10,7 @@
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/vehicle.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/world/environment.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -37,7 +38,7 @@ const fl::BanditData& data() {
 
 struct BanditWorld {
     std::unique_ptr<sim::World> world;
-    fl::FlightEnvironment env;
+    viper::world::Environment env;
     std::unique_ptr<sim::Vehicles> vehicles;
     fl::BanditType* bandits = nullptr;
 

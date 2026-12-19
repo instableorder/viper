@@ -9,8 +9,11 @@
 #include <viper/core/dmath.hpp>
 #include <viper/sim/vec.hpp>
 
+#include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <optional>
+#include <string_view>
 
 namespace viper::sim {
 
@@ -24,6 +27,26 @@ namespace viper::sim {
     const std::int64_t jdn = day + (153 * m + 2) / 5 + 365 * y + y / 4 - y / 100 + y / 400 - 32045;
     // jdn starts at noon; J2000.0 is JD 2451545.0.
     return static_cast<double>(jdn - 2451545) + (hours - 12.0) / 24.0;
+}
+
+// Days since J2000.0 parsed from "YYYY-MM-DDTHH:MM" (UTC; a space may stand
+// for the T); nullopt if malformed.
+[[nodiscard]] inline std::optional<double> parse_utc_days(std::string_view t) noexcept {
+    const auto number = [](std::string_view s, int& out) {
+        const auto r = std::from_chars(s.data(), s.data() + s.size(), out);
+        return r.ec == std::errc{} && r.ptr == s.data() + s.size();
+    };
+    if (t.size() != 16 || t[4] != '-' || t[7] != '-' || (t[10] != 'T' && t[10] != ' ') ||
+        t[13] != ':') {
+        return std::nullopt;
+    }
+    int y = 0, mo = 0, d = 0, h = 0, mi = 0;
+    if (!number(t.substr(0, 4), y) || !number(t.substr(5, 2), mo) || !number(t.substr(8, 2), d) ||
+        !number(t.substr(11, 2), h) || !number(t.substr(14, 2), mi) || mo < 1 || mo > 12 || d < 1 ||
+        d > 31 || h < 0 || h > 23 || mi < 0 || mi > 59) {
+        return std::nullopt;
+    }
+    return days_since_j2000(y, mo, d, h + mi / 60.0);
 }
 
 // Unit vector from the Earth's centre to the sun, in ECEF axes.

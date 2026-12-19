@@ -86,7 +86,7 @@ enum class BanditPhase : std::uint8_t {
 };
 
 struct Bandit {
-    static constexpr sim::ComponentId kComponentId = 18;
+    static constexpr sim::ComponentId kComponentId = 52;  // world/ids.hpp: ai 52-55
     static constexpr std::string_view kComponentName = "flight.Bandit";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
     static constexpr std::uint32_t kVersion = 1;
@@ -116,7 +116,7 @@ struct Bandit {
 };
 
 struct BanditAi {
-    static constexpr sim::ComponentId kComponentId = 19;
+    static constexpr sim::ComponentId kComponentId = 53;
     static constexpr std::string_view kComponentName = "flight.BanditAi";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
     static constexpr std::uint32_t kVersion = 1;
@@ -162,7 +162,7 @@ class BanditType final : public sim::VehicleType {
 public:
     // Registers the components and the "bandit.ai" Tactical system. The
     // vehicles and the environment must outlive this object.
-    BanditType(sim::World& world, const sim::Vehicles& vehicles, const FlightEnvironment& env,
+    BanditType(sim::World& world, const sim::Vehicles& vehicles, const world::Environment& env,
                const BanditData& data);
 
     [[nodiscard]] std::string_view name() const noexcept override { return "bandit"; }
@@ -182,7 +182,7 @@ private:
     void think(sim::World& world) const;
 
     const sim::Vehicles& vehicles_;
-    const FlightEnvironment& env_;
+    const world::Environment& env_;
     BanditData data_;
 };
 

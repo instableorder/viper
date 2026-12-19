@@ -118,7 +118,7 @@ enum class RadarMode : std::uint8_t { Off = 0, Search = 1, Acquire = 2, Track = 
 
 // The radar's saved state (one entity per radar).
 struct RadarState {
-    static constexpr sim::ComponentId kComponentId = 24;
+    static constexpr sim::ComponentId kComponentId = 48;  // world/ids.hpp: avionics 48-51
     static constexpr std::string_view kComponentName = "avionics.RadarState";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
     static constexpr std::uint32_t kVersion = 2;  // 2: lock (S11b)

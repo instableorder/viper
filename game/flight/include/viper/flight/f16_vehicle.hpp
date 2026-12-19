@@ -7,6 +7,10 @@
 // then the whole flight-model state saved into FmState. State out: the jet's
 // pose, kind kind::kF16.
 //
+// The jet's entity also carries the shared world components (viper/world/
+// components.hpp): Kinematics after every step, Signature with the engine and
+// skin heat from data/world.
+//
 // One F-16 per world for now: the flight-model object holds the dynamic
 // state of a single jet between ticks. spawn() refuses a second one.
 #pragma once
@@ -16,6 +20,7 @@
 #include <viper/sim/ecs.hpp>
 #include <viper/sim/tunables.hpp>
 #include <viper/sim/vehicle.hpp>
+#include <viper/world/components.hpp>
 
 #include <filesystem>
 #include <memory>
@@ -28,8 +33,8 @@ namespace viper::flight {
 class F16Vehicle final : public sim::VehicleType {
 public:
     // Registers the F-16 components and its tunables. The environment must
-    // outlive this object.
-    F16Vehicle(sim::World& world, const std::filesystem::path& fm_dir, FlightEnvironment& env);
+    // outlive this object. data_dir holds fm/ and world/.
+    F16Vehicle(sim::World& world, const std::filesystem::path& data_dir, world::Environment& env);
     ~F16Vehicle() override;
     F16Vehicle(const F16Vehicle&) = delete;
     F16Vehicle& operator=(const F16Vehicle&) = delete;
@@ -53,8 +58,12 @@ public:
 private:
     struct Tunings;
 
+    // Write the jet's pose and heat into its shared world components;
+    // `first`: no earlier velocity to estimate the acceleration from.
+    void publish(world::Kinematics& k, world::Signature& sig, bool first) const;
+
     std::unique_ptr<fm::F16> jet_;
-    FlightEnvironment& env_;
+    world::Environment& env_;
     std::unique_ptr<Tunings> tunings_;
 };
 

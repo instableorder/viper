@@ -71,7 +71,9 @@ public:
                                  double max_distance) const;
     // True if the straight segment between two ECEF points clears the
     // terrain (no curvature bending: sensors add refraction on top, DR-03).
-    [[nodiscard]] bool line_of_sight(const Vec3& a, const Vec3& b) const;
+    [[nodiscard]] bool line_of_sight(const Vec3& a, const Vec3& b) const override;
+    // The material under an ECEF point, as the sim's coarser surface kind.
+    [[nodiscard]] sim::SurfaceKind surface_kind(const Vec3& ecef) const override;
 
     // Load every sim tile within radius_m of a point (saves time, changes no
     // result).

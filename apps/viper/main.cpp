@@ -34,7 +34,8 @@
 //     --theatre DIR        baked theatre (default: $VIPER_THEATRE, else
 //                          <cache dir>/out/nevada if baked, else data/terrain/nellis-test)
 //     --no-terrain         no terrain: flat ground for the jet, sky only
-//     --utc YYYY-MM-DDTHH:MM   date and time for the sun (default 2026-10-15T18:30)
+//     --utc YYYY-MM-DDTHH:MM   sim date and time at tick 0, UTC: the sun and the sensors
+//                          (default 2026-10-15T18:30; --date is the same)
 //     --air LAT,LON,FT,HDG,KT  start in the air (trimmed, gear up) instead of the runway
 //     --wind FROM,KT           steady wind: true direction it blows from, knots
 //     --loadout S1,...,S9      external stores on stations 1 to 9: - (nothing),
@@ -120,6 +121,7 @@
 #include <viper/platform/sim_thread.hpp>
 #include <viper/platform/window.hpp>
 #include <viper/render/renderer.hpp>
+#include <viper/session/session.hpp>
 #include <viper/sim/console.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/presentation.hpp>
@@ -132,6 +134,7 @@
 #include <viper/terrain/theatre.hpp>
 #include <viper/testbed/testbed.hpp>
 #include <viper/ui/ui.hpp>
+#include <viper/world/components.hpp>
 #include <viper/xr/xr.hpp>
 
 #include <RmlUi/Core/ElementDocument.h>
@@ -163,6 +166,7 @@ namespace platform = viper::platform;
 namespace render = viper::render;
 namespace testbed = viper::testbed;
 namespace flight = viper::flight;
+namespace session = viper::session;
 namespace input = viper::input;
 using viper::core::LogLevel;
 
@@ -184,7 +188,7 @@ struct Options {
     // Rendering.
     std::string theatre;
     bool no_terrain = false;
-    double utc_days = viper::sim::days_since_j2000(2026, 10, 15, 18.5);
+    double utc_days = viper::world::kDefaultEpochDays;
     std::optional<std::array<double, 5>> air;
     std::array<double, 2> wind{};                                  // from (deg true), knots
     std::array<viper::fm::Store, viper::fm::kStations> loadout{};  // stations 1 to 9
@@ -293,7 +297,7 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.theatre = value();
         } else if (a == "--no-terrain") {
             o.no_terrain = true;
-        } else if (a == "--utc") {
+        } else if (a == "--utc" || a == "--date") {
             const auto d = viper::app::parse_utc(value());
             ok = d.has_value();
             o.utc_days = d.value_or(o.utc_days);
@@ -574,7 +578,7 @@ void acmi_objects(flight::AcmiWriter& acmi, const flight::Flight& game, const si
             continue;
         }
         acmi.object({.id = v.id.value, .ecef = v.ecef, .attitude = v.attitude},
-                    game.environment().atm.geoid_undulation);
+                    game.environment().atmosphere().geoid_undulation);
         now.insert(v.id.value);
     }
     for (const std::uint64_t id : seen) {
@@ -590,6 +594,7 @@ void acmi_objects(flight::AcmiWriter& acmi, const flight::Flight& game, const si
 // in the air with --air.
 flight::Spawn spawn_point(const Options& o, const viper::terrain::EnvironmentService* env) {
     flight::Spawn s;
+    s.epoch_days = o.utc_days;
     s.wind_from_deg = o.wind[0];
     s.wind_kt = o.wind[1];
     s.loadout = o.loadout;
@@ -664,9 +669,12 @@ int main(int argc, char** argv) {
     }
 
     sim::World world{o.seed};
-    std::unique_ptr<flight::Flight> game;
+    // The jet's ground is set below (use_ground), once the theatre is known.
+    std::unique_ptr<session::Session> combat;
+    flight::Flight* game = nullptr;
     if (!o.testbed) {
-        game = std::make_unique<flight::Flight>(world, o.data_dir);
+        combat = std::make_unique<session::Session>(world, o.data_dir, nullptr);
+        game = &combat->flight;
     }
     const flight::Spawn spawn = spawn_point(o, environment.get());
     if (game && environment) {
@@ -891,7 +899,8 @@ int main(int argc, char** argv) {
     std::set<std::uint64_t> acmi_seen;  // ACMI objects in the last sample
     const sim::Tick acmi_start = world.tick();
     if (game && !o.acmi.empty()) {
-        acmi = std::make_unique<flight::AcmiWriter>(o.acmi, "Viper flight", iso_utc(o.utc_days));
+        acmi = std::make_unique<flight::AcmiWriter>(o.acmi, "Viper flight",
+                                                    iso_utc(game->view(world).sim_days));
         if (!acmi->ok()) {
             VIPER_LOG_ERROR("app", "cannot write {}", o.acmi);
             acmi.reset();
@@ -1009,7 +1018,6 @@ int main(int argc, char** argv) {
     settings.render_scale = o.render_scale;
     settings.msaa = o.msaa;
     settings.debug_view = o.debug_view;
-    double utc_days = o.utc_days;
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;
     if (cockpit_eye) {
@@ -1096,27 +1104,40 @@ int main(int argc, char** argv) {
                 "render view final|depth|velocity|luminance, render passes, "
                 "render mirror on|off");
         });
-    console.add_command("time", "time YYYY-MM-DDTHH:MM or HH:MM: UTC date/time for the sun",
-                        [&](std::span<const std::string_view> args, sim::Console::Output& out) {
-                            if (args.size() == 1 && args[0].size() == 5) {
-                                const auto d =
-                                    viper::app::parse_utc(std::format("2026-10-15T{}", args[0]));
-                                if (d) {
-                                    // Keep the date, change the time of day.
-                                    utc_days = std::floor(utc_days - 0.5) + 0.5 +
-                                               (*d - (std::floor(*d - 0.5) + 0.5));
-                                    out.push_back(std::format("time {} UTC", args[0]));
-                                    return;
-                                }
-                            } else if (args.size() == 1) {
-                                if (const auto d = viper::app::parse_utc(args[0])) {
-                                    utc_days = *d;
-                                    out.push_back(std::format("time {} UTC", args[0]));
-                                    return;
-                                }
-                            }
-                            out.emplace_back("usage: time HH:MM or time YYYY-MM-DDTHH:MM (UTC)");
-                        });
+    console.add_command(
+        "time", "time YYYY-MM-DDTHH:MM or HH:MM: set the sim date and time (UTC), for the sun",
+        [&](std::span<const std::string_view> args, sim::Console::Output& out) {
+            if (!game) {
+                out.emplace_back("no clock in the testbed world");
+                return;
+            }
+            // The sim date now; the command changes the clock's epoch so that
+            // the date at the tick it applies on is the wanted one. It is a sim command:
+            // recorded, and a replay shows the same sky.
+            const double now = game->view(world).sim_days;
+            std::optional<double> want;
+            if (args.size() == 1 && args[0].size() == 5) {
+                // Keep the date, change the time of day.
+                if (const auto d = viper::app::parse_utc(std::format("2026-10-15T{}", args[0]))) {
+                    want = std::floor(now - 0.5) + 0.5 + (*d - (std::floor(*d - 0.5) + 0.5));
+                }
+            } else if (args.size() == 1) {
+                want = viper::app::parse_utc(args[0]);
+            }
+            if (!want) {
+                out.emplace_back("usage: time HH:MM or time YYYY-MM-DDTHH:MM (UTC)");
+                return;
+            }
+            const double epoch = *want - viper::world::sim_days(0.0, world.tick());
+            if (world.submit({.tick = world.tick(),
+                              .type = viper::world::command::kSetEpoch,
+                              .target = 0,
+                              .value = epoch})) {
+                out.push_back(std::format("time {} UTC", args[0]));
+            } else {
+                out.emplace_back("cannot set the time now");
+            }
+        });
 
     render::DebugUi ui{console, session.ring()};
     platform::RunProfiler profiler{5.0};
@@ -1563,8 +1584,15 @@ int main(int argc, char** argv) {
             if (draw_scene) {
                 view.build(game ? jet_now.player : flight::JetView{}, aspect, scene,
                            vr_draw ? &xr_frame->eyes : nullptr);
-                scene.sun_dir = sim::sun_direction_ecef(utc_days);
-                viper::app::build_displays(utc_days + sim::seconds(tick) / 86400.0, scene);
+                // One source of time: the sim date published with the jet (the
+                // testbed has no clock: its date is the --utc option).
+                scene.sun_dir =
+                    sim::sun_direction_ecef(game ? jet_now.player.sim_days : o.utc_days);
+                // The displays' clock: the world's date, or --utc plus the
+                // elapsed time in the testbed.
+                viper::app::build_displays(
+                    game ? jet_now.player.sim_days : o.utc_days + sim::seconds(tick) / 86400.0,
+                    scene);
                 scene.settings = settings;
                 scene.models.clear();
                 scene.cockpit_placeholder = !cockpit_model;
