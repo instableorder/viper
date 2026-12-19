@@ -87,25 +87,31 @@ endforeach()
 function(_viper_make_flags name contract)
   add_library(${name} INTERFACE)
   if(VIPER_COMPILER STREQUAL "clang-cl")
-    # clang-cl forwards a gcc-style option to clang as /clang:<option>; ccache
-    # rejects that spelling (every call bypasses the cache), but takes the
-    # plain one. With a ccache launcher use the plain spelling; the
-    # determinism test and the drift test (tests/determinism) prove that the
-    # contraction really is off and that the drift build really is not.
+    # clang-cl takes a gcc-style option as /clang:<option>, which ccache
+    # rejects (every call then bypasses the cache); the plain spelling is an
+    # error for -ffp-contract and -fno-fast-math. With a ccache launcher the
+    # contraction option goes to the compiler proper with -Xclang instead, and
+    # -fno-fast-math is left out: /fp:precise already means no fast-math.
+    # Either way the determinism test and the drift test (tests/determinism)
+    # prove that contraction is off here and on in the drift build.
     if(CMAKE_CXX_COMPILER_LAUNCHER MATCHES "ccache")
-      set(_p "")
+      set(_contract "SHELL:-Xclang -ffp-contract=${contract}")
+      set(_fast_math "")
+      set(_arch "-march=x86-64-v3")
     else()
-      set(_p "/clang:")
+      set(_contract "/clang:-ffp-contract=${contract}")
+      set(_fast_math "/clang:-fno-fast-math")
+      set(_arch "/clang:-march=x86-64-v3")
     endif()
     target_compile_options(${name} INTERFACE
       /fp:precise                        # IEEE semantics, no reassociation
-      ${_p}-ffp-contract=${contract}     # /fp:precise alone lets clang-cl contract to FMA
+      ${_contract}                       # /fp:precise alone lets clang-cl contract to FMA
       # Overriding the contraction part of /fp:precise is the point; the
       # Visual Studio generator always adds /fp:precise, so silence that note.
       -Wno-overriding-option             # plain form: the driver reads diagnostics before expanding /clang:
-      ${_p}-fno-fast-math
+      ${_fast_math}
       /arch:AVX2                         # x86-64-v3 baseline
-      ${_p}-march=x86-64-v3
+      ${_arch}
       /W4
       /permissive-
       /utf-8
