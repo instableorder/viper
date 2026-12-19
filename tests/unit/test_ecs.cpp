@@ -323,8 +323,8 @@ VIPER_TEST("registry: rollback restores every edited record across tables") {
 }
 
 // A second component on a taken id is a conflict; the same component again is
-// not. register_component aborts on a conflict in every build type, so the
-// check is tested through the function it calls.
+// not. register_component aborts on a conflict in every build type; that
+// wiring is covered by the ecs_dup_id_abort CTest, this checks the predicate.
 VIPER_TEST("ecs: a duplicate component id is detected, re-registering is not") {
     Ecs ecs;
     ecs.register_component<A>();

@@ -37,6 +37,16 @@ if(TARGET viper::render)
 endif()
 add_test(NAME unit COMMAND viper_unit_tests)
 
+# Ecs::register_component must abort on a duplicate id in every build type (not
+# an assert). The helper registers two components on one id; the test passes
+# only if it dies with the diagnostic.
+add_executable(viper_ecs_dup_id_abort unit/ecs_dup_id_abort.cpp)
+target_link_libraries(viper_ecs_dup_id_abort PRIVATE viper::sim)
+viper_target(viper_ecs_dup_id_abort)
+add_test(NAME ecs_dup_id_abort COMMAND viper_ecs_dup_id_abort)
+set_tests_properties(ecs_dup_id_abort PROPERTIES PASS_REGULAR_EXPRESSION "used twice"
+  FAIL_REGULAR_EXPRESSION "NOT ABORTED")
+
 # --- Determinism replay ------------------------------------------------------
 add_executable(viper_det_replay determinism/det_replay.cpp)
 target_link_libraries(viper_det_replay PRIVATE viper::testbed)

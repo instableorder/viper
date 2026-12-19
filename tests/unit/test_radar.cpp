@@ -117,7 +117,7 @@ sim::geo::NedFrame ref_frame() {
 Glider make_glider(const Place& p) {
     const sim::geo::NedFrame n = ref_frame();
     const sim::Vec3 origin =
-        sim::geo::to_ecef({sim::radians(kLat * kDeg), sim::radians(kLon* kDeg), sim::metres(0.0)});
+        sim::geo::to_ecef({sim::radians(kLat * kDeg), sim::radians(kLon * kDeg), sim::metres(0.0)});
     // Position: offsets along the reference frame, then lifted to the altitude.
     sim::Vec3 ground = origin + n.north * p.north + n.east * p.east;
     sim::geo::Geodetic g = sim::geo::to_geodetic(ground);
