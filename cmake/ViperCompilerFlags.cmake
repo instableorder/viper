@@ -37,6 +37,20 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION
   message(FATAL_ERROR "Viper needs Clang 17 or newer (found ${CMAKE_CXX_COMPILER_VERSION}).")
 endif()
 
+# --- ccache with clang-cl -----------------------------------------------------
+# For clang-cl under Ninja, CMake tracks header dependencies with gcc-style
+# depfiles (-clang:-MD -clang:-MT -clang:-MF), which ccache rejects as an
+# unsupported compiler option: every call bypassed the cache. With a ccache
+# launcher, track them with cl-style /showIncludes instead, which ccache
+# handles and CMake supports for this compiler.
+if(VIPER_COMPILER STREQUAL "clang-cl" AND CMAKE_GENERATOR MATCHES "Ninja"
+   AND CMAKE_CXX_COMPILER_LAUNCHER MATCHES "ccache")
+  foreach(_lang C CXX)
+    set(CMAKE_DEPFILE_FLAGS_${_lang} "/showIncludes")
+    set(CMAKE_${_lang}_DEPFILE_FORMAT msvc)
+  endforeach()
+endif()
+
 # --- Architecture ----------------------------------------------------------
 string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _viper_arch)
 if(_viper_arch MATCHES "^(x86_64|amd64|x64)$")
