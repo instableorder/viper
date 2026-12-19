@@ -1,5 +1,8 @@
 #include <viper/flight/acmi.hpp>
+#include <viper/sim/geo.hpp>
 
+#include <algorithm>
+#include <cinttypes>
 #include <cmath>
 
 namespace viper::flight {
@@ -74,9 +77,41 @@ void AcmiWriter::frame(double seconds, const JetView& v, double agl_m, const Acm
                          ",LockedTargetAzimuth=%.2f,LockedTargetElevation=%.2f,"
                          "LockedTargetRange=%.0f",
                          radar->locked_azimuth, radar->locked_elevation, radar->locked_range);
+            if (radar->locked_object != 0) {
+                std::fprintf(file_, ",LockedTarget=%" PRIx64, object_id(radar->locked_object));
+            }
         }
     }
     std::fputc('\n', file_);
+}
+
+void AcmiWriter::object(const AcmiObject& o, double undulation) {
+    if (file_ == nullptr) {
+        return;
+    }
+    const sim::geo::Geodetic g = sim::geo::to_geodetic(o.ecef);
+    const sim::geo::NedFrame n = sim::geo::ned_frame(g.latitude, g.longitude);
+    const sim::Vec3 x = sim::rotate(o.attitude, {1.0, 0.0, 0.0});
+    const sim::Vec3 y = sim::rotate(o.attitude, {0.0, 1.0, 0.0});
+    const sim::Vec3 z = sim::rotate(o.attitude, {0.0, 0.0, 1.0});
+    const double heading = std::atan2(sim::dot(x, n.east), sim::dot(x, n.north)) * kDeg;
+    const double pitch = std::asin(std::clamp(-sim::dot(x, n.down), -1.0, 1.0)) * kDeg;
+    const double roll = std::atan2(sim::dot(y, n.down), sim::dot(z, n.down)) * kDeg;
+    std::fprintf(file_, "%" PRIx64 ",T=%.7f|%.7f|%.2f|%.2f|%.2f|%.2f", object_id(o.id),
+                 g.longitude.si() * kDeg, g.latitude.si() * kDeg, g.height.si() - undulation, roll,
+                 pitch, std::fmod(heading + 360.0, 360.0));
+    if (seen_.insert(o.id).second) {
+        std::fprintf(file_, ",Type=%s,Name=%s,Coalition=%s,Color=%s", o.type, o.name, o.coalition,
+                     o.color);
+    }
+    std::fputc('\n', file_);
+}
+
+void AcmiWriter::remove(std::uint64_t id) {
+    if (file_ == nullptr || seen_.erase(id) == 0) {
+        return;
+    }
+    std::fprintf(file_, "-%" PRIx64 "\n", object_id(id));
 }
 
 }  // namespace viper::flight

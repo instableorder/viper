@@ -161,6 +161,7 @@ struct Spawn {
 // Entity kinds in the published presentation list (sim::EntityPose::kind).
 namespace kind {
 inline constexpr std::uint32_t kF16 = 1;
+inline constexpr std::uint32_t kBandit = 2;  // the L1 AI fighter (bandit.hpp)
 }  // namespace kind
 
 // What the HUD and overlay read about the jet (presentation, DR-02).
@@ -226,6 +227,10 @@ public:
     [[nodiscard]] JetView view(const sim::World& world) const;
     [[nodiscard]] std::vector<sim::EntityPose> entities(const sim::World& world) const;
     [[nodiscard]] const fm::F16& jet() const noexcept;
+
+    // What the vehicles fly through, for vehicle types added later (setup).
+    [[nodiscard]] FlightEnvironment& environment() noexcept { return env_; }
+    [[nodiscard]] const FlightEnvironment& environment() const noexcept { return env_; }
 
     // The vehicle types of this world, for adding more (setup only).
     [[nodiscard]] sim::Vehicles& vehicles() noexcept { return *vehicles_; }
