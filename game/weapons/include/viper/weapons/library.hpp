@@ -69,7 +69,10 @@ sim::Entity ensure_weapons_data(sim::Ecs& ecs, const WeaponLibrary& library);
 // load_snapshot (sim/snapshot.hpp) that also refuses a snapshot saved with a
 // different weapon library: the snapshot's WeaponsData must exist and carry
 // library.fingerprint(). On refusal (or any load error) the world is put back
-// as it was before the call and the result has ok == false.
+// as it was before the call and the result has ok == false. An exception from
+// the snapshot machinery is reported as a load error the same way, after the
+// restore; if the restore itself fails, the process aborts, because the world
+// can no longer be trusted.
 [[nodiscard]] sim::LoadResult load_snapshot_checked(sim::World& world,
                                                     std::span<const std::uint8_t> bytes,
                                                     const WeaponLibrary& library);

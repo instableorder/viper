@@ -2,6 +2,7 @@
 // numbers in their files, and every defect is an error naming file and key.
 #include "test_harness.hpp"
 
+#include <viper/core/hash.hpp>
 #include <viper/sim/components.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
@@ -10,6 +11,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -445,6 +447,21 @@ VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash 
     }
 }
 
+// The plan's cross-platform acceptance criterion: the library fingerprint is
+// equal on both golden platforms. Nothing in the hash is platform-dependent
+// by construction (StateHasher hashes integers little-endian and doubles by
+// their IEEE bits; the loader parses with from_chars, which is locale
+// independent), but the only way to test that is to pin the value: this
+// constant is the fingerprint of the shipped data/weapons library. Re-record
+// it in the same pull request when the weapon data changes, the same
+// discipline as the determinism goldens (CONTRIBUTING.md); a platform that
+// hashes differently fails here instead of silently breaking cross-platform
+// snapshot refusal.
+VIPER_TEST("weapons: the shipped library fingerprint is the pinned cross-platform value") {
+    const wp::WeaponLibrary lib(data_weapons());
+    CHECK(lib.fingerprint() == 0xf79a840bffe88509ULL);
+}
+
 VIPER_TEST("weapons: changing any single value changes the fingerprint") {
     const Scratch base;
     const std::uint64_t reference = library_fingerprint(base.root);
@@ -588,4 +605,56 @@ VIPER_TEST("weapons: a snapshot saved with another library is refused and the wo
     CHECK(!r2.ok);
     CHECK(has(r2.error, "no weapons data"));
     CHECK(b.world->state_hash() == hash_before);
+}
+
+VIPER_TEST("weapons: a corrupt snapshot is refused and the world is put back") {
+    const wp::WeaponLibrary lib(data_weapons());
+    WeaponWorld a(lib);
+    const std::vector<std::uint8_t> clean = sim::save_snapshot(*a.world);
+
+    WeaponWorld b(lib);
+    const std::uint64_t hash_before = b.world->state_hash();
+
+    // Shallow corruption: flip a byte of the integrity trailer, so the load
+    // refuses before the world is touched at all.
+    {
+        std::vector<std::uint8_t> bytes = clean;
+        bytes.back() ^= 0xff;
+        const sim::LoadResult r = wp::load_snapshot_checked(*b.world, bytes, lib);
+        CHECK(!r.ok);
+        CHECK(has(r.error, "corrupt"));
+        CHECK(b.world->state_hash() == hash_before);
+    }
+
+    // Deep corruption: flip the low byte of the tick inside the WRLD chunk's
+    // payload and recompute the integrity trailer (FNV-1a over everything
+    // before it, the same hash save_snapshot appends), so the load passes
+    // the format checks and fails only at the final state-hash check, after
+    // the world has been fully replaced. This is the path where the restore
+    // has real work to do.
+    {
+        std::vector<std::uint8_t> bytes = clean;
+        std::size_t at = 0;  // WRLD is the first chunk; the magic cannot
+                             // contain the tag, so the first match is it.
+        while (at + 4 <= bytes.size() && std::memcmp(bytes.data() + at, "WRLD", 4) != 0) {
+            ++at;
+        }
+        CHECK(at + 4 + 24 < bytes.size());  // tag found, payload after the 24-byte header
+        if (at + 4 + 24 < bytes.size()) {
+            bytes[at + 24] ^= 0xff;
+        }
+        core::StateHasher h;
+        for (std::size_t i = 0; i + 8 < bytes.size(); ++i) {
+            h.add_byte(bytes[i]);
+        }
+        const std::uint64_t trailer = h.value();
+        for (std::size_t i = 0; i < 8; ++i) {
+            bytes[bytes.size() - 8 + i] = static_cast<std::uint8_t>(trailer >> (8 * i));
+        }
+        const sim::LoadResult r = wp::load_snapshot_checked(*b.world, bytes, lib);
+        CHECK(!r.ok);
+        CHECK(has(r.error, "state hash after load"));
+        CHECK(b.world->state_hash() == hash_before);
+        CHECK(stored_fingerprint(*b.world) == lib.fingerprint());
+    }
 }

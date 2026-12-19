@@ -4,6 +4,8 @@
 #include <viper/world/ids.hpp>
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <format>
 #include <limits>
 #include <stdexcept>
@@ -31,6 +33,22 @@ template <std::size_t N>
 void add(core::StateHasher& h, const std::array<double, N>& a) noexcept {
     for (const double v : a) {
         h.add(v);
+    }
+}
+
+// sim::load_snapshot that never throws: any exception becomes a failed
+// LoadResult, so the caller can always tell whether a restore worked.
+sim::LoadResult load_no_throw(sim::World& world, std::span<const std::uint8_t> bytes) {
+    try {
+        return sim::load_snapshot(world, bytes);
+    } catch (const std::exception& e) {
+        sim::LoadResult r;
+        r.error = std::format("threw: {}", e.what());
+        return r;
+    } catch (...) {
+        sim::LoadResult r;
+        r.error = "threw a non-standard exception";
+        return r;
     }
 }
 
@@ -192,8 +210,11 @@ sim::Entity ensure_weapons_data(sim::Ecs& ecs, const WeaponLibrary& library) {
 
 sim::LoadResult load_snapshot_checked(sim::World& world, std::span<const std::uint8_t> bytes,
                                       const WeaponLibrary& library) {
+    // The world as it was before the call. If save_snapshot itself throws,
+    // nothing has been modified yet and the exception propagates with the
+    // world intact; from here on every failure path restores from `before`.
     const std::vector<std::uint8_t> before = sim::save_snapshot(world);
-    sim::LoadResult r = sim::load_snapshot(world, bytes);
+    sim::LoadResult r = load_no_throw(world, bytes);
     if (r.ok) {
         bool found = false;
         std::uint64_t saved = 0;
@@ -215,8 +236,19 @@ sim::LoadResult load_snapshot_checked(sim::World& world, std::span<const std::ui
         }
     }
     if (!r.ok) {
-        // Put the world back; this snapshot was just taken from it.
-        (void)sim::load_snapshot(world, before);
+        // Put the world back; `before` was taken from it moments ago, so it
+        // is a known-good state. A failed restore means the world can no
+        // longer be trusted: fail loudly instead of handing back a result
+        // that claims the world is intact (the component id conflict in
+        // ecs.hpp aborts for the same reason, in Release builds too).
+        const sim::LoadResult restore = load_no_throw(world, before);
+        if (!restore.ok) {
+            std::fprintf(stderr,
+                         "viper: load_snapshot_checked could not restore the world after a "
+                         "failed snapshot load (%s); the world is untrustworthy\n",
+                         restore.error.c_str());
+            std::abort();
+        }
     }
     return r;
 }
