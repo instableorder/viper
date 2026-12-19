@@ -161,7 +161,7 @@ ray and line-of-sight queries. A small Nellis theatre is committed in
 | Path | Contents |
 | --- | --- |
 | `engine/` | core (logging, math, binary I/O), sim (ECS, registry, world, snapshots, replay, console), fm (flight model), terrain (environment service), asset (glTF models, KTX2), platform, render, input, audio (mix, DSP, SDL3 device) |
-| `game/` | `flight` (the F-16 world flown with HOTAS or keyboard), `hud` (F-16 HUD symbology as lines), `sound` (the synthesised cockpit sound) and the M2 `testbed` world |
+| `game/` | `world` (the combat world and environment queries), `session` (the loaded world), `sensors` (pure sensor physics: infrared, radar, laser, geometry), `flight` (the F-16 world flown with HOTAS or keyboard), `hud` (F-16 HUD symbology as lines), `sound` (the synthesised cockpit sound) and the M2 `testbed` world |
 | `apps/` | `viper` (windowed), `viper_headless`, `viper_input_probe` |
 | `tools/` | Python tools: CI checks, lint, flight-model table transcription, terrain bake |
 | `data/` | tables and theatre data, each with its own licence |
