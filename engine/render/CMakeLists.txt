@@ -6,6 +6,7 @@ add_library(viper_render STATIC
   src/cockpit_pass.cpp
   src/context.cpp
   src/debug_ui.cpp
+  src/display_pass.cpp
   src/exposure.cpp
   src/gpu.cpp
   src/material_table.cpp
@@ -42,6 +43,8 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   cockpit.frag
   cockpit.vert
   cockpit_velocity.frag
+  display.frag
+  display.vert
   exposure.comp
   fullscreen.vert
   hud.frag

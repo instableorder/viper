@@ -234,6 +234,14 @@ bool Theatre::open(const std::filesystem::path& dir, std::string& error) {
         }
     }
     std::sort(sim_levels_.begin(), sim_levels_.end(), std::greater<>());
+    for (auto& v : rects_by_level_) {
+        v.clear();
+    }
+    for (const auto& r : heights_) {
+        if (r.z < rects_by_level_.size()) {
+            rects_by_level_[r.z].push_back(&r);
+        }
+    }
     runways_ = read_runways(dir / "manifest.json");
     VIPER_LOG_INFO(
         "terrain",
@@ -243,9 +251,20 @@ bool Theatre::open(const std::filesystem::path& dir, std::string& error) {
 }
 
 bool Theatre::has_height_tile(const TileKey& k) const noexcept {
-    return std::any_of(heights_.begin(), heights_.end(),
-                       [&](const TileRect& r) { return r.contains(k); });
+    const auto rects = height_rects(static_cast<int>(k.z));
+    return std::any_of(rects.begin(), rects.end(),
+                       [&](const TileRect* r) { return r->contains(k); });
 }
+
+namespace {
+
+std::size_t recent_slot(const TileKey& k, std::size_t n) noexcept {
+    const std::uint64_t h = (std::uint64_t{k.x} * 0x9e3779b97f4a7c15ULL) ^
+                            (std::uint64_t{k.y} * 0xc2b2ae3d27d4eb4fULL) ^ std::uint64_t{k.z};
+    return static_cast<std::size_t>((h ^ (h >> 29U)) & (n - 1));
+}
+
+}  // namespace
 
 const HeightTile* Theatre::height_tile(const TileKey& k) const {
     if (k.z >= last_.size()) {
@@ -255,11 +274,17 @@ const HeightTile* Theatre::height_tile(const TileKey& k) const {
     if (last != nullptr && last->key == k) {
         return last;
     }
+    if (!has_height_tile(k)) {
+        return nullptr;  // before the map: finer levels are absent over most of a theatre
+    }
+    Recent& recent = recent_[recent_slot(k, kRecent)];
+    if (recent.entry != nullptr && recent.key == k) {
+        recent.entry->last_use = ++clock_;
+        last = recent.entry->tile.get();
+        return last;
+    }
     auto it = cache_.find(k);
     if (it == cache_.end()) {
-        if (!has_height_tile(k)) {
-            return nullptr;
-        }
         evict();
         Entry e;
         std::vector<std::uint8_t> bytes;
@@ -279,6 +304,7 @@ const HeightTile* Theatre::height_tile(const TileKey& k) const {
         it = cache_.emplace(k, std::move(e)).first;
     }
     it->second.last_use = ++clock_;
+    recent = {k, &it->second};
     last = it->second.tile.get();
     return last;
 }
@@ -331,6 +357,7 @@ void Theatre::evict() const {
     auto nth = uses.begin() + static_cast<std::ptrdiff_t>(uses.size() / 4);
     std::nth_element(uses.begin(), nth, uses.end());
     const std::uint64_t cut = *nth;
+    recent_.fill({});
     for (auto it = cache_.begin(); it != cache_.end();) {
         if (it->second.last_use <= cut) {
             for (auto& l : last_) {

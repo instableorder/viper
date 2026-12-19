@@ -11,6 +11,7 @@
 #include <viper/terrain/theatre.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -390,6 +391,44 @@ VIPER_TEST("terrain: surface on a grid matches it point by point, bit for bit") 
         }
     }
     CHECK(with_detail > 1000);
+}
+
+VIPER_TEST("terrain: point queries match one-point grids next to tile edges, bit for bit") {
+    // height() and mask() read a point's posts straight from its tile when
+    // they all lie inside it, and post by post otherwise; a one-point grid
+    // always goes post by post. Points on every post offset near a tile's
+    // edges (and in its middle) on each level must agree exactly.
+    const terrain::Surface surface(theatre(), everywhere());
+    const terrain::Theatre& th = theatre();
+    int checked = 0;
+    for (const terrain::TileRect& r : th.height_rects()) {
+        const double span = terrain::span_deg(static_cast<int>(r.z));
+        const double post = span / terrain::kCells;
+        for (const int c :
+             {0, 1, 2, 128, terrain::kCells - 3, terrain::kCells - 2, terrain::kCells - 1}) {
+            for (const double f : {0.0, 0.37, 0.999}) {
+                // Along the tile range's first row of tiles and first column.
+                const double lon = (r.x0 + 1) * span - 180.0 + (c + f) * post;
+                const double lat = 90.0 - r.y0 * span - (c + 0.61 * f + 0.2) * post;
+                for (const int max_level : {31, static_cast<int>(r.z)}) {
+                    const std::array<double, 1> la{lat};
+                    const std::array<double, 1> lo{lon};
+                    std::array<double, 1> g{};
+                    std::array<double, 1> m{};
+                    surface.grid(la, lo, max_level, 0.0, g, m);
+                    const auto h = surface.height(lat, lon, max_level);
+                    CHECK(h ? (*h == g[0]) : std::isnan(g[0]));
+                    CHECK(surface.mask(lat, lon) == m[0]);
+                    std::array<double, 1> b{};
+                    surface.base().grid(la, lo, max_level, b);
+                    const auto hb = surface.base().height(lat, lon, max_level);
+                    CHECK(hb ? (*hb == b[0]) : std::isnan(b[0]));
+                    ++checked;
+                }
+            }
+        }
+    }
+    CHECK(checked > 100);
 }
 
 VIPER_TEST("terrain: detail is bounded, averages out and stays off runways") {

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 
 namespace viper::terrain {
@@ -52,47 +53,113 @@ const TileRect* BaseSurface::rect_at(int z, double px, double py) const {
     const bool on_x = kx > 0 && px == kx * double{kCells};
     const bool on_y = ky > 0 && py == ky * double{kCells};
     const auto z32 = static_cast<std::uint32_t>(z);
-    for (const TileRect& r : theatre_->height_rects()) {
-        if (r.contains({z32, kx, ky}) || (on_x && r.contains({z32, kx - 1, ky})) ||
-            (on_y && r.contains({z32, kx, ky - 1})) ||
-            (on_x && on_y && r.contains({z32, kx - 1, ky - 1}))) {
-            return &r;
+    for (const TileRect* r : theatre_->height_rects(z)) {
+        if (r->contains({z32, kx, ky}) || (on_x && r->contains({z32, kx - 1, ky})) ||
+            (on_y && r->contains({z32, kx, ky - 1})) ||
+            (on_x && on_y && r->contains({z32, kx - 1, ky - 1}))) {
+            return r;
         }
     }
     return nullptr;
 }
 
-std::optional<double> BaseSurface::height_at_level(int z, double lat_deg, double lon_deg) const {
+bool BaseSurface::locate(int z, double lat_deg, double lon_deg, Located& at) const {
     const double span = span_deg(z);
     const double fx = (lon_deg + 180.0) / span * kCells;  // global post coordinates
     const double fy = (90.0 - lat_deg) / span * kCells;
     if (!(fx >= 0.0) || !(fy >= 0.0)) {
-        return std::nullopt;
+        return false;
     }
     const double px = std::floor(fx);
     const double py = std::floor(fy);
     const TileRect* rect = rect_at(z, px, py);
     if (rect == nullptr) {
-        return std::nullopt;
+        return false;
     }
-    const auto gx = static_cast<std::int64_t>(px);
-    const auto gy = static_cast<std::int64_t>(py);
-    const double u = fx - px;
-    const double v = fy - py;
-    if (u == 0.0 && v == 0.0) {
-        return post(*rect, gx, gy);  // on a post: exact, and the common case for coarse nodes
+    at.z = z;
+    at.rect = rect;
+    at.gx = static_cast<std::int64_t>(px);
+    at.gy = static_cast<std::int64_t>(py);
+    at.u = fx - px;
+    at.v = fy - py;
+    at.have_block = false;
+    return true;
+}
+
+bool BaseSurface::fill_block(Located& at) const {
+    if (!at.have_block) {
+        at.have_block = block(*at.rect, at.gx, at.gy, at.block);
     }
-    const CubicWeights wu = catmull_rom(u);
-    const CubicWeights wv = catmull_rom(v);
+    return at.have_block;
+}
+
+double BaseSurface::height_from(Located& at) const {
+    if (at.u == 0.0 && at.v == 0.0) {
+        return post(*at.rect, at.gx,
+                    at.gy);  // on a post: exact, and the common case for coarse nodes
+    }
+    const CubicWeights wu = catmull_rom(at.u);
+    const CubicWeights wv = catmull_rom(at.v);
+    double p[4][4];
+    if (fill_block(at)) {
+        std::memcpy(p, at.block.posts, sizeof p);
+    } else {
+        for (int j = 0; j < 4; ++j) {
+            for (int i = 0; i < 4; ++i) {
+                p[j][i] = post(*at.rect, at.gx - 1 + i, at.gy - 1 + j);
+            }
+        }
+    }
     double h = 0.0;
     for (int j = 0; j < 4; ++j) {
         double row = 0.0;
         for (int i = 0; i < 4; ++i) {
-            row += wu.w[i] * post(*rect, gx - 1 + i, gy - 1 + j);
+            row += wu.w[i] * p[j][i];
         }
         h += wv.w[j] * row;
     }
     return h;
+}
+
+std::optional<double> BaseSurface::height_at_level(int z, double lat_deg, double lon_deg) const {
+    Located at;
+    if (!locate(z, lat_deg, lon_deg, at)) {
+        return std::nullopt;
+    }
+    return height_from(at);
+}
+
+bool BaseSurface::block(const TileRect& r, std::int64_t gx, std::int64_t gy, PostBlock& out) const {
+    if (gx < 0 || gy < 0) {
+        return false;
+    }
+    const std::int64_t tx = gx / kCells;
+    const std::int64_t ty = gy / kCells;
+    const auto col = static_cast<int>(gx - tx * kCells);
+    const auto row = static_cast<int>(gy - ty * kCells);
+    // Posts col - 1 .. col + 2 and cells col - 1 .. col + 1 all in this
+    // tile, and none on its last post (post() takes a tile's last post from
+    // the next tile when the range has one).
+    if (col < 1 || col > kCells - 3 || row < 1 || row > kCells - 3) {
+        return false;
+    }
+    const TileKey k{r.z, static_cast<std::uint32_t>(tx), static_cast<std::uint32_t>(ty)};
+    if (!r.contains(k)) {
+        return false;
+    }
+    const HeightTile* t = theatre_->height_tile(k);
+    if (t == nullptr) {
+        return false;
+    }
+    for (int j = 0; j < 4; ++j) {
+        for (int i = 0; i < 4; ++i) {
+            out.posts[j][i] = t->height(row - 1 + j, col - 1 + i);
+        }
+    }
+    out.tile = t;
+    out.row = row;
+    out.col = col;
+    return true;
 }
 
 std::vector<int> BaseSurface::levels(int max_level) const {
@@ -112,9 +179,23 @@ std::vector<int> BaseSurface::levels(int max_level) const {
 }
 
 std::optional<double> BaseSurface::height(double lat_deg, double lon_deg, int max_level) const {
-    for (const int z : levels(max_level)) {
-        if (auto h = height_at_level(z, lat_deg, lon_deg)) {
-            return h;
+    Located at;
+    return height(lat_deg, lon_deg, max_level, at);
+}
+
+std::optional<double> BaseSurface::height(double lat_deg, double lon_deg, int max_level,
+                                          Located& at) const {
+    // levels(max_level) without building the list: this is the sim's query.
+    int coarsest_sim = 31;
+    for (const int z : theatre_->sim_levels()) {  // finest first
+        coarsest_sim = std::min(coarsest_sim, z);
+        if (z <= max_level && locate(z, lat_deg, lon_deg, at)) {
+            return height_from(at);
+        }
+    }
+    for (int z = std::min(max_level, coarsest_sim - 1); z >= 0; --z) {
+        if (locate(z, lat_deg, lon_deg, at)) {
+            return height_from(at);
         }
     }
     return std::nullopt;
@@ -356,34 +437,42 @@ double Surface::mask_from(const MaskInput& in) const noexcept {
 }
 
 double Surface::mask(double lat_deg, double lon_deg) const {
-    const double span = span_deg(mask_level_);
-    const double fx = (lon_deg + 180.0) / span * kCells;
-    const double fy = (90.0 - lat_deg) / span * kCells;
-    if (!(fx >= 0.0) || !(fy >= 0.0)) {
+    BaseSurface::Located at;
+    if (!base_.locate(mask_level_, lat_deg, lon_deg, at)) {
         return 0.0;
     }
-    const double px = std::floor(fx);
-    const double py = std::floor(fy);
-    const TileRect* rect = base_.rect_at(mask_level_, px, py);
-    if (rect == nullptr) {
-        return 0.0;
-    }
-    const auto gx = static_cast<std::int64_t>(px);
-    const auto gy = static_cast<std::int64_t>(py);
+    return mask_at(at);
+}
+
+double Surface::mask_at(BaseSurface::Located& at) const {
     MaskInput in{};
-    for (int j = 0; j < 4; ++j) {
-        for (int i = 0; i < 4; ++i) {
-            in.posts[j][i] = base_.post(*rect, gx - 1 + i, gy - 1 + j);
+    if (base_.fill_block(at)) {
+        // Inside one tile (most points): the same posts and cells, read
+        // directly.
+        const BaseSurface::PostBlock& b = at.block;
+        std::memcpy(in.posts, b.posts, sizeof in.posts);
+        for (int j = 0; j < 3; ++j) {
+            for (int i = 0; i < 3; ++i) {
+                in.factor[j][i] = params_.material[static_cast<std::size_t>(
+                    b.tile->material_at(b.row - 1 + j, b.col - 1 + i))];
+            }
+        }
+    } else {
+        const TileRect& rect = *at.rect;
+        for (int j = 0; j < 4; ++j) {
+            for (int i = 0; i < 4; ++i) {
+                in.posts[j][i] = base_.post(rect, at.gx - 1 + i, at.gy - 1 + j);
+            }
+        }
+        for (int j = 0; j < 3; ++j) {
+            for (int i = 0; i < 3; ++i) {
+                in.factor[j][i] = params_.material[static_cast<std::size_t>(
+                    base_.material(rect, at.gx - 1 + i, at.gy - 1 + j))];
+            }
         }
     }
-    for (int j = 0; j < 3; ++j) {
-        for (int i = 0; i < 3; ++i) {
-            in.factor[j][i] = params_.material[static_cast<std::size_t>(
-                base_.material(*rect, gx - 1 + i, gy - 1 + j))];
-        }
-    }
-    in.u = fx - px;
-    in.v = fy - py;
+    in.u = at.u;
+    in.v = at.v;
     return mask_from(in);
 }
 
@@ -416,9 +505,15 @@ double Surface::detail(double lat_deg, double lon_deg, double min_wavelength_m) 
 
 std::optional<double> Surface::height(double lat_deg, double lon_deg, int max_level,
                                       double min_wavelength_m) const {
-    std::optional<double> h = base_.height(lat_deg, lon_deg, max_level);
+    BaseSurface::Located at;
+    std::optional<double> h = base_.height(lat_deg, lon_deg, max_level, at);
     if (h) {
-        *h += detail(lat_deg, lon_deg, min_wavelength_m);
+        // detail(), reusing the base surface's posts when they come from the
+        // mask level (most of a theatre).
+        const double m = at.z == mask_level_ ? mask_at(at) : mask(lat_deg, lon_deg);
+        const double d =
+            m > 0.0 ? params_.amplitude_m * m * noise(lat_deg, lon_deg, min_wavelength_m) : 0.0;
+        *h += d;
     }
     return h;
 }

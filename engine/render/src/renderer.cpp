@@ -5,6 +5,7 @@
 #include "atmosphere.hpp"
 #include "cockpit_pass.hpp"
 #include "context.hpp"
+#include "display_pass.hpp"
 #include "exposure.hpp"
 #include "feature.hpp"
 #include "hud_pass.hpp"
@@ -158,8 +159,9 @@ struct Renderer::Modules {
           atmosphere(ctx),
           exposure(ctx),
           hud(ctx),
-          cockpit(ctx),
-          models(ctx),
+          displays(ctx),
+          cockpit(ctx, displays),
+          models(ctx, &displays),
           resolve(ctx),
           tonemap(ctx),
           screenshot(gpu),
@@ -169,6 +171,7 @@ struct Renderer::Modules {
     Atmosphere atmosphere;
     AutoExposure exposure;
     HudPass hud;
+    DisplayPass displays;
     CockpitPass cockpit;
     ModelPass models;
     ResolvePass resolve;
@@ -187,6 +190,7 @@ struct Renderer::Modules {
 
     void list_features() {
         features.clear();
+        features.push_back(&displays);  // first: the cockpit and models find its images
         if (terrain) {
             features.push_back(terrain.get());
         }
@@ -210,7 +214,8 @@ Renderer::Renderer(platform::Window& window, platform::VulkanDevice& device,
     }
     m_ = std::make_unique<Modules>(*gpu_);
     if (!m_->ctx.ok() || !m_->atmosphere.ok() || !m_->exposure.ok() || !m_->hud.ok() ||
-        !m_->cockpit.ok() || !m_->models.ok() || !m_->resolve.ok() || !m_->tonemap.ok()) {
+        !m_->displays.ok() || !m_->cockpit.ok() || !m_->models.ok() || !m_->resolve.ok() ||
+        !m_->tonemap.ok()) {
         VIPER_LOG_ERROR("render", "cannot create the renderer's GPU resources");
         return;
     }

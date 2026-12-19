@@ -29,15 +29,23 @@ V3 normalize(V3 a) {
 
 using Colour = std::array<std::uint8_t, 4>;
 
+// Corners a, b, c, d in order; a screen's are its top-left, top-right,
+// bottom-right and bottom-left as the pilot sees it.
 void quad(std::vector<CockpitVertex>& out, V3 a, V3 b, V3 c, V3 d, Colour col) {
     const V3 n = normalize(cross(b - a, c - a));
-    const auto v = [&](V3 p) {
+    const auto v = [&](V3 p, float u, float w) {
         return CockpitVertex{
             {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)},
             {static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)},
-            {col[0], col[1], col[2], col[3]}};
+            {col[0], col[1], col[2], col[3]},
+            {u, w}};
     };
-    out.insert(out.end(), {v(a), v(b), v(c), v(a), v(c), v(d)});
+    out.insert(out.end(), {v(a, 0, 0), v(b, 1, 0), v(c, 1, 1), v(a, 0, 0), v(c, 1, 1), v(d, 0, 1)});
+}
+
+void screen(CockpitMesh& m, const char* display, V3 a, V3 b, V3 c, V3 d, Colour col) {
+    m.screen_list.push_back({display, static_cast<std::uint32_t>(m.screens.size())});
+    quad(m.screens, a, b, c, d, col);
 }
 
 void box(std::vector<CockpitVertex>& out, V3 lo, V3 hi, Colour col) {
@@ -89,13 +97,16 @@ CockpitMesh build_cockpit(double hud_az_max, double hud_el_min, double hud_el_ma
     const V3 p2{0.47, 0.30, 0.62};
     const V3 p3{0.47, -0.30, 0.62};
     quad(o, p0, p3, p2, p1, panel);
-    // Two multifunction displays (blank) and the centre console.
+    // Two multifunction displays (about 4 in square, a little in front of
+    // the panel) and the centre console with the DED on its face.
     for (const double y : {-0.165, 0.165}) {
-        const double s = 0.065;
-        quad(o, V3{0.425, y - s, 0.30}, V3{0.437, y - s, 0.43}, V3{0.437, y + s, 0.43},
-             V3{0.425, y + s, 0.30}, display);
+        const double s = 0.052;
+        screen(m, y < 0 ? "mfd_l" : "mfd_r", V3{0.424, y - s, 0.31}, V3{0.424, y + s, 0.31},
+               V3{0.437, y + s, 0.414}, V3{0.437, y - s, 0.414}, display);
     }
     box(o, {0.36, -0.07, 0.24}, {0.43, 0.07, 0.36}, frame);
+    screen(m, "ded", V3{0.359, -0.04, 0.265}, V3{0.359, 0.04, 0.265}, V3{0.359, 0.04, 0.293},
+           V3{0.359, -0.04, 0.293}, display);
 
     // HUD combiner: two side posts and a top bar around the field, 0.6 m out.
     const double hx = 0.60;

@@ -1,14 +1,21 @@
 // Placeholder cockpit: matte colours lit by the sun and the sky, in physical
 // units like the rest of the scene; no shadows yet. Alpha below 1 is glass
-// (combiner, canopy). Included by cockpit.frag and cockpit_velocity.frag
+// (combiner, canopy). Screens add their display image (CockpitPush) as
+// emitted light. Included by cockpit.frag and cockpit_velocity.frag
 // (which also writes the velocity target).
 #ifndef VIPER_COCKPIT_GLSL
 #define VIPER_COCKPIT_GLSL
 #include "atmosphere.glsl"
+#include "materials.glsl"
+
+layout(push_constant) uniform PushBlock {
+    CockpitPush pc;
+};
 
 layout(location = 0) in vec3 in_normal;
 layout(location = 1) in vec4 in_color;
 layout(location = 2) in vec3 in_from_eye;
+layout(location = 3) in vec2 in_uv;
 layout(location = 0) out vec4 out_color;
 #ifdef VELOCITY
 // Fixed to the head: no motion on the screen.
@@ -31,6 +38,10 @@ void main() {
     // approximates by letting in 60% of the open sky's light (no shadows yet).
     vec3 e = frame.sun_illum.rgb * sun_t * max(dot(n, sun), 0.0) + 0.6 * sky_irradiance_at(n);
     vec3 lit = albedo / PI * e;
+    if (pc.display >= 0) {
+        lit += pc.display_luminance *
+               material_texture(pc.display, VIPER_SAMPLER_LINEAR_CLAMP, in_uv).rgb;
+    }
     // Alpha: glass blends with its own alpha, and the scene target's alpha
     // then marks where the combiner glass is seen (the HUD's mask, see
     // src/hud_pass.hpp); opaque parts clear it.

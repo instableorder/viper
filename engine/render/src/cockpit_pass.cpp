@@ -1,26 +1,37 @@
 #include "cockpit_pass.hpp"
 
+#include "display_pass.hpp"
+#include "material_table.hpp"
+
 #include <viper/render/cockpit.hpp>
 
 #include <cstring>
 
 namespace viper::render {
 
-CockpitPass::CockpitPass(RenderContext& ctx) : ctx_(ctx) {
+CockpitPass::CockpitPass(RenderContext& ctx, const DisplayPass& displays)
+    : ctx_(ctx), displays_(displays) {
     const CockpitMesh mesh = build_cockpit(15.0, -15.0, 5.0);
-    opaque_count_ = static_cast<std::uint32_t>(mesh.opaque.size());
+    // One buffer: opaque parts, screens, glass.
+    std::vector<CockpitVertex> all = mesh.opaque;
+    opaque_count_ = static_cast<std::uint32_t>(all.size());
+    screens_first_ = opaque_count_;
+    all.insert(all.end(), mesh.screens.begin(), mesh.screens.end());
+    for (const CockpitScreen& sc : mesh.screen_list) {
+        screens_.push_back({sc.display, screens_first_ + sc.first});
+    }
+    all.insert(all.end(), mesh.glass.begin(), mesh.glass.end());
     glass_count_ = static_cast<std::uint32_t>(mesh.glass.size());
-    const std::size_t opaque_bytes = mesh.opaque.size() * sizeof(CockpitVertex);
-    const std::size_t glass_bytes = mesh.glass.size() * sizeof(CockpitVertex);
-    vertices_ = ctx_.gpu().create_buffer(
-        opaque_bytes + glass_bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, true, "cockpit vertices");
-    layout_ = ctx_.pipeline_layout(VK_NULL_HANDLE);
-    if (vertices_.buffer == VK_NULL_HANDLE || layout_ == VK_NULL_HANDLE) {
+    const std::size_t bytes = all.size() * sizeof(CockpitVertex);
+    vertices_ = ctx_.gpu().create_buffer(bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, true,
+                                         "cockpit vertices");
+    set_layout_ = create_set_layout(ctx_.gpu(), {});
+    set_ = ctx_.allocate(set_layout_);
+    layout_ = ctx_.pipeline_layout(set_layout_, true);
+    if (vertices_.buffer == VK_NULL_HANDLE || layout_ == VK_NULL_HANDLE || set_ == VK_NULL_HANDLE) {
         return;
     }
-    std::memcpy(vertices_.mapped, mesh.opaque.data(), opaque_bytes);
-    std::memcpy(static_cast<std::uint8_t*>(vertices_.mapped) + opaque_bytes, mesh.glass.data(),
-                glass_bytes);
+    std::memcpy(vertices_.mapped, all.data(), bytes);
     ok_ = true;
 }
 
@@ -28,6 +39,7 @@ CockpitPass::~CockpitPass() {
     const VkDevice d = ctx_.device();
     pipes_.destroy_all(ctx_.gpu());
     destroy_layout(d, layout_);
+    destroy_layout(d, set_layout_);
     ctx_.gpu().destroy(vertices_);
 }
 
@@ -52,7 +64,8 @@ bool CockpitPass::create_pipelines(const TargetFormat& format) {
     p.bindings = {{0, sizeof(CockpitVertex), VK_VERTEX_INPUT_RATE_VERTEX}};
     p.attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
                     {1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12},
-                    {2, 0, VK_FORMAT_R8G8B8A8_UNORM, 24}};
+                    {2, 0, VK_FORMAT_R8G8B8A8_UNORM, 24},
+                    {3, 0, VK_FORMAT_R32G32_SFLOAT, 28}};
     pipes.opaque = create_graphics_pipeline(ctx_.gpu(), p);
     p.depth_write = false;
     p.blend = GraphicsPipelineDesc::Blend::Alpha;
@@ -71,6 +84,11 @@ void CockpitPass::retain_pipelines(std::span<const TargetFormat> used) {
 void CockpitPass::extract(const Scene& scene, std::span<const CullView> /*cull*/,
                           std::uint32_t /*slot*/) {
     visible_ = scene.cockpit;
+    for (Screen& sc : screens_) {
+        const auto shown = displays_.find(sc.display);
+        sc.push.display = shown ? shown->slot : -1;
+        sc.push.display_luminance = shown ? shown->luminance : 0.0F;
+    }
 }
 
 void CockpitPass::scene_uses(std::vector<ImageUse>& /*images*/,
@@ -81,14 +99,17 @@ void CockpitPass::scene_uses(std::vector<ImageUse>& /*images*/,
 }
 
 void CockpitPass::draw(PassContext& ctx, VkDescriptorSet frame_set, VkPipeline pipe,
-                       std::uint32_t first, std::uint32_t count) const {
+                       std::uint32_t first, std::uint32_t count,
+                       const gpu::CockpitPush& push) const {
     if (pipe == VK_NULL_HANDLE || count == 0) {
         return;
     }
     const VkDeviceSize zero = 0;
     vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-    vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &frame_set, 0,
+    const VkDescriptorSet sets[] = {frame_set, set_, ctx_.materials().set()};
+    vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 3, sets, 0,
                             nullptr);
+    vkCmdPushConstants(ctx.cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
     vkCmdBindVertexBuffers(ctx.cmd, 0, 1, &vertices_.buffer, &zero);
     vkCmdDraw(ctx.cmd, count, 1, first, 0);
     ++ctx.draws;
@@ -100,8 +121,13 @@ void CockpitPass::draw_scene(PassContext& pass, const ViewContext& view) const {
     if (!visible_ || p == nullptr) {
         return;
     }
-    draw(pass, view.frame_set, p->opaque, 0, opaque_count_);
-    draw(pass, view.frame_set, p->glass, opaque_count_, glass_count_);
+    const gpu::CockpitPush none{-1, 0.0F, 0.0F, 0.0F};
+    draw(pass, view.frame_set, p->opaque, 0, opaque_count_, none);
+    for (const Screen& sc : screens_) {
+        draw(pass, view.frame_set, p->opaque, sc.first, 6, sc.push);
+    }
+    draw(pass, view.frame_set, p->glass,
+         screens_first_ + 6 * static_cast<std::uint32_t>(screens_.size()), glass_count_, none);
 }
 
 }  // namespace viper::render

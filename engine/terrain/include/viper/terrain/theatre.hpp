@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -98,6 +99,12 @@ public:
     // Runways flattened by the bake (from manifest.json; empty if it has none).
     [[nodiscard]] const std::vector<RunwayInfo>& runways() const noexcept { return runways_; }
     [[nodiscard]] const std::vector<TileRect>& height_rects() const noexcept { return heights_; }
+    // The height tile ranges of one level (pointers into height_rects()).
+    [[nodiscard]] std::span<const TileRect* const> height_rects(int z) const noexcept {
+        return z >= 0 && static_cast<std::size_t>(z) < rects_by_level_.size()
+                   ? std::span<const TileRect* const>(rects_by_level_[static_cast<std::size_t>(z)])
+                   : std::span<const TileRect* const>{};
+    }
     // Imagery tile ranges, for the renderer.
     [[nodiscard]] const std::vector<TileRect>& image_rects() const noexcept { return images_; }
     // Sim levels present, finest first (sim_level and any finer detail levels).
@@ -150,6 +157,16 @@ private:
     mutable std::uint64_t clock_ = 0;
     mutable std::uint64_t loads_ = 0;
     mutable std::array<const HeightTile*, 32> last_{};  // fast path: last tile per level
+    // Second fast path: recently used entries, direct-mapped by key (cleared
+    // on eviction). Queries along a ray or across a node hop between a few
+    // tiles of several levels, which last_ alone keeps missing.
+    struct Recent {
+        TileKey key{};
+        Entry* entry = nullptr;
+    };
+    static constexpr std::size_t kRecent = 256;
+    mutable std::array<Recent, kRecent> recent_{};
+    std::array<std::vector<const TileRect*>, 32> rects_by_level_;
     std::size_t capacity_ = 1024;
 };
 

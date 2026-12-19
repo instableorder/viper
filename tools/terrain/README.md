@@ -6,14 +6,17 @@ database: tiles on a geographic quadtree that the sim's environment service
 
 ```sh
 python -m pip install -r tools/terrain/requirements.txt     # Python 3.11+
-python tools/terrain/bake.py tools/terrain/theatres/nevada.toml --out ~/viper-data/nevada
-build/linux-clang/tests/viper_terrain ~/viper-data/nevada survey tools/terrain/theatres/nevada-survey.csv
-build/linux-clang/tests/viper_terrain ~/viper-data/nevada bench
-python tools/terrain/check_theatre.py ~/viper-data/nevada
+python tools/terrain/bake.py tools/terrain/theatres/nevada.toml --out ~/.cache/viper/out/nevada
+build/linux-clang/tests/viper_terrain ~/.cache/viper/out/nevada survey tools/terrain/theatres/nevada-survey.csv
+build/linux-clang/tests/viper_terrain ~/.cache/viper/out/nevada bench
+python tools/terrain/check_theatre.py ~/.cache/viper/out/nevada
 ```
 
 Raw downloads are cached in `~/.cache/viper/terrain` (`--cache` or
-`VIPER_TERRAIN_CACHE` to move it) and never committed. Only the first run
+`VIPER_TERRAIN_CACHE` to move it) and never committed. The baked theatre goes
+where `--out` says; the examples use `~/.cache/viper/out/<name>`, next to the
+download cache but not inside it. Bake to a new name to keep the old theatre
+for comparison. Only the first run
 needs the network; `--offline` refuses to download. With the same cache a
 re-bake is byte-identical, whatever `--jobs` is. `--skip-imagery` bakes
 heights only (a few minutes).
@@ -78,6 +81,13 @@ bake used.
    per-band gain and offset fitted on overlap samples (config
    `imagery.sentinel2`). A NAIP quad whose mean chroma is below
    `min_chroma` gives way to Sentinel-2 where a fill scene covers it.
+   Neighbouring scenes are often weeks apart (in Nevada 11SNA is 11 June
+   and 11SPA is 28 July, about 14 levels brighter). So with `feather_km` set,
+   overlapping scenes are blended instead of the first one winning. Each
+   scene's weight rises from 0 at its raster edge to 1 at `feather_km`
+   inside, which spreads the change over the ~10 km MGRS overlap rather
+   than leaving a straight seam. Scene edges inside a swath (nodata wedges)
+   are still hard.
 8. **Backdrop.** With a `[backdrop]` table in the config, one coarse grid of
    heights around the box (`backdrop.vbd`, default 600 km out at 30
    arc-seconds, about 0.9 km): GLO-90 box-filtered to the post spacing,
