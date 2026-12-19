@@ -92,7 +92,7 @@ inline constexpr sim::CommandType kAction = sim::kFirstGameCommand + 17;  // tar
 // --- components (ids 16+) ----------------------------------------------------
 
 struct PilotControls {
-    static constexpr sim::ComponentId kComponentId = 16;
+    static constexpr sim::ComponentId kComponentId = world::component::kPilotControls;
     static constexpr std::string_view kComponentName = "flight.PilotControls";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
     static constexpr std::uint32_t kVersion = 1;
@@ -120,7 +120,7 @@ struct PilotControls {
 };
 
 struct FmState {
-    static constexpr sim::ComponentId kComponentId = 17;
+    static constexpr sim::ComponentId kComponentId = world::component::kFmState;
     static constexpr std::string_view kComponentName = "flight.FmState";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
     // 2: geoid_undulation; 3: layout and data (which build and data the values belong to)

@@ -25,6 +25,8 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <string_view>
@@ -126,6 +128,13 @@ ComponentOps make_component_ops() {
     return ops;
 }
 
+// True when `slot` is already taken by a component other than `name`.
+// Registering the same component again is allowed.
+[[nodiscard]] inline bool component_id_conflict(const ComponentOps& slot,
+                                                std::string_view name) noexcept {
+    return slot.size != 0 && slot.name != name;
+}
+
 class Ecs {
 public:
     Ecs() = default;
@@ -138,7 +147,14 @@ public:
     template <Component T>
     void register_component() {
         ComponentOps& slot = ops_[T::kComponentId];
-        assert((slot.size == 0 || slot.name == T::kComponentName) && "component id used twice");
+        // Not an assert: Release builds must fail loudly too (runs once per component).
+        if (component_id_conflict(slot, T::kComponentName)) {
+            std::fprintf(stderr, "viper: component id %u used twice: '%.*s' and '%.*s'\n",
+                         static_cast<unsigned>(T::kComponentId), static_cast<int>(slot.name.size()),
+                         slot.name.data(), static_cast<int>(T::kComponentName.size()),
+                         T::kComponentName.data());
+            std::abort();
+        }
         slot = make_component_ops<T>();
     }
 

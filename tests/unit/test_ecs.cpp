@@ -321,3 +321,18 @@ VIPER_TEST("registry: rollback restores every edited record across tables") {
     CHECK(reg.commits() == 1U);
     CHECK(reg.rollbacks() == 1U);
 }
+
+// A second component on a taken id is a conflict; the same component again is
+// not. register_component aborts on a conflict in every build type, so the
+// check is tested through the function it calls.
+VIPER_TEST("ecs: a duplicate component id is detected, re-registering is not") {
+    Ecs ecs;
+    ecs.register_component<A>();
+    const auto& slot = ecs.ops(A::kComponentId);
+    CHECK(!viper::sim::component_id_conflict(slot, A::kComponentName));
+    CHECK(viper::sim::component_id_conflict(slot, std::string_view{"test.ClashesWithA"}));
+    // An unused id never conflicts.
+    CHECK(!viper::sim::component_id_conflict(ecs.ops(B::kComponentId), B::kComponentName));
+    ecs.register_component<A>();  // same name, same id: allowed
+    CHECK(ecs.is_registered(A::kComponentId));
+}
