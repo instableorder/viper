@@ -1260,3 +1260,33 @@ VIPER_TEST("seekers: Dead/Attached rounds are skipped, Memory is left alone, the
     w_yes.run(0.05);
     CHECK(w_yes.seeker(id_yes).state == wp::seeker_state::kTrack);
 }
+
+// 23. Review 115 m3 (mutant H3): los_rate at acquisition is measured from
+// this update's body axis, not from the previously written axis — the caged
+// head's body motion is not line-of-sight motion. Turn the body and acquire
+// in the same update: the stored axis (east, from the launch body) and this
+// update's body axis (north) differ, and so does H3's los_rate.
+VIPER_TEST("seekers: los_rate at acquisition is measured from this update's body axis") {
+    const Fixture f("sk_acquire_rate", seeker_edits());
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_acquire_rate");
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+
+    // Search updates with the body on east: the stored axis is east.
+    w.run(0.02);
+    CHECK(angle_between(w.seeker(id).axis, w.site.ned.east) < 1e-12);
+
+    // Turn the body (frozen world, eject_speed 0: the velocity IS the body
+    // axis) and put the target on the new axis — the next update acquires
+    // with the head on north. The head is already on the target, so the axis
+    // does not turn and los_rate is zero; H3, measuring from the stored east
+    // axis, would see a quarter turn and report a large rate.
+    wp::MunitionBody& mb = w.world->ecs().get<wp::MunitionBody>(w.entity(id));
+    mb.s.velocity = w.site.ned.north * 300.0;
+    w.target(w.site.at(1000.0) + w.site.ned.north * 1000.0, w.site.ned.north, 25.0);
+    const bool acquired =
+        w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kTrack; });
+    CHECK(acquired);
+    CHECK(w.seeker(id).los_rate == sim::Vec3{});
+    CHECK(angle_between(w.seeker(id).axis, w.site.ned.north) < 1e-12);
+}
