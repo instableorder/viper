@@ -245,8 +245,11 @@ struct GuideWorld {
     sim::EventBuffer* sink = nullptr;
     Site site;
 
-    explicit GuideWorld(const wp::WeaponLibrary& l) : lib(l) {
-        world = std::make_unique<sim::World>(21);
+    // The world seed parameterises the munition RNG streams (World::make_stream
+    // mixes it in): the reproducibility test needs two worlds with different
+    // seeds, and the default keeps every existing caller on the same stream.
+    explicit GuideWorld(const wp::WeaponLibrary& l, std::uint64_t seed = 21) : lib(l) {
+        world = std::make_unique<sim::World>(seed);
         sim::register_engine_components(world->ecs());
         wd::register_components(world->ecs());
         wp::register_components(world->ecs());
@@ -1154,6 +1157,39 @@ VIPER_TEST("guidance: predicted intercept converges to the analytic point") {
     CHECK(wp::predict_intercept(mun_pos, mun_speed, tgt_pos, tgt_vel) == predicted);
 }
 
+// W09 P2 (review warning 3): the geometry above is too easy — it already meets
+// the 1 % bar with ONE iteration (0.23 % at n = 1), so it cannot pin the
+// iteration count. This one does: an 800 m/s munition against a 250 m/s target
+// receding along the line of sight. There the n-th iterate misses the analytic
+// intercept by (v_t / v_m)^(n+1) of the range to it — 9.77 % at n = 1, 3.05 %
+// at n = 2, 0.95 % at n = 3 — so three iterations are needed (two miss the
+// bar) AND sufficient (three meet it). The bar is not met in general
+// (guidance.hpp notes it: a 600 m/s munition against a 300 m/s receding target
+// is still 6.25 % off at n = 3); this test pins the count on a geometry where
+// three is both necessary and enough, and nothing more.
+VIPER_TEST("guidance: the intercept iteration needs three on a receding target") {
+    const sim::Vec3 mun_pos{0.0, 0.0, 0.0};
+    const double mun_speed = 800.0;
+    const sim::Vec3 tgt_pos{10000.0, 0.0, 0.0};
+    const sim::Vec3 tgt_vel{250.0, 0.0, 0.0};  // receding, along the los
+
+    // Analytic intercept: 800 t = 10000 + 250 t gives t = 10000 / 550 s.
+    const double t_go = 10000.0 / (mun_speed - 250.0);
+    const sim::Vec3 analytic{10000.0 + 250.0 * t_go, 0.0, 0.0};
+    const double bar = 0.01 * sim::norm(analytic - mun_pos);
+
+    const double e1 =
+        sim::norm(wp::predict_intercept(mun_pos, mun_speed, tgt_pos, tgt_vel, 1) - analytic);
+    const double e2 =
+        sim::norm(wp::predict_intercept(mun_pos, mun_speed, tgt_pos, tgt_vel, 2) - analytic);
+    const double e3 =
+        sim::norm(wp::predict_intercept(mun_pos, mun_speed, tgt_pos, tgt_vel, 3) - analytic);
+    CHECK(e3 < bar);  // three iterations meet the 1 % bar (0.95 % here) ...
+    CHECK(e2 > bar);  // ... two do not (3.05 %): three are NEEDED ...
+    CHECK(e1 > e2);   // ... and each iterate improves (9.77 % -> 3.05 % -> 0.95 %
+                      // of the range), so the count is pinned, not accidental.
+}
+
 // W09 P2 (owner ruling, Option A): the midcourse law computes the intercept in
 // the law — predict_intercept on the datalinked target position/velocity and
 // the munition's OWN state — and steers at it, NOT at the target's current
@@ -1418,6 +1454,175 @@ VIPER_TEST("guidance: midcourse drifts without support and switches to Terminal 
     sk.closing = 250.0;
     w.world->step();
     CHECK(w.guidance_of(id).phase == wp::guidance_phase::kTerminal);
+}
+
+// W09 P2 (review warning 3): the midcourse extrapolation DISPLACES the steer
+// target, and the tests must show it. The drift test above checks the scalar
+// drift and the held direction but never the displacement itself — deleting
+// `+ g.drift_direction * g.drift` from the extrapolation passed it. Each
+// scenario below deletes one term of the extrapolation and fails on it.
+//
+// Scenario A pins the drift term exactly, on the cleanest geometry: a
+// STATIONARY target dead ahead on the velocity axis is a collision course —
+// without the displacement the law commands ~0, with it the steer target moves
+// off-axis and the command turns toward it. The direction is pre-set to a
+// known unit vector (the all-zero field is the "not yet drawn" sentinel, so a
+// pre-set value is held — the draw itself is the reproducibility test below),
+// and the system's command is compared BIT-EXACT against the law run on the
+// displaced target, with the displaced command required to be clearly
+// non-zero so the comparison cannot pass with both sides ~0.
+// Scenario B pins the aim_velocity extrapolation beside it — where it
+// actually does something: with FRESH support the law's own intercept
+// prediction leads the target from the target velocity alone, so the
+// extrapolation term is only observable on a STALE support position, which is
+// exactly its job (keeping the intercept honest between W13's support
+// updates). Without the term the law leads from the stale position and the
+// command falls under the bar.
+VIPER_TEST("guidance: the midcourse extrapolation displaces the steer target") {
+    // A: the drift term.
+    {
+        const Fixture f("disp_a", {{"@guidance", "midcourse_pronav"},
+                                   {"nav_gain", "3"},
+                                   {"unlock_time", "0"},
+                                   {"g_ramp_time", "0"},
+                                   {"inertial_drift", "100"}});
+        const std::uint16_t type = type_of(*f.lib, "disp_a");
+        GuideWorld w(*f.lib);
+        const sim::SimId id = w.spawn(type, 2000.0, w.site.ned.east, 300.0);
+        {
+            wp::MunitionGuidance& g = w.world->ecs().get<wp::MunitionGuidance>(w.entity(id));
+            // A STATIONARY target (aim_velocity = 0) dead ahead on the
+            // velocity axis: no displacement, no turn.
+            g.aim_point = w.body(id).s.ecef + w.site.ned.east * 5000.0;
+            g.aim_velocity = {};
+            g.last_support_tick = static_cast<std::uint32_t>(w.world->tick());
+            // Pre-set the direction to a known unit vector (local north,
+            // perpendicular to the velocity). Any non-zero value counts as
+            // "drawn", so the system holds it — this test is about the
+            // displacement, not the draw.
+            g.drift_direction = w.site.ned.north;
+        }
+        const wp::Guidance& gd = (*f.lib)[type].guidance;
+        w.run(0.5);  // ticks 0..199; the law last ran at tick 199
+        // The state the tick-200 law run reads (guidance runs before dynamics,
+        // so this is exactly it), and the tick that run sees.
+        const sim::Vec3 aim = w.guidance_of(id).aim_point;
+        const sim::Vec3 aim_vel = w.guidance_of(id).aim_velocity;
+        const sim::Vec3 dd = w.guidance_of(id).drift_direction;
+        const sim::Vec3 pos = w.body(id).s.ecef;
+        const sim::Vec3 vel = w.body(id).s.velocity;
+        const sim::Tick now = w.world->tick();  // 200
+        w.world->step();                        // the law runs at tick 200
+        const sim::Vec3 cmd = w.guidance_of(id).accel_command;
+
+        // The extrapolation the system must have run, rebuilt exactly: the
+        // datalinked target extrapolated by the target velocity and displaced
+        // by the drift (the line under review), then the law on it.
+        const double elapsed = static_cast<double>(now) * sim::kTickSeconds;  // 0.5 s
+        const sim::Vec3 eff_target = aim + aim_vel * elapsed + dd * (gd.inertial_drift * elapsed);
+        const sim::Vec3 expect =
+            wp::midcourse_accel(gd, eff_target, aim_vel, pos, vel, w.env.down(pos));
+        // Bit-exact: the steer target WAS aim_point + aim_velocity*elapsed +
+        // drift_direction*drift. Deleting the drift term makes the system's
+        // target the dead-ahead aim_point (collision course, command ~0),
+        // which is not this — the test fails. Verified by mutation.
+        CHECK(cmd == expect);
+        // ... and the displacement is real, not a degenerate ~0 on both sides:
+        // 100 m/s for 0.5 s is 50 m at ~4.85 km, a ~0.6 m/s^2 turn toward it.
+        CHECK(sim::dot(expect, w.site.ned.north) > 0.1);
+    }
+    // B: the aim_velocity extrapolation, where it exists — stale support.
+    // The law's own intercept prediction leads a target from whatever position
+    // it is given (it receives the target velocity either way), so with FRESH
+    // support the extrapolation term is nearly invisible; it is what keeps the
+    // intercept honest when the support position is OLD (W13's
+    // support_interval). Here the support position is 15 s old
+    // (last_support_tick 0) and the target crosses
+    // at 50 m/s, so the extrapolation is worth ~750 m of the intercept lead at
+    // ~1.5 km range — a large, visible difference in the command. inertial_drift
+    // stays 0, so the drift term contributes nothing.
+    {
+        const Fixture f("disp_b", {{"@guidance", "midcourse_pronav"},
+                                   {"nav_gain", "3"},
+                                   {"unlock_time", "0"},
+                                   {"g_ramp_time", "0"}});
+        const std::uint16_t type = type_of(*f.lib, "disp_b");
+        GuideWorld w(*f.lib);
+        const sim::SimId id = w.spawn(type, 2000.0, w.site.ned.east, 300.0);
+        wp::MunitionGuidance& g = w.world->ecs().get<wp::MunitionGuidance>(w.entity(id));
+        // The target position AS OF the support tick (tick 0), dead ahead, and
+        // a target velocity across it.
+        g.aim_point = w.body(id).s.ecef + w.site.ned.east * 5000.0;
+        g.aim_velocity = w.site.ned.north * 50.0;
+        g.last_support_tick = 0;
+        // 10.5 s of flight: the munition closes on the target ballistically
+        // (test_round has no control authority), and the support position is
+        // 10.5 s stale by the last law run.
+        w.run(10.5);
+        const sim::Vec3 cmd = w.guidance_of(id).accel_command;
+        // The extrapolation is worth ~525 m of intercept lead at ~2.3 km
+        // range: the command turns toward it at ~19 m/s^2 north. Deleting
+        // `g.aim_velocity * elapsed` leaves the law leading from the stale
+        // support position alone — ~11 m/s^2, under the bar — and the test
+        // fails. (Verified by mutation; the value is IEEE-deterministic —
+        // this path has no transcendentals — so the bar is not a noise band.)
+        CHECK(sim::dot(cmd, w.site.ned.north) > 15.0);
+        CHECK(sim::norm(cmd) < 200.0);  // sanity: finite, not a runaway
+    }
+}
+
+// W09 P2 (review warning 3): the drift-direction DRAW is reproducible. Same
+// munition stream seed -> same direction; a snapshot taken BEFORE the draw
+// gives the same direction after load (the draw comes from the saved
+// MunitionBody::rng — the round-trip test only proved a hand-set value
+// persists); and two rounds with different seeds or ids draw differently.
+VIPER_TEST("guidance: the drift-direction draw is reproducible, snapshot-safe and per-round") {
+    const Fixture f("drw_sys", {{"@guidance", "midcourse_pronav"},
+                                {"nav_gain", "3"},
+                                {"unlock_time", "0"},
+                                {"g_ramp_time", "0"}});
+    const std::uint16_t type = type_of(*f.lib, "drw_sys");
+
+    // Two independent worlds, same seed: the same stream -> the same direction.
+    GuideWorld a(*f.lib);
+    GuideWorld b(*f.lib);
+    const sim::SimId ida = a.spawn(type, 2000.0, a.site.ned.east, 300.0);
+    const sim::SimId idb = b.spawn(type, 2000.0, b.site.ned.east, 300.0);
+    a.run(0.05);
+    b.run(0.05);
+    const sim::Vec3 dda = a.guidance_of(ida).drift_direction;
+    CHECK(b.guidance_of(idb).drift_direction == dda);
+    CHECK(std::abs(sim::norm(dda) - 1.0) < 1e-9);  // drawn, not the sentinel
+
+    // A snapshot taken before the draw: the direction after load is the one
+    // the SAVED stream draws — identical to the world that never snapshotted.
+    GuideWorld c(*f.lib);
+    const sim::SimId idc = c.spawn(type, 2000.0, c.site.ned.east, 300.0);
+    // Precondition: nothing has stepped, so the draw has not happened and the
+    // saved stream is at its start.
+    CHECK(c.guidance_of(idc).drift_direction == sim::Vec3{});
+    wp::ensure_weapons_data(c.world->ecs(), *f.lib);  // the load guard needs it
+    const std::vector<std::uint8_t> bytes = sim::save_snapshot(*c.world);
+    GuideWorld d(*f.lib);  // fresh world, same seed, no munition of its own
+    const sim::LoadResult r = wp::load_snapshot_checked(*d.world, bytes, *f.lib);
+    CHECK(r.ok);
+    CHECK(!d.entity(idc).is_null());
+    d.run(0.05);
+    CHECK(d.guidance_of(idc).drift_direction == dda);  // from the saved rng
+
+    // A different world seed -> a different stream -> a different direction.
+    GuideWorld e(*f.lib, 22);
+    const sim::SimId ide = e.spawn(type, 2000.0, e.site.ned.east, 300.0);
+    e.run(0.05);
+    CHECK(e.guidance_of(ide).drift_direction != dda);
+
+    // Two rounds in one world (different sim ids -> different streams): also
+    // different directions.
+    GuideWorld g2(*f.lib);
+    const sim::SimId id1 = g2.spawn(type, 2000.0, g2.site.ned.east, 300.0);
+    const sim::SimId id2 = g2.spawn(type, 2000.0, g2.site.ned.east, 300.0);
+    g2.run(0.05);
+    CHECK(g2.guidance_of(id1).drift_direction != g2.guidance_of(id2).drift_direction);
 }
 
 // W09 P2: the fixed-point and laser-home kinds are dispatched by the system:

@@ -222,6 +222,15 @@ struct MunitionGuidance {
 // never derived from the target's true state (the plan's rule). W13's
 // launcher-side support may use it too. `iterations` defaults to the plan's
 // three. The speed division is floored. Pure.
+//
+// Convergence is geometry-dependent, and the plan's 1 % acceptance bar is NOT
+// met in general: for a target receding along the line of sight the n-th
+// iterate misses the analytic intercept by (v_target / v_munition)^(n+1) of
+// the range to it — so e.g. a 600 m/s munition against a 300 m/s receding
+// target is still 6.25 % off at n = 3. The acceptance test therefore uses the
+// geometry where three iterations are both needed and sufficient (800 vs
+// 250 m/s receding: 9.77 % at n = 1, 3.05 % at n = 2, 0.95 % at n = 3) and
+// must not be read as a general guarantee.
 [[nodiscard]] sim::Vec3 predict_intercept(sim::Vec3 munition_position, double munition_speed,
                                           sim::Vec3 target_position, sim::Vec3 target_velocity,
                                           int iterations = 3) noexcept;
