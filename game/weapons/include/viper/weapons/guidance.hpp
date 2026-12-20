@@ -124,7 +124,10 @@ struct MunitionGuidance {
     static constexpr sim::ComponentId kComponentId = world::component::kMunitionGuidance;
     static constexpr std::string_view kComponentName = "weapons.MunitionGuidance";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    static constexpr std::uint32_t kVersion = 1;
+    // 2: P2 added drift_direction (the layout changed; a P1-era version-1
+    // snapshot is refused rather than misread). The component is otherwise
+    // still new in W09.
+    static constexpr std::uint32_t kVersion = 2;
 
     std::uint8_t phase = guidance_phase::kUnlock;
     sim::Vec3 accel_command{};  // ECEF, lateral: what step_body is asked for
@@ -132,6 +135,14 @@ struct MunitionGuidance {
     sim::Vec3 aim_velocity{};   // midcourse (P2)
     std::uint32_t last_support_tick = 0;
     double drift = 0.0;  // m, accumulated aim-point error (P2)
+    // The fixed direction the aim point is displaced along once support has
+    // stopped (drift metres, above). Drawn ONCE from the munition's
+    // core::Pcg32 stream (MunitionBody::rng) at midcourse entry and stored,
+    // so the draw is deterministic and snapshot-safe — never a fresh draw per
+    // tick. All-zero (the default) is the "not yet drawn" sentinel: a drawn
+    // direction is a unit vector, so it is never all zero, and the midcourse
+    // law draws only while the field is still all zero.
+    sim::Vec3 drift_direction{};
     // Debug counters (W08), saved so a snapshot load does not reset them:
     // how many ticks the command asked for more than the airframe's
     // g_available, and the largest commanded g so far.
@@ -146,6 +157,7 @@ struct MunitionGuidance {
         v("aim_velocity", s.aim_velocity);
         v("last_support_tick", s.last_support_tick);
         v("drift", s.drift);
+        v("drift_direction", s.drift_direction);
         v("saturated_ticks", s.saturated_ticks);
         v("max_commanded_g", s.max_commanded_g);
     }
@@ -176,6 +188,57 @@ struct MunitionGuidance {
 // full at once). MunitionSystem::step feeds it to step_body; the guidance
 // system writes the unscaled command.
 [[nodiscard]] double g_ramp_factor(double age, double unlock_time, double g_ramp_time) noexcept;
+
+// ---------------------------------------------------------------------------
+// W09 P2 laws. Each is a pure function of its arguments — no wall clock, no
+// hidden state, no target true state — so the unit tests drive them directly
+// and GuidanceSystem::step owns the per-round state (the phase, the aim-point
+// extrapolation, the drift accumulation and the one-shot drift-direction
+// draw) around them. All angle -> direction work uses core::dm (DR-02), never
+// the platform libm.
+// ---------------------------------------------------------------------------
+
+// Predicted intercept of a constant-velocity target — the plan's method: three
+// fixed iterations of "time-to-go = range / speed, aim = target position +
+// target velocity * time-to-go", started from the target's current position.
+// This is the helper the launcher-side support (W13) uses to fill a round's
+// aim_point; the midcourse law itself steers toward the aim_point support
+// provides rather than recomputing it from true state (the plan's rule that
+// guidance never reads the target's true state). `iterations` defaults to the
+// plan's three. The speed division is floored. Pure.
+[[nodiscard]] sim::Vec3 predict_intercept(sim::Vec3 munition_position, double munition_speed,
+                                          sim::Vec3 target_position, sim::Vec3 target_velocity,
+                                          int iterations = 3) noexcept;
+
+// Midcourse law: steer toward `effective_aim` — the support-provided aim point
+// after the caller has extrapolated it with the aim velocity and displaced it
+// by the drift — by proportional navigation against it (the line-of-sight rate
+// is synthesised from the aim point's motion relative to the munition, the
+// same geometry a seeker fills from). When the definition's loft table is
+// non-empty the command is tilted toward the local up by the table's climb
+// angle at this range, so a long-range round lofts instead of running straight
+// at the point; the table falls to zero climb at short range, which is the
+// blend back to direct pursuit. An empty table flies direct. Pure.
+[[nodiscard]] sim::Vec3 midcourse_accel(const Guidance& guidance, sim::Vec3 effective_aim,
+                                        sim::Vec3 aim_velocity, sim::Vec3 munition_position,
+                                        const sim::Vec3& velocity, const sim::Vec3& down) noexcept;
+
+// Fixed-point law: proportional navigation against a stationary aim point (a
+// glide munition's fixed coordinates), plus the optional impact-angle bias —
+// the command tilted toward the local down by `impact_angle_bias` radians to
+// steepen the final dive. Zero bias (the default) is no bias. Pure.
+[[nodiscard]] sim::Vec3 fixed_point_accel(const Guidance& guidance, sim::Vec3 aim_point,
+                                          sim::Vec3 munition_position, const sim::Vec3& velocity,
+                                          const sim::Vec3& down) noexcept;
+
+// Laser-home law: either proportional navigation on the spot (!bang_bang, the
+// seeker's track is the spot) or bang-bang — `full_command` toward the spot
+// whenever the pointing error exceeds the dead band, nothing inside it
+// (bang_bang). The bang-bang mode wastes energy on purpose; which one runs is
+// a data choice (Guidance::bang_bang). Pure.
+[[nodiscard]] sim::Vec3 laser_home_accel(const Guidance& guidance, const MunitionSeeker& track,
+                                         const sim::Vec3& velocity, const sim::Vec3& down,
+                                         double full_command) noexcept;
 
 // The guidance system. One object per world, created in setup code before
 // the MunitionSystem (registration order inside the Physics group is
