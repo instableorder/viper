@@ -11,7 +11,7 @@ cl_alpha,6,1/rad,,tuning,invented for Viper
 autopilot_tau,0.25,s,,tuning,invented for Viper
 accel_rate_limit,500,m/s3,,tuning,invented for Viper
 exit_area,0.005,m2,,tuning,invented for Viper
-recovery_drag_gain,1,,,tuning,invented for Viper
+recovery_drag_gain,2,,,tuning,invented for Viper
 recovery_drag_time,1,s,,tuning,invented for Viper
 propulsion,0,rocket,,tuning,invented for Viper
 burn_time,5,s,,tuning,invented for Viper
@@ -40,7 +40,7 @@ activation_range,0,m,,tuning,invented for Viper
 search_half_angle,0.1,rad,,tuning,invented for Viper
 search_time,2,s,,tuning,invented for Viper
 run_time,40,s,,tuning,invented for Viper
-ir_sensitivity,1,,,tuning,invented for Viper
+ir_sensitivity,0.000001,,,tuning,invented for Viper
 ir_atmosphere_loss,0.1,1/km,,tuning,invented for Viper
 ir_ground_clutter_unknown,1,,,tuning,invented for Viper
 ir_ground_clutter_water,1,,,tuning,invented for Viper
@@ -78,7 +78,7 @@ category_factor_2,0.2,,,tuning,invented for Viper
 category_factor_3,1,,,tuning,invented for Viper
 launch,0,rail,,tuning,invented for Viper
 max_flight_time,60,s,,tuning,invented for Viper
-min_speed,150,m/s,,tuning,invented for Viper
+min_speed,200,m/s,,tuning,invented for Viper
 self_destruct_after_loss,5,s,,tuning,invented for Viper
 max_off_boresight,0.4,rad,,tuning,invented for Viper
 eject_speed,0,m/s,,tuning,invented for Viper

@@ -1046,8 +1046,9 @@ VIPER_TEST("seekers: a Session-launched round acquires (the Session wires the se
     sim::World world{0x5E55};
     // KESTREL on the left tip, from the data's own store -> weapon mapping
     // (the app's configuration): rail launch, infrared seeker, Air-only mask,
-    // and a lock range of a few metres at drone heat (a P2 tuning item — the
-    // test puts the target inside it rather than tuning around it).
+    // and the P2-tuned ir_sensitivity (0.000001): the lock range at drone
+    // heat is kilometres, so the target the test places 3 m ahead is well
+    // inside it.
     session::Session session{world, data_dir(), nullptr};
     fl::Spawn spawn;
     spawn.loadout = {fm::Store::kKestrel};  // the left tip; the rest empty
