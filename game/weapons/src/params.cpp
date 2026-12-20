@@ -228,6 +228,10 @@ WeaponParams load_weapon_params(const fs::path& dir) {
     g.support_interval = s.num("support_interval");
     g.inertial_drift = s.num("inertial_drift");
     g.track_noise = s.num("track_noise");
+    g.track_noise_range = s.num("track_noise_range");
+    g.bang_bang = s.flag("bang_bang");
+    g.laser_dead_band = s.num("laser_dead_band");
+    g.impact_angle_bias = s.num("impact_angle_bias");
     g.loft = table(dir, s, "loft", true);
 
     Seeker& k = w.seeker;

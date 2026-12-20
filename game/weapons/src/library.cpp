@@ -89,6 +89,12 @@ std::uint64_t fingerprint_of(const WeaponParams& w) noexcept {
     for (const double v : {g.support_interval, g.inertial_drift, g.track_noise}) {
         h.add(v);
     }
+    // The P2 law options (W09 P3): they join the hash in the same change
+    // that loads them, so the pinned library fingerprint moves once, here.
+    h.add(static_cast<std::uint8_t>(g.bang_bang));
+    for (const double v : {g.laser_dead_band, g.impact_angle_bias, g.track_noise_range}) {
+        h.add(v);
+    }
 
     const Seeker& s = w.seeker;
     h.add(static_cast<std::uint8_t>(s.kind));

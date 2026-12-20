@@ -1660,3 +1660,116 @@ VIPER_TEST("guidance: fixed point and laser home kinds run their laws in the sys
         CHECK(sim::norm(w.guidance_of(id).accel_command) > 0.0);
     }
 }
+
+// W09 P3 (the P2 deferral, now owed): bang-bang and the impact-angle bias
+// exercised through a *loaded* definition. The P2 tests drove the laws with
+// hand-built Guidance structs; the loader could not set the flags, so the
+// system dispatch of them was never run. W09 P3 added the loader keys, the
+// CSV rows and the fingerprint entries, so these tests build the definitions
+// from edited CSVs (the real loader reads them) and check the system writes
+// the law's command — the CSV -> loader -> GuidanceSystem::step wiring, not
+// just the law.
+VIPER_TEST("guidance: bang-bang runs through the system on a loaded definition") {
+    // test_round has no lift authority, and bang-bang's full command is the
+    // ramped lift limit (g_available * g0), so the round gets the pn_ramp
+    // fixture's authority: n_max 3, cl_max 2 over Mach. Unlock and ramp are
+    // zero, so the limit is 3 g from the first dynamics step.
+    const Fixture f(
+        "bb_sys",
+        {{"@guidance", "laser_home"},
+         {"bang_bang", "1"},
+         {"laser_dead_band", "0.1"},
+         {"nav_gain", "3"},
+         {"unlock_time", "0"},
+         {"g_ramp_time", "0"},
+         {"autopilot_tau", "0"},
+         {"accel_rate_limit", "10000"},
+         {"n_max", "3"},
+         {"cl_alpha", "6"},
+         {"alpha_max", "1"},
+         {"eject_speed", "0"}},
+        {{"cl_max", {{0.0, 2.0}, {3.0, 2.0}}}, {"induced_k", {{0.0, 0.0}, {3.0, 0.0}}}});
+    const std::uint16_t type = type_of(*f.lib, "bb_sys");
+    // The loader read the new keys: the flag and the dead band are the
+    // definition's, not the defaults.
+    CHECK((*f.lib)[type].guidance.bang_bang);
+    CHECK(std::abs((*f.lib)[type].guidance.laser_dead_band - 0.1) < 1e-12);
+
+    GuideWorld w(*f.lib);
+    const sim::SimId id = w.spawn(type, 2000.0, w.site.ned.east, 300.0);
+    // The first step: no track yet (Search), so the law does not run, but the
+    // dynamics step sets g_available to the 3 g limit.
+    w.world->step();
+    CHECK(std::abs(w.body(id).s.g_available - 3.0) < 1e-9);
+    // The spot due north of the velocity (pointing error 90 degrees, well
+    // outside the 0.1 rad dead band): the command is the full ramped limit
+    // toward the spot — 3 g north, lateral.
+    wp::MunitionSeeker& sk = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id));
+    sk.state = wp::seeker_state::kTrack;
+    sk.los = w.site.ned.north;
+    sk.los_rate = {};
+    sk.range = 1000.0;
+    sk.closing = 300.0;
+    w.world->step();
+    const sim::Vec3 cmd = w.guidance_of(id).accel_command;
+    CHECK(std::abs(sim::norm(cmd) - 3.0 * fm::kG0) < 1e-6);
+    CHECK(sim::dot(cmd, w.site.ned.north) > 2.9 * fm::kG0);
+    CHECK(std::abs(sim::dot(cmd, w.site.ned.east)) < 1e-6);
+    // Inside the dead band (the velocity is now along the los): coast.
+    sk.los = w.site.ned.east;
+    w.world->step();
+    CHECK(sim::norm(w.guidance_of(id).accel_command) < 1e-12);
+}
+
+VIPER_TEST("guidance: the impact-angle bias steeps a loaded fixed-point definition's dive") {
+    // The collision-course dive the P2 law test used, now through the system
+    // on a loaded definition: the velocity points straight at the aim point
+    // (45 degrees below, ahead), so ProNav is at rest and the command is the
+    // bias term alone — g0 * bias toward the local down, perpendicular to the
+    // velocity. The control (bias 0, same geometry) commands exactly zero.
+    const auto make = [](const char* name, const char* bias) {
+        return Fixture(name, {{"@guidance", "fixed_point"},
+                              {"impact_angle_bias", bias},
+                              {"nav_gain", "3"},
+                              {"unlock_time", "0"},
+                              {"g_ramp_time", "0"},
+                              {"eject_speed", "0"}});
+    };
+    const Fixture f = make("bias_sys", "0.5");
+    const std::uint16_t type = type_of(*f.lib, "bias_sys");
+    CHECK(std::abs((*f.lib)[type].guidance.impact_angle_bias - 0.5) < 1e-12);
+    GuideWorld w(*f.lib);
+    // 45 degrees below the horizontal: the dive direction.
+    const sim::Vec3 dir = sim::normalized(w.site.ned.east + w.site.ned.down);
+    const sim::SimId id = w.spawn(type, 2000.0, dir, 300.0);
+    {
+        wp::MunitionGuidance& g = w.world->ecs().get<wp::MunitionGuidance>(w.entity(id));
+        g.aim_point = w.body(id).s.ecef + dir * 1000.0;  // straight along the velocity
+    }
+    // Tick 0: guidance runs before dynamics, so the velocity is still exactly
+    // along the los — ProNav at rest, the bias term alone.
+    w.world->step();
+    const sim::Vec3 cmd = w.guidance_of(id).accel_command;
+    CHECK(std::abs(sim::norm(cmd) - fm::kG0 * 0.5) < 1e-9);
+    CHECK(sim::dot(cmd, w.site.ned.down) > 0.0);  // toward down ...
+    CHECK(std::abs(sim::dot(cmd, dir)) < 1e-9);   // ... lateral to the velocity
+    CHECK(w.guidance_of(id).phase == wp::guidance_phase::kTerminal);
+
+    // The control: the same round with the bias at 0 commands exactly nothing
+    // on the collision course — the bias term is what steeps the dive.
+    const Fixture g = make("bias_off", "0");
+    const std::uint16_t type0 = type_of(*g.lib, "bias_off");
+    CHECK((*g.lib)[type0].guidance.impact_angle_bias == 0.0);
+    GuideWorld c(*g.lib);
+    const sim::SimId id0 = c.spawn(type0, 2000.0, dir, 300.0);
+    {
+        wp::MunitionGuidance& gm = c.world->ecs().get<wp::MunitionGuidance>(c.entity(id0));
+        gm.aim_point = c.body(id0).s.ecef + dir * 1000.0;
+    }
+    c.world->step();
+    // Zero to floating-point noise: the aim point is an ECEF offset added to
+    // and subtracted from a ~6.4e6 m position, which leaves ~1e-9 m of
+    // cancellation error in the los — the ProNav reaction to it is ~1e-10
+    // m/s^2, seven orders below the bias term's 4.9.
+    CHECK(sim::norm(c.guidance_of(id0).accel_command) < 1e-8);
+}

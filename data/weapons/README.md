@@ -67,7 +67,8 @@ ascending, as `data/fm` tables.
 `autopilot_tau`, `accel_rate_limit`, `exit_area`, `recovery_drag_gain`,
 `recovery_drag_time`, `burn_time`, `thrust_vectoring`, `nav_gain`,
 `unlock_time`, `g_ramp_time`, `gravity_compensation`, `target_accel_term`,
-`support_interval`, `inertial_drift`, `track_noise`, `field_of_view`,
+`support_interval`, `inertial_drift`, `track_noise`, `track_noise_range`,
+`bang_bang`, `laser_dead_band`, `impact_angle_bias`, `field_of_view`,
 `gimbal_limit`, `track_rate_limit`, `track_tau`, `memory_time`,
 `reacquire_time`, `activation_range`, `search_half_angle`, `search_time`,
 `run_time`, `ir_sensitivity`, `ir_atmosphere_loss`,
@@ -88,9 +89,17 @@ seeker's `gimbal_limit` (the head cannot point further). The loader does not
 enforce the relation yet; the unit test checks it for the shipped weapons.
 
 Flags (`thrust_vectoring`, `gravity_compensation`, `target_accel_term`,
-`radar_filter_without_clutter`) have value 0 or 1. `target_categories` is
+`bang_bang`, `radar_filter_without_clutter`) have value 0 or 1. `target_categories` is
 an integer 0..15, a bit mask over the `world::category` values (bit 0 air,
 1 ground, 2 decoy, 3 munition).
+
+The P2 law options: `bang_bang` selects the laser-home mode (0 = proportional
+navigation on the spot, 1 = bang-bang with `laser_dead_band`); `laser_dead_band`
+(rad) is the pointing error inside which bang-bang commands nothing;
+`impact_angle_bias` (rad) is the fixed-point dive-steering bias (0 = no bias);
+`track_noise_range` (m) is the range below which the `track_noise` error scales
+up as the target stops being a point (0 = no scaling region). Every shipped
+weapon.csv carries the keys; the values above are the defaults.
 
 `accel_rate_limit` is the autopilot's slew cap, in m/s^3: a value of 0
 freezes the autopilot (the achieved acceleration never changes); it does

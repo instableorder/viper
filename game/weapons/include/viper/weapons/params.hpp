@@ -67,19 +67,17 @@ struct Guidance {
     double g_ramp_time = 0.0;  // s
     bool gravity_compensation = false;
     bool target_accel_term = false;
-    fm::Table1 loft;                // climb angle (rad) over range to go (m); empty if absent
-    double support_interval = 0.0;  // s
-    double inertial_drift = 0.0;    // m/s
-    double track_noise = 0.0;       // rad
-    // The P2 laws' own options (docs/plans/W09-guidance-laws.md). These live
-    // on the definition the laws read, but no P2 weapon uses them yet, so the
-    // loader does not fill them from CSV (the loader is strict: a key it does
-    // not read is an error, and a key every weapon.csv must carry would move
-    // the pinned library fingerprint). TODO(P3): test_missile — the first
-    // weapon with these laws — adds the loader keys, the CSV rows and the
-    // fingerprint entries (and the new pin) together, in one change. Until
-    // then they hold their defaults in every loaded definition, and the unit
-    // tests build a Guidance with them set.
+    fm::Table1 loft;                 // climb angle (rad) over range to go (m); empty if absent
+    double support_interval = 0.0;   // s
+    double inertial_drift = 0.0;     // m/s
+    double track_noise = 0.0;        // rad, the track-noise error at long range (see below)
+    double track_noise_range = 0.0;  // m: below this range the track-noise error scales up
+                                     // (the target stops being a point); 0 means no scaling
+    // The P2 laws' own options (docs/plans/W09-guidance-laws.md). W09 P3
+    // loads them from weapon.csv: the loader keys, the CSV rows and the
+    // fingerprint entries landed together (the strict loader and the pinned
+    // library fingerprint require it), and the pin moved with them. Every
+    // weapon.csv carries the keys; the shipped weapons hold the defaults.
     bool bang_bang = false;          // laser home: false = ProNav on the spot, true = bang-bang
     double laser_dead_band = 0.0;    // rad, bang-bang: no command within this pointing error
     double impact_angle_bias = 0.0;  // rad, fixed point: bias the approach to steepen the dive;
