@@ -1213,6 +1213,8 @@ VIPER_TEST("munition events: several in one tick come out by entity, then kind")
     run_draining(w, 1, all);
     CHECK(all.size() == 9);
     const sim::SimId ids[3] = {a, b, c};
+    // All three die in that step, so Destroyed is there too, by entity, then
+    // kind.
     for (std::size_t i = 0; i < 3; ++i) {
         CHECK(all[3 * i].entity == ids[i].value && all[3 * i].kind == sim::EventKind::Launch);
         CHECK(all[3 * i + 1].entity == ids[i].value &&
@@ -1220,8 +1222,6 @@ VIPER_TEST("munition events: several in one tick come out by entity, then kind")
         CHECK(all[3 * i + 2].entity == ids[i].value &&
               all[3 * i + 2].kind == sim::EventKind::Destroyed);
     }
-    // All three die in that step, so Destroyed is there too, by entity, then kind.
-    CHECK(all.size() == 9);
 }
 
 VIPER_TEST("munition events: no listener, no events; listening does not change the sim state") {
@@ -1234,6 +1234,9 @@ VIPER_TEST("munition events: no listener, no events; listening does not change t
     quiet.spawn(type, 200.0, quiet.site.ned.east, 20.0);
     loud.spawn(type, 200.0, loud.site.ned.east, 20.0);
     CHECK(quiet.world->state_hash() == loud.world->state_hash());
+    // Mid-flight with the Launch event still pending in the buffer: the
+    // snapshot must not see it.
+    CHECK(sim::save_snapshot(*quiet.world) == sim::save_snapshot(*loud.world));
     std::vector<sim::PresentationEvent> all;
     bool all_equal = true;
     std::uint64_t events_seen = 0;
@@ -1251,9 +1254,10 @@ VIPER_TEST("munition events: no listener, no events; listening does not change t
     const std::uint64_t h = loud.world->state_hash();
     loud.events.push({});
     CHECK(loud.world->state_hash() == h);
+    // With an event pending in the buffer: still not a state change.
+    CHECK(sim::save_snapshot(*quiet.world) == sim::save_snapshot(*loud.world));
     loud.events.clear();
     CHECK(loud.world->state_hash() == h);
-    CHECK(sim::save_snapshot(*quiet.world) == sim::save_snapshot(*loud.world));
 }
 
 VIPER_TEST("munition collect: poses in id order with burning and speed, wrecks included") {

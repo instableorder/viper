@@ -112,7 +112,9 @@ static_assert(sizeof(PointMass) == 16 * sizeof(double),
 // the impact position and velocity (effects and the scenario runner read
 // them) and get zero acceleration. end_flight does not take the kinematics,
 // so a caller that ends a flight itself (W09/W11) must zero the acceleration
-// until that is settled.
+// until that is settled. end_flight emits no events: the dynamics system
+// emits Destroyed for the end conditions it checks, and a caller that ends a
+// flight itself emits Destroyed beside the call (published_tick convention).
 void end_flight(MunitionBody& b, world::Signature& sig, std::uint8_t reason,
                 sim::Tick now) noexcept;
 
@@ -217,10 +219,10 @@ public:
     ~MunitionSystem() = default;
 
     // Where the step leaves Burnout, GroundImpact and Destroyed events (the
-    // last two at the death tick) (null,
-    // the default, = none). Not sim state: not saved, not hashed, so a
-    // snapshot load changes nothing here, but whoever owns the buffer clears
-    // it on a load. The buffer must outlive the world's steps.
+    // last two at the death tick). Null, the default, means no sink. Not sim
+    // state: not saved, not hashed, so a snapshot load changes nothing here,
+    // but whoever owns the buffer clears it on a load. The buffer must
+    // outlive the world's steps.
     void set_event_sink(sim::EventBuffer* sink) noexcept { events_ = sink; }
 
     // One Physics tick; registered as the system, public for tests.

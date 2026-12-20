@@ -97,8 +97,10 @@ enum class EventKind : std::uint8_t {
     // The entity stopped being live: published at the tick its flight ended,
     // for every end reason (a ground death gives GroundImpact and Destroyed on
     // the same tick, in that order). Not at the removal a second later: the
-    // pose leaving the list signals that, and needs no event. A producer that
-    // ends a flight (W11's fuze) must not emit its own Destroyed.
+    // pose leaving the list signals that, and needs no event. The dynamics
+    // system emits it for the end conditions it checks; a producer that ends
+    // a flight from its own system (W11's fuze) emits Destroyed beside its
+    // end_flight call — end_flight takes no sink and emits nothing itself.
     Destroyed = 4,
 };
 
@@ -194,8 +196,10 @@ struct Published {
     P player{};
     // After `player` so that {entities, player} still initialises both.
     // Events of this tick only (see PresentationEvent), in drain order.
-    // A sampled state (lerp, sample) carries no events: reading them there
-    // would replay them every frame.
+    // lerp carries no events. sample() returns the newest stored entry as
+    // it is, events included: a consumer reading events from a sampled
+    // state would replay them every frame, so events come from events_since
+    // on the buffer, never from a sample.
     std::vector<PresentationEvent> events{};
 
     // Entities in both are blended; one only in b (just appeared) shows
@@ -301,8 +305,9 @@ public:
     // True when events_since(after) cannot be complete: the history (kHistory
     // ticks) no longer reaches back to tick after + 1, so events of the
     // ticks in between were dropped (a long stall, a high time scale). A
-    // consumer starting fresh (after = 0) sees true until the history
-    // starts at tick 1; it should treat the first call as a baseline.
+    // consumer starting fresh (after = 0) sees true once the history has
+    // moved past its first tick; it should treat the first call as a
+    // baseline.
     [[nodiscard]] bool events_lost(Tick after) const noexcept {
         return !entries_.empty() && oldest_tick() > after + 1;
     }
