@@ -396,8 +396,9 @@ VIPER_TEST("weapons: library numbers types in sorted codename order and finds co
         CHECK(lib[*k].seeker.ir.ground_clutter[3] == 1.5);
         CHECK(lib[*k].fingerprint != lib[*t].fingerprint);
     }
-    for (std::uint16_t i = 1; i < lib.size(); ++i) {
-        CHECK(lib[static_cast<std::uint16_t>(i - 1)].codename < lib[i].codename);
+    for (std::size_t i = 1; i < lib.size(); ++i) {
+        CHECK(lib[static_cast<std::uint16_t>(i - 1)].codename <
+              lib[static_cast<std::uint16_t>(i)].codename);
     }
 }
 
@@ -440,10 +441,11 @@ VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash 
     const wp::WeaponLibrary b(data_weapons());
     CHECK(a.fingerprint() == b.fingerprint());
     CHECK(a.fingerprint() != 0);
-    for (std::uint16_t i = 0; i < a.size(); ++i) {
-        CHECK(a[i].fingerprint == b[i].fingerprint);
-        CHECK(a[i].fingerprint ==
-              wp::fingerprint_of(wp::load_weapon_params(data_weapons() / a[i].codename)));
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const std::uint16_t t = static_cast<std::uint16_t>(i);
+        CHECK(a[t].fingerprint == b[t].fingerprint);
+        CHECK(a[t].fingerprint ==
+              wp::fingerprint_of(wp::load_weapon_params(data_weapons() / a[t].codename)));
     }
 }
 
@@ -528,12 +530,13 @@ VIPER_TEST("weapons: changing any single value changes the fingerprint") {
                         out += l + "\n";
                     }
                     std::ofstream(m.root / codename / file, std::ios::binary) << out;
-                    std::uint64_t fp = reference;
+                    std::uint64_t fp;
                     try {
                         fp = library_fingerprint(m.root);
                     } catch (const std::exception& e) {
                         CHECK_MSG(false, std::string(codename) + "/" + file + " line " +
                                              std::to_string(i + 1) + ": " + e.what());
+                        fp = reference;  // keep the check below failing on a load error
                     }
                     CHECK_MSG(fp != reference, std::string(codename) + "/" + file + " line " +
                                                    std::to_string(i + 1) + " col " +

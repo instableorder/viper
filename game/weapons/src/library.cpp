@@ -137,9 +137,9 @@ WeaponDefinition make_definition(WeaponParams p, std::uint16_t type) {
     d.airframe = std::move(p.airframe);
     d.motor = std::move(p.motor);
     d.guidance = std::move(p.guidance);
-    d.seeker = std::move(p.seeker);
-    d.fuze = std::move(p.fuze);
-    d.limits = std::move(p.limits);
+    d.seeker = p.seeker;
+    d.fuze = p.fuze;
+    d.limits = p.limits;
     return d;
 }
 
