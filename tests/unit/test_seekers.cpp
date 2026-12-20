@@ -942,7 +942,9 @@ VIPER_TEST("seekers: a stale Track demotes to Search; a zero axis resolves to bo
 // ir_sensitivity is not lockable in Search — in view, unmasked, the only
 // candidate, and still not locked ("never locks; flies straight") — until
 // its heat rises above the threshold. And the boundary: a signal exactly
-// equal to the sensitivity does not lock; the gate is strict.
+// equal to the sensitivity does not lock; the gate is strict. One ulp below
+// does lock, which pins the seeker's signal to the test's copy of the
+// expression on every run (review 115 m1).
 VIPER_TEST("seekers: Search does not lock a source at or below ir_sensitivity") {
     // Sensitivity between the two signals at 1000 m with heat 25 (as the
     // aspect test): tail 2.5e-5 locks, nose 5e-6 does not; heat 5 tail gives
@@ -1009,6 +1011,30 @@ VIPER_TEST("seekers: Search does not lock a source at or below ir_sensitivity") 
     w2.run(0.05);  // five seeker updates: signal == sensitivity, not above
     CHECK(w2.seeker(id2).state == wp::seeker_state::kSearch);
     CHECK(!w2.seeker(id2).target.valid());
+
+    // The bracket (review 115 m1): a sensitivity one ulp below the computed
+    // signal must lock. The equal fixture above proves the gate is strict,
+    // but on its own it pins the seeker's signal from one side only: a
+    // future edit to basic_ir_signal that dropped the seeker's value below
+    // the test's copy of the expression would still pass it. Locking one ulp
+    // below forces the seeker's signal >= edge_signal, so together with the
+    // checks above the two pin the equality on every run, at any
+    // optimisation level.
+    const double edge_lo = std::nextafter(edge_signal, 0.0);
+    std::ostringstream edge_lo_os;
+    edge_lo_os << std::fixed << std::setprecision(30) << edge_lo;
+    const Fixture f3("sk_sens_edge_lo", seeker_edits({{"ir_sensitivity", edge_lo_os.str()}}));
+    SeekWorld w3(*f3.lib);
+    const std::uint16_t type3 = type_of(*f3.lib, "sk_sens_edge_lo");
+    const auto et3 = f3.lib->find("sk_sens_edge_lo");
+    CHECK(et3.has_value());
+    CHECK((*f3.lib)[et3.value_or(0)].seeker.ir.sensitivity == edge_lo);
+
+    const sim::Entity t3 = w3.target(edge_tgt, sim::normalized(edge_rel), 25.0);
+    const sim::SimId id3 = w3.spawn(type3, 1000.0, w3.site.ned.east, 300.0);
+    w3.run(0.05);  // five seeker updates: one ulp above the sensitivity
+    CHECK(w3.seeker(id3).state == wp::seeker_state::kTrack);
+    CHECK(w3.seeker(id3).target == w3.world->ecs().sim_id(t3));
 }
 
 // 20. The Session wiring (the review's W5): the Session constructs the
