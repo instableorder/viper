@@ -1,7 +1,10 @@
-// The guidance system: the phase machine, the P1 law (proportional
-// navigation) and the LostTarget self-destruct. See guidance.hpp.
+// The guidance system: the phase machine, the guidance laws (proportional
+// navigation, midcourse, fixed point, laser home) and the LostTarget
+// self-destruct. See guidance.hpp.
 #include "weapons_internal.hpp"
 
+#include <viper/core/dmath.hpp>
+#include <viper/core/pcg.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/sim/tick.hpp>
 #include <viper/weapons/guidance.hpp>
@@ -47,6 +50,23 @@ std::uint64_t ticks_for(double seconds) noexcept {
     // left as a bare (uint64)(ticks + 0.5) cast, which clang-tidy's
     // incorrect-roundings check flags; std::floor is exact (DR-02).
     return static_cast<std::uint64_t>(std::floor(ticks + 0.5));
+}
+
+// A uniform random unit direction from the munition's stream (the one new RNG
+// use in W09 P2, drawn once for the midcourse drift). Spherical coordinates:
+// cos(phi) uniform in [-1, 1] and theta uniform in [0, 2pi) give a direction
+// uniform on the sphere (Archimedes' hat-box theorem). The trig is core::dm
+// (DR-02); the sqrt argument is floored at zero for the cos(phi) = +-1 edges.
+// Deterministic from the seeded stream, so the draw replays and survives a
+// snapshot. The bounded fallback is unreachable in practice (the rejection
+// rate is zero — this is not rejection sampling) and kept only so the function
+// is total.
+sim::Vec3 draw_unit_direction(core::Pcg32& rng) noexcept {
+    const double theta = core::dm::kTwoPi * rng.next_double(0.0, 1.0);
+    const double cos_phi = 1.0 - 2.0 * rng.next_double(0.0, 1.0);
+    const double sin_sq = 1.0 - cos_phi * cos_phi;
+    const double sin_phi = std::sqrt(sin_sq > 0.0 ? sin_sq : 0.0);
+    return {sin_phi * core::dm::cos(theta), sin_phi * core::dm::sin(theta), cos_phi};
 }
 
 }  // namespace
@@ -98,6 +118,133 @@ double g_ramp_factor(double age, double unlock_time, double g_ramp_time) noexcep
     return t < 1.0 ? t : 1.0;
 }
 
+sim::Vec3 predict_intercept(sim::Vec3 munition_position, double munition_speed,
+                            sim::Vec3 target_position, sim::Vec3 target_velocity,
+                            int iterations) noexcept {
+    // The plan's fixed-point iteration: start at the target's current position
+    // and repeat "time-to-go = range / speed; aim = target + target_velocity *
+    // time-to-go". The speed division is floored (DR-02). For a straight
+    // target with the munition faster than the target this is a contraction,
+    // so it converges on the analytic intercept; the acceptance test checks
+    // three iterations land within 1 % of it.
+    double speed = munition_speed;
+    if (!(speed > kMinSpeed)) {
+        speed = kMinSpeed;
+    }
+    sim::Vec3 aim = target_position;
+    for (int k = 0; k < iterations; ++k) {
+        const double range = sim::norm(aim - munition_position);
+        aim = target_position + target_velocity * (range / speed);
+    }
+    return aim;
+}
+
+sim::Vec3 midcourse_accel(const Guidance& guidance, sim::Vec3 effective_aim, sim::Vec3 aim_velocity,
+                          sim::Vec3 munition_position, const sim::Vec3& velocity,
+                          const sim::Vec3& down) noexcept {
+    const sim::Vec3 rel = effective_aim - munition_position;
+    const double range = sim::norm(rel);
+    if (range < kMinLos) {
+        return {};  // at the aim point: nothing to steer on
+    }
+    const sim::Vec3 los = rel * (1.0 / range);
+    // Line-of-sight rate from the aim point's motion relative to the munition
+    // — the same geometry a seeker (or the truth seeker) fills the track from.
+    const sim::Vec3 v_rel = aim_velocity - velocity;
+    const sim::Vec3 los_rate = sim::cross(los, v_rel) * (1.0 / range);
+    const double vc = sim::norm(velocity);
+    sim::Vec3 a = (guidance.nav_gain * vc) * sim::cross(los_rate, los);
+    // Loft: tilt the command toward the local up by the table's climb angle at
+    // this range, magnitude preserved. The table falls to zero climb at short
+    // range, which is the blend back to direct pursuit; an empty table flies
+    // direct. core::dm trig (DR-02).
+    if (!guidance.loft.x.empty() && !guidance.loft.y.empty()) {
+        const double climb = guidance.loft(range);
+        if (climb > 0.0) {
+            const double a_norm = sim::norm(a);
+            if (a_norm > kMinLos) {
+                const sim::Vec3 a_dir = a * (1.0 / a_norm);
+                const sim::Vec3 up = down * -1.0;
+                sim::Vec3 up_perp = up - a_dir * sim::dot(up, a_dir);
+                const double up_norm = sim::norm(up_perp);
+                if (up_norm > kMinLos) {
+                    up_perp = up_perp * (1.0 / up_norm);
+                    a = a_norm * (a_dir * core::dm::cos(climb) + up_perp * core::dm::sin(climb));
+                }
+            }
+        }
+    }
+    return a;
+}
+
+sim::Vec3 fixed_point_accel(const Guidance& guidance, sim::Vec3 aim_point,
+                            sim::Vec3 munition_position, const sim::Vec3& velocity,
+                            const sim::Vec3& down) noexcept {
+    const sim::Vec3 rel = aim_point - munition_position;
+    const double range = sim::norm(rel);
+    if (range < kMinLos) {
+        return {};
+    }
+    const sim::Vec3 los = rel * (1.0 / range);
+    // Stationary aim point: its velocity is zero, so the relative velocity is
+    // the negative of the munition's, and the los rate is the rotation the
+    // munition's own motion produces.
+    const sim::Vec3 los_rate = sim::cross(los, velocity * -1.0) * (1.0 / range);
+    const double vc = sim::norm(velocity);
+    sim::Vec3 a = (guidance.nav_gain * vc) * sim::cross(los_rate, los);
+    // Impact-angle bias: tilt the command toward the local down by the bias
+    // angle, steepening the dive; magnitude preserved. Zero (the default) is
+    // no bias.
+    const double bias = guidance.impact_angle_bias;
+    if (bias != 0.0) {
+        const double a_norm = sim::norm(a);
+        if (a_norm > kMinLos) {
+            const sim::Vec3 a_dir = a * (1.0 / a_norm);
+            sim::Vec3 down_perp = down - a_dir * sim::dot(down, a_dir);
+            const double down_norm = sim::norm(down_perp);
+            if (down_norm > kMinLos) {
+                down_perp = down_perp * (1.0 / down_norm);
+                a = a_norm * (a_dir * core::dm::cos(bias) + down_perp * core::dm::sin(bias));
+            }
+        }
+    }
+    return a;
+}
+
+sim::Vec3 laser_home_accel(const Guidance& guidance, const MunitionSeeker& track,
+                           const sim::Vec3& velocity, const sim::Vec3& down,
+                           double full_command) noexcept {
+    if (!guidance.bang_bang) {
+        return pronav_accel(guidance, track, velocity, down);  // ProNav on the spot
+    }
+    // Bang-bang: full command toward the spot while the pointing error
+    // (the angle between the velocity and the los) exceeds the dead band,
+    // nothing inside it. The error angle is core::dm::acos of the dot product
+    // (DR-02); the command direction is the los component perpendicular to the
+    // velocity, scaled to full_command.
+    const double los_norm = sim::norm(track.los);
+    if (los_norm < kMinLos) {
+        return {};  // no valid track
+    }
+    const double speed = sim::norm(velocity);
+    if (speed <= kMinSpeed) {
+        return {};
+    }
+    const sim::Vec3 los = track.los * (1.0 / los_norm);
+    const sim::Vec3 vel_dir = velocity * (1.0 / speed);
+    double cos_err = sim::dot(vel_dir, los);
+    cos_err = cos_err < -1.0 ? -1.0 : (cos_err > 1.0 ? 1.0 : cos_err);
+    if (core::dm::acos(cos_err) <= guidance.laser_dead_band) {
+        return {};  // inside the dead band: coast
+    }
+    const sim::Vec3 perp = los - vel_dir * cos_err;
+    const double perp_norm = sim::norm(perp);
+    if (perp_norm < kMinLos) {
+        return {};  // spot straight ahead or behind: no lateral direction
+    }
+    return perp * (full_command / perp_norm);
+}
+
 GuidanceSystem::GuidanceSystem(sim::World& world, const world::Environment& env,
                                const WeaponLibrary& library)
     : env_(env), library_(library) {
@@ -130,10 +277,12 @@ void GuidanceSystem::step(sim::World& world) {
             // every guided round a seeker in Search (owner decision, W09), so
             // a round whose seeker never acquires never goes ballistic; the
             // null guard stays for a world built without spawn_munition.
-            // TODO (P2, review minor): has_aim treats a zero aim_point as
-            // "none" — an untested P2 design decision made in passing;
-            // confirm or replace it (e.g. with last_support_tick) when
-            // Midcourse lands and something writes aim_point.
+            // The has_aim sentinel (settled, W09 P2): the aim point is a
+            // support-provided or fixed coordinate near the target, and in ECEF
+            // the target sits at the surface (norm about the Earth radius,
+            // ~6.4e6 m), so a zero-norm aim point reliably means "no aim
+            // point". The norm test is exact here; last_support_tick would
+            // conflate "no support yet" with "support arrived at tick 0".
             const bool has_aim = sim::norm_squared(g.aim_point) > 0.0;
             bool ballistic = false;
             sim::Tick loss_tick = now;
@@ -173,41 +322,107 @@ void GuidanceSystem::step(sim::World& world) {
                 return;
             }
 
-            // Track or held memory: the law runs on the held values. A
-            // Memory track inside its memory_time keeps the last los and
-            // los_rate, which is what memory means for the seeker.
-            // TODO (P2, review minor): the phase field does not yet mean
-            // what the plan's names say — a tracking round inside the
-            // unlock_time reports Terminal, kUnlock really means "no track
-            // yet", and kBallistic is left stale when the seeker goes
-            // Off -> Search. No effect on the dynamics, but W08's debug
-            // readout and P2's Midcourse read it; settle it when Midcourse
-            // lands.
-            const bool tracking = sk != nullptr && (sk->state == seeker_state::kTrack ||
-                                                    sk->state == seeker_state::kMemory);
-            if (tracking && sk->state == seeker_state::kTrack) {
-                g.phase = guidance_phase::kTerminal;
-            }
-            // P1 runs the law for ProNav in Terminal only; the Midcourse,
-            // FixedPoint and LaserHome laws are P2 (zero command until then).
-            if (g.phase != guidance_phase::kTerminal || def.guidance.kind != GuidanceKind::ProNav ||
-                !tracking) {
-                g.accel_command = {};
-                return;
-            }
-
-            // Unlock: zero command for unlock_time after launch (the munition
-            // flies straight off the rail or falls clear).
-            if (b.s.age < def.guidance.unlock_time) {
-                g.accel_command = {};
-                return;
-            }
-            // The command is written UNSCALED (owner decision, W09): the
+            // The law for the weapon's kind, and the phase it puts the round
+            // in. The command is written UNSCALED (owner decision, W09): the
             // post-unlock g-limit ramp scales the airframe's lift limit in
             // step_body (StepInput::g_ramp, fed by MunitionSystem::step from
             // g_ramp_factor), not the command — gravity compensation and the
             // rest of the law stay full through the ramp.
-            g.accel_command = pronav_accel(def.guidance, *sk, b.s.velocity, env_.down(b.s.ecef));
+            const bool unlocked = b.s.age >= def.guidance.unlock_time;
+            if (!unlocked) {
+                // Unlock: zero command for unlock_time after launch (the
+                // munition flies straight off the rail or falls clear). The
+                // phase is kUnlock even while the seeker tracks — the law has
+                // not started (the P1 review minor: P1 reported Terminal here).
+                g.phase = guidance_phase::kUnlock;
+                g.accel_command = {};
+                return;
+            }
+            const bool tracking = sk != nullptr && (sk->state == seeker_state::kTrack ||
+                                                    sk->state == seeker_state::kMemory);
+            const Guidance& gd = def.guidance;
+            const sim::Vec3 down = env_.down(b.s.ecef);
+            sim::Vec3 cmd{};
+            bool run = false;
+            bool midcourse_mode = false;
+            switch (gd.kind) {
+                case GuidanceKind::ProNav:
+                    // Terminal only: a ProNav round with no track holds.
+                    run = tracking;
+                    if (run) {
+                        cmd = pronav_accel(gd, *sk, b.s.velocity, down);
+                    }
+                    break;
+                case GuidanceKind::MidcourseThenProNav:
+                    run = true;
+                    if (tracking) {
+                        cmd = pronav_accel(gd, *sk, b.s.velocity, down);  // Terminal
+                    } else {
+                        midcourse_mode = true;
+                        // Midcourse entry: draw the drift direction once —
+                        // the one new RNG use in P2, deterministic from the
+                        // munition's stream and snapshot-safe (stored). The
+                        // "not yet drawn" test is "all components zero": a
+                        // drawn direction is a unit vector, never all zero.
+                        const bool drawn = g.drift_direction.x != 0.0 ||
+                                           g.drift_direction.y != 0.0 || g.drift_direction.z != 0.0;
+                        if (!drawn) {
+                            g.drift_direction = draw_unit_direction(b.rng);
+                        }
+                        // Steer toward the aim point only once support has
+                        // provided one; until then the round holds.
+                        if (sim::norm_squared(g.aim_point) > 0.0) {
+                            const std::int64_t since =
+                                static_cast<std::int64_t>(now) -
+                                static_cast<std::int64_t>(g.last_support_tick);
+                            const double elapsed =
+                                since > 0 ? static_cast<double>(since) * sim::kTickSeconds : 0.0;
+                            g.drift = gd.inertial_drift * elapsed;
+                            const sim::Vec3 eff_aim = g.aim_point + g.aim_velocity * elapsed +
+                                                      g.drift_direction * g.drift;
+                            cmd = midcourse_accel(gd, eff_aim, g.aim_velocity, b.s.ecef,
+                                                  b.s.velocity, down);
+                        }
+                    }
+                    break;
+                case GuidanceKind::FixedPoint:
+                    // ProNav on the fixed aim point; nothing to steer toward
+                    // until one is set.
+                    run = sim::norm_squared(g.aim_point) > 0.0;
+                    if (run) {
+                        cmd = fixed_point_accel(gd, g.aim_point, b.s.ecef, b.s.velocity, down);
+                    }
+                    break;
+                case GuidanceKind::LaserHome:
+                    // The seeker tracks the spot; without a track there is
+                    // nothing to home on. full_command is the airframe's current
+                    // ramped lift limit (step_body clamps to it anyway).
+                    run = tracking;
+                    if (run) {
+                        cmd = laser_home_accel(gd, *sk, b.s.velocity, down,
+                                               b.s.g_available * fm::kG0);
+                    }
+                    break;
+                case GuidanceKind::None: break;
+            }
+            // Phase (settled, W09 P2), set every tick so it is never stale
+            // (the review minor: kBallistic used to linger when the seeker
+            // went Off -> Search). kMidcourse while the midcourse law coasts,
+            // kTerminal while any law runs, kUnlock when nothing does (a
+            // ProNav/LaserHome round without a track, a fixed-point round
+            // without an aim point).
+            if (midcourse_mode) {
+                g.phase = guidance_phase::kMidcourse;
+            } else if (run) {
+                g.phase = guidance_phase::kTerminal;
+            } else {
+                g.phase = guidance_phase::kUnlock;
+            }
+            if (!run) {
+                g.accel_command = {};
+                return;
+            }
+            g.accel_command = cmd;
 
             // Debug counters (W08). g_available is the ramped lift limit of
             // the last dynamics step (zero before the first one, hence the

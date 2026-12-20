@@ -395,7 +395,12 @@ VIPER_TEST("guidance: zero command during unlock, then the g limit ramps (not th
     for (int t = 0; t <= 440; ++t) {
         const double age = w.body(id).s.age;
         w.world->step();
-        CHECK(w.guidance_of(id).phase == wp::guidance_phase::kTerminal);
+        // The settled phase semantics (W09 P2): inside the unlock_time the
+        // round reports kUnlock even while the seeker tracks (the law has not
+        // started), and kTerminal once unlocked and tracking. P1 reported
+        // Terminal here; the review deferred the fix to P2.
+        CHECK(w.guidance_of(id).phase ==
+              (age < 0.5 ? wp::guidance_phase::kUnlock : wp::guidance_phase::kTerminal));
         const double cmd = sim::norm(w.guidance_of(id).accel_command);
         const double achieved = sim::norm(w.body(id).s.accel_achieved);
         if (age < 0.5) {
@@ -1035,6 +1040,7 @@ VIPER_TEST("guidance: seeker and guidance round-trip a snapshot with non-default
     g.aim_velocity = {7.0, 8.0, 9.0};
     g.last_support_tick = 99;
     g.drift = 12.5;
+    g.drift_direction = {0.6, -0.8, 0.0};
     g.saturated_ticks = 7;
     g.max_commanded_g = 8.25;
 
@@ -1066,6 +1072,216 @@ VIPER_TEST("guidance: seeker and guidance round-trip a snapshot with non-default
     CHECK(g2.aim_velocity == g.aim_velocity);
     CHECK(g2.last_support_tick == g.last_support_tick);
     CHECK(g2.drift == g.drift);
+    CHECK(g2.drift_direction == g.drift_direction);
     CHECK(g2.saturated_ticks == g.saturated_ticks);
     CHECK(g2.max_commanded_g == g.max_commanded_g);
+}
+
+// W09 P2: the predicted intercept of a straight target converges to the
+// analytic point in three iterations (the plan's acceptance).
+VIPER_TEST("guidance: predicted intercept converges to the analytic point") {
+    const sim::Vec3 mun_pos{0.0, 0.0, 0.0};
+    const double mun_speed = 300.0;
+    const sim::Vec3 tgt_pos{10000.0, 0.0, 0.0};
+    const sim::Vec3 tgt_vel{0.0, 50.0, 0.0};  // straight, slower than the munition
+
+    // Analytic intercept: the smallest t > 0 with |r0 + v_t t| = v_m t, from
+    // the quadratic (|v_t|^2 - v_m^2) t^2 + 2 (r0 . v_t) t + |r0|^2 = 0.
+    const sim::Vec3 r0 = tgt_pos - mun_pos;
+    const double qa = sim::dot(tgt_vel, tgt_vel) - mun_speed * mun_speed;  // < 0
+    const double qb = 2.0 * sim::dot(r0, tgt_vel);
+    const double qc = sim::dot(r0, r0);
+    const double sq = std::sqrt(qb * qb - 4.0 * qa * qc);
+    const double t1 = (-qb + sq) / (2.0 * qa);
+    const double t2 = (-qb - sq) / (2.0 * qa);
+    const double t_go = t1 > 0.0 ? t1 : t2;  // the one positive root
+    const sim::Vec3 analytic = tgt_pos + tgt_vel * t_go;
+
+    const sim::Vec3 predicted = wp::predict_intercept(mun_pos, mun_speed, tgt_pos, tgt_vel, 3);
+    // Within 1 % of the range to the analytic intercept (the plan's bar).
+    CHECK(sim::norm(predicted - analytic) < 0.01 * sim::norm(analytic - mun_pos));
+    // The default iteration count is the plan's three.
+    CHECK(wp::predict_intercept(mun_pos, mun_speed, tgt_pos, tgt_vel) == predicted);
+}
+
+// W09 P2: the midcourse law lofts — tilts the command up by the loft table's
+// climb angle at this range — at long range, and blends back to direct
+// pursuit as range falls (the table's climb goes to ~0).
+VIPER_TEST("guidance: midcourse lofts at long range and blends to direct at short") {
+    // The munition flies along +y, the aim point along +x: the no-loft command
+    // is horizontal (along -y), so any up component is the loft.
+    const sim::Vec3 pos{0.0, 0.0, 0.0};
+    const sim::Vec3 vel{0.0, 300.0, 0.0};
+    const sim::Vec3 aim_vel{0.0, 0.0, 0.0};
+    const sim::Vec3 down{0.0, 0.0, -1.0};
+    const sim::Vec3 up{0.0, 0.0, 1.0};
+
+    wp::Guidance g;
+    g.kind = wp::GuidanceKind::MidcourseThenProNav;
+    g.nav_gain = 3.0;
+
+    // No loft table: direct pursuit, a horizontal command.
+    const sim::Vec3 direct = wp::midcourse_accel(g, {20000.0, 0.0, 0.0}, aim_vel, pos, vel, down);
+    CHECK(sim::norm(direct) > 1e-9);
+    CHECK(std::abs(sim::dot(direct, up)) < 1e-9);
+
+    // The kestrel-style loft table: climb angle over range to go.
+    g.loft.x = {0.0, 5000.0, 15000.0};
+    g.loft.y = {0.0, 0.05, 0.15};
+    const sim::Vec3 lofted_long =
+        wp::midcourse_accel(g, {20000.0, 0.0, 0.0}, aim_vel, pos, vel, down);
+    const sim::Vec3 lofted_short =
+        wp::midcourse_accel(g, {1000.0, 0.0, 0.0}, aim_vel, pos, vel, down);
+    // Lofted up at long range (more up than the direct command), magnitude kept.
+    CHECK(sim::dot(lofted_long, up) > 0.0);
+    CHECK(sim::dot(lofted_long, up) > sim::dot(direct, up));
+    CHECK(std::abs(sim::norm(lofted_long) - sim::norm(direct)) < 1e-9);
+    // The tilt falls as range falls: the short command points up by less than
+    // the long one (the table's climb angle decreases toward zero).
+    CHECK(sim::dot(sim::normalized(lofted_short), up) < sim::dot(sim::normalized(lofted_long), up));
+}
+
+// W09 P2: the fixed-point law runs ProNav on a stationary aim point; the
+// impact-angle bias steeps the dive by tipping the command toward down.
+VIPER_TEST("guidance: fixed point steers on the aim point and the bias steeps the dive") {
+    const sim::Vec3 pos{0.0, 0.0, 0.0};
+    const sim::Vec3 vel{0.0, 300.0, 0.0};
+    const sim::Vec3 down{0.0, 0.0, -1.0};
+    const sim::Vec3 aim{1000.0, 0.0, 0.0};
+
+    wp::Guidance g;
+    g.kind = wp::GuidanceKind::FixedPoint;
+    g.nav_gain = 3.0;
+    g.impact_angle_bias = 0.0;
+    const sim::Vec3 a0 = wp::fixed_point_accel(g, aim, pos, vel, down);
+    CHECK(sim::norm(a0) > 1e-9);
+
+    g.impact_angle_bias = 0.5;  // rad
+    const sim::Vec3 a1 = wp::fixed_point_accel(g, aim, pos, vel, down);
+    // A rotation: the magnitude is kept, the command tips toward down.
+    CHECK(std::abs(sim::norm(a1) - sim::norm(a0)) < 1e-9);
+    CHECK(sim::dot(a1, down) > sim::dot(a0, down));
+    // Zero bias is exactly the unbiased law.
+    g.impact_angle_bias = 0.0;
+    CHECK(wp::fixed_point_accel(g, aim, pos, vel, down) == a0);
+}
+
+// W09 P2: the laser-home law runs ProNav on the spot (!bang_bang) or
+// bang-bang with a dead band (bang_bang): a full command toward the spot
+// outside the band, none inside it. The mode is a data choice.
+VIPER_TEST("guidance: laser home runs ProNav on the spot or bang-bang with a dead band") {
+    const sim::Vec3 down{0.0, 0.0, -1.0};
+    wp::MunitionSeeker sk;
+    sk.state = wp::seeker_state::kTrack;
+    sk.los = {1.0, 0.0, 0.0};  // the spot is along +x
+    sk.los_rate = {0.0, 0.0, -0.1};
+    sk.range = 1000.0;
+    sk.closing = 250.0;
+
+    wp::Guidance g;
+    g.kind = wp::GuidanceKind::LaserHome;
+    g.nav_gain = 4.0;
+    g.laser_dead_band = 0.1;  // rad
+
+    // ProNav mode: identical to the ProNav law on the same track.
+    g.bang_bang = false;
+    const sim::Vec3 vel_perp{0.0, 300.0, 0.0};
+    const sim::Vec3 pn = wp::laser_home_accel(g, sk, vel_perp, down, 50.0);
+    CHECK(pn == wp::pronav_accel(g, sk, vel_perp, down));
+    CHECK(sim::norm(pn) > 1e-9);
+
+    // Bang-bang, the spot well outside the dead band (velocity perpendicular
+    // to the los): a full command toward the spot.
+    g.bang_bang = true;
+    const sim::Vec3 bang = wp::laser_home_accel(g, sk, vel_perp, down, 50.0);
+    CHECK(std::abs(sim::norm(bang) - 50.0) < 1e-9);
+    CHECK(sim::dot(bang, {1.0, 0.0, 0.0}) > 49.0);
+
+    // Bang-bang, the spot inside the dead band (velocity along the los): none.
+    const sim::Vec3 vel_ahead{300.0, 0.0, 0.0};
+    CHECK(sim::norm(wp::laser_home_accel(g, sk, vel_ahead, down, 50.0)) < 1e-12);
+}
+
+// W09 P2: the midcourse system holds the round in Midcourse while the seeker
+// has no lock, draws the drift direction once (a unit vector, held), grows
+// the drift without support, and switches to Terminal when the seeker reports
+// Track.
+VIPER_TEST("guidance: midcourse drifts without support and switches to Terminal on Track") {
+    const Fixture f("mid_sys", {{"@guidance", "midcourse_pronav"},
+                                {"nav_gain", "3"},
+                                {"unlock_time", "0"},
+                                {"g_ramp_time", "0"},
+                                {"inertial_drift", "2"}});
+    GuideWorld w(*f.lib);
+    // Launched at nothing: the truth seeker leaves the seeker in Search, so
+    // the round never tracks and stays in Midcourse.
+    const sim::SimId id = w.spawn(type_of(*f.lib, "mid_sys"), 2000.0, w.site.ned.east, 300.0);
+    wp::MunitionGuidance& g = w.world->ecs().get<wp::MunitionGuidance>(w.entity(id));
+    // A support update: an aim point ahead and to the side, drifting north.
+    g.aim_point = w.body(id).s.ecef + w.site.ned.east * 5000.0 + w.site.ned.north * 1000.0;
+    g.aim_velocity = w.site.ned.north * 50.0;
+    g.last_support_tick = static_cast<std::uint32_t>(w.world->tick());
+
+    w.run(0.5);
+    CHECK(w.guidance_of(id).phase == wp::guidance_phase::kMidcourse);
+    CHECK(sim::norm(w.guidance_of(id).accel_command) > 0.0);  // steering toward the aim
+    // The drift direction was drawn once: a unit vector ...
+    const sim::Vec3 dd = w.guidance_of(id).drift_direction;
+    CHECK(std::abs(sim::norm(dd) - 1.0) < 1e-9);
+    // ... and the drift is growing without support (~2 m/s -> ~1 m at 0.5 s).
+    const double drift_half = w.guidance_of(id).drift;
+    CHECK(drift_half > 0.5);
+
+    w.run(0.5);
+    // The direction is held (drawn once, not redrawn) and the drift keeps
+    // growing at inertial_drift m/s (~2 m after ~1 s).
+    CHECK(w.guidance_of(id).drift_direction == dd);
+    CHECK(w.guidance_of(id).drift > drift_half);
+    CHECK(std::abs(w.guidance_of(id).drift - 2.0) < 0.2);
+
+    // The seeker acquires: the round switches to Terminal and runs ProNav.
+    wp::MunitionSeeker& sk = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id));
+    sk.state = wp::seeker_state::kTrack;
+    sk.los = w.site.ned.east;
+    sk.los_rate = w.site.ned.north * 0.1;
+    sk.range = 1000.0;
+    sk.closing = 250.0;
+    w.world->step();
+    CHECK(w.guidance_of(id).phase == wp::guidance_phase::kTerminal);
+}
+
+// W09 P2: the fixed-point and laser-home kinds are dispatched by the system:
+// a fixed-point round with an aim point, and a laser-home round with the
+// seeker on a spot, both write a command in Terminal.
+VIPER_TEST("guidance: fixed point and laser home kinds run their laws in the system") {
+    {
+        const Fixture f("fp_sys", {{"@guidance", "fixed_point"},
+                                   {"nav_gain", "3"},
+                                   {"unlock_time", "0"},
+                                   {"g_ramp_time", "0"}});
+        GuideWorld w(*f.lib);
+        const sim::SimId id = w.spawn(type_of(*f.lib, "fp_sys"), 2000.0, w.site.ned.east, 300.0);
+        wp::MunitionGuidance& g = w.world->ecs().get<wp::MunitionGuidance>(w.entity(id));
+        g.aim_point = w.body(id).s.ecef + w.site.ned.east * 3000.0;
+        w.world->step();
+        CHECK(w.guidance_of(id).phase == wp::guidance_phase::kTerminal);
+        CHECK(sim::norm(w.guidance_of(id).accel_command) > 0.0);
+    }
+    {
+        const Fixture f("lh_sys", {{"@guidance", "laser_home"},
+                                   {"nav_gain", "3"},
+                                   {"unlock_time", "0"},
+                                   {"g_ramp_time", "0"}});
+        GuideWorld w(*f.lib);
+        const sim::SimId id = w.spawn(type_of(*f.lib, "lh_sys"), 2000.0, w.site.ned.east, 300.0);
+        wp::MunitionSeeker& sk = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id));
+        sk.state = wp::seeker_state::kTrack;
+        sk.los = w.site.ned.east;
+        sk.los_rate = w.site.ned.north * 0.1;
+        sk.range = 1000.0;
+        sk.closing = 250.0;
+        w.world->step();
+        CHECK(w.guidance_of(id).phase == wp::guidance_phase::kTerminal);
+        CHECK(sim::norm(w.guidance_of(id).accel_command) > 0.0);
+    }
 }
