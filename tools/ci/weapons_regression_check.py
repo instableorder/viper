@@ -25,14 +25,18 @@ row per round):
     phase        "flight", or "impact" for the row of the tick that ended the flight
     x_m,y_m,z_m  ECEF position, m
     alt_agl_m    height above the flat ground, m
-    speed        airspeed, m/s (0 in the t=0 row: the system has not stepped yet)
+    speed        airspeed, m/s (0 in the t=0 row: the system has not stepped yet;
+                 in every row speed and Mach lag the position by one tick, as
+                 step_body stores start-of-step air data — see the tool's header)
     mach         Mach number (likewise)
 
 The check also looks at an envelope that does not depend on the golden: all
 values finite; per round the time strictly increases, the 0.1 s rows follow
-each other without a gap, the height never increases after the release (a
-ballistic round with a downward start), speed and Mach are non-negative, and
-the round ends with exactly one impact row, at or just below the ground.
+each other without a gap, the impact row comes within one step of the last
+flight row, the height never increases after the release (a ballistic round
+with a downward start), speed and Mach are 0 in the t=0 row and positive
+after it, the round ids are 0, 1, 2, and the round ends with exactly one
+impact row, at or just below the ground.
 
 Accept an intended change by recording a new golden:
     python3 tools/ci/weapons_regression_check.py \\
@@ -40,9 +44,10 @@ Accept an intended change by recording a new golden:
         --golden tests/weapons/golden/trajectory.csv --record
 and commit the new file with the change that caused it. The golden is
 recorded on Linux clang and shared by the golden platforms; GCC builds only
-check the envelope and run-to-run repeatability (--no-golden). CI uploads no
-artifact for this test; the trace of a failing run is kept in the build tree
-(build/<preset>/tests/weapons/trajectory-<platform>.csv).
+check the envelope and run-to-run repeatability (--no-golden). CI uploads the
+produced trace as an artifact, like the fm trace, so a golden can also be
+taken from there; the check also keeps it in the build tree
+(build/<preset>/weapons/trajectory-<platform>.csv).
 """
 from __future__ import annotations
 
@@ -58,7 +63,7 @@ from pathlib import Path
 EXPECTED_ROUNDS = 3
 TEXT_COLUMNS = ("phase",)
 STEP = 0.1                # s between flight rows
-IMPACT_BELOW_M = 100.0    # the impact row is at most this far below the ground
+IMPACT_BELOW_M = 5.0      # the impact row is at most this far below the ground (the golden shows -0.03 to -0.29 m)
 
 
 def read(path: Path) -> tuple[list[str], list[list[str]]]:
@@ -80,6 +85,8 @@ def envelope(header: list[str], rows: list[list[str]]) -> list[str]:
         per_round.setdefault(r[col["round"]], []).append(r)
     if len(per_round) != EXPECTED_ROUNDS:
         errs.append(f"{len(per_round)} rounds in the trace, expected {EXPECTED_ROUNDS}")
+    if set(per_round) != {"0", "1", "2"}:
+        errs.append(f"round ids {sorted(per_round)}, expected 0, 1, 2")
     for rid, rs in per_round.items():
         phases = [r[col["phase"]] for r in rs]
         if phases[-1] != "impact" or phases.count("impact") != 1:
@@ -92,12 +99,20 @@ def envelope(header: list[str], rows: list[list[str]]) -> list[str]:
                     errs.append(f"round {rid}: time not increasing at t={t}")
                 elif r[col["phase"]] == "flight" and abs(t - prev_t - STEP) > 1e-6:
                     errs.append(f"round {rid}: gap in the 0.1 s rows at t={t}")
+                elif r[col["phase"]] == "impact" and t - prev_t > STEP + 1e-6:
+                    errs.append(
+                        f"round {rid}: impact row more than one step after the last "
+                        f"flight row at t={t}")
                 if h > prev_h + 1e-6:
                     errs.append(f"round {rid}: height increased at t={t} ({prev_h:.3f} -> {h:.3f} m)")
             elif r[col["phase"]] != "flight" or t != 0.0:
                 errs.append(f"round {rid}: must start with a flight row at t=0")
-            if float(r[col["speed"]]) < 0.0 or float(r[col["mach"]]) < 0.0:
-                errs.append(f"round {rid}: negative speed or Mach at t={t}")
+            speed, mach = float(r[col["speed"]]), float(r[col["mach"]])
+            if t == 0.0:
+                if speed != 0.0 or mach != 0.0:
+                    errs.append(f"round {rid}: the t=0 row must show the release speed 0")
+            elif speed <= 0.0 or mach <= 0.0:
+                errs.append(f"round {rid}: speed or Mach not positive at t={t}")
             if r[col["phase"]] == "flight" and h < 0.0:
                 errs.append(f"round {rid}: flight row below the ground at t={t}")
             if r[col["phase"]] == "impact" and not -IMPACT_BELOW_M < h < 0.0:

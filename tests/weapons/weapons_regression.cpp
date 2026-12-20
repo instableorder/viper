@@ -15,7 +15,9 @@
 //   * altitudes 1 000, 5 000 and 10 000 m AGL (0 m would end the flight on
 //     the first tick);
 //   * level: the velocity is horizontal in the local NED frame, due east,
-//     300 m/s (about Mach 0.9 at sea level: a plausible subsonic release).
+//     300 m/s (about Mach 0.9 at sea level; M 0.94 at 5 km and M 1.0002 at
+//     10 km, so round 2 starts just past the Mach 1 breakpoint of
+//     cd0_off.csv — breakpoint coverage, not a purely subsonic release).
 //     test_round is a launch-kind Eject round: it adds 5 m/s along body
 //     down, so the release is level in the carrier's velocity and the round
 //     starts 5 m/s downward;
@@ -27,12 +29,15 @@
 // Columns: round (0..2 in altitude order), t, phase (flight | impact), ECEF
 // x y z, height above ground, speed and Mach as the system left them. The t = 0
 // row is the release, before the first step, so its speed and Mach are still
-// 0 (the PointMass fields are written by step_body). The last row of a round
-// is the impact row: the state at the tick that ended the flight.
+// 0 (the PointMass fields are written by step_body). Speed and Mach lag the
+// position by one tick in every row: step_body stores the start-of-step air
+// data, so a row shows the speed the round had entering the step it was
+// printed at (the golden's 298.897 at t = 0.1 is 39 steps of drag, not 40).
+// The last row of a round is the impact row: the state at the tick that ended
+// the flight.
 //
 // No events, no presentation, no wall clock. The rounds are spawned in
 // altitude order into one world and flown together.
-#include <viper/fm/atmosphere.hpp>
 #include <viper/sim/components.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/vec.hpp>
@@ -44,6 +49,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -138,7 +144,7 @@ int main(int argc, char** argv) {
     };
 
     std::size_t open = rounds.size();
-    for (; open > 0 && world.tick() <= kMaxTicks;) {
+    while (open > 0 && world.tick() <= kMaxTicks) {
         const sim::Tick tick = world.tick();
         if (tick % kPrintEvery == 0) {
             // State at the start of the tick: t = 0 is the release.
@@ -175,7 +181,9 @@ int main(int argc, char** argv) {
             }
         }
     }
-    std::fclose(out);
+    if (std::fclose(out) != 0) {
+        return 2;
+    }
     if (open > 0) {
         std::fprintf(stderr, "%zu round(s) still flying after the tick limit\n", open);
         return 1;
