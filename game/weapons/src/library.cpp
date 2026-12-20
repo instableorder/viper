@@ -1,5 +1,6 @@
 #include <viper/core/hash.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/weapons/guidance.hpp>
 #include <viper/weapons/library.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/world/ids.hpp>
@@ -194,6 +195,8 @@ std::optional<std::uint16_t> WeaponLibrary::find(std::string_view codename) cons
 void register_components(sim::Ecs& ecs) {
     ecs.register_component<WeaponsData>();
     ecs.register_component<MunitionBody>();
+    ecs.register_component<MunitionGuidance>();
+    ecs.register_component<MunitionSeeker>();
 }
 
 sim::Entity ensure_weapons_data(sim::Ecs& ecs, const WeaponLibrary& library) {

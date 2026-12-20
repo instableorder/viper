@@ -1,0 +1,190 @@
+// The guidance laws and the weapons.guidance Physics system
+// (docs/plans/W09-guidance-laws.md).
+//
+// Guidance turns what the munition believes about its target into a lateral
+// acceleration command: it reads the track in MunitionSeeker (written by a
+// seeker, W10/W13, or by a test-side truth seeker) or an aim point, and
+// writes MunitionGuidance::accel_command. It never reads the target's true
+// state — that is the plan's central rule. The command is lateral, ECEF;
+// the clamp to what the airframe can do, the lift/thrust split and the
+// lateral re-projection stay in step_body (W05): guidance writes only the
+// command and must not re-derive alpha.
+//
+// The system runs at the 400 Hz Physics rate on the seeker's *held* values;
+// seekers update at 100 Hz (zero-order hold). This lag is deliberate.
+//
+// P1 holds the slice-critical core: the Unlock gate and ramp, proportional
+// navigation (with the gravity-compensation and target-acceleration data
+// options) and the Ballistic entry with the LostTarget self-destruct. The
+// Midcourse, FixedPoint and LaserHome laws are P2; until then those kinds
+// command zero.
+#pragma once
+
+#include <viper/fm/atmosphere.hpp>
+#include <viper/sim/ecs.hpp>
+#include <viper/sim/ids.hpp>
+#include <viper/sim/presentation.hpp>
+#include <viper/sim/vec.hpp>
+#include <viper/sim/world.hpp>
+#include <viper/weapons/library.hpp>
+#include <viper/weapons/munition.hpp>
+#include <viper/weapons/params.hpp>
+#include <viper/world/environment.hpp>
+#include <viper/world/ids.hpp>
+
+#include <cstdint>
+#include <string_view>
+
+namespace viper::weapons {
+
+// MunitionSeeker::state.
+namespace seeker_state {
+inline constexpr std::uint8_t kOff = 0;     // no track (the seeker is dark)
+inline constexpr std::uint8_t kSearch = 1;  // acquiring, no valid track yet
+inline constexpr std::uint8_t kTrack = 2;   // locked: los and los_rate are current
+inline constexpr std::uint8_t kMemory = 3;  // lock lost, last track held
+}  // namespace seeker_state
+
+// MunitionSeeker::loss_cause. The cause a seeker sets when it loses the
+// track; kNone while it holds one. W10/W13 add causes; guidance only ever
+// tests kNone.
+namespace loss_cause {
+inline constexpr std::uint8_t kNone = 0;
+}  // namespace loss_cause
+
+// MunitionGuidance::phase.
+namespace guidance_phase {
+inline constexpr std::uint8_t kUnlock = 0;     // off the rail, before the law runs
+inline constexpr std::uint8_t kMidcourse = 1;  // support-updated flight (P2 law)
+inline constexpr std::uint8_t kTerminal = 2;   // seeker Track: the P1 law runs
+inline constexpr std::uint8_t kBallistic = 3;  // zero command, self-destruct runs
+}  // namespace guidance_phase
+
+// The track guidance reads (world::component 34, Saved). A seeker writes it
+// at 100 Hz; guidance holds its values between updates (zero-order hold).
+// `los` is the unit vector from the munition to the target, `los_rate` its
+// rotation rate in rad/s (perpendicular to `los`); `closing` is the rate at
+// which the range falls and is unknown (< 0) for a passive seeker. A seeker
+// writer that changes `state` must also set `state_since_tick` (guidance's
+// ballistic timer reads it); spawn_munition sets it at launch.
+struct MunitionSeeker {
+    static constexpr sim::ComponentId kComponentId = world::component::kMunitionSeeker;
+    static constexpr std::string_view kComponentName = "weapons.MunitionSeeker";
+    static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
+    static constexpr std::uint32_t kVersion = 1;
+
+    std::uint8_t state = seeker_state::kOff;
+    std::uint8_t loss_cause = loss_cause::kNone;
+    sim::SimId target{};       // what it is tracking now (0: nothing)
+    sim::SimId intended{};     // what it was launched at (for reports and the truth seeker)
+    sim::Vec3 los{};           // unit, ECEF; held between seeker updates
+    sim::Vec3 los_rate{};      // rad/s; held between seeker updates
+    double range = 0.0;        // m
+    double closing = -1.0;     // m/s; < 0 means unknown (a passive seeker)
+    sim::Vec3 target_accel{};  // m/s^2, the seeker's estimate if it provides one
+    double signal = 0.0;
+    double threshold = 0.0;
+    std::uint32_t state_since_tick = 0;  // tick `state` was entered
+    sim::Vec3 axis{};                    // where the seeker head points, ECEF unit
+
+    template <typename S, typename V>
+    static void fields(S& s, V&& v) {
+        v("state", s.state);
+        v("loss_cause", s.loss_cause);
+        v("target", s.target);
+        v("intended", s.intended);
+        v("los", s.los);
+        v("los_rate", s.los_rate);
+        v("range", s.range);
+        v("closing", s.closing);
+        v("target_accel", s.target_accel);
+        v("signal", s.signal);
+        v("threshold", s.threshold);
+        v("state_since_tick", s.state_since_tick);
+        v("axis", s.axis);
+    }
+};
+
+// The guidance state of one munition (world::component 33, Saved). Written
+// by the weapons.guidance system every Physics tick; read by the
+// weapons.dynamics system, which feeds `accel_command` to step_body.
+struct MunitionGuidance {
+    static constexpr sim::ComponentId kComponentId = world::component::kMunitionGuidance;
+    static constexpr std::string_view kComponentName = "weapons.MunitionGuidance";
+    static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
+    static constexpr std::uint32_t kVersion = 1;
+
+    std::uint8_t phase = guidance_phase::kUnlock;
+    sim::Vec3 accel_command{};  // ECEF, lateral: what step_body is asked for
+    sim::Vec3 aim_point{};      // midcourse / fixed point (P2)
+    sim::Vec3 aim_velocity{};   // midcourse (P2)
+    std::uint32_t last_support_tick = 0;
+    double drift = 0.0;  // m, accumulated aim-point error (P2)
+    // Debug counters (W08), saved so a snapshot load does not reset them:
+    // how many ticks the command asked for more than the airframe's
+    // g_available, and the largest commanded g so far.
+    std::uint32_t saturated_ticks = 0;
+    double max_commanded_g = 0.0;
+
+    template <typename S, typename V>
+    static void fields(S& s, V&& v) {
+        v("phase", s.phase);
+        v("accel_command", s.accel_command);
+        v("aim_point", s.aim_point);
+        v("aim_velocity", s.aim_velocity);
+        v("last_support_tick", s.last_support_tick);
+        v("drift", s.drift);
+        v("saturated_ticks", s.saturated_ticks);
+        v("max_commanded_g", s.max_commanded_g);
+    }
+};
+
+// The proportional-navigation law of the plan, from held state only:
+//   a = nav_gain * Vc * (los_rate x los),
+// perpendicular to the line of sight, plus the two data options: gravity
+// compensation (g0 against the component of gravity perpendicular to the
+// velocity) and the target-acceleration term (nav_gain/2 times the
+// seeker's estimated target acceleration perpendicular to the los). Vc is
+// the seeker's closing speed when it is known (>= 0); a passive seeker's
+// unknown closing falls back to the munition's own speed. Pure arithmetic
+// on the inputs (DR-02): no division except by a floored speed and by the
+// normalised los. This is the whole law the weapons.guidance system runs
+// for GuidanceKind::ProNav; the unlock gate and the g-limit ramp are the
+// system's (they need the age, which is not the law's business).
+[[nodiscard]] sim::Vec3 pronav_accel(const Guidance& guidance, const MunitionSeeker& track,
+                                     const sim::Vec3& velocity, const sim::Vec3& down) noexcept;
+
+// The guidance system. One object per world, created in setup code before
+// the MunitionSystem (registration order inside the Physics group is
+// execution order: weapons.guidance must run before weapons.dynamics, so
+// the command written here is the one the dynamics system reads in the
+// same tick); it registers the weapons components (register_components)
+// and the Physics system "weapons.guidance". It holds references only (the
+// environment and the library must outlive it and the world's steps) and
+// keeps nothing between steps, so it has nothing to restore after a
+// snapshot load. The step looks up library[body.type] and throws for a
+// type the library lacks, like MunitionSystem::step.
+class GuidanceSystem {
+public:
+    GuidanceSystem(sim::World& world, const world::Environment& env, const WeaponLibrary& library);
+    GuidanceSystem(const GuidanceSystem&) = delete;
+    GuidanceSystem& operator=(const GuidanceSystem&) = delete;
+    GuidanceSystem(GuidanceSystem&&) = delete;
+    GuidanceSystem& operator=(GuidanceSystem&&) = delete;
+    ~GuidanceSystem() = default;
+
+    // Where the step leaves its Destroyed events (the LostTarget
+    // self-destruct). Null, the default, means no sink. Not sim state: not
+    // saved, not hashed. The buffer must outlive the world's steps.
+    void set_event_sink(sim::EventBuffer* sink) noexcept { events_ = sink; }
+
+    // One Physics tick; registered as the system, public for tests.
+    void step(sim::World& world);
+
+private:
+    const world::Environment& env_;
+    const WeaponLibrary& library_;
+    sim::EventBuffer* events_ = nullptr;
+};
+
+}  // namespace viper::weapons

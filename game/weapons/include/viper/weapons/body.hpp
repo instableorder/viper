@@ -35,8 +35,8 @@ struct PointMass {
 
 // Everything one step needs from outside the point mass. `down` is the unit
 // gravity direction (ECEF); gravity enters as g0 along it. `accel_command`
-// is the lateral, ECEF acceleration guidance asks for; zero if there is no
-// guidance (W09 fills it in).
+// is the lateral, ECEF acceleration guidance asks for; zero when there is no
+// guidance (the weapons.guidance system fills it in, W09).
 struct StepInput {
     const WeaponDefinition* def;
     fm::Air air;

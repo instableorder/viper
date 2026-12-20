@@ -7,9 +7,11 @@
 // destroys it one second after it died, so presentation and the scenario
 // runner can see the end state.
 //
-// Guidance (W09) will write the lateral acceleration command; until then the
-// command is zero and a body flies a ballistic or boosted straight path.
-// Fuze and seeker are later plans.
+// Guidance (W09): the weapons.guidance system writes the lateral acceleration
+// command into MunitionGuidance, and the dynamics system below reads it for
+// every munition that has one (zero otherwise), so a body without guidance
+// flies a ballistic or boosted straight path.
+// Fuze and real seekers are later plans.
 //
 // Presentation (W05 P3a): the system and spawn_munition leave one-shot events
 // (Launch, Burnout, GroundImpact, Destroyed: the last at the tick the flight
@@ -131,7 +133,8 @@ inline constexpr double kSize = 3.0;  // m
 // muzzle's) velocity: the launch kind of the definition adds to it.
 // `attitude` is body -> ECEF, body x forward and z down; it sets the launch
 // direction (the eject and tube velocities) and the first Kinematics
-// attitude. `target` is for guidance (W09) and is not stored yet.
+// attitude. `target` is recorded as MunitionSeeker::intended at spawn (W09);
+// a null target creates no MunitionSeeker.
 struct LaunchState {
     sim::Vec3 ecef{};
     sim::Vec3 velocity{};
@@ -142,8 +145,11 @@ struct LaunchState {
 };
 
 // Creates a munition of library type `type` with MunitionBody, Kinematics and
-// Signature. Initial velocity: `launch.velocity`, plus eject_speed along body
-// down for LaunchKind::Eject, plus eject_speed along body forward for
+// Signature. A definition whose guidance is not None also gets
+// MunitionGuidance (phase Unlock, zero command), and a launch with a target
+// also gets MunitionSeeker (state Off) with the target recorded as
+// `intended`. Initial velocity: `launch.velocity`, plus eject_speed along
+// body down for LaunchKind::Eject, plus eject_speed along body forward for
 // GroundTube, nothing added for Rail (the plan's rule). A Rail launch from a
 // stationary launcher therefore starts at rest, and that is a silently wrong
 // flight, not a one-tick delay: thrust acts along the air velocity, which is

@@ -4,6 +4,7 @@
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/sim/tick.hpp>
+#include <viper/weapons/guidance.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/world/components.hpp>
 
@@ -126,7 +127,18 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
     }
 
     sim::Ecs& ecs = world.ecs();
-    const sim::Entity e = ecs.create<MunitionBody, world::Kinematics, world::Signature>();
+    // The guidance and seeker components ride along when they have a reason
+    // to exist (W09): a definition that guides gets MunitionGuidance, and a
+    // launch that names a target gets MunitionSeeker with the target recorded
+    // as the round's intended. One create, outside any ECS iteration.
+    sim::ComponentMask mask = sim::mask_of<MunitionBody, world::Kinematics, world::Signature>();
+    if (def.guidance.kind != GuidanceKind::None) {
+        mask |= sim::component_bit<MunitionGuidance>();
+    }
+    if (launch.target.valid()) {
+        mask |= sim::component_bit<MunitionSeeker>();
+    }
+    const sim::Entity e = ecs.create(mask);
 
     MunitionBody& b = ecs.get<MunitionBody>(e);
     b.type = type;
@@ -137,6 +149,15 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
     b.launcher = launch.launcher;
     b.side = launch.side;
     b.rng = world.make_stream(ecs.sim_id(e).value, world::rng::kPurposeMunition);
+
+    if (launch.target.valid()) {
+        // The seeker starts dark (state Off is the default); the launch target
+        // is recorded as what the round was launched at, for the seeker and
+        // the reports. A seeker writer sets `target` when it acquires.
+        MunitionSeeker& sk = ecs.get<MunitionSeeker>(e);
+        sk.intended = launch.target;
+        sk.state_since_tick = static_cast<std::uint32_t>(world.tick());
+    }
 
     world::Kinematics& kin = ecs.get<world::Kinematics>(e);
     kin.ecef = launch.ecef;
@@ -191,9 +212,10 @@ MunitionSystem::MunitionSystem(sim::World& world, const world::Environment& env,
 void MunitionSystem::step(sim::World& world) {
     const double dt = sim::kTickSeconds;
     const sim::Tick now = world.tick();
+    sim::Ecs& ecs = world.ecs();
     expired_.clear();
 
-    world.ecs().each<MunitionBody, world::Kinematics, world::Signature>(
+    ecs.each<MunitionBody, world::Kinematics, world::Signature>(
         [&](sim::Entity e, MunitionBody& b, world::Kinematics& kin, world::Signature& sig) {
             if (b.phase == phase::kDead) {
                 // Kept for one full second so presentation and the scenario
@@ -216,7 +238,11 @@ void MunitionSystem::step(sim::World& world) {
             in.air = env_.air(s.ecef);
             in.wind = env_.wind_ecef(s.ecef);
             in.down = env_.down(s.ecef);
-            in.accel_command = {};  // MunitionGuidance (W09) fills this in
+            // The command the guidance system (weapons.guidance, registered
+            // ahead of this one) wrote this tick; zero without one.
+            in.accel_command = ecs.has<MunitionGuidance>(e)
+                                   ? ecs.get<MunitionGuidance>(e).accel_command
+                                   : sim::Vec3{};
 
             const sim::Vec3 velocity_before = s.velocity;
             // "After burnout" for the speed check is the state on entry:
