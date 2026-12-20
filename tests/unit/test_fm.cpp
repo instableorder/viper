@@ -12,6 +12,8 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <span>
@@ -725,6 +727,34 @@ VIPER_TEST("fm: stores add weight, fuel and inertia") {
     CHECK(copy.load_state(std::span<const double>(buf.data(), n)));
     CHECK(copy.stores().store[3] == Store::kTank370);
     CHECK(copy.stores().fuel[5] == jet.stores().fuel[5]);
+}
+
+// W06: the store data names the weapon a store launches (text only: fm does
+// not know the weapons module).
+VIPER_TEST("fm: store data names its weapon, as text") {
+    using fm::Store;
+    const auto data = fm::F16Data::load(data_fm());
+    CHECK(data->stores[Store::kKestrel].weapon == "kestrel");
+    CHECK(data->stores[Store::kMerlin].weapon.empty());  // no such weapon in data/weapons yet
+    CHECK(data->stores[Store::kTank370].weapon.empty());
+    CHECK(data->stores[Store::kNone].weapon.empty());
+    // The numbers are untouched by the text row (mass of the kestrel store).
+    CHECK(data->stores[Store::kKestrel].mass == 90.0);
+
+    // A text row is skipped by load_constants and read by load_text.
+    const auto dir = std::filesystem::temp_directory_path() / "viper_w06_text_rows";
+    std::filesystem::create_directories(dir);
+    const auto file = dir / "s.csv";
+    {
+        std::ofstream out(file);
+        out << "# header\nkey,value,unit,page,status,basis\nmass,12,kg,,tuning,x\n"
+               "weapon,abc,text,,tuning,x\nother,,text,,tuning,x\n";
+    }
+    const auto k = fm::load_constants(file);
+    CHECK(k.size() == 1 && k.at("mass") == 12.0);
+    const auto t = fm::load_text(file);
+    CHECK(t.size() == 2 && t.at("weapon") == "abc" && t.at("other").empty());
+    std::filesystem::remove_all(dir);
 }
 
 // A heavier jet flies at a higher angle of attack, and an uneven load (one

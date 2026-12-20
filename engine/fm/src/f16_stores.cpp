@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -18,6 +19,13 @@ F16StoresData::F16StoresData(const std::filesystem::path& data_fm) {
         d.length = constant(k, "length");
         d.diameter = constant(k, "diameter");
         d.span = constant(k, "span");
+        const auto text = load_text(dir / (name + ".csv"));
+        const auto w = text.find("weapon");
+        if (w == text.end()) {
+            throw std::runtime_error((dir / (name + ".csv")).generic_string() +
+                                     ": no 'weapon' row (unit text; empty for a tank)");
+        }
+        d.weapon = w->second;
         d.drag = load_table1(data_fm / "estimated" / ("store_drag_" + name + ".csv"));
     };
     read(Store::kKestrel, "kestrel");
