@@ -293,6 +293,7 @@ void check_scalars(const fs::path& dir) {
 VIPER_TEST("weapons: every scalar key of each shipped weapon.csv equals its loaded field") {
     check_scalars(data_weapons() / "kestrel");
     check_scalars(data_weapons() / "test_round");
+    check_scalars(data_weapons() / "test_missile");
 }
 
 VIPER_TEST("weapons: every scalar key lands in its own field (all values distinct)") {
@@ -701,7 +702,7 @@ VIPER_TEST("weapons: a failed reload throws naming the path and leaves no stale 
     kept.emplace(data_weapons());
     CHECK(kept.has_value());
     const std::uint64_t good = kept->fingerprint();
-    CHECK(kept->size() == 2);
+    CHECK(kept->size() == 3);  // kestrel, test_missile, test_round
 
     const fs::path bad = fs::temp_directory_path() / "viper_weapons_reload_no_such_dir";
     fs::remove_all(bad);
@@ -756,7 +757,7 @@ VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash 
 // snapshot refusal.
 VIPER_TEST("weapons: the shipped library fingerprint is the pinned cross-platform value") {
     const wp::WeaponLibrary lib(data_weapons());
-    CHECK(lib.fingerprint() == 0x5828dfa68431d7b0ULL);
+    CHECK(lib.fingerprint() == 0xe5b5f192a5117cd1ULL);
 }
 
 VIPER_TEST("weapons: changing any single value changes the fingerprint") {

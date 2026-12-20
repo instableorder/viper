@@ -29,6 +29,14 @@ KESTREL and MERLIN already exist as carried stores in the flight model
 (`data/fm/stores/kestrel.csv`, `data/fm/stores/merlin.csv`), with the same
 `tuning` convention.
 
+Two directories are test weapons rather than carried stores: `test_round`
+(the unguided dummy of the W05 dynamics regression) and `test_missile`
+(the W09 guidance-scenario weapon: midcourse-then-ProNav, no seeker of its
+own so the test-side truth seeker can stand in for one, a loft table and
+loss timers for the ballistic cases). Their design intent and per-value
+reasoning live in the `basis` column of their `weapon.csv` files, for W18
+to retune against.
+
 ## Format
 
 Every file must obey:

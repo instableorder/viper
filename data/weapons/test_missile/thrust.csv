@@ -1,0 +1,7 @@
+# thrust.csv: thrust over time since ignition of test_missile. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+time,value,unit,page,status,basis
+0,4500,N,,tuning,invented for Viper: boost starts hard (about 70 m/s^2 on 65 kg) and tapers as the mass falls and the motor cools
+2,4000,N,,tuning,invented for Viper
+4,3500,N,,tuning,invented for Viper: cut-off at the 4 s burn_time; the row past it is zero so the taper ends cleanly
+4.1,0,N,,tuning,invented for Viper

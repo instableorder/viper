@@ -1,0 +1,6 @@
+# cl_max.csv: usable lift coefficient of test_missile. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+mach,value,unit,page,status,basis
+0,2,,,tuning,invented for Viper: the same lift coefficient as kestrel; with cl_alpha 8 and alpha_max 0.5 the stall limit (4) never binds below the cl_max ceiling
+1.2,1.7,,,tuning,invented for Viper
+4,1.1,,,tuning,invented for Viper
