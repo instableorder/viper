@@ -15,7 +15,9 @@ constexpr double kMinLos = 1e-9;    // los norm, for the unit los
 
 // The munition_system.cpp copy: one-shot events leave the tick the step
 // publishes (sim::published_tick convention). A private copy keeps this
-// file independent of the dynamics system.
+// file independent of the dynamics system. TODO (P2): the two copies
+// (emit, kMinSpeed) should come from one shared internal header before
+// they drift; left for P2 because it touches both systems.
 void emit(sim::EventBuffer* sink, const sim::World& world, sim::SimId id, std::uint16_t type,
           sim::EventKind kind, const sim::Vec3& ecef, const sim::Vec3& velocity, double size) {
     if (sink != nullptr) {
@@ -117,6 +119,10 @@ void GuidanceSystem::step(sim::World& world) {
             // every guided round a seeker in Search (owner decision, W09), so
             // a round whose seeker never acquires never goes ballistic; the
             // null guard stays for a world built without spawn_munition.
+            // TODO (P2, review minor): has_aim treats a zero aim_point as
+            // "none" — an untested P2 design decision made in passing;
+            // confirm or replace it (e.g. with last_support_tick) when
+            // Midcourse lands and something writes aim_point.
             const bool has_aim = sim::norm_squared(g.aim_point) > 0.0;
             bool ballistic = false;
             sim::Tick loss_tick = now;
@@ -159,6 +165,13 @@ void GuidanceSystem::step(sim::World& world) {
             // Track or held memory: the law runs on the held values. A
             // Memory track inside its memory_time keeps the last los and
             // los_rate, which is what memory means for the seeker.
+            // TODO (P2, review minor): the phase field does not yet mean
+            // what the plan's names say — a tracking round inside the
+            // unlock_time reports Terminal, kUnlock really means "no track
+            // yet", and kBallistic is left stale when the seeker goes
+            // Off -> Search. No effect on the dynamics, but W08's debug
+            // readout and P2's Midcourse read it; settle it when Midcourse
+            // lands.
             const bool tracking = sk != nullptr && (sk->state == seeker_state::kTrack ||
                                                     sk->state == seeker_state::kMemory);
             if (tracking && sk->state == seeker_state::kTrack) {

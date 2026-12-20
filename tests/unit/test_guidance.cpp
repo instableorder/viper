@@ -13,6 +13,7 @@
 #include <viper/session/session.hpp>
 #include <viper/sim/components.hpp>
 #include <viper/sim/geo.hpp>
+#include <viper/sim/snapshot.hpp>
 #include <viper/sim/vec.hpp>
 #include <viper/sim/world.hpp>
 #include <viper/weapons/guidance.hpp>
@@ -60,9 +61,8 @@ constexpr double kDeg = 0.017453292519943295;
 
 // Rotation with these body axes (ECEF unit vectors) as a quaternion: the
 // munition_system.cpp from_axes. (The test_munition.cpp copy of this helper
-// has a copy-paste defect in its second to fourth branches; its assertions
-// are self-consistent so nothing there sees it, but the eject direction of
-// a spawned round does.)
+// is the same formula in different notation — the round-1 reviewer proved
+// the two bit-identical over 200k random frames; there is no defect.)
 sim::Quat quat_from_axes(const sim::Vec3& x, const sim::Vec3& y, const sim::Vec3& z) {
     const double m00 = x.x, m10 = x.y, m20 = x.z;
     const double m01 = y.x, m11 = y.y, m21 = y.z;
@@ -113,11 +113,27 @@ struct Fixture {
             const std::vector<std::pair<std::string, std::vector<std::pair<double, double>>>>&
                 tables = {}) {
         namespace fs = std::filesystem;
+        // A scratch directory unique per process and per fixture (review
+        // minor): the fixed name the W05 pattern used collides when two test
+        // binaries from two build trees run at once, and a remove_all of a
+        // name the other process claimed would delete its live directory.
+        // create_directory is atomic — exactly one racer claims each name —
+        // so walk names until one is free and never remove what we did not
+        // claim.
         static int n = 0;
-        const fs::path root =
-            fs::temp_directory_path() / ("viper_guidance_test_" + std::to_string(n++));
-        fs::remove_all(root);
-        fs::create_directories(root);
+        fs::path root;
+        std::error_code ec;
+        bool claimed = false;
+        for (int attempt = 0; attempt < 64 && !claimed; ++attempt) {
+            root = fs::temp_directory_path() /
+                   ("viper_guidance_test_" + std::to_string(n) + "_" + std::to_string(attempt));
+            claimed = fs::create_directory(root, ec);
+            if (!claimed && ec != std::errc::file_exists) {
+                break;  // a real error: the copy below fails loudly
+            }
+        }
+        ++n;
+        CHECK(claimed);
         const fs::path data = fs::path(VIPER_DATA_DIR) / "weapons";
         fs::copy(data / "test_round", root / name, fs::copy_options::recursive);
         std::ifstream in(root / name / "weapon.csv");
@@ -149,8 +165,7 @@ struct Fixture {
             }
         }
         lib = std::make_unique<wp::WeaponLibrary>(root);
-        std::error_code ec;
-        fs::remove_all(root, ec);
+        fs::remove_all(root, ec);  // ours: claimed above, nobody else's
     }
 };
 
@@ -303,8 +318,10 @@ VIPER_TEST("guidance: command sign and magnitude for a hand-set line-of-sight ra
     CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
     CHECK(w.seeker(id).state_since_tick == 0);
 
-    // The track, hand-set: los east, rotating toward north at 0.1 rad/s,
-    // closing 250 m/s. The law is nav_gain * Vc * (los_rate x los):
+    // The track, hand-set: los east with an angular velocity of 0.1 rad/s
+    // along north — which tips an east-pointing los toward DOWN (an angular
+    // velocity vector rotates the los by the right-hand rule), closing
+    // 250 m/s. The law is nav_gain * Vc * (los_rate x los):
     //   cross(north * 0.1, east) = 0.1 * cross(north, east),
     // and ENU is right-handed (east x north = up), so cross(north, east)
     // points down: the command is 4 * 250 * 0.1 = 100 m/s^2 toward the
@@ -529,6 +546,43 @@ VIPER_TEST("guidance: gravity compensation holds a level flight path with no tar
     c.run(4.0);
     const double drop = sim::dot(c.body(cid).s.ecef - c.site.at(1000.0), c.site.ned.down);
     CHECK(drop > 60.0 && drop < 90.0);
+
+    // A second control (review minor): the same round with ProNav ON and
+    // gravity_compensation OFF, flying at the same stationary target — the
+    // law runs (Track, Terminal) but has nothing to turn on to hold the
+    // path (the relative velocity starts along the los), so the round
+    // falls like the guidance-off control: it is the compensation option
+    // itself that holds the path, not the law's presence.
+    const Fixture h(
+        "pn_nogc",
+        {{"@guidance", "pronav"},
+         {"nav_gain", "3"},
+         {"gravity_compensation", "0"},
+         {"unlock_time", "0"},
+         {"g_ramp_time", "0"},
+         {"autopilot_tau", "0"},
+         {"accel_rate_limit", "10000"},
+         {"n_max", "5"},
+         {"cl_alpha", "6"},
+         {"alpha_max", "1"},
+         {"eject_speed", "0"}},
+        {{"cl_max", {{0.0, 2.0}, {3.0, 2.0}}}, {"induced_k", {{0.0, 0.0}, {3.0, 0.0}}}});
+    GuideWorld h2(*h.lib);
+    const sim::Entity target2 = h2.world->ecs().create<wd::Kinematics>();
+    wd::Kinematics& tk2 = h2.world->ecs().get<wd::Kinematics>(target2);
+    tk2.ecef = h2.site.at(1000.0) + h2.site.ned.east * 3000.0;
+    tk2.velocity = {};  // no target motion
+    const sim::SimId hid = h2.spawn(type_of(*h.lib, "pn_nogc"), 1000.0, h2.site.ned.east, 200.0,
+                                    h2.world->ecs().sim_id(target2));
+    TruthSeeker ts2(*h2.world, *h.lib);
+    h2.run(4.0);
+    CHECK(h2.seeker(hid).state == wp::seeker_state::kTrack);  // the law ran...
+    CHECK(h2.guidance_of(hid).phase == wp::guidance_phase::kTerminal);
+    const double drop2 = sim::dot(h2.body(hid).s.ecef - h2.site.at(1000.0), h2.site.ned.down);
+    // It fell: the law's small reaction to the tilting los (keeping the
+    // target centred) shaves part of the fall off the textbook 78 m, but
+    // the path is nowhere near held — that is the compensation's job.
+    CHECK(drop2 > 30.0 && drop2 < 90.0);
 }
 
 // 4. Ballistic entry, and the LostTarget self-destruct through end_flight.
@@ -649,6 +703,12 @@ VIPER_TEST("guidance: the truth seeker fills the track from true geometry (test 
     CHECK(g.phase == wp::guidance_phase::kTerminal);
     CHECK(sim::norm(g.accel_command) > 0.0);
     CHECK(std::abs(sim::dot(g.accel_command, sk.los)) < 1e-12);
+    // An independent direction check (review warning 6a): the target is
+    // crossing north, so the law must steer the round north to lead it.
+    // Pinned against the geometry, not the implementation's own cross
+    // product: (los_rate x los) reduces to the relative velocity
+    // perpendicular to the los, whose north part is the crossing speed.
+    CHECK(sim::dot(g.accel_command, w.site.ned.north) > 0.0);
 
     // The second update (tick 4, the next Systems tick) reads the state the
     // four dynamics steps of ticks 0..3 left: captured before the step.
@@ -707,6 +767,14 @@ VIPER_TEST("guidance: the seeker component follows the definition, not the launc
     // A munition without guidance is left alone by the guidance step.
     n.run(0.1);
     CHECK(n.body(plain).phase == wp::phase::kCoast);
+    // The spawn-tick timer write at a non-zero tick (review minor): the
+    // seeker's state_since_tick is the spawn tick, not the default zero.
+    w.run(0.05);
+    const sim::Tick later = w.world->tick();
+    CHECK(later > 0);
+    const sim::SimId again = w.spawn(guided, 2000.0, w.site.ned.east, 300.0, sim::SimId{8});
+    CHECK(w.seeker(again).state == wp::seeker_state::kSearch);
+    CHECK(w.seeker(again).state_since_tick == static_cast<std::uint32_t>(later));
 }
 
 // 7. Owner decision A, at Session level: a guided round fired at a target
@@ -740,7 +808,7 @@ VIPER_TEST("guidance: session — never-acquiring seekers fly on; forced Off sel
     // 10 s, past the 5 s burnout: nothing writes the seeker, so it stays in
     // Search — no ballistic entry, no LostTarget. The round flies on to the
     // ground or the timeout, as before W09; nothing vanishes at burnout.
-    world.run_until(world.tick() + 10 * sim::kBaseRateHz);
+    world.run_until(world.tick() + static_cast<sim::Tick>(10.0 * sim::kBaseRateHz));
     CHECK(world.ecs().get<wp::MunitionBody>(e).phase != wp::phase::kDead);
     CHECK(world.ecs().get<wp::MunitionSeeker>(e).state == wp::seeker_state::kSearch);
     CHECK(world.ecs().get<wp::MunitionGuidance>(e).phase != wp::guidance_phase::kBallistic);
@@ -753,11 +821,11 @@ VIPER_TEST("guidance: session — never-acquiring seekers fly on; forced Off sel
     wp::MunitionSeeker& sk = world.ecs().get<wp::MunitionSeeker>(e);
     sk.state = wp::seeker_state::kOff;
     sk.state_since_tick = static_cast<std::uint32_t>(off);
-    world.run_until(world.tick() + 5 * sim::kBaseRateHz + 10);
+    world.run_until(world.tick() + static_cast<sim::Tick>(5.0 * sim::kBaseRateHz) + 10);
     const wp::MunitionBody& dead = world.ecs().get<wp::MunitionBody>(e);
     CHECK(dead.phase == wp::phase::kDead);
     CHECK(dead.end_reason == wp::end_reason::kLostTarget);
-    CHECK(dead.dead_tick == off + 5 * sim::kBaseRateHz);
+    CHECK(dead.dead_tick == off + static_cast<sim::Tick>(5.0 * sim::kBaseRateHz));
 }
 
 // 8. Review warning 4: a zero self-destruct limit means "self-destruct as
@@ -787,4 +855,203 @@ VIPER_TEST("guidance: a zero self-destruct limit kills the round the tick it goe
     CHECK(w.body(id).phase == wp::phase::kDead);
     CHECK(w.body(id).end_reason == wp::end_reason::kLostTarget);
     CHECK(w.body(id).dead_tick == off);
+}
+
+// 9. The target-acceleration term (data flag, review warning 6b):
+// nav_gain/2 times the seeker's estimate, perpendicular to the los — the
+// along-los component dropped.
+VIPER_TEST("guidance: the target-acceleration term steers by half the gain, perpendicular") {
+    const Fixture f("pn_taccel", {{"@guidance", "pronav"},
+                                  {"nav_gain", "4"},
+                                  {"target_accel_term", "1"},
+                                  {"unlock_time", "0"},
+                                  {"g_ramp_time", "0"}});
+    GuideWorld w(*f.lib);
+    const sim::SimId id =
+        w.spawn(type_of(*f.lib, "pn_taccel"), 2000.0, w.site.ned.east, 300.0, sim::SimId{99});
+    wp::MunitionSeeker& sk = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id));
+    sk.state = wp::seeker_state::kTrack;
+    sk.los = w.site.ned.east;
+    sk.los_rate = {};  // no pronav term: the target term alone
+    sk.range = 1000.0;
+    sk.closing = 250.0;
+    sk.target_accel = w.site.ned.north * 10.0 + w.site.ned.east * 5.0;
+    w.world->step();
+    const sim::Vec3 cmd = w.guidance_of(id).accel_command;
+    // nav_gain/2 * (target_accel - los * dot(target_accel, los)) = 2 * 10 north.
+    const sim::Vec3 expected = (0.5 * 4.0) * 10.0 * w.site.ned.north;
+    CHECK(sim::norm(cmd - expected) < 1e-12);
+    CHECK(std::abs(sim::norm(cmd) - 20.0) < 1e-12);
+    CHECK(std::abs(sim::dot(cmd, w.site.ned.east)) < 1e-12);  // the along-los part dropped
+}
+
+// 10. The Vc fallback (review warning 6c): closing < 0 (passive unknown, or
+// a target pulling away — the plan folds both into the same sign) uses the
+// munition's own speed.
+VIPER_TEST("guidance: a negative closing falls back to the munition's own speed") {
+    const Fixture f(
+        "pn_vc",
+        {{"@guidance", "pronav"}, {"nav_gain", "4"}, {"unlock_time", "0"}, {"g_ramp_time", "0"}});
+    GuideWorld w(*f.lib);
+    const sim::SimId id =
+        w.spawn(type_of(*f.lib, "pn_vc"), 2000.0, w.site.ned.east, 300.0, sim::SimId{99});
+    wp::MunitionSeeker& sk = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id));
+    sk.state = wp::seeker_state::kTrack;
+    sk.los = w.site.ned.east;
+    sk.los_rate = w.site.ned.north * 0.1;
+    sk.range = 1000.0;
+    sk.closing = -50.0;  // passive unknown / pulling away
+    // The velocity the guidance step of this tick sees, before the dynamics
+    // step of the tick changes it.
+    const double vc = sim::norm(w.body(id).s.velocity);
+    w.world->step();
+    const sim::Vec3 expected = (4.0 * vc) * sim::cross(w.site.ned.north * 0.1, w.site.ned.east);
+    const sim::Vec3 cmd = w.guidance_of(id).accel_command;
+    CHECK(sim::norm(cmd - expected) < 1e-12);
+    // The own speed (about 300 m/s), not the closing (50): the magnitude
+    // tells the two apart.
+    CHECK(std::abs(sim::norm(cmd) - 4.0 * vc * 0.1) < 1e-12);
+}
+
+// 11. Held memory (review warning 6d): inside memory_time the law keeps
+// running on the held los and los_rate — the command does not stop at the
+// loss; it holds (zero-order hold over the seeker's last track).
+VIPER_TEST("guidance: the law keeps running on held values inside memory_time") {
+    const Fixture f("pn_mem", {{"@guidance", "pronav"},
+                               {"nav_gain", "4"},
+                               {"unlock_time", "0"},
+                               {"g_ramp_time", "0"},
+                               {"memory_time", "1"}});
+    GuideWorld w(*f.lib);
+    const sim::SimId id =
+        w.spawn(type_of(*f.lib, "pn_mem"), 2000.0, w.site.ned.east, 300.0, sim::SimId{99});
+    wp::MunitionSeeker& sk = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id));
+    sk.state = wp::seeker_state::kTrack;
+    sk.los = w.site.ned.east;
+    sk.los_rate = w.site.ned.north * 0.1;
+    sk.range = 1000.0;
+    sk.closing = 250.0;
+    w.world->step();
+    // The command on a fixed track with a known closing: the same every
+    // tick (no gravity compensation, no target-accel term in this fixture).
+    const sim::Vec3 held = w.guidance_of(id).accel_command;
+    CHECK(sim::norm(held) > 0.0);
+    // The seeker loses lock inside its memory: the state goes Memory.
+    const sim::Tick lost = w.world->tick();
+    sk.state = wp::seeker_state::kMemory;
+    sk.state_since_tick = static_cast<std::uint32_t>(lost);
+    // Inside the 1 s memory the command keeps running on the held values:
+    // the same command, tick after tick, phase still Terminal, no ballistic
+    // entry. (Past the memory, test 4 takes over.)
+    w.run(0.5);
+    CHECK(w.seeker(id).state == wp::seeker_state::kMemory);
+    CHECK(w.guidance_of(id).phase == wp::guidance_phase::kTerminal);
+    CHECK(sim::norm(w.guidance_of(id).accel_command - held) < 1e-12);
+    CHECK(w.body(id).phase != wp::phase::kDead);
+}
+
+// 12. Review warning 6e: the Session runs weapons.guidance before
+// weapons.dynamics. World::step runs each rate group's systems in
+// registration order, and the Session's member order is the registration
+// order, so a reordered member would cost a tick of lag silently (the
+// dynamics system would read the previous tick's command).
+VIPER_TEST("guidance: session — weapons.guidance runs before weapons.dynamics") {
+    sim::World world(11);
+    session::Session session(world, data_dir(), nullptr);
+    const auto& systems = world.systems(sim::RateGroup::Physics);
+    std::size_t guidance_at = systems.size();
+    std::size_t dynamics_at = systems.size();
+    for (std::size_t i = 0; i < systems.size(); ++i) {
+        if (systems[i].name == "weapons.guidance") {
+            guidance_at = i;
+        } else if (systems[i].name == "weapons.dynamics") {
+            dynamics_at = i;
+        }
+    }
+    CHECK(guidance_at != systems.size());
+    CHECK(dynamics_at != systems.size());
+    CHECK(guidance_at < dynamics_at);
+}
+
+// 13. Review warning 6f: a snapshot round-trip with non-default seeker and
+// guidance values. The field lists are complete today (checked by hand);
+// every field below is compared after the load, so a member missing from
+// fields() — or restored wrongly — reverts to its default and fails here.
+// This guards the next member added to either struct.
+VIPER_TEST("guidance: seeker and guidance round-trip a snapshot with non-default values") {
+    const wp::WeaponLibrary& lib = library();
+    const std::uint16_t type = type_of(lib, "kestrel");  // guided: both components
+    Site site;
+    auto make_world = [&lib](std::uint64_t seed) {
+        auto w = std::make_unique<sim::World>(seed);
+        sim::register_engine_components(w->ecs());
+        wd::register_components(w->ecs());
+        wp::register_components(w->ecs());
+        wp::ensure_weapons_data(w->ecs(), lib);
+        return w;
+    };
+    std::unique_ptr<sim::World> a = make_world(3);
+    wp::LaunchState ls;
+    ls.ecef = site.at(3000.0);
+    ls.attitude = site.attitude(site.ned.east);
+    ls.velocity = site.ned.east * 300.0;
+    ls.launcher = sim::SimId{77};
+    ls.side = 1;
+    ls.target = sim::SimId{42};
+    const sim::Entity e = wp::spawn_munition(*a, lib, type, ls, nullptr);
+    const sim::SimId id = a->ecs().sim_id(e);
+    wp::MunitionSeeker& sk = a->ecs().get<wp::MunitionSeeker>(e);
+    sk.state = wp::seeker_state::kMemory;
+    sk.loss_cause = 2;  // a cause W10 will define; any value must round-trip
+    sk.target = sim::SimId{42};
+    sk.intended = sim::SimId{43};
+    sk.los = {0.6, 0.8, 0.0};  // not unit: a round-trip, not a normalisation
+    sk.los_rate = {0.01, -0.02, 0.03};
+    sk.range = 1234.5;
+    sk.closing = -7.25;  // negative: the passive/unknown sign must survive
+    sk.target_accel = {1.5, -2.5, 0.5};
+    sk.signal = 0.75;
+    sk.threshold = 0.25;
+    sk.state_since_tick = 123;
+    sk.axis = {0.0, 1.0, 0.0};
+    wp::MunitionGuidance& g = a->ecs().get<wp::MunitionGuidance>(e);
+    g.phase = wp::guidance_phase::kMidcourse;
+    g.accel_command = {1.0, 2.0, 3.0};
+    g.aim_point = {4.0, 5.0, 6.0};
+    g.aim_velocity = {7.0, 8.0, 9.0};
+    g.last_support_tick = 99;
+    g.drift = 12.5;
+    g.saturated_ticks = 7;
+    g.max_commanded_g = 8.25;
+
+    const std::vector<std::uint8_t> bytes = sim::save_snapshot(*a);
+    std::unique_ptr<sim::World> b = make_world(3);
+    const sim::LoadResult r = wp::load_snapshot_checked(*b, bytes, lib);
+    CHECK(r.ok);
+    CHECK(b->state_hash() == a->state_hash());
+    const sim::Entity e2 = b->ecs().find(id);
+    CHECK(!e2.is_null());
+    const wp::MunitionSeeker& sk2 = b->ecs().get<wp::MunitionSeeker>(e2);
+    CHECK(sk2.state == sk.state);
+    CHECK(sk2.loss_cause == sk.loss_cause);
+    CHECK(sk2.target == sk.target);
+    CHECK(sk2.intended == sk.intended);
+    CHECK(sk2.los == sk.los);
+    CHECK(sk2.los_rate == sk.los_rate);
+    CHECK(sk2.range == sk.range);
+    CHECK(sk2.closing == sk.closing);
+    CHECK(sk2.target_accel == sk.target_accel);
+    CHECK(sk2.signal == sk.signal);
+    CHECK(sk2.threshold == sk.threshold);
+    CHECK(sk2.state_since_tick == sk.state_since_tick);
+    CHECK(sk2.axis == sk.axis);
+    const wp::MunitionGuidance& g2 = b->ecs().get<wp::MunitionGuidance>(e2);
+    CHECK(g2.phase == g.phase);
+    CHECK(g2.accel_command == g.accel_command);
+    CHECK(g2.aim_point == g.aim_point);
+    CHECK(g2.aim_velocity == g.aim_velocity);
+    CHECK(g2.last_support_tick == g.last_support_tick);
+    CHECK(g2.drift == g.drift);
+    CHECK(g2.saturated_ticks == g.saturated_ticks);
+    CHECK(g2.max_commanded_g == g.max_commanded_g);
 }
