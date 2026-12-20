@@ -24,6 +24,18 @@ void emit(sim::EventBuffer* sink, const sim::World& world, sim::SimId id, std::u
     }
 }
 
+// One convention for both loss timers (review warning 7): a duration in
+// seconds to whole ticks, floored, and floored at zero. The memory timer
+// used a plain float->uint64 cast, which is undefined for a negative value
+// (the loader only checks finite, so a bad CSV reaches here) and truncated
+// where the self-destruct timer compared sim::seconds(elapsed) >= limit,
+// so the same number could give the two timers answers a tick apart.
+// Both now compare whole ticks the same way; a zero or negative duration
+// is zero ticks, "at once".
+std::uint64_t ticks_for(double seconds) noexcept {
+    return seconds > 0.0 ? static_cast<std::uint64_t>(seconds * sim::kBaseRateHz) : 0;
+}
+
 }  // namespace
 
 sim::Vec3 pronav_accel(const Guidance& guidance, const MunitionSeeker& track,
@@ -110,8 +122,7 @@ void GuidanceSystem::step(sim::World& world) {
             sim::Tick loss_tick = now;
             if (sk != nullptr) {
                 if (sk->state == seeker_state::kMemory) {
-                    const std::uint64_t memory_ticks =
-                        static_cast<std::uint64_t>(def.seeker.memory_time * sim::kBaseRateHz);
+                    const std::uint64_t memory_ticks = ticks_for(def.seeker.memory_time);
                     const std::uint64_t since = static_cast<std::uint64_t>(sk->state_since_tick);
                     if (now >= since + memory_ticks) {
                         ballistic = true;
@@ -127,12 +138,13 @@ void GuidanceSystem::step(sim::World& world) {
                 g.phase = guidance_phase::kBallistic;
                 g.accel_command = {};
                 // After self_destruct_after_loss seconds from the loss the
-                // flight ends LostTarget. A zero limit ends it the same tick
-                // the flight turns ballistic (the plan's "after 0 seconds",
-                // as recovery_drag_time's zero means "at once").
-                const double limit = def.limits.self_destruct_after_loss;
-                const sim::Tick elapsed = now > loss_tick ? now - loss_tick : 0;
-                if (sim::seconds(elapsed) >= limit) {
+                // flight ends LostTarget, on the same floored-tick convention
+                // as the memory timer above. A zero limit ends it the same
+                // tick the flight turns ballistic — "self-destruct as soon
+                // as it goes ballistic" (data/weapons/README.md); with the
+                // Search-spawn grace that is not the spawn tick.
+                const std::uint64_t limit_ticks = ticks_for(def.limits.self_destruct_after_loss);
+                if (now >= loss_tick + limit_ticks) {
                     end_flight(b, sig, end_reason::kLostTarget, now);
                     // The W05 end_flight contract: a caller that ends a
                     // flight itself zeroes the kinematics acceleration until

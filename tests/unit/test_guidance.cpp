@@ -604,7 +604,10 @@ VIPER_TEST("guidance: ballistic entry ends the flight LostTarget after self_dest
     CHECK(w.body(b).phase != wp::phase::kDead);  // the timer starts at the memory expiry
     CHECK(w.run_to_death(b, 0.5));
     CHECK(w.body(b).end_reason == wp::end_reason::kLostTarget);
-    CHECK(w.body(b).dead_tick >= lost + 395 && w.body(b).dead_tick <= lost + 405);
+    // Exactly lost + 400: the 0.5 s memory (200 ticks, floored) plus the
+    // 0.5 s self-destruct limit (200 more) — both timers on the same
+    // floored-tick convention (guidance.cpp ticks_for).
+    CHECK(w.body(b).dead_tick == lost + 400);
 }
 
 // 5. The truth seeker (test only) fills the track from true geometry, and
