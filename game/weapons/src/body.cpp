@@ -81,8 +81,14 @@ void step_body(PointMass& s, const StepInput& in, double dt) noexcept {
     // ramped limit is what the autopilot clamp (step 4) and the g_available
     // read-back see; the lift/thrust split of step 5 is a proportion of the
     // two limits, so the ramp reaches the achieved acceleration through the
-    // clamp alone. 1.0 (the default) is no ramp.
-    const double a_lim_ramped = a_lim * in.g_ramp;
+    // clamp alone. 1.0 (the default) is no ramp. The ramp is a fraction of
+    // the full limit, clamped to [0, 1] here so a bad value cannot reverse
+    // the achieved acceleration (negative) or lift the limit past n_max
+    // (above 1). Only g_ramp_factor feeds it today (always in [0, 1]), so
+    // the clamp never binds in a live flight; it is a guard, and valid
+    // inputs are unchanged byte for byte.
+    const double ramp = dmax(0.0, dmin(1.0, in.g_ramp));
+    const double a_lim_ramped = a_lim * ramp;
 
     // 4. Autopilot. The command is lateral: drop any component along the
     // air velocity (that would be the motor's or the drag's job). The output

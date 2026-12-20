@@ -39,8 +39,13 @@ struct PointMass {
 // guidance (the weapons.guidance system fills it in, W09). `g_ramp` scales
 // the airframe's lift limit (W09, owner decision): the guidance authority
 // ramps in after the unlock, so the LIMIT — not the command — ramps from 0
-// to full; 1.0 (the default) is no ramp, so every caller that does not set
-// it (the W05 tests, weapons_regression, the W07 predictor) is unaffected.
+// to full. It is a fraction of the full limit and step_body clamps it to
+// [0, 1]; 1.0 (the default) is no ramp, so callers that do not set it (the
+// W05 tests, weapons_regression, unguided rounds) are unaffected. The W07
+// fly-out predictor must NOT read this as optional for a guided round: it
+// sets `g_ramp` from g_ramp_factor (the same function weapons.dynamics
+// feeds), or its predicted fly-out diverges from the live sim over the
+// first unlock + g_ramp_time seconds, when the limit is still ramping.
 struct StepInput {
     const WeaponDefinition* def;
     fm::Air air;
