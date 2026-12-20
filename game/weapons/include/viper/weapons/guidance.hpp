@@ -50,8 +50,9 @@ inline constexpr std::uint8_t kMemory = 3;  // lock lost, last track held
 }  // namespace seeker_state
 
 // MunitionSeeker::loss_cause. The cause a seeker sets when it loses the
-// track; kNone while it holds one. W10/W13 add causes; guidance only ever
-// tests kNone.
+// track; kNone while it holds one. W10/W13 add causes. Guidance does not read
+// it yet; W13 will treat a non-kNone cause on an Off as the seeker's declared
+// terminal loss (see the timer contract's exit semantics and the W13 plan).
 namespace loss_cause {
 inline constexpr std::uint8_t kNone = 0;
 }  // namespace loss_cause
@@ -80,6 +81,19 @@ inline constexpr std::uint8_t kBallistic = 3;  // zero command, self-destruct ru
 // want the two to coincide). spawn_munition sets `state` to Search and
 // `state_since_tick` at launch (owner decision, W09): a round whose seeker
 // never acquires stays in Search and never takes the ballistic entry.
+//
+// Exit semantics (W09 design review): the self-destruct clock is
+// level-triggered — it exists only while the seeker stays in a
+// ballistic-triggering state (Memory past expiry, or Off with no aim point).
+// A seeker that leaves Memory for anything other than Off — W13's active
+// seeker returns to Search around the prediction — cancels the countdown, so
+// the round resumes guidance instead of self-destructing. Which side wins is
+// timing-dependent: a seeker update landing on the expiry tick beats guidance;
+// one landing later lets guidance see the expired Memory for up to 4 Physics
+// ticks (seekers update at 100 Hz), and a short self_destruct_after_loss can
+// flip the outcome on whether memory_ticks is a multiple of the seeker rate.
+// W13 must give a lost active round a terminal loss state (Off with a loss
+// cause) rather than lean on this entry — see the W13 plan.
 struct MunitionSeeker {
     static constexpr sim::ComponentId kComponentId = world::component::kMunitionSeeker;
     static constexpr std::string_view kComponentName = "weapons.MunitionSeeker";
@@ -118,9 +132,12 @@ struct MunitionSeeker {
     }
 };
 
-// The guidance state of one munition (world::component 33, Saved). Written
-// by the weapons.guidance system every Physics tick; read by the
-// weapons.dynamics system, which feeds `accel_command` to step_body.
+// The guidance state of one munition (world::component 33, Saved). Three
+// writers, disjoint fields: the weapons.guidance system writes `phase`,
+// `accel_command`, `drift` and the debug counters every Physics tick; the
+// launcher support / datalink (W13) writes `aim_point`, `aim_velocity` and
+// `last_support_tick`; spawn writes `drift_direction` once. The
+// weapons.dynamics system reads `accel_command` and feeds it to step_body.
 struct MunitionGuidance {
     static constexpr sim::ComponentId kComponentId = world::component::kMunitionGuidance;
     static constexpr std::string_view kComponentName = "weapons.MunitionGuidance";
@@ -298,6 +315,12 @@ struct MunitionGuidance {
 // at their updates; in P3 the test-side truth seeker (tests/) is the only
 // writer, so it is the only caller — the draw lives here, in the library, so
 // every seeker writer shares one convention.
+//
+// A seeker that cannot measure range must leave the definition's
+// `track_noise_range` at 0. `range` defaults to 0.0 with no unknown sentinel
+// (unlike `closing`), which the scaler reads as "inside the noise range" and
+// pins at the 16x cap — silent maximum noise on a seeker with no range idea.
+// W10's IR and W13's unsupported semi-active both cannot measure range.
 void apply_track_noise(const Guidance& guidance, MunitionSeeker& track, core::Pcg32& rng) noexcept;
 
 // The guidance system. One object per world, created in setup code before

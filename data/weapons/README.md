@@ -106,8 +106,12 @@ navigation on the spot, 1 = bang-bang with `laser_dead_band`); `laser_dead_band`
 (rad) is the pointing error inside which bang-bang commands nothing;
 `impact_angle_bias` (rad) is the fixed-point dive-steering bias (0 = no bias);
 `track_noise_range` (m) is the range below which the `track_noise` error scales
-up as the target stops being a point (0 = no scaling region). Every shipped
-weapon.csv carries the keys; the values above are the defaults.
+up as the target stops being a point (0 = no scaling region). A seeker that
+cannot measure range must leave this at 0: the munition's `range` defaults to 0
+with no unknown sentinel, which the scaler reads as "inside the region" and pins
+at the 16x cap (W10's IR and an unsupported W13 semi-active cannot measure
+range). Every shipped weapon.csv carries the keys; the values above are the
+defaults.
 
 `accel_rate_limit` is the autopilot's slew cap, in m/s^3: a value of 0
 freezes the autopilot (the achieved acceleration never changes); it does
