@@ -82,6 +82,11 @@ ascending, as `data/fm` tables.
 `min_speed`, `self_destruct_after_loss`, `max_off_boresight`,
 `eject_speed`, plus the five kind selectors below.
 
+`max_off_boresight` is how far from the nose a cue may be and still be
+followed before launch; the head is slaved to it, so it must not exceed the
+seeker's `gimbal_limit` (the head cannot point further). The loader does not
+enforce the relation yet; the unit test checks it for the shipped weapons.
+
 Flags (`thrust_vectoring`, `gravity_compensation`, `target_accel_term`,
 `radar_filter_without_clutter`) have value 0 or 1. `target_categories` is
 an integer 0..15, a bit mask over the `world::category` values (bit 0 air,

@@ -191,3 +191,18 @@ add_test(NAME headless_sound_demo
 add_test(NAME headless_flight_sound
   COMMAND viper_headless --world flight --no-terrain --seconds 5
           --sound-out ${CMAKE_BINARY_DIR}/flight-sound.wav)
+
+# weapons.reload through the headless console (the command is app code, so the
+# unit tests cannot reach it). The windowed viper has a copy of the same
+# handler and is not run here: it needs a display.
+add_test(NAME headless_weapons_reload
+  COMMAND viper_headless --ticks 2 --data ${PROJECT_SOURCE_DIR}/data
+          --console-script ${PROJECT_SOURCE_DIR}/tests/headless/weapons_reload.script)
+set_tests_properties(headless_weapons_reload PROPERTIES
+  PASS_REGULAR_EXPRESSION "weapons\\.reload: [0-9]+ weapons, fingerprint [0-9a-f]+")
+# A data directory without weapons/: the reload reports the failure, naming the path.
+add_test(NAME headless_weapons_reload_missing_dir
+  COMMAND viper_headless --ticks 2 --data ${CMAKE_BINARY_DIR}
+          --console-script ${PROJECT_SOURCE_DIR}/tests/headless/weapons_reload.script)
+set_tests_properties(headless_weapons_reload_missing_dir PROPERTIES
+  PASS_REGULAR_EXPRESSION "weapons\\.reload failed: [^\n]*weapons")

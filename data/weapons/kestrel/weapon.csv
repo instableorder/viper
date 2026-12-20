@@ -76,5 +76,5 @@ launch,0,rail,,tuning,invented for Viper
 max_flight_time,60,s,,tuning,invented for Viper
 min_speed,150,m/s,,tuning,invented for Viper
 self_destruct_after_loss,5,s,,tuning,invented for Viper
-max_off_boresight,1.0,rad,,tuning,invented for Viper
+max_off_boresight,0.4,rad,,tuning,invented for Viper
 eject_speed,0,m/s,,tuning,invented for Viper

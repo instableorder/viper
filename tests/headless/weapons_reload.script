@@ -1,0 +1,2 @@
+# Runs weapons.reload at tick 0 (tests/CMakeLists.txt, headless_weapons_reload_*).
+0 weapons.reload

@@ -11,10 +11,13 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -129,6 +132,256 @@ VIPER_TEST("weapons: kestrel loads with the numbers in the files") {
     CHECK(w.fuze.hardness_factor[3] == 0.4);
     CHECK(w.limits.launch == wp::LaunchKind::Rail);
     CHECK(w.limits.min_speed == 150.0);
+}
+
+// ---- An independent key -> field oracle ----------------------------------------
+// The expected values come from reading weapon.csv here (a plain split, not the
+// loader), and the key -> field mapping is written out below by hand, so a
+// swapped key in the loader fails these tests.
+
+struct Field {
+    const char* key;
+    double (*get)(const wp::WeaponParams&);
+};
+
+// clang-format off
+const Field kFields[] = {
+    {"mass_launch", [](const wp::WeaponParams& w) { return w.airframe.mass_launch; }},
+    {"mass_burnout", [](const wp::WeaponParams& w) { return w.airframe.mass_burnout; }},
+    {"reference_area", [](const wp::WeaponParams& w) { return w.airframe.reference_area; }},
+    {"n_max", [](const wp::WeaponParams& w) { return w.airframe.n_max; }},
+    {"alpha_max", [](const wp::WeaponParams& w) { return w.airframe.alpha_max; }},
+    {"alpha_max_burning", [](const wp::WeaponParams& w) { return w.airframe.alpha_max_burning; }},
+    {"cl_alpha", [](const wp::WeaponParams& w) { return w.airframe.cl_alpha; }},
+    {"autopilot_tau", [](const wp::WeaponParams& w) { return w.airframe.autopilot_tau; }},
+    {"accel_rate_limit", [](const wp::WeaponParams& w) { return w.airframe.accel_rate_limit; }},
+    {"exit_area", [](const wp::WeaponParams& w) { return w.airframe.exit_area; }},
+    {"recovery_drag_gain", [](const wp::WeaponParams& w) { return w.airframe.recovery_drag_gain; }},
+    {"recovery_drag_time", [](const wp::WeaponParams& w) { return w.airframe.recovery_drag_time; }},
+    {"burn_time", [](const wp::WeaponParams& w) { return w.motor.burn_time; }},
+    {"thrust_vectoring", [](const wp::WeaponParams& w) { return w.motor.thrust_vectoring ? 1.0 : 0.0; }},
+    {"nav_gain", [](const wp::WeaponParams& w) { return w.guidance.nav_gain; }},
+    {"unlock_time", [](const wp::WeaponParams& w) { return w.guidance.unlock_time; }},
+    {"g_ramp_time", [](const wp::WeaponParams& w) { return w.guidance.g_ramp_time; }},
+    {"gravity_compensation", [](const wp::WeaponParams& w) { return w.guidance.gravity_compensation ? 1.0 : 0.0; }},
+    {"target_accel_term", [](const wp::WeaponParams& w) { return w.guidance.target_accel_term ? 1.0 : 0.0; }},
+    {"support_interval", [](const wp::WeaponParams& w) { return w.guidance.support_interval; }},
+    {"inertial_drift", [](const wp::WeaponParams& w) { return w.guidance.inertial_drift; }},
+    {"track_noise", [](const wp::WeaponParams& w) { return w.guidance.track_noise; }},
+    {"field_of_view", [](const wp::WeaponParams& w) { return w.seeker.field_of_view; }},
+    {"gimbal_limit", [](const wp::WeaponParams& w) { return w.seeker.gimbal_limit; }},
+    {"track_rate_limit", [](const wp::WeaponParams& w) { return w.seeker.track_rate_limit; }},
+    {"track_tau", [](const wp::WeaponParams& w) { return w.seeker.track_tau; }},
+    {"memory_time", [](const wp::WeaponParams& w) { return w.seeker.memory_time; }},
+    {"reacquire_time", [](const wp::WeaponParams& w) { return w.seeker.reacquire_time; }},
+    {"activation_range", [](const wp::WeaponParams& w) { return w.seeker.activation_range; }},
+    {"search_half_angle", [](const wp::WeaponParams& w) { return w.seeker.search_half_angle; }},
+    {"search_time", [](const wp::WeaponParams& w) { return w.seeker.search_time; }},
+    {"run_time", [](const wp::WeaponParams& w) { return w.seeker.run_time; }},
+    {"ir_sensitivity", [](const wp::WeaponParams& w) { return w.seeker.ir.sensitivity; }},
+    {"ir_atmosphere_loss", [](const wp::WeaponParams& w) { return w.seeker.ir.atmosphere_loss; }},
+    {"ir_ground_clutter_unknown", [](const wp::WeaponParams& w) { return w.seeker.ir.ground_clutter[0]; }},
+    {"ir_ground_clutter_water", [](const wp::WeaponParams& w) { return w.seeker.ir.ground_clutter[1]; }},
+    {"ir_ground_clutter_bare", [](const wp::WeaponParams& w) { return w.seeker.ir.ground_clutter[2]; }},
+    {"ir_ground_clutter_vegetation", [](const wp::WeaponParams& w) { return w.seeker.ir.ground_clutter[3]; }},
+    {"ir_ground_clutter_urban", [](const wp::WeaponParams& w) { return w.seeker.ir.ground_clutter[4]; }},
+    {"ir_ground_clutter_paved", [](const wp::WeaponParams& w) { return w.seeker.ir.ground_clutter[5]; }},
+    {"ir_ground_clutter_snow", [](const wp::WeaponParams& w) { return w.seeker.ir.ground_clutter[6]; }},
+    {"ir_sun_strength", [](const wp::WeaponParams& w) { return w.seeker.ir.sun_strength; }},
+    {"ir_sun_half_angle", [](const wp::WeaponParams& w) { return w.seeker.ir.sun_half_angle; }},
+    {"radar_reference_range", [](const wp::WeaponParams& w) { return w.seeker.radar.reference_range; }},
+    {"radar_reference_rcs", [](const wp::WeaponParams& w) { return w.seeker.radar.reference_rcs; }},
+    {"radar_notch_speed", [](const wp::WeaponParams& w) { return w.seeker.radar.notch_speed; }},
+    {"radar_gimbal_limit", [](const wp::WeaponParams& w) { return w.seeker.radar.gimbal_limit; }},
+    {"radar_filter_without_clutter", [](const wp::WeaponParams& w) { return w.seeker.radar.filter_without_clutter ? 1.0 : 0.0; }},
+    {"radar_multipath_height", [](const wp::WeaponParams& w) { return w.seeker.radar.multipath_height; }},
+    {"decoy_resistance", [](const wp::WeaponParams& w) { return w.seeker.decoy_resistance; }},
+    {"rise_gate", [](const wp::WeaponParams& w) { return w.seeker.rise_gate; }},
+    {"separation_gate", [](const wp::WeaponParams& w) { return w.seeker.separation_gate; }},
+    {"target_categories", [](const wp::WeaponParams& w) { return static_cast<double>(w.seeker.target_categories); }},
+    {"arm_time", [](const wp::WeaponParams& w) { return w.fuze.arm_time; }},
+    {"arm_distance", [](const wp::WeaponParams& w) { return w.fuze.arm_distance; }},
+    {"trigger_radius", [](const wp::WeaponParams& w) { return w.fuze.trigger_radius; }},
+    {"delay_gain", [](const wp::WeaponParams& w) { return w.fuze.delay_gain; }},
+    {"damage_radius", [](const wp::WeaponParams& w) { return w.fuze.damage_radius; }},
+    {"damage_at_centre", [](const wp::WeaponParams& w) { return w.fuze.damage_at_centre; }},
+    {"hardness_factor_0", [](const wp::WeaponParams& w) { return w.fuze.hardness_factor[0]; }},
+    {"hardness_factor_1", [](const wp::WeaponParams& w) { return w.fuze.hardness_factor[1]; }},
+    {"hardness_factor_2", [](const wp::WeaponParams& w) { return w.fuze.hardness_factor[2]; }},
+    {"hardness_factor_3", [](const wp::WeaponParams& w) { return w.fuze.hardness_factor[3]; }},
+    {"category_factor_0", [](const wp::WeaponParams& w) { return w.fuze.category_factor[0]; }},
+    {"category_factor_1", [](const wp::WeaponParams& w) { return w.fuze.category_factor[1]; }},
+    {"category_factor_2", [](const wp::WeaponParams& w) { return w.fuze.category_factor[2]; }},
+    {"category_factor_3", [](const wp::WeaponParams& w) { return w.fuze.category_factor[3]; }},
+    {"max_flight_time", [](const wp::WeaponParams& w) { return w.limits.max_flight_time; }},
+    {"min_speed", [](const wp::WeaponParams& w) { return w.limits.min_speed; }},
+    {"self_destruct_after_loss", [](const wp::WeaponParams& w) { return w.limits.self_destruct_after_loss; }},
+    {"max_off_boresight", [](const wp::WeaponParams& w) { return w.limits.max_off_boresight; }},
+    {"eject_speed", [](const wp::WeaponParams& w) { return w.limits.eject_speed; }},
+};
+// clang-format on
+
+constexpr const char* kKindKeys[] = {"propulsion", "guidance", "seeker", "fuze", "launch"};
+
+struct Row {
+    std::string key, value, unit;
+};
+
+// weapon.csv read with a plain split: '#' lines and the header are skipped.
+std::vector<Row> read_rows(const fs::path& file) {
+    std::ifstream in(file);
+    std::vector<Row> rows;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#' || line.rfind("key,", 0) == 0) {
+            continue;
+        }
+        std::vector<std::string> f;
+        std::stringstream ss(line);
+        std::string cell;
+        while (std::getline(ss, cell, ',')) {
+            f.push_back(cell);
+        }
+        CHECK(f.size() >= 3);
+        if (f.size() >= 3) {
+            rows.push_back({f[0], f[1], f[2]});
+        }
+    }
+    return rows;
+}
+
+bool is_kind_key(const std::string& k) {
+    for (const char* c : kKindKeys) {
+        if (k == c) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Every scalar key of `dir`/weapon.csv equals the loaded field, and the file
+// holds exactly the keys the table names (so none is unchecked).
+void check_scalars(const fs::path& dir) {
+    const wp::WeaponParams w = wp::load_weapon_params(dir);
+    const std::vector<Row> rows = read_rows(dir / "weapon.csv");
+    std::size_t scalars = 0;
+    for (const Row& r : rows) {
+        if (is_kind_key(r.key)) {
+            continue;
+        }
+        ++scalars;
+        const Field* f = nullptr;
+        for (const Field& c : kFields) {
+            if (r.key == c.key) {
+                f = &c;
+            }
+        }
+        CHECK(f != nullptr);
+        if (f != nullptr) {
+            const double expected = std::strtod(r.value.c_str(), nullptr);
+            CHECK(f->get(w) == expected);
+        }
+    }
+    CHECK(scalars == std::size(kFields));
+    CHECK(rows.size() == std::size(kFields) + std::size(kKindKeys));
+}
+
+VIPER_TEST("weapons: every scalar key of each shipped weapon.csv equals its loaded field") {
+    check_scalars(data_weapons() / "kestrel");
+    check_scalars(data_weapons() / "test_round");
+}
+
+VIPER_TEST("weapons: every scalar key lands in its own field (all values distinct)") {
+    // Each scalar gets a value no other key has, so a swapped key fails; the
+    // flags are set one at a time, since they can only hold 0 or 1.
+    const char* flags[] = {"thrust_vectoring", "gravity_compensation", "target_accel_term",
+                           "radar_filter_without_clutter"};
+    for (int on = 0; on < 4; ++on) {
+        const Scratch s;
+        std::string text = "key,value,unit,page,status,basis\n";
+        int i = 0;
+        for (const Row& r : read_rows(s.dir() / "weapon.csv")) {
+            std::string v = r.value;
+            if (is_kind_key(r.key)) {
+                // keep the word, value 0
+            } else if (r.key == "target_categories") {
+                v = "10";
+            } else {
+                const bool flag = r.key == flags[0] || r.key == flags[1] || r.key == flags[2] ||
+                                  r.key == flags[3];
+                v = flag ? (r.key == flags[on] ? "1" : "0") : std::to_string(1000 + i) + ".25";
+            }
+            ++i;
+            text += r.key + "," + v + "," + r.unit + ",,tuning,x\n";
+        }
+        s.write("weapon.csv", text);
+        check_scalars(s.dir());
+    }
+}
+
+VIPER_TEST("weapons: every kind word of the five selectors loads to its enum") {
+    struct Case {
+        const char* key;
+        const char* word;
+        int expected;
+    };
+    // Written out here, not taken from the loader's tables.
+    const Case cases[] = {
+        {"propulsion", "none", 0},
+        {"propulsion", "rocket", 1},
+        {"guidance", "none", 0},
+        {"guidance", "pronav", 1},
+        {"guidance", "midcourse_pronav", 2},
+        {"guidance", "fixed_point", 3},
+        {"guidance", "laser_home", 4},
+        {"seeker", "none", 0},
+        {"seeker", "infrared", 1},
+        {"seeker", "radar_active", 2},
+        {"seeker", "radar_semi_active", 3},
+        {"seeker", "anti_radiation", 4},
+        {"seeker", "laser", 5},
+        {"seeker", "imaging_infrared", 6},
+        {"fuze", "impact", 0},
+        {"fuze", "proximity", 1},
+        {"launch", "rail", 0},
+        {"launch", "eject", 1},
+        {"launch", "ground_tube", 2},
+    };
+    for (const Case& c : cases) {
+        const Scratch s;
+        std::string text = "key,value,unit,page,status,basis\n";
+        for (const Row& r : read_rows(s.dir() / "weapon.csv")) {
+            text +=
+                r.key + "," + r.value + "," + (r.key == c.key ? c.word : r.unit) + ",,tuning,x\n";
+        }
+        s.write("weapon.csv", text);
+        const wp::WeaponParams w = wp::load_weapon_params(s.dir());
+        const std::string k = c.key;
+        int got = -1;
+        if (k == "propulsion") {
+            got = static_cast<int>(w.motor.kind);
+        } else if (k == "guidance") {
+            got = static_cast<int>(w.guidance.kind);
+        } else if (k == "seeker") {
+            got = static_cast<int>(w.seeker.kind);
+        } else if (k == "fuze") {
+            got = static_cast<int>(w.fuze.kind);
+        } else {
+            got = static_cast<int>(w.limits.launch);
+        }
+        CHECK(got == c.expected);
+    }
+}
+
+VIPER_TEST("weapons: a shipped weapon's off-boresight cue limit is within its seeker gimbal") {
+    const wp::WeaponLibrary lib(data_weapons());
+    for (std::size_t i = 0; i < lib.size(); ++i) {
+        const wp::WeaponParams w =
+            wp::load_weapon_params(data_weapons() / lib[static_cast<std::uint16_t>(i)].codename);
+        if (w.seeker.kind != wp::SeekerKind::None) {
+            CHECK(w.limits.max_off_boresight <= w.seeker.gimbal_limit);
+        }
+    }
 }
 
 VIPER_TEST("weapons: a pristine scratch copy loads") {
@@ -436,6 +689,44 @@ VIPER_TEST("weapons: a library over a bad directory throws") {
     CHECK(has(msg, "weapon.csv") && has(msg, "'nav_gian'"));
 }
 
+// weapons.reload (apps/headless/main.cpp, apps/viper/main.cpp) keeps the
+// library in a std::optional and calls emplace on it. The command itself is in
+// the apps and cannot be linked here; this is the behaviour it relies on.
+VIPER_TEST("weapons: a failed reload throws naming the path and leaves no stale library") {
+    std::optional<wp::WeaponLibrary> kept;
+    kept.emplace(data_weapons());
+    CHECK(kept.has_value());
+    const std::uint64_t good = kept->fingerprint();
+    CHECK(kept->size() == 2);
+
+    const fs::path bad = fs::temp_directory_path() / "viper_weapons_reload_no_such_dir";
+    fs::remove_all(bad);
+    std::string msg;
+    try {
+        kept.emplace(bad);
+    } catch (const std::exception& e) {
+        msg = e.what();
+    }
+    CHECK(has(msg, bad.generic_string()));
+    CHECK(!kept.has_value());
+
+    // A directory that exists but holds a defective weapon names that file.
+    const Scratch s;
+    s.write("weapon.csv", s.read("weapon.csv") + "nav_gian,1,,,tuning,x\n");
+    msg.clear();
+    try {
+        kept.emplace(s.root);
+    } catch (const std::exception& e) {
+        msg = e.what();
+    }
+    CHECK(has(msg, "weapon.csv"));
+    CHECK(!kept.has_value());
+
+    // And a later good reload brings the same library back.
+    kept.emplace(data_weapons());
+    CHECK(kept.has_value() && kept->fingerprint() == good);
+}
+
 VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash of the order") {
     const wp::WeaponLibrary a(data_weapons());
     const wp::WeaponLibrary b(data_weapons());
@@ -461,7 +752,7 @@ VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash 
 // snapshot refusal.
 VIPER_TEST("weapons: the shipped library fingerprint is the pinned cross-platform value") {
     const wp::WeaponLibrary lib(data_weapons());
-    CHECK(lib.fingerprint() == 0xf79a840bffe88509ULL);
+    CHECK(lib.fingerprint() == 0xbba21d2090ada2b9ULL);
 }
 
 VIPER_TEST("weapons: changing any single value changes the fingerprint") {
