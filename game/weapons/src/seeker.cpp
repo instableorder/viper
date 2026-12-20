@@ -240,6 +240,21 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
     // (a MunitionSeeker built by hand, or a spawn older than W10) and falls
     // back to the body axis. With no body axis either (at rest), there is
     // nowhere to point: skip the update.
+    //
+    // W-B (owner ruling, W10 P1): `body_axis()` is the *flight path* — the
+    // velocity direction, offset by angle of attack only while turning — so
+    // this Search boresight is flight-path-based, not the launching jet's nose
+    // attitude. That is the realistic reference: a fin-stabilised missile
+    // weathervanes its nose into the relative wind and a body-mounted seeker
+    // follows the airframe, so a sustained nose-referenced boresight (one that
+    // ignored the missile's own flight path) would be less realistic. Accepted
+    // consequence: at a high launch angle of attack (0.134 rad trimmed at
+    // 200 KTAS against KESTREL's 0.05 rad FOV half-angle) a target on the nose
+    // but not along the flight path can sit outside the cone. That is a real
+    // launch-geometry constraint (launch with the flight path on or leading the
+    // target), not a defect: do NOT re-reference the boresight to the nose to
+    // "fix" it. A weapon meant to tolerate high-AoA launches gets a wider FOV
+    // in its data (P2/W10b), not a different boresight.
     sim::Vec3 head{};
     if (sk.state == seeker_state::kSearch) {
         head = body;
