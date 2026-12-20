@@ -180,7 +180,8 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
         sk.state_since_tick = static_cast<std::uint32_t>(world.tick());
         // Boresight at launch (W10): the head starts along the jet's nose —
         // the launch attitude's body x — so the field of view opens where the
-        // round will fly. Spawn is the place (owner decision, W10 P1): the
+        // round will fly. Spawn is the place (worker decision, W10 P1 — no
+        // owner decision pending): the
         // component is well defined from the spawn tick (a snapshot or a test
         // reads a unit axis before the first seeker update, up to four ticks
         // later), and the launch state belongs with the rest of the launch

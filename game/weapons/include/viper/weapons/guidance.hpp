@@ -55,6 +55,10 @@ inline constexpr std::uint8_t kMemory = 3;  // lock lost, last track held
 // sun and decoy among them). Guidance does not read it yet; W13 will treat a
 // non-kNone cause on an Off as the seeker's declared terminal loss (see the
 // timer contract's exit semantics and the W13 plan).
+//
+// APPEND-ONLY: the values are saved in snapshots (MunitionSeeker is Saved),
+// so existing values must never be renumbered — a saved 2 has to keep
+// meaning kSignal in every future snapshot. New causes go on the end.
 namespace loss_cause {
 inline constexpr std::uint8_t kNone = 0;
 inline constexpr std::uint8_t kFov = 1;     // W10: the target left the field of view

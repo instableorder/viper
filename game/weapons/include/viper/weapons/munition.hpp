@@ -133,9 +133,14 @@ inline constexpr double kSize = 3.0;  // m
 // muzzle's) velocity: the launch kind of the definition adds to it.
 // `attitude` is body -> ECEF, body x forward and z down; it sets the launch
 // direction (the eject and tube velocities) and the first Kinematics
-// attitude. `target` is recorded as MunitionSeeker::intended at spawn when
-// valid; the MunitionSeeker itself is created from the definition, not from
-// this field (see spawn_munition below).
+// attitude. Since W10 it is also required for seeker rounds: spawn sets the
+// seeker axis (the boresight) from it, and a default (identity) attitude
+// would give an ECEF +x axis — non-zero, so the seeker's body-axis fallback
+// never fires and the head silently points the wrong way (the only spawn
+// site today, f16_vehicle.cpp, sets it). `target` is recorded as
+// MunitionSeeker::intended at spawn when valid; the MunitionSeeker itself is
+// created from the definition, not from this field (see spawn_munition
+// below).
 struct LaunchState {
     sim::Vec3 ecef{};
     sim::Vec3 velocity{};
