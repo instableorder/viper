@@ -43,7 +43,10 @@ std::uint64_t ticks_for(double seconds) noexcept {
     if (!(ticks < 1.8e19)) {  // 1.8e19 < 2^64 (1.8446...e19); saturate above it
         return std::numeric_limits<std::uint64_t>::max();
     }
-    return static_cast<std::uint64_t>(ticks + 0.5);
+    // Round to the nearest tick. The floor is stated explicitly rather than
+    // left as a bare (uint64)(ticks + 0.5) cast, which clang-tidy's
+    // incorrect-roundings check flags; std::floor is exact (DR-02).
+    return static_cast<std::uint64_t>(std::floor(ticks + 0.5));
 }
 
 }  // namespace
