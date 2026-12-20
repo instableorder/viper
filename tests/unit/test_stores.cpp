@@ -59,28 +59,22 @@ constexpr Loadout four(Store s) {
 
 struct Options {
     bool airborne = true;
-    bool arm = true;
-    bool munition_system = true;  // false: a spawned round stays as it was spawned
     std::vector<fl::StoreWeapon> replace{{Store::kMerlin, "test_round"}};
 };
 
-// The jet in the air (or on the runway) with a loadout, armed with the
-// library, and the munition system after it in the Physics order.
+// The jet in the air (or on the runway) with a loadout, in a Session: armed
+// with the session's library and event buffer, the munition system after the
+// jet in the Physics order (a round spawned by the jet's step is stepped in
+// its spawn tick).
 struct Rig {
     sim::World world{0x57A6};
-    session::Session session{world, data_dir(), nullptr};
-    wp::WeaponLibrary library{data_dir() / "weapons"};
-    sim::EventBuffer events;
-    std::unique_ptr<wp::MunitionSystem> munitions;
+    Options options;
+    session::Session session;
+    wp::WeaponLibrary& library = session.library;
+    sim::EventBuffer& events = session.events;
 
-    explicit Rig(const Loadout& loadout, const Options& o = {}, bool populate = true) {
-        if (o.arm) {
-            session.flight.arm(world, library, &events, o.replace);
-        }
-        if (o.munition_system) {
-            munitions = std::make_unique<wp::MunitionSystem>(world, session.environment, library);
-            munitions->set_event_sink(&events);
-        }
+    explicit Rig(const Loadout& loadout, const Options& o = {}, bool populate = true)
+        : options(o), session(world, data_dir(), nullptr, options.replace) {
         if (populate) {
             fl::Spawn spawn;
             spawn.loadout = loadout;
@@ -306,8 +300,8 @@ VIPER_TEST("stores: each refusal gives its reason and changes nothing") {
         refused(r, fl::refusal::kNoWeapon, "tank");
     }
     {
-        Options o;
-        o.arm = false;  // no armament connected
+        Options o;  // no armament connected: every store launches nothing
+        o.replace = {{Store::kKestrel, ""}, {Store::kMerlin, ""}, {Store::kTank370, ""}};
         Rig r(tips(Store::kMerlin), o);
         arm_and_select(r, 0);
         r.run(1);
@@ -398,14 +392,12 @@ VIPER_TEST("stores: a seeker weapon needs a designated target, a ballistic one d
 
 VIPER_TEST("stores: a released round starts at the station, with the jet's velocity and rotation") {
     for (const std::uint8_t station : {std::uint8_t{0}, std::uint8_t{1}}) {
-        Options o;
-        o.munition_system = false;  // the body stays as it was spawned
         // Asymmetric load: both left stations and the right tip; the station that
         // goes is the left tip (z = 0) and then the left underwing station (z =
         // 0.45 m, so the z column of the attitude matters).
         Rig r(Loadout{Store::kMerlin, Store::kMerlin, Store::kNone, Store::kNone, Store::kNone,
                       Store::kNone, Store::kNone, Store::kNone, Store::kMerlin},
-              o);
+              {});
         arm_and_select(r, station);
         // Roll right for a second: the rotation term is not zero.
         for (int i = 0; i < 400; ++i) {
@@ -443,26 +435,25 @@ VIPER_TEST("stores: a released round starts at the station, with the jet's veloc
         r.run(1);
         CHECK(r.view().refusal == fl::refusal::kNone);
 
-        // The round: one body, spawned at the release tick, not stepped yet.
+        // The round: one body, spawned at the release tick. The session's dynamics
+        // system steps it in that same tick (it runs after the jet), so the body
+        // has already moved by one step; the Launch event carries the state as
+        // spawned, stamped for the tick it shows in.
         int found = 0;
-        r.world.ecs().each<wp::MunitionBody, world::Kinematics>(
-            [&](sim::Entity e, wp::MunitionBody& b, world::Kinematics& k) {
-                ++found;
-                CHECK(sim::norm(b.s.ecef - want_pos) < 1e-6);
-                CHECK(sim::norm(b.s.velocity - want_vel) < 1e-6);  // m/s
-                CHECK(sim::norm(k.ecef - want_pos) < 1e-6);
-                CHECK(b.launcher.valid());
-                CHECK(b.type == r.library.find("test_round").value_or(65535));
-                (void)e;
-            });
+        r.world.ecs().each<wp::MunitionBody>([&](sim::Entity, wp::MunitionBody& b) {
+            ++found;
+            CHECK(b.launcher.valid());
+            CHECK(b.type == r.library.find("test_round").value_or(65535));
+            CHECK(b.s.age > 0.0);  // stepped in its spawn tick
+        });
         CHECK(found == 1);
-        // The Launch event carries the same numbers, stamped for the tick it shows in.
         std::vector<sim::PresentationEvent> out;
         r.events.drain(r.world.tick(), out);
         CHECK(out.size() == 1 && out[0].kind == sim::EventKind::Launch);
         if (!out.empty()) {
             CHECK(out[0].tick == r.world.tick());
             CHECK(sim::norm(out[0].ecef - want_pos) < 1e-6);
+            CHECK(sim::norm(out[0].velocity - want_vel) < 1e-6);  // m/s
         }
     }
 }

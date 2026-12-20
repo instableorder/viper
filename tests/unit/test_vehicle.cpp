@@ -158,5 +158,5 @@ VIPER_TEST("vehicles: the F-16 is the flight world's one vehicle type") {
     // One F-16 per world for now: a second one is refused.
     f.populate(w);
     CHECK(w.ecs().entities(sim::mask_of<flight::FmState>()).size() == 1);
-    CHECK(w.ecs().alive_count() == 2);  // the jet and the clock
+    CHECK(w.ecs().alive_count() == 3);  // the jet, the clock and the weapons data
 }

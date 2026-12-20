@@ -202,7 +202,7 @@ void collect_munitions(const sim::World& world, std::vector<sim::EntityPose>& ou
 
 // The dynamics system. One object per world, created in setup code at the
 // point where munitions should step relative to the other Physics systems; it
-// registers the MunitionBody component and the Physics system
+// registers the weapons components (register_components) and the Physics system
 // "weapons.dynamics". It holds references only (the environment and the
 // library must outlive it and the world's steps) and scratch that is rebuilt
 // every tick, so it has nothing to restore after a snapshot load. The step

@@ -7,6 +7,8 @@
 #include <viper/weapons/library.hpp>
 #include <viper/world/components.hpp>
 
+#include <algorithm>
+
 namespace viper::flight {
 
 namespace {
@@ -106,7 +108,34 @@ axis pitch winwing-stick axis=1
 axis throttle winwing-throttle axis=3 invert deadzone=0.07 map=0:0,0.68:0.77,0.73:0.77,1:1
 button gear_up winwing-throttle button=40
 button gear_down winwing-throttle button=41
+# Release (pickle) and trigger buttons of the grip: not measured yet, so not bound.
+# Run viper_input_probe, then bind weapon_release in the binding screen (F2).
 )";
+}
+
+std::size_t add_missing_default_bindings(input::Bindings& bindings) {
+    constexpr std::array<std::string_view, 3> kAdded{"master_arm_toggle", "station_next",
+                                                     "weapon_release"};
+    input::Bindings defaults;
+    std::vector<input::ParseError> errors;
+    (void)input::parse_bindings(default_bindings_text(), defaults, errors);
+    std::size_t added = 0;
+    for (const std::string_view action : kAdded) {
+        const auto bound = [&](const input::ButtonBinding& b) { return b.action == action; };
+        if (std::ranges::any_of(bindings.buttons, bound)) {
+            continue;
+        }
+        for (const input::ButtonBinding& d : defaults.buttons) {
+            const auto same_source = [&](const input::ButtonBinding& b) {
+                return b.source == d.source;
+            };
+            if (d.action == action && !std::ranges::any_of(bindings.buttons, same_source)) {
+                bindings.buttons.push_back(d);
+                ++added;
+            }
+        }
+    }
+    return added;
 }
 
 // --- presentation ---------------------------------------------------------------

@@ -23,13 +23,24 @@
 //                           default to the viper app's: $VIPER_THEATRE, else
 //                           <cache dir>/out/nevada if baked, else data/terrain/nellis-test)
 //     --no-terrain          with --world flight: flat ground, as viper --no-terrain
+//     --altitude M --tas MS with --world flight: start in the air (metres above the
+//                           ellipsoid, true airspeed m/s) instead of on the runway
+//     --loadout S1,...,S9   with --world flight: external stores on stations 1 to 9 (- for
+//                           none; kestrel, merlin, tank370), as viper --loadout
+//     --store-weapon S=W    with --world flight: the store S (kestrel, merlin, tank370)
+//                           launches the weapon W (a data/weapons codename, e.g.
+//                           test_round) instead of the data's; repeatable. Test setup that
+//                           recordings do not carry: replay with the same options.
 //     --acmi FILE           with --world flight: write the flight as a Tacview ACMI file
 //     --sound-out FILE      with --world flight: render the cockpit sound to a WAV file
 //                           (48 kHz stereo, offline, no audio device)
 //     --sound-tuning FILE   cockpit sound tuning (as saved by the viper app's F4 panel)
 //     --sound-demo FILE     render the scripted 60 s demo flight's cockpit sound to a
 //                           WAV file and quit (no sim)
-//     --console-script FILE lines "<tick> <console command>", run when the sim reaches <tick>
+//     --console-script FILE lines "<tick> <console command>", run when the sim reaches <tick>.
+//                           With --world flight the stores commands: arm on|off, station N|next,
+//                           release [COUNT]|up. A ripple of COUNT needs the trigger held: one
+//                           `release COUNT` line, then `release up` once the last store is out.
 //     --hashes FILE         write "<tick> <hash>" every sim second
 //     --log-dir DIR         session log directory (default: per-user state dir)
 //     --log-level LEVEL     console level: trace, debug, info, warn, error (default info)
@@ -40,6 +51,7 @@
 #include <viper/core/log.hpp>
 #include <viper/flight/acmi.hpp>
 #include <viper/flight/flight.hpp>
+#include <viper/fm/f16.hpp>
 #include <viper/platform/platform.hpp>
 #include <viper/session/session.hpp>
 #include <viper/sim/console.hpp>
@@ -51,7 +63,6 @@
 #include <viper/terrain/service.hpp>
 #include <viper/terrain/theatre.hpp>
 #include <viper/testbed/testbed.hpp>
-#include <viper/weapons/library.hpp>
 #include <viper/world/components.hpp>
 
 #include <charconv>
@@ -94,6 +105,10 @@ struct Options {
     bool replay_continue = false;
     std::string theatre;
     bool no_terrain = false;
+    double altitude = 0.0;
+    double tas = 0.0;
+    std::string loadout;
+    std::vector<std::pair<viper::fm::Store, std::string>> store_weapons;
     std::string acmi;
     std::string sound_out;
     std::string sound_tuning;
@@ -108,6 +123,21 @@ template <typename T>
 bool parse_number(std::string_view s, T& out) {
     const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
     return ec == std::errc{} && ptr == s.data() + s.size();
+}
+
+// "kestrel", "merlin" or "tank370" (a loadout of one station names it).
+std::optional<viper::fm::Store> store_by_name(std::string_view name) {
+    using viper::fm::Store;
+    if (name == "kestrel") {
+        return Store::kKestrel;
+    }
+    if (name == "merlin") {
+        return Store::kMerlin;
+    }
+    if (name == "tank370") {
+        return Store::kTank370;
+    }
+    return std::nullopt;
 }
 
 std::optional<Options> parse_args(int argc, char** argv) {
@@ -170,6 +200,22 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.theatre = value();
         } else if (a == "--no-terrain") {
             o.no_terrain = true;
+        } else if (a == "--altitude") {
+            ok = parse_number(value(), o.altitude) && o.altitude >= 0.0;
+        } else if (a == "--tas") {
+            ok = parse_number(value(), o.tas) && o.tas >= 0.0;
+        } else if (a == "--loadout") {
+            o.loadout = value();
+            ok = viper::fm::parse_loadout(o.loadout).has_value();
+        } else if (a == "--store-weapon") {
+            const std::string_view v = value();
+            const auto eq = v.find('=');
+            const auto store =
+                eq == std::string_view::npos ? std::nullopt : store_by_name(v.substr(0, eq));
+            ok = store.has_value() && eq + 1 < v.size();
+            if (ok) {
+                o.store_weapons.emplace_back(*store, std::string{v.substr(eq + 1)});
+            }
         } else if (a == "--acmi") {
             o.acmi = value();
         } else if (a == "--console-script") {
@@ -249,6 +295,22 @@ std::filesystem::path theatre_dir(const Options& o, bool replaying) {
         return platform::cache_dir() / "out" / "nevada";
     }
     return std::filesystem::path{o.data_dir} / "terrain" / "nellis-test";
+}
+
+// The session of a flight world, with the options' store -> weapon overrides.
+// A missing weapon library or an unknown weapon is a start-up failure.
+std::unique_ptr<session::Session> make_session(sim::World& world, const Options& o) {
+    std::vector<flight::StoreWeapon> replace;
+    replace.reserve(o.store_weapons.size());
+    for (const auto& [store, weapon] : o.store_weapons) {
+        replace.push_back({store, weapon});
+    }
+    try {
+        return std::make_unique<session::Session>(world, o.data_dir, nullptr, replace);
+    } catch (const std::exception& e) {
+        VIPER_LOG_ERROR("headless", "cannot set up the flight world: {}", e.what());
+        return nullptr;
+    }
 }
 
 // The cockpit sound rendered offline, one 400 Hz tick (120 frames) at a time.
@@ -357,6 +419,24 @@ struct FlightExtras {
     }
 };
 
+// Launch, burnout, impact and destruction as the presentation sees them.
+const char* event_name(sim::EventKind k) {
+    switch (k) {
+        case sim::EventKind::Launch: return "Launch";
+        case sim::EventKind::Burnout: return "Burnout";
+        case sim::EventKind::GroundImpact: return "GroundImpact";
+        case sim::EventKind::Destroyed: return "Destroyed";
+    }
+    return "event";
+}
+
+void log_events(const std::vector<sim::PresentationEvent>& events) {
+    for (const sim::PresentationEvent& e : events) {
+        VIPER_LOG_INFO("headless", "event {} at tick {}: entity {}", event_name(e.kind), e.tick,
+                       e.entity);
+    }
+}
+
 int run_replay(const Options& o) {
     sim::Recording rec;
     std::string error;
@@ -375,7 +455,10 @@ int run_replay(const Options& o) {
     flight::Flight* game = nullptr;
     FlightExtras extras;
     if (o.flight) {
-        combat = std::make_unique<session::Session>(world, o.data_dir, nullptr);
+        combat = make_session(world, o);
+        if (!combat) {
+            return 1;
+        }
         game = &combat->flight;
         const std::filesystem::path dir = theatre_dir(o, true);
         if (!extras.open_theatre(dir)) {
@@ -395,11 +478,27 @@ int run_replay(const Options& o) {
     } else {
         testbed::register_types(world);
     }
+    if (combat) {
+        // Refuse a recording of another weapon library, or from a build with
+        // other component versions (before the stores' controls, say), with
+        // the reason, before the replay runs into a missing weapon type.
+        const sim::LoadResult checked = combat->load_snapshot(world, rec.initial);
+        if (!checked.ok) {
+            VIPER_LOG_ERROR("replay", "cannot replay {}: {}", o.replay, checked.error);
+            return 1;
+        }
+    }
     const std::uint64_t t0 = platform::monotonic_ns();
     bool acmi_started = false;
+    std::vector<sim::PresentationEvent> events;
     const sim::ReplayResult r = sim::replay(
         world, rec, 0,
         [&](const sim::World& w) {
+            if (combat) {
+                events.clear();
+                combat->drain_events(w, events);
+                log_events(events);
+            }
             if (game && (extras.acmi || extras.sound)) {
                 if (!acmi_started) {
                     extras.acmi_start = w.tick() - 1;
@@ -460,7 +559,10 @@ int main(int argc, char** argv) {
     flight::Flight* game = nullptr;
     FlightExtras extras;
     if (o.flight) {
-        combat = std::make_unique<session::Session>(world, o.data_dir, nullptr);
+        combat = make_session(world, o);
+        if (!combat) {
+            return 1;
+        }
         game = &combat->flight;
         if (!extras.open_theatre(theatre_dir(o, false))) {
             return 1;
@@ -468,6 +570,11 @@ int main(int argc, char** argv) {
         if (o.load.empty()) {
             flight::Spawn spawn;
             spawn.epoch_days = o.epoch_days;
+            spawn.altitude = o.altitude;
+            spawn.tas = o.tas;
+            if (!o.loadout.empty()) {
+                spawn.loadout = viper::fm::parse_loadout(o.loadout).value_or(spawn.loadout);
+            }
             if (extras.environment) {
                 spawn.elevation = extras.environment->height(sim::degrees(spawn.lat_deg),
                                                              sim::degrees(spawn.lon_deg));
@@ -495,7 +602,8 @@ int main(int argc, char** argv) {
         if (!o.flight) {
             testbed::register_types(world);
         }
-        const sim::LoadResult r = sim::load_snapshot_file(world, o.load);
+        const sim::LoadResult r = combat ? combat->load_snapshot_file(world, o.load)
+                                         : sim::load_snapshot_file(world, o.load);
         if (!r.ok) {
             VIPER_LOG_ERROR("headless", "cannot load {}: {}", o.load, r.error);
             return 1;
@@ -506,27 +614,16 @@ int main(int argc, char** argv) {
 
     sim::Console console{world};
 
-    // weapons.reload: rebuild the library from data/weapons. The app owns the
-    // rebuilt library only; no scenario consumes one yet, so nothing restarts
-    // and nothing is swapped into the running world (that would break replay).
-    std::optional<viper::weapons::WeaponLibrary> weapon_library;
+    // weapons.reload: load data/weapons again and compare it with the running
+    // world's library. Nothing is swapped into the world (see weapons_reload).
     console.add_command(
-        "weapons.reload", "weapons.reload: rebuild the weapon library from data/weapons",
+        "weapons.reload", "weapons.reload: load data/weapons again and compare it with the world's",
         [&](std::span<const std::string_view>, sim::Console::Output& out) {
-            try {
-                weapon_library.emplace(std::filesystem::path{o.data_dir} / "weapons");
-            } catch (const std::exception& e) {
-                // emplace destroys the old library first: the failed reload
-                // leaves none, not a stale one.
-                out.push_back(std::format("weapons.reload failed: {}", e.what()));
-                return;
-            }
-            out.push_back(std::format("weapons.reload: {} weapons, fingerprint {:016x}",
-                                      weapon_library->size(), weapon_library->fingerprint()));
-            out.emplace_back(
-                "the running world is unchanged and no scenario was restarted: "
-                "no scenario holds a weapon library yet");
+            session::weapons_reload(o.data_dir, combat ? &combat->library : nullptr, out);
         });
+    if (combat) {
+        combat->add_console_commands(console, world);
+    }
     std::vector<ScriptLine> script;
     if (!o.console_script.empty() && !load_console_script(o.console_script, script)) {
         return 2;
@@ -554,6 +651,7 @@ int main(int argc, char** argv) {
                    o.realtime ? "real time" : "as fast as possible",
                    o.time_scale != 1.0 ? std::format(" at {}x", o.time_scale) : std::string{});
 
+    std::vector<sim::PresentationEvent> events;
     const auto one_tick = [&] {
         while (next_script < script.size() && script[next_script].tick <= world.tick()) {
             (void)console.execute(script[next_script].command);
@@ -562,6 +660,11 @@ int main(int argc, char** argv) {
         const std::uint64_t t0 = platform::monotonic_ns();
         world.step();
         profiler.record_tick(platform::monotonic_ns() - t0);
+        if (combat) {
+            events.clear();
+            combat->drain_events(world, events);
+            log_events(events);
+        }
         if (game) {
             extras.sample(world, *game);
         }

@@ -4,17 +4,33 @@
 //
 // Components and systems are registered in a fixed order: world first
 // (components, commands), then flight, whose systems run in registration
-// order within a rate group. Later modules (weapons, targets, sites) are
+// order within a rate group, then the munitions (W06): they step after the
+// jet, so a store a ripple spawns inside the jet's step is stepped in its
+// spawn tick, like one a command spawns. Later modules (targets, sites) are
 // added here, in the order that keeps seekers reading the positions of the
 // previous tick and munitions stepping after their targets.
+//
+// The session owns what the weapons need for the world's lifetime: the weapon
+// library (the constructor throws if data/weapons is missing) and the
+// presentation event buffer. It connects the jet to both (Flight::arm), so
+// every world, also one that only loads a snapshot, has them.
 #pragma once
 
 #include <viper/flight/flight.hpp>
+#include <viper/sim/console.hpp>
 #include <viper/sim/ground.hpp>
+#include <viper/sim/presentation.hpp>
+#include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/weapons/library.hpp>
+#include <viper/weapons/munition.hpp>
 #include <viper/world/environment.hpp>
 
+#include <cstdint>
 #include <filesystem>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace viper::session {
 
@@ -22,13 +38,66 @@ struct Session {
     // `data` is the data directory; `ground` the terrain service, or null
     // for the flat plane at the spawn elevation (flight.use_ground can still
     // change it before populate). The ground must outlive the session.
-    Session(sim::World& world, const std::filesystem::path& data, const sim::Ground* ground);
+    // `replace` is Flight::arm's store -> weapon override: test and tool
+    // setup the recordings do not carry (the apps pass none). Throws if the
+    // weapon library cannot be loaded, a store names a weapon it lacks, or
+    // `replace` has a bad entry.
+    Session(sim::World& world, const std::filesystem::path& data, const sim::Ground* ground,
+            std::span<const flight::StoreWeapon> replace = {});
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
 
+    // Every entity to show: the flight's vehicles and the munitions (kind
+    // world::kMunitionBase + type), sorted by id.
+    [[nodiscard]] std::vector<sim::EntityPose> entities(const sim::World& world) const;
+
+    // What the tick just stepped publishes: entities, the jet's view and the
+    // events of ticks up to world.tick() drained from the buffer (once). Call
+    // it once per tick after the step, from whoever publishes; the consumer
+    // checks PresentationBuffer::events_lost for its own gaps.
+    [[nodiscard]] sim::Published<flight::JetView> published(const sim::World& world);
+    // Only the events (a publisher with no poses to build, a headless run):
+    // appended to `out`, in drain order. Both log when the buffer has
+    // overflowed (EventBuffer::dropped), once per growth.
+    void drain_events(const sim::World& world, std::vector<sim::PresentationEvent>& out);
+
+    // Forget pending events: after a load or restart, with a reset of the
+    // presentation buffer (load_snapshot does it itself).
+    void clear_events() noexcept { events.clear(); }
+
+    // sim::load_snapshot that also refuses a snapshot saved with another
+    // weapon library, with the reason (a snapshot from
+    // before the stores' controls says which component version it has). A
+    // refusal leaves the world as it was; a load clears the events.
+    [[nodiscard]] sim::LoadResult load_snapshot(sim::World& world,
+                                                std::span<const std::uint8_t> bytes);
+    [[nodiscard]] sim::LoadResult load_snapshot_file(sim::World& world,
+                                                     const std::filesystem::path& path);
+
+    // Console commands for the stores (they submit the same commands the
+    // controls do, so a recording holds them): arm on|off, station N|next,
+    // release [COUNT]|up. The
+    // headless script and the app's console use them.
+    void add_console_commands(sim::Console& console, sim::World& world);
+
     world::Environment environment;
+    weapons::WeaponLibrary library;
+    sim::EventBuffer events;
     flight::Flight flight;
-    // weapons, targets and sites are added here, as they are built
+    weapons::MunitionSystem munitions;  // after flight: see the order above
+    // targets and sites are added here, as they are built
+
+private:
+    std::uint64_t dropped_logged_ = 0;
 };
+
+// weapons.reload for the apps: loads data/weapons again and reports what it
+// holds. It swaps nothing into a running world: a world's library is fixed
+// when its session is built (snapshots and recordings carry its fingerprint),
+// so a reload only tells whether the data on disk is the one the world runs
+// (`running`, null in a world without a session) and that a restart is needed.
+// Failures are reported in the output, not thrown.
+void weapons_reload(const std::filesystem::path& data, const weapons::WeaponLibrary* running,
+                    sim::Console::Output& out);
 
 }  // namespace viper::session

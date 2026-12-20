@@ -60,7 +60,9 @@ void BindingScreen::install(const input::Bindings& b) {
 void BindingScreen::load() {
     std::string text;
     std::string source;
+    bool from_file = false;
     if (std::ifstream in{file_, std::ios::binary}; in) {
+        from_file = true;
         std::ostringstream ss;
         ss << in.rdbuf();
         text = ss.str();
@@ -75,8 +77,15 @@ void BindingScreen::load() {
     for (const input::ParseError& e : errors) {
         VIPER_LOG_WARN("input", "{}:{}: {}", source, e.line, e.message);
     }
+    // A file from before the stores has no release keys: add the defaults
+    // (not saved until the pilot saves; the screen shows them as changed).
+    const std::size_t added = from_file ? flight::add_missing_default_bindings(b) : 0;
     install(b);
-    dirty_ = false;
+    dirty_ = added > 0;
+    if (added > 0) {
+        VIPER_LOG_INFO("input", "{}: added {} default bindings for master arm, station and release",
+                       source, added);
+    }
     VIPER_LOG_INFO("input", "bindings from {}: {} devices, {} axes, {} key axes, {} buttons",
                    source, b.devices.size(), b.axes.size(), b.key_axes.size(), b.buttons.size());
 }

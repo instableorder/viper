@@ -181,7 +181,7 @@ void collect_munitions(const sim::World& world, std::vector<sim::EntityPose>& ou
 MunitionSystem::MunitionSystem(sim::World& world, const world::Environment& env,
                                const WeaponLibrary& library)
     : env_(env), library_(library) {
-    world.ecs().register_component<MunitionBody>();
+    register_components(world.ecs());
     world.add_system(sim::RateGroup::Physics, "weapons.dynamics", [this](sim::World& w) {
         VIPER_PROFILE_ZONE("weapons.dynamics");
         step(w);

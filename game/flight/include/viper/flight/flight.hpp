@@ -22,6 +22,7 @@
 
 #include <viper/flight/stores_control.hpp>
 #include <viper/fm/f16.hpp>
+#include <viper/input/bindings.hpp>
 #include <viper/input/controls.hpp>
 #include <viper/sim/command.hpp>
 #include <viper/sim/ecs.hpp>
@@ -93,6 +94,15 @@ inline constexpr std::size_t kCount = 20;
 // screen adds devices; known HOTAS profiles are added on top (see
 // default_bindings_text()).
 [[nodiscard]] std::string_view default_bindings_text();
+
+// A pilot's bindings file written before the stores (W06) has no key for
+// master arm, station and release, and the app only uses the defaults when
+// there is no file. This adds the defaults of those three actions to
+// `bindings` when it has none for the action, unless a key of the default is
+// already bound to something else (then that action stays unbound; the
+// binding screen assigns it). Returns how many bindings it added. Actions
+// added to the control set later are listed here, never removed.
+std::size_t add_missing_default_bindings(input::Bindings& bindings);
 
 // --- commands ----------------------------------------------------------------
 
@@ -202,6 +212,15 @@ inline constexpr std::uint32_t kBandit =
 
 // What the HUD and overlay read about the jet (presentation, DR-02).
 struct JetView {
+    // The state point, the jet's centre of gravity. The store stations and the
+    // design eye are measured from the 0.35 c reference point, cg_aft (up to
+    // 3.5 cm) ahead of it, and a store released from a station spawns at its
+    // true place. Drawn with the model's origin here, the jet is off its
+    // stations by that much (x up to 3.5 cm, y up to ~6 cm with one tip
+    // store, z up to ~8 cm with wing tanks: fm has no CG height): a round
+    // that leaves the pylon appears that far from it. Nothing draws rounds
+    // yet; when one does, place the jet model at the reference point
+    // (ecef + R (cg_aft, -cg_right, 0)) or accept the centimetres.
     sim::Vec3 ecef{};
     sim::Vec3 velocity{};  // relative to the Earth, ECEF axes
     sim::Quat attitude{};  // body -> ECEF
@@ -276,11 +295,15 @@ public:
     // std::runtime_error naming the store and the weapon if a named weapon
     // is not in the library: a start-up failure, not a silent no-launch.
     // `replace` overrides the data's weapon for the stores it lists (an empty
-    // name: the store launches nothing). Registers the munition component, so
-    // a release can spawn before (or without) the weapons' dynamics system.
-    // The library and the buffer must
-    // outlive the world's steps. Setup, not state: call it for every world,
-    // also one about to load a snapshot; before the first step.
+    // name: the store launches nothing); an entry for kNone or a kind past
+    // the last throws std::invalid_argument. It is setup for tests and tools
+    // that the recordings and snapshots do not carry (a recording made with
+    // it replays differently, loudly, without it): the shipped apps pass none.
+    // Registers the weapons components (weapons::register_components), so a
+    // release can spawn before (or without) the weapons' dynamics system.
+    // The library and the buffer must outlive the world's steps. Setup, not
+    // state: call it for every world, also one about to load a snapshot;
+    // before the first step. The Session does it for its world.
     void arm(sim::World& world, const weapons::WeaponLibrary& library, sim::EventBuffer* events,
              std::span<const StoreWeapon> replace = {});
 

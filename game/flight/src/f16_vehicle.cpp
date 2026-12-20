@@ -314,6 +314,16 @@ void F16Vehicle::control(sim::World& world, const sim::Command& c) {
 
 void F16Vehicle::arm(sim::World& world, const weapons::WeaponLibrary& library,
                      sim::EventBuffer* events, std::span<const StoreWeapon> replace) {
+    // A bad entry is a setup mistake (a typo in a test or a tool), not a
+    // reason to launch nothing quietly: refuse it before touching anything.
+    for (const StoreWeapon& r : replace) {
+        const auto k = static_cast<std::size_t>(r.store);
+        if (k == 0 || k >= fm::kStoreKinds) {
+            throw std::invalid_argument("Flight::arm: replace entry for store " +
+                                        std::to_string(k) + ", which is not a store kind (1 to " +
+                                        std::to_string(fm::kStoreKinds - 1) + ")");
+        }
+    }
     std::array<std::optional<std::uint16_t>, fm::kStoreKinds> resolved{};
     for (std::size_t k = 1; k < fm::kStoreKinds; ++k) {
         std::string name = jet_->data().stores.store[k].weapon;
@@ -332,7 +342,7 @@ void F16Vehicle::arm(sim::World& world, const weapons::WeaponLibrary& library,
         }
         resolved[k] = type;
     }
-    world.ecs().register_component<weapons::MunitionBody>();  // same name again is fine
+    weapons::register_components(world.ecs());  // a release spawns a MunitionBody
     weapon_of_store_ = resolved;
     library_ = &library;
     events_ = events;
