@@ -53,21 +53,22 @@ double basic_ir_signal(double range, const sim::Vec3& dir, const sim::Quat& atti
     return emitted / (r * r);
 }
 
-// Which gate a candidate fails first, or kOk when it is lockable. One order,
-// in one place (the review's W7: Search and Track used to run the same gates
-// inline, in two orders): co-located first (no direction, no signal — the
-// closest of the loss causes), then terrain, then field of view, then
-// lockability. The physical block is the strongest statement about a lost
-// target, then the head pointing, then the weakness.
+// Which gate a candidate fails, or kOk when it is lockable. The gates live
+// in one place (the review's W7: Search and Track used to run them inline,
+// in two orders); `evaluate_candidate`'s `want_cause` picks the order:
 //
-// The order stays even though the cheap signal test runs after the terrain
-// query (review 113 M6, second half — not taken, see df993a5): it is the
-// recorded one (worker report 112), and reordering here would change the
-// cause a doubly-failing target loses by in Track (signal first would call a
-// masked target "cold"), while reordering Search alone would re-duplicate
-// the gates (W7). The cost that mattered — a candidate snapshot per step
-// with no infrared round in flight — is skipped before the list is built
-// (df993a5).
+//   Track (want_cause true): the recorded loss-cause order — co-located
+//   first (no direction, no signal — the closest of the loss causes), then
+//   terrain, then field of view, then lockability. The physical block is the
+//   strongest statement about a lost target, then the head pointing, then
+//   the weakness (worker report 112; review 113 M6 kept this order for
+//   Track: signal first would call a masked target "cold").
+//
+//   Search (want_cause false): only kOk is observable — Search picks among
+//   the kOk candidates and never records a cause — so the cheap gates (FOV,
+//   signal) run first and the terrain raycast, the expensive one, goes last
+//   (review 115 W-A). An out-of-view or sub-threshold candidate no longer
+//   pays for a raycast; the outcomes are unchanged because LOS is pure.
 namespace gate {
 inline constexpr std::uint8_t kOk = 0;
 inline constexpr std::uint8_t kFov = 1;
@@ -89,8 +90,8 @@ struct Evaluation {
 };
 
 Evaluation evaluate_candidate(const Candidate& c, const sim::Vec3& origin, const sim::Vec3& head,
-                              double fov, double sensitivity,
-                              const world::Environment& env) noexcept {
+                              double fov, double sensitivity, const world::Environment& env,
+                              bool want_cause) noexcept {
     Evaluation ev{};
     const sim::Vec3 rel = c.pos - origin;
     const double range = sim::norm(rel);
@@ -99,19 +100,40 @@ Evaluation evaluate_candidate(const Candidate& c, const sim::Vec3& origin, const
         return ev;
     }
     ev.dir = rel * (1.0 / range);
-    if (!env.line_of_sight(origin, c.pos)) {
-        ev.gate = gate::kMasked;
-        return ev;
-    }
     double ccos = sim::dot(head, ev.dir);
     ccos = ccos < -1.0 ? -1.0 : (ccos > 1.0 ? 1.0 : ccos);
-    if (core::dm::acos(ccos) > fov) {
+    const bool in_fov = core::dm::acos(ccos) <= fov;
+    ev.signal = basic_ir_signal(range, ev.dir, c.attitude, c.sig);
+    const bool lockable = ev.signal > sensitivity;
+    if (want_cause) {
+        // Track: the recorded cause order — terrain, then FOV, then signal.
+        if (!env.line_of_sight(origin, c.pos)) {
+            ev.gate = gate::kMasked;
+            return ev;
+        }
+        if (!in_fov) {
+            ev.gate = gate::kFov;
+            return ev;
+        }
+        if (!lockable) {
+            ev.gate = gate::kSignal;  // not lockable: strictly above the sensitivity
+            return ev;
+        }
+        return ev;
+    }
+    // Search: only kOk is observable, so the cheap gates run first and the
+    // raycast last (review 115 W-A) — identical outcomes, LOS is pure.
+    if (!in_fov) {
         ev.gate = gate::kFov;
         return ev;
     }
-    ev.signal = basic_ir_signal(range, ev.dir, c.attitude, c.sig);
-    if (!(ev.signal > sensitivity)) {
-        ev.gate = gate::kSignal;  // not lockable: strictly above the sensitivity
+    if (!lockable) {
+        ev.gate = gate::kSignal;
+        return ev;
+    }
+    if (!env.line_of_sight(origin, c.pos)) {
+        ev.gate = gate::kMasked;
+        return ev;
     }
     return ev;
 }
@@ -281,8 +303,8 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
     // looked up in the step's candidate list (the snapshot the Search loop
     // walks): an entity the list does not hold — gone, or without
     // Signature/Kinematics — has no signal to hold, and kSignal is the
-    // closest of the three causes. The gates are the shared evaluate: one
-    // order, one place (see evaluate_candidate).
+    // closest of the three causes. The gates are the shared evaluate in its
+    // Track order — the recorded loss-cause order (see evaluate_candidate).
     bool keep = false;
     sim::Vec3 want{};     // unit, munition -> target
     double signal = 0.0;  // the target's signal, for telemetry
@@ -298,7 +320,8 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
             lose(sk, loss_cause::kSignal, now);
             return;
         }
-        const Evaluation ev = evaluate_candidate(*tc, origin, head, fov, sensitivity, env);
+        const Evaluation ev =
+            evaluate_candidate(*tc, origin, head, fov, sensitivity, env, /*want_cause=*/true);
         if (ev.gate == gate::kFov) {
             lose(sk, loss_cause::kFov, now);
             return;
@@ -323,7 +346,8 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
         // deterministic. The category mask, the launcher and the munition
         // itself are excluded here (plan step 1); the self is at the munition's
         // own position (range 0, degenerate) and excluded by entity anyway.
-        // The four gates are the shared evaluate — one order, one place.
+        // The four gates are the shared evaluate, in the Search order: the
+        // cheap gates first, the terrain raycast last (review 115 W-A).
         bool found = false;
         double best_signal = 0.0;
         std::size_t best = 0;
@@ -341,7 +365,8 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
                 (mask & static_cast<std::uint8_t>(1u << c.sig.category)) == 0) {
                 continue;
             }
-            const Evaluation ev = evaluate_candidate(c, origin, head, fov, sensitivity, env);
+            const Evaluation ev =
+                evaluate_candidate(c, origin, head, fov, sensitivity, env, /*want_cause=*/false);
             if (ev.gate == gate::kOk && (!found || ev.signal > best_signal)) {
                 found = true;
                 best_signal = ev.signal;
