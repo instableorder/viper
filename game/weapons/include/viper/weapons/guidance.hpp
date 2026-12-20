@@ -23,6 +23,7 @@
 // g_ramp_factor below) — owner decision, W09.
 #pragma once
 
+#include <viper/core/pcg.hpp>
 #include <viper/fm/atmosphere.hpp>
 #include <viper/sim/ecs.hpp>
 #include <viper/sim/ids.hpp>
@@ -272,6 +273,24 @@ struct MunitionGuidance {
 [[nodiscard]] sim::Vec3 laser_home_accel(const Guidance& guidance, const MunitionSeeker& track,
                                          const sim::Vec3& velocity, const sim::Vec3& down,
                                          double full_command) noexcept;
+
+// Track noise (docs/plans/W09-guidance-laws.md "Track noise"; optional,
+// default 0). A seeker writer that has just refreshed a track calls this with
+// the munition's stream (MunitionBody::rng — DR-02: the saved per-round
+// core::Pcg32, never a fresh or wall-clock source) and the track it just
+// wrote. When `track_noise > 0` it adds a small angular error to `los_rate`:
+// a uniformly drawn direction in the plane perpendicular to `los` with a
+// signed magnitude drawn from the stream, scaled up as the range falls below
+// `track_noise_range` (below that range the target stops being a point; the
+// growth is 1/r, capped at 16x so a degenerate range cannot blow the error
+// up). `track_noise` 0 is a no-op that does NOT advance the stream, so every
+// existing test and golden is unchanged. The draw is deterministic and
+// snapshot-safe: the stream is the munition's saved field, so a replay
+// reproduces the noise exactly. W10/W13's real seekers call the same helper
+// at their updates; in P3 the test-side truth seeker (tests/) is the only
+// writer, so it is the only caller — the draw lives here, in the library, so
+// every seeker writer shares one convention.
+void apply_track_noise(const Guidance& guidance, MunitionSeeker& track, core::Pcg32& rng) noexcept;
 
 // The guidance system. One object per world, created in setup code before
 // the MunitionSystem (registration order inside the Physics group is

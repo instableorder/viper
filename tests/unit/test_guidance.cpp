@@ -225,6 +225,13 @@ public:
                 sk.signal = 1.0;
                 sk.threshold = 0.0;
                 sk.axis = los;
+                // Track noise (W09 P3): the draw lives where the seeker
+                // update happens. The truth seeker is the only writer in P3,
+                // so it calls the shared library helper here (W10/W13's real
+                // seekers will call the same helper at their updates); the
+                // helper draws from the munition's saved stream (DR-02) and
+                // is a no-op unless the definition sets track_noise.
+                wp::apply_track_noise((*lib_)[b.type].guidance, sk, b.rng);
             });
     }
 
@@ -1772,4 +1779,167 @@ VIPER_TEST("guidance: the impact-angle bias steeps a loaded fixed-point definiti
     // cancellation error in the los — the ProNav reaction to it is ~1e-10
     // m/s^2, seven orders below the bias term's 4.9.
     CHECK(sim::norm(c.guidance_of(id0).accel_command) < 1e-8);
+}
+
+// W09 P3: track noise (docs/plans/W09-guidance-laws.md "Track noise"). The
+// draw lives where the seeker update happens: the shared library helper
+// apply_track_noise, which the truth seeker (the only writer in P3) calls at
+// every update and W10/W13's real seekers will call at theirs. Seeded and
+// deterministic (DR-02): the draws come from the munition's saved
+// core::Pcg32 stream, so a snapshot taken mid-flight reproduces the noise
+// exactly on continuation. track_noise 0 is a no-op that does not advance
+// the stream — every existing test and golden is unchanged.
+VIPER_TEST("guidance: track noise is perpendicular, bounded, scaled and a no-op at zero") {
+    // The helper directly: the error is perpendicular to the los and bounded
+    // by track_noise * scale, and scales up below track_noise_range.
+    wp::Guidance g;
+    g.track_noise = 0.01;
+    g.track_noise_range = 1000.0;
+    wp::MunitionSeeker sk;
+    sk.state = wp::seeker_state::kTrack;
+    sk.los = {0.0, 1.0, 0.0};
+    sk.range = 500.0;  // below the data range: the scale is 1000/500 = 2
+    core::Pcg32 rng(12345, 7);
+    int above_scale_one = 0;
+    bool sound = true;
+    for (int i = 0; i < 200; ++i) {
+        wp::MunitionSeeker t = sk;
+        const sim::Vec3 before = t.los_rate;
+        wp::apply_track_noise(g, t, rng);
+        const sim::Vec3 d = t.los_rate - before;
+        // Perpendicular to the los and within the scaled bound ...
+        if (std::abs(sim::dot(d, sk.los)) > 1e-12 || sim::norm(d) > 0.01 * 2.0 + 1e-12) {
+            sound = false;
+        }
+        // ... and the scale-up is real: some draws exceed the scale-1 bound.
+        if (sim::norm(d) > 0.01 + 1e-12) {
+            ++above_scale_one;
+        }
+    }
+    CHECK(sound);
+    CHECK(above_scale_one > 0);
+
+    // At or above the data range the bound is track_noise alone.
+    sk.range = 2000.0;
+    core::Pcg32 rng2(12345, 7);
+    bool within = true;
+    for (int i = 0; i < 200; ++i) {
+        wp::MunitionSeeker t = sk;
+        wp::apply_track_noise(g, t, rng2);
+        if (sim::norm(t.los_rate) > 0.01 + 1e-12) {
+            within = false;
+        }
+    }
+    CHECK(within);
+
+    // track_noise 0 is a no-op that does not advance the stream.
+    wp::Guidance off;
+    off.track_noise = 0.0;
+    wp::MunitionSeeker t = sk;
+    t.los_rate = {0.01, 0.02, 0.03};
+    const sim::Vec3 held = t.los_rate;
+    core::Pcg32 rng3(999, 7);
+    const std::uint64_t state_before = rng3.state();
+    wp::apply_track_noise(off, t, rng3);
+    CHECK(t.los_rate == held);
+    CHECK(rng3.state() == state_before);
+}
+
+// W09 P3: the noise in a flown world — same world seed, same engagement:
+// bit-identical tracks and commands; a different seed: a different flight
+// (the noise is real, not decorative); a snapshot taken mid-flight: the
+// continuation is bit-identical (the noise replays from the saved stream,
+// DR-02).
+VIPER_TEST("guidance: track noise replays exactly from the saved stream (snapshot-safe)") {
+    // Authority so the command actually moves the round (test_round's n_max
+    // is 0): the noise in the track must show up in the flight, not just the
+    // track. Autopilot lag zero and a huge rate limit so the achieved
+    // acceleration lands on the command exactly.
+    const std::vector<std::pair<std::string, std::string>> authority = {
+        {"autopilot_tau", "0"}, {"accel_rate_limit", "10000"}, {"n_max", "5"}, {"cl_alpha", "6"},
+        {"alpha_max", "1"},     {"eject_speed", "0"}};
+    const std::vector<std::pair<std::string, std::vector<std::pair<double, double>>>> tables = {
+        {"cl_max", {{0.0, 2.0}, {3.0, 2.0}}}, {"induced_k", {{0.0, 0.0}, {3.0, 0.0}}}};
+    std::vector<std::pair<std::string, std::string>> noisy_edits = authority;
+    noisy_edits.push_back({"@guidance", "pronav"});
+    noisy_edits.push_back({"nav_gain", "4"});
+    noisy_edits.push_back({"unlock_time", "0"});
+    noisy_edits.push_back({"g_ramp_time", "0"});
+    noisy_edits.push_back({"track_noise", "0.01"});
+    noisy_edits.push_back({"track_noise_range", "1000"});
+    const Fixture f("noise_world", noisy_edits, tables);
+    std::vector<std::pair<std::string, std::string>> clean_edits = authority;
+    clean_edits.push_back({"@guidance", "pronav"});
+    clean_edits.push_back({"nav_gain", "4"});
+    clean_edits.push_back({"unlock_time", "0"});
+    clean_edits.push_back({"g_ramp_time", "0"});
+    const Fixture clean("noise_clean", clean_edits, tables);
+    const std::uint16_t type = type_of(*f.lib, "noise_world");
+    const std::uint16_t clean_type = type_of(*clean.lib, "noise_clean");
+
+    // Fly `seed` for `seconds`, optionally snapshotting at `snap_tick`
+    // (0.0 = none); returns the final track rate, command and state.
+    struct End {
+        sim::Vec3 los_rate, cmd, ecef, velocity;
+    };
+    auto fly = [&](const wp::WeaponLibrary& lib, std::uint16_t wep_type, std::uint64_t seed,
+                   double seconds, double snap_at, std::vector<std::uint8_t>* snap_out) {
+        GuideWorld w(lib, seed);
+        const sim::Entity target = w.world->ecs().create<wd::Kinematics>();
+        wd::Kinematics& tk = w.world->ecs().get<wd::Kinematics>(target);
+        tk.ecef = w.site.at(1500.0) + w.site.ned.east * 3000.0;
+        tk.velocity = w.site.ned.north * 150.0;
+        const sim::SimId id =
+            w.spawn(wep_type, 1000.0, w.site.ned.east, 200.0, w.world->ecs().sim_id(target));
+        TruthSeeker ts(*w.world, lib);
+        const sim::Tick end = static_cast<sim::Tick>(seconds * sim::kBaseRateHz);
+        while (w.world->tick() < end) {
+            w.world->step();
+            if (snap_out != nullptr && snap_at > 0.0 &&
+                w.world->tick() == static_cast<sim::Tick>(snap_at * sim::kBaseRateHz)) {
+                wp::ensure_weapons_data(w.world->ecs(), lib);  // the load guard needs it
+                *snap_out = sim::save_snapshot(*w.world);
+            }
+        }
+        return End{w.seeker(id).los_rate, w.guidance_of(id).accel_command, w.body(id).s.ecef,
+                   w.body(id).s.velocity};
+    };
+
+    const End a = fly(*f.lib, type, 21, 1.0, 0.0, nullptr);
+    const End b = fly(*f.lib, type, 21, 1.0, 0.0, nullptr);
+    CHECK(b.los_rate == a.los_rate);  // same seed: bit-identical ...
+    CHECK(b.cmd == a.cmd);
+    CHECK(b.ecef == a.ecef);
+    CHECK(b.velocity == a.velocity);
+
+    const End c = fly(*f.lib, type, 22, 1.0, 0.0, nullptr);
+    CHECK(c.los_rate != a.los_rate);  // ... a different seed: a different noise stream
+    CHECK(c.ecef != a.ecef);
+
+    const End e = fly(*clean.lib, clean_type, 21, 1.0, 0.0, nullptr);
+    CHECK(e.los_rate != a.los_rate);  // the noise is real: the clean flight differs
+    CHECK(e.ecef != a.ecef);
+
+    // The snapshot at 0.5 s, loaded into a fresh world and flown on: the
+    // continuation is bit-identical to the world that never snapshotted.
+    std::vector<std::uint8_t> snap;
+    fly(*f.lib, type, 21, 1.0, 0.5, &snap);
+    CHECK(!snap.empty());
+    GuideWorld d(*f.lib, 21);
+    const sim::LoadResult r = wp::load_snapshot_checked(*d.world, snap, *f.lib);
+    CHECK(r.ok);
+    TruthSeeker ts(*d.world, *f.lib);
+    const sim::Tick end = static_cast<sim::Tick>(1.0 * sim::kBaseRateHz);
+    while (d.world->tick() < end) {
+        d.world->step();
+    }
+    // The munition entity: find it by its body component.
+    sim::Entity mun{};
+    d.world->ecs().each<wp::MunitionBody>([&](sim::Entity e, wp::MunitionBody&) { mun = e; });
+    CHECK(!mun.is_null());
+    const sim::SimId mid = d.world->ecs().sim_id(mun);
+    CHECK(d.seeker(mid).los_rate == a.los_rate);
+    CHECK(d.guidance_of(mid).accel_command == a.cmd);
+    CHECK(d.body(mid).s.ecef == a.ecef);
+    CHECK(d.body(mid).s.velocity == a.velocity);
 }

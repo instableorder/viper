@@ -310,6 +310,44 @@ sim::Vec3 laser_home_accel(const Guidance& guidance, const MunitionSeeker& track
     return perp * (full_command / perp_norm);
 }
 
+void apply_track_noise(const Guidance& guidance, MunitionSeeker& track, core::Pcg32& rng) noexcept {
+    if (!(guidance.track_noise > 0.0)) {
+        return;  // noise off: the stream is not advanced
+    }
+    const double los_norm = sim::norm(track.los);
+    if (los_norm < kMinLos) {
+        return;  // no valid track to perturb
+    }
+    // The scale-up (the plan: "scaled up as range falls below a data distance
+    // — the target stops being a point"): 1x at or above the data range,
+    // growing as 1/r below it, capped at 16x. Continuous at the data range
+    // (the ratio approaches 1 from above as the range approaches it).
+    double scale = 1.0;
+    if (guidance.track_noise_range > 0.0 && track.range < guidance.track_noise_range) {
+        const double ratio = guidance.track_noise_range / std::max(track.range, kMinRange);
+        scale = ratio < 16.0 ? ratio : 16.0;
+    }
+    const sim::Vec3 los = track.los * (1.0 / los_norm);
+    // A stable perpendicular basis for the los: the coordinate axis least
+    // aligned with it (|los . ref| <= 1/sqrt(3), so the first cross product
+    // is never degenerate and the normalisation is safe), crossed twice.
+    const double ax = std::fabs(los.x);
+    const double ay = std::fabs(los.y);
+    const double az = std::fabs(los.z);
+    const sim::Vec3 ref = (ax <= ay && ax <= az) ? sim::Vec3{1.0, 0.0, 0.0}
+                          : (ay <= az)           ? sim::Vec3{0.0, 1.0, 0.0}
+                                                 : sim::Vec3{0.0, 0.0, 1.0};
+    const sim::Vec3 e1 = sim::normalized(sim::cross(los, ref));
+    const sim::Vec3 e2 = sim::cross(los, e1);
+    // Two draws from the munition's saved stream: a direction in the
+    // perpendicular plane and a signed magnitude (uniform, symmetric about
+    // zero; with the direction uniform the error is zero-mean). The trig is
+    // core::dm (DR-02).
+    const double theta = core::dm::kTwoPi * rng.next_double(0.0, 1.0);
+    const double mag = guidance.track_noise * scale * (2.0 * rng.next_double(0.0, 1.0) - 1.0);
+    track.los_rate = track.los_rate + (core::dm::cos(theta) * e1 + core::dm::sin(theta) * e2) * mag;
+}
+
 GuidanceSystem::GuidanceSystem(sim::World& world, const world::Environment& env,
                                const WeaponLibrary& library)
     : env_(env), library_(library) {
