@@ -133,8 +133,9 @@ inline constexpr double kSize = 3.0;  // m
 // muzzle's) velocity: the launch kind of the definition adds to it.
 // `attitude` is body -> ECEF, body x forward and z down; it sets the launch
 // direction (the eject and tube velocities) and the first Kinematics
-// attitude. `target` is recorded as MunitionSeeker::intended at spawn (W09);
-// a null target creates no MunitionSeeker.
+// attitude. `target` is recorded as MunitionSeeker::intended at spawn when
+// valid; the MunitionSeeker itself is created from the definition, not from
+// this field (see spawn_munition below).
 struct LaunchState {
     sim::Vec3 ecef{};
     sim::Vec3 velocity{};
@@ -145,10 +146,13 @@ struct LaunchState {
 };
 
 // Creates a munition of library type `type` with MunitionBody, Kinematics and
-// Signature. A definition whose guidance is not None also gets
-// MunitionGuidance (phase Unlock, zero command), and a launch with a target
-// also gets MunitionSeeker (state Off) with the target recorded as
-// `intended`. Initial velocity: `launch.velocity`, plus eject_speed along
+// Signature. A definition that guides (guidance not None) or has a seeker
+// kind also gets a MunitionGuidance (phase Unlock, zero command) and a
+// MunitionSeeker — state Search, the launch grace: a round nothing ever
+// writes stays in Search and never goes ballistic, so it flies on until a
+// real seeker (W10/W13) acquires or loses it; only Off (with no aim point)
+// or Memory past its expiry goes ballistic and self-destructs. A valid
+// `target` is recorded as `intended`. Initial velocity: `launch.velocity`, plus eject_speed along
 // body down for LaunchKind::Eject, plus eject_speed along body forward for
 // GroundTube, nothing added for Rail (the plan's rule). A Rail launch from a
 // stationary launcher therefore starts at rest, and that is a silently wrong

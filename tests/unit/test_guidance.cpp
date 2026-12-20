@@ -60,9 +60,8 @@ constexpr double kLon = -115.5;
 constexpr double kDeg = 0.017453292519943295;
 
 // Rotation with these body axes (ECEF unit vectors) as a quaternion: the
-// munition_system.cpp from_axes. (The test_munition.cpp copy of this helper
-// is the same formula in different notation — the round-1 reviewer proved
-// the two bit-identical over 200k random frames; there is no defect.)
+// munition_system.cpp from_axes (the test_munition.cpp copy of this helper
+// is the same formula in different notation).
 sim::Quat quat_from_axes(const sim::Vec3& x, const sim::Vec3& y, const sim::Vec3& z) {
     const double m00 = x.x, m10 = x.y, m20 = x.z;
     const double m01 = y.x, m11 = y.y, m21 = y.z;
@@ -113,13 +112,13 @@ struct Fixture {
             const std::vector<std::pair<std::string, std::vector<std::pair<double, double>>>>&
                 tables = {}) {
         namespace fs = std::filesystem;
-        // A scratch directory unique per process and per fixture (review
-        // minor): the fixed name the W05 pattern used collides when two test
-        // binaries from two build trees run at once, and a remove_all of a
-        // name the other process claimed would delete its live directory.
-        // create_directory is atomic — exactly one racer claims each name —
-        // so walk names until one is free and never remove what we did not
-        // claim.
+        // A scratch directory for this fixture. The name is not unique across
+        // processes (two test binaries from two build trees can run at once),
+        // so safety comes from create_directory being atomic — exactly one
+        // racer claims each name — not from the name: walk attempt names until
+        // one is free, and never remove a directory we did not claim (the fixed
+        // name the W05 pattern used would let a remove_all delete another
+        // process's live directory).
         static int n = 0;
         fs::path root;
         std::error_code ec;
@@ -197,7 +196,7 @@ public:
                 }
                 const sim::SimId tid = sk.target.valid() ? sk.target : sk.intended;
                 if (!tid.valid()) {
-                    return;  // launched at nothing: stays Off
+                    return;  // launched at nothing: the seeker stays in Search (launch grace)
                 }
                 const sim::Entity t = world.ecs().find(tid);
                 if (t.is_null()) {
