@@ -194,7 +194,8 @@ template <typename P>
 struct Published {
     std::vector<EntityPose> entities;  // sorted by id
     P player{};
-    // After `player` so that {entities, player} still initialises both.
+    // After `player` so that {entities, player} still initialises both
+    // (the app's warning level still wants the explicit `{}`).
     // Events of this tick only (see PresentationEvent), in drain order.
     // lerp carries no events. sample() returns the newest stored entry as
     // it is, events included: a consumer reading events from a sampled
