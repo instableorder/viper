@@ -233,19 +233,24 @@ struct MunitionGuidance {
 // the intercept itself with predict_intercept, from the munition's own ecef
 // and speed, and steers by proportional navigation against that intercept
 // point (the line-of-sight rate is the rotation the munition's own motion
-// produces). It never reads the target's true state. When the definition's
-// loft table is non-empty the command is tilted toward the local up by the
-// table's climb angle at this range, so a long-range round lofts instead of
-// running straight at the point; the table falls to zero climb at short range,
-// which is the blend back to direct pursuit. An empty table flies direct. Pure.
+// produces). It never reads the target's true state. Loft: while the range to
+// the intercept exceeds the first entry of the definition's loft table, the
+// table's climb angle is commanded as the desired flight path angle above the
+// local horizontal — an added steering term (non-zero even when ProNav is at
+// rest on a collision course), not a rotation of the ProNav command — so a
+// long-range round lofts instead of running straight at the point; as range
+// falls below the first entry, or the table's climb reaches zero, the term
+// fades to direct pursuit. An empty table flies direct. Pure.
 [[nodiscard]] sim::Vec3 midcourse_accel(const Guidance& guidance, sim::Vec3 target_position,
                                         sim::Vec3 target_velocity, sim::Vec3 munition_position,
                                         const sim::Vec3& velocity, const sim::Vec3& down) noexcept;
 
 // Fixed-point law: proportional navigation against a stationary aim point (a
 // glide munition's fixed coordinates), plus the optional impact-angle bias —
-// the command tilted toward the local down by `impact_angle_bias` radians to
-// steepen the final dive. Zero bias (the default) is no bias. Pure.
+// an added dive-steering term (non-zero even when ProNav is at rest on a
+// collision course) that pushes the velocity toward the local down, steepening
+// the final dive in proportion to `impact_angle_bias` radians. Zero bias (the
+// default) is no bias. Pure.
 [[nodiscard]] sim::Vec3 fixed_point_accel(const Guidance& guidance, sim::Vec3 aim_point,
                                           sim::Vec3 munition_position, const sim::Vec3& velocity,
                                           const sim::Vec3& down) noexcept;

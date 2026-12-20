@@ -1194,66 +1194,102 @@ VIPER_TEST("guidance: midcourse steers at the in-law intercept, not the target p
     CHECK(sim::norm(cmd_cc) < 1e-3);  // collision course with the intercept: no turn
 }
 
-// W09 P2: the midcourse law lofts — tilts the command up by the loft table's
-// climb angle at this range — at long range, and blends back to direct
-// pursuit as range falls (the table's climb goes to ~0).
-VIPER_TEST("guidance: midcourse lofts at long range and blends to direct at short") {
-    // The munition flies along +y, the aim point along +x: the no-loft command
-    // is horizontal (along -y), so any up component is the loft.
-    const sim::Vec3 pos{0.0, 0.0, 0.0};
-    const sim::Vec3 vel{0.0, 300.0, 0.0};
-    const sim::Vec3 aim_vel{0.0, 0.0, 0.0};
-    const sim::Vec3 down{0.0, 0.0, -1.0};
+// W09 P2 (review Critical 1): the loft is an ADDED steering term toward the
+// desired flight path angle, NOT a rotation of the ProNav command. The geometry
+// the old rotation could not show — the VERTICAL PLANE on a COLLISION COURSE,
+// where ProNav alone commands ~0 and a rotation-based loft is also ~0 — must
+// still command an upward turn. Also pins the first-entry gate and the blend.
+VIPER_TEST("guidance: loft is a real steering term — up on a collision course, gated, blends") {
+    const sim::Vec3 down{0.0, 0.0, -1.0};  // up is +z
     const sim::Vec3 up{0.0, 0.0, 1.0};
+    const sim::Vec3 pos{0.0, 0.0, 0.0};
+    const sim::Vec3 vel{300.0, 0.0, 0.0};  // level flight, along +x
+    const sim::Vec3 tgt_vel{0.0, 0.0, 0.0};
 
     wp::Guidance g;
     g.kind = wp::GuidanceKind::MidcourseThenProNav;
     g.nav_gain = 3.0;
 
-    // No loft table: direct pursuit, a horizontal command.
-    const sim::Vec3 direct = wp::midcourse_accel(g, {20000.0, 0.0, 0.0}, aim_vel, pos, vel, down);
-    CHECK(sim::norm(direct) > 1e-9);
-    CHECK(std::abs(sim::dot(direct, up)) < 1e-9);
+    // A stationary target straight ahead: the in-law intercept is the target
+    // position, on the velocity axis, so ProNav alone commands ~0 (collision
+    // course). This is the geometry the old tests missed.
+    const sim::Vec3 direct = wp::midcourse_accel(g, {20000.0, 0.0, 0.0}, tgt_vel, pos, vel, down);
+    CHECK(sim::norm(direct) < 1e-9);
 
-    // The kestrel-style loft table: climb angle over range to go.
+    // The kestrel-style loft table: with ProNav at rest the command is now a
+    // real upward steering term (a rotation-based loft would be zero here).
     g.loft.x = {0.0, 5000.0, 15000.0};
     g.loft.y = {0.0, 0.05, 0.15};
-    const sim::Vec3 lofted_long =
-        wp::midcourse_accel(g, {20000.0, 0.0, 0.0}, aim_vel, pos, vel, down);
-    const sim::Vec3 lofted_short =
-        wp::midcourse_accel(g, {1000.0, 0.0, 0.0}, aim_vel, pos, vel, down);
-    // Lofted up at long range (more up than the direct command), magnitude kept.
-    CHECK(sim::dot(lofted_long, up) > 0.0);
-    CHECK(sim::dot(lofted_long, up) > sim::dot(direct, up));
-    CHECK(std::abs(sim::norm(lofted_long) - sim::norm(direct)) < 1e-9);
-    // The tilt falls as range falls: the short command points up by less than
-    // the long one (the table's climb angle decreases toward zero).
-    CHECK(sim::dot(sim::normalized(lofted_short), up) < sim::dot(sim::normalized(lofted_long), up));
+    const sim::Vec3 lofted = wp::midcourse_accel(g, {20000.0, 0.0, 0.0}, tgt_vel, pos, vel, down);
+    CHECK(sim::norm(lofted) > 0.1);     // non-zero ...
+    CHECK(sim::dot(lofted, up) > 0.0);  // ... and upward
+    // g0 per radian of climb error: climb(20 km) is 0.15 (clamped past 15 km).
+    CHECK(std::abs(sim::norm(lofted) - fm::kG0 * 0.15) < 1e-6);
+
+    // The first-entry gate (the review): Table1 clamps below its first break
+    // point, so without the gate a table starting at (2000, 0.02) would keep
+    // tilting to impact. With it, a 1000 m round (below the first entry) flies
+    // direct and a 5000 m round lofts.
+    g.loft.x = {2000.0, 15000.0};
+    g.loft.y = {0.02, 0.15};
+    const sim::Vec3 below = wp::midcourse_accel(g, {1000.0, 0.0, 0.0}, tgt_vel, pos, vel, down);
+    CHECK(sim::norm(below) < 1e-9);  // 1000 m < first entry 2000 m: no loft
+    const sim::Vec3 above = wp::midcourse_accel(g, {5000.0, 0.0, 0.0}, tgt_vel, pos, vel, down);
+    CHECK(sim::dot(above, up) > 0.0);  // 5000 m > 2000 m: lofts
+
+    // Blend to direct as range falls: the kestrel table's climb (and so the
+    // upward push) shrinks toward zero at short range.
+    g.loft.x = {0.0, 5000.0, 15000.0};
+    g.loft.y = {0.0, 0.05, 0.15};
+    const sim::Vec3 short_r = wp::midcourse_accel(g, {3000.0, 0.0, 0.0}, tgt_vel, pos, vel, down);
+    CHECK(sim::dot(short_r, up) > 0.0);
+    CHECK(sim::dot(short_r, up) < sim::dot(lofted, up));  // 3 km lofts less than 20 km
 }
 
-// W09 P2: the fixed-point law runs ProNav on a stationary aim point; the
-// impact-angle bias steeps the dive by tipping the command toward down.
-VIPER_TEST("guidance: fixed point steers on the aim point and the bias steeps the dive") {
-    const sim::Vec3 pos{0.0, 0.0, 0.0};
-    const sim::Vec3 vel{0.0, 300.0, 0.0};
+// W09 P2 (review Critical 1): the impact-angle bias is an ADDED dive-steering
+// term, NOT a rotation of the ProNav command. Tested in the VERTICAL PLANE on
+// a COLLISION COURSE — the geometry the old rotation (zero on a collision
+// course) could not show: ProNav alone commands ~0 and the bias must still
+// command a steeper-down turn.
+VIPER_TEST(
+    "guidance: fixed point steers on the aim point and the bias steeps a collision-course dive") {
     const sim::Vec3 down{0.0, 0.0, -1.0};
-    const sim::Vec3 aim{1000.0, 0.0, 0.0};
+    const sim::Vec3 pos{0.0, 0.0, 0.0};
 
+    // First: the fixed-point law steers on a stationary aim point at all (a
+    // round crossing past it is turned toward it).
+    {
+        const sim::Vec3 vel{0.0, 300.0, 0.0};
+        const sim::Vec3 aim{1000.0, 0.0, 0.0};
+        wp::Guidance g;
+        g.kind = wp::GuidanceKind::FixedPoint;
+        g.nav_gain = 3.0;
+        const sim::Vec3 a0 = wp::fixed_point_accel(g, aim, pos, vel, down);
+        CHECK(sim::norm(a0) > 1e-9);
+    }
+
+    // The collision-course dive: the velocity points straight at the aim point
+    // (45 degrees below, ahead), so ProNav alone commands ~0. The bias must
+    // still command a steeper-down turn.
+    const sim::Vec3 aim{1000.0, 0.0, -1000.0};
+    const sim::Vec3 vel = sim::normalized(aim) * 300.0;  // along the los
     wp::Guidance g;
     g.kind = wp::GuidanceKind::FixedPoint;
     g.nav_gain = 3.0;
     g.impact_angle_bias = 0.0;
-    const sim::Vec3 a0 = wp::fixed_point_accel(g, aim, pos, vel, down);
-    CHECK(sim::norm(a0) > 1e-9);
+    const sim::Vec3 direct = wp::fixed_point_accel(g, aim, pos, vel, down);
+    CHECK(sim::norm(direct) < 1e-9);  // ProNav at rest on the collision course
 
     g.impact_angle_bias = 0.5;  // rad
-    const sim::Vec3 a1 = wp::fixed_point_accel(g, aim, pos, vel, down);
-    // A rotation: the magnitude is kept, the command tips toward down.
-    CHECK(std::abs(sim::norm(a1) - sim::norm(a0)) < 1e-9);
-    CHECK(sim::dot(a1, down) > sim::dot(a0, down));
+    const sim::Vec3 biased = wp::fixed_point_accel(g, aim, pos, vel, down);
+    CHECK(sim::norm(biased) > 0.1);                 // non-zero ...
+    CHECK(sim::dot(biased, down) > 0.0);            // ... and toward down (a steeper dive)
+    CHECK(std::abs(sim::dot(biased, vel)) < 1e-9);  // lateral (step_body can use it)
+    // g0 per radian of bias angle.
+    CHECK(std::abs(sim::norm(biased) - fm::kG0 * 0.5) < 1e-6);
     // Zero bias is exactly the unbiased law.
     g.impact_angle_bias = 0.0;
-    CHECK(wp::fixed_point_accel(g, aim, pos, vel, down) == a0);
+    CHECK(wp::fixed_point_accel(g, aim, pos, vel, down) == direct);
 }
 
 // W09 P2: the laser-home law runs ProNav on the spot (!bang_bang) or

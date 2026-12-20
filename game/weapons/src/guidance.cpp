@@ -184,22 +184,31 @@ sim::Vec3 midcourse_accel(const Guidance& guidance, sim::Vec3 target_position,
     // the true constant-speed intercept).
     const double vc = speed;
     sim::Vec3 a = (guidance.nav_gain * vc) * sim::cross(los_rate, los);
-    // Loft: tilt the command toward the local up by the table's climb angle at
-    // this range, magnitude preserved. The table falls to zero climb at short
-    // range, which is the blend back to direct pursuit; an empty table flies
-    // direct. core::dm trig (DR-02).
-    if (!guidance.loft.x.empty() && !guidance.loft.y.empty()) {
+    // Loft (review Critical 1): an ADDED steering term toward the desired
+    // flight path angle, NOT a rotation of the ProNav command, so it is
+    // non-zero even when ProNav is at rest on a collision course. While the
+    // range to the intercept exceeds the first entry of the loft table (the
+    // gate Table1's clamping below its first break point does not give), the
+    // table's climb angle is the desired flight path angle above the local
+    // horizontal: push the velocity upward — perpendicular to it, toward the
+    // local zenith — in proportion to the climb still wanted. As range falls
+    // below the first entry, or the table's climb reaches zero, the term fades
+    // to direct pursuit. The push direction shrinks to zero as the velocity
+    // approaches vertical, so the term never drives the flight path past
+    // vertical (the overshoot the old rotation code had). core::dm::asin (DR-02).
+    if (!guidance.loft.x.empty() && !guidance.loft.y.empty() && range > guidance.loft.x.front()) {
         const double climb = guidance.loft(range);
-        if (climb > 0.0) {
-            const double a_norm = sim::norm(a);
-            if (a_norm > kMinLos) {
-                const sim::Vec3 a_dir = a * (1.0 / a_norm);
-                const sim::Vec3 up = down * -1.0;
-                sim::Vec3 up_perp = up - a_dir * sim::dot(up, a_dir);
+        if (climb > 0.0 && speed > kMinSpeed) {
+            const sim::Vec3 v_dir = velocity * (1.0 / speed);
+            const sim::Vec3 up = down * -1.0;
+            const double sin_elev = sim::dot(v_dir, up);  // sine of the current flight path angle
+            const double sin_c = sin_elev < -1.0 ? -1.0 : (sin_elev > 1.0 ? 1.0 : sin_elev);
+            const double err = climb - core::dm::asin(sin_c);  // climb still wanted
+            if (err > 0.0) {
+                const sim::Vec3 up_perp = up - v_dir * sin_elev;  // local up, ⊥ velocity
                 const double up_norm = sim::norm(up_perp);
-                if (up_norm > kMinLos) {
-                    up_perp = up_perp * (1.0 / up_norm);
-                    a = a_norm * (a_dir * core::dm::cos(climb) + up_perp * core::dm::sin(climb));
+                if (up_norm > kMinLos) {  // velocity not already vertical
+                    a = a + (fm::kG0 * err) * (up_perp * (1.0 / up_norm));
                 }
             }
         }
@@ -212,7 +221,7 @@ sim::Vec3 fixed_point_accel(const Guidance& guidance, sim::Vec3 aim_point,
                             const sim::Vec3& down) noexcept {
     const sim::Vec3 rel = aim_point - munition_position;
     const double range = sim::norm(rel);
-    if (range < kMinLos) {
+    if (range < kMinRange) {
         return {};
     }
     const sim::Vec3 los = rel * (1.0 / range);
@@ -220,22 +229,25 @@ sim::Vec3 fixed_point_accel(const Guidance& guidance, sim::Vec3 aim_point,
     // the negative of the munition's, and the los rate is the rotation the
     // munition's own motion produces.
     const sim::Vec3 los_rate = sim::cross(los, velocity * -1.0) * (1.0 / range);
+    // Vc is the munition's own speed (the note on predict_intercept: the plan's
+    // "closing" is a seeker quantity and is not available on the fixed-point
+    // path; the own-speed form is the true constant-speed intercept).
     const double vc = sim::norm(velocity);
     sim::Vec3 a = (guidance.nav_gain * vc) * sim::cross(los_rate, los);
-    // Impact-angle bias: tilt the command toward the local down by the bias
-    // angle, steepening the dive; magnitude preserved. Zero (the default) is
-    // no bias.
+    // Impact-angle bias (review Critical 1): an ADDED dive-steering term toward
+    // a steeper flight path, NOT a rotation of the ProNav command, so it is
+    // non-zero even when ProNav is at rest on a collision course. It pushes the
+    // velocity perpendicular to itself toward the local down, steepening the
+    // final dive in proportion to the bias angle; the push shrinks to zero as
+    // the dive approaches vertical (down_perp vanishes), so it cannot drive the
+    // flight path past straight down. Zero bias (the default) is no bias.
     const double bias = guidance.impact_angle_bias;
-    if (bias != 0.0) {
-        const double a_norm = sim::norm(a);
-        if (a_norm > kMinLos) {
-            const sim::Vec3 a_dir = a * (1.0 / a_norm);
-            sim::Vec3 down_perp = down - a_dir * sim::dot(down, a_dir);
-            const double down_norm = sim::norm(down_perp);
-            if (down_norm > kMinLos) {
-                down_perp = down_perp * (1.0 / down_norm);
-                a = a_norm * (a_dir * core::dm::cos(bias) + down_perp * core::dm::sin(bias));
-            }
+    if (bias != 0.0 && vc > kMinSpeed) {
+        const sim::Vec3 v_dir = velocity * (1.0 / vc);
+        const sim::Vec3 down_perp = down - v_dir * sim::dot(v_dir, down);  // local down, ⊥ velocity
+        const double down_norm = sim::norm(down_perp);
+        if (down_norm > kMinLos) {  // velocity not already straight down
+            a = a + (fm::kG0 * bias) * (down_perp * (1.0 / down_norm));
         }
     }
     return a;
