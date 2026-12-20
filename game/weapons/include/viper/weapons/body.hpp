@@ -16,12 +16,14 @@
 namespace viper::weapons {
 
 // What step_body advances. speed, mach and qbar are the air-data outputs of
-// the last step (through the air mass, not the ground); accel_achieved and
-// alpha are what the autopilot and the lift produced last.
+// the last step (through the air mass, not the ground), as of the start of
+// that step, before its velocity update (a min_speed end condition sees the
+// speed the round had entering its last step). accel_achieved and alpha are
+// what the autopilot and the lift produced last.
 struct PointMass {
     sim::Vec3 ecef{};
     sim::Vec3 velocity{};
-    double mass = 0.0;           // kg
+    double mass = 0.0;           // kg, output only: step_body recomputes it from age
     double age = 0.0;            // s since launch
     sim::Vec3 accel_achieved{};  // lateral, ECEF, after lag and limits
     double alpha = 0.0;          // rad, angle of attack implied by the lift
@@ -45,6 +47,9 @@ struct StepInput {
 
 // Advances the point mass one step of dt seconds, in the plan's order:
 // motor, air data, lift limit, autopilot, lift and drag, sum, integrate.
+// The achieved acceleration is split into lift and thrust parts in the
+// proportion of their limits (see step 5 in body.cpp); W07 and W09 must use
+// the same formula.
 // noexcept: the step is pure arithmetic on the inputs and the state.
 void step_body(PointMass& s, const StepInput& in, double dt) noexcept;
 
@@ -54,6 +59,16 @@ void step_body(PointMass& s, const StepInput& in, double dt) noexcept;
 // hard-turning missile uses up gimbal. With no velocity or no lateral
 // acceleration the axis is the velocity direction (or zero when there is no
 // velocity at all).
+//
+// Step 4 projects the command and the output on the *air* velocity (lift and
+// drag act there), while this axis rotates the *ground* velocity (what the
+// seeker sees the body do); under wind the two differ by about wind/speed
+// radians. That is intended: PointMass carries no wind.
+//
+// Thrust acts along the air velocity, so at zero airspeed it is dropped (the
+// direction is undefined): a round started exactly at rest falls one step
+// before it thrusts. P2's spawn_munition must therefore give Rail launches
+// from a stationary launcher an initial velocity along the launch attitude.
 [[nodiscard]] sim::Vec3 body_axis(const PointMass& s) noexcept;
 
 }  // namespace viper::weapons

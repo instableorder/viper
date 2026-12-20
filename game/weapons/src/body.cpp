@@ -8,12 +8,12 @@ namespace {
 // any physical value, so they only bite on a degenerate state (a round at
 // rest, a definition with no area); there the outputs are meaningless
 // anyway and must merely stay finite.
-constexpr double kMinSpeed = 1e-6;  // m/s, for the air-velocity direction
-constexpr double kMinQbar = 1e-6;   // Pa, qbar * area in the CL read-back
-constexpr double kMinMass = 1e-6;   // kg
-constexpr double kMinArea = 1e-9;   // m^2
-constexpr double kMinSound = 1.0;   // m/s
-constexpr double kMinAccel = 1e-9;  // m/s^2, in body_axis
+constexpr double kMinSpeed = 1e-6;     // m/s, for the air-velocity direction
+constexpr double kMinQbarArea = 1e-6;  // N, qbar * area in the CL read-back
+constexpr double kMinMass = 1e-6;      // kg
+constexpr double kMinArea = 1e-9;      // m^2
+constexpr double kMinSound = 1.0;      // m/s
+constexpr double kMinAccel = 1e-9;     // m/s^2, in body_axis
 
 constexpr double dmin(double a, double b) noexcept {
     return a < b ? a : b;
@@ -37,7 +37,9 @@ void step_body(PointMass& s, const StepInput& in, double dt) noexcept {
 
     // 1. Motor. Thrust from the table at the current age, lifted by the
     // pressure deficit at altitude (the nozzle expands further where the air
-    // is thinner) and zero once the burn is over. An unpowered definition
+    // is thinner) and zero once the burn is over. The boost needs gas flow,
+    // so a table row of zero thrust (tail-off inside the burn) gives no
+    // boost either. An unpowered definition
     // ships a zero thrust table and burn_time 0, so it never burns. Mass
     // falls linearly from launch to burnout over the burn; burning implies
     // age < burn_time, so the division is safe.
@@ -47,11 +49,12 @@ void step_body(PointMass& s, const StepInput& in, double dt) noexcept {
     if (burning) {
         const double frac = s.age / motor.burn_time;
         mass = frame.mass_launch + (frame.mass_burnout - frame.mass_launch) * frac;
-        thrust = table_at(motor.thrust, s.age) +
-                 (fm::kSeaLevelPressure - in.air.pressure) * frame.exit_area;
-        // Below mean sea level the deficit is negative; a motor does not
-        // pull, so the boost stops at zero.
-        thrust = dmax(thrust, 0.0);
+        const double table = table_at(motor.thrust, s.age);
+        if (table > 0.0) {
+            // Below mean sea level the deficit is negative and lowers the
+            // thrust; the total is clamped at zero, a motor does not pull.
+            thrust = dmax(table + (fm::kSeaLevelPressure - in.air.pressure) * frame.exit_area, 0.0);
+        }
     }
 
     // 2. Air data. Everything aerodynamic sees the air mass, not the ground:
@@ -75,28 +78,38 @@ void step_body(PointMass& s, const StepInput& in, double dt) noexcept {
     const double a_lim = dmin(frame.n_max * fm::kG0, a_aero + a_thrust);
 
     // 4. Autopilot. The command is lateral: drop any component along the
-    // air velocity (that would be the motor's or the drag's job), rate-limit
-    // the change from the last output, pass it through a first-order lag and
-    // clamp the magnitude to the limit above.
+    // air velocity (that would be the motor's or the drag's job). The output
+    // then moves toward it by a first-order lag step, (cmd - y) * dt / tau
+    // (capped at 1 so a step no longer than the lag settles on the command
+    // instead of ringing past it; tau 0 is instantaneous). The rate limit
+    // caps that step at accel_rate_limit * dt, so a large command slews at
+    // exactly the limit whatever dt is, and a small one is pure lag. (The
+    // lag phase itself still depends on dt a little: it is the plan's
+    // discrete lag, without exp().) A rate limit of 0 allows no change at
+    // all, the literal reading that keeps a frozen autopilot frozen; a
+    // negative one would reverse the step, so it is held at 0. The result
+    // is projected onto the plane perpendicular to the air velocity again,
+    // because the lag drags the old output (and the rotating command) a
+    // little along the velocity, and `accel_achieved` is lateral by
+    // definition; left in, a turning round would gain ~a^2 tau/V of free
+    // forward acceleration. Last, the magnitude is clamped to the limit.
     sim::Vec3 cmd = in.accel_command;
-    if (speed > kMinSpeed) {
-        const double sq = speed * speed;
-        cmd = cmd - air_velocity * (sim::dot(cmd, air_velocity) / sq);
+    const bool has_air_velocity = speed > kMinSpeed;
+    const double speed_sq = speed * speed;
+    if (has_air_velocity) {
+        cmd = cmd - air_velocity * (sim::dot(cmd, air_velocity) / speed_sq);
     }
-    sim::Vec3 delta = cmd - s.accel_achieved;
-    const double delta_norm = sim::norm(delta);
-    const double max_change = frame.accel_rate_limit * dt;
-    if (delta_norm > max_change) {
-        // A rate limit of 0 allows no change at all; that is the literal
-        // reading of the parameter and keeps a frozen autopilot frozen.
-        delta = delta * (max_change / delta_norm);
+    const double lag =
+        frame.autopilot_tau > 0.0 && dt > 0.0 ? dmin(dt / frame.autopilot_tau, 1.0) : 1.0;
+    sim::Vec3 change = (cmd - s.accel_achieved) * lag;
+    const double change_norm = sim::norm(change);
+    const double max_change = dmax(frame.accel_rate_limit, 0.0) * dt;
+    if (change_norm > max_change) {
+        change = change * (max_change / change_norm);
     }
-    sim::Vec3 target = s.accel_achieved + delta;
-    if (frame.autopilot_tau > 0.0 && dt > 0.0) {
-        // y += (u - y) * dt / tau; capped at 1 so a step no longer than the
-        // lag settles on the command instead of ringing past it.
-        const double k = dmin(dt / frame.autopilot_tau, 1.0);
-        target = s.accel_achieved + (target - s.accel_achieved) * k;
+    sim::Vec3 target = s.accel_achieved + change;
+    if (has_air_velocity) {
+        target = target - air_velocity * (sim::dot(target, air_velocity) / speed_sq);
     }
     const double target_norm = sim::norm(target);
     if (target_norm > a_lim && target_norm > 0.0) {
@@ -106,17 +119,22 @@ void step_body(PointMass& s, const StepInput& in, double dt) noexcept {
     s.g_available = a_lim / fm::kG0;
 
     // 5. Lift and drag. Read the lift the turn needs back as a CL and an
-    // angle of attack. The thrust part of the limit is direct force, so it
-    // does not ride on the wings: subtract it before the read-back. At the
-    // limit that recovers alpha_lim exactly (lift plus deflected thrust is
-    // the whole acceleration). cl_alpha 0 means no lift curve, so alpha is
-    // undefined and stays 0.
+    // angle of attack. The limit a_lim is made of two parts that both grow
+    // with alpha: the wing's a_aero = qbar S CL_lim / m (lift, CL ~ alpha)
+    // and, while burning, the deflected thrust a_thrust = T sin(alpha_lim)
+    // / m (~ alpha). The achieved acceleration is split between them in the
+    // proportion of the two limits:
+    //   a_lift = |accel_achieved| * a_aero / max(a_aero + a_thrust, floor)
+    // At the limit that gives CL = CL_lim and alpha = alpha_lim exactly;
+    // below it alpha is linear in the g pulled, and a burning round pulling
+    // a little uses a little gimbal instead of none (subtracting the full
+    // thrust part first would show alpha = 0 up to ~4 g on the kestrel).
+    // Induced drag and body_axis (W10/W13 gimbal accounting) follow from
+    // this alpha, so W07/W09 must use the same formula. cl_alpha 0 means no
+    // lift curve, so alpha is undefined and stays 0.
     const double area = dmax(frame.reference_area, kMinArea);
-    double a_lift = sim::norm(s.accel_achieved);
-    if (burning) {
-        a_lift = dmax(a_lift - a_thrust, 0.0);
-    }
-    const double cl = a_lift * mass / dmax(qbar * area, kMinQbar);
+    const double a_lift = sim::norm(s.accel_achieved) * a_aero / dmax(a_aero + a_thrust, kMinAccel);
+    const double cl = a_lift * mass / dmax(qbar * area, kMinQbarArea);
     const double alpha = frame.cl_alpha > 0.0 ? cl / frame.cl_alpha : 0.0;
     s.alpha = alpha;
 
@@ -140,10 +158,9 @@ void step_body(PointMass& s, const StepInput& in, double dt) noexcept {
     // this step. At a standstill the air-velocity direction is undefined, so
     // only the lateral acceleration and gravity act.
     sim::Vec3 accel = s.accel_achieved + in.down * fm::kG0;
-    if (speed > kMinSpeed) {
+    if (has_air_velocity) {
         const sim::Vec3 dir = air_velocity * (1.0 / speed);
-        accel = accel + dir * ((thrust * core::dm::cos(alpha) -
-                                0.5 * in.air.density * speed * speed * frame.reference_area * cd) *
+        accel = accel + dir * ((thrust * core::dm::cos(alpha) - qbar * frame.reference_area * cd) *
                                inv_mass);
     }
 
@@ -153,6 +170,8 @@ void step_body(PointMass& s, const StepInput& in, double dt) noexcept {
     s.velocity = s.velocity + accel * dt;
     s.ecef = s.ecef + s.velocity * dt;
     s.age += dt;
+    // Outputs of this step, as of its start: speed, mach and qbar are the air
+    // data before the velocity update above.
     s.mass = mass;
     s.speed = speed;
     s.mach = mach;
