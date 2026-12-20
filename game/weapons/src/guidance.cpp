@@ -76,6 +76,25 @@ sim::Vec3 draw_unit_direction(core::Pcg32& rng) noexcept {
     return {sin_phi * core::dm::cos(theta), sin_phi * core::dm::sin(theta), cos_phi};
 }
 
+// The gravity-compensation term, shared by the ProNav, midcourse and
+// fixed-point laws so all three honour the flag identically (review warning
+// 4): the acceleration that cancels the component of gravity perpendicular to
+// the velocity — what holds a level flight path when the law has nothing else
+// to turn on. Zero when the flag is off or the round is at rest.
+sim::Vec3 gravity_comp_accel(const Guidance& guidance, const sim::Vec3& velocity,
+                             const sim::Vec3& down) noexcept {
+    if (!guidance.gravity_compensation) {
+        return {};
+    }
+    const double speed = sim::norm(velocity);
+    if (speed <= kMinSpeed) {
+        return {};
+    }
+    const sim::Vec3 grav = down * fm::kG0;
+    const sim::Vec3 g_perp = grav - velocity * (sim::dot(grav, velocity) / (speed * speed));
+    return g_perp * -1.0;  // cancel the perpendicular gravity component
+}
+
 }  // namespace
 
 sim::Vec3 pronav_accel(const Guidance& guidance, const MunitionSeeker& track,
@@ -93,16 +112,7 @@ sim::Vec3 pronav_accel(const Guidance& guidance, const MunitionSeeker& track,
     // a = nav_gain * Vc * (los_rate x los): perpendicular to the line of
     // sight, proportional to its rotation and to the closing speed.
     sim::Vec3 a = (guidance.nav_gain * vc) * sim::cross(track.los_rate, los);
-    if (guidance.gravity_compensation) {
-        // g0 against the component of gravity perpendicular to the velocity:
-        // what holds a level flight path when the law has nothing to turn on.
-        const double speed = sim::norm(velocity);
-        if (speed > kMinSpeed) {
-            const sim::Vec3 grav = down * fm::kG0;
-            const sim::Vec3 g_perp = grav - velocity * (sim::dot(grav, velocity) / (speed * speed));
-            a = a - g_perp;
-        }
-    }
+    a = a + gravity_comp_accel(guidance, velocity, down);
     if (guidance.target_accel_term) {
         // nav_gain/2 times the estimated target acceleration, perpendicular
         // to the line of sight (the seeker's estimate; zero when it has none).
@@ -184,6 +194,13 @@ sim::Vec3 midcourse_accel(const Guidance& guidance, sim::Vec3 target_position,
     // the true constant-speed intercept).
     const double vc = speed;
     sim::Vec3 a = (guidance.nav_gain * vc) * sim::cross(los_rate, los);
+    // Gravity compensation (review warning 4): the ProNav data option belongs
+    // to these laws too — a midcourse round flown with the flag set must not
+    // sag for the whole fly-out. (The target-acceleration term is deliberately
+    // NOT applied here: it is the seeker's estimated target acceleration, and
+    // this law reads no seeker track — only the datalinked support fields — so
+    // there is no target acceleration to add.)
+    a = a + gravity_comp_accel(guidance, velocity, down);
     // Loft (review Critical 1): an ADDED steering term toward the desired
     // flight path angle, NOT a rotation of the ProNav command, so it is
     // non-zero even when ProNav is at rest on a collision course. While the
@@ -234,6 +251,12 @@ sim::Vec3 fixed_point_accel(const Guidance& guidance, sim::Vec3 aim_point,
     // path; the own-speed form is the true constant-speed intercept).
     const double vc = sim::norm(velocity);
     sim::Vec3 a = (guidance.nav_gain * vc) * sim::cross(los_rate, los);
+    // Gravity compensation (review warning 4): as the midcourse law, the flag
+    // belongs here too — a glide munition must not sag toward its aim point.
+    // (The target-acceleration term is deliberately NOT applied: this law has
+    // no seeker track, only a stationary aim point, so there is no target
+    // acceleration to add.)
+    a = a + gravity_comp_accel(guidance, velocity, down);
     // Impact-angle bias (review Critical 1): an ADDED dive-steering term toward
     // a steeper flight path, NOT a rotation of the ProNav command, so it is
     // non-zero even when ProNav is at rest on a collision course. It pushes the

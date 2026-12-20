@@ -1292,6 +1292,48 @@ VIPER_TEST(
     CHECK(wp::fixed_point_accel(g, aim, pos, vel, down) == direct);
 }
 
+// W09 P2 (review warning 4): the gravity-compensation ProNav option belongs to
+// the midcourse and fixed-point laws too. On a collision course (ProNav ~0) a
+// round flying level with the flag set commands the upward acceleration that
+// holds its flight path against gravity — it must not sag for the whole
+// fly-out. Without the flag the same geometry commands ~0.
+VIPER_TEST("guidance: midcourse and fixed point honour the gravity-compensation flag") {
+    const sim::Vec3 down{0.0, 0.0, -1.0};  // up is +z
+    const sim::Vec3 up{0.0, 0.0, 1.0};
+    const sim::Vec3 pos{0.0, 0.0, 0.0};
+    const sim::Vec3 vel{300.0, 0.0, 0.0};  // level flight, along +x
+
+    // Midcourse: a stationary target straight ahead is a collision course, so
+    // ProNav is at rest and the only command is the gravity compensation.
+    wp::Guidance g;
+    g.kind = wp::GuidanceKind::MidcourseThenProNav;
+    g.nav_gain = 3.0;
+    g.gravity_compensation = false;
+    const sim::Vec3 sag =
+        wp::midcourse_accel(g, {20000.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, pos, vel, down);
+    CHECK(sim::norm(sag) < 1e-9);  // no compensation: nothing holds the flight path
+    g.gravity_compensation = true;
+    const sim::Vec3 held =
+        wp::midcourse_accel(g, {20000.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, pos, vel, down);
+    CHECK(std::abs(sim::norm(held) - fm::kG0) < 1e-9);  // g0, holding level flight
+    CHECK(sim::dot(held, up) > 0.0);                    // ... upward
+
+    // Fixed point: a 45-degree dive at the aim point on a collision course
+    // (ProNav ~0); the flag adds the perpendicular gravity compensation.
+    const sim::Vec3 aim{1000.0, 0.0, -1000.0};
+    const sim::Vec3 dvel = sim::normalized(aim) * 300.0;  // along the los
+    wp::Guidance fp;
+    fp.kind = wp::GuidanceKind::FixedPoint;
+    fp.nav_gain = 3.0;
+    fp.gravity_compensation = false;
+    const sim::Vec3 fdirect = wp::fixed_point_accel(fp, aim, pos, dvel, down);
+    CHECK(sim::norm(fdirect) < 1e-9);  // no compensation: nothing holds the dive
+    fp.gravity_compensation = true;
+    const sim::Vec3 fheld = wp::fixed_point_accel(fp, aim, pos, dvel, down);
+    CHECK(sim::norm(fheld) > 0.1);     // non-zero: the dive is now held
+    CHECK(sim::dot(fheld, up) > 0.0);  // ... with an upward component
+}
+
 // W09 P2: the laser-home law runs ProNav on the spot (!bang_bang) or
 // bang-bang with a dead band (bang_bang): a full command toward the spot
 // outside the band, none inside it. The mode is a data choice.
