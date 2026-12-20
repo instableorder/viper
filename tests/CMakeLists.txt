@@ -13,6 +13,7 @@ add_executable(viper_unit_tests
   unit/test_hud.cpp
   unit/test_input.cpp
   unit/test_math.cpp
+  unit/test_munition.cpp
   unit/test_platform.cpp
   unit/test_presentation.cpp
   unit/test_radar.cpp
@@ -120,6 +121,28 @@ if(Python3_FOUND)
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/check_fm_provenance.py ${PROJECT_SOURCE_DIR}/data/weapons)
   add_test(NAME world_provenance
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/check_fm_provenance.py ${PROJECT_SOURCE_DIR}/data/world)
+endif()
+
+# --- Munition-dynamics regression (W05 P3b) -----------------------------------
+# test_round released level at three altitudes, traced every 0.1 s and compared
+# with tests/weapons/golden/trajectory.csv, as the fm regression above does.
+add_executable(viper_weapons_regression weapons/weapons_regression.cpp)
+target_link_libraries(viper_weapons_regression PRIVATE viper::weapons)
+target_compile_definitions(viper_weapons_regression PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+viper_target(viper_weapons_regression)
+if(Python3_FOUND)
+  # Recorded on Linux clang. GCC only checks itself, as for the fm trace and
+  # the determinism hashes (DR-02).
+  set(_viper_weapons_args
+    --run $<TARGET_FILE:viper_weapons_regression>
+    --golden ${CMAKE_CURRENT_SOURCE_DIR}/weapons/golden/trajectory.csv
+    --keep ${CMAKE_BINARY_DIR}/weapons/trajectory-${VIPER_PLATFORM_TAG}.csv)
+  if(VIPER_COMPILER STREQUAL "gcc")
+    list(APPEND _viper_weapons_args --no-golden)
+  endif()
+  add_test(NAME weapons_regression
+    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/weapons_regression_check.py ${_viper_weapons_args})
+  set_tests_properties(weapons_regression PROPERTIES TIMEOUT 120)
 endif()
 
 # --- Flight-model validation against public anchors ----------------------------

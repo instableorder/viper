@@ -66,6 +66,118 @@ VIPER_TEST("presentation: entities blend by id, new ones appear where they are")
     CHECK(m.entities[2].id == 5 && near(m.entities[2].ecef.x, 25.0));
 }
 
+VIPER_TEST("presentation: visual state blends continuous fields, a new entity shows its own") {
+    EntityPose ea = pose(1, 0.0);
+    ea.visual = {1.0, 100.0};
+    EntityPose eb = pose(1, 2.0);
+    eb.visual = {0.0, 300.0};
+    EntityPose en = pose(2, 5.0);  // appears in b: nothing to blend with
+    en.visual = {1.0, 50.0};
+    Published<Value> a;
+    a.entities = {ea};
+    Published<Value> b;
+    b.entities = {eb, en};
+    const Published<Value> m = Published<Value>::lerp(a, b, 0.25);
+    // burning is an intensity, so the motor going out is a one-tick ramp.
+    CHECK(near(m.entities[0].visual.burning, 0.75));
+    CHECK(near(m.entities[0].visual.speed, 150.0));
+    CHECK(near(m.entities[1].visual.burning, 1.0) && near(m.entities[1].visual.speed, 50.0));
+    // At the ends the blend is exactly the ticks.
+    CHECK(Published<Value>::lerp(a, b, 0.0).entities[0].visual.speed == 100.0);
+    CHECK(Published<Value>::lerp(a, b, 1.0).entities[0].visual.burning == 0.0);
+    // A pose built without a visual state has none: unused fields are zero.
+    CHECK(pose(7, 0.0).visual.burning == 0.0 && pose(7, 0.0).visual.speed == 0.0);
+}
+
+namespace {
+
+PresentationEvent event(Tick tick, EventKind kind, std::uint64_t entity) {
+    PresentationEvent e;
+    e.tick = tick;
+    e.kind = kind;
+    e.entity = entity;
+    return e;
+}
+
+}  // namespace
+
+VIPER_TEST("presentation: event buffer drains in tick, entity, kind order and keeps later ticks") {
+    EventBuffer buf;
+    buf.push(event(5, EventKind::Destroyed, 9));
+    buf.push(event(5, EventKind::GroundImpact, 3));
+    buf.push(event(4, EventKind::Burnout, 8));
+    buf.push(event(5, EventKind::Launch, 3));
+    buf.push(event(6, EventKind::Launch, 1));  // not published yet
+    std::vector<PresentationEvent> out;
+    buf.drain(5, out);
+    CHECK(out.size() == 4);
+    CHECK(out[0].tick == 4 && out[0].entity == 8);
+    CHECK(out[1].entity == 3 && out[1].kind == EventKind::Launch);
+    CHECK(out[2].entity == 3 && out[2].kind == EventKind::GroundImpact);
+    CHECK(out[3].entity == 9);
+    CHECK(buf.size() == 1);
+    out.clear();
+    buf.drain(5, out);  // published once: nothing again
+    CHECK(out.empty());
+    buf.drain(6, out);
+    CHECK(out.size() == 1 && out[0].tick == 6);
+    CHECK(buf.size() == 0);
+    buf.push(event(7, EventKind::Launch, 1));
+    buf.clear();
+    CHECK(buf.size() == 0);
+}
+
+VIPER_TEST("presentation: event buffer is bounded and counts what it dropped") {
+    EventBuffer buf;
+    for (std::size_t i = 0; i < EventBuffer::kMaxPending + 10; ++i) {
+        buf.push(event(i, EventKind::Launch, i));
+    }
+    CHECK(buf.size() == EventBuffer::kMaxPending && buf.dropped() == 10);
+    std::vector<PresentationEvent> out;
+    buf.drain(~Tick{0}, out);
+    CHECK(out.front().entity == 10);  // the oldest went
+}
+
+VIPER_TEST("presentation: events ride the tick they happened in, once, for any sampling") {
+    PresentationBuffer<Published<Value>> buf;
+    Published<Value> p;
+    buf.reset(10, p);
+    p.events = {event(11, EventKind::Launch, 1)};
+    buf.publish(11, p);
+    p.events = {};
+    buf.publish(12, p);
+    p.events = {event(13, EventKind::Burnout, 1), event(13, EventKind::Burnout, 2)};
+    buf.publish(13, p);
+    // A sampled state carries no events: they would replay every frame.
+    CHECK(buf.sample(10.5).events.empty());
+    CHECK(buf.sample(12.5).events.empty());
+    CHECK(buf.sample(13.0).events.size() == 2);  // the newest entry, whole
+    // A consumer that remembers the newest tick it handled sees each once,
+    // also when it skipped ticks.
+    CHECK(buf.events_since(10).size() == 3);
+    CHECK(buf.events_since(11).size() == 2);
+    CHECK(buf.events_since(13).empty());
+    CHECK(buf.events_since(10)[0].kind == EventKind::Launch);
+    CHECK(!buf.events_lost(10) && !buf.events_lost(12));
+}
+
+VIPER_TEST("presentation: events_lost shows a gap when the history no longer reaches back") {
+    PresentationBuffer<Published<Value>> buf;
+    Published<Value> p;
+    buf.reset(0, p);
+    const Tick last = 2 * PresentationBuffer<Published<Value>>::kHistory + 6;
+    for (Tick t = 1; t <= last; ++t) {
+        p.events = {event(t, EventKind::Launch, t)};
+        buf.publish(t, p);
+    }
+    CHECK(buf.events_lost(0));  // the oldest ticks are gone
+    CHECK(buf.events_since(0).size() < last);
+    const Tick oldest = buf.oldest_tick();
+    CHECK(buf.events_lost(oldest - 2));
+    CHECK(!buf.events_lost(oldest - 1));  // everything from the oldest on is here
+    CHECK(!buf.events_lost(buf.newest_tick()));
+}
+
 VIPER_TEST("presentation: attitude blend takes the short way and stays unit") {
     const Quat a{1.0, 0.0, 0.0, 0.0};
     const Quat b{-1.0, 0.0, 0.0, 0.0};  // the same rotation, other hemisphere

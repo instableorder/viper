@@ -181,6 +181,7 @@ jobs:
           path: |
             build/${{ matrix.preset }}/determinism/*.txt
             build/${{ matrix.preset }}/fm/*.csv
+            build/${{ matrix.preset }}/weapons/*.csv
             build/${{ matrix.preset }}/logs/*.log
             build/${{ matrix.preset }}/screenshots/*.png
           if-no-files-found: ignore
@@ -319,4 +320,5 @@ jobs:
           path: |
             build/ci-windows-clang-cl-ninja/determinism/*.txt
             build/ci-windows-clang-cl-ninja/fm/*.csv
+            build/ci-windows-clang-cl-ninja/weapons/*.csv
           if-no-files-found: ignore

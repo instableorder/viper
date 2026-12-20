@@ -926,9 +926,9 @@ int main(int argc, char** argv) {
     sim::PresentationBuffer<sim::Published<flight::JetView>> jet;
     const auto reset_views = [&] {
         if (game) {
-            jet.reset(world.tick(), {game->entities(world), game->view(world)});
+            jet.reset(world.tick(), {game->entities(world), game->view(world), {}});
         } else {
-            player.reset(world.tick(), {testbed::entities(world), testbed::player_view(world)});
+            player.reset(world.tick(), {testbed::entities(world), testbed::player_view(world), {}});
         }
     };
     reset_views();
@@ -1240,7 +1240,7 @@ int main(int argc, char** argv) {
             stats.tick(static_cast<double>(dt) * 1e-6);
             if (game) {
                 const flight::JetView v = game->view(world);
-                jet.publish(world.tick(), {game->entities(world), v});
+                jet.publish(world.tick(), {game->entities(world), v, {}});
                 if (cockpit_sound) {
                     cockpit_sound->submit(viper::sound::cockpit_input(v));
                 }
@@ -1266,7 +1266,7 @@ int main(int argc, char** argv) {
                 }
             } else {
                 player.publish(world.tick(),
-                               {testbed::entities(world), testbed::player_view(world)});
+                               {testbed::entities(world), testbed::player_view(world), {}});
             }
         }
         if (game && w.ticks == 0) {
