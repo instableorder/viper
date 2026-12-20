@@ -142,8 +142,9 @@ public:
     // Earth, the jet's plus the rotation term (omega relative to the Earth,
     // body axes) x (station - CG). The lever arm is the model's own: the
     // station position from the reference point, moved to the CG by the
-    // current mass properties (aft and sideways; the model puts the CG at
-    // the reference height, as the gear does). Call it before release(),
+    // current mass properties (aft and sideways). The state point is at the
+    // reference height, as everywhere in fm; fm does not model the CG height
+    // (0 cm for tip stores, up to about 8 cm with wing tanks). Call it before release(),
     // which changes the CG. Zero for a station that does not exist.
     struct StationState {
         Vec3 position{};

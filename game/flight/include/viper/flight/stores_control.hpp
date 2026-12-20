@@ -53,7 +53,9 @@ struct StoresControl {
     std::uint32_t last_release_tick = 0;  // world tick (mod 2^32) of the last release
     // Not in the plan's struct: why the last attempt was refused, for a
     // cockpit cue and for tests. A saved field, so a snapshot or a replay
-    // shows the same cue as the live run.
+    // shows the same cue as the live run. Deliberately sticky: it stays until
+    // the next successful release (arming, selecting and trigger-up do not
+    // clear it); W07 may clear it on its side when it consumes it.
     std::uint8_t last_refusal = refusal::kNone;
     std::uint8_t ripple_count = 0;      // stores still to go in this press (after the one just out)
     std::uint32_t ripple_interval = 0;  // ticks between them

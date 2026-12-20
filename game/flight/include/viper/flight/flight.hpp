@@ -106,7 +106,10 @@ inline constexpr sim::CommandType kMasterArm =
 // the same store"; value unused.
 inline constexpr sim::CommandType kSelectStation = sim::kFirstGameCommand + 19;
 // value 1 = trigger pressed, 0 = released (ends the rest of a ripple);
-// target = stores in this press (0 or 1: one; at most 9: a ripple).
+// target = stores in this press (0 or 1: one; at most 9: a ripple). A ripple
+// needs the trigger held: value 0 ends it after the stores already out, and
+// a new press during one restarts it (its first store must pass the interlocks,
+// including the minimum interval since the last release).
 inline constexpr sim::CommandType kRelease = sim::kFirstGameCommand + 20;
 }  // namespace command
 
@@ -116,7 +119,7 @@ struct PilotControls {
     static constexpr sim::ComponentId kComponentId = world::component::kPilotControls;
     static constexpr std::string_view kComponentName = "flight.PilotControls";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    static constexpr std::uint32_t kVersion = 1;
+    static constexpr std::uint32_t kVersion = 2;  // 2: held grew from 17 to 20 (stores actions)
 
     std::array<double, axis::kCount> axes{};          // as commanded
     std::array<std::uint8_t, action::kCount> held{};  // momentary actions held down

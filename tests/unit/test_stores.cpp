@@ -184,17 +184,37 @@ struct Observed {
     std::size_t entities;
     std::size_t munitions;
     std::size_t events;
+    // The whole StoresControl but last_refusal, the one field a refusal may
+    // write (and the ripple, which a refusal ends: tests start without one).
+    fl::StoresControl control;
 };
 
-Observed observe(const Rig& r) {
-    return {r.stores().store,    r.view().selected_station,
-            r.view().master_arm, r.world.ecs().alive_count(),
-            r.munition_count(),  r.events.size()};
+Observed observe(Rig& r) {
+    fl::StoresControl sc;
+    r.world.ecs().each<fl::StoresControl>([&](sim::Entity, fl::StoresControl& c) { sc = c; });
+    sc.last_refusal = fl::refusal::kNone;
+    return {r.stores().store,
+            r.view().selected_station,
+            r.view().master_arm,
+            r.world.ecs().alive_count(),
+            r.munition_count(),
+            r.events.size(),
+            sc};
+}
+
+bool same_control(const fl::StoresControl& a, const fl::StoresControl& b) {
+    // Every saved field, through the component's own field list.
+    std::vector<std::uint64_t> x;
+    std::vector<std::uint64_t> y;
+    fl::StoresControl::fields(a, [&](const char*, const auto& f) { x.push_back(f); });
+    fl::StoresControl::fields(b, [&](const char*, const auto& f) { y.push_back(f); });
+    return !x.empty() && x == y;
 }
 
 bool same(const Observed& a, const Observed& b) {
     return a.stores == b.stores && a.selected == b.selected && a.armed == b.armed &&
-           a.entities == b.entities && a.munitions == b.munitions && a.events == b.events;
+           a.entities == b.entities && a.munitions == b.munitions && a.events == b.events &&
+           same_control(a.control, b.control);
 }
 
 // Presses the trigger and checks the answer `reason` and that nothing changed.
@@ -375,63 +395,73 @@ VIPER_TEST("stores: a seeker weapon needs a designated target, a ballistic one d
 // --- 3. the round starts at the station with the jet's velocity plus rotation ----
 
 VIPER_TEST("stores: a released round starts at the station, with the jet's velocity and rotation") {
-    Options o;
-    o.munition_system = false;  // the body stays as it was spawned
-    Rig r(tips(Store::kMerlin), o);
-    arm_and_select(r, 0);
-    // Roll right for a second: the rotation term is not zero.
-    for (int i = 0; i < 400; ++i) {
+    for (const std::uint8_t station : {std::uint8_t{0}, std::uint8_t{1}}) {
+        Options o;
+        o.munition_system = false;  // the body stays as it was spawned
+        // Asymmetric load: both left stations and the right tip; the station that
+        // goes is the left tip (z = 0) and then the left underwing station (z =
+        // 0.45 m, so the z column of the attitude matters).
+        Rig r(Loadout{Store::kMerlin, Store::kMerlin, Store::kNone, Store::kNone, Store::kNone,
+                      Store::kNone, Store::kNone, Store::kNone, Store::kMerlin},
+              o);
+        arm_and_select(r, station);
+        // Roll right for a second: the rotation term is not zero.
+        for (int i = 0; i < 400; ++i) {
+            r.send(fl::command::kAxis, fl::axis::kRoll, 1.0);
+            r.run(1);
+        }
         r.send(fl::command::kAxis, fl::axis::kRoll, 1.0);
+
+        // The jet as the release sees it: the state at the end of the last tick.
+        const fm::F16& jet = r.session.flight.jet();
+        const fm::BodyState s = jet.state();
+        const fm::MassProperties m = r.mass();
+        // The same formula as station_state (the independent checks are the finite
+        // difference and the tip-to-tip distance in test_fm.cpp); this test is
+        // the plumbing: station_state -> LaunchState -> the spawned body.
+        // Hand calculation (a left station). r from the CG, body axes:
+        //   x = station x + cg_aft, y = station y - cg_right, z = station z.
+        // The Earth-relative rates in body axes: w = omega - R^T (0, 0, wE).
+        // Position  = p_jet + R r.            Velocity = v_jet + R (w x r) + R (0, 0, 5)
+        // (test_round ejects at 5 m/s along body down).
+        const auto& st = jet.data().stores.station[station];
+        const sim::Vec3 arm{st.x + m.cg_aft, st.y - m.cg_right, st.z};
+        const sim::Vec3 earth =
+            sim::rotate(sim::conjugate(s.attitude), sim::Vec3{0.0, 0.0, 7.292115e-5});
+        const sim::Vec3 w = s.omega - earth;
+        const sim::Vec3 rotation = sim::rotate(s.attitude, sim::cross(w, arm));
+        const sim::Vec3 want_pos = s.position + sim::rotate(s.attitude, arm);
+        const sim::Vec3 want_vel =
+            s.velocity + rotation + sim::rotate(s.attitude, sim::Vec3{0.0, 0.0, 5.0});
+        std::printf("  rolling %.0f deg/s: rotation term %.2f m/s, arm %.2f m\n",
+                    w.x * 180.0 / 3.14159265358979, sim::norm(rotation), sim::norm(arm));
+        CHECK(sim::norm(rotation) > 1.0);  // the left tip is going up fast
+
+        r.send(fl::command::kRelease, 0, 1.0);
         r.run(1);
-    }
-    r.send(fl::command::kAxis, fl::axis::kRoll, 1.0);
+        CHECK(r.view().refusal == fl::refusal::kNone);
 
-    // The jet as the release sees it: the state at the end of the last tick.
-    const fm::F16& jet = r.session.flight.jet();
-    const fm::BodyState s = jet.state();
-    const fm::MassProperties m = r.mass();
-    // Hand calculation (station 1, the left tip). r from the CG, body axes:
-    //   x = station x + cg_aft, y = station y - cg_right, z = station z.
-    // The Earth-relative rates in body axes: w = omega - R^T (0, 0, wE).
-    // Position  = p_jet + R r.            Velocity = v_jet + R (w x r) + R (0, 0, 5)
-    // (test_round ejects at 5 m/s along body down).
-    const auto& st = jet.data().stores.station[0];
-    const sim::Vec3 arm{st.x + m.cg_aft, st.y - m.cg_right, st.z};
-    const sim::Vec3 earth =
-        sim::rotate(sim::conjugate(s.attitude), sim::Vec3{0.0, 0.0, 7.292115e-5});
-    const sim::Vec3 w = s.omega - earth;
-    const sim::Vec3 rotation = sim::rotate(s.attitude, sim::cross(w, arm));
-    const sim::Vec3 want_pos = s.position + sim::rotate(s.attitude, arm);
-    const sim::Vec3 want_vel =
-        s.velocity + rotation + sim::rotate(s.attitude, sim::Vec3{0.0, 0.0, 5.0});
-    std::printf("  rolling %.0f deg/s: rotation term %.2f m/s, arm %.2f m\n",
-                w.x * 180.0 / 3.14159265358979, sim::norm(rotation), sim::norm(arm));
-    CHECK(sim::norm(rotation) > 1.0);  // the left tip is going up fast
-
-    r.send(fl::command::kRelease, 0, 1.0);
-    r.run(1);
-    CHECK(r.view().refusal == fl::refusal::kNone);
-
-    // The round: one body, spawned at the release tick, not stepped yet.
-    int found = 0;
-    r.world.ecs().each<wp::MunitionBody, world::Kinematics>(
-        [&](sim::Entity e, wp::MunitionBody& b, world::Kinematics& k) {
-            ++found;
-            CHECK(sim::norm(b.s.ecef - want_pos) < 0.01);      // within 1 cm
-            CHECK(sim::norm(b.s.velocity - want_vel) < 1e-6);  // m/s
-            CHECK(sim::norm(k.ecef - want_pos) < 0.01);
-            CHECK(b.launcher.valid());
-            CHECK(b.type == r.library.find("test_round").value_or(65535));
-            (void)e;
-        });
-    CHECK(found == 1);
-    // The Launch event carries the same numbers, stamped for the tick it shows in.
-    std::vector<sim::PresentationEvent> out;
-    r.events.drain(r.world.tick(), out);
-    CHECK(out.size() == 1 && out[0].kind == sim::EventKind::Launch);
-    if (!out.empty()) {
-        CHECK(out[0].tick == r.world.tick());
-        CHECK(sim::norm(out[0].ecef - want_pos) < 0.01);
+        // The round: one body, spawned at the release tick, not stepped yet.
+        int found = 0;
+        r.world.ecs().each<wp::MunitionBody, world::Kinematics>(
+            [&](sim::Entity e, wp::MunitionBody& b, world::Kinematics& k) {
+                ++found;
+                CHECK(sim::norm(b.s.ecef - want_pos) < 1e-6);
+                CHECK(sim::norm(b.s.velocity - want_vel) < 1e-6);  // m/s
+                CHECK(sim::norm(k.ecef - want_pos) < 1e-6);
+                CHECK(b.launcher.valid());
+                CHECK(b.type == r.library.find("test_round").value_or(65535));
+                (void)e;
+            });
+        CHECK(found == 1);
+        // The Launch event carries the same numbers, stamped for the tick it shows in.
+        std::vector<sim::PresentationEvent> out;
+        r.events.drain(r.world.tick(), out);
+        CHECK(out.size() == 1 && out[0].kind == sim::EventKind::Launch);
+        if (!out.empty()) {
+            CHECK(out[0].tick == r.world.tick());
+            CHECK(sim::norm(out[0].ecef - want_pos) < 1e-6);
+        }
     }
 }
 
@@ -445,7 +475,7 @@ VIPER_TEST("stores: hands off, the jet rolls toward the heavy wing after an asym
             arm_and_select(r, 0);
             r.send(fl::command::kRelease, 0, 1.0);
         }
-        r.run(3 * 400);  // hands off: no command touches the axes
+        r.run(sim::Tick{3} * 400);  // hands off: no command touches the axes
         return r.view().data.roll;
     };
     const double balanced = roll_after(false);
@@ -473,7 +503,7 @@ VIPER_TEST("stores: a flight with two releases replays with every hash equal") {
     live.send(fl::command::kRelease, 0, 1.0);  // the other tip (selected by the first)
     live.run(1);
     live.send(fl::command::kRelease, 0, 0.0);
-    live.run(5 * 400);  // the rounds fall for 5 s from 3000 m: still flying
+    live.run(sim::Tick{5} * 400);  // the rounds fall for 5 s from 3000 m: still flying
     const sim::Recording rec = recorder.finish();
     CHECK(live.munition_count() == 2);
     CHECK(live.stores().store[0] == Store::kNone && live.stores().store[8] == Store::kNone);
@@ -493,7 +523,7 @@ VIPER_TEST("stores: a flight with two releases replays with every hash equal") {
 
     // Seek from the keyframe: the same final hash.
     Rig seek(tips(Store::kMerlin), {}, false);
-    const sim::ReplayResult res2 = sim::replay(seek.world, rec, 4 * 400);
+    const sim::ReplayResult res2 = sim::replay(seek.world, rec, sim::Tick{4} * 400);
     CHECK(res2.ok && res2.final_hash == res.final_hash);
 }
 
@@ -559,13 +589,26 @@ VIPER_TEST("stores: a ripple of four alternates the wings and keeps the interval
     CHECK(r.munition_count() == 4);
 }
 
+VIPER_TEST("stores: a new press during a ripple is refused too soon and ends the ripple") {
+    Rig r(four(Store::kMerlin));
+    arm_and_select(r, 0);
+    r.send(fl::command::kRelease, 4, 1.0);
+    r.run(1);  // the first is out
+    r.run(10);
+    r.send(fl::command::kRelease, 4, 1.0);  // pressed again inside the minimum interval
+    r.run(1);
+    CHECK(r.view().refusal == fl::refusal::kTooSoon);
+    r.run(sim::Tick{4} * fl::kRippleTicks);
+    CHECK(loaded_count(r.stores()) == 3);  // one went, the ripple is over
+}
+
 VIPER_TEST("stores: letting go of the trigger ends the ripple") {
     Rig r(four(Store::kMerlin));
     arm_and_select(r, 0);
     r.send(fl::command::kRelease, 4, 1.0);
     r.run(1);  // the first is out
     r.send(fl::command::kRelease, 0, 0.0);
-    r.run(4 * fl::kRippleTicks);
+    r.run(sim::Tick{4} * fl::kRippleTicks);
     CHECK(loaded_count(r.stores()) == 3);
     CHECK(r.munition_count() == 1);
 }
@@ -576,7 +619,7 @@ VIPER_TEST("stores: a refused store ends the ripple") {
     r.send(fl::command::kRelease, 4, 1.0);
     r.run(1);
     r.send(fl::command::kMasterArm, 0, 0.0);  // back to safe in the middle of the ripple
-    r.run(4 * fl::kRippleTicks);
+    r.run(sim::Tick{4} * fl::kRippleTicks);
     CHECK(loaded_count(r.stores()) == 3);
     CHECK(r.view().refusal == fl::refusal::kSafe);
 }
@@ -593,8 +636,8 @@ VIPER_TEST("stores: a snapshot in the middle of a ripple resumes it identically"
     const sim::LoadResult lr = sim::load_snapshot(b.world, bytes);
     CHECK(lr.ok);
     CHECK(b.world.state_hash() == a.world.state_hash());
-    a.run(3 * fl::kRippleTicks);
-    b.run(3 * fl::kRippleTicks);
+    a.run(sim::Tick{3} * fl::kRippleTicks);
+    b.run(sim::Tick{3} * fl::kRippleTicks);
     CHECK(loaded_count(a.stores()) == 0 && loaded_count(b.stores()) == 0);
     CHECK(a.world.state_hash() == b.world.state_hash());
 }

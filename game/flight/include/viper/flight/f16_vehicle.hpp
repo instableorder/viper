@@ -78,7 +78,7 @@ private:
     // the rule allows; each refusal is written to StoresControl::last_refusal.
     // Spawns the munition after the ECS loop (an entity is created).
     // Returns true if a store left.
-    bool release(sim::World& world, bool ripple_step);
+    bool release(sim::World& world, bool ripple_step, std::uint32_t total);
     void master_arm(sim::World& world, bool armed);
     void select_station(sim::World& world, std::uint32_t target);
     void press_release(sim::World& world, bool pressed, std::uint32_t count);

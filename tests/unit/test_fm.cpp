@@ -774,6 +774,46 @@ VIPER_TEST("fm: station_state gives the station's ECEF position and velocity") {
     CHECK(sim::norm(f.jet.station_state(9).position) == 0.0);
 }
 
+// W06: station_state against no copy of its own formula: the velocity is the
+// derivative of the position, an underwing station is checked as well as a
+// tip, and the distance between the tips does not depend on where the CG is.
+VIPER_TEST("fm: station_state velocity is the derivative of its position (finite difference)") {
+    using fm::Store;
+    Flight f;
+    // Asymmetric: a wing tank under the left wing (station 4), a missile on
+    // the left underwing station (2) and one on the right tip (9).
+    f.jet.set_loadout({Store::kNone, Store::kMerlin, Store::kNone, Store::kTank370, Store::kNone,
+                       Store::kNone, Store::kNone, Store::kNone, Store::kMerlin});
+    CHECK(f.place_ok());
+    f.c.gear_down = false;
+    f.c.throttle = f.jet.trim_throttle();
+    f.c.roll = 1.0;
+    f.c.pitch = 0.3;
+    for (int i = 0; i < 400; ++i) {
+        f.step();
+    }
+    CHECK(std::abs(f.jet.state().omega.x) > 1.0);  // rolling hard: the rotation term is large
+    const double dt = fm::F16::kStep;
+    for (std::size_t k : {0u, 1u, 3u, 8u}) {
+        const fm::F16::StationState a = f.jet.station_state(k);
+        f.step();
+        const fm::F16::StationState b = f.jet.station_state(k);
+        const sim::Vec3 numeric = (b.position - a.position) * (1.0 / dt);
+        const sim::Vec3 mean = (a.velocity + b.velocity) * 0.5;
+        // Trapezoid error is O(w^2 r dt^2) and O(jerk dt^2): far below 5 cm/s.
+        CHECK(sim::norm(numeric - mean) < 0.05);
+        CHECK(sim::norm(a.velocity - f.jet.state().velocity) > 0.0);
+    }
+    // The underwing station sits below the plane of the tips: z is used.
+    const sim::Vec3 under = f.jet.station_state(1).position - f.jet.state().position;
+    const sim::Vec3 under_body = sim::rotate(sim::conjugate(f.jet.state().attitude), under);
+    CHECK(under_body.z > 0.3);  // below the reference point, body z down (z_wing 0.45 m)
+    // Tip to tip: 2 y_tip whatever the attitude, the loadout or the CG.
+    const double span =
+        sim::norm(f.jet.station_state(0).position - f.jet.station_state(8).position);
+    CHECK(std::abs(span - 2.0 * f.jet.data().stores.station[8].y) < 1e-9);
+}
+
 // W06: the store data names the weapon a store launches (text only: fm does
 // not know the weapons module).
 VIPER_TEST("fm: store data names its weapon, as text") {

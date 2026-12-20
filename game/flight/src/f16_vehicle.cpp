@@ -223,6 +223,9 @@ void F16Vehicle::restore(sim::World& world) {
                             "the jet in this snapshot lacks the shared world components "
                             "(saved by an older build): it will not fly");
         }
+        // Not reachable from a pre-W06 snapshot (PilotControls v2 refuses it
+        // first, with a version message); kept for a snapshot that lacks only
+        // this component.
         if (!world.ecs().has<StoresControl>(e)) {
             VIPER_LOG_WARN("flight",
                            "the jet in this snapshot has no stores control (saved by an older "
@@ -371,17 +374,10 @@ void F16Vehicle::press_release(sim::World& world, bool pressed, std::uint32_t co
             [&](sim::Entity, StoresControl& sc) { sc.ripple_count = 0; });
         return;
     }
-    const std::uint32_t now = static_cast<std::uint32_t>(world.tick());
-    world.ecs().each<StoresControl>([&](sim::Entity, StoresControl& sc) {
-        // `count` stores in all; the first goes now, so count - 1 are to go.
-        // release() cancels it again if the first is refused or if no other
-        // station holds the same kind.
-        const std::uint32_t total = std::min<std::uint32_t>(count, fm::kStations);
-        sc.ripple_count = total > 1 ? static_cast<std::uint8_t>(total - 1) : 0;
-        sc.ripple_interval = kRippleTicks;
-        sc.ripple_next_tick = now + kRippleTicks;
-    });
-    (void)release(world, false);
+    // `count` stores in all; the first goes now, the rest on the ripple
+    // schedule. Nothing is written until the first store leaves (a refused
+    // press changes only last_refusal and ends a ripple that was running).
+    (void)release(world, false, std::min<std::uint32_t>(count, fm::kStations));
 }
 
 void F16Vehicle::step_ripple(sim::World& world) {
@@ -393,11 +389,11 @@ void F16Vehicle::step_ripple(sim::World& world) {
               static_cast<std::uint32_t>(now - sc.ripple_next_tick) < 0x80000000U;
     });
     if (due) {
-        release(world, true);
+        release(world, true, 0);
     }
 }
 
-bool F16Vehicle::release(sim::World& world, bool ripple_step) {
+bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t total) {
     sim::Ecs& ecs = world.ecs();
     const std::uint32_t now = static_cast<std::uint32_t>(world.tick());
     bool released = false;
@@ -466,12 +462,20 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step) {
             const std::uint8_t next = next_alternating(jet_->stores(), kind, station);
             if (next != kNoStation) {
                 sc.selected = next;
+            }
+            if (ripple_step) {
+                if (next == kNoStation) {
+                    sc.ripple_count = 0;
+                } else if (sc.ripple_count > 0) {
+                    --sc.ripple_count;
+                    sc.ripple_next_tick += sc.ripple_interval;
+                }
+            } else if (next != kNoStation && total > 1) {  // a press: the rest of the ripple
+                sc.ripple_count = static_cast<std::uint8_t>(total - 1);
+                sc.ripple_interval = kRippleTicks;
+                sc.ripple_next_tick = now + kRippleTicks;
             } else {
                 sc.ripple_count = 0;
-            }
-            if (ripple_step && sc.ripple_count > 0) {
-                --sc.ripple_count;
-                sc.ripple_next_tick += sc.ripple_interval;
             }
         });
     // 5. The munition, outside the ECS loop (it creates an entity).
