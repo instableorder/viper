@@ -176,19 +176,14 @@ void lose(MunitionSeeker& sk, std::uint8_t cause, sim::Tick now) noexcept {
     sk.target = sim::SimId{};
 }
 
-// The Search update with nothing lockable in view: the head holds, the track
-// fields say so (the launch grace — a round nothing acquires stays in Search
-// and never takes the ballistic entry).
-void hold_search(MunitionSeeker& sk, const sim::Vec3& head, double sensitivity,
-                 sim::Tick now) noexcept {
-    // A hand-built Track with no valid target demotes to Search here (the
-    // system itself never leaves Track except to Off); otherwise guidance
-    // would run ProNav on the held los of a track that does not exist. The
-    // timer contract: the demotion is a state change.
-    if (sk.state == seeker_state::kTrack) {
-        sk.state = seeker_state::kSearch;
-        sk.state_since_tick = static_cast<std::uint32_t>(now);
-    }
+// The Search update with nothing lockable in view: the head rides the body
+// axis (owner decision, W10 P1 — the caged seeker follows boresight; W10b's
+// search scan is boresight + a scan pattern, added here), the track fields
+// say so (the launch grace — a round nothing acquires stays in Search and
+// never takes the ballistic entry). A stale hand-built Track demoted to
+// Search before the head was resolved (step_one), so this writes the Search
+// head either way.
+void hold_search(MunitionSeeker& sk, const sim::Vec3& head, double sensitivity) noexcept {
     sk.axis = head;
     sk.los = head;
     sk.los_rate = {};
@@ -205,27 +200,51 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
               MunitionSeeker& sk, const WeaponDefinition& def,
               const std::vector<Candidate>& candidates, sim::Tick now, double dt) {
     const sim::Vec3 origin = b.s.ecef;
-    // The body axis for the gimbal limit (W05): zero when the round has no
-    // velocity, in which case there is no body axis to measure from and the
-    // clamp is skipped.
+    // The body axis: the Search head (owner decision, W10 P1, below) and the
+    // gimbal limit's reference (W05). Zero when the round has no velocity, in
+    // which case there is no body axis to measure from and the clamp is
+    // skipped.
     const sim::Vec3 raw_body = body_axis(b.s);
     const double body_norm = sim::norm(raw_body);
     const sim::Vec3 body = body_norm > kMinLos ? raw_body * (1.0 / body_norm) : sim::Vec3{};
 
-    // The head's current direction. A zero axis means "never set" (a
-    // MunitionSeeker built by hand, or a spawn older than W10): fall back to
-    // the body axis, the launch boresight. With no velocity either, there is
-    // nowhere to point: skip the update (the round is at rest).
-    sim::Vec3 head = sk.axis;
-    const double head_norm = sim::norm(head);
-    if (head_norm < kMinLos) {
+    // A hand-built Track with no valid target demotes to Search here (the
+    // system itself never leaves Track except to Off); otherwise guidance
+    // would run ProNav on the held los of a track that does not exist. The
+    // timer contract: the demotion is a state change. It happens before the
+    // head is resolved, so the demoted update already holds where Search
+    // holds (the body axis, below).
+    if (sk.state == seeker_state::kTrack && !sk.target.valid()) {
+        sk.state = seeker_state::kSearch;
+        sk.state_since_tick = static_cast<std::uint32_t>(now);
+    }
+
+    // The head's current direction. In Search the head rides the body axis
+    // (owner decision, W10 P1): a real airframe-mounted, non-stabilised
+    // seeker's gimbal is body-referenced and sits caged on boresight with no
+    // track — it does not hold the launch direction inertially while the body
+    // turns away from it (gravity over a long search, or a launch at angle of
+    // attack). W10b's search scan is boresight + a scan pattern, added here.
+    // At acquisition the axis slews from boresight onto the target within
+    // track_rate_limit and the gimbal clamp below, with no one-update snap.
+    // In Track it is the held axis, normalised; a zero axis means "never set"
+    // (a MunitionSeeker built by hand, or a spawn older than W10) and falls
+    // back to the body axis. With no body axis either (at rest), there is
+    // nowhere to point: skip the update.
+    sim::Vec3 head{};
+    if (sk.state == seeker_state::kSearch) {
         head = body;
-        if (body_norm <= kMinLos) {
-            return;  // at rest with no axis: nothing to point
+    } else {
+        head = sk.axis;
+        const double head_norm = sim::norm(head);
+        if (head_norm < kMinLos) {
+            head = body;
+        } else if (head_norm != 1.0) {
+            head = head * (1.0 / head_norm);
         }
-        sk.axis = head;  // resolve the fallback into the component
-    } else if (head_norm != 1.0) {
-        head = head * (1.0 / head_norm);
+    }
+    if (sim::norm(head) <= kMinLos) {
+        return;  // at rest with no axis: nothing to point
     }
 
     const std::uint8_t mask = def.seeker.target_categories;
@@ -306,7 +325,7 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
             }
         }
         if (!found) {
-            hold_search(sk, head, sensitivity, now);
+            hold_search(sk, head, sensitivity);
             return;
         }
         const Candidate& c = candidates[best];

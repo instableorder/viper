@@ -16,7 +16,8 @@
 //     definition's target_categories mask (KESTREL: Air only, so it ignores
 //     other missiles and ground objects), other than the launcher and the
 //     munition itself, inside the field of view around the seeker axis, with
-//     line of sight (env.line_of_sight).
+//     line of sight (env.line_of_sight). In Search the axis IS the body axis
+//     (owner decision, W10 P1): the head rides boresight until lock (below).
 //  2. Signal: heat x aspect blend / range^2 — the simple form of
 //     sensors::ir_signal: no atmospheric loss, no skin heating, no clutter.
 //     Lockable when strictly above the definition's ir_sensitivity. The aspect
@@ -25,11 +26,18 @@
 //  3. Pick: in Search the strongest lockable candidate enters Track
 //     immediately; in Track the current target is kept while it stays
 //     lockable and in view — the seeker never switches to another source
-//     while tracking.
-//  4. Move the head: the axis turns toward the target at no more than
-//     track_rate_limit rad/s (scaled by the 100 Hz dt) and stops at
-//     gimbal_limit from the body axis (body_axis, W05: a missile pulling hard
-//     has less gimbal on the inside of the turn).
+//     while tracking. Both paths evaluate candidates through the same gate
+//     chain (one order, one place), so W10b's centroid has a single hook.
+//  4. Move the head: in Search the head rides the body axis (body_axis) — a
+//     real airframe-mounted, non-stabilised seeker's gimbal is body-
+//     referenced and sits caged on boresight with no track; it does not hold
+//     the launch direction inertially while the body turns away. At
+//     acquisition the axis slews from boresight onto the target at no more
+//     than track_rate_limit rad/s (scaled by the 100 Hz dt) and stops at
+//     gimbal_limit from the body axis (W05: a missile pulling hard has less
+//     gimbal on the inside of the turn) — no one-update snap, and los_rate
+//     reflects the clamped turn. W10b's search scan is boresight + a scan
+//     pattern, added where the Search head is resolved.
 //  5. Output: los = axis, los_rate = the axis's change per update (no filter —
 //     track_tau is a W10b factor), range = 0 and closing = -1 (a passive IR
 //     seeker does not range; the target distance is computed internally for
@@ -54,8 +62,9 @@
 // sensitivity), atmospheric loss (ir_atmosphere_loss unused), several blended
 // sources and flares (candidates are already a list; Track picks one from it),
 // head run time (run_time ignored) and the search scan (search_half_angle
-// unused: Search is the same field of view around the axis, starting at
-// boresight). activation_range is also unused — the basic seeker sees at any
+// unused: Search is the same field of view around the body axis — the caged
+// head rides boresight; a scan pattern is added on top of it in W10b).
+// activation_range is also unused — the basic seeker sees at any
 // range and the signal formula carries the 1/r^2 falloff. The data file
 // carries every key of the full model, so W10b changes no file format.
 //

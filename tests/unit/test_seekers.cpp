@@ -197,7 +197,9 @@ double angle_between(const sim::Vec3& a, const sim::Vec3& b) {
 }  // namespace
 // 1. The spawn state: Search, the timer contract, and the axis on boresight
 // (the launch attitude's body x — the jet's nose), set by spawn_munition so
-// the component is well defined from the spawn tick.
+// the component is well defined from the spawn tick. And the Search head
+// rides the body axis (owner decision, W10 P1): it follows the velocity
+// direction on every update, it does not hold the launch direction.
 VIPER_TEST("seekers: spawn puts the seeker in Search at boresight with the timer started") {
     const Fixture f("sk_spawn", seeker_edits());
     SeekWorld w(*f.lib);
@@ -227,8 +229,21 @@ VIPER_TEST("seekers: spawn puts the seeker in Search at boresight with the timer
     const sim::SimId id2 = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
     CHECK(w.seeker(id2).state == wp::seeker_state::kSearch);
     CHECK(w.seeker(id2).state_since_tick == static_cast<std::uint32_t>(at));
-    CHECK(w.seeker(id2).axis == sk.axis);
-    (void)id;
+    // id's head has ridden the body axis through the two Search updates: the
+    // same direction as the spawn boresight (the body axis and the launch
+    // attitude's body x are the launch velocity direction and the nose — the
+    // same direction at launch, computed differently, so compare directions,
+    // not bits). Re-fetched by id: the spawn above may have moved storage.
+    CHECK(angle_between(w.seeker(id2).axis, w.seeker(id).axis) < 1e-12);
+
+    // The Search head follows the body axis (owner decision, W10 P1): turn
+    // the velocity — the body axis, frozen world, eject_speed 0 — and the
+    // head follows on the next update instead of holding the launch direction.
+    wp::MunitionBody& mb = w.world->ecs().get<wp::MunitionBody>(w.entity(id));
+    mb.s.velocity = w.site.ned.north * 300.0;
+    w.world->step();  // the Systems group is due (tick 8)
+    CHECK(angle_between(w.seeker(id).axis, w.site.ned.north) < 1e-12);
+    CHECK(angle_between(w.seeker(id).los, w.site.ned.north) < 1e-12);
 }
 
 // 2. Acquisition: a target in view is locked immediately (Search -> Track),
