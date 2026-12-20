@@ -478,6 +478,12 @@ VIPER_TEST("guidance scenario 4: lofted arrives faster than direct at long range
 // from that straight line. The harness predicts that deviation from the target
 // plan (it knows the true motion) and checks the law's aim point against it:
 // wrong by the predicted amount, +-5 %.
+//
+// Note: the harness recomputes the law's effective steer target from the
+// support fields it wrote itself (the same extrapolation the law uses), so this
+// case pins the support/elapsed-tick bookkeeping, not that the law consumes the
+// extrapolated aim — that consumption is pinned bit-exact by the unit test
+// "midcourse extrapolation displaces the steer target" in test_guidance.cpp.
 VIPER_TEST("guidance scenario 5: support stops — the aim point is wrong by the predicted amount") {
     const wp::WeaponLibrary& lib = library();
     const std::uint16_t type = type_of(lib, "test_missile");

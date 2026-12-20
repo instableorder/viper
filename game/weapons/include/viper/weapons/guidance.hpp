@@ -255,7 +255,10 @@ struct MunitionGuidance {
 // rest on a collision course), not a rotation of the ProNav command — so a
 // long-range round lofts instead of running straight at the point; as range
 // falls below the first entry, or the table's climb reaches zero, the term
-// fades to direct pursuit. An empty table flies direct. Pure.
+// fades to direct pursuit. The gate is a step, not a blend: a table whose first
+// entry is a non-zero climb angle cuts the loft term in one step as the range
+// crosses the first entry (the shipped tables start at 0 rad, so they fade
+// smoothly). An empty table flies direct. Pure.
 [[nodiscard]] sim::Vec3 midcourse_accel(const Guidance& guidance, sim::Vec3 target_position,
                                         sim::Vec3 target_velocity, sim::Vec3 munition_position,
                                         const sim::Vec3& velocity, const sim::Vec3& down) noexcept;

@@ -516,7 +516,7 @@ void GuidanceSystem::step(sim::World& world) {
             // kTerminal while any law runs, kUnlock when nothing does (a
             // ProNav/LaserHome round without a track, a fixed-point round
             // without an aim point).
-            // TODO(P3): kUnlock doubles as "nothing to steer on" after the
+            // TODO(W08): kUnlock doubles as "nothing to steer on" after the
             // unlock, so W08's readout will show "Unlock" for a long-tracking
             // round that has lost its track; a distinct idle phase is a W08
             // decision, deferred.
