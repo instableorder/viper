@@ -1,6 +1,7 @@
 // The munition entity: spawn and the weapons.dynamics Physics system. The
 // integration itself is step_body (body.cpp); this file feeds it the
 // environment, ends the flight and publishes the result to Kinematics.
+#include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/sim/tick.hpp>
 #include <viper/weapons/munition.hpp>
@@ -80,6 +81,16 @@ sim::Quat munition_attitude(const PointMass& s, const sim::Vec3& down,
     return from_axes(x, sim::cross(zn, x), zn);
 }
 
+void end_flight(MunitionBody& b, world::Signature& sig, std::uint8_t reason,
+                sim::Tick now) noexcept {
+    b.phase = phase::kDead;
+    b.end_reason = reason;
+    b.dead_tick = now;
+    // A dead round is a wreck: no motor heat, no radar return.
+    sig.heat = 0.0;
+    sig.rcs = {};
+}
+
 sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std::uint16_t type,
                            const LaunchState& launch) {
     const WeaponDefinition& def = library[type];  // throws for an unknown type
@@ -93,6 +104,13 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
             velocity += sim::rotate(launch.attitude, {1.0, 0.0, 0.0}) * def.limits.eject_speed;
             break;
         case LaunchKind::Rail: break;
+    }
+
+    if (def.motor.burn_time > 0.0 && sim::norm(velocity) < 1.0) {
+        VIPER_LOG_WARN("weapons",
+                       "munition type {} starts in Boost at {} m/s: thrust follows the air "
+                       "velocity, so it will not fly along the launch attitude (W15)",
+                       type, sim::norm(velocity));
     }
 
     sim::Ecs& ecs = world.ecs();
@@ -114,6 +132,7 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
     kin.attitude = launch.attitude;
 
     world::Signature& sig = ecs.get<world::Signature>(e);
+    // skin_heat and hardness stay 0 (as the drone's, drone.cpp:240).
     sig.heat = b.phase == phase::kBoost ? kBurningHeat : 0.0;
     sig.heat_aspect = {1.0, 1.0, 1.0};
     sig.rcs = {kRcs, kRcs, kRcs};
@@ -152,6 +171,7 @@ void MunitionSystem::step(sim::World& world) {
                 return;  // on the launcher: W06 moves it
             }
 
+            // Throws for a type the library lacks (see the class comment).
             const WeaponDefinition& def = library_[b.type];
             PointMass& s = b.s;
             StepInput in;
@@ -173,7 +193,10 @@ void MunitionSystem::step(sim::World& world) {
             }
 
             // The plan's order: the ground, the flight-time limit, then too
-            // slow after burnout.
+            // slow after burnout. A ground death leaves the position below the
+            // surface (up to a step's travel): W11 must interpolate back to
+            // the crossing before it uses it as a blast point, or the point
+            // fails line_of_sight under the terrain.
             std::uint8_t reason = end_reason::kNone;
             if (env_.height_above_ground(s.ecef) < 0.0) {
                 reason = end_reason::kGround;
@@ -183,21 +206,16 @@ void MunitionSystem::step(sim::World& world) {
                 reason = end_reason::kSlow;
             }
             if (reason != end_reason::kNone) {
-                b.phase = phase::kDead;
-                b.end_reason = reason;
-                b.dead_tick = now;
+                end_flight(b, sig, reason, now);
             }
 
             kin.ecef = s.ecef;
             kin.velocity = s.velocity;
-            kin.acceleration = (s.velocity - velocity_before) / dt;
+            kin.acceleration =
+                b.phase == phase::kDead ? sim::Vec3{} : (s.velocity - velocity_before) / dt;
             kin.attitude = munition_attitude(s, in.down, kin.attitude);
 
-            // A dead round is a wreck: no motor heat, no radar return.
             sig.heat = b.phase == phase::kBoost ? kBurningHeat : 0.0;
-            if (b.phase == phase::kDead) {
-                sig.rcs = {};
-            }
         });
 
     // Destroying inside each() is not allowed: handles were collected above.

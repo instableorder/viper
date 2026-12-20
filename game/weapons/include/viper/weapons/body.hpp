@@ -52,8 +52,9 @@ struct StepInput {
 // the same formula.
 // Thrust acts along the air velocity, so at zero airspeed it is dropped (the
 // direction is undefined): a round started exactly at rest falls one step
-// before it thrusts. P2's spawn_munition must therefore give Rail launches
-// from a stationary launcher an initial velocity along the launch attitude.
+// before it thrusts, then thrusts along the (tiny, downward) air velocity.
+// spawn_munition adds no velocity for Rail, so W15 is the plan that gives a
+// stationary launcher a muzzle velocity along the launch attitude.
 // noexcept: the step is pure arithmetic on the inputs and the state.
 void step_body(PointMass& s, const StepInput& in, double dt) noexcept;
 

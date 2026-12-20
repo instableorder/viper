@@ -65,7 +65,8 @@ struct MunitionBody {
     // Not in the plan's struct: the tick at which the body went Dead. The
     // system destroys a dead body one full second (kBaseRateHz ticks) later;
     // a map held by the system would be sim state outside the component and
-    // would not survive a snapshot. Meaningful only while phase == kDead.
+    // would not survive a snapshot. Meaningful only while phase == kDead; set
+    // it through end_flight, never by hand.
     std::uint64_t dead_tick = 0;
 
     // PointMass is flattened here: nested structs are not a supported field
@@ -91,6 +92,20 @@ struct MunitionBody {
         v("dead_tick", s.dead_tick);
     }
 };
+// 3 Vec3 (ecef, velocity, accel_achieved) and 7 scalars: a member added to
+// PointMass must also go into fields() above (no hash test can see the miss).
+static_assert(sizeof(PointMass) == 16 * sizeof(double),
+              "PointMass changed: update MunitionBody::fields()");
+
+// The only way to end a munition's flight. Sets phase Dead, `end_reason`
+// (end_reason::k*), dead_tick = `now` and turns the signature into a wreck's
+// (no heat, no radar return). W09/W11/W12 set kFuzed and kLostTarget through
+// it: writing phase = kDead directly leaves dead_tick at 0, so the dynamics
+// system destroys the body on its next step, and the body keeps its heat and
+// RCS. The kinematics of a dead body keep the impact position and velocity
+// (effects and the scenario runner read them) and have zero acceleration.
+void end_flight(MunitionBody& b, world::Signature& sig, std::uint8_t reason,
+                sim::Tick now) noexcept;
 
 // Placeholder signature numbers (W18 tunes them; there is no data file yet,
 // so the weapon fingerprint does not change). Heat is on the scale of the
@@ -118,17 +133,22 @@ struct LaunchState {
 // Creates a munition of library type `type` with MunitionBody, Kinematics and
 // Signature. Initial velocity: `launch.velocity`, plus eject_speed along body
 // down for LaunchKind::Eject, plus eject_speed along body forward for
-// GroundTube, nothing added for Rail (the plan's rule; a Rail launch from a
-// stationary launcher therefore starts at rest and falls for a step before
-// the motor's thrust has a direction: W15 must give such a launcher a muzzle
-// velocity along the launch attitude).
+// GroundTube, nothing added for Rail (the plan's rule). A Rail launch from a
+// stationary launcher therefore starts at rest, and that is a silently wrong
+// flight, not a one-tick delay: thrust acts along the air velocity, which is
+// undefined at rest, so the first step only falls; after it the air velocity
+// is about 2.5 cm/s straight down (or the negative wind) and the motor
+// drives the round into the ground (or along the negative wind). W15 must
+// give a stationary launcher a muzzle velocity along the launch attitude;
+// spawn_munition logs a warning for a Boost round starting under 1 m/s.
 //
 // The body starts in Boost if the motor burns (burn_time > 0) and in Coast
 // otherwise. Attached is reserved for W06, which will create bodies on the
 // launcher itself; the system ignores Attached bodies.
 //
 // Call it outside ECS iteration (it creates an entity), with the weapon and
-// world components registered (add_munition_system does the latter). Throws
+// world components registered (the MunitionSystem constructor registers
+// MunitionBody; world::register_components the other two). Throws
 // std::out_of_range for a type the library does not have. The random stream
 // is world.make_stream(sim_id, world::rng::kPurposeMunition).
 sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std::uint16_t type,
@@ -138,10 +158,12 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
 // body x along body_axis (so the turn is visible to sensors and the
 // renderer), body z (belly) toward `down` as far as that is square to x.
 // Roll reference: down, so a body flies belly-down and a hard turn rolls
-// nothing. If x is within about 1 mrad of vertical, down is no reference:
-// the previous attitude's belly is used instead, so the roll stays
-// continuous through a vertical climb or dive. With no axis (no velocity) the
-// previous attitude is kept.
+// nothing. The roll is a drawing convention, not physics: it has a step where
+// the axis passes through vertical. Inside the 1 mrad cone around vertical
+// the previous belly holds; leaving the cone on the other side snaps the roll
+// by up to 180 degrees in one tick. Sim code must not read body y/z of a
+// munition (aspect and radar use the nose axis only). With no axis (no
+// velocity) the previous attitude is kept.
 [[nodiscard]] sim::Quat munition_attitude(const PointMass& s, const sim::Vec3& down,
                                           const sim::Quat& previous) noexcept;
 
@@ -150,7 +172,10 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
 // registers the MunitionBody component and the Physics system
 // "weapons.dynamics". It holds references only (the environment and the
 // library must outlive it and the world's steps) and scratch that is rebuilt
-// every tick, so it has nothing to restore after a snapshot load.
+// every tick, so it has nothing to restore after a snapshot load. The step
+// looks up library[body.type] and throws for a type the library lacks, so the
+// app must load snapshots with sim::load_snapshot_checked / ensure_weapons_data
+// (the weapon fingerprint guard), not plain sim::load_snapshot (W06 wiring).
 class MunitionSystem {
 public:
     MunitionSystem(sim::World& world, const world::Environment& env, const WeaponLibrary& library);

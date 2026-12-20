@@ -642,7 +642,7 @@ struct Site {
 struct Fixture {
     std::unique_ptr<wp::WeaponLibrary> lib;
     Fixture(const char* name, const std::vector<std::pair<std::string, std::string>>& edits,
-            bool with_kestrel = false) {
+            bool with_kestrel = false, const char* source = "test_round") {
         namespace fs = std::filesystem;
         static int n = 0;
         const fs::path root =
@@ -650,7 +650,7 @@ struct Fixture {
         fs::remove_all(root);
         fs::create_directories(root);
         const fs::path data = fs::path(VIPER_DATA_DIR) / "weapons";
-        fs::copy(data / "test_round", root / name, fs::copy_options::recursive);
+        fs::copy(data / source, root / name, fs::copy_options::recursive);
         if (with_kestrel) {
             fs::copy(data / "kestrel", root / "kestrel", fs::copy_options::recursive);
             fs::copy(data / "test_round", root / "test_round", fs::copy_options::recursive);
@@ -666,7 +666,10 @@ struct Fixture {
             const bool word = name_or_word.front() == '@';
             const std::string key = word ? name_or_word.substr(1) : name_or_word;
             const std::size_t at = text.find("\n" + key + ",");
-            CHECK(at != std::string::npos);
+            if (at == std::string::npos) {
+                CHECK(false);  // no such key: the edit list is wrong
+                continue;
+            }
             std::size_t from = at + 2 + key.size();
             if (word) {
                 from = text.find(',', from) + 1;
@@ -760,6 +763,7 @@ VIPER_TEST("munition system: a spawned test_round falls, hits the ground and is 
     CHECK(end_kin.ecef == dead.s.ecef);
     CHECK(sim::norm(end_kin.velocity) > 50.0);
     CHECK(w.get<wd::Signature>(id).rcs[0] == 0.0);
+    CHECK(end_kin.acceleration == sim::Vec3{});
 
     // The presentation window: visible and unchanged for one full second
     // after death, gone on the tick after that.
@@ -782,6 +786,13 @@ void snapshot_round_trip(const char* codename, double height, double speed, doub
     const sim::SimId id = a.spawn(type, height, a.site.ned.east, speed);
     a.run(snap_s);
     CHECK(a.alive(id) && a.body(id).phase != wp::phase::kDead);
+    {
+        // No guidance yet leaves these zero and the rng untouched: give the
+        // round trip something to carry.
+        wp::MunitionBody& m = a.world->ecs().get<wp::MunitionBody>(a.world->ecs().find(id));
+        m.s.accel_achieved = {1.5, -2.5, 3.5};
+        (void)m.rng.next();
+    }
     const std::vector<std::uint8_t> snap = sim::save_snapshot(*a.world);
     const wp::MunitionBody saved = a.body(id);
     CHECK(a.run_to_death(id, 120.0));
@@ -800,6 +811,7 @@ void snapshot_round_trip(const char* codename, double height, double speed, doub
     CHECK(r.launcher == saved.launcher);
     CHECK(r.s.ecef == saved.s.ecef && r.s.velocity == saved.s.velocity);
     CHECK(r.s.age == saved.s.age && r.s.mass == saved.s.mass);
+    CHECK(saved.s.accel_achieved.x != 0.0);  // so the equality below bites
     CHECK(r.s.accel_achieved == saved.s.accel_achieved);
     CHECK(r.rng.state() == saved.rng.state() && r.rng.increment() == saved.rng.increment());
     CHECK(r.rng.state() != 0);
@@ -819,6 +831,27 @@ VIPER_TEST("munition system: a snapshot mid-flight reaches the same hash at impa
 
 VIPER_TEST("munition system: a snapshot mid-boost reaches the same hash at impact (kestrel)") {
     snapshot_round_trip("kestrel", 1500.0, 250.0, 2.0);
+}
+
+VIPER_TEST("munition system: dead_tick crosses a snapshot taken inside the Dead second") {
+    MunWorld a(library());
+    const sim::SimId id = a.spawn(type_of(library(), "test_round"), 300.0, a.site.ned.east, 50.0);
+    CHECK(a.run_to_death(id, 60.0));
+    const sim::Tick dead = a.body(id).dead_tick;
+    a.world->run_until(a.world->tick() + 100);
+    const std::vector<std::uint8_t> snap = sim::save_snapshot(*a.world);
+
+    MunWorld b(library());
+    CHECK(sim::load_snapshot(*b.world, snap).ok);
+    CHECK(b.world->state_hash() == a.world->state_hash());
+    CHECK(b.body(id).dead_tick == dead);
+    for (MunWorld* w : {&a, &b}) {
+        w->world->run_until(dead + sim::kBaseRateHz);
+        CHECK(w->alive(id));
+        w->world->step();
+        CHECK(!w->alive(id));
+    }
+    CHECK(b.world->state_hash() == a.world->state_hash());
 }
 
 VIPER_TEST("munition system: the phase turns from Boost to Coast at burnout, heat while burning") {
@@ -895,6 +928,23 @@ VIPER_TEST("munition system: end reason Slow below min_speed after burnout, not 
     k.run(3.0);
     CHECK(k.body(kid).phase == wp::phase::kBoost);
     CHECK(k.body(kid).end_reason == wp::end_reason::kNone);
+
+    // The burnout step: min_speed far above anything the kestrel reaches. It
+    // lives through the whole burn (5 s = 2000 ticks) and dies Slow in the
+    // first step that starts in Coast: tick 2000, not the Boost -> Coast
+    // step at 1999.
+    const Fixture hi("kestrel_slow", {{"min_speed", "5000"}}, false, "kestrel");
+    MunWorld h(*hi.lib);
+    const sim::SimId hid =
+        h.spawn(type_of(*hi.lib, "kestrel_slow"), 6000.0, h.site.ned.east, 100.0);
+    h.world->run_until(1999);
+    CHECK(h.body(hid).phase == wp::phase::kBoost);
+    h.world->step();  // the step at tick 1999
+    CHECK(h.body(hid).phase == wp::phase::kCoast);
+    CHECK(h.body(hid).end_reason == wp::end_reason::kNone);
+    CHECK(h.run_to_death(hid, 10.0));
+    CHECK(h.body(hid).end_reason == wp::end_reason::kSlow);
+    CHECK(h.body(hid).dead_tick == 2000);
 }
 
 VIPER_TEST("munition system: ground comes before timeout before slow in the plan's order") {
@@ -931,7 +981,7 @@ VIPER_TEST("munition system: spawn velocity per launch kind, along the body axes
     const sim::Vec3 body_fwd = sim::rotate(ls.attitude, {1.0, 0.0, 0.0});
     const sim::Vec3 body_down = sim::rotate(ls.attitude, {0.0, 0.0, 1.0});
     CHECK(sim::norm(body_fwd - fwd) < 1e-12);
-    CHECK(sim::dot(body_down, fwd) < 1e-12);
+    CHECK(std::abs(sim::dot(body_down, fwd)) < 1e-12);
     CHECK(sim::dot(body_down, w.site.ned.down) > 0.8);
 
     const auto velocity_of = [&](std::uint16_t type) {
