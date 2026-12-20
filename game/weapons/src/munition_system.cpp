@@ -147,6 +147,20 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
     b.side = launch.side;
     b.rng = world.make_stream(ecs.sim_id(e).value, world::rng::kPurposeMunition);
 
+    // The midcourse drift direction is drawn HERE, at spawn (owner decision,
+    // W09 P3): track noise now shares this stream (drawn at every seeker
+    // update), so drawing the one-shot direction at spawn fixes the stream
+    // order — draw #1 is always the drift direction, noise follows — instead
+    // of letting it sit wherever the first midcourse tick happens to fall.
+    // Only the midcourse kind uses the direction (the all-zero field is the
+    // "not drawn" sentinel for every other kind); the draw is from the saved
+    // stream, so it is deterministic and snapshot-safe. W09 P2 drew it at
+    // midcourse entry instead; the draw is the same, only its place in the
+    // stream moved.
+    if (def.guidance.kind == GuidanceKind::MidcourseThenProNav) {
+        ecs.get<MunitionGuidance>(e).drift_direction = draw_unit_direction(b.rng);
+    }
+
     if (ecs.has<MunitionSeeker>(e)) {
         // The seeker starts in Search, not Off (owner decision, W09): until
         // W10 nothing writes it, so a round whose seeker never acquires must

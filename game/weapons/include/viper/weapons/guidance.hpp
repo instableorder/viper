@@ -155,11 +155,13 @@ struct MunitionGuidance {
     double drift = 0.0;                   // m, accumulated aim-point error (P2)
     // The fixed direction the aim point is displaced along once support has
     // stopped (drift metres, above). Drawn ONCE from the munition's
-    // core::Pcg32 stream (MunitionBody::rng) at midcourse entry and stored,
-    // so the draw is deterministic and snapshot-safe — never a fresh draw per
-    // tick. All-zero (the default) is the "not yet drawn" sentinel: a drawn
-    // direction is a unit vector, so it is never all zero, and the midcourse
-    // law draws only while the field is still all zero.
+    // core::Pcg32 stream (MunitionBody::rng) AT SPAWN and stored (owner
+    // decision, W09 P3: track noise now shares the stream, so the one-shot
+    // direction is drawn first, at spawn, fixing the stream order before the
+    // noise's many draws), so the draw is deterministic and snapshot-safe —
+    // never a fresh draw per tick. All-zero (the default) is the "not drawn"
+    // sentinel for the kinds that do not use it; the midcourse kind draws it
+    // at spawn (a definition that guides, guidance kind midcourse).
     sim::Vec3 drift_direction{};
     // Debug counters (W08), saved so a snapshot load does not reset them:
     // how many ticks the command asked for more than the airframe's

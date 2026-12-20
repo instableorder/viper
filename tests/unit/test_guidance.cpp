@@ -1543,10 +1543,10 @@ VIPER_TEST("guidance: the midcourse extrapolation displaces the steer target") {
     // it is given (it receives the target velocity either way), so with FRESH
     // support the extrapolation term is nearly invisible; it is what keeps the
     // intercept honest when the support position is OLD (W13's
-    // support_interval). Here the support position is 15 s old
+    // support_interval). Here the support position is 10.5 s old
     // (last_support_tick 0) and the target crosses
-    // at 50 m/s, so the extrapolation is worth ~750 m of the intercept lead at
-    // ~1.5 km range — a large, visible difference in the command. inertial_drift
+    // at 50 m/s, so the extrapolation is worth ~525 m of the intercept lead at
+    // ~2.3 km range — a large, visible difference in the command. inertial_drift
     // stays 0, so the drift term contributes nothing.
     {
         const Fixture f("disp_b", {{"@guidance", "midcourse_pronav"},
@@ -1578,11 +1578,12 @@ VIPER_TEST("guidance: the midcourse extrapolation displaces the steer target") {
     }
 }
 
-// W09 P2 (review warning 3): the drift-direction DRAW is reproducible. Same
-// munition stream seed -> same direction; a snapshot taken BEFORE the draw
-// gives the same direction after load (the draw comes from the saved
-// MunitionBody::rng — the round-trip test only proved a hand-set value
-// persists); and two rounds with different seeds or ids draw differently.
+// W09 P2 (review warning 3), updated for W09 P3 draw-at-spawn: the
+// drift-direction DRAW is reproducible. Same munition stream seed -> same
+// direction; the draw happens at spawn (the stream order is fixed before
+// track noise shares it), so a snapshot taken right after spawn gives the
+// same direction after load; and two rounds with different seeds or ids draw
+// differently.
 VIPER_TEST("guidance: the drift-direction draw is reproducible, snapshot-safe and per-round") {
     const Fixture f("drw_sys", {{"@guidance", "midcourse_pronav"},
                                 {"nav_gain", "3"},
@@ -1601,13 +1602,16 @@ VIPER_TEST("guidance: the drift-direction draw is reproducible, snapshot-safe an
     CHECK(b.guidance_of(idb).drift_direction == dda);
     CHECK(std::abs(sim::norm(dda) - 1.0) < 1e-9);  // drawn, not the sentinel
 
-    // A snapshot taken before the draw: the direction after load is the one
-    // the SAVED stream draws — identical to the world that never snapshotted.
+    // Draw-at-spawn: the direction is drawn when the munition is created, so
+    // a snapshot taken right after spawn captures it and the advanced stream;
+    // the loaded world continues with the same direction and the same stream
+    // (the noise draws that follow replay identically).
     GuideWorld c(*f.lib);
     const sim::SimId idc = c.spawn(type, 2000.0, c.site.ned.east, 300.0);
-    // Precondition: nothing has stepped, so the draw has not happened and the
-    // saved stream is at its start.
-    CHECK(c.guidance_of(idc).drift_direction == sim::Vec3{});
+    // Precondition: the draw already happened (at spawn), so the saved stream
+    // is one draw in and the direction is a unit vector.
+    CHECK(c.guidance_of(idc).drift_direction != sim::Vec3{});
+    CHECK(std::abs(sim::norm(c.guidance_of(idc).drift_direction) - 1.0) < 1e-9);
     wp::ensure_weapons_data(c.world->ecs(), *f.lib);  // the load guard needs it
     const std::vector<std::uint8_t> bytes = sim::save_snapshot(*c.world);
     GuideWorld d(*f.lib);  // fresh world, same seed, no munition of its own
@@ -1615,7 +1619,7 @@ VIPER_TEST("guidance: the drift-direction draw is reproducible, snapshot-safe an
     CHECK(r.ok);
     CHECK(!d.entity(idc).is_null());
     d.run(0.05);
-    CHECK(d.guidance_of(idc).drift_direction == dda);  // from the saved rng
+    CHECK(d.guidance_of(idc).drift_direction == dda);  // from the saved rng, at spawn
 
     // A different world seed -> a different stream -> a different direction.
     GuideWorld e(*f.lib, 22);
@@ -1942,4 +1946,51 @@ VIPER_TEST("guidance: track noise replays exactly from the saved stream (snapsho
     CHECK(d.guidance_of(mid).accel_command == a.cmd);
     CHECK(d.body(mid).s.ecef == a.ecef);
     CHECK(d.body(mid).s.velocity == a.velocity);
+}
+
+// W09 P3 (P2 review residue): the midcourse system with no aim point holds
+// (kMidcourse, zero command — the round never goes ballistic, because a
+// guidance weapon is not ballistic while it still has a chance to steer), and
+// an empty loft table flies direct (the loft term needs a table; the P2 law
+// test pins the term itself — this pins that the empty table adds nothing
+// through the system).
+VIPER_TEST("guidance: a midcourse round with no aim point holds; an empty loft flies direct") {
+    const std::vector<std::pair<std::string, std::string>> edits = {
+        {"@guidance", "midcourse_pronav"},
+        {"nav_gain", "3"},
+        {"unlock_time", "0"},
+        {"g_ramp_time", "0"}};
+    const Fixture f("mid_hold", edits);
+    const std::uint16_t type = type_of(*f.lib, "mid_hold");
+
+    // Launched at nothing and given no support: the seeker stays in Search,
+    // the round has no aim point, so the midcourse law has nothing to steer
+    // at: it holds — kMidcourse, zero command — and never goes ballistic.
+    GuideWorld w(*f.lib);
+    const sim::SimId id = w.spawn(type, 2000.0, w.site.ned.east, 300.0);
+    w.run(0.5);
+    CHECK(w.guidance_of(id).phase == wp::guidance_phase::kMidcourse);
+    CHECK(sim::norm(w.guidance_of(id).accel_command) == 0.0);
+    CHECK(w.body(id).phase != wp::phase::kDead);
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    // The drift direction was still drawn at spawn (the kind is midcourse),
+    // but with inertial_drift 0 and no aim point it displaces nothing.
+    CHECK(w.guidance_of(id).drift_direction != sim::Vec3{});
+    CHECK(w.guidance_of(id).drift == 0.0);
+
+    // An empty loft table flies direct: give the round an aim point straight
+    // ahead on its velocity axis (a collision course with the intercept) and
+    // one step — the command is ProNav alone, ~0; a loft table with climb at
+    // that range would add an upward term the empty table cannot.
+    const Fixture f2("mid_direct", edits);
+    const std::uint16_t type2 = type_of(*f2.lib, "mid_direct");
+    GuideWorld w2(*f2.lib);
+    const sim::SimId id2 = w2.spawn(type2, 2000.0, w2.site.ned.east, 300.0);
+    wp::MunitionGuidance& g2 = w2.world->ecs().get<wp::MunitionGuidance>(w2.entity(id2));
+    g2.aim_point = w2.body(id2).s.ecef + w2.body(id2).s.velocity * 10.0;
+    g2.aim_velocity = {0.0, 0.0, 0.0};
+    g2.last_support_tick = 0;
+    w2.world->step();  // one step: the law runs at tick 0, before the dynamics
+    CHECK(w2.guidance_of(id2).phase == wp::guidance_phase::kMidcourse);
+    CHECK(sim::norm(w2.guidance_of(id2).accel_command) < 1e-6);  // no loft term
 }

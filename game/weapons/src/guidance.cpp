@@ -59,23 +59,6 @@ std::uint64_t ticks_for(double seconds) noexcept {
     return static_cast<std::uint64_t>(std::floor(ticks + 0.5));
 }
 
-// A uniform random unit direction from the munition's stream (the one new RNG
-// use in W09 P2, drawn once for the midcourse drift). Spherical coordinates:
-// cos(phi) uniform in [-1, 1] and theta uniform in [0, 2pi) give a direction
-// uniform on the sphere (Archimedes' hat-box theorem). The trig is core::dm
-// (DR-02); the sqrt argument is floored at zero for the cos(phi) = +-1 edges.
-// Deterministic from the seeded stream, so the draw replays and survives a
-// snapshot. There is no rejection sampling and no fallback path: the hat-box
-// draw is total as written, and the only guard is the sqrt argument floored
-// at zero for the cos(phi) = +-1 edges (above).
-sim::Vec3 draw_unit_direction(core::Pcg32& rng) noexcept {
-    const double theta = core::dm::kTwoPi * rng.next_double(0.0, 1.0);
-    const double cos_phi = 1.0 - 2.0 * rng.next_double(0.0, 1.0);
-    const double sin_sq = 1.0 - cos_phi * cos_phi;
-    const double sin_phi = std::sqrt(sin_sq > 0.0 ? sin_sq : 0.0);
-    return {sin_phi * core::dm::cos(theta), sin_phi * core::dm::sin(theta), cos_phi};
-}
-
 // The gravity-compensation term, shared by the ProNav, midcourse and
 // fixed-point laws so all three honour the flag identically (review warning
 // 4): the acceleration that cancels the component of gravity perpendicular to
@@ -478,25 +461,13 @@ void GuidanceSystem::step(sim::World& world) {
                         cmd = pronav_accel(gd, *sk, b.s.velocity, down);  // Terminal
                     } else {
                         midcourse_mode = true;
-                        // Midcourse entry: draw the drift direction once —
-                        // the one new RNG use in P2, deterministic from the
-                        // munition's stream and snapshot-safe (stored). The
-                        // "not yet drawn" test is "all components zero": a
-                        // drawn direction is a unit vector, never all zero.
-                        // TODO(P3, owner decision): the draw is taken here even
-                        // when inertial_drift is 0 and before any aim point
-                        // exists, and its place in the stream depends on when
-                        // the track is first absent. Drawing it at spawn would
-                        // fix the stream order before P3's track noise shares
-                        // the stream; deferred so the P2 diff stays focused.
-                        const bool drawn = g.drift_direction.x != 0.0 ||
-                                           g.drift_direction.y != 0.0 || g.drift_direction.z != 0.0;
-                        if (!drawn) {
-                            g.drift_direction = draw_unit_direction(b.rng);
-                        }
-                        // Steer toward the aim point only once support has
-                        // provided one; until then the round holds. The
-                        // has_aim sentinel above is the same test; reuse it.
+                        // The drift direction is drawn at spawn (owner decision,
+                        // W09 P3 — see munition_system.cpp and the drift_direction
+                        // field comment), so the midcourse entry no longer draws;
+                        // it just uses the stored value. Steer toward the aim point
+                        // only once support has provided one; until then the round
+                        // holds. The has_aim sentinel above is the same test; reuse
+                        // it.
                         if (has_aim) {
                             const std::int64_t since =
                                 static_cast<std::int64_t>(now) -
