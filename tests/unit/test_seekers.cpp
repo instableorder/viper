@@ -257,6 +257,14 @@ VIPER_TEST("seekers: a target in view is acquired immediately, range and closing
     SeekWorld w(*f.lib);
     const std::uint16_t type = type_of(*f.lib, "sk_acquire");
 
+    // Spawn with nothing in view and let the world advance first: the spawn
+    // stamped the Search entry at tick 0, so a transition now lands on a
+    // later tick and the timer check below cannot pass on the spawn's stamp
+    // (the review's W1: a tick-0 transition proved nothing).
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.run(0.02);  // 8 ticks, two seeker updates: still Search
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+
     // The seeker at 1000 m, the target 1000 m further east, showing its tail
     // (nose away from the seeker): the strongest aspect.
     const sim::Vec3 mun_ecef = w.site.at(1000.0);
@@ -265,13 +273,16 @@ VIPER_TEST("seekers: a target in view is acquired immediately, range and closing
     const sim::Entity t = w.target(tgt_ecef, look, 25.0);
     const sim::SimId tid = w.world->ecs().sim_id(t);
 
-    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0, tid);
-    // One step: the Systems group is due at tick 0 and runs before Physics.
+    // One step: the Systems group is due at tick 8 and runs before Physics.
     const sim::Tick t0 = w.world->tick();
+    CHECK(t0 != 0);  // the transition is not on the spawn tick
     w.world->step();
     const wp::MunitionSeeker& sk = w.seeker(id);
     CHECK(sk.state == wp::seeker_state::kTrack);
-    CHECK(sk.state_since_tick == static_cast<std::uint32_t>(t0));  // the timer contract
+    // The timer contract: the seeker stamped the tick of the change, not the
+    // spawn's (a missing stamp would leave the spawn's tick-0 behind).
+    CHECK(sk.state_since_tick == static_cast<std::uint32_t>(t0));
+    CHECK(sk.state_since_tick != 0);
     CHECK(sk.target == tid);
     CHECK(sk.loss_cause == wp::loss_cause::kNone);
     // los = axis, on the target.
@@ -474,6 +485,10 @@ VIPER_TEST("seekers: the head turns at no more than track_rate_limit and converg
     CHECK(std::abs(sim::norm(sk.los_rate) - 0.5) < 1e-6);
     // los_rate is perpendicular to los (a rotation rate).
     CHECK(std::abs(sim::dot(sk.los_rate, sk.los)) < 1e-12);
+    // The sign (the review's W2): rotating los by los_rate moves it toward
+    // the target — the direction guidance's ProNav steers on (los_rate x los).
+    // A flipped sign would steer every round away from its target.
+    CHECK(sim::dot(sim::cross(sk.los_rate, sk.los), want - sk.los) > 0.0);
     // Still short of the target: the head is en route.
     CHECK(angle_between(sk.los, want) > 0.03);
 
@@ -518,6 +533,18 @@ VIPER_TEST("seekers: the head stops at gimbal_limit from the body axis") {
     CHECK(std::abs(sim::norm(sk.los_rate) - 1.0) < 1e-6);
     // And the target is still well off the axis (the head cannot reach it).
     CHECK(angle_between(sk.los, want) > 0.4);
+
+    // The clamp is measured from the body axis, not from the head's previous
+    // direction (the review's W6): further updates keep the axis on the cone
+    // edge, 0.01 rad from the body. A head-referenced clamp would creep
+    // 0.01 rad per update (0.02, 0.03 ... rad from the body). Four ticks per
+    // check: one seeker update per block.
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            w.world->step();
+        }
+        CHECK(std::abs(angle_between(w.seeker(id).axis, body) - 0.01) < 1e-9);
+    }
     (void)mun_ecef;
 }
 
@@ -536,10 +563,14 @@ VIPER_TEST("seekers: a target leaving the field of view loses it Off (kFov), for
     CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
 
     // Break it hard across the nose: 0.61 rad off the boresight, outside the
-    // 0.5 rad cone (and still lockable — the loss must be the fov, not the
-    // signal: the fov gate is checked before the signal).
+    // 0.5 rad cone — and cool it below the sensitivity at the same time, so
+    // the cause pins the recorded gate order (masked -> fov -> signal, worker
+    // report 112): the fov gate is checked before the signal gate. A
+    // signal-first seeker would lose it kSignal instead of kFov.
     wd::Kinematics& tk = w.world->ecs().get<wd::Kinematics>(t);
     tk.ecef = mun_ecef + w.site.ned.east * 1000.0 + w.site.ned.north * 700.0;
+    wd::Signature& tsig = w.world->ecs().get<wd::Signature>(t);
+    tsig.heat = 0.0005;  // signal ~1e-10 at 1220 m, below the 1e-9 sensitivity
     const bool lost = w.step_until([&](sim::Tick tick) {
         return w.seeker(id).state == wp::seeker_state::kOff &&
                w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
@@ -650,10 +681,11 @@ VIPER_TEST("seekers: terrain masking loses the lock Off (kMasked), and blocks ac
 }
 
 // 13. The wiring: the seekers write at 100 Hz (Systems) and guidance reads
-// in the same tick (Physics runs after Systems). One step from spawn: the
-// seeker is in Track and the guidance phase is already Terminal, commanding
-// on the track the seekers wrote this tick. Also pins the registration: the
-// system is in the Systems group under the plan's name.
+// in the same tick (Physics runs after Systems). The target comes in view
+// after the world has advanced: at the acquisition step the seeker is in
+// Track and the guidance phase is already Terminal, commanding on the track
+// the seekers wrote this tick. Also pins the registration: the system is in
+// the Systems group under the plan's name.
 VIPER_TEST("seekers: the track reaches guidance in the same tick (Systems before Physics)") {
     const Fixture f("sk_wire", seeker_edits());
     SeekWorld w(*f.lib, /*dynamics=*/true);
@@ -664,19 +696,32 @@ VIPER_TEST("seekers: the track reaches guidance in the same tick (Systems before
     CHECK(registered);
 
     const std::uint16_t type = type_of(*f.lib, "sk_wire");
-    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+
+    // Spawn with nothing in view and advance first (as the acquisition test):
+    // the transition lands off the spawn tick, so the stamp below is the
+    // seeker's, not the spawn's (the review's W1).
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.run(0.02);  // 8 ticks: the seekers hold Search, guidance holds
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+
     // Off the boresight, so the command is non-zero once the law runs.
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
     const sim::Vec3 tgt = mun_ecef + w.site.ned.east * 1000.0 + w.site.ned.north * 40.0;
     w.target(tgt, sim::normalized(tgt - mun_ecef), 25.0);
-    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
 
     const sim::Tick t0 = w.world->tick();
+    CHECK(t0 != 0);  // the transition is not on the spawn tick
     w.world->step();
     CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
     CHECK(w.seeker(id).state_since_tick == static_cast<std::uint32_t>(t0));
+    CHECK(w.seeker(id).state_since_tick != 0);
     const wp::MunitionGuidance& g = w.get<wp::MunitionGuidance>(id);
     CHECK(g.phase == wp::guidance_phase::kTerminal);
     CHECK(sim::norm(g.accel_command) > 0.0);  // ProNav on the fresh track
+    // The sign, end to end (the review's W2): the target is north of the
+    // boresight, so the command points north. A flipped los_rate sign would
+    // steer the round away from it and put the command south.
+    CHECK(sim::dot(g.accel_command, w.site.ned.north) > 0.0);
 }
 
 // 14. The C1 resolution, end to end: a real seeker that loses goes Off and
@@ -846,6 +891,10 @@ VIPER_TEST("seekers: a stale Track demotes to Search; a zero axis resolves to bo
 
     // A: hand-built Track, no target, nothing in view: demoted to Search.
     const sim::SimId id_a = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    // Advance first: the spawn stamped the Search entry at tick 0, so the
+    // demotion stamps its own, later tick and the check below cannot pass on
+    // the spawn's (the review's W1).
+    w.run(0.02);  // 8 ticks
     wp::MunitionSeeker& ska = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id_a));
     ska.state = wp::seeker_state::kTrack;
     ska.target = sim::SimId{};
@@ -854,6 +903,7 @@ VIPER_TEST("seekers: a stale Track demotes to Search; a zero axis resolves to bo
                w.seeker(id_a).state_since_tick == static_cast<std::uint32_t>(tick);
     });
     CHECK(demoted);
+    CHECK(w.seeker(id_a).state_since_tick != 0);  // the demotion's stamp
     CHECK(sim::norm(w.seeker(id_a).los - w.site.ned.east) < 1e-12);  // the head holds
 
     // B: the axis zeroed (a MunitionSeeker built by hand): it resolves to the
