@@ -106,6 +106,9 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
         case LaunchKind::Rail: break;
     }
 
+    // A diagnostic, not a guard: it reads the inertial velocity, so a round
+    // at rest in strong wind is not warned about, though its flight is still
+    // wrong (the thrust follows the air velocity).
     if (def.motor.burn_time > 0.0 && sim::norm(velocity) < 1.0) {
         VIPER_LOG_WARN("weapons",
                        "munition type {} starts in Boost at {} m/s: thrust follows the air "

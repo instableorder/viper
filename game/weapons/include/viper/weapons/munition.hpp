@@ -102,8 +102,11 @@ static_assert(sizeof(PointMass) == 16 * sizeof(double),
 // (no heat, no radar return). W09/W11/W12 set kFuzed and kLostTarget through
 // it: writing phase = kDead directly leaves dead_tick at 0, so the dynamics
 // system destroys the body on its next step, and the body keeps its heat and
-// RCS. The kinematics of a dead body keep the impact position and velocity
-// (effects and the scenario runner read them) and have zero acceleration.
+// RCS. When the dynamics system ends a flight, the body's kinematics keep
+// the impact position and velocity (effects and the scenario runner read
+// them) and get zero acceleration. end_flight does not take the kinematics,
+// so a caller that ends a flight itself (W09/W11) must zero the acceleration
+// until that is settled.
 void end_flight(MunitionBody& b, world::Signature& sig, std::uint8_t reason,
                 sim::Tick now) noexcept;
 

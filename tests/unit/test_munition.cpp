@@ -944,6 +944,10 @@ VIPER_TEST("munition system: end reason Slow below min_speed after burnout, not 
     CHECK(h.body(hid).end_reason == wp::end_reason::kNone);
     CHECK(h.run_to_death(hid, 10.0));
     CHECK(h.body(hid).end_reason == wp::end_reason::kSlow);
+    // The pin depends on accumulated age: the step at tick 1999 is the
+    // 2000th addition of 0.0025, which sums to 5.000000000000082 >= the
+    // 5.0 s burn. Deterministic in IEEE doubles, but the pin is sensitive
+    // to that accumulation.
     CHECK(h.body(hid).dead_tick == 2000);
 }
 
