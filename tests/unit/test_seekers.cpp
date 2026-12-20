@@ -1085,14 +1085,22 @@ VIPER_TEST("seekers: a Session-launched round acquires (the Session wires the se
 
     // The target: created far above the jet; the test moves it into the
     // round's view after the launch (below), before any seeker update runs.
+    // The component references are scoped to the writes before the launch
+    // step and re-fetched after it (review 115 m5): the launch creates
+    // entities of other archetypes and a step may move chunk storage, so no
+    // reference is held across it (test 1 re-fetches for the same reason).
+    // The designation is written before the step and never read after it,
+    // so its pointer needs no re-fetch.
     const sim::Entity t = world.ecs().create<wd::Kinematics, wd::Signature>();
-    wd::Kinematics& tk = world.ecs().get<wd::Kinematics>(t);
-    wd::Signature& ts = world.ecs().get<wd::Signature>(t);
-    tk.ecef = world.ecs().get<wd::Kinematics>(jet).ecef + sim::Vec3{0.0, 0.0, 50000.0};
-    ts.heat = 25.0;
-    ts.heat_aspect = {0.2, 0.6, 1.0};
-    ts.category = wd::category::kAir;  // the KESTREL mask admits Air
-    ts.side = 2;
+    {
+        wd::Kinematics& tk = world.ecs().get<wd::Kinematics>(t);
+        wd::Signature& ts = world.ecs().get<wd::Signature>(t);
+        tk.ecef = world.ecs().get<wd::Kinematics>(jet).ecef + sim::Vec3{0.0, 0.0, 50000.0};
+        ts.heat = 25.0;
+        ts.heat_aspect = {0.2, 0.6, 1.0};
+        ts.category = wd::category::kAir;  // the KESTREL mask admits Air
+        ts.side = 2;
+    }
     des->kind = world::designation::kTrack;
     des->target = world.ecs().sim_id(t);
 
@@ -1103,12 +1111,14 @@ VIPER_TEST("seekers: a Session-launched round acquires (the Session wires the se
     CHECK(world.submit({world.tick(), fl::command::kRelease, 0, 1.0}));
     world.step();
 
-    // The round: move the designated target a few metres ahead on its
-    // velocity — inside the kestrel's few-metre lock range, and on its body
-    // axis (rail launch, eject_speed 0: the velocity IS the body axis), so
-    // the seeker locks at its first update — the first Systems tick after the
-    // launch, by which time the round has flown a couple of metres, still
-    // inside the range.
+    // The round: move the designated target 3 m ahead on its velocity — and
+    // on its body axis (rail launch, eject_speed 0: the velocity IS the body
+    // axis), so the seeker locks at its first update. The margin figures
+    // (review 115 m4, measured): the launch step plus the ticks until the
+    // Systems group is due leave the round ~1.5 m from the target at that
+    // update — tail aspect at heat 25, signal ~11, orders of magnitude above
+    // the definition's sensitivity, so the lock does not depend on the
+    // placement being exact.
     sim::Entity round{};
     world.ecs().each<wp::MunitionBody, wp::MunitionSeeker>(
         [&](sim::Entity e, wp::MunitionBody&, wp::MunitionSeeker&) { round = e; });
@@ -1118,6 +1128,7 @@ VIPER_TEST("seekers: a Session-launched round acquires (the Session wires the se
     }
     const wp::MunitionBody& rb = world.ecs().get<wp::MunitionBody>(round);
     const sim::Vec3 axis = sim::normalized(rb.s.velocity);
+    wd::Kinematics& tk = world.ecs().get<wd::Kinematics>(t);  // re-fetched after the step
     tk.ecef = rb.s.ecef + axis * 3.0;
     tk.attitude = Site{}.attitude(axis);  // nose away from the round: tail aspect
 
