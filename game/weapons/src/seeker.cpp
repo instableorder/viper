@@ -334,9 +334,12 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
         want = rel * (1.0 / range);
         signal = best_signal;
         // Search -> Track, immediately (plan step 3). The timer contract: the
-        // tick of the change.
+        // tick of the change. The loss cause clears with the entry: it is
+        // kNone while the seeker holds a track (guidance.hpp), and W10b's
+        // Memory -> Track re-acquisition must clear it there too.
         sk.state = seeker_state::kTrack;
         sk.state_since_tick = static_cast<std::uint32_t>(now);
+        sk.loss_cause = loss_cause::kNone;
         sk.target = c.id;
     }
 
