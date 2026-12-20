@@ -774,9 +774,11 @@ VIPER_TEST("fm: station_state gives the station's ECEF position and velocity") {
     CHECK(sim::norm(f.jet.station_state(9).position) == 0.0);
 }
 
-// W06: station_state against no copy of its own formula: the velocity is the
-// derivative of the position, an underwing station is checked as well as a
-// tip, and the distance between the tips does not depend on where the CG is.
+// W06: station_state against no copy of its own formula. Proved: the velocity
+// is the derivative of the position, the stations' y values, that z is carried,
+// that the rotation term is there and large, and that the CG shift is applied
+// in the direction fm's mass model gives. Not proved: the Earth-rate term
+// (about 0.3 mm/s at this rate, far below the tolerances below).
 VIPER_TEST("fm: station_state velocity is the derivative of its position (finite difference)") {
     using fm::Store;
     Flight f;
@@ -794,24 +796,46 @@ VIPER_TEST("fm: station_state velocity is the derivative of its position (finite
     }
     CHECK(std::abs(f.jet.state().omega.x) > 1.0);  // rolling hard: the rotation term is large
     const double dt = fm::F16::kStep;
+    const auto& data = f.jet.data();
     for (std::size_t k : {0u, 1u, 3u, 8u}) {
         const fm::F16::StationState a = f.jet.station_state(k);
+        const sim::Vec3 v_jet = f.jet.state().velocity;  // before the step
         f.step();
         const fm::F16::StationState b = f.jet.station_state(k);
         const sim::Vec3 numeric = (b.position - a.position) * (1.0 / dt);
         const sim::Vec3 mean = (a.velocity + b.velocity) * 0.5;
         // Trapezoid error is O(w^2 r dt^2) and O(jerk dt^2): far below 5 cm/s.
         CHECK(sim::norm(numeric - mean) < 0.05);
-        CHECK(sim::norm(a.velocity - f.jet.state().velocity) > 0.0);
+        // The rotation term is there and large: rolling above 1 rad/s with
+        // arms of metres, w x r is metres per second, not centimetres.
+        CHECK(sim::norm(a.velocity - v_jet) > 1.0);
     }
-    // The underwing station sits below the plane of the tips: z is used.
+    // The underwing station sits below the plane of the tips: z is carried
+    // exactly (the CG shift moves x and y only). Pins the convention the W18
+    // cz follow-up will change.
     const sim::Vec3 under = f.jet.station_state(1).position - f.jet.state().position;
     const sim::Vec3 under_body = sim::rotate(sim::conjugate(f.jet.state().attitude), under);
-    CHECK(under_body.z > 0.3);  // below the reference point, body z down (z_wing 0.45 m)
-    // Tip to tip: 2 y_tip whatever the attitude, the loadout or the CG.
+    CHECK(std::abs(under_body.z - data.stores.station[1].z) < 1e-8);
+    // The CG shift is applied, in the direction the mass model gives: this
+    // loadout is left-heavy (the tank inboard left outweighs the two pods),
+    // so the right tip sits farther from the state point than its own y and
+    // the left tip nearer. mass_properties is fm's mass model, not the arm
+    // formula, so this does not copy the implementation.
+    const fm::MassProperties m = fm::mass_properties(data.mass, data.aero->geometry(), f.jet.fuel(),
+                                                     data.stores, f.jet.stores());
+    CHECK(m.cg_right < -0.01);
+    const sim::Vec3 d_right = sim::rotate(sim::conjugate(f.jet.state().attitude),
+                                          f.jet.station_state(8).position - f.jet.state().position);
+    const sim::Vec3 d_left = sim::rotate(sim::conjugate(f.jet.state().attitude),
+                                         f.jet.station_state(0).position - f.jet.state().position);
+    CHECK(d_right.y > data.stores.station[8].y + 0.01);
+    CHECK(std::abs(d_left.y) < std::abs(data.stores.station[0].y) - 0.01);
+    // Tip to tip: 2 y_tip whatever the attitude, the loadout or the CG. The
+    // positions are ECEF coordinates of some 4.6e6 m, where one ulp is about
+    // 1e-9 m, so 1e-8 leaves the last bits room to differ across platforms.
     const double span =
         sim::norm(f.jet.station_state(0).position - f.jet.station_state(8).position);
-    CHECK(std::abs(span - 2.0 * f.jet.data().stores.station[8].y) < 1e-9);
+    CHECK(std::abs(span - 2.0 * data.stores.station[8].y) < 1e-8);
 }
 
 // W06: the store data names the weapon a store launches (text only: fm does

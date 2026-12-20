@@ -77,6 +77,8 @@ private:
     // Stores control (W06). A press or a ripple tick releases one store when
     // the rule allows; each refusal is written to StoresControl::last_refusal.
     // Spawns the munition after the ECS loop (an entity is created).
+    // `total`: the stores in this press (the ripple size; 0 on a ripple tick)
+    // — written to the ripple fields only when the first store leaves.
     // Returns true if a store left.
     bool release(sim::World& world, bool ripple_step, std::uint32_t total);
     void master_arm(sim::World& world, bool armed);

@@ -107,9 +107,9 @@ inline constexpr sim::CommandType kMasterArm =
 inline constexpr sim::CommandType kSelectStation = sim::kFirstGameCommand + 19;
 // value 1 = trigger pressed, 0 = released (ends the rest of a ripple);
 // target = stores in this press (0 or 1: one; at most 9: a ripple). A ripple
-// needs the trigger held: value 0 ends it after the stores already out, and
-// a new press during one restarts it (its first store must pass the interlocks,
-// including the minimum interval since the last release).
+// needs the trigger held: value 0 ends it after the stores already out; a new
+// press during one restarts it if its first store passes the interlocks (the
+// minimum interval since the last release included) and ends it if refused.
 inline constexpr sim::CommandType kRelease = sim::kFirstGameCommand + 20;
 }  // namespace command
 

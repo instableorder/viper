@@ -218,9 +218,11 @@ bool same(const Observed& a, const Observed& b) {
 }
 
 // Presses the trigger and checks the answer `reason` and that nothing changed.
-void refused(Rig& r, std::uint8_t reason, const char* what) {
+// `count` is what the press asks the ripple to carry (kRelease's target): a
+// refused ripple press must change no more than a refused single press.
+void refused(Rig& r, std::uint8_t reason, const char* what, std::uint32_t count = 0) {
     const Observed before = observe(r);
-    r.send(fl::command::kRelease, 0, 1.0);
+    r.send(fl::command::kRelease, count, 1.0);
     r.run(1);
     const bool ok = r.view().refusal == reason && same(before, observe(r));
     if (!ok) {
@@ -241,7 +243,7 @@ VIPER_TEST("stores: each refusal gives its reason and changes nothing") {
         r.send(fl::command::kSelectStation, 0, 0.0);
         r.run(1);
         CHECK(!r.view().master_arm && r.view().selected_station == 0);
-        refused(r, fl::refusal::kSafe, "safe");
+        refused(r, fl::refusal::kSafe, "safe", 4);
         // ... and armed with the same selection it goes: the refusal was the arm.
         r.send(fl::command::kMasterArm, 0, 1.0);
         r.send(fl::command::kRelease, 0, 1.0);
@@ -261,7 +263,7 @@ VIPER_TEST("stores: each refusal gives its reason and changes nothing") {
         Rig r(tips(Store::kMerlin));
         arm_and_select(r, 2);
         r.run(1);
-        refused(r, fl::refusal::kEmpty, "empty");
+        refused(r, fl::refusal::kEmpty, "empty", 4);
     }
     // Weight on wheels: on the runway with the stores loaded.
     {
@@ -600,6 +602,23 @@ VIPER_TEST("stores: a new press during a ripple is refused too soon and ends the
     CHECK(r.view().refusal == fl::refusal::kTooSoon);
     r.run(sim::Tick{4} * fl::kRippleTicks);
     CHECK(loaded_count(r.stores()) == 3);  // one went, the ripple is over
+}
+
+VIPER_TEST("stores: a new press past the minimum interval restarts the ripple") {
+    Rig r(four(Store::kMerlin));
+    arm_and_select(r, 0);
+    const sim::Tick t0 = r.world.tick();
+    r.send(fl::command::kRelease, 4, 1.0);
+    r.run(1);  // the first is out
+    // 85 ticks after the press: past the 80-tick minimum interval, before the
+    // next ripple store is due. The press restarts the ripple with three more.
+    r.world.run_until(t0 + 85);
+    r.send(fl::command::kRelease, 3, 1.0);
+    r.run(1);
+    CHECK(r.view().refusal == fl::refusal::kNone);
+    r.world.run_until(t0 + 400);  // the restarted ripple runs to the end
+    CHECK(loaded_count(r.stores()) == 0);
+    CHECK(r.munition_count() == 4);
 }
 
 VIPER_TEST("stores: letting go of the trigger ends the ripple") {
