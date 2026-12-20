@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace viper::weapons {
@@ -84,7 +85,9 @@ inline constexpr std::uint8_t kSignal = 3;
 // loop); Track does not re-check them — it never switches. `dir` and
 // `signal` are meaningful only on kOk.
 struct Evaluation {
-    std::uint8_t gate = gate::kOk;
+    // Named `result`, not `gate`: the member and the `namespace gate` that
+    // holds the values share the name otherwise (review 115 m6).
+    std::uint8_t result = gate::kOk;
     sim::Vec3 dir{};      // unit, munition -> candidate
     double signal = 0.0;  // the candidate's IR signal at its real range
 };
@@ -96,7 +99,7 @@ Evaluation evaluate_candidate(const Candidate& c, const sim::Vec3& origin, const
     const sim::Vec3 rel = c.pos - origin;
     const double range = sim::norm(rel);
     if (!(range > kMinRange)) {
-        ev.gate = gate::kSignal;  // co-located: no direction, no signal
+        ev.result = gate::kSignal;  // co-located: no direction, no signal
         return ev;
     }
     ev.dir = rel * (1.0 / range);
@@ -108,15 +111,15 @@ Evaluation evaluate_candidate(const Candidate& c, const sim::Vec3& origin, const
     if (want_cause) {
         // Track: the recorded cause order — terrain, then FOV, then signal.
         if (!env.line_of_sight(origin, c.pos)) {
-            ev.gate = gate::kMasked;
+            ev.result = gate::kMasked;
             return ev;
         }
         if (!in_fov) {
-            ev.gate = gate::kFov;
+            ev.result = gate::kFov;
             return ev;
         }
         if (!lockable) {
-            ev.gate = gate::kSignal;  // not lockable: strictly above the sensitivity
+            ev.result = gate::kSignal;  // not lockable: strictly above the sensitivity
             return ev;
         }
         return ev;
@@ -124,15 +127,15 @@ Evaluation evaluate_candidate(const Candidate& c, const sim::Vec3& origin, const
     // Search: only kOk is observable, so the cheap gates run first and the
     // raycast last (review 115 W-A) — identical outcomes, LOS is pure.
     if (!in_fov) {
-        ev.gate = gate::kFov;
+        ev.result = gate::kFov;
         return ev;
     }
     if (!lockable) {
-        ev.gate = gate::kSignal;
+        ev.result = gate::kSignal;
         return ev;
     }
     if (!env.line_of_sight(origin, c.pos)) {
-        ev.gate = gate::kMasked;
+        ev.result = gate::kMasked;
         return ev;
     }
     return ev;
@@ -322,15 +325,15 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
         }
         const Evaluation ev =
             evaluate_candidate(*tc, origin, head, fov, sensitivity, env, /*want_cause=*/true);
-        if (ev.gate == gate::kFov) {
+        if (ev.result == gate::kFov) {
             lose(sk, loss_cause::kFov, now);
             return;
         }
-        if (ev.gate == gate::kMasked) {
+        if (ev.result == gate::kMasked) {
             lose(sk, loss_cause::kMasked, now);
             return;
         }
-        if (ev.gate != gate::kOk) {  // co-located, or not lockable (kOk cannot reach here)
+        if (ev.result != gate::kOk) {  // co-located, or not lockable (kOk cannot reach here)
             lose(sk, loss_cause::kSignal, now);
             return;
         }
@@ -367,7 +370,7 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
             }
             const Evaluation ev =
                 evaluate_candidate(c, origin, head, fov, sensitivity, env, /*want_cause=*/false);
-            if (ev.gate == gate::kOk && (!found || ev.signal > best_signal)) {
+            if (ev.result == gate::kOk && (!found || ev.signal > best_signal)) {
                 found = true;
                 best_signal = ev.signal;
                 best = i;
