@@ -119,7 +119,7 @@ the table files can be shared, not `weapon.csv`.
 
 Edit the files and restart. The console command `weapons.reload` (viper and
 viper_headless) rebuilds the weapon library from this directory and prints the
-number of weapons and the library fingerprint, or the loader error naming file
-and key. It never changes a running world, because that would break replay; a
+number of weapons and the library fingerprint, or the loader error (it names the
+file, and the key where the defect is in a row). It never changes a running world, because that would break replay; a
 scenario that uses the library must be restarted to pick up the new numbers
 (no scenario holds a library yet, so the command only reports).
