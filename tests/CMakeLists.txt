@@ -24,9 +24,10 @@ add_executable(viper_unit_tests
   unit/test_terrain_backdrop.cpp
   unit/test_tick.cpp
   unit/test_vehicle.cpp
+  unit/test_weapons.cpp
   unit/test_world.cpp)
 target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::asset viper::input
-  viper::session viper::sensors viper::targets viper::flight viper::avionics viper::fight viper::hud viper::displays viper::testbed viper::platform viper::audio viper::sound)
+  viper::session viper::sensors viper::weapons viper::targets viper::flight viper::avionics viper::fight viper::hud viper::displays viper::testbed viper::platform viper::audio viper::sound)
 target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data"
   VIPER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 viper_target(viper_unit_tests)
@@ -190,3 +191,18 @@ add_test(NAME headless_sound_demo
 add_test(NAME headless_flight_sound
   COMMAND viper_headless --world flight --no-terrain --seconds 5
           --sound-out ${CMAKE_BINARY_DIR}/flight-sound.wav)
+
+# weapons.reload through the headless console (the command is app code, so the
+# unit tests cannot reach it). The windowed viper has a copy of the same
+# handler and is not run here: it needs a display.
+add_test(NAME headless_weapons_reload
+  COMMAND viper_headless --ticks 2 --data ${PROJECT_SOURCE_DIR}/data
+          --console-script ${PROJECT_SOURCE_DIR}/tests/headless/weapons_reload.script)
+set_tests_properties(headless_weapons_reload PROPERTIES
+  PASS_REGULAR_EXPRESSION "weapons\\.reload: [0-9]+ weapons, fingerprint [0-9a-f]+")
+# A data directory without weapons/: the reload reports the failure, naming the path.
+add_test(NAME headless_weapons_reload_missing_dir
+  COMMAND viper_headless --ticks 2 --data ${CMAKE_BINARY_DIR}
+          --console-script ${PROJECT_SOURCE_DIR}/tests/headless/weapons_reload.script)
+set_tests_properties(headless_weapons_reload_missing_dir PROPERTIES
+  PASS_REGULAR_EXPRESSION "weapons\\.reload failed: [^\n]*weapons")

@@ -31,8 +31,7 @@ KESTREL and MERLIN already exist as carried stores in the flight model
 
 ## Format
 
-The definition format is filled in when the first weapon definitions land;
-this skeleton fixes only what every file must already obey:
+Every file must obey:
 
 * plain text, one row per parameter: `key,value,unit,page,status,basis`,
   the same shape as the flight-model CSVs;
@@ -45,3 +44,87 @@ this skeleton fixes only what every file must already obey:
 CI (`tools/ci/check_fm_provenance.py data/weapons`, test
 `weapons_provenance`) enforces these rules on every CSV under this
 directory.
+
+## Definition files
+
+One directory per codename (lowercase: `data/weapons/kestrel/`). The loader
+is `game/weapons` (`weapons::load_weapon_params`). It is strict: a missing
+key, an unknown key, an unknown kind word, a non-ascending table axis or a
+non-finite value is an error naming the file and the key.
+
+| File | Content |
+|---|---|
+| `weapon.csv` | `key,value,unit,page,status,basis`: every scalar and the kind selectors |
+| `cd0_on.csv`, `cd0_off.csv`, `induced_k.csv`, `cl_max.csv` | tables over Mach: first column `mach`, then `value` and the provenance columns |
+| `thrust.csv` | thrust (N) over time since ignition (s); an unpowered body has one row `0,0` |
+| `loft.csv` | optional: climb angle (rad) over range to go (m) |
+
+Table files have one key column before `value`, break points strictly
+ascending, as `data/fm` tables.
+
+`weapon.csv` keys (all required): `mass_launch`, `mass_burnout`,
+`reference_area`, `n_max`, `alpha_max`, `alpha_max_burning`, `cl_alpha`,
+`autopilot_tau`, `accel_rate_limit`, `exit_area`, `recovery_drag_gain`,
+`recovery_drag_time`, `burn_time`, `thrust_vectoring`, `nav_gain`,
+`unlock_time`, `g_ramp_time`, `gravity_compensation`, `target_accel_term`,
+`support_interval`, `inertial_drift`, `track_noise`, `field_of_view`,
+`gimbal_limit`, `track_rate_limit`, `track_tau`, `memory_time`,
+`reacquire_time`, `activation_range`, `search_half_angle`, `search_time`,
+`run_time`, `ir_sensitivity`, `ir_atmosphere_loss`,
+`ir_ground_clutter_<surface>` (surface: `unknown`, `water`, `bare`,
+`vegetation`, `urban`, `paved`, `snow`), `ir_sun_strength`,
+`ir_sun_half_angle`, `radar_reference_range`, `radar_reference_rcs`,
+`radar_notch_speed`, `radar_gimbal_limit`, `radar_filter_without_clutter`,
+`radar_multipath_height`, `decoy_resistance`, `rise_gate`,
+`separation_gate`, `target_categories`, `arm_time`, `arm_distance`,
+`trigger_radius`, `delay_gain`, `damage_radius`, `damage_at_centre`,
+`hardness_factor_0..3`, `category_factor_0..3`, `max_flight_time`,
+`min_speed`, `self_destruct_after_loss`, `max_off_boresight`,
+`eject_speed`, plus the five kind selectors below.
+
+`max_off_boresight` is how far from the nose a cue may be and still be
+followed before launch; the head is slaved to it, so it must not exceed the
+seeker's `gimbal_limit` (the head cannot point further). The loader does not
+enforce the relation yet; the unit test checks it for the shipped weapons.
+
+Flags (`thrust_vectoring`, `gravity_compensation`, `target_accel_term`,
+`radar_filter_without_clutter`) have value 0 or 1. `target_categories` is
+an integer 0..15, a bit mask over the `world::category` values (bit 0 air,
+1 ground, 2 decoy, 3 munition).
+
+`hardness_factor_i` multiplies the damage against a target of hardness
+class i (0 soft, 1 medium, 2 hard, 3 very hard); `category_factor_i`
+multiplies it against a target of category i in `world::category` order
+(0 air, 1 ground, 2 decoy, 3 munition). The fuze applies both
+(`docs/plans/W11-fuze-and-damage.md`).
+
+### Kind selectors
+
+A selector is a row with `value` 0 and the lowercase word in the `unit`
+column, e.g. `seeker,0,infrared,,tuning,invented for Viper`.
+
+| Key | Accepted words |
+|---|---|
+| `propulsion` | `none`, `rocket` |
+| `guidance` | `none`, `pronav`, `midcourse_pronav`, `fixed_point`, `laser_home` |
+| `seeker` | `none`, `infrared`, `radar_active`, `radar_semi_active`, `anti_radiation`, `laser`, `imaging_infrared` |
+| `fuze` | `impact`, `proximity` |
+| `launch` | `rail`, `eject`, `ground_tube` |
+
+### Shared tables
+
+A table may come from another codename: add a row `<table>_from` with
+value 0 and the codename in the `unit` column
+(`cd0_on_from,0,gravel_medium,,tuning,invented for Viper`) and leave out
+the local `<table>.csv` (having both is an error). The file read is
+`data/weapons/<codename>/<table>.csv`; sharing does not chain, and only
+the table files can be shared, not `weapon.csv`.
+
+## Live tuning
+
+Edit the files and restart. The console command `weapons.reload` (viper and
+viper_headless) rebuilds the weapon library from this directory and prints the
+number of weapons and the library fingerprint, or the loader error (it names the
+file, and the key where the defect is in a row). It never changes a running world, because that would break replay; a
+scenario that uses the library must be restarted to pick up the new numbers
+(no scenario holds a library yet, so the command only reports).

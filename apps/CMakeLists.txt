@@ -1,6 +1,6 @@
 add_executable(viper_headless headless/main.cpp)
 target_link_libraries(viper_headless PRIVATE viper::testbed viper::session viper::flight viper::platform
-  viper::terrain viper::audio viper::sound)
+  viper::terrain viper::audio viper::sound viper::weapons)
 target_compile_definitions(viper_headless PRIVATE VIPER_SOURCE_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
 viper_target(viper_headless)
 
@@ -8,7 +8,7 @@ if(VIPER_WITH_WINDOW)
   add_executable(viper viper/main.cpp viper/binding_screen.cpp viper/opentrack.cpp viper/sound_panel.cpp
     viper/view.cpp viper/model_viewer.cpp)
   target_link_libraries(viper PRIVATE viper::testbed viper::session viper::flight viper::fight viper::input_sdl viper::platform
-    viper::render viper::asset viper::hud viper::displays viper::terrain viper::xr viper::ui viper::audio_sdl viper::sound)
+    viper::render viper::asset viper::hud viper::displays viper::terrain viper::xr viper::ui viper::audio_sdl viper::sound viper::weapons)
   if(WIN32)
     target_link_libraries(viper PRIVATE ws2_32)
   endif()
