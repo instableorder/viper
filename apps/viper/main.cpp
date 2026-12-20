@@ -932,6 +932,9 @@ int main(int argc, char** argv) {
     // The newest tick whose events the render side has handled (guarded by the
     // mutex like the buffers).
     sim::Tick events_seen = 0;
+    // The last refusal the render side logged (render thread only): log the
+    // refusal when it changes to non-zero.
+    std::uint8_t last_refusal = 0;
     const auto reset_views = [&] {
         if (game) {
             combat->clear_events();  // after a load or restart: nothing pending is true any more
@@ -1573,8 +1576,9 @@ int main(int argc, char** argv) {
             }
             if (game) {
                 // The tick events, once each, whatever the frame rate. Nothing
-                // draws or sounds them yet (W07+): the log shows the stream and
-                // the gap check is in place for the first consumer.
+                // draws or sounds them yet (a renderer plan's work): the log
+                // shows the stream and the gap check is in place for the first
+                // consumer.
                 if (jet.events_lost(events_seen)) {
                     VIPER_LOG_WARN("app", "presentation events lost: {} ticks since the last frame",
                                    jet.newest_tick() - events_seen);
@@ -1584,6 +1588,14 @@ int main(int argc, char** argv) {
                                     static_cast<int>(e.kind), e.tick, e.entity);
                 }
                 events_seen = jet.newest_tick();
+                // The release refusal, once each: the console answers
+                // "pressed"; the reason lives here. (W06: with the shipped
+                // data every release is refused until a weapon is mapped.)
+                const std::uint8_t refusal = jet_now.player.refusal;
+                if (refusal != 0 && refusal != last_refusal) {
+                    VIPER_LOG_INFO("app", "release refused: {}", flight::refusal_name(refusal));
+                }
+                last_refusal = refusal;
             }
             const sim::Tick tick = world.tick();
             const bool paused = clock.paused();

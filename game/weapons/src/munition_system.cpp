@@ -205,7 +205,7 @@ void MunitionSystem::step(sim::World& world) {
                 return;
             }
             if (b.phase == phase::kAttached) {
-                return;  // on the launcher: W06 moves it
+                return;  // on the launcher: no one moves it yet
             }
 
             // Throws for a type the library lacks (see the class comment).

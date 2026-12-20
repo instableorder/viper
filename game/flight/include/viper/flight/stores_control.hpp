@@ -32,6 +32,22 @@ inline constexpr std::uint8_t kLoadFactor = 7;  // outside the launch load facto
 inline constexpr std::uint8_t kNoLock = 8;      // the weapon needs a designated target
 }  // namespace refusal
 
+// The refusal code as a word, for logs and cues.
+inline constexpr std::string_view refusal_name(std::uint8_t code) {
+    switch (code) {
+        case refusal::kNone: return "none";
+        case refusal::kSafe: return "safe";
+        case refusal::kNoSelection: return "no station selected";
+        case refusal::kEmpty: return "station empty";
+        case refusal::kOnGround: return "weight on wheels";
+        case refusal::kTooSoon: return "too soon";
+        case refusal::kNoWeapon: return "no weapon";
+        case refusal::kLoadFactor: return "outside the launch load factor";
+        case refusal::kNoLock: return "no lock";
+        default: return "unknown";
+    }
+}
+
 // Release interlocks. Placeholders: the weapon data has no launch limits yet
 // (W10b brings the pre-launch seeker, W18 tunes).
 inline constexpr std::uint32_t kMinReleaseTicks = sim::kBaseRateHz / 5;  // 0.2 s between releases
@@ -55,7 +71,8 @@ struct StoresControl {
     // cockpit cue and for tests. A saved field, so a snapshot or a replay
     // shows the same cue as the live run. Deliberately sticky: it stays until
     // the next successful release (arming, selecting and trigger-up do not
-    // clear it); W07 may clear it on its side when it consumes it.
+    // clear it); whoever consumes it (a cockpit cue) may clear it on their
+    // side.
     std::uint8_t last_refusal = refusal::kNone;
     std::uint8_t ripple_count = 0;      // stores still to go in this press (after the one just out)
     std::uint32_t ripple_interval = 0;  // ticks between them

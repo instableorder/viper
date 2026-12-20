@@ -92,6 +92,9 @@ std::uint8_t next_alternating(const fm::StoresState& stores, fm::Store kind,
 
 constexpr std::array<const char*, fm::kStoreKinds> kStoreNames{"none", "kestrel", "merlin",
                                                                "tank370"};
+// A fifth store kind would leave a null name here: fm::kStoreKinds and this
+// list must grow together (one table in fm is the real fix, deferred).
+static_assert(fm::kStoreKinds == 4);
 
 // The ids in flight.hpp and the allocation table agree.
 static_assert(PilotControls::kComponentId == world::component::kPilotControls);

@@ -482,6 +482,8 @@ int run_replay(const Options& o) {
         // Refuse a recording of another weapon library, or from a build with
         // other component versions (before the stores' controls, say), with
         // the reason, before the replay runs into a missing weapon type.
+        // (sim::replay applies rec.initial again; this first load is the
+        // early check.)
         const sim::LoadResult checked = combat->load_snapshot(world, rec.initial);
         if (!checked.ok) {
             VIPER_LOG_ERROR("replay", "cannot replay {}: {}", o.replay, checked.error);
@@ -491,6 +493,7 @@ int run_replay(const Options& o) {
     const std::uint64_t t0 = platform::monotonic_ns();
     bool acmi_started = false;
     std::vector<sim::PresentationEvent> events;
+    std::uint8_t last_refusal = 0;
     const sim::ReplayResult r = sim::replay(
         world, rec, 0,
         [&](const sim::World& w) {
@@ -498,6 +501,14 @@ int run_replay(const Options& o) {
                 events.clear();
                 combat->drain_events(w, events);
                 log_events(events);
+            }
+            if (game) {
+                const flight::JetView v = game->view(w);
+                if (v.refusal != 0 && v.refusal != last_refusal) {
+                    VIPER_LOG_INFO("stores", "release refused: {}",
+                                   flight::refusal_name(v.refusal));
+                }
+                last_refusal = v.refusal;
             }
             if (game && (extras.acmi || extras.sound)) {
                 if (!acmi_started) {
@@ -542,6 +553,12 @@ int main(int argc, char** argv) {
     so.console_level = o.log_level;
     so.args.assign(argv, argv + argc);
     const platform::Session session{so};
+
+    if (!o.flight && o.replay.empty() &&
+        (o.altitude != 0.0 || o.tas != 0.0 || !o.loadout.empty() || !o.store_weapons.empty())) {
+        VIPER_LOG_WARN("headless",
+                       "--altitude/--tas/--loadout/--store-weapon need --world flight; ignored");
+    }
 
     if (!o.sound_demo.empty()) {
         return run_sound_demo(o);
@@ -652,6 +669,7 @@ int main(int argc, char** argv) {
                    o.time_scale != 1.0 ? std::format(" at {}x", o.time_scale) : std::string{});
 
     std::vector<sim::PresentationEvent> events;
+    std::uint8_t last_refusal = 0;
     const auto one_tick = [&] {
         while (next_script < script.size() && script[next_script].tick <= world.tick()) {
             (void)console.execute(script[next_script].command);
@@ -666,6 +684,11 @@ int main(int argc, char** argv) {
             log_events(events);
         }
         if (game) {
+            const flight::JetView v = game->view(world);
+            if (v.refusal != 0 && v.refusal != last_refusal) {
+                VIPER_LOG_INFO("stores", "release refused: {}", flight::refusal_name(v.refusal));
+            }
+            last_refusal = v.refusal;
             extras.sample(world, *game);
         }
         if (hash_file && world.tick() % sim::kBaseRateHz == 0) {

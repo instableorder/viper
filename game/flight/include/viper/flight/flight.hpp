@@ -113,7 +113,9 @@ inline constexpr sim::CommandType kAction = sim::kFirstGameCommand + 17;  // tar
 inline constexpr sim::CommandType kMasterArm =
     sim::kFirstGameCommand + 18;  // value 0 safe, 1 armed
 // target = station 0..8, or 255 (kNoStation) for "the next station holding
-// the same store"; value unused.
+// the same store"; value unused. Two senses of "next": Tab cycles by station
+// index; after a release the advance picks the next station holding the same
+// store, alternating wings to keep the jet balanced.
 inline constexpr sim::CommandType kSelectStation = sim::kFirstGameCommand + 19;
 // value 1 = trigger pressed, 0 = released (ends the rest of a ripple);
 // target = stores in this press (0 or 1: one; at most 9: a ripple). A ripple
@@ -219,9 +221,10 @@ struct JetView {
     // stations by that much (x up to 3.5 cm, y up to ~6 cm with one tip
     // store, z up to ~8 cm with wing tanks: fm has no CG height): a round
     // that leaves the pylon appears that far from it. Nothing draws rounds
-    // yet; when one does (W07: the drawing lives in apps/viper), place the
-    // jet model at the reference point
-    // (ecef + R (cg_aft, -cg_right, 0)) or accept the centimetres.
+    // yet; when one does (the drawing lives in apps/viper — a renderer plan's
+    // work; W07 is the fly-out predictor), place the jet model at the
+    // reference point (ecef + R (cg_aft, -cg_right, 0)) or accept the
+    // centimetres.
     sim::Vec3 ecef{};
     sim::Vec3 velocity{};  // relative to the Earth, ECEF axes
     sim::Quat attitude{};  // body -> ECEF
