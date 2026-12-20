@@ -6,6 +6,8 @@
 // helpers) follows the W09 test patterns in guidance_test_support.hpp.
 #include "guidance_test_support.hpp"
 
+#include <viper/flight/flight.hpp>
+#include <viper/session/session.hpp>
 #include <viper/sim/components.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/ground.hpp>
@@ -16,6 +18,7 @@
 #include <viper/weapons/library.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/weapons/seeker.hpp>
+#include <viper/world/aspect.hpp>
 #include <viper/world/components.hpp>
 #include <viper/world/environment.hpp>
 #include <viper/world/ids.hpp>
@@ -23,7 +26,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iomanip>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,6 +36,7 @@
 using namespace viper;
 namespace wp = viper::weapons;
 namespace wd = viper::world;
+namespace fl = viper::flight;
 
 namespace {
 
@@ -846,8 +852,16 @@ VIPER_TEST("seekers: track noise is bounded, perpendicular and deterministic (C2
     CHECK(w2.seeker(id2).state == wp::seeker_state::kTrack);
     double max_mag = 0.0;
     for (int i = 0; i < 10; ++i) {
-        w1.world->step();
-        w2.world->step();
+        // Four ticks per block: exactly one seeker update (Systems runs at
+        // 100 Hz). The draw is the munition's own saved stream (DR-02, the
+        // review's W4): the stream state advances on the update. A fresh
+        // generator per update would leave it untouched.
+        const std::uint64_t rng_before = w1.body(id1).rng.state();
+        for (int j = 0; j < 4; ++j) {
+            w1.world->step();
+            w2.world->step();
+        }
+        CHECK(w1.body(id1).rng.state() != rng_before);
         const wp::MunitionSeeker& sk = w1.seeker(id1);
         CHECK(sk.state == wp::seeker_state::kTrack);
         // Bounded by track_noise (scale 1x: track_noise_range is 0) and
@@ -874,8 +888,12 @@ VIPER_TEST("seekers: track noise is bounded, perpendicular and deterministic (C2
     w3.world->step();
     CHECK(w3.seeker(id3).state == wp::seeker_state::kTrack);
     for (int i = 0; i < 5; ++i) {
+        // Noise off: the helper does not draw — the saved stream does not
+        // advance either (a draw-anyway mutant would advance it).
+        const std::uint64_t rng_before = w3.body(id3).rng.state();
         w3.world->step();
         CHECK(w3.seeker(id3).los_rate == sim::Vec3{});  // exact: no draw, no noise
+        CHECK(w3.body(id3).rng.state() == rng_before);
     }
 }
 
@@ -903,7 +921,7 @@ VIPER_TEST("seekers: a stale Track demotes to Search; a zero axis resolves to bo
                w.seeker(id_a).state_since_tick == static_cast<std::uint32_t>(tick);
     });
     CHECK(demoted);
-    CHECK(w.seeker(id_a).state_since_tick != 0);  // the demotion's stamp
+    CHECK(w.seeker(id_a).state_since_tick != 0);                     // the demotion's stamp
     CHECK(sim::norm(w.seeker(id_a).los - w.site.ned.east) < 1e-12);  // the head holds
 
     // B: the axis zeroed (a MunitionSeeker built by hand): it resolves to the
@@ -918,4 +936,177 @@ VIPER_TEST("seekers: a stale Track demotes to Search; a zero axis resolves to bo
     CHECK(acquired);
     CHECK(sim::norm(w.seeker(id_b).axis - w.site.ned.east) < 1e-12);
     CHECK(sim::norm(w.seeker(id_b).los - w.site.ned.east) < 1e-9);
+}
+
+// 19. The Search lockability threshold (the review's W3): a candidate below
+// ir_sensitivity is not lockable in Search — in view, unmasked, the only
+// candidate, and still not locked ("never locks; flies straight") — until
+// its heat rises above the threshold. And the boundary: a signal exactly
+// equal to the sensitivity does not lock; the gate is strict.
+VIPER_TEST("seekers: Search does not lock a source at or below ir_sensitivity") {
+    // Sensitivity between the two signals at 1000 m with heat 25 (as the
+    // aspect test): tail 2.5e-5 locks, nose 5e-6 does not; heat 5 tail gives
+    // 5e-6, below the 1.25e-5 threshold.
+    const Fixture f("sk_sens", seeker_edits({{"ir_sensitivity", "0.0000125"}}));
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_sens");
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+
+    // One target on the boresight, tail aspect, heat 5: signal 5e-6, below
+    // the sensitivity. In view, unmasked, the only candidate — and the
+    // seeker does not lock it: with nothing lockable the round stays in
+    // Search (the plan's "never locks; flies straight"). The aspect test's
+    // sub-threshold source loses to the tail source on strength alone; this
+    // one has no competitor, so only the threshold can hold it out.
+    const sim::Entity t = w.target(mun_ecef + w.site.ned.east * 1000.0, w.site.ned.east, 5.0);
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.run(0.05);  // 20 ticks, five seeker updates: never acquired
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    CHECK(!w.seeker(id).target.valid());
+    CHECK(w.seeker(id).signal == 0.0);  // hold_search says so
+
+    // Raise the heat: signal 2.5e-5, above the sensitivity — locked at the
+    // next update, the same target.
+    wd::Signature& sig = w.world->ecs().get<wd::Signature>(t);
+    sig.heat = 25.0;
+    const bool locked = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kTrack &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(locked);
+    CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));
+
+    // The boundary: a signal exactly equal to the sensitivity does not lock
+    // — the gate is strict. Make the sensitivity the signal itself, computed
+    // with the seeker's own helpers and the seeker's own operations on the
+    // same inputs, so the two are bit-equal; the read-back CHECK proves the
+    // CSV round trip landed on exactly that value, so the boundary is real
+    // and not near it.
+    const Site edge_site;
+    const sim::Vec3 edge_mun = edge_site.at(1000.0);
+    const sim::Vec3 edge_tgt = edge_mun + edge_site.ned.east * 1000.0;
+    const sim::Vec3 edge_rel = edge_tgt - edge_mun;
+    const double edge_range = sim::norm(edge_rel);
+    const sim::Vec3 edge_dir = edge_rel * (1.0 / edge_range);  // the seeker's expression
+    const sim::Quat edge_att = edge_site.attitude(sim::normalized(edge_rel));
+    const auto edge_w = wd::aspect_weights(edge_dir, edge_att);
+    const double edge_emitted = 25.0 * wd::blend({0.2, 0.6, 1.0}, edge_w);
+    const double edge_r = std::max(edge_range, 1.0);
+    const double edge_signal = edge_emitted / (edge_r * edge_r);
+    std::ostringstream edge_os;
+    edge_os << std::fixed << std::setprecision(24) << edge_signal;
+    const std::string edge_sensitivity = edge_os.str();
+
+    const Fixture f2("sk_sens_edge", seeker_edits({{"ir_sensitivity", edge_sensitivity}}));
+    SeekWorld w2(*f2.lib);
+    const std::uint16_t type2 = type_of(*f2.lib, "sk_sens_edge");
+    const auto et = f2.lib->find("sk_sens_edge");
+    CHECK(et.has_value());
+    CHECK((*f2.lib)[et.value_or(0)].seeker.ir.sensitivity == edge_signal);
+
+    w2.target(edge_tgt, sim::normalized(edge_rel), 25.0);
+    const sim::SimId id2 = w2.spawn(type2, 1000.0, w2.site.ned.east, 300.0);
+    w2.run(0.05);  // five seeker updates: signal == sensitivity, not above
+    CHECK(w2.seeker(id2).state == wp::seeker_state::kSearch);
+    CHECK(!w2.seeker(id2).target.valid());
+}
+
+// 20. The Session wiring (the review's W5): the Session constructs the
+// seeker system against the world it runs, and a round launched through a
+// real Session actually acquires. The SeekWorld tests register seekers in
+// their own world, so they pass with or without the Session wiring; this
+// test fails if the Session stops wiring the seekers into its world.
+VIPER_TEST("seekers: a Session-launched round acquires (the Session wires the seekers)") {
+    sim::World world{0x5E55};
+    // KESTREL on the left tip, from the data's own store -> weapon mapping
+    // (the app's configuration): rail launch, infrared seeker, Air-only mask,
+    // and a lock range of a few metres at drone heat (a P2 tuning item — the
+    // test puts the target inside it rather than tuning around it).
+    session::Session session{world, data_dir(), nullptr};
+    fl::Spawn spawn;
+    spawn.loadout = {fm::Store::kKestrel};  // the left tip; the rest empty
+    spawn.lat_deg = 36.5;
+    spawn.lon_deg = -115.5;
+    spawn.altitude = 3000.0;
+    spawn.tas = 200.0;
+    session.flight.populate(world, spawn);
+
+    // The registration: the Session's world carries the system, under the
+    // plan's name, in the Systems group.
+    bool registered = false;
+    for (const sim::World::SystemEntry& s : world.systems(sim::RateGroup::Systems)) {
+        registered = registered || s.name == "weapons.seekers";
+    }
+    CHECK(registered);
+
+    // The jet's entity — the one carrying the stores control and the
+    // designation — and the designation itself: a seeker weapon that must
+    // see its target before it leaves is refused without one (the stores'
+    // kNoLock gate). Designate on the jet, as the radar or a pre-launch
+    // seeker would.
+    sim::Entity jet{};
+    world::Designation* des = nullptr;
+    world.ecs().each<fl::StoresControl, world::Designation>(
+        [&](sim::Entity e, fl::StoresControl&, world::Designation& d) {
+            jet = e;
+            des = &d;
+        });
+    CHECK(!jet.is_null());
+    CHECK(des != nullptr);
+    if (jet.is_null() || des == nullptr) {
+        return;
+    }
+
+    // The target: created far above the jet; the test moves it into the
+    // round's view after the launch (below), before any seeker update runs.
+    const sim::Entity t = world.ecs().create<wd::Kinematics, wd::Signature>();
+    wd::Kinematics& tk = world.ecs().get<wd::Kinematics>(t);
+    wd::Signature& ts = world.ecs().get<wd::Signature>(t);
+    tk.ecef = world.ecs().get<wd::Kinematics>(jet).ecef + sim::Vec3{0.0, 0.0, 50000.0};
+    ts.heat = 25.0;
+    ts.heat_aspect = {0.2, 0.6, 1.0};
+    ts.category = wd::category::kAir;  // the KESTREL mask admits Air
+    ts.side = 2;
+    des->kind = world::designation::kTrack;
+    des->target = world.ecs().sim_id(t);
+
+    // Arm, select the left tip, press and step once (as the Session tests do
+    // it): one kestrel away, spawned and stepped in this tick.
+    CHECK(world.submit({world.tick(), fl::command::kMasterArm, 0, 1.0}));
+    CHECK(world.submit({world.tick(), fl::command::kSelectStation, 0, 0.0}));
+    CHECK(world.submit({world.tick(), fl::command::kRelease, 0, 1.0}));
+    world.step();
+
+    // The round: move the designated target a few metres ahead on its
+    // velocity — inside the kestrel's few-metre lock range, and on its body
+    // axis (rail launch, eject_speed 0: the velocity IS the body axis), so
+    // the seeker locks at its first update — the first Systems tick after the
+    // launch, by which time the round has flown a couple of metres, still
+    // inside the range.
+    sim::Entity round{};
+    world.ecs().each<wp::MunitionBody, wp::MunitionSeeker>(
+        [&](sim::Entity e, wp::MunitionBody&, wp::MunitionSeeker&) { round = e; });
+    CHECK(!round.is_null());
+    if (round.is_null()) {
+        return;
+    }
+    const wp::MunitionBody& rb = world.ecs().get<wp::MunitionBody>(round);
+    const sim::Vec3 axis = sim::normalized(rb.s.velocity);
+    tk.ecef = rb.s.ecef + axis * 3.0;
+    tk.attitude = Site{}.attitude(axis);  // nose away from the round: tail aspect
+
+    // Step until the seeker locks (bounded): the Systems group runs at
+    // 100 Hz, so within a few ticks of the launch.
+    bool acquired = false;
+    for (int i = 0; i < 100; ++i) {
+        world.step();
+        if (world.ecs().get<wp::MunitionSeeker>(round).state == wp::seeker_state::kTrack) {
+            acquired = true;
+            break;
+        }
+    }
+    CHECK(acquired);
+    if (acquired) {
+        CHECK(world.ecs().get<wp::MunitionSeeker>(round).target == world.ecs().sim_id(t));
+    }
 }
