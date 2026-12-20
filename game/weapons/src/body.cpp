@@ -39,10 +39,10 @@ void step_body(PointMass& s, const StepInput& in, double dt) noexcept {
     // pressure deficit at altitude (the nozzle expands further where the air
     // is thinner) and zero once the burn is over. The boost needs gas flow,
     // so a table row of zero thrust (tail-off inside the burn) gives no
-    // boost either. An unpowered definition
-    // ships a zero thrust table and burn_time 0, so it never burns. Mass
-    // falls linearly from launch to burnout over the burn; burning implies
-    // age < burn_time, so the division is safe.
+    // boost either. An unpowered definition ships a zero thrust table and
+    // burn_time 0, so it never burns. Mass falls linearly from launch to
+    // burnout over the burn; burning implies age < burn_time, so the
+    // division is safe.
     const bool burning = s.age < motor.burn_time;
     double mass = frame.mass_burnout;
     double thrust = 0.0;
@@ -104,7 +104,7 @@ void step_body(PointMass& s, const StepInput& in, double dt) noexcept {
     sim::Vec3 change = (cmd - s.accel_achieved) * lag;
     const double change_norm = sim::norm(change);
     const double max_change = dmax(frame.accel_rate_limit, 0.0) * dt;
-    if (change_norm > max_change) {
+    if (change_norm > 0.0 && change_norm > max_change) {
         change = change * (max_change / change_norm);
     }
     sim::Vec3 target = s.accel_achieved + change;
@@ -125,7 +125,8 @@ void step_body(PointMass& s, const StepInput& in, double dt) noexcept {
     // / m (~ alpha). The achieved acceleration is split between them in the
     // proportion of the two limits:
     //   a_lift = |accel_achieved| * a_aero / max(a_aero + a_thrust, floor)
-    // At the limit that gives CL = CL_lim and alpha = alpha_lim exactly;
+    // At the limit that gives CL = CL_lim (alpha equals alpha_lim only when
+    // the alpha limit sets CL_lim; where the cl_max table binds, less);
     // below it alpha is linear in the g pulled, and a burning round pulling
     // a little uses a little gimbal instead of none (subtracting the full
     // thrust part first would show alpha = 0 up to ~4 g on the kestrel).

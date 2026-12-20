@@ -50,6 +50,10 @@ struct StepInput {
 // The achieved acceleration is split into lift and thrust parts in the
 // proportion of their limits (see step 5 in body.cpp); W07 and W09 must use
 // the same formula.
+// Thrust acts along the air velocity, so at zero airspeed it is dropped (the
+// direction is undefined): a round started exactly at rest falls one step
+// before it thrusts. P2's spawn_munition must therefore give Rail launches
+// from a stationary launcher an initial velocity along the launch attitude.
 // noexcept: the step is pure arithmetic on the inputs and the state.
 void step_body(PointMass& s, const StepInput& in, double dt) noexcept;
 
@@ -64,11 +68,6 @@ void step_body(PointMass& s, const StepInput& in, double dt) noexcept;
 // drag act there), while this axis rotates the *ground* velocity (what the
 // seeker sees the body do); under wind the two differ by about wind/speed
 // radians. That is intended: PointMass carries no wind.
-//
-// Thrust acts along the air velocity, so at zero airspeed it is dropped (the
-// direction is undefined): a round started exactly at rest falls one step
-// before it thrusts. P2's spawn_munition must therefore give Rail launches
-// from a stationary launcher an initial velocity along the launch attitude.
 [[nodiscard]] sim::Vec3 body_axis(const PointMass& s) noexcept;
 
 }  // namespace viper::weapons

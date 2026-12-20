@@ -92,6 +92,10 @@ Flags (`thrust_vectoring`, `gravity_compensation`, `target_accel_term`,
 an integer 0..15, a bit mask over the `world::category` values (bit 0 air,
 1 ground, 2 decoy, 3 munition).
 
+`accel_rate_limit` is the autopilot's slew cap, in m/s^3: a value of 0
+freezes the autopilot (the achieved acceleration never changes); it does
+not mean "unlimited".
+
 `hardness_factor_i` multiplies the damage against a target of hardness
 class i (0 soft, 1 medium, 2 hard, 3 very hard); `category_factor_i`
 multiplies it against a target of category i in `world::category` order

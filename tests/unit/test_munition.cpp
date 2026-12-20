@@ -50,9 +50,10 @@ fm::Table1 flat(double value) {
 constexpr double kTurnInducedK = 0.01;
 
 // The turn fixture: coasting only, flat drag tables (Cd0 = 0.05, induced
-// factor K = 0.01), n_max 2 g. The g ceiling sets the turn rate at every speed of both
-// altitudes the turn tests fly (the aerodynamic limit stays above it, checked
-// in run_half_turn), so "constant g" holds exactly. Invented numbers.
+// factor K = 0.01), n_max 2 g. The g ceiling sets the turn rate at every
+// speed of both altitudes the turn tests fly (the aerodynamic limit stays
+// above it, checked in run_half_turn), so "constant g" holds exactly.
+// Invented numbers.
 wp::WeaponDefinition turn_fixture() {
     wp::WeaponDefinition d;
     d.codename = "turn_fixture";
@@ -270,8 +271,8 @@ VIPER_TEST("munition: speed lost over a 180-degree turn at constant g matches th
     //   sqrt(k/c) = 1.0087e-5, atan(u0 sqrt(k/c)) = atan(4.672) = 1.3599,
     //   2 sqrt(k c) pi / a_lat = 0.1405  =>  atan(u sqrt(k/c)) = 1.2194
     //   => u = tan(1.2194)/1.0087e-5, V(pi) = 520.1 m/s: the turn loses
-    // 160.5 m/s, of which 8.8 m/s is induced drag (the Cd0-only closed form
-    // gives 528.8). The g ceiling holds at the end too (a_aero = 49.5 > 19.6,
+    // 160.5 m/s, of which 8.75 m/s is induced drag (the Cd0-only closed form
+    // gives 528.8). The g ceiling holds at the end too (a_aero = 47.9 > 19.6,
     // CL there 0.82 < 2). The run stops one step past pi; the comparison is
     // at the angle actually turned, and the 1% the plan asks is taken on the
     // speed LOST, not on the end speed. The autopilot output stays lateral
