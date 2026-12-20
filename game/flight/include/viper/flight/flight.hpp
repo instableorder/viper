@@ -20,6 +20,7 @@
 // Health), written here after every step.
 #pragma once
 
+#include <viper/flight/stores_control.hpp>
 #include <viper/fm/f16.hpp>
 #include <viper/input/controls.hpp>
 #include <viper/sim/command.hpp>
@@ -36,8 +37,13 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <vector>
+
+namespace viper::weapons {
+class WeaponLibrary;
+}
 
 namespace viper::flight {
 
@@ -72,7 +78,13 @@ inline constexpr std::size_t kNwsToggle = 13;
 inline constexpr std::size_t kPause = 14;
 inline constexpr std::size_t kConsole = 15;
 inline constexpr std::size_t kBindingScreen = 16;
-inline constexpr std::size_t kCount = 17;
+// Stores (W06), sim actions: they reach the jet as kAction commands and do what
+// kMasterArm, kSelectStation and kRelease do (below). Appended after the
+// local actions: the order is the recording format.
+inline constexpr std::size_t kMasterArmToggle = 17;
+inline constexpr std::size_t kStationNext = 18;
+inline constexpr std::size_t kWeaponRelease = 19;
+inline constexpr std::size_t kCount = 20;
 }  // namespace action
 
 [[nodiscard]] const input::ControlSet& control_set();
@@ -87,6 +99,15 @@ inline constexpr std::size_t kCount = 17;
 namespace command {
 inline constexpr sim::CommandType kAxis = sim::kFirstGameCommand + 16;    // target axis, value
 inline constexpr sim::CommandType kAction = sim::kFirstGameCommand + 17;  // target action, 1/0
+// Stores control (W06; ids.hpp reserves +18 to +21 for it).
+inline constexpr sim::CommandType kMasterArm =
+    sim::kFirstGameCommand + 18;  // value 0 safe, 1 armed
+// target = station 0..8, or 255 (kNoStation) for "the next station holding
+// the same store"; value unused.
+inline constexpr sim::CommandType kSelectStation = sim::kFirstGameCommand + 19;
+// value 1 = trigger pressed, 0 = released (ends the rest of a ripple);
+// target = stores in this press (0 or 1: one; at most 9: a ripple).
+inline constexpr sim::CommandType kRelease = sim::kFirstGameCommand + 20;
 }  // namespace command
 
 // --- components (ids 16+) ----------------------------------------------------
@@ -190,11 +211,27 @@ struct JetView {
     double pitch_trim = 0.0, roll_trim = 0.0, yaw_trim = 0.0;
     // The sim date, days since J2000: where the renderer puts the sun.
     double sim_days = 0.0;
+    // Stores (W06): master arm, selected station (0..8, kNoStation), what
+    // hangs on each station now, and why the last release was refused
+    // (refusal::k*). Snap to the newer tick when blended.
+    bool master_arm = false;
+    std::uint8_t selected_station = kNoStation;
+    std::array<fm::Store, fm::kStations> stores{};
+    std::uint8_t refusal = refusal::kNone;
 
     static JetView lerp(const JetView& a, const JetView& b, double t);
 };
 
 class F16Vehicle;
+
+// A store's weapon named by hand, for Flight::arm's `replace` (tests,
+// scenario tools): the data/fm/stores `weapon` text is the default. A world
+// without an armament flies and drops nothing (a release is refused:
+// kNoWeapon).
+struct StoreWeapon {
+    fm::Store store;
+    std::string_view weapon;
+};
 
 // The flight game for one world: the vehicle types (the player's F-16 for
 // now), flying through the session's environment. Create it for every world,
@@ -229,6 +266,20 @@ public:
     [[nodiscard]] JetView view(const sim::World& world) const;
     [[nodiscard]] std::vector<sim::EntityPose> entities(const sim::World& world) const;
     [[nodiscard]] const fm::F16& jet() const noexcept;
+
+    // Connect the jet's stores to the weapons (W06): each store's `weapon`
+    // text is resolved with library.find, and a release spawns the munition
+    // of that type, with its Launch event in `events` (null = none). Throws
+    // std::runtime_error naming the store and the weapon if a named weapon
+    // is not in the library: a start-up failure, not a silent no-launch.
+    // `replace` overrides the data's weapon for the stores it lists (an empty
+    // name: the store launches nothing). Registers the munition component, so
+    // a release can spawn before (or without) the weapons' dynamics system.
+    // The library and the buffer must
+    // outlive the world's steps. Setup, not state: call it for every world,
+    // also one about to load a snapshot; before the first step.
+    void arm(sim::World& world, const weapons::WeaponLibrary& library, sim::EventBuffer* events,
+             std::span<const StoreWeapon> replace = {});
 
     // What the vehicles fly through, for vehicle types added later (setup).
     [[nodiscard]] world::Environment& environment() noexcept { return env_; }

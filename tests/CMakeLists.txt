@@ -5,6 +5,7 @@ add_executable(viper_unit_tests
   unit/test_asset.cpp
   unit/test_audio.cpp
   unit/test_combat_world.cpp
+  unit/test_stores.cpp
   unit/test_core.cpp
   unit/test_displays.cpp
   unit/test_ecs.cpp

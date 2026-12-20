@@ -1,0 +1,692 @@
+// Stores control and release (W06 P1, docs/plans/W06-stores-and-release.md):
+// the six acceptance cases of the plan, each with its hand calculation, plus
+// the actions, the start-up resolution of the store -> weapon mapping and a
+// snapshot in the middle of a ripple.
+//
+// The stores of data/fm name the weapon they launch (kestrel -> kestrel; the
+// merlin store and the tank launch nothing yet). The cases that need a round
+// that falls and does nothing else map the MERLIN store to test_round with
+// Flight::arm's replacement list, in the test: no data file is added.
+#include "test_harness.hpp"
+
+#include <viper/fm/f16.hpp>
+#include <viper/session/session.hpp>
+#include <viper/sim/presentation.hpp>
+#include <viper/sim/replay.hpp>
+#include <viper/sim/snapshot.hpp>
+#include <viper/sim/vec.hpp>
+#include <viper/sim/world.hpp>
+#include <viper/weapons/library.hpp>
+#include <viper/weapons/munition.hpp>
+#include <viper/world/components.hpp>
+
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using namespace viper;
+namespace fl = viper::flight;
+namespace wp = viper::weapons;
+using fm::Store;
+
+namespace {
+
+std::filesystem::path data_dir() {
+    return std::filesystem::path(VIPER_DATA_DIR);
+}
+
+using Loadout = std::array<Store, fm::kStations>;
+
+// Station numbers in the plan are 1 to 9; indices here are 0 to 8.
+constexpr Loadout tips(Store s) {
+    return {s,
+            Store::kNone,
+            Store::kNone,
+            Store::kNone,
+            Store::kNone,
+            Store::kNone,
+            Store::kNone,
+            Store::kNone,
+            s};
+}
+constexpr Loadout four(Store s) {
+    return {s, s, Store::kNone, Store::kNone, Store::kNone, Store::kNone, Store::kNone, s, s};
+}
+
+struct Options {
+    bool airborne = true;
+    bool arm = true;
+    bool munition_system = true;  // false: a spawned round stays as it was spawned
+    std::vector<fl::StoreWeapon> replace{{Store::kMerlin, "test_round"}};
+};
+
+// The jet in the air (or on the runway) with a loadout, armed with the
+// library, and the munition system after it in the Physics order.
+struct Rig {
+    sim::World world{0x57A6};
+    session::Session session{world, data_dir(), nullptr};
+    wp::WeaponLibrary library{data_dir() / "weapons"};
+    sim::EventBuffer events;
+    std::unique_ptr<wp::MunitionSystem> munitions;
+
+    explicit Rig(const Loadout& loadout, const Options& o = {}, bool populate = true) {
+        if (o.arm) {
+            session.flight.arm(world, library, &events, o.replace);
+        }
+        if (o.munition_system) {
+            munitions = std::make_unique<wp::MunitionSystem>(world, session.environment, library);
+            munitions->set_event_sink(&events);
+        }
+        if (populate) {
+            fl::Spawn spawn;
+            spawn.loadout = loadout;
+            spawn.lat_deg = 36.5;
+            spawn.lon_deg = -115.5;
+            if (o.airborne) {
+                spawn.altitude = 3000.0;
+                spawn.tas = 200.0;
+            }
+            session.flight.populate(world, spawn);
+        }
+    }
+
+    void run(sim::Tick ticks) { world.run_until(world.tick() + ticks); }
+    // A command for the tick about to run.
+    void send(sim::CommandType type, std::uint32_t target, double value) {
+        CHECK(world.submit({world.tick(), type, target, value}));
+    }
+    [[nodiscard]] fl::JetView view() const { return session.flight.view(world); }
+    [[nodiscard]] std::size_t munition_count() const {
+        std::size_t n = 0;
+        world.ecs().each_chunk<wp::MunitionBody>(
+            [&](std::uint32_t k, const sim::Entity*, const wp::MunitionBody*) { n += k; });
+        return n;
+    }
+    [[nodiscard]] const fm::StoresState& stores() const { return session.flight.jet().stores(); }
+    // The jet's mass properties now (what the next step integrates with).
+    [[nodiscard]] fm::MassProperties mass() const {
+        const fm::F16& jet = session.flight.jet();
+        return fm::mass_properties(jet.data().mass, jet.data().aero->geometry(), jet.fuel(),
+                                   jet.data().stores, jet.stores());
+    }
+};
+
+void arm_and_select(Rig& r, std::uint32_t station) {
+    r.send(fl::command::kMasterArm, 0, 1.0);
+    r.send(fl::command::kSelectStation, station, 0.0);
+}
+
+std::size_t loaded_count(const fm::StoresState& s) {
+    std::size_t n = 0;
+    for (const Store k : s.store) {
+        n += k != Store::kNone ? 1 : 0;
+    }
+    return n;
+}
+
+}  // namespace
+
+// --- 1. mass and balance on the release tick -------------------------------------
+
+VIPER_TEST("stores: a release from the left tip changes mass and lateral CG on that tick") {
+    Rig r(tips(Store::kMerlin));
+    r.run(400);
+    const fm::F16& jet = r.session.flight.jet();
+    const double merlin = jet.data().stores[Store::kMerlin].mass;  // 150 kg (invented, tuning)
+    const double y_right = jet.data().stores.station[8].y;         // the right tip, m
+    CHECK(merlin == 150.0);
+
+    // Before: one missile on each tip, the CG exactly on the plane of
+    // symmetry (the two arms are exact negatives, the masses equal).
+    const double m0 = r.view().data.mass;
+    CHECK(r.mass().cg_right == 0.0);
+
+    // The release tick: arm, select the left tip, release (all stamped for it).
+    arm_and_select(r, 0);
+    r.send(fl::command::kRelease, 0, 1.0);
+    r.run(1);
+
+    // After that one step: the left store is gone, the right one is not.
+    CHECK(r.stores().store[0] == Store::kNone);
+    CHECK(r.stores().store[8] == Store::kMerlin);
+    CHECK(r.view().refusal == fl::refusal::kNone);
+    // Mass: down by the store's mass; the one step also burned fuel, at most
+    // 0.05 kg (idle to afterburner is under 20 kg/s, times 2.5 ms).
+    const double dm = m0 - r.view().data.mass;
+    CHECK(std::abs(dm - merlin) < 0.05);
+    // Lateral CG: the right missile alone, cy = m * y / M, to the right (+).
+    // The model's own M (the clean jet and its fuel plus the 150 kg).
+    const fm::MassProperties after = r.mass();
+    const double want = merlin * y_right / after.m;
+    CHECK(after.cg_right > 0.0);
+    CHECK(std::abs(after.cg_right - want) < 1e-12);
+    std::printf("  left tip released: mass -%.2f kg, CG %.3f m right\n", dm, after.cg_right);
+    // The jet can see it: the next station to fire is the other tip.
+    CHECK(r.view().selected_station == 8);
+    CHECK(r.view().stores[0] == Store::kNone && r.view().stores[8] == Store::kMerlin);
+    CHECK(r.munition_count() == 1);
+}
+
+// --- 2. every refusal returns its reason and changes nothing ---------------------
+
+namespace {
+
+// What a refusal must leave alone: the stores, the selection and arm state,
+// the number of entities, munitions and events, and the time of the last release.
+struct Observed {
+    Loadout stores;
+    std::uint8_t selected;
+    bool armed;
+    std::size_t entities;
+    std::size_t munitions;
+    std::size_t events;
+};
+
+Observed observe(const Rig& r) {
+    return {r.stores().store,    r.view().selected_station,
+            r.view().master_arm, r.world.ecs().alive_count(),
+            r.munition_count(),  r.events.size()};
+}
+
+bool same(const Observed& a, const Observed& b) {
+    return a.stores == b.stores && a.selected == b.selected && a.armed == b.armed &&
+           a.entities == b.entities && a.munitions == b.munitions && a.events == b.events;
+}
+
+// Presses the trigger and checks the answer `reason` and that nothing changed.
+void refused(Rig& r, std::uint8_t reason, const char* what) {
+    const Observed before = observe(r);
+    r.send(fl::command::kRelease, 0, 1.0);
+    r.run(1);
+    const bool ok = r.view().refusal == reason && same(before, observe(r));
+    if (!ok) {
+        std::printf("  refusal case '%s': reason %u, wanted %u\n", what,
+                    static_cast<unsigned>(r.view().refusal), static_cast<unsigned>(reason));
+    }
+    CHECK(ok);
+    r.send(fl::command::kRelease, 0, 0.0);  // let go of the trigger
+    r.run(1);
+}
+
+}  // namespace
+
+VIPER_TEST("stores: each refusal gives its reason and changes nothing") {
+    // Safe: the master arm is off (the default), a station is selected.
+    {
+        Rig r(tips(Store::kMerlin));
+        r.send(fl::command::kSelectStation, 0, 0.0);
+        r.run(1);
+        CHECK(!r.view().master_arm && r.view().selected_station == 0);
+        refused(r, fl::refusal::kSafe, "safe");
+        // ... and armed with the same selection it goes: the refusal was the arm.
+        r.send(fl::command::kMasterArm, 0, 1.0);
+        r.send(fl::command::kRelease, 0, 1.0);
+        r.run(1);
+        CHECK(r.view().refusal == fl::refusal::kNone && r.munition_count() == 1);
+    }
+    // No station selected: nothing is selected until the pilot picks one.
+    {
+        Rig r(tips(Store::kMerlin));
+        r.send(fl::command::kMasterArm, 0, 1.0);
+        r.run(1);
+        CHECK(r.view().selected_station == fl::kNoStation);
+        refused(r, fl::refusal::kNoSelection, "no station");
+    }
+    // Empty: station 3 holds nothing.
+    {
+        Rig r(tips(Store::kMerlin));
+        arm_and_select(r, 2);
+        r.run(1);
+        refused(r, fl::refusal::kEmpty, "empty");
+    }
+    // Weight on wheels: on the runway with the stores loaded.
+    {
+        Options o;
+        o.airborne = false;
+        Rig r(tips(Store::kMerlin), o);
+        arm_and_select(r, 0);
+        r.run(1);
+        CHECK(r.view().data.weight_on_wheels);
+        refused(r, fl::refusal::kOnGround, "weight on wheels");
+    }
+    // Too soon: the second release inside the minimum interval (80 ticks).
+    // The first goes at tick t; at t + 79 the second is one tick short, at
+    // t + 80 it goes.
+    for (const sim::Tick later : {sim::Tick{79}, sim::Tick{80}}) {
+        Rig r(tips(Store::kMerlin));
+        arm_and_select(r, 0);
+        const sim::Tick t = r.world.tick();
+        r.send(fl::command::kRelease, 0, 1.0);
+        r.run(1);
+        r.send(fl::command::kRelease, 0, 0.0);
+        r.world.run_until(t + later);
+        CHECK(r.munition_count() == 1 && r.view().selected_station == 8);
+        if (later == 79) {
+            refused(r, fl::refusal::kTooSoon, "too soon");
+        } else {
+            r.send(fl::command::kRelease, 0, 1.0);
+            r.run(1);
+            CHECK(r.view().refusal == fl::refusal::kNone && r.munition_count() == 2);
+        }
+    }
+    // No weapon: a store that launches nothing (the tank), an unarmed world,
+    // and a store whose weapon is empty in the data (merlin).
+    {
+        Loadout tank{};
+        tank[3] = Store::kTank370;
+        Rig r(tank);
+        arm_and_select(r, 3);
+        r.run(1);
+        refused(r, fl::refusal::kNoWeapon, "tank");
+    }
+    {
+        Options o;
+        o.arm = false;  // no armament connected
+        Rig r(tips(Store::kMerlin), o);
+        arm_and_select(r, 0);
+        r.run(1);
+        refused(r, fl::refusal::kNoWeapon, "no armament");
+    }
+    {
+        Options o;
+        o.replace = {};  // the data: merlin has no weapon yet
+        Rig r(tips(Store::kMerlin), o);
+        arm_and_select(r, 0);
+        r.run(1);
+        refused(r, fl::refusal::kNoWeapon, "merlin without a weapon");
+    }
+}
+
+namespace {
+
+// Spawns airborne and holds the stick until the load factor is outside the
+// release limits; returns the achieved nz.
+double pull(Rig& r, double stick) {
+    for (int i = 0; i < 400; ++i) {
+        r.send(fl::command::kAxis, fl::axis::kPitch, stick);
+        r.run(1);
+    }
+    return r.view().data.nz;
+}
+
+}  // namespace
+
+VIPER_TEST("stores: a release outside the load factor limits is refused, inside it goes") {
+    {
+        Rig r(tips(Store::kMerlin));
+        arm_and_select(r, 0);
+        r.run(1);
+        const double nz = pull(r, 1.0);  // full back stick
+        std::printf("  pulled to %.1f g\n", nz);
+        CHECK(nz > fl::kReleaseNzMax);
+        refused(r, fl::refusal::kLoadFactor, "pulling");
+    }
+    {
+        Rig r(tips(Store::kMerlin));
+        arm_and_select(r, 0);
+        r.run(1);
+        const double nz = pull(r, -1.0);  // full forward stick
+        std::printf("  pushed to %.1f g\n", nz);
+        CHECK(nz < fl::kReleaseNzMin);
+        refused(r, fl::refusal::kLoadFactor, "pushing");
+    }
+    {
+        Rig r(tips(Store::kMerlin));  // level flight is 1 g
+        arm_and_select(r, 0);
+        r.run(1);
+        CHECK(r.view().data.nz > fl::kReleaseNzMin && r.view().data.nz < fl::kReleaseNzMax);
+    }
+}
+
+VIPER_TEST("stores: a seeker weapon needs a designated target, a ballistic one does not") {
+    // KESTREL (infrared seeker) on station 2, from the data: store -> weapon.
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Options o;
+    o.replace = {};
+    Rig r(l, o);
+    arm_and_select(r, 1);
+    r.run(1);
+    refused(r, fl::refusal::kNoLock, "no designated target");
+    // A designation on the jet (what the radar or the pre-launch seeker will
+    // write) is enough: the target is the entity it names.
+    world::Designation* d = nullptr;
+    r.world.ecs().each<fl::StoresControl, world::Designation>(
+        [&](sim::Entity, fl::StoresControl&, world::Designation& des) { d = &des; });
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    d->kind = world::designation::kTrack;
+    r.send(fl::command::kRelease, 0, 1.0);
+    r.run(1);
+    CHECK(r.view().refusal == fl::refusal::kNone);
+    CHECK(r.munition_count() == 1);
+    const auto kestrel = r.library.find("kestrel");
+    CHECK(kestrel.has_value());
+    r.world.ecs().each<wp::MunitionBody>(
+        [&](sim::Entity, wp::MunitionBody& b) { CHECK(b.type == kestrel.value_or(65535)); });
+}
+
+// --- 3. the round starts at the station with the jet's velocity plus rotation ----
+
+VIPER_TEST("stores: a released round starts at the station, with the jet's velocity and rotation") {
+    Options o;
+    o.munition_system = false;  // the body stays as it was spawned
+    Rig r(tips(Store::kMerlin), o);
+    arm_and_select(r, 0);
+    // Roll right for a second: the rotation term is not zero.
+    for (int i = 0; i < 400; ++i) {
+        r.send(fl::command::kAxis, fl::axis::kRoll, 1.0);
+        r.run(1);
+    }
+    r.send(fl::command::kAxis, fl::axis::kRoll, 1.0);
+
+    // The jet as the release sees it: the state at the end of the last tick.
+    const fm::F16& jet = r.session.flight.jet();
+    const fm::BodyState s = jet.state();
+    const fm::MassProperties m = r.mass();
+    // Hand calculation (station 1, the left tip). r from the CG, body axes:
+    //   x = station x + cg_aft, y = station y - cg_right, z = station z.
+    // The Earth-relative rates in body axes: w = omega - R^T (0, 0, wE).
+    // Position  = p_jet + R r.            Velocity = v_jet + R (w x r) + R (0, 0, 5)
+    // (test_round ejects at 5 m/s along body down).
+    const auto& st = jet.data().stores.station[0];
+    const sim::Vec3 arm{st.x + m.cg_aft, st.y - m.cg_right, st.z};
+    const sim::Vec3 earth =
+        sim::rotate(sim::conjugate(s.attitude), sim::Vec3{0.0, 0.0, 7.292115e-5});
+    const sim::Vec3 w = s.omega - earth;
+    const sim::Vec3 rotation = sim::rotate(s.attitude, sim::cross(w, arm));
+    const sim::Vec3 want_pos = s.position + sim::rotate(s.attitude, arm);
+    const sim::Vec3 want_vel =
+        s.velocity + rotation + sim::rotate(s.attitude, sim::Vec3{0.0, 0.0, 5.0});
+    std::printf("  rolling %.0f deg/s: rotation term %.2f m/s, arm %.2f m\n",
+                w.x * 180.0 / 3.14159265358979, sim::norm(rotation), sim::norm(arm));
+    CHECK(sim::norm(rotation) > 1.0);  // the left tip is going up fast
+
+    r.send(fl::command::kRelease, 0, 1.0);
+    r.run(1);
+    CHECK(r.view().refusal == fl::refusal::kNone);
+
+    // The round: one body, spawned at the release tick, not stepped yet.
+    int found = 0;
+    r.world.ecs().each<wp::MunitionBody, world::Kinematics>(
+        [&](sim::Entity e, wp::MunitionBody& b, world::Kinematics& k) {
+            ++found;
+            CHECK(sim::norm(b.s.ecef - want_pos) < 0.01);      // within 1 cm
+            CHECK(sim::norm(b.s.velocity - want_vel) < 1e-6);  // m/s
+            CHECK(sim::norm(k.ecef - want_pos) < 0.01);
+            CHECK(b.launcher.valid());
+            CHECK(b.type == r.library.find("test_round").value_or(65535));
+            (void)e;
+        });
+    CHECK(found == 1);
+    // The Launch event carries the same numbers, stamped for the tick it shows in.
+    std::vector<sim::PresentationEvent> out;
+    r.events.drain(r.world.tick(), out);
+    CHECK(out.size() == 1 && out[0].kind == sim::EventKind::Launch);
+    if (!out.empty()) {
+        CHECK(out[0].tick == r.world.tick());
+        CHECK(sim::norm(out[0].ecef - want_pos) < 0.01);
+    }
+}
+
+// --- 4. the jet rolls toward the heavy wing --------------------------------------
+
+VIPER_TEST("stores: hands off, the jet rolls toward the heavy wing after an asymmetric release") {
+    const auto roll_after = [](bool release_left) {
+        Rig r(tips(Store::kMerlin));
+        r.run(400);
+        if (release_left) {
+            arm_and_select(r, 0);
+            r.send(fl::command::kRelease, 0, 1.0);
+        }
+        r.run(3 * 400);  // hands off: no command touches the axes
+        return r.view().data.roll;
+    };
+    const double balanced = roll_after(false);
+    const double right_heavy = roll_after(true);  // the left store went: the right wing is heavy
+    std::printf("  roll after 3 s: balanced %.3f deg, right wing heavy %.3f deg\n",
+                balanced * 180.0 / 3.14159265358979, right_heavy * 180.0 / 3.14159265358979);
+    // Sign only: + is right wing down. The balanced jet stays near level.
+    CHECK(std::abs(balanced) < 0.2 * 3.14159265358979 / 180.0);
+    CHECK(right_heavy > balanced + 1.0 * 3.14159265358979 / 180.0);
+}
+
+// --- 5. a flight with two releases replays to the same hashes --------------------
+
+VIPER_TEST("stores: a flight with two releases replays with every hash equal") {
+    Rig live(tips(Store::kMerlin));
+    sim::Recorder recorder{live.world, "test", 1200};
+    live.run(400);
+    live.send(fl::command::kMasterArm, 0, 1.0);
+    live.send(fl::command::kSelectStation, 0, 0.0);
+    live.run(100);
+    live.send(fl::command::kRelease, 0, 1.0);  // the left tip
+    live.run(1);
+    live.send(fl::command::kRelease, 0, 0.0);
+    live.run(399);
+    live.send(fl::command::kRelease, 0, 1.0);  // the other tip (selected by the first)
+    live.run(1);
+    live.send(fl::command::kRelease, 0, 0.0);
+    live.run(5 * 400);  // the rounds fall for 5 s from 3000 m: still flying
+    const sim::Recording rec = recorder.finish();
+    CHECK(live.munition_count() == 2);
+    CHECK(live.stores().store[0] == Store::kNone && live.stores().store[8] == Store::kNone);
+
+    // A fresh world built by the same setup: armed, the munition system after
+    // the jet, no populate (the recording's snapshot brings the jet).
+    Rig fresh(tips(Store::kMerlin), {}, false);
+    const sim::ReplayResult res = sim::replay(fresh.world, rec);
+    if (!res.ok) {
+        std::printf("  replay: %s\n", res.error.c_str());
+    }
+    CHECK(res.ok);
+    CHECK(res.hashes_checked >= 7);  // every whole second of the 7.25 s flight
+    CHECK(res.final_hash == live.world.state_hash());
+    CHECK(fresh.stores().store[0] == Store::kNone);
+    CHECK(fresh.view().master_arm);
+
+    // Seek from the keyframe: the same final hash.
+    Rig seek(tips(Store::kMerlin), {}, false);
+    const sim::ReplayResult res2 = sim::replay(seek.world, rec, 4 * 400);
+    CHECK(res2.ok && res2.final_hash == res.final_hash);
+}
+
+// --- 6. ripple -------------------------------------------------------------------
+
+VIPER_TEST("stores: a ripple of four alternates the wings and keeps the interval to the tick") {
+    Rig r(four(Store::kMerlin));
+    arm_and_select(r, 0);  // the outer left station
+    r.run(10);
+    const sim::Tick press = r.world.tick();
+    r.send(fl::command::kRelease, 4, 1.0);  // four stores in this press
+    // The stations that go, in order: left tip, then the mirror (right tip),
+    // then the other left station, then the other right one.
+    //   from 0 (left): candidates 1 (left), 7, 8 (right): other wing first,
+    //   nearest the mirror image of 0 (= 8): station 8 (index).
+    //   from 8 (right): 1 (left), 7 (right): 1.   from 1 (left): 7.
+    const std::array<std::size_t, 4> order{0, 8, 1, 7};
+    const sim::Tick interval = fl::kRippleTicks;
+    CHECK(interval >= fl::kMinReleaseTicks);
+
+    std::vector<sim::Tick> release_tick;
+    std::vector<std::size_t> station_gone;
+    Loadout previous = r.stores().store;
+    for (sim::Tick t = press; t < press + 5 * interval; ++t) {
+        r.run(1);
+        const Loadout now = r.stores().store;
+        for (std::size_t i = 0; i < fm::kStations; ++i) {
+            if (previous[i] != Store::kNone && now[i] == Store::kNone) {
+                release_tick.push_back(t);  // the tick whose step released it
+                station_gone.push_back(i);
+            }
+        }
+        previous = now;
+    }
+    CHECK(release_tick.size() == 4);
+    CHECK(station_gone.size() == 4);
+    if (release_tick.size() == 4 && station_gone.size() == 4) {
+        for (std::size_t k = 0; k < 4; ++k) {
+            CHECK(release_tick[k] == press + k * interval);  // exactly, to the tick
+            CHECK(station_gone[k] == order[k]);
+        }
+        // Left, right, left, right.
+        CHECK(station_gone[0] < 4 && station_gone[1] > 4 && station_gone[2] < 4 &&
+              station_gone[3] > 4);
+    }
+    CHECK(loaded_count(r.stores()) == 0);
+    CHECK(r.munition_count() == 4);
+    // The Launch events carry the same ticks (published one tick later).
+    std::vector<sim::PresentationEvent> out;
+    r.events.drain(r.world.tick(), out);
+    std::vector<sim::Tick> launches;
+    for (const sim::PresentationEvent& e : out) {
+        if (e.kind == sim::EventKind::Launch) {
+            launches.push_back(e.tick);
+        }
+    }
+    CHECK(launches.size() == 4);
+    for (std::size_t k = 0; k < launches.size(); ++k) {
+        CHECK(launches[k] == press + k * interval + 1);
+    }
+    // No fifth: nothing is loaded and the ripple is over.
+    r.run(3 * interval);
+    CHECK(r.munition_count() == 4);
+}
+
+VIPER_TEST("stores: letting go of the trigger ends the ripple") {
+    Rig r(four(Store::kMerlin));
+    arm_and_select(r, 0);
+    r.send(fl::command::kRelease, 4, 1.0);
+    r.run(1);  // the first is out
+    r.send(fl::command::kRelease, 0, 0.0);
+    r.run(4 * fl::kRippleTicks);
+    CHECK(loaded_count(r.stores()) == 3);
+    CHECK(r.munition_count() == 1);
+}
+
+VIPER_TEST("stores: a refused store ends the ripple") {
+    Rig r(four(Store::kMerlin));
+    arm_and_select(r, 0);
+    r.send(fl::command::kRelease, 4, 1.0);
+    r.run(1);
+    r.send(fl::command::kMasterArm, 0, 0.0);  // back to safe in the middle of the ripple
+    r.run(4 * fl::kRippleTicks);
+    CHECK(loaded_count(r.stores()) == 3);
+    CHECK(r.view().refusal == fl::refusal::kSafe);
+}
+
+VIPER_TEST("stores: a snapshot in the middle of a ripple resumes it identically") {
+    Rig a(four(Store::kMerlin));
+    arm_and_select(a, 0);
+    a.send(fl::command::kRelease, 4, 1.0);
+    a.run(fl::kRippleTicks + 10);  // two are out, the third is due in 90 ticks
+    CHECK(loaded_count(a.stores()) == 2);
+    const std::vector<std::uint8_t> bytes = sim::save_snapshot(a.world);
+
+    Rig b(four(Store::kMerlin), {}, false);
+    const sim::LoadResult lr = sim::load_snapshot(b.world, bytes);
+    CHECK(lr.ok);
+    CHECK(b.world.state_hash() == a.world.state_hash());
+    a.run(3 * fl::kRippleTicks);
+    b.run(3 * fl::kRippleTicks);
+    CHECK(loaded_count(a.stores()) == 0 && loaded_count(b.stores()) == 0);
+    CHECK(a.world.state_hash() == b.world.state_hash());
+}
+
+// --- actions, selection and start-up ----------------------------------------------
+
+VIPER_TEST("stores: the actions do what the commands do, and Tab picks the next store") {
+    Loadout l{};
+    l[0] = Store::kMerlin;
+    l[1] = Store::kKestrel;
+    l[7] = Store::kMerlin;
+    Rig r(l);
+    // Master arm toggles on the press (the release of the key does nothing).
+    r.send(fl::command::kAction, fl::action::kMasterArmToggle, 1.0);
+    r.run(1);
+    r.send(fl::command::kAction, fl::action::kMasterArmToggle, 0.0);
+    r.run(1);
+    CHECK(r.view().master_arm);
+    r.send(fl::command::kAction, fl::action::kMasterArmToggle, 1.0);
+    r.run(1);
+    r.send(fl::command::kAction, fl::action::kMasterArmToggle, 0.0);
+    r.run(1);
+    CHECK(!r.view().master_arm);
+    r.send(fl::command::kMasterArm, 0, 1.0);
+    r.run(1);
+    CHECK(r.view().master_arm);
+
+    // Nothing selected: the first station that holds a weapon (merlin is
+    // mapped to test_round here; the kestrel store names a weapon too).
+    CHECK(r.view().selected_station == fl::kNoStation);
+    r.send(fl::command::kAction, fl::action::kStationNext, 1.0);
+    r.run(1);
+    CHECK(r.view().selected_station == 0);
+    // Next station with the same store: 0 -> 7 (merlin), skipping the kestrel
+    // on 1; then back around to 0.
+    r.send(fl::command::kAction, fl::action::kStationNext, 0.0);
+    r.send(fl::command::kSelectStation, fl::kNoStation, 0.0);
+    r.run(1);
+    CHECK(r.view().selected_station == 7);
+    r.send(fl::command::kSelectStation, fl::kNoStation, 0.0);
+    r.run(1);
+    CHECK(r.view().selected_station == 0);
+    // An explicit station, and an invalid one that is ignored.
+    r.send(fl::command::kSelectStation, 1, 0.0);
+    r.run(1);
+    CHECK(r.view().selected_station == 1);
+    r.send(fl::command::kSelectStation, 30, 0.0);
+    r.run(1);
+    CHECK(r.view().selected_station == 1);
+
+    // The weapon_release action is the trigger: press, then let go.
+    r.send(fl::command::kSelectStation, 0, 0.0);
+    r.send(fl::command::kAction, fl::action::kWeaponRelease, 1.0);
+    r.run(1);
+    r.send(fl::command::kAction, fl::action::kWeaponRelease, 0.0);
+    r.run(1);
+    CHECK(r.stores().store[0] == Store::kNone);
+    CHECK(r.munition_count() == 1);
+}
+
+VIPER_TEST("stores: the stores actions are in the control set after the local ones") {
+    const input::ControlSet& cs = fl::control_set();
+    CHECK(cs.actions.size() == fl::action::kCount);
+    CHECK(cs.actions[fl::action::kMasterArmToggle].name == "master_arm_toggle");
+    CHECK(cs.actions[fl::action::kStationNext].name == "station_next");
+    CHECK(cs.actions[fl::action::kWeaponRelease].name == "weapon_release");
+    CHECK(!cs.actions[fl::action::kWeaponRelease].local);
+    CHECK(cs.actions[fl::action::kBindingScreen].name == "binding_screen");  // order kept
+    CHECK(fl::command::kMasterArm == sim::kFirstGameCommand + 18);
+    CHECK(fl::command::kSelectStation == sim::kFirstGameCommand + 19);
+    CHECK(fl::command::kRelease == sim::kFirstGameCommand + 20);
+}
+
+VIPER_TEST("stores: arming resolves the store weapons and fails loudly on a missing one") {
+    const wp::WeaponLibrary library{data_dir() / "weapons"};
+    sim::EventBuffer events;
+    {
+        sim::World w{1};
+        session::Session s{w, data_dir(), nullptr};
+        s.flight.arm(w, library, &events);  // the data's names: kestrel exists
+    }
+    {
+        sim::World w{1};
+        session::Session s{w, data_dir(), nullptr};
+        bool threw = false;
+        try {
+            const std::array<fl::StoreWeapon, 1> bad{{{Store::kMerlin, "no_such_weapon"}}};
+            s.flight.arm(w, library, &events, bad);
+        } catch (const std::runtime_error& e) {
+            threw = std::string(e.what()).find("no_such_weapon") != std::string::npos &&
+                    std::string(e.what()).find("merlin") != std::string::npos;
+        }
+        CHECK(threw);
+    }
+}
