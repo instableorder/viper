@@ -64,9 +64,18 @@ inline constexpr std::uint8_t kBallistic = 3;  // zero command, self-destruct ru
 // at 100 Hz; guidance holds its values between updates (zero-order hold).
 // `los` is the unit vector from the munition to the target, `los_rate` its
 // rotation rate in rad/s (perpendicular to `los`); `closing` is the rate at
-// which the range falls and is unknown (< 0) for a passive seeker. A seeker
-// writer that changes `state` must also set `state_since_tick` (guidance's
-// ballistic timer reads it); spawn_munition sets it at launch.
+// which the range falls and is unknown (< 0) for a passive seeker.
+//
+// Timer contract (W10/W13): a seeker writer that changes `state` must also
+// set `state_since_tick` to the tick of the change — guidance's ballistic
+// timers read it (Off-with-no-aim-point counts from the Off entry; the
+// Memory expiry counts from the Memory entry). One consequence to know:
+// a Memory -> Off transition later than the memory expiry restarts the
+// Off timer from the Off entry, so the self-destruct clock runs from there,
+// not from the original loss (carry the first loss tick yourself if you
+// want the two to coincide). spawn_munition sets `state` to Search and
+// `state_since_tick` at launch (owner decision, W09): a round whose seeker
+// never acquires stays in Search and never takes the ballistic entry.
 struct MunitionSeeker {
     static constexpr sim::ComponentId kComponentId = world::component::kMunitionSeeker;
     static constexpr std::string_view kComponentName = "weapons.MunitionSeeker";

@@ -129,13 +129,16 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
     sim::Ecs& ecs = world.ecs();
     // The guidance and seeker components ride along when they have a reason
     // to exist (W09): a definition that guides gets MunitionGuidance, and a
-    // launch that names a target gets MunitionSeeker with the target recorded
-    // as the round's intended. One create, outside any ECS iteration.
+    // definition that guides or carries a seeker of its own gets
+    // MunitionSeeker — keyed on the definition, not on the launch, so a
+    // radar weapon launched with no designation still has a seeker a real
+    // seeker system can write to (W13). One create, outside any ECS
+    // iteration.
     sim::ComponentMask mask = sim::mask_of<MunitionBody, world::Kinematics, world::Signature>();
     if (def.guidance.kind != GuidanceKind::None) {
         mask |= sim::component_bit<MunitionGuidance>();
     }
-    if (launch.target.valid()) {
+    if (def.guidance.kind != GuidanceKind::None || def.seeker.kind != SeekerKind::None) {
         mask |= sim::component_bit<MunitionSeeker>();
     }
     const sim::Entity e = ecs.create(mask);
@@ -150,12 +153,22 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
     b.side = launch.side;
     b.rng = world.make_stream(ecs.sim_id(e).value, world::rng::kPurposeMunition);
 
-    if (launch.target.valid()) {
-        // The seeker starts dark (state Off is the default); the launch target
-        // is recorded as what the round was launched at, for the seeker and
-        // the reports. A seeker writer sets `target` when it acquires.
+    if (ecs.has<MunitionSeeker>(e)) {
+        // The seeker starts in Search, not Off (owner decision, W09): until
+        // W10 nothing writes it, so a round whose seeker never acquires must
+        // not take the Off-with-no-aim-point ballistic entry and vanish at
+        // burnout — it flies on as it did before W09. A real seeker that gives
+        // up goes Off, and then the ballistic entry is correct: it had its
+        // chance and lost. The launch target, when there is one, is recorded
+        // as what the round was launched at, for the seeker and the reports;
+        // a seeker writer sets `target` when it acquires. The timer contract
+        // (guidance.hpp): every state change sets state_since_tick, so the
+        // spawn sets it for the Search entry.
         MunitionSeeker& sk = ecs.get<MunitionSeeker>(e);
-        sk.intended = launch.target;
+        sk.state = seeker_state::kSearch;
+        if (launch.target.valid()) {
+            sk.intended = launch.target;
+        }
         sk.state_since_tick = static_cast<std::uint32_t>(world.tick());
     }
 

@@ -88,10 +88,10 @@ void GuidanceSystem::step(sim::World& world) {
             const MunitionSeeker* sk = has_seeker ? &ecs.get<MunitionSeeker>(e) : nullptr;
 
             // Phase machine. Ballistic entry, per the plan: the seeker in
-            // Memory past memory_time, or Off with no aim point. A munition
-            // with no seeker component has no seeker to be Off: it flies
-            // zero-command (not ballistic, no self-destruct) until a seeker
-            // or a support update gives it something to steer on.
+            // Memory past memory_time, or Off with no aim point. Spawn gives
+            // every guided round a seeker in Search (owner decision, W09), so
+            // a round whose seeker never acquires never goes ballistic; the
+            // null guard stays for a world built without spawn_munition.
             const bool has_aim = sim::norm_squared(g.aim_point) > 0.0;
             bool ballistic = false;
             sim::Tick loss_tick = now;

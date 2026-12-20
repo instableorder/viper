@@ -9,6 +9,7 @@
 #include "test_harness.hpp"
 
 #include <viper/fm/atmosphere.hpp>
+#include <viper/session/session.hpp>
 #include <viper/sim/components.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/vec.hpp>
@@ -37,8 +38,12 @@ namespace wd = viper::world;
 
 namespace {
 
+std::filesystem::path data_dir() {
+    return std::filesystem::path(VIPER_DATA_DIR);
+}
+
 const wp::WeaponLibrary& library() {
-    static const wp::WeaponLibrary lib(std::filesystem::path(VIPER_DATA_DIR) / "weapons");
+    static const wp::WeaponLibrary lib(data_dir() / "weapons");
     return lib;
 }
 
@@ -292,7 +297,9 @@ VIPER_TEST("guidance: command sign and magnitude for a hand-set line-of-sight ra
     // The spawn recorded the launch target on the seeker (deliverable 6).
     CHECK(w.world->ecs().has<wp::MunitionSeeker>(w.entity(id)));
     CHECK(w.seeker(id).intended == sim::SimId{99});
-    CHECK(w.seeker(id).state == wp::seeker_state::kOff);
+    // Owner decision A: the seeker starts in Search, not Off, so a round
+    // whose seeker never acquires does not take the ballistic entry.
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
     CHECK(w.seeker(id).state_since_tick == 0);
 
     // The track, hand-set: los east, rotating toward north at 0.1 rad/s,
@@ -446,11 +453,22 @@ VIPER_TEST("guidance: ballistic entry ends the flight LostTarget after self_dest
     const std::uint16_t type = type_of(*f.lib, "pn_loss");
     std::vector<sim::PresentationEvent> all;
 
-    // A: the seeker stays Off (no one acquires it): ballistic from launch,
-    // no aim point. The loss timer starts at the spawn tick.
+    // A: the seeker spawns in Search (owner decision A: a round whose
+    // seeker never acquires flies on until W10 — no ballistic entry, no
+    // self-destruct while nothing has given it an Off). Only the seeker
+    // going Off — a real seeker that gave up — makes it ballistic; the loss
+    // timer starts at the Off tick.
     const sim::SimId a = w.spawn(type, 3000.0, w.site.ned.east, 300.0, sim::SimId{55});
-    CHECK(w.seeker(a).state == wp::seeker_state::kOff);
+    CHECK(w.seeker(a).state == wp::seeker_state::kSearch);
     CHECK(w.guidance_of(a).phase == wp::guidance_phase::kUnlock);
+    w.run(0.05);  // 20 ticks in Search: no ballistic entry, still alive
+    CHECK(w.seeker(a).state == wp::seeker_state::kSearch);
+    CHECK(w.guidance_of(a).phase == wp::guidance_phase::kUnlock);
+    CHECK(w.body(a).phase != wp::phase::kDead);
+    const sim::Tick off = w.world->tick();
+    wp::MunitionSeeker& ska = w.world->ecs().get<wp::MunitionSeeker>(w.entity(a));
+    ska.state = wp::seeker_state::kOff;
+    ska.state_since_tick = static_cast<std::uint32_t>(off);  // the timer contract
     w.world->step();
     CHECK(w.guidance_of(a).phase == wp::guidance_phase::kBallistic);
     CHECK(sim::norm(w.guidance_of(a).accel_command) == 0.0);
@@ -458,8 +476,8 @@ VIPER_TEST("guidance: ballistic entry ends the flight LostTarget after self_dest
     const wp::MunitionBody dead = w.body(a);
     CHECK(dead.phase == wp::phase::kDead);
     CHECK(dead.end_reason == wp::end_reason::kLostTarget);
-    // 0.5 s after the loss (the spawn tick): tick 200.
-    CHECK(dead.dead_tick == 200);
+    // 0.5 s after the loss (the Off tick): exactly off + 200 ticks.
+    CHECK(dead.dead_tick == off + 200);
     // The W05 end_flight contract: the caller zeroes the kinematics
     // acceleration and emits Destroyed beside the call; the wreck has no
     // radar return.
@@ -555,29 +573,98 @@ VIPER_TEST("guidance: the truth seeker fills the track from true geometry (test 
     CHECK(sim::norm(sk2.los_rate - sim::cross(sk2.los, v_rel2) * (1.0 / range2)) < 1e-12);
 }
 
-// 6. The launch target is recorded only when there is one.
-VIPER_TEST("guidance: spawn records the launch target on the seeker, and only with one") {
+// 6. The seeker component follows the definition (it guides, or it carries a
+// seeker kind), not the launch; the launch target is recorded only when there
+// is one.
+VIPER_TEST("guidance: the seeker component follows the definition, not the launch") {
     const Fixture f("pn_track2", {{"@guidance", "pronav"}});
+    // A seeker-only definition: a seeker kind, no law. This is the W13 case
+    // (a RadarActive weapon launched with no designation still gets a seeker
+    // a real seeker system can write to).
+    const Fixture s("seeker_only", {{"@seeker", "infrared"}});
     GuideWorld w(*f.lib);
-    const std::uint16_t type = type_of(*f.lib, "pn_track2");
-    const sim::SimId with = w.spawn(type, 2000.0, w.site.ned.east, 300.0, sim::SimId{7});
+    const std::uint16_t guided = type_of(*f.lib, "pn_track2");
+    const sim::SimId with = w.spawn(guided, 2000.0, w.site.ned.east, 300.0, sim::SimId{7});
     CHECK(w.world->ecs().has<wp::MunitionSeeker>(w.entity(with)));
     CHECK(w.seeker(with).intended == sim::SimId{7});
     CHECK(w.seeker(with).target.value == 0);  // tracking nothing yet
-    CHECK(w.seeker(with).state == wp::seeker_state::kOff);
-    const sim::SimId without = w.spawn(type, 2000.0, w.site.ned.east, 300.0);
-    CHECK(!w.world->ecs().has<wp::MunitionSeeker>(w.entity(without)));
-    // A definition without guidance gets no MunitionGuidance; a launch that
-    // names a target still gets the seeker, whether or not a law reads it.
+    CHECK(w.seeker(with).state == wp::seeker_state::kSearch);
+    // The same guided definition launched at nothing still gets the seeker
+    // (owner decision A: it starts in Search; the plan's "Off with no aim
+    // point" then covers it once a seeker writer gives it an Off). `intended`
+    // stays 0 — recorded only when there is a target.
+    const sim::SimId without = w.spawn(guided, 2000.0, w.site.ned.east, 300.0);
+    CHECK(w.world->ecs().has<wp::MunitionSeeker>(w.entity(without)));
+    CHECK(w.seeker(without).intended == sim::SimId{});
+    CHECK(w.seeker(without).state == wp::seeker_state::kSearch);
+    // A definition with a seeker kind but no guidance: the seeker, no law.
+    GuideWorld sw(*s.lib);
+    const std::uint16_t seeker_only = type_of(*s.lib, "seeker_only");
+    const sim::SimId so = sw.spawn(seeker_only, 2000.0, sw.site.ned.east, 300.0, sim::SimId{7});
+    CHECK(sw.world->ecs().has<wp::MunitionSeeker>(sw.entity(so)));
+    CHECK(!sw.world->ecs().has<wp::MunitionGuidance>(sw.entity(so)));
+    CHECK(sw.seeker(so).intended == sim::SimId{7});
+    // A bare definition (no guidance, no seeker kind) gets neither, with or
+    // without a launch target.
     GuideWorld n(library());
     const std::uint16_t round = type_of(library(), "test_round");
     const sim::SimId plain = n.spawn(round, 2000.0, n.site.ned.east, 300.0, sim::SimId{7});
     CHECK(!n.world->ecs().has<wp::MunitionGuidance>(n.entity(plain)));
-    CHECK(n.world->ecs().has<wp::MunitionSeeker>(n.entity(plain)));
-    CHECK(n.seeker(plain).intended == sim::SimId{7});
+    CHECK(!n.world->ecs().has<wp::MunitionSeeker>(n.entity(plain)));
     const sim::SimId bare = n.spawn(round, 2000.0, n.site.ned.east, 300.0);
     CHECK(!n.world->ecs().has<wp::MunitionSeeker>(n.entity(bare)));
     // A munition without guidance is left alone by the guidance step.
     n.run(0.1);
     CHECK(n.body(plain).phase == wp::phase::kCoast);
+}
+
+// 7. Owner decision A, at Session level: a guided round fired at a target
+// nothing acquires does not end LostTarget (pre-W10 nothing writes the
+// seeker, so it stays in Search and never goes ballistic — the fired kestrel
+// flies on as it did before W09); a round whose seeker is forced Off does
+// self-destruct.
+VIPER_TEST("guidance: session — never-acquiring seekers fly on; forced Off self-destructs") {
+    sim::World world(0x9137);
+    session::Session session(world, data_dir(), nullptr);
+    // Kestrel sorts first in the library, so its type is 0: check has_value,
+    // not the number.
+    const auto kestrel = session.library.find("kestrel");
+    CHECK(kestrel.has_value());
+    const std::uint16_t kestrel_type = kestrel.value_or(0);
+    Site site;
+    wp::LaunchState ls;
+    ls.ecef = site.at(3000.0);
+    ls.attitude = site.attitude(site.ned.east);
+    ls.velocity = site.ned.east * 300.0;
+    ls.launcher = sim::SimId{77};
+    ls.side = 1;
+    ls.target = sim::SimId{4242};  // a target nothing acquires: no entity, and
+                                   // no seeker system exists before W10
+    const sim::Entity e = wp::spawn_munition(world, session.library, kestrel_type, ls, nullptr);
+    const sim::SimId id = world.ecs().sim_id(e);
+    CHECK(world.ecs().has<wp::MunitionSeeker>(e));
+    CHECK(world.ecs().get<wp::MunitionSeeker>(e).state == wp::seeker_state::kSearch);
+    CHECK(world.ecs().get<wp::MunitionSeeker>(e).intended == sim::SimId{4242});
+
+    // 10 s, past the 5 s burnout: nothing writes the seeker, so it stays in
+    // Search — no ballistic entry, no LostTarget. The round flies on to the
+    // ground or the timeout, as before W09; nothing vanishes at burnout.
+    world.run_until(world.tick() + 10 * sim::kBaseRateHz);
+    CHECK(world.ecs().get<wp::MunitionBody>(e).phase != wp::phase::kDead);
+    CHECK(world.ecs().get<wp::MunitionSeeker>(e).state == wp::seeker_state::kSearch);
+    CHECK(world.ecs().get<wp::MunitionGuidance>(e).phase != wp::guidance_phase::kBallistic);
+    CHECK(id.value != 0);
+
+    // Contrast: a real seeker that gives up goes Off (the timer contract:
+    // state_since_tick on the change). Ballistic from the Off tick, then
+    // LostTarget after self_destruct_after_loss (the kestrel's 5 s).
+    const sim::Tick off = world.tick();
+    wp::MunitionSeeker& sk = world.ecs().get<wp::MunitionSeeker>(e);
+    sk.state = wp::seeker_state::kOff;
+    sk.state_since_tick = static_cast<std::uint32_t>(off);
+    world.run_until(world.tick() + 5 * sim::kBaseRateHz + 10);
+    const wp::MunitionBody& dead = world.ecs().get<wp::MunitionBody>(e);
+    CHECK(dead.phase == wp::phase::kDead);
+    CHECK(dead.end_reason == wp::end_reason::kLostTarget);
+    CHECK(dead.dead_tick == off + 5 * sim::kBaseRateHz);
 }
