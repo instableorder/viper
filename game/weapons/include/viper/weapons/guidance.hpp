@@ -134,10 +134,21 @@ struct MunitionGuidance {
 
     std::uint8_t phase = guidance_phase::kUnlock;
     sim::Vec3 accel_command{};  // ECEF, lateral: what step_body is asked for
-    sim::Vec3 aim_point{};      // midcourse / fixed point (P2)
-    sim::Vec3 aim_velocity{};   // midcourse (P2)
-    std::uint32_t last_support_tick = 0;
-    double drift = 0.0;  // m, accumulated aim-point error (P2)
+    // The support fields the midcourse law reads (owner ruling, Option A).
+    // aim_point and aim_velocity hold the DATALINKED TARGET position and
+    // velocity estimates — what W13 writes from the launcher's track — NOT a
+    // pre-computed intercept. The midcourse law extrapolates the target
+    // position with aim_velocity between support updates and computes the
+    // intercept itself (predict_intercept) every tick; it never reads the
+    // target's true state (the support fields are the datalink, not truth). A
+    // writer of aim_point MUST also write last_support_tick, the tick of the
+    // support update; left at 0, the extrapolation's elapsed time counts from
+    // world tick 0. aim_point doubles as the fixed-point law's stationary aim
+    // point, and a zero-norm aim_point is the "no aim" sentinel.
+    sim::Vec3 aim_point{};                // midcourse / fixed point (P2)
+    sim::Vec3 aim_velocity{};             // midcourse (P2): the target's velocity estimate
+    std::uint32_t last_support_tick = 0;  // tick of the last support update
+    double drift = 0.0;                   // m, accumulated aim-point error (P2)
     // The fixed direction the aim point is displaced along once support has
     // stopped (drift metres, above). Drawn ONCE from the munition's
     // core::Pcg32 stream (MunitionBody::rng) at midcourse entry and stored,
@@ -204,26 +215,31 @@ struct MunitionGuidance {
 // Predicted intercept of a constant-velocity target — the plan's method: three
 // fixed iterations of "time-to-go = range / speed, aim = target position +
 // target velocity * time-to-go", started from the target's current position.
-// This is the helper the launcher-side support (W13) uses to fill a round's
-// aim_point; the midcourse law itself steers toward the aim_point support
-// provides rather than recomputing it from true state (the plan's rule that
-// guidance never reads the target's true state). `iterations` defaults to the
-// plan's three. The speed division is floored. Pure.
+// This is live law code: the midcourse law calls it every tick with the
+// extrapolated, datalinked target position and velocity (the support fields)
+// and the munition's OWN ecef and speed, and steers at the result — so the
+// intercept is computed in the law, never read from the support fields and
+// never derived from the target's true state (the plan's rule). W13's
+// launcher-side support may use it too. `iterations` defaults to the plan's
+// three. The speed division is floored. Pure.
 [[nodiscard]] sim::Vec3 predict_intercept(sim::Vec3 munition_position, double munition_speed,
                                           sim::Vec3 target_position, sim::Vec3 target_velocity,
                                           int iterations = 3) noexcept;
 
-// Midcourse law: steer toward `effective_aim` — the support-provided aim point
-// after the caller has extrapolated it with the aim velocity and displaced it
-// by the drift — by proportional navigation against it (the line-of-sight rate
-// is synthesised from the aim point's motion relative to the munition, the
-// same geometry a seeker fills from). When the definition's loft table is
-// non-empty the command is tilted toward the local up by the table's climb
-// angle at this range, so a long-range round lofts instead of running straight
-// at the point; the table falls to zero climb at short range, which is the
-// blend back to direct pursuit. An empty table flies direct. Pure.
-[[nodiscard]] sim::Vec3 midcourse_accel(const Guidance& guidance, sim::Vec3 effective_aim,
-                                        sim::Vec3 aim_velocity, sim::Vec3 munition_position,
+// Midcourse law (owner ruling, Option A): `target_position` and
+// `target_velocity` are the datalinked target estimates the support fields
+// hold — the caller extrapolates the position with the target velocity between
+// updates and displaces it by the drift — NOT an intercept. The law computes
+// the intercept itself with predict_intercept, from the munition's own ecef
+// and speed, and steers by proportional navigation against that intercept
+// point (the line-of-sight rate is the rotation the munition's own motion
+// produces). It never reads the target's true state. When the definition's
+// loft table is non-empty the command is tilted toward the local up by the
+// table's climb angle at this range, so a long-range round lofts instead of
+// running straight at the point; the table falls to zero climb at short range,
+// which is the blend back to direct pursuit. An empty table flies direct. Pure.
+[[nodiscard]] sim::Vec3 midcourse_accel(const Guidance& guidance, sim::Vec3 target_position,
+                                        sim::Vec3 target_velocity, sim::Vec3 munition_position,
                                         const sim::Vec3& velocity, const sim::Vec3& down) noexcept;
 
 // Fixed-point law: proportional navigation against a stationary aim point (a

@@ -21,6 +21,12 @@ namespace {
 // (kMinSpeed) and the one-shot event helper (emit) come from
 // weapons_internal.hpp, shared with the dynamics system so neither can drift.
 constexpr double kMinLos = 1e-9;  // los norm, for the unit los
+// Range floor (metres) for the range division in the midcourse and fixed-point
+// laws (review minor: kMinLos is a unit-vector norm floor and was being reused
+// as a range floor). The value stays tiny — the command a degenerate range
+// admits is finite and clamped downstream in step_body — but it is named, so
+// the two floors cannot be confused for each other.
+constexpr double kMinRange = 1e-9;  // range, in metres, for the range division
 
 // One convention for both loss timers (review warning 7): a duration in
 // seconds to whole ticks, and floored at zero. The memory timer used a
@@ -147,20 +153,36 @@ sim::Vec3 predict_intercept(sim::Vec3 munition_position, double munition_speed,
     return aim;
 }
 
-sim::Vec3 midcourse_accel(const Guidance& guidance, sim::Vec3 effective_aim, sim::Vec3 aim_velocity,
-                          sim::Vec3 munition_position, const sim::Vec3& velocity,
-                          const sim::Vec3& down) noexcept {
-    const sim::Vec3 rel = effective_aim - munition_position;
+sim::Vec3 midcourse_accel(const Guidance& guidance, sim::Vec3 target_position,
+                          sim::Vec3 target_velocity, sim::Vec3 munition_position,
+                          const sim::Vec3& velocity, const sim::Vec3& down) noexcept {
+    const double speed = sim::norm(velocity);
+    // Owner ruling (Option A): target_position / target_velocity are the
+    // datalinked target estimates the support fields hold — the caller has
+    // extrapolated the position with the target velocity between support
+    // updates and displaced it by the drift — NOT a pre-computed intercept.
+    // The law computes the intercept itself, every tick, with
+    // predict_intercept (the helper is live law code here, not test-only),
+    // from the munition's OWN ecef and speed, and steers at the result. The
+    // target's true state is never read: the support fields are the datalink,
+    // not truth.
+    const sim::Vec3 intercept =
+        predict_intercept(munition_position, speed, target_position, target_velocity);
+    const sim::Vec3 rel = intercept - munition_position;
     const double range = sim::norm(rel);
-    if (range < kMinLos) {
-        return {};  // at the aim point: nothing to steer on
+    if (range < kMinRange) {
+        return {};  // at the intercept: nothing to steer on
     }
     const sim::Vec3 los = rel * (1.0 / range);
-    // Line-of-sight rate from the aim point's motion relative to the munition
-    // — the same geometry a seeker (or the truth seeker) fills the track from.
-    const sim::Vec3 v_rel = aim_velocity - velocity;
-    const sim::Vec3 los_rate = sim::cross(los, v_rel) * (1.0 / range);
-    const double vc = sim::norm(velocity);
+    // The intercept point is fixed in space for a constant-velocity target, so
+    // the line-of-sight rate is the rotation the munition's own motion produces
+    // — the same geometry the fixed-point law uses — and proportional
+    // navigation against it flies the round to the point the target will be.
+    const sim::Vec3 los_rate = sim::cross(los, velocity * -1.0) * (1.0 / range);
+    // Vc is the munition's own speed (the note on predict_intercept: the plan's
+    // "closing" is not available on the support path, and the own-speed form is
+    // the true constant-speed intercept).
+    const double vc = speed;
     sim::Vec3 a = (guidance.nav_gain * vc) * sim::cross(los_rate, los);
     // Loft: tilt the command toward the local up by the table's climb angle at
     // this range, magnitude preserved. The table falls to zero climb at short
@@ -409,9 +431,17 @@ void GuidanceSystem::step(sim::World& world) {
                             const double elapsed =
                                 since > 0 ? static_cast<double>(since) * sim::kTickSeconds : 0.0;
                             g.drift = gd.inertial_drift * elapsed;
-                            const sim::Vec3 eff_aim = g.aim_point + g.aim_velocity * elapsed +
-                                                      g.drift_direction * g.drift;
-                            cmd = midcourse_accel(gd, eff_aim, g.aim_velocity, b.s.ecef,
+                            // Owner ruling (Option A): aim_point / aim_velocity
+                            // are the datalinked TARGET position and velocity
+                            // estimates, not an intercept. Extrapolate the
+                            // target position with the target velocity between
+                            // support updates and displace it by the drift; the
+                            // law computes the intercept from these (and the
+                            // munition's own state) and never sees the target's
+                            // true state.
+                            const sim::Vec3 eff_target = g.aim_point + g.aim_velocity * elapsed +
+                                                         g.drift_direction * g.drift;
+                            cmd = midcourse_accel(gd, eff_target, g.aim_velocity, b.s.ecef,
                                                   b.s.velocity, down);
                         }
                     }

@@ -1154,6 +1154,46 @@ VIPER_TEST("guidance: predicted intercept converges to the analytic point") {
     CHECK(wp::predict_intercept(mun_pos, mun_speed, tgt_pos, tgt_vel) == predicted);
 }
 
+// W09 P2 (owner ruling, Option A): the midcourse law computes the intercept in
+// the law — predict_intercept on the datalinked target position/velocity and
+// the munition's OWN state — and steers at it, NOT at the target's current
+// position. Verified behaviourally, since that is what distinguishes the two:
+// on a collision course with the INTERCEPT the command is zero, while a law
+// that steered at the target's current position would command a large turn
+// there. The geometry is the vertical plane; the loft is not involved.
+VIPER_TEST("guidance: midcourse steers at the in-law intercept, not the target position") {
+    const sim::Vec3 down{0.0, 0.0, -1.0};  // local down; up is +z
+    const sim::Vec3 pos{0.0, 0.0, 0.0};
+    const sim::Vec3 vel{300.0, 0.0, 0.0};  // the munition flies along +x
+    wp::Guidance g;
+    g.kind = wp::GuidanceKind::MidcourseThenProNav;
+    g.nav_gain = 3.0;
+
+    // A: a crossing target. The intercept leads it to +y; the los to the
+    // intercept is off the velocity, so the law must command a turn toward +y
+    // (the lead point). A law steering at the target's CURRENT position
+    // (10000,0,0, straight along the velocity) would command ~0 — velocity
+    // parallel to that los — so a non-zero +y turn proves it aims at the
+    // intercept, not the target.
+    const sim::Vec3 tgt_pos{10000.0, 0.0, 0.0};
+    const sim::Vec3 tgt_vel{0.0, 200.0, 0.0};
+    const sim::Vec3 cmd_cross = wp::midcourse_accel(g, tgt_pos, tgt_vel, pos, vel, down);
+    CHECK(sim::norm(cmd_cross) > 1.0);                  // commanding a turn ...
+    CHECK(sim::dot(cmd_cross, {0.0, 1.0, 0.0}) > 0.0);  // ... toward the lead / intercept (+y)
+    const sim::Vec3 intercept = wp::predict_intercept(pos, 300.0, tgt_pos, tgt_vel);
+    CHECK(intercept.y > 0.0);  // sanity: the intercept does lead the target to +y
+
+    // B: a collision course with the intercept. The target sits off the +x
+    // axis but flies so the intercept lands ON it; the munition's velocity (+x)
+    // then points straight at the intercept, so the correct law commands ~0.
+    // A law steering at the target's current position (off-axis) would command
+    // ~10 m/s^2 there — the two answers are ~6 orders of magnitude apart.
+    const sim::Vec3 tgt_pos2{10000.0, 5000.0, 0.0};
+    const sim::Vec3 tgt_vel2{0.0, -150.0, 0.0};
+    const sim::Vec3 cmd_cc = wp::midcourse_accel(g, tgt_pos2, tgt_vel2, pos, vel, down);
+    CHECK(sim::norm(cmd_cc) < 1e-3);  // collision course with the intercept: no turn
+}
+
 // W09 P2: the midcourse law lofts — tilts the command up by the loft table's
 // climb angle at this range — at long range, and blends back to direct
 // pursuit as range falls (the table's climb goes to ~0).
@@ -1267,7 +1307,9 @@ VIPER_TEST("guidance: midcourse drifts without support and switches to Terminal 
     // the round never tracks and stays in Midcourse.
     const sim::SimId id = w.spawn(type_of(*f.lib, "mid_sys"), 2000.0, w.site.ned.east, 300.0);
     wp::MunitionGuidance& g = w.world->ecs().get<wp::MunitionGuidance>(w.entity(id));
-    // A support update: an aim point ahead and to the side, drifting north.
+    // A support update (Option A): the datalinked TARGET position ahead and to
+    // the side, drifting north; the law extrapolates it and computes the
+    // intercept in-law.
     g.aim_point = w.body(id).s.ecef + w.site.ned.east * 5000.0 + w.site.ned.north * 1000.0;
     g.aim_velocity = w.site.ned.north * 50.0;
     g.last_support_tick = static_cast<std::uint32_t>(w.world->tick());
