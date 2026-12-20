@@ -53,6 +53,60 @@ double basic_ir_signal(double range, const sim::Vec3& dir, const sim::Quat& atti
     return emitted / (r * r);
 }
 
+// Which gate a candidate fails first, or kOk when it is lockable. One order,
+// in one place (the review's W7: Search and Track used to run the same gates
+// inline, in two orders): co-located first (no direction, no signal — the
+// closest of the loss causes), then terrain, then field of view, then
+// lockability. The physical block is the strongest statement about a lost
+// target, then the head pointing, then the weakness.
+namespace gate {
+inline constexpr std::uint8_t kOk = 0;
+inline constexpr std::uint8_t kFov = 1;
+inline constexpr std::uint8_t kMasked = 2;
+inline constexpr std::uint8_t kSignal = 3;
+}  // namespace gate
+
+// One candidate's evaluation against the seeker head: the shared gate chain
+// both Search and Track run (the W10b door: Track picks from the evaluated
+// candidates, a centroid sums over them). Pure — everything is computed from
+// the snapshot, no live ECS reads. The category mask, the launcher and the
+// munition itself are candidate-list filters applied before this (Search's
+// loop); Track does not re-check them — it never switches. `dir` and
+// `signal` are meaningful only on kOk.
+struct Evaluation {
+    std::uint8_t gate = gate::kOk;
+    sim::Vec3 dir{};      // unit, munition -> candidate
+    double signal = 0.0;  // the candidate's IR signal at its real range
+};
+
+Evaluation evaluate_candidate(const Candidate& c, const sim::Vec3& origin, const sim::Vec3& head,
+                              double fov, double sensitivity,
+                              const world::Environment& env) noexcept {
+    Evaluation ev{};
+    const sim::Vec3 rel = c.pos - origin;
+    const double range = sim::norm(rel);
+    if (!(range > kMinRange)) {
+        ev.gate = gate::kSignal;  // co-located: no direction, no signal
+        return ev;
+    }
+    ev.dir = rel * (1.0 / range);
+    if (!env.line_of_sight(origin, c.pos)) {
+        ev.gate = gate::kMasked;
+        return ev;
+    }
+    double ccos = sim::dot(head, ev.dir);
+    ccos = ccos < -1.0 ? -1.0 : (ccos > 1.0 ? 1.0 : ccos);
+    if (core::dm::acos(ccos) > fov) {
+        ev.gate = gate::kFov;
+        return ev;
+    }
+    ev.signal = basic_ir_signal(range, ev.dir, c.attitude, c.sig);
+    if (!(ev.signal > sensitivity)) {
+        ev.gate = gate::kSignal;  // not lockable: strictly above the sensitivity
+    }
+    return ev;
+}
+
 // The unit vector `cur` rotated toward the unit vector `want` by at most
 // `max_angle` radians (Rodrigues about cur x want; the n(n.v)(1-cos) term is
 // zero because n is square to cur). Snaps onto `want` when it is already
@@ -180,45 +234,42 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
     const sim::Entity launcher = b.launcher.valid() ? ecs.find(b.launcher) : sim::Entity{};
 
     // Plan step 3, Track: keep the current target while it stays lockable and
-    // in view; never switch to another source while tracking. The gates are
-    // checked in the order masked -> fov -> signal — the physical block is
-    // the strongest statement about a lost target, then the head pointing,
-    // then the weakness. A target whose entity is gone has no signal to hold:
-    // kSignal is the closest of the three causes.
+    // in view; never switch to another source while tracking. The target is
+    // looked up in the step's candidate list (the snapshot the Search loop
+    // walks): an entity the list does not hold — gone, or without
+    // Signature/Kinematics — has no signal to hold, and kSignal is the
+    // closest of the three causes. The gates are the shared evaluate: one
+    // order, one place (see evaluate_candidate).
     bool keep = false;
     sim::Vec3 want{};     // unit, munition -> target
     double signal = 0.0;  // the target's signal, for telemetry
     if (sk.state == seeker_state::kTrack && sk.target.valid()) {
-        const sim::Entity t = ecs.find(sk.target);
-        if (t.is_null()) {
+        const Candidate* tc = nullptr;
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            if (candidates[i].id == sk.target) {
+                tc = &candidates[i];
+                break;
+            }
+        }
+        if (tc == nullptr) {
             lose(sk, loss_cause::kSignal, now);
             return;
         }
-        const world::Kinematics& tk = ecs.get<world::Kinematics>(t);
-        const world::Signature& tsig = ecs.get<world::Signature>(t);
-        const sim::Vec3 rel = tk.ecef - origin;
-        const double range = sim::norm(rel);
-        if (!(range > kMinRange)) {
-            lose(sk, loss_cause::kSignal, now);  // co-located: no direction, no signal
-            return;
-        }
-        if (!env.line_of_sight(origin, tk.ecef)) {
-            lose(sk, loss_cause::kMasked, now);
-            return;
-        }
-        const sim::Vec3 dir = rel * (1.0 / range);
-        double c = sim::dot(head, dir);
-        c = c < -1.0 ? -1.0 : (c > 1.0 ? 1.0 : c);
-        if (core::dm::acos(c) > fov) {
+        const Evaluation ev = evaluate_candidate(*tc, origin, head, fov, sensitivity, env);
+        if (ev.gate == gate::kFov) {
             lose(sk, loss_cause::kFov, now);
             return;
         }
-        signal = basic_ir_signal(range, dir, tk.attitude, tsig);
-        if (!(signal > sensitivity)) {
+        if (ev.gate == gate::kMasked) {
+            lose(sk, loss_cause::kMasked, now);
+            return;
+        }
+        if (ev.gate != gate::kOk) {  // co-located, or not lockable (kOk cannot reach here)
             lose(sk, loss_cause::kSignal, now);
             return;
         }
-        want = dir;
+        want = ev.dir;
+        signal = ev.signal;
         keep = true;
     }
 
@@ -229,6 +280,7 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
         // deterministic. The category mask, the launcher and the munition
         // itself are excluded here (plan step 1); the self is at the munition's
         // own position (range 0, degenerate) and excluded by entity anyway.
+        // The four gates are the shared evaluate — one order, one place.
         bool found = false;
         double best_signal = 0.0;
         std::size_t best = 0;
@@ -246,24 +298,10 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
                 (mask & static_cast<std::uint8_t>(1u << c.sig.category)) == 0) {
                 continue;
             }
-            const sim::Vec3 rel = c.pos - origin;
-            const double range = sim::norm(rel);
-            if (!(range > kMinRange)) {
-                continue;
-            }
-            const sim::Vec3 dir = rel * (1.0 / range);
-            double ccos = sim::dot(head, dir);
-            ccos = ccos < -1.0 ? -1.0 : (ccos > 1.0 ? 1.0 : ccos);
-            if (core::dm::acos(ccos) > fov) {
-                continue;  // outside the field of view
-            }
-            if (!env.line_of_sight(origin, c.pos)) {
-                continue;  // terrain-masked: not a candidate
-            }
-            const double s = basic_ir_signal(range, dir, c.attitude, c.sig);
-            if (s > sensitivity && (!found || s > best_signal)) {
+            const Evaluation ev = evaluate_candidate(c, origin, head, fov, sensitivity, env);
+            if (ev.gate == gate::kOk && (!found || ev.signal > best_signal)) {
                 found = true;
-                best_signal = s;
+                best_signal = ev.signal;
                 best = i;
             }
         }
