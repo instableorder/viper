@@ -1193,3 +1193,70 @@ VIPER_TEST("seekers: hold_search zeroes the track fields; Track entry clears the
     CHECK(acquired);
     CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNone);
 }
+
+// 22. The remaining review-113 test gaps (m7-M3, mutants S10-S12): the
+// Dead/Attached phase gate, the Memory skip and the signal formula's 1 m
+// range floor. Each was untested and each mutant survived review 113.
+VIPER_TEST("seekers: Dead/Attached rounds are skipped, Memory is left alone, the 1 m floor holds") {
+    // A: the phase gate and its control. One target in view, three rounds:
+    // one Dead, one Attached, one live. The live round acquires; the other
+    // two never see it — the seeker system skips them before the snapshot.
+    const Fixture f("sk_phase", seeker_edits());
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_phase");
+    const sim::Entity t =
+        w.target(w.site.at(1000.0) + w.site.ned.east * 1000.0, w.site.ned.east, 25.0);
+    const sim::SimId id_dead = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    const sim::SimId id_attached = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.world->ecs().get<wp::MunitionBody>(w.entity(id_dead)).phase = wp::phase::kDead;
+    w.world->ecs().get<wp::MunitionBody>(w.entity(id_attached)).phase = wp::phase::kAttached;
+    const sim::SimId id_live = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.run(0.05);  // five seeker updates
+    CHECK(w.seeker(id_dead).state == wp::seeker_state::kSearch);
+    CHECK(!w.seeker(id_dead).target.valid());
+    CHECK(w.seeker(id_attached).state == wp::seeker_state::kSearch);
+    CHECK(!w.seeker(id_attached).target.valid());
+    CHECK(w.seeker(id_live).state == wp::seeker_state::kTrack);
+    CHECK(w.seeker(id_live).target == w.world->ecs().sim_id(t));
+
+    // B: the Memory skip. A round carrying Memory (a snapshot, a manual
+    // write — the system never enters it in W10) is left to guidance's
+    // memory timer: the seeker system does not touch it, even with a
+    // lockable target in view. The dirty fields prove the no-write.
+    const sim::SimId id_memory = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    wp::MunitionSeeker& skm = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id_memory));
+    const sim::Vec3 dirty_rate{1.0, 2.0, 3.0};
+    skm.state = wp::seeker_state::kMemory;
+    skm.target = w.world->ecs().sim_id(t);
+    skm.signal = 42.0;  // dirty: any seeker write would replace these
+    skm.los_rate = dirty_rate;
+    skm.axis = w.site.ned.north;
+    w.run(0.05);
+    CHECK(w.seeker(id_memory).state == wp::seeker_state::kMemory);
+    CHECK(w.seeker(id_memory).target == w.world->ecs().sim_id(t));
+    CHECK(w.seeker(id_memory).signal == 42.0);
+    CHECK(w.seeker(id_memory).los_rate == dirty_rate);
+    CHECK(angle_between(w.seeker(id_memory).axis, w.site.ned.north) < 1e-12);
+
+    // C: the signal's 1 m floor (S12). A target at 0.5 m uses the floored
+    // range in the signal formula: heat 25, tail aspect, signal 25 — not
+    // the 100 an unfloored 1/r^2 would give. At the sensitivity of 50 it
+    // does not lock (25 < 50); at 24 it does (25 > 24), which also proves
+    // the geometry and the other gates pass at that range.
+    const Fixture f_no("sk_floor_no", seeker_edits({{"ir_sensitivity", "50"}}));
+    SeekWorld w_no(*f_no.lib);
+    const std::uint16_t type_no = type_of(*f_no.lib, "sk_floor_no");
+    w_no.target(w_no.site.at(1000.0) + w_no.site.ned.east * 0.5, w_no.site.ned.east, 25.0);
+    const sim::SimId id_no = w_no.spawn(type_no, 1000.0, w_no.site.ned.east, 300.0);
+    w_no.run(0.05);
+    CHECK(w_no.seeker(id_no).state == wp::seeker_state::kSearch);
+    CHECK(!w_no.seeker(id_no).target.valid());
+
+    const Fixture f_yes("sk_floor_yes", seeker_edits({{"ir_sensitivity", "24"}}));
+    SeekWorld w_yes(*f_yes.lib);
+    const std::uint16_t type_yes = type_of(*f_yes.lib, "sk_floor_yes");
+    w_yes.target(w_yes.site.at(1000.0) + w_yes.site.ned.east * 0.5, w_yes.site.ned.east, 25.0);
+    const sim::SimId id_yes = w_yes.spawn(type_yes, 1000.0, w_yes.site.ned.east, 300.0);
+    w_yes.run(0.05);
+    CHECK(w_yes.seeker(id_yes).state == wp::seeker_state::kTrack);
+}
