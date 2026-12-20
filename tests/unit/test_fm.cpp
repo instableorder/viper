@@ -729,6 +729,51 @@ VIPER_TEST("fm: stores add weight, fuel and inertia") {
     CHECK(copy.stores().fuel[5] == jet.stores().fuel[5]);
 }
 
+// W06: where a store is when it leaves, and how fast.
+VIPER_TEST("fm: station_state gives the station's ECEF position and velocity") {
+    using fm::Store;
+    Flight f;
+    // One missile on the left tip: the CG moves left of the plane of symmetry.
+    f.jet.set_loadout({Store::kMerlin, Store::kNone, Store::kNone, Store::kNone, Store::kNone,
+                       Store::kNone, Store::kNone, Store::kNone, Store::kNone});
+    CHECK(f.place_ok());
+    f.c.gear_down = false;
+    f.c.throttle = f.jet.trim_throttle();
+    f.c.roll = 1.0;  // a roll rate, so the rotation term is not zero
+    for (int i = 0; i < 400; ++i) {
+        f.step();
+    }
+    const fm::BodyState& s = f.jet.state();
+    const auto& data = f.jet.data();
+    const fm::MassProperties m = fm::mass_properties(data.mass, data.aero->geometry(), f.jet.fuel(),
+                                                     data.stores, f.jet.stores());
+    CHECK(m.cg_right < -0.01);  // the CG is left of the plane of symmetry
+
+    // Hand calculation. Arm from the CG, body axes: the station is at
+    // (x, y, z) from the reference point, the reference point is cg_aft ahead of
+    // the CG and cg_right to its left, so r = (x + cg_aft, y - cg_right, z).
+    const auto& p = data.stores.station[0];
+    const sim::Vec3 r{p.x + m.cg_aft, p.y - m.cg_right, p.z};
+    // Rates relative to the Earth: the body rates minus the Earth's, in body axes.
+    const sim::Vec3 omega_earth_body =
+        sim::rotate(sim::conjugate(s.attitude), sim::Vec3{0.0, 0.0, 7.292115e-5});
+    const sim::Vec3 w = s.omega - omega_earth_body;
+    CHECK(std::abs(w.x) > 0.1);  // rolling
+    const sim::Vec3 want_pos = s.position + sim::rotate(s.attitude, r);
+    const sim::Vec3 want_vel = s.velocity + sim::rotate(s.attitude, sim::cross(w, r));
+    const fm::F16::StationState at = f.jet.station_state(0);
+    CHECK(sim::norm(at.position - want_pos) < 1e-9);
+    CHECK(sim::norm(at.velocity - want_vel) < 1e-9);
+    // Rolling right (w.x > 0): the left tip (y < 0) goes up, z < 0 in body
+    // axes: velocity_z = w.x * y - ... < 0 for y < 0 (right-hand rule).
+    CHECK(sim::cross(w, r).z < 0.0);
+    // The wing tip is some metres from the CG, the velocity differs by w x r.
+    CHECK(sim::norm(at.position - s.position) > 4.0);
+    CHECK(sim::norm(at.velocity - s.velocity) > 0.5);
+    // A station that does not exist: zero.
+    CHECK(sim::norm(f.jet.station_state(9).position) == 0.0);
+}
+
 // W06: the store data names the weapon a store launches (text only: fm does
 // not know the weapons module).
 VIPER_TEST("fm: store data names its weapon, as text") {

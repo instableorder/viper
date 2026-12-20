@@ -126,6 +126,20 @@ void F16::release(std::size_t station) noexcept {
     }
 }
 
+F16::StationState F16::station_state(std::size_t station) const noexcept {
+    if (station >= kStations) {
+        return {};
+    }
+    const MassProperties m = mass();
+    const F16StoresData::Position& p = data_->stores.station[station];
+    // From the CG: the reference point is cg_aft ahead of it and cg_right to
+    // its left (f16_gear.cpp uses the same arm).
+    const Vec3 r{p.x + m.cg_aft, p.y - m.cg_right, p.z};
+    const Vec3 w_rel = s_.omega - to_body(s_.attitude, kEarthOmega);
+    return {s_.position + to_ecef(s_.attitude, r),
+            s_.velocity + to_ecef(s_.attitude, sim::cross(w_rel, r))};
+}
+
 F16::Deriv F16::derivative(const BodyState& s, const MassProperties& m, const Controls& c,
                            const Terrain& terrain, const Atmosphere& atm, double steer_deg) const {
     const Forces f = forces(s, m, c, terrain, atm, steer_deg);
