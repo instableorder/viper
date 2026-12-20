@@ -36,6 +36,7 @@ Session::Session(sim::World& world, const std::filesystem::path& data, const sim
     : environment(make_environment(world, ground)),
       library(data / "weapons"),
       flight(world, data, environment),
+      seekers(world, environment, library),
       guidance(world, environment, library),
       munitions(world, environment, library) {
     flight.arm(world, library, &events, replace);
