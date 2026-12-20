@@ -1667,7 +1667,8 @@ VIPER_TEST("guidance: track noise replays exactly from the saved stream (snapsho
     }
     // The munition entity: find it by its body component.
     sim::Entity mun{};
-    d.world->ecs().each<wp::MunitionBody>([&](sim::Entity e, wp::MunitionBody&) { mun = e; });
+    d.world->ecs().each<wp::MunitionBody>(
+        [&](sim::Entity entity, wp::MunitionBody&) { mun = entity; });
     CHECK(!mun.is_null());
     const sim::SimId mid = d.world->ecs().sim_id(mun);
     CHECK(d.seeker(mid).los_rate == a.los_rate);
