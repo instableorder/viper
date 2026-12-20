@@ -61,6 +61,8 @@ inline constexpr std::uint32_t kMunitionBase = 100;
 
 // RNG purposes (World::make_stream): one constant per consumer, added here
 // together with the consumer.
-namespace rng {}
+namespace rng {
+inline constexpr std::uint64_t kPurposeMunition = 0x4D554E49;  // weapons: a munition's stream
+}
 
 }  // namespace viper::world

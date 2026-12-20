@@ -1,0 +1,172 @@
+// The munition entity and its dynamics system (docs/plans/W05-munition-dynamics.md).
+//
+// A munition is an entity with MunitionBody (the point mass of body.hpp plus
+// its life-cycle), Kinematics and Signature. The Physics system
+// "weapons.dynamics" steps every body that is flying with step_body, ends it
+// on the ground, at its flight-time limit or when it has slowed down, and
+// destroys it one second after it died, so presentation and the scenario
+// runner can see the end state.
+//
+// Guidance (W09) will write the lateral acceleration command; until then the
+// command is zero and a body flies a ballistic or boosted straight path.
+// Fuze, seeker and the events and VisualState of presentation are later
+// plans.
+#pragma once
+
+#include <viper/core/pcg.hpp>
+#include <viper/sim/ecs.hpp>
+#include <viper/sim/ids.hpp>
+#include <viper/sim/vec.hpp>
+#include <viper/sim/world.hpp>
+#include <viper/weapons/body.hpp>
+#include <viper/weapons/library.hpp>
+#include <viper/world/environment.hpp>
+#include <viper/world/ids.hpp>
+
+#include <array>
+#include <cstdint>
+#include <string_view>
+#include <vector>
+
+namespace viper::weapons {
+
+// MunitionBody::phase.
+namespace phase {
+inline constexpr std::uint8_t kAttached = 0;  // still on the launcher (W06 spawns these)
+inline constexpr std::uint8_t kBoost = 1;     // flying, motor burning
+inline constexpr std::uint8_t kCoast = 2;     // flying, motor out (or never had one)
+inline constexpr std::uint8_t kDead = 3;      // ended; removed one second later
+}  // namespace phase
+
+// MunitionBody::end_reason.
+namespace end_reason {
+inline constexpr std::uint8_t kNone = 0;
+inline constexpr std::uint8_t kGround = 1;      // W05: height above ground below zero
+inline constexpr std::uint8_t kTimeout = 2;     // W05: age past max_flight_time
+inline constexpr std::uint8_t kSlow = 3;        // W05: below min_speed after burnout
+inline constexpr std::uint8_t kFuzed = 4;       // W11 sets it (detonation)
+inline constexpr std::uint8_t kLostTarget = 5;  // W09/W12 set it (self-destruct after loss)
+}  // namespace end_reason
+
+// The entity's flight state, Saved (world::component 32).
+struct MunitionBody {
+    static constexpr sim::ComponentId kComponentId = world::component::kMunitionBody;
+    static constexpr std::string_view kComponentName = "weapons.MunitionBody";
+    static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
+    static constexpr std::uint32_t kVersion = 1;
+
+    std::uint16_t type = 0;  // WeaponLibrary index
+    std::uint8_t phase = phase::kAttached;
+    std::uint8_t end_reason = end_reason::kNone;
+    PointMass s;
+    sim::SimId launcher;
+    std::uint8_t side = 0;
+    core::Pcg32 rng;
+    // Not in the plan's struct: the tick at which the body went Dead. The
+    // system destroys a dead body one full second (kBaseRateHz ticks) later;
+    // a map held by the system would be sim state outside the component and
+    // would not survive a snapshot. Meaningful only while phase == kDead.
+    std::uint64_t dead_tick = 0;
+
+    // PointMass is flattened here: nested structs are not a supported field
+    // type (sim/fields.hpp), and the point mass has no other saved home.
+    template <typename S, typename V>
+    static void fields(S& s, V&& v) {
+        v("type", s.type);
+        v("phase", s.phase);
+        v("end_reason", s.end_reason);
+        v("ecef", s.s.ecef);
+        v("velocity", s.s.velocity);
+        v("mass", s.s.mass);
+        v("age", s.s.age);
+        v("accel_achieved", s.s.accel_achieved);
+        v("alpha", s.s.alpha);
+        v("speed", s.s.speed);
+        v("mach", s.s.mach);
+        v("qbar", s.s.qbar);
+        v("g_available", s.s.g_available);
+        v("launcher", s.launcher);
+        v("side", s.side);
+        v("rng", s.rng);
+        v("dead_tick", s.dead_tick);
+    }
+};
+
+// Placeholder signature numbers (W18 tunes them; there is no data file yet,
+// so the weapon fingerprint does not change). Heat is on the scale of the
+// drone's engine heat (idle 6, military 25, afterburner 80); a rocket motor
+// is brighter than a jet at military power. The cross-section is small and
+// the same from every aspect.
+inline constexpr double kBurningHeat = 40.0;
+inline constexpr double kRcs = 0.02;  // m^2 per aspect
+inline constexpr double kSize = 3.0;  // m
+
+// Where and how a munition starts. `velocity` is the carrier's (or the
+// muzzle's) velocity: the launch kind of the definition adds to it.
+// `attitude` is body -> ECEF, body x forward and z down; it sets the launch
+// direction (the eject and tube velocities) and the first Kinematics
+// attitude. `target` is for guidance (W09) and is not stored yet.
+struct LaunchState {
+    sim::Vec3 ecef{};
+    sim::Vec3 velocity{};
+    sim::Quat attitude{};
+    sim::SimId launcher;
+    std::uint8_t side = 0;
+    sim::SimId target;
+};
+
+// Creates a munition of library type `type` with MunitionBody, Kinematics and
+// Signature. Initial velocity: `launch.velocity`, plus eject_speed along body
+// down for LaunchKind::Eject, plus eject_speed along body forward for
+// GroundTube, nothing added for Rail (the plan's rule; a Rail launch from a
+// stationary launcher therefore starts at rest and falls for a step before
+// the motor's thrust has a direction: W15 must give such a launcher a muzzle
+// velocity along the launch attitude).
+//
+// The body starts in Boost if the motor burns (burn_time > 0) and in Coast
+// otherwise. Attached is reserved for W06, which will create bodies on the
+// launcher itself; the system ignores Attached bodies.
+//
+// Call it outside ECS iteration (it creates an entity), with the weapon and
+// world components registered (add_munition_system does the latter). Throws
+// std::out_of_range for a type the library does not have. The random stream
+// is world.make_stream(sim_id, world::rng::kPurposeMunition).
+sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std::uint16_t type,
+                           const LaunchState& launch);
+
+// The attitude the system writes to Kinematics (see munition_system.cpp):
+// body x along body_axis (so the turn is visible to sensors and the
+// renderer), body z (belly) toward `down` as far as that is square to x.
+// Roll reference: down, so a body flies belly-down and a hard turn rolls
+// nothing. If x is within about 1 mrad of vertical, down is no reference:
+// the previous attitude's belly is used instead, so the roll stays
+// continuous through a vertical climb or dive. With no axis (no velocity) the
+// previous attitude is kept.
+[[nodiscard]] sim::Quat munition_attitude(const PointMass& s, const sim::Vec3& down,
+                                          const sim::Quat& previous) noexcept;
+
+// The dynamics system. One object per world, created in setup code at the
+// point where munitions should step relative to the other Physics systems; it
+// registers the MunitionBody component and the Physics system
+// "weapons.dynamics". It holds references only (the environment and the
+// library must outlive it and the world's steps) and scratch that is rebuilt
+// every tick, so it has nothing to restore after a snapshot load.
+class MunitionSystem {
+public:
+    MunitionSystem(sim::World& world, const world::Environment& env, const WeaponLibrary& library);
+    MunitionSystem(const MunitionSystem&) = delete;
+    MunitionSystem& operator=(const MunitionSystem&) = delete;
+    MunitionSystem(MunitionSystem&&) = delete;
+    MunitionSystem& operator=(MunitionSystem&&) = delete;
+    ~MunitionSystem() = default;
+
+    // One Physics tick; registered as the system, public for tests.
+    void step(sim::World& world);
+
+private:
+    const world::Environment& env_;
+    const WeaponLibrary& library_;
+    std::vector<sim::Entity> expired_;  // scratch, rebuilt every step
+};
+
+}  // namespace viper::weapons

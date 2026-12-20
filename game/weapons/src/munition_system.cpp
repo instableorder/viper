@@ -1,0 +1,209 @@
+// The munition entity: spawn and the weapons.dynamics Physics system. The
+// integration itself is step_body (body.cpp); this file feeds it the
+// environment, ends the flight and publishes the result to Kinematics.
+#include <viper/core/profile.hpp>
+#include <viper/sim/tick.hpp>
+#include <viper/weapons/munition.hpp>
+#include <viper/world/components.hpp>
+
+#include <cmath>
+
+namespace viper::weapons {
+
+namespace {
+
+// Rotation with these body axes (ECEF unit vectors) as a quaternion. The
+// drone, the bandit and the radar tests each carry the same private copy.
+sim::Quat from_axes(const sim::Vec3& x, const sim::Vec3& y, const sim::Vec3& z) noexcept {
+    const double m00 = x.x, m10 = x.y, m20 = x.z;
+    const double m01 = y.x, m11 = y.y, m21 = y.z;
+    const double m02 = z.x, m12 = z.y, m22 = z.z;
+    const double tr = m00 + m11 + m22;
+    sim::Quat q;
+    if (tr > 0.0) {
+        const double s = std::sqrt(tr + 1.0) * 2.0;
+        q = {0.25 * s, (m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s};
+    } else if (m00 > m11 && m00 > m22) {
+        const double s = std::sqrt(1.0 + m00 - m11 - m22) * 2.0;
+        q = {(m21 - m12) / s, 0.25 * s, (m01 + m10) / s, (m02 + m20) / s};
+    } else if (m11 > m22) {
+        const double s = std::sqrt(1.0 + m11 - m00 - m22) * 2.0;
+        q = {(m02 - m20) / s, (m01 + m10) / s, 0.25 * s, (m12 + m21) / s};
+    } else {
+        const double s = std::sqrt(1.0 + m22 - m00 - m11) * 2.0;
+        q = {(m10 - m01) / s, (m02 + m20) / s, (m12 + m21) / s, 0.25 * s};
+    }
+    return sim::normalized(q);
+}
+
+// `v` with its component along the unit vector `x` removed, and its norm.
+struct Square {
+    sim::Vec3 v;
+    double norm;
+};
+Square square_to(const sim::Vec3& v, const sim::Vec3& x) noexcept {
+    const sim::Vec3 r = v - x * sim::dot(v, x);
+    return {r, sim::norm(r)};
+}
+
+// Below this the reference is within about 1 mrad of the axis: it no longer
+// fixes the roll.
+constexpr double kMinReference = 1e-3;
+// Below this the body axis is "no axis" (it is unit length when it exists).
+constexpr double kMinAxis = 0.5;
+
+}  // namespace
+
+sim::Quat munition_attitude(const PointMass& s, const sim::Vec3& down,
+                            const sim::Quat& previous) noexcept {
+    const sim::Vec3 axis = body_axis(s);
+    const double n = sim::norm(axis);
+    if (n < kMinAxis) {
+        return previous;
+    }
+    const sim::Vec3 x = axis / n;
+    Square z = square_to(down, x);
+    if (z.norm < kMinReference) {
+        z = square_to(sim::rotate(previous, {0.0, 0.0, 1.0}), x);
+    }
+    if (z.norm < kMinReference) {
+        // The old belly lay along the new axis too: build it from the old
+        // right wing instead, which is square to the old axis.
+        const Square y = square_to(sim::rotate(previous, {0.0, 1.0, 0.0}), x);
+        if (y.norm < kMinReference) {
+            return previous;
+        }
+        const sim::Vec3 yn = y.v / y.norm;
+        return from_axes(x, yn, sim::cross(x, yn));
+    }
+    const sim::Vec3 zn = z.v / z.norm;
+    return from_axes(x, sim::cross(zn, x), zn);
+}
+
+sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std::uint16_t type,
+                           const LaunchState& launch) {
+    const WeaponDefinition& def = library[type];  // throws for an unknown type
+
+    sim::Vec3 velocity = launch.velocity;
+    switch (def.limits.launch) {
+        case LaunchKind::Eject:
+            velocity += sim::rotate(launch.attitude, {0.0, 0.0, 1.0}) * def.limits.eject_speed;
+            break;
+        case LaunchKind::GroundTube:
+            velocity += sim::rotate(launch.attitude, {1.0, 0.0, 0.0}) * def.limits.eject_speed;
+            break;
+        case LaunchKind::Rail: break;
+    }
+
+    sim::Ecs& ecs = world.ecs();
+    const sim::Entity e = ecs.create<MunitionBody, world::Kinematics, world::Signature>();
+
+    MunitionBody& b = ecs.get<MunitionBody>(e);
+    b.type = type;
+    b.phase = def.motor.burn_time > 0.0 ? phase::kBoost : phase::kCoast;
+    b.s.ecef = launch.ecef;
+    b.s.velocity = velocity;
+    b.s.mass = def.airframe.mass_launch;
+    b.launcher = launch.launcher;
+    b.side = launch.side;
+    b.rng = world.make_stream(ecs.sim_id(e).value, world::rng::kPurposeMunition);
+
+    world::Kinematics& kin = ecs.get<world::Kinematics>(e);
+    kin.ecef = launch.ecef;
+    kin.velocity = velocity;
+    kin.attitude = launch.attitude;
+
+    world::Signature& sig = ecs.get<world::Signature>(e);
+    sig.heat = b.phase == phase::kBoost ? kBurningHeat : 0.0;
+    sig.heat_aspect = {1.0, 1.0, 1.0};
+    sig.rcs = {kRcs, kRcs, kRcs};
+    sig.size = kSize;
+    sig.category = world::category::kMunition;
+    sig.side = launch.side;
+    return e;
+}
+
+MunitionSystem::MunitionSystem(sim::World& world, const world::Environment& env,
+                               const WeaponLibrary& library)
+    : env_(env), library_(library) {
+    world.ecs().register_component<MunitionBody>();
+    world.add_system(sim::RateGroup::Physics, "weapons.dynamics", [this](sim::World& w) {
+        VIPER_PROFILE_ZONE("weapons.dynamics");
+        step(w);
+    });
+}
+
+void MunitionSystem::step(sim::World& world) {
+    const double dt = sim::kTickSeconds;
+    const sim::Tick now = world.tick();
+    expired_.clear();
+
+    world.ecs().each<MunitionBody, world::Kinematics, world::Signature>(
+        [&](sim::Entity e, MunitionBody& b, world::Kinematics& kin, world::Signature& sig) {
+            if (b.phase == phase::kDead) {
+                // Kept for one full second so presentation and the scenario
+                // runner see the end state; destroyed after the loop.
+                if (now >= b.dead_tick + sim::kBaseRateHz) {
+                    expired_.push_back(e);
+                }
+                return;
+            }
+            if (b.phase == phase::kAttached) {
+                return;  // on the launcher: W06 moves it
+            }
+
+            const WeaponDefinition& def = library_[b.type];
+            PointMass& s = b.s;
+            StepInput in;
+            in.def = &def;
+            in.air = env_.air(s.ecef);
+            in.wind = env_.wind_ecef(s.ecef);
+            in.down = env_.down(s.ecef);
+            in.accel_command = {};  // MunitionGuidance (W09) fills this in
+
+            const sim::Vec3 velocity_before = s.velocity;
+            // "After burnout" for the speed check is the state on entry:
+            // s.speed is the start-of-step airspeed (body.hpp), so a step
+            // that began under thrust must not end the flight as slow.
+            const bool coasting_on_entry = b.phase == phase::kCoast;
+            step_body(s, in, dt);
+
+            if (b.phase == phase::kBoost && s.age >= def.motor.burn_time) {
+                b.phase = phase::kCoast;
+            }
+
+            // The plan's order: the ground, the flight-time limit, then too
+            // slow after burnout.
+            std::uint8_t reason = end_reason::kNone;
+            if (env_.height_above_ground(s.ecef) < 0.0) {
+                reason = end_reason::kGround;
+            } else if (s.age > def.limits.max_flight_time) {
+                reason = end_reason::kTimeout;
+            } else if (coasting_on_entry && s.speed < def.limits.min_speed) {
+                reason = end_reason::kSlow;
+            }
+            if (reason != end_reason::kNone) {
+                b.phase = phase::kDead;
+                b.end_reason = reason;
+                b.dead_tick = now;
+            }
+
+            kin.ecef = s.ecef;
+            kin.velocity = s.velocity;
+            kin.acceleration = (s.velocity - velocity_before) / dt;
+            kin.attitude = munition_attitude(s, in.down, kin.attitude);
+
+            // A dead round is a wreck: no motor heat, no radar return.
+            sig.heat = b.phase == phase::kBoost ? kBurningHeat : 0.0;
+            if (b.phase == phase::kDead) {
+                sig.rcs = {};
+            }
+        });
+
+    // Destroying inside each() is not allowed: handles were collected above.
+    for (const sim::Entity e : expired_) {
+        world.ecs().destroy(e);
+    }
+}
+
+}  // namespace viper::weapons

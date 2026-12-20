@@ -1,4 +1,4 @@
-// Munition dynamics (W05 P1): the eight acceptance cases of
+// Munition dynamics (W05 P1 and P2). P1: the eight acceptance cases of
 // docs/plans/W05-munition-dynamics.md, each with its hand calculation. The
 // shipped test_round and kestrel are used where their numbers help; the cases
 // needing an exact drag law or no drag use a fixture or the shipped data with
@@ -8,13 +8,26 @@
 
 #include <viper/core/dmath.hpp>
 #include <viper/fm/atmosphere.hpp>
+#include <viper/sim/components.hpp>
+#include <viper/sim/geo.hpp>
+#include <viper/sim/snapshot.hpp>
 #include <viper/sim/vec.hpp>
+#include <viper/sim/world.hpp>
 #include <viper/weapons/body.hpp>
 #include <viper/weapons/library.hpp>
+#include <viper/weapons/munition.hpp>
+#include <viper/world/components.hpp>
+#include <viper/world/environment.hpp>
+#include <viper/world/ids.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
 
 using namespace viper;
 namespace wp = viper::weapons;
@@ -576,4 +589,435 @@ VIPER_TEST("munition: wind enters the air data and the drag direction") {
     CHECK(std::abs(s.velocity.x - 300.0 + decel * 0.01 * 300.0 / speed) < 1e-9);
     CHECK(std::abs(s.velocity.y - decel * 0.01 * 100.0 / speed) < 1e-9);
     CHECK(s.velocity.z == 0.0);
+}
+
+// --- W05 P2: the entity, the spawn and the weapons.dynamics system -----------
+
+namespace {
+
+namespace wd = viper::world;
+constexpr double kLat = 36.6;
+constexpr double kLon = -115.5;
+constexpr double kDeg = 0.017453292519943295;
+
+// Rotation with these body axes (ECEF unit vectors) as a quaternion.
+sim::Quat quat_from_axes(const sim::Vec3& x, const sim::Vec3& y, const sim::Vec3& z) {
+    const double tr = x.x + y.y + z.z;
+    sim::Quat q;
+    if (tr > 0.0) {
+        const double s = std::sqrt(tr + 1.0) * 2.0;
+        q = {0.25 * s, (y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s};
+    } else if (x.x > y.y && x.x > z.z) {
+        const double s = std::sqrt(1.0 + x.x - y.y - z.z) * 2.0;
+        q = {(y.z - z.y) / s, 0.25 * s, (y.x + x.y) / s, (z.x + x.z) / s};
+    } else if (y.y > z.z) {
+        const double s = std::sqrt(1.0 + y.y - x.x - z.z) * 2.0;
+        q = {(z.x - x.z) / s, (y.x + x.y) / s, 0.25 * s, (z.y + y.z) / s};
+    } else {
+        const double s = std::sqrt(1.0 + z.z - x.x - y.y) * 2.0;
+        q = {(x.y - y.x) / s, (z.x + x.z) / s, (z.y + y.z) / s, 0.25 * s};
+    }
+    return sim::normalized(q);
+}
+
+// The local frame at the test site.
+struct Site {
+    sim::geo::NedFrame ned;
+    sim::Vec3 at(double height) const {
+        return sim::geo::to_ecef(
+            {sim::radians(kLat * kDeg), sim::radians(kLon * kDeg), sim::metres(height)});
+    }
+    Site() { ned = sim::geo::ned_frame(sim::radians(kLat * kDeg), sim::radians(kLon * kDeg)); }
+    // Body x along `forward` (a horizontal-ish ECEF direction), z as near
+    // local down as it can be.
+    sim::Quat attitude(const sim::Vec3& forward) const {
+        const sim::Vec3 x = sim::normalized(forward);
+        const sim::Vec3 z = sim::normalized(ned.down - x * sim::dot(ned.down, x));
+        return quat_from_axes(x, sim::cross(z, x), z);
+    }
+};
+
+// A scratch library: test_round copied under `name` with weapon.csv edits
+// ("key,old" -> "key,new" on the key's line), loaded and then deleted.
+struct Fixture {
+    std::unique_ptr<wp::WeaponLibrary> lib;
+    Fixture(const char* name, const std::vector<std::pair<std::string, std::string>>& edits,
+            bool with_kestrel = false) {
+        namespace fs = std::filesystem;
+        static int n = 0;
+        const fs::path root =
+            fs::temp_directory_path() / ("viper_munition_test_" + std::to_string(n++));
+        fs::remove_all(root);
+        fs::create_directories(root);
+        const fs::path data = fs::path(VIPER_DATA_DIR) / "weapons";
+        fs::copy(data / "test_round", root / name, fs::copy_options::recursive);
+        if (with_kestrel) {
+            fs::copy(data / "kestrel", root / "kestrel", fs::copy_options::recursive);
+            fs::copy(data / "test_round", root / "test_round", fs::copy_options::recursive);
+        }
+        std::ifstream in(root / name / "weapon.csv");
+        std::stringstream ss;
+        ss << in.rdbuf();
+        std::string text = ss.str();
+        in.close();
+        for (const auto& [name_or_word, value] : edits) {
+            // "key" edits the value column, "@key" the kind word in the
+            // unit column (launch, propulsion, ...).
+            const bool word = name_or_word.front() == '@';
+            const std::string key = word ? name_or_word.substr(1) : name_or_word;
+            const std::size_t at = text.find("\n" + key + ",");
+            CHECK(at != std::string::npos);
+            std::size_t from = at + 2 + key.size();
+            if (word) {
+                from = text.find(',', from) + 1;
+            }
+            const std::size_t to = text.find(',', from);
+            text.replace(from, to - from, value);
+        }
+        std::ofstream(root / name / "weapon.csv", std::ios::binary) << text;
+        lib = std::make_unique<wp::WeaponLibrary>(root);
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+};
+
+// A world with the munition system over a flat plane at height 0.
+struct MunWorld {
+    std::unique_ptr<sim::World> world;
+    wd::Environment env;
+    std::unique_ptr<wp::MunitionSystem> system;
+    const wp::WeaponLibrary& lib;
+    Site site;
+
+    explicit MunWorld(const wp::WeaponLibrary& l) : lib(l) {
+        world = std::make_unique<sim::World>(21);
+        sim::register_engine_components(world->ecs());
+        wd::register_components(world->ecs());
+        wp::register_components(world->ecs());
+        system = std::make_unique<wp::MunitionSystem>(*world, env, lib);
+    }
+
+    sim::SimId spawn(std::uint16_t type, double height, const sim::Vec3& forward, double speed,
+                     std::uint8_t side = 1) {
+        wp::LaunchState ls;
+        ls.ecef = site.at(height);
+        ls.attitude = site.attitude(forward);
+        ls.velocity = sim::normalized(forward) * speed;
+        ls.launcher = sim::SimId{77};
+        ls.side = side;
+        return world->ecs().sim_id(wp::spawn_munition(*world, lib, type, ls));
+    }
+
+    [[nodiscard]] bool alive(sim::SimId id) const {
+        return world->ecs().alive(world->ecs().find(id));
+    }
+    template <typename T>
+    [[nodiscard]] const T& get(sim::SimId id) const {
+        return world->ecs().get<T>(world->ecs().find(id));
+    }
+    [[nodiscard]] const wp::MunitionBody& body(sim::SimId id) const {
+        return get<wp::MunitionBody>(id);
+    }
+    void run(double seconds) {
+        world->run_until(world->tick() + static_cast<sim::Tick>(seconds * sim::kBaseRateHz));
+    }
+    // Steps until the body is Dead; false if it is not within `max_s`.
+    bool run_to_death(sim::SimId id, double max_s) {
+        const sim::Tick end = world->tick() + static_cast<sim::Tick>(max_s * sim::kBaseRateHz);
+        while (world->tick() < end) {
+            world->step();
+            if (body(id).phase == wp::phase::kDead) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+std::uint16_t type_of(const wp::WeaponLibrary& lib, const char* name) {
+    const auto t = lib.find(name);
+    CHECK(t.has_value());
+    return t.value_or(0);
+}
+
+}  // namespace
+
+VIPER_TEST("munition system: a spawned test_round falls, hits the ground and is removed") {
+    MunWorld w(library());
+    const sim::SimId id = w.spawn(type_of(library(), "test_round"), 500.0, w.site.ned.north, 0.0);
+    CHECK(w.body(id).phase == wp::phase::kCoast);  // it has no motor
+    CHECK(w.run_to_death(id, 40.0));
+    const wp::MunitionBody dead = w.body(id);
+    CHECK(dead.end_reason == wp::end_reason::kGround);
+    CHECK(dead.dead_tick + 1 == w.world->tick());
+    // 500 m of free fall under 5 m/s of ejection takes about 10 s (drag
+    // lengthens it a little).
+    const double t = sim::seconds(dead.dead_tick);
+    CHECK(t > 9.0 && t < 14.0);
+    CHECK(w.env.height_above_ground(dead.s.ecef) < 0.0);
+    // The Kinematics hold the end state and the wreck has no radar return.
+    const wd::Kinematics end_kin = w.get<wd::Kinematics>(id);
+    CHECK(end_kin.ecef == dead.s.ecef);
+    CHECK(sim::norm(end_kin.velocity) > 50.0);
+    CHECK(w.get<wd::Signature>(id).rcs[0] == 0.0);
+
+    // The presentation window: visible and unchanged for one full second
+    // after death, gone on the tick after that.
+    w.world->run_until(dead.dead_tick + sim::kBaseRateHz);
+    CHECK(w.alive(id));
+    CHECK(w.body(id).phase == wp::phase::kDead);
+    CHECK(w.get<wd::Kinematics>(id).ecef == end_kin.ecef);
+    w.world->step();
+    CHECK(!w.alive(id));
+}
+
+namespace {
+
+// Spawns `codename` at `height` flying east, runs to `snap_s`, snapshots,
+// flies on to the ground and past the removal; a second world loads the
+// snapshot and must reach the same hashes at death and after removal.
+void snapshot_round_trip(const char* codename, double height, double speed, double snap_s) {
+    MunWorld a(library());
+    const std::uint16_t type = type_of(library(), codename);
+    const sim::SimId id = a.spawn(type, height, a.site.ned.east, speed);
+    a.run(snap_s);
+    CHECK(a.alive(id) && a.body(id).phase != wp::phase::kDead);
+    const std::vector<std::uint8_t> snap = sim::save_snapshot(*a.world);
+    const wp::MunitionBody saved = a.body(id);
+    CHECK(a.run_to_death(id, 120.0));
+    const sim::Tick death = a.world->tick();
+    const std::uint64_t hash_dead = a.world->state_hash();
+    a.world->run_until(death + sim::Tick{2} * sim::kBaseRateHz);
+    CHECK(!a.alive(id));
+    const std::uint64_t hash_gone = a.world->state_hash();
+
+    MunWorld b(library());
+    CHECK(sim::load_snapshot(*b.world, snap).ok);
+    CHECK(b.alive(id));
+    // The point mass, the phase and the random stream cross the snapshot.
+    const wp::MunitionBody& r = b.body(id);
+    CHECK(r.type == saved.type && r.phase == saved.phase && r.side == saved.side);
+    CHECK(r.launcher == saved.launcher);
+    CHECK(r.s.ecef == saved.s.ecef && r.s.velocity == saved.s.velocity);
+    CHECK(r.s.age == saved.s.age && r.s.mass == saved.s.mass);
+    CHECK(r.s.accel_achieved == saved.s.accel_achieved);
+    CHECK(r.rng.state() == saved.rng.state() && r.rng.increment() == saved.rng.increment());
+    CHECK(r.rng.state() != 0);
+    CHECK(b.run_to_death(id, 120.0));
+    CHECK(b.world->tick() == death);
+    CHECK(b.world->state_hash() == hash_dead);
+    b.world->run_until(death + sim::Tick{2} * sim::kBaseRateHz);
+    CHECK(!b.alive(id));
+    CHECK(b.world->state_hash() == hash_gone);
+}
+
+}  // namespace
+
+VIPER_TEST("munition system: a snapshot mid-flight reaches the same hash at impact (test_round)") {
+    snapshot_round_trip("test_round", 800.0, 150.0, 4.0);
+}
+
+VIPER_TEST("munition system: a snapshot mid-boost reaches the same hash at impact (kestrel)") {
+    snapshot_round_trip("kestrel", 1500.0, 250.0, 2.0);
+}
+
+VIPER_TEST("munition system: the phase turns from Boost to Coast at burnout, heat while burning") {
+    MunWorld w(library());
+    const sim::SimId id = w.spawn(type_of(library(), "kestrel"), 6000.0, w.site.ned.east, 300.0);
+    CHECK(w.body(id).phase == wp::phase::kBoost);
+    CHECK(w.get<wd::Signature>(id).heat == wp::kBurningHeat);
+    w.run(4.9);
+    CHECK(w.body(id).phase == wp::phase::kBoost);
+    CHECK(w.get<wd::Signature>(id).heat == wp::kBurningHeat);
+    CHECK(w.body(id).s.age < 5.0);
+    // The thrust speeds it up while it burns.
+    CHECK(sim::norm(w.get<wd::Kinematics>(id).velocity) > 400.0);
+    CHECK(sim::norm(w.get<wd::Kinematics>(id).acceleration) > 20.0);
+    w.run(0.2);
+    CHECK(w.body(id).phase == wp::phase::kCoast);
+    CHECK(w.get<wd::Signature>(id).heat == 0.0);
+    CHECK(w.body(id).end_reason == wp::end_reason::kNone);
+    // Boost ends in the step in which the age reaches burn_time.
+    MunWorld v(library());
+    const sim::SimId vid = v.spawn(type_of(library(), "kestrel"), 6000.0, v.site.ned.east, 300.0);
+    sim::Tick coast_tick = 0;
+    while (v.body(vid).phase == wp::phase::kBoost && v.world->tick() < 4000) {
+        v.world->step();
+        coast_tick = v.world->tick();
+    }
+    CHECK(coast_tick == 2000);  // 5 s at 400 Hz
+    CHECK(v.body(vid).s.age >= 5.0);
+}
+
+VIPER_TEST("munition system: signature at spawn, and a dead round is a wreck") {
+    MunWorld w(library());
+    const sim::SimId id = w.spawn(type_of(library(), "kestrel"), 3000.0, w.site.ned.east, 200.0, 2);
+    const wd::Signature& sig = w.get<wd::Signature>(id);
+    CHECK(sig.category == wd::category::kMunition);
+    CHECK(sig.side == 2);
+    CHECK(sig.heat == wp::kBurningHeat);
+    CHECK(sig.rcs[0] == wp::kRcs && sig.rcs[1] == wp::kRcs && sig.rcs[2] == wp::kRcs);
+    CHECK(w.body(id).side == 2 && w.body(id).launcher == sim::SimId{77});
+    CHECK(w.body(id).s.mass == 90.0);
+    CHECK(w.run_to_death(id, 120.0));
+    CHECK(w.get<wd::Signature>(id).heat == 0.0);
+    CHECK(w.get<wd::Signature>(id).rcs[1] == 0.0);
+    CHECK(w.get<wd::Signature>(id).category == wd::category::kMunition);
+}
+
+VIPER_TEST("munition system: end reason Timeout at max_flight_time") {
+    const Fixture f("short_life", {{"max_flight_time", "2"}});
+    MunWorld w(*f.lib);
+    // High up, so the ground is not what ends it.
+    const sim::SimId id = w.spawn(0, 9000.0, w.site.ned.east, 200.0);
+    CHECK(w.run_to_death(id, 10.0));
+    CHECK(w.body(id).end_reason == wp::end_reason::kTimeout);
+    // age > 2 s: the first step past the limit, 801 steps.
+    CHECK(w.body(id).dead_tick == 800);
+    CHECK(w.body(id).s.age > 2.0 && w.body(id).s.age < 2.01);
+}
+
+VIPER_TEST("munition system: end reason Slow below min_speed after burnout, not before") {
+    // 300 m/s coasting at 9000 m: drag takes it under 290 m/s in a few seconds.
+    const Fixture f("slow_round", {{"min_speed", "290"}});
+    MunWorld w(*f.lib);
+    const sim::SimId id = w.spawn(0, 9000.0, w.site.ned.east, 300.0);
+    CHECK(w.run_to_death(id, 30.0));
+    CHECK(w.body(id).end_reason == wp::end_reason::kSlow);
+    CHECK(w.body(id).s.speed < 290.0 && w.body(id).s.speed > 280.0);
+    CHECK(w.env.height_above_ground(w.body(id).s.ecef) > 1000.0);
+    CHECK(w.body(id).s.age < 25.0);
+
+    // A burning round below min_speed is not slow: the kestrel launched at
+    // rest-ish speed (100 m/s) with min_speed 150 accelerates through it.
+    MunWorld k(library());
+    const sim::SimId kid = k.spawn(type_of(library(), "kestrel"), 6000.0, k.site.ned.east, 100.0);
+    k.run(3.0);
+    CHECK(k.body(kid).phase == wp::phase::kBoost);
+    CHECK(k.body(kid).end_reason == wp::end_reason::kNone);
+}
+
+VIPER_TEST("munition system: ground comes before timeout before slow in the plan's order") {
+    // All three true in one step: below ground, past max_flight_time, slow.
+    const Fixture f("all_three", {{"max_flight_time", "0.0001"}, {"min_speed", "1000"}});
+    MunWorld w(*f.lib);
+    const sim::SimId id = w.spawn(0, -50.0, w.site.ned.east, 0.0);
+    w.world->step();
+    CHECK(w.body(id).phase == wp::phase::kDead);
+    CHECK(w.body(id).end_reason == wp::end_reason::kGround);
+    // Timeout and slow with the ground clear: timeout wins.
+    MunWorld v(*f.lib);
+    const sim::SimId vid = v.spawn(0, 5000.0, v.site.ned.east, 0.0);
+    v.world->step();
+    CHECK(v.body(vid).end_reason == wp::end_reason::kTimeout);
+}
+
+VIPER_TEST("munition system: spawn velocity per launch kind, along the body axes") {
+    // test_round ejects (5 m/s); the same file as a tube round at 7 m/s.
+    const Fixture f("tube", {{"@launch", "ground_tube"}, {"eject_speed", "7"}}, true);
+    const wp::WeaponLibrary& lib = *f.lib;
+    const std::uint16_t tube = type_of(lib, "tube");
+    CHECK(lib[tube].limits.launch == wp::LaunchKind::GroundTube);
+    MunWorld w(lib);
+
+    // A pitched attitude: forward 30 degrees above east, so body forward,
+    // body down and local down are three different directions.
+    const sim::Vec3 fwd = sim::normalized(w.site.ned.east * 0.866 - w.site.ned.down * 0.5);
+    wp::LaunchState ls;
+    ls.ecef = w.site.at(1000.0);
+    ls.attitude = w.site.attitude(fwd);
+    ls.velocity = {30.0, -20.0, 10.0};  // the carrier's
+    ls.launcher = sim::SimId{9};
+    const sim::Vec3 body_fwd = sim::rotate(ls.attitude, {1.0, 0.0, 0.0});
+    const sim::Vec3 body_down = sim::rotate(ls.attitude, {0.0, 0.0, 1.0});
+    CHECK(sim::norm(body_fwd - fwd) < 1e-12);
+    CHECK(sim::dot(body_down, fwd) < 1e-12);
+    CHECK(sim::dot(body_down, w.site.ned.down) > 0.8);
+
+    const auto velocity_of = [&](std::uint16_t type) {
+        const sim::Entity e = wp::spawn_munition(*w.world, lib, type, ls);
+        return w.world->ecs().get<wp::MunitionBody>(e).s.velocity;
+    };
+    // Rail: the carrier's velocity, nothing added.
+    CHECK(velocity_of(type_of(lib, "kestrel")) == ls.velocity);
+    // Eject: plus eject_speed along body down.
+    const sim::Vec3 ejected = velocity_of(type_of(lib, "test_round"));
+    CHECK(sim::norm(ejected - (ls.velocity + body_down * 5.0)) < 1e-12);
+    // GroundTube: plus eject_speed along body forward.
+    const sim::Vec3 tubed = velocity_of(tube);
+    CHECK(sim::norm(tubed - (ls.velocity + body_fwd * 7.0)) < 1e-12);
+
+    // Kinematics start with the same velocity, the position and the launch
+    // attitude; the type, the launcher and a per-munition stream are set.
+    const sim::Entity e = wp::spawn_munition(*w.world, lib, tube, ls);
+    const sim::SimId id = w.world->ecs().sim_id(e);
+    CHECK(w.get<wd::Kinematics>(id).velocity == w.body(id).s.velocity);
+    CHECK(w.get<wd::Kinematics>(id).ecef == ls.ecef);
+    CHECK(w.get<wd::Kinematics>(id).attitude == ls.attitude);
+    CHECK(w.body(id).type == tube && w.body(id).launcher == sim::SimId{9});
+    const viper::core::Pcg32 expect = w.world->make_stream(id.value, wd::rng::kPurposeMunition);
+    CHECK(w.body(id).rng.state() == expect.state());
+    CHECK(w.body(id).rng.increment() == expect.increment());
+    const sim::Entity e2 = wp::spawn_munition(*w.world, lib, tube, ls);
+    CHECK(w.world->ecs().get<wp::MunitionBody>(e2).rng.increment() != expect.increment());
+    // An unknown type is refused loudly.
+    bool threw = false;
+    try {
+        (void)wp::spawn_munition(*w.world, lib, 99, ls);
+    } catch (const std::out_of_range&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+VIPER_TEST(
+    "munition system: the attitude follows the velocity, belly down, through a vertical climb") {
+    MunWorld w(library());
+    // A kestrel straight up: down is no roll reference, the previous belly is.
+    const sim::SimId id = w.spawn(type_of(library(), "kestrel"), 2000.0, w.site.ned.east, 100.0);
+    {
+        // Re-aim the spawn: velocity straight up, the nose a few degrees off
+        // it, so the old belly is a usable roll reference.
+        wp::MunitionBody& b = w.world->ecs().get<wp::MunitionBody>(w.world->ecs().find(id));
+        b.s.velocity = -w.site.ned.down * 200.0;
+        w.world->ecs().get<wd::Kinematics>(w.world->ecs().find(id)).attitude =
+            w.site.attitude(-w.site.ned.down + w.site.ned.east * 0.05);
+    }
+    sim::Vec3 belly_before = sim::rotate(w.get<wd::Kinematics>(id).attitude, {0.0, 0.0, 1.0});
+    for (int i = 0; i < 400; ++i) {
+        w.world->step();
+        const sim::Quat q = w.get<wd::Kinematics>(id).attitude;
+        const sim::Vec3 nose = sim::rotate(q, {1.0, 0.0, 0.0});
+        const sim::Vec3 belly = sim::rotate(q, {0.0, 0.0, 1.0});
+        const sim::Vec3 v = sim::normalized(w.get<wd::Kinematics>(id).velocity);
+        CHECK(std::abs(sim::dot(nose, v) - 1.0) < 1e-6);
+        CHECK(std::abs(sim::dot(belly, nose)) < 1e-9);
+        CHECK(std::abs(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z - 1.0) < 1e-9);
+        // No roll flip tick to tick (the first tick also swings the 3 degrees
+        // of the re-aim).
+        CHECK(sim::dot(belly, belly_before) > (i == 0 ? 0.99 : 0.9999));
+        belly_before = belly;
+    }
+    // A level flight: the belly is toward local down.
+    MunWorld l(library());
+    const sim::SimId lid =
+        l.spawn(type_of(library(), "test_round"), 5000.0, l.site.ned.east, 200.0);
+    l.world->step();
+    const sim::Vec3 belly = sim::rotate(l.get<wd::Kinematics>(lid).attitude, {0.0, 0.0, 1.0});
+    CHECK(sim::dot(belly, l.site.ned.down) > 0.99);
+
+    // With no velocity the attitude is kept.
+    wp::PointMass rest;
+    const sim::Quat keep = l.site.attitude(l.site.ned.north);
+    CHECK(wp::munition_attitude(rest, l.site.ned.down, keep) == keep);
+}
+
+VIPER_TEST("munition system: an Attached body is left alone") {
+    MunWorld w(library());
+    const sim::SimId id = w.spawn(type_of(library(), "kestrel"), 3000.0, w.site.ned.east, 200.0);
+    w.world->ecs().get<wp::MunitionBody>(w.world->ecs().find(id)).phase = wp::phase::kAttached;
+    const sim::Vec3 at = w.body(id).s.ecef;
+    w.run(1.0);
+    CHECK(w.body(id).s.ecef == at);
+    CHECK(w.body(id).s.age == 0.0);
 }
