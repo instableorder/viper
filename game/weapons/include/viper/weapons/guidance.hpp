@@ -125,13 +125,16 @@ struct MunitionGuidance {
     static constexpr sim::ComponentId kComponentId = world::component::kMunitionGuidance;
     static constexpr std::string_view kComponentName = "weapons.MunitionGuidance";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    // 2: P2 added drift_direction (the layout changed; a P1-era version-1
-    // snapshot is refused rather than misread). The component is otherwise
-    // still new in W09.
-    // TODO(P3, owner decision): version 1 never shipped (main has no
-    // MunitionGuidance), so the bump is unnecessary — reset to 1 or keep it
-    // knowingly, together with the loader keys and the new fingerprint pin.
-    static constexpr std::uint32_t kVersion = 2;
+    // 1 (owner decision, W09 P3): the component is new in W09 — main has no
+    // MunitionGuidance — so no shipped snapshot can hold any version, and
+    // landing the first release version at 2 would guard against a
+    // predecessor nobody can have. P2 had bumped it to 2 for the drift_direction
+    // layout change, but that change happened entirely inside this unshipped
+    // branch; the only snapshots that could exist are transient test
+    // artifacts, and a P1-era one (version 1, without drift_direction) cannot
+    // be misread: the snapshot reader consumes a fixed byte count per record,
+    // so the short rows fail it (truncated / trailing bytes) instead.
+    static constexpr std::uint32_t kVersion = 1;
 
     std::uint8_t phase = guidance_phase::kUnlock;
     sim::Vec3 accel_command{};  // ECEF, lateral: what step_body is asked for
