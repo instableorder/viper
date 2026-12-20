@@ -9,13 +9,18 @@
 //
 // Guidance (W09) will write the lateral acceleration command; until then the
 // command is zero and a body flies a ballistic or boosted straight path.
-// Fuze, seeker and the events and VisualState of presentation are later
-// plans.
+// Fuze and seeker are later plans.
+//
+// Presentation (W05 P3a): the system and spawn_munition leave one-shot events
+// (Launch, Burnout, GroundImpact, Destroyed) in a sim::EventBuffer they are
+// given, and collect_munitions lists the poses with their VisualState. Both
+// only read sim state; the buffer is not part of it.
 #pragma once
 
 #include <viper/core/pcg.hpp>
 #include <viper/sim/ecs.hpp>
 #include <viper/sim/ids.hpp>
+#include <viper/sim/presentation.hpp>
 #include <viper/sim/vec.hpp>
 #include <viper/sim/world.hpp>
 #include <viper/weapons/body.hpp>
@@ -154,8 +159,28 @@ struct LaunchState {
 // MunitionBody; world::register_components the other two). Throws
 // std::out_of_range for a type the library does not have. The random stream
 // is world.make_stream(sim_id, world::rng::kPurposeMunition).
+//
+// `events` (null = none) receives the Launch event. A spawn happens outside
+// the systems, so the system cannot see it; the caller hands the sink in,
+// and the event carries the tick the round first shows in (world.tick() + 1:
+// between steps the next step publishes it, inside a command the step in
+// progress does). An additive parameter, so P2's callers are unchanged.
 sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std::uint16_t type,
-                           const LaunchState& launch);
+                           const LaunchState& launch, sim::EventBuffer* events = nullptr);
+
+// EntityPose::kind of a munition of library type `type`.
+[[nodiscard]] constexpr std::uint32_t munition_kind(std::uint16_t type) noexcept {
+    return world::kind::kMunitionBase + type;
+}
+
+// Appends the poses of every munition (all phases: an Attached round is
+// still on its rail, a Dead one stays visible for its second), in ascending
+// id order, with their VisualState: burning is 1 while the motor burns
+// (phase Boost), speed the airspeed of the last step (0 before the first
+// step and for a Dead round). Read-only. The caller sorts the whole list by
+// id after adding the other collectors' poses (Flight::entities is the
+// pattern).
+void collect_munitions(const sim::World& world, std::vector<sim::EntityPose>& out);
 
 // The attitude the system writes to Kinematics (see munition_system.cpp):
 // body x along body_axis (so the turn is visible to sensors and the
@@ -188,12 +213,19 @@ public:
     MunitionSystem& operator=(MunitionSystem&&) = delete;
     ~MunitionSystem() = default;
 
+    // Where the step leaves Burnout, GroundImpact and Destroyed events (null,
+    // the default, = none). Not sim state: not saved, not hashed, so a
+    // snapshot load changes nothing here, but whoever owns the buffer clears
+    // it on a load. The buffer must outlive the world's steps.
+    void set_event_sink(sim::EventBuffer* sink) noexcept { events_ = sink; }
+
     // One Physics tick; registered as the system, public for tests.
     void step(sim::World& world);
 
 private:
     const world::Environment& env_;
     const WeaponLibrary& library_;
+    sim::EventBuffer* events_ = nullptr;
     std::vector<sim::Entity> expired_;  // scratch, rebuilt every step
 };
 

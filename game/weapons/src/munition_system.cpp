@@ -7,6 +7,7 @@
 #include <viper/weapons/munition.hpp>
 #include <viper/world/components.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 namespace viper::weapons {
@@ -45,6 +46,19 @@ struct Square {
 Square square_to(const sim::Vec3& v, const sim::Vec3& x) noexcept {
     const sim::Vec3 r = v - x * sim::dot(v, x);
     return {r, sim::norm(r)};
+}
+
+// The tick a change made now first shows in (see spawn_munition).
+sim::Tick published_tick(const sim::World& world) noexcept {
+    return world.tick() + 1;
+}
+
+void emit(sim::EventBuffer* sink, const sim::World& world, sim::SimId id, std::uint16_t type,
+          sim::EventKind kind, const sim::Vec3& ecef, const sim::Vec3& velocity, double size) {
+    if (sink != nullptr) {
+        sink->push(
+            {published_tick(world), kind, id.value, munition_kind(type), ecef, velocity, size});
+    }
 }
 
 // Below this the reference is within about 1 mrad of the axis: it no longer
@@ -92,7 +106,7 @@ void end_flight(MunitionBody& b, world::Signature& sig, std::uint8_t reason,
 }
 
 sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std::uint16_t type,
-                           const LaunchState& launch) {
+                           const LaunchState& launch, sim::EventBuffer* events) {
     const WeaponDefinition& def = library[type];  // throws for an unknown type
 
     sim::Vec3 velocity = launch.velocity;
@@ -142,7 +156,31 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
     sig.size = kSize;
     sig.category = world::category::kMunition;
     sig.side = launch.side;
+    emit(events, world, ecs.sim_id(e), type, sim::EventKind::Launch, launch.ecef, velocity,
+         sig.size);
     return e;
+}
+
+void collect_munitions(const sim::World& world, std::vector<sim::EntityPose>& out) {
+    const std::size_t first = out.size();
+    world.ecs().each_chunk<MunitionBody, world::Kinematics>(
+        [&](std::uint32_t n, const sim::Entity* es, const MunitionBody* bodies,
+            const world::Kinematics* kin) {
+            for (std::uint32_t i = 0; i < n; ++i) {
+                sim::EntityPose p;
+                p.id = world.ecs().sim_id(es[i]).value;
+                p.kind = munition_kind(bodies[i].type);
+                p.ecef = kin[i].ecef;
+                p.velocity = kin[i].velocity;
+                p.attitude = kin[i].attitude;
+                p.visual.burning = bodies[i].phase == phase::kBoost ? 1.0 : 0.0;
+                p.visual.speed = bodies[i].phase == phase::kDead ? 0.0 : bodies[i].s.speed;
+                out.push_back(p);
+            }
+        });
+    // Chunk order is storage order; ids are what the renderer keys on.
+    std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(),
+              [](const sim::EntityPose& a, const sim::EntityPose& b) { return a.id < b.id; });
 }
 
 MunitionSystem::MunitionSystem(sim::World& world, const world::Environment& env,
@@ -164,9 +202,12 @@ void MunitionSystem::step(sim::World& world) {
         [&](sim::Entity e, MunitionBody& b, world::Kinematics& kin, world::Signature& sig) {
             if (b.phase == phase::kDead) {
                 // Kept for one full second so presentation and the scenario
-                // runner see the end state; destroyed after the loop.
+                // runner see the end state; destroyed after the loop. Every
+                // end reason, ground included, ends here with Destroyed.
                 if (now >= b.dead_tick + sim::kBaseRateHz) {
                     expired_.push_back(e);
+                    emit(events_, world, world.ecs().sim_id(e), b.type, sim::EventKind::Destroyed,
+                         b.s.ecef, b.s.velocity, sig.size);
                 }
                 return;
             }
@@ -193,6 +234,8 @@ void MunitionSystem::step(sim::World& world) {
 
             if (b.phase == phase::kBoost && s.age >= def.motor.burn_time) {
                 b.phase = phase::kCoast;
+                emit(events_, world, world.ecs().sim_id(e), b.type, sim::EventKind::Burnout, s.ecef,
+                     s.velocity, sig.size);
             }
 
             // The plan's order: the ground, the flight-time limit, then too
@@ -210,6 +253,14 @@ void MunitionSystem::step(sim::World& world) {
             }
             if (reason != end_reason::kNone) {
                 end_flight(b, sig, reason, now);
+                // Timeout and Slow give no event of their own: the round
+                // just stops, and Destroyed follows at removal. The impact
+                // point is the position after the step, below the surface
+                // by up to a step's travel (see above).
+                if (reason == end_reason::kGround) {
+                    emit(events_, world, world.ecs().sim_id(e), b.type,
+                         sim::EventKind::GroundImpact, s.ecef, s.velocity, sig.size);
+                }
             }
 
             kin.ecef = s.ecef;

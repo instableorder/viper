@@ -691,6 +691,14 @@ struct MunWorld {
     std::unique_ptr<wp::MunitionSystem> system;
     const wp::WeaponLibrary& lib;
     Site site;
+    sim::EventBuffer events;
+    sim::EventBuffer* sink = nullptr;  // set by listen()
+
+    // From now on the system and spawn leave their events in `events`.
+    void listen() {
+        sink = &events;
+        system->set_event_sink(sink);
+    }
 
     explicit MunWorld(const wp::WeaponLibrary& l) : lib(l) {
         world = std::make_unique<sim::World>(21);
@@ -708,7 +716,7 @@ struct MunWorld {
         ls.velocity = sim::normalized(forward) * speed;
         ls.launcher = sim::SimId{77};
         ls.side = side;
-        return world->ecs().sim_id(wp::spawn_munition(*world, lib, type, ls));
+        return world->ecs().sim_id(wp::spawn_munition(*world, lib, type, ls, sink));
     }
 
     [[nodiscard]] bool alive(sim::SimId id) const {
@@ -1074,4 +1082,215 @@ VIPER_TEST("munition system: an Attached body is left alone") {
     w.run(1.0);
     CHECK(w.body(id).s.ecef == at);
     CHECK(w.body(id).s.age == 0.0);
+}
+
+namespace {
+
+// Steps to `tick`, draining after every step as the publisher does.
+void run_draining(MunWorld& w, sim::Tick tick, std::vector<sim::PresentationEvent>& out) {
+    while (w.world->tick() < tick) {
+        w.world->step();
+        const std::size_t before = out.size();
+        w.events.drain(w.world->tick(), out);
+        for (std::size_t i = before; i < out.size(); ++i) {
+            CHECK(out[i].tick == w.world->tick());  // published on the tick it happened
+        }
+    }
+}
+
+std::vector<sim::PresentationEvent> of_kind(const std::vector<sim::PresentationEvent>& all,
+                                            sim::EventKind k) {
+    std::vector<sim::PresentationEvent> r;
+    for (const auto& e : all) {
+        if (e.kind == k) {
+            r.push_back(e);
+        }
+    }
+    return r;
+}
+
+}  // namespace
+
+VIPER_TEST("munition events: Launch at spawn, Burnout at the Boost to Coast tick (kestrel)") {
+    MunWorld w(library());
+    w.listen();
+    const std::uint16_t type = type_of(library(), "kestrel");
+    const sim::SimId id = w.spawn(type, 6000.0, w.site.ned.east, 300.0, 2);
+    // Spawned between steps: queued for the tick the next step publishes.
+    CHECK(w.events.size() == 1);
+    const wp::MunitionBody spawned = w.body(id);
+    std::vector<sim::PresentationEvent> all;
+    run_draining(w, 1, all);
+    CHECK(all.size() == 1);
+    CHECK(all[0].kind == sim::EventKind::Launch && all[0].tick == 1);
+    CHECK(all[0].entity == id.value && all[0].source_kind == 100u + type);
+    CHECK(all[0].ecef == spawned.s.ecef && all[0].velocity == spawned.s.velocity);
+    CHECK(all[0].size == wp::kSize);
+
+    run_draining(w, 1999, all);
+    CHECK(all.size() == 1);  // nothing while it burns
+    run_draining(w, 2000, all);
+    CHECK(all.size() == 2);
+    const sim::PresentationEvent& b = all[1];
+    CHECK(b.kind == sim::EventKind::Burnout && b.tick == 2000 && b.entity == id.value);
+    CHECK(w.body(id).phase == wp::phase::kCoast);
+    // The state after the step that burned out, the one published as tick 2000.
+    CHECK(b.ecef == w.body(id).s.ecef && b.velocity == w.body(id).s.velocity);
+    CHECK(sim::norm(b.velocity) > 400.0 && b.size == wp::kSize);
+    run_draining(w, 2400, all);
+    CHECK(all.size() == 2);  // once
+}
+
+VIPER_TEST("munition events: GroundImpact at the death tick, Destroyed one second later") {
+    MunWorld w(library());
+    w.listen();
+    const std::uint16_t type = type_of(library(), "test_round");
+    const sim::SimId id = w.spawn(type, 300.0, w.site.ned.north, 0.0);
+    std::vector<sim::PresentationEvent> all;
+    while (w.body(id).phase != wp::phase::kDead &&
+           w.world->tick() < sim::Tick{40} * sim::kBaseRateHz) {
+        run_draining(w, w.world->tick() + 1, all);
+    }
+    const wp::MunitionBody dead = w.body(id);
+    CHECK(dead.phase == wp::phase::kDead && dead.end_reason == wp::end_reason::kGround);
+    CHECK(all.size() == 2);  // Launch, GroundImpact: no motor, no Burnout
+    const auto hit = of_kind(all, sim::EventKind::GroundImpact);
+    CHECK(hit.size() == 1);
+    CHECK(hit[0].tick == dead.dead_tick + 1 && hit[0].entity == id.value);
+    CHECK(hit[0].ecef == dead.s.ecef && hit[0].velocity == dead.s.velocity);
+    CHECK(sim::norm(hit[0].velocity) > 50.0 && hit[0].source_kind == 100u + type);
+
+    run_draining(w, dead.dead_tick + sim::kBaseRateHz, all);
+    CHECK(w.alive(id) && all.size() == 2);  // the Dead second: nothing new
+    run_draining(w, dead.dead_tick + sim::kBaseRateHz + 1, all);
+    CHECK(!w.alive(id));
+    const auto gone = of_kind(all, sim::EventKind::Destroyed);
+    CHECK(gone.size() == 1 && all.size() == 3);
+    CHECK(gone[0].tick == dead.dead_tick + sim::kBaseRateHz + 1);
+    // The end state is what the wreck showed.
+    CHECK(gone[0].ecef == dead.s.ecef && gone[0].velocity == dead.s.velocity);
+    CHECK(gone[0].entity == id.value);
+    run_draining(w, w.world->tick() + 800, all);
+    CHECK(all.size() == 3);
+}
+
+VIPER_TEST("munition events: a timeout gives Destroyed but no GroundImpact") {
+    const Fixture f("short_life", {{"max_flight_time", "2"}});
+    MunWorld w(*f.lib);
+    w.listen();
+    const sim::SimId id = w.spawn(0, 9000.0, w.site.ned.east, 200.0);
+    std::vector<sim::PresentationEvent> all;
+    run_draining(w, 2 * sim::kBaseRateHz + 400 + 5, all);
+    CHECK(!w.alive(id));
+    CHECK(all.size() == 2);
+    CHECK(all[0].kind == sim::EventKind::Launch);
+    CHECK(all[1].kind == sim::EventKind::Destroyed && all[1].tick == 800 + 400 + 1);
+}
+
+VIPER_TEST("munition events: several in one tick come out by entity, then kind") {
+    MunWorld w(library());
+    w.listen();
+    const std::uint16_t type = type_of(library(), "test_round");
+    // All three start under the ground: Launch at tick 1 and, in the first
+    // step, GroundImpact, for each.
+    const sim::SimId a = w.spawn(type, -50.0, w.site.ned.east, 0.0);
+    const sim::SimId b = w.spawn(type, -60.0, w.site.ned.east, 0.0);
+    const sim::SimId c = w.spawn(type, -70.0, w.site.ned.east, 0.0);
+    CHECK(a.value < b.value && b.value < c.value);
+    std::vector<sim::PresentationEvent> all;
+    run_draining(w, 1, all);
+    CHECK(all.size() == 6);
+    const sim::SimId ids[3] = {a, b, c};
+    for (std::size_t i = 0; i < 3; ++i) {
+        CHECK(all[2 * i].entity == ids[i].value && all[2 * i].kind == sim::EventKind::Launch);
+        CHECK(all[2 * i + 1].entity == ids[i].value &&
+              all[2 * i + 1].kind == sim::EventKind::GroundImpact);
+    }
+    // And the removals, one second later, in the same order.
+    run_draining(w, 1 + sim::kBaseRateHz + 1, all);
+    CHECK(all.size() == 9);
+    for (std::size_t i = 0; i < 3; ++i) {
+        CHECK(all[6 + i].entity == ids[i].value && all[6 + i].kind == sim::EventKind::Destroyed);
+    }
+}
+
+VIPER_TEST("munition events: no listener, no events; listening does not change the sim state") {
+    // The same flight twice, one with a sink: equal state hashes all along,
+    // through the launch, the ground impact and the removal.
+    MunWorld quiet(library());
+    MunWorld loud(library());
+    loud.listen();
+    const std::uint16_t type = type_of(library(), "test_round");
+    quiet.spawn(type, 200.0, quiet.site.ned.east, 20.0);
+    loud.spawn(type, 200.0, loud.site.ned.east, 20.0);
+    CHECK(quiet.world->state_hash() == loud.world->state_hash());
+    std::vector<sim::PresentationEvent> all;
+    bool all_equal = true;
+    std::uint64_t events_seen = 0;
+    while (loud.world->tick() < sim::Tick{20} * sim::kBaseRateHz) {
+        quiet.world->step();
+        run_draining(loud, loud.world->tick() + 1, all);
+        events_seen = all.size();
+        all_equal = all_equal && quiet.world->state_hash() == loud.world->state_hash();
+    }
+    CHECK(all_equal);
+    CHECK(events_seen == 3);  // Launch, GroundImpact, Destroyed
+    CHECK(quiet.events.size() == 0 && quiet.events.dropped() == 0);
+    // Draining or clearing the buffer is not a state change either.
+    loud.events.push({});
+    const std::uint64_t h = loud.world->state_hash();
+    loud.events.clear();
+    CHECK(loud.world->state_hash() == h);
+}
+
+VIPER_TEST("munition collect: poses in id order with burning and speed, wrecks included") {
+    MunWorld w(library());
+    const std::uint16_t kestrel_type = type_of(library(), "kestrel");
+    const std::uint16_t round_type = type_of(library(), "test_round");
+    const sim::SimId round = w.spawn(round_type, 2000.0, w.site.ned.east, 50.0);
+    const sim::SimId kes = w.spawn(kestrel_type, 6000.0, w.site.ned.east, 300.0);
+    const sim::SimId kes2 = w.spawn(kestrel_type, 6100.0, w.site.ned.east, 300.0);
+    w.run(1.0);
+
+    std::vector<sim::EntityPose> poses;
+    poses.push_back({1, 1, {}, {}, {}, {}});  // an earlier collector's, left alone
+    wp::collect_munitions(*w.world, poses);
+    CHECK(poses.size() == 4);
+    CHECK(poses[0].id == 1 && poses[0].visual.burning == 0.0 && poses[0].visual.speed == 0.0);
+    CHECK(poses[1].id < poses[2].id && poses[2].id < poses[3].id);
+    CHECK(poses[1].id == round.value && poses[2].id == kes.value && poses[3].id == kes2.value);
+    CHECK(poses[1].kind == 100u + round_type && poses[2].kind == 100u + kestrel_type);
+    // Pose fields are the Kinematics.
+    const wd::Kinematics& kin = w.get<wd::Kinematics>(kes);
+    CHECK(poses[2].ecef == kin.ecef && poses[2].velocity == kin.velocity &&
+          poses[2].attitude == kin.attitude);
+    // Burning: the kestrel's motor, not the dropped round. Speed: the airspeed
+    // of the last step.
+    CHECK(poses[1].visual.burning == 0.0 && poses[1].visual.speed == w.body(round).s.speed);
+    CHECK(poses[2].visual.burning == 1.0 && poses[2].visual.speed == w.body(kes).s.speed);
+    CHECK(poses[2].visual.speed > 300.0);
+
+    // After burnout the flame is out; the speed stays.
+    w.run(4.5);
+    poses.clear();
+    wp::collect_munitions(*w.world, poses);
+    CHECK(w.body(kes).phase == wp::phase::kCoast);
+    const auto it = std::find_if(poses.begin(), poses.end(),
+                                 [&](const sim::EntityPose& p) { return p.id == kes.value; });
+    CHECK(it != poses.end() && it->visual.burning == 0.0 && it->visual.speed > 400.0);
+
+    // A wreck is listed for its second, with no speed and no flame, and is
+    // gone with the entity.
+    MunWorld d(library());
+    const sim::SimId id = d.spawn(round_type, 100.0, d.site.ned.east, 0.0);
+    CHECK(d.run_to_death(id, 20.0));
+    poses.clear();
+    wp::collect_munitions(*d.world, poses);
+    CHECK(poses.size() == 1 && poses[0].id == id.value);
+    CHECK(poses[0].visual.speed == 0.0 && poses[0].visual.burning == 0.0);
+    CHECK(poses[0].velocity == d.body(id).s.velocity);  // the impact velocity stays
+    d.world->run_until(d.body(id).dead_tick + sim::kBaseRateHz + 1);
+    poses.clear();
+    wp::collect_munitions(*d.world, poses);
+    CHECK(poses.empty());
 }
