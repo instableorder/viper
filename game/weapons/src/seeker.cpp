@@ -399,20 +399,20 @@ void SeekerSystem::step(sim::World& world) {
     const sim::Tick now = world.tick();
     sim::Ecs& ecs = world.ecs();
 
-    // The candidate snapshot (plan step 1): every entity with Signature and
-    // Kinematics, in the ECS's deterministic storage order. Taken before any
-    // munition is processed; nothing mutates entities between the two passes,
-    // and the Candidate copies are valid for the whole step.
-    std::vector<Candidate> candidates;
-    ecs.each_chunk<world::Signature, world::Kinematics>([&](std::uint32_t n, const sim::Entity* es,
-                                                            const world::Signature* sigs,
-                                                            const world::Kinematics* kins) {
-        for (std::uint32_t i = 0; i < n; ++i) {
-            candidates.push_back(
-                Candidate{es[i], ecs.sim_id(es[i]), kins[i].ecef, kins[i].attitude, sigs[i]});
-        }
-    });
-
+    // First pass: the rounds whose seeker updates this step, in the ECS's
+    // deterministic storage order. Collecting them before the candidate
+    // snapshot means a world with no infrared round in flight — most of the
+    // game's runtime — never pays for the snapshot (review M6). The Round
+    // references stay valid for the processing pass: nothing creates or
+    // destroys entities between the two passes (step_one writes components
+    // only), so the chunk storage does not move.
+    struct Round {
+        sim::Entity entity{};
+        MunitionBody* body = nullptr;
+        MunitionSeeker* seeker = nullptr;
+        const WeaponDefinition* def = nullptr;
+    };
+    std::vector<Round> rounds;
     ecs.each<MunitionBody, MunitionSeeker>([&](sim::Entity e, MunitionBody& b, MunitionSeeker& sk) {
         if (b.phase == phase::kDead || b.phase == phase::kAttached) {
             return;
@@ -433,8 +433,29 @@ void SeekerSystem::step(sim::World& world) {
         if (sk.state == seeker_state::kOff || sk.state == seeker_state::kMemory) {
             return;
         }
-        step_one(ecs, env_, e, b, sk, def, candidates, now, dt);
+        rounds.push_back(Round{e, &b, &sk, &def});
     });
+    if (rounds.empty()) {
+        return;
+    }
+
+    // The candidate snapshot (plan step 1): every entity with Signature and
+    // Kinematics, in the ECS's deterministic storage order. Taken before any
+    // round is processed; the copies are valid for the whole step whatever
+    // the ECS does with its chunks afterwards (see Candidate).
+    std::vector<Candidate> candidates;
+    ecs.each_chunk<world::Signature, world::Kinematics>([&](std::uint32_t n, const sim::Entity* es,
+                                                            const world::Signature* sigs,
+                                                            const world::Kinematics* kins) {
+        for (std::uint32_t i = 0; i < n; ++i) {
+            candidates.push_back(
+                Candidate{es[i], ecs.sim_id(es[i]), kins[i].ecef, kins[i].attitude, sigs[i]});
+        }
+    });
+
+    for (const Round& r : rounds) {
+        step_one(ecs, env_, r.entity, *r.body, *r.seeker, *r.def, candidates, now, dt);
+    }
 }
 
 }  // namespace viper::weapons
