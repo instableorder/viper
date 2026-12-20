@@ -759,3 +759,32 @@ VIPER_TEST("guidance: session — never-acquiring seekers fly on; forced Off sel
     CHECK(dead.end_reason == wp::end_reason::kLostTarget);
     CHECK(dead.dead_tick == off + 5 * sim::kBaseRateHz);
 }
+
+// 8. Review warning 4: a zero self-destruct limit means "self-destruct as
+// soon as it goes ballistic", not "at launch" (data/weapons/README.md).
+// With the Search-spawn grace the round survives launch; the seeker going
+// Off makes it ballistic and dead in the same tick.
+VIPER_TEST("guidance: a zero self-destruct limit kills the round the tick it goes ballistic") {
+    // test_round's own self_destruct_after_loss is 0; give it a law.
+    const Fixture f("pn_zero", {{"@guidance", "pronav"}});
+    GuideWorld w(*f.lib);
+    const sim::SimId id =
+        w.spawn(type_of(*f.lib, "pn_zero"), 2000.0, w.site.ned.east, 300.0, sim::SimId{55});
+    // The seeker spawns in Search: the round survives launch (the old
+    // deviation-2 reading killed a zero-limit round in its spawn tick).
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    w.run(0.1);
+    CHECK(w.body(id).phase != wp::phase::kDead);
+    CHECK(w.guidance_of(id).phase != wp::guidance_phase::kBallistic);
+    // The seeker goes Off (a real seeker that gave up): ballistic and dead
+    // in the same tick — the zero limit is "at once" from the loss tick.
+    const sim::Tick off = w.world->tick();
+    wp::MunitionSeeker& sk = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id));
+    sk.state = wp::seeker_state::kOff;
+    sk.state_since_tick = static_cast<std::uint32_t>(off);
+    w.world->step();
+    CHECK(w.guidance_of(id).phase == wp::guidance_phase::kBallistic);
+    CHECK(w.body(id).phase == wp::phase::kDead);
+    CHECK(w.body(id).end_reason == wp::end_reason::kLostTarget);
+    CHECK(w.body(id).dead_tick == off);
+}

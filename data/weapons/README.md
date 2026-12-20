@@ -96,6 +96,14 @@ an integer 0..15, a bit mask over the `world::category` values (bit 0 air,
 freezes the autopilot (the achieved acceleration never changes); it does
 not mean "unlimited".
 
+`self_destruct_after_loss` is how long a guided round flies after losing
+its target before it self-destructs (`LostTarget`). A guided round's
+seeker starts in `Search` at launch (W09): a round whose seeker never
+acquires does not self-destruct until it goes ballistic (seeker `Off`
+with no aim point, or `Memory` past `memory_time`), so the limit counts
+from the loss, not from launch. A value of 0 therefore means "self-destruct
+as soon as it goes ballistic" — not "at launch".
+
 `hardness_factor_i` multiplies the damage against a target of hardness
 class i (0 soft, 1 medium, 2 hard, 3 very hard); `category_factor_i`
 multiplies it against a target of category i in `world::category` order
