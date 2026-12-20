@@ -1147,3 +1147,49 @@ VIPER_TEST("seekers: a Session-launched round acquires (the Session wires the se
         CHECK(world.ecs().get<wp::MunitionSeeker>(round).target == world.ecs().sim_id(t));
     }
 }
+
+// 21. State-machine hygiene pins from review 115 (m7-M4, m2): hold_search
+// zeroes the track fields even when they were dirty — every other Search test
+// starts from spawn-zeroed fields, so a mutant that drops the resets survives
+// them (S13) — and entering Track clears a stale loss cause (mutant H4: the
+// system itself never leaves a cause on a Search seeker, so nothing pinned
+// the clear).
+VIPER_TEST("seekers: hold_search zeroes the track fields; Track entry clears the cause") {
+    const Fixture f("sk_reset", seeker_edits());
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_reset");
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+
+    // A: dirty the Search state by hand. Nothing is in view, so the next
+    // update runs hold_search, which must zero what it owns and write the
+    // Search head (the body axis — east here, eject_speed 0).
+    wp::MunitionSeeker& sk = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id));
+    sk.axis = w.site.ned.north;  // not the body axis
+    sk.los = w.site.ned.north;
+    sk.los_rate = {0.5, -0.25, 0.125};
+    sk.range = 1234.5;
+    sk.closing = -42.0;
+    sk.signal = 7.5;
+    sk.threshold = 3.25;
+    const bool reset =
+        w.step_until([&](sim::Tick) { return w.seeker(id).los_rate == sim::Vec3{}; });
+    CHECK(reset);
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    CHECK(angle_between(w.seeker(id).axis, w.site.ned.east) < 1e-12);
+    CHECK(angle_between(w.seeker(id).los, w.site.ned.east) < 1e-12);
+    CHECK(w.seeker(id).los_rate == sim::Vec3{});
+    CHECK(w.seeker(id).range == 0.0);
+    CHECK(w.seeker(id).closing == -1.0);
+    CHECK(w.seeker(id).signal == 0.0);
+    CHECK(w.seeker(id).threshold == 1e-9);  // the fixture's sensitivity
+
+    // B: a stale loss cause on a Search seeker (hand-built: only Off records
+    // a cause, and Off is terminal in W10) clears when the seeker acquires.
+    wp::MunitionSeeker& sk2 = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id));
+    sk2.loss_cause = wp::loss_cause::kMasked;
+    w.target(w.site.at(1000.0) + w.site.ned.east * 1000.0, w.site.ned.east, 25.0);
+    const bool acquired =
+        w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kTrack; });
+    CHECK(acquired);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNone);
+}
