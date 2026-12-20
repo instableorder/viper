@@ -253,9 +253,18 @@ void MunitionSystem::step(sim::World& world) {
             in.down = env_.down(s.ecef);
             // The command the guidance system (weapons.guidance, registered
             // ahead of this one) wrote this tick; zero without one.
-            in.accel_command = ecs.has<MunitionGuidance>(e)
-                                   ? ecs.get<MunitionGuidance>(e).accel_command
-                                   : sim::Vec3{};
+            const MunitionGuidance* guide =
+                ecs.has<MunitionGuidance>(e) ? &ecs.get<MunitionGuidance>(e) : nullptr;
+            in.accel_command = guide != nullptr ? guide->accel_command : sim::Vec3{};
+            // The g-limit ramp (owner decision, W09): the guidance authority
+            // ramps in after the unlock, scaling the lift limit
+            // (StepInput::g_ramp), never the command. A pure function of the
+            // age and the definition's unlock/ramp timing; 1.0 without a
+            // guidance component, so unguided rounds are unaffected.
+            if (guide != nullptr) {
+                in.g_ramp =
+                    g_ramp_factor(s.age, def.guidance.unlock_time, def.guidance.g_ramp_time);
+            }
 
             const sim::Vec3 velocity_before = s.velocity;
             // "After burnout" for the speed check is the state on entry:

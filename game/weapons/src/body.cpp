@@ -76,6 +76,13 @@ void step_body(PointMass& s, const StepInput& in, double dt) noexcept {
     const double a_aero = qbar * frame.reference_area * cl_lim * inv_mass;
     const double a_thrust = burning ? thrust * core::dm::sin(alpha_lim) * inv_mass : 0.0;
     const double a_lim = dmin(frame.n_max * fm::kG0, a_aero + a_thrust);
+    // The g-limit ramp (W09, owner decision): the guidance authority ramps
+    // in after the unlock, scaling the lift limit — never the command. The
+    // ramped limit is what the autopilot clamp (step 4) and the g_available
+    // read-back see; the lift/thrust split of step 5 is a proportion of the
+    // two limits, so the ramp reaches the achieved acceleration through the
+    // clamp alone. 1.0 (the default) is no ramp.
+    const double a_lim_ramped = a_lim * in.g_ramp;
 
     // 4. Autopilot. The command is lateral: drop any component along the
     // air velocity (that would be the motor's or the drag's job). The output
@@ -112,11 +119,11 @@ void step_body(PointMass& s, const StepInput& in, double dt) noexcept {
         target = target - air_velocity * (sim::dot(target, air_velocity) / speed_sq);
     }
     const double target_norm = sim::norm(target);
-    if (target_norm > a_lim && target_norm > 0.0) {
-        target = target * (a_lim / target_norm);
+    if (target_norm > a_lim_ramped && target_norm > 0.0) {
+        target = target * (a_lim_ramped / target_norm);
     }
     s.accel_achieved = target;
-    s.g_available = a_lim / fm::kG0;
+    s.g_available = a_lim_ramped / fm::kG0;
 
     // 5. Lift and drag. Read the lift the turn needs back as a CL and an
     // angle of attack. The limit a_lim is made of two parts that both grow

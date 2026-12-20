@@ -36,20 +36,27 @@ struct PointMass {
 // Everything one step needs from outside the point mass. `down` is the unit
 // gravity direction (ECEF); gravity enters as g0 along it. `accel_command`
 // is the lateral, ECEF acceleration guidance asks for; zero when there is no
-// guidance (the weapons.guidance system fills it in, W09).
+// guidance (the weapons.guidance system fills it in, W09). `g_ramp` scales
+// the airframe's lift limit (W09, owner decision): the guidance authority
+// ramps in after the unlock, so the LIMIT — not the command — ramps from 0
+// to full; 1.0 (the default) is no ramp, so every caller that does not set
+// it (the W05 tests, weapons_regression, the W07 predictor) is unaffected.
 struct StepInput {
     const WeaponDefinition* def;
     fm::Air air;
     sim::Vec3 wind{};
     sim::Vec3 down{};
     sim::Vec3 accel_command{};
+    double g_ramp = 1.0;
 };
 
 // Advances the point mass one step of dt seconds, in the plan's order:
 // motor, air data, lift limit, autopilot, lift and drag, sum, integrate.
 // The achieved acceleration is split into lift and thrust parts in the
 // proportion of their limits (see step 5 in body.cpp); W07 and W09 must use
-// the same formula.
+// the same formula. The lift limit carries the g-limit ramp
+// (StepInput::g_ramp, W09): the ramped limit is what the autopilot clamp
+// and the g_available read-back see; the command itself is never scaled.
 // Thrust acts along the air velocity, so at zero airspeed it is dropped (the
 // direction is undefined): a round started exactly at rest falls one step
 // before it thrusts, then thrusts along the (tiny, downward) air velocity.

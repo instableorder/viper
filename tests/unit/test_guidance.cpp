@@ -1,11 +1,12 @@
 // W09 P1: the guidance laws, the phase machine and the test-only truth
 // seeker. Acceptance from docs/plans/W09-guidance-laws.md: command sign and
 // magnitude for a hand-set line-of-sight rate; zero command during unlock
-// and a linear ramp; gravity compensation holding a level flight path with
-// no target motion; plus the ballistic entry with the LostTarget
-// self-destruct and a truth-seeker geometry check. The fixtures edit the
-// shipped test_round CSVs in a temp directory (every guidance key exists
-// there); no new weapon data ships, per the plan's P1 rule.
+// and the g limit (not the command) ramping from 0 to full; gravity
+// compensation holding a level flight path with no target motion; plus the
+// ballistic entry with the LostTarget self-destruct and a truth-seeker
+// geometry check. The fixtures edit the shipped test_round CSVs in a temp
+// directory (every guidance key exists there); no new weapon data ships, per
+// the plan's P1 rule.
 #include "test_harness.hpp"
 
 #include <viper/fm/atmosphere.hpp>
@@ -333,12 +334,28 @@ VIPER_TEST("guidance: command sign and magnitude for a hand-set line-of-sight ra
     CHECK(std::abs(w.guidance_of(id).max_commanded_g - 100.0 / fm::kG0) < 1e-12);
 }
 
-// 2. Zero command during unlock; the ramp is linear.
-VIPER_TEST("guidance: zero command during unlock, then a linear ramp") {
-    const Fixture f("pn_ramp", {{"@guidance", "pronav"},
-                                {"nav_gain", "4"},
-                                {"unlock_time", "0.5"},
-                                {"g_ramp_time", "0.5"}});
+// 2. Zero command during unlock; the g LIMIT ramps, not the command (owner
+// decision B): after the unlock the command stays full, and the achieved g
+// is capped by the ramped limit and rises linearly to full at g_ramp_time.
+VIPER_TEST("guidance: zero command during unlock, then the g limit ramps (not the command)") {
+    // Lift authority as in test 3, but n_max 3 so the limit is the constant
+    // n_max ceiling (3 g = 29.42 m/s^2), well under the 100 m/s^2 command:
+    // the clamp binds through the whole ramp. Autopilot lag zero and a huge
+    // rate limit so the achieved acceleration lands on the ramped limit
+    // exactly; eject speed 0 so the flight starts level.
+    const Fixture f(
+        "pn_ramp",
+        {{"@guidance", "pronav"},
+         {"nav_gain", "4"},
+         {"unlock_time", "0.5"},
+         {"g_ramp_time", "0.5"},
+         {"autopilot_tau", "0"},
+         {"accel_rate_limit", "10000"},
+         {"n_max", "3"},
+         {"cl_alpha", "6"},
+         {"alpha_max", "1"},
+         {"eject_speed", "0"}},
+        {{"cl_max", {{0.0, 2.0}, {3.0, 2.0}}}, {"induced_k", {{0.0, 0.0}, {3.0, 0.0}}}});
     GuideWorld w(*f.lib);
     const sim::SimId id =
         w.spawn(type_of(*f.lib, "pn_ramp"), 2000.0, w.site.ned.east, 300.0, sim::SimId{99});
@@ -348,35 +365,106 @@ VIPER_TEST("guidance: zero command during unlock, then a linear ramp") {
     sk.los_rate = w.site.ned.north * 0.1;
     sk.range = 1000.0;
     sk.closing = 250.0;
-    const double full = 4.0 * 250.0 * 0.1;  // 100 m/s^2 at full ramp
+    const double full_cmd = 4.0 * 250.0 * 0.1;  // 100 m/s^2, unscaled
+    const double full_g = 3.0 * fm::kG0;        // the n_max ceiling, m/s^2
 
-    // One second, one tick at a time. The age below is what the guidance
-    // step of this tick sees (the dynamics step of the tick before). The
-    // unlock ends at 0.5 s and the ramp is full at 1.0 s; the boundary tick
-    // is left to the age comparison, so the accumulated age decides.
+    // A little over one second, one tick at a time. The age below is what
+    // both steps of this tick see (guidance writes, dynamics consumes; the
+    // dynamics step of the tick before advanced the age). The unlock ends at
+    // 0.5 s and the ramp is full at 1.0 s.
     bool zero_during_unlock = true;
+    bool command_full = true;
     bool linear = true;
     double last = -1.0;
-    for (int t = 0; t <= 400; ++t) {
+    for (int t = 0; t <= 440; ++t) {
         const double age = w.body(id).s.age;
         w.world->step();
-        const double cmd = sim::norm(w.guidance_of(id).accel_command);
         CHECK(w.guidance_of(id).phase == wp::guidance_phase::kTerminal);
+        const double cmd = sim::norm(w.guidance_of(id).accel_command);
+        const double achieved = sim::norm(w.body(id).s.accel_achieved);
         if (age < 0.5) {
             if (cmd != 0.0) {
                 zero_during_unlock = false;
             }
         } else {
             const double ramp = std::min((age - 0.5) / 0.5, 1.0);
-            if (std::abs(cmd - full * ramp) > 1e-9 || cmd < last) {
+            // The command is the full, unscaled law — never multiplied by
+            // the ramp (that is what weakened gravity compensation under the
+            // command-scaling reading).
+            if (std::abs(cmd - full_cmd) > 1e-9) {
+                command_full = false;
+            }
+            // The achieved g is capped by the ramped limit and rises
+            // linearly to the full airframe limit at g_ramp_time.
+            // (The monotonicity check carries a tolerance: the clamp's
+            // rescale wobbles the magnitude by an ulp as the command
+            // direction rotates with the flight-path angle.)
+            if (std::abs(achieved - full_g * ramp) > 1e-9 || achieved < last - 1e-9) {
                 linear = false;
             }
         }
-        last = cmd;
+        last = achieved;
     }
     CHECK(zero_during_unlock);
+    CHECK(command_full);
     CHECK(linear);
-    CHECK(std::abs(last - full) < 1e-6);  // the ramp reached full at 1 s
+    // The ramp reached full at 1 s: the achieved g is the 3 g ceiling and
+    // the g_available read-back is the ramped limit, 3 g.
+    CHECK(std::abs(sim::norm(w.body(id).s.accel_achieved) - full_g) < 1e-6);
+    CHECK(std::abs(w.body(id).s.g_available - 3.0) < 1e-9);
+
+    // The same ramp with gravity compensation on and a hand-set track with a
+    // zero los rate: the command is the compensation alone (~1 g up). It is
+    // FULL through the ramp — the ramp scales the limit, not the command —
+    // while the achieved acceleration stays capped by the ramped limit.
+    const Fixture g(
+        "pn_ramp_gc",
+        {{"@guidance", "pronav"},
+         {"nav_gain", "4"},
+         {"unlock_time", "0.5"},
+         {"g_ramp_time", "0.5"},
+         {"gravity_compensation", "1"},
+         {"autopilot_tau", "0"},
+         {"accel_rate_limit", "10000"},
+         {"n_max", "3"},
+         {"cl_alpha", "6"},
+         {"alpha_max", "1"},
+         {"eject_speed", "0"}},
+        {{"cl_max", {{0.0, 2.0}, {3.0, 2.0}}}, {"induced_k", {{0.0, 0.0}, {3.0, 0.0}}}});
+    GuideWorld c(*g.lib);
+    const sim::SimId cid = c.spawn(type_of(*g.lib, "pn_ramp_gc"), 1000.0, c.site.ned.east, 200.0);
+    wp::MunitionSeeker& skc = c.world->ecs().get<wp::MunitionSeeker>(c.entity(cid));
+    skc.state = wp::seeker_state::kTrack;
+    skc.los = c.site.ned.east;
+    skc.los_rate = {};
+    skc.range = 3000.0;
+    skc.closing = 200.0;
+    bool gc_full = true;
+    bool gc_capped = true;
+    for (int t = 0; t <= 440; ++t) {
+        const double age = c.body(cid).s.age;
+        c.world->step();
+        if (age < 0.5 || age > 1.0) {
+            continue;
+        }
+        const sim::Vec3 cmd = c.guidance_of(cid).accel_command;
+        const double achieved = sim::norm(c.body(cid).s.accel_achieved);
+        // Full compensation, not ramped: ~1 g up (the round only tilts a
+        // little while authority-limited, so the tolerance is generous —
+        // a ramped command would be at most half of this).
+        if (std::abs(sim::norm(cmd) - fm::kG0) > 0.05 ||
+            sim::dot(cmd, -c.site.ned.down) < fm::kG0 - 0.05) {
+            gc_full = false;
+        }
+        // But the achieved acceleration is capped by the ramped limit: it
+        // stays below 1 g until the ramp carries it past.
+        const double cap = std::min(fm::kG0, 3.0 * fm::kG0 * std::min((age - 0.5) / 0.5, 1.0));
+        if (achieved > cap + 1e-9) {
+            gc_capped = false;
+        }
+    }
+    CHECK(gc_full);
+    CHECK(gc_capped);
 }
 
 // 3. Gravity compensation holds a level flight path with no target motion.

@@ -13,11 +13,14 @@
 // The system runs at the 400 Hz Physics rate on the seeker's *held* values;
 // seekers update at 100 Hz (zero-order hold). This lag is deliberate.
 //
-// P1 holds the slice-critical core: the Unlock gate and ramp, proportional
+// P1 holds the slice-critical core: the Unlock gate, proportional
 // navigation (with the gravity-compensation and target-acceleration data
 // options) and the Ballistic entry with the LostTarget self-destruct. The
 // Midcourse, FixedPoint and LaserHome laws are P2; until then those kinds
-// command zero.
+// command zero. The post-unlock g-limit ramp is not here: the command is
+// written unscaled, and the ramp scales the airframe's lift limit in
+// step_body (StepInput::g_ramp, fed by MunitionSystem::step from
+// g_ramp_factor below) — owner decision, W09.
 #pragma once
 
 #include <viper/fm/atmosphere.hpp>
@@ -158,10 +161,21 @@ struct MunitionGuidance {
 // unknown closing falls back to the munition's own speed. Pure arithmetic
 // on the inputs (DR-02): no division except by a floored speed and by the
 // normalised los. This is the whole law the weapons.guidance system runs
-// for GuidanceKind::ProNav; the unlock gate and the g-limit ramp are the
-// system's (they need the age, which is not the law's business).
+// for GuidanceKind::ProNav, and it is the UNSCALED command: the unlock
+// gate and the g-limit ramp are not the law's business (the ramp scales
+// the lift limit in step_body, not this command — owner decision, W09).
 [[nodiscard]] sim::Vec3 pronav_accel(const Guidance& guidance, const MunitionSeeker& track,
                                      const sim::Vec3& velocity, const sim::Vec3& down) noexcept;
+
+// The post-unlock g-limit ramp factor (owner decision, W09): the guidance
+// authority ramps in after the unlock, scaling the airframe's lift limit
+// (step_body's StepInput::g_ramp), never the command. A pure function of
+// the round's age and the definition's unlock/ramp timing, the same
+// timing the phase machine's unlock gate uses: 0 during the unlock, ramping
+// 0 -> 1 over g_ramp_time after it, 1 thereafter (a zero ramp time means
+// full at once). MunitionSystem::step feeds it to step_body; the guidance
+// system writes the unscaled command.
+[[nodiscard]] double g_ramp_factor(double age, double unlock_time, double g_ramp_time) noexcept;
 
 // The guidance system. One object per world, created in setup code before
 // the MunitionSystem (registration order inside the Physics group is

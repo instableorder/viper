@@ -60,6 +60,19 @@ sim::Vec3 pronav_accel(const Guidance& guidance, const MunitionSeeker& track,
     return a;
 }
 
+double g_ramp_factor(double age, double unlock_time, double g_ramp_time) noexcept {
+    // The same unlock comparison the phase machine's command gate uses, so
+    // the command and the limit ramp agree on the timing to the tick.
+    if (age < unlock_time) {
+        return 0.0;
+    }
+    if (g_ramp_time <= 0.0) {
+        return 1.0;  // a zero ramp time means full at once
+    }
+    const double t = (age - unlock_time) / g_ramp_time;
+    return t < 1.0 ? t : 1.0;
+}
+
 GuidanceSystem::GuidanceSystem(sim::World& world, const world::Environment& env,
                                const WeaponLibrary& library)
     : env_(env), library_(library) {
@@ -153,21 +166,20 @@ void GuidanceSystem::step(sim::World& world) {
                 g.accel_command = {};
                 return;
             }
-            // Then the g limit ramps linearly from 0 to full over
-            // g_ramp_time (a zero ramp time means full at once).
-            double ramp = 1.0;
-            if (def.guidance.g_ramp_time > 0.0) {
-                const double t = b.s.age - def.guidance.unlock_time;
-                if (t < def.guidance.g_ramp_time) {
-                    ramp = t / def.guidance.g_ramp_time;
-                }
-            }
-            g.accel_command =
-                pronav_accel(def.guidance, *sk, b.s.velocity, env_.down(b.s.ecef)) * ramp;
+            // The command is written UNSCALED (owner decision, W09): the
+            // post-unlock g-limit ramp scales the airframe's lift limit in
+            // step_body (StepInput::g_ramp, fed by MunitionSystem::step from
+            // g_ramp_factor), not the command — gravity compensation and the
+            // rest of the law stay full through the ramp.
+            g.accel_command = pronav_accel(def.guidance, *sk, b.s.velocity, env_.down(b.s.ecef));
 
-            // Debug counters (W08). g_available is the limit of the last
-            // dynamics step (zero before the first one, hence the age test);
-            // the clamp itself stays in step_body.
+            // Debug counters (W08). g_available is the ramped lift limit of
+            // the last dynamics step (zero before the first one, hence the
+            // age test); the clamp itself stays in step_body. Two known
+            // coarsenesses, fine for a debug counter but not a guard: the
+            // limit is one tick old, and the comparison is against the raw
+            // command while step_body drops its along-velocity component
+            // first, so a large lead angle over-counts.
             const double cmd_g = sim::norm(g.accel_command) / fm::kG0;
             if (cmd_g > g.max_commanded_g) {
                 g.max_commanded_g = cmd_g;
