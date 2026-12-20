@@ -59,6 +59,15 @@ double basic_ir_signal(double range, const sim::Vec3& dir, const sim::Quat& atti
 // closest of the loss causes), then terrain, then field of view, then
 // lockability. The physical block is the strongest statement about a lost
 // target, then the head pointing, then the weakness.
+//
+// The order stays even though the cheap signal test runs after the terrain
+// query (review 113 M6, second half — not taken, see df993a5): it is the
+// recorded one (worker report 112), and reordering here would change the
+// cause a doubly-failing target loses by in Track (signal first would call a
+// masked target "cold"), while reordering Search alone would re-duplicate
+// the gates (W7). The cost that mattered — a candidate snapshot per step
+// with no infrared round in flight — is skipped before the list is built
+// (df993a5).
 namespace gate {
 inline constexpr std::uint8_t kOk = 0;
 inline constexpr std::uint8_t kFov = 1;
