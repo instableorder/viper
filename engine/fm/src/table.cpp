@@ -52,6 +52,18 @@ std::size_t index_of(const std::vector<double>& v, double x) {
     return static_cast<std::size_t>(std::lower_bound(v.begin(), v.end(), x) - v.begin());
 }
 
+constexpr std::size_t npos = static_cast<std::size_t>(-1);
+
+// The 'unit' column, or npos for a file without one.
+std::size_t unit_column(const Csv& csv) {
+    for (std::size_t i = 0; i < csv.columns.size(); ++i) {
+        if (csv.columns[i] == "unit") {
+            return i;
+        }
+    }
+    return npos;
+}
+
 }  // namespace
 
 double parse_number(std::string_view text, const std::filesystem::path& where) {
@@ -216,10 +228,28 @@ std::map<std::string, double> load_constants(const std::filesystem::path& path) 
     const Csv csv = Csv::load(path);
     const std::size_t kc = csv.column("key");
     const std::size_t vc = csv.column("value");
+    const std::size_t uc = unit_column(csv);
     std::map<std::string, double> out;
     for (std::size_t r = 0; r < csv.rows.size(); ++r) {
+        if (uc != npos && csv.rows[r][uc] == "text") {
+            continue;
+        }
         if (!out.emplace(csv.rows[r][kc], csv.number(r, vc)).second) {
             fail(path, "duplicate key " + csv.rows[r][kc]);
+        }
+    }
+    return out;
+}
+
+std::map<std::string, std::string> load_text(const std::filesystem::path& path) {
+    const Csv csv = Csv::load(path);
+    const std::size_t kc = csv.column("key");
+    const std::size_t vc = csv.column("value");
+    const std::size_t uc = unit_column(csv);
+    std::map<std::string, std::string> out;
+    for (const auto& row : csv.rows) {
+        if (uc != npos && row[uc] == "text" && !out.emplace(row[kc], row[vc]).second) {
+            fail(path, "duplicate key " + row[kc]);
         }
     }
     return out;

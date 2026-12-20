@@ -5,6 +5,8 @@ add_executable(viper_unit_tests
   unit/test_asset.cpp
   unit/test_audio.cpp
   unit/test_combat_world.cpp
+  unit/test_stores.cpp
+  unit/test_session.cpp
   unit/test_core.cpp
   unit/test_displays.cpp
   unit/test_ecs.cpp
@@ -215,9 +217,36 @@ add_test(NAME headless_flight_sound
   COMMAND viper_headless --world flight --no-terrain --seconds 5
           --sound-out ${CMAKE_BINARY_DIR}/flight-sound.wav)
 
-# weapons.reload through the headless console (the command is app code, so the
-# unit tests cannot reach it). The windowed viper has a copy of the same
-# handler and is not run here: it needs a display.
+# Two releases through the real headless binary: record a flight (tests/headless/
+# release.script sends the commands), then replay the recording in a new process.
+# The replay checks every recorded hash; ctest matches the output
+# (PASS_REGULAR_EXPRESSION), not the exit code. MERLIN launches test_round
+# through --store-weapon: setup the recording does not carry.
+set(RELEASE_WORLD --world flight --no-terrain --store-weapon merlin=test_round)
+add_test(NAME headless_release_record
+  COMMAND viper_headless ${RELEASE_WORLD} --altitude 3000 --tas 200
+          --loadout merlin,-,-,-,-,-,-,-,merlin --seconds 6
+          --console-script ${PROJECT_SOURCE_DIR}/tests/headless/release.script
+          --record ${CMAKE_BINARY_DIR}/release.vrec)
+set_tests_properties(headless_release_record PROPERTIES
+  FIXTURES_SETUP release_recording
+  PASS_REGULAR_EXPRESSION "event Launch at tick 401[^\n]*\n(.|\n)*event Launch at tick 1201(.|\n)*recorded [0-9]+ commands")
+add_test(NAME headless_release_replay
+  COMMAND viper_headless ${RELEASE_WORLD} --replay ${CMAKE_BINARY_DIR}/release.vrec)
+set_tests_properties(headless_release_replay PROPERTIES
+  FIXTURES_REQUIRED release_recording
+  PASS_REGULAR_EXPRESSION "event Launch at tick 1201(.|\n)*OK: ticks 0 to 2400, [0-9]+ hashes checked")
+# Without the store -> weapon setup the same recording diverges, loudly.
+add_test(NAME headless_release_replay_without_setup
+  COMMAND viper_headless --world flight --no-terrain --replay ${CMAKE_BINARY_DIR}/release.vrec)
+set_tests_properties(headless_release_replay_without_setup PROPERTIES
+  FIXTURES_REQUIRED release_recording
+  PASS_REGULAR_EXPRESSION "FAILED: diverged")
+
+# weapons.reload through the headless console: both apps call
+# session::weapons_reload (unit-tested in test_session.cpp); this exercises the
+# console path end to end. The windowed viper is not run here: it needs a
+# display.
 add_test(NAME headless_weapons_reload
   COMMAND viper_headless --ticks 2 --data ${PROJECT_SOURCE_DIR}/data
           --console-script ${PROJECT_SOURCE_DIR}/tests/headless/weapons_reload.script)

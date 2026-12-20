@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace viper::fm {
@@ -38,6 +39,10 @@ struct StoreData {
     double length = 0.0;         // m
     double diameter = 0.0;       // m
     double span = 0.0;           // m
+    // Codename of the weapon this store launches (data/weapons), empty for a
+    // tank. Only the text: fm does not depend on the weapons module, the
+    // flight game resolves it at start-up.
+    std::string weapon;
     // Drag area D/q over Mach, m2 (data/fm/estimated/store_drag_<name>.csv).
     Table1 drag;
 };

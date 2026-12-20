@@ -14,6 +14,19 @@ textbook method and marked as such.
 | `tank370_outline.csv` | Plan-view outline of the tank as drawn | NASA TM-87634, figure 7 |
 | `stations.csv` | Butt lines of stations 6 to 9 (mirrored to 4 to 1) | NASA TM 4646 figure 5; NASA CR-172354 table 11 |
 
+## The `weapon` key
+
+Each store file ends with a row `weapon,<codename>,text,...`: the codename in
+`data/weapons` of the weapon the store launches, or an empty value for a store
+that launches nothing (the tank). Rows with unit `text` are names, not numbers:
+`fm::load_constants` skips them and `fm::load_text` reads them, and the
+provenance check does not read their value as a number. `fm` only keeps the
+string and does not depend on the weapons module; the flight game resolves it
+through `WeaponLibrary::find` when it connects the jet to the weapons
+(`Flight::arm`) and fails there if a named weapon does not exist.
+`merlin.csv` has an empty `weapon` until a MERLIN weapon is added to
+`data/weapons`; today only `kestrel` names one.
+
 ## The missile stores are invented
 
 `kestrel.csv` and `merlin.csv` are fictional stores. Viper names no real

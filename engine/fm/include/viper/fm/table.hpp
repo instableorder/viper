@@ -60,8 +60,12 @@ struct Bracket {
 // File loaders. The key columns are the columns before 'value'.
 [[nodiscard]] Table1 load_table1(const std::filesystem::path& path);
 [[nodiscard]] Table2 load_table2(const std::filesystem::path& path);
-// key,value files (mass, gear, engine constants): key -> value.
+// key,value files (mass, gear, engine constants): key -> value. Rows whose
+// unit is "text" are not numbers and are skipped here (see load_text).
 [[nodiscard]] std::map<std::string, double> load_constants(const std::filesystem::path& path);
 [[nodiscard]] double constant(const std::map<std::string, double>& c, const std::string& key);
+// The rows of a key,value file whose unit is "text": key -> the value cell as
+// written (may be empty). The other rows are load_constants'.
+[[nodiscard]] std::map<std::string, std::string> load_text(const std::filesystem::path& path);
 
 }  // namespace viper::fm

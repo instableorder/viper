@@ -11,6 +11,10 @@
 // components.hpp): Kinematics after every step, Signature with the engine and
 // skin heat from data/world.
 //
+// Stores control (W06): master arm, station selection and release, on the
+// jet's StoresControl component (stores_control.hpp); the release rule is
+// release() in f16_vehicle.cpp.
+//
 // One F-16 per world for now: the flight-model object holds the dynamic
 // state of a single jet between ticks. spawn() refuses a second one.
 #pragma once
@@ -18,12 +22,16 @@
 #include <viper/flight/flight.hpp>
 #include <viper/fm/f16.hpp>
 #include <viper/sim/ecs.hpp>
+#include <viper/sim/presentation.hpp>
 #include <viper/sim/tunables.hpp>
 #include <viper/sim/vehicle.hpp>
+#include <viper/weapons/library.hpp>
 #include <viper/world/components.hpp>
 
+#include <array>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -55,6 +63,10 @@ public:
 
     [[nodiscard]] const fm::F16& jet() const noexcept { return *jet_; }
 
+    // Flight::arm: resolve the stores' weapons and remember where to spawn.
+    void arm(sim::World& world, const weapons::WeaponLibrary& library, sim::EventBuffer* events,
+             std::span<const StoreWeapon> replace);
+
 private:
     struct Tunings;
 
@@ -62,7 +74,24 @@ private:
     // `first`: no earlier velocity to estimate the acceleration from.
     void publish(world::Kinematics& k, world::Signature& sig, bool first) const;
 
+    // Stores control (W06). A press or a ripple tick releases one store when
+    // the rule allows; each refusal is written to StoresControl::last_refusal.
+    // Spawns the munition after the ECS loop (an entity is created).
+    // `total`: the stores in this press (the ripple size; 0 on a ripple tick)
+    // — written to the ripple fields only when the first store leaves.
+    // Returns true if a store left.
+    bool release(sim::World& world, bool ripple_step, std::uint32_t total);
+    void master_arm(sim::World& world, bool armed);
+    void select_station(sim::World& world, std::uint32_t target);
+    void press_release(sim::World& world, bool pressed, std::uint32_t count);
+    // The Physics-tick part of a ripple: the next store when it is due.
+    void step_ripple(sim::World& world);
+
     std::unique_ptr<fm::F16> jet_;
+    // Armament (setup, not state): null library = no weapons.
+    const weapons::WeaponLibrary* library_ = nullptr;
+    sim::EventBuffer* events_ = nullptr;
+    std::array<std::optional<std::uint16_t>, fm::kStoreKinds> weapon_of_store_{};
     world::Environment& env_;
     std::unique_ptr<Tunings> tunings_;
 };

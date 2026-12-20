@@ -13,6 +13,8 @@ Each CSV under the checked root needs:
     need a non-empty 'basis' column naming the method and its anchors;
     values invented for the game are 'tuning' and need a non-empty
     'basis'; their 'page' may be empty.
+  * a row whose 'unit' is "text" holds a name, not a number, and is exempt
+    from the number check (it still needs a status and a basis).
 
 The script takes one or more roots (default: data/fm). A root whose name
 is 'weapons' (data/weapons/) or 'world' (data/world/) is checked in
@@ -60,7 +62,8 @@ def check(path: Path, weapons: bool = False) -> list[str]:
     for n, r in enumerate(rows, start=2 + len(head)):
         st = (r.get("status") or "").strip()
         try:
-            if not math.isfinite(float(r["value"])):
+            # A row with unit "text" holds a name (a store's weapon), not a number.
+            if (r.get("unit") or "").strip() != "text" and not math.isfinite(float(r["value"])):
                 raise ValueError
         except ValueError:
             errs.append(f"line {n}: value {r['value']!r} is not a finite number")

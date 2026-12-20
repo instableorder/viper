@@ -6,3 +6,4 @@ length,2.9,m,,tuning,invented for Viper
 diameter,0.13,m,,tuning,invented for Viper
 span,0.65,m,,tuning,invented for Viper
 fuel_capacity,0,kg,,tuning,invented for Viper
+weapon,kestrel,text,,tuning,codename in data/weapons (the weapon this store launches)

@@ -4,7 +4,10 @@
 #include <viper/flight/f16_vehicle.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/sim/components.hpp>
+#include <viper/weapons/library.hpp>
 #include <viper/world/components.hpp>
+
+#include <algorithm>
 
 namespace viper::flight {
 
@@ -46,6 +49,10 @@ const input::ControlSet& control_set() {
                 {"pause", true, "pause the sim"},
                 {"console", true, "open the tuning console"},
                 {"binding_screen", true, "open the binding screen"},
+                {"master_arm_toggle", false, "master arm safe/armed"},
+                {"station_next", false, "select the next station holding the same store"},
+                {"weapon_release", false,
+                 "release the selected store (press), end a ripple (release)"},
             },
     };
     return set;
@@ -79,6 +86,9 @@ button pause keyboard key=Pause
 button pause keyboard key=P
 button console keyboard key=F1
 button binding_screen keyboard key=F2
+button master_arm_toggle keyboard key=M
+button station_next keyboard key=Tab
+button weapon_release keyboard key=Space
 
 # WinWing Orion 2 with the F-16 grips: stick base (pid 0xbeaa) and throttle
 # base II (pid 0xbe68), numbered as SDL reports them on Linux (measured with
@@ -98,7 +108,34 @@ axis pitch winwing-stick axis=1
 axis throttle winwing-throttle axis=3 invert deadzone=0.07 map=0:0,0.68:0.77,0.73:0.77,1:1
 button gear_up winwing-throttle button=40
 button gear_down winwing-throttle button=41
+# Release (pickle) and trigger buttons of the grip: not measured yet, so not bound.
+# Run viper_input_probe, then bind weapon_release in the binding screen (F2).
 )";
+}
+
+std::size_t add_missing_default_bindings(input::Bindings& bindings) {
+    constexpr std::array<std::string_view, 3> kAdded{"master_arm_toggle", "station_next",
+                                                     "weapon_release"};
+    input::Bindings defaults;
+    std::vector<input::ParseError> errors;
+    (void)input::parse_bindings(default_bindings_text(), defaults, errors);
+    std::size_t added = 0;
+    for (const std::string_view action : kAdded) {
+        const auto bound = [&](const input::ButtonBinding& b) { return b.action == action; };
+        if (std::ranges::any_of(bindings.buttons, bound)) {
+            continue;
+        }
+        for (const input::ButtonBinding& d : defaults.buttons) {
+            const auto same_source = [&](const input::ButtonBinding& b) {
+                return b.source == d.source;
+            };
+            if (d.action == action && !std::ranges::any_of(bindings.buttons, same_source)) {
+                bindings.buttons.push_back(d);
+                ++added;
+            }
+        }
+    }
+    return added;
 }
 
 // --- presentation ---------------------------------------------------------------
@@ -119,6 +156,7 @@ JetView JetView::lerp(const JetView& a, const JetView& b, double t) {
     v.power = mix(a.power, b.power);
     v.gear = mix(a.gear, b.gear);
     v.sim_days = mix(a.sim_days, b.sim_days);
+    // The stores snap to the newer tick (b, copied above).
     return v;  // the Euler angles snap to the newer tick (no wrap-around lerp here)
 }
 
@@ -144,6 +182,11 @@ Flight::Flight(sim::World& world, const std::filesystem::path& data_dir, world::
 }
 
 Flight::~Flight() = default;
+
+void Flight::arm(sim::World& world, const weapons::WeaponLibrary& library, sim::EventBuffer* events,
+                 std::span<const StoreWeapon> replace) {
+    f16_->arm(world, library, events, replace);
+}
 
 const fm::F16& Flight::jet() const noexcept {
     return f16_->jet();
@@ -190,6 +233,14 @@ JetView Flight::view(const sim::World& world) const {
             v.roll_trim = pc.roll_trim;
             v.yaw_trim = pc.yaw_trim;
         });
+    world.ecs().each_chunk<StoresControl>(
+        [&](std::uint32_t n, const sim::Entity*, const StoresControl* rows) {
+            if (n > 0) {
+                v.master_arm = rows[0].master_arm != 0;
+                v.selected_station = rows[0].selected;
+                v.refusal = rows[0].last_refusal;
+            }
+        });
     world.ecs().each_chunk<world::Clock>(
         [&](std::uint32_t n, const sim::Entity*, const world::Clock* rows) {
             if (n > 0) {
@@ -203,6 +254,7 @@ JetView Flight::view(const sim::World& world) const {
     v.data = jet.flight_data(env_.atmosphere());
     v.power = jet.engine().power();
     v.gear = jet.gear_position();
+    v.stores = jet.stores().store;
     return v;
 }
 

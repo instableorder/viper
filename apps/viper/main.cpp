@@ -134,7 +134,6 @@
 #include <viper/terrain/theatre.hpp>
 #include <viper/testbed/testbed.hpp>
 #include <viper/ui/ui.hpp>
-#include <viper/weapons/library.hpp>
 #include <viper/world/components.hpp>
 #include <viper/xr/xr.hpp>
 
@@ -675,7 +674,12 @@ int main(int argc, char** argv) {
     std::unique_ptr<session::Session> combat;
     flight::Flight* game = nullptr;
     if (!o.testbed) {
-        combat = std::make_unique<session::Session>(world, o.data_dir, nullptr);
+        try {
+            combat = std::make_unique<session::Session>(world, o.data_dir, nullptr);
+        } catch (const std::exception& e) {
+            VIPER_LOG_ERROR("app", "cannot set up the flight world: {}", e.what());
+            return 2;
+        }
         game = &combat->flight;
     }
     const flight::Spawn spawn = spawn_point(o, environment.get());
@@ -708,7 +712,8 @@ int main(int argc, char** argv) {
         if (!game) {
             testbed::register_types(world);
         }
-        const sim::LoadResult r = sim::load_snapshot_file(world, o.load);
+        const sim::LoadResult r = combat ? combat->load_snapshot_file(world, o.load)
+                                         : sim::load_snapshot_file(world, o.load);
         if (!r.ok) {
             VIPER_LOG_ERROR("app", "cannot load {}: {}", o.load, r.error);
             return 1;
@@ -924,9 +929,17 @@ int main(int argc, char** argv) {
     // thread, both with the mutex held.
     sim::PresentationBuffer<sim::Published<testbed::PlayerView>> player;
     sim::PresentationBuffer<sim::Published<flight::JetView>> jet;
+    // The newest tick whose events the render side has handled (guarded by the
+    // mutex like the buffers).
+    sim::Tick events_seen = 0;
+    // The last refusal the render side logged (render thread only): log the
+    // refusal when it changes to non-zero.
+    std::uint8_t last_refusal = 0;
     const auto reset_views = [&] {
         if (game) {
-            jet.reset(world.tick(), {game->entities(world), game->view(world), {}});
+            combat->clear_events();  // after a load or restart: nothing pending is true any more
+            jet.reset(world.tick(), combat->published(world));
+            events_seen = world.tick();
         } else {
             player.reset(world.tick(), {testbed::entities(world), testbed::player_view(world), {}});
         }
@@ -948,27 +961,16 @@ int main(int argc, char** argv) {
 
     sim::Console console{world};
 
-    // weapons.reload: rebuild the library from data/weapons. The app owns the
-    // rebuilt library only; no scenario consumes one yet, so nothing restarts
-    // and nothing is swapped into the running world (that would break replay).
-    std::optional<viper::weapons::WeaponLibrary> weapon_library;
+    // weapons.reload: load data/weapons again and compare it with the running
+    // world's library. Nothing is swapped into the world (see weapons_reload).
     console.add_command(
-        "weapons.reload", "weapons.reload: rebuild the weapon library from data/weapons",
+        "weapons.reload", "weapons.reload: load data/weapons again and compare it with the world's",
         [&](std::span<const std::string_view>, sim::Console::Output& out) {
-            try {
-                weapon_library.emplace(std::filesystem::path{o.data_dir} / "weapons");
-            } catch (const std::exception& e) {
-                // emplace destroys the old library first: the failed reload
-                // leaves none, not a stale one.
-                out.push_back(std::format("weapons.reload failed: {}", e.what()));
-                return;
-            }
-            out.push_back(std::format("weapons.reload: {} weapons, fingerprint {:016x}",
-                                      weapon_library->size(), weapon_library->fingerprint()));
-            out.emplace_back(
-                "the running world is unchanged and no scenario was restarted: "
-                "no scenario holds a weapon library yet");
+            session::weapons_reload(o.data_dir, combat ? &combat->library : nullptr, out);
         });
+    if (combat) {
+        combat->add_console_commands(console, world);
+    }
     console.add_command("pause", "pause the sim clock", [&](auto, sim::Console::Output& out) {
         clock.set_paused(true);
         out.emplace_back("paused");
@@ -1011,7 +1013,9 @@ int main(int argc, char** argv) {
                                 return;
                             }
                             const std::string path{args[0]};
-                            const sim::LoadResult r = sim::load_snapshot_file(world, path);
+                            const sim::LoadResult r = combat
+                                                          ? combat->load_snapshot_file(world, path)
+                                                          : sim::load_snapshot_file(world, path);
                             if (!r.ok) {
                                 out.push_back(std::format("cannot load {}: {}", path, r.error));
                                 return;
@@ -1239,8 +1243,10 @@ int main(int argc, char** argv) {
             profiler.record_tick(dt);
             stats.tick(static_cast<double>(dt) * 1e-6);
             if (game) {
-                const flight::JetView v = game->view(world);
-                jet.publish(world.tick(), {game->entities(world), v, {}});
+                // Entities with the munitions, and the tick's events drained
+                // once (the session clears them on a load).
+                jet.publish(world.tick(), combat->published(world));
+                const flight::JetView& v = jet.current().player;
                 if (cockpit_sound) {
                     cockpit_sound->submit(viper::sound::cockpit_input(v));
                 }
@@ -1567,6 +1573,29 @@ int main(int argc, char** argv) {
                 } else {
                     player_now = player.interpolated(alpha);
                 }
+            }
+            if (game) {
+                // The tick events, once each, whatever the frame rate. Nothing
+                // draws or sounds them yet (a renderer plan's work): the log
+                // shows the stream and the gap check is in place for the first
+                // consumer.
+                if (jet.events_lost(events_seen)) {
+                    VIPER_LOG_WARN("app", "presentation events lost: {} ticks since the last frame",
+                                   jet.newest_tick() - events_seen);
+                }
+                for (const sim::PresentationEvent& e : jet.events_since(events_seen)) {
+                    VIPER_LOG_DEBUG("app", "event {} at tick {}: entity {}",
+                                    static_cast<int>(e.kind), e.tick, e.entity);
+                }
+                events_seen = jet.newest_tick();
+                // The release refusal, once each: the console answers
+                // "pressed"; the reason lives here. (W06: with the shipped
+                // data every release is refused until a weapon is mapped.)
+                const std::uint8_t refusal = jet_now.player.refusal;
+                if (refusal != 0 && refusal != last_refusal) {
+                    VIPER_LOG_INFO("app", "release refused: {}", flight::refusal_name(refusal));
+                }
+                last_refusal = refusal;
             }
             const sim::Tick tick = world.tick();
             const bool paused = clock.paused();

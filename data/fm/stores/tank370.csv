@@ -7,3 +7,4 @@ length,5.493,m,,estimated,"from the outline drawn in figure 7 of NASA TM-87634 (
 diameter,0.672,m,,estimated,"from the outline drawn in figure 7 of NASA TM-87634 (stores/tank370_outline.csv; drawn 201.8 in long and 24.7 in wide, which holds 300 gallons), scaled by 1.072 so that the body holds the published 370 US gallons (tools/fm_stores/store_drag.py checks this value); wall thickness and unusable volume ignored"
 wetted_area,9.54,m2,,estimated,"from the outline drawn in figure 7 of NASA TM-87634 (stores/tank370_outline.csv; drawn 201.8 in long and 24.7 in wide, which holds 300 gallons), scaled by 1.072 so that the body holds the published 370 US gallons (tools/fm_stores/store_drag.py checks this value); wall thickness and unusable volume ignored"
 span,0,m,,estimated,no fins counted
+weapon,,text,,tuning,a tank launches nothing

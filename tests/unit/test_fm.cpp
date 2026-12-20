@@ -12,6 +12,8 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <span>
@@ -725,6 +727,143 @@ VIPER_TEST("fm: stores add weight, fuel and inertia") {
     CHECK(copy.load_state(std::span<const double>(buf.data(), n)));
     CHECK(copy.stores().store[3] == Store::kTank370);
     CHECK(copy.stores().fuel[5] == jet.stores().fuel[5]);
+}
+
+// W06: where a store is when it leaves, and how fast.
+VIPER_TEST("fm: station_state gives the station's ECEF position and velocity") {
+    using fm::Store;
+    Flight f;
+    // One missile on the left tip: the CG moves left of the plane of symmetry.
+    f.jet.set_loadout({Store::kMerlin, Store::kNone, Store::kNone, Store::kNone, Store::kNone,
+                       Store::kNone, Store::kNone, Store::kNone, Store::kNone});
+    CHECK(f.place_ok());
+    f.c.gear_down = false;
+    f.c.throttle = f.jet.trim_throttle();
+    f.c.roll = 1.0;  // a roll rate, so the rotation term is not zero
+    for (int i = 0; i < 400; ++i) {
+        f.step();
+    }
+    const fm::BodyState& s = f.jet.state();
+    const auto& data = f.jet.data();
+    const fm::MassProperties m = fm::mass_properties(data.mass, data.aero->geometry(), f.jet.fuel(),
+                                                     data.stores, f.jet.stores());
+    CHECK(m.cg_right < -0.01);  // the CG is left of the plane of symmetry
+
+    // Hand calculation. Arm from the CG, body axes: the station is at
+    // (x, y, z) from the reference point, the reference point is cg_aft ahead of
+    // the CG and cg_right to its left, so r = (x + cg_aft, y - cg_right, z).
+    const auto& p = data.stores.station[0];
+    const sim::Vec3 r{p.x + m.cg_aft, p.y - m.cg_right, p.z};
+    // Rates relative to the Earth: the body rates minus the Earth's, in body axes.
+    const sim::Vec3 omega_earth_body =
+        sim::rotate(sim::conjugate(s.attitude), sim::Vec3{0.0, 0.0, 7.292115e-5});
+    const sim::Vec3 w = s.omega - omega_earth_body;
+    CHECK(std::abs(w.x) > 0.1);  // rolling
+    const sim::Vec3 want_pos = s.position + sim::rotate(s.attitude, r);
+    const sim::Vec3 want_vel = s.velocity + sim::rotate(s.attitude, sim::cross(w, r));
+    const fm::F16::StationState at = f.jet.station_state(0);
+    CHECK(sim::norm(at.position - want_pos) < 1e-9);
+    CHECK(sim::norm(at.velocity - want_vel) < 1e-9);
+    // Rolling right (w.x > 0): the left tip (y < 0) goes up, z < 0 in body
+    // axes: velocity_z = w.x * y - ... < 0 for y < 0 (right-hand rule).
+    CHECK(sim::cross(w, r).z < 0.0);
+    // The wing tip is some metres from the CG, the velocity differs by w x r.
+    CHECK(sim::norm(at.position - s.position) > 4.0);
+    CHECK(sim::norm(at.velocity - s.velocity) > 0.5);
+    // A station that does not exist: zero.
+    CHECK(sim::norm(f.jet.station_state(9).position) == 0.0);
+}
+
+// W06: station_state against no copy of its own formula. Proved: the velocity
+// is the derivative of the position, the stations' y values, that z is carried,
+// that the rotation term is there and large, and that the CG shift is applied
+// in the direction fm's mass model gives. Not proved: the Earth-rate term
+// (about 0.3 mm/s at this rate, far below the tolerances below).
+VIPER_TEST("fm: station_state velocity is the derivative of its position (finite difference)") {
+    using fm::Store;
+    Flight f;
+    // Asymmetric: a wing tank under the left wing (station 4), a missile on
+    // the left underwing station (2) and one on the right tip (9).
+    f.jet.set_loadout({Store::kNone, Store::kMerlin, Store::kNone, Store::kTank370, Store::kNone,
+                       Store::kNone, Store::kNone, Store::kNone, Store::kMerlin});
+    CHECK(f.place_ok());
+    f.c.gear_down = false;
+    f.c.throttle = f.jet.trim_throttle();
+    f.c.roll = 1.0;
+    f.c.pitch = 0.3;
+    for (int i = 0; i < 400; ++i) {
+        f.step();
+    }
+    CHECK(std::abs(f.jet.state().omega.x) > 1.0);  // rolling hard: the rotation term is large
+    const double dt = fm::F16::kStep;
+    const auto& data = f.jet.data();
+    for (std::size_t k : {0u, 1u, 3u, 8u}) {
+        const fm::F16::StationState a = f.jet.station_state(k);
+        const sim::Vec3 v_jet = f.jet.state().velocity;  // before the step
+        f.step();
+        const fm::F16::StationState b = f.jet.station_state(k);
+        const sim::Vec3 numeric = (b.position - a.position) * (1.0 / dt);
+        const sim::Vec3 mean = (a.velocity + b.velocity) * 0.5;
+        // Trapezoid error is O(w^2 r dt^2) and O(jerk dt^2): far below 5 cm/s.
+        CHECK(sim::norm(numeric - mean) < 0.05);
+        // The rotation term is there and large: rolling above 1 rad/s with
+        // arms of metres, w x r is metres per second, not centimetres.
+        CHECK(sim::norm(a.velocity - v_jet) > 1.0);
+    }
+    // The underwing station sits below the plane of the tips: z is carried
+    // exactly (the CG shift moves x and y only). Pins the convention the W18
+    // cz follow-up will change.
+    const sim::Vec3 under = f.jet.station_state(1).position - f.jet.state().position;
+    const sim::Vec3 under_body = sim::rotate(sim::conjugate(f.jet.state().attitude), under);
+    CHECK(std::abs(under_body.z - data.stores.station[1].z) < 1e-8);
+    // The CG shift is applied, in the direction the mass model gives: this
+    // loadout is left-heavy (the tank inboard left outweighs the two pods),
+    // so the right tip sits farther from the state point than its own y and
+    // the left tip nearer. mass_properties is fm's mass model, not the arm
+    // formula, so this does not copy the implementation.
+    const fm::MassProperties m = fm::mass_properties(data.mass, data.aero->geometry(), f.jet.fuel(),
+                                                     data.stores, f.jet.stores());
+    CHECK(m.cg_right < -0.01);
+    const sim::Vec3 d_right = sim::rotate(sim::conjugate(f.jet.state().attitude),
+                                          f.jet.station_state(8).position - f.jet.state().position);
+    const sim::Vec3 d_left = sim::rotate(sim::conjugate(f.jet.state().attitude),
+                                         f.jet.station_state(0).position - f.jet.state().position);
+    CHECK(d_right.y > data.stores.station[8].y + 0.01);
+    CHECK(std::abs(d_left.y) < std::abs(data.stores.station[0].y) - 0.01);
+    // Tip to tip: 2 y_tip whatever the attitude, the loadout or the CG. The
+    // positions are ECEF coordinates of some 4.6e6 m, where one ulp is about
+    // 1e-9 m, so 1e-8 leaves the last bits room to differ across platforms.
+    const double span =
+        sim::norm(f.jet.station_state(0).position - f.jet.station_state(8).position);
+    CHECK(std::abs(span - 2.0 * data.stores.station[8].y) < 1e-8);
+}
+
+// W06: the store data names the weapon a store launches (text only: fm does
+// not know the weapons module).
+VIPER_TEST("fm: store data names its weapon, as text") {
+    using fm::Store;
+    const auto data = fm::F16Data::load(data_fm());
+    CHECK(data->stores[Store::kKestrel].weapon == "kestrel");
+    CHECK(data->stores[Store::kMerlin].weapon.empty());  // no such weapon in data/weapons yet
+    CHECK(data->stores[Store::kTank370].weapon.empty());
+    CHECK(data->stores[Store::kNone].weapon.empty());
+    // The numbers are untouched by the text row (mass of the kestrel store).
+    CHECK(data->stores[Store::kKestrel].mass == 90.0);
+
+    // A text row is skipped by load_constants and read by load_text.
+    const auto dir = std::filesystem::temp_directory_path() / "viper_w06_text_rows";
+    std::filesystem::create_directories(dir);
+    const auto file = dir / "s.csv";
+    {
+        std::ofstream out(file);
+        out << "# header\nkey,value,unit,page,status,basis\nmass,12,kg,,tuning,x\n"
+               "weapon,abc,text,,tuning,x\nother,,text,,tuning,x\n";
+    }
+    const auto k = fm::load_constants(file);
+    CHECK(k.size() == 1 && k.at("mass") == 12.0);
+    const auto t = fm::load_text(file);
+    CHECK(t.size() == 2 && t.at("weapon") == "abc" && t.at("other").empty());
+    std::filesystem::remove_all(dir);
 }
 
 // A heavier jet flies at a higher angle of attack, and an uneven load (one

@@ -126,6 +126,25 @@ void F16::release(std::size_t station) noexcept {
     }
 }
 
+F16::StationState F16::station_state(std::size_t station) const noexcept {
+    if (station >= kStations) {
+        return {};
+    }
+    const MassProperties m = mass();
+    const F16StoresData::Position& p = data_->stores.station[station];
+    // From the state point, which fm keeps at the reference height as
+    // everywhere else: the reference point is cg_aft ahead of the CG and
+    // cg_right to its left (the aero moments in this file use the cg_right
+    // arm, the gear only the x shift). The CG height is not modelled: the
+    // station's z is kept whole, but the state point is not moved to the
+    // CG's z (0 cm for tip stores, about 1 cm for four missiles, up to
+    // about 8 cm with two full wing tanks, and |w| x cz in the velocity).
+    const Vec3 r{p.x + m.cg_aft, p.y - m.cg_right, p.z};
+    const Vec3 w_rel = s_.omega - to_body(s_.attitude, kEarthOmega);
+    return {s_.position + to_ecef(s_.attitude, r),
+            s_.velocity + to_ecef(s_.attitude, sim::cross(w_rel, r))};
+}
+
 F16::Deriv F16::derivative(const BodyState& s, const MassProperties& m, const Controls& c,
                            const Terrain& terrain, const Atmosphere& atm, double steer_deg) const {
     const Forces f = forces(s, m, c, terrain, atm, steer_deg);

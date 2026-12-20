@@ -59,7 +59,10 @@ struct WeaponsData {
     }
 };
 
-// Register WeaponsData with a world's ECS.
+// Register the weapons' saved components with a world's ECS: WeaponsData and
+// MunitionBody (munition.hpp). Registering twice is fine. Flight::arm and the
+// MunitionSystem constructor both call it, so a world that can spawn a round
+// can also save and load one.
 void register_components(sim::Ecs& ecs);
 
 // Create the WeaponsData singleton if the world has none, and set its

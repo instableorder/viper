@@ -68,7 +68,8 @@ INCH = 0.0254
 def constants(path: Path) -> dict[str, float]:
     with path.open() as f:
         rows = csv.DictReader(line for line in f if not line.startswith("#"))
-        return {r["key"]: float(r["value"]) for r in rows}
+        # Rows with unit "text" (the store's launch weapon) are not numbers.
+        return {r["key"]: float(r["value"]) for r in rows if r["unit"] != "text"}
 
 
 def tank_geometry(fm: Path) -> tuple[float, float, float]:

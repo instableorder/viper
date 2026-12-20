@@ -3,11 +3,13 @@
 #include <viper/flight/f16_vehicle.hpp>
 #include <viper/fm/f16_flcs.hpp>
 #include <viper/fm/table.hpp>
+#include <viper/weapons/munition.hpp>
 #include <viper/world/components.hpp>
 
 #include <algorithm>
 #include <array>
 #include <map>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -52,11 +54,52 @@ std::uint8_t byte_constant(const std::map<std::string, double>& c, const std::st
     return static_cast<std::uint8_t>(v);
 }
 
-constexpr std::array<sim::CommandType, 2> kCommandTypes{command::kAxis, command::kAction};
+constexpr std::array<sim::CommandType, 5> kCommandTypes{command::kAxis, command::kAction,
+                                                        command::kMasterArm,
+                                                        command::kSelectStation, command::kRelease};
+
+// Station sides: stations 1-4 (index 0-3) left, 6-9 right, 5 the centreline.
+constexpr int side_of(std::size_t station) noexcept {
+    return station < 4 ? -1 : (station > 4 ? 1 : 0);
+}
+
+// The station to fire after `from` released a store of `kind`: another one
+// holding the same kind, preferring the other wing (a pair stays balanced),
+// then the one nearest the mirror image of `from`, then the lower index.
+// kNoStation if no other station holds that kind. Integer arithmetic only.
+std::uint8_t next_alternating(const fm::StoresState& stores, fm::Store kind,
+                              std::size_t from) noexcept {
+    std::uint8_t best = kNoStation;
+    int best_same_side = 0;
+    int best_distance = 0;
+    for (std::size_t i = 0; i < fm::kStations; ++i) {
+        if (i == from || stores.store[i] != kind) {
+            continue;
+        }
+        const int same_side = (side_of(i) == side_of(from) && side_of(from) != 0) ? 1 : 0;
+        const int mirror = static_cast<int>(fm::kStations - 1 - from);
+        const int d = static_cast<int>(i) - mirror;
+        const int distance = d < 0 ? -d : d;
+        if (best == kNoStation || same_side < best_same_side ||
+            (same_side == best_same_side && distance < best_distance)) {
+            best = static_cast<std::uint8_t>(i);
+            best_same_side = same_side;
+            best_distance = distance;
+        }
+    }
+    return best;
+}
+
+constexpr std::array<const char*, fm::kStoreKinds> kStoreNames{"none", "kestrel", "merlin",
+                                                               "tank370"};
+// A fifth store kind would leave a null name here: fm::kStoreKinds and this
+// list must grow together (one table in fm is the real fix, deferred).
+static_assert(fm::kStoreKinds == 4);
 
 // The ids in flight.hpp and the allocation table agree.
 static_assert(PilotControls::kComponentId == world::component::kPilotControls);
 static_assert(FmState::kComponentId == world::component::kFmState);
+static_assert(StoresControl::kComponentId == world::component::kStoresControl);
 static_assert(kind::kF16 == world::kind::kJet);
 
 }  // namespace
@@ -84,6 +127,7 @@ F16Vehicle::F16Vehicle(sim::World& world, const std::filesystem::path& data_dir,
     tunings_->body = fm::load_constants(world_dir / "signature_jet_body.csv");
     ecs.register_component<PilotControls>();
     ecs.register_component<FmState>();
+    ecs.register_component<StoresControl>();
 
     sim::Tunables& t = world.tunables();
     tunings_->pitch_trim_rate =
@@ -126,9 +170,14 @@ sim::Entity F16Vehicle::spawn(sim::World& world, const Spawn& spawn) {
         jet_->place_on_ground(spawn.lat_deg * kRad, spawn.lon_deg * kRad, spawn.heading_deg * kRad,
                               env_.ground(), 0.0, spawn.fuel_fraction);
     }
-    const sim::Entity e = ecs.create<PilotControls, FmState, world::Kinematics, world::Signature,
-                                     world::Emitter, world::Designation, world::Health>();
+    const sim::Entity e =
+        ecs.create<PilotControls, FmState, StoresControl, world::Kinematics, world::Signature,
+                   world::Emitter, world::Designation, world::Health>();
     ecs.get<PilotControls>(e) = PilotControls{};  // create() zero-fills
+    StoresControl& sc = ecs.get<StoresControl>(e);
+    sc = StoresControl{};
+    // The last release lies one minimum interval back: the first may go at once.
+    sc.last_release_tick = static_cast<std::uint32_t>(world.tick()) - kMinReleaseTicks;
     if (airborne) {
         PilotControls& pc = ecs.get<PilotControls>(e);
         pc.gear_down = false;
@@ -177,6 +226,14 @@ void F16Vehicle::restore(sim::World& world) {
                             "the jet in this snapshot lacks the shared world components "
                             "(saved by an older build): it will not fly");
         }
+        // Not reachable from a pre-W06 snapshot (PilotControls v2 refuses it
+        // first, with a version message); kept for a snapshot that lacks only
+        // this component.
+        if (!world.ecs().has<StoresControl>(e)) {
+            VIPER_LOG_WARN("flight",
+                           "the jet in this snapshot has no stores control (saved by an older "
+                           "build): it cannot release stores");
+        }
         env_.set_flat_elevation(st.ground_elevation);
         env_.atmosphere().geoid_undulation = st.geoid_undulation;
         const std::span<const double> values{st.values.data(), st.size};
@@ -198,6 +255,12 @@ void F16Vehicle::restore(sim::World& world) {
 }
 
 void F16Vehicle::control(sim::World& world, const sim::Command& c) {
+    switch (c.type) {
+        case command::kMasterArm: master_arm(world, c.value != 0.0); return;
+        case command::kSelectStation: select_station(world, c.target); return;
+        case command::kRelease: press_release(world, c.value != 0.0, c.target); return;
+        default: break;
+    }
     world.ecs().each<PilotControls>([&](sim::Entity, PilotControls& pc) {
         if (c.type == command::kAxis) {
             if (c.target < axis::kCount) {
@@ -226,6 +289,213 @@ void F16Vehicle::control(sim::World& world, const sim::Command& c) {
             default: break;  // held actions act in step()
         }
     });
+    // The stores actions do what their commands do (after the loop: a release
+    // creates an entity).
+    if (c.type == command::kAction && c.target < action::kCount) {
+        const bool pressed = c.value != 0.0;
+        switch (c.target) {
+            case action::kMasterArmToggle:
+                if (pressed) {
+                    bool armed = false;
+                    world.ecs().each<StoresControl>(
+                        [&](sim::Entity, const StoresControl& sc) { armed = sc.master_arm != 0; });
+                    master_arm(world, !armed);
+                }
+                break;
+            case action::kStationNext:
+                if (pressed) {
+                    select_station(world, kNoStation);
+                }
+                break;
+            case action::kWeaponRelease: press_release(world, pressed, 1); break;
+            default: break;
+        }
+    }
+}
+
+// --- stores control (W06) ---------------------------------------------------------
+
+void F16Vehicle::arm(sim::World& world, const weapons::WeaponLibrary& library,
+                     sim::EventBuffer* events, std::span<const StoreWeapon> replace) {
+    // A bad entry is a setup mistake (a typo in a test or a tool), not a
+    // reason to launch nothing quietly: refuse it before touching anything.
+    for (const StoreWeapon& r : replace) {
+        const auto k = static_cast<std::size_t>(r.store);
+        if (k == 0 || k >= fm::kStoreKinds) {
+            throw std::invalid_argument("Flight::arm: replace entry for store " +
+                                        std::to_string(k) + ", which is not a store kind (1 to " +
+                                        std::to_string(fm::kStoreKinds - 1) + ")");
+        }
+    }
+    std::array<std::optional<std::uint16_t>, fm::kStoreKinds> resolved{};
+    for (std::size_t k = 1; k < fm::kStoreKinds; ++k) {
+        std::string name = jet_->data().stores.store[k].weapon;
+        for (const StoreWeapon& r : replace) {
+            if (static_cast<std::size_t>(r.store) == k) {
+                name = std::string(r.weapon);
+            }
+        }
+        if (name.empty()) {
+            continue;  // a tank, or a store with no weapon yet
+        }
+        const std::optional<std::uint16_t> type = library.find(name);
+        if (!type) {
+            throw std::runtime_error("store " + std::string(kStoreNames[k]) + " launches weapon '" +
+                                     name + "', which is not in the weapon library");
+        }
+        resolved[k] = type;
+    }
+    weapons::register_components(world.ecs());  // a release spawns a MunitionBody
+    weapon_of_store_ = resolved;
+    library_ = &library;
+    events_ = events;
+}
+
+void F16Vehicle::master_arm(sim::World& world, bool armed) {
+    world.ecs().each<StoresControl>(
+        [&](sim::Entity, StoresControl& sc) { sc.master_arm = armed ? 1 : 0; });
+}
+
+void F16Vehicle::select_station(sim::World& world, std::uint32_t target) {
+    world.ecs().each<StoresControl>([&](sim::Entity, StoresControl& sc) {
+        const fm::StoresState& stores = jet_->stores();
+        if (target < fm::kStations) {
+            sc.selected = static_cast<std::uint8_t>(target);
+        } else if (target == kNoStation) {
+            const bool holds =
+                sc.selected < fm::kStations && stores.store[sc.selected] != fm::Store::kNone;
+            for (std::size_t k = 1; k <= fm::kStations; ++k) {
+                // Same store as the selected one, after it (wrapping); with
+                // nothing selected, the first station that holds a weapon.
+                const std::size_t i = holds ? (sc.selected + k) % fm::kStations : k - 1;
+                const fm::Store here = stores.store[i];
+                const bool match =
+                    holds ? here == stores.store[sc.selected]
+                          : weapon_of_store_[static_cast<std::size_t>(here)].has_value();
+                if (match && here != fm::Store::kNone) {
+                    sc.selected = static_cast<std::uint8_t>(i);
+                    break;
+                }
+            }
+        }
+    });
+}
+
+void F16Vehicle::press_release(sim::World& world, bool pressed, std::uint32_t count) {
+    if (!pressed) {  // the trigger is let go: the rest of the ripple stays in the rack
+        world.ecs().each<StoresControl>(
+            [&](sim::Entity, StoresControl& sc) { sc.ripple_count = 0; });
+        return;
+    }
+    // `count` stores in all; the first goes now, the rest on the ripple
+    // schedule. Nothing is written until the first store leaves (a refused
+    // press changes only last_refusal and ends a ripple that was running).
+    (void)release(world, false, std::min<std::uint32_t>(count, fm::kStations));
+}
+
+void F16Vehicle::step_ripple(sim::World& world) {
+    bool due = false;
+    const std::uint32_t now = static_cast<std::uint32_t>(world.tick());
+    world.ecs().each<StoresControl>([&](sim::Entity, const StoresControl& sc) {
+        // Wrap-safe "now is at or past the scheduled tick".
+        due = sc.ripple_count > 0 &&
+              static_cast<std::uint32_t>(now - sc.ripple_next_tick) < 0x80000000U;
+    });
+    if (due) {
+        release(world, true, 0);
+    }
+}
+
+bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t total) {
+    sim::Ecs& ecs = world.ecs();
+    const std::uint32_t now = static_cast<std::uint32_t>(world.tick());
+    bool released = false;
+    std::uint16_t type = 0;
+    weapons::LaunchState launch;
+    ecs.each<StoresControl, FmState, world::Designation, world::Signature>(
+        [&](sim::Entity e, StoresControl& sc, FmState& st, const world::Designation& des,
+            const world::Signature& sig) {
+            const auto refuse = [&](std::uint8_t reason) {
+                sc.last_refusal = reason;
+                sc.ripple_count = 0;  // a refused release ends the ripple
+            };
+            // 1. The switches and the station.
+            if (sc.master_arm == 0) {
+                return refuse(refusal::kSafe);
+            }
+            if (sc.selected >= fm::kStations) {
+                return refuse(refusal::kNoSelection);
+            }
+            const std::size_t station = sc.selected;
+            const fm::Store kind = jet_->stores().store[station];
+            if (kind == fm::Store::kNone) {
+                return refuse(refusal::kEmpty);
+            }
+            const fm::FlightData fd = jet_->flight_data(env_.atmosphere());
+            if (fd.weight_on_wheels) {
+                return refuse(refusal::kOnGround);
+            }
+            if (static_cast<std::uint32_t>(now - sc.last_release_tick) < kMinReleaseTicks) {
+                return refuse(refusal::kTooSoon);
+            }
+            // 2. The weapon's launch limits.
+            const std::optional<std::uint16_t>& weapon =
+                weapon_of_store_[static_cast<std::size_t>(kind)];
+            if (library_ == nullptr || !weapon) {
+                return refuse(refusal::kNoWeapon);
+            }
+            if (fd.nz < kReleaseNzMin || fd.nz > kReleaseNzMax) {
+                return refuse(refusal::kLoadFactor);
+            }
+            // A seeker that must see its target before it leaves (all but the
+            // active radar, which can find it after launch) needs a designated
+            // target until W10b gives the weapon a pre-launch seeker.
+            const weapons::SeekerKind seeker = (*library_)[*weapon].seeker.kind;
+            if (seeker != weapons::SeekerKind::None && seeker != weapons::SeekerKind::RadarActive &&
+                des.kind == world::designation::kNone) {
+                return refuse(refusal::kNoLock);
+            }
+            // 3. The store leaves; the flight model's state goes back to FmState
+            // (4. the station's position and velocity, before the CG moves).
+            const fm::F16::StationState at = jet_->station_state(station);
+            jet_->release(station);
+            st.size = static_cast<std::uint32_t>(jet_->save_state(st.values));
+            sc.last_release_tick = now;
+            sc.last_refusal = refusal::kNone;
+            launch.ecef = at.position;
+            launch.velocity = at.velocity;
+            launch.attitude = jet_->state().attitude;
+            launch.launcher = ecs.sim_id(e);
+            launch.side = sig.side;
+            launch.target = des.target;
+            type = *weapon;
+            released = true;
+            // 6. On to the next station with the same store; none: stay, and
+            // a ripple has nothing more to go.
+            const std::uint8_t next = next_alternating(jet_->stores(), kind, station);
+            if (next != kNoStation) {
+                sc.selected = next;
+            }
+            if (ripple_step) {
+                if (next == kNoStation) {
+                    sc.ripple_count = 0;
+                } else if (sc.ripple_count > 0) {
+                    --sc.ripple_count;
+                    sc.ripple_next_tick += sc.ripple_interval;
+                }
+            } else if (next != kNoStation && total > 1) {  // a press: the rest of the ripple
+                sc.ripple_count = static_cast<std::uint8_t>(total - 1);
+                sc.ripple_interval = kRippleTicks;
+                sc.ripple_next_tick = now + kRippleTicks;
+            } else {
+                sc.ripple_count = 0;
+            }
+        });
+    // 5. The munition, outside the ECS loop (it creates an entity).
+    if (released) {
+        (void)weapons::spawn_munition(world, *library_, type, launch, events_);
+    }
+    return released;
 }
 
 void F16Vehicle::step(sim::World& world) {
@@ -237,6 +507,7 @@ void F16Vehicle::step(sim::World& world) {
     const double yaw_rate = t.get(tunings_->yaw_trim_rate);
     const bool displacement = t.get(tunings_->displacement_stick) >= 0.5;
 
+    step_ripple(world);  // before the step, as a command would act at the tick's start
     world.ecs().each<PilotControls, FmState, world::Kinematics, world::Signature>(
         [&](sim::Entity, PilotControls& pc, FmState& st, world::Kinematics& kin,
             world::Signature& sig) {

@@ -6,3 +6,4 @@ length,3.7,m,,tuning,invented for Viper
 diameter,0.18,m,,tuning,invented for Viper
 span,0.5,m,,tuning,invented for Viper
 fuel_capacity,0,kg,,tuning,invented for Viper
+weapon,,text,,tuning,no weapon of this store exists yet in data/weapons: empty means it launches nothing

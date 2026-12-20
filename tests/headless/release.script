@@ -1,0 +1,10 @@
+# Two releases from a flight (tests/CMakeLists.txt, headless_release_*): arm,
+# select the left wing tip, press at tick 400 and let go; the second store
+# (the selection moved to the right tip) at tick 1200. One press, one store;
+# a ripple would be `release COUNT` and `release up` after the last one.
+0 arm on
+0 station 1
+400 release
+410 release up
+1200 release
+1210 release up

@@ -38,7 +38,7 @@ namespace viper::weapons {
 
 // MunitionBody::phase.
 namespace phase {
-inline constexpr std::uint8_t kAttached = 0;  // still on the launcher (W06 spawns these)
+inline constexpr std::uint8_t kAttached = 0;  // still on the launcher (no one spawns these yet)
 inline constexpr std::uint8_t kBoost = 1;     // flying, motor burning
 inline constexpr std::uint8_t kCoast = 2;     // flying, motor out (or never had one)
 inline constexpr std::uint8_t kDead = 3;      // ended; removed one second later
@@ -154,8 +154,9 @@ struct LaunchState {
 // spawn_munition logs a warning for a Boost round starting under 1 m/s.
 //
 // The body starts in Boost if the motor burns (burn_time > 0) and in Coast
-// otherwise. Attached is reserved for W06, which will create bodies on the
-// launcher itself; the system ignores Attached bodies.
+// otherwise. Attached is reserved for a future plan that creates bodies on the
+// launcher itself (W06 releases spawn in Boost or Coast); the system ignores
+// Attached bodies.
 //
 // Call it outside ECS iteration (it creates an entity), with the weapon and
 // world components registered (the MunitionSystem constructor registers
@@ -202,13 +203,14 @@ void collect_munitions(const sim::World& world, std::vector<sim::EntityPose>& ou
 
 // The dynamics system. One object per world, created in setup code at the
 // point where munitions should step relative to the other Physics systems; it
-// registers the MunitionBody component and the Physics system
+// registers the weapons components (register_components) and the Physics system
 // "weapons.dynamics". It holds references only (the environment and the
 // library must outlive it and the world's steps) and scratch that is rebuilt
 // every tick, so it has nothing to restore after a snapshot load. The step
 // looks up library[body.type] and throws for a type the library lacks, so the
-// app must load snapshots with sim::load_snapshot_checked / ensure_weapons_data
-// (the weapon fingerprint guard), not plain sim::load_snapshot (W06 wiring).
+// app must load snapshots with weapons::load_snapshot_checked /
+// ensure_weapons_data (the weapon fingerprint guard), not plain
+// sim::load_snapshot; the session does (Session::load_snapshot).
 class MunitionSystem {
 public:
     MunitionSystem(sim::World& world, const world::Environment& env, const WeaponLibrary& library);

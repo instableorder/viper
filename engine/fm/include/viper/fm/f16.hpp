@@ -137,6 +137,20 @@ public:
     // Drops what hangs on a station (a tank with its fuel).
     void release(std::size_t station) noexcept;
     [[nodiscard]] const StoresState& stores() const noexcept { return stores_; }
+    // Where a store on this station is, and how it moves, for a release: the
+    // station's centre of gravity in ECEF, and its velocity relative to the
+    // Earth, the jet's plus the rotation term (omega relative to the Earth,
+    // body axes) x (station - CG). The lever arm is the model's own: the
+    // station position from the reference point, moved to the CG by the
+    // current mass properties (aft and sideways). The state point is at the
+    // reference height, as everywhere in fm; fm does not model the CG height
+    // (0 cm for tip stores, up to about 8 cm with wing tanks). Call it before release(),
+    // which changes the CG. Zero for a station that does not exist.
+    struct StationState {
+        Vec3 position{};
+        Vec3 velocity{};
+    };
+    [[nodiscard]] StationState station_state(std::size_t station) const noexcept;
     [[nodiscard]] const F16Aero& aero() const noexcept { return *data_->aero; }
     [[nodiscard]] const F16Data& data() const noexcept { return *data_; }
     [[nodiscard]] double time() const noexcept { return time_; }
