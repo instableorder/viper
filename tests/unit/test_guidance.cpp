@@ -912,9 +912,14 @@ VIPER_TEST("guidance: a negative closing falls back to the munition's own speed"
     CHECK(std::abs(sim::norm(cmd) - 4.0 * vc * 0.1) < 1e-12);
 }
 
-// 11. Held memory (review warning 6d): inside memory_time the law keeps
-// running on the held los and los_rate — the command does not stop at the
-// loss; it holds (zero-order hold over the seeker's last track).
+// 11. Held memory (review warning 6d, strengthened in P2): inside
+// memory_time the law keeps running on the held los and los_rate — the
+// command does not stop at the loss. The closing is set < 0 (a passive or
+// pulling-away seeker) so the command is proportional to the munition's own
+// speed, which drag is steadily taking away: the command then changes tick
+// to tick, and an implementation that merely stopped writing accel_command
+// in Memory (holding the last one) would report the launch-speed command
+// instead of the current one. That is what makes this test bite.
 VIPER_TEST("guidance: the law keeps running on held values inside memory_time") {
     const Fixture f("pn_mem", {{"@guidance", "pronav"},
                                {"nav_gain", "4"},
@@ -929,23 +934,33 @@ VIPER_TEST("guidance: the law keeps running on held values inside memory_time") 
     sk.los = w.site.ned.east;
     sk.los_rate = w.site.ned.north * 0.1;
     sk.range = 1000.0;
-    sk.closing = 250.0;
+    sk.closing = -50.0;  // unknown / pulling away: the law uses the own speed
     w.world->step();
-    // The command on a fixed track with a known closing: the same every
-    // tick (no gravity compensation, no target-accel term in this fixture).
-    const sim::Vec3 held = w.guidance_of(id).accel_command;
-    CHECK(sim::norm(held) > 0.0);
+    // The Track-phase command, at the launch speed (no gravity compensation,
+    // no target-accel term in this fixture): nav_gain * |v| * (los_rate x los).
+    const double track_cmd_norm = sim::norm(w.guidance_of(id).accel_command);
+    CHECK(track_cmd_norm > 0.0);
     // The seeker loses lock inside its memory: the state goes Memory.
     const sim::Tick lost = w.world->tick();
     sk.state = wp::seeker_state::kMemory;
     sk.state_since_tick = static_cast<std::uint32_t>(lost);
-    // Inside the 1 s memory the command keeps running on the held values:
-    // the same command, tick after tick, phase still Terminal, no ballistic
-    // entry. (Past the memory, test 4 takes over.)
-    w.run(0.5);
+    // Fly through most of the 1 s memory; drag has been taking the speed off.
+    w.run(0.4);
     CHECK(w.seeker(id).state == wp::seeker_state::kMemory);
+    // The own speed the next guidance step reads (closing < 0, so the command
+    // is proportional to it): capture it, then take exactly that step.
+    const sim::Vec3 v_now = w.body(id).s.velocity;
+    w.world->step();
+    const sim::Vec3 cmd = w.guidance_of(id).accel_command;
+    // The law re-evaluated inside Memory on the CURRENT own speed and the
+    // held track rotation — not the Track-phase command held from the loss.
+    const sim::Vec3 expected =
+        (4.0 * sim::norm(v_now)) * sim::cross(w.site.ned.north * 0.1, w.site.ned.east);
+    CHECK(sim::norm(cmd - expected) < 1e-9);
+    // The speed has fallen, so the command is smaller than the Track-phase
+    // one: the re-evaluation is visible, a held command would not shrink.
+    CHECK(sim::norm(cmd) < track_cmd_norm);
     CHECK(w.guidance_of(id).phase == wp::guidance_phase::kTerminal);
-    CHECK(sim::norm(w.guidance_of(id).accel_command - held) < 1e-12);
     CHECK(w.body(id).phase != wp::phase::kDead);
 }
 
