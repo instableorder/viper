@@ -1,3 +1,5 @@
+#include "weapons_internal.hpp"
+
 #include <viper/core/dmath.hpp>
 #include <viper/weapons/body.hpp>
 
@@ -7,8 +9,9 @@ namespace {
 // Floors for the divisions the plan does not leave open. They sit far below
 // any physical value, so they only bite on a degenerate state (a round at
 // rest, a definition with no area); there the outputs are meaningless
-// anyway and must merely stay finite.
-constexpr double kMinSpeed = 1e-6;     // m/s, for the air-velocity direction
+// anyway and must merely stay finite. The air-velocity floor kMinSpeed is
+// the shared one from weapons_internal.hpp (guidance uses the same floor for
+// its own velocity direction).
 constexpr double kMinQbarArea = 1e-6;  // N, qbar * area in the CL read-back
 constexpr double kMinMass = 1e-6;      // kg
 constexpr double kMinArea = 1e-9;      // m^2

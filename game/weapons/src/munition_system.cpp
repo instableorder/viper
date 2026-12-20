@@ -1,6 +1,8 @@
 // The munition entity: spawn and the weapons.dynamics Physics system. The
 // integration itself is step_body (body.cpp); this file feeds it the
 // environment, ends the flight and publishes the result to Kinematics.
+#include "weapons_internal.hpp"
+
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/sim/tick.hpp>
@@ -47,14 +49,6 @@ struct Square {
 Square square_to(const sim::Vec3& v, const sim::Vec3& x) noexcept {
     const sim::Vec3 r = v - x * sim::dot(v, x);
     return {r, sim::norm(r)};
-}
-
-void emit(sim::EventBuffer* sink, const sim::World& world, sim::SimId id, std::uint16_t type,
-          sim::EventKind kind, const sim::Vec3& ecef, const sim::Vec3& velocity, double size) {
-    if (sink != nullptr) {
-        sink->push({sim::published_tick(world.tick()), kind, id.value, munition_kind(type), ecef,
-                    velocity, size});
-    }
 }
 
 // Below this the reference is within about 1 mrad of the axis: it no longer

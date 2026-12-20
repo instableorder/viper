@@ -1,5 +1,7 @@
 // The guidance system: the phase machine, the P1 law (proportional
 // navigation) and the LostTarget self-destruct. See guidance.hpp.
+#include "weapons_internal.hpp"
+
 #include <viper/core/profile.hpp>
 #include <viper/sim/tick.hpp>
 #include <viper/weapons/guidance.hpp>
@@ -9,24 +11,12 @@
 namespace viper::weapons {
 namespace {
 
-// Floors for the divisions the plan leaves open. They sit far below any
-// physical value, so they only bite on a degenerate state (no track, a round
-// at rest); there the output is meaningless anyway and must stay finite.
-constexpr double kMinSpeed = 1e-6;  // m/s, for the velocity direction
-constexpr double kMinLos = 1e-9;    // los norm, for the unit los
-
-// The munition_system.cpp copy: one-shot events leave the tick the step
-// publishes (sim::published_tick convention). A private copy keeps this
-// file independent of the dynamics system. TODO (P2): the two copies
-// (emit, kMinSpeed) should come from one shared internal header before
-// they drift; left for P2 because it touches both systems.
-void emit(sim::EventBuffer* sink, const sim::World& world, sim::SimId id, std::uint16_t type,
-          sim::EventKind kind, const sim::Vec3& ecef, const sim::Vec3& velocity, double size) {
-    if (sink != nullptr) {
-        sink->push({sim::published_tick(world.tick()), kind, id.value, munition_kind(type), ecef,
-                    velocity, size});
-    }
-}
+// Floor for the los-norm division the plan leaves open. Far below any
+// physical value, so it only bites on a degenerate state (no track); there
+// the output is meaningless anyway and must stay finite. The velocity floor
+// (kMinSpeed) and the one-shot event helper (emit) come from
+// weapons_internal.hpp, shared with the dynamics system so neither can drift.
+constexpr double kMinLos = 1e-9;  // los norm, for the unit los
 
 // One convention for both loss timers (review warning 7): a duration in
 // seconds to whole ticks, and floored at zero. The memory timer used a
