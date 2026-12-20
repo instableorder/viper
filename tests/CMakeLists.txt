@@ -240,7 +240,7 @@ add_test(NAME headless_release_replay_without_setup
   COMMAND viper_headless --world flight --no-terrain --replay ${CMAKE_BINARY_DIR}/release.vrec)
 set_tests_properties(headless_release_replay_without_setup PROPERTIES
   FIXTURES_REQUIRED release_recording
-  PASS_REGULAR_EXPRESSION "FAILED")
+  PASS_REGULAR_EXPRESSION "FAILED: diverged")
 
 # weapons.reload through the headless console (the command is app code, so the
 # unit tests cannot reach it). The windowed viper has a copy of the same

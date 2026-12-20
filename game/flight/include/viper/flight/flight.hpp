@@ -219,7 +219,8 @@ struct JetView {
     // stations by that much (x up to 3.5 cm, y up to ~6 cm with one tip
     // store, z up to ~8 cm with wing tanks: fm has no CG height): a round
     // that leaves the pylon appears that far from it. Nothing draws rounds
-    // yet; when one does, place the jet model at the reference point
+    // yet; when one does (W07: the drawing lives in apps/viper), place the
+    // jet model at the reference point
     // (ecef + R (cg_aft, -cg_right, 0)) or accept the centimetres.
     sim::Vec3 ecef{};
     sim::Vec3 velocity{};  // relative to the Earth, ECEF axes

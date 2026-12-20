@@ -44,6 +44,10 @@ struct Session {
     // `replace` has a bad entry.
     Session(sim::World& world, const std::filesystem::path& data, const sim::Ground* ground,
             std::span<const flight::StoreWeapon> replace = {});
+    // Non-copyable and non-movable (declaring the copy operations suppresses
+    // the moves): the session owns the weapon library and the event buffer,
+    // and the vehicle holds pointers into both (Flight::arm stores &library
+    // and &events); moving the session would dangle them.
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
 
