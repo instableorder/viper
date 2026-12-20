@@ -75,10 +75,11 @@ struct Guidance {
     // on the definition the laws read, but no P2 weapon uses them yet, so the
     // loader does not fill them from CSV (the loader is strict: a key it does
     // not read is an error, and a key every weapon.csv must carry would move
-    // the pinned library fingerprint). P3's test_missile — the first weapon
-    // with these laws — adds the loader keys, the CSV rows and the fingerprint
-    // entries together. Until then they hold their defaults in every loaded
-    // definition, and the unit tests build a Guidance with them set.
+    // the pinned library fingerprint). TODO(P3): test_missile — the first
+    // weapon with these laws — adds the loader keys, the CSV rows and the
+    // fingerprint entries (and the new pin) together, in one change. Until
+    // then they hold their defaults in every loaded definition, and the unit
+    // tests build a Guidance with them set.
     bool bang_bang = false;          // laser home: false = ProNav on the spot, true = bang-bang
     double laser_dead_band = 0.0;    // rad, bang-bang: no command within this pointing error
     double impact_angle_bias = 0.0;  // rad, fixed point: bias the approach to steepen the dive;

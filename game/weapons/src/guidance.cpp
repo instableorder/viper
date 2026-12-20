@@ -9,6 +9,7 @@
 #include <viper/sim/tick.hpp>
 #include <viper/weapons/guidance.hpp>
 
+#include <cmath>
 #include <limits>
 
 namespace viper::weapons {
@@ -58,9 +59,9 @@ std::uint64_t ticks_for(double seconds) noexcept {
 // uniform on the sphere (Archimedes' hat-box theorem). The trig is core::dm
 // (DR-02); the sqrt argument is floored at zero for the cos(phi) = +-1 edges.
 // Deterministic from the seeded stream, so the draw replays and survives a
-// snapshot. The bounded fallback is unreachable in practice (the rejection
-// rate is zero — this is not rejection sampling) and kept only so the function
-// is total.
+// snapshot. There is no rejection sampling and no fallback path: the hat-box
+// draw is total as written, and the only guard is the sqrt argument floored
+// at zero for the cos(phi) = +-1 edges (above).
 sim::Vec3 draw_unit_direction(core::Pcg32& rng) noexcept {
     const double theta = core::dm::kTwoPi * rng.next_double(0.0, 1.0);
     const double cos_phi = 1.0 - 2.0 * rng.next_double(0.0, 1.0);
@@ -127,6 +128,13 @@ sim::Vec3 predict_intercept(sim::Vec3 munition_position, double munition_speed,
     // target with the munition faster than the target this is a contraction,
     // so it converges on the analytic intercept; the acceptance test checks
     // three iterations land within 1 % of it.
+    //
+    // Deviation from the plan (noted, not changed): the plan words time-to-go
+    // as range / closing, but the speed used here is the munition's own. The
+    // own-speed form is the true constant-speed intercept — the point the
+    // munition reaches by flying its own speed directly at the lead point —
+    // which is what the midcourse law steers at; the seeker's "closing" range
+    // rate is not available on the support path that fills this in.
     double speed = munition_speed;
     if (!(speed > kMinSpeed)) {
         speed = kMinSpeed;
@@ -380,14 +388,21 @@ void GuidanceSystem::step(sim::World& world) {
                         // munition's stream and snapshot-safe (stored). The
                         // "not yet drawn" test is "all components zero": a
                         // drawn direction is a unit vector, never all zero.
+                        // TODO(P3, owner decision): the draw is taken here even
+                        // when inertial_drift is 0 and before any aim point
+                        // exists, and its place in the stream depends on when
+                        // the track is first absent. Drawing it at spawn would
+                        // fix the stream order before P3's track noise shares
+                        // the stream; deferred so the P2 diff stays focused.
                         const bool drawn = g.drift_direction.x != 0.0 ||
                                            g.drift_direction.y != 0.0 || g.drift_direction.z != 0.0;
                         if (!drawn) {
                             g.drift_direction = draw_unit_direction(b.rng);
                         }
                         // Steer toward the aim point only once support has
-                        // provided one; until then the round holds.
-                        if (sim::norm_squared(g.aim_point) > 0.0) {
+                        // provided one; until then the round holds. The
+                        // has_aim sentinel above is the same test; reuse it.
+                        if (has_aim) {
                             const std::int64_t since =
                                 static_cast<std::int64_t>(now) -
                                 static_cast<std::int64_t>(g.last_support_tick);
@@ -403,8 +418,8 @@ void GuidanceSystem::step(sim::World& world) {
                     break;
                 case GuidanceKind::FixedPoint:
                     // ProNav on the fixed aim point; nothing to steer toward
-                    // until one is set.
-                    run = sim::norm_squared(g.aim_point) > 0.0;
+                    // until one is set (the has_aim sentinel above).
+                    run = has_aim;
                     if (run) {
                         cmd = fixed_point_accel(gd, g.aim_point, b.s.ecef, b.s.velocity, down);
                     }
@@ -427,6 +442,10 @@ void GuidanceSystem::step(sim::World& world) {
             // kTerminal while any law runs, kUnlock when nothing does (a
             // ProNav/LaserHome round without a track, a fixed-point round
             // without an aim point).
+            // TODO(P3): kUnlock doubles as "nothing to steer on" after the
+            // unlock, so W08's readout will show "Unlock" for a long-tracking
+            // round that has lost its track; a distinct idle phase is a W08
+            // decision, deferred.
             if (midcourse_mode) {
                 g.phase = guidance_phase::kMidcourse;
             } else if (run) {

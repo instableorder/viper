@@ -127,6 +127,9 @@ struct MunitionGuidance {
     // 2: P2 added drift_direction (the layout changed; a P1-era version-1
     // snapshot is refused rather than misread). The component is otherwise
     // still new in W09.
+    // TODO(P3, owner decision): version 1 never shipped (main has no
+    // MunitionGuidance), so the bump is unnecessary — reset to 1 or keep it
+    // knowingly, together with the loader keys and the new fingerprint pin.
     static constexpr std::uint32_t kVersion = 2;
 
     std::uint8_t phase = guidance_phase::kUnlock;
