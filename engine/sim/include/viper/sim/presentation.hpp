@@ -17,12 +17,16 @@
 // (launch, burnout, impact, destroyed: a smoke trail, an explosion or a sound
 // is a pure consumer of them). Neither is sim state: no component, no
 // fields(), no hash contribution, and nothing in the sim reads them back.
+// Events are not state, so after a snapshot load a burning round exists with
+// no Launch ever published: persistent effects (a trail, a motor sound) key
+// on VisualState::burning, not on having seen Launch.
 #pragma once
 
 #include <viper/sim/tick.hpp>
 #include <viper/sim/vec.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -83,11 +87,29 @@ struct EntityPose {
 // sound table): add new kinds at the end, never renumber. W11 adds Burst,
 // W12 decoy released, and so on, as they create them.
 enum class EventKind : std::uint8_t {
-    Launch = 1,        // a munition left its launcher
-    Burnout = 2,       // the motor stopped
-    GroundImpact = 3,  // flew into the ground
-    Destroyed = 4,     // the entity is gone (removed, one second after it died)
+    Launch = 1,   // a munition left its launcher
+    Burnout = 2,  // the motor stopped
+    // Flew into the ground. The position is the one after the step, below the
+    // surface by up to a step's travel (about 2.5 m at 1000 m/s); it matches
+    // the wreck's pose. W11 interpolates back to the crossing for state and
+    // event together, so a crater or blast point must not use it as is.
+    GroundImpact = 3,
+    // The entity stopped being live: published at the tick its flight ended,
+    // for every end reason (a ground death gives GroundImpact and Destroyed on
+    // the same tick, in that order). Not at the removal a second later: the
+    // pose leaving the list signals that, and needs no event. A producer that
+    // ends a flight (W11's fuze) must not emit its own Destroyed.
+    Destroyed = 4,
 };
+
+// The tick a change made now first shows in: the world tick after the step it
+// happens in, which is the tick the app publishes poses under. Commands and
+// systems run with tick() == N and the state is published as N + 1, so this is
+// `world_tick + 1` for a spawn between steps, in a command and in a system.
+// The one place for the "+ 1"; use it for every PresentationEvent::tick.
+[[nodiscard]] constexpr Tick published_tick(Tick world_tick) noexcept {
+    return world_tick + 1;
+}
 
 // A one-shot event, published once, on the tick it happens. `tick` is the
 // published tick it first shows in: the world tick after the step in which
@@ -111,8 +133,9 @@ struct PresentationEvent {
 // publisher and any module can use it without depending on each other.
 //
 // It is bounded: a publisher that stops draining (a headless run) must not
-// grow memory, so the oldest events beyond kMaxPending are dropped and
-// counted.
+// grow memory. Delivery is at most once, oldest lost, counted: beyond
+// kMaxPending the oldest event is dropped and dropped() counts it (the app
+// logs it).
 class EventBuffer {
 public:
     static constexpr std::size_t kMaxPending = 4096;
@@ -142,17 +165,17 @@ public:
             }
         }
         pending_.erase(keep, pending_.end());
-        std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(),
-                  [](const PresentationEvent& a, const PresentationEvent& b) {
-                      if (a.tick != b.tick) {
-                          return a.tick < b.tick;
-                      }
-                      if (a.entity != b.entity) {
-                          return a.entity < b.entity;
-                      }
-                      return static_cast<std::uint16_t>(a.kind) <
-                             static_cast<std::uint16_t>(b.kind);
-                  });
+        // Stable: events with the same tick, entity and kind keep push order.
+        std::stable_sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(),
+                         [](const PresentationEvent& a, const PresentationEvent& b) {
+                             if (a.tick != b.tick) {
+                                 return a.tick < b.tick;
+                             }
+                             if (a.entity != b.entity) {
+                                 return a.entity < b.entity;
+                             }
+                             return a.kind < b.kind;
+                         });
     }
 
     void clear() noexcept { pending_.clear(); }
@@ -170,18 +193,22 @@ struct Published {
     std::vector<EntityPose> entities;  // sorted by id
     P player{};
     // After `player` so that {entities, player} still initialises both.
-    // Events of this tick only (see PresentationEvent), in drain order. In a
-    // blend they are the newer tick's: the events of the interval the blend
-    // lies in. A consumer that samples several times per tick, or skips a
-    // tick, takes them from PresentationBuffer::events_since instead.
-    std::vector<PresentationEvent> events;
+    // Events of this tick only (see PresentationEvent), in drain order.
+    // A sampled state (lerp, sample) carries no events: reading them there
+    // would replay them every frame.
+    std::vector<PresentationEvent> events{};
 
     // Entities in both are blended; one only in b (just appeared) shows
-    // where b has it; one only in a (just gone) is dropped.
+    // where b has it; one only in a (just gone) is dropped. Both lists must be
+    // sorted by id. The result has no events.
     static Published lerp(const Published& a, const Published& b, double t) {
+        [[maybe_unused]] const auto by_id = [](const EntityPose& x, const EntityPose& y) {
+            return x.id < y.id;
+        };
+        assert(std::is_sorted(a.entities.begin(), a.entities.end(), by_id));
+        assert(std::is_sorted(b.entities.begin(), b.entities.end(), by_id));
         Published out;
         out.player = P::lerp(a.player, b.player, t);
-        out.events = b.events;
         out.entities.reserve(b.entities.size());
         auto it = a.entities.begin();
         for (const EntityPose& e : b.entities) {
@@ -259,8 +286,8 @@ public:
     // The events of the ticks after `after`, up to the newest, oldest first:
     // each is returned for exactly one `after` window, so a consumer that
     // remembers the newest tick it handled sees every event once, whatever
-    // its frame rate. Events older than the history are gone. Only for T
-    // with an `events` list (Published).
+    // its frame rate. Events older than the history are gone: see
+    // events_lost. Only for T with an `events` list (Published).
     [[nodiscard]] std::vector<PresentationEvent> events_since(Tick after) const {
         std::vector<PresentationEvent> out;
         for (const Entry& e : entries_) {
@@ -269,6 +296,15 @@ public:
             }
         }
         return out;
+    }
+
+    // True when events_since(after) cannot be complete: the history (kHistory
+    // ticks) no longer reaches back to tick after + 1, so events of the
+    // ticks in between were dropped (a long stall, a high time scale). A
+    // consumer starting fresh (after = 0) sees true until the history
+    // starts at tick 1; it should treat the first call as a baseline.
+    [[nodiscard]] bool events_lost(Tick after) const noexcept {
+        return !entries_.empty() && oldest_tick() > after + 1;
     }
 
 private:

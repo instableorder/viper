@@ -148,15 +148,34 @@ VIPER_TEST("presentation: events ride the tick they happened in, once, for any s
     buf.publish(12, p);
     p.events = {event(13, EventKind::Burnout, 1), event(13, EventKind::Burnout, 2)};
     buf.publish(13, p);
-    // A blend carries the newer tick's events.
-    CHECK(buf.sample(10.5).events.size() == 1);
-    CHECK(buf.sample(12.5).events.size() == 2);
+    // A sampled state carries no events: they would replay every frame.
+    CHECK(buf.sample(10.5).events.empty());
+    CHECK(buf.sample(12.5).events.empty());
+    CHECK(buf.sample(13.0).events.size() == 2);  // the newest entry, whole
     // A consumer that remembers the newest tick it handled sees each once,
     // also when it skipped ticks.
     CHECK(buf.events_since(10).size() == 3);
     CHECK(buf.events_since(11).size() == 2);
     CHECK(buf.events_since(13).empty());
     CHECK(buf.events_since(10)[0].kind == EventKind::Launch);
+    CHECK(!buf.events_lost(10) && !buf.events_lost(12));
+}
+
+VIPER_TEST("presentation: events_lost shows a gap when the history no longer reaches back") {
+    PresentationBuffer<Published<Value>> buf;
+    Published<Value> p;
+    buf.reset(0, p);
+    const Tick last = 2 * PresentationBuffer<Published<Value>>::kHistory + 6;
+    for (Tick t = 1; t <= last; ++t) {
+        p.events = {event(t, EventKind::Launch, t)};
+        buf.publish(t, p);
+    }
+    CHECK(buf.events_lost(0));  // the oldest ticks are gone
+    CHECK(buf.events_since(0).size() < last);
+    const Tick oldest = buf.oldest_tick();
+    CHECK(buf.events_lost(oldest - 2));
+    CHECK(!buf.events_lost(oldest - 1));  // everything from the oldest on is here
+    CHECK(!buf.events_lost(buf.newest_tick()));
 }
 
 VIPER_TEST("presentation: attitude blend takes the short way and stays unit") {

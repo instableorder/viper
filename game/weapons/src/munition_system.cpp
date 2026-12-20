@@ -48,16 +48,11 @@ Square square_to(const sim::Vec3& v, const sim::Vec3& x) noexcept {
     return {r, sim::norm(r)};
 }
 
-// The tick a change made now first shows in (see spawn_munition).
-sim::Tick published_tick(const sim::World& world) noexcept {
-    return world.tick() + 1;
-}
-
 void emit(sim::EventBuffer* sink, const sim::World& world, sim::SimId id, std::uint16_t type,
           sim::EventKind kind, const sim::Vec3& ecef, const sim::Vec3& velocity, double size) {
     if (sink != nullptr) {
-        sink->push(
-            {published_tick(world), kind, id.value, munition_kind(type), ecef, velocity, size});
+        sink->push({sim::published_tick(world.tick()), kind, id.value, munition_kind(type), ecef,
+                    velocity, size});
     }
 }
 
@@ -202,12 +197,10 @@ void MunitionSystem::step(sim::World& world) {
         [&](sim::Entity e, MunitionBody& b, world::Kinematics& kin, world::Signature& sig) {
             if (b.phase == phase::kDead) {
                 // Kept for one full second so presentation and the scenario
-                // runner see the end state; destroyed after the loop. Every
-                // end reason, ground included, ends here with Destroyed.
+                // runner see the end state; destroyed after the loop. No
+                // event: Destroyed went out at the death tick.
                 if (now >= b.dead_tick + sim::kBaseRateHz) {
                     expired_.push_back(e);
-                    emit(events_, world, world.ecs().sim_id(e), b.type, sim::EventKind::Destroyed,
-                         b.s.ecef, b.s.velocity, sig.size);
                 }
                 return;
             }
@@ -253,14 +246,15 @@ void MunitionSystem::step(sim::World& world) {
             }
             if (reason != end_reason::kNone) {
                 end_flight(b, sig, reason, now);
-                // Timeout and Slow give no event of their own: the round
-                // just stops, and Destroyed follows at removal. The impact
-                // point is the position after the step, below the surface
-                // by up to a step's travel (see above).
+                // GroundImpact only for the ground (position caveat: see
+                // EventKind::GroundImpact); Destroyed for every reason, now,
+                // since the round stops being live here.
                 if (reason == end_reason::kGround) {
                     emit(events_, world, world.ecs().sim_id(e), b.type,
                          sim::EventKind::GroundImpact, s.ecef, s.velocity, sig.size);
                 }
+                emit(events_, world, world.ecs().sim_id(e), b.type, sim::EventKind::Destroyed,
+                     s.ecef, s.velocity, sig.size);
             }
 
             kin.ecef = s.ecef;

@@ -12,7 +12,8 @@
 // Fuze and seeker are later plans.
 //
 // Presentation (W05 P3a): the system and spawn_munition leave one-shot events
-// (Launch, Burnout, GroundImpact, Destroyed) in a sim::EventBuffer they are
+// (Launch, Burnout, GroundImpact, Destroyed: the last at the tick the flight
+// ends, for every end reason, not at the removal) in a sim::EventBuffer they are
 // given, and collect_munitions lists the poses with their VisualState. Both
 // only read sim state; the buffer is not part of it.
 #pragma once
@@ -164,7 +165,10 @@ struct LaunchState {
 // the systems, so the system cannot see it; the caller hands the sink in,
 // and the event carries the tick the round first shows in (world.tick() + 1:
 // between steps the next step publishes it, inside a command the step in
-// progress does). An additive parameter, so P2's callers are unchanged.
+// progress does: sim::published_tick). An additive parameter, so P2's callers
+// are unchanged. Launch belongs at release: spawn only creates Boost or Coast
+// rounds, so the spawn is the release; if a later path spawns a round
+// Attached and releases it by a phase change, Launch moves to that change.
 sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std::uint16_t type,
                            const LaunchState& launch, sim::EventBuffer* events = nullptr);
 
@@ -174,12 +178,11 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
 }
 
 // Appends the poses of every munition (all phases: an Attached round is
-// still on its rail, a Dead one stays visible for its second), in ascending
-// id order, with their VisualState: burning is 1 while the motor burns
-// (phase Boost), speed the airspeed of the last step (0 before the first
-// step and for a Dead round). Read-only. The caller sorts the whole list by
-// id after adding the other collectors' poses (Flight::entities is the
-// pattern).
+// still on its rail, a Dead one is listed for its second, its Destroyed event already out), in
+// ascending id order, with their VisualState: burning is 1 while the motor burns (phase Boost),
+// speed the airspeed of the last step (0 before the first step and for a Dead round). Read-only.
+// The caller sorts the whole list by id after adding the other collectors' poses (Flight::entities
+// is the pattern).
 void collect_munitions(const sim::World& world, std::vector<sim::EntityPose>& out);
 
 // The attitude the system writes to Kinematics (see munition_system.cpp):
@@ -213,7 +216,8 @@ public:
     MunitionSystem& operator=(MunitionSystem&&) = delete;
     ~MunitionSystem() = default;
 
-    // Where the step leaves Burnout, GroundImpact and Destroyed events (null,
+    // Where the step leaves Burnout, GroundImpact and Destroyed events (the
+    // last two at the death tick) (null,
     // the default, = none). Not sim state: not saved, not hashed, so a
     // snapshot load changes nothing here, but whoever owns the buffer clears
     // it on a load. The buffer must outlive the world's steps.
