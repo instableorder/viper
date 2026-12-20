@@ -114,3 +114,12 @@ value 0 and the codename in the `unit` column
 the local `<table>.csv` (having both is an error). The file read is
 `data/weapons/<codename>/<table>.csv`; sharing does not chain, and only
 the table files can be shared, not `weapon.csv`.
+
+## Live tuning
+
+Edit the files and restart. The console command `weapons.reload` (viper and
+viper_headless) rebuilds the weapon library from this directory and prints the
+number of weapons and the library fingerprint, or the loader error naming file
+and key. It never changes a running world, because that would break replay; a
+scenario that uses the library must be restarted to pick up the new numbers
+(no scenario holds a library yet, so the command only reports).

@@ -51,11 +51,13 @@
 #include <viper/terrain/service.hpp>
 #include <viper/terrain/theatre.hpp>
 #include <viper/testbed/testbed.hpp>
+#include <viper/weapons/library.hpp>
 #include <viper/world/components.hpp>
 
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -503,6 +505,28 @@ int main(int argc, char** argv) {
     }
 
     sim::Console console{world};
+
+    // weapons.reload: rebuild the library from data/weapons. The app owns the
+    // rebuilt library only; no scenario consumes one yet, so nothing restarts
+    // and nothing is swapped into the running world (that would break replay).
+    std::optional<viper::weapons::WeaponLibrary> weapon_library;
+    console.add_command(
+        "weapons.reload", "weapons.reload: rebuild the weapon library from data/weapons",
+        [&](std::span<const std::string_view>, sim::Console::Output& out) {
+            try {
+                weapon_library.emplace(std::filesystem::path{o.data_dir} / "weapons");
+            } catch (const std::exception& e) {
+                // emplace destroys the old library first: the failed reload
+                // leaves none, not a stale one.
+                out.push_back(std::format("weapons.reload failed: {}", e.what()));
+                return;
+            }
+            out.push_back(std::format("weapons.reload: {} weapons, fingerprint {:016x}",
+                                      weapon_library->size(), weapon_library->fingerprint()));
+            out.emplace_back(
+                "the running world is unchanged and no scenario was restarted: "
+                "no scenario holds a weapon library yet");
+        });
     std::vector<ScriptLine> script;
     if (!o.console_script.empty() && !load_console_script(o.console_script, script)) {
         return 2;
