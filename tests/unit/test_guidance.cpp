@@ -861,6 +861,56 @@ VIPER_TEST("guidance: a zero self-destruct limit kills the round the tick it goe
     CHECK(w.body(id).dead_tick == off);
 }
 
+// 8b. Review warning 1: ticks_for saturates a too-large duration to
+// UINT64_MAX, and the old `since + memory_ticks` / `loss_tick + limit_ticks`
+// comparisons wrapped that saturated value, turning "never" into "at once": a
+// memory_time or self_destruct_after_loss of ~4.5e16 s or more (anything that
+// saturates) made the round go ballistic / die LostTarget on the first tick of
+// the loss whenever state_since_tick >= 1. The timers now compare elapsed
+// ticks, so a saturated limit means "never". The cap itself was untested; this
+// pins it at a non-zero state_since_tick (the wrap needs since >= 1).
+VIPER_TEST("guidance: a saturated loss-timer limit means never, not at once") {
+    // A: a huge memory_time. The seeker holds Memory well past any real
+    // memory; at a non-zero state_since_tick the old wrap fired ballistic (and
+    // then, with the zero default limit, dead) on the first tick.
+    const Fixture mem("pn_huge_mem",
+                      {{"@guidance", "pronav"}, {"memory_time", "100000000000000000"}});
+    GuideWorld w(*mem.lib);
+    const sim::SimId a =
+        w.spawn(type_of(*mem.lib, "pn_huge_mem"), 2000.0, w.site.ned.east, 300.0, sim::SimId{61});
+    w.run(0.05);  // a non-zero tick: state_since_tick is well away from zero
+    const sim::Tick since = w.world->tick();
+    CHECK(since > 0);
+    wp::MunitionSeeker& skm = w.world->ecs().get<wp::MunitionSeeker>(w.entity(a));
+    skm.state = wp::seeker_state::kMemory;
+    skm.state_since_tick = static_cast<std::uint32_t>(since);
+    w.run(0.5);  // 200 ticks: far past the old (wrapped) expiry
+    CHECK(w.seeker(a).state == wp::seeker_state::kMemory);
+    CHECK(w.guidance_of(a).phase != wp::guidance_phase::kBallistic);  // never ballistic
+    CHECK(w.body(a).phase != wp::phase::kDead);                       // and never dead
+
+    // B: a huge self_destruct_after_loss. The seeker goes Off with no aim
+    // point, so the round does go ballistic (that entry is correct), but the
+    // saturated limit must not end the flight at once.
+    const Fixture sd("pn_huge_sd",
+                     {{"@guidance", "pronav"}, {"self_destruct_after_loss", "100000000000000000"}});
+    GuideWorld c(*sd.lib);
+    const sim::SimId b =
+        c.spawn(type_of(*sd.lib, "pn_huge_sd"), 2000.0, c.site.ned.east, 300.0, sim::SimId{62});
+    c.run(0.05);
+    const sim::Tick off = c.world->tick();
+    CHECK(off > 0);
+    wp::MunitionSeeker& skb = c.world->ecs().get<wp::MunitionSeeker>(c.entity(b));
+    skb.state = wp::seeker_state::kOff;
+    skb.state_since_tick = static_cast<std::uint32_t>(off);
+    c.world->step();
+    CHECK(c.guidance_of(b).phase == wp::guidance_phase::kBallistic);  // the entry itself is correct
+    CHECK(c.body(b).phase != wp::phase::kDead);  // ... but the saturated limit does not kill it
+    c.run(1.0);
+    CHECK(c.body(b).phase != wp::phase::kDead);
+    CHECK(c.body(b).end_reason != wp::end_reason::kLostTarget);
+}
+
 // 9. The target-acceleration term (data flag, review warning 6b):
 // nav_gain/2 times the seeker's estimate, perpendicular to the los — the
 // along-los component dropped.

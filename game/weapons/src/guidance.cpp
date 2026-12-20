@@ -290,7 +290,17 @@ void GuidanceSystem::step(sim::World& world) {
                 if (sk->state == seeker_state::kMemory) {
                     const std::uint64_t memory_ticks = ticks_for(def.seeker.memory_time);
                     const std::uint64_t since = static_cast<std::uint64_t>(sk->state_since_tick);
-                    if (now >= since + memory_ticks) {
+                    // Compare elapsed ticks, not `now >= since + memory_ticks`
+                    // (review warning 1): ticks_for saturates a too-large
+                    // duration to UINT64_MAX, and `since + UINT64_MAX` wraps to
+                    // `since - 1`, which would make the round go ballistic on the
+                    // first tick of the loss instead of never. Elapsed subtraction
+                    // cannot wrap (now >= since), so a saturated memory_ticks means
+                    // "never". The expiry tick below is only reached when the
+                    // branch fires, i.e. memory_ticks <= now - since, so
+                    // `since + memory_ticks <= now` and cannot overflow either.
+                    const std::uint64_t elapsed = now > since ? now - since : 0;
+                    if (elapsed >= memory_ticks) {
                         ballistic = true;
                         loss_tick = since + memory_ticks;
                     }
@@ -310,7 +320,13 @@ void GuidanceSystem::step(sim::World& world) {
                 // as it goes ballistic" (data/weapons/README.md); with the
                 // Search-spawn grace that is not the spawn tick.
                 const std::uint64_t limit_ticks = ticks_for(def.limits.self_destruct_after_loss);
-                if (now >= loss_tick + limit_ticks) {
+                // Elapsed ticks, not `now >= loss_tick + limit_ticks` (review
+                // warning 1): a saturated limit_ticks (UINT64_MAX) would wrap the
+                // sum and end the flight at once instead of never. now >=
+                // loss_tick (the loss tick is now or earlier), so the subtraction
+                // cannot wrap; a zero limit still fires on the loss tick.
+                const std::uint64_t since_loss = now > loss_tick ? now - loss_tick : 0;
+                if (since_loss >= limit_ticks) {
                     end_flight(b, sig, end_reason::kLostTarget, now);
                     // The W05 end_flight contract: a caller that ends a
                     // flight itself zeroes the kinematics acceleration until
