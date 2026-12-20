@@ -18,6 +18,7 @@ add_executable(viper_unit_tests
   unit/test_munition.cpp
   unit/test_guidance.cpp
   unit/test_guidance_scenarios.cpp
+  unit/test_seekers.cpp
   unit/test_platform.cpp
   unit/test_presentation.cpp
   unit/test_radar.cpp

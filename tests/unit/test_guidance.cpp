@@ -520,10 +520,14 @@ VIPER_TEST("guidance: the seeker component follows the definition, not the launc
 }
 
 // 7. Owner decision A, at Session level: a guided round fired at a target
-// nothing acquires does not end LostTarget (pre-W10 nothing writes the
-// seeker, so it stays in Search and never goes ballistic — the fired kestrel
-// flies on as it did before W09); a round whose seeker is forced Off does
-// self-destruct.
+// nothing acquires does not end LostTarget (the seeker stays in Search and
+// never goes ballistic — the fired kestrel flies on as it did before W09);
+// a round whose seeker is forced Off does self-destruct.
+//
+// Since W10 the Session also runs the real seeker system (weapons.seekers):
+// this world has no entity with a Signature but the round itself, so the
+// seeker finds no source and the launch grace still holds — the test now
+// pins that the real seeker, running, acquires nothing here.
 VIPER_TEST("guidance: session — never-acquiring seekers fly on; forced Off self-destructs") {
     sim::World world(0x9137);
     session::Session session(world, data_dir(), nullptr);
@@ -539,17 +543,18 @@ VIPER_TEST("guidance: session — never-acquiring seekers fly on; forced Off sel
     ls.velocity = site.ned.east * 300.0;
     ls.launcher = sim::SimId{77};
     ls.side = 1;
-    ls.target = sim::SimId{4242};  // a target nothing acquires: no entity, and
-                                   // no seeker system exists before W10
+    ls.target = sim::SimId{4242};  // a target nothing acquires: no entity exists for it,
+                                   // and the W10 seeker system finds no source in this world
     const sim::Entity e = wp::spawn_munition(world, session.library, kestrel_type, ls, nullptr);
     const sim::SimId id = world.ecs().sim_id(e);
     CHECK(world.ecs().has<wp::MunitionSeeker>(e));
     CHECK(world.ecs().get<wp::MunitionSeeker>(e).state == wp::seeker_state::kSearch);
     CHECK(world.ecs().get<wp::MunitionSeeker>(e).intended == sim::SimId{4242});
 
-    // 10 s, past the 5 s burnout: nothing writes the seeker, so it stays in
-    // Search — no ballistic entry, no LostTarget. The round flies on to the
-    // ground or the timeout, as before W09; nothing vanishes at burnout.
+    // 10 s, past the 5 s burnout: the seeker system runs and finds nothing
+    // (no source in the world), so the seeker stays in Search — no ballistic
+    // entry, no LostTarget. The round flies on to the ground or the timeout,
+    // as before W09; nothing vanishes at burnout.
     world.run_until(world.tick() + static_cast<sim::Tick>(10.0 * sim::kBaseRateHz));
     CHECK(world.ecs().get<wp::MunitionBody>(e).phase != wp::phase::kDead);
     CHECK(world.ecs().get<wp::MunitionSeeker>(e).state == wp::seeker_state::kSearch);
