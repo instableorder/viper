@@ -1,0 +1,8 @@
+# cd0_off.csv: zero-lift drag, coasting of test_missile. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+mach,value,unit,page,status,basis
+0,0.36,,,tuning,invented for Viper: coasting drag; recovery_drag_gain multiplies it by up to 1.6 over 1 s after burnout (fins fold out) - this is what makes the long shots energy-marginal
+0.9,0.38,,,tuning,invented for Viper
+1.2,0.46,,,tuning,invented for Viper
+2,0.44,,,tuning,invented for Viper
+4,0.4,,,tuning,invented for Viper

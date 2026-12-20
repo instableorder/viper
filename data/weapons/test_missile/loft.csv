@@ -1,0 +1,6 @@
+# loft.csv: climb angle over range to go of test_missile. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+range,value,unit,page,status,basis
+0,0,rad,,tuning,invented for Viper: no climb at short range - the loft blends out to direct pursuit below the first entry (the scenario's "direct" variant is this table with every climb zeroed)
+4000,0.05,rad,,tuning,invented for Viper: the kestrel shape (0 -> 0.05 -> 0.15 over 0 -> 5000 -> 15000) stretched for the scenario's long-range loft case
+12000,0.2,rad,,tuning,invented for Viper: more climb at long range; the lofted round climbs into thinner air where the drag is lower

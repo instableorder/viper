@@ -6,7 +6,10 @@
 // (components, commands), then flight, whose systems run in registration
 // order within a rate group, then the munitions (W06): they step after the
 // jet, so a store a ripple spawns inside the jet's step is stepped in its
-// spawn tick, like one a command spawns. Later modules (targets, sites) are
+// spawn tick, like one a command spawns. The guidance system (W09) comes
+// between the two munition systems: weapons.guidance runs before
+// weapons.dynamics, so the command it writes is the one the dynamics system
+// reads in the same tick. Later modules (targets, sites) are
 // added here, in the order that keeps seekers reading the positions of the
 // previous tick and munitions stepping after their targets.
 //
@@ -22,6 +25,7 @@
 #include <viper/sim/presentation.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/weapons/guidance.hpp>
 #include <viper/weapons/library.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/world/environment.hpp>
@@ -88,6 +92,7 @@ struct Session {
     weapons::WeaponLibrary library;
     sim::EventBuffer events;
     flight::Flight flight;
+    weapons::GuidanceSystem guidance;   // before munitions: weapons.guidance first
     weapons::MunitionSystem munitions;  // after flight: see the order above
     // targets and sites are added here, as they are built
 

@@ -29,6 +29,14 @@ KESTREL and MERLIN already exist as carried stores in the flight model
 (`data/fm/stores/kestrel.csv`, `data/fm/stores/merlin.csv`), with the same
 `tuning` convention.
 
+Two directories are test weapons rather than carried stores: `test_round`
+(the unguided dummy of the W05 dynamics regression) and `test_missile`
+(the W09 guidance-scenario weapon: midcourse-then-ProNav, no seeker of its
+own so the test-side truth seeker can stand in for one, a loft table and
+loss timers for the ballistic cases). Their design intent and per-value
+reasoning live in the `basis` column of their `weapon.csv` files, for W18
+to retune against.
+
 ## Format
 
 Every file must obey:
@@ -67,7 +75,8 @@ ascending, as `data/fm` tables.
 `autopilot_tau`, `accel_rate_limit`, `exit_area`, `recovery_drag_gain`,
 `recovery_drag_time`, `burn_time`, `thrust_vectoring`, `nav_gain`,
 `unlock_time`, `g_ramp_time`, `gravity_compensation`, `target_accel_term`,
-`support_interval`, `inertial_drift`, `track_noise`, `field_of_view`,
+`support_interval`, `inertial_drift`, `track_noise`, `track_noise_range`,
+`bang_bang`, `laser_dead_band`, `impact_angle_bias`, `field_of_view`,
 `gimbal_limit`, `track_rate_limit`, `track_tau`, `memory_time`,
 `reacquire_time`, `activation_range`, `search_half_angle`, `search_time`,
 `run_time`, `ir_sensitivity`, `ir_atmosphere_loss`,
@@ -88,13 +97,33 @@ seeker's `gimbal_limit` (the head cannot point further). The loader does not
 enforce the relation yet; the unit test checks it for the shipped weapons.
 
 Flags (`thrust_vectoring`, `gravity_compensation`, `target_accel_term`,
-`radar_filter_without_clutter`) have value 0 or 1. `target_categories` is
+`bang_bang`, `radar_filter_without_clutter`) have value 0 or 1. `target_categories` is
 an integer 0..15, a bit mask over the `world::category` values (bit 0 air,
 1 ground, 2 decoy, 3 munition).
+
+The P2 law options: `bang_bang` selects the laser-home mode (0 = proportional
+navigation on the spot, 1 = bang-bang with `laser_dead_band`); `laser_dead_band`
+(rad) is the pointing error inside which bang-bang commands nothing;
+`impact_angle_bias` (rad) is the fixed-point dive-steering bias (0 = no bias);
+`track_noise_range` (m) is the range below which the `track_noise` error scales
+up as the target stops being a point (0 = no scaling region). A seeker that
+cannot measure range must leave this at 0: the munition's `range` defaults to 0
+with no unknown sentinel, which the scaler reads as "inside the region" and pins
+at the 16x cap (W10's IR and an unsupported W13 semi-active cannot measure
+range). Every shipped weapon.csv carries the keys; the values above are the
+defaults.
 
 `accel_rate_limit` is the autopilot's slew cap, in m/s^3: a value of 0
 freezes the autopilot (the achieved acceleration never changes); it does
 not mean "unlimited".
+
+`self_destruct_after_loss` is how long a guided round flies after losing
+its target before it self-destructs (`LostTarget`). A guided round's
+seeker starts in `Search` at launch (W09): a round whose seeker never
+acquires does not self-destruct until it goes ballistic (seeker `Off`
+with no aim point, or `Memory` past `memory_time`), so the limit counts
+from the loss, not from launch. A value of 0 therefore means "self-destruct
+as soon as it goes ballistic" — not "at launch".
 
 `hardness_factor_i` multiplies the damage against a target of hardness
 class i (0 soft, 1 medium, 2 hard, 3 very hard); `category_factor_i`

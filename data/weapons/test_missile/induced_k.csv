@@ -1,0 +1,6 @@
+# induced_k.csv: drag due to lift factor of test_missile. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+mach,value,unit,page,status,basis
+0,0.15,,,tuning,invented for Viper: induced drag; milder than kestrel's 0.2-0.4 so the chase turns cost little energy (the energy story is cd0 not the turns)
+1.2,0.2,,,tuning,invented for Viper
+4,0.25,,,tuning,invented for Viper

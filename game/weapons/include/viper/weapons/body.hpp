@@ -35,21 +35,33 @@ struct PointMass {
 
 // Everything one step needs from outside the point mass. `down` is the unit
 // gravity direction (ECEF); gravity enters as g0 along it. `accel_command`
-// is the lateral, ECEF acceleration guidance asks for; zero if there is no
-// guidance (W09 fills it in).
+// is the lateral, ECEF acceleration guidance asks for; zero when there is no
+// guidance (the weapons.guidance system fills it in, W09). `g_ramp` scales
+// the airframe's lift limit (W09, owner decision): the guidance authority
+// ramps in after the unlock, so the LIMIT — not the command — ramps from 0
+// to full. It is a fraction of the full limit and step_body clamps it to
+// [0, 1]; 1.0 (the default) is no ramp, so callers that do not set it (the
+// W05 tests, weapons_regression, unguided rounds) are unaffected. The W07
+// fly-out predictor must NOT read this as optional for a guided round: it
+// sets `g_ramp` from g_ramp_factor (the same function weapons.dynamics
+// feeds), or its predicted fly-out diverges from the live sim over the
+// first unlock + g_ramp_time seconds, when the limit is still ramping.
 struct StepInput {
     const WeaponDefinition* def;
     fm::Air air;
     sim::Vec3 wind{};
     sim::Vec3 down{};
     sim::Vec3 accel_command{};
+    double g_ramp = 1.0;
 };
 
 // Advances the point mass one step of dt seconds, in the plan's order:
 // motor, air data, lift limit, autopilot, lift and drag, sum, integrate.
 // The achieved acceleration is split into lift and thrust parts in the
 // proportion of their limits (see step 5 in body.cpp); W07 and W09 must use
-// the same formula.
+// the same formula. The lift limit carries the g-limit ramp
+// (StepInput::g_ramp, W09): the ramped limit is what the autopilot clamp
+// and the g_available read-back see; the command itself is never scaled.
 // Thrust acts along the air velocity, so at zero airspeed it is dropped (the
 // direction is undefined): a round started exactly at rest falls one step
 // before it thrusts, then thrusts along the (tiny, downward) air velocity.

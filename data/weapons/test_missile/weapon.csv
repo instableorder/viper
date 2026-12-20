@@ -1,0 +1,91 @@
+# weapon.csv: scalars and kind selectors of test_missile. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+# test_missile is the W09 guidance-scenario weapon (docs/plans/W09-guidance-laws.md
+# acceptance table): a guided air-to-air round with midcourse-then-ProNav guidance,
+# no seeker of its own (the test-side truth seeker stands in for one), a motor with
+# enough reach to fly the 0.9x/1.1x r_max cases, a loft table, and loss timers that
+# make the ballistic cases meaningful. The basis column carries the reasoning per
+# row for W18; README.md carries the tuning story. NOTE: these files are plain
+# comma-split CSV - no quoting - so basis text must stay comma-free.
+key,value,unit,page,status,basis
+mass_launch,65,kg,,tuning,invented for Viper: a light air-to-air test round; 20% of launch mass is propellant (see mass_burnout) so the coast phase is most of the flight
+mass_burnout,52,kg,,tuning,invented for Viper: launch mass less the propellant fraction
+reference_area,0.012,m2,,tuning,invented for Viper: finned body reference area; between test_round (0.05 - a drag-heavy dummy) and kestrel (0.013)
+n_max,20,g,,tuning,invented for Viper: the airframe g ceiling; the 9 g pursuit case needs ~16-20 g of chase authority at the intercept speeds so a fast autopilot follows and a slow one does not
+alpha_max,0.5,rad,,tuning,invented for Viper: fin deflection; generous for a test round
+alpha_max_burning,0.4,rad,,tuning,invented for Viper: deflection while the motor burns (thrust vectoring is off so this only sets the burning lift split)
+cl_alpha,8,1/rad,,tuning,invented for Viper: lift-curve slope
+autopilot_tau,0.1,s,,tuning,invented for Viper: base autopilot lag; the 9 g scenario sweeps it (0.05/0.15/0.4) to show the miss distance growing with lag
+accel_rate_limit,800,m/s3,,tuning,invented for Viper: autopilot slew cap well above the scenario command rates so the lag (tau) - not the slew - is the swept variable
+exit_area,0.004,m2,,tuning,invented for Viper: thrust rises with altitude as the nozzle expands (step_body); a modest value so the lofted round's thinner air helps but does not dominate
+recovery_drag_gain,0.6,,,tuning,invented for Viper: after burnout the fins fold out and drag grows 60% over recovery_drag_time; this is what makes the long shots energy-marginal (the 1.1x r_max case runs out of energy)
+recovery_drag_time,1,s,,tuning,invented for Viper: the fins take 1 s to fold out after burnout
+propulsion,0,rocket,,tuning,invented for Viper
+burn_time,4,s,,tuning,invented for Viper: a short boost then coast; the reach is set by the coast energy not the burn
+thrust_vectoring,0,,,tuning,invented for Viper
+guidance,0,midcourse_pronav,,tuning,invented for Viper: the scenario weapon exercises the midcourse law (support-driven with loft) and the ProNav terminal law
+nav_gain,3,,,tuning,invented for Viper: proportional-navigation gain; gentler than kestrel's 4 so the 16-seed track noise cannot decide a marginal outcome
+unlock_time,0.2,s,,tuning,invented for Viper: off the rail with zero command; then the g limit ramps
+g_ramp_time,0.3,s,,tuning,invented for Viper: the limit ramps 0 to full over 0.3 s after the unlock
+gravity_compensation,1,,,tuning,invented for Viper: the round holds its flight path like kestrel; without it every scenario sags and the reach numbers stop meaning anything
+target_accel_term,0,,,tuning,invented for Viper
+support_interval,0.5,s,,tuning,invented for Viper: the stand-in support updates the datalink twice a second; the midcourse scenario stops them at half way
+inertial_drift,0,m/s,,tuning,invented for Viper: no drift by default; the support-loss scenario edits it up to show the aim-point error
+track_noise,0.002,rad,,tuning,invented for Viper: the same track-noise level as kestrel; applied as a rad/s perturbation of los_rate at each seeker update (apply_track_noise) and scaled up below track_noise_range
+track_noise_range,1000,m,,tuning,invented for Viper: below 1 km the target stops being a point and the noise scales up (capped at 16x); the scenarios must reach the same outcome across 16 noise seeds
+bang_bang,0,,,tuning,invented for Viper: laser home runs ProNav on the spot by default; the bang-bang scenario edits this to 1
+laser_dead_band,0.08,rad,,tuning,invented for Viper: the bang-bang dead band the scenario uses (0 = command nothing inside this pointing error)
+impact_angle_bias,0,rad,,tuning,invented for Viper: no dive bias by default
+seeker,0,none,,tuning,invented for Viper: the truth seeker (tests/) stands in for a seeker; it only fills tracks for SeekerKind::None definitions
+field_of_view,0,rad,,tuning,invented for Viper
+gimbal_limit,0,rad,,tuning,invented for Viper
+track_rate_limit,0,rad/s,,tuning,invented for Viper
+track_tau,0,s,,tuning,invented for Viper
+memory_time,2,s,,tuning,invented for Viper: a lost track is held 2 s before the round goes ballistic; the ballistic sanity case pins it
+reacquire_time,0.5,s,,tuning,invented for Viper
+activation_range,0,m,,tuning,invented for Viper
+search_half_angle,0,rad,,tuning,invented for Viper
+search_time,0,s,,tuning,invented for Viper
+run_time,0,s,,tuning,invented for Viper
+ir_sensitivity,0,,,tuning,invented for Viper
+ir_atmosphere_loss,0,1/km,,tuning,invented for Viper
+ir_ground_clutter_unknown,1,,,tuning,invented for Viper
+ir_ground_clutter_water,1,,,tuning,invented for Viper
+ir_ground_clutter_bare,1,,,tuning,invented for Viper
+ir_ground_clutter_vegetation,1,,,tuning,invented for Viper
+ir_ground_clutter_urban,1,,,tuning,invented for Viper
+ir_ground_clutter_paved,1,,,tuning,invented for Viper
+ir_ground_clutter_snow,1,,,tuning,invented for Viper
+ir_sun_strength,0,,,tuning,invented for Viper
+ir_sun_half_angle,0,rad,,tuning,invented for Viper
+radar_reference_range,0,m,,tuning,invented for Viper
+radar_reference_rcs,1,m2,,tuning,invented for Viper
+radar_notch_speed,0,m/s,,tuning,invented for Viper
+radar_gimbal_limit,0,rad,,tuning,invented for Viper
+radar_filter_without_clutter,0,,,tuning,invented for Viper
+radar_multipath_height,0,m,,tuning,invented for Viper
+decoy_resistance,0,,,tuning,invented for Viper
+rise_gate,0,,,tuning,invented for Viper
+separation_gate,0,,,tuning,invented for Viper
+target_categories,1,,,tuning,invented for Viper: air - the scenarios' target category
+fuze,0,impact,,tuning,invented for Viper: the scenarios have no fuze (W11); the hit criterion is the plan's 2 m closest approach which trigger_radius mirrors
+arm_time,0.5,s,,tuning,invented for Viper
+arm_distance,50,m,,tuning,invented for Viper
+trigger_radius,2,m,,tuning,invented for Viper: mirrors the scenario's 2 m hit criterion so W07-reaches (closest approach within the trigger radius) and the scenario hit agree
+delay_gain,0,,,tuning,invented for Viper
+damage_radius,6,m,,tuning,invented for Viper
+damage_at_centre,1,,,tuning,invented for Viper
+hardness_factor_0,1,,,tuning,invented for Viper
+hardness_factor_1,1,,,tuning,invented for Viper
+hardness_factor_2,1,,,tuning,invented for Viper
+hardness_factor_3,1,,,tuning,invented for Viper
+category_factor_0,1,,,tuning,invented for Viper
+category_factor_1,1,,,tuning,invented for Viper
+category_factor_2,1,,,tuning,invented for Viper
+category_factor_3,1,,,tuning,invented for Viper
+launch,0,rail,,tuning,invented for Viper: launched with the carrier's velocity with no eject kick
+max_flight_time,90,s,,tuning,invented for Viper: long enough that the energy case ends on min_speed (kSlow - W08-reaches energy miss: could not close or too slow) and not on the clock
+min_speed,200,m/s,,tuning,invented for Viper: below this after burnout the flight ends; set under the 250 m/s scenario target so an over-long shot bleeds out instead of crawling
+self_destruct_after_loss,3,s,,tuning,invented for Viper: ballistic for 3 s after the loss then LostTarget; the ballistic sanity case pins it
+max_off_boresight,0,rad,,tuning,invented for Viper
+eject_speed,0,m/s,,tuning,invented for Viper

@@ -1,5 +1,6 @@
 #include <viper/core/hash.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/weapons/guidance.hpp>
 #include <viper/weapons/library.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/world/ids.hpp>
@@ -86,6 +87,12 @@ std::uint64_t fingerprint_of(const WeaponParams& w) noexcept {
     h.add(static_cast<std::uint8_t>(g.target_accel_term));
     add(h, g.loft);
     for (const double v : {g.support_interval, g.inertial_drift, g.track_noise}) {
+        h.add(v);
+    }
+    // The P2 law options (W09 P3): they join the hash in the same change
+    // that loads them, so the pinned library fingerprint moves once, here.
+    h.add(static_cast<std::uint8_t>(g.bang_bang));
+    for (const double v : {g.laser_dead_band, g.impact_angle_bias, g.track_noise_range}) {
         h.add(v);
     }
 
@@ -194,6 +201,8 @@ std::optional<std::uint16_t> WeaponLibrary::find(std::string_view codename) cons
 void register_components(sim::Ecs& ecs) {
     ecs.register_component<WeaponsData>();
     ecs.register_component<MunitionBody>();
+    ecs.register_component<MunitionGuidance>();
+    ecs.register_component<MunitionSeeker>();
 }
 
 sim::Entity ensure_weapons_data(sim::Ecs& ecs, const WeaponLibrary& library) {

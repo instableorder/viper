@@ -1,9 +1,12 @@
 // The munition entity: spawn and the weapons.dynamics Physics system. The
 // integration itself is step_body (body.cpp); this file feeds it the
 // environment, ends the flight and publishes the result to Kinematics.
+#include "weapons_internal.hpp"
+
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/sim/tick.hpp>
+#include <viper/weapons/guidance.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/world/components.hpp>
 
@@ -46,14 +49,6 @@ struct Square {
 Square square_to(const sim::Vec3& v, const sim::Vec3& x) noexcept {
     const sim::Vec3 r = v - x * sim::dot(v, x);
     return {r, sim::norm(r)};
-}
-
-void emit(sim::EventBuffer* sink, const sim::World& world, sim::SimId id, std::uint16_t type,
-          sim::EventKind kind, const sim::Vec3& ecef, const sim::Vec3& velocity, double size) {
-    if (sink != nullptr) {
-        sink->push({sim::published_tick(world.tick()), kind, id.value, munition_kind(type), ecef,
-                    velocity, size});
-    }
 }
 
 // Below this the reference is within about 1 mrad of the axis: it no longer
@@ -126,7 +121,21 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
     }
 
     sim::Ecs& ecs = world.ecs();
-    const sim::Entity e = ecs.create<MunitionBody, world::Kinematics, world::Signature>();
+    // The guidance and seeker components ride along when they have a reason
+    // to exist (W09): a definition that guides gets MunitionGuidance, and a
+    // definition that guides or carries a seeker of its own gets
+    // MunitionSeeker — keyed on the definition, not on the launch, so a
+    // radar weapon launched with no designation still has a seeker a real
+    // seeker system can write to (W13). One create, outside any ECS
+    // iteration.
+    sim::ComponentMask mask = sim::mask_of<MunitionBody, world::Kinematics, world::Signature>();
+    if (def.guidance.kind != GuidanceKind::None) {
+        mask |= sim::component_bit<MunitionGuidance>();
+    }
+    if (def.guidance.kind != GuidanceKind::None || def.seeker.kind != SeekerKind::None) {
+        mask |= sim::component_bit<MunitionSeeker>();
+    }
+    const sim::Entity e = ecs.create(mask);
 
     MunitionBody& b = ecs.get<MunitionBody>(e);
     b.type = type;
@@ -137,6 +146,39 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
     b.launcher = launch.launcher;
     b.side = launch.side;
     b.rng = world.make_stream(ecs.sim_id(e).value, world::rng::kPurposeMunition);
+
+    // The midcourse drift direction is drawn HERE, at spawn (owner decision,
+    // W09 P3): track noise now shares this stream (drawn at every seeker
+    // update), so drawing the one-shot direction at spawn fixes the stream
+    // order — draw #1 is always the drift direction, noise follows — instead
+    // of letting it sit wherever the first midcourse tick happens to fall.
+    // Only the midcourse kind uses the direction (the all-zero field is the
+    // "not drawn" sentinel for every other kind); the draw is from the saved
+    // stream, so it is deterministic and snapshot-safe. W09 P2 drew it at
+    // midcourse entry instead; the draw is the same, only its place in the
+    // stream moved.
+    if (def.guidance.kind == GuidanceKind::MidcourseThenProNav) {
+        ecs.get<MunitionGuidance>(e).drift_direction = draw_unit_direction(b.rng);
+    }
+
+    if (ecs.has<MunitionSeeker>(e)) {
+        // The seeker starts in Search, not Off (owner decision, W09): until
+        // W10 nothing writes it, so a round whose seeker never acquires must
+        // not take the Off-with-no-aim-point ballistic entry and vanish at
+        // burnout — it flies on as it did before W09. A real seeker that gives
+        // up goes Off, and then the ballistic entry is correct: it had its
+        // chance and lost. The launch target, when there is one, is recorded
+        // as what the round was launched at, for the seeker and the reports;
+        // a seeker writer sets `target` when it acquires. The timer contract
+        // (guidance.hpp): every state change sets state_since_tick, so the
+        // spawn sets it for the Search entry.
+        MunitionSeeker& sk = ecs.get<MunitionSeeker>(e);
+        sk.state = seeker_state::kSearch;
+        if (launch.target.valid()) {
+            sk.intended = launch.target;
+        }
+        sk.state_since_tick = static_cast<std::uint32_t>(world.tick());
+    }
 
     world::Kinematics& kin = ecs.get<world::Kinematics>(e);
     kin.ecef = launch.ecef;
@@ -191,9 +233,10 @@ MunitionSystem::MunitionSystem(sim::World& world, const world::Environment& env,
 void MunitionSystem::step(sim::World& world) {
     const double dt = sim::kTickSeconds;
     const sim::Tick now = world.tick();
+    sim::Ecs& ecs = world.ecs();
     expired_.clear();
 
-    world.ecs().each<MunitionBody, world::Kinematics, world::Signature>(
+    ecs.each<MunitionBody, world::Kinematics, world::Signature>(
         [&](sim::Entity e, MunitionBody& b, world::Kinematics& kin, world::Signature& sig) {
             if (b.phase == phase::kDead) {
                 // Kept for one full second so presentation and the scenario
@@ -216,7 +259,20 @@ void MunitionSystem::step(sim::World& world) {
             in.air = env_.air(s.ecef);
             in.wind = env_.wind_ecef(s.ecef);
             in.down = env_.down(s.ecef);
-            in.accel_command = {};  // MunitionGuidance (W09) fills this in
+            // The command the guidance system (weapons.guidance, registered
+            // ahead of this one) wrote this tick; zero without one.
+            const MunitionGuidance* guide =
+                ecs.has<MunitionGuidance>(e) ? &ecs.get<MunitionGuidance>(e) : nullptr;
+            in.accel_command = guide != nullptr ? guide->accel_command : sim::Vec3{};
+            // The g-limit ramp (owner decision, W09): the guidance authority
+            // ramps in after the unlock, scaling the lift limit
+            // (StepInput::g_ramp), never the command. A pure function of the
+            // age and the definition's unlock/ramp timing; 1.0 without a
+            // guidance component, so unguided rounds are unaffected.
+            if (guide != nullptr) {
+                in.g_ramp =
+                    g_ramp_factor(s.age, def.guidance.unlock_time, def.guidance.g_ramp_time);
+            }
 
             const sim::Vec3 velocity_before = s.velocity;
             // "After burnout" for the speed check is the state on entry:

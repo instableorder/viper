@@ -168,6 +168,10 @@ const Field kFields[] = {
     {"support_interval", [](const wp::WeaponParams& w) { return w.guidance.support_interval; }},
     {"inertial_drift", [](const wp::WeaponParams& w) { return w.guidance.inertial_drift; }},
     {"track_noise", [](const wp::WeaponParams& w) { return w.guidance.track_noise; }},
+    {"track_noise_range", [](const wp::WeaponParams& w) { return w.guidance.track_noise_range; }},
+    {"bang_bang", [](const wp::WeaponParams& w) { return static_cast<double>(w.guidance.bang_bang); }},
+    {"laser_dead_band", [](const wp::WeaponParams& w) { return w.guidance.laser_dead_band; }},
+    {"impact_angle_bias", [](const wp::WeaponParams& w) { return w.guidance.impact_angle_bias; }},
     {"field_of_view", [](const wp::WeaponParams& w) { return w.seeker.field_of_view; }},
     {"gimbal_limit", [](const wp::WeaponParams& w) { return w.seeker.gimbal_limit; }},
     {"track_rate_limit", [](const wp::WeaponParams& w) { return w.seeker.track_rate_limit; }},
@@ -289,14 +293,15 @@ void check_scalars(const fs::path& dir) {
 VIPER_TEST("weapons: every scalar key of each shipped weapon.csv equals its loaded field") {
     check_scalars(data_weapons() / "kestrel");
     check_scalars(data_weapons() / "test_round");
+    check_scalars(data_weapons() / "test_missile");
 }
 
 VIPER_TEST("weapons: every scalar key lands in its own field (all values distinct)") {
     // Each scalar gets a value no other key has, so a swapped key fails; the
     // flags are set one at a time, since they can only hold 0 or 1.
     const char* flags[] = {"thrust_vectoring", "gravity_compensation", "target_accel_term",
-                           "radar_filter_without_clutter"};
-    for (int on = 0; on < 4; ++on) {
+                           "radar_filter_without_clutter", "bang_bang"};
+    for (int on = 0; on < 5; ++on) {
         const Scratch s;
         std::string text = "key,value,unit,page,status,basis\n";
         int i = 0;
@@ -308,7 +313,7 @@ VIPER_TEST("weapons: every scalar key lands in its own field (all values distinc
                 v = "10";
             } else {
                 const bool flag = r.key == flags[0] || r.key == flags[1] || r.key == flags[2] ||
-                                  r.key == flags[3];
+                                  r.key == flags[3] || r.key == flags[4];
                 v = flag ? (r.key == flags[on] ? "1" : "0") : std::to_string(1000 + i) + ".25";
             }
             ++i;
@@ -697,7 +702,7 @@ VIPER_TEST("weapons: a failed reload throws naming the path and leaves no stale 
     kept.emplace(data_weapons());
     CHECK(kept.has_value());
     const std::uint64_t good = kept->fingerprint();
-    CHECK(kept->size() == 2);
+    CHECK(kept->size() == 3);  // kestrel, test_missile, test_round
 
     const fs::path bad = fs::temp_directory_path() / "viper_weapons_reload_no_such_dir";
     fs::remove_all(bad);
@@ -752,7 +757,7 @@ VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash 
 // snapshot refusal.
 VIPER_TEST("weapons: the shipped library fingerprint is the pinned cross-platform value") {
     const wp::WeaponLibrary lib(data_weapons());
-    CHECK(lib.fingerprint() == 0xbba21d2090ada2b9ULL);
+    CHECK(lib.fingerprint() == 0xe5b5f192a5117cd1ULL);
 }
 
 VIPER_TEST("weapons: changing any single value changes the fingerprint") {
@@ -799,7 +804,8 @@ VIPER_TEST("weapons: changing any single value changes the fingerprint") {
                         const double v = std::stod(f[1]);
                         const bool flag =
                             key == "thrust_vectoring" || key == "gravity_compensation" ||
-                            key == "target_accel_term" || key == "radar_filter_without_clutter";
+                            key == "target_accel_term" || key == "radar_filter_without_clutter" ||
+                            key == "bang_bang";
                         const double nv = flag                         ? 1.0 - v
                                           : key == "target_categories" ? v + 2.0
                                                                        : v + 0.125;

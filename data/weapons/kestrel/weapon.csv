@@ -25,6 +25,10 @@ target_accel_term,0,,,tuning,invented for Viper
 support_interval,0,s,,tuning,invented for Viper
 inertial_drift,0,m/s,,tuning,invented for Viper
 track_noise,0.002,rad,,tuning,invented for Viper
+track_noise_range,0,m,,tuning,invented for Viper
+bang_bang,0,,,tuning,invented for Viper
+laser_dead_band,0,rad,,tuning,invented for Viper
+impact_angle_bias,0,rad,,tuning,invented for Viper
 seeker,0,infrared,,tuning,invented for Viper
 field_of_view,0.05,rad,,tuning,invented for Viper
 gimbal_limit,0.45,rad,,tuning,invented for Viper

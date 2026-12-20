@@ -36,8 +36,10 @@ Session::Session(sim::World& world, const std::filesystem::path& data, const sim
     : environment(make_environment(world, ground)),
       library(data / "weapons"),
       flight(world, data, environment),
+      guidance(world, environment, library),
       munitions(world, environment, library) {
     flight.arm(world, library, &events, replace);
+    guidance.set_event_sink(&events);
     munitions.set_event_sink(&events);
     // The fingerprint the world's snapshots carry (load_snapshot refuses a
     // different library). A world about to load a snapshot gets the
