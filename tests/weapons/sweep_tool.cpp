@@ -137,6 +137,16 @@ bool expand_axis(const std::string& spec, Kind kind, std::vector<double>& out, s
                 err = "range '" + element + "': lo must not exceed hi";
                 return false;
             }
+            // A length or a speed is a magnitude for this tool: a negative
+            // altitude sits below the site's ground plane and a negative speed
+            // contradicts the level course the geometry fixes, so a negative
+            // endpoint is refused by name. The aspect is an angle — any angle
+            // is a course the geometry can build, negative ones included — so
+            // it is exempt (--help says so).
+            if (kind != Kind::Angle && (lo < 0.0 || hi < 0.0)) {
+                err = "range '" + element + "': lo and hi must not be negative";
+                return false;
+            }
             // Count in double, range-checked before the int cast: (hi - lo) /
             // step can exceed INT_MAX (0:3e9:1) or be NaN (from_chars parses a
             // "nan" endpoint), and narrowing either to int is undefined. The
@@ -161,6 +171,10 @@ bool expand_axis(const std::string& spec, Kind kind, std::vector<double>& out, s
         } else {
             double v = 0.0;
             if (!parse_value(element, kind, v, err)) {
+                return false;
+            }
+            if (kind != Kind::Angle && v < 0.0) {
+                err = "value '" + element + "' must not be negative";
                 return false;
             }
             out.push_back(v);
@@ -210,8 +224,13 @@ straight from launch_zone and are unaffected.
 
 Grid values: a comma-separated list, or a lo:hi:step range (step > 0). A
 length takes m (bare), km, ft or nm; a speed takes m/s (bare) or kt; an angle is
-always degrees (the deg suffix is accepted). Each axis flag may be repeated;
-values accumulate. A flag given nowhere uses its default.
+always degrees (the deg suffix is accepted). Altitudes and speeds are
+magnitudes: a negative altitude or speed is refused by name (a negative altitude
+would sit below the site's ground plane, a negative speed contradicts the level
+course), and --target-range must be positive. The aspect is an angle, so any
+value is accepted — negative or past-180 values are simply other courses the
+geometry builds. Each axis flag may be repeated; values accumulate. A flag given
+nowhere uses its default.
 
 Options:
   --shooter-alt <vals>     shooter altitude AGL, m.       default 3000, 6000, 9000
