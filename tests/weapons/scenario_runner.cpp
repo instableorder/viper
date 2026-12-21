@@ -1689,7 +1689,14 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
             }
         }
         if (any_left) {
-            acmi->sample(static_cast<double>(acmi_last_tick) * sim::kTickSeconds);
+            // W08 final review: if the loop's last processed tick was already
+            // an ACMI sample tick, the in-loop sample above opened it and wrote
+            // the corpse object; skip the extra sample() so the file does not
+            // carry a duplicate #T marker. The removals apply from the current
+            // file position either way.
+            if (acmi_last_tick % kAcmiEveryTicks != 0) {
+                acmi->sample(static_cast<double>(acmi_last_tick) * sim::kTickSeconds);
+            }
             for (const Track& t : tracks) {
                 if (t.done && acmi_seen.contains(t.mun_id.value)) {
                     acmi->remove(t.mun_id.value);
