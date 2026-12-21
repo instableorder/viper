@@ -8,6 +8,7 @@
 // read by hand.
 #include "guidance_test_support.hpp"
 
+#include <viper/session/session.hpp>
 #include <viper/sim/components.hpp>
 #include <viper/sim/presentation.hpp>
 #include <viper/sim/snapshot.hpp>
@@ -518,6 +519,83 @@ VIPER_TEST("fuze: a round never triggers on its launcher, but the burst can hurt
     }
 }
 
+VIPER_TEST(
+    "fuze: a tracked target that dies or vanishes mid-delay ends the delay at the tick's end") {
+    for (int how = 0; how < 2; ++how) {
+        // The delay would run to the cap (0.25 s, 100 ticks); the target is
+        // 5 m abeam and static, so the range is still closing a tick after the
+        // trigger.
+        Fixture f("fz", proximity({{"trigger_radius", "8"}, {"delay_gain", "100"}}));
+        const std::vector<sim::Vec3> path = probe_path(*f.lib, {}, 600.0, 40);
+        FuzeWorld w(*f.lib);
+        const sim::SimId id = w.spawn(0, w.origin(), w.north() * 600.0);
+        const sim::SimId t = w.target(w.origin() + w.north() * 20.0 + w.east() * 5.0);
+        int steps = 0;
+        while (w.fuze_of(id).triggered == 0 && steps < 39) {
+            w.world->step();
+            ++steps;
+        }
+        CHECK(w.fuze_of(id).triggered == 1 && w.fuze_of(id).trigger_target == t);
+        CHECK(w.body(id).phase != wp::phase::kDead);
+        CHECK(w.fuze_of(id).trigger_tick > static_cast<std::uint32_t>(w.world->tick()) + 50);
+        if (how == 0) {
+            w.world->ecs().get<wd::Health>(w.world->ecs().find(t)).dead = 1;  // a wreck
+        } else {
+            w.world->ecs().destroy(w.world->ecs().find(t));  // gone altogether
+        }
+        w.world->step();
+        ++steps;
+        CHECK(w.body(id).phase == wp::phase::kDead);
+        CHECK(w.body(id).end_reason == wp::end_reason::kFuzed);
+        // At the tick's end (the point the round had reached), not at an
+        // interpolated earlier point, and with the Burst event.
+        CHECK(sim::norm(w.pos(id) - path[static_cast<std::size_t>(steps) - 1]) < 1e-6);
+        CHECK(count_kind(w.drain(), sim::EventKind::Burst) == 1);
+    }
+}
+
+VIPER_TEST("fuze: of several candidates in one tick the closest proximity pass triggers") {
+    // Both inside the 8 m radius on the same tick, 1 m and 2 m abeam of the
+    // line; each way round for the creation (SimId) order, so neither "first"
+    // nor "last" can pass for "closest".
+    for (int first_is_closer = 0; first_is_closer < 2; ++first_is_closer) {
+        Fixture f("fz", proximity({{"trigger_radius", "8"}}));
+        FuzeWorld w(*f.lib);
+        const sim::SimId id = w.spawn(0, w.origin(), w.north() * 600.0);
+        const sim::Vec3 ahead = w.origin() + w.north() * 20.0;
+        const sim::SimId a = w.target(ahead + w.east() * (first_is_closer != 0 ? 1.0 : 2.0));
+        const sim::SimId b = w.target(ahead - w.east() * (first_is_closer != 0 ? 2.0 : 1.0));
+        CHECK(w.run_to_death(id, 80) > 0);
+        CHECK(w.fuze_of(id).trigger_target == (first_is_closer != 0 ? a : b));
+    }
+}
+
+VIPER_TEST("fuze: of several direct hits in one tick the earliest along the path is the hit") {
+    Fixture f("fz", proximity({{"trigger_radius", "0"}}));
+    const std::vector<sim::Vec3> path = probe_path(*f.lib, {}, 600.0, 40);
+    FuzeWorld w(*f.lib);
+    const sim::SimId id = w.spawn(0, w.origin(), w.north() * 600.0);
+    // One tick's segment (path[19] to path[20]), a target at 0.7 of it (made
+    // first, so first in SimId order) and one at 0.3: radius 0.1 m, 0.45 m
+    // from the segment's start, so no earlier tick touches either.
+    const sim::Vec3 late = path[19] + (path[20] - path[19]) * 0.7;
+    const sim::Vec3 early = path[19] + (path[20] - path[19]) * 0.3;
+    const sim::SimId y = w.target(late, {}, 0.2);
+    const sim::SimId x = w.target(early, {}, 0.2);
+    CHECK(w.run_to_death(id, 40) == 21);
+    CHECK(w.body(id).end_reason == wp::end_reason::kFuzed);
+    CHECK(sim::norm(w.pos(id) - early) < 0.02);
+    const std::vector<wp::DamageRecord> r = records(w);
+    const wp::DamageRecord* rx = record_for(r, x);
+    const wp::DamageRecord* ry = record_for(r, y);
+    CHECK(rx != nullptr && ry != nullptr);
+    if (rx != nullptr && ry != nullptr) {
+        CHECK(rx->event.direct);
+        CHECK(!ry->event.direct);
+        CHECK(std::abs(ry->event.distance - 0.4 * sim::norm(path[20] - path[19])) < 0.02);
+    }
+}
+
 // --- the damage model ---------------------------------------------------------
 
 VIPER_TEST("fuze: falloff is 1 at the centre, a half at half the radius, 0 at the radius") {
@@ -773,6 +851,85 @@ VIPER_TEST("fuze: a ground burst is at the crossing, above the surface, with its
     }
 }
 
+namespace {
+
+// The last step of an unfuzed bomb's fall: where it started and ended (below
+// the surface), and the fraction of it at which the surface is crossed.
+struct Crossing {
+    sim::Vec3 prev, end;
+    double t = 0.0;
+    int ticks = 0;
+};
+Crossing bomb_crossing(const wp::WeaponLibrary& lib) {
+    FuzeWorld p(lib, false);
+    const sim::SimId id = p.spawn(0, p.site.at(100.0), p.north() * 50.0);
+    Crossing c;
+    c.prev = p.pos(id);
+    for (int i = 1; i <= 4000; ++i) {
+        p.world->step();
+        if (p.body(id).phase == wp::phase::kDead) {
+            c.end = p.pos(id);
+            c.ticks = i;
+            break;
+        }
+        c.prev = p.pos(id);
+    }
+    const double h0 = p.env.height_above_ground(c.prev);
+    const double h1 = p.env.height_above_ground(c.end);
+    CHECK(h0 >= 0.0 && h1 < 0.0);
+    c.t = h0 / (h0 - h1);
+    return c;
+}
+
+}  // namespace
+
+VIPER_TEST("fuze: a direct hit before the ground crossing is the hit, one after it is not") {
+    Fixture f("fz", bomb());
+    const Crossing c = bomb_crossing(*f.lib);
+    CHECK(c.t > 0.2 && c.t < 0.8);
+    for (int ground_first = 0; ground_first < 2; ++ground_first) {
+        // A tiny target (radius 1 cm) on the last segment: above the surface
+        // at half the way to the crossing, or below it, half way on from it.
+        const double at = ground_first != 0 ? c.t + 0.5 * (1.0 - c.t) : 0.5 * c.t;
+        FuzeWorld w(*f.lib);
+        const sim::SimId id = w.spawn(0, w.site.at(100.0), w.north() * 50.0);
+        const sim::Vec3 where = c.prev + (c.end - c.prev) * at;
+        CHECK(sim::norm(where - c.prev) > 0.02);  // no earlier tick is within its radius
+        const sim::SimId t = w.target(where, {}, 0.02, wd::category::kGround, 0, 1000.0);
+        CHECK(w.run_to_death(id, 4000) == c.ticks);
+        CHECK(w.body(id).end_reason == wp::end_reason::kFuzed);
+        const std::vector<sim::PresentationEvent> ev = w.drain();
+        CHECK(count_kind(ev, sim::EventKind::Burst) == 1);
+        const std::vector<wp::DamageRecord> r = records(w);
+        const wp::DamageRecord* rec = record_for(r, t);
+        CHECK(rec != nullptr);
+        if (rec != nullptr) {
+            // Ground first: a ground burst (GroundImpact), the target merely
+            // in the blast. Direct first: no GroundImpact, the target is the hit.
+            CHECK(rec->event.direct == (ground_first == 0));
+            CHECK(count_kind(ev, sim::EventKind::GroundImpact) == (ground_first != 0 ? 1 : 0));
+            if (ground_first == 0) {
+                CHECK(rec->event.distance < 0.02);
+            }
+        }
+    }
+}
+
+VIPER_TEST("fuze: a round deferred to the fuze still times out below the surface") {
+    // The deferral leaves a below-ground armed round to the fuze system. If
+    // that system never steps it (here: there is none), the flight-time limit
+    // must still end it, or it would be immortal.
+    Fixture probe_f("fz", bomb());
+    const int n = bomb_crossing(*probe_f.lib).ticks;
+    const double limit = (static_cast<double>(n) - 0.5) * sim::kTickSeconds;
+    Fixture f("fz", bomb({{"max_flight_time", std::to_string(limit)}}));
+    FuzeWorld w(*f.lib, false);
+    w.munitions->defer_ground_to_fuze();
+    const sim::SimId id = w.spawn(0, w.site.at(100.0), w.north() * 50.0);
+    CHECK(w.run_to_death(id, 4000) == n);  // ended on the step that crossed it
+    CHECK(w.body(id).end_reason == wp::end_reason::kTimeout);
+}
+
 VIPER_TEST("fuze: a round that is not armed at the ground is a dud there") {
     Fixture f("fz", bomb({{"arm_distance", "1e6"}}));
     FuzeWorld w(*f.lib);
@@ -996,4 +1153,42 @@ VIPER_TEST("fuze: the damage ring keeps the newest events and reads them oldest 
     CHECK(log.at(wp::kDamageRingSize - 1).tick == wp::kDamageRingSize + 5);
     CHECK(log.at(3).event.target.value == 9);
     CHECK(log.at(3).event.munition.value == 109);
+}
+
+// --- the session ---------------------------------------------------------------
+
+// The fuze recovers start-of-tick positions from end-of-tick ones, so it must
+// step after everything that moves the entities it tests, and after the
+// dynamics it takes the ground contact from. World::step runs a rate group's
+// systems in registration order and the Session's member order is the
+// registration order: a reordered member would cost a tick of lag silently
+// (the same guard as test_guidance's for weapons.guidance).
+VIPER_TEST("fuze: session — weapons.fuze runs after weapons.dynamics and vehicles.step") {
+    sim::World world(11);
+    session::Session session(world, data_dir(), nullptr);
+    const auto& systems = world.systems(sim::RateGroup::Physics);
+    std::size_t fuze_at = systems.size();
+    std::size_t dynamics_at = systems.size();
+    std::size_t vehicles_at = systems.size();
+    std::size_t flight_at = systems.size();
+    for (std::size_t i = 0; i < systems.size(); ++i) {
+        if (systems[i].name == "weapons.fuze") {
+            fuze_at = i;
+        } else if (systems[i].name == "weapons.dynamics") {
+            dynamics_at = i;
+        } else if (systems[i].name == "vehicles.step") {
+            vehicles_at = i;
+        } else if (systems[i].name == "flight.environment") {
+            flight_at = i;
+        }
+    }
+    CHECK(fuze_at != systems.size());
+    CHECK(dynamics_at != systems.size());
+    CHECK(vehicles_at != systems.size());
+    CHECK(flight_at != systems.size());
+    CHECK(dynamics_at < fuze_at);
+    CHECK(vehicles_at < fuze_at);
+    CHECK(flight_at < fuze_at);
+    // Exactly once, and nothing registered after it moves entities: it is last.
+    CHECK(fuze_at + 1 == systems.size());
 }

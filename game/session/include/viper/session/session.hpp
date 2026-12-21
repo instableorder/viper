@@ -14,7 +14,12 @@
 // reads like that data flow. The guidance system (W09) comes between the
 // seekers and the munitions: weapons.guidance runs before weapons.dynamics,
 // so the command it writes is the one the dynamics system reads in the same
-// tick. Later modules (targets, sites) are added here, in the order that keeps
+// tick. The fuze system (W11) is last: weapons.fuze runs after weapons.dynamics
+// (it finishes the ground contact the dynamics defers to it) and after the
+// movers of everything it tests (the flight; later the drones and sites), since
+// it recovers each entity's start-of-tick position from its end-of-tick one
+// and a mover that stepped after it would be a tick behind. Later modules
+// (targets, sites) are added BEFORE the fuze member, in the order that keeps
 // seekers reading the positions of the previous tick and munitions stepping
 // after their targets.
 //
@@ -102,8 +107,10 @@ struct Session {
     weapons::SeekerSystem seekers;      // before guidance: seekers write, guidance reads
     weapons::GuidanceSystem guidance;   // before munitions: weapons.guidance first
     weapons::MunitionSystem munitions;  // after flight: see the order above
-    weapons::FuzeSystem fuze;           // after munitions (and after whatever moves candidates)
-    // targets and sites are added here, as they are built
+    // Targets and sites (movers of anything the fuze tests) are added ABOVE
+    // the fuze, as they are built: the fuze must stay the last mover-reading
+    // system of the Physics group (test_fuze checks the order).
+    weapons::FuzeSystem fuze;  // after munitions and after whatever moves the candidates
 
 private:
     std::uint64_t dropped_logged_ = 0;
