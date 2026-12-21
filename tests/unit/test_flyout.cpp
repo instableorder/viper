@@ -88,6 +88,39 @@ wp::LaunchState launch_at(const Site& site, double height, const sim::Vec3& forw
     return ls;
 }
 
+// The live reference's interpolated ground crossing (owner ruling W3). Fly
+// the round to death, keeping the last two samples: the one before the death
+// tick (above the surface — the round dies the first tick it goes below) and
+// the death state (below it, by up to one step's travel). Interpolate the
+// crossing the same way fly_out does — linear between the two samples
+// straddling height zero — so the acceptance compares crossing to crossing,
+// not the predictor's interpolated crossing against the live raw end state
+// (which sits below the surface and would make the comparison a draw from
+// [0, one step's travel] — the W3 review's step-phase luck).
+sim::Vec3 live_ground_crossing(GuideWorld& w, sim::SimId id, double max_s) {
+    sim::Vec3 last_above{};
+    sim::Vec3 last_below{};
+    bool have_above = false;
+    const sim::Tick end = w.world->tick() + static_cast<sim::Tick>(max_s * sim::kBaseRateHz);
+    while (w.world->tick() < end) {
+        w.world->step();
+        const sim::Vec3 p = w.body(id).s.ecef;
+        if (w.body(id).phase == wp::phase::kDead) {
+            last_below = p;
+            break;
+        }
+        last_above = p;
+        have_above = true;
+    }
+    CHECK(have_above);  // the round died within max_s
+    CHECK(w.body(id).end_reason == wp::end_reason::kGround);
+    const double h0 = w.env.height_above_ground(last_above);
+    const double h1 = w.env.height_above_ground(last_below);
+    const double denom = h0 - h1;  // strictly positive: h0 >= 0 > h1
+    const double t = denom > 0.0 ? h0 / denom : 0.0;
+    return last_above + (last_below - last_above) * t;
+}
+
 }  // namespace
 
 // --- the plan's acceptance: trajectory reproduction ---------------------------
@@ -96,21 +129,23 @@ VIPER_TEST(
     "fly-out: an unguided test_round reproduces the live trajectory to 1 mm at the live step") {
     // The live stack flies the round to ground impact (the munition-system
     // harness: spawn_munition + MunitionSystem over the flat plane, no fuze
-    // system behind it, so the dynamics system owns the ground end).
+    // system behind it, so the dynamics system owns the ground end). The
+    // reference is the live trajectory's INTERPOLATED crossing (owner ruling
+    // W3): at the live step fly_out and the live stack are the same
+    // arithmetic, so their last two samples straddling the ground are
+    // bit-identical and the interpolated crossings coincide exactly.
     GuideWorld w(library());
     const std::uint16_t type = type_of(library(), "test_round");
     const wp::LaunchState ls = launch_at(w.site, 2000.0, w.site.ned.east, 300.0);
     const sim::SimId id = w.world->ecs().sim_id(wp::spawn_munition(*w.world, library(), type, ls));
-    CHECK(w.run_to_death(id, 120.0));
-    CHECK(w.body(id).end_reason == wp::end_reason::kGround);
-    const sim::Vec3 live = w.body(id).s.ecef;
+    const sim::Vec3 live = live_ground_crossing(w, id, 120.0);
 
     // The predictor at the live step: the same dynamics, the same inputs,
     // the same end conditions — the same arithmetic, step for step.
     const wp::FlyoutResult fine =
         wp::fly_out(library()[type], w.env, ls, wp::FlyoutTarget{}, sim::kTickSeconds, 40000);
     CHECK(sim::norm(fine.impact_ecef - live) <= 1e-3);  // the plan's 1 mm at impact
-    CHECK(w.env.height_above_ground(fine.impact_ecef) < 0.0);
+    CHECK(std::abs(w.env.height_above_ground(fine.impact_ecef)) < 1.0);  // at the surface
     // GuidanceKind::None: no engagement — the flight state is the end state.
     CHECK(!fine.reaches);
     CHECK(std::isnan(fine.miss) && std::isnan(fine.closing));
@@ -121,16 +156,20 @@ VIPER_TEST(
 VIPER_TEST("fly-out: dt 0.02 reproduces a 10 km fall to within 5 m") {
     // The plan's coarse-step acceptance: a 10 km fall (the regression's
     // round 2: ~53.6 s to impact), predicted at the cue step of 0.02 s.
+    // Crossing to crossing (owner ruling W3): the residual is the true
+    // discrete-lag effect of the 0.02 s step against the live 0.0025 s step
+    // (the ~1 % small-command response difference of W05), not where the
+    // 0.02 s grid happens to straddle the ground — that draw is now
+    // interpolated away on both sides.
     GuideWorld w(library());
     const std::uint16_t type = type_of(library(), "test_round");
     const wp::LaunchState ls = launch_at(w.site, 10000.0, w.site.ned.east, 300.0);
     const sim::SimId id = w.world->ecs().sim_id(wp::spawn_munition(*w.world, library(), type, ls));
-    CHECK(w.run_to_death(id, 120.0));
-    CHECK(w.body(id).end_reason == wp::end_reason::kGround);
+    const sim::Vec3 live = live_ground_crossing(w, id, 120.0);
 
     const wp::FlyoutResult coarse =
         wp::fly_out(library()[type], w.env, ls, wp::FlyoutTarget{}, 0.02, 8000);
-    const double err = sim::norm(coarse.impact_ecef - w.body(id).s.ecef);
+    const double err = sim::norm(coarse.impact_ecef - live);
     CHECK(err <= 5.0);  // the plan's 5 m over the 10 km fall
     CHECK(coarse.time > 30.0 && coarse.time < 80.0);
 }
@@ -184,9 +223,10 @@ VIPER_TEST("fly-out: impact_point fills the ground crossing for an unguided roun
     const wp::LaunchState ls = launch_at(w.site, 2000.0, w.site.ned.east, 300.0);
     const sim::Vec3 p = wp::impact_point(library()[type], w.env, ls);
     const wp::FlyoutResult r = wp::fly_out(library()[type], w.env, ls, wp::FlyoutTarget{});
-    CHECK(p == r.impact_ecef);                            // it IS fly_out with no target
-    CHECK(w.env.height_above_ground(p) < 0.0);            // at or below the surface ...
-    CHECK(w.env.height_above_ground(p) > -100.0);         // ... within a step's travel of it
+    CHECK(p == r.impact_ecef);  // it IS fly_out with no target
+    // The interpolated crossing (owner ruling W3): at the surface, not the
+    // end state below it.
+    CHECK(std::abs(w.env.height_above_ground(p)) < 1.0);
     CHECK(sim::dot(p - ls.ecef, w.site.ned.east) > 0.0);  // downrange of the release
     CHECK(!r.reaches);
     CHECK(std::isnan(r.miss) && std::isnan(r.closing));  // no engagement: not applicable
@@ -216,10 +256,8 @@ VIPER_TEST("fly-out: ProNav on a straight target reaches with a sane miss, at bo
     CHECK(fine.g_available > 0.0);  // the ramped lift limit, read from step_body
     CHECK(fine.time > 0.0 && fine.time < 60.0);
     CHECK(fine.speed > 50.0);  // it arrived with speed to spare
-    // The closing at the recorded closest approach: the range rate at that
-    // sample. A convergence onto a point is a pass-through, and the discrete
-    // minimum can land on the pass sample, where the range rate is the full
-    // speed (measured ~162 m/s at a 0.14 m miss) — what must hold is that
+    // The closing at the recorded closest approach: the range rate at the
+    // segment minimum (C1) — ~0 at a true minimum, and what must hold is that
     // the field is a finite number, never a NaN or an infinity.
     CHECK(std::isfinite(fine.closing));
 
@@ -258,14 +296,15 @@ VIPER_TEST("fly-out: the g-limit ramp is wired from the definition's timing (vs 
     wp::LaunchState ls = launch_at(w.site, 400.0, forward, 300.0);
     ls.target = w.world->ecs().sim_id(target);
     const sim::SimId id = w.world->ecs().sim_id(wp::spawn_munition(*w.world, *f.lib, type, ls));
-    CHECK(w.run_to_death(id, 30.0));
-    CHECK(w.body(id).end_reason == wp::end_reason::kGround);
+    // Crossing to crossing (owner ruling W3): the predictor's interpolated
+    // crossing against the live trajectory's interpolated crossing.
+    const sim::Vec3 live = live_ground_crossing(w, id, 30.0);
 
     wp::FlyoutTarget tgt;
     tgt.ecef = tk.ecef;
     const wp::FlyoutResult fine =
         wp::fly_out(def, w.env, ls, tgt, sim::kTickSeconds, 800);  // 2 s: past the ground
-    const double err = sim::norm(fine.impact_ecef - w.body(id).s.ecef);
+    const double err = sim::norm(fine.impact_ecef - live);
     CHECK(err < 1.0);  // measured ~0.1 m: the seeker hold is the only difference
 
     // The teeth: the same flight with the ramp time zeroed (full limit at

@@ -189,8 +189,17 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
         }
     }
 
+    // The position before the last step and how the flight ended: a flight
+    // that ended on ground contact reports the interpolated surface crossing
+    // (owner ruling W3), which needs the sample before the ending one. A
+    // flight that timed out, went slow or ran out of steps has no crossing to
+    // interpolate: its end state stands.
+    sim::Vec3 prev_ecef = s.ecef;
+    bool ended_on_ground = false;
+
     for (int step = 0; step < max_steps; ++step) {
         const sim::Vec3 down = env.down(s.ecef);
+        prev_ecef = s.ecef;
 
         // The ideal command for this step: the weapon's own law on the true
         // geometry, gated by the unlock exactly as the live phase machine
@@ -318,11 +327,36 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
         const bool below = env.height_above_ground(s.ecef) < 0.0;
         if (below || s.age > def.limits.max_flight_time ||
             (!below && coasting_on_entry && s.speed < def.limits.min_speed)) {
+            ended_on_ground = below;
             break;
         }
     }
 
     out.impact_ecef = s.ecef;
+    // A flight that ended on ground contact reports the INTERPOLATED surface
+    // crossing, not the end state: the end state is below the surface by up
+    // to one step's travel (the round arrives at 250-330 m/s: up to ~6.5 m
+    // at the 0.02 s cue step), and a cue that read it would carry a mean
+    // ~3 m long bias at that step (owner ruling W3, review W3). Linear
+    // between the last two samples straddling height zero — the same
+    // crossing the live fuze interpolates for an armed round's ground burst
+    // (munition_system.cpp defers the ground to the fuze, which walks the
+    // segment back to the surface). Airborne terminations (timeout, slow,
+    // steps) keep the end state: there is no crossing to interpolate.
+    if (ended_on_ground) {
+        const double h0 = env.height_above_ground(prev_ecef);
+        const double h1 = env.height_above_ground(s.ecef);
+        if (h0 >= 0.0) {
+            // The fraction along prev..end where the height estimate crosses
+            // zero. The denominator is strictly positive (h0 >= 0 > h1); the
+            // floor is the convention, and it only bites on a degenerate pair.
+            const double denom = h0 - h1;
+            const double frac = denom > 0.0 ? h0 / denom : 0.0;
+            out.impact_ecef = prev_ecef + (s.ecef - prev_ecef) * frac;
+        }
+        // h0 < 0: the flight started (or sat) below the surface — there is no
+        // crossing between the last two samples; the end state stands.
+    }
     if (guided) {
         // reaches — the sanctioned P1 definition: closest approach within the
         // fuze trigger radius AND the speed at it at least min_speed. The

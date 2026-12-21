@@ -161,11 +161,16 @@ struct FlyoutTarget {
 // GuidanceKind::None there is no engagement: reaches is false, miss and
 // closing are NaN, and time, speed, mach and g_available are the state at the
 // END of the flight (time is the time of fall — what W14's release cue
-// reads). impact_ecef is where the predicted flight ENDED: the ground
-// crossing for a round that landed (the position at the ending step, below
-// the surface by up to one step's travel, exactly as the live dynamics leave
-// it), the last position for a round that timed out, went slow or ran out of
-// steps.
+// reads). impact_ecef is where the predicted flight ENDED: for a round that
+// ended on ground contact, the INTERPOLATED surface crossing — linear between
+// the last two samples straddling height zero (owner ruling W3): the end
+// state is below the surface by up to one step's travel (up to ~6.5 m at the
+// 0.02 s cue step), and a cue that read it would carry a mean ~3 m long bias
+// at that step; the crossing is the same interpolation the live fuze makes
+// for an armed round's ground burst. For a round that timed out, went slow or
+// ran out of steps, the last position (no crossing to interpolate); a flight
+// that started below the surface has no crossing either — the end state
+// stands.
 struct FlyoutResult {
     bool reaches = false;
     double time = 0.0;
