@@ -56,8 +56,15 @@ A script is `;`-separated legs on the target drone:
     until bearing <deg>       ... until the threat bears that wide (a munition
     until range <dist>        ... is within that range of the drone)
 
-A leg without `for`/`until` flies until the script ends (the drone's default).
-`on range <dist>` before a turn clause is the same as `until range <dist>`.
+A leg without `for`/`until` ends at once: the drone then *holds* — wings
+level, 1 g, the previous throttle — until the next leg or a trigger fires.
+For `straight` the observable result coincides (holding is straight), but
+`turn 3g left` with no duration is skipped immediately, not flown forever —
+give a turn a `for` or an `until`.
+
+`on range <dist>` starts the leg when a munition comes within `dist`;
+`until range <dist>` ends it when the threat is within `dist`. They are
+opposite clauses — a trigger and an end condition — not the same thing.
 These are the runtime leg-end conditions the W08 drone extension added
 (`Drone::kVersion` 2); the physics is unchanged.
 
