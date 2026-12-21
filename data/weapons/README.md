@@ -87,6 +87,7 @@ ascending, as `data/fm` tables.
 `radar_multipath_height`, `decoy_resistance`, `rise_gate`,
 `separation_gate`, `target_categories`, `arm_time`, `arm_distance`,
 `trigger_radius`, `delay_gain`, `damage_radius`, `damage_at_centre`,
+`falloff_shape`, `damage_scatter`,
 `hardness_factor_0..3`, `category_factor_0..3`, `max_flight_time`,
 `min_speed`, `self_destruct_after_loss`, `max_off_boresight`,
 `eject_speed`, plus the five kind selectors below.
@@ -124,6 +125,15 @@ acquires does not self-destruct until it goes ballistic (seeker `Off`
 with no aim point, or `Memory` past `memory_time`), so the limit counts
 from the loss, not from launch. A value of 0 therefore means "self-destruct
 as soon as it goes ballistic" — not "at launch".
+
+`falloff_shape` (W11) is the exponent of the blast's falloff: the damage at
+distance d is `damage_at_centre * (1 - d / damage_radius)^falloff_shape`, so 1
+is linear and a larger value drops faster; it must be above 0 (the shipped
+default is 1). `damage_scatter` is the half-width s of the random factor in
+`[1 - s, 1 + s]` the fuze multiplies each damage event by, drawn from the
+munition's own random stream; it must be from 0 to 1, and the shipped default
+0 draws nothing (the only random number in the outcome, and it never changes
+whether guidance succeeded).
 
 `hardness_factor_i` multiplies the damage against a target of hardness
 class i (0 soft, 1 medium, 2 hard, 3 very hard); `category_factor_i`

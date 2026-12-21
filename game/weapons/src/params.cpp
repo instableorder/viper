@@ -276,6 +276,14 @@ WeaponParams load_weapon_params(const fs::path& dir) {
     f.delay_gain = s.num("delay_gain");
     f.damage_radius = s.num("damage_radius");
     f.damage_at_centre = s.num("damage_at_centre");
+    f.falloff_shape = s.num("falloff_shape");
+    if (f.falloff_shape <= 0.0) {
+        fail(dir / "weapon.csv", "falloff_shape", "must be above 0");
+    }
+    f.damage_scatter = s.num("damage_scatter");
+    if (f.damage_scatter < 0.0 || f.damage_scatter > 1.0) {
+        fail(dir / "weapon.csv", "damage_scatter", "must be from 0 to 1");
+    }
     for (std::size_t i = 0; i < 4; ++i) {
         f.hardness_factor[i] = s.num("hardness_factor_" + std::to_string(i));
     }

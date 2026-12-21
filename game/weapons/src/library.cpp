@@ -122,8 +122,9 @@ std::uint64_t fingerprint_of(const WeaponParams& w) noexcept {
 
     const Fuze& f = w.fuze;
     h.add(static_cast<std::uint8_t>(f.kind));
-    for (const double v : {f.arm_time, f.arm_distance, f.trigger_radius, f.delay_gain,
-                           f.damage_radius, f.damage_at_centre}) {
+    for (const double v :
+         {f.arm_time, f.arm_distance, f.trigger_radius, f.delay_gain, f.damage_radius,
+          f.damage_at_centre, f.falloff_shape, f.damage_scatter}) {
         h.add(v);
     }
     add(h, f.hardness_factor);
