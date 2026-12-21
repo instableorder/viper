@@ -2,12 +2,12 @@
 // flight, at 100 Hz. See seeker.hpp.
 #include <viper/core/dmath.hpp>
 #include <viper/core/profile.hpp>
+#include <viper/sensors/infrared.hpp>
 #include <viper/sim/tick.hpp>
 #include <viper/weapons/body.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/weapons/seeker.hpp>
-#include <viper/world/aspect.hpp>
 #include <viper/world/components.hpp>
 
 #include <algorithm>
@@ -28,31 +28,18 @@ constexpr double kMinLos = 1e-9;
 constexpr double kMinRange = 1e-6;  // m: below this there is no direction
 
 // A source the seeker may see, snapshotted at the start of the step. The
-// Signature is copied (not pointed at): the snapshot is taken before any
-// munition is processed, and copying keeps it valid for the whole step
-// whatever the ECS does with its chunks afterwards.
+// Signature and Kinematics are copied (not pointed at): the snapshot is taken
+// before any munition is processed, and copying keeps it valid for the whole
+// step whatever the ECS does with its chunks afterwards. The full Kinematics
+// is carried, not just the pose: sensors::ir_signal takes the source's
+// Kinematics (W10b P1 reads its position and attitude; the velocity is there
+// for the later parts, e.g. the closing rate of a re-acquisition).
 struct Candidate {
     sim::Entity entity{};
     sim::SimId id{};
-    sim::Vec3 pos{};
-    sim::Quat attitude{};
+    world::Kinematics kin{};
     world::Signature sig{};
 };
-
-// The basic IR signal (plan step 2): heat x aspect blend / range^2, the simple
-// form of sensors::ir_signal — no atmospheric loss, no skin heating, no
-// clutter. The aspect blend is the same world::aspect_weights x world::blend
-// ir_signal uses (rear hot, front weak, linear in angle), so the tail aspect
-// locks further than the nose aspect as the plan's acceptance table wants.
-// The 1 m floor keeps the 1/r^2 division finite, as ir_signal's does; the
-// real range still sets the direction. Pure.
-double basic_ir_signal(double range, const sim::Vec3& dir, const sim::Quat& attitude,
-                       const world::Signature& sig) noexcept {
-    const auto w = world::aspect_weights(dir, attitude);
-    const double emitted = sig.heat * world::blend(sig.heat_aspect, w);
-    const double r = std::max(range, 1.0);
-    return emitted / (r * r);
-}
 
 // Which gate a candidate fails, or kOk when it is lockable. The gates live
 // in one place (the review's W7: Search and Track used to run them inline,
@@ -92,11 +79,12 @@ struct Evaluation {
     double signal = 0.0;  // the candidate's IR signal at its real range
 };
 
-Evaluation evaluate_candidate(const Candidate& c, const sim::Vec3& origin, const sim::Vec3& head,
-                              double fov, double sensitivity, const world::Environment& env,
-                              bool want_cause) noexcept {
+Evaluation evaluate_candidate(const Candidate& c, const world::Kinematics& sensor,
+                              const sim::Vec3& head, double fov, const sensors::IrParams& ir,
+                              const world::Environment& env, bool want_cause) {
     Evaluation ev{};
-    const sim::Vec3 rel = c.pos - origin;
+    const sim::Vec3& origin = sensor.ecef;
+    const sim::Vec3 rel = c.kin.ecef - origin;
     const double range = sim::norm(rel);
     if (!(range > kMinRange)) {
         ev.result = gate::kSignal;  // co-located: no direction, no signal
@@ -106,11 +94,15 @@ Evaluation evaluate_candidate(const Candidate& c, const sim::Vec3& origin, const
     double ccos = sim::dot(head, ev.dir);
     ccos = ccos < -1.0 ? -1.0 : (ccos > 1.0 ? 1.0 : ccos);
     const bool in_fov = core::dm::acos(ccos) <= fov;
-    ev.signal = basic_ir_signal(range, ev.dir, c.attitude, c.sig);
-    const bool lockable = ev.signal > sensitivity;
+    // W02's full signal: atmospheric loss and skin heating on top of the heat
+    // x aspect blend / range^2 (rear hot, front weak, so the tail aspect locks
+    // further than the nose aspect). It is zero without line of sight, which
+    // the terrain gate below still tells apart from "too weak" for the cause.
+    ev.signal = sensors::ir_signal(env, ir, sensor, c.kin, c.sig);
+    const bool lockable = ev.signal > ir.sensitivity;
     if (want_cause) {
         // Track: the recorded cause order — terrain, then FOV, then signal.
-        if (!env.line_of_sight(origin, c.pos)) {
+        if (!env.line_of_sight(origin, c.kin.ecef)) {
             ev.result = gate::kMasked;
             return ev;
         }
@@ -134,7 +126,7 @@ Evaluation evaluate_candidate(const Candidate& c, const sim::Vec3& origin, const
         ev.result = gate::kSignal;
         return ev;
     }
-    if (!env.line_of_sight(origin, c.pos)) {
+    if (!env.line_of_sight(origin, c.kin.ecef)) {
         ev.result = gate::kMasked;
         return ev;
     }
@@ -234,6 +226,12 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
               MunitionSeeker& sk, const WeaponDefinition& def,
               const std::vector<Candidate>& candidates, sim::Tick now, double dt) {
     const sim::Vec3 origin = b.s.ecef;
+    // The munition as ir_signal's sensor: only the position is read there, the
+    // velocity rides along for sensors::look (W10b P1 part b). The attitude is
+    // left identity — the head's direction is the `head` axis, not the body.
+    world::Kinematics sensor{};
+    sensor.ecef = b.s.ecef;
+    sensor.velocity = b.s.velocity;
     // The body axis: the Search head (owner decision, W10 P1, below) and the
     // gimbal limit's reference (W05). Zero when the round has no velocity, in
     // which case there is no body axis to measure from and the clamp is
@@ -324,7 +322,7 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
             return;
         }
         const Evaluation ev =
-            evaluate_candidate(*tc, origin, head, fov, sensitivity, env, /*want_cause=*/true);
+            evaluate_candidate(*tc, sensor, head, fov, def.seeker.ir, env, /*want_cause=*/true);
         if (ev.result == gate::kFov) {
             lose(sk, loss_cause::kFov, now);
             return;
@@ -369,7 +367,7 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
                 continue;
             }
             const Evaluation ev =
-                evaluate_candidate(c, origin, head, fov, sensitivity, env, /*want_cause=*/false);
+                evaluate_candidate(c, sensor, head, fov, def.seeker.ir, env, /*want_cause=*/false);
             if (ev.result == gate::kOk && (!found || ev.signal > best_signal)) {
                 found = true;
                 best_signal = ev.signal;
@@ -381,7 +379,7 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
             return;
         }
         const Candidate& c = candidates[best];
-        const sim::Vec3 rel = c.pos - origin;
+        const sim::Vec3 rel = c.kin.ecef - origin;
         const double range = sim::norm(rel);
         want = rel * (1.0 / range);
         signal = best_signal;
@@ -501,7 +499,7 @@ void SeekerSystem::step(sim::World& world) {
                                                             const world::Kinematics* kins) {
         for (std::uint32_t i = 0; i < n; ++i) {
             candidates.push_back(
-                Candidate{es[i], ecs.sim_id(es[i]), kins[i].ecef, kins[i].attitude, sigs[i]});
+                Candidate{es[i], ecs.sim_id(es[i]), kins[i], sigs[i]});
         }
     });
 
