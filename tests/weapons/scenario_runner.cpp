@@ -731,7 +731,7 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                     err.message = "bad date \"" + std::string(tok[1]) + "\"";
                     ok = false;
                 } else {
-                    sc.epoch_days = *days;
+                    sc.epoch_days = days;
                 }
             }
         } else if (head == "shooter") {
