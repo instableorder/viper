@@ -883,86 +883,113 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                 ExpectSpec e;
                 e.line = no;
                 e.outcome_hit = tok[1] == "hit";
+                // The "reason" and "margin" lists are '|'/","-separated;
+                // spaces around a separator are allowed ("reason energy |
+                // ground" is "reason energy|ground", review 137), so each
+                // list runs to the next clause keyword or the end of the
+                // line, and a token may glue words to separators. A
+                // separator must have a word on each side.
                 std::size_t i = 2;
                 while (ok && i < tok.size()) {
-                    if (tok[i] == "reason") {
-                        if (i + 1 >= tok.size()) {
-                            err.message = "expect: \"reason\" needs a list";
+                    if (tok[i] == "reason" || tok[i] == "margin") {
+                        const bool is_reason = tok[i] == "reason";
+                        std::vector<std::string_view> pieces;
+                        std::size_t j = i + 1;
+                        while (j < tok.size() && tok[j] != "reason" && tok[j] != "margin") {
+                            pieces.push_back(tok[j++]);
+                        }
+                        if (pieces.empty()) {
+                            err.message = is_reason ? "expect: \"reason\" needs a list"
+                                                    : "expect: \"margin\" needs clauses";
                             ok = false;
                             break;
                         }
-                        std::string_view list = tok[i + 1];
-                        std::size_t pos = 0;
-                        while (pos <= list.size()) {
-                            const std::size_t bar = list.find('|', pos);
-                            std::string_view word = list.substr(pos, bar == std::string_view::npos
-                                                                         ? std::string_view::npos
-                                                                         : bar - pos);
-                            if (word.empty()) {
-                                err.message = "expect: empty reason in the list";
-                                ok = false;
+                        // expecting_separator: the last thing seen was a
+                        // word, so a second word without a separator is a
+                        // missing '|' or ','.
+                        bool expecting_separator = false;
+                        for (const std::string_view piece : pieces) {
+                            std::size_t p = 0;
+                            while (true) {
+                                if (p < piece.size() && (piece[p] == '|' || piece[p] == ',')) {
+                                    if (!expecting_separator) {
+                                        err.message = is_reason ? "expect: empty reason in the list"
+                                                                : "expect: empty margin clause";
+                                        ok = false;
+                                        break;
+                                    }
+                                    expecting_separator = false;
+                                    ++p;
+                                    continue;
+                                }
+                                if (p >= piece.size()) {
+                                    break;  // the piece ended (maybe on a separator)
+                                }
+                                if (expecting_separator) {
+                                    err.message = is_reason
+                                                      ? "expect: reasons are '|'-separated"
+                                                      : "expect: margin clauses are ','-separated";
+                                    ok = false;
+                                    break;
+                                }
+                                const std::size_t sep =
+                                    is_reason ? piece.find('|', p) : piece.find(',', p);
+                                if (is_reason) {
+                                    e.reasons.emplace_back(piece.substr(
+                                        p, sep == std::string_view::npos ? std::string_view::npos
+                                                                         : sep - p));
+                                } else {
+                                    // miss<op><value>: op is >, >=, < or <=.
+                                    MarginSpec m;
+                                    std::string_view body = piece.substr(
+                                        p, sep == std::string_view::npos ? std::string_view::npos
+                                                                         : sep - p);
+                                    if (!body.starts_with("miss")) {
+                                        err.message = "expect: margin clauses are miss<...>";
+                                        ok = false;
+                                        break;
+                                    }
+                                    body.remove_prefix(4);
+                                    if (body.starts_with(">=")) {
+                                        m.greater = true;
+                                        body.remove_prefix(2);
+                                    } else if (body.starts_with("<=")) {
+                                        m.greater = false;
+                                        body.remove_prefix(2);
+                                    } else if (body.starts_with('>')) {
+                                        m.greater = true;
+                                        body.remove_prefix(1);
+                                    } else if (body.starts_with('<')) {
+                                        m.greater = false;
+                                        body.remove_prefix(1);
+                                    } else {
+                                        err.message = "expect: margin needs > or <";
+                                        ok = false;
+                                        break;
+                                    }
+                                    double v = 0.0;
+                                    if (!parse_length(body, v) || v < 0.0) {
+                                        err.message = "expect: bad margin value";
+                                        ok = false;
+                                        break;
+                                    }
+                                    m.value_m = v;
+                                    e.margins.push_back(m);
+                                }
+                                expecting_separator = true;
+                                p = sep == std::string_view::npos ? piece.size() : sep;
+                            }
+                            if (!ok) {
                                 break;
                             }
-                            e.reasons.emplace_back(word);
-                            if (bar == std::string_view::npos) {
-                                break;
-                            }
-                            pos = bar + 1;
                         }
-                        i += 2;
-                    } else if (tok[i] == "margin") {
-                        if (i + 1 >= tok.size()) {
-                            err.message = "expect: \"margin\" needs clauses";
+                        if (ok && !expecting_separator) {
+                            // The list ended on a separator: nothing after it.
+                            err.message = is_reason ? "expect: empty reason in the list"
+                                                    : "expect: empty margin clause";
                             ok = false;
-                            break;
                         }
-                        std::string_view list = tok[i + 1];
-                        std::size_t pos = 0;
-                        while (pos <= list.size()) {
-                            const std::size_t comma = list.find(',', pos);
-                            std::string_view clause = list.substr(
-                                pos, comma == std::string_view::npos ? std::string_view::npos
-                                                                     : comma - pos);
-                            // miss<op><value>: op is >, >=, < or <=.
-                            MarginSpec m;
-                            std::string_view body = clause;
-                            if (!body.starts_with("miss")) {
-                                err.message = "expect: margin clauses are miss<...>";
-                                ok = false;
-                                break;
-                            }
-                            body.remove_prefix(4);
-                            if (body.starts_with(">=")) {
-                                m.greater = true;
-                                body.remove_prefix(2);
-                            } else if (body.starts_with("<=")) {
-                                m.greater = false;
-                                body.remove_prefix(2);
-                            } else if (body.starts_with('>')) {
-                                m.greater = true;
-                                body.remove_prefix(1);
-                            } else if (body.starts_with('<')) {
-                                m.greater = false;
-                                body.remove_prefix(1);
-                            } else {
-                                err.message = "expect: margin needs > or <";
-                                ok = false;
-                                break;
-                            }
-                            double v = 0.0;
-                            if (!parse_length(body, v) || v < 0.0) {
-                                err.message = "expect: bad margin value";
-                                ok = false;
-                                break;
-                            }
-                            m.value_m = v;
-                            e.margins.push_back(m);
-                            if (comma == std::string_view::npos) {
-                                break;
-                            }
-                            pos = comma + 1;
-                        }
-                        i += 2;
+                        i = j;
                     } else {
                         err.message = "expect: \"reason\" or \"margin\" clauses only";
                         ok = false;
