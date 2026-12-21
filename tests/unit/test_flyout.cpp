@@ -566,6 +566,49 @@ VIPER_TEST("fly-out: MidcourseThenProNav lofts to the target and arrives faster 
 }
 
 VIPER_TEST(
+    "fly-out: at 10 km the loft is what lets test_missile reach — the direct "
+    "guide cannot (inverted-gate kill)") {
+    // Review 129 asked for a longer-range loft contrast: the 5 km test above
+    // reaches under both laws with a 0.6% timing margin. This is that contrast
+    // at 10 km — well above the 4000 m loft gate — where the outcome itself
+    // changes: the shipped midcourse+loft round reaches a stationary target and
+    // the loft-zeroed copy (no positive climb, ProNav from unlock) cannot.
+    //
+    // Latch-aware (N1): the handover latches at the gate. A round launched
+    // above the gate flies midcourse+loft until it crosses the gate, then
+    // ProNav for the rest of the flight. Under an INVERTED gate — the
+    // greater-than to less-or-equal mutation this test exists to kill — the
+    // handover condition `range > onset` becomes `range <= onset`, false at the
+    // launch range (10 km > the 4 km gate), so the round hands over immediately
+    // and flies ProNav from launch: bit-identical to the loft-zeroed copy, and
+    // the contrast collapses. The assertions below hold only under the correct
+    // gate, which is what makes this the inverted-gate kill.
+    //
+    // Geometry: a 208 m/s rail launch at 2000 m against a stationary target at
+    // 10 km. Measured: the lofted round reaches (miss 0.63 m, inside the 2 m
+    // fuze radius with speed to spare); the direct copy misses by ~85 m. 208 m/s
+    // sits mid-window — the lofted round reaches from ~205 m/s, the direct copy
+    // only from ~211 m/s — so both the reaches and the miss contrast are far
+    // from their edges.
+    const Fixture direct("w07_loft10k_direct", {},
+                         {{"loft", {{0.0, 0.0}, {4000.0, 0.0}, {12000.0, 0.0}}}}, "test_missile");
+    const std::uint16_t lofted_type = type_of(library(), "test_missile");
+    const std::uint16_t direct_type = type_of(*direct.lib, "w07_loft10k_direct");
+    Site site;
+    const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 208.0);
+    wp::FlyoutTarget tgt;
+    tgt.ecef = site.at(2000.0) + site.ned.east * 10000.0;  // stationary, 10 km east
+
+    const wp::FlyoutResult a =
+        wp::fly_out(library()[lofted_type], wd::Environment{}, ls, tgt, sim::kTickSeconds, 40000);
+    const wp::FlyoutResult b = wp::fly_out((*direct.lib)[direct_type], wd::Environment{}, ls, tgt,
+                                           sim::kTickSeconds, 40000);
+    CHECK(a.reaches);        // the lofted round reaches the 10 km target
+    CHECK(!b.reaches);       // ProNav-from-unlock cannot reach it
+    CHECK(a.miss < b.miss);  // and it is far closer (0.6 m vs ~85 m)
+}
+
+VIPER_TEST(
     "fly-out: test_missile reaches at the cue step, stationary and head-on (segment minimum)") {
     // The C1 review: with closest approach sampled at step ends only, a
     // converged pursuit's sampled miss lands anywhere in [0, v_rel*dt/2] —
