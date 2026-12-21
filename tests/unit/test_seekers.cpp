@@ -465,7 +465,7 @@ VIPER_TEST("seekers: the tail aspect locks further than the nose aspect") {
 
 // 7. Search takes the strongest lockable candidate, whichever side it is on;
 // Track then never switches to another source, even a stronger one.
-VIPER_TEST("seekers: Search takes the strongest, Track never switches") {
+VIPER_TEST("seekers: Search takes the strongest, Track follows the strongest contributor") {
     const Fixture f("sk_strongest", seeker_edits());
     SeekWorld w(*f.lib);
     const std::uint16_t type = type_of(*f.lib, "sk_strongest");
@@ -484,13 +484,51 @@ VIPER_TEST("seekers: Search takes the strongest, Track never switches") {
     CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
     CHECK(w.seeker(id).target == b_id);  // the stronger source, whichever side
 
-    // A becomes by far the strongest: Track keeps B. Never switches.
+    // A becomes by far the strongest: Track no longer holds one target, it
+    // follows the strongest contributor to the centroid (W10b P2), and stays
+    // locked while both are in view.
     wd::Signature& asig = w.world->ecs().get<wd::Signature>(a);
     asig.heat = 1000000.0;
     w.run(0.05);  // 20 ticks, five seeker updates
     CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
-    CHECK(w.seeker(id).target == b_id);
-    (void)a_id;
+    CHECK(w.seeker(id).target == a_id);
+}
+
+// 7b. The Track head points at the signal-weighted centroid of every lockable
+// source in view (W10b P2): a dominant source pulls the head onto itself, two
+// equal sources hold it between them.
+VIPER_TEST("seekers: Track aims at the signal-weighted centroid of the sources in view") {
+    const Fixture f("sk_centroid", seeker_edits({{"track_rate_limit", "20.0"}}));
+    const std::uint16_t type = type_of(*f.lib, "sk_centroid");
+    const auto settle = [&](double heat_left, double heat_right, sim::Vec3& left, sim::Vec3& right,
+                            sim::Vec3& axis, sim::SimId& first) {
+        SeekWorld w(*f.lib);
+        const sim::Vec3 mun_ecef = w.site.at(1000.0);
+        left = mun_ecef + w.site.ned.east * 1000.0 - w.site.ned.north * 200.0;
+        right = mun_ecef + w.site.ned.east * 1000.0 + w.site.ned.north * 200.0;
+        const sim::Entity l = w.target(left, w.site.ned.east, heat_left);
+        w.target(right, w.site.ned.east, heat_right);
+        first = w.world->ecs().sim_id(l);
+        const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+        w.run(0.1);
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        axis = w.seeker(id).axis;
+        left = left - mun_ecef;
+        right = right - mun_ecef;
+    };
+    sim::Vec3 left{}, right{}, axis{};
+    sim::SimId first{};
+
+    // Equal sources: the axis settles on the bisector, the first (storage
+    // order) stays the target on the tie.
+    settle(25.0, 25.0, left, right, axis, first);
+    CHECK(angle_between(axis, left) > 0.1);
+    CHECK(std::fabs(angle_between(axis, left) - angle_between(axis, right)) < 1e-6);
+
+    // A hundredfold stronger left source: the axis sits almost on it.
+    sim::Vec3 axis2{};
+    settle(2500.0, 25.0, left, right, axis2, first);
+    CHECK(angle_between(axis2, left) < 0.01);
 }
 
 // 8. The head turns toward the target at no more than track_rate_limit and
@@ -623,6 +661,50 @@ VIPER_TEST("seekers: a target leaving the field of view loses it Off (kFov), for
     CHECK(w.seeker(id).state_since_tick == since);  // the Off entry is never re-stamped
     CHECK(w.seeker(id).loss_cause == wp::loss_cause::kFov);
     CHECK(!w.seeker(id).target.valid());
+}
+
+// 10b. Loss, kSun (W10b P2): the sun inside the head's sun cone is a
+// pseudo-source that pulls the centroid. A target 0.06 rad off the sun, with
+// a field of view of 0.04, is dragged out of the view and the loss reads
+// kSun; the sun is never the target. Without the sun (strength 0) the same
+// geometry holds the track. A target that also went cold keeps kSignal.
+VIPER_TEST("seekers: the sun drags the head off the target (kSun), and ranks below kSignal") {
+    const auto run_case = [](const char* name, const char* sun_strength, double target_heat,
+                             double cool_to) {
+        const Fixture f(name, seeker_edits({{"field_of_view", "0.04"},
+                                            {"ir_sun_strength", sun_strength},
+                                            {"ir_sun_half_angle", "0.1"}}));
+        SeekWorld w(*f.lib);
+        const std::uint16_t type = type_of(*f.lib, name);
+        const sim::Vec3 mun_ecef = w.site.at(3000.0);
+        const sim::Vec3 sun = w.env.sun_direction(*w.world);
+        const sim::Vec3 side = sim::normalized(sim::cross(sun, w.site.ned.east));
+        // The target 0.06 rad off the sun; the round's boresight is on the target.
+        const sim::Vec3 dir = sun * std::cos(0.06) + side * std::sin(0.06);
+        const sim::Entity t = w.target(mun_ecef + dir * 1000.0, w.site.ned.east, target_heat);
+        const sim::SimId id = w.spawn(type, 3000.0, dir, 300.0);
+        w.world->step();
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));
+        w.world->ecs().get<wd::Signature>(t).heat = cool_to;
+        w.run(0.2);
+        return std::pair{w.seeker(id).state, w.seeker(id).loss_cause};
+    };
+    // Bright sun, hot target: the head slews to the sun, the target leaves the view.
+    auto r = run_case("sk_sun", "1.0", 25.0, 25.0);
+    CHECK(r.first == wp::seeker_state::kOff);
+    CHECK(r.second == wp::loss_cause::kSun);
+    // No sun: the same geometry holds the track.
+    r = run_case("sk_nosun", "0.0", 25.0, 25.0);
+    CHECK(r.first == wp::seeker_state::kTrack);
+    CHECK(r.second == wp::loss_cause::kNone);
+    // A sun far weaker than the target does not move the head off it.
+    r = run_case("sk_weaksun", "0.0000001", 25.0, 25.0);
+    CHECK(r.first == wp::seeker_state::kTrack);
+    // The target cooled below the sensitivity while the sun is in view: kSignal.
+    r = run_case("sk_sunsig", "1.0", 25.0, 0.0);
+    CHECK(r.first == wp::seeker_state::kOff);
+    CHECK(r.second == wp::loss_cause::kSignal);
 }
 
 // 11. Loss, kSignal: the target cooling below the sensitivity, and the target
