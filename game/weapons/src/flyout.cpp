@@ -9,6 +9,7 @@
 #include <viper/fm/atmosphere.hpp>
 #include <viper/weapons/body.hpp>
 #include <viper/weapons/flyout.hpp>
+#include <viper/weapons/fuze.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/world/environment.hpp>
 
@@ -197,25 +198,45 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
         // does: coasting means the motor has burnt out — age past burn_time
         // is exactly when the live phase turns from Boost to Coast.
         const bool coasting_on_entry = s.age >= def.motor.burn_time;
+        // The relative position before the step: the closest approach is the
+        // segment minimum over the step (below), and the segment needs both
+        // ends. The age on entry is the step's time base.
+        const sim::Vec3 rel_before = guided ? t.ecef - s.ecef : sim::Vec3{};
+        const double age_on_entry = s.age;
         step_body(s, in, dt);
         if (guided) {
             step_target(t, dt);
         }
 
-        // The closest approach, after the step (the same time base as the
-        // recorded state: the point mass's after-step outputs, with speed,
-        // mach and g_available as of the step's start, per body.hpp).
+        // The closest approach: the per-step SEGMENT minimum, not the sample
+        // at the step end. A converged pursuit passes through the target
+        // within a step, so a step-end sample lands anywhere in
+        // [0, v_rel*dt/2] of it — larger than the fuze trigger radius for the
+        // shipped weapons at the predictor's own default dt (the W07 P1
+        // review C1): a direct hit would report reaches == false on step
+        // phase alone. closest_approach (fuze.hpp) is the live fuze's own
+        // within-tick geometry — pure arithmetic on the two relative
+        // positions, so the W05 boundary is untouched and the predictor sees
+        // the same pass the fuze would trigger on. The record is taken at the
+        // segment minimum: the time at the minimum (the step's age base plus
+        // the fraction into it), speed/mach/g_available as of the step's
+        // start (body.hpp's convention), and the closing as the range rate at
+        // the closest point — ~0 at a true minimum (the relative segment is
+        // perpendicular to the relative velocity there), and the honest
+        // closing/opening rate when the minimum lies at a segment end.
         if (guided) {
-            const sim::Vec3 rel = t.ecef - s.ecef;
-            const double range = sim::norm(rel);
-            if (range < out.miss) {
-                out.miss = range;
-                out.time = s.age;
+            const sim::Vec3 rel_after = t.ecef - s.ecef;
+            const Approach ca = closest_approach(rel_before, rel_after);
+            if (ca.distance < out.miss) {
+                out.miss = ca.distance;
+                out.time = age_on_entry + ca.t * dt;
                 out.speed = s.speed;
                 out.mach = s.mach;
                 out.g_available = s.g_available;
-                out.closing = range >= kMinRange
-                                  ? -sim::dot(t.velocity - s.velocity, rel * (1.0 / range))
+                const sim::Vec3 rel_min = rel_before + (rel_after - rel_before) * ca.t;
+                const double r_min = sim::norm(rel_min);
+                out.closing = r_min >= kMinRange
+                                  ? -sim::dot(t.velocity - s.velocity, rel_min * (1.0 / r_min))
                                   : 0.0;  // on top of the target: the range rate is undefined
             }
         }

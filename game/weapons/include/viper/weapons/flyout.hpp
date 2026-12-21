@@ -122,11 +122,18 @@ struct FlyoutTarget {
 };
 
 // What the predictor answers. For the guided kinds, time, speed, mach,
-// g_available and closing are the munition's state AT THE CLOSEST APPROACH
+// g_available and closing are the munition's state AT THE CLOSEST APPROACH —
+// the per-step SEGMENT minimum of the relative position (the live fuze's own
+// within-tick geometry, closest_approach in fuze.hpp), not the sample at a
+// step end: a converged pursuit passes through the target within a step, so
+// a step-end sample would land anywhere in [0, v_rel*dt/2] of it — larger
+// than the fuze radius for the shipped weapons at the predictor's own default
+// dt, and a direct hit would report reaches == false on step phase alone.
 // (speed, mach and g_available follow step_body's as-of-step-start
-// convention; closing is the range rate there, ~0 at a true minimum, and 0
-// when the round is on top of the target and the range rate is undefined);
-// miss is the closest-approach distance in metres under ideal guidance;
+// convention; time is the minimum's time within its step; closing is the
+// range rate at the minimum — ~0 at a true one, and 0 when the round is on
+// top of the target and the range rate is undefined); miss is the
+// closest-approach distance in metres under ideal guidance;
 // reaches is the P1 definition above (trigger_radius AND min_speed — the
 // g_available threshold is deferred to P2, see the header). For
 // GuidanceKind::None there is no engagement: reaches is false, miss and

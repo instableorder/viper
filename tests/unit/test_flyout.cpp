@@ -307,6 +307,46 @@ VIPER_TEST("fly-out: MidcourseThenProNav lofts to the target and arrives faster 
     CHECK(a.g_available > 0.0);
 }
 
+VIPER_TEST(
+    "fly-out: test_missile reaches at the cue step, stationary and head-on (segment minimum)") {
+    // The C1 review: with closest approach sampled at step ends only, a
+    // converged pursuit's sampled miss lands anywhere in [0, v_rel*dt/2] —
+    // up to ~3 m against a stationary target (5-6 m steps at 250-300 m/s) and
+    // ~5 m head-on (~10 m steps against a 250 m/s target) against test_missile's
+    // 2 m trigger radius: a direct hit reports reaches == false on step phase
+    // alone (measured with the old sampling: head-on at dt=0.02 misses by
+    // 5.35 m and does not reach). The per-step SEGMENT minimum (the live
+    // fuze's own closest_approach, fuze.hpp) sees the pass within the step:
+    // both geometries reach at dt = 0.02 with a metre-level miss, and the
+    // closing at the recorded minimum is the range rate at the closest point
+    // — ~0 at a true minimum, never the full closure of a pass-through
+    // sample (the old code recorded 232 m/s and -536 m/s there).
+    const std::uint16_t type = type_of(library(), "test_missile");
+    const wp::WeaponDefinition& def = library()[type];
+    Site site;
+    const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 50.0);  // rail launch
+
+    // Stationary: 4 km east at the release height (the loft test's geometry).
+    wp::FlyoutTarget still;
+    still.ecef = site.at(2000.0) + site.ned.east * 4000.0;
+    const wp::FlyoutResult rs = wp::fly_out(def, wd::Environment{}, ls, still, 0.02, 4000);
+    CHECK(rs.reaches);                  // miss <= 2 m trigger radius AND speed >= 200
+    CHECK(rs.miss < 0.01);              // the segment minimum: measured ~1e-5 m
+    CHECK(std::abs(rs.closing) < 1.0);  // ~0 at the true minimum
+
+    // Head-on: 4 km east, flying west at 250 m/s — ~550 m/s of closure,
+    // ~11 m of relative travel per step at dt=0.02: the pass happens inside a
+    // step, and only the segment minimum sees it.
+    wp::FlyoutTarget head_on;
+    head_on.ecef = site.at(2000.0) + site.ned.east * 4000.0;
+    head_on.velocity = site.ned.east * -250.0;
+    const wp::FlyoutResult rh = wp::fly_out(def, wd::Environment{}, ls, head_on, 0.02, 4000);
+    CHECK(rh.reaches);
+    CHECK(rh.miss < 0.01);
+    CHECK(std::abs(rh.closing) < 1.0);
+    CHECK(rh.time > 0.0 && rh.time < 30.0);  // the head-on intercept is the sooner one
+}
+
 VIPER_TEST("fly-out: an energy miss does not reach (the min_speed clause bites)") {
     // A ProNav-guided test_round with min_speed raised to 290 (the munition
     // test's slow fixture): launched at 300 m/s over 9 km, drag takes it
