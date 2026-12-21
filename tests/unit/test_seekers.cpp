@@ -11,6 +11,7 @@
 #include <viper/core/dmath.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/fm/atmosphere.hpp>
+#include <viper/sensors/infrared.hpp>
 #include <viper/session/session.hpp>
 #include <viper/sim/components.hpp>
 #include <viper/sim/geo.hpp>
@@ -764,6 +765,83 @@ VIPER_TEST("seekers: the ground behind the source raises the threshold (ir_thres
     CHECK(threshold == sensitivity * 2.0);
 }
 
+// 12c. The full signal model (W10b P1): atmospheric loss and skin heating
+// reach the seeker. Mutation-sensitive against the old basic signal (heat x
+// aspect blend / range^2, no loss, no skin heat): with ir_atmosphere_loss 0
+// and skin_heat 0 the two models agree, so these runs set one of them and a
+// sensitivity the basic signal would clear (loss) or miss (skin heat).
+VIPER_TEST("seekers: atmospheric loss and skin heat enter the seeker's signal") {
+    // Heat 25 at 1000 m, tail aspect: basic signal 2.5e-5. Sensitivity 1e-6.
+    const auto run = [&](const char* name, const char* loss, double heat, double skin,
+                         bool& tracked, double& signal) {
+        const Fixture f(name,
+                        seeker_edits({{"ir_sensitivity", "0.000001"}, {"ir_atmosphere_loss", loss}}));
+        SeekWorld w(*f.lib);
+        const std::uint16_t type = type_of(*f.lib, name);
+        const sim::Entity t =
+            w.target(w.site.at(1000.0) + w.site.ned.east * 1000.0, w.site.ned.east, heat);
+        w.world->ecs().get<wd::Signature>(t).skin_heat = skin;
+        const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+        w.run(0.05);
+        tracked = w.seeker(id).state == wp::seeker_state::kTrack;
+        signal = w.seeker(id).signal;
+    };
+
+    // Loss: 0 locks at the basic 2.5e-5; 5 /km over ~0.9 km of air (exp of
+    // about -4.4) drops it to ~3e-7, below the 1e-6 sensitivity: no lock. The
+    // basic signal ignores the loss and would lock in both runs.
+    bool tracked = false;
+    double signal = 0.0;
+    run("sk_loss_none", "0", 25.0, 0.0, tracked, signal);
+    CHECK(tracked);
+    CHECK(std::fabs(signal - 2.5e-5) < 1e-12);
+    run("sk_loss_high", "5", 25.0, 0.0, tracked, signal);
+    CHECK(!tracked);
+    // A mild loss still locks, and the held signal is below the basic one.
+    run("sk_loss_mild", "0.5", 25.0, 0.0, tracked, signal);
+    CHECK(tracked);
+    CHECK(signal > 0.0);
+    CHECK(signal < 2.5e-5 * 0.9);
+
+    // Skin heat: a cold engine (heat 0) with skin heat 25 is visible, signal
+    // 2.5e-5 (the skin term has no aspect blend). The basic signal saw 0 and
+    // never locked it.
+    run("sk_skin", "0", 0.0, 25.0, tracked, signal);
+    CHECK(tracked);
+    CHECK(std::fabs(signal - 2.5e-5) < 1e-12);
+}
+
+// 12d. A held track loses kSignal when the clutter behind it rises (W10b
+// P1): locked with open sky behind the target (threshold = sensitivity), then
+// a wall of bare ground behind it raises the threshold (x100) above the
+// signal, and the next Track update ends Off with kSignal, not kMasked (the
+// segment to the target never crosses the wall) and not kFov.
+VIPER_TEST("seekers: a held track loses the lock (kSignal) when ground clutter rises") {
+    const Site site;
+    RidgeGround wall;
+    wall.base = site.at(0.0) + site.ned.east * 2000.0;
+    wall.normal = site.ned.east;
+    wall.ridge_height = 0.0;  // open sky behind the target at first
+
+    const Fixture f("sk_clutter_loss", seeker_edits({{"ir_sensitivity", "0.000001"},
+                                                     {"ir_ground_clutter_bare", "100"}}));
+    SeekWorld w(*f.lib, false, 21, &wall);
+    const std::uint16_t type = type_of(*f.lib, "sk_clutter_loss");
+    w.target(w.site.at(1000.0) + w.site.ned.east * 1000.0, w.site.ned.east, 25.0);
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    CHECK(w.seeker(id).threshold == (*f.lib)[type].seeker.ir.sensitivity);
+
+    wall.ridge_height = 3000.0;  // the wall now stands behind the target
+    const bool lost = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kOff &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(lost);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);
+}
+
 // 13. Loss-cause precedence, the W-A `want_cause` split (review 117): Track
 // records the cause in the order masked -> fov -> signal — the physical block
 // is the strongest statement about a lost target (worker report 112, review
@@ -1130,21 +1208,28 @@ VIPER_TEST("seekers: Search does not lock a source at or below ir_sensitivity") 
 
     // The boundary: a signal exactly equal to the sensitivity does not lock
     // — the gate is strict. Make the sensitivity the signal itself, computed
-    // with the seeker's own helpers and the seeker's own operations on the
-    // same inputs, so the two are bit-equal; the read-back CHECK proves the
+    // by the seeker's own function (sensors::ir_signal) on the same inputs,
+    // so the two are bit-equal; the read-back CHECK proves the
     // CSV round trip landed on exactly that value, so the boundary is real
     // and not near it.
     const Site edge_site;
     const sim::Vec3 edge_mun = edge_site.at(1000.0);
     const sim::Vec3 edge_tgt = edge_mun + edge_site.ned.east * 1000.0;
     const sim::Vec3 edge_rel = edge_tgt - edge_mun;
-    const double edge_range = sim::norm(edge_rel);
-    const sim::Vec3 edge_dir = edge_rel * (1.0 / edge_range);  // the seeker's expression
-    const sim::Quat edge_att = edge_site.attitude(sim::normalized(edge_rel));
-    const auto edge_w = wd::aspect_weights(edge_dir, edge_att);
-    const double edge_emitted = 25.0 * wd::blend({0.2, 0.6, 1.0}, edge_w);
-    const double edge_r = std::max(edge_range, 1.0);
-    const double edge_signal = edge_emitted / (edge_r * edge_r);
+    // The seeker's sensor (position only is read) and the target's pose and
+    // signature, as SeekWorld::target builds them. The IrParams are the
+    // fixture's (the signal does not depend on the sensitivity).
+    wd::Kinematics edge_sensor{};
+    edge_sensor.ecef = edge_mun;
+    wd::Kinematics edge_source{};
+    edge_source.ecef = edge_tgt;
+    edge_source.attitude = edge_site.attitude(sim::normalized(edge_rel));
+    wd::Signature edge_sig{};
+    edge_sig.heat = 25.0;
+    edge_sig.heat_aspect = {0.2, 0.6, 1.0};
+    const double edge_signal =
+        sensors::ir_signal(w.env, (*f.lib)[type].seeker.ir, edge_sensor, edge_source, edge_sig);
+    CHECK(edge_signal > 0.0);
     std::ostringstream edge_os;
     edge_os << std::fixed << std::setprecision(24) << edge_signal;
     const std::string edge_sensitivity = edge_os.str();
