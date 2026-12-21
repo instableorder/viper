@@ -189,6 +189,13 @@ range the time and end speed refer to, so a NaN boundary is never hidden. For
 an unguided round the target is ignored by fly_out, and the time and end speed
 are the fall: the time at the ground crossing and the end-state speed.
 
+A word on r_max, so the reaches column is not misread: launch_zone bisects for
+it and returns the midpoint of its final ~24 m bracket, so r_max is a boundary
+accurate to only ~±12 m and that midpoint is never itself tested by the reaches
+predicate. The reaches and end_reason columns are the sample flown at exactly
+that range — an edge that may read true or false. The boundary columns come
+straight from launch_zone and are unaffected.
+
 Grid values: a comma-separated list, or a lo:hi:step range (step > 0). A
 length takes m (bare), km, ft or nm; a speed takes m/s (bare) or kt; an angle is
 always degrees (the deg suffix is accepted). Each axis flag may be repeated;

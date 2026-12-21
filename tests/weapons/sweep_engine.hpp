@@ -43,6 +43,14 @@
 // The shot is flown against a STRAIGHT target (no evasion turn): r_max is the
 // straight-target boundary, so the representative shot is the straight one.
 //
+// One caveat on r_max itself, so the reaches column is not misread: launch_zone
+// bisects for it and returns the midpoint of its final ~24 m bracket (12
+// halvings of [1 km, 100 km]), so r_max is a boundary accurate to only ~±12 m
+// and that midpoint is never itself tested by the reaches predicate. The
+// representative shot is flown at exactly that range, so the reaches and
+// end_reason columns there are an edge sample that may read true or false; the
+// boundary columns come straight from launch_zone and are unaffected.
+//
 // The unguided caveat, stated plainly because the acceptance turns on it. For
 // GuidanceKind::None the target is ignored by fly_out (there is no engagement:
 // no closest approach, reaches is false, miss is NaN). What fly_out still
@@ -201,7 +209,9 @@ inline weapons::FlyoutTarget straight_target(const Geometry& g, double range) {
 // One grid point: the launch zone plus the representative fly_out. The
 // boundaries come from launch_zone; the representative shot is flown at r_max
 // when it is finite and at target_range otherwise (a NaN r_max: no finite reach
-// within the search bracket), against a straight target.
+// within the search bracket), against a straight target. r_max is a ~±12 m
+// bisection midpoint, so the reaches/end_reason sample at exactly it is an edge
+// that may read either way (the fly-range note above).
 inline PointResult run_point(const weapons::WeaponDefinition& def, const world::Environment& env,
                              const GridPoint& p, double target_range) {
     const Geometry g = build_geometry(p, target_range);
