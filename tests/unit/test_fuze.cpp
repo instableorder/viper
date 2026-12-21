@@ -1036,6 +1036,34 @@ VIPER_TEST(
     FuzeWorld a(*f.lib);
     const Duo d = build_duo(a, true);
     CHECK(d.r1 == dr.r1 && d.ta == dr.ta);  // the same ids in both worlds
+    // The skew precondition itself (report 123, Notes (a)): the archetype
+    // iteration really runs in reverse to the SimId order in this world, so
+    // a future ECS iteration-order change fails here instead of making the
+    // test pass vacuously. The fuze iterates the same way (MunitionBody +
+    // MunitionFuze for the rounds, Health + Kinematics + Signature for the
+    // candidates); r1 and ta carry one extra component (Designation), so
+    // their archetype sorts after the other's, and within it the lower SimId
+    // first (row order).
+    {
+        std::vector<sim::SimId> order;
+        a.world->ecs().each<wp::MunitionBody, wp::MunitionFuze>(
+            [&](sim::Entity e, wp::MunitionBody&, wp::MunitionFuze&) {
+                order.push_back(a.world->ecs().sim_id(e));
+            });
+        CHECK(order.size() == 2);
+        if (order.size() == 2) {
+            CHECK(order[0] == d.r2 && order[1] == d.r1);  // reverse of SimId order
+        }
+        std::vector<sim::SimId> corder;
+        a.world->ecs().each<wd::Health, wd::Kinematics, wd::Signature>(
+            [&](sim::Entity e, wd::Health&, wd::Kinematics&, wd::Signature&) {
+                corder.push_back(a.world->ecs().sim_id(e));
+            });
+        CHECK(corder.size() == 2);
+        if (corder.size() == 2) {
+            CHECK(corder[0] == d.tb && corder[1] == d.ta);  // reverse of SimId order
+        }
+    }
     for (int i = 0; i < 5; ++i) {
         a.world->step();  // flying, not yet triggered
     }
