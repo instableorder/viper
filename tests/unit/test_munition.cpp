@@ -1158,11 +1158,20 @@ VIPER_TEST("munition events: GroundImpact and Destroyed at the death tick, nothi
     CHECK(all.size() == 3);
     const auto hit = of_kind(all, sim::EventKind::GroundImpact);
     CHECK(hit.size() == 1);
+    // A regression that changes who ends the round must fail cleanly here,
+    // not index an empty vector below.
+    if (all.size() != 3 || hit.size() != 1) {
+        return;
+    }
     CHECK(hit[0].tick == dead.dead_tick + 1 && hit[0].entity == id.value);
     CHECK(hit[0].ecef == dead.s.ecef && hit[0].velocity == dead.s.velocity);
     CHECK(sim::norm(hit[0].velocity) > 50.0 && hit[0].source_kind == 100u + type);
     const auto gone = of_kind(all, sim::EventKind::Destroyed);
-    CHECK(gone.size() == 1 && gone[0].tick == dead.dead_tick + 1);
+    CHECK(gone.size() == 1);
+    if (gone.size() != 1) {
+        return;
+    }
+    CHECK(gone[0].tick == dead.dead_tick + 1);
     CHECK(gone[0].ecef == dead.s.ecef && gone[0].velocity == dead.s.velocity);
     CHECK(gone[0].entity == id.value);
     // Same tick, kind order: GroundImpact (3) then Destroyed (4).

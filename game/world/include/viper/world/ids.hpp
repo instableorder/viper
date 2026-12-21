@@ -30,6 +30,7 @@ inline constexpr sim::ComponentId kMunitionGuidance = 33;
 inline constexpr sim::ComponentId kMunitionSeeker = 34;
 inline constexpr sim::ComponentId kMunitionFuze = 35;
 inline constexpr sim::ComponentId kWeaponsData = 36;
+inline constexpr sim::ComponentId kDamageLog = 37;  // the fuze's ring of damage events (W11)
 // targets 40-43
 inline constexpr sim::ComponentId kDrone = 40;
 // sites 44-47

@@ -1,5 +1,6 @@
 #include <viper/core/hash.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/weapons/fuze.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/library.hpp>
 #include <viper/weapons/munition.hpp>
@@ -121,8 +122,9 @@ std::uint64_t fingerprint_of(const WeaponParams& w) noexcept {
 
     const Fuze& f = w.fuze;
     h.add(static_cast<std::uint8_t>(f.kind));
-    for (const double v : {f.arm_time, f.arm_distance, f.trigger_radius, f.delay_gain,
-                           f.damage_radius, f.damage_at_centre}) {
+    for (const double v :
+         {f.arm_time, f.arm_distance, f.trigger_radius, f.delay_gain, f.damage_radius,
+          f.damage_at_centre, f.falloff_shape, f.damage_scatter}) {
         h.add(v);
     }
     add(h, f.hardness_factor);
@@ -203,6 +205,8 @@ void register_components(sim::Ecs& ecs) {
     ecs.register_component<MunitionBody>();
     ecs.register_component<MunitionGuidance>();
     ecs.register_component<MunitionSeeker>();
+    ecs.register_component<MunitionFuze>();
+    ecs.register_component<DamageLog>();
 }
 
 sim::Entity ensure_weapons_data(sim::Ecs& ecs, const WeaponLibrary& library) {

@@ -19,6 +19,7 @@ add_executable(viper_unit_tests
   unit/test_guidance.cpp
   unit/test_guidance_scenarios.cpp
   unit/test_seekers.cpp
+  unit/test_fuze.cpp
   unit/test_platform.cpp
   unit/test_presentation.cpp
   unit/test_radar.cpp
@@ -148,6 +149,27 @@ if(Python3_FOUND)
   add_test(NAME weapons_regression
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/weapons_regression_check.py ${_viper_weapons_args})
   set_tests_properties(weapons_regression PROPERTIES TIMEOUT 120)
+endif()
+
+# --- Proximity-fuze regression (W11 P2) ---------------------------------------
+# A grid of passes (pass distance x closing speed x aspect) of one proximity
+# round by one target, compared with tests/weapons/golden/proximity.csv.
+add_executable(viper_proximity_regression weapons/proximity_regression.cpp)
+target_link_libraries(viper_proximity_regression PRIVATE viper::weapons)
+target_compile_definitions(viper_proximity_regression PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+viper_target(viper_proximity_regression)
+if(Python3_FOUND)
+  # Recorded on Linux clang; GCC only checks the envelope and repeatability.
+  set(_viper_proximity_args
+    --run $<TARGET_FILE:viper_proximity_regression>
+    --golden ${CMAKE_CURRENT_SOURCE_DIR}/weapons/golden/proximity.csv
+    --keep ${CMAKE_BINARY_DIR}/weapons/proximity-${VIPER_PLATFORM_TAG}.csv)
+  if(VIPER_COMPILER STREQUAL "gcc")
+    list(APPEND _viper_proximity_args --no-golden)
+  endif()
+  add_test(NAME proximity_regression
+    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/proximity_regression_check.py ${_viper_proximity_args})
+  set_tests_properties(proximity_regression PROPERTIES TIMEOUT 120)
 endif()
 
 # --- Flight-model validation against public anchors ----------------------------

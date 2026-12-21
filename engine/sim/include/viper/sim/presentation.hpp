@@ -84,15 +84,17 @@ struct EntityPose {
 };
 
 // What happened. The numbers are part of the stream (a recording of it, a
-// sound table): add new kinds at the end, never renumber. W11 adds Burst,
-// W12 decoy released, and so on, as they create them.
+// sound table): add new kinds at the end, never renumber. W11 added Burst,
+// W12 adds decoy released, and so on, as they create them.
 enum class EventKind : std::uint8_t {
     Launch = 1,   // a munition left its launcher
     Burnout = 2,  // the motor stopped
     // Flew into the ground. The position is the one after the step, below the
     // surface by up to a step's travel (about 2.5 m at 1000 m/s); it matches
-    // the wreck's pose. W11 interpolates back to the crossing for state and
-    // event together, so a crater or blast point must not use it as is.
+    // the wreck's pose. W11: a round that was armed when it hit (the fuze
+    // bursts it) is interpolated back to the crossing, state and event
+    // together; an unarmed one (a dud) keeps the below-surface position, so a
+    // crater must not use it as is.
     GroundImpact = 3,
     // The entity stopped being live: published at the tick its flight ended,
     // for every end reason (a ground death gives GroundImpact and Destroyed on
@@ -102,6 +104,13 @@ enum class EventKind : std::uint8_t {
     // a flight from its own system (W11's fuze) emits Destroyed beside its
     // end_flight call — end_flight takes no sink and emits nothing itself.
     Destroyed = 4,
+    // A fuze went off (W11): the blast point (on a ground burst, the crossing:
+    // the dynamics system's below-surface position is never used for it), the
+    // round's velocity, `size` the blast's damage radius. The same tick, and
+    // the same point, as the round's Destroyed; a ground burst also gives
+    // GroundImpact. (A drain orders by kind within a tick: GroundImpact,
+    // Destroyed, Burst.)
+    Burst = 5,
 };
 
 // The tick a change made now first shows in: the world tick after the step it

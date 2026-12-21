@@ -244,6 +244,13 @@ struct JetView {
     std::uint8_t selected_station = kNoStation;
     std::array<fm::Store, fm::kStations> stores{};
     std::uint8_t refusal = refusal::kNone;
+    // The jet's Health is dead: a burst took its last Health (W11). The jet
+    // is a wreck for now — what death does to the flight is the aircraft
+    // damage plan's business (docs/plans/W11-fuze-and-damage.md, "Damage").
+    // F16Vehicle::step watches the Health, logs the death once and keeps
+    // this flag; a snapshot reload that restores a living Health clears it.
+    // Snaps to the newer tick in lerp (copied from b, like the stores).
+    bool dead = false;
 
     static JetView lerp(const JetView& a, const JetView& b, double t);
 };

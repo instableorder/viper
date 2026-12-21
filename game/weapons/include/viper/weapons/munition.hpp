@@ -11,7 +11,7 @@
 // command into MunitionGuidance, and the dynamics system below reads it for
 // every munition that has one (zero otherwise), so a body without guidance
 // flies a ballistic or boosted straight path.
-// Fuze and real seekers are later plans.
+// The fuze (W11, fuze.hpp) is a separate system that runs after this one.
 //
 // Presentation (W05 P3a): the system and spawn_munition leave one-shot events
 // (Launch, Burnout, GroundImpact, Destroyed: the last at the tick the flight
@@ -52,8 +52,12 @@ inline constexpr std::uint8_t kNone = 0;
 inline constexpr std::uint8_t kGround = 1;      // W05: height above ground below zero
 inline constexpr std::uint8_t kTimeout = 2;     // W05: age past max_flight_time
 inline constexpr std::uint8_t kSlow = 3;        // W05: below min_speed after burnout
-inline constexpr std::uint8_t kFuzed = 4;       // W11 sets it (detonation)
+inline constexpr std::uint8_t kFuzed = 4;       // W11: the fuze burst it (detonation)
 inline constexpr std::uint8_t kLostTarget = 5;  // W09/W12 set it (self-destruct after loss)
+// W11: it struck an entity before it was armed (a dud: no burst, no damage).
+// A dud on the ground is kGround (the dynamics system ends it), so a dud
+// reads as an end by its reason without the fuze having gone off.
+inline constexpr std::uint8_t kDud = 6;
 }  // namespace end_reason
 
 // The entity's flight state, Saved (world::component 32).
@@ -242,6 +246,14 @@ public:
     // outlive the world's steps.
     void set_event_sink(sim::EventBuffer* sink) noexcept { events_ = sink; }
 
+    // W11: from now on a round that is armed when it reaches the ground is
+    // left live for weapons.fuze, which runs later in the same tick, finds the
+    // crossing and bursts it; every other ground contact (an unarmed round, a
+    // round without a fuze system behind it) ends here as before. The
+    // FuzeSystem constructor calls it. Set once at setup, like the event sink:
+    // not sim state.
+    void defer_ground_to_fuze() noexcept { ground_to_fuze_ = true; }
+
     // One Physics tick; registered as the system, public for tests.
     void step(sim::World& world);
 
@@ -249,6 +261,7 @@ private:
     const world::Environment& env_;
     const WeaponLibrary& library_;
     sim::EventBuffer* events_ = nullptr;
+    bool ground_to_fuze_ = false;
     std::vector<sim::Entity> expired_;  // scratch, rebuilt every step
 };
 

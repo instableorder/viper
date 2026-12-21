@@ -112,6 +112,13 @@ struct Fuze {
     double delay_gain = 0.0;
     double damage_radius = 0.0;  // m
     double damage_at_centre = 0.0;
+    // W11: the blast's falloff over distance / damage_radius is
+    // (1 - x)^falloff_shape: 1 at the centre, 0 at the radius; 1 is linear,
+    // above 1 steeper. Must be above 0.
+    double falloff_shape = 1.0;
+    // W11: the damage is scaled by a factor in [1 - s, 1 + s] drawn from the
+    // munition's stream; 0 (the default) draws nothing. 0..1.
+    double damage_scatter = 0.0;
     std::array<double, 4> hardness_factor{};
     std::array<double, 4> category_factor{};
 };

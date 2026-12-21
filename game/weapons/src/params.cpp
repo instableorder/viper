@@ -274,13 +274,38 @@ WeaponParams load_weapon_params(const fs::path& dir) {
     f.arm_distance = s.num("arm_distance");
     f.trigger_radius = s.num("trigger_radius");
     f.delay_gain = s.num("delay_gain");
+    // Negative values are rejected, not clamped: a negative delay would reach
+    // an unsigned conversion (undefined), a negative damage or factor would
+    // heal the target. (!(x >= 0) also rejects NaN.)
+    if (!(f.delay_gain >= 0.0)) {
+        fail(dir / "weapon.csv", "delay_gain", "must be 0 or more");
+    }
     f.damage_radius = s.num("damage_radius");
     f.damage_at_centre = s.num("damage_at_centre");
-    for (std::size_t i = 0; i < 4; ++i) {
-        f.hardness_factor[i] = s.num("hardness_factor_" + std::to_string(i));
+    if (!(f.damage_at_centre >= 0.0)) {
+        fail(dir / "weapon.csv", "damage_at_centre", "must be 0 or more");
+    }
+    f.falloff_shape = s.num("falloff_shape");
+    if (f.falloff_shape <= 0.0) {
+        fail(dir / "weapon.csv", "falloff_shape", "must be above 0");
+    }
+    f.damage_scatter = s.num("damage_scatter");
+    if (f.damage_scatter < 0.0 || f.damage_scatter > 1.0) {
+        fail(dir / "weapon.csv", "damage_scatter", "must be from 0 to 1");
     }
     for (std::size_t i = 0; i < 4; ++i) {
-        f.category_factor[i] = s.num("category_factor_" + std::to_string(i));
+        const std::string key = "hardness_factor_" + std::to_string(i);
+        f.hardness_factor[i] = s.num(key);
+        if (!(f.hardness_factor[i] >= 0.0)) {
+            fail(dir / "weapon.csv", key, "must be 0 or more");
+        }
+    }
+    for (std::size_t i = 0; i < 4; ++i) {
+        const std::string key = "category_factor_" + std::to_string(i);
+        f.category_factor[i] = s.num(key);
+        if (!(f.category_factor[i] >= 0.0)) {
+            fail(dir / "weapon.csv", key, "must be 0 or more");
+        }
     }
 
     Limits& l = w.limits;

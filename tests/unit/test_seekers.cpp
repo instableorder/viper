@@ -19,6 +19,7 @@
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/vec.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/weapons/fuze.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/library.hpp>
 #include <viper/weapons/munition.hpp>
@@ -105,24 +106,33 @@ std::vector<std::pair<std::string, std::string>> seeker_edits(
     return e;
 }
 
+// The scenario drone's Health (docs/plans/W11-fuze-and-damage.md: "scenario
+// targets are drones"). At the shipped scale a kestrel proximity burst takes
+// at least 1/3 of it but never all of it (Ruling 5, report 122), so the hit
+// criterion is the damage taken, not Health.dead; see the scenarios below.
+constexpr double kDroneHealth = 1.0;
+
 // A world with the seeker system over a flat plane at height 0. The seeker
 // system is built first (the Session's order: seekers before guidance). The
 // guidance and munition dynamics are optional: most tests freeze the world
 // (no dynamics) so the geometry is exact, the integration tests switch them
-// on. `ground` overrides the flat plane (the ridge tests); it must outlive
-// the world.
+// on. `fuze_system` adds the live weapons.fuze after the dynamics (the W11
+// acceptance scenarios use it; the Session builds it in the same order).
+// `ground` overrides the flat plane (the ridge tests); it must outlive the
+// world.
 struct SeekWorld {
     std::unique_ptr<sim::World> world;
     wd::Environment env;
     std::unique_ptr<wp::SeekerSystem> seekers;
     std::unique_ptr<wp::GuidanceSystem> guidance;
     std::unique_ptr<wp::MunitionSystem> munitions;
+    std::unique_ptr<wp::FuzeSystem> fuze;
     sim::EventBuffer events;
     Site site;
     const wp::WeaponLibrary& lib;
 
     explicit SeekWorld(const wp::WeaponLibrary& l, bool dynamics = false, std::uint64_t seed = 21,
-                       const sim::Ground* ground = nullptr)
+                       const sim::Ground* ground = nullptr, bool fuze_system = false)
         : lib(l) {
         world = std::make_unique<sim::World>(seed);
         sim::register_engine_components(world->ecs());
@@ -136,6 +146,15 @@ struct SeekWorld {
             munitions = std::make_unique<wp::MunitionSystem>(*world, env, lib);
             guidance->set_event_sink(&events);
             munitions->set_event_sink(&events);
+            if (fuze_system) {
+                // The Session's order: the fuze after the dynamics, and after
+                // whatever moves the candidates. Here the target is teleported
+                // to its analytic place before every step, so it is where the
+                // step leaves it; the fuze recovers its start from the
+                // velocity, a tick behind the round (see fuze.hpp).
+                fuze = std::make_unique<wp::FuzeSystem>(*world, env, lib, *munitions);
+                fuze->set_event_sink(&events);
+            }
         }
     }
 
@@ -151,13 +170,16 @@ struct SeekWorld {
         return world->ecs().sim_id(wp::spawn_munition(*world, lib, type, ls, &events));
     }
 
-    // A target: Kinematics + Signature. `nose` is the direction the target's
-    // body x points (which side the seeker sees: nose along the look
-    // direction shows the tail, nose at the seeker shows the nose). The
-    // drone's heat aspect (nose 0.2, beam 0.6, tail 1.0) by default.
+    // A target: Kinematics + Signature + Health, the drone of the W10/W11
+    // scenarios (Health 1: the plan's "scenario targets are drones"). `nose`
+    // is the direction the target's body x points (which side the seeker sees:
+    // nose along the look direction shows the tail, nose at the seeker shows
+    // the nose). The drone's heat aspect (nose 0.2, beam 0.6, tail 1.0) by
+    // default. The Health makes the target a fuze candidate in the worlds
+    // that run the fuze system; the frozen tests never read it.
     sim::Entity target(const sim::Vec3& ecef, const sim::Vec3& nose, double heat = 25.0,
                        std::uint8_t category = wd::category::kAir) {
-        const sim::Entity e = world->ecs().create<wd::Kinematics, wd::Signature>();
+        const sim::Entity e = world->ecs().create<wd::Kinematics, wd::Signature, wd::Health>();
         wd::Kinematics& k = world->ecs().get<wd::Kinematics>(e);
         wd::Signature& s = world->ecs().get<wd::Signature>(e);
         k.ecef = ecef;
@@ -166,6 +188,7 @@ struct SeekWorld {
         s.heat_aspect = {0.2, 0.6, 1.0};
         s.category = category;
         s.side = 2;
+        world->ecs().get<wd::Health>(e).value = kDroneHealth;
         return e;
     }
 
@@ -1375,11 +1398,21 @@ VIPER_TEST("seekers: los_rate at acquisition is measured from this update's body
 // Each case flies the tuned KESTREL — the shipped data through the loader
 // into the real seeker system, guidance and the munition dynamics — against
 // an analytic target, the same shape as the W09 scenario file: the harness
-// plays the fuze (W11 has none yet), a hit being the closest approach within
-// the definition's trigger radius, and the outcome must AGREE across 16
-// world seeds (the track noise perturbs the trajectory but must not decide a
-// marginal outcome). "Hit" is closest approach below the fuze trigger radius
-// until W11 lands, per the plan.
+// plays the target (the systems see only the entities). Since W11 the live
+// weapons.fuze plays the fuze: SeekWorld builds it after the dynamics, as the
+// Session does, and the outcome must AGREE across 16 world seeds (the track
+// noise perturbs the trajectory but must not decide a marginal outcome).
+//
+// "Hit" is the plan's W11 criterion — "`Health.dead` or a stated minimum
+// damage": the target took damage, its Health fell. The stated minimum is
+// any positive amount. At the shipped scale that is all a proximity hit can
+// be: a kestrel burst goes off inside the 8 m trigger radius with falloff
+// 1 - d/12 m, so it takes at least 1/3 of the drone's Health 1, and with
+// damage_at_centre 1 never all of it (report 122's Ruling 5 — a W18 tuning
+// matter, not to be balanced here). Health.dead is therefore recorded but
+// not the criterion; a miss is both no damage and a closest approach above
+// the trigger radius — the round never came close enough for the fuze to act
+// (the old distance stand-in's margin, kept as the geometry it measured).
 
 namespace {
 
@@ -1476,8 +1509,11 @@ struct ScenarioConfig {
 };
 
 struct ScenarioResult {
-    bool hit = false;                  // closest approach within the fuze radius
-    double closest = 1e18;             // m, the minimum round-target distance
+    bool hit = false;     // the target took damage: its Health fell (the W11 criterion)
+    bool dead = false;    // the target's Health is dead (not the criterion at this scale; Ruling 5)
+    double damage = 0.0;  // Health taken from the intended drone, m HP (>= 0)
+    double damage2 = 0.0;              // Health taken from the second drone (case 8)
+    double closest = 1e18;             // m, the minimum round-target distance (diagnostic)
     double closest_at = -1.0;          // s, when it happened
     std::uint8_t end_reason = 0;       // MunitionBody::end_reason at death
     bool ended = false;                // the flight ended within the cap
@@ -1490,14 +1526,15 @@ struct ScenarioResult {
 };
 
 // Fly one scenario. The target is driven analytically (the harness plays the
-// target and the fuze; the systems see only the entities). The round is
+// target; the systems see only the entities) and the live fuze plays the fuze
+// (SeekWorld builds it). The round is
 // launched from the site at `launch_height` on the jet's velocity — the body
 // axis is the velocity direction from the first update (rail launch,
 // eject_speed 0), the W-B flight-path boresight.
 ScenarioResult fly_scenario(const wp::WeaponLibrary& lib, std::uint16_t type,
                             const ScenarioConfig& c) {
     RidgeGround ridge;
-    SeekWorld w(lib, true, c.seed, c.ridge ? &ridge : nullptr);
+    SeekWorld w(lib, true, c.seed, c.ridge ? &ridge : nullptr, true);
     if (c.ridge) {
         ridge.base = w.site.at(0.0) + w.site.ned.east * 2000.0;
         ridge.normal = w.site.ned.east;
@@ -1531,7 +1568,6 @@ ScenarioResult fly_scenario(const wp::WeaponLibrary& lib, std::uint16_t type,
     }
 
     const sim::SimId id = w.spawn(type, c.launch_height, w.site.ned.east, c.launch_speed);
-    const double fuze = lib[type].fuze.trigger_radius;
     ScenarioResult out;
     const sim::Tick end = static_cast<sim::Tick>(c.max_s * sim::kBaseRateHz);
     while (w.world->tick() < end) {
@@ -1549,9 +1585,6 @@ ScenarioResult fly_scenario(const wp::WeaponLibrary& lib, std::uint16_t type,
         if (d < out.closest) {
             out.closest = d;
             out.closest_at = tn;
-        }
-        if (!out.hit && d <= fuze) {
-            out.hit = true;
         }
         if (out.lock_tick < 0 && sk.state == wp::seeker_state::kTrack) {
             out.lock_tick = static_cast<int>(w.world->tick());
@@ -1571,6 +1604,15 @@ ScenarioResult fly_scenario(const wp::WeaponLibrary& lib, std::uint16_t type,
             break;
         }
     }
+    // The W11 hit criterion: the fuze burst and the damage reached the
+    // target, its Health fell. Read off Health (the ring would do too).
+    const wd::Health& h1 = w.get<wd::Health>(t1_id);
+    out.damage = std::max(0.0, kDroneHealth - h1.value);
+    out.dead = h1.dead != 0;
+    out.hit = out.damage > 0.0;
+    if (t2_id.valid()) {
+        out.damage2 = std::max(0.0, kDroneHealth - w.get<wd::Health>(t2_id).value);
+    }
     return out;
 }
 
@@ -1589,9 +1631,10 @@ bool all_seeds_agree(const wp::WeaponLibrary& lib, std::uint16_t type, ScenarioC
 }
 
 // One leg of the snapshot test: fly `w` up to `until`, driving the target
-// analytically and measuring the closest approach and the fuze-radius entry.
+// analytically and tracking the closest approach (a diagnostic: the hit
+// criterion is the target's Health, read after both legs fly).
 void scenario_leg(SeekWorld& w, const ScenarioTarget& tgt, sim::SimId target_id,
-                  sim::SimId round_id, double fuze, sim::Tick until, double& closest, bool& hit) {
+                  sim::SimId round_id, sim::Tick until, double& closest) {
     while (w.world->tick() < until) {
         const double tcur = static_cast<double>(w.world->tick()) * sim::kTickSeconds;
         sim::Vec3 te, tv;
@@ -1605,9 +1648,6 @@ void scenario_leg(SeekWorld& w, const ScenarioTarget& tgt, sim::SimId target_id,
         const double d = sim::norm(w.body(round_id).s.ecef - te);
         if (d < closest) {
             closest = d;
-        }
-        if (!hit && d <= fuze) {
-            hit = true;
         }
         if (w.body(round_id).phase == wp::phase::kDead) {
             return;
@@ -1625,19 +1665,19 @@ VIPER_TEST("seekers: acceptance 1 — tail shot, short range, target straight: h
     c.range = 1500.0;
     c.target_heat = 25.0;  // mil heat, tail aspect: signal 1.1e-5 at 1500 m
     const ScenarioResult r = fly_scenario(lib, type, c);
-    const double fuze = lib[type].fuze.trigger_radius;
-    CHECK(r.hit);
-    CHECK(r.closest < fuze);
+    CHECK(r.hit);  // the burst reached the drone: its Health fell (W11 criterion)
+    CHECK(r.damage > 0.0);
     CHECK(r.lock_tick >= 0);  // acquired, not a lucky straight flight
     CHECK(r.min_signal_tracked > lib[type].seeker.ir.sensitivity);
     CHECK(all_seeds_agree(lib, type, c, [](const ScenarioResult& x) { return x.hit; }));
 }
 
 // 26. Acceptance case 2: tail shot from far, the target runs at full power —
-// miss on energy. The energy stand-in: no end reason is dedicated to energy
-// yet, so the miss ends on kSlow — below min_speed after burnout, the reason
-// test_missile's basis text documents; W11 lands the fuze and the energy
-// story. The round must have chased the whole way: it is not a no-lock miss.
+// miss on energy. There is still no end reason dedicated to energy, so the
+// miss ends on kSlow — below min_speed after burnout, the reason
+// test_missile's basis text documents. The live fuze does not touch it: the
+// round never comes within the trigger radius, so it never bursts. The round
+// must have chased the whole way: it is not a no-lock miss.
 VIPER_TEST(
     "seekers: acceptance 2 — tail shot from far, target runs at full power: miss on energy") {
     const wp::WeaponLibrary& lib = library();
@@ -1672,9 +1712,8 @@ VIPER_TEST("seekers: acceptance 3 — head-on, target straight: hit") {
     c.target_heat = 80.0;
     c.nose_aspect = true;
     const ScenarioResult r = fly_scenario(lib, type, c);
-    const double fuze = lib[type].fuze.trigger_radius;
-    CHECK(r.hit);
-    CHECK(r.closest < fuze);
+    CHECK(r.hit);  // the burst reached the drone: its Health fell (W11 criterion)
+    CHECK(r.damage > 0.0);
     CHECK(r.lock_tick >= 0);
     CHECK(r.min_signal_tracked > lib[type].seeker.ir.sensitivity);
     CHECK(all_seeds_agree(lib, type, c, [](const ScenarioResult& x) { return x.hit; }));
@@ -1722,9 +1761,8 @@ VIPER_TEST("seekers: acceptance 5 — head-on, break hard early: hit") {
     c.turn_for = 1.0;
     c.turn_at = 1.0;  // ~3.1 s to go at the break
     const ScenarioResult r = fly_scenario(lib, type, c);
-    const double fuze = lib[type].fuze.trigger_radius;
-    CHECK(r.hit);
-    CHECK(r.closest < fuze);
+    CHECK(r.hit);  // the burst reached the drone: its Health fell (W11 criterion)
+    CHECK(r.damage > 0.0);
     CHECK(all_seeds_agree(lib, type, c, [](const ScenarioResult& x) { return x.hit; }));
 }
 
@@ -1746,7 +1784,10 @@ VIPER_TEST("seekers: acceptance 6 — idle nose aspect, long range: never locks,
     CHECK(!r.hit);
     CHECK(r.closest > 100.0 * fuze);  // flies straight past
     CHECK(r.ended);
-    CHECK(r.end_reason == wp::end_reason::kGround);
+    // The armed round that flies into the ground ends as the fuze's ground
+    // burst (W11: the dynamics defers an armed round's ground contact to the
+    // fuze), kFuzed — not the old kGround of the fuze-less harness.
+    CHECK(r.end_reason == wp::end_reason::kFuzed);
     // The signal at the closest approach, at the most favourable aspect:
     // below the sensitivity by a wide margin.
     const double best_case_signal = 6.0 / (r.closest * r.closest);
@@ -1799,9 +1840,9 @@ VIPER_TEST("seekers: acceptance 8 — second drone nearer the boresight: takes t
     c.drone2_range = 1800.0;
     c.drone2_north = -14.4;
     const ScenarioResult r = fly_scenario(lib, type, c);
-    const double fuze = lib[type].fuze.trigger_radius;
-    CHECK(r.hit);  // the hit is on the intended (stronger) drone
-    CHECK(r.closest < fuze);
+    CHECK(r.hit);  // the hit is on the intended (stronger) drone: Health fell
+    CHECK(r.damage > 0.0);
+    CHECK(r.damage2 == 0.0);  // the second drone was never near the burst
     CHECK(r.lock_tick >= 0);
     CHECK(!r.tracked_second);  // never took the nearer, weaker source
     CHECK(all_seeds_agree(lib, type, c,
@@ -1825,7 +1866,6 @@ VIPER_TEST("seekers: a scenario snapshot mid-flight reloads to the same outcome 
     c.target_heat = 80.0;
     c.nose_aspect = true;
     c.max_s = 20.0;
-    const double fuze = lib[type].fuze.trigger_radius;
 
     const Site site;
     ScenarioTarget tgt;
@@ -1835,7 +1875,7 @@ VIPER_TEST("seekers: a scenario snapshot mid-flight reloads to the same outcome 
     const sim::Vec3 nose = site.ned.east * -1.0;  // head-on: nose at the seeker
 
     // World A: fly to the snapshot tick, save, fly on to death.
-    SeekWorld a(lib, true, c.seed);
+    SeekWorld a(lib, true, c.seed, nullptr, true);
     sim::Vec3 te, tv;
     tgt.ecef_at(0.0, te, tv);
     const sim::Entity t1 = a.target(te, nose, c.target_heat);
@@ -1843,22 +1883,20 @@ VIPER_TEST("seekers: a scenario snapshot mid-flight reloads to the same outcome 
     const sim::SimId id = a.spawn(type, c.launch_height, a.site.ned.east, c.launch_speed);
     const sim::Tick snap_at = static_cast<sim::Tick>(1.0 * sim::kBaseRateHz);
     double closest_a = 1e18;
-    bool hit_a = false;
-    scenario_leg(a, tgt, t1_id, id, fuze, snap_at, closest_a, hit_a);
+    scenario_leg(a, tgt, t1_id, id, snap_at, closest_a);
     // The seeker holds a track at the snapshot (the lock lands at the first
     // update): the snapshot must carry it, field for field.
     CHECK(a.seeker(id).state == wp::seeker_state::kTrack);
     const std::vector<std::uint8_t> snap = sim::save_snapshot(*a.world);
     const wp::MunitionBody saved = a.body(id);
     const wp::MunitionSeeker saved_sk = a.seeker(id);
-    scenario_leg(a, tgt, t1_id, id, fuze, static_cast<sim::Tick>(c.max_s * sim::kBaseRateHz),
-                 closest_a, hit_a);
+    scenario_leg(a, tgt, t1_id, id, static_cast<sim::Tick>(c.max_s * sim::kBaseRateHz), closest_a);
     CHECK(a.body(id).phase == wp::phase::kDead);
     const std::uint64_t hash_a = a.world->state_hash();
     const std::uint8_t reason_a = a.body(id).end_reason;
 
     // World B: reload and fly on.
-    SeekWorld b(lib, true, c.seed);
+    SeekWorld b(lib, true, c.seed, nullptr, true);
     CHECK(sim::load_snapshot(*b.world, snap).ok);
     CHECK(b.body(id).type == saved.type);
     CHECK(b.body(id).phase == saved.phase);
@@ -1878,10 +1916,12 @@ VIPER_TEST("seekers: a scenario snapshot mid-flight reloads to the same outcome 
     CHECK(rb_sk.threshold == saved_sk.threshold);
     CHECK(rb_sk.loss_cause == saved_sk.loss_cause);
     double closest_b = 1e18;
-    bool hit_b = false;
-    scenario_leg(b, tgt, t1_id, id, fuze, static_cast<sim::Tick>(c.max_s * sim::kBaseRateHz),
-                 closest_b, hit_b);
+    scenario_leg(b, tgt, t1_id, id, static_cast<sim::Tick>(c.max_s * sim::kBaseRateHz), closest_b);
     CHECK(b.body(id).phase == wp::phase::kDead);
+    // The hit in both worlds is the W11 criterion: the burst reached the
+    // drone, its Health fell.
+    const bool hit_a = a.get<wd::Health>(t1_id).value < kDroneHealth;
+    const bool hit_b = b.get<wd::Health>(t1_id).value < kDroneHealth;
     CHECK(hit_a && hit_b);
     CHECK(std::abs(closest_a - closest_b) < 1e-12);
     CHECK(b.body(id).end_reason == reason_a);

@@ -6,6 +6,7 @@
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/sim/tick.hpp>
+#include <viper/weapons/fuze.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/world/components.hpp>
@@ -128,7 +129,8 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
     // radar weapon launched with no designation still has a seeker a real
     // seeker system can write to (W13). One create, outside any ECS
     // iteration.
-    sim::ComponentMask mask = sim::mask_of<MunitionBody, world::Kinematics, world::Signature>();
+    sim::ComponentMask mask =
+        sim::mask_of<MunitionBody, MunitionFuze, world::Kinematics, world::Signature>();
     if (def.guidance.kind != GuidanceKind::None) {
         mask |= sim::component_bit<MunitionGuidance>();
     }
@@ -146,6 +148,11 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
     b.launcher = launch.launcher;
     b.side = launch.side;
     b.rng = world.make_stream(ecs.sim_id(e).value, world::rng::kPurposeMunition);
+    // The fuze measures arm_distance from the release point (W11).
+    // (Components start zeroed, not at their member initialisers.)
+    MunitionFuze& fuze = ecs.get<MunitionFuze>(e);
+    fuze.launch_point = launch.ecef;
+    fuze.min_miss = kNoMiss;
 
     // The midcourse drift direction is drawn HERE, at spawn (owner decision,
     // W09 P3): track noise now shares this stream (drawn at every seeker
@@ -300,15 +307,33 @@ void MunitionSystem::step(sim::World& world) {
 
             // The plan's order: the ground, the flight-time limit, then too
             // slow after burnout. A ground death leaves the position below the
-            // surface (up to a step's travel): W11 must interpolate back to
-            // the crossing before it uses it as a blast point, or the point
-            // fails line_of_sight under the terrain.
+            // surface (up to a step's travel), so it is no blast point.
+            //
+            // W11: an ARMED round is not ended here when a fuze system runs
+            // behind this one (defer_ground_to_fuze): the ground is one of the
+            // fuze's impact triggers, and weapons.fuze, later in this same
+            // tick, interpolates back to the crossing, bursts it there (kFuzed,
+            // GroundImpact, Burst, Destroyed) and so owns the end state and the
+            // events. Arming is judged on the post-step state by the same
+            // function (fuze_arms) the fuze uses, so the two agree within the
+            // tick. An unarmed round is a dud and ends here as it always did,
+            // below the surface, with no damage.
             std::uint8_t reason = end_reason::kNone;
-            if (env_.height_above_ground(s.ecef) < 0.0) {
+            const bool below = env_.height_above_ground(s.ecef) < 0.0;
+            bool fuze_owns_ground = false;
+            if (below && ground_to_fuze_ && ecs.has<MunitionFuze>(e)) {
+                const MunitionFuze& fz = ecs.get<MunitionFuze>(e);
+                fuze_owns_ground = fz.armed != 0 ||
+                                   fuze_arms(def.fuze, s.age, sim::norm(s.ecef - fz.launch_point));
+            }
+            if (below && !fuze_owns_ground) {
                 reason = end_reason::kGround;
             } else if (s.age > def.limits.max_flight_time) {
+                // Also for a round deferred to the fuze: if weapons.fuze ever
+                // failed to step it, the timeout still ends it (a deferred
+                // round below the surface must not be immortal).
                 reason = end_reason::kTimeout;
-            } else if (coasting_on_entry && s.speed < def.limits.min_speed) {
+            } else if (!below && coasting_on_entry && s.speed < def.limits.min_speed) {
                 reason = end_reason::kSlow;
             }
             if (reason != end_reason::kNone) {

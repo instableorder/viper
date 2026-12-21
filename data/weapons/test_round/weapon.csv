@@ -68,6 +68,8 @@ trigger_radius,0,m,,tuning,invented for Viper
 delay_gain,0,,,tuning,invented for Viper
 damage_radius,10,m,,tuning,invented for Viper
 damage_at_centre,1,,,tuning,invented for Viper
+falloff_shape,1,,,tuning,invented for Viper
+damage_scatter,0,,,tuning,invented for Viper
 hardness_factor_0,1,,,tuning,invented for Viper
 hardness_factor_1,1,,,tuning,invented for Viper
 hardness_factor_2,1,,,tuning,invented for Viper

@@ -209,6 +209,8 @@ const Field kFields[] = {
     {"delay_gain", [](const wp::WeaponParams& w) { return w.fuze.delay_gain; }},
     {"damage_radius", [](const wp::WeaponParams& w) { return w.fuze.damage_radius; }},
     {"damage_at_centre", [](const wp::WeaponParams& w) { return w.fuze.damage_at_centre; }},
+    {"falloff_shape", [](const wp::WeaponParams& w) { return w.fuze.falloff_shape; }},
+    {"damage_scatter", [](const wp::WeaponParams& w) { return w.fuze.damage_scatter; }},
     {"hardness_factor_0", [](const wp::WeaponParams& w) { return w.fuze.hardness_factor[0]; }},
     {"hardness_factor_1", [](const wp::WeaponParams& w) { return w.fuze.hardness_factor[1]; }},
     {"hardness_factor_2", [](const wp::WeaponParams& w) { return w.fuze.hardness_factor[2]; }},
@@ -311,6 +313,8 @@ VIPER_TEST("weapons: every scalar key lands in its own field (all values distinc
                 // keep the word, value 0
             } else if (r.key == "target_categories") {
                 v = "10";
+            } else if (r.key == "damage_scatter") {
+                v = "0.75";  // the loader accepts 0..1 only; still distinct from every other value
             } else {
                 const bool flag = r.key == flags[0] || r.key == flags[1] || r.key == flags[2] ||
                                   r.key == flags[3] || r.key == flags[4];
@@ -486,6 +490,35 @@ VIPER_TEST("weapons: a duplicate key and a bad flag name the key") {
         const std::string e = error_of(s.dir());
         CHECK(has(e, "'gravity_compensation'") && has(e, "weapon.csv"));
     }
+}
+
+// W11: a negative delay would reach an unsigned conversion, and a negative
+// damage or factor would heal the target; each is refused at load, naming the
+// key. (The shipped files are unchanged: the fingerprint pin below holds.)
+VIPER_TEST("weapons: negative fuze and damage data name the key") {
+    const std::pair<const char*, const char*> rows[] = {
+        {"delay_gain,0,", "delay_gain"},
+        {"damage_at_centre,1,", "damage_at_centre"},
+        {"hardness_factor_0,1,", "hardness_factor_0"},
+        {"hardness_factor_3,0.4,", "hardness_factor_3"},
+        {"category_factor_0,1,", "category_factor_0"},
+        {"category_factor_2,0.2,", "category_factor_2"},
+    };
+    for (const auto& [row, key] : rows) {
+        const Scratch s;
+        std::string bad = row;
+        bad.replace(bad.find(',') + 1, std::string::npos, "-0.5,");
+        s.replace("weapon.csv", row, bad);
+        const std::string e = error_of(s.dir());
+        CHECK(has(e, "weapon.csv"));
+        CHECK(has(e, std::string("'") + key + "'"));
+        CHECK(has(e, "0 or more"));
+    }
+    // Zero is allowed for all of them.
+    const Scratch zero;
+    zero.replace("weapon.csv", "damage_at_centre,1,", "damage_at_centre,0,");
+    zero.replace("weapon.csv", "category_factor_0,1,", "category_factor_0,0,");
+    CHECK(error_of(zero.dir()).empty());
 }
 
 VIPER_TEST("weapons: target_categories out of range names the key") {
@@ -757,7 +790,7 @@ VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash 
 // snapshot refusal.
 VIPER_TEST("weapons: the shipped library fingerprint is the pinned cross-platform value") {
     const wp::WeaponLibrary lib(data_weapons());
-    CHECK(lib.fingerprint() == 0xe2de9960990b561fULL);
+    CHECK(lib.fingerprint() == 0x3a590b8458a5ad7fULL);
 }
 
 VIPER_TEST("weapons: changing any single value changes the fingerprint") {
