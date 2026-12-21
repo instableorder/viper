@@ -17,9 +17,9 @@
 //   * the guided kinds — ProNav, MidcourseThenProNav (the loft), FixedPoint
 //     and LaserHome against straight targets: sane miss and reaches, the
 //     g-limit ramp wired from the definition's timing (compared against the
-//     live guided stack over the ramp window), and the P1 reaches clauses
-//     (fuze trigger_radius AND min_speed; the g_available threshold is
-//     deferred to P2 — no data column yet, see flyout.hpp).
+//     live guided stack over the ramp window), and the reaches clauses
+//     (fuze trigger_radius AND min_speed AND the min_g_available floor —
+//     the P1 pair plus the P2a column, each pinned by its own test).
 //
 // The guided fixtures are scratch copies of test_round (the Fixture pattern:
 // a temp directory, weapon.csv keys edited and tables rewritten, the shipped
@@ -918,8 +918,8 @@ VIPER_TEST("fly-out: an energy miss does not reach (the min_speed clause bites)"
     // under 290 in a few seconds and the flight ends Slow — the round never
     // gets near the target 3 km east. reaches must be false: the recorded
     // closest-approach speed is below min_speed (the P1 clause that bites
-    // here; the g_available threshold is deferred to P2 — no data column
-    // yet) and the round died far short of the fuze radius.
+    // here; this fixture's min_g_available is 0, so the g clause is a
+    // no-op) and the round died far short of the fuze radius.
     auto edits = guided_edits(0.2, 0.3, "pronav");
     edits.push_back({"min_speed", "290"});
     const Fixture f("w07_energy", edits, kLiftTables);
