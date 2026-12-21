@@ -1315,6 +1315,16 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         ls.target = target_ids[s.target];
         const sim::Entity m =
             wp::spawn_munition(world, session.library, shot_types[i], ls, &session.events);
+        // spawn_munition cannot return null today (the type is pre-validated
+        // via library.find and ecs.create always succeeds), but a future
+        // spawn path could grow a failure mode: refuse it as a setup error
+        // rather than track a null entity (review 137).
+        if (m.is_null()) {
+            throw SetupError{
+                std::format("shoot line {}: the weapon \"{}\" was refused by "
+                            "spawn_munition",
+                            s.line, s.weapon)};
+        }
         Track t;
         t.shot = i;
         t.mun = m;
