@@ -556,10 +556,21 @@ LaunchZone launch_zone(const WeaponDefinition& def, const world::Environment& en
     };
 
     // Bisect a predicate that is true below the boundary and false above it:
-    // kZoneIterations halvings of [lo, hi], one fly_out per halving. The caller
-    // guarantees the bracket straddles (true at lo, false at hi); the brackets
-    // above do so for the shipped weapons.
-    const auto bisect = [](double lo, double hi, const auto& holds) {
+    // kZoneIterations halvings of [lo, hi], one fly_out per halving. The
+    // bisection only finds a boundary when the bracket straddles it (true at
+    // lo, false at hi). A bracket that does not straddle — the predicate false
+    // at the floor, as for a round too weak to reach, or true at the ceiling,
+    // as for one that reaches past it — holds no boundary inside it, and
+    // bisecting anyway converges to a bracket edge that is not one. Probe the
+    // endpoints first and report NaN ("no boundary within the search range")
+    // rather than a fabricated edge. The two endpoint probes are fixed fly_outs
+    // like the halvings, so the zone stays a deterministic function of its
+    // inputs (DR-02). The shipped weapons' brackets straddle, so this changes
+    // nothing for them; it only makes the degenerate case honest.
+    const auto bisect = [](double lo, double hi, const auto& holds) -> double {
+        if (!holds(lo) || holds(hi)) {
+            return std::numeric_limits<double>::quiet_NaN();
+        }
         for (int i = 0; i < kZoneIterations; ++i) {
             const double mid = 0.5 * (lo + hi);
             if (holds(mid)) {

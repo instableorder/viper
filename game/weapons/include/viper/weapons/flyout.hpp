@@ -258,6 +258,15 @@ struct FlyoutResult {
 //   * r_min — the least launch range at which the fuze is armed at the closest
 //     approach (fuze_arms at the fly-out's time): below it the round arrives
 //     ahead of its arming and is a dud.
+//
+// A boundary is NaN when the bisection's search bracket does not straddle it —
+// the predicate never flips inside the bracket (an unguided definition, or one
+// too weak to reach, never reaches within the reach bracket; a fuze that is
+// already armed at the floor or never arms at the ceiling fails the arming
+// bracket). NaN means "no boundary within the search range", not zero and not
+// a fabricated bracket edge; a zone carrying a NaN boundary is degenerate and
+// bounds no effective shot. The bracket probes that detect this are fixed
+// fly_outs, so the zone stays deterministic (DR-02).
 struct LaunchZone {
     double r_min = 0.0;        // m, the fuze-arming floor
     double r_no_escape = 0.0;  // m, the evading-target ceiling

@@ -1182,3 +1182,25 @@ VIPER_TEST("launch-zone: r_min is the fuze-arming floor") {
     CHECK(!armed_at(0.5 * zone.r_min));
     CHECK(armed_at(2.0 * zone.r_min));
 }
+
+VIPER_TEST("launch-zone: an unguided definition's boundaries are NaN, not a fabricated edge") {
+    // Review (straddle guard): test_round is the unguided dummy — guidance
+    // none, so fly_out's reaches is never satisfied, and its impact fuze arms
+    // at 0 s / 0 m, so it is armed at every range. Neither search bracket
+    // straddles: reaches is false at every range of the reach bracket, and
+    // "not armed" is false at every range of the arming bracket. The guard
+    // reports NaN ("no boundary within the search range") rather than letting
+    // the bisection converge to a bracket edge that is not a boundary. Before
+    // the guard the reach boundaries came back at the reach-bracket floor
+    // (~1 km) — a fabricated "the round reaches at 1 km" for a round that
+    // reaches nowhere — and r_min at the arming-bracket floor (~10 m).
+    const wp::WeaponDefinition& def = library()[type_of(library(), "test_round")];
+    Site site;
+    wd::Kinematics shooter, target;
+    zone_kinematics(site, 3000.0, 300.0, 8000.0, site.ned.north, 50.0, shooter, target);
+    const wd::Environment env;
+    const wp::LaunchZone zone = wp::launch_zone(def, env, shooter, target);
+    CHECK(std::isnan(zone.r_max));
+    CHECK(std::isnan(zone.r_no_escape));
+    CHECK(std::isnan(zone.r_min));
+}
