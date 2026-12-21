@@ -211,7 +211,7 @@ namespace tr = viper::trace;
 // a round that never ends (and a shot whose edge range is never reached) must
 // not run forever. 400 s covers every shipped weapon's max_flight_time with
 // room; a scenario that hits it is reported, not hidden.
-constexpr sim::Tick kTickCap = 400 * sim::kBaseRateHz;
+constexpr sim::Tick kTickCap = static_cast<sim::Tick>(400) * sim::kBaseRateHz;
 
 // The ACMI sample cadence (W08 P3c): every kBaseRateHz/kRateHz base ticks —
 // 10 Hz, the writer's kRateHz and the cadence the viper app samples at (its
@@ -360,7 +360,7 @@ bool parse_side(std::string_view s, std::uint8_t& side) {
 
 // --- the scenario model -------------------------------------------------------
 
-enum class ShooterKind { Jet, Drone };
+enum class ShooterKind : std::uint8_t { Jet, Drone };
 
 struct ShooterSpec {
     int line = 0;
@@ -911,10 +911,7 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                 s.line = no;
                 s.weapon = tok[1];
                 s.target = sc.targets.size() - 1;
-                if (tok[2] != "at") {
-                    err.message = "shoot: \"at t=<s>\" or \"at edge <frac>\"";
-                    ok = false;
-                } else if (tok[3].starts_with("t=")) {
+                if (tok[2] == "at" && tok[3].starts_with("t=")) {
                     double t = 0.0;
                     ok = parse_double(tok[3].substr(2), t) && t >= 0.0;
                     if (!ok) {
@@ -922,7 +919,7 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                     } else {
                         s.t_s = t;
                     }
-                } else if (tok[3] == "edge") {
+                } else if (tok[2] == "at" && tok[3] == "edge") {
                     if (tok.size() < 5) {
                         err.message = "shoot: \"at edge\" needs a fraction";
                         ok = false;
