@@ -64,6 +64,7 @@ inline constexpr std::uint8_t kNone = 0;
 inline constexpr std::uint8_t kFov = 1;     // W10: the target left the field of view
 inline constexpr std::uint8_t kSignal = 2;  // W10: the signal fell below the sensitivity
 inline constexpr std::uint8_t kMasked = 3;  // W10: terrain broke the line of sight
+inline constexpr std::uint8_t kSun = 4;     // W10b: the sun's pull dragged the head off the target
 }  // namespace loss_cause
 
 // MunitionGuidance::phase.
