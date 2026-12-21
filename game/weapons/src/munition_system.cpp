@@ -149,7 +149,10 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
     b.side = launch.side;
     b.rng = world.make_stream(ecs.sim_id(e).value, world::rng::kPurposeMunition);
     // The fuze measures arm_distance from the release point (W11).
-    ecs.get<MunitionFuze>(e).launch_point = launch.ecef;
+    // (Components start zeroed, not at their member initialisers.)
+    MunitionFuze& fuze = ecs.get<MunitionFuze>(e);
+    fuze.launch_point = launch.ecef;
+    fuze.min_miss = kNoMiss;
 
     // The midcourse drift direction is drawn HERE, at spawn (owner decision,
     // W09 P3): track noise now shares this stream (drawn at every seeker

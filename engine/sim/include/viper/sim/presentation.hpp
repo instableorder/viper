@@ -106,9 +106,10 @@ enum class EventKind : std::uint8_t {
     Destroyed = 4,
     // A fuze went off (W11): the blast point (on a ground burst, the crossing:
     // the dynamics system's below-surface position is never used for it), the
-    // round's velocity, `size` the blast's damage radius. The same tick as the
-    // round's Destroyed, before it; a ground burst also gives GroundImpact,
-    // first, at the same point.
+    // round's velocity, `size` the blast's damage radius. The same tick, and
+    // the same point, as the round's Destroyed; a ground burst also gives
+    // GroundImpact. (A drain orders by kind within a tick: GroundImpact,
+    // Destroyed, Burst.)
     Burst = 5,
 };
 
