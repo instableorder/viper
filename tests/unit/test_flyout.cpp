@@ -727,6 +727,54 @@ VIPER_TEST("fly-out: an energy miss does not reach (the min_speed clause bites)"
     CHECK(r.end == wp::end_reason::kSlow);    // ... and the end field says so (S5)
 }
 
+VIPER_TEST(
+    "fly-out: inside the fuze radius but below min_speed, the round does not reach "
+    "(the speed clause alone)") {
+    // The energy test's round misses by distance AND speed, so dropping the
+    // speed clause from reaches changes nothing there (review 129 mutation
+    // 10 survived the suite; carryover 9 asks for the isolating case). Here
+    // the round gets INSIDE the trigger radius — the miss is at the 1e-4 m
+    // level against the 2 m radius, so the distance clause HOLDS — while its
+    // speed at the closest approach is below min_speed (too slow to fuze),
+    // so reaches must be false on the speed clause alone. This is the speed
+    // clause's only teeth: no other suite case separates the two clauses.
+    //
+    // The geometry: test_missile (rocket, 4 s burn, gravity-compensated
+    // midcourse->ProNav) launched at 150 m/s at a stationary target 600 m
+    // east at the release height — inside the 4000 m loft gate from the
+    // first step, so the round flies ProNav on the true geometry and
+    // converges. min_speed is raised to 400 (the energy test's fixture-edit
+    // pattern; a scratch copy, the shipped data untouched): the burn takes
+    // the round through the target at ~321 m/s in ~2.5 s — inside the burn
+    // (coasting_on_entry is false, so the kSlow end cannot fire before the
+    // closest approach is recorded) and ~79 m/s under min_speed.
+    //
+    // The margins are the point (a brittle pin would be worse than none):
+    // ~79 m/s of speed margin, ~1.5 s of burn-time margin, a ~20000x miss
+    // margin, and both steps agree (320.9 / 321.6 m/s at the cue / live
+    // step). A perturbation sweep (launch 140-160 m/s, target 550-650 m)
+    // keeps every case false with 64-94 m/s of margin. Drop the speed
+    // clause and this flight reports reaches == true (its miss is inside
+    // the radius) — the flip the rest of the suite cannot see.
+    const Fixture f("w07_slowfuze", {{"min_speed", "400"}}, {}, "test_missile");
+    const std::uint16_t type = type_of(*f.lib, "w07_slowfuze");
+    const wp::WeaponDefinition& def = (*f.lib)[type];
+    Site site;
+    const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 150.0);  // rail launch
+    wp::FlyoutTarget tgt;
+    tgt.ecef = site.at(2000.0) + site.ned.east * 600.0;
+
+    const wp::FlyoutResult coarse = wp::fly_out(def, wd::Environment{}, ls, tgt, 0.02, 4000);
+    const wp::FlyoutResult fine =
+        wp::fly_out(def, wd::Environment{}, ls, tgt, sim::kTickSeconds, 40000);
+    CHECK(!coarse.reaches);  // too slow to fuze: the speed clause denies it
+    CHECK(!fine.reaches);
+    CHECK(coarse.miss <= def.fuze.trigger_radius);  // inside the radius ...
+    CHECK(fine.miss <= def.fuze.trigger_radius);
+    CHECK(coarse.speed < def.limits.min_speed);  // ... but too slow: measured ~321 of 400
+    CHECK(fine.speed < def.limits.min_speed);
+}
+
 VIPER_TEST("fly-out: FixedPoint flies to the launch-time coordinate, not to a moving target") {
     // The aim point is the target's position at launch, held fixed (the
     // designator's coordinate). Against a STATIONARY target that is the same
