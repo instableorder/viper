@@ -986,6 +986,73 @@ VIPER_TEST(
     CHECK(fine.speed < def.limits.min_speed);
 }
 
+VIPER_TEST(
+    "fly-out: inside the fuze radius at speed but below the g floor, the round "
+    "does not reach (the g clause alone)") {
+    // The g clause's only teeth (review 134 W-1). Every other fixture in the
+    // suite ships min_g_available = 0, so `g_available >= 0` always holds and a
+    // mutant that DROPS the clause from reaches survives the suite whole (only
+    // the >= -> <= inversion is caught, by every flight with g_available > 0).
+    // This is the gap mutation round 131 closed for the speed clause (M-I,
+    // commit 1e5404a); this test closes it here. The clause is load-bearing on
+    // the shipped kestrel: its stationary r_max is 8214.7 m with the 2 g floor
+    // and 11501.8 m without it, the boundary sitting at g_available 2.006.
+    //
+    // The geometry mirrors the speed-clause test's: the same converging 600 m
+    // intercept on a scratch test_missile copy, but with min_speed left at its
+    // shipped 200 (the speed clause HOLDS — the round crosses at ~321 m/s,
+    // inside the 4 s burn) and min_g_available raised to 12 (the g clause
+    // FAILS: the closest approach records g_available 5.37, the ramped lift
+    // limit of a straight gravity-compensated pass). The distance clause holds
+    // too (miss ~1e-4 m against the 2 m radius), so reaches must be false on
+    // the g clause alone — no other suite case separates it.
+    //
+    // The margins are the point (a brittle pin would be worse than none):
+    // ~6.6 g below the floor (5.368 / 5.378 of 12, 2.2x, both steps agreeing),
+    // inside the radius by ~2 m at both steps (miss 0.0001 / 0.0004 m, 5000x+),
+    // ~121 m/s of speed margin (321 of 200, 60%). The floor of 12 g is 2.2x
+    // this pass's recorded g and far above the ~0.9 g of the long-coast loft
+    // intercept test_missile's CSV names as its floor boundary ("any floor
+    // above ~0.9 g would break it" — the reason the shipped data keeps 0, so
+    // that loft intercept still counts as a reach).
+    //
+    // The positive control is the isolation proof: the SAME geometry on the
+    // shipped test_missile (min_g_available = 0) reaches, and the two flights
+    // are bit-identical (the floor is read only by the reaches clause, never
+    // by the dynamics), so the verdict flip is the g clause's alone. Drop the
+    // clause from fly_out and this flight reports reaches == true — the flip
+    // the rest of the suite cannot see.
+    const Fixture f("w07_gfloor", {{"min_g_available", "12"}}, {}, "test_missile");
+    const std::uint16_t type = type_of(*f.lib, "w07_gfloor");
+    const wp::WeaponDefinition& def = (*f.lib)[type];
+    Site site;
+    const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 150.0);  // rail launch
+    wp::FlyoutTarget tgt;
+    tgt.ecef = site.at(2000.0) + site.ned.east * 600.0;
+
+    const wp::FlyoutResult coarse = wp::fly_out(def, wd::Environment{}, ls, tgt, 0.02, 40000);
+    const wp::FlyoutResult fine =
+        wp::fly_out(def, wd::Environment{}, ls, tgt, sim::kTickSeconds, 40000);
+    CHECK(!coarse.reaches);  // below the g floor: the g clause denies it
+    CHECK(!fine.reaches);
+    CHECK(coarse.miss <= def.fuze.trigger_radius);  // inside the radius ...
+    CHECK(fine.miss <= def.fuze.trigger_radius);
+    CHECK(coarse.speed >= def.limits.min_speed);  // ... at fuze-able speed ...
+    CHECK(fine.speed >= def.limits.min_speed);
+    CHECK(coarse.g_available < def.limits.min_g_available);  // ... but spent: measured ~5.4 of 12
+    CHECK(fine.g_available < def.limits.min_g_available);
+
+    // The positive control: the shipped floor (0) reaches on the same geometry,
+    // with the identical flight — only the verdict differs.
+    const std::uint16_t shipped = type_of(library(), "test_missile");
+    const wp::FlyoutResult ref =
+        wp::fly_out(library()[shipped], wd::Environment{}, ls, tgt, 0.02, 40000);
+    CHECK(ref.reaches);
+    CHECK(coarse.miss == ref.miss);
+    CHECK(coarse.speed == ref.speed);
+    CHECK(coarse.g_available == ref.g_available);
+}
+
 VIPER_TEST("fly-out: FixedPoint flies to the launch-time coordinate, not to a moving target") {
     // The aim point is the target's position at launch, held fixed (the
     // designator's coordinate). Against a STATIONARY target that is the same
