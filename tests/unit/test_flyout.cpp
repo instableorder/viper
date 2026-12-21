@@ -746,6 +746,73 @@ VIPER_TEST("fly-out: a turning target's course is dt-independent (the rotation t
     CHECK(std::abs(fine.miss - rs.miss) > 100.0);
 }
 
+VIPER_TEST(
+    "fly-out: an inclined turn axis turns slower laterally than a perpendicular "
+    "one (the sine scaling, review N5)") {
+    // flyout.hpp (review N5): the turn rate is about the AXIS, not about the
+    // velocity-perpendicular component — the lateral acceleration is
+    // turn_g * g0 * sin(angle between axis and velocity), so the model does not
+    // normalise by the perpendicular speed and an inclined axis simply turns
+    // slower laterally. This pins that: at the same turn_g, an axis inclined to
+    // the velocity bends the target's course less than a perpendicular one.
+    //
+    // The turn itself (step_target) is file-local, so — as the rotation-turn
+    // test above does — the effect is observed through the round's predicted
+    // miss; indirect, but adequate. The axis is inclined while keeping the
+    // deflection direction fixed: k(a) = cos(a)*vhat + sin(a)*up has k x v
+    // pointing along up x v for every a (the component of k along v does not
+    // contribute to the cross product), with magnitude proportional to sin(a).
+    // a = 90 deg is the perpendicular (up) axis; a = 45 is inclined; a = 0 is
+    // parallel (no lateral turn).
+    //
+    // Measured on this geometry (target 3 km east receding at 250 m/s, 9 g):
+    // perpendicular misses by 372 m, inclined (45 deg) by 1446 m, the straight
+    // control by 1633 m, and a parallel axis reproduces the straight miss. The
+    // inclined axis bends the course less, so its miss sits between the no-turn
+    // and perpendicular-turn misses — nearer no-turn, the sine scaling's
+    // consequence.
+    const std::uint16_t type = type_of(library(), "test_missile");
+    const wp::WeaponDefinition& def = library()[type];
+    Site site;
+    const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 150.0);  // rail launch
+
+    const sim::Vec3 vhat = site.ned.east;
+    const sim::Vec3 up = site.ned.down * -1.0;
+    const auto target_with = [&](const sim::Vec3& axis, double turn_g) {
+        wp::FlyoutTarget t;
+        t.ecef = site.at(2000.0) + site.ned.east * 3000.0;
+        t.velocity = site.ned.east * 250.0;
+        t.turn_g = turn_g;
+        t.turn_axis = axis;
+        t.turn_until = 0.0;
+        return t;
+    };
+
+    const wp::FlyoutResult straight =
+        wp::fly_out(def, wd::Environment{}, ls, target_with(up, 0.0), sim::kTickSeconds, 40000);
+    const wp::FlyoutResult perp =
+        wp::fly_out(def, wd::Environment{}, ls, target_with(up, 9.0), sim::kTickSeconds, 40000);
+    // 45 deg between the velocity (east) and the perpendicular axis (up).
+    const double c45 = 1.0 / std::sqrt(2.0);
+    const wp::FlyoutResult inclined =
+        wp::fly_out(def, wd::Environment{}, ls, target_with(vhat * c45 + up * c45, 9.0),
+                    sim::kTickSeconds, 40000);
+    // A parallel axis: sin 0 = 0, no lateral turn — the straight miss again.
+    const wp::FlyoutResult parallel =
+        wp::fly_out(def, wd::Environment{}, ls, target_with(vhat, 9.0), sim::kTickSeconds, 40000);
+
+    CHECK(std::isfinite(straight.miss) && std::isfinite(perp.miss) &&
+          std::isfinite(inclined.miss) && std::isfinite(parallel.miss));
+    // The perpendicular turn is a big effect on its own (the rotation test uses
+    // the same > 100 m bound).
+    CHECK(std::abs(perp.miss - straight.miss) > 100.0);  // measured: 1262 m
+    // The inclined axis turns slower laterally: its miss is intermediate and
+    // nearer the no-turn control than the perpendicular axis's is.
+    CHECK(perp.miss < inclined.miss && inclined.miss < straight.miss);  // 372 < 1446 < 1633
+    // The parallel axis is no turn at all: the straight miss again.
+    CHECK(std::abs(parallel.miss - straight.miss) < 0.5);  // measured: the same to rounding
+}
+
 VIPER_TEST("fly-out: turn_until ends the turn — the target turns then runs") {
     // Owner ruling W2: turn_until is the flight time after which the target
     // stops turning and runs straight — the plan's r_no_escape "turns away
