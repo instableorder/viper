@@ -279,13 +279,21 @@ VIPER_TEST("fly-out: the g-limit ramp is wired from the definition's timing (vs 
 
 VIPER_TEST("fly-out: MidcourseThenProNav lofts to the target and arrives faster than direct") {
     // The shipped test_missile (midcourse_pronav, loft table 0 -> 0.05 ->
-    // 0.2 rad over 0 -> 4000 -> 12000 m) against a stationary target 4 km
-    // east — the W09 scenario 4 geometry. The predictor feeds the live
-    // midcourse law the true target state (the perfect-datalink limit), so
-    // the loft term is the law's own: it steers at the climb angle while the
-    // range to the intercept exceeds the first loft entry. Both the lofted
-    // and a loft-zeroed copy must reach, and the lofted one must arrive
-    // first (scenario 4, ideal guidance instead of the noisy live flight).
+    // 0.2 rad over 0 -> 4000 -> 12000 m) against a stationary target 5 km
+    // east. The predictor feeds the live midcourse law the true target state
+    // (the perfect-datalink limit), so the loft term is the law's own: it
+    // steers at the climb angle while the range to the intercept exceeds the
+    // first loft entry. The W07 P1 handover (owner ruling W1) gates the
+    // midcourse->ProNav switch at the loft onset — the first POSITIVE climb
+    // entry, 4000 m here (the shipped table starts at 0 rad, so the literal
+    // first entry would never fire the gate): above it the lofted round flies
+    // midcourse+loft, below it terminal ProNav. The target sits at 5 km —
+    // outside the gate — so the loft actually engages; at exactly 4 km both
+    // variants would fly the same ProNav and the contrast would be vacuous.
+    // The loft-zeroed copy has no positive climb: no loft profile, ProNav
+    // from unlock. Both must reach, and the lofted one must arrive first
+    // (scenario 4, ideal guidance instead of the noisy live flight): measured
+    // 20.35 s against 20.47 s.
     const Fixture direct("w07_loft_direct", {},
                          {{"loft", {{0.0, 0.0}, {4000.0, 0.0}, {12000.0, 0.0}}}}, "test_missile");
     const std::uint16_t lofted_type = type_of(library(), "test_missile");
@@ -293,7 +301,7 @@ VIPER_TEST("fly-out: MidcourseThenProNav lofts to the target and arrives faster 
     Site site;
     const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 50.0);  // rail launch
     wp::FlyoutTarget tgt;
-    tgt.ecef = site.at(2000.0) + site.ned.east * 4000.0;
+    tgt.ecef = site.at(2000.0) + site.ned.east * 5000.0;
 
     const wp::FlyoutResult a =
         wp::fly_out(library()[lofted_type], wd::Environment{}, ls, tgt, sim::kTickSeconds, 40000);
@@ -326,7 +334,7 @@ VIPER_TEST(
     Site site;
     const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 50.0);  // rail launch
 
-    // Stationary: 4 km east at the release height (the loft test's geometry).
+    // Stationary: 4 km east at the release height.
     wp::FlyoutTarget still;
     still.ecef = site.at(2000.0) + site.ned.east * 4000.0;
     const wp::FlyoutResult rs = wp::fly_out(def, wd::Environment{}, ls, still, 0.02, 4000);
@@ -355,12 +363,13 @@ VIPER_TEST("fly-out: a turning target's course is dt-independent (the rotation t
     // turn at 250 m/s gains ~8 % over 60 s at dt = 0.02, 8x less at
     // 0.0025 — so the target's energy, and the predicted miss, depended on
     // the step. Measured on this geometry: the Euler model's miss differed
-    // by 16.2 m between the two steps; the rotation model's differs by
-    // 2.2 m — the residual is the missile's own ~1 % discrete lag (W05)
-    // acting over the ~0.01 s the two steps put their closest approaches
-    // apart (a straight-target control differs by 0.2 m), not the target
-    // model. The turn term is also load-bearing: the same target flying
-    // straight misses by 1645 m, the turning target by 628 m.
+    // by ~16 m between the two steps (the energy gain is a property of the
+    // target model, independent of the guidance law); the rotation model's
+    // differs by 1.4 m — the residual is the missile's own ~1 % discrete lag
+    // (W05) acting over the ~0.01 s the two steps put their closest
+    // approaches apart (a straight-target control differs by 0.2 m), not the
+    // target model. The turn term is also load-bearing: the same target
+    // flying straight misses by 1633 m, the turning target by 371 m.
     const std::uint16_t type = type_of(library(), "test_missile");
     const wp::WeaponDefinition& def = library()[type];
     Site site;
@@ -378,10 +387,10 @@ VIPER_TEST("fly-out: a turning target's course is dt-independent (the rotation t
         wp::fly_out(def, wd::Environment{}, ls, tgt, sim::kTickSeconds, 40000);
     const wp::FlyoutResult coarse = wp::fly_out(def, wd::Environment{}, ls, tgt, 0.02, 4000);
     CHECK(std::isfinite(fine.miss) && std::isfinite(coarse.miss));
-    CHECK(std::abs(fine.miss - coarse.miss) < 5.0);  // measured: 2.2 m (Euler: 16.2 m)
+    CHECK(std::abs(fine.miss - coarse.miss) < 5.0);  // measured: 1.4 m (Euler: ~16 m)
 
     // The teeth against a deleted turn term: the same target flying straight
-    // is a different flight entirely (measured: 1645 m vs 628 m).
+    // is a different flight entirely (measured: 1633 m vs 371 m).
     wp::FlyoutTarget straight = tgt;
     straight.turn_g = 0.0;
     const wp::FlyoutResult rs =
@@ -397,7 +406,7 @@ VIPER_TEST("fly-out: turn_until ends the turn — the target turns then runs") {
     // for 5 s then running straight along its tangent. The two courses
     // diverge by hundreds of metres (the circler keeps coming around, the
     // runner leaves), so the predicted misses differ far beyond the fuze
-    // radius — the field is read, not ignored (measured: 649 m apart) — and
+    // radius — the field is read, not ignored (measured: 694 m apart) — and
     // both are finite, sane predictions.
     const std::uint16_t type = type_of(library(), "test_missile");
     const wp::WeaponDefinition& def = library()[type];
@@ -417,7 +426,75 @@ VIPER_TEST("fly-out: turn_until ends the turn — the target turns then runs") {
     const wp::FlyoutResult rr = wp::fly_out(def, wd::Environment{}, ls, runner, 0.02, 4000);
     CHECK(std::isfinite(rc.miss) && std::isfinite(rr.miss));
     CHECK(rc.miss > 0.0 && rr.miss > 0.0);
-    CHECK(std::abs(rr.miss - rc.miss) > def.fuze.trigger_radius);  // measured: ~649 m
+    CHECK(std::abs(rr.miss - rc.miss) > def.fuze.trigger_radius);  // measured: ~694 m
+}
+
+VIPER_TEST(
+    "fly-out: the midcourse->ProNav handover gives a sensible r_no_escape answer and is "
+    "load-bearing") {
+    // Owner ruling W1 / review W1: MidcourseThenProNav must hand over from
+    // midcourse_accel to pronav_accel (ideal_track) — the missile's real
+    // two-phase flight (datalink loft, then terminal homing). Without it the
+    // predictor chases a stale intercept point (the constant-velocity
+    // extrapolation of a manoeuvring target) instead of the true los rate —
+    // exactly P2's r_no_escape case. The handover gate is the loft onset: the
+    // first loft table entry whose climb is positive (4000 m for test_missile;
+    // the shipped table starts at 0 rad, so the literal first entry would
+    // never fire it). Above the gate the midcourse law flies the loft; at or
+    // below it the predictor flies ProNav on the true geometry.
+    //
+    // The no-handover contrast is the same table with the first climb bumped
+    // to 0.001 rad: onset 0, the handover never fires, midcourse to the end —
+    // the pre-W1 behaviour, with a loft profile ~identical to the shipped one.
+    const Fixture nohand("w07_nohand", {},
+                         {{"loft", {{0.0, 0.001}, {4000.0, 0.05}, {12000.0, 0.2}}}},
+                         "test_missile");
+    const std::uint16_t hand_type = type_of(library(), "test_missile");
+    const std::uint16_t nohand_type = type_of(*nohand.lib, "w07_nohand");
+    Site site;
+    const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 150.0);  // rail launch
+
+    // Phase A — the r_no_escape geometry OUTSIDE the gate: the target turns
+    // away at 5 g for 8 s then runs (turn_until), 5 km east — 1 km outside
+    // the 4 km gate, so the round flies the loft phase above the gate and
+    // hands over to ProNav as it closes inside (the intercept is at range
+    // ~0, so the gate is necessarily crossed). It must reach with a sane
+    // miss (measured 0.34 m against the 2 m radius). The midcourse-only copy
+    // gives 0.39 m: with a perfect datalink the midcourse law is a good
+    // predictor inside the weapon's envelope — the review's "divergence in
+    // kind rather than a gross error" — so the handover's teeth are phase B.
+    wp::FlyoutTarget turn_then_run;
+    turn_then_run.ecef = site.at(2000.0) + site.ned.east * 5000.0;
+    turn_then_run.velocity = site.ned.east * 150.0;
+    turn_then_run.turn_g = 5.0;
+    turn_then_run.turn_axis = site.ned.down * -1.0;  // local up: a horizontal circle
+    turn_then_run.turn_until = 8.0;
+    const wp::FlyoutResult a =
+        wp::fly_out(library()[hand_type], wd::Environment{}, ls, turn_then_run, 0.02, 4000);
+    CHECK(a.reaches);
+    CHECK(a.miss < 1.0);  // measured 0.34 m
+    CHECK(a.time > 0.0 && a.time < 60.0);
+
+    // Phase B — INSIDE the gate: the handover side of the criterion. At 3 km
+    // the round is below the 4000 m gate from the start: the handover version
+    // flies ProNav on the true geometry from unlock; the no-handover copy
+    // flies midcourse+loft to the end. Against this 9 g turning-then-running
+    // target the two predictions diverge by ~239 m (measured 495 m vs 735 m):
+    // the handover is load-bearing, not a no-op. Delete it (or invert the
+    // criterion) and the two flights collapse onto each other (the loft
+    // profiles differ by 0.001 rad at most — a sub-metre effect).
+    wp::FlyoutTarget hard_turn;
+    hard_turn.ecef = site.at(2000.0) + site.ned.east * 3000.0;
+    hard_turn.velocity = site.ned.east * 250.0;
+    hard_turn.turn_g = 9.0;
+    hard_turn.turn_axis = site.ned.down * -1.0;
+    hard_turn.turn_until = 8.0;
+    const wp::FlyoutResult bh =
+        wp::fly_out(library()[hand_type], wd::Environment{}, ls, hard_turn, 0.02, 4000);
+    const wp::FlyoutResult bn =
+        wp::fly_out((*nohand.lib)[nohand_type], wd::Environment{}, ls, hard_turn, 0.02, 4000);
+    CHECK(std::isfinite(bh.miss) && std::isfinite(bn.miss));
+    CHECK(std::abs(bh.miss - bn.miss) > 50.0);  // measured ~239 m
 }
 
 VIPER_TEST("fly-out: an energy miss does not reach (the min_speed clause bites)") {

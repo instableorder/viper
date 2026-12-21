@@ -41,14 +41,24 @@
 //   * ProNav: pronav_accel on the true geometry every step — the ideal track
 //     (perfect lock from launch; the live seeker's acquisition lag and the
 //     100 Hz zero-order hold are not modelled);
-//   * MidcourseThenProNav: midcourse_accel — the live midcourse law itself,
+//   * MidcourseThenProNav: the live midcourse law itself (midcourse_accel),
 //     fed the true target state where the live law reads the datalinked
-//     estimate. That is the perfect-datalink limit of the live law: support
+//     estimate — the perfect-datalink limit of the live law: support
 //     continuous (the extrapolation between updates is exact for the straight
-//     part of a course), zero inertial drift. The loft term is the law's own,
-//     never re-implemented here: it steers at the desired flight path angle
-//     while the range to the intercept exceeds the first entry of the
-//     definition's loft table and fades to direct ProNav at the entry;
+//     part of a course), zero inertial drift — flying the definition's loft
+//     profile, THEN handing over to terminal ProNav on the true geometry
+//     (owner ruling W1; the missile's real two-phase flight is a datalink
+//     loft, then terminal homing). The live law switches to ProNav as soon
+//     as the seeker tracks; the predictor has no seeker to model, so it
+//     idealises acquisition at the loft gate — the first entry of the loft
+//     table whose climb is positive. Above the gate the midcourse law flies
+//     the loft (the loft term is the law's own, never re-implemented here);
+//     at or below it the predictor flies pronav_accel on the true geometry,
+//     the same law the ProNav kind flies — without the handover it would
+//     chase a stale intercept point against a manoeuvring target instead of
+//     the true los rate. A table with no positive climb has no loft profile:
+//     ProNav from unlock (the "direct" reading); a table whose first entry
+//     already climbs never ends its loft profile: midcourse to the end.
 //   * FixedPoint: fixed_point_accel against a STATIONARY aim point — the
 //     target's position at launch, held fixed for the whole flight. The live
 //     law flies MunitionGuidance::aim_point (a support-provided fixed

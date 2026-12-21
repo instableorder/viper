@@ -141,6 +141,40 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
     const sim::Vec3 aim_point = target.ecef;
     FlyoutTarget t = target;  // the target flies its course alongside the round
 
+    // MidcourseThenProNav's handover (owner ruling W1): the live law switches
+    // to terminal ProNav as soon as the seeker tracks — the missile's real
+    // two-phase flight is a datalink loft, then terminal homing. The
+    // predictor has no seeker to model, so it idealises acquisition at the
+    // loft gate: the first entry of the loft table whose climb is positive —
+    // the range at which the loft profile (the part of the table that
+    // actually climbs) begins. Above it the midcourse law flies the loft;
+    // at or below it the climb the table asks for has faded toward zero and
+    // the round is on direct pursuit, so the predictor hands over to ProNav
+    // on the true geometry. The shipped tables start at (0, 0) — a climb of
+    // zero at the first entry — so the literal first entry (0 m) would never
+    // fire a handover; the first POSITIVE entry is the non-degenerate reading
+    // of the same gate (for a table whose first entry already climbs, e.g.
+    // (0, 0.05), the loft profile never ends and the round flies the midcourse
+    // law to the end; a table with no positive climb has no loft profile and
+    // the round flies ProNav from unlock — the "direct" reading). W09 scenario
+    // 4's live flight acquires at 2500 m against a 4000 m target — the same
+    // shape: loft first, terminal homing inside. The handover compares the
+    // range to the TARGET (the true geometry the seeker would see), not the
+    // range to the law's intercept point.
+    bool midcourse_lofts = false;
+    double midcourse_onset = 0.0;
+    if (kind == GuidanceKind::MidcourseThenProNav && !def.guidance.loft.x.empty() &&
+        !def.guidance.loft.y.empty()) {
+        for (std::size_t i = 0; i < def.guidance.loft.x.size() && i < def.guidance.loft.y.size();
+             ++i) {
+            if (def.guidance.loft.y[i] > 0.0) {
+                midcourse_lofts = true;
+                midcourse_onset = def.guidance.loft.x[i];
+                break;
+            }
+        }
+    }
+
     // The closest approach, tracked from the launch geometry: a round that
     // never gets closer than it started is closest at launch (the launch
     // record: time 0, speed/mach/g zero as PointMass starts, closing from
@@ -180,13 +214,27 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
                                            s.velocity, down, s.g_available * fm::kG0);
                     break;
                 case GuidanceKind::MidcourseThenProNav:
-                    // The live midcourse law itself, fed the true target
-                    // state where the live law reads the datalinked estimate:
-                    // the perfect-datalink limit (support continuous, zero
-                    // inertial drift, the straight extrapolation exact). The
-                    // loft term is the law's own — never re-implemented here.
-                    cmd =
-                        midcourse_accel(def.guidance, t.ecef, t.velocity, s.ecef, s.velocity, down);
+                    // Owner ruling W1: the datalink loft phase, then the
+                    // handover to terminal ProNav at the loft gate (above —
+                    // the comment at the onset computation). The midcourse
+                    // phase is the live midcourse law itself, fed the true
+                    // target state where the live law reads the datalinked
+                    // estimate: the perfect-datalink limit (support
+                    // continuous, zero inertial drift, the straight
+                    // extrapolation exact). The loft term is the law's own —
+                    // never re-implemented here. The terminal phase is the
+                    // same ProNav on the true geometry the ProNav kind flies:
+                    // without the handover the predictor would chase a stale
+                    // intercept point (the constant-velocity extrapolation of
+                    // a manoeuvring target) instead of the true los rate —
+                    // exactly the r_no_escape case P2 bisects on.
+                    if (midcourse_lofts && sim::norm(rel) > midcourse_onset) {
+                        cmd = midcourse_accel(def.guidance, t.ecef, t.velocity, s.ecef, s.velocity,
+                                              down);
+                    } else {
+                        cmd = pronav_accel(def.guidance, ideal_track(rel, s.velocity, t.velocity),
+                                           s.velocity, down);
+                    }
                     break;
                 case GuidanceKind::FixedPoint:
                     // ProNav on the stationary aim point: the target's launch
