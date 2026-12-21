@@ -99,25 +99,37 @@ namespace viper::weapons {
 // the fly_out call, plus the optional manoeuvre. Constant-rate manoeuvre, may
 // be 0:
 //   * turn_g: the lateral g of a coordinated turn about turn_axis — the
-//     velocity rotates about the axis at the rate turn_g * g0 / speed, so the
+//     velocity ROTATES about the axis at the rate turn_g * g0 / speed, so the
 //     turn pulls turn_g g (the plan's r_no_escape target: "turns away at
-//     launch with a data-defined g and then runs"). 0 is no turn. A zero
-//     turn_axis is also no turn (there is no axis to turn about), as is a
-//     target at rest (the turn direction is undefined then);
+//     launch with a data-defined g and then runs") and the target's speed is
+//     preserved exactly through it: a rotation, not an Euler force, so the
+//     target's energy cannot depend on dt (owner ruling, W07 P1 review W2).
+//     0 is no turn. A zero turn_axis is also no turn (there is no axis to
+//     turn about), as is a target at rest (the turn direction is undefined
+//     then). The sign of turn_g chooses the direction about the axis;
 //   * turn_axis: the turn axis, ECEF (the direction of the angular velocity;
 //     right-hand rule: the velocity turns toward turn_axis x velocity). Not
 //     required to be unit;
+//   * turn_until: the flight time (s) after which the target stops turning
+//     and runs straight — "turns away then runs" in one field. 0 (the
+//     default) is no turn end: the target turns for the whole flight (the
+//     behaviour before the field existed). A positive value ends the turn at
+//     the first step that starts at or after it;
 //   * accel: a constant acceleration, m/s^2, ECEF, added to the target's
 //     motion (0: none).
-// The target is integrated with the same fixed dt as the round, semi-implicit
-// Euler like step_body, so its course is exact for the straight and the
-// constant-acceleration parts and the turn is the same discrete turn the
-// predictor's geometry sees.
+// The target is integrated with the same fixed dt as the round: the turn is
+// an exact rotation of the velocity vector (the speed preserved exactly; the
+// path a polygon inscribed in the true circle, cutting the arc by a fraction
+// of a step's travel), and the constant acceleration is semi-implicit Euler
+// like step_body — the position runs a*dt^2/2 ahead of the exact integral
+// per step (a*t*dt/2 over a flight of t seconds), so the course is exact for
+// the straight part only.
 struct FlyoutTarget {
     sim::Vec3 ecef{};
     sim::Vec3 velocity{};
     double turn_g = 0.0;
     sim::Vec3 turn_axis{};
+    double turn_until = 0.0;
     sim::Vec3 accel{};
 };
 

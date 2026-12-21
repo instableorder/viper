@@ -347,6 +347,79 @@ VIPER_TEST(
     CHECK(rh.time > 0.0 && rh.time < 30.0);  // the head-on intercept is the sooner one
 }
 
+VIPER_TEST("fly-out: a turning target's course is dt-independent (the rotation turn model)") {
+    // Owner ruling W2 / review W2: the target turn is a ROTATION of the
+    // velocity vector (step_target), so the target's speed is preserved
+    // exactly and its course cannot depend on dt. The semi-implicit Euler
+    // turn this replaces grew the speed by (a*dt/v)^2/2 per step — a 9 g
+    // turn at 250 m/s gains ~8 % over 60 s at dt = 0.02, 8x less at
+    // 0.0025 — so the target's energy, and the predicted miss, depended on
+    // the step. Measured on this geometry: the Euler model's miss differed
+    // by 16.2 m between the two steps; the rotation model's differs by
+    // 2.2 m — the residual is the missile's own ~1 % discrete lag (W05)
+    // acting over the ~0.01 s the two steps put their closest approaches
+    // apart (a straight-target control differs by 0.2 m), not the target
+    // model. The turn term is also load-bearing: the same target flying
+    // straight misses by 1645 m, the turning target by 628 m.
+    const std::uint16_t type = type_of(library(), "test_missile");
+    const wp::WeaponDefinition& def = library()[type];
+    Site site;
+    const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 150.0);  // rail launch
+
+    // The r_no_escape geometry: a target 3 km east receding at 250 m/s,
+    // turning at 9 g about local up (a horizontal circle of radius v^2/9g).
+    wp::FlyoutTarget tgt;
+    tgt.ecef = site.at(2000.0) + site.ned.east * 3000.0;
+    tgt.velocity = site.ned.east * 250.0;
+    tgt.turn_g = 9.0;
+    tgt.turn_axis = site.ned.down * -1.0;
+
+    const wp::FlyoutResult fine =
+        wp::fly_out(def, wd::Environment{}, ls, tgt, sim::kTickSeconds, 40000);
+    const wp::FlyoutResult coarse = wp::fly_out(def, wd::Environment{}, ls, tgt, 0.02, 4000);
+    CHECK(std::isfinite(fine.miss) && std::isfinite(coarse.miss));
+    CHECK(std::abs(fine.miss - coarse.miss) < 5.0);  // measured: 2.2 m (Euler: 16.2 m)
+
+    // The teeth against a deleted turn term: the same target flying straight
+    // is a different flight entirely (measured: 1645 m vs 628 m).
+    wp::FlyoutTarget straight = tgt;
+    straight.turn_g = 0.0;
+    const wp::FlyoutResult rs =
+        wp::fly_out(def, wd::Environment{}, ls, straight, sim::kTickSeconds, 40000);
+    CHECK(std::abs(fine.miss - rs.miss) > 100.0);
+}
+
+VIPER_TEST("fly-out: turn_until ends the turn — the target turns then runs") {
+    // Owner ruling W2: turn_until is the flight time after which the target
+    // stops turning and runs straight — the plan's r_no_escape "turns away
+    // then runs" in one field. Same geometry, two targets: one turning for
+    // the whole flight (turn_until 0, the pre-field behaviour), one turning
+    // for 5 s then running straight along its tangent. The two courses
+    // diverge by hundreds of metres (the circler keeps coming around, the
+    // runner leaves), so the predicted misses differ far beyond the fuze
+    // radius — the field is read, not ignored (measured: 649 m apart) — and
+    // both are finite, sane predictions.
+    const std::uint16_t type = type_of(library(), "test_missile");
+    const wp::WeaponDefinition& def = library()[type];
+    Site site;
+    const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 150.0);  // rail launch
+
+    wp::FlyoutTarget tgt;
+    tgt.ecef = site.at(2000.0) + site.ned.east * 3000.0;
+    tgt.velocity = site.ned.east * 250.0;
+    tgt.turn_g = 9.0;
+    tgt.turn_axis = site.ned.down * -1.0;
+
+    wp::FlyoutTarget runner = tgt;
+    runner.turn_until = 5.0;
+
+    const wp::FlyoutResult rc = wp::fly_out(def, wd::Environment{}, ls, tgt, 0.02, 4000);
+    const wp::FlyoutResult rr = wp::fly_out(def, wd::Environment{}, ls, runner, 0.02, 4000);
+    CHECK(std::isfinite(rc.miss) && std::isfinite(rr.miss));
+    CHECK(rc.miss > 0.0 && rr.miss > 0.0);
+    CHECK(std::abs(rr.miss - rc.miss) > def.fuze.trigger_radius);  // measured: ~649 m
+}
+
 VIPER_TEST("fly-out: an energy miss does not reach (the min_speed clause bites)") {
     // A ProNav-guided test_round with min_speed raised to 290 (the munition
     // test's slow fixture): launched at 300 m/s over 9 km, drag takes it

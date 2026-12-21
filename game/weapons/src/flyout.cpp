@@ -6,6 +6,7 @@
 // burnout — in the plan's order.
 #include "weapons_internal.hpp"
 
+#include <viper/core/dmath.hpp>
 #include <viper/fm/atmosphere.hpp>
 #include <viper/weapons/body.hpp>
 #include <viper/weapons/flyout.hpp>
@@ -69,25 +70,44 @@ MunitionSeeker ideal_track(const sim::Vec3& rel, const sim::Vec3& munition_veloc
     return track;
 }
 
-// Advances the target one step: the constant acceleration plus, when there is
-// a turn to make, a coordinated turn at turn_g g about turn_axis. The turn
-// acceleration is turn_g * g0 perpendicular to the velocity, along
-// turn_axis x velocity, so the velocity rotates about the axis at turn_g *
-// g0 / speed (the plan's r_no_escape target: "turns away at launch with a
-// data-defined g and then runs"). At rest or with a degenerate axis the turn
+// Advances the target one step. The manoeuvre is a ROTATION of the velocity
+// vector (owner ruling, W07 P1 review W2): the turn rotates the velocity
+// about turn_axis at the rate turn_g * g0 / speed — Rodrigues' formula, the
+// trig in core::dm (DR-02). A rotation preserves the speed exactly, so the
+// target's energy cannot depend on dt: the semi-implicit Euler turn this
+// replaces grew it by (a*dt/v)^2/2 per step (a 9 g turn at 250 m/s gained
+// ~8 % over 60 s at dt = 0.02, 8x less at 0.0025), so the target's course —
+// and the predicted miss — was a function of the step. The turn ends at
+// turn_until seconds of flight (0: the target turns for the whole flight),
+// so "turns away then runs" (the plan's r_no_escape target) is one field.
+// The turn rate is evaluated at the step's start speed. The constant
+// acceleration is added separately, semi-implicit like step_body (velocity
+// first, then position with the new velocity); the position then runs
+// a*dt^2/2 ahead of the exact integral per step — the header no longer
+// claims exactness for it. At rest or with a degenerate axis the turn
 // direction is undefined and there is no turn term — the same convention as
-// step_body's thrust at zero airspeed. Semi-implicit Euler like step_body:
-// velocity first, then position with the new velocity.
-void step_target(FlyoutTarget& t, double dt) noexcept {
-    sim::Vec3 a = t.accel;
-    if (t.turn_g != 0.0) {
-        const double speed = sim::norm(t.velocity);
+// step_body's thrust at zero airspeed.
+void step_target(FlyoutTarget& t, double dt, double age) noexcept {
+    sim::Vec3 v = t.velocity;
+    const bool turning = t.turn_g != 0.0 && (t.turn_until <= 0.0 || age < t.turn_until);
+    if (turning) {
+        const double speed = sim::norm(v);
         const double axis = sim::norm(t.turn_axis);
         if (speed > kMinSpeed && axis > kMinAxis) {
-            a = a + sim::cross(t.turn_axis, t.velocity) * (t.turn_g * fm::kG0 / (speed * axis));
+            // Rotate about the unit axis k at omega = turn_g * g0 / speed:
+            // v' = v*cos(theta) + (k x v)*sin(theta) + k*(k . v)*(1 - cos),
+            // theta = omega * dt, the same direction the Euler turn term had
+            // (d v/dt = omega*k x v). The speed is preserved exactly: a
+            // rotation, not a force.
+            const sim::Vec3 k = t.turn_axis * (1.0 / axis);
+            const double theta = (t.turn_g * fm::kG0 / speed) * dt;
+            const double c = core::dm::cos(theta);
+            const double s = core::dm::sin(theta);
+            const sim::Vec3 kv = k * sim::dot(k, v);
+            v = v * c + sim::cross(k, v) * s + kv * (1.0 - c);
         }
     }
-    t.velocity = t.velocity + a * dt;
+    t.velocity = v + t.accel * dt;
     t.ecef = t.ecef + t.velocity * dt;
 }
 
@@ -205,7 +225,9 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
         const double age_on_entry = s.age;
         step_body(s, in, dt);
         if (guided) {
-            step_target(t, dt);
+            // The turn ends at the first step that starts at or after
+            // turn_until (the age on entry is the flight time of the step).
+            step_target(t, dt, age_on_entry);
         }
 
         // The closest approach: the per-step SEGMENT minimum, not the sample
