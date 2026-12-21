@@ -30,6 +30,7 @@
 #include <viper/sim/presentation.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/weapons/fuze.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/library.hpp>
 #include <viper/weapons/munition.hpp>
@@ -101,6 +102,7 @@ struct Session {
     weapons::SeekerSystem seekers;      // before guidance: seekers write, guidance reads
     weapons::GuidanceSystem guidance;   // before munitions: weapons.guidance first
     weapons::MunitionSystem munitions;  // after flight: see the order above
+    weapons::FuzeSystem fuze;           // after munitions (and after whatever moves candidates)
     // targets and sites are added here, as they are built
 
 private:

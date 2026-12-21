@@ -304,12 +304,29 @@ void MunitionSystem::step(sim::World& world) {
 
             // The plan's order: the ground, the flight-time limit, then too
             // slow after burnout. A ground death leaves the position below the
-            // surface (up to a step's travel): W11 must interpolate back to
-            // the crossing before it uses it as a blast point, or the point
-            // fails line_of_sight under the terrain.
+            // surface (up to a step's travel), so it is no blast point.
+            //
+            // W11: an ARMED round is not ended here when a fuze system runs
+            // behind this one (defer_ground_to_fuze): the ground is one of the
+            // fuze's impact triggers, and weapons.fuze, later in this same
+            // tick, interpolates back to the crossing, bursts it there (kFuzed,
+            // GroundImpact, Burst, Destroyed) and so owns the end state and the
+            // events. Arming is judged on the post-step state by the same
+            // function (fuze_arms) the fuze uses, so the two agree within the
+            // tick. An unarmed round is a dud and ends here as it always did,
+            // below the surface, with no damage.
             std::uint8_t reason = end_reason::kNone;
-            if (env_.height_above_ground(s.ecef) < 0.0) {
-                reason = end_reason::kGround;
+            const bool below = env_.height_above_ground(s.ecef) < 0.0;
+            bool fuze_owns_ground = false;
+            if (below && ground_to_fuze_ && ecs.has<MunitionFuze>(e)) {
+                const MunitionFuze& fz = ecs.get<MunitionFuze>(e);
+                fuze_owns_ground = fz.armed != 0 ||
+                                   fuze_arms(def.fuze, s.age, sim::norm(s.ecef - fz.launch_point));
+            }
+            if (below) {
+                if (!fuze_owns_ground) {
+                    reason = end_reason::kGround;
+                }
             } else if (s.age > def.limits.max_flight_time) {
                 reason = end_reason::kTimeout;
             } else if (coasting_on_entry && s.speed < def.limits.min_speed) {

@@ -419,13 +419,14 @@ struct FlightExtras {
     }
 };
 
-// Launch, burnout, impact and destruction as the presentation sees them.
+// Launch, burnout, impact, burst and destruction as the presentation sees them.
 const char* event_name(sim::EventKind k) {
     switch (k) {
         case sim::EventKind::Launch: return "Launch";
         case sim::EventKind::Burnout: return "Burnout";
         case sim::EventKind::GroundImpact: return "GroundImpact";
         case sim::EventKind::Destroyed: return "Destroyed";
+        case sim::EventKind::Burst: return "Burst";
     }
     return "event";
 }

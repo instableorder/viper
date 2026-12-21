@@ -38,10 +38,12 @@ Session::Session(sim::World& world, const std::filesystem::path& data, const sim
       flight(world, data, environment),
       seekers(world, environment, library),
       guidance(world, environment, library),
-      munitions(world, environment, library) {
+      munitions(world, environment, library),
+      fuze(world, environment, library, munitions) {
     flight.arm(world, library, &events, replace);
     guidance.set_event_sink(&events);
     munitions.set_event_sink(&events);
+    fuze.set_event_sink(&events);
     // The fingerprint the world's snapshots carry (load_snapshot refuses a
     // different library). A world about to load a snapshot gets the
     // snapshot's own.
