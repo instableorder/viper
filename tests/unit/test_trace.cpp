@@ -11,8 +11,9 @@
 // stepped through the same composition the runner builds (a Session, then
 // the drone movers added after it, spawn_munition through the session's
 // library), for 12001 ticks: 30 s of sim time and one tick past it. Every
-// tick, every live munition goes through the trace engine — the same
-// header-only code the runner's --trace runs — into a real file, and the
+// tick that is a multiple of the engine's kTraceEveryTicks — the plan's
+// "every 10 ticks" — every live munition goes through the trace engine — the
+// same header-only code the runner's --trace runs — into a real file, and the
 // test keeps its own expected row list, built from the world state at that
 // tick. The round-trip check is then: read the file back through the
 // engine's strict reader and require every expected row present, in order,
@@ -32,14 +33,16 @@
 // corrupt file is an error naming the line, never a silently dropped row —
 // the other half of "without losing a row".
 //
-// The expected set is honest about liveness: a row exists exactly for the
-// ticks the munition's phase is not kDead at end of tick (the runner's
-// convention — the death tick itself has no row, and a munition that died
-// before the window would contribute no rows at all). test_round dies at
-// tick 15764 (its ground impact, ~39.4 s), past the 30 s window, so this
-// trace is all live flight from tick 800, the fire tick. The munition has
-// no seeker (test_round: no guidance, no seeker kind), so every row's
-// seeker columns are nan — the acceptance weapon's columns, honestly.
+// The expected set is honest about liveness and cadence: a row exists exactly
+// for the ticks the munition's phase is not kDead at end of tick AND the tick
+// is a multiple of kTraceEveryTicks (the runner's convention — the death tick
+// itself has no row, and a munition that died before the window would
+// contribute no rows at all). test_round dies at tick 15764 (its ground
+// impact, ~39.4 s), past the 30 s window, so this trace is all live flight:
+// from tick 800, the fire tick (a multiple of the cadence), every 10 ticks
+// through 12000. The munition has no seeker (test_round: no guidance, no
+// seeker kind), so every row's seeker columns are nan — the acceptance
+// weapon's columns, honestly.
 #include "../weapons/trace_engine.hpp"
 #include "guidance_test_support.hpp"
 #include "test_harness.hpp"
@@ -263,7 +266,8 @@ VIPER_TEST("trace: a 30 s trace of test_round_head_on round-trips without losing
         return;
     }
 
-    // --- the run: 12001 ticks, one trace row per (tick, live munition) ----
+    // --- the run: 12001 ticks, one trace row per (tick, live munition) every
+    // kTraceEveryTicks ticks ----------------------------------------------
     std::FILE* out = std::fopen(trace_path.c_str(), "wb");
     CHECK(out != nullptr);
     if (out == nullptr) {
@@ -314,8 +318,11 @@ VIPER_TEST("trace: a 30 s trace of test_round_head_on round-trips without losing
             mun_dead = true;
             continue;  // the death tick has no row (the runner's convention)
         }
-        // One row per live munition per tick — the engine's make_row, the
-        // same call the runner's loop makes.
+        if (tick % tr::kTraceEveryTicks != 0) {
+            continue;  // the cadence: a row only on a multiple of kTraceEveryTicks
+        }
+        // One row per live munition every kTraceEveryTicks ticks — the
+        // engine's make_row, the same call the runner's loop makes.
         const wp::MunitionSeeker* sk =
             ecs.has<wp::MunitionSeeker>(mun) ? &ecs.get<wp::MunitionSeeker>(mun) : nullptr;
         const tr::Row row = tr::make_row(tick, mun_id, b, sk);
@@ -342,10 +349,21 @@ VIPER_TEST("trace: a 30 s trace of test_round_head_on round-trips without losing
     CHECK(!writer.failed());
     CHECK(std::fclose(out) == 0);
 
-    // The expected set is the (tick, live-munition) pairs the run produced:
-    // one munition, fired at tick 800, live through the last tick of the
-    // window (12000) — ticks 800..12000 inclusive.
-    CHECK(expected.size() == kEndTick - kFireTick);
+    // The expected set is the (tick, live-munition) pairs the run produced
+    // under the every-10-ticks cadence: one munition, fired at tick 800 (a
+    // multiple of the cadence), live through the last tick of the window
+    // (12000, also a multiple) — the multiples of 10 in ticks 800..12000
+    // inclusive. Counted here from the cadence, independently of the
+    // world-driven loop above, and pinned to the literal: the expected set
+    // cannot shrink with a bug in either.
+    std::size_t expected_rows = 0;
+    for (sim::Tick t = kFireTick; t < kEndTick; ++t) {
+        if (t % tr::kTraceEveryTicks == 0) {
+            ++expected_rows;
+        }
+    }
+    CHECK(expected_rows == 1121);  // (12000 - 800) / 10 + 1
+    CHECK(expected.size() == expected_rows);
     CHECK(expected.front().tick == kFireTick);
     CHECK(expected.back().tick == kEndTick - 1);
 

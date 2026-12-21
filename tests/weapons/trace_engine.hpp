@@ -1,26 +1,30 @@
-// The per-tick trace engine (W08 P3a, docs/plans/W08-scenarios-and-telemetry.md
-// "Telemetry" — the --trace bullet): the CSV of the flyout predictor that W18
-// consumes as its tuning data. The scenario runner
-// (tests/weapons/scenario_runner.cpp) drives it — one row per (tick, live
-// munition) per tick — and the acceptance test (tests/unit/test_trace.cpp)
-// drives the same code: a 30 s trace of test_round_head_on written here and
-// read back here, row for row. Header-only like sweep_engine.hpp, so the
-// format has one implementation and the acceptance test needs no second
-// compilation unit.
+// The every-10-ticks trace engine (W08 P3a, docs/plans/W08-scenarios-and-
+// telemetry.md "Telemetry" — the --trace bullet: "CSV of every munition every
+// 10 ticks"): the CSV of the flyout predictor that W18 consumes as its
+// tuning data. The scenario runner (tests/weapons/scenario_runner.cpp) drives
+// it — one row per (tick, live munition) every kTraceEveryTicks ticks — and
+// the acceptance test (tests/unit/test_trace.cpp) drives the same code: a 30 s
+// trace of test_round_head_on written here and read back here, row for row.
+// Header-only like sweep_engine.hpp, so the format has one implementation and
+// the acceptance test needs no second compilation unit.
 //
-// The format: CSV, one header row, then one row per (tick, munition) pair.
-// The row order is deterministic (DR-02): ticks ascending, munition ids
-// ascending within a tick — the writer's caller supplies the order (the
-// runner sorts each tick's rows by id) and the reader keeps file order. The
-// columns, in order (trace::kHeader):
+// The format: CSV, one header row, then one row per (tick, munition) pair —
+// the tick a multiple of kTraceEveryTicks (the cadence note below). The row
+// order is deterministic (DR-02): ticks ascending, munition ids ascending
+// within a tick — the writer's caller supplies the order (the runner sorts
+// each tick's rows by id) and the reader keeps file order. The columns, in
+// order (trace::kHeader):
 //
-//   tick             the sim tick the row describes. The runner's convention:
-//                    the tick that just ran, and the row holds that tick's
-//                    end-of-tick state — the same tick the runner reports as
-//                    end_tick and logs its fire lines against. A munition's
-//                    first row is its fire tick; its death tick has no row
-//                    (a dead munition is not live, and the end state is the
-//                    verdict's business).
+//   tick             the sim tick the row describes, always a multiple of
+//                    kTraceEveryTicks. The runner's convention: the tick that
+//                    just ran, and the row holds that tick's end-of-tick
+//                    state — the same tick the runner reports as end_tick and
+//                    logs its fire lines against. A munition's first row is
+//                    its fire tick when the fire tick is a multiple of the
+//                    cadence, otherwise the next multiple (a round fired
+//                    off-cadence has no row at its fire tick); its death tick
+//                    has no row (a dead munition is not live, and the end
+//                    state is the verdict's business).
 //   time_s           tick × sim::kTickSeconds, in seconds
 //   munition         the munition's SimId
 //   pos_x..pos_z     the ECEF position, metres
@@ -83,6 +87,19 @@
 #include <vector>
 
 namespace viper::trace {
+
+// The sampling cadence: the plan's "every 10 ticks". A row is written for a
+// live munition only when the absolute tick the row describes is a multiple
+// of this (tick % kTraceEveryTicks == 0 — the runner's convention: the tick
+// that just ran). The sim runs at 400 Hz, so this samples at 40 Hz: the
+// plan's deliberate choice for a file a human reads when a scenario fails,
+// ~10x smaller than a per-tick dump. The cadence is the caller's to apply —
+// the runner and the acceptance test both gate their row collection on
+// tick % kTraceEveryTicks == 0 — and the convention is the absolute tick, not
+// a per-munition counter: a munition fired at a tick that is not a multiple
+// of the cadence has no row at its fire tick; its first row is at the next
+// multiple.
+inline constexpr std::uint64_t kTraceEveryTicks = 10;
 
 // The CSV header row, in column order; the reader requires it verbatim.
 inline constexpr std::string_view kHeader =

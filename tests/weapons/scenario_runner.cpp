@@ -4,8 +4,9 @@
 //   viper_wpn_scenario <file.scn> [--verbose] [--trace <file>]
 //   viper_wpn_scenario --summary <out.csv> --dir <dir> [--verbose]
 //
-// --trace <file> (W08 P3a, the plan's Telemetry bullet) writes the per-tick
-// flyout dump: one CSV row per (tick, live munition), the tuning data W18
+// --trace <file> (W08 P3a, the plan's Telemetry bullet: "CSV of every
+// munition every 10 ticks") writes the flyout dump: one CSV row per (tick,
+// live munition) every tr::kTraceEveryTicks ticks, the tuning data W18
 // consumes. The columns and their units are in tests/weapons/trace_engine.hpp
 // — the header-only engine the runner and the acceptance test (tests/unit/
 // test_trace.cpp) both drive. The trace covers the first seed's run (the run
@@ -1157,9 +1158,10 @@ sim::Vec3 target_position(const TargetSpec& t, const sim::Vec3& shooter_ecef) {
     return pos;
 }
 
-// `trace` (null: no trace) receives one row per (tick, live munition) per
-// tick — the W08 P3a --trace dump (trace_engine.hpp). Rows are written as the
-// run goes: ticks ascending, munition ids ascending within a tick.
+// `trace` (null: no trace) receives one row per (tick, live munition) every
+// tr::kTraceEveryTicks ticks — the W08 P3a --trace dump (trace_engine.hpp).
+// Rows are written as the run goes: ticks ascending, munition ids ascending
+// within a tick.
 RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& drone_data,
                    bool verbose, tr::Writer* trace) {
     RunResult out;
@@ -1411,13 +1413,16 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
                 continue;
             }
             all_done = false;
-            if (trace != nullptr) {
-                // One trace row per live munition per tick (W08 P3a): the
+            if (trace != nullptr && tick % tr::kTraceEveryTicks == 0) {
+                // One trace row per live munition every kTraceEveryTicks
+                // ticks (W08 P3a, the plan's "every 10 ticks"): the
                 // end-of-tick state of the tick that just ran. A dead
-                // munition had no row (the check above); the seeker pointer
-                // is null for a munition with no seeker, and the row's
-                // seeker columns are nan then, honestly (test_round has no
-                // seeker at all).
+                // munition had no row (the check above); a munition fired at
+                // a tick that is not a multiple of the cadence has no row at
+                // its fire tick — its first row is at the next multiple.
+                // The seeker pointer is null for a munition with no seeker,
+                // and the row's seeker columns are nan then, honestly
+                // (test_round has no seeker at all).
                 trace_rows.push_back(
                     tr::make_row(tick, t.mun_id.value, b,
                                  t.has_seeker ? &ecs.get<wp::MunitionSeeker>(t.mun) : nullptr));

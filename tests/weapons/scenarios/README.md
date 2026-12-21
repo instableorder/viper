@@ -97,8 +97,9 @@ still evaluated against what was derived.
 **Deferred (documented, not faked):** the per-tick debug component that would
 add the `overload` and `fov` reasons (guidance saturation, seeker field of
 view) is a later phase — see `docs/plans/W08-scenarios-and-telemetry.md`.
-`--trace <file>` writes the per-tick flyout dump (one CSV row per tick and
-live munition; the columns and units are in `tests/weapons/trace_engine.hpp`).
+`--trace <file>` writes the every-10-ticks flyout dump (the plan's "every 10
+ticks": one CSV row per multiple-of-10 tick and live munition; the columns and
+units are in `tests/weapons/trace_engine.hpp`).
 It covers the first seed's run. `--acmi` is still accepted and ignored until
 the telemetry phase (P3b).
 
