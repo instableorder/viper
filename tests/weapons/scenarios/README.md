@@ -92,17 +92,19 @@ order (the precedence is pinned by `tests/unit/test_reason.cpp`):
 | `masked`      | terrain broke the line of sight (lost-target end, cause `kMasked`) |
 | `dud`         | the munition was a dud (end condition)                       |
 | `steps`       | the munition ran out of steps (end condition)                |
-| `overload`    | the round wanted more g than the airframe had for longer than the threshold (the debug component's saturated-g ticks, at or above one second at 400 Hz — the runner's `kOverloadSaturatedTicks`) |
+| `overload`    | the round wanted more g than the airframe had for longer than the threshold (the debug component's saturated-g ticks, at or above one second in total at 400 Hz — the runner's `kOverloadSaturatedTicks`; never for an in-air fuze) |
 | `energy`      | the range never fell (it never closed), or it was too slow at the closest approach (< 100 m/s, the runner's constant) |
 | `ground`      | it hit the ground (impact event, or the ground end condition) |
 | `timeout`     | max_flight_time ran out in the air                           |
-| `fuze`        | it fuze-detonated in the air and the target survived         |
+| `fuze`        | it fuze-detonated in the air and the target survived (reported as `fuze` even if g saturated, never `overload`) |
 | `unfinished`  | the round was still flying when the tick cap hit             |
 
 The raw ends (`lost_target`, `dud`, `steps`) come before the heuristics (P1
 review W4: a lost-target or dud round that never closed is reported as itself,
 not folded into energy); `overload` comes before `energy` (the counters are the
-sharper diagnosis of an energy-family miss). An `expect` naming a reason the
+sharper diagnosis of an energy-family miss), except that an in-air fuze
+reports `fuze`, not `overload` (the round reached its fuze; g was not what
+failed). An `expect` naming a reason the
 runner cannot derive at all (`notch`, `decoy`, `support_lost`) gets a note and
 the closest derivable reason; the verdict is still evaluated against what was
 derived.

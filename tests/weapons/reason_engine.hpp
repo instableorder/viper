@@ -40,10 +40,10 @@ inline constexpr double kTooSlowAtCaMs = 100.0;
 // longer than a threshold". The munition's debug component counts the ticks
 // it wanted more g than the airframe had (MunitionDebug::saturated_g_ticks,
 // one count per Physics tick, 400 Hz); a miss whose count reaches this many
-// ticks — one second of sustained saturation — is reported as overload. The
+// ticks — one second of saturation in total — is reported as overload. The
 // plan names no number; this is the runner's: a terminal manoeuvre that
-// saturates for a fraction of a second is normal, a full second of sustained
-// saturation is the round asking for authority it does not have.
+// saturates for a fraction of a second is normal, a full second of
+// saturation in total is the round asking for authority it does not have.
 inline constexpr std::uint32_t kOverloadSaturatedTicks = 400;
 
 // The debug counters the derivation reads: MunitionDebug's fields, as the
@@ -96,7 +96,11 @@ struct ReasonInput {
 //                 threshold. Before the energy heuristic: the counters are
 //                 the sharper diagnosis of an energy-family miss (the round
 //                 asked for authority it did not have), so a saturated round
-//                 is never reported as mere energy.
+//                 is never reported as mere energy. Not for an in-air fuze:
+//                 a kFuzed end without a ground impact is item 8 (fuze),
+//                 never overload — the round reached its fuze and burst, so
+//                 g was not what failed. Ground and timeout ends are still
+//                 overload when the count is at the threshold.
 //  5. energy      the range never fell (the best closing rate over the
 //                 flight was not positive — "never closed" and "closed at
 //                 exactly 0" are the same case), or the munition was too
@@ -106,7 +110,8 @@ struct ReasonInput {
 //                 end).
 //  7. timeout     the dynamics' kTimeout end (max_flight_time).
 //  8. fuze        the kFuzed end without a ground impact: it burst in the
-//                 air and the target survived the burst.
+//                 air and the target survived the burst. Reported as fuze
+//                 even when the g count saturated (item 4 skips it).
 //  9. unfinished  a round still flying when the tick cap hit.
 //
 // A reason the derivation does not produce (notch, decoy, support_lost, ...)
@@ -145,7 +150,10 @@ inline std::string derive_reason(const ReasonInput& in) {
     // W08 P4: overload — the round wanted more g than it had for longer than
     // the threshold. The counters are read only when the component is
     // present (an older save derives as in P1).
-    if (in.debug.present && in.debug.saturated_g_ticks >= kOverloadSaturatedTicks) {
+    // An in-air fuze is not overload: the round got to its fuze and burst,
+    // the target survived the burst, so g was not what failed (owner ruling).
+    if (in.debug.present && in.debug.saturated_g_ticks >= kOverloadSaturatedTicks &&
+        !(in.end_reason == weapons::end_reason::kFuzed && !in.ground_impact)) {
         return "overload";
     }
     // best_closing is initialised to 0.0, so "never closed" and "closed at

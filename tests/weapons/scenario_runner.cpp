@@ -103,7 +103,9 @@
 //            the threshold (kOverloadSaturatedTicks, one second at 400 Hz)
 //            — the round wanted more g than the airframe had for longer
 //            than that. Before the energy heuristic: the counters are the
-//            sharper diagnosis of an energy-family miss.
+//            sharper diagnosis of an energy-family miss. Not for an in-air
+//            fuze: a kFuzed end without a ground impact reports fuze, not
+//            overload (it burst; g was not what failed).
 //   energy   it never closed (the range never fell: the best closing rate
 //            over the flight was not positive) or it was too slow at the
 //            closest approach (under 100 m/s — kTooSlowAtCaMs)
@@ -111,7 +113,8 @@
 //            kGround end)
 //   timeout  the dynamics' kTimeout end (max_flight_time)
 //   fuze     it burst in the air (kFuzed without a ground impact) and the
-//            target survived the burst
+//            target survived the burst — even if g saturated: an in-air
+//            fuze reports fuze, never overload
 //   unfinished  a round still flying at the tick cap
 //
 // The raw ends come before the heuristics (P1 review W4: a lost-target or

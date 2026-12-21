@@ -180,8 +180,9 @@ VIPER_TEST("reason: overload from the saturated-g ticks at the threshold") {
     above.debug.saturated_g_ticks = kOverload + 1;
     CHECK(derive_reason(above) == "overload");
 
-    // Overload beats the end-based reasons too (the documented ordering: the
-    // counters are read before ground/timeout/fuze are considered).
+    // Overload beats the ground and timeout ends (the documented ordering: the
+    // counters are read before those are considered). An in-air fuze is the
+    // exception: the round burst, so it reports fuze, not overload.
     ReasonInput over_ground = closed_fast_miss(er::kGround);
     over_ground.ground_impact = true;
     over_ground.debug.present = true;
@@ -196,7 +197,7 @@ VIPER_TEST("reason: overload from the saturated-g ticks at the threshold") {
     ReasonInput over_fuze = closed_fast_miss(er::kFuzed);
     over_fuze.debug.present = true;
     over_fuze.debug.saturated_g_ticks = kOverload;
-    CHECK(derive_reason(over_fuze) == "overload");
+    CHECK(derive_reason(over_fuze) == "fuze");
 
     // Corrupting the count down below the threshold changes the reason away
     // from overload (the energy figures decide) — the counter is really read.
