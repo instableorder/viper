@@ -137,12 +137,24 @@ bool expand_axis(const std::string& spec, Kind kind, std::vector<double>& out, s
                 err = "range '" + element + "': lo must not exceed hi";
                 return false;
             }
-            const int n = static_cast<int>(std::floor((hi - lo) / step + 1e-9));
-            if (static_cast<std::size_t>(n) + 1 > kMaxPerAxis) {
+            // Count in double, range-checked before the int cast: (hi - lo) /
+            // step can exceed INT_MAX (0:3e9:1) or be NaN (from_chars parses a
+            // "nan" endpoint), and narrowing either to int is undefined. The
+            // checks below reject every value that is not a proven in-range
+            // count — NaN fails every comparison, so it gets its own named
+            // error — and the cast only ever sees a finite count in
+            // [0, kMaxPerAxis - 1].
+            const double count = std::floor((hi - lo) / step + 1e-9);
+            if (std::isnan(count)) {
+                err = "range '" + element + "': a nan value leaves no value count";
+                return false;
+            }
+            if (count + 1.0 > static_cast<double>(kMaxPerAxis)) {
                 err = "range '" + element + "' expands to more than " +
                       std::to_string(kMaxPerAxis) + " values";
                 return false;
             }
+            const int n = static_cast<int>(count);
             for (int i = 0; i <= n; ++i) {
                 out.push_back(lo + static_cast<double>(i) * step);
             }
