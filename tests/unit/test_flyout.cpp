@@ -1,0 +1,439 @@
+// W07 P1: the fly-out predictor's acceptance (docs/plans/W07-flyout-and-launch-zone.md).
+//
+// The plan's acceptance for P1, and how each test meets it:
+//   * trajectory reproduction — fly_out at dt = 0.0025 reproduces the LIVE
+//     trajectory of an unguided test_round to within 1 mm at impact; at
+//     dt = 0.02 within 5 m over a 10 km fall. "Live" is the real weapons
+//     dynamics stack (spawn_munition + MunitionSystem over a flat
+//     Environment, the weapons_regression / munition-test harness pattern):
+//     the round is spawned, flown to ground impact, and the death position
+//     compared with fly_out's impact_ecef. The predictor starts from the
+//     same state (the launch-kind rule), steps with the same step_body,
+//     reads the same Environment and ends on the same conditions, so at
+//     the live step the two are the same arithmetic;
+//   * determinism — identical inputs, bit-identical outputs (each path
+//     flown twice and compared field by field);
+//   * impact_point — the unguided ground crossing;
+//   * the guided kinds — ProNav, MidcourseThenProNav (the loft), FixedPoint
+//     and LaserHome against straight targets: sane miss and reaches, the
+//     g-limit ramp wired from the definition's timing (compared against the
+//     live guided stack over the ramp window), and the P1 reaches clauses
+//     (fuze trigger_radius AND min_speed; the g_available threshold is
+//     deferred to P2 — no data column yet, see flyout.hpp).
+//
+// The guided fixtures are scratch copies of test_round (the Fixture pattern:
+// a temp directory, weapon.csv keys edited and tables rewritten, the shipped
+// data never touched — P1 must not change the data fingerprint). The live
+// guided comparisons stand in a seeker with the plan's truth seeker
+// (guidance_test_support.hpp): the predictor is the ideal-seeker limit, so
+// the only live-vs-predictor difference is the seeker's 100 Hz zero-order
+// hold — bounded and small over the short windows compared.
+#include "guidance_test_support.hpp"
+#include "test_harness.hpp"
+
+#include <viper/sim/vec.hpp>
+#include <viper/weapons/flyout.hpp>
+#include <viper/weapons/munition.hpp>
+#include <viper/world/components.hpp>
+
+#include <cmath>
+#include <limits>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace viper;
+namespace wp = viper::weapons;
+namespace wd = viper::world;
+
+namespace {
+
+// The shared guided-fixture edits: test_round's zero-lift airframe given
+// lift authority and a ProNav-shaped guidance block. The numbers are the W09
+// test fixtures' (invented; scratch copies): n_max 20 g, cl_alpha 8,
+// alpha_max 0.5, tau 0.1 s, rate cap 800 m/s^3, gain 3, unlock 0.2 s, ramp
+// 0.3 s, gravity compensation on, and a generous trigger radius for the
+// predictor's ideal miss. cl_max gets lift in it (test_round's is zero).
+std::vector<std::pair<std::string, std::string>> guided_edits(double unlock, double ramp,
+                                                              const char* guidance_word) {
+    return {
+        {"@guidance", guidance_word},
+        {"nav_gain", "3"},
+        {"unlock_time", std::to_string(unlock)},
+        {"g_ramp_time", std::to_string(ramp)},
+        {"gravity_compensation", "1"},
+        {"n_max", "20"},
+        {"alpha_max", "0.5"},
+        {"cl_alpha", "8"},
+        {"autopilot_tau", "0.1"},
+        {"accel_rate_limit", "800"},
+        {"trigger_radius", "5"},
+    };
+}
+
+const std::vector<std::pair<std::string, std::vector<std::pair<double, double>>>> kLiftTables = {
+    {"cl_max", {{0.0, 2.0}, {3.0, 1.4}}},
+};
+
+// The launch state the munition-test harness's spawn takes, built here once
+// so the spawn and the predictor get the identical state (the launch-kind
+// kick is part of it: fly_out applies the same rule as spawn_munition).
+wp::LaunchState launch_at(const Site& site, double height, const sim::Vec3& forward, double speed) {
+    wp::LaunchState ls;
+    ls.ecef = site.at(height);
+    ls.attitude = site.attitude(forward);
+    ls.velocity = sim::normalized(forward) * speed;
+    ls.launcher = sim::SimId{77};
+    ls.side = 1;
+    return ls;
+}
+
+}  // namespace
+
+// --- the plan's acceptance: trajectory reproduction ---------------------------
+
+VIPER_TEST(
+    "fly-out: an unguided test_round reproduces the live trajectory to 1 mm at the live step") {
+    // The live stack flies the round to ground impact (the munition-system
+    // harness: spawn_munition + MunitionSystem over the flat plane, no fuze
+    // system behind it, so the dynamics system owns the ground end).
+    GuideWorld w(library());
+    const std::uint16_t type = type_of(library(), "test_round");
+    const wp::LaunchState ls = launch_at(w.site, 2000.0, w.site.ned.east, 300.0);
+    const sim::SimId id = w.world->ecs().sim_id(wp::spawn_munition(*w.world, library(), type, ls));
+    CHECK(w.run_to_death(id, 120.0));
+    CHECK(w.body(id).end_reason == wp::end_reason::kGround);
+    const sim::Vec3 live = w.body(id).s.ecef;
+
+    // The predictor at the live step: the same dynamics, the same inputs,
+    // the same end conditions — the same arithmetic, step for step.
+    const wp::FlyoutResult fine =
+        wp::fly_out(library()[type], w.env, ls, wp::FlyoutTarget{}, sim::kTickSeconds, 40000);
+    CHECK(sim::norm(fine.impact_ecef - live) <= 1e-3);  // the plan's 1 mm at impact
+    CHECK(w.env.height_above_ground(fine.impact_ecef) < 0.0);
+    // GuidanceKind::None: no engagement — the flight state is the end state.
+    CHECK(!fine.reaches);
+    CHECK(std::isnan(fine.miss) && std::isnan(fine.closing));
+    CHECK(fine.time > 0.0 && fine.time < 60.0);
+    CHECK(fine.speed > 100.0);  // it arrived fast: ~13 s of fall from 2 km
+}
+
+VIPER_TEST("fly-out: dt 0.02 reproduces a 10 km fall to within 5 m") {
+    // The plan's coarse-step acceptance: a 10 km fall (the regression's
+    // round 2: ~53.6 s to impact), predicted at the cue step of 0.02 s.
+    GuideWorld w(library());
+    const std::uint16_t type = type_of(library(), "test_round");
+    const wp::LaunchState ls = launch_at(w.site, 10000.0, w.site.ned.east, 300.0);
+    const sim::SimId id = w.world->ecs().sim_id(wp::spawn_munition(*w.world, library(), type, ls));
+    CHECK(w.run_to_death(id, 120.0));
+    CHECK(w.body(id).end_reason == wp::end_reason::kGround);
+
+    const wp::FlyoutResult coarse =
+        wp::fly_out(library()[type], w.env, ls, wp::FlyoutTarget{}, 0.02, 8000);
+    const double err = sim::norm(coarse.impact_ecef - w.body(id).s.ecef);
+    CHECK(err <= 5.0);  // the plan's 5 m over the 10 km fall
+    CHECK(coarse.time > 30.0 && coarse.time < 80.0);
+}
+
+// --- determinism ----------------------------------------------------------------
+
+VIPER_TEST("fly-out: identical inputs give bit-identical outputs") {
+    // The guided path exercises the guidance, the ramp and the
+    // closest-approach tracking; the unguided one the ballistic path. Each
+    // is flown twice and compared field by field: doubles with == (bit-for-
+    // bit; the NaN fields with isnan on both sides), the vector with ==.
+    const Fixture f("w07_det", guided_edits(0.2, 0.3, "pronav"), kLiftTables);
+    const std::uint16_t type = type_of(*f.lib, "w07_det");
+    const wp::WeaponDefinition& def = (*f.lib)[type];
+    Site site;
+    const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 300.0);
+    wp::FlyoutTarget tgt;
+    tgt.ecef = site.at(2000.0) + site.ned.east * 3000.0;
+
+    const wp::FlyoutResult a = wp::fly_out(def, wd::Environment{}, ls, tgt, 0.02, 6000);
+    const wp::FlyoutResult b = wp::fly_out(def, wd::Environment{}, ls, tgt, 0.02, 6000);
+    CHECK(a.reaches == b.reaches);
+    CHECK(a.time == b.time);
+    CHECK(a.speed == b.speed);
+    CHECK(a.mach == b.mach);
+    CHECK(a.g_available == b.g_available);
+    CHECK(a.closing == b.closing);
+    CHECK(a.miss == b.miss);
+    CHECK(a.impact_ecef == b.impact_ecef);
+    CHECK(a.reaches);  // the shared fixture: it reaches (checked in detail below)
+
+    const wp::FlyoutResult c = wp::fly_out(library()[type_of(library(), "test_round")],
+                                           wd::Environment{}, ls, wp::FlyoutTarget{}, 0.02, 6000);
+    const wp::FlyoutResult d = wp::fly_out(library()[type_of(library(), "test_round")],
+                                           wd::Environment{}, ls, wp::FlyoutTarget{}, 0.02, 6000);
+    CHECK(c.reaches == d.reaches);
+    CHECK(c.time == d.time);
+    CHECK(c.speed == d.speed);
+    CHECK(c.mach == d.mach);
+    CHECK(c.g_available == d.g_available);
+    CHECK(c.impact_ecef == d.impact_ecef);
+    CHECK(std::isnan(c.miss) && std::isnan(d.miss));
+    CHECK(std::isnan(c.closing) && std::isnan(d.closing));
+}
+
+// --- impact_point ----------------------------------------------------------------
+
+VIPER_TEST("fly-out: impact_point fills the ground crossing for an unguided round") {
+    GuideWorld w(library());
+    const std::uint16_t type = type_of(library(), "test_round");
+    const wp::LaunchState ls = launch_at(w.site, 2000.0, w.site.ned.east, 300.0);
+    const sim::Vec3 p = wp::impact_point(library()[type], w.env, ls);
+    const wp::FlyoutResult r = wp::fly_out(library()[type], w.env, ls, wp::FlyoutTarget{});
+    CHECK(p == r.impact_ecef);                            // it IS fly_out with no target
+    CHECK(w.env.height_above_ground(p) < 0.0);            // at or below the surface ...
+    CHECK(w.env.height_above_ground(p) > -100.0);         // ... within a step's travel of it
+    CHECK(sim::dot(p - ls.ecef, w.site.ned.east) > 0.0);  // downrange of the release
+    CHECK(!r.reaches);
+    CHECK(std::isnan(r.miss) && std::isnan(r.closing));  // no engagement: not applicable
+    CHECK(r.time > 0.0 && r.time < 60.0);
+}
+
+// --- the guided kinds -------------------------------------------------------------
+
+VIPER_TEST("fly-out: ProNav on a straight target reaches with a sane miss, at both steps") {
+    // A stationary target 3 km due east at the release height; the round is
+    // launched level at 300 m/s with gravity compensation (the W09 fixture
+    // pattern). Ideal ProNav converges: the miss is the convergence residue,
+    // and reaches holds at both the live step and the predictor's cue step.
+    const Fixture f("w07_pn", guided_edits(0.2, 0.3, "pronav"), kLiftTables);
+    const std::uint16_t type = type_of(*f.lib, "w07_pn");
+    const wp::WeaponDefinition& def = (*f.lib)[type];
+    Site site;
+    const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 300.0);
+    wp::FlyoutTarget tgt;
+    tgt.ecef = site.at(2000.0) + site.ned.east * 3000.0;
+
+    const wp::FlyoutResult fine =
+        wp::fly_out(def, wd::Environment{}, ls, tgt, sim::kTickSeconds, 20000);
+    CHECK(fine.reaches);  // miss <= trigger radius (5 m) AND speed >= min_speed
+    CHECK(fine.miss <= def.fuze.trigger_radius);
+    CHECK(fine.miss < 1.0);         // the ideal-guidance residue is metres at most
+    CHECK(fine.g_available > 0.0);  // the ramped lift limit, read from step_body
+    CHECK(fine.time > 0.0 && fine.time < 60.0);
+    CHECK(fine.speed > 50.0);  // it arrived with speed to spare
+    // The closing at the recorded closest approach: the range rate at that
+    // sample. A convergence onto a point is a pass-through, and the discrete
+    // minimum can land on the pass sample, where the range rate is the full
+    // speed (measured ~162 m/s at a 0.14 m miss) — what must hold is that
+    // the field is a finite number, never a NaN or an infinity.
+    CHECK(std::isfinite(fine.closing));
+
+    // The cue step: the same outcome (the ~1 % discrete-lag difference of a
+    // coarser step does not change a converged pursuit).
+    const wp::FlyoutResult coarse = wp::fly_out(def, wd::Environment{}, ls, tgt, 0.02, 6000);
+    CHECK(coarse.reaches);
+    CHECK(coarse.miss <= def.fuze.trigger_radius);
+}
+
+VIPER_TEST("fly-out: the g-limit ramp is wired from the definition's timing (vs the live sim)") {
+    // body.hpp's hard constraint: without g_ramp the predicted fly-out
+    // diverges from the live sim over the first unlock + g_ramp_time seconds.
+    // A steep dive ends on the ground inside the ramp window (unlock 0.5 s,
+    // ramp 0.5 s; the round is gone in ~1.3 s), so the impact point is a
+    // position at the window's end: the predictor at the live step must land
+    // where the live stack lands it (the only difference left is the seeker's
+    // 100 Hz hold), and a no-ramp variant must NOT (the test has teeth).
+    const Fixture f("w07_ramp", guided_edits(0.5, 0.5, "pronav"), kLiftTables);
+    const std::uint16_t type = type_of(*f.lib, "w07_ramp");
+    const wp::WeaponDefinition& def = (*f.lib)[type];
+
+    GuideWorld w(*f.lib);
+    // The target: 80 m east at the release height, stationary. The truth
+    // seeker stands in for the real one (the predictor's ideal lock).
+    const sim::Entity target = w.world->ecs().create<wd::Kinematics>();
+    wd::Kinematics& tk = w.world->ecs().get<wd::Kinematics>(target);
+    tk.ecef = w.site.at(400.0) + w.site.ned.east * 80.0;
+    tk.velocity = {};
+    TruthSeeker ts(*w.world, *f.lib);
+
+    // A steep dive (mostly down, slightly east) at 300 m/s from 400 m: the
+    // los swings fast, the command saturates the ramped limit, and the ramp
+    // is what separates the predictor from a no-ramp flight.
+    const sim::Vec3 forward = sim::normalized(w.site.ned.east * 0.3 + w.site.ned.down * 0.954);
+    wp::LaunchState ls = launch_at(w.site, 400.0, forward, 300.0);
+    ls.target = w.world->ecs().sim_id(target);
+    const sim::SimId id = w.world->ecs().sim_id(wp::spawn_munition(*w.world, *f.lib, type, ls));
+    CHECK(w.run_to_death(id, 30.0));
+    CHECK(w.body(id).end_reason == wp::end_reason::kGround);
+
+    wp::FlyoutTarget tgt;
+    tgt.ecef = tk.ecef;
+    const wp::FlyoutResult fine =
+        wp::fly_out(def, w.env, ls, tgt, sim::kTickSeconds, 800);  // 2 s: past the ground
+    const double err = sim::norm(fine.impact_ecef - w.body(id).s.ecef);
+    CHECK(err < 1.0);  // measured ~0.1 m: the seeker hold is the only difference
+
+    // The teeth: the same flight with the ramp time zeroed (full limit at
+    // once — the same unlock gate) lands elsewhere. Without this the test
+    // would pass with g_ramp never fed.
+    wp::WeaponDefinition no_ramp = def;
+    no_ramp.guidance.g_ramp_time = 0.0;
+    const wp::FlyoutResult flat = wp::fly_out(no_ramp, w.env, ls, tgt, sim::kTickSeconds, 800);
+    CHECK(sim::norm(flat.impact_ecef - fine.impact_ecef) > 1.0);
+}
+
+VIPER_TEST("fly-out: MidcourseThenProNav lofts to the target and arrives faster than direct") {
+    // The shipped test_missile (midcourse_pronav, loft table 0 -> 0.05 ->
+    // 0.2 rad over 0 -> 4000 -> 12000 m) against a stationary target 4 km
+    // east — the W09 scenario 4 geometry. The predictor feeds the live
+    // midcourse law the true target state (the perfect-datalink limit), so
+    // the loft term is the law's own: it steers at the climb angle while the
+    // range to the intercept exceeds the first loft entry. Both the lofted
+    // and a loft-zeroed copy must reach, and the lofted one must arrive
+    // first (scenario 4, ideal guidance instead of the noisy live flight).
+    const Fixture direct("w07_loft_direct", {},
+                         {{"loft", {{0.0, 0.0}, {4000.0, 0.0}, {12000.0, 0.0}}}}, "test_missile");
+    const std::uint16_t lofted_type = type_of(library(), "test_missile");
+    const std::uint16_t direct_type = type_of(*direct.lib, "w07_loft_direct");
+    Site site;
+    const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 50.0);  // rail launch
+    wp::FlyoutTarget tgt;
+    tgt.ecef = site.at(2000.0) + site.ned.east * 4000.0;
+
+    const wp::FlyoutResult a =
+        wp::fly_out(library()[lofted_type], wd::Environment{}, ls, tgt, sim::kTickSeconds, 40000);
+    const wp::FlyoutResult b = wp::fly_out((*direct.lib)[direct_type], wd::Environment{}, ls, tgt,
+                                           sim::kTickSeconds, 40000);
+    CHECK(a.reaches);  // inside the fuze radius (2 m) with speed to spare
+    CHECK(a.miss <= 2.0);
+    CHECK(b.reaches);
+    CHECK(b.miss <= 2.0);
+    CHECK(a.time < b.time);  // the lofted one arrives faster (scenario 4)
+    CHECK(a.g_available > 0.0);
+}
+
+VIPER_TEST("fly-out: an energy miss does not reach (the min_speed clause bites)") {
+    // A ProNav-guided test_round with min_speed raised to 290 (the munition
+    // test's slow fixture): launched at 300 m/s over 9 km, drag takes it
+    // under 290 in a few seconds and the flight ends Slow — the round never
+    // gets near the target 3 km east. reaches must be false: the recorded
+    // closest-approach speed is below min_speed (the P1 clause that bites
+    // here; the g_available threshold is deferred to P2 — no data column
+    // yet) and the round died far short of the fuze radius.
+    auto edits = guided_edits(0.2, 0.3, "pronav");
+    edits.push_back({"min_speed", "290"});
+    const Fixture f("w07_energy", edits, kLiftTables);
+    const std::uint16_t type = type_of(*f.lib, "w07_energy");
+    const wp::WeaponDefinition& def = (*f.lib)[type];
+    Site site;
+    const wp::LaunchState ls = launch_at(site, 9000.0, site.ned.east, 300.0);
+    wp::FlyoutTarget tgt;
+    tgt.ecef = site.at(9000.0) + site.ned.east * 3000.0;
+
+    const wp::FlyoutResult r = wp::fly_out(def, wd::Environment{}, ls, tgt, 0.02, 6000);
+    CHECK(!r.reaches);
+    CHECK(r.speed < 290.0);  // the speed at the closest approach is below min_speed
+    CHECK(r.miss > def.fuze.trigger_radius);  // and it died far short of the target
+    CHECK(r.time > 0.0 && r.time < 25.0);     // the flight ends Slow, early
+}
+
+VIPER_TEST("fly-out: FixedPoint flies to the launch-time coordinate, not to a moving target") {
+    // The aim point is the target's position at launch, held fixed (the
+    // designator's coordinate). Against a STATIONARY target that is the same
+    // point ProNav flies to: it reaches. Against a head-on moving target the
+    // coordinate is empty by the time the round gets there — the round and
+    // the target cross courses and the round passes by, outside the fuze
+    // radius, while ProNav on the same geometry converges and reaches (the
+    // contrast that shows the mapping is not silently ProNav-on-a-moving-
+    // target).
+    const Fixture fp("w07_fp", guided_edits(0.2, 0.3, "fixed_point"), kLiftTables);
+    const std::uint16_t fp_type = type_of(*fp.lib, "w07_fp");
+    const Fixture pn("w07_fp_pn", guided_edits(0.2, 0.3, "pronav"), kLiftTables);
+    const std::uint16_t pn_type = type_of(*pn.lib, "w07_fp_pn");
+    Site site;
+    const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 300.0);
+
+    // The stationary target: both laws fly to the same point and reach.
+    wp::FlyoutTarget still;
+    still.ecef = site.at(2000.0) + site.ned.east * 3000.0;
+    const wp::FlyoutResult rs =
+        wp::fly_out((*fp.lib)[fp_type], wd::Environment{}, ls, still, sim::kTickSeconds, 20000);
+    CHECK(rs.reaches);
+    CHECK(rs.miss < 1.0);
+
+    // The head-on target: 3 km east, flying west at 150 m/s. ProNav leads
+    // and converges (miss ~0.08 m, reaches); FixedPoint flies to the launch-
+    // time coordinate, which is empty by the time the round gets there — it
+    // passes the crossing at ~13 m (the ECEF chord/tangent offset of the two
+    // straight courses), outside the 5 m fuze radius: it does not reach. The
+    // contrast shows the mapping is not silently ProNav-on-a-moving-target.
+    wp::FlyoutTarget head_on;
+    head_on.ecef = site.at(2000.0) + site.ned.east * 3000.0;
+    head_on.velocity = site.ned.east * -150.0;
+    const wp::FlyoutResult rh =
+        wp::fly_out((*fp.lib)[fp_type], wd::Environment{}, ls, head_on, sim::kTickSeconds, 20000);
+    const wp::FlyoutResult rp =
+        wp::fly_out((*pn.lib)[pn_type], wd::Environment{}, ls, head_on, sim::kTickSeconds, 20000);
+    CHECK(rp.reaches);  // ProNav converges on the moving target
+    CHECK(rp.miss < 1.0);
+    CHECK(!rh.reaches);                                       // FixedPoint does not chase it ...
+    CHECK(rh.miss > (*fp.lib)[fp_type].fuze.trigger_radius);  // ... it misses by the crossing
+    CHECK(rh.g_available >= 0.0);
+}
+
+VIPER_TEST("fly-out: LaserHome homes on the spot; the proportional variant reaches") {
+    // The spot is the target (the designator marks it). The proportional
+    // variant (!bang_bang) is ProNav on the spot: it reaches the stationary
+    // target like ProNav does. The bang-bang variant weaves (full command
+    // inside... outside the dead band): the outcome is bounded, never a
+    // plausible-looking zero.
+    const Fixture lh("w07_lh", guided_edits(0.2, 0.3, "laser_home"), kLiftTables);
+    const std::uint16_t lh_type = type_of(*lh.lib, "w07_lh");
+    const Fixture bb(
+        "w07_lh_bb",
+        [] {
+            auto e = guided_edits(0.2, 0.3, "laser_home");
+            e.push_back({"bang_bang", "1"});
+            e.push_back({"laser_dead_band", "0.08"});
+            return e;
+        }(),
+        kLiftTables);
+    const std::uint16_t bb_type = type_of(*bb.lib, "w07_lh_bb");
+    Site site;
+    const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 300.0);
+    wp::FlyoutTarget tgt;
+    tgt.ecef = site.at(2000.0) + site.ned.east * 3000.0;
+
+    const wp::FlyoutResult r =
+        wp::fly_out((*lh.lib)[lh_type], wd::Environment{}, ls, tgt, sim::kTickSeconds, 20000);
+    CHECK(r.reaches);
+    CHECK(r.miss < 1.0);
+
+    const wp::FlyoutResult rb =
+        wp::fly_out((*bb.lib)[bb_type], wd::Environment{}, ls, tgt, sim::kTickSeconds, 20000);
+    CHECK(!std::isnan(rb.miss));
+    CHECK(rb.miss < 100.0);  // the weave stays bounded; it does not "hit" by luck alone
+}
+
+// --- bounds and degenerate inputs -------------------------------------------------
+
+VIPER_TEST("fly-out: the step bound and degenerate inputs stay bounded and honest") {
+    const std::uint16_t type = type_of(library(), "test_round");
+    const wp::WeaponDefinition& def = library()[type];
+    Site site;
+    const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 300.0);
+    const wd::Environment env;
+
+    // A step bound that runs out mid-flight: the result reports where the
+    // prediction stopped (still airborne), not a made-up impact.
+    const wp::FlyoutResult capped = wp::fly_out(def, env, ls, wp::FlyoutTarget{}, 0.02, 5);
+    CHECK(std::abs(capped.time - 0.1) < 1e-9);  // 5 steps of 0.02 s
+    CHECK(env.height_above_ground(capped.impact_ecef) > 0.0);
+    CHECK(!capped.reaches);
+
+    // A non-positive step or step count cannot advance a flight: the launch
+    // point and nothing else, deterministically.
+    const wp::FlyoutResult zero = wp::fly_out(def, env, ls, wp::FlyoutTarget{}, 0.0, 100);
+    CHECK(zero.impact_ecef == ls.ecef);
+    CHECK(std::isnan(zero.miss) && std::isnan(zero.closing));
+    CHECK(!zero.reaches);
+    const wp::FlyoutResult none = wp::fly_out(def, env, ls, wp::FlyoutTarget{}, 0.02, 0);
+    CHECK(none.impact_ecef == ls.ecef);
+    CHECK(std::isnan(none.miss));
+    CHECK(!none.reaches);
+}
