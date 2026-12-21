@@ -1,7 +1,7 @@
 // The scenario runner (W08 P1): run one engagement from a text file and get
 // a verdict with reasons.
 //
-//   viper_wpn_scenario <file.scn> [--verbose] [--trace <file>]
+//   viper_wpn_scenario <file.scn> [--verbose] [--trace <file>] [--acmi <file>]
 //   viper_wpn_scenario --summary <out.csv> --dir <dir> [--verbose]
 //
 // --trace <file> (W08 P3a, the plan's Telemetry bullet: "CSV of every
@@ -11,8 +11,32 @@
 // — the header-only engine the runner and the acceptance test (tests/unit/
 // test_trace.cpp) both drive. The trace covers the first seed's run (the run
 // the report shows) and says so on stderr when a scenario runs more seeds.
-// --acmi <file> is still accepted and ignored (P3b): the runner says so on
-// stderr rather than pretending to write it.
+// --acmi <file> (W08 P3c, the plan's Telemetry bullet): writes the engagement
+// as a Tacview ACMI file — one jet-less sample every kBaseRateHz/kRateHz ticks
+// (10 Hz: the writer's kRateHz, the cadence the viper app samples at), one
+// object per entity of the published list (flight::acmi_entities: type/name by
+// kind, coalition/colour by side, and for the munitions speed, Mach, g and —
+// for a round with a seeker — seeker state and target id as object
+// properties). ACMI has no discrete-event format, so the plan's events are
+// implicit in the object lifecycle: a munition's first object line is its
+// launch; its removal line (-id) is its fuzing/destruction (the runner removes
+// an object that was in the previous sample but is gone from the published
+// list now — the seen-set pattern the viper app's acmi_objects uses; a
+// munition that died in the tick the run ended in is still listed for one
+// second — the corpse window — so the runner writes its removal in a final
+// sample when the dump ends); and lock/lock-lost reads off the SeekerState
+// property changing across samples (an unguided round has no seeker, so it
+// carries neither property — honestly absent). The jet path (frame()) is NOT
+// called from the runner: the runner is not the live app and has no player
+// JetView pipeline, so a jet shooter scenario's jet is written as an ordinary
+// object of the published list, once (never twice — frame() is not in this
+// path). The file covers the first seed's run (like --trace, and it says so
+// when a scenario runs more seeds); the reference time is the scenario's date,
+// or the world's default epoch — the instant the headless app hardcodes — when
+// the scenario names none. A failed open is a named error (exit 2), like the
+// trace/summary paths. Deterministic (DR-02): fixed cadence, the published
+// list sorted by id, no wall clock or RNG — two runs of a scenario produce
+// byte-identical files.
 //
 // It builds a session::Session (the composition root the headless app uses),
 // populates the shooter and the target drones from the scenario, fires each
@@ -110,6 +134,7 @@
 
 #include <viper/core/dmath.hpp>
 #include <viper/core/log.hpp>
+#include <viper/flight/acmi.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/session/session.hpp>
 #include <viper/sim/geo.hpp>
@@ -141,6 +166,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -167,6 +193,39 @@ constexpr sim::Tick kTickCap = 400 * sim::kBaseRateHz;
 // The closest approach slower than this is "too slow to threaten" (the
 // energy reason). The runner's constant, documented in the header.
 constexpr double kTooSlowAtCaMs = 100.0;
+
+// The ACMI sample cadence (W08 P3c): every kBaseRateHz/kRateHz base ticks —
+// 10 Hz, the writer's kRateHz and the cadence the viper app samples at (its
+// main loop samples on the same modulus).
+constexpr std::uint64_t kAcmiEveryTicks = sim::kBaseRateHz / flt::AcmiWriter::kRateHz;
+
+// Days since J2000 (2000-01-01 12:00 UTC) as ISO 8601 UTC, to the second —
+// the same civil_from_days (H. Hinnant) algorithm as the viper app's iso_utc
+// (apps/viper/main.cpp). The apps are not linkable from tests and must not be
+// modified for this, so the algorithm lives here: the ACMI reference time is
+// the scenario's date (or the world's default epoch), and the writer wants an
+// ISO string.
+std::string iso_utc(double j2000_days) {
+    const auto secs = static_cast<long long>(std::llround(j2000_days * 86400.0)) + 43200;
+    long long days = secs / 86400;
+    long long sod = secs % 86400;
+    if (sod < 0) {
+        sod += 86400;
+        --days;
+    }
+    // civil_from_days (H. Hinnant): z counts days from 0000-03-01.
+    const long long z = days + 730425;
+    const long long era = (z >= 0 ? z : z - 146096) / 146097;
+    const long long doe = z - era * 146097;
+    const long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const long long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const long long mp = (5 * doy + 2) / 153;
+    const long long d = doy - (153 * mp + 2) / 5 + 1;
+    const long long m = mp < 10 ? mp + 3 : mp - 9;
+    const long long y = yoe + era * 400 + (m <= 2 ? 1 : 0);
+    return std::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y, m, d, sod / 3600, sod / 60 % 60,
+                       sod % 60);
+}
 
 // Rotation with these body axes (ECEF unit vectors) as a quaternion: body x
 // forward, z down, y = cross(z, x) (the weapons_regression convention).
@@ -1159,12 +1218,36 @@ sim::Vec3 target_position(const TargetSpec& t, const sim::Vec3& shooter_ecef) {
     return pos;
 }
 
+// The published list for one ACMI sample: the Session's entities (the
+// flight's vehicles — the jet — and the munitions, kind 100 + type) plus the
+// drones, which the runner moves in its own sim::Vehicles (the header's
+// ordering note: the drones step after the fuze), so Session::entities does
+// not see them. The same merge the P3b engagement test makes ("the
+// Session::entities shape"): the live app needs no merge because its drones
+// and bandits are registered in the flight's vehicles (fight.cpp adds the
+// bandits there); the runner cannot, without changing the step order and
+// with it the verdicts. Sorted by id, the published list's order.
+std::vector<sim::EntityPose> acmi_poses(session::Session& session, sim::Vehicles& vehicles,
+                                        const sim::World& world) {
+    std::vector<sim::EntityPose> poses = session.entities(world);
+    for (const sim::VehicleState& v : vehicles.states(world)) {
+        poses.push_back({v.id.value, v.kind, v.ecef, v.velocity, v.attitude});
+    }
+    std::ranges::sort(poses, {}, &sim::EntityPose::id);
+    return poses;
+}
+
 // `trace` (null: no trace) receives one row per (tick, live munition) every
 // tr::kTraceEveryTicks ticks — the W08 P3a --trace dump (trace_engine.hpp).
 // Rows are written as the run goes: ticks ascending, munition ids ascending
 // within a tick.
+// `acmi` (null: no ACMI) receives the engagement as Tacview objects (W08
+// P3c): a jet-less sample every kAcmiEveryTicks ticks, one object per
+// published entity, removals for the objects gone since the previous sample.
+// The ACMI covers this one run — the caller passes the writer for the first
+// seed only, like the trace.
 RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& drone_data,
-                   bool verbose, tr::Writer* trace) {
+                   bool verbose, tr::Writer* trace, flt::AcmiWriter* acmi) {
     RunResult out;
     sim::World world(seed);
     sim::Ecs& ecs = world.ecs();
@@ -1362,8 +1445,11 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
     };
 
     bool cap_reached = true;
+    std::set<std::uint64_t> acmi_seen;  // the ACMI objects of the last sample
+    sim::Tick acmi_last_tick = 0;       // the last tick the loop processed
     while (world.tick() < kTickCap) {
         const sim::Tick tick = world.tick();
+        acmi_last_tick = tick;
         // Fire the shots due this tick, in scenario order.
         for (std::size_t i = 0; i < sc.shots.size(); ++i) {
             if (fired[i]) {
@@ -1470,6 +1556,37 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
             }
             trace_rows.clear();
         }
+        // The ACMI sample (W08 P3c): a jet-less sample every kAcmiEveryTicks
+        // ticks, holding the end-of-tick state of the tick that just ran —
+        // the same tick the trace rows describe. One object per published
+        // entity via acmi_entities (the published list is sorted by id; the
+        // poses are written in that order), then the seen-set removal: an
+        // object of the previous sample that is gone from the published list
+        // now gets its removal line — the pattern the viper app's acmi_objects
+        // uses. ACMI has no discrete event lines, so the plan's events are
+        // implicit: launch is a munition's first object line, fuzed/destroyed
+        // its removal, and lock/lock-lost reads off the SeekerState property
+        // changing across samples (an unguided round has no seeker, so it
+        // carries neither property — honestly absent). The jet path (frame())
+        // is deliberately NOT called here: the runner has no player JetView
+        // pipeline; a jet shooter's jet is written as an ordinary object of
+        // the published list, once.
+        if (acmi != nullptr && tick % kAcmiEveryTicks == 0) {
+            const std::vector<sim::EntityPose> poses = acmi_poses(session, vehicles, world);
+            acmi->sample(static_cast<double>(tick) * sim::kTickSeconds);
+            flt::acmi_entities(*acmi, world, session.environment, poses,
+                               session.environment.atmosphere().geoid_undulation);
+            std::set<std::uint64_t> now;
+            for (const sim::EntityPose& p : poses) {
+                now.insert(p.id);
+            }
+            for (const std::uint64_t id : acmi_seen) {
+                if (!now.contains(id)) {
+                    acmi->remove(id);
+                }
+            }
+            acmi_seen = std::move(now);
+        }
         events.clear();
         bool pending = false;
         for (std::size_t i = 0; i < sc.shots.size(); ++i) {
@@ -1529,6 +1646,33 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         r.end_reason = t->end_reason;
         r.end_tick = t->end_tick;
         r.reason = derive_reason(r, *t);
+    }
+    // The ACMI dump ends with the engagement. A munition that died in the
+    // tick the run ended in is still in the published list — the dynamics
+    // keep a dead round for one full second so presentation and the runner
+    // see the end state, then destroy it (munition_system.cpp) — and the run
+    // stops at the death tick, so the in-sample removal that carries the
+    // fuzed/destroyed event when the run outlives the corpse would never be
+    // written. Write it here, in a final sample at the last tick the loop
+    // processed: the object's last sample is its last one, and the removal
+    // line ends it. A munition already removed in-sample (its corpse was
+    // destroyed while the run went on) is no longer in acmi_seen and is
+    // skipped; a round still flying at the tick cap is not done and stays.
+    if (acmi != nullptr) {
+        bool any_left = false;
+        for (const Track& t : tracks) {
+            if (t.done && acmi_seen.contains(t.mun_id.value)) {
+                any_left = true;
+            }
+        }
+        if (any_left) {
+            acmi->sample(static_cast<double>(acmi_last_tick) * sim::kTickSeconds);
+            for (const Track& t : tracks) {
+                if (t.done && acmi_seen.contains(t.mun_id.value)) {
+                    acmi->remove(t.mun_id.value);
+                }
+            }
+        }
     }
     return out;
 }
@@ -1660,9 +1804,10 @@ void print_shot(const ShotResult& r, const ShotSpec& s, std::size_t index) {
 
 // One scenario, all its seeds: run, evaluate, agree, report. Returns the
 // verdict (and prints the report). The report shows the first run; --verbose
-// shows every seed.
+// shows every seed. `acmi` (null: no ACMI) receives the first seed's run only
+// — one ACMI file is one engagement, like the trace.
 Verdict run_scenario(const Scenario& sc, const tg::DroneData& drone_data, bool verbose,
-                     bool summary_row, std::FILE* csv, tr::Writer* trace) {
+                     bool summary_row, std::FILE* csv, tr::Writer* trace, flt::AcmiWriter* acmi) {
     // The seeds this scenario runs (the factored selection, unit-tested in
     // tests/unit/test_scenario_seeds.cpp): "seeds N" runs 1..N, "seed N"
     // alone runs N, neither runs seed 1. (Review 137 W1: the old loop ran
@@ -1677,12 +1822,22 @@ Verdict run_scenario(const Scenario& sc, const tg::DroneData& drone_data, bool v
                      "shows); %zu seeds ran\n",
                      seeds.size());
     }
+    if (acmi != nullptr && seeds.size() > 1) {
+        // The ACMI file is one engagement's dump: the first seed's run, the
+        // run the report shows (the seeds agree, so the dump is the
+        // engagement's).
+        std::fprintf(stderr,
+                     "--acmi: the ACMI covers the first seed's run only (the run the report "
+                     "shows); %zu seeds ran\n",
+                     seeds.size());
+    }
     std::vector<RunResult> runs;
     std::vector<Verdict> verdicts;
     runs.reserve(seeds.size());
     verdicts.reserve(seeds.size());
     for (std::size_t s = 0; s < seeds.size(); ++s) {
-        runs.push_back(run_once(sc, seeds[s], drone_data, verbose, s == 0 ? trace : nullptr));
+        runs.push_back(run_once(sc, seeds[s], drone_data, verbose, s == 0 ? trace : nullptr,
+                                s == 0 ? acmi : nullptr));
         verdicts.push_back(evaluate(sc, runs.back().shots));
     }
     check_seed_agreement(sc, seeds, runs, verdicts);
@@ -1758,6 +1913,7 @@ int main(int argc, char** argv) {
     std::string summary_out;
     std::string summary_dir;
     std::string trace_path;
+    std::string acmi_path;
     bool verbose = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -1775,10 +1931,7 @@ int main(int argc, char** argv) {
         } else if (a == "--dir") {
             summary_dir = value();
         } else if (a == "--acmi") {
-            // The telemetry phase's other half (P3b): accepted and ignored,
-            // said on stderr rather than pretended (the header says so).
-            std::fprintf(stderr, "--acmi is not implemented until W08 P3b; ignored\n");
-            (void)value();
+            acmi_path = value();
         } else if (a == "--trace") {
             trace_path = value();
         } else if (!a.starts_with("-") && file.empty()) {
@@ -1798,6 +1951,11 @@ int main(int argc, char** argv) {
             // The golden mode runs every scenario in the directory; one trace
             // file has one header and one engagement. Named, not guessed.
             std::fprintf(stderr, "--trace goes with a single scenario, not --summary/--dir\n");
+            return 2;
+        }
+        if (!acmi_path.empty()) {
+            // One ACMI file is one engagement, like the trace file.
+            std::fprintf(stderr, "--acmi goes with a single scenario, not --summary/--dir\n");
             return 2;
         }
         // The golden mode: one CSV row per (scenario, seed, shot) for every
@@ -1836,7 +1994,8 @@ int main(int argc, char** argv) {
             }
             bool scenario_ok = true;
             try {
-                scenario_ok = run_scenario(*sc, drone_data, verbose, true, csv, nullptr).ok;
+                scenario_ok =
+                    run_scenario(*sc, drone_data, verbose, true, csv, nullptr, nullptr).ok;
             } catch (const SetupError& e) {
                 std::fprintf(stderr, "%s: %s\n", path.string().c_str(), e.message.c_str());
                 std::fclose(csv);
@@ -1859,7 +2018,8 @@ int main(int argc, char** argv) {
 
     if (file.empty()) {
         std::fprintf(stderr,
-                     "usage: viper_wpn_scenario <file.scn> [--verbose] [--trace <file>]\n"
+                     "usage: viper_wpn_scenario <file.scn> [--verbose] [--trace <file>] "
+                     "[--acmi <file>]\n"
                      "       viper_wpn_scenario --summary <out.csv> --dir <dir> [--verbose]\n");
         return 2;
     }
@@ -1896,9 +2056,25 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
+    // The ACMI file (W08 P3c --acmi): opened here, like the trace file, and
+    // closed by the writer's destructor. The reference time is the scenario's
+    // date, or the world's default epoch — the instant the headless app
+    // hardcodes ("2026-10-15T18:30:00Z") — when the scenario names none. The
+    // writer's only failure surface it exposes is the open (ok()); a failed
+    // open is a named error (exit 2), like the trace/summary paths.
+    std::unique_ptr<flt::AcmiWriter> acmi;
+    if (!acmi_path.empty()) {
+        const double epoch_days = sc->epoch_days.value_or(wd::kDefaultEpochDays);
+        acmi = std::make_unique<flt::AcmiWriter>(acmi_path, sc->path.stem().string(),
+                                                 iso_utc(epoch_days));
+        if (!acmi->ok()) {
+            std::fprintf(stderr, "cannot write %s\n", acmi_path.c_str());
+            return 2;
+        }
+    }
     Verdict v;
     try {
-        v = run_scenario(*sc, drone_data, verbose, false, nullptr, tracer.get());
+        v = run_scenario(*sc, drone_data, verbose, false, nullptr, tracer.get(), acmi.get());
     } catch (const SetupError& e) {
         std::fprintf(stderr, "%s: %s\n", sc->path.string().c_str(), e.message.c_str());
         return 2;
