@@ -77,31 +77,50 @@
 // with no expect is reported but not asserted). `site` shooters are W15: a
 // parse error here, named.
 //
-// Reasons come from state the sim already logs (P1 scope — the plan's
-// per-tick debug component, which would add `overload` and `fov`, is a later
-// phase; the runner does not build it):
+// Reasons come from state the sim already logs, plus the munition's
+// MunitionDebug counters (W08 P4 — the plan's per-tick debug component:
+// saturated-g ticks, minimum closing speed, lock-loss cause; the runner
+// reads them for `overload` and for the lost-target refinement). The
+// derivation is one implementation in tests/weapons/reason_engine.hpp — the
+// header-only engine the runner and the acceptance test (tests/unit/
+// test_reason.cpp) both drive — and the ordering is documented there; in
+// brief:
 //
 //   hit      the target's Health is dead and the damage log holds a burst of
 //            this shot on this target (a drone that crashed on its own is a
 //            miss, not a hit)
 //   none     a hit: no miss to explain
 //   slow     the munition ended by kSlow (below its min_speed)
+//   lost_target  the kLostTarget end. W08 P4 refines it with the debug
+//            component's lock-loss cause when the component is present: the
+//            seeker's recorded kFov reads as fov (the target left the
+//            seeker's view), its kMasked as masked (terrain broke the line
+//            of sight). kSignal refines nothing — it does not say which
+//            weakness lost the lock — and kNone, or an absent component,
+//            leaves the raw name.
+//   dud, steps   the kDud and kSteps ends, under their raw names
+//   overload  W08 P4: the debug component's saturated-g ticks at or above
+//            the threshold (kOverloadSaturatedTicks, one second at 400 Hz)
+//            — the round wanted more g than the airframe had for longer
+//            than that. Before the energy heuristic: the counters are the
+//            sharper diagnosis of an energy-family miss.
 //   energy   it never closed (the range never fell: the best closing rate
 //            over the flight was not positive) or it was too slow at the
-//            closest approach (under 100 m/s — the runner's constant,
-//            kTooSlowAtCaMs)
+//            closest approach (under 100 m/s — kTooSlowAtCaMs)
 //   ground   it hit the ground (a GroundImpact event, or the dynamics'
 //            kGround end)
 //   timeout  the dynamics' kTimeout end (max_flight_time)
 //   fuze     it burst in the air (kFuzed without a ground impact) and the
 //            target survived the burst
+//   unfinished  a round still flying at the tick cap
 //
-// An end reason P1 does not classify (kLostTarget, kDud, kSteps, a round
-// still flying at the tick cap) is reported under its raw name
-// (lost_target, dud, steps, unfinished) rather than guessed. An `expect`
-// naming a reason P1 cannot derive at all (overload, fov, notch, decoy,
-// support_lost, masked) is reported as such — the runner prints the closest
-// derivable reason it has and fails the reason check; it never fakes one.
+// The raw ends come before the heuristics (P1 review W4: a lost-target or
+// dud round that never closed is reported as itself, not folded into
+// energy). An `expect` naming a reason the runner cannot derive at all
+// (notch, decoy, support_lost) is reported as such — the runner prints the
+// closest derivable reason it has and fails the reason check; it never fakes
+// one. A munition without the debug component (an older save) derives
+// exactly as it did before the component existed.
 //
 // lock_time counts the ticks the munition's MunitionSeeker sat in Track
 // (the component holds no accumulated track time, and state_since_tick
@@ -129,6 +148,7 @@
 //
 // No wall clock: the runner runs the sim as fast as it goes and reports sim
 // time only (DR-02; the sim itself is deterministic per build and platform).
+#include "reason_engine.hpp"
 #include "scenario_seeds.hpp"
 #include "trace_engine.hpp"
 
@@ -189,10 +209,6 @@ namespace tr = viper::trace;
 // not run forever. 400 s covers every shipped weapon's max_flight_time with
 // room; a scenario that hits it is reported, not hidden.
 constexpr sim::Tick kTickCap = 400 * sim::kBaseRateHz;
-
-// The closest approach slower than this is "too slow to threaten" (the
-// energy reason). The runner's constant, documented in the header.
-constexpr double kTooSlowAtCaMs = 100.0;
 
 // The ACMI sample cadence (W08 P3c): every kBaseRateHz/kRateHz base ticks —
 // 10 Hz, the writer's kRateHz and the cadence the viper app samples at (its
@@ -1127,6 +1143,13 @@ struct Track {
     std::uint8_t end_reason = 0;
     sim::Tick end_tick = 0;
     sim::Vec3 tgt_vel_end{};
+    // W08 P4: the debug component's counters, snapshotted at the munition's
+    // end (the component is destroyed with the munition). has_debug is false
+    // for a munition of an older save (no component): the reason derivation
+    // then behaves exactly as it did before the component existed.
+    bool has_debug = false;
+    std::uint32_t saturated_g_ticks = 0;
+    std::uint8_t lock_loss_cause = 0;  // loss_cause::*; 0 is kNone: no loss recorded
 };
 
 struct ShotResult {
@@ -1151,50 +1174,35 @@ struct RunResult {
     std::uint64_t hash = 0;
 };
 
-// The P1 reason vocabulary (the header lists what each means). A reason
-// outside this set is never derived by the runner — an expect naming one gets
-// the "cannot derive" note and the closest derivable reason.
+// The reason vocabulary the runner derives (the header lists what each
+// means; the engine header documents the ordering). W08 P4 adds overload,
+// fov and masked — the MunitionDebug component's counters derive them. A
+// reason outside this set is never derived by the runner (notch, decoy,
+// support_lost, ...) — an expect naming one gets the "cannot derive" note
+// and the closest derivable reason.
 bool derivable_reason(std::string_view word) {
     return word == "none" || word == "fuze" || word == "ground" || word == "timeout" ||
-           word == "slow" || word == "energy";
+           word == "slow" || word == "energy" ||
+           // W08 P4: the debug component's counters derive these.
+           word == "overload" || word == "fov" || word == "masked";
 }
 
-// The miss reason, from state the sim already logs (the header's table).
+// The miss reason, from state the sim already logs (the engine header's
+// table and ordering note). W08 P4: the debug component's counters feed the
+// overload reason and the lost-target refinement; a munition without the
+// component (an older save) carries no counters and derives exactly as it
+// did in P1.
 std::string derive_reason(const ShotResult& r, const Track& t) {
-    if (r.outcome_hit) {
-        return "none";  // a hit: no miss to explain
-    }
-    if (t.end_reason == wp::end_reason::kSlow) {
-        return "slow";
-    }
-    // The ends P1 does not classify come before the energy heuristic: a
-    // lost-target or dud round that never closed (or was slow at the closest
-    // approach) is reported as itself, not folded into energy — the README's
-    // claim (review 137 W4).
-    switch (t.end_reason) {
-        case wp::end_reason::kLostTarget: return "lost_target";
-        case wp::end_reason::kDud: return "dud";
-        case wp::end_reason::kSteps: return "steps";
-        default: break;
-    }
-    // best_closing is initialised to 0.0, so "never closed" and "closed at
-    // exactly 0" are the same case: the rule below is "was not positive".
-    if (t.best_closing <= 0.0) {
-        return "energy";  // the range never fell: it never closed
-    }
-    if (t.ca_speed < kTooSlowAtCaMs) {
-        return "energy";  // too slow at the closest approach to threaten
-    }
-    if (t.ground_impact || t.end_reason == wp::end_reason::kGround) {
-        return "ground";
-    }
-    if (t.end_reason == wp::end_reason::kTimeout) {
-        return "timeout";
-    }
-    if (t.end_reason == wp::end_reason::kFuzed) {
-        return "fuze";  // burst in the air, target survived
-    }
-    return "unfinished";  // a round still flying when the tick cap hit
+    scen::reason::ReasonInput in;
+    in.outcome_hit = r.outcome_hit;
+    in.end_reason = t.end_reason;
+    in.best_closing = t.best_closing;  // initialised to 0.0: "never closed"
+    in.ca_speed = t.ca_speed;
+    in.ground_impact = t.ground_impact;
+    in.debug.present = t.has_debug;
+    in.debug.saturated_g_ticks = t.saturated_g_ticks;
+    in.debug.lock_loss_cause = t.lock_loss_cause;
+    return scen::reason::derive_reason(in);
 }
 
 // Where a target sits: absolute coordinates, or a bearing and a range from
@@ -1498,6 +1506,18 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
                 t.end_reason = b.end_reason;
                 t.end_tick = tick;
                 t.tgt_vel_end = ecs.get<wd::Kinematics>(target_ents[t.target]).velocity;
+                // W08 P4: snapshot the debug counters at the end — the
+                // component is destroyed with the munition (kDeathDelay),
+                // and the entity is alive here (the snapshot happens the
+                // tick the munition ends). A munition of an older save has
+                // no component: has_debug stays false and the reason
+                // derivation skips the counters.
+                t.has_debug = ecs.has<wp::MunitionDebug>(t.mun);
+                if (t.has_debug) {
+                    const wp::MunitionDebug& d = ecs.get<wp::MunitionDebug>(t.mun);
+                    t.saturated_g_ticks = d.saturated_g_ticks;
+                    t.lock_loss_cause = d.lock_loss_cause;
+                }
                 continue;
             }
             all_done = false;
@@ -1682,7 +1702,7 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
 struct Verdict {
     bool ok = true;
     std::vector<std::string> failures;  // each names a scenario line
-    std::vector<std::string> notes;     // e.g. reasons P1 cannot derive
+    std::vector<std::string> notes;     // e.g. reasons the runner cannot derive
 };
 
 std::string join(const std::vector<std::string>& parts, std::string_view sep) {
@@ -1711,8 +1731,8 @@ Verdict evaluate(const Scenario& sc, const std::vector<ShotResult>& results) {
         for (const std::string& word : e.reasons) {
             if (!derivable_reason(word)) {
                 v.notes.push_back(
-                    std::format("{}: P1 cannot derive the reason \"{}\"; the closest derivable "
-                                "reason is \"{}\"",
+                    std::format("{}: the runner cannot derive the reason \"{}\"; the closest "
+                                "derivable reason is \"{}\"",
                                 line, word, r.reason));
             }
         }

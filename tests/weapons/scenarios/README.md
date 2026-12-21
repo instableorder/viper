@@ -78,25 +78,42 @@ approach of the segment walk over the logged positions), `reason`,
 this shot's burst is in the damage log; a drone that died on its own (crashed,
 flew out of fuel) is a miss.
 
-The reason is derived from state the sim already logs — never guessed:
+The reason is derived from state the sim already logs, plus the munition's
+`MunitionDebug` counters (W08 P4) — never guessed. The derivation is one
+implementation in `tests/weapons/reason_engine.hpp`; the table is in derivation
+order (the precedence is pinned by `tests/unit/test_reason.cpp`):
 
-| reason    | means                                                       |
-|-----------|-------------------------------------------------------------|
-| `none`    | a hit: no miss to explain                                    |
-| `slow`    | the munition's own end condition: it went below min_speed    |
-| `energy`  | the range never fell (it never closed), or it was too slow at the closest approach (< 100 m/s, the runner's constant) |
-| `ground`  | it hit the ground (impact event, or the ground end condition) |
-| `timeout` | max_flight_time ran out in the air                           |
-| `fuze`    | it fuze-detonated in the air and the target survived         |
+| reason        | means                                                       |
+|---------------|-------------------------------------------------------------|
+| `none`        | a hit: no miss to explain                                    |
+| `slow`        | the munition's own end condition: it went below min_speed    |
+| `lost_target` | the munition lost the target (end condition). Refined by the debug component's lock-loss cause when present: the seeker's recorded `kFov` reads as `fov`, its `kMasked` as `masked`; `kSignal` refines nothing (it does not say which weakness lost the lock) and `kNone`, or an absent component, leaves the raw name |
+| `fov`         | the target left the seeker's field of view (lost-target end, cause `kFov`) |
+| `masked`      | terrain broke the line of sight (lost-target end, cause `kMasked`) |
+| `dud`         | the munition was a dud (end condition)                       |
+| `steps`       | the munition ran out of steps (end condition)                |
+| `overload`    | the round wanted more g than the airframe had for longer than the threshold (the debug component's saturated-g ticks, at or above one second at 400 Hz — the runner's `kOverloadSaturatedTicks`) |
+| `energy`      | the range never fell (it never closed), or it was too slow at the closest approach (< 100 m/s, the runner's constant) |
+| `ground`      | it hit the ground (impact event, or the ground end condition) |
+| `timeout`     | max_flight_time ran out in the air                           |
+| `fuze`        | it fuze-detonated in the air and the target survived         |
+| `unfinished`  | the round was still flying when the tick cap hit             |
 
-Ends P1 does not classify (`lost_target`, `dud`, `steps`) are reported as
-themselves, not folded into a friendly word. An `expect` naming a reason P1
-cannot derive gets a note and the closest derivable reason; the verdict is
-still evaluated against what was derived.
+The raw ends (`lost_target`, `dud`, `steps`) come before the heuristics (P1
+review W4: a lost-target or dud round that never closed is reported as itself,
+not folded into energy); `overload` comes before `energy` (the counters are the
+sharper diagnosis of an energy-family miss). An `expect` naming a reason the
+runner cannot derive at all (`notch`, `decoy`, `support_lost`) gets a note and
+the closest derivable reason; the verdict is still evaluated against what was
+derived.
 
-**Deferred (documented, not faked):** the per-tick debug component that would
-add the `overload` and `fov` reasons (guidance saturation, seeker field of
-view) is a later phase — see `docs/plans/W08-scenarios-and-telemetry.md`.
+**Deferred (documented, not faked):** the per-tick debug component the plan
+asked for is built (W08 P4: `MunitionDebug`, world::component 38 — saturated-g
+ticks, minimum closing speed, lock-loss cause), and the runner derives
+`overload`, `fov` and `masked` from it. A munition of an older save carries no
+component and derives exactly as it did before. Still **not** derivable — the
+seeker records no cause for them, and naming one would be a guess: `notch`,
+`decoy`, `support_lost`.
 `--trace <file>` writes the every-10-ticks flyout dump (the plan's "every 10
 ticks": one CSV row per multiple-of-10 tick and live munition; the columns and
 units are in `tests/weapons/trace_engine.hpp`).
