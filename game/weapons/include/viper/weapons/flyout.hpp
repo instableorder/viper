@@ -1,0 +1,173 @@
+// The fly-out predictor (docs/plans/W07-flyout-and-launch-zone.md).
+//
+// fly_out answers "if I shot now, would it get there, and with what left?" by
+// flying the weapon's own dynamics — step_body, the one integrator (body.hpp),
+// so the predictor and the live sim cannot disagree — against a target that
+// flies a straight course (optionally a constant-g turn plus a constant
+// acceleration), under IDEAL guidance: the weapon's own law (W09) on true
+// geometry, with the real autopilot lag and limits. No seeker, no noise, no
+// datalink lag: the predictor is the ideal-seeker limit of the live system,
+// which is what a launch cue (W15 sites, W14 release, scenario envelopes)
+// needs. A tuning change in the dynamics or a law moves the cue and the real
+// missile together.
+//
+// Three things bind the predictor to the live stack:
+//   * the integration is step_body and nothing else. The predictor never
+//     re-implements dynamics and never re-derives alpha or the limits: the
+//     commanded lateral acceleration goes into StepInput::accel_command and
+//     step_body splits it between lift and thrust in the proportion of their
+//     limits and clamps it to the ramped limit (W05 step 5 — "W07 and W09
+//     must use the same formula");
+//   * a guided round's g-limit ramp is set from g_ramp_factor (guidance.hpp)
+//     with the definition's unlock/ramp timing — the exact call
+//     weapons.dynamics makes (munition_system.cpp). Without it the predicted
+//     fly-out diverges from the live sim over the first unlock_time +
+//     g_ramp_time seconds, while the limit is still ramping (body.hpp,
+//     StepInput::g_ramp). The command itself is never scaled; the ramp scales
+//     the lift limit inside step_body;
+//   * the launch velocity follows spawn_munition's rule (the launch kind adds
+//     eject_speed along the body axes), so the predictor starts from the same
+//     state the live spawn produces and the reproduction tests compare the
+//     same flight.
+//
+// The guidance kinds. The plan's fly_out covers None, ProNav and
+// MidcourseThenProNav; the other two kinds map onto the same W09 laws rather
+// than being left unmapped (an unmapped kind must not return a plausible-
+// looking wrong result):
+//   * None: no guidance — the round integrates to the ground and
+//     impact_ecef is filled (this is impact_point). The target is ignored:
+//     no closest approach, no reaches; the target fields of FlyoutResult are
+//     NaN, which is "not applicable", never a measurement;
+//   * ProNav: pronav_accel on the true geometry every step — the ideal track
+//     (perfect lock from launch; the live seeker's acquisition lag and the
+//     100 Hz zero-order hold are not modelled);
+//   * MidcourseThenProNav: midcourse_accel — the live midcourse law itself,
+//     fed the true target state where the live law reads the datalinked
+//     estimate. That is the perfect-datalink limit of the live law: support
+//     continuous (the extrapolation between updates is exact for the straight
+//     part of a course), zero inertial drift. The loft term is the law's own,
+//     never re-implemented here: it steers at the desired flight path angle
+//     while the range to the intercept exceeds the first entry of the
+//     definition's loft table and fades to direct ProNav at the entry;
+//   * FixedPoint: fixed_point_accel against a STATIONARY aim point — the
+//     target's position at launch, held fixed for the whole flight. The live
+//     law flies MunitionGuidance::aim_point (a support-provided fixed
+//     coordinate); the predictor has no support to read, so the coordinate a
+//     designator would have set at release — the target's position when the
+//     shot is taken — is the aim point;
+//   * LaserHome: laser_home_accel on the true geometry — the spot is the
+//     target (the designator marks it), and full_command is the ramped lift
+//     limit (s.g_available * g0), exactly as GuidanceSystem::step feeds it.
+// For every guided kind the unlock gate is reproduced: zero command before
+// def.guidance.unlock_time, as in the live phase machine (the guidance
+// authority has not unlocked yet; the round falls clear or flies straight off
+// the rail).
+//
+// reaches — the sanctioned P1 deferral. The plan defines reaches as closest
+// approach within the fuze trigger_radius AND g_available >= a data threshold
+// AND speed >= min_speed. P1 implements the two clauses whose data exists
+// (trigger_radius and min_speed are weapon.csv columns) and DEFERS the
+// g_available threshold to P2 on purpose: there is no weapon.csv column for
+// the threshold yet, and P1 must not change the data fingerprint.
+// g_available is computed and reported as a field, so P2's threshold lands
+// beside the r_no_escape column in one fingerprint re-pin. The absence of the
+// g clause here is deliberate, not an oversight.
+//
+// The flight ends where the live dynamics would end it, in the plan's order:
+// the ground (height above ground below zero), max_flight_time, or below
+// min_speed after burnout — or max_steps runs out, whichever comes first. The
+// round is integrated at a fixed dt for at most max_steps steps: deterministic
+// and bounded. A coarser dt than the live 0.0025 s step is fine for a cue
+// (the small-command response differs by about 1 % — W05 P1 review); the tests
+// state the tolerances.
+//
+// Determinism (DR-02): no wall clock, no RNG, no unordered iteration, every
+// division floored. Identical inputs give bit-identical outputs. fly_out is
+// pure arithmetic on its arguments and the Environment's point queries, so it
+// can run inside the sim (the W15 sites call it at 1 Hz in the Tactical
+// group) without costing determinism.
+#pragma once
+
+#include <viper/sim/vec.hpp>
+#include <viper/weapons/definition.hpp>
+#include <viper/weapons/munition.hpp>
+#include <viper/world/environment.hpp>
+
+namespace viper::weapons {
+
+// The target the predictor measures against: its ECEF state at the time of
+// the fly_out call, plus the optional manoeuvre. Constant-rate manoeuvre, may
+// be 0:
+//   * turn_g: the lateral g of a coordinated turn about turn_axis — the
+//     velocity rotates about the axis at the rate turn_g * g0 / speed, so the
+//     turn pulls turn_g g (the plan's r_no_escape target: "turns away at
+//     launch with a data-defined g and then runs"). 0 is no turn. A zero
+//     turn_axis is also no turn (there is no axis to turn about), as is a
+//     target at rest (the turn direction is undefined then);
+//   * turn_axis: the turn axis, ECEF (the direction of the angular velocity;
+//     right-hand rule: the velocity turns toward turn_axis x velocity). Not
+//     required to be unit;
+//   * accel: a constant acceleration, m/s^2, ECEF, added to the target's
+//     motion (0: none).
+// The target is integrated with the same fixed dt as the round, semi-implicit
+// Euler like step_body, so its course is exact for the straight and the
+// constant-acceleration parts and the turn is the same discrete turn the
+// predictor's geometry sees.
+struct FlyoutTarget {
+    sim::Vec3 ecef{};
+    sim::Vec3 velocity{};
+    double turn_g = 0.0;
+    sim::Vec3 turn_axis{};
+    sim::Vec3 accel{};
+};
+
+// What the predictor answers. For the guided kinds, time, speed, mach,
+// g_available and closing are the munition's state AT THE CLOSEST APPROACH
+// (speed, mach and g_available follow step_body's as-of-step-start
+// convention; closing is the range rate there, ~0 at a true minimum, and 0
+// when the round is on top of the target and the range rate is undefined);
+// miss is the closest-approach distance in metres under ideal guidance;
+// reaches is the P1 definition above (trigger_radius AND min_speed — the
+// g_available threshold is deferred to P2, see the header). For
+// GuidanceKind::None there is no engagement: reaches is false, miss and
+// closing are NaN, and time, speed, mach and g_available are the state at the
+// END of the flight (time is the time of fall — what W14's release cue
+// reads). impact_ecef is where the predicted flight ENDED: the ground
+// crossing for a round that landed (the position at the ending step, below
+// the surface by up to one step's travel, exactly as the live dynamics leave
+// it), the last position for a round that timed out, went slow or ran out of
+// steps.
+struct FlyoutResult {
+    bool reaches = false;
+    double time = 0.0;
+    double speed = 0.0;
+    double mach = 0.0;
+    double g_available = 0.0;
+    double closing = 0.0;
+    double miss = 0.0;
+    sim::Vec3 impact_ecef{};
+};
+
+// The fly-out predictor. `launch` is the release state (the same LaunchState
+// spawn_munition takes: the launch kind's eject kick is added here exactly as
+// it is at spawn); `target` the target to measure against (ignored for
+// GuidanceKind::None). Fixed dt and fixed step count: deterministic and
+// bounded (the defaults suit a cue — 0.02 s for up to 120 s; the live step is
+// sim::kTickSeconds). A non-positive dt or step count cannot advance a
+// flight: the result reports the launch point and nothing else. See the
+// header for the guidance-kind dispatch, the reaches deferral and the
+// determinism contract.
+[[nodiscard]] FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
+                                   const LaunchState& launch, const FlyoutTarget& target,
+                                   double dt = 0.02, int max_steps = 6000);
+
+// The impact point of an unguided store: fly_out with no target (a default
+// FlyoutTarget). For GuidanceKind::None — the unguided case W14's release cue
+// reads — that is the ground crossing, where the round lands. A guided kind
+// steers at the default target (the ECEF origin, below the surface everywhere)
+// and the result is where that flight ended; impact_point is the unguided
+// store's cue, not a guided round's.
+[[nodiscard]] sim::Vec3 impact_point(const WeaponDefinition& def, const world::Environment& env,
+                                     const LaunchState& launch);
+
+}  // namespace viper::weapons

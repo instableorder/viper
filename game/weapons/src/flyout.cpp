@@ -1,0 +1,268 @@
+// The fly-out predictor (W07). See flyout.hpp for the contract: step_body is
+// the one integrator, the guidance commands are the W09 laws on true geometry
+// (never re-implemented here), the g-limit ramp follows the definition's
+// timing exactly as weapons.dynamics feeds it, and the flight ends where the
+// live dynamics would end it — ground, flight-time limit or too slow after
+// burnout — in the plan's order.
+#include "weapons_internal.hpp"
+
+#include <viper/fm/atmosphere.hpp>
+#include <viper/weapons/body.hpp>
+#include <viper/weapons/flyout.hpp>
+#include <viper/weapons/guidance.hpp>
+#include <viper/world/environment.hpp>
+
+#include <limits>
+
+namespace viper::weapons {
+namespace {
+
+// Floors for the divisions (the same convention as guidance.cpp): far below
+// any physical value, so they only bite on a degenerate state (a round on top
+// of its target, a turn about no axis), where the output is meaningless
+// anyway and must merely stay finite. The velocity floor kMinSpeed is the
+// shared one from weapons_internal.hpp.
+constexpr double kMinRange = 1e-9;  // m, for the range divisions
+constexpr double kMinAxis = 1e-9;   // norm, for the turn-axis direction
+
+// The launch velocity rule of spawn_munition (munition.hpp): the definition's
+// launch kind adds eject_speed along the body axes. The predictor starts from
+// the same state the live spawn produces, so the reproduction tests compare
+// the same flight — and an unguided round's fly_out reproduces the live
+// trajectory step for step.
+sim::Vec3 launch_velocity(const WeaponDefinition& def, const LaunchState& launch) noexcept {
+    sim::Vec3 velocity = launch.velocity;
+    switch (def.limits.launch) {
+        case LaunchKind::Eject:
+            velocity += sim::rotate(launch.attitude, {0.0, 0.0, 1.0}) * def.limits.eject_speed;
+            break;
+        case LaunchKind::GroundTube:
+            velocity += sim::rotate(launch.attitude, {1.0, 0.0, 0.0}) * def.limits.eject_speed;
+            break;
+        case LaunchKind::Rail: break;
+    }
+    return velocity;
+}
+
+// The ideal track: the true geometry as a MunitionSeeker, the perfect-lock
+// form of what a seeker would write (the predictor has no seeker: no
+// acquisition lag, no zero-order hold, no noise). The laws guard the
+// degenerate los themselves; an empty track (zero los) steers on nothing,
+// which is the honest answer at zero range.
+MunitionSeeker ideal_track(const sim::Vec3& rel, const sim::Vec3& munition_velocity,
+                           const sim::Vec3& target_velocity) noexcept {
+    MunitionSeeker track{};
+    const double range = sim::norm(rel);
+    if (range < kMinRange) {
+        return track;
+    }
+    const sim::Vec3 los = rel * (1.0 / range);
+    const sim::Vec3 v_rel = target_velocity - munition_velocity;
+    // The unit los rotates with the relative velocity's perpendicular part:
+    // dlos/dt = v_rel_perp / range, and for a unit vector
+    // los_rate = los x dlos/dt (the truth seeker's formula, W09).
+    track.los = los;
+    track.los_rate = sim::cross(los, v_rel) * (1.0 / range);
+    track.range = range;
+    track.closing = -sim::dot(v_rel, los);
+    return track;
+}
+
+// Advances the target one step: the constant acceleration plus, when there is
+// a turn to make, a coordinated turn at turn_g g about turn_axis. The turn
+// acceleration is turn_g * g0 perpendicular to the velocity, along
+// turn_axis x velocity, so the velocity rotates about the axis at turn_g *
+// g0 / speed (the plan's r_no_escape target: "turns away at launch with a
+// data-defined g and then runs"). At rest or with a degenerate axis the turn
+// direction is undefined and there is no turn term — the same convention as
+// step_body's thrust at zero airspeed. Semi-implicit Euler like step_body:
+// velocity first, then position with the new velocity.
+void step_target(FlyoutTarget& t, double dt) noexcept {
+    sim::Vec3 a = t.accel;
+    if (t.turn_g != 0.0) {
+        const double speed = sim::norm(t.velocity);
+        const double axis = sim::norm(t.turn_axis);
+        if (speed > kMinSpeed && axis > kMinAxis) {
+            a = a + sim::cross(t.turn_axis, t.velocity) * (t.turn_g * fm::kG0 / (speed * axis));
+        }
+    }
+    t.velocity = t.velocity + a * dt;
+    t.ecef = t.ecef + t.velocity * dt;
+}
+
+}  // namespace
+
+FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
+                     const LaunchState& launch, const FlyoutTarget& target, double dt,
+                     int max_steps) {
+    FlyoutResult out{};
+    // A non-positive step or step count cannot advance a flight: report the
+    // launch point and nothing else, deterministically (no step runs, so no
+    // flight state exists to report).
+    if (!(dt > 0.0) || max_steps <= 0) {
+        out.impact_ecef = launch.ecef;
+        out.miss = std::numeric_limits<double>::quiet_NaN();
+        out.closing = std::numeric_limits<double>::quiet_NaN();
+        return out;
+    }
+
+    // The round starts from the state spawn_munition would produce.
+    PointMass s;
+    s.ecef = launch.ecef;
+    s.velocity = launch_velocity(def, launch);
+    s.mass = def.airframe.mass_launch;
+
+    const GuidanceKind kind = def.guidance.kind;
+    const bool guided = kind != GuidanceKind::None;
+    // FixedPoint's aim point: the target's position at launch, held fixed for
+    // the whole flight (the coordinate a designator would have set at
+    // release). Captured before the target moves.
+    const sim::Vec3 aim_point = target.ecef;
+    FlyoutTarget t = target;  // the target flies its course alongside the round
+
+    // The closest approach, tracked from the launch geometry: a round that
+    // never gets closer than it started is closest at launch (the launch
+    // record: time 0, speed/mach/g zero as PointMass starts, closing from
+    // the launch geometry). GuidanceKind::None ignores the target entirely;
+    // its target fields stay NaN (not applicable, never a measurement).
+    if (guided) {
+        out.miss = sim::norm(t.ecef - s.ecef);
+        const sim::Vec3 rel0 = t.ecef - s.ecef;
+        const double r0 = sim::norm(rel0);
+        if (r0 >= kMinRange) {
+            out.closing = -sim::dot(t.velocity - s.velocity, rel0 * (1.0 / r0));
+        }
+    }
+
+    for (int step = 0; step < max_steps; ++step) {
+        const sim::Vec3 down = env.down(s.ecef);
+
+        // The ideal command for this step: the weapon's own law on the true
+        // geometry, gated by the unlock exactly as the live phase machine
+        // gates it (zero command before unlock_time — the guidance authority
+        // has not unlocked; the round flies straight off the rail). Zero for
+        // GuidanceKind::None (the switch's None case is unreachable: guided
+        // is false there).
+        sim::Vec3 cmd{};
+        if (guided && s.age >= def.guidance.unlock_time) {
+            const sim::Vec3 rel = t.ecef - s.ecef;
+            switch (kind) {
+                case GuidanceKind::ProNav:
+                    cmd = pronav_accel(def.guidance, ideal_track(rel, s.velocity, t.velocity),
+                                       s.velocity, down);
+                    break;
+                case GuidanceKind::LaserHome:
+                    // The spot is the target (the designator marks it);
+                    // full_command is the ramped lift limit of the last step,
+                    // as GuidanceSystem::step feeds it.
+                    cmd = laser_home_accel(def.guidance, ideal_track(rel, s.velocity, t.velocity),
+                                           s.velocity, down, s.g_available * fm::kG0);
+                    break;
+                case GuidanceKind::MidcourseThenProNav:
+                    // The live midcourse law itself, fed the true target
+                    // state where the live law reads the datalinked estimate:
+                    // the perfect-datalink limit (support continuous, zero
+                    // inertial drift, the straight extrapolation exact). The
+                    // loft term is the law's own — never re-implemented here.
+                    cmd =
+                        midcourse_accel(def.guidance, t.ecef, t.velocity, s.ecef, s.velocity, down);
+                    break;
+                case GuidanceKind::FixedPoint:
+                    // ProNav on the stationary aim point: the target's launch
+                    // position, held fixed (the designator's coordinate).
+                    cmd = fixed_point_accel(def.guidance, aim_point, s.ecef, s.velocity, down);
+                    break;
+                case GuidanceKind::None: break;
+            }
+        }
+
+        StepInput in;
+        in.def = &def;
+        in.air = env.air(s.ecef);
+        in.wind = env.wind_ecef(s.ecef);
+        in.down = down;
+        in.accel_command = cmd;
+        // The g-limit ramp (body.hpp, StepInput::g_ramp): the exact call
+        // weapons.dynamics makes (munition_system.cpp), from the definition's
+        // unlock/ramp timing. Without it the predicted fly-out diverges from
+        // the live sim over the first unlock_time + g_ramp_time seconds,
+        // while the limit is still ramping. The command itself is never
+        // scaled; the ramp scales the lift limit inside step_body. Unguided
+        // rounds have no guidance component live and keep the default 1.0.
+        if (guided) {
+            in.g_ramp = g_ramp_factor(s.age, def.guidance.unlock_time, def.guidance.g_ramp_time);
+        }
+
+        // The end conditions see the phase on entry, as MunitionSystem::step
+        // does: coasting means the motor has burnt out — age past burn_time
+        // is exactly when the live phase turns from Boost to Coast.
+        const bool coasting_on_entry = s.age >= def.motor.burn_time;
+        step_body(s, in, dt);
+        if (guided) {
+            step_target(t, dt);
+        }
+
+        // The closest approach, after the step (the same time base as the
+        // recorded state: the point mass's after-step outputs, with speed,
+        // mach and g_available as of the step's start, per body.hpp).
+        if (guided) {
+            const sim::Vec3 rel = t.ecef - s.ecef;
+            const double range = sim::norm(rel);
+            if (range < out.miss) {
+                out.miss = range;
+                out.time = s.age;
+                out.speed = s.speed;
+                out.mach = s.mach;
+                out.g_available = s.g_available;
+                out.closing = range >= kMinRange
+                                  ? -sim::dot(t.velocity - s.velocity, rel * (1.0 / range))
+                                  : 0.0;  // on top of the target: the range rate is undefined
+            }
+        }
+
+        // The end, in the plan's order — the same three conditions
+        // MunitionSystem::step applies, so the predictor stops where the live
+        // round would have died (the ground, the flight-time limit, then too
+        // slow after burnout).
+        const bool below = env.height_above_ground(s.ecef) < 0.0;
+        if (below || s.age > def.limits.max_flight_time ||
+            (!below && coasting_on_entry && s.speed < def.limits.min_speed)) {
+            break;
+        }
+    }
+
+    out.impact_ecef = s.ecef;
+    if (guided) {
+        // reaches — the sanctioned P1 definition: closest approach within the
+        // fuze trigger radius AND the speed at it at least min_speed. The
+        // plan's third clause (g_available >= a data threshold) is deferred
+        // to P2 on purpose: there is no weapon.csv column for the threshold
+        // yet and P1 must not change the data fingerprint; g_available is
+        // reported as a field so the threshold lands beside the r_no_escape
+        // column in one fingerprint re-pin (the W07 dispatch).
+        out.reaches = out.miss <= def.fuze.trigger_radius && out.speed >= def.limits.min_speed;
+    } else {
+        // None: no engagement, no closest approach. The target fields are
+        // not applicable; the flight state is the end state (time is the
+        // time of fall — what W14's release cue reads).
+        out.reaches = false;
+        out.miss = std::numeric_limits<double>::quiet_NaN();
+        out.closing = std::numeric_limits<double>::quiet_NaN();
+        out.time = s.age;
+        out.speed = s.speed;
+        out.mach = s.mach;
+        out.g_available = s.g_available;
+    }
+    return out;
+}
+
+sim::Vec3 impact_point(const WeaponDefinition& def, const world::Environment& env,
+                       const LaunchState& launch) {
+    // fly_out with no target: the default FlyoutTarget. For GuidanceKind::
+    // None — the unguided case W14's release cue reads — the target is
+    // ignored and this is the ground crossing; see the header for what a
+    // guided kind does with the default target.
+    return fly_out(def, env, launch, FlyoutTarget{}).impact_ecef;
+}
+
+}  // namespace viper::weapons
