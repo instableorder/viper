@@ -187,7 +187,10 @@ VIPER_TEST("trace: a 30 s trace of test_round_head_on round-trips without losing
         }
     }
     CHECK(claimed);
-    const fs::path trace_path = dir / "trace.csv";
+    // A narrow std::string, not the fs::path itself: on Windows
+    // path::value_type is wchar_t, and fopen() takes const char* (the
+    // scenario runner hands fopen std::string paths for the same reason).
+    const std::string trace_path = (dir / "trace.csv").string();
 
     // --- the engagement: test_round_head_on.scn, rebuilt exactly -----------
     sim::World world(1);  // the scenario's seed
