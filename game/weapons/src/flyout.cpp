@@ -27,24 +27,9 @@ namespace {
 constexpr double kMinRange = 1e-9;  // m, for the range divisions
 constexpr double kMinAxis = 1e-9;   // norm, for the turn-axis direction
 
-// The launch velocity rule of spawn_munition (munition.hpp): the definition's
-// launch kind adds eject_speed along the body axes. The predictor starts from
-// the same state the live spawn produces, so the reproduction tests compare
-// the same flight — and an unguided round's fly_out reproduces the live
-// trajectory step for step.
-sim::Vec3 launch_velocity(const WeaponDefinition& def, const LaunchState& launch) noexcept {
-    sim::Vec3 velocity = launch.velocity;
-    switch (def.limits.launch) {
-        case LaunchKind::Eject:
-            velocity += sim::rotate(launch.attitude, {0.0, 0.0, 1.0}) * def.limits.eject_speed;
-            break;
-        case LaunchKind::GroundTube:
-            velocity += sim::rotate(launch.attitude, {1.0, 0.0, 0.0}) * def.limits.eject_speed;
-            break;
-        case LaunchKind::Rail: break;
-    }
-    return velocity;
-}
+// launch_velocity (the launch-kind eject kick) is shared with spawn_munition
+// via weapons_internal.hpp — the predictor starts from the state the live
+// spawn produces, so the reproduction tests compare the same flight.
 
 // The ideal track: the true geometry as a MunitionSeeker, the perfect-lock
 // form of what a seeker would write (the predictor has no seeker: no

@@ -254,6 +254,50 @@ VIPER_TEST("fly-out: impact_point fills the ground crossing for an unguided roun
     CHECK(r.time > 0.0 && r.time < 60.0);
 }
 
+// --- the launch rule ----------------------------------------------------------------
+
+VIPER_TEST("fly-out: the GroundTube launch kick is body-forward eject_speed (the shared rule)") {
+    // Review S3: the launch-velocity rule moved into weapons_internal.hpp,
+    // shared by spawn_munition and fly_out. The reproduction tests cover
+    // Eject (test_round) and Rail (test_missile); this exercises fly_out's
+    // GroundTube branch and checks the kick independently of the shared
+    // function: a GroundTube round's fly_out must land exactly where a Rail
+    // round with the kick (body forward * eject_speed) pre-added to its launch
+    // velocity lands. If the GroundTube branch kicked along the wrong body
+    // axis — Eject's body down, say — the two would diverge. Measured:
+    // bit-identical, and the 10 m/s kick is worth 123 m of impact point.
+    const Fixture gt("w07_gt", {{"@launch", "ground_tube"}, {"eject_speed", "10"}}, {},
+                     "test_round");
+    const Fixture rail("w07_gt_rail", {{"@launch", "rail"}, {"eject_speed", "10"}}, {},
+                       "test_round");
+    const std::uint16_t gt_type = type_of(*gt.lib, "w07_gt");
+    const std::uint16_t rail_type = type_of(*rail.lib, "w07_gt_rail");
+    Site site;
+    const sim::Vec3 forward = site.ned.east;
+    wp::LaunchState ls_gt;
+    ls_gt.ecef = site.at(2000.0);
+    ls_gt.attitude = site.attitude(forward);
+    ls_gt.velocity = forward * 300.0;
+    ls_gt.launcher = sim::SimId{77};
+    ls_gt.side = 1;
+    // The Rail reference: the same flight with the GroundTube kick pre-added.
+    const double eject = (*gt.lib)[gt_type].limits.eject_speed;
+    const sim::Vec3 kick = sim::rotate(ls_gt.attitude, {1.0, 0.0, 0.0}) * eject;
+    wp::LaunchState ls_rail = ls_gt;
+    ls_rail.velocity = ls_gt.velocity + kick;
+
+    const wp::FlyoutResult a =
+        wp::fly_out((*gt.lib)[gt_type], wd::Environment{}, ls_gt, wp::FlyoutTarget{});
+    const wp::FlyoutResult b =
+        wp::fly_out((*rail.lib)[rail_type], wd::Environment{}, ls_rail, wp::FlyoutTarget{});
+    CHECK(a.impact_ecef == b.impact_ecef);  // the kick IS body-forward eject_speed
+
+    // The kick is load-bearing: a Rail round without the pre-add lands short.
+    const wp::FlyoutResult c =
+        wp::fly_out((*rail.lib)[rail_type], wd::Environment{}, ls_gt, wp::FlyoutTarget{});
+    CHECK(sim::norm(c.impact_ecef - a.impact_ecef) > 10.0);  // measured: 123 m
+}
+
 // --- the guided kinds -------------------------------------------------------------
 
 VIPER_TEST("fly-out: ProNav on a straight target reaches with a sane miss, at both steps") {
