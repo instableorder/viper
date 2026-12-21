@@ -463,8 +463,14 @@ std::optional<tg::Leg> parse_leg(std::string_view text, ScenarioError& err) {
     // The clauses, in any order: "for Ns" (a duration), "until bearing" /
     // "until range" (a runtime end), a bare "Ns" (a duration) and a bare
     // number (the plan's until-bearing shorthand). The s suffix is what
-    // tells a duration from the shorthand.
+    // tells a duration from the shorthand. A leg takes at most ONE end
+    // clause: a drone leg with an until_kind ignores its until_tick, so a
+    // second clause would silently overwrite the first — it is refused
+    // instead (review 137). A duration over the runner's tick cap is also
+    // refused: such a leg can never end, and llround would wrap the uint32
+    // until_tick.
     bool have_duration = false;
+    bool have_until = false;
     while (i < tok.size()) {
         if (tok[i] == "for") {
             if (i + 1 >= tok.size()) {
@@ -480,10 +486,23 @@ std::optional<tg::Leg> parse_leg(std::string_view text, ScenarioError& err) {
                 err.message = "leg: two durations";
                 return std::nullopt;
             }
+            if (have_until) {
+                err.message = "leg: two end clauses (for, until or a bare angle)";
+                return std::nullopt;
+            }
+            if (secs * static_cast<double>(sim::kBaseRateHz) > static_cast<double>(kTickCap)) {
+                err.message = "leg: duration over the tick cap (" +
+                              std::to_string(kTickCap / sim::kBaseRateHz) + " s)";
+                return std::nullopt;
+            }
             leg.until_tick = static_cast<std::uint32_t>(std::llround(secs * sim::kBaseRateHz));
             have_duration = true;
             i += 2;
         } else if (tok[i] == "until") {
+            if (have_duration || have_until) {
+                err.message = "leg: two end clauses (for, until or a bare angle)";
+                return std::nullopt;
+            }
             if (i + 2 >= tok.size()) {
                 err.message = "leg: \"until\" needs bearing or range and a value";
                 return std::nullopt;
@@ -508,6 +527,7 @@ std::optional<tg::Leg> parse_leg(std::string_view text, ScenarioError& err) {
                 err.message = "leg: \"until\" needs bearing or range";
                 return std::nullopt;
             }
+            have_until = true;
             i += 3;
         } else if (tok[i].ends_with('s') && tok[i].size() > 1) {
             double secs = 0.0;
@@ -519,10 +539,23 @@ std::optional<tg::Leg> parse_leg(std::string_view text, ScenarioError& err) {
                 err.message = "leg: two durations";
                 return std::nullopt;
             }
+            if (have_until) {
+                err.message = "leg: two end clauses (for, until or a bare angle)";
+                return std::nullopt;
+            }
+            if (secs * static_cast<double>(sim::kBaseRateHz) > static_cast<double>(kTickCap)) {
+                err.message = "leg: duration over the tick cap (" +
+                              std::to_string(kTickCap / sim::kBaseRateHz) + " s)";
+                return std::nullopt;
+            }
             leg.until_tick = static_cast<std::uint32_t>(std::llround(secs * sim::kBaseRateHz));
             have_duration = true;
             ++i;
         } else {
+            if (have_duration || have_until) {
+                err.message = "leg: two end clauses (for, until or a bare angle)";
+                return std::nullopt;
+            }
             double deg = 0.0;
             if (!parse_angle_deg(tok[i], deg) || deg < 0.0 || deg > 180.0) {
                 err.message = "leg: unexpected \"" + std::string(tok[i]) + "\"";
@@ -530,6 +563,7 @@ std::optional<tg::Leg> parse_leg(std::string_view text, ScenarioError& err) {
             }
             leg.until_kind = tg::until::kThreatBearing;
             leg.until_value = static_cast<float>(deg);
+            have_until = true;
             ++i;
         }
     }
