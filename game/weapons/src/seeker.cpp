@@ -1,5 +1,5 @@
-// The basic infrared seeker system: the plan's six steps per munition in
-// flight, at 100 Hz. See seeker.hpp.
+// The infrared seeker system (W10's state machine, W10b's signal model): the
+// plan's six steps per munition in flight, at 100 Hz. See seeker.hpp.
 #include <viper/core/dmath.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/sensors/infrared.hpp>
@@ -31,9 +31,9 @@ constexpr double kMinRange = 1e-6;  // m: below this there is no direction
 // Signature and Kinematics are copied (not pointed at): the snapshot is taken
 // before any munition is processed, and copying keeps it valid for the whole
 // step whatever the ECS does with its chunks afterwards. The full Kinematics
-// is carried, not just the pose: sensors::ir_signal takes the source's
-// Kinematics (W10b P1 reads its position and attitude; the velocity is there
-// for the later parts, e.g. the closing rate of a re-acquisition).
+// is carried, not just the pose: sensors::ir_signal and sensors::look take
+// the source's Kinematics. The velocity is carried for the later W10b parts;
+// ir_signal currently reads only the position and attitude.
 struct Candidate {
     sim::Entity entity{};
     sim::SimId id{};
@@ -53,10 +53,14 @@ struct Candidate {
 //   Track: signal first would call a masked target "cold").
 //
 //   Search (want_cause false): only kOk is observable — Search picks among
-//   the kOk candidates and never records a cause — so the cheap gates (FOV,
-//   signal) run first and the terrain raycast, the expensive one, goes last
-//   (review 115 W-A). An out-of-view or sub-threshold candidate no longer
-//   pays for a raycast; the outcomes are unchanged because LOS is pure.
+//   the kOk candidates and never records a cause — so the cheap FOV gate runs
+//   first and the signal (whose line of sight is the terrain raycast, the
+//   expensive part) only for a candidate in view (review 115 W-A). An
+//   out-of-view candidate pays for no raycast; a masked one has signal 0, so
+//   the lockability gate drops it: the outcomes are unchanged, LOS is pure.
+//   Costs: Search pays one raycast per in-view candidate (inside ir_signal)
+//   plus the threshold's 1-25 for a lockable one; Track pays the gate's LOS,
+//   ir_signal's LOS and the threshold's, per update.
 namespace gate {
 inline constexpr std::uint8_t kOk = 0;
 inline constexpr std::uint8_t kFov = 1;
@@ -101,17 +105,18 @@ Evaluation evaluate_candidate(const Candidate& c, const world::Kinematics& senso
     double ccos = sim::dot(head, ev.dir);
     ccos = ccos < -1.0 ? -1.0 : (ccos > 1.0 ? 1.0 : ccos);
     const bool in_fov = core::dm::acos(ccos) <= fov;
-    // W02's full signal: atmospheric loss and skin heating on top of the heat
-    // x aspect blend / range^2 (rear hot, front weak, so the tail aspect locks
-    // further than the nose aspect). It is zero without line of sight, which
-    // the terrain gate below still tells apart from "too weak" for the cause.
-    ev.signal = sensors::ir_signal(env, ir, sensor, c.kin, c.sig);
-    // Lockability against the threshold the ground behind the source sets
-    // (W10b: looking down at hot ground raises it). The threshold costs a
-    // ground ray (ground_hit: 1 + 24 line-of-sight calls), so it is taken
-    // only when a gate needs it, and only for a source that has a signal at
-    // all — a masked or silent one cannot lock against any threshold.
+    // Lockability: W02's full signal (atmospheric loss and skin heating on
+    // top of the heat x aspect blend / range^2: rear hot, front weak, so the
+    // tail aspect locks further than the nose aspect) against the threshold
+    // the ground behind the source sets (W10b: looking down at hot ground
+    // raises it). The signal holds a line-of-sight raycast and the threshold
+    // a ground ray (ground_hit: 1 + 24 line-of-sight calls), so both are
+    // taken only when a gate needs them (after the FOV gate), the threshold
+    // only for a source that has a signal at all — a masked or silent one
+    // (the signal is zero without line of sight) cannot lock against any
+    // threshold.
     const auto lockable = [&]() {
+        ev.signal = sensors::ir_signal(env, ir, sensor, c.kin, c.sig);
         if (!(ev.signal > 0.0)) {
             return false;
         }
@@ -137,18 +142,16 @@ Evaluation evaluate_candidate(const Candidate& c, const world::Kinematics& senso
         }
         return ev;
     }
-    // Search: only kOk is observable, so the cheap gates run first and the
-    // raycast last (review 115 W-A) — identical outcomes, LOS is pure.
+    // Search: only kOk is observable, so the FOV gate runs first and the
+    // signal (with its raycast) after it (review 115 W-A). A masked source has
+    // signal 0 and fails lockable(), so no separate terrain gate is needed —
+    // identical outcomes, LOS is pure.
     if (!in_fov) {
         ev.result = gate::kFov;
         return ev;
     }
     if (!lockable()) {
         ev.result = gate::kSignal;
-        return ev;
-    }
-    if (!env.line_of_sight(origin, c.kin.ecef)) {
-        ev.result = gate::kMasked;
         return ev;
     }
     return ev;
@@ -370,8 +373,9 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
         // deterministic. The category mask, the launcher and the munition
         // itself are excluded here (plan step 1); the self is at the munition's
         // own position (range 0, degenerate) and excluded by entity anyway.
-        // The four gates are the shared evaluate, in the Search order: the
-        // cheap gates first, the terrain raycast last (review 115 W-A).
+        // The gates are the shared evaluate, in the Search order: FOV first,
+        // the signal and its raycast only for a candidate in view (review
+        // 115 W-A).
         bool found = false;
         double best_signal = 0.0;
         double best_threshold = sensitivity;

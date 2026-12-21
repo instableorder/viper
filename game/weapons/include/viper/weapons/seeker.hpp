@@ -1,5 +1,5 @@
-// The basic infrared seeker: the weapons.seekers Systems system that writes
-// MunitionSeeker for real (docs/plans/W10-infrared-seeker.md).
+// The infrared seeker (W10 state machine, W10b signal model): the
+// weapons.seekers Systems system that writes MunitionSeeker for real (docs/plans/W10-infrared-seeker.md).
 //
 // Until W10 the only writer of MunitionSeeker was the test-side truth seeker;
 // W09's guidance read it but nothing produced it. This is the first real
@@ -19,7 +19,7 @@
 //     line of sight (env.line_of_sight). In Search the axis IS the body axis
 //     (owner decision, W10 P1): the head rides boresight until lock (below).
 //  2. Signal: sensors::ir_signal (W10b P1) — (heat x aspect blend + skin heat)
-//     x atmospheric loss / range^2. Lockable when strictly above
+//     x atmospheric loss x weather transmission (1 today) / range^2. Lockable when strictly above
 //     sensors::ir_threshold: the ir_sensitivity times the clutter of the
 //     ground the look ray meets behind the source. The aspect blend is
 //     rear (tail) hot, front (nose) weak, linear in angle.
@@ -57,10 +57,10 @@
 //
 // Switched off for W10 (the W10b doors, all kept open): Memory and
 // re-acquisition (memory_time, reacquire_time unused), the tracking filter
-// (track_tau ignored — los_rate is the raw per-update change), the sun and hot
-// sun (ir_sun_* unused; hot ground and atmospheric loss are on since W10b P1),
-// several blended
-// sources and flares (candidates are already a list; Track picks one from it),
+// (track_tau ignored — los_rate is the raw per-update change), the sun
+// (ir_sun_* unused; hot ground and atmospheric loss are on since W10b P1),
+// several blended sources and flares (candidates are already a list; Track
+// picks one from it),
 // head run time (run_time ignored) and the search scan (search_half_angle
 // unused: Search is the same field of view around the body axis — the caged
 // head rides boresight; a scan pattern is added on top of it in W10b).
