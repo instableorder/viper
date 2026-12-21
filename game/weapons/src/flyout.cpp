@@ -370,8 +370,18 @@ sim::Vec3 impact_point(const WeaponDefinition& def, const world::Environment& en
                        const LaunchState& launch) {
     // fly_out with no target: the default FlyoutTarget. For GuidanceKind::
     // None — the unguided case W14's release cue reads — the target is
-    // ignored and this is the ground crossing; see the header for what a
-    // guided kind does with the default target.
+    // ignored and this is the ground crossing.
+    //
+    // A guided definition gets NaN, not a point (review S4, axis G): its
+    // impact point needs its target, and flying at the default target (the
+    // ECEF origin, below the surface everywhere) would steer the round into
+    // the ground a plausible-looking distance downrange — a plausible but
+    // meaningless answer for a round that would really fly at a designee.
+    // NaN is loud; use fly_out with the real target for a guided round.
+    if (def.guidance.kind != GuidanceKind::None) {
+        return {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN(),
+                std::numeric_limits<double>::quiet_NaN()};
+    }
     return fly_out(def, env, launch, FlyoutTarget{}).impact_ecef;
 }
 

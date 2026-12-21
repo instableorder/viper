@@ -197,10 +197,11 @@ struct FlyoutResult {
 
 // The impact point of an unguided store: fly_out with no target (a default
 // FlyoutTarget). For GuidanceKind::None — the unguided case W14's release cue
-// reads — that is the ground crossing, where the round lands. A guided kind
-// steers at the default target (the ECEF origin, below the surface everywhere)
-// and the result is where that flight ended; impact_point is the unguided
-// store's cue, not a guided round's.
+// reads — that is the ground crossing, where the round lands. A guided
+// definition returns NaN (review S4): a guided round's impact point needs its
+// target, and steering at the default target (the ECEF origin, below the
+// surface everywhere) would return a plausible but meaningless point; use
+// fly_out with the real target for a guided round.
 [[nodiscard]] sim::Vec3 impact_point(const WeaponDefinition& def, const world::Environment& env,
                                      const LaunchState& launch);
 

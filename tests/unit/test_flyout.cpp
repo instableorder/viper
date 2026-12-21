@@ -254,6 +254,21 @@ VIPER_TEST("fly-out: impact_point fills the ground crossing for an unguided roun
     CHECK(r.time > 0.0 && r.time < 60.0);
 }
 
+VIPER_TEST("fly-out: impact_point is NaN for a guided definition (it needs a target)") {
+    // Review S4 / axis G: impact_point with no target is the unguided store's
+    // cue. A guided definition would steer at the default target (the ECEF
+    // origin, below the surface everywhere) and return a plausible-looking but
+    // meaningless point; it returns NaN instead — loud, not plausible. A
+    // guided round's impact point needs its target (fly_out with the real
+    // target). The unguided case above still fills the crossing.
+    const Fixture f("w07_ip_nan", guided_edits(0.2, 0.3, "pronav"), kLiftTables);
+    const std::uint16_t type = type_of(*f.lib, "w07_ip_nan");
+    Site site;
+    const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 300.0);
+    const sim::Vec3 p = wp::impact_point((*f.lib)[type], wd::Environment{}, ls);
+    CHECK(std::isnan(p.x) && std::isnan(p.y) && std::isnan(p.z));
+}
+
 // --- the launch rule ----------------------------------------------------------------
 
 VIPER_TEST("fly-out: the GroundTube launch kick is body-forward eject_speed (the shared rule)") {
