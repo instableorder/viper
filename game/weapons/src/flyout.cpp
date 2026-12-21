@@ -392,14 +392,15 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
         // crossing between the last two samples; the end state stands.
     }
     if (guided) {
-        // reaches — the sanctioned P1 definition: closest approach within the
-        // fuze trigger radius AND the speed at it at least min_speed. The
-        // plan's third clause (g_available >= a data threshold) is deferred
-        // to P2 on purpose: there is no weapon.csv column for the threshold
-        // yet and P1 must not change the data fingerprint; g_available is
-        // reported as a field so the threshold lands beside the r_no_escape
-        // column in one fingerprint re-pin (the W07 dispatch).
-        out.reaches = out.miss <= def.fuze.trigger_radius && out.speed >= def.limits.min_speed;
+        // reaches — the plan's full definition: closest approach within the
+        // fuze trigger radius AND the speed at it at least min_speed AND the
+        // g at it at least min_g_available. The g clause is the W07 P2a
+        // addition: the min_g_available column now exists, so all three
+        // thresholds are weapon.csv columns and all three clauses are live.
+        // test_missile ships min_g_available = 0, keeping the speed clause the
+        // binding constraint the P1 tests assert.
+        out.reaches = out.miss <= def.fuze.trigger_radius && out.speed >= def.limits.min_speed &&
+                      out.g_available >= def.limits.min_g_available;
     } else {
         // None: no engagement, no closest approach. The target fields are
         // not applicable; the flight state is the end state (time is the

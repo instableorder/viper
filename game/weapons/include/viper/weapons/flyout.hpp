@@ -83,15 +83,12 @@
 // authority has not unlocked yet; the round falls clear or flies straight off
 // the rail).
 //
-// reaches — the sanctioned P1 deferral. The plan defines reaches as closest
-// approach within the fuze trigger_radius AND g_available >= a data threshold
-// AND speed >= min_speed. P1 implements the two clauses whose data exists
-// (trigger_radius and min_speed are weapon.csv columns) and DEFERS the
-// g_available threshold to P2 on purpose: there is no weapon.csv column for
-// the threshold yet, and P1 must not change the data fingerprint.
-// g_available is computed and reported as a field, so P2's threshold lands
-// beside the r_no_escape column in one fingerprint re-pin. The absence of the
-// g clause here is deliberate, not an oversight.
+// reaches — the plan's full definition: closest approach within the fuze
+// trigger_radius AND g_available >= min_g_available AND speed >= min_speed.
+// All three thresholds are weapon.csv columns (trigger_radius,
+// min_g_available, min_speed), so all three clauses are live. The g clause
+// arrived in W07 P2a with the min_g_available column; test_missile ships 0
+// so the speed clause stays the binding constraint the P1 tests assert.
 //
 // The flight ends where the live dynamics would end it, in the plan's order:
 // the ground (height above ground below zero), max_flight_time, or below
@@ -178,8 +175,8 @@ struct FlyoutTarget {
 // range rate at the minimum — ~0 at a true one, and 0 when the round is on
 // top of the target and the range rate is undefined); miss is the
 // closest-approach distance in metres under ideal guidance;
-// reaches is the P1 definition above (trigger_radius AND min_speed — the
-// g_available threshold is deferred to P2, see the header). For
+// reaches is the definition above (trigger_radius AND min_speed AND
+// min_g_available — all weapon.csv columns). For
 // GuidanceKind::None there is no engagement: reaches is false, miss and
 // closing are NaN, and time, speed, mach and g_available are the state at the
 // END of the flight (time is the time of fall — what W14's release cue
@@ -219,7 +216,7 @@ struct FlyoutResult {
 // bounded (the defaults suit a cue — 0.02 s for up to 120 s; the live step is
 // sim::kTickSeconds). A non-positive dt or step count cannot advance a
 // flight: the result reports the launch point and nothing else. See the
-// header for the guidance-kind dispatch, the reaches deferral and the
+// header for the guidance-kind dispatch, the reaches definition and the
 // determinism contract.
 [[nodiscard]] FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
                                    const LaunchState& launch, const FlyoutTarget& target,
