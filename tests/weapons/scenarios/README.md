@@ -13,6 +13,8 @@ scenario needs no CMake edit), the outcome-summary golden
 
     ./build/linux-clang/tests/viper_wpn_scenario tests/weapons/scenarios/test_round_head_on.scn
     ./build/linux-clang/tests/viper_wpn_scenario <file.scn> --verbose
+    ./build/linux-clang/tests/viper_wpn_scenario <file.scn> --trace <file.csv>
+    ./build/linux-clang/tests/viper_wpn_scenario <file.scn> --acmi <file.acmi>
 
 Exit codes: 0 verdict pass, 1 verdict fail (a wrong `expect`, or seeds that
 disagree), 2 the scenario does not parse or the run cannot be set up.
@@ -116,6 +118,9 @@ ticks, minimum closing speed, lock-loss cause), and the runner derives
 component and derives exactly as it did before. Still **not** derivable — the
 seeker records no cause for them, and naming one would be a guess: `notch`,
 `decoy`, `support_lost`.
+
+## Telemetry
+
 `--trace <file>` writes the every-10-ticks flyout dump (the plan's "every 10
 ticks": one CSV row per multiple-of-10 tick and live munition; the columns and
 units are in `tests/weapons/trace_engine.hpp`).
