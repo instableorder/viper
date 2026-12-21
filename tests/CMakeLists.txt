@@ -1,6 +1,7 @@
 # --- Unit tests --------------------------------------------------------------
 add_executable(viper_unit_tests
   unit/test_main.cpp
+  unit/test_acmi.cpp
   unit/test_acceptance.cpp
   unit/test_asset.cpp
   unit/test_audio.cpp
