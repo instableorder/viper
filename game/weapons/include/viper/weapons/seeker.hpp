@@ -60,11 +60,10 @@
 //
 // Switched off for W10 (the W10b doors, all kept open): Memory and
 // re-acquisition (memory_time, reacquire_time unused), the tracking filter
-// (track_tau ignored — los_rate is the raw per-update change), the sun
-// (ir_sun_* unused; hot ground and atmospheric loss are on since W10b P1),
-// several blended sources and flares (candidates are already a list; Track
-// picks one from it),
-// head run time (run_time ignored) and the search scan (search_half_angle
+// (track_tau ignored — los_rate is the raw per-update change) and flares
+// (W12; hot ground and atmospheric loss are on since W10b P1, several
+// blended sources and the sun since W10b P2), head run time (run_time
+// ignored) and the search scan (search_half_angle
 // unused: Search is the same field of view around the body axis — the caged
 // head rides boresight; a scan pattern is added on top of it in W10b).
 // activation_range is also unused — the basic seeker sees at any

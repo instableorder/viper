@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <iomanip>
 #include <memory>
 #include <sstream>
@@ -464,7 +465,7 @@ VIPER_TEST("seekers: the tail aspect locks further than the nose aspect") {
 }
 
 // 7. Search takes the strongest lockable candidate, whichever side it is on;
-// Track then never switches to another source, even a stronger one.
+// Track's target then follows the strongest contributor to the centroid.
 VIPER_TEST("seekers: Search takes the strongest, Track follows the strongest contributor") {
     const Fixture f("sk_strongest", seeker_edits());
     SeekWorld w(*f.lib);
@@ -501,33 +502,34 @@ VIPER_TEST("seekers: Track aims at the signal-weighted centroid of the sources i
     const Fixture f("sk_centroid", seeker_edits({{"track_rate_limit", "20.0"}}));
     const std::uint16_t type = type_of(*f.lib, "sk_centroid");
     const auto settle = [&](double heat_left, double heat_right, sim::Vec3& left, sim::Vec3& right,
-                            sim::Vec3& axis, sim::SimId& first) {
+                            sim::Vec3& axis) {
         SeekWorld w(*f.lib);
         const sim::Vec3 mun_ecef = w.site.at(1000.0);
         left = mun_ecef + w.site.ned.east * 1000.0 - w.site.ned.north * 200.0;
         right = mun_ecef + w.site.ned.east * 1000.0 + w.site.ned.north * 200.0;
         const sim::Entity l = w.target(left, w.site.ned.east, heat_left);
         w.target(right, w.site.ned.east, heat_right);
-        first = w.world->ecs().sim_id(l);
+        const sim::SimId first = w.world->ecs().sim_id(l);
         const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
         w.run(0.1);
         CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
         axis = w.seeker(id).axis;
+        if (heat_left > 10.0 * heat_right) {
+            CHECK(w.seeker(id).target == first);  // unambiguous: the strongest source
+        }
         left = left - mun_ecef;
         right = right - mun_ecef;
     };
     sim::Vec3 left{}, right{}, axis{};
-    sim::SimId first{};
 
-    // Equal sources: the axis settles on the bisector, the first (storage
-    // order) stays the target on the tie.
-    settle(25.0, 25.0, left, right, axis, first);
+    // Equal sources: the axis settles on the bisector.
+    settle(25.0, 25.0, left, right, axis);
     CHECK(angle_between(axis, left) > 0.1);
     CHECK(std::fabs(angle_between(axis, left) - angle_between(axis, right)) < 1e-6);
 
     // A hundredfold stronger left source: the axis sits almost on it.
     sim::Vec3 axis2{};
-    settle(2500.0, 25.0, left, right, axis2, first);
+    settle(2500.0, 25.0, left, right, axis2);
     CHECK(angle_between(axis2, left) < 0.01);
 }
 
@@ -666,45 +668,139 @@ VIPER_TEST("seekers: a target leaving the field of view loses it Off (kFov), for
 // 10b. Loss, kSun (W10b P2): the sun inside the head's sun cone is a
 // pseudo-source that pulls the centroid. A target 0.06 rad off the sun, with
 // a field of view of 0.04, is dragged out of the view and the loss reads
-// kSun; the sun is never the target. Without the sun (strength 0) the same
-// geometry holds the track. A target that also went cold keeps kSignal.
-VIPER_TEST("seekers: the sun drags the head off the target (kSun), and ranks below kSignal") {
-    const auto run_case = [](const char* name, const char* sun_strength, double target_heat,
-                             double cool_to) {
+// kSun; the sun is never the target, also while it pulls. The attribution:
+// kMasked outranks kSun, kSun explains a kFov only when the sun is at least
+// as strong as the held signal, and the sun counts only when it is visible
+// (above the horizon, not behind terrain). kSignal keeps its cause for a
+// target still in view: the gate order is terrain, FOV, signal, so a target
+// both out of view and cold reads kFov, hence kSun, not kSignal.
+VIPER_TEST("seekers: the sun drags the head off the target (kSun), attribution and visibility") {
+    const double noon = sim::days_since_j2000(2026, 6, 21, 20.0);     // sun high at the site
+    const double midnight = sim::days_since_j2000(2026, 6, 21, 8.0);  // sun below the horizon
+    struct Result {
+        std::uint8_t state;
+        std::uint8_t cause;
+        bool pulled;    // the head moved toward the sun while the target was held
+        double sun_up;  // sin of the sun's elevation at the site
+    };
+    using PlaceRidge = std::function<void(RidgeGround&, const Site&, const sim::Vec3& sun)>;
+    using Disturb = std::function<void(SeekWorld&, sim::Entity target, const sim::Vec3& mun,
+                                       const sim::Vec3& sun, const sim::Vec3& side)>;
+    // A target 0.06 rad off the sun at `range`, the round's boresight on it.
+    // Two updates of drag (checked: Track, target still the target, head
+    // moved toward the sun), then `disturb`, then 0.2 s.
+    const auto run_case = [&](const char* name, const char* sun_strength, double epoch,
+                              double range, const PlaceRidge& place_ridge, const Disturb& disturb) {
         const Fixture f(name, seeker_edits({{"field_of_view", "0.04"},
+                                            {"track_rate_limit", "0.5"},
                                             {"ir_sun_strength", sun_strength},
                                             {"ir_sun_half_angle", "0.1"}}));
-        SeekWorld w(*f.lib);
+        RidgeGround ridge;
+        SeekWorld w(*f.lib, false, 21, place_ridge ? &ridge : nullptr);
+        wd::ensure_clock(w.world->ecs(), epoch);
         const std::uint16_t type = type_of(*f.lib, name);
         const sim::Vec3 mun_ecef = w.site.at(3000.0);
         const sim::Vec3 sun = w.env.sun_direction(*w.world);
         const sim::Vec3 side = sim::normalized(sim::cross(sun, w.site.ned.east));
-        // The target 0.06 rad off the sun; the round's boresight is on the target.
+        if (place_ridge) {
+            place_ridge(ridge, w.site, sun);
+        }
         const sim::Vec3 dir = sun * std::cos(0.06) + side * std::sin(0.06);
-        const sim::Entity t = w.target(mun_ecef + dir * 1000.0, w.site.ned.east, target_heat);
+        const sim::Entity t = w.target(mun_ecef + dir * range, w.site.ned.east, 25.0);
         const sim::SimId id = w.spawn(type, 3000.0, dir, 300.0);
         w.world->step();
         CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
         CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));
-        w.world->ecs().get<wd::Signature>(t).heat = cool_to;
+        w.run(0.02);
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));  // never the sun, while it pulls
+        const bool pulled = angle_between(w.seeker(id).axis, sun) < 0.055;
+        disturb(w, t, mun_ecef, sun, side);
         w.run(0.2);
-        return std::pair{w.seeker(id).state, w.seeker(id).loss_cause};
+        return Result{w.seeker(id).state, w.seeker(id).loss_cause, pulled,
+                      sim::dot(sun, -w.site.ned.down)};
     };
+    const auto none = [](SeekWorld&, sim::Entity, const sim::Vec3&, const sim::Vec3&,
+                         const sim::Vec3&) {};
+    // The target 0.3 rad from where the head points, on the far side of the sun.
+    const auto leave_view = [](SeekWorld& w, sim::Entity t, const sim::Vec3& mun,
+                               const sim::Vec3& sun, const sim::Vec3& side) {
+        w.world->ecs().get<wd::Kinematics>(t).ecef =
+            mun + (sun * std::cos(-0.24) + side * std::sin(-0.24)) * 1000.0;
+    };
+    const PlaceRidge no_ridge;
+
     // Bright sun, hot target: the head slews to the sun, the target leaves the view.
-    auto r = run_case("sk_sun", "1.0", 25.0, 25.0);
-    CHECK(r.first == wp::seeker_state::kOff);
-    CHECK(r.second == wp::loss_cause::kSun);
+    Result r = run_case("sk_sun", "1.0", noon, 1000.0, no_ridge, none);
+    CHECK(r.sun_up > 0.5);
+    CHECK(r.pulled);
+    CHECK(r.state == wp::seeker_state::kOff);
+    CHECK(r.cause == wp::loss_cause::kSun);
     // No sun: the same geometry holds the track.
-    r = run_case("sk_nosun", "0.0", 25.0, 25.0);
-    CHECK(r.first == wp::seeker_state::kTrack);
-    CHECK(r.second == wp::loss_cause::kNone);
+    r = run_case("sk_nosun", "0.0", noon, 1000.0, no_ridge, none);
+    CHECK(!r.pulled);
+    CHECK(r.state == wp::seeker_state::kTrack);
+    CHECK(r.cause == wp::loss_cause::kNone);
     // A sun far weaker than the target does not move the head off it.
-    r = run_case("sk_weaksun", "0.0000001", 25.0, 25.0);
-    CHECK(r.first == wp::seeker_state::kTrack);
-    // The target cooled below the sensitivity while the sun is in view: kSignal.
-    r = run_case("sk_sunsig", "1.0", 25.0, 0.0);
-    CHECK(r.first == wp::seeker_state::kOff);
-    CHECK(r.second == wp::loss_cause::kSignal);
+    r = run_case("sk_weaksun", "0.0000001", noon, 1000.0, no_ridge, none);
+    CHECK(r.state == wp::seeker_state::kTrack);
+    // The target cooled below the sensitivity while still in view: kSignal.
+    r = run_case("sk_sunsig", "1.0", noon, 1000.0, no_ridge,
+                 [](SeekWorld& w, sim::Entity t, const sim::Vec3&, const sim::Vec3&,
+                    const sim::Vec3&) { w.world->ecs().get<wd::Signature>(t).heat = 0.0; });
+    CHECK(r.state == wp::seeker_state::kOff);
+    CHECK(r.cause == wp::loss_cause::kSignal);
+
+    // The discriminator: a sun in the cone but far weaker than the held signal
+    // (1e-7 against about 1e-5) is no explanation for a target that left the view.
+    r = run_case("sk_sunfov", "0.0000001", noon, 1000.0, no_ridge, leave_view);
+    CHECK(r.state == wp::seeker_state::kOff);
+    CHECK(r.cause == wp::loss_cause::kFov);
+    // The same loss with the bright sun reads kSun, so the rule above is the
+    // only difference.
+    r = run_case("sk_sunfov2", "1.0", noon, 1000.0, no_ridge, leave_view);
+    CHECK(r.state == wp::seeker_state::kOff);
+    CHECK(r.cause == wp::loss_cause::kSun);
+
+    // Precedence: a target behind terrain is kMasked although the bright sun
+    // pulls (the ridge stands east of the site; the sun is not behind it).
+    r = run_case(
+        "sk_sunmask", "1.0", noon, 1000.0,
+        [](RidgeGround& ridge, const Site& site, const sim::Vec3&) {
+            ridge.base = site.at(0.0) + site.ned.east * 2000.0;
+            ridge.normal = site.ned.east;
+            ridge.ridge_height = 2000.0;
+        },
+        [](SeekWorld& w, sim::Entity t, const sim::Vec3&, const sim::Vec3&, const sim::Vec3&) {
+            w.world->ecs().get<wd::Kinematics>(t).ecef =
+                w.site.at(200.0) + w.site.ned.east * 3000.0;
+        });
+    CHECK(r.pulled);
+    CHECK(r.state == wp::seeker_state::kOff);
+    CHECK(r.cause == wp::loss_cause::kMasked);
+
+    // Visibility: the sun below the local horizon, the head inside its cone,
+    // pulls nothing — the track is held.
+    r = run_case("sk_sunbelow", "1.0", midnight, 1000.0, no_ridge, none);
+    CHECK(r.sun_up < -0.1);
+    CHECK(!r.pulled);
+    CHECK(r.state == wp::seeker_state::kTrack);
+    CHECK(r.cause == wp::loss_cause::kNone);
+    // The sun above the horizon but behind a ridge (a plane across the sun's
+    // horizontal direction, 200 m out, the target 300 m out, in front of it).
+    r = run_case(
+        "sk_sunridge", "1.0", noon, 300.0,
+        [](RidgeGround& ridge, const Site& site, const sim::Vec3& sun) {
+            const sim::Vec3 h = sim::normalized(sun - site.ned.down * sim::dot(sun, site.ned.down));
+            ridge.base = site.at(0.0) + h * 200.0;
+            ridge.normal = h;
+            ridge.ridge_height = 9000.0;
+        },
+        none);
+    CHECK(r.sun_up > 0.5);
+    CHECK(!r.pulled);
+    CHECK(r.state == wp::seeker_state::kTrack);
+    CHECK(r.cause == wp::loss_cause::kNone);
 }
 
 // 11. Loss, kSignal: the target cooling below the sensitivity, and the target
@@ -856,8 +952,8 @@ VIPER_TEST("seekers: atmospheric loss and skin heat enter the seeker's signal") 
     // Heat 25 at 1000 m, tail aspect: basic signal 2.5e-5. Sensitivity 1e-6.
     const auto run = [&](const char* name, const char* loss, double heat, double skin,
                          bool& tracked, double& signal) {
-        const Fixture f(name,
-                        seeker_edits({{"ir_sensitivity", "0.000001"}, {"ir_atmosphere_loss", loss}}));
+        const Fixture f(
+            name, seeker_edits({{"ir_sensitivity", "0.000001"}, {"ir_atmosphere_loss", loss}}));
         SeekWorld w(*f.lib);
         const std::uint16_t type = type_of(*f.lib, name);
         const sim::Entity t =

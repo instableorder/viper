@@ -45,22 +45,22 @@ struct Candidate {
 // in one place (the review's W7: Search and Track used to run them inline,
 // in two orders); `evaluate_candidate`'s `want_cause` picks the order:
 //
-//   Track (want_cause true): the recorded loss-cause order — co-located
+//   Loss-cause order (want_cause true): the recorded order — co-located
 //   first (no direction, no signal — the closest of the loss causes), then
 //   terrain, then field of view, then lockability. The physical block is the
 //   strongest statement about a lost target, then the head pointing, then
 //   the weakness (worker report 112; review 113 M6 kept this order for
-//   Track: signal first would call a masked target "cold").
+//   the cause: signal first would call a masked target "cold"). Run once,
+//   on the held target, when a Track is lost.
 //
-//   Search (want_cause false): only kOk is observable — Search picks among
-//   the kOk candidates and never records a cause — so the cheap FOV gate runs
-//   first and the signal (whose line of sight is the terrain raycast, the
-//   expensive part) only for a candidate in view (review 115 W-A). An
-//   out-of-view candidate pays for no raycast; a masked one has signal 0, so
-//   the lockability gate drops it: the outcomes are unchanged, LOS is pure.
-//   Costs: Search pays one raycast per in-view candidate (inside ir_signal)
-//   plus the threshold's 1-25 for a lockable one; Track pays the gate's LOS,
-//   ir_signal's LOS and the threshold's, per update.
+//   Per-update order (want_cause false): only kOk is observable — Search and
+//   Track both run it every update and never record a cause from it — so the
+//   cheap FOV gate runs first and the signal (whose line of sight is the
+//   terrain raycast, the expensive part) only for a candidate in view (review
+//   115 W-A). An out-of-view candidate pays for no raycast; a masked one has
+//   signal 0, so the lockability gate drops it: the outcomes are unchanged,
+//   LOS is pure. Costs: one raycast per in-view candidate (inside ir_signal)
+//   plus the threshold's 1-25 for a lockable one.
 namespace gate {
 inline constexpr std::uint8_t kOk = 0;
 inline constexpr std::uint8_t kFov = 1;
@@ -127,7 +127,7 @@ Evaluation evaluate_candidate(const Candidate& c, const world::Kinematics& senso
         return ev.signal > ev.threshold;
     };
     if (want_cause) {
-        // Track: the recorded cause order — terrain, then FOV, then signal.
+        // Loss-cause order — terrain, then FOV, then signal.
         if (!env.line_of_sight(origin, c.kin.ecef)) {
             ev.result = gate::kMasked;
             return ev;
@@ -142,7 +142,7 @@ Evaluation evaluate_candidate(const Candidate& c, const world::Kinematics& senso
         }
         return ev;
     }
-    // Search: only kOk is observable, so the FOV gate runs first and the
+    // Per-update order: only kOk is observable, so the FOV gate runs first and the
     // signal (with its raycast) after it (review 115 W-A). A masked source has
     // signal 0 and fails lockable(), so no separate terrain gate is needed —
     // identical outcomes, LOS is pure.
@@ -155,6 +155,27 @@ Evaluation evaluate_candidate(const Candidate& c, const world::Kinematics& senso
         return ev;
     }
     return ev;
+}
+
+// The sun's pull on a head looking along `head` from `origin`: ir_sun's cone
+// test, then the sun must be visible from the munition — above the local
+// horizon and not behind terrain (a ray of kSunRay along the sun direction),
+// like every real source (ir_signal returns 0 without line of sight). Zero
+// when it does not pull; otherwise the strength, with `dir` the sun's
+// direction. The visibility checks run only when the cone test passes.
+constexpr double kSunRay = 1e5;  // m: how far the terrain ray looks for a ridge
+
+double sun_pull(const world::Environment& env, const sim::World& world, const sensors::IrParams& ir,
+                const sim::Vec3& head, const sim::Vec3& origin, sim::Vec3& dir) {
+    const double strength = sensors::ir_sun(env, world, ir, head);
+    if (!(strength > 0.0)) {
+        return 0.0;
+    }
+    dir = env.sun_direction(world);
+    if (!(sim::dot(dir, env.down(origin)) < 0.0)) {
+        return 0.0;  // below the horizon
+    }
+    return env.line_of_sight(origin, origin + dir * kSunRay) ? strength : 0.0;
 }
 
 // The unit vector `cur` rotated toward the unit vector `want` by at most
@@ -246,10 +267,10 @@ void hold_search(MunitionSeeker& sk, const sim::Vec3& head, double sensitivity) 
 // One munition's seeker update: the plan's six steps. `candidates` is the
 // step's snapshot of every entity with Signature and Kinematics, in the ECS's
 // deterministic storage order.
-void step_one(sim::World& world, const world::Environment& env, sim::Entity e, MunitionBody& b,
-              MunitionSeeker& sk, const WeaponDefinition& def,
+void step_one(const sim::World& world, const world::Environment& env, sim::Entity e,
+              MunitionBody& b, MunitionSeeker& sk, const WeaponDefinition& def,
               const std::vector<Candidate>& candidates, sim::Tick now, double dt) {
-    sim::Ecs& ecs = world.ecs();
+    const sim::Ecs& ecs = world.ecs();
     // The munition as ir_signal's sensor: only the position is read there, the
     // velocity rides along for sensors::look (W10b P1 part b). The attitude is
     // left identity — the head's direction is the `head` axis, not the body.
@@ -339,6 +360,7 @@ void step_one(sim::World& world, const world::Environment& env, sim::Entity e, M
     std::size_t best = 0;
     sim::Vec3 best_dir{};
     sim::Vec3 weighted{};  // sum of signal_i * dir_i
+    double total = 0.0;    // sum of signal_i: the scale of `weighted`
     for (std::size_t i = 0; i < candidates.size(); ++i) {
         const Candidate& c = candidates[i];
         if (c.entity == e) {
@@ -357,6 +379,7 @@ void step_one(sim::World& world, const world::Environment& env, sim::Entity e, M
             continue;
         }
         weighted = weighted + ev.dir * ev.signal;
+        total += ev.signal;
         if (!found || ev.signal > best_signal) {
             found = true;
             best_signal = ev.signal;
@@ -375,12 +398,15 @@ void step_one(sim::World& world, const world::Environment& env, sim::Entity e, M
         // The cause comes from the held target in the recorded order (see
         // evaluate_candidate), an entity the snapshot does not hold being
         // kSignal (nothing to hold, the closest cause). One refinement: the
-        // sun's pull is what usually drags the head off a target, so a loss
+        // sun's pull can drag the head off a target, so a loss
         // that would read kFov reads kSun when the sun is inside the head's
         // sun cone and at least as strong as the target was (the held
-        // sk.signal) — the sun dominated the centroid. Precedence: masked and
-        // signal are physical statements about the target and keep their
-        // cause; kSun outranks only kFov, which it explains.
+        // sk.signal) — the sun dominated the centroid. Precedence: kMasked
+        // keeps its cause and kSun outranks only kFov, which it explains.
+        // That is the gate order (terrain, FOV, signal), so a target both out
+        // of view and cold reads kFov, hence kSun: kSignal keeps its cause
+        // only for a target still in view. The sun counts only when visible
+        // (sun_pull).
         std::uint8_t cause = loss_cause::kSignal;
         for (const Candidate& c : candidates) {
             if (c.id != sk.target) {
@@ -391,9 +417,11 @@ void step_one(sim::World& world, const world::Environment& env, sim::Entity e, M
             if (ev.result == gate::kMasked) {
                 cause = loss_cause::kMasked;
             } else if (ev.result == gate::kFov) {
-                const double sun = sensors::ir_sun(env, world, def.seeker.ir, head);
+                sim::Vec3 sun_dir{};
+                const double sun = sun_pull(env, world, def.seeker.ir, head, sensor.ecef, sun_dir);
                 cause = sun > 0.0 && sun >= sk.signal ? loss_cause::kSun : loss_cause::kFov;
-            }  // co-located or not lockable: kSignal (kOk cannot reach here)
+            }  // co-located or not lockable: kSignal (kOk only for a target the
+               // candidate filters dropped: also kSignal)
             break;
         }
         lose(sk, cause, now);
@@ -404,12 +432,16 @@ void step_one(sim::World& world, const world::Environment& env, sim::Entity e, M
     if (tracking) {
         // The sun is a pseudo-source (plan step 1): it pulls the centroid but
         // is no entity, so it never becomes the target.
-        const double sun = sensors::ir_sun(env, world, def.seeker.ir, head);
+        sim::Vec3 sun_dir{};
+        const double sun = sun_pull(env, world, def.seeker.ir, head, sensor.ecef, sun_dir);
         if (sun > 0.0) {
-            weighted = weighted + env.sun_direction(world) * sun;
+            weighted = weighted + sun_dir * sun;
+            total += sun;
         }
+        // The norm floor is relative to the weights: wn / total in [0, 1] is
+        // how coherent the sources are, so only real cancellation falls back.
         const double wn = sim::norm(weighted);
-        if (wn > kMinLos) {
+        if (wn > kMinLos * total) {
             want = weighted * (1.0 / wn);
         }
     }
@@ -427,9 +459,9 @@ void step_one(sim::World& world, const world::Environment& env, sim::Entity e, M
     }
     sk.target = tc.id;  // the strongest contributor
 
-    // Plan step 4: turn the axis toward the target at no more than
-    // track_rate_limit (rad/s scaled by the 100 Hz dt); stop at gimbal_limit
-    // from the body axis.
+    // Plan step 4: turn the axis toward the centroid (the strongest source in the Search->Track
+    // update) at no more than track_rate_limit (rad/s scaled by the 100 Hz dt); stop at
+    // gimbal_limit from the body axis.
     sim::Vec3 axis = rotate_toward(head, want, def.seeker.track_rate_limit * dt);
     if (body_norm > kMinLos) {
         axis = clamp_gimbal(axis, body, def.seeker.gimbal_limit);
