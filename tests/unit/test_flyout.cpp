@@ -564,20 +564,28 @@ VIPER_TEST("fly-out: an energy miss does not reach (the min_speed clause bites)"
 VIPER_TEST("fly-out: FixedPoint flies to the launch-time coordinate, not to a moving target") {
     // The aim point is the target's position at launch, held fixed (the
     // designator's coordinate). Against a STATIONARY target that is the same
-    // point ProNav flies to: it reaches. Against a head-on moving target the
-    // coordinate is empty by the time the round gets there — the round and
-    // the target cross courses and the round passes by, outside the fuze
-    // radius, while ProNav on the same geometry converges and reaches (the
-    // contrast that shows the mapping is not silently ProNav-on-a-moving-
-    // target).
-    const Fixture fp("w07_fp", guided_edits(0.2, 0.3, "fixed_point"), kLiftTables);
+    // point ProNav flies to: it reaches. Against a CROSSING target the
+    // coordinate is empty by the time the round gets there — the target has
+    // flown hundreds of metres clear of it — while ProNav on the same
+    // geometry converges and reaches (the contrast that shows the mapping is
+    // not silently ProNav-on-a-moving-target).
+    //
+    // The airframe is test_missile, the motorised guided round. test_round's
+    // drag-heavy dummy airframe bleeds 300 -> 108 m/s in a dozen seconds and
+    // cannot intercept a perpendicular target at all, so on it the ProNav leg
+    // of the contrast would fail for the wrong reason (energy, not the aim
+    // point). test_missile holds speed (motor, min_speed 200), leaving the
+    // contrast to be purely FixedPoint's stale coordinate vs ProNav's live
+    // track.
+    const Fixture fp("w07_fp", {{"@guidance", "fixed_point"}}, kLiftTables, "test_missile");
     const std::uint16_t fp_type = type_of(*fp.lib, "w07_fp");
-    const Fixture pn("w07_fp_pn", guided_edits(0.2, 0.3, "pronav"), kLiftTables);
+    const Fixture pn("w07_fp_pn", {{"@guidance", "pronav"}}, kLiftTables, "test_missile");
     const std::uint16_t pn_type = type_of(*pn.lib, "w07_fp_pn");
     Site site;
     const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 300.0);
 
-    // The stationary target: both laws fly to the same point and reach.
+    // The stationary target: the aim point IS the target, so FixedPoint
+    // reaches it like ProNav does (measured: miss 0.000 m).
     wp::FlyoutTarget still;
     still.ecef = site.at(2000.0) + site.ned.east * 3000.0;
     const wp::FlyoutResult rs =
@@ -585,24 +593,30 @@ VIPER_TEST("fly-out: FixedPoint flies to the launch-time coordinate, not to a mo
     CHECK(rs.reaches);
     CHECK(rs.miss < 1.0);
 
-    // The head-on target: 3 km east, flying west at 150 m/s. ProNav leads
-    // and converges (miss ~0.08 m, reaches); FixedPoint flies to the launch-
-    // time coordinate, which is empty by the time the round gets there — it
-    // passes the crossing at ~13 m (the ECEF chord/tangent offset of the two
-    // straight courses), outside the 5 m fuze radius: it does not reach. The
-    // contrast shows the mapping is not silently ProNav-on-a-moving-target.
-    wp::FlyoutTarget head_on;
-    head_on.ecef = site.at(2000.0) + site.ned.east * 3000.0;
-    head_on.velocity = site.ned.east * -150.0;
-    const wp::FlyoutResult rh =
-        wp::fly_out((*fp.lib)[fp_type], wd::Environment{}, ls, head_on, sim::kTickSeconds, 20000);
+    // The crossing target: 2.5 km east, flying north at 150 m/s. ProNav tracks
+    // the moving target and converges (measured: miss 0.006 m, reaches).
+    // FixedPoint flies to the launch-time coordinate, which the target has
+    // left by ~791 m north by the time the round arrives (150 m/s over the
+    // ~5 s of flight) — far outside the fuze radius, so it does not reach. The
+    // margin is the target's own motion across the aim point, ~400x the
+    // trigger radius: a tuning change to unlock, ramp or gain cannot collapse
+    // it. (The review W4's head-on geometry missed by only ~13 m — the round
+    // and the target pass through each other, so that offset was the round's
+    // incidental uncorrected sag, not a geometric one, and the "chord/tangent
+    // offset" explanation for it was wrong.)
+    wp::FlyoutTarget cross;
+    cross.ecef = site.at(2000.0) + site.ned.east * 2500.0;
+    cross.velocity = site.ned.north * 150.0;
+    const wp::FlyoutResult rc =
+        wp::fly_out((*fp.lib)[fp_type], wd::Environment{}, ls, cross, sim::kTickSeconds, 20000);
     const wp::FlyoutResult rp =
-        wp::fly_out((*pn.lib)[pn_type], wd::Environment{}, ls, head_on, sim::kTickSeconds, 20000);
+        wp::fly_out((*pn.lib)[pn_type], wd::Environment{}, ls, cross, sim::kTickSeconds, 20000);
     CHECK(rp.reaches);  // ProNav converges on the moving target
     CHECK(rp.miss < 1.0);
-    CHECK(!rh.reaches);                                       // FixedPoint does not chase it ...
-    CHECK(rh.miss > (*fp.lib)[fp_type].fuze.trigger_radius);  // ... it misses by the crossing
-    CHECK(rh.g_available >= 0.0);
+    CHECK(!rc.reaches);                                       // FixedPoint does not chase it ...
+    CHECK(rc.miss > (*fp.lib)[fp_type].fuze.trigger_radius);  // ... it misses by the crossing
+    CHECK(rc.miss > 100.0);  // the target's motion across the aim point (measured ~791 m)
+    CHECK(rc.g_available >= 0.0);
 }
 
 VIPER_TEST("fly-out: LaserHome homes on the spot; the proportional variant reaches") {
