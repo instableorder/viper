@@ -23,6 +23,8 @@
 #include <viper/world/environment.hpp>
 #include <viper/world/ids.hpp>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 #include <vector>
@@ -84,6 +86,82 @@ struct Approach {
 inline constexpr double kMaxFuzeDelay = 0.25;  // s
 [[nodiscard]] double fuze_delay(const Fuze& fuze, double closing_speed) noexcept;
 
+// One burst's effect on one entity (docs/plans/W11-fuze-and-damage.md).
+struct DamageEvent {
+    sim::SimId target;
+    // The shooter: the munition's launcher, not the round (which is gone a
+    // second later); `weapon_type` says which weapon. The launcher itself can
+    // be a target.
+    sim::SimId source;
+    std::uint16_t weapon_type = 0;  // WeaponLibrary index
+    double distance = 0.0;          // m, burst point to the target at the burst
+    // Unit vector from the target to the burst point in the target's body
+    // axes (zero at distance 0): where on the target it went off.
+    sim::Vec3 direction_body{};
+    bool direct = false;  // a direct hit: the falloff is not applied
+};
+
+// The damage one burst does to one target, before any scatter:
+// damage_at_centre * falloff(distance / damage_radius) * category factor *
+// hardness factor. A direct hit ignores the falloff. Category and hardness
+// above 3 use the last factor.
+[[nodiscard]] double damage_falloff(double x, double shape) noexcept;
+[[nodiscard]] double damage_amount(const Fuze& fuze, double distance, bool direct,
+                                   std::uint8_t category, std::uint8_t hardness) noexcept;
+
+// What a damage event did, as the ring keeps it.
+struct DamageRecord {
+    std::uint64_t tick = 0;  // the world tick of the step that applied it
+    DamageEvent event;
+    double amount = 0.0;  // the Health taken off (with the scatter), before the clamp at 0
+};
+
+// Singleton, Saved (world::component 37): the last kDamageRingSize damage
+// events, for the scenario runner, telemetry and later debrief. Created by
+// the fuze system at the first burst that hurts anything (a world that never
+// bursts a round does not have one). Arrays rather than records: the field
+// list takes no nested structs.
+inline constexpr std::size_t kDamageRingSize = 32;
+struct DamageLog {
+    static constexpr sim::ComponentId kComponentId = world::component::kDamageLog;
+    static constexpr std::string_view kComponentName = "weapons.DamageLog";
+    static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
+    static constexpr std::uint32_t kVersion = 1;
+
+    std::uint64_t written = 0;  // events ever pushed; the next goes to slot written % size
+    std::array<std::uint64_t, kDamageRingSize> tick{};
+    std::array<sim::SimId, kDamageRingSize> target{};
+    std::array<sim::SimId, kDamageRingSize> source{};
+    std::array<std::uint16_t, kDamageRingSize> weapon_type{};
+    std::array<double, kDamageRingSize> distance{};
+    std::array<sim::Vec3, kDamageRingSize> direction_body{};
+    std::array<std::uint8_t, kDamageRingSize> direct{};
+    std::array<double, kDamageRingSize> amount{};
+
+    template <typename S, typename V>
+    static void fields(S& s, V&& v) {
+        v("written", s.written);
+        v("tick", s.tick);
+        v("target", s.target);
+        v("source", s.source);
+        v("weapon_type", s.weapon_type);
+        v("distance", s.distance);
+        v("direction_body", s.direction_body);
+        v("direct", s.direct);
+        v("amount", s.amount);
+    }
+
+    // Entries held (at most kDamageRingSize) and the i-th, 0 the oldest.
+    [[nodiscard]] std::size_t size() const noexcept {
+        return written < kDamageRingSize ? static_cast<std::size_t>(written) : kDamageRingSize;
+    }
+    void push(const DamageRecord& r) noexcept;
+    [[nodiscard]] DamageRecord at(std::size_t i) const noexcept;
+};
+
+// The world's damage log, or null before the first damage event.
+[[nodiscard]] const DamageLog* damage_log(const sim::World& world);
+
 // The fuze system (Physics, "weapons.fuze"). One object per world, created
 // after the MunitionSystem and after whatever moves the candidates. It
 // registers the weapons components and the system, and tells the dynamics
@@ -131,7 +209,15 @@ private:
     };
     void step_round(sim::World& world, const Round& round);
     // Ends the round at fraction `t` of this tick's travel (see fuze.cpp).
-    void finish(sim::World& world, const Round& round, Ending how, double t);
+    // `direct` is the entity a direct hit struck (null otherwise).
+    void finish(sim::World& world, const Round& round, Ending how, double t,
+                const Candidate* direct);
+    // One DamageEvent per entity the burst at `point` (fraction `t` of the
+    // tick) reaches, launcher included, into pending_.
+    void collect_damage(sim::World& world, const Round& round, const sim::Vec3& point, double t,
+                        const Candidate* direct);
+    // Takes the pending events off Health, sets dead, and logs them.
+    void apply_damage(sim::World& world);
     // Where along start..end of the tick the round crosses the ground (the
     // last point at or above it), for a round that ended the tick below it.
     [[nodiscard]] double ground_crossing(const sim::Vec3& start, const sim::Vec3& end) const;
@@ -141,6 +227,12 @@ private:
     sim::EventBuffer* events_ = nullptr;
     std::vector<Candidate> candidates_;  // scratch, rebuilt every step
     std::vector<Round> rounds_;          // scratch, rebuilt every step
+    struct Pending {
+        DamageEvent event;
+        sim::Entity target{};
+        double amount = 0.0;
+    };
+    std::vector<Pending> pending_;  // scratch: events go here during the loop, applied after
 };
 
 }  // namespace viper::weapons

@@ -3,6 +3,7 @@
 // burst. See fuze.hpp for the ordering the system relies on.
 #include "weapons_internal.hpp"
 
+#include <viper/core/dmath.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/sim/tick.hpp>
 #include <viper/weapons/fuze.hpp>
@@ -37,6 +38,65 @@ Approach closest_approach(const sim::Vec3& rel0, const sim::Vec3& rel1) noexcept
         t = std::clamp(-sim::dot(rel0, d) / dd, 0.0, 1.0);
     }
     return {sim::norm(rel0 + d * t), t};
+}
+
+double damage_falloff(double x, double shape) noexcept {
+    if (x <= 0.0) {
+        return 1.0;
+    }
+    if (x >= 1.0) {
+        return 0.0;
+    }
+    return shape == 1.0 ? 1.0 - x : core::dm::pow(1.0 - x, shape);
+}
+
+double damage_amount(const Fuze& fuze, double distance, bool direct, std::uint8_t category,
+                     std::uint8_t hardness) noexcept {
+    double falloff = 1.0;
+    if (!direct) {
+        falloff = fuze.damage_radius > 0.0
+                      ? damage_falloff(distance / fuze.damage_radius, fuze.falloff_shape)
+                      : 0.0;
+    }
+    return fuze.damage_at_centre * falloff *
+           fuze.category_factor[std::min<std::size_t>(category, 3)] *
+           fuze.hardness_factor[std::min<std::size_t>(hardness, 3)];
+}
+
+void DamageLog::push(const DamageRecord& r) noexcept {
+    const std::size_t i = static_cast<std::size_t>(written % kDamageRingSize);
+    tick[i] = r.tick;
+    target[i] = r.event.target;
+    source[i] = r.event.source;
+    weapon_type[i] = r.event.weapon_type;
+    distance[i] = r.event.distance;
+    direction_body[i] = r.event.direction_body;
+    direct[i] = r.event.direct ? 1 : 0;
+    amount[i] = r.amount;
+    ++written;
+}
+
+DamageRecord DamageLog::at(std::size_t i) const noexcept {
+    const std::size_t n = size();
+    const std::size_t first = static_cast<std::size_t>((written - n) % kDamageRingSize);
+    const std::size_t k = (first + i) % kDamageRingSize;
+    DamageRecord r;
+    r.tick = tick[k];
+    r.event = {target[k],   source[k],         weapon_type[k],
+               distance[k], direction_body[k], direct[k] != 0};
+    r.amount = amount[k];
+    return r;
+}
+
+const DamageLog* damage_log(const sim::World& world) {
+    const DamageLog* found = nullptr;
+    world.ecs().each_chunk<DamageLog>(
+        [&](std::uint32_t n, const sim::Entity*, const DamageLog* logs) {
+            if (n > 0 && found == nullptr) {
+                found = &logs[0];
+            }
+        });
+    return found;
 }
 
 bool fuze_arms(const Fuze& fuze, double age, double distance_from_launch) noexcept {
@@ -94,8 +154,66 @@ void FuzeSystem::step(sim::World& world) {
     std::ranges::sort(candidates_,
                       [](const Candidate& a, const Candidate& b) { return a.id < b.id; });
 
+    pending_.clear();
     for (const Round& r : rounds_) {
         step_round(world, r);
+    }
+    // No entity is created or destroyed above, and Health is untouched until
+    // here: the loop only collected events.
+    apply_damage(world);
+}
+
+void FuzeSystem::collect_damage(sim::World& world, const Round& round, const sim::Vec3& point,
+                                double t, const Candidate* direct) {
+    MunitionBody& b = world.ecs().get<MunitionBody>(round.entity);
+    const Fuze& fz = library_[b.type].fuze;
+    // Candidates are in SimId order, so the scatter draws are too.
+    for (const Candidate& c : candidates_) {
+        const sim::Vec3 where = c.p0 + (c.p1 - c.p0) * t;
+        const sim::Vec3 offset = point - where;
+        const double distance = sim::norm(offset);
+        const bool is_direct = &c == direct;
+        if (!is_direct && !(distance < fz.damage_radius)) {
+            continue;
+        }
+        double amount = damage_amount(fz, distance, is_direct, c.category, c.hardness);
+        if (fz.damage_scatter > 0.0) {
+            // The one random number in the outcome, from the round's own
+            // stream; none is drawn at the default scatter of 0.
+            amount *= 1.0 + fz.damage_scatter * b.rng.next_double(-1.0, 1.0);
+        }
+        const sim::Vec3 direction = distance > 0.0
+                                        ? sim::rotate(sim::conjugate(c.attitude), offset / distance)
+                                        : sim::Vec3{};
+        pending_.push_back(
+            {{c.id, b.launcher, b.type, distance, direction, is_direct}, c.entity, amount});
+    }
+}
+
+void FuzeSystem::apply_damage(sim::World& world) {
+    if (pending_.empty()) {
+        return;
+    }
+    sim::Ecs& ecs = world.ecs();
+    sim::Entity log_entity{};
+    ecs.each<DamageLog>([&](sim::Entity e, DamageLog&) {
+        if (log_entity.is_null()) {
+            log_entity = e;
+        }
+    });
+    if (log_entity.is_null()) {
+        log_entity = ecs.create<DamageLog>();  // outside every iteration
+    }
+    DamageLog& log = ecs.get<DamageLog>(log_entity);
+    for (const Pending& p : pending_) {
+        world::Health& h = ecs.get<world::Health>(p.target);
+        if (h.dead == 0) {
+            h.value = std::max(0.0, h.value - p.amount);
+            if (h.value <= 0.0) {
+                h.dead = 1;  // what that means is the owner's business
+            }
+        }
+        log.push({world.tick(), p.event, p.amount});
     }
 }
 
@@ -182,11 +300,11 @@ void FuzeSystem::step_round(sim::World& world, const Round& round) {
     const bool ground = env_.height_above_ground(m1) < 0.0;
     const double t_ground = ground ? ground_crossing(m0, m1) : 1.0;
     if (ground && (hit == nullptr || t_ground <= hit_a.t)) {
-        finish(world, round, armed ? Ending::GroundBurst : Ending::GroundDud, t_ground);
+        finish(world, round, armed ? Ending::GroundBurst : Ending::GroundDud, t_ground, nullptr);
         return;
     }
     if (hit != nullptr) {
-        finish(world, round, armed ? Ending::Burst : Ending::Dud, hit_a.t);
+        finish(world, round, armed ? Ending::Burst : Ending::Dud, hit_a.t, hit);
         return;
     }
 
@@ -210,7 +328,7 @@ void FuzeSystem::step_round(sim::World& world, const Round& round) {
     // 5. Burst when the delay runs out or the range starts opening, whichever
     // is first. A target that is gone (destroyed, dead) ends it here and now.
     if (tracked == nullptr) {
-        finish(world, round, Ending::Burst, 1.0);
+        finish(world, round, Ending::Burst, 1.0, nullptr);
         return;
     }
     const bool due =
@@ -218,13 +336,14 @@ void FuzeSystem::step_round(sim::World& world, const Round& round) {
     if (tracked_a.t < 1.0) {
         // The minimum lies inside this tick: the range was already opening
         // at its end. The burst is at the closest point, not the tick's end.
-        finish(world, round, Ending::Burst, tracked_a.t);
+        finish(world, round, Ending::Burst, tracked_a.t, nullptr);
     } else if (due) {
-        finish(world, round, Ending::Burst, 1.0);
+        finish(world, round, Ending::Burst, 1.0, nullptr);
     }
 }
 
-void FuzeSystem::finish(sim::World& world, const Round& round, Ending how, double t) {
+void FuzeSystem::finish(sim::World& world, const Round& round, Ending how, double t,
+                        const Candidate* direct) {
     const sim::Tick now = world.tick();
     sim::Ecs& ecs = world.ecs();
     MunitionBody& b = ecs.get<MunitionBody>(round.entity);
@@ -252,6 +371,9 @@ void FuzeSystem::finish(sim::World& world, const Round& round, Ending how, doubl
     kin.ecef = point;
     kin.acceleration = {};
 
+    if (bursts) {
+        collect_damage(world, round, point, t, direct);
+    }
     if (on_ground) {
         emit(events_, world, round.id, b.type, sim::EventKind::GroundImpact, point, b.s.velocity,
              sig.size);

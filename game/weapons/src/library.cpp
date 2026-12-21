@@ -206,6 +206,7 @@ void register_components(sim::Ecs& ecs) {
     ecs.register_component<MunitionGuidance>();
     ecs.register_component<MunitionSeeker>();
     ecs.register_component<MunitionFuze>();
+    ecs.register_component<DamageLog>();
 }
 
 sim::Entity ensure_weapons_data(sim::Ecs& ecs, const WeaponLibrary& library) {
