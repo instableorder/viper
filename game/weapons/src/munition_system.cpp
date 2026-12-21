@@ -109,8 +109,8 @@ void update_debug_counters(sim::Ecs& ecs, sim::Entity e, MunitionBody& b, const 
     d.lock_loss_cause = sk.loss_cause;
     // The closing rate is measured against the current target, or the
     // intended one once the track is gone (the round was still launched at
-    // it): the minimum over the flight is the energy cross-check the plan's
-    // debug component asks for.
+    // it): the minimum over the flight is recorded, per the plan, as a future
+    // energy cross-check; no miss reason reads it yet.
     const sim::SimId tid = sk.target.valid() ? sk.target : sk.intended;
     if (!tid.valid()) {
         return;  // launched at nothing: no target to close on
