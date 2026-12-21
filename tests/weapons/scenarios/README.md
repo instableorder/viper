@@ -117,8 +117,11 @@ seeker records no cause for them, and naming one would be a guess: `notch`,
 `--trace <file>` writes the every-10-ticks flyout dump (the plan's "every 10
 ticks": one CSV row per multiple-of-10 tick and live munition; the columns and
 units are in `tests/weapons/trace_engine.hpp`).
-It covers the first seed's run. `--acmi` is still accepted and ignored until
-the telemetry phase (P3b).
+`--acmi <file>` writes the engagement as a Tacview ACMI file: one jet-less
+sample at 10 Hz, one object per published entity (type and colour by kind and
+side; for the round, Speed/Mach/G and, for a seeker round, SeekerState and
+TargetId), the round's first object line its launch and its removal its fuzing.
+Both flags cover the first seed's run.
 
 ## Seeds
 
