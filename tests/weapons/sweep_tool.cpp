@@ -267,7 +267,7 @@ struct Col {
     int width;
     int prec;
     int kind;
-    double PointResult::* field;
+    double PointResult::*field;
 };
 
 constexpr Col kCols[] = {
