@@ -24,10 +24,11 @@
 //     ground the look ray meets behind the source. The aspect blend is
 //     rear (tail) hot, front (nose) weak, linear in angle.
 //  3. Pick: in Search the strongest lockable candidate enters Track
-//     immediately; in Track the current target is kept while it stays
-//     lockable and in view — the seeker never switches to another source
-//     while tracking. Both paths evaluate candidates through the same gate
-//     chain (one order, one place), so W10b's centroid has a single hook.
+//     immediately; in Track the head aims at the signal-weighted centroid of
+//     every lockable candidate in view (direction only), plus the sun as a
+//     pseudo-source while it is inside the head's sun cone (W10b P2). The
+//     target is the strongest contributor; the sun is never the target.
+//     Both paths evaluate candidates through the same gate chain.
 //  4. Move the head: in Search the head rides the body axis (body_axis) — a
 //     real airframe-mounted, non-stabilised seeker's gimbal is body-
 //     referenced and sits caged on boresight with no track; it does not hold
@@ -44,8 +45,10 @@
 //     the signal formula only and is never reported as a measurement;
 //     guidance falls back to the munition's own speed for the unknown
 //     closing). signal and threshold are stored for telemetry.
-//  6. Loss: the target not lockable -> Off, cause kSignal; out of the field
-//     of view -> Off, cause kFov; terrain-masked -> Off, cause kMasked. Off is
+//  6. Loss (no source lockable in view): the held target not lockable -> Off,
+//     cause kSignal; terrain-masked -> Off, cause kMasked; out of the field
+//     of view -> Off, cause kFov, or kSun when the sun in the sun cone was at
+//     least as strong as the target (it dragged the head off). Off is
 //     terminal in W10 (no Memory, no re-acquisition): guidance's existing
 //     ballistic entry (Off with no aim point) takes the round from there —
 //     the seeker owns its state, there is no ballistic latch (W09 C1).

@@ -72,9 +72,9 @@ inline constexpr std::uint8_t kSignal = 3;
 // both Search and Track run (the W10b door: Track picks from the evaluated
 // candidates, a centroid sums over them). Pure — everything is computed from
 // the snapshot, no live ECS reads. The category mask, the launcher and the
-// munition itself are candidate-list filters applied before this (Search's
-// loop); Track does not re-check them — it never switches. `dir` and
-// `signal` are meaningful only on kOk.
+// munition itself are candidate-list filters applied before this (step_one's
+// candidate loop, for both states). `dir` and `signal` are meaningful only
+// on kOk.
 struct Evaluation {
     // Named `result`, not `gate`: the member and the `namespace gate` that
     // holds the values share the name otherwise (review 115 m6).
@@ -246,10 +246,10 @@ void hold_search(MunitionSeeker& sk, const sim::Vec3& head, double sensitivity) 
 // One munition's seeker update: the plan's six steps. `candidates` is the
 // step's snapshot of every entity with Signature and Kinematics, in the ECS's
 // deterministic storage order.
-void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, MunitionBody& b,
+void step_one(sim::World& world, const world::Environment& env, sim::Entity e, MunitionBody& b,
               MunitionSeeker& sk, const WeaponDefinition& def,
               const std::vector<Candidate>& candidates, sim::Tick now, double dt) {
-    const sim::Vec3 origin = b.s.ecef;
+    sim::Ecs& ecs = world.ecs();
     // The munition as ir_signal's sensor: only the position is read there, the
     // velocity rides along for sensors::look (W10b P1 part b). The attitude is
     // left identity — the head's direction is the `head` axis, not the body.
@@ -323,96 +323,100 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
     const double sensitivity = def.seeker.ir.sensitivity;
     const sim::Entity launcher = b.launcher.valid() ? ecs.find(b.launcher) : sim::Entity{};
 
-    // Plan step 3, Track: keep the current target while it stays lockable and
-    // in view; never switch to another source while tracking. The target is
-    // looked up in the step's candidate list (the snapshot the Search loop
-    // walks): an entity the list does not hold — gone, or without
-    // Signature/Kinematics — has no signal to hold, and kSignal is the
-    // closest of the three causes. The gates are the shared evaluate in its
-    // Track order — the recorded loss-cause order (see evaluate_candidate).
-    bool keep = false;
-    sim::Vec3 want{};                // unit, munition -> target
-    double signal = 0.0;             // the target's signal, for telemetry
-    double threshold = sensitivity;  // and the threshold it had to beat
-    if (sk.state == seeker_state::kTrack && sk.target.valid()) {
-        const Candidate* tc = nullptr;
-        for (std::size_t i = 0; i < candidates.size(); ++i) {
-            if (candidates[i].id == sk.target) {
-                tc = &candidates[i];
-                break;
-            }
+    // Plan steps 1-3: the candidates the head can see, one pass for both
+    // states. The category mask (KESTREL: Air only), the launcher and the
+    // munition itself are excluded (the self is at the munition's own
+    // position, range 0, degenerate, and excluded by entity anyway). The gates
+    // are the shared evaluate in the Search order: FOV first, the signal and
+    // its raycast only for a candidate in view (review 115 W-A). Search takes
+    // the strongest lockable one (ties keep the first in the ECS's storage
+    // order, strict >); Track aims at the signal-weighted centroid of all of
+    // them, in the same fixed order, so both are deterministic.
+    const bool tracking = sk.state == seeker_state::kTrack;
+    bool found = false;
+    double best_signal = 0.0;
+    double best_threshold = sensitivity;
+    std::size_t best = 0;
+    sim::Vec3 best_dir{};
+    sim::Vec3 weighted{};  // sum of signal_i * dir_i
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        const Candidate& c = candidates[i];
+        if (c.entity == e) {
+            continue;  // the munition itself
         }
-        if (tc == nullptr) {
-            lose(sk, loss_cause::kSignal, now);
-            return;
+        if (!launcher.is_null() && c.entity == launcher) {
+            continue;  // the launcher
+        }
+        // A category outside the mask's bits never matches.
+        if (c.sig.category >= 8 || (mask & static_cast<std::uint8_t>(1u << c.sig.category)) == 0) {
+            continue;
         }
         const Evaluation ev =
-            evaluate_candidate(*tc, sensor, head, fov, def.seeker.ir, env, /*want_cause=*/true);
-        if (ev.result == gate::kFov) {
-            lose(sk, loss_cause::kFov, now);
-            return;
+            evaluate_candidate(c, sensor, head, fov, def.seeker.ir, env, /*want_cause=*/false);
+        if (ev.result != gate::kOk) {
+            continue;
         }
-        if (ev.result == gate::kMasked) {
-            lose(sk, loss_cause::kMasked, now);
-            return;
+        weighted = weighted + ev.dir * ev.signal;
+        if (!found || ev.signal > best_signal) {
+            found = true;
+            best_signal = ev.signal;
+            best_threshold = ev.threshold;
+            best = i;
+            best_dir = ev.dir;
         }
-        if (ev.result != gate::kOk) {  // co-located, or not lockable (kOk cannot reach here)
-            lose(sk, loss_cause::kSignal, now);
-            return;
-        }
-        want = ev.dir;
-        signal = ev.signal;
-        threshold = ev.threshold;
-        keep = true;
     }
 
-    if (!keep) {
-        // Plan step 3, Search: the strongest lockable candidate, inside the
-        // field of view around the head, with line of sight. Ties keep the
-        // first in the ECS's storage order (strict >), so the pick is
-        // deterministic. The category mask, the launcher and the munition
-        // itself are excluded here (plan step 1); the self is at the munition's
-        // own position (range 0, degenerate) and excluded by entity anyway.
-        // The gates are the shared evaluate, in the Search order: FOV first,
-        // the signal and its raycast only for a candidate in view (review
-        // 115 W-A).
-        bool found = false;
-        double best_signal = 0.0;
-        double best_threshold = sensitivity;
-        std::size_t best = 0;
-        for (std::size_t i = 0; i < candidates.size(); ++i) {
-            const Candidate& c = candidates[i];
-            if (c.entity == e) {
-                continue;  // the munition itself
-            }
-            if (!launcher.is_null() && c.entity == launcher) {
-                continue;  // the launcher
-            }
-            // The category mask (KESTREL: Air only). A category outside the
-            // mask's bits never matches.
-            if (c.sig.category >= 8 ||
-                (mask & static_cast<std::uint8_t>(1u << c.sig.category)) == 0) {
-                continue;
-            }
-            const Evaluation ev =
-                evaluate_candidate(c, sensor, head, fov, def.seeker.ir, env, /*want_cause=*/false);
-            if (ev.result == gate::kOk && (!found || ev.signal > best_signal)) {
-                found = true;
-                best_signal = ev.signal;
-                best_threshold = ev.threshold;
-                best = i;
-            }
-        }
-        if (!found) {
+    if (!found) {
+        if (!tracking) {
             hold_search(sk, head, sensitivity);
             return;
         }
-        const Candidate& c = candidates[best];
-        const sim::Vec3 rel = c.kin.ecef - origin;
-        const double range = sim::norm(rel);
-        want = rel * (1.0 / range);
-        signal = best_signal;
-        threshold = best_threshold;
+        // Track lost: every source left the view or fell below its threshold.
+        // The cause comes from the held target in the recorded order (see
+        // evaluate_candidate), an entity the snapshot does not hold being
+        // kSignal (nothing to hold, the closest cause). One refinement: the
+        // sun's pull is what usually drags the head off a target, so a loss
+        // that would read kFov reads kSun when the sun is inside the head's
+        // sun cone and at least as strong as the target was (the held
+        // sk.signal) — the sun dominated the centroid. Precedence: masked and
+        // signal are physical statements about the target and keep their
+        // cause; kSun outranks only kFov, which it explains.
+        std::uint8_t cause = loss_cause::kSignal;
+        for (const Candidate& c : candidates) {
+            if (c.id != sk.target) {
+                continue;
+            }
+            const Evaluation ev =
+                evaluate_candidate(c, sensor, head, fov, def.seeker.ir, env, /*want_cause=*/true);
+            if (ev.result == gate::kMasked) {
+                cause = loss_cause::kMasked;
+            } else if (ev.result == gate::kFov) {
+                const double sun = sensors::ir_sun(env, world, def.seeker.ir, head);
+                cause = sun > 0.0 && sun >= sk.signal ? loss_cause::kSun : loss_cause::kFov;
+            }  // co-located or not lockable: kSignal (kOk cannot reach here)
+            break;
+        }
+        lose(sk, cause, now);
+        return;
+    }
+
+    sim::Vec3 want = best_dir;
+    if (tracking) {
+        // The sun is a pseudo-source (plan step 1): it pulls the centroid but
+        // is no entity, so it never becomes the target.
+        const double sun = sensors::ir_sun(env, world, def.seeker.ir, head);
+        if (sun > 0.0) {
+            weighted = weighted + env.sun_direction(world) * sun;
+        }
+        const double wn = sim::norm(weighted);
+        if (wn > kMinLos) {
+            want = weighted * (1.0 / wn);
+        }
+    }
+    const Candidate& tc = candidates[best];
+    const double signal = best_signal;  // the strongest source's, for telemetry
+    const double threshold = best_threshold;
+    if (!tracking) {
         // Search -> Track, immediately (plan step 3). The timer contract: the
         // tick of the change. The loss cause clears with the entry: it is
         // kNone while the seeker holds a track (guidance.hpp), and W10b's
@@ -420,8 +424,8 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
         sk.state = seeker_state::kTrack;
         sk.state_since_tick = static_cast<std::uint32_t>(now);
         sk.loss_cause = loss_cause::kNone;
-        sk.target = c.id;
     }
+    sk.target = tc.id;  // the strongest contributor
 
     // Plan step 4: turn the axis toward the target at no more than
     // track_rate_limit (rad/s scaled by the 100 Hz dt); stop at gimbal_limit
@@ -533,7 +537,7 @@ void SeekerSystem::step(sim::World& world) {
     });
 
     for (const Round& r : rounds) {
-        step_one(ecs, env_, r.entity, *r.body, *r.seeker, *r.def, candidates, now, dt);
+        step_one(world, env_, r.entity, *r.body, *r.seeker, *r.def, candidates, now, dt);
     }
 }
 
