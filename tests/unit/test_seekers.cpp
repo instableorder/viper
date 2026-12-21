@@ -714,6 +714,56 @@ VIPER_TEST("seekers: terrain masking loses the lock Off (kMasked), and blocks ac
     (void)mun_ecef;
 }
 
+// 12b. Ground behind the source (W10b P1): the threshold is the sensitivity
+// times the clutter of the surface the look ray meets past the target
+// (sensors::ir_threshold). The same source, the same signal: with open sky
+// behind it the head locks at the plain sensitivity; with a wall of bare
+// ground behind it, the clutter multiplier raises the threshold above the
+// signal (no lock) or, at a mild multiplier, just reports the raised value.
+VIPER_TEST("seekers: the ground behind the source raises the threshold (ir_threshold)") {
+    const Site site;
+    // The wall stands 2000 m east, 3000 m high: it is behind a target 1000 m
+    // east of the round (the munition -> target segment never crosses it) and
+    // the look ray extended past the target meets it. A low "ridge" never
+    // blocks anything: open sky behind the source.
+    RidgeGround wall;
+    wall.base = site.at(0.0) + site.ned.east * 2000.0;
+    wall.normal = site.ned.east;
+    wall.ridge_height = 3000.0;
+    RidgeGround open = wall;
+    open.ridge_height = 0.0;
+
+    // Heat 25 at 1000 m, tail aspect: signal 2.5e-5, above the 1e-6 sensitivity.
+    const auto run = [&](const sim::Ground& ground, const char* name, const char* clutter,
+                         bool& tracked, double& threshold, double& sensitivity) {
+        const Fixture f(name, seeker_edits({{"ir_sensitivity", "0.000001"},
+                                            {"ir_ground_clutter_bare", clutter}}));
+        SeekWorld w(*f.lib, false, 21, &ground);
+        const std::uint16_t type = type_of(*f.lib, name);
+        w.target(w.site.at(1000.0) + w.site.ned.east * 1000.0, w.site.ned.east, 25.0);
+        const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+        w.run(0.05);
+        tracked = w.seeker(id).state == wp::seeker_state::kTrack;
+        threshold = w.seeker(id).threshold;
+        sensitivity = (*f.lib)[type].seeker.ir.sensitivity;
+    };
+
+    bool tracked = false;
+    double threshold = 0.0;
+    double sensitivity = 0.0;
+    run(open, "sk_clutter_open", "100", tracked, threshold, sensitivity);
+    CHECK(tracked);  // no ground behind: the multiplier is not applied
+    CHECK(threshold == sensitivity);
+
+    run(wall, "sk_clutter_high", "100", tracked, threshold, sensitivity);
+    CHECK(!tracked);                  // threshold 1e-4 > signal 2.5e-5
+    CHECK(threshold == sensitivity);  // hold_search reports the plain sensitivity
+
+    run(wall, "sk_clutter_mild", "2", tracked, threshold, sensitivity);
+    CHECK(tracked);  // threshold 2e-6 < signal
+    CHECK(threshold == sensitivity * 2.0);
+}
+
 // 13. Loss-cause precedence, the W-A `want_cause` split (review 117): Track
 // records the cause in the order masked -> fov -> signal — the physical block
 // is the strongest statement about a lost target (worker report 112, review

@@ -77,12 +77,19 @@ struct Evaluation {
     std::uint8_t result = gate::kOk;
     sim::Vec3 dir{};      // unit, munition -> candidate
     double signal = 0.0;  // the candidate's IR signal at its real range
+    // The signal it needed: the sensitivity, times the clutter of the ground
+    // behind it (sensors::ir_threshold). Set once the gate chain reaches the
+    // lockability test; until then (or for a candidate that fails an earlier
+    // gate) it is the plain sensitivity, which is also what the telemetry
+    // reports for a head with nothing in view.
+    double threshold = 0.0;
 };
 
 Evaluation evaluate_candidate(const Candidate& c, const world::Kinematics& sensor,
                               const sim::Vec3& head, double fov, const sensors::IrParams& ir,
                               const world::Environment& env, bool want_cause) {
     Evaluation ev{};
+    ev.threshold = ir.sensitivity;
     const sim::Vec3& origin = sensor.ecef;
     const sim::Vec3 rel = c.kin.ecef - origin;
     const double range = sim::norm(rel);
@@ -99,7 +106,21 @@ Evaluation evaluate_candidate(const Candidate& c, const world::Kinematics& senso
     // further than the nose aspect). It is zero without line of sight, which
     // the terrain gate below still tells apart from "too weak" for the cause.
     ev.signal = sensors::ir_signal(env, ir, sensor, c.kin, c.sig);
-    const bool lockable = ev.signal > ir.sensitivity;
+    // Lockability against the threshold the ground behind the source sets
+    // (W10b: looking down at hot ground raises it). The threshold costs a
+    // ground ray (ground_hit: 1 + 24 line-of-sight calls), so it is taken
+    // only when a gate needs it, and only for a source that has a signal at
+    // all — a masked or silent one cannot lock against any threshold.
+    const auto lockable = [&]() {
+        if (!(ev.signal > 0.0)) {
+            return false;
+        }
+        // sensor -> source along the real range; the look is the ray ir_threshold
+        // extends past the source to find what lies behind it.
+        const sensors::Look l = sensors::look(sensor, head, c.kin);
+        ev.threshold = sensors::ir_threshold(env, ir, origin, l);
+        return ev.signal > ev.threshold;
+    };
     if (want_cause) {
         // Track: the recorded cause order — terrain, then FOV, then signal.
         if (!env.line_of_sight(origin, c.kin.ecef)) {
@@ -110,8 +131,8 @@ Evaluation evaluate_candidate(const Candidate& c, const world::Kinematics& senso
             ev.result = gate::kFov;
             return ev;
         }
-        if (!lockable) {
-            ev.result = gate::kSignal;  // not lockable: strictly above the sensitivity
+        if (!lockable()) {
+            ev.result = gate::kSignal;  // not lockable: strictly above the threshold
             return ev;
         }
         return ev;
@@ -122,7 +143,7 @@ Evaluation evaluate_candidate(const Candidate& c, const world::Kinematics& senso
         ev.result = gate::kFov;
         return ev;
     }
-    if (!lockable) {
+    if (!lockable()) {
         ev.result = gate::kSignal;
         return ev;
     }
@@ -307,8 +328,9 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
     // closest of the three causes. The gates are the shared evaluate in its
     // Track order — the recorded loss-cause order (see evaluate_candidate).
     bool keep = false;
-    sim::Vec3 want{};     // unit, munition -> target
-    double signal = 0.0;  // the target's signal, for telemetry
+    sim::Vec3 want{};                // unit, munition -> target
+    double signal = 0.0;             // the target's signal, for telemetry
+    double threshold = sensitivity;  // and the threshold it had to beat
     if (sk.state == seeker_state::kTrack && sk.target.valid()) {
         const Candidate* tc = nullptr;
         for (std::size_t i = 0; i < candidates.size(); ++i) {
@@ -337,6 +359,7 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
         }
         want = ev.dir;
         signal = ev.signal;
+        threshold = ev.threshold;
         keep = true;
     }
 
@@ -351,6 +374,7 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
         // cheap gates first, the terrain raycast last (review 115 W-A).
         bool found = false;
         double best_signal = 0.0;
+        double best_threshold = sensitivity;
         std::size_t best = 0;
         for (std::size_t i = 0; i < candidates.size(); ++i) {
             const Candidate& c = candidates[i];
@@ -371,6 +395,7 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
             if (ev.result == gate::kOk && (!found || ev.signal > best_signal)) {
                 found = true;
                 best_signal = ev.signal;
+                best_threshold = ev.threshold;
                 best = i;
             }
         }
@@ -383,6 +408,7 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
         const double range = sim::norm(rel);
         want = rel * (1.0 / range);
         signal = best_signal;
+        threshold = best_threshold;
         // Search -> Track, immediately (plan step 3). The timer contract: the
         // tick of the change. The loss cause clears with the entry: it is
         // kNone while the seeker holds a track (guidance.hpp), and W10b's
@@ -423,7 +449,7 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
     sk.range = 0.0;
     sk.closing = -1.0;
     sk.signal = signal;
-    sk.threshold = sensitivity;
+    sk.threshold = threshold;
     // Track noise (W09 C2): the shared helper on the track just written, from
     // the munition's saved stream (DR-02). A no-op while track_noise is 0.
     apply_track_noise(def.guidance, sk, b.rng);
@@ -498,8 +524,7 @@ void SeekerSystem::step(sim::World& world) {
                                                             const world::Signature* sigs,
                                                             const world::Kinematics* kins) {
         for (std::uint32_t i = 0; i < n; ++i) {
-            candidates.push_back(
-                Candidate{es[i], ecs.sim_id(es[i]), kins[i], sigs[i]});
+            candidates.push_back(Candidate{es[i], ecs.sim_id(es[i]), kins[i], sigs[i]});
         }
     });
 
