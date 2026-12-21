@@ -221,6 +221,8 @@ const Field kFields[] = {
     {"category_factor_3", [](const wp::WeaponParams& w) { return w.fuze.category_factor[3]; }},
     {"max_flight_time", [](const wp::WeaponParams& w) { return w.limits.max_flight_time; }},
     {"min_speed", [](const wp::WeaponParams& w) { return w.limits.min_speed; }},
+    {"no_escape_g", [](const wp::WeaponParams& w) { return w.limits.no_escape_g; }},
+    {"min_g_available", [](const wp::WeaponParams& w) { return w.limits.min_g_available; }},
     {"self_destruct_after_loss", [](const wp::WeaponParams& w) { return w.limits.self_destruct_after_loss; }},
     {"max_off_boresight", [](const wp::WeaponParams& w) { return w.limits.max_off_boresight; }},
     {"eject_speed", [](const wp::WeaponParams& w) { return w.limits.eject_speed; }},
@@ -790,7 +792,7 @@ VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash 
 // snapshot refusal.
 VIPER_TEST("weapons: the shipped library fingerprint is the pinned cross-platform value") {
     const wp::WeaponLibrary lib(data_weapons());
-    CHECK(lib.fingerprint() == 0x3a590b8458a5ad7fULL);
+    CHECK(lib.fingerprint() == 0x7f4dd44ec4ba7e16ULL);
 }
 
 VIPER_TEST("weapons: changing any single value changes the fingerprint") {

@@ -81,6 +81,8 @@ category_factor_3,1,,,tuning,invented for Viper
 launch,0,rail,,tuning,invented for Viper
 max_flight_time,60,s,,tuning,invented for Viper
 min_speed,200,m/s,,tuning,invented for Viper
+no_escape_g,9,g,,tuning,invented for Viper: the escape target's turn g for the r_no_escape launch-zone bisection; 9 g is realistic sustained aircraft evasion and matches the W07 P1 turning-target test geometry
+min_g_available,2,g,,tuning,invented for Viper: the reaches g_available floor; a sanity floor below the ~3 g of the longest probed intercept - a round arriving with less lift authority than this is spent
 self_destruct_after_loss,5,s,,tuning,invented for Viper
 max_off_boresight,0.4,rad,,tuning,invented for Viper
 eject_speed,0,m/s,,tuning,invented for Viper

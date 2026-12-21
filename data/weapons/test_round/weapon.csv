@@ -81,6 +81,8 @@ category_factor_3,1,,,tuning,invented for Viper
 launch,0,eject,,tuning,invented for Viper
 max_flight_time,120,s,,tuning,invented for Viper
 min_speed,0,m/s,,tuning,invented for Viper
+no_escape_g,0,g,,tuning,invented for Viper: unguided dummy - never reads the launch zone; 0 records that there is no evasion-turn concept for it
+min_g_available,0,g,,tuning,invented for Viper: unguided dummy - reaches is always false; the column exists for loader uniformity
 self_destruct_after_loss,0,s,,tuning,invented for Viper
 max_off_boresight,0,rad,,tuning,invented for Viper
 eject_speed,5,m/s,,tuning,invented for Viper

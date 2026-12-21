@@ -88,6 +88,8 @@ category_factor_3,1,,,tuning,invented for Viper
 launch,0,rail,,tuning,invented for Viper: launched with the carrier's velocity with no eject kick
 max_flight_time,90,s,,tuning,invented for Viper: long enough that the energy case ends on min_speed (kSlow - W08-reaches energy miss: could not close or too slow) and not on the clock
 min_speed,200,m/s,,tuning,invented for Viper: below this after burnout the flight ends; set under the 250 m/s scenario target so an over-long shot bleeds out instead of crawling
+no_escape_g,9,g,,tuning,invented for Viper: the escape target's turn g for the r_no_escape launch-zone bisection; 9 g is realistic sustained aircraft evasion and is the same 9 g the W07 P1 turning-target tests and the n_max basis 'the 9 g pursuit case' use
+min_g_available,0,g,,tuning,invented for Viper: no g floor for the test weapon; the W07 fly-out acceptance includes a long-coast loft intercept at ~0.9 g of available lift that must count as a reach against a stationary target so any floor above ~0.9 g would break it and the miss and speed clauses carry the discrimination
 self_destruct_after_loss,3,s,,tuning,invented for Viper: ballistic for 3 s after the loss then LostTarget; the ballistic sanity case pins it
 max_off_boresight,0,rad,,tuning,invented for Viper
 eject_speed,0,m/s,,tuning,invented for Viper
