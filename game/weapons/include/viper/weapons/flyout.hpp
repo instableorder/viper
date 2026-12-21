@@ -108,6 +108,7 @@
 #include <viper/sim/vec.hpp>
 #include <viper/weapons/definition.hpp>
 #include <viper/weapons/munition.hpp>
+#include <viper/world/components.hpp>
 #include <viper/world/environment.hpp>
 
 #include <cstdint>
@@ -231,5 +232,41 @@ struct FlyoutResult {
 // fly_out with the real target for a guided round.
 [[nodiscard]] sim::Vec3 impact_point(const WeaponDefinition& def, const world::Environment& env,
                                      const LaunchState& launch);
+
+// The launch zone: the three range boundaries, in metres measured along the
+// shooter-to-target line of sight, that bound an effective shot. Each is the
+// range at which one of the predictor's own predicates flips, found by the
+// bisection launch_zone runs over that range — a fixed iteration count of one
+// fly_out each, so the zone is a deterministic function of its inputs (DR-02:
+// no early exit, no data-dependent loop bound):
+//   * r_max — the greatest launch range at which the round still reaches a
+//     target holding course and speed (fly_out's reaches);
+//   * r_no_escape — the greatest launch range at which the round still reaches
+//     a target that turns away at launch with limits.no_escape_g about the
+//     escape axis and then runs; r_no_escape <= r_max, and strictly less
+//     whenever the turn alters the target's course. A target already flying
+//     along the line of sight has no escape axis (the cross product vanishes)
+//     and does not evade, so there the two coincide;
+//   * r_min — the least launch range at which the fuze is armed at the closest
+//     approach (fuze_arms at the fly-out's time): below it the round arrives
+//     ahead of its arming and is a dud.
+struct LaunchZone {
+    double r_min = 0.0;        // m, the fuze-arming floor
+    double r_no_escape = 0.0;  // m, the evading-target ceiling
+    double r_max = 0.0;        // m, the straight-target ceiling
+};
+
+// The launch zone for `def` launched from `shooter`'s kinematics at `target`.
+// The launch state is the shooter's own — position, velocity, attitude — and
+// fly_out applies the launch kind's eject kick through launch_velocity exactly
+// as a live release does. This is the weapon's envelope against the target,
+// not a prediction for the target's present range: the boundaries are searched
+// along the current line of sight, but they do not depend on whether the shot
+// at that range would succeed. Meaningful for a guided definition; for an
+// unguided one the reaches predicates are never satisfied and the zone
+// degenerates (W14's release cue reads impact_point, not this).
+[[nodiscard]] LaunchZone launch_zone(const WeaponDefinition& def, const world::Environment& env,
+                                     const world::Kinematics& shooter,
+                                     const world::Kinematics& target);
 
 }  // namespace viper::weapons

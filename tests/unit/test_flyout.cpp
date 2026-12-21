@@ -33,6 +33,7 @@
 
 #include <viper/sim/vec.hpp>
 #include <viper/weapons/flyout.hpp>
+#include <viper/weapons/fuze.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/world/components.hpp>
 
@@ -893,4 +894,191 @@ VIPER_TEST("fly-out: the step bound and degenerate inputs stay bounded and hones
     CHECK(none.impact_ecef == ls.ecef);
     CHECK(std::isnan(none.miss));
     CHECK(!none.reaches);
+}
+
+// --- W07 P2a: the launch zone's acceptance ------------------------------------
+//
+// launch_zone (the plan's P2a) turns the predictor into the three boundaries a
+// cue reads — r_max (the straight-target reach), r_no_escape (the reach against
+// a target that turns away at no_escape_g and then runs) and r_min (the fuze
+// arming floor) — each a fixed-iteration bisection over fly_out, so the whole
+// zone is a deterministic function of its inputs. The plan's acceptance, and
+// how each test meets it:
+//   * determinism — identical inputs give the three boundaries bit for bit;
+//   * the r_max boundary — 0.95 x r_max reaches, 1.05 x r_max does not;
+//   * monotonicity — r_max grows with launch altitude and with shooter speed,
+//     and is larger for a closing (head-on) target than a receding (tail-on)
+//     one; r_no_escape stays below r_max;
+//   * r_min — below it the round arrives ahead of its arming, above it armed.
+//
+// The weapon is the shipped test_missile (a scratch copy): it carries a motor —
+// a 4 s burn then a coast — so the reach is set by coast energy, the drag-limited
+// regime the plan's altitude monotonicity assumes, rather than the ballistic sag
+// of a motorless round. It rail-launches at the carrier's velocity and already
+// ships no_escape_g 9 and min_g_available 0, and its fuze arms at 0.5 s / 50 m so
+// r_min is a real boundary. Only the trigger radius is widened, to keep r_max on
+// the energy limit instead of on the miss clause.
+
+namespace {
+
+// The launch-zone fixture's edits: a copy of the shipped test_missile with two
+// changes. The guidance becomes plain ProNav: test_missile's shipped
+// midcourse_pronav flies a scenario loft that only converges on targets near the
+// line of sight, but the launch-zone acceptance needs a round that homes on a
+// beam (perpendicular) target so r_no_escape is a real boundary under r_max.
+// ProNav homes on any aspect, and test_missile already carries the gravity
+// compensation, g ceiling and autopilot ProNav needs. The trigger radius widens
+// to 20 m: the predictor's ideal seeker leaves a metre-scale residual, and the
+// shipped 2 m would park r_max on the miss clause before the coast energy runs
+// out. Motor, rail launch, no_escape_g 9, min_g_available 0 and the 0.5 s / 50 m
+// fuze are test_missile's own.
+std::vector<std::pair<std::string, std::string>> zone_edits() {
+    return {{"@guidance", "pronav"}, {"trigger_radius", "20"}};
+}
+
+// The shooter and target for a launch_zone call: the shooter at `height` over
+// the site flying east at `shooter_speed`; the target `range` east of it (so the
+// line of sight is east and the same for every case) moving `target_speed` along
+// the unit vector `vel_dir`.
+void zone_kinematics(const Site& site, double height, double shooter_speed, double range,
+                     const sim::Vec3& vel_dir, double target_speed, wd::Kinematics& shooter,
+                     wd::Kinematics& target) {
+    shooter.ecef = site.at(height);
+    shooter.velocity = site.ned.east * shooter_speed;
+    shooter.attitude = site.attitude(site.ned.east);
+    target.ecef = shooter.ecef + site.ned.east * range;
+    target.velocity = vel_dir * target_speed;
+    target.attitude = site.attitude(vel_dir);
+}
+
+// The launch state launch_zone builds internally from the shooter (rail: the
+// shooter's velocity, no eject kick), so a fly_out here flies the same shot.
+wp::LaunchState zone_launch(const wd::Kinematics& shooter) {
+    wp::LaunchState ls;
+    ls.ecef = shooter.ecef;
+    ls.velocity = shooter.velocity;
+    ls.attitude = shooter.attitude;
+    return ls;
+}
+
+}  // namespace
+
+VIPER_TEST("launch-zone: identical inputs give bit-identical boundaries") {
+    const Fixture f("w07_zone_det", zone_edits(), {}, "test_missile");
+    const wp::WeaponDefinition& def = (*f.lib)[type_of(*f.lib, "w07_zone_det")];
+    Site site;
+    wd::Kinematics shooter, target;
+    // A beam target (north, perpendicular to the east LOS) at 50 m/s. The escape
+    // turn has an axis to work with, so r_no_escape is strictly below r_max; and
+    // 50 m/s is slow enough that the round converges on it at every range the
+    // bisection probes. A faster beam target is missed at close range — the reach
+    // predicate then stops being monotonic in range (false near, true farther
+    // out, false beyond r_max) and the bracket no longer straddles, so the
+    // bisection returns a boundary that is not one.
+    zone_kinematics(site, 3000.0, 300.0, 8000.0, site.ned.north, 50.0, shooter, target);
+    const wd::Environment env;
+    const wp::LaunchZone a = wp::launch_zone(def, env, shooter, target);
+    const wp::LaunchZone b = wp::launch_zone(def, env, shooter, target);
+    CHECK(a.r_min == b.r_min);
+    CHECK(a.r_no_escape == b.r_no_escape);
+    CHECK(a.r_max == b.r_max);
+    // A real zone: the arming floor under the evading ceiling under the reach.
+    CHECK(a.r_min < a.r_no_escape);
+    CHECK(a.r_no_escape < a.r_max);
+    CHECK(a.r_max > 0.0);
+}
+
+VIPER_TEST("launch-zone: r_max is the reach boundary at 0.95 and 1.05 times") {
+    const Fixture f("w07_zone_rm", zone_edits(), {}, "test_missile");
+    const wp::WeaponDefinition& def = (*f.lib)[type_of(*f.lib, "w07_zone_rm")];
+    Site site;
+    wd::Kinematics shooter, target;
+    zone_kinematics(site, 3000.0, 300.0, 8000.0, site.ned.north, 50.0, shooter, target);
+    const wd::Environment env;
+    const wp::LaunchZone zone = wp::launch_zone(def, env, shooter, target);
+    const wp::LaunchState ls = zone_launch(shooter);
+
+    // Just inside r_max the round reaches the beam target; just outside it does
+    // not — the same fly_out the bisection asked, at the plan's 5% margins.
+    wp::FlyoutTarget near_tgt;
+    near_tgt.ecef = shooter.ecef + site.ned.east * (0.95 * zone.r_max);
+    near_tgt.velocity = target.velocity;
+    CHECK(wp::fly_out(def, env, ls, near_tgt).reaches);
+
+    wp::FlyoutTarget far_tgt;
+    far_tgt.ecef = shooter.ecef + site.ned.east * (1.05 * zone.r_max);
+    far_tgt.velocity = target.velocity;
+    CHECK(!wp::fly_out(def, env, ls, far_tgt).reaches);
+}
+
+VIPER_TEST("launch-zone: r_max grows with launch altitude") {
+    const Fixture f("w07_zone_alt", zone_edits(), {}, "test_missile");
+    const wp::WeaponDefinition& def = (*f.lib)[type_of(*f.lib, "w07_zone_alt")];
+    Site site;
+    const wd::Environment env;
+    // A stationary target: the range limiter is the round's energy through the
+    // air, so the thinner air at altitude shows up as more range without the
+    // lift-versus-drag competition a manoeuvring target would add.
+    const auto rmax_at = [&](double height) {
+        wd::Kinematics shooter, target;
+        zone_kinematics(site, height, 300.0, 8000.0, site.ned.east, 0.0, shooter, target);
+        return wp::launch_zone(def, env, shooter, target).r_max;
+    };
+    const double low = rmax_at(2000.0);
+    const double high = rmax_at(8000.0);
+    CHECK(high > low);
+}
+
+VIPER_TEST("launch-zone: r_max grows with shooter speed") {
+    const Fixture f("w07_zone_spd", zone_edits(), {}, "test_missile");
+    const wp::WeaponDefinition& def = (*f.lib)[type_of(*f.lib, "w07_zone_spd")];
+    Site site;
+    const wd::Environment env;
+    const auto rmax_at = [&](double speed) {
+        wd::Kinematics shooter, target;
+        zone_kinematics(site, 3000.0, speed, 8000.0, site.ned.east, 0.0, shooter, target);
+        return wp::launch_zone(def, env, shooter, target).r_max;
+    };
+    CHECK(rmax_at(400.0) > rmax_at(250.0));
+}
+
+VIPER_TEST("launch-zone: r_max is larger for a closing target than a receding one") {
+    const Fixture f("w07_zone_aspect", zone_edits(), {}, "test_missile");
+    const wp::WeaponDefinition& def = (*f.lib)[type_of(*f.lib, "w07_zone_aspect")];
+    Site site;
+    const wd::Environment env;
+    const auto rmax_for = [&](const sim::Vec3& vel_dir) {
+        wd::Kinematics shooter, target;
+        zone_kinematics(site, 3000.0, 300.0, 8000.0, vel_dir, 250.0, shooter, target);
+        return wp::launch_zone(def, env, shooter, target).r_max;
+    };
+    // Head-on (the target flies west, toward the shooter) over tail-on (east,
+    // away): the closing target is engageable at the longer range.
+    CHECK(rmax_for(site.ned.east * -1.0) > rmax_for(site.ned.east));
+}
+
+VIPER_TEST("launch-zone: r_min is the fuze-arming floor") {
+    const Fixture f("w07_zone_rmin", zone_edits(), {}, "test_missile");
+    const wp::WeaponDefinition& def = (*f.lib)[type_of(*f.lib, "w07_zone_rmin")];
+    Site site;
+    wd::Kinematics shooter, target;
+    zone_kinematics(site, 3000.0, 300.0, 8000.0, site.ned.north, 50.0, shooter, target);
+    const wd::Environment env;
+    const wp::LaunchZone zone = wp::launch_zone(def, env, shooter, target);
+    CHECK(zone.r_min > 0.0);
+
+    // reaches ignores arming (S6), so launch_zone checks it itself: at half the
+    // floor the round is at its closest before the fuze has armed (a dud on
+    // arrival), at double the floor it is armed. Both ranges are inside r_max,
+    // so the round reaches in both cases and only the arming differs.
+    const wp::LaunchState ls = zone_launch(shooter);
+    const auto armed_at = [&](double range) {
+        wp::FlyoutTarget t;
+        t.ecef = shooter.ecef + site.ned.east * range;
+        t.velocity = target.velocity;
+        const wp::FlyoutResult out = wp::fly_out(def, env, ls, t);
+        return wp::fuze_arms(def.fuze, out.time, range);
+    };
+    CHECK(!armed_at(0.5 * zone.r_min));
+    CHECK(armed_at(2.0 * zone.r_min));
 }

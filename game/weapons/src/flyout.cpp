@@ -27,6 +27,23 @@ namespace {
 constexpr double kMinRange = 1e-9;  // m, for the range divisions
 constexpr double kMinAxis = 1e-9;   // norm, for the turn-axis direction
 
+// launch_zone's search. A fixed iteration count so the cost and the answer are
+// deterministic (DR-02): three boundaries, kZoneIterations fly_outs each. The
+// reaches boundaries (r_max, r_no_escape) are bisected along the LOS over
+// [kReachBracketLo, kReachBracketHi]; the floor sits clear of the launch
+// transient the reaches clauses bind on — the fuze arming run and the g and
+// speed build-up a rail launch needs — and the ceiling is past any range the
+// shipped weapons reach. The arming boundary (r_min) is bisected over a bracket
+// that begins inside every fuze's arming distance, so its floor side is always
+// unarmed.
+constexpr int kZoneIterations = 12;
+constexpr double kReachBracketLo = 1.0e3;  // m
+constexpr double kReachBracketHi = 1.0e5;  // m
+constexpr double kArmBracketLo = 1.0e1;    // m
+constexpr double kArmBracketHi = 2.0e4;    // m
+// How long the r_no_escape target turns away before it runs straight (s).
+constexpr double kNoEscapeTurnTime = 5.0;  // s
+
 // launch_velocity (the launch-kind eject kick) is shared with spawn_munition
 // via weapons_internal.hpp — the predictor starts from the state the live
 // spawn produces, so the reproduction tests compare the same flight.
@@ -433,6 +450,101 @@ sim::Vec3 impact_point(const WeaponDefinition& def, const world::Environment& en
                 std::numeric_limits<double>::quiet_NaN()};
     }
     return fly_out(def, env, launch, FlyoutTarget{}).impact_ecef;
+}
+
+LaunchZone launch_zone(const WeaponDefinition& def, const world::Environment& env,
+                       const world::Kinematics& shooter, const world::Kinematics& target) {
+    // The line of sight from shooter to target — the direction the three
+    // boundaries are measured along. A target on top of the shooter has no line
+    // of sight; fall back to the shooter's velocity direction (or +X at rest) so
+    // the search still runs on a defined axis.
+    const sim::Vec3 to_target = target.ecef - shooter.ecef;
+    const double r0 = sim::norm(to_target);
+    sim::Vec3 los;
+    if (r0 >= kMinRange) {
+        los = to_target * (1.0 / r0);
+    } else {
+        const double speed = sim::norm(shooter.velocity);
+        los = speed >= kMinRange ? shooter.velocity * (1.0 / speed) : sim::Vec3{1.0, 0.0, 0.0};
+    }
+
+    // The launch state is the shooter's own; fly_out adds the launch kind's
+    // eject kick through launch_velocity exactly as a live release does. The
+    // SimId bookkeeping fields are not read by the predictor.
+    LaunchState launch{};
+    launch.ecef = shooter.ecef;
+    launch.velocity = shooter.velocity;
+    launch.attitude = shooter.attitude;
+
+    // The escape axis for r_no_escape: the target's velocity crossed with the
+    // line of sight. The turn model rotates the velocity toward turn_axis x
+    // velocity, and (velocity x LOS) x velocity points along the LOS component
+    // of the velocity perpendicular to it, so a positive turn_g about this axis
+    // turns the target straight away from the shooter — the course that opens
+    // the most range. A target already flying along the LOS has no axis and so
+    // does not turn.
+    const sim::Vec3 escape_axis = sim::cross(target.velocity, los);
+
+    // The target at a candidate range r along the LOS: the same point on the
+    // LOS, the target's own velocity, and — for the evading case — the escape
+    // turn for kNoEscapeTurnTime before it runs straight.
+    const auto target_at = [&](double r, bool evading) {
+        FlyoutTarget t;
+        t.ecef = shooter.ecef + los * r;
+        t.velocity = target.velocity;
+        if (evading) {
+            t.turn_g = def.limits.no_escape_g;
+            t.turn_axis = escape_axis;
+            t.turn_until = kNoEscapeTurnTime;
+        }
+        return t;
+    };
+
+    // Bisect a predicate that is true below the boundary and false above it:
+    // kZoneIterations halvings of [lo, hi], one fly_out per halving. The caller
+    // guarantees the bracket straddles (true at lo, false at hi); the brackets
+    // above do so for the shipped weapons.
+    const auto bisect = [](double lo, double hi, const auto& holds) {
+        for (int i = 0; i < kZoneIterations; ++i) {
+            const double mid = 0.5 * (lo + hi);
+            if (holds(mid)) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        return 0.5 * (lo + hi);
+    };
+
+    // r_max: the greatest range at which the round reaches the straight target.
+    const double r_max = bisect(kReachBracketLo, kReachBracketHi, [&](double r) {
+        return fly_out(def, env, launch, target_at(r, false)).reaches;
+    });
+
+    // r_no_escape: the same against the target that turns away and runs.
+    const double r_no_escape = bisect(kReachBracketLo, kReachBracketHi, [&](double r) {
+        return fly_out(def, env, launch, target_at(r, true)).reaches;
+    });
+
+    // r_min: the least range at which the fuze is armed at the closest approach.
+    // reaches ignores arming (S6), so arming is checked here rather than
+    // assumed. The bisected predicate is the complement — not armed — because
+    // arming has the opposite polarity to reaches: false below the floor and
+    // true above it, so "not armed" holds at the bracket floor and fails at the
+    // ceiling, and the same bisection finds the floor. The distance-from-launch
+    // term uses the launch range as its proxy — at the closest approach the
+    // round is at the target, and the shipped fuze arming distances are far
+    // below any range this boundary is searched over, so the time term binds.
+    const double r_min = bisect(kArmBracketLo, kArmBracketHi, [&](double r) {
+        const FlyoutResult out = fly_out(def, env, launch, target_at(r, false));
+        return !fuze_arms(def.fuze, out.time, r);
+    });
+
+    LaunchZone zone;
+    zone.r_min = r_min;
+    zone.r_no_escape = r_no_escape;
+    zone.r_max = r_max;
+    return zone;
 }
 
 }  // namespace viper::weapons
