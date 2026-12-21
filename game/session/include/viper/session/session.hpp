@@ -6,12 +6,17 @@
 // (components, commands), then flight, whose systems run in registration
 // order within a rate group, then the munitions (W06): they step after the
 // jet, so a store a ripple spawns inside the jet's step is stepped in its
-// spawn tick, like one a command spawns. The guidance system (W09) comes
-// between the two munition systems: weapons.guidance runs before
-// weapons.dynamics, so the command it writes is the one the dynamics system
-// reads in the same tick. Later modules (targets, sites) are
-// added here, in the order that keeps seekers reading the positions of the
-// previous tick and munitions stepping after their targets.
+// spawn tick, like one a command spawns. The seeker system (W10) comes
+// before the guidance system: weapons.seekers writes MunitionSeeker at 100 Hz
+// (the Systems group) and weapons.guidance reads it at 400 Hz (Physics), and
+// the Systems group runs before Physics, so a track the seekers write on a
+// tick is the one guidance reads in that same tick; the declaration order
+// reads like that data flow. The guidance system (W09) comes between the
+// seekers and the munitions: weapons.guidance runs before weapons.dynamics,
+// so the command it writes is the one the dynamics system reads in the same
+// tick. Later modules (targets, sites) are added here, in the order that keeps
+// seekers reading the positions of the previous tick and munitions stepping
+// after their targets.
 //
 // The session owns what the weapons need for the world's lifetime: the weapon
 // library (the constructor throws if data/weapons is missing) and the
@@ -28,6 +33,7 @@
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/library.hpp>
 #include <viper/weapons/munition.hpp>
+#include <viper/weapons/seeker.hpp>
 #include <viper/world/environment.hpp>
 
 #include <cstdint>
@@ -92,6 +98,7 @@ struct Session {
     weapons::WeaponLibrary library;
     sim::EventBuffer events;
     flight::Flight flight;
+    weapons::SeekerSystem seekers;      // before guidance: seekers write, guidance reads
     weapons::GuidanceSystem guidance;   // before munitions: weapons.guidance first
     weapons::MunitionSystem munitions;  // after flight: see the order above
     // targets and sites are added here, as they are built

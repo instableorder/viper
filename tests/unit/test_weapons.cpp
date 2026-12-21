@@ -131,7 +131,7 @@ VIPER_TEST("weapons: kestrel loads with the numbers in the files") {
     CHECK(w.fuze.trigger_radius == 8.0);
     CHECK(w.fuze.hardness_factor[3] == 0.4);
     CHECK(w.limits.launch == wp::LaunchKind::Rail);
-    CHECK(w.limits.min_speed == 150.0);
+    CHECK(w.limits.min_speed == 200.0);
 }
 
 // ---- An independent key -> field oracle ----------------------------------------
@@ -757,7 +757,7 @@ VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash 
 // snapshot refusal.
 VIPER_TEST("weapons: the shipped library fingerprint is the pinned cross-platform value") {
     const wp::WeaponLibrary lib(data_weapons());
-    CHECK(lib.fingerprint() == 0xe5b5f192a5117cd1ULL);
+    CHECK(lib.fingerprint() == 0xe2de9960990b561fULL);
 }
 
 VIPER_TEST("weapons: changing any single value changes the fingerprint") {

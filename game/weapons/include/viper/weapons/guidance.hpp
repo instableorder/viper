@@ -50,11 +50,20 @@ inline constexpr std::uint8_t kMemory = 3;  // lock lost, last track held
 }  // namespace seeker_state
 
 // MunitionSeeker::loss_cause. The cause a seeker sets when it loses the
-// track; kNone while it holds one. W10/W13 add causes. Guidance does not read
-// it yet; W13 will treat a non-kNone cause on an Off as the seeker's declared
-// terminal loss (see the timer contract's exit semantics and the W13 plan).
+// track; kNone while it holds one. The basic IR seeker (W10) sets kFov, kSignal
+// or kMasked on its terminal Off; W10b/W13 add causes (the W10b table lists
+// sun and decoy among them). Guidance does not read it yet; W13 will treat a
+// non-kNone cause on an Off as the seeker's declared terminal loss (see the
+// timer contract's exit semantics and the W13 plan).
+//
+// APPEND-ONLY: the values are saved in snapshots (MunitionSeeker is Saved),
+// so existing values must never be renumbered — a saved 2 has to keep
+// meaning kSignal in every future snapshot. New causes go on the end.
 namespace loss_cause {
 inline constexpr std::uint8_t kNone = 0;
+inline constexpr std::uint8_t kFov = 1;     // W10: the target left the field of view
+inline constexpr std::uint8_t kSignal = 2;  // W10: the signal fell below the sensitivity
+inline constexpr std::uint8_t kMasked = 3;  // W10: terrain broke the line of sight
 }  // namespace loss_cause
 
 // MunitionGuidance::phase.

@@ -1,0 +1,513 @@
+// The basic infrared seeker system: the plan's six steps per munition in
+// flight, at 100 Hz. See seeker.hpp.
+#include <viper/core/dmath.hpp>
+#include <viper/core/profile.hpp>
+#include <viper/sim/tick.hpp>
+#include <viper/weapons/body.hpp>
+#include <viper/weapons/guidance.hpp>
+#include <viper/weapons/munition.hpp>
+#include <viper/weapons/seeker.hpp>
+#include <viper/world/aspect.hpp>
+#include <viper/world/components.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace viper::weapons {
+namespace {
+
+// Direction and range floors, the same values and jobs the guidance system's
+// copies have (guidance.cpp keeps its own, file-local): kMinLos for a unit
+// vector's norm, a small floor for a direction that must exist. Far below any
+// physical value: they only bite on a degenerate state, where the output is
+// meaningless anyway and must stay finite.
+constexpr double kMinLos = 1e-9;
+constexpr double kMinRange = 1e-6;  // m: below this there is no direction
+
+// A source the seeker may see, snapshotted at the start of the step. The
+// Signature is copied (not pointed at): the snapshot is taken before any
+// munition is processed, and copying keeps it valid for the whole step
+// whatever the ECS does with its chunks afterwards.
+struct Candidate {
+    sim::Entity entity{};
+    sim::SimId id{};
+    sim::Vec3 pos{};
+    sim::Quat attitude{};
+    world::Signature sig{};
+};
+
+// The basic IR signal (plan step 2): heat x aspect blend / range^2, the simple
+// form of sensors::ir_signal — no atmospheric loss, no skin heating, no
+// clutter. The aspect blend is the same world::aspect_weights x world::blend
+// ir_signal uses (rear hot, front weak, linear in angle), so the tail aspect
+// locks further than the nose aspect as the plan's acceptance table wants.
+// The 1 m floor keeps the 1/r^2 division finite, as ir_signal's does; the
+// real range still sets the direction. Pure.
+double basic_ir_signal(double range, const sim::Vec3& dir, const sim::Quat& attitude,
+                       const world::Signature& sig) noexcept {
+    const auto w = world::aspect_weights(dir, attitude);
+    const double emitted = sig.heat * world::blend(sig.heat_aspect, w);
+    const double r = std::max(range, 1.0);
+    return emitted / (r * r);
+}
+
+// Which gate a candidate fails, or kOk when it is lockable. The gates live
+// in one place (the review's W7: Search and Track used to run them inline,
+// in two orders); `evaluate_candidate`'s `want_cause` picks the order:
+//
+//   Track (want_cause true): the recorded loss-cause order — co-located
+//   first (no direction, no signal — the closest of the loss causes), then
+//   terrain, then field of view, then lockability. The physical block is the
+//   strongest statement about a lost target, then the head pointing, then
+//   the weakness (worker report 112; review 113 M6 kept this order for
+//   Track: signal first would call a masked target "cold").
+//
+//   Search (want_cause false): only kOk is observable — Search picks among
+//   the kOk candidates and never records a cause — so the cheap gates (FOV,
+//   signal) run first and the terrain raycast, the expensive one, goes last
+//   (review 115 W-A). An out-of-view or sub-threshold candidate no longer
+//   pays for a raycast; the outcomes are unchanged because LOS is pure.
+namespace gate {
+inline constexpr std::uint8_t kOk = 0;
+inline constexpr std::uint8_t kFov = 1;
+inline constexpr std::uint8_t kMasked = 2;
+inline constexpr std::uint8_t kSignal = 3;
+}  // namespace gate
+
+// One candidate's evaluation against the seeker head: the shared gate chain
+// both Search and Track run (the W10b door: Track picks from the evaluated
+// candidates, a centroid sums over them). Pure — everything is computed from
+// the snapshot, no live ECS reads. The category mask, the launcher and the
+// munition itself are candidate-list filters applied before this (Search's
+// loop); Track does not re-check them — it never switches. `dir` and
+// `signal` are meaningful only on kOk.
+struct Evaluation {
+    // Named `result`, not `gate`: the member and the `namespace gate` that
+    // holds the values share the name otherwise (review 115 m6).
+    std::uint8_t result = gate::kOk;
+    sim::Vec3 dir{};      // unit, munition -> candidate
+    double signal = 0.0;  // the candidate's IR signal at its real range
+};
+
+Evaluation evaluate_candidate(const Candidate& c, const sim::Vec3& origin, const sim::Vec3& head,
+                              double fov, double sensitivity, const world::Environment& env,
+                              bool want_cause) noexcept {
+    Evaluation ev{};
+    const sim::Vec3 rel = c.pos - origin;
+    const double range = sim::norm(rel);
+    if (!(range > kMinRange)) {
+        ev.result = gate::kSignal;  // co-located: no direction, no signal
+        return ev;
+    }
+    ev.dir = rel * (1.0 / range);
+    double ccos = sim::dot(head, ev.dir);
+    ccos = ccos < -1.0 ? -1.0 : (ccos > 1.0 ? 1.0 : ccos);
+    const bool in_fov = core::dm::acos(ccos) <= fov;
+    ev.signal = basic_ir_signal(range, ev.dir, c.attitude, c.sig);
+    const bool lockable = ev.signal > sensitivity;
+    if (want_cause) {
+        // Track: the recorded cause order — terrain, then FOV, then signal.
+        if (!env.line_of_sight(origin, c.pos)) {
+            ev.result = gate::kMasked;
+            return ev;
+        }
+        if (!in_fov) {
+            ev.result = gate::kFov;
+            return ev;
+        }
+        if (!lockable) {
+            ev.result = gate::kSignal;  // not lockable: strictly above the sensitivity
+            return ev;
+        }
+        return ev;
+    }
+    // Search: only kOk is observable, so the cheap gates run first and the
+    // raycast last (review 115 W-A) — identical outcomes, LOS is pure.
+    if (!in_fov) {
+        ev.result = gate::kFov;
+        return ev;
+    }
+    if (!lockable) {
+        ev.result = gate::kSignal;
+        return ev;
+    }
+    if (!env.line_of_sight(origin, c.pos)) {
+        ev.result = gate::kMasked;
+        return ev;
+    }
+    return ev;
+}
+
+// The unit vector `cur` rotated toward the unit vector `want` by at most
+// `max_angle` radians (Rodrigues about cur x want; the n(n.v)(1-cos) term is
+// zero because n is square to cur). Snaps onto `want` when it is already
+// within the step. An anti-parallel `want` (angle pi) has no rotation plane:
+// the head stays — the gimbal clamp downstream still applies. Pure.
+sim::Vec3 rotate_toward(const sim::Vec3& cur, const sim::Vec3& want, double max_angle) noexcept {
+    double c = sim::dot(cur, want);
+    c = c < -1.0 ? -1.0 : (c > 1.0 ? 1.0 : c);
+    const double angle = core::dm::acos(c);
+    if (angle <= kMinLos) {
+        return cur;  // already on the target
+    }
+    const sim::Vec3 n0 = sim::cross(cur, want);
+    const double n_norm = sim::norm(n0);
+    if (n_norm < kMinLos) {
+        return cur;  // anti-parallel: no defined rotation plane
+    }
+    const double step = max_angle < angle ? max_angle : angle;
+    const sim::Vec3 n = n0 * (1.0 / n_norm);
+    // cos^2 + sin^2 is 1 to rounding; re-normalise so the axis stays unit.
+    const sim::Vec3 out = cur * core::dm::cos(step) + sim::cross(n, cur) * core::dm::sin(step);
+    const double out_norm = sim::norm(out);
+    return out * (1.0 / out_norm);
+}
+
+// `axis` clamped to within `gimbal` radians of the unit body axis `body`: the
+// projection keeps the direction as close to `axis` as the cone allows (the
+// plan: "stop at gimbal_limit from the body axis"). A negative gimbal (bad
+// data; the loader only checks finite) collapses the cone to its edge — the
+// data's business, not guarded here. Pure.
+sim::Vec3 clamp_gimbal(const sim::Vec3& axis, const sim::Vec3& body, double gimbal) noexcept {
+    double c = sim::dot(axis, body);
+    c = c < -1.0 ? -1.0 : (c > 1.0 ? 1.0 : c);
+    if (core::dm::acos(c) <= gimbal) {
+        return axis;  // inside the cone
+    }
+    sim::Vec3 perp = axis - body * c;
+    const double pn = sim::norm(perp);
+    if (pn >= kMinLos) {
+        perp = perp * (1.0 / pn);
+    } else {
+        // Degenerate: axis is parallel to body (inside the cone already, so
+        // unreachable) or anti-parallel to it (no defined perpendicular).
+        // Take the coordinate axis least aligned with body — the same stable
+        // basis apply_track_noise uses — so the clamp stays total.
+        const double ax = std::fabs(body.x);
+        const double ay = std::fabs(body.y);
+        const double az = std::fabs(body.z);
+        const sim::Vec3 ref = (ax <= ay && ax <= az) ? sim::Vec3{1.0, 0.0, 0.0}
+                              : (ay <= az)           ? sim::Vec3{0.0, 1.0, 0.0}
+                                                     : sim::Vec3{0.0, 0.0, 1.0};
+        perp = sim::normalized(sim::cross(body, ref));
+    }
+    return body * core::dm::cos(gimbal) + perp * core::dm::sin(gimbal);
+}
+
+// The terminal loss (plan step 6, W10): Off for good, the cause recorded, the
+// timer contract honoured (the Off entry starts guidance's ballistic clock —
+// the W09 C1 resolution: the seeker owns its state, guidance's existing
+// Off-with-no-aim-point entry handles the round from here). The target is
+// cleared: the seeker tracks nothing now. The held los, los_rate, axis and
+// signal stay as they were (telemetry; the round is ballistic anyway).
+void lose(MunitionSeeker& sk, std::uint8_t cause, sim::Tick now) noexcept {
+    sk.state = seeker_state::kOff;
+    sk.loss_cause = cause;
+    sk.state_since_tick = static_cast<std::uint32_t>(now);
+    sk.target = sim::SimId{};
+}
+
+// The Search update with nothing lockable in view: the head rides the body
+// axis (owner decision, W10 P1 — the caged seeker follows boresight; W10b's
+// search scan is boresight + a scan pattern, added here), the track fields
+// say so (the launch grace — a round nothing acquires stays in Search and
+// never takes the ballistic entry). A stale hand-built Track demoted to
+// Search before the head was resolved (step_one), so this writes the Search
+// head either way.
+void hold_search(MunitionSeeker& sk, const sim::Vec3& head, double sensitivity) noexcept {
+    sk.axis = head;
+    sk.los = head;
+    sk.los_rate = {};
+    sk.range = 0.0;
+    sk.closing = -1.0;
+    sk.signal = 0.0;
+    sk.threshold = sensitivity;
+}
+
+// One munition's seeker update: the plan's six steps. `candidates` is the
+// step's snapshot of every entity with Signature and Kinematics, in the ECS's
+// deterministic storage order.
+void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, MunitionBody& b,
+              MunitionSeeker& sk, const WeaponDefinition& def,
+              const std::vector<Candidate>& candidates, sim::Tick now, double dt) {
+    const sim::Vec3 origin = b.s.ecef;
+    // The body axis: the Search head (owner decision, W10 P1, below) and the
+    // gimbal limit's reference (W05). Zero when the round has no velocity, in
+    // which case there is no body axis to measure from and the clamp is
+    // skipped.
+    const sim::Vec3 raw_body = body_axis(b.s);
+    const double body_norm = sim::norm(raw_body);
+    const sim::Vec3 body = body_norm > kMinLos ? raw_body * (1.0 / body_norm) : sim::Vec3{};
+
+    // A hand-built Track with no valid target demotes to Search here (the
+    // system itself never leaves Track except to Off); otherwise guidance
+    // would run ProNav on the held los of a track that does not exist. The
+    // timer contract: the demotion is a state change. It happens before the
+    // head is resolved, so the demoted update already holds where Search
+    // holds (the body axis, below).
+    if (sk.state == seeker_state::kTrack && !sk.target.valid()) {
+        sk.state = seeker_state::kSearch;
+        sk.state_since_tick = static_cast<std::uint32_t>(now);
+    }
+
+    // The head's current direction. In Search the head rides the body axis
+    // (owner decision, W10 P1): a real airframe-mounted, non-stabilised
+    // seeker's gimbal is body-referenced and sits caged on boresight with no
+    // track — it does not hold the launch direction inertially while the body
+    // turns away from it (gravity over a long search, or a launch at angle of
+    // attack). W10b's search scan is boresight + a scan pattern, added here.
+    // At acquisition the axis slews from boresight onto the target within
+    // track_rate_limit and the gimbal clamp below, with no one-update snap.
+    // In Track it is the held axis, normalised; a zero axis means "never set"
+    // (a MunitionSeeker built by hand, or a spawn older than W10) and falls
+    // back to the body axis. With no body axis either (at rest), there is
+    // nowhere to point: skip the update.
+    //
+    // W-B (owner ruling, W10 P1): `body_axis()` is the *flight path* — the
+    // velocity direction, offset by angle of attack only while turning — so
+    // this Search boresight is flight-path-based, not the launching jet's nose
+    // attitude. That is the realistic reference: a fin-stabilised missile
+    // weathervanes its nose into the relative wind and a body-mounted seeker
+    // follows the airframe, so a sustained nose-referenced boresight (one that
+    // ignored the missile's own flight path) would be less realistic. Accepted
+    // consequence: at a high launch angle of attack (0.134 rad trimmed at
+    // 200 KTAS against KESTREL's 0.05 rad FOV half-angle) a target on the nose
+    // but not along the flight path can sit outside the cone. That is a real
+    // launch-geometry constraint (launch with the flight path on or leading the
+    // target), not a defect: do NOT re-reference the boresight to the nose to
+    // "fix" it. A weapon meant to tolerate high-AoA launches gets a wider FOV
+    // in its data (P2/W10b), not a different boresight.
+    sim::Vec3 head{};
+    if (sk.state == seeker_state::kSearch) {
+        head = body;
+    } else {
+        head = sk.axis;
+        const double head_norm = sim::norm(head);
+        if (head_norm < kMinLos) {
+            head = body;
+        } else if (head_norm != 1.0) {
+            head = head * (1.0 / head_norm);
+        }
+    }
+    if (sim::norm(head) <= kMinLos) {
+        return;  // at rest with no axis: nothing to point
+    }
+
+    const std::uint8_t mask = def.seeker.target_categories;
+    const double fov = def.seeker.field_of_view;
+    const double sensitivity = def.seeker.ir.sensitivity;
+    const sim::Entity launcher = b.launcher.valid() ? ecs.find(b.launcher) : sim::Entity{};
+
+    // Plan step 3, Track: keep the current target while it stays lockable and
+    // in view; never switch to another source while tracking. The target is
+    // looked up in the step's candidate list (the snapshot the Search loop
+    // walks): an entity the list does not hold — gone, or without
+    // Signature/Kinematics — has no signal to hold, and kSignal is the
+    // closest of the three causes. The gates are the shared evaluate in its
+    // Track order — the recorded loss-cause order (see evaluate_candidate).
+    bool keep = false;
+    sim::Vec3 want{};     // unit, munition -> target
+    double signal = 0.0;  // the target's signal, for telemetry
+    if (sk.state == seeker_state::kTrack && sk.target.valid()) {
+        const Candidate* tc = nullptr;
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            if (candidates[i].id == sk.target) {
+                tc = &candidates[i];
+                break;
+            }
+        }
+        if (tc == nullptr) {
+            lose(sk, loss_cause::kSignal, now);
+            return;
+        }
+        const Evaluation ev =
+            evaluate_candidate(*tc, origin, head, fov, sensitivity, env, /*want_cause=*/true);
+        if (ev.result == gate::kFov) {
+            lose(sk, loss_cause::kFov, now);
+            return;
+        }
+        if (ev.result == gate::kMasked) {
+            lose(sk, loss_cause::kMasked, now);
+            return;
+        }
+        if (ev.result != gate::kOk) {  // co-located, or not lockable (kOk cannot reach here)
+            lose(sk, loss_cause::kSignal, now);
+            return;
+        }
+        want = ev.dir;
+        signal = ev.signal;
+        keep = true;
+    }
+
+    if (!keep) {
+        // Plan step 3, Search: the strongest lockable candidate, inside the
+        // field of view around the head, with line of sight. Ties keep the
+        // first in the ECS's storage order (strict >), so the pick is
+        // deterministic. The category mask, the launcher and the munition
+        // itself are excluded here (plan step 1); the self is at the munition's
+        // own position (range 0, degenerate) and excluded by entity anyway.
+        // The four gates are the shared evaluate, in the Search order: the
+        // cheap gates first, the terrain raycast last (review 115 W-A).
+        bool found = false;
+        double best_signal = 0.0;
+        std::size_t best = 0;
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            const Candidate& c = candidates[i];
+            if (c.entity == e) {
+                continue;  // the munition itself
+            }
+            if (!launcher.is_null() && c.entity == launcher) {
+                continue;  // the launcher
+            }
+            // The category mask (KESTREL: Air only). A category outside the
+            // mask's bits never matches.
+            if (c.sig.category >= 8 ||
+                (mask & static_cast<std::uint8_t>(1u << c.sig.category)) == 0) {
+                continue;
+            }
+            const Evaluation ev =
+                evaluate_candidate(c, origin, head, fov, sensitivity, env, /*want_cause=*/false);
+            if (ev.result == gate::kOk && (!found || ev.signal > best_signal)) {
+                found = true;
+                best_signal = ev.signal;
+                best = i;
+            }
+        }
+        if (!found) {
+            hold_search(sk, head, sensitivity);
+            return;
+        }
+        const Candidate& c = candidates[best];
+        const sim::Vec3 rel = c.pos - origin;
+        const double range = sim::norm(rel);
+        want = rel * (1.0 / range);
+        signal = best_signal;
+        // Search -> Track, immediately (plan step 3). The timer contract: the
+        // tick of the change. The loss cause clears with the entry: it is
+        // kNone while the seeker holds a track (guidance.hpp), and W10b's
+        // Memory -> Track re-acquisition must clear it there too.
+        sk.state = seeker_state::kTrack;
+        sk.state_since_tick = static_cast<std::uint32_t>(now);
+        sk.loss_cause = loss_cause::kNone;
+        sk.target = c.id;
+    }
+
+    // Plan step 4: turn the axis toward the target at no more than
+    // track_rate_limit (rad/s scaled by the 100 Hz dt); stop at gimbal_limit
+    // from the body axis.
+    sim::Vec3 axis = rotate_toward(head, want, def.seeker.track_rate_limit * dt);
+    if (body_norm > kMinLos) {
+        axis = clamp_gimbal(axis, body, def.seeker.gimbal_limit);
+    }
+
+    // Plan step 5: the output. los_rate is the axis's actual change per
+    // update — after the gimbal clamp, which can only reduce the turn — with
+    // no filter (track_tau is a W10b factor). A passive IR seeker does not
+    // range: range 0, closing -1 (unknown); the target distance was used for
+    // the signal formula only and is never reported as a measurement.
+    double ac = sim::dot(head, axis);
+    ac = ac < -1.0 ? -1.0 : (ac > 1.0 ? 1.0 : ac);
+    const double angle = core::dm::acos(ac);
+    sim::Vec3 los_rate{};
+    if (angle > kMinLos) {
+        const sim::Vec3 n = sim::cross(head, axis);
+        const double nn = sim::norm(n);
+        if (nn > kMinLos) {
+            los_rate = n * (angle / (dt * nn));
+        }
+    }
+    sk.axis = axis;
+    sk.los = axis;
+    sk.los_rate = los_rate;
+    sk.range = 0.0;
+    sk.closing = -1.0;
+    sk.signal = signal;
+    sk.threshold = sensitivity;
+    // Track noise (W09 C2): the shared helper on the track just written, from
+    // the munition's saved stream (DR-02). A no-op while track_noise is 0.
+    apply_track_noise(def.guidance, sk, b.rng);
+}
+
+}  // namespace
+
+SeekerSystem::SeekerSystem(sim::World& world, const world::Environment& env,
+                           const WeaponLibrary& library)
+    : env_(env), library_(library) {
+    register_components(world.ecs());
+    world.add_system(sim::RateGroup::Systems, "weapons.seekers", [this](sim::World& w) {
+        VIPER_PROFILE_ZONE("weapons.seekers");
+        step(w);
+    });
+}
+
+void SeekerSystem::step(sim::World& world) {
+    // The Systems group's period: the seekers update at 100 Hz; guidance
+    // holds the values between updates (zero-order hold).
+    const double dt =
+        static_cast<double>(sim::divisor(sim::RateGroup::Systems)) * sim::kTickSeconds;
+    const sim::Tick now = world.tick();
+    sim::Ecs& ecs = world.ecs();
+
+    // First pass: the rounds whose seeker updates this step, in the ECS's
+    // deterministic storage order. Collecting them before the candidate
+    // snapshot means a world with no infrared round in flight — most of the
+    // game's runtime — never pays for the snapshot (review M6). The Round
+    // references stay valid for the processing pass: nothing creates or
+    // destroys entities between the two passes (step_one writes components
+    // only), so the chunk storage does not move.
+    struct Round {
+        sim::Entity entity{};
+        MunitionBody* body = nullptr;
+        MunitionSeeker* seeker = nullptr;
+        const WeaponDefinition* def = nullptr;
+    };
+    std::vector<Round> rounds;
+    ecs.each<MunitionBody, MunitionSeeker>([&](sim::Entity e, MunitionBody& b, MunitionSeeker& sk) {
+        if (b.phase == phase::kDead || b.phase == phase::kAttached) {
+            return;
+        }
+        // Throws for a type the library lacks (see the class comment).
+        const WeaponDefinition& def = library_[b.type];
+        // W10 implements the infrared seeker only; the other kinds are
+        // W13's (radar, anti-radiation, laser) and W16's. A definition
+        // with SeekerKind::None keeps its MunitionSeeker for the
+        // test-side truth seeker, which is gated the same way.
+        if (def.seeker.kind != SeekerKind::Infrared) {
+            return;
+        }
+        // Off is terminal in W10 (loss for good, no Memory): nothing more
+        // to do. Memory is never entered by this model; a round that
+        // carries one (a snapshot, a manual write) is left to guidance's
+        // memory timer.
+        if (sk.state == seeker_state::kOff || sk.state == seeker_state::kMemory) {
+            return;
+        }
+        rounds.push_back(Round{e, &b, &sk, &def});
+    });
+    if (rounds.empty()) {
+        return;
+    }
+
+    // The candidate snapshot (plan step 1): every entity with Signature and
+    // Kinematics, in the ECS's deterministic storage order. Taken before any
+    // round is processed; the copies are valid for the whole step whatever
+    // the ECS does with its chunks afterwards (see Candidate).
+    std::vector<Candidate> candidates;
+    ecs.each_chunk<world::Signature, world::Kinematics>([&](std::uint32_t n, const sim::Entity* es,
+                                                            const world::Signature* sigs,
+                                                            const world::Kinematics* kins) {
+        for (std::uint32_t i = 0; i < n; ++i) {
+            candidates.push_back(
+                Candidate{es[i], ecs.sim_id(es[i]), kins[i].ecef, kins[i].attitude, sigs[i]});
+        }
+    });
+
+    for (const Round& r : rounds) {
+        step_one(ecs, env_, r.entity, *r.body, *r.seeker, *r.def, candidates, now, dt);
+    }
+}
+
+}  // namespace viper::weapons

@@ -178,6 +178,17 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
             sk.intended = launch.target;
         }
         sk.state_since_tick = static_cast<std::uint32_t>(world.tick());
+        // Boresight at launch (W10): the head starts along the jet's nose —
+        // the launch attitude's body x — so the field of view opens where the
+        // round will fly. Spawn is the place (worker decision, W10 P1 — no
+        // owner decision pending): the
+        // component is well defined from the spawn tick (a snapshot or a test
+        // reads a unit axis before the first seeker update, up to four ticks
+        // later), and the launch state belongs with the rest of the launch
+        // state. The W09 design review noted spawn left `axis` at zero; the
+        // basic IR seeker (weapons.seekers) reads it now, and falls back to
+        // the body axis when it is zero.
+        sk.axis = sim::rotate(launch.attitude, {1.0, 0.0, 0.0});
     }
 
     world::Kinematics& kin = ecs.get<world::Kinematics>(e);

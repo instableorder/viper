@@ -419,21 +419,21 @@ VIPER_TEST("munition: coasting drag is higher than burning drag at the same Mach
     CHECK(std::abs(coasting - qbar * 0.013 * (0.45 + (1.0 - 0.9) / (1.2 - 0.9) * 0.2)) < 1e-6);
     CHECK(coasting > burning);
 
-    // Recovery drag: the shipped kestrel (gain 1, time 1 s, burn 5 s, 70 kg
+    // Recovery drag: the shipped kestrel (gain 2, time 1 s, burn 5 s, 70 kg
     // after burnout) multiplies Cd0 by 1 + gain*clamp((age-5)/1, 0, 1):
-    // 1 at burnout, 1.5 half a second later, 2 from 1 s on.
-    //   base 476.4 N -> 476.4 (age 5), 714.6 (5.5), 952.8 (6, 7).
+    // 1 at burnout, 2 half a second later, 3 from 1 s on.
+    //   base 476.4 N -> 476.4 (age 5), 952.8 (5.5), 1429.2 (6, 7).
     const wp::WeaponDefinition& kes = kestrel();
     const double base = qbar * 0.013 * (0.45 + (1.0 - 0.9) / (1.2 - 0.9) * 0.2);
     CHECK(std::abs(base - 476.4) < 0.05);
     CHECK(std::abs(coast_decel(kes, 5.0, 70.0) - base) < 1e-6);
-    CHECK(std::abs(coast_decel(kes, 5.5, 70.0) - 1.5 * base) < 1e-6);
-    CHECK(std::abs(coast_decel(kes, 6.0, 70.0) - 2.0 * base) < 1e-6);
-    CHECK(std::abs(coast_decel(kes, 7.0, 70.0) - 2.0 * base) < 1e-6);
+    CHECK(std::abs(coast_decel(kes, 5.5, 70.0) - 2.0 * base) < 1e-6);
+    CHECK(std::abs(coast_decel(kes, 6.0, 70.0) - 3.0 * base) < 1e-6);
+    CHECK(std::abs(coast_decel(kes, 7.0, 70.0) - 3.0 * base) < 1e-6);
     // A zero ramp time means the full gain at once.
     wp::WeaponDefinition instant = kestrel();
     instant.airframe.recovery_drag_time = 0.0;
-    CHECK(std::abs(coast_decel(instant, 5.0, 70.0) - 2.0 * base) < 1e-6);
+    CHECK(std::abs(coast_decel(instant, 5.0, 70.0) - 3.0 * base) < 1e-6);
 }
 
 // 8. The autopilot output reaches 63% of a step command after autopilot_tau.
@@ -930,7 +930,7 @@ VIPER_TEST("munition system: end reason Slow below min_speed after burnout, not 
     CHECK(w.body(id).s.age < 25.0);
 
     // A burning round below min_speed is not slow: the kestrel launched at
-    // rest-ish speed (100 m/s) with min_speed 150 accelerates through it.
+    // rest-ish speed (100 m/s) with min_speed 200 accelerates through it.
     MunWorld k(library());
     const sim::SimId kid = k.spawn(type_of(library(), "kestrel"), 6000.0, k.site.ned.east, 100.0);
     k.run(3.0);
