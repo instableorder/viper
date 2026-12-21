@@ -64,7 +64,10 @@ MunitionSeeker ideal_track(const sim::Vec3& rel, const sim::Vec3& munition_veloc
 // ~8 % over 60 s at dt = 0.02, 8x less at 0.0025), so the target's course —
 // and the predicted miss — was a function of the step. The turn ends at
 // turn_until seconds of flight (0: the target turns for the whole flight),
-// so "turns away then runs" (the plan's r_no_escape target) is one field.
+// so "turns away then runs" (the plan's r_no_escape target) is one field;
+// the last turning step rotates by the time remaining to turn_until rather
+// than the full step, so the turn's total rotation is dt-independent
+// (review N2, below).
 // The turn rate is evaluated at the step's start speed. The constant
 // acceleration is added separately, semi-implicit like step_body (velocity
 // first, then position with the new velocity); the position then runs
@@ -81,11 +84,22 @@ void step_target(FlyoutTarget& t, double dt, double age) noexcept {
         if (speed > kMinSpeed && axis > kMinAxis) {
             // Rotate about the unit axis k at omega = turn_g * g0 / speed:
             // v' = v*cos(theta) + (k x v)*sin(theta) + k*(k . v)*(1 - cos),
-            // theta = omega * dt, the same direction the Euler turn term had
-            // (d v/dt = omega*k x v). The speed is preserved exactly: a
-            // rotation, not a force.
+            // theta = omega * window, the same direction the Euler turn term
+            // had (d v/dt = omega*k x v). The speed is preserved exactly: a
+            // rotation, not a force. The window is dt — except on the last
+            // turning step, where it is the time remaining to turn_until, so
+            // the total rotation over the turn is omega * turn_until
+            // regardless of dt (review N2): rotating the full dt on every
+            // step ran the turn one step long at a coarse dt (turn_until 5.0
+            // is 251 steps / 5.02 s at dt = 0.02 against exactly 5.0 s at
+            // 0.0025 — ~35 m of target position after a 20 s run-out at 9 g),
+            // the same kind of dt-dependence the rotation model replaced. The
+            // turning guard above already ensures age < turn_until, so
+            // remaining > 0; both are pure comparisons (DR-02), not std::min.
             const sim::Vec3 k = t.turn_axis * (1.0 / axis);
-            const double theta = (t.turn_g * fm::kG0 / speed) * dt;
+            const double remaining = t.turn_until <= 0.0 ? dt : t.turn_until - age;
+            const double window = dt < remaining ? dt : remaining;
+            const double theta = (t.turn_g * fm::kG0 / speed) * window;
             const double c = core::dm::cos(theta);
             const double s = core::dm::sin(theta);
             const sim::Vec3 kv = k * sim::dot(k, v);
