@@ -14,6 +14,7 @@
 #include <viper/weapons/guidance.hpp>
 #include <viper/world/environment.hpp>
 
+#include <cmath>
 #include <limits>
 
 namespace viper::weapons {
@@ -227,6 +228,13 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
     // ran out of steps before any of them (the flight was cut short).
     sim::Vec3 prev_ecef = s.ecef;
     std::uint8_t end = end_reason::kSteps;
+    // The ground-crossing fraction along the final step's segment (reviews
+    // W3/N4/N6), set on the step that ends the flight on ground contact: the
+    // linear interpolation of the height estimate between the last two
+    // samples. NaN when there is no crossing between them (a flight that
+    // started or sat below the surface): the end state stands, the closest
+    // approach is not clipped and the time of fall is the end-state age.
+    double crossing_frac = std::numeric_limits<double>::quiet_NaN();
 
     for (int step = 0; step < max_steps; ++step) {
         const sim::Vec3 down = env.down(s.ecef);
@@ -328,6 +336,34 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
             step_target(t, dt, age_on_entry);
         }
 
+        // The end, in the plan's order — the same three conditions
+        // MunitionSystem::step applies, so the predictor stops where the live
+        // round would have died (the ground, the flight-time limit, then too
+        // slow after burnout). A flight that reaches none of them ran out of
+        // steps: `end` stays kSteps (review S5). The ground test is read here
+        // (before the closest-approach record below) because a ground-ending
+        // step clips its segment at the crossing (review N4); the phase the
+        // ground test needs (coasting_on_entry) is read on step entry above.
+        // The end-state height is read once: it decides the ground end and
+        // feeds the crossing fraction below.
+        const double h_end = env.height_above_ground(s.ecef);
+        const bool below = h_end < 0.0;
+        if (below) {
+            // The crossing fraction along this step's segment: the same
+            // linear interpolation the impact point uses (owner ruling W3).
+            // h0 < 0: the flight started (or sat) below the surface — there
+            // is no crossing between the last two samples and the end state
+            // stands (crossing_frac stays NaN).
+            const double h0 = env.height_above_ground(prev_ecef);
+            if (h0 >= 0.0) {
+                // The denominator is strictly positive (h0 >= 0 > h_end); the
+                // floor is the convention, and it only bites on a degenerate
+                // pair.
+                const double denom = h0 - h_end;
+                crossing_frac = denom > 0.0 ? h0 / denom : 0.0;
+            }
+        }
+
         // The closest approach: the per-step SEGMENT minimum, not the sample
         // at the step end. A converged pursuit passes through the target
         // within a step, so a step-end sample lands anywhere in
@@ -344,12 +380,31 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
         // the closest point — ~0 at a true minimum (the relative segment is
         // perpendicular to the relative velocity there), and the honest
         // closing/opening rate when the minimum lies at a segment end.
+        //
+        // Review N4: on a step that ends on ground contact the segment is
+        // CLIPPED at the crossing — the round is dead below the surface, and
+        // a minimum taken over the sub-ground part could be up to a step's
+        // travel better than the geometry the round achieved before impact
+        // (for a target on or near the ground, the recorded miss could
+        // under-report by that much). Air-target flights never end on the
+        // ground and are unchanged; a flight with no crossing to interpolate
+        // (it started below the surface) keeps the whole segment, as the
+        // impact point does. The clip scales the recorded time with the
+        // segment: ca.t is a fraction of the segment handed to
+        // closest_approach, so on a clipped step the recorded time is the
+        // age base plus ca.t * crossing_frac * dt — the time at the crossing
+        // when the minimum lies at the clipped end, not the end-state age.
         if (guided) {
-            const sim::Vec3 rel_after = t.ecef - s.ecef;
+            sim::Vec3 rel_after = t.ecef - s.ecef;
+            double clip = 1.0;
+            if (below && !std::isnan(crossing_frac)) {
+                rel_after = rel_before + (rel_after - rel_before) * crossing_frac;
+                clip = crossing_frac;
+            }
             const Approach ca = closest_approach(rel_before, rel_after);
             if (ca.distance < out.miss) {
                 out.miss = ca.distance;
-                out.time = age_on_entry + ca.t * dt;
+                out.time = age_on_entry + ca.t * clip * dt;
                 out.speed = s.speed;
                 out.mach = s.mach;
                 out.g_available = s.g_available;
@@ -361,12 +416,6 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
             }
         }
 
-        // The end, in the plan's order — the same three conditions
-        // MunitionSystem::step applies, so the predictor stops where the live
-        // round would have died (the ground, the flight-time limit, then too
-        // slow after burnout). A flight that reaches none of them ran out of
-        // steps: `end` stays kSteps (review S5).
-        const bool below = env.height_above_ground(s.ecef) < 0.0;
         if (below) {
             end = end_reason::kGround;
             break;
@@ -395,18 +444,13 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
     // segment back to the surface). Airborne terminations (timeout, slow,
     // steps) keep the end state: there is no crossing to interpolate.
     if (end == end_reason::kGround) {
-        const double h0 = env.height_above_ground(prev_ecef);
-        const double h1 = env.height_above_ground(s.ecef);
-        if (h0 >= 0.0) {
-            // The fraction along prev..end where the height estimate crosses
-            // zero. The denominator is strictly positive (h0 >= 0 > h1); the
-            // floor is the convention, and it only bites on a degenerate pair.
-            const double denom = h0 - h1;
-            const double frac = denom > 0.0 ? h0 / denom : 0.0;
-            out.impact_ecef = prev_ecef + (s.ecef - prev_ecef) * frac;
+        // The crossing fraction was computed on the ending step (above), the
+        // same linear interpolation the closest-approach clip uses (review
+        // N4); NaN there means no crossing between the last two samples (the
+        // flight started or sat below the surface) and the end state stands.
+        if (!std::isnan(crossing_frac)) {
+            out.impact_ecef = prev_ecef + (s.ecef - prev_ecef) * crossing_frac;
         }
-        // h0 < 0: the flight started (or sat) below the surface — there is no
-        // crossing between the last two samples; the end state stands.
     }
     if (guided) {
         // reaches — the plan's full definition: closest approach within the

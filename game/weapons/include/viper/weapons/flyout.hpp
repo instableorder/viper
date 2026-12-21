@@ -170,7 +170,15 @@ struct FlyoutTarget {
 // step end: a converged pursuit passes through the target within a step, so
 // a step-end sample would land anywhere in [0, v_rel*dt/2] of it — larger
 // than the fuze radius for the shipped weapons at the predictor's own default
-// dt, and a direct hit would report reaches == false on step phase alone.
+// dt, and a direct hit would report reaches == false on step phase alone. On
+// a step that ends on ground contact the segment is clipped at the surface
+// crossing (review N4): the round is dead below the surface, and a minimum
+// taken over the sub-ground part could be up to a step's travel better than
+// the geometry the round achieved before impact — for a target on or near the
+// ground the recorded miss would under-report by that much. The clip uses the
+// same interpolated crossing as impact_ecef (owner ruling W3), and scales the
+// recorded time with it, so miss, time and impact point stay consistent; air-
+// target flights never end on the ground and are unchanged.
 // (speed, mach and g_available follow step_body's as-of-step-start
 // convention; time is the minimum's time within its step; closing is the
 // range rate at the minimum — ~0 at a true one, and 0 when the round is on

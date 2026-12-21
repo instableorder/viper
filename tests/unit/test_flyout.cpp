@@ -560,6 +560,61 @@ VIPER_TEST(
     CHECK(rh.time > 0.0 && rh.time < 30.0);  // the head-on intercept is the sooner one
 }
 
+VIPER_TEST("fly-out: a ground-ending flight's miss is clipped at the crossing (review N4)") {
+    // Review N4: the per-step closest approach is the segment minimum over
+    // the WHOLE final relative segment — including the part below the
+    // surface. For a round that ends on ground contact the sub-ground part
+    // can hold the minimum (the round is still closing on the target at
+    // impact), so the unclipped minimum would report a miss better than the
+    // geometry the round achieved before impact — up to a step's travel. The
+    // fix clips the segment at the ground crossing (the same interpolated
+    // crossing the impact point uses, owner ruling W3), so the recorded
+    // miss and time correspond to the crossing, not the sub-ground end state.
+    // Air-target flights never end on the ground and are unchanged.
+    //
+    // The geometry: a guided round whose guidance never unlocks (unlock_time
+    // far past the flight) flies ballistically — a guided kind records the
+    // closest approach, but with no command it is a pure trajectory. Launched
+    // from 1000 m at 300 m/s at a stationary target ON THE GROUND 4000 m out
+    // — beyond the round's ballistic reach — it falls short and ends on ground
+    // contact still closing on the target, so its closest approach above
+    // ground is the crossing itself. Measured: the round lands 482.64 m from
+    // the target; the sub-ground sliver of the final step would report
+    // 481.64 m — 1.0 m better, about a step's travel at the cue step. The
+    // clip reports the crossing distance, 482.64 m.
+    //
+    // The assertion pins the recorded miss is not better than the crossing
+    // distance (the pre-crossing geometry's closest point for this
+    // closing-at-impact geometry). Drop the clip and the recorded miss is
+    // 481.64 m — below the crossing distance — and this fails. The recorded
+    // time is the crossing time too (the clip scales it with the segment),
+    // so the miss, the time and the impact point stay consistent.
+    const Fixture f("w07_n4", {{"@guidance", "pronav"}, {"unlock_time", "100000"}}, {},
+                    "test_round");
+    const std::uint16_t type = type_of(*f.lib, "w07_n4");
+    const wp::WeaponDefinition& def = (*f.lib)[type];
+    Site site;
+    const wd::Environment env;
+    const wp::LaunchState ls = launch_at(site, 1000.0, site.ned.east, 300.0);
+    wp::FlyoutTarget tgt;
+    tgt.ecef = site.at(0.0) + site.ned.east * 4000.0;  // stationary, on the ground
+
+    const wp::FlyoutResult r = wp::fly_out(def, env, ls, tgt, 0.02, 8000);
+    CHECK(r.end == wp::end_reason::kGround);  // it ended on ground contact
+    const double crossing = sim::norm(r.impact_ecef - tgt.ecef);
+    // The recorded miss is the closest approach over the ABOVE-GROUND path:
+    // for this closing-at-impact geometry that is the crossing itself, so the
+    // miss is the crossing distance — never better than it (the N4 clip).
+    CHECK(r.miss >= crossing - 1e-6);  // measured: miss == crossing (482.64 m)
+    CHECK(r.miss > 100.0);             // it fell well short: not a near-hit
+    CHECK(!r.reaches);                 // far outside the fuze radius
+    // The crossing is at the surface (W3), and the recorded time is the
+    // crossing time — the ballistic flight time, identical whatever the
+    // target's range (the round is at impact_ecef at r.time).
+    CHECK(std::abs(env.height_above_ground(r.impact_ecef)) < 1.0);
+    CHECK(r.time > 14.0 && r.time < 16.0);
+}
+
 VIPER_TEST("fly-out: a turning target's course is dt-independent (the rotation turn model)") {
     // Owner ruling W2 / review W2: the target turn is a ROTATION of the
     // velocity vector (step_target), so the target's speed is preserved
