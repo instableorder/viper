@@ -1,5 +1,6 @@
 #include <viper/core/hash.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/weapons/fuze.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/library.hpp>
 #include <viper/weapons/munition.hpp>
@@ -203,6 +204,7 @@ void register_components(sim::Ecs& ecs) {
     ecs.register_component<MunitionBody>();
     ecs.register_component<MunitionGuidance>();
     ecs.register_component<MunitionSeeker>();
+    ecs.register_component<MunitionFuze>();
 }
 
 sim::Entity ensure_weapons_data(sim::Ecs& ecs, const WeaponLibrary& library) {

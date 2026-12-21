@@ -6,6 +6,7 @@
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/sim/tick.hpp>
+#include <viper/weapons/fuze.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/world/components.hpp>
@@ -128,7 +129,8 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
     // radar weapon launched with no designation still has a seeker a real
     // seeker system can write to (W13). One create, outside any ECS
     // iteration.
-    sim::ComponentMask mask = sim::mask_of<MunitionBody, world::Kinematics, world::Signature>();
+    sim::ComponentMask mask =
+        sim::mask_of<MunitionBody, MunitionFuze, world::Kinematics, world::Signature>();
     if (def.guidance.kind != GuidanceKind::None) {
         mask |= sim::component_bit<MunitionGuidance>();
     }
@@ -146,6 +148,8 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
     b.launcher = launch.launcher;
     b.side = launch.side;
     b.rng = world.make_stream(ecs.sim_id(e).value, world::rng::kPurposeMunition);
+    // The fuze measures arm_distance from the release point (W11).
+    ecs.get<MunitionFuze>(e).launch_point = launch.ecef;
 
     // The midcourse drift direction is drawn HERE, at spawn (owner decision,
     // W09 P3): track noise now shares this stream (drawn at every seeker
