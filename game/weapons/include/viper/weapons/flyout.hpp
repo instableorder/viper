@@ -267,6 +267,15 @@ struct FlyoutResult {
 // a fabricated bracket edge; a zone carrying a NaN boundary is degenerate and
 // bounds no effective shot. The bracket probes that detect this are fixed
 // fly_outs, so the zone stays deterministic (DR-02).
+//
+// Cost (S8, considered and set aside): a fixed 42 fly_outs per call for a
+// weapon whose brackets all straddle — three boundaries, each two bracket-
+// endpoint probes plus twelve bisection halvings. The fly-outs reach out to the
+// far bracket bounds and run long, and they dominate. Stopping a guided flight
+// once its closest approach is past would cut those steps, but it would change
+// how a guided flight ends — its end reason and its impact point — for every
+// guided caller, so fly_out's termination is left alone and the cost is
+// documented here instead; the zone stays the deterministic function it is.
 struct LaunchZone {
     double r_min = 0.0;        // m, the fuze-arming floor
     double r_no_escape = 0.0;  // m, the evading-target ceiling
