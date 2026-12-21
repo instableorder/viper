@@ -12,7 +12,8 @@ CI (the plan says so), and it adds no dependency that can break a build.
 reach), r_no_escape_m (the evading-target reach) or r_min_m (the fuze floor). A
 NaN boundary — "no boundary within the search range", the straddle guard's
 honest answer for a round with no finite reach — plots as a gap in the line,
-never as zero.
+never as zero. A missing or empty cell (a partial, hand-edited CSV) plots as
+a gap too, never a crash.
 
 If the CSV sweeps more than one (shooter speed, target speed) pair, "one line
 per altitude" is ambiguous across pairs, so the script writes one chart per
@@ -70,6 +71,18 @@ def cell(rows, aspect, alt, field):
     return None
 
 
+def to_float(value):
+    """A CSV cell as a float. A missing (None), empty or unparseable cell is
+    NaN — a gap in the chart, like a NaN boundary — never a crash: the plot
+    path stays as tolerant of a partial CSV as the table path."""
+    if value is None:
+        return float("nan")
+    try:
+        return float(value)
+    except ValueError:
+        return float("nan")
+
+
 def print_table(rows, aspects, alts, field):
     """The dependency-free fallback: the table the chart would have drawn."""
     width = max(10, len(field) + 2)
@@ -98,8 +111,8 @@ def plot(rows, pairs, aspects, alts, field, out_dir, base):
                if r["shooter_speed_ms"] == shooter_speed and r["target_speed_ms"] == target_speed]
         fig, ax = plt.subplots(figsize=(8, 5))
         for alt in alts:
-            xs = [float(a) for a in aspects]
-            ys = [float(cell(sub, a, alt, field)) for a in aspects]  # NaN -> gaps
+            xs = [to_float(a) for a in aspects]
+            ys = [to_float(cell(sub, a, alt, field)) for a in aspects]  # missing/NaN -> gaps
             ax.plot(xs, ys, marker="o", label=f"alt {alt} m")
         ax.set_xlabel("target aspect (deg): 0 head-on, 90 beam, 180 tail-on")
         ax.set_ylabel(field.replace("_", " "))
