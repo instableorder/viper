@@ -1184,7 +1184,10 @@ bool derivable_reason(std::string_view word) {
     return word == "none" || word == "fuze" || word == "ground" || word == "timeout" ||
            word == "slow" || word == "energy" ||
            // W08 P4: the debug component's counters derive these.
-           word == "overload" || word == "fov" || word == "masked";
+           word == "overload" || word == "fov" || word == "masked" ||
+           // W08 final review: the engine derives the raw end names too; an
+           // expect naming one was getting a false "cannot derive" note.
+           word == "lost_target" || word == "dud" || word == "steps" || word == "unfinished";
 }
 
 // The miss reason, from state the sim already logs (the engine header's
