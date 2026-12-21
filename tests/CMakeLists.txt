@@ -216,6 +216,18 @@ if(Python3_FOUND)
   set_tests_properties(scenario_summary PROPERTIES TIMEOUT 3600)
 endif()
 
+# --- Reach-envelope sweep tool (W08 P2) ---------------------------------------
+# viper_wpn_sweep runs launch_zone over a grid of shooter altitude, shooter
+# speed, target aspect and target speed and prints the reach boundaries, the
+# time of flight and the end speed. The engine is weapons/sweep_engine.hpp; the
+# acceptance (the sweep of test_round matches direct fly_out calls) is the
+# unit test unit/test_sweep.cpp. tools/weapons/plot_sweep.py charts the CSV and
+# is a convenience, not part of CI.
+add_executable(viper_wpn_sweep weapons/sweep_tool.cpp)
+target_link_libraries(viper_wpn_sweep PRIVATE viper::weapons)
+target_compile_definitions(viper_wpn_sweep PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+viper_target(viper_wpn_sweep)
+
 # --- Flight-model validation against public anchors ----------------------------
 # One row per public number in fm/validation/anchors.csv. Known gaps are
 # reported and fail only when they grow (tests/fm/README.md).
