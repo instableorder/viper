@@ -36,7 +36,6 @@
 namespace {
 
 using viper::sweep::GridAxes;
-using viper::sweep::GridPoint;
 using viper::sweep::PointResult;
 namespace wp = viper::weapons;
 
