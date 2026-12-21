@@ -1,0 +1,14 @@
+# The same unguided engagement with the jet shooter: the real flight model,
+# spawned in the air trimmed at the scenario's altitude and speed, the round
+# released through spawn_munition with the launch state aimed at the target.
+# One seed: the verdict machinery, the jet path and the release geometry, not
+# a statistics run. The expect accepts what the logged state gives (energy or
+# ground), as in test_round_head_on.scn.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target  drone at bearing 090 from shooter 4nm 20000ft hdg 270 450kt side red
+target  script straight
+shoot   test_round at t=5.0 from shooter at target
+expect  miss reason energy|ground margin miss>30m

@@ -1,0 +1,121 @@
+# Weapons scenarios (W08 P1)
+
+A scenario is one engagement, written as text: who fires, from where, at what,
+when, and what the outcome should be. The runner
+(`tests/weapons/scenario_runner.cpp`, built as `viper_wpn_scenario`) builds a
+real `session::Session`, populates the shooter and targets, fires each shot
+through `spawn_munition`, runs the sim headless, and reports the per-shot
+outcome with the reason the logged state gives. CTest runs one test per
+`.scn` file in this directory (globbed by `tests/CMakeLists.txt`, so adding a
+scenario needs no CMake edit), the outcome-summary golden
+(`golden/summary.csv`), and the two deliberately wrong expects in `verdict/`
+(which must fail, naming their line).
+
+    ./build/linux-clang/tests/viper_wpn_scenario tests/weapons/scenarios/test_round_head_on.scn
+    ./build/linux-clang/tests/viper_wpn_scenario <file.scn> --verbose
+
+Exit codes: 0 verdict pass, 1 verdict fail (a wrong `expect`, or seeds that
+disagree), 2 the scenario does not parse or the run cannot be set up.
+
+## The format
+
+One statement per line, `#` starts a comment. Units are SI unless suffixed:
+lengths `m`/`km`/`ft`/`nm` (bare numbers are metres), speeds `m/s` or `kt`
+(bare numbers are m/s), angles degrees, times `s`. Sides are `blue`/`red`.
+
+    seed <N>                  the world seed (default 1)
+    seeds <N>                 run seeds 1..N; all must agree (1..10000)
+    ground flat <height>      a flat plane at the given height
+    ground theatre <name>     the baked theatre data/terrain/<name>
+    date <YYYY-MM-DDTHH:MM>Z  the epoch (minute resolution)
+    shooter jet|drone at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>
+                              one per scenario; `site` shooters are W15
+    target drone at bearing <deg> from shooter <dist> <alt> hdg <deg> <speed> side <blue|red>
+    target drone at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>
+    target script <leg> ; <leg> ; ...
+                              the last target's flight script (see below)
+    shoot <weapon> at t=<s> from shooter at target
+    shoot <weapon> at edge <frac> from shooter at target
+                              fire when t seconds have passed, or when the
+                              shooter-target range falls to frac * r_max
+    expect hit|miss [reason <a>|<b>|...] [margin miss<op><N>[,...]]
+                              one per shot, pairing in order; <op> is >, >=, <
+                              or <=
+
+`at edge` uses the weapon's launch-zone envelope at tick 0 (`wp::launch_zone`),
+not a prediction for this target; an unguided weapon has no finite r_max and
+the runner says so rather than guessing.
+
+### Legs
+
+A script is `;`-separated legs on the target drone:
+
+    straight                  fly the leg's heading
+    turn <n>g left|right      a coordinated bank of n g
+    for <Ns>                  ... for that long (else until its end condition)
+    until bearing <deg>       ... until the threat bears that wide (a munition
+    until range <dist>        ... is within that range of the drone)
+
+A leg without `for`/`until` flies until the script ends (the drone's default).
+`on range <dist>` before a turn clause is the same as `until range <dist>`.
+These are the runtime leg-end conditions the W08 drone extension added
+(`Drone::kVersion` 2); the physics is unchanged.
+
+## The verdict
+
+Per shot the runner reports `outcome` (hit/miss), `miss_distance` (the closest
+approach of the segment walk over the logged positions), `reason`,
+`speed_at_end` and `g_available_at_end` (at the closest approach),
+`lock_time` (ticks the seeker sat in Track, for guided weapons) and
+`target_speed_loss`. A shot is a **hit** when the target's Health is dead and
+this shot's burst is in the damage log; a drone that died on its own (crashed,
+flew out of fuel) is a miss.
+
+The reason is derived from state the sim already logs — never guessed:
+
+| reason    | means                                                       |
+|-----------|-------------------------------------------------------------|
+| `none`    | a hit: no miss to explain                                    |
+| `slow`    | the munition's own end condition: it went below min_speed    |
+| `energy`  | the range never fell (it never closed), or it was too slow at the closest approach (< 100 m/s, the runner's constant) |
+| `ground`  | it hit the ground (impact event, or the ground end condition) |
+| `timeout` | max_flight_time ran out in the air                           |
+| `fuze`    | it fuze-detonated in the air and the target survived         |
+
+Ends P1 does not classify (`lost_target`, `dud`, `steps`) are reported as
+themselves, not folded into a friendly word. An `expect` naming a reason P1
+cannot derive gets a note and the closest derivable reason; the verdict is
+still evaluated against what was derived.
+
+**Deferred (documented, not faked):** the per-tick debug component that would
+add the `overload` and `fov` reasons (guidance saturation, seeker field of
+view) is a later phase — see `docs/plans/W08-scenarios-and-telemetry.md`.
+`--acmi` and `--trace` are accepted and ignored until the telemetry phase.
+
+## Seeds
+
+`seeds N` runs seeds 1..N and requires every seed to agree: the same outcome,
+reason and miss distance per shot, and the same verdict. The sim is
+deterministic per build and platform, so disagreement means the scenario
+depends on something random the sim does not seed — which is the point of the
+check. `test_round_head_on.scn` is the acceptance case: an unguided round at a
+target that breaks away, identical across 16 seeds.
+
+## The golden
+
+`golden/summary.csv` is the outcome summary of every scenario in this
+directory (one row per scenario, seed and shot), compared byte-for-byte on the
+golden platform (recorded on Linux clang). GCC builds only check
+run-to-run repeatability (`--no-golden`), as for the fm and weapons traces.
+Record a new golden after an intended change:
+
+    python3 tools/ci/scenario_summary_check.py \
+        --run build/linux-clang/tests/viper_wpn_scenario \
+        --dir tests/weapons/scenarios \
+        --golden tests/weapons/scenarios/golden/summary.csv --record
+
+and commit the new file with the change that caused it. The `verdict/`
+directory holds scenarios that are wrong on purpose (a wrong `expect`, a wrong
+margin); every scenario here must pass, and those must fail naming their line
+(`tools/ci/scenario_verdict_check.py`). They are not globbed into the per-file
+tests on purpose.

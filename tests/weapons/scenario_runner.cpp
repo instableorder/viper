@@ -1,0 +1,1738 @@
+// The scenario runner (W08 P1): run one engagement from a text file and get
+// a verdict with reasons.
+//
+//   viper_wpn_scenario <file.scn> [--verbose]
+//   viper_wpn_scenario --summary <out.csv> --dir <dir> [--verbose]
+//
+// --acmi <file> and --trace <file> are accepted and ignored until the
+// telemetry phase (P2/P3): the runner says so on stderr rather than
+// pretending to write them.
+//
+// It builds a session::Session (the composition root the headless app uses),
+// populates the shooter and the target drones from the scenario, fires each
+// shot through the real weapons path (spawn_munition with a LaunchState built
+// from the shooter's state, aimed at the target — see "Aim" below), runs the
+// world headless to the end of the engagement and reports per shot: outcome
+// (hit/miss), miss_distance (the closest approach of the segment geometry,
+// weapons' closest_approach), reason, speed_at_end and g_available_at_end
+// (the munition's state at the closest approach), lock_time and
+// target_speed_loss. The `expect` lines state what the scenario asserts; the
+// runner fails (exit 1) naming the scenario line when an outcome, a reason or
+// a margin does not hold, or when the seeds disagree. Exit 2 is a parse or
+// setup error. --summary writes one CSV row per (scenario, seed, shot) for
+// the golden comparison (tools/ci/scenario_summary_check.py).
+//
+// The scenario format (tests/weapons/scenarios/README.md):
+//
+//   seed N                     the world seed of a single run (default 1)
+//   seeds N                    run seeds 1..N; all verdicts must agree
+//   ground flat <m>            flat ground at this height above the ellipsoid
+//   ground theatre <name>      fly over data/terrain/<name>
+//   date <YYYY-MM-DDTHH:MM>Z   the sim date at tick 0, UTC
+//   shooter jet|drone at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>
+//   target drone at bearing <deg> from shooter <dist> <alt> hdg <deg> <speed> side <blue|red>
+//   target drone at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>
+//   target script <leg> ; <leg> ; ...     the legs of the last target
+//   shoot <weapon> at t=<s> from shooter at target
+//   shoot <weapon> at edge <frac> from shooter at target
+//   expect <hit|miss> [reason <a>|<b>] [margin miss><N>[,...]]
+//
+// SI units unless a suffix says otherwise: lengths bare = m (m, km, ft, nm),
+// speeds bare = m/s (kt), durations bare = s ("30s" or "for 30s"). Angles are
+// always degrees — a heading in radians would be unreadable in a scenario
+// file, which is the one place the plan's "SI unless a suffix" rule yields to
+// its own example ("hdg 090"). `seeds N` supersedes `seed N`. `shoot ... at
+// target` aims at the most recently declared target; `expect` lines pair with
+// `shoot` lines in order (an expect with no shoot is a parse error; a shoot
+// with no expect is reported but not asserted). `site` shooters are W15: a
+// parse error here, named.
+//
+// Reasons come from state the sim already logs (P1 scope — the plan's
+// per-tick debug component, which would add `overload` and `fov`, is a later
+// phase; the runner does not build it):
+//
+//   hit      the target's Health is dead and the damage log holds a burst of
+//            this shot on this target (a drone that crashed on its own is a
+//            miss, not a hit)
+//   none     a hit: no miss to explain
+//   slow     the munition ended by kSlow (below its min_speed)
+//   energy   it never closed (the range never fell: the best closing rate
+//            over the flight was not positive) or it was too slow at the
+//            closest approach (under 100 m/s — the runner's constant,
+//            kTooSlowAtCaMs)
+//   ground   it hit the ground (a GroundImpact event, or the dynamics'
+//            kGround end)
+//   timeout  the dynamics' kTimeout end (max_flight_time)
+//   fuze     it burst in the air (kFuzed without a ground impact) and the
+//            target survived the burst
+//
+// An end reason P1 does not classify (kLostTarget, kDud, kSteps, a round
+// still flying at the tick cap) is reported under its raw name
+// (lost_target, dud, steps, unfinished) rather than guessed. An `expect`
+// naming a reason P1 cannot derive at all (overload, fov, notch, decoy,
+// support_lost, masked) is reported as such — the runner prints the closest
+// derivable reason it has and fails the reason check; it never fakes one.
+//
+// lock_time counts the ticks the munition's MunitionSeeker sat in Track
+// (the component holds no accumulated track time, and state_since_tick
+// resets on every change, so the runner counts; a round with no seeker
+// reports 0). target_speed_loss is the target's spawn speed minus its speed
+// at the tick the munition's flight ended — what the defence cost the
+// defender, including a crash (a crashed drone is stopped, so the loss is
+// the whole speed; read it with the outcome in mind).
+//
+// Aim: the scenario says the shot is "at target", so the release is aimed at
+// the target — launch attitude body x on the line of sight, roll as level as
+// it goes. That is what a designated release does (the F16 release path
+// refuses a seeker round with no designated target until W10b); the runner
+// builds the LaunchState itself because the scenario format carries no
+// stations, loadouts or designations. launch.target records the intended
+// target (MunitionSeeker::intended).
+//
+// Ordering note: the drone mover is a sim::Vehicles the runner adds after the
+// session, so in the Physics group the drones step after the fuze (and after
+// the munitions). The fuze recovers a candidate's start-of-tick position from
+// its end-of-tick one, so a drone it tests is a tick behind — under one tick
+// of travel, deterministic, and the reason the targets belong inside the
+// session before the fuze member (a later phase wires that; see the report).
+// Everything the runner reads is end-of-tick state, which is consistent.
+//
+// No wall clock: the runner runs the sim as fast as it goes and reports sim
+// time only (DR-02; the sim itself is deterministic per build and platform).
+#include <viper/core/dmath.hpp>
+#include <viper/core/log.hpp>
+#include <viper/flight/flight.hpp>
+#include <viper/session/session.hpp>
+#include <viper/sim/geo.hpp>
+#include <viper/sim/sun.hpp>
+#include <viper/sim/tick.hpp>
+#include <viper/sim/units.hpp>
+#include <viper/sim/vec.hpp>
+#include <viper/sim/vehicle.hpp>
+#include <viper/sim/world.hpp>
+#include <viper/targets/drone.hpp>
+#include <viper/terrain/service.hpp>
+#include <viper/terrain/theatre.hpp>
+#include <viper/weapons/flyout.hpp>
+#include <viper/weapons/fuze.hpp>
+#include <viper/weapons/guidance.hpp>
+#include <viper/weapons/library.hpp>
+#include <viper/weapons/munition.hpp>
+#include <viper/world/components.hpp>
+#include <viper/world/environment.hpp>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <exception>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+namespace sim = viper::sim;
+namespace session = viper::session;
+namespace tg = viper::targets;
+namespace wp = viper::weapons;
+namespace wd = viper::world;
+namespace dm = viper::core::dm;
+namespace flt = viper::flight;
+namespace ter = viper::terrain;
+
+// The runner's tick cap: an engagement ends when every munition is dead, but
+// a round that never ends (and a shot whose edge range is never reached) must
+// not run forever. 400 s covers every shipped weapon's max_flight_time with
+// room; a scenario that hits it is reported, not hidden.
+constexpr sim::Tick kTickCap = 400 * sim::kBaseRateHz;
+
+// The closest approach slower than this is "too slow to threaten" (the
+// energy reason). The runner's constant, documented in the header.
+constexpr double kTooSlowAtCaMs = 100.0;
+
+// Rotation with these body axes (ECEF unit vectors) as a quaternion: body x
+// forward, z down, y = cross(z, x) (the weapons_regression convention).
+sim::Quat quat_from_axes(const sim::Vec3& x, const sim::Vec3& y, const sim::Vec3& z) {
+    const double tr = x.x + y.y + z.z;
+    sim::Quat q;
+    if (tr > 0.0) {
+        const double s = std::sqrt(tr + 1.0) * 2.0;
+        q = {0.25 * s, (y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s};
+    } else if (x.x > y.y && x.x > z.z) {
+        const double s = std::sqrt(1.0 + x.x - y.y - z.z) * 2.0;
+        q = {(y.z - z.y) / s, 0.25 * s, (y.x + x.y) / s, (z.x + x.z) / s};
+    } else if (y.y > z.z) {
+        const double s = std::sqrt(1.0 + y.y - x.x - z.z) * 2.0;
+        q = {(z.x - x.z) / s, (y.x + x.y) / s, 0.25 * s, (z.y + y.z) / s};
+    } else {
+        const double s = std::sqrt(1.0 + z.z - x.x - y.y) * 2.0;
+        q = {(x.y - y.x) / s, (z.x + x.z) / s, (z.y + y.z) / s, 0.25 * s};
+    }
+    return sim::normalized(q);
+}
+
+// The attitude that points body x from `from` at `to`, roll as level as it
+// goes (z as near local down as it can be square to x).
+sim::Quat aim_attitude(const sim::Vec3& from, const sim::Vec3& to) {
+    const sim::Vec3 x = sim::normalized(to - from);
+    const sim::geo::Geodetic g = sim::geo::to_geodetic(from);
+    const sim::geo::NedFrame n = sim::geo::ned_frame(g.latitude, g.longitude);
+    sim::Vec3 z = n.down - x * sim::dot(n.down, x);
+    if (sim::norm(z) < 1e-6) {  // pointing straight up or down: any square axis
+        z = n.north - x * sim::dot(n.north, x);
+    }
+    z = sim::normalized(z);
+    return quat_from_axes(x, sim::cross(z, x), z);
+}
+
+// --- value parsing ----------------------------------------------------------
+
+bool parse_u64(std::string_view s, std::uint64_t& out) {
+    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
+    return ec == std::errc{} && ptr == s.data() + s.size();
+}
+
+bool parse_double(std::string_view s, double& out) {
+    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
+    return ec == std::errc{} && ptr == s.data() + s.size();
+}
+
+// A length: bare = m, or with an m, km, ft or nm suffix.
+bool parse_length(std::string_view s, double& metres) {
+    double v = 0.0;
+    if (s.ends_with("km") && s.size() > 2) {
+        return parse_double(s.substr(0, s.size() - 2), v) ? (metres = v * 1000.0, true) : false;
+    }
+    if (s.ends_with("nm") && s.size() > 2) {
+        return parse_double(s.substr(0, s.size() - 2), v)
+                   ? (metres = v * sim::kMetresPerNauticalMile, true)
+                   : false;
+    }
+    if (s.ends_with("ft") && s.size() > 2) {
+        return parse_double(s.substr(0, s.size() - 2), v) ? (metres = v * sim::kMetresPerFoot, true)
+                                                          : false;
+    }
+    if (s.ends_with('m') && s.size() > 1) {
+        return parse_double(s.substr(0, s.size() - 1), v) ? (metres = v, true) : false;
+    }
+    return parse_double(s, v) ? (metres = v, true) : false;
+}
+
+// A speed: bare = m/s, or kt.
+bool parse_speed(std::string_view s, double& ms) {
+    double v = 0.0;
+    if (s.ends_with("kt") && s.size() > 2) {
+        return parse_double(s.substr(0, s.size() - 2), v)
+                   ? (ms = v * sim::kMetresPerSecondPerKnot, true)
+                   : false;
+    }
+    return parse_double(s, v) ? (ms = v, true) : false;
+}
+
+// An angle: always degrees (the scenario file's convention), with an optional
+// "deg" suffix.
+bool parse_angle_deg(std::string_view s, double& deg) {
+    double v = 0.0;
+    if (s.ends_with("deg") && s.size() > 3) {
+        return parse_double(s.substr(0, s.size() - 3), v) ? (deg = v, true) : false;
+    }
+    return parse_double(s, v) ? (deg = v, true) : false;
+}
+
+// A duration: bare = s, or an "s" suffix.
+bool parse_seconds(std::string_view s, double& seconds) {
+    double v = 0.0;
+    if (s.ends_with('s') && s.size() > 1) {
+        return parse_double(s.substr(0, s.size() - 1), v) ? (seconds = v, true) : false;
+    }
+    return parse_double(s, v) ? (seconds = v, true) : false;
+}
+
+// blue = 0, red = 1. The sim has no side enum (Signature::side is a byte);
+// these are the scenario file's two names for it.
+bool parse_side(std::string_view s, std::uint8_t& side) {
+    if (s == "blue") {
+        side = 0;
+        return true;
+    }
+    if (s == "red") {
+        side = 1;
+        return true;
+    }
+    return false;
+}
+
+// --- the scenario model -------------------------------------------------------
+
+enum class ShooterKind { Jet, Drone };
+
+struct ShooterSpec {
+    int line = 0;
+    ShooterKind kind = ShooterKind::Drone;
+    double lat_deg = 0.0;
+    double lon_deg = 0.0;
+    double alt_m = 0.0;
+    double hdg_deg = 0.0;
+    double speed_ms = 0.0;
+    std::uint8_t side = 0;
+};
+
+struct TargetSpec {
+    int line = 0;
+    // Bearing placement relative to the shooter, or absolute coordinates.
+    bool by_bearing = false;
+    double bearing_deg = 0.0;  // true from the shooter
+    double dist_m = 0.0;       // true from the shooter
+    double lat_deg = 0.0;
+    double lon_deg = 0.0;
+    double alt_m = 0.0;
+    double hdg_deg = 0.0;
+    double speed_ms = 0.0;
+    std::uint8_t side = 0;
+    std::vector<tg::Leg> legs;  // the script line, empty until one lands
+    bool has_script = false;
+};
+
+struct ShotSpec {
+    int line = 0;
+    std::string weapon;
+    bool by_edge = false;
+    double t_s = 0.0;        // when !by_edge: the fire time
+    double edge_frac = 0.0;  // when by_edge: the fraction of r_max
+    std::size_t target = 0;  // the most recently declared target
+};
+
+struct MarginSpec {
+    bool greater = true;  // '>' (miss bigger than the bound) vs '<'
+    double value_m = 0.0;
+};
+
+struct ExpectSpec {
+    int line = 0;
+    bool outcome_hit = false;
+    std::vector<std::string> reasons;  // empty: any reason
+    std::vector<MarginSpec> margins;
+};
+
+struct Scenario {
+    std::filesystem::path path;
+    std::uint64_t seed = 1;
+    std::uint32_t seeds = 1;  // run seeds 1..seeds
+    bool flat = true;
+    double ground_m = 0.0;
+    std::string theatre;  // when !flat: data/terrain/<theatre>
+    std::optional<double> epoch_days;
+    ShooterSpec shooter;
+    bool have_shooter = false;
+    std::vector<TargetSpec> targets;
+    std::vector<ShotSpec> shots;
+    std::vector<ExpectSpec> expects;
+};
+
+// A parse failure: the message names the scenario line.
+struct ScenarioError {
+    int line = 0;
+    std::string message;
+};
+
+// Split on whitespace. `#` starts a comment (the scenario format's only
+// comment form) and is stripped before splitting.
+std::vector<std::string_view> tokenize(std::string_view line) {
+    std::vector<std::string_view> out;
+    const auto hash = line.find('#');
+    if (hash != std::string_view::npos) {
+        line = line.substr(0, hash);
+    }
+    std::size_t i = 0;
+    while (i < line.size()) {
+        while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) {
+            ++i;
+        }
+        const std::size_t start = i;
+        while (i < line.size() && line[i] != ' ' && line[i] != '\t') {
+            ++i;
+        }
+        if (i > start) {
+            out.push_back(line.substr(start, i - start));
+        }
+    }
+    return out;
+}
+
+std::string_view trim(std::string_view s) {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) {
+        s.remove_suffix(1);
+    }
+    return s;
+}
+
+// One leg of a target script. The forms (the plan's example is
+// "straight ; on range<4km turn 7g left 180 ; straight"):
+//
+//   straight [for Ns | Ns]
+//   turn <n>g <left|right> [until bearing <deg> | until range <dist>] [for Ns | Ns | <deg>]
+//   on range<<dist> <leg>        the kOnRangeBelow trigger, then a leg
+//
+// A bare number after a turn command is the until-bearing angle in degrees —
+// the plan's shorthand ("turn 7g left 180"); a duration needs the "s" suffix
+// or the "for" keyword. Scenario legs fly at the hold throttle (the
+// kThrottleHold sentinel): the scenario format names no throttles, and the
+// drone's hold is what a leg that does not name one should leave alone.
+std::optional<tg::Leg> parse_leg(std::string_view text, ScenarioError& err) {
+    // Glue-break: "<" and ">" only appear in "range<4km"-style clauses.
+    std::string spaced;
+    spaced.reserve(text.size() + 8);
+    for (char c : text) {
+        if (c == '<' || c == '>') {
+            spaced += ' ';
+            spaced += c;
+            spaced += ' ';
+        } else {
+            spaced += c;
+        }
+    }
+    std::vector<std::string_view> tok = tokenize(spaced);
+    // The tokens are views into `spaced`, which must outlive the parse.
+    tg::Leg leg;
+    leg.throttle = tg::Leg::kThrottleHold;
+    std::size_t i = 0;
+    if (i < tok.size() && tok[i] == "on") {
+        ++i;
+        if (i + 2 >= tok.size() || tok[i] != "range" || tok[i + 1] != "<") {
+            err.message =
+                "leg: only \"on range <dist>\" triggers exist in P1 (the threat "
+                "feed is W17)";
+            return std::nullopt;
+        }
+        double dist = 0.0;
+        if (!parse_length(tok[i + 2], dist) || dist <= 0.0) {
+            err.message = "leg: bad range \"" + std::string(tok[i + 2]) + "\"";
+            return std::nullopt;
+        }
+        leg.trigger = tg::trigger::kOnRangeBelow;
+        leg.trigger_value = static_cast<float>(dist);
+        i += 3;
+    }
+    if (i >= tok.size()) {
+        err.message = "leg: expected straight or turn";
+        return std::nullopt;
+    }
+    if (tok[i] == "straight") {
+        leg.n = 1.0F;
+        leg.bank = 0.0F;
+        ++i;
+    } else if (tok[i] == "turn") {
+        ++i;
+        if (i >= tok.size() || !tok[i].ends_with('g')) {
+            err.message = "leg: turn needs a load factor like \"7g\"";
+            return std::nullopt;
+        }
+        double n = 0.0;
+        if (!parse_double(tok[i].substr(0, tok[i].size() - 1), n) || n < 1.0) {
+            err.message = "leg: bad load factor \"" + std::string(tok[i]) + "\"";
+            return std::nullopt;
+        }
+        ++i;
+        if (i >= tok.size() || (tok[i] != "left" && tok[i] != "right")) {
+            err.message = "leg: turn needs left or right";
+            return std::nullopt;
+        }
+        const bool left = tok[i] == "left";
+        ++i;
+        leg.n = static_cast<float>(n);
+        // The coordinated bank for the load factor: acos(1/n), negative left.
+        leg.bank = static_cast<float>(left ? -dm::acos(1.0 / n) : dm::acos(1.0 / n));
+    } else {
+        err.message = "leg: expected straight or turn, got \"" + std::string(tok[i]) + "\"";
+        return std::nullopt;
+    }
+    // The clauses, in any order: "for Ns" (a duration), "until bearing" /
+    // "until range" (a runtime end), a bare "Ns" (a duration) and a bare
+    // number (the plan's until-bearing shorthand). The s suffix is what
+    // tells a duration from the shorthand.
+    bool have_duration = false;
+    while (i < tok.size()) {
+        if (tok[i] == "for") {
+            if (i + 1 >= tok.size()) {
+                err.message = "leg: \"for\" needs a duration";
+                return std::nullopt;
+            }
+            double secs = 0.0;
+            if (!parse_seconds(tok[i + 1], secs) || secs <= 0.0) {
+                err.message = "leg: bad duration \"" + std::string(tok[i + 1]) + "\"";
+                return std::nullopt;
+            }
+            if (have_duration) {
+                err.message = "leg: two durations";
+                return std::nullopt;
+            }
+            leg.until_tick = static_cast<std::uint32_t>(std::llround(secs * sim::kBaseRateHz));
+            have_duration = true;
+            i += 2;
+        } else if (tok[i] == "until") {
+            if (i + 2 >= tok.size()) {
+                err.message = "leg: \"until\" needs bearing or range and a value";
+                return std::nullopt;
+            }
+            if (tok[i + 1] == "bearing") {
+                double deg = 0.0;
+                if (!parse_angle_deg(tok[i + 2], deg) || deg < 0.0 || deg > 180.0) {
+                    err.message = "leg: bad bearing \"" + std::string(tok[i + 2]) + "\"";
+                    return std::nullopt;
+                }
+                leg.until_kind = tg::until::kThreatBearing;
+                leg.until_value = static_cast<float>(deg);
+            } else if (tok[i + 1] == "range") {
+                double dist = 0.0;
+                if (!parse_length(tok[i + 2], dist) || dist <= 0.0) {
+                    err.message = "leg: bad range \"" + std::string(tok[i + 2]) + "\"";
+                    return std::nullopt;
+                }
+                leg.until_kind = tg::until::kThreatRange;
+                leg.until_value = static_cast<float>(dist);
+            } else {
+                err.message = "leg: \"until\" needs bearing or range";
+                return std::nullopt;
+            }
+            i += 3;
+        } else if (tok[i].ends_with('s') && tok[i].size() > 1) {
+            double secs = 0.0;
+            if (!parse_seconds(tok[i], secs) || secs <= 0.0) {
+                err.message = "leg: bad duration \"" + std::string(tok[i]) + "\"";
+                return std::nullopt;
+            }
+            if (have_duration) {
+                err.message = "leg: two durations";
+                return std::nullopt;
+            }
+            leg.until_tick = static_cast<std::uint32_t>(std::llround(secs * sim::kBaseRateHz));
+            have_duration = true;
+            ++i;
+        } else {
+            double deg = 0.0;
+            if (!parse_angle_deg(tok[i], deg) || deg < 0.0 || deg > 180.0) {
+                err.message = "leg: unexpected \"" + std::string(tok[i]) + "\"";
+                return std::nullopt;
+            }
+            leg.until_kind = tg::until::kThreatBearing;
+            leg.until_value = static_cast<float>(deg);
+            ++i;
+        }
+    }
+    return leg;
+}
+
+// The whole-file parser. The first error wins: the message names the line.
+std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
+    std::ifstream in(path);
+    if (!in) {
+        return std::nullopt;
+    }
+    Scenario sc;
+    sc.path = path;
+    std::string line;
+    int no = 0;
+    while (std::getline(in, line)) {
+        ++no;
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        std::vector<std::string_view> tok = tokenize(line);
+        if (tok.empty()) {
+            continue;
+        }
+        ScenarioError err{no, ""};
+        const std::string_view head = tok[0];
+        bool ok = true;
+        if (head == "seed" || head == "seeds") {
+            const bool multi = head == "seeds";
+            if (tok.size() != 2) {
+                err.message = multi ? "seeds needs a count" : "seed needs a number";
+                ok = false;
+            } else {
+                std::uint64_t v = 0;
+                if (!parse_u64(tok[1], v) || v == 0 || v > 10000) {
+                    err.message = "bad number \"" + std::string(tok[1]) + "\" (1 to 10000)";
+                    ok = false;
+                } else if (multi) {
+                    sc.seeds = static_cast<std::uint32_t>(v);
+                } else {
+                    sc.seed = v;
+                }
+            }
+        } else if (head == "ground") {
+            if (tok.size() >= 2 && tok[1] == "flat") {
+                if (tok.size() != 3) {
+                    err.message = "ground flat needs a height";
+                    ok = false;
+                } else {
+                    double m = 0.0;
+                    if (!parse_length(tok[2], m) || m < 0.0) {
+                        err.message = "bad height \"" + std::string(tok[2]) + "\"";
+                        ok = false;
+                    } else {
+                        sc.flat = true;
+                        sc.ground_m = m;
+                    }
+                }
+            } else if (tok.size() == 3 && tok[1] == "theatre") {
+                sc.flat = false;
+                sc.theatre = tok[2];
+            } else {
+                err.message = "ground is \"flat <height>\" or \"theatre <name>\"";
+                ok = false;
+            }
+        } else if (head == "date") {
+            if (tok.size() != 2) {
+                err.message = "date needs YYYY-MM-DDTHH:MM";
+                ok = false;
+            } else {
+                std::string_view d = tok[1];
+                if (d.ends_with('Z')) {
+                    d.remove_suffix(1);
+                }
+                const std::optional<double> days = sim::parse_utc_days(d);
+                if (!days.has_value()) {
+                    err.message = "bad date \"" + std::string(tok[1]) + "\"";
+                    ok = false;
+                } else {
+                    sc.epoch_days = *days;
+                }
+            }
+        } else if (head == "shooter") {
+            if (sc.have_shooter) {
+                err.message = "a second shooter (one per scenario)";
+                ok = false;
+            } else if (tok.size() < 4) {
+                err.message = "shooter needs jet or drone, at, a position, hdg, speed, side";
+                ok = false;
+            } else {
+                ShooterSpec s;
+                s.line = no;
+                if (tok[1] == "jet") {
+                    s.kind = ShooterKind::Jet;
+                } else if (tok[1] == "drone") {
+                    s.kind = ShooterKind::Drone;
+                } else if (tok[1] == "site") {
+                    err.message = "site shooters are W15; not supported by this runner";
+                    ok = false;
+                } else {
+                    err.message = "shooter is jet, drone or site";
+                    ok = false;
+                }
+                if (ok) {
+                    // at <lat> <lon> <alt> hdg <deg> <speed> side <name>: eleven.
+                    if (tok.size() != 11 || tok[2] != "at" || tok[6] != "hdg" || tok[9] != "side") {
+                        err.message =
+                            "shooter: at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>";
+                        ok = false;
+                    } else {
+                        double lat = 0.0, lon = 0.0, alt = 0.0, hdg = 0.0, spd = 0.0;
+                        std::uint8_t side = 0;
+                        ok = parse_double(tok[3], lat) && parse_double(tok[4], lon) &&
+                             parse_length(tok[5], alt) && parse_angle_deg(tok[7], hdg) &&
+                             parse_speed(tok[8], spd) && parse_side(tok[10], side);
+                        if (!ok || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0 ||
+                            spd <= 0.0) {
+                            err.message = "shooter: bad position, heading, speed or side";
+                            ok = false;
+                        } else {
+                            s.lat_deg = lat;
+                            s.lon_deg = lon;
+                            s.alt_m = alt;
+                            s.hdg_deg = hdg;
+                            s.speed_ms = spd;
+                            s.side = side;
+                            sc.shooter = s;
+                            sc.have_shooter = true;
+                        }
+                    }
+                }
+            }
+        } else if (head == "target") {
+            if (tok.size() >= 2 && tok[1] == "script") {
+                if (sc.targets.empty()) {
+                    err.message = "target script before any target drone";
+                    ok = false;
+                } else {
+                    TargetSpec& t = sc.targets.back();
+                    if (t.has_script) {
+                        err.message = "this target already has a script";
+                        ok = false;
+                    } else {
+                        // Split the rest on ';', ignoring a trailing comment.
+                        std::string_view rest = line;
+                        const auto first_hash = rest.find('#');
+                        if (first_hash != std::string_view::npos) {
+                            rest = rest.substr(0, first_hash);
+                        }
+                        const auto target_kw = rest.find("script");
+                        rest = rest.substr(target_kw + 6);
+                        std::size_t pos = 0;
+                        bool any = false;
+                        while (pos <= rest.size()) {
+                            const std::size_t semi = rest.find(';', pos);
+                            std::string_view leg_text = rest.substr(
+                                pos, semi == std::string_view::npos ? std::string_view::npos
+                                                                    : semi - pos);
+                            leg_text = trim(leg_text);
+                            if (!leg_text.empty()) {
+                                ScenarioError leg_err{no, ""};
+                                std::optional<tg::Leg> leg = parse_leg(leg_text, leg_err);
+                                if (!leg.has_value()) {
+                                    err.message = leg_err.message;
+                                    ok = false;
+                                    break;
+                                }
+                                if (t.legs.size() >= tg::kMaxLegs) {
+                                    err.message = "script longer than the drone's legs";
+                                    ok = false;
+                                    break;
+                                }
+                                t.legs.push_back(*leg);
+                                any = true;
+                            }
+                            if (semi == std::string_view::npos) {
+                                break;
+                            }
+                            pos = semi + 1;
+                        }
+                        if (ok) {
+                            if (!any) {
+                                err.message = "empty script";
+                                ok = false;
+                            } else {
+                                t.has_script = true;
+                            }
+                        }
+                    }
+                }
+            } else if (tok.size() >= 3 && tok[1] == "drone" && tok[2] == "at") {
+                // Two shapes, both ending <alt> hdg <deg> <speed> side <name>:
+                //   target drone at bearing <deg> from shooter <dist> ...
+                //   target drone at <lat> <lon> <alt> ...
+                TargetSpec t;
+                t.line = no;
+                std::size_t i = 3;
+                if (i < tok.size() && tok[i] == "bearing") {
+                    // bearing <deg> from shooter <dist>, then the tail.
+                    double bearing = 0.0, dist = 0.0;
+                    ok = tok.size() >= i + 5 && parse_angle_deg(tok[i + 1], bearing) &&
+                         tok[i + 2] == "from" && tok[i + 3] == "shooter" &&
+                         parse_length(tok[i + 4], dist) && dist > 0.0;
+                    if (!ok) {
+                        err.message = "target: bearing <deg> from shooter <dist>";
+                    } else {
+                        t.by_bearing = true;
+                        t.bearing_deg = bearing;
+                        t.dist_m = dist;
+                        i += 5;  // now at <alt>
+                    }
+                }
+                if (ok) {
+                    double lat = 0.0, lon = 0.0, alt = 0.0, hdg = 0.0, spd = 0.0;
+                    std::uint8_t side = 0;
+                    if (t.by_bearing) {
+                        // <alt> hdg <deg> <speed> side <name>: six tokens.
+                        ok = tok.size() == i + 6 && tok[i + 1] == "hdg" && tok[i + 4] == "side";
+                        ok = ok && parse_length(tok[i], alt) && parse_angle_deg(tok[i + 2], hdg) &&
+                             parse_speed(tok[i + 3], spd) && parse_side(tok[i + 5], side);
+                    } else {
+                        // <lat> <lon> <alt> hdg <deg> <speed> side <name>: eight.
+                        ok = tok.size() == i + 8 && tok[i + 3] == "hdg" && tok[i + 6] == "side";
+                        ok = ok && parse_double(tok[i], lat) && parse_double(tok[i + 1], lon) &&
+                             parse_length(tok[i + 2], alt) && parse_angle_deg(tok[i + 4], hdg) &&
+                             parse_speed(tok[i + 5], spd) && parse_side(tok[i + 7], side);
+                    }
+                    if (!ok || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0 ||
+                        spd <= 0.0) {
+                        err.message = "target: bad position, heading, speed or side";
+                        ok = false;
+                    } else {
+                        t.lat_deg = lat;
+                        t.lon_deg = lon;
+                        t.alt_m = alt;
+                        t.hdg_deg = hdg;
+                        t.speed_ms = spd;
+                        t.side = side;
+                        sc.targets.push_back(t);
+                    }
+                }
+            } else {
+                err.message = "target is \"drone at ...\" or \"script ...\"";
+                ok = false;
+            }
+        } else if (head == "shoot") {
+            // shoot <weapon> at t=<s> from shooter at target
+            // shoot <weapon> at edge <frac> from shooter at target
+            if (tok.size() < 5) {
+                err.message = "shoot needs a weapon and \"at t=... / at edge ...\"";
+                ok = false;
+            } else if (sc.targets.empty()) {
+                err.message = "shoot before any target (at target needs one)";
+                ok = false;
+            } else {
+                ShotSpec s;
+                s.line = no;
+                s.weapon = tok[1];
+                s.target = sc.targets.size() - 1;
+                if (tok[2] != "at") {
+                    err.message = "shoot: \"at t=<s>\" or \"at edge <frac>\"";
+                    ok = false;
+                } else if (tok[3].starts_with("t=")) {
+                    double t = 0.0;
+                    ok = parse_double(tok[3].substr(2), t) && t >= 0.0;
+                    if (!ok) {
+                        err.message = "shoot: bad time \"" + std::string(tok[3]) + "\"";
+                    } else {
+                        s.t_s = t;
+                    }
+                } else if (tok[3] == "edge") {
+                    if (tok.size() < 5) {
+                        err.message = "shoot: \"at edge\" needs a fraction";
+                        ok = false;
+                    } else {
+                        double frac = 0.0;
+                        ok = parse_double(tok[4], frac) && frac > 0.0 && frac <= 1.0;
+                        if (!ok) {
+                            err.message =
+                                "shoot: bad edge fraction \"" + std::string(tok[4]) + "\"";
+                        } else {
+                            s.by_edge = true;
+                            s.edge_frac = frac;
+                        }
+                    }
+                } else {
+                    err.message = "shoot: \"at t=<s>\" or \"at edge <frac>\"";
+                    ok = false;
+                }
+                if (ok) {
+                    // from shooter at target
+                    const std::size_t tail = s.by_edge ? 5 : 4;
+                    ok = tok.size() == tail + 4 && tok[tail] == "from" &&
+                         tok[tail + 1] == "shooter" && tok[tail + 2] == "at" &&
+                         tok[tail + 3] == "target";
+                    if (!ok) {
+                        err.message = "shoot: \"from shooter at target\"";
+                    }
+                }
+                if (ok) {
+                    sc.shots.push_back(s);
+                }
+            }
+        } else if (head == "expect") {
+            if (sc.shots.empty()) {
+                err.message = "expect before any shoot";
+                ok = false;
+            } else if (sc.expects.size() >= sc.shots.size()) {
+                err.message = "more expects than shoots (they pair in order)";
+                ok = false;
+            } else if (tok.size() < 2 || (tok[1] != "hit" && tok[1] != "miss")) {
+                err.message = "expect is \"hit\" or \"miss\"";
+                ok = false;
+            } else {
+                ExpectSpec e;
+                e.line = no;
+                e.outcome_hit = tok[1] == "hit";
+                std::size_t i = 2;
+                while (ok && i < tok.size()) {
+                    if (tok[i] == "reason") {
+                        if (i + 1 >= tok.size()) {
+                            err.message = "expect: \"reason\" needs a list";
+                            ok = false;
+                            break;
+                        }
+                        std::string_view list = tok[i + 1];
+                        std::size_t pos = 0;
+                        while (pos <= list.size()) {
+                            const std::size_t bar = list.find('|', pos);
+                            std::string_view word = list.substr(pos, bar == std::string_view::npos
+                                                                         ? std::string_view::npos
+                                                                         : bar - pos);
+                            if (word.empty()) {
+                                err.message = "expect: empty reason in the list";
+                                ok = false;
+                                break;
+                            }
+                            e.reasons.emplace_back(word);
+                            if (bar == std::string_view::npos) {
+                                break;
+                            }
+                            pos = bar + 1;
+                        }
+                        i += 2;
+                    } else if (tok[i] == "margin") {
+                        if (i + 1 >= tok.size()) {
+                            err.message = "expect: \"margin\" needs clauses";
+                            ok = false;
+                            break;
+                        }
+                        std::string_view list = tok[i + 1];
+                        std::size_t pos = 0;
+                        while (pos <= list.size()) {
+                            const std::size_t comma = list.find(',', pos);
+                            std::string_view clause = list.substr(
+                                pos, comma == std::string_view::npos ? std::string_view::npos
+                                                                     : comma - pos);
+                            // miss<op><value>: op is >, >=, < or <=.
+                            MarginSpec m;
+                            std::string_view body = clause;
+                            if (!body.starts_with("miss")) {
+                                err.message = "expect: margin clauses are miss<...>";
+                                ok = false;
+                                break;
+                            }
+                            body.remove_prefix(4);
+                            if (body.starts_with(">=")) {
+                                m.greater = true;
+                                body.remove_prefix(2);
+                            } else if (body.starts_with("<=")) {
+                                m.greater = false;
+                                body.remove_prefix(2);
+                            } else if (body.starts_with('>')) {
+                                m.greater = true;
+                                body.remove_prefix(1);
+                            } else if (body.starts_with('<')) {
+                                m.greater = false;
+                                body.remove_prefix(1);
+                            } else {
+                                err.message = "expect: margin needs > or <";
+                                ok = false;
+                                break;
+                            }
+                            double v = 0.0;
+                            if (!parse_length(body, v) || v < 0.0) {
+                                err.message = "expect: bad margin value";
+                                ok = false;
+                                break;
+                            }
+                            m.value_m = v;
+                            e.margins.push_back(m);
+                            if (comma == std::string_view::npos) {
+                                break;
+                            }
+                            pos = comma + 1;
+                        }
+                        i += 2;
+                    } else {
+                        err.message = "expect: \"reason\" or \"margin\" clauses only";
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok) {
+                    sc.expects.push_back(e);
+                }
+            }
+        } else {
+            err.message = "unknown statement \"" + std::string(head) + "\"";
+            ok = false;
+        }
+        if (!ok) {
+            ScenarioError e{no, err.message};
+            std::fprintf(stderr, "%s:%d: %s\n", path.string().c_str(), no, e.message.c_str());
+            return std::nullopt;
+        }
+    }
+    if (!sc.have_shooter) {
+        std::fprintf(stderr, "%s: no shooter line\n", path.string().c_str());
+        return std::nullopt;
+    }
+    if (sc.shots.empty()) {
+        std::fprintf(stderr, "%s: no shoot line\n", path.string().c_str());
+        return std::nullopt;
+    }
+    if (sc.expects.empty()) {
+        std::fprintf(stderr, "%s: no expect line\n", path.string().c_str());
+        return std::nullopt;
+    }
+    return sc;
+}
+
+// --- the run ------------------------------------------------------------------
+
+// A setup failure (bad theatre, unknown weapon, refused spawn): not a verdict,
+// an error — main turns it into exit 2.
+struct SetupError {
+    std::string message;
+};
+
+// One shot's flight, tracked tick by tick.
+struct Track {
+    std::size_t shot = 0;
+    sim::Entity mun{};
+    sim::SimId mun_id{};
+    std::size_t target = 0;
+    sim::SimId target_id{};
+    // The closest-approach segment walk: the previous tick's positions, the
+    // running minimum and the closing rates.
+    bool have_prev = false;
+    sim::Vec3 mun_prev{};
+    sim::Vec3 tgt_prev{};
+    double launch_range = 0.0;
+    double min_ca = 0.0;           // initialised to the launch range
+    double best_closing = 0.0;     // the most positive closing seen: <= 0 never closed
+    double ca_speed = 0.0;         // the munition's speed at the closest approach
+    double ca_g = 0.0;             // its g_available there
+    double ca_closing = 0.0;       // the closing rate at that tick
+    std::uint32_t lock_ticks = 0;  // ticks the seeker sat in Track
+    bool has_seeker = false;
+    // The end.
+    bool done = false;
+    bool ground_impact = false;
+    std::uint8_t end_reason = 0;
+    sim::Tick end_tick = 0;
+    sim::Vec3 tgt_vel_end{};
+};
+
+struct ShotResult {
+    std::string outcome = "unfired";  // hit | miss | unfired | unfinished
+    bool outcome_hit = false;
+    std::string reason = "unfired";
+    double miss_distance_m = -1.0;
+    double speed_at_ca = 0.0;
+    double g_at_ca = 0.0;
+    double lock_time_s = 0.0;
+    double target_speed_loss_ms = 0.0;
+    bool ground_impact = false;
+    std::uint8_t end_reason = 0;
+    sim::Tick end_tick = 0;
+    bool fired = false;
+    bool done = false;
+};
+
+struct RunResult {
+    std::vector<ShotResult> shots;
+    bool cap_reached = false;
+    std::uint64_t hash = 0;
+};
+
+// The P1 reason vocabulary (the header lists what each means). A reason
+// outside this set is never derived by the runner — an expect naming one gets
+// the "cannot derive" note and the closest derivable reason.
+bool derivable_reason(std::string_view word) {
+    return word == "none" || word == "fuze" || word == "ground" || word == "timeout" ||
+           word == "slow" || word == "energy";
+}
+
+// The miss reason, from state the sim already logs (the header's table).
+std::string derive_reason(const ShotResult& r, const Track& t) {
+    if (r.outcome_hit) {
+        return "none";  // a hit: no miss to explain
+    }
+    if (t.end_reason == wp::end_reason::kSlow) {
+        return "slow";
+    }
+    if (t.best_closing <= 0.0) {
+        return "energy";  // the range never fell: it never closed
+    }
+    if (t.ca_speed < kTooSlowAtCaMs) {
+        return "energy";  // too slow at the closest approach to threaten
+    }
+    if (t.ground_impact || t.end_reason == wp::end_reason::kGround) {
+        return "ground";
+    }
+    if (t.end_reason == wp::end_reason::kTimeout) {
+        return "timeout";
+    }
+    if (t.end_reason == wp::end_reason::kFuzed) {
+        return "fuze";  // burst in the air, target survived
+    }
+    // Ends P1 does not classify: report them as they are, not guessed.
+    switch (t.end_reason) {
+        case wp::end_reason::kLostTarget: return "lost_target";
+        case wp::end_reason::kDud: return "dud";
+        case wp::end_reason::kSteps: return "steps";
+        default: return "unfinished";
+    }
+}
+
+// Where a target sits: absolute coordinates, or a bearing and a range from
+// the shooter on the local tangent plane (the scenario's scales are tens of
+// kilometres; the plane is exact enough for a spawn), at its own altitude.
+sim::Vec3 target_position(const TargetSpec& t, const sim::Vec3& shooter_ecef) {
+    if (!t.by_bearing) {
+        return sim::geo::to_ecef(
+            {sim::degrees(t.lat_deg), sim::degrees(t.lon_deg), sim::metres(t.alt_m)});
+    }
+    const sim::geo::Geodetic g = sim::geo::to_geodetic(shooter_ecef);
+    const sim::geo::NedFrame n = sim::geo::ned_frame(g.latitude, g.longitude);
+    const double h = sim::degrees(t.bearing_deg).si();
+    sim::Vec3 pos =
+        shooter_ecef + n.north * (t.dist_m * dm::cos(h)) + n.east * (t.dist_m * dm::sin(h));
+    // Lift or sink it to the scenario's altitude (the offset kept the
+    // shooter's geodetic height).
+    const sim::geo::Geodetic off = sim::geo::to_geodetic(pos);
+    const sim::geo::NedFrame on = sim::geo::ned_frame(off.latitude, off.longitude);
+    pos = pos - on.down * (t.alt_m - off.height.si());
+    return pos;
+}
+
+RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& drone_data,
+                   bool verbose) {
+    RunResult out;
+    sim::World world(seed);
+    sim::Ecs& ecs = world.ecs();
+
+    // The ground: a baked theatre, or the flat plane at the scenario's height.
+    std::unique_ptr<ter::Theatre> theatre;
+    std::unique_ptr<ter::EnvironmentService> env_service;
+    const sim::Ground* ground = nullptr;
+    if (!sc.flat) {
+        theatre = std::make_unique<ter::Theatre>();
+        std::string error;
+        if (!theatre->open(std::filesystem::path{VIPER_DATA_DIR} / "terrain" / sc.theatre, error)) {
+            throw SetupError{"cannot open theatre " + sc.theatre + ": " + error};
+        }
+        env_service = std::make_unique<ter::EnvironmentService>(*theatre);
+        ground = env_service.get();
+    }
+
+    session::Session session(world, VIPER_DATA_DIR, ground);
+    // The drone mover after the session: in the Physics group the drones step
+    // after the fuze (see the header's ordering note). The type goes through
+    // Vehicles::add, which is what registers its step.
+    sim::Vehicles vehicles(world);
+    tg::DroneType& drone_type =
+        vehicles.add(std::make_unique<tg::DroneType>(world, session.environment, drone_data));
+
+    // The shooter.
+    sim::Entity shooter{};
+    sim::SimId shooter_id{};
+    if (sc.shooter.kind == ShooterKind::Jet) {
+        flt::Spawn sp;
+        sp.lat_deg = sc.shooter.lat_deg;
+        sp.lon_deg = sc.shooter.lon_deg;
+        sp.heading_deg = sc.shooter.hdg_deg;
+        sp.elevation = sc.ground_m;
+        sp.altitude = sc.shooter.alt_m;
+        sp.tas = sc.shooter.speed_ms;
+        if (sc.epoch_days.has_value()) {
+            sp.epoch_days = *sc.epoch_days;
+        }
+        if (env_service != nullptr) {
+            session.flight.use_ground(
+                ground, env_service->geoid_undulation(sim::degrees(sc.shooter.lat_deg),
+                                                      sim::degrees(sc.shooter.lon_deg)));
+        }
+        session.flight.populate(world, sp);
+        // The one F-16 in the world, by kind.
+        for (const sim::EntityPose& pose : session.flight.entities(world)) {
+            if (pose.kind == flt::kind::kF16) {
+                shooter_id = sim::SimId{pose.id};
+                shooter = ecs.find(shooter_id);
+            }
+        }
+        if (shooter.is_null()) {
+            throw SetupError{"the jet did not spawn"};
+        }
+        // The jet's side is data-driven (the signature data); the scenario's
+        // side statement must agree, or the LaunchState would lie.
+        const std::uint8_t jet_side = ecs.get<wd::Signature>(shooter).side;
+        if (jet_side != sc.shooter.side) {
+            throw SetupError{
+                std::format("the jet's side is {} (its signature data); the "
+                            "scenario says side {}",
+                            jet_side == 0 ? "blue" : "red", sc.shooter.side == 0 ? "blue" : "red")};
+        }
+    } else {
+        if (sc.flat) {
+            // No jet to set the flat plane through populate(): the drones'
+            // ground test reads the environment directly.
+            session.environment.set_flat_elevation(sc.ground_m);
+        }
+        if (sc.epoch_days.has_value()) {
+            (void)wd::ensure_clock(ecs, *sc.epoch_days);
+        }
+        tg::DroneSpawn ds;
+        ds.lat_deg = sc.shooter.lat_deg;
+        ds.lon_deg = sc.shooter.lon_deg;
+        ds.altitude = sc.shooter.alt_m;
+        ds.heading_deg = sc.shooter.hdg_deg;
+        ds.speed = sc.shooter.speed_ms;
+        ds.side = sc.shooter.side;
+        shooter = drone_type.spawn(world, ds);
+        if (shooter.is_null()) {
+            throw SetupError{"the drone shooter was refused"};
+        }
+        shooter_id = ecs.sim_id(shooter);
+    }
+
+    // The targets.
+    const sim::Vec3 shooter_ecef = ecs.get<wd::Kinematics>(shooter).ecef;
+    std::vector<sim::Entity> target_ents;
+    std::vector<sim::SimId> target_ids;
+    std::vector<double> target_spawn_speed;
+    for (const TargetSpec& t : sc.targets) {
+        const sim::Vec3 pos = target_position(t, shooter_ecef);
+        const sim::geo::Geodetic g = sim::geo::to_geodetic(pos);
+        tg::DroneSpawn ds;
+        ds.lat_deg = sim::to_degrees(g.latitude);
+        ds.lon_deg = sim::to_degrees(g.longitude);
+        ds.altitude = g.height.si();
+        ds.heading_deg = t.hdg_deg;
+        ds.speed = t.speed_ms;
+        ds.side = t.side;
+        ds.legs = t.legs;
+        const sim::Entity e = drone_type.spawn(world, ds);
+        if (e.is_null()) {
+            throw SetupError{std::format("target {} was refused (script?)", t.line)};
+        }
+        target_ents.push_back(e);
+        target_ids.push_back(ecs.sim_id(e));
+        target_spawn_speed.push_back(t.speed_ms);
+    }
+
+    // The weapon types, and the edge shots' r_max (the launch zone of the
+    // geometry at tick 0 — the envelope, not a prediction for this target).
+    std::vector<std::uint16_t> shot_types(sc.shots.size(), 0);
+    std::vector<double> edge_ranges(sc.shots.size(), 0.0);
+    for (std::size_t i = 0; i < sc.shots.size(); ++i) {
+        const ShotSpec& s = sc.shots[i];
+        const std::optional<std::uint16_t> type = session.library.find(s.weapon);
+        if (!type.has_value()) {
+            throw SetupError{std::format("shoot line {}: weapon \"{}\" is not in the library",
+                                         s.line, s.weapon)};
+        }
+        shot_types[i] = *type;
+        if (s.by_edge) {
+            const wp::LaunchZone zone = wp::launch_zone(
+                session.library[*type], session.environment, ecs.get<wd::Kinematics>(shooter),
+                ecs.get<wd::Kinematics>(target_ents[s.target]));
+            if (!std::isfinite(zone.r_max)) {
+                throw SetupError{
+                    std::format("shoot line {}: \"at edge\" needs a finite r_max; \"{}\" has none "
+                                "(an unguided weapon has no launch zone)",
+                                s.line, s.weapon)};
+            }
+            edge_ranges[i] = s.edge_frac * zone.r_max;
+        }
+    }
+
+    // The run.
+    std::vector<Track> tracks;
+    std::vector<bool> fired(sc.shots.size(), false);
+    std::vector<sim::Tick> fire_ticks(sc.shots.size(), 0);
+    for (std::size_t i = 0; i < sc.shots.size(); ++i) {
+        if (!sc.shots[i].by_edge) {
+            fire_ticks[i] = static_cast<sim::Tick>(
+                std::llround(sc.shots[i].t_s * static_cast<double>(sim::kBaseRateHz)));
+        }
+    }
+    std::vector<sim::PresentationEvent> events;
+    const auto fire = [&](std::size_t i) {
+        const ShotSpec& s = sc.shots[i];
+        wp::LaunchState ls;
+        const wd::Kinematics& sk = ecs.get<wd::Kinematics>(shooter);
+        const wd::Kinematics& tk = ecs.get<wd::Kinematics>(target_ents[s.target]);
+        ls.ecef = sk.ecef;
+        ls.velocity = sk.velocity;
+        ls.attitude = aim_attitude(sk.ecef, tk.ecef);
+        ls.launcher = shooter_id;
+        ls.side = ecs.get<wd::Signature>(shooter).side;
+        ls.target = target_ids[s.target];
+        const sim::Entity m =
+            wp::spawn_munition(world, session.library, shot_types[i], ls, &session.events);
+        Track t;
+        t.shot = i;
+        t.mun = m;
+        t.mun_id = ecs.sim_id(m);
+        t.target = s.target;
+        t.target_id = target_ids[s.target];
+        t.have_prev = true;
+        t.mun_prev = ls.ecef;
+        t.tgt_prev = tk.ecef;
+        t.launch_range = sim::norm(tk.ecef - sk.ecef);
+        t.min_ca = t.launch_range;
+        t.has_seeker = ecs.has<wp::MunitionSeeker>(m);
+        tracks.push_back(t);
+        fired[i] = true;
+        if (verbose) {
+            std::printf("tick %llu: shot %zu (%s) fired at target %zu\n",
+                        static_cast<unsigned long long>(world.tick()), i + 1, s.weapon.c_str(),
+                        s.target + 1);
+        }
+    };
+
+    bool cap_reached = true;
+    while (world.tick() < kTickCap) {
+        const sim::Tick tick = world.tick();
+        // Fire the shots due this tick, in scenario order.
+        for (std::size_t i = 0; i < sc.shots.size(); ++i) {
+            if (fired[i]) {
+                continue;
+            }
+            if (!sc.shots[i].by_edge) {
+                if (tick >= fire_ticks[i]) {
+                    fire(i);
+                }
+            } else {
+                const sim::Vec3 m = ecs.get<wd::Kinematics>(shooter).ecef;
+                const sim::Vec3 p = ecs.get<wd::Kinematics>(target_ents[sc.shots[i].target]).ecef;
+                if (sim::norm(p - m) <= edge_ranges[i]) {
+                    fire(i);
+                }
+            }
+        }
+        world.step();
+        session.drain_events(world, events);
+        if (verbose) {
+            for (const sim::PresentationEvent& e : events) {
+                std::printf("tick %llu: event %u entity %llu\n",
+                            static_cast<unsigned long long>(e.tick),
+                            static_cast<unsigned>(static_cast<std::uint8_t>(e.kind)),
+                            static_cast<unsigned long long>(e.entity));
+            }
+        }
+        for (const sim::PresentationEvent& e : events) {
+            if (e.kind == sim::EventKind::GroundImpact) {
+                for (Track& t : tracks) {
+                    if (t.mun_id.value == e.entity) {
+                        t.ground_impact = true;
+                    }
+                }
+            }
+        }
+        // The tracked flights.
+        bool all_done = !tracks.empty();
+        for (Track& t : tracks) {
+            if (t.done) {
+                continue;
+            }
+            const wp::MunitionBody& b = ecs.get<wp::MunitionBody>(t.mun);
+            if (b.phase == wp::phase::kDead) {
+                t.done = true;
+                t.end_reason = b.end_reason;
+                t.end_tick = tick;
+                t.tgt_vel_end = ecs.get<wd::Kinematics>(target_ents[t.target]).velocity;
+                continue;
+            }
+            all_done = false;
+            const sim::Vec3 mpos = b.s.ecef;
+            const wd::Kinematics& tk = ecs.get<wd::Kinematics>(target_ents[t.target]);
+            if (t.have_prev) {
+                const wp::Approach a =
+                    wp::closest_approach(t.tgt_prev - t.mun_prev, tk.ecef - mpos);
+                const sim::Vec3 rel = tk.ecef - mpos;
+                const double range = sim::norm(rel);
+                double closing = 0.0;
+                if (range > 1e-9) {
+                    closing = -sim::dot(rel / range, tk.velocity - b.s.velocity);
+                }
+                t.best_closing = std::max(t.best_closing, closing);
+                if (a.distance < t.min_ca) {
+                    t.min_ca = a.distance;
+                    t.ca_speed = b.s.speed;
+                    t.ca_g = b.s.g_available;
+                    t.ca_closing = closing;
+                }
+            }
+            t.mun_prev = mpos;
+            t.tgt_prev = tk.ecef;
+            if (t.has_seeker &&
+                ecs.get<wp::MunitionSeeker>(t.mun).state == wp::seeker_state::kTrack) {
+                ++t.lock_ticks;
+            }
+        }
+        events.clear();
+        bool pending = false;
+        for (std::size_t i = 0; i < sc.shots.size(); ++i) {
+            pending = pending || !fired[i];
+        }
+        if (!pending && all_done) {
+            cap_reached = false;
+            break;
+        }
+    }
+
+    // The per-shot results.
+    out.cap_reached = cap_reached;
+    out.hash = world.state_hash();
+    out.shots.resize(sc.shots.size());
+    const wp::DamageLog* dmg = wp::damage_log(world);
+    for (std::size_t i = 0; i < sc.shots.size(); ++i) {
+        ShotResult& r = out.shots[i];
+        const Track* t = nullptr;
+        for (const Track& c : tracks) {
+            if (c.shot == i) {
+                t = &c;
+            }
+        }
+        if (t == nullptr) {
+            r.outcome = "unfired";
+            r.reason = "unfired";
+            continue;
+        }
+        r.fired = true;
+        r.done = t->done;
+        if (!t->done) {
+            r.outcome = "unfinished";
+            r.reason = "unfinished";
+            continue;
+        }
+        // A hit: the target's Health is dead and this shot's burst is in the
+        // damage log. A drone that crashed on its own is a miss.
+        bool damaged = false;
+        if (dmg != nullptr) {
+            for (std::size_t k = 0; k < dmg->size(); ++k) {
+                const wp::DamageRecord rec = dmg->at(k);
+                if (rec.event.target == t->target_id && rec.event.munition == t->mun_id) {
+                    damaged = true;
+                }
+            }
+        }
+        const wd::Health& health = ecs.get<wd::Health>(target_ents[t->target]);
+        r.outcome_hit = health.dead != 0 && damaged;
+        r.outcome = r.outcome_hit ? "hit" : "miss";
+        r.miss_distance_m = t->min_ca;
+        r.speed_at_ca = t->ca_speed;
+        r.g_at_ca = t->ca_g;
+        r.lock_time_s = static_cast<double>(t->lock_ticks) / static_cast<double>(sim::kBaseRateHz);
+        r.target_speed_loss_ms = target_spawn_speed[t->target] - sim::norm(t->tgt_vel_end);
+        r.ground_impact = t->ground_impact;
+        r.end_reason = t->end_reason;
+        r.end_tick = t->end_tick;
+        r.reason = derive_reason(r, *t);
+    }
+    return out;
+}
+
+// --- the verdict ----------------------------------------------------------------
+
+struct Verdict {
+    bool ok = true;
+    std::vector<std::string> failures;  // each names a scenario line
+    std::vector<std::string> notes;     // e.g. reasons P1 cannot derive
+};
+
+std::string join(const std::vector<std::string>& parts, std::string_view sep) {
+    std::string out;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        if (i > 0) {
+            out += sep;
+        }
+        out += parts[i];
+    }
+    return out;
+}
+
+std::string margin_text(const MarginSpec& m) {
+    return std::format("miss{}{:.3f} m", m.greater ? ">" : "<", m.value_m);
+}
+
+// The expect lines against the run's results. Every failure names the
+// scenario line (the plan's acceptance: a wrong expect fails naming the line).
+Verdict evaluate(const Scenario& sc, const std::vector<ShotResult>& results) {
+    Verdict v;
+    for (std::size_t i = 0; i < sc.expects.size(); ++i) {
+        const ExpectSpec& e = sc.expects[i];
+        const ShotResult& r = results[i];
+        const std::string line = std::format("line {}", e.line);
+        for (const std::string& word : e.reasons) {
+            if (!derivable_reason(word)) {
+                v.notes.push_back(
+                    std::format("{}: P1 cannot derive the reason \"{}\"; the closest derivable "
+                                "reason is \"{}\"",
+                                line, word, r.reason));
+            }
+        }
+        if (!r.fired || !r.done) {
+            v.failures.push_back(
+                std::format("{}: shot {} was {} — no verdict possible (a shot that does not fly "
+                            "is a scenario error)",
+                            line, i + 1, r.outcome));
+            v.ok = false;
+            continue;
+        }
+        if (r.outcome_hit != e.outcome_hit) {
+            v.failures.push_back(
+                std::format("{}: expected {}, shot {} was {} (miss_distance {:.3f} m)", line,
+                            e.outcome_hit ? "hit" : "miss", i + 1, r.outcome, r.miss_distance_m));
+            v.ok = false;
+        }
+        if (!e.reasons.empty()) {
+            bool reason_ok = false;
+            for (const std::string& word : e.reasons) {
+                reason_ok = reason_ok || word == r.reason;
+            }
+            if (!reason_ok) {
+                v.failures.push_back(std::format("{}: expected reason {}, shot {} was \"{}\"", line,
+                                                 join(e.reasons, "|"), i + 1, r.reason));
+                v.ok = false;
+            }
+        }
+        for (const MarginSpec& m : e.margins) {
+            const bool met =
+                m.greater ? r.miss_distance_m > m.value_m : r.miss_distance_m < m.value_m;
+            if (!met) {
+                v.failures.push_back(
+                    std::format("{}: margin {} not met (miss_distance "
+                                "{:.3f} m)",
+                                line, margin_text(m), r.miss_distance_m));
+                v.ok = false;
+            }
+        }
+    }
+    return v;
+}
+
+// Seeds must agree: the same outcome, reason and miss distance per shot, and
+// the same verdict (the plan: "run seeds 1..N; all must agree").
+void check_seed_agreement(const Scenario& sc, std::vector<RunResult>& runs,
+                          std::vector<Verdict>& verdicts) {
+    for (std::size_t s = 1; s < runs.size(); ++s) {
+        for (std::size_t i = 0; i < sc.shots.size(); ++i) {
+            const ShotResult& a = runs[0].shots[i];
+            const ShotResult& b = runs[s].shots[i];
+            if (a.outcome != b.outcome || a.reason != b.reason ||
+                a.miss_distance_m != b.miss_distance_m) {
+                verdicts[s].failures.push_back(std::format(
+                    "seeds disagree: seed {} shot {} gave {}/{} at {:.3f} m, seed {} gave "
+                    "{}/{} at {:.3f} m",
+                    s + 1, i + 1, a.outcome.c_str(), a.reason.c_str(), a.miss_distance_m, 1,
+                    b.outcome.c_str(), b.reason.c_str(), b.miss_distance_m));
+                verdicts[s].ok = false;
+            }
+        }
+        if (verdicts[s].ok != verdicts[0].ok) {
+            verdicts[s].failures.push_back(
+                std::format("seeds disagree: seed {} verdict differs from seed 1", s + 1));
+            verdicts[s].ok = false;
+        }
+    }
+}
+
+void print_shot(const ShotResult& r, const ShotSpec& s, std::size_t index) {
+    std::printf("shot %zu: %s at target %zu (%s)\n", index + 1, s.weapon.c_str(), s.target + 1,
+                s.by_edge ? std::format("edge {}", s.edge_frac).c_str()
+                          : std::format("t={:.3f} s", s.t_s).c_str());
+    std::printf("  outcome:           %s\n", r.outcome.c_str());
+    if (r.fired && r.done) {
+        std::printf("  miss_distance:     %.3f m\n", r.miss_distance_m);
+        std::printf("  reason:            %s\n", r.reason.c_str());
+        std::printf("  speed_at_end:      %.3f m/s (at the closest approach)\n", r.speed_at_ca);
+        std::printf("  g_available_at_end %.3f g (at the closest approach)\n", r.g_at_ca);
+        std::printf("  lock_time:         %.3f s\n", r.lock_time_s);
+        std::printf("  target_speed_loss: %.3f m/s\n", r.target_speed_loss_ms);
+        std::printf("  end:               end_reason %u at tick %llu%s\n",
+                    static_cast<unsigned>(r.end_reason),
+                    static_cast<unsigned long long>(r.end_tick),
+                    r.ground_impact ? ", ground impact" : "");
+    }
+}
+
+// One scenario, all its seeds: run, evaluate, agree, report. Returns the
+// verdict (and prints the report). The report shows seed 1; --verbose shows
+// every seed.
+Verdict run_scenario(const Scenario& sc, const tg::DroneData& drone_data, bool verbose,
+                     bool summary_row, std::FILE* csv) {
+    std::vector<RunResult> runs;
+    std::vector<Verdict> verdicts;
+    runs.reserve(sc.seeds);
+    verdicts.reserve(sc.seeds);
+    for (std::uint32_t seed = 1; seed <= sc.seeds; ++seed) {
+        runs.push_back(run_once(sc, seed, drone_data, verbose));
+        verdicts.push_back(evaluate(sc, runs.back().shots));
+    }
+    check_seed_agreement(sc, runs, verdicts);
+
+    if (!summary_row) {
+        if (sc.seeds > 1) {
+            std::printf("scenario: %s (seeds 1..%u)\n", sc.path.string().c_str(), sc.seeds);
+        } else {
+            std::printf("scenario: %s (seed %llu)\n", sc.path.string().c_str(),
+                        static_cast<unsigned long long>(sc.seed));
+        }
+        for (std::size_t seed = 0; seed < runs.size(); ++seed) {
+            if (seed > 0 && !verbose) {
+                break;  // the agreement check covers the rest
+            }
+            if (verbose && seed > 0) {
+                std::printf("--- seed %zu ---\n", seed + 1);
+            }
+            for (std::size_t i = 0; i < runs[seed].shots.size(); ++i) {
+                print_shot(runs[seed].shots[i], sc.shots[i], i);
+            }
+            if (runs[seed].cap_reached) {
+                std::printf("note: the tick cap (%.0f s) was reached with flights open\n",
+                            static_cast<double>(kTickCap) / static_cast<double>(sim::kBaseRateHz));
+            }
+            if (verbose) {
+                std::printf("state hash: %016llx\n",
+                            static_cast<unsigned long long>(runs[seed].hash));
+            }
+        }
+        for (const std::string& note : verdicts[0].notes) {
+            std::printf("note: %s\n", note.c_str());
+        }
+        for (std::size_t seed = 0; seed < verdicts.size(); ++seed) {
+            for (const std::string& failure : verdicts[seed].failures) {
+                std::printf("%s: %s\n", seed == 0 ? "FAIL" : "FAIL (seed agreement)",
+                            failure.c_str());
+            }
+        }
+    }
+    // The overall verdict: every seed's, seed agreement included.
+    Verdict overall = verdicts[0];
+    for (const Verdict& v : verdicts) {
+        overall.ok = overall.ok && v.ok;
+    }
+    if (summary_row && csv != nullptr) {
+        for (std::size_t seed = 0; seed < runs.size(); ++seed) {
+            for (std::size_t i = 0; i < runs[seed].shots.size(); ++i) {
+                const ShotResult& r = runs[seed].shots[i];
+                std::fprintf(csv, "%s,%zu,%zu,%s,%s,%.3f,%.3f,%.3f,%s\n",
+                             sc.path.filename().string().c_str(), seed + 1, i + 1,
+                             r.outcome.c_str(), r.reason.c_str(), r.miss_distance_m, r.lock_time_s,
+                             r.target_speed_loss_ms, verdicts[seed].ok ? "pass" : "fail");
+            }
+        }
+    }
+    if (!summary_row) {
+        std::printf("scenario verdict: %s%s\n", overall.ok ? "PASS" : "FAIL",
+                    sc.seeds > 1 ? (overall.ok ? " (all seeds agree)" : " (seeds disagree)") : "");
+    }
+    return overall;
+}
+
+}  // namespace
+
+// --- main ------------------------------------------------------------------------
+
+int main(int argc, char** argv) {
+    std::string file;
+    std::string summary_out;
+    std::string summary_dir;
+    bool verbose = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        const auto value = [&]() -> std::string {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "%s needs a value\n", argv[i]);
+                std::exit(2);
+            }
+            return argv[++i];
+        };
+        if (a == "--verbose") {
+            verbose = true;
+        } else if (a == "--summary") {
+            summary_out = value();
+        } else if (a == "--dir") {
+            summary_dir = value();
+        } else if (a == "--acmi" || a == "--trace") {
+            // P2/P3 flags: accepted, not yet wired (the header says so).
+            std::fprintf(stderr, "%s is not implemented in W08 P1; ignored\n", a.c_str());
+            (void)value();
+        } else if (!a.starts_with("-") && file.empty()) {
+            file = a;
+        } else {
+            std::fprintf(stderr, "unknown argument %s\n", argv[i]);
+            return 2;
+        }
+    }
+
+    if (!summary_out.empty() || !summary_dir.empty()) {
+        if (summary_out.empty() || summary_dir.empty()) {
+            std::fprintf(stderr, "--summary and --dir go together\n");
+            return 2;
+        }
+        // The golden mode: one CSV row per (scenario, seed, shot) for every
+        // scenario in the directory, compared exactly by
+        // tools/ci/scenario_summary_check.py.
+        std::vector<std::filesystem::path> files;
+        for (const auto& entry : std::filesystem::directory_iterator(summary_dir)) {
+            if (entry.path().extension() == ".scn" && entry.is_regular_file()) {
+                files.push_back(entry.path());
+            }
+        }
+        std::ranges::sort(files);
+        std::FILE* csv = std::fopen(summary_out.c_str(), "wb");
+        if (csv == nullptr) {
+            std::fprintf(stderr, "cannot write %s\n", summary_out.c_str());
+            return 2;
+        }
+        std::fprintf(csv,
+                     "scenario,seed,shot,outcome,reason,miss_distance_m,lock_time_s,"
+                     "target_speed_loss_ms,verdict\n");
+        tg::DroneData drone_data;
+        try {
+            drone_data = tg::DroneData::load(std::filesystem::path{VIPER_DATA_DIR} / "world");
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "cannot load the drone data: %s\n", e.what());
+            std::fclose(csv);
+            return 2;
+        }
+        bool all_ok = true;
+        for (const auto& path : files) {
+            std::optional<Scenario> sc = parse_scenario(path);
+            if (!sc.has_value()) {
+                std::fprintf(stderr, "%s does not parse\n", path.string().c_str());
+                std::fclose(csv);
+                return 2;
+            }
+            bool scenario_ok = true;
+            try {
+                scenario_ok = run_scenario(*sc, drone_data, verbose, true, csv).ok;
+            } catch (const SetupError& e) {
+                std::fprintf(stderr, "%s: %s\n", path.string().c_str(), e.message.c_str());
+                std::fclose(csv);
+                return 2;
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "%s: %s\n", path.string().c_str(), e.what());
+                std::fclose(csv);
+                return 2;
+            }
+            all_ok = scenario_ok && all_ok;
+        }
+        if (std::fclose(csv) != 0) {
+            std::fprintf(stderr, "cannot finish %s\n", summary_out.c_str());
+            return 2;
+        }
+        std::printf("%zu scenario%s summarised to %s\n", files.size(), files.size() == 1 ? "" : "s",
+                    summary_out.c_str());
+        return all_ok ? 0 : 1;
+    }
+
+    if (file.empty()) {
+        std::fprintf(stderr,
+                     "usage: viper_wpn_scenario <file.scn> [--verbose]\n"
+                     "       viper_wpn_scenario --summary <out.csv> --dir <dir> [--verbose]\n");
+        return 2;
+    }
+    std::optional<Scenario> sc = parse_scenario(file);
+    if (!sc.has_value()) {
+        return 2;
+    }
+    tg::DroneData drone_data;
+    try {
+        drone_data = tg::DroneData::load(std::filesystem::path{VIPER_DATA_DIR} / "world");
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "cannot load the drone data: %s\n", e.what());
+        return 2;
+    }
+    if (verbose) {
+        viper::core::Logger::instance().add_sink(std::make_shared<viper::core::ConsoleSink>());
+        viper::core::Logger::instance().set_level(viper::core::LogLevel::Info);
+    }
+    Verdict v;
+    try {
+        v = run_scenario(*sc, drone_data, verbose, false, nullptr);
+    } catch (const SetupError& e) {
+        std::fprintf(stderr, "%s: %s\n", sc->path.string().c_str(), e.message.c_str());
+        return 2;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "%s: %s\n", sc->path.string().c_str(), e.what());
+        return 2;
+    }
+    return v.ok ? 0 : 1;
+}

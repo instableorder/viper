@@ -1,0 +1,23 @@
+# W08 P1 acceptance: an unguided test_round, fired head-on at a target drone
+# that breaks away when a munition comes close. The round has no guidance and
+# no motor: it misses, and the verdict reports the reason the logged state
+# gives — energy (it never closed, or was too slow at the closest approach) or
+# ground (it hit the ground). Identical across all 16 seeds: the sim is
+# deterministic and the round draws no random numbers (the plan's acceptance).
+#
+# The geometry: shooter and target 4 nm apart, head-on at 450 kt, the target
+# flying a straight leg until a munition is within 4 km, then turning until
+# the threat bears astern (the until-bearing leg the W08 drone extension
+# added) and flying straight again. At 4 nm the round passes inside the
+# trigger's 4 km, so the breakaway actually flies — the target's speed loss
+# in the report is the 7 g turn's toll. Farther out the round lands short of
+# the trigger and the target never turns.
+seed 1
+seeds 16
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target  drone at bearing 090 from shooter 4nm 20000ft hdg 270 450kt side red
+target  script straight ; on range<4km turn 7g left 180 ; straight
+shoot   test_round at t=2.0 from shooter at target
+expect  miss reason energy|ground margin miss>30m
