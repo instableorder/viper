@@ -203,6 +203,18 @@ if(Python3_FOUND)
         --scenario ${CMAKE_CURRENT_SOURCE_DIR}/weapons/scenarios/verdict/${_viper_bad}.scn)
     set_tests_properties(scenario_${_viper_bad} PROPERTIES TIMEOUT 300)
   endforeach()
+  # The plan's ACMI acceptance (W08 P3c): the two-drone, one-shot scenario's
+  # ACMI file is written, non-empty and carries three objects (the two drones
+  # and the round), the round launches mid-engagement and is removed by the
+  # end (the events, implicit in ACMI as the object lifecycle), and two runs
+  # are byte-identical (DR-02). "Loads in Tacview with three objects" is the
+  # manual half, checked by hand once; --keep saves the file for that.
+  add_test(NAME scenario_test_round_head_on_acmi
+    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/scenario_acmi_check.py
+      --run $<TARGET_FILE:viper_wpn_scenario>
+      --scenario ${CMAKE_CURRENT_SOURCE_DIR}/weapons/scenarios/test_round_head_on.scn
+      --keep ${CMAKE_BINARY_DIR}/scenario-acmi-test_round_head_on.acmi)
+  set_tests_properties(scenario_test_round_head_on_acmi PROPERTIES TIMEOUT 300)
   # The outcome summary of all scenarios: one golden file, compared exactly on
   # the golden platform (recorded on Linux clang); GCC only checks itself
   # (DR-02), as for the fm and weapons traces.
