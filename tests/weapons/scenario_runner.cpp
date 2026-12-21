@@ -1,12 +1,17 @@
 // The scenario runner (W08 P1): run one engagement from a text file and get
 // a verdict with reasons.
 //
-//   viper_wpn_scenario <file.scn> [--verbose]
+//   viper_wpn_scenario <file.scn> [--verbose] [--trace <file>]
 //   viper_wpn_scenario --summary <out.csv> --dir <dir> [--verbose]
 //
-// --acmi <file> and --trace <file> are accepted and ignored until the
-// telemetry phase (P2/P3): the runner says so on stderr rather than
-// pretending to write them.
+// --trace <file> (W08 P3a, the plan's Telemetry bullet) writes the per-tick
+// flyout dump: one CSV row per (tick, live munition), the tuning data W18
+// consumes. The columns and their units are in tests/weapons/trace_engine.hpp
+// — the header-only engine the runner and the acceptance test (tests/unit/
+// test_trace.cpp) both drive. The trace covers the first seed's run (the run
+// the report shows) and says so on stderr when a scenario runs more seeds.
+// --acmi <file> is still accepted and ignored (P3b): the runner says so on
+// stderr rather than pretending to write it.
 //
 // It builds a session::Session (the composition root the headless app uses),
 // populates the shooter and the target drones from the scenario, fires each
@@ -100,6 +105,7 @@
 // No wall clock: the runner runs the sim as fast as it goes and reports sim
 // time only (DR-02; the sim itself is deterministic per build and platform).
 #include "scenario_seeds.hpp"
+#include "trace_engine.hpp"
 
 #include <viper/core/dmath.hpp>
 #include <viper/core/log.hpp>
@@ -149,6 +155,7 @@ namespace dm = viper::core::dm;
 namespace flt = viper::flight;
 namespace ter = viper::terrain;
 namespace scen = viper::scenario;
+namespace tr = viper::trace;
 
 // The runner's tick cap: an engagement ends when every munition is dead, but
 // a round that never ends (and a shot whose edge range is never reached) must
@@ -1150,8 +1157,11 @@ sim::Vec3 target_position(const TargetSpec& t, const sim::Vec3& shooter_ecef) {
     return pos;
 }
 
+// `trace` (null: no trace) receives one row per (tick, live munition) per
+// tick — the W08 P3a --trace dump (trace_engine.hpp). Rows are written as the
+// run goes: ticks ascending, munition ids ascending within a tick.
 RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& drone_data,
-                   bool verbose) {
+                   bool verbose, tr::Writer* trace) {
     RunResult out;
     sim::World world(seed);
     sim::Ecs& ecs = world.ecs();
@@ -1302,6 +1312,7 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         }
     }
     std::vector<sim::PresentationEvent> events;
+    std::vector<tr::Row> trace_rows;  // this tick's rows, id-sorted before writing
     const auto fire = [&](std::size_t i) {
         const ShotSpec& s = sc.shots[i];
         wp::LaunchState ls;
@@ -1400,6 +1411,17 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
                 continue;
             }
             all_done = false;
+            if (trace != nullptr) {
+                // One trace row per live munition per tick (W08 P3a): the
+                // end-of-tick state of the tick that just ran. A dead
+                // munition had no row (the check above); the seeker pointer
+                // is null for a munition with no seeker, and the row's
+                // seeker columns are nan then, honestly (test_round has no
+                // seeker at all).
+                trace_rows.push_back(
+                    tr::make_row(tick, t.mun_id.value, b,
+                                 t.has_seeker ? &ecs.get<wp::MunitionSeeker>(t.mun) : nullptr));
+            }
             const sim::Vec3 mpos = b.s.ecef;
             const wd::Kinematics& tk = ecs.get<wd::Kinematics>(target_ents[t.target]);
             if (t.have_prev) {
@@ -1425,6 +1447,19 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
                 ecs.get<wp::MunitionSeeker>(t.mun).state == wp::seeker_state::kTrack) {
                 ++t.lock_ticks;
             }
+        }
+        if (trace != nullptr && !trace_rows.empty()) {
+            // DR-02: a tick's rows go out in munition-id order. The tracks are
+            // in fire order, which is id order today, but the sort makes the
+            // guarantee unconditional. A failed write is recorded in the
+            // writer; the caller reports it by name after the run.
+            std::ranges::sort(trace_rows, [](const tr::Row& a, const tr::Row& b) {
+                return a.munition < b.munition;
+            });
+            for (const tr::Row& row : trace_rows) {
+                trace->write_row(row);
+            }
+            trace_rows.clear();
         }
         events.clear();
         bool pending = false;
@@ -1618,18 +1653,27 @@ void print_shot(const ShotResult& r, const ShotSpec& s, std::size_t index) {
 // verdict (and prints the report). The report shows the first run; --verbose
 // shows every seed.
 Verdict run_scenario(const Scenario& sc, const tg::DroneData& drone_data, bool verbose,
-                     bool summary_row, std::FILE* csv) {
+                     bool summary_row, std::FILE* csv, tr::Writer* trace) {
     // The seeds this scenario runs (the factored selection, unit-tested in
     // tests/unit/test_scenario_seeds.cpp): "seeds N" runs 1..N, "seed N"
     // alone runs N, neither runs seed 1. (Review 137 W1: the old loop ran
     // 1..seeds and never ran sc.seed.)
     const std::vector<std::uint64_t> seeds = scen::seeds_to_run({sc.seed, sc.seeds, sc.seeds_set});
+    if (trace != nullptr && seeds.size() > 1) {
+        // The trace is one engagement's dump, and a CSV has one header: it
+        // covers the first seed's run — the run the report shows — and says
+        // so rather than silently dropping the rest.
+        std::fprintf(stderr,
+                     "--trace: the trace covers the first seed's run only (the run the report "
+                     "shows); %zu seeds ran\n",
+                     seeds.size());
+    }
     std::vector<RunResult> runs;
     std::vector<Verdict> verdicts;
     runs.reserve(seeds.size());
     verdicts.reserve(seeds.size());
-    for (const std::uint64_t seed : seeds) {
-        runs.push_back(run_once(sc, seed, drone_data, verbose));
+    for (std::size_t s = 0; s < seeds.size(); ++s) {
+        runs.push_back(run_once(sc, seeds[s], drone_data, verbose, s == 0 ? trace : nullptr));
         verdicts.push_back(evaluate(sc, runs.back().shots));
     }
     check_seed_agreement(sc, seeds, runs, verdicts);
@@ -1704,6 +1748,7 @@ int main(int argc, char** argv) {
     std::string file;
     std::string summary_out;
     std::string summary_dir;
+    std::string trace_path;
     bool verbose = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -1720,10 +1765,13 @@ int main(int argc, char** argv) {
             summary_out = value();
         } else if (a == "--dir") {
             summary_dir = value();
-        } else if (a == "--acmi" || a == "--trace") {
-            // P2/P3 flags: accepted, not yet wired (the header says so).
-            std::fprintf(stderr, "%s is not implemented in W08 P1; ignored\n", a.c_str());
+        } else if (a == "--acmi") {
+            // The telemetry phase's other half (P3b): accepted and ignored,
+            // said on stderr rather than pretended (the header says so).
+            std::fprintf(stderr, "--acmi is not implemented until W08 P3b; ignored\n");
             (void)value();
+        } else if (a == "--trace") {
+            trace_path = value();
         } else if (!a.starts_with("-") && file.empty()) {
             file = a;
         } else {
@@ -1735,6 +1783,12 @@ int main(int argc, char** argv) {
     if (!summary_out.empty() || !summary_dir.empty()) {
         if (summary_out.empty() || summary_dir.empty()) {
             std::fprintf(stderr, "--summary and --dir go together\n");
+            return 2;
+        }
+        if (!trace_path.empty()) {
+            // The golden mode runs every scenario in the directory; one trace
+            // file has one header and one engagement. Named, not guessed.
+            std::fprintf(stderr, "--trace goes with a single scenario, not --summary/--dir\n");
             return 2;
         }
         // The golden mode: one CSV row per (scenario, seed, shot) for every
@@ -1773,7 +1827,7 @@ int main(int argc, char** argv) {
             }
             bool scenario_ok = true;
             try {
-                scenario_ok = run_scenario(*sc, drone_data, verbose, true, csv).ok;
+                scenario_ok = run_scenario(*sc, drone_data, verbose, true, csv, nullptr).ok;
             } catch (const SetupError& e) {
                 std::fprintf(stderr, "%s: %s\n", path.string().c_str(), e.message.c_str());
                 std::fclose(csv);
@@ -1796,7 +1850,7 @@ int main(int argc, char** argv) {
 
     if (file.empty()) {
         std::fprintf(stderr,
-                     "usage: viper_wpn_scenario <file.scn> [--verbose]\n"
+                     "usage: viper_wpn_scenario <file.scn> [--verbose] [--trace <file>]\n"
                      "       viper_wpn_scenario --summary <out.csv> --dir <dir> [--verbose]\n");
         return 2;
     }
@@ -1815,15 +1869,44 @@ int main(int argc, char** argv) {
         viper::core::Logger::instance().add_sink(std::make_shared<viper::core::ConsoleSink>());
         viper::core::Logger::instance().set_level(viper::core::LogLevel::Info);
     }
+    // The trace file (W08 P3a --trace): opened and headed here; the writer
+    // records a failed write for the report at the end. A trace that could
+    // not be written is a named error (exit 2), like the summary CSV's.
+    std::FILE* trace_file = nullptr;
+    std::unique_ptr<tr::Writer> tracer;
+    if (!trace_path.empty()) {
+        trace_file = std::fopen(trace_path.c_str(), "wb");
+        if (trace_file == nullptr) {
+            std::fprintf(stderr, "cannot write %s\n", trace_path.c_str());
+            return 2;
+        }
+        tracer = std::make_unique<tr::Writer>(trace_file);
+        if (!tracer->write_header()) {
+            std::fprintf(stderr, "cannot write the trace header to %s\n", trace_path.c_str());
+            std::fclose(trace_file);
+            return 2;
+        }
+    }
     Verdict v;
     try {
-        v = run_scenario(*sc, drone_data, verbose, false, nullptr);
+        v = run_scenario(*sc, drone_data, verbose, false, nullptr, tracer.get());
     } catch (const SetupError& e) {
         std::fprintf(stderr, "%s: %s\n", sc->path.string().c_str(), e.message.c_str());
         return 2;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s: %s\n", sc->path.string().c_str(), e.what());
         return 2;
+    }
+    if (trace_file != nullptr) {
+        if (tracer->failed()) {
+            std::fprintf(stderr, "cannot finish the trace %s\n", trace_path.c_str());
+            std::fclose(trace_file);
+            return 2;
+        }
+        if (std::fclose(trace_file) != 0) {
+            std::fprintf(stderr, "cannot finish %s\n", trace_path.c_str());
+            return 2;
+        }
     }
     return v.ok ? 0 : 1;
 }
