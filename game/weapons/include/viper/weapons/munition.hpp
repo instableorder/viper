@@ -161,7 +161,8 @@ struct MunitionDebug {
     // Valid only while closing_seen is set; a munition with no seeker (or one
     // that never named a target) carries no closing data, honestly flagged.
     // The runner's per-tick segment walk remains the full answer for the
-    // energy reason; this counter is its per-munition cross-check and margin.
+    // energy reason; this counter is recorded per the plan as a future
+    // per-munition cross-check - no reason reads it yet.
     std::uint8_t closing_seen = 0;  // 0: no closing rate seen yet
     double min_closing_speed = 0.0;
 
