@@ -1165,7 +1165,7 @@ VIPER_TEST("seekers: Search does not lock a source at or below ir_sensitivity") 
     // The bracket (review 115 m1): a sensitivity one ulp below the computed
     // signal must lock. The equal fixture above proves the gate is strict,
     // but on its own it pins the seeker's signal from one side only: a
-    // future edit to basic_ir_signal that dropped the seeker's value below
+    // future edit to the seeker's signal that dropped the seeker's value below
     // the test's copy of the expression would still pass it. Locking one ulp
     // below forces the seeker's signal >= edge_signal, so together with the
     // checks above the two pin the equality on every run, at any

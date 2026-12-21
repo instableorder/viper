@@ -18,11 +18,11 @@
 //     munition itself, inside the field of view around the seeker axis, with
 //     line of sight (env.line_of_sight). In Search the axis IS the body axis
 //     (owner decision, W10 P1): the head rides boresight until lock (below).
-//  2. Signal: heat x aspect blend / range^2 — the simple form of
-//     sensors::ir_signal: no atmospheric loss, no skin heating, no clutter.
-//     Lockable when strictly above the definition's ir_sensitivity. The aspect
-//     blend is world::aspect_weights x world::blend, the same helpers
-//     ir_signal uses: rear (tail) hot, front (nose) weak, linear in angle.
+//  2. Signal: sensors::ir_signal (W10b P1) — (heat x aspect blend + skin heat)
+//     x atmospheric loss / range^2. Lockable when strictly above
+//     sensors::ir_threshold: the ir_sensitivity times the clutter of the
+//     ground the look ray meets behind the source. The aspect blend is
+//     rear (tail) hot, front (nose) weak, linear in angle.
 //  3. Pick: in Search the strongest lockable candidate enters Track
 //     immediately; in Track the current target is kept while it stays
 //     lockable and in view — the seeker never switches to another source
@@ -58,8 +58,8 @@
 // Switched off for W10 (the W10b doors, all kept open): Memory and
 // re-acquisition (memory_time, reacquire_time unused), the tracking filter
 // (track_tau ignored — los_rate is the raw per-update change), the sun and hot
-// ground (ir_sun_*, ir_ground_clutter_* unused; the threshold is the plain
-// sensitivity), atmospheric loss (ir_atmosphere_loss unused), several blended
+// sun (ir_sun_* unused; hot ground and atmospheric loss are on since W10b P1),
+// several blended
 // sources and flares (candidates are already a list; Track picks one from it),
 // head run time (run_time ignored) and the search scan (search_half_angle
 // unused: Search is the same field of view around the body axis — the caged
