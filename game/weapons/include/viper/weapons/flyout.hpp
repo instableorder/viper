@@ -128,7 +128,11 @@ namespace viper::weapons {
 //     behaviour before the field existed). A positive value ends the turn at
 //     the first step that starts at or after it;
 //   * accel: a constant acceleration, m/s^2, ECEF, added to the target's
-//     motion (0: none).
+//     velocity each step (semi-implicit Euler; 0: none). A deliberate widening
+//     of the plan, which specified a scalar `double accel` here (review S7): a
+//     scalar would need a direction the plan never fixed, while a vector is
+//     unambiguous and covers any ECEF direction — the plan's along-track case
+//     is one caller-chosen direction of it.
 // The target is integrated with the same fixed dt as the round: the turn is
 // an exact rotation of the velocity vector (the speed preserved exactly; the
 // path a polygon inscribed in the true circle, cutting the arc by a fraction
