@@ -9,6 +9,7 @@ add_executable(viper_unit_tests
   unit/test_session.cpp
   unit/test_scenario_seeds.cpp
   unit/test_sweep.cpp
+  unit/test_trace.cpp
   unit/test_core.cpp
   unit/test_displays.cpp
   unit/test_ecs.cpp
