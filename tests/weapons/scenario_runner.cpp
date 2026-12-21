@@ -99,6 +99,8 @@
 //
 // No wall clock: the runner runs the sim as fast as it goes and reports sim
 // time only (DR-02; the sim itself is deterministic per build and platform).
+#include "scenario_seeds.hpp"
+
 #include <viper/core/dmath.hpp>
 #include <viper/core/log.hpp>
 #include <viper/flight/flight.hpp>
@@ -146,6 +148,7 @@ namespace wd = viper::world;
 namespace dm = viper::core::dm;
 namespace flt = viper::flight;
 namespace ter = viper::terrain;
+namespace scen = viper::scenario;
 
 // The runner's tick cap: an engagement ends when every munition is dead, but
 // a round that never ends (and a shot whose edge range is never reached) must
@@ -325,6 +328,7 @@ struct Scenario {
     std::filesystem::path path;
     std::uint64_t seed = 1;
     std::uint32_t seeds = 1;  // run seeds 1..seeds
+    bool seeds_set = false;   // a "seeds" statement was present (it supersedes "seed")
     bool flat = true;
     double ground_m = 0.0;
     std::string theatre;  // when !flat: data/terrain/<theatre>
@@ -566,6 +570,7 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                     ok = false;
                 } else if (multi) {
                     sc.seeds = static_cast<std::uint32_t>(v);
+                    sc.seeds_set = true;
                 } else {
                     sc.seed = v;
                 }
@@ -1487,9 +1492,10 @@ Verdict evaluate(const Scenario& sc, const std::vector<ShotResult>& results) {
 }
 
 // Seeds must agree: the same outcome, reason and miss distance per shot, and
-// the same verdict (the plan: "run seeds 1..N; all must agree").
-void check_seed_agreement(const Scenario& sc, std::vector<RunResult>& runs,
-                          std::vector<Verdict>& verdicts) {
+// the same verdict (the plan: "run seeds 1..N; all must agree"). The messages
+// name the seeds as they ran (seeds_to_run's list, not 1..N positions).
+void check_seed_agreement(const Scenario& sc, const std::vector<std::uint64_t>& seeds,
+                          std::vector<RunResult>& runs, std::vector<Verdict>& verdicts) {
     for (std::size_t s = 1; s < runs.size(); ++s) {
         for (std::size_t i = 0; i < sc.shots.size(); ++i) {
             const ShotResult& a = runs[0].shots[i];
@@ -1499,14 +1505,14 @@ void check_seed_agreement(const Scenario& sc, std::vector<RunResult>& runs,
                 verdicts[s].failures.push_back(std::format(
                     "seeds disagree: seed {} shot {} gave {}/{} at {:.3f} m, seed {} gave "
                     "{}/{} at {:.3f} m",
-                    s + 1, i + 1, a.outcome.c_str(), a.reason.c_str(), a.miss_distance_m, 1,
-                    b.outcome.c_str(), b.reason.c_str(), b.miss_distance_m));
+                    seeds[s], i + 1, a.outcome.c_str(), a.reason.c_str(), a.miss_distance_m,
+                    seeds[0], b.outcome.c_str(), b.reason.c_str(), b.miss_distance_m));
                 verdicts[s].ok = false;
             }
         }
         if (verdicts[s].ok != verdicts[0].ok) {
-            verdicts[s].failures.push_back(
-                std::format("seeds disagree: seed {} verdict differs from seed 1", s + 1));
+            verdicts[s].failures.push_back(std::format(
+                "seeds disagree: seed {} verdict differs from seed {}", seeds[s], seeds[0]));
             verdicts[s].ok = false;
         }
     }
@@ -1532,22 +1538,27 @@ void print_shot(const ShotResult& r, const ShotSpec& s, std::size_t index) {
 }
 
 // One scenario, all its seeds: run, evaluate, agree, report. Returns the
-// verdict (and prints the report). The report shows seed 1; --verbose shows
-// every seed.
+// verdict (and prints the report). The report shows the first run; --verbose
+// shows every seed.
 Verdict run_scenario(const Scenario& sc, const tg::DroneData& drone_data, bool verbose,
                      bool summary_row, std::FILE* csv) {
+    // The seeds this scenario runs (the factored selection, unit-tested in
+    // tests/unit/test_scenario_seeds.cpp): "seeds N" runs 1..N, "seed N"
+    // alone runs N, neither runs seed 1. (Review 137 W1: the old loop ran
+    // 1..seeds and never ran sc.seed.)
+    const std::vector<std::uint64_t> seeds = scen::seeds_to_run({sc.seed, sc.seeds, sc.seeds_set});
     std::vector<RunResult> runs;
     std::vector<Verdict> verdicts;
-    runs.reserve(sc.seeds);
-    verdicts.reserve(sc.seeds);
-    for (std::uint32_t seed = 1; seed <= sc.seeds; ++seed) {
+    runs.reserve(seeds.size());
+    verdicts.reserve(seeds.size());
+    for (const std::uint64_t seed : seeds) {
         runs.push_back(run_once(sc, seed, drone_data, verbose));
         verdicts.push_back(evaluate(sc, runs.back().shots));
     }
-    check_seed_agreement(sc, runs, verdicts);
+    check_seed_agreement(sc, seeds, runs, verdicts);
 
     if (!summary_row) {
-        if (sc.seeds > 1) {
+        if (sc.seeds_set) {
             std::printf("scenario: %s (seeds 1..%u)\n", sc.path.string().c_str(), sc.seeds);
         } else {
             std::printf("scenario: %s (seed %llu)\n", sc.path.string().c_str(),
@@ -1558,7 +1569,7 @@ Verdict run_scenario(const Scenario& sc, const tg::DroneData& drone_data, bool v
                 break;  // the agreement check covers the rest
             }
             if (verbose && seed > 0) {
-                std::printf("--- seed %zu ---\n", seed + 1);
+                std::printf("--- seed %llu ---\n", static_cast<unsigned long long>(seeds[seed]));
             }
             for (std::size_t i = 0; i < runs[seed].shots.size(); ++i) {
                 print_shot(runs[seed].shots[i], sc.shots[i], i);
@@ -1591,16 +1602,19 @@ Verdict run_scenario(const Scenario& sc, const tg::DroneData& drone_data, bool v
         for (std::size_t seed = 0; seed < runs.size(); ++seed) {
             for (std::size_t i = 0; i < runs[seed].shots.size(); ++i) {
                 const ShotResult& r = runs[seed].shots[i];
-                std::fprintf(csv, "%s,%zu,%zu,%s,%s,%.3f,%.3f,%.3f,%s\n",
-                             sc.path.filename().string().c_str(), seed + 1, i + 1,
-                             r.outcome.c_str(), r.reason.c_str(), r.miss_distance_m, r.lock_time_s,
+                std::fprintf(csv, "%s,%llu,%zu,%s,%s,%.3f,%.3f,%.3f,%s\n",
+                             sc.path.filename().string().c_str(),
+                             static_cast<unsigned long long>(seeds[seed]), i + 1, r.outcome.c_str(),
+                             r.reason.c_str(), r.miss_distance_m, r.lock_time_s,
                              r.target_speed_loss_ms, verdicts[seed].ok ? "pass" : "fail");
             }
         }
     }
     if (!summary_row) {
         std::printf("scenario verdict: %s%s\n", overall.ok ? "PASS" : "FAIL",
-                    sc.seeds > 1 ? (overall.ok ? " (all seeds agree)" : " (seeds disagree)") : "");
+                    sc.seeds_set && sc.seeds > 1
+                        ? (overall.ok ? " (all seeds agree)" : " (seeds disagree)")
+                        : "");
     }
     return overall;
 }
