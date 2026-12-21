@@ -390,12 +390,12 @@ inline bool read_line(std::FILE* f, std::string& line) {
             !read_field_double(fields[9], kColumns[9], r.command_g, error) ||
             !read_field_double(fields[10], kColumns[10], r.achieved_g, error) ||
             !read_field_double(fields[11], kColumns[11], r.g_available, error)) {
-            error = "line " + std::to_string(line_no) + ": " + error;
+            error = std::format("line {}: {}", line_no, error);
             return std::nullopt;
         }
         double state = 0.0;
         if (!read_field_double(fields[12], kColumns[12], state, error)) {
-            error = "line " + std::to_string(line_no) + ": " + error;
+            error = std::format("line {}: {}", line_no, error);
             return std::nullopt;
         }
         if (std::isnan(state)) {
@@ -416,7 +416,7 @@ inline bool read_line(std::FILE* f, std::string& line) {
         }
         if (!read_field_double(fields[13], kColumns[13], r.seeker_signal, error) ||
             !read_field_double(fields[14], kColumns[14], r.seeker_threshold, error)) {
-            error = "line " + std::to_string(line_no) + ": " + error;
+            error = std::format("line {}: {}", line_no, error);
             return std::nullopt;
         }
         rows.push_back(r);
