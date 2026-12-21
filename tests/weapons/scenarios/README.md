@@ -127,12 +127,15 @@ Both flags cover the first seed's run.
 
 ## Seeds
 
-`seeds N` runs seeds 1..N and requires every seed to agree: the same outcome,
-reason and miss distance per shot, and the same verdict. The sim is
-deterministic per build and platform, so disagreement means the scenario
-depends on something random the sim does not seed — which is the point of the
-check. `test_round_head_on.scn` is the acceptance case: an unguided round at a
-target that breaks away, identical across 16 seeds.
+`seeds N` runs seeds 1..N and requires every seed to agree: the same outcome
+and reason per shot, and the same verdict. It verifies that the result is
+robust across the seeded RNG: a scenario whose outcome flips between seeds is
+marginal (it passes by luck of the draw). The exact miss distance is not
+compared — it may legitimately vary with the seeded noise (a guided round's
+track noise comes from the per-seed stream); the `margin` verdicts bound it per
+seed, and a disagreement message reports the spread. `test_round_head_on.scn`
+is the acceptance case: an unguided round at a target that breaks away,
+identical across 16 seeds.
 
 ## The golden
 

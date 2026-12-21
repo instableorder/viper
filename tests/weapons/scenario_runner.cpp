@@ -1789,22 +1789,26 @@ Verdict evaluate(const Scenario& sc, const std::vector<ShotResult>& results) {
     return v;
 }
 
-// Seeds must agree: the same outcome, reason and miss distance per shot, and
-// the same verdict (the plan: "run seeds 1..N; all must agree"). The messages
-// name the seeds as they ran (seeds_to_run's list, not 1..N positions).
+// Seeds must agree: the same outcome and reason per shot, and the same verdict
+// (the plan: "run seeds 1..N; all must agree"). The miss distance is NOT
+// compared for equality: a guided round's track noise is drawn from the
+// per-seed stream, so it legitimately varies; the margin verdicts, which bound
+// it, are evaluated per seed. A disagreement message reports the spread. The
+// messages name the seeds as they ran (seeds_to_run's list, not 1..N
+// positions), each result with its own seed.
 void check_seed_agreement(const Scenario& sc, const std::vector<std::uint64_t>& seeds,
                           std::vector<RunResult>& runs, std::vector<Verdict>& verdicts) {
     for (std::size_t s = 1; s < runs.size(); ++s) {
         for (std::size_t i = 0; i < sc.shots.size(); ++i) {
             const ShotResult& a = runs[0].shots[i];
             const ShotResult& b = runs[s].shots[i];
-            if (a.outcome != b.outcome || a.reason != b.reason ||
-                a.miss_distance_m != b.miss_distance_m) {
+            if (a.outcome != b.outcome || a.reason != b.reason) {
                 verdicts[s].failures.push_back(std::format(
                     "seeds disagree: seed {} shot {} gave {}/{} at {:.3f} m, seed {} gave "
-                    "{}/{} at {:.3f} m",
-                    seeds[s], i + 1, a.outcome.c_str(), a.reason.c_str(), a.miss_distance_m,
-                    seeds[0], b.outcome.c_str(), b.reason.c_str(), b.miss_distance_m));
+                    "{}/{} at {:.3f} m (spread {:.3f} m)",
+                    seeds[0], i + 1, a.outcome.c_str(), a.reason.c_str(), a.miss_distance_m,
+                    seeds[s], b.outcome.c_str(), b.reason.c_str(), b.miss_distance_m,
+                    std::abs(a.miss_distance_m - b.miss_distance_m)));
                 verdicts[s].ok = false;
             }
         }
