@@ -502,6 +502,181 @@ VIPER_TEST("targets: OnRangeBelow waits for a munition on another side") {
     CHECK(w.drone(id).load < 1.05);  // holding again
 }
 
+VIPER_TEST("targets: an until bearing leg ends when the threat draws astern") {
+    DroneWorld w;
+    tg::DroneSpawn s;
+    s.lat_deg = kLat;
+    s.lon_deg = kLon;
+    s.altitude = 6000.0;
+    s.heading_deg = 0.0;  // north, straight at the threat
+    s.speed = 220.0;
+    s.side = 0;
+    // Turn left at 3 g until the nearest hostile bears 180 degrees: the
+    // plan's beam/drag helper leg. The bank is the coordinated one for the
+    // load factor (acos of 1/n, negative for left). 3 g is near the thrust-
+    // drag balance at 220 m/s and 6000 m, so the speed — and with it the turn
+    // rate — holds up while the bearing sweeps.
+    s.legs.push_back(tg::Leg{.n = 3.0F,
+                             .bank = -static_cast<float>(dm::acos(1.0 / 3.0)),
+                             .throttle = 1.0F,
+                             .until_kind = tg::until::kThreatBearing,
+                             .until_value = 180.0F});
+    const sim::SimId id = w.add(s);
+    const sim::Vec3 pos = w.position(id);
+    const sim::geo::Geodetic g = sim::geo::to_geodetic(pos);
+    const sim::geo::NedFrame n = sim::geo::ned_frame(g.latitude, g.longitude);
+
+    // No threat: the condition never fires and the leg runs on.
+    w.run(10.0);
+    CHECK(w.drone(id).leg == 0);
+    CHECK(w.drone(id).load > 2.0);  // still turning
+
+    // A hostile 5 km dead ahead: the drone turns away, the threat's bearing
+    // sweeps from 0 through the beam towards astern, and the leg ends within
+    // a degree of 180. A 3 g turn at 220 m/s is a ~47 s circle, and the
+    // bearing passes 179 about 40% of the way round, so 45 s is past the
+    // crossing with room to spare.
+    add_munition(w, pos + n.north * 5000.0, 1);
+    w.run(45.0);
+    CHECK(w.drone(id).leg == 1);  // the leg ended
+    // And it ended for the right reason: the drone is now roughly southbound,
+    // the threat behind it (its velocity has a negative north component).
+    const sim::Vec3 vel = w.world->ecs().get<wd::Kinematics>(w.world->ecs().find(id)).velocity;
+    CHECK(sim::dot(vel, n.north) < 0.0);
+
+    // The version and the fields: the leg carried the new fields across the
+    // component, and the component says version 2 (W08).
+    CHECK(tg::Drone::kVersion == 2);
+}
+
+VIPER_TEST("targets: an until range leg ends when the threat closes inside the value") {
+    const auto setup = [](DroneWorld& w, float until_m) {
+        tg::DroneSpawn s;
+        s.lat_deg = kLat;
+        s.lon_deg = kLon + 0.5;  // its own drone, away from the other test's
+        s.altitude = 6000.0;
+        s.heading_deg = 0.0;
+        s.speed = 220.0;
+        s.side = 0;
+        // Straight at the threat (1 g, wings level) until it is inside
+        // until_m: the leg ends on the condition, not on a tick.
+        s.legs.push_back(tg::Leg{.n = 1.0F,
+                                 .bank = 0.0F,
+                                 .throttle = tg::Leg::kThrottleHold,
+                                 .until_kind = tg::until::kThreatRange,
+                                 .until_value = until_m});
+        return w.add(s);
+    };
+
+    // The threat closes at 220 m/s from 5 km: inside 2 km after ~13.6 s.
+    DroneWorld w;
+    const sim::SimId id = setup(w, 2000.0F);
+    const sim::Vec3 pos = w.position(id);
+    const sim::geo::Geodetic g = sim::geo::to_geodetic(pos);
+    const sim::geo::NedFrame n = sim::geo::ned_frame(g.latitude, g.longitude);
+    add_munition(w, pos + n.north * 5000.0, 1);
+    w.run(10.0);  // range ~2800 m: not yet
+    CHECK(w.drone(id).leg == 0);
+    w.run(5.0);  // range ~1700 m: the leg has ended
+    CHECK(w.drone(id).leg == 1);
+
+    // The same script with the threat still outside the value: the leg runs.
+    DroneWorld w2;
+    const sim::SimId id2 = setup(w2, 1000.0F);
+    const sim::Vec3 pos2 = w2.position(id2);
+    const sim::geo::Geodetic g2 = sim::geo::to_geodetic(pos2);
+    const sim::geo::NedFrame n2 = sim::geo::ned_frame(g2.latitude, g2.longitude);
+    add_munition(w2, pos2 + n2.north * 5000.0, 1);
+    w2.run(15.0);  // range ~1700 m: above the 1 km value
+    CHECK(w2.drone(id2).leg == 0);
+}
+
+VIPER_TEST("targets: the hold sentinel throttle leaves the hold throttle alone") {
+    // Two drones, one spawn: one with a plain leg at the hold sentinel, one
+    // without legs. The sentinel leg must not move the hold throttle, so the
+    // two fly identically (the same trim throttle from the same spawn).
+    const auto spawn = [](DroneWorld& w, double lon, bool sentinel) {
+        tg::DroneSpawn s;
+        s.lat_deg = kLat + 0.3;
+        s.lon_deg = lon;
+        s.altitude = 6000.0;
+        s.heading_deg = 90.0;
+        s.speed = 230.0;
+        s.side = 0;
+        if (sentinel) {
+            s.legs.push_back(tg::Leg{
+                .until_tick = 800, .n = 1.0F, .bank = 0.0F, .throttle = tg::Leg::kThrottleHold});
+        }
+        return w.add(s);
+    };
+    DroneWorld w;
+    const sim::SimId sentinel = spawn(w, kLon, true);
+    const sim::SimId plain = spawn(w, kLon + 0.5, false);
+    w.run(5.0);  // past the sentinel leg's 800-tick end
+    CHECK(w.drone(sentinel).leg == 1);
+    CHECK(w.drone(sentinel).hold_throttle == w.drone(plain).hold_throttle);
+
+    // A fixed throttle still becomes the hold when its leg ends (the
+    // behaviour the sentinel must not disturb).
+    DroneWorld w2;
+    tg::DroneSpawn s;
+    s.lat_deg = kLat;
+    s.lon_deg = kLon + 1.0;
+    s.altitude = 6000.0;
+    s.heading_deg = 90.0;
+    s.speed = 230.0;
+    s.side = 0;
+    s.legs.push_back(tg::Leg{.until_tick = 800, .n = 1.0F, .bank = 0.0F, .throttle = 2.0F});
+    const sim::SimId id = w2.add(s);
+    w2.run(5.0);
+    CHECK(w2.drone(id).hold_throttle == 2.0F);
+}
+
+VIPER_TEST("targets: until legs cross a snapshot with their fields") {
+    // The until fields are saved: a drone with an until leg saves, reloads
+    // into a second world and keeps flying the same script to the same hash.
+    const auto setup = [](DroneWorld& w) {
+        tg::DroneSpawn s;
+        s.lat_deg = kLat - 0.1;
+        s.lon_deg = kLon;
+        s.altitude = 6000.0;
+        s.heading_deg = 0.0;
+        s.speed = 220.0;
+        s.side = 0;
+        // Straight and level until the threat is inside 3 km, then a plain
+        // leg. With no threat the until leg never ends, so the test puts one
+        // in: the run below has the until leg end mid-flight and the plain
+        // leg run after it.
+        s.legs.push_back(tg::Leg{.n = 1.0F,
+                                 .bank = 0.0F,
+                                 .throttle = tg::Leg::kThrottleHold,
+                                 .until_kind = tg::until::kThreatRange,
+                                 .until_value = 3000.0F});
+        s.legs.push_back(tg::Leg{.until_tick = 4000, .n = 1.0F, .bank = 0.0F, .throttle = 1.0F});
+        return w.add(s);
+    };
+    DroneWorld a;
+    const sim::SimId id = setup(a);
+    const sim::Vec3 pos = a.position(id);
+    const sim::geo::Geodetic g = sim::geo::to_geodetic(pos);
+    const sim::geo::NedFrame n = sim::geo::ned_frame(g.latitude, g.longitude);
+    // 5 km ahead: the until leg ends when the range closes inside 3 km,
+    // about 9.1 s in; the plain leg then runs its 4000 ticks.
+    add_munition(a, pos + n.north * 5000.0, 1);
+    a.run(4.0);  // the until leg is still flying
+    CHECK(a.drone(id).leg == 0);
+    const std::vector<std::uint8_t> snap = sim::save_snapshot(*a.world);
+    a.run(20.0);  // both legs done, holding
+    CHECK(a.drone(id).leg == 2);
+    const std::uint64_t hash_a = a.world->state_hash();
+
+    DroneWorld b;
+    setup(b);
+    CHECK(sim::load_snapshot(*b.world, snap).ok);
+    b.run(20.0);
+    CHECK(b.world->state_hash() == hash_a);
+}
+
 VIPER_TEST("targets: a plain leg after a triggered leg runs after it") {
     DroneWorld w;
     tg::DroneSpawn s;

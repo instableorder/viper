@@ -16,6 +16,23 @@
 // 1 g at the throttle of the leg before (the trim throttle at spawn if there
 // was none).
 //
+// A leg may also end on a runtime condition instead of a tick (W08,
+// Leg::until_kind): "turn until the nearest threat bears 90/180 degrees".
+// The condition reads the same threat list the kOnRangeBelow trigger reads
+// (the nearest munition on another side): until::kThreatBearing ends the leg
+// when that threat bears until_value degrees from the drone's nose (within
+// one degree), until::kThreatRange when it is within until_value metres.
+// With no threat the condition never fires and the leg runs to the end of
+// the scenario. A leg with an until_kind ignores its until_tick; a leg with
+// neither a trigger, an until_tick nor an until_kind ends at once, which is
+// how the scenario format's bare "straight" leg holds until the next
+// triggered leg fires.
+//
+// A leg's throttle may be the hold sentinel (Leg::kThrottleHold, negative):
+// the leg then flies at the hold throttle — what the leg before left, or the
+// trim throttle at spawn — instead of a fixed one. Existing legs never carry
+// a negative throttle, so this is additive.
+//
 // OnLaunchDetected and OnSeekerActive read the threat feed (W17); until that
 // exists they never fire. OnRangeBelow uses the nearest munition (Signature
 // category Munition) whose side differs from the drone's.
@@ -62,22 +79,37 @@ inline constexpr std::uint8_t kFlare = 1;
 inline constexpr std::uint8_t kChaff = 2;
 }  // namespace dispense
 
+// What ends a leg before its until_tick (Leg::until_kind, W08). Both read the
+// nearest munition on another side (the threat list the kOnRangeBelow trigger
+// reads); with no threat the condition never fires. APPEND-ONLY: the values
+// are saved in snapshots, so new kinds go on the end.
+namespace until {
+inline constexpr std::uint8_t kNone = 0;           // end at until_tick
+inline constexpr std::uint8_t kThreatBearing = 1;  // until_value: deg from the nose, nearest threat
+inline constexpr std::uint8_t kThreatRange = 2;    // until_value: m, nearest threat within
+}  // namespace until
+
 inline constexpr std::size_t kMaxLegs = 16;
 
-// One leg of the script. The plan's beam/drag helper legs ("turn until the
-// nearest threat bears 90/180 degrees") need a runtime end condition this
-// struct cannot express yet; W08 adds until_kind/until_value and bumps
-// Drone::kVersion to 2 when it builds the scenario loader (the snapshot
-// format rejects a version mismatch, so this is a deliberate break while no
-// scenario uses drones).
+// One leg of the script. W08 added until_kind/until_value (the runtime end
+// conditions the plan's beam/drag helper legs need — "turn until the nearest
+// threat bears 90/180 degrees") and bumped Drone::kVersion to 2 with them: a
+// deliberate break the snapshot format makes (a version mismatch is refused)
+// while no shipped scenario uses drones.
 struct Leg {
+    // The throttle sentinel: fly at the hold throttle instead of `throttle`.
+    // Negative values never occur in a fixed throttle, so the check is exact.
+    static constexpr float kThrottleHold = -1.0F;
+
     std::uint32_t until_tick = 0;  // leg ends at this tick (from spawn, or from the trigger)
     float n = 1.0F;                // load factor, g
     float bank = 0.0F;             // rad, + right
-    float throttle = 1.0F;         // 0 idle, 1 military, 2 afterburner
+    float throttle = 1.0F;         // 0 idle, 1 military, 2 afterburner, or kThrottleHold
     std::uint8_t trigger = trigger::kNone;
     float trigger_value = 0.0F;
     std::uint8_t dispense = dispense::kNone;
+    std::uint8_t until_kind = until::kNone;  // 0: end at until_tick (W08)
+    float until_value = 0.0F;                // deg (kThreatBearing) or m (kThreatRange) (W08)
 };
 
 // The tunable numbers (data/world/drone*.csv), SI units.
@@ -122,7 +154,9 @@ struct Drone {
     static constexpr sim::ComponentId kComponentId = world::component::kDrone;
     static constexpr std::string_view kComponentName = "targets.Drone";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    static constexpr std::uint32_t kVersion = 1;
+    // 2 (W08): until_kind/until_value joined the leg. Deliberate break: the
+    // header comment above explains why no shipped snapshot can hold a drone.
+    static constexpr std::uint32_t kVersion = 2;
 
     std::array<Leg, kMaxLegs> legs{};
     std::uint8_t leg = 0;
@@ -151,6 +185,8 @@ struct Drone {
             v("trigger", l.trigger);
             v("trigger_value", l.trigger_value);
             v("dispense", l.dispense);
+            v("until_kind", l.until_kind);
+            v("until_value", l.until_value);
         }
         v("leg", s.leg);
         v("leg_count", s.leg_count);

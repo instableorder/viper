@@ -83,6 +83,11 @@ double clamp(double x, double lo, double hi) {
     return std::min(std::max(x, lo), hi);
 }
 
+// The until::kThreatBearing condition ends the leg within this many degrees of
+// until_value: a bearing is an angle in [0, 180], so "bears 180" is only
+// reachable from below, and a tick-exact comparison would never fire there.
+constexpr double kUntilBearingTolDeg = 1.0;
+
 }  // namespace
 
 // --- data ---------------------------------------------------------------------
@@ -189,9 +194,10 @@ sim::Entity spawn_drone(sim::World& world, const world::Environment& env, const 
         return {};
     }
     for (const Leg& leg : spawn.legs) {
-        // An unknown trigger or dispense value would freeze the script or
-        // misbehave: refuse the whole spawn rather than fly it half-known.
-        if (leg.trigger > trigger::kOnSeekerActive || leg.dispense > dispense::kChaff) {
+        // An unknown trigger, dispense or until value would freeze the script
+        // or misbehave: refuse the whole spawn rather than fly it half-known.
+        if (leg.trigger > trigger::kOnSeekerActive || leg.dispense > dispense::kChaff ||
+            leg.until_kind > until::kThreatRange) {
             return {};
         }
     }
@@ -278,6 +284,24 @@ void DroneType::step(sim::World& world) {
         }
         return false;
     };
+    // The nearest hostile munition (another side): what the until conditions
+    // read. Null when no threat is out.
+    const auto nearest_hostile = [&](const sim::Vec3& from,
+                                     std::uint8_t side) noexcept -> const Threat* {
+        const Threat* best = nullptr;
+        double best_range = 0.0;
+        for (const Threat& t : threats_) {
+            if (t.side == side) {
+                continue;
+            }
+            const double r = sim::norm(t.ecef - from);
+            if (best == nullptr || r < best_range) {
+                best = &t;
+                best_range = r;
+            }
+        }
+        return best;
+    };
 
     world.ecs().each<Drone, world::Kinematics, world::Signature, world::Health>(
         [&](sim::Entity e, Drone& drone, world::Kinematics& kin, world::Signature& sig,
@@ -320,49 +344,97 @@ void DroneType::step(sim::World& world) {
                 double throttle = static_cast<double>(drone.hold_throttle);
                 while (drone.leg < drone.leg_count) {
                     const Leg& leg = drone.legs[drone.leg];
-                    std::uint64_t end = 0;
-                    if (leg.trigger == trigger::kNone) {
-                        // Plain legs count from the spawn tick, or, once a
-                        // trigger has fired, from the end tick of the leg
-                        // before (plain_base).
-                        end = drone.after_trigger ? drone.plain_base + leg.until_tick
-                                                  : drone.spawn_tick + leg.until_tick;
-                    } else {
-                        if (!drone.armed) {
-                            bool fired = false;
-                            switch (leg.trigger) {
-                                case trigger::kOnRangeBelow:
-                                    fired = hostile_within(kin.ecef, sig.side,
-                                                           static_cast<double>(leg.trigger_value));
-                                    break;
-                                case trigger::kOnLaunchDetected:
-                                case trigger::kOnSeekerActive:
-                                default:
-                                    // The threat feed (W17) does not exist
-                                    // yet: these never fire.
-                                    fired = false;
-                                    break;
-                            }
-                            if (!fired) {
-                                break;  // waiting for the trigger
-                            }
-                            drone.armed = 1;
-                            drone.after_trigger = 1;
-                            drone.leg_start_tick = now;
-                            VIPER_LOG_INFO("targets", "drone {}: leg {} triggered at tick {}",
-                                           id.value, static_cast<unsigned>(drone.leg) + 1U, now);
+                    // The leg's throttle: the fixed one, or — the hold
+                    // sentinel (W08) — the hold throttle itself. A fixed
+                    // throttle becomes the hold when the leg ends.
+                    const bool fixed_throttle = leg.throttle >= 0.0F;
+                    const double leg_throttle = fixed_throttle
+                                                    ? static_cast<double>(leg.throttle)
+                                                    : static_cast<double>(drone.hold_throttle);
+                    if (leg.trigger != trigger::kNone && !drone.armed) {
+                        bool fired = false;
+                        switch (leg.trigger) {
+                            case trigger::kOnRangeBelow:
+                                fired = hostile_within(kin.ecef, sig.side,
+                                                       static_cast<double>(leg.trigger_value));
+                                break;
+                            case trigger::kOnLaunchDetected:
+                            case trigger::kOnSeekerActive:
+                            default:
+                                // The threat feed (W17) does not exist
+                                // yet: these never fire.
+                                fired = false;
+                                break;
                         }
-                        end = drone.leg_start_tick + leg.until_tick;
+                        if (!fired) {
+                            break;  // waiting for the trigger
+                        }
+                        drone.armed = 1;
+                        drone.after_trigger = 1;
+                        drone.leg_start_tick = now;
+                        VIPER_LOG_INFO("targets", "drone {}: leg {} triggered at tick {}", id.value,
+                                       static_cast<unsigned>(drone.leg) + 1U, now);
                     }
-                    if (now < end) {
+                    // Does the leg end this tick? A tick-based leg ends at
+                    // its until_tick (counted from the spawn, from the leg
+                    // before or from the trigger, as above); a leg with an
+                    // until_kind (W08) ends when its runtime condition on
+                    // the nearest hostile is met instead.
+                    bool ended = false;
+                    std::uint64_t end = 0;
+                    if (leg.until_kind == until::kNone) {
+                        if (leg.trigger == trigger::kNone) {
+                            // Plain legs count from the spawn tick, or,
+                            // once a trigger has fired, from the end tick of
+                            // the leg before (plain_base).
+                            end = drone.after_trigger ? drone.plain_base + leg.until_tick
+                                                      : drone.spawn_tick + leg.until_tick;
+                        } else {
+                            end = drone.leg_start_tick + leg.until_tick;
+                        }
+                        ended = now >= end;
+                    } else {
+                        const Threat* threat = nearest_hostile(kin.ecef, sig.side);
+                        if (threat != nullptr) {
+                            const sim::Vec3 to = threat->ecef - kin.ecef;
+                            const double range = sim::norm(to);
+                            if (leg.until_kind == until::kThreatRange) {
+                                ended = range <= static_cast<double>(leg.until_value);
+                            } else {
+                                // kThreatBearing: the angle between the flight
+                                // path and the line of sight to the threat,
+                                // from dead ahead, in [0, 180] degrees.
+                                double bearing = 180.0;
+                                if (range > 1e-9) {
+                                    const double c = clamp(sim::dot(v, to / range), -1.0, 1.0);
+                                    bearing = dm::acos(c) / kDeg;
+                                }
+                                ended = bearing >=
+                                        static_cast<double>(leg.until_value) - kUntilBearingTolDeg;
+                            }
+                        }
+                        // No threat: the condition never fires, and the leg
+                        // runs to the end of the scenario.
+                    }
+                    if (!ended) {
                         n_cmd = static_cast<double>(leg.n);
                         bank = static_cast<double>(leg.bank);
-                        throttle = static_cast<double>(leg.throttle);
-                        drone.hold_throttle = leg.throttle;  // what a hold flies at
+                        throttle = leg_throttle;
+                        if (fixed_throttle) {
+                            drone.hold_throttle = leg.throttle;  // what a hold flies at
+                        }
                         break;
                     }
-                    drone.hold_throttle = leg.throttle;  // the leg that just ended
-                    if (drone.after_trigger) {
+                    if (fixed_throttle) {
+                        drone.hold_throttle = leg.throttle;  // the leg that just ended
+                    }
+                    if (leg.until_kind != until::kNone) {
+                        // Re-base so a plain leg after this one counts from
+                        // the condition's end. plain_base is only read once a
+                        // trigger has fired, so writing it early is invisible
+                        // until then.
+                        drone.plain_base = now;
+                    } else if (drone.after_trigger) {
                         // The next plain leg counts from this leg's end, so
                         // a plain leg after a triggered one runs after it
                         // instead of being dropped as already expired.
