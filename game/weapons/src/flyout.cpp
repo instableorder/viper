@@ -148,6 +148,15 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
     // range to the law's intercept point.
     bool midcourse_lofts = false;
     double midcourse_onset = 0.0;
+    // The handover latches (review N1, owner ruling): once the predictor has
+    // handed over to terminal ProNav it stays handed over — ProNav for the
+    // rest of the flight even if the range to the target re-opens across the
+    // gate (a tail chase, or a round losing the race at the end — exactly
+    // where P2's r_max / r_no_escape sit — would otherwise flip the law back
+    // to midcourse+loft and let the flight alternate laws around the gate,
+    // a discontinuity in the function P2 bisects on). An acquired seeker does
+    // not hand back because the range grew.
+    bool handed_over = false;
     if (kind == GuidanceKind::MidcourseThenProNav && !def.guidance.loft.x.empty() &&
         !def.guidance.loft.y.empty()) {
         for (std::size_t i = 0; i < def.guidance.loft.x.size() && i < def.guidance.loft.y.size();
@@ -223,11 +232,21 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
                     // without the handover the predictor would chase a stale
                     // intercept point (the constant-velocity extrapolation of
                     // a manoeuvring target) instead of the true los rate —
-                    // exactly the r_no_escape case P2 bisects on.
-                    if (midcourse_lofts && sim::norm(rel) > midcourse_onset) {
+                    // exactly the r_no_escape case P2 bisects on. The
+                    // handover latches (review N1, owner ruling — why: the
+                    // declaration above): the first step at or below the gate
+                    // hands over and sets handed_over; from then on ProNav for
+                    // the rest of the flight even if the range re-opens across
+                    // the gate, so the flight does not alternate laws around
+                    // the gate. Degenerate readings (above): no positive climb
+                    // → ProNav from unlock, the latch moot; first entry
+                    // already positive → onset 0, range > 0 always, midcourse
+                    // to the end, the latch never trips.
+                    if (!handed_over && midcourse_lofts && sim::norm(rel) > midcourse_onset) {
                         cmd = midcourse_accel(def.guidance, t.ecef, t.velocity, s.ecef, s.velocity,
                                               down);
                     } else {
+                        handed_over = true;
                         cmd = pronav_accel(def.guidance, ideal_track(rel, s.velocity, t.velocity),
                                            s.velocity, down);
                     }

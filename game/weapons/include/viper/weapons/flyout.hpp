@@ -54,7 +54,11 @@
 //     table whose climb is positive. Above the gate the midcourse law flies
 //     the loft (the loft term is the law's own, never re-implemented here);
 //     at or below it the predictor flies pronav_accel on the true geometry,
-//     the same law the ProNav kind flies — without the handover it would
+//     the same law the ProNav kind flies; the handover LATCHES (review N1):
+//     once below the gate the predictor flies ProNav for the rest of the
+//     flight even if the range re-opens across the gate — an acquired seeker
+//     does not hand back because the range grew, and the flight must not
+//     alternate laws around the gate. Without the handover it would
 //     chase a stale intercept point against a manoeuvring target instead of
 //     the true los rate. A table with no positive climb has no loft profile:
 //     ProNav from unlock (the "direct" reading); a table whose first entry
