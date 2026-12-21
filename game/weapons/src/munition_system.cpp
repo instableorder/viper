@@ -57,6 +57,80 @@ Square square_to(const sim::Vec3& v, const sim::Vec3& x) noexcept {
 constexpr double kMinReference = 1e-3;
 // Below this the body axis is "no axis" (it is unit length when it exists).
 constexpr double kMinAxis = 0.5;
+// Below this range there is no direction, so no closing rate (W08 P4 debug
+// counters): the same floor the scenario runner's segment walk uses for its
+// closing rates. Far below any physical value; it only bites on a degenerate
+// (co-located) state, where the closing rate is meaningless anyway.
+constexpr double kMinDebugRange = 1e-9;
+
+// W08 P4: the per-tick telemetry counters (MunitionDebug, munition.hpp) —
+// the plan's "small debug component": saturated-g ticks, minimum closing
+// speed, lock-loss cause. Telemetry only: the update reads state (the
+// guidance command, the available g, the seeker, the target's kinematics)
+// and writes the component; nothing here feeds step_body or changes a force,
+// an acceleration, a guidance decision or a trajectory — the simulation is
+// bit-identical with or without the component. Called from step() before
+// step_body, for every live munition that carries the component (munitions
+// of an older save do not carry it; the caller skips them).
+void update_debug_counters(sim::Ecs& ecs, sim::Entity e, MunitionBody& b, const StepInput& in,
+                           const MunitionGuidance* guide) noexcept {
+    MunitionDebug& d = ecs.get<MunitionDebug>(e);
+
+    // Saturated-g ticks: the commanded g (|accel_command| / kG0, the unit
+    // g_available is already in) strictly above the available g. The same
+    // rule as MunitionGuidance::saturated_ticks (guidance.cpp), read at the
+    // same place in the tick — before step_body, so the limit is the previous
+    // step's ramped lift limit, zero before the first one (hence the age
+    // gate) — from the same inputs, so for a munition with guidance the two
+    // counters agree tick for tick. The guidance system writes no command on
+    // the ticks its law does not run (accel_command zero), and a zero command
+    // never exceeds the non-negative limit, so those ticks count on neither.
+    if (guide != nullptr && b.s.age > 0.0) {
+        const double cmd_g = sim::norm(in.accel_command) / fm::kG0;
+        if (cmd_g > b.s.g_available) {
+            ++d.saturated_g_ticks;
+        }
+    }
+
+    // The lock-loss cause and the closing rate need the seeker: it records
+    // why it lost the track (loss_cause, W10), and it names the target the
+    // closing rate is measured against. No seeker (an unguided round): no
+    // loss cause, no closing data — the counters stay at their defaults and
+    // the runner reads the absence honestly.
+    if (!ecs.has<MunitionSeeker>(e)) {
+        return;
+    }
+    const MunitionSeeker& sk = ecs.get<MunitionSeeker>(e);
+    // Mirror the seeker's recorded cause every tick: kNone while it holds a
+    // track, the cause of the loss once it has one (W10's Off is terminal, so
+    // it stays to the end; a future re-acquisition clears it there, as the
+    // seeker does). The seeker stays the source of truth; this is the uniform
+    // copy the scenario runner reads.
+    d.lock_loss_cause = sk.loss_cause;
+    // The closing rate is measured against the current target, or the
+    // intended one once the track is gone (the round was still launched at
+    // it): the minimum over the flight is recorded, per the plan, as a future
+    // energy cross-check; no miss reason reads it yet.
+    const sim::SimId tid = sk.target.valid() ? sk.target : sk.intended;
+    if (!tid.valid()) {
+        return;  // launched at nothing: no target to close on
+    }
+    const sim::Entity t = ecs.find(tid);
+    if (t.is_null() || !ecs.has<world::Kinematics>(t)) {
+        return;  // the target is gone: no closing rate to record
+    }
+    const world::Kinematics& tk = ecs.get<world::Kinematics>(t);
+    const sim::Vec3 rel = tk.ecef - b.s.ecef;
+    const double range = sim::norm(rel);
+    if (range <= kMinDebugRange) {
+        return;  // co-located: no direction, no closing rate
+    }
+    const double closing = -sim::dot(rel * (1.0 / range), tk.velocity - b.s.velocity);
+    if (d.closing_seen == 0 || closing < d.min_closing_speed) {
+        d.min_closing_speed = closing;
+        d.closing_seen = 1;
+    }
+}
 
 }  // namespace
 
@@ -122,10 +196,12 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
     // definition that guides or carries a seeker of its own gets
     // MunitionSeeker — keyed on the definition, not on the launch, so a
     // radar weapon launched with no designation still has a seeker a real
-    // seeker system can write to (W13). One create, outside any ECS
-    // iteration.
-    sim::ComponentMask mask =
-        sim::mask_of<MunitionBody, MunitionFuze, world::Kinematics, world::Signature>();
+    // seeker system can write to (W13). MunitionDebug (W08 P4) rides along
+    // for every munition: the telemetry counters exist for guided and
+    // unguided rounds alike (an unguided round's stay at their defaults).
+    // One create, outside any ECS iteration.
+    sim::ComponentMask mask = sim::mask_of<MunitionBody, MunitionDebug, MunitionFuze,
+                                           world::Kinematics, world::Signature>();
     if (def.guidance.kind != GuidanceKind::None) {
         mask |= sim::component_bit<MunitionGuidance>();
     }
@@ -285,6 +361,15 @@ void MunitionSystem::step(sim::World& world) {
             if (guide != nullptr) {
                 in.g_ramp =
                     g_ramp_factor(s.age, def.guidance.unlock_time, def.guidance.g_ramp_time);
+            }
+
+            // W08 P4: the per-tick telemetry counters (MunitionDebug), before
+            // the step: the counters see the state the step starts from — the
+            // command guidance wrote this tick and the limit of the last step
+            // — the same state the guidance system's own saturated counter
+            // reads. Telemetry only; the step below is unchanged.
+            if (ecs.has<MunitionDebug>(e)) {
+                update_debug_counters(ecs, e, b, in, guide);
             }
 
             const sim::Vec3 velocity_before = s.velocity;

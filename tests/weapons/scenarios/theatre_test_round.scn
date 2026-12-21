@@ -1,0 +1,15 @@
+# The same unguided engagement over a baked theatre (data/terrain/nellis-test)
+# instead of a flat plane: the ground is the terrain, the drone shooter flies
+# at the scenario's altitude above the ellipsoid, and the round's end is the
+# terrain. This exercises the `ground theatre` statement and the terrain
+# ground model end to end (the round here lands on rising ground, so the
+# closest approach is tighter than the flat-plane scenarios'). One seed: the
+# verdict machinery over terrain, not a statistics run.
+seed 1
+ground theatre nellis-test
+date 2026-10-15T18:30Z
+shooter drone at 36.23 -115.05 20000ft hdg 090 450kt side blue
+target  drone at bearing 090 from shooter 4nm 15000ft hdg 270 450kt side red
+target  script straight
+shoot   test_round at t=2.0 from shooter at target
+expect  miss reason energy|ground margin miss>30m

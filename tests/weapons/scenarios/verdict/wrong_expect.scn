@@ -1,0 +1,12 @@
+# A correct engagement with a deliberately wrong expect: the test_round cannot
+# hit (no guidance, no motor, and the target breaks away), so "expect hit" is
+# false. The runner must FAIL with a message naming this line — that is the
+# check (tools/ci/scenario_verdict_check.py). Do not "fix" the expect.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target  drone at bearing 090 from shooter 4nm 20000ft hdg 270 450kt side red
+target  script straight ; on range<4km turn 7g left 180 ; straight
+shoot   test_round at t=2.0 from shooter at target
+expect  hit margin miss>30m

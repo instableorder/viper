@@ -1728,3 +1728,50 @@ VIPER_TEST("guidance: a midcourse round with no aim point holds; an empty loft f
     CHECK(w2.guidance_of(id2).phase == wp::guidance_phase::kMidcourse);
     CHECK(sim::norm(w2.guidance_of(id2).accel_command) < 1e-6);  // no loft term
 }
+
+// W08 P4: the MunitionDebug saturated-g counter (munition_system.cpp) and the
+// MunitionGuidance saturated_ticks counter (guidance.cpp) are the same rule at
+// the same place in the tick — both compare the commanded g against the
+// available g of the last dynamics step, both gated on age > 0, both reading
+// the command guidance wrote this tick. This flies a round that saturates and
+// pins that the two counters agree tick for tick, with the count non-zero (so
+// the agreement is not the trivial 0 == 0). The fixture has no lift and no
+// motor (test_round), so g_available is zero and every tick the law runs
+// saturates.
+VIPER_TEST("guidance: the debug saturated-g counter tracks the guidance saturated_ticks") {
+    const Fixture f(
+        "dbg_agree",
+        {{"@guidance", "pronav"}, {"nav_gain", "4"}, {"unlock_time", "0"}, {"g_ramp_time", "0"}});
+    GuideWorld w(*f.lib);
+    // A target the round must lead: crossing north, so the ProNav law runs and
+    // commands a non-zero lateral acceleration every tick.
+    const sim::Entity target = w.world->ecs().create<wd::Kinematics>();
+    wd::Kinematics& tk = w.world->ecs().get<wd::Kinematics>(target);
+    tk.ecef = w.site.at(1500.0) + w.site.ned.east * 2000.0;
+    tk.velocity = w.site.ned.north * 150.0;
+    const sim::SimId id = w.spawn(type_of(*f.lib, "dbg_agree"), 1000.0, w.site.ned.east, 200.0,
+                                  w.world->ecs().sim_id(target));
+    TruthSeeker ts(*w.world, *f.lib);
+
+    // Step a second and compare the two counters after every tick: they must
+    // agree exactly, and the guidance counter must be climbing (the flight
+    // really saturates, so the check bites rather than passing on 0 == 0).
+    std::uint32_t prev_guidance = 0;
+    bool saw_growth = false;
+    for (int i = 0; i < 400; ++i) {
+        w.world->step();
+        const std::uint32_t sat_guidance = w.guidance_of(id).saturated_ticks;
+        const std::uint32_t sat_debug = w.get<wp::MunitionDebug>(id).saturated_g_ticks;
+        CHECK(sat_debug == sat_guidance);
+        if (sat_guidance > prev_guidance) {
+            saw_growth = true;
+        }
+        prev_guidance = sat_guidance;
+        if (w.body(id).phase == wp::phase::kDead) {
+            break;
+        }
+    }
+    CHECK(saw_growth);
+    CHECK(prev_guidance > 0);
+    CHECK(w.get<wp::MunitionDebug>(id).saturated_g_ticks == prev_guidance);
+}

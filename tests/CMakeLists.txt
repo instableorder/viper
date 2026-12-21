@@ -1,12 +1,16 @@
 # --- Unit tests --------------------------------------------------------------
 add_executable(viper_unit_tests
   unit/test_main.cpp
+  unit/test_acmi.cpp
   unit/test_acceptance.cpp
   unit/test_asset.cpp
   unit/test_audio.cpp
   unit/test_combat_world.cpp
   unit/test_stores.cpp
   unit/test_session.cpp
+  unit/test_scenario_seeds.cpp
+  unit/test_sweep.cpp
+  unit/test_trace.cpp
   unit/test_core.cpp
   unit/test_displays.cpp
   unit/test_ecs.cpp
@@ -19,6 +23,7 @@ add_executable(viper_unit_tests
   unit/test_flyout.cpp
   unit/test_guidance.cpp
   unit/test_guidance_scenarios.cpp
+  unit/test_reason.cpp
   unit/test_seekers.cpp
   unit/test_fuze.cpp
   unit/test_platform.cpp
@@ -172,6 +177,72 @@ if(Python3_FOUND)
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/proximity_regression_check.py ${_viper_proximity_args})
   set_tests_properties(proximity_regression PROPERTIES TIMEOUT 120)
 endif()
+
+# --- Scenario runner (W08 P1) ---------------------------------------------------
+# Run one engagement from a text file and get a verdict with reasons.
+# tests/weapons/scenarios/README.md is the format; one CTest test per scenario
+# file (globbed here, so a new .scn is a new test with no CMake edit), plus the
+# outcome-summary golden and the wrong-expect verdict checks.
+add_executable(viper_wpn_scenario weapons/scenario_runner.cpp)
+target_link_libraries(viper_wpn_scenario PRIVATE viper::session viper::targets viper::terrain
+  viper::flight viper::weapons viper::world viper::sim)
+target_compile_definitions(viper_wpn_scenario PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+viper_target(viper_wpn_scenario)
+file(GLOB _viper_scn_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/weapons/scenarios/*.scn)
+foreach(_viper_scn IN LISTS _viper_scn_files)
+  get_filename_component(_viper_scn_name ${_viper_scn} NAME_WE)
+  add_test(NAME scenario_${_viper_scn_name} COMMAND viper_wpn_scenario ${_viper_scn})
+  set_tests_properties(scenario_${_viper_scn_name} PROPERTIES TIMEOUT 900)
+endforeach()
+if(Python3_FOUND)
+  # The deliberately wrong expects (verdict/ is not globbed: every scenario in
+  # scenarios/ must pass). The runner must fail, naming the scenario line.
+  foreach(_viper_bad wrong_expect wrong_margin)
+    add_test(NAME scenario_${_viper_bad}
+      COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/scenario_verdict_check.py
+        --run $<TARGET_FILE:viper_wpn_scenario>
+        --scenario ${CMAKE_CURRENT_SOURCE_DIR}/weapons/scenarios/verdict/${_viper_bad}.scn)
+    set_tests_properties(scenario_${_viper_bad} PROPERTIES TIMEOUT 300)
+  endforeach()
+  # The plan's ACMI acceptance (W08 P3c): the two-drone, one-shot scenario's
+  # ACMI file is written, non-empty and carries three objects (the two drones
+  # and the round), the round launches mid-engagement and is removed by the
+  # end (the events, implicit in ACMI as the object lifecycle), and two runs
+  # are byte-identical (DR-02). "Loads in Tacview with three objects" is the
+  # manual half, checked by hand once; --keep saves the file for that.
+  add_test(NAME scenario_test_round_head_on_acmi
+    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/scenario_acmi_check.py
+      --run $<TARGET_FILE:viper_wpn_scenario>
+      --scenario ${CMAKE_CURRENT_SOURCE_DIR}/weapons/scenarios/test_round_head_on.scn
+      --keep ${CMAKE_BINARY_DIR}/scenario-acmi-test_round_head_on.acmi)
+  set_tests_properties(scenario_test_round_head_on_acmi PROPERTIES TIMEOUT 300)
+  # The outcome summary of all scenarios: one golden file, compared exactly on
+  # the golden platform (recorded on Linux clang); GCC only checks itself
+  # (DR-02), as for the fm and weapons traces.
+  set(_viper_scenario_args
+    --run $<TARGET_FILE:viper_wpn_scenario>
+    --dir ${CMAKE_CURRENT_SOURCE_DIR}/weapons/scenarios
+    --golden ${CMAKE_CURRENT_SOURCE_DIR}/weapons/scenarios/golden/summary.csv
+    --keep ${CMAKE_BINARY_DIR}/weapons/scenario-summary-${VIPER_PLATFORM_TAG}.csv)
+  if(VIPER_COMPILER STREQUAL "gcc")
+    list(APPEND _viper_scenario_args --no-golden)
+  endif()
+  add_test(NAME scenario_summary
+    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/scenario_summary_check.py ${_viper_scenario_args})
+  set_tests_properties(scenario_summary PROPERTIES TIMEOUT 3600)
+endif()
+
+# --- Reach-envelope sweep tool (W08 P2) ---------------------------------------
+# viper_wpn_sweep runs launch_zone over a grid of shooter altitude, shooter
+# speed, target aspect and target speed and prints the reach boundaries, the
+# time of flight and the end speed. The engine is weapons/sweep_engine.hpp; the
+# acceptance (the sweep of test_round matches direct fly_out calls) is the
+# unit test unit/test_sweep.cpp. tools/weapons/plot_sweep.py charts the CSV and
+# is a convenience, not part of CI.
+add_executable(viper_wpn_sweep weapons/sweep_tool.cpp)
+target_link_libraries(viper_wpn_sweep PRIVATE viper::weapons)
+target_compile_definitions(viper_wpn_sweep PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+viper_target(viper_wpn_sweep)
 
 # --- Flight-model validation against public anchors ----------------------------
 # One row per public number in fm/validation/anchors.csv. Known gaps are

@@ -14,6 +14,8 @@
 #include <viper/sim/vec.hpp>
 #include <viper/sim/world.hpp>
 #include <viper/weapons/body.hpp>
+#include <viper/weapons/fuze.hpp>
+#include <viper/weapons/guidance.hpp>
 #include <viper/weapons/library.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/world/components.hpp>
@@ -1330,4 +1332,231 @@ VIPER_TEST("munition collect: an Attached round is listed, not burning, speed 0"
     wp::collect_munitions(*w.world, poses);
     CHECK(poses.size() == 1 && poses[0].id == id.value);
     CHECK(poses[0].visual.burning == 0.0 && poses[0].visual.speed == 0.0);
+}
+
+// --- W08 P4: the MunitionDebug component (id 38) and its counters -----------
+
+VIPER_TEST("munition debug: spawn gives every munition the debug component, zeroed") {
+    MunWorld w(library());
+    // Guided and unguided alike: the counters exist for every round (an
+    // unguided round's stay at their defaults — it commands no g and has no
+    // seeker to name a target or lose one).
+    const sim::SimId round =
+        w.spawn(type_of(library(), "test_round"), 500.0, w.site.ned.north, 0.0);
+    const sim::SimId kes = w.spawn(type_of(library(), "kestrel"), 500.0, w.site.ned.north, 0.0);
+    for (const sim::SimId id : {round, kes}) {
+        CHECK(w.world->ecs().has<wp::MunitionDebug>(w.world->ecs().find(id)));
+        const wp::MunitionDebug& d = w.get<wp::MunitionDebug>(id);
+        CHECK(d.saturated_g_ticks == 0);
+        CHECK(d.closing_seen == 0);
+        CHECK(d.min_closing_speed == 0.0);
+        CHECK(d.lock_loss_cause == 0);
+    }
+    // The unguided round flies: the counters stay zero, honestly.
+    w.run(0.05);
+    const wp::MunitionDebug& du = w.get<wp::MunitionDebug>(round);
+    CHECK(du.saturated_g_ticks == 0);
+    CHECK(du.closing_seen == 0 && du.min_closing_speed == 0.0);
+    CHECK(du.lock_loss_cause == 0);
+}
+
+VIPER_TEST(
+    "munition debug: the saturated-g counter increments exactly when the command asks for more "
+    "g than the airframe has") {
+    const Fixture f("dbg_sat", {{"@guidance", "pronav"}});
+    const std::uint16_t type = type_of(*f.lib, "dbg_sat");
+    MunWorld w(*f.lib);
+    const sim::SimId id = w.spawn(type, 500.0, w.site.ned.north, 300.0);
+    const sim::Entity e = w.world->ecs().find(id);
+    // One tick: set the available g and the commanded acceleration (m/s^2),
+    // step, and report the counter. The command is written by hand — this
+    // world has no guidance system — and nothing overwrites it between
+    // steps. The available g is read by the counter before step_body runs,
+    // so it is the state the step starts from (the same place the guidance
+    // system's own counter reads it).
+    const auto tick_with = [&](double avail_g, double cmd_ms2) {
+        w.world->ecs().get<wp::MunitionBody>(e).s.g_available = avail_g;
+        w.world->ecs().get<wp::MunitionGuidance>(e).accel_command = sim::Vec3{cmd_ms2, 0.0, 0.0};
+        w.world->step();
+        return w.get<wp::MunitionDebug>(id).saturated_g_ticks;
+    };
+
+    // Tick 1: age 0 — the limit is the pre-first-step zero and the age gate
+    // holds the count even for a 100 g command.
+    CHECK(tick_with(0.0, 100.0 * fm::kG0) == 0);
+    // Tick 2: 1.02 g commanded against 5 g available — wanted less than it
+    // has: no count. In m/s^2 the command is 10 against the same 5, so a
+    // unit mix-up counts here and fails the test.
+    CHECK(tick_with(5.0, 10.0) == 0);
+    // Tick 3: 1.02 g against 0.5 g available — wanted more: one tick.
+    CHECK(tick_with(0.5, 10.0) == 1);
+    // Tick 4: exactly at the limit — the same quotient the counter computes,
+    // so "more than" is strict: no count.
+    CHECK(tick_with(10.0 / fm::kG0, 10.0) == 1);
+    // Tick 5: above the limit again: two ticks.
+    CHECK(tick_with(1.0, 10.0) == 2);
+
+    // The guidance component's own counter was never written (no guidance
+    // system in this world): the debug counter is the munition system's, and
+    // it moved on its own.
+    CHECK(w.get<wp::MunitionGuidance>(id).saturated_ticks == 0);
+}
+
+VIPER_TEST("munition debug: the min closing speed tracks the smallest closing rate seen") {
+    const Fixture f("dbg_close", {{"@guidance", "pronav"}});
+    const std::uint16_t type = type_of(*f.lib, "dbg_close");
+    MunWorld w(*f.lib);
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.north, 300.0);
+    const sim::Entity e = w.world->ecs().find(id);
+    // The target the round was launched at: the seeker's intended (the
+    // current target is unset — the fallback is the intended one).
+    const sim::Entity target = w.world->ecs().create<wd::Kinematics>();
+    wd::Kinematics& tk = w.world->ecs().get<wd::Kinematics>(target);
+    tk.ecef = w.site.at(1000.0) + w.site.ned.north * 1000.0;
+    tk.velocity = {};
+    w.world->ecs().get<wp::MunitionSeeker>(e).intended = w.world->ecs().sim_id(target);
+
+    // The closing rate the counter must see for a step that starts from
+    // (mun_pos, mun_vel) against the target's current kinematics: the
+    // definition re-derived, not the implementation reused.
+    const auto closing_of = [&](const sim::Vec3& mun_pos, const sim::Vec3& mun_vel) {
+        const sim::Vec3 rel = tk.ecef - mun_pos;
+        const double range = sim::norm(rel);
+        return -sim::dot(rel * (1.0 / range), tk.velocity - mun_vel);
+    };
+
+    // Step 1: the munition is at its spawn state; the target is 1000 m ahead
+    // and stopped, so the round closes at about its own speed.
+    const wp::PointMass s0 = w.body(id).s;
+    w.world->step();
+    CHECK(w.get<wp::MunitionDebug>(id).closing_seen == 1);
+    CHECK(std::abs(w.get<wp::MunitionDebug>(id).min_closing_speed -
+                   closing_of(s0.ecef, s0.velocity)) < 1e-9);
+    CHECK(w.get<wp::MunitionDebug>(id).min_closing_speed > 250.0);  // closing, not receding
+
+    // Step 2: the target now moves along the los with the round plus 100
+    // m/s — receding at 100 m/s: the minimum takes the negative.
+    const wp::PointMass s1 = w.body(id).s;
+    tk.velocity = s1.velocity + sim::normalized(tk.ecef - s1.ecef) * 100.0;
+    w.world->step();
+    const double min2 = w.get<wp::MunitionDebug>(id).min_closing_speed;
+    CHECK(std::abs(min2 - closing_of(s1.ecef, s1.velocity)) < 1e-9);
+    CHECK(min2 < -90.0);
+
+    // Step 3: closing again at 50 m/s — above the minimum: unchanged.
+    const wp::PointMass s2 = w.body(id).s;
+    tk.velocity = s2.velocity - sim::normalized(tk.ecef - s2.ecef) * 50.0;
+    w.world->step();
+    CHECK(w.get<wp::MunitionDebug>(id).min_closing_speed == min2);
+
+    // Step 4: co-located — no direction, no closing rate: skipped, unchanged.
+    const wp::PointMass s3 = w.body(id).s;
+    tk.ecef = s3.ecef;
+    tk.velocity = s3.velocity;
+    w.world->step();
+    CHECK(w.get<wp::MunitionDebug>(id).min_closing_speed == min2);
+
+    // The target is gone: no closing rate to record, no crash.
+    w.world->ecs().destroy(target);
+    w.world->step();
+    CHECK(w.get<wp::MunitionDebug>(id).min_closing_speed == min2);
+}
+
+VIPER_TEST("munition debug: the lock-loss cause mirrors the seeker's recorded cause") {
+    const Fixture f("dbg_cause", {{"@guidance", "pronav"}});
+    const std::uint16_t type = type_of(*f.lib, "dbg_cause");
+    MunWorld w(*f.lib);
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.north, 300.0);
+    const sim::Entity e = w.world->ecs().find(id);
+    wp::MunitionSeeker& sk = w.world->ecs().get<wp::MunitionSeeker>(e);
+    // No loss yet: the cause is kNone, mirrored as kNone.
+    CHECK(sk.loss_cause == wp::loss_cause::kNone);
+    CHECK(w.get<wp::MunitionDebug>(id).lock_loss_cause == wp::loss_cause::kNone);
+    // The seeker records why it lost the track; the mirror follows.
+    sk.loss_cause = wp::loss_cause::kFov;
+    w.world->step();
+    CHECK(w.get<wp::MunitionDebug>(id).lock_loss_cause == wp::loss_cause::kFov);
+    sk.loss_cause = wp::loss_cause::kMasked;
+    w.world->step();
+    CHECK(w.get<wp::MunitionDebug>(id).lock_loss_cause == wp::loss_cause::kMasked);
+    // A re-acquisition clears the cause at the seeker (W13's re-acquisition;
+    // W10's Off is terminal, so this is the component contract, not a flight
+    // this world flies); the mirror follows it down.
+    sk.state = wp::seeker_state::kTrack;
+    sk.loss_cause = wp::loss_cause::kNone;
+    w.world->step();
+    CHECK(w.get<wp::MunitionDebug>(id).lock_loss_cause == wp::loss_cause::kNone);
+}
+
+VIPER_TEST("munition debug: the counters are sim state and survive a snapshot") {
+    const Fixture f("dbg_snap", {{"@guidance", "pronav"}});
+    const std::uint16_t type = type_of(*f.lib, "dbg_snap");
+    MunWorld a(*f.lib);
+    const sim::SimId id = a.spawn(type, 500.0, a.site.ned.north, 300.0);
+    const sim::Entity e = a.world->ecs().find(id);
+    // A target for the closing counter, and a hand-written command for the
+    // saturation counter (this world has no guidance system). The fixture has
+    // no lift and no motor, so g_available is zero and every tick after the
+    // first saturates.
+    const sim::Entity target = a.world->ecs().create<wd::Kinematics>();
+    wd::Kinematics& tk = a.world->ecs().get<wd::Kinematics>(target);
+    tk.ecef = a.site.at(500.0) + a.site.ned.north * 1000.0;
+    tk.velocity = {};
+    a.world->ecs().get<wp::MunitionSeeker>(e).intended = a.world->ecs().sim_id(target);
+    a.world->ecs().get<wp::MunitionGuidance>(e).accel_command = a.site.ned.east * (10.0 * fm::kG0);
+    a.run(10.0 / 400.0);  // ten ticks: nine saturate (the age gate holds tick 1)
+    const wp::MunitionDebug da = a.get<wp::MunitionDebug>(id);
+    CHECK(da.saturated_g_ticks == 9);
+    CHECK(da.closing_seen == 1);
+    CHECK(da.min_closing_speed > 0.0);
+
+    const std::vector<std::uint8_t> snap = sim::save_snapshot(*a.world);
+    MunWorld b(*f.lib);
+    CHECK(sim::load_snapshot(*b.world, snap).ok);
+    const wp::MunitionDebug db = b.get<wp::MunitionDebug>(id);
+    CHECK(db.saturated_g_ticks == da.saturated_g_ticks);
+    CHECK(db.closing_seen == da.closing_seen);
+    CHECK(db.min_closing_speed == da.min_closing_speed);
+    CHECK(db.lock_loss_cause == da.lock_loss_cause);
+
+    // The loaded world flies on exactly like the original: the counters are
+    // sim state, and so is the flight they ride along with.
+    CHECK(a.run_to_death(id, 60.0));
+    CHECK(b.run_to_death(id, 60.0));
+    CHECK(a.body(id).dead_tick == b.body(id).dead_tick);
+    CHECK(a.world->state_hash() == b.world->state_hash());
+}
+
+VIPER_TEST("munition debug: a munition without the component is left alone (an older save)") {
+    MunWorld w(library());
+    // A hand-built munition with the pre-W08-P4 component set: no
+    // MunitionDebug. A munition of an older save loads exactly so — the
+    // snapshot's entity mask carries no id 38 — and the system must skip the
+    // counters for it and never create the component.
+    const sim::Entity e =
+        w.world->ecs().create<wp::MunitionBody, wp::MunitionFuze, wd::Kinematics, wd::Signature>();
+    wp::MunitionBody& b = w.world->ecs().get<wp::MunitionBody>(e);
+    b.type = type_of(library(), "test_round");
+    b.phase = wp::phase::kCoast;
+    b.s.ecef = w.site.at(500.0);
+    b.s.velocity = w.site.ned.north * 100.0;
+    b.s.mass = 100.0;
+    b.rng = w.world->make_stream(w.world->ecs().sim_id(e).value, wd::rng::kPurposeMunition);
+    w.world->ecs().get<wp::MunitionFuze>(e).launch_point = b.s.ecef;
+    wd::Kinematics& kin = w.world->ecs().get<wd::Kinematics>(e);
+    kin.ecef = b.s.ecef;
+    kin.velocity = b.s.velocity;
+    wd::Signature& sig = w.world->ecs().get<wd::Signature>(e);
+    sig.category = wd::category::kMunition;
+    sig.side = 1;
+
+    w.world->step();
+    CHECK(!w.world->ecs().has<wp::MunitionDebug>(e));  // the system never creates it
+    // The flight itself steps as any munition's does — the counters are
+    // telemetry, not dynamics.
+    CHECK(b.s.age > 0.0);
+    const sim::SimId id = w.world->ecs().sim_id(e);
+    CHECK(w.run_to_death(id, 60.0));
+    CHECK(w.body(id).end_reason == wp::end_reason::kGround);
+    CHECK(!w.world->ecs().has<wp::MunitionDebug>(e));
 }

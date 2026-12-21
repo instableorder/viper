@@ -1,16 +1,72 @@
 #include <viper/flight/acmi.hpp>
 #include <viper/sim/geo.hpp>
+#include <viper/sim/ids.hpp>
+#include <viper/sim/vec.hpp>
+#include <viper/weapons/guidance.hpp>
+#include <viper/weapons/munition.hpp>
+#include <viper/world/components.hpp>
+#include <viper/world/ids.hpp>
 
 #include <algorithm>
 #include <cinttypes>
 #include <cmath>
+#include <format>
+#include <vector>
 
 namespace viper::flight {
+
+namespace wp = viper::weapons;
 
 namespace {
 
 constexpr double kDeg = 57.29577951308232;
 constexpr char kId[] = "1001";  // object id of the player's jet (hex)
+
+// world::Signature::side is a byte; the sim has no side enum. The convention
+// (the scenario runner's, the drone and munition spawns', the jet's signature
+// data) is 0 = blue and 1 = red. Any other byte — or no Signature at all, for
+// a pose whose entity the ECS cannot find — is an unknown side, written as a
+// neutral so the file never guesses a colour.
+constexpr std::uint8_t kSideBlue = 0;
+constexpr std::uint8_t kSideRed = 1;
+constexpr std::uint8_t kSideUnknown = 2;  // not a side the sim defines
+
+// The ACMI type and name for an entity kind, and the coalition and colour for
+// a side. The type strings are Viper's convention (Tacview shows an unknown
+// type with a default icon and the object's name); the colours follow the
+// player jet's own line. Sites and decoys are not in the published list yet;
+// they (and any other kind) are written as an unknown object.
+struct AcmiIdentity {
+    const char* type;
+    const char* name;
+    const char* coalition;
+    const char* color;
+};
+
+AcmiIdentity acmi_identity(std::uint32_t kind, std::uint8_t side) {
+    const char* type = "Object+Unknown";
+    const char* name = "Unknown";
+    if (kind == world::kind::kJet) {
+        type = "Medium+Air+FixedWing";
+        name = "F-16C";
+    } else if (kind == world::kind::kDrone) {
+        type = "Medium+Air+FixedWing";
+        name = "Drone";
+    } else if (kind == world::kind::kBandit) {
+        type = "Medium+Air+FixedWing";
+        name = "Bandit";
+    } else if (kind >= world::kind::kMunitionBase) {
+        type = "Missile+Air+Air";
+        name = "Munition";
+    }
+    if (side == kSideBlue) {
+        return {type, name, "Allies", "Blue"};
+    }
+    if (side == kSideRed) {
+        return {type, name, "Enemies", "Red"};
+    }
+    return {type, name, "Neutrals", "Yellow"};
+}
 
 }  // namespace
 
@@ -33,12 +89,19 @@ AcmiWriter::~AcmiWriter() {
     }
 }
 
+void AcmiWriter::sample(double seconds) {
+    if (file_ == nullptr) {
+        return;
+    }
+    std::fprintf(file_, "#%.2f\n", seconds);
+}
+
 void AcmiWriter::frame(double seconds, const JetView& v, double agl_m, const AcmiRadar* radar) {
     if (file_ == nullptr) {
         return;
     }
+    sample(seconds);
     const fm::FlightData& d = v.data;
-    std::fprintf(file_, "#%.2f\n", seconds);
     // T = Longitude | Latitude | Altitude (m above mean sea level) | Roll |
     // Pitch | Yaw (true heading), degrees.
     std::fprintf(file_, "%s,T=%.7f|%.7f|%.2f|%.2f|%.2f|%.2f", kId, d.longitude * kDeg,
@@ -85,7 +148,8 @@ void AcmiWriter::frame(double seconds, const JetView& v, double agl_m, const Acm
     std::fputc('\n', file_);
 }
 
-void AcmiWriter::object(const AcmiObject& o, double undulation) {
+void AcmiWriter::object(const AcmiObject& o, double undulation,
+                        std::span<const AcmiProperty> extra) {
     if (file_ == nullptr) {
         return;
     }
@@ -104,6 +168,13 @@ void AcmiWriter::object(const AcmiObject& o, double undulation) {
         std::fprintf(file_, ",Type=%s,Name=%s,Coalition=%s,Color=%s", o.type, o.name, o.coalition,
                      o.color);
     }
+    // The per-sample properties (the munitions' speed, Mach, g, seeker state
+    // and target id), after the object's type and name; empty for a plain
+    // object, which keeps the line this function has always written.
+    for (const AcmiProperty& p : extra) {
+        std::fprintf(file_, ",%.*s=%s", static_cast<int>(p.key.size()), p.key.data(),
+                     p.value.c_str());
+    }
     std::fputc('\n', file_);
 }
 
@@ -112,6 +183,58 @@ void AcmiWriter::remove(std::uint64_t id) {
         return;
     }
     std::fprintf(file_, "-%" PRIx64 "\n", object_id(id));
+}
+
+void acmi_entities(AcmiWriter& writer, const sim::World& world, const world::Environment& env,
+                   std::span<const sim::EntityPose> poses, double undulation) {
+    std::vector<AcmiProperty> props;
+    for (const sim::EntityPose& pose : poses) {
+        // The entity behind this pose, for its side and (a munition's) g and
+        // seeker. A pose whose entity is gone (a stale list) still gets its
+        // object; its side is then unknown and written neutral, and a
+        // munition's g and seeker properties are absent rather than guessed.
+        const sim::Entity e = world.ecs().find(sim::SimId{pose.id});
+        std::uint8_t side = kSideUnknown;
+        if (!e.is_null() && world.ecs().has<world::Signature>(e)) {
+            side = world.ecs().get<world::Signature>(e).side;
+        }
+        const AcmiIdentity id = acmi_identity(pose.kind, side);
+        const AcmiObject o{pose.id, pose.ecef,    pose.attitude, id.type,
+                           id.name, id.coalition, id.color};
+        props.clear();
+        if (pose.kind >= world::kind::kMunitionBase) {
+            // Speed and Mach from the pose's velocity and the atmosphere's
+            // sound speed at the round's position. (The sim's own air-data
+            // speed and Mach — MunitionBody::s.speed and .s.mach, through the
+            // air mass — are the refinement if a wind-corrected Mach is ever
+            // wanted; the ground speed over the ISA sound speed is what the
+            // published list carries.)
+            const double speed = sim::norm(pose.velocity);
+            const double mach = speed / env.air(pose.ecef).sound_speed;
+            props.push_back({"Speed", std::format("{:.2f}", speed)});
+            props.push_back({"Mach", std::format("{:.3f}", mach)});
+            if (!e.is_null() && world.ecs().has<wp::MunitionBody>(e)) {
+                // The lift limit at the last step, already in g.
+                const double g = world.ecs().get<wp::MunitionBody>(e).s.g_available;
+                props.push_back({"G", std::format("{:.2f}", g)});
+            }
+            if (!e.is_null() && world.ecs().has<wp::MunitionSeeker>(e)) {
+                const wp::MunitionSeeker& sk = world.ecs().get<wp::MunitionSeeker>(e);
+                // The seeker's state byte (0 Off, 1 Search, 2 Track, 3 Memory),
+                // verbatim; and the target it is tracking now, as the ACMI
+                // object id (the encoding the object lines and LockedTarget
+                // use). An unguided round has no MunitionSeeker at all, so
+                // neither property is written.
+                props.push_back(
+                    {"SeekerState", std::format("{}", static_cast<unsigned>(sk.state))});
+                if (sk.target.valid()) {
+                    props.push_back(
+                        {"TargetId", std::format("{:x}", AcmiWriter::object_id(sk.target.value))});
+                }
+            }
+        }
+        writer.object(o, undulation, props);
+    }
 }
 
 }  // namespace viper::flight

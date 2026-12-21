@@ -1,0 +1,19 @@
+# W08: a guided kestrel round flown end to end through the runner, ending in a
+# miss whose reason is derived as fov: the seeker acquires the target, tracks
+# it, and loses lock when the target leaves the field of view during its
+# break. Single seed on purpose: the seeker's track noise is drawn from the
+# per-seed stream, so the exact miss distance varies by seed (`seeds N` is for
+# RNG-free rounds).
+#
+# The geometry: a tail shot from 2 nm at a target flying away, which turns
+# 7 g left when the round comes within 1500 m. With --acmi the round carries
+# SeekerState (1 Search, 2 Track, then 0) and a TargetId; with --trace the
+# command_g column holds real values.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target  drone at bearing 090 from shooter 2nm 20000ft hdg 090 450kt side red
+target  script straight ; on range<1500m turn 7g left for 8s
+shoot   kestrel at t=2.0 from shooter at target
+expect  miss reason fov
