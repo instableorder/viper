@@ -18,7 +18,8 @@
 // tick. The round-trip check is then: read the file back through the
 // engine's strict reader and require every expected row present, in order,
 // payload bit-identical — == on the doubles, the same strong check the sweep
-// acceptance uses (the nan "no seeker" markers are compared with isnan on
+// acceptance uses (the nan not-applicable markers — command_g with no
+// guidance, the seeker columns with no seeker — are compared with isnan on
 // both sides, since NaN != NaN by definition) — and the row count equal to
 // the (tick, live-munition) pairs the run produced, with the (tick,
 // munition) key strictly increasing (no row dropped, duplicated or
@@ -27,9 +28,10 @@
 // Nothing in the comparison comes from the writer's own output: the expected
 // rows are built from the world at each tick, the file from the writer, and
 // the check is between the world and the file. The payload pins are made
-// against the world state inline (the achieved-g conversion, the
-// tick-derived time, the seeker's absence), so a bug in make_row cannot hide
-// behind a matching round-trip. The reader's strictness is pinned too: a
+// against the world state inline (the achieved-g conversion, the command_g
+// nan — the weapon has no guidance at all, the tick-derived time, the
+// seeker's absence), so a bug in make_row cannot hide behind a matching
+// round-trip. The reader's strictness is pinned too: a
 // corrupt file is an error naming the line, never a silently dropped row —
 // the other half of "without losing a row".
 //
@@ -41,8 +43,8 @@
 // impact, ~39.4 s), past the 30 s window, so this trace is all live flight:
 // from tick 800, the fire tick (a multiple of the cadence), every 10 ticks
 // through 12000. The munition has no seeker (test_round: no guidance, no
-// seeker kind), so every row's seeker columns are nan — the acceptance
-// weapon's columns, honestly.
+// seeker kind), so every row's command_g and seeker columns are nan — the
+// acceptance weapon's columns, honestly.
 #include "../weapons/trace_engine.hpp"
 #include "guidance_test_support.hpp"
 #include "test_harness.hpp"
@@ -323,9 +325,11 @@ VIPER_TEST("trace: a 30 s trace of test_round_head_on round-trips without losing
         }
         // One row per live munition every kTraceEveryTicks ticks — the
         // engine's make_row, the same call the runner's loop makes.
+        const wp::MunitionGuidance* gu =
+            ecs.has<wp::MunitionGuidance>(mun) ? &ecs.get<wp::MunitionGuidance>(mun) : nullptr;
         const wp::MunitionSeeker* sk =
             ecs.has<wp::MunitionSeeker>(mun) ? &ecs.get<wp::MunitionSeeker>(mun) : nullptr;
-        const tr::Row row = tr::make_row(tick, mun_id, b, sk);
+        const tr::Row row = tr::make_row(tick, mun_id, b, gu, sk);
         // The payload pins, against the world state inline: a make_row bug
         // cannot hide behind a matching round-trip.
         CHECK(row.tick == tick);
@@ -336,6 +340,11 @@ VIPER_TEST("trace: a 30 s trace of test_round_head_on round-trips without losing
         CHECK(row.achieved_g == sim::norm(b.s.accel_achieved) / fm::kG0);
         CHECK(row.g_available == b.s.g_available);
         CHECK(row.has_seeker == (sk != nullptr));
+        // The acceptance weapon is unguided: no MunitionGuidance at all, so
+        // command_g is nan — the honest not-applicable, pinned against the
+        // world (the guided path is the focused make_row test's).
+        CHECK(gu == nullptr);
+        CHECK(std::isnan(row.command_g));
         if (sk == nullptr) {
             CHECK(std::isnan(row.seeker_signal));
             CHECK(std::isnan(row.seeker_threshold));
@@ -390,13 +399,18 @@ VIPER_TEST("trace: a 30 s trace of test_round_head_on round-trips without losing
                 CHECK(a.munition == b.munition);
                 CHECK(a.position == b.position);
                 CHECK(a.velocity == b.velocity);
+                // NaN != NaN by definition: the nan not-applicable markers
+                // (command_g with no guidance, the seeker columns with no
+                // seeker) compare with isnan on both sides — the == analogue
+                // for not-applicable. Any real value compares exactly.
+                CHECK(std::isnan(a.command_g) == std::isnan(b.command_g));
+                if (!std::isnan(b.command_g)) {
+                    CHECK(a.command_g == b.command_g);
+                }
                 CHECK(a.achieved_g == b.achieved_g);
                 CHECK(a.g_available == b.g_available);
                 CHECK(a.has_seeker == b.has_seeker);
                 CHECK(a.seeker_state == b.seeker_state);
-                // NaN != NaN by definition: the nan "no seeker" markers
-                // compare with isnan on both sides — the == analogue for
-                // not-applicable. Any real value compares exactly.
                 CHECK(std::isnan(a.seeker_signal) == std::isnan(b.seeker_signal));
                 CHECK(std::isnan(a.seeker_threshold) == std::isnan(b.seeker_threshold));
                 if (!std::isnan(b.seeker_signal)) {
@@ -414,9 +428,10 @@ VIPER_TEST("trace: a 30 s trace of test_round_head_on round-trips without losing
                                     rows->at(i).munition > rows->at(i - 1).munition);
                 CHECK(after);
             }
-            // The acceptance weapon is unguided: every row's seeker columns
-            // are nan, not zero.
+            // The acceptance weapon is unguided: every row's command_g and
+            // seeker columns are nan, not zero.
             for (const tr::Row& r : *rows) {
+                CHECK(std::isnan(r.command_g));
                 CHECK(!r.has_seeker);
                 CHECK(std::isnan(r.seeker_signal));
                 CHECK(std::isnan(r.seeker_threshold));
@@ -433,55 +448,76 @@ VIPER_TEST("trace: the reader refuses a corrupt file by name, never drops a row"
     // writer would never produce; the reader must refuse all of them.
     check_reader_refuses("", "no trace header");
     check_reader_refuses("not,a,trace\n", "header does not match");
-    check_reader_refuses(std::string(tr::kHeader) + "\n800,2\n", "expected 14");
-    check_reader_refuses(std::string(tr::kHeader) + "\n800,2,5,1,2,3,4,5,6,0,0,x,nan,nan\n",
+    check_reader_refuses(std::string(tr::kHeader) + "\n800,2\n", "expected 15");
+    check_reader_refuses(std::string(tr::kHeader) + "\n800,2,5,1,2,3,4,5,6,nan,0,0,x,nan,nan\n",
                          "is not a number");
-    check_reader_refuses(std::string(tr::kHeader) + "\n800,2,5,1,2,3,4,5,6,0,0,2.5,nan,nan\n",
+    check_reader_refuses(std::string(tr::kHeader) + "\n800,2,5,1,2,3,4,5,6,nan,0,0,2.5,nan,nan\n",
                          "not a seeker state byte");
-    check_reader_refuses(std::string(tr::kHeader) + "\n800,2,5,1,2,3,4,5,6,0,0,nan,nan,nan\n\n",
+    check_reader_refuses(std::string(tr::kHeader) + "\n800,2,5,1,2,3,4,5,6,nan,0,0,nan,nan,nan\n\n",
                          "empty line");
-    // The positive control: a well-formed row parses (the probes above fail
-    // for the named reason, not because nothing parses).
+    // The positive control: well-formed rows parse (the probes above fail
+    // for the named reason, not because nothing parses). Two rows the writer
+    // could produce: an unguided munition (the nan markers) and a guided one
+    // with a distinct value in every column, so a shifted field cannot hide.
     std::FILE* f = std::tmpfile();
     CHECK(f != nullptr);
     if (f != nullptr) {
-        std::fputs((std::string(tr::kHeader) + "\n800,2,5,1,2,3,4,5,6,0,0,nan,nan,nan\n").c_str(),
-                   f);
+        const std::string text = std::string(tr::kHeader) +
+                                 "\n800,2,5,1,2,3,4,5,6,nan,0,0,nan,nan,nan"    // unguided
+                                 "\n801,3,6,1,2,3,4,5,6,7,8,9,1,0.25,0.125\n";  // guided
+        std::fputs(text.c_str(), f);
         std::fflush(f);
         std::rewind(f);
         std::string error;
         const std::optional<std::vector<tr::Row>> rows = tr::read_trace(f, error);
         CHECK(rows.has_value());
         if (rows.has_value()) {
-            CHECK(rows->size() == 1);
+            CHECK(rows->size() == 2);
+            // The unguided row: the nan markers reconstruct.
             CHECK(rows->at(0).tick == 800);
             CHECK(rows->at(0).munition == 5);
+            CHECK(std::isnan(rows->at(0).command_g));
             CHECK(!rows->at(0).has_seeker);
             CHECK(rows->at(0).seeker_state == 0);
+            // The guided row: every column parsed at its position.
+            CHECK(rows->at(1).tick == 801);
+            CHECK(rows->at(1).munition == 6);
+            CHECK(rows->at(1).command_g == 7.0);
+            CHECK(rows->at(1).achieved_g == 8.0);
+            CHECK(rows->at(1).g_available == 9.0);
+            CHECK(rows->at(1).has_seeker);
+            CHECK(rows->at(1).seeker_state == 1);
+            CHECK(rows->at(1).seeker_signal == 0.25);
+            CHECK(rows->at(1).seeker_threshold == 0.125);
+        } else {
+            std::fprintf(stderr, "trace read error: %s\n", error.c_str());
         }
         std::fclose(f);
     }
 }
-VIPER_TEST("trace: make_row carries the body's fields and a seeker's verbatim") {
+VIPER_TEST("trace: make_row carries the body's, the guidance's and a seeker's fields verbatim") {
     // The focused unit test the scenario round-trip cannot be: an unguided
     // round never pulls g (its accel_achieved is zero for the whole flight —
-    // the acceptance trace's achieved_g column is 0 honestly), and no shipped
-    // scenario flies a seeker round, so the nonzero conversion and the
-    // seeker-present path need a body built to order. The fields go across
-    // bit-identical: the conversion, the passthroughs and the CSV round-trip
-    // of a real seeker's values.
+    // the acceptance trace's achieved_g column is 0 honestly), the acceptance
+    // weapon has no MunitionGuidance at all (its command_g is nan there), and
+    // no shipped scenario flies a seeker round, so the nonzero conversions and
+    // the guidance- and seeker-present paths need a body built to order. The
+    // fields go across bit-identical: the conversions, the passthroughs and
+    // the CSV round-trip of a real guidance's and seeker's values.
     weapons::MunitionBody b;
     b.s.ecef = {1.0, 2.0, 3.0};
     b.s.velocity = {4.0, 5.0, 6.0};
     b.s.accel_achieved = {3.0, 4.0, 0.0};  // |a| = 5 m/s², exactly
     b.s.g_available = 2.5;
 
-    const tr::Row unguided = tr::make_row(800, 5, b, nullptr);
+    // No MunitionGuidance (test_round's shape): command_g is nan, not zero.
+    const tr::Row unguided = tr::make_row(800, 5, b, nullptr, nullptr);
     CHECK(unguided.tick == 800);
     CHECK(unguided.time_s == 800.0 * sim::kTickSeconds);
     CHECK(unguided.munition == 5);
     CHECK(unguided.position == b.s.ecef);
     CHECK(unguided.velocity == b.s.velocity);
+    CHECK(std::isnan(unguided.command_g));        // no guidance: no commanded g
     CHECK(unguided.achieved_g == 5.0 / fm::kG0);  // the g decision, on a nonzero vector
     CHECK(unguided.achieved_g != 0.0);
     CHECK(unguided.g_available == 2.5);
@@ -489,18 +525,25 @@ VIPER_TEST("trace: make_row carries the body's fields and a seeker's verbatim") 
     CHECK(std::isnan(unguided.seeker_signal));
     CHECK(std::isnan(unguided.seeker_threshold));
 
+    // A guidance whose command is a different vector from the body's
+    // achieved one, so a command_g that read the wrong field could not
+    // match: |{3,4,12}| = 13 m/s², exactly.
+    weapons::MunitionGuidance gu;
+    gu.accel_command = {3.0, 4.0, 12.0};
     weapons::MunitionSeeker sk;
     sk.state = wp::seeker_state::kTrack;
     sk.signal = 0.25;
     sk.threshold = 0.125;
-    const tr::Row guided = tr::make_row(801, 6, b, &sk);
+    const tr::Row guided = tr::make_row(801, 6, b, &gu, &sk);
+    CHECK(guided.command_g == 13.0 / fm::kG0);     // the command-g decision, on a nonzero vector
+    CHECK(guided.command_g != guided.achieved_g);  // not the achieved vector's magnitude
     CHECK(guided.has_seeker);
     CHECK(guided.seeker_state == wp::seeker_state::kTrack);
     CHECK(guided.seeker_signal == 0.25);
     CHECK(guided.seeker_threshold == 0.125);
 
-    // The CSV carries it all back exactly — including a real seeker's
-    // values, the path no scenario trace exercises.
+    // The CSV carries it all back exactly — including a real guidance's and
+    // seeker's values, the path no scenario trace exercises.
     std::FILE* f = std::tmpfile();
     CHECK(f != nullptr);
     if (f == nullptr) {
@@ -520,12 +563,14 @@ VIPER_TEST("trace: make_row carries the body's fields and a seeker's verbatim") 
     if (rows.has_value()) {
         CHECK(rows->size() == 2);
         CHECK(rows->at(0).munition == 6);
+        CHECK(rows->at(0).command_g == 13.0 / fm::kG0);
         CHECK(rows->at(0).has_seeker);
         CHECK(rows->at(0).seeker_state == wp::seeker_state::kTrack);
         CHECK(rows->at(0).seeker_signal == 0.25);
         CHECK(rows->at(0).seeker_threshold == 0.125);
         CHECK(rows->at(0).achieved_g == 5.0 / fm::kG0);
         CHECK(rows->at(1).munition == 5);
+        CHECK(std::isnan(rows->at(1).command_g));
         CHECK(!rows->at(1).has_seeker);
         CHECK(std::isnan(rows->at(1).seeker_signal));
         CHECK(std::isnan(rows->at(1).seeker_threshold));

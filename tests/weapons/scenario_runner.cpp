@@ -1060,6 +1060,7 @@ struct Track {
     double ca_g = 0.0;             // its g_available there
     double ca_closing = 0.0;       // the closing rate at that tick
     std::uint32_t lock_ticks = 0;  // ticks the seeker sat in Track
+    bool has_guidance = false;     // the munition has a MunitionGuidance
     bool has_seeker = false;
     // The end.
     bool done = false;
@@ -1349,6 +1350,7 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         t.tgt_prev = tk.ecef;
         t.launch_range = sim::norm(tk.ecef - sk.ecef);
         t.min_ca = t.launch_range;
+        t.has_guidance = ecs.has<wp::MunitionGuidance>(m);
         t.has_seeker = ecs.has<wp::MunitionSeeker>(m);
         tracks.push_back(t);
         fired[i] = true;
@@ -1420,11 +1422,13 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
                 // munition had no row (the check above); a munition fired at
                 // a tick that is not a multiple of the cadence has no row at
                 // its fire tick — its first row is at the next multiple.
-                // The seeker pointer is null for a munition with no seeker,
-                // and the row's seeker columns are nan then, honestly
-                // (test_round has no seeker at all).
+                // The guidance pointer is null for a munition with no
+                // MunitionGuidance and the seeker pointer null for one with
+                // no seeker; the row's command_g and seeker columns are nan
+                // then, honestly (test_round has neither at all).
                 trace_rows.push_back(
                     tr::make_row(tick, t.mun_id.value, b,
+                                 t.has_guidance ? &ecs.get<wp::MunitionGuidance>(t.mun) : nullptr,
                                  t.has_seeker ? &ecs.get<wp::MunitionSeeker>(t.mun) : nullptr));
             }
             const sim::Vec3 mpos = b.s.ecef;

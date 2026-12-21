@@ -29,23 +29,37 @@
 //   munition         the munition's SimId
 //   pos_x..pos_z     the ECEF position, metres
 //   vel_x..vel_z     the ECEF velocity, m/s
-//   achieved_g       the achieved lateral g (see the units note below)
+//   command_g        the commanded lateral g (see the command-g note below),
+//                    or nan: the munition has no MunitionGuidance
+//   achieved_g       the achieved lateral g (see the achieved-g note below)
 //   g_available      the available g (PointMass::g_available, already in g)
 //   seeker_state     MunitionSeeker::state (seeker_state::*, 0..3) as a
 //                    double, or nan: the munition has no seeker
 //   seeker_signal    MunitionSeeker::signal, or nan: no seeker
 //   seeker_threshold MunitionSeeker::threshold, or nan: no seeker
 //
-// The achieved-g decision, stated plainly because the component gives a
-// vector, not a number. PointMass::accel_achieved is the achieved *lateral*
-// acceleration (ECEF, m/s², after lag and limits — gravity is not part of
-// it; see body.hpp). The trace divides its magnitude by fm::kG0 (9.80665,
-// the standard gravity the sim itself uses — body.cpp computes g_available
-// as a_lim_ramped / fm::kG0), so achieved_g and g_available are in the same
-// unit, g, and the plan's "wanted more g than available" comparison reads
-// directly off the two columns. It is lateral g, not total g: an unguided
-// round that pulls no lift (test_round) reads 0 for its whole flight,
-// honestly.
+// The command-g column, the plan's "command" field, stated plainly because
+// the component gives a vector, not a number. MunitionGuidance::accel_command
+// is the *commanded* lateral acceleration (ECEF, m/s² — what step_body is
+// asked for; guidance.hpp). The trace divides its magnitude by fm::kG0
+// (9.80665, the standard gravity the sim itself uses — body.cpp computes
+// g_available as a_lim_ramped / fm::kG0), so command_g is in the same unit,
+// g, as achieved_g and g_available, and the three read together: command_g
+// is what the guidance asked for, achieved_g what the airframe delivered,
+// g_available what the airframe could give — the "wanted more g than
+// available" comparison the plan's overload reason is about reads directly
+// off command_g against g_available. When the munition has no
+// MunitionGuidance at all (test_round: GuidanceKind::None — spawn creates no
+// such component), command_g is nan, not zero: nan means "this munition has
+// no guidance to command", honestly, like the nan seeker columns. A guided
+// round (kestrel: pronav) carries the real commanded g.
+//
+// The achieved-g decision, in the same terms. PointMass::accel_achieved is
+// the achieved *lateral* acceleration (ECEF, m/s², after lag and limits —
+// gravity is not part of it; see body.hpp). The trace divides its magnitude
+// by the same fm::kG0, so achieved_g and g_available are in the same unit,
+// g. It is lateral g, not total g: an unguided round that pulls no lift
+// (test_round) reads 0 for its whole flight, honestly.
 //
 // The seeker honesty rule. MunitionSeeker does hold signal and threshold
 // (guidance.hpp), so the trace dumps the real values when the munition has a
@@ -104,19 +118,15 @@ inline constexpr std::uint64_t kTraceEveryTicks = 10;
 // The CSV header row, in column order; the reader requires it verbatim.
 inline constexpr std::string_view kHeader =
     "tick,time_s,munition,pos_x,pos_y,pos_z,vel_x,vel_y,vel_z,"
-    "achieved_g,g_available,seeker_state,seeker_signal,seeker_threshold";
+    "command_g,achieved_g,g_available,seeker_state,seeker_signal,seeker_threshold";
 
 // The column names, for the reader's error messages (same order as kHeader).
 inline constexpr std::string_view kColumns[] = {
-    "tick",          "time_s",
-    "munition",      "pos_x",
-    "pos_y",         "pos_z",
-    "vel_x",         "vel_y",
-    "vel_z",         "achieved_g",
-    "g_available",   "seeker_state",
-    "seeker_signal", "seeker_threshold",
+    "tick",       "time_s",      "munition",     "pos_x",         "pos_y",
+    "pos_z",      "vel_x",       "vel_y",        "vel_z",         "command_g",
+    "achieved_g", "g_available", "seeker_state", "seeker_signal", "seeker_threshold",
 };
-inline constexpr std::size_t kColumnCount = 14;
+inline constexpr std::size_t kColumnCount = 15;
 static_assert(std::size(kColumns) == kColumnCount);
 
 // One trace row: the (tick, munition) pair's flyout state. The in-memory
@@ -128,15 +138,22 @@ struct Row {
     std::uint64_t munition = 0;  // the munition's SimId
     sim::Vec3 position{};        // ECEF, m
     sim::Vec3 velocity{};        // ECEF, m/s
-    double achieved_g = 0.0;     // |accel_achieved| / fm::kG0 — lateral g
-    double g_available = 0.0;    // PointMass::g_available, g
+    double command_g =
+        std::numeric_limits<double>::quiet_NaN();  // |accel_command| / fm::kG0 — commanded lateral
+                                                   // g; nan when the munition has no
+                                                   // MunitionGuidance
+    double achieved_g = 0.0;   // |accel_achieved| / fm::kG0 — achieved lateral g
+    double g_available = 0.0;  // PointMass::g_available, g
     bool has_seeker = false;
     std::uint8_t seeker_state = 0;  // seeker_state::*; valid when has_seeker
     double seeker_signal = 0.0;     // nan when !has_seeker
     double seeker_threshold = 0.0;  // nan when !has_seeker
 };
 
-// One row from one munition's end-of-tick state. `seeker` is the munition's
+// One row from one munition's end-of-tick state. `guidance` is the
+// munition's MunitionGuidance, or null when it has none — command_g is nan
+// then: a munition with no guidance component has no commanded g to report
+// (test_round: GuidanceKind::None). `seeker` is the munition's
 // MunitionSeeker, or null when it has none — the seeker columns are nan then
 // (and the signal/threshold fields are set to nan, so the Row is
 // self-consistent: !has_seeker implies both are nan, the invariant the CSV
@@ -144,6 +161,7 @@ struct Row {
 // component's fields: no clock, no RNG, no state of its own.
 [[nodiscard]] inline Row make_row(sim::Tick tick, std::uint64_t munition,
                                   const weapons::MunitionBody& body,
+                                  const weapons::MunitionGuidance* guidance,
                                   const weapons::MunitionSeeker* seeker) noexcept {
     Row r;
     r.tick = tick;
@@ -151,6 +169,8 @@ struct Row {
     r.munition = munition;
     r.position = body.s.ecef;
     r.velocity = body.s.velocity;
+    r.command_g = guidance != nullptr ? sim::norm(guidance->accel_command) / fm::kG0
+                                      : std::numeric_limits<double>::quiet_NaN();
     r.achieved_g = sim::norm(body.s.accel_achieved) / fm::kG0;
     r.g_available = body.s.g_available;
     if (seeker != nullptr) {
@@ -201,6 +221,8 @@ struct Row {
     s += format_double(r.velocity.y);
     s += ',';
     s += format_double(r.velocity.z);
+    s += ',';
+    s += format_double(r.command_g);
     s += ',';
     s += format_double(r.achieved_g);
     s += ',';
@@ -275,9 +297,10 @@ inline bool read_field_u64(std::string_view field, std::string_view name, std::u
 }
 
 // A whole-field double. "nan" is the not-applicable marker (allowed for
-// every double column, uniformly: the writer only writes it for the seeker
-// columns of a munition with no seeker, and a corrupt row that carries it
-// elsewhere fails the caller's payload comparison instead of hiding).
+// every double column, uniformly: the writer only writes it where it means
+// not-applicable — a munition's command_g when it has no MunitionGuidance,
+// its seeker columns when it has no seeker — and a corrupt row that carries
+// it elsewhere fails the caller's payload comparison instead of hiding).
 inline bool read_field_double(std::string_view field, std::string_view name, double& out,
                               std::string& error) {
     if (field == "nan") {
@@ -364,13 +387,14 @@ inline bool read_line(std::FILE* f, std::string& line) {
             !read_field_double(fields[6], kColumns[6], r.velocity.x, error) ||
             !read_field_double(fields[7], kColumns[7], r.velocity.y, error) ||
             !read_field_double(fields[8], kColumns[8], r.velocity.z, error) ||
-            !read_field_double(fields[9], kColumns[9], r.achieved_g, error) ||
-            !read_field_double(fields[10], kColumns[10], r.g_available, error)) {
+            !read_field_double(fields[9], kColumns[9], r.command_g, error) ||
+            !read_field_double(fields[10], kColumns[10], r.achieved_g, error) ||
+            !read_field_double(fields[11], kColumns[11], r.g_available, error)) {
             error = "line " + std::to_string(line_no) + ": " + error;
             return std::nullopt;
         }
         double state = 0.0;
-        if (!read_field_double(fields[11], kColumns[11], state, error)) {
+        if (!read_field_double(fields[12], kColumns[12], state, error)) {
             error = "line " + std::to_string(line_no) + ": " + error;
             return std::nullopt;
         }
@@ -384,14 +408,14 @@ inline bool read_line(std::FILE* f, std::string& line) {
         } else {
             if (!(state >= 0.0 && state <= 255.0 && state == std::floor(state))) {
                 error = std::format("line {}: {}: \"{}\" is not a seeker state byte", line_no,
-                                    kColumns[11], fields[11]);
+                                    kColumns[12], fields[12]);
                 return std::nullopt;
             }
             r.has_seeker = true;
             r.seeker_state = static_cast<std::uint8_t>(state);
         }
-        if (!read_field_double(fields[12], kColumns[12], r.seeker_signal, error) ||
-            !read_field_double(fields[13], kColumns[13], r.seeker_threshold, error)) {
+        if (!read_field_double(fields[13], kColumns[13], r.seeker_signal, error) ||
+            !read_field_double(fields[14], kColumns[14], r.seeker_threshold, error)) {
             error = "line " + std::to_string(line_no) + ": " + error;
             return std::nullopt;
         }
