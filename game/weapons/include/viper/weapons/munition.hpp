@@ -115,6 +115,77 @@ struct MunitionBody {
 static_assert(sizeof(PointMass) == 16 * sizeof(double),
               "PointMass changed: update MunitionBody::fields()");
 
+// The munition's per-tick telemetry counters (W08 P4, world::component 38,
+// Saved): the plan's "small debug component" — "The reason is derived from
+// logged state, not guessed: the munition records per-tick counters in a
+// small debug component (saturated-g ticks, lock-loss cause, minimum closing
+// speed). These counters are sim state and saved."
+//
+// The weapons.dynamics system (munition_system.cpp) updates the counters of
+// every live munition that carries the component, once per Physics tick.
+// Telemetry only: the update reads state (the guidance command, the available
+// g, the seeker, the target's kinematics) and never changes a force, an
+// acceleration, a guidance decision or a trajectory — the simulation is
+// bit-identical with or without the component. spawn_munition gives every
+// munition it creates the component; munitions of an older save (saved before
+// the component existed) do not have it, the system skips them, and the
+// scenario runner reads the absence as "no debug data" — exactly as it reads
+// a missing reason today.
+//
+// APPEND-ONLY: the component is new (id 38, free until W08 P4); a field may
+// be added at the end with fields() updated, never reordered or removed —
+// snapshots carry the fields in this order.
+struct MunitionDebug {
+    static constexpr sim::ComponentId kComponentId = world::component::kMunitionDebug;
+    static constexpr std::string_view kComponentName = "weapons.MunitionDebug";
+    static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
+    static constexpr std::uint32_t kVersion = 1;
+
+    // Ticks where the command asked for more g than the airframe had: the
+    // commanded g (|MunitionGuidance::accel_command| / fm::kG0, the same unit
+    // as g_available) strictly above PointMass::g_available. The same rule as
+    // MunitionGuidance::saturated_ticks (guidance.cpp), read at the same place
+    // in the tick — before this tick's step_body, so the limit is the previous
+    // step's ramped lift limit, zero before the first one (hence the munition
+    // system's age gate) — from the same inputs, so for a munition with
+    // guidance the two counters agree tick for tick. This is the uniform copy
+    // the scenario runner reads: it exists for every munition, guided or not
+    // (an unguided round commands no g, so the count stays zero).
+    std::uint32_t saturated_g_ticks = 0;
+
+    // The smallest closing rate seen so far, m/s: the minimum over the ticks
+    // where the munition's seeker named a target — its current target, or the
+    // intended one once the track is gone — whose entity exists and whose
+    // range is above the degenerate floor, of
+    // -dot(unit(target - munition), target_velocity - munition_velocity).
+    // Valid only while closing_seen is set; a munition with no seeker (or one
+    // that never named a target) carries no closing data, honestly flagged.
+    // The runner's per-tick segment walk remains the full answer for the
+    // energy reason; this counter is its per-munition cross-check and margin.
+    std::uint8_t closing_seen = 0;  // 0: no closing rate seen yet
+    double min_closing_speed = 0.0;
+
+    // The lock-loss cause mirrored from MunitionSeeker::loss_cause
+    // (loss_cause::*, guidance.hpp; 0 is kNone — no loss recorded). The
+    // dynamics system copies the seeker's recorded cause every tick, so the
+    // cause rides along uniformly for munitions with a seeker; the seeker
+    // stays the source of truth (it is the one that records why it lost the
+    // track). kNone while the seeker holds a track; a loss cause stays until
+    // the munition ends (W10's Off is terminal). The scenario runner refines
+    // a lost-target end with it — kFov reads as fov, kMasked as masked;
+    // kSignal refines nothing (it does not say which weakness lost the lock,
+    // and naming one would be a guess).
+    std::uint8_t lock_loss_cause = 0;
+
+    template <typename S, typename V>
+    static void fields(S& s, V&& v) {
+        v("saturated_g_ticks", s.saturated_g_ticks);
+        v("closing_seen", s.closing_seen);
+        v("min_closing_speed", s.min_closing_speed);
+        v("lock_loss_cause", s.lock_loss_cause);
+    }
+};
+
 // The only way to end a munition's flight. Sets phase Dead, `end_reason`
 // (end_reason::k*), dead_tick = `now` and turns the signature into a wreck's
 // (no heat, no radar return). W09/W11/W12 set kFuzed and kLostTarget through
