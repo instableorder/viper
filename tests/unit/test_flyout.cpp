@@ -150,17 +150,18 @@ VIPER_TEST(
     CHECK(!fine.reaches);
     CHECK(std::isnan(fine.miss) && std::isnan(fine.closing));
     CHECK(fine.time > 0.0 && fine.time < 60.0);
-    CHECK(fine.speed > 100.0);  // it arrived fast: ~13 s of fall from 2 km
+    CHECK(fine.speed > 100.0);  // it arrived fast: a ~22 s fall from 2 km
 }
 
 VIPER_TEST("fly-out: dt 0.02 reproduces a 10 km fall to within 5 m") {
     // The plan's coarse-step acceptance: a 10 km fall (the regression's
     // round 2: ~53.6 s to impact), predicted at the cue step of 0.02 s.
-    // Crossing to crossing (owner ruling W3): the residual is the true
-    // discrete-lag effect of the 0.02 s step against the live 0.0025 s step
-    // (the ~1 % small-command response difference of W05), not where the
-    // 0.02 s grid happens to straddle the ground — that draw is now
-    // interpolated away on both sides.
+    // Crossing to crossing (owner ruling W3): the residual is the
+    // integration error of the 0.02 s step against the live 0.0025 s step —
+    // a ballistic trajectory integrated at two step sizes (test_round flies
+    // no commands, so this is pure integration error, not a guidance-lag
+    // effect) — not where the 0.02 s grid happens to straddle the ground;
+    // that draw is interpolated away on both sides.
     GuideWorld w(library());
     const std::uint16_t type = type_of(library(), "test_round");
     const wp::LaunchState ls = launch_at(w.site, 10000.0, w.site.ned.east, 300.0);
@@ -172,6 +173,26 @@ VIPER_TEST("fly-out: dt 0.02 reproduces a 10 km fall to within 5 m") {
     const double err = sim::norm(coarse.impact_ecef - live);
     CHECK(err <= 5.0);  // the plan's 5 m over the 10 km fall
     CHECK(coarse.time > 30.0 && coarse.time < 80.0);
+}
+
+VIPER_TEST("fly-out: dt 0.02 reproduces a 2 km fall to within 5 m") {
+    // The coarse-step counterpart of the 2 km fine reproduction above: the
+    // same release, predicted at the cue step of 0.02 s. Crossing to crossing
+    // (owner ruling W3), the residual is the 0.02 s step's integration error
+    // against the live 0.0025 s step — measured 3.57 m, against the 10 km
+    // fall's 3.74 m: the residual is set by the step size, not by the fall
+    // length (a ~22 s ballistic fall from 2 km).
+    GuideWorld w(library());
+    const std::uint16_t type = type_of(library(), "test_round");
+    const wp::LaunchState ls = launch_at(w.site, 2000.0, w.site.ned.east, 300.0);
+    const sim::SimId id = w.world->ecs().sim_id(wp::spawn_munition(*w.world, library(), type, ls));
+    const sim::Vec3 live = live_ground_crossing(w, id, 120.0);
+
+    const wp::FlyoutResult coarse =
+        wp::fly_out(library()[type], w.env, ls, wp::FlyoutTarget{}, 0.02, 8000);
+    const double err = sim::norm(coarse.impact_ecef - live);
+    CHECK(err <= 5.0);  // the plan's 5 m bound; measured 3.57 m
+    CHECK(coarse.time > 15.0 && coarse.time < 30.0);
 }
 
 // --- determinism ----------------------------------------------------------------
@@ -271,12 +292,17 @@ VIPER_TEST("fly-out: ProNav on a straight target reaches with a sane miss, at bo
 VIPER_TEST("fly-out: the g-limit ramp is wired from the definition's timing (vs the live sim)") {
     // body.hpp's hard constraint: without g_ramp the predicted fly-out
     // diverges from the live sim over the first unlock + g_ramp_time seconds.
-    // A steep dive ends on the ground inside the ramp window (unlock 0.5 s,
-    // ramp 0.5 s; the round is gone in ~1.3 s), so the impact point is a
-    // position at the window's end: the predictor at the live step must land
-    // where the live stack lands it (the only difference left is the seeker's
-    // 100 Hz hold), and a no-ramp variant must NOT (the test has teeth).
-    const Fixture f("w07_ramp", guided_edits(0.5, 0.5, "pronav"), kLiftTables);
+    // A steep dive lands in ~1.3 s, a second or so past the ramp window
+    // (unlock 0.4 s + ramp 0.6 s), so the impact point reflects the ramp's
+    // shaping of the first second of flight: the predictor at the live step
+    // must land where the live stack lands it, and a no-ramp variant must NOT
+    // (the test has teeth). The unlock and ramp times are DISTINCT (0.4 !=
+    // 0.6, review S1): with them equal, swapping the two arguments of
+    // g_ramp_factor at the call site is invisible and the teeth would not bite
+    // on that mutation. Measured: the predictor and the live stack agree to
+    // 0.000000 m (the stationary target's seeker track is exact, so the 100 Hz
+    // hold leaves no residue), the no-ramp variant lands 10.1 m away.
+    const Fixture f("w07_ramp", guided_edits(0.4, 0.6, "pronav"), kLiftTables);
     const std::uint16_t type = type_of(*f.lib, "w07_ramp");
     const wp::WeaponDefinition& def = (*f.lib)[type];
 
@@ -305,7 +331,7 @@ VIPER_TEST("fly-out: the g-limit ramp is wired from the definition's timing (vs 
     const wp::FlyoutResult fine =
         wp::fly_out(def, w.env, ls, tgt, sim::kTickSeconds, 800);  // 2 s: past the ground
     const double err = sim::norm(fine.impact_ecef - live);
-    CHECK(err < 1.0);  // measured ~0.1 m: the seeker hold is the only difference
+    CHECK(err < 1.0);  // measured 0.000000 m: the stationary track is exact
 
     // The teeth: the same flight with the ramp time zeroed (full limit at
     // once — the same unlock gate) lands elsewhere. Without this the test
@@ -313,7 +339,53 @@ VIPER_TEST("fly-out: the g-limit ramp is wired from the definition's timing (vs 
     wp::WeaponDefinition no_ramp = def;
     no_ramp.guidance.g_ramp_time = 0.0;
     const wp::FlyoutResult flat = wp::fly_out(no_ramp, w.env, ls, tgt, sim::kTickSeconds, 800);
-    CHECK(sim::norm(flat.impact_ecef - fine.impact_ecef) > 1.0);
+    CHECK(sim::norm(flat.impact_ecef - fine.impact_ecef) > 1.0);  // measured 10.1 m
+}
+
+VIPER_TEST(
+    "fly-out: the g-limit ramp's unsaturated regime reproduces the live sim (800 m target)") {
+    // Review S2's stronger check. The 80 m ramp flight above saturates the
+    // ramped limit, so it mostly tests that the predictor and the live stack
+    // clamp identically. This 800 m variant keeps the command below the full
+    // limit throughout: the flight is then shaped by the guidance law itself,
+    // so agreement with the live stack is a reproduction check on the law, not
+    // on the clamp. Measured: 0.094 m (the 100 Hz seeker hold on the rotating
+    // los — the stationary 80 m case left none). The ramp does not bind here
+    // (the command never approaches the limit): the no-ramp variant lands
+    // within 0.03 m of the ramped one, the complement of the 80 m case's 10 m.
+    const Fixture f("w07_ramp800", guided_edits(0.4, 0.6, "pronav"), kLiftTables);
+    const std::uint16_t type = type_of(*f.lib, "w07_ramp800");
+    const wp::WeaponDefinition& def = (*f.lib)[type];
+
+    GuideWorld w(*f.lib);
+    const sim::Entity target = w.world->ecs().create<wd::Kinematics>();
+    wd::Kinematics& tk = w.world->ecs().get<wd::Kinematics>(target);
+    tk.ecef = w.site.at(400.0) + w.site.ned.east * 800.0;
+    tk.velocity = {};
+    TruthSeeker ts(*w.world, *f.lib);
+
+    // The same steep dive as the 80 m case: it lands ~1.3 s out, far short of
+    // the 800 m target, so this is an impact-point reproduction check, not a
+    // closest-approach one.
+    const sim::Vec3 forward = sim::normalized(w.site.ned.east * 0.3 + w.site.ned.down * 0.954);
+    wp::LaunchState ls = launch_at(w.site, 400.0, forward, 300.0);
+    ls.target = w.world->ecs().sim_id(target);
+    const sim::SimId id = w.world->ecs().sim_id(wp::spawn_munition(*w.world, *f.lib, type, ls));
+    const sim::Vec3 live = live_ground_crossing(w, id, 30.0);
+
+    wp::FlyoutTarget tgt;
+    tgt.ecef = tk.ecef;
+    const wp::FlyoutResult fine =
+        wp::fly_out(def, w.env, ls, tgt, sim::kTickSeconds, 800);  // 2 s: past the ground
+    const double err = sim::norm(fine.impact_ecef - live);
+    CHECK(err < 1.0);  // measured 0.094 m: the guidance law reproduces
+
+    // The ramp does not bind unsaturated: zeroing the ramp time leaves the
+    // flight where it was (the complement of the 80 m case's teeth).
+    wp::WeaponDefinition no_ramp = def;
+    no_ramp.guidance.g_ramp_time = 0.0;
+    const wp::FlyoutResult flat = wp::fly_out(no_ramp, w.env, ls, tgt, sim::kTickSeconds, 800);
+    CHECK(sim::norm(flat.impact_ecef - fine.impact_ecef) < 1.0);  // measured 0.03 m
 }
 
 VIPER_TEST("fly-out: MidcourseThenProNav lofts to the target and arrives faster than direct") {
