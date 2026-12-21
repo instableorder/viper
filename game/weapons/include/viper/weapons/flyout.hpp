@@ -103,6 +103,8 @@
 #include <viper/weapons/munition.hpp>
 #include <viper/world/environment.hpp>
 
+#include <cstdint>
+
 namespace viper::weapons {
 
 // The target the predictor measures against: its ECEF state at the time of
@@ -180,6 +182,14 @@ struct FlyoutResult {
     double closing = 0.0;
     double miss = 0.0;
     sim::Vec3 impact_ecef{};
+    // Why the flight ended (review S5): end_reason::kGround / kTimeout / kSlow
+    // for the dynamics' three ends; kSteps when the loop ran out of steps
+    // before any of them (the flight was cut short — e.g. the default
+    // max_steps at a coarse dt stops a 2 km fall at 15 s); kNone for a
+    // degenerate input that never advanced a flight. The same vocabulary as
+    // MunitionBody::end_reason for the three dynamics ends, so a fly_out end
+    // is directly comparable to the live stack's; kSteps is the predictor's.
+    std::uint8_t end = end_reason::kNone;
 };
 
 // The fly-out predictor. `launch` is the release state (the same LaunchState

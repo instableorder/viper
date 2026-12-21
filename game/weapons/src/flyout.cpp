@@ -178,9 +178,11 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
     // that ended on ground contact reports the interpolated surface crossing
     // (owner ruling W3), which needs the sample before the ending one. A
     // flight that timed out, went slow or ran out of steps has no crossing to
-    // interpolate: its end state stands.
+    // interpolate: its end state stands. `end` is the end reason the result
+    // reports (review S5): the dynamics' three ends, or kSteps when the loop
+    // ran out of steps before any of them (the flight was cut short).
     sim::Vec3 prev_ecef = s.ecef;
-    bool ended_on_ground = false;
+    std::uint8_t end = end_reason::kSteps;
 
     for (int step = 0; step < max_steps; ++step) {
         const sim::Vec3 down = env.down(s.ecef);
@@ -308,14 +310,24 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
         // The end, in the plan's order — the same three conditions
         // MunitionSystem::step applies, so the predictor stops where the live
         // round would have died (the ground, the flight-time limit, then too
-        // slow after burnout).
+        // slow after burnout). A flight that reaches none of them ran out of
+        // steps: `end` stays kSteps (review S5).
         const bool below = env.height_above_ground(s.ecef) < 0.0;
-        if (below || s.age > def.limits.max_flight_time ||
-            (!below && coasting_on_entry && s.speed < def.limits.min_speed)) {
-            ended_on_ground = below;
+        if (below) {
+            end = end_reason::kGround;
+            break;
+        }
+        if (s.age > def.limits.max_flight_time) {
+            end = end_reason::kTimeout;
+            break;
+        }
+        if (coasting_on_entry && s.speed < def.limits.min_speed) {
+            end = end_reason::kSlow;
             break;
         }
     }
+
+    out.end = end;
 
     out.impact_ecef = s.ecef;
     // A flight that ended on ground contact reports the INTERPOLATED surface
@@ -328,7 +340,7 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
     // (munition_system.cpp defers the ground to the fuze, which walks the
     // segment back to the surface). Airborne terminations (timeout, slow,
     // steps) keep the end state: there is no crossing to interpolate.
-    if (ended_on_ground) {
+    if (end == end_reason::kGround) {
         const double h0 = env.height_above_ground(prev_ecef);
         const double h1 = env.height_above_ground(s.ecef);
         if (h0 >= 0.0) {

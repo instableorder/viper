@@ -146,6 +146,7 @@ VIPER_TEST(
         wp::fly_out(library()[type], w.env, ls, wp::FlyoutTarget{}, sim::kTickSeconds, 40000);
     CHECK(sim::norm(fine.impact_ecef - live) <= 1e-3);  // the plan's 1 mm at impact
     CHECK(std::abs(w.env.height_above_ground(fine.impact_ecef)) < 1.0);  // at the surface
+    CHECK(fine.end == wp::end_reason::kGround);  // it ended on the ground (S5)
     // GuidanceKind::None: no engagement — the flight state is the end state.
     CHECK(!fine.reaches);
     CHECK(std::isnan(fine.miss) && std::isnan(fine.closing));
@@ -220,6 +221,7 @@ VIPER_TEST("fly-out: identical inputs give bit-identical outputs") {
     CHECK(a.closing == b.closing);
     CHECK(a.miss == b.miss);
     CHECK(a.impact_ecef == b.impact_ecef);
+    CHECK(a.end == b.end);
     CHECK(a.reaches);  // the shared fixture: it reaches (checked in detail below)
 
     const wp::FlyoutResult c = wp::fly_out(library()[type_of(library(), "test_round")],
@@ -232,8 +234,40 @@ VIPER_TEST("fly-out: identical inputs give bit-identical outputs") {
     CHECK(c.mach == d.mach);
     CHECK(c.g_available == d.g_available);
     CHECK(c.impact_ecef == d.impact_ecef);
+    CHECK(c.end == d.end);
     CHECK(std::isnan(c.miss) && std::isnan(d.miss));
     CHECK(std::isnan(c.closing) && std::isnan(d.closing));
+}
+
+VIPER_TEST("fly-out: the end field reports why the flight ended") {
+    // Review S5: a flight cut by max_steps was indistinguishable from one that
+    // ran to its natural end (the default max_steps at a coarse dt silently
+    // stops a long flight). The end field names the reason. The dynamics'
+    // three ends are pinned elsewhere — ground by the reproduction test, slow
+    // by the energy test — so this pins the cut-short case (kSteps), the
+    // timeout, and the degenerate-input kNone.
+    Site site;
+    const std::uint16_t type = type_of(library(), "test_round");
+    const wp::LaunchState ls = launch_at(site, 2000.0, site.ned.east, 300.0);
+
+    // Cut short: 10 steps at the live step is 0.025 s of a ~22 s fall.
+    const wp::FlyoutResult steps = wp::fly_out(library()[type], wd::Environment{}, ls,
+                                               wp::FlyoutTarget{}, sim::kTickSeconds, 10);
+    CHECK(steps.end == wp::end_reason::kSteps);
+    CHECK(steps.time < 1.0);  // it never got going, time-wise
+
+    // Timed out: a 1 s flight-time limit on a ~22 s fall.
+    const Fixture f("w07_end_to", {{"max_flight_time", "1"}}, {}, "test_round");
+    const std::uint16_t to_type = type_of(*f.lib, "w07_end_to");
+    const wp::FlyoutResult timeout = wp::fly_out((*f.lib)[to_type], wd::Environment{}, ls,
+                                                 wp::FlyoutTarget{}, sim::kTickSeconds, 40000);
+    CHECK(timeout.end == wp::end_reason::kTimeout);
+    CHECK(timeout.time > 0.9 && timeout.time < 1.1);  // ended at the limit
+
+    // Degenerate input: no flight advanced, so no end reason.
+    const wp::FlyoutResult none =
+        wp::fly_out(library()[type], wd::Environment{}, ls, wp::FlyoutTarget{}, 0.0, 100);
+    CHECK(none.end == wp::end_reason::kNone);
 }
 
 // --- impact_point ----------------------------------------------------------------
@@ -690,6 +724,7 @@ VIPER_TEST("fly-out: an energy miss does not reach (the min_speed clause bites)"
     CHECK(r.speed < 290.0);  // the speed at the closest approach is below min_speed
     CHECK(r.miss > def.fuze.trigger_radius);  // and it died far short of the target
     CHECK(r.time > 0.0 && r.time < 25.0);     // the flight ends Slow, early
+    CHECK(r.end == wp::end_reason::kSlow);    // ... and the end field says so (S5)
 }
 
 VIPER_TEST("fly-out: FixedPoint flies to the launch-time coordinate, not to a moving target") {
