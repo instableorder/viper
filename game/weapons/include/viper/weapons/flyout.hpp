@@ -50,19 +50,25 @@
 //     (owner ruling W1; the missile's real two-phase flight is a datalink
 //     loft, then terminal homing). The live law switches to ProNav as soon
 //     as the seeker tracks; the predictor has no seeker to model, so it
-//     idealises acquisition at the loft gate — the first entry of the loft
-//     table whose climb is positive. Above the gate the midcourse law flies
-//     the loft (the loft term is the law's own, never re-implemented here);
-//     at or below it the predictor flies pronav_accel on the true geometry,
-//     the same law the ProNav kind flies; the handover LATCHES (review N1):
-//     once below the gate the predictor flies ProNav for the rest of the
-//     flight even if the range re-opens across the gate — an acquired seeker
-//     does not hand back because the range grew, and the flight must not
-//     alternate laws around the gate. Without the handover it would
-//     chase a stale intercept point against a manoeuvring target instead of
-//     the true los rate. A table with no positive climb has no loft profile:
-//     ProNav from unlock (the "direct" reading); a table whose first entry
-//     already climbs never ends its loft profile: midcourse to the end.
+//     idealises acquisition at a fixed range — the loft gate, the first
+//     entry of the loft table whose climb is positive. The gate is an
+//     idealised acquisition range: a deterministic criterion for when the
+//     predictor switches from the loft phase to terminal homing, not a claim
+//     that the loft profile has ended there (the table interpolates — the
+//     live law's own loft term is still active just inside the gate; the
+//     predictor simply stops modelling that phase). Above the gate the
+//     midcourse law flies (the loft term is the law's own, never
+//     re-implemented here); at or below it the predictor flies pronav_accel
+//     on the true geometry, the same law the ProNav kind flies; the
+//     handover LATCHES (review N1): once below the gate the predictor flies
+//     ProNav for the rest of the flight even if the range re-opens across
+//     the gate — an acquired seeker does not hand back because the range
+//     grew, and the flight must not alternate laws around the gate. Without
+//     the handover it would chase a stale intercept point against a
+//     manoeuvring target instead of the true los rate. A table with no
+//     positive climb has no gate: ProNav from unlock (the "direct"
+//     reading); a table whose first entry already climbs has its gate at 0 m
+//     — range > 0 always — so midcourse to the end.
 //   * FixedPoint: fixed_point_accel against a STATIONARY aim point — the
 //     target's position at launch, held fixed for the whole flight. The live
 //     law flies MunitionGuidance::aim_point (a support-provided fixed
@@ -116,10 +122,16 @@ namespace viper::weapons {
 // be 0:
 //   * turn_g: the lateral g of a coordinated turn about turn_axis — the
 //     velocity ROTATES about the axis at the rate turn_g * g0 / speed, so the
-//     turn pulls turn_g g (the plan's r_no_escape target: "turns away at
+//     turn pulls turn_g g for an axis perpendicular to the velocity (the
+//     plan's r_no_escape target: "turns away at
 //     launch with a data-defined g and then runs") and the target's speed is
 //     preserved exactly through it: a rotation, not an Euler force, so the
 //     target's energy cannot depend on dt (owner ruling, W07 P1 review W2).
+//     The rate is about the axis, not about the velocity-perpendicular
+//     component: the lateral acceleration is turn_g * g0 * sin(angle between
+//     axis and velocity), so the turn pulls the full turn_g g only for a
+//     perpendicular axis (review N5 — the model does not normalise by the
+//     perpendicular speed; an inclined axis simply turns slower laterally).
 //     0 is no turn. A zero turn_axis is also no turn (there is no axis to
 //     turn about), as is a target at rest (the turn direction is undefined
 //     then). The sign of turn_g chooses the direction about the axis;

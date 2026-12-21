@@ -143,23 +143,27 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
     // MidcourseThenProNav's handover (owner ruling W1): the live law switches
     // to terminal ProNav as soon as the seeker tracks — the missile's real
     // two-phase flight is a datalink loft, then terminal homing. The
-    // predictor has no seeker to model, so it idealises acquisition at the
-    // loft gate: the first entry of the loft table whose climb is positive —
-    // the range at which the loft profile (the part of the table that
-    // actually climbs) begins. Above it the midcourse law flies the loft;
-    // at or below it the climb the table asks for has faded toward zero and
-    // the round is on direct pursuit, so the predictor hands over to ProNav
-    // on the true geometry. The shipped tables start at (0, 0) — a climb of
-    // zero at the first entry — so the literal first entry (0 m) would never
-    // fire a handover; the first POSITIVE entry is the non-degenerate reading
-    // of the same gate (for a table whose first entry already climbs, e.g.
-    // (0, 0.05), the loft profile never ends and the round flies the midcourse
-    // law to the end; a table with no positive climb has no loft profile and
-    // the round flies ProNav from unlock — the "direct" reading). W09 scenario
-    // 4's live flight acquires at 2500 m against a 4000 m target — the same
-    // shape: loft first, terminal homing inside. The handover compares the
-    // range to the TARGET (the true geometry the seeker would see), not the
-    // range to the law's intercept point.
+    // predictor has no seeker to model, so it idealises acquisition at a
+    // fixed range: the loft gate, the first entry of the loft table whose
+    // climb is positive. The gate is an IDEALISED ACQUISITION RANGE — a
+    // deterministic criterion for when the predictor switches from the loft
+    // phase to terminal homing — not a claim that the loft profile has ended
+    // there: the table interpolates, so just inside the gate the live
+    // midcourse law still asks for a nonzero climb (the law's own loft term
+    // is active above the table's first break point, 0 m in the shipped
+    // tables), and the predictor simply stops modelling that phase, flying
+    // ProNav on the true geometry from the gate in. The shipped tables start
+    // at (0, 0) — a climb of zero at the first entry — so the literal first
+    // entry (0 m) would never fire a handover; the first POSITIVE entry is
+    // the non-degenerate reading of the same gate (for a table whose first
+    // entry already climbs, e.g. (0, 0.05), the gate sits at 0 m — range > 0
+    // always — and the round flies the midcourse law to the end; a table
+    // with no positive climb has no gate at all and the round flies ProNav
+    // from unlock — the "direct" reading). W09 scenario 4's live flight
+    // acquires at 2500 m against a 4000 m target — the same shape: loft
+    // first, terminal homing inside. The handover compares the range to the
+    // TARGET (the true geometry the seeker would see), not the range to the
+    // law's intercept point.
     bool midcourse_lofts = false;
     double midcourse_onset = 0.0;
     // The handover latches (review N1, owner ruling): once the predictor has
