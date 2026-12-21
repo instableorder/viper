@@ -159,7 +159,7 @@ void check_reader_refuses(const std::string& text, const std::string& expected_f
     }
     std::fputs(text.c_str(), f);
     std::fflush(f);
-    std::rewind(f);
+    std::fseek(f, 0, SEEK_SET);
     std::string error;
     const std::optional<std::vector<tr::Row>> rows = tr::read_trace(f, error);
     CHECK(!rows.has_value());
@@ -470,7 +470,7 @@ VIPER_TEST("trace: the reader refuses a corrupt file by name, never drops a row"
                                  "\n801,3,6,1,2,3,4,5,6,7,8,9,1,0.25,0.125\n";  // guided
         std::fputs(text.c_str(), f);
         std::fflush(f);
-        std::rewind(f);
+        std::fseek(f, 0, SEEK_SET);
         std::string error;
         const std::optional<std::vector<tr::Row>> rows = tr::read_trace(f, error);
         CHECK(rows.has_value());
@@ -559,7 +559,7 @@ VIPER_TEST("trace: make_row carries the body's, the guidance's and a seeker's fi
     CHECK(!w.failed());
     CHECK(w.rows() == 2);
     std::fflush(f);
-    std::rewind(f);
+    std::fseek(f, 0, SEEK_SET);
     std::string error;
     const std::optional<std::vector<tr::Row>> rows = tr::read_trace(f, error);
     CHECK(rows.has_value());
