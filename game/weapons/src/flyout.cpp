@@ -464,12 +464,23 @@ FlyoutResult fly_out(const WeaponDefinition& def, const world::Environment& env,
                       out.g_available >= def.limits.min_g_available;
     } else {
         // None: no engagement, no closest approach. The target fields are
-        // not applicable; the flight state is the end state (time is the
-        // time of fall — what W14's release cue reads).
+        // not applicable; the flight state is the end state — except the
+        // time, which is the interpolated crossing's time (review N6): the
+        // impact point is the crossing (owner ruling W3), so the time of
+        // fall W14's release cue reads must be the time AT the crossing, not
+        // the end-state age (late by up to one step: the end state is below
+        // the surface by up to a step's travel). The crossing sits at
+        // crossing_frac into the final step, whose age runs from s.age - dt
+        // to s.age. speed/mach/g_available stay the end-state values (the
+        // step-start convention of the guided record would need the pre-step
+        // state; the cue reads the time, and one step of speed at the cue
+        // step is below the cue's own resolution). A flight with no crossing
+        // (no ground end, or started below the surface) keeps the end-state
+        // age, consistent with its end-state impact point.
         out.reaches = false;
         out.miss = std::numeric_limits<double>::quiet_NaN();
         out.closing = std::numeric_limits<double>::quiet_NaN();
-        out.time = s.age;
+        out.time = std::isnan(crossing_frac) ? s.age : s.age - (1.0 - crossing_frac) * dt;
         out.speed = s.speed;
         out.mach = s.mach;
         out.g_available = s.g_available;

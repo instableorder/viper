@@ -197,6 +197,51 @@ VIPER_TEST("fly-out: dt 0.02 reproduces a 2 km fall to within 5 m") {
     CHECK(coarse.time > 15.0 && coarse.time < 30.0);
 }
 
+VIPER_TEST(
+    "fly-out: the unguided time of fall is the crossing's time, not the end-state age "
+    "(review N6)") {
+    // Review N6: for a GuidanceKind::None round the impact point is the
+    // INTERPOLATED ground crossing (owner ruling W3), but `time` was the
+    // END-STATE age — the age at the sample below the surface, up to one step
+    // (0.02 s at the cue step) later than the crossing. W14's release cue
+    // reads that time, so the time of fall was late by up to one step. The
+    // fix interpolates `time` with the same crossing fraction as the impact
+    // point, so the time and the impact point agree.
+    //
+    // This pins the interpolation directly, with no live reference. Let N be
+    // the step the round crosses the ground on. A flight cut at N steps ends
+    // (kSteps) at the last ABOVE-ground sample, age N*dt; the full flight's
+    // time must lie inside [N*dt, (N+1)*dt) — at the crossing, a fraction
+    // into step N. Without the interpolation the full flight's time would be
+    // exactly (N+1)*dt, the end-state age, and the upper bound would fail (the
+    // cut flight would also end on the ground, not kSteps).
+    //
+    // The geometry is the plan's coarse case: a 10 km fall predicted at the
+    // 0.02 s cue step (the "dt 0.02 reproduces a 10 km fall" test above, which
+    // pins impact_ecef to the live crossing to <= 5 m). With the impact point
+    // pinned there and the time pinned here, the time of fall and the impact
+    // point are the same event.
+    const std::uint16_t type = type_of(library(), "test_round");
+    const wp::WeaponDefinition& def = library()[type];
+    Site site;
+    const wd::Environment env;
+    const wp::LaunchState ls = launch_at(site, 10000.0, site.ned.east, 300.0);
+
+    const wp::FlyoutResult full = wp::fly_out(def, env, ls, wp::FlyoutTarget{}, 0.02, 8000);
+    CHECK(full.end == wp::end_reason::kGround);
+    const int steps = static_cast<int>(std::floor(full.time / 0.02));  // the crossing step N
+    // Cut the flight at N steps: it ends above ground (kSteps) at the last
+    // above-ground sample, age N * 0.02.
+    const wp::FlyoutResult cut = wp::fly_out(def, env, ls, wp::FlyoutTarget{}, 0.02, steps);
+    CHECK(cut.end == wp::end_reason::kSteps);
+    const double t_above = cut.time;  // N * 0.02, the last above-ground age
+    // The full flight's time is the crossing's time: inside the final step, at
+    // the interpolated crossing — never the end-state age (N+1)*0.02.
+    CHECK(full.time >= t_above);
+    CHECK(full.time < t_above + 0.02);            // measured: ~0.24 of a step into it
+    CHECK(full.time > 50.0 && full.time < 60.0);  // the ~53.6 s fall
+}
+
 // --- determinism ----------------------------------------------------------------
 
 VIPER_TEST("fly-out: identical inputs give bit-identical outputs") {
