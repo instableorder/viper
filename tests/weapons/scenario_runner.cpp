@@ -1038,6 +1038,18 @@ std::string derive_reason(const ShotResult& r, const Track& t) {
     if (t.end_reason == wp::end_reason::kSlow) {
         return "slow";
     }
+    // The ends P1 does not classify come before the energy heuristic: a
+    // lost-target or dud round that never closed (or was slow at the closest
+    // approach) is reported as itself, not folded into energy — the README's
+    // claim (review 137 W4).
+    switch (t.end_reason) {
+        case wp::end_reason::kLostTarget: return "lost_target";
+        case wp::end_reason::kDud: return "dud";
+        case wp::end_reason::kSteps: return "steps";
+        default: break;
+    }
+    // best_closing is initialised to 0.0, so "never closed" and "closed at
+    // exactly 0" are the same case: the rule below is "was not positive".
     if (t.best_closing <= 0.0) {
         return "energy";  // the range never fell: it never closed
     }
@@ -1053,13 +1065,7 @@ std::string derive_reason(const ShotResult& r, const Track& t) {
     if (t.end_reason == wp::end_reason::kFuzed) {
         return "fuze";  // burst in the air, target survived
     }
-    // Ends P1 does not classify: report them as they are, not guessed.
-    switch (t.end_reason) {
-        case wp::end_reason::kLostTarget: return "lost_target";
-        case wp::end_reason::kDud: return "dud";
-        case wp::end_reason::kSteps: return "steps";
-        default: return "unfinished";
-    }
+    return "unfinished";  // a round still flying when the tick cap hit
 }
 
 // Where a target sits: absolute coordinates, or a bearing and a range from
