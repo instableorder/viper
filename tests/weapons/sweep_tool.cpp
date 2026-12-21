@@ -23,6 +23,7 @@
 
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -42,7 +43,7 @@ namespace wp = viper::weapons;
 // The unit kinds a grid value can carry. Lengths and speeds take their bare form
 // in SI (m, m/s) with the usual suffixes; an angle is always degrees (the
 // scenario format's rule), the "deg" suffix accepted and a no-op.
-enum class Kind { Length, Speed, Angle };
+enum class Kind : std::uint8_t { Length, Speed, Angle };
 
 // Parse a leading number (std::from_chars, locale-independent) and return the
 // value plus the trailing suffix. A token with no leading number fails.
@@ -126,7 +127,8 @@ bool expand_axis(const std::string& spec, Kind kind, std::vector<double>& out, s
             if (!parse_value(element.substr(0, p1), kind, lo, e1) ||
                 !parse_value(element.substr(p1 + 1, p2 - p1 - 1), kind, hi, e1) ||
                 !parse_value(element.substr(p2 + 1), kind, step, e1)) {
-                err = "bad range '" + element + "': " + e1;
+                err = "bad range '";
+                err.append(element).append("': ").append(e1);
                 return false;
             }
             if (step <= 0.0) {
