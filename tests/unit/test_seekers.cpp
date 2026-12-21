@@ -691,7 +691,79 @@ VIPER_TEST("seekers: terrain masking loses the lock Off (kMasked), and blocks ac
     (void)mun_ecef;
 }
 
-// 13. The wiring: the seekers write at 100 Hz (Systems) and guidance reads
+// 13. Loss-cause precedence, the W-A `want_cause` split (review 117): Track
+// records the cause in the order masked -> fov -> signal — the physical block
+// is the strongest statement about a lost target (worker report 112, review
+// 113 M6) — while Search runs the cheap gates first and the terrain raycast
+// last (review 115 W-A). The two orders differ only when a target fails
+// several gates at once, and no other test builds that state: test 10 pins
+// fov -> signal but does not mask, and test 12's masked target is still
+// in-FOV and lockable, so it reports kMasked under either order. Here the
+// tracked target fails two gates at once, twice: masked AND out of FOV, then
+// masked AND cold. The recorded cause must be kMasked both times; a Track
+// path run in the Search order (fov/signal before the raycast) would report
+// kFov / kSignal instead.
+VIPER_TEST("seekers: a masked target that also fails fov or signal still loses Off (kMasked)") {
+    RidgeGround ridge;
+    // The same ridge as test 12: 800 m high, standing 2000 m east of the site.
+    {
+        const Site site;
+        ridge.base = site.at(0.0) + site.ned.east * 2000.0;
+        ridge.normal = site.ned.east;
+        ridge.ridge_height = 800.0;
+    }
+    const Fixture f("sk_maskorder", seeker_edits());
+    SeekWorld w(*f.lib, false, 21, &ridge);
+    const std::uint16_t type = type_of(*f.lib, "sk_maskorder");
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+
+    // A: masked AND out of FOV, still hot. The target starts on the boresight
+    // west of the ridge: acquired. Then it moves past the ridge with test 12's
+    // crossing geometry (the segment crosses the ridge plane at ~467 m, below
+    // the 800 m top — masked) plus 4000 m north: ~0.94 rad off the boresight,
+    // outside the 0.5 rad cone, at signal ~1e-6 (tail aspect, 5 km) — well
+    // above the 1e-9 sensitivity, so the signal gate passes and FOV is the
+    // only other gate it fails. Track checks LOS first: kMasked. The Search
+    // order would check FOV first and report kFov.
+    const sim::Entity a = w.target(mun_ecef + w.site.ned.east * 1000.0, w.site.ned.east, 25.0);
+    const sim::SimId id_a = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.world->step();
+    CHECK(w.seeker(id_a).state == wp::seeker_state::kTrack);
+
+    wd::Kinematics& ak = w.world->ecs().get<wd::Kinematics>(a);
+    ak.ecef = w.site.at(200.0) + w.site.ned.east * 3000.0 + w.site.ned.north * 4000.0;
+    const bool lost_a = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id_a).state == wp::seeker_state::kOff &&
+               w.seeker(id_a).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(lost_a);
+    CHECK(w.seeker(id_a).loss_cause == wp::loss_cause::kMasked);
+
+    // B: masked AND cold, still inside the cone. The same target comes back
+    // on the boresight (clear line, hot, lockable) and a second round
+    // acquires it; then it drops to test 12's masked spot — 0.26 rad off the
+    // boresight, inside the cone — and cools to heat 0.0005: signal ~5e-11 at
+    // 3.1 km, below the 1e-9 sensitivity. Track checks LOS first: kMasked.
+    // The Search order would pass FOV and fail the signal gate first,
+    // reporting kSignal.
+    ak.ecef = mun_ecef + w.site.ned.east * 1000.0;
+    const sim::SimId id_b = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    const bool acquired_b =
+        w.step_until([&](sim::Tick) { return w.seeker(id_b).state == wp::seeker_state::kTrack; });
+    CHECK(acquired_b);
+
+    ak.ecef = w.site.at(200.0) + w.site.ned.east * 3000.0;
+    wd::Signature& asig = w.world->ecs().get<wd::Signature>(a);
+    asig.heat = 0.0005;
+    const bool lost_b = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id_b).state == wp::seeker_state::kOff &&
+               w.seeker(id_b).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(lost_b);
+    CHECK(w.seeker(id_b).loss_cause == wp::loss_cause::kMasked);
+}
+
+// 14. The wiring: the seekers write at 100 Hz (Systems) and guidance reads
 // in the same tick (Physics runs after Systems). The target comes in view
 // after the world has advanced: at the acquisition step the seeker is in
 // Track and the guidance phase is already Terminal, commanding on the track
@@ -735,7 +807,7 @@ VIPER_TEST("seekers: the track reaches guidance in the same tick (Systems before
     CHECK(sim::dot(g.accel_command, w.site.ned.north) > 0.0);
 }
 
-// 14. The C1 resolution, end to end: a real seeker that loses goes Off and
+// 15. The C1 resolution, end to end: a real seeker that loses goes Off and
 // stays Off (the seeker owns its state — no ballistic latch anywhere); the
 // round's KESTREL guidance is pronav with no aim point, so guidance's
 // existing ballistic entry takes it: Ballistic, then LostTarget after
@@ -771,7 +843,7 @@ VIPER_TEST("seekers: Off hands the round to guidance's ballistic entry (no latch
     CHECK(w.body(id).dead_tick >= static_cast<std::uint64_t>(off_tick) + 200);
 }
 
-// 15. Fired with nothing in view, the round stays in Search (the launch
+// 16. Fired with nothing in view, the round stays in Search (the launch
 // grace) and flies on: no ballistic entry, no command, alive and moving.
 VIPER_TEST("seekers: a round with nothing in view stays in Search and flies straight") {
     const Fixture f("sk_straight", seeker_edits());
@@ -791,7 +863,7 @@ VIPER_TEST("seekers: a round with nothing in view stays in Search and flies stra
     CHECK(sim::norm(g.accel_command) == 0.0);
 }
 
-// 16. The gating: SeekerKind::None munitions keep their MunitionSeeker for
+// 17. The gating: SeekerKind::None munitions keep their MunitionSeeker for
 // the test-side truth seeker — the weapons.seekers system must not touch
 // them (its step leaves the component exactly as spawn set it).
 VIPER_TEST("seekers: the system writes only infrared rounds (truth-seeker gating)") {
@@ -813,7 +885,7 @@ VIPER_TEST("seekers: the system writes only infrared rounds (truth-seeker gating
     CHECK(sk.signal == 0.0);
 }
 
-// 17. Track noise (W09 C2): the basic seeker calls the shared helper at every
+// 18. Track noise (W09 C2): the basic seeker calls the shared helper at every
 // track update. With track_noise 0.002 and track_noise_range 0 (the C2
 // convention for a range-blind seeker — KESTREL carries 0, pinned below),
 // the error is bounded by track_noise (the 1/r scaler stays at 1x, never the
@@ -902,7 +974,7 @@ VIPER_TEST("seekers: track noise is bounded, perpendicular and deterministic (C2
     }
 }
 
-// 18. The robustness guards: a MunitionSeeker built by hand in Track with no
+// 19. The robustness guards: a MunitionSeeker built by hand in Track with no
 // valid target demotes to Search at the next update (guidance must not run
 // ProNav on a track that does not exist), and a zero axis (never set) resolves
 // to the body axis — the launch boresight — and acquires as usual.
@@ -943,7 +1015,7 @@ VIPER_TEST("seekers: a stale Track demotes to Search; a zero axis resolves to bo
     CHECK(sim::norm(w.seeker(id_b).los - w.site.ned.east) < 1e-9);
 }
 
-// 19. The Search lockability threshold (the review's W3): a candidate below
+// 20. The Search lockability threshold (the review's W3): a candidate below
 // ir_sensitivity is not lockable in Search — in view, unmasked, the only
 // candidate, and still not locked ("never locks; flies straight") — until
 // its heat rises above the threshold. And the boundary: a signal exactly
@@ -1042,7 +1114,7 @@ VIPER_TEST("seekers: Search does not lock a source at or below ir_sensitivity") 
     CHECK(w3.seeker(id3).target == w3.world->ecs().sim_id(t3));
 }
 
-// 20. The Session wiring (the review's W5): the Session constructs the
+// 21. The Session wiring (the review's W5): the Session constructs the
 // seeker system against the world it runs, and a round launched through a
 // real Session actually acquires. The SeekWorld tests register seekers in
 // their own world, so they pass with or without the Session wiring; this
@@ -1154,7 +1226,7 @@ VIPER_TEST("seekers: a Session-launched round acquires (the Session wires the se
     }
 }
 
-// 21. State-machine hygiene pins from review 115 (m7-M4, m2): hold_search
+// 22. State-machine hygiene pins from review 115 (m7-M4, m2): hold_search
 // zeroes the track fields even when they were dirty — every other Search test
 // starts from spawn-zeroed fields, so a mutant that drops the resets survives
 // them (S13) — and entering Track clears a stale loss cause (mutant H4: the
@@ -1200,7 +1272,7 @@ VIPER_TEST("seekers: hold_search zeroes the track fields; Track entry clears the
     CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNone);
 }
 
-// 22. The remaining review-113 test gaps (m7-M3, mutants S10-S12): the
+// 23. The remaining review-113 test gaps (m7-M3, mutants S10-S12): the
 // Dead/Attached phase gate, the Memory skip and the signal formula's 1 m
 // range floor. Each was untested and each mutant survived review 113.
 VIPER_TEST("seekers: Dead/Attached rounds are skipped, Memory is left alone, the 1 m floor holds") {
@@ -1267,7 +1339,7 @@ VIPER_TEST("seekers: Dead/Attached rounds are skipped, Memory is left alone, the
     CHECK(w_yes.seeker(id_yes).state == wp::seeker_state::kTrack);
 }
 
-// 23. Review 115 m3 (mutant H3): los_rate at acquisition is measured from
+// 24. Review 115 m3 (mutant H3): los_rate at acquisition is measured from
 // this update's body axis, not from the previously written axis — the caged
 // head's body motion is not line-of-sight motion. Turn the body and acquire
 // in the same update: the stored axis (east, from the launch body) and this
@@ -1545,7 +1617,7 @@ void scenario_leg(SeekWorld& w, const ScenarioTarget& tgt, sim::SimId target_id,
 
 }  // namespace
 
-// 24. Acceptance case 1: tail shot, short range, target straight — hit.
+// 25. Acceptance case 1: tail shot, short range, target straight — hit.
 VIPER_TEST("seekers: acceptance 1 — tail shot, short range, target straight: hit") {
     const wp::WeaponLibrary& lib = library();
     const std::uint16_t type = type_of(lib, "kestrel");
@@ -1561,7 +1633,7 @@ VIPER_TEST("seekers: acceptance 1 — tail shot, short range, target straight: h
     CHECK(all_seeds_agree(lib, type, c, [](const ScenarioResult& x) { return x.hit; }));
 }
 
-// 25. Acceptance case 2: tail shot from far, the target runs at full power —
+// 26. Acceptance case 2: tail shot from far, the target runs at full power —
 // miss on energy. The energy stand-in: no end reason is dedicated to energy
 // yet, so the miss ends on kSlow — below min_speed after burnout, the reason
 // test_missile's basis text documents; W11 lands the fuze and the energy
@@ -1589,7 +1661,7 @@ VIPER_TEST(
     }));
 }
 
-// 26. Acceptance case 3: head-on, target straight — hit. The nose aspect is
+// 27. Acceptance case 3: head-on, target straight — hit. The nose aspect is
 // the weak blend (0.2): signal 4e-6 at 2000 m, 4x the sensitivity.
 VIPER_TEST("seekers: acceptance 3 — head-on, target straight: hit") {
     const wp::WeaponLibrary& lib = library();
@@ -1608,7 +1680,7 @@ VIPER_TEST("seekers: acceptance 3 — head-on, target straight: hit") {
     CHECK(all_seeds_agree(lib, type, c, [](const ScenarioResult& x) { return x.hit; }));
 }
 
-// 27. Acceptance case 4: head-on, the target breaks hard in the last 2 s —
+// 28. Acceptance case 4: head-on, the target breaks hard in the last 2 s —
 // miss, the seeker loses it Off on fov. The 9 g break outruns the head's
 // 0.2 rad/s slew and the 0.45 rad gimbal: the target leaves the cone and the
 // round flies on ballistically.
@@ -1633,7 +1705,7 @@ VIPER_TEST("seekers: acceptance 4 — head-on, break hard in the last 2 s: miss 
     }));
 }
 
-// 28. Acceptance case 5: head-on, the target breaks hard early — hit. The
+// 29. Acceptance case 5: head-on, the target breaks hard early — hit. The
 // same shot as case 4 with the break 1.5 s earlier: the round re-converges
 // on the straight-after-turn path and intercepts. Cases 4 and 5 differ only
 // in the break time, so the pair pins the convergence-time boundary the
@@ -1656,7 +1728,7 @@ VIPER_TEST("seekers: acceptance 5 — head-on, break hard early: hit") {
     CHECK(all_seeds_agree(lib, type, c, [](const ScenarioResult& x) { return x.hit; }));
 }
 
-// 29. Acceptance case 6: target idle, nose aspect, long range — never locks;
+// 30. Acceptance case 6: target idle, nose aspect, long range — never locks;
 // flies straight. The reason is the signal, with margin: at the closest
 // approach the signal is 6 x aspect / range^2 — even at the most favourable
 // aspect (tail, 1.0) it is below the sensitivity, so no aspect or seed
@@ -1683,7 +1755,7 @@ VIPER_TEST("seekers: acceptance 6 — idle nose aspect, long range: never locks,
                           [](const ScenarioResult& x) { return x.lock_tick < 0 && !x.hit; }));
 }
 
-// 30. Acceptance case 7: the target passes behind a ridge — miss on masked.
+// 31. Acceptance case 7: the target passes behind a ridge — miss on masked.
 // Launched at 1000 m with the target level with it 2600 m out (visible over
 // the 800 m ridge at 2000 m), the target descends behind it; the terrain
 // breaks the line of sight before the head's slew can hold the target in the
@@ -1710,7 +1782,7 @@ VIPER_TEST("seekers: acceptance 7 — target passes behind a ridge: miss on mask
     }));
 }
 
-// 31. Acceptance case 8: a second drone nearer the boresight than the
+// 32. Acceptance case 8: a second drone nearer the boresight than the
 // intended one — the seeker takes the stronger source, whichever side it is
 // on. The intended drone (heat 80) sits 35 m north of the boresight at
 // 1000 m (0.035 rad, inside the 0.05 cone); the second (heat 25) sits 14.4 m
@@ -1736,7 +1808,7 @@ VIPER_TEST("seekers: acceptance 8 — second drone nearer the boresight: takes t
                           [](const ScenarioResult& x) { return x.hit && !x.tracked_second; }));
 }
 
-// 32. The plan's "Plus": snapshot mid-flight, reload, same outcome and hash.
+// 33. The plan's "Plus": snapshot mid-flight, reload, same outcome and hash.
 // Case 3's geometry, flown continuously in world A; at 1 s — mid-flight,
 // before the ~2.9 s intercept — the world is saved and the flight continued
 // to death. World B reloads the snapshot (same seed) and flies on. The two
