@@ -156,7 +156,7 @@ JetView JetView::lerp(const JetView& a, const JetView& b, double t) {
     v.power = mix(a.power, b.power);
     v.gear = mix(a.gear, b.gear);
     v.sim_days = mix(a.sim_days, b.sim_days);
-    // The stores snap to the newer tick (b, copied above).
+    // The stores and the death flag snap to the newer tick (b, copied above).
     return v;  // the Euler angles snap to the newer tick (no wrap-around lerp here)
 }
 
@@ -255,6 +255,7 @@ JetView Flight::view(const sim::World& world) const {
     v.power = jet.engine().power();
     v.gear = jet.gear_position();
     v.stores = jet.stores().store;
+    v.dead = f16_->health_dead();  // the Health watcher's flag (W11)
     return v;
 }
 

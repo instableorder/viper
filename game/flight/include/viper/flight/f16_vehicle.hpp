@@ -63,6 +63,12 @@ public:
 
     [[nodiscard]] const fm::F16& jet() const noexcept { return *jet_; }
 
+    // The jet's Health is dead (W11): F16Vehicle::step watches the Health,
+    // logs the death once and keeps this flag; Flight::view() copies it into
+    // JetView::dead. Setup state, not sim state: a reload that restores a
+    // living Health clears it on the next step.
+    [[nodiscard]] bool health_dead() const noexcept { return health_dead_; }
+
     // Flight::arm: resolve the stores' weapons and remember where to spawn.
     void arm(sim::World& world, const weapons::WeaponLibrary& library, sim::EventBuffer* events,
              std::span<const StoreWeapon> replace);
@@ -88,6 +94,10 @@ private:
     void step_ripple(sim::World& world);
 
     std::unique_ptr<fm::F16> jet_;
+    // The jet's Health went dead on an earlier step (W11): the one-shot log
+    // in step() fires on the rising edge of this, and the flag is what
+    // Flight::view() reads. Not sim state.
+    bool health_dead_ = false;
     // Armament (setup, not state): null library = no weapons.
     const weapons::WeaponLibrary* library_ = nullptr;
     sim::EventBuffer* events_ = nullptr;

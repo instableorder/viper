@@ -508,9 +508,9 @@ void F16Vehicle::step(sim::World& world) {
     const bool displacement = t.get(tunings_->displacement_stick) >= 0.5;
 
     step_ripple(world);  // before the step, as a command would act at the tick's start
-    world.ecs().each<PilotControls, FmState, world::Kinematics, world::Signature>(
+    world.ecs().each<PilotControls, FmState, world::Kinematics, world::Signature, world::Health>(
         [&](sim::Entity, PilotControls& pc, FmState& st, world::Kinematics& kin,
-            world::Signature& sig) {
+            world::Signature& sig, world::Health& h) {
             const auto held = [&](std::size_t a) { return pc.held[a] != 0 ? 1.0 : 0.0; };
             pc.pitch_trim = std::clamp(
                 pc.pitch_trim +
@@ -553,6 +553,20 @@ void F16Vehicle::step(sim::World& world) {
             }
             st.size = static_cast<std::uint32_t>(jet_->save_state(st.values));
             publish(kin, sig, false);
+            // The jet's Health (W11): whatever takes its last Health ends the
+            // jet for now — one log per death (the rising edge of health_dead_,
+            // so a reload that restores a living Health clears it silently and
+            // a second death would log again), then the flag Flight::view()
+            // reads. What death does to the flight is the aircraft damage
+            // plan's business (docs/plans/W11-fuze-and-damage.md).
+            const bool dead = h.dead != 0;
+            if (dead && !health_dead_) {
+                VIPER_LOG_WARN("flight",
+                               "the jet's Health is dead at t = {:.2f} s: the aircraft is a "
+                               "wreck for now (the damage plan owns what death does)",
+                               jet_->time());
+            }
+            health_dead_ = dead;
         });
 }
 

@@ -210,6 +210,36 @@ VIPER_TEST("world: the jet is an ordinary entity with shared components") {
     CHECK(jets == 1);
 }
 
+VIPER_TEST(
+    "world: the jet's Health death is flagged in the JetView, a reload to a living Health clears "
+    "it") {
+    JetWorld j;
+    flight::Spawn spawn;
+    spawn.altitude = 3000.0;
+    spawn.tas = 200.0;
+    spawn.lat_deg = 36.5;
+    spawn.lon_deg = -115.5;
+    j.session.flight.populate(j.world, spawn);
+    j.world.run_until(400);
+    CHECK(!j.session.flight.view(j.world).dead);  // alive: no flag
+    const std::vector<std::uint8_t> snap = sim::save_snapshot(j.world);
+    // A burst takes the last Health — here set directly; in the session
+    // worlds the fuze does it. The vehicle step watches the Health: the flag
+    // follows it (and the death is logged once, on the rising edge).
+    j.world.ecs().each<world::Health>([&](sim::Entity, world::Health& h) {
+        h.value = 0.0;
+        h.dead = 1;
+    });
+    j.world.step();
+    CHECK(j.session.flight.view(j.world).dead);
+    j.world.run_until(404);  // still dead: the flag holds
+    CHECK(j.session.flight.view(j.world).dead);
+    // The pre-death snapshot restored: a living Health clears the flag.
+    CHECK(sim::load_snapshot(j.world, snap).ok);
+    j.world.step();
+    CHECK(!j.session.flight.view(j.world).dead);
+}
+
 VIPER_TEST("world: engine heat follows the power setting") {
     const auto heat_at = [](double throttle) {
         JetWorld j;
