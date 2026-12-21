@@ -312,6 +312,10 @@ WeaponParams load_weapon_params(const fs::path& dir) {
     l.launch = s.kind("launch", kLaunch);
     l.max_flight_time = s.num("max_flight_time");
     l.min_speed = s.num("min_speed");
+    // W07 launch zone / reaches: the escape target's turn g and the g_available
+    // floor of reaches. Required like every other key (the loader is strict).
+    l.no_escape_g = s.num("no_escape_g");
+    l.min_g_available = s.num("min_g_available");
     l.self_destruct_after_loss = s.num("self_destruct_after_loss");
     l.max_off_boresight = s.num("max_off_boresight");
     l.eject_speed = s.num("eject_speed");

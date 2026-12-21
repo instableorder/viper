@@ -89,8 +89,17 @@ ascending, as `data/fm` tables.
 `trigger_radius`, `delay_gain`, `damage_radius`, `damage_at_centre`,
 `falloff_shape`, `damage_scatter`,
 `hardness_factor_0..3`, `category_factor_0..3`, `max_flight_time`,
-`min_speed`, `self_destruct_after_loss`, `max_off_boresight`,
-`eject_speed`, plus the five kind selectors below.
+`min_speed`, `no_escape_g`, `min_g_available`, `self_destruct_after_loss`,
+`max_off_boresight`, `eject_speed`, plus the five kind selectors below.
+
+`no_escape_g` (g) is the escape target's turn g for the W07 launch-zone
+`r_no_escape` bisection: the g a designated target turns away with at launch
+before it runs. `min_g_available` (g) is the `g_available` floor of `reaches`:
+a closest approach only counts when the round still has at least this much lift
+authority (the W07 plan's third `reaches` clause). Both are 0 for the unguided
+`test_round` (it never reads the launch zone); `test_missile` holds `min_g_available`
+0 because its fly-out acceptance includes a long-coast loft intercept at ~0.9 g
+that must still count as a reach.
 
 `max_off_boresight` is how far from the nose a cue may be and still be
 followed before launch; the head is slaved to it, so it must not exceed the

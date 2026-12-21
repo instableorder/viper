@@ -58,6 +58,12 @@ inline constexpr std::uint8_t kLostTarget = 5;  // W09/W12 set it (self-destruct
 // A dud on the ground is kGround (the dynamics system ends it), so a dud
 // reads as an end by its reason without the fuze having gone off.
 inline constexpr std::uint8_t kDud = 6;
+// W07: the fly-out predictor (fly_out) ran out of steps before any of the
+// dynamics ends — the predicted flight was cut short, not completed. The
+// live stack has no step bound and never sets this; it exists so a
+// FlyoutResult's end reason is complete (review S5) and so a cue or a
+// bisection can tell a cut-short flight from a natural end.
+inline constexpr std::uint8_t kSteps = 7;
 }  // namespace end_reason
 
 // The entity's flight state, Saved (world::component 32).

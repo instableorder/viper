@@ -124,8 +124,19 @@ struct Fuze {
 };
 
 struct Limits {
-    double max_flight_time = 0.0;           // s
-    double min_speed = 0.0;                 // m/s
+    double max_flight_time = 0.0;  // s
+    double min_speed = 0.0;        // m/s
+    // W07 launch zone / reaches (docs/plans/W07-flyout-and-launch-zone.md).
+    // no_escape_g: the escape target's turn g for the r_no_escape bisection —
+    // the g the target turns away at launch with before it runs (one value per
+    // weapon, the plan's "data-defined g"). 0: no turn (an unguided dummy has
+    // no evasion concept; launch_zone is not read for one).
+    double no_escape_g = 0.0;  // g
+    // min_g_available: the g_available floor of reaches — a closest approach
+    // only counts when the round still has at least this much lift authority
+    // (the plan's "g_available >= a data threshold", the third clause the P1
+    // predictor deferred). 0: no floor.
+    double min_g_available = 0.0;           // g
     double self_destruct_after_loss = 0.0;  // s
     double max_off_boresight = 0.0;         // rad
     double eject_speed = 0.0;               // m/s

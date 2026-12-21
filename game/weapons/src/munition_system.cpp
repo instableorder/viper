@@ -100,16 +100,11 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
                            const LaunchState& launch, sim::EventBuffer* events) {
     const WeaponDefinition& def = library[type];  // throws for an unknown type
 
-    sim::Vec3 velocity = launch.velocity;
-    switch (def.limits.launch) {
-        case LaunchKind::Eject:
-            velocity += sim::rotate(launch.attitude, {0.0, 0.0, 1.0}) * def.limits.eject_speed;
-            break;
-        case LaunchKind::GroundTube:
-            velocity += sim::rotate(launch.attitude, {1.0, 0.0, 0.0}) * def.limits.eject_speed;
-            break;
-        case LaunchKind::Rail: break;
-    }
+    // The launch-kind eject kick, shared with fly_out via
+    // weapons_internal.hpp (review S3): the predictor must start from the
+    // state the live spawn produces, so the reproduction tests compare the
+    // same flight — one definition, not a pair of copies kept in sync.
+    const sim::Vec3 velocity = launch_velocity(def, launch);
 
     // A diagnostic, not a guard: it reads the inertial velocity, so a round
     // at rest in strong wind is not warned about, though its flight is still

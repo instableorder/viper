@@ -16,6 +16,7 @@ add_executable(viper_unit_tests
   unit/test_input.cpp
   unit/test_math.cpp
   unit/test_munition.cpp
+  unit/test_flyout.cpp
   unit/test_guidance.cpp
   unit/test_guidance_scenarios.cpp
   unit/test_seekers.cpp

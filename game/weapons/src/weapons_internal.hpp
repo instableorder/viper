@@ -1,8 +1,8 @@
 // Shared by the weapons source files: the one-shot event helper, the
-// degenerate-state speed floor and the one-shot direction draw. Not part of
-// the public interface (the f16_internal.hpp pattern); only the weapons .cpp
-// files include it, so the names live in viper::weapons for the call sites
-// to find unqualified.
+// degenerate-state speed floor, the one-shot direction draw and the launch
+// velocity rule. Not part of the public interface (the f16_internal.hpp
+// pattern); only the weapons .cpp files include it, so the names live in
+// viper::weapons for the call sites to find unqualified.
 //
 // The weapons.guidance and weapons.dynamics systems each published one-shot
 // events, and a private copy of the helper in each kept them independent —
@@ -33,6 +33,28 @@ namespace viper::weapons {
 // value, so it only bites on a degenerate state, where the output is
 // meaningless anyway and must merely stay finite.
 inline constexpr double kMinSpeed = 1e-6;  // m/s, for the velocity direction
+
+// The launch velocity rule (munition.hpp's LaunchState comment): the
+// definition's launch kind adds eject_speed along a body axis — body down for
+// Eject, body forward for GroundTube, nothing for Rail. One definition, shared
+// by spawn_munition (the live spawn) and fly_out (the predictor): the two used
+// to each carry a copy, and the W07 P1 review (S3) flagged the mirror as free
+// to drift. The predictor must start from the state the live spawn produces,
+// so the reproduction tests compare the same flight; sharing the rule makes
+// that structural rather than a pair of copies kept in sync by hand.
+inline sim::Vec3 launch_velocity(const WeaponDefinition& def, const LaunchState& launch) noexcept {
+    sim::Vec3 velocity = launch.velocity;
+    switch (def.limits.launch) {
+        case LaunchKind::Eject:
+            velocity += sim::rotate(launch.attitude, {0.0, 0.0, 1.0}) * def.limits.eject_speed;
+            break;
+        case LaunchKind::GroundTube:
+            velocity += sim::rotate(launch.attitude, {1.0, 0.0, 0.0}) * def.limits.eject_speed;
+            break;
+        case LaunchKind::Rail: break;
+    }
+    return velocity;
+}
 
 // One-shot events leave the tick the step publishes (the sim::published_tick
 // convention): a Launch or Destroyed published during a step is seen by the
