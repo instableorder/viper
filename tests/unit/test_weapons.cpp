@@ -492,6 +492,35 @@ VIPER_TEST("weapons: a duplicate key and a bad flag name the key") {
     }
 }
 
+// W11: a negative delay would reach an unsigned conversion, and a negative
+// damage or factor would heal the target; each is refused at load, naming the
+// key. (The shipped files are unchanged: the fingerprint pin below holds.)
+VIPER_TEST("weapons: negative fuze and damage data name the key") {
+    const std::pair<const char*, const char*> rows[] = {
+        {"delay_gain,0,", "delay_gain"},
+        {"damage_at_centre,1,", "damage_at_centre"},
+        {"hardness_factor_0,1,", "hardness_factor_0"},
+        {"hardness_factor_3,0.4,", "hardness_factor_3"},
+        {"category_factor_0,1,", "category_factor_0"},
+        {"category_factor_2,0.2,", "category_factor_2"},
+    };
+    for (const auto& [row, key] : rows) {
+        const Scratch s;
+        std::string bad = row;
+        bad.replace(bad.find(',') + 1, std::string::npos, "-0.5,");
+        s.replace("weapon.csv", row, bad);
+        const std::string e = error_of(s.dir());
+        CHECK(has(e, "weapon.csv"));
+        CHECK(has(e, std::string("'") + key + "'"));
+        CHECK(has(e, "0 or more"));
+    }
+    // Zero is allowed for all of them.
+    const Scratch zero;
+    zero.replace("weapon.csv", "damage_at_centre,1,", "damage_at_centre,0,");
+    zero.replace("weapon.csv", "category_factor_0,1,", "category_factor_0,0,");
+    CHECK(error_of(zero.dir()).empty());
+}
+
 VIPER_TEST("weapons: target_categories out of range names the key") {
     for (const char* bad : {"16", "-1", "1.5"}) {
         const Scratch s;

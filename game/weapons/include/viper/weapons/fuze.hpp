@@ -93,6 +93,9 @@ struct DamageEvent {
     // second later); `weapon_type` says which weapon. The launcher itself can
     // be a target.
     sim::SimId source;
+    // The round that burst (a launcher can fire two of one type in a tick, so
+    // `source` and `weapon_type` alone do not tell them apart).
+    sim::SimId munition;
     std::uint16_t weapon_type = 0;  // WeaponLibrary index
     double distance = 0.0;          // m, burst point to the target at the burst
     // Unit vector from the target to the burst point in the target's body
@@ -111,16 +114,26 @@ struct DamageEvent {
 
 // What a damage event did, as the ring keeps it.
 struct DamageRecord {
-    std::uint64_t tick = 0;  // the world tick of the step that applied it
+    // The world tick of the step that applied it (world.tick() inside the
+    // system, N). The Burst/Destroyed events of that same step carry
+    // published_tick N + 1 (one-shot events are published on the tick after
+    // the step that made them), so this is one less than their tick.
+    std::uint64_t tick = 0;
     DamageEvent event;
-    double amount = 0.0;  // the Health taken off (with the scatter), before the clamp at 0
+    // The Health the event asked for (with the scatter), before the clamp at
+    // 0. Only events that reached a living entity with a positive amount are
+    // recorded: nothing is logged for an event of 0 or one on an entity a
+    // burst of the same tick had already killed.
+    double amount = 0.0;
 };
 
 // Singleton, Saved (world::component 37): the last kDamageRingSize damage
 // events, for the scenario runner, telemetry and later debrief. Created by
-// the fuze system at the first burst that hurts anything (a world that never
-// bursts a round does not have one). Arrays rather than records: the field
-// list takes no nested structs.
+// the fuze system at the first recorded event, i.e. the first burst that takes
+// Health off something (a world that never does has none; bursts that reach
+// nothing, or only with an amount of 0, do not create it). Arrays rather than
+// records: the field list takes no nested structs. Version 1 includes the
+// munition id (the component is new on this branch; nothing older exists).
 inline constexpr std::size_t kDamageRingSize = 32;
 struct DamageLog {
     static constexpr sim::ComponentId kComponentId = world::component::kDamageLog;
@@ -132,6 +145,7 @@ struct DamageLog {
     std::array<std::uint64_t, kDamageRingSize> tick{};
     std::array<sim::SimId, kDamageRingSize> target{};
     std::array<sim::SimId, kDamageRingSize> source{};
+    std::array<sim::SimId, kDamageRingSize> munition{};
     std::array<std::uint16_t, kDamageRingSize> weapon_type{};
     std::array<double, kDamageRingSize> distance{};
     std::array<sim::Vec3, kDamageRingSize> direction_body{};
@@ -144,6 +158,7 @@ struct DamageLog {
         v("tick", s.tick);
         v("target", s.target);
         v("source", s.source);
+        v("munition", s.munition);
         v("weapon_type", s.weapon_type);
         v("distance", s.distance);
         v("direction_body", s.direction_body);
@@ -187,8 +202,10 @@ public:
 
 private:
     // How a round's flight ends here: it burst (on the ground or on a
-    // target), or it was a dud (struck something before it was armed).
-    enum class Ending : std::uint8_t { Burst, GroundBurst, Dud, GroundDud };
+    // target), or it was a dud (struck a target before it was armed). There
+    // is no ground dud here: the dynamics system ends an unarmed round on the
+    // ground itself (below the surface, kGround) and never defers it.
+    enum class Ending : std::uint8_t { Burst, GroundBurst, Dud };
 
     // An entity with Health, as the tick leaves it: start and end of the tick
     // (the start recovered from the end and the velocity, see fuze.cpp).
@@ -220,6 +237,11 @@ private:
     void apply_damage(sim::World& world);
     // Where along start..end of the tick the round crosses the ground (the
     // last point at or above it), for a round that ended the tick below it.
+    // A round that began the tick already below the surface (spawned
+    // underground) has no crossing: it returns 0, the start of the tick, and
+    // the burst is there, below the surface. Documented, not clamped: no
+    // shipped launch can start below ground and the start is the nearest
+    // honest point.
     [[nodiscard]] double ground_crossing(const sim::Vec3& start, const sim::Vec3& end) const;
 
     const world::Environment& env_;
@@ -231,6 +253,7 @@ private:
         DamageEvent event;
         sim::Entity target{};
         double amount = 0.0;
+        bool applied = false;  // set by apply_damage: it reached a living entity
     };
     std::vector<Pending> pending_;  // scratch: events go here during the loop, applied after
 };

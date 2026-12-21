@@ -680,13 +680,40 @@ VIPER_TEST("fuze: an impact bomb near a hard target does nothing, near a soft on
     CHECK(w.health(soft) == 0.0);
     CHECK(!w.dead(hard));
     CHECK(w.health(hard) == 5.0);
-    // The hard one was in range and recorded, with nothing taken.
+    // The hard one was in range but nothing was taken: an event of 0 is not
+    // recorded (it would only spend a ring slot); the soft one is.
     const std::vector<wp::DamageRecord> r = records(w);
-    const wp::DamageRecord* rh = record_for(r, hard);
-    CHECK(rh != nullptr);
-    if (rh != nullptr) {
-        CHECK(rh->amount == 0.0);
-    }
+    CHECK(record_for(r, hard) == nullptr);
+    CHECK(record_for(r, soft) != nullptr);
+}
+
+namespace {
+
+// Where a bomb dropped as in the tests below lands, found with no fuze system.
+sim::Vec3 bomb_landing(const wp::WeaponLibrary& lib) {
+    FuzeWorld p(lib, false);
+    const sim::SimId id = p.spawn(0, p.site.at(100.0), p.north() * 50.0);
+    CHECK(p.run_to_death(id, 4000) > 0);
+    return p.pos(id);
+}
+
+}  // namespace
+
+VIPER_TEST("fuze: an event of 0 is not recorded and does not kill, nor create the ring") {
+    // Hardness 0 takes nothing (factor 0). The target sits at Health 0 with
+    // dead == 0 (a state nothing should produce, but tolerated): a zero event
+    // must not "kill" it, and a burst that took nothing leaves no log.
+    Fixture f("fz", bomb({{"hardness_factor_0", "0"}}));
+    const sim::Vec3 landing = bomb_landing(*f.lib);
+    FuzeWorld w(*f.lib);
+    const sim::SimId id = w.spawn(0, w.site.at(100.0), w.north() * 50.0);
+    const sim::SimId t = w.target(landing + w.east() * 3.0, {}, 0.0, wd::category::kGround, 0, 0.0);
+    CHECK(w.run_to_death(id, 4000) > 0);
+    CHECK(w.body(id).end_reason == wp::end_reason::kFuzed);
+    CHECK(count_kind(w.drain(), sim::EventKind::Burst) == 1);
+    CHECK(!w.dead(t));
+    CHECK(w.health(t) == 0.0);
+    CHECK(wp::damage_log(*w.world) == nullptr);
 }
 
 VIPER_TEST("fuze: a ground burst is at the crossing, above the surface, with its events") {
@@ -737,6 +764,131 @@ VIPER_TEST("fuze: without a fuze system the dynamics ends an armed round on the 
     const sim::SimId id = w.spawn(0, w.site.at(100.0), w.north() * 50.0);
     CHECK(w.run_to_death(id, 4000) > 0);
     CHECK(w.body(id).end_reason == wp::end_reason::kGround);
+}
+
+// --- two rounds, one tick, two targets ----------------------------------------
+
+namespace {
+
+// Two rounds side by side that trigger and burst in the same tick, and two
+// targets both inside both blasts. SimIds: r1 < r2 < ta < tb. With `skew`, r1
+// and ta (the lower id of each pair) carry one more component, so their
+// archetype sorts AFTER the other's: the storage (iteration) order is then
+// r2, r1 and tb, ta, the reverse of the SimId order. Nothing else differs, so
+// whatever the ring holds must not depend on `skew`.
+struct Duo {
+    sim::SimId r1, r2, ta, tb;
+};
+Duo build_duo(FuzeWorld& w, bool skew, double health_a = 1000.0) {
+    Duo d;
+    d.r1 = w.spawn(0, w.origin(), w.north() * 600.0);
+    d.r2 = w.spawn(0, w.origin() + w.east() * 1.0, w.north() * 600.0);
+    d.ta = w.target(w.origin() + w.north() * 20.0 + w.east() * 4.0, {}, 0.0, wd::category::kAir, 0,
+                    health_a);
+    d.tb = w.target(w.origin() + w.north() * 20.0 - w.east() * 2.0, {}, 0.0, wd::category::kAir, 0,
+                    1000.0);
+    if (skew) {
+        w.world->ecs().add(w.world->ecs().find(d.r1), wd::Designation{});
+        w.world->ecs().add(w.world->ecs().find(d.ta), wd::Designation{});
+    }
+    return d;
+}
+
+// Steps until both rounds are dead; true if they died in the same tick.
+bool run_duo(FuzeWorld& w, const Duo& d) {
+    int died1 = -1;
+    int died2 = -1;
+    for (int i = 1; i <= 80 && (died1 < 0 || died2 < 0); ++i) {
+        w.world->step();
+        if (died1 < 0 && w.body(d.r1).phase == wp::phase::kDead) {
+            died1 = i;
+        }
+        if (died2 < 0 && w.body(d.r2).phase == wp::phase::kDead) {
+            died2 = i;
+        }
+    }
+    return died1 > 0 && died1 == died2;
+}
+
+bool same_record(const wp::DamageRecord& a, const wp::DamageRecord& b) {
+    return a.tick == b.tick && a.event.target == b.event.target &&
+           a.event.source == b.event.source && a.event.munition == b.event.munition &&
+           a.event.weapon_type == b.event.weapon_type && a.event.distance == b.event.distance &&
+           a.event.direction_body == b.event.direction_body && a.event.direct == b.event.direct &&
+           a.amount == b.amount;
+}
+
+Edits duo_edits() {
+    return proximity(
+        {{"trigger_radius", "8"}, {"damage_at_centre", "100"}, {"damage_scatter", "0.5"}});
+}
+
+}  // namespace
+
+VIPER_TEST(
+    "fuze: damage is applied in SimId order, whatever the storage order, also after a reload") {
+    Fixture f("fz", duo_edits());
+    // The reference: storage order is SimId order.
+    FuzeWorld ref(*f.lib);
+    const Duo dr = build_duo(ref, false);
+    CHECK(run_duo(ref, dr));
+    const std::vector<wp::DamageRecord> want = records(ref);
+    CHECK(want.size() == 4);
+
+    // The skewed world: iteration order is the reverse of SimId order.
+    FuzeWorld a(*f.lib);
+    const Duo d = build_duo(a, true);
+    CHECK(d.r1 == dr.r1 && d.ta == dr.ta);  // the same ids in both worlds
+    for (int i = 0; i < 5; ++i) {
+        a.world->step();  // flying, not yet triggered
+    }
+    CHECK(a.fuze_of(d.r1).triggered == 0 && a.fuze_of(d.r2).triggered == 0);
+    const std::vector<std::uint8_t> snap = sim::save_snapshot(*a.world);
+    const std::uint64_t hash_at_snapshot = a.world->state_hash();
+    FuzeWorld b(*f.lib);
+    CHECK(sim::load_snapshot(*b.world, snap).ok);
+    CHECK(b.world->state_hash() == hash_at_snapshot);
+
+    CHECK(run_duo(a, d));
+    CHECK(run_duo(b, d));
+    CHECK(a.world->state_hash() == b.world->state_hash());
+    const std::vector<wp::DamageRecord> got_a = records(a);
+    const std::vector<wp::DamageRecord> got_b = records(b);
+    CHECK(got_a.size() == 4 && got_b.size() == 4);
+    if (got_a.size() != 4 || got_b.size() != 4 || want.size() != 4) {
+        return;
+    }
+    // The ring: round by round (SimId order), and within a round target by
+    // target (SimId order), though the storage order is the reverse of both.
+    CHECK(got_a[0].event.munition == d.r1 && got_a[0].event.target == d.ta);
+    CHECK(got_a[1].event.munition == d.r1 && got_a[1].event.target == d.tb);
+    CHECK(got_a[2].event.munition == d.r2 && got_a[2].event.target == d.ta);
+    CHECK(got_a[3].event.munition == d.r2 && got_a[3].event.target == d.tb);
+    for (std::size_t i = 0; i < 4; ++i) {
+        CHECK(same_record(got_a[i], got_b[i]));  // a reload changes nothing
+        CHECK(same_record(got_a[i], want[i]));   // nor does the storage order: the scatter
+                                                 // draws went to the same targets
+        CHECK(got_a[i].amount > 0.0);
+    }
+}
+
+VIPER_TEST("fuze: an entity a burst of the tick already killed takes nothing and is not logged") {
+    // ta has 5 Health: r1's event (first in order) kills it, r2's reaches a wreck.
+    Fixture f("fz", duo_edits());
+    FuzeWorld w(*f.lib);
+    const Duo d = build_duo(w, false, 5.0);
+    CHECK(run_duo(w, d));
+    CHECK(w.dead(d.ta) && w.health(d.ta) == 0.0);
+    const std::vector<wp::DamageRecord> r = records(w);
+    int on_ta = 0;
+    for (const wp::DamageRecord& x : r) {
+        on_ta += x.event.target == d.ta ? 1 : 0;
+    }
+    CHECK(on_ta == 1);
+    CHECK(r.size() == 3);  // r1->ta, r1->tb, r2->tb
+    if (!r.empty()) {
+        CHECK(r[0].event.munition == d.r1 && r[0].event.target == d.ta);
+    }
 }
 
 // --- snapshot ----------------------------------------------------------------
@@ -795,6 +947,7 @@ VIPER_TEST("fuze: the damage ring keeps the newest events and reads them oldest 
         wp::DamageRecord r;
         r.tick = i;
         r.event.target = sim::SimId{i};
+        r.event.munition = sim::SimId{i + 100};
         r.amount = static_cast<double>(i);
         log.push(r);
     }
@@ -802,4 +955,5 @@ VIPER_TEST("fuze: the damage ring keeps the newest events and reads them oldest 
     CHECK(log.at(0).tick == 6);
     CHECK(log.at(wp::kDamageRingSize - 1).tick == wp::kDamageRingSize + 5);
     CHECK(log.at(3).event.target.value == 9);
+    CHECK(log.at(3).event.munition.value == 109);
 }

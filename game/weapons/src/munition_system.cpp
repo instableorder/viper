@@ -326,13 +326,14 @@ void MunitionSystem::step(sim::World& world) {
                 fuze_owns_ground = fz.armed != 0 ||
                                    fuze_arms(def.fuze, s.age, sim::norm(s.ecef - fz.launch_point));
             }
-            if (below) {
-                if (!fuze_owns_ground) {
-                    reason = end_reason::kGround;
-                }
+            if (below && !fuze_owns_ground) {
+                reason = end_reason::kGround;
             } else if (s.age > def.limits.max_flight_time) {
+                // Also for a round deferred to the fuze: if weapons.fuze ever
+                // failed to step it, the timeout still ends it (a deferred
+                // round below the surface must not be immortal).
                 reason = end_reason::kTimeout;
-            } else if (coasting_on_entry && s.speed < def.limits.min_speed) {
+            } else if (!below && coasting_on_entry && s.speed < def.limits.min_speed) {
                 reason = end_reason::kSlow;
             }
             if (reason != end_reason::kNone) {
