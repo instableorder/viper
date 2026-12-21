@@ -341,6 +341,30 @@ VIPER_TEST("fuze: arming is latched in the component") {
     CHECK(w.fuze_of(id).armed == 1);  // 15 ms
 }
 
+VIPER_TEST("fuze: an armed round stays armed when the condition no longer holds") {
+    // Arms by distance (40 m). Once armed, the launch point is moved to the
+    // round's own position, so the distance from it is 0 again: an unlatched
+    // fuze would be unarmed once more and the hit below a dud.
+    Fixture f("fz", proximity({{"arm_distance", "40"}}));
+    FuzeWorld w(*f.lib);
+    const sim::SimId id = w.spawn(0, w.origin(), w.north() * 600.0);
+    const sim::SimId t = w.target(w.origin() + w.north() * 120.0, {}, 6.0);
+    int guard = 0;
+    while (w.fuze_of(id).armed == 0 && guard++ < 100) {
+        w.world->step();
+    }
+    CHECK(w.fuze_of(id).armed == 1);
+    wp::MunitionFuze& st = w.world->ecs().get<wp::MunitionFuze>(w.world->ecs().find(id));
+    st.launch_point = w.pos(id);
+    CHECK(!wp::fuze_arms((*f.lib)[0].fuze, w.body(id).s.age,
+                         sim::norm(w.body(id).s.ecef - st.launch_point)));
+    w.world->step();
+    CHECK(w.fuze_of(id).armed == 1);
+    CHECK(w.run_to_death(id, 400) > 0);
+    CHECK(w.body(id).end_reason == wp::end_reason::kFuzed);  // a burst, not a dud
+    CHECK(w.health(t) < 100.0);
+}
+
 // --- the proximity delay -----------------------------------------------------
 
 VIPER_TEST("fuze: the delay shortens as the closing speed rises, and is capped") {
@@ -470,13 +494,19 @@ VIPER_TEST("fuze: a target behind the round does not start the delay") {
 VIPER_TEST("fuze: a round never triggers on its launcher, but the burst can hurt it") {
     Fixture f("fz", proximity({{"trigger_radius", "8"}, {"damage_radius", "30"}}));
     FuzeWorld w(*f.lib);
-    const sim::SimId launcher = w.target(w.origin());
+    // The launcher is well inside the trigger radius, AHEAD of the round and
+    // abeam of it (4 m on, 3 m east: 5 m away, clear of the dot ~ 0 boundary
+    // the spawn point sits on), so only the exclusion keeps it from being the
+    // first thing the round triggers on.
+    const sim::SimId launcher = w.target(w.origin() + w.north() * 4.0 + w.east() * 3.0);
     const sim::SimId id = w.spawn(0, w.origin(), w.north() * 600.0, launcher);
-    // Another target 20 m on: the burst (2 m abeam of it) is 22 m from the launcher.
-    const sim::SimId other = w.target(w.origin() + w.north() * 20.0 + w.east() * 2.0);
-    // 600 m/s outruns nothing here: the launcher stays put, so it falls behind.
+    // Another target 20 m on, 2 m abeam of the other side of the line.
+    const sim::SimId other = w.target(w.origin() + w.north() * 20.0 - w.east() * 2.0);
     CHECK(w.run_to_death(id, 80) > 0);
     CHECK(w.fuze_of(id).trigger_target == other);
+    // Nor does it count as a miss: min_miss is the other's (at least 6 m,
+    // where the 8 m radius first caught it), the launcher passed within 3.1 m.
+    CHECK(w.fuze_of(id).min_miss > 5.0);
     const std::vector<wp::DamageRecord> r = records(w);
     const wp::DamageRecord* own = record_for(r, launcher);
     CHECK(own != nullptr);  // own weapons are dangerous
@@ -756,6 +786,16 @@ VIPER_TEST("fuze: a round that is not armed at the ground is a dud there") {
     CHECK(count_kind(ev, sim::EventKind::Burst) == 0);
     CHECK(count_kind(ev, sim::EventKind::GroundImpact) == 1);
     CHECK(wp::damage_log(*w.world) == nullptr);
+    // Who ended it: the dynamics system, which leaves the round where its
+    // step put it, BELOW the surface (the fuze would have walked back to the
+    // crossing, above it). Deferring an unarmed round to the fuze fails here.
+    CHECK(w.env.height_above_ground(w.pos(id)) < 0.0);
+    CHECK(w.env.height_above_ground(w.body(id).s.ecef) < 0.0);
+    for (const sim::PresentationEvent& e : ev) {
+        if (e.kind == sim::EventKind::GroundImpact || e.kind == sim::EventKind::Destroyed) {
+            CHECK(w.env.height_above_ground(e.ecef) < 0.0);
+        }
+    }
 }
 
 VIPER_TEST("fuze: without a fuze system the dynamics ends an armed round on the ground as before") {
