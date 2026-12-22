@@ -3177,7 +3177,8 @@ VIPER_TEST("seekers: a scenario snapshot mid-flight reloads to the same outcome 
 // one-second threshold, so the derived reason is overload (the row accepts
 // energy or overload). The seeker also loses the lock (kFov) as the dive takes
 // the target out of the head's view, but the reason is pinned by the g
-// counter, not the lock state.
+// counter, not the lock state — the loss cause at the end is kFov, so the
+// test cannot show the saturation accrued before the lock went.
 VIPER_TEST(
     "seekers: acceptance row 2 — tail shot at 0.95 × r_max, target dive-turns: miss on overload") {
     const wp::WeaponLibrary& lib = library();
@@ -3199,6 +3200,19 @@ VIPER_TEST(
     const std::string why = derive_reason(r);
     CHECK(why == "overload" || why == "energy");
     CHECK(r.saturated_g_ticks >= scenario::reason::kOverloadSaturatedTicks);
+    // The flight ends on the fuze at the ground (a burst on the dive's
+    // floor, the target far off), not on a lost-target end that would read
+    // "fov": which timer wins decides the row's label.
+    CHECK(r.end_reason == wp::end_reason::kFuzed);
+    CHECK(r.ground_impact);
+    {
+        // The control: the same shot at a straight target hits, so the
+        // manoeuvre — not the launch speed against r_max — causes the miss.
+        ScenarioConfig straight = c;
+        straight.turn_at = -1.0;
+        straight.descend_at = -1.0;
+        CHECK(all_seeds_agree(lib, type, straight, [](const ScenarioResult& x) { return x.hit; }));
+    }
     CHECK(all_seeds_agree(lib, type, c, [](const ScenarioResult& x) {
         const std::string w = derive_reason(x);
         return !x.hit && (w == "overload" || w == "energy");
@@ -3221,13 +3235,13 @@ VIPER_TEST(
     c.rail_locked = true;
     c.max_s = 20.0;
     const ScenarioResult r = fly_scenario(lib, type, c);
-    CHECK(r.lock_tick >= 0);  // tracking from the launch (inherited)
-    CHECK(r.lock_tick <= 8);  // ... immediately, not a fresh acquisition
-    CHECK(!r.saw_memory);     // the lock is never lost
-    CHECK(r.hit);             // and the round still hits
+    CHECK(r.lock_tick >= 0);       // tracking from the launch (inherited)
+    CHECK(r.lock_tick <= 8);       // ... immediately, not a fresh acquisition
+    CHECK(r.first_loss_tick < 0);  // the lock is never lost
+    CHECK(r.hit);                  // and the round still hits
     CHECK(r.damage > 0.0);
     CHECK(all_seeds_agree(lib, type, c, [](const ScenarioResult& x) {
-        return x.lock_tick >= 0 && x.lock_tick <= 8 && !x.saw_memory && x.hit;
+        return x.lock_tick >= 0 && x.lock_tick <= 8 && x.first_loss_tick < 0 && x.hit;
     }));
 }
 
@@ -3378,7 +3392,7 @@ VIPER_TEST("seekers: a cone-edge lock at max_off_boresight survives the first in
 // sky behind the target and keeps the plain sensitivity. The frozen world makes
 // the geometry exact; the instrument is the SeekWorld unit harness (the brief
 // allows a scenario file here, but the threshold geometry is the harness's
-// natural ground — :914's ir_threshold test uses the same one).
+// natural ground — the sensors ir_threshold test uses the same one).
 //
 // Margin: at 3700 m of separation both shots lock and the down shot holds the
 // raised threshold (1.2e-6 = 1.2 x the 1e-6 sensitivity); at 4000 m the signal
