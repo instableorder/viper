@@ -307,7 +307,16 @@ world::Kinematics sensor_kinematics(const MunitionBody& b) {
 //   read as a recovery delay from the loss (the head needs that long to
 //   recover before it can lock a source again): the component carries no
 //   per-candidate state for a dwell from re-entry, and a delay measured
-//   from the loss is the only form the saved fields can hold. The state
+//   from the loss is the only form the saved fields can hold. The gate also
+//   closes at the Memory expiry (elapsed <= ticks_for(memory_time), review
+//   m1): without the upper bound a Memory whose expiry tick is not a seeker
+//   tick — a memory_time that is not a multiple of the seeker rate, or a
+//   hand-built state_since_tick off the 100 Hz grid — re-acquires up to 3
+//   ticks after guidance has already gone ballistic on the expired Memory,
+//   and a hand-carried Memory on a weapon with memory_time 0 (no Memory
+//   phase in the live system: the loss goes straight to Off) re-acquires at
+//   all. The expiry-tick boundary itself still re-acquires: the check runs
+//   before the expiry and both sides are inclusive. The state
 //   returns to Track here — the cause clears with the entry (kNone while a
 //   track is held) — and the update falls through to the Track path: the
 //   head re-slews onto the target and the track re-enters the centroid Track
@@ -370,7 +379,11 @@ bool update_memory(const sim::World& world, const world::Environment& env, sim::
     }
     const std::uint64_t since = static_cast<std::uint64_t>(sk.state_since_tick);
     const std::uint64_t elapsed = now > since ? now - since : 0;
-    if (held != nullptr && elapsed >= ticks_for(def.seeker.reacquire_time)) {
+    // The gate opens at reacquire_time and closes at the Memory expiry
+    // (review m1): the re-acquisition window is the Memory itself, not the
+    // half-open ray the lower bound alone would give.
+    if (held != nullptr && elapsed >= ticks_for(def.seeker.reacquire_time) &&
+        elapsed <= ticks_for(def.seeker.memory_time)) {
         const Evaluation ev = evaluate_candidate(*held, sensor, head, def.seeker.field_of_view,
                                                  def.seeker.ir, env, /*want_cause=*/false);
         if (ev.result == gate::kOk) {

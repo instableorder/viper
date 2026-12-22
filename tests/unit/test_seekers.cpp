@@ -1636,26 +1636,36 @@ VIPER_TEST("seekers: Dead/Attached rounds are skipped, Memory is processed, the 
 
     // B: the Memory handling, inverted in W10b P3 (the W10 skip is gone).
     // A round carrying a hand-built Memory with its held target lockable in
-    // view (test_round: reacquire_time 0, the gate open at once) re-acquires
-    // at the next update: the state returns to Track, the timer contract
-    // stamped, and the held fields are replaced by the fresh track. The
-    // dirty values prove the write (W10 pinned the opposite: no touch).
-    const sim::SimId id_memory = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
-    wp::MunitionSeeker& skm = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id_memory));
+    // view re-acquires at the next update: the state returns to Track, the
+    // timer contract stamped, and the held fields are replaced by the fresh
+    // track. The dirty values prove the write (W10 pinned the opposite: no
+    // touch). Its own fixture carries memory_time > 0 (review m1): a live
+    // Memory always has one — memory_time 0 goes straight to Off — and the
+    // re-acquisition gate is bounded by the Memory expiry, so a memory_time 0
+    // weapon would pin a re-acquisition window the live system never
+    // produces. reacquire_time 0: the gate open at once.
+    const Fixture f_mem("sk_phase_mem", seeker_edits({{"memory_time", "0.4"}}));
+    SeekWorld w_mem(*f_mem.lib);
+    const std::uint16_t type_mem = type_of(*f_mem.lib, "sk_phase_mem");
+    const sim::Vec3 mun_mem = w_mem.site.at(1000.0);
+    const sim::Entity t_mem = w_mem.target(mun_mem + w_mem.site.ned.east * 1000.0,
+                                           w_mem.site.ned.east, 25.0);
+    const sim::SimId id_memory = w_mem.spawn(type_mem, 1000.0, w_mem.site.ned.east, 300.0);
+    wp::MunitionSeeker& skm = w_mem.world->ecs().get<wp::MunitionSeeker>(w_mem.entity(id_memory));
     const sim::Vec3 dirty_rate{1.0, 2.0, 3.0};
     skm.state = wp::seeker_state::kMemory;
-    skm.target = w.world->ecs().sim_id(t);
+    skm.target = w_mem.world->ecs().sim_id(t_mem);
     skm.signal = 42.0;  // dirty: the re-acquired track replaces these
     skm.los_rate = dirty_rate;
-    skm.axis = w.site.ned.east;  // the coast head, on the target (due east)
-    const bool reacquired = w.step_until([&](sim::Tick tick) {
-        return w.seeker(id_memory).state == wp::seeker_state::kTrack &&
-               w.seeker(id_memory).state_since_tick == static_cast<std::uint32_t>(tick);
+    skm.axis = w_mem.site.ned.east;  // the coast head, on the target (due east)
+    const bool reacquired = w_mem.step_until([&](sim::Tick tick) {
+        return w_mem.seeker(id_memory).state == wp::seeker_state::kTrack &&
+               w_mem.seeker(id_memory).state_since_tick == static_cast<std::uint32_t>(tick);
     });
     CHECK(reacquired);
-    CHECK(w.seeker(id_memory).target == w.world->ecs().sim_id(t));
-    CHECK(w.seeker(id_memory).signal != 42.0);
-    CHECK(w.seeker(id_memory).los_rate != dirty_rate);
+    CHECK(w_mem.seeker(id_memory).target == w_mem.world->ecs().sim_id(t_mem));
+    CHECK(w_mem.seeker(id_memory).signal != 42.0);
+    CHECK(w_mem.seeker(id_memory).los_rate != dirty_rate);
 
     // C: the signal's 1 m floor (S12). A target at 0.5 m uses the floored
     // range in the signal formula: heat 25, tail aspect, signal 25 — not
