@@ -618,6 +618,43 @@ VIPER_TEST("stores: the rail seeker refuses a category the weapon's seeker does 
     refused(r, fl::refusal::kNoLock, "designated, category not admitted");
 }
 
+// W10b P4 (review 160 m5): looking down at a cluttered surface raises the
+// threshold. The rail seeker's threshold is sensors::ir_threshold — the
+// sensitivity times the clutter of the ground the look ray meets behind the
+// source — not the plain sensitivity. Replacing ir_threshold with the plain
+// sensitivity at f16_vehicle.cpp ~482 would make the first check below fail
+// (threshold == sensitivity), so it is what pins that line.
+VIPER_TEST("stores: looking down at cluttered ground raises the rail seeker's threshold") {
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run_systems();
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const sim::Vec3 down = sim::rotate(jet.state().attitude, {0.0, 0.0, 1.0});
+    // 0.354 rad below the nose (body z is down; inside the data's 0.4 rad
+    // cone), 6 km out and hot: the look ray extended past the target meets the
+    // level ground (the test plane is Bare, clutter 1.2), so the threshold is
+    // the sensitivity times the clutter — above the plain sensitivity.
+    const sim::Vec3 dir = sim::normalized(nose + down * 0.37);
+    const sim::Entity target = make_target(r.world, jet.state().position + dir * 6000.0);
+    world::Designation* d = designate(r.world, target);
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    r.run_systems();
+    const auto kestrel = r.library.find("kestrel");
+    CHECK(kestrel.has_value());
+    const double sensitivity = r.library[*kestrel].seeker.ir.sensitivity;
+    CHECK(r.view().seeker_threshold > sensitivity);
+    // The clutter raised the bar but did not close it: the target is hot
+    // enough to lock above the raised threshold too.
+    CHECK(r.view().seeker_locked);
+    CHECK(r.view().seeker_signal > r.view().seeker_threshold);
+}
+
 VIPER_TEST("stores: a released round inherits the rail seeker's Track") {
     Loadout l{};
     l[1] = Store::kKestrel;
