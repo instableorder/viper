@@ -44,6 +44,22 @@ struct Candidate {
     world::Signature sig{};
 };
 
+// The candidate-list filter shared by the Memory re-acquisition scan and the
+// main candidate pass (review m4, one definition so the two cannot drift):
+// not the munition itself (it sits at the munition's own position, range 0,
+// degenerate, and is excluded by entity anyway), not the launcher, and the
+// category inside the target_categories mask (a category outside the mask's
+// bits never matches).
+bool is_candidate(const Candidate& c, sim::Entity self, sim::Entity launcher, std::uint8_t mask) {
+    if (c.entity == self) {
+        return false;
+    }
+    if (!launcher.is_null() && c.entity == launcher) {
+        return false;
+    }
+    return c.sig.category < 8 && (mask & static_cast<std::uint8_t>(1u << c.sig.category)) != 0;
+}
+
 // Which gate a candidate fails, or kOk when it is lockable. The gates live
 // in one place (the review's W7: Search and Track used to run them inline,
 // in two orders); `evaluate_candidate`'s `want_cause` picks the order:
@@ -74,10 +90,10 @@ inline constexpr std::uint8_t kSignal = 3;
 // One candidate's evaluation against the seeker head: the shared gate chain
 // both Search and Track run (the W10b door: Track picks from the evaluated
 // candidates, a centroid sums over them). Pure — everything is computed from
-// the snapshot, no live ECS reads. The category mask, the launcher and the
-// munition itself are candidate-list filters applied before this (step_one's
-// candidate loop, for both states). `dir` and `signal` are meaningful only
-// on kOk.
+// the snapshot, no live ECS reads. The candidate-list filter (is_candidate:
+// the munition itself, the launcher, the category mask) is applied before
+// this, by both the Memory re-acquisition scan and the main candidate pass.
+// `dir` and `signal` are meaningful only on kOk.
 struct Evaluation {
     // Named `result`, not `gate`: the member and the `namespace gate` that
     // holds the values share the name otherwise (review 115 m6).
@@ -363,13 +379,7 @@ bool update_memory(const sim::World& world, const world::Environment& env, sim::
     const std::uint8_t mask = def.seeker.target_categories;
     const Candidate* held = nullptr;
     for (const Candidate& c : candidates) {
-        if (c.entity == e) {
-            continue;  // the munition itself
-        }
-        if (!launcher.is_null() && c.entity == launcher) {
-            continue;  // the launcher
-        }
-        if (c.sig.category >= 8 || (mask & static_cast<std::uint8_t>(1u << c.sig.category)) == 0) {
+        if (!is_candidate(c, e, launcher, mask)) {
             continue;
         }
         if (c.id == sk.target) {
@@ -520,9 +530,8 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
 
     // Plan steps 1-3: the candidates the head can see, one pass for both
     // states (Search and Track; a re-acquired Memory update arrives here in
-    // Track). The category mask (KESTREL: Air only), the launcher and the
-    // munition itself are excluded (the self is at the munition's own
-    // position, range 0, degenerate, and excluded by entity anyway). The gates
+    // Track). The shared is_candidate filter excludes the munition itself,
+    // the launcher and the wrong categories (KESTREL: Air only). The gates
     // are the shared evaluate in the Search order: FOV first, the signal and
     // its raycast only for a candidate in view (review 115 W-A). Search takes
     // the strongest lockable one (ties keep the first in the ECS's storage
@@ -538,14 +547,7 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     double total = 0.0;    // sum of signal_i: the scale of `weighted`
     for (std::size_t i = 0; i < candidates.size(); ++i) {
         const Candidate& c = candidates[i];
-        if (c.entity == e) {
-            continue;  // the munition itself
-        }
-        if (!launcher.is_null() && c.entity == launcher) {
-            continue;  // the launcher
-        }
-        // A category outside the mask's bits never matches.
-        if (c.sig.category >= 8 || (mask & static_cast<std::uint8_t>(1u << c.sig.category)) == 0) {
+        if (!is_candidate(c, e, launcher, mask)) {
             continue;
         }
         const Evaluation ev =
