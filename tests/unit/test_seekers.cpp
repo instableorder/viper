@@ -2412,6 +2412,7 @@ VIPER_TEST("seekers: the strongest candidate dwells for lock_time before enterin
                w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
     });
     CHECK(tracked);
+    CHECK(w.seeker(id).state_since_tick == 88U);  // streak from tick 8, plus 80
     CHECK(w.seeker(id).target == tid);
     CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNone);
 }
@@ -2456,6 +2457,7 @@ VIPER_TEST("seekers: a different strongest source resets the dwell") {
                w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
     });
     CHECK(tracked);
+    CHECK(w.seeker(id).state_since_tick == 92U);  // B's streak from tick 12, plus 80
     CHECK(w.seeker(id).target == w.world->ecs().sim_id(b));
 }
 
@@ -2502,6 +2504,7 @@ VIPER_TEST("seekers: a candidate that leaves view breaks the dwell; it restarts 
                w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
     });
     CHECK(tracked);
+    CHECK(w.seeker(id).state_since_tick == 160U);  // restart at tick 80, plus 80
     CHECK(w.seeker(id).target == tid);
 }
 
