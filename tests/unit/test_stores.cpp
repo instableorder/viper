@@ -752,6 +752,50 @@ VIPER_TEST("stores: a designation inside the cone keeps priority over the scan")
     CHECK(r.session.flight.f16().rail_seeker().target == r.world.ecs().sim_id(strong));
 }
 
+// W10b P4b (review 163 m5): the priority is the designation's, lockable or
+// not. The scan runs on `!slaved`, not `!rs.locked` (f16_vehicle.cpp ~555):
+// an in-cone designation whose signal is at or below its threshold does not
+// lock, and must not fall through to the scan — the head stays slaved to the
+// cold designation with a hot undesignated source beside it. Running the scan
+// on `!rs.locked` would fall through here and lock the hot source instead.
+VIPER_TEST("stores: an in-cone designation that cannot lock still owns the head — no fall-through to the scan") {
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const fm::BodyState& s = jet.state();
+    // The designation: in the cone (dead ahead) but cold — 8 km at drone heat
+    // puts the signal below the sensitivity, the same fixture as the
+    // designation-path test above — so it designates without locking.
+    const sim::Entity cold = make_target(r.world, s.position + nose * 8000.0, 25.0);
+    // The trap: a hot, lockable, undesignated source in the same cone. Were
+    // the scan to run while the cold designation owns the head, this is what
+    // it would lock.
+    const sim::Entity hot = make_target(r.world, s.position + nose * 1000.0, 400.0);
+    world::Designation* d = designate(r.world, cold);
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);  // the cold designation does not lock...
+    CHECK(r.view().seeker_signal < r.view().seeker_threshold);
+    const fl::RailSeeker& rs = r.session.flight.f16().rail_seeker();
+    CHECK(rs.target == r.world.ecs().sim_id(cold));  // ...but the head stays on it
+    CHECK(sim::norm(rs.axis - nose) < 0.01);         // pointing at it, dead ahead
+    // The same world with the designation dropped: the scan runs now and
+    // picks the hot source — proof that the priority above was the
+    // designation's, and that the hot source was lockable all along (a
+    // fall-through past the cold designation would have shown it).
+    d->kind = world::designation::kNone;
+    r.run_systems();
+    CHECK(r.view().seeker_locked);
+    CHECK(r.session.flight.f16().rail_seeker().target == r.world.ecs().sim_id(hot));
+}
+
 VIPER_TEST("stores: an out-of-cone designation falls back to boresight self-acquisition") {
     Loadout l{};
     l[1] = Store::kKestrel;
