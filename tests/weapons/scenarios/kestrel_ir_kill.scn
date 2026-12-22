@@ -13,8 +13,12 @@
 # proximity fuze bursts it a direct hit away: the burst lands inside the 7.5 m
 # direct-hit radius, so the full 0.8 damage applies and the bandit's 0.5 Health
 # goes dead. The 250 kt bandit is tuned, not arbitrary: the lower closing speed
-# lets the terminal guidance converge deeper (burst ~6.5 m across seeds 1..16,
-# ~1 m of margin under the direct-hit threshold) than a faster bandit gives.
+# lets the terminal guidance converge deeper (true closest approach ~6.5 m
+# across seeds 1..16, ~1 m of margin under the direct-hit threshold) than a
+# faster bandit gives. The golden row's miss_distance (8.468 m) is the closest
+# separation *sampled* on the previous tick — the fuze bursts on the first tick
+# whose within-tick closest approach drops under 7.5 m — so the logged figure
+# is an upper bound and does not contradict the hit.
 #
 # Single seed on purpose, as in kestrel_fov.scn: the seeker's track noise is
 # drawn from the per-seed stream, so the exact miss distance varies by seed;

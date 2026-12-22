@@ -600,6 +600,9 @@ VIPER_TEST("radar: a lock writes the jet's Emitter and Designation; breaking it 
     CHECK(mode_of(r, jet) == av::RadarMode::Acquire);
     CHECK(!r.world->ecs().has<world::Designation>(je) ||
           r.world->ecs().get<world::Designation>(je).kind == world::designation::kNone);
+    // ...and nothing radiates while acquiring (S4 option 1), so a change to
+    // "radiate in Acquire" has to be deliberate.
+    CHECK(!r.world->ecs().has<world::Emitter>(je) || !r.world->ecs().get<world::Emitter>(je).on);
     run_seconds(r, 0.5);
     CHECK(mode_of(r, jet) == av::RadarMode::Track);
 

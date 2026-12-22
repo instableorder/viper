@@ -536,6 +536,8 @@ void Radar::track(sim::World& world, sim::Entity radar_entity, const Frame& f,
     // position updates once per look, so the designated point is carried
     // forward on the track's velocity to this tick.
     if (s.mode == RadarMode::Track) {
+        // The subtraction cannot underflow: Track is only entered through an
+        // Acquire look that set next_look = now + kLookTicks, and it is saved.
         const sim::Tick last_look = s.next_look - radar::kLookTicks;
         const sim::Vec3 point =
             t.ecef + t.velocity * (static_cast<double>(now - last_look) * sim::kTickSeconds);

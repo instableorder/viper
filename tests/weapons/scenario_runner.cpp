@@ -64,10 +64,8 @@
 //   target drone at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>
 //   target bandit at bearing <deg> from shooter <dist> <alt> hdg <deg> <speed> side red
 //   target bandit at <lat> <lon> <alt> hdg <deg> <speed> side red
-//                              [behaviour <straight|weave|fight>]
 //                              the bandit's side is data-driven (its signature
-//                              is always hostile); the optional tail is the
-//                              behaviour (default straight)
+//                              is always hostile); it flies straight
 //   target script <leg> ; <leg> ; ...     the legs of the last target
 //   shoot <weapon> at t=<s> from shooter at target
 //   shoot <weapon> at edge <frac> from shooter at target
@@ -401,9 +399,6 @@ struct TargetSpec {
     std::uint8_t side = 0;
     std::vector<tg::Leg> legs;  // the script line, empty until one lands
     bool has_script = false;
-    // The bandit's behaviour (the optional "behaviour" tail; the drone's
-    // script line does not apply to it).
-    flt::BanditBehaviour behaviour = flt::BanditBehaviour::Straight;
 };
 
 struct ShotSpec {
@@ -866,8 +861,7 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                 }
             } else if (tok.size() >= 3 && (tok[1] == "drone" || tok[1] == "bandit") &&
                        tok[2] == "at") {
-                // Two shapes, both ending <alt> hdg <deg> <speed> side <name>
-                // (a bandit may add "behaviour <straight|weave|fight>"):
+                // Two shapes, both ending <alt> hdg <deg> <speed> side <name>:
                 //   target drone at bearing <deg> from shooter <dist> ...
                 //   target drone at <lat> <lon> <alt> ...
                 TargetSpec t;
@@ -911,31 +905,12 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                     } else if (t.is_bandit) {
                         // The bandit's side is data-driven (its signature is
                         // always hostile, flight/bandit.cpp), so a blue
-                        // statement is refused rather than silently ignored;
-                        // the optional tail is the behaviour word.
-                        const std::size_t tail = t.by_bearing ? i + 6 : i + 8;
+                        // statement is refused rather than silently ignored.
                         if (side != 1) {
                             err.message =
                                 "target bandit: its signature is side red; the "
                                 "scenario says side blue";
                             ok = false;
-                        } else if (tok.size() > tail) {
-                            if (tok.size() != tail + 2 || tok[tail] != "behaviour") {
-                                err.message =
-                                    "target bandit: the optional tail is "
-                                    "\"behaviour straight|weave|fight\"";
-                                ok = false;
-                            } else if (tok[tail + 1] == "straight") {
-                                t.behaviour = flt::BanditBehaviour::Straight;
-                            } else if (tok[tail + 1] == "weave") {
-                                t.behaviour = flt::BanditBehaviour::Weave;
-                            } else if (tok[tail + 1] == "fight") {
-                                t.behaviour = flt::BanditBehaviour::Fight;
-                            } else {
-                                err.message =
-                                    "target bandit: behaviour is straight, weave or fight";
-                                ok = false;
-                            }
                         }
                     }
                     if (ok) {
@@ -1438,8 +1413,8 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
             bs.altitude = g.height.si();
             bs.heading_deg = t.hdg_deg;
             bs.speed = t.speed_ms;
-            bs.behaviour = t.behaviour;
-            bs.target = shooter_id;  // the Fight behaviour fights the shooter
+            bs.behaviour = flt::BanditBehaviour::Straight;
+            bs.target = shooter_id;
             e = bandit_type->spawn(world, bs);
         } else {
             tg::DroneSpawn ds;

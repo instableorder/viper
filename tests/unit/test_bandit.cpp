@@ -281,6 +281,15 @@ VIPER_TEST("bandit: the spawn carries the world components the seam reads") {
     CHECK(sig.rcs == want_rcs);
     CHECK(sig.size == 15.0);
     CHECK(sig.hardness == 1);
+
+    // The Health the fuze damages: kBanditHealth, pinned so the unit suite
+    // carries the value the kill scenarios tune against (the kill test's round
+    // does 1.0 damage, so it would pass for any Health up to 1).
+    CHECK(w.world->ecs().has<world::Health>(e));
+    if (w.world->ecs().has<world::Health>(e)) {
+        CHECK(w.world->ecs().get<world::Health>(e).value == 0.5);
+        CHECK(w.world->ecs().get<world::Health>(e).dead == 0);
+    }
 }
 
 VIPER_TEST("bandit: Kinematics mirrors the flight every tick, every behaviour") {
@@ -451,7 +460,9 @@ VIPER_TEST("bandit: a bandit without the mirror components still steps (an old s
     BanditWorld w;
     sim::Ecs& ecs = w.world->ecs();
     // A world from before the alignment: Bandit and BanditAi, no world
-    // components (a save from before DR-74 loads such an entity).
+    // components (a save from before DR-74 loads such an entity). It is
+    // invisible to the seam and unkillable until components are added on load
+    // (future work); this test only pins that the step tolerates their absence.
     const sim::Entity e = ecs.create<fl::Bandit, fl::BanditAi>();
     fl::Bandit& b = ecs.get<fl::Bandit>(e);
     const sim::Vec3 pos = sim::geo::to_ecef(

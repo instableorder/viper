@@ -36,11 +36,10 @@ lengths `m`/`km`/`ft`/`nm` (bare numbers are metres), speeds `m/s` or `kt`
     target drone at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>
     target bandit at bearing <deg> from shooter <dist> <alt> hdg <deg> <speed> side red
     target bandit at <lat> <lon> <alt> hdg <deg> <speed> side red
-                              [behaviour <straight|weave|fight>]
                               the L1 AI bandit (flight/bandit.hpp): the same
                               placement, the bandit's own flight model and AI;
-                              its side is data-driven (always hostile), and the
-                              optional tail is the behaviour (default straight)
+                              its side is data-driven (always hostile), and it
+                              flies straight
     target script <leg> ; <leg> ; ...
                               the last target's flight script (see below)
     shoot <weapon> at t=<s> from shooter at target
