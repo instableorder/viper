@@ -595,7 +595,12 @@ VIPER_TEST("radar: a lock writes the jet's Emitter and Designation; breaking it 
     CHECK(!r.world->ecs().has<world::Emitter>(je));
     CHECK(!r.world->ecs().has<world::Designation>(je));
     CHECK(designate_first(r, jet));
-    run_seconds(r, 0.6);
+    // Acquiring is not a lock: no designation, so nothing can support on it.
+    run_seconds(r, 0.1);
+    CHECK(mode_of(r, jet) == av::RadarMode::Acquire);
+    CHECK(!r.world->ecs().has<world::Designation>(je) ||
+          r.world->ecs().get<world::Designation>(je).kind == world::designation::kNone);
+    run_seconds(r, 0.5);
     CHECK(mode_of(r, jet) == av::RadarMode::Track);
 
     const world::Emitter& em = r.world->ecs().get<world::Emitter>(je);

@@ -56,7 +56,7 @@ struct Detection {
 // Designation. Added on first write; the values are the radar's own
 // knowledge — the track's filtered position and the beam direction in the
 // platform's body axes.
-void write_lock(sim::Ecs& ecs, sim::SimId platform, sim::SimId target, const sim::Vec3& point_ecef,
+void write_lock(sim::Ecs& ecs, sim::SimId platform, sim::SimId target, sim::Vec3 point_ecef,
                 const sim::Vec3& boresight_body) {
     const sim::Entity e = ecs.find(platform);
     if (e.is_null()) {
@@ -529,11 +529,18 @@ void Radar::track(sim::World& world, sim::Entity radar_entity, const Frame& f,
     s.scan_az = g.az;
     s.track_el = g.el;
     sim::Track& t = ecs.get<sim::Track>(te);
-    // The lock seam (W13): while the radar holds the target it radiates and
-    // designates it, every tick. In acquire and track the antenna points at
-    // the target, so the beam is the line of sight; the attitude rotation
-    // inverted gives it in the platform's body axes.
-    write_lock(ecs, s.platform, s.target, t.ecef, sim::rotate(sim::conjugate(attitude), g.u));
+    // The lock seam (W13): once the radar holds the target (not while it is
+    // still acquiring) it radiates and designates it, every tick. The antenna
+    // points at the target, so the beam is the line of sight; the attitude
+    // rotation inverted gives it in the platform's body axes. The track
+    // position updates once per look, so the designated point is carried
+    // forward on the track's velocity to this tick.
+    if (s.mode == RadarMode::Track) {
+        const sim::Tick last_look = s.next_look - radar::kLookTicks;
+        const sim::Vec3 point =
+            t.ecef + t.velocity * (static_cast<double>(now - last_look) * sim::kTickSeconds);
+        write_lock(ecs, s.platform, s.target, point, sim::rotate(sim::conjugate(attitude), g.u));
+    }
     if (now < s.next_look) {
         return;
     }
