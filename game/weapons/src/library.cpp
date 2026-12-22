@@ -99,9 +99,12 @@ std::uint64_t fingerprint_of(const WeaponParams& w) noexcept {
 
     const Seeker& s = w.seeker;
     h.add(static_cast<std::uint8_t>(s.kind));
-    for (const double v :
-         {s.field_of_view, s.gimbal_limit, s.track_rate_limit, s.track_tau, s.memory_time,
-          s.reacquire_time, s.activation_range, s.search_half_angle, s.search_time, s.run_time}) {
+    // The lock_time dwell (W10b P5) joins the hash in the same change that
+    // loads it (the W09 P3 pattern above), so the pinned library fingerprint
+    // moves once, here.
+    for (const double v : {s.field_of_view, s.gimbal_limit, s.track_rate_limit, s.track_tau,
+                           s.memory_time, s.reacquire_time, s.lock_time, s.activation_range,
+                           s.search_half_angle, s.search_time, s.run_time}) {
         h.add(v);
     }
     h.add(s.ir.sensitivity);

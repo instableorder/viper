@@ -86,12 +86,16 @@ struct Guidance {
 
 struct Seeker {
     SeekerKind kind = SeekerKind::None;
-    double field_of_view = 0.0;      // rad
-    double gimbal_limit = 0.0;       // rad
-    double track_rate_limit = 0.0;   // rad/s
-    double track_tau = 0.0;          // s
-    double memory_time = 0.0;        // s
-    double reacquire_time = 0.0;     // s
+    double field_of_view = 0.0;     // rad
+    double gimbal_limit = 0.0;      // rad
+    double track_rate_limit = 0.0;  // rad/s
+    double track_tau = 0.0;         // s
+    double memory_time = 0.0;       // s
+    double reacquire_time = 0.0;    // s
+    // The Search -> Track dwell (W10b P5, plan step 2): in Search the
+    // strongest candidate above threshold must stay strongest for lock_time
+    // before the seeker enters Track. 0 is the W10 door: the lock is immediate.
+    double lock_time = 0.0;          // s
     double activation_range = 0.0;   // m
     double search_half_angle = 0.0;  // rad
     double search_time = 0.0;        // s

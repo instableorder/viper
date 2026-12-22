@@ -62,6 +62,11 @@ constexpr double kMinAxis = 0.5;
 // closing rates. Far below any physical value; it only bites on a degenerate
 // (co-located) state, where the closing rate is meaningless anyway.
 constexpr double kMinDebugRange = 1e-9;
+// Below this the inherited rail-seeker axis is "no axis" (W10b P4): the same
+// floor the in-flight seeker uses for a unit vector's norm (seeker.cpp's
+// kMinLos). A degenerate inherited axis falls back to the boresight, as the
+// Search entry does.
+constexpr double kMinSeekerAxis = 1e-9;
 
 // W08 P4: the per-tick telemetry counters (MunitionDebug, munition.hpp) —
 // the plan's "small debug component": saturated-g ticks, minimum closing
@@ -249,24 +254,53 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
         // as what the round was launched at, for the seeker and the reports;
         // a seeker writer sets `target` when it acquires. The timer contract
         // (guidance.hpp): every state change sets state_since_tick, so the
-        // spawn sets it for the Search entry.
+        // spawn sets it for the entry below.
+        //
+        // W10b P4: when the launch carried the rail seeker's Track (the
+        // launcher's pre-launch seeker was locked at release), the round
+        // leaves the rail already locked — on the same target, the slaved
+        // axis, the signal and the threshold (the plan: "the munition
+        // inherits the seeker state at launch"). The in-flight seeker takes
+        // the track over at its next update (100 Hz): los_rate, range,
+        // closing and the filter are its to write; until then the track
+        // holds, as between any two seeker updates (zero-order hold). los
+        // follows the axis, as every seeker writer does. range 0 and closing
+        // -1 are the passive seeker's unknowns — a spawned component is
+        // zero-filled, so closing is set here, not left to the member
+        // initialiser (0 would read as "known, closing at 0 m/s"). A
+        // hand-built launch with seeker_locked but no valid target launches
+        // in Search: the Track is on a target, and there is none to name.
         MunitionSeeker& sk = ecs.get<MunitionSeeker>(e);
-        sk.state = seeker_state::kSearch;
-        if (launch.target.valid()) {
+        if (launch.seeker_locked && launch.target.valid()) {
+            sk.state = seeker_state::kTrack;
+            sk.target = launch.target;
             sk.intended = launch.target;
+            const double an = sim::norm(launch.seeker_axis);
+            sk.axis = an > kMinSeekerAxis ? launch.seeker_axis * (1.0 / an)
+                                          : sim::rotate(launch.attitude, {1.0, 0.0, 0.0});
+            sk.los = sk.axis;
+            sk.signal = launch.seeker_signal;
+            sk.threshold = launch.seeker_threshold;
+            sk.range = 0.0;
+            sk.closing = -1.0;
+        } else {
+            sk.state = seeker_state::kSearch;
+            if (launch.target.valid()) {
+                sk.intended = launch.target;
+            }
+            // Boresight at launch (W10): the head starts along the jet's nose —
+            // the launch attitude's body x — so the field of view opens where the
+            // round will fly. Spawn is the place (worker decision, W10 P1 — no
+            // owner decision pending): the
+            // component is well defined from the spawn tick (a snapshot or a test
+            // reads a unit axis before the first seeker update, up to four ticks
+            // later), and the launch state belongs with the rest of the launch
+            // state. The W09 design review noted spawn left `axis` at zero; the
+            // basic IR seeker (weapons.seekers) reads it now, and falls back to
+            // the body axis when it is zero.
+            sk.axis = sim::rotate(launch.attitude, {1.0, 0.0, 0.0});
         }
         sk.state_since_tick = static_cast<std::uint32_t>(world.tick());
-        // Boresight at launch (W10): the head starts along the jet's nose —
-        // the launch attitude's body x — so the field of view opens where the
-        // round will fly. Spawn is the place (worker decision, W10 P1 — no
-        // owner decision pending): the
-        // component is well defined from the spawn tick (a snapshot or a test
-        // reads a unit axis before the first seeker update, up to four ticks
-        // later), and the launch state belongs with the rest of the launch
-        // state. The W09 design review noted spawn left `axis` at zero; the
-        // basic IR seeker (weapons.seekers) reads it now, and falls back to
-        // the body axis when it is zero.
-        sk.axis = sim::rotate(launch.attitude, {1.0, 0.0, 0.0});
     }
 
     world::Kinematics& kin = ecs.get<world::Kinematics>(e);

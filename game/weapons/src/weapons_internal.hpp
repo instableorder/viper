@@ -1,8 +1,9 @@
 // Shared by the weapons source files: the one-shot event helper, the
-// degenerate-state speed floor, the one-shot direction draw and the launch
-// velocity rule. Not part of the public interface (the f16_internal.hpp
-// pattern); only the weapons .cpp files include it, so the names live in
-// viper::weapons for the call sites to find unqualified.
+// degenerate-state speed floor, the one-shot direction draw, the launch
+// velocity rule and the duration-to-ticks conversion. Not part of the public
+// interface (the f16_internal.hpp pattern); only the weapons .cpp files
+// include it, so the names live in viper::weapons for the call sites to find
+// unqualified.
 //
 // The weapons.guidance and weapons.dynamics systems each published one-shot
 // events, and a private copy of the helper in each kept them independent —
@@ -13,6 +14,9 @@
 // draw_unit_direction moved here in W09 P3 with the drift-direction draw it
 // performs: spawn_munition draws it (the stream order is fixed before track
 // noise shares the stream), and the guidance system no longer draws.
+// ticks_for moved here in W10b P3: the seeker's Memory expiry and re-acquisition
+// gate read the same tick convention as guidance's memory timer and the
+// self-destruct timer, so the three cannot drift apart.
 #pragma once
 
 #include <viper/core/dmath.hpp>
@@ -25,6 +29,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace viper::weapons {
 
@@ -54,6 +59,39 @@ inline sim::Vec3 launch_velocity(const WeaponDefinition& def, const LaunchState&
         case LaunchKind::Rail: break;
     }
     return velocity;
+}
+
+// One convention for the loss timers and the seeker's Memory clock (review
+// warning 7): a duration in seconds to whole ticks, and floored at zero. The
+// memory timer used a plain float->uint64 cast, which is undefined for a
+// negative value (the loader only checks finite, so a bad CSV reaches here)
+// and truncated where the self-destruct timer compared
+// sim::seconds(elapsed) >= limit, so the same number could give the two
+// timers answers a tick apart. Both now compare whole ticks the same way;
+// a zero or negative duration is zero ticks, "at once". The seeker (W10b P3)
+// uses the same conversion for its Memory expiry and re-acquisition gate, so
+// its Memory -> Off and guidance's memory-expiry ballistic agree on the tick.
+//
+// Two further guards (W09 P2, review minor): the product is rounded to the
+// nearest tick rather than floored, so a duration the CSV author wrote
+// (0.29 s) becomes the tick count they meant (116) instead of the floor of
+// its binary product (0.29 * 400 is 115.999... -> 115); and a duration too
+// large to cast is saturated rather than cast, because the loader checks
+// only finite and the cast of a double >= 2^64 to uint64 is undefined. The
+// cap sits a little below 2^64 so the +0.5 of the rounding cannot cross it;
+// anything that high is "effectively never" either way.
+inline std::uint64_t ticks_for(double seconds) noexcept {
+    if (!(seconds > 0.0)) {
+        return 0;
+    }
+    const double ticks = seconds * static_cast<double>(sim::kBaseRateHz);
+    if (!(ticks < 1.8e19)) {  // 1.8e19 < 2^64 (1.8446...e19); saturate above it
+        return std::numeric_limits<std::uint64_t>::max();
+    }
+    // Round to the nearest tick. The floor is stated explicitly rather than
+    // left as a bare (uint64)(ticks + 0.5) cast, which clang-tidy's
+    // incorrect-roundings check flags; std::floor is exact (DR-02).
+    return static_cast<std::uint64_t>(std::floor(ticks + 0.5));
 }
 
 // One-shot events leave the tick the step publishes (the sim::published_tick

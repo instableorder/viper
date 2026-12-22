@@ -8,6 +8,7 @@
 
 #include <viper/sim/ecs.hpp>
 #include <viper/sim/tick.hpp>
+#include <viper/sim/vec.hpp>
 #include <viper/world/ids.hpp>
 
 #include <cstdint>
@@ -29,7 +30,7 @@ inline constexpr std::uint8_t kOnGround = 4;     // weight on wheels
 inline constexpr std::uint8_t kTooSoon = 5;      // less than kMinReleaseTicks since the last one
 inline constexpr std::uint8_t kNoWeapon = 6;  // the store launches nothing (a tank), or no armament
 inline constexpr std::uint8_t kLoadFactor = 7;  // outside the launch load factor limits
-inline constexpr std::uint8_t kNoLock = 8;      // the weapon needs a designated target
+inline constexpr std::uint8_t kNoLock = 8;      // the weapon needs the rail seeker in Track
 }  // namespace refusal
 
 // The refusal code as a word, for logs and cues.
@@ -47,6 +48,49 @@ inline constexpr std::string_view refusal_name(std::uint8_t code) {
         default: return "unknown";
     }
 }
+
+// The pre-launch (rail) seeker state (W10b P4): one per jet, the selected
+// station's — the plan puts it with the stores control ("pre-launch seeker
+// state lives in StoresControl"), but as a derived runtime cache, not saved
+// fields: F16Vehicle recomputes it from the jet's state and the jet's
+// Designation — on the Systems-due steps, at every release and on a snapshot
+// load (review 160 m2/m6) — so a snapshot carries nothing here, the state
+// hash does not see it and StoresControl::kVersion stays 1. It is
+// not an ECS component; F16Vehicle holds one and Flight::view() copies the
+// three display fields into JetView.
+//
+// Alive when its station is selected and armed and the station's weapon
+// carries an infrared seeker — the only kind with a rail model (W10b P4; the
+// other lock-before-launch kinds keep the release rule's designation gate
+// until W13/W16 give them one, review 160 m1). The head's axis (axis) is
+// slaved to the designated target while it is within the weapon's
+// max_off_boresight of the jet's boresight and its category passes the
+// weapon's target_categories mask (the in-flight candidate filter's own
+// predicate, seeker.hpp — review 160 M1). With no valid designation inside
+// that cone the seeker self-acquires (W10b P4b): it scans every other
+// entity with Kinematics and Signature, keeps those inside the cone whose
+// category the mask admits and that have line of sight, and slaves to the
+// strongest lockable one. The lockability test is the in-flight seeker's —
+// sensors::ir_signal (the jet as the sensor) strictly above the threshold
+// the ground behind the source sets (sensors::ir_threshold) — without the
+// in-flight state machine (a stable carrier and no flight time leave
+// centroid, sun, Memory and re-acquisition nothing to do). The pick is named
+// in target, like the designation: the release hands it to the round, which
+// inherits Track on it (the in-flight field of view is far narrower than the
+// slaving cone, so a round launched without a named target would never see
+// one that far off the nose). locked is the Track the release rule asks
+// for; signal and threshold are what the cockpit tone and symbol read;
+// threshold is the weapon's plain sensitivity until a source has a signal,
+// as the in-flight evaluation reports it.
+struct RailSeeker {
+    bool alive = false;   // the station is selected, armed and carries such a weapon
+    bool locked = false;  // Track: the target is lockable now
+    sim::SimId target{};  // the entity the head is on: the designation, or the
+                          // self-acquisition's pick (invalid when none)
+    sim::Vec3 axis{};     // where the head points, ECEF unit: boresight or the target
+    double signal = 0.0;
+    double threshold = 0.0;
+};
 
 // Release interlocks. Placeholders: the weapon data has no launch limits yet
 // (W10b brings the pre-launch seeker, W18 tunes).

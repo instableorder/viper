@@ -271,6 +271,138 @@ VIPER_TEST("sound: cockpit sound follows engine power, airspeed and the helmet")
     CHECK(std::abs(db(rms(s_bare, 100.0)) - db(rms(s_helm, 100.0))) < 2.0);
 }
 
+// W10b P4b: the seeker lock tone. The SeekerTone piece is self-contained —
+// it reads the lock state and a frequency and owns its oscillator and gain
+// easing — so it is tested directly as well as through the cockpit sound.
+VIPER_TEST("sound: the seeker lock tone is tone under lock, silence without") {
+    constexpr float hz = 880.0F;
+    // Render `seconds` of the piece into an interleaved stereo buffer (the
+    // rms helper reads the left channel of a stereo buffer).
+    const auto render = [](bool locked, double seconds) {
+        sound::SeekerTone tone;
+        const std::size_t n = static_cast<std::size_t>(seconds * audio::kSampleRate);
+        std::vector<float> out(n * 2, 0.0F);
+        for (std::size_t i = 0; i < n; ++i) {
+            const float x = tone.next(locked, hz, audio::kSampleRate);
+            out[i * 2] = x;
+            out[i * 2 + 1] = x;
+        }
+        return out;
+    };
+    const auto on = render(true, 0.5);
+    const auto off = render(false, 0.5);
+    // Under lock: a tone at its frequency, near full level after the attack.
+    CHECK(rms(on, static_cast<double>(hz), 8.0) > 0.3);
+    // Without a lock: silence, at any level of the (unused) frequency.
+    CHECK(rms(off) < 1e-4);
+    CHECK(rms(render(false, 0.5), static_cast<double>(hz), 8.0) < 1e-4);
+    // The lock edge eases in rather than clicking: the first 10 ms (the
+    // attack time) carry far less power than the settled tone. The buffer is
+    // interleaved, so the frame counts double.
+    const std::size_t early = static_cast<std::size_t>(0.01 * audio::kSampleRate) * 2;
+    const std::size_t tail = static_cast<std::size_t>(0.1 * audio::kSampleRate) * 2;
+    double e = 0.0;
+    double s = 0.0;
+    for (std::size_t i = 0; i < early; ++i) {
+        e += static_cast<double>(on[i]) * static_cast<double>(on[i]);
+    }
+    for (std::size_t i = on.size() - tail; i < on.size(); ++i) {
+        s += static_cast<double>(on[i]) * static_cast<double>(on[i]);
+    }
+    CHECK(e * (1.0 / static_cast<double>(early)) < 0.25 * s * (1.0 / static_cast<double>(tail)));
+    // Deterministic in its own right: the same input gives the same samples.
+    CHECK(render(true, 0.2) == render(true, 0.2));
+}
+
+// W10b P4b (review 163 m7): after a lock is lost the envelope decays out and
+// snaps to exact zero below 1e-6 — the way audio::Thump guards its amplitude.
+// A denormal parked there would tax every later sample on the audio thread,
+// inaudibly, for the rest of the session.
+VIPER_TEST("sound: the seeker lock tone's envelope snaps to exact zero after a lock is lost") {
+    constexpr float hz = 880.0F;
+    sound::SeekerTone tone;
+    const std::size_t hold = static_cast<std::size_t>(0.1 * audio::kSampleRate);
+    const std::size_t n = hold + static_cast<std::size_t>(1.5 * audio::kSampleRate);
+    float last = 0.0F;
+    for (std::size_t i = 0; i < n; ++i) {
+        last = tone.next(i < hold, hz, audio::kSampleRate);
+    }
+    // 1.5 s of silence is well past the ~0.83 s the 60 ms release needs to
+    // reach 1e-6: the sample is exact zero, not a parked subnormal.
+    CHECK(last == 0.0F);
+}
+
+VIPER_TEST("sound: the cockpit sound carries the seeker lock tone from the input") {
+    sound::CockpitInput base;
+    base.on_ground = false;
+    base.power = 50.0F;
+    sound::CockpitInput locked = base;
+    locked.seeker_locked = true;
+    // Every layer silent but the tone: what the band shows is the tone's.
+    sound::CockpitTuning tone_only = only({"seeker_lock_db"});
+    const auto quiet = render_steady(base, 1.0, tone_only);
+    const auto tone = render_steady(locked, 1.0, tone_only);
+    const double hz = static_cast<double>(tone_only.seeker_lock_hz);
+    CHECK(rms(tone, hz, 8.0) > 10.0 * rms(quiet, hz, 8.0));
+    // And the tone sits at its tuned level, within 1 dB: the full-scale sine
+    // of the tuning gain (kToneNorm normalises a sine's RMS to the gain). A
+    // relative bound, not the old ±40 % absolute one, which let the level
+    // move 3 dB — kToneNorm removed, say — and still pass (review 163 m8).
+    const double want = static_cast<double>(audio::db_to_gain(tone_only.seeker_lock_db));
+    CHECK(std::abs(db(rms(tone, hz, 8.0)) - db(want)) < 1.0);
+    // The tone is a headset-injected avionics tone: it is added after the
+    // helmet filters, so the helmet knob must not change it (review 163 M1 —
+    // before that fix the 880 Hz tone lost ~20 dB to the shell and followed
+    // the knob). The same level at bare head and at the deepest helmet.
+    tone_only.helmet = 0.0F;
+    const auto bare = render_steady(locked, 1.0, tone_only);
+    tone_only.helmet = 1.5F;
+    const auto sealed = render_steady(locked, 1.0, tone_only);
+    CHECK(std::abs(db(rms(bare, hz, 8.0)) - db(want)) < 1.0);
+    CHECK(std::abs(db(rms(sealed, hz, 8.0)) - db(want)) < 1.0);
+}
+
+// W10b P4b (review 163 m9): the two edges use different time constants — a
+// 10 ms attack in, a 60 ms release out. Rendering a constant lock cannot see
+// the difference (a slower attack only lowers the early power further), and
+// an instantaneous release would pass; these windows around each edge fail
+// under a swap of the constants and under a click on lock loss.
+VIPER_TEST("sound: the seeker lock tone's edges ease asymmetrically — quick in, slow out") {
+    constexpr float hz = 880.0F;
+    // Render a lock held for 0.2 s and then lost, and measure the mean square
+    // (the tone's power) in windows around each edge.
+    sound::SeekerTone tone;
+    const auto frames = [](double seconds) {
+        return static_cast<std::size_t>(seconds * audio::kSampleRate);
+    };
+    const std::size_t hold = frames(0.2);
+    const std::size_t n = frames(0.8);
+    std::vector<float> v(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        v[i] = tone.next(i < hold, hz, audio::kSampleRate);
+    }
+    const auto power = [&](std::size_t a, std::size_t b) {
+        double e = 0.0;
+        for (std::size_t i = a; i < b; ++i) {
+            e += static_cast<double>(v[i]) * static_cast<double>(v[i]);
+        }
+        return e / static_cast<double>(b - a);
+    };
+    const double steady = power(hold - frames(0.05), hold);  // the settled tone
+    // Attack: the first 10 ms (one attack time constant) carry far less power
+    // than the settled tone — no click on lock gain — but by 10..30 ms the
+    // tone is well up. A 60 ms attack (the constants swapped) would still be
+    // near a twentieth of the level there and fails the second check.
+    CHECK(power(0, frames(0.01)) < 0.25 * steady);
+    CHECK(power(frames(0.01), frames(0.03)) > 0.25 * steady);
+    // Release: a few ms after the edge the tone is still there — the 60 ms
+    // release has barely begun, so an instantaneous release (a click on lock
+    // loss) or the swapped 10 ms constants drop it well below half — and
+    // ~0.3 s after the edge (five release time constants) it is gone.
+    CHECK(power(hold + frames(0.002), hold + frames(0.008)) > 0.5 * steady);
+    CHECK(power(hold + frames(0.3), n) < 0.001 * steady);
+}
+
 VIPER_TEST("sound: the demo flight renders the same twice, finite and within full scale") {
     const auto run = [] {
         sound::CockpitSound s;

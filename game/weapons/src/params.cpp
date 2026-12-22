@@ -242,6 +242,7 @@ WeaponParams load_weapon_params(const fs::path& dir) {
     k.track_tau = s.num("track_tau");
     k.memory_time = s.num("memory_time");
     k.reacquire_time = s.num("reacquire_time");
+    k.lock_time = s.num("lock_time");
     k.activation_range = s.num("activation_range");
     k.search_half_angle = s.num("search_half_angle");
     k.search_time = s.num("search_time");

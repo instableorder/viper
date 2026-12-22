@@ -89,9 +89,10 @@ order (the precedence is pinned by `tests/unit/test_reason.cpp`):
 |---------------|-------------------------------------------------------------|
 | `none`        | a hit: no miss to explain                                    |
 | `slow`        | the munition's own end condition: it went below min_speed    |
-| `lost_target` | the munition lost the target (end condition). Refined by the debug component's lock-loss cause when present: the seeker's recorded `kFov` reads as `fov`, its `kMasked` as `masked`; `kSignal` refines nothing (it does not say which weakness lost the lock) and `kNone`, or an absent component, leaves the raw name |
+| `lost_target` | the munition lost the target (end condition). Refined by the debug component's lock-loss cause when present: the seeker's recorded `kFov` reads as `fov`, its `kMasked` as `masked`, its `kSun` as `sun`; `kSignal` refines nothing (it does not say which weakness lost the lock) and `kNone`, or an absent component, leaves the raw name |
 | `fov`         | the target left the seeker's field of view (lost-target end, cause `kFov`) |
 | `masked`      | terrain broke the line of sight (lost-target end, cause `kMasked`) |
+| `sun`         | the sun's pull dragged the head off the target (lost-target end, cause `kSun`) |
 | `dud`         | the munition was a dud (end condition)                       |
 | `steps`       | the munition ran out of steps (end condition)                |
 | `overload`    | the round wanted more g than the airframe had for longer than the threshold (the debug component's saturated-g ticks, at or above one second in total at 400 Hz — the runner's `kOverloadSaturatedTicks`; never for an in-air fuze) |
@@ -114,7 +115,7 @@ derived.
 **Deferred (documented, not faked):** the per-tick debug component the plan
 asked for is built (W08 P4: `MunitionDebug`, world::component 38 — saturated-g
 ticks, minimum closing speed, lock-loss cause), and the runner derives
-`overload`, `fov` and `masked` from it. A munition of an older save carries no
+`overload`, `fov`, `masked` and `sun` from it. A munition of an older save carries no
 component and derives exactly as it did before. Still **not** derivable — the
 seeker records no cause for them, and naming one would be a guess: `notch`,
 `decoy`, `support_lost`.

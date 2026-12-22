@@ -156,6 +156,10 @@ JetView JetView::lerp(const JetView& a, const JetView& b, double t) {
     v.power = mix(a.power, b.power);
     v.gear = mix(a.gear, b.gear);
     v.sim_days = mix(a.sim_days, b.sim_days);
+    // The rail seeker's signal and threshold are measurements like the ones
+    // above; the locked flag snaps to the newer tick (the copy above).
+    v.seeker_signal = mix(a.seeker_signal, b.seeker_signal);
+    v.seeker_threshold = mix(a.seeker_threshold, b.seeker_threshold);
     // The stores and the death flag snap to the newer tick (b, copied above).
     return v;  // the Euler angles snap to the newer tick (no wrap-around lerp here)
 }
@@ -190,6 +194,10 @@ void Flight::arm(sim::World& world, const weapons::WeaponLibrary& library, sim::
 
 const fm::F16& Flight::jet() const noexcept {
     return f16_->jet();
+}
+
+const RailSeeker& Flight::rail_seeker() const noexcept {
+    return f16_->rail_seeker();
 }
 
 void Flight::update_wind(const sim::World& world) {
@@ -256,6 +264,12 @@ JetView Flight::view(const sim::World& world) const {
     v.gear = jet.gear_position();
     v.stores = jet.stores().store;
     v.dead = f16_->health_dead();  // the Health watcher's flag (W11)
+    // The rail seeker (W10b P4): the selected station's pre-launch seeker, as
+    // its last update left it (on Systems-due steps, at every release, and on
+    // a snapshot load — W10b P4 review 160 m2/m6).
+    v.seeker_signal = f16_->rail_seeker().signal;
+    v.seeker_threshold = f16_->rail_seeker().threshold;
+    v.seeker_locked = f16_->rail_seeker().locked;
     return v;
 }
 

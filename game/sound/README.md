@@ -14,6 +14,7 @@ no recordings). `cockpit_sound.hpp` lists the layers; in short:
 | ECS | engine power | air-conditioning hiss |
 | runway | ground speed on the ground | rumble, a thump per slab joint (nose, then mains), touchdown |
 | gear | gear position | hydraulic motor while moving, a clunk at each stop |
+| seeker | rail seeker lock (W10b P4b) | a steady tone while the pre-launch seeker holds a lock — the self-contained `SeekerTone` piece, liftable on its own |
 
 Everything goes through the helmet: the measured attenuation of the HGU-55/P
 flight helmet by octave band (see Sources). `helmet = 0` in the tuning gives

@@ -6,11 +6,13 @@
 // helpers) follows the W09 test patterns in guidance_test_support.hpp. The
 // file ends with the W10 P2 acceptance scenarios (the plan's Acceptance
 // table) and the snapshot/reload check.
+#include "../weapons/reason_engine.hpp"
 #include "guidance_test_support.hpp"
 
 #include <viper/core/dmath.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/fm/atmosphere.hpp>
+#include <viper/sensors/infrared.hpp>
 #include <viper/session/session.hpp>
 #include <viper/sim/components.hpp>
 #include <viper/sim/geo.hpp>
@@ -32,6 +34,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <iomanip>
 #include <memory>
 #include <sstream>
@@ -158,15 +161,29 @@ struct SeekWorld {
         }
     }
 
+    // `rail_locked` carries the rail seeker's lock (W10b P4): the round
+    // launches in Track on `target` with the slaved axis, signal and
+    // threshold, exactly as spawn_munition does at a real release. The
+    // defaults are no inheritance, the Search/boresight init.
     sim::SimId spawn(std::uint16_t type, double height, const sim::Vec3& forward, double speed,
-                     sim::SimId target = {}, sim::SimId launcher = sim::SimId{77}) {
+                     sim::SimId target = {}, sim::SimId launcher = sim::SimId{77},
+                     bool rail_locked = false, const sim::Vec3& rail_axis = {},
+                     double rail_signal = 0.0, double rail_threshold = 0.0,
+                     const sim::Vec3& velocity_dir = {}) {
         wp::LaunchState ls;
         ls.ecef = site.at(height);
         ls.attitude = site.attitude(forward);
-        ls.velocity = sim::normalized(forward) * speed;
+        // A zero `velocity_dir` launches along the nose (no angle of attack);
+        // a set one offsets the velocity axis from the body axis.
+        ls.velocity =
+            sim::normalized(sim::norm(velocity_dir) > 0.0 ? velocity_dir : forward) * speed;
         ls.launcher = launcher;
         ls.side = 1;
         ls.target = target;
+        ls.seeker_locked = rail_locked;
+        ls.seeker_axis = rail_axis;
+        ls.seeker_signal = rail_signal;
+        ls.seeker_threshold = rail_threshold;
         return world->ecs().sim_id(wp::spawn_munition(*world, lib, type, ls, &events));
     }
 
@@ -463,8 +480,8 @@ VIPER_TEST("seekers: the tail aspect locks further than the nose aspect") {
 }
 
 // 7. Search takes the strongest lockable candidate, whichever side it is on;
-// Track then never switches to another source, even a stronger one.
-VIPER_TEST("seekers: Search takes the strongest, Track never switches") {
+// Track's target then follows the strongest contributor to the centroid.
+VIPER_TEST("seekers: Search takes the strongest, Track follows the strongest contributor") {
     const Fixture f("sk_strongest", seeker_edits());
     SeekWorld w(*f.lib);
     const std::uint16_t type = type_of(*f.lib, "sk_strongest");
@@ -483,13 +500,52 @@ VIPER_TEST("seekers: Search takes the strongest, Track never switches") {
     CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
     CHECK(w.seeker(id).target == b_id);  // the stronger source, whichever side
 
-    // A becomes by far the strongest: Track keeps B. Never switches.
+    // A becomes by far the strongest: Track no longer holds one target, it
+    // follows the strongest contributor to the centroid (W10b P2), and stays
+    // locked while both are in view.
     wd::Signature& asig = w.world->ecs().get<wd::Signature>(a);
     asig.heat = 1000000.0;
     w.run(0.05);  // 20 ticks, five seeker updates
     CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
-    CHECK(w.seeker(id).target == b_id);
-    (void)a_id;
+    CHECK(w.seeker(id).target == a_id);
+}
+
+// 7b. The Track head points at the signal-weighted centroid of every lockable
+// source in view (W10b P2): a dominant source pulls the head onto itself, two
+// equal sources hold it between them.
+VIPER_TEST("seekers: Track aims at the signal-weighted centroid of the sources in view") {
+    const Fixture f("sk_centroid", seeker_edits({{"track_rate_limit", "20.0"}}));
+    const std::uint16_t type = type_of(*f.lib, "sk_centroid");
+    const auto settle = [&](double heat_left, double heat_right, sim::Vec3& left, sim::Vec3& right,
+                            sim::Vec3& axis) {
+        SeekWorld w(*f.lib);
+        const sim::Vec3 mun_ecef = w.site.at(1000.0);
+        left = mun_ecef + w.site.ned.east * 1000.0 - w.site.ned.north * 200.0;
+        right = mun_ecef + w.site.ned.east * 1000.0 + w.site.ned.north * 200.0;
+        const sim::Entity l = w.target(left, w.site.ned.east, heat_left);
+        w.target(right, w.site.ned.east, heat_right);
+        const sim::SimId first = w.world->ecs().sim_id(l);
+        const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+        w.run(0.1);
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        axis = w.seeker(id).axis;
+        if (heat_left > 10.0 * heat_right) {
+            CHECK(w.seeker(id).target == first);  // unambiguous: the strongest source
+        }
+        left = left - mun_ecef;
+        right = right - mun_ecef;
+    };
+    sim::Vec3 left{}, right{}, axis{};
+
+    // Equal sources: the axis settles on the bisector.
+    settle(25.0, 25.0, left, right, axis);
+    CHECK(angle_between(axis, left) > 0.1);
+    CHECK(std::fabs(angle_between(axis, left) - angle_between(axis, right)) < 1e-6);
+
+    // A hundredfold stronger left source: the axis sits almost on it.
+    sim::Vec3 axis2{};
+    settle(2500.0, 25.0, left, right, axis2);
+    CHECK(angle_between(axis2, left) < 0.01);
 }
 
 // 8. The head turns toward the target at no more than track_rate_limit and
@@ -624,6 +680,144 @@ VIPER_TEST("seekers: a target leaving the field of view loses it Off (kFov), for
     CHECK(!w.seeker(id).target.valid());
 }
 
+// 10b. Loss, kSun (W10b P2): the sun inside the head's sun cone is a
+// pseudo-source that pulls the centroid. A target 0.06 rad off the sun, with
+// a field of view of 0.04, is dragged out of the view and the loss reads
+// kSun; the sun is never the target, also while it pulls. The attribution:
+// kMasked outranks kSun, kSun explains a kFov only when the sun is at least
+// as strong as the held signal, and the sun counts only when it is visible
+// (above the horizon, not behind terrain). kSignal keeps its cause for a
+// target still in view: the gate order is terrain, FOV, signal, so a target
+// both out of view and cold reads kFov, hence kSun, not kSignal.
+VIPER_TEST("seekers: the sun drags the head off the target (kSun), attribution and visibility") {
+    const double noon = sim::days_since_j2000(2026, 6, 21, 20.0);     // sun high at the site
+    const double midnight = sim::days_since_j2000(2026, 6, 21, 8.0);  // sun below the horizon
+    struct Result {
+        std::uint8_t state;
+        std::uint8_t cause;
+        bool pulled;    // the head moved toward the sun while the target was held
+        double sun_up;  // sin of the sun's elevation at the site
+    };
+    using PlaceRidge = std::function<void(RidgeGround&, const Site&, const sim::Vec3& sun)>;
+    using Disturb = std::function<void(SeekWorld&, sim::Entity target, const sim::Vec3& mun,
+                                       const sim::Vec3& sun, const sim::Vec3& side)>;
+    // A target 0.06 rad off the sun at `range`, the round's boresight on it.
+    // Two updates of drag (checked: Track, target still the target, head
+    // moved toward the sun), then `disturb`, then 0.2 s.
+    const auto run_case = [&](const char* name, const char* sun_strength, double epoch,
+                              double range, const PlaceRidge& place_ridge, const Disturb& disturb) {
+        const Fixture f(name, seeker_edits({{"field_of_view", "0.04"},
+                                            {"track_rate_limit", "0.5"},
+                                            {"ir_sun_strength", sun_strength},
+                                            {"ir_sun_half_angle", "0.1"}}));
+        RidgeGround ridge;
+        SeekWorld w(*f.lib, false, 21, place_ridge ? &ridge : nullptr);
+        wd::ensure_clock(w.world->ecs(), epoch);
+        const std::uint16_t type = type_of(*f.lib, name);
+        const sim::Vec3 mun_ecef = w.site.at(3000.0);
+        const sim::Vec3 sun = w.env.sun_direction(*w.world);
+        const sim::Vec3 side = sim::normalized(sim::cross(sun, w.site.ned.east));
+        if (place_ridge) {
+            place_ridge(ridge, w.site, sun);
+        }
+        const sim::Vec3 dir = sun * std::cos(0.06) + side * std::sin(0.06);
+        const sim::Entity t = w.target(mun_ecef + dir * range, w.site.ned.east, 25.0);
+        const sim::SimId id = w.spawn(type, 3000.0, dir, 300.0);
+        w.world->step();
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));
+        w.run(0.02);
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));  // never the sun, while it pulls
+        const bool pulled = angle_between(w.seeker(id).axis, sun) < 0.055;
+        disturb(w, t, mun_ecef, sun, side);
+        w.run(0.2);
+        return Result{w.seeker(id).state, w.seeker(id).loss_cause, pulled,
+                      sim::dot(sun, -w.site.ned.down)};
+    };
+    const auto none = [](SeekWorld&, sim::Entity, const sim::Vec3&, const sim::Vec3&,
+                         const sim::Vec3&) {};
+    // The target 0.3 rad from where the head points, on the far side of the sun.
+    const auto leave_view = [](SeekWorld& w, sim::Entity t, const sim::Vec3& mun,
+                               const sim::Vec3& sun, const sim::Vec3& side) {
+        w.world->ecs().get<wd::Kinematics>(t).ecef =
+            mun + (sun * std::cos(-0.24) + side * std::sin(-0.24)) * 1000.0;
+    };
+    const PlaceRidge no_ridge;
+
+    // Bright sun, hot target: the head slews to the sun, the target leaves the view.
+    Result r = run_case("sk_sun", "1.0", noon, 1000.0, no_ridge, none);
+    CHECK(r.sun_up > 0.5);
+    CHECK(r.pulled);
+    CHECK(r.state == wp::seeker_state::kOff);
+    CHECK(r.cause == wp::loss_cause::kSun);
+    // No sun: the same geometry holds the track.
+    r = run_case("sk_nosun", "0.0", noon, 1000.0, no_ridge, none);
+    CHECK(!r.pulled);
+    CHECK(r.state == wp::seeker_state::kTrack);
+    CHECK(r.cause == wp::loss_cause::kNone);
+    // A sun far weaker than the target does not move the head off it.
+    r = run_case("sk_weaksun", "0.0000001", noon, 1000.0, no_ridge, none);
+    CHECK(r.state == wp::seeker_state::kTrack);
+    // The target cooled below the sensitivity while still in view: kSignal.
+    r = run_case("sk_sunsig", "1.0", noon, 1000.0, no_ridge,
+                 [](SeekWorld& w, sim::Entity t, const sim::Vec3&, const sim::Vec3&,
+                    const sim::Vec3&) { w.world->ecs().get<wd::Signature>(t).heat = 0.0; });
+    CHECK(r.state == wp::seeker_state::kOff);
+    CHECK(r.cause == wp::loss_cause::kSignal);
+
+    // The discriminator: a sun in the cone but far weaker than the held signal
+    // (1e-7 against about 1e-5) is no explanation for a target that left the view.
+    r = run_case("sk_sunfov", "0.0000001", noon, 1000.0, no_ridge, leave_view);
+    CHECK(r.state == wp::seeker_state::kOff);
+    CHECK(r.cause == wp::loss_cause::kFov);
+    // The same loss with the bright sun reads kSun, so the rule above is the
+    // only difference.
+    r = run_case("sk_sunfov2", "1.0", noon, 1000.0, no_ridge, leave_view);
+    CHECK(r.state == wp::seeker_state::kOff);
+    CHECK(r.cause == wp::loss_cause::kSun);
+
+    // Precedence: a target behind terrain is kMasked although the bright sun
+    // pulls (the ridge stands east of the site; the sun is not behind it).
+    r = run_case(
+        "sk_sunmask", "1.0", noon, 1000.0,
+        [](RidgeGround& ridge, const Site& site, const sim::Vec3&) {
+            ridge.base = site.at(0.0) + site.ned.east * 2000.0;
+            ridge.normal = site.ned.east;
+            ridge.ridge_height = 2000.0;
+        },
+        [](SeekWorld& w, sim::Entity t, const sim::Vec3&, const sim::Vec3&, const sim::Vec3&) {
+            w.world->ecs().get<wd::Kinematics>(t).ecef =
+                w.site.at(200.0) + w.site.ned.east * 3000.0;
+        });
+    CHECK(r.pulled);
+    CHECK(r.state == wp::seeker_state::kOff);
+    CHECK(r.cause == wp::loss_cause::kMasked);
+
+    // Visibility: the sun below the local horizon, the head inside its cone,
+    // pulls nothing — the track is held.
+    r = run_case("sk_sunbelow", "1.0", midnight, 1000.0, no_ridge, none);
+    CHECK(r.sun_up < -0.1);
+    CHECK(!r.pulled);
+    CHECK(r.state == wp::seeker_state::kTrack);
+    CHECK(r.cause == wp::loss_cause::kNone);
+    // The sun above the horizon but behind a ridge (a plane across the sun's
+    // horizontal direction, 200 m out, the target 300 m out, in front of it).
+    r = run_case(
+        "sk_sunridge", "1.0", noon, 300.0,
+        [](RidgeGround& ridge, const Site& site, const sim::Vec3& sun) {
+            const sim::Vec3 h = sim::normalized(sun - site.ned.down * sim::dot(sun, site.ned.down));
+            ridge.base = site.at(0.0) + h * 200.0;
+            ridge.normal = h;
+            ridge.ridge_height = 9000.0;
+        },
+        none);
+    CHECK(r.sun_up > 0.5);
+    CHECK(!r.pulled);
+    CHECK(r.state == wp::seeker_state::kTrack);
+    CHECK(r.cause == wp::loss_cause::kNone);
+}
+
 // 11. Loss, kSignal: the target cooling below the sensitivity, and the target
 // entity being gone, both end the seeker Off with kSignal.
 VIPER_TEST("seekers: a cold or a gone target loses the lock Off (kSignal)") {
@@ -712,6 +906,133 @@ VIPER_TEST("seekers: terrain masking loses the lock Off (kMasked), and blocks ac
     CHECK(w.seeker(id2).state == wp::seeker_state::kSearch);
     CHECK(!w.seeker(id2).target.valid());
     (void)mun_ecef;
+}
+
+// 12b. Ground behind the source (W10b P1): the threshold is the sensitivity
+// times the clutter of the surface the look ray meets past the target
+// (sensors::ir_threshold). The same source, the same signal: with open sky
+// behind it the head locks at the plain sensitivity; with a wall of bare
+// ground behind it, the clutter multiplier raises the threshold above the
+// signal (no lock) or, at a mild multiplier, just reports the raised value.
+VIPER_TEST("seekers: the ground behind the source raises the threshold (ir_threshold)") {
+    const Site site;
+    // The wall stands 2000 m east, 3000 m high: it is behind a target 1000 m
+    // east of the round (the munition -> target segment never crosses it) and
+    // the look ray extended past the target meets it. A low "ridge" never
+    // blocks anything: open sky behind the source.
+    RidgeGround wall;
+    wall.base = site.at(0.0) + site.ned.east * 2000.0;
+    wall.normal = site.ned.east;
+    wall.ridge_height = 3000.0;
+    RidgeGround open = wall;
+    open.ridge_height = 0.0;
+
+    // Heat 25 at 1000 m, tail aspect: signal 2.5e-5, above the 1e-6 sensitivity.
+    const auto run = [&](const sim::Ground& ground, const char* name, const char* clutter,
+                         bool& tracked, double& threshold, double& sensitivity) {
+        const Fixture f(name, seeker_edits({{"ir_sensitivity", "0.000001"},
+                                            {"ir_ground_clutter_bare", clutter}}));
+        SeekWorld w(*f.lib, false, 21, &ground);
+        const std::uint16_t type = type_of(*f.lib, name);
+        w.target(w.site.at(1000.0) + w.site.ned.east * 1000.0, w.site.ned.east, 25.0);
+        const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+        w.run(0.05);
+        tracked = w.seeker(id).state == wp::seeker_state::kTrack;
+        threshold = w.seeker(id).threshold;
+        sensitivity = (*f.lib)[type].seeker.ir.sensitivity;
+    };
+
+    bool tracked = false;
+    double threshold = 0.0;
+    double sensitivity = 0.0;
+    run(open, "sk_clutter_open", "100", tracked, threshold, sensitivity);
+    CHECK(tracked);  // no ground behind: the multiplier is not applied
+    CHECK(threshold == sensitivity);
+
+    run(wall, "sk_clutter_high", "100", tracked, threshold, sensitivity);
+    CHECK(!tracked);                  // threshold 1e-4 > signal 2.5e-5
+    CHECK(threshold == sensitivity);  // hold_search reports the plain sensitivity
+
+    run(wall, "sk_clutter_mild", "2", tracked, threshold, sensitivity);
+    CHECK(tracked);  // threshold 2e-6 < signal
+    CHECK(threshold == sensitivity * 2.0);
+}
+
+// 12c. The full signal model (W10b P1): atmospheric loss and skin heating
+// reach the seeker. Mutation-sensitive against the old basic signal (heat x
+// aspect blend / range^2, no loss, no skin heat): with ir_atmosphere_loss 0
+// and skin_heat 0 the two models agree, so these runs set one of them and a
+// sensitivity the basic signal would clear (loss) or miss (skin heat).
+VIPER_TEST("seekers: atmospheric loss and skin heat enter the seeker's signal") {
+    // Heat 25 at 1000 m, tail aspect: basic signal 2.5e-5. Sensitivity 1e-6.
+    const auto run = [&](const char* name, const char* loss, double heat, double skin,
+                         bool& tracked, double& signal) {
+        const Fixture f(
+            name, seeker_edits({{"ir_sensitivity", "0.000001"}, {"ir_atmosphere_loss", loss}}));
+        SeekWorld w(*f.lib);
+        const std::uint16_t type = type_of(*f.lib, name);
+        const sim::Entity t =
+            w.target(w.site.at(1000.0) + w.site.ned.east * 1000.0, w.site.ned.east, heat);
+        w.world->ecs().get<wd::Signature>(t).skin_heat = skin;
+        const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+        w.run(0.05);
+        tracked = w.seeker(id).state == wp::seeker_state::kTrack;
+        signal = w.seeker(id).signal;
+    };
+
+    // Loss: 0 locks at the basic 2.5e-5; 5 /km over ~0.9 km of air (exp of
+    // about -4.4) drops it to ~3e-7, below the 1e-6 sensitivity: no lock. The
+    // basic signal ignores the loss and would lock in both runs.
+    bool tracked = false;
+    double signal = 0.0;
+    run("sk_loss_none", "0", 25.0, 0.0, tracked, signal);
+    CHECK(tracked);
+    CHECK(std::fabs(signal - 2.5e-5) < 1e-12);
+    run("sk_loss_high", "5", 25.0, 0.0, tracked, signal);
+    CHECK(!tracked);
+    // A mild loss still locks, and the held signal is below the basic one.
+    run("sk_loss_mild", "0.5", 25.0, 0.0, tracked, signal);
+    CHECK(tracked);
+    CHECK(signal > 0.0);
+    CHECK(signal < 2.5e-5 * 0.9);
+
+    // Skin heat: a cold engine (heat 0) with skin heat 25 is visible, signal
+    // 2.5e-5 (the skin term has no aspect blend). The basic signal saw 0 and
+    // never locked it.
+    run("sk_skin", "0", 0.0, 25.0, tracked, signal);
+    CHECK(tracked);
+    CHECK(std::fabs(signal - 2.5e-5) < 1e-12);
+}
+
+// 12d. A held track loses kSignal when the clutter behind it rises (W10b
+// P1): locked with open sky behind the target (threshold = sensitivity), then
+// a wall of bare ground behind it raises the threshold (x100) above the
+// signal, and the next Track update ends Off with kSignal, not kMasked (the
+// segment to the target never crosses the wall) and not kFov.
+VIPER_TEST("seekers: a held track loses the lock (kSignal) when ground clutter rises") {
+    const Site site;
+    RidgeGround wall;
+    wall.base = site.at(0.0) + site.ned.east * 2000.0;
+    wall.normal = site.ned.east;
+    wall.ridge_height = 0.0;  // open sky behind the target at first
+
+    const Fixture f("sk_clutter_loss", seeker_edits({{"ir_sensitivity", "0.000001"},
+                                                     {"ir_ground_clutter_bare", "100"}}));
+    SeekWorld w(*f.lib, false, 21, &wall);
+    const std::uint16_t type = type_of(*f.lib, "sk_clutter_loss");
+    w.target(w.site.at(1000.0) + w.site.ned.east * 1000.0, w.site.ned.east, 25.0);
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    CHECK(w.seeker(id).threshold == (*f.lib)[type].seeker.ir.sensitivity);
+
+    wall.ridge_height = 3000.0;  // the wall now stands behind the target
+    const bool lost = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kOff &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(lost);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);
 }
 
 // 13. Loss-cause precedence, the W-A `want_cause` split (review 117): Track
@@ -1080,21 +1401,28 @@ VIPER_TEST("seekers: Search does not lock a source at or below ir_sensitivity") 
 
     // The boundary: a signal exactly equal to the sensitivity does not lock
     // — the gate is strict. Make the sensitivity the signal itself, computed
-    // with the seeker's own helpers and the seeker's own operations on the
-    // same inputs, so the two are bit-equal; the read-back CHECK proves the
+    // by the seeker's own function (sensors::ir_signal) on the same inputs,
+    // so the two are bit-equal; the read-back CHECK proves the
     // CSV round trip landed on exactly that value, so the boundary is real
     // and not near it.
     const Site edge_site;
     const sim::Vec3 edge_mun = edge_site.at(1000.0);
     const sim::Vec3 edge_tgt = edge_mun + edge_site.ned.east * 1000.0;
     const sim::Vec3 edge_rel = edge_tgt - edge_mun;
-    const double edge_range = sim::norm(edge_rel);
-    const sim::Vec3 edge_dir = edge_rel * (1.0 / edge_range);  // the seeker's expression
-    const sim::Quat edge_att = edge_site.attitude(sim::normalized(edge_rel));
-    const auto edge_w = wd::aspect_weights(edge_dir, edge_att);
-    const double edge_emitted = 25.0 * wd::blend({0.2, 0.6, 1.0}, edge_w);
-    const double edge_r = std::max(edge_range, 1.0);
-    const double edge_signal = edge_emitted / (edge_r * edge_r);
+    // The seeker's sensor (position only is read) and the target's pose and
+    // signature, as SeekWorld::target builds them. The IrParams are the
+    // fixture's (the signal does not depend on the sensitivity).
+    wd::Kinematics edge_sensor{};
+    edge_sensor.ecef = edge_mun;
+    wd::Kinematics edge_source{};
+    edge_source.ecef = edge_tgt;
+    edge_source.attitude = edge_site.attitude(sim::normalized(edge_rel));
+    wd::Signature edge_sig{};
+    edge_sig.heat = 25.0;
+    edge_sig.heat_aspect = {0.2, 0.6, 1.0};
+    const double edge_signal =
+        sensors::ir_signal(w.env, (*f.lib)[type].seeker.ir, edge_sensor, edge_source, edge_sig);
+    CHECK(edge_signal > 0.0);
     std::ostringstream edge_os;
     edge_os << std::fixed << std::setprecision(24) << edge_signal;
     const std::string edge_sensitivity = edge_os.str();
@@ -1115,7 +1443,7 @@ VIPER_TEST("seekers: Search does not lock a source at or below ir_sensitivity") 
     // The bracket (review 115 m1): a sensitivity one ulp below the computed
     // signal must lock. The equal fixture above proves the gate is strict,
     // but on its own it pins the seeker's signal from one side only: a
-    // future edit to basic_ir_signal that dropped the seeker's value below
+    // future edit to the seeker's signal that dropped the seeker's value below
     // the test's copy of the expression would still pass it. Locking one ulp
     // below forces the seeker's signal >= edge_signal, so together with the
     // checks above the two pin the equality on every run, at any
@@ -1168,9 +1496,9 @@ VIPER_TEST("seekers: a Session-launched round acquires (the Session wires the se
 
     // The jet's entity — the one carrying the stores control and the
     // designation — and the designation itself: a seeker weapon that must
-    // see its target before it leaves is refused without one (the stores'
-    // kNoLock gate). Designate on the jet, as the radar or a pre-launch
-    // seeker would.
+    // see its target before it leaves needs the rail seeker in Track (the
+    // stores' kNoLock gate, W10b P4). Designate on the jet, as the radar or
+    // the pre-launch seeker would.
     sim::Entity jet{};
     world::Designation* des = nullptr;
     world.ecs().each<fl::StoresControl, world::Designation>(
@@ -1184,19 +1512,24 @@ VIPER_TEST("seekers: a Session-launched round acquires (the Session wires the se
         return;
     }
 
-    // The target: created far above the jet; the test moves it into the
-    // round's view after the launch (below), before any seeker update runs.
-    // The component references are scoped to the writes before the launch
-    // step and re-fetched after it (review 115 m5): the launch creates
-    // entities of other archetypes and a step may move chunk storage, so no
-    // reference is held across it (test 1 re-fetches for the same reason).
-    // The designation is written before the step and never read after it,
-    // so its pointer needs no re-fetch.
+    // The target: on the jet's boresight 1.5 km ahead, inside the rail
+    // seeker's lock (the release gate needs Track, W10b P4) and out of the
+    // round's first view anyway — the test moves it 3 m ahead of the round
+    // after the launch step, before any seeker update runs (below). The
+    // component references are scoped to the writes before the launch step
+    // and re-fetched after it (review 115 m5): the launch creates entities of
+    // other archetypes and a step may move chunk storage, so no reference is
+    // held across it (test 1 re-fetches for the same reason). The designation
+    // is written before the step and never read after it, so its pointer
+    // needs no re-fetch.
     const sim::Entity t = world.ecs().create<wd::Kinematics, wd::Signature>();
     {
         wd::Kinematics& tk = world.ecs().get<wd::Kinematics>(t);
         wd::Signature& ts = world.ecs().get<wd::Signature>(t);
-        tk.ecef = world.ecs().get<wd::Kinematics>(jet).ecef + sim::Vec3{0.0, 0.0, 50000.0};
+        const wd::Kinematics& jk = world.ecs().get<wd::Kinematics>(jet);
+        const sim::Vec3 forward = sim::rotate(jk.attitude, {1.0, 0.0, 0.0});
+        tk.ecef = jk.ecef + forward * 1500.0;
+        tk.attitude = jk.attitude;  // parallel: the jet sees the tail (the hot aspect)
         ts.heat = 25.0;
         ts.heat_aspect = {0.2, 0.6, 1.0};
         ts.category = wd::category::kAir;  // the KESTREL mask admits Air
@@ -1212,14 +1545,19 @@ VIPER_TEST("seekers: a Session-launched round acquires (the Session wires the se
     CHECK(world.submit({world.tick(), fl::command::kRelease, 0, 1.0}));
     world.step();
 
-    // The round: move the designated target 3 m ahead on its velocity — and
-    // on its body axis (rail launch, eject_speed 0: the velocity IS the body
-    // axis), so the seeker locks at its first update. The margin figures
-    // (review 115 m4, measured): the launch step plus the ticks until the
-    // Systems group is due leave the round ~1.5 m from the target at that
-    // update — tail aspect at heat 25, signal ~11, orders of magnitude above
-    // the definition's sensitivity, so the lock does not depend on the
-    // placement being exact.
+    // The round: move the designated target 3 m ahead on the inherited head
+    // axis — the seeker's own axis, slaved to the designation at release
+    // (review 160 nit 2) — so the target sits where the seeker is already
+    // pointing rather than along the velocity axis a few hundredths of a
+    // radian from it. W10b P4: the round leaves the rail in Track (the rail
+    // seeker was locked at release), so the placement is for the in-flight
+    // seeker to hold the track: the target stays collinear with the seeker's
+    // head as the round closes, well inside KESTREL's 0.05 rad field of view.
+    // The margin figures (review 115 m4, measured): the launch step plus the
+    // ticks until the Systems group is due leave the round ~1.5 m from the
+    // target at that update — tail aspect at heat 25, signal ~11, orders of
+    // magnitude above the definition's sensitivity, so the lock does not
+    // depend on the placement being exact.
     sim::Entity round{};
     world.ecs().each<wp::MunitionBody, wp::MunitionSeeker>(
         [&](sim::Entity e, wp::MunitionBody&, wp::MunitionSeeker&) { round = e; });
@@ -1228,25 +1566,32 @@ VIPER_TEST("seekers: a Session-launched round acquires (the Session wires the se
         return;
     }
     const wp::MunitionBody& rb = world.ecs().get<wp::MunitionBody>(round);
-    const sim::Vec3 axis = sim::normalized(rb.s.velocity);
+    const sim::Vec3 axis = sim::normalized(world.ecs().get<wp::MunitionSeeker>(round).axis);
     wd::Kinematics& tk = world.ecs().get<wd::Kinematics>(t);  // re-fetched after the step
     tk.ecef = rb.s.ecef + axis * 3.0;
     tk.attitude = Site{}.attitude(axis);  // nose away from the round: tail aspect
 
-    // Step until the seeker locks (bounded): the Systems group runs at
-    // 100 Hz, so within a few ticks of the launch.
-    bool acquired = false;
-    for (int i = 0; i < 100; ++i) {
+    // The hand-over (review 160 nit 1): the round leaves the rail in Track
+    // (the rail seeker was locked at release — the gate admitted it), so the
+    // state is Track from the spawn and there is no acquisition to wait for;
+    // what this pins is the hand-over — the in-flight seeker's first update,
+    // which rewrites the track at the close range. The in-flight seeker's
+    // track at the ~1.5-3 m range carries signal ~4-25 (the placement comment
+    // above: ~11 at 1.5 m, tail aspect), orders of magnitude above the ~1e-5
+    // the round inherited from 1.5 km — a signal above 1.0 can only be the
+    // in-flight seeker's, so this waits for the hand-over, not for the spawn.
+    // The Systems group is due within four ticks, well before the round
+    // reaches the target (~6 ticks at 0.5 m per tick), so the track is still
+    // held when it lands.
+    bool handed_over = false;
+    for (int i = 0; i < 20 && !handed_over; ++i) {
         world.step();
-        if (world.ecs().get<wp::MunitionSeeker>(round).state == wp::seeker_state::kTrack) {
-            acquired = true;
-            break;
-        }
+        handed_over = world.ecs().get<wp::MunitionSeeker>(round).signal > 1.0;
     }
-    CHECK(acquired);
-    if (acquired) {
-        CHECK(world.ecs().get<wp::MunitionSeeker>(round).target == world.ecs().sim_id(t));
-    }
+    CHECK(handed_over);
+    const wp::MunitionSeeker& sk = world.ecs().get<wp::MunitionSeeker>(round);
+    CHECK(sk.state == wp::seeker_state::kTrack);
+    CHECK(sk.target == world.ecs().sim_id(t));
 }
 
 // 22. State-machine hygiene pins from review 115 (m7-M4, m2): hold_search
@@ -1296,9 +1641,10 @@ VIPER_TEST("seekers: hold_search zeroes the track fields; Track entry clears the
 }
 
 // 23. The remaining review-113 test gaps (m7-M3, mutants S10-S12): the
-// Dead/Attached phase gate, the Memory skip and the signal formula's 1 m
-// range floor. Each was untested and each mutant survived review 113.
-VIPER_TEST("seekers: Dead/Attached rounds are skipped, Memory is left alone, the 1 m floor holds") {
+// Dead/Attached phase gate, the Memory handling and the signal formula's 1 m
+// range floor. Each was untested and each mutant survived review 113. Part B
+// inverted in W10b P3: Memory munitions are processed now, not skipped.
+VIPER_TEST("seekers: Dead/Attached rounds are skipped, Memory is processed, the 1 m floor holds") {
     // A: the phase gate and its control. One target in view, three rounds:
     // one Dead, one Attached, one live. The live round acquires; the other
     // two never see it — the seeker system skips them before the snapshot.
@@ -1320,24 +1666,38 @@ VIPER_TEST("seekers: Dead/Attached rounds are skipped, Memory is left alone, the
     CHECK(w.seeker(id_live).state == wp::seeker_state::kTrack);
     CHECK(w.seeker(id_live).target == w.world->ecs().sim_id(t));
 
-    // B: the Memory skip. A round carrying Memory (a snapshot, a manual
-    // write — the system never enters it in W10) is left to guidance's
-    // memory timer: the seeker system does not touch it, even with a
-    // lockable target in view. The dirty fields prove the no-write.
-    const sim::SimId id_memory = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
-    wp::MunitionSeeker& skm = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id_memory));
+    // B: the Memory handling, inverted in W10b P3 (the W10 skip is gone).
+    // A round carrying a hand-built Memory with its held target lockable in
+    // view re-acquires at the next update: the state returns to Track, the
+    // timer contract stamped, and the held fields are replaced by the fresh
+    // track. The dirty values prove the write (W10 pinned the opposite: no
+    // touch). Its own fixture carries memory_time > 0 (review m1): a live
+    // Memory always has one — memory_time 0 goes straight to Off — and the
+    // re-acquisition gate is bounded by the Memory expiry, so a memory_time 0
+    // weapon would pin a re-acquisition window the live system never
+    // produces. reacquire_time 0: the gate open at once.
+    const Fixture f_mem("sk_phase_mem", seeker_edits({{"memory_time", "0.4"}}));
+    SeekWorld w_mem(*f_mem.lib);
+    const std::uint16_t type_mem = type_of(*f_mem.lib, "sk_phase_mem");
+    const sim::Vec3 mun_mem = w_mem.site.at(1000.0);
+    const sim::Entity t_mem =
+        w_mem.target(mun_mem + w_mem.site.ned.east * 1000.0, w_mem.site.ned.east, 25.0);
+    const sim::SimId id_memory = w_mem.spawn(type_mem, 1000.0, w_mem.site.ned.east, 300.0);
+    wp::MunitionSeeker& skm = w_mem.world->ecs().get<wp::MunitionSeeker>(w_mem.entity(id_memory));
     const sim::Vec3 dirty_rate{1.0, 2.0, 3.0};
     skm.state = wp::seeker_state::kMemory;
-    skm.target = w.world->ecs().sim_id(t);
-    skm.signal = 42.0;  // dirty: any seeker write would replace these
+    skm.target = w_mem.world->ecs().sim_id(t_mem);
+    skm.signal = 42.0;  // dirty: the re-acquired track replaces these
     skm.los_rate = dirty_rate;
-    skm.axis = w.site.ned.north;
-    w.run(0.05);
-    CHECK(w.seeker(id_memory).state == wp::seeker_state::kMemory);
-    CHECK(w.seeker(id_memory).target == w.world->ecs().sim_id(t));
-    CHECK(w.seeker(id_memory).signal == 42.0);
-    CHECK(w.seeker(id_memory).los_rate == dirty_rate);
-    CHECK(angle_between(w.seeker(id_memory).axis, w.site.ned.north) < 1e-12);
+    skm.axis = w_mem.site.ned.east;  // the coast head, on the target (due east)
+    const bool reacquired = w_mem.step_until([&](sim::Tick tick) {
+        return w_mem.seeker(id_memory).state == wp::seeker_state::kTrack &&
+               w_mem.seeker(id_memory).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(reacquired);
+    CHECK(w_mem.seeker(id_memory).target == w_mem.world->ecs().sim_id(t_mem));
+    CHECK(w_mem.seeker(id_memory).signal != 42.0);
+    CHECK(w_mem.seeker(id_memory).los_rate != dirty_rate);
 
     // C: the signal's 1 m floor (S12). A target at 0.5 m uses the floored
     // range in the signal formula: heat 25, tail aspect, signal 25 — not
@@ -1390,6 +1750,785 @@ VIPER_TEST("seekers: los_rate at acquisition is measured from this update's body
     CHECK(acquired);
     CHECK(w.seeker(id).los_rate == sim::Vec3{});
     CHECK(angle_between(w.seeker(id).axis, w.site.ned.north) < 1e-12);
+}
+
+// --- W10b P3: the temporal state (docs/plans/W10b-infrared-seeker-full.md,
+// model steps 5-7) -----------------------------------------------------------
+//
+// The Memory clock (step 6): a lost Track coasts on the last track for
+// memory_time — the axis keeps turning at the constant last rate, the held
+// los_rate keeping the entry rate (guidance decays it statelessly on the
+// read, review M1(a)) — and re-acquires the held target when it is lockable
+// again after reacquire_time, or expires to Off. The tracking filter (step 5)
+// and the head run time (step 7) with it. The fixtures carry memory_time,
+// reacquire_time, track_tau and run_time through seeker_edits: test_round
+// ships them at 0 (the W10 doors), so everything above this line runs with
+// the doors shut.
+
+// 34. W10b P3, plan step 6: a lost Track enters Memory instead of Off. The
+// cause is recorded at the entry and held, the target is held for the
+// re-acquisition check, and the head coasts on the last track: the axis keeps
+// turning at the CONSTANT last rate — sk.los_rate keeps the entry rate,
+// untouched (the plan's "guidance keeps the last los_rate decaying to zero
+// over that time" is guidance's read, applied statelessly in guidance.cpp;
+// review M1(a)). When memory_time elapses with no re-acquisition the seeker
+// goes Off — terminal, cause and all — exactly as a W10 loss was. Test 35
+// covers the re-acquisition side. (Test 15 does NOT cover the guidance
+// coordination here: it runs memory_time 0, so its loss goes straight to Off
+// and never passes through Memory — test 39 is the end-to-end Memory-with-
+// guidance case.)
+VIPER_TEST("seekers: a lost track enters Memory, coasts and expires Off with its cause") {
+    const Fixture f("sk_memory", seeker_edits({{"memory_time", "0.4"}}));
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_memory");
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+
+    // The target 0.1 rad off the boresight (inside the 0.5 cone): acquired,
+    // and the head is still slewing toward it when the lock breaks — the
+    // coast has a real rate to carry. The coast turns the axis at the
+    // constant rate0 (2.0 rad/s at the limit); the 20-block window below
+    // (0.2 s) turns it another 0.4 rad, from ~0.06 rad off the boresight to
+    // ~0.46 — the 0.5 rad gimbal must not clip it inside the window (the
+    // expiry leg after it may clamp; nothing there reads the axis angle).
+    const sim::Vec3 up = w.site.ned.down * -1.0;
+    const sim::Vec3 want = sim::normalized(w.site.ned.east * std::cos(0.1) + up * std::sin(0.1));
+    const sim::Entity t = w.target(mun_ecef + want * 1000.0, want, 25.0);
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    // Two updates of slew: mid-turn at the rate limit when the lock breaks,
+    // so the held rate is the full track_rate_limit.
+    w.run(0.02);
+    const sim::Vec3 rate_entry = w.seeker(id).los_rate;
+    const double rate0 = sim::norm(rate_entry);
+    CHECK(rate0 > 0.0);
+
+    // Break the lock: the target goes cold. The next update enters Memory —
+    // not Off — with the cause recorded at the entry and the target held.
+    wd::Signature& sig = w.world->ecs().get<wd::Signature>(t);
+    sig.heat = 0.0;
+    const bool memory = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kMemory &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(memory);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);
+    CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));  // held for re-acquisition
+    CHECK(w.seeker(id).los_rate == rate_entry);              // the entry update did not touch it
+    const sim::Vec3 axis_entry = w.seeker(id).axis;
+
+    // The coast (review M1(a), the plan-literal fix): the rate does NOT
+    // decay in the component — sk.los_rate keeps the entry rate, bit for bit
+    // — and the axis turns by rate * dt each update: the constant-rate coast.
+    // The decay of guidance's authority over the coast lives in guidance's
+    // read (guidance.cpp), covered by the end-to-end guidance case. Four
+    // ticks per block: one seeker update per block. The cold target is in
+    // view the whole time — it is not lockable, so it never re-acquires.
+    const double dt =
+        static_cast<double>(sim::divisor(sim::RateGroup::Systems)) * sim::kTickSeconds;
+    double turned = 0.0;
+    sim::Vec3 prev_axis = axis_entry;
+    // The coast's direction (review m2): the axis keeps turning the way the
+    // slew had it going — away from the boresight, toward `want` and past it
+    // (0.06 -> 0.46 rad inside the window, under the 0.5 rad gimbal). A
+    // reversed cross would turn it back toward the boresight: the angle would
+    // fall on the first block.
+    double prev_boresight = angle_between(axis_entry, w.site.ned.east);
+    for (int i = 0; i < 20; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            w.world->step();
+        }
+        const wp::MunitionSeeker& sk = w.seeker(id);
+        CHECK(sk.state == wp::seeker_state::kMemory);
+        CHECK(sk.los_rate == rate_entry);  // the entry rate, untouched (M1(a))
+        const double turn = angle_between(prev_axis, sk.axis);
+        CHECK(std::abs(turn - rate0 * dt) < 1e-9);  // the constant-rate coast
+        const double from_boresight = angle_between(sk.axis, w.site.ned.east);
+        CHECK(from_boresight > prev_boresight);  // the turn's direction holds
+        turned += turn;
+        prev_axis = sk.axis;
+        prev_boresight = from_boresight;
+    }
+    CHECK(turned > 0.1);  // the axis kept turning (a hold-in-place mutant: 0)
+
+    // Expiry: memory_time (0.4 s = 160 ticks) elapsed with no re-acquisition
+    // — Off, terminal, the cause the entry recorded, the target cleared.
+    const bool off =
+        w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kOff; });
+    CHECK(off);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);  // held to the Off
+    CHECK(!w.seeker(id).target.valid());
+    CHECK(sim::norm(w.seeker(id).los - w.seeker(id).axis) < 1e-12);
+    // The saved rate survives to the Off untouched: nothing decays the saved
+    // value under M1(a) — the decay is guidance's read, not the component's.
+    CHECK(w.seeker(id).los_rate == rate_entry);
+
+    // Terminal: the target warms up again, still in view of the coasting
+    // head — the Off seeker does not re-acquire (the W10 terminality holds
+    // past the Memory expiry).
+    sig.heat = 25.0;
+    w.run(0.1);
+    CHECK(w.seeker(id).state == wp::seeker_state::kOff);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);
+
+    // The gimbal clamp on the coast (review m2): a small-gimbal world — the
+    // 0.1 rad cone around the body axis (east) stops the coast exactly on the
+    // target direction (0.1 rad up), where the axis stays. The clamped axis
+    // is the cone edge in the slew's plane, so it lands on `want` itself;
+    // a reversed cross (the head coasting back below the boresight) or a
+    // deleted clamp (the axis running past 0.1 rad from it) both miss it —
+    // before this the golden was the only thing that would catch them.
+    const Fixture f_g("sk_memory_gimbal",
+                      seeker_edits({{"memory_time", "0.4"}, {"gimbal_limit", "0.1"}}));
+    SeekWorld wg(*f_g.lib);
+    const std::uint16_t type_g = type_of(*f_g.lib, "sk_memory_gimbal");
+    const sim::Vec3 mun_g = wg.site.at(1000.0);
+    const sim::Vec3 up_g = wg.site.ned.down * -1.0;
+    const sim::Vec3 want_g =
+        sim::normalized(wg.site.ned.east * std::cos(0.1) + up_g * std::sin(0.1));
+    const sim::Entity t_g = wg.target(mun_g + want_g * 1000.0, want_g, 25.0);
+    const sim::SimId id_g = wg.spawn(type_g, 1000.0, wg.site.ned.east, 300.0);
+    wg.world->step();
+    CHECK(wg.seeker(id_g).state == wp::seeker_state::kTrack);
+    wg.run(0.02);  // two updates of slew: 0.06 rad up, mid-turn at the limit
+    wd::Signature& sig_g = wg.world->ecs().get<wd::Signature>(t_g);
+    sig_g.heat = 0.0;
+    const bool memory_g = wg.step_until(
+        [&](sim::Tick) { return wg.seeker(id_g).state == wp::seeker_state::kMemory; });
+    CHECK(memory_g);
+    // The coast turns up until the clamp bites (0.02 s in: 0.06 + 2.0 * 0.02
+    // = 0.1 rad); 0.1 s later — well inside the 0.4 s memory — the axis sits
+    // on the gimbal edge, on the `want` side, and stays there.
+    wg.run(0.1);
+    CHECK(wg.seeker(id_g).state == wp::seeker_state::kMemory);
+    CHECK(angle_between(wg.seeker(id_g).axis, wg.site.ned.east) <= 0.1 + 1e-9);
+    CHECK(angle_between(wg.seeker(id_g).axis, want_g) < 1e-12);  // the cone edge
+    CHECK(sim::dot(wg.seeker(id_g).axis, up_g) > 0.0);           // up, not below the boresight
+}
+
+// 35. W10b P3, plan step 6: the re-acquisition. The held target lockable
+// again in view returns the seeker to Track — but only inside the window
+// from reacquire_time after the Memory entry to the Memory expiry (the
+// plan's "Track again after reacquire_time", read as the head's recovery
+// delay from the loss: a dwell from re-entry would need a re-entry
+// timestamp the component does not carry, and adding one is a new
+// MunitionSeeker field / kVersion bump, which this phase excludes). Only
+// the held target re-acquires — Memory is a coast on the last track, not a
+// search — and a reacquire_time longer than the memory_time means the Memory
+// always expires first.
+VIPER_TEST("seekers: the held target re-acquires after reacquire_time; another source does not") {
+    const Fixture f("sk_reacq", seeker_edits({{"memory_time", "0.4"}, {"reacquire_time", "0.2"}}));
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_reacq");
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+    const sim::Vec3 up = w.site.ned.down * -1.0;
+
+    // Acquire the target 0.1 rad off the boresight, then cool it while the
+    // head is still slewing toward it: the coast carries the rate past the
+    // target direction, so the re-acquisition has a real re-slew to make.
+    const sim::Vec3 want = sim::normalized(w.site.ned.east * std::cos(0.1) + up * std::sin(0.1));
+    const sim::Entity t = w.target(mun_ecef + want * 1000.0, want, 25.0);
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    w.run(0.02);  // two updates of slew: mid-turn at the limit when it breaks
+    wd::Signature& sig = w.world->ecs().get<wd::Signature>(t);
+    sig.heat = 0.0;
+    const bool memory = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kMemory &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(memory);
+
+    // The target warms up again at once: inside the 0.2 s recovery delay the
+    // seeker does not re-acquire — still Memory 0.1 s in, the target lockable
+    // in view, and the coast has carried the head past the target direction.
+    sig.heat = 25.0;
+    w.run(0.1);
+    CHECK(w.seeker(id).state == wp::seeker_state::kMemory);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);  // still the loss's
+    CHECK(angle_between(w.seeker(id).axis, want) > 0.05);       // the coast moved the head off
+
+    // The gate opens at 0.2 s: the next update re-acquires — Track, the cause
+    // cleared, the target the held one, the timer contract stamped — and the
+    // head re-slews from where the coast left it back onto the target (the
+    // re-acquired update falls through to the ordinary Track path).
+    const bool back = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kTrack &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(back);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNone);
+    CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));
+    CHECK(angle_between(w.seeker(id).axis, want) > 0.05);  // still off at the re-acquisition
+    // The constant-rate coast (M1(a)) carries the head further past the
+    // target than the old decaying rate did — ~0.32 rad off at the re-
+    // acquisition, so the re-slew at the 2.0 rad/s limit needs ~0.17 s;
+    // 0.2 s leaves the head on the target with updates to spare (the window
+    // adapts to the corrected model; the < 1e-9 assertion is unchanged).
+    w.run(0.2);
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    CHECK(angle_between(w.seeker(id).axis, want) < 1e-9);  // re-slewed onto the target
+
+    // A different source does not re-acquire. Cool the held target again
+    // (Memory), but first put a second target 0.7 rad off the boresight —
+    // well outside the 0.5 rad cone around the head (0.1 rad up), so it is no
+    // candidate at the loss. Then move it into view during the Memory and run
+    // past the gate opening: the seeker coasts on the held track and expires
+    // Off with the loss's cause, never taking the second source.
+    const sim::Vec3 wide = sim::normalized(w.site.ned.east * std::cos(0.7) + up * std::sin(0.7));
+    const sim::Entity t2 = w.target(mun_ecef + wide * 1000.0, wide, 25.0);
+    // Re-fetched, not the reference from above: creating t2 may have moved
+    // the ECS chunk storage (the Candidate comment: chunks move).
+    wd::Signature& sig_cold = w.world->ecs().get<wd::Signature>(t);
+    sig_cold.heat = 0.0;
+    const bool memory2 = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kMemory &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(memory2);
+    // Into view: on the head (the held target's direction), inside the cone.
+    w.world->ecs().get<wd::Kinematics>(t2).ecef = mun_ecef + want * 1000.0;
+    // 0.25 s: past the 0.2 s gate opening (0.2 s = 80 ticks) — a seeker that
+    // re-acquired on any candidate would take t2 here; before the 0.4 s
+    // expiry (160 ticks) it is still Memory.
+    w.run(0.25);
+    CHECK(w.seeker(id).state == wp::seeker_state::kMemory);
+    CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));  // still the held one
+    const bool off2 =
+        w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kOff; });
+    CHECK(off2);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);
+    CHECK(!w.seeker(id).target.valid());  // cleared — not the second source
+
+    // A reacquire_time longer than the memory_time: the gate never opens
+    // before the expiry — a warm target in view is never re-acquired.
+    const Fixture f2("sk_reacq_late",
+                     seeker_edits({{"memory_time", "0.4"}, {"reacquire_time", "0.6"}}));
+    SeekWorld w2(*f2.lib);
+    const std::uint16_t type2 = type_of(*f2.lib, "sk_reacq_late");
+    const sim::Vec3 mun2 = w2.site.at(1000.0);
+    const sim::Entity t3 = w2.target(mun2 + w2.site.ned.east * 1000.0, w2.site.ned.east, 25.0);
+    const sim::SimId id2 = w2.spawn(type2, 1000.0, w2.site.ned.east, 300.0);
+    w2.world->step();
+    CHECK(w2.seeker(id2).state == wp::seeker_state::kTrack);
+    wd::Signature& sig2 = w2.world->ecs().get<wd::Signature>(t3);
+    sig2.heat = 0.0;
+    const bool memory3 = w2.step_until([&](sim::Tick tick) {
+        return w2.seeker(id2).state == wp::seeker_state::kMemory &&
+               w2.seeker(id2).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(memory3);
+    sig2.heat = 25.0;  // warm and in view — the gate opens at 0.6 s, past the expiry
+    const bool off3 =
+        w2.step_until([&](sim::Tick) { return w2.seeker(id2).state == wp::seeker_state::kOff; });
+    CHECK(off3);
+    CHECK(w2.seeker(id2).loss_cause == wp::loss_cause::kSignal);
+    CHECK(!w2.seeker(id2).target.valid());
+
+    // The boundary: a target re-entering on the expiry tick beats the expiry
+    // — the re-acquisition check runs first, the timer contract's sanctioned
+    // winner (guidance.hpp), and what the plan's "target passes behind a ridge
+    // for 1 s, re-acquires" acceptance row needs at memory_time 1. Warm the
+    // target one update before the expiry: the update at the expiry tick
+    // (0.4 s = 160 ticks) re-acquires instead of going Off.
+    const Fixture f3("sk_reacq_edge",
+                     seeker_edits({{"memory_time", "0.4"}, {"reacquire_time", "0"}}));
+    SeekWorld w3(*f3.lib);
+    const std::uint16_t type3 = type_of(*f3.lib, "sk_reacq_edge");
+    const sim::Vec3 mun3 = w3.site.at(1000.0);
+    const sim::Entity t4 = w3.target(mun3 + w3.site.ned.east * 1000.0, w3.site.ned.east, 25.0);
+    const sim::SimId id3 = w3.spawn(type3, 1000.0, w3.site.ned.east, 300.0);
+    w3.world->step();
+    CHECK(w3.seeker(id3).state == wp::seeker_state::kTrack);
+    wd::Signature& sig3 = w3.world->ecs().get<wd::Signature>(t4);
+    sig3.heat = 0.0;
+    const bool memory4 = w3.step_until([&](sim::Tick tick) {
+        return w3.seeker(id3).state == wp::seeker_state::kMemory &&
+               w3.seeker(id3).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(memory4);
+    // 0.39 s in (156 ticks): still Memory, the target cold. Warm it — the
+    // next update is the expiry tick itself.
+    w3.run(0.39);
+    CHECK(w3.seeker(id3).state == wp::seeker_state::kMemory);
+    sig3.heat = 25.0;
+    const bool edge = w3.step_until([&](sim::Tick tick) {
+        return w3.seeker(id3).state == wp::seeker_state::kTrack &&
+               w3.seeker(id3).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(edge);  // an expiry-first order would sit at Off here
+    CHECK(w3.seeker(id3).loss_cause == wp::loss_cause::kNone);
+}
+
+// 36. W10b P3, plan step 5: the los_rate first-order filter. With track_tau
+// the reported rate lags the axis's actual change: the exact discrete lag
+// y += (x - y) * (1 - exp(-dt / tau)), the filter state the previously
+// written los_rate (zero at the Search -> Track entry — hold_search writes
+// it). A step of raw rate (the head slewing at the limit toward a target
+// 0.3 rad off): the first update reports alpha of the step, the rate rises
+// geometrically toward it and stays below it. track_tau 0 is passthrough —
+// the raw change (tests 8 and 9 run the raw behaviour on test_round's tau 0).
+VIPER_TEST("seekers: track_tau filters the los_rate with a first-order lag") {
+    const Fixture f("sk_tau", seeker_edits({{"track_tau", "0.5"}, {"track_rate_limit", "1.0"}}));
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_tau");
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+
+    // The target 0.3 rad off the boresight: the head slews at the 1.0 rad/s
+    // limit — the raw rate is the full step, 1.0 rad/s, for the 30 updates
+    // the slew takes.
+    const sim::Vec3 up = w.site.ned.down * -1.0;
+    const sim::Vec3 want = sim::normalized(w.site.ned.east * std::cos(0.3) + up * std::sin(0.3));
+    w.target(mun_ecef + want * 1000.0, want, 25.0);
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+
+    const double dt =
+        static_cast<double>(sim::divisor(sim::RateGroup::Systems)) * sim::kTickSeconds;
+    const double alpha = 1.0 - core::dm::exp(-dt / 0.5);
+
+    // The first update: Search -> Track, the filter ramping from the last
+    // Search value (zero): the reported rate is alpha of the raw step, not
+    // the step.
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    CHECK(std::abs(sim::norm(w.seeker(id).los_rate) - alpha) < 1e-9);
+
+    // The convergence: each update closes alpha of the remaining gap, so the
+    // rate rises geometrically toward the raw step and stays below it. The
+    // 29 updates run while the raw step holds (the slew has 0.01 rad left).
+    double predicted = alpha;
+    for (int i = 0; i < 29; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            w.world->step();
+        }
+        predicted += (1.0 - predicted) * alpha;
+        const double rate = sim::norm(w.seeker(id).los_rate);
+        CHECK(std::abs(rate - predicted) < 1e-9);
+        CHECK(rate < 1.0);  // the lag never overshoots the step
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    }
+    CHECK(sim::norm(w.seeker(id).los_rate) > 0.4);  // 1 - exp(-0.58) ≈ 0.44 after 0.3 s
+
+    // track_tau 0: passthrough (the W10 door) — the reported rate is the raw
+    // geometric change, BIT for bit (review nit). Checked on the second
+    // update, where the filter state (prev = the first update's output) is
+    // nonzero: a filter actually applied at tau 0 would blend that value in
+    // (prev + (raw - prev) * alpha), and with prev ~= raw ~= 1.0 here the
+    // magnitude would stay ~1.0 — only bit equality against the raw rate
+    // catches it. The raw rate is recomputed with the seeker's own output
+    // expression (step_one, plan step 5), same operations, same order.
+    const Fixture f0("sk_tau0", seeker_edits({{"track_rate_limit", "1.0"}}));
+    SeekWorld w0(*f0.lib);
+    const std::uint16_t type0 = type_of(*f0.lib, "sk_tau0");
+    const sim::Vec3 mun0 = w0.site.at(1000.0);
+    const sim::Vec3 want0 =
+        sim::normalized(w0.site.ned.east * std::cos(0.3) + (-w0.site.ned.down) * std::sin(0.3));
+    w0.target(mun0 + want0 * 1000.0, want0, 25.0);
+    const sim::SimId id0 = w0.spawn(type0, 1000.0, w0.site.ned.east, 300.0);
+    const double dt0 =
+        static_cast<double>(sim::divisor(sim::RateGroup::Systems)) * sim::kTickSeconds;
+    w0.world->step();  // update 1: Search -> Track
+    CHECK(w0.seeker(id0).state == wp::seeker_state::kTrack);
+    const sim::Vec3 axis1 = w0.seeker(id0).axis;
+    for (int j = 0; j < 4; ++j) {
+        w0.world->step();  // update 2
+    }
+    // The seeker's head for update 2: the held axis, renormalised the way
+    // step_one does when it is not exactly unit.
+    sim::Vec3 head0 = axis1;
+    const double hn0 = sim::norm(head0);
+    if (hn0 != 1.0) {
+        head0 = head0 * (1.0 / hn0);
+    }
+    const sim::Vec3 axis2 = w0.seeker(id0).axis;
+    double ac0 = sim::dot(head0, axis2);
+    ac0 = ac0 < -1.0 ? -1.0 : (ac0 > 1.0 ? 1.0 : ac0);
+    const double angle0 = core::dm::acos(ac0);
+    const sim::Vec3 n0 = sim::cross(head0, axis2);
+    const double nn0 = sim::norm(n0);
+    const sim::Vec3 raw0 = n0 * (angle0 / (dt0 * nn0));
+    CHECK(w0.seeker(id0).los_rate == raw0);  // bit equality: passthrough
+    CHECK(std::abs(sim::norm(w0.seeker(id0).los_rate) - 1.0) < 1e-12);
+}
+
+// 37. W10b P3, plan step 7: the head run time. After run_time seconds of
+// flight the seeker head is spent — Off, terminal, however it got there, the
+// loss cause untouched (spend is not a loss: the target may still be right
+// there). run_time 0 is unlimited (the W10 door — every test above runs on
+// it). The age is the dynamics'; a frozen world never advances it, so the
+// test sets it by hand (the live path is the dynamics' step_body).
+VIPER_TEST("seekers: the head is spent Off after run_time, the cause untouched") {
+    const Fixture f("sk_run", seeker_edits({{"run_time", "0.5"}}));
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_run");
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+
+    // A: a round in Track, the age past the run time: spent Off at the next
+    // update — the timer contract stamped, the target cleared, the cause
+    // kNone (it never lost the track), and terminal.
+    const sim::Entity t = w.target(mun_ecef + w.site.ned.east * 1000.0, w.site.ned.east, 25.0);
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    wp::MunitionBody& mb = w.world->ecs().get<wp::MunitionBody>(w.entity(id));
+    mb.s.age = 0.6;  // past the 0.5 s run time
+    const bool spent = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kOff &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(spent);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNone);  // spend is not a loss
+    CHECK(!w.seeker(id).target.valid());
+    w.run(0.1);  // terminal: the hot target in view does not re-acquire
+    CHECK(w.seeker(id).state == wp::seeker_state::kOff);
+
+    // B: the spend from a Memory keeps the loss cause the entry recorded —
+    // the round lost the track AND the head ran out; the last cause is the
+    // true one for the end of the flight.
+    const sim::SimId id2 = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    wp::MunitionSeeker& sk2 = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id2));
+    sk2.state = wp::seeker_state::kMemory;
+    sk2.target = w.world->ecs().sim_id(t);
+    sk2.loss_cause = wp::loss_cause::kMasked;  // the loss the Memory carries
+    sk2.state_since_tick = static_cast<std::uint32_t>(w.world->tick());
+    wp::MunitionBody& mb2 = w.world->ecs().get<wp::MunitionBody>(w.entity(id2));
+    mb2.s.age = 0.6;
+    const bool spent2 =
+        w.step_until([&](sim::Tick) { return w.seeker(id2).state == wp::seeker_state::kOff; });
+    CHECK(spent2);
+    CHECK(w.seeker(id2).loss_cause == wp::loss_cause::kMasked);  // kept, not cleared
+    CHECK(!w.seeker(id2).target.valid());
+
+    // C: the spend from a Search mid-dwell clears the dwell with the state.
+    const sim::SimId id3 = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    wp::MunitionSeeker& sk3 = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id3));
+    sk3.dwell_target = w.world->ecs().sim_id(t);
+    sk3.dwell_since_tick = static_cast<std::uint32_t>(w.world->tick());
+    w.world->ecs().get<wp::MunitionBody>(w.entity(id3)).s.age = 0.6;
+    const bool spent3 =
+        w.step_until([&](sim::Tick) { return w.seeker(id3).state == wp::seeker_state::kOff; });
+    CHECK(spent3);
+    CHECK(!w.seeker(id3).dwell_target.valid());
+    CHECK(w.seeker(id3).dwell_since_tick == 0);
+}
+
+// 38. W10b P3 review M2: the track noise rides on the track_tau filter's
+// INPUT, so the filter attenuates the noise instead of amplifying it. No test
+// before this one ran both parameters non-zero. Two same-seed worlds, the
+// target on the boresight (no head rotation — whatever is reported is the
+// noise): world B runs track_tau 0 and reports the filter's input x (the raw
+// change, zero here, plus this update's draw); world A runs track_tau 0.5 and
+// must report exactly the attenuating filter y_n = y_{n-1} + alpha * (x_n -
+// y_{n-1}) on that input, alpha = 1 - exp(-dt / tau). The P3 draft had the
+// noise AFTER the filter — an AR(1) driven by the full noise, stationary std
+// sigma / sqrt(alpha * (2 - alpha)) ≈ 5 sigma for this alpha, i.e. more
+// filtering meant more noise; that mutant fails the recursion on the first
+// update (it reports x_0 where the filter reports alpha * x_0). The tail RMS
+// pins the attenuation itself: the filtered noise settles at ≈ 0.058 sigma
+// here (sigma * sqrt(alpha / (3 * (2 - alpha))), the 2-D noise's E[|n|^2] =
+// sigma^2 / 3), the amplified process would sit at ≈ 2.9 sigma — the bounds
+// 0.01 sigma .. 0.5 sigma separate them by an order of magnitude each way.
+// The draw count and stream order are unchanged (one helper call per update,
+// two draws while track_noise > 0): world B's stream proves it — its x is the
+// same draw sequence world A's filter consumes.
+VIPER_TEST("seekers: the track noise rides on the track_tau filter's input (M2)") {
+    const Fixture f("sk_tau_noise", seeker_edits({{"track_tau", "0.5"}, {"track_noise", "0.002"}}));
+    const std::uint16_t type = type_of(*f.lib, "sk_tau_noise");
+    // The passthrough reference: same world, track_tau 0 — the W10 door.
+    const Fixture f0("sk_tau_noise0", seeker_edits({{"track_noise", "0.002"}}));
+    const std::uint16_t type0 = type_of(*f0.lib, "sk_tau_noise0");
+
+    SeekWorld wa(*f.lib, false, 21);
+    SeekWorld wb(*f0.lib, false, 21);
+    const sim::Vec3 mun_a = wa.site.at(1000.0);
+    wa.target(mun_a + wa.site.ned.east * 1000.0, wa.site.ned.east, 25.0);
+    const sim::Vec3 mun_b = wb.site.at(1000.0);
+    wb.target(mun_b + wb.site.ned.east * 1000.0, wb.site.ned.east, 25.0);
+    const sim::SimId ida = wa.spawn(type, 1000.0, wa.site.ned.east, 300.0);
+    const sim::SimId idb = wb.spawn(type0, 1000.0, wb.site.ned.east, 300.0);
+
+    // Acquire in both (the target is on the boresight: no head rotation, the
+    // raw change is zero, and the reported rate is the noise alone).
+    wa.world->step();
+    wb.world->step();
+    CHECK(wa.seeker(ida).state == wp::seeker_state::kTrack);
+    CHECK(wb.seeker(idb).state == wp::seeker_state::kTrack);
+
+    const double dt =
+        static_cast<double>(sim::divisor(sim::RateGroup::Systems)) * sim::kTickSeconds;
+    const double alpha = 1.0 - core::dm::exp(-dt / 0.5);
+    const double sigma = 0.002;
+
+    // The acquisition update ran the filter once, from the zero Search state:
+    // y = alpha * x. It is the first sample of the recursion, pinned here so
+    // the loop below starts from the real filter state.
+    const sim::Vec3 x_acq = wb.seeker(idb).los_rate;
+    const sim::Vec3 y_acq = wa.seeker(ida).los_rate;
+    CHECK(sim::norm(y_acq - x_acq * alpha) < 1e-15);
+    sim::Vec3 y_prev = y_acq;
+    double sum_sq = 0.0;
+    int tail = 0;
+    for (int i = 0; i < 600; ++i) {
+        // Four ticks per block: exactly one seeker update per world.
+        for (int j = 0; j < 4; ++j) {
+            wa.world->step();
+            wb.world->step();
+        }
+        CHECK(wa.seeker(ida).state == wp::seeker_state::kTrack);
+        CHECK(wb.seeker(idb).state == wp::seeker_state::kTrack);
+        // World B (tau 0, passthrough): the filter's input — the raw change
+        // (zero) plus this update's draw.
+        const sim::Vec3 x = wb.seeker(idb).los_rate;
+        CHECK(sim::norm(x) <= sigma * (1.0 + 1e-9));  // bounded, scale 1x
+        // World A (tau 0.5): the attenuating filter on that input. Bitwise
+        // in practice — the same operations on the same operands (the draws
+        // are the same stream sequence); the 1e-15 only absorbs the test's
+        // own re-association, and every structural mutant (noise after the
+        // filter, no filter, no noise, a different alpha) misses it by many
+        // orders of magnitude.
+        const sim::Vec3 y = wa.seeker(ida).los_rate;
+        const sim::Vec3 y_test = y_prev + (x - y_prev) * alpha;
+        CHECK(sim::norm(y - y_test) < 1e-15);
+        y_prev = y;
+        // The tail RMS: past the variance settling (≈ 1/alpha updates), the
+        // filtered noise sits at ≈ 0.058 sigma; the bounds separate the
+        // attenuated (0.058 sigma) from the amplified (2.9 sigma) process.
+        if (i >= 300) {
+            sum_sq += sim::norm(y) * sim::norm(y);
+            ++tail;
+        }
+    }
+    const double rms = std::sqrt(sum_sq / static_cast<double>(tail));
+    CHECK(rms > 0.01 * sigma);
+    CHECK(rms < 0.5 * sigma);
+}
+
+// 39. W10b P3 review m3: the seeker Memory and the guidance coordination end
+// to end — the case test 15 does not cover (test 15 runs memory_time 0: its
+// loss goes straight to Off and never passes through Memory). dynamics=true:
+// guidance stays Terminal while the seeker coasts in Memory — the law runs on
+// the held track with the M1(a) decay on the read, so the command magnitude
+// falls update by update (the seeker holds the rate constant; without the
+// decay in the read the command would sit at the entry value) — turns
+// Ballistic on the seeker's expiry tick, and counts the self-destruct from
+// there (the Off entry, the same tick).
+VIPER_TEST("seekers: the Memory coast holds guidance Terminal, ballistic on the expiry tick") {
+    const Fixture f("sk_mem_guid",
+                    seeker_edits({{"memory_time", "0.4"}, {"self_destruct_after_loss", "0.5"}}));
+    SeekWorld w(*f.lib, /*dynamics=*/true);
+    const std::uint16_t type = type_of(*f.lib, "sk_mem_guid");
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+    const sim::Vec3 up = w.site.ned.down * -1.0;
+    const sim::Vec3 want = sim::normalized(w.site.ned.east * std::cos(0.1) + up * std::sin(0.1));
+    const sim::Entity t = w.target(mun_ecef + want * 1000.0, want, 25.0);
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    CHECK(w.get<wp::MunitionGuidance>(id).phase == wp::guidance_phase::kTerminal);
+    w.run(0.02);  // mid-turn at the rate limit when the lock breaks
+
+    // Cool the target: the seeker enters Memory; guidance keeps the round
+    // Terminal on the held track (the law runs on a Memory track).
+    wd::Signature& sig = w.world->ecs().get<wd::Signature>(t);
+    sig.heat = 0.0;
+    sim::Tick entry_tick = 0;
+    const bool memory = w.step_until([&](sim::Tick tick) {
+        const bool m = w.seeker(id).state == wp::seeker_state::kMemory;
+        if (m) {
+            entry_tick = tick;
+        }
+        return m;
+    });
+    CHECK(memory);
+    CHECK(w.get<wp::MunitionGuidance>(id).phase == wp::guidance_phase::kTerminal);
+
+    // Through the coast: Terminal throughout, and the command magnitude
+    // strictly falling update by update — the M1(a) decay on guidance's read
+    // (e^-3 over the memory: ~7 % per 0.01 s update here, far above the
+    // drag's drift on the own speed the command is proportional to). One
+    // seeker update per block; 38 blocks stop 8 ticks short of the expiry.
+    double prev_cmd = sim::norm(w.get<wp::MunitionGuidance>(id).accel_command);
+    CHECK(prev_cmd > 0.0);
+    for (int i = 0; i < 38; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            w.world->step();
+        }
+        CHECK(w.seeker(id).state == wp::seeker_state::kMemory);
+        CHECK(w.get<wp::MunitionGuidance>(id).phase == wp::guidance_phase::kTerminal);
+        const double cmd = sim::norm(w.get<wp::MunitionGuidance>(id).accel_command);
+        CHECK(cmd < prev_cmd);
+        prev_cmd = cmd;
+    }
+
+    // The expiry tick (0.4 s = 160 ticks): the seeker goes Off and guidance
+    // turns Ballistic on the same tick (Systems before Physics — the two
+    // agree on the expiry tick), the command zero, and the self-destruct
+    // counts from there.
+    sim::Tick ballistic_tick = 0;
+    const bool ballistic = w.step_until([&](sim::Tick tick) {
+        const bool b = w.get<wp::MunitionGuidance>(id).phase == wp::guidance_phase::kBallistic;
+        if (b) {
+            ballistic_tick = tick;
+        }
+        return b;
+    });
+    CHECK(ballistic);
+    CHECK(ballistic_tick == entry_tick + static_cast<sim::Tick>(160));
+    CHECK(sim::norm(w.get<wp::MunitionGuidance>(id).accel_command) == 0.0);
+
+    // LostTarget 0.5 s (200 ticks) from the Off entry — the same tick as the
+    // ballistic entry, not the original loss.
+    w.run(0.55);
+    CHECK(w.body(id).phase == wp::phase::kDead);
+    CHECK(w.body(id).end_reason == wp::end_reason::kLostTarget);
+    const std::uint32_t off_tick = w.seeker(id).state_since_tick;
+    CHECK(off_tick == static_cast<std::uint32_t>(entry_tick + static_cast<sim::Tick>(160)));
+    CHECK(w.body(id).dead_tick >= static_cast<std::uint64_t>(off_tick) + 200);
+}
+
+// --- W10b P5: the Search dwell (docs/plans/W10b-infrared-seeker-full.md,
+// seeker-update step 2: "In `Search`: the strongest candidate above threshold;
+// it must stay strongest for `lock_time` to enter `Track`") -----------------
+//
+// The dwell holds on the candidate's identity in MunitionSeeker's dwell fields
+// (W10b P5): the streak starts when a candidate first becomes the strongest,
+// restarts when a different source takes the slot, and breaks when no
+// candidate is lockable at all. lock_time 0 is the W10 door — test 2 above
+// (the immediate acquisition, on the default lock_time 0) pins that the dwell
+// changes nothing when the data says so.
+
+// 40. W10b P5: the candidate that holds. lock_time 0.2 s (80 base ticks, 20
+// seeker updates): the first update that sees the candidate starts the streak
+// and stays in Search; 0.15 s in it is still Search; the streak completes at
+// 0.2 s and the seeker enters Track with the timer contract stamped.
+VIPER_TEST("seekers: the strongest candidate dwells for lock_time before entering Track") {
+    const Fixture f("sk_dwell", seeker_edits({{"lock_time", "0.2"}}));
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_dwell");
+
+    // Spawn with nothing in view and advance past the spawn tick, as the
+    // acquisition test does: the transition cannot pass on the spawn's stamp.
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.run(0.02);  // 8 ticks, two seeker updates: still Search
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+    const sim::Entity t = w.target(mun_ecef + w.site.ned.east * 1000.0, w.site.ned.east, 25.0);
+    const sim::SimId tid = w.world->ecs().sim_id(t);
+
+    // The first update that sees the candidate (tick 8) starts the streak:
+    // Search, not Track — the W10 immediate lock would have locked here. The
+    // streak holds the candidate (the dwell fields are the mechanism; the
+    // observable contract is the state and the timer below).
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    CHECK(w.seeker(id).dwell_target == tid);
+    CHECK(!w.seeker(id).target.valid());  // nothing is a track yet
+
+    // 0.15 s in (60 of the 80 ticks the dwell needs): still Search.
+    w.run(0.15);
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+
+    // The streak holds to 0.2 s from its start: Track, the timer contract
+    // stamped on the transition tick, the target the held candidate.
+    const bool tracked = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kTrack &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(tracked);
+    CHECK(w.seeker(id).state_since_tick == 88U);  // streak from tick 8, plus 80
+    CHECK(w.seeker(id).target == tid);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNone);
+}
+
+// 41. W10b P5: the reset. A second, stronger source takes the strongest slot:
+// the first source's streak is gone, and the new source's own 0.2 s starts
+// from when it took over. The check lands in the window where a seeker without
+// the reset would have entered Track on the first source's ageing streak (tick
+// 88) while the reset streak cannot complete before tick 92.
+VIPER_TEST("seekers: a different strongest source resets the dwell") {
+    const Fixture f("sk_dwell_reset", seeker_edits({{"lock_time", "0.2"}}));
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_dwell_reset");
+
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.run(0.02);  // past the spawn tick
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+    // A: 1000 m dead ahead, tail aspect. The step at tick 8 starts its streak.
+    const sim::Entity a = w.target(mun_ecef + w.site.ned.east * 1000.0, w.site.ned.east, 25.0);
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    CHECK(w.seeker(id).dwell_target == w.world->ecs().sim_id(a));  // the streak holds A
+
+    // B: 400 m dead ahead at heat 200 — fifty times A's signal, the strongest
+    // source from the update at tick 12 on. The streak restarts on B there;
+    // A's streak (from tick 8) is gone.
+    const sim::Entity b = w.target(mun_ecef + w.site.ned.east * 400.0, w.site.ned.east, 200.0);
+    w.run(0.02);                                                   // the updates at 12 and 16
+    CHECK(w.seeker(id).dwell_target == w.world->ecs().sim_id(b));  // the reset landed
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+
+    // A's streak would have completed at tick 88; B's (from tick 12) at tick
+    // 92. At tick 89 the seeker must still be in Search: without the reset it
+    // would have locked at 88, on the streak A built before B arrived.
+    w.run(0.18);  // updates at 20..88
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+
+    // The reset streak completes at tick 92: Track on B — the strongest — with
+    // the timer contract stamped.
+    const bool tracked = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kTrack &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(tracked);
+    CHECK(w.seeker(id).state_since_tick == 92U);  // B's streak from tick 12, plus 80
+    CHECK(w.seeker(id).target == w.world->ecs().sim_id(b));
+}
+
+// 42. W10b P5: the streak breaks when no candidate is lockable. A cools away
+// mid-dwell (the !found Search update clears the dwell fields), warms up
+// again: the streak restarts from the warm-up, not from the first sighting.
+// The check lands well past where the first sighting's streak would have
+// completed (tick 88) — a seeker that kept the broken streak would have
+// locked there instead.
+VIPER_TEST("seekers: a candidate that leaves view breaks the dwell; it restarts on return") {
+    const Fixture f("sk_dwell_break", seeker_edits({{"lock_time", "0.2"}}));
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_dwell_break");
+
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.run(0.02);  // past the spawn tick
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+    const sim::Entity t = w.target(mun_ecef + w.site.ned.east * 1000.0, w.site.ned.east, 25.0);
+    const sim::SimId tid = w.world->ecs().sim_id(t);
+    w.world->step();  // tick 8: the streak on the target starts
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+
+    // 0.15 s in: still Search (the streak would complete at tick 88).
+    w.run(0.15);
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+
+    // The target cools away: two updates see no candidate, the dwell breaks.
+    wd::Signature& sig = w.world->ecs().get<wd::Signature>(t);
+    sig.heat = 0.0;
+    w.run(0.02);  // updates at 72 and 76: no candidate
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    CHECK(!w.seeker(id).dwell_target.valid());  // the streak broke
+
+    // It warms up again: the streak restarts at the first update that sees it
+    // (tick 80). 0.15 s later the new streak is only 0.14 s old — still
+    // Search; a seeker on the old streak would have locked at tick 88.
+    sig.heat = 25.0;
+    w.run(0.15);
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+
+    // The restarted streak completes 0.2 s from the restart: Track.
+    const bool tracked = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kTrack &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(tracked);
+    CHECK(w.seeker(id).state_since_tick == 160U);  // restart at tick 80, plus 80
+    CHECK(w.seeker(id).target == tid);
 }
 
 // --- W10 P2: the acceptance scenarios (docs/plans/W10-infrared-seeker.md,
@@ -1468,11 +2607,14 @@ struct ScenarioTarget {
             }
         }
         if (descend_at >= 0.0 && t > descend_at) {
-            // Down in NED-component space is -z; the drop stops at the floor.
-            const double drop =
-                std::min(descend_v * (t - descend_at), std::max(p0.z - descend_floor, 0.0));
+            // Down in NED-component space is -z; the drop stops at the floor,
+            // and the target is parked there with no vertical velocity.
+            const double room = std::max(p0.z - descend_floor, 0.0);
+            const double drop = std::min(descend_v * (t - descend_at), room);
             pos = pos + sim::Vec3{0.0, 0.0, -drop};
-            vel = vel + sim::Vec3{0.0, 0.0, -descend_v};
+            if (drop < room) {
+                vel = vel + sim::Vec3{0.0, 0.0, -descend_v};
+            }
         }
     }
 
@@ -1492,6 +2634,9 @@ struct ScenarioConfig {
     double target_speed = 0.0;      // m/s along +east (negative: head-on)
     double target_heat = 25.0;      // W/m2sr, the intended drone's signature
     bool nose_aspect = false;       // false: the drone shows its tail
+    bool rail_locked = false;       // launch in Track on the drone (the rail
+                                    // seeker's inherited lock, W10b P4), the
+                                    // slaved axis on it at the launch signal
     double turn_at = -1.0;          // s: the break turn starts (-1: never)
     double turn_g = 0.0;
     double turn_for = -1.0;  // s: the turn's duration (-1: sustained)
@@ -1504,6 +2649,9 @@ struct ScenarioConfig {
     double drone2_range = -1.0;    // m: a second drone (> 0: place it)
     double drone2_north = 0.0;     // m
     double drone2_heat = 0.0;      // W/m2sr of the second drone
+    double launch_aoa = 0.0;       // rad: the velocity axis points this far south of the
+                                   // nose (the body axis stays east), the trimmed
+                                   // launch angle of attack
     double max_s = 60.0;
     std::uint64_t seed = 21;
 };
@@ -1523,6 +2671,25 @@ struct ScenarioResult {
     double lock_range = -1.0;          // m, the range at the lock
     double min_signal_tracked = 1e18;  // the weakest signal while tracking
     bool tracked_second = false;       // the seeker tracked the second drone
+    // The reason-engine inputs (tests/weapons/reason_engine.hpp): the most
+    // positive closing rate over the flight, the round's speed at the closest
+    // approach, the munition's saturated-g count and whether a GroundImpact
+    // event names this round. The unit acceptance rows derive their accepted
+    // reason through the same engine the verdicts use.
+    double best_closing = 0.0;  // m/s, <= 0: never closed
+    double ca_speed = 0.0;      // m/s, the round's speed at the closest approach
+    std::uint32_t saturated_g_ticks = 0;
+    bool ground_impact = false;
+    bool saw_memory = false;   // the seeker entered Memory at some tick (it lost
+                               // the lock and held it coasting — the re-acquire
+                               // rows read this to tell a held lock from a lost
+                               // one that came back)
+    bool was_track = false;    // the seeker has been in Track at some tick
+    int first_loss_tick = -1;  // the first tick it left a held Track for Memory
+                               // or Off (-1: the lock was never lost). The
+                               // cone-edge shot reads it to pin that an
+                               // inherited lock is not broken on the first
+                               // in-flight updates.
 };
 
 // Fly one scenario. The target is driven analytically (the harness plays the
@@ -1567,9 +2734,35 @@ ScenarioResult fly_scenario(const wp::WeaponLibrary& lib, std::uint16_t type,
         t2_id = w.world->ecs().sim_id(t2);
     }
 
-    const sim::SimId id = w.spawn(type, c.launch_height, w.site.ned.east, c.launch_speed);
+    // The rail-inherited lock (W10b P4): the round launches in Track on the
+    // drone with the slaved axis on it and the launch signal, exactly as
+    // spawn_munition does at a real release. The axis is the launch point to
+    // the drone; the signal is the drone's at that geometry; the threshold the
+    // rail's seeker held is the plain sensitivity (open sky behind the drone
+    // in these rows).
+    bool rail_locked = c.rail_locked;
+    sim::Vec3 rail_axis{};
+    double rail_signal = 0.0;
+    double rail_threshold = 0.0;
+    if (rail_locked) {
+        const sim::Vec3 mun_e = w.site.at(c.launch_height);
+        rail_axis = sim::normalized(te - mun_e);
+        wd::Kinematics sensor_kin{};
+        sensor_kin.ecef = mun_e;
+        const wd::Kinematics& tk0 = w.world->ecs().get<wd::Kinematics>(t1);
+        const wd::Signature& sg0 = w.world->ecs().get<wd::Signature>(t1);
+        rail_signal = sensors::ir_signal(w.env, lib[type].seeker.ir, sensor_kin, tk0, sg0);
+        rail_threshold = lib[type].seeker.ir.sensitivity;
+    }
+    const sim::SimId id = w.spawn(
+        type, c.launch_height, w.site.ned.east, c.launch_speed, t1_id, sim::SimId{77}, rail_locked,
+        rail_axis, rail_signal, rail_threshold,
+        w.site.ned.east * std::cos(c.launch_aoa) - w.site.ned.north * std::sin(c.launch_aoa));
     ScenarioResult out;
     const sim::Tick end = static_cast<sim::Tick>(c.max_s * sim::kBaseRateHz);
+    // The closing figure the reason engine reads (the runner's Track walk,
+    // per-tick here): the most positive closing rate and the round's speed at
+    // the closest approach.
     while (w.world->tick() < end) {
         const double tcur = static_cast<double>(w.world->tick()) * sim::kTickSeconds;
         tgt.ecef_at(tcur, te, tv);
@@ -1582,9 +2775,18 @@ ScenarioResult fly_scenario(const wp::WeaponLibrary& lib, std::uint16_t type,
         const wp::MunitionBody& b = w.body(id);
         const wp::MunitionSeeker& sk = w.seeker(id);
         const double d = sim::norm(b.s.ecef - te);
+        {
+            const sim::Vec3 rel = te - b.s.ecef;
+            const double range = sim::norm(rel);
+            if (range > 1e-9) {
+                const double closing = -sim::dot(rel * (1.0 / range), tv - b.s.velocity);
+                out.best_closing = std::max(out.best_closing, closing);
+            }
+        }
         if (d < out.closest) {
             out.closest = d;
             out.closest_at = tn;
+            out.ca_speed = b.s.speed;
         }
         if (out.lock_tick < 0 && sk.state == wp::seeker_state::kTrack) {
             out.lock_tick = static_cast<int>(w.world->tick());
@@ -1595,6 +2797,15 @@ ScenarioResult fly_scenario(const wp::WeaponLibrary& lib, std::uint16_t type,
             if (t2_id.valid() && sk.target == t2_id) {
                 out.tracked_second = true;
             }
+        }
+        if (sk.state == wp::seeker_state::kMemory) {
+            out.saw_memory = true;
+        }
+        if (sk.state == wp::seeker_state::kTrack) {
+            out.was_track = true;
+        } else if (out.was_track && out.first_loss_tick < 0 &&
+                   (sk.state == wp::seeker_state::kMemory || sk.state == wp::seeker_state::kOff)) {
+            out.first_loss_tick = static_cast<int>(w.world->tick());
         }
         if (b.phase == wp::phase::kDead) {
             out.ended = true;
@@ -1613,6 +2824,15 @@ ScenarioResult fly_scenario(const wp::WeaponLibrary& lib, std::uint16_t type,
     if (t2_id.valid()) {
         out.damage2 = std::max(0.0, kDroneHealth - w.get<wd::Health>(t2_id).value);
     }
+    // The reason-engine inputs the loop does not read off the body.
+    out.saturated_g_ticks = w.world->ecs().get<wp::MunitionDebug>(w.entity(id)).saturated_g_ticks;
+    std::vector<sim::PresentationEvent> drained;
+    w.events.drain(static_cast<sim::Tick>(c.max_s * sim::kBaseRateHz), drained);
+    for (const sim::PresentationEvent& e : drained) {
+        if (e.kind == sim::EventKind::GroundImpact && e.entity == id.value) {
+            out.ground_impact = true;
+        }
+    }
     return out;
 }
 
@@ -1628,6 +2848,28 @@ bool all_seeds_agree(const wp::WeaponLibrary& lib, std::uint16_t type, ScenarioC
         }
     }
     return true;
+}
+
+// The miss reason of a flown scenario, through the same engine the scenario
+// runner's verdicts use (tests/weapons/reason_engine.hpp): the outcome, the
+// munition's end, the closing figures and the debug counters the harness now
+// records. The acceptance rows derive their accepted reason this way, so a
+// row's reason is the runner's reason, not a second opinion.
+scenario::reason::ReasonInput reason_input(const ScenarioResult& r) {
+    scenario::reason::ReasonInput in;
+    in.outcome_hit = r.hit;
+    in.end_reason = r.end_reason;
+    in.best_closing = r.best_closing;
+    in.ca_speed = r.ca_speed;
+    in.ground_impact = r.ground_impact;
+    in.debug.present = true;
+    in.debug.saturated_g_ticks = r.saturated_g_ticks;
+    in.debug.lock_loss_cause = r.end_loss_cause;
+    return in;
+}
+
+std::string derive_reason(const ScenarioResult& r) {
+    return scenario::reason::derive_reason(reason_input(r));
 }
 
 // One leg of the snapshot test: fly `w` up to `until`, driving the target
@@ -1926,4 +3168,273 @@ VIPER_TEST("seekers: a scenario snapshot mid-flight reloads to the same outcome 
     CHECK(std::abs(closest_a - closest_b) < 1e-12);
     CHECK(b.body(id).end_reason == reason_a);
     CHECK(b.world->state_hash() == hash_a);
+}
+
+// Acceptance row 2 (the plan's table): a tail shot at 0.95 × r_max — 4400 m
+// against the 4638 m tail reach at 3000 m — with the target dive-turning at
+// high speed. The round chases the dive, asks for more g than it has, and
+// misses on the energy family: the saturated-g counter runs past the
+// one-second threshold, so the derived reason is overload (the row accepts
+// energy or overload). The seeker also loses the lock (kFov) as the dive takes
+// the target out of the head's view, but the reason is pinned by the g
+// counter, not the lock state — the loss cause at the end is kFov, so the
+// test cannot show the saturation accrued before the lock went.
+VIPER_TEST(
+    "seekers: acceptance row 2 — tail shot at 0.95 × r_max, target dive-turns: miss on overload") {
+    const wp::WeaponLibrary& lib = library();
+    const std::uint16_t type = type_of(lib, "kestrel");
+    ScenarioConfig c;
+    c.range = 4400.0;  // ≈ 0.95 × r_max (tail, 3000 m: 4638 m)
+    c.target_speed = 250.0;
+    c.target_heat = 80.0;  // AB heat, tail aspect: locks at this range
+    c.turn_g = 9.0;
+    c.turn_at = 2.5;
+    c.turn_for = 1.0;
+    c.descend_at = 1.0;
+    c.descend_v = 150.0;
+    c.descend_floor = 300.0 - c.launch_height;  // the dive bottoms at 300 m
+    c.max_s = 60.0;
+    const ScenarioResult r = fly_scenario(lib, type, c);
+    CHECK(!r.hit);
+    CHECK(r.closest > lib[type].fuze.trigger_radius);
+    const std::string why = derive_reason(r);
+    CHECK(why == "overload" || why == "energy");
+    CHECK(r.saturated_g_ticks >= scenario::reason::kOverloadSaturatedTicks);
+    // The flight ends on the fuze at the ground (a burst on the dive's
+    // floor, the target far off), not on a lost-target end that would read
+    // "fov": which timer wins decides the row's label.
+    CHECK(r.end_reason == wp::end_reason::kFuzed);
+    CHECK(r.ground_impact);
+    {
+        // The control: the same shot at a straight target hits, so the
+        // manoeuvre — not the launch speed against r_max — causes the miss.
+        ScenarioConfig straight = c;
+        straight.turn_at = -1.0;
+        straight.descend_at = -1.0;
+        CHECK(all_seeds_agree(lib, type, straight, [](const ScenarioResult& x) { return x.hit; }));
+    }
+    CHECK(all_seeds_agree(lib, type, c, [](const ScenarioResult& x) {
+        const std::string w = derive_reason(x);
+        return !x.hit && (w == "overload" || w == "energy");
+    }));
+}
+
+// Acceptance row 6 (the plan's table): a tail shot whose target goes idle at
+// launch. The round leaves the rail already tracking (the W10b P4 inherited
+// lock), and the idle target's signal — 6 W/m²sr tail at 1500 m, 2.4× the
+// sensitivity — stays above the threshold, so the lock is held for the whole
+// flight (the seeker never enters Memory) and the round hits. "Lock held
+// (already tracking)": the assertion is the held lock, not a fresh acquisition.
+VIPER_TEST(
+    "seekers: acceptance row 6 — tail shot, target idle at launch: the inherited lock is held") {
+    const wp::WeaponLibrary& lib = library();
+    const std::uint16_t type = type_of(lib, "kestrel");
+    ScenarioConfig c;
+    c.range = 1500.0;
+    c.target_heat = 6.0;  // idle heat, tail aspect: 2.4× the sensitivity here
+    c.rail_locked = true;
+    c.max_s = 20.0;
+    const ScenarioResult r = fly_scenario(lib, type, c);
+    CHECK(r.lock_tick >= 0);       // tracking from the launch (inherited)
+    CHECK(r.lock_tick <= 8);       // ... immediately, not a fresh acquisition
+    CHECK(r.first_loss_tick < 0);  // the lock is never lost
+    CHECK(r.hit);                  // and the round still hits
+    CHECK(r.damage > 0.0);
+    CHECK(all_seeds_agree(lib, type, c, [](const ScenarioResult& x) {
+        return x.lock_tick >= 0 && x.lock_tick <= 8 && x.first_loss_tick < 0 && x.hit;
+    }));
+}
+
+// Acceptance row 8 (the plan's table): the target flies up-sun with the sun
+// in the seeker's view. The round launches at a winter sun (~30° up); the
+// target starts 5° below the sun and climbs 8° steeper than it on the same
+// azimuth, so its line of sight sweeps across the sun's direction. The sun is
+// a pseudo-source five times the target's held signal inside the 0.05 rad sun
+// cone: it drags the head off the target (kSun), the lock enters Memory and
+// expires Off, and the round — which never recovers guidance — self-destructs
+// lost (kLostTarget) five seconds after it goes ballistic. The derived reason
+// is sun (the kLostTarget end refined by the kSun cause).
+VIPER_TEST("seekers: acceptance row 8 — target flies up-sun, sun in the view: miss on sun") {
+    const wp::WeaponLibrary& lib = library();
+    const std::uint16_t type = type_of(lib, "kestrel");
+    constexpr double kRadPerDeg = 3.141592653589793 / 180.0;
+    struct Outcome {
+        bool hit;
+        std::uint8_t end_reason;
+        std::uint8_t loss;
+    };
+    const auto fly = [&](std::uint64_t seed) -> Outcome {
+        const double epoch = sim::days_since_j2000(2026, 12, 21, 20.0);
+        SeekWorld w(lib, true, seed, nullptr, true);
+        wd::ensure_clock(w.world->ecs(), epoch);
+        const sim::Vec3 sun = w.env.sun_direction(*w.world);
+        const sim::Vec3 up = w.site.ned.down * -1.0;
+        const double sun_elev = std::asin(sim::dot(sun, up));
+        const sim::Vec3 sun_horiz = sim::normalized(sun - up * sim::dot(sun, up));
+        const double launch_alt = 1000.0;
+        const double start_elev = sun_elev - 5.0 * kRadPerDeg;
+        const sim::Vec3 start_dir = sun_horiz * std::cos(start_elev) + up * std::sin(start_elev);
+        const sim::Vec3 tgt_e0 = w.site.at(launch_alt) + start_dir * 2500.0;
+        const double vel_elev = sun_elev + 8.0 * kRadPerDeg;
+        const sim::Vec3 tgt_v = (sun_horiz * std::cos(vel_elev) + up * std::sin(vel_elev)) * 250.0;
+        const sim::Entity t = w.target(tgt_e0, sim::normalized(tgt_v), 25.0);
+        const sim::SimId t_id = w.world->ecs().sim_id(t);
+        const sim::SimId id = w.spawn(type, launch_alt, start_dir, 275.0);
+        for (int i = 0; i < 30 * 400; ++i) {
+            const double tcur = static_cast<double>(w.world->tick()) * sim::kTickSeconds;
+            const sim::Vec3 p = tgt_e0 + tgt_v * tcur;
+            w.world->ecs().get<wd::Kinematics>(w.entity(t_id)).ecef = p;
+            w.world->ecs().get<wd::Kinematics>(w.entity(t_id)).velocity = tgt_v;
+            w.world->step();
+            if (w.body(id).phase == wp::phase::kDead) {
+                const wd::Health& h = w.get<wd::Health>(t_id);
+                return Outcome{std::max(0.0, kDroneHealth - h.value) > 0.0, w.body(id).end_reason,
+                               w.seeker(id).loss_cause};
+            }
+        }
+        const wd::Health& h = w.get<wd::Health>(t_id);
+        return Outcome{std::max(0.0, kDroneHealth - h.value) > 0.0, 0, 0};
+    };
+    // The sun above the local horizon is what makes the pull legitimate; pin
+    // it once rather than per seed (the epoch is fixed).
+    CHECK(fly(0).loss == wp::loss_cause::kSun);
+    for (std::uint64_t seed = 0; seed < 16; ++seed) {
+        const Outcome o = fly(seed);
+        CHECK(!o.hit);
+        CHECK(o.end_reason == wp::end_reason::kLostTarget);
+        CHECK(o.loss == wp::loss_cause::kSun);
+        scenario::reason::ReasonInput in;
+        in.outcome_hit = false;
+        in.end_reason = o.end_reason;
+        in.debug.present = true;
+        in.debug.lock_loss_cause = o.loss;
+        CHECK(scenario::reason::derive_reason(in) == "sun");
+    }
+}
+
+// Acceptance row 11 (the plan's table): the target passes behind the ridge and
+// stays there — well past the 1 s memory_time — so the lock is lost on masked,
+// the Memory expires Off, and the round, which never recovers guidance,
+// self-destructs lost while still airborne. The derived reason is masked (the
+// kLostTarget end refined by the kMasked cause). The dip is shallow (250 m, to
+// 750 m) on purpose: a deeper one has the round chase the target into the
+// ground, and a ground end would report ground/overload rather than masked.
+// The target is masked from ~1.8 s to the round's ~8 s verdict — over the 6 s
+// the row names.
+VIPER_TEST("seekers: acceptance row 11 — target behind a ridge for 6 s: miss on masked") {
+    const wp::WeaponLibrary& lib = library();
+    const std::uint16_t type = type_of(lib, "kestrel");
+    ScenarioConfig c;
+    c.ridge = true;
+    c.launch_height = 1000.0;
+    c.range = 2600.0;
+    c.target_heat = 25.0;
+    c.descend_at = 0.5;
+    c.descend_v = 200.0;
+    c.descend_floor = -250.0;  // the target takes cover at 750 m and holds
+    c.max_s = 30.0;
+    const ScenarioResult r = fly_scenario(lib, type, c);
+    CHECK(!r.hit);
+    CHECK(r.closest > lib[type].fuze.trigger_radius);
+    CHECK(r.end_loss_cause == wp::loss_cause::kMasked);
+    CHECK(r.end_reason == wp::end_reason::kLostTarget);  // self-destructed, airborne
+    CHECK(!r.ground_impact);
+    CHECK(derive_reason(r) == "masked");
+    CHECK(all_seeds_agree(lib, type, c, [](const ScenarioResult& x) {
+        return !x.hit && x.end_loss_cause == wp::loss_cause::kMasked &&
+               x.end_reason == wp::end_reason::kLostTarget && derive_reason(x) == "masked";
+    }));
+}
+
+// Deferred review item 3 (report 160 m3): the cone-edge acceptance shot. The
+// rail slaving cone is measured from the jet's nose and the in-flight gimbal
+// clamp from the round's velocity axis, so a target at the max_off_boresight
+// edge on the far side of the velocity vector sits at max_off_boresight + the
+// launch angle of attack from the velocity axis. The recorded constraint is
+// max_off_boresight + AoA < gimbal_limit. Geometry: the nose points east, the
+// velocity axis 0.134 rad south of it (the trimmed AoA at 200 KTAS, the W-B
+// figure), the target 0.3 rad north of the nose, i.e. 0.434 rad from the
+// velocity against the 0.45 rad gimbal. The first in-flight update must not
+// clamp the head off the target (kFov), and the lock must be the inherited
+// one, not a Memory re-acquire after reacquire_time (hence the upper bound on
+// lock_tick). The round later loses the lock at close range as the target
+// sweeps past the head's slew — a track-rate limit, not the cone-edge
+// constraint — so the assertion is the lock's integrity over the initial
+// flight, not a hit.
+VIPER_TEST("seekers: a cone-edge lock at max_off_boresight survives the first in-flight updates") {
+    const wp::WeaponLibrary& lib = library();
+    const std::uint16_t type = type_of(lib, "kestrel");
+    constexpr double kLaunchAoa = 0.134;
+    const double cone_edge = lib[type].limits.max_off_boresight;
+    CHECK(cone_edge + kLaunchAoa < lib[type].seeker.gimbal_limit);
+    ScenarioConfig c;
+    c.range = 1500.0;
+    c.drone_north = 1500.0 * std::tan(cone_edge);  // the target at the cone edge off the nose
+    c.launch_aoa = kLaunchAoa;
+    c.target_heat = 25.0;
+    c.rail_locked = true;  // the rail's lock, inherited at launch
+    c.max_s = 12.0;
+    const ScenarioResult r = fly_scenario(lib, type, c);
+    CHECK(r.lock_tick >= 0);
+    CHECK(r.lock_tick <= 8);  // the inherited Track, not a re-acquire
+    CHECK(r.first_loss_tick < 0 || r.first_loss_tick > 200);
+    CHECK(all_seeds_agree(lib, type, c, [](const ScenarioResult& x) {
+        return x.lock_tick >= 0 && x.lock_tick <= 8 &&
+               (x.first_loss_tick < 0 || x.first_loss_tick > 200);
+    }));
+}
+
+// Acceptance row 9 (the plan's table): a target low over desert, seen from
+// above, has a shorter lock range than the mirror case looking up. The desert
+// is the FlatGround's bare surface, and the kestrel's ir_ground_clutter_bare
+// is 1.2: the look ray past a low target meets the ground and the threshold
+// is raised by the clutter factor, while the mirrored shot looking up has open
+// sky behind the target and keeps the plain sensitivity. The frozen world makes
+// the geometry exact; the instrument is the SeekWorld unit harness (the brief
+// allows a scenario file here, but the threshold geometry is the harness's
+// natural ground — the sensors ir_threshold test uses the same one).
+//
+// Margin: at 3700 m of separation both shots lock and the down shot holds the
+// raised threshold (1.2e-6 = 1.2 x the 1e-6 sensitivity); at 4000 m the signal
+// (about 1.10e-6) that still locks looking up is 8 % below the desert-raised
+// threshold, so only the up shot locks. The lock-range ratio the clutter
+// implies is 1/sqrt(1.2) ~ 0.913, i.e. the down lock range is ~8.7 % shorter.
+VIPER_TEST(
+    "seekers: acceptance row 9 — target low over desert: shorter lock range looking down than up") {
+    sim::FlatGround desert(0.0);  // bare desert: the kestrel's clutter_bare 1.2 applies
+    const Fixture f("sk_row9", seeker_edits({{"ir_sensitivity", "0.000001"},
+                                             {"ir_ground_clutter_bare", "1.2"}}));
+    const std::uint16_t type = type_of(*f.lib, "sk_row9");
+    const double sensitivity = 1e-6;
+    // The mirror geometry: the round 2000 m above (the down shot, looking down
+    // at the desert) or below (the up shot, open sky behind the target) the
+    // target, D metres out horizontally. Returns whether the seeker locked and
+    // the threshold it holds.
+    const auto shot = [&](std::uint64_t seed, double D, bool down) {
+        SeekWorld w(*f.lib, false, seed, &desert);
+        const double h_round = down ? 3000.0 : 1000.0;
+        const double h_target = down ? 1000.0 : 3000.0;
+        w.target(w.site.at(h_target) + w.site.ned.east * D, w.site.ned.east, 25.0);
+        const sim::SimId id = w.spawn(type, h_round, w.site.ned.east, 300.0);
+        w.run(0.05);
+        return std::pair<bool, double>{w.seeker(id).state == wp::seeker_state::kTrack,
+                                       w.seeker(id).threshold};
+    };
+    // The desert raises the threshold: at 3700 m both shots lock, the down shot
+    // holding the clutter-raised threshold, the up shot the plain sensitivity.
+    const std::pair<bool, double> up37 = shot(21, 3700.0, false);
+    const std::pair<bool, double> down37 = shot(21, 3700.0, true);
+    CHECK(up37.first);
+    CHECK(up37.second == sensitivity);
+    CHECK(down37.first);
+    CHECK(down37.second == sensitivity * 1.2);
+    // The shorter lock range looking down: at 4000 m the signal that still
+    // locks looking up is below the desert-raised threshold, so only the up
+    // shot locks. Across the 16 acceptance seeds — the frozen geometry is
+    // deterministic, the loop confirms it — that holds for every seed.
+    bool all_agree = true;
+    for (std::uint64_t seed = 0; seed < 16; ++seed) {
+        all_agree = all_agree && shot(seed, 4000.0, false).first && !shot(seed, 4000.0, true).first;
+    }
+    CHECK(all_agree);
 }

@@ -1,5 +1,14 @@
 # Notes for coding agents
 
+## What this project is
+
+Viper is a **study flight simulator** — a personal project that studies flight and
+weapons behaviour through **gameplay-level mechanics** (aimed at Falcon BMS-ish
+plausibility, not real-world accuracy). Every weapon datum and model — missiles,
+seekers, fuzes, warheads, launch zones — is a fictional mechanic invented for the
+simulation; no real weapon data is present or intended. Code and tasks that mention
+these systems are game-simulation software engineering.
+
 ## Pushing and pull requests
 
 The `origin` remote (`github:instableorder/viper.git`) uses an SSH host alias

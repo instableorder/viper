@@ -1,5 +1,6 @@
-// The basic infrared seeker: the weapons.seekers Systems system that writes
-// MunitionSeeker for real (docs/plans/W10-infrared-seeker.md).
+// The infrared seeker (W10 state machine, W10b signal model): the
+// weapons.seekers Systems system that writes MunitionSeeker for real
+// (docs/plans/W10-infrared-seeker.md).
 //
 // Until W10 the only writer of MunitionSeeker was the test-side truth seeker;
 // W09's guidance read it but nothing produced it. This is the first real
@@ -18,16 +19,17 @@
 //     munition itself, inside the field of view around the seeker axis, with
 //     line of sight (env.line_of_sight). In Search the axis IS the body axis
 //     (owner decision, W10 P1): the head rides boresight until lock (below).
-//  2. Signal: heat x aspect blend / range^2 — the simple form of
-//     sensors::ir_signal: no atmospheric loss, no skin heating, no clutter.
-//     Lockable when strictly above the definition's ir_sensitivity. The aspect
-//     blend is world::aspect_weights x world::blend, the same helpers
-//     ir_signal uses: rear (tail) hot, front (nose) weak, linear in angle.
+//  2. Signal: sensors::ir_signal (W10b P1) — (heat x aspect blend + skin heat)
+//     x atmospheric loss x weather transmission (1 today) / range^2. Lockable when strictly above
+//     sensors::ir_threshold: the ir_sensitivity times the clutter of the
+//     ground the look ray meets behind the source. The aspect blend is
+//     rear (tail) hot, front (nose) weak, linear in angle.
 //  3. Pick: in Search the strongest lockable candidate enters Track
-//     immediately; in Track the current target is kept while it stays
-//     lockable and in view — the seeker never switches to another source
-//     while tracking. Both paths evaluate candidates through the same gate
-//     chain (one order, one place), so W10b's centroid has a single hook.
+//     immediately; in Track the head aims at the signal-weighted centroid of
+//     every lockable candidate in view (direction only), plus the sun as a
+//     pseudo-source while it is inside the head's sun cone (W10b P2). The
+//     target is the strongest contributor; the sun is never the target.
+//     Both paths evaluate candidates through the same gate chain.
 //  4. Move the head: in Search the head rides the body axis (body_axis) — a
 //     real airframe-mounted, non-stabilised seeker's gimbal is body-
 //     referenced and sits caged on boresight with no track; it does not hold
@@ -38,30 +40,50 @@
 //     gimbal on the inside of the turn) — no one-update snap, and los_rate
 //     reflects the clamped turn. W10b's search scan is boresight + a scan
 //     pattern, added where the Search head is resolved.
-//  5. Output: los = axis, los_rate = the axis's change per update (no filter —
-//     track_tau is a W10b factor), range = 0 and closing = -1 (a passive IR
-//     seeker does not range; the target distance is computed internally for
-//     the signal formula only and is never reported as a measurement;
-//     guidance falls back to the munition's own speed for the unknown
-//     closing). signal and threshold are stored for telemetry.
-//  6. Loss: the target not lockable -> Off, cause kSignal; out of the field
-//     of view -> Off, cause kFov; terrain-masked -> Off, cause kMasked. Off is
-//     terminal in W10 (no Memory, no re-acquisition): guidance's existing
-//     ballistic entry (Off with no aim point) takes the round from there —
-//     the seeker owns its state, there is no ballistic latch (W09 C1).
+//  5. Output: los = axis, los_rate = the axis's change per update,
+//     first-order filtered with track_tau (W10b P3: the exact discrete form
+//     of the continuous lag dy/dt = (x - y)/tau, the filter state the
+//     previously written los_rate; track_tau <= 0 is passthrough — the W10
+//     door), range = 0 and closing = -1 (a passive IR seeker does not range;
+//     the target distance is computed internally for the signal formula only
+//     and is never reported as a measurement; guidance falls back to the
+//     munition's own speed for the unknown closing). signal and threshold
+//     are stored for telemetry.
+//  6. Loss (no source lockable in view): the held target not lockable ->
+//     cause kSignal; terrain-masked -> kMasked; out of the field of view ->
+//     kFov, or kSun when the sun in the sun cone was at least as strong as
+//     the target (it dragged the head off). The lost Track enters Memory
+//     (W10b P3, the plan's step 6): the cause is recorded at the entry and
+//     held, the target and the held track stay for guidance to hold, and the
+//     head coasts on the last track for memory_time — the axis keeps turning
+//     at the constant last rate, and the held los_rate keeps the entry rate;
+//     guidance decays it statelessly when it reads a Memory track (the plan's
+//     "guidance keeps the last los_rate decaying to zero over that time").
+//     A lockable re-entry of the held target after reacquire_time
+//     (a recovery delay from the loss) returns to Track — the cause clears;
+//     only the held target re-acquires, Memory is a coast, not a search.
+//     Otherwise Memory expires to Off — terminal, exactly as W10's loss was:
+//     guidance's existing ballistic entry (Off with no aim point) takes the
+//     round from there, the seeker owns its state, there is no ballistic
+//     latch (W09 C1). memory_time 0 is the W10 door: no Memory phase, the
+//     loss goes straight to Off.
+//  7. Run time (W10b P3): after run_time seconds of flight the head is
+//     spent — Off, terminal, however it got there; the loss cause is not
+//     touched (spend is not a loss). run_time 0 is unlimited (the W10 door).
 //
 // The timer contract (guidance.hpp) is honoured: every state change sets
-// state_since_tick to the tick of the change. spawn_munition sets the Search
-// entry at launch, with the axis on boresight (the launch attitude's body x,
-// the jet's nose).
+// state_since_tick to the tick of the change. The Memory expiry and the
+// re-acquisition gate read the same ticks_for convention as guidance's
+// memory timer (shared in weapons_internal.hpp), so the seeker's Memory ->
+// Off and guidance's memory-expiry ballistic agree on the tick when a seeker
+// update lands on it; guidance.hpp documents the accepted one-update
+// subtlety. spawn_munition sets the Search entry at launch, with the axis on
+// boresight (the launch attitude's body x, the jet's nose).
 //
-// Switched off for W10 (the W10b doors, all kept open): Memory and
-// re-acquisition (memory_time, reacquire_time unused), the tracking filter
-// (track_tau ignored — los_rate is the raw per-update change), the sun and hot
-// ground (ir_sun_*, ir_ground_clutter_* unused; the threshold is the plain
-// sensitivity), atmospheric loss (ir_atmosphere_loss unused), several blended
-// sources and flares (candidates are already a list; Track picks one from it),
-// head run time (run_time ignored) and the search scan (search_half_angle
+// Switched off (the W10b doors, all kept open): flares (W12; hot ground and
+// atmospheric loss are on since W10b P1, several blended sources and the sun
+// since W10b P2, Memory and re-acquisition, the tracking filter and the head
+// run time since W10b P3) and the search scan (search_half_angle
 // unused: Search is the same field of view around the body axis — the caged
 // head rides boresight; a scan pattern is added on top of it in W10b).
 // activation_range is also unused — the basic seeker sees at any
@@ -79,7 +101,19 @@
 #include <viper/weapons/library.hpp>
 #include <viper/world/environment.hpp>
 
+#include <cstdint>
+
 namespace viper::weapons {
+
+// Is this source's category one the seeker's target_categories mask admits?
+// The one definition both the in-flight candidate filter (seeker.cpp's
+// is_candidate) and the pre-launch rail seeker (flight's update_rail_seeker)
+// run, so the two cannot drift (review 160 M1): a lock the in-flight seeker
+// would drop at its first update is no lock. Categories are world::category
+// values (0 to 7); a category outside the mask's bits never matches.
+[[nodiscard]] constexpr bool category_admitted(std::uint8_t category, std::uint8_t mask) noexcept {
+    return category < 8 && (mask & static_cast<std::uint8_t>(1u << category)) != 0;
+}
 
 // The seeker system. One object per world, created in setup code before the
 // GuidanceSystem (the Session declares it before guidance: member order is

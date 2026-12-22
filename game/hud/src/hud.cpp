@@ -261,6 +261,19 @@ Frame build(const Input& in, const Field& field) {
     text(L, {field.az_min + 0.8, -10.4}, std::format("{:.2f}", r.mach), kTextHeight, 0.0);
     text(L, {field.az_min + 0.8, -11.6}, std::format("AOA {:.1f}", r.alpha), kTextHeight, 0.0);
 
+    // --- seeker lock cue (W10b P4b): upper right, mirroring the g readout ---
+    // A boxed "LOCK" while the rail seeker holds a lock (JetView::
+    // seeker_locked, the authority — never signal > threshold). An
+    // annunciator, not a target symbol: the HUD carries the lock state,
+    // not the head's direction, so there is no target angle to draw at.
+    if (in.seeker_locked) {
+        const std::string lock{"LOCK"};
+        const double w = text_width(lock, kTextHeight) + 0.4;
+        const double az1 = field.az_max - 0.8;
+        box(L, az1 - w, 2.0 - 0.6, az1, 2.0 + 0.6);
+        text(L, {az1 - 0.2, 2.0 - kTextHeight * 0.5}, lock, kTextHeight, 1.0);
+    }
+
     // --- gear down: AoA bracket left of the FPM --------------------------------------------
     // Fixed in body elevation: the FPM sits at -alpha, so it is centred in the
     // bracket at 13 deg AoA, at the top at 11 (fast) and the bottom at 15 (slow).

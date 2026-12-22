@@ -81,13 +81,15 @@ struct ReasonInput {
 //                     component's lock-loss cause when the component is
 //                     present: the seeker's recorded kFov reads as fov (the
 //                     target left the seeker's view), its kMasked as masked
-//                     (terrain broke the line of sight). kSignal refines
-//                     nothing — it does not say which weakness lost the lock
-//                     (range, aspect, a decoy, a notch), and naming one
-//                     would be a guess — and kNone (or no component) leaves
-//                     the raw name. The refinement refines the lost-target
-//                     end only: a round that lost lock and then hit the
-//                     ground is reported as ground, the end that ended it.
+//                     (terrain broke the line of sight), its kSun as sun (the
+//                     sun's pull dragged the head off; W10b P6). kSignal
+//                     refines nothing — it does not say which weakness lost
+//                     the lock (range, aspect, a decoy, a notch), and naming
+//                     one would be a guess — and kNone (or no component)
+//                     leaves the raw name. The refinement refines the
+//                     lost-target end only: a round that lost lock and then
+//                     hit the ground is reported as ground, the end that
+//                     ended it.
 //       dud           the kDud end, as itself.
 //       steps         the kSteps end, as itself.
 //  4. overload    W08 P4: the component present and its saturated-g tick
@@ -130,16 +132,19 @@ inline std::string derive_reason(const ReasonInput& in) {
     switch (in.end_reason) {
         case weapons::end_reason::kLostTarget:
             // W08 P4: the lost-target end, refined by the seeker's recorded
-            // loss cause when the debug component has one. kFov and kMasked
-            // name the cause; kSignal and kNone (and an absent component)
-            // leave the raw name — kSignal does not say which weakness lost
-            // the lock, and the derivation never guesses.
+            // loss cause when the debug component has one. kFov, kMasked and
+            // (W10b P6) kSun name the cause; kSignal and kNone (and an absent
+            // component) leave the raw name — kSignal does not say which
+            // weakness lost the lock, and the derivation never guesses.
             if (in.debug.present) {
                 if (in.debug.lock_loss_cause == weapons::loss_cause::kFov) {
                     return "fov";
                 }
                 if (in.debug.lock_loss_cause == weapons::loss_cause::kMasked) {
                     return "masked";
+                }
+                if (in.debug.lock_loss_cause == weapons::loss_cause::kSun) {
+                    return "sun";
                 }
             }
             return "lost_target";

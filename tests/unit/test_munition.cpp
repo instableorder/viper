@@ -1034,6 +1034,55 @@ VIPER_TEST("munition system: spawn velocity per launch kind, along the body axes
     CHECK(threw);
 }
 
+// W10b P4 (review 160 m5, decision 4): the Track inheritance needs a target,
+// and a degenerate inherited axis falls back to the boresight. Direct
+// spawn_munition cases — nothing else exercises these two branches, and the
+// && at munition_system.cpp:274 plus the kMinSeekerAxis test are what they
+// pin.
+VIPER_TEST("munition system: the rail-seeker inheritance needs a target and a real axis") {
+    MunWorld w(library());
+    const std::uint16_t type = type_of(library(), "kestrel");
+
+    // A: seeker_locked with no valid target. The Track is on a target, and
+    // there is none to name, so the round launches in Search — changing the
+    // && to a || would spawn a Track on nothing (and the inherited signal and
+    // threshold would not ride along).
+    wp::LaunchState ls;
+    ls.ecef = w.site.at(1000.0);
+    ls.attitude = w.site.attitude(w.site.ned.east);
+    ls.velocity = w.site.ned.east * 100.0;
+    ls.launcher = sim::SimId{77};
+    ls.seeker_locked = true;
+    ls.seeker_axis = w.site.ned.east;  // a real axis: the target is what is missing
+    ls.seeker_signal = 5.0;
+    ls.seeker_threshold = 1.0;
+    const sim::Entity a = wp::spawn_munition(*w.world, library(), type, ls);
+    const wp::MunitionSeeker& sa = w.world->ecs().get<wp::MunitionSeeker>(a);
+    CHECK(sa.state == wp::seeker_state::kSearch);
+    CHECK(!sa.target.valid());
+    CHECK(!sa.intended.valid());                     // only a valid target is recorded as intended
+    CHECK(sa.signal == 0.0 && sa.threshold == 0.0);  // the Search init, not the inheritance
+
+    // B: a valid target with a degenerate (zero) axis. The Track launches on
+    // the target and the axis falls back to the boresight — dropping the
+    // kMinSeekerAxis branch would normalise a zero vector (0 * (1/0) is NaN).
+    const sim::Entity tgt = w.world->ecs().create<wd::Kinematics, wd::Signature>();
+    const sim::SimId tid = w.world->ecs().sim_id(tgt);
+    wp::LaunchState ls2 = ls;
+    ls2.target = tid;
+    ls2.seeker_axis = sim::Vec3{};
+    const sim::Entity b = wp::spawn_munition(*w.world, library(), type, ls2);
+    const wp::MunitionSeeker& sb = w.world->ecs().get<wp::MunitionSeeker>(b);
+    const sim::Vec3 boresight = sim::rotate(ls2.attitude, {1.0, 0.0, 0.0});
+    CHECK(sb.state == wp::seeker_state::kTrack);
+    CHECK(sb.target == tid);
+    CHECK(sb.intended == tid);
+    CHECK(sim::norm(sb.axis - boresight) < 1e-12);
+    CHECK(sim::norm(sb.los - boresight) < 1e-12);
+    CHECK(sb.signal == 5.0 && sb.threshold == 1.0);
+    CHECK(sb.range == 0.0 && sb.closing == -1.0);
+}
+
 VIPER_TEST(
     "munition system: the attitude follows the velocity, belly down, through a vertical climb") {
     MunWorld w(library());

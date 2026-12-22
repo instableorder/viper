@@ -10,7 +10,6 @@
 #include <viper/weapons/guidance.hpp>
 
 #include <cmath>
-#include <limits>
 
 namespace viper::weapons {
 namespace {
@@ -27,37 +26,6 @@ constexpr double kMinLos = 1e-9;  // los norm, for the unit los
 // admits is finite and clamped downstream in step_body — but it is named, so
 // the two floors cannot be confused for each other.
 constexpr double kMinRange = 1e-9;  // range, in metres, for the range division
-
-// One convention for both loss timers (review warning 7): a duration in
-// seconds to whole ticks, and floored at zero. The memory timer used a
-// plain float->uint64 cast, which is undefined for a negative value (the
-// loader only checks finite, so a bad CSV reaches here) and truncated where
-// the self-destruct timer compared sim::seconds(elapsed) >= limit, so the
-// same number could give the two timers answers a tick apart. Both now
-// compare whole ticks the same way; a zero or negative duration is zero
-// ticks, "at once".
-//
-// Two further guards (W09 P2, review minor): the product is rounded to the
-// nearest tick rather than floored, so a duration the CSV author wrote
-// (0.29 s) becomes the tick count they meant (116) instead of the floor of
-// its binary product (0.29 * 400 is 115.999... -> 115); and a duration too
-// large to cast is saturated rather than cast, because the loader checks
-// only finite and the cast of a double >= 2^64 to uint64 is undefined. The
-// cap sits a little below 2^64 so the +0.5 of the rounding cannot cross it;
-// anything that high is "effectively never" either way.
-std::uint64_t ticks_for(double seconds) noexcept {
-    if (!(seconds > 0.0)) {
-        return 0;
-    }
-    const double ticks = seconds * static_cast<double>(sim::kBaseRateHz);
-    if (!(ticks < 1.8e19)) {  // 1.8e19 < 2^64 (1.8446...e19); saturate above it
-        return std::numeric_limits<std::uint64_t>::max();
-    }
-    // Round to the nearest tick. The floor is stated explicitly rather than
-    // left as a bare (uint64)(ticks + 0.5) cast, which clang-tidy's
-    // incorrect-roundings check flags; std::floor is exact (DR-02).
-    return static_cast<std::uint64_t>(std::floor(ticks + 0.5));
-}
 
 // The gravity-compensation term, shared by the ProNav, midcourse and
 // fixed-point laws so all three honour the flag identically (review warning
@@ -77,6 +45,21 @@ sim::Vec3 gravity_comp_accel(const Guidance& guidance, const sim::Vec3& velocity
     const sim::Vec3 g_perp = grav - velocity * (sim::dot(grav, velocity) / (speed * speed));
     return g_perp * -1.0;  // cancel the perpendicular gravity component
 }
+
+// The Memory coast's los_rate decay (plan step 6: "guidance keeps the last
+// los_rate decaying to zero over that time"; review M1(a), the plan-literal
+// fix): the seeker's head coasts at the constant last rate and keeps the
+// entry rate in the component, so the decay lives here, on the read — a
+// Memory track's los_rate is scaled by exp(-kMemorySettle * elapsed /
+// memory_time), elapsed from the Memory entry (state_since_tick). Closed
+// form, no per-update compounding: every Physics read computes the same
+// decayed value however often the seeker updates (the seeker runs at 100 Hz,
+// guidance at 400). kMemorySettle = 3: e^-3 of the entry rate is left at
+// memory_time, "decayed to zero" for guidance's purposes; the ballistic
+// entry cuts the rest. Home: this file's anonymous namespace — after M1(a)
+// the seeker no longer decays, so guidance is the only consumer; the tests
+// pin the value 3.0 from the plan's reading.
+constexpr double kMemorySettle = 3.0;
 
 }  // namespace
 
@@ -360,9 +343,13 @@ void GuidanceSystem::step(sim::World& world) {
 
             // Phase machine. Ballistic entry, per the plan: the seeker in
             // Memory past memory_time, or Off with no aim point. Spawn gives
-            // every guided round a seeker in Search (owner decision, W09), so
-            // a round whose seeker never acquires never goes ballistic; the
-            // null guard stays for a world built without spawn_munition.
+            // every guided round a seeker in Search (owner decision, W09): a
+            // round whose seeker never acquires stays in Search — and with
+            // run_time 0 (unlimited) never goes ballistic — but with
+            // run_time > 0 the Search head is spent Off at the run time
+            // (KESTREL: spent at 40 s, self-destruct at 45 s) and goes
+            // ballistic there (W10b P3). The null guard stays for a world
+            // built without spawn_munition.
             // The has_aim sentinel (settled, W09 P2): the aim point is a
             // support-provided or fixed coordinate near the target, and in ECEF
             // the target sits at the surface (norm about the Earth radius,
@@ -442,6 +429,34 @@ void GuidanceSystem::step(sim::World& world) {
             }
             const bool tracking = sk != nullptr && (sk->state == seeker_state::kTrack ||
                                                     sk->state == seeker_state::kMemory);
+            // The track the law reads (review M1(a)): the held component, with
+            // the Memory decay applied on the read — the seeker coasts the head
+            // at the constant last rate and keeps the entry rate in the
+            // component, so guidance scales a Memory track's los_rate by
+            // exp(-kMemorySettle * elapsed / memory_time), elapsed from the
+            // Memory entry (state_since_tick). Closed form: every Physics read
+            // computes the same decayed value, no per-update compounding. The
+            // ballistic entry above already took a Memory past memory_time, so
+            // memory_time > 0 whenever a law runs on a Memory track; the guard
+            // keeps the division total for a hand-built state.
+            MunitionSeeker held{};
+            const MunitionSeeker* track = nullptr;
+            if (tracking) {
+                held = *sk;
+                if (sk->state == seeker_state::kMemory) {
+                    const double memory_time = def.seeker.memory_time;
+                    if (memory_time > 0.0) {
+                        const std::uint64_t since =
+                            static_cast<std::uint64_t>(sk->state_since_tick);
+                        const std::uint64_t elapsed_ticks = now > since ? now - since : 0;
+                        const double elapsed =
+                            static_cast<double>(elapsed_ticks) * sim::kTickSeconds;
+                        held.los_rate =
+                            held.los_rate * core::dm::exp(-kMemorySettle * elapsed / memory_time);
+                    }
+                }
+                track = &held;
+            }
             const Guidance& gd = def.guidance;
             const sim::Vec3 down = env_.down(b.s.ecef);
             sim::Vec3 cmd{};
@@ -452,13 +467,13 @@ void GuidanceSystem::step(sim::World& world) {
                     // Terminal only: a ProNav round with no track holds.
                     run = tracking;
                     if (run) {
-                        cmd = pronav_accel(gd, *sk, b.s.velocity, down);
+                        cmd = pronav_accel(gd, *track, b.s.velocity, down);
                     }
                     break;
                 case GuidanceKind::MidcourseThenProNav:
                     run = true;
                     if (tracking) {
-                        cmd = pronav_accel(gd, *sk, b.s.velocity, down);  // Terminal
+                        cmd = pronav_accel(gd, *track, b.s.velocity, down);  // Terminal
                     } else {
                         midcourse_mode = true;
                         // The drift direction is drawn at spawn (owner decision,
@@ -504,7 +519,7 @@ void GuidanceSystem::step(sim::World& world) {
                     // ramped lift limit (step_body clamps to it anyway).
                     run = tracking;
                     if (run) {
-                        cmd = laser_home_accel(gd, *sk, b.s.velocity, down,
+                        cmd = laser_home_accel(gd, *track, b.s.velocity, down,
                                                b.s.g_available * fm::kG0);
                     }
                     break;

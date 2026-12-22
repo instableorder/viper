@@ -1,0 +1,6 @@
+# cl_max.csv: usable lift coefficient of wasp. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+mach,value,unit,page,status,basis
+0,1.8,,,tuning,invented for Viper: a little less usable lift than the kestrel's 2
+1.2,1.4,,,tuning,invented for Viper
+4,0.9,,,tuning,invented for Viper: the kestrel's 1 at a smaller scale

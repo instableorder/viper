@@ -75,6 +75,10 @@ CockpitInput cockpit_input(const flight::JetView& v) noexcept {
     in.on_ground = v.data.weight_on_wheels;
     in.gear = static_cast<float>(v.gear);
     in.speed_brake = v.speed_brake;
+    // The lock tone reads the authority field, never signal > threshold:
+    // the blended signal and threshold can cross without a real lock change
+    // (flight.hpp, JetView).
+    in.seeker_locked = v.seeker_locked;
     return in;
 }
 
@@ -236,6 +240,9 @@ void CockpitSound::control(const CockpitInput& in) noexcept {
     target_[gRunway] =
         in.on_ground ? db_to_gain(t.runway_db) * std::min(gs / 70.0F, 1.5F) * kRunwayNorm : 0.0F;
     target_[gMotor] = gear_moving_ * db_to_gain(t.gear_motor_db) * kMotorNorm;
+    // The lock tone's level is its tuning; the gating (the lock edge) is the
+    // SeekerTone's envelope, not this target.
+    target_[gSeeker] = db_to_gain(t.seeker_lock_db) * kToneNorm;
 
     // Filters whose corners follow the state.
     const double roar_hz = static_cast<double>(lerp(t.roar_idle_hz, t.roar_mil_hz, n)) *
@@ -288,12 +295,14 @@ void CockpitSound::render(float* out, std::size_t frames) noexcept {
     (void)input_.read(sim_in_);
     (void)bench_.read(bench_in_);
     const bool bench = bench_on_.load(std::memory_order_relaxed);
+    // The input this block's sound reads (members: stable references).
+    const CockpitInput& active = bench ? bench_in_ : sim_in_;
 
     std::size_t done = 0;
     while (done < frames) {
         const std::size_t n = std::min(kBlock, frames - done);
         const bool was_first = first_;
-        control(bench ? bench_in_ : sim_in_);
+        control(active);
         if (was_first) {
             for (std::size_t g = 0; g < gCount; ++g) {
                 sm_[g].reset(target_[g]);
@@ -325,6 +334,12 @@ void CockpitSound::render(float* out, std::size_t frames) noexcept {
             const float mech = lightoff_.next(kSampleRate) + nose_thump_.next(kSampleRate) +
                                main_thump_.next(kSampleRate) + clunk_.next(kSampleRate);
             const float motor = g[gMotor] * gear_motor_bp_.process(rng_.white());
+            // The lock tone (W10b P4b): the SeekerTone piece, mono like the
+            // other tones — one step per frame, not one per channel, or the
+            // oscillator would run at twice the frequency — gated by the rail
+            // seeker's Track.
+            const float seeker = g[gSeeker] * seeker_tone_.next(active.seeker_locked,
+                                                                t_.seeker_lock_hz, kSampleRate);
             const float buff_noise = rng_.white();
             const float flick = 1.0F + t_.ab_flicker * std::clamp(flicker_ * 3.0F, -1.0F, 1.0F);
 
@@ -343,15 +358,24 @@ void CockpitSound::render(float* out, std::size_t frames) noexcept {
                 l[kEcs] = g[gEcs] * ecs_hp_[c].process(pink);
                 l[kRunway] = g[gRunway] * runway_lp_[c].process(brown);
                 l[kGear] = mech + motor;
+                l[kSeeker] = seeker;
                 float x = 0.0F;
                 for (std::size_t k = 0; k < kLayerCount; ++k) {
-                    x += l[k];
+                    // The lock tone is not part of the external mix: a
+                    // headset-injected avionics tone is generated inside the
+                    // helmet, so the shell's attenuation does not apply to it
+                    // (review 163 M1). It is added after the helmet filters
+                    // below; here it only feeds its meter.
+                    if (k != kSeeker) {
+                        x += l[k];
+                    }
                     if (c == 0) {
                         energy_[k] += l[k] * l[k];
                     }
                 }
                 x = sub_hp_[c].process(x);
-                out[(done + i) * 2 + c] += helmet_high_[c].process(helmet_mid_[c].process(x));
+                out[(done + i) * 2 + c] +=
+                    helmet_high_[c].process(helmet_mid_[c].process(x)) + seeker;
             }
             if (++meter_count_ == 2400) {  // 50 ms windows
                 for (std::size_t k = 0; k < kLayerCount; ++k) {

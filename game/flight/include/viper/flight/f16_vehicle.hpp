@@ -73,6 +73,12 @@ public:
     void arm(sim::World& world, const weapons::WeaponLibrary& library, sim::EventBuffer* events,
              std::span<const StoreWeapon> replace);
 
+    // The pre-launch (rail) seeker state (W10b P4): the selected station's
+    // seeker, a derived runtime cache (stores_control.hpp) recomputed every
+    // step and at every release. Flight::view() copies the display fields
+    // into JetView; release() gates on locked.
+    [[nodiscard]] const RailSeeker& rail_seeker() const noexcept { return rail_seeker_; }
+
 private:
     struct Tunings;
 
@@ -92,6 +98,16 @@ private:
     void press_release(sim::World& world, bool pressed, std::uint32_t count);
     // The Physics-tick part of a ripple: the next store when it is due.
     void step_ripple(sim::World& world);
+    // Recompute rail_seeker_ from the jet's state and the jet's Designation
+    // (W10b P4, stores_control.hpp): alive when the selected station is armed
+    // and carries a weapon that must see its target before launch; the axis
+    // slaves to the designation within max_off_boresight; with no valid
+    // designation inside that cone the head self-acquires the strongest
+    // lockable source in it (W10b P4b); locked when the target's signal is
+    // strictly above the threshold. Refreshed on the Systems-due ticks (after
+    // the publish), on snapshot restore, and at the top of release(), so the
+    // gate and the cockpit read the same fresh state.
+    void update_rail_seeker(const sim::World& world);
 
     std::unique_ptr<fm::F16> jet_;
     // The jet's Health went dead on an earlier step (W11): the one-shot log
@@ -102,6 +118,9 @@ private:
     const weapons::WeaponLibrary* library_ = nullptr;
     sim::EventBuffer* events_ = nullptr;
     std::array<std::optional<std::uint16_t>, fm::kStoreKinds> weapon_of_store_{};
+    // The selected station's pre-launch seeker state (W10b P4): runtime cache,
+    // not saved state (see stores_control.hpp).
+    RailSeeker rail_seeker_;
     world::Environment& env_;
     std::unique_ptr<Tunings> tunings_;
 };

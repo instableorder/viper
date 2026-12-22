@@ -1,13 +1,16 @@
-// The basic infrared seeker system: the plan's six steps per munition in
-// flight, at 100 Hz. See seeker.hpp.
+// The infrared seeker system (W10's state machine, W10b's signal model): the
+// plan's seven steps per munition in flight, at 100 Hz (W10b P3 adds the
+// Memory clock, the track_tau filter and the run time). See seeker.hpp.
+#include "weapons_internal.hpp"
+
 #include <viper/core/dmath.hpp>
 #include <viper/core/profile.hpp>
+#include <viper/sensors/infrared.hpp>
 #include <viper/sim/tick.hpp>
 #include <viper/weapons/body.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/weapons/seeker.hpp>
-#include <viper/world/aspect.hpp>
 #include <viper/world/components.hpp>
 
 #include <algorithm>
@@ -28,48 +31,55 @@ constexpr double kMinLos = 1e-9;
 constexpr double kMinRange = 1e-6;  // m: below this there is no direction
 
 // A source the seeker may see, snapshotted at the start of the step. The
-// Signature is copied (not pointed at): the snapshot is taken before any
-// munition is processed, and copying keeps it valid for the whole step
-// whatever the ECS does with its chunks afterwards.
+// Signature and Kinematics are copied (not pointed at): the snapshot is taken
+// before any munition is processed, and copying keeps it valid for the whole
+// step whatever the ECS does with its chunks afterwards. The full Kinematics
+// is carried, not just the pose: sensors::ir_signal and sensors::look take
+// the source's Kinematics. The velocity is carried for the later W10b parts;
+// ir_signal currently reads only the position and attitude.
 struct Candidate {
     sim::Entity entity{};
     sim::SimId id{};
-    sim::Vec3 pos{};
-    sim::Quat attitude{};
+    world::Kinematics kin{};
     world::Signature sig{};
 };
 
-// The basic IR signal (plan step 2): heat x aspect blend / range^2, the simple
-// form of sensors::ir_signal — no atmospheric loss, no skin heating, no
-// clutter. The aspect blend is the same world::aspect_weights x world::blend
-// ir_signal uses (rear hot, front weak, linear in angle), so the tail aspect
-// locks further than the nose aspect as the plan's acceptance table wants.
-// The 1 m floor keeps the 1/r^2 division finite, as ir_signal's does; the
-// real range still sets the direction. Pure.
-double basic_ir_signal(double range, const sim::Vec3& dir, const sim::Quat& attitude,
-                       const world::Signature& sig) noexcept {
-    const auto w = world::aspect_weights(dir, attitude);
-    const double emitted = sig.heat * world::blend(sig.heat_aspect, w);
-    const double r = std::max(range, 1.0);
-    return emitted / (r * r);
+// The candidate-list filter shared by the Memory re-acquisition scan and the
+// main candidate pass (review m4, one definition so the two cannot drift):
+// not the munition itself (it sits at the munition's own position, range 0,
+// degenerate, and is excluded by entity anyway), not the launcher, and the
+// category inside the target_categories mask — the shared category_admitted
+// (seeker.hpp), which the pre-launch rail seeker runs too (review 160 M1).
+bool is_candidate(const Candidate& c, sim::Entity self, sim::Entity launcher, std::uint8_t mask) {
+    if (c.entity == self) {
+        return false;
+    }
+    if (!launcher.is_null() && c.entity == launcher) {
+        return false;
+    }
+    return category_admitted(c.sig.category, mask);
 }
 
 // Which gate a candidate fails, or kOk when it is lockable. The gates live
 // in one place (the review's W7: Search and Track used to run them inline,
 // in two orders); `evaluate_candidate`'s `want_cause` picks the order:
 //
-//   Track (want_cause true): the recorded loss-cause order — co-located
+//   Loss-cause order (want_cause true): the recorded order — co-located
 //   first (no direction, no signal — the closest of the loss causes), then
 //   terrain, then field of view, then lockability. The physical block is the
 //   strongest statement about a lost target, then the head pointing, then
 //   the weakness (worker report 112; review 113 M6 kept this order for
-//   Track: signal first would call a masked target "cold").
+//   the cause: signal first would call a masked target "cold"). Run once,
+//   on the held target, when a Track is lost.
 //
-//   Search (want_cause false): only kOk is observable — Search picks among
-//   the kOk candidates and never records a cause — so the cheap gates (FOV,
-//   signal) run first and the terrain raycast, the expensive one, goes last
-//   (review 115 W-A). An out-of-view or sub-threshold candidate no longer
-//   pays for a raycast; the outcomes are unchanged because LOS is pure.
+//   Per-update order (want_cause false): only kOk is observable — Search and
+//   Track both run it every update and never record a cause from it — so the
+//   cheap FOV gate runs first and the signal (whose line of sight is the
+//   terrain raycast, the expensive part) only for a candidate in view (review
+//   115 W-A). An out-of-view candidate pays for no raycast; a masked one has
+//   signal 0, so the lockability gate drops it: the outcomes are unchanged,
+//   LOS is pure. Costs: one raycast per in-view candidate (inside ir_signal)
+//   plus the threshold's 1-25 for a lockable one.
 namespace gate {
 inline constexpr std::uint8_t kOk = 0;
 inline constexpr std::uint8_t kFov = 1;
@@ -80,23 +90,31 @@ inline constexpr std::uint8_t kSignal = 3;
 // One candidate's evaluation against the seeker head: the shared gate chain
 // both Search and Track run (the W10b door: Track picks from the evaluated
 // candidates, a centroid sums over them). Pure — everything is computed from
-// the snapshot, no live ECS reads. The category mask, the launcher and the
-// munition itself are candidate-list filters applied before this (Search's
-// loop); Track does not re-check them — it never switches. `dir` and
-// `signal` are meaningful only on kOk.
+// the snapshot, no live ECS reads. The candidate-list filter (is_candidate:
+// the munition itself, the launcher, the category mask) is applied before
+// this, by both the Memory re-acquisition scan and the main candidate pass.
+// `dir` and `signal` are meaningful only on kOk.
 struct Evaluation {
     // Named `result`, not `gate`: the member and the `namespace gate` that
     // holds the values share the name otherwise (review 115 m6).
     std::uint8_t result = gate::kOk;
     sim::Vec3 dir{};      // unit, munition -> candidate
     double signal = 0.0;  // the candidate's IR signal at its real range
+    // The signal it needed: the sensitivity, times the clutter of the ground
+    // behind it (sensors::ir_threshold). Set once the gate chain reaches the
+    // lockability test; until then (or for a candidate that fails an earlier
+    // gate) it is the plain sensitivity, which is also what the telemetry
+    // reports for a head with nothing in view.
+    double threshold = 0.0;
 };
 
-Evaluation evaluate_candidate(const Candidate& c, const sim::Vec3& origin, const sim::Vec3& head,
-                              double fov, double sensitivity, const world::Environment& env,
-                              bool want_cause) noexcept {
+Evaluation evaluate_candidate(const Candidate& c, const world::Kinematics& sensor,
+                              const sim::Vec3& head, double fov, const sensors::IrParams& ir,
+                              const world::Environment& env, bool want_cause) {
     Evaluation ev{};
-    const sim::Vec3 rel = c.pos - origin;
+    ev.threshold = ir.sensitivity;
+    const sim::Vec3& origin = sensor.ecef;
+    const sim::Vec3 rel = c.kin.ecef - origin;
     const double range = sim::norm(rel);
     if (!(range > kMinRange)) {
         ev.result = gate::kSignal;  // co-located: no direction, no signal
@@ -106,11 +124,30 @@ Evaluation evaluate_candidate(const Candidate& c, const sim::Vec3& origin, const
     double ccos = sim::dot(head, ev.dir);
     ccos = ccos < -1.0 ? -1.0 : (ccos > 1.0 ? 1.0 : ccos);
     const bool in_fov = core::dm::acos(ccos) <= fov;
-    ev.signal = basic_ir_signal(range, ev.dir, c.attitude, c.sig);
-    const bool lockable = ev.signal > sensitivity;
+    // Lockability: W02's full signal (atmospheric loss and skin heating on
+    // top of the heat x aspect blend / range^2: rear hot, front weak, so the
+    // tail aspect locks further than the nose aspect) against the threshold
+    // the ground behind the source sets (W10b: looking down at hot ground
+    // raises it). The signal holds a line-of-sight raycast and the threshold
+    // a ground ray (ground_hit: 1 + 24 line-of-sight calls), so both are
+    // taken only when a gate needs them (after the FOV gate), the threshold
+    // only for a source that has a signal at all — a masked or silent one
+    // (the signal is zero without line of sight) cannot lock against any
+    // threshold.
+    const auto lockable = [&]() {
+        ev.signal = sensors::ir_signal(env, ir, sensor, c.kin, c.sig);
+        if (!(ev.signal > 0.0)) {
+            return false;
+        }
+        // sensor -> source along the real range; the look is the ray ir_threshold
+        // extends past the source to find what lies behind it.
+        const sensors::Look l = sensors::look(sensor, head, c.kin);
+        ev.threshold = sensors::ir_threshold(env, ir, origin, l);
+        return ev.signal > ev.threshold;
+    };
     if (want_cause) {
-        // Track: the recorded cause order — terrain, then FOV, then signal.
-        if (!env.line_of_sight(origin, c.pos)) {
+        // Loss-cause order — terrain, then FOV, then signal.
+        if (!env.line_of_sight(origin, c.kin.ecef)) {
             ev.result = gate::kMasked;
             return ev;
         }
@@ -118,27 +155,46 @@ Evaluation evaluate_candidate(const Candidate& c, const sim::Vec3& origin, const
             ev.result = gate::kFov;
             return ev;
         }
-        if (!lockable) {
-            ev.result = gate::kSignal;  // not lockable: strictly above the sensitivity
+        if (!lockable()) {
+            ev.result = gate::kSignal;  // not lockable: strictly above the threshold
             return ev;
         }
         return ev;
     }
-    // Search: only kOk is observable, so the cheap gates run first and the
-    // raycast last (review 115 W-A) — identical outcomes, LOS is pure.
+    // Per-update order: only kOk is observable, so the FOV gate runs first and the
+    // signal (with its raycast) after it (review 115 W-A). A masked source has
+    // signal 0 and fails lockable(), so no separate terrain gate is needed —
+    // identical outcomes, LOS is pure.
     if (!in_fov) {
         ev.result = gate::kFov;
         return ev;
     }
-    if (!lockable) {
+    if (!lockable()) {
         ev.result = gate::kSignal;
         return ev;
     }
-    if (!env.line_of_sight(origin, c.pos)) {
-        ev.result = gate::kMasked;
-        return ev;
-    }
     return ev;
+}
+
+// The sun's pull on a head looking along `head` from `origin`: ir_sun's cone
+// test, then the sun must be visible from the munition — above the local
+// horizon and not behind terrain (a ray of kSunRay along the sun direction),
+// like every real source (ir_signal returns 0 without line of sight). Zero
+// when it does not pull; otherwise the strength, with `dir` the sun's
+// direction. The visibility checks run only when the cone test passes.
+constexpr double kSunRay = 1e5;  // m: how far the terrain ray looks for a ridge
+
+double sun_pull(const world::Environment& env, const sim::World& world, const sensors::IrParams& ir,
+                const sim::Vec3& head, const sim::Vec3& origin, sim::Vec3& dir) {
+    const double strength = sensors::ir_sun(env, world, ir, head);
+    if (!(strength > 0.0)) {
+        return 0.0;
+    }
+    dir = env.sun_direction(world);
+    if (!(sim::dot(dir, env.down(origin)) < 0.0)) {
+        return 0.0;  // below the horizon
+    }
+    return env.line_of_sight(origin, origin + dir * kSunRay) ? strength : 0.0;
 }
 
 // The unit vector `cur` rotated toward the unit vector `want` by at most
@@ -197,17 +253,33 @@ sim::Vec3 clamp_gimbal(const sim::Vec3& axis, const sim::Vec3& body, double gimb
     return body * core::dm::cos(gimbal) + perp * core::dm::sin(gimbal);
 }
 
-// The terminal loss (plan step 6, W10): Off for good, the cause recorded, the
-// timer contract honoured (the Off entry starts guidance's ballistic clock —
-// the W09 C1 resolution: the seeker owns its state, guidance's existing
+// The terminal Off: Off for good, the cause recorded, the timer contract
+// honoured (the Off entry starts guidance's ballistic clock — the W09 C1
+// resolution: the seeker owns its state, guidance's existing
 // Off-with-no-aim-point entry handles the round from here). The target is
 // cleared: the seeker tracks nothing now. The held los, los_rate, axis and
-// signal stay as they were (telemetry; the round is ballistic anyway).
+// signal stay as they were (telemetry; the round is ballistic anyway). Two
+// callers (W10b P3): the loss of a Track with memory_time 0 (the W10 door —
+// no Memory phase), and the Memory expiry, which passes the cause the Memory
+// entry recorded (the loss's own reason, held to the end of the flight).
 void lose(MunitionSeeker& sk, std::uint8_t cause, sim::Tick now) noexcept {
     sk.state = seeker_state::kOff;
     sk.loss_cause = cause;
     sk.state_since_tick = static_cast<std::uint32_t>(now);
     sk.target = sim::SimId{};
+}
+
+// The Memory entry (plan step 6, W10b P3): a lost Track is not gone for good
+// — the seeker coasts on the last track for memory_time, trying to
+// re-acquire. The cause is recorded now (this is where the seeker knows why
+// the track was lost) and held to the terminal Off or cleared on a
+// re-acquired Track; the target and the whole held track (los, los_rate,
+// axis, signal, threshold) stay for guidance to hold and for the
+// re-acquisition check. The timer contract: the tick of the change.
+void enter_memory(MunitionSeeker& sk, std::uint8_t cause, sim::Tick now) noexcept {
+    sk.state = seeker_state::kMemory;
+    sk.loss_cause = cause;
+    sk.state_since_tick = static_cast<std::uint32_t>(now);
 }
 
 // The Search update with nothing lockable in view: the head rides the body
@@ -227,13 +299,161 @@ void hold_search(MunitionSeeker& sk, const sim::Vec3& head, double sensitivity) 
     sk.threshold = sensitivity;
 }
 
-// One munition's seeker update: the plan's six steps. `candidates` is the
+// The munition as ir_signal's sensor: only the position is read there, the
+// velocity rides along for sensors::look (W10b P1 part b). The attitude is
+// left identity — the head's direction is the `head` axis, not the body.
+world::Kinematics sensor_kinematics(const MunitionBody& b) {
+    world::Kinematics sensor{};
+    sensor.ecef = b.s.ecef;
+    sensor.velocity = b.s.velocity;
+    return sensor;
+}
+
+// The Memory update (plan step 6, W10b P3), with `head` the resolved axis
+// (the held one, like Track) and `body`/`body_norm` for the gimbal clamp.
+// Returns false when the seeker re-acquired and the update should fall
+// through to the ordinary Track path in step_one; true when the update is
+// done here.
+//
+// Three outcomes, in this order:
+//
+//   Re-acquisition: the held target is lockable again in view and the
+//   re-acquisition gate has opened — reacquire_time has elapsed since the
+//   Memory entry. That is the plan's "Track again after reacquire_time",
+//   read as a recovery delay from the loss (the head needs that long to
+//   recover before it can lock a source again): a dwell from re-entry would
+//   need a re-entry timestamp the component does not carry, and adding one
+//   is a new `MunitionSeeker` field and a `kVersion` bump — which this phase
+//   excludes (no new fields, no renumbering) — so a delay measured from the
+//   loss is the only form the existing `state_since_tick` can hold. The gate also
+//   closes at the Memory expiry (elapsed <= ticks_for(memory_time), review
+//   m1): without the upper bound a Memory whose expiry tick is not a seeker
+//   tick — a memory_time that is not a multiple of the seeker rate, or a
+//   hand-built state_since_tick off the 100 Hz grid — re-acquires up to 3
+//   ticks after guidance has already gone ballistic on the expired Memory,
+//   and a hand-carried Memory on a weapon with memory_time 0 (no Memory
+//   phase in the live system: the loss goes straight to Off) re-acquires at
+//   all. The expiry-tick boundary itself still re-acquires: the check runs
+//   before the expiry and both sides are inclusive. The state
+//   returns to Track here — the cause clears with the entry (kNone while a
+//   track is held) — and the update falls through to the Track path: the
+//   head re-slews onto the target and the track re-enters the centroid Track
+//   like any other (P2). Checked before the expiry, so a target re-entering
+//   on the expiry tick beats guidance's ballistic entry — the timer
+//   contract's sanctioned winner (guidance.hpp). Only the held target
+//   re-acquires: Memory is a coast on the last track, not a search, so a
+//   different source in view does not pull the head off the prediction.
+//   The held target is evaluated through the same gate chain and the same
+//   candidate-list filters as the main pass, so an entity the filters drop
+//   (the launcher, a changed category) or a destroyed one never re-acquires.
+//
+//   Expiry: memory_time has elapsed with no re-acquisition — Off, terminal,
+//   exactly as a loss with memory_time 0 would be (lose with the held cause).
+//   Guidance's memory timer reads the same ticks_for convention (shared in
+//   weapons_internal.hpp), so the two agree on the expiry tick when a seeker
+//   update lands on it; one landing later lets guidance see the expired
+//   Memory for up to 4 Physics ticks — the timer contract's known subtlety,
+//   accepted, not fought.
+//
+//   Hold: neither yet — the axis keeps turning at the CONSTANT last rate
+//   (plan step 6: "the axis keeps turning at the last rate for memory_time",
+//   review M1(a)): sk.los_rate keeps the entry rate, untouched, and the axis
+//   turns by it each update. The decay of guidance's authority over the coast
+//   is not the seeker's: guidance applies it statelessly when it reads a
+//   Memory track's los_rate (exp(-kMemorySettle * elapsed / memory_time),
+//   guidance.cpp). The accepted cost of that reading: the saved los_rate is
+//   no longer the value guidance uses during Memory — telemetry shows the
+//   undecayed entry rate. The rotation is about the los_rate direction
+//   (square to the axis — the Track output writes it so, the noise rides in
+//   the los-perpendicular plane, and the rotation preserves it — so the axis
+//   turns at exactly |los_rate| per second), clamped to the gimbal like
+//   Track's turn (the clamp can only reduce the turn). No track noise is
+//   drawn: there is no new track to perturb, and the munition's stream must
+//   not advance on a coast. The last track's los, signal, threshold, range
+//   and closing stay as they were (held for guidance and telemetry).
+bool update_memory(const sim::World& world, const world::Environment& env, sim::Entity e,
+                   const MunitionBody& b, MunitionSeeker& sk, const WeaponDefinition& def,
+                   const std::vector<Candidate>& candidates, sim::Tick now, double dt,
+                   const sim::Vec3& head, const sim::Vec3& body, double body_norm) {
+    const world::Kinematics sensor = sensor_kinematics(b);
+    const sim::Ecs& ecs = world.ecs();
+    const sim::Entity launcher = b.launcher.valid() ? ecs.find(b.launcher) : sim::Entity{};
+    const std::uint8_t mask = def.seeker.target_categories;
+    const Candidate* held = nullptr;
+    for (const Candidate& c : candidates) {
+        if (!is_candidate(c, e, launcher, mask)) {
+            continue;
+        }
+        if (c.id == sk.target) {
+            held = &c;
+            break;
+        }
+    }
+    const std::uint64_t since = static_cast<std::uint64_t>(sk.state_since_tick);
+    const std::uint64_t elapsed = now > since ? now - since : 0;
+    // The gate opens at reacquire_time and closes at the Memory expiry
+    // (review m1): the re-acquisition window is the Memory itself, not the
+    // half-open ray the lower bound alone would give.
+    if (held != nullptr && elapsed >= ticks_for(def.seeker.reacquire_time) &&
+        elapsed <= ticks_for(def.seeker.memory_time)) {
+        const Evaluation ev = evaluate_candidate(*held, sensor, head, def.seeker.field_of_view,
+                                                 def.seeker.ir, env, /*want_cause=*/false);
+        if (ev.result == gate::kOk) {
+            sk.state = seeker_state::kTrack;
+            sk.state_since_tick = static_cast<std::uint32_t>(now);
+            sk.loss_cause = loss_cause::kNone;
+            return false;  // fall through to the Track path
+        }
+    }
+    if (elapsed >= ticks_for(def.seeker.memory_time)) {
+        lose(sk, sk.loss_cause, now);  // the cause the Memory entry recorded
+        return true;
+    }
+    // Hold: the axis keeps turning at the constant last rate (plan step 6);
+    // sk.los_rate keeps the entry rate — the decay of guidance's authority
+    // over the coast lives in guidance's read (guidance.cpp, kMemorySettle),
+    // not here (review M1(a)).
+    const double rate = sim::norm(sk.los_rate);
+    sim::Vec3 axis = head;
+    if (rate > kMinLos) {
+        const sim::Vec3 move = sim::cross(sk.los_rate, axis);
+        const double mn = sim::norm(move);
+        if (mn > kMinLos) {
+            axis = rotate_toward(axis, move * (1.0 / mn), rate * dt);
+            if (body_norm > kMinLos) {
+                axis = clamp_gimbal(axis, body, def.seeker.gimbal_limit);
+            }
+        }
+    }
+    sk.axis = axis;
+    sk.los = axis;
+    return true;
+}
+
+// One munition's seeker update: the plan's seven steps. `candidates` is the
 // step's snapshot of every entity with Signature and Kinematics, in the ECS's
 // deterministic storage order.
-void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, MunitionBody& b,
-              MunitionSeeker& sk, const WeaponDefinition& def,
+void step_one(const sim::World& world, const world::Environment& env, sim::Entity e,
+              MunitionBody& b, MunitionSeeker& sk, const WeaponDefinition& def,
               const std::vector<Candidate>& candidates, sim::Tick now, double dt) {
-    const sim::Vec3 origin = b.s.ecef;
+    const sim::Ecs& ecs = world.ecs();
+    // Plan step 7 (W10b P3): the head is spent after run_time seconds of
+    // flight — Off, terminal, however it got there (Search, Track or Memory).
+    // run_time 0 is unlimited (the W10 door), and the loss cause is not
+    // touched: spend is not a loss — the target may still be right there —
+    // and a Memory entry's cause stays for the end of the flight. The age is
+    // the dynamics' (MunitionBody::s.age); a world without dynamics never
+    // advances it, so the check is inert there.
+    if (def.seeker.run_time > 0.0 && b.s.age >= def.seeker.run_time &&
+        sk.state != seeker_state::kOff) {
+        sk.state = seeker_state::kOff;
+        sk.state_since_tick = static_cast<std::uint32_t>(now);
+        sk.target = sim::SimId{};
+        sk.dwell_target = {};  // leaving Search ends the dwell
+        sk.dwell_since_tick = 0;
+        return;
+    }
+    const world::Kinematics sensor = sensor_kinematics(b);
     // The body axis: the Search head (owner decision, W10 P1, below) and the
     // gimbal limit's reference (W05). Zero when the round has no velocity, in
     // which case there is no body axis to measure from and the clamp is
@@ -243,7 +463,8 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
     const sim::Vec3 body = body_norm > kMinLos ? raw_body * (1.0 / body_norm) : sim::Vec3{};
 
     // A hand-built Track with no valid target demotes to Search here (the
-    // system itself never leaves Track except to Off); otherwise guidance
+    // system itself only leaves a valid Track through a loss — to Memory or,
+    // with no memory time, straight to Off); otherwise guidance
     // would run ProNav on the held los of a track that does not exist. The
     // timer contract: the demotion is a state change. It happens before the
     // head is resolved, so the demoted update already holds where Search
@@ -261,10 +482,11 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
     // attack). W10b's search scan is boresight + a scan pattern, added here.
     // At acquisition the axis slews from boresight onto the target within
     // track_rate_limit and the gimbal clamp below, with no one-update snap.
-    // In Track it is the held axis, normalised; a zero axis means "never set"
-    // (a MunitionSeeker built by hand, or a spawn older than W10) and falls
-    // back to the body axis. With no body axis either (at rest), there is
-    // nowhere to point: skip the update.
+    // In Track and in Memory it is the held axis, normalised (the Memory
+    // coast turns it further, at the decaying last rate); a zero axis means
+    // "never set" (a MunitionSeeker built by hand, or a spawn older than W10)
+    // and falls back to the body axis. With no body axis either (at rest),
+    // there is nowhere to point: skip the update.
     //
     // W-B (owner ruling, W10 P1): `body_axis()` is the *flight path* — the
     // velocity direction, offset by angle of attack only while turning — so
@@ -301,134 +523,228 @@ void step_one(sim::Ecs& ecs, const world::Environment& env, sim::Entity e, Munit
     const double sensitivity = def.seeker.ir.sensitivity;
     const sim::Entity launcher = b.launcher.valid() ? ecs.find(b.launcher) : sim::Entity{};
 
-    // Plan step 3, Track: keep the current target while it stays lockable and
-    // in view; never switch to another source while tracking. The target is
-    // looked up in the step's candidate list (the snapshot the Search loop
-    // walks): an entity the list does not hold — gone, or without
-    // Signature/Kinematics — has no signal to hold, and kSignal is the
-    // closest of the three causes. The gates are the shared evaluate in its
-    // Track order — the recorded loss-cause order (see evaluate_candidate).
-    bool keep = false;
-    sim::Vec3 want{};     // unit, munition -> target
-    double signal = 0.0;  // the target's signal, for telemetry
-    if (sk.state == seeker_state::kTrack && sk.target.valid()) {
-        const Candidate* tc = nullptr;
-        for (std::size_t i = 0; i < candidates.size(); ++i) {
-            if (candidates[i].id == sk.target) {
-                tc = &candidates[i];
-                break;
-            }
-        }
-        if (tc == nullptr) {
-            lose(sk, loss_cause::kSignal, now);
-            return;
-        }
-        const Evaluation ev =
-            evaluate_candidate(*tc, origin, head, fov, sensitivity, env, /*want_cause=*/true);
-        if (ev.result == gate::kFov) {
-            lose(sk, loss_cause::kFov, now);
-            return;
-        }
-        if (ev.result == gate::kMasked) {
-            lose(sk, loss_cause::kMasked, now);
-            return;
-        }
-        if (ev.result != gate::kOk) {  // co-located, or not lockable (kOk cannot reach here)
-            lose(sk, loss_cause::kSignal, now);
-            return;
-        }
-        want = ev.dir;
-        signal = ev.signal;
-        keep = true;
+    // Memory (plan step 6, W10b P3): the coasting update, before the
+    // candidate pass — see update_memory for the three outcomes. A
+    // re-acquisition leaves the state in Track and falls through to the
+    // ordinary Track path below; expiry and hold finish the update here.
+    if (sk.state == seeker_state::kMemory &&
+        update_memory(world, env, e, b, sk, def, candidates, now, dt, head, body, body_norm)) {
+        return;
     }
 
-    if (!keep) {
-        // Plan step 3, Search: the strongest lockable candidate, inside the
-        // field of view around the head, with line of sight. Ties keep the
-        // first in the ECS's storage order (strict >), so the pick is
-        // deterministic. The category mask, the launcher and the munition
-        // itself are excluded here (plan step 1); the self is at the munition's
-        // own position (range 0, degenerate) and excluded by entity anyway.
-        // The four gates are the shared evaluate, in the Search order: the
-        // cheap gates first, the terrain raycast last (review 115 W-A).
-        bool found = false;
-        double best_signal = 0.0;
-        std::size_t best = 0;
-        for (std::size_t i = 0; i < candidates.size(); ++i) {
-            const Candidate& c = candidates[i];
-            if (c.entity == e) {
-                continue;  // the munition itself
-            }
-            if (!launcher.is_null() && c.entity == launcher) {
-                continue;  // the launcher
-            }
-            // The category mask (KESTREL: Air only). A category outside the
-            // mask's bits never matches.
-            if (c.sig.category >= 8 ||
-                (mask & static_cast<std::uint8_t>(1u << c.sig.category)) == 0) {
+    // Plan steps 1-3: the candidates the head can see, one pass for both
+    // states (Search and Track; a re-acquired Memory update arrives here in
+    // Track). The shared is_candidate filter excludes the munition itself,
+    // the launcher and the wrong categories (KESTREL: Air only). The gates
+    // are the shared evaluate in the Search order: FOV first, the signal and
+    // its raycast only for a candidate in view (review 115 W-A). Search takes
+    // the strongest lockable one (ties keep the first in the ECS's storage
+    // order, strict >); Track aims at the signal-weighted centroid of all of
+    // them, in the same fixed order, so both are deterministic.
+    const bool tracking = sk.state == seeker_state::kTrack;
+    bool found = false;
+    double best_signal = 0.0;
+    double best_threshold = sensitivity;
+    std::size_t best = 0;
+    sim::Vec3 best_dir{};
+    sim::Vec3 weighted{};  // sum of signal_i * dir_i
+    double total = 0.0;    // sum of signal_i: the scale of `weighted`
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        const Candidate& c = candidates[i];
+        if (!is_candidate(c, e, launcher, mask)) {
+            continue;
+        }
+        const Evaluation ev =
+            evaluate_candidate(c, sensor, head, fov, def.seeker.ir, env, /*want_cause=*/false);
+        if (ev.result != gate::kOk) {
+            continue;
+        }
+        weighted = weighted + ev.dir * ev.signal;
+        total += ev.signal;
+        if (!found || ev.signal > best_signal) {
+            found = true;
+            best_signal = ev.signal;
+            best_threshold = ev.threshold;
+            best = i;
+            best_dir = ev.dir;
+        }
+    }
+
+    if (!found) {
+        if (!tracking) {
+            hold_search(sk, head, sensitivity);
+            // No candidate is lockable: the Search dwell's streak breaks —
+            // whatever held the strongest candidate starts over when one
+            // returns (W10b P5; the !found Track path below is the loss).
+            sk.dwell_target = {};
+            sk.dwell_since_tick = 0;
+            return;
+        }
+        // Track lost: every source left the view or fell below its threshold.
+        // The cause comes from the held target in the recorded order (see
+        // evaluate_candidate), an entity the snapshot does not hold being
+        // kSignal (nothing to hold, the closest cause). One refinement: the
+        // sun's pull can drag the head off a target, so a loss
+        // that would read kFov reads kSun when the sun is inside the head's
+        // sun cone and at least as strong as the target was (the held
+        // sk.signal) — the sun dominated the centroid. Precedence: kMasked
+        // keeps its cause and kSun outranks only kFov, which it explains.
+        // That is the gate order (terrain, FOV, signal), so a target both out
+        // of view and cold reads kFov, hence kSun: kSignal keeps its cause
+        // only for a target still in view. The sun counts only when visible
+        // (sun_pull).
+        std::uint8_t cause = loss_cause::kSignal;
+        for (const Candidate& c : candidates) {
+            if (c.id != sk.target) {
                 continue;
             }
             const Evaluation ev =
-                evaluate_candidate(c, origin, head, fov, sensitivity, env, /*want_cause=*/false);
-            if (ev.result == gate::kOk && (!found || ev.signal > best_signal)) {
-                found = true;
-                best_signal = ev.signal;
-                best = i;
-            }
+                evaluate_candidate(c, sensor, head, fov, def.seeker.ir, env, /*want_cause=*/true);
+            if (ev.result == gate::kMasked) {
+                cause = loss_cause::kMasked;
+            } else if (ev.result == gate::kFov) {
+                sim::Vec3 sun_dir{};
+                const double sun = sun_pull(env, world, def.seeker.ir, head, sensor.ecef, sun_dir);
+                cause = sun > 0.0 && sun >= sk.signal ? loss_cause::kSun : loss_cause::kFov;
+            }  // co-located or not lockable: kSignal (kOk only for a target the
+               // candidate filters dropped: also kSignal)
+            break;
         }
-        if (!found) {
+        // Plan step 6 (W10b P3): the lost Track is not gone for good — it
+        // enters Memory: the head coasts on the last track for memory_time,
+        // guidance keeps the held los_rate (decaying to zero over that time)
+        // and the target is held for the re-acquisition check. The cause is
+        // recorded at the entry — this is where the seeker knows why the
+        // track was lost — and held to the terminal Off or cleared on a
+        // re-acquired Track. memory_time 0 is the W10 door: no Memory phase,
+        // the loss goes straight to Off as W10 did.
+        if (ticks_for(def.seeker.memory_time) == 0) {
+            lose(sk, cause, now);
+        } else {
+            enter_memory(sk, cause, now);
+        }
+        return;
+    }
+
+    // Search aims at the strongest lockable candidate (best_dir) and the sun
+    // is not applied here: it is a Track-only pseudo-source (review 154 n4),
+    // so a head in Search rides the body axis, never dragged toward the sun,
+    // and acquisition is unaffected by it. The on-rail tone's "a head staring
+    // at the sun should not give a clean lock" is a separate concern — the
+    // rail seeker model carries no sun at all (review 160).
+    sim::Vec3 want = best_dir;
+    if (tracking) {
+        // The sun is a pseudo-source (plan step 1): it pulls the centroid but
+        // is no entity, so it never becomes the target.
+        sim::Vec3 sun_dir{};
+        const double sun = sun_pull(env, world, def.seeker.ir, head, sensor.ecef, sun_dir);
+        if (sun > 0.0) {
+            weighted = weighted + sun_dir * sun;
+            total += sun;
+        }
+        // The norm floor is relative to the weights: wn / total in [0, 1] is
+        // how coherent the sources are, so only real cancellation falls back.
+        const double wn = sim::norm(weighted);
+        if (wn > kMinLos * total) {
+            want = weighted * (1.0 / wn);
+        }
+    }
+    const Candidate& tc = candidates[best];
+    const double signal = best_signal;  // the strongest source's, for telemetry
+    const double threshold = best_threshold;
+    if (!tracking) {
+        // Search -> Track (plan step 2, W10b P5): the strongest candidate must
+        // stay strongest for lock_time before the seeker enters Track. The
+        // dwell holds on the candidate's identity, not on a direction: a
+        // different source becoming strongest restarts the streak here, and no
+        // lockable candidate at all breaks it (the !found path above). A
+        // source flickering at the edge of the view or below its threshold
+        // therefore never accumulates dwell time. lock_time 0 is the W10 door:
+        // ticks_for(0) is 0, so the first update with a candidate enters Track
+        // at once, exactly as W10 did — and the dwell fields are written and
+        // cleared within the same update, leaving no trace in the state hash.
+        // This "must stay strongest" policy is the plan-literal rule, kept by
+        // owner decision (DR-72); the hold-on-identity alternative (latch the
+        // first dwelled target, break it only if it is lost) is deferred as an
+        // edge case — see docs/plans/L00-later.md.
+        if (sk.dwell_target != tc.id) {
+            sk.dwell_target = tc.id;  // a different source is strongest: restart
+            sk.dwell_since_tick = static_cast<std::uint32_t>(now);
+        }
+        const std::uint64_t since = static_cast<std::uint64_t>(sk.dwell_since_tick);
+        const std::uint64_t elapsed = now > since ? now - since : 0;
+        if (elapsed >= ticks_for(def.seeker.lock_time)) {
+            // The dwell held. The timer contract: the tick of the change. The
+            // loss cause clears with the entry: it is kNone while the seeker
+            // holds a track (guidance.hpp); the Memory -> Track re-acquisition
+            // clears it at its own entry (update_memory).
+            sk.state = seeker_state::kTrack;
+            sk.state_since_tick = static_cast<std::uint32_t>(now);
+            sk.loss_cause = loss_cause::kNone;
+            sk.dwell_target = {};  // the dwell ends with the entry
+            sk.dwell_since_tick = 0;
+        } else {
+            // Not yet: the seeker stays in Search — the head rides the body
+            // axis like any Search update, and nothing is written as a track
+            // (the dwell fields above are the only change).
             hold_search(sk, head, sensitivity);
             return;
         }
-        const Candidate& c = candidates[best];
-        const sim::Vec3 rel = c.pos - origin;
-        const double range = sim::norm(rel);
-        want = rel * (1.0 / range);
-        signal = best_signal;
-        // Search -> Track, immediately (plan step 3). The timer contract: the
-        // tick of the change. The loss cause clears with the entry: it is
-        // kNone while the seeker holds a track (guidance.hpp), and W10b's
-        // Memory -> Track re-acquisition must clear it there too.
-        sk.state = seeker_state::kTrack;
-        sk.state_since_tick = static_cast<std::uint32_t>(now);
-        sk.loss_cause = loss_cause::kNone;
-        sk.target = c.id;
     }
+    sk.target = tc.id;  // the strongest contributor
 
-    // Plan step 4: turn the axis toward the target at no more than
-    // track_rate_limit (rad/s scaled by the 100 Hz dt); stop at gimbal_limit
-    // from the body axis.
+    // Plan step 4: turn the axis toward the centroid (the strongest source in the Search->Track
+    // update) at no more than track_rate_limit (rad/s scaled by the 100 Hz dt); stop at
+    // gimbal_limit from the body axis.
     sim::Vec3 axis = rotate_toward(head, want, def.seeker.track_rate_limit * dt);
     if (body_norm > kMinLos) {
         axis = clamp_gimbal(axis, body, def.seeker.gimbal_limit);
     }
 
     // Plan step 5: the output. los_rate is the axis's actual change per
-    // update — after the gimbal clamp, which can only reduce the turn — with
-    // no filter (track_tau is a W10b factor). A passive IR seeker does not
-    // range: range 0, closing -1 (unknown); the target distance was used for
-    // the signal formula only and is never reported as a measurement.
+    // update — after the gimbal clamp, which can only reduce the turn —
+    // first-order filtered with track_tau (W10b P3): the exact discrete form
+    // of the continuous lag dy/dt = (x - y) / tau, y += (x - y) * (1 -
+    // exp(-dt / tau)). The track noise rides on the filter's INPUT (review
+    // M2): the raw change plus this update's noise is the filter's x, and the
+    // filter state y is the previously written (filtered) los_rate — so the
+    // filter genuinely attenuates the noise (stationary std sigma * sqrt(
+    // alpha / (2 - alpha)) for a noise std of sigma). The P3 draft had the
+    // noise after the filter instead — an AR(1) driven by the full noise,
+    // stationary std sigma / sqrt(alpha * (2 - alpha)): more filtering meant
+    // MORE reported noise. Writing the raw change, then the noise, then the
+    // filter keeps one helper, one draw pair per update, and the stream order
+    // unchanged. track_tau <= 0 is passthrough (the W10 door): the raw change
+    // plus the noise, bit for bit. A passive IR seeker does not range: range
+    // 0, closing -1 (unknown); the target distance was used for the signal
+    // formula only and is never reported as a measurement.
     double ac = sim::dot(head, axis);
     ac = ac < -1.0 ? -1.0 : (ac > 1.0 ? 1.0 : ac);
     const double angle = core::dm::acos(ac);
-    sim::Vec3 los_rate{};
+    sim::Vec3 raw_rate{};
     if (angle > kMinLos) {
         const sim::Vec3 n = sim::cross(head, axis);
         const double nn = sim::norm(n);
         if (nn > kMinLos) {
-            los_rate = n * (angle / (dt * nn));
+            raw_rate = n * (angle / (dt * nn));
         }
     }
+    const sim::Vec3 prev = sk.los_rate;  // the filter state: the written value
     sk.axis = axis;
     sk.los = axis;
-    sk.los_rate = los_rate;
+    sk.los_rate = raw_rate;
     sk.range = 0.0;
     sk.closing = -1.0;
     sk.signal = signal;
-    sk.threshold = sensitivity;
+    sk.threshold = threshold;
     // Track noise (W09 C2): the shared helper on the track just written, from
-    // the munition's saved stream (DR-02). A no-op while track_noise is 0.
+    // the munition's saved stream (DR-02) — on the filter's input (M2). A
+    // no-op while track_noise is 0.
     apply_track_noise(def.guidance, sk, b.rng);
+    if (def.seeker.track_tau > 0.0) {
+        const double alpha = 1.0 - core::dm::exp(-dt / def.seeker.track_tau);
+        sk.los_rate = prev + (sk.los_rate - prev) * alpha;
+    }
 }
 
 }  // namespace
@@ -478,11 +794,13 @@ void SeekerSystem::step(sim::World& world) {
         if (def.seeker.kind != SeekerKind::Infrared) {
             return;
         }
-        // Off is terminal in W10 (loss for good, no Memory): nothing more
-        // to do. Memory is never entered by this model; a round that
-        // carries one (a snapshot, a manual write) is left to guidance's
-        // memory timer.
-        if (sk.state == seeker_state::kOff || sk.state == seeker_state::kMemory) {
+        // Off is terminal (a loss for good, or a spent head — W10b P3):
+        // nothing more to do. Memory munitions are processed now (W10b P3):
+        // the seeker coasts on the last track, tries to re-acquire and
+        // expires to Off on its own clock; guidance's memory timer reads the
+        // same ticks_for convention, and the timing subtlety between the two
+        // is guidance.hpp's, accepted.
+        if (sk.state == seeker_state::kOff) {
             return;
         }
         rounds.push_back(Round{e, &b, &sk, &def});
@@ -500,13 +818,12 @@ void SeekerSystem::step(sim::World& world) {
                                                             const world::Signature* sigs,
                                                             const world::Kinematics* kins) {
         for (std::uint32_t i = 0; i < n; ++i) {
-            candidates.push_back(
-                Candidate{es[i], ecs.sim_id(es[i]), kins[i].ecef, kins[i].attitude, sigs[i]});
+            candidates.push_back(Candidate{es[i], ecs.sim_id(es[i]), kins[i], sigs[i]});
         }
     });
 
     for (const Round& r : rounds) {
-        step_one(ecs, env_, r.entity, *r.body, *r.seeker, *r.def, candidates, now, dt);
+        step_one(world, env_, r.entity, *r.body, *r.seeker, *r.def, candidates, now, dt);
     }
 }
 

@@ -1,9 +1,14 @@
+#include <viper/core/dmath.hpp>
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/flight/f16_vehicle.hpp>
 #include <viper/fm/f16_flcs.hpp>
 #include <viper/fm/table.hpp>
+#include <viper/sensors/geometry.hpp>
+#include <viper/sensors/infrared.hpp>
+#include <viper/sim/tick.hpp>
 #include <viper/weapons/munition.hpp>
+#include <viper/weapons/seeker.hpp>
 #include <viper/world/components.hpp>
 
 #include <algorithm>
@@ -61,6 +66,74 @@ constexpr std::array<sim::CommandType, 5> kCommandTypes{command::kAxis, command:
 // Station sides: stations 1-4 (index 0-3) left, 6-9 right, 5 the centreline.
 constexpr int side_of(std::size_t station) noexcept {
     return station < 4 ? -1 : (station > 4 ? 1 : 0);
+}
+
+// Below this range there is no direction (the rail seeker, W10b P4): the same
+// floor the in-flight seeker's candidate evaluation uses (seeker.cpp), only
+// for the jet as the sensor. Far below any physical value; it only bites on a
+// degenerate (co-located) state, where the output is meaningless anyway.
+constexpr double kMinRailRange = 1e-6;  // m
+
+// The rail seeker's gate chain over one source, in the order both its paths
+// run them (review 163 m1, W10b P5): the category mask, the range floor, the
+// slaving cone, the IR signal (which carries the line-of-sight raycast) and
+// the threshold the ground behind the source sets. One definition, so the
+// designation path and the self-acquisition scan cannot drift — the way
+// `category_admitted` made the mask drift-proof. The ray-carrying signal and
+// its threshold are taken only for a source that passed the cheap gates
+// (category, range, cone), exactly when the two paths used to take them.
+// `dir`, `signal` and `threshold` are meaningful only on `admitted`; the
+// threshold is set only with a signal (a masked or silent source has none
+// against any threshold).
+struct RailSourceEval {
+    bool admitted = false;   // category, range floor and cone all passed
+    sim::Vec3 dir{};         // unit, jet -> source
+    double signal = 0.0;     // ir_signal at the source's real range
+    double threshold = 0.0;  // ir_threshold behind the source; with a signal only
+};
+
+RailSourceEval evaluate_rail_source(const world::Environment& env, const sim::Vec3& boresight,
+                                    const world::Kinematics& jet,
+                                    const weapons::WeaponDefinition& def,
+                                    const world::Kinematics& tk, const world::Signature& ts) {
+    RailSourceEval r{};
+    // The category the weapon's seeker admits, the in-flight candidate filter's
+    // own predicate (seeker.hpp): a hot Ground or Decoy is no candidate for an
+    // Air-only mask, and a lock the round would drop at its first update is a
+    // wasted round (review 160 M1).
+    if (!weapons::category_admitted(ts.category, def.seeker.target_categories)) {
+        return r;  // the category is not one this seeker sees
+    }
+    const sim::Vec3 rel = tk.ecef - jet.ecef;
+    const double range = sim::norm(rel);
+    if (!(range > kMinRailRange)) {
+        return r;  // co-located: no direction, no signal
+    }
+    r.dir = rel * (1.0 / range);
+    double c = sim::dot(boresight, r.dir);
+    c = c < -1.0 ? -1.0 : (c > 1.0 ? 1.0 : c);
+    // Slaving cone (review 160 m3): this cone is measured from the jet's
+    // nose, but the in-flight seeker's gimbal clamp is measured from the
+    // round's velocity axis (body_axis). A target at the far cone edge can end up outside the
+    // round's gimbal once launched — the launch angle of attack adds to the cone angle — and the
+    // first in-flight update clamps the head off it, past the field of view.
+    // Keep max_off_boresight + launch AoA < gimbal_limit. The kestrel holds
+    // it with margin (0.3 + ~0.134 at 200 KTAS < 0.45); the cone-edge
+    // acceptance shot in test_seekers.cpp launches at that AoA and pins it.
+    if (core::dm::acos(c) > def.limits.max_off_boresight) {
+        return r;  // outside the slaving cone
+    }
+    r.admitted = true;
+    r.signal = sensors::ir_signal(env, def.seeker.ir, jet, tk, ts);
+    if (!(r.signal > 0.0)) {
+        return r;  // masked or silent: no lock against any threshold
+    }
+    // The threshold the ground behind the source sets, taken as the in-flight
+    // evaluation takes it (the look is the ray ir_threshold extends past the
+    // source to find what lies behind it).
+    const sensors::Look l = sensors::look(jet, r.dir, tk);
+    r.threshold = sensors::ir_threshold(env, def.seeker.ir, jet.ecef, l);
+    return r;
 }
 
 // The station to fire after `from` released a store of `kind`: another one
@@ -252,6 +325,11 @@ void F16Vehicle::restore(sim::World& world) {
                             st.size, jet_->state_size());
         }
     });
+    // The rail-seeker cache is derived, not saved (stores_control.hpp): refresh
+    // it here so a snapshot load — which may pause the sim — does not show the
+    // pre-load lock in Flight::view() until the next step (review 160 m6).
+    // update_rail_seeker tolerates a null library (an unarmed world stays dead).
+    update_rail_seeker(world);
 }
 
 void F16Vehicle::control(sim::World& world, const sim::Command& c) {
@@ -406,7 +484,162 @@ void F16Vehicle::step_ripple(sim::World& world) {
     }
 }
 
+// The selected station's pre-launch seeker, recomputed from the jet's state
+// (W10b P4, stores_control.hpp). The jet is the carrier and the sensor, the
+// target the source. The lockability test is the in-flight
+// seeker's — sensors::ir_signal strictly above sensors::ir_threshold, the
+// threshold the ground behind the source sets — with the field-of-view gate
+// replaced by the weapon's max_off_boresight: the head only slaves inside
+// that cone, and a target outside it is not seen at all. No track noise, no
+// sun, no centroid: the pre-launch seeker holds one target on a stable
+// carrier, with no flight time for the in-flight state machine to run (see
+// stores_control.hpp).
+//
+// The target is the jet's Designation while it is valid inside the cone (the
+// plan: "axis slaved to boresight, or to the jet's `Designation` if within
+// `max_off_boresight`"). With no valid designation inside the cone the head
+// self-acquires (W10b P4b): nothing in the live game writes Designation, so
+// without the scan an infrared weapon could never lock or release. The scan
+// runs the designation path's own gates over every other entity with
+// Kinematics and Signature and slaves to the strongest lockable source; the
+// pick is named in the cache (RailSeeker::target) for the release to hand the
+// round. The rail lock has no dwell by decision: `lock_time` applies
+// in flight only. The pick is stateless on purpose — a pure function of the
+// world at the refresh tick — because any held state (a hysteresis, a dwell)
+// would live in this unsaved cache and break save/load determinism (review 166
+// C1); a Saved pick is the prerequisite for any such memory.
+void F16Vehicle::update_rail_seeker(const sim::World& world) {
+    RailSeeker rs{};  // dead until the station earns it
+    const sim::Ecs& ecs = world.ecs();
+    // What the designation pass hands the self-acquisition scan: the jet's
+    // entity (excluded from the scan) and its pose, and the weapon's
+    // definition. The pose is copied, not referenced: the scan runs after
+    // this pass. `slaved` says a valid designation inside the cone owns the
+    // head — it keeps priority over the scan, lockable or not.
+    sim::Entity jet{};
+    world::Kinematics jet_kin{};
+    const weapons::WeaponDefinition* def = nullptr;
+    bool slaved = false;
+    ecs.each<StoresControl, world::Kinematics, world::Designation>(
+        [&](sim::Entity e, const StoresControl& sc, const world::Kinematics& kin,
+            const world::Designation& des) {
+            if (sc.master_arm == 0 || sc.selected >= fm::kStations) {
+                return;  // safe, or nothing selected: the seeker is not alive
+            }
+            const std::optional<std::uint16_t>& weapon =
+                weapon_of_store_[static_cast<std::size_t>(jet_->stores().store[sc.selected])];
+            if (library_ == nullptr || !weapon) {
+                return;  // the station carries nothing launchable
+            }
+            const weapons::WeaponDefinition& d = (*library_)[*weapon];
+            if (d.seeker.kind != weapons::SeekerKind::Infrared) {
+                // Only the infrared seeker has a rail model (W10b P4). None and
+                // RadarActive need no pre-launch lock at all; the other
+                // lock-before-launch kinds (semi-active radar, anti-radiation,
+                // laser, imaging IR — W13/W16) keep the release rule's
+                // designation gate until they get one of their own (review
+                // 160 m1): running them through this infrared model would give
+                // them an IR lock (sensitivity 0 for a non-IR weapon locks any
+                // hot source) and a Track SeekerSystem::step never services.
+                return;
+            }
+            def = &d;  // the scan below reads it; set only for the IR model
+            rs.alive = true;
+            jet = e;
+            jet_kin = kin;
+            rs.threshold = def->seeker.ir.sensitivity;  // until a source has a signal
+            // The head's boresight: the jet's nose, the launch attitude's body x
+            // the munition's seeker starts on (munition.hpp).
+            const sim::Vec3 boresight = sim::rotate(jet_kin.attitude, {1.0, 0.0, 0.0});
+            rs.axis = boresight;
+            if (des.kind == world::designation::kNone || !des.target.valid()) {
+                return;  // nothing designated: the scan below may self-acquire
+            }
+            const sim::Entity t = ecs.find(des.target);
+            if (t.is_null() || !ecs.has<world::Kinematics>(t) || !ecs.has<world::Signature>(t)) {
+                return;  // the designation names nothing the seeker can see
+            }
+            const world::Kinematics& tk = ecs.get<world::Kinematics>(t);
+            const world::Signature& ts = ecs.get<world::Signature>(t);
+            // The shared gate chain (evaluate_rail_source): the category mask,
+            // the range floor and the slaving cone decide whether the
+            // designation is valid for this seeker at all; the signal and the
+            // threshold it sets decide whether the lock holds.
+            const RailSourceEval ev = evaluate_rail_source(env_, boresight, kin, d, tk, ts);
+            if (!ev.admitted) {
+                return;  // category, co-located or outside the cone: not a valid
+                         // designation for this seeker; the scan below runs
+                         // the same gates
+            }
+            slaved = true;
+            rs.target = des.target;
+            rs.axis = ev.dir;  // slaved to the designation
+            rs.signal = ev.signal;
+            if (!(rs.signal > 0.0)) {
+                return;  // masked or silent: no lock against any threshold
+            }
+            rs.threshold = ev.threshold;
+            rs.locked = rs.signal > rs.threshold;
+        });
+    // Boresight self-acquisition (W10b P4b): the head scans for a lockable
+    // source itself when no valid designation owns it. The same gates as the
+    // designation path — evaluate_rail_source, the one definition both run
+    // (review 163 m1) — over every entity with Kinematics and Signature but
+    // the launching jet. The strongest lockable source wins; a tie keeps the
+    // first in the ECS's deterministic order (strict >).
+    // No side gate, deliberately (review 163 m3): Signature::side is not
+    // consulted, so the strongest source may be a friendly. It reads as a
+    // decision, not an omission: the in-flight filter (is_candidate) has no
+    // side test either, and the design is that friendly fire is on by
+    // decision — the seeker takes the best source it sees, whatever side it
+    // is on (L00-later.md). A side-aware head, when one is ever wanted,
+    // adds its gate here.
+    // Cost note (review 160 m2's, widened): every in-cone candidate pays a
+    // signal raycast plus the threshold's ground ray, on the Systems-due
+    // ticks and at every release.
+    if (rs.alive && !slaved && def != nullptr) {
+        const sim::Vec3 boresight = sim::rotate(jet_kin.attitude, {1.0, 0.0, 0.0});
+        sim::Entity best{};
+        sim::Vec3 best_dir{};
+        double best_signal = 0.0;
+        double best_threshold = 0.0;
+        ecs.each_chunk<world::Kinematics, world::Signature>(
+            [&](std::uint32_t n, const sim::Entity* es, const world::Kinematics* kins,
+                const world::Signature* sigs) {
+                for (std::uint32_t i = 0; i < n; ++i) {
+                    if (es[i] == jet) {
+                        continue;  // the launching jet is not its own target
+                    }
+                    const RailSourceEval ev =
+                        evaluate_rail_source(env_, boresight, jet_kin, *def, kins[i], sigs[i]);
+                    if (!ev.admitted || !(ev.signal > 0.0) || !(ev.signal > ev.threshold)) {
+                        continue;  // category, cone, LOS or lockability: the
+                                   // shared chain's gates, in its order
+                    }
+                    if (ev.signal > best_signal) {  // strict: a tie keeps the first
+                        best = es[i];
+                        best_dir = ev.dir;
+                        best_signal = ev.signal;
+                        best_threshold = ev.threshold;
+                    }
+                }
+            });
+        if (!best.is_null()) {
+            rs.target = ecs.sim_id(best);
+            rs.axis = best_dir;
+            rs.signal = best_signal;
+            rs.threshold = best_threshold;
+            rs.locked = true;  // only lockable candidates became best
+        }
+    }
+    rail_seeker_ = rs;
+}
+
 bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t total) {
+    // The rail seeker (W10b P4) is refreshed first: the lock gate below reads
+    // the state the cockpit shows, never one step old — the selection may have
+    // moved since the last step (a release advanced it, a command moved it).
+    update_rail_seeker(world);
     sim::Ecs& ecs = world.ecs();
     const std::uint32_t now = static_cast<std::uint32_t>(world.tick());
     bool released = false;
@@ -447,12 +680,21 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
             if (fd.nz < kReleaseNzMin || fd.nz > kReleaseNzMax) {
                 return refuse(refusal::kLoadFactor);
             }
-            // A seeker that must see its target before it leaves (all but the
-            // active radar, which can find it after launch) needs a designated
-            // target until W10b gives the weapon a pre-launch seeker.
+            // A seeker that must see its target before it leaves needs the
+            // rail seeker in Track (W10b P4): the designated target lockable
+            // now, not merely designated. Only the infrared seeker has a rail
+            // model; the other lock-before-launch kinds (W13/W16) keep the
+            // pre-P4 gate — a designation of any kind — until they get one of
+            // their own (review 160 m1). The refresh at the top of release()
+            // makes this read the fresh state.
             const weapons::SeekerKind seeker = (*library_)[*weapon].seeker.kind;
-            if (seeker != weapons::SeekerKind::None && seeker != weapons::SeekerKind::RadarActive &&
-                des.kind == world::designation::kNone) {
+            if (seeker == weapons::SeekerKind::Infrared) {
+                if (!rail_seeker_.locked) {
+                    return refuse(refusal::kNoLock);
+                }
+            } else if (seeker != weapons::SeekerKind::None &&
+                       seeker != weapons::SeekerKind::RadarActive &&
+                       des.kind == world::designation::kNone) {
                 return refuse(refusal::kNoLock);
             }
             // 3. The store leaves; the flight model's state goes back to FmState
@@ -468,6 +710,27 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
             launch.launcher = ecs.sim_id(e);
             launch.side = sig.side;
             launch.target = des.target;
+            // The infrared lock names its own target (W10b P4b): the
+            // designation, or the boresight self-acquisition's pick when
+            // nothing is designated — the gate above admitted the lock, and
+            // the cache is fresh (this function's top refreshes it), so the
+            // pick is the target the cockpit just showed as locked. The round
+            // inherits Track on it (spawn_munition): the in-flight seeker's
+            // field of view is far narrower than the slaving cone, so a round
+            // launched without a named target would never see one that far
+            // off the nose. A non-infrared weapon keeps the designation.
+            if (seeker == weapons::SeekerKind::Infrared && rail_seeker_.locked) {
+                launch.target = rail_seeker_.target;
+            }
+            // The rail seeker's state rides along (W10b P4): the round leaves
+            // the rail in Track when the pre-launch seeker was locked (the gate
+            // above admitted it), on the same target, axis, signal and
+            // threshold; a ballistic weapon carries the dead cache, which
+            // spawns in Search.
+            launch.seeker_locked = rail_seeker_.locked;
+            launch.seeker_axis = rail_seeker_.axis;
+            launch.seeker_signal = rail_seeker_.signal;
+            launch.seeker_threshold = rail_seeker_.threshold;
             type = *weapon;
             released = true;
             // 6. On to the next station with the same store; none: stay, and
@@ -568,6 +831,16 @@ void F16Vehicle::step(sim::World& world) {
             }
             health_dead_ = dead;
         });
+    // The pre-launch seeker (W10b P4) reads this tick's published pose and the
+    // designations as they now stand. It refreshes on the Systems group's due
+    // ticks only — the same divisor the in-flight seekers run at (review 160
+    // m2): the evaluation is raycasts (ir_signal plus the threshold's ground
+    // ray), and the cockpit rate it feeds is the seeker's own 100 Hz, not the
+    // 400 Hz Physics rate. release() refreshes it again at its top, so the
+    // release gate never reads a state older than the last step.
+    if (sim::is_due(world.tick(), sim::RateGroup::Systems)) {
+        update_rail_seeker(world);
+    }
 }
 
 void F16Vehicle::collect(const sim::World& world, std::vector<sim::VehicleState>& out) const {

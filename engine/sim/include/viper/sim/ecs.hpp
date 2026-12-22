@@ -267,6 +267,16 @@ public:
         });
     }
 
+    // Read-only per-entity convenience over each_chunk: fn(Entity, const Ts&...).
+    template <Component... Ts, typename Fn>
+    void each(Fn&& fn) const {
+        each_chunk<Ts...>([&fn](std::uint32_t n, const Entity* es, const Ts*... cols) {
+            for (std::uint32_t i = 0; i < n; ++i) {
+                fn(es[i], cols[i]...);
+            }
+        });
+    }
+
     // Entities in iteration order, optionally only those with all of `mask`.
     [[nodiscard]] std::vector<Entity> entities(ComponentMask required = 0) const;
 

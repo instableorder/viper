@@ -36,6 +36,7 @@ track_rate_limit,0,rad/s,,tuning,invented for Viper
 track_tau,0,s,,tuning,invented for Viper
 memory_time,0,s,,tuning,invented for Viper
 reacquire_time,0,s,,tuning,invented for Viper
+lock_time,0,s,,tuning,invented for Viper
 activation_range,0,m,,tuning,invented for Viper
 search_half_angle,0,rad,,tuning,invented for Viper
 search_time,0,s,,tuning,invented for Viper

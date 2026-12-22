@@ -244,6 +244,19 @@ struct JetView {
     std::uint8_t selected_station = kNoStation;
     std::array<fm::Store, fm::kStations> stores{};
     std::uint8_t refusal = refusal::kNone;
+    // The pre-launch (rail) seeker (W10b P4): the selected station's seeker's
+    // state, for the lock tone and the lock symbol — signal against threshold,
+    // and locked for Track. Zero and false while the seeker is not alive (no
+    // station selected, safe, or a weapon that needs no pre-launch lock).
+    // signal and threshold blend with the others; locked snaps to the newer
+    // tick, like the stores above, and is the authority across a lock edge:
+    // the blended signal and threshold can cross without a real lock change
+    // (or mask one), so anything that must know whether the seeker holds a
+    // lock — the lock tone, the lock symbol — reads seeker_locked, never
+    // signal > threshold.
+    double seeker_signal = 0.0;
+    double seeker_threshold = 0.0;
+    bool seeker_locked = false;
     // The jet's Health is dead: a burst took its last Health (W11). The jet
     // is a wreck for now — what death does to the flight is the aircraft
     // damage plan's business (docs/plans/W11-fuze-and-damage.md, "Damage").
@@ -299,6 +312,11 @@ public:
     [[nodiscard]] JetView view(const sim::World& world) const;
     [[nodiscard]] std::vector<sim::EntityPose> entities(const sim::World& world) const;
     [[nodiscard]] const fm::F16& jet() const noexcept;
+    // The rail-seeker cache (W10b P4) lives on the jet's vehicle, beyond the
+    // three display fields JetView carries — its target and axis, which the
+    // release hands the round (W10b P4b) and tests read here. A narrow
+    // forwarder, not the whole vehicle.
+    [[nodiscard]] const RailSeeker& rail_seeker() const noexcept;
 
     // Connect the jet's stores to the weapons (W06): each store's `weapon`
     // text is resolved with library.find, and a release spawns the munition

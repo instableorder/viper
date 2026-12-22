@@ -78,7 +78,8 @@ ascending, as `data/fm` tables.
 `support_interval`, `inertial_drift`, `track_noise`, `track_noise_range`,
 `bang_bang`, `laser_dead_band`, `impact_angle_bias`, `field_of_view`,
 `gimbal_limit`, `track_rate_limit`, `track_tau`, `memory_time`,
-`reacquire_time`, `activation_range`, `search_half_angle`, `search_time`,
+`reacquire_time`, `lock_time`, `activation_range`, `search_half_angle`,
+`search_time`,
 `run_time`, `ir_sensitivity`, `ir_atmosphere_loss`,
 `ir_ground_clutter_<surface>` (surface: `unknown`, `water`, `bare`,
 `vegetation`, `urban`, `paved`, `snow`), `ir_sun_strength`,
@@ -105,6 +106,12 @@ that must still count as a reach.
 followed before launch; the head is slaved to it, so it must not exceed the
 seeker's `gimbal_limit` (the head cannot point further). The loader does not
 enforce the relation yet; the unit test checks it for the shipped weapons.
+
+`lock_time` (W10b P5) is the in-flight Search dwell: in `Search` the
+strongest candidate above threshold must stay strongest for `lock_time`
+before the seeker enters `Track`; 0 is the immediate lock (the W10 door). It
+does not apply before launch — the rail seeker locks immediately — and not
+to a Memory re-acquisition, which waits `reacquire_time` from the loss.
 
 Flags (`thrust_vectoring`, `gravity_compensation`, `target_accel_term`,
 `bang_bang`, `radar_filter_without_clutter`) have value 0 or 1. `target_categories` is

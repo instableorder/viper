@@ -9,6 +9,7 @@
 // Flight::arm's replacement list, in the test: no data file is added.
 #include "test_harness.hpp"
 
+#include <viper/flight/f16_vehicle.hpp>
 #include <viper/fm/f16.hpp>
 #include <viper/session/session.hpp>
 #include <viper/sim/presentation.hpp>
@@ -89,6 +90,12 @@ struct Rig {
     }
 
     void run(sim::Tick ticks) { world.run_until(world.tick() + ticks); }
+    // The rail seeker's display cache (the JetView seeker fields) refreshes on
+    // the Systems group's due ticks, not every Physics tick (W10b P4, review
+    // 160 m2): the evaluation is raycasts and the display runs at the seeker's
+    // own 100 Hz. Step one full Systems period so a state change (arm, select,
+    // designation, target move) has landed in JetView before it is read.
+    void run_systems() { run(sim::divisor(sim::RateGroup::Systems)); }
     // A command for the tick about to run.
     void send(sim::CommandType type, std::uint32_t target, double value) {
         CHECK(world.submit({world.tick(), type, target, value}));
@@ -228,6 +235,51 @@ void refused(Rig& r, std::uint8_t reason, const char* what, std::uint32_t count 
     r.run(1);
 }
 
+// A target entity for the rail seeker to evaluate (W10b P4): the kinematics
+// and the signature the sensor functions read, nothing else. The aspect is
+// uniform ({1, 1, 1}), so the attitude does not decide the signal; the
+// attitude rides along as the jet's, the sane default.
+sim::Entity make_target(sim::World& world, const sim::Vec3& ecef, double heat = 100.0) {
+    sim::Ecs& ecs = world.ecs();
+    const sim::Entity e = ecs.create<world::Kinematics, world::Signature>();
+    world::Kinematics& k = ecs.get<world::Kinematics>(e);
+    world::Signature& s = ecs.get<world::Signature>(e);
+    k.ecef = ecef;
+    k.attitude = sim::Quat{};
+    s.heat = heat;
+    s.heat_aspect = {1.0, 1.0, 1.0};
+    s.category = world::category::kAir;
+    s.side = 1;
+    return e;
+}
+
+// Designates `target` on the jet — what the radar or a pre-launch seeker
+// writes — and returns the jet's Designation for further writes (null if the
+// jet lacks one). The pointer is fetched after the caller's entity creation:
+// a new entity may have moved the chunk storage.
+world::Designation* designate(sim::World& world, sim::Entity target) {
+    world::Designation* d = nullptr;
+    world.ecs().each<fl::StoresControl, world::Designation>(
+        [&](sim::Entity, fl::StoresControl&, world::Designation& des) { d = &des; });
+    if (d != nullptr) {
+        d->target = world.ecs().sim_id(target);
+        d->kind = world::designation::kTrack;
+    }
+    return d;
+}
+
+// The jet's nose and a square axis: the rail seeker's boresight is the nose
+// (the launch attitude's body x), and the tests place targets at known
+// angles from it (a nose*5 + side direction is atan(1/5) = 0.197 rad off,
+// nose + side is 45 deg — inside and outside the kestrel's 0.4 rad
+// max_off_boresight).
+sim::Vec3 jet_nose(const fm::F16& jet) {
+    return sim::rotate(jet.state().attitude, {1.0, 0.0, 0.0});
+}
+sim::Vec3 jet_side(const fm::F16& jet) {
+    return sim::rotate(jet.state().attitude, {0.0, 1.0, 0.0});
+}
+
 }  // namespace
 
 VIPER_TEST("stores: each refusal gives its reason and changes nothing") {
@@ -358,7 +410,7 @@ VIPER_TEST("stores: a release outside the load factor limits is refused, inside 
     }
 }
 
-VIPER_TEST("stores: a seeker weapon needs a designated target, a ballistic one does not") {
+VIPER_TEST("stores: a seeker weapon needs the rail seeker in Track, a ballistic one does not") {
     // KESTREL (infrared seeker) on station 2, from the data: store -> weapon.
     Loadout l{};
     l[1] = Store::kKestrel;
@@ -368,8 +420,6 @@ VIPER_TEST("stores: a seeker weapon needs a designated target, a ballistic one d
     arm_and_select(r, 1);
     r.run(1);
     refused(r, fl::refusal::kNoLock, "no designated target");
-    // A designation on the jet (what the radar or the pre-launch seeker will
-    // write) is enough: the target is the entity it names.
     world::Designation* d = nullptr;
     r.world.ecs().each<fl::StoresControl, world::Designation>(
         [&](sim::Entity, fl::StoresControl&, world::Designation& des) { d = &des; });
@@ -377,6 +427,26 @@ VIPER_TEST("stores: a seeker weapon needs a designated target, a ballistic one d
     if (d == nullptr) {
         return;
     }
+    // A designation with no entity behind it is not a lock: the seeker sees
+    // nothing to evaluate, so the release stays refused (W10b P4: Track, not
+    // merely a designated target — a ground-point designation names no entity).
+    d->kind = world::designation::kTrack;
+    refused(r, fl::refusal::kNoLock, "designated, no entity");
+    // A designation of a target the seeker can lock (2 km ahead of the jet,
+    // hot enough for a signal ~20x the sensitivity) releases, and the round
+    // is the data's kestrel.
+    const fm::BodyState& s = r.session.flight.jet().state();
+    const sim::Vec3 forward = sim::rotate(s.attitude, {1.0, 0.0, 0.0});
+    const sim::Entity target = make_target(r.world, s.position + forward * 2000.0);
+    // Re-fetch the designation: the new entity may have moved the chunk storage.
+    d = nullptr;
+    r.world.ecs().each<fl::StoresControl, world::Designation>(
+        [&](sim::Entity, fl::StoresControl&, world::Designation& des) { d = &des; });
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    d->target = r.world.ecs().sim_id(target);
     d->kind = world::designation::kTrack;
     r.send(fl::command::kRelease, 0, 1.0);
     r.run(1);
@@ -386,6 +456,538 @@ VIPER_TEST("stores: a seeker weapon needs a designated target, a ballistic one d
     CHECK(kestrel.has_value());
     r.world.ecs().each<wp::MunitionBody>(
         [&](sim::Entity, wp::MunitionBody& b) { CHECK(b.type == kestrel.value_or(65535)); });
+}
+
+// --- W10b P4: the pre-launch (rail) seeker ---------------------------------------
+
+VIPER_TEST("stores: the rail seeker is alive only when the station is selected and armed") {
+    // KESTREL on station 2 and a merlin mapped to test_missile (SeekerKind::
+    // None, ir_sensitivity 0, Air mask) on station 3, from the data.
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    l[2] = Store::kMerlin;
+    Options o;
+    o.replace = {{Store::kMerlin, "test_missile"}};
+    Rig r(l, o);
+    const auto kestrel = r.library.find("kestrel");
+    CHECK(kestrel.has_value());
+    const double sensitivity = r.library[kestrel.value_or(0)].seeker.ir.sensitivity;
+    CHECK(sensitivity > 0.0);
+
+    // Safe, nothing selected: the seeker is not alive, the view shows nothing.
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_signal == 0.0);
+    CHECK(r.view().seeker_threshold == 0.0);
+
+    // Armed, nothing selected: still not alive. The threshold is the only
+    // field that separates dead from alive here (an alive seeker with nothing
+    // designated also shows no lock and no signal), so it is asserted too
+    // (review 160 m4).
+    r.send(fl::command::kMasterArm, 0, 1.0);
+    r.run_systems();
+    CHECK(r.view().selected_station == fl::kNoStation);
+    CHECK(!r.view().seeker_locked && r.view().seeker_signal == 0.0);
+    CHECK(r.view().seeker_threshold == 0.0);
+
+    // Armed and selected on the kestrel: alive. Nothing designated: the head
+    // sits on boresight, no signal, and the threshold is the weapon's plain
+    // sensitivity (what the in-flight evaluation reports for a head with
+    // nothing in view).
+    arm_and_select(r, 1);
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_signal == 0.0);
+    CHECK(r.view().seeker_threshold == sensitivity);
+
+    // Selected and alive, then master arm off: dead again, threshold back to
+    // 0. This is the case where the master_arm check in update_rail_seeker is
+    // the deciding gate (the release path has its own kSafe), so it is what
+    // pins that check (review 160 m4).
+    r.send(fl::command::kMasterArm, 0, 0.0);
+    r.run_systems();
+    CHECK(!r.view().master_arm);
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_threshold == 0.0);
+
+    // Armed again, and a selected empty station: nothing launchable there, not
+    // alive (threshold 0, the dead/alive separator).
+    r.send(fl::command::kMasterArm, 0, 1.0);
+    r.send(fl::command::kSelectStation, 0, 0.0);  // station 1 holds nothing here
+    r.run_systems();
+    CHECK(!r.view().seeker_locked && r.view().seeker_signal == 0.0);
+    CHECK(r.view().seeker_threshold == 0.0);
+
+    // A ballistic station: armed and selected on a weapon that carries no
+    // infrared seeker (the merlin store, mapped to test_missile —
+    // SeekerKind::None, ir_sensitivity 0, Air mask), with a hot designated
+    // Air target ahead. Not alive: the kind gate keeps it out of the infrared
+    // model, where sensitivity 0 would lock any hot source (review 160 m1/m4).
+    // (Both shipped None-seeker weapons carry max_off_boresight 0, so the cone
+    // gate independently blocks any lock; the fixture a dropped kind gate would
+    // need a usable cone to be caught by is noted in the fix report.)
+    r.send(fl::command::kSelectStation, 2, 0.0);  // station 3 holds the merlin
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Entity hot = make_target(r.world, jet.state().position + jet_nose(jet) * 2000.0);
+    world::Designation* dh = designate(r.world, hot);
+    CHECK(dh != nullptr);
+    if (dh == nullptr) {
+        return;
+    }
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_threshold == 0.0);
+}
+
+VIPER_TEST(
+    "stores: the rail seeker slaves to the designation inside the cone, locks only what it can "
+    "see") {
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const sim::Vec3 side = jet_side(jet);
+    const fm::BodyState& s = jet.state();
+
+    // A target 2 km away, hot (signal ~20x the sensitivity at 2 km).
+    const sim::Entity target = make_target(r.world, s.position + nose * 2000.0);
+    world::Designation* d = designate(r.world, target);
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+
+    // Outside the slaving cone (45 deg off the nose, well past the data's
+    // 0.4 rad): the head stays on boresight, the target is not evaluated —
+    // no signal, no lock, however hot it is.
+    r.world.ecs().get<world::Kinematics>(target).ecef =
+        s.position + sim::normalized(nose + side) * 2000.0;
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_signal == 0.0);
+
+    // Inside the cone (atan(1/5) = 0.197 rad off the nose) and lockable:
+    // slaved to the designation and locked — the signal strictly above the
+    // threshold.
+    r.world.ecs().get<world::Kinematics>(target).ecef =
+        s.position + sim::normalized(nose * 5.0 + side) * 2000.0;
+    r.run_systems();
+    CHECK(r.view().seeker_locked);
+    CHECK(r.view().seeker_signal > r.view().seeker_threshold);
+
+    // The same target, far (8 km, drone heat): designated and in the cone,
+    // but the signal has fallen below the sensitivity — not lockable, no
+    // Track. (The 1/r^2 falloff and the atmosphere loss: ~2e-7 against the
+    // 1e-6 sensitivity.)
+    r.world.ecs().get<world::Kinematics>(target).ecef = s.position + nose * 8000.0;
+    r.world.ecs().get<world::Signature>(target).heat = 25.0;
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_signal < r.view().seeker_threshold);
+
+    // Designated, in the cone, but not lockable: the release stays refused —
+    // Track, not merely a designation (the counterpart of the test above:
+    // allowed with a lock, refused without).
+    refused(r, fl::refusal::kNoLock, "designated, not lockable");
+}
+
+VIPER_TEST("stores: the rail seeker refuses a category the weapon's seeker does not admit") {
+    // KESTREL on station 2, from the data: store -> weapon. Its target mask is
+    // Air only (target_categories 1).
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    // A hot Ground target in the cone, 2 km ahead: the in-flight seeker would
+    // drop it at its first update (is_candidate, seeker.cpp), so the rail
+    // seeker must not lock it either (review 160 M1) — no wasted round.
+    const sim::Entity target = make_target(r.world, jet.state().position + jet_nose(jet) * 2000.0);
+    r.world.ecs().get<world::Signature>(target).category = world::category::kGround;
+    world::Designation* d = designate(r.world, target);
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    // A full Systems period: the evaluation (and the category check) only runs
+    // on a due tick, so the read below is of the post-designation state, not
+    // the stale pre-designation cache.
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_signal == 0.0);  // not evaluated at all
+    refused(r, fl::refusal::kNoLock, "designated, category not admitted");
+}
+
+// W10b P4 (review 160 m5): looking down at a cluttered surface raises the
+// threshold. The rail seeker's threshold is sensors::ir_threshold — the
+// sensitivity times the clutter of the ground the look ray meets behind the
+// source — not the plain sensitivity. Replacing ir_threshold with the plain
+// sensitivity at f16_vehicle.cpp ~482 would make the first check below fail
+// (threshold == sensitivity), so it is what pins that line.
+VIPER_TEST("stores: looking down at cluttered ground raises the rail seeker's threshold") {
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run_systems();
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const sim::Vec3 down = sim::rotate(jet.state().attitude, {0.0, 0.0, 1.0});
+    // 0.282 rad below the nose (body z is down; inside the data's 0.3 rad
+    // cone), 6 km out and hot: the look ray extended past the target meets the
+    // level ground (the test plane is Bare, clutter 1.2), so the threshold is
+    // the sensitivity times the clutter — above the plain sensitivity.
+    const sim::Vec3 dir = sim::normalized(nose + down * 0.29);
+    const sim::Entity target = make_target(r.world, jet.state().position + dir * 6000.0);
+    world::Designation* d = designate(r.world, target);
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    r.run_systems();
+    const auto kestrel = r.library.find("kestrel");
+    CHECK(kestrel.has_value());
+    const double sensitivity = r.library[kestrel.value_or(0)].seeker.ir.sensitivity;
+    CHECK(r.view().seeker_threshold > sensitivity);
+    // The clutter raised the bar but did not close it: the target is hot
+    // enough to lock above the raised threshold too.
+    CHECK(r.view().seeker_locked);
+    CHECK(r.view().seeker_signal > r.view().seeker_threshold);
+}
+
+// --- W10b P4b: boresight self-acquisition ----------------------------------------
+
+// Nothing in the live game writes Designation, so before P4b an infrared
+// weapon could never lock or release in the real game: with no valid
+// designation inside the slaving cone the head must scan for a lockable
+// source itself (the plan: "axis slaved to boresight, or to the jet's
+// `Designation` if within `max_off_boresight"").
+VIPER_TEST("stores: the rail seeker self-acquires with no designation, strongest first") {
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const sim::Vec3 side = jet_side(jet);
+    const fm::BodyState& s = jet.state();
+
+    // No designation and nothing in the world but the jet: the scan has no
+    // candidate (the launching jet is not its own target), no lock.
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_signal == 0.0);
+
+    // Two hot targets inside the cone, nothing designated: the weaker one is
+    // first in the ECS order (created first), the stronger one dead ahead at
+    // half the range and four times the heat — sixteen times the signal
+    // (heat / range^2). The scan must pick the strongest lockable, not the
+    // first it meets.
+    const sim::Entity weak =
+        make_target(r.world, s.position + sim::normalized(nose * 5.0 + side) * 2000.0);
+    const sim::Entity strong = make_target(r.world, s.position + nose * 1000.0, 400.0);
+    r.run_systems();
+    CHECK(r.view().seeker_locked);
+    CHECK(r.view().seeker_signal > r.view().seeker_threshold);
+    const fl::RailSeeker& rs = r.session.flight.rail_seeker();
+    CHECK(rs.target == r.world.ecs().sim_id(strong));
+    CHECK(rs.target != r.world.ecs().sim_id(weak));
+    // The head points at the pick: dead ahead, the nose direction (the
+    // tolerance covers the jet's motion since the state was captured).
+    CHECK(sim::norm(rs.axis - nose) < 0.01);
+    CHECK(sim::norm(rs.axis - sim::normalized(nose * 5.0 + side)) > 0.1);
+
+    // The live-game payoff: the self-acquired lock releases. The round
+    // inherits Track on the pick — the in-flight field of view (0.05 rad)
+    // is far narrower than the slaving cone (0.3 rad), so the release hands
+    // the round the named target (W10b P4b).
+    r.send(fl::command::kRelease, 0, 1.0);
+    r.run(1);
+    CHECK(r.view().refusal == fl::refusal::kNone);
+    CHECK(r.munition_count() == 1);
+    int found = 0;
+    r.world.ecs().each<wp::MunitionSeeker>([&](sim::Entity, wp::MunitionSeeker& sk) {
+        ++found;
+        CHECK(sk.state == wp::seeker_state::kTrack);
+        CHECK(sk.target == r.world.ecs().sim_id(strong));
+        CHECK(sk.intended == r.world.ecs().sim_id(strong));
+        CHECK(sk.signal > sk.threshold);
+    });
+    CHECK(found == 1);
+}
+
+// The pick is stateless (W10b P5a, C1): every refresh takes the strongest
+// lockable source afresh, with no hold on the previous pick. A source that
+// warms past the held one takes the pick on the next refresh; a re-introduced
+// hold-on-identity would keep the first and fail here.
+VIPER_TEST("stores: the scan pick follows the strongest source, it does not hold the first") {
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const sim::Vec3 side = jet_side(jet);
+    const fm::BodyState& s = jet.state();
+
+    const sim::Entity a = make_target(r.world, s.position + nose * 2000.0, 100.0);
+    const sim::Entity b =
+        make_target(r.world, s.position + sim::normalized(nose * 5.0 + side) * 2000.0, 25.0);
+    r.run_systems();
+    const fl::RailSeeker& rs = r.session.flight.rail_seeker();
+    CHECK(rs.target == r.world.ecs().sim_id(a));
+
+    r.world.ecs().get<world::Signature>(b).heat = 400.0;  // B warms past A
+    r.run_systems();
+    CHECK(rs.target == r.world.ecs().sim_id(b));
+}
+
+VIPER_TEST("stores: a designation inside the cone keeps priority over the scan") {
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const sim::Vec3 side = jet_side(jet);
+    const fm::BodyState& s = jet.state();
+    // The weaker in-cone target is the designation; the stronger one sits
+    // undesignated. The scan would pick the stronger — the designation must
+    // keep priority over it, lockable or not.
+    const sim::Entity weak =
+        make_target(r.world, s.position + sim::normalized(nose * 5.0 + side) * 2000.0);
+    const sim::Entity strong = make_target(r.world, s.position + nose * 1000.0, 400.0);
+    world::Designation* d = designate(r.world, weak);
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    r.run_systems();
+    CHECK(r.view().seeker_locked);
+    CHECK(r.view().seeker_signal > r.view().seeker_threshold);
+    CHECK(r.session.flight.rail_seeker().target == r.world.ecs().sim_id(weak));
+    // Drop the designation: the same world now self-acquires, and the pick is
+    // the stronger target — the priority above was the designation's, not a
+    // coincidence of strength.
+    d->kind = world::designation::kNone;
+    r.run_systems();
+    CHECK(r.view().seeker_locked);
+    CHECK(r.session.flight.rail_seeker().target == r.world.ecs().sim_id(strong));
+}
+
+// W10b P4b (review 163 m5): the priority is the designation's, lockable or
+// not. The scan runs on `!slaved`, not `!rs.locked` (f16_vehicle.cpp ~555):
+// an in-cone designation whose signal is at or below its threshold does not
+// lock, and must not fall through to the scan — the head stays slaved to the
+// cold designation with a hot undesignated source beside it. Running the scan
+// on `!rs.locked` would fall through here and lock the hot source instead.
+VIPER_TEST(
+    "stores: an in-cone designation that cannot lock still owns the head — no fall-through to the "
+    "scan") {
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const fm::BodyState& s = jet.state();
+    // The designation: in the cone (dead ahead) but cold — 8 km at drone heat
+    // puts the signal below the sensitivity, the same fixture as the
+    // designation-path test above — so it designates without locking.
+    const sim::Entity cold = make_target(r.world, s.position + nose * 8000.0, 25.0);
+    // The trap: a hot, lockable, undesignated source in the same cone. Were
+    // the scan to run while the cold designation owns the head, this is what
+    // it would lock.
+    const sim::Entity hot = make_target(r.world, s.position + nose * 1000.0, 400.0);
+    world::Designation* d = designate(r.world, cold);
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);  // the cold designation does not lock...
+    CHECK(r.view().seeker_signal < r.view().seeker_threshold);
+    const fl::RailSeeker& rs = r.session.flight.rail_seeker();
+    CHECK(rs.target == r.world.ecs().sim_id(cold));  // ...but the head stays on it
+    CHECK(sim::norm(rs.axis - nose) < 0.01);         // pointing at it, dead ahead
+    // The same world with the designation dropped: the scan runs now and
+    // picks the hot source — proof that the priority above was the
+    // designation's, and that the hot source was lockable all along (a
+    // fall-through past the cold designation would have shown it).
+    d->kind = world::designation::kNone;
+    r.run_systems();
+    CHECK(r.view().seeker_locked);
+    CHECK(r.session.flight.rail_seeker().target == r.world.ecs().sim_id(hot));
+}
+
+VIPER_TEST("stores: an out-of-cone designation falls back to boresight self-acquisition") {
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const sim::Vec3 side = jet_side(jet);
+    const fm::BodyState& s = jet.state();
+    // 45 deg off the nose, well past the data's 0.4 rad cone: the designation
+    // is not valid inside the cone, so it falls through to the scan — which
+    // runs the same cone and cannot see the target either.
+    const sim::Entity out =
+        make_target(r.world, s.position + sim::normalized(nose + side) * 2000.0);
+    world::Designation* d = designate(r.world, out);
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_signal == 0.0);
+    // A hot target inside the cone, undesignated: the scan locks it through
+    // the out-of-cone designation.
+    const sim::Entity in = make_target(r.world, s.position + nose * 2000.0);
+    r.run_systems();
+    CHECK(r.view().seeker_locked);
+    CHECK(r.view().seeker_signal > r.view().seeker_threshold);
+    CHECK(r.session.flight.rail_seeker().target == r.world.ecs().sim_id(in));
+    // And the head points at the in-cone pick, not at the designation.
+    CHECK(sim::norm(r.session.flight.rail_seeker().axis - nose) < 0.01);
+}
+
+VIPER_TEST(
+    "stores: the scan applies the category filter — a designated Ground falls through, an Air "
+    "target locks") {
+    // KESTREL on station 2, from the data: store -> weapon. Its target mask is
+    // Air only (target_categories 1).
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const sim::Vec3 side = jet_side(jet);
+    // A hot Ground target in the cone, designated: the category gate refuses
+    // the designation (review 160 M1), which falls through to the scan — and
+    // the scan runs the same filter before it evaluates anything, so the
+    // Ground target locks nothing (the counterpart of the designation-path
+    // test above: the fall-through must not smuggle it in).
+    const sim::Entity ground = make_target(r.world, jet.state().position + nose * 2000.0);
+    r.world.ecs().get<world::Signature>(ground).category = world::category::kGround;
+    world::Designation* d = designate(r.world, ground);
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_signal == 0.0);  // filtered before evaluation
+    // A hot Air target inside the cone, undesignated: the scan locks that one.
+    const sim::Entity air =
+        make_target(r.world, jet.state().position + sim::normalized(nose * 5.0 + side) * 2000.0);
+    r.run_systems();
+    CHECK(r.view().seeker_locked);
+    CHECK(r.view().seeker_signal > r.view().seeker_threshold);
+    CHECK(r.session.flight.rail_seeker().target == r.world.ecs().sim_id(air));
+}
+
+// W10b P4b (review 163 m6): the scan's lockability gates need negative tests
+// of their own — a source in the cone that is below its threshold, or without
+// line of sight, must not lock: no false self-acquisition. The designation
+// path has these fixtures (cold target, cluttered ground); these are their
+// scan-path twins. A pick the scan skips shows no signal at all — a source
+// that became the pick, lockable or not, would show its signal.
+VIPER_TEST("stores: the scan does not lock a sub-threshold or a masked source in the cone") {
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const sim::Vec3 down = sim::rotate(jet.state().attitude, {0.0, 0.0, 1.0});
+    const fm::BodyState& s = jet.state();
+
+    // Sub-threshold: dead ahead, 8 km at drone heat — the signal has fallen
+    // below the sensitivity (the designation-path fixture above). The scan
+    // must skip it rather than lock whatever it finds.
+    const sim::Entity cold = make_target(r.world, s.position + nose * 8000.0, 25.0);
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_signal == 0.0);
+
+    // Masked: inside the cone (atan(0.3) = 0.29 rad below the nose) but below
+    // the test plane, so there is no line of sight and ir_signal is zero —
+    // the scan sees nothing there, however hot. On the flat test plane,
+    // below the surface stands in for terrain masking.
+    r.world.ecs().destroy(cold);
+    (void)make_target(r.world, s.position + sim::normalized(nose + down * 0.3) * 15000.0, 400.0);
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_signal == 0.0);
+}
+
+VIPER_TEST("stores: a released round inherits the rail seeker's Track") {
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    // A lockable target inside the cone but off the nose: the round must
+    // inherit the slaved axis, not the launch attitude's boresight.
+    const sim::Vec3 want = sim::normalized(jet_nose(jet) * 5.0 + jet_side(jet));
+    const sim::Entity target = make_target(r.world, jet.state().position + want * 2000.0, 100.0);
+    world::Designation* d = designate(r.world, target);
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    const sim::Tick spawn_tick = r.world.tick();
+    r.send(fl::command::kRelease, 0, 1.0);
+    r.run(1);
+    CHECK(r.view().refusal == fl::refusal::kNone);
+    CHECK(r.munition_count() == 1);
+
+    // The seeker: Track stamped at the spawn tick (the timer contract), on
+    // the designated target, with the slaved axis — the target's direction,
+    // 0.197 rad from the boresight — and the signal and threshold it
+    // inherited. The release lands on a tick the Systems group (every 4
+    // ticks) is not due, so the in-flight seeker has not run yet: los, range
+    // and closing are still the spawn's zero-order hold (los = axis, range 0,
+    // closing -1 = "closing unknown", not the misleading 0). The Session
+    // test covers the hand-over when the in-flight seeker does run. The axis
+    // check is a tolerance, not an equality: the rail axis is the direction
+    // to the target from the jet at release, and `want` from the jet's
+    // attitude — equal up to the normalisation and any tiny jet motion.
+    int found = 0;
+    r.world.ecs().each<wp::MunitionSeeker>([&](sim::Entity, wp::MunitionSeeker& sk) {
+        ++found;
+        CHECK(sk.state == wp::seeker_state::kTrack);
+        CHECK(sk.state_since_tick == static_cast<std::uint32_t>(spawn_tick));
+        CHECK(sk.target == r.world.ecs().sim_id(target));
+        CHECK(sk.intended == r.world.ecs().sim_id(target));
+        CHECK(sim::norm(sk.axis - want) < 0.01);
+        CHECK(sim::norm(sk.los - sk.axis) < 1e-12);
+        CHECK(sk.signal > 0.0 && sk.threshold > 0.0);
+        CHECK(sk.signal > sk.threshold);
+        CHECK(sk.range == 0.0 && sk.closing == -1.0);
+    });
+    CHECK(found == 1);
+    // And the boresight is not what the head inherited: 0.197 rad away.
+    r.world.ecs().each<wp::MunitionSeeker>([&](sim::Entity, wp::MunitionSeeker& sk) {
+        const sim::Vec3 boresight =
+            sim::rotate(r.session.flight.jet().state().attitude, {1.0, 0.0, 0.0});
+        CHECK(sim::norm(sk.axis - boresight) > 0.05);
+    });
 }
 
 // --- 3. the round starts at the station with the jet's velocity plus rotation ----
@@ -650,6 +1252,39 @@ VIPER_TEST("stores: a snapshot in the middle of a ripple resumes it identically"
     b.run(sim::Tick{3} * fl::kRippleTicks);
     CHECK(loaded_count(a.stores()) == 0 && loaded_count(b.stores()) == 0);
     CHECK(a.world.state_hash() == b.world.state_hash());
+}
+
+// W10b P4 (review 160 m6): the rail-seeker cache is derived, not saved, so a
+// snapshot load refreshes it (F16Vehicle::restore calls update_rail_seeker) —
+// a load into a paused sim shows the restored lock at once, not the pre-load
+// one until the next step.
+VIPER_TEST("stores: a snapshot load refreshes the rail seeker's display") {
+    // A jet locked on a designated target.
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig a(l);
+    arm_and_select(a, 1);
+    a.run_systems();
+    const fm::F16& jet = a.session.flight.jet();
+    const sim::Entity target = make_target(a.world, jet.state().position + jet_nose(jet) * 2000.0);
+    world::Designation* d = designate(a.world, target);
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    a.run_systems();
+    CHECK(a.view().seeker_locked);
+    const std::vector<std::uint8_t> bytes = sim::save_snapshot(a.world);
+
+    // A fresh world (no jet): the snapshot brings the jet, the target and the
+    // designation back, and restore() refreshes the rail-seeker cache. Read
+    // before any step: with the refresh the lock shows at once; without it the
+    // fresh cache is dead until the next step.
+    Rig b(l, {}, false);
+    const sim::LoadResult lr = sim::load_snapshot(b.world, bytes);
+    CHECK(lr.ok);
+    CHECK(b.view().seeker_locked);
+    CHECK(b.view().seeker_signal > b.view().seeker_threshold);
 }
 
 // --- actions, selection and start-up ----------------------------------------------

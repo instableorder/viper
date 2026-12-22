@@ -51,10 +51,11 @@ inline constexpr std::uint8_t kMemory = 3;  // lock lost, last track held
 
 // MunitionSeeker::loss_cause. The cause a seeker sets when it loses the
 // track; kNone while it holds one. The basic IR seeker (W10) sets kFov, kSignal
-// or kMasked on its terminal Off; W10b/W13 add causes (the W10b table lists
-// sun and decoy among them). Guidance does not read it yet; W13 will treat a
-// non-kNone cause on an Off as the seeker's declared terminal loss (see the
-// timer contract's exit semantics and the W13 plan).
+// or kMasked; W10b adds kSun and (since P3) records the cause on the Memory
+// entry — held to the terminal Off, cleared on a re-acquired Track; W13 adds
+// causes (the W10b table lists decoy among them). Guidance does not read it
+// yet; W13 will treat a non-kNone cause on an Off as the seeker's declared
+// terminal loss (see the timer contract's exit semantics and the W13 plan).
 //
 // APPEND-ONLY: the values are saved in snapshots (MunitionSeeker is Saved),
 // so existing values must never be renumbered — a saved 2 has to keep
@@ -64,6 +65,7 @@ inline constexpr std::uint8_t kNone = 0;
 inline constexpr std::uint8_t kFov = 1;     // W10: the target left the field of view
 inline constexpr std::uint8_t kSignal = 2;  // W10: the signal fell below the sensitivity
 inline constexpr std::uint8_t kMasked = 3;  // W10: terrain broke the line of sight
+inline constexpr std::uint8_t kSun = 4;     // W10b: the sun's pull dragged the head off the target
 }  // namespace loss_cause
 
 // MunitionGuidance::phase.
@@ -89,7 +91,10 @@ inline constexpr std::uint8_t kBallistic = 3;  // zero command, self-destruct ru
 // not from the original loss (carry the first loss tick yourself if you
 // want the two to coincide). spawn_munition sets `state` to Search and
 // `state_since_tick` at launch (owner decision, W09): a round whose seeker
-// never acquires stays in Search and never takes the ballistic entry.
+// never acquires stays in Search — and with run_time 0 (unlimited) never
+// takes the ballistic entry; with run_time > 0 the Search head is spent Off
+// at the run time (KESTREL: spent at 40 s, self-destruct at 45 s) and takes
+// it there (W10b P3).
 //
 // Exit semantics (W09 design review): the self-destruct clock is
 // level-triggered — it exists only while the seeker stays in a
@@ -107,7 +112,15 @@ struct MunitionSeeker {
     static constexpr sim::ComponentId kComponentId = world::component::kMunitionSeeker;
     static constexpr std::string_view kComponentName = "weapons.MunitionSeeker";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    static constexpr std::uint32_t kVersion = 1;
+    // 2 (W10b P5): the Search -> Track dwell (lock_time) appended dwell_target
+    // and dwell_since_tick to the record. main carries MunitionSeeker at
+    // version 1 with the shorter field list (W09 P1), so this is a schema
+    // change against main, and the repo's convention for that is a bump (as
+    // RadarState, Drone and PilotControls did). Without it a version-1 record
+    // would not misparse — snapshot.cpp frames each chunk by size and the
+    // reader is bounds-checked, so it fails as truncated — the bump buys the
+    // precise "saved version 1 but this build has version 2" error instead.
+    static constexpr std::uint32_t kVersion = 2;
 
     std::uint8_t state = seeker_state::kOff;
     std::uint8_t loss_cause = loss_cause::kNone;
@@ -122,6 +135,18 @@ struct MunitionSeeker {
     double threshold = 0.0;
     std::uint32_t state_since_tick = 0;  // tick `state` was entered
     sim::Vec3 axis{};                    // where the seeker head points, ECEF unit
+    // The Search -> Track dwell (W10b P5, plan step 2: the strongest candidate
+    // "must stay strongest for lock_time to enter Track"). dwell_target is the
+    // candidate whose streak the current Search update extends (0: no dwell in
+    // progress); dwell_since_tick is the tick the streak started — when
+    // dwell_target first became the strongest, re-stamped when a different
+    // source takes over or no candidate is lockable. Both are written only
+    // while the seeker is in Search and cleared on leaving it (the Track
+    // entry, or the run_time Off); they are meaningful nowhere else. The
+    // snapshot carries them, so a save mid-dwell resumes the streak instead
+    // of restarting it.
+    sim::SimId dwell_target{};
+    std::uint32_t dwell_since_tick = 0;
 
     template <typename S, typename V>
     static void fields(S& s, V&& v) {
@@ -138,6 +163,8 @@ struct MunitionSeeker {
         v("threshold", s.threshold);
         v("state_since_tick", s.state_since_tick);
         v("axis", s.axis);
+        v("dwell_target", s.dwell_target);
+        v("dwell_since_tick", s.dwell_since_tick);
     }
 };
 
@@ -151,15 +178,9 @@ struct MunitionGuidance {
     static constexpr sim::ComponentId kComponentId = world::component::kMunitionGuidance;
     static constexpr std::string_view kComponentName = "weapons.MunitionGuidance";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    // 1 (owner decision, W09 P3): the component is new in W09 — main has no
-    // MunitionGuidance — so no shipped snapshot can hold any version, and
-    // landing the first release version at 2 would guard against a
-    // predecessor nobody can have. P2 had bumped it to 2 for the drift_direction
-    // layout change, but that change happened entirely inside this unshipped
-    // branch; the only snapshots that could exist are transient test
-    // artifacts, and a P1-era one (version 1, without drift_direction) cannot
-    // be misread: the snapshot reader consumes a fixed byte count per record,
-    // so the short rows fail it (truncated / trailing bytes) instead.
+    // 1: this branch's field list is identical to main's (nine fields, same
+    // order), so a snapshot written by main reads here unchanged and the
+    // layout version has not moved.
     static constexpr std::uint32_t kVersion = 1;
 
     std::uint8_t phase = guidance_phase::kUnlock;

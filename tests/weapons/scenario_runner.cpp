@@ -95,7 +95,8 @@
 //            component's lock-loss cause when the component is present: the
 //            seeker's recorded kFov reads as fov (the target left the
 //            seeker's view), its kMasked as masked (terrain broke the line
-//            of sight). kSignal refines nothing — it does not say which
+//            of sight), its kSun as sun (W10b P6: the sun's pull dragged the
+//            head off). kSignal refines nothing — it does not say which
 //            weakness lost the lock — and kNone, or an absent component,
 //            leaves the raw name.
 //   dud, steps   the kDud and kSteps ends, under their raw names
@@ -1176,7 +1177,8 @@ struct RunResult {
 
 // The reason vocabulary the runner derives (the header lists what each
 // means; the engine header documents the ordering). W08 P4 adds overload,
-// fov and masked — the MunitionDebug component's counters derive them. A
+// fov and masked — the MunitionDebug component's counters derive them. W10b
+// P6 adds sun — the lost-target end refined by the seeker's kSun cause. A
 // reason outside this set is never derived by the runner (notch, decoy,
 // support_lost, ...) — an expect naming one gets the "cannot derive" note
 // and the closest derivable reason.
@@ -1185,6 +1187,8 @@ bool derivable_reason(std::string_view word) {
            word == "slow" || word == "energy" ||
            // W08 P4: the debug component's counters derive these.
            word == "overload" || word == "fov" || word == "masked" ||
+           // W10b P6: the lost-target end refined by the kSun loss cause.
+           word == "sun" ||
            // W08 final review: the engine derives the raw end names too; an
            // expect naming one was getting a false "cannot derive" note.
            word == "lost_target" || word == "dud" || word == "steps" || word == "unfinished";

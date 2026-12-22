@@ -99,6 +99,7 @@ void SoundPanel::draw_bench() {
     ImGui::Checkbox("on the ground", &on_ground_);
     ImGui::SameLine();
     ImGui::Checkbox("speed brakes", &speed_brake_);
+    ImGui::Checkbox("seeker locked", &seeker_locked_);
 
     sound::CockpitInput in;
     in.power = power_;
@@ -112,6 +113,7 @@ void SoundPanel::draw_bench() {
     in.on_ground = on_ground_;
     in.ground_speed = on_ground_ ? v : 0.0F;
     in.speed_brake = speed_brake_;
+    in.seeker_locked = seeker_locked_;
     cockpit_.set_bench(in);
 }
 

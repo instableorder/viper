@@ -43,6 +43,7 @@ track_rate_limit,0,rad/s,,tuning,invented for Viper
 track_tau,0,s,,tuning,invented for Viper
 memory_time,2,s,,tuning,invented for Viper: a lost track is held 2 s before the round goes ballistic; the ballistic sanity case pins it
 reacquire_time,0.5,s,,tuning,invented for Viper
+lock_time,0,s,,tuning,invented for Viper
 activation_range,0,m,,tuning,invented for Viper
 search_half_angle,0,rad,,tuning,invented for Viper
 search_time,0,s,,tuning,invented for Viper
