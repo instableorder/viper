@@ -3356,3 +3356,58 @@ VIPER_TEST("seekers: a cone-edge lock at max_off_boresight survives the first in
         return x.lock_tick >= 0 && (x.first_loss_tick < 0 || x.first_loss_tick > 200);
     }));
 }
+
+// Acceptance row 9 (the plan's table): a target low over desert, seen from
+// above, has a shorter lock range than the mirror case looking up. The desert
+// is the FlatGround's bare surface, and the kestrel's ir_ground_clutter_bare
+// is 1.2: the look ray past a low target meets the ground and the threshold
+// is raised by the clutter factor, while the mirrored shot looking up has open
+// sky behind the target and keeps the plain sensitivity. The frozen world makes
+// the geometry exact; the instrument is the SeekWorld unit harness (the brief
+// allows a scenario file here, but the threshold geometry is the harness's
+// natural ground — :914's ir_threshold test uses the same one).
+//
+// Margin: at 3700 m of separation both shots lock and the down shot holds the
+// raised threshold (1.2e-6 = 1.2 x the 1e-6 sensitivity); at 4000 m the signal
+// (about 1.10e-6) that still locks looking up is 8 % below the desert-raised
+// threshold, so only the up shot locks. The lock-range ratio the clutter
+// implies is 1/sqrt(1.2) ~ 0.913, i.e. the down lock range is ~8.7 % shorter.
+VIPER_TEST(
+    "seekers: acceptance row 9 — target low over desert: shorter lock range looking down than up") {
+    sim::FlatGround desert(0.0);  // bare desert: the kestrel's clutter_bare 1.2 applies
+    const Fixture f("sk_row9", seeker_edits({{"ir_sensitivity", "0.000001"},
+                                             {"ir_ground_clutter_bare", "1.2"}}));
+    const std::uint16_t type = type_of(*f.lib, "sk_row9");
+    const double sensitivity = 1e-6;
+    // The mirror geometry: the round 2000 m above (the down shot, looking down
+    // at the desert) or below (the up shot, open sky behind the target) the
+    // target, D metres out horizontally. Returns whether the seeker locked and
+    // the threshold it holds.
+    const auto shot = [&](std::uint64_t seed, double D, bool down) {
+        SeekWorld w(*f.lib, false, seed, &desert);
+        const double h_round = down ? 3000.0 : 1000.0;
+        const double h_target = down ? 1000.0 : 3000.0;
+        w.target(w.site.at(h_target) + w.site.ned.east * D, w.site.ned.east, 25.0);
+        const sim::SimId id = w.spawn(type, h_round, w.site.ned.east, 300.0);
+        w.run(0.05);
+        return std::pair<bool, double>{w.seeker(id).state == wp::seeker_state::kTrack,
+                                       w.seeker(id).threshold};
+    };
+    // The desert raises the threshold: at 3700 m both shots lock, the down shot
+    // holding the clutter-raised threshold, the up shot the plain sensitivity.
+    const std::pair<bool, double> up37 = shot(21, 3700.0, false);
+    const std::pair<bool, double> down37 = shot(21, 3700.0, true);
+    CHECK(up37.first);
+    CHECK(up37.second == sensitivity);
+    CHECK(down37.first);
+    CHECK(down37.second == sensitivity * 1.2);
+    // The shorter lock range looking down: at 4000 m the signal that still
+    // locks looking up is below the desert-raised threshold, so only the up
+    // shot locks. Across the 16 acceptance seeds — the frozen geometry is
+    // deterministic, the loop confirms it — that holds for every seed.
+    bool all_agree = true;
+    for (std::uint64_t seed = 0; seed < 16; ++seed) {
+        all_agree = all_agree && shot(seed, 4000.0, false).first && !shot(seed, 4000.0, true).first;
+    }
+    CHECK(all_agree);
+}
