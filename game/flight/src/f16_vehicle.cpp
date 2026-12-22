@@ -499,13 +499,12 @@ void F16Vehicle::step_ripple(sim::World& world) {
 // plan: "axis slaved to boresight, or to the jet's `Designation` if within
 // `max_off_boresight`"). With no valid designation inside the cone the head
 // self-acquires (W10b P4b): the radar writes Designation only while it holds a
-// lock, so without the scan an infrared weapon could not lock or release
-// otherwise. The scan
-// runs the designation path's own gates over every other entity with
+// lock, so without the scan an infrared weapon could not lock or release. The
+// scan runs the designation path's own gates over every other entity with
 // Kinematics and Signature and slaves to the strongest lockable source; the
 // pick is named in the cache (RailSeeker::target) for the release to hand the
-// round. The rail lock has no dwell by decision: `lock_time` applies
-// in flight only. The pick is stateless on purpose — a pure function of the
+// round. The rail lock has no dwell by decision: `lock_time` applies in flight
+// only. The pick is stateless on purpose — a pure function of the
 // world at the refresh tick — because any held state (a hysteresis, a dwell)
 // would live in this unsaved cache and break save/load determinism (review 166
 // C1); a Saved pick is the prerequisite for any such memory.

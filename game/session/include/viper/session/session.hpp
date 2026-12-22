@@ -106,7 +106,7 @@ struct Session {
     sim::EventBuffer events;
     flight::Flight flight;
     weapons::SeekerSystem seekers;           // before guidance: seekers write, guidance reads
-    weapons::LauncherSupportSystem support;  // before guidance: refreshes the aim point it reads
+    weapons::LauncherSupportSystem support;  // after seekers, before guidance (within Systems)
     weapons::GuidanceSystem guidance;        // before munitions: weapons.guidance first
     weapons::MunitionSystem munitions;       // after flight: see the order above
     // Targets and sites (movers of anything the fuze tests) are added ABOVE
