@@ -571,6 +571,11 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     if (!found) {
         if (!tracking) {
             hold_search(sk, head, sensitivity);
+            // No candidate is lockable: the Search dwell's streak breaks —
+            // whatever held the strongest candidate starts over when one
+            // returns (W10b P5; the !found Track path below is the loss).
+            sk.dwell_target = {};
+            sk.dwell_since_tick = 0;
             return;
         }
         // Track lost: every source left the view or fell below its threshold.
@@ -640,13 +645,39 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     const double signal = best_signal;  // the strongest source's, for telemetry
     const double threshold = best_threshold;
     if (!tracking) {
-        // Search -> Track, immediately (plan step 3). The timer contract: the
-        // tick of the change. The loss cause clears with the entry: it is
-        // kNone while the seeker holds a track (guidance.hpp); the Memory ->
-        // Track re-acquisition clears it at its own entry (update_memory).
-        sk.state = seeker_state::kTrack;
-        sk.state_since_tick = static_cast<std::uint32_t>(now);
-        sk.loss_cause = loss_cause::kNone;
+        // Search -> Track (plan step 2, W10b P5): the strongest candidate must
+        // stay strongest for lock_time before the seeker enters Track. The
+        // dwell holds on the candidate's identity, not on a direction: a
+        // different source becoming strongest restarts the streak here, and no
+        // lockable candidate at all breaks it (the !found path above). A
+        // source flickering at the edge of the view or below its threshold
+        // therefore never accumulates dwell time. lock_time 0 is the W10 door:
+        // ticks_for(0) is 0, so the first update with a candidate enters Track
+        // at once, exactly as W10 did — and the dwell fields are written and
+        // cleared within the same update, leaving no trace in the state hash.
+        if (sk.dwell_target != tc.id) {
+            sk.dwell_target = tc.id;  // a different source is strongest: restart
+            sk.dwell_since_tick = static_cast<std::uint32_t>(now);
+        }
+        const std::uint64_t since = static_cast<std::uint64_t>(sk.dwell_since_tick);
+        const std::uint64_t elapsed = now > since ? now - since : 0;
+        if (elapsed >= ticks_for(def.seeker.lock_time)) {
+            // The dwell held. The timer contract: the tick of the change. The
+            // loss cause clears with the entry: it is kNone while the seeker
+            // holds a track (guidance.hpp); the Memory -> Track re-acquisition
+            // clears it at its own entry (update_memory).
+            sk.state = seeker_state::kTrack;
+            sk.state_since_tick = static_cast<std::uint32_t>(now);
+            sk.loss_cause = loss_cause::kNone;
+            sk.dwell_target = {};  // the dwell ends with the entry
+            sk.dwell_since_tick = 0;
+        } else {
+            // Not yet: the seeker stays in Search — the head rides the body
+            // axis like any Search update, and nothing is written as a track
+            // (the dwell fields above are the only change).
+            hold_search(sk, head, sensitivity);
+            return;
+        }
     }
     sk.target = tc.id;  // the strongest contributor
 

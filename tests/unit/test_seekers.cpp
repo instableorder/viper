@@ -2364,6 +2364,147 @@ VIPER_TEST("seekers: the Memory coast holds guidance Terminal, ballistic on the 
     CHECK(w.body(id).dead_tick >= static_cast<std::uint64_t>(off_tick) + 200);
 }
 
+// --- W10b P5: the Search dwell (docs/plans/W10b-infrared-seeker-full.md,
+// seeker-update step 2: "In `Search`: the strongest candidate above threshold;
+// it must stay strongest for `lock_time` to enter `Track`") -----------------
+//
+// The dwell holds on the candidate's identity in MunitionSeeker's dwell fields
+// (W10b P5): the streak starts when a candidate first becomes the strongest,
+// restarts when a different source takes the slot, and breaks when no
+// candidate is lockable at all. lock_time 0 is the W10 door — test 2 above
+// (the immediate acquisition, on the default lock_time 0) pins that the dwell
+// changes nothing when the data says so.
+
+// 40. W10b P5: the candidate that holds. lock_time 0.2 s (80 base ticks, 20
+// seeker updates): the first update that sees the candidate starts the streak
+// and stays in Search; 0.15 s in it is still Search; the streak completes at
+// 0.2 s and the seeker enters Track with the timer contract stamped.
+VIPER_TEST("seekers: the strongest candidate dwells for lock_time before entering Track") {
+    const Fixture f("sk_dwell", seeker_edits({{"lock_time", "0.2"}}));
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_dwell");
+
+    // Spawn with nothing in view and advance past the spawn tick, as the
+    // acquisition test does: the transition cannot pass on the spawn's stamp.
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.run(0.02);  // 8 ticks, two seeker updates: still Search
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+    const sim::Entity t = w.target(mun_ecef + w.site.ned.east * 1000.0, w.site.ned.east, 25.0);
+    const sim::SimId tid = w.world->ecs().sim_id(t);
+
+    // The first update that sees the candidate (tick 8) starts the streak:
+    // Search, not Track — the W10 immediate lock would have locked here. The
+    // streak holds the candidate (the dwell fields are the mechanism; the
+    // observable contract is the state and the timer below).
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    CHECK(w.seeker(id).dwell_target == tid);
+    CHECK(!w.seeker(id).target.valid());  // nothing is a track yet
+
+    // 0.15 s in (60 of the 80 ticks the dwell needs): still Search.
+    w.run(0.15);
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+
+    // The streak holds to 0.2 s from its start: Track, the timer contract
+    // stamped on the transition tick, the target the held candidate.
+    const bool tracked = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kTrack &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(tracked);
+    CHECK(w.seeker(id).target == tid);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNone);
+}
+
+// 41. W10b P5: the reset. A second, stronger source takes the strongest slot:
+// the first source's streak is gone, and the new source's own 0.2 s starts
+// from when it took over. The check lands in the window where a seeker without
+// the reset would have entered Track on the first source's ageing streak (tick
+// 88) while the reset streak cannot complete before tick 92.
+VIPER_TEST("seekers: a different strongest source resets the dwell") {
+    const Fixture f("sk_dwell_reset", seeker_edits({{"lock_time", "0.2"}}));
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_dwell_reset");
+
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.run(0.02);  // past the spawn tick
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+    // A: 1000 m dead ahead, tail aspect. The step at tick 8 starts its streak.
+    const sim::Entity a = w.target(mun_ecef + w.site.ned.east * 1000.0, w.site.ned.east, 25.0);
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    CHECK(w.seeker(id).dwell_target == w.world->ecs().sim_id(a));  // the streak holds A
+
+    // B: 400 m dead ahead at heat 200 — fifty times A's signal, the strongest
+    // source from the update at tick 12 on. The streak restarts on B there;
+    // A's streak (from tick 8) is gone.
+    const sim::Entity b = w.target(mun_ecef + w.site.ned.east * 400.0, w.site.ned.east, 200.0);
+    w.run(0.02);  // the updates at 12 and 16
+    CHECK(w.seeker(id).dwell_target == w.world->ecs().sim_id(b));  // the reset landed
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+
+    // A's streak would have completed at tick 88; B's (from tick 12) at tick
+    // 92. At tick 89 the seeker must still be in Search: without the reset it
+    // would have locked at 88, on the streak A built before B arrived.
+    w.run(0.18);  // updates at 20..88
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+
+    // The reset streak completes at tick 92: Track on B — the strongest — with
+    // the timer contract stamped.
+    const bool tracked = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kTrack &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(tracked);
+    CHECK(w.seeker(id).target == w.world->ecs().sim_id(b));
+}
+
+// 42. W10b P5: the streak breaks when no candidate is lockable. A cools away
+// mid-dwell (the !found Search update clears the dwell fields), warms up
+// again: the streak restarts from the warm-up, not from the first sighting.
+// The check lands well past where the first sighting's streak would have
+// completed (tick 88) — a seeker that kept the broken streak would have
+// locked there instead.
+VIPER_TEST("seekers: a candidate that leaves view breaks the dwell; it restarts on return") {
+    const Fixture f("sk_dwell_break", seeker_edits({{"lock_time", "0.2"}}));
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_dwell_break");
+
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.run(0.02);  // past the spawn tick
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+    const sim::Entity t = w.target(mun_ecef + w.site.ned.east * 1000.0, w.site.ned.east, 25.0);
+    const sim::SimId tid = w.world->ecs().sim_id(t);
+    w.world->step();  // tick 8: the streak on the target starts
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+
+    // 0.15 s in: still Search (the streak would complete at tick 88).
+    w.run(0.15);
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+
+    // The target cools away: two updates see no candidate, the dwell breaks.
+    wd::Signature& sig = w.world->ecs().get<wd::Signature>(t);
+    sig.heat = 0.0;
+    w.run(0.02);  // updates at 72 and 76: no candidate
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    CHECK(!w.seeker(id).dwell_target.valid());  // the streak broke
+
+    // It warms up again: the streak restarts at the first update that sees it
+    // (tick 80). 0.15 s later the new streak is only 0.14 s old — still
+    // Search; a seeker on the old streak would have locked at tick 88.
+    sig.heat = 25.0;
+    w.run(0.15);
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+
+    // The restarted streak completes 0.2 s from the restart: Track.
+    const bool tracked = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kTrack &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(tracked);
+    CHECK(w.seeker(id).target == tid);
+}
+
 // --- W10 P2: the acceptance scenarios (docs/plans/W10-infrared-seeker.md,
 // "Acceptance") -------------------------------------------------------------
 //

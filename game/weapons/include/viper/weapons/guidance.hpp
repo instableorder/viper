@@ -112,7 +112,13 @@ struct MunitionSeeker {
     static constexpr sim::ComponentId kComponentId = world::component::kMunitionSeeker;
     static constexpr std::string_view kComponentName = "weapons.MunitionSeeker";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    static constexpr std::uint32_t kVersion = 1;
+    // 2 (W10b P5): the Search -> Track dwell (lock_time) added dwell_target
+    // and dwell_since_tick to the record. The branch is unreleased — main has
+    // no MunitionSeeker at all (W09 P3) — so no shipped snapshot can hold a
+    // version 1 record; the bump makes a transient version-1 artifact fail the
+    // version check cleanly instead of misparsing (the MunitionGuidance note
+    // below), and the state hash sees the two new fields like every Saved one.
+    static constexpr std::uint32_t kVersion = 2;
 
     std::uint8_t state = seeker_state::kOff;
     std::uint8_t loss_cause = loss_cause::kNone;
@@ -127,6 +133,17 @@ struct MunitionSeeker {
     double threshold = 0.0;
     std::uint32_t state_since_tick = 0;  // tick `state` was entered
     sim::Vec3 axis{};                    // where the seeker head points, ECEF unit
+    // The Search -> Track dwell (W10b P5, plan step 2: the strongest candidate
+    // "must stay strongest for lock_time to enter Track"). dwell_target is the
+    // candidate whose streak the current Search update extends (0: no dwell in
+    // progress); dwell_since_tick is the tick the streak started — when
+    // dwell_target first became the strongest, re-stamped when a different
+    // source takes over or no candidate is lockable. Both are written only
+    // while the seeker is in Search and cleared on the Search -> Track entry;
+    // they are meaningful nowhere else. The snapshot carries them, so a save
+    // mid-dwell resumes the streak instead of restarting it.
+    sim::SimId dwell_target{};
+    std::uint32_t dwell_since_tick = 0;
 
     template <typename S, typename V>
     static void fields(S& s, V&& v) {
@@ -143,6 +160,8 @@ struct MunitionSeeker {
         v("threshold", s.threshold);
         v("state_since_tick", s.state_since_tick);
         v("axis", s.axis);
+        v("dwell_target", s.dwell_target);
+        v("dwell_since_tick", s.dwell_since_tick);
     }
 };
 

@@ -178,6 +178,7 @@ const Field kFields[] = {
     {"track_tau", [](const wp::WeaponParams& w) { return w.seeker.track_tau; }},
     {"memory_time", [](const wp::WeaponParams& w) { return w.seeker.memory_time; }},
     {"reacquire_time", [](const wp::WeaponParams& w) { return w.seeker.reacquire_time; }},
+    {"lock_time", [](const wp::WeaponParams& w) { return w.seeker.lock_time; }},
     {"activation_range", [](const wp::WeaponParams& w) { return w.seeker.activation_range; }},
     {"search_half_angle", [](const wp::WeaponParams& w) { return w.seeker.search_half_angle; }},
     {"search_time", [](const wp::WeaponParams& w) { return w.seeker.search_time; }},
@@ -792,7 +793,7 @@ VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash 
 // snapshot refusal.
 VIPER_TEST("weapons: the shipped library fingerprint is the pinned cross-platform value") {
     const wp::WeaponLibrary lib(data_weapons());
-    CHECK(lib.fingerprint() == 0x7f4dd44ec4ba7e16ULL);
+    CHECK(lib.fingerprint() == 0x24ca11647811f45aULL);
 }
 
 VIPER_TEST("weapons: changing any single value changes the fingerprint") {
