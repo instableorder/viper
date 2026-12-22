@@ -141,9 +141,10 @@ struct MunitionSeeker {
     // progress); dwell_since_tick is the tick the streak started — when
     // dwell_target first became the strongest, re-stamped when a different
     // source takes over or no candidate is lockable. Both are written only
-    // while the seeker is in Search and cleared on leaving it (the Track entry,
-    // or the run_time Off); they are meaningful nowhere else. The snapshot carries them, so a save
-    // mid-dwell resumes the streak instead of restarting it.
+    // while the seeker is in Search and cleared on leaving it (the Track
+    // entry, or the run_time Off); they are meaningful nowhere else. The
+    // snapshot carries them, so a save mid-dwell resumes the streak instead
+    // of restarting it.
     sim::SimId dwell_target{};
     std::uint32_t dwell_since_tick = 0;
 
@@ -177,15 +178,9 @@ struct MunitionGuidance {
     static constexpr sim::ComponentId kComponentId = world::component::kMunitionGuidance;
     static constexpr std::string_view kComponentName = "weapons.MunitionGuidance";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    // 1 (owner decision, W09 P3): the component was new in W09 — main has it
-    // at version 1 — so no shipped snapshot can hold any version, and
-    // landing the first release version at 2 would guard against a
-    // predecessor nobody can have. P2 had bumped it to 2 for the drift_direction
-    // layout change, but that change happened entirely inside this unshipped
-    // branch; the only snapshots that could exist are transient test
-    // artifacts, and a P1-era one (version 1, without drift_direction) cannot
-    // be misread: the snapshot reader consumes a fixed byte count per record,
-    // so the short rows fail it (truncated / trailing bytes) instead.
+    // 1: this branch's field list is identical to main's (nine fields, same
+    // order), so a snapshot written by main reads here unchanged and the
+    // layout version has not moved.
     static constexpr std::uint32_t kVersion = 1;
 
     std::uint8_t phase = guidance_phase::kUnlock;
