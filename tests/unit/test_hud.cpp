@@ -10,6 +10,7 @@
 #include <viper/sim/units.hpp>
 #include <viper/sim/world.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <memory>
@@ -32,6 +33,7 @@ hud::Input input_from(const flight::JetView& v) {
     in.alpha_deg = v.data.alpha_deg;
     in.heading = v.data.heading;
     in.gear_down = v.gear > 0.5;
+    in.seeker_locked = v.seeker_locked;
     return in;
 }
 
@@ -91,6 +93,34 @@ VIPER_TEST("hud: directions and angles round-trip") {
     CHECK(std::abs(fwd.x - 1.0) < 1e-12);
     const sim::Vec3 up = hud::direction({0.0, 10.0});
     CHECK(up.z < 0.0);  // body z is down
+}
+
+// W10b P4b: the seeker lock cue — a boxed LOCK, upper right, only while the
+// rail seeker holds a lock (the same JetView field the lock tone reads).
+VIPER_TEST("hud: the seeker lock cue appears only when the seeker is locked") {
+    const flight::JetView v = level_flight();
+    hud::Input in = input_from(v);
+    const hud::Frame off = hud::build(in);
+    in.seeker_locked = true;
+    const hud::Frame on = hud::build(in);
+    CHECK(on.lines.size() > off.lines.size());
+    // The cue is new segments and nothing else changes: every segment the
+    // locked frame has that the unlocked one lacks sits in the upper-right
+    // annunciator corner (right of az 10, above el 1), clear of the flight
+    // symbols; the readouts are the same either way.
+    for (const hud::Segment& s : on.lines) {
+        const bool shared = std::any_of(
+            off.lines.begin(), off.lines.end(), [&](const hud::Segment& o) {
+                return o.a.az == s.a.az && o.a.el == s.a.el && o.b.az == s.b.az && o.b.el == s.b.el;
+            });
+        if (!shared) {
+            CHECK(s.a.az > 10.0 && s.b.az > 10.0);
+            CHECK(s.a.el > 1.0 && s.b.el > 1.0);
+        }
+    }
+    CHECK(on.readouts.airspeed_kt == off.readouts.airspeed_kt);
+    CHECK(on.readouts.altitude_ft == off.readouts.altitude_ft);
+    CHECK(on.readouts.heading_deg == off.readouts.heading_deg);
 }
 
 VIPER_TEST("sun: elevation at Nellis on the June solstice and the equinox") {

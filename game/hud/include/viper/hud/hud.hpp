@@ -34,6 +34,10 @@ struct Input {
     double alpha_deg = 0.0;
     double heading = 0.0;  // rad, true
     bool gear_down = true;
+    // The rail seeker holds a lock (W10b P4b): the boxed LOCK cue. The HUD
+    // carries the lock state, not the head's direction — JetView has no
+    // seeker axis — so the cue is an annunciator, not a target symbol.
+    bool seeker_locked = false;
 };
 
 // The combiner's instantaneous field of view.
