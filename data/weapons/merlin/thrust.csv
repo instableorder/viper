@@ -1,0 +1,7 @@
+# thrust.csv: thrust over time since ignition of merlin. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+time,value,unit,page,status,basis
+0,16000,N,,tuning,invented for Viper
+1,14500,N,,tuning,invented for Viper
+6,12500,N,,tuning,invented for Viper
+6.1,0,N,,tuning,invented for Viper
