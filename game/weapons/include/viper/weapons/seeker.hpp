@@ -90,6 +90,17 @@
 // range and the signal formula carries the 1/r^2 falloff. The data file
 // carries every key of the full model, so W10b changes no file format.
 //
+// The active radar seeker (W13, SeekerKind::RadarActive) runs the same state
+// machine beside it: the same candidate filter, head slew, gimbal clamp,
+// track filter, Memory coast and re-acquisition, with a radar signal model
+// (detectable = beam, gimbal, line of sight, range <= radar_range of the
+// aspect rcs, not notched), an activation gate (radiates inside
+// activation_range of the aim point, or after the support has been silent for
+// three support intervals; dark Search standby before that), a scan cone
+// about the aim point that ends Off with a loss cause after one search_time,
+// and a Track that measures range and closing rate. See step_radar in
+// seeker.cpp; multipath, decoys and the wrong-aircraft hazard are not built.
+//
 // Track noise (W09 C2): every track update calls apply_track_noise with the
 // munition's saved stream (MunitionBody::rng — DR-02) and the definition's
 // track_noise. A range-blind seeker must leave the definition's

@@ -342,12 +342,20 @@ void GuidanceSystem::step(sim::World& world) {
             const MunitionSeeker* sk = has_seeker ? &ecs.get<MunitionSeeker>(e) : nullptr;
 
             // Phase machine. Ballistic entry, per the plan: the seeker in
-            // Memory past memory_time, or Off with no aim point. Spawn gives
-            // every guided round a seeker in Search (owner decision, W09): a
-            // round whose seeker never acquires stays in Search — and with
-            // run_time 0 (unlimited) never goes ballistic — but with
-            // run_time > 0 the Search head is spent Off at the run time
-            // (KESTREL: spent at 40 s, self-destruct at 45 s) and goes
+            // Memory past memory_time, or Off with a loss cause or no aim
+            // point. The loss-cause clause is W13 C1: a supported round's aim
+            // point is never cleared, so "Off with no aim" can never fire for
+            // it — without the clause, an active seeker that gave up (Off with
+            // a cause) would fly on midcourse on a stale fix forever. A
+            // no-cause Off with an aim point (pre-activation, or waiting for
+            // the first support update) keeps flying. The entry stays
+            // level-triggered, never latched: a seeker that leaves the loss
+            // state (Memory -> Search re-acquisition, W13 C1) cancels the
+            // countdown. Spawn gives every guided round a seeker in Search
+            // (owner decision, W09): a round whose seeker never acquires stays
+            // in Search — and with run_time 0 (unlimited) never goes ballistic
+            // — but with run_time > 0 the Search head is spent Off at the run
+            // time (KESTREL: spent at 40 s, self-destruct at 45 s) and goes
             // ballistic there (W10b P3). The null guard stays for a world
             // built without spawn_munition.
             // The has_aim sentinel (settled, W09 P2): the aim point is a
@@ -377,7 +385,8 @@ void GuidanceSystem::step(sim::World& world) {
                         ballistic = true;
                         loss_tick = since + memory_ticks;
                     }
-                } else if (sk->state == seeker_state::kOff && !has_aim) {
+                } else if (sk->state == seeker_state::kOff &&
+                           (sk->loss_cause != loss_cause::kNone || !has_aim)) {
                     ballistic = true;
                     loss_tick = sk->state_since_tick;
                 }
