@@ -479,11 +479,15 @@ VIPER_TEST("stores: the rail seeker is alive only when the station is selected a
     CHECK(r.view().seeker_signal == 0.0);
     CHECK(r.view().seeker_threshold == 0.0);
 
-    // Armed, nothing selected: still not alive.
+    // Armed, nothing selected: still not alive. The threshold is the only
+    // field that separates dead from alive here (an alive seeker with nothing
+    // designated also shows no lock and no signal), so it is asserted too
+    // (review 160 m4).
     r.send(fl::command::kMasterArm, 0, 1.0);
     r.run_systems();
     CHECK(r.view().selected_station == fl::kNoStation);
     CHECK(!r.view().seeker_locked && r.view().seeker_signal == 0.0);
+    CHECK(r.view().seeker_threshold == 0.0);
 
     // Armed and selected on the kestrel: alive. Nothing designated: the head
     // sits on boresight, no signal, and the threshold is the weapon's plain
@@ -495,18 +499,32 @@ VIPER_TEST("stores: the rail seeker is alive only when the station is selected a
     CHECK(r.view().seeker_signal == 0.0);
     CHECK(r.view().seeker_threshold == sensitivity);
 
-    // A selected empty station: nothing launchable there, not alive.
+    // Selected and alive, then master arm off: dead again, threshold back to
+    // 0. This is the case where the master_arm check in update_rail_seeker is
+    // the deciding gate (the release path has its own kSafe), so it is what
+    // pins that check (review 160 m4).
+    r.send(fl::command::kMasterArm, 0, 0.0);
+    r.run_systems();
+    CHECK(!r.view().master_arm);
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_threshold == 0.0);
+
+    // Armed again, and a selected empty station: nothing launchable there, not
+    // alive (threshold 0, the dead/alive separator).
+    r.send(fl::command::kMasterArm, 0, 1.0);
     r.send(fl::command::kSelectStation, 0, 0.0);  // station 1 holds nothing here
     r.run_systems();
     CHECK(!r.view().seeker_locked && r.view().seeker_signal == 0.0);
+    CHECK(r.view().seeker_threshold == 0.0);
 
     // A ballistic station: armed and selected on a weapon that carries no
     // infrared seeker (the merlin store, mapped to test_missile —
     // SeekerKind::None, ir_sensitivity 0, Air mask), with a hot designated
-    // Air target in the cone. Not alive: the kind gate keeps it out of the
-    // infrared model, where sensitivity 0 would lock any hot source. The Air
-    // mask admits the target, so the category gate does not mask a dropped
-    // kind gate — the assertion is mutation-sensitive (review 160 m1/m4).
+    // Air target ahead. Not alive: the kind gate keeps it out of the infrared
+    // model, where sensitivity 0 would lock any hot source (review 160 m1/m4).
+    // (Both shipped None-seeker weapons carry max_off_boresight 0, so the cone
+    // gate independently blocks any lock; the fixture a dropped kind gate would
+    // need a usable cone to be caught by is noted in the fix report.)
     r.send(fl::command::kSelectStation, 2, 0.0);  // station 3 holds the merlin
     const fm::F16& jet = r.session.flight.jet();
     const sim::Entity hot = make_target(r.world, jet.state().position + jet_nose(jet) * 2000.0);
