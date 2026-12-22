@@ -168,11 +168,15 @@ struct SeekWorld {
     sim::SimId spawn(std::uint16_t type, double height, const sim::Vec3& forward, double speed,
                      sim::SimId target = {}, sim::SimId launcher = sim::SimId{77},
                      bool rail_locked = false, const sim::Vec3& rail_axis = {},
-                     double rail_signal = 0.0, double rail_threshold = 0.0) {
+                     double rail_signal = 0.0, double rail_threshold = 0.0,
+                     const sim::Vec3& velocity_dir = {}) {
         wp::LaunchState ls;
         ls.ecef = site.at(height);
         ls.attitude = site.attitude(forward);
-        ls.velocity = sim::normalized(forward) * speed;
+        // A zero `velocity_dir` launches along the nose (no angle of attack);
+        // a set one offsets the velocity axis from the body axis.
+        ls.velocity =
+            sim::normalized(sim::norm(velocity_dir) > 0.0 ? velocity_dir : forward) * speed;
         ls.launcher = launcher;
         ls.side = 1;
         ls.target = target;
@@ -2646,6 +2650,9 @@ struct ScenarioConfig {
     double drone2_range = -1.0;    // m: a second drone (> 0: place it)
     double drone2_north = 0.0;     // m
     double drone2_heat = 0.0;      // W/m2sr of the second drone
+    double launch_aoa = 0.0;       // rad: the velocity axis points this far south of the
+                                   // nose (the body axis stays east), the trimmed
+                                   // launch angle of attack
     double max_s = 60.0;
     std::uint64_t seed = 21;
 };
@@ -2750,9 +2757,10 @@ ScenarioResult fly_scenario(const wp::WeaponLibrary& lib, std::uint16_t type,
         rail_signal = sensors::ir_signal(w.env, lib[type].seeker.ir, sensor_kin, tk0, sg0);
         rail_threshold = lib[type].seeker.ir.sensitivity;
     }
-    const sim::SimId id =
-        w.spawn(type, c.launch_height, w.site.ned.east, c.launch_speed, t1_id, sim::SimId{77},
-                rail_locked, rail_axis, rail_signal, rail_threshold);
+    const sim::SimId id = w.spawn(
+        type, c.launch_height, w.site.ned.east, c.launch_speed, t1_id, sim::SimId{77}, rail_locked,
+        rail_axis, rail_signal, rail_threshold,
+        w.site.ned.east * std::cos(c.launch_aoa) - w.site.ned.north * std::sin(c.launch_aoa));
     ScenarioResult out;
     const sim::Tick end = static_cast<sim::Tick>(c.max_s * sim::kBaseRateHz);
     // The closing figure the reason engine reads (the runner's Track walk,
@@ -3330,30 +3338,38 @@ VIPER_TEST("seekers: acceptance row 11 — target behind a ridge for 6 s: miss o
 // Deferred review item 3 (report 160 m3): the cone-edge acceptance shot. The
 // rail slaving cone is measured from the jet's nose and the in-flight gimbal
 // clamp from the round's velocity axis, so a target at the max_off_boresight
-// boundary (0.4 rad) sits close to the 0.45 rad gimbal limit. Launched with no
-// angle of attack (the harness launches along the velocity), 0.4 rad is inside
-// the gimbal: the first in-flight update does not clamp the head off the
-// target, which is exactly the kFov-on-the-first-update loss m3 described. The
-// round does eventually lose the lock at close range as the target sweeps past
-// the head's 0.2 rad/s slew — a track-rate limit, not the cone-edge constraint
-// — so the assertion is the lock's integrity over the initial flight, not a
-// hit.
+// edge on the far side of the velocity vector sits at max_off_boresight + the
+// launch angle of attack from the velocity axis. The recorded constraint is
+// max_off_boresight + AoA < gimbal_limit. Geometry: the nose points east, the
+// velocity axis 0.134 rad south of it (the trimmed AoA at 200 KTAS, the W-B
+// figure), the target 0.3 rad north of the nose, i.e. 0.434 rad from the
+// velocity against the 0.45 rad gimbal. The first in-flight update must not
+// clamp the head off the target (kFov), and the lock must be the inherited
+// one, not a Memory re-acquire after reacquire_time (hence the upper bound on
+// lock_tick). The round later loses the lock at close range as the target
+// sweeps past the head's slew — a track-rate limit, not the cone-edge
+// constraint — so the assertion is the lock's integrity over the initial
+// flight, not a hit.
 VIPER_TEST("seekers: a cone-edge lock at max_off_boresight survives the first in-flight updates") {
     const wp::WeaponLibrary& lib = library();
     const std::uint16_t type = type_of(lib, "kestrel");
+    constexpr double kLaunchAoa = 0.134;
+    const double cone_edge = lib[type].limits.max_off_boresight;
+    CHECK(cone_edge + kLaunchAoa < lib[type].seeker.gimbal_limit);
     ScenarioConfig c;
     c.range = 1500.0;
-    c.drone_north = 1500.0 * std::tan(0.4);  // the target at the 0.4 rad boundary
+    c.drone_north = 1500.0 * std::tan(cone_edge);  // the target at the cone edge off the nose
+    c.launch_aoa = kLaunchAoa;
     c.target_heat = 25.0;
     c.rail_locked = true;  // the rail's lock, inherited at launch
     c.max_s = 12.0;
     const ScenarioResult r = fly_scenario(lib, type, c);
-    CHECK(r.lock_tick >= 0);  // locked at launch (the inherited Track)
-    // Not broken on the first updates: the lock survives at least 0.5 s (200
-    // ticks), far beyond the first-update window m3 is about.
+    CHECK(r.lock_tick >= 0);
+    CHECK(r.lock_tick <= 8);  // the inherited Track, not a re-acquire
     CHECK(r.first_loss_tick < 0 || r.first_loss_tick > 200);
     CHECK(all_seeds_agree(lib, type, c, [](const ScenarioResult& x) {
-        return x.lock_tick >= 0 && (x.first_loss_tick < 0 || x.first_loss_tick > 200);
+        return x.lock_tick >= 0 && x.lock_tick <= 8 &&
+               (x.first_loss_tick < 0 || x.first_loss_tick > 200);
     }));
 }
 

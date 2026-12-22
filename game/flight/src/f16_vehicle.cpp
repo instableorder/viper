@@ -112,14 +112,14 @@ RailSourceEval evaluate_rail_source(const world::Environment& env, const sim::Ve
     r.dir = rel * (1.0 / range);
     double c = sim::dot(boresight, r.dir);
     c = c < -1.0 ? -1.0 : (c > 1.0 ? 1.0 : c);
-    // Slaving cone (review 160 m3 — a tuning note for P5, not a P4 defect):
-    // this cone is measured from the jet's nose, but the in-flight seeker's
-    // gimbal clamp is measured from the round's velocity axis (body_axis). A
-    // target at the far cone edge can end up outside the round's gimbal once
-    // launched — the launch angle of attack adds to the cone angle — and the
+    // Slaving cone (review 160 m3): this cone is measured from the jet's
+    // nose, but the in-flight seeker's gimbal clamp is measured from the
+    // round's velocity axis (body_axis). A target at the far cone edge can end up outside the
+    // round's gimbal once launched — the launch angle of attack adds to the cone angle — and the
     // first in-flight update clamps the head off it, past the field of view.
-    // Keep max_off_boresight + launch AoA < gimbal_limit (KESTREL: 0.4 + ~0.13
-    // at 200 KTAS vs a 0.45 gimbal); P6 wants a cone-edge acceptance shot.
+    // Keep max_off_boresight + launch AoA < gimbal_limit. The kestrel holds
+    // it with margin (0.3 + ~0.134 at 200 KTAS < 0.45); the cone-edge
+    // acceptance shot in test_seekers.cpp launches at that AoA and pins it.
     if (core::dm::acos(c) > def.limits.max_off_boresight) {
         return r;  // outside the slaving cone
     }

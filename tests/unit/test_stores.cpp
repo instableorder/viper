@@ -637,11 +637,11 @@ VIPER_TEST("stores: looking down at cluttered ground raises the rail seeker's th
     const fm::F16& jet = r.session.flight.jet();
     const sim::Vec3 nose = jet_nose(jet);
     const sim::Vec3 down = sim::rotate(jet.state().attitude, {0.0, 0.0, 1.0});
-    // 0.354 rad below the nose (body z is down; inside the data's 0.4 rad
+    // 0.282 rad below the nose (body z is down; inside the data's 0.3 rad
     // cone), 6 km out and hot: the look ray extended past the target meets the
     // level ground (the test plane is Bare, clutter 1.2), so the threshold is
     // the sensitivity times the clutter — above the plain sensitivity.
-    const sim::Vec3 dir = sim::normalized(nose + down * 0.37);
+    const sim::Vec3 dir = sim::normalized(nose + down * 0.29);
     const sim::Entity target = make_target(r.world, jet.state().position + dir * 6000.0);
     world::Designation* d = designate(r.world, target);
     CHECK(d != nullptr);
