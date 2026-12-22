@@ -51,10 +51,11 @@ inline constexpr std::uint8_t kMemory = 3;  // lock lost, last track held
 
 // MunitionSeeker::loss_cause. The cause a seeker sets when it loses the
 // track; kNone while it holds one. The basic IR seeker (W10) sets kFov, kSignal
-// or kMasked on its terminal Off; W10b/W13 add causes (the W10b table lists
-// sun and decoy among them). Guidance does not read it yet; W13 will treat a
-// non-kNone cause on an Off as the seeker's declared terminal loss (see the
-// timer contract's exit semantics and the W13 plan).
+// or kMasked; W10b adds kSun and (since P3) records the cause on the Memory
+// entry — held to the terminal Off, cleared on a re-acquired Track; W13 adds
+// causes (the W10b table lists decoy among them). Guidance does not read it
+// yet; W13 will treat a non-kNone cause on an Off as the seeker's declared
+// terminal loss (see the timer contract's exit semantics and the W13 plan).
 //
 // APPEND-ONLY: the values are saved in snapshots (MunitionSeeker is Saved),
 // so existing values must never be renumbered — a saved 2 has to keep

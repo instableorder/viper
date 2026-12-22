@@ -1609,9 +1609,10 @@ VIPER_TEST("seekers: hold_search zeroes the track fields; Track entry clears the
 }
 
 // 23. The remaining review-113 test gaps (m7-M3, mutants S10-S12): the
-// Dead/Attached phase gate, the Memory skip and the signal formula's 1 m
-// range floor. Each was untested and each mutant survived review 113.
-VIPER_TEST("seekers: Dead/Attached rounds are skipped, Memory is left alone, the 1 m floor holds") {
+// Dead/Attached phase gate, the Memory handling and the signal formula's 1 m
+// range floor. Each was untested and each mutant survived review 113. Part B
+// inverted in W10b P3: Memory munitions are processed now, not skipped.
+VIPER_TEST("seekers: Dead/Attached rounds are skipped, Memory is processed, the 1 m floor holds") {
     // A: the phase gate and its control. One target in view, three rounds:
     // one Dead, one Attached, one live. The live round acquires; the other
     // two never see it — the seeker system skips them before the snapshot.
@@ -1633,24 +1634,28 @@ VIPER_TEST("seekers: Dead/Attached rounds are skipped, Memory is left alone, the
     CHECK(w.seeker(id_live).state == wp::seeker_state::kTrack);
     CHECK(w.seeker(id_live).target == w.world->ecs().sim_id(t));
 
-    // B: the Memory skip. A round carrying Memory (a snapshot, a manual
-    // write — the system never enters it in W10) is left to guidance's
-    // memory timer: the seeker system does not touch it, even with a
-    // lockable target in view. The dirty fields prove the no-write.
+    // B: the Memory handling, inverted in W10b P3 (the W10 skip is gone).
+    // A round carrying a hand-built Memory with its held target lockable in
+    // view (test_round: reacquire_time 0, the gate open at once) re-acquires
+    // at the next update: the state returns to Track, the timer contract
+    // stamped, and the held fields are replaced by the fresh track. The
+    // dirty values prove the write (W10 pinned the opposite: no touch).
     const sim::SimId id_memory = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
     wp::MunitionSeeker& skm = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id_memory));
     const sim::Vec3 dirty_rate{1.0, 2.0, 3.0};
     skm.state = wp::seeker_state::kMemory;
     skm.target = w.world->ecs().sim_id(t);
-    skm.signal = 42.0;  // dirty: any seeker write would replace these
+    skm.signal = 42.0;  // dirty: the re-acquired track replaces these
     skm.los_rate = dirty_rate;
-    skm.axis = w.site.ned.north;
-    w.run(0.05);
-    CHECK(w.seeker(id_memory).state == wp::seeker_state::kMemory);
+    skm.axis = w.site.ned.east;  // the coast head, on the target (due east)
+    const bool reacquired = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id_memory).state == wp::seeker_state::kTrack &&
+               w.seeker(id_memory).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(reacquired);
     CHECK(w.seeker(id_memory).target == w.world->ecs().sim_id(t));
-    CHECK(w.seeker(id_memory).signal == 42.0);
-    CHECK(w.seeker(id_memory).los_rate == dirty_rate);
-    CHECK(angle_between(w.seeker(id_memory).axis, w.site.ned.north) < 1e-12);
+    CHECK(w.seeker(id_memory).signal != 42.0);
+    CHECK(w.seeker(id_memory).los_rate != dirty_rate);
 
     // C: the signal's 1 m floor (S12). A target at 0.5 m uses the floored
     // range in the signal formula: heat 25, tail aspect, signal 25 — not
@@ -1703,6 +1708,255 @@ VIPER_TEST("seekers: los_rate at acquisition is measured from this update's body
     CHECK(acquired);
     CHECK(w.seeker(id).los_rate == sim::Vec3{});
     CHECK(angle_between(w.seeker(id).axis, w.site.ned.north) < 1e-12);
+}
+
+// --- W10b P3: the temporal state (docs/plans/W10b-infrared-seeker-full.md,
+// model steps 5-7) -----------------------------------------------------------
+//
+// The Memory clock (step 6): a lost Track coasts on the last track for
+// memory_time — the axis keeps turning at the last rate, the held los_rate
+// decaying toward zero — and re-acquires the held target when it is lockable
+// again after reacquire_time, or expires to Off. The tracking filter (step 5)
+// and the head run time (step 7) with it. The fixtures carry memory_time,
+// reacquire_time, track_tau and run_time through seeker_edits: test_round
+// ships them at 0 (the W10 doors), so everything above this line runs with
+// the doors shut.
+
+// 34. W10b P3, plan step 6: a lost Track enters Memory instead of Off. The
+// cause is recorded at the entry and held, the target is held for the
+// re-acquisition check, and the head coasts on the last track: the axis keeps
+// turning at the last rate while the rate decays toward zero (the plan's
+// "guidance keeps the last los_rate decaying to zero over that time"). When
+// memory_time elapses with no re-acquisition the seeker goes Off — terminal,
+// cause and all — exactly as a W10 loss was. Test 35 covers the
+// re-acquisition side; test 15 the guidance coordination end to end.
+VIPER_TEST("seekers: a lost track enters Memory, coasts and expires Off with its cause") {
+    const Fixture f("sk_memory", seeker_edits({{"memory_time", "0.4"}}));
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_memory");
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+
+    // The target 0.1 rad off the boresight (inside the 0.5 cone): acquired,
+    // and the head is still slewing toward it when the lock breaks — the
+    // coast has a real rate to carry. 0.1 rad, not more: the coast turns the
+    // axis another ~0.2 rad (the rate0 at the limit, decaying over 0.4 s)
+    // and the 0.5 rad gimbal must not clip it.
+    const sim::Vec3 up = w.site.ned.down * -1.0;
+    const sim::Vec3 want = sim::normalized(w.site.ned.east * std::cos(0.1) + up * std::sin(0.1));
+    const sim::Entity t = w.target(mun_ecef + want * 1000.0, want, 25.0);
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    // Two updates of slew: mid-turn at the rate limit when the lock breaks,
+    // so the held rate is the full track_rate_limit.
+    w.run(0.02);
+    const double rate0 = sim::norm(w.seeker(id).los_rate);
+    CHECK(rate0 > 0.0);
+
+    // Break the lock: the target goes cold. The next update enters Memory —
+    // not Off — with the cause recorded at the entry and the target held.
+    wd::Signature& sig = w.world->ecs().get<wd::Signature>(t);
+    sig.heat = 0.0;
+    const bool memory = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kMemory &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(memory);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);
+    CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));  // held for re-acquisition
+    const sim::Vec3 axis_entry = w.seeker(id).axis;
+
+    // The coast: the rate decays geometrically update by update (the
+    // first-order lag with time constant memory_time / 3, the same exp and
+    // dt the system uses) and the axis keeps turning. Four ticks per block:
+    // one seeker update per block. The cold target is in view the whole time
+    // — it is not lockable, so it never re-acquires.
+    const double dt =
+        static_cast<double>(sim::divisor(sim::RateGroup::Systems)) * sim::kTickSeconds;
+    const double factor = core::dm::exp(-3.0 * dt / 0.4);
+    double predicted = rate0;
+    double turned = 0.0;
+    sim::Vec3 prev_axis = axis_entry;
+    for (int i = 0; i < 20; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            w.world->step();
+        }
+        const wp::MunitionSeeker& sk = w.seeker(id);
+        CHECK(sk.state == wp::seeker_state::kMemory);
+        predicted *= factor;
+        CHECK(std::abs(sim::norm(sk.los_rate) - predicted) < 1e-12);
+        turned += angle_between(prev_axis, sk.axis);
+        prev_axis = sk.axis;
+    }
+    CHECK(turned > 0.1);  // the axis kept turning (a hold-in-place mutant: 0)
+
+    // Expiry: memory_time (0.4 s = 160 ticks) elapsed with no re-acquisition
+    // — Off, terminal, the cause the entry recorded, the target cleared.
+    const bool off =
+        w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kOff; });
+    CHECK(off);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);  // held to the Off
+    CHECK(!w.seeker(id).target.valid());
+    CHECK(sim::norm(w.seeker(id).los - w.seeker(id).axis) < 1e-12);
+    CHECK(sim::norm(w.seeker(id).los_rate) < 0.06 * rate0);  // e^-3 of the entry rate
+
+    // Terminal: the target warms up again, still in view of the coasting
+    // head — the Off seeker does not re-acquire (the W10 terminality holds
+    // past the Memory expiry).
+    sig.heat = 25.0;
+    w.run(0.1);
+    CHECK(w.seeker(id).state == wp::seeker_state::kOff);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);
+}
+
+// 35. W10b P3, plan step 6: the re-acquisition. The held target lockable
+// again in view returns the seeker to Track — but only after reacquire_time
+// has elapsed since the Memory entry (the plan's "Track again after
+// reacquire_time", read as the head's recovery delay from the loss: the
+// component carries no per-candidate state for a dwell from re-entry). Only
+// the held target re-acquires — Memory is a coast on the last track, not a
+// search — and a reacquire_time longer than the memory_time means the Memory
+// always expires first.
+VIPER_TEST("seekers: the held target re-acquires after reacquire_time; another source does not") {
+    const Fixture f("sk_reacq",
+                    seeker_edits({{"memory_time", "0.4"}, {"reacquire_time", "0.2"}}));
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_reacq");
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+    const sim::Vec3 up = w.site.ned.down * -1.0;
+
+    // Acquire the target 0.1 rad off the boresight, then cool it while the
+    // head is still slewing toward it: the coast carries the rate past the
+    // target direction, so the re-acquisition has a real re-slew to make.
+    const sim::Vec3 want = sim::normalized(w.site.ned.east * std::cos(0.1) + up * std::sin(0.1));
+    const sim::Entity t = w.target(mun_ecef + want * 1000.0, want, 25.0);
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    w.run(0.02);  // two updates of slew: mid-turn at the limit when it breaks
+    wd::Signature& sig = w.world->ecs().get<wd::Signature>(t);
+    sig.heat = 0.0;
+    const bool memory = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kMemory &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(memory);
+
+    // The target warms up again at once: inside the 0.2 s recovery delay the
+    // seeker does not re-acquire — still Memory 0.1 s in, the target lockable
+    // in view, and the coast has carried the head past the target direction.
+    sig.heat = 25.0;
+    w.run(0.1);
+    CHECK(w.seeker(id).state == wp::seeker_state::kMemory);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);  // still the loss's
+    CHECK(angle_between(w.seeker(id).axis, want) > 0.05);  // the coast moved the head off
+
+    // The gate opens at 0.2 s: the next update re-acquires — Track, the cause
+    // cleared, the target the held one, the timer contract stamped — and the
+    // head re-slews from where the coast left it back onto the target (the
+    // re-acquired update falls through to the ordinary Track path).
+    const bool back = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kTrack &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(back);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNone);
+    CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));
+    CHECK(angle_between(w.seeker(id).axis, want) > 0.05);  // still off at the re-acquisition
+    w.run(0.15);
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    CHECK(angle_between(w.seeker(id).axis, want) < 1e-9);  // re-slewed onto the target
+
+    // A different source does not re-acquire. Cool the held target again
+    // (Memory), but first put a second target 0.7 rad off the boresight —
+    // well outside the 0.5 rad cone around the head (0.1 rad up), so it is no
+    // candidate at the loss. Then move it into view during the Memory and run
+    // past the gate opening: the seeker coasts on the held track and expires
+    // Off with the loss's cause, never taking the second source.
+    const sim::Vec3 wide =
+        sim::normalized(w.site.ned.east * std::cos(0.7) + up * std::sin(0.7));
+    const sim::Entity t2 = w.target(mun_ecef + wide * 1000.0, wide, 25.0);
+    // Re-fetched, not the reference from above: creating t2 may have moved
+    // the ECS chunk storage (the Candidate comment: chunks move).
+    wd::Signature& sig_cold = w.world->ecs().get<wd::Signature>(t);
+    sig_cold.heat = 0.0;
+    const bool memory2 = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kMemory &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(memory2);
+    // Into view: on the head (the held target's direction), inside the cone.
+    w.world->ecs().get<wd::Kinematics>(t2).ecef = mun_ecef + want * 1000.0;
+    // 0.25 s: past the 0.2 s gate opening (0.2 s = 80 ticks) — a seeker that
+    // re-acquired on any candidate would take t2 here; before the 0.4 s
+    // expiry (160 ticks) it is still Memory.
+    w.run(0.25);
+    CHECK(w.seeker(id).state == wp::seeker_state::kMemory);
+    CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));  // still the held one
+    const bool off2 =
+        w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kOff; });
+    CHECK(off2);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);
+    CHECK(!w.seeker(id).target.valid());  // cleared — not the second source
+
+    // A reacquire_time longer than the memory_time: the gate never opens
+    // before the expiry — a warm target in view is never re-acquired.
+    const Fixture f2("sk_reacq_late",
+                     seeker_edits({{"memory_time", "0.4"}, {"reacquire_time", "0.6"}}));
+    SeekWorld w2(*f2.lib);
+    const std::uint16_t type2 = type_of(*f2.lib, "sk_reacq_late");
+    const sim::Vec3 mun2 = w2.site.at(1000.0);
+    const sim::Entity t3 = w2.target(mun2 + w2.site.ned.east * 1000.0, w2.site.ned.east, 25.0);
+    const sim::SimId id2 = w2.spawn(type2, 1000.0, w2.site.ned.east, 300.0);
+    w2.world->step();
+    CHECK(w2.seeker(id2).state == wp::seeker_state::kTrack);
+    wd::Signature& sig2 = w2.world->ecs().get<wd::Signature>(t3);
+    sig2.heat = 0.0;
+    const bool memory3 = w2.step_until([&](sim::Tick tick) {
+        return w2.seeker(id2).state == wp::seeker_state::kMemory &&
+               w2.seeker(id2).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(memory3);
+    sig2.heat = 25.0;  // warm and in view — the gate opens at 0.6 s, past the expiry
+    const bool off3 =
+        w2.step_until([&](sim::Tick) { return w2.seeker(id2).state == wp::seeker_state::kOff; });
+    CHECK(off3);
+    CHECK(w2.seeker(id2).loss_cause == wp::loss_cause::kSignal);
+    CHECK(!w2.seeker(id2).target.valid());
+
+    // The boundary: a target re-entering on the expiry tick beats the expiry
+    // — the re-acquisition check runs first, the timer contract's sanctioned
+    // winner (guidance.hpp), and what the plan's "target passes behind a ridge
+    // for 1 s, re-acquires" acceptance row needs at memory_time 1. Warm the
+    // target one update before the expiry: the update at the expiry tick
+    // (0.4 s = 160 ticks) re-acquires instead of going Off.
+    const Fixture f3("sk_reacq_edge",
+                     seeker_edits({{"memory_time", "0.4"}, {"reacquire_time", "0"}}));
+    SeekWorld w3(*f3.lib);
+    const std::uint16_t type3 = type_of(*f3.lib, "sk_reacq_edge");
+    const sim::Vec3 mun3 = w3.site.at(1000.0);
+    const sim::Entity t4 = w3.target(mun3 + w3.site.ned.east * 1000.0, w3.site.ned.east, 25.0);
+    const sim::SimId id3 = w3.spawn(type3, 1000.0, w3.site.ned.east, 300.0);
+    w3.world->step();
+    CHECK(w3.seeker(id3).state == wp::seeker_state::kTrack);
+    wd::Signature& sig3 = w3.world->ecs().get<wd::Signature>(t4);
+    sig3.heat = 0.0;
+    const bool memory4 = w3.step_until([&](sim::Tick tick) {
+        return w3.seeker(id3).state == wp::seeker_state::kMemory &&
+               w3.seeker(id3).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(memory4);
+    // 0.39 s in (156 ticks): still Memory, the target cold. Warm it — the
+    // next update is the expiry tick itself.
+    w3.run(0.39);
+    CHECK(w3.seeker(id3).state == wp::seeker_state::kMemory);
+    sig3.heat = 25.0;
+    const bool edge = w3.step_until([&](sim::Tick tick) {
+        return w3.seeker(id3).state == wp::seeker_state::kTrack &&
+               w3.seeker(id3).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(edge);  // an expiry-first order would sit at Off here
+    CHECK(w3.seeker(id3).loss_cause == wp::loss_cause::kNone);
 }
 
 // --- W10 P2: the acceptance scenarios (docs/plans/W10-infrared-seeker.md,

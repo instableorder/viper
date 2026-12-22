@@ -1,5 +1,8 @@
 // The infrared seeker system (W10's state machine, W10b's signal model): the
-// plan's six steps per munition in flight, at 100 Hz. See seeker.hpp.
+// plan's six steps per munition in flight, at 100 Hz (W10b P3 adds the
+// Memory clock — plan step 6). See seeker.hpp.
+#include "weapons_internal.hpp"
+
 #include <viper/core/dmath.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/sensors/infrared.hpp>
@@ -26,6 +29,13 @@ namespace {
 // meaningless anyway and must stay finite.
 constexpr double kMinLos = 1e-9;
 constexpr double kMinRange = 1e-6;  // m: below this there is no direction
+
+// The Memory coast's los_rate decay (plan step 6: "guidance keeps the last
+// los_rate decaying to zero over that time"): a first-order lag with time
+// constant memory_time / kMemorySettle, so e^-3 of the entry rate is left at
+// expiry — "decayed to zero" for guidance's purposes; the ballistic entry
+// cuts the rest. See update_memory.
+constexpr double kMemorySettle = 3.0;
 
 // A source the seeker may see, snapshotted at the start of the step. The
 // Signature and Kinematics are copied (not pointed at): the snapshot is taken
@@ -234,17 +244,33 @@ sim::Vec3 clamp_gimbal(const sim::Vec3& axis, const sim::Vec3& body, double gimb
     return body * core::dm::cos(gimbal) + perp * core::dm::sin(gimbal);
 }
 
-// The terminal loss (plan step 6, W10): Off for good, the cause recorded, the
-// timer contract honoured (the Off entry starts guidance's ballistic clock —
-// the W09 C1 resolution: the seeker owns its state, guidance's existing
+// The terminal Off: Off for good, the cause recorded, the timer contract
+// honoured (the Off entry starts guidance's ballistic clock — the W09 C1
+// resolution: the seeker owns its state, guidance's existing
 // Off-with-no-aim-point entry handles the round from here). The target is
 // cleared: the seeker tracks nothing now. The held los, los_rate, axis and
-// signal stay as they were (telemetry; the round is ballistic anyway).
+// signal stay as they were (telemetry; the round is ballistic anyway). Two
+// callers (W10b P3): the loss of a Track with memory_time 0 (the W10 door —
+// no Memory phase), and the Memory expiry, which passes the cause the Memory
+// entry recorded (the loss's own reason, held to the end of the flight).
 void lose(MunitionSeeker& sk, std::uint8_t cause, sim::Tick now) noexcept {
     sk.state = seeker_state::kOff;
     sk.loss_cause = cause;
     sk.state_since_tick = static_cast<std::uint32_t>(now);
     sk.target = sim::SimId{};
+}
+
+// The Memory entry (plan step 6, W10b P3): a lost Track is not gone for good
+// — the seeker coasts on the last track for memory_time, trying to
+// re-acquire. The cause is recorded now (this is where the seeker knows why
+// the track was lost) and held to the terminal Off or cleared on a
+// re-acquired Track; the target and the whole held track (los, los_rate,
+// axis, signal, threshold) stay for guidance to hold and for the
+// re-acquisition check. The timer contract: the tick of the change.
+void enter_memory(MunitionSeeker& sk, std::uint8_t cause, sim::Tick now) noexcept {
+    sk.state = seeker_state::kMemory;
+    sk.loss_cause = cause;
+    sk.state_since_tick = static_cast<std::uint32_t>(now);
 }
 
 // The Search update with nothing lockable in view: the head rides the body
@@ -264,6 +290,127 @@ void hold_search(MunitionSeeker& sk, const sim::Vec3& head, double sensitivity) 
     sk.threshold = sensitivity;
 }
 
+// The munition as ir_signal's sensor: only the position is read there, the
+// velocity rides along for sensors::look (W10b P1 part b). The attitude is
+// left identity — the head's direction is the `head` axis, not the body.
+world::Kinematics sensor_kinematics(const MunitionBody& b) {
+    world::Kinematics sensor{};
+    sensor.ecef = b.s.ecef;
+    sensor.velocity = b.s.velocity;
+    return sensor;
+}
+
+// The Memory update (plan step 6, W10b P3), with `head` the resolved axis
+// (the held one, like Track) and `body`/`body_norm` for the gimbal clamp.
+// Returns false when the seeker re-acquired and the update should fall
+// through to the ordinary Track path in step_one; true when the update is
+// done here.
+//
+// Three outcomes, in this order:
+//
+//   Re-acquisition: the held target is lockable again in view and the
+//   re-acquisition gate has opened — reacquire_time has elapsed since the
+//   Memory entry. That is the plan's "Track again after reacquire_time",
+//   read as a recovery delay from the loss (the head needs that long to
+//   recover before it can lock a source again): the component carries no
+//   per-candidate state for a dwell from re-entry, and a delay measured
+//   from the loss is the only form the saved fields can hold. The state
+//   returns to Track here — the cause clears with the entry (kNone while a
+//   track is held) — and the update falls through to the Track path: the
+//   head re-slews onto the target and the track re-enters the centroid Track
+//   like any other (P2). Checked before the expiry, so a target re-entering
+//   on the expiry tick beats guidance's ballistic entry — the timer
+//   contract's sanctioned winner (guidance.hpp). Only the held target
+//   re-acquires: Memory is a coast on the last track, not a search, so a
+//   different source in view does not pull the head off the prediction.
+//   The held target is evaluated through the same gate chain and the same
+//   candidate-list filters as the main pass, so an entity the filters drop
+//   (the launcher, a changed category) or a destroyed one never re-acquires.
+//
+//   Expiry: memory_time has elapsed with no re-acquisition — Off, terminal,
+//   exactly as a loss with memory_time 0 would be (lose with the held cause).
+//   Guidance's memory timer reads the same ticks_for convention (shared in
+//   weapons_internal.hpp), so the two agree on the expiry tick when a seeker
+//   update lands on it; one landing later lets guidance see the expired
+//   Memory for up to 4 Physics ticks — the timer contract's known subtlety,
+//   accepted, not fought.
+//
+//   Hold: neither yet — the axis keeps turning at the last rate and the rate
+//   decays toward zero (kMemorySettle, above). The decay lives here, in the
+//   seeker, not in guidance: the held los_rate is the one value every reader
+//   sees (guidance's zero-order hold, the telemetry), and guidance keeps
+//   holding what it holds. The rate decays first, then the axis turns by the
+//   decayed rate, so the reported los_rate stays the axis's actual change
+//   per update — the invariant the Track output keeps. The rotation is about
+//   the los_rate direction (square to the axis, so the axis moves along
+//   los_rate x axis at exactly |los_rate|), clamped to the gimbal like
+//   Track's turn. memory_time 0 (a hand-carried Memory — the live system
+//   never enters one with no memory time: the loss goes straight to Off)
+//   decays the rate to zero at once. No track noise is drawn: there is no
+//   new track to perturb, and the munition's stream must not advance on a
+//   coast. The last track's los, signal, threshold, range and closing stay
+//   as they were (held for guidance and telemetry).
+bool update_memory(const sim::World& world, const world::Environment& env, sim::Entity e,
+                   MunitionBody& b, MunitionSeeker& sk, const WeaponDefinition& def,
+                   const std::vector<Candidate>& candidates, sim::Tick now, double dt,
+                   const sim::Vec3& head, const sim::Vec3& body, double body_norm) {
+    const world::Kinematics sensor = sensor_kinematics(b);
+    const sim::Ecs& ecs = world.ecs();
+    const sim::Entity launcher = b.launcher.valid() ? ecs.find(b.launcher) : sim::Entity{};
+    const std::uint8_t mask = def.seeker.target_categories;
+    const Candidate* held = nullptr;
+    for (const Candidate& c : candidates) {
+        if (c.entity == e) {
+            continue;  // the munition itself
+        }
+        if (!launcher.is_null() && c.entity == launcher) {
+            continue;  // the launcher
+        }
+        if (c.sig.category >= 8 || (mask & static_cast<std::uint8_t>(1u << c.sig.category)) == 0) {
+            continue;
+        }
+        if (c.id == sk.target) {
+            held = &c;
+            break;
+        }
+    }
+    const std::uint64_t since = static_cast<std::uint64_t>(sk.state_since_tick);
+    const std::uint64_t elapsed = now > since ? now - since : 0;
+    if (held != nullptr && elapsed >= ticks_for(def.seeker.reacquire_time)) {
+        const Evaluation ev = evaluate_candidate(*held, sensor, head, def.seeker.field_of_view,
+                                                 def.seeker.ir, env, /*want_cause=*/false);
+        if (ev.result == gate::kOk) {
+            sk.state = seeker_state::kTrack;
+            sk.state_since_tick = static_cast<std::uint32_t>(now);
+            sk.loss_cause = loss_cause::kNone;
+            return false;  // fall through to the Track path
+        }
+    }
+    if (elapsed >= ticks_for(def.seeker.memory_time)) {
+        lose(sk, sk.loss_cause, now);  // the cause the Memory entry recorded
+        return true;
+    }
+    // Hold: decay the rate, then turn the axis by the decayed rate.
+    const double tau = def.seeker.memory_time;
+    const double decay = tau > 0.0 ? core::dm::exp(-kMemorySettle * dt / tau) : 0.0;
+    sk.los_rate = sk.los_rate * decay;
+    const double rate = sim::norm(sk.los_rate);
+    sim::Vec3 axis = head;
+    if (rate > kMinLos) {
+        const sim::Vec3 move = sim::cross(sk.los_rate, axis);
+        const double mn = sim::norm(move);
+        if (mn > kMinLos) {
+            axis = rotate_toward(axis, move * (1.0 / mn), rate * dt);
+            if (body_norm > kMinLos) {
+                axis = clamp_gimbal(axis, body, def.seeker.gimbal_limit);
+            }
+        }
+    }
+    sk.axis = axis;
+    sk.los = axis;
+    return true;
+}
+
 // One munition's seeker update: the plan's six steps. `candidates` is the
 // step's snapshot of every entity with Signature and Kinematics, in the ECS's
 // deterministic storage order.
@@ -271,12 +418,7 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
               MunitionBody& b, MunitionSeeker& sk, const WeaponDefinition& def,
               const std::vector<Candidate>& candidates, sim::Tick now, double dt) {
     const sim::Ecs& ecs = world.ecs();
-    // The munition as ir_signal's sensor: only the position is read there, the
-    // velocity rides along for sensors::look (W10b P1 part b). The attitude is
-    // left identity — the head's direction is the `head` axis, not the body.
-    world::Kinematics sensor{};
-    sensor.ecef = b.s.ecef;
-    sensor.velocity = b.s.velocity;
+    const world::Kinematics sensor = sensor_kinematics(b);
     // The body axis: the Search head (owner decision, W10 P1, below) and the
     // gimbal limit's reference (W05). Zero when the round has no velocity, in
     // which case there is no body axis to measure from and the clamp is
@@ -286,7 +428,8 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     const sim::Vec3 body = body_norm > kMinLos ? raw_body * (1.0 / body_norm) : sim::Vec3{};
 
     // A hand-built Track with no valid target demotes to Search here (the
-    // system itself never leaves Track except to Off); otherwise guidance
+    // system itself only leaves a valid Track through a loss — to Memory or,
+    // with no memory time, straight to Off); otherwise guidance
     // would run ProNav on the held los of a track that does not exist. The
     // timer contract: the demotion is a state change. It happens before the
     // head is resolved, so the demoted update already holds where Search
@@ -304,10 +447,11 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     // attack). W10b's search scan is boresight + a scan pattern, added here.
     // At acquisition the axis slews from boresight onto the target within
     // track_rate_limit and the gimbal clamp below, with no one-update snap.
-    // In Track it is the held axis, normalised; a zero axis means "never set"
-    // (a MunitionSeeker built by hand, or a spawn older than W10) and falls
-    // back to the body axis. With no body axis either (at rest), there is
-    // nowhere to point: skip the update.
+    // In Track and in Memory it is the held axis, normalised (the Memory
+    // coast turns it further, at the decaying last rate); a zero axis means
+    // "never set" (a MunitionSeeker built by hand, or a spawn older than W10)
+    // and falls back to the body axis. With no body axis either (at rest),
+    // there is nowhere to point: skip the update.
     //
     // W-B (owner ruling, W10 P1): `body_axis()` is the *flight path* — the
     // velocity direction, offset by angle of attack only while turning — so
@@ -344,8 +488,18 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     const double sensitivity = def.seeker.ir.sensitivity;
     const sim::Entity launcher = b.launcher.valid() ? ecs.find(b.launcher) : sim::Entity{};
 
+    // Memory (plan step 6, W10b P3): the coasting update, before the
+    // candidate pass — see update_memory for the three outcomes. A
+    // re-acquisition leaves the state in Track and falls through to the
+    // ordinary Track path below; expiry and hold finish the update here.
+    if (sk.state == seeker_state::kMemory &&
+        update_memory(world, env, e, b, sk, def, candidates, now, dt, head, body, body_norm)) {
+        return;
+    }
+
     // Plan steps 1-3: the candidates the head can see, one pass for both
-    // states. The category mask (KESTREL: Air only), the launcher and the
+    // states (Search and Track; a re-acquired Memory update arrives here in
+    // Track). The category mask (KESTREL: Air only), the launcher and the
     // munition itself are excluded (the self is at the munition's own
     // position, range 0, degenerate, and excluded by entity anyway). The gates
     // are the shared evaluate in the Search order: FOV first, the signal and
@@ -424,7 +578,19 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
                // candidate filters dropped: also kSignal)
             break;
         }
-        lose(sk, cause, now);
+        // Plan step 6 (W10b P3): the lost Track is not gone for good — it
+        // enters Memory: the head coasts on the last track for memory_time,
+        // guidance keeps the held los_rate (decaying to zero over that time)
+        // and the target is held for the re-acquisition check. The cause is
+        // recorded at the entry — this is where the seeker knows why the
+        // track was lost — and held to the terminal Off or cleared on a
+        // re-acquired Track. memory_time 0 is the W10 door: no Memory phase,
+        // the loss goes straight to Off as W10 did.
+        if (ticks_for(def.seeker.memory_time) == 0) {
+            lose(sk, cause, now);
+        } else {
+            enter_memory(sk, cause, now);
+        }
         return;
     }
 
@@ -451,8 +617,8 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     if (!tracking) {
         // Search -> Track, immediately (plan step 3). The timer contract: the
         // tick of the change. The loss cause clears with the entry: it is
-        // kNone while the seeker holds a track (guidance.hpp), and W10b's
-        // Memory -> Track re-acquisition must clear it there too.
+        // kNone while the seeker holds a track (guidance.hpp); the Memory ->
+        // Track re-acquisition clears it at its own entry (update_memory).
         sk.state = seeker_state::kTrack;
         sk.state_since_tick = static_cast<std::uint32_t>(now);
         sk.loss_cause = loss_cause::kNone;
@@ -542,11 +708,13 @@ void SeekerSystem::step(sim::World& world) {
         if (def.seeker.kind != SeekerKind::Infrared) {
             return;
         }
-        // Off is terminal in W10 (loss for good, no Memory): nothing more
-        // to do. Memory is never entered by this model; a round that
-        // carries one (a snapshot, a manual write) is left to guidance's
-        // memory timer.
-        if (sk.state == seeker_state::kOff || sk.state == seeker_state::kMemory) {
+        // Off is terminal (a loss for good, or a spent head — W10b P3):
+        // nothing more to do. Memory munitions are processed now (W10b P3):
+        // the seeker coasts on the last track, tries to re-acquire and
+        // expires to Off on its own clock; guidance's memory timer reads the
+        // same ticks_for convention, and the timing subtlety between the two
+        // is guidance.hpp's, accepted.
+        if (sk.state == seeker_state::kOff) {
             return;
         }
         rounds.push_back(Round{e, &b, &sk, &def});

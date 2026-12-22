@@ -45,21 +45,34 @@
 //     the signal formula only and is never reported as a measurement;
 //     guidance falls back to the munition's own speed for the unknown
 //     closing). signal and threshold are stored for telemetry.
-//  6. Loss (no source lockable in view): the held target not lockable -> Off,
-//     cause kSignal; terrain-masked -> Off, cause kMasked; out of the field
-//     of view -> Off, cause kFov, or kSun when the sun in the sun cone was at
-//     least as strong as the target (it dragged the head off). Off is
-//     terminal in W10 (no Memory, no re-acquisition): guidance's existing
-//     ballistic entry (Off with no aim point) takes the round from there —
-//     the seeker owns its state, there is no ballistic latch (W09 C1).
+//  6. Loss (no source lockable in view): the held target not lockable ->
+//     cause kSignal; terrain-masked -> kMasked; out of the field of view ->
+//     kFov, or kSun when the sun in the sun cone was at least as strong as
+//     the target (it dragged the head off). The lost Track enters Memory
+//     (W10b P3, the plan's step 6): the cause is recorded at the entry and
+//     held, the target and the held track stay for guidance to hold, and the
+//     head coasts on the last track for memory_time — the axis keeps turning
+//     at the last rate, the held los_rate decaying to zero over that time
+//     (the decay lives in the seeker, so every reader of the held value
+//     sees it). A lockable re-entry of the held target after reacquire_time
+//     (a recovery delay from the loss) returns to Track — the cause clears;
+//     only the held target re-acquires, Memory is a coast, not a search.
+//     Otherwise Memory expires to Off — terminal, exactly as W10's loss was:
+//     guidance's existing ballistic entry (Off with no aim point) takes the
+//     round from there, the seeker owns its state, there is no ballistic
+//     latch (W09 C1). memory_time 0 is the W10 door: no Memory phase, the
+//     loss goes straight to Off.
 //
 // The timer contract (guidance.hpp) is honoured: every state change sets
-// state_since_tick to the tick of the change. spawn_munition sets the Search
-// entry at launch, with the axis on boresight (the launch attitude's body x,
-// the jet's nose).
+// state_since_tick to the tick of the change. The Memory expiry and the
+// re-acquisition gate read the same ticks_for convention as guidance's
+// memory timer (shared in weapons_internal.hpp), so the seeker's Memory ->
+// Off and guidance's memory-expiry ballistic agree on the tick when a seeker
+// update lands on it; guidance.hpp documents the accepted one-update
+// subtlety. spawn_munition sets the Search entry at launch, with the axis on
+// boresight (the launch attitude's body x, the jet's nose).
 //
-// Switched off for W10 (the W10b doors, all kept open): Memory and
-// re-acquisition (memory_time, reacquire_time unused), the tracking filter
+// Switched off (the W10b doors, all kept open): the tracking filter
 // (track_tau ignored — los_rate is the raw per-update change) and flares
 // (W12; hot ground and atmospheric loss are on since W10b P1, several
 // blended sources and the sun since W10b P2), head run time (run_time
