@@ -89,6 +89,12 @@ struct Rig {
     }
 
     void run(sim::Tick ticks) { world.run_until(world.tick() + ticks); }
+    // The rail seeker's display cache (the JetView seeker fields) refreshes on
+    // the Systems group's due ticks, not every Physics tick (W10b P4, review
+    // 160 m2): the evaluation is raycasts and the display runs at the seeker's
+    // own 100 Hz. Step one full Systems period so a state change (arm, select,
+    // designation, target move) has landed in JetView before it is read.
+    void run_systems() { run(sim::divisor(sim::RateGroup::Systems)); }
     // A command for the tick about to run.
     void send(sim::CommandType type, std::uint32_t target, double value) {
         CHECK(world.submit({world.tick(), type, target, value}));
@@ -468,14 +474,14 @@ VIPER_TEST("stores: the rail seeker is alive only when the station is selected a
     CHECK(sensitivity > 0.0);
 
     // Safe, nothing selected: the seeker is not alive, the view shows nothing.
-    r.run(1);
+    r.run_systems();
     CHECK(!r.view().seeker_locked);
     CHECK(r.view().seeker_signal == 0.0);
     CHECK(r.view().seeker_threshold == 0.0);
 
     // Armed, nothing selected: still not alive.
     r.send(fl::command::kMasterArm, 0, 1.0);
-    r.run(1);
+    r.run_systems();
     CHECK(r.view().selected_station == fl::kNoStation);
     CHECK(!r.view().seeker_locked && r.view().seeker_signal == 0.0);
 
@@ -484,14 +490,14 @@ VIPER_TEST("stores: the rail seeker is alive only when the station is selected a
     // sensitivity (what the in-flight evaluation reports for a head with
     // nothing in view).
     arm_and_select(r, 1);
-    r.run(1);
+    r.run_systems();
     CHECK(!r.view().seeker_locked);
     CHECK(r.view().seeker_signal == 0.0);
     CHECK(r.view().seeker_threshold == sensitivity);
 
     // A selected empty station: nothing launchable there, not alive.
     r.send(fl::command::kSelectStation, 0, 0.0);  // station 1 holds nothing here
-    r.run(1);
+    r.run_systems();
     CHECK(!r.view().seeker_locked && r.view().seeker_signal == 0.0);
 
     // A ballistic station: armed and selected on a weapon that carries no
@@ -509,7 +515,7 @@ VIPER_TEST("stores: the rail seeker is alive only when the station is selected a
     if (dh == nullptr) {
         return;
     }
-    r.run(1);
+    r.run_systems();
     CHECK(!r.view().seeker_locked);
     CHECK(r.view().seeker_threshold == 0.0);
 }
@@ -537,7 +543,7 @@ VIPER_TEST("stores: the rail seeker slaves to the designation inside the cone, l
     // 0.4 rad): the head stays on boresight, the target is not evaluated —
     // no signal, no lock, however hot it is.
     r.world.ecs().get<world::Kinematics>(target).ecef = s.position + sim::normalized(nose + side) * 2000.0;
-    r.run(1);
+    r.run_systems();
     CHECK(!r.view().seeker_locked);
     CHECK(r.view().seeker_signal == 0.0);
 
@@ -546,7 +552,7 @@ VIPER_TEST("stores: the rail seeker slaves to the designation inside the cone, l
     // threshold.
     r.world.ecs().get<world::Kinematics>(target).ecef =
         s.position + sim::normalized(nose * 5.0 + side) * 2000.0;
-    r.run(1);
+    r.run_systems();
     CHECK(r.view().seeker_locked);
     CHECK(r.view().seeker_signal > r.view().seeker_threshold);
 
@@ -556,7 +562,7 @@ VIPER_TEST("stores: the rail seeker slaves to the designation inside the cone, l
     // 1e-6 sensitivity.)
     r.world.ecs().get<world::Kinematics>(target).ecef = s.position + nose * 8000.0;
     r.world.ecs().get<world::Signature>(target).heat = 25.0;
-    r.run(1);
+    r.run_systems();
     CHECK(!r.view().seeker_locked);
     CHECK(r.view().seeker_signal < r.view().seeker_threshold);
 
@@ -585,7 +591,10 @@ VIPER_TEST("stores: the rail seeker refuses a category the weapon's seeker does 
     if (d == nullptr) {
         return;
     }
-    r.run(1);
+    // A full Systems period: the evaluation (and the category check) only runs
+    // on a due tick, so the read below is of the post-designation state, not
+    // the stale pre-designation cache.
+    r.run_systems();
     CHECK(!r.view().seeker_locked);
     CHECK(r.view().seeker_signal == 0.0);  // not evaluated at all
     refused(r, fl::refusal::kNoLock, "designated, category not admitted");

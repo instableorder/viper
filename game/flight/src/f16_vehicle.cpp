@@ -6,6 +6,7 @@
 #include <viper/fm/table.hpp>
 #include <viper/sensors/geometry.hpp>
 #include <viper/sensors/infrared.hpp>
+#include <viper/sim/tick.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/weapons/seeker.hpp>
 #include <viper/world/components.hpp>
@@ -685,9 +686,15 @@ void F16Vehicle::step(sim::World& world) {
             health_dead_ = dead;
         });
     // The pre-launch seeker (W10b P4) reads this tick's published pose and the
-    // designations as they now stand; release() refreshes it again at its top,
-    // so the release gate never reads a state older than the last step.
-    update_rail_seeker(world);
+    // designations as they now stand. It refreshes on the Systems group's due
+    // ticks only — the same divisor the in-flight seekers run at (review 160
+    // m2): the evaluation is raycasts (ir_signal plus the threshold's ground
+    // ray), and the cockpit rate it feeds is the seeker's own 100 Hz, not the
+    // 400 Hz Physics rate. release() refreshes it again at its top, so the
+    // release gate never reads a state older than the last step.
+    if (sim::is_due(world.tick(), sim::RateGroup::Systems)) {
+        update_rail_seeker(world);
+    }
 }
 
 void F16Vehicle::collect(const sim::World& world, std::vector<sim::VehicleState>& out) const {
