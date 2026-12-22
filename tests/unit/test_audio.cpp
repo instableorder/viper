@@ -321,10 +321,8 @@ VIPER_TEST("sound: the cockpit sound carries the seeker lock tone from the input
     base.power = 50.0F;
     sound::CockpitInput locked = base;
     locked.seeker_locked = true;
-    // Every layer silent but the tone, bare head (the helmet would take its
-    // ~20 dB out of the 880 Hz band): what the band shows is the tone's.
+    // Every layer silent but the tone: what the band shows is the tone's.
     sound::CockpitTuning tone_only = only({"seeker_lock_db"});
-    tone_only.helmet = 0.0F;
     const auto quiet = render_steady(base, 1.0, tone_only);
     const auto tone = render_steady(locked, 1.0, tone_only);
     const double hz = static_cast<double>(tone_only.seeker_lock_hz);
@@ -333,6 +331,16 @@ VIPER_TEST("sound: the cockpit sound carries the seeker lock tone from the input
     // gain (kToneNorm normalises a sine's RMS to the gain).
     const double want = static_cast<double>(audio::db_to_gain(tone_only.seeker_lock_db));
     CHECK(std::abs(rms(tone, hz, 8.0) - want) < 0.05);
+    // The tone is a headset-injected avionics tone: it is added after the
+    // helmet filters, so the helmet knob must not change it (review 163 M1 —
+    // before that fix the 880 Hz tone lost ~20 dB to the shell and followed
+    // the knob). The same level at bare head and at the deepest helmet.
+    tone_only.helmet = 0.0F;
+    const auto bare = render_steady(locked, 1.0, tone_only);
+    tone_only.helmet = 1.5F;
+    const auto sealed = render_steady(locked, 1.0, tone_only);
+    CHECK(std::abs(rms(bare, hz, 8.0) - want) < 0.05);
+    CHECK(std::abs(rms(sealed, hz, 8.0) - want) < 0.05);
 }
 
 VIPER_TEST("sound: the demo flight renders the same twice, finite and within full scale") {

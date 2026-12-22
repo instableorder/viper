@@ -362,13 +362,21 @@ void CockpitSound::render(float* out, std::size_t frames) noexcept {
                 l[kSeeker] = seeker;
                 float x = 0.0F;
                 for (std::size_t k = 0; k < kLayerCount; ++k) {
-                    x += l[k];
+                    // The lock tone is not part of the external mix: a
+                    // headset-injected avionics tone is generated inside the
+                    // helmet, so the shell's attenuation does not apply to it
+                    // (review 163 M1). It is added after the helmet filters
+                    // below; here it only feeds its meter.
+                    if (k != kSeeker) {
+                        x += l[k];
+                    }
                     if (c == 0) {
                         energy_[k] += l[k] * l[k];
                     }
                 }
                 x = sub_hp_[c].process(x);
-                out[(done + i) * 2 + c] += helmet_high_[c].process(helmet_mid_[c].process(x));
+                out[(done + i) * 2 + c] +=
+                    helmet_high_[c].process(helmet_mid_[c].process(x)) + seeker;
             }
             if (++meter_count_ == 2400) {  // 50 ms windows
                 for (std::size_t k = 0; k < kLayerCount; ++k) {

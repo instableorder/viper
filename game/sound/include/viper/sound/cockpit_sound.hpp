@@ -19,6 +19,9 @@
 //
 // Everything then goes through the helmet: the measured sound attenuation of
 // the HGU-55/P flight helmet by octave band (kHelmetAttenuationDb below).
+// The lock tone is the one exception: a headset-injected avionics tone is
+// generated inside the helmet, so it is added after the helmet filters, not
+// attenuated by them — the helmet knob does not change it (review 163 M1).
 //
 // The engine model gives only a power level (P3, 0..100; MIL at 50), not
 // spool speeds, so engine speed here is an estimated curve of power and the
