@@ -10,6 +10,7 @@
 #include <viper/session/session.hpp>
 #include <viper/sim/components.hpp>
 #include <viper/sim/ground.hpp>
+#include <viper/sim/track.hpp>
 #include <viper/weapons/support.hpp>
 
 #include <functional>
@@ -116,13 +117,40 @@ VIPER_TEST("support: a supporting jet refreshes aim_point, aim_velocity and last
     CHECK(!has_aim(w.guidance()));
     w.run(8);
     const wp::MunitionGuidance& g = w.guidance();
-    // The designation's filtered point, not the true position; the target's
-    // velocity; the tick of the update (a Systems tick, so a multiple of 4; the
-    // first is tick 0, which is also the unset value, hence the aim checks).
+    // The designation's filtered point, not the true position; no velocity (a
+    // scripted launcher has no radar track); the tick of the update (a Systems tick, so a multiple
+    // of 4; the first is tick 0, which is also the unset value, hence the aim checks).
     CHECK(g.aim_point == w.designated_point);
-    CHECK(g.aim_velocity == w.world.ecs().get<wd::Kinematics>(w.target).velocity);
+    CHECK(g.aim_velocity == sim::Vec3{});
     CHECK(g.last_support_tick <= 8);
     CHECK(g.last_support_tick % 4 == 0);
+}
+
+VIPER_TEST("support: a launcher with a radar track carries the track's velocity estimate") {
+    SupportWorld w;
+    sim::register_tracks(w.world.ecs());
+    sim::Track t;
+    t.id = 1;
+    t.platform = w.launcher_id;
+    t.sensor = sim::SensorKind::Radar;
+    t.state = sim::TrackState::Firm;
+    t.has_velocity = true;
+    t.velocity = w.site.ned.east * 123.0;  // not the target's true velocity
+    t.truth = w.target_id;
+    (void)sim::create_track(w.world.ecs(), t);
+    w.run(8);
+    CHECK(w.guidance().aim_velocity == t.velocity);
+
+    // A track without a velocity estimate yet gives none.
+    SupportWorld v;
+    sim::register_tracks(v.world.ecs());
+    t.platform = v.launcher_id;
+    t.truth = v.target_id;
+    t.has_velocity = false;
+    (void)sim::create_track(v.world.ecs(), t);
+    v.run(8);
+    CHECK(has_aim(v.guidance()));
+    CHECK(v.guidance().aim_velocity == sim::Vec3{});
 }
 
 VIPER_TEST("support: Illuminate supports as Track does") {
@@ -192,6 +220,9 @@ VIPER_TEST("support: each failing condition stops the refresh") {
         [](SupportWorld& w) { w.launcher_of<wd::Designation>().target = sim::SimId{12345}; }));
     CHECK(!support_survives(
         [](SupportWorld& w) { w.launcher_of<wd::Designation>().kind = wd::designation::kNone; }));
+    CHECK(!support_survives([](SupportWorld& w) {
+        w.launcher_of<wd::Designation>().kind = wd::designation::kLaserSpot;
+    }));
     // 3. the target within the gimbal limit of the body axis
     CHECK(!support_survives([](SupportWorld& w) {
         w.launcher_of<wd::Kinematics>().attitude = w.site.attitude(w.site.ned.east);

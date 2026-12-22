@@ -3,6 +3,7 @@
 
 #include <viper/core/profile.hpp>
 #include <viper/sensors/geometry.hpp>
+#include <viper/sim/track.hpp>
 #include <viper/weapons/body.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/munition.hpp>
@@ -58,7 +59,15 @@ std::optional<Fix> support_fix(const world::Environment& env, const sensors::Rad
         sensors::in_notch(env, radar, lk, tk, look)) {
         return std::nullopt;
     }
-    return Fix{des.point_ecef, tk.velocity};
+    // The launcher's own radar estimate of the target's velocity, never the
+    // target's true state; a launcher with no track (a scripted one) has none.
+    const sim::Entity track =
+        sim::find_track_entity(ecs, launcher_id, sim::SensorKind::Radar, target_id);
+    sim::Vec3 velocity{};
+    if (!track.is_null() && ecs.get<sim::Track>(track).has_velocity) {
+        velocity = ecs.get<sim::Track>(track).velocity;
+    }
+    return Fix{des.point_ecef, velocity};
 }
 
 }  // namespace
