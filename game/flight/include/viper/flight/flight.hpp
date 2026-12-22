@@ -249,7 +249,11 @@ struct JetView {
     // and locked for Track. Zero and false while the seeker is not alive (no
     // station selected, safe, or a weapon that needs no pre-launch lock).
     // signal and threshold blend with the others; locked snaps to the newer
-    // tick, like the stores above.
+    // tick, like the stores above, and is the authority across a lock edge:
+    // the blended signal and threshold can cross without a real lock change
+    // (or mask one), so anything that must know whether the seeker holds a
+    // lock — the lock tone, the lock symbol — reads seeker_locked, never
+    // signal > threshold.
     double seeker_signal = 0.0;
     double seeker_threshold = 0.0;
     bool seeker_locked = false;
