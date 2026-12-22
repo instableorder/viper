@@ -1794,6 +1794,12 @@ VIPER_TEST("seekers: a lost track enters Memory, coasts and expires Off with its
         static_cast<double>(sim::divisor(sim::RateGroup::Systems)) * sim::kTickSeconds;
     double turned = 0.0;
     sim::Vec3 prev_axis = axis_entry;
+    // The coast's direction (review m2): the axis keeps turning the way the
+    // slew had it going — away from the boresight, toward `want` and past it
+    // (0.06 -> 0.46 rad inside the window, under the 0.5 rad gimbal). A
+    // reversed cross would turn it back toward the boresight: the angle would
+    // fall on the first block.
+    double prev_boresight = angle_between(axis_entry, w.site.ned.east);
     for (int i = 0; i < 20; ++i) {
         for (int j = 0; j < 4; ++j) {
             w.world->step();
@@ -1803,8 +1809,11 @@ VIPER_TEST("seekers: a lost track enters Memory, coasts and expires Off with its
         CHECK(sk.los_rate == rate_entry);  // the entry rate, untouched (M1(a))
         const double turn = angle_between(prev_axis, sk.axis);
         CHECK(std::abs(turn - rate0 * dt) < 1e-9);  // the constant-rate coast
+        const double from_boresight = angle_between(sk.axis, w.site.ned.east);
+        CHECK(from_boresight > prev_boresight);  // the turn's direction holds
         turned += turn;
         prev_axis = sk.axis;
+        prev_boresight = from_boresight;
     }
     CHECK(turned > 0.1);  // the axis kept turning (a hold-in-place mutant: 0)
 
@@ -1827,6 +1836,40 @@ VIPER_TEST("seekers: a lost track enters Memory, coasts and expires Off with its
     w.run(0.1);
     CHECK(w.seeker(id).state == wp::seeker_state::kOff);
     CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);
+
+    // The gimbal clamp on the coast (review m2): a small-gimbal world — the
+    // 0.1 rad cone around the body axis (east) stops the coast exactly on the
+    // target direction (0.1 rad up), where the axis stays. The clamped axis
+    // is the cone edge in the slew's plane, so it lands on `want` itself;
+    // a reversed cross (the head coasting back below the boresight) or a
+    // deleted clamp (the axis running past 0.1 rad from it) both miss it —
+    // before this the golden was the only thing that would catch them.
+    const Fixture f_g("sk_memory_gimbal",
+                      seeker_edits({{"memory_time", "0.4"}, {"gimbal_limit", "0.1"}}));
+    SeekWorld wg(*f_g.lib);
+    const std::uint16_t type_g = type_of(*f_g.lib, "sk_memory_gimbal");
+    const sim::Vec3 mun_g = wg.site.at(1000.0);
+    const sim::Vec3 up_g = wg.site.ned.down * -1.0;
+    const sim::Vec3 want_g =
+        sim::normalized(wg.site.ned.east * std::cos(0.1) + up_g * std::sin(0.1));
+    const sim::Entity t_g = wg.target(mun_g + want_g * 1000.0, want_g, 25.0);
+    const sim::SimId id_g = wg.spawn(type_g, 1000.0, wg.site.ned.east, 300.0);
+    wg.world->step();
+    CHECK(wg.seeker(id_g).state == wp::seeker_state::kTrack);
+    wg.run(0.02);  // two updates of slew: 0.06 rad up, mid-turn at the limit
+    wd::Signature& sig_g = wg.world->ecs().get<wd::Signature>(t_g);
+    sig_g.heat = 0.0;
+    const bool memory_g = wg.step_until(
+        [&](sim::Tick) { return wg.seeker(id_g).state == wp::seeker_state::kMemory; });
+    CHECK(memory_g);
+    // The coast turns up until the clamp bites (0.02 s in: 0.06 + 2.0 * 0.02
+    // = 0.1 rad); 0.1 s later — well inside the 0.4 s memory — the axis sits
+    // on the gimbal edge, on the `want` side, and stays there.
+    wg.run(0.1);
+    CHECK(wg.seeker(id_g).state == wp::seeker_state::kMemory);
+    CHECK(angle_between(wg.seeker(id_g).axis, wg.site.ned.east) <= 0.1 + 1e-9);
+    CHECK(angle_between(wg.seeker(id_g).axis, want_g) < 1e-12);  // the cone edge
+    CHECK(sim::dot(wg.seeker(id_g).axis, up_g) > 0.0);  // up, not below the boresight
 }
 
 // 35. W10b P3, plan step 6: the re-acquisition. The held target lockable
@@ -2186,6 +2229,89 @@ VIPER_TEST("seekers: the track noise rides on the track_tau filter's input (M2)"
     const double rms = std::sqrt(sum_sq / static_cast<double>(tail));
     CHECK(rms > 0.01 * sigma);
     CHECK(rms < 0.5 * sigma);
+}
+
+// 39. W10b P3 review m3: the seeker Memory and the guidance coordination end
+// to end — the case test 15 does not cover (test 15 runs memory_time 0: its
+// loss goes straight to Off and never passes through Memory). dynamics=true:
+// guidance stays Terminal while the seeker coasts in Memory — the law runs on
+// the held track with the M1(a) decay on the read, so the command magnitude
+// falls update by update (the seeker holds the rate constant; without the
+// decay in the read the command would sit at the entry value) — turns
+// Ballistic on the seeker's expiry tick, and counts the self-destruct from
+// there (the Off entry, the same tick).
+VIPER_TEST("seekers: the Memory coast holds guidance Terminal, ballistic on the expiry tick") {
+    const Fixture f("sk_mem_guid",
+                    seeker_edits({{"memory_time", "0.4"}, {"self_destruct_after_loss", "0.5"}}));
+    SeekWorld w(*f.lib, /*dynamics=*/true);
+    const std::uint16_t type = type_of(*f.lib, "sk_mem_guid");
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+    const sim::Vec3 up = w.site.ned.down * -1.0;
+    const sim::Vec3 want = sim::normalized(w.site.ned.east * std::cos(0.1) + up * std::sin(0.1));
+    const sim::Entity t = w.target(mun_ecef + want * 1000.0, want, 25.0);
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    CHECK(w.get<wp::MunitionGuidance>(id).phase == wp::guidance_phase::kTerminal);
+    w.run(0.02);  // mid-turn at the rate limit when the lock breaks
+
+    // Cool the target: the seeker enters Memory; guidance keeps the round
+    // Terminal on the held track (the law runs on a Memory track).
+    wd::Signature& sig = w.world->ecs().get<wd::Signature>(t);
+    sig.heat = 0.0;
+    sim::Tick entry_tick = 0;
+    const bool memory = w.step_until([&](sim::Tick tick) {
+        const bool m = w.seeker(id).state == wp::seeker_state::kMemory;
+        if (m) {
+            entry_tick = tick;
+        }
+        return m;
+    });
+    CHECK(memory);
+    CHECK(w.get<wp::MunitionGuidance>(id).phase == wp::guidance_phase::kTerminal);
+
+    // Through the coast: Terminal throughout, and the command magnitude
+    // strictly falling update by update — the M1(a) decay on guidance's read
+    // (e^-3 over the memory: ~7 % per 0.01 s update here, far above the
+    // drag's drift on the own speed the command is proportional to). One
+    // seeker update per block; 38 blocks stop 8 ticks short of the expiry.
+    double prev_cmd = sim::norm(w.get<wp::MunitionGuidance>(id).accel_command);
+    CHECK(prev_cmd > 0.0);
+    for (int i = 0; i < 38; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            w.world->step();
+        }
+        CHECK(w.seeker(id).state == wp::seeker_state::kMemory);
+        CHECK(w.get<wp::MunitionGuidance>(id).phase == wp::guidance_phase::kTerminal);
+        const double cmd = sim::norm(w.get<wp::MunitionGuidance>(id).accel_command);
+        CHECK(cmd < prev_cmd);
+        prev_cmd = cmd;
+    }
+
+    // The expiry tick (0.4 s = 160 ticks): the seeker goes Off and guidance
+    // turns Ballistic on the same tick (Systems before Physics — the two
+    // agree on the expiry tick), the command zero, and the self-destruct
+    // counts from there.
+    sim::Tick ballistic_tick = 0;
+    const bool ballistic = w.step_until([&](sim::Tick tick) {
+        const bool b = w.get<wp::MunitionGuidance>(id).phase == wp::guidance_phase::kBallistic;
+        if (b) {
+            ballistic_tick = tick;
+        }
+        return b;
+    });
+    CHECK(ballistic);
+    CHECK(ballistic_tick == entry_tick + static_cast<sim::Tick>(160));
+    CHECK(sim::norm(w.get<wp::MunitionGuidance>(id).accel_command) == 0.0);
+
+    // LostTarget 0.5 s (200 ticks) from the Off entry — the same tick as the
+    // ballistic entry, not the original loss.
+    w.run(0.55);
+    CHECK(w.body(id).phase == wp::phase::kDead);
+    CHECK(w.body(id).end_reason == wp::end_reason::kLostTarget);
+    const std::uint32_t off_tick = w.seeker(id).state_since_tick;
+    CHECK(off_tick == static_cast<std::uint32_t>(entry_tick + static_cast<sim::Tick>(160)));
+    CHECK(w.body(id).dead_tick >= static_cast<std::uint64_t>(off_tick) + 200);
 }
 
 // --- W10 P2: the acceptance scenarios (docs/plans/W10-infrared-seeker.md,
