@@ -1,0 +1,30 @@
+# W-gate P5: the IR kill — a KESTREL (the IR store) shot down a bandit, end to
+# end through the runner. The bandit is the live flight::BanditType (the P4
+# seam: Kinematics + Signature mirrored by BanditType::step), and this phase
+# makes it killable (BanditType::spawn now carries world::Health), so the
+# generic fuze damages it and the `hit` verdict can fire. The MERLIN radar-kill
+# scenario comes in a later phase; this is the IR half of the pair.
+#
+# The geometry: a tail shot. The jet (450 kt) overtakes the bandit (250 kt) from
+# 1.5 nm, both level at 20000 ft; the KESTREL is released at t=2.0 with the
+# seeker already on the tail aspect (heat 25.0, the hottest aspect, locks inside
+# the 1.5 nm the atmospheric loss allows — see kestrel_fov.scn). The round
+# accelerates through its rocket burn, ProNav flies it onto the bandit, and the
+# proximity fuze bursts it a direct hit away: the burst lands inside the 7.5 m
+# direct-hit radius, so the full 0.8 damage applies and the bandit's 0.5 Health
+# goes dead. The 250 kt bandit is tuned, not arbitrary: the lower closing speed
+# lets the terminal guidance converge deeper (burst ~6.5 m across seeds 1..16,
+# ~1 m of margin under the direct-hit threshold) than a faster bandit gives.
+#
+# Single seed on purpose, as in kestrel_fov.scn: the seeker's track noise is
+# drawn from the per-seed stream, so the exact miss distance varies by seed;
+# the verdict (hit) is stable across seeds 1..16 (the burst stays a direct hit).
+# With --acmi the bandit and the round carry their published state — the round
+# shows SeekerState (1 Search, 2 Track) and a TargetId on the bandit.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target  bandit at bearing 090 from shooter 1.5nm 20000ft hdg 090 250kt side red
+shoot   kestrel at t=2.0 from shooter at target
+expect  hit
