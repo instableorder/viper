@@ -101,11 +101,12 @@ private:
     // Recompute rail_seeker_ from the jet's state and the jet's Designation
     // (W10b P4, stores_control.hpp): alive when the selected station is armed
     // and carries a weapon that must see its target before launch; the axis
-    // slaves to the designation within max_off_boresight, else boresight;
-    // locked when the designated target's signal is strictly above the
-    // threshold. Refreshed on the Systems-due ticks (after the publish), on
-    // snapshot restore, and at the top of release(), so the gate and the
-    // cockpit read the same fresh state.
+    // slaves to the designation within max_off_boresight; with no valid
+    // designation inside that cone the head self-acquires the strongest
+    // lockable source in it (W10b P4b); locked when the target's signal is
+    // strictly above the threshold. Refreshed on the Systems-due ticks (after
+    // the publish), on snapshot restore, and at the top of release(), so the
+    // gate and the cockpit read the same fresh state.
     void update_rail_seeker(const sim::World& world);
 
     std::unique_ptr<fm::F16> jet_;

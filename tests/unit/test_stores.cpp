@@ -10,6 +10,7 @@
 #include "test_harness.hpp"
 
 #include <viper/fm/f16.hpp>
+#include <viper/flight/f16_vehicle.hpp>
 #include <viper/session/session.hpp>
 #include <viper/sim/presentation.hpp>
 #include <viper/sim/replay.hpp>
@@ -653,6 +654,171 @@ VIPER_TEST("stores: looking down at cluttered ground raises the rail seeker's th
     // enough to lock above the raised threshold too.
     CHECK(r.view().seeker_locked);
     CHECK(r.view().seeker_signal > r.view().seeker_threshold);
+}
+
+// --- W10b P4b: boresight self-acquisition ----------------------------------------
+
+// Nothing in the live game writes Designation, so before P4b an infrared
+// weapon could never lock or release in the real game: with no valid
+// designation inside the slaving cone the head must scan for a lockable
+// source itself (the plan: "axis slaved to boresight, or to the jet's
+// `Designation` if within `max_off_boresight"").
+VIPER_TEST("stores: the rail seeker self-acquires with no designation, strongest first") {
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const sim::Vec3 side = jet_side(jet);
+    const fm::BodyState& s = jet.state();
+
+    // No designation and nothing in the world but the jet: the scan has no
+    // candidate (the launching jet is not its own target), no lock.
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_signal == 0.0);
+
+    // Two hot targets inside the cone, nothing designated: the weaker one is
+    // first in the ECS order (created first), the stronger one dead ahead at
+    // half the range and four times the heat — sixteen times the signal
+    // (heat / range^2). The scan must pick the strongest lockable, not the
+    // first it meets.
+    const sim::Entity weak =
+        make_target(r.world, s.position + sim::normalized(nose * 5.0 + side) * 2000.0);
+    const sim::Entity strong = make_target(r.world, s.position + nose * 1000.0, 400.0);
+    r.run_systems();
+    CHECK(r.view().seeker_locked);
+    CHECK(r.view().seeker_signal > r.view().seeker_threshold);
+    const fl::RailSeeker& rs = r.session.flight.f16().rail_seeker();
+    CHECK(rs.target == r.world.ecs().sim_id(strong));
+    CHECK(rs.target != r.world.ecs().sim_id(weak));
+    // The head points at the pick: dead ahead, the nose direction (the
+    // tolerance covers the jet's motion since the state was captured).
+    CHECK(sim::norm(rs.axis - nose) < 0.01);
+    CHECK(sim::norm(rs.axis - sim::normalized(nose * 5.0 + side)) > 0.1);
+
+    // The live-game payoff: the self-acquired lock releases. The round
+    // inherits Track on the pick — the in-flight field of view (0.05 rad)
+    // is far narrower than the slaving cone (0.4 rad), so the release hands
+    // the round the named target (W10b P4b).
+    r.send(fl::command::kRelease, 0, 1.0);
+    r.run(1);
+    CHECK(r.view().refusal == fl::refusal::kNone);
+    CHECK(r.munition_count() == 1);
+    int found = 0;
+    r.world.ecs().each<wp::MunitionSeeker>([&](sim::Entity, wp::MunitionSeeker& sk) {
+        ++found;
+        CHECK(sk.state == wp::seeker_state::kTrack);
+        CHECK(sk.target == r.world.ecs().sim_id(strong));
+        CHECK(sk.intended == r.world.ecs().sim_id(strong));
+        CHECK(sk.signal > sk.threshold);
+    });
+    CHECK(found == 1);
+}
+
+VIPER_TEST("stores: a designation inside the cone keeps priority over the scan") {
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const sim::Vec3 side = jet_side(jet);
+    const fm::BodyState& s = jet.state();
+    // The weaker in-cone target is the designation; the stronger one sits
+    // undesignated. The scan would pick the stronger — the designation must
+    // keep priority over it, lockable or not.
+    const sim::Entity weak =
+        make_target(r.world, s.position + sim::normalized(nose * 5.0 + side) * 2000.0);
+    const sim::Entity strong = make_target(r.world, s.position + nose * 1000.0, 400.0);
+    world::Designation* d = designate(r.world, weak);
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    r.run_systems();
+    CHECK(r.view().seeker_locked);
+    CHECK(r.view().seeker_signal > r.view().seeker_threshold);
+    CHECK(r.session.flight.f16().rail_seeker().target == r.world.ecs().sim_id(weak));
+    // Drop the designation: the same world now self-acquires, and the pick is
+    // the stronger target — the priority above was the designation's, not a
+    // coincidence of strength.
+    d->kind = world::designation::kNone;
+    r.run_systems();
+    CHECK(r.view().seeker_locked);
+    CHECK(r.session.flight.f16().rail_seeker().target == r.world.ecs().sim_id(strong));
+}
+
+VIPER_TEST("stores: an out-of-cone designation falls back to boresight self-acquisition") {
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const sim::Vec3 side = jet_side(jet);
+    const fm::BodyState& s = jet.state();
+    // 45 deg off the nose, well past the data's 0.4 rad cone: the designation
+    // is not valid inside the cone, so it falls through to the scan — which
+    // runs the same cone and cannot see the target either.
+    const sim::Entity out =
+        make_target(r.world, s.position + sim::normalized(nose + side) * 2000.0);
+    world::Designation* d = designate(r.world, out);
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_signal == 0.0);
+    // A hot target inside the cone, undesignated: the scan locks it through
+    // the out-of-cone designation.
+    const sim::Entity in = make_target(r.world, s.position + nose * 2000.0);
+    r.run_systems();
+    CHECK(r.view().seeker_locked);
+    CHECK(r.view().seeker_signal > r.view().seeker_threshold);
+    CHECK(r.session.flight.f16().rail_seeker().target == r.world.ecs().sim_id(in));
+    // And the head points at the in-cone pick, not at the designation.
+    CHECK(sim::norm(r.session.flight.f16().rail_seeker().axis - nose) < 0.01);
+}
+
+VIPER_TEST("stores: the scan applies the category filter — a designated Ground falls through, an Air target locks") {
+    // KESTREL on station 2, from the data: store -> weapon. Its target mask is
+    // Air only (target_categories 1).
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const sim::Vec3 side = jet_side(jet);
+    // A hot Ground target in the cone, designated: the category gate refuses
+    // the designation (review 160 M1), which falls through to the scan — and
+    // the scan runs the same filter before it evaluates anything, so the
+    // Ground target locks nothing (the counterpart of the designation-path
+    // test above: the fall-through must not smuggle it in).
+    const sim::Entity ground = make_target(r.world, jet.state().position + nose * 2000.0);
+    r.world.ecs().get<world::Signature>(ground).category = world::category::kGround;
+    world::Designation* d = designate(r.world, ground);
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_signal == 0.0);  // filtered before evaluation
+    // A hot Air target inside the cone, undesignated: the scan locks that one.
+    const sim::Entity air =
+        make_target(r.world, jet.state().position + sim::normalized(nose * 5.0 + side) * 2000.0);
+    r.run_systems();
+    CHECK(r.view().seeker_locked);
+    CHECK(r.view().seeker_signal > r.view().seeker_threshold);
+    CHECK(r.session.flight.f16().rail_seeker().target == r.world.ecs().sim_id(air));
 }
 
 VIPER_TEST("stores: a released round inherits the rail seeker's Track") {
