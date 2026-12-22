@@ -549,6 +549,13 @@ void F16Vehicle::update_rail_seeker(const sim::World& world) {
     // behind the source sets — over every entity with Kinematics and
     // Signature but the launching jet. The strongest lockable source wins;
     // a tie keeps the first in the ECS's deterministic order (strict >).
+    // No side gate, deliberately (review 163 m3): Signature::side is not
+    // consulted, so the strongest source may be a friendly. It reads as a
+    // decision, not an omission: the in-flight filter (is_candidate) has no
+    // side test either, and the design is that friendly fire is on by
+    // decision — the seeker takes the best source it sees, whatever side it
+    // is on (L00-later.md). A side-aware head, when one is ever wanted,
+    // adds its gate here.
     // Cost note (review 160 m2's, widened): every in-cone candidate pays a
     // signal raycast plus the threshold's ground ray, on the Systems-due
     // ticks and at every release.
