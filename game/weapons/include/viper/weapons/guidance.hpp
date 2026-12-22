@@ -112,12 +112,14 @@ struct MunitionSeeker {
     static constexpr sim::ComponentId kComponentId = world::component::kMunitionSeeker;
     static constexpr std::string_view kComponentName = "weapons.MunitionSeeker";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    // 2 (W10b P5): the Search -> Track dwell (lock_time) added dwell_target
-    // and dwell_since_tick to the record. The branch is unreleased — main has
-    // no MunitionSeeker at all (W09 P3) — so no shipped snapshot can hold a
-    // version 1 record; the bump makes a transient version-1 artifact fail the
-    // version check cleanly instead of misparsing (the MunitionGuidance note
-    // below), and the state hash sees the two new fields like every Saved one.
+    // 2 (W10b P5): the Search -> Track dwell (lock_time) appended dwell_target
+    // and dwell_since_tick to the record. main carries MunitionSeeker at
+    // version 1 with the shorter field list (W09 P1), so this is a schema
+    // change against main, and the repo's convention for that is a bump (as
+    // RadarState, Drone and PilotControls did). Without it a version-1 record
+    // would not misparse — snapshot.cpp frames each chunk by size and the
+    // reader is bounds-checked, so it fails as truncated — the bump buys the
+    // precise "saved version 1 but this build has version 2" error instead.
     static constexpr std::uint32_t kVersion = 2;
 
     std::uint8_t state = seeker_state::kOff;
@@ -175,8 +177,8 @@ struct MunitionGuidance {
     static constexpr sim::ComponentId kComponentId = world::component::kMunitionGuidance;
     static constexpr std::string_view kComponentName = "weapons.MunitionGuidance";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    // 1 (owner decision, W09 P3): the component is new in W09 — main has no
-    // MunitionGuidance — so no shipped snapshot can hold any version, and
+    // 1 (owner decision, W09 P3): the component was new in W09 — main has it
+    // at version 1 — so no shipped snapshot can hold any version, and
     // landing the first release version at 2 would guard against a
     // predecessor nobody can have. P2 had bumped it to 2 for the drift_direction
     // layout change, but that change happened entirely inside this unshipped
