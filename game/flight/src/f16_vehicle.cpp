@@ -432,9 +432,9 @@ void F16Vehicle::step_ripple(sim::World& world) {
 // (the head stays on boresight). No track noise, no sun, no centroid: the
 // pre-launch seeker holds one designated target on a stable carrier, with no
 // flight time for the in-flight state machine to run (see stores_control.hpp).
-void F16Vehicle::update_rail_seeker(sim::World& world) {
+void F16Vehicle::update_rail_seeker(const sim::World& world) {
     RailSeeker rs{};  // dead until the station earns it
-    sim::Ecs& ecs = world.ecs();
+    const sim::Ecs& ecs = world.ecs();
     ecs.each<StoresControl, world::Kinematics, world::Designation>(
         [&](sim::Entity, const StoresControl& sc, const world::Kinematics& kin,
             const world::Designation& des) {

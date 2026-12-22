@@ -103,9 +103,10 @@ private:
     // and carries a weapon that must see its target before launch; the axis
     // slaves to the designation within max_off_boresight, else boresight;
     // locked when the designated target's signal is strictly above the
-    // threshold. Called every step (after the publish) and at the top of
-    // release(), so the gate and the cockpit read the same fresh state.
-    void update_rail_seeker(sim::World& world);
+    // threshold. Refreshed on the Systems-due ticks (after the publish), on
+    // snapshot restore, and at the top of release(), so the gate and the
+    // cockpit read the same fresh state.
+    void update_rail_seeker(const sim::World& world);
 
     std::unique_ptr<fm::F16> jet_;
     // The jet's Health went dead on an earlier step (W11): the one-shot log
