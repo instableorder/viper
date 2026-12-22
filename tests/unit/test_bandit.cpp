@@ -10,9 +10,11 @@
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/vehicle.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/world/components.hpp>
 #include <viper/world/environment.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <memory>
@@ -22,6 +24,7 @@
 namespace sim = viper::sim;
 namespace fl = viper::flight;
 namespace dm = viper::core::dm;
+namespace world = viper::world;
 
 namespace {
 
@@ -230,4 +233,109 @@ VIPER_TEST("bandit: snapshots carry bandits; runs stay identical") {
     setup(c);
     c.run(90.0);
     CHECK(c.world->state_hash() == a.world->state_hash());
+}
+
+// --- W-gate P4 (DR-74): the bandit carries the world components the seam reads ---
+// The bandit stays the source of truth for its motion; Kinematics mirrors it
+// every tick, so the radar-lock→weapons seam (launcher support, the rail
+// seeker) sees the live bandit like any other world entity.
+
+VIPER_TEST("bandit: the spawn carries the world components the seam reads") {
+    BanditWorld w;
+    const sim::SimId id = w.add(0.0, 6000.0, 90.0, 220.0);
+    const sim::Entity e = w.world->ecs().find(id);
+    CHECK(w.world->ecs().has<world::Kinematics>(e));
+    CHECK(w.world->ecs().has<world::Signature>(e));
+    if (!w.world->ecs().has<world::Kinematics>(e) || !w.world->ecs().has<world::Signature>(e)) {
+        return;
+    }
+    // The spawn state, mirrored exactly: what the Bandit starts with, and
+    // what the vehicle state (the radar's view) reports.
+    const fl::Bandit& b = w.bandit(id);
+    const world::Kinematics& k = w.world->ecs().get<world::Kinematics>(e);
+    CHECK(k.ecef == b.ecef);
+    CHECK(k.velocity == b.velocity);
+    CHECK(k.attitude == b.attitude);
+    CHECK(k.acceleration == sim::Vec3{});  // the mirror leaves it zero
+    const std::optional<sim::VehicleState> s = w.state(id);
+    CHECK(s.has_value() && s->ecef == k.ecef && s->velocity == k.velocity);
+
+    // The signature: the drone's figures at military power at a fighter's
+    // length (DR-64 tuning values; the kill scenarios tune against these).
+    const world::Signature& sig = w.world->ecs().get<world::Signature>(e);
+    CHECK(sig.category == world::category::kAir);
+    CHECK(sig.side == 1);  // hostile: the player jet is side 0
+    CHECK(sig.heat == 25.0);
+    CHECK(sig.skin_heat == 0.0);
+    const std::array<double, 3> want_aspect{0.2, 0.6, 1.0};
+    const std::array<double, 3> want_rcs{1.5, 5.0, 2.5};
+    CHECK(sig.heat_aspect == want_aspect);
+    CHECK(sig.rcs == want_rcs);
+    CHECK(sig.size == 15.0);
+    CHECK(sig.hardness == 1);
+}
+
+VIPER_TEST("bandit: Kinematics mirrors the flight every tick, every behaviour") {
+    BanditWorld w;
+    const sim::SimId straight = w.add(0.0, 6000.0, 90.0, 220.0);
+    const sim::SimId fighter =
+        w.add(20000.0, 6000.0, 180.0, 230.0, fl::BanditBehaviour::Fight, straight);
+    const sim::Vec3 start_straight = w.bandit(straight).ecef;
+    const sim::Vec3 start_fighter = w.bandit(fighter).ecef;
+    // A straight flyer and a fight flyer, checked after every step: the
+    // mirror is in the same tick as the motion, so it is exact, never a tick
+    // behind (a mirror moved before the motion update fails the first check).
+    for (int i = 0; i < 100; ++i) {
+        w.run(0.1);
+        for (const sim::SimId id : {straight, fighter}) {
+            const sim::Entity e = w.world->ecs().find(id);
+            const fl::Bandit& b = w.bandit(id);
+            const world::Kinematics& k = w.world->ecs().get<world::Kinematics>(e);
+            CHECK(k.ecef == b.ecef);
+            CHECK(k.velocity == b.velocity);
+            CHECK(k.attitude == b.attitude);
+            CHECK(k.acceleration == sim::Vec3{});
+        }
+    }
+    // The mirror tracks real motion, not the spawn state: both flew.
+    CHECK(sim::norm(w.bandit(straight).ecef - start_straight) > 1000.0);
+    CHECK(sim::norm(w.bandit(fighter).ecef - start_fighter) > 1000.0);
+}
+
+VIPER_TEST("bandit: the crash mirrors too — the Kinematics shows the wreck at rest") {
+    BanditWorld w;
+    const sim::SimId id = w.add(0.0, 6000.0, 90.0, 220.0);
+    const sim::Entity e = w.world->ecs().find(id);
+    fl::Bandit& b = w.world->ecs().get<fl::Bandit>(e);
+    // 100 m below the flat plane: the next step crashes it.
+    sim::geo::Geodetic g = sim::geo::to_geodetic(b.ecef);
+    g.height = sim::metres(-100.0);
+    b.ecef = sim::geo::to_ecef(g);
+    w.run(0.1);
+    CHECK(b.status == fl::BanditStatus::Crashed);
+    const world::Kinematics& k = w.world->ecs().get<world::Kinematics>(e);
+    CHECK(k.ecef == b.ecef);
+    CHECK(k.velocity == sim::Vec3{});  // the crash zeroes it; the mirror shows it
+    CHECK(k.attitude == b.attitude);
+}
+
+VIPER_TEST("bandit: a bandit without the mirror components still steps (an old save)") {
+    BanditWorld w;
+    sim::Ecs& ecs = w.world->ecs();
+    // A world from before the alignment: Bandit and BanditAi, no world
+    // components (a save from before DR-74 loads such an entity).
+    const sim::Entity e = ecs.create<fl::Bandit, fl::BanditAi>();
+    fl::Bandit& b = ecs.get<fl::Bandit>(e);
+    const sim::Vec3 pos = sim::geo::to_ecef(
+        {sim::radians(kLat * kDeg), sim::radians(kLon * kDeg), sim::metres(6000.0)});
+    b.ecef = pos;
+    b.velocity = {0.0, 0.0, -220.0};  // any direction: the step normalises it
+    fl::BanditAi& ai = ecs.get<fl::BanditAi>(e);
+    ai.behaviour = fl::BanditBehaviour::Straight;
+    ai.altitude = 6000.0;
+    ai.speed = 220.0;
+    w.bandits->step(*w.world);  // the step must not assume the components exist
+    CHECK(b.status == fl::BanditStatus::Flying);
+    CHECK(sim::norm(b.ecef - pos) > 0.0);   // it flew one tick
+    CHECK(!ecs.has<world::Kinematics>(e));  // and none was added
 }
