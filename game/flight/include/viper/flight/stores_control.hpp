@@ -90,6 +90,14 @@ struct RailSeeker {
     sim::Vec3 axis{};     // where the head points, ECEF unit: boresight or the target
     double signal = 0.0;
     double threshold = 0.0;
+    // Whether the target came from the self-acquisition scan rather than the
+    // designation (W10b P5): the scan's hysteresis holds its own previous pick
+    // (target) while it stays a valid lockable candidate, so two near-equal
+    // sources cannot make the pick hop (review 163 m2). A designation lock is
+    // the pilot's — not the scan's memory — and dropping the designation
+    // releases the head to re-acquire on strength (the P4b priority test pins
+    // that).
+    bool from_scan = false;
 };
 
 // Release interlocks. Placeholders: the weapon data has no launch limits yet

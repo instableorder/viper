@@ -504,9 +504,10 @@ void F16Vehicle::step_ripple(sim::World& world) {
 // Kinematics and Signature and slaves to the strongest lockable source; the
 // pick is named in the cache (RailSeeker::target) for the release to hand the
 // round. The lock is immediate — a dwell (`lock_time`) is a separate task
-// (P5); the per-tick stateless cache has no dwell state to complicate: a
-// dwell would add a held candidate and its entry tick to this function's
-// locals, not to the component.
+// (P5) and the cache holds no dwell state. It does hold the pick's memory
+// (target with from_scan) for the scan's hysteresis (W10b P5, review 163 m2):
+// the scan's own previous pick is kept while it stays lockable, so the pick
+// cannot hop between two near-equal sources.
 void F16Vehicle::update_rail_seeker(const sim::World& world) {
     RailSeeker rs{};  // dead until the station earns it
     const sim::Ecs& ecs = world.ecs();
@@ -598,10 +599,27 @@ void F16Vehicle::update_rail_seeker(const sim::World& world) {
     // ticks and at every release.
     if (rs.alive && !slaved && def != nullptr) {
         const sim::Vec3 boresight = sim::rotate(jet_kin.attitude, {1.0, 0.0, 0.0});
+        // Hysteresis (review 163 m2, W10b P5): the scan's pick has memory.
+        // Each refresh used to take the instantaneously strongest source, so
+        // two near-equal in-cone sources made the pick hop between refreshes
+        // while the lock held — the tone and the HUD gave no hint, and the
+        // round went to whichever was stronger at the release tick. The scan
+        // now holds its previous pick (the cache's target, when the previous
+        // lock was the scan's own) while it stays a valid lockable candidate;
+        // the pick switches only when the held target stops being lockable
+        // (destroyed, masked, out of cone or cold). A real head holds its
+        // track, and this also keeps any future dwell on the candidate from
+        // resetting on every hop. A designation lock is not the scan's
+        // memory — the designation was the pilot's, and dropping it releases
+        // the head to re-acquire on strength (the P4b priority test pins
+        // that) — so the hold keys on from_scan, not on any target.
+        const sim::SimId held = rail_seeker_.from_scan ? rail_seeker_.target : sim::SimId{};
         sim::Entity best{};
         sim::Vec3 best_dir{};
         double best_signal = 0.0;
         double best_threshold = 0.0;
+        RailSourceEval held_eval{};
+        bool held_found = false;
         ecs.each_chunk<world::Kinematics, world::Signature>(
             [&](std::uint32_t n, const sim::Entity* es, const world::Kinematics* kins,
                 const world::Signature* sigs) {
@@ -615,6 +633,11 @@ void F16Vehicle::update_rail_seeker(const sim::World& world) {
                         continue;  // category, cone, LOS or lockability: the
                                    // shared chain's gates, in its order
                     }
+                    if (held.valid() && ecs.sim_id(es[i]) == held) {
+                        held_eval = ev;     // the held pick: kept while
+                        held_found = true;  // lockable, it does not compete
+                        continue;           // on signal
+                    }
                     if (ev.signal > best_signal) {  // strict: a tie keeps the first
                         best = es[i];
                         best_dir = ev.dir;
@@ -623,12 +646,20 @@ void F16Vehicle::update_rail_seeker(const sim::World& world) {
                     }
                 }
             });
-        if (!best.is_null()) {
+        if (held_found) {
+            rs.target = held;
+            rs.axis = held_eval.dir;
+            rs.signal = held_eval.signal;
+            rs.threshold = held_eval.threshold;
+            rs.locked = true;  // the held pick passed the lockability gates
+            rs.from_scan = true;
+        } else if (!best.is_null()) {
             rs.target = ecs.sim_id(best);
             rs.axis = best_dir;
             rs.signal = best_signal;
             rs.threshold = best_threshold;
             rs.locked = true;  // only lockable candidates became best
+            rs.from_scan = true;
         }
     }
     rail_seeker_ = rs;
