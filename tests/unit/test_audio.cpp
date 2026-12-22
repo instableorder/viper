@@ -271,6 +271,70 @@ VIPER_TEST("sound: cockpit sound follows engine power, airspeed and the helmet")
     CHECK(std::abs(db(rms(s_bare, 100.0)) - db(rms(s_helm, 100.0))) < 2.0);
 }
 
+// W10b P4b: the seeker lock tone. The SeekerTone piece is self-contained —
+// it reads the lock state and a frequency and owns its oscillator and gain
+// easing — so it is tested directly as well as through the cockpit sound.
+VIPER_TEST("sound: the seeker lock tone is tone under lock, silence without") {
+    constexpr float hz = 880.0F;
+    // Render `seconds` of the piece into an interleaved stereo buffer (the
+    // rms helper reads the left channel of a stereo buffer).
+    const auto render = [](bool locked, double seconds) {
+        sound::SeekerTone tone;
+        const std::size_t n = static_cast<std::size_t>(seconds * audio::kSampleRate);
+        std::vector<float> out(n * 2, 0.0F);
+        for (std::size_t i = 0; i < n; ++i) {
+            const float x = tone.next(locked, hz, audio::kSampleRate);
+            out[i * 2] = x;
+            out[i * 2 + 1] = x;
+        }
+        return out;
+    };
+    const auto on = render(true, 0.5);
+    const auto off = render(false, 0.5);
+    // Under lock: a tone at its frequency, near full level after the attack.
+    CHECK(rms(on, static_cast<double>(hz), 8.0) > 0.3);
+    // Without a lock: silence, at any level of the (unused) frequency.
+    CHECK(rms(off) < 1e-4);
+    CHECK(rms(render(false, 0.5), static_cast<double>(hz), 8.0) < 1e-4);
+    // The lock edge eases in rather than clicking: the first 10 ms (the
+    // attack time) carry far less power than the settled tone. The buffer is
+    // interleaved, so the frame counts double.
+    const std::size_t early = static_cast<std::size_t>(0.01 * audio::kSampleRate) * 2;
+    const std::size_t tail = static_cast<std::size_t>(0.1 * audio::kSampleRate) * 2;
+    double e = 0.0;
+    double s = 0.0;
+    for (std::size_t i = 0; i < early; ++i) {
+        e += static_cast<double>(on[i]) * static_cast<double>(on[i]);
+    }
+    for (std::size_t i = on.size() - tail; i < on.size(); ++i) {
+        s += static_cast<double>(on[i]) * static_cast<double>(on[i]);
+    }
+    CHECK(e * (1.0 / static_cast<double>(early)) <
+          0.25 * s * (1.0 / static_cast<double>(tail)));
+    // Deterministic in its own right: the same input gives the same samples.
+    CHECK(render(true, 0.2) == render(true, 0.2));
+}
+
+VIPER_TEST("sound: the cockpit sound carries the seeker lock tone from the input") {
+    sound::CockpitInput base;
+    base.on_ground = false;
+    base.power = 50.0F;
+    sound::CockpitInput locked = base;
+    locked.seeker_locked = true;
+    // Every layer silent but the tone, bare head (the helmet would take its
+    // ~20 dB out of the 880 Hz band): what the band shows is the tone's.
+    sound::CockpitTuning tone_only = only({"seeker_lock_db"});
+    tone_only.helmet = 0.0F;
+    const auto quiet = render_steady(base, 1.0, tone_only);
+    const auto tone = render_steady(locked, 1.0, tone_only);
+    const double hz = static_cast<double>(tone_only.seeker_lock_hz);
+    CHECK(rms(tone, hz, 8.0) > 10.0 * rms(quiet, hz, 8.0));
+    // And the tone sits at its tuned level: the full-scale sine of the tuning
+    // gain (kToneNorm normalises a sine's RMS to the gain).
+    const double want = static_cast<double>(audio::db_to_gain(tone_only.seeker_lock_db));
+    CHECK(std::abs(rms(tone, hz, 8.0) - want) < 0.05);
+}
+
 VIPER_TEST("sound: the demo flight renders the same twice, finite and within full scale") {
     const auto run = [] {
         sound::CockpitSound s;

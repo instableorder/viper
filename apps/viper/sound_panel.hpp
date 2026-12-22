@@ -48,6 +48,7 @@ private:
     float gear_ = 1.0F;
     bool on_ground_ = true;
     bool speed_brake_ = false;
+    bool seeker_locked_ = false;
 };
 
 }  // namespace viper::app

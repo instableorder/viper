@@ -13,6 +13,9 @@
 //   systems  ECS   air-conditioning hiss, a little stronger with engine power
 //            runway rumble on the ground, a thump at each slab joint (nose, then mains)
 //            gear  hydraulic motor while the gear moves, a clunk when it locks
+//            seeker the rail seeker's lock tone: a steady tone while the
+//                   pre-launch seeker holds a lock (W10b P4b), the SeekerTone
+//                   piece below — self-contained, liftable on its own
 //
 // Everything then goes through the helmet: the measured sound attenuation of
 // the HGU-55/P flight helmet by octave band (kHelmetAttenuationDb below).
@@ -55,6 +58,50 @@ struct CockpitInput {
     bool on_ground = false;
     float gear = 1.0F;         // 0 up .. 1 down
     bool speed_brake = false;  // commanded open
+    bool seeker_locked = false;  // the rail seeker holds a lock (W10b P4b)
+};
+
+// The seeker lock tone (W10b P4b): the rail seeker's Track as sound — a
+// steady tone while the seeker holds a lock, silence without it. Deliberately
+// self-contained: it owns its oscillator and its gain easing, reads only the
+// lock state and a frequency, and touches nothing of the engine or air
+// layers, so it can be lifted out as a unit into an avionics-audio suite
+// later. (An optional search/acquire cue would grow here from the seeker's
+// signal against its threshold; JetView does not carry a "searching" state
+// yet — its zero signal conflates a dead seeker with one holding nothing.)
+// Deterministic in its own right: the same input sequence gives the same
+// samples, with no randomness at all.
+class SeekerTone {
+public:
+    // The gain eases in and out of a lock edge over these times (s): fast
+    // enough that a lock reads as immediate, slow enough that the edge does
+    // not click. Attack is the quicker of the two — a lost lock fades.
+    static constexpr double kAttackS = 0.01;
+    static constexpr double kReleaseS = 0.06;
+
+    SeekerTone() noexcept
+        : k_attack_(one_pole(kAttackS)),
+          k_release_(one_pole(kReleaseS)) {}
+
+    // One sample at `rate`: `locked` is the seeker's Track state, `hz` the
+    // tone's frequency.
+    [[nodiscard]] float next(bool locked, float hz, double rate) noexcept {
+        const float target = locked ? 1.0F : 0.0F;
+        env_ += (target - env_) * (target > env_ ? k_attack_ : k_release_);
+        return env_ * osc_.next(hz, rate);
+    }
+
+private:
+    // The Smoother's one-pole coefficient for a time constant, here for the
+    // two fixed edges above.
+    static float one_pole(double seconds) noexcept {
+        return static_cast<float>(1.0 - std::exp(-1.0 / (seconds * audio::kSampleRate)));
+    }
+
+    audio::Oscillator osc_{};
+    float env_ = 0.0F;
+    float k_attack_ = 0.0F;
+    float k_release_ = 0.0F;
 };
 
 [[nodiscard]] CockpitInput cockpit_input(const flight::JetView& v) noexcept;
@@ -114,6 +161,8 @@ struct CockpitTuning {
     float wheelbase = 4.0F;      // m nose to main gear (approximate)
     float gear_motor_db = -36.0F;
     float gear_clunk_db = -12.0F;
+    float seeker_lock_db = -18.0F;   // the lock tone at full lock (estimated)
+    float seeker_lock_hz = 880.0F;   // its pitch (estimated; a clear band away from the fan)
     // 1 = the measured HGU-55/P attenuation, 0 = bare head; between and above
     // scale its depth in dB (people and helmet fits differ by several dB).
     float helmet = 1.0F;
@@ -155,6 +204,8 @@ struct CockpitTuning {
         v("wheelbase", s.wheelbase, 1.0F, 10.0F);
         v("gear_motor_db", s.gear_motor_db, -80.0F, 0.0F);
         v("gear_clunk_db", s.gear_clunk_db, -60.0F, 0.0F);
+        v("seeker_lock_db", s.seeker_lock_db, -60.0F, 0.0F);
+        v("seeker_lock_hz", s.seeker_lock_hz, 200.0F, 8000.0F);
         v("helmet", s.helmet, 0.0F, 1.5F);
     }
 };
@@ -176,10 +227,12 @@ public:
         kEcs,
         kRunway,
         kGear,
+        kSeeker,
         kLayerCount
     };
     static constexpr std::array<std::string_view, kLayerCount> kLayerNames{
-        "roar", "fan", "core", "afterburner", "airflow", "drag", "buffet", "ECS", "runway", "gear"};
+        "roar", "fan", "core", "afterburner", "airflow", "drag", "buffet", "ECS", "runway", "gear",
+        "seeker"};
 
     explicit CockpitSound(std::uint64_t seed = 0x5EED5EEDULL);
 
@@ -225,6 +278,9 @@ private:
     audio::Biquad gear_motor_bp_{}, fan_bp_{}, fan_bp2_{}, core_bp_{};
     audio::Oscillator fan_a_, fan_b_, fan_h2_, core_a_, core_b_;
     audio::Thump lightoff_, nose_thump_, main_thump_, clunk_;
+    // The lock tone (W10b P4b): the one piece that reads no engine or air
+    // state, only the input's seeker_locked.
+    SeekerTone seeker_tone_;
 
     // Per-sample smoothed gains and frequencies (targets set at control rate).
     enum Gain : std::uint8_t {
@@ -238,6 +294,7 @@ private:
         gEcs,
         gRunway,
         gMotor,
+        gSeeker,
         gFanHz,
         gCoreHz,
         gCount
