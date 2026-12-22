@@ -343,9 +343,13 @@ void GuidanceSystem::step(sim::World& world) {
 
             // Phase machine. Ballistic entry, per the plan: the seeker in
             // Memory past memory_time, or Off with no aim point. Spawn gives
-            // every guided round a seeker in Search (owner decision, W09), so
-            // a round whose seeker never acquires never goes ballistic; the
-            // null guard stays for a world built without spawn_munition.
+            // every guided round a seeker in Search (owner decision, W09): a
+            // round whose seeker never acquires stays in Search — and with
+            // run_time 0 (unlimited) never goes ballistic — but with
+            // run_time > 0 the Search head is spent Off at the run time
+            // (KESTREL: spent at 40 s, self-destruct at 45 s) and goes
+            // ballistic there (W10b P3). The null guard stays for a world
+            // built without spawn_munition.
             // The has_aim sentinel (settled, W09 P2): the aim point is a
             // support-provided or fixed coordinate near the target, and in ECEF
             // the target sits at the surface (norm about the Earth radius,

@@ -9,8 +9,9 @@
 # 7 g left when the round comes within 1500 m. (W10b: 1.5 nm, not the basic
 # seeker's 2 nm — the full signal model's atmospheric loss puts the
 # tail-aspect lock range inside 2 nm, where the head never locked.)
-# With --acmi the round carries SeekerState (1 Search, 2 Track, then 0) and a
-# TargetId; with --trace the command_g column holds real values.
+# With --acmi the round carries SeekerState (1 Search, 2 Track, 3 Memory for
+# the 1 s coast, then 0) and a TargetId; with --trace the command_g column
+# holds real values.
 seed 1
 ground flat 600
 date 2026-10-15T18:30Z

@@ -321,9 +321,11 @@ world::Kinematics sensor_kinematics(const MunitionBody& b) {
 //   re-acquisition gate has opened — reacquire_time has elapsed since the
 //   Memory entry. That is the plan's "Track again after reacquire_time",
 //   read as a recovery delay from the loss (the head needs that long to
-//   recover before it can lock a source again): the component carries no
-//   per-candidate state for a dwell from re-entry, and a delay measured
-//   from the loss is the only form the saved fields can hold. The gate also
+//   recover before it can lock a source again): a dwell from re-entry would
+//   need a re-entry timestamp the component does not carry, and adding one
+//   is a new `MunitionSeeker` field and a `kVersion` bump — which this phase
+//   excludes (no new fields, no renumbering) — so a delay measured from the
+//   loss is the only form the existing `state_since_tick` can hold. The gate also
 //   closes at the Memory expiry (elapsed <= ticks_for(memory_time), review
 //   m1): without the upper bound a Memory whose expiry tick is not a seeker
 //   tick — a memory_time that is not a multiple of the seeker rate, or a
@@ -370,7 +372,7 @@ world::Kinematics sensor_kinematics(const MunitionBody& b) {
 //   not advance on a coast. The last track's los, signal, threshold, range
 //   and closing stay as they were (held for guidance and telemetry).
 bool update_memory(const sim::World& world, const world::Environment& env, sim::Entity e,
-                   MunitionBody& b, MunitionSeeker& sk, const WeaponDefinition& def,
+                   const MunitionBody& b, MunitionSeeker& sk, const WeaponDefinition& def,
                    const std::vector<Candidate>& candidates, sim::Tick now, double dt,
                    const sim::Vec3& head, const sim::Vec3& body, double body_norm) {
     const world::Kinematics sensor = sensor_kinematics(b);

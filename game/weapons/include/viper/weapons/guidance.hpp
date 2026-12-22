@@ -91,7 +91,10 @@ inline constexpr std::uint8_t kBallistic = 3;  // zero command, self-destruct ru
 // not from the original loss (carry the first loss tick yourself if you
 // want the two to coincide). spawn_munition sets `state` to Search and
 // `state_since_tick` at launch (owner decision, W09): a round whose seeker
-// never acquires stays in Search and never takes the ballistic entry.
+// never acquires stays in Search — and with run_time 0 (unlimited) never
+// takes the ballistic entry; with run_time > 0 the Search head is spent Off
+// at the run time (KESTREL: spent at 40 s, self-destruct at 45 s) and takes
+// it there (W10b P3).
 //
 // Exit semantics (W09 design review): the self-destruct clock is
 // level-triggered — it exists only while the seeker stays in a

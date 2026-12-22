@@ -1741,8 +1741,10 @@ VIPER_TEST("seekers: los_rate at acquisition is measured from this update's body
 // over that time" is guidance's read, applied statelessly in guidance.cpp;
 // review M1(a)). When memory_time elapses with no re-acquisition the seeker
 // goes Off — terminal, cause and all — exactly as a W10 loss was. Test 35
-// covers the re-acquisition side; test 15 the guidance coordination end to
-// end.
+// covers the re-acquisition side. (Test 15 does NOT cover the guidance
+// coordination here: it runs memory_time 0, so its loss goes straight to Off
+// and never passes through Memory — test 39 is the end-to-end Memory-with-
+// guidance case.)
 VIPER_TEST("seekers: a lost track enters Memory, coasts and expires Off with its cause") {
     const Fixture f("sk_memory", seeker_edits({{"memory_time", "0.4"}}));
     SeekWorld w(*f.lib);
@@ -1873,10 +1875,12 @@ VIPER_TEST("seekers: a lost track enters Memory, coasts and expires Off with its
 }
 
 // 35. W10b P3, plan step 6: the re-acquisition. The held target lockable
-// again in view returns the seeker to Track — but only after reacquire_time
-// has elapsed since the Memory entry (the plan's "Track again after
-// reacquire_time", read as the head's recovery delay from the loss: the
-// component carries no per-candidate state for a dwell from re-entry). Only
+// again in view returns the seeker to Track — but only inside the window
+// from reacquire_time after the Memory entry to the Memory expiry (the
+// plan's "Track again after reacquire_time", read as the head's recovery
+// delay from the loss: a dwell from re-entry would need a re-entry
+// timestamp the component does not carry, and adding one is a new
+// MunitionSeeker field / kVersion bump, which this phase excludes). Only
 // the held target re-acquires — Memory is a coast on the last track, not a
 // search — and a reacquire_time longer than the memory_time means the Memory
 // always expires first.
@@ -2077,7 +2081,14 @@ VIPER_TEST("seekers: track_tau filters the los_rate with a first-order lag") {
     }
     CHECK(sim::norm(w.seeker(id).los_rate) > 0.4);  // 1 - exp(-0.58) ≈ 0.44 after 0.3 s
 
-    // track_tau 0: passthrough — the first update reports the raw step.
+    // track_tau 0: passthrough (the W10 door) — the reported rate is the raw
+    // geometric change, BIT for bit (review nit). Checked on the second
+    // update, where the filter state (prev = the first update's output) is
+    // nonzero: a filter actually applied at tau 0 would blend that value in
+    // (prev + (raw - prev) * alpha), and with prev ~= raw ~= 1.0 here the
+    // magnitude would stay ~1.0 — only bit equality against the raw rate
+    // catches it. The raw rate is recomputed with the seeker's own output
+    // expression (step_one, plan step 5), same operations, same order.
     const Fixture f0("sk_tau0", seeker_edits({{"track_rate_limit", "1.0"}}));
     SeekWorld w0(*f0.lib);
     const std::uint16_t type0 = type_of(*f0.lib, "sk_tau0");
@@ -2086,7 +2097,29 @@ VIPER_TEST("seekers: track_tau filters the los_rate with a first-order lag") {
         sim::normalized(w0.site.ned.east * std::cos(0.3) + (-w0.site.ned.down) * std::sin(0.3));
     w0.target(mun0 + want0 * 1000.0, want0, 25.0);
     const sim::SimId id0 = w0.spawn(type0, 1000.0, w0.site.ned.east, 300.0);
-    w0.world->step();
+    const double dt0 =
+        static_cast<double>(sim::divisor(sim::RateGroup::Systems)) * sim::kTickSeconds;
+    w0.world->step();  // update 1: Search -> Track
+    CHECK(w0.seeker(id0).state == wp::seeker_state::kTrack);
+    const sim::Vec3 axis1 = w0.seeker(id0).axis;
+    for (int j = 0; j < 4; ++j) {
+        w0.world->step();  // update 2
+    }
+    // The seeker's head for update 2: the held axis, renormalised the way
+    // step_one does when it is not exactly unit.
+    sim::Vec3 head0 = axis1;
+    const double hn0 = sim::norm(head0);
+    if (hn0 != 1.0) {
+        head0 = head0 * (1.0 / hn0);
+    }
+    const sim::Vec3 axis2 = w0.seeker(id0).axis;
+    double ac0 = sim::dot(head0, axis2);
+    ac0 = ac0 < -1.0 ? -1.0 : (ac0 > 1.0 ? 1.0 : ac0);
+    const double angle0 = core::dm::acos(ac0);
+    const sim::Vec3 n0 = sim::cross(head0, axis2);
+    const double nn0 = sim::norm(n0);
+    const sim::Vec3 raw0 = n0 * (angle0 / (dt0 * nn0));
+    CHECK(w0.seeker(id0).los_rate == raw0);  // bit equality: passthrough
     CHECK(std::abs(sim::norm(w0.seeker(id0).los_rate) - 1.0) < 1e-12);
 }
 
