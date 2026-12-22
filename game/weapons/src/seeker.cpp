@@ -657,6 +657,10 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
         // ticks_for(0) is 0, so the first update with a candidate enters Track
         // at once, exactly as W10 did — and the dwell fields are written and
         // cleared within the same update, leaving no trace in the state hash.
+        // This "must stay strongest" policy is the plan-literal rule, kept by
+        // owner decision (DR-72); the hold-on-identity alternative (latch the
+        // first dwelled target, break it only if it is lost) is deferred as an
+        // edge case — see docs/plans/L00-later.md.
         if (sk.dwell_target != tc.id) {
             sk.dwell_target = tc.id;  // a different source is strongest: restart
             sk.dwell_since_tick = static_cast<std::uint32_t>(now);
