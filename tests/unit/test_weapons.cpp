@@ -738,7 +738,7 @@ VIPER_TEST("weapons: a failed reload throws naming the path and leaves no stale 
     kept.emplace(data_weapons());
     CHECK(kept.has_value());
     const std::uint64_t good = kept->fingerprint();
-    CHECK(kept->size() == 3);  // kestrel, test_missile, test_round
+    CHECK(kept->size() == 4);  // kestrel, test_missile, test_round, wasp
 
     const fs::path bad = fs::temp_directory_path() / "viper_weapons_reload_no_such_dir";
     fs::remove_all(bad);
@@ -793,7 +793,7 @@ VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash 
 // snapshot refusal.
 VIPER_TEST("weapons: the shipped library fingerprint is the pinned cross-platform value") {
     const wp::WeaponLibrary lib(data_weapons());
-    CHECK(lib.fingerprint() == 0x00a7cbdd4c15da07ULL);
+    CHECK(lib.fingerprint() == 0x9fa9fad6234c56feULL);
 }
 
 VIPER_TEST("weapons: changing any single value changes the fingerprint") {
