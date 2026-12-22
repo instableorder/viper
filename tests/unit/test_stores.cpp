@@ -704,7 +704,7 @@ VIPER_TEST("stores: the rail seeker self-acquires with no designation, strongest
 
     // The live-game payoff: the self-acquired lock releases. The round
     // inherits Track on the pick — the in-flight field of view (0.05 rad)
-    // is far narrower than the slaving cone (0.4 rad), so the release hands
+    // is far narrower than the slaving cone (0.3 rad), so the release hands
     // the round the named target (W10b P4b).
     r.send(fl::command::kRelease, 0, 1.0);
     r.run(1);
@@ -719,6 +719,33 @@ VIPER_TEST("stores: the rail seeker self-acquires with no designation, strongest
         CHECK(sk.signal > sk.threshold);
     });
     CHECK(found == 1);
+}
+
+// The pick is stateless (W10b P5a, C1): every refresh takes the strongest
+// lockable source afresh, with no hold on the previous pick. A source that
+// warms past the held one takes the pick on the next refresh; a re-introduced
+// hold-on-identity would keep the first and fail here.
+VIPER_TEST("stores: the scan pick follows the strongest source, it does not hold the first") {
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const sim::Vec3 side = jet_side(jet);
+    const fm::BodyState& s = jet.state();
+
+    const sim::Entity a = make_target(r.world, s.position + nose * 2000.0, 100.0);
+    const sim::Entity b =
+        make_target(r.world, s.position + sim::normalized(nose * 5.0 + side) * 2000.0, 25.0);
+    r.run_systems();
+    const fl::RailSeeker& rs = r.session.flight.rail_seeker();
+    CHECK(rs.target == r.world.ecs().sim_id(a));
+
+    r.world.ecs().get<world::Signature>(b).heat = 400.0;  // B warms past A
+    r.run_systems();
+    CHECK(rs.target == r.world.ecs().sim_id(b));
 }
 
 VIPER_TEST("stores: a designation inside the cone keeps priority over the scan") {

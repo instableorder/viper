@@ -2199,6 +2199,18 @@ VIPER_TEST("seekers: the head is spent Off after run_time, the cause untouched")
     CHECK(spent2);
     CHECK(w.seeker(id2).loss_cause == wp::loss_cause::kMasked);  // kept, not cleared
     CHECK(!w.seeker(id2).target.valid());
+
+    // C: the spend from a Search mid-dwell clears the dwell with the state.
+    const sim::SimId id3 = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    wp::MunitionSeeker& sk3 = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id3));
+    sk3.dwell_target = w.world->ecs().sim_id(t);
+    sk3.dwell_since_tick = static_cast<std::uint32_t>(w.world->tick());
+    w.world->ecs().get<wp::MunitionBody>(w.entity(id3)).s.age = 0.6;
+    const bool spent3 =
+        w.step_until([&](sim::Tick) { return w.seeker(id3).state == wp::seeker_state::kOff; });
+    CHECK(spent3);
+    CHECK(!w.seeker(id3).dwell_target.valid());
+    CHECK(w.seeker(id3).dwell_since_tick == 0);
 }
 
 // 38. W10b P3 review M2: the track noise rides on the track_tau filter's
@@ -2563,8 +2575,6 @@ struct ScenarioTarget {
     double descend_at = -1.0;
     double descend_v = 0.0;
     double descend_floor = -1e18;  // NED-up floor for the descent
-    double climb_at = -1.0;        // s: the pop-up climb starts (-1: never)
-    double climb_v = 0.0;          // m/s up; mirrors the descent back to p0's height
 
     void state_at(double t, sim::Vec3& pos, sim::Vec3& vel) const {
         if (turn_at < 0.0 || t <= turn_at) {
@@ -2598,21 +2608,12 @@ struct ScenarioTarget {
         }
         if (descend_at >= 0.0 && t > descend_at) {
             // Down in NED-component space is -z; the drop stops at the floor,
-            // and at climb_at when a pop-up is set (the drop freezes there).
-            const double t_drop_end = climb_at >= 0.0 ? std::min(t, climb_at) : t;
-            const double drop = std::min(descend_v * (t_drop_end - descend_at),
-                                         std::max(p0.z - descend_floor, 0.0));
-            double rise = 0.0;
-            if (climb_at >= 0.0 && t > climb_at) {
-                // The climb stops back at the pre-descent height: the target
-                // pops up and flies level again (climb_v mirroring descend_v
-                // zeroes the vertical velocity).
-                rise = std::min(climb_v * (t - climb_at), drop);
-            }
-            pos = pos + sim::Vec3{0.0, 0.0, -drop + rise};
-            vel = vel + sim::Vec3{0.0, 0.0, -descend_v};
-            if (rise > 0.0) {
-                vel = vel + sim::Vec3{0.0, 0.0, climb_v};
+            // and the target is parked there with no vertical velocity.
+            const double room = std::max(p0.z - descend_floor, 0.0);
+            const double drop = std::min(descend_v * (t - descend_at), room);
+            pos = pos + sim::Vec3{0.0, 0.0, -drop};
+            if (drop < room) {
+                vel = vel + sim::Vec3{0.0, 0.0, -descend_v};
             }
         }
     }
@@ -2643,8 +2644,6 @@ struct ScenarioConfig {
     double descend_at = -1.0;      // s: the descent starts (-1: never)
     double descend_v = 0.0;        // m/s down
     double descend_floor = -1e18;  // m, NED-up floor for the descent
-    double climb_at = -1.0;        // s: the pop-up climb starts (-1: never)
-    double climb_v = 0.0;          // m/s up, mirroring the descent
     bool ridge = false;            // the 800 m ridge 2000 m east (case 7)
     double drone_north = 0.0;      // m, the intended drone's north offset
     double drone2_range = -1.0;    // m: a second drone (> 0: place it)
@@ -2719,8 +2718,6 @@ ScenarioResult fly_scenario(const wp::WeaponLibrary& lib, std::uint16_t type,
     tgt.descend_at = c.descend_at;
     tgt.descend_v = c.descend_v;
     tgt.descend_floor = c.descend_floor;
-    tgt.climb_at = c.climb_at;
-    tgt.climb_v = c.climb_v;
 
     // The aspect: nose_aspect puts the drone's nose at the seeker (the weak
     // 0.2 blend), the default shows the tail (the strong 1.0 blend).
