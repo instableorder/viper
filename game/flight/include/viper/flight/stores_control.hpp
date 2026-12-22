@@ -52,9 +52,10 @@ inline constexpr std::string_view refusal_name(std::uint8_t code) {
 // The pre-launch (rail) seeker state (W10b P4): one per jet, the selected
 // station's — the plan puts it with the stores control ("pre-launch seeker
 // state lives in StoresControl"), but as a derived runtime cache, not saved
-// fields: F16Vehicle recomputes it every step and at every release from the
-// jet's state and the jet's Designation, so a snapshot carries nothing here,
-// the state hash does not see it and StoresControl::kVersion stays 1. It is
+// fields: F16Vehicle recomputes it from the jet's state and the jet's
+// Designation — on the Systems-due steps, at every release and on a snapshot
+// load (review 160 m2/m6) — so a snapshot carries nothing here, the state
+// hash does not see it and StoresControl::kVersion stays 1. It is
 // not an ECS component; F16Vehicle holds one and Flight::view() copies the
 // three display fields into JetView.
 //
