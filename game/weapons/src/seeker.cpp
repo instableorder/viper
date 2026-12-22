@@ -1,6 +1,6 @@
 // The infrared seeker system (W10's state machine, W10b's signal model): the
-// plan's six steps per munition in flight, at 100 Hz (W10b P3 adds the
-// Memory clock — plan step 6 — and the track_tau filter). See seeker.hpp.
+// plan's seven steps per munition in flight, at 100 Hz (W10b P3 adds the
+// Memory clock, the track_tau filter and the run time). See seeker.hpp.
 #include "weapons_internal.hpp"
 
 #include <viper/core/dmath.hpp>
@@ -411,13 +411,27 @@ bool update_memory(const sim::World& world, const world::Environment& env, sim::
     return true;
 }
 
-// One munition's seeker update: the plan's six steps. `candidates` is the
+// One munition's seeker update: the plan's seven steps. `candidates` is the
 // step's snapshot of every entity with Signature and Kinematics, in the ECS's
 // deterministic storage order.
 void step_one(const sim::World& world, const world::Environment& env, sim::Entity e,
               MunitionBody& b, MunitionSeeker& sk, const WeaponDefinition& def,
               const std::vector<Candidate>& candidates, sim::Tick now, double dt) {
     const sim::Ecs& ecs = world.ecs();
+    // Plan step 7 (W10b P3): the head is spent after run_time seconds of
+    // flight — Off, terminal, however it got there (Search, Track or Memory).
+    // run_time 0 is unlimited (the W10 door), and the loss cause is not
+    // touched: spend is not a loss — the target may still be right there —
+    // and a Memory entry's cause stays for the end of the flight. The age is
+    // the dynamics' (MunitionBody::s.age); a world without dynamics never
+    // advances it, so the check is inert there.
+    if (def.seeker.run_time > 0.0 && b.s.age >= def.seeker.run_time &&
+        sk.state != seeker_state::kOff) {
+        sk.state = seeker_state::kOff;
+        sk.state_since_tick = static_cast<std::uint32_t>(now);
+        sk.target = sim::SimId{};
+        return;
+    }
     const world::Kinematics sensor = sensor_kinematics(b);
     // The body axis: the Search head (owner decision, W10 P1, below) and the
     // gimbal limit's reference (W05). Zero when the round has no velocity, in

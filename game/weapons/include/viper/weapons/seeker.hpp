@@ -65,6 +65,9 @@
 //     round from there, the seeker owns its state, there is no ballistic
 //     latch (W09 C1). memory_time 0 is the W10 door: no Memory phase, the
 //     loss goes straight to Off.
+//  7. Run time (W10b P3): after run_time seconds of flight the head is
+//     spent — Off, terminal, however it got there; the loss cause is not
+//     touched (spend is not a loss). run_time 0 is unlimited (the W10 door).
 //
 // The timer contract (guidance.hpp) is honoured: every state change sets
 // state_since_tick to the tick of the change. The Memory expiry and the
@@ -77,11 +80,10 @@
 //
 // Switched off (the W10b doors, all kept open): flares (W12; hot ground and
 // atmospheric loss are on since W10b P1, several blended sources and the sun
-// since W10b P2, Memory and re-acquisition and the tracking filter since
-// W10b P3), head run time (run_time ignored) and the search scan
-// (search_half_angle unused: Search is the same field of view around the
-// body axis — the caged head rides boresight; a scan pattern is added on top
-// of it in W10b).
+// since W10b P2, Memory and re-acquisition, the tracking filter and the head
+// run time since W10b P3) and the search scan (search_half_angle
+// unused: Search is the same field of view around the body axis — the caged
+// head rides boresight; a scan pattern is added on top of it in W10b).
 // activation_range is also unused — the basic seeker sees at any
 // range and the signal formula carries the 1/r^2 falloff. The data file
 // carries every key of the full model, so W10b changes no file format.

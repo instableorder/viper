@@ -2022,6 +2022,55 @@ VIPER_TEST("seekers: track_tau filters the los_rate with a first-order lag") {
     CHECK(std::abs(sim::norm(w0.seeker(id0).los_rate) - 1.0) < 1e-12);
 }
 
+// 37. W10b P3, plan step 7: the head run time. After run_time seconds of
+// flight the seeker head is spent — Off, terminal, however it got there, the
+// loss cause untouched (spend is not a loss: the target may still be right
+// there). run_time 0 is unlimited (the W10 door — every test above runs on
+// it). The age is the dynamics'; a frozen world never advances it, so the
+// test sets it by hand (the live path is the dynamics' step_body).
+VIPER_TEST("seekers: the head is spent Off after run_time, the cause untouched") {
+    const Fixture f("sk_run", seeker_edits({{"run_time", "0.5"}}));
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_run");
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+
+    // A: a round in Track, the age past the run time: spent Off at the next
+    // update — the timer contract stamped, the target cleared, the cause
+    // kNone (it never lost the track), and terminal.
+    const sim::Entity t = w.target(mun_ecef + w.site.ned.east * 1000.0, w.site.ned.east, 25.0);
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    wp::MunitionBody& mb = w.world->ecs().get<wp::MunitionBody>(w.entity(id));
+    mb.s.age = 0.6;  // past the 0.5 s run time
+    const bool spent = w.step_until([&](sim::Tick tick) {
+        return w.seeker(id).state == wp::seeker_state::kOff &&
+               w.seeker(id).state_since_tick == static_cast<std::uint32_t>(tick);
+    });
+    CHECK(spent);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNone);  // spend is not a loss
+    CHECK(!w.seeker(id).target.valid());
+    w.run(0.1);  // terminal: the hot target in view does not re-acquire
+    CHECK(w.seeker(id).state == wp::seeker_state::kOff);
+
+    // B: the spend from a Memory keeps the loss cause the entry recorded —
+    // the round lost the track AND the head ran out; the last cause is the
+    // true one for the end of the flight.
+    const sim::SimId id2 = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    wp::MunitionSeeker& sk2 = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id2));
+    sk2.state = wp::seeker_state::kMemory;
+    sk2.target = w.world->ecs().sim_id(t);
+    sk2.loss_cause = wp::loss_cause::kMasked;  // the loss the Memory carries
+    sk2.state_since_tick = static_cast<std::uint32_t>(w.world->tick());
+    wp::MunitionBody& mb2 = w.world->ecs().get<wp::MunitionBody>(w.entity(id2));
+    mb2.s.age = 0.6;
+    const bool spent2 = w.step_until(
+        [&](sim::Tick) { return w.seeker(id2).state == wp::seeker_state::kOff; });
+    CHECK(spent2);
+    CHECK(w.seeker(id2).loss_cause == wp::loss_cause::kMasked);  // kept, not cleared
+    CHECK(!w.seeker(id2).target.valid());
+}
+
 // --- W10 P2: the acceptance scenarios (docs/plans/W10-infrared-seeker.md,
 // "Acceptance") -------------------------------------------------------------
 //
