@@ -215,6 +215,15 @@ void mirror_kinematics(world::Kinematics& k, const Bandit& b) {
     k.attitude = b.attitude;
 }
 
+// The bandit's starting Health (DR-64, fictional): a kill budget in the
+// damage model's abstract points, chosen against the fuze's numbers so the
+// phase's weapon can spend it. A KESTREL burst does at most 0.8 to an air
+// target of hardness 1 (damage_at_centre 1 x hardness_factor_1 0.8 x the air
+// category factor 1), so a fighter that takes one direct hit dies. The
+// drone's 1.0 (data/world/drone.csv) predates the fuze's damage economy — no
+// shipped weapon reaches it — and is not this phase's business.
+constexpr double kBanditHealth = 0.5;
+
 }  // namespace
 
 sim::Entity BanditType::spawn(sim::World& world, const BanditSpawn& s) const {
@@ -236,11 +245,16 @@ sim::Entity BanditType::spawn(sim::World& world, const BanditSpawn& s) const {
     ai.altitude = s.altitude;
     ai.speed = s.speed;
     sim::Ecs& ecs = world.ecs();
-    const sim::Entity e = ecs.create<Bandit, BanditAi, world::Kinematics, world::Signature>();
+    // The killable target (W-gate P5): the fuze's damage iteration is generic
+    // over Health + Kinematics + Signature — the P4 seam — so the Health
+    // rides with the seam components and a burst can kill the bandit.
+    const sim::Entity e =
+        ecs.create<Bandit, BanditAi, world::Kinematics, world::Signature, world::Health>();
     ecs.get<Bandit>(e) = b;
     ecs.get<BanditAi>(e) = ai;
     mirror_kinematics(ecs.get<world::Kinematics>(e), b);
     ecs.get<world::Signature>(e) = kBanditSignature;
+    ecs.get<world::Health>(e).value = kBanditHealth;
     return e;
 }
 

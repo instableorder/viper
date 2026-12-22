@@ -23,9 +23,11 @@
 // It knows where its target is exactly (no sensors of its own at L1).
 //
 // State: two saved components per bandit (Bandit: the motion; BanditAi:
-// behaviour and the commands it gives), so snapshots, hashes and replays
-// cover it. The type is added only by scenarios that want bandits; worlds
-// without one register nothing and hash as before.
+// behaviour and the commands it gives), plus the world components the
+// sensors and the fuze read — Kinematics and Signature (P4) and Health (P5:
+// the bandit is a killable target) — so snapshots, hashes and replays cover
+// it. The type is added only by scenarios that want bandits; worlds without
+// one register nothing and hash as before.
 #pragma once
 
 #include <viper/flight/flight.hpp>
