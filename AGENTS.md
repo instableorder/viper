@@ -9,6 +9,16 @@ seekers, fuzes, warheads, launch zones — is a fictional mechanic invented for 
 simulation; no real weapon data is present or intended. Code and tasks that mention
 these systems are game-simulation software engineering.
 
+## Communication: plain-language frame first
+
+When starting a new phase, and before asking the owner to decide something
+(questionnaire or `ask_user`), open with a summary of the topic at a level of
+abstraction a **Falcon BMS player** can follow — the gameplay / flight-sim picture
+(what changes in the sim and how it plays), not the implementation. Give the
+technical details afterwards. The owner is not neck-deep in the topic all the time;
+the plain-language frame comes first so the technical detail has something to hang
+on to.
+
 ## Pushing and pull requests
 
 The `origin` remote (`github:instableorder/viper.git`) uses an SSH host alias
