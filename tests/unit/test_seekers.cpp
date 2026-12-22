@@ -1959,6 +1959,69 @@ VIPER_TEST("seekers: the held target re-acquires after reacquire_time; another s
     CHECK(w3.seeker(id3).loss_cause == wp::loss_cause::kNone);
 }
 
+// 36. W10b P3, plan step 5: the los_rate first-order filter. With track_tau
+// the reported rate lags the axis's actual change: the exact discrete lag
+// y += (x - y) * (1 - exp(-dt / tau)), the filter state the previously
+// written los_rate (zero at the Search -> Track entry — hold_search writes
+// it). A step of raw rate (the head slewing at the limit toward a target
+// 0.3 rad off): the first update reports alpha of the step, the rate rises
+// geometrically toward it and stays below it. track_tau 0 is passthrough —
+// the raw change (tests 8 and 9 run the raw behaviour on test_round's tau 0).
+VIPER_TEST("seekers: track_tau filters the los_rate with a first-order lag") {
+    const Fixture f("sk_tau",
+                    seeker_edits({{"track_tau", "0.5"}, {"track_rate_limit", "1.0"}}));
+    SeekWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "sk_tau");
+    const sim::Vec3 mun_ecef = w.site.at(1000.0);
+
+    // The target 0.3 rad off the boresight: the head slews at the 1.0 rad/s
+    // limit — the raw rate is the full step, 1.0 rad/s, for the 30 updates
+    // the slew takes.
+    const sim::Vec3 up = w.site.ned.down * -1.0;
+    const sim::Vec3 want = sim::normalized(w.site.ned.east * std::cos(0.3) + up * std::sin(0.3));
+    w.target(mun_ecef + want * 1000.0, want, 25.0);
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+
+    const double dt =
+        static_cast<double>(sim::divisor(sim::RateGroup::Systems)) * sim::kTickSeconds;
+    const double alpha = 1.0 - core::dm::exp(-dt / 0.5);
+
+    // The first update: Search -> Track, the filter ramping from the last
+    // Search value (zero): the reported rate is alpha of the raw step, not
+    // the step.
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    CHECK(std::abs(sim::norm(w.seeker(id).los_rate) - alpha) < 1e-9);
+
+    // The convergence: each update closes alpha of the remaining gap, so the
+    // rate rises geometrically toward the raw step and stays below it. The
+    // 29 updates run while the raw step holds (the slew has 0.01 rad left).
+    double predicted = alpha;
+    for (int i = 0; i < 29; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            w.world->step();
+        }
+        predicted += (1.0 - predicted) * alpha;
+        const double rate = sim::norm(w.seeker(id).los_rate);
+        CHECK(std::abs(rate - predicted) < 1e-9);
+        CHECK(rate < 1.0);  // the lag never overshoots the step
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    }
+    CHECK(sim::norm(w.seeker(id).los_rate) > 0.4);  // 1 - exp(-0.58) ≈ 0.44 after 0.3 s
+
+    // track_tau 0: passthrough — the first update reports the raw step.
+    const Fixture f0("sk_tau0", seeker_edits({{"track_rate_limit", "1.0"}}));
+    SeekWorld w0(*f0.lib);
+    const std::uint16_t type0 = type_of(*f0.lib, "sk_tau0");
+    const sim::Vec3 mun0 = w0.site.at(1000.0);
+    const sim::Vec3 want0 =
+        sim::normalized(w0.site.ned.east * std::cos(0.3) + (-w0.site.ned.down) * std::sin(0.3));
+    w0.target(mun0 + want0 * 1000.0, want0, 25.0);
+    const sim::SimId id0 = w0.spawn(type0, 1000.0, w0.site.ned.east, 300.0);
+    w0.world->step();
+    CHECK(std::abs(sim::norm(w0.seeker(id0).los_rate) - 1.0) < 1e-12);
+}
+
 // --- W10 P2: the acceptance scenarios (docs/plans/W10-infrared-seeker.md,
 // "Acceptance") -------------------------------------------------------------
 //

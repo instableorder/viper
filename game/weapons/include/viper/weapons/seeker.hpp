@@ -39,12 +39,15 @@
 //     gimbal on the inside of the turn) — no one-update snap, and los_rate
 //     reflects the clamped turn. W10b's search scan is boresight + a scan
 //     pattern, added where the Search head is resolved.
-//  5. Output: los = axis, los_rate = the axis's change per update (no filter —
-//     track_tau is a W10b factor), range = 0 and closing = -1 (a passive IR
-//     seeker does not range; the target distance is computed internally for
-//     the signal formula only and is never reported as a measurement;
-//     guidance falls back to the munition's own speed for the unknown
-//     closing). signal and threshold are stored for telemetry.
+//  5. Output: los = axis, los_rate = the axis's change per update,
+//     first-order filtered with track_tau (W10b P3: the exact discrete form
+//     of the continuous lag dy/dt = (x - y)/tau, the filter state the
+//     previously written los_rate; track_tau <= 0 is passthrough — the W10
+//     door), range = 0 and closing = -1 (a passive IR seeker does not range;
+//     the target distance is computed internally for the signal formula only
+//     and is never reported as a measurement; guidance falls back to the
+//     munition's own speed for the unknown closing). signal and threshold
+//     are stored for telemetry.
 //  6. Loss (no source lockable in view): the held target not lockable ->
 //     cause kSignal; terrain-masked -> kMasked; out of the field of view ->
 //     kFov, or kSun when the sun in the sun cone was at least as strong as
@@ -72,13 +75,13 @@
 // subtlety. spawn_munition sets the Search entry at launch, with the axis on
 // boresight (the launch attitude's body x, the jet's nose).
 //
-// Switched off (the W10b doors, all kept open): the tracking filter
-// (track_tau ignored — los_rate is the raw per-update change) and flares
-// (W12; hot ground and atmospheric loss are on since W10b P1, several
-// blended sources and the sun since W10b P2), head run time (run_time
-// ignored) and the search scan (search_half_angle
-// unused: Search is the same field of view around the body axis — the caged
-// head rides boresight; a scan pattern is added on top of it in W10b).
+// Switched off (the W10b doors, all kept open): flares (W12; hot ground and
+// atmospheric loss are on since W10b P1, several blended sources and the sun
+// since W10b P2, Memory and re-acquisition and the tracking filter since
+// W10b P3), head run time (run_time ignored) and the search scan
+// (search_half_angle unused: Search is the same field of view around the
+// body axis — the caged head rides boresight; a scan pattern is added on top
+// of it in W10b).
 // activation_range is also unused — the basic seeker sees at any
 // range and the signal formula carries the 1/r^2 falloff. The data file
 // carries every key of the full model, so W10b changes no file format.

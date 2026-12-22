@@ -1,6 +1,6 @@
 // The infrared seeker system (W10's state machine, W10b's signal model): the
 // plan's six steps per munition in flight, at 100 Hz (W10b P3 adds the
-// Memory clock — plan step 6). See seeker.hpp.
+// Memory clock — plan step 6 — and the track_tau filter). See seeker.hpp.
 #include "weapons_internal.hpp"
 
 #include <viper/core/dmath.hpp>
@@ -634,20 +634,32 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     }
 
     // Plan step 5: the output. los_rate is the axis's actual change per
-    // update — after the gimbal clamp, which can only reduce the turn — with
-    // no filter (track_tau is a W10b factor). A passive IR seeker does not
-    // range: range 0, closing -1 (unknown); the target distance was used for
-    // the signal formula only and is never reported as a measurement.
+    // update — after the gimbal clamp, which can only reduce the turn —
+    // first-order filtered with track_tau (W10b P3): the exact discrete form
+    // of the continuous lag dy/dt = (x - y) / tau, y += (x - y) * (1 -
+    // exp(-dt / tau)), the filter state being the previously written los_rate
+    // (the held value — it carries the last update's track noise, a
+    // measurement error on the rate that the filter smooths as a real rate
+    // loop would; the filter runs before this update's noise is applied).
+    // track_tau <= 0 is passthrough (the W10 door): the raw change, bit for
+    // bit. A passive IR seeker does not range: range 0, closing -1 (unknown);
+    // the target distance was used for the signal formula only and is never
+    // reported as a measurement.
     double ac = sim::dot(head, axis);
     ac = ac < -1.0 ? -1.0 : (ac > 1.0 ? 1.0 : ac);
     const double angle = core::dm::acos(ac);
-    sim::Vec3 los_rate{};
+    sim::Vec3 raw_rate{};
     if (angle > kMinLos) {
         const sim::Vec3 n = sim::cross(head, axis);
         const double nn = sim::norm(n);
         if (nn > kMinLos) {
-            los_rate = n * (angle / (dt * nn));
+            raw_rate = n * (angle / (dt * nn));
         }
+    }
+    sim::Vec3 los_rate = raw_rate;
+    if (def.seeker.track_tau > 0.0) {
+        const double alpha = 1.0 - core::dm::exp(-dt / def.seeker.track_tau);
+        los_rate = sk.los_rate + (raw_rate - sk.los_rate) * alpha;
     }
     sk.axis = axis;
     sk.los = axis;
