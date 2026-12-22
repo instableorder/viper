@@ -228,6 +228,24 @@ void refused(Rig& r, std::uint8_t reason, const char* what, std::uint32_t count 
     r.run(1);
 }
 
+// A target entity for the rail seeker to evaluate (W10b P4): the kinematics
+// and the signature the sensor functions read, nothing else. The aspect is
+// uniform ({1, 1, 1}), so the attitude does not decide the signal; the
+// attitude rides along as the jet's, the sane default.
+sim::Entity make_target(sim::World& world, const sim::Vec3& ecef, double heat = 100.0) {
+    sim::Ecs& ecs = world.ecs();
+    const sim::Entity e = ecs.create<world::Kinematics, world::Signature>();
+    world::Kinematics& k = ecs.get<world::Kinematics>(e);
+    world::Signature& s = ecs.get<world::Signature>(e);
+    k.ecef = ecef;
+    k.attitude = sim::Quat{};
+    s.heat = heat;
+    s.heat_aspect = {1.0, 1.0, 1.0};
+    s.category = world::category::kAir;
+    s.side = 1;
+    return e;
+}
+
 }  // namespace
 
 VIPER_TEST("stores: each refusal gives its reason and changes nothing") {
@@ -358,7 +376,7 @@ VIPER_TEST("stores: a release outside the load factor limits is refused, inside 
     }
 }
 
-VIPER_TEST("stores: a seeker weapon needs a designated target, a ballistic one does not") {
+VIPER_TEST("stores: a seeker weapon needs the rail seeker in Track, a ballistic one does not") {
     // KESTREL (infrared seeker) on station 2, from the data: store -> weapon.
     Loadout l{};
     l[1] = Store::kKestrel;
@@ -368,8 +386,6 @@ VIPER_TEST("stores: a seeker weapon needs a designated target, a ballistic one d
     arm_and_select(r, 1);
     r.run(1);
     refused(r, fl::refusal::kNoLock, "no designated target");
-    // A designation on the jet (what the radar or the pre-launch seeker will
-    // write) is enough: the target is the entity it names.
     world::Designation* d = nullptr;
     r.world.ecs().each<fl::StoresControl, world::Designation>(
         [&](sim::Entity, fl::StoresControl&, world::Designation& des) { d = &des; });
@@ -377,6 +393,26 @@ VIPER_TEST("stores: a seeker weapon needs a designated target, a ballistic one d
     if (d == nullptr) {
         return;
     }
+    // A designation with no entity behind it is not a lock: the seeker sees
+    // nothing to evaluate, so the release stays refused (W10b P4: Track, not
+    // merely a designated target — a ground-point designation names no entity).
+    d->kind = world::designation::kTrack;
+    refused(r, fl::refusal::kNoLock, "designated, no entity");
+    // A designation of a target the seeker can lock (2 km ahead of the jet,
+    // hot enough for a signal ~20x the sensitivity) releases, and the round
+    // is the data's kestrel.
+    const fm::BodyState& s = r.session.flight.jet().state();
+    const sim::Vec3 forward = sim::rotate(s.attitude, {1.0, 0.0, 0.0});
+    const sim::Entity target = make_target(r.world, s.position + forward * 2000.0);
+    // Re-fetch the designation: the new entity may have moved the chunk storage.
+    d = nullptr;
+    r.world.ecs().each<fl::StoresControl, world::Designation>(
+        [&](sim::Entity, fl::StoresControl&, world::Designation& des) { d = &des; });
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    d->target = r.world.ecs().sim_id(target);
     d->kind = world::designation::kTrack;
     r.send(fl::command::kRelease, 0, 1.0);
     r.run(1);

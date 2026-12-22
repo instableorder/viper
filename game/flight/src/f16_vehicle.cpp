@@ -486,6 +486,10 @@ void F16Vehicle::update_rail_seeker(sim::World& world) {
 }
 
 bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t total) {
+    // The rail seeker (W10b P4) is refreshed first: the lock gate below reads
+    // the state the cockpit shows, never one step old — the selection may have
+    // moved since the last step (a release advanced it, a command moved it).
+    update_rail_seeker(world);
     sim::Ecs& ecs = world.ecs();
     const std::uint32_t now = static_cast<std::uint32_t>(world.tick());
     bool released = false;
@@ -527,11 +531,14 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
                 return refuse(refusal::kLoadFactor);
             }
             // A seeker that must see its target before it leaves (all but the
-            // active radar, which can find it after launch) needs a designated
-            // target until W10b gives the weapon a pre-launch seeker.
+            // active radar, which can find it after launch) needs the rail
+            // seeker in Track (W10b P4): the designated target lockable now,
+            // not merely designated. The discriminator is the seeker kind, as
+            // before; the refresh at the top of release() makes this read the
+            // fresh state.
             const weapons::SeekerKind seeker = (*library_)[*weapon].seeker.kind;
             if (seeker != weapons::SeekerKind::None && seeker != weapons::SeekerKind::RadarActive &&
-                des.kind == world::designation::kNone) {
+                !rail_seeker_.locked) {
                 return refuse(refusal::kNoLock);
             }
             // 3. The store leaves; the flight model's state goes back to FmState

@@ -1481,9 +1481,9 @@ VIPER_TEST("seekers: a Session-launched round acquires (the Session wires the se
 
     // The jet's entity — the one carrying the stores control and the
     // designation — and the designation itself: a seeker weapon that must
-    // see its target before it leaves is refused without one (the stores'
-    // kNoLock gate). Designate on the jet, as the radar or a pre-launch
-    // seeker would.
+    // see its target before it leaves needs the rail seeker in Track (the
+    // stores' kNoLock gate, W10b P4). Designate on the jet, as the radar or
+    // the pre-launch seeker would.
     sim::Entity jet{};
     world::Designation* des = nullptr;
     world.ecs().each<fl::StoresControl, world::Designation>(
@@ -1497,19 +1497,24 @@ VIPER_TEST("seekers: a Session-launched round acquires (the Session wires the se
         return;
     }
 
-    // The target: created far above the jet; the test moves it into the
-    // round's view after the launch (below), before any seeker update runs.
-    // The component references are scoped to the writes before the launch
-    // step and re-fetched after it (review 115 m5): the launch creates
-    // entities of other archetypes and a step may move chunk storage, so no
-    // reference is held across it (test 1 re-fetches for the same reason).
-    // The designation is written before the step and never read after it,
-    // so its pointer needs no re-fetch.
+    // The target: on the jet's boresight 1.5 km ahead, inside the rail
+    // seeker's lock (the release gate needs Track, W10b P4) and out of the
+    // round's first view anyway — the test moves it 3 m ahead of the round
+    // after the launch step, before any seeker update runs (below). The
+    // component references are scoped to the writes before the launch step
+    // and re-fetched after it (review 115 m5): the launch creates entities of
+    // other archetypes and a step may move chunk storage, so no reference is
+    // held across it (test 1 re-fetches for the same reason). The designation
+    // is written before the step and never read after it, so its pointer
+    // needs no re-fetch.
     const sim::Entity t = world.ecs().create<wd::Kinematics, wd::Signature>();
     {
         wd::Kinematics& tk = world.ecs().get<wd::Kinematics>(t);
         wd::Signature& ts = world.ecs().get<wd::Signature>(t);
-        tk.ecef = world.ecs().get<wd::Kinematics>(jet).ecef + sim::Vec3{0.0, 0.0, 50000.0};
+        const wd::Kinematics& jk = world.ecs().get<wd::Kinematics>(jet);
+        const sim::Vec3 forward = sim::rotate(jk.attitude, {1.0, 0.0, 0.0});
+        tk.ecef = jk.ecef + forward * 1500.0;
+        tk.attitude = jk.attitude;  // parallel: the jet sees the tail (the hot aspect)
         ts.heat = 25.0;
         ts.heat_aspect = {0.2, 0.6, 1.0};
         ts.category = wd::category::kAir;  // the KESTREL mask admits Air
