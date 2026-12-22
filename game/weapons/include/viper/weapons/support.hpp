@@ -1,0 +1,73 @@
+// Launcher support, the reader half (docs/plans/W13-radar-seekers.md,
+// "Launcher support"): the weapons.support Systems system that refreshes the
+// midcourse aim fields of a munition while its launcher's radar holds a lock
+// on the munition's target. The radar (avionics) writes world.Emitter and
+// world.Designation; this reads them and writes MunitionGuidance::aim_point,
+// aim_velocity and last_support_tick (W09).
+//
+// An entity supports a munition when, on the Systems tick (100 Hz):
+//  1. its Emitter is on and of kind TrackRadar;
+//  2. its Designation (Track or Illuminate) names the munition's intended
+//     target;
+//  3. the target is within the emitter's gimbal_limit of the launcher's body
+//     axis;
+//  4. the launcher has line of sight to the target;
+//  5. the target is within sensors::radar_range of the launcher's radar and
+//     not in the launcher's own notch (sensors::in_notch, launcher as sensor).
+// While supported, a munition whose definition has a support_interval is
+// refreshed when it has no aim point yet or the interval has elapsed since
+// its last update. A munition with no support_interval is never touched.
+//
+// aim_point is the Designation's point_ecef, the radar's own filtered track.
+// Designation carries no velocity, so aim_velocity is the target's velocity
+// from its Kinematics — the datalink stand-in until the radar publishes a
+// track velocity. Nothing here reads the munition's own seeker: the rail
+// seeker's self-acquisition is unaffected.
+//
+// Jet launchers only: sites (sites.track, W15) and scripted drones have no
+// writer yet. The system runs before guidance (Physics) in the same tick; it
+// is registered at session build, before the radar's own Systems system, so
+// it reads the Designation the radar wrote one tick (10 ms) earlier.
+#pragma once
+
+#include <viper/sensors/radar.hpp>
+#include <viper/sim/world.hpp>
+#include <viper/weapons/library.hpp>
+#include <viper/world/environment.hpp>
+
+namespace viper::weapons {
+
+// The launcher radar's detection and clutter parameters for the range and
+// notch conditions. The values mirror the jet radar's defaults (avionics
+// radar.ref_range 35 nm anchored on 5 m^2, radar.notch_speed 30 m/s); the
+// emitter supplies the gimbal limit. Estimated, like the radar's own.
+inline constexpr sensors::RadarParams kJetLauncherRadar{
+    .reference_range = 35.0 * 1852.0,
+    .reference_rcs = 5.0,
+    .notch_speed = 30.0,
+    .gimbal_limit = 0.0,
+    .filter_without_clutter = false,
+    .multipath_height = 0.0,
+};
+
+class LauncherSupportSystem {
+public:
+    LauncherSupportSystem(sim::World& world, const world::Environment& env,
+                          const WeaponLibrary& library,
+                          const sensors::RadarParams& radar = kJetLauncherRadar);
+    LauncherSupportSystem(const LauncherSupportSystem&) = delete;
+    LauncherSupportSystem& operator=(const LauncherSupportSystem&) = delete;
+    LauncherSupportSystem(LauncherSupportSystem&&) = delete;
+    LauncherSupportSystem& operator=(LauncherSupportSystem&&) = delete;
+    ~LauncherSupportSystem() = default;
+
+    // One Systems tick (100 Hz); registered as the system, public for tests.
+    void step(sim::World& world);
+
+private:
+    const world::Environment& env_;
+    const WeaponLibrary& library_;
+    sensors::RadarParams radar_;
+};
+
+}  // namespace viper::weapons

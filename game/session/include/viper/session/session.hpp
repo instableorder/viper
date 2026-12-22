@@ -40,6 +40,7 @@
 #include <viper/weapons/library.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/weapons/seeker.hpp>
+#include <viper/weapons/support.hpp>
 #include <viper/world/environment.hpp>
 
 #include <cstdint>
@@ -104,9 +105,10 @@ struct Session {
     weapons::WeaponLibrary library;
     sim::EventBuffer events;
     flight::Flight flight;
-    weapons::SeekerSystem seekers;      // before guidance: seekers write, guidance reads
-    weapons::GuidanceSystem guidance;   // before munitions: weapons.guidance first
-    weapons::MunitionSystem munitions;  // after flight: see the order above
+    weapons::SeekerSystem seekers;           // before guidance: seekers write, guidance reads
+    weapons::LauncherSupportSystem support;  // before guidance: refreshes the aim point it reads
+    weapons::GuidanceSystem guidance;        // before munitions: weapons.guidance first
+    weapons::MunitionSystem munitions;       // after flight: see the order above
     // Targets and sites (movers of anything the fuze tests) are added ABOVE
     // the fuze, as they are built: the fuze must stay the last mover-reading
     // system of the Physics group (test_fuze checks the order).
