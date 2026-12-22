@@ -3292,3 +3292,37 @@ VIPER_TEST("seekers: acceptance row 8 — target flies up-sun, sun in the view: 
         CHECK(scenario::reason::derive_reason(in) == "sun");
     }
 }
+
+// Acceptance row 11 (the plan's table): the target passes behind the ridge and
+// stays there — well past the 1 s memory_time — so the lock is lost on masked,
+// the Memory expires Off, and the round, which never recovers guidance,
+// self-destructs lost while still airborne. The derived reason is masked (the
+// kLostTarget end refined by the kMasked cause). The dip is shallow (250 m, to
+// 750 m) on purpose: a deeper one has the round chase the target into the
+// ground, and a ground end would report ground/overload rather than masked.
+// The target is masked from ~1.8 s to the round's ~8 s verdict — over the 6 s
+// the row names.
+VIPER_TEST("seekers: acceptance row 11 — target behind a ridge for 6 s: miss on masked") {
+    const wp::WeaponLibrary& lib = library();
+    const std::uint16_t type = type_of(lib, "kestrel");
+    ScenarioConfig c;
+    c.ridge = true;
+    c.launch_height = 1000.0;
+    c.range = 2600.0;
+    c.target_heat = 25.0;
+    c.descend_at = 0.5;
+    c.descend_v = 200.0;
+    c.descend_floor = -250.0;  // the target takes cover at 750 m and holds
+    c.max_s = 30.0;
+    const ScenarioResult r = fly_scenario(lib, type, c);
+    CHECK(!r.hit);
+    CHECK(r.closest > lib[type].fuze.trigger_radius);
+    CHECK(r.end_loss_cause == wp::loss_cause::kMasked);
+    CHECK(r.end_reason == wp::end_reason::kLostTarget);  // self-destructed, airborne
+    CHECK(!r.ground_impact);
+    CHECK(derive_reason(r) == "masked");
+    CHECK(all_seeds_agree(lib, type, c, [](const ScenarioResult& x) {
+        return !x.hit && x.end_loss_cause == wp::loss_cause::kMasked &&
+               x.end_reason == wp::end_reason::kLostTarget && derive_reason(x) == "masked";
+    }));
+}
