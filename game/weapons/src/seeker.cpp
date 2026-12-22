@@ -645,14 +645,19 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     // update — after the gimbal clamp, which can only reduce the turn —
     // first-order filtered with track_tau (W10b P3): the exact discrete form
     // of the continuous lag dy/dt = (x - y) / tau, y += (x - y) * (1 -
-    // exp(-dt / tau)), the filter state being the previously written los_rate
-    // (the held value — it carries the last update's track noise, a
-    // measurement error on the rate that the filter smooths as a real rate
-    // loop would; the filter runs before this update's noise is applied).
-    // track_tau <= 0 is passthrough (the W10 door): the raw change, bit for
-    // bit. A passive IR seeker does not range: range 0, closing -1 (unknown);
-    // the target distance was used for the signal formula only and is never
-    // reported as a measurement.
+    // exp(-dt / tau)). The track noise rides on the filter's INPUT (review
+    // M2): the raw change plus this update's noise is the filter's x, and the
+    // filter state y is the previously written (filtered) los_rate — so the
+    // filter genuinely attenuates the noise (stationary std sigma * sqrt(
+    // alpha / (2 - alpha)) for a noise std of sigma). The P3 draft had the
+    // noise after the filter instead — an AR(1) driven by the full noise,
+    // stationary std sigma / sqrt(alpha * (2 - alpha)): more filtering meant
+    // MORE reported noise. Writing the raw change, then the noise, then the
+    // filter keeps one helper, one draw pair per update, and the stream order
+    // unchanged. track_tau <= 0 is passthrough (the W10 door): the raw change
+    // plus the noise, bit for bit. A passive IR seeker does not range: range
+    // 0, closing -1 (unknown); the target distance was used for the signal
+    // formula only and is never reported as a measurement.
     double ac = sim::dot(head, axis);
     ac = ac < -1.0 ? -1.0 : (ac > 1.0 ? 1.0 : ac);
     const double angle = core::dm::acos(ac);
@@ -664,21 +669,22 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
             raw_rate = n * (angle / (dt * nn));
         }
     }
-    sim::Vec3 los_rate = raw_rate;
-    if (def.seeker.track_tau > 0.0) {
-        const double alpha = 1.0 - core::dm::exp(-dt / def.seeker.track_tau);
-        los_rate = sk.los_rate + (raw_rate - sk.los_rate) * alpha;
-    }
+    const sim::Vec3 prev = sk.los_rate;  // the filter state: the written value
     sk.axis = axis;
     sk.los = axis;
-    sk.los_rate = los_rate;
+    sk.los_rate = raw_rate;
     sk.range = 0.0;
     sk.closing = -1.0;
     sk.signal = signal;
     sk.threshold = threshold;
     // Track noise (W09 C2): the shared helper on the track just written, from
-    // the munition's saved stream (DR-02). A no-op while track_noise is 0.
+    // the munition's saved stream (DR-02) — on the filter's input (M2). A
+    // no-op while track_noise is 0.
     apply_track_noise(def.guidance, sk, b.rng);
+    if (def.seeker.track_tau > 0.0) {
+        const double alpha = 1.0 - core::dm::exp(-dt / def.seeker.track_tau);
+        sk.los_rate = prev + (sk.los_rate - prev) * alpha;
+    }
 }
 
 }  // namespace

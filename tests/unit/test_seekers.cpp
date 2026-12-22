@@ -2086,6 +2086,98 @@ VIPER_TEST("seekers: the head is spent Off after run_time, the cause untouched")
     CHECK(!w.seeker(id2).target.valid());
 }
 
+// 38. W10b P3 review M2: the track noise rides on the track_tau filter's
+// INPUT, so the filter attenuates the noise instead of amplifying it. No test
+// before this one ran both parameters non-zero. Two same-seed worlds, the
+// target on the boresight (no head rotation — whatever is reported is the
+// noise): world B runs track_tau 0 and reports the filter's input x (the raw
+// change, zero here, plus this update's draw); world A runs track_tau 0.5 and
+// must report exactly the attenuating filter y_n = y_{n-1} + alpha * (x_n -
+// y_{n-1}) on that input, alpha = 1 - exp(-dt / tau). The P3 draft had the
+// noise AFTER the filter — an AR(1) driven by the full noise, stationary std
+// sigma / sqrt(alpha * (2 - alpha)) ≈ 5 sigma for this alpha, i.e. more
+// filtering meant more noise; that mutant fails the recursion on the first
+// update (it reports x_0 where the filter reports alpha * x_0). The tail RMS
+// pins the attenuation itself: the filtered noise settles at ≈ 0.058 sigma
+// here (sigma * sqrt(alpha / (3 * (2 - alpha))), the 2-D noise's E[|n|^2] =
+// sigma^2 / 3), the amplified process would sit at ≈ 2.9 sigma — the bounds
+// 0.01 sigma .. 0.5 sigma separate them by an order of magnitude each way.
+// The draw count and stream order are unchanged (one helper call per update,
+// two draws while track_noise > 0): world B's stream proves it — its x is the
+// same draw sequence world A's filter consumes.
+VIPER_TEST("seekers: the track noise rides on the track_tau filter's input (M2)") {
+    const Fixture f("sk_tau_noise",
+                    seeker_edits({{"track_tau", "0.5"}, {"track_noise", "0.002"}}));
+    const std::uint16_t type = type_of(*f.lib, "sk_tau_noise");
+    // The passthrough reference: same world, track_tau 0 — the W10 door.
+    const Fixture f0("sk_tau_noise0", seeker_edits({{"track_noise", "0.002"}}));
+    const std::uint16_t type0 = type_of(*f0.lib, "sk_tau_noise0");
+
+    SeekWorld wa(*f.lib, false, 21);
+    SeekWorld wb(*f0.lib, false, 21);
+    const sim::Vec3 mun_a = wa.site.at(1000.0);
+    wa.target(mun_a + wa.site.ned.east * 1000.0, wa.site.ned.east, 25.0);
+    const sim::Vec3 mun_b = wb.site.at(1000.0);
+    wb.target(mun_b + wb.site.ned.east * 1000.0, wb.site.ned.east, 25.0);
+    const sim::SimId ida = wa.spawn(type, 1000.0, wa.site.ned.east, 300.0);
+    const sim::SimId idb = wb.spawn(type0, 1000.0, wb.site.ned.east, 300.0);
+
+    // Acquire in both (the target is on the boresight: no head rotation, the
+    // raw change is zero, and the reported rate is the noise alone).
+    wa.world->step();
+    wb.world->step();
+    CHECK(wa.seeker(ida).state == wp::seeker_state::kTrack);
+    CHECK(wb.seeker(idb).state == wp::seeker_state::kTrack);
+
+    const double dt =
+        static_cast<double>(sim::divisor(sim::RateGroup::Systems)) * sim::kTickSeconds;
+    const double alpha = 1.0 - core::dm::exp(-dt / 0.5);
+    const double sigma = 0.002;
+
+    // The acquisition update ran the filter once, from the zero Search state:
+    // y = alpha * x. It is the first sample of the recursion, pinned here so
+    // the loop below starts from the real filter state.
+    const sim::Vec3 x_acq = wb.seeker(idb).los_rate;
+    const sim::Vec3 y_acq = wa.seeker(ida).los_rate;
+    CHECK(sim::norm(y_acq - x_acq * alpha) < 1e-15);
+    sim::Vec3 y_prev = y_acq;
+    double sum_sq = 0.0;
+    int tail = 0;
+    for (int i = 0; i < 600; ++i) {
+        // Four ticks per block: exactly one seeker update per world.
+        for (int j = 0; j < 4; ++j) {
+            wa.world->step();
+            wb.world->step();
+        }
+        CHECK(wa.seeker(ida).state == wp::seeker_state::kTrack);
+        CHECK(wb.seeker(idb).state == wp::seeker_state::kTrack);
+        // World B (tau 0, passthrough): the filter's input — the raw change
+        // (zero) plus this update's draw.
+        const sim::Vec3 x = wb.seeker(idb).los_rate;
+        CHECK(sim::norm(x) <= sigma * (1.0 + 1e-9));  // bounded, scale 1x
+        // World A (tau 0.5): the attenuating filter on that input. Bitwise
+        // in practice — the same operations on the same operands (the draws
+        // are the same stream sequence); the 1e-15 only absorbs the test's
+        // own re-association, and every structural mutant (noise after the
+        // filter, no filter, no noise, a different alpha) misses it by many
+        // orders of magnitude.
+        const sim::Vec3 y = wa.seeker(ida).los_rate;
+        const sim::Vec3 y_test = y_prev + (x - y_prev) * alpha;
+        CHECK(sim::norm(y - y_test) < 1e-15);
+        y_prev = y;
+        // The tail RMS: past the variance settling (≈ 1/alpha updates), the
+        // filtered noise sits at ≈ 0.058 sigma; the bounds separate the
+        // attenuated (0.058 sigma) from the amplified (2.9 sigma) process.
+        if (i >= 300) {
+            sum_sq += sim::norm(y) * sim::norm(y);
+            ++tail;
+        }
+    }
+    const double rms = std::sqrt(sum_sq / static_cast<double>(tail));
+    CHECK(rms > 0.01 * sigma);
+    CHECK(rms < 0.5 * sigma);
+}
+
 // --- W10 P2: the acceptance scenarios (docs/plans/W10-infrared-seeker.md,
 // "Acceptance") -------------------------------------------------------------
 //
