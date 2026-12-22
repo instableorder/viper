@@ -1532,9 +1532,14 @@ VIPER_TEST("seekers: a Session-launched round acquires (the Session wires the se
 
     // The round: move the designated target 3 m ahead on its velocity — and
     // on its body axis (rail launch, eject_speed 0: the velocity IS the body
-    // axis), so the seeker locks at its first update. The margin figures
-    // (review 115 m4, measured): the launch step plus the ticks until the
-    // Systems group is due leave the round ~1.5 m from the target at that
+    // axis). W10b P4: the round leaves the rail in Track (the rail seeker was
+    // locked at release), so the placement is for the in-flight seeker to
+    // hold the track: the inherited head points along the jet's nose, a few
+    // hundredths of a radian from the velocity axis (the trimmed angle of
+    // attack), inside KESTREL's 0.05 rad field of view, and the target stays
+    // collinear with the velocity axis as the round closes. The margin
+    // figures (review 115 m4, measured): the launch step plus the ticks until
+    // the Systems group is due leave the round ~1.5 m from the target at that
     // update — tail aspect at heat 25, signal ~11, orders of magnitude above
     // the definition's sensitivity, so the lock does not depend on the
     // placement being exact.
@@ -1552,7 +1557,11 @@ VIPER_TEST("seekers: a Session-launched round acquires (the Session wires the se
     tk.attitude = Site{}.attitude(axis);  // nose away from the round: tail aspect
 
     // Step until the seeker locks (bounded): the Systems group runs at
-    // 100 Hz, so within a few ticks of the launch.
+    // 100 Hz, so within a few ticks of the launch. W10b P4: the round leaves
+    // the rail in Track (the rail seeker was locked at release — the gate
+    // admitted it), so the state is Track from the spawn; what the loop pins
+    // now is the hand-over below: the in-flight seeker's first update, which
+    // rewrites the track at the close range.
     bool acquired = false;
     for (int i = 0; i < 100; ++i) {
         world.step();
@@ -1562,8 +1571,23 @@ VIPER_TEST("seekers: a Session-launched round acquires (the Session wires the se
         }
     }
     CHECK(acquired);
+    // The hand-over: the in-flight seeker's track at the ~1.5-3 m range
+    // carries signal ~4-25 (the placement comment above: ~11 at 1.5 m, tail
+    // aspect), orders of magnitude above the ~1e-5 the round inherited from
+    // 1.5 km — a signal above 1.0 can only be the in-flight seeker's, so
+    // this waits for the hand-over, not for the spawn. The Systems group is
+    // due within four ticks, well before the round reaches the target (~6
+    // ticks at 0.5 m per tick), so the track is still held when it lands.
+    bool handed_over = false;
+    for (int i = 0; i < 20 && !handed_over; ++i) {
+        world.step();
+        handed_over = world.ecs().get<wp::MunitionSeeker>(round).signal > 1.0;
+    }
+    CHECK(handed_over);
     if (acquired) {
-        CHECK(world.ecs().get<wp::MunitionSeeker>(round).target == world.ecs().sim_id(t));
+        const wp::MunitionSeeker& sk = world.ecs().get<wp::MunitionSeeker>(round);
+        CHECK(sk.state == wp::seeker_state::kTrack);
+        CHECK(sk.target == world.ecs().sim_id(t));
     }
 }
 

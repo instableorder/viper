@@ -230,12 +230,25 @@ struct LaunchState {
     sim::SimId launcher;
     std::uint8_t side = 0;
     sim::SimId target;
+    // The rail seeker's state at release (W10b P4): when the launcher's
+    // pre-launch seeker was in Track, the round's MunitionSeeker starts in
+    // Track on the same target, axis, signal and threshold instead of Search
+    // on boresight (the plan: "the munition inherits the seeker state at
+    // launch"). seeker_axis is the rail seeker's slaved axis, ECEF unit; a
+    // hand-built state that sets seeker_locked with a degenerate axis falls
+    // back to the boresight. False (the default): no inheritance, the
+    // Search/boresight init.
+    bool seeker_locked = false;
+    sim::Vec3 seeker_axis{};
+    double seeker_signal = 0.0;
+    double seeker_threshold = 0.0;
 };
 
 // Creates a munition of library type `type` with MunitionBody, Kinematics and
 // Signature. A definition that guides (guidance not None) or has a seeker
 // kind also gets a MunitionGuidance (phase Unlock, zero command) and a
-// MunitionSeeker — state Search, the launch grace: a round nothing ever
+// MunitionSeeker — state Search, or Track when the launch carries the rail
+// seeker's lock (W10b P4), the launch grace: a round nothing ever
 // writes stays in Search and never goes ballistic, so it flies on until a
 // real seeker (W10/W13) acquires or loses it; only Off (with no aim point)
 // or Memory past its expiry goes ballistic and self-destructs. A valid

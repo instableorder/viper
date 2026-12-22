@@ -554,6 +554,15 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
             launch.launcher = ecs.sim_id(e);
             launch.side = sig.side;
             launch.target = des.target;
+            // The rail seeker's state rides along (W10b P4): the round leaves
+            // the rail in Track when the pre-launch seeker was locked (the gate
+            // above admitted it), on the same target, axis, signal and
+            // threshold; a ballistic weapon carries the dead cache, which
+            // spawns in Search.
+            launch.seeker_locked = rail_seeker_.locked;
+            launch.seeker_axis = rail_seeker_.axis;
+            launch.seeker_signal = rail_seeker_.signal;
+            launch.seeker_threshold = rail_seeker_.threshold;
             type = *weapon;
             released = true;
             // 6. On to the next station with the same store; none: stay, and
