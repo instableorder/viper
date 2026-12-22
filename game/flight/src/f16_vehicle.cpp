@@ -263,6 +263,11 @@ void F16Vehicle::restore(sim::World& world) {
                             st.size, jet_->state_size());
         }
     });
+    // The rail-seeker cache is derived, not saved (stores_control.hpp): refresh
+    // it here so a snapshot load — which may pause the sim — does not show the
+    // pre-load lock in Flight::view() until the next step (review 160 m6).
+    // update_rail_seeker tolerates a null library (an unarmed world stays dead).
+    update_rail_seeker(world);
 }
 
 void F16Vehicle::control(sim::World& world, const sim::Command& c) {

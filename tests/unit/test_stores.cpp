@@ -920,6 +920,39 @@ VIPER_TEST("stores: a snapshot in the middle of a ripple resumes it identically"
     CHECK(a.world.state_hash() == b.world.state_hash());
 }
 
+// W10b P4 (review 160 m6): the rail-seeker cache is derived, not saved, so a
+// snapshot load refreshes it (F16Vehicle::restore calls update_rail_seeker) —
+// a load into a paused sim shows the restored lock at once, not the pre-load
+// one until the next step.
+VIPER_TEST("stores: a snapshot load refreshes the rail seeker's display") {
+    // A jet locked on a designated target.
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig a(l);
+    arm_and_select(a, 1);
+    a.run_systems();
+    const fm::F16& jet = a.session.flight.jet();
+    const sim::Entity target = make_target(a.world, jet.state().position + jet_nose(jet) * 2000.0);
+    world::Designation* d = designate(a.world, target);
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    a.run_systems();
+    CHECK(a.view().seeker_locked);
+    const std::vector<std::uint8_t> bytes = sim::save_snapshot(a.world);
+
+    // A fresh world (no jet): the snapshot brings the jet, the target and the
+    // designation back, and restore() refreshes the rail-seeker cache. Read
+    // before any step: with the refresh the lock shows at once; without it the
+    // fresh cache is dead until the next step.
+    Rig b(l, {}, false);
+    const sim::LoadResult lr = sim::load_snapshot(b.world, bytes);
+    CHECK(lr.ok);
+    CHECK(b.view().seeker_locked);
+    CHECK(b.view().seeker_signal > b.view().seeker_threshold);
+}
+
 // --- actions, selection and start-up ----------------------------------------------
 
 VIPER_TEST("stores: the actions do what the commands do, and Tab picks the next store") {
