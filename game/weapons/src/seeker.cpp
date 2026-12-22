@@ -626,6 +626,12 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
         return;
     }
 
+    // Search aims at the strongest lockable candidate (best_dir) and the sun
+    // is not applied here: it is a Track-only pseudo-source (review 154 n4),
+    // so a head in Search rides the body axis, never dragged toward the sun,
+    // and acquisition is unaffected by it. The on-rail tone's "a head staring
+    // at the sun should not give a clean lock" is a separate concern — the
+    // rail seeker model carries no sun at all (review 160).
     sim::Vec3 want = best_dir;
     if (tracking) {
         // The sun is a pseudo-source (plan step 1): it pulls the centroid but
