@@ -7,6 +7,7 @@
 #include <viper/sensors/geometry.hpp>
 #include <viper/sensors/infrared.hpp>
 #include <viper/weapons/munition.hpp>
+#include <viper/weapons/seeker.hpp>
 #include <viper/world/components.hpp>
 
 #include <algorithm>
@@ -459,6 +460,13 @@ void F16Vehicle::update_rail_seeker(sim::World& world) {
             }
             const world::Kinematics& tk = ecs.get<world::Kinematics>(t);
             const world::Signature& ts = ecs.get<world::Signature>(t);
+            // The category the weapon's seeker admits, the in-flight candidate
+            // filter's own predicate (seeker.hpp): a designated hot Ground or
+            // Decoy is no candidate for an Air-only mask, and a lock the round
+            // would drop at its first update is a wasted round (review 160 M1).
+            if (!weapons::category_admitted(ts.category, def.seeker.target_categories)) {
+                return;  // the category is not one this seeker sees
+            }
             const sim::Vec3 rel = tk.ecef - kin.ecef;
             const double range = sim::norm(rel);
             if (!(range > kMinRailRange)) {

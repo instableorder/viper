@@ -544,6 +544,31 @@ VIPER_TEST("stores: the rail seeker slaves to the designation inside the cone, l
     refused(r, fl::refusal::kNoLock, "designated, not lockable");
 }
 
+VIPER_TEST("stores: the rail seeker refuses a category the weapon's seeker does not admit") {
+    // KESTREL on station 2, from the data: store -> weapon. Its target mask is
+    // Air only (target_categories 1).
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    // A hot Ground target in the cone, 2 km ahead: the in-flight seeker would
+    // drop it at its first update (is_candidate, seeker.cpp), so the rail
+    // seeker must not lock it either (review 160 M1) — no wasted round.
+    const sim::Entity target = make_target(r.world, jet.state().position + jet_nose(jet) * 2000.0);
+    r.world.ecs().get<world::Signature>(target).category = world::category::kGround;
+    world::Designation* d = designate(r.world, target);
+    CHECK(d != nullptr);
+    if (d == nullptr) {
+        return;
+    }
+    r.run(1);
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_signal == 0.0);  // not evaluated at all
+    refused(r, fl::refusal::kNoLock, "designated, category not admitted");
+}
+
 VIPER_TEST("stores: a released round inherits the rail seeker's Track") {
     Loadout l{};
     l[1] = Store::kKestrel;

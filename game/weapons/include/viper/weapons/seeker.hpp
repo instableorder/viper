@@ -100,7 +100,20 @@
 #include <viper/weapons/library.hpp>
 #include <viper/world/environment.hpp>
 
+#include <cstdint>
+
 namespace viper::weapons {
+
+// Is this source's category one the seeker's target_categories mask admits?
+// The one definition both the in-flight candidate filter (seeker.cpp's
+// is_candidate) and the pre-launch rail seeker (flight's update_rail_seeker)
+// run, so the two cannot drift (review 160 M1): a lock the in-flight seeker
+// would drop at its first update is no lock. Categories are world::category
+// values (0 to 7); a category outside the mask's bits never matches.
+[[nodiscard]] constexpr bool category_admitted(std::uint8_t category,
+                                               std::uint8_t mask) noexcept {
+    return category < 8 && (mask & static_cast<std::uint8_t>(1u << category)) != 0;
+}
 
 // The seeker system. One object per world, created in setup code before the
 // GuidanceSystem (the Session declares it before guidance: member order is

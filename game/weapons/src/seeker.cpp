@@ -48,8 +48,8 @@ struct Candidate {
 // main candidate pass (review m4, one definition so the two cannot drift):
 // not the munition itself (it sits at the munition's own position, range 0,
 // degenerate, and is excluded by entity anyway), not the launcher, and the
-// category inside the target_categories mask (a category outside the mask's
-// bits never matches).
+// category inside the target_categories mask — the shared category_admitted
+// (seeker.hpp), which the pre-launch rail seeker runs too (review 160 M1).
 bool is_candidate(const Candidate& c, sim::Entity self, sim::Entity launcher, std::uint8_t mask) {
     if (c.entity == self) {
         return false;
@@ -57,7 +57,7 @@ bool is_candidate(const Candidate& c, sim::Entity self, sim::Entity launcher, st
     if (!launcher.is_null() && c.entity == launcher) {
         return false;
     }
-    return c.sig.category < 8 && (mask & static_cast<std::uint8_t>(1u << c.sig.category)) != 0;
+    return category_admitted(c.sig.category, mask);
 }
 
 // Which gate a candidate fails, or kOk when it is lockable. The gates live
