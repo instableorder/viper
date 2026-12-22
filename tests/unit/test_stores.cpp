@@ -471,7 +471,7 @@ VIPER_TEST("stores: the rail seeker is alive only when the station is selected a
     Rig r(l, o);
     const auto kestrel = r.library.find("kestrel");
     CHECK(kestrel.has_value());
-    const double sensitivity = r.library[*kestrel].seeker.ir.sensitivity;
+    const double sensitivity = r.library[kestrel.value_or(0)].seeker.ir.sensitivity;
     CHECK(sensitivity > 0.0);
 
     // Safe, nothing selected: the seeker is not alive, the view shows nothing.
@@ -651,7 +651,7 @@ VIPER_TEST("stores: looking down at cluttered ground raises the rail seeker's th
     r.run_systems();
     const auto kestrel = r.library.find("kestrel");
     CHECK(kestrel.has_value());
-    const double sensitivity = r.library[*kestrel].seeker.ir.sensitivity;
+    const double sensitivity = r.library[kestrel.value_or(0)].seeker.ir.sensitivity;
     CHECK(r.view().seeker_threshold > sensitivity);
     // The clutter raised the bar but did not close it: the target is hot
     // enough to lock above the raised threshold too.
