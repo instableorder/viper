@@ -9,8 +9,8 @@
 // Flight::arm's replacement list, in the test: no data file is added.
 #include "test_harness.hpp"
 
-#include <viper/fm/f16.hpp>
 #include <viper/flight/f16_vehicle.hpp>
+#include <viper/fm/f16.hpp>
 #include <viper/session/session.hpp>
 #include <viper/sim/presentation.hpp>
 #include <viper/sim/replay.hpp>
@@ -539,7 +539,9 @@ VIPER_TEST("stores: the rail seeker is alive only when the station is selected a
     CHECK(r.view().seeker_threshold == 0.0);
 }
 
-VIPER_TEST("stores: the rail seeker slaves to the designation inside the cone, locks only what it can see") {
+VIPER_TEST(
+    "stores: the rail seeker slaves to the designation inside the cone, locks only what it can "
+    "see") {
     Loadout l{};
     l[1] = Store::kKestrel;
     Rig r(l);
@@ -561,7 +563,8 @@ VIPER_TEST("stores: the rail seeker slaves to the designation inside the cone, l
     // Outside the slaving cone (45 deg off the nose, well past the data's
     // 0.4 rad): the head stays on boresight, the target is not evaluated —
     // no signal, no lock, however hot it is.
-    r.world.ecs().get<world::Kinematics>(target).ecef = s.position + sim::normalized(nose + side) * 2000.0;
+    r.world.ecs().get<world::Kinematics>(target).ecef =
+        s.position + sim::normalized(nose + side) * 2000.0;
     r.run_systems();
     CHECK(!r.view().seeker_locked);
     CHECK(r.view().seeker_signal == 0.0);
@@ -758,7 +761,9 @@ VIPER_TEST("stores: a designation inside the cone keeps priority over the scan")
 // lock, and must not fall through to the scan — the head stays slaved to the
 // cold designation with a hot undesignated source beside it. Running the scan
 // on `!rs.locked` would fall through here and lock the hot source instead.
-VIPER_TEST("stores: an in-cone designation that cannot lock still owns the head — no fall-through to the scan") {
+VIPER_TEST(
+    "stores: an in-cone designation that cannot lock still owns the head — no fall-through to the "
+    "scan") {
     Loadout l{};
     l[1] = Store::kKestrel;
     Rig r(l);
@@ -830,7 +835,9 @@ VIPER_TEST("stores: an out-of-cone designation falls back to boresight self-acqu
     CHECK(sim::norm(r.session.flight.rail_seeker().axis - nose) < 0.01);
 }
 
-VIPER_TEST("stores: the scan applies the category filter — a designated Ground falls through, an Air target locks") {
+VIPER_TEST(
+    "stores: the scan applies the category filter — a designated Ground falls through, an Air "
+    "target locks") {
     // KESTREL on station 2, from the data: store -> weapon. Its target mask is
     // Air only (target_categories 1).
     Loadout l{};
@@ -911,8 +918,7 @@ VIPER_TEST("stores: a released round inherits the rail seeker's Track") {
     // A lockable target inside the cone but off the nose: the round must
     // inherit the slaved axis, not the launch attitude's boresight.
     const sim::Vec3 want = sim::normalized(jet_nose(jet) * 5.0 + jet_side(jet));
-    const sim::Entity target =
-        make_target(r.world, jet.state().position + want * 2000.0, 100.0);
+    const sim::Entity target = make_target(r.world, jet.state().position + want * 2000.0, 100.0);
     world::Designation* d = designate(r.world, target);
     CHECK(d != nullptr);
     if (d == nullptr) {

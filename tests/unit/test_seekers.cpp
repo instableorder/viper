@@ -1665,8 +1665,8 @@ VIPER_TEST("seekers: Dead/Attached rounds are skipped, Memory is processed, the 
     SeekWorld w_mem(*f_mem.lib);
     const std::uint16_t type_mem = type_of(*f_mem.lib, "sk_phase_mem");
     const sim::Vec3 mun_mem = w_mem.site.at(1000.0);
-    const sim::Entity t_mem = w_mem.target(mun_mem + w_mem.site.ned.east * 1000.0,
-                                           w_mem.site.ned.east, 25.0);
+    const sim::Entity t_mem =
+        w_mem.target(mun_mem + w_mem.site.ned.east * 1000.0, w_mem.site.ned.east, 25.0);
     const sim::SimId id_memory = w_mem.spawn(type_mem, 1000.0, w_mem.site.ned.east, 300.0);
     wp::MunitionSeeker& skm = w_mem.world->ecs().get<wp::MunitionSeeker>(w_mem.entity(id_memory));
     const sim::Vec3 dirty_rate{1.0, 2.0, 3.0};
@@ -1799,7 +1799,7 @@ VIPER_TEST("seekers: a lost track enters Memory, coasts and expires Off with its
     CHECK(memory);
     CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);
     CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));  // held for re-acquisition
-    CHECK(w.seeker(id).los_rate == rate_entry);  // the entry update did not touch it
+    CHECK(w.seeker(id).los_rate == rate_entry);              // the entry update did not touch it
     const sim::Vec3 axis_entry = w.seeker(id).axis;
 
     // The coast (review M1(a), the plan-literal fix): the rate does NOT
@@ -1888,7 +1888,7 @@ VIPER_TEST("seekers: a lost track enters Memory, coasts and expires Off with its
     CHECK(wg.seeker(id_g).state == wp::seeker_state::kMemory);
     CHECK(angle_between(wg.seeker(id_g).axis, wg.site.ned.east) <= 0.1 + 1e-9);
     CHECK(angle_between(wg.seeker(id_g).axis, want_g) < 1e-12);  // the cone edge
-    CHECK(sim::dot(wg.seeker(id_g).axis, up_g) > 0.0);  // up, not below the boresight
+    CHECK(sim::dot(wg.seeker(id_g).axis, up_g) > 0.0);           // up, not below the boresight
 }
 
 // 35. W10b P3, plan step 6: the re-acquisition. The held target lockable
@@ -1902,8 +1902,7 @@ VIPER_TEST("seekers: a lost track enters Memory, coasts and expires Off with its
 // search — and a reacquire_time longer than the memory_time means the Memory
 // always expires first.
 VIPER_TEST("seekers: the held target re-acquires after reacquire_time; another source does not") {
-    const Fixture f("sk_reacq",
-                    seeker_edits({{"memory_time", "0.4"}, {"reacquire_time", "0.2"}}));
+    const Fixture f("sk_reacq", seeker_edits({{"memory_time", "0.4"}, {"reacquire_time", "0.2"}}));
     SeekWorld w(*f.lib);
     const std::uint16_t type = type_of(*f.lib, "sk_reacq");
     const sim::Vec3 mun_ecef = w.site.at(1000.0);
@@ -1933,7 +1932,7 @@ VIPER_TEST("seekers: the held target re-acquires after reacquire_time; another s
     w.run(0.1);
     CHECK(w.seeker(id).state == wp::seeker_state::kMemory);
     CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);  // still the loss's
-    CHECK(angle_between(w.seeker(id).axis, want) > 0.05);  // the coast moved the head off
+    CHECK(angle_between(w.seeker(id).axis, want) > 0.05);       // the coast moved the head off
 
     // The gate opens at 0.2 s: the next update re-acquires — Track, the cause
     // cleared, the target the held one, the timer contract stamped — and the
@@ -1962,8 +1961,7 @@ VIPER_TEST("seekers: the held target re-acquires after reacquire_time; another s
     // candidate at the loss. Then move it into view during the Memory and run
     // past the gate opening: the seeker coasts on the held track and expires
     // Off with the loss's cause, never taking the second source.
-    const sim::Vec3 wide =
-        sim::normalized(w.site.ned.east * std::cos(0.7) + up * std::sin(0.7));
+    const sim::Vec3 wide = sim::normalized(w.site.ned.east * std::cos(0.7) + up * std::sin(0.7));
     const sim::Entity t2 = w.target(mun_ecef + wide * 1000.0, wide, 25.0);
     // Re-fetched, not the reference from above: creating t2 may have moved
     // the ECS chunk storage (the Candidate comment: chunks move).
@@ -2057,8 +2055,7 @@ VIPER_TEST("seekers: the held target re-acquires after reacquire_time; another s
 // geometrically toward it and stays below it. track_tau 0 is passthrough —
 // the raw change (tests 8 and 9 run the raw behaviour on test_round's tau 0).
 VIPER_TEST("seekers: track_tau filters the los_rate with a first-order lag") {
-    const Fixture f("sk_tau",
-                    seeker_edits({{"track_tau", "0.5"}, {"track_rate_limit", "1.0"}}));
+    const Fixture f("sk_tau", seeker_edits({{"track_tau", "0.5"}, {"track_rate_limit", "1.0"}}));
     SeekWorld w(*f.lib);
     const std::uint16_t type = type_of(*f.lib, "sk_tau");
     const sim::Vec3 mun_ecef = w.site.at(1000.0);
@@ -2182,8 +2179,8 @@ VIPER_TEST("seekers: the head is spent Off after run_time, the cause untouched")
     sk2.state_since_tick = static_cast<std::uint32_t>(w.world->tick());
     wp::MunitionBody& mb2 = w.world->ecs().get<wp::MunitionBody>(w.entity(id2));
     mb2.s.age = 0.6;
-    const bool spent2 = w.step_until(
-        [&](sim::Tick) { return w.seeker(id2).state == wp::seeker_state::kOff; });
+    const bool spent2 =
+        w.step_until([&](sim::Tick) { return w.seeker(id2).state == wp::seeker_state::kOff; });
     CHECK(spent2);
     CHECK(w.seeker(id2).loss_cause == wp::loss_cause::kMasked);  // kept, not cleared
     CHECK(!w.seeker(id2).target.valid());
@@ -2209,8 +2206,7 @@ VIPER_TEST("seekers: the head is spent Off after run_time, the cause untouched")
 // two draws while track_noise > 0): world B's stream proves it — its x is the
 // same draw sequence world A's filter consumes.
 VIPER_TEST("seekers: the track noise rides on the track_tau filter's input (M2)") {
-    const Fixture f("sk_tau_noise",
-                    seeker_edits({{"track_tau", "0.5"}, {"track_noise", "0.002"}}));
+    const Fixture f("sk_tau_noise", seeker_edits({{"track_tau", "0.5"}, {"track_noise", "0.002"}}));
     const std::uint16_t type = type_of(*f.lib, "sk_tau_noise");
     // The passthrough reference: same world, track_tau 0 — the W10 door.
     const Fixture f0("sk_tau_noise0", seeker_edits({{"track_noise", "0.002"}}));
@@ -2440,7 +2436,7 @@ VIPER_TEST("seekers: a different strongest source resets the dwell") {
     // source from the update at tick 12 on. The streak restarts on B there;
     // A's streak (from tick 8) is gone.
     const sim::Entity b = w.target(mun_ecef + w.site.ned.east * 400.0, w.site.ned.east, 200.0);
-    w.run(0.02);  // the updates at 12 and 16
+    w.run(0.02);                                                   // the updates at 12 and 16
     CHECK(w.seeker(id).dwell_target == w.world->ecs().sim_id(b));  // the reset landed
     CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
 

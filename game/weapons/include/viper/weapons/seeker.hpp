@@ -1,5 +1,6 @@
 // The infrared seeker (W10 state machine, W10b signal model): the
-// weapons.seekers Systems system that writes MunitionSeeker for real (docs/plans/W10-infrared-seeker.md).
+// weapons.seekers Systems system that writes MunitionSeeker for real
+// (docs/plans/W10-infrared-seeker.md).
 //
 // Until W10 the only writer of MunitionSeeker was the test-side truth seeker;
 // W09's guidance read it but nothing produced it. This is the first real
@@ -110,8 +111,7 @@ namespace viper::weapons {
 // run, so the two cannot drift (review 160 M1): a lock the in-flight seeker
 // would drop at its first update is no lock. Categories are world::category
 // values (0 to 7); a category outside the mask's bits never matches.
-[[nodiscard]] constexpr bool category_admitted(std::uint8_t category,
-                                               std::uint8_t mask) noexcept {
+[[nodiscard]] constexpr bool category_admitted(std::uint8_t category, std::uint8_t mask) noexcept {
     return category < 8 && (mask & static_cast<std::uint8_t>(1u << category)) != 0;
 }
 

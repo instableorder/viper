@@ -59,8 +59,8 @@ struct CockpitInput {
     float alpha_deg = 0.0F;
     float ground_speed = 0.0F;  // m/s
     bool on_ground = false;
-    float gear = 1.0F;         // 0 up .. 1 down
-    bool speed_brake = false;  // commanded open
+    float gear = 1.0F;           // 0 up .. 1 down
+    bool speed_brake = false;    // commanded open
     bool seeker_locked = false;  // the rail seeker holds a lock (W10b P4b)
 };
 
@@ -82,9 +82,7 @@ public:
     static constexpr double kAttackS = 0.01;
     static constexpr double kReleaseS = 0.06;
 
-    SeekerTone() noexcept
-        : k_attack_(one_pole(kAttackS)),
-          k_release_(one_pole(kReleaseS)) {}
+    SeekerTone() noexcept : k_attack_(one_pole(kAttackS)), k_release_(one_pole(kReleaseS)) {}
 
     // One sample at `rate`: `locked` is the seeker's Track state, `hz` the
     // tone's frequency.
@@ -173,8 +171,8 @@ struct CockpitTuning {
     float wheelbase = 4.0F;      // m nose to main gear (approximate)
     float gear_motor_db = -36.0F;
     float gear_clunk_db = -12.0F;
-    float seeker_lock_db = -18.0F;   // the lock tone at full lock (estimated)
-    float seeker_lock_hz = 880.0F;   // its pitch (estimated; a clear band away from the fan)
+    float seeker_lock_db = -18.0F;  // the lock tone at full lock (estimated)
+    float seeker_lock_hz = 880.0F;  // its pitch (estimated; a clear band away from the fan)
     // 1 = the measured HGU-55/P attenuation, 0 = bare head; between and above
     // scale its depth in dB (people and helmet fits differ by several dB).
     float helmet = 1.0F;
@@ -243,8 +241,8 @@ public:
         kLayerCount
     };
     static constexpr std::array<std::string_view, kLayerCount> kLayerNames{
-        "roar", "fan", "core", "afterburner", "airflow", "drag", "buffet", "ECS", "runway", "gear",
-        "seeker"};
+        "roar",   "fan", "core",   "afterburner", "airflow", "drag",
+        "buffet", "ECS", "runway", "gear",        "seeker"};
 
     explicit CockpitSound(std::uint64_t seed = 0x5EED5EEDULL);
 

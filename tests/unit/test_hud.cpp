@@ -109,8 +109,8 @@ VIPER_TEST("hud: the seeker lock cue appears only when the seeker is locked") {
     // annunciator corner (right of az 10, above el 1), clear of the flight
     // symbols; the readouts are the same either way.
     for (const hud::Segment& s : on.lines) {
-        const bool shared = std::any_of(
-            off.lines.begin(), off.lines.end(), [&](const hud::Segment& o) {
+        const bool shared =
+            std::any_of(off.lines.begin(), off.lines.end(), [&](const hud::Segment& o) {
                 return o.a.az == s.a.az && o.a.el == s.a.el && o.b.az == s.b.az && o.b.el == s.b.el;
             });
         if (!shared) {

@@ -338,9 +338,8 @@ void CockpitSound::render(float* out, std::size_t frames) noexcept {
             // other tones — one step per frame, not one per channel, or the
             // oscillator would run at twice the frequency — gated by the rail
             // seeker's Track.
-            const float seeker = g[gSeeker] *
-                                 seeker_tone_.next(active.seeker_locked, t_.seeker_lock_hz,
-                                                   kSampleRate);
+            const float seeker = g[gSeeker] * seeker_tone_.next(active.seeker_locked,
+                                                                t_.seeker_lock_hz, kSampleRate);
             const float buff_noise = rng_.white();
             const float flick = 1.0F + t_.ab_flicker * std::clamp(flicker_ * 3.0F, -1.0F, 1.0F);
 

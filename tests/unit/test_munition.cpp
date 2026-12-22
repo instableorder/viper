@@ -1060,7 +1060,7 @@ VIPER_TEST("munition system: the rail-seeker inheritance needs a target and a re
     const wp::MunitionSeeker& sa = w.world->ecs().get<wp::MunitionSeeker>(a);
     CHECK(sa.state == wp::seeker_state::kSearch);
     CHECK(!sa.target.valid());
-    CHECK(!sa.intended.valid());          // only a valid target is recorded as intended
+    CHECK(!sa.intended.valid());                     // only a valid target is recorded as intended
     CHECK(sa.signal == 0.0 && sa.threshold == 0.0);  // the Search init, not the inheritance
 
     // B: a valid target with a degenerate (zero) axis. The Track launches on

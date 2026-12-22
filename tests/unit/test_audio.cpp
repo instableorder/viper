@@ -309,8 +309,7 @@ VIPER_TEST("sound: the seeker lock tone is tone under lock, silence without") {
     for (std::size_t i = on.size() - tail; i < on.size(); ++i) {
         s += static_cast<double>(on[i]) * static_cast<double>(on[i]);
     }
-    CHECK(e * (1.0 / static_cast<double>(early)) <
-          0.25 * s * (1.0 / static_cast<double>(tail)));
+    CHECK(e * (1.0 / static_cast<double>(early)) < 0.25 * s * (1.0 / static_cast<double>(tail)));
     // Deterministic in its own right: the same input gives the same samples.
     CHECK(render(true, 0.2) == render(true, 0.2));
 }
