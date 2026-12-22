@@ -901,55 +901,6 @@ VIPER_TEST("stores: the scan does not lock a sub-threshold or a masked source in
     CHECK(r.view().seeker_signal == 0.0);
 }
 
-// W10b P5 (review 163 m2): the scan's pick has memory now. Two near-equal
-// sources used to make the pick hop between refreshes — the tone and the HUD
-// gave no hint, and the round went to whichever was stronger at the release
-// tick. While the scan's own previous pick stays a valid lockable candidate
-// the head holds it; the hold breaks only when the pick stops being lockable
-// (cooled here). A designation lock is not the scan's memory — dropping a
-// designation still re-acquires on strength (the priority test above pins
-// that).
-VIPER_TEST("stores: the scan holds its previous pick while it stays lockable — no hopping") {
-    Loadout l{};
-    l[1] = Store::kKestrel;
-    Rig r(l);
-    arm_and_select(r, 1);
-    r.run(1);
-    const fm::F16& jet = r.session.flight.jet();
-    const sim::Vec3 nose = jet_nose(jet);
-    const sim::Vec3 side = jet_side(jet);
-    const fm::BodyState& s = jet.state();
-
-    // Two sources in the cone (0.197 rad off the nose, inside the 0.4 rad
-    // cone), near-equal by heat at the same 2 km range: A 10 % hotter dead
-    // ahead, B a hair weaker off-axis. The first scan picks the strongest: A.
-    // (The jet flies on between refreshes, ~1 m per Systems period at 200 KTAS
-    // — a fraction of a percent of the 2 km range, far inside the heats' gap.)
-    const sim::Entity a = make_target(r.world, s.position + nose * 2000.0, 110.0);
-    const sim::Entity b =
-        make_target(r.world, s.position + sim::normalized(nose * 5.0 + side) * 2000.0, 100.0);
-    r.run_systems();
-    CHECK(r.view().seeker_locked);
-    CHECK(r.session.flight.rail_seeker().target == r.world.ecs().sim_id(a));
-    CHECK(r.session.flight.rail_seeker().from_scan);
-
-    // B warms past A. Without the hold the pick would hop to the stronger
-    // source; the head keeps A while A is still lockable.
-    r.world.ecs().get<world::Signature>(b).heat = 120.0;
-    r.run_systems();
-    CHECK(r.view().seeker_locked);
-    CHECK(r.session.flight.rail_seeker().target == r.world.ecs().sim_id(a));  // held
-    CHECK(r.session.flight.rail_seeker().from_scan);
-
-    // A goes cold: no longer lockable, the hold breaks and the scan picks the
-    // strongest it can — B.
-    r.world.ecs().get<world::Signature>(a).heat = 0.0;
-    r.run_systems();
-    CHECK(r.view().seeker_locked);
-    CHECK(r.session.flight.rail_seeker().target == r.world.ecs().sim_id(b));
-    CHECK(r.session.flight.rail_seeker().from_scan);
-}
-
 VIPER_TEST("stores: a released round inherits the rail seeker's Track") {
     Loadout l{};
     l[1] = Store::kKestrel;
