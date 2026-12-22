@@ -1,0 +1,27 @@
+# W-gate (weave demo): a manoeuvring bandit vs the KESTREL — the P5 IR kill
+# (kestrel_ir_kill.scn) with the bandit weaving instead of holding straight.
+#
+# The Weave behaviour (flight/bandit.cpp) was implemented in P4 but never
+# flown — the runner spawned every bandit straight until this scenario. It
+# oscillates the bandit's heading command ±30 deg around the spawn heading,
+# switching every half weave-period; the bandit answers with hard banked turns
+# (around ±70 deg of bank at this period) and a heading that sweeps back and
+# forth — a genuine evasive weave, with the slight altitude bleed that pulling
+# ~3 g at that bank implies. `weave 6` is a 6 s period (3 s half): short enough
+# that the bandit is still rolling when the round arrives.
+#
+# Same tail geometry as P5 — jet 450 kt overtaking a 250 kt bandit from 1.5 nm,
+# level 20000 ft, KESTREL released at t=2.0; the only change is `weave 6`. The
+# missile must lead and turn onto the evading target: it tracks (SeekerState 2)
+# pulling up to ~5 g and the fuze still bursts it inside the kill radius. The
+# hit is stable across seeds 1..16. As in P5 the logged miss_distance is the
+# closest separation *sampled* on the previous tick — an upper bound; the fuze
+# bursts on the first tick whose within-tick closest approach drops under the
+# 7.5 m direct-hit radius, so the logged figure does not contradict the hit.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target  bandit at bearing 090 from shooter 1.5nm 20000ft hdg 090 250kt side red weave 6
+shoot   kestrel at t=2.0 from shooter at target
+expect  hit

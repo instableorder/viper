@@ -2,6 +2,7 @@ scenario,seed,shot,outcome,reason,miss_distance_m,lock_time_s,target_speed_loss_
 jet_test_round.scn,1,1,miss,ground,641.081,0.000,0.282,pass
 kestrel_fov.scn,1,1,miss,fov,100.069,6.330,63.608,pass
 kestrel_ir_kill.scn,1,1,hit,none,8.468,5.397,-2.318,pass
+kestrel_ir_kill_weave.scn,1,1,hit,none,8.777,5.343,6.495,pass
 test_round_head_on.scn,1,1,miss,ground,2192.398,0.000,75.399,pass
 test_round_head_on.scn,2,1,miss,ground,2192.398,0.000,75.399,pass
 test_round_head_on.scn,3,1,miss,ground,2192.398,0.000,75.399,pass

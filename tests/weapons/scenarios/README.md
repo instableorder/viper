@@ -34,12 +34,15 @@ lengths `m`/`km`/`ft`/`nm` (bare numbers are metres), speeds `m/s` or `kt`
                               one per scenario; `site` shooters are W15
     target drone at bearing <deg> from shooter <dist> <alt> hdg <deg> <speed> side <blue|red>
     target drone at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>
-    target bandit at bearing <deg> from shooter <dist> <alt> hdg <deg> <speed> side red
-    target bandit at <lat> <lon> <alt> hdg <deg> <speed> side red
+    target bandit at bearing <deg> from shooter <dist> <alt> hdg <deg> <speed> side red [weave [period_s]]
+    target bandit at <lat> <lon> <alt> hdg <deg> <speed> side red [weave [period_s]]
                               the L1 AI bandit (flight/bandit.hpp): the same
                               placement, the bandit's own flight model and AI;
-                              its side is data-driven (always hostile), and it
-                              flies straight
+                              its side is data-driven (always hostile). It flies
+                              straight, or with the `weave [period_s]` suffix it
+                              weaves — its heading oscillates ±30° around the
+                              spawn heading, switching every half period — to
+                              make it a harder target to hit
     target script <leg> ; <leg> ; ...
                               the last target's flight script (see below)
     shoot <weapon> at t=<s> from shooter at target

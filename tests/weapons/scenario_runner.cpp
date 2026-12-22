@@ -62,10 +62,14 @@
 //   shooter jet|drone at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>
 //   target drone at bearing <deg> from shooter <dist> <alt> hdg <deg> <speed> side <blue|red>
 //   target drone at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>
-//   target bandit at bearing <deg> from shooter <dist> <alt> hdg <deg> <speed> side red
-//   target bandit at <lat> <lon> <alt> hdg <deg> <speed> side red
+//   target bandit at bearing <deg> from shooter <dist> <alt> hdg <deg> <speed> side red [weave]
+//   target bandit at <lat> <lon> <alt> hdg <deg> <speed> side red [weave]
 //                              the bandit's side is data-driven (its signature
-//                              is always hostile); it flies straight
+//                              is always hostile); it flies straight, or weaves
+//                              (add `weave`, or `weave <period_s>` for a
+//                              specific period): its heading oscillates ±30°
+//                              around the spawn heading, switching every half
+//                              period
 //   target script <leg> ; <leg> ; ...     the legs of the last target
 //   shoot <weapon> at t=<s> from shooter at target
 //   shoot <weapon> at edge <frac> from shooter at target
@@ -387,6 +391,11 @@ struct TargetSpec {
     // A bandit (flight::BanditType) rather than a drone: the same placement
     // syntax, the mover is not, and the bandit's side is data-driven (red).
     bool is_bandit = false;
+    // Weave: a bandit oscillates its heading around the spawn heading
+    // (flight::BanditBehaviour::Weave) instead of holding straight. The
+    // period is in seconds; 0 keeps the bandit's default. Bandits only.
+    bool weave = false;
+    double weave_period_s = 0.0;
     // Bearing placement relative to the shooter, or absolute coordinates.
     bool by_bearing = false;
     double bearing_deg = 0.0;  // true from the shooter
@@ -864,9 +873,29 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                 // Two shapes, both ending <alt> hdg <deg> <speed> side <name>:
                 //   target drone at bearing <deg> from shooter <dist> ...
                 //   target drone at <lat> <lon> <alt> ...
+                // A bandit may end with "weave" or "weave <period_s>"; strip
+                // it here so the exact-count placement parse below is unchanged.
+                bool weave = false;
+                double weave_period_s = 0.0;
+                if (tok[1] == "bandit") {
+                    if (tok.back() == "weave") {
+                        weave = true;
+                        tok.pop_back();
+                    } else if (tok.size() >= 2 && tok[tok.size() - 2] == "weave") {
+                        double period = 0.0;
+                        if (parse_double(tok.back(), period) && period > 0.0) {
+                            weave = true;
+                            weave_period_s = period;
+                            tok.pop_back();
+                            tok.pop_back();
+                        }
+                    }
+                }
                 TargetSpec t;
                 t.line = no;
                 t.is_bandit = tok[1] == "bandit";
+                t.weave = weave;
+                t.weave_period_s = weave_period_s;
                 std::size_t i = 3;
                 if (i < tok.size() && tok[i] == "bearing") {
                     // bearing <deg> from shooter <dist>, then the tail.
@@ -1413,9 +1442,15 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
             bs.altitude = g.height.si();
             bs.heading_deg = t.hdg_deg;
             bs.speed = t.speed_ms;
-            bs.behaviour = flt::BanditBehaviour::Straight;
+            bs.behaviour = t.weave ? flt::BanditBehaviour::Weave : flt::BanditBehaviour::Straight;
             bs.target = shooter_id;
             e = bandit_type->spawn(world, bs);
+            if (t.weave && t.weave_period_s > 0.0) {
+                // The period is a scenario tuning knob and BanditSpawn has no
+                // field for it; set it on the component before the first step
+                // rather than widen the flight module's spawn API for the harness.
+                ecs.get<flt::BanditAi>(e).weave_period = t.weave_period_s;
+            }
         } else {
             tg::DroneSpawn ds;
             ds.lat_deg = sim::to_degrees(g.latitude);
