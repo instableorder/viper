@@ -74,6 +74,68 @@ constexpr int side_of(std::size_t station) noexcept {
 // degenerate (co-located) state, where the output is meaningless anyway.
 constexpr double kMinRailRange = 1e-6;  // m
 
+// The rail seeker's gate chain over one source, in the order both its paths
+// run them (review 163 m1, W10b P5): the category mask, the range floor, the
+// slaving cone, the IR signal (which carries the line-of-sight raycast) and
+// the threshold the ground behind the source sets. One definition, so the
+// designation path and the self-acquisition scan cannot drift — the way
+// `category_admitted` made the mask drift-proof. The ray-carrying signal and
+// its threshold are taken only for a source that passed the cheap gates
+// (category, range, cone), exactly when the two paths used to take them.
+// `dir`, `signal` and `threshold` are meaningful only on `admitted`; the
+// threshold is set only with a signal (a masked or silent source has none
+// against any threshold).
+struct RailSourceEval {
+    bool admitted = false;   // category, range floor and cone all passed
+    sim::Vec3 dir{};         // unit, jet -> source
+    double signal = 0.0;     // ir_signal at the source's real range
+    double threshold = 0.0;  // ir_threshold behind the source; with a signal only
+};
+
+RailSourceEval evaluate_rail_source(const world::Environment& env, const sim::Vec3& boresight,
+                                    const world::Kinematics& jet,
+                                    const weapons::WeaponDefinition& def,
+                                    const world::Kinematics& tk, const world::Signature& ts) {
+    RailSourceEval r{};
+    // The category the weapon's seeker admits, the in-flight candidate filter's
+    // own predicate (seeker.hpp): a hot Ground or Decoy is no candidate for an
+    // Air-only mask, and a lock the round would drop at its first update is a
+    // wasted round (review 160 M1).
+    if (!weapons::category_admitted(ts.category, def.seeker.target_categories)) {
+        return r;  // the category is not one this seeker sees
+    }
+    const sim::Vec3 rel = tk.ecef - jet.ecef;
+    const double range = sim::norm(rel);
+    if (!(range > kMinRailRange)) {
+        return r;  // co-located: no direction, no signal
+    }
+    r.dir = rel * (1.0 / range);
+    double c = sim::dot(boresight, r.dir);
+    c = c < -1.0 ? -1.0 : (c > 1.0 ? 1.0 : c);
+    // Slaving cone (review 160 m3 — a tuning note for P5, not a P4 defect):
+    // this cone is measured from the jet's nose, but the in-flight seeker's
+    // gimbal clamp is measured from the round's velocity axis (body_axis). A
+    // target at the far cone edge can end up outside the round's gimbal once
+    // launched — the launch angle of attack adds to the cone angle — and the
+    // first in-flight update clamps the head off it, past the field of view.
+    // Keep max_off_boresight + launch AoA < gimbal_limit (KESTREL: 0.4 + ~0.13
+    // at 200 KTAS vs a 0.45 gimbal); P6 wants a cone-edge acceptance shot.
+    if (core::dm::acos(c) > def.limits.max_off_boresight) {
+        return r;  // outside the slaving cone
+    }
+    r.admitted = true;
+    r.signal = sensors::ir_signal(env, def.seeker.ir, jet, tk, ts);
+    if (!(r.signal > 0.0)) {
+        return r;  // masked or silent: no lock against any threshold
+    }
+    // The threshold the ground behind the source sets, taken as the in-flight
+    // evaluation takes it (the look is the ray ir_threshold extends past the
+    // source to find what lies behind it).
+    const sensors::Look l = sensors::look(jet, r.dir, tk);
+    r.threshold = sensors::ir_threshold(env, def.seeker.ir, jet.ecef, l);
+    return r;
+}
+
 // The station to fire after `from` released a store of `kind`: another one
 // holding the same kind, preferring the other wing (a pair stays balanced),
 // then the one nearest the mirror image of `from`, then the lower index.
@@ -498,57 +560,32 @@ void F16Vehicle::update_rail_seeker(const sim::World& world) {
             }
             const world::Kinematics& tk = ecs.get<world::Kinematics>(t);
             const world::Signature& ts = ecs.get<world::Signature>(t);
-            // The category the weapon's seeker admits, the in-flight candidate
-            // filter's own predicate (seeker.hpp): a designated hot Ground or
-            // Decoy is no candidate for an Air-only mask, and a lock the round
-            // would drop at its first update is a wasted round (review 160 M1).
-            if (!weapons::category_admitted(ts.category, def->seeker.target_categories)) {
-                return;  // the category is not one this seeker sees: not a valid
-                         // designation for it, the scan below runs the same filter
-            }
-            const sim::Vec3 rel = tk.ecef - kin.ecef;
-            const double range = sim::norm(rel);
-            if (!(range > kMinRailRange)) {
-                return;  // co-located: no direction, no signal
-            }
-            const sim::Vec3 dir = rel * (1.0 / range);
-            double c = sim::dot(boresight, dir);
-            c = c < -1.0 ? -1.0 : (c > 1.0 ? 1.0 : c);
-            // Slaving cone (review 160 m3 — a tuning note for P5, not a P4
-            // defect): this cone is measured from the jet's nose, but the
-            // in-flight seeker's gimbal clamp is measured from the round's
-            // velocity axis (body_axis). A target at the far cone edge can end
-            // up outside the round's gimbal once launched — the launch angle of
-            // attack adds to the cone angle — and the first in-flight update
-            // clamps the head off it, past the field of view. Keep
-            // max_off_boresight + launch AoA < gimbal_limit (KESTREL: 0.4 +
-            // ~0.13 at 200 KTAS vs a 0.45 gimbal); P6 wants a cone-edge
-            // acceptance shot.
-            if (core::dm::acos(c) > def->limits.max_off_boresight) {
-                return;  // designated outside the slaving cone: not slaved, the
-                         // scan below runs the same cone
+            // The shared gate chain (evaluate_rail_source): the category mask,
+            // the range floor and the slaving cone decide whether the
+            // designation is valid for this seeker at all; the signal and the
+            // threshold it sets decide whether the lock holds.
+            const RailSourceEval ev = evaluate_rail_source(env_, boresight, kin, d, tk, ts);
+            if (!ev.admitted) {
+                return;  // category, co-located or outside the cone: not a valid
+                         // designation for this seeker; the scan below runs
+                         // the same gates
             }
             slaved = true;
             rs.target = des.target;
-            rs.axis = dir;  // slaved to the designation
-            rs.signal = sensors::ir_signal(env_, def->seeker.ir, kin, tk, ts);
+            rs.axis = ev.dir;  // slaved to the designation
+            rs.signal = ev.signal;
             if (!(rs.signal > 0.0)) {
                 return;  // masked or silent: no lock against any threshold
             }
-            // The threshold the ground behind the source sets, taken as the
-            // in-flight evaluation takes it (the look is the ray ir_threshold
-            // extends past the source to find what lies behind it).
-            const sensors::Look l = sensors::look(kin, rs.axis, tk);
-            rs.threshold = sensors::ir_threshold(env_, def->seeker.ir, kin.ecef, l);
+            rs.threshold = ev.threshold;
             rs.locked = rs.signal > rs.threshold;
         });
     // Boresight self-acquisition (W10b P4b): the head scans for a lockable
     // source itself when no valid designation owns it. The same gates as the
-    // designation path — the category mask, the slaving cone, line of sight
-    // (ir_signal is zero without it), signal against the threshold the ground
-    // behind the source sets — over every entity with Kinematics and
-    // Signature but the launching jet. The strongest lockable source wins;
-    // a tie keeps the first in the ECS's deterministic order (strict >).
+    // designation path — evaluate_rail_source, the one definition both run
+    // (review 163 m1) — over every entity with Kinematics and Signature but
+    // the launching jet. The strongest lockable source wins; a tie keeps the
+    // first in the ECS's deterministic order (strict >).
     // No side gate, deliberately (review 163 m3): Signature::side is not
     // consulted, so the strongest source may be a friendly. It reads as a
     // decision, not an omission: the in-flight filter (is_candidate) has no
@@ -572,37 +609,17 @@ void F16Vehicle::update_rail_seeker(const sim::World& world) {
                     if (es[i] == jet) {
                         continue;  // the launching jet is not its own target
                     }
-                    const world::Kinematics& tk = kins[i];
-                    const world::Signature& ts = sigs[i];
-                    if (!weapons::category_admitted(ts.category, def->seeker.target_categories)) {
-                        continue;  // the category is not one this seeker sees
+                    const RailSourceEval ev =
+                        evaluate_rail_source(env_, boresight, jet_kin, *def, kins[i], sigs[i]);
+                    if (!ev.admitted || !(ev.signal > 0.0) || !(ev.signal > ev.threshold)) {
+                        continue;  // category, cone, LOS or lockability: the
+                                   // shared chain's gates, in its order
                     }
-                    const sim::Vec3 rel = tk.ecef - jet_kin.ecef;
-                    const double range = sim::norm(rel);
-                    if (!(range > kMinRailRange)) {
-                        continue;  // co-located: no direction, no signal
-                    }
-                    const sim::Vec3 dir = rel * (1.0 / range);
-                    double c = sim::dot(boresight, dir);
-                    c = c < -1.0 ? -1.0 : (c > 1.0 ? 1.0 : c);
-                    if (core::dm::acos(c) > def->limits.max_off_boresight) {
-                        continue;  // outside the slaving cone (the m3 note above)
-                    }
-                    const double signal = sensors::ir_signal(env_, def->seeker.ir, jet_kin, tk, ts);
-                    if (!(signal > 0.0)) {
-                        continue;  // masked or silent: no lock against any threshold
-                    }
-                    const sensors::Look l = sensors::look(jet_kin, dir, tk);
-                    const double threshold =
-                        sensors::ir_threshold(env_, def->seeker.ir, jet_kin.ecef, l);
-                    if (!(signal > threshold)) {
-                        continue;  // not lockable
-                    }
-                    if (signal > best_signal) {  // strict: a tie keeps the first
+                    if (ev.signal > best_signal) {  // strict: a tie keeps the first
                         best = es[i];
-                        best_dir = dir;
-                        best_signal = signal;
-                        best_threshold = threshold;
+                        best_dir = ev.dir;
+                        best_signal = ev.signal;
+                        best_threshold = ev.threshold;
                     }
                 }
             });
