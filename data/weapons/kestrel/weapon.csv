@@ -36,7 +36,7 @@ track_rate_limit,0.2,rad/s,,tuning,invented for Viper
 track_tau,0.1,s,,tuning,invented for Viper
 memory_time,1,s,,tuning,invented for Viper
 reacquire_time,0.5,s,,tuning,invented for Viper
-lock_time,0.5,s,,tuning,invented for Viper: the P5 tuned Search dwell - the strongest candidate must hold for 0.5 s before Track; it stays under the kestrel_fov break (~3 s to go) and leaves margin above the case-5 break (1 s); the W10 immediate-lock door 0 is retired with the golden re-recorded
+lock_time,0.5,s,,tuning,invented for Viper: the P5 tuned Search dwell - the strongest candidate must hold for 0.5 s before Track; the value must be shorter than the time from launch to a break turn that takes the target out of the view (0.5 s against a 1.0 s break) so the inherited track has settled before the break - the W10 immediate-lock door 0 is retired with the golden re-recorded
 activation_range,0,m,,tuning,invented for Viper
 search_half_angle,0.1,rad,,tuning,invented for Viper
 search_time,2,s,,tuning,invented for Viper

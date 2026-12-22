@@ -2,7 +2,7 @@
 # status tuning: invented for the game; page is empty by design; basis names the kind of value
 key,value,unit,page,status,basis
 mass_launch,15,kg,,tuning,invented for Viper: a man-portable ground-tube round - a sixth of the kestrel's mass
-mass_burnout,11,kg,,tuning,invented for Viper: 4 kg of propellant - the smaller motor
+mass_burnout,11,kg,,tuning,invented for Viper: 4 kg of propellant - the smaller motor - deliberately poorer than the kestrel (~1400 m/s effective exhaust velocity against ~2440) and not the same shape at a smaller scale
 reference_area,0.006,m2,,tuning,invented for Viper: a smaller fin and body than the kestrel's 0.013
 n_max,20,g,,tuning,invented for Viper: a weaker airframe than the kestrel's 30 g
 alpha_max,0.3,rad,,tuning,invented for Viper: the weaker airframe's angle-of-attack limit
@@ -41,7 +41,7 @@ activation_range,0,m,,tuning,invented for Viper
 search_half_angle,0.1,rad,,tuning,invented for Viper
 search_time,2,s,,tuning,invented for Viper
 run_time,20,s,,tuning,invented for Viper: half the kestrel's head life - the short engagement ends sooner
-ir_sensitivity,0.000003,,,tuning,invented for Viper: three times the kestrel's threshold - the narrower aspect coverage: a shorter lock range at every aspect
+ir_sensitivity,0.000003,,,tuning,invented for Viper: three times the kestrel's threshold - a shorter lock range at every aspect (DR-73: the aspect ratio is the target's)
 ir_atmosphere_loss,0.1,1/km,,tuning,invented for Viper: the same atmosphere as the kestrel
 ir_ground_clutter_unknown,1,,,tuning,invented for Viper
 ir_ground_clutter_water,1,,,tuning,invented for Viper
@@ -85,5 +85,5 @@ min_speed,150,m/s,,tuning,invented for Viper: the slower round's energy floor - 
 no_escape_g,9,g,,tuning,invented for Viper: the escape target's turn g for the r_no_escape launch-zone bisection - the same 9 g reference as the kestrel
 min_g_available,2,g,,tuning,invented for Viper: the reaches g_available floor - the same 2 g as the kestrel; the short low flight keeps the coasting g above it
 self_destruct_after_loss,5,s,,tuning,invented for Viper
-max_off_boresight,0.3,rad,,tuning,invented for Viper: within the 0.4 gimbal with the launch angle-of-attack margin the kestrel's 0.4 keeps under its 0.45
+max_off_boresight,0.3,rad,,tuning,invented for Viper: within the 0.4 gimbal_limit with 0.1 rad to spare - that does not cover the ~0.13 rad launch angle of attack the cone-plus-AoA constraint names - the wasp launches from a ground tube with no velocity axis at release so its cone/gimbal consistency is settled when it gets a launcher (W15)
 eject_speed,0,m/s,,tuning,invented for Viper: the ground tube adds no eject kick - the motor's 17:1 thrust-to-weight at ignition launches the round from rest
