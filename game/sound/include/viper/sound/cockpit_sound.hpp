@@ -91,6 +91,15 @@ public:
     [[nodiscard]] float next(bool locked, float hz, double rate) noexcept {
         const float target = locked ? 1.0F : 0.0F;
         env_ += (target - env_) * (target > env_ ? k_attack_ : k_release_);
+        if (!locked && env_ < 1e-6F) {
+            env_ = 0.0F;  // snap out of the subnormal range, as audio::Thump
+                          // does for its amplitude: a denormal parked here
+                          // would tax every later sample on the audio thread
+                          // (review 163 m7), inaudibly.
+        }
+        if (env_ == 0.0F) {
+            return 0.0F;  // silent: skip the oscillator too
+        }
         return env_ * osc_.next(hz, rate);
     }
 

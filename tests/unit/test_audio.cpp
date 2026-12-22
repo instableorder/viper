@@ -315,6 +315,24 @@ VIPER_TEST("sound: the seeker lock tone is tone under lock, silence without") {
     CHECK(render(true, 0.2) == render(true, 0.2));
 }
 
+// W10b P4b (review 163 m7): after a lock is lost the envelope decays out and
+// snaps to exact zero below 1e-6 — the way audio::Thump guards its amplitude.
+// A denormal parked there would tax every later sample on the audio thread,
+// inaudibly, for the rest of the session.
+VIPER_TEST("sound: the seeker lock tone's envelope snaps to exact zero after a lock is lost") {
+    constexpr float hz = 880.0F;
+    sound::SeekerTone tone;
+    const std::size_t hold = static_cast<std::size_t>(0.1 * audio::kSampleRate);
+    const std::size_t n = hold + static_cast<std::size_t>(1.5 * audio::kSampleRate);
+    float last = 0.0F;
+    for (std::size_t i = 0; i < n; ++i) {
+        last = tone.next(i < hold, hz, audio::kSampleRate);
+    }
+    // 1.5 s of silence is well past the ~0.83 s the 60 ms release needs to
+    // reach 1e-6: the sample is exact zero, not a parked subnormal.
+    CHECK(last == 0.0F);
+}
+
 VIPER_TEST("sound: the cockpit sound carries the seeker lock tone from the input") {
     sound::CockpitInput base;
     base.on_ground = false;
