@@ -503,10 +503,11 @@ void F16Vehicle::step_ripple(sim::World& world) {
 // runs the designation path's own gates over every other entity with
 // Kinematics and Signature and slaves to the strongest lockable source; the
 // pick is named in the cache (RailSeeker::target) for the release to hand the
-// round. The lock is immediate — a dwell (`lock_time`) is a separate task
-// (P5); the per-tick stateless cache has no dwell state to complicate: a
-// dwell would add a held candidate and its entry tick to this function's
-// locals, not to the component.
+// round. The rail lock has no dwell by decision: `lock_time` applies
+// in flight only. The pick is stateless on purpose — a pure function of the
+// world at the refresh tick — because any held state (a hysteresis, a dwell)
+// would live in this unsaved cache and break save/load determinism (review 166
+// C1); a Saved pick is the prerequisite for any such memory.
 void F16Vehicle::update_rail_seeker(const sim::World& world) {
     RailSeeker rs{};  // dead until the station earns it
     const sim::Ecs& ecs = world.ecs();
