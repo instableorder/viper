@@ -1714,8 +1714,9 @@ VIPER_TEST("seekers: los_rate at acquisition is measured from this update's body
 // model steps 5-7) -----------------------------------------------------------
 //
 // The Memory clock (step 6): a lost Track coasts on the last track for
-// memory_time — the axis keeps turning at the last rate, the held los_rate
-// decaying toward zero — and re-acquires the held target when it is lockable
+// memory_time — the axis keeps turning at the constant last rate, the held
+// los_rate keeping the entry rate (guidance decays it statelessly on the
+// read, review M1(a)) — and re-acquires the held target when it is lockable
 // again after reacquire_time, or expires to Off. The tracking filter (step 5)
 // and the head run time (step 7) with it. The fixtures carry memory_time,
 // reacquire_time, track_tau and run_time through seeker_edits: test_round
@@ -1725,11 +1726,13 @@ VIPER_TEST("seekers: los_rate at acquisition is measured from this update's body
 // 34. W10b P3, plan step 6: a lost Track enters Memory instead of Off. The
 // cause is recorded at the entry and held, the target is held for the
 // re-acquisition check, and the head coasts on the last track: the axis keeps
-// turning at the last rate while the rate decays toward zero (the plan's
-// "guidance keeps the last los_rate decaying to zero over that time"). When
-// memory_time elapses with no re-acquisition the seeker goes Off — terminal,
-// cause and all — exactly as a W10 loss was. Test 35 covers the
-// re-acquisition side; test 15 the guidance coordination end to end.
+// turning at the CONSTANT last rate — sk.los_rate keeps the entry rate,
+// untouched (the plan's "guidance keeps the last los_rate decaying to zero
+// over that time" is guidance's read, applied statelessly in guidance.cpp;
+// review M1(a)). When memory_time elapses with no re-acquisition the seeker
+// goes Off — terminal, cause and all — exactly as a W10 loss was. Test 35
+// covers the re-acquisition side; test 15 the guidance coordination end to
+// end.
 VIPER_TEST("seekers: a lost track enters Memory, coasts and expires Off with its cause") {
     const Fixture f("sk_memory", seeker_edits({{"memory_time", "0.4"}}));
     SeekWorld w(*f.lib);
@@ -1738,9 +1741,11 @@ VIPER_TEST("seekers: a lost track enters Memory, coasts and expires Off with its
 
     // The target 0.1 rad off the boresight (inside the 0.5 cone): acquired,
     // and the head is still slewing toward it when the lock breaks — the
-    // coast has a real rate to carry. 0.1 rad, not more: the coast turns the
-    // axis another ~0.2 rad (the rate0 at the limit, decaying over 0.4 s)
-    // and the 0.5 rad gimbal must not clip it.
+    // coast has a real rate to carry. The coast turns the axis at the
+    // constant rate0 (2.0 rad/s at the limit); the 20-block window below
+    // (0.2 s) turns it another 0.4 rad, from ~0.06 rad off the boresight to
+    // ~0.46 — the 0.5 rad gimbal must not clip it inside the window (the
+    // expiry leg after it may clamp; nothing there reads the axis angle).
     const sim::Vec3 up = w.site.ned.down * -1.0;
     const sim::Vec3 want = sim::normalized(w.site.ned.east * std::cos(0.1) + up * std::sin(0.1));
     const sim::Entity t = w.target(mun_ecef + want * 1000.0, want, 25.0);
@@ -1750,7 +1755,8 @@ VIPER_TEST("seekers: a lost track enters Memory, coasts and expires Off with its
     // Two updates of slew: mid-turn at the rate limit when the lock breaks,
     // so the held rate is the full track_rate_limit.
     w.run(0.02);
-    const double rate0 = sim::norm(w.seeker(id).los_rate);
+    const sim::Vec3 rate_entry = w.seeker(id).los_rate;
+    const double rate0 = sim::norm(rate_entry);
     CHECK(rate0 > 0.0);
 
     // Break the lock: the target goes cold. The next update enters Memory —
@@ -1764,17 +1770,18 @@ VIPER_TEST("seekers: a lost track enters Memory, coasts and expires Off with its
     CHECK(memory);
     CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);
     CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));  // held for re-acquisition
+    CHECK(w.seeker(id).los_rate == rate_entry);  // the entry update did not touch it
     const sim::Vec3 axis_entry = w.seeker(id).axis;
 
-    // The coast: the rate decays geometrically update by update (the
-    // first-order lag with time constant memory_time / 3, the same exp and
-    // dt the system uses) and the axis keeps turning. Four ticks per block:
-    // one seeker update per block. The cold target is in view the whole time
-    // — it is not lockable, so it never re-acquires.
+    // The coast (review M1(a), the plan-literal fix): the rate does NOT
+    // decay in the component — sk.los_rate keeps the entry rate, bit for bit
+    // — and the axis turns by rate * dt each update: the constant-rate coast.
+    // The decay of guidance's authority over the coast lives in guidance's
+    // read (guidance.cpp), covered by the end-to-end guidance case. Four
+    // ticks per block: one seeker update per block. The cold target is in
+    // view the whole time — it is not lockable, so it never re-acquires.
     const double dt =
         static_cast<double>(sim::divisor(sim::RateGroup::Systems)) * sim::kTickSeconds;
-    const double factor = core::dm::exp(-3.0 * dt / 0.4);
-    double predicted = rate0;
     double turned = 0.0;
     sim::Vec3 prev_axis = axis_entry;
     for (int i = 0; i < 20; ++i) {
@@ -1783,9 +1790,10 @@ VIPER_TEST("seekers: a lost track enters Memory, coasts and expires Off with its
         }
         const wp::MunitionSeeker& sk = w.seeker(id);
         CHECK(sk.state == wp::seeker_state::kMemory);
-        predicted *= factor;
-        CHECK(std::abs(sim::norm(sk.los_rate) - predicted) < 1e-12);
-        turned += angle_between(prev_axis, sk.axis);
+        CHECK(sk.los_rate == rate_entry);  // the entry rate, untouched (M1(a))
+        const double turn = angle_between(prev_axis, sk.axis);
+        CHECK(std::abs(turn - rate0 * dt) < 1e-9);  // the constant-rate coast
+        turned += turn;
         prev_axis = sk.axis;
     }
     CHECK(turned > 0.1);  // the axis kept turning (a hold-in-place mutant: 0)
@@ -1798,7 +1806,9 @@ VIPER_TEST("seekers: a lost track enters Memory, coasts and expires Off with its
     CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);  // held to the Off
     CHECK(!w.seeker(id).target.valid());
     CHECK(sim::norm(w.seeker(id).los - w.seeker(id).axis) < 1e-12);
-    CHECK(sim::norm(w.seeker(id).los_rate) < 0.06 * rate0);  // e^-3 of the entry rate
+    // The saved rate survives to the Off untouched: nothing decays the saved
+    // value under M1(a) — the decay is guidance's read, not the component's.
+    CHECK(w.seeker(id).los_rate == rate_entry);
 
     // Terminal: the target warms up again, still in view of the coasting
     // head — the Off seeker does not re-acquire (the W10 terminality holds
@@ -1863,7 +1873,12 @@ VIPER_TEST("seekers: the held target re-acquires after reacquire_time; another s
     CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNone);
     CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));
     CHECK(angle_between(w.seeker(id).axis, want) > 0.05);  // still off at the re-acquisition
-    w.run(0.15);
+    // The constant-rate coast (M1(a)) carries the head further past the
+    // target than the old decaying rate did — ~0.32 rad off at the re-
+    // acquisition, so the re-slew at the 2.0 rad/s limit needs ~0.17 s;
+    // 0.2 s leaves the head on the target with updates to spare (the window
+    // adapts to the corrected model; the < 1e-9 assertion is unchanged).
+    w.run(0.2);
     CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
     CHECK(angle_between(w.seeker(id).axis, want) < 1e-9);  // re-slewed onto the target
 

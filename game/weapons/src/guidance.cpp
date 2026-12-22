@@ -46,6 +46,21 @@ sim::Vec3 gravity_comp_accel(const Guidance& guidance, const sim::Vec3& velocity
     return g_perp * -1.0;  // cancel the perpendicular gravity component
 }
 
+// The Memory coast's los_rate decay (plan step 6: "guidance keeps the last
+// los_rate decaying to zero over that time"; review M1(a), the plan-literal
+// fix): the seeker's head coasts at the constant last rate and keeps the
+// entry rate in the component, so the decay lives here, on the read — a
+// Memory track's los_rate is scaled by exp(-kMemorySettle * elapsed /
+// memory_time), elapsed from the Memory entry (state_since_tick). Closed
+// form, no per-update compounding: every Physics read computes the same
+// decayed value however often the seeker updates (the seeker runs at 100 Hz,
+// guidance at 400). kMemorySettle = 3: e^-3 of the entry rate is left at
+// memory_time, "decayed to zero" for guidance's purposes; the ballistic
+// entry cuts the rest. Home: this file's anonymous namespace — after M1(a)
+// the seeker no longer decays, so guidance is the only consumer; the tests
+// pin the value 3.0 from the plan's reading.
+constexpr double kMemorySettle = 3.0;
+
 }  // namespace
 
 sim::Vec3 pronav_accel(const Guidance& guidance, const MunitionSeeker& track,
@@ -410,6 +425,34 @@ void GuidanceSystem::step(sim::World& world) {
             }
             const bool tracking = sk != nullptr && (sk->state == seeker_state::kTrack ||
                                                     sk->state == seeker_state::kMemory);
+            // The track the law reads (review M1(a)): the held component, with
+            // the Memory decay applied on the read — the seeker coasts the head
+            // at the constant last rate and keeps the entry rate in the
+            // component, so guidance scales a Memory track's los_rate by
+            // exp(-kMemorySettle * elapsed / memory_time), elapsed from the
+            // Memory entry (state_since_tick). Closed form: every Physics read
+            // computes the same decayed value, no per-update compounding. The
+            // ballistic entry above already took a Memory past memory_time, so
+            // memory_time > 0 whenever a law runs on a Memory track; the guard
+            // keeps the division total for a hand-built state.
+            MunitionSeeker held{};
+            const MunitionSeeker* track = nullptr;
+            if (tracking) {
+                held = *sk;
+                if (sk->state == seeker_state::kMemory) {
+                    const double memory_time = def.seeker.memory_time;
+                    if (memory_time > 0.0) {
+                        const std::uint64_t since =
+                            static_cast<std::uint64_t>(sk->state_since_tick);
+                        const std::uint64_t elapsed_ticks = now > since ? now - since : 0;
+                        const double elapsed =
+                            static_cast<double>(elapsed_ticks) * sim::kTickSeconds;
+                        held.los_rate =
+                            held.los_rate * core::dm::exp(-kMemorySettle * elapsed / memory_time);
+                    }
+                }
+                track = &held;
+            }
             const Guidance& gd = def.guidance;
             const sim::Vec3 down = env_.down(b.s.ecef);
             sim::Vec3 cmd{};
@@ -420,13 +463,13 @@ void GuidanceSystem::step(sim::World& world) {
                     // Terminal only: a ProNav round with no track holds.
                     run = tracking;
                     if (run) {
-                        cmd = pronav_accel(gd, *sk, b.s.velocity, down);
+                        cmd = pronav_accel(gd, *track, b.s.velocity, down);
                     }
                     break;
                 case GuidanceKind::MidcourseThenProNav:
                     run = true;
                     if (tracking) {
-                        cmd = pronav_accel(gd, *sk, b.s.velocity, down);  // Terminal
+                        cmd = pronav_accel(gd, *track, b.s.velocity, down);  // Terminal
                     } else {
                         midcourse_mode = true;
                         // The drift direction is drawn at spawn (owner decision,
@@ -472,7 +515,7 @@ void GuidanceSystem::step(sim::World& world) {
                     // ramped lift limit (step_body clamps to it anyway).
                     run = tracking;
                     if (run) {
-                        cmd = laser_home_accel(gd, *sk, b.s.velocity, down,
+                        cmd = laser_home_accel(gd, *track, b.s.velocity, down,
                                                b.s.g_available * fm::kG0);
                     }
                     break;

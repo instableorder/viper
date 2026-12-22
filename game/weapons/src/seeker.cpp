@@ -30,13 +30,6 @@ namespace {
 constexpr double kMinLos = 1e-9;
 constexpr double kMinRange = 1e-6;  // m: below this there is no direction
 
-// The Memory coast's los_rate decay (plan step 6: "guidance keeps the last
-// los_rate decaying to zero over that time"): a first-order lag with time
-// constant memory_time / kMemorySettle, so e^-3 of the entry rate is left at
-// expiry — "decayed to zero" for guidance's purposes; the ballistic entry
-// cuts the rest. See update_memory.
-constexpr double kMemorySettle = 3.0;
-
 // A source the seeker may see, snapshotted at the start of the step. The
 // Signature and Kinematics are copied (not pointed at): the snapshot is taken
 // before any munition is processed, and copying keeps it valid for the whole
@@ -335,21 +328,22 @@ world::Kinematics sensor_kinematics(const MunitionBody& b) {
 //   Memory for up to 4 Physics ticks — the timer contract's known subtlety,
 //   accepted, not fought.
 //
-//   Hold: neither yet — the axis keeps turning at the last rate and the rate
-//   decays toward zero (kMemorySettle, above). The decay lives here, in the
-//   seeker, not in guidance: the held los_rate is the one value every reader
-//   sees (guidance's zero-order hold, the telemetry), and guidance keeps
-//   holding what it holds. The rate decays first, then the axis turns by the
-//   decayed rate, so the reported los_rate stays the axis's actual change
-//   per update — the invariant the Track output keeps. The rotation is about
-//   the los_rate direction (square to the axis, so the axis moves along
-//   los_rate x axis at exactly |los_rate|), clamped to the gimbal like
-//   Track's turn. memory_time 0 (a hand-carried Memory — the live system
-//   never enters one with no memory time: the loss goes straight to Off)
-//   decays the rate to zero at once. No track noise is drawn: there is no
-//   new track to perturb, and the munition's stream must not advance on a
-//   coast. The last track's los, signal, threshold, range and closing stay
-//   as they were (held for guidance and telemetry).
+//   Hold: neither yet — the axis keeps turning at the CONSTANT last rate
+//   (plan step 6: "the axis keeps turning at the last rate for memory_time",
+//   review M1(a)): sk.los_rate keeps the entry rate, untouched, and the axis
+//   turns by it each update. The decay of guidance's authority over the coast
+//   is not the seeker's: guidance applies it statelessly when it reads a
+//   Memory track's los_rate (exp(-kMemorySettle * elapsed / memory_time),
+//   guidance.cpp). The accepted cost of that reading: the saved los_rate is
+//   no longer the value guidance uses during Memory — telemetry shows the
+//   undecayed entry rate. The rotation is about the los_rate direction
+//   (square to the axis — the Track output writes it so, the noise rides in
+//   the los-perpendicular plane, and the rotation preserves it — so the axis
+//   turns at exactly |los_rate| per second), clamped to the gimbal like
+//   Track's turn (the clamp can only reduce the turn). No track noise is
+//   drawn: there is no new track to perturb, and the munition's stream must
+//   not advance on a coast. The last track's los, signal, threshold, range
+//   and closing stay as they were (held for guidance and telemetry).
 bool update_memory(const sim::World& world, const world::Environment& env, sim::Entity e,
                    MunitionBody& b, MunitionSeeker& sk, const WeaponDefinition& def,
                    const std::vector<Candidate>& candidates, sim::Tick now, double dt,
@@ -390,10 +384,10 @@ bool update_memory(const sim::World& world, const world::Environment& env, sim::
         lose(sk, sk.loss_cause, now);  // the cause the Memory entry recorded
         return true;
     }
-    // Hold: decay the rate, then turn the axis by the decayed rate.
-    const double tau = def.seeker.memory_time;
-    const double decay = tau > 0.0 ? core::dm::exp(-kMemorySettle * dt / tau) : 0.0;
-    sk.los_rate = sk.los_rate * decay;
+    // Hold: the axis keeps turning at the constant last rate (plan step 6);
+    // sk.los_rate keeps the entry rate — the decay of guidance's authority
+    // over the coast lives in guidance's read (guidance.cpp, kMemorySettle),
+    // not here (review M1(a)).
     const double rate = sim::norm(sk.los_rate);
     sim::Vec3 axis = head;
     if (rate > kMinLos) {

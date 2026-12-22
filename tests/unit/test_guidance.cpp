@@ -717,7 +717,11 @@ VIPER_TEST("guidance: a negative closing falls back to the munition's own speed"
 // speed, which drag is steadily taking away: the command then changes tick
 // to tick, and an implementation that merely stopped writing accel_command
 // in Memory (holding the last one) would report the launch-speed command
-// instead of the current one. That is what makes this test bite.
+// instead of the current one. That is what makes this test bite. Since W10b
+// P3 review M1(a) the expected command also carries the Memory decay: the
+// seeker keeps the entry rate in the component and guidance scales it on the
+// read (exp(-kMemorySettle * elapsed / memory_time), kMemorySettle 3), so a
+// hand-built Memory exercises the decay path too.
 VIPER_TEST("guidance: the law keeps running on held values inside memory_time") {
     const Fixture f("pn_mem", {{"@guidance", "pronav"},
                                {"nav_gain", "4"},
@@ -751,10 +755,15 @@ VIPER_TEST("guidance: the law keeps running on held values inside memory_time") 
     w.world->step();
     const sim::Vec3 cmd = w.guidance_of(id).accel_command;
     // The law re-evaluated inside Memory on the CURRENT own speed and the
-    // held track rotation — not the Track-phase command held from the loss.
+    // held track rotation — not the Track-phase command held from the loss —
+    // with the Memory decay on the read (M1(a)): 160 ticks = 0.4 s into the
+    // 1 s memory, exp(-3 * 0.4 / 1) of the held rate is left.
+    const double elapsed = static_cast<double>(160) * sim::kTickSeconds;
+    const double decay = core::dm::exp(-3.0 * elapsed / 1.0);
     const sim::Vec3 expected =
-        (4.0 * sim::norm(v_now)) * sim::cross(w.site.ned.north * 0.1, w.site.ned.east);
+        (4.0 * sim::norm(v_now) * decay) * sim::cross(w.site.ned.north * 0.1, w.site.ned.east);
     CHECK(sim::norm(cmd - expected) < 1e-9);
+    CHECK(decay < 0.31 && decay > 0.29);  // the decay is a real factor, not ~1
     // The speed has fallen, so the command is smaller than the Track-phase
     // one: the re-evaluation is visible, a held command would not shrink.
     CHECK(sim::norm(cmd) < track_cmd_norm);

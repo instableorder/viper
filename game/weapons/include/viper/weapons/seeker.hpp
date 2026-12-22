@@ -55,9 +55,10 @@
 //     (W10b P3, the plan's step 6): the cause is recorded at the entry and
 //     held, the target and the held track stay for guidance to hold, and the
 //     head coasts on the last track for memory_time — the axis keeps turning
-//     at the last rate, the held los_rate decaying to zero over that time
-//     (the decay lives in the seeker, so every reader of the held value
-//     sees it). A lockable re-entry of the held target after reacquire_time
+//     at the constant last rate, and the held los_rate keeps the entry rate;
+//     guidance decays it statelessly when it reads a Memory track (the plan's
+//     "guidance keeps the last los_rate decaying to zero over that time").
+//     A lockable re-entry of the held target after reacquire_time
 //     (a recovery delay from the loss) returns to Track — the cause clears;
 //     only the held target re-acquires, Memory is a coast, not a search.
 //     Otherwise Memory expires to Off — terminal, exactly as W10's loss was:
