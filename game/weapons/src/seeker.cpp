@@ -449,6 +449,8 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
         sk.state = seeker_state::kOff;
         sk.state_since_tick = static_cast<std::uint32_t>(now);
         sk.target = sim::SimId{};
+        sk.dwell_target = {};  // leaving Search ends the dwell
+        sk.dwell_since_tick = 0;
         return;
     }
     const world::Kinematics sensor = sensor_kinematics(b);

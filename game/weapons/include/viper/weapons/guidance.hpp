@@ -141,8 +141,8 @@ struct MunitionSeeker {
     // progress); dwell_since_tick is the tick the streak started — when
     // dwell_target first became the strongest, re-stamped when a different
     // source takes over or no candidate is lockable. Both are written only
-    // while the seeker is in Search and cleared on the Search -> Track entry;
-    // they are meaningful nowhere else. The snapshot carries them, so a save
+    // while the seeker is in Search and cleared on leaving it (the Track entry,
+    // or the run_time Off); they are meaningful nowhere else. The snapshot carries them, so a save
     // mid-dwell resumes the streak instead of restarting it.
     sim::SimId dwell_target{};
     std::uint32_t dwell_since_tick = 0;
