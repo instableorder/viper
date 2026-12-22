@@ -59,19 +59,22 @@ inline constexpr std::string_view refusal_name(std::uint8_t code) {
 // three display fields into JetView.
 //
 // Alive when its station is selected and armed and the station's weapon
-// carries a seeker that must see its target before launch (not None, not
-// RadarActive — the release rule's lock_before_launch discriminator). When
-// alive, the head's axis (axis) is slaved to the designated target while it
-// is within the weapon's max_off_boresight of the jet's boresight, and stays
-// on boresight otherwise; locked is the Track the release rule asks for: the
-// designated target's infrared signal (sensors::ir_signal, the jet as the
-// sensor) strictly above the threshold the ground behind it sets
-// (sensors::ir_threshold) — the same lockability test the in-flight seeker
-// runs, without the in-flight state machine (a stable carrier, a designated
-// target and no flight time leave centroid, sun, Memory and re-acquisition
-// nothing to do). signal and threshold are what the cockpit tone and symbol
-// read; threshold is the weapon's plain sensitivity until a source has a
-// signal, as the in-flight evaluation reports it.
+// carries an infrared seeker — the only kind with a rail model (W10b P4; the
+// other lock-before-launch kinds keep the release rule's designation gate
+// until W13/W16 give them one, review 160 m1). When alive, the head's axis
+// (axis) is slaved to the designated target while it is within the weapon's
+// max_off_boresight of the jet's boresight and its category passes the
+// weapon's target_categories mask (the in-flight candidate filter's own
+// predicate, seeker.hpp — review 160 M1), and stays on boresight otherwise;
+// locked is the Track the release rule asks for: the designated target's
+// infrared signal (sensors::ir_signal, the jet as the sensor) strictly above
+// the threshold the ground behind it sets (sensors::ir_threshold) — the same
+// lockability test the in-flight seeker runs, without the in-flight state
+// machine (a stable carrier, a designated target and no flight time leave
+// centroid, sun, Memory and re-acquisition nothing to do). signal and
+// threshold are what the cockpit tone and symbol read; threshold is the
+// weapon's plain sensitivity until a source has a signal, as the in-flight
+// evaluation reports it.
 struct RailSeeker {
     bool alive = false;   // the station is selected, armed and carries such a weapon
     bool locked = false;  // Track: the designated target is lockable now

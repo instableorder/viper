@@ -454,10 +454,14 @@ VIPER_TEST("stores: a seeker weapon needs the rail seeker in Track, a ballistic 
 // --- W10b P4: the pre-launch (rail) seeker ---------------------------------------
 
 VIPER_TEST("stores: the rail seeker is alive only when the station is selected and armed") {
-    // KESTREL on station 2, from the data: store -> weapon.
+    // KESTREL on station 2 and a merlin mapped to test_missile (SeekerKind::
+    // None, ir_sensitivity 0, Air mask) on station 3, from the data.
     Loadout l{};
     l[1] = Store::kKestrel;
-    Rig r(l);
+    l[2] = Store::kMerlin;
+    Options o;
+    o.replace = {{Store::kMerlin, "test_missile"}};
+    Rig r(l, o);
     const auto kestrel = r.library.find("kestrel");
     CHECK(kestrel.has_value());
     const double sensitivity = r.library[*kestrel].seeker.ir.sensitivity;
@@ -485,11 +489,29 @@ VIPER_TEST("stores: the rail seeker is alive only when the station is selected a
     CHECK(r.view().seeker_signal == 0.0);
     CHECK(r.view().seeker_threshold == sensitivity);
 
-    // A ballistic station: armed and selected, but the weapon carries no
-    // seeker that must see the target before launch — not alive.
+    // A selected empty station: nothing launchable there, not alive.
     r.send(fl::command::kSelectStation, 0, 0.0);  // station 1 holds nothing here
     r.run(1);
     CHECK(!r.view().seeker_locked && r.view().seeker_signal == 0.0);
+
+    // A ballistic station: armed and selected on a weapon that carries no
+    // infrared seeker (the merlin store, mapped to test_missile —
+    // SeekerKind::None, ir_sensitivity 0, Air mask), with a hot designated
+    // Air target in the cone. Not alive: the kind gate keeps it out of the
+    // infrared model, where sensitivity 0 would lock any hot source. The Air
+    // mask admits the target, so the category gate does not mask a dropped
+    // kind gate — the assertion is mutation-sensitive (review 160 m1/m4).
+    r.send(fl::command::kSelectStation, 2, 0.0);  // station 3 holds the merlin
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Entity hot = make_target(r.world, jet.state().position + jet_nose(jet) * 2000.0);
+    world::Designation* dh = designate(r.world, hot);
+    CHECK(dh != nullptr);
+    if (dh == nullptr) {
+        return;
+    }
+    r.run(1);
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_threshold == 0.0);
 }
 
 VIPER_TEST("stores: the rail seeker slaves to the designation inside the cone, locks only what it can see") {

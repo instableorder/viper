@@ -441,9 +441,16 @@ void F16Vehicle::update_rail_seeker(sim::World& world) {
                 return;  // the station carries nothing launchable
             }
             const weapons::WeaponDefinition& def = (*library_)[*weapon];
-            if (def.seeker.kind == weapons::SeekerKind::None ||
-                def.seeker.kind == weapons::SeekerKind::RadarActive) {
-                return;  // no seeker that must see the target before launch
+            if (def.seeker.kind != weapons::SeekerKind::Infrared) {
+                // Only the infrared seeker has a rail model (W10b P4). None and
+                // RadarActive need no pre-launch lock at all; the other
+                // lock-before-launch kinds (semi-active radar, anti-radiation,
+                // laser, imaging IR — W13/W16) keep the release rule's
+                // designation gate until they get one of their own (review
+                // 160 m1): running them through this infrared model would give
+                // them an IR lock (sensitivity 0 for a non-IR weapon locks any
+                // hot source) and a Track SeekerSystem::step never services.
+                return;
             }
             rs.alive = true;
             rs.threshold = def.seeker.ir.sensitivity;  // until a source has a signal
@@ -538,15 +545,21 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
             if (fd.nz < kReleaseNzMin || fd.nz > kReleaseNzMax) {
                 return refuse(refusal::kLoadFactor);
             }
-            // A seeker that must see its target before it leaves (all but the
-            // active radar, which can find it after launch) needs the rail
-            // seeker in Track (W10b P4): the designated target lockable now,
-            // not merely designated. The discriminator is the seeker kind, as
-            // before; the refresh at the top of release() makes this read the
-            // fresh state.
+            // A seeker that must see its target before it leaves needs the
+            // rail seeker in Track (W10b P4): the designated target lockable
+            // now, not merely designated. Only the infrared seeker has a rail
+            // model; the other lock-before-launch kinds (W13/W16) keep the
+            // pre-P4 gate — a designation of any kind — until they get one of
+            // their own (review 160 m1). The refresh at the top of release()
+            // makes this read the fresh state.
             const weapons::SeekerKind seeker = (*library_)[*weapon].seeker.kind;
-            if (seeker != weapons::SeekerKind::None && seeker != weapons::SeekerKind::RadarActive &&
-                !rail_seeker_.locked) {
+            if (seeker == weapons::SeekerKind::Infrared) {
+                if (!rail_seeker_.locked) {
+                    return refuse(refusal::kNoLock);
+                }
+            } else if (seeker != weapons::SeekerKind::None &&
+                       seeker != weapons::SeekerKind::RadarActive &&
+                       des.kind == world::designation::kNone) {
                 return refuse(refusal::kNoLock);
             }
             // 3. The store leaves; the flight model's state goes back to FmState
