@@ -10,7 +10,6 @@
 #include <viper/weapons/guidance.hpp>
 
 #include <cmath>
-#include <limits>
 
 namespace viper::weapons {
 namespace {
@@ -27,37 +26,6 @@ constexpr double kMinLos = 1e-9;  // los norm, for the unit los
 // admits is finite and clamped downstream in step_body — but it is named, so
 // the two floors cannot be confused for each other.
 constexpr double kMinRange = 1e-9;  // range, in metres, for the range division
-
-// One convention for both loss timers (review warning 7): a duration in
-// seconds to whole ticks, and floored at zero. The memory timer used a
-// plain float->uint64 cast, which is undefined for a negative value (the
-// loader only checks finite, so a bad CSV reaches here) and truncated where
-// the self-destruct timer compared sim::seconds(elapsed) >= limit, so the
-// same number could give the two timers answers a tick apart. Both now
-// compare whole ticks the same way; a zero or negative duration is zero
-// ticks, "at once".
-//
-// Two further guards (W09 P2, review minor): the product is rounded to the
-// nearest tick rather than floored, so a duration the CSV author wrote
-// (0.29 s) becomes the tick count they meant (116) instead of the floor of
-// its binary product (0.29 * 400 is 115.999... -> 115); and a duration too
-// large to cast is saturated rather than cast, because the loader checks
-// only finite and the cast of a double >= 2^64 to uint64 is undefined. The
-// cap sits a little below 2^64 so the +0.5 of the rounding cannot cross it;
-// anything that high is "effectively never" either way.
-std::uint64_t ticks_for(double seconds) noexcept {
-    if (!(seconds > 0.0)) {
-        return 0;
-    }
-    const double ticks = seconds * static_cast<double>(sim::kBaseRateHz);
-    if (!(ticks < 1.8e19)) {  // 1.8e19 < 2^64 (1.8446...e19); saturate above it
-        return std::numeric_limits<std::uint64_t>::max();
-    }
-    // Round to the nearest tick. The floor is stated explicitly rather than
-    // left as a bare (uint64)(ticks + 0.5) cast, which clang-tidy's
-    // incorrect-roundings check flags; std::floor is exact (DR-02).
-    return static_cast<std::uint64_t>(std::floor(ticks + 0.5));
-}
 
 // The gravity-compensation term, shared by the ProNav, midcourse and
 // fixed-point laws so all three honour the flag identically (review warning
