@@ -865,6 +865,42 @@ VIPER_TEST("stores: the scan applies the category filter — a designated Ground
     CHECK(r.session.flight.f16().rail_seeker().target == r.world.ecs().sim_id(air));
 }
 
+// W10b P4b (review 163 m6): the scan's lockability gates need negative tests
+// of their own — a source in the cone that is below its threshold, or without
+// line of sight, must not lock: no false self-acquisition. The designation
+// path has these fixtures (cold target, cluttered ground); these are their
+// scan-path twins. A pick the scan skips shows no signal at all — a source
+// that became the pick, lockable or not, would show its signal.
+VIPER_TEST("stores: the scan does not lock a sub-threshold or a masked source in the cone") {
+    Loadout l{};
+    l[1] = Store::kKestrel;
+    Rig r(l);
+    arm_and_select(r, 1);
+    r.run(1);
+    const fm::F16& jet = r.session.flight.jet();
+    const sim::Vec3 nose = jet_nose(jet);
+    const sim::Vec3 down = sim::rotate(jet.state().attitude, {0.0, 0.0, 1.0});
+    const fm::BodyState& s = jet.state();
+
+    // Sub-threshold: dead ahead, 8 km at drone heat — the signal has fallen
+    // below the sensitivity (the designation-path fixture above). The scan
+    // must skip it rather than lock whatever it finds.
+    const sim::Entity cold = make_target(r.world, s.position + nose * 8000.0, 25.0);
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_signal == 0.0);
+
+    // Masked: inside the cone (atan(0.3) = 0.29 rad below the nose) but below
+    // the test plane, so there is no line of sight and ir_signal is zero —
+    // the scan sees nothing there, however hot. On the flat test plane,
+    // below the surface stands in for terrain masking.
+    r.world.ecs().destroy(cold);
+    (void)make_target(r.world, s.position + sim::normalized(nose + down * 0.3) * 15000.0, 400.0);
+    r.run_systems();
+    CHECK(!r.view().seeker_locked);
+    CHECK(r.view().seeker_signal == 0.0);
+}
+
 VIPER_TEST("stores: a released round inherits the rail seeker's Track") {
     Loadout l{};
     l[1] = Store::kKestrel;
