@@ -39,7 +39,7 @@
 // byte-identical files.
 //
 // It builds a session::Session (the composition root the headless app uses),
-// populates the shooter and the target drones from the scenario, fires each
+// populates the shooter and the target drones (or bandits) from the scenario, fires each
 // shot through the real weapons path (spawn_munition with a LaunchState built
 // from the shooter's state, aimed at the target — see "Aim" below), runs the
 // world headless to the end of the engagement and reports per shot: outcome
@@ -62,6 +62,12 @@
 //   shooter jet|drone at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>
 //   target drone at bearing <deg> from shooter <dist> <alt> hdg <deg> <speed> side <blue|red>
 //   target drone at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>
+//   target bandit at bearing <deg> from shooter <dist> <alt> hdg <deg> <speed> side red
+//   target bandit at <lat> <lon> <alt> hdg <deg> <speed> side red
+//                              [behaviour <straight|weave|fight>]
+//                              the bandit's side is data-driven (its signature
+//                              is always hostile); the optional tail is the
+//                              behaviour (default straight)
 //   target script <leg> ; <leg> ; ...     the legs of the last target
 //   shoot <weapon> at t=<s> from shooter at target
 //   shoot <weapon> at edge <frac> from shooter at target
@@ -144,11 +150,14 @@
 //
 // Ordering note: the drone mover is a sim::Vehicles the runner adds after the
 // session, so in the Physics group the drones step after the fuze (and after
-// the munitions). The fuze recovers a candidate's start-of-tick position from
-// its end-of-tick one, so a drone it tests is a tick behind — under one tick
-// of travel, deterministic, and the reason the targets belong inside the
-// session before the fuze member (a later phase wires that; see the report).
-// Everything the runner reads is end-of-tick state, which is consistent.
+// the munitions). A bandit target joins the same container and steps with
+// them, on the same footing; its AI decision runs on the Tactical tick ahead
+// of the Physics group, as anywhere. The fuze recovers a candidate's
+// start-of-tick position from its end-of-tick one, so a drone or bandit it
+// tests is a tick behind — under one tick of travel, deterministic, and the
+// reason the targets belong inside the session before the fuze member (a
+// later phase wires that; see the report). Everything the runner reads is
+// end-of-tick state, which is consistent.
 //
 // No wall clock: the runner runs the sim as fast as it goes and reports sim
 // time only (DR-02; the sim itself is deterministic per build and platform).
@@ -159,6 +168,7 @@
 #include <viper/core/dmath.hpp>
 #include <viper/core/log.hpp>
 #include <viper/flight/acmi.hpp>
+#include <viper/flight/bandit.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/session/session.hpp>
 #include <viper/sim/geo.hpp>
@@ -376,6 +386,9 @@ struct ShooterSpec {
 
 struct TargetSpec {
     int line = 0;
+    // A bandit (flight::BanditType) rather than a drone: the same placement
+    // syntax, the mover is not, and the bandit's side is data-driven (red).
+    bool is_bandit = false;
     // Bearing placement relative to the shooter, or absolute coordinates.
     bool by_bearing = false;
     double bearing_deg = 0.0;  // true from the shooter
@@ -388,6 +401,9 @@ struct TargetSpec {
     std::uint8_t side = 0;
     std::vector<tg::Leg> legs;  // the script line, empty until one lands
     bool has_script = false;
+    // The bandit's behaviour (the optional "behaviour" tail; the drone's
+    // script line does not apply to it).
+    flt::BanditBehaviour behaviour = flt::BanditBehaviour::Straight;
 };
 
 struct ShotSpec {
@@ -790,6 +806,11 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                 if (sc.targets.empty()) {
                     err.message = "target script before any target drone";
                     ok = false;
+                } else if (sc.targets.back().is_bandit) {
+                    err.message =
+                        "target script needs a drone target; a bandit flies its "
+                        "behaviour";
+                    ok = false;
                 } else {
                     TargetSpec& t = sc.targets.back();
                     if (t.has_script) {
@@ -843,12 +864,15 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                         }
                     }
                 }
-            } else if (tok.size() >= 3 && tok[1] == "drone" && tok[2] == "at") {
-                // Two shapes, both ending <alt> hdg <deg> <speed> side <name>:
+            } else if (tok.size() >= 3 && (tok[1] == "drone" || tok[1] == "bandit") &&
+                       tok[2] == "at") {
+                // Two shapes, both ending <alt> hdg <deg> <speed> side <name>
+                // (a bandit may add "behaviour <straight|weave|fight>"):
                 //   target drone at bearing <deg> from shooter <dist> ...
                 //   target drone at <lat> <lon> <alt> ...
                 TargetSpec t;
                 t.line = no;
+                t.is_bandit = tok[1] == "bandit";
                 std::size_t i = 3;
                 if (i < tok.size() && tok[i] == "bearing") {
                     // bearing <deg> from shooter <dist>, then the tail.
@@ -884,7 +908,37 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                         spd <= 0.0) {
                         err.message = "target: bad position, heading, speed or side";
                         ok = false;
-                    } else {
+                    } else if (t.is_bandit) {
+                        // The bandit's side is data-driven (its signature is
+                        // always hostile, flight/bandit.cpp), so a blue
+                        // statement is refused rather than silently ignored;
+                        // the optional tail is the behaviour word.
+                        const std::size_t tail = t.by_bearing ? i + 6 : i + 8;
+                        if (side != 1) {
+                            err.message =
+                                "target bandit: its signature is side red; the "
+                                "scenario says side blue";
+                            ok = false;
+                        } else if (tok.size() > tail) {
+                            if (tok.size() != tail + 2 || tok[tail] != "behaviour") {
+                                err.message =
+                                    "target bandit: the optional tail is "
+                                    "\"behaviour straight|weave|fight\"";
+                                ok = false;
+                            } else if (tok[tail + 1] == "straight") {
+                                t.behaviour = flt::BanditBehaviour::Straight;
+                            } else if (tok[tail + 1] == "weave") {
+                                t.behaviour = flt::BanditBehaviour::Weave;
+                            } else if (tok[tail + 1] == "fight") {
+                                t.behaviour = flt::BanditBehaviour::Fight;
+                            } else {
+                                err.message =
+                                    "target bandit: behaviour is straight, weave or fight";
+                                ok = false;
+                            }
+                        }
+                    }
+                    if (ok) {
                         t.lat_deg = lat;
                         t.lon_deg = lon;
                         t.alt_m = alt;
@@ -895,7 +949,7 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                     }
                 }
             } else {
-                err.message = "target is \"drone at ...\" or \"script ...\"";
+                err.message = "target is \"drone at ...\", \"bandit at ...\" or \"script ...\"";
                 ok = false;
             }
         } else if (head == "shoot") {
@@ -1235,9 +1289,9 @@ sim::Vec3 target_position(const TargetSpec& t, const sim::Vec3& shooter_ecef) {
 
 // The published list for one ACMI sample: the Session's entities (the
 // flight's vehicles — the jet — and the munitions, kind 100 + type) plus the
-// drones, which the runner moves in its own sim::Vehicles (the header's
-// ordering note: the drones step after the fuze), so Session::entities does
-// not see them. The same merge the P3b engagement test makes ("the
+// drones and any bandit, which the runner moves in its own sim::Vehicles (the
+// header's ordering note: they step after the fuze), so Session::entities
+// does not see them. The same merge the P3b engagement test makes ("the
 // Session::entities shape"): the live app needs no merge because its drones
 // and bandits are registered in the flight's vehicles (fight.cpp adds the
 // bandits there); the runner cannot, without changing the step order and
@@ -1262,7 +1316,8 @@ std::vector<sim::EntityPose> acmi_poses(session::Session& session, sim::Vehicles
 // The ACMI covers this one run — the caller passes the writer for the first
 // seed only, like the trace.
 RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& drone_data,
-                   bool verbose, tr::Writer* trace, flt::AcmiWriter* acmi) {
+                   const flt::BanditData& bandit_data, bool verbose, tr::Writer* trace,
+                   flt::AcmiWriter* acmi) {
     RunResult out;
     sim::World world(seed);
     sim::Ecs& ecs = world.ecs();
@@ -1288,6 +1343,22 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
     sim::Vehicles vehicles(world);
     tg::DroneType& drone_type =
         vehicles.add(std::make_unique<tg::DroneType>(world, session.environment, drone_data));
+    // The bandit mover, only for scenarios with a bandit target: the bandit
+    // type is added only by scenarios that want bandits (the bandit.hpp
+    // header — a world without one registers nothing and hashes as before).
+    // It joins the same Vehicles container as the drones, so it steps with
+    // them — after the session's Physics systems, the fuze included (the
+    // header's ordering note).
+    flt::BanditType* bandit_type = nullptr;
+    for (const TargetSpec& t : sc.targets) {
+        if (t.is_bandit) {
+            // Through Vehicles::add, like the drone: that is what registers the
+            // type's step, so the bandit's motion integrates with the world.
+            bandit_type = &vehicles.add(std::make_unique<flt::BanditType>(
+                world, vehicles, session.environment, bandit_data));
+            break;
+        }
+    }
 
     // The shooter.
     sim::Entity shooter{};
@@ -1359,17 +1430,31 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
     for (const TargetSpec& t : sc.targets) {
         const sim::Vec3 pos = target_position(t, shooter_ecef);
         const sim::geo::Geodetic g = sim::geo::to_geodetic(pos);
-        tg::DroneSpawn ds;
-        ds.lat_deg = sim::to_degrees(g.latitude);
-        ds.lon_deg = sim::to_degrees(g.longitude);
-        ds.altitude = g.height.si();
-        ds.heading_deg = t.hdg_deg;
-        ds.speed = t.speed_ms;
-        ds.side = t.side;
-        ds.legs = t.legs;
-        const sim::Entity e = drone_type.spawn(world, ds);
+        sim::Entity e;
+        if (t.is_bandit) {
+            flt::BanditSpawn bs;
+            bs.lat_deg = sim::to_degrees(g.latitude);
+            bs.lon_deg = sim::to_degrees(g.longitude);
+            bs.altitude = g.height.si();
+            bs.heading_deg = t.hdg_deg;
+            bs.speed = t.speed_ms;
+            bs.behaviour = t.behaviour;
+            bs.target = shooter_id;  // the Fight behaviour fights the shooter
+            e = bandit_type->spawn(world, bs);
+        } else {
+            tg::DroneSpawn ds;
+            ds.lat_deg = sim::to_degrees(g.latitude);
+            ds.lon_deg = sim::to_degrees(g.longitude);
+            ds.altitude = g.height.si();
+            ds.heading_deg = t.hdg_deg;
+            ds.speed = t.speed_ms;
+            ds.side = t.side;
+            ds.legs = t.legs;
+            e = drone_type.spawn(world, ds);
+        }
         if (e.is_null()) {
-            throw SetupError{std::format("target {} was refused (script?)", t.line)};
+            throw SetupError{std::format("target {} was refused ({})", t.line,
+                                         t.is_bandit ? "bandit spawn" : "script?")};
         }
         target_ents.push_back(e);
         target_ids.push_back(ecs.sim_id(e));
@@ -1844,8 +1929,9 @@ void print_shot(const ShotResult& r, const ShotSpec& s, std::size_t index) {
 // verdict (and prints the report). The report shows the first run; --verbose
 // shows every seed. `acmi` (null: no ACMI) receives the first seed's run only
 // — one ACMI file is one engagement, like the trace.
-Verdict run_scenario(const Scenario& sc, const tg::DroneData& drone_data, bool verbose,
-                     bool summary_row, std::FILE* csv, tr::Writer* trace, flt::AcmiWriter* acmi) {
+Verdict run_scenario(const Scenario& sc, const tg::DroneData& drone_data,
+                     const flt::BanditData& bandit_data, bool verbose, bool summary_row,
+                     std::FILE* csv, tr::Writer* trace, flt::AcmiWriter* acmi) {
     // The seeds this scenario runs (the factored selection, unit-tested in
     // tests/unit/test_scenario_seeds.cpp): "seeds N" runs 1..N, "seed N"
     // alone runs N, neither runs seed 1. (Review 137 W1: the old loop ran
@@ -1874,8 +1960,8 @@ Verdict run_scenario(const Scenario& sc, const tg::DroneData& drone_data, bool v
     runs.reserve(seeds.size());
     verdicts.reserve(seeds.size());
     for (std::size_t s = 0; s < seeds.size(); ++s) {
-        runs.push_back(run_once(sc, seeds[s], drone_data, verbose, s == 0 ? trace : nullptr,
-                                s == 0 ? acmi : nullptr));
+        runs.push_back(run_once(sc, seeds[s], drone_data, bandit_data, verbose,
+                                s == 0 ? trace : nullptr, s == 0 ? acmi : nullptr));
         verdicts.push_back(evaluate(sc, runs.back().shots));
     }
     check_seed_agreement(sc, seeds, runs, verdicts);
@@ -2015,10 +2101,13 @@ int main(int argc, char** argv) {
                      "scenario,seed,shot,outcome,reason,miss_distance_m,lock_time_s,"
                      "target_speed_loss_ms,verdict\n");
         tg::DroneData drone_data;
+        flt::BanditData bandit_data;
         try {
             drone_data = tg::DroneData::load(std::filesystem::path{VIPER_DATA_DIR} / "world");
+            bandit_data = flt::BanditData::load(std::filesystem::path{VIPER_DATA_DIR} / "ai" /
+                                                "bandit_l1.csv");
         } catch (const std::exception& e) {
-            std::fprintf(stderr, "cannot load the drone data: %s\n", e.what());
+            std::fprintf(stderr, "cannot load the target data: %s\n", e.what());
             std::fclose(csv);
             return 2;
         }
@@ -2033,7 +2122,8 @@ int main(int argc, char** argv) {
             bool scenario_ok = true;
             try {
                 scenario_ok =
-                    run_scenario(*sc, drone_data, verbose, true, csv, nullptr, nullptr).ok;
+                    run_scenario(*sc, drone_data, bandit_data, verbose, true, csv, nullptr, nullptr)
+                        .ok;
             } catch (const SetupError& e) {
                 std::fprintf(stderr, "%s: %s\n", path.string().c_str(), e.message.c_str());
                 std::fclose(csv);
@@ -2066,10 +2156,13 @@ int main(int argc, char** argv) {
         return 2;
     }
     tg::DroneData drone_data;
+    flt::BanditData bandit_data;
     try {
         drone_data = tg::DroneData::load(std::filesystem::path{VIPER_DATA_DIR} / "world");
+        bandit_data =
+            flt::BanditData::load(std::filesystem::path{VIPER_DATA_DIR} / "ai" / "bandit_l1.csv");
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "cannot load the drone data: %s\n", e.what());
+        std::fprintf(stderr, "cannot load the target data: %s\n", e.what());
         return 2;
     }
     if (verbose) {
@@ -2112,7 +2205,8 @@ int main(int argc, char** argv) {
     }
     Verdict v;
     try {
-        v = run_scenario(*sc, drone_data, verbose, false, nullptr, tracer.get(), acmi.get());
+        v = run_scenario(*sc, drone_data, bandit_data, verbose, false, nullptr, tracer.get(),
+                         acmi.get());
     } catch (const SetupError& e) {
         std::fprintf(stderr, "%s: %s\n", sc->path.string().c_str(), e.message.c_str());
         return 2;
