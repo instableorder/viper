@@ -6,6 +6,7 @@
 // helpers) follows the W09 test patterns in guidance_test_support.hpp. The
 // file ends with the W10 P2 acceptance scenarios (the plan's Acceptance
 // table) and the snapshot/reload check.
+#include "../weapons/reason_engine.hpp"
 #include "guidance_test_support.hpp"
 
 #include <viper/core/dmath.hpp>
@@ -160,8 +161,14 @@ struct SeekWorld {
         }
     }
 
+    // `rail_locked` carries the rail seeker's lock (W10b P4): the round
+    // launches in Track on `target` with the slaved axis, signal and
+    // threshold, exactly as spawn_munition does at a real release. The
+    // defaults are no inheritance, the Search/boresight init.
     sim::SimId spawn(std::uint16_t type, double height, const sim::Vec3& forward, double speed,
-                     sim::SimId target = {}, sim::SimId launcher = sim::SimId{77}) {
+                     sim::SimId target = {}, sim::SimId launcher = sim::SimId{77},
+                     bool rail_locked = false, const sim::Vec3& rail_axis = {},
+                     double rail_signal = 0.0, double rail_threshold = 0.0) {
         wp::LaunchState ls;
         ls.ecef = site.at(height);
         ls.attitude = site.attitude(forward);
@@ -169,6 +176,10 @@ struct SeekWorld {
         ls.launcher = launcher;
         ls.side = 1;
         ls.target = target;
+        ls.seeker_locked = rail_locked;
+        ls.seeker_axis = rail_axis;
+        ls.seeker_signal = rail_signal;
+        ls.seeker_threshold = rail_threshold;
         return world->ecs().sim_id(wp::spawn_munition(*world, lib, type, ls, &events));
     }
 
@@ -2548,6 +2559,8 @@ struct ScenarioTarget {
     double descend_at = -1.0;
     double descend_v = 0.0;
     double descend_floor = -1e18;  // NED-up floor for the descent
+    double climb_at = -1.0;        // s: the pop-up climb starts (-1: never)
+    double climb_v = 0.0;          // m/s up; mirrors the descent back to p0's height
 
     void state_at(double t, sim::Vec3& pos, sim::Vec3& vel) const {
         if (turn_at < 0.0 || t <= turn_at) {
@@ -2580,11 +2593,23 @@ struct ScenarioTarget {
             }
         }
         if (descend_at >= 0.0 && t > descend_at) {
-            // Down in NED-component space is -z; the drop stops at the floor.
-            const double drop =
-                std::min(descend_v * (t - descend_at), std::max(p0.z - descend_floor, 0.0));
-            pos = pos + sim::Vec3{0.0, 0.0, -drop};
+            // Down in NED-component space is -z; the drop stops at the floor,
+            // and at climb_at when a pop-up is set (the drop freezes there).
+            const double t_drop_end = climb_at >= 0.0 ? std::min(t, climb_at) : t;
+            const double drop = std::min(descend_v * (t_drop_end - descend_at),
+                                         std::max(p0.z - descend_floor, 0.0));
+            double rise = 0.0;
+            if (climb_at >= 0.0 && t > climb_at) {
+                // The climb stops back at the pre-descent height: the target
+                // pops up and flies level again (climb_v mirroring descend_v
+                // zeroes the vertical velocity).
+                rise = std::min(climb_v * (t - climb_at), drop);
+            }
+            pos = pos + sim::Vec3{0.0, 0.0, -drop + rise};
             vel = vel + sim::Vec3{0.0, 0.0, -descend_v};
+            if (rise > 0.0) {
+                vel = vel + sim::Vec3{0.0, 0.0, climb_v};
+            }
         }
     }
 
@@ -2604,6 +2629,9 @@ struct ScenarioConfig {
     double target_speed = 0.0;      // m/s along +east (negative: head-on)
     double target_heat = 25.0;      // W/m2sr, the intended drone's signature
     bool nose_aspect = false;       // false: the drone shows its tail
+    bool rail_locked = false;       // launch in Track on the drone (the rail
+                                    // seeker's inherited lock, W10b P4), the
+                                    // slaved axis on it at the launch signal
     double turn_at = -1.0;          // s: the break turn starts (-1: never)
     double turn_g = 0.0;
     double turn_for = -1.0;  // s: the turn's duration (-1: sustained)
@@ -2611,6 +2639,8 @@ struct ScenarioConfig {
     double descend_at = -1.0;      // s: the descent starts (-1: never)
     double descend_v = 0.0;        // m/s down
     double descend_floor = -1e18;  // m, NED-up floor for the descent
+    double climb_at = -1.0;        // s: the pop-up climb starts (-1: never)
+    double climb_v = 0.0;          // m/s up, mirroring the descent
     bool ridge = false;            // the 800 m ridge 2000 m east (case 7)
     double drone_north = 0.0;      // m, the intended drone's north offset
     double drone2_range = -1.0;    // m: a second drone (> 0: place it)
@@ -2635,6 +2665,25 @@ struct ScenarioResult {
     double lock_range = -1.0;          // m, the range at the lock
     double min_signal_tracked = 1e18;  // the weakest signal while tracking
     bool tracked_second = false;       // the seeker tracked the second drone
+    // The reason-engine inputs (tests/weapons/reason_engine.hpp): the most
+    // positive closing rate over the flight, the round's speed at the closest
+    // approach, the munition's saturated-g count and whether a GroundImpact
+    // event names this round. The unit acceptance rows derive their accepted
+    // reason through the same engine the verdicts use.
+    double best_closing = 0.0;  // m/s, <= 0: never closed
+    double ca_speed = 0.0;      // m/s, the round's speed at the closest approach
+    std::uint32_t saturated_g_ticks = 0;
+    bool ground_impact = false;
+    bool saw_memory = false;   // the seeker entered Memory at some tick (it lost
+                               // the lock and held it coasting — the re-acquire
+                               // rows read this to tell a held lock from a lost
+                               // one that came back)
+    bool was_track = false;    // the seeker has been in Track at some tick
+    int first_loss_tick = -1;  // the first tick it left a held Track for Memory
+                               // or Off (-1: the lock was never lost). The
+                               // cone-edge shot reads it to pin that an
+                               // inherited lock is not broken on the first
+                               // in-flight updates.
 };
 
 // Fly one scenario. The target is driven analytically (the harness plays the
@@ -2663,6 +2712,8 @@ ScenarioResult fly_scenario(const wp::WeaponLibrary& lib, std::uint16_t type,
     tgt.descend_at = c.descend_at;
     tgt.descend_v = c.descend_v;
     tgt.descend_floor = c.descend_floor;
+    tgt.climb_at = c.climb_at;
+    tgt.climb_v = c.climb_v;
 
     // The aspect: nose_aspect puts the drone's nose at the seeker (the weak
     // 0.2 blend), the default shows the tail (the strong 1.0 blend).
@@ -2679,9 +2730,34 @@ ScenarioResult fly_scenario(const wp::WeaponLibrary& lib, std::uint16_t type,
         t2_id = w.world->ecs().sim_id(t2);
     }
 
-    const sim::SimId id = w.spawn(type, c.launch_height, w.site.ned.east, c.launch_speed);
+    // The rail-inherited lock (W10b P4): the round launches in Track on the
+    // drone with the slaved axis on it and the launch signal, exactly as
+    // spawn_munition does at a real release. The axis is the launch point to
+    // the drone; the signal is the drone's at that geometry; the threshold the
+    // rail's seeker held is the plain sensitivity (open sky behind the drone
+    // in these rows).
+    bool rail_locked = c.rail_locked;
+    sim::Vec3 rail_axis{};
+    double rail_signal = 0.0;
+    double rail_threshold = 0.0;
+    if (rail_locked) {
+        const sim::Vec3 mun_e = w.site.at(c.launch_height);
+        rail_axis = sim::normalized(te - mun_e);
+        wd::Kinematics sensor_kin{};
+        sensor_kin.ecef = mun_e;
+        const wd::Kinematics& tk0 = w.world->ecs().get<wd::Kinematics>(t1);
+        const wd::Signature& sg0 = w.world->ecs().get<wd::Signature>(t1);
+        rail_signal = sensors::ir_signal(w.env, lib[type].seeker.ir, sensor_kin, tk0, sg0);
+        rail_threshold = lib[type].seeker.ir.sensitivity;
+    }
+    const sim::SimId id =
+        w.spawn(type, c.launch_height, w.site.ned.east, c.launch_speed, t1_id, sim::SimId{77},
+                rail_locked, rail_axis, rail_signal, rail_threshold);
     ScenarioResult out;
     const sim::Tick end = static_cast<sim::Tick>(c.max_s * sim::kBaseRateHz);
+    // The closing figure the reason engine reads (the runner's Track walk,
+    // per-tick here): the most positive closing rate and the round's speed at
+    // the closest approach.
     while (w.world->tick() < end) {
         const double tcur = static_cast<double>(w.world->tick()) * sim::kTickSeconds;
         tgt.ecef_at(tcur, te, tv);
@@ -2694,9 +2770,18 @@ ScenarioResult fly_scenario(const wp::WeaponLibrary& lib, std::uint16_t type,
         const wp::MunitionBody& b = w.body(id);
         const wp::MunitionSeeker& sk = w.seeker(id);
         const double d = sim::norm(b.s.ecef - te);
+        {
+            const sim::Vec3 rel = te - b.s.ecef;
+            const double range = sim::norm(rel);
+            if (range > 1e-9) {
+                const double closing = -sim::dot(rel * (1.0 / range), tv - b.s.velocity);
+                out.best_closing = std::max(out.best_closing, closing);
+            }
+        }
         if (d < out.closest) {
             out.closest = d;
             out.closest_at = tn;
+            out.ca_speed = b.s.speed;
         }
         if (out.lock_tick < 0 && sk.state == wp::seeker_state::kTrack) {
             out.lock_tick = static_cast<int>(w.world->tick());
@@ -2707,6 +2792,15 @@ ScenarioResult fly_scenario(const wp::WeaponLibrary& lib, std::uint16_t type,
             if (t2_id.valid() && sk.target == t2_id) {
                 out.tracked_second = true;
             }
+        }
+        if (sk.state == wp::seeker_state::kMemory) {
+            out.saw_memory = true;
+        }
+        if (sk.state == wp::seeker_state::kTrack) {
+            out.was_track = true;
+        } else if (out.was_track && out.first_loss_tick < 0 &&
+                   (sk.state == wp::seeker_state::kMemory || sk.state == wp::seeker_state::kOff)) {
+            out.first_loss_tick = static_cast<int>(w.world->tick());
         }
         if (b.phase == wp::phase::kDead) {
             out.ended = true;
@@ -2725,6 +2819,15 @@ ScenarioResult fly_scenario(const wp::WeaponLibrary& lib, std::uint16_t type,
     if (t2_id.valid()) {
         out.damage2 = std::max(0.0, kDroneHealth - w.get<wd::Health>(t2_id).value);
     }
+    // The reason-engine inputs the loop does not read off the body.
+    out.saturated_g_ticks = w.world->ecs().get<wp::MunitionDebug>(w.entity(id)).saturated_g_ticks;
+    std::vector<sim::PresentationEvent> drained;
+    w.events.drain(static_cast<sim::Tick>(c.max_s * sim::kBaseRateHz), drained);
+    for (const sim::PresentationEvent& e : drained) {
+        if (e.kind == sim::EventKind::GroundImpact && e.entity == id.value) {
+            out.ground_impact = true;
+        }
+    }
     return out;
 }
 
@@ -2740,6 +2843,28 @@ bool all_seeds_agree(const wp::WeaponLibrary& lib, std::uint16_t type, ScenarioC
         }
     }
     return true;
+}
+
+// The miss reason of a flown scenario, through the same engine the scenario
+// runner's verdicts use (tests/weapons/reason_engine.hpp): the outcome, the
+// munition's end, the closing figures and the debug counters the harness now
+// records. The acceptance rows derive their accepted reason this way, so a
+// row's reason is the runner's reason, not a second opinion.
+scenario::reason::ReasonInput reason_input(const ScenarioResult& r) {
+    scenario::reason::ReasonInput in;
+    in.outcome_hit = r.hit;
+    in.end_reason = r.end_reason;
+    in.best_closing = r.best_closing;
+    in.ca_speed = r.ca_speed;
+    in.ground_impact = r.ground_impact;
+    in.debug.present = true;
+    in.debug.saturated_g_ticks = r.saturated_g_ticks;
+    in.debug.lock_loss_cause = r.end_loss_cause;
+    return in;
+}
+
+std::string derive_reason(const ScenarioResult& r) {
+    return scenario::reason::derive_reason(reason_input(r));
 }
 
 // One leg of the snapshot test: fly `w` up to `until`, driving the target
@@ -3038,4 +3163,132 @@ VIPER_TEST("seekers: a scenario snapshot mid-flight reloads to the same outcome 
     CHECK(std::abs(closest_a - closest_b) < 1e-12);
     CHECK(b.body(id).end_reason == reason_a);
     CHECK(b.world->state_hash() == hash_a);
+}
+
+// Acceptance row 2 (the plan's table): a tail shot at 0.95 × r_max — 4400 m
+// against the 4638 m tail reach at 3000 m — with the target dive-turning at
+// high speed. The round chases the dive, asks for more g than it has, and
+// misses on the energy family: the saturated-g counter runs past the
+// one-second threshold, so the derived reason is overload (the row accepts
+// energy or overload). The seeker also loses the lock (kFov) as the dive takes
+// the target out of the head's view, but the reason is pinned by the g
+// counter, not the lock state.
+VIPER_TEST(
+    "seekers: acceptance row 2 — tail shot at 0.95 × r_max, target dive-turns: miss on overload") {
+    const wp::WeaponLibrary& lib = library();
+    const std::uint16_t type = type_of(lib, "kestrel");
+    ScenarioConfig c;
+    c.range = 4400.0;  // ≈ 0.95 × r_max (tail, 3000 m: 4638 m)
+    c.target_speed = 250.0;
+    c.target_heat = 80.0;  // AB heat, tail aspect: locks at this range
+    c.turn_g = 9.0;
+    c.turn_at = 2.5;
+    c.turn_for = 1.0;
+    c.descend_at = 1.0;
+    c.descend_v = 150.0;
+    c.descend_floor = 300.0 - c.launch_height;  // the dive bottoms at 300 m
+    c.max_s = 60.0;
+    const ScenarioResult r = fly_scenario(lib, type, c);
+    CHECK(!r.hit);
+    CHECK(r.closest > lib[type].fuze.trigger_radius);
+    const std::string why = derive_reason(r);
+    CHECK(why == "overload" || why == "energy");
+    CHECK(r.saturated_g_ticks >= scenario::reason::kOverloadSaturatedTicks);
+    CHECK(all_seeds_agree(lib, type, c, [](const ScenarioResult& x) {
+        const std::string w = derive_reason(x);
+        return !x.hit && (w == "overload" || w == "energy");
+    }));
+}
+
+// Acceptance row 6 (the plan's table): a tail shot whose target goes idle at
+// launch. The round leaves the rail already tracking (the W10b P4 inherited
+// lock), and the idle target's signal — 6 W/m²sr tail at 1500 m, 2.4× the
+// sensitivity — stays above the threshold, so the lock is held for the whole
+// flight (the seeker never enters Memory) and the round hits. "Lock held
+// (already tracking)": the assertion is the held lock, not a fresh acquisition.
+VIPER_TEST(
+    "seekers: acceptance row 6 — tail shot, target idle at launch: the inherited lock is held") {
+    const wp::WeaponLibrary& lib = library();
+    const std::uint16_t type = type_of(lib, "kestrel");
+    ScenarioConfig c;
+    c.range = 1500.0;
+    c.target_heat = 6.0;  // idle heat, tail aspect: 2.4× the sensitivity here
+    c.rail_locked = true;
+    c.max_s = 20.0;
+    const ScenarioResult r = fly_scenario(lib, type, c);
+    CHECK(r.lock_tick >= 0);  // tracking from the launch (inherited)
+    CHECK(r.lock_tick <= 8);  // ... immediately, not a fresh acquisition
+    CHECK(!r.saw_memory);     // the lock is never lost
+    CHECK(r.hit);             // and the round still hits
+    CHECK(r.damage > 0.0);
+    CHECK(all_seeds_agree(lib, type, c, [](const ScenarioResult& x) {
+        return x.lock_tick >= 0 && x.lock_tick <= 8 && !x.saw_memory && x.hit;
+    }));
+}
+
+// Acceptance row 8 (the plan's table): the target flies up-sun with the sun
+// in the seeker's view. The round launches at a winter sun (~30° up); the
+// target starts 5° below the sun and climbs 8° steeper than it on the same
+// azimuth, so its line of sight sweeps across the sun's direction. The sun is
+// a pseudo-source five times the target's held signal inside the 0.05 rad sun
+// cone: it drags the head off the target (kSun), the lock enters Memory and
+// expires Off, and the round — which never recovers guidance — self-destructs
+// lost (kLostTarget) five seconds after it goes ballistic. The derived reason
+// is sun (the kLostTarget end refined by the kSun cause).
+VIPER_TEST("seekers: acceptance row 8 — target flies up-sun, sun in the view: miss on sun") {
+    const wp::WeaponLibrary& lib = library();
+    const std::uint16_t type = type_of(lib, "kestrel");
+    constexpr double kRadPerDeg = 3.141592653589793 / 180.0;
+    struct Outcome {
+        bool hit;
+        std::uint8_t end_reason;
+        std::uint8_t loss;
+    };
+    const auto fly = [&](std::uint64_t seed) -> Outcome {
+        const double epoch = sim::days_since_j2000(2026, 12, 21, 20.0);
+        SeekWorld w(lib, true, seed, nullptr, true);
+        wd::ensure_clock(w.world->ecs(), epoch);
+        const sim::Vec3 sun = w.env.sun_direction(*w.world);
+        const sim::Vec3 up = w.site.ned.down * -1.0;
+        const double sun_elev = std::asin(sim::dot(sun, up));
+        const sim::Vec3 sun_horiz = sim::normalized(sun - up * sim::dot(sun, up));
+        const double launch_alt = 1000.0;
+        const double start_elev = sun_elev - 5.0 * kRadPerDeg;
+        const sim::Vec3 start_dir = sun_horiz * std::cos(start_elev) + up * std::sin(start_elev);
+        const sim::Vec3 tgt_e0 = w.site.at(launch_alt) + start_dir * 2500.0;
+        const double vel_elev = sun_elev + 8.0 * kRadPerDeg;
+        const sim::Vec3 tgt_v = (sun_horiz * std::cos(vel_elev) + up * std::sin(vel_elev)) * 250.0;
+        const sim::Entity t = w.target(tgt_e0, sim::normalized(tgt_v), 25.0);
+        const sim::SimId t_id = w.world->ecs().sim_id(t);
+        const sim::SimId id = w.spawn(type, launch_alt, start_dir, 275.0);
+        for (int i = 0; i < 30 * 400; ++i) {
+            const double tcur = static_cast<double>(w.world->tick()) * sim::kTickSeconds;
+            const sim::Vec3 p = tgt_e0 + tgt_v * tcur;
+            w.world->ecs().get<wd::Kinematics>(w.entity(t_id)).ecef = p;
+            w.world->ecs().get<wd::Kinematics>(w.entity(t_id)).velocity = tgt_v;
+            w.world->step();
+            if (w.body(id).phase == wp::phase::kDead) {
+                const wd::Health& h = w.get<wd::Health>(t_id);
+                return Outcome{std::max(0.0, kDroneHealth - h.value) > 0.0, w.body(id).end_reason,
+                               w.seeker(id).loss_cause};
+            }
+        }
+        const wd::Health& h = w.get<wd::Health>(t_id);
+        return Outcome{std::max(0.0, kDroneHealth - h.value) > 0.0, 0, 0};
+    };
+    // The sun above the local horizon is what makes the pull legitimate; pin
+    // it once rather than per seed (the epoch is fixed).
+    CHECK(fly(0).loss == wp::loss_cause::kSun);
+    for (std::uint64_t seed = 0; seed < 16; ++seed) {
+        const Outcome o = fly(seed);
+        CHECK(!o.hit);
+        CHECK(o.end_reason == wp::end_reason::kLostTarget);
+        CHECK(o.loss == wp::loss_cause::kSun);
+        scenario::reason::ReasonInput in;
+        in.outcome_hit = false;
+        in.end_reason = o.end_reason;
+        in.debug.present = true;
+        in.debug.lock_loss_cause = o.loss;
+        CHECK(scenario::reason::derive_reason(in) == "sun");
+    }
 }
