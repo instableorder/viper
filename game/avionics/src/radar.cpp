@@ -4,6 +4,7 @@
 #include <viper/sim/geo.hpp>
 #include <viper/sim/track.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/world/components.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -22,6 +23,10 @@ constexpr double kSqrt3 = 1.7320508075688772;
 constexpr double kCosGimbal = 0.5;
 constexpr double kTerrainStep = 1000.0;  // m between line-of-sight samples
 constexpr double kCursorScale = 65536.0;
+// The emitter's radiated power in game units. Nothing reads it yet (W13's
+// support conditions check on and kind only), so a nominal 1.0 until a
+// consumer sets a scale.
+constexpr double kEmitterPower = 1.0;
 
 // Purpose tags of the radar's random streams (World::make_stream).
 constexpr std::uint64_t kPurposeDetect = 0x5241444152444554ULL;  // "RADARDET"
@@ -46,6 +51,54 @@ struct Detection {
     sim::Vec3 ecef;
 };
 
+// The lock seam (W13): the platform radiates a track radar on the target and
+// designates it, so a launcher-support system can read Emitter and
+// Designation. Added on first write; the values are the radar's own
+// knowledge — the track's filtered position and the beam direction in the
+// platform's body axes.
+void write_lock(sim::Ecs& ecs, sim::SimId platform, sim::SimId target, const sim::Vec3& point_ecef,
+                const sim::Vec3& boresight_body) {
+    const sim::Entity e = ecs.find(platform);
+    if (e.is_null()) {
+        return;  // the platform is gone
+    }
+    if (!ecs.has<world::Emitter>(e)) {
+        ecs.add<world::Emitter>(e, world::Emitter{});
+    }
+    if (!ecs.has<world::Designation>(e)) {
+        ecs.add<world::Designation>(e, world::Designation{});
+    }
+    world::Emitter& em = ecs.get<world::Emitter>(e);
+    em.kind = world::emitter::kTrackRadar;
+    em.on = 1;
+    em.power = kEmitterPower;
+    em.boresight_body = boresight_body;
+    em.beam_half_angle = 0.5 * radar::kAzBeamwidthDeg * kDeg;
+    em.gimbal_limit = radar::kGimbalDeg * kDeg;
+    world::Designation& de = ecs.get<world::Designation>(e);
+    de.target = target;
+    de.point_ecef = point_ecef;
+    de.kind = world::designation::kTrack;
+}
+
+// The lock is over: the emitter stops radiating and the designation is
+// cleared. The components stay on the entity: they describe the airframe,
+// not the lock.
+void clear_lock(sim::Ecs& ecs, sim::SimId platform) {
+    const sim::Entity e = ecs.find(platform);
+    if (e.is_null()) {
+        return;
+    }
+    if (ecs.has<world::Emitter>(e)) {
+        ecs.get<world::Emitter>(e).on = 0;
+    }
+    if (ecs.has<world::Designation>(e)) {
+        world::Designation& de = ecs.get<world::Designation>(e);
+        de.kind = world::designation::kNone;
+        de.target = {};
+    }
+}
+
 // Back to search: the locked or acquiring track becomes a plain search
 // track again (it ages out unless the scan sees it), the antenna resumes
 // the scan from where it points.
@@ -64,6 +117,7 @@ void end_lock(sim::Ecs& ecs, RadarState& s) {
     s.target_track = 0;
     s.target = {};
     s.acquire_hits = 0;
+    clear_lock(ecs, s.platform);
     const double w = s.az_half_width;
     s.scan_az = std::clamp(s.scan_az, -w, w);
 }
@@ -110,6 +164,11 @@ void radar::unpack_cursor(double value, double& range_m, double& az_deg) noexcep
 
 Radar::Radar(sim::World& world, const sim::Vehicles& vehicles) : vehicles_(vehicles) {
     world.ecs().register_component<RadarState>();
+    // The radar writes the shared emitter/designation components while it
+    // holds a lock; registering them here keeps worlds without a radar
+    // unchanged (an empty column is not saved, hashed or snapshotted).
+    world.ecs().register_component<world::Emitter>();
+    world.ecs().register_component<world::Designation>();
     sim::register_tracks(world.ecs());
     sim::Tunables& t = world.tunables();
     ref_range_ = t.add({"radar.ref_range", 35.0, 5.0, 100.0, "nm",
@@ -236,6 +295,7 @@ void Radar::apply(sim::World& world, const sim::Command& c) {
                     s.target_track = 0;
                     s.target = {};
                     s.acquire_hits = 0;
+                    clear_lock(ecs, s.platform);
                 }
                 if (v == 0.0 || s.mode == RadarMode::Off) {
                     s.mode = v != 0.0 ? RadarMode::Search : RadarMode::Off;
@@ -350,7 +410,7 @@ void Radar::scan(sim::World& world) {
         if (s.mode == RadarMode::Search) {
             search(world, e, f, vehicles);
         } else {
-            track(world, e, f, vehicles);
+            track(world, e, f, own->attitude, vehicles);
         }
     }
 }
@@ -449,7 +509,7 @@ void Radar::search(sim::World& world, sim::Entity radar_entity, const Frame& f,
 
 // Acquire and Track: the antenna follows the target, one look every 100 ms.
 void Radar::track(sim::World& world, sim::Entity radar_entity, const Frame& f,
-                  const std::vector<sim::VehicleState>& vehicles) {
+                  const sim::Quat& attitude, const std::vector<sim::VehicleState>& vehicles) {
     sim::Ecs& ecs = world.ecs();
     RadarState& s = ecs.get<RadarState>(radar_entity);
     const sim::Tick now = world.tick();
@@ -468,6 +528,12 @@ void Radar::track(sim::World& world, sim::Entity radar_entity, const Frame& f,
     }
     s.scan_az = g.az;
     s.track_el = g.el;
+    sim::Track& t = ecs.get<sim::Track>(te);
+    // The lock seam (W13): while the radar holds the target it radiates and
+    // designates it, every tick. In acquire and track the antenna points at
+    // the target, so the beam is the line of sight; the attitude rotation
+    // inverted gives it in the platform's body axes.
+    write_lock(ecs, s.platform, s.target, t.ecef, sim::rotate(sim::conjugate(attitude), g.u));
     if (now < s.next_look) {
         return;
     }
@@ -478,7 +544,6 @@ void Radar::track(sim::World& world, sim::Entity radar_entity, const Frame& f,
     const double draw = s.detect.next_double(0.0, 1.0);
     const bool hit =
         detects(*target, f, g, draw, tun.get(ref_range_) * radar::kNmToM, tun.get(notch_speed_));
-    sim::Track& t = ecs.get<sim::Track>(te);
 
     if (s.mode == RadarMode::Acquire) {
         if (hit) {

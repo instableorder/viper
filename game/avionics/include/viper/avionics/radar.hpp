@@ -6,7 +6,10 @@
 // pilot designates one (TMS up); after a short acquisition the radar holds a
 // single target track with a filtered position and velocity and a measured
 // closure, until the target leaves the gimbal or the 80 nm range, or looks
-// keep missing (coast, then back to search). TMS down breaks the lock.
+// keep missing (coast, then back to search). TMS down breaks the lock. While
+// the lock is held the radar writes the platform's world.Emitter and
+// world.Designation (added on first lock), so launcher support (W13) can read
+// them.
 //
 // States: Off -> Search -> Acquire -> Track (coasting while looks miss).
 //
@@ -30,9 +33,10 @@
 //   alpha-beta filter 0.2 / 0.02                       chosen: ~20 m/s velocity noise at 20 nm
 //
 // State: the radar is its own entity (RadarState), linked to its platform by
-// SimId, so nothing is added to the platform's entity and worlds without a
-// radar hash exactly as before. Its tunables are registered only when a
-// Radar is set up.
+// SimId. The only parts of the platform's entity it touches are the shared
+// world.Emitter and world.Designation, written while it holds a lock and
+// added on first lock, so worlds without a radar hash exactly as before. Its
+// tunables are registered only when a Radar is set up.
 #pragma once
 
 #include <viper/core/pcg.hpp>
@@ -277,7 +281,7 @@ private:
     void search(sim::World& world, sim::Entity radar_entity, const Frame& f,
                 const std::vector<sim::VehicleState>& vehicles);
     void track(sim::World& world, sim::Entity radar_entity, const Frame& f,
-               const std::vector<sim::VehicleState>& vehicles);
+               const sim::Quat& attitude, const std::vector<sim::VehicleState>& vehicles);
     [[nodiscard]] bool masked(const sim::Vec3& from, const sim::Vec3& to) const;
 
     const sim::Vehicles& vehicles_;
