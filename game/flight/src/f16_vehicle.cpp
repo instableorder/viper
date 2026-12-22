@@ -1,8 +1,11 @@
+#include <viper/core/dmath.hpp>
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/flight/f16_vehicle.hpp>
 #include <viper/fm/f16_flcs.hpp>
 #include <viper/fm/table.hpp>
+#include <viper/sensors/geometry.hpp>
+#include <viper/sensors/infrared.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/world/components.hpp>
 
@@ -62,6 +65,12 @@ constexpr std::array<sim::CommandType, 5> kCommandTypes{command::kAxis, command:
 constexpr int side_of(std::size_t station) noexcept {
     return station < 4 ? -1 : (station > 4 ? 1 : 0);
 }
+
+// Below this range there is no direction (the rail seeker, W10b P4): the same
+// floor the in-flight seeker's candidate evaluation uses (seeker.cpp), only
+// for the jet as the sensor. Far below any physical value; it only bites on a
+// degenerate (co-located) state, where the output is meaningless anyway.
+constexpr double kMinRailRange = 1e-6;  // m
 
 // The station to fire after `from` released a store of `kind`: another one
 // holding the same kind, preferring the other wing (a pair stays balanced),
@@ -406,6 +415,76 @@ void F16Vehicle::step_ripple(sim::World& world) {
     }
 }
 
+// The selected station's pre-launch seeker, recomputed from the jet's state
+// (W10b P4, stores_control.hpp). The jet is the carrier and the sensor, the
+// designated target the source. The lockability test is the in-flight
+// seeker's — sensors::ir_signal strictly above sensors::ir_threshold, the
+// threshold the ground behind the source sets — with the field-of-view gate
+// replaced by the weapon's max_off_boresight: the head only slaves to the
+// designation inside that cone, and a target outside it is not seen at all
+// (the head stays on boresight). No track noise, no sun, no centroid: the
+// pre-launch seeker holds one designated target on a stable carrier, with no
+// flight time for the in-flight state machine to run (see stores_control.hpp).
+void F16Vehicle::update_rail_seeker(sim::World& world) {
+    RailSeeker rs{};  // dead until the station earns it
+    sim::Ecs& ecs = world.ecs();
+    ecs.each<StoresControl, world::Kinematics, world::Designation>(
+        [&](sim::Entity, const StoresControl& sc, const world::Kinematics& kin,
+            const world::Designation& des) {
+            if (sc.master_arm == 0 || sc.selected >= fm::kStations) {
+                return;  // safe, or nothing selected: the seeker is not alive
+            }
+            const std::optional<std::uint16_t>& weapon =
+                weapon_of_store_[static_cast<std::size_t>(jet_->stores().store[sc.selected])];
+            if (library_ == nullptr || !weapon) {
+                return;  // the station carries nothing launchable
+            }
+            const weapons::WeaponDefinition& def = (*library_)[*weapon];
+            if (def.seeker.kind == weapons::SeekerKind::None ||
+                def.seeker.kind == weapons::SeekerKind::RadarActive) {
+                return;  // no seeker that must see the target before launch
+            }
+            rs.alive = true;
+            rs.threshold = def.seeker.ir.sensitivity;  // until a source has a signal
+            // The head's boresight: the jet's nose, the launch attitude's body x
+            // the munition's seeker starts on (munition.hpp).
+            const sim::Vec3 boresight = sim::rotate(kin.attitude, {1.0, 0.0, 0.0});
+            rs.axis = boresight;
+            if (des.kind == world::designation::kNone || !des.target.valid()) {
+                return;  // nothing designated: the head stays on boresight
+            }
+            const sim::Entity t = ecs.find(des.target);
+            if (t.is_null() || !ecs.has<world::Kinematics>(t) || !ecs.has<world::Signature>(t)) {
+                return;  // the designation names nothing the seeker can see
+            }
+            const world::Kinematics& tk = ecs.get<world::Kinematics>(t);
+            const world::Signature& ts = ecs.get<world::Signature>(t);
+            const sim::Vec3 rel = tk.ecef - kin.ecef;
+            const double range = sim::norm(rel);
+            if (!(range > kMinRailRange)) {
+                return;  // co-located: no direction, no signal
+            }
+            const sim::Vec3 dir = rel * (1.0 / range);
+            double c = sim::dot(boresight, dir);
+            c = c < -1.0 ? -1.0 : (c > 1.0 ? 1.0 : c);
+            if (core::dm::acos(c) > def.limits.max_off_boresight) {
+                return;  // designated outside the slaving cone: the head stays put
+            }
+            rs.axis = dir;  // slaved to the designation
+            rs.signal = sensors::ir_signal(env_, def.seeker.ir, kin, tk, ts);
+            if (!(rs.signal > 0.0)) {
+                return;  // masked or silent: no lock against any threshold
+            }
+            // The threshold the ground behind the source sets, taken as the
+            // in-flight evaluation takes it (the look is the ray ir_threshold
+            // extends past the source to find what lies behind it).
+            const sensors::Look l = sensors::look(kin, rs.axis, tk);
+            rs.threshold = sensors::ir_threshold(env_, def.seeker.ir, kin.ecef, l);
+            rs.locked = rs.signal > rs.threshold;
+        });
+    rail_seeker_ = rs;
+}
+
 bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t total) {
     sim::Ecs& ecs = world.ecs();
     const std::uint32_t now = static_cast<std::uint32_t>(world.tick());
@@ -568,6 +647,10 @@ void F16Vehicle::step(sim::World& world) {
             }
             health_dead_ = dead;
         });
+    // The pre-launch seeker (W10b P4) reads this tick's published pose and the
+    // designations as they now stand; release() refreshes it again at its top,
+    // so the release gate never reads a state older than the last step.
+    update_rail_seeker(world);
 }
 
 void F16Vehicle::collect(const sim::World& world, std::vector<sim::VehicleState>& out) const {

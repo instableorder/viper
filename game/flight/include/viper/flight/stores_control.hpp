@@ -8,6 +8,7 @@
 
 #include <viper/sim/ecs.hpp>
 #include <viper/sim/tick.hpp>
+#include <viper/sim/vec.hpp>
 #include <viper/world/ids.hpp>
 
 #include <cstdint>
@@ -29,7 +30,7 @@ inline constexpr std::uint8_t kOnGround = 4;     // weight on wheels
 inline constexpr std::uint8_t kTooSoon = 5;      // less than kMinReleaseTicks since the last one
 inline constexpr std::uint8_t kNoWeapon = 6;  // the store launches nothing (a tank), or no armament
 inline constexpr std::uint8_t kLoadFactor = 7;  // outside the launch load factor limits
-inline constexpr std::uint8_t kNoLock = 8;      // the weapon needs a designated target
+inline constexpr std::uint8_t kNoLock = 8;      // the weapon needs the rail seeker in Track
 }  // namespace refusal
 
 // The refusal code as a word, for logs and cues.
@@ -47,6 +48,37 @@ inline constexpr std::string_view refusal_name(std::uint8_t code) {
         default: return "unknown";
     }
 }
+
+// The pre-launch (rail) seeker state (W10b P4): one per jet, the selected
+// station's — the plan puts it with the stores control ("pre-launch seeker
+// state lives in StoresControl"), but as a derived runtime cache, not saved
+// fields: F16Vehicle recomputes it every step and at every release from the
+// jet's state and the jet's Designation, so a snapshot carries nothing here,
+// the state hash does not see it and StoresControl::kVersion stays 1. It is
+// not an ECS component; F16Vehicle holds one and Flight::view() copies the
+// three display fields into JetView.
+//
+// Alive when its station is selected and armed and the station's weapon
+// carries a seeker that must see its target before launch (not None, not
+// RadarActive — the release rule's lock_before_launch discriminator). When
+// alive, the head's axis (axis) is slaved to the designated target while it
+// is within the weapon's max_off_boresight of the jet's boresight, and stays
+// on boresight otherwise; locked is the Track the release rule asks for: the
+// designated target's infrared signal (sensors::ir_signal, the jet as the
+// sensor) strictly above the threshold the ground behind it sets
+// (sensors::ir_threshold) — the same lockability test the in-flight seeker
+// runs, without the in-flight state machine (a stable carrier, a designated
+// target and no flight time leave centroid, sun, Memory and re-acquisition
+// nothing to do). signal and threshold are what the cockpit tone and symbol
+// read; threshold is the weapon's plain sensitivity until a source has a
+// signal, as the in-flight evaluation reports it.
+struct RailSeeker {
+    bool alive = false;   // the station is selected, armed and carries such a weapon
+    bool locked = false;  // Track: the designated target is lockable now
+    sim::Vec3 axis{};     // where the head points, ECEF unit: boresight or the designation
+    double signal = 0.0;
+    double threshold = 0.0;
+};
 
 // Release interlocks. Placeholders: the weapon data has no launch limits yet
 // (W10b brings the pre-launch seeker, W18 tunes).
