@@ -85,11 +85,12 @@ VIPER_TEST("reason: slow and the raw ends come before the heuristics (W4)") {
     CHECK(derive_reason(steps) == "steps");
 }
 
-VIPER_TEST("reason: the debug component refines a lost-target end into fov or masked") {
+VIPER_TEST("reason: the debug component refines a lost-target end into fov, masked or sun") {
     // W08 P4: a lost-target end is refined by the seeker's recorded loss
     // cause when the debug component is present. kFov reads as fov, kMasked
-    // as masked; kSignal refines nothing (it does not say which weakness lost
-    // the lock — naming one would be a guess), and kNone leaves the raw name.
+    // as masked, and (W10b P6) kSun as sun; kSignal refines nothing (it does
+    // not say which weakness lost the lock — naming one would be a guess),
+    // and kNone leaves the raw name.
     ReasonInput fov = closed_fast_miss(er::kLostTarget);
     fov.debug.present = true;
     fov.debug.lock_loss_cause = lc::kFov;
@@ -99,6 +100,13 @@ VIPER_TEST("reason: the debug component refines a lost-target end into fov or ma
     masked.debug.present = true;
     masked.debug.lock_loss_cause = lc::kMasked;
     CHECK(derive_reason(masked) == "masked");
+
+    // W10b P6: the sun's pull dragged the head off the target — the kSun
+    // cause now reads as sun instead of the raw lost_target.
+    ReasonInput sun = closed_fast_miss(er::kLostTarget);
+    sun.debug.present = true;
+    sun.debug.lock_loss_cause = lc::kSun;
+    CHECK(derive_reason(sun) == "sun");
 
     // kSignal: the lock was lost to something, but the seeker does not say
     // which weakness — the raw name stands, not a guessed refinement.
