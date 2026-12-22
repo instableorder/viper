@@ -611,7 +611,7 @@ void F16Vehicle::update_rail_seeker(const sim::World& world) {
             rs.axis = best_dir;
             rs.signal = best_signal;
             rs.threshold = best_threshold;
-            rs.locked = best_signal > best_threshold;
+            rs.locked = true;  // only lockable candidates became best
         }
     }
     rail_seeker_ = rs;

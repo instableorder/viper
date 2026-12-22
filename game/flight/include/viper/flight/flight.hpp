@@ -312,10 +312,11 @@ public:
     [[nodiscard]] JetView view(const sim::World& world) const;
     [[nodiscard]] std::vector<sim::EntityPose> entities(const sim::World& world) const;
     [[nodiscard]] const fm::F16& jet() const noexcept;
-    // The jet's vehicle: the rail-seeker cache (W10b P4) lives on it, beyond
-    // the three display fields JetView carries — its target and axis, which
-    // the release hands the round (W10b P4b) and tests read here.
-    [[nodiscard]] const F16Vehicle& f16() const noexcept { return *f16_; }
+    // The rail-seeker cache (W10b P4) lives on the jet's vehicle, beyond the
+    // three display fields JetView carries — its target and axis, which the
+    // release hands the round (W10b P4b) and tests read here. A narrow
+    // forwarder, not the whole vehicle.
+    [[nodiscard]] const RailSeeker& rail_seeker() const noexcept;
 
     // Connect the jet's stores to the weapons (W06): each store's `weapon`
     // text is resolved with library.find, and a release spawns the munition

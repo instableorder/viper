@@ -691,7 +691,7 @@ VIPER_TEST("stores: the rail seeker self-acquires with no designation, strongest
     r.run_systems();
     CHECK(r.view().seeker_locked);
     CHECK(r.view().seeker_signal > r.view().seeker_threshold);
-    const fl::RailSeeker& rs = r.session.flight.f16().rail_seeker();
+    const fl::RailSeeker& rs = r.session.flight.rail_seeker();
     CHECK(rs.target == r.world.ecs().sim_id(strong));
     CHECK(rs.target != r.world.ecs().sim_id(weak));
     // The head points at the pick: dead ahead, the nose direction (the
@@ -742,14 +742,14 @@ VIPER_TEST("stores: a designation inside the cone keeps priority over the scan")
     r.run_systems();
     CHECK(r.view().seeker_locked);
     CHECK(r.view().seeker_signal > r.view().seeker_threshold);
-    CHECK(r.session.flight.f16().rail_seeker().target == r.world.ecs().sim_id(weak));
+    CHECK(r.session.flight.rail_seeker().target == r.world.ecs().sim_id(weak));
     // Drop the designation: the same world now self-acquires, and the pick is
     // the stronger target — the priority above was the designation's, not a
     // coincidence of strength.
     d->kind = world::designation::kNone;
     r.run_systems();
     CHECK(r.view().seeker_locked);
-    CHECK(r.session.flight.f16().rail_seeker().target == r.world.ecs().sim_id(strong));
+    CHECK(r.session.flight.rail_seeker().target == r.world.ecs().sim_id(strong));
 }
 
 // W10b P4b (review 163 m5): the priority is the designation's, lockable or
@@ -783,7 +783,7 @@ VIPER_TEST("stores: an in-cone designation that cannot lock still owns the head 
     r.run_systems();
     CHECK(!r.view().seeker_locked);  // the cold designation does not lock...
     CHECK(r.view().seeker_signal < r.view().seeker_threshold);
-    const fl::RailSeeker& rs = r.session.flight.f16().rail_seeker();
+    const fl::RailSeeker& rs = r.session.flight.rail_seeker();
     CHECK(rs.target == r.world.ecs().sim_id(cold));  // ...but the head stays on it
     CHECK(sim::norm(rs.axis - nose) < 0.01);         // pointing at it, dead ahead
     // The same world with the designation dropped: the scan runs now and
@@ -793,7 +793,7 @@ VIPER_TEST("stores: an in-cone designation that cannot lock still owns the head 
     d->kind = world::designation::kNone;
     r.run_systems();
     CHECK(r.view().seeker_locked);
-    CHECK(r.session.flight.f16().rail_seeker().target == r.world.ecs().sim_id(hot));
+    CHECK(r.session.flight.rail_seeker().target == r.world.ecs().sim_id(hot));
 }
 
 VIPER_TEST("stores: an out-of-cone designation falls back to boresight self-acquisition") {
@@ -825,9 +825,9 @@ VIPER_TEST("stores: an out-of-cone designation falls back to boresight self-acqu
     r.run_systems();
     CHECK(r.view().seeker_locked);
     CHECK(r.view().seeker_signal > r.view().seeker_threshold);
-    CHECK(r.session.flight.f16().rail_seeker().target == r.world.ecs().sim_id(in));
+    CHECK(r.session.flight.rail_seeker().target == r.world.ecs().sim_id(in));
     // And the head points at the in-cone pick, not at the designation.
-    CHECK(sim::norm(r.session.flight.f16().rail_seeker().axis - nose) < 0.01);
+    CHECK(sim::norm(r.session.flight.rail_seeker().axis - nose) < 0.01);
 }
 
 VIPER_TEST("stores: the scan applies the category filter — a designated Ground falls through, an Air target locks") {
@@ -862,7 +862,7 @@ VIPER_TEST("stores: the scan applies the category filter — a designated Ground
     r.run_systems();
     CHECK(r.view().seeker_locked);
     CHECK(r.view().seeker_signal > r.view().seeker_threshold);
-    CHECK(r.session.flight.f16().rail_seeker().target == r.world.ecs().sim_id(air));
+    CHECK(r.session.flight.rail_seeker().target == r.world.ecs().sim_id(air));
 }
 
 // W10b P4b (review 163 m6): the scan's lockability gates need negative tests

@@ -196,6 +196,10 @@ const fm::F16& Flight::jet() const noexcept {
     return f16_->jet();
 }
 
+const RailSeeker& Flight::rail_seeker() const noexcept {
+    return f16_->rail_seeker();
+}
+
 void Flight::update_wind(const sim::World& world) {
     constexpr double kRad = 0.017453292519943295;
     const sim::Tunables& t = world.tunables();
