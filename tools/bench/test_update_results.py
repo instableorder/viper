@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Tests for update_results.py. Run: python3 -I tools/bench/test_update_results.py"""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import update_results as ur  # noqa: E402
+
+README = f"intro\n\n{ur.BEGIN}\n{ur.END}\n\nafter\n"
+
+
+def row(commit="abc1234", camera="final-03l", p50=1.5, **extra):
+    r = {
+        "schema": 1, "commit": commit, "gpu": "Test | GPU", "driver": "1.2", "theatre": "nellis-test",
+        "mode": "flat", "validation": False,
+        "camera": {"name": camera, "air": "1,2,3,4,5", "confirmed": False},
+        "resolution": {"width": 2560, "height": 1440, "views": 1, "msaa": 4, "render_scale": 1.0},
+        "fixed": {}, "run": {"settle_frames": 30, "warmup_frames": 120, "frames": 600},
+        "total": {"median_ms": p50, "p95_ms": 2.0},
+        "passes": [{"name": "terrain", "median_ms": p50, "p95_ms": 2.0, "draws": 3, "triangles": 5000,
+                    "dispatch_groups": 0}],
+        "terrain": {"drawn": 10, "resident": 20, "pending": 0},
+        "validation_messages": {"warnings": 0, "errors": 0},
+    }
+    r.update(extra)
+    return r
+
+
+class UpdateResults(unittest.TestCase):
+    def test_line_states_the_identity_columns(self):
+        line = ur.table_line(row())
+        for part in ("abc1234", "Test \\| GPU", "nellis-test", "final-03l (unconfirmed)", "2560x1440", "4x",
+                     "1.500 / 2.000", "terrain 1.500 / 2.000", "3 draws, 5k tris"):
+            self.assertIn(part, line)
+
+    def test_same_key_replaces_other_keys_append(self):
+        out = ur.merge(README, [row(p50=1.5), row(commit="def5678"), row(camera="overhead")])
+        self.assertEqual(out.count("\n| abc1234"), 2)
+        out = ur.merge(out, [row(p50=9.0)])  # re-run of the same commit and camera
+        self.assertEqual(out.count("\n| abc1234"), 2)
+        replaced = [ln for ln in out.splitlines() if ln.startswith("| abc1234") and "final-03l" in ln]
+        self.assertEqual(len(replaced), 1)
+        self.assertIn("9.000 / 2.000", replaced[0])
+        self.assertTrue(out.startswith("intro\n") and out.endswith("after\n"))
+
+    def test_vr_row_states_rate_and_late_frames(self):
+        line = ur.table_line(row(mode="vr", vr={"target_hz": 75.0, "runtime_period_ms": 13.33, "frames": 600,
+                                               "late_frames": 2, "missed_periods": 3}))
+        self.assertIn("vr 75 Hz", line)
+        self.assertIn("2 late of 600 frames", line)
+
+    def test_markers_are_required(self):
+        with self.assertRaises(ValueError):
+            ur.merge("nothing", [row()])
+
+
+if __name__ == "__main__":
+    unittest.main()

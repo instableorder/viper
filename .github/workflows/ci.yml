@@ -49,6 +49,8 @@ jobs:
         run: python3 tools/fm_stores/store_drag.py data/fm --check
       - name: Model validator tests
         run: python3 -I tools/art/test_check_model.py
+      - name: Bench results table tests
+        run: python3 -I tools/bench/test_update_results.py
       - name: Committed models pass the validator
         run: |
           shopt -s globstar nullglob
@@ -152,6 +154,21 @@ jobs:
           for s in runway air; do
             build/${{ matrix.preset }}/tests/viper_image_diff $shots/$s.png tests/render/golden/$s.png
           done
+      - name: Bench smoke run (lavapipe, validation on, test theatre)
+        if: matrix.preset == 'ci-linux-clang'
+        run: |
+          # The harness end to end on the committed test theatre (generated
+          # data, no OSM): the numbers mean nothing here, the run must
+          # complete, write a row and raise no validation message (exit 3).
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+          rows=build/${{ matrix.preset }}/bench-smoke.jsonl
+          rm -f $rows
+          xvfb-run -a -s "-screen 0 1920x1080x24" build/${{ matrix.preset }}/apps/viper \
+            --validation --video-driver x11 --log-dir build/${{ matrix.preset }}/logs \
+            --render-scale 0.25 --msaa 1 --bench 30 --bench-cameras tests/bench/nellis.cameras \
+            --bench-camera final-03l --bench-out $rows --bench-commit ci --bench-theatre nellis-test
+          test -s $rows
+          python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert r["run"]["frames"]==30 and r["passes"], r' $rows
       - name: VR smoke test (OpenXR, Monado's simulated headset and null compositor)
         if: matrix.preset == 'ci-linux-clang'
         run: |
