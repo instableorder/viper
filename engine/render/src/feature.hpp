@@ -108,6 +108,10 @@ public:
                             std::vector<BufferAccess>& /*buffers*/) {}
     // 3b. Its draws in the view's scene pass (recorded inside the pass).
     virtual void draw_scene(PassContext& /*pass*/, const ViewContext& /*view*/) const {}
+    // 3b'. Its blended draws in the same scene pass, after every feature's draw_scene: depth
+    // writes are off for these, so anything drawn after them (sky, a far-plane scene) would
+    // overwrite them wherever the depth test passes. Features draw in list order here too.
+    virtual void draw_blended(PassContext& /*pass*/, const ViewContext& /*view*/) const {}
     // 3c. Passes on the view's resolved scene target, before tonemapping.
     virtual void add_resolved_passes(ResolvedContext& /*resolved*/) {}
     // 3d. Passes on the view's output, after tonemapping.

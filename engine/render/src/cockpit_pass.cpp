@@ -126,6 +126,14 @@ void CockpitPass::draw_scene(PassContext& pass, const ViewContext& view) const {
     for (const Screen& sc : screens_) {
         draw(pass, view.frame_set, p->opaque, sc.first, 6, sc.push);
     }
+}
+
+void CockpitPass::draw_blended(PassContext& pass, const ViewContext& view) const {
+    const Pipes* p = pipes_.find(view.target.format);
+    if (!visible_ || p == nullptr) {
+        return;
+    }
+    const gpu::CockpitPush none{-1, 0.0F, 0.0F, 0.0F};
     draw(pass, view.frame_set, p->glass,
          screens_first_ + 6 * static_cast<std::uint32_t>(screens_.size()), glass_count_, none);
 }

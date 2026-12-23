@@ -49,8 +49,9 @@ Code layout: `renderer.cpp` owns the frames in flight, the views (target,
 uniforms, frame sets) and puts the passes in order. Terrain, atmosphere,
 cockpit and HUD implement one interface (`src/feature.hpp`, R2): `extract`
 (copy what they need from the scene, cull per view), `prepare` (once per
-frame, within a CPU time and upload budget), `scene_uses` and `draw_scene`
-(inside each view's scene pass), `add_resolved_passes` (after the resolve,
+frame, within a CPU time and upload budget), `scene_uses`, `draw_scene` and
+`draw_blended` (inside each view's scene pass; every feature's blended draws
+come after all opaque ones), `add_resolved_passes` (after the resolve,
 before tonemapping, on the scene colour and the resolved depth) and
 `add_output_passes` (after tonemapping, on the window or an eye). Each feature has a bit (`features::kTerrain`, ...)
 that views select. Modules in `src/` own their GPU resources, pipelines and

@@ -960,6 +960,9 @@ void Renderer::add_view_passes(ViewState& v, FeatureMask mask, std::string_view 
             for (const Feature* f : active) {
                 f->draw_scene(c, vc);
             }
+            for (const Feature* f : active) {
+                f->draw_blended(c, vc);
+            }
             vkCmdEndRendering(c.cmd);
         });
     if (msaa) {
