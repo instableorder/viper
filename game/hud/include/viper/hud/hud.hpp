@@ -40,10 +40,12 @@ struct Input {
     bool seeker_locked = false;
     // The radar's lock picture (crude-fight slice, row 21): the target's
     // ECEF position while the FCR holds a Track (the jet's Designation,
-    // JetView::has_target), and the shoot cue — master arm, a weapon on the
-    // selected station and a lock. has_target false: no target symbols at
-    // all. The shoot cue is its own annunciator and does not need the
-    // target in the field (an IR lock alone can raise it).
+    // JetView::has_target), and the shoot cue — the shot valid per the
+    // release rule (JetView::shoot_cue, F16Vehicle::shot_ready): master arm,
+    // a weapon on the selected station and the weapon's own lock. has_target
+    // false: no target symbols at all. The shoot cue is its own annunciator
+    // and does not need the target in the field (an IR lock alone can raise
+    // it).
     bool has_target = false;
     sim::Vec3 target_ecef{};
     bool shoot_cue = false;

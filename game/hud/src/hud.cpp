@@ -301,9 +301,10 @@ Frame build(const Input& in, const Field& field) {
     }
 
     // --- shoot cue (crude-fight slice, row 21): upper right, above the LOCK cue ---
-    // Boxed while the shot is valid (JetView::shoot_cue: master arm, a
-    // weapon on the selected station and a lock — the radar's Track or the
-    // rail seeker). An annunciator like the LOCK cue: it needs no target
+    // Boxed while the shot is valid (JetView::shoot_cue: the release rule's
+    // own gates — master arm, a weapon on the selected station, and the
+    // weapon's own lock: the radar's Track or the rail seeker). An
+    // annunciator like the LOCK cue: it needs no target
     // angle, so it shows with an IR lock and no radar target too.
     if (in.shoot_cue) {
         const std::string cue{"SHOOT"};

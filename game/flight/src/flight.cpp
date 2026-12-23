@@ -281,10 +281,11 @@ JetView Flight::view(const sim::World& world) const {
                 v.target_ecef = des.point_ecef;
             }
         });
-    const bool armed = v.master_arm && v.selected_station < fm::kStations &&
-                       (v.stores[v.selected_station] == fm::Store::kKestrel ||
-                        v.stores[v.selected_station] == fm::Store::kMerlin);
-    v.shoot_cue = armed && (v.seeker_locked || v.has_target);
+    // The SHOOT cue asks the same question the pickle button does (review
+    // 189 M1): F16Vehicle::shot_ready mirrors release()'s gates, per weapon
+    // — a store list hard-coded here would copy the mapping and go stale
+    // with a third weapon.
+    v.shoot_cue = f16_->shot_ready(world);
     return v;
 }
 

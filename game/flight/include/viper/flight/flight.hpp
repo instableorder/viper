@@ -259,9 +259,12 @@ struct JetView {
     bool seeker_locked = false;
     // The cockpit's target picture: the jet's Designation Track (the radar's
     // lock), as the radar's filtered position in ECEF. has_target false: no
-    // target symbols. shoot_cue: master arm, a weapon on the selected station
-    // and a lock (this Track or the rail seeker). The position blends in lerp
-    // when both ticks hold a target; the flags snap to the newer tick.
+    // target symbols. shoot_cue: the shot is valid — F16Vehicle::shot_ready,
+    // mirroring release()'s gates: master arm, a weapon on the selected
+    // station, off the ground, inside the launch load factor window, and the
+    // weapon's own lock (the rail seeker for an infrared weapon, this Track
+    // for the rest). The position blends in lerp when both ticks hold a
+    // target; the flags snap to the newer tick.
     bool has_target = false;
     sim::Vec3 target_ecef{};
     bool shoot_cue = false;
