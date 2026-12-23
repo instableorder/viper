@@ -19,7 +19,6 @@ Stdlib only.
 from __future__ import annotations
 
 import struct
-import sys
 from dataclasses import dataclass, field
 
 MAGIC = b"VSCENE01"
@@ -128,8 +127,3 @@ def read_scene(data: bytes) -> Scene:
     v = struct.unpack_from(f"<{4 * nt}f", data, off)
     s.trees = list(zip(v[0::4], v[1::4], v[2::4], v[3::4]))
     return s
-
-
-if sys.byteorder != "little":  # pragma: no cover
-    # struct's "<" is explicit everywhere above; nothing relies on the host order.
-    pass

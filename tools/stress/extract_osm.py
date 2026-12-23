@@ -169,7 +169,7 @@ def main(argv: list[str]) -> int:
     print(f"  {feats.nodes_kept} of {feats.nodes_seen} nodes in the box, {feats.ways_seen} ways, "
           f"{feats.relations_ignored} relations not read, {feats.buildings_skipped} footprints unusable")
     print(f"  extract {path.name} sha256 {digest}")
-    print(f"  wrote {out} ({len(data) / 1e6:.1f} MB), FNV-1a 64 {scenefile.fnv1a64(data[:-8]):016x}")
+    print(f"  wrote {out} ({len(data) / 1e6:.1f} MB), FNV-1a 64 {int.from_bytes(data[-8:], 'little'):016x}")
     print("  derived from OpenStreetMap (c) OpenStreetMap contributors, ODbL: keep it local")
     return 0
 

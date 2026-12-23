@@ -1,12 +1,14 @@
 """Tree scatter for the stress scene: seeded, deterministic, exclusions from
 OpenStreetMap geometry, density from the theatre's surface classes.
 
-Same seed and same inputs give the same trees, byte for byte, on every
-platform: the generator is PCG32 (the same algorithm as viper::core::Pcg32,
-implemented here so nothing depends on Python's `random`), the cells are
-visited in row-major order, and a cell's random numbers are always drawn
-whether or not the tree is then excluded, so changing the exclusions moves
-only the trees they touch. Stdlib only.
+Same seed and same inputs give the same trees, byte for byte: the generator
+is PCG32 (the same algorithm as viper::core::Pcg32, implemented here so
+nothing depends on Python's `random`), the cells are visited in row-major
+order, and a cell's random numbers are always drawn whether or not the tree
+is then excluded, so changing the exclusions moves only the trees they
+touch. Stdlib only. Distances use math.hypot, whose rounding changed between
+CPython versions, so a tree sitting exactly on a keep-out boundary can shift
+across Python versions; within one version the output is identical.
 """
 from __future__ import annotations
 
