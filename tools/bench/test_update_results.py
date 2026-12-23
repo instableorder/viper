@@ -44,6 +44,17 @@ class UpdateResults(unittest.TestCase):
         self.assertIn("9.000 / 2.000", replaced[0])
         self.assertTrue(out.startswith("intro\n") and out.endswith("after\n"))
 
+    def test_scale_is_part_of_the_key(self):
+        half = {"width": 2560, "height": 1440, "views": 1, "msaa": 4, "render_scale": 0.5}
+        out = ur.merge(README, [row(), row(resolution=half)])
+        lines = [ln for ln in out.splitlines() if ln.startswith("| abc1234")]
+        self.assertEqual(len(lines), 2)
+
+    def test_busy_frames_show_in_counts(self):
+        run = {"settle_frames": 30, "warmup_frames": 120, "frames": 600, "busy_frames": 5}
+        self.assertIn("5 busy frames", ur.table_line(row(run=run)))
+        self.assertNotIn("busy frames", ur.table_line(row()))
+
     def test_vr_row_states_rate_and_late_frames(self):
         line = ur.table_line(row(mode="vr", vr={"target_hz": 75.0, "runtime_period_ms": 13.33, "frames": 600,
                                                "late_frames": 2, "missed_periods": 3}))
