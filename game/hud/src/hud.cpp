@@ -274,6 +274,46 @@ Frame build(const Input& in, const Field& field) {
         text(L, {az1 - 0.2, 2.0 - kTextHeight * 0.5}, lock, kTextHeight, 1.0);
     }
 
+    // --- air-to-air target picture (crude-fight slice, row 21) -------------------------------
+    // The FCR's Track (JetView::has_target: the Designation's filtered
+    // point): a fixed target box at the target's HUD angle with the slant
+    // range in NM below it, and a small reticle basket on the target — a
+    // steer-onto cue, no lead-compute sight. The HUD is a front field: a
+    // target behind the pilot paints nothing, and the range readout stays 0.
+    if (in.has_target) {
+        const sim::Vec3 offset = in.target_ecef - in.ecef;
+        const sim::Vec3 target_body = sim::rotate(to_body, offset);
+        if (target_body.x > 0.0) {
+            const Point t = angles(target_body);
+            const double range_nm = sim::to_nautical_miles(sim::Length{sim::norm(offset)});
+            r.target_range_nm = static_cast<double>(std::lround(range_nm * 10.0)) / 10.0;
+            constexpr double kBoxHalf = 1.0;   // deg, the target box's half size
+            constexpr double kBasketR = 0.45;  // deg, the reticle basket's radius
+            box(L, t.az - kBoxHalf, t.el - kBoxHalf, t.az + kBoxHalf, t.el + kBoxHalf);
+            circle(L, t, kBasketR, 12);
+            // The basket's centre dot: a small cross.
+            line(L, t.az - 0.12, t.el, t.az + 0.12, t.el);
+            line(L, t.az, t.el - 0.12, t.az, t.el + 0.12);
+            // The slant range, NM, under the box.
+            text(L, {t.az, t.el - kBoxHalf - 0.25 - kTextHeight},
+                 std::format("{:.1f}", r.target_range_nm), kTextHeight, 0.5);
+        }
+    }
+
+    // --- shoot cue (crude-fight slice, row 21): upper right, above the LOCK cue ---
+    // Boxed while the shot is valid (JetView::shoot_cue: master arm, a
+    // weapon on the selected station and a lock — the radar's Track or the
+    // rail seeker). An annunciator like the LOCK cue: it needs no target
+    // angle, so it shows with an IR lock and no radar target too.
+    if (in.shoot_cue) {
+        const std::string cue{"SHOOT"};
+        const double w = text_width(cue, kTextHeight) + 0.4;
+        const double az1 = field.az_max - 0.8;
+        const double el = 3.4;
+        box(L, az1 - w, el - 0.6, az1, el + 0.6);
+        text(L, {az1 - 0.2, el - kTextHeight * 0.5}, cue, kTextHeight, 1.0);
+    }
+
     // --- gear down: AoA bracket left of the FPM --------------------------------------------
     // Fixed in body elevation: the FPM sits at -alpha, so it is centred in the
     // bracket at 13 deg AoA, at the top at 11 (fast) and the bottom at 15 (slow).

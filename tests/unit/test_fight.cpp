@@ -191,6 +191,94 @@ VIPER_TEST("fight: the radar lock slaved the KESTREL rail seeker to the bandit")
     CHECK(after.signal == 0.0);
 }
 
+// Row 21's data path: the view carries the radar's lock as the cockpit's
+// target picture — the Designation's filtered point as target_ecef — and the
+// shoot cue once master arm, a weapon station and a lock agree. The radar
+// lock is a lock on its own: the cue rises with no IR lock (15 nm is far
+// beyond the KESTREL's IR range).
+VIPER_TEST("flight: the view carries the radar lock as the target picture") {
+    std::array<fm::Store, fm::kStations> loadout{};
+    loadout[1] = fm::Store::kKestrel;  // station 2, as the stores tests
+    FightWorld f(true, seam_setup(), loadout);
+    const fl::JetView cold = f.flight->view(*f.world);
+    CHECK(!cold.has_target);
+    CHECK(!cold.shoot_cue);
+    CHECK(lock_bandit(f));
+    if (f.radar().mode != av::RadarMode::Track) {
+        return;
+    }
+    const fl::JetView tracked = f.flight->view(*f.world);
+    CHECK(tracked.has_target);
+    // The picture is the Designation's point, and the Designation is the
+    // bandit (within the track's measurement noise and carry-forward).
+    world::Designation* des = nullptr;
+    f.world->ecs().each<fl::StoresControl, world::Designation>(
+        [&](sim::Entity, fl::StoresControl&, world::Designation& d) { des = &d; });
+    CHECK(des != nullptr);
+    if (des == nullptr) {
+        return;
+    }
+    CHECK(tracked.target_ecef == des->point_ecef);
+    const std::vector<sim::VehicleState> b = bandits(f);
+    CHECK(b.size() == 1);
+    if (b.size() == 1) {
+        CHECK(sim::norm(tracked.target_ecef - b[0].ecef) < 500.0);
+    }
+    // A lock alone is not a shot: safe, no station selected.
+    CHECK(!tracked.shoot_cue);
+    // Armed with the KESTREL station: the cue.
+    CHECK(f.world->submit({f.world->tick(), fl::command::kMasterArm, 0, 1.0}));
+    CHECK(f.world->submit({f.world->tick(), fl::command::kSelectStation, 1, 0.0}));
+    f.run(0.1);
+    CHECK(f.flight->view(*f.world).shoot_cue);
+    // TMS down: the lock is over — no target, no cue.
+    CHECK(f.world->submit(
+        {f.world->tick(), av::command::kRadar, av::radar_setting::kBreakLock, 0.0}));
+    f.run(0.1);
+    const fl::JetView dark = f.flight->view(*f.world);
+    CHECK(!dark.has_target);
+    CHECK(!dark.shoot_cue);
+}
+
+// The view's target picture blends in JetView::lerp: the position interpolates
+// when both ticks hold a target, and the has_target and shoot_cue flags snap
+// to the newer tick (b), like the stores. Deterministic: no blend across a
+// lock edge, and the same inputs give the same result.
+VIPER_TEST("flight: JetView::lerp blends the target position and snaps the flags") {
+    fl::JetView a;
+    a.has_target = true;
+    a.target_ecef = {0.0, 0.0, 0.0};
+    a.shoot_cue = false;
+    fl::JetView b;
+    b.has_target = true;
+    b.target_ecef = {2000.0, 0.0, 0.0};
+    b.shoot_cue = true;
+    // Both ticks hold a target: the position blends, the flags snap to b.
+    const fl::JetView mid = fl::JetView::lerp(a, b, 0.5);
+    CHECK(mid.has_target);
+    CHECK(mid.shoot_cue);
+    CHECK(mid.target_ecef.x == 1000.0);
+    CHECK(fl::JetView::lerp(a, b, 0.0).target_ecef.x == 0.0);
+    CHECK(fl::JetView::lerp(a, b, 1.0).target_ecef.x == 2000.0);
+    // The newer tick lost the lock: the flags snap to false, the position is
+    // b's (no blend back to a's target).
+    fl::JetView lost;
+    lost.has_target = false;
+    lost.target_ecef = {777.0, 0.0, 0.0};
+    const fl::JetView m2 = fl::JetView::lerp(a, lost, 0.5);
+    CHECK(!m2.has_target);
+    CHECK(!m2.shoot_cue);
+    CHECK(m2.target_ecef.x == 777.0);
+    // The newer tick gained the lock: the flags snap to true, the position is
+    // b's (no blend from a, which held none).
+    fl::JetView gained;
+    gained.has_target = true;
+    gained.target_ecef = {500.0, 0.0, 0.0};
+    const fl::JetView m3 = fl::JetView::lerp(lost, gained, 0.5);
+    CHECK(m3.has_target);
+    CHECK(m3.target_ecef.x == 500.0);
+}
+
 // Review 176 S1: the seam end to end — the real radar's lock, the real
 // LauncherSupportSystem and a launched round. The target is the live bandit:
 // the configuration S1 found broken (support rejected the lock every tick,

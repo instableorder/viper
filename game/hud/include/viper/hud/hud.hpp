@@ -38,6 +38,15 @@ struct Input {
     // carries the lock state, not the head's direction — JetView has no
     // seeker axis — so the cue is an annunciator, not a target symbol.
     bool seeker_locked = false;
+    // The radar's lock picture (crude-fight slice, row 21): the target's
+    // ECEF position while the FCR holds a Track (the jet's Designation,
+    // JetView::has_target), and the shoot cue — master arm, a weapon on the
+    // selected station and a lock. has_target false: no target symbols at
+    // all. The shoot cue is its own annunciator and does not need the
+    // target in the field (an IR lock alone can raise it).
+    bool has_target = false;
+    sim::Vec3 target_ecef{};
+    bool shoot_cue = false;
 };
 
 // The combiner's instantaneous field of view.
@@ -54,6 +63,9 @@ struct Readouts {
     double mach = 0.0;    // 0.01
     double g = 0.0;       // 0.1
     double alpha = 0.0;   // deg, 0.1
+    // The slant range to the tracked target, NM at 0.1; 0: no target
+    // picture (no target, or one behind the pilot, out of the HUD field).
+    double target_range_nm = 0.0;
 };
 
 struct Point {

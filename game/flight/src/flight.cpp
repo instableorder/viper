@@ -160,7 +160,10 @@ JetView JetView::lerp(const JetView& a, const JetView& b, double t) {
     // above; the locked flag snaps to the newer tick (the copy above).
     v.seeker_signal = mix(a.seeker_signal, b.seeker_signal);
     v.seeker_threshold = mix(a.seeker_threshold, b.seeker_threshold);
-    // The stores and the death flag snap to the newer tick (b, copied above).
+    if (a.has_target && b.has_target) {
+        v.target_ecef = a.target_ecef + (b.target_ecef - a.target_ecef) * t;
+    }
+    // The stores, the target flags and the death flag snap to the newer tick (b, copied above).
     return v;  // the Euler angles snap to the newer tick (no wrap-around lerp here)
 }
 
@@ -270,6 +273,18 @@ JetView Flight::view(const sim::World& world) const {
     v.seeker_signal = f16_->rail_seeker().signal;
     v.seeker_threshold = f16_->rail_seeker().threshold;
     v.seeker_locked = f16_->rail_seeker().locked;
+    // The radar's lock, written on the jet while it holds a Track.
+    world.ecs().each<StoresControl, world::Designation>(
+        [&](sim::Entity, const StoresControl&, const world::Designation& des) {
+            if (des.kind == world::designation::kTrack && des.target.valid()) {
+                v.has_target = true;
+                v.target_ecef = des.point_ecef;
+            }
+        });
+    const bool armed = v.master_arm && v.selected_station < fm::kStations &&
+                       (v.stores[v.selected_station] == fm::Store::kKestrel ||
+                        v.stores[v.selected_station] == fm::Store::kMerlin);
+    v.shoot_cue = armed && (v.seeker_locked || v.has_target);
     return v;
 }
 

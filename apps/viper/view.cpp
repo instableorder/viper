@@ -222,6 +222,9 @@ void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene
     in.heading = jet.data.heading;
     in.gear_down = jet.gear > 0.5;
     in.seeker_locked = jet.seeker_locked;
+    in.has_target = jet.has_target;
+    in.target_ecef = jet.target_ecef;
+    in.shoot_cue = jet.shoot_cue;
     const hud::Frame f = hud::build(in);
     scene.hud_field = {f.field.az_min, f.field.az_max, f.field.el_min, f.field.el_max};
     scene.hud.reserve(f.lines.size());
