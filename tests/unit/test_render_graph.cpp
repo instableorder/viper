@@ -142,7 +142,8 @@ VIPER_TEST("render graph: present ends in the present layout") {
     CHECK(b.images[0].dstStageMask == VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT);
 }
 
-VIPER_TEST("render graph: GPU-culled indirect arguments, cleared, written by compute, read, cleared") {
+VIPER_TEST(
+    "render graph: GPU-culled indirect arguments, cleared, written by compute, read, cleared") {
     Buffer cmds = buffer();
     // Frame 1: cleared by a copy, filled by the cull pass, read by the draw.
     (void)derive_barriers({}, std::vector<BufferAccess>{{&cmds, BufferUse::TransferDst}});

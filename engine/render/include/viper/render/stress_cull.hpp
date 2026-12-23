@@ -1,0 +1,59 @@
+// The stress feature's cull, in C++ (DR-56): the reference of what
+// shaders/stress_cull.comp does on the GPU, and what builds its parameters.
+// One cull per frame, against the union of the main view's eye frusta: a
+// sphere is kept if any eye sees it. A distance limit per mesh mode drops what
+// is too far; for instanced meshes (the trees) the instance shrinks to nothing
+// over the last `fade_fraction` of the limit, so the cull never pops one.
+//
+// Everything is in the scene frame (stress_content.hpp), float, with the
+// same arithmetic as the shader so the two agree on every sphere that is not
+// within rounding of a plane.
+#pragma once
+
+#include <viper/render/math.hpp>
+#include <viper/render/stress_content.hpp>
+#include <viper/render/terrain_renderer.hpp>
+
+#include <array>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace viper::render::stress {
+
+inline constexpr std::size_t kMaxEyes = 2;
+inline constexpr std::size_t kPlanesPerEye = 6;  // left, right, up, down, near, (always inside)
+
+struct CullParams {
+    // Eye i's planes at kPlanesPerEye * i: xyz the unit normal pointing into
+    // the frustum, w the offset: inside if dot(n, p) + w >= 0.
+    std::array<float4, kMaxEyes * kPlanesPerEye> planes{};
+    float3 eye;  // the middle of the eyes
+    std::uint32_t eyes = 0;
+    std::array<float, 2> max_distance{};  // by MeshMode; 0: no limit
+    float fade_fraction = 0.2F;
+};
+
+// Planes for the main view's cameras (one, or both eyes), in the scene frame.
+// `max_distance` by MeshMode, metres, 0 for none.
+[[nodiscard]] CullParams make_cull_params(std::span<const CullView> eyes, const SceneFrame& frame,
+                                          std::array<float, 2> max_distance, float fade_fraction);
+
+// Inside or touching any eye's frustum.
+[[nodiscard]] bool in_frusta(const CullParams& params, const Sphere& s) noexcept;
+// Past the mode's distance limit (by the sphere's centre).
+[[nodiscard]] bool too_far(const CullParams& params, MeshMode mode, const Sphere& s) noexcept;
+// What the cull keeps.
+[[nodiscard]] bool visible(const CullParams& params, MeshMode mode, const Sphere& s) noexcept;
+// Scale factor of an instance near its mode's distance limit: 1 up to
+// (1 - fade_fraction) of it, falling to 0 at the limit. Always 1 without a limit.
+[[nodiscard]] float distance_fade(const CullParams& params, MeshMode mode,
+                                  const Sphere& s) noexcept;
+
+struct CullResult {
+    std::vector<std::uint32_t> unique;     // instance indices, in instance order
+    std::vector<std::uint32_t> instanced;  // the same, for Instanced meshes
+};
+[[nodiscard]] CullResult cull_reference(const StressContent& content, const CullParams& params);
+
+}  // namespace viper::render::stress

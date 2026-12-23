@@ -18,6 +18,9 @@ add_library(viper_render STATIC
   src/rml_pass.cpp
   src/screenshot.cpp
   src/stb.cpp
+  src/stress_content.cpp
+  src/stress_cull.cpp
+  src/stress_scene.cpp
   src/terrain_pass.cpp
   src/terrain_lod.cpp
   src/terrain_materials.cpp
