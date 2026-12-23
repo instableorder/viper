@@ -671,12 +671,17 @@ std::vector<EyeImage> Session::acquire() {
                      "xrAcquireSwapchainImage")) {
             break;
         }
-        e.acquired = index;
         auto wi = make<XrSwapchainImageWaitInfo>(XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO);
-        wi.timeout = 100'000'000;  // 100 ms: the runtime should hand it over far sooner
+        // Indefinite: a timeout returns XR_TIMEOUT_EXPIRED (+1), which passes
+        // the XR_FAILED (< 0) check and would draw into an image the runtime
+        // may still be showing. Only mark the eye acquired once the wait
+        // succeeds; on failure release the image we just took and stop.
+        wi.timeout = XR_INFINITE_DURATION;
         if (!s.check(api.xrWaitSwapchainImage(e.swapchain, &wi), "xrWaitSwapchainImage")) {
+            api.xrReleaseSwapchainImage(e.swapchain, nullptr);
             break;
         }
+        e.acquired = index;
         out.push_back({e.images[index], e.views[index], s.format, s.extent});
     }
     if (out.size() != 2) {
