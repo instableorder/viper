@@ -77,9 +77,15 @@ class UpdateResults(unittest.TestCase):
         self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 3)
 
     def test_terrain_density_other_than_the_default_is_its_own_line(self):
-        def terrain(lod):
-            return {"drawn": 10, "resident": 20, "pending": 0, "lod_pixels": lod}
+        def terrain(lod, cells=None):
+            t = {"drawn": 10, "resident": 20, "pending": 0, "lod_pixels": lod}
+            if cells is not None:
+                t["range_cells"] = cells
+            return t
 
+        # The requested value saturates at kMinCells: state what was drawn.
+        self.assertIn("flat, terrain lod 6 px (320 cells)",
+                      ur.table_line(row(terrain=terrain(6.0, 320.0))))
         self.assertIn("flat, terrain lod 6 px", ur.table_line(row(terrain=terrain(6.0))))
         self.assertEqual(ur.table_line(row(terrain=terrain(3.0))), ur.table_line(row()))
         out = ur.merge(README, [row(), row(terrain=terrain(6.0)), row(terrain=terrain(1.5))])
@@ -87,8 +93,13 @@ class UpdateResults(unittest.TestCase):
 
     def test_sweep_row_names_both_ends_and_never_replaces_the_static_line(self):
         sweep = {"from": {"name": "final-03l"}, "to": {"name": "overhead"}, "frames": 600}
-        self.assertIn("sweep final-03l -> overhead (unconfirmed)", ur.table_line(row(sweep=sweep)))
+        self.assertIn("sweep final-03l -> overhead (600 frames) (unconfirmed)",
+                      ur.table_line(row(sweep=sweep)))
         out = ur.merge(README, [row(), row(sweep=sweep)])
+        self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 2)
+        # The frame count sets the camera's distance per frame: a longer
+        # sweep over the same pair is a different workload, not a re-run.
+        out = ur.merge(README, [row(sweep=sweep), row(sweep={**sweep, "frames": 6000})])
         self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 2)
 
     def test_clouds_row_states_its_knobs_and_each_setting_is_its_own_line(self):

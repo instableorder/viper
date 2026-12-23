@@ -68,13 +68,32 @@ the same GPU and driver; every row says which.
   frames, sim paused. It draws with the free camera: level, no cockpit or HUD, so
   its costs do not compare with a static row of the same camera. Terrain loads
   while it moves, so `busy_frames` is expected to be non-zero here. The row
-  carries a `sweep` object and the table's Camera cell says `sweep FROM -> TO`.
+  carries a `sweep` object and the table's Camera cell says `sweep FROM -> TO
+  (N frames)`.
+  **Frame pacing, not wall time:** the camera moves a fixed distance per
+  *frame* while terrain loads in real time, so a faster build also moves the
+  camera faster and loads fewer nodes per frame — sweep rows from two commits
+  are not like-for-like medians. Choose the frame count from the speed you
+  want: `frames = distance / speed * fps` (32 km at 250 m/s and 75 fps is
+  about 9,500 frames; a short camera pair around the stutter point is
+  cheaper). Sweeps are for finding which pass or counter spikes, not for
+  commit-to-commit medians. A sweep row's draw, triangle and terrain counts
+  describe its end only (the last sampled frame); use the series for the
+  rest of the path.
+  Density runs: the knob saturates at `kMinCells` (320 cells), so at
+  1600x900 every value from about 2 px up draws the same mesh and at
+  2560x1440 the floor is about 3.2 px — compare 1 / 1.5 / 3, not 6 or 12,
+  and check `range_cells` in the row. Density 1 at a large resolution can
+  exceed the terrain slot count and exit 7; try 1.5 first.
 - **Per-frame series:** `--bench-series FILE` writes one JSON line per sampled
   frame (file replaced on each run): `frame` (index within sampling), `span_ms`,
   `passes` (name and raw ms), `uploaded_this_frame`, `shadow_updates` (terrain)
   and, with a stress scene, `unique_visible`. All values of a line are of one
   drawn frame, which is two frames older than `frame` says (the GPU times are
   read that late): line `i` of a sweep shows the camera of frame `i - 2`.
+  In VR a frame with no eyes is skipped by the bench, so after a skip the
+  next two lines pair with a different camera frame (times and counters
+  still match each other).
 
 ## Running it
 

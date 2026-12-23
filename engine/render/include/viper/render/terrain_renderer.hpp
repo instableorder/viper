@@ -89,7 +89,8 @@ struct TerrainOptions {
     std::filesystem::path theatre;
     std::uint32_t slots = 2048;  // resident nodes (GPU memory: about 300 KB each with BC7)
     std::uint32_t workers = 2;   // loading threads
-    double lod_pixels = 3.0;     // a mesh cell spans at most this many pixels (terrain_lod.hpp)
+    double lod_pixels = 3.0;     // a mesh cell spans at most this many pixels (terrain_lod.hpp);
+                                 // overwritten from RenderSettings each update (terrain_pass.cpp)
     std::uint32_t uploads_per_frame = 24;
     // Detail material set (tools/materials/build.py); empty or missing:
     // imagery only.
@@ -115,6 +116,7 @@ struct TerrainStats {
     std::uint32_t shadow_updates = 0;        // shadow caches computed this frame
     std::uint64_t shadow_updates_total = 0;  // since start (the log samples single frames)
     double lod_pixels = 0.0;                 // used by the last selection
+    double range_cells = 0.0;                // effective mesh cells drawn (clamped at kMinCells)
 };
 
 class TerrainRenderer {

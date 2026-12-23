@@ -38,7 +38,8 @@ public:
     [[nodiscard]] bool finished() const noexcept { return steps_.finished(); }
     [[nodiscard]] bool failed() const noexcept { return steps_.phase() == bench::Phase::Failed; }
 
-    // Appends the row to the output file. False if it or the series cannot be written.
+    // Appends the row to the output file. False if the row cannot be written;
+    // a series failure is logged and the row still goes out.
     // `sim_paused`: the sim clock's state when the run ended (the row states
     // what the run actually was, not what it asked to be).
     [[nodiscard]] bool write(const render::Renderer& renderer, std::uint32_t validation_warnings,
@@ -54,6 +55,7 @@ private:
     std::uint32_t sample_frames_ = 0;
     std::filesystem::path series_path_;
     std::ofstream series_;
+    bool series_open_failed_ = false;
 };
 
 }  // namespace viper::app

@@ -51,11 +51,18 @@ def table_line(row: dict) -> str:
     lod = row["terrain"].get("lod_pixels", 3.0)
     if lod not in (0, 3.0):
         mode += f", terrain lod {lod:g} px"
+        # The requested value saturates at kMinCells: state what was drawn.
+        if "range_cells" in row["terrain"]:
+            mode += f" ({row['terrain']['range_cells']:g} cells)"
     camera = row["camera"]["name"] + ("" if row["camera"]["confirmed"] else " (unconfirmed)")
     sweep = row.get("sweep")
     if sweep:
         # Part of the key: a sweep never replaces the static line of its first camera.
+        # The frame count sets the camera's distance per frame, so it belongs in
+        # the key too: two sweeps over the same pair at different counts are
+        # different workloads.
         camera = f"sweep {sweep['from']['name']} -> {sweep['to']['name']}" + (
+            f" ({sweep['frames']} frames)" if "frames" in sweep else "") + (
             "" if row["camera"]["confirmed"] else " (unconfirmed)")
     resolution = f"{res['width']}x{res['height']}"
     if res["views"] > 1:

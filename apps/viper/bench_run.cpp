@@ -16,6 +16,12 @@ BenchRun::BenchRun(bench::RunInfo info, const bench::RunPlan& plan, std::filesys
     info_.warmup_frames = plan.warmup_frames;
     if (!series_path_.empty()) {
         series_.open(series_path_, std::ios::trunc);
+        if (!series_.is_open()) {
+            // Found before the run starts, but the row still gets written:
+            // only the series is lost.
+            VIPER_LOG_ERROR("bench", "cannot write series {}", series_path_.string());
+            series_open_failed_ = true;
+        }
     }
 }
 
@@ -52,12 +58,8 @@ void BenchRun::after_frame(const render::Renderer& renderer, const bench::FrameR
 
 bool BenchRun::write(const render::Renderer& renderer, std::uint32_t validation_warnings,
                      std::uint32_t validation_errors, bool sim_paused) {
-    if (!series_path_.empty() && !series_.flush()) {
-        VIPER_LOG_ERROR("bench", "cannot write {}", series_path_.string());
-        return false;
-    }
     if (const render::TerrainStats* ts = renderer.terrain_stats()) {
-        info_.terrain = {ts->drawn, ts->resident, ts->pending, ts->lod_pixels};
+        info_.terrain = {ts->drawn, ts->resident, ts->pending, ts->lod_pixels, ts->range_cells};
     }
     if (info_.stress) {
         if (const render::StressStats* st = renderer.stress_stats()) {
@@ -86,6 +88,12 @@ bool BenchRun::write(const render::Renderer& renderer, std::uint32_t validation_
     if (!file) {
         VIPER_LOG_ERROR("bench", "cannot write {}", out_.string());
         return false;
+    }
+    if (!series_path_.empty() && !series_.flush()) {
+        VIPER_LOG_ERROR("bench", "cannot write {}", series_path_.string());
+    }
+    if (series_open_failed_) {
+        VIPER_LOG_ERROR("bench", "series {} was not written", series_path_.string());
     }
     VIPER_LOG_INFO("bench", "{}", row);
     return true;

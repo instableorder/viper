@@ -276,7 +276,7 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
                    "\"triangles\":500,\"dispatch_groups\":0}"));
     CHECK(contains(row,
                    "\"terrain\":{\"drawn\":12,\"resident\":40,\"pending\":0,"
-                   "\"lod_pixels\":6.0000}"));
+                   "\"lod_pixels\":6.0000,\"range_cells\":0.0000}"));
     CHECK(!contains(row, "\"vr\""));
     CHECK(!contains(row, "\"stress\""));  // only a --stress run states one
     // The row states the run as it ended, not as it asked to be.
