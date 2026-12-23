@@ -112,14 +112,40 @@ VIPER_TEST("clouds: the dither cell is about one march pixel wide, 1 m to 256 m"
     CHECK(dither_shift(1.0e7, 0.01) == 8);     // capped at 256 m
 }
 
-VIPER_TEST("clouds: the noise origin is the eye's position in tiles, modulo one tile") {
+VIPER_TEST("clouds: the noise origin is the eye's position in tiles, modulo eight tiles") {
     const sim::Vec3 eye{6.1e6, -2.3e6, 1.7e6};
     const std::array<double, 3> a = noise_origin(eye);
-    const std::array<double, 3> b =
-        noise_origin({eye.x + 5.0 * kNoiseTileM, eye.y - 3.0 * kNoiseTileM, eye.z + kNoiseTileM});
+    const std::array<double, 3> b = noise_origin({eye.x + 8.0 * kNoiseTileM,
+                                                  eye.y - 16.0 * kNoiseTileM,
+                                                  eye.z + 24.0 * kNoiseTileM});
     for (std::size_t i = 0; i < 3; ++i) {
-        CHECK(a[i] >= 0.0 && a[i] < 1.0);
+        CHECK(a[i] >= 0.0 && a[i] < 8.0);
         CHECK(near(a[i], b[i], 1e-9));
+    }
+}
+
+VIPER_TEST("clouds: the noise origin keeps every shader lookup anchored across a tile wrap") {
+    // The shader reads the weather field at q * 0.125, so crossing a tile
+    // boundary must not move q by a non-integer amount: with a modulo-one
+    // origin the coverage field jumped by 1/8 of its period every 12 km.
+    constexpr double tile = kNoiseTileM;
+    const sim::Vec3 world{6.1e6, -2.3e6, 1.7e6};
+    const auto fract = [](double v) { return v - std::floor(v); };
+    const auto q_for = [&](const sim::Vec3& eye) {
+        const std::array<double, 3> o = noise_origin(eye);
+        return std::array<double, 3>{o[0] + (world.x - eye.x) / tile,
+                                     o[1] + (world.y - eye.y) / tile,
+                                     o[2] + (world.z - eye.z) / tile};
+    };
+    // Straddling the eight-tile wrap and a one-tile boundary alike.
+    for (const std::array<double, 2> pair : {std::array<double, 2>{7.9, 8.9},
+                                             std::array<double, 2>{0.9, 1.9}}) {
+        const std::array<double, 3> qa = q_for({pair[0] * tile, 0.0, 0.0});
+        const std::array<double, 3> qb = q_for({pair[1] * tile, 0.0, 0.0});
+        for (std::size_t i = 0; i < 3; ++i) {
+            CHECK(near(fract(qa[i]), fract(qb[i]), 1e-9));
+            CHECK(near(fract(qa[i] * 0.125), fract(qb[i] * 0.125), 1e-9));
+        }
     }
 }
 

@@ -285,7 +285,8 @@ struct StressPush {
 // ellipsoid; the eye is given as exact pieces so that the noise and the dither
 // stay anchored to the world while the camera moves (include/viper/render/clouds.hpp).
 struct CloudsPush {
-    vec4 noise;  // xyz the eye's position in noise tiles, modulo one; w the near plane (m)
+    vec4 noise;  // xyz the eye's position in noise tiles, modulo eight (the weather
+                 // lookup reads q * 0.125); w the near plane (m)
     vec4 eye;    // xyz the eye's remainder within its ECEF metre (m); w march image width (pixels)
     int eye_x;   // the eye's ECEF metre, integer
     int eye_y;
