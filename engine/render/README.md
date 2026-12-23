@@ -37,10 +37,11 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | aerial perspective | the haze volume: in-scattering and transmittance by direction and distance from the eye, 64 x 64 x 32, aligned with the sky (azimuth from the sun, elevation from the horizon) and shared by all views |
 | scene | terrain, backdrop, models, the stress scene (`--stress`), sky, cockpit, combiner glass into an HDR target (RGBA16F, D32), 4x MSAA |
 | resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014); velocity takes sample 0 |
+| clouds march, clouds upsample | with `--clouds`, on the main view after the resolve: the cloud layer ray marched at a fraction of the target's size, then upsampled against the resolved depth into the scene colour (below) |
 | tonemap | ACES fit and dither to the swapchain |
 | hud | HUD lines on the swapchain at full resolution, where the combiner glass is seen |
-| exposure | meters the scene (luminance histogram) and sets the next frame's exposure |
 | (per extra view) scene, resolve, tonemap | the same passes into the view's target and output |
+| exposure | meters the scene (luminance histogram) and sets the next frame's exposure; last of the scene passes, so it sees the clouds |
 | ui | the product UI (RmlUi documents: menus), when the app rendered any this frame |
 | debug ui | Dear ImGui overlay and console |
 
@@ -49,8 +50,9 @@ uniforms, frame sets) and puts the passes in order. Terrain, atmosphere,
 cockpit and HUD implement one interface (`src/feature.hpp`, R2): `extract`
 (copy what they need from the scene, cull per view), `prepare` (once per
 frame, within a CPU time and upload budget), `scene_uses` and `draw_scene`
-(inside each view's scene pass) and `add_output_passes` (after tonemapping,
-on the window or an eye). Each feature has a bit (`features::kTerrain`, ...)
+(inside each view's scene pass), `add_resolved_passes` (after the resolve,
+before tonemapping, on the scene colour and the resolved depth) and
+`add_output_passes` (after tonemapping, on the window or an eye). Each feature has a bit (`features::kTerrain`, ...)
 that views select. Modules in `src/` own their GPU resources, pipelines and
 descriptor sets:
 
@@ -66,6 +68,7 @@ descriptor sets:
 | `terrain_pass` | the terrain streamer (`terrain_renderer`), its upload pass and pipeline |
 | `hud_pass` | HUD segment buffers and the line pipeline (drawn on the output) |
 | `stress_pass` | the stress scene (`features::kStress`, `--stress`): one vertex and index buffer of meshes, an instance table, one GPU cull per frame and indirect draws (below) |
+| `clouds_pass` | the cloud layer (`features::kClouds`, `--clouds`): the noise volume, the march and the depth-aware upsample (below) |
 | `display_pass` | cockpit display images (`Scene::displays`: MFDs, DED): 2D lines drawn into mipmapped images in the material table, before the views |
 | `cockpit_pass` | the placeholder cockpit mesh, opaque and glass pipelines; its screens show the display images |
 | `tonemap_pass` | scene target layer to an output image (the window's swapchain or a VR eye), or a debug view |
@@ -91,6 +94,27 @@ and `VK_KHR_draw_indirect_count` are enabled where the GPU has them and required
 start; `Renderer::add_stress_scene` fails loudly (exit 5) if unique meshes cannot be drawn
 without the first two, and without the count extension the unique draws are one fixed-size
 indirect draw of every instance's slot, the unused ones empty.
+
+The cloud layer (`clouds_pass`, PR 2 of the visual-fidelity slice, DR-56) is the first client of
+the post-resolve hook, and flat screen only (a view with several cameras draws none until PR 3,
+where each eye's ray must start at its own eye). One hand-set layer, no weather: a shell between
+2,000 m and 3,500 m above the ellipsoid (the planet is the atmosphere's sphere), so it cuts the
+terrain around Las Vegas on purpose. The noise is a 64^3 volume baked at startup from a fixed seed
+(`clouds.hpp`, `bake_noise`): Perlin-Worley for the body, three Worley channels for erosion; it tiles
+every 12 km and is read through the eye's position in tiles (a double on the CPU, so the float the
+shader gets is exact) so the clouds stay where they are as the eye moves. `clouds march` is a
+fullscreen fragment pass in the multiview path at `clouds_march_scale` of the target, with
+`clouds_steps` steps spaced quadratically along the ray from the shell's entry to the resolved depth,
+the sun's light by a few samples toward it, the sky irradiance as ambient and the haze volume
+applied at the cloud's mean distance. A fixed dither (a hash of the world's metre cell, `dither_at`,
+independent of the camera) offsets each step: with no history, banding is suppressed, not removed.
+Its output, the march image (radiance and transmittance, and the distance each ray stopped at), is
+the only thing `clouds upsample` reads: that pass weights the four nearest march pixels by how well
+their distance fits the pixel's own depth and blends the result into the scene colour with the alpha
+(the HUD mask) left alone. A temporal pass (deferred, decision 1) goes between the two without
+touching either. The clouds are composited after the scene pass, so they lie over the cockpit glass;
+the cockpit itself is nearer than the layer and stays clear. `--clouds-quality target` adds detail
+erosion, a multiple-scattering approximation and a higher default step count.
 
 Light is in physical units: the sun is 128,000 lux at the top of the
 atmosphere, surfaces are Lambertian (luminance in cd/m2). Every shader that
