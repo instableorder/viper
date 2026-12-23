@@ -915,6 +915,11 @@ int main(int argc, char** argv) {
         xr_runtime = viper::xr::Runtime::create(false);
         if (xr_runtime) {
             vulkan_options.hooks = &xr_runtime->vulkan_hooks();
+            // The window only mirrors the left eye in VR; its present must
+            // not pace the headset frame (a FIFO present can block until the
+            // monitor is ready, delaying xrEndFrame). The mirror may tear on
+            // a surface without MAILBOX; the lenses do not.
+            vulkan_options.vsync = false;
         } else {
             VIPER_LOG_WARN("app", "--vr: no OpenXR runtime or headset; flat screen only");
         }
