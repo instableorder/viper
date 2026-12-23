@@ -49,6 +49,7 @@ void main() {
 
     vec4 sum = vec4(0.0);
     float weights = 0.0;
+    float best = 0.0;  // largest weight: no neighbour agrees on distance when all are at the floor
     for (int k = 0; k < 4; ++k) {
         ivec2 d = ivec2(k & 1, k >> 1);
         float bilinear = (d.x == 1 ? f.x : 1.0 - f.x) * (d.y == 1 ? f.y : 1.0 - f.y);
@@ -56,6 +57,16 @@ void main() {
         float w = bilinear * (1e-3 + exp(-apart / (0.1 * distance_here + 5.0)));
         sum += w * march[k];
         weights += w;
+        best = max(best, w);
+    }
+    // Every neighbour disagrees on distance (all weights are just the 1e-3
+    // floor): a march pixel that stopped at a ridge inside its footprint.
+    // Normalising the floor would smear that pixel's cloud over sky (and
+    // vice versa), tearing the cloud field along the ridge as the head
+    // moves. The nearest neighbour always carries bilinear >= 0.25 when
+    // it agrees, so 0.01 separates the two cases.
+    if (best < 0.01) {
+        discard;
     }
     vec4 m = sum / max(weights, 1e-9);
     // Premultiplied blend over the scene: radiance + scene * (1 - (1 - transmittance)).
