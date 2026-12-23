@@ -30,8 +30,10 @@ public:
     [[nodiscard]] bool failed() const noexcept { return steps_.phase() == bench::Phase::Failed; }
 
     // Appends the row to the output file. False if it cannot be written.
+    // `sim_paused`: the sim clock's state when the run ended (the row states
+    // what the run actually was, not what it asked to be).
     [[nodiscard]] bool write(const render::Renderer& renderer, std::uint32_t validation_warnings,
-                             std::uint32_t validation_errors);
+                             std::uint32_t validation_errors, bool sim_paused);
 
 private:
     bench::RunInfo info_;

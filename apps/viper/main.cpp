@@ -2016,7 +2016,6 @@ int main(int argc, char** argv) {
     const bool renderer_shot_pending = renderer->screenshot_pending();
     xr_session.reset();  // before the renderer and the device it draws with
     menu.reset();        // RmlUi releases its textures through the renderer
-    renderer.reset();
     if (renderer_failed) {
         VIPER_LOG_ERROR("app", "the renderer stopped (see the log above)");
         return 5;
@@ -2035,11 +2034,15 @@ int main(int argc, char** argv) {
             VIPER_LOG_ERROR("bench", "stopped before the run was complete; no row written");
             return 7;
         }
+        std::unique_lock lock{sim_thread.mutex()};
+        const bool sim_paused = clock.paused();
+        lock.unlock();
         if (!bench->write(*renderer, static_cast<std::uint32_t>(warnings),
-                          static_cast<std::uint32_t>(errors))) {
+                          static_cast<std::uint32_t>(errors), sim_paused)) {
             return 7;
         }
     }
+    renderer.reset();  // the bench row above reads the renderer's counters
     if ((o.self_test || !o.screenshot.empty() || bench) &&
         (errors > 0 || warnings > 0 || frames == 0)) {
         VIPER_LOG_ERROR("selftest", "FAILED: {} frames, {} validation warnings, {} errors", frames,

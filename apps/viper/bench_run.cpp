@@ -15,6 +15,12 @@ BenchRun::BenchRun(bench::RunInfo info, const bench::RunPlan& plan, std::filesys
 }
 
 void BenchRun::after_frame(const render::Renderer& renderer, const xr::Frame* xr_frame) {
+    // In VR a frame that drew no eyes is not a bench frame: counting it would
+    // advance settle and warm-up, and sample costs, before the headset shows
+    // anything.
+    if (info_.vr && xr_frame == nullptr) {
+        return;
+    }
     const bench::Phase was = steps_.finish_frame(renderer.terrain_idle());
     if (was != bench::Phase::Sampling) {
         info_.settle_frames = steps_.settle_frames();
@@ -33,12 +39,16 @@ void BenchRun::after_frame(const render::Renderer& renderer, const xr::Frame* xr
 }
 
 bool BenchRun::write(const render::Renderer& renderer, std::uint32_t validation_warnings,
-                     std::uint32_t validation_errors) {
+                     std::uint32_t validation_errors, bool sim_paused) {
     if (const render::TerrainStats* ts = renderer.terrain_stats()) {
         info_.terrain = {ts->drawn, ts->resident, ts->pending};
     }
     info_.validation_warnings = validation_warnings;
     info_.validation_errors = validation_errors;
+    info_.busy_frames = steps_.busy_frames();
+    info_.untimed_frames = renderer.untimed_frames();
+    info_.sim_paused = sim_paused;
+    info_.vsync = renderer.swapchain_vsync();
     if (info_.vr) {
         info_.vr->runtime_period_ms = static_cast<double>(period_ns_) * 1e-6;
         info_.vr->frames = late_.frames();
