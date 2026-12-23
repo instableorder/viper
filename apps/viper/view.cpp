@@ -3,6 +3,7 @@
 #include <viper/displays/displays.hpp>
 #include <viper/hud/hud.hpp>
 #include <viper/sim/sun.hpp>
+#include <viper/sim/units.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -15,6 +16,7 @@ namespace viper::app {
 namespace {
 
 constexpr double kD2R = 0.017453292519943295;
+constexpr double kR2D = 57.29577951308232;
 
 // Camera axes (right, down, forward) for a look direction given by yaw
 // (right +), pitch (up +) and roll about the line of sight, in a frame with
@@ -73,22 +75,34 @@ render::DisplayPicture picture(std::string name, const displays::Picture& p, VkE
 
 }  // namespace
 
-void build_displays(double utc_days, render::Scene& scene) {
+void build_displays(double utc_days, const flight::JetView& jet, render::Scene& scene) {
     scene.displays.clear();
     if (!scene.cockpit) {
         return;
     }
-    // Placeholder pages until the real ones (the FCR page is S12). Symbol
-    // luminance, as the renderer sees it: the exposure is metered on the
-    // sunlit scene (white is about 10 times its average, tens of thousands
-    // of cd/m2 by day), so a real panel's few hundred cd/m2 comes out dark.
-    // Twice the first guess (600 and 400), still a tuning value: the
-    // "displays" brightness setting scales it while flying.
+    // The left MFD: the FCR page with the radar's track when the FCR holds
+    // one, the placeholder while the radar is dark. The right MFD stays a
+    // placeholder until the real pages come. Symbol luminance, as the
+    // renderer sees it: the exposure is metered on the sunlit scene (white
+    // is about 10 times its average, tens of thousands of cd/m2 by day), so
+    // a real panel's few hundred cd/m2 comes out dark. Twice the first guess
+    // (600 and 400), still a tuning value: the "displays" brightness setting
+    // scales it while flying.
     constexpr float kMfdLuminance = 1200.0F;  // cd/m2
     constexpr float kDedLuminance = 800.0F;
-    scene.displays.push_back(picture("mfd_l",
-                                     displays::mfd_placeholder({"FCR", "TEST", "DTE"}, 0, "STBY"),
-                                     {512, 512}, 1.6F, kMfdLuminance));
+    displays::Picture mfd_l = displays::mfd_placeholder({"FCR", "TEST", "DTE"}, 0, "STBY");
+    if (jet.has_target) {
+        // The track as the FCR shows it: the relative bearing and the slant
+        // range, from the jet's pose to the Designation's point.
+        displays::FcrInput fcr;
+        fcr.has_track = true;
+        const sim::Vec3 offset = jet.target_ecef - jet.ecef;
+        fcr.range_nm = sim::to_nautical_miles(sim::Length{sim::norm(offset)});
+        const sim::Vec3 body = sim::rotate(sim::conjugate(jet.attitude), offset);
+        fcr.bearing_deg = std::atan2(body.y, body.x) * kR2D;
+        mfd_l = displays::fcr_page(fcr);
+    }
+    scene.displays.push_back(picture("mfd_l", mfd_l, {512, 512}, 1.6F, kMfdLuminance));
     scene.displays.push_back(picture("mfd_r",
                                      displays::mfd_placeholder({"SMS", "HSD", "TEST"}, 0, "SMS"),
                                      {512, 512}, 1.6F, kMfdLuminance));

@@ -76,7 +76,9 @@ public:
 
 // The cockpit displays (MFDs, DED) for this frame into scene.displays;
 // none without a cockpit. `utc_days`: days since J2000.0 (the DED's clock).
-void build_displays(double utc_days, render::Scene& scene);
+// `jet`: the published jet view — the left MFD shows the FCR page with the
+// radar's track when there is one, the placeholder while the radar is dark.
+void build_displays(double utc_days, const flight::JetView& jet, render::Scene& scene);
 
 // Days since J2000.0 parsed from "YYYY-MM-DDTHH:MM" (UTC); nullopt if malformed.
 [[nodiscard]] std::optional<double> parse_utc(std::string_view text);

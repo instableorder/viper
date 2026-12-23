@@ -1,8 +1,9 @@
 // F-16 cockpit display pages, first version (crude-fight slice, S9): the
-// frame every MFD page shares (labels by its 20 option select buttons) and
-// the DED's five lines of 24 characters, with placeholder pages until the
-// real ones come (the FCR page is S12). Layouts follow public descriptions
-// and photos of the F-16's displays; positions and sizes are estimates.
+// frame every MFD page shares (labels by its 20 option select buttons), the
+// FCR page with the radar's track, and the DED's five lines of 24
+// characters, with placeholder pages until the real ones come. Layouts
+// follow public descriptions and photos of the F-16's displays; positions
+// and sizes are estimates.
 //
 // A picture is a list of lines in millimetres on the screen's active area,
 // from its top-left corner: x right, y down. The renderer draws it into the
@@ -73,6 +74,27 @@ struct LabelPos {
 // placeholder for pages not built yet.
 [[nodiscard]] Picture mfd_placeholder(const std::array<std::string, 3>& formats, int selected,
                                       std::string_view centre);
+
+// --- FCR ---------------------------------------------------------------------
+
+// The radar picture of its track (row 19, crude-fight slice): the relative
+// bearing and slant range of the radar's Track, and whether it holds the
+// lock. No track: the page shows the search state; the caller falls back to
+// the placeholder while the radar is dark.
+struct FcrInput {
+    bool has_track = false;
+    double bearing_deg = 0.0;  // relative bearing to the target, 0 ahead, right +
+    double range_nm = 0.0;     // slant range, NM
+};
+
+// The raster's fixed range scale, NM: the blip sits at range/scale of the
+// raster's radius, clamped to the edge.
+inline constexpr double kFcrRangeScaleNm = 40.0;
+
+// The FCR page: the frame with the FCR format selected, a raster with the
+// track's blip on it, the mode (LOCK or SEARCH) and, with a track, its
+// bearing and range.
+[[nodiscard]] Picture fcr_page(const FcrInput& in);
 
 // --- DED ---------------------------------------------------------------------
 

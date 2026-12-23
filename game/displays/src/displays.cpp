@@ -14,6 +14,16 @@ constexpr double kEdge = 3.0;         // mm from the edge to the side labels
 // Button centres along an edge, as a share of its length.
 constexpr std::array<double, 5> kAlong = {0.18, 0.34, 0.50, 0.66, 0.82};
 
+constexpr double kPi = 3.14159265358979323846;
+
+// The FCR raster (mm): a circle with cross-hairs, centred in the content
+// area between the OSB labels, and the blip's box half size.
+constexpr double kFcrCentreX = 0.5 * kMfdSize;
+constexpr double kFcrCentreY = 53.0;
+constexpr double kFcrRadius = 27.0;
+constexpr int kFcrSegments = 48;
+constexpr double kBlipHalf = 1.2;
+
 // Side of OSB n (1..20): 0 top, 1 right, 2 bottom, 3 left; and its place
 // 0..4 along that side, left to right or top to bottom.
 void osb_place(int n, int& side, int& place) noexcept {
@@ -89,6 +99,52 @@ Picture mfd_placeholder(const std::array<std::string, 3>& formats, int selected,
     }
     Picture p = mfd(page);
     p.text(0.5 * kMfdSize, 0.5 * kMfdSize + 4.0, centre, 8.0, 0.5);
+    return p;
+}
+
+Picture fcr_page(const FcrInput& in) {
+    // The format buttons as the placeholder's: FCR selected.
+    MfdPage page;
+    const std::array<std::string, 3> formats{"FCR", "TEST", "DTE"};
+    for (int i = 0; i < 3; ++i) {
+        Osb& b = page.osb[static_cast<std::size_t>(13 - i)];  // OSB 14, 13, 12
+        b.label = formats[static_cast<std::size_t>(i)];
+        b.selected = i == 0;
+    }
+    Picture p = mfd(page);
+
+    // The mode, upper left, and the raster's range scale, upper right.
+    p.text(kEdge + 4.0, 17.0, in.has_track ? "LOCK" : "SEARCH", 4.0);
+    p.text(kMfdSize - kEdge - 4.0, 17.0, std::format("{:.0f} NM", kFcrRangeScaleNm), 4.0, 1.0);
+
+    // The raster: a circle with cross-hairs.
+    const auto seg = [&p](double x0, double y0, double x1, double y1) {
+        p.lines.push_back({x0, y0, x1, y1, kGreen});
+    };
+    for (int i = 0; i < kFcrSegments; ++i) {
+        const double a0 = 2.0 * kPi * i / kFcrSegments;
+        const double a1 = 2.0 * kPi * (i + 1) / kFcrSegments;
+        seg(kFcrCentreX + kFcrRadius * std::cos(a0), kFcrCentreY + kFcrRadius * std::sin(a0),
+            kFcrCentreX + kFcrRadius * std::cos(a1), kFcrCentreY + kFcrRadius * std::sin(a1));
+    }
+    seg(kFcrCentreX - kFcrRadius, kFcrCentreY, kFcrCentreX + kFcrRadius, kFcrCentreY);
+    seg(kFcrCentreX, kFcrCentreY - kFcrRadius, kFcrCentreX, kFcrCentreY + kFcrRadius);
+
+    if (in.has_track) {
+        // The blip: bearing 0 ahead (up the raster), right +; the range on
+        // the fixed scale, clamped to the raster's edge.
+        double brg = std::fmod(in.bearing_deg, 360.0);
+        if (brg < 0.0) {
+            brg += 360.0;
+        }
+        const double r = std::min(in.range_nm / kFcrRangeScaleNm, 1.0) * kFcrRadius;
+        const double bx = kFcrCentreX + r * std::sin(brg * kPi / 180.0);
+        const double by = kFcrCentreY - r * std::cos(brg * kPi / 180.0);
+        p.rect(bx - kBlipHalf, by - kBlipHalf, bx + kBlipHalf, by + kBlipHalf, kWhite);
+        // The track's bearing and range, under the raster.
+        p.text(kFcrCentreX, 90.0, std::format("BRG {:03.0f}  {:.1f} NM", brg, in.range_nm),
+               kLabelHeight, 0.5);
+    }
     return p;
 }
 
