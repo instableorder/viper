@@ -21,8 +21,13 @@ namespace viper::bench {
 // value, so it is always one of the samples. 0 if empty.
 [[nodiscard]] double percentile(std::span<const double> values, double p);
 
-// The high percentile the results report.
+// The high percentiles the results report; a stutter is a one-in-a-hundred frame, so p99
+// and the maximum sit next to p95.
 inline constexpr double kHighPercentile = 95.0;
+inline constexpr double kTailPercentile = 99.0;
+
+// Largest value; 0 if empty.
+[[nodiscard]] double maximum(std::span<const double> values);
 
 // ---- cameras ------------------------------------------------------------------
 
@@ -110,18 +115,25 @@ struct PassSeries {
 
 class FrameSamples {
 public:
-    // One frame's passes. The per-frame total is the sum of that frame's
-    // passes. A pass missing from a frame (terrain uploads, shadow updates)
+    // One frame's passes and the frame's timestamp span. The per-frame total is
+    // the sum of that frame's passes; the unattributed time is the span minus
+    // that total. A pass missing from a frame (terrain uploads, shadow updates)
     // counts 0 ms there, so every series has one value per frame.
-    void add_frame(std::span<const PassSample> passes);
+    void add_frame(std::span<const PassSample> passes, double span_ms);
 
     [[nodiscard]] std::size_t frames() const noexcept { return total_ms_.size(); }
     [[nodiscard]] const std::vector<PassSeries>& passes() const noexcept { return passes_; }
     [[nodiscard]] const std::vector<double>& total_ms() const noexcept { return total_ms_; }
+    [[nodiscard]] const std::vector<double>& span_ms() const noexcept { return span_ms_; }
+    [[nodiscard]] const std::vector<double>& unattributed_ms() const noexcept {
+        return unattributed_ms_;
+    }
 
 private:
     std::vector<PassSeries> passes_;  // in order of first appearance
     std::vector<double> total_ms_;
+    std::vector<double> span_ms_;
+    std::vector<double> unattributed_ms_;
 };
 
 // ---- OpenXR frame timing --------------------------------------------------------

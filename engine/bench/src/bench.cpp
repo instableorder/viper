@@ -83,6 +83,10 @@ double median(std::span<const double> values) {
     return v.size() % 2 == 1 ? v[mid] : (v[mid - 1] + v[mid]) * 0.5;
 }
 
+double maximum(std::span<const double> values) {
+    return values.empty() ? 0.0 : *std::max_element(values.begin(), values.end());
+}
+
 double percentile(std::span<const double> values, double p) {
     if (values.empty()) {
         return 0.0;
@@ -163,7 +167,7 @@ Phase RunSteps::finish_frame(bool terrain_idle) {
     return was;
 }
 
-void FrameSamples::add_frame(std::span<const PassSample> passes) {
+void FrameSamples::add_frame(std::span<const PassSample> passes, double span_ms) {
     double total = 0.0;
     for (const PassSample& p : passes) {
         auto it = std::find_if(passes_.begin(), passes_.end(),
@@ -181,6 +185,8 @@ void FrameSamples::add_frame(std::span<const PassSample> passes) {
         total += p.gpu_ms;
     }
     total_ms_.push_back(total);
+    span_ms_.push_back(span_ms);
+    unattributed_ms_.push_back(span_ms - total);
     for (PassSeries& series : passes_) {
         series.gpu_ms.resize(total_ms_.size(), 0.0);  // a pass that skipped this frame cost nothing
     }
@@ -228,6 +234,17 @@ std::string driver_version_text(std::uint32_t vendor_id, std::uint32_t raw) {
     return std::format("{:#x}", raw);
 }
 
+namespace {
+
+std::string stat_object(std::span<const double> values) {
+    return "{\"median_ms\":" + num(median(values)) +
+           ",\"p95_ms\":" + num(percentile(values, kHighPercentile)) +
+           ",\"p99_ms\":" + num(percentile(values, kTailPercentile)) +
+           ",\"max_ms\":" + num(maximum(values)) + "}";
+}
+
+}  // namespace
+
 std::string format_row(const RunInfo& info, const FrameSamples& samples) {
     const std::vector<double>& total = samples.total_ms();
     std::string r = "{\"schema\":1";
@@ -253,8 +270,9 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
         "\"busy_frames\":{},\"untimed_frames\":{}}}",
         info.settle_frames, info.warmup_frames, samples.frames(), info.busy_frames,
         info.untimed_frames);
-    r += ",\"total\":{\"median_ms\":" + num(median(total)) +
-         ",\"p95_ms\":" + num(percentile(total, kHighPercentile)) + "}";
+    r += ",\"total\":" + stat_object(total);
+    r += ",\"span_ms\":" + stat_object(samples.span_ms());
+    r += ",\"unattributed_ms\":" + stat_object(samples.unattributed_ms());
     r += ",\"passes\":[";
     bool first = true;
     for (const PassSeries& p : samples.passes()) {
@@ -262,6 +280,8 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
         first = false;
         r += "{\"name\":" + json_string(p.name) + ",\"median_ms\":" + num(median(p.gpu_ms)) +
              ",\"p95_ms\":" + num(percentile(p.gpu_ms, kHighPercentile)) +
+             ",\"p99_ms\":" + num(percentile(p.gpu_ms, kTailPercentile)) +
+             ",\"max_ms\":" + num(maximum(p.gpu_ms)) +
              std::format(",\"draws\":{},\"triangles\":{},\"dispatch_groups\":{}}}", p.draws,
                          p.triangles, p.dispatch_groups);
     }

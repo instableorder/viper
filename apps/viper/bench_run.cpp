@@ -31,7 +31,7 @@ void BenchRun::after_frame(const render::Renderer& renderer, const xr::Frame* xr
     for (const render::PassStats& ps : renderer.pass_stats()) {
         passes.push_back({ps.name, ps.raw_ms, ps.draws, ps.triangles, ps.dispatch_groups});
     }
-    samples_.add_frame(passes);
+    samples_.add_frame(passes, renderer.gpu_span_ms());
     if (xr_frame != nullptr && xr_frame->period_ns > 0) {
         period_ns_ = xr_frame->period_ns;
         late_.on_frame(xr_frame->display_time, xr_frame->period_ns);

@@ -146,8 +146,8 @@ VIPER_TEST("bench: samples keep pass order, per-pass series and per-frame totals
                                        PassSample{"tonemap", 0.5, 1, 2, 0}};
     const std::array<PassSample, 2> f2{PassSample{"terrain", 2.0, 4, 2000, 0},
                                        PassSample{"tonemap", 0.25, 1, 2, 0}};
-    s.add_frame(f1);
-    s.add_frame(f2);
+    s.add_frame(f1, 1.75);
+    s.add_frame(f2, 2.5);
     CHECK(s.frames() == 2);
     CHECK(s.passes().size() == 2);
     CHECK(s.passes()[0].name == "terrain");
@@ -155,6 +155,9 @@ VIPER_TEST("bench: samples keep pass order, per-pass series and per-frame totals
     CHECK(s.passes()[0].draws == 4);  // the last frame's count
     CHECK(near(s.total_ms()[0], 1.5));
     CHECK(near(s.total_ms()[1], 2.25));
+    CHECK(near(s.span_ms()[0], 1.75));
+    CHECK(near(s.unattributed_ms()[0], 0.25));  // the span minus the passes' sum
+    CHECK(near(s.unattributed_ms()[1], 0.25));
 }
 
 VIPER_TEST("bench: a pass that skips frames counts zero there") {
@@ -162,9 +165,9 @@ VIPER_TEST("bench: a pass that skips frames counts zero there") {
     const std::array<PassSample, 1> a{PassSample{"base", 1.0, 1, 1, 0}};
     const std::array<PassSample, 2> b{PassSample{"base", 1.0, 1, 1, 0},
                                       PassSample{"upload", 4.0, 1, 1, 0}};
-    s.add_frame(a);
-    s.add_frame(b);
-    s.add_frame(a);
+    s.add_frame(a, 1.0);
+    s.add_frame(b, 5.0);
+    s.add_frame(a, 1.0);
     CHECK(s.passes()[1].gpu_ms.size() == 3);
     CHECK(near(s.passes()[1].gpu_ms[0], 0.0));
     CHECK(near(s.passes()[1].gpu_ms[1], 4.0));
@@ -222,7 +225,7 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
     for (int i = 1; i <= 20; ++i) {
         const std::array<PassSample, 1> pass{
             PassSample{"terrain", static_cast<double>(i), 2, 500, 0}};
-        s.add_frame(pass);
+        s.add_frame(pass, static_cast<double>(i) + 0.5);
     }
     RunInfo info;
     info.commit = "abc1234";
@@ -258,9 +261,17 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
     CHECK(contains(row,
                    "\"run\":{\"settle_frames\":45,\"warmup_frames\":120,\"frames\":20,"
                    "\"busy_frames\":0,\"untimed_frames\":0}"));
-    CHECK(contains(row, "\"total\":{\"median_ms\":10.5000,\"p95_ms\":19.0000}"));
     CHECK(contains(row,
-                   "{\"name\":\"terrain\",\"median_ms\":10.5000,\"p95_ms\":19.0000,\"draws\":2,"
+                   "\"total\":{\"median_ms\":10.5000,\"p95_ms\":19.0000,\"p99_ms\":20.0000,"
+                   "\"max_ms\":20.0000}"));
+    CHECK(contains(row,
+                   "\"span_ms\":{\"median_ms\":11.0000,\"p95_ms\":19.5000,\"p99_ms\":20.5000,"
+                   "\"max_ms\":20.5000}"));
+    CHECK(contains(row,
+                   "\"unattributed_ms\":{\"median_ms\":0.5000,\"p95_ms\":0.5000,"
+                   "\"p99_ms\":0.5000,\"max_ms\":0.5000}"));
+    CHECK(contains(row,
+                   "{\"name\":\"terrain\",\"median_ms\":10.5000,\"p95_ms\":19.0000,\"p99_ms\":20.0000,\"max_ms\":20.0000,\"draws\":2,"
                    "\"triangles\":500,\"dispatch_groups\":0}"));
     CHECK(contains(row, "\"terrain\":{\"drawn\":12,\"resident\":40,\"pending\":0}"));
     CHECK(!contains(row, "\"vr\""));
@@ -290,7 +301,7 @@ VIPER_TEST(
     FrameSamples s;
     const std::array<PassSample, 2> passes{PassSample{"clouds march", 0.4, 0, 1, 0},
                                            PassSample{"clouds upsample", 0.1, 0, 1, 0}};
-    s.add_frame(passes);
+    s.add_frame(passes, 0.5);
     RunInfo info;
     CHECK(!contains(format_row(info, s), "\"clouds\":"));
     info.clouds = CloudsInfo{"target", 0.5, 64, 0.5};
@@ -308,7 +319,7 @@ VIPER_TEST(
     "bench: a stress run's row states the scene, its density, the knob and what the cull kept") {
     FrameSamples s;
     const std::array<PassSample, 1> pass{PassSample{"stress cull", 0.5, 0, 0, 16}};
-    s.add_frame(pass);
+    s.add_frame(pass, 0.5);
     RunInfo info;
     CHECK(!contains(format_row(info, s), "\"stress\""));
     StressInfo st;

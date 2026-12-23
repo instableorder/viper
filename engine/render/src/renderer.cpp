@@ -1095,6 +1095,10 @@ double Renderer::gpu_ms() const noexcept {
     return graph_->gpu_total_ms();
 }
 
+double Renderer::gpu_span_ms() const noexcept {
+    return graph_->frame_span_ms();
+}
+
 const TerrainStats* Renderer::terrain_stats() const noexcept {
     return m_ && m_->terrain ? &m_->terrain->streamer().stats() : nullptr;
 }

@@ -296,6 +296,8 @@ public:
     // The last frame's passes in order, each with its images and their use.
     [[nodiscard]] const std::vector<std::string>& pass_list() const noexcept;
     [[nodiscard]] double gpu_ms() const noexcept;
+    // The last read frame's first-to-last timestamp span, unsmoothed.
+    [[nodiscard]] double gpu_span_ms() const noexcept;
     [[nodiscard]] const TerrainStats* terrain_stats() const noexcept;
     [[nodiscard]] bool terrain_idle() const;
     [[nodiscard]] std::uint64_t gpu_memory_bytes() const noexcept;

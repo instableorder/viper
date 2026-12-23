@@ -97,6 +97,26 @@ struct PassStats {
     std::uint64_t dispatch_groups = 0;
 };
 
+// Timestamps are written at the boundaries between passes: stamp i precedes pass i (and its
+// barriers) and the last stamp follows the last pass, so N passes use N + 1 stamps and a pass
+// is the difference of the two stamps around it.
+[[nodiscard]] constexpr std::uint32_t stamps_per_slot(std::uint32_t passes) noexcept {
+    return passes + 1;
+}
+// Index in the query pool of boundary 0 of a frame slot whose pool holds `capacity` passes.
+[[nodiscard]] constexpr std::uint32_t first_stamp(std::uint32_t slot,
+                                                  std::uint32_t capacity) noexcept {
+    return slot * stamps_per_slot(capacity);
+}
+
+struct BoundaryTimes {
+    std::vector<double> pass_ms;  // one per pass; 0 where the stamps run backwards
+    double span_ms = 0.0;         // first stamp to last
+};
+// Turns a frame's boundary stamps (ticks) into pass times and the frame span.
+[[nodiscard]] BoundaryTimes boundary_times(std::span<const std::uint64_t> stamps,
+                                           double period_ns);
+
 class RenderGraph {
 public:
     static constexpr std::uint32_t kSlots = 2;  // frames in flight
@@ -123,6 +143,9 @@ public:
     // The last executed frame: one line per pass, its images and their use.
     [[nodiscard]] const std::vector<std::string>& describe() const noexcept { return described_; }
     [[nodiscard]] double gpu_total_ms() const noexcept;
+    // First boundary stamp to last of the last read frame, unsmoothed (0 when untimed). The
+    // passes partition it; what they do not sum to is time lost to a backwards stamp.
+    [[nodiscard]] double frame_span_ms() const noexcept { return frame_span_ms_; }
     // Frames whose pass timestamps were not ready when the graph read them:
     // their raw times are 0, so a benchmark row carrying a non-zero count is
     // skewed.
@@ -137,12 +160,14 @@ private:
     };
     // Timestamp queries for `passes` per slot (grows with the frame).
     void create_queries(std::uint32_t passes);
+    void write_stamp(VkCommandBuffer cmd, std::uint32_t boundary) const;
 
     Gpu& gpu_;
     VkQueryPool queries_ = VK_NULL_HANDLE;
-    std::uint32_t capacity_ = 0;  // passes per slot the query pool holds
+    std::uint32_t capacity_ = 0;  // passes per slot the query pool holds (one stamp more each)
     std::uint32_t slot_ = 0;
     std::uint64_t untimed_frames_ = 0;
+    double frame_span_ms_ = 0.0;
     std::array<std::vector<std::string>, kSlots> slot_names_{};
     std::array<std::vector<PassContext>, kSlots> slot_counts_{};
     std::vector<Pass> passes_;

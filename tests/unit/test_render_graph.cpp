@@ -168,3 +168,31 @@ VIPER_TEST(
     CHECK(b.buffers[0].dstStageMask == VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT);
     CHECK(use_name(BufferUse::Indirect) == "indirect draw arguments");
 }
+
+VIPER_TEST("render graph: N passes use N + 1 boundary stamps, slots do not overlap") {
+    CHECK(stamps_per_slot(0) == 1);
+    CHECK(stamps_per_slot(5) == 6);
+    CHECK(first_stamp(0, 32) == 0);
+    CHECK(first_stamp(1, 32) == 33);  // slot 1 starts right after slot 0's last boundary
+    CHECK(first_stamp(1, 32) + 32 == 2 * stamps_per_slot(32) - 1);
+}
+
+VIPER_TEST("render graph: a pass is the difference of the two stamps around it") {
+    // Boundaries: frame begin, after pass 0, after pass 1, after pass 2. 1000 ticks of 1000 ns.
+    const std::vector<std::uint64_t> stamps{1000, 3000, 3500, 9000};
+    const BoundaryTimes t = boundary_times(stamps, 1000.0);
+    CHECK(t.pass_ms.size() == 3);
+    CHECK(t.pass_ms[0] == 2.0);
+    CHECK(t.pass_ms[1] == 0.5);
+    CHECK(t.pass_ms[2] == 5.5);
+    CHECK(t.span_ms == 8.0);  // the passes partition the span
+}
+
+VIPER_TEST("render graph: a stamp that runs backwards costs 0 and shows in the span") {
+    const std::vector<std::uint64_t> stamps{1000, 4000, 3000, 6000};
+    const BoundaryTimes t = boundary_times(stamps, 1000.0);
+    CHECK(t.pass_ms[1] == 0.0);
+    CHECK(t.span_ms == 5.0);
+    CHECK(t.pass_ms[0] + t.pass_ms[1] + t.pass_ms[2] == 6.0);
+    CHECK(boundary_times(std::vector<std::uint64_t>{7}, 1000.0).pass_ms.empty());
+}
