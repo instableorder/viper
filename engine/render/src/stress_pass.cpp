@@ -450,6 +450,9 @@ void StressPass::prepare(PrepareContext& ctx) {
             const VkBufferCopy slots{0, kReadbackCommands, kUniqueOffset};
             vkCmdCopyBuffer(c.cmd, commands_.buffer, readback_[slot].buffer, 1, &slots);
         });
+    // The fence covers device access only; this transitions the copy to host-readable
+    // for read_back(), the same way the exposure readback does.
+    ctx.graph.add_pass("stress readback out", {}, {{&readback_[slot], BufferUse::HostRead}}, {});
     readback_pending_[slot] = true;
 }
 
