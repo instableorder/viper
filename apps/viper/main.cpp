@@ -417,7 +417,10 @@ std::optional<Options> parse_args(int argc, char** argv) {
         } else if (a == "--clouds") {
             o.clouds = true;
         } else if (a == "--clouds-scale") {
-            ok = parse_number(value(), o.clouds_scale) && o.clouds_scale >= 0.1 &&
+            // 0.25 is the floor: below it a march pixel covers more than the
+            // 4-pixel nearest-depth footprint the march caps at, so a cockpit
+            // edge inside a footprint could be missed and cloud drawn over it.
+            ok = parse_number(value(), o.clouds_scale) && o.clouds_scale >= 0.25 &&
                  o.clouds_scale <= 1.0;
         } else if (a == "--clouds-steps") {
             ok = parse_number(value(), o.clouds_steps) && o.clouds_steps >= 4 &&
@@ -1223,7 +1226,7 @@ int main(int argc, char** argv) {
                  {"fov", &view.vfov_deg, 10.0, 120.0},
                  {"scale", &settings.render_scale, 0.25, 2.0},
                  {"cloud-coverage", &settings.clouds_coverage, 0.0, 1.0},
-                 {"cloud-scale", &settings.clouds_march_scale, 0.1, 1.0}}};
+                 {"cloud-scale", &settings.clouds_march_scale, 0.25, 1.0}}};
             if (args.empty()) {
                 for (const Knob& k : knobs) {
                     out.push_back(std::format("{} {}", k.name, *k.value));
@@ -1334,11 +1337,19 @@ int main(int argc, char** argv) {
             VIPER_LOG_ERROR("render", "clouds: cannot set up the cloud layer");
             return 5;
         }
-        clouds_info = viper::bench::CloudsInfo{
-            o.clouds_quality == viper::render::clouds::Quality::Target ? "target" : "crude",
-            o.clouds_scale,
-            viper::render::clouds::effective_steps(o.clouds_quality, o.clouds_steps),
-            o.clouds_coverage};
+        // In a headset the clouds draw in no view yet (PR 3), so a VR row must
+        // not claim a clouds setting: leave it empty and say why.
+        if (xr_session) {
+            VIPER_LOG_WARN("render",
+                           "clouds: --clouds draws nothing in a headset yet; the bench row "
+                           "records no clouds setting");
+        } else {
+            clouds_info = viper::bench::CloudsInfo{
+                o.clouds_quality == viper::render::clouds::Quality::Target ? "target" : "crude",
+                o.clouds_scale,
+                viper::render::clouds::effective_steps(o.clouds_quality, o.clouds_steps),
+                o.clouds_coverage};
+        }
     }
 
     std::optional<viper::app::BenchRun> bench;
