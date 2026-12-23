@@ -45,8 +45,7 @@ void main() {
         return;
     }
     StressInstance s = instances[i];
-    StressMesh m = meshes[s.mesh];
-    bool instanced = m.slot >= 0;
+    bool instanced = s.instanced != 0;
     vec3 c = s.sphere.xyz;
     float r = s.sphere.w;
 
@@ -69,6 +68,7 @@ void main() {
     if (!seen) {
         return;
     }
+    StressMesh m = meshes[s.mesh];  // only for kept instances
     if (!instanced) {
         uint k = atomicAdd(unique_count, 1u);
         commands[VIPER_STRESS_INSTANCED_SLOTS + k] =

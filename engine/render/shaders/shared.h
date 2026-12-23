@@ -245,7 +245,7 @@ struct StressInstance {  // set 1 binding 0 (std430)
     vec4 orient;         // x cos(yaw), y sin(yaw) about up, zw unused
     int mesh;
     int material;
-    int pad0;
+    int instanced;  // 1: the mesh is instanced (the cull's distance limit, before the mesh table)
     int pad1;
 };
 

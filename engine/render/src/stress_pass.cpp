@@ -200,6 +200,7 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
                      0.0F, 0.0F};
         gi.mesh = s.mesh;
         gi.material = s.material;
+        gi.instanced = table[static_cast<std::size_t>(s.mesh)].slot >= 0 ? 1 : 0;
         std::memcpy(base + n_at + k * sizeof(gi), &gi, sizeof(gi));
     }
     std::memcpy(base + m_at, table.data(), mesh_bytes);

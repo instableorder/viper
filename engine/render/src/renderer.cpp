@@ -195,13 +195,13 @@ struct Renderer::Modules {
     void list_features() {
         features.clear();
         features.push_back(&displays);  // first: the cockpit and models find its images
+        if (stress) {
+            features.push_back(stress.get());  // before the terrain its solids hide
+        }
         if (terrain) {
             features.push_back(terrain.get());
         }
-        features.push_back(&models);  // before the sky, which then skips them
-        if (stress) {
-            features.push_back(stress.get());
-        }
+        features.push_back(&models);      // before the sky, which then skips them
         features.push_back(&atmosphere);  // the sky, where the terrain left depth cleared
         if (clouds) {
             features.push_back(clouds.get());  // after resolve: no scene-pass draws
