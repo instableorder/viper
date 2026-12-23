@@ -89,6 +89,8 @@ State required(BufferUse use) {
                      VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT);
         case BufferUse::Index:
             return s(VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT);
+        case BufferUse::Indirect:
+            return s(VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
         case BufferUse::Uniform: return s(kShaders, VK_ACCESS_2_UNIFORM_READ_BIT);
         case BufferUse::StorageReadGraphics:
             return s(kGraphics, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
@@ -384,6 +386,7 @@ std::string_view use_name(BufferUse use) noexcept {
         case BufferUse::TransferDst: return "copy to";
         case BufferUse::Vertex: return "vertices";
         case BufferUse::Index: return "indices";
+        case BufferUse::Indirect: return "indirect draw arguments";
         case BufferUse::Uniform: return "uniform";
         case BufferUse::StorageReadGraphics: return "storage read";
         case BufferUse::StorageReadCompute: return "storage read, compute";

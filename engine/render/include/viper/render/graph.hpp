@@ -55,6 +55,7 @@ enum class BufferUse : std::uint8_t {
     TransferDst,
     Vertex,                   // vertex input
     Index,                    // index input
+    Indirect,                 // indirect draw arguments and draw counts
     Uniform,                  // uniform buffer, any shader
     StorageReadGraphics,      // storage buffer read in vertex or fragment shaders
     StorageReadCompute,       // storage buffer read in compute shaders

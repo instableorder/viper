@@ -141,3 +141,29 @@ VIPER_TEST("render graph: present ends in the present layout") {
     CHECK(b.images[0].newLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     CHECK(b.images[0].dstStageMask == VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT);
 }
+
+VIPER_TEST("render graph: GPU-culled indirect arguments, cleared, written by compute, read, cleared") {
+    Buffer cmds = buffer();
+    // Frame 1: cleared by a copy, filled by the cull pass, read by the draw.
+    (void)derive_barriers({}, std::vector<BufferAccess>{{&cmds, BufferUse::TransferDst}});
+    PassBarriers b =
+        derive_barriers({}, std::vector<BufferAccess>{{&cmds, BufferUse::StorageReadWriteCompute}});
+    CHECK(b.buffers.size() == 1);
+    CHECK(b.buffers[0].srcStageMask == VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT);
+    CHECK(has(b.buffers[0].srcAccessMask, VK_ACCESS_2_TRANSFER_WRITE_BIT));
+    CHECK(b.buffers[0].dstStageMask == VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+
+    b = derive_barriers({}, std::vector<BufferAccess>{{&cmds, BufferUse::Indirect}});
+    CHECK(b.buffers.size() == 1);
+    CHECK(b.buffers[0].srcStageMask == VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+    CHECK(has(b.buffers[0].srcAccessMask, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT));
+    CHECK(b.buffers[0].dstStageMask == VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT);
+    CHECK(b.buffers[0].dstAccessMask == VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+
+    // Frame 2's clear waits for the indirect read of frame 1.
+    b = derive_barriers({}, std::vector<BufferAccess>{{&cmds, BufferUse::TransferDst}});
+    CHECK(b.buffers.size() == 1);
+    CHECK(has(b.buffers[0].srcStageMask, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT));
+    CHECK(b.buffers[0].dstStageMask == VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT);
+    CHECK(use_name(BufferUse::Indirect) == "indirect draw arguments");
+}
