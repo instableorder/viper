@@ -6,9 +6,9 @@ viper_target(viper_headless)
 
 if(VIPER_WITH_WINDOW)
   add_executable(viper viper/main.cpp viper/binding_screen.cpp viper/opentrack.cpp viper/sound_panel.cpp
-    viper/view.cpp viper/model_viewer.cpp)
+    viper/view.cpp viper/model_viewer.cpp viper/bench_run.cpp)
   target_link_libraries(viper PRIVATE viper::testbed viper::session viper::flight viper::fight viper::input_sdl viper::platform
-    viper::render viper::asset viper::hud viper::displays viper::terrain viper::xr viper::ui viper::audio_sdl viper::sound viper::weapons)
+    viper::render viper::bench viper::asset viper::hud viper::displays viper::terrain viper::xr viper::ui viper::audio_sdl viper::sound viper::weapons)
   if(WIN32)
     target_link_libraries(viper PRIVATE ws2_32)
   endif()

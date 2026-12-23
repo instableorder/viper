@@ -158,6 +158,21 @@ VIPER_TEST("bench: samples keep pass order, per-pass series and per-frame totals
     CHECK(near(s.total_ms()[1], 2.25));
 }
 
+VIPER_TEST("bench: a pass that skips frames counts zero there") {
+    FrameSamples s;
+    const std::array<PassSample, 1> a{PassSample{"base", 1.0, 1, 1, 0}};
+    const std::array<PassSample, 2> b{PassSample{"base", 1.0, 1, 1, 0},
+                                      PassSample{"upload", 4.0, 1, 1, 0}};
+    s.add_frame(a);
+    s.add_frame(b);
+    s.add_frame(a);
+    CHECK(s.passes()[1].gpu_ms.size() == 3);
+    CHECK(near(s.passes()[1].gpu_ms[0], 0.0));
+    CHECK(near(s.passes()[1].gpu_ms[1], 4.0));
+    CHECK(near(s.passes()[1].gpu_ms[2], 0.0));
+    CHECK(near(median(s.passes()[1].gpu_ms), 0.0));
+}
+
 VIPER_TEST("bench: late frames are display-time gaps over one and a half periods") {
     const std::int64_t period = 13'333'333;  // 75 Hz
     LateFrames lf;
@@ -206,7 +221,7 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
     info.msaa = 4;
     info.render_scale = 1.0;
     info.exposure_ev100 = 14.0;
-    info.utc = "2026-10-15T18:30";
+    info.utc_days = 9784.270833;
     info.warmup_frames = 120;
     info.settle_frames = 45;
     info.terrain = {12, 40, 0};
@@ -224,7 +239,7 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
                    "\"resolution\":{\"width\":2560,\"height\":1440,\"views\":1,\"msaa\":4,\"render_"
                    "scale\":1.0000}"));
     CHECK(contains(row,
-                   "\"fixed\":{\"exposure_ev100\":14.0000,\"utc\":\"2026-10-15T18:30\",\"sim\":"
+                   "\"fixed\":{\"exposure_ev100\":14.0000,\"utc_days_j2000\":9784.270833,\"sim\":"
                    "\"paused\",\"vsync\":false}"));
     CHECK(contains(row, "\"run\":{\"settle_frames\":45,\"warmup_frames\":120,\"frames\":20}"));
     CHECK(contains(row, "\"total\":{\"median_ms\":10.5000,\"p95_ms\":19.0000}"));

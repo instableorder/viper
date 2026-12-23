@@ -168,6 +168,7 @@ void FrameSamples::add_frame(std::span<const PassSample> passes) {
         if (it == passes_.end()) {
             passes_.emplace_back();
             passes_.back().name = p.name;
+            passes_.back().gpu_ms.assign(total_ms_.size(), 0.0);  // it did not run before
             it = passes_.end() - 1;
         }
         it->gpu_ms.push_back(p.gpu_ms);
@@ -177,6 +178,9 @@ void FrameSamples::add_frame(std::span<const PassSample> passes) {
         total += p.gpu_ms;
     }
     total_ms_.push_back(total);
+    for (PassSeries& series : passes_) {
+        series.gpu_ms.resize(total_ms_.size(), 0.0);  // a pass that skipped this frame cost nothing
+    }
 }
 
 void LateFrames::on_frame(std::int64_t display_time_ns, std::int64_t period_ns) {
@@ -238,7 +242,8 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
         "}",
         info.width, info.height, info.views, info.msaa, num(info.render_scale));
     r += ",\"fixed\":{\"exposure_ev100\":" + num(info.exposure_ev100) +
-         ",\"utc\":" + json_string(info.utc) + ",\"sim\":\"paused\",\"vsync\":false}";
+         ",\"utc_days_j2000\":" + std::format("{:.6f}", info.utc_days) +
+         ",\"sim\":\"paused\",\"vsync\":false}";
     r += std::format(",\"run\":{{\"settle_frames\":{},\"warmup_frames\":{},\"frames\":{}}}",
                      info.settle_frames, info.warmup_frames, samples.frames());
     r += ",\"total\":{\"median_ms\":" + num(median(total)) +

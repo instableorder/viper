@@ -77,6 +77,15 @@
 //                          move it (Shift: 10 steps; a step is 1 deg or 1 cm), 0 zeroes
 //                          all parts, Home resets the camera, F3 shows the part and the
 //                          model's numbers, F12 or --screenshot takes a picture
+//   Benchmark (tests/bench/README.md; tools/local/check.sh bench):
+//     --bench N            settle the terrain, warm up, sample N frames of raw per-pass GPU
+//                          times, append one JSON row to --bench-out, quit. Implies --paused,
+//                          --no-vsync and a fixed exposure (EV100 14 unless --exposure)
+//     --bench-cameras FILE, --bench-camera NAME   the camera: a line of FILE, used as --air
+//     --bench-out FILE     where the row is appended
+//     --bench-commit TEXT, --bench-theatre TEXT   identity stated in the row
+//     --bench-hz HZ        with --vr: the headset refresh rate this run is labelled with
+//                          (set it in the runtime; the row also states the runtime's period)
 //   Sound (plan B; flight world):
 //     --no-sound           no audio device, no sound
 //     --audio-device NAME  play on the device whose name contains NAME (default:
@@ -101,6 +110,7 @@
 //
 // Recordings of the flight world replay with
 //   viper_headless --world flight --replay FILE
+#include "bench_run.hpp"
 #include "binding_screen.hpp"
 #include "model_viewer.hpp"
 #include "opentrack.hpp"
@@ -110,6 +120,7 @@
 #include <viper/asset/model.hpp>
 #include <viper/audio/device.hpp>
 #include <viper/audio/mixer.hpp>
+#include <viper/bench/bench.hpp>
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/fight/fight.hpp>
@@ -148,6 +159,7 @@
 #include <exception>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <imgui.h>
 #include <map>
@@ -155,6 +167,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -221,6 +234,16 @@ struct Options {
     double volume_db = 0.0;
     std::string sound_tuning;
     bool sound_bench = false;
+    // Benchmark.
+    std::uint32_t bench_frames = 0;  // 0: no bench run
+    std::string bench_cameras;
+    std::string bench_camera;
+    std::string bench_out;
+    std::string bench_commit = "unknown";
+    std::string bench_theatre = "unknown";
+    double bench_hz = 0.0;
+    viper::bench::Camera bench_cam;
+    bool bench_cameras_confirmed = false;
 };
 
 // "a,b,c,..." into exactly N numbers.
@@ -350,6 +373,20 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.sound_tuning = value();
         } else if (a == "--sound-bench") {
             o.sound_bench = true;
+        } else if (a == "--bench") {
+            ok = parse_number(value(), o.bench_frames) && o.bench_frames > 0;
+        } else if (a == "--bench-cameras") {
+            o.bench_cameras = value();
+        } else if (a == "--bench-camera") {
+            o.bench_camera = value();
+        } else if (a == "--bench-out") {
+            o.bench_out = value();
+        } else if (a == "--bench-commit") {
+            o.bench_commit = value();
+        } else if (a == "--bench-theatre") {
+            o.bench_theatre = value();
+        } else if (a == "--bench-hz") {
+            ok = parse_number(value(), o.bench_hz) && o.bench_hz > 0.0;
         } else if (a == "--paused") {
             o.paused = true;
         } else if (a == "--msaa") {
@@ -410,6 +447,31 @@ std::optional<Options> parse_args(int argc, char** argv) {
         if (!ok) {
             std::fprintf(stderr, "bad value for %s\n", argv[i]);
             return std::nullopt;
+        }
+    }
+    if (o.bench_frames > 0) {
+        std::ifstream file(o.bench_cameras);
+        std::ostringstream text;
+        text << file.rdbuf();
+        const auto set = viper::bench::parse_cameras(text.str());
+        const auto cam = set ? std::find_if(set->cameras.begin(), set->cameras.end(),
+                                            [&](const auto& c) { return c.name == o.bench_camera; })
+                             : std::vector<viper::bench::Camera>::iterator{};
+        if (!set || cam == set->cameras.end() || o.bench_out.empty()) {
+            std::fprintf(stderr,
+                         "--bench needs --bench-out and --bench-camera NAME from a valid "
+                         "--bench-cameras FILE\n");
+            return std::nullopt;
+        }
+        o.bench_cam = *cam;
+        o.bench_cameras_confirmed = set->confirmed;
+        o.air = std::array<double, 5>{cam->lat_deg, cam->lon_deg, cam->altitude_ft,
+                                      cam->heading_deg, cam->speed_kt};
+        o.paused = true;
+        o.vulkan.vsync = false;
+        if (o.exposure == 0.0) {
+            o.exposure =
+                14.0;  // a fixed value: automatic exposure adapts, and so would the pass costs
         }
     }
     if (o.fight && !o.air && !o.testbed) {
@@ -1176,6 +1238,35 @@ int main(int argc, char** argv) {
     const double start_s = platform::seconds_since_start();
     std::uint64_t frames = 0;
 
+    std::optional<viper::app::BenchRun> bench;
+    if (o.bench_frames > 0) {
+        viper::bench::RunInfo info;
+        info.commit = o.bench_commit;
+        info.gpu = device.device_name();
+        info.driver =
+            viper::bench::driver_version_text(device.vendor_id(), device.driver_version());
+        info.theatre = o.bench_theatre;
+        info.camera = o.bench_cam;
+        info.cameras_confirmed = o.bench_cameras_confirmed;
+        info.width = renderer->width();
+        info.height = renderer->height();
+        info.msaa = o.msaa;
+        info.render_scale = o.render_scale;
+        info.exposure_ev100 = o.exposure;
+        info.utc_days = o.utc_days;
+        info.validation = o.vulkan.validation;
+        if (xr_session) {
+            const VkExtent2D e = xr_session->eye_extent();
+            info.width = e.width;
+            info.height = e.height;
+            info.views = 2;
+            info.vr = viper::bench::VrInfo{.target_hz = o.bench_hz};
+        }
+        viper::bench::RunPlan plan;
+        plan.sample_frames = o.bench_frames;
+        bench.emplace(std::move(info), plan, o.bench_out);
+    }
+
     const auto submit = [&](sim::CommandType type, double value) {
         (void)world.submit({.tick = world.tick(), .type = type, .target = 0, .value = value});
     };
@@ -1841,6 +1932,10 @@ int main(int argc, char** argv) {
             if (xr_frame) {
                 xr_session->end_frame(*xr_frame);  // the eyes' GPU work is submitted
             }
+            if (bench) {
+                bench->after_frame(*renderer, vr_draw ? &*xr_frame : nullptr);
+                quit = quit || bench->finished();
+            }
             for (const render::PassStats& ps : renderer->pass_stats()) {
                 double& peak = pass_peak_ms[ps.name];
                 peak = std::max(peak, ps.gpu_ms);
@@ -1931,7 +2026,22 @@ int main(int argc, char** argv) {
         VIPER_LOG_ERROR("app", "screenshot {} was not written", o.screenshot);
         return 4;
     }
-    if ((o.self_test || !o.screenshot.empty()) && (errors > 0 || warnings > 0 || frames == 0)) {
+    if (bench) {
+        if (bench->failed()) {
+            VIPER_LOG_ERROR("bench", "the terrain never settled; no row written");
+            return 7;
+        }
+        if (!bench->finished()) {
+            VIPER_LOG_ERROR("bench", "stopped before the run was complete; no row written");
+            return 7;
+        }
+        if (!bench->write(*renderer, static_cast<std::uint32_t>(warnings),
+                          static_cast<std::uint32_t>(errors))) {
+            return 7;
+        }
+    }
+    if ((o.self_test || !o.screenshot.empty() || bench) &&
+        (errors > 0 || warnings > 0 || frames == 0)) {
         VIPER_LOG_ERROR("selftest", "FAILED: {} frames, {} validation warnings, {} errors", frames,
                         warnings, errors);
         return 3;

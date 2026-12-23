@@ -107,7 +107,8 @@ struct PassSeries {
 class FrameSamples {
 public:
     // One frame's passes. The per-frame total is the sum of that frame's
-    // passes.
+    // passes. A pass missing from a frame (terrain uploads, shadow updates)
+    // counts 0 ms there, so every series has one value per frame.
     void add_frame(std::span<const PassSample> passes);
 
     [[nodiscard]] std::size_t frames() const noexcept { return total_ms_.size(); }
@@ -169,7 +170,7 @@ struct RunInfo {
     std::uint32_t msaa = 4;
     double render_scale = 1.0;
     double exposure_ev100 = 0.0;
-    std::string utc;  // the fixed date, as the sim states it
+    double utc_days = 0.0;  // the fixed date and time: days since J2000.0
     bool validation = false;
     std::uint32_t warmup_frames = 0;
     std::uint32_t settle_frames = 0;
