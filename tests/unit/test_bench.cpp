@@ -269,9 +269,10 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
                    "\"max_ms\":20.5000}"));
     CHECK(contains(row,
                    "\"unattributed_ms\":{\"median_ms\":0.5000,\"p95_ms\":0.5000,"
-                   "\"p99_ms\":0.5000,\"max_ms\":0.5000}"));
+                   "\"p99_ms\":0.5000,\"max_ms\":0.5000,\"min_ms\":0.5000}"));
     CHECK(contains(row,
-                   "{\"name\":\"terrain\",\"median_ms\":10.5000,\"p95_ms\":19.0000,\"p99_ms\":20.0000,\"max_ms\":20.0000,\"draws\":2,"
+                   "{\"name\":\"terrain\",\"median_ms\":10.5000,\"p95_ms\":19.0000,\"p99_ms\":20."
+                   "0000,\"max_ms\":20.0000,\"draws\":2,"
                    "\"triangles\":500,\"dispatch_groups\":0}"));
     CHECK(contains(row, "\"terrain\":{\"drawn\":12,\"resident\":40,\"pending\":0}"));
     CHECK(!contains(row, "\"vr\""));

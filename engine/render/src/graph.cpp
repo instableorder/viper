@@ -249,8 +249,10 @@ void RenderGraph::create_queries(std::uint32_t passes) {
 }
 
 void RenderGraph::write_stamp(VkCommandBuffer cmd, std::uint32_t boundary) const {
-    // One stage for every boundary: each stamp completes once all earlier work has, so
-    // consecutive stamps bracket exactly one pass and cannot overlap.
+    // One stage for every boundary. Each interval is this pass's finish minus the
+    // previous pass's finish, not the pass's own execution time: a stamp waits for
+    // earlier work but does not hold back later work, so overlapped work is charged
+    // to the earlier pass.
     vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, queries_,
                          first_stamp(slot_, capacity_) + boundary);
 }

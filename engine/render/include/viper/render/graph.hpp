@@ -114,8 +114,7 @@ struct BoundaryTimes {
     double span_ms = 0.0;         // first stamp to last
 };
 // Turns a frame's boundary stamps (ticks) into pass times and the frame span.
-[[nodiscard]] BoundaryTimes boundary_times(std::span<const std::uint64_t> stamps,
-                                           double period_ns);
+[[nodiscard]] BoundaryTimes boundary_times(std::span<const std::uint64_t> stamps, double period_ns);
 
 class RenderGraph {
 public:
@@ -144,7 +143,8 @@ public:
     [[nodiscard]] const std::vector<std::string>& describe() const noexcept { return described_; }
     [[nodiscard]] double gpu_total_ms() const noexcept;
     // First boundary stamp to last of the last read frame, unsmoothed (0 when untimed). The
-    // passes partition it; what they do not sum to is time lost to a backwards stamp.
+    // passes partition it; a backwards stamp is clamped to 0, so the passes then sum to
+    // more than the span and the difference is double-counted, not lost.
     [[nodiscard]] double frame_span_ms() const noexcept { return frame_span_ms_; }
     // Frames whose pass timestamps were not ready when the graph read them:
     // their raw times are 0, so a benchmark row carrying a non-zero count is

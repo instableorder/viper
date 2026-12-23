@@ -87,6 +87,10 @@ double maximum(std::span<const double> values) {
     return values.empty() ? 0.0 : *std::max_element(values.begin(), values.end());
 }
 
+double minimum(std::span<const double> values) {
+    return values.empty() ? 0.0 : *std::min_element(values.begin(), values.end());
+}
+
 double percentile(std::span<const double> values, double p) {
     if (values.empty()) {
         return 0.0;
@@ -236,11 +240,15 @@ std::string driver_version_text(std::uint32_t vendor_id, std::uint32_t raw) {
 
 namespace {
 
-std::string stat_object(std::span<const double> values) {
-    return "{\"median_ms\":" + num(median(values)) +
-           ",\"p95_ms\":" + num(percentile(values, kHighPercentile)) +
-           ",\"p99_ms\":" + num(percentile(values, kTailPercentile)) +
-           ",\"max_ms\":" + num(maximum(values)) + "}";
+std::string stat_object(std::span<const double> values, bool with_min = false) {
+    std::string s = "{\"median_ms\":" + num(median(values)) +
+                    ",\"p95_ms\":" + num(percentile(values, kHighPercentile)) +
+                    ",\"p99_ms\":" + num(percentile(values, kTailPercentile)) +
+                    ",\"max_ms\":" + num(maximum(values));
+    if (with_min) {
+        s += ",\"min_ms\":" + num(minimum(values));
+    }
+    return s + "}";
 }
 
 }  // namespace
@@ -272,7 +280,10 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
         info.untimed_frames);
     r += ",\"total\":" + stat_object(total);
     r += ",\"span_ms\":" + stat_object(samples.span_ms());
-    r += ",\"unattributed_ms\":" + stat_object(samples.unattributed_ms());
+    // Unattributed is <= 0 by construction (clamped pass differences sum to
+    // at least the span); its minimum is the anomaly tail, the largest
+    // double-count, so the object also carries min_ms.
+    r += ",\"unattributed_ms\":" + stat_object(samples.unattributed_ms(), true);
     r += ",\"passes\":[";
     bool first = true;
     for (const PassSeries& p : samples.passes()) {

@@ -85,6 +85,19 @@ class UpdateResults(unittest.TestCase):
                                 row(clouds={**clouds, "quality": "target", "steps": 64})])
         self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 4)
 
+    def test_new_style_row_shows_span_and_unattributed_min(self):
+        # Unattributed is <= 0 by construction; its minimum (the largest
+        # double-count) is the anomaly tail, not its max.
+        r = row(total={"median_ms": 1.5, "p95_ms": 2.0, "p99_ms": 2.5, "max_ms": 3.0},
+                span_ms={"median_ms": 2.0, "p95_ms": 2.5, "p99_ms": 2.8, "max_ms": 3.2},
+                unattributed_ms={"median_ms": -0.1, "p95_ms": -0.05, "p99_ms": -0.2,
+                                 "max_ms": 0.0, "min_ms": -0.7})
+        line = ur.table_line(r)
+        self.assertIn("1.500 / 2.000 / 2.500 / 3.000", line)  # total p50/p95/p99/max
+        self.assertIn("2.000 / 3.200, -0.700 / 0.000", line)  # span p50/max, unattributed min/max
+        # Old rows without the new fields still render (empty span cell).
+        self.assertIn("| abc1234", ur.table_line(row()))
+
     def test_markers_are_required(self):
         with self.assertRaises(ValueError):
             ur.merge("nothing", [row()])

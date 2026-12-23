@@ -35,7 +35,7 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | sky view | sky radiance by direction for the eye (256 x 192, rows concentrated at the horizon) |
 | sky irradiance | ambient light from the sky and ground, as spherical harmonics (9 coefficients) |
 | aerial perspective | the haze volume: in-scattering and transmittance by direction and distance from the eye, 64 x 64 x 32, aligned with the sky (azimuth from the sun, elevation from the horizon) and shared by all views |
-| scene | terrain, backdrop, models, the stress scene (`--stress`), sky, cockpit, combiner glass into an HDR target (RGBA16F, D32), 4x MSAA |
+| scene | terrain, backdrop, models, the stress scene (`--stress`), sky, cockpit into an HDR target (RGBA16F, D32), 4x MSAA; then a blended phase: model blend parts, then cockpit glass last |
 | resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014); velocity takes sample 0 |
 | clouds march, clouds upsample | with `--clouds`, on the main view after the resolve: the cloud layer ray marched at a fraction of the target's size, then upsampled against the resolved depth into the scene colour (below) |
 | tonemap | ACES fit and dither to the swapchain |

@@ -10,9 +10,11 @@ the same GPU and driver; every row says which.
 ## What a row means
 
 - **Samples are raw**, not the smoothed times of the F3 overlay: one GPU
-  timestamp pair per pass per frame (two frames behind the CPU, which does not
-  matter for a static scene). A pass that did not run in a frame (terrain
-  uploads, shadow updates) counts 0 ms there.
+  timestamp per pass *boundary* per frame, written before the pass's barriers
+  (two frames behind the CPU, which does not matter for a static scene), so a
+  pass's time includes the barrier and layout-transition work it prepares. A
+  pass that did not run in a frame (terrain uploads, shadow updates) counts
+  0 ms there.
 - **Frame-count driven.** The run waits until the terrain streamer has nothing
   pending for 30 frames in a row (it fails after 7,200 frames), warms up for
   120 frames, then samples the `--bench N` frames the step asked for (check.sh:
@@ -35,7 +37,10 @@ the same GPU and driver; every row says which.
 - **p99 / max, span, unattributed:** rows also carry the nearest-rank p99 and
   the maximum of every series (a stutter is a one-in-a-hundred frame), the
   frame's first-to-last timestamp span (`span_ms`) and the span minus the sum of
-  the passes (`unattributed_ms`, ~0 when the pass stamps partition the frame).
+  the passes (`unattributed_ms`). The passes partition the span, so
+  `unattributed_ms` is <= 0 by construction: a backwards stamp is clamped to
+  0 and its time is double-counted in the next pass. Its `min_ms` (the
+  largest double-count) is the anomaly tail to watch, not its max.
 - **Validation is a separate run** of the same cameras (120 frames, layers
   on). It skews timings, so it never shares a run with timed rows; those rows
   are not tabled, they only have to be clean.
