@@ -79,6 +79,15 @@ public:
     // into JetView; release() gates on locked.
     [[nodiscard]] const RailSeeker& rail_seeker() const noexcept { return rail_seeker_; }
 
+    // Whether the selected store could be released right now — the SHOOT
+    // cue (Flight::view). The same question release() asks, minus the
+    // release: master arm, a valid station holding a weapon, off the ground,
+    // inside the launch load factor window, and the weapon's own lock (the
+    // rail seeker for an infrared weapon, the jet's Designation Track for
+    // the rest). Side-effect-free: it reads the rail seeker cache the
+    // cockpit shows, it does not refresh it (release() does that at its top).
+    [[nodiscard]] bool shot_ready(const sim::World& world) const;
+
 private:
     struct Tunings;
 

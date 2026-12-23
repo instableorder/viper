@@ -635,6 +635,48 @@ void F16Vehicle::update_rail_seeker(const sim::World& world) {
     rail_seeker_ = rs;
 }
 
+bool F16Vehicle::shot_ready(const sim::World& world) const {
+    // The SHOOT cue (Flight::view): the same question release() asks, minus
+    // the release — keep the two in step (review 189 M1). The validity gates
+    // are release()'s own, with the same primitives and thresholds: master
+    // arm, a valid station holding a weapon, off the ground, inside the
+    // launch load factor window, and the weapon's own lock. The timing gate
+    // (kMinReleaseTicks) is left out on purpose: it rate-limits releases
+    // rather than gating a shot's validity, and the cue must not blink off
+    // for 0.2 s after every one.
+    //
+    // The lock gate follows release()'s rule per seeker kind: the infrared
+    // weapon needs the rail seeker in Track — the cache release() refreshes
+    // and this reads, the state the cockpit shows; every other kind needs
+    // the jet's Designation in Track. RadarActive needs no lock to release,
+    // but the cue still means "radar lock plus this weapon", not just "this
+    // weapon on the rail" (review 189 M1).
+    bool ready = false;
+    world.ecs().each<StoresControl, world::Designation>([&](sim::Entity, const StoresControl& sc,
+                                                            const world::Designation& des) {
+        if (sc.master_arm == 0 || sc.selected >= fm::kStations) {
+            return;
+        }
+        const fm::Store kind = jet_->stores().store[sc.selected];
+        if (kind == fm::Store::kNone) {
+            return;
+        }
+        const std::optional<std::uint16_t>& weapon =
+            weapon_of_store_[static_cast<std::size_t>(kind)];
+        if (library_ == nullptr || !weapon) {
+            return;
+        }
+        const fm::FlightData fd = jet_->flight_data(env_.atmosphere());
+        if (fd.weight_on_wheels || fd.nz < kReleaseNzMin || fd.nz > kReleaseNzMax) {
+            return;
+        }
+        const weapons::SeekerKind seeker = (*library_)[*weapon].seeker.kind;
+        ready = seeker == weapons::SeekerKind::Infrared ? rail_seeker_.locked
+                                                        : des.kind == world::designation::kTrack;
+    });
+    return ready;
+}
+
 bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t total) {
     // The rail seeker (W10b P4) is refreshed first: the lock gate below reads
     // the state the cockpit shows, never one step old — the selection may have

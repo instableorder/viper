@@ -1635,17 +1635,18 @@ int main(int argc, char** argv) {
                 view.set_vr_origin(xr_frame->eyes);
             }
             if (draw_scene) {
-                view.build(game ? jet_now.player : flight::JetView{}, aspect, scene,
-                           vr_draw ? &xr_frame->eyes : nullptr);
+                const flight::JetView jet_view = game ? jet_now.player : flight::JetView{};
+                view.build(jet_view, aspect, scene, vr_draw ? &xr_frame->eyes : nullptr);
                 // One source of time: the sim date published with the jet (the
                 // testbed has no clock: its date is the --utc option).
                 scene.sun_dir =
                     sim::sun_direction_ecef(game ? jet_now.player.sim_days : o.utc_days);
                 // The displays' clock: the world's date, or --utc plus the
-                // elapsed time in the testbed.
+                // elapsed time in the testbed. In game: the FCR page, search
+                // state included (review 189 m1).
                 viper::app::build_displays(
                     game ? jet_now.player.sim_days : o.utc_days + sim::seconds(tick) / 86400.0,
-                    scene);
+                    jet_view, game != nullptr, scene);
                 scene.settings = settings;
                 scene.models.clear();
                 scene.cockpit_placeholder = !cockpit_model;

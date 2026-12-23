@@ -160,7 +160,14 @@ JetView JetView::lerp(const JetView& a, const JetView& b, double t) {
     // above; the locked flag snaps to the newer tick (the copy above).
     v.seeker_signal = mix(a.seeker_signal, b.seeker_signal);
     v.seeker_threshold = mix(a.seeker_threshold, b.seeker_threshold);
-    // The stores and the death flag snap to the newer tick (b, copied above).
+    if (a.has_target && b.has_target) {
+        // Both ticks hold a target: the position blends. The slice has one
+        // bandit, so a between-tick re-lock onto another contact cannot
+        // slide the box between two targets (review 189); snapping on a
+        // target-id change would need the id in JetView.
+        v.target_ecef = a.target_ecef + (b.target_ecef - a.target_ecef) * t;
+    }
+    // The stores, the target flags and the death flag snap to the newer tick (b, copied above).
     return v;  // the Euler angles snap to the newer tick (no wrap-around lerp here)
 }
 
@@ -270,6 +277,19 @@ JetView Flight::view(const sim::World& world) const {
     v.seeker_signal = f16_->rail_seeker().signal;
     v.seeker_threshold = f16_->rail_seeker().threshold;
     v.seeker_locked = f16_->rail_seeker().locked;
+    // The radar's lock, written on the jet while it holds a Track.
+    world.ecs().each<StoresControl, world::Designation>(
+        [&](sim::Entity, const StoresControl&, const world::Designation& des) {
+            if (des.kind == world::designation::kTrack && des.target.valid()) {
+                v.has_target = true;
+                v.target_ecef = des.point_ecef;
+            }
+        });
+    // The SHOOT cue asks the same question the pickle button does (review
+    // 189 M1): F16Vehicle::shot_ready mirrors release()'s gates, per weapon
+    // — a store list hard-coded here would copy the mapping and go stale
+    // with a third weapon.
+    v.shoot_cue = f16_->shot_ready(world);
     return v;
 }
 

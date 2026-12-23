@@ -3,6 +3,7 @@
 #include <viper/displays/displays.hpp>
 #include <viper/hud/hud.hpp>
 #include <viper/sim/sun.hpp>
+#include <viper/sim/units.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -73,22 +74,42 @@ render::DisplayPicture picture(std::string name, const displays::Picture& p, VkE
 
 }  // namespace
 
-void build_displays(double utc_days, render::Scene& scene) {
+void build_displays(double utc_days, const flight::JetView& jet, bool in_game,
+                    render::Scene& scene) {
     scene.displays.clear();
     if (!scene.cockpit) {
         return;
     }
-    // Placeholder pages until the real ones (the FCR page is S12). Symbol
-    // luminance, as the renderer sees it: the exposure is metered on the
-    // sunlit scene (white is about 10 times its average, tens of thousands
-    // of cd/m2 by day), so a real panel's few hundred cd/m2 comes out dark.
-    // Twice the first guess (600 and 400), still a tuning value: the
-    // "displays" brightness setting scales it while flying.
+    // The left MFD: in game, the FCR page — the radar's Track as a blip when
+    // it holds one, the search state while it scans (the slice's radar is
+    // always on in game, review 189 m1). The testbed (no game) keeps the
+    // placeholder until the real pages come. The right MFD stays a
+    // placeholder until the real pages come. Symbol luminance, as the
+    // renderer sees it: the exposure is metered on the sunlit scene (white
+    // is about 10 times its average, tens of thousands of cd/m2 by day), so
+    // a real panel's few hundred cd/m2 comes out dark. Twice the first guess
+    // (600 and 400), still a tuning value: the "displays" brightness setting
+    // scales it while flying.
     constexpr float kMfdLuminance = 1200.0F;  // cd/m2
     constexpr float kDedLuminance = 800.0F;
-    scene.displays.push_back(picture("mfd_l",
-                                     displays::mfd_placeholder({"FCR", "TEST", "DTE"}, 0, "STBY"),
-                                     {512, 512}, 1.6F, kMfdLuminance));
+    displays::Picture mfd_l;
+    if (in_game) {
+        // The track as the FCR shows it: the relative bearing and the slant
+        // range from the jet's pose to the Designation's point — the same
+        // computation the HUD's target picture uses (review 189 m3).
+        displays::FcrInput fcr;
+        fcr.has_track = jet.has_target;
+        if (jet.has_target) {
+            const hud::TargetBearingRange tgt =
+                hud::target_bearing_range(jet.ecef, jet.attitude, jet.target_ecef);
+            fcr.range_nm = tgt.range_nm;
+            fcr.bearing_deg = hud::angles(tgt.body).az;
+        }
+        mfd_l = displays::fcr_page(fcr);
+    } else {
+        mfd_l = displays::mfd_placeholder({"FCR", "TEST", "DTE"}, 0, "STBY");
+    }
+    scene.displays.push_back(picture("mfd_l", mfd_l, {512, 512}, 1.6F, kMfdLuminance));
     scene.displays.push_back(picture("mfd_r",
                                      displays::mfd_placeholder({"SMS", "HSD", "TEST"}, 0, "SMS"),
                                      {512, 512}, 1.6F, kMfdLuminance));
@@ -222,6 +243,9 @@ void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene
     in.heading = jet.data.heading;
     in.gear_down = jet.gear > 0.5;
     in.seeker_locked = jet.seeker_locked;
+    in.has_target = jet.has_target;
+    in.target_ecef = jet.target_ecef;
+    in.shoot_cue = jet.shoot_cue;
     const hud::Frame f = hud::build(in);
     scene.hud_field = {f.field.az_min, f.field.az_max, f.field.el_min, f.field.el_max};
     scene.hud.reserve(f.lines.size());

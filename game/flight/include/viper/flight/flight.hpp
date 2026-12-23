@@ -257,6 +257,17 @@ struct JetView {
     double seeker_signal = 0.0;
     double seeker_threshold = 0.0;
     bool seeker_locked = false;
+    // The cockpit's target picture: the jet's Designation Track (the radar's
+    // lock), as the radar's filtered position in ECEF. has_target false: no
+    // target symbols. shoot_cue: the shot is valid — F16Vehicle::shot_ready,
+    // mirroring release()'s gates: master arm, a weapon on the selected
+    // station, off the ground, inside the launch load factor window, and the
+    // weapon's own lock (the rail seeker for an infrared weapon, this Track
+    // for the rest). The position blends in lerp when both ticks hold a
+    // target; the flags snap to the newer tick.
+    bool has_target = false;
+    sim::Vec3 target_ecef{};
+    bool shoot_cue = false;
     // The jet's Health is dead: a burst took its last Health (W11). The jet
     // is a wreck for now — what death does to the flight is the aircraft
     // damage plan's business (docs/plans/W11-fuze-and-damage.md, "Damage").

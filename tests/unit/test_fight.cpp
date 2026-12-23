@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace sim = viper::sim;
@@ -35,10 +36,11 @@ struct FightWorld {
     std::unique_ptr<fi::Fight> fight;
 
     explicit FightWorld(bool populate = true, const fi::Setup& setup = {},
-                        const std::array<fm::Store, fm::kStations>& loadout = {}) {
+                        const std::array<fm::Store, fm::kStations>& loadout = {},
+                        std::span<const fl::StoreWeapon> replace = {}) {
         world = std::make_unique<sim::World>(5);
         session = std::make_unique<viper::session::Session>(
-            *world, std::filesystem::path{VIPER_DATA_DIR}, nullptr);
+            *world, std::filesystem::path{VIPER_DATA_DIR}, nullptr, replace);
         flight = &session->flight;
         fight = std::make_unique<fi::Fight>(*world, *flight, std::filesystem::path{VIPER_DATA_DIR});
         if (populate) {
@@ -98,6 +100,21 @@ fi::Setup seam_setup() {
     setup.range_nm = 15.0;
     setup.behaviour = fl::BanditBehaviour::Straight;
     return setup;
+}
+
+// A static, hot source `m` from the jet, as the stores tests' make_target:
+// Kinematics and Signature only, heat 100 — far inside the rail seeker's
+// cone and far above the KESTREL's sensitivity at 2 km.
+sim::Entity hot_source(const FightWorld& f, const sim::Vec3& ecef) {
+    sim::Ecs& ecs = f.world->ecs();
+    const sim::Entity e = ecs.create<world::Kinematics, world::Signature>();
+    ecs.get<world::Kinematics>(e).ecef = ecef;
+    world::Signature& s = ecs.get<world::Signature>(e);
+    s.heat = 100.0;
+    s.heat_aspect = {1.0, 1.0, 1.0};
+    s.category = world::category::kAir;
+    s.side = 1;
+    return e;
 }
 
 }  // namespace
@@ -189,6 +206,163 @@ VIPER_TEST("fight: the radar lock slaved the KESTREL rail seeker to the bandit")
     const fl::RailSeeker& after = f.flight->rail_seeker();
     CHECK(!after.target.valid());
     CHECK(after.signal == 0.0);
+}
+
+// Row 21's data path: the view carries the radar's lock as the cockpit's
+// target picture — the Designation's filtered point as target_ecef. And the
+// shoot cue asks the release rule's question per weapon (review 189 M1):
+// armed with the KESTREL station, the radar's lock alone is NOT a shot — the
+// KESTREL releases on its own infrared seeker, and 15 nm is far beyond its
+// IR range — so the cue stays down.
+VIPER_TEST("flight: the view carries the radar lock as the target picture") {
+    std::array<fm::Store, fm::kStations> loadout{};
+    loadout[1] = fm::Store::kKestrel;  // station 2, as the stores tests
+    FightWorld f(true, seam_setup(), loadout);
+    const fl::JetView cold = f.flight->view(*f.world);
+    CHECK(!cold.has_target);
+    CHECK(!cold.shoot_cue);
+    CHECK(lock_bandit(f));
+    if (f.radar().mode != av::RadarMode::Track) {
+        return;
+    }
+    const fl::JetView tracked = f.flight->view(*f.world);
+    CHECK(tracked.has_target);
+    // The picture is the Designation's point, and the Designation is the
+    // bandit (within the track's measurement noise and carry-forward).
+    world::Designation* des = nullptr;
+    f.world->ecs().each<fl::StoresControl, world::Designation>(
+        [&](sim::Entity, fl::StoresControl&, world::Designation& d) { des = &d; });
+    CHECK(des != nullptr);
+    if (des == nullptr) {
+        return;
+    }
+    CHECK(tracked.target_ecef == des->point_ecef);
+    const std::vector<sim::VehicleState> b = bandits(f);
+    CHECK(b.size() == 1);
+    if (b.size() == 1) {
+        CHECK(sim::norm(tracked.target_ecef - b[0].ecef) < 500.0);
+    }
+    // A lock alone is not a shot: safe, no station selected.
+    CHECK(!tracked.shoot_cue);
+    // Armed with the KESTREL station, but only the radar's lock: the pickle
+    // would be refused kNoLock (the KESTREL needs its own IR seeker), so no
+    // cue — the cue never says a shot is valid the release rule refuses
+    // (review 189 M1).
+    CHECK(f.world->submit({f.world->tick(), fl::command::kMasterArm, 0, 1.0}));
+    CHECK(f.world->submit({f.world->tick(), fl::command::kSelectStation, 1, 0.0}));
+    f.run(0.1);
+    CHECK(!f.flight->view(*f.world).shoot_cue);
+    // TMS down: the lock is over — no target, no cue.
+    CHECK(f.world->submit(
+        {f.world->tick(), av::command::kRadar, av::radar_setting::kBreakLock, 0.0}));
+    f.run(0.1);
+    const fl::JetView dark = f.flight->view(*f.world);
+    CHECK(!dark.has_target);
+    CHECK(!dark.shoot_cue);
+}
+
+// Row 21's cue per weapon, the radar side (review 189 M1): the MERLIN
+// (RadarActive) needs no lock to release, but the cue still means "radar
+// lock plus this weapon", not just "MERLIN on the rail" — armed and selected
+// with the radar's Track, the cue rises. The data gives the merlin store no
+// weapon, so the rig maps it to the merlin weapon itself.
+VIPER_TEST("flight: the MERLIN's cue is the radar lock plus the weapon") {
+    std::array<fm::Store, fm::kStations> loadout{};
+    loadout[1] = fm::Store::kMerlin;
+    const std::array<fl::StoreWeapon, 1> replace{{{fm::Store::kMerlin, "merlin"}}};
+    FightWorld f(true, seam_setup(), loadout, replace);
+    // Safe: the lock alone is not a shot.
+    CHECK(lock_bandit(f));
+    if (f.radar().mode != av::RadarMode::Track) {
+        return;
+    }
+    CHECK(!f.flight->view(*f.world).shoot_cue);
+    CHECK(f.world->submit({f.world->tick(), fl::command::kMasterArm, 0, 1.0}));
+    CHECK(f.world->submit({f.world->tick(), fl::command::kSelectStation, 1, 0.0}));
+    f.run(0.1);
+    CHECK(f.flight->view(*f.world).shoot_cue);
+}
+
+// Row 21's cue per weapon, the infrared side (review 189 M1): the KESTREL's
+// cue rises with its own rail-seeker lock and no radar lock at all — the
+// rail seeker self-acquires a hot source inside its cone (W10b P4b). The
+// rig plants one 2 km dead ahead (the stores tests' make_target): the bandit
+// at 15 nm is far too cold to lock, so only the self-acquisition can raise
+// the cue — and the cue must not need the radar's Track to do so.
+VIPER_TEST("flight: the KESTREL's cue rises with its own rail lock, no radar lock") {
+    std::array<fm::Store, fm::kStations> loadout{};
+    loadout[1] = fm::Store::kKestrel;
+    FightWorld f(true, seam_setup(), loadout);
+    CHECK(f.world->submit({f.world->tick(), fl::command::kMasterArm, 0, 1.0}));
+    CHECK(f.world->submit({f.world->tick(), fl::command::kSelectStation, 1, 0.0}));
+    const fm::BodyState& s = f.flight->jet().state();
+    const sim::Vec3 nose = sim::rotate(s.attitude, {1.0, 0.0, 0.0});
+    const sim::Entity hot = hot_source(f, s.position + nose * 2000.0);
+    f.run(0.1);  // a full Systems period: the seeker refreshes on it
+    const fl::JetView shot = f.flight->view(*f.world);
+    CHECK(shot.seeker_locked);  // the head self-acquired the hot source
+    CHECK(f.flight->rail_seeker().target == f.world->ecs().sim_id(hot));
+    CHECK(!shot.has_target);  // ...and the radar never locked: no Track
+    CHECK(shot.shoot_cue);    // the cue is the KESTREL's own lock
+}
+
+// Row 21's cue gates (review 189 m5): a selected station that holds nothing
+// (kNone), or a store that launches nothing (a tank: the data gives it no
+// weapon), is not a shot, however the arm switch and the radar agree.
+VIPER_TEST("flight: the cue refuses an empty station and a non-weapon store") {
+    // An empty station: armed, but nothing on station 1.
+    FightWorld f;
+    CHECK(f.world->submit({f.world->tick(), fl::command::kMasterArm, 0, 1.0}));
+    CHECK(f.world->submit({f.world->tick(), fl::command::kSelectStation, 0, 0.0}));
+    f.run(0.1);
+    CHECK(!f.flight->view(*f.world).shoot_cue);
+    // A tank: a store with no weapon behind it (kNoWeapon in release()).
+    std::array<fm::Store, fm::kStations> loadout{};
+    loadout[1] = fm::Store::kTank370;
+    FightWorld t(true, seam_setup(), loadout);
+    CHECK(t.world->submit({t.world->tick(), fl::command::kMasterArm, 0, 1.0}));
+    CHECK(t.world->submit({t.world->tick(), fl::command::kSelectStation, 1, 0.0}));
+    t.run(0.1);
+    CHECK(!t.flight->view(*t.world).shoot_cue);
+}
+
+// The view's target picture blends in JetView::lerp: the position interpolates
+// when both ticks hold a target, and the has_target and shoot_cue flags snap
+// to the newer tick (b), like the stores. Deterministic: no blend across a
+// lock edge, and the same inputs give the same result.
+VIPER_TEST("flight: JetView::lerp blends the target position and snaps the flags") {
+    fl::JetView a;
+    a.has_target = true;
+    a.target_ecef = {0.0, 0.0, 0.0};
+    a.shoot_cue = false;
+    fl::JetView b;
+    b.has_target = true;
+    b.target_ecef = {2000.0, 0.0, 0.0};
+    b.shoot_cue = true;
+    // Both ticks hold a target: the position blends, the flags snap to b.
+    const fl::JetView mid = fl::JetView::lerp(a, b, 0.5);
+    CHECK(mid.has_target);
+    CHECK(mid.shoot_cue);
+    CHECK(mid.target_ecef.x == 1000.0);
+    CHECK(fl::JetView::lerp(a, b, 0.0).target_ecef.x == 0.0);
+    CHECK(fl::JetView::lerp(a, b, 1.0).target_ecef.x == 2000.0);
+    // The newer tick lost the lock: the flags snap to false, the position is
+    // b's (no blend back to a's target).
+    fl::JetView lost;
+    lost.has_target = false;
+    lost.target_ecef = {777.0, 0.0, 0.0};
+    const fl::JetView m2 = fl::JetView::lerp(a, lost, 0.5);
+    CHECK(!m2.has_target);
+    CHECK(!m2.shoot_cue);
+    CHECK(m2.target_ecef.x == 777.0);
+    // The newer tick gained the lock: the flags snap to true, the position is
+    // b's (no blend from a, which held none).
+    fl::JetView gained;
+    gained.has_target = true;
+    gained.target_ecef = {500.0, 0.0, 0.0};
+    const fl::JetView m3 = fl::JetView::lerp(lost, gained, 0.5);
+    CHECK(m3.has_target);
+    CHECK(m3.target_ecef.x == 500.0);
 }
 
 // Review 176 S1: the seam end to end — the real radar's lock, the real

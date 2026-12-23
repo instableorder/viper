@@ -76,7 +76,12 @@ public:
 
 // The cockpit displays (MFDs, DED) for this frame into scene.displays;
 // none without a cockpit. `utc_days`: days since J2000.0 (the DED's clock).
-void build_displays(double utc_days, render::Scene& scene);
+// `jet`: the published jet view. `in_game`: false only for the testbed —
+// the left MFD then shows the placeholder; in game it shows the FCR page:
+// the radar's Track as a blip, the search state without one (review 189
+// m1; the slice's radar is always on in game).
+void build_displays(double utc_days, const flight::JetView& jet, bool in_game,
+                    render::Scene& scene);
 
 // Days since J2000.0 parsed from "YYYY-MM-DDTHH:MM" (UTC); nullopt if malformed.
 [[nodiscard]] std::optional<double> parse_utc(std::string_view text);

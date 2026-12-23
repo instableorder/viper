@@ -14,6 +14,7 @@
 #include <cmath>
 #include <filesystem>
 #include <memory>
+#include <vector>
 
 using namespace viper;
 
@@ -34,6 +35,9 @@ hud::Input input_from(const flight::JetView& v) {
     in.heading = v.data.heading;
     in.gear_down = v.gear > 0.5;
     in.seeker_locked = v.seeker_locked;
+    in.has_target = v.has_target;
+    in.target_ecef = v.target_ecef;
+    in.shoot_cue = v.shoot_cue;
     return in;
 }
 
@@ -53,6 +57,23 @@ flight::JetView level_flight() {
         world.step();
     }
     return f.view(world);
+}
+
+bool same_segment(const hud::Segment& a, const hud::Segment& b) {
+    return a.a.az == b.a.az && a.a.el == b.a.el && a.b.az == b.b.az && a.b.el == b.b.el;
+}
+
+// The segments `on` has that `off` lacks.
+std::vector<hud::Segment> added_segments(const hud::Frame& off, const hud::Frame& on) {
+    std::vector<hud::Segment> out;
+    for (const hud::Segment& s : on.lines) {
+        const bool shared = std::any_of(off.lines.begin(), off.lines.end(),
+                                        [&](const hud::Segment& o) { return same_segment(o, s); });
+        if (!shared) {
+            out.push_back(s);
+        }
+    }
+    return out;
 }
 
 }  // namespace
@@ -95,6 +116,29 @@ VIPER_TEST("hud: directions and angles round-trip") {
     CHECK(up.z < 0.0);  // body z is down
 }
 
+// Review 189 m3: the bearing/range math the HUD's target box and the FCR's
+// blip share lives in one pure helper. A target to the right gives bearing
+// +90, to the left -90 — a mirrored sign cannot slip through — the range is
+// the slant range in NM, and the attitude turns the body frame with the
+// jet.
+VIPER_TEST("hud: the target bearing is right positive") {
+    const sim::Quat identity{};
+    const hud::TargetBearingRange right =
+        hud::target_bearing_range({0.0, 0.0, 0.0}, identity, {0.0, 1852.0, 0.0});
+    CHECK(std::abs(hud::angles(right.body).az - 90.0) < 1e-9);
+    CHECK(std::abs(right.range_nm - 1.0) < 1e-9);
+    const hud::TargetBearingRange left =
+        hud::target_bearing_range({0.0, 0.0, 0.0}, identity, {0.0, -1852.0, 0.0});
+    CHECK(std::abs(hud::angles(left.body).az + 90.0) < 1e-9);
+    // The jet yawed 90 deg right (facing ECEF +y): the target that was on
+    // its right is now dead ahead — the attitude is applied, not ignored.
+    constexpr double kPi = 3.14159265358979323846;
+    const sim::Quat yaw90{std::cos(0.25 * kPi), 0.0, 0.0, std::sin(0.25 * kPi)};
+    const hud::TargetBearingRange ahead =
+        hud::target_bearing_range({0.0, 0.0, 0.0}, yaw90, {0.0, 1852.0, 0.0});
+    CHECK(std::abs(hud::angles(ahead.body).az) < 1e-9);
+}
+
 // W10b P4b: the seeker lock cue — a boxed LOCK, upper right, only while the
 // rail seeker holds a lock (the same JetView field the lock tone reads).
 VIPER_TEST("hud: the seeker lock cue appears only when the seeker is locked") {
@@ -117,6 +161,83 @@ VIPER_TEST("hud: the seeker lock cue appears only when the seeker is locked") {
             CHECK(s.a.az > 10.0 && s.b.az > 10.0);
             CHECK(s.a.el > 1.0 && s.b.el > 1.0);
         }
+    }
+    CHECK(on.readouts.airspeed_kt == off.readouts.airspeed_kt);
+    CHECK(on.readouts.altitude_ft == off.readouts.altitude_ft);
+    CHECK(on.readouts.heading_deg == off.readouts.heading_deg);
+}
+
+// Row 21 (crude-fight slice): the target picture — the box, the reticle
+// basket and the slant range at the target's HUD angle, and nothing
+// target-related without a target. build() stays pure: the same Input gives
+// the same lines.
+VIPER_TEST("hud: the target picture appears only with a target, at the target's angle") {
+    const flight::JetView v = level_flight();
+    hud::Input in = input_from(v);
+    CHECK(!in.has_target);
+    const hud::Frame dark = hud::build(in);
+    CHECK(dark.readouts.target_range_nm == 0.0);
+    // A target 10 deg right, 2 deg up, 20 NM out: its ECEF position from the
+    // jet's attitude and the HUD's own direction convention.
+    const sim::Vec3 dir = sim::rotate(v.attitude, hud::direction({10.0, 2.0}));
+    in.has_target = true;
+    in.target_ecef = v.ecef + dir * (20.0 * 1852.0);
+    const hud::Frame lit = hud::build(in);
+    CHECK(lit.readouts.target_range_nm == 20.0);
+    // Pure: the same input again, the same lines.
+    const hud::Frame again = hud::build(in);
+    CHECK(again.lines.size() == lit.lines.size());
+    for (std::size_t i = 0; i < lit.lines.size(); ++i) {
+        CHECK(same_segment(again.lines[i], lit.lines[i]));
+    }
+    // Everything the target adds sits at the target's angle (az 10, el
+    // 2): the box spans +-1 deg, the range text hangs below it, the basket
+    // is on the target. A box drawn off the angle fails the per-segment
+    // window and the centroid of the added segments' azimuths (review 189:
+    // a 2-deg-off box must not pass). The readouts are the same either way.
+    const std::vector<hud::Segment> added = added_segments(dark, lit);
+    CHECK(!added.empty());
+    double az_sum = 0.0;
+    for (const hud::Segment& s : added) {
+        CHECK(std::abs(s.a.az - 10.0) < 1.5 && std::abs(s.b.az - 10.0) < 1.5);
+        CHECK(s.a.el > -2.0 && s.a.el < 6.0 && s.b.el > -2.0 && s.b.el < 6.0);
+        az_sum += s.a.az + s.b.az;
+    }
+    CHECK(std::abs(az_sum / (2.0 * static_cast<double>(added.size())) - 10.0) < 0.75);
+    CHECK(lit.readouts.airspeed_kt == dark.readouts.airspeed_kt);
+    CHECK(lit.readouts.altitude_ft == dark.readouts.altitude_ft);
+    CHECK(lit.readouts.heading_deg == dark.readouts.heading_deg);
+}
+
+// The HUD is a front field: a target behind the pilot paints nothing, and
+// the range readout stays 0.
+VIPER_TEST("hud: a target behind the pilot paints nothing") {
+    const flight::JetView v = level_flight();
+    hud::Input in = input_from(v);
+    const hud::Frame dark = hud::build(in);
+    const sim::Vec3 dir = sim::rotate(v.attitude, hud::direction({170.0, 0.0}));
+    in.has_target = true;
+    in.target_ecef = v.ecef + dir * (20.0 * 1852.0);
+    const hud::Frame lit = hud::build(in);
+    CHECK(lit.lines.size() == dark.lines.size());
+    CHECK(lit.readouts.target_range_nm == 0.0);
+}
+
+// Row 21: the shoot cue — a boxed cue upper right, above the LOCK cue's
+// box, while the shot is valid (JetView::shoot_cue). An annunciator like
+// the LOCK cue: it shows with an IR lock and no radar target too.
+VIPER_TEST("hud: the shoot cue appears only when the shot is valid") {
+    const flight::JetView v = level_flight();
+    hud::Input in = input_from(v);
+    const hud::Frame off = hud::build(in);
+    in.shoot_cue = true;
+    const hud::Frame on = hud::build(in);
+    CHECK(on.lines.size() > off.lines.size());
+    for (const hud::Segment& s : added_segments(off, on)) {
+        // Upper-right annunciator corner, above the LOCK cue's box (el 1.4
+        // to 2.6); clear of the flight symbols.
+        CHECK(s.a.az > 10.0 && s.b.az > 10.0);
+        CHECK(s.a.el > 2.6 && s.b.el > 2.6);
     }
     CHECK(on.readouts.airspeed_kt == off.readouts.airspeed_kt);
     CHECK(on.readouts.altitude_ft == off.readouts.altitude_ft);
