@@ -1206,8 +1206,7 @@ int main(int argc, char** argv) {
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
         "mie, hud, displays (cockpit display brightness), fov, scale, cloud-coverage and "
-        "cloud-scale "
-        "(with --clouds), msaa, view (no value: "
+        "cloud-scale (with --clouds), msaa, view (no value: "
         "show all); render passes: the frame's "
         "passes; render mirror on|off: a rear-view mirror (a second view, 20 Hz)",
         [&](std::span<const std::string_view> args, sim::Console::Output& out) {

@@ -1,7 +1,9 @@
 // The clouds feature's pure parts (features::kClouds, DR-56): the layer shell,
 // the world-anchored dither and noise coordinates, and the baked noise volume.
-// Each has a counterpart in shaders/clouds.glsl that does the same arithmetic;
-// the unit tests pin this side down, and the GPU side follows it by
+// Each has a counterpart in shaders/clouds.glsl that does the same arithmetic
+// (the shell root solvers differ in form only: plain -b +/- s here in double,
+// the cancellation-free stable_roots there in float, agreeing where it
+// matters); the unit tests pin this side down, and the GPU side follows it by
 // construction.
 //
 // One hand-set layer, no weather: a shell around the ellipsoid between two

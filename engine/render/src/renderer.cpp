@@ -367,6 +367,7 @@ bool Renderer::add_stress_scene(const stress::StressContent& content, bool verif
 
 bool Renderer::add_clouds() {
     if (!ok_ || m_->clouds) {
+        VIPER_LOG_ERROR("render", "clouds: already set up, or the renderer is not running");
         return false;
     }
     auto pass = std::make_unique<CloudsPass>(m_->ctx, m_->atmosphere);

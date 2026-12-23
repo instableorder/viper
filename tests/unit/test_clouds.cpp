@@ -86,6 +86,20 @@ VIPER_TEST("clouds: the dither is a pure function of the world cell, whatever th
             CHECK(da >= 0.0F && da < 1.0F);
         }
     }
+    // Eyes whose fractional parts differ: the world point is the same, so
+    // the dither is. (Whole-metre offsets alone cannot catch a remainder bug.)
+    const sim::Vec3 eye_c{eye_a.x + 0.375, eye_a.y - 0.625, eye_a.z + 2.25};
+    const EyeCell cc = eye_cell(eye_c);
+    for (uint32_t shift = 0; shift < 5; ++shift) {
+        for (int i = -20; i <= 20; i += 7) {
+            const std::array<float, 3> rel_a{static_cast<float>(i) * 3.5F,
+                                             11.0F - static_cast<float>(i),
+                                             -4.25F * static_cast<float>(i)};
+            const std::array<float, 3> rel_c{rel_a[0] - 0.375F, rel_a[1] + 0.625F,
+                                             rel_a[2] - 2.25F};
+            CHECK(dither_for_sample(ca, rel_a, shift) == dither_for_sample(cc, rel_c, shift));
+        }
+    }
     // The same cell is the same value; the cells spread over 0..1 evenly enough.
     CHECK(dither_at({100, 200, 300}, 0) == dither_at({100, 200, 300}, 0));
     CHECK(dither_at({100, 200, 300}, 3) == dither_at({103, 207, 301}, 3));  // one 8 m cell
@@ -115,9 +129,8 @@ VIPER_TEST("clouds: the dither cell is about one march pixel wide, 1 m to 256 m"
 VIPER_TEST("clouds: the noise origin is the eye's position in tiles, modulo eight tiles") {
     const sim::Vec3 eye{6.1e6, -2.3e6, 1.7e6};
     const std::array<double, 3> a = noise_origin(eye);
-    const std::array<double, 3> b = noise_origin({eye.x + 8.0 * kNoiseTileM,
-                                                  eye.y - 16.0 * kNoiseTileM,
-                                                  eye.z + 24.0 * kNoiseTileM});
+    const std::array<double, 3> b = noise_origin(
+        {eye.x + 8.0 * kNoiseTileM, eye.y - 16.0 * kNoiseTileM, eye.z + 24.0 * kNoiseTileM});
     for (std::size_t i = 0; i < 3; ++i) {
         CHECK(a[i] >= 0.0 && a[i] < 8.0);
         CHECK(near(a[i], b[i], 1e-9));
@@ -138,8 +151,8 @@ VIPER_TEST("clouds: the noise origin keeps every shader lookup anchored across a
                                      o[2] + (world.z - eye.z) / tile};
     };
     // Straddling the eight-tile wrap and a one-tile boundary alike.
-    for (const std::array<double, 2> pair : {std::array<double, 2>{7.9, 8.9},
-                                             std::array<double, 2>{0.9, 1.9}}) {
+    for (const std::array<double, 2> pair :
+         {std::array<double, 2>{7.9, 8.9}, std::array<double, 2>{0.9, 1.9}}) {
         const std::array<double, 3> qa = q_for({pair[0] * tile, 0.0, 0.0});
         const std::array<double, 3> qb = q_for({pair[1] * tile, 0.0, 0.0});
         for (std::size_t i = 0; i < 3; ++i) {
@@ -185,7 +198,7 @@ VIPER_TEST("clouds: the shell is a height band around the planet, not a plane") 
         // A ray from 2200 m dipping to 1990 m: mu is negative (initially
         // downward), so the closest approach to the planet is ahead of the eye.
         const double mu = -std::sqrt(1.0 - ((kPlanet + dip) / (kPlanet + 2200.0)) *
-                                          ((kPlanet + dip) / (kPlanet + 2200.0)));
+                                               ((kPlanet + dip) / (kPlanet + 2200.0)));
         h = intersect_shell(2200.0, mu, kPlanet, base, top);
         CHECK(h.count == 2);
         CHECK(h.pieces[1].enter > 0.0 && h.pieces[1].enter < kMaxRangeM);
