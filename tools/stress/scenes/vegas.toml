@@ -27,9 +27,9 @@ anchor_height_m = 600.0
 # benchmark must not drift under the map, so there is no live query: record the
 # date and the SHA-256 of the file as downloaded, and commit them here. The
 # extractor refuses a file whose checksum is not the one written here.
-file = ""        # the file name under ~/.cache/viper/osm, e.g. "vegas-2026-12-23.osm.gz"
-date = ""        # the extract's date
-sha256 = ""      # of that file, as `sha256sum` prints it
+file = "planet_-115.750,36.050_-115.050,36.300.osm.gz"        # the file name under ~/.cache/viper/osm, e.g. "vegas-2026-12-23.osm.gz"
+date = "2026-12-23"        # the extract's date
+sha256 = "32e5017d611505f47544ff7e8d1ab152130cfd7580a0e5ab05b44e6bd2aaece1"      # of that file, as `sha256sum` prints it
 
 [scatter]
 seed = 20261223
