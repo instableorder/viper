@@ -189,7 +189,7 @@ jobs:
             --render-scale 0.25 --msaa 1 --bench 30 --bench-cameras tests/bench/nellis.cameras \
             --bench-camera final-03l --bench-out $rows --bench-commit ci --bench-theatre nellis-test
           test -s $rows
-          python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); s=r["stress"]; assert s["scene"]=="generated" and s["buildings"]==100 and s["trees"]==4000, s; assert any(p["name"]=="stress cull" for p in r["passes"]), r["passes"]' $rows
+          python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); s=r["stress"]; assert s["scene"]=="generated" and s["buildings"]==100 and s["trees"]==4000 and s["unique_visible"] > 0 and s["instanced_visible"] > 0, s; assert any(p["name"]=="stress cull" for p in r["passes"]), r["passes"]' $rows
       - name: VR smoke test (OpenXR, Monado's simulated headset and null compositor)
         if: matrix.preset == 'ci-linux-clang'
         run: |
