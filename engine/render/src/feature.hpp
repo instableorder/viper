@@ -60,7 +60,6 @@ struct ResolvedContext {
     RenderGraph& graph;
     std::string_view name;
     VkDescriptorSet frame_set;  // this view's frame set (its cameras)
-    sim::Vec3 ref_eye;          // positions reach the GPU relative to this
     ViewTarget& target;
     std::uint32_t slot;
 };

@@ -84,9 +84,9 @@ struct EyeCell {
 // The eye's position in noise tiles, modulo eight tiles: a sample `rel` metres
 // away reads the volume at origin + rel / kNoiseTileM (repeat addressing). Eight,
 // not one, because the shader reads the weather field at q * 0.125 — a one-tile
-// wrap would shift it by 1/8 of its period. Done in double, so the float the
-// shader receives is the exact fraction.
-[[nodiscard]] std::array<double, 3> noise_origin(const sim::Vec3& eye_ecef) noexcept;
+// wrap would shift it by 1/8 of its period. The integer metre is reduced in
+// integers, so the result is good to a centimetre in float.
+[[nodiscard]] std::array<float, 3> noise_origin(const EyeCell& eye) noexcept;
 
 // --- The noise volume ---------------------------------------------------------------------
 // size^3 RGBA8, x fastest, tiling in all three axes; deterministic for a seed.

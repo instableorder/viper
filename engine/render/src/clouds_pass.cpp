@@ -264,16 +264,9 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
         return;
     }
 
-    const clouds::EyeCell eye = clouds::eye_cell(rc.ref_eye);
-    const std::array<double, 3> origin = clouds::noise_origin(rc.ref_eye);
     gpu::CloudsPush push{};
-    push.noise = {static_cast<float>(origin[0]), static_cast<float>(origin[1]),
-                  static_cast<float>(origin[2]), static_cast<float>(settings_.near_plane)};
-    push.eye = {eye.remainder[0], eye.remainder[1], eye.remainder[2],
-                static_cast<float>(size.width)};
-    push.eye_x = eye.metre[0];
-    push.eye_y = eye.metre[1];
-    push.eye_z = eye.metre[2];
+    push.near_plane = static_cast<float>(settings_.near_plane);
+    push.march_width = static_cast<float>(size.width);
     push.steps = static_cast<int>(clouds::effective_steps(quality, settings_.clouds_steps));
     push.layer = {static_cast<float>(clouds::kBaseHeightM), static_cast<float>(clouds::kThicknessM),
                   static_cast<float>(std::clamp(settings_.clouds_coverage, 0.0, 1.0)), 1.0F};

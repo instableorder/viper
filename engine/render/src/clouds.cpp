@@ -201,14 +201,14 @@ float dither_for_sample(const EyeCell& eye, const std::array<float, 3>& rel,
     return dither_at(world, shift);
 }
 
-std::array<double, 3> noise_origin(const sim::Vec3& eye_ecef) noexcept {
-    // Modulo eight tiles, not one: the shader reads the weather field at
-    // q * 0.125, so a one-tile wrap would shift it by 1/8 of its period.
-    const auto frac = [](double metres) {
-        const double tiles = metres / kNoiseTileM;
-        return tiles - 8.0 * std::floor(tiles / 8.0);
-    };
-    return {frac(eye_ecef.x), frac(eye_ecef.y), frac(eye_ecef.z)};
+std::array<float, 3> noise_origin(const EyeCell& eye) noexcept {
+    constexpr auto kWrapM = static_cast<std::int32_t>(8.0 * kNoiseTileM);
+    std::array<float, 3> origin{};
+    for (std::size_t i = 0; i < 3; ++i) {
+        const std::int32_t m = ((eye.metre[i] % kWrapM) + kWrapM) % kWrapM;
+        origin[i] = (static_cast<float>(m) + eye.remainder[i]) / static_cast<float>(kNoiseTileM);
+    }
+    return origin;
 }
 
 std::vector<std::uint8_t> bake_noise(std::uint32_t size, std::uint32_t seed) {

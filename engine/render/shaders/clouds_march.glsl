@@ -17,6 +17,7 @@ layout(location = 1) out float out_distance;
 
 void main() {
     ViewData v = frame.views[gl_ViewIndex];
+    eye_noise = noise_origin(v);
     vec3 dir = view_ray(v, in_ndc);
     float scale = ray_scale(v, in_ndc);
 
@@ -24,7 +25,7 @@ void main() {
     // its footprint, and the upsample takes the pixel only where that fits.
     ivec2 full = textureSize(scene_depth, 0).xy;
     ivec2 centre_px = ivec2((in_ndc * 0.5 + 0.5) * vec2(full));
-    int span = clamp(int(ceil(float(full.x) / pc.eye.w)), 1, 4);  // full-size pixels per march pixel
+    int span = clamp(int(ceil(float(full.x) / pc.march_width)), 1, 4);  // full-size pixels per march pixel
     float depth = 0.0;
     for (int y = 0; y < span; ++y) {
         for (int x = 0; x < span; ++x) {
@@ -50,7 +51,7 @@ void main() {
 
     vec3 sun = frame.sun_dir.xyz;
     float cos_sun = dot(dir, sun);
-    float pixel_angle = (v.fov.x + v.fov.y) / pc.eye.w;
+    float pixel_angle = (v.fov.x + v.fov.y) / pc.march_width;
     vec3 centre = v.eye_up.xyz * (bottom_radius() * 1000.0 + v.eye_up.w);
     float n = float(pc.steps);
 
@@ -62,7 +63,7 @@ void main() {
         // Steps lengthen with distance: u^2 packs them near the eye and the horizon still gets some.
         float u_mid = (float(i) + 0.5) / n;
         float t_mid = t0 + length_m * u_mid * u_mid;
-        float jitter = world_dither(dir * t_mid, t_mid, pixel_angle);
+        float jitter = world_dither(v, dir * t_mid, t_mid, pixel_angle);
         float u = (float(i) + jitter) / n;
         float t = t0 + length_m * u * u;
         float dt = length_m * (2.0 * float(i) + 1.0) / (n * n);

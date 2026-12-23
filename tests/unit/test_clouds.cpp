@@ -126,14 +126,49 @@ VIPER_TEST("clouds: the dither cell is about one march pixel wide, 1 m to 256 m"
     CHECK(dither_shift(1.0e7, 0.01) == 8);     // capped at 256 m
 }
 
+VIPER_TEST("clouds: each eye's split position gives the eye back") {
+    // Two eyes an interpupillary distance apart, at ECEF magnitudes: the metre
+    // is exact, the float remainder good to its own rounding (under 0.1 um).
+    for (const sim::Vec3 eye : {sim::Vec3{-1916234.4567, -4742512.8912, 3781004.0009},
+                                sim::Vec3{-1916234.3927, -4742512.8912, 3781003.9999}}) {
+        const EyeCell c = eye_cell(eye);
+        const std::array<double, 3> e{eye.x, eye.y, eye.z};
+        for (std::size_t i = 0; i < 3; ++i) {
+            CHECK(c.remainder[i] >= 0.0F && c.remainder[i] <= 1.0F);
+            CHECK(near(static_cast<double>(c.metre[i]) + static_cast<double>(c.remainder[i]), e[i],
+                       1e-7));
+        }
+    }
+}
+
+VIPER_TEST("clouds: both eyes read the same dither at the same world point") {
+    const sim::Vec3 left{-1916234.4567, -4742512.8912, 3781004.0009};
+    for (const double apart : {0.064, 3.0}) {
+        const sim::Vec3 right{left.x + apart, left.y - apart * 0.5, left.z + apart * 0.25};
+        for (int i = 1; i <= 50; ++i) {
+            // World points in the middle of their metre cell, out to 2.5 km.
+            const sim::Vec3 at{-1916234.5 + 37.0 * i, -4742512.5 - 11.0 * i, 3781004.5 + 29.0 * i};
+            const auto rel = [&at](const sim::Vec3& eye) {
+                return std::array<float, 3>{static_cast<float>(at.x - eye.x),
+                                            static_cast<float>(at.y - eye.y),
+                                            static_cast<float>(at.z - eye.z)};
+            };
+            for (std::uint32_t shift = 0; shift < 5; ++shift) {
+                CHECK(dither_for_sample(eye_cell(left), rel(left), shift) ==
+                      dither_for_sample(eye_cell(right), rel(right), shift));
+            }
+        }
+    }
+}
+
 VIPER_TEST("clouds: the noise origin is the eye's position in tiles, modulo eight tiles") {
     const sim::Vec3 eye{6.1e6, -2.3e6, 1.7e6};
-    const std::array<double, 3> a = noise_origin(eye);
-    const std::array<double, 3> b = noise_origin(
-        {eye.x + 8.0 * kNoiseTileM, eye.y - 16.0 * kNoiseTileM, eye.z + 24.0 * kNoiseTileM});
+    const std::array<float, 3> a = noise_origin(eye_cell(eye));
+    const std::array<float, 3> b = noise_origin(eye_cell(
+        {eye.x + 8.0 * kNoiseTileM, eye.y - 16.0 * kNoiseTileM, eye.z + 24.0 * kNoiseTileM}));
     for (std::size_t i = 0; i < 3; ++i) {
-        CHECK(a[i] >= 0.0 && a[i] < 8.0);
-        CHECK(near(a[i], b[i], 1e-9));
+        CHECK(a[i] >= 0.0F && a[i] < 8.0F);
+        CHECK(a[i] == b[i]);
     }
 }
 
@@ -145,10 +180,10 @@ VIPER_TEST("clouds: the noise origin keeps every shader lookup anchored across a
     const sim::Vec3 world{6.1e6, -2.3e6, 1.7e6};
     const auto fract = [](double v) { return v - std::floor(v); };
     const auto q_for = [&](const sim::Vec3& eye) {
-        const std::array<double, 3> o = noise_origin(eye);
-        return std::array<double, 3>{o[0] + (world.x - eye.x) / tile,
-                                     o[1] + (world.y - eye.y) / tile,
-                                     o[2] + (world.z - eye.z) / tile};
+        const std::array<float, 3> o = noise_origin(eye_cell(eye));
+        return std::array<double, 3>{static_cast<double>(o[0]) + (world.x - eye.x) / tile,
+                                     static_cast<double>(o[1]) + (world.y - eye.y) / tile,
+                                     static_cast<double>(o[2]) + (world.z - eye.z) / tile};
     };
     // Straddling the eight-tile wrap and a one-tile boundary alike.
     for (const std::array<double, 2> pair :
@@ -156,8 +191,8 @@ VIPER_TEST("clouds: the noise origin keeps every shader lookup anchored across a
         const std::array<double, 3> qa = q_for({pair[0] * tile, 0.0, 0.0});
         const std::array<double, 3> qb = q_for({pair[1] * tile, 0.0, 0.0});
         for (std::size_t i = 0; i < 3; ++i) {
-            CHECK(near(fract(qa[i]), fract(qb[i]), 1e-9));
-            CHECK(near(fract(qa[i] * 0.125), fract(qb[i] * 0.125), 1e-9));
+            CHECK(near(fract(qa[i]), fract(qb[i]), 2e-6));
+            CHECK(near(fract(qa[i] * 0.125), fract(qb[i] * 0.125), 2e-6));
         }
     }
 }

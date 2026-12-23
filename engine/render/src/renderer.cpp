@@ -24,6 +24,7 @@
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/platform/platform.hpp>
+#include <viper/render/clouds.hpp>
 #include <viper/render/renderer.hpp>
 #include <viper/sim/geo.hpp>
 
@@ -768,6 +769,11 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
             u.views[i].viewport = {static_cast<float>(ext.width), static_cast<float>(ext.height),
                                    1.0F / static_cast<float>(ext.width),
                                    1.0F / static_cast<float>(ext.height)};
+            const clouds::EyeCell cell = clouds::eye_cell(c.eye);
+            u.views[i].eye_rem = {cell.remainder[0], cell.remainder[1], cell.remainder[2], 0.0F};
+            u.views[i].eye_x = cell.metre[0];
+            u.views[i].eye_y = cell.metre[1];
+            u.views[i].eye_z = cell.metre[2];
             cull.push_back({c.eye, c.ecef_to_cam, c.fov,
                             static_cast<double>(ext.height) / (c.fov.up + c.fov.down)});
         }
@@ -813,8 +819,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
             d.spec != nullptr ? std::string_view{d.spec->name} : "main";
         add_view_passes(v, d.features, view_name);
         {
-            ResolvedContext rc{*graph_,   view_name, v.sets[frame_index_],
-                               v.ref_eye, v.target,  frame_index_};
+            ResolvedContext rc{*graph_, view_name, v.sets[frame_index_], v.target, frame_index_};
             for (Feature* f : m.features) {
                 if ((d.features & f->bit()) != 0) {
                     f->add_resolved_passes(rc);

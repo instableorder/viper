@@ -85,7 +85,7 @@ float ray_scale(ViewData v, vec2 ndc) {
 
 // Distance along the ray to what the scene target holds there (NO_SURFACE: sky).
 float surface_distance(float depth, float scale) {
-    return depth > 0.0 ? pc.noise.w / depth * scale : NO_SURFACE;
+    return depth > 0.0 ? pc.near_plane / depth * scale : NO_SURFACE;
 }
 
 // --- The world-anchored dither: clouds::dither_at, bit for bit --------------------------------
@@ -103,9 +103,9 @@ uvec3 pcg3d(uvec3 v) {
 
 // `rel`: a sample's camera-relative position; `distance`: how far it is; `pixel_angle`: the
 // tangent one march pixel covers. Cells are about a pixel wide there, 1 m to 256 m.
-float world_dither(vec3 rel, float distance, float pixel_angle) {
+float world_dither(ViewData v, vec3 rel, float distance, float pixel_angle) {
     int shift = findMSB(uint(clamp(distance * pixel_angle, 1.0, 256.0)));
-    ivec3 world = ivec3(pc.eye_x, pc.eye_y, pc.eye_z) + ivec3(floor(pc.eye.xyz + rel));
+    ivec3 world = ivec3(v.eye_x, v.eye_y, v.eye_z) + ivec3(floor(v.eye_rem.xyz + rel));
     uvec3 h = pcg3d(uvec3(world >> shift));
     return float(h.x >> 8u) * (1.0 / 16777216.0);
 }
@@ -113,13 +113,25 @@ float world_dither(vec3 rel, float distance, float pixel_angle) {
 // --- Density ----------------------------------------------------------------------------------
 layout(set = 1, binding = 1) uniform sampler3D noise_volume;  // clouds.hpp bake_noise, repeating
 
+// clouds::noise_origin: this eye in noise tiles, a whole number of eight-tile
+// periods (96 km) removed. Any whole number keeps the lookups anchored, so the
+// rounding of the float division does not matter.
+vec3 noise_origin(ViewData v) {
+    const int wrap = int(8.0 * NOISE_TILE_M);
+    ivec3 m = ivec3(v.eye_x, v.eye_y, v.eye_z);
+    m -= wrap * ivec3(floor(vec3(m) / float(wrap)));
+    return (vec3(m) + v.eye_rem.xyz) / NOISE_TILE_M;
+}
+
+vec3 eye_noise;  // noise_origin of the eye being marched, set before cloud_density
+
 // Density 0..1 at `rel`, `h` metres above the ellipsoid.
 float cloud_density(vec3 rel, float h) {
     float hf = (h - pc.layer.x) / pc.layer.y;
     if (hf <= 0.0 || hf >= 1.0) {
         return 0.0;
     }
-    vec3 q = pc.noise.xyz + rel / NOISE_TILE_M;
+    vec3 q = eye_noise + rel / NOISE_TILE_M;
     // Coverage varies over tens of kilometres: the lumps channel read at a fraction of the frequency.
     float weather = textureLod(noise_volume, q * 0.125 + 0.31, 0.0).g;
     float cover = clamp(pc.layer.z + (weather - 0.4) * 1.5, 0.0, 1.0);

@@ -37,6 +37,13 @@ struct ViewData {
     vec4 fov;          // tangents: left, right, up, down
     vec4 eye_up;       // xyz geodetic up at the eye (ECEF), w eye height above ellipsoid (m)
     vec4 viewport;     // width, height, 1/width, 1/height (pixels of the scene target)
+    // The eye's ECEF position, exact in two pieces (clouds::EyeCell): for patterns
+    // anchored to the world.
+    vec4 eye_rem;  // xyz remainder within the integer metre (m), w unused
+    int eye_x;     // integer metre
+    int eye_y;
+    int eye_z;
+    int eye_pad;
 };
 
 // Set 0 binding 0, every pipeline (std140).
@@ -281,19 +288,15 @@ struct StressPush {
     int pad2;
 };
 
-// The clouds passes (src/clouds_pass.hpp). The layer is a shell around the
-// ellipsoid; the eye is given as exact pieces so that the noise and the dither
-// stay anchored to the world while the camera moves (include/viper/render/clouds.hpp).
+// The clouds passes (src/clouds_pass.hpp): what every eye shares. Each eye's
+// own position is in its ViewData.
 struct CloudsPush {
-    vec4 noise;  // xyz the eye's position in noise tiles, modulo eight (the weather
-                 // lookup reads q * 0.125); w the near plane (m)
-    vec4 eye;    // xyz the eye's remainder within its ECEF metre (m); w march image width (pixels)
-    int eye_x;   // the eye's ECEF metre, integer
-    int eye_y;
-    int eye_z;
-    int steps;   // march steps
-    vec4 layer;  // x base height above the ellipsoid (m), y thickness (m), z coverage 0..1,
-                 // w density scale
+    vec4 layer;         // x base height above the ellipsoid (m), y thickness (m), z coverage 0..1,
+                        // w density scale
+    float near_plane;   // m
+    float march_width;  // march image width, pixels
+    int steps;          // march steps
+    int pad;
 };
 
 struct ExposurePush {
