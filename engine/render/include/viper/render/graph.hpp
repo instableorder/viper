@@ -28,6 +28,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace viper::render {
@@ -140,7 +141,8 @@ public:
     // Per pass, in the order of the last executed frame.
     [[nodiscard]] const std::vector<PassStats>& stats() const noexcept { return stats_; }
     // The last executed frame: one line per pass, its images and their use.
-    [[nodiscard]] const std::vector<std::string>& describe() const noexcept { return described_; }
+    // The lines are formatted here, on the first call after a frame.
+    [[nodiscard]] const std::vector<std::string>& describe() const noexcept;
     [[nodiscard]] double gpu_total_ms() const noexcept;
     // First boundary stamp to last of the last read frame, unsmoothed (0 when untimed). The
     // passes partition it; a backwards stamp is clamped to 0, so the passes then sum to
@@ -158,6 +160,12 @@ private:
         std::vector<BufferAccess> buffers;
         std::function<void(PassContext&)> record;
     };
+    // What describe() needs of an executed pass: copies, as the images and
+    // buffers may be gone by the time it is asked for.
+    struct Executed {
+        std::string name;
+        std::vector<std::pair<std::string, std::string_view>> uses;  // resource, use_name()
+    };
     // Timestamp queries for `passes` per slot (grows with the frame).
     void create_queries(std::uint32_t passes);
     void write_stamp(VkCommandBuffer cmd, std::uint32_t boundary) const;
@@ -172,7 +180,8 @@ private:
     std::array<std::vector<PassContext>, kSlots> slot_counts_{};
     std::vector<Pass> passes_;
     std::vector<PassStats> stats_;
-    std::vector<std::string> described_;
+    std::vector<Executed> executed_;  // the last frame's; kept to reuse its storage
+    mutable std::vector<std::string> described_;
 };
 
 [[nodiscard]] std::string_view use_name(Use use) noexcept;

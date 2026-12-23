@@ -338,18 +338,20 @@ void RenderGraph::execute(VkCommandBuffer cmd) {
     slot_names_[slot_].clear();
     slot_counts_[slot_].assign(count, PassContext{});
     described_.clear();
+    executed_.resize(count);
     for (std::uint32_t p = 0; p < passes_.size(); ++p) {
         Pass& pass = passes_[p];
-        std::string line = std::format("{:2} {}:", p, pass.name);
+        Executed& done = executed_[p];
+        done.uses.resize(pass.uses.size() + pass.buffers.size());
+        std::size_t n = 0;
         for (const ImageUse& u : pass.uses) {
-            line += std::format(" {} ({})", u.image->name.empty() ? "?" : u.image->name,
-                                use_name(u.use));
+            done.uses[n].first = u.image->name;
+            done.uses[n++].second = use_name(u.use);
         }
         for (const BufferAccess& u : pass.buffers) {
-            line += std::format(" {} ({})", u.buffer->name.empty() ? "?" : u.buffer->name,
-                                use_name(u.use));
+            done.uses[n].first = u.buffer->name;
+            done.uses[n++].second = use_name(u.use);
         }
-        described_.push_back(std::move(line));
         const bool timed = queries_ != VK_NULL_HANDLE;
         if (timed) {
             // The boundary before this pass, ahead of its barriers: the barrier and layout
@@ -383,11 +385,25 @@ void RenderGraph::execute(VkCommandBuffer cmd) {
         }
         slot_names_[slot_].push_back(pass.name);
         slot_counts_[slot_][p] = ctx;
+        done.name = std::move(pass.name);
     }
     if (queries_ != VK_NULL_HANDLE) {
         write_stamp(cmd, count);  // the end of the last pass: the frame's closing boundary
     }
     passes_.clear();
+}
+
+const std::vector<std::string>& RenderGraph::describe() const noexcept {
+    if (described_.empty()) {
+        for (std::size_t p = 0; p < executed_.size(); ++p) {
+            std::string line = std::format("{:2} {}:", p, executed_[p].name);
+            for (const auto& [resource, use] : executed_[p].uses) {
+                line += std::format(" {} ({})", resource.empty() ? "?" : resource, use);
+            }
+            described_.push_back(std::move(line));
+        }
+    }
+    return described_;
 }
 
 std::string_view use_name(Use use) noexcept {
