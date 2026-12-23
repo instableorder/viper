@@ -1,0 +1,56 @@
+# W-gate (186): the weaving MERLIN miss — the lofted MERLIN narrowly fails to
+# kill a weaving bandit. The complement pair to merlin_straight_miss.scn: the
+# same 16.5 km overtake geometry, but the bandit weaves instead of holding
+# straight, and the missile has to turn with it. It bleeds energy in the turns
+# and passes ~120 m away before it runs to its 200 m/s floor — a robust miss
+# with reason `slow`, the energy-bleed miss a lofted MERLIN cannot avoid
+# against a weaving target at this range.
+#
+# Geometry: identical to merlin_straight_miss.scn — a pulled-in OVERTAKE
+# (fleeing). The bandit flies the jet's heading (090) at 250 kt, 16.5 km
+# ahead, `weave 6` (a 6 s period, 3 s half — the same weave as
+# kestrel_ir_kill_weave.scn: short enough that the bandit is still rolling
+# when the round arrives, ±30 deg heading command, hard banked turns). The
+# jet gives chase at 450 kt. Both stay level at 20000 ft, so the elevation
+# stays ~0 and the radar's down-looking clutter notch does not apply. The
+# jet's FCR sees the bandit's tail, holds Track through the weave, and the
+# MERLIN leaves at t=14 (the runner holds a radar-seeker shot until the
+# radar is in Track, so the t= is the earliest, not the exact, fire tick).
+#
+# Why the miss is a near miss and not a blowout: the MERLIN's motor burns
+# 6 s, then it coasts. Chasing a weaving target, it must turn with the
+# bandit — every half weave-period it reverses a ~30 deg heading command —
+# and the turns bleed its speed. It genuinely runs the chase down, closing
+# from ~15 km to ~120 m over a ~46 s flight (the seeker holds Track for
+# ~42 s of it), but the coasting missile is at
+# ~211 m/s at closest approach and below its 200 m/s min_speed floor shortly
+# after, and the round ends `slow`. The weave is what tightens the pass
+# (the straight bandit of merlin_straight_miss.scn is missed by ~553 m at
+# the same range): the weaving bandit swings across the missile's path, and
+# the missile, low in energy, meets it at the swing's edge instead of closing
+# the last few hundred metres.
+#
+# The loft (data/weapons/merlin/loft.csv, 186): at 16.5 km the MERLIN is
+# inside its 20 km seeker activation from launch and the seeker acquires in
+# ~4 s, so the lofted midcourse leg is short and the opening trajectory is
+# near-identical to the straight miss's (both sag a few tens of metres while
+# the motor accelerates them onto the track). The loft shapes the long-range
+# shots, where the midcourse leg runs seconds: a 28 km throwaway ACMI shows
+# the lofted missile holding 2-5 deg of climb and ~60 m up where the flat
+# one sinks ~100 m. This miss is tuned with the loft table in place (the
+# pre-loft sweep numbers are stale).
+#
+# Robustness: the miss is seed-stable. Seeds 1..16 all miss `slow`, with the
+# closest approach spanning 116-125 m (seed 1: 120.8 m) — over ten times the
+# 8 m fuze trigger and far above the 8-12 m near-trigger band that flips
+# with per-seed seeker noise. As in P5/P8 the logged miss_distance is the
+# closest separation *sampled* on the previous tick — an upper bound; the
+# fuze bursts on the first tick whose within-tick closest approach drops
+# under the trigger, so a miss means it never did.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target  bandit at bearing 090 from shooter 16.5km 20000ft hdg 090 250kt side red weave 6
+shoot   merlin at t=14.0 from shooter at target
+expect  miss
