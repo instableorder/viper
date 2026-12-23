@@ -3661,7 +3661,7 @@ VIPER_TEST("radar seeker: a lost Track enters Memory with the recorded cause") {
     const Fixture f("rk_cause", radar_edits({{"radar_notch_speed", "50"},
                                              {"radar_filter_without_clutter", "1"}}));
     const std::uint16_t type = type_of(*f.lib, "rk_cause");
-    enum class Break { Notch, Range, Fov, Masked, NotchBeyondRange };
+    enum class Break : std::uint8_t { Notch, Range, Fov, Masked, NotchBeyondRange };
     const auto lose = [&](Break how) {
         SeekWorld w(*f.lib, false, 21, &ridge);
         const sim::Vec3 east = w.site.ned.east;
