@@ -160,6 +160,20 @@ struct TerrainCounts {
     std::uint32_t pending = 0;
 };
 
+// The stress scene of a run (viper --stress): what was loaded and what the cull
+// kept, so a row states the density it was measured at and the distance knob.
+struct StressInfo {
+    std::string scene;            // the scene id
+    std::string scene_hash;       // of the scene file, 16 hex digits
+    std::uint32_t buildings = 0;  // instances loaded
+    std::uint32_t ribbon_chunks = 0;
+    std::uint32_t trees = 0;
+    double tree_distance_m = 0.0;      // the knob: instanced meshes beyond it are culled (0: none)
+    std::uint32_t unique_visible = 0;  // kept by the cull at the end of the run
+    std::uint32_t instanced_visible = 0;
+    bool indirect_count = false;
+};
+
 // Everything a row states besides the samples.
 struct RunInfo {
     std::string commit;
@@ -178,14 +192,15 @@ struct RunInfo {
     bool validation = false;
     std::uint32_t warmup_frames = 0;
     std::uint32_t settle_frames = 0;
-    std::uint32_t busy_frames = 0;  // sampling frames with the terrain still loading
+    std::uint32_t busy_frames = 0;     // sampling frames with the terrain still loading
     std::uint64_t untimed_frames = 0;  // frames whose GPU timestamps were not ready
-    bool sim_paused = true;      // the clock state when the run ended
-    bool vsync = false;          // the window presented with vsync (FIFO)
+    bool sim_paused = true;            // the clock state when the run ended
+    bool vsync = false;                // the window presented with vsync (FIFO)
     std::uint32_t validation_warnings = 0;
     std::uint32_t validation_errors = 0;
     TerrainCounts terrain;
     std::optional<VrInfo> vr;
+    std::optional<StressInfo> stress;  // only with --stress
 };
 
 // One line of JSON (no trailing newline); the results file is generated from

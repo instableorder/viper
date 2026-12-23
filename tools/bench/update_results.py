@@ -34,6 +34,12 @@ def table_line(row: dict) -> str:
     vr = row.get("vr")
     if vr:
         mode = f"vr {vr['target_hz']:g} Hz"
+    stress = row.get("stress")
+    if stress:
+        # The scene and the distance knob are part of what a row measures, so they
+        # are part of its key (a baseline row of the same camera has neither).
+        limit = f"trees to {stress['tree_distance_m']:g} m" if stress["tree_distance_m"] > 0 else "trees unlimited"
+        mode += f", stress {stress['scene']} ({limit})"
     camera = row["camera"]["name"] + ("" if row["camera"]["confirmed"] else " (unconfirmed)")
     resolution = f"{res['width']}x{res['height']}"
     if res["views"] > 1:
@@ -47,6 +53,11 @@ def table_line(row: dict) -> str:
     if vr:
         counts += (f"; {vr['late_frames']} late of {vr['frames']} frames, "
                    f"{vr['missed_periods']} periods missed, runtime period {vr['runtime_period_ms']:.2f} ms")
+    if stress:
+        counts += (f"; stress scene {stress['scene_hash']}: {stress['buildings']} buildings, "
+                   f"{stress['ribbon_chunks']} ribbon pieces, {stress['trees']} trees loaded, "
+                   f"{stress['unique_visible']} unique and {stress['instanced_visible']} instanced kept"
+                   f"{'' if stress['indirect_count'] else ' (no drawIndirectCount)'}")
     busy = row["run"].get("busy_frames", 0)
     if busy:
         counts += f"; {busy} busy frames"

@@ -64,6 +64,17 @@
 //                          cockpit_blockout.py makes one)
 //     --place-model FILE   draw a glTF model (.glb/.gltf) 25 m ahead of the first
 //                          view, seen from its front left (model loader check)
+//   Stress scene (visual-fidelity slice; tools/stress/README.md):
+//     --stress ID          draw a city and forest stress scene: "generated" (a tiny one made
+//                          in code, no data needed) or <cache dir>/stress/ID.vscene as
+//                          tools/stress/extract_osm.py wrote it. Off by default; with it off
+//                          nothing changes. Exit 2 if the scene cannot be read, 5 if the
+//                          GPU cannot draw it (it needs multiDrawIndirect and
+//                          drawIndirectFirstInstance for the buildings)
+//     --stress-tree-distance M  trees beyond M metres are culled and shrink away over the
+//                          last fifth of it (default 5000; 0: no limit, the worst case)
+//     --stress-verify      compare the GPU cull's counts with a CPU cull every frame; exit 8
+//                          if they differ (or were never compared)
 //   Fight (crude-fight slice):
 //     --fight              the fight scenario: radar on, an AI bandit ahead; starts
 //                          in the air north of Nellis unless --air is given
@@ -117,6 +128,7 @@
 #include "model_viewer.hpp"
 #include "opentrack.hpp"
 #include "sound_panel.hpp"
+#include "stress_load.hpp"
 #include "view.hpp"
 
 #include <viper/asset/model.hpp>
@@ -246,6 +258,10 @@ struct Options {
     std::string bench_theatre = "unknown";
     double bench_hz = 0.0;
     viper::bench::Camera bench_cam;
+    // Stress scene.
+    std::string stress;
+    double stress_tree_distance = 5000.0;
+    bool stress_verify = false;
 };
 
 // "a,b,c,..." into exactly N numbers.
@@ -375,6 +391,13 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.sound_tuning = value();
         } else if (a == "--sound-bench") {
             o.sound_bench = true;
+        } else if (a == "--stress") {
+            o.stress = value();
+            ok = !o.stress.empty();
+        } else if (a == "--stress-tree-distance") {
+            ok = parse_number(value(), o.stress_tree_distance) && o.stress_tree_distance >= 0.0;
+        } else if (a == "--stress-verify") {
+            o.stress_verify = true;
         } else if (a == "--bench") {
             ok = parse_number(value(), o.bench_frames) && o.bench_frames > 0;
         } else if (a == "--bench-cameras") {
@@ -1121,6 +1144,7 @@ int main(int argc, char** argv) {
     settings.render_scale = o.render_scale;
     settings.msaa = o.msaa;
     settings.debug_view = o.debug_view;
+    settings.stress_tree_distance_m = o.stress_tree_distance;
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;
     if (cockpit_eye) {
@@ -1251,6 +1275,17 @@ int main(int argc, char** argv) {
     const double start_s = platform::seconds_since_start();
     std::uint64_t frames = 0;
 
+    // --stress: after the theatre and the renderer, before the bench states the scene.
+    std::optional<viper::bench::StressInfo> stress_info;
+    if (!o.stress.empty()) {
+        viper::app::StressLoad loaded =
+            viper::app::load_stress_scene(*renderer, environment.get(), o.stress, o.stress_verify);
+        if (!loaded.ok) {
+            return loaded.exit_code;
+        }
+        stress_info = std::move(loaded.info);
+    }
+
     std::optional<viper::app::BenchRun> bench;
     if (o.bench_frames > 0) {
         viper::bench::RunInfo info;
@@ -1268,6 +1303,7 @@ int main(int argc, char** argv) {
         info.exposure_ev100 = o.exposure;
         info.utc_days = o.utc_days;
         info.validation = o.vulkan.validation;
+        info.stress = stress_info;
         if (xr_session) {
             const VkExtent2D e = xr_session->eye_extent();
             info.width = e.width;
@@ -1890,6 +1926,14 @@ int main(int argc, char** argv) {
                                            ts->drawn, ts->resident, ts->pending, ts->deepest_level,
                                            ts->load_ms_mean));
             }
+            if (const render::StressStats* ss = renderer->stress_stats()) {
+                overlay.emplace_back(
+                    "stress",
+                    std::format("{}/{} buildings and ribbons, {}/{} trees kept; trees to {} m; {}",
+                                ss->unique_visible, ss->unique_total, ss->instanced_visible,
+                                ss->instanced_total, ss->tree_distance_m,
+                                ss->indirect_count ? "indirect count" : "no drawIndirectCount"));
+            }
             if (view.free) {
                 overlay.emplace_back("camera", "free (--view)");
             }
@@ -2055,7 +2099,21 @@ int main(int argc, char** argv) {
             return 7;
         }
     }
+    bool stress_mismatch = false;
+    if (const render::StressStats* ss = renderer->stress_stats()) {
+        VIPER_LOG_INFO("app",
+                       "stress: {}/{} buildings and ribbons and {}/{} trees kept in the last frame "
+                       "(trees to {} m), cull checked against the CPU in {} frames, {} differed",
+                       ss->unique_visible, ss->unique_total, ss->instanced_visible,
+                       ss->instanced_total, ss->tree_distance_m, ss->checked_frames,
+                       ss->mismatched_frames);
+        stress_mismatch = o.stress_verify && (ss->mismatched_frames > 0 || ss->checked_frames == 0);
+    }
     renderer.reset();  // the bench row above reads the renderer's counters
+    if (stress_mismatch) {
+        VIPER_LOG_ERROR("stress", "FAILED: the GPU cull disagreed with the CPU reference");
+        return 8;
+    }
     if ((o.self_test || !o.screenshot.empty() || bench) &&
         (errors > 0 || warnings > 0 || frames == 0)) {
         VIPER_LOG_ERROR("selftest", "FAILED: {} frames, {} validation warnings, {} errors", frames,

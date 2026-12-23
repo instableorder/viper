@@ -61,6 +61,21 @@ class UpdateResults(unittest.TestCase):
         self.assertIn("vr 75 Hz", line)
         self.assertIn("2 late of 600 frames", line)
 
+    def test_stress_row_states_scene_and_knob_and_never_replaces_the_baseline(self):
+        stress = {"scene": "vegas", "scene_hash": "00ff00ff00ff00ff", "buildings": 98765, "ribbon_chunks": 4321,
+                  "trees": 1000000, "tree_distance_m": 5000.0, "unique_visible": 1500,
+                  "instanced_visible": 250000, "indirect_count": True}
+        line = ur.table_line(row(stress=stress))
+        for part in ("flat, stress vegas (trees to 5000 m)", "98765 buildings", "1000000 trees loaded",
+                     "1500 unique and 250000 instanced kept", "00ff00ff00ff00ff"):
+            self.assertIn(part, line)
+        self.assertNotIn("no drawIndirectCount", line)
+        self.assertIn("trees unlimited", ur.table_line(row(stress={**stress, "tree_distance_m": 0.0})))
+        self.assertIn("no drawIndirectCount", ur.table_line(row(stress={**stress, "indirect_count": False})))
+        # Same commit, GPU and camera: the baseline, the stress row and a row with another knob are three lines.
+        out = ur.merge(README, [row(), row(stress=stress), row(stress={**stress, "tree_distance_m": 2000.0})])
+        self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 3)
+
     def test_markers_are_required(self):
         with self.assertRaises(ValueError):
             ur.merge("nothing", [row()])

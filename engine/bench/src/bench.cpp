@@ -248,10 +248,11 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
          ",\"utc_days_j2000\":" + std::format("{:.6f}", info.utc_days) +
          ",\"sim\":" + (info.sim_paused ? "\"paused\"" : "\"running\"") +
          ",\"vsync\":" + (info.vsync ? "true" : "false") + "}";
-    r += std::format(",\"run\":{{\"settle_frames\":{},\"warmup_frames\":{},\"frames\":{},"
-                     "\"busy_frames\":{},\"untimed_frames\":{}}}",
-                     info.settle_frames, info.warmup_frames, samples.frames(), info.busy_frames,
-                     info.untimed_frames);
+    r += std::format(
+        ",\"run\":{{\"settle_frames\":{},\"warmup_frames\":{},\"frames\":{},"
+        "\"busy_frames\":{},\"untimed_frames\":{}}}",
+        info.settle_frames, info.warmup_frames, samples.frames(), info.busy_frames,
+        info.untimed_frames);
     r += ",\"total\":{\"median_ms\":" + num(median(total)) +
          ",\"p95_ms\":" + num(percentile(total, kHighPercentile)) + "}";
     r += ",\"passes\":[";
@@ -269,6 +270,17 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
                      info.terrain.drawn, info.terrain.resident, info.terrain.pending);
     r += std::format(",\"validation_messages\":{{\"warnings\":{},\"errors\":{}}}",
                      info.validation_warnings, info.validation_errors);
+    if (info.stress) {
+        const StressInfo& st = *info.stress;
+        r += ",\"stress\":{\"scene\":" + json_string(st.scene) +
+             ",\"scene_hash\":" + json_string(st.scene_hash) +
+             std::format(",\"buildings\":{},\"ribbon_chunks\":{},\"trees\":{}", st.buildings,
+                         st.ribbon_chunks, st.trees) +
+             ",\"tree_distance_m\":" + num(st.tree_distance_m) +
+             std::format(",\"unique_visible\":{},\"instanced_visible\":{},\"indirect_count\":{}}}",
+                         st.unique_visible, st.instanced_visible,
+                         st.indirect_count ? "true" : "false");
+    }
     if (info.vr) {
         r += ",\"vr\":{\"target_hz\":" + num(info.vr->target_hz) +
              ",\"runtime_period_ms\":" + num(info.vr->runtime_period_ms) +

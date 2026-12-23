@@ -196,17 +196,17 @@ VIPER_TEST("bench: json strings are escaped") {
 }
 
 VIPER_TEST("bench: sampling frames with the terrain still loading are counted") {
-    RunSteps run{RunPlan{.idle_frames = 1, .settle_limit = 10, .warmup_frames = 1,
-                         .sample_frames = 3}};
+    RunSteps run{
+        RunPlan{.idle_frames = 1, .settle_limit = 10, .warmup_frames = 1, .sample_frames = 3}};
     CHECK(run.finish_frame(true) == Phase::Settling);
     CHECK(run.finish_frame(true) == Phase::Warmup);
-    CHECK(run.finish_frame(true) == Phase::Sampling);  // sampled frame 1, idle
-    CHECK(run.finish_frame(false) == Phase::Sampling); // sampled frame 2, loading
+    CHECK(run.finish_frame(true) == Phase::Sampling);   // sampled frame 1, idle
+    CHECK(run.finish_frame(false) == Phase::Sampling);  // sampled frame 2, loading
     CHECK(run.busy_frames() == 1);
     CHECK(run.finish_frame(true) == Phase::Sampling);  // sampled frame 3, idle
     CHECK(run.phase() == Phase::Done);
     CHECK(run.busy_frames() == 1);
-    CHECK(run.finish_frame(false) == Phase::Done);     // past the run: nothing counts
+    CHECK(run.finish_frame(false) == Phase::Done);  // past the run: nothing counts
     CHECK(run.busy_frames() == 1);
 }
 
@@ -264,6 +264,7 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
                    "\"triangles\":500,\"dispatch_groups\":0}"));
     CHECK(contains(row, "\"terrain\":{\"drawn\":12,\"resident\":40,\"pending\":0}"));
     CHECK(!contains(row, "\"vr\""));
+    CHECK(!contains(row, "\"stress\""));  // only a --stress run states one
     // The row states the run as it ended, not as it asked to be.
     info.sim_paused = false;
     info.vsync = true;
@@ -282,4 +283,31 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
     CHECK(contains(vr,
                    "\"vr\":{\"target_hz\":75.0000,\"runtime_period_ms\":13.3333,\"frames\":600,"
                    "\"late_frames\":2,\"missed_periods\":3}"));
+}
+
+VIPER_TEST(
+    "bench: a stress run's row states the scene, its density, the knob and what the cull kept") {
+    FrameSamples s;
+    const std::array<PassSample, 1> pass{PassSample{"stress cull", 0.5, 0, 0, 16}};
+    s.add_frame(pass);
+    RunInfo info;
+    CHECK(!contains(format_row(info, s), "\"stress\""));
+    StressInfo st;
+    st.scene = "vegas";
+    st.scene_hash = "00ff00ff00ff00ff";
+    st.buildings = 98765;
+    st.ribbon_chunks = 4321;
+    st.trees = 1000000;
+    st.tree_distance_m = 5000.0;
+    st.unique_visible = 1500;
+    st.instanced_visible = 250000;
+    st.indirect_count = true;
+    info.stress = st;
+    const std::string row = format_row(info, s);
+    CHECK(contains(row,
+                   "\"stress\":{\"scene\":\"vegas\",\"scene_hash\":\"00ff00ff00ff00ff\","
+                   "\"buildings\":98765,\"ribbon_chunks\":4321,\"trees\":1000000,"
+                   "\"tree_distance_m\":5000.0000,\"unique_visible\":1500,"
+                   "\"instanced_visible\":250000,\"indirect_count\":true}"));
+    CHECK(row.back() == '}' && row.find('\n') == std::string::npos);
 }

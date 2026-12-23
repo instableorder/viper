@@ -43,6 +43,14 @@ bool BenchRun::write(const render::Renderer& renderer, std::uint32_t validation_
     if (const render::TerrainStats* ts = renderer.terrain_stats()) {
         info_.terrain = {ts->drawn, ts->resident, ts->pending};
     }
+    if (info_.stress) {
+        if (const render::StressStats* st = renderer.stress_stats()) {
+            info_.stress->unique_visible = st->unique_visible;
+            info_.stress->instanced_visible = st->instanced_visible;
+            info_.stress->tree_distance_m = st->tree_distance_m;
+            info_.stress->indirect_count = st->indirect_count;
+        }
+    }
     info_.validation_warnings = validation_warnings;
     info_.validation_errors = validation_errors;
     info_.busy_frames = steps_.busy_frames();
