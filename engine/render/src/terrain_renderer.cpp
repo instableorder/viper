@@ -1424,7 +1424,8 @@ void TerrainRenderer::select(const TileKey& k, std::span<const CullView> views, 
         return;
     }
     if (resident) {
-        draw_list_.push_back(k);
+        const sim::Vec3 to = it->second.center - lod_eye_;
+        draw_list_.emplace_back(sim::dot(to, to), k);
         stats_.deepest_level = std::max(stats_.deepest_level, k.z);
     } else if (it == nodes_.end()) {
         request(k, priority);
@@ -1446,6 +1447,10 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
     for (const TileKey& root : roots_) {
         select(root, views, 0);
     }
+    // Near to far: the depth test rejects what nearer nodes hide, and the
+    // shadow caches below are refreshed in the same order.
+    std::sort(draw_list_.begin(), draw_list_.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
     std::sort(wanted_.begin(), wanted_.end(),
               [](const auto& a, const auto& b) { return a.first < b.first; });
     {
@@ -1477,7 +1482,7 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
     instance_base_ = (frame % kFramesInFlight) * options_.slots;
     auto* inst = static_cast<gpu::TerrainInstance*>(instances_.mapped) + instance_base_;
     std::uint32_t n = 0;
-    for (const TileKey& k : draw_list_) {
+    for (const auto& [distance2, k] : draw_list_) {
         const Node& node = nodes_.at(k);
         gpu::TerrainInstance& e = inst[n++];
         e.origin = to_float4(node.origin - lod_eye_, static_cast<float>(node.slot));
@@ -1501,21 +1506,23 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
     stats_.drawn = n;
     stats_.resident = options_.slots - static_cast<std::uint32_t>(free_slots_.size());
 
-    // Shadow caches made for an older sun azimuth: a few per frame. Nodes
-    // that arrive this frame are added by prepare_upload().
+    // Shadow caches made for an older sun azimuth, and those of nodes that
+    // had to wait. Nodes that arrive this frame are added by prepare_upload().
     jobs_.clear();
+    shadows_deferred_ = false;
     if (shadows_) {
-        constexpr std::size_t kStalePerFrame = 32;
-        for (const TileKey& k : draw_list_) {
-            if (jobs_.size() >= kStalePerFrame) {
+        for (const auto& [distance2, k] : draw_list_) {
+            Node& node = nodes_.at(k);
+            if (node.sun_version == sun_version_) {
+                continue;
+            }
+            if (jobs_.size() >= kMaxShadowJobs) {
+                shadows_deferred_ = true;
                 break;
             }
-            Node& node = nodes_.at(k);
-            if (node.sun_version != sun_version_) {
-                node.sun_version = sun_version_;
-                jobs_.push_back(shadow_job(k, node.slot));
-                ++stats_.shadow_updates_total;
-            }
+            node.sun_version = sun_version_;
+            jobs_.push_back(shadow_job(k, node.slot));
+            ++stats_.shadow_updates_total;
         }
     }
     stats_.shadow_updates = static_cast<std::uint32_t>(jobs_.size());
@@ -1594,8 +1601,9 @@ std::uint32_t TerrainRenderer::take_slot() {
     return s;
 }
 
-bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
+bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes, double max_ms) {
     VIPER_PROFILE_ZONE("terrain.upload");
+    const std::uint64_t started = platform::monotonic_ns();
     stats_.uploaded_this_frame = 0;
     copies_.clear();
     staging_ = &staging;
@@ -1612,7 +1620,17 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
         done_.erase(done_.begin(), done_.begin() + static_cast<std::ptrdiff_t>(n));
     }
     std::vector<std::unique_ptr<NodeData>> later;
-    for (auto& d : ready) {
+    for (std::size_t i = 0; i < ready.size(); ++i) {
+        // The clock is read every fourth node, after the first few: each frame
+        // stages something.
+        constexpr std::size_t kNodesPerClockRead = 4;
+        if (i > 0 && i % kNodesPerClockRead == 0 &&
+            static_cast<double>(platform::monotonic_ns() - started) * 1e-6 >= max_ms) {
+            std::move(ready.begin() + static_cast<std::ptrdiff_t>(i), ready.end(),
+                      std::back_inserter(later));
+            break;
+        }
+        auto& d = ready[i];
         auto it = nodes_.find(d->key);
         if (it == nodes_.end() || !d->ok) {
             if (it != nodes_.end()) {
@@ -1661,21 +1679,23 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes) {
         n.detail = d->detail;
         n.own_albedo = d->own_albedo;
         n.last_used = frame_;
-        if (shadows_) {
+        if (shadows_ && jobs_.size() < kMaxShadowJobs) {
             n.sun_version = sun_version_;
             jobs_.push_back(shadow_job(d->key, slot));
             stats_.shadow_updates = static_cast<std::uint32_t>(jobs_.size());
             ++stats_.shadow_updates_total;
+        } else if (shadows_) {
+            shadows_deferred_ = true;  // update()'s stale pass picks it up
         }
         std::lock_guard lock{mutex_};
         ++loads_;
         load_ms_sum_ += d->build_ms;
     }
     if (!later.empty()) {
+        // Back to the front: they stay ahead of what finished since.
         std::lock_guard lock{mutex_};
-        for (auto& d : later) {
-            done_.push_back(std::move(d));
-        }
+        done_.insert(done_.begin(), std::make_move_iterator(later.begin()),
+                     std::make_move_iterator(later.end()));
     }
     stats_.uploaded_this_frame = static_cast<std::uint32_t>(copies_.size());
     return !copies_.empty();
@@ -1778,7 +1798,7 @@ void TerrainRenderer::draw(PassContext& ctx, VkPipelineLayout layout,
 
 bool TerrainRenderer::idle() const {
     std::lock_guard lock{mutex_};
-    return queue_.empty() && in_flight_ == 0 && done_.empty();
+    return !shadows_deferred_ && queue_.empty() && in_flight_ == 0 && done_.empty();
 }
 
 }  // namespace viper::render

@@ -177,7 +177,7 @@ void TerrainPass::extract(const Scene& scene, std::span<const CullView> cull, st
 
 void TerrainPass::prepare(PrepareContext& ctx) {
     Buffer& staging = staging_[ctx.slot % kFramesInFlight];
-    if (terrain_->prepare_upload(staging, ctx.budget.upload_bytes)) {
+    if (terrain_->prepare_upload(staging, ctx.budget.upload_bytes, ctx.budget.cpu_ms)) {
         ctx.graph.add_pass("terrain upload", {},
                            {{&staging, BufferUse::TransferSrc},
                             {&terrain_->slot_buffer(), BufferUse::TransferDst}},

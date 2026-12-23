@@ -33,9 +33,10 @@
 // Shadows of the terrain on itself (terrain plan PR 6) are cached per node:
 // a 128 x 128 layer holds, for each point, the elevation angle of the
 // terrain horizon towards the sun's compass direction. A compute pass fills
-// it when the node arrives (before its first draw) and again, a few nodes
-// a frame, once the sun's azimuth has drifted by half a degree; the sun's
-// elevation can change freely in between. Rays march first through the
+// it when the node arrives and again once the sun's azimuth has drifted by
+// half a degree, nearest first and at most kMaxShadowJobs nodes a frame (a
+// node over that is drawn with its layer's old content until its turn); the
+// sun's elevation can change freely in between. Rays march first through the
 // node's own heights, then through a theatre-wide 40 m height field out to
 // about 60 km, with the earth's curvature. Shading compares the angle with
 // the sun's elevation over a soft penumbra: one texture read.
@@ -179,10 +180,10 @@ public:
     // is written.
     void update(std::span<const CullView> views, const sim::Vec3& lod_eye,
                 double pixels_per_tangent, std::uint32_t frame);
-    // Take finished nodes into `staging` (host-visible), at most
-    // `max_bytes`, and make them resident; true if there is anything to
-    // copy this frame.
-    bool prepare_upload(Buffer& staging, std::uint64_t max_bytes);
+    // Take finished nodes into `staging` (host-visible), at most `max_bytes`
+    // and for about `max_ms` of CPU time, and make them resident; the rest
+    // wait for later frames. True if there is anything to copy this frame.
+    bool prepare_upload(Buffer& staging, std::uint64_t max_bytes, double max_ms);
     // Record the copies prepare_upload() staged. The slot table's barriers
     // come from the render graph (the upload pass declares it); the height
     // and albedo layers, one per node, get their own here.
@@ -196,7 +197,8 @@ public:
 
     [[nodiscard]] const terrain_lod::Ranges& ranges() const noexcept { return ranges_; }
 
-    // True when nothing is pending (tests and screenshots).
+    // True when nothing is pending, shadow caches included (tests and
+    // screenshots).
     [[nodiscard]] bool idle() const;
 
     struct NodeData;  // built by the workers (terrain_renderer.cpp)
@@ -214,6 +216,10 @@ private:
         bool own_albedo = true;         // has an albedo layer (else an ancestor's, BC7 mode)
         std::uint64_t sun_version = 0;  // shadow cache made for this sun azimuth (0: none)
     };
+
+    // Shadow caches computed per frame, new and stale nodes together: bounds
+    // the compute pass's time.
+    static constexpr std::size_t kMaxShadowJobs = 32;
 
     void worker_main(std::uint32_t index);
     void build_backdrop(const terrain::Theatre& th, std::uint32_t root_level);
@@ -271,6 +277,7 @@ private:
     std::uint64_t sun_version_ = 1;
     bool sun_known_ = false;
     std::vector<ShadowJob> jobs_;
+    bool shadows_deferred_ = false;  // a node is waiting for its turn (kMaxShadowJobs)
 
     // Backdrop ring (build_backdrop): its own vertices and indices.
     Buffer backdrop_vertices_;
@@ -280,7 +287,8 @@ private:
 
     std::map<terrain::TileKey, Node> nodes_;
     std::vector<std::uint32_t> free_slots_;
-    std::vector<terrain::TileKey> draw_list_;
+    // This frame's drawn nodes, near to far (squared distance from lod_eye_).
+    std::vector<std::pair<double, terrain::TileKey>> draw_list_;
     std::vector<std::pair<double, terrain::TileKey>> wanted_;
     sim::Vec3 lod_eye_{};  // the terrain origin of this frame's instance list
     std::uint64_t frame_ = 0;
