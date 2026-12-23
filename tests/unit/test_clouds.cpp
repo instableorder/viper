@@ -33,7 +33,7 @@ double far_root(double eye_h, double mu, double height) {
 VIPER_TEST("clouds: the noise bake is deterministic and depends on its seed") {
     const std::vector<std::uint8_t> a = bake_noise(16, kNoiseSeed);
     const std::vector<std::uint8_t> b = bake_noise(16, kNoiseSeed);
-    CHECK(a.size() == 16U * 16U * 16U * 4U);
+    CHECK(a.size() == std::size_t{16} * 16 * 16 * 4);
     CHECK(a == b);
     CHECK(a != bake_noise(16, kNoiseSeed + 1));
     // Every channel uses a good part of its range (a flat volume would be a bug).
