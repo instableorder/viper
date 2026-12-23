@@ -3,9 +3,9 @@
 The tracked results of the benchmark harness (`viper --bench`, run by
 `tools/local/check.sh bench` and `bench-vr`). The table below is generated:
 the bench step merges each run's rows into it, so a later branch compares
-line by line with the same camera, theatre and resolution. Commit the updated
-table with the change it measures. Numbers are only comparable on the same
-GPU and driver; every row says which.
+line by line with the same camera, theatre and resolution. Commit the change,
+run the bench, then commit the updated table. Numbers are only comparable on
+the same GPU and driver; every row says which.
 
 ## What a row means
 
@@ -15,13 +15,20 @@ GPU and driver; every row says which.
   uploads, shadow updates) counts 0 ms there.
 - **Frame-count driven.** The run waits until the terrain streamer has nothing
   pending for 30 frames in a row (it fails after 7,200 frames), warms up for
-  120 frames, then samples `--bench N` frames (600 by default). Nothing reads
-  the wall clock.
-- **Fixed conditions:** the sim paused, the sun and date at the default epoch,
-  exposure fixed at EV100 14 (automatic exposure adapts and so would the
-  costs), vsync off. Resolution, MSAA and render scale are those of the run.
-  The flat-screen window is the app's default size unless the bench step is run
-  under another window size; the row states the swapchain size.
+  120 frames, then samples the `--bench N` frames the step asked for (check.sh:
+  `VIPER_CHECK_BENCH_FRAMES`, default 600). Nothing reads the wall clock.
+- **Fixed conditions:** the run starts with the sim paused and vsync off, the
+  sun and date at the run's epoch (`--utc`, default 2026-10-15T18:30), exposure
+  fixed at EV100 14 (automatic exposure adapts and so would the costs). The row
+  states the sim clock and the window's present mode as they were when the run
+  ended, so a run that was unpaused or fell back to FIFO shows. Resolution, MSAA
+  and render scale are those of the run. The flat-screen window is the app's
+  default size unless the bench step is run under another window size; the row
+  states the swapchain size.
+- **Skew flags:** `busy_frames` counts sampling frames in which the terrain was
+  still loading, `untimed_frames` counts frames whose GPU timestamps were not
+  ready (their pass times are 0). A row with either non-zero is skewed; re-run
+  it.
 - **p50 / p95:** the median and the nearest-rank 95th percentile of the
   per-frame values (one of the samples, never an interpolation). "Total" is the
   sum of the passes of each frame.
