@@ -62,6 +62,20 @@ the same GPU and driver; every row says which.
   about 3.2 at 2560x1440. Compare triangle counts before reading a difference
   into two rows.
 
+- **Sweep:** `--bench-sweep FROM TO` (two cameras of the file, no
+  `--bench-camera`) holds FROM while settling and warming up, then moves lat, lon,
+  altitude, heading (the shorter way) and speed linearly to TO over the sampled
+  frames, sim paused. It draws with the free camera: level, no cockpit or HUD, so
+  its costs do not compare with a static row of the same camera. Terrain loads
+  while it moves, so `busy_frames` is expected to be non-zero here. The row
+  carries a `sweep` object and the table's Camera cell says `sweep FROM -> TO`.
+- **Per-frame series:** `--bench-series FILE` writes one JSON line per sampled
+  frame (file replaced on each run): `frame` (index within sampling), `span_ms`,
+  `passes` (name and raw ms), `uploaded_this_frame`, `shadow_updates` (terrain)
+  and, with a stress scene, `unique_visible`. All values of a line are of one
+  drawn frame, which is two frames older than `frame` says (the GPU times are
+  read that late): line `i` of a sweep shows the camera of frame `i - 2`.
+
 ## Running it
 
 ```sh

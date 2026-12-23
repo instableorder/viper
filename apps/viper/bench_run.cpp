@@ -4,17 +4,31 @@
 #include <viper/render/renderer.hpp>
 #include <viper/xr/xr.hpp>
 
-#include <fstream>
-#include <vector>
-
 namespace viper::app {
 
-BenchRun::BenchRun(bench::RunInfo info, const bench::RunPlan& plan, std::filesystem::path out)
-    : info_(std::move(info)), steps_(plan), out_(std::move(out)) {
+BenchRun::BenchRun(bench::RunInfo info, const bench::RunPlan& plan, std::filesystem::path out,
+                   std::filesystem::path series)
+    : info_(std::move(info)),
+      steps_(plan),
+      out_(std::move(out)),
+      sample_frames_(plan.sample_frames),
+      series_path_(std::move(series)) {
     info_.warmup_frames = plan.warmup_frames;
+    if (!series_path_.empty()) {
+        series_.open(series_path_, std::ios::trunc);
+    }
 }
 
-void BenchRun::after_frame(const render::Renderer& renderer, const xr::Frame* xr_frame) {
+std::optional<bench::Camera> BenchRun::sweep_view() const {
+    if (!info_.sweep_to) {
+        return std::nullopt;
+    }
+    return bench::sweep_camera(info_.camera, *info_.sweep_to, steps_.sample_index(),
+                               sample_frames_);
+}
+
+void BenchRun::after_frame(const render::Renderer& renderer, const bench::FrameRecord& record,
+                           const xr::Frame* xr_frame) {
     // In VR a frame that drew no eyes is not a bench frame: counting it would
     // advance settle and warm-up, and sample costs, before the headset shows
     // anything.
@@ -26,12 +40,10 @@ void BenchRun::after_frame(const render::Renderer& renderer, const xr::Frame* xr
         info_.settle_frames = steps_.settle_frames();
         return;
     }
-    std::vector<bench::PassSample> passes;
-    passes.reserve(renderer.pass_stats().size());
-    for (const render::PassStats& ps : renderer.pass_stats()) {
-        passes.push_back({ps.name, ps.raw_ms, ps.draws, ps.triangles, ps.dispatch_groups});
+    if (series_.is_open()) {
+        series_ << bench::format_frame(samples_.frames(), record) << '\n';
     }
-    samples_.add_frame(passes, renderer.gpu_span_ms());
+    samples_.add_frame(record.passes, record.span_ms);
     if (xr_frame != nullptr && xr_frame->period_ns > 0) {
         period_ns_ = xr_frame->period_ns;
         late_.on_frame(xr_frame->display_time, xr_frame->period_ns);
@@ -40,6 +52,10 @@ void BenchRun::after_frame(const render::Renderer& renderer, const xr::Frame* xr
 
 bool BenchRun::write(const render::Renderer& renderer, std::uint32_t validation_warnings,
                      std::uint32_t validation_errors, bool sim_paused) {
+    if (!series_path_.empty() && !series_.flush()) {
+        VIPER_LOG_ERROR("bench", "cannot write {}", series_path_.string());
+        return false;
+    }
     if (const render::TerrainStats* ts = renderer.terrain_stats()) {
         info_.terrain = {ts->drawn, ts->resident, ts->pending, ts->lod_pixels};
     }

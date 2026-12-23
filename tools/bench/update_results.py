@@ -52,6 +52,11 @@ def table_line(row: dict) -> str:
     if lod not in (0, 3.0):
         mode += f", terrain lod {lod:g} px"
     camera = row["camera"]["name"] + ("" if row["camera"]["confirmed"] else " (unconfirmed)")
+    sweep = row.get("sweep")
+    if sweep:
+        # Part of the key: a sweep never replaces the static line of its first camera.
+        camera = f"sweep {sweep['from']['name']} -> {sweep['to']['name']}" + (
+            "" if row["camera"]["confirmed"] else " (unconfirmed)")
     resolution = f"{res['width']}x{res['height']}"
     if res["views"] > 1:
         resolution += f" x{res['views']} eyes"

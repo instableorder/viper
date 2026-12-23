@@ -139,6 +139,20 @@ std::optional<CameraSet> parse_cameras(std::string_view text) {
     return set;
 }
 
+Camera sweep_camera(const Camera& from, const Camera& to, std::uint32_t frame,
+                    std::uint32_t frames) {
+    const double t =
+        frames > 1 ? static_cast<double>(std::min(frame, frames - 1)) / (frames - 1) : 0.0;
+    Camera c = from;
+    c.lat_deg = std::lerp(from.lat_deg, to.lat_deg, t);
+    c.lon_deg = std::lerp(from.lon_deg, to.lon_deg, t);
+    c.altitude_ft = std::lerp(from.altitude_ft, to.altitude_ft, t);
+    c.speed_kt = std::lerp(from.speed_kt, to.speed_kt, t);
+    const double turn = std::remainder(to.heading_deg - from.heading_deg, 360.0);
+    c.heading_deg = std::fmod(from.heading_deg + turn * t + 360.0, 360.0);
+    return c;
+}
+
 Phase RunSteps::finish_frame(bool terrain_idle) {
     const Phase was = phase_;
     switch (phase_) {
@@ -194,6 +208,25 @@ void FrameSamples::add_frame(std::span<const PassSample> passes, double span_ms)
     for (PassSeries& series : passes_) {
         series.gpu_ms.resize(total_ms_.size(), 0.0);  // a pass that skipped this frame cost nothing
     }
+}
+
+std::string format_frame(std::uint64_t frame, const FrameRecord& record) {
+    std::string r = std::format("{{\"frame\":{},\"span_ms\":", frame) + num(record.span_ms);
+    r += ",\"passes\":[";
+    bool first = true;
+    // An array: a pass name can repeat (one tonemap pass per view).
+    for (const PassSample& p : record.passes) {
+        r += first ? "" : ",";
+        first = false;
+        r += "{\"name\":" + json_string(p.name) + ",\"ms\":" + num(p.gpu_ms) + "}";
+    }
+    r += std::format("],\"uploaded_this_frame\":{},\"shadow_updates\":{}",
+                     record.uploaded_this_frame, record.shadow_updates);
+    if (record.unique_visible) {
+        r += std::format(",\"unique_visible\":{}", *record.unique_visible);
+    }
+    r += '}';
+    return r;
 }
 
 void LateFrames::on_frame(std::int64_t display_time_ns, std::int64_t period_ns) {
@@ -265,6 +298,13 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
     r += ",\"camera\":{\"name\":" + json_string(info.camera.name) +
          ",\"air\":" + json_string(info.camera.air_text()) +
          ",\"confirmed\":" + (info.cameras_confirmed ? "true" : "false") + "}";
+    if (info.sweep_to) {
+        r += ",\"sweep\":{\"from\":{\"name\":" + json_string(info.camera.name) +
+             ",\"air\":" + json_string(info.camera.air_text()) +
+             "},\"to\":{\"name\":" + json_string(info.sweep_to->name) +
+             ",\"air\":" + json_string(info.sweep_to->air_text()) +
+             std::format("}},\"frames\":{}}}", samples.frames());
+    }
     r += std::format(
         ",\"resolution\":{{\"width\":{},\"height\":{},\"views\":{},\"msaa\":{},\"render_scale\":{}}"
         "}",

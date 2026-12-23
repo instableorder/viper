@@ -56,6 +56,12 @@ struct CameraSet {
 // any malformed or duplicate line, or a missing "confirmed" line.
 [[nodiscard]] std::optional<CameraSet> parse_cameras(std::string_view text);
 
+// The camera of sampled frame `frame` (from 0) of a sweep of `frames` frames:
+// linear from `from` at the first to `to` at the last, the heading the shorter
+// way round. Keeps the name of `from`.
+[[nodiscard]] Camera sweep_camera(const Camera& from, const Camera& to, std::uint32_t frame,
+                                  std::uint32_t frames);
+
 // ---- run steps ----------------------------------------------------------------
 
 struct RunPlan {
@@ -79,6 +85,10 @@ public:
     [[nodiscard]] Phase phase() const noexcept { return phase_; }
     [[nodiscard]] bool finished() const noexcept {
         return phase_ == Phase::Done || phase_ == Phase::Failed;
+    }
+    // The index of the next sampled frame; 0 until sampling starts.
+    [[nodiscard]] std::uint32_t sample_index() const noexcept {
+        return phase_ == Phase::Sampling ? phase_frames_ : 0;
     }
     [[nodiscard]] std::uint32_t settle_frames() const noexcept { return settle_frames_; }
     // Sampling frames in which the terrain was still loading or refreshing
@@ -136,6 +146,18 @@ private:
     std::vector<double> span_ms_;
     std::vector<double> unattributed_ms_;
 };
+
+// One frame on its own, for the per-frame series and the spike log.
+struct FrameRecord {
+    std::vector<PassSample> passes;
+    double span_ms = 0.0;
+    std::uint32_t uploaded_this_frame = 0;        // terrain nodes
+    std::uint32_t shadow_updates = 0;             // terrain shadow caches
+    std::optional<std::uint32_t> unique_visible;  // only with a stress scene
+};
+
+// One line of JSON (no trailing newline). `frame` is the caller's index.
+[[nodiscard]] std::string format_frame(std::uint64_t frame, const FrameRecord& record);
 
 // ---- OpenXR frame timing --------------------------------------------------------
 
@@ -204,6 +226,7 @@ struct RunInfo {
     std::string driver;
     std::string theatre;  // identity of the theatre (checksum), not its path
     Camera camera;
+    std::optional<Camera> sweep_to;  // --bench-sweep: the run flew from `camera` to here
     bool cameras_confirmed = false;
     std::uint32_t width = 0;  // swapchain, or one eye in VR
     std::uint32_t height = 0;

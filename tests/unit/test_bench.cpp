@@ -344,3 +344,62 @@ VIPER_TEST(
                    "\"instanced_visible\":250000,\"indirect_count\":true}"));
     CHECK(row.back() == '}' && row.find('\n') == std::string::npos);
 }
+
+VIPER_TEST("bench: a sweep runs linearly from the first sampled frame to the last") {
+    const Camera from{"a", 36.0, -115.0, 3000, 90, 200};
+    const Camera to{"b", 37.0, -116.0, 5000, 180, 400};
+    CHECK(sweep_camera(from, to, 0, 5) == from);
+    const Camera last = sweep_camera(from, to, 4, 5);
+    CHECK(last.name == "a");
+    CHECK(last.air_text() == to.air_text());
+    CHECK(sweep_camera(from, to, 2, 5).air_text() == "36.5,-115.5,4000,135,300");
+    CHECK(sweep_camera(from, to, 9, 5) == last);  // past the end: stays
+    CHECK(sweep_camera(from, to, 0, 1) == from);  // one frame: no division by zero
+}
+
+VIPER_TEST("bench: a sweep turns the shorter way through north") {
+    const Camera from{"a", 0, 0, 0, 350, 0};
+    const Camera to{"b", 0, 0, 0, 30, 0};
+    CHECK(near(sweep_camera(from, to, 1, 5).heading_deg, 0.0));
+    CHECK(near(sweep_camera(from, to, 2, 5).heading_deg, 10.0));
+    CHECK(near(sweep_camera(to, from, 3, 5).heading_deg, 0.0));
+}
+
+VIPER_TEST("bench: the sample index counts sampled frames") {
+    RunSteps run{
+        RunPlan{.idle_frames = 1, .settle_limit = 10, .warmup_frames = 2, .sample_frames = 3}};
+    (void)run.finish_frame(true);
+    (void)run.finish_frame(true);
+    CHECK(run.sample_index() == 0);  // warming up
+    (void)run.finish_frame(true);
+    CHECK(run.sample_index() == 0);  // the first sample is next
+    (void)run.finish_frame(true);
+    CHECK(run.sample_index() == 1);
+}
+
+VIPER_TEST("bench: a sweep run's row states both ends and the sampled frames") {
+    FrameSamples s;
+    s.add_frame({}, 1.0);
+    s.add_frame({}, 1.0);
+    RunInfo info;
+    info.camera = Camera{"a", 36, -115, 3000, 90, 200};
+    CHECK(!contains(format_row(info, s), "\"sweep\""));
+    info.sweep_to = Camera{"b", 37, -116, 5000, 180, 400};
+    CHECK(contains(format_row(info, s),
+                   "\"sweep\":{\"from\":{\"name\":\"a\",\"air\":\"36,-115,3000,90,200\"},"
+                   "\"to\":{\"name\":\"b\",\"air\":\"37,-116,5000,180,400\"},\"frames\":2}"));
+}
+
+VIPER_TEST("bench: a frame's series line") {
+    FrameRecord r;
+    r.passes = {{"terrain upload", 0.25, 0, 0, 0}, {"scene", 4.0, 1, 2, 0}};
+    r.span_ms = 4.5;
+    r.uploaded_this_frame = 24;
+    r.shadow_updates = 8;
+    const std::string line =
+        "{\"frame\":7,\"span_ms\":4.5000,\"passes\":[{\"name\":\"terrain upload\",\"ms\":0.2500},"
+        "{\"name\":\"scene\",\"ms\":4.0000}],\"uploaded_this_frame\":24,\"shadow_updates\":8";
+    CHECK(format_frame(7, r) == line + "}");
+    r.unique_visible = 1500;
+    CHECK(format_frame(7, r) == line + ",\"unique_visible\":1500}");
+}

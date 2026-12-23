@@ -107,6 +107,10 @@
 //                          Exit 7 if the terrain never settled or the run stopped early
 //                          (no row written), 3 if validation saw a message
 //     --bench-cameras FILE, --bench-camera NAME   the camera: a line of FILE, used as --air
+//     --bench-sweep FROM TO  instead of --bench-camera: two lines of FILE. A free camera (no
+//                          cockpit, level) holds FROM until sampling, then flies linearly to
+//                          TO over the sampled frames; the sim stays paused
+//     --bench-series FILE  also write one JSON line per sampled frame to FILE
 //     --bench-out FILE     where the row is appended
 //     --bench-commit TEXT, --bench-theatre TEXT   identity stated in the row
 //     --bench-hz HZ        with --vr: the headset refresh rate this run is labelled with
@@ -137,6 +141,7 @@
 //   viper_headless --world flight --replay FILE
 #include "bench_run.hpp"
 #include "binding_screen.hpp"
+#include "frame_record.hpp"
 #include "model_viewer.hpp"
 #include "opentrack.hpp"
 #include "sound_panel.hpp"
@@ -266,11 +271,15 @@ struct Options {
     std::uint32_t bench_frames = 0;  // 0: no bench run
     std::string bench_cameras;
     std::string bench_camera;
+    std::string bench_sweep_from;
+    std::string bench_sweep_to;
+    std::string bench_series;
     std::string bench_out;
     std::string bench_commit = "unknown";
     std::string bench_theatre = "unknown";
     double bench_hz = 0.0;
     viper::bench::Camera bench_cam;
+    std::optional<viper::bench::Camera> bench_sweep_cam;  // where --bench-sweep ends
     // Stress scene.
     std::string stress;
     double stress_tree_distance = 5000.0;
@@ -442,6 +451,13 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.bench_cameras = value();
         } else if (a == "--bench-camera") {
             o.bench_camera = value();
+        } else if (a == "--bench-sweep") {
+            o.bench_sweep_from = value();
+            o.bench_sweep_to = value();
+            ok = !o.bench_sweep_from.empty() && !o.bench_sweep_to.empty();
+        } else if (a == "--bench-series") {
+            o.bench_series = value();
+            ok = !o.bench_series.empty();
         } else if (a == "--bench-out") {
             o.bench_out = value();
         } else if (a == "--bench-commit") {
@@ -515,6 +531,15 @@ std::optional<Options> parse_args(int argc, char** argv) {
             return std::nullopt;
         }
     }
+    const bool sweep = !o.bench_sweep_from.empty();
+    if (o.bench_frames == 0 && (sweep || !o.bench_series.empty())) {
+        std::fprintf(stderr, "--bench-sweep and --bench-series need --bench N\n");
+        return std::nullopt;
+    }
+    if (sweep && (!o.bench_camera.empty() || o.view)) {
+        std::fprintf(stderr, "--bench-sweep cannot be combined with --bench-camera or --view\n");
+        return std::nullopt;
+    }
     if (o.bench_frames > 0) {
         if (o.bench_out.empty()) {
             std::fprintf(stderr, "--bench needs --bench-out FILE\n");
@@ -533,12 +558,24 @@ std::optional<Options> parse_args(int argc, char** argv) {
                          o.bench_cameras.c_str());
             return std::nullopt;
         }
-        const auto cam = std::find_if(set->cameras.begin(), set->cameras.end(),
-                                      [&](const auto& c) { return c.name == o.bench_camera; });
-        if (cam == set->cameras.end()) {
-            std::fprintf(stderr, "no camera %s in %s\n", o.bench_camera.c_str(),
-                         o.bench_cameras.c_str());
+        const auto find = [&](const std::string& name) -> std::optional<viper::bench::Camera> {
+            const auto it = std::find_if(set->cameras.begin(), set->cameras.end(),
+                                         [&](const auto& c) { return c.name == name; });
+            if (it == set->cameras.end()) {
+                std::fprintf(stderr, "no camera %s in %s\n", name.c_str(), o.bench_cameras.c_str());
+                return std::nullopt;
+            }
+            return *it;
+        };
+        const auto cam = find(sweep ? o.bench_sweep_from : o.bench_camera);
+        if (!cam) {
             return std::nullopt;
+        }
+        if (sweep) {
+            o.bench_sweep_cam = find(o.bench_sweep_to);
+            if (!o.bench_sweep_cam) {
+                return std::nullopt;
+            }
         }
         o.bench_cam = *cam;
         o.bench_cameras_confirmed = set->confirmed;
@@ -1370,6 +1407,7 @@ int main(int argc, char** argv) {
             viper::bench::driver_version_text(device.vendor_id(), device.driver_version());
         info.theatre = o.bench_theatre;
         info.camera = o.bench_cam;
+        info.sweep_to = o.bench_sweep_cam;
         info.cameras_confirmed = o.bench_cameras_confirmed;
         info.width = renderer->width();
         info.height = renderer->height();
@@ -1389,7 +1427,7 @@ int main(int argc, char** argv) {
         }
         viper::bench::RunPlan plan;
         plan.sample_frames = o.bench_frames;
-        bench.emplace(std::move(info), plan, o.bench_out);
+        bench.emplace(std::move(info), plan, o.bench_out, o.bench_series);
     }
 
     const auto submit = [&](sim::CommandType type, double value) {
@@ -1509,6 +1547,7 @@ int main(int argc, char** argv) {
                SDL_PeepEvents(&ev, 1, SDL_GETEVENT, kLastJoystickEvent + 1, SDL_EVENT_LAST) > 0;
     };
 
+    viper::app::FrameRecords frame_records;
     sim::LeadFilter display_lead;  // VR: how far ahead the headset shows a frame
     std::uint64_t vr_samples = 0;
     sim_thread.start();
@@ -1846,6 +1885,12 @@ int main(int argc, char** argv) {
             if (model_viewer) {
                 view.free = model_viewer->camera();
             }
+            if (bench) {
+                if (const auto c = bench->sweep_view()) {
+                    view.free = viper::app::FreeCamera{c->lat_deg, c->lon_deg, c->altitude_ft,
+                                                       c->heading_deg};
+                }
+            }
             const bool draw_scene = game != nullptr || view.free.has_value();
             if (vr_draw && !view.vr_origin) {
                 view.set_vr_origin(xr_frame->eyes);
@@ -2065,8 +2110,9 @@ int main(int argc, char** argv) {
             if (xr_frame) {
                 xr_session->end_frame(*xr_frame);  // the eyes' GPU work is submitted
             }
+            const viper::bench::FrameRecord record = frame_records.next(*renderer);
             if (bench) {
-                bench->after_frame(*renderer, vr_draw ? &*xr_frame : nullptr);
+                bench->after_frame(*renderer, record, vr_draw ? &*xr_frame : nullptr);
                 quit = quit || bench->finished();
             }
             for (const render::PassStats& ps : renderer->pass_stats()) {

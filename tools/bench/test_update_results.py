@@ -85,6 +85,12 @@ class UpdateResults(unittest.TestCase):
         out = ur.merge(README, [row(), row(terrain=terrain(6.0)), row(terrain=terrain(1.5))])
         self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 3)
 
+    def test_sweep_row_names_both_ends_and_never_replaces_the_static_line(self):
+        sweep = {"from": {"name": "final-03l"}, "to": {"name": "overhead"}, "frames": 600}
+        self.assertIn("sweep final-03l -> overhead (unconfirmed)", ur.table_line(row(sweep=sweep)))
+        out = ur.merge(README, [row(), row(sweep=sweep)])
+        self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 2)
+
     def test_clouds_row_states_its_knobs_and_each_setting_is_its_own_line(self):
         clouds = {"quality": "crude", "march_scale": 0.5, "steps": 24, "coverage": 0.5}
         line = ur.table_line(row(clouds=clouds))
