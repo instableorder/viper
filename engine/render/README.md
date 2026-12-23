@@ -37,7 +37,7 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | aerial perspective | the haze volume: in-scattering and transmittance by direction and distance from the eye, 64 x 64 x 32, aligned with the sky (azimuth from the sun, elevation from the horizon) and shared by all views |
 | scene | the stress scene (`--stress`), terrain, backdrop, models, sky, cockpit into an HDR target (RGBA16F, D32), 4x MSAA; then a blended phase: model blend parts, then cockpit glass last |
 | resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014); velocity takes sample 0 |
-| clouds march, clouds upsample | with `--clouds`, on the main view after the resolve: the cloud layer ray marched at a fraction of the target's size, then upsampled against the resolved depth into the scene colour (below) |
+| clouds march, clouds upsample | with `--clouds`, on each view after its resolve: the cloud layer ray marched at a fraction of the target's size, then upsampled against the resolved depth into the scene colour (below) |
 | tonemap | ACES fit and dither to the swapchain |
 | hud | HUD lines on the swapchain at full resolution, where the combiner glass is seen |
 | (per extra view) scene, resolve, tonemap | the same passes into the view's target and output |
@@ -97,13 +97,14 @@ without the first two, and without the count extension the unique draws are one 
 indirect draw of every instance's slot, the unused ones empty.
 
 The cloud layer (`clouds_pass`, PR 2 of the visual-fidelity slice, DR-56) is the first client of
-the post-resolve hook, and flat screen only (a view with several cameras draws none until PR 3,
-where each eye's ray must start at its own eye). One hand-set layer, no weather: a shell between
+the post-resolve hook. In a view with several cameras (the headset) each eye's rays start at
+that eye: its position is in the view uniforms, split into an integer metre and a float
+remainder, and the noise and the dither are anchored to the world from it. One hand-set layer, no weather: a shell between
 2,000 m and 3,500 m above the ellipsoid (the planet is the atmosphere's sphere), so it cuts the
 terrain around Las Vegas on purpose. The noise is a 64^3 volume baked at startup from a fixed seed
 (`clouds.hpp`, `bake_noise`): Perlin-Worley for the body, three Worley channels for erosion; it tiles
-every 12 km and is read through the eye's position in tiles (a double on the CPU, so the float the
-shader gets is exact) so the clouds stay where they are as the eye moves. `clouds march` is a
+every 12 km and is read through the eye's position in tiles (reduced in integer metres, so float is
+enough) so the clouds stay where they are as the eye moves. `clouds march` is a
 fullscreen fragment pass in the multiview path at `clouds_march_scale` of the target, with
 `clouds_steps` steps spaced quadratically along the ray from the shell's entry to the resolved depth,
 the sun's light by a few samples toward it, the sky irradiance as ambient and the haze volume

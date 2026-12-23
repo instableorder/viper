@@ -229,23 +229,6 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     if (!ok_ || !t.valid()) {
         return;
     }
-    if (t.format.views != 1) {
-        // The eyes of a headset are PR 3: each ray must start at its own eye.
-        if (!warned_views_) {
-            VIPER_LOG_WARN("render", "clouds: not drawn in a view with several cameras yet");
-            warned_views_ = true;
-        }
-        // Drop a flat view's images too: the set points at the old view's
-        // depth view, and a recycled handle must not match it when the view
-        // comes back flat.
-        for (auto& v : views_) {
-            if (v->name == rc.name && v->set != VK_NULL_HANDLE) {
-                release(*v);
-                v->views = 0;
-            }
-        }
-        return;
-    }
     const Pipes* pipes = pipes_.find(t.format);
     if (pipes == nullptr) {
         return;

@@ -1,11 +1,11 @@
 // The cloud layer (features::kClouds, DR-56, visual-fidelity slice PR 2): one
 // hand-set layer, a shell between two heights above the ellipsoid, marched
-// through a baked noise volume. Flat screen only; the VR path is PR 3.
+// through a baked noise volume.
 //
 // A client of the post-resolve hook (Feature::add_resolved_passes): the scene
 // pass and its resolve are done, so the resolved depth exists and the colour
 // is the scene's. Two passes per view, in the multiview path (one pass covers
-// every eye):
+// every eye, each ray starting at its own eye, ViewData):
 //
 //   clouds march     the layer, ray marched at a fraction of the target's size
 //                    (RenderSettings::clouds_march_scale), early-out at the
@@ -85,7 +85,6 @@ private:
     RenderContext& ctx_;
     Atmosphere& atmosphere_;
     bool ok_ = false;
-    bool warned_views_ = false;
     RenderSettings settings_;
     Image noise_;
     VkSampler repeat_ = VK_NULL_HANDLE;
