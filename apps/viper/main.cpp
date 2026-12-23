@@ -75,6 +75,16 @@
 //                          last fifth of it (default 5000; 0: no limit, the worst case)
 //     --stress-verify      compare the GPU cull's counts with a CPU cull every frame; exit 8
 //                          if they differ (or were never compared)
+//   Clouds (visual-fidelity slice, flat screen):
+//     --clouds             draw one hand-set cloud layer (2,000 m base, 1,500 m thick, a shell
+//                          around the ellipsoid, over the whole scene). Off by default; with
+//                          it off nothing changes. Exit 5 if the noise volume cannot be made.
+//                          Not drawn in a headset yet.
+//     --clouds-scale F     march resolution relative to the scene target (0.1..1, default 0.5)
+//     --clouds-steps N     march steps (4..256; default 24 crude, 64 target)
+//     --clouds-quality Q   crude (default) or target: detail erosion, a multiple-scattering
+//                          approximation and more steps
+//     --clouds-coverage F  0 clear .. 1 overcast (default 0.5)
 //   Fight (crude-fight slice):
 //     --fight              the fight scenario: radar on, an AI bandit ahead; starts
 //                          in the air north of Nellis unless --air is given
@@ -262,6 +272,12 @@ struct Options {
     std::string stress;
     double stress_tree_distance = 5000.0;
     bool stress_verify = false;
+    // Clouds.
+    bool clouds = false;
+    double clouds_scale = 0.5;
+    std::uint32_t clouds_steps = 0;  // 0: the quality's own
+    double clouds_coverage = 0.5;
+    viper::render::clouds::Quality clouds_quality = viper::render::clouds::Quality::Crude;
 };
 
 // "a,b,c,..." into exactly N numbers.
@@ -398,6 +414,22 @@ std::optional<Options> parse_args(int argc, char** argv) {
             ok = parse_number(value(), o.stress_tree_distance) && o.stress_tree_distance >= 0.0;
         } else if (a == "--stress-verify") {
             o.stress_verify = true;
+        } else if (a == "--clouds") {
+            o.clouds = true;
+        } else if (a == "--clouds-scale") {
+            ok = parse_number(value(), o.clouds_scale) && o.clouds_scale >= 0.1 &&
+                 o.clouds_scale <= 1.0;
+        } else if (a == "--clouds-steps") {
+            ok = parse_number(value(), o.clouds_steps) && o.clouds_steps >= 4 &&
+                 o.clouds_steps <= 256;
+        } else if (a == "--clouds-quality") {
+            const std::string_view q = value();
+            ok = q == "crude" || q == "target";
+            o.clouds_quality = q == "target" ? viper::render::clouds::Quality::Target
+                                             : viper::render::clouds::Quality::Crude;
+        } else if (a == "--clouds-coverage") {
+            ok = parse_number(value(), o.clouds_coverage) && o.clouds_coverage >= 0.0 &&
+                 o.clouds_coverage <= 1.0;
         } else if (a == "--bench") {
             ok = parse_number(value(), o.bench_frames) && o.bench_frames > 0;
         } else if (a == "--bench-cameras") {
@@ -1145,6 +1177,10 @@ int main(int argc, char** argv) {
     settings.msaa = o.msaa;
     settings.debug_view = o.debug_view;
     settings.stress_tree_distance_m = o.stress_tree_distance;
+    settings.clouds_march_scale = o.clouds_scale;
+    settings.clouds_steps = o.clouds_steps;
+    settings.clouds_coverage = o.clouds_coverage;
+    settings.clouds_quality = o.clouds_quality;
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;
     if (cockpit_eye) {
@@ -1166,7 +1202,8 @@ int main(int argc, char** argv) {
     console.add_command(
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
-        "mie, hud, displays (cockpit display brightness), fov, scale, msaa, view (no value: "
+        "mie, hud, displays (cockpit display brightness), fov, scale, cloud-coverage and cloud-scale "
+        "(with --clouds), msaa, view (no value: "
         "show all); render passes: the frame's "
         "passes; render mirror on|off: a rear-view mirror (a second view, 20 Hz)",
         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
@@ -1175,14 +1212,16 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 8> knobs{{{"ev100", &settings.fixed_ev100, -6.0, 20.0},
+            const std::array<Knob, 10> knobs{{{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                                              {"ev", &settings.exposure_compensation, -6.0, 6.0},
                                              {"relief", &settings.relief, 0.0, 1.0},
                                              {"mie", &settings.mie, 0.0, 20.0},
                                              {"hud", &settings.hud_brightness, 0.0, 4.0},
                                              {"displays", &settings.display_brightness, 0.0, 8.0},
                                              {"fov", &view.vfov_deg, 10.0, 120.0},
-                                             {"scale", &settings.render_scale, 0.25, 2.0}}};
+                                             {"scale", &settings.render_scale, 0.25, 2.0},
+                                             {"cloud-coverage", &settings.clouds_coverage, 0.0, 1.0},
+                                             {"cloud-scale", &settings.clouds_march_scale, 0.1, 1.0}}};
             if (args.empty()) {
                 for (const Knob& k : knobs) {
                     out.push_back(std::format("{} {}", k.name, *k.value));
@@ -1286,6 +1325,19 @@ int main(int argc, char** argv) {
         stress_info = std::move(loaded.info);
     }
 
+    // --clouds: the layer's noise volume, before the first frame.
+    std::optional<viper::bench::CloudsInfo> clouds_info;
+    if (o.clouds) {
+        if (!renderer->add_clouds()) {
+            VIPER_LOG_ERROR("render", "clouds: cannot set up the cloud layer");
+            return 5;
+        }
+        clouds_info = viper::bench::CloudsInfo{
+            o.clouds_quality == viper::render::clouds::Quality::Target ? "target" : "crude",
+            o.clouds_scale, viper::render::clouds::effective_steps(o.clouds_quality, o.clouds_steps),
+            o.clouds_coverage};
+    }
+
     std::optional<viper::app::BenchRun> bench;
     if (o.bench_frames > 0) {
         viper::bench::RunInfo info;
@@ -1304,6 +1356,7 @@ int main(int argc, char** argv) {
         info.utc_days = o.utc_days;
         info.validation = o.vulkan.validation;
         info.stress = stress_info;
+        info.clouds = clouds_info;
         if (xr_session) {
             const VkExtent2D e = xr_session->eye_extent();
             info.width = e.width;

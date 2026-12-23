@@ -3,6 +3,7 @@
 add_library(viper_render STATIC
   src/atmosphere.cpp
   src/clouds.cpp
+  src/clouds_pass.cpp
   src/cockpit.cpp
   src/cockpit_pass.cpp
   src/context.cpp
@@ -45,6 +46,9 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   atmo_transmittance.comp
   backdrop.frag
   backdrop.vert
+  clouds_march.frag
+  clouds_march_target.frag
+  clouds_upsample.frag
   cockpit.frag
   cockpit.vert
   cockpit_velocity.frag

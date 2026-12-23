@@ -91,6 +91,22 @@ struct EyeCell {
 // Worley channels are inverted: 1 at a feature point.
 [[nodiscard]] std::vector<std::uint8_t> bake_noise(std::uint32_t size, std::uint32_t seed);
 
+// How much the march costs per pixel: the crude setting is the cheap core, the target
+// setting adds detail erosion, a multiple-scattering approximation and more steps
+// (DR-56: a cost for a visibly cheaper cloud is not the number asked for, so both
+// are first-class and the benchmark states which one it ran).
+enum class Quality : std::uint8_t { Crude, Target };
+inline constexpr std::uint32_t kCrudeSteps = 24;
+inline constexpr std::uint32_t kTargetSteps = 64;
+// Steps for a setting: `requested` if given (0: the quality's own), kept within what the shader
+// can use.
+[[nodiscard]] constexpr std::uint32_t effective_steps(Quality quality,
+                                                      std::uint32_t requested) noexcept {
+    const std::uint32_t steps =
+        requested != 0 ? requested : (quality == Quality::Target ? kTargetSteps : kCrudeSteps);
+    return steps < 4 ? 4 : (steps > 256 ? 256 : steps);
+}
+
 // March image size for a scene target size and a march scale (0..1), at least 1 x 1.
 struct Extent2 {
     std::uint32_t width = 1;

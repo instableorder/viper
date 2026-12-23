@@ -3,6 +3,7 @@
 // tonemap_pass, screenshot, ui_layer); this file owns the frames in flight,
 // the frame uniforms and the scene target, and puts the passes in order.
 #include "atmosphere.hpp"
+#include "clouds_pass.hpp"
 #include "cockpit_pass.hpp"
 #include "context.hpp"
 #include "display_pass.hpp"
@@ -182,6 +183,7 @@ struct Renderer::Modules {
     std::string view_shot_name;
     std::unique_ptr<TerrainPass> terrain;  // null without a theatre
     std::unique_ptr<StressPass> stress;    // null unless a stress scene was added
+    std::unique_ptr<CloudsPass> clouds;    // null unless add_clouds() was called
     std::unique_ptr<UiLayer> ui;
     std::unique_ptr<RmlPass> rml;  // product UI (RmlUi); null if it could not start
     // The features in the order they draw (R2): adding one is one line here.
@@ -201,6 +203,9 @@ struct Renderer::Modules {
             features.push_back(stress.get());
         }
         features.push_back(&atmosphere);  // the sky, where the terrain left depth cleared
+        if (clouds) {
+            features.push_back(clouds.get());  // after resolve: no scene-pass draws
+        }
         features.push_back(&cockpit);     // then the cockpit, its combiner glass last
         features.push_back(&hud);         // on the output
     }
@@ -356,6 +361,24 @@ bool Renderer::add_stress_scene(const stress::StressContent& content, bool verif
         }
     }
     m_->stress = std::move(pass);
+    m_->list_features();
+    return true;
+}
+
+bool Renderer::add_clouds() {
+    if (!ok_ || m_->clouds) {
+        return false;
+    }
+    auto pass = std::make_unique<CloudsPass>(m_->ctx, m_->atmosphere);
+    if (!pass->ok()) {
+        return false;  // logged
+    }
+    for (const TargetFormat& f : m_->formats) {
+        if (!pass->create_pipelines(f)) {
+            return false;
+        }
+    }
+    m_->clouds = std::move(pass);
     m_->list_features();
     return true;
 }

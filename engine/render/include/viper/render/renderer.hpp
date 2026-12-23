@@ -20,6 +20,7 @@
 
 #include <viper/core/log.hpp>
 #include <viper/platform/window.hpp>
+#include <viper/render/clouds.hpp>
 #include <viper/render/gpu.hpp>
 #include <viper/render/graph.hpp>
 #include <viper/render/math.hpp>
@@ -79,6 +80,7 @@ inline constexpr FeatureMask kHud = 1U << 3;  // the main view only
 inline constexpr FeatureMask kModels = 1U << 4;
 inline constexpr FeatureMask kDisplays = 1U << 5;  // cockpit display images (Scene::displays)
 inline constexpr FeatureMask kStress = 1U << 6;    // the stress scene (add_stress_scene)
+inline constexpr FeatureMask kClouds = 1U << 7;    // the cloud layer (add_clouds)
 inline constexpr FeatureMask kAll = ~0U;
 }  // namespace features
 
@@ -114,6 +116,13 @@ struct RenderSettings {
     // (m; 0: no limit). Reported in StressStats and the bench row.
     double stress_tree_distance_m = 5000.0;
     double stress_fade_fraction = 0.2;
+    // The cloud layer (Renderer::add_clouds): the march image's size relative to the scene
+    // target (0.1..1), the march steps (0: the quality's own), coverage (0 clear .. 1 overcast)
+    // and the quality setting.
+    double clouds_march_scale = 0.5;
+    std::uint32_t clouds_steps = 0;
+    double clouds_coverage = 0.5;
+    clouds::Quality clouds_quality = clouds::Quality::Crude;
 };
 
 // What the stress scene holds and what its cull kept (Renderer::stress_stats).
@@ -255,6 +264,10 @@ public:
     // need. `verify` compares the GPU cull's counts with a CPU cull every frame.
     [[nodiscard]] bool add_stress_scene(const stress::StressContent& content, bool verify);
     [[nodiscard]] const StressStats* stress_stats() const noexcept;
+
+    // The cloud layer (features::kClouds, the main view): bake and upload the noise volume.
+    // False (logged) if the GPU cannot take it. Settings: RenderSettings::clouds_*.
+    [[nodiscard]] bool add_clouds();
 
     // Write the next frame (without the debug UI) to a PNG file once the GPU
     // has finished it.
