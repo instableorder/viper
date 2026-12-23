@@ -40,8 +40,10 @@ struct Interval {
 // Where a ray from the eye lies inside the shell (base to top, heights above
 // the ellipsoid), in order along the ray, from distance 0 on. `mu` is the
 // cosine between the ray and the geodetic up. Two pieces only if the ray dips
-// through the hole under the shell and comes out again, far beyond kMaxRangeM
-// in practice; none if it never meets the shell.
+// through the hole under the shell and comes out again; the second piece can
+// start well inside kMaxRangeM (a ray dipping just under the base from just
+// above it re-enters after about 9 km), so the GLSL march covers it by
+// marching through the hole. None if it never meets the shell.
 struct ShellHits {
     std::array<Interval, 2> pieces{};
     int count = 0;

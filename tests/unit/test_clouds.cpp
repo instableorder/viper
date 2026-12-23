@@ -177,6 +177,19 @@ VIPER_TEST("clouds: the shell is a height band around the planet, not a plane") 
     CHECK(h.count == 1);
     CHECK(near(h.pieces[0].exit, far_root(2500.0, 0.0, top), 1e-2));
     CHECK(h.pieces[0].exit > 100000.0 && h.pieces[0].exit < 120000.0);
+    // A ray from just above the base that dips just under it re-enters the
+    // shell well inside kMaxRangeM (the second piece is not the far side of
+    // the planet): the GLSL march covers it by marching through the hole.
+    {
+        const double dip = 1990.0;
+        // A ray from 2200 m dipping to 1990 m: mu is negative (initially
+        // downward), so the closest approach to the planet is ahead of the eye.
+        const double mu = -std::sqrt(1.0 - ((kPlanet + dip) / (kPlanet + 2200.0)) *
+                                          ((kPlanet + dip) / (kPlanet + 2200.0)));
+        h = intersect_shell(2200.0, mu, kPlanet, base, top);
+        CHECK(h.count == 2);
+        CHECK(h.pieces[1].enter > 0.0 && h.pieces[1].enter < kMaxRangeM);
+    }
     // From under the deck a level ray reaches it at the curvature distance too.
     h = intersect_shell(600.0, 0.0, kPlanet, base, top);
     CHECK(h.count == 1);

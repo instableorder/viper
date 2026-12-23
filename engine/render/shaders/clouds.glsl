@@ -28,8 +28,11 @@ vec2 stable_roots(float b, float c, float s) {
 }
 
 // clouds::intersect_shell, first piece only: where a ray from the eye (height
-// h_eye, up-cosine mu) is inside the shell. False if it never meets it. The
-// second piece lies on the far side of the planet, beyond MAX_RANGE_M.
+// h_eye, up-cosine mu) is inside the shell. False if it never meets it. A ray
+// that dips under the base and comes back up crosses the shell a second time;
+// that piece can start well inside MAX_RANGE_M, so when it does we march
+// straight through the hole (density is zero below the base) instead of
+// dropping it.
 bool shell_first_piece(float h_eye, float mu, float base, float top, out vec2 piece) {
     float rg = bottom_radius() * 1000.0;
     float centre = rg + h_eye;
@@ -54,7 +57,9 @@ bool shell_first_piece(float h_eye, float mu, float base, float top, out vec2 pi
                 piece = vec2(enter, min(rb.x, rt.y));
                 return true;
             }
-            piece = vec2(max(rb.y, enter), rt.y);
+            // The base's far root is the second piece's entry. Within range,
+            // march through the hole to the top exit; beyond it, start there.
+            piece = rb.y < MAX_RANGE_M ? vec2(enter, rt.y) : vec2(max(rb.y, enter), rt.y);
             return true;
         }
     }
