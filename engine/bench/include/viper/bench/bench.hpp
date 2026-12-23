@@ -171,6 +171,7 @@ struct TerrainCounts {
     std::uint32_t drawn = 0;
     std::uint32_t resident = 0;
     std::uint32_t pending = 0;
+    double lod_pixels = 0.0;  // the density knob (viper --terrain-lod-pixels)
 };
 
 // The stress scene of a run (viper --stress): what was loaded and what the cull

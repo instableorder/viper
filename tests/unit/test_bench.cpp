@@ -241,7 +241,7 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
     info.utc_days = 9784.270833;
     info.warmup_frames = 120;
     info.settle_frames = 45;
-    info.terrain = {12, 40, 0};
+    info.terrain = {12, 40, 0, 6.0};
     const std::string row = format_row(info, s);
     CHECK(row.front() == '{' && row.back() == '}');
     CHECK(row.find('\n') == std::string::npos);
@@ -274,7 +274,9 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
                    "{\"name\":\"terrain\",\"median_ms\":10.5000,\"p95_ms\":19.0000,\"p99_ms\":20."
                    "0000,\"max_ms\":20.0000,\"draws\":2,"
                    "\"triangles\":500,\"dispatch_groups\":0}"));
-    CHECK(contains(row, "\"terrain\":{\"drawn\":12,\"resident\":40,\"pending\":0}"));
+    CHECK(contains(row,
+                   "\"terrain\":{\"drawn\":12,\"resident\":40,\"pending\":0,"
+                   "\"lod_pixels\":6.0000}"));
     CHECK(!contains(row, "\"vr\""));
     CHECK(!contains(row, "\"stress\""));  // only a --stress run states one
     // The row states the run as it ended, not as it asked to be.

@@ -53,6 +53,8 @@
 //     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
 //     --msaa N             anti-aliasing samples per pixel: 1 (off), 2, 4, 8 (default 4)
 //     --terrain-slots N    resident terrain nodes (default 2048, ~300 KB each with BC7)
+//     --terrain-lod-pixels F  pixels a terrain mesh cell may span, 1..16 (default 3;
+//                          console: render terrain-lod-pixels F)
 //     --terrain-materials FILE  detail materials (tools/materials/build.py; default
 //                          <cache dir>/materials/terrain.vmt if built; "none": off)
 //     --opentrack [PORT]   head tracking from OpenTrack's UDP output (default 4242)
@@ -240,6 +242,7 @@ struct Options {
     bool paused = false;
     bool mirror = false;
     std::uint32_t terrain_slots = 2048;
+    double terrain_lod_pixels = 3.0;
     std::string terrain_materials;
     std::optional<std::uint16_t> opentrack;
     bool vr = false;
@@ -457,6 +460,9 @@ std::optional<Options> parse_args(int argc, char** argv) {
                  o.render_scale <= 2.0;
         } else if (a == "--terrain-materials") {
             o.terrain_materials = value();
+        } else if (a == "--terrain-lod-pixels") {
+            ok = parse_number(value(), o.terrain_lod_pixels) && o.terrain_lod_pixels >= 1.0 &&
+                 o.terrain_lod_pixels <= 16.0;
         } else if (a == "--terrain-slots") {
             ok = parse_number(value(), o.terrain_slots) && o.terrain_slots >= 64;
         } else if (a == "--opentrack") {
@@ -879,6 +885,7 @@ int main(int argc, char** argv) {
     ropt.theatre = theatre_dir;
     ropt.pipeline_cache_dir = platform::cache_dir() / "pipelines";
     ropt.terrain.slots = o.terrain_slots;
+    ropt.terrain.lod_pixels = o.terrain_lod_pixels;
     if (o.terrain_materials.empty()) {
         std::error_code ec;
         const std::filesystem::path built = platform::cache_dir() / "materials" / "terrain.vmt";
@@ -1179,6 +1186,7 @@ int main(int argc, char** argv) {
     settings.render_scale = o.render_scale;
     settings.msaa = o.msaa;
     settings.debug_view = o.debug_view;
+    settings.terrain_lod_pixels = o.terrain_lod_pixels;
     settings.stress_tree_distance_m = o.stress_tree_distance;
     settings.clouds_march_scale = o.clouds_scale;
     settings.clouds_steps = o.clouds_steps;
@@ -1206,7 +1214,7 @@ int main(int argc, char** argv) {
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
         "mie, hud, displays (cockpit display brightness), fov, scale, cloud-coverage and "
-        "cloud-scale (with --clouds), msaa, view (no value: "
+        "cloud-scale (with --clouds), terrain-lod-pixels, msaa, view (no value: "
         "show all); render passes: the frame's "
         "passes; render mirror on|off: a rear-view mirror (a second view, 20 Hz)",
         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
@@ -1215,7 +1223,7 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 10> knobs{
+            const std::array<Knob, 11> knobs{
                 {{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                  {"ev", &settings.exposure_compensation, -6.0, 6.0},
                  {"relief", &settings.relief, 0.0, 1.0},
@@ -1225,7 +1233,8 @@ int main(int argc, char** argv) {
                  {"fov", &view.vfov_deg, 10.0, 120.0},
                  {"scale", &settings.render_scale, 0.25, 2.0},
                  {"cloud-coverage", &settings.clouds_coverage, 0.0, 1.0},
-                 {"cloud-scale", &settings.clouds_march_scale, 0.25, 1.0}}};
+                 {"cloud-scale", &settings.clouds_march_scale, 0.25, 1.0},
+                 {"terrain-lod-pixels", &settings.terrain_lod_pixels, 1.0, 16.0}}};
             if (args.empty()) {
                 for (const Knob& k : knobs) {
                     out.push_back(std::format("{} {}", k.name, *k.value));
@@ -1269,7 +1278,8 @@ int main(int argc, char** argv) {
                 }
             }
             out.emplace_back(
-                "usage: render ev100|ev|relief|mie|hud|displays|fov|scale VALUE, "
+                "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels "
+                "VALUE, "
                 "render msaa 1|2|4|8, "
                 "render view final|depth|velocity|luminance, render passes, "
                 "render mirror on|off");

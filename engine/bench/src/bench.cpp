@@ -297,8 +297,9 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
                          p.triangles, p.dispatch_groups);
     }
     r += ']';
-    r += std::format(",\"terrain\":{{\"drawn\":{},\"resident\":{},\"pending\":{}}}",
-                     info.terrain.drawn, info.terrain.resident, info.terrain.pending);
+    r += std::format(",\"terrain\":{{\"drawn\":{},\"resident\":{},\"pending\":{}",
+                     info.terrain.drawn, info.terrain.resident, info.terrain.pending) +
+         ",\"lod_pixels\":" + num(info.terrain.lod_pixels) + "}";
     r += std::format(",\"validation_messages\":{{\"warnings\":{},\"errors\":{}}}",
                      info.validation_warnings, info.validation_errors);
     if (info.stress) {

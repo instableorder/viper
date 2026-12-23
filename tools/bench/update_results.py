@@ -46,6 +46,11 @@ def table_line(row: dict) -> str:
         # Quality, march scale and steps are what the cost depends on: part of the key.
         mode += (f", clouds {clouds['quality']} (scale {clouds['march_scale']:g}, "
                  f"{clouds['steps']} steps, coverage {clouds['coverage']:g})")
+    # Part of the key only when not the default, so earlier lines keep matching.
+    # A row without terrain records 0.
+    lod = row["terrain"].get("lod_pixels", 3.0)
+    if lod not in (0, 3.0):
+        mode += f", terrain lod {lod:g} px"
     camera = row["camera"]["name"] + ("" if row["camera"]["confirmed"] else " (unconfirmed)")
     resolution = f"{res['width']}x{res['height']}"
     if res["views"] > 1:

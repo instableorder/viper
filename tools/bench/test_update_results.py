@@ -76,6 +76,15 @@ class UpdateResults(unittest.TestCase):
         out = ur.merge(README, [row(), row(stress=stress), row(stress={**stress, "tree_distance_m": 2000.0})])
         self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 3)
 
+    def test_terrain_density_other_than_the_default_is_its_own_line(self):
+        def terrain(lod):
+            return {"drawn": 10, "resident": 20, "pending": 0, "lod_pixels": lod}
+
+        self.assertIn("flat, terrain lod 6 px", ur.table_line(row(terrain=terrain(6.0))))
+        self.assertEqual(ur.table_line(row(terrain=terrain(3.0))), ur.table_line(row()))
+        out = ur.merge(README, [row(), row(terrain=terrain(6.0)), row(terrain=terrain(1.5))])
+        self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 3)
+
     def test_clouds_row_states_its_knobs_and_each_setting_is_its_own_line(self):
         clouds = {"quality": "crude", "march_scale": 0.5, "steps": 24, "coverage": 0.5}
         line = ur.table_line(row(clouds=clouds))

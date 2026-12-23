@@ -53,6 +53,15 @@ the same GPU and driver; every row says which.
   (`lat,lon,ft,hdg,kt`). "(unconfirmed)" means the owner has not yet confirmed
   the coordinates; do not treat such rows as the baseline.
 
+- **Terrain density:** `--terrain-lod-pixels F` (1..16, default 3; console
+  `render terrain-lod-pixels F`) is the number of pixels a terrain mesh cell may
+  span. Every row states it (`terrain.lod_pixels`), and a table **Mode** says
+  `terrain lod F px` when it is not 3. The level ranges have a floor of 320 mesh
+  cells (terrain_lod.hpp), so all values from `pixels_per_tangent / 320` up draw
+  the same mesh: about 2 at the default 1600x900 window and 70 degrees of view,
+  about 3.2 at 2560x1440. Compare triangle counts before reading a difference
+  into two rows.
+
 ## Running it
 
 ```sh

@@ -110,7 +110,8 @@ struct RenderSettings {
     double render_scale = 1.0;        // scene target size / window size (0.25..2)
     std::uint32_t msaa = 4;           // samples per pixel in the scene pass (1 = off; 2, 4, 8)
     DebugView debug_view = DebugView::Final;
-    bool velocity = false;  // keep a velocity target (on by itself for the velocity view)
+    bool velocity = false;            // keep a velocity target (on by itself for the velocity view)
+    double terrain_lod_pixels = 3.0;  // TerrainOptions::lod_pixels for this frame
     // The stress scene's distance knob: instanced meshes (the trees) beyond this
     // are culled and shrink away over the last stress_fade_fraction of it
     // (m; 0: no limit). Reported in StressStats and the bench row.

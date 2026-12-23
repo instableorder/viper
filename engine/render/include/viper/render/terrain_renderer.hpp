@@ -114,6 +114,7 @@ struct TerrainStats {
     double load_ms_mean = 0.0;               // worker time per node
     std::uint32_t shadow_updates = 0;        // shadow caches computed this frame
     std::uint64_t shadow_updates_total = 0;  // since start (the log samples single frames)
+    double lod_pixels = 0.0;                 // used by the last selection
 };
 
 class TerrainRenderer {
@@ -173,6 +174,8 @@ public:
     [[nodiscard]] float4 field_scale() const noexcept { return field_scale_; }
     // The sun (ECEF unit vector) for this frame, before update().
     void set_sun(const sim::Vec3& sun_ecef);
+    // TerrainOptions::lod_pixels from the next update() on.
+    void set_lod_pixels(double pixels) noexcept { options_.lod_pixels = pixels; }
     [[nodiscard]] const TerrainStats& stats() const noexcept { return stats_; }
 
     // Choose the nodes to draw for these views and queue what is missing.

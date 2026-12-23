@@ -1441,6 +1441,7 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
     ++frame_;
     lod_eye_ = lod_eye;
     ranges_ = terrain_lod::Ranges::from_view(pixels_per_tangent, options_.lod_pixels, root_level_);
+    stats_.lod_pixels = options_.lod_pixels;
     draw_list_.clear();
     wanted_.clear();
     stats_.deepest_level = 0;
