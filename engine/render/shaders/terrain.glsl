@@ -6,7 +6,7 @@
 #include "common.glsl"
 
 layout(set = 1, binding = 0) uniform sampler2DArray terrain_albedo;
-layout(set = 1, binding = 1) uniform sampler2DArray terrain_heights;  // texelFetch only
+layout(set = 1, binding = 1) uniform sampler2DArray terrain_heights;  // textureGather only: unfiltered
 layout(set = 1, binding = 2, std430) readonly buffer TerrainSlots {
     TerrainSlot terrain_slots[];
 };
@@ -29,11 +29,13 @@ float terrain_morph(TerrainInstance inst, float dist) {
     return clamp((dist - inst.morph.x) * inst.morph.y, 0.0, 1.0);
 }
 
-// Height texel at integer sample coordinates (0..258, border included), in
-// metres above the ellipsoid.
-float terrain_texel(int layer, TerrainSlot s, ivec2 t) {
-    t = clamp(t, ivec2(0), ivec2(VIPER_TERRAIN_HEIGHT_SIZE - 1));
-    return s.height.x + s.height.y * texelFetch(terrain_heights, ivec3(t, layer), 0).r;
+// The 2x2 height texels from integer sample coordinates t (0..258, border
+// included; both t and t + 1 inside), in metres above the ellipsoid, in
+// textureGather's order: x is t + (0, 1), y t + (1, 1), z t + (1, 0), w t.
+// The gather aims at the corner the four texels share.
+vec4 terrain_texels(int layer, TerrainSlot s, ivec2 t) {
+    vec2 corner = vec2(t + 1) / float(VIPER_TERRAIN_HEIGHT_SIZE);
+    return s.height.x + s.height.y * textureGather(terrain_heights, vec3(corner, layer), 0);
 }
 
 // Height at node coordinates uv (0..1), bilinear between samples with full
@@ -42,11 +44,8 @@ float terrain_height(int layer, TerrainSlot s, vec2 uv) {
     vec2 p = uv * T_SAMPLES + 1.0;  // texel coordinates of the sample grid
     ivec2 i = clamp(ivec2(floor(p)), ivec2(1), ivec2(int(T_SAMPLES)));
     vec2 f = clamp(p - vec2(i), 0.0, 1.0);
-    float h00 = terrain_texel(layer, s, i);
-    float h10 = terrain_texel(layer, s, i + ivec2(1, 0));
-    float h01 = terrain_texel(layer, s, i + ivec2(0, 1));
-    float h11 = terrain_texel(layer, s, i + ivec2(1, 1));
-    return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+    vec4 h = terrain_texels(layer, s, i);
+    return mix(mix(h.w, h.z, f.x), mix(h.x, h.y, f.x), f.y);
 }
 
 // Height gradient per unit of u and v (metres): central differences at the
@@ -57,9 +56,13 @@ vec2 terrain_gradient(int layer, TerrainSlot s, vec2 uv) {
     ivec2 i = clamp(ivec2(floor(p)), ivec2(1), ivec2(int(T_SAMPLES)));
     vec2 f = clamp(p - vec2(i), 0.0, 1.0);
     float h[4][4];
-    for (int y = 0; y < 4; ++y) {
-        for (int x = 0; x < 4; ++x) {
-            h[y][x] = terrain_texel(layer, s, i + ivec2(x - 1, y - 1));
+    for (int y = 0; y < 4; y += 2) {
+        for (int x = 0; x < 4; x += 2) {
+            vec4 t = terrain_texels(layer, s, i + ivec2(x - 1, y - 1));
+            h[y][x] = t.w;
+            h[y][x + 1] = t.z;
+            h[y + 1][x] = t.x;
+            h[y + 1][x + 1] = t.y;
         }
     }
     vec2 g[2][2];

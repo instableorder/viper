@@ -710,7 +710,7 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
     d.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     d.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
     albedo_ = gpu_.create_image(d, "terrain albedo");
-    // Heights are read with texelFetch and filtered in the shaders, in
+    // Heights are read unfiltered and filtered in the shaders, in
     // full float precision (hardware filtering quantizes its weights, which
     // shows as banding in the lighting).
     d.format = VK_FORMAT_R16_UNORM;
