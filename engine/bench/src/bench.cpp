@@ -258,7 +258,7 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
              std::format(",\"draws\":{},\"triangles\":{},\"dispatch_groups\":{}}}", p.draws,
                          p.triangles, p.dispatch_groups);
     }
-    r += "]";
+    r += ']';
     r += std::format(",\"terrain\":{{\"drawn\":{},\"resident\":{},\"pending\":{}}}",
                      info.terrain.drawn, info.terrain.resident, info.terrain.pending);
     r += std::format(",\"validation_messages\":{{\"warnings\":{},\"errors\":{}}}",
@@ -269,7 +269,7 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
              std::format(",\"frames\":{},\"late_frames\":{},\"missed_periods\":{}}}",
                          info.vr->frames, info.vr->late_frames, info.vr->missed_periods);
     }
-    r += "}";
+    r += '}';
     return r;
 }
 

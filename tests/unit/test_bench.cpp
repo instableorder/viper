@@ -6,6 +6,8 @@
 
 #include <array>
 #include <cmath>
+#include <fstream>
+#include <sstream>
 #include <string>
 
 using namespace viper::bench;
@@ -56,13 +58,17 @@ VIPER_TEST("bench: camera list parses, keeps the --air form and the confirmed fl
         "final-03l 36.2236,-115.049,6500,30,160\n"
         "  high_a   36.236,-115.035,9000,30.5,300  \r\n");
     CHECK(set.has_value());
+    if (!set) {
+        return;
+    }
     CHECK(!set->confirmed);
     CHECK(set->cameras.size() == 2);
     CHECK(set->cameras[0].name == "final-03l");
     CHECK(near(set->cameras[0].lon_deg, -115.049));
     CHECK(set->cameras[0].air_text() == "36.2236,-115.049,6500,30,160");
     CHECK(near(set->cameras[1].heading_deg, 30.5));
-    CHECK(parse_cameras("confirmed: yes\na 1,2,3,4,5\n")->confirmed);
+    const auto yes = parse_cameras("confirmed: yes\na 1,2,3,4,5\n");
+    CHECK(yes.has_value() && yes->confirmed);
 }
 
 VIPER_TEST("bench: camera list rejects malformed input") {
@@ -76,23 +82,16 @@ VIPER_TEST("bench: camera list rejects malformed input") {
     CHECK(!parse_cameras("confirmed: no\na 1,2,3,360,5\n"));             // heading
     CHECK(!parse_cameras("confirmed: no\na 1,2,3,4,5\na 1,2,3,4,5\n"));  // duplicate
     CHECK(!parse_cameras("confirmed: no\nbad/name 1,2,3,4,5\n"));
-    CHECK(parse_cameras("confirmed: no\n")->cameras.empty());
+    const auto none = parse_cameras("confirmed: no\n");
+    CHECK(none.has_value() && none->cameras.empty());
 }
 
 VIPER_TEST("bench: the committed Nellis cameras parse") {
-    const std::string path = std::string{VIPER_SOURCE_DIR} + "/tests/bench/nellis.cameras";
-    std::FILE* f = std::fopen(path.c_str(), "rb");
-    CHECK(f != nullptr);
-    if (f == nullptr) {
-        return;
-    }
-    std::string text;
-    std::array<char, 4096> buf{};
-    while (const std::size_t n = std::fread(buf.data(), 1, buf.size(), f)) {
-        text.append(buf.data(), n);
-    }
-    std::fclose(f);
-    const auto set = parse_cameras(text);
+    std::ifstream file(std::string{VIPER_SOURCE_DIR} + "/tests/bench/nellis.cameras");
+    CHECK(file.good());
+    std::ostringstream text;
+    text << file.rdbuf();
+    const auto set = parse_cameras(text.str());
     CHECK(set.has_value());
     if (set) {
         CHECK(set->cameras.size() >= 3);
@@ -193,7 +192,7 @@ VIPER_TEST("bench: late frames are display-time gaps over one and a half periods
 
 VIPER_TEST("bench: json strings are escaped") {
     CHECK(json_string("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\"");
-    CHECK(json_string(std::string{"x\x01"}) == "\"x\\u0001\"");
+    CHECK(json_string(std::string_view{"x\x01", 2}) == "\"x\\u0001\"");
 }
 
 VIPER_TEST("bench: the NVIDIA driver version is unpacked, others stay raw") {
