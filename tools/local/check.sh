@@ -243,7 +243,10 @@ bench_prepare() {
     mapfile -t bench_names < <(awk '!/^#/ && NF && $1 != "confirmed:" {print $1}' "$bench_cameras")
     [ ${#bench_names[@]} -gt 0 ] || { echo "no cameras in $bench_cameras"; return 1; }
     bench_commit="$(git rev-parse --short=10 HEAD 2> /dev/null || echo unknown)"
-    git diff --quiet HEAD 2> /dev/null || bench_commit="$bench_commit-dirty"
+    # The bench step rewrites tests/bench/README.md itself; that rewrite must
+    # not make the next run look dirty.
+    git diff --quiet HEAD -- . ':!tests/bench/README.md' 2> /dev/null ||
+        bench_commit="$bench_commit-dirty"
     # The theatre's identity is its checksum list (or manifest), not its path.
     local sums="$theatre/SHA256SUMS"
     [ -f "$sums" ] || sums="$theatre/manifest.json"
@@ -288,12 +291,12 @@ step_bench() {
     bench_cameras_run bench "${VIPER_CHECK_BENCH_FRAMES:-600}" "$rows" || rc=1
     bench_cameras_run bench-validation 120 "$rows" --validation || rc=1
     bench_merge "$rows" || rc=1
-    echo "rows: $rows; table: tests/bench/README.md (commit it with the change it measures)"
+    echo "rows: $rows; table: tests/bench/README.md (commit the change first, then the table)"
     return $rc
 }
 
 step_bench-vr() {
-    local rc=0 rows="$out/bench-vr-rows.jsonl" hz
+    local rc=0 rows="$out/bench-vr-rows.jsonl" hz confirmed=0
     bench_prepare || return
     : > "$rows"
     echo "VR bench: SteamVR running, headset on and awake. The app opens in the headset."
@@ -301,13 +304,19 @@ step_bench-vr() {
     echo "and the runtime's own frame period, so a wrong setting shows."
     for hz in 75 90; do
         confirm "Run at $hz Hz now (refresh rate set to $hz Hz)?" || { echo "skipped $hz Hz"; continue; }
+        confirmed=1
         bench_cameras_run "bench-vr-$hz" "${VIPER_CHECK_BENCH_FRAMES:-600}" "$rows" --vr --bench-hz "$hz" || rc=1
         if grep -q "flat screen only" "$out"/bench-vr-"$hz"-*.log 2> /dev/null; then
             echo "fell back to the flat screen: no OpenXR runtime or headset"
             rc=1
         fi
     done
-    [ -s "$rows" ] || { skip "no VR run was confirmed"; return; }
+    # Skip only when nothing was confirmed; confirmed runs that failed are a
+    # failure, not a skip.
+    if [ "$confirmed" -eq 0 ]; then
+        skip "no VR run was confirmed"
+        return
+    fi
     bench_merge "$rows" || rc=1
     return $rc
 }
