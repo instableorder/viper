@@ -24,6 +24,8 @@
 //     --fullscreen         start in borderless fullscreen
 //     --no-vsync           mailbox/immediate present instead of FIFO
 //     --seconds S          quit after S wall seconds
+//     --spike-ms F         log a warning line for every frame whose GPU span exceeds F ms:
+//                          per-pass times and terrain/stress counters (default 0: off)
 //     --paused             start with the sim clock paused (repeatable screenshots)
 //     --self-test          toggle fullscreen, resize, use the console, then quit;
 //                          exit code 3 if any validation message was seen,
@@ -227,6 +229,7 @@ struct Options {
     platform::WindowOptions window;
     platform::VulkanOptions vulkan;
     std::optional<double> seconds;
+    double spike_ms = 0.0;  // 0: no spike log
     bool self_test = false;
     std::string log_dir;
     LogLevel log_level = LogLevel::Info;
@@ -357,6 +360,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             double s = 0.0;
             ok = parse_number(value(), s) && s > 0.0;
             o.seconds = s;
+        } else if (a == "--spike-ms") {
+            ok = parse_number(value(), o.spike_ms) && o.spike_ms >= 0.0;
         } else if (a == "--self-test") {
             o.self_test = true;
         } else if (a == "--log-dir") {
@@ -2110,10 +2115,18 @@ int main(int argc, char** argv) {
             if (xr_frame) {
                 xr_session->end_frame(*xr_frame);  // the eyes' GPU work is submitted
             }
-            const viper::bench::FrameRecord record = frame_records.next(*renderer);
-            if (bench) {
-                bench->after_frame(*renderer, record, vr_draw ? &*xr_frame : nullptr);
-                quit = quit || bench->finished();
+            if (bench || o.spike_ms > 0.0) {
+                const viper::bench::FrameRecord record = frame_records.next(*renderer);
+                if (bench) {
+                    bench->after_frame(*renderer, record, vr_draw ? &*xr_frame : nullptr);
+                    quit = quit || bench->finished();
+                }
+                if (o.spike_ms > 0.0 && record.span_ms > o.spike_ms) {
+                    // The record is of the frame the GPU times are of, not this one.
+                    VIPER_LOG_WARN(
+                        "render", "spike: {}",
+                        viper::bench::format_frame(frames - render::kFramesInFlight, record));
+                }
             }
             for (const render::PassStats& ps : renderer->pass_stats()) {
                 double& peak = pass_peak_ms[ps.name];
