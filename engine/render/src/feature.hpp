@@ -7,7 +7,8 @@
 //   2. prepare: GPU work shared by all views, once per frame (uploads,
 //      tables), within the frame's budget;
 //   3. per view: say what it reads in the view's scene pass, draw into that
-//      pass, and add passes on the view's output (after tonemapping).
+//      pass, add passes on the resolved scene target (before tonemapping) and
+//      on the view's output (after tonemapping).
 //
 // A view (renderer.hpp, ViewSpec) names the features it draws with a
 // FeatureMask; a feature never sees a view that did not ask for it. Adding
@@ -44,6 +45,18 @@ struct PrepareContext {
 
 // One view as the features see it in step 3.
 struct ViewContext {
+    RenderGraph& graph;
+    std::string_view name;
+    VkDescriptorSet frame_set;  // this view's frame set (its cameras)
+    sim::Vec3 ref_eye;          // positions reach the GPU relative to this
+    ViewTarget& target;
+    std::uint32_t slot;
+};
+
+// A view's resolved scene target, for features that draw after the scene
+// pass and its resolve and before tonemapping (the exposure pass still meters
+// after them). Colour and depth in `target` are the resolved ones.
+struct ResolvedContext {
     RenderGraph& graph;
     std::string_view name;
     VkDescriptorSet frame_set;  // this view's frame set (its cameras)
@@ -95,7 +108,9 @@ public:
                             std::vector<BufferAccess>& /*buffers*/) {}
     // 3b. Its draws in the view's scene pass (recorded inside the pass).
     virtual void draw_scene(PassContext& /*pass*/, const ViewContext& /*view*/) const {}
-    // 3c. Passes on the view's output, after tonemapping.
+    // 3c. Passes on the view's resolved scene target, before tonemapping.
+    virtual void add_resolved_passes(ResolvedContext& /*resolved*/) {}
+    // 3d. Passes on the view's output, after tonemapping.
     virtual void add_output_passes(OutputContext& /*out*/) {}
 };
 
