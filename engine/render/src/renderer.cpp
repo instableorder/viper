@@ -14,6 +14,7 @@
 #include "rml_pass.hpp"
 #include "screenshot.hpp"
 #include "shader_types.hpp"
+#include "stress_pass.hpp"
 #include "terrain_pass.hpp"
 #include "tonemap_pass.hpp"
 #include "ui_layer.hpp"
@@ -180,6 +181,7 @@ struct Renderer::Modules {
     Screenshot view_shot;  // an extra view's picture
     std::string view_shot_name;
     std::unique_ptr<TerrainPass> terrain;  // null without a theatre
+    std::unique_ptr<StressPass> stress;    // null unless a stress scene was added
     std::unique_ptr<UiLayer> ui;
     std::unique_ptr<RmlPass> rml;  // product UI (RmlUi); null if it could not start
     // The features in the order they draw (R2): adding one is one line here.
@@ -194,7 +196,10 @@ struct Renderer::Modules {
         if (terrain) {
             features.push_back(terrain.get());
         }
-        features.push_back(&models);      // before the sky, which then skips them
+        features.push_back(&models);  // before the sky, which then skips them
+        if (stress) {
+            features.push_back(stress.get());
+        }
         features.push_back(&atmosphere);  // the sky, where the terrain left depth cleared
         features.push_back(&cockpit);     // then the cockpit, its combiner glass last
         features.push_back(&hud);         // on the output
@@ -334,6 +339,29 @@ void Renderer::remove_model(ModelId id) {
     if (m_) {
         m_->models.remove(id);
     }
+}
+
+bool Renderer::add_stress_scene(const stress::StressContent& content, bool verify) {
+    if (!ok_ || m_->stress) {
+        return false;
+    }
+    auto pass = std::make_unique<StressPass>(m_->ctx);
+    if (!pass->load(content, verify)) {
+        return false;  // logged
+    }
+    // Formats already built (a scene added after the first frame) need its pipelines too.
+    for (const TargetFormat& f : m_->formats) {
+        if (!pass->create_pipelines(f)) {
+            return false;
+        }
+    }
+    m_->stress = std::move(pass);
+    m_->list_features();
+    return true;
+}
+
+const StressStats* Renderer::stress_stats() const noexcept {
+    return m_ && m_->stress ? &m_->stress->stats() : nullptr;
 }
 
 void Renderer::request_screenshot(const std::filesystem::path& png) {

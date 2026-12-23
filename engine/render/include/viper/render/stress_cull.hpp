@@ -55,5 +55,9 @@ struct CullResult {
     std::vector<std::uint32_t> instanced;  // the same, for Instanced meshes
 };
 [[nodiscard]] CullResult cull_reference(const StressContent& content, const CullParams& params);
+// The same over instances and the mode of each mesh (by Instance::mesh).
+[[nodiscard]] CullResult cull_reference(std::span<const Instance> instances,
+                                        std::span<const MeshMode> mesh_modes,
+                                        const CullParams& params);
 
 }  // namespace viper::render::stress

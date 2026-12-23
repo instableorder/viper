@@ -44,13 +44,13 @@ RenderContext::RenderContext(Gpu& gpu) : gpu_(gpu) {
     const VkDescriptorPoolSize sizes[] = {
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64},
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 128},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 160},
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 16},
     };
     VkDescriptorPoolCreateInfo dpi{};
     dpi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     dpi.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-    dpi.maxSets = 128;
+    dpi.maxSets = 144;
     dpi.poolSizeCount = static_cast<std::uint32_t>(std::size(sizes));
     dpi.pPoolSizes = sizes;
     const bool pool =

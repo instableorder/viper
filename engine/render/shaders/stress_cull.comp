@@ -1,0 +1,80 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The stress scene's cull (src/stress_pass.hpp): one thread per instance,
+// kept if it is within its mode's distance limit and any eye's frustum sees
+// its bounding sphere (the CPU reference is stress_cull.cpp: keep the two
+// the same). A kept unique instance appends one indexed draw to the
+// commands, firstInstance naming it; a kept instance of an instanced mesh
+// raises that draw's instance count and joins its visible list.
+#include "shared.h"
+
+layout(local_size_x = 64) in;
+
+struct DrawCommand {  // VkDrawIndexedIndirectCommand
+    uint index_count;
+    uint instance_count;
+    uint first_index;
+    int vertex_offset;
+    uint first_instance;
+};
+
+layout(set = 1, binding = 0, std430) readonly buffer Instances {
+    StressInstance instances[];
+};
+layout(set = 1, binding = 1, std430) readonly buffer Meshes {
+    StressMesh meshes[];
+};
+layout(set = 1, binding = 2, std430) readonly buffer Cull {
+    StressCull cull;
+};
+// The first VIPER_STRESS_INSTANCED_SLOTS commands are the instanced meshes'
+// (fixed), the unique draws follow, appended in no particular order.
+layout(set = 1, binding = 3, std430) buffer Commands {
+    DrawCommand commands[];
+};
+layout(set = 1, binding = 4, std430) buffer Counters {
+    uint unique_count;
+};
+layout(set = 1, binding = 5, std430) writeonly buffer Visible {
+    uint visible[];
+};
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(cull.instances)) {
+        return;
+    }
+    StressInstance s = instances[i];
+    StressMesh m = meshes[s.mesh];
+    bool instanced = m.slot >= 0;
+    vec3 c = s.sphere.xyz;
+    float r = s.sphere.w;
+
+    float limit = instanced ? cull.limits.y : cull.limits.x;
+    if (limit > 0.0) {
+        vec3 d = c - cull.eye.xyz;
+        if (dot(d, d) >= limit * limit) {
+            return;
+        }
+    }
+    bool seen = false;
+    for (int e = 0; e < cull.eyes && !seen; ++e) {
+        bool inside = true;
+        for (int k = 0; k < VIPER_STRESS_PLANES; ++k) {
+            vec4 p = cull.planes[e * VIPER_STRESS_PLANES + k];
+            inside = inside && dot(p.xyz, c) + p.w >= -r;
+        }
+        seen = inside;
+    }
+    if (!seen) {
+        return;
+    }
+    if (!instanced) {
+        uint k = atomicAdd(unique_count, 1u);
+        commands[VIPER_STRESS_INSTANCED_SLOTS + k] =
+            DrawCommand(uint(m.index_count), 1u, uint(m.first_index), m.vertex_offset, i);
+    } else {
+        uint k = atomicAdd(commands[m.slot].instance_count, 1u);
+        visible[m.list_base + k] = i;
+    }
+}

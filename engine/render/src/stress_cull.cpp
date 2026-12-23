@@ -84,18 +84,26 @@ float distance_fade(const CullParams& params, MeshMode mode, const Sphere& s) no
     return std::clamp((limit - dist) / (params.fade_fraction * limit), 0.0F, 1.0F);
 }
 
-CullResult cull_reference(const StressContent& content, const CullParams& params) {
+CullResult cull_reference(std::span<const Instance> instances, std::span<const MeshMode> mesh_modes,
+                          const CullParams& params) {
     CullResult r;
-    const auto meshes = content.meshes();
-    const auto instances = content.instances();
     for (std::size_t i = 0; i < instances.size(); ++i) {
-        const MeshMode mode = meshes[static_cast<std::size_t>(instances[i].mesh)].mode;
+        const MeshMode mode = mesh_modes[static_cast<std::size_t>(instances[i].mesh)];
         if (visible(params, mode, instances[i].sphere)) {
             (mode == MeshMode::Unique ? r.unique : r.instanced)
                 .push_back(static_cast<std::uint32_t>(i));
         }
     }
     return r;
+}
+
+CullResult cull_reference(const StressContent& content, const CullParams& params) {
+    std::vector<MeshMode> modes;
+    modes.reserve(content.meshes().size());
+    for (const StressContent::Mesh& m : content.meshes()) {
+        modes.push_back(m.mode);
+    }
+    return cull_reference(content.instances(), modes, params);
 }
 
 }  // namespace viper::render::stress

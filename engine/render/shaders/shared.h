@@ -231,6 +231,56 @@ struct ModelPush {
     float display_luminance;  // cd/m2 for a texel of 1
 };
 
+// The stress scene (src/stress_pass.hpp): a mesh pool with GPU culling and indirect
+// draws. Instances and the cull parameters are in the scene frame (the anchor's
+// tangent plane: x east, y north, z up, metres); the draw's push constants carry
+// the scene's rotation to ECEF and its offset from the view's reference eye.
+#define VIPER_STRESS_PLANES 6          // per eye: left, right, up, down, near, always inside
+#define VIPER_STRESS_MAX_EYES 2
+#define VIPER_STRESS_INSTANCED_SLOTS 8  // instanced meshes (one indirect draw each)
+
+struct StressInstance {  // set 1 binding 0 (std430)
+    vec4 position;       // xyz scene frame, w uniform scale
+    vec4 sphere;         // xyz bounding sphere centre (scene frame), w radius
+    vec4 orient;         // x cos(yaw), y sin(yaw) about up, zw unused
+    int mesh;
+    int material;
+    int pad0;
+    int pad1;
+};
+
+struct StressMesh {  // set 1 binding 1 (std430)
+    int first_index;
+    int index_count;
+    int vertex_offset;
+    int slot;       // -1: unique (one draw per visible instance); else its instanced draw
+    int list_base;  // instanced: where its visible instances start in the visible list
+    int pad0;
+    int pad1;
+    int pad2;
+};
+
+struct StressCull {  // set 1 binding 2 (std430), one per frame in flight
+    VIPER_ARRAY(vec4, planes, 12);  // eye e, plane k at 6 e + k: xyz inward unit normal, w offset
+    vec4 eye;                       // xyz the middle of the eyes (scene frame)
+    vec4 limits;  // x distance limit of unique meshes, y of instanced ones (m, 0: none), z the
+                  // fraction of the instanced limit over which an instance shrinks to nothing
+    int instances;
+    int eyes;
+    int pad0;
+    int pad1;
+};
+
+struct StressPush {
+    vec4 row0;  // scene frame -> ECEF metres from the view's reference eye: rotation, offset in w
+    vec4 row1;
+    vec4 row2;
+    int instanced;  // 1: the instance comes from the visible list
+    int pad0;
+    int pad1;
+    int pad2;
+};
+
 struct ExposurePush {
     float dt;            // s since the last frame
     float fixed_ev100;   // 0: automatic
