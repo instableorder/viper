@@ -174,6 +174,15 @@ struct StressInfo {
     bool indirect_count = false;
 };
 
+// The cloud layer of a run (viper --clouds): the knobs the cost depends on, so a row of the
+// scale x steps grid and of each quality setting says which it is.
+struct CloudsInfo {
+    std::string quality;  // "crude" or "target"
+    double march_scale = 0.0;
+    std::uint32_t steps = 0;  // in use (the quality's own if none was asked for)
+    double coverage = 0.0;
+};
+
 // Everything a row states besides the samples.
 struct RunInfo {
     std::string commit;
@@ -201,6 +210,7 @@ struct RunInfo {
     TerrainCounts terrain;
     std::optional<VrInfo> vr;
     std::optional<StressInfo> stress;  // only with --stress
+    std::optional<CloudsInfo> clouds;  // only with --clouds
 };
 
 // One line of JSON (no trailing newline); the results file is generated from

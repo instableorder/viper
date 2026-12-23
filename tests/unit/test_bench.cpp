@@ -285,6 +285,23 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
                    "\"late_frames\":2,\"missed_periods\":3}"));
 }
 
+VIPER_TEST("bench: a clouds run's row states the quality, the march scale, the steps and coverage") {
+    FrameSamples s;
+    const std::array<PassSample, 2> passes{PassSample{"clouds march", 0.4, 0, 1, 0},
+                                           PassSample{"clouds upsample", 0.1, 0, 1, 0}};
+    s.add_frame(passes);
+    RunInfo info;
+    CHECK(!contains(format_row(info, s), "\"clouds\":"));
+    info.clouds = CloudsInfo{"target", 0.5, 64, 0.5};
+    const std::string row = format_row(info, s);
+    CHECK(contains(row, "\"clouds\":{\"quality\":\"target\",\"march_scale\":0.5000,\"steps\":64,"
+                        "\"coverage\":0.5000}"));
+    // The pass names are the ones the graph reports: the clouds passes are in the row.
+    CHECK(contains(row, "\"name\":\"clouds march\""));
+    CHECK(contains(row, "\"name\":\"clouds upsample\""));
+    CHECK(row.back() == '}' && row.find('\n') == std::string::npos);
+}
+
 VIPER_TEST(
     "bench: a stress run's row states the scene, its density, the knob and what the cull kept") {
     FrameSamples s;

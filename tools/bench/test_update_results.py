@@ -76,6 +76,15 @@ class UpdateResults(unittest.TestCase):
         out = ur.merge(README, [row(), row(stress=stress), row(stress={**stress, "tree_distance_m": 2000.0})])
         self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 3)
 
+    def test_clouds_row_states_its_knobs_and_each_setting_is_its_own_line(self):
+        clouds = {"quality": "crude", "march_scale": 0.5, "steps": 24, "coverage": 0.5}
+        line = ur.table_line(row(clouds=clouds))
+        self.assertIn("flat, clouds crude (scale 0.5, 24 steps, coverage 0.5)", line)
+        self.assertNotIn("clouds", ur.table_line(row()))
+        out = ur.merge(README, [row(), row(clouds=clouds), row(clouds={**clouds, "steps": 48}),
+                                row(clouds={**clouds, "quality": "target", "steps": 64})])
+        self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 4)
+
     def test_markers_are_required(self):
         with self.assertRaises(ValueError):
             ur.merge("nothing", [row()])

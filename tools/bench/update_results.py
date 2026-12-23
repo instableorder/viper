@@ -40,6 +40,11 @@ def table_line(row: dict) -> str:
         # are part of its key (a baseline row of the same camera has neither).
         limit = f"trees to {stress['tree_distance_m']:g} m" if stress["tree_distance_m"] > 0 else "trees unlimited"
         mode += f", stress {stress['scene']} ({limit})"
+    clouds = row.get("clouds")
+    if clouds:
+        # Quality, march scale and steps are what the cost depends on: part of the key.
+        mode += (f", clouds {clouds['quality']} (scale {clouds['march_scale']:g}, "
+                 f"{clouds['steps']} steps, coverage {clouds['coverage']:g})")
     camera = row["camera"]["name"] + ("" if row["camera"]["confirmed"] else " (unconfirmed)")
     resolution = f"{res['width']}x{res['height']}"
     if res["views"] > 1:
