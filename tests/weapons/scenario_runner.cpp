@@ -167,6 +167,7 @@
 #include "scenario_seeds.hpp"
 #include "trace_engine.hpp"
 
+#include <viper/avionics/radar.hpp>
 #include <viper/core/dmath.hpp>
 #include <viper/core/log.hpp>
 #include <viper/flight/acmi.hpp>
@@ -210,6 +211,7 @@
 namespace {
 
 namespace sim = viper::sim;
+namespace av = viper::avionics;
 namespace session = viper::session;
 namespace tg = viper::targets;
 namespace wp = viper::weapons;
@@ -225,6 +227,9 @@ namespace tr = viper::trace;
 // not run forever. 400 s covers every shipped weapon's max_flight_time with
 // room; a scenario that hits it is reported, not hidden.
 constexpr sim::Tick kTickCap = static_cast<sim::Tick>(400) * sim::kBaseRateHz;
+
+// Rad per degree (the codebase's fixed literal, as in radar.cpp).
+constexpr double kRadToDeg = 57.29577951308232;
 
 // The ACMI sample cadence (W08 P3c): every kBaseRateHz/kRateHz base ticks —
 // 10 Hz, the writer's kRateHz and the cadence the viper app samples at (its
@@ -1497,6 +1502,44 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         }
     }
 
+    // The FCR (P8): a shot whose weapon carries an active radar seeker needs
+    // the launcher's real radar to hold a lock — the midcourse fix rides the
+    // radar's designation (weapons/support.cpp) and the seeker stays dark
+    // until the support gate opens. The jet's pose comes from its
+    // world::Kinematics (the flight system publishes it every tick) and the
+    // radar reads the platform from the ECS (avionics/radar.cpp), so the jet
+    // does not have to be in the runner's vehicles roster; the targets stay
+    // roster-sourced.
+    std::vector<bool> radar_shot(sc.shots.size(), false);
+    bool any_radar_shot = false;
+    std::size_t radar_shot_index = 0;
+    for (std::size_t i = 0; i < sc.shots.size(); ++i) {
+        if (session.library[shot_types[i]].seeker.kind == wp::SeekerKind::RadarActive) {
+            radar_shot[i] = true;
+            if (!any_radar_shot) {
+                radar_shot_index = i;
+            }
+            any_radar_shot = true;
+        }
+    }
+    // Only a jet carries the FCR (a drone shooter has no radar to drive).
+    const bool need_radar = any_radar_shot && sc.shooter.kind == ShooterKind::Jet;
+
+    // The jet's radar, when a shot needs it: created after the world and the
+    // vehicles roster (it reads the targets from the roster) and declared
+    // here so it outlives the run loop; the destruction order then tears it
+    // down before the world — safe, its scan lambda only runs inside
+    // world.step() in the loop below. Power on: Search, the scan starts.
+    std::unique_ptr<av::Radar> radar;
+    sim::Entity radar_e{};
+    if (need_radar) {
+        radar = std::make_unique<av::Radar>(world, vehicles);
+        radar_e = radar->install(world, shooter_id);
+        if (!world.submit({world.tick(), av::command::kRadar, av::radar_setting::kPower, 1.0})) {
+            throw SetupError{"the radar power-on command was refused"};
+        }
+    }
+
     // The run.
     std::vector<Track> tracks;
     std::vector<bool> fired(sc.shots.size(), false);
@@ -1560,6 +1603,26 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
     while (world.tick() < kTickCap) {
         const sim::Tick tick = world.tick();
         acmi_last_tick = tick;
+        // The FCR's TMS up (P8): while the radar is searching, point it at
+        // the target the radar shot rides — the cursor is the target's range
+        // and its bearing from the jet's nose, positive right (the convention
+        // Radar::geometry uses; the jet's pose from its Kinematics, the
+        // target's from its own). kDesignate is a no-op outside Search, so
+        // submitting every tick is safe; a lock lost in flight is re-made.
+        // The cursor rides the first radar shot's target: correct when all
+        // radar shots engage the same target (the common case); a scenario
+        // firing radar shots at different targets is not supported and would
+        // end honestly as "unfinished".
+        if (radar != nullptr && ecs.get<av::RadarState>(radar_e).mode == av::RadarMode::Search) {
+            const wd::Kinematics& jk = ecs.get<wd::Kinematics>(shooter);
+            const wd::Kinematics& tk =
+                ecs.get<wd::Kinematics>(target_ents[sc.shots[radar_shot_index].target]);
+            const av::Radar::Frame f = av::Radar::frame_of(jk.ecef, jk.velocity, jk.attitude);
+            const sim::Vec3 rel = tk.ecef - jk.ecef;
+            const double az_deg = dm::atan2(sim::dot(rel, f.y), sim::dot(rel, f.x)) * kRadToDeg;
+            world.submit({tick, av::command::kRadar, av::radar_setting::kDesignate,
+                          av::radar::pack_cursor(sim::norm(rel), az_deg)});
+        }
         // Fire the shots due this tick, in scenario order.
         for (std::size_t i = 0; i < sc.shots.size(); ++i) {
             if (fired[i]) {
@@ -1567,6 +1630,16 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
             }
             if (!sc.shots[i].by_edge) {
                 if (tick >= fire_ticks[i]) {
+                    // A radar-seeker shot is held until the launcher's radar
+                    // holds a lock (P8): fired into no lock it would ride no
+                    // support fix and its seeker would stay dark — a silent
+                    // miss. The scenario's t= is then the earliest, not the
+                    // exact, fire tick. (With no radar created — a drone
+                    // shooter — nothing is held.)
+                    if (radar != nullptr && radar_shot[i] &&
+                        ecs.get<av::RadarState>(radar_e).mode != av::RadarMode::Track) {
+                        continue;
+                    }
                     fire(i);
                 }
             } else {

@@ -186,7 +186,7 @@ endif()
 # outcome-summary golden and the wrong-expect verdict checks.
 add_executable(viper_wpn_scenario weapons/scenario_runner.cpp)
 target_link_libraries(viper_wpn_scenario PRIVATE viper::session viper::targets viper::terrain
-  viper::flight viper::weapons viper::world viper::sim)
+  viper::flight viper::avionics viper::weapons viper::world viper::sim)
 target_compile_definitions(viper_wpn_scenario PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
 viper_target(viper_wpn_scenario)
 file(GLOB _viper_scn_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/weapons/scenarios/*.scn)

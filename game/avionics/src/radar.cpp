@@ -197,13 +197,14 @@ sim::Entity Radar::install(sim::World& world, sim::SimId platform) {
 
 // --- geometry ----------------------------------------------------------------
 
-Radar::Frame Radar::frame_of(const sim::VehicleState& v) {
-    const sim::geo::Geodetic g = sim::geo::to_geodetic(v.ecef);
+Radar::Frame Radar::frame_of(const sim::Vec3& ecef, const sim::Vec3& velocity,
+                             const sim::Quat& attitude) {
+    const sim::geo::Geodetic g = sim::geo::to_geodetic(ecef);
     const sim::geo::NedFrame ned = sim::geo::ned_frame(g.latitude, g.longitude);
     Frame f;
-    f.origin = v.ecef;
-    f.velocity = v.velocity;
-    f.nose = sim::rotate(v.attitude, {1.0, 0.0, 0.0});
+    f.origin = ecef;
+    f.velocity = velocity;
+    f.nose = sim::rotate(attitude, {1.0, 0.0, 0.0});
     const double fn = sim::dot(f.nose, ned.north);
     const double fe = sim::dot(f.nose, ned.east);
     const double level = std::sqrt(fn * fn + fe * fe);
@@ -211,6 +212,10 @@ Radar::Frame Radar::frame_of(const sim::VehicleState& v) {
     f.z = ned.down;
     f.y = sim::cross(f.z, f.x);
     return f;
+}
+
+Radar::Frame Radar::frame_of(const sim::VehicleState& v) {
+    return frame_of(v.ecef, v.velocity, v.attitude);
 }
 
 Radar::Geometry Radar::geometry(const Frame& f, const sim::Vec3& ecef) {
@@ -344,18 +349,20 @@ void Radar::apply(sim::World& world, const sim::Command& c) {
 }
 
 // TMS up: start acquiring the search track nearest the cursor, if one is
-// within the gate.
+// within the gate. The platform is its own entity in the world: its frame
+// comes from the published world::Kinematics, not from the vehicles roster
+// (the same source Radar::scan reads, so a designate agrees with the scan).
 void Radar::designate(const sim::World& world, RadarState& s, double cursor) const {
-    const std::vector<sim::VehicleState> vehicles = vehicles_.states(world);
-    const auto own = std::find_if(vehicles.begin(), vehicles.end(),
-                                  [&](const sim::VehicleState& v) { return v.id == s.platform; });
-    if (own == vehicles.end()) {
-        return;
+    const sim::Ecs& ecs = world.ecs();
+    const sim::Entity plat = ecs.find(s.platform);
+    if (plat.is_null() || !ecs.has<world::Kinematics>(plat)) {
+        return;  // the platform is gone
     }
+    const world::Kinematics& kin = ecs.get<world::Kinematics>(plat);
     double cursor_range = 0.0;
     double cursor_az = 0.0;
     radar::unpack_cursor(cursor, cursor_range, cursor_az);
-    const Frame f = frame_of(*own);
+    const Frame f = frame_of(kin.ecef, kin.velocity, kin.attitude);
     const sim::Track* best = nullptr;
     double best_score = 2.0;  // inside the gate: at most 1 + 1
     const std::vector<sim::Track> tracks = sim::tracks_of(world, s.platform);
@@ -390,27 +397,34 @@ void Radar::designate(const sim::World& world, RadarState& s, double cursor) con
 
 void Radar::scan(sim::World& world) {
     VIPER_PROFILE_ZONE("radar.scan");
-    const std::vector<sim::Entity> radars = world.ecs().entities(sim::component_bit<RadarState>());
+    sim::Ecs& ecs = world.ecs();
+    const std::vector<sim::Entity> radars = ecs.entities(sim::component_bit<RadarState>());
     if (radars.empty()) {
         return;
     }
+    // The targets come from the vehicles roster; the platform is its own
+    // entity in the world, read from the world::Kinematics the flight
+    // publishes every tick — a scenario harness keeps the jet out of the
+    // roster it hands the radar, and the live app's jet publishes the same
+    // state the roster would collect. The scan runs before the tick's
+    // physics, so at worst the frame is one tick stale: irrelevant at radar
+    // ranges. No wall clock, no extra state (DR-02).
     const std::vector<sim::VehicleState> vehicles = vehicles_.states(world);
     for (const sim::Entity e : radars) {
-        const RadarState& s = world.ecs().get<RadarState>(e);
+        const RadarState& s = ecs.get<RadarState>(e);
         if (s.mode == RadarMode::Off) {
             continue;
         }
-        const auto own =
-            std::find_if(vehicles.begin(), vehicles.end(),
-                         [&](const sim::VehicleState& v) { return v.id == s.platform; });
-        if (own == vehicles.end()) {
+        const sim::Entity plat = ecs.find(s.platform);
+        if (plat.is_null() || !ecs.has<world::Kinematics>(plat)) {
             continue;  // the platform is gone
         }
-        const Frame f = frame_of(*own);
+        const world::Kinematics& kin = ecs.get<world::Kinematics>(plat);
+        const Frame f = frame_of(kin.ecef, kin.velocity, kin.attitude);
         if (s.mode == RadarMode::Search) {
             search(world, e, f, vehicles);
         } else {
-            track(world, e, f, own->attitude, vehicles);
+            track(world, e, f, kin.attitude, vehicles);
         }
     }
 }

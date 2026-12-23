@@ -263,6 +263,11 @@ public:
         sim::Vec3 x{}, y{}, z{};
     };
     [[nodiscard]] static Frame frame_of(const sim::VehicleState& v);
+    // The same frame from the platform's published state (world::Kinematics):
+    // the scan reads the platform from the world ECS, not from the vehicles
+    // roster, so a world that keeps the jet out of the roster still scans.
+    [[nodiscard]] static Frame frame_of(const sim::Vec3& ecef, const sim::Vec3& velocity,
+                                        const sim::Quat& attitude);
 
 private:
     struct Geometry {

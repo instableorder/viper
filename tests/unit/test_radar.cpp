@@ -65,8 +65,18 @@ public:
     explicit GliderType(sim::World& world) { world.ecs().register_component<Glider>(); }
     [[nodiscard]] std::string_view name() const noexcept override { return "glider"; }
     void step(sim::World& world) override {
-        world.ecs().each<Glider>(
-            [](sim::Entity, Glider& g) { g.ecef += g.velocity * sim::kTickSeconds; });
+        world.ecs().each<Glider>([&world](sim::Entity e, Glider& g) {
+            g.ecef += g.velocity * sim::kTickSeconds;
+            // The radar sources its platform from the ECS (world::Kinematics,
+            // published like the flight system does): mirror the glide state
+            // into it whenever the entity carries one.
+            if (world.ecs().has<world::Kinematics>(e)) {
+                world::Kinematics& k = world.ecs().get<world::Kinematics>(e);
+                k.ecef = g.ecef;
+                k.velocity = g.velocity;
+                k.attitude = g.attitude;
+            }
+        });
     }
     void collect(const sim::World& world, std::vector<sim::VehicleState>& out) const override {
         const sim::Ecs& ecs = world.ecs();
@@ -135,6 +145,18 @@ Glider make_glider(const Place& p) {
     return {pos, x * p.speed, from_axes(x, y, z), p.kind};
 }
 
+// A glider entity carrying the shared world::Kinematics the radar reads its
+// platform from (radar.cpp sources the platform from the ECS, not the roster).
+sim::Entity add_glider(sim::World& world, const Glider& g) {
+    const sim::Entity e = world.ecs().create<Glider, world::Kinematics>();
+    world.ecs().get<Glider>(e) = g;
+    world::Kinematics& k = world.ecs().get<world::Kinematics>(e);
+    k.ecef = g.ecef;
+    k.velocity = g.velocity;
+    k.attitude = g.attitude;
+    return e;
+}
+
 struct RadarWorld {
     std::unique_ptr<sim::World> world;
     std::unique_ptr<sim::Vehicles> vehicles;
@@ -143,15 +165,14 @@ struct RadarWorld {
 
     explicit RadarWorld(std::uint64_t seed = 7) {
         world = std::make_unique<sim::World>(seed);
+        world->ecs().register_component<world::Kinematics>();
         vehicles = std::make_unique<sim::Vehicles>(*world);
         gliders = &vehicles->add(std::make_unique<GliderType>(*world));
         radar = std::make_unique<av::Radar>(*world, *vehicles);
     }
 
     sim::SimId add(const Place& p) {
-        const sim::Entity e = world->ecs().create<Glider>();
-        world->ecs().get<Glider>(e) = make_glider(p);
-        return world->ecs().sim_id(e);
+        return world->ecs().sim_id(add_glider(*world, make_glider(p)));
     }
 
     void set(std::uint32_t setting, double value) {
@@ -242,8 +263,7 @@ VIPER_TEST("radar: a +-60 deg, 4-bar frame takes 8 s and the scan stays level in
         const double s = dm::sin(bank * kDeg);
         g.attitude = from_axes(x, y * c + z * s, z * c - y * s);
         g.velocity = {};
-        const sim::Entity je = b.world->ecs().create<Glider>();
-        b.world->ecs().get<Glider>(je) = g;
+        const sim::Entity je = add_glider(*b.world, g);
         const sim::SimId j = b.world->ecs().sim_id(je);
         (void)b.add({.north = 8.0 * kNm, .alt = 6000.0, .heading = 180.0});
         (void)b.radar->install(*b.world, j);
