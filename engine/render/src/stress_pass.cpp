@@ -13,6 +13,8 @@ namespace viper::render {
 
 namespace {
 
+static_assert(VIPER_STRESS_MAX_EYES == stress::kMaxEyes &&
+              VIPER_STRESS_PLANES == stress::kPlanesPerEye);
 constexpr std::uint32_t kSlots = VIPER_STRESS_INSTANCED_SLOTS;
 constexpr VkDeviceSize kCommandBytes = sizeof(VkDrawIndexedIndirectCommand);
 static_assert(kCommandBytes == 20);

@@ -235,7 +235,7 @@ struct ModelPush {
 // draws. Instances and the cull parameters are in the scene frame (the anchor's
 // tangent plane: x east, y north, z up, metres); the draw's push constants carry
 // the scene's rotation to ECEF and its offset from the view's reference eye.
-#define VIPER_STRESS_PLANES 6          // per eye: left, right, up, down, near, always inside
+#define VIPER_STRESS_PLANES 6  // per eye: left, right, up, down, near, always inside
 #define VIPER_STRESS_MAX_EYES 2
 #define VIPER_STRESS_INSTANCED_SLOTS 8  // instanced meshes (one indirect draw each)
 
@@ -260,7 +260,7 @@ struct StressMesh {  // set 1 binding 1 (std430)
     int pad2;
 };
 
-struct StressCull {  // set 1 binding 2 (std430), one per frame in flight
+struct StressCull {                 // set 1 binding 2 (std430), one per frame in flight
     VIPER_ARRAY(vec4, planes, 12);  // eye e, plane k at 6 e + k: xyz inward unit normal, w offset
     vec4 eye;                       // xyz the middle of the eyes (scene frame)
     vec4 limits;  // x distance limit of unique meshes, y of instanced ones (m, 0: none), z the

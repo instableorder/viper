@@ -61,7 +61,7 @@ struct Anchor {
     friend bool operator==(const Anchor&, const Anchor&) = default;
 };
 
-enum class RibbonKind : std::uint32_t { Road = 0, Waterway = 1 };
+enum class RibbonKind : std::uint8_t { Road = 0, Waterway = 1 };
 
 struct Building {
     float east = 0.0F;

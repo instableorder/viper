@@ -227,7 +227,8 @@ VIPER_TEST(
     check_extrusion(ccw, -3.0F, 30.0F);
     check_extrusion({ccw.rbegin(), ccw.rend()}, -3.0F, 30.0F);
     const MeshData m = extrude_footprint(ccw, 0.0F, 10.0F);
-    CHECK(m.indices.size() == 3 * (8 + 2));  // four walls of two triangles, a roof of two
+    CHECK(m.indices.size() ==
+          std::size_t{3} * (8 + 2));  // four walls of two triangles, a roof of two
     // A ring that repeats its first point is the same ring.
     std::vector<float2> closed = ccw;
     closed.push_back(ccw[0]);
@@ -270,7 +271,7 @@ VIPER_TEST("stress mesh: rings that are not footprints give no mesh") {
 VIPER_TEST("stress mesh: a ribbon faces up, covers length x width, and mitres a corner") {
     const std::vector<float3> straight{{0, 0, 5}, {50, 0, 5}, {100, 0, 5}};
     const MeshData m = ribbon_strip(straight, 10.0F);
-    CHECK(m.indices.size() == 3 * 4);
+    CHECK(m.indices.size() == std::size_t{3} * 4);
     double total = 0.0;
     bool up = true;
     for (std::size_t t = 0; t < m.indices.size() / 3; ++t) {
@@ -299,7 +300,7 @@ VIPER_TEST("stress mesh: a ribbon faces up, covers length x width, and mitres a 
 
 VIPER_TEST("stress mesh: the tree crown is a closed convex shape, one metre tall") {
     const MeshData m = tree_crown();
-    CHECK(m.indices.size() == 3 * 24);
+    CHECK(m.indices.size() == std::size_t{3} * 24);
     const Sphere s = bounding_sphere(m);
     CHECK(near(s.centre.x, 0.0, 1e-5) && near(s.centre.y, 0.0, 1e-5) && near(s.centre.z, 0.5));
     float zmin = 1e9F;
