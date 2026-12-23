@@ -118,8 +118,9 @@ struct RenderSettings {
     double stress_tree_distance_m = 5000.0;
     double stress_fade_fraction = 0.2;
     // The cloud layer (Renderer::add_clouds): the march image's size relative to the scene
-    // target (0.1..1), the march steps (0: the quality's own), coverage (0 clear .. 1 overcast)
-    // and the quality setting.
+    // target (0.1..1; in a view with several cameras a resolution by angle,
+    // clouds::march_extent_by_angle), the march steps (0: the quality's own), coverage (0 clear ..
+    // 1 overcast) and the quality setting.
     double clouds_march_scale = 0.5;
     std::uint32_t clouds_steps = 0;
     double clouds_coverage = 0.5;

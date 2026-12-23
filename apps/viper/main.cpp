@@ -79,12 +79,12 @@
 //                          last fifth of it (default 5000; 0: no limit, the worst case)
 //     --stress-verify      compare the GPU cull's counts with a CPU cull every frame; exit 8
 //                          if they differ (or were never compared)
-//   Clouds (visual-fidelity slice, flat screen):
+//   Clouds (visual-fidelity slice):
 //     --clouds             draw one hand-set cloud layer (2,000 m base, 1,500 m thick, a shell
 //                          around the ellipsoid, over the whole scene). Off by default; with
 //                          it off nothing changes. Exit 5 if the noise volume cannot be made.
-//                          Not drawn in a headset yet.
-//     --clouds-scale F     march resolution relative to the scene target (0.1..1, default 0.5)
+//     --clouds-scale F     march resolution relative to the scene target (0.25..1, default 0.5);
+//                          in a headset by angle: as fine as that scale on a 1080p screen
 //     --clouds-steps N     march steps (4..256; default 24 crude, 64 target)
 //     --clouds-quality Q   crude (default) or target: detail erosion, a multiple-scattering
 //                          approximation and more steps
@@ -1388,19 +1388,11 @@ int main(int argc, char** argv) {
             VIPER_LOG_ERROR("render", "clouds: cannot set up the cloud layer");
             return 5;
         }
-        // In a headset the clouds draw in no view yet (PR 3), so a VR row must
-        // not claim a clouds setting: leave it empty and say why.
-        if (xr_session) {
-            VIPER_LOG_WARN("render",
-                           "clouds: --clouds draws nothing in a headset yet; the bench row "
-                           "records no clouds setting");
-        } else {
-            clouds_info = viper::bench::CloudsInfo{
-                o.clouds_quality == viper::render::clouds::Quality::Target ? "target" : "crude",
-                o.clouds_scale,
-                viper::render::clouds::effective_steps(o.clouds_quality, o.clouds_steps),
-                o.clouds_coverage};
-        }
+        clouds_info = viper::bench::CloudsInfo{
+            o.clouds_quality == viper::render::clouds::Quality::Target ? "target" : "crude",
+            o.clouds_scale,
+            viper::render::clouds::effective_steps(o.clouds_quality, o.clouds_steps),
+            o.clouds_coverage};
     }
 
     std::optional<viper::app::BenchRun> bench;

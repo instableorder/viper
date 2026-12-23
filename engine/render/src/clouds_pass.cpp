@@ -240,8 +240,16 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     if (march_pipe == VK_NULL_HANDLE || upsample_pipe == VK_NULL_HANDLE) {
         return;
     }
-    const clouds::Extent2 size =
-        clouds::march_extent({t.extent.width, t.extent.height}, settings_.clouds_march_scale);
+    const clouds::Extent2 target{t.extent.width, t.extent.height};
+    clouds::Extent2 size = clouds::march_extent(target, settings_.clouds_march_scale);
+    if (t.format.views > 1) {
+        std::array<Fov, kMaxViews> fovs{};
+        for (std::size_t i = 0; i < rc.cameras.size(); ++i) {
+            fovs[i] = rc.cameras[i].fov;
+        }
+        size = clouds::march_extent_by_angle(target, std::span{fovs}.first(rc.cameras.size()),
+                                             settings_.clouds_march_scale);
+    }
     ViewImages* v = images_for(rc.name, t, {size.width, size.height});
     if (v == nullptr) {
         return;

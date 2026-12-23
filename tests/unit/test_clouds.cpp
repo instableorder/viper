@@ -263,3 +263,21 @@ VIPER_TEST("clouds: the march image is the target scaled, never empty") {
     CHECK((march_extent({1920, 1080}, 4.0) == Extent2{1920, 1080}));
     CHECK((march_extent({3, 3}, 0.05) == Extent2{1, 1}));
 }
+
+VIPER_TEST("clouds: in a headset the march is sized by angle, not by the eye image") {
+    // A square eye of 100 degrees: 2 tan 50 of tangent across.
+    const std::array<render::Fov, 2> eyes{render::Fov{1.19, 1.19, 1.19, 1.19},
+                                          render::Fov{1.19, 1.19, 1.19, 1.19}};
+    // 2.38 / (2 * 1.069167e-3) = 1113 march pixels at scale 0.5, whatever the eye image is.
+    CHECK((march_extent_by_angle({2560, 2560}, eyes, 0.5) == Extent2{1113, 1113}));
+    CHECK((march_extent_by_angle({3600, 3600}, eyes, 0.5) == Extent2{1113, 1113}));
+    CHECK((march_extent_by_angle({3600, 3600}, eyes, 1.0) == Extent2{2226, 2226}));
+    // Never finer than the eye image, never coarser than a quarter of it.
+    CHECK((march_extent_by_angle({800, 800}, eyes, 0.5) == Extent2{800, 800}));
+    CHECK((march_extent_by_angle({8000, 8000}, eyes, 0.5) == Extent2{2000, 2000}));
+    // The finest axis of any eye sets the one image; the target's shape is kept.
+    const std::array<render::Fov, 2> uneven{render::Fov{1.0, 1.0, 1.0, 1.0},
+                                            render::Fov{1.0, 1.4, 1.0, 1.0}};
+    const Extent2 e = march_extent_by_angle({2400, 2400}, uneven, 0.5);
+    CHECK((e == Extent2{1122, 1122}));
+}

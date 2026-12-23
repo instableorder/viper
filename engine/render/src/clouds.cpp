@@ -267,4 +267,14 @@ Extent2 march_extent(Extent2 target, double scale) noexcept {
     return {scaled(target.width), scaled(target.height)};
 }
 
+Extent2 march_extent_by_angle(Extent2 target, std::span<const Fov> eyes, double scale) noexcept {
+    double of_target = 0.0;
+    for (const Fov& f : eyes) {
+        of_target = std::max(
+            {of_target, (f.left + f.right) / target.width, (f.up + f.down) / target.height});
+    }
+    of_target *= scale / kReferencePixelTan;
+    return march_extent(target, std::clamp(of_target, 0.25, 1.0));
+}
+
 }  // namespace viper::render::clouds

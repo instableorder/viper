@@ -105,7 +105,9 @@ terrain around Las Vegas on purpose. The noise is a 64^3 volume baked at startup
 (`clouds.hpp`, `bake_noise`): Perlin-Worley for the body, three Worley channels for erosion; it tiles
 every 12 km and is read through the eye's position in tiles (reduced in integer metres, so float is
 enough) so the clouds stay where they are as the eye moves. `clouds march` is a
-fullscreen fragment pass in the multiview path at `clouds_march_scale` of the target, with
+fullscreen fragment pass in the multiview path at `clouds_march_scale` of the target (in a view
+with several cameras, by angle: as fine as that scale on a 1080p, 60 degree screen, about 9 march
+pixels per degree at 0.5, `march_extent_by_angle`), with
 `clouds_steps` steps spaced quadratically along the ray from the shell's entry to the resolved depth,
 the sun's light by a few samples toward it, the sky irradiance as ambient and the haze volume
 applied at the cloud's mean distance. A fixed dither (a hash of the world's metre cell, `dither_at`,

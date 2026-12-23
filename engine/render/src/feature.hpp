@@ -59,7 +59,8 @@ struct ViewContext {
 struct ResolvedContext {
     RenderGraph& graph;
     std::string_view name;
-    VkDescriptorSet frame_set;  // this view's frame set (its cameras)
+    VkDescriptorSet frame_set;           // this view's frame set (its cameras)
+    std::span<const SceneView> cameras;  // one per layer of the target
     ViewTarget& target;
     std::uint32_t slot;
 };

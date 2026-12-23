@@ -12,10 +12,12 @@
 // to metres over the theatre.
 #pragma once
 
+#include <viper/render/math.hpp>
 #include <viper/sim/vec.hpp>
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace viper::render::clouds {
@@ -120,5 +122,17 @@ struct Extent2 {
     friend bool operator==(const Extent2&, const Extent2&) = default;
 };
 [[nodiscard]] Extent2 march_extent(Extent2 target, double scale) noexcept;
+
+// In a view with several cameras (a headset) the march scale is a resolution by angle,
+// not a fraction of the eye image, which is finer than the flat screen needs: a march
+// pixel covers what it covers at the same scale on a 1080p screen with a 60 degree
+// vertical field of view (about 9 per degree at 0.5). This is that screen's pixel
+// (tangent units, 2 tan 30 / 1080).
+inline constexpr double kReferencePixelTan = 1.069167e-3;
+// March image size for eyes of these fields of view (one image holds them all, so the
+// finest axis of any eye sets it). Kept between a quarter of the target (below that the
+// depth footprint scan misses pixels) and the target's own size.
+[[nodiscard]] Extent2 march_extent_by_angle(Extent2 target, std::span<const Fov> eyes,
+                                            double scale) noexcept;
 
 }  // namespace viper::render::clouds

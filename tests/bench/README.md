@@ -123,7 +123,7 @@ contributors". The stress passes are `stress clear`, `stress cull` and `stress r
 draws are in the `scene` pass: a stress cost is the difference of the `scene` and total times
 against the baseline row, plus the three passes. The city number is recorded, not gated.
 
-The cloud layer (`viper --clouds`, flat screen) is measured with the same cameras by hand, one run per
+The cloud layer (`viper --clouds`) is measured with the same cameras by hand, one run per
 setting of the grid (`--clouds-scale` x `--clouds-steps`, with `--clouds-quality crude` and `target`),
 for example:
 
@@ -137,6 +137,11 @@ A clouds row's **Mode** says the quality, march scale, steps and coverage
 (`flat, clouds crude (scale 0.5, 24 steps, coverage 0.5)`), so each setting is its own line and none
 replaces the baseline. The cost is the `clouds march` and `clouds upsample` passes. The bar is
 0.67 ms on the 5090 at one-eye-equivalent resolution; it is recorded, not gated.
+
+In the headset, add `--vr --bench-hz 75` (then `90`) to the same command; `check.sh bench-vr`
+does not switch the clouds on. There the march scale is a resolution by angle, not a fraction of
+the eye image: a march pixel covers what it covers at that scale on a 1080p, 60 degree screen. The
+passes' times cover both eyes.
 
 ## Results
 

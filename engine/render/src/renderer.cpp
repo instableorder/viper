@@ -819,7 +819,8 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
             d.spec != nullptr ? std::string_view{d.spec->name} : "main";
         add_view_passes(v, d.features, view_name);
         {
-            ResolvedContext rc{*graph_, view_name, v.sets[frame_index_], v.target, frame_index_};
+            ResolvedContext rc{*graph_,   view_name, v.sets[frame_index_],
+                               d.cameras, v.target,  frame_index_};
             for (Feature* f : m.features) {
                 if ((d.features & f->bit()) != 0) {
                     f->add_resolved_passes(rc);
