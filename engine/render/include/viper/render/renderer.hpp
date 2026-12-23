@@ -56,6 +56,10 @@ struct RendererOptions {
     // Where compiled pipelines are kept between runs (empty: not kept).
     std::filesystem::path pipeline_cache_dir;
     TerrainOptions terrain;
+    // In VR the window only mirrors the left eye; false skips acquiring a
+    // window image (and the mirror) entirely, so nothing in the headset
+    // frame waits on the window. Ignored on the flat screen.
+    bool mirror = true;
 };
 
 // What the window shows: the picture, or a debug view of the scene target

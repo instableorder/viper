@@ -50,6 +50,8 @@
 //     --mirror             a rear-view mirror window (a second view; console:
 //                          render mirror on|off); with --screenshot also
 //                          writes FILE's name with -mirror added
+//     --no-mirror          VR only: do not acquire a window image (the eyes
+//                          then wait on nothing outside themselves)
 //     --exposure EV100     fixed exposure value (default: automatic exposure)
 //     --debug-view NAME    depth, velocity or luminance in false colour (default: final)
 //     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
@@ -249,6 +251,7 @@ struct Options {
     viper::render::DebugView debug_view = viper::render::DebugView::Final;
     bool paused = false;
     bool mirror = false;
+    bool no_mirror = false;  // VR only: no window image, no left-eye mirror
     std::uint32_t terrain_slots = 2048;
     double terrain_lod_pixels = 3.0;
     std::string terrain_materials;
@@ -402,6 +405,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             }
         } else if (a == "--mirror") {
             o.mirror = true;
+        } else if (a == "--no-mirror") {
+            o.no_mirror = true;
         } else if (a == "--look") {
             const auto v = parse_list<2>(value());
             ok = v.has_value() && std::abs((*v)[0]) <= 170.0 && (*v)[1] >= -60.0 && (*v)[1] <= 89.0;
@@ -930,6 +935,7 @@ int main(int argc, char** argv) {
     }
     render::RendererOptions ropt;
     ropt.theatre = theatre_dir;
+    ropt.mirror = !o.no_mirror;
     ropt.pipeline_cache_dir = platform::cache_dir() / "pipelines";
     ropt.terrain.slots = o.terrain_slots;
     ropt.terrain.lod_pixels = o.terrain_lod_pixels;
@@ -1806,7 +1812,8 @@ int main(int argc, char** argv) {
             if (vr_draw && xr_frame->display_monotonic_ns != 0) {
                 const double lead_ns =
                     display_lead.update(static_cast<double>(xr_frame->display_monotonic_ns) -
-                                        static_cast<double>(now_ns));
+                                            static_cast<double>(now_ns),
+                                        static_cast<double>(xr_frame->period_ns));
                 if (vr_samples++ % 1000 == 0) {
                     VIPER_LOG_INFO("xr", "display {:.2f} ms ahead (smoothed) at frame {}",
                                    lead_ns * 1e-6, frames);

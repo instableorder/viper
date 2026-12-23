@@ -477,8 +477,10 @@ bool Renderer::begin_frame(bool headset) {
 
     // With the headset setting the pace, take a window image only if one is
     // free now (timeout 0): a 60 Hz window must not hold back a 90 Hz headset.
+    // With the mirror off there is no window image at all: the submit then
+    // waits on nothing outside the eyes.
     window_image_ = false;
-    if (window && swapchain_.handle() != VK_NULL_HANDLE) {
+    if (window && swapchain_.handle() != VK_NULL_HANDLE && !(headset && !options_.mirror)) {
         const VkResult acquired =
             vkAcquireNextImageKHR(d, swapchain_.handle(), headset ? 0 : UINT64_MAX,
                                   f.image_acquired, VK_NULL_HANDLE, &image_index_);
