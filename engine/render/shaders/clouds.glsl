@@ -123,8 +123,12 @@ float cloud_density(vec3 rel, float h) {
     // Coverage varies over tens of kilometres: the lumps channel read at a fraction of the frequency.
     float weather = textureLod(noise_volume, q * 0.125 + 0.31, 0.0).g;
     float cover = clamp(pc.layer.z + (weather - 0.4) * 1.5, 0.0, 1.0);
-    float shape = textureLod(noise_volume, q, 0.0).r;
     float profile = smoothstep(0.0, 0.12, hf) * smoothstep(1.0, 0.55, hf);
+    // shape <= 1, so here the density below is 0 whatever it is: spare the fetch.
+    if ((1.0 - cover) * 0.85 >= profile) {
+        return 0.0;
+    }
+    float shape = textureLod(noise_volume, q, 0.0).r;
     float d = clamp((shape * profile - (1.0 - cover) * 0.85) * 2.5, 0.0, 1.0);
 #ifdef CLOUDS_TARGET
     // Erosion: wisps and billows eat the edges, more where the cloud is thin.

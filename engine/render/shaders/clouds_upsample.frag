@@ -20,26 +20,41 @@ layout(location = 0) in vec2 in_ndc;
 layout(location = 0) out vec4 out_color;
 
 void main() {
-    ViewData v = frame.views[gl_ViewIndex];
     ivec2 pixel = ivec2(gl_FragCoord.xy);
-    float depth = texelFetch(scene_depth, ivec3(pixel, gl_ViewIndex), 0).r;
-    float distance_here = surface_distance(depth, ray_scale(v, in_ndc));
-
     ivec2 full = textureSize(scene_depth, 0).xy;
     ivec2 low = textureSize(march_image, 0).xy;
     vec2 at = (vec2(pixel) + 0.5) * vec2(low) / vec2(full) - 0.5;
     ivec2 i0 = ivec2(floor(at));
     vec2 f = at - vec2(i0);
 
+    // The four march pixels around this one: k is offset (k & 1, k >> 1).
+    vec4 march[4];
+    bool empty = true;
+    for (int k = 0; k < 4; ++k) {
+        ivec2 d = ivec2(k & 1, k >> 1);
+        march[k] = texelFetch(march_image, ivec3(clamp(i0 + d, ivec2(0), low - 1), gl_ViewIndex), 0);
+        empty = empty && march[k] == vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    if (empty) {
+        discard;  // no cloud in reach: the blend would leave the scene as it is
+    }
+
+    ViewData v = frame.views[gl_ViewIndex];
+    float depth = texelFetch(scene_depth, ivec3(pixel, gl_ViewIndex), 0).r;
+    float distance_here = surface_distance(depth, ray_scale(v, in_ndc));
+    // Gathered at the corner the four share (the sampler clamps at the edges,
+    // as above), reordered from the gather's order to k.
+    vec2 corner = vec2(i0 + 1) / vec2(low);
+    vec4 distances = textureGather(march_distance, vec3(corner, gl_ViewIndex), 0).wzxy;
+
     vec4 sum = vec4(0.0);
     float weights = 0.0;
     for (int k = 0; k < 4; ++k) {
         ivec2 d = ivec2(k & 1, k >> 1);
-        ivec3 p = ivec3(clamp(i0 + d, ivec2(0), low - 1), gl_ViewIndex);
         float bilinear = (d.x == 1 ? f.x : 1.0 - f.x) * (d.y == 1 ? f.y : 1.0 - f.y);
-        float apart = abs(texelFetch(march_distance, p, 0).r - distance_here);
+        float apart = abs(distances[k] - distance_here);
         float w = bilinear * (1e-3 + exp(-apart / (0.1 * distance_here + 5.0)));
-        sum += w * texelFetch(march_image, p, 0);
+        sum += w * march[k];
         weights += w;
     }
     vec4 m = sum / max(weights, 1e-9);
