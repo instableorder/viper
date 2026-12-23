@@ -121,6 +121,11 @@ public:
     }
     [[nodiscard]] bool texture_bc() const noexcept { return dev_.texture_bc(); }
     [[nodiscard]] bool bindless() const noexcept { return dev_.bindless(); }
+    [[nodiscard]] bool multi_draw_indirect() const noexcept { return dev_.multi_draw_indirect(); }
+    [[nodiscard]] bool draw_indirect_first_instance() const noexcept {
+        return dev_.draw_indirect_first_instance();
+    }
+    [[nodiscard]] bool draw_indirect_count() const noexcept { return dev_.draw_indirect_count(); }
     // Device-local bytes allocated through this object.
     [[nodiscard]] std::uint64_t allocated_bytes() const noexcept;
     [[nodiscard]] MemoryBudget memory_budget() const noexcept;
