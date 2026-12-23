@@ -30,7 +30,7 @@ layout(location = 2) flat out int out_material;
 
 void main() {
     bool instanced = pc.instanced != 0;
-    uint index = instanced ? visible[gl_InstanceIndex] : uint(gl_InstanceIndex);
+    uint index = instanced ? visible[pc.list_base + gl_InstanceIndex] : uint(gl_InstanceIndex);
     StressInstance s = instances[index];
     float scale = s.position.w;
     float limit = cull.limits.y;

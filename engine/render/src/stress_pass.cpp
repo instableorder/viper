@@ -112,6 +112,7 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
             }
             t.slot = static_cast<int>(instanced_slots_++);
             t.list_base = static_cast<int>(list_base);
+            instanced_list_base_.push_back(t.list_base);
             list_base += per_mesh[m];
         }
         vertex_base += static_cast<std::uint32_t>(meshes[m].data.vertices.size());
@@ -505,8 +506,11 @@ void StressPass::draw_scene(PassContext& pass, const ViewContext& view) const {
     }
     if (instanced_slots_ > 0) {
         push.instanced = 1;
-        vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
         for (std::uint32_t s = 0; s < instanced_slots_; ++s) {
+            // Each instanced mesh's kept instances live at its own section of the
+            // visible list; the draw reads from there, not from the list's start.
+            push.list_base = instanced_list_base_[s];
+            vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
             vkCmdDrawIndexedIndirect(cmd, commands_.buffer, s * kCommandBytes, 1,
                                      static_cast<std::uint32_t>(kCommandBytes));
             ++pass.draws;

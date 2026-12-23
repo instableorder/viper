@@ -276,7 +276,7 @@ struct StressPush {
     vec4 row1;
     vec4 row2;
     int instanced;  // 1: the instance comes from the visible list
-    int pad0;
+    int list_base;  // instanced draws: where this mesh's kept instances start in the visible list
     int pad1;
     int pad2;
 };
