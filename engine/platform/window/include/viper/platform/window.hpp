@@ -95,6 +95,9 @@ public:
     [[nodiscard]] VkQueue queue() const noexcept { return queue_; }
     [[nodiscard]] std::uint32_t queue_family() const noexcept { return queue_family_; }
     [[nodiscard]] const std::string& device_name() const noexcept { return device_name_; }
+    [[nodiscard]] std::uint32_t vendor_id() const noexcept { return vendor_id_; }
+    // As the driver reports it; the encoding is the vendor's (see the bench).
+    [[nodiscard]] std::uint32_t driver_version() const noexcept { return driver_version_; }
     [[nodiscard]] bool vsync() const noexcept { return vsync_; }
     [[nodiscard]] bool anisotropy() const noexcept { return anisotropy_; }
     // Per-attachment blend state and write masks (the velocity target).
@@ -128,6 +131,8 @@ private:
     VkQueue queue_ = VK_NULL_HANDLE;
     std::uint32_t queue_family_ = 0;
     std::string device_name_;
+    std::uint32_t vendor_id_ = 0;
+    std::uint32_t driver_version_ = 0;
     bool vsync_ = true;
     bool anisotropy_ = false;
     bool independent_blend_ = false;

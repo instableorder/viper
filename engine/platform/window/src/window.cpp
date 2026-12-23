@@ -324,6 +324,8 @@ bool VulkanDevice::pick_physical_device() {
     }
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(physical_, &props);
+    vendor_id_ = props.vendorID;
+    driver_version_ = props.driverVersion;
     VIPER_LOG_INFO("vk", "device: {} (API {}, driver {:#x})", device_name_,
                    version_text(props.apiVersion), props.driverVersion);
     return true;

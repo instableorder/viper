@@ -90,6 +90,7 @@ struct PassContext {
 struct PassStats {
     std::string name;
     double gpu_ms = 0.0;  // last measured (two frames behind), smoothed
+    double raw_ms = 0.0;  // the same measurement, unsmoothed (the bench samples this)
     std::uint32_t draws = 0;
     std::uint64_t triangles = 0;
     std::uint64_t dispatch_groups = 0;

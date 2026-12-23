@@ -273,6 +273,7 @@ void RenderGraph::begin(std::uint32_t slot) {
             ms = static_cast<double>(ts[2 * i + 1] - ts[2 * i]) *
                  static_cast<double>(gpu_.timestamp_period_ns()) * 1e-6;
         }
+        next[i].raw_ms = ms;
         // Smooth against the previous value of the same pass, if it existed.
         const auto prev = std::find_if(stats_.begin(), stats_.end(),
                                        [&](const PassStats& s) { return s.name == names[i]; });
