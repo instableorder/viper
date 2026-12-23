@@ -397,7 +397,7 @@ StressContent build_content(const SceneFile& scene, const HeightFn& ground,
             // Pieces of about ribbon_chunk_points points that share their end
             // points, each a mesh around its own middle.
             for (std::size_t first = 0; first + 1 < line.size();
-                 first += options.ribbon_chunk_points - 1) {
+                 first += std::max<std::size_t>(2, options.ribbon_chunk_points) - 1) {
                 const std::size_t last = std::min(first + options.ribbon_chunk_points, line.size());
                 const float3 origin = line[first + (last - first) / 2];
                 std::vector<float3> local;

@@ -387,6 +387,8 @@ void StressPass::extract(const Scene& scene, std::span<const CullView> cull, std
     stats_.tree_distance_m = static_cast<double>(limit);
 
     gpu::StressCull u{};
+    static_assert(sizeof(u.planes) == sizeof(params.planes),
+                  "the CPU and GPU cull plane arrays must match for the copy below");
     std::memcpy(u.planes.data(), params.planes.data(), sizeof(u.planes));
     u.eye = {params.eye.x, params.eye.y, params.eye.z, 0.0F};
     u.limits = {params.max_distance[0], params.max_distance[1], params.fade_fraction, 0.0F};
