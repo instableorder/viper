@@ -116,6 +116,29 @@ VIPER_TEST("hud: directions and angles round-trip") {
     CHECK(up.z < 0.0);  // body z is down
 }
 
+// Review 189 m3: the bearing/range math the HUD's target box and the FCR's
+// blip share lives in one pure helper. A target to the right gives bearing
+// +90, to the left -90 — a mirrored sign cannot slip through — the range is
+// the slant range in NM, and the attitude turns the body frame with the
+// jet.
+VIPER_TEST("hud: the target bearing is right positive") {
+    const sim::Quat identity{};
+    const hud::TargetBearingRange right =
+        hud::target_bearing_range({0.0, 0.0, 0.0}, identity, {0.0, 1852.0, 0.0});
+    CHECK(std::abs(hud::angles(right.body).az - 90.0) < 1e-9);
+    CHECK(std::abs(right.range_nm - 1.0) < 1e-9);
+    const hud::TargetBearingRange left =
+        hud::target_bearing_range({0.0, 0.0, 0.0}, identity, {0.0, -1852.0, 0.0});
+    CHECK(std::abs(hud::angles(left.body).az + 90.0) < 1e-9);
+    // The jet yawed 90 deg right (facing ECEF +y): the target that was on
+    // its right is now dead ahead — the attitude is applied, not ignored.
+    constexpr double kPi = 3.14159265358979323846;
+    const sim::Quat yaw90{std::cos(0.25 * kPi), 0.0, 0.0, std::sin(0.25 * kPi)};
+    const hud::TargetBearingRange ahead =
+        hud::target_bearing_range({0.0, 0.0, 0.0}, yaw90, {0.0, 1852.0, 0.0});
+    CHECK(std::abs(hud::angles(ahead.body).az) < 1e-9);
+}
+
 // W10b P4b: the seeker lock cue — a boxed LOCK, upper right, only while the
 // rail seeker holds a lock (the same JetView field the lock tone reads).
 VIPER_TEST("hud: the seeker lock cue appears only when the seeker is locked") {
@@ -167,15 +190,20 @@ VIPER_TEST("hud: the target picture appears only with a target, at the target's 
     for (std::size_t i = 0; i < lit.lines.size(); ++i) {
         CHECK(same_segment(again.lines[i], lit.lines[i]));
     }
-    // Everything the target adds sits around the target's angle (az 10, el
+    // Everything the target adds sits at the target's angle (az 10, el
     // 2): the box spans +-1 deg, the range text hangs below it, the basket
-    // is on the target. The readouts are the same either way.
+    // is on the target. A box drawn off the angle fails the per-segment
+    // window and the centroid of the added segments' azimuths (review 189:
+    // a 2-deg-off box must not pass). The readouts are the same either way.
     const std::vector<hud::Segment> added = added_segments(dark, lit);
     CHECK(!added.empty());
+    double az_sum = 0.0;
     for (const hud::Segment& s : added) {
-        CHECK(std::abs(s.a.az - 10.0) < 3.0 && std::abs(s.b.az - 10.0) < 3.0);
+        CHECK(std::abs(s.a.az - 10.0) < 1.5 && std::abs(s.b.az - 10.0) < 1.5);
         CHECK(s.a.el > -2.0 && s.a.el < 6.0 && s.b.el > -2.0 && s.b.el < 6.0);
+        az_sum += s.a.az + s.b.az;
     }
+    CHECK(std::abs(az_sum / (2.0 * static_cast<double>(added.size())) - 10.0) < 0.75);
     CHECK(lit.readouts.airspeed_kt == dark.readouts.airspeed_kt);
     CHECK(lit.readouts.altitude_ft == dark.readouts.altitude_ft);
     CHECK(lit.readouts.heading_deg == dark.readouts.heading_deg);

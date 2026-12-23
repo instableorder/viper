@@ -75,6 +75,13 @@ Point angles(const sim::Vec3& d) noexcept {
     return {std::atan2(d.y, d.x) * kDeg, std::atan2(-d.z, std::hypot(d.x, d.y)) * kDeg};
 }
 
+TargetBearingRange target_bearing_range(const sim::Vec3& ecef, const sim::Quat& attitude,
+                                        const sim::Vec3& target_ecef) noexcept {
+    const sim::Vec3 offset = target_ecef - ecef;
+    return {sim::rotate(sim::conjugate(attitude), offset),
+            sim::to_nautical_miles(sim::Length{sim::norm(offset)})};
+}
+
 Frame build(const Input& in, const Field& field) {
     Frame f;
     f.field = field;
@@ -281,12 +288,10 @@ Frame build(const Input& in, const Field& field) {
     // steer-onto cue, no lead-compute sight. The HUD is a front field: a
     // target behind the pilot paints nothing, and the range readout stays 0.
     if (in.has_target) {
-        const sim::Vec3 offset = in.target_ecef - in.ecef;
-        const sim::Vec3 target_body = sim::rotate(to_body, offset);
-        if (target_body.x > 0.0) {
-            const Point t = angles(target_body);
-            const double range_nm = sim::to_nautical_miles(sim::Length{sim::norm(offset)});
-            r.target_range_nm = static_cast<double>(std::lround(range_nm * 10.0)) / 10.0;
+        const TargetBearingRange tgt = target_bearing_range(in.ecef, in.attitude, in.target_ecef);
+        if (tgt.body.x > 0.0) {
+            const Point t = angles(tgt.body);
+            r.target_range_nm = static_cast<double>(std::lround(tgt.range_nm * 10.0)) / 10.0;
             constexpr double kBoxHalf = 1.0;   // deg, the target box's half size
             constexpr double kBasketR = 0.45;  // deg, the reticle basket's radius
             box(L, t.az - kBoxHalf, t.el - kBoxHalf, t.az + kBoxHalf, t.el + kBoxHalf);

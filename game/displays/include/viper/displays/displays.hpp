@@ -78,9 +78,11 @@ struct LabelPos {
 // --- FCR ---------------------------------------------------------------------
 
 // The radar picture of its track (row 19, crude-fight slice): the relative
-// bearing and slant range of the radar's Track, and whether it holds the
-// lock. No track: the page shows the search state; the caller falls back to
-// the placeholder while the radar is dark.
+// bearing and slant range of the radar's Track, and whether it holds one.
+// In this slice a Track is the lock — there is no separate lock flag — so
+// the mode label reads LOCK for a track (review 189). No track: the page
+// shows the search state; in game the radar is always on, and the STBY
+// placeholder belongs to the testbed, not to this page.
 struct FcrInput {
     bool has_track = false;
     double bearing_deg = 0.0;  // relative bearing to the target, 0 ahead, right +

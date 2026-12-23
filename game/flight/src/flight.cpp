@@ -161,6 +161,10 @@ JetView JetView::lerp(const JetView& a, const JetView& b, double t) {
     v.seeker_signal = mix(a.seeker_signal, b.seeker_signal);
     v.seeker_threshold = mix(a.seeker_threshold, b.seeker_threshold);
     if (a.has_target && b.has_target) {
+        // Both ticks hold a target: the position blends. The slice has one
+        // bandit, so a between-tick re-lock onto another contact cannot
+        // slide the box between two targets (review 189); snapping on a
+        // target-id change would need the id in JetView.
         v.target_ecef = a.target_ecef + (b.target_ecef - a.target_ecef) * t;
     }
     // The stores, the target flags and the death flag snap to the newer tick (b, copied above).

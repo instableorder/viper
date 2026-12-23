@@ -66,7 +66,9 @@ struct Readouts {
     double g = 0.0;       // 0.1
     double alpha = 0.0;   // deg, 0.1
     // The slant range to the tracked target, NM at 0.1; 0: no target
-    // picture (no target, or one behind the pilot, out of the HUD field).
+    // picture — no target, or one behind the pilot (body x <= 0). A target
+    // off to the side still reads its range: its symbols fall outside the
+    // field and the shader clips them, but the digits stay (review 189 m2).
     double target_range_nm = 0.0;
 };
 
@@ -92,6 +94,21 @@ struct Frame {
 // Unit direction in body axes (x forward, y right, z down) for HUD angles, and back.
 [[nodiscard]] sim::Vec3 direction(Point p) noexcept;
 [[nodiscard]] Point angles(const sim::Vec3& body_dir) noexcept;
+
+// The target picture's geometry, from the jet's pose to the target's ECEF
+// position: the target's direction in body axes (x forward, y right, z
+// down) and the slant range in NM. One computation for the HUD's target
+// box — drawn at angles() of the direction, gated on body x > 0, in front
+// of the pilot — and the FCR page's blip — placed by the bearing, atan2 of
+// body y and x — so the two pictures cannot disagree about where the target
+// is (review 189 m3). Pure: reads only its arguments.
+struct TargetBearingRange {
+    sim::Vec3 body{};       // jet -> target, body axes
+    double range_nm = 0.0;  // slant range
+};
+[[nodiscard]] TargetBearingRange target_bearing_range(const sim::Vec3& ecef,
+                                                      const sim::Quat& attitude,
+                                                      const sim::Vec3& target_ecef) noexcept;
 
 // Stroke text: appends the segments of `text` with its baseline-left corner
 // at `at` (anchor 0 left, 0.5 centre, 1 right), `height` degrees tall.

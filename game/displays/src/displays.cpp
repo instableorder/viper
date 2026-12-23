@@ -33,6 +33,17 @@ void osb_place(int n, int& side, int& place) noexcept {
     place = (side == 2 || side == 3) ? 4 - k : k;  // bottom and left count backwards
 }
 
+// The three formats on OSBs 14, 13 and 12 (the bottom row's middle), the
+// one shown selected — the format row the placeholder and the FCR page
+// share, in one place so the two cannot drift (review 189).
+void format_buttons(MfdPage& page, const std::array<std::string, 3>& formats, int selected) {
+    for (int i = 0; i < 3; ++i) {
+        Osb& b = page.osb[static_cast<std::size_t>(13 - i)];  // OSB 14, 13, 12
+        b.label = formats[static_cast<std::size_t>(i)];
+        b.selected = i == selected;
+    }
+}
+
 }  // namespace
 
 void Picture::text(double x, double y, std::string_view s, double h, double anchor, Colour c) {
@@ -92,11 +103,7 @@ Picture mfd(const MfdPage& page) {
 Picture mfd_placeholder(const std::array<std::string, 3>& formats, int selected,
                         std::string_view centre) {
     MfdPage page;
-    for (int i = 0; i < 3; ++i) {
-        Osb& b = page.osb[static_cast<std::size_t>(13 - i)];  // OSB 14, 13, 12
-        b.label = formats[static_cast<std::size_t>(i)];
-        b.selected = i == selected;
-    }
+    format_buttons(page, formats, selected);
     Picture p = mfd(page);
     p.text(0.5 * kMfdSize, 0.5 * kMfdSize + 4.0, centre, 8.0, 0.5);
     return p;
@@ -106,18 +113,19 @@ Picture fcr_page(const FcrInput& in) {
     // The format buttons as the placeholder's: FCR selected.
     MfdPage page;
     const std::array<std::string, 3> formats{"FCR", "TEST", "DTE"};
-    for (int i = 0; i < 3; ++i) {
-        Osb& b = page.osb[static_cast<std::size_t>(13 - i)];  // OSB 14, 13, 12
-        b.label = formats[static_cast<std::size_t>(i)];
-        b.selected = i == 0;
-    }
+    format_buttons(page, formats, 0);
     Picture p = mfd(page);
 
-    // The mode, upper left, and the raster's range scale, upper right.
+    // The mode, upper left: a Track is the lock in this slice — the input
+    // carries no separate lock flag (review 189) — so the label reads LOCK
+    // for a track and SEARCH without one. The raster's range scale, upper
+    // right.
     p.text(kEdge + 4.0, 17.0, in.has_track ? "LOCK" : "SEARCH", 4.0);
     p.text(kMfdSize - kEdge - 4.0, 17.0, std::format("{:.0f} NM", kFcrRangeScaleNm), 4.0, 1.0);
 
-    // The raster: a circle with cross-hairs.
+    // The raster: a circle with cross-hairs. A crude 360 deg PPI, not the
+    // F-16's +-60 deg B-scope — plausible enough for the slice, not a
+    // fidelity claim (review 189).
     const auto seg = [&p](double x0, double y0, double x1, double y1) {
         p.lines.push_back({x0, y0, x1, y1, kGreen});
     };
@@ -141,8 +149,11 @@ Picture fcr_page(const FcrInput& in) {
         const double bx = kFcrCentreX + r * std::sin(brg * kPi / 180.0);
         const double by = kFcrCentreY - r * std::cos(brg * kPi / 180.0);
         p.rect(bx - kBlipHalf, by - kBlipHalf, bx + kBlipHalf, by + kBlipHalf, kWhite);
-        // The track's bearing and range, under the raster.
-        p.text(kFcrCentreX, 90.0, std::format("BRG {:03.0f}  {:.1f} NM", brg, in.range_nm),
+        // The track's bearing and range, under the raster. The bearing is
+        // printed rounded to a degree, 359.6 wrapping to 000 as the HUD's
+        // heading readout does (review 189).
+        const int brg_deg = static_cast<int>(std::lround(brg)) % 360;
+        p.text(kFcrCentreX, 90.0, std::format("BRG {:03d}  {:.1f} NM", brg_deg, in.range_nm),
                kLabelHeight, 0.5);
     }
     return p;

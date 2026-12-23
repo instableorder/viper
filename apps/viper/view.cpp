@@ -16,7 +16,6 @@ namespace viper::app {
 namespace {
 
 constexpr double kD2R = 0.017453292519943295;
-constexpr double kR2D = 57.29577951308232;
 
 // Camera axes (right, down, forward) for a look direction given by yaw
 // (right +), pitch (up +) and roll about the line of sight, in a frame with
@@ -75,13 +74,16 @@ render::DisplayPicture picture(std::string name, const displays::Picture& p, VkE
 
 }  // namespace
 
-void build_displays(double utc_days, const flight::JetView& jet, render::Scene& scene) {
+void build_displays(double utc_days, const flight::JetView& jet, bool in_game,
+                    render::Scene& scene) {
     scene.displays.clear();
     if (!scene.cockpit) {
         return;
     }
-    // The left MFD: the FCR page with the radar's track when the FCR holds
-    // one, the placeholder while the radar is dark. The right MFD stays a
+    // The left MFD: in game, the FCR page — the radar's Track as a blip when
+    // it holds one, the search state while it scans (the slice's radar is
+    // always on in game, review 189 m1). The testbed (no game) keeps the
+    // placeholder until the real pages come. The right MFD stays a
     // placeholder until the real pages come. Symbol luminance, as the
     // renderer sees it: the exposure is metered on the sunlit scene (white
     // is about 10 times its average, tens of thousands of cd/m2 by day), so
@@ -90,17 +92,22 @@ void build_displays(double utc_days, const flight::JetView& jet, render::Scene& 
     // scales it while flying.
     constexpr float kMfdLuminance = 1200.0F;  // cd/m2
     constexpr float kDedLuminance = 800.0F;
-    displays::Picture mfd_l = displays::mfd_placeholder({"FCR", "TEST", "DTE"}, 0, "STBY");
-    if (jet.has_target) {
+    displays::Picture mfd_l;
+    if (in_game) {
         // The track as the FCR shows it: the relative bearing and the slant
-        // range, from the jet's pose to the Designation's point.
+        // range from the jet's pose to the Designation's point — the same
+        // computation the HUD's target picture uses (review 189 m3).
         displays::FcrInput fcr;
-        fcr.has_track = true;
-        const sim::Vec3 offset = jet.target_ecef - jet.ecef;
-        fcr.range_nm = sim::to_nautical_miles(sim::Length{sim::norm(offset)});
-        const sim::Vec3 body = sim::rotate(sim::conjugate(jet.attitude), offset);
-        fcr.bearing_deg = std::atan2(body.y, body.x) * kR2D;
+        fcr.has_track = jet.has_target;
+        if (jet.has_target) {
+            const hud::TargetBearingRange tgt =
+                hud::target_bearing_range(jet.ecef, jet.attitude, jet.target_ecef);
+            fcr.range_nm = tgt.range_nm;
+            fcr.bearing_deg = hud::angles(tgt.body).az;
+        }
         mfd_l = displays::fcr_page(fcr);
+    } else {
+        mfd_l = displays::mfd_placeholder({"FCR", "TEST", "DTE"}, 0, "STBY");
     }
     scene.displays.push_back(picture("mfd_l", mfd_l, {512, 512}, 1.6F, kMfdLuminance));
     scene.displays.push_back(picture("mfd_r",
