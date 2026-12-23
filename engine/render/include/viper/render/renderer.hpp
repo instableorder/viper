@@ -118,7 +118,7 @@ struct RenderSettings {
     double stress_tree_distance_m = 5000.0;
     double stress_fade_fraction = 0.2;
     // The cloud layer (Renderer::add_clouds): the march image's size relative to the scene
-    // target (0.1..1; in a view with several cameras a resolution by angle,
+    // target (0.25..1; in a view with several cameras a resolution by angle,
     // clouds::march_extent_by_angle), the march steps (0: the quality's own), coverage (0 clear ..
     // 1 overcast) and the quality setting.
     double clouds_march_scale = 0.5;
@@ -270,6 +270,9 @@ public:
     // The cloud layer (features::kClouds, the main view): bake and upload the noise volume.
     // False (logged) if the GPU cannot take it. Settings: RenderSettings::clouds_*.
     [[nodiscard]] bool add_clouds();
+    // The march image size of the last view whose cloud images were made (empty when
+    // no cloud layer was added).
+    [[nodiscard]] std::optional<VkExtent2D> clouds_march_extent() const noexcept;
 
     // Write the next frame (without the debug UI) to a PNG file once the GPU
     // has finished it.

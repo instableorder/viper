@@ -103,9 +103,10 @@ class UpdateResults(unittest.TestCase):
         self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 2)
 
     def test_clouds_row_states_its_knobs_and_each_setting_is_its_own_line(self):
-        clouds = {"quality": "crude", "march_scale": 0.5, "steps": 24, "coverage": 0.5}
+        clouds = {"quality": "crude", "march_scale": 0.5, "steps": 24, "coverage": 0.5,
+                  "march_width": 1280, "march_height": 720}
         line = ur.table_line(row(clouds=clouds))
-        self.assertIn("flat, clouds crude (scale 0.5, 24 steps, coverage 0.5)", line)
+        self.assertIn("flat, clouds crude (scale 0.5, 24 steps, coverage 0.5, march 1280x720)", line)
         self.assertNotIn("clouds", ur.table_line(row()))
         out = ur.merge(README, [row(), row(clouds=clouds), row(clouds={**clouds, "steps": 48}),
                                 row(clouds={**clouds, "quality": "target", "steps": 64})])

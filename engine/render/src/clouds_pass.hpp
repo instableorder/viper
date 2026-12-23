@@ -21,7 +21,8 @@
 // reads the march image and history and writes the image the upsample reads:
 // neither existing pass changes.
 //
-// Noise and dither are anchored to the ECEF axes through exact eye pieces
+// Noise and dither are anchored to the ECEF axes through eye pieces (the
+// integer metre exact, the float remainder rounded)
 // (include/viper/render/clouds.hpp), so the clouds do not swim as the eye
 // moves.
 #pragma once
@@ -51,6 +52,8 @@ public:
     void retain_pipelines(std::span<const TargetFormat> used) override;
     void extract(const Scene& scene, std::span<const CullView> cull, std::uint32_t slot) override;
     void add_resolved_passes(ResolvedContext& resolved) override;
+    // The march image size of the last view whose images were made (0 when none).
+    [[nodiscard]] VkExtent2D march_extent() const noexcept { return last_march_extent_; }
 
 private:
     struct Pipes {
@@ -85,6 +88,7 @@ private:
     RenderContext& ctx_;
     Atmosphere& atmosphere_;
     bool ok_ = false;
+    VkExtent2D last_march_extent_{};
     RenderSettings settings_;
     Image noise_;
     VkSampler repeat_ = VK_NULL_HANDLE;

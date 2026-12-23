@@ -188,6 +188,7 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
                found->march_extent.height == march_extent.height &&
                found->views == target.format.views && found->depth_view == depth_view &&
                found->set != VK_NULL_HANDLE) {
+        last_march_extent_ = march_extent;
         return found;
     } else {
         release(*found);
@@ -214,6 +215,9 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
         found->views = 0;
         return nullptr;
     }
+    last_march_extent_ = march_extent;
+    VIPER_LOG_INFO("render", "clouds: march image {}x{} for view {} ({} eyes)", march_extent.width,
+                   march_extent.height, name, target.format.views);
     constexpr VkImageLayout kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     DescriptorWriter()
         .image(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, depth_view, kRead, nearest_)

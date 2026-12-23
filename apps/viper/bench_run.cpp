@@ -61,6 +61,12 @@ bool BenchRun::write(const render::Renderer& renderer, std::uint32_t validation_
     if (const render::TerrainStats* ts = renderer.terrain_stats()) {
         info_.terrain = {ts->drawn, ts->resident, ts->pending, ts->lod_pixels, ts->range_cells};
     }
+    if (info_.clouds) {
+        if (const std::optional<VkExtent2D> e = renderer.clouds_march_extent()) {
+            info_.clouds->march_width = e->width;
+            info_.clouds->march_height = e->height;
+        }
+    }
     if (info_.stress) {
         if (const render::StressStats* st = renderer.stress_stats()) {
             info_.stress->unique_visible = st->unique_visible;

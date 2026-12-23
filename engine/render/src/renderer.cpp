@@ -389,6 +389,14 @@ const StressStats* Renderer::stress_stats() const noexcept {
     return m_ && m_->stress ? &m_->stress->stats() : nullptr;
 }
 
+std::optional<VkExtent2D> Renderer::clouds_march_extent() const noexcept {
+    if (!m_ || !m_->clouds) {
+        return std::nullopt;
+    }
+    const VkExtent2D e = m_->clouds->march_extent();
+    return e.width == 0 ? std::nullopt : std::optional<VkExtent2D>{e};
+}
+
 void Renderer::request_screenshot(const std::filesystem::path& png) {
     if (m_) {
         m_->screenshot.request(png);

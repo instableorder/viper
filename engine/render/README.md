@@ -99,7 +99,8 @@ indirect draw of every instance's slot, the unused ones empty.
 The cloud layer (`clouds_pass`, PR 2 of the visual-fidelity slice, DR-56) is the first client of
 the post-resolve hook. In a view with several cameras (the headset) each eye's rays start at
 that eye: its position is in the view uniforms, split into an integer metre and a float
-remainder, and the noise and the dither are anchored to the world from it. One hand-set layer, no weather: a shell between
+remainder, and the noise and the dither are anchored to the world from it. One hand-set
+layer, no weather: a shell between
 2,000 m and 3,500 m above the ellipsoid (the planet is the atmosphere's sphere), so it cuts the
 terrain around Las Vegas on purpose. The noise is a 64^3 volume baked at startup from a fixed seed
 (`clouds.hpp`, `bake_noise`): Perlin-Worley for the body, three Worley channels for erosion; it tiles

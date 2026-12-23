@@ -44,8 +44,12 @@ def table_line(row: dict) -> str:
     clouds = row.get("clouds")
     if clouds:
         # Quality, march scale and steps are what the cost depends on: part of the key.
+        # The size as drawn: in VR the clamp can make different requested
+        # scales march the same image.
+        march = (f", march {clouds['march_width']}x{clouds['march_height']}"
+                 if clouds.get("march_width") else "")
         mode += (f", clouds {clouds['quality']} (scale {clouds['march_scale']:g}, "
-                 f"{clouds['steps']} steps, coverage {clouds['coverage']:g})")
+                 f"{clouds['steps']} steps, coverage {clouds['coverage']:g}{march})")
     # Part of the key only when not the default, so earlier lines keep matching.
     # A row without terrain records 0.
     lod = row["terrain"].get("lod_pixels", 3.0)

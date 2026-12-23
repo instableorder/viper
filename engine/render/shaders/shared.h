@@ -37,7 +37,8 @@ struct ViewData {
     vec4 fov;          // tangents: left, right, up, down
     vec4 eye_up;       // xyz geodetic up at the eye (ECEF), w eye height above ellipsoid (m)
     vec4 viewport;     // width, height, 1/width, 1/height (pixels of the scene target)
-    // The eye's ECEF position, exact in two pieces (clouds::EyeCell): for patterns
+    // The eye's ECEF position in two pieces (clouds::EyeCell): the integer metre
+    // is exact, the float remainder is rounded (under 1e-7 m). For patterns
     // anchored to the world.
     vec4 eye_rem;  // xyz remainder within the integer metre (m), w unused
     int eye_x;     // integer metre

@@ -219,6 +219,8 @@ struct CloudsInfo {
     double march_scale = 0.0;
     std::uint32_t steps = 0;  // in use (the quality's own if none was asked for)
     double coverage = 0.0;
+    std::uint32_t march_width = 0;  // march image as drawn (0: not yet known)
+    std::uint32_t march_height = 0;
 };
 
 // Everything a row states besides the samples.

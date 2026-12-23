@@ -228,8 +228,11 @@ jobs:
           # shows nothing and needs no display.
           (sleep 600 | XRT_COMPOSITOR_NULL=1 monado-service > $logs/monado.txt 2>&1 &)
           sleep 3
+          # --clouds exercises the two-eye march and upsample (view mask 0b11,
+          # layered images and barriers) with validation on, before any headset
+          # session; the mirror picture is not compared with a golden.
           xvfb-run -a -s "-screen 0 1920x1080x24" build/${{ matrix.preset }}/apps/viper --vr \
-            --validation --paused --video-driver x11 --log-dir $logs \
+            --validation --paused --video-driver x11 --log-dir $logs --clouds --clouds-steps 8 \
             --screenshot build/${{ matrix.preset }}/screenshots/vr-mirror.png | tee $logs/vr.txt
           # It must have drawn for the headset, not fallen back to the flat screen.
           grep -q "session focused" $logs/vr.txt

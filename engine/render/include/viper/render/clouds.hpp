@@ -72,7 +72,8 @@ struct ShellHits {
 
 // What the shader gets of the eye: its integer metre and the remainder, so a
 // sample `rel` metres from the eye is in the world cell
-// floor(rel + remainder) + metre. Both exact (ECEF stays under 2^23 m).
+// floor(rel + remainder) + metre. The integer metre is exact; the float
+// remainder is rounded (under 1e-7 m, since ECEF stays under 2^23 m).
 struct EyeCell {
     std::array<std::int32_t, 3> metre{};
     std::array<float, 3> remainder{};
@@ -130,7 +131,7 @@ struct Extent2 {
 // (tangent units, 2 tan 30 / 1080).
 inline constexpr double kReferencePixelTan = 1.069167e-3;
 // March image size for eyes of these fields of view (one image holds them all, so the
-// finest axis of any eye sets it). Kept between a quarter of the target (below that the
+// coarsest axis of any eye sets it). Kept between a quarter of the target (below that the
 // depth footprint scan misses pixels) and the target's own size.
 [[nodiscard]] Extent2 march_extent_by_angle(Extent2 target, std::span<const Fov> eyes,
                                             double scale) noexcept;
