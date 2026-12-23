@@ -294,7 +294,7 @@ public:
         return graph_ ? graph_->untimed_frames() : 0;
     }
     // The last frame's passes in order, each with its images and their use.
-    [[nodiscard]] const std::vector<std::string>& pass_list() const noexcept;
+    [[nodiscard]] const std::vector<std::string>& pass_list() const;
     [[nodiscard]] double gpu_ms() const noexcept;
     // The last read frame's first-to-last timestamp span, unsmoothed.
     [[nodiscard]] double gpu_span_ms() const noexcept;

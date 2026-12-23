@@ -1090,7 +1090,7 @@ const std::vector<PassStats>& Renderer::pass_stats() const noexcept {
     return graph_->stats();
 }
 
-const std::vector<std::string>& Renderer::pass_list() const noexcept {
+const std::vector<std::string>& Renderer::pass_list() const {
     return graph_->describe();
 }
 

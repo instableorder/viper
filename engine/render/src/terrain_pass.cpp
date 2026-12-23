@@ -89,7 +89,7 @@ TerrainPass::TerrainPass(RenderContext& ctx, const TerrainOptions& options) : ct
         .image(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->albedo().view,
                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, sampler_)
         .image(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->heights().view,
-               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, sampler_)
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, nearest_sampler_)
         .buffer(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, terrain_->slot_buffer())
         .buffer(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, terrain_->instance_buffer())
         .image(4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->horizon().view,

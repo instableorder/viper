@@ -34,8 +34,10 @@
 // a 128 x 128 layer holds, for each point, the elevation angle of the
 // terrain horizon towards the sun's compass direction. A compute pass fills
 // it when the node arrives and again once the sun's azimuth has drifted by
-// half a degree, nearest first and at most kMaxShadowJobs nodes a frame (a
-// node over that is drawn with its layer's old content until its turn); the
+// half a degree, at most kMaxShadowJobs nodes a frame: never-cached nodes
+// first, then stale ones, each near to far (a stale cache is wrong by half
+// a degree of azimuth; a new node drawn with another node's shadows is
+// wrong outright); the
 // sun's elevation can change freely in between. Rays march first through the
 // node's own heights, then through a theatre-wide 40 m height field out to
 // about 60 km, with the earth's curvature. Shading compares the angle with

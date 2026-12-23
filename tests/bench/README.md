@@ -28,7 +28,7 @@ the same GPU and driver; every row says which.
   default size unless the bench step is run under another window size; the row
   states the swapchain size.
 - **Skew flags:** `busy_frames` counts sampling frames in which the terrain was
-  still loading, `untimed_frames` counts frames whose GPU timestamps were not
+  still loading or refreshing shadow caches, `untimed_frames` counts frames whose GPU timestamps were not
   ready (their pass times are 0). A row with either non-zero is skewed; re-run
   it.
 - **p50 / p95:** the median and the nearest-rank 95th percentile of the

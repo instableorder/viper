@@ -29,7 +29,7 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | --- | --- |
 | displays | the cockpit display images (`Scene::displays`), once a frame before the views |
 | terrain upload | new terrain nodes: slot records, heights and imagery from the staging buffer |
-| terrain shadows | horizon-angle cache of new nodes, and of up to 32 drawn nodes once the sun's azimuth has moved half a degree (`terrain_horizon.comp`) |
+| terrain shadows | horizon-angle cache of new nodes and of drawn nodes whose sun azimuth has moved half a degree, at most 32 jobs a frame in total (`terrain_horizon.comp`) |
 | stress clear, stress cull, stress readback | with `--stress`: the commands and counts of the stress scene's GPU cull, one cull against the union of the main view's eye frusta (`stress_cull.comp`), and its counts copied back for the overlay and the bench |
 | transmittance + multiple scattering | atmosphere tables, only when the haze setting changes |
 | sky view | sky radiance by direction for the eye (256 x 192, rows concentrated at the horizon) |

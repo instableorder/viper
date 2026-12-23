@@ -393,7 +393,7 @@ void RenderGraph::execute(VkCommandBuffer cmd) {
     passes_.clear();
 }
 
-const std::vector<std::string>& RenderGraph::describe() const noexcept {
+const std::vector<std::string>& RenderGraph::describe() const {
     if (described_.empty()) {
         for (std::size_t p = 0; p < executed_.size(); ++p) {
             std::string line = std::format("{:2} {}:", p, executed_[p].name);

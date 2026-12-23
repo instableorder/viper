@@ -142,7 +142,7 @@ public:
     [[nodiscard]] const std::vector<PassStats>& stats() const noexcept { return stats_; }
     // The last executed frame: one line per pass, its images and their use.
     // The lines are formatted here, on the first call after a frame.
-    [[nodiscard]] const std::vector<std::string>& describe() const noexcept;
+    [[nodiscard]] const std::vector<std::string>& describe() const;
     [[nodiscard]] double gpu_total_ms() const noexcept;
     // First boundary stamp to last of the last read frame, unsmoothed (0 when untimed). The
     // passes partition it; a backwards stamp is clamped to 0, so the passes then sum to

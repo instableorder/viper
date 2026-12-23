@@ -1508,21 +1508,27 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
 
     // Shadow caches made for an older sun azimuth, and those of nodes that
     // had to wait. Nodes that arrive this frame are added by prepare_upload().
+    // Never-cached nodes (sun_version 0) go first: a stale cache is wrong by
+    // half a degree of azimuth, but a new node drawn with another node's
+    // shadows (or none) is wrong outright. Both passes are near to far.
     jobs_.clear();
     shadows_deferred_ = false;
     if (shadows_) {
-        for (const auto& [distance2, k] : draw_list_) {
-            Node& node = nodes_.at(k);
-            if (node.sun_version == sun_version_) {
-                continue;
+        for (int pass = 0; pass < 2 && jobs_.size() < kMaxShadowJobs; ++pass) {
+            for (const auto& [distance2, k] : draw_list_) {
+                if (jobs_.size() >= kMaxShadowJobs) {
+                    shadows_deferred_ = true;
+                    break;
+                }
+                Node& node = nodes_.at(k);
+                if (pass == 0 ? node.sun_version != 0
+                              : node.sun_version == 0 || node.sun_version == sun_version_) {
+                    continue;
+                }
+                node.sun_version = sun_version_;
+                jobs_.push_back(shadow_job(k, node.slot));
+                ++stats_.shadow_updates_total;
             }
-            if (jobs_.size() >= kMaxShadowJobs) {
-                shadows_deferred_ = true;
-                break;
-            }
-            node.sun_version = sun_version_;
-            jobs_.push_back(shadow_job(k, node.slot));
-            ++stats_.shadow_updates_total;
         }
     }
     stats_.shadow_updates = static_cast<std::uint32_t>(jobs_.size());
