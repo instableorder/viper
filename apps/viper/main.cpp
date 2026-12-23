@@ -80,7 +80,9 @@
 //   Benchmark (tests/bench/README.md; tools/local/check.sh bench):
 //     --bench N            settle the terrain, warm up, sample N frames of raw per-pass GPU
 //                          times, append one JSON row to --bench-out, quit. Implies --paused,
-//                          --no-vsync and a fixed exposure (EV100 14 unless --exposure)
+//                          --no-vsync and a fixed exposure (EV100 14 unless --exposure).
+//                          Exit 7 if the terrain never settled or the run stopped early
+//                          (no row written), 3 if validation saw a message
 //     --bench-cameras FILE, --bench-camera NAME   the camera: a line of FILE, used as --air
 //     --bench-out FILE     where the row is appended
 //     --bench-commit TEXT, --bench-theatre TEXT   identity stated in the row
@@ -234,6 +236,7 @@ struct Options {
     double volume_db = 0.0;
     std::string sound_tuning;
     bool sound_bench = false;
+    bool bench_cameras_confirmed = false;
     // Benchmark.
     std::uint32_t bench_frames = 0;  // 0: no bench run
     std::string bench_cameras;
@@ -243,7 +246,6 @@ struct Options {
     std::string bench_theatre = "unknown";
     double bench_hz = 0.0;
     viper::bench::Camera bench_cam;
-    bool bench_cameras_confirmed = false;
 };
 
 // "a,b,c,..." into exactly N numbers.
@@ -450,17 +452,28 @@ std::optional<Options> parse_args(int argc, char** argv) {
         }
     }
     if (o.bench_frames > 0) {
+        if (o.bench_out.empty()) {
+            std::fprintf(stderr, "--bench needs --bench-out FILE\n");
+            return std::nullopt;
+        }
         std::ifstream file(o.bench_cameras);
+        if (!file) {
+            std::fprintf(stderr, "cannot open --bench-cameras %s\n", o.bench_cameras.c_str());
+            return std::nullopt;
+        }
         std::ostringstream text;
         text << file.rdbuf();
         const auto set = viper::bench::parse_cameras(text.str());
-        const auto cam = set ? std::find_if(set->cameras.begin(), set->cameras.end(),
-                                            [&](const auto& c) { return c.name == o.bench_camera; })
-                             : std::vector<viper::bench::Camera>::iterator{};
-        if (!set || cam == set->cameras.end() || o.bench_out.empty()) {
-            std::fprintf(stderr,
-                         "--bench needs --bench-out and --bench-camera NAME from a valid "
-                         "--bench-cameras FILE\n");
+        if (!set) {
+            std::fprintf(stderr, "--bench-cameras %s could not be parsed\n",
+                         o.bench_cameras.c_str());
+            return std::nullopt;
+        }
+        const auto cam = std::find_if(set->cameras.begin(), set->cameras.end(),
+                                      [&](const auto& c) { return c.name == o.bench_camera; });
+        if (cam == set->cameras.end()) {
+            std::fprintf(stderr, "no camera %s in %s\n", o.bench_camera.c_str(),
+                         o.bench_cameras.c_str());
             return std::nullopt;
         }
         o.bench_cam = *cam;
