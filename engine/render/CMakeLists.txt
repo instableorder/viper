@@ -2,6 +2,7 @@
 # placeholder cockpit, tonemapping, and the Dear ImGui debug UI on top.
 add_library(viper_render STATIC
   src/atmosphere.cpp
+  src/clouds.cpp
   src/cockpit.cpp
   src/cockpit_pass.cpp
   src/context.cpp
