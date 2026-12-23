@@ -1565,6 +1565,10 @@ int main(int argc, char** argv) {
 
     viper::app::FrameRecords frame_records;
     sim::LeadFilter display_lead;  // VR: how far ahead the headset shows a frame
+    // VR bench runs freeze the head on the first frame's eyes: terrain
+    // selection follows the head, so a live head keeps the wanted set
+    // changing and the bench never settles (only parent nodes are drawn).
+    std::optional<std::array<viper::xr::EyeView, 2>> bench_eyes;
     std::uint64_t vr_samples = 0;
     sim_thread.start();
     bool renderer_failed = false;
@@ -1909,12 +1913,19 @@ int main(int argc, char** argv) {
                 }
             }
             const bool draw_scene = game != nullptr || view.free.has_value();
+            if (vr_draw && bench && !bench_eyes) {
+                bench_eyes = xr_frame->eyes;
+            }
+            if (vr_draw && bench_eyes) {
+                xr_frame->drawn = *bench_eyes;  // submit the frozen poses too
+            }
             if (vr_draw && !view.vr_origin) {
                 view.set_vr_origin(xr_frame->eyes);
             }
             if (draw_scene) {
                 const flight::JetView jet_view = game ? jet_now.player : flight::JetView{};
-                view.build(jet_view, aspect, scene, vr_draw ? &xr_frame->eyes : nullptr);
+                view.build(jet_view, aspect, scene,
+                           bench_eyes ? &*bench_eyes : (vr_draw ? &xr_frame->eyes : nullptr));
                 // One source of time: the sim date published with the jet (the
                 // testbed has no clock: its date is the --utc option).
                 scene.sun_dir =
