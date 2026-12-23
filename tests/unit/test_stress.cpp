@@ -3,6 +3,7 @@
 // scenes here are generated or written by hand.
 #include "test_harness.hpp"
 
+#include <viper/core/binary_io.hpp>
 #include <viper/core/pcg.hpp>
 #include <viper/render/stress_content.hpp>
 #include <viper/render/stress_cull.hpp>
@@ -172,6 +173,47 @@ VIPER_TEST("stress scene: damaged files are refused, each with its reason") {
             static_cast<std::uint8_t>(h2 >> (8 * i));
     }
     CHECK(!read_scene(bad, out, error));
+}
+
+VIPER_TEST("stress scene: the file the Python tool wrote reads as the tool's test scene") {
+    // tests/stress/golden.vscene is written by tools/stress/scenefile.py from the scene
+    // that tools/stress/test_stress_tools.py calls golden_scene(): the two writers and the
+    // two readers agree on the layout.
+    SceneFile s;
+    std::string error;
+    CHECK(load_scene(std::string{VIPER_SOURCE_DIR} + "/tests/stress/golden.vscene", s, error));
+    CHECK(error.empty());
+    CHECK(s.anchor.latitude_deg == 36.25 && s.anchor.longitude_deg == -115.5);
+    CHECK(s.anchor.height_m == 600.0 && s.anchor.m_per_deg_lat == 110992.0 &&
+          s.anchor.m_per_deg_lon == 90000.0);
+    CHECK(s.seed == 0x0123456789ABCDEFULL);
+    CHECK(s.buildings.size() == 2 && s.ribbons.size() == 2 && s.trees.size() == 3);
+    if (s.buildings.size() == 2 && s.ribbons.size() == 2 && s.trees.size() == 3) {
+        const Building b0{10.5F, -20.25F, 12.5F, {{-4, -3}, {4, -3}, {4, 3}, {-4, 3}}};
+        const Building b1{
+            -100.0F, 200.0F, 30.0F, {{-5, -5}, {5, -5}, {5, 0}, {0, 0}, {0, 5}, {-5, 5}}};
+        CHECK(s.buildings[0] == b0 && s.buildings[1] == b1);
+        CHECK(s.ribbons[0] == (Ribbon{RibbonKind::Road, 8.0F, {{0, 0}, {50, 0}, {100, 25}}}));
+        CHECK(s.ribbons[1] == (Ribbon{RibbonKind::Waterway, 3.5F, {{-10, -10}, {10, 10}}}));
+        CHECK(s.trees[0] == (TreeRecord{1.0F, 2.0F, 1.0F, 0.5F}));
+        CHECK(s.trees[1] == (TreeRecord{-3.5F, 4.25F, 0.75F, 3.0F}));
+        CHECK(s.trees[2] == (TreeRecord{100.0F, -100.0F, 1.25F, 6.0F}));
+    }
+    // Written again by the C++ writer: the same bytes the Python one wrote.
+    std::vector<std::uint8_t> bytes;
+    CHECK(core::read_file(std::string{VIPER_SOURCE_DIR} + "/tests/stress/golden.vscene", bytes));
+    CHECK(write_scene(s) == bytes);
+}
+
+VIPER_TEST(
+    "stress pcg: viper::core::Pcg32 gives the PCG reference numbers the Python scatter uses") {
+    // The same vector as tools/stress/test_stress_tools.py (seed 42, stream 54).
+    core::Pcg32 r{42, 54};
+    const std::uint32_t want[] = {0xA15C02B7U, 0x7B47F409U, 0xBA1D3330U,
+                                  0x83D2F293U, 0xBFA4784BU, 0xCBED606EU};
+    for (const std::uint32_t w : want) {
+        CHECK(r.next() == w);
+    }
 }
 
 // --- meshes -----------------------------------------------------------------------------
