@@ -2,7 +2,7 @@
 # Nellis runways; box 36.222..36.250 N, -115.050..-115.020 E). One per line:
 #   NAME LAT,LON,FT,HDG,KT      the form of viper's --air flag
 # Static: the sim is paused for a bench run, so the jet does not move.
-# Ground is about 6,000 ft MSL here (the runways are 1,826 to 1,869 m).
+# Ground is about 1,850 ft MSL here (the runways are 1,826 to 1,869 ft).
 #
 # UNCONFIRMED: placeholder coordinates chosen by the harness builder, not by
 # the owner. Edit the cameras below, then change the next line to "yes"; the
@@ -11,10 +11,10 @@
 confirmed: no
 
 # Short final to 03L, about 600 ft above the ground, nose on the runway.
-final-03l   36.2236,-115.0490,6500,30,160
+final-03l   36.2236,-115.0490,2450,30,160
 # High over the runways, looking along them: the whole theatre in view.
-overhead    36.2360,-115.0350,9000,30,300
+overhead    36.2360,-115.0350,5000,30,300
 # Low and fast over the east edge, looking west across both runways.
-low-east    36.2360,-115.0205,6400,270,400
+low-east    36.2360,-115.0205,2350,270,400
 # South of the runways, looking north along the final approach path.
-south-north 36.2225,-115.0350,7500,0,250
+south-north 36.2225,-115.0350,3500,0,250
