@@ -165,6 +165,7 @@ jobs:
           rm -f $rows
           xvfb-run -a -s "-screen 0 1920x1080x24" build/${{ matrix.preset }}/apps/viper \
             --validation --video-driver x11 --log-dir build/${{ matrix.preset }}/logs \
+            --theatre data/terrain/nellis-test \
             --render-scale 0.25 --msaa 1 --bench 30 --bench-cameras tests/bench/nellis.cameras \
             --bench-camera final-03l --bench-out $rows --bench-commit ci --bench-theatre nellis-test
           test -s $rows
