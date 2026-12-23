@@ -1,0 +1,193 @@
+// Benchmark harness logic (visual fidelity slice, PR 0). Pure functions and
+// small value types: no Vulkan, no clock. A run is driven by frame count, so
+// it is reproducible: settle, warm up, then sample N frames.
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace viper::bench {
+
+// ---- statistics ---------------------------------------------------------------
+
+// Median; the mean of the two middle values for an even count. 0 if empty.
+[[nodiscard]] double median(std::span<const double> values);
+
+// Nearest-rank percentile, p in (0, 100]: the ceil(p/100 * N)-th smallest
+// value, so it is always one of the samples. 0 if empty.
+[[nodiscard]] double percentile(std::span<const double> values, double p);
+
+// The high percentile the results report.
+inline constexpr double kHighPercentile = 95.0;
+
+// ---- cameras ------------------------------------------------------------------
+
+// One committed camera, in the form of the app's --air flag.
+struct Camera {
+    std::string name;
+    double lat_deg = 0.0;
+    double lon_deg = 0.0;
+    double altitude_ft = 0.0;
+    double heading_deg = 0.0;
+    double speed_kt = 0.0;
+
+    [[nodiscard]] std::string air_text() const;  // "lat,lon,ft,hdg,kt"
+    bool operator==(const Camera&) const = default;
+};
+
+struct CameraSet {
+    // False until the owner has confirmed the coordinates; carried into
+    // every result row.
+    bool confirmed = false;
+    std::vector<Camera> cameras;
+};
+
+// Text format: '#' comments and blank lines are skipped; one line
+// "confirmed: yes|no"; every other line "NAME LAT,LON,FT,HDG,KT". Nullopt on
+// any malformed or duplicate line, or a missing "confirmed" line.
+[[nodiscard]] std::optional<CameraSet> parse_cameras(std::string_view text);
+
+// ---- run steps ----------------------------------------------------------------
+
+struct RunPlan {
+    std::uint32_t idle_frames = 30;     // consecutive frames with nothing pending
+    std::uint32_t settle_limit = 7200;  // frames to wait for the terrain at most
+    std::uint32_t warmup_frames = 120;  // after settling, not measured
+    std::uint32_t sample_frames = 600;  // measured
+};
+
+enum class Phase : std::uint8_t { Settling, Warmup, Sampling, Done, Failed };
+
+// Steps a run by frame index, never by wall clock.
+class RunSteps {
+public:
+    explicit RunSteps(const RunPlan& plan) : plan_(plan) {}
+
+    // A rendered frame is complete. Returns the phase that frame belonged to
+    // (record its samples only if Sampling) and moves on.
+    Phase finish_frame(bool terrain_idle);
+
+    [[nodiscard]] Phase phase() const noexcept { return phase_; }
+    [[nodiscard]] bool finished() const noexcept {
+        return phase_ == Phase::Done || phase_ == Phase::Failed;
+    }
+    [[nodiscard]] std::uint32_t settle_frames() const noexcept { return settle_frames_; }
+
+private:
+    RunPlan plan_;
+    Phase phase_ = Phase::Settling;
+    std::uint32_t settle_frames_ = 0;
+    std::uint32_t idle_run_ = 0;
+    std::uint32_t phase_frames_ = 0;
+};
+
+// ---- samples ------------------------------------------------------------------
+
+// One pass of one frame, raw (not smoothed).
+struct PassSample {
+    std::string name;
+    double gpu_ms = 0.0;
+    std::uint32_t draws = 0;
+    std::uint64_t triangles = 0;
+    std::uint64_t dispatch_groups = 0;
+};
+
+struct PassSeries {
+    std::string name;
+    std::vector<double> gpu_ms;
+    std::uint32_t draws = 0;  // of the last frame
+    std::uint64_t triangles = 0;
+    std::uint64_t dispatch_groups = 0;
+};
+
+class FrameSamples {
+public:
+    // One frame's passes. The per-frame total is the sum of that frame's
+    // passes.
+    void add_frame(std::span<const PassSample> passes);
+
+    [[nodiscard]] std::size_t frames() const noexcept { return total_ms_.size(); }
+    [[nodiscard]] const std::vector<PassSeries>& passes() const noexcept { return passes_; }
+    [[nodiscard]] const std::vector<double>& total_ms() const noexcept { return total_ms_; }
+
+private:
+    std::vector<PassSeries> passes_;  // in order of first appearance
+    std::vector<double> total_ms_;
+};
+
+// ---- OpenXR frame timing --------------------------------------------------------
+
+// A frame is late when the display time moved by more than 1.5 periods since
+// the previous frame: the runtime reprojected or repeated an earlier picture.
+// The periods missed are counted too.
+class LateFrames {
+public:
+    void on_frame(std::int64_t display_time_ns, std::int64_t period_ns);
+
+    [[nodiscard]] std::uint32_t frames() const noexcept { return frames_; }
+    [[nodiscard]] std::uint32_t late() const noexcept { return late_; }
+    [[nodiscard]] std::uint32_t missed_periods() const noexcept { return missed_; }
+
+private:
+    std::optional<std::int64_t> previous_;
+    std::uint32_t frames_ = 0;
+    std::uint32_t late_ = 0;
+    std::uint32_t missed_ = 0;
+};
+
+// ---- result row -------------------------------------------------------------------
+
+struct VrInfo {
+    double target_hz = 0.0;  // the refresh rate this run was labelled with
+    double runtime_period_ms = 0.0;
+    std::uint32_t frames = 0;
+    std::uint32_t late_frames = 0;
+    std::uint32_t missed_periods = 0;
+};
+
+struct TerrainCounts {
+    std::uint32_t drawn = 0;
+    std::uint32_t resident = 0;
+    std::uint32_t pending = 0;
+};
+
+// Everything a row states besides the samples.
+struct RunInfo {
+    std::string commit;
+    std::string gpu;
+    std::string driver;
+    std::string theatre;  // identity of the theatre (checksum), not its path
+    Camera camera;
+    bool cameras_confirmed = false;
+    std::uint32_t width = 0;  // swapchain, or one eye in VR
+    std::uint32_t height = 0;
+    std::uint32_t views = 1;
+    std::uint32_t msaa = 4;
+    double render_scale = 1.0;
+    double exposure_ev100 = 0.0;
+    std::string utc;  // the fixed date, as the sim states it
+    bool validation = false;
+    std::uint32_t warmup_frames = 0;
+    std::uint32_t settle_frames = 0;
+    std::uint32_t validation_warnings = 0;
+    std::uint32_t validation_errors = 0;
+    TerrainCounts terrain;
+    std::optional<VrInfo> vr;
+};
+
+// One line of JSON (no trailing newline); the results file is generated from
+// these lines (tools/bench/update_results.py).
+[[nodiscard]] std::string format_row(const RunInfo& info, const FrameSamples& samples);
+
+// A JSON string literal, quotes included.
+[[nodiscard]] std::string json_string(std::string_view text);
+
+// "major.minor.patch.build" for NVIDIA's packed driver version, else the raw
+// value in hex (Vulkan leaves the encoding to the vendor).
+[[nodiscard]] std::string driver_version_text(std::uint32_t vendor_id, std::uint32_t raw);
+
+}  // namespace viper::bench

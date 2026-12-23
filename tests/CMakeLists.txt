@@ -5,6 +5,7 @@ add_executable(viper_unit_tests
   unit/test_acceptance.cpp
   unit/test_asset.cpp
   unit/test_audio.cpp
+  unit/test_bench.cpp
   unit/test_combat_world.cpp
   unit/test_stores.cpp
   unit/test_session.cpp
@@ -41,7 +42,7 @@ add_executable(viper_unit_tests
   unit/test_weapons.cpp
   unit/test_world.cpp)
 target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::asset viper::input
-  viper::session viper::sensors viper::weapons viper::targets viper::flight viper::avionics viper::fight viper::hud viper::displays viper::testbed viper::platform viper::audio viper::sound)
+  viper::session viper::sensors viper::weapons viper::targets viper::flight viper::avionics viper::fight viper::hud viper::displays viper::testbed viper::platform viper::audio viper::sound viper::bench)
 target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data"
   VIPER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 viper_target(viper_unit_tests)

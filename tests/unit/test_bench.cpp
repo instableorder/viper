@@ -1,0 +1,245 @@
+// Benchmark harness logic (PR 0): percentile math, the camera list, the
+// frame-count run steps, the XR late-frame counter and the result row.
+#include "test_harness.hpp"
+
+#include <viper/bench/bench.hpp>
+
+#include <array>
+#include <cmath>
+#include <string>
+
+using namespace viper::bench;
+
+namespace {
+
+bool near(double a, double b) {
+    return std::abs(a - b) < 1e-9;
+}
+
+bool contains(const std::string& text, const std::string& part) {
+    return text.find(part) != std::string::npos;
+}
+
+}  // namespace
+
+VIPER_TEST("bench: median of odd and even counts, empty is zero") {
+    CHECK(near(median(std::array{3.0, 1.0, 2.0}), 2.0));
+    CHECK(near(median(std::array{4.0, 1.0, 3.0, 2.0}), 2.5));
+    CHECK(near(median(std::array{7.0}), 7.0));
+    CHECK(near(median(std::span<const double>{}), 0.0));
+}
+
+VIPER_TEST("bench: percentile is nearest-rank, always one of the samples") {
+    std::array<double, 100> v{};
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        v[v.size() - 1 - i] = static_cast<double>(i + 1);  // unsorted: 100 .. 1
+    }
+    CHECK(near(percentile(v, 95.0), 95.0));
+    CHECK(near(percentile(v, 50.0), 50.0));
+    CHECK(near(percentile(v, 100.0), 100.0));
+    CHECK(near(percentile(v, 1.0), 1.0));
+    CHECK(near(percentile(v, 0.0), 1.0));  // clamped to the smallest
+    CHECK(near(percentile(std::array{1.0, 2.0, 3.0}, 95.0), 3.0));
+    CHECK(near(percentile(std::array{1.0, 2.0, 3.0, 4.0}, 50.0), 2.0));
+    CHECK(near(percentile(std::span<const double>{}, 95.0), 0.0));
+    // One slow frame among 20 is the 100th percentile, not the 95th.
+    std::array<double, 20> spike{};
+    spike.fill(1.0);
+    spike[7] = 50.0;
+    CHECK(near(percentile(spike, 95.0), 1.0));
+    CHECK(near(percentile(spike, 100.0), 50.0));
+}
+
+VIPER_TEST("bench: camera list parses, keeps the --air form and the confirmed flag") {
+    const auto set = parse_cameras(
+        "# comment\n\nconfirmed: no\n"
+        "final-03l 36.2236,-115.049,6500,30,160\n"
+        "  high_a   36.236,-115.035,9000,30.5,300  \r\n");
+    CHECK(set.has_value());
+    CHECK(!set->confirmed);
+    CHECK(set->cameras.size() == 2);
+    CHECK(set->cameras[0].name == "final-03l");
+    CHECK(near(set->cameras[0].lon_deg, -115.049));
+    CHECK(set->cameras[0].air_text() == "36.2236,-115.049,6500,30,160");
+    CHECK(near(set->cameras[1].heading_deg, 30.5));
+    CHECK(parse_cameras("confirmed: yes\na 1,2,3,4,5\n")->confirmed);
+}
+
+VIPER_TEST("bench: camera list rejects malformed input") {
+    CHECK(!parse_cameras("a 1,2,3,4,5\n"));  // no confirmed line
+    CHECK(!parse_cameras("confirmed: maybe\n"));
+    CHECK(!parse_cameras("confirmed: no\nconfirmed: no\n"));
+    CHECK(!parse_cameras("confirmed: no\na 1,2,3,4\n"));      // four values
+    CHECK(!parse_cameras("confirmed: no\na 1,2,3,4,5,6\n"));  // six values
+    CHECK(!parse_cameras("confirmed: no\na 1,2,x,4,5\n"));
+    CHECK(!parse_cameras("confirmed: no\na 91,2,3,4,5\n"));              // latitude
+    CHECK(!parse_cameras("confirmed: no\na 1,2,3,360,5\n"));             // heading
+    CHECK(!parse_cameras("confirmed: no\na 1,2,3,4,5\na 1,2,3,4,5\n"));  // duplicate
+    CHECK(!parse_cameras("confirmed: no\nbad/name 1,2,3,4,5\n"));
+    CHECK(parse_cameras("confirmed: no\n")->cameras.empty());
+}
+
+VIPER_TEST("bench: the committed Nellis cameras parse") {
+    const std::string path = std::string{VIPER_SOURCE_DIR} + "/tests/bench/nellis.cameras";
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    CHECK(f != nullptr);
+    if (f == nullptr) {
+        return;
+    }
+    std::string text;
+    std::array<char, 4096> buf{};
+    while (const std::size_t n = std::fread(buf.data(), 1, buf.size(), f)) {
+        text.append(buf.data(), n);
+    }
+    std::fclose(f);
+    const auto set = parse_cameras(text);
+    CHECK(set.has_value());
+    if (set) {
+        CHECK(set->cameras.size() >= 3);
+        for (const Camera& c : set->cameras) {  // inside the nellis-test box
+            CHECK(c.lat_deg > 36.222 && c.lat_deg < 36.250);
+            CHECK(c.lon_deg > -115.050 && c.lon_deg < -115.020);
+        }
+    }
+}
+
+VIPER_TEST("bench: run steps settle, warm up and sample by frame count") {
+    RunSteps run(
+        RunPlan{.idle_frames = 3, .settle_limit = 100, .warmup_frames = 2, .sample_frames = 4});
+    // Loading, then idle for three frames in a row (an interruption restarts the count).
+    CHECK(run.finish_frame(false) == Phase::Settling);
+    CHECK(run.finish_frame(true) == Phase::Settling);
+    CHECK(run.finish_frame(true) == Phase::Settling);
+    CHECK(run.finish_frame(false) == Phase::Settling);
+    CHECK(run.finish_frame(true) == Phase::Settling);
+    CHECK(run.finish_frame(true) == Phase::Settling);
+    CHECK(run.phase() == Phase::Settling);
+    CHECK(run.finish_frame(true) == Phase::Settling);
+    CHECK(run.phase() == Phase::Warmup);
+    CHECK(run.settle_frames() == 7);
+    CHECK(run.finish_frame(false) == Phase::Warmup);  // warm-up ignores the terrain
+    CHECK(run.finish_frame(true) == Phase::Warmup);
+    CHECK(run.phase() == Phase::Sampling);
+    int sampled = 0;
+    while (!run.finished()) {
+        sampled += run.finish_frame(true) == Phase::Sampling ? 1 : 0;
+    }
+    CHECK(sampled == 4);
+    CHECK(run.phase() == Phase::Done);
+    CHECK(run.finish_frame(true) == Phase::Done);  // stays done
+}
+
+VIPER_TEST("bench: a terrain that never settles fails the run at the limit") {
+    RunSteps run(
+        RunPlan{.idle_frames = 3, .settle_limit = 10, .warmup_frames = 2, .sample_frames = 4});
+    for (int i = 0; i < 9; ++i) {
+        (void)run.finish_frame(false);
+    }
+    CHECK(!run.finished());
+    (void)run.finish_frame(false);
+    CHECK(run.phase() == Phase::Failed);
+    CHECK(run.finished());
+}
+
+VIPER_TEST("bench: samples keep pass order, per-pass series and per-frame totals") {
+    FrameSamples s;
+    const std::array<PassSample, 2> f1{PassSample{"terrain", 1.0, 3, 1000, 0},
+                                       PassSample{"tonemap", 0.5, 1, 2, 0}};
+    const std::array<PassSample, 2> f2{PassSample{"terrain", 2.0, 4, 2000, 0},
+                                       PassSample{"tonemap", 0.25, 1, 2, 0}};
+    s.add_frame(f1);
+    s.add_frame(f2);
+    CHECK(s.frames() == 2);
+    CHECK(s.passes().size() == 2);
+    CHECK(s.passes()[0].name == "terrain");
+    CHECK(s.passes()[0].gpu_ms.size() == 2);
+    CHECK(s.passes()[0].draws == 4);  // the last frame's count
+    CHECK(near(s.total_ms()[0], 1.5));
+    CHECK(near(s.total_ms()[1], 2.25));
+}
+
+VIPER_TEST("bench: late frames are display-time gaps over one and a half periods") {
+    const std::int64_t period = 13'333'333;  // 75 Hz
+    LateFrames lf;
+    std::int64_t t = 1'000'000'000;
+    lf.on_frame(t, period);
+    t += period;
+    lf.on_frame(t, period);  // on time
+    t += period + period / 4;
+    lf.on_frame(t, period);  // 1.25 periods: jitter, not late
+    t += 2 * period;
+    lf.on_frame(t, period);  // one period missed
+    t += 4 * period;
+    lf.on_frame(t, period);  // three missed
+    CHECK(lf.frames() == 5);
+    CHECK(lf.late() == 2);
+    CHECK(lf.missed_periods() == 4);
+}
+
+VIPER_TEST("bench: json strings are escaped") {
+    CHECK(json_string("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\"");
+    CHECK(json_string(std::string{"x\x01"}) == "\"x\\u0001\"");
+}
+
+VIPER_TEST("bench: the NVIDIA driver version is unpacked, others stay raw") {
+    // 570.172.8 style: major<<22 | minor<<14 | patch<<6
+    const std::uint32_t raw = (570U << 22) | (172U << 14) | (8U << 6);
+    CHECK(driver_version_text(0x10DE, raw) == "570.172.8.0");
+    CHECK(driver_version_text(0x1002, 0x1234) == "0x1234");
+}
+
+VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the percentile pair") {
+    FrameSamples s;
+    for (int i = 1; i <= 20; ++i) {
+        const std::array<PassSample, 1> pass{
+            PassSample{"terrain", static_cast<double>(i), 2, 500, 0}};
+        s.add_frame(pass);
+    }
+    RunInfo info;
+    info.commit = "abc1234";
+    info.gpu = "NVIDIA \"Test\" GPU";
+    info.driver = "570.172.8.0";
+    info.theatre = "nellis-test sha256:00ff";
+    info.camera = Camera{"final-03l", 36.2236, -115.049, 6500, 30, 160};
+    info.width = 2560;
+    info.height = 1440;
+    info.msaa = 4;
+    info.render_scale = 1.0;
+    info.exposure_ev100 = 14.0;
+    info.utc = "2026-10-15T18:30";
+    info.warmup_frames = 120;
+    info.settle_frames = 45;
+    info.terrain = {12, 40, 0};
+    const std::string row = format_row(info, s);
+    CHECK(row.front() == '{' && row.back() == '}');
+    CHECK(row.find('\n') == std::string::npos);
+    CHECK(contains(row, "\"commit\":\"abc1234\""));
+    CHECK(contains(row, "\"gpu\":\"NVIDIA \\\"Test\\\" GPU\""));
+    CHECK(contains(row, "\"driver\":\"570.172.8.0\""));
+    CHECK(contains(row, "\"mode\":\"flat\""));
+    CHECK(contains(row,
+                   "\"camera\":{\"name\":\"final-03l\",\"air\":\"36.2236,-115.049,6500,30,160\","
+                   "\"confirmed\":false}"));
+    CHECK(contains(row,
+                   "\"resolution\":{\"width\":2560,\"height\":1440,\"views\":1,\"msaa\":4,\"render_"
+                   "scale\":1.0000}"));
+    CHECK(contains(row,
+                   "\"fixed\":{\"exposure_ev100\":14.0000,\"utc\":\"2026-10-15T18:30\",\"sim\":"
+                   "\"paused\",\"vsync\":false}"));
+    CHECK(contains(row, "\"run\":{\"settle_frames\":45,\"warmup_frames\":120,\"frames\":20}"));
+    CHECK(contains(row, "\"total\":{\"median_ms\":10.5000,\"p95_ms\":19.0000}"));
+    CHECK(contains(row,
+                   "{\"name\":\"terrain\",\"median_ms\":10.5000,\"p95_ms\":19.0000,\"draws\":2,"
+                   "\"triangles\":500,\"dispatch_groups\":0}"));
+    CHECK(contains(row, "\"terrain\":{\"drawn\":12,\"resident\":40,\"pending\":0}"));
+    CHECK(!contains(row, "\"vr\""));
+
+    info.vr = VrInfo{75.0, 13.3333, 600, 2, 3};
+    info.validation = true;
+    const std::string vr = format_row(info, s);
+    CHECK(contains(vr, "\"mode\":\"vr\""));
+    CHECK(contains(vr, "\"validation\":true"));
+    CHECK(contains(vr,
+                   "\"vr\":{\"target_hz\":75.0000,\"runtime_period_ms\":13.3333,\"frames\":600,"
+                   "\"late_frames\":2,\"missed_periods\":3}"));
+}
