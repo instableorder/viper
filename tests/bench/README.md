@@ -52,8 +52,25 @@ tools/local/check.sh --theatre ~/.cache/viper/out/nevada bench
 tools/local/check.sh bench-vr                    # headset on, asks per refresh rate
 ```
 
-The step skips cleanly when the theatre is absent. Cameras for the Vegas
-scenes are added next to `nellis.cameras` with the stress test.
+The step skips cleanly when the theatre is absent.
+
+The Las Vegas stress scene (`viper --stress`, tools/stress/README.md) has its own cameras,
+`vegas.cameras`, and its own step:
+
+```sh
+tools/local/check.sh bench-stress    # nevada theatre and ~/.cache/viper/stress/vegas.vscene needed
+```
+
+It runs every Vegas camera four times: with the scene off (the baseline the deltas are against),
+on, on with unlimited trees (`--stress-tree-distance 0`, the worst case), and a validation run.
+A stress row's **Mode** says the scene and the distance knob (`flat, stress vegas (trees to 5000 m)`),
+so it never replaces the baseline row of the same camera, and its **Counts** state the instances
+loaded and what the cull kept (a frame or two before the run ended; the cameras are static, so
+two runs on one machine give the same numbers). The scene file's hash is in the row. Pictures of
+the OSM-derived buildings that are published with these numbers carry "© OpenStreetMap
+contributors". The stress passes are `stress clear`, `stress cull` and `stress readback`, and its
+draws are in the `scene` pass: a stress cost is the difference of the `scene` and total times
+against the baseline row, plus the three passes. The city number is recorded, not gated.
 
 ## Results
 

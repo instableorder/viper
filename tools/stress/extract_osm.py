@@ -117,7 +117,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("scene", type=Path, help="scene definition (tools/stress/scenes/*.toml)")
     ap.add_argument("--osm", type=Path, help="the OSM XML extract (.osm, .osm.gz, .osm.bz2, .osm.xz); "
                     "default: the file named in the definition, under <cache dir>/osm")
-    ap.add_argument("--theatre", type=Path, required=True, help="a baked theatre with the box (surface classes)")
+    ap.add_argument("--theatre", type=Path, help="a baked theatre with the box (its surface classes); not needed "
+                    "for --print-sha256")
     ap.add_argument("--out", type=Path, help="default: <cache dir>/stress/<id>.vscene")
     ap.add_argument("--seed", type=int, help="override the definition's scatter seed")
     ap.add_argument("--max-trees", type=int, help="override the definition's tree cap")
@@ -145,6 +146,9 @@ def main(argv: list[str]) -> int:
     if digest != src["sha256"].lower():
         print(f"{path} has SHA-256 {digest}, the definition records {src['sha256']}: a different "
               "extract is a different benchmark", file=sys.stderr)
+        return 2
+    if args.theatre is None:
+        print("--theatre DIR is needed: the density of the trees follows its surface classes", file=sys.stderr)
         return 2
     out = args.out or (cache_dir() / "stress" / f"{sc['id']}.vscene")
     check_out_path(out)

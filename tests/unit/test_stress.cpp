@@ -8,10 +8,13 @@
 #include <viper/render/stress_content.hpp>
 #include <viper/render/stress_cull.hpp>
 #include <viper/render/stress_scene.hpp>
+#include <viper/terrain/surface.hpp>
+#include <viper/terrain/theatre.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 
 using namespace viper;
 using namespace viper::render;
@@ -540,4 +543,33 @@ VIPER_TEST("stress cull: the reference splits a scene's instances, in order, wit
     // A wider limit keeps at least as many.
     const CullParams wide = make_cull_params(std::span{&view, 1}, c.frame(), {0.0F, 4000.0F}, 0.2F);
     CHECK(cull_reference(c, wide).instanced.size() >= r.instanced.size());
+}
+
+VIPER_TEST("stress content: the generated scene stands entirely on the test theatre's ground") {
+    // What the CI smoke run (viper --stress generated, over data/terrain/nellis-test)
+    // relies on: nothing is skipped for lack of heights, and the ground it takes is the
+    // theatre's (the airfield is about 560 m above the ellipsoid).
+    terrain::Theatre theatre;
+    std::string err;
+    CHECK(theatre.open(std::filesystem::path(VIPER_DATA_DIR) / "terrain" / "nellis-test", err));
+    const terrain::Surface surface{theatre};
+    const HeightFn ground = [&surface](double lat, double lon) {
+        return surface.height(lat, lon, 31, 16.0);
+    };
+    const SceneFile s = make_test_scene(test_scene_anchor(), 1);
+    BuildStats st;
+    const StressContent c = build_content(s, ground, {}, st);
+    CHECK(st.buildings == 100 && st.buildings_skipped_ground == 0 &&
+          st.buildings_skipped_ring == 0);
+    CHECK(st.trees == 4000 && st.trees_skipped_ground == 0);
+    CHECK(st.ribbon_chunks == 4);
+    CHECK(c.instance_count(MeshMode::Instanced) == 4000);
+    float lo = 1e9F;
+    float hi = -1e9F;
+    for (const Instance& i : c.instances()) {
+        lo = std::min(lo, i.position.z);
+        hi = std::max(hi, i.position.z);
+    }
+    // The scene's frame sits at the ellipsoid (height 0): the ground is above it.
+    CHECK(lo > 400.0F && hi < 700.0F && hi - lo < 60.0F);
 }

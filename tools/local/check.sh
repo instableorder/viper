@@ -22,7 +22,15 @@
 #   bench-vr as bench, in the headset: SteamVR running, headset on; asks before each
 #            refresh rate (75 Hz is yours, then 90 Hz for the DR-10 target); reports
 #            late frames from the runtime's frame times
-#   all      build test lint models gpu (not vr, bench, bake: they need you or a quiet machine)
+#   stress   the stress scene smoke run: viper --stress generated (a tiny scene made in code, no
+#            OpenStreetMap data) with validation layers and the GPU cull checked against the
+#            CPU's, over the test theatre. Skips if the theatre is absent
+#   bench-stress  the PR 1 benchmark: every camera in tests/bench/vegas.cameras with the stress
+#            scene off (the baseline), on, on with unlimited trees, and a validation run;
+#            merges the rows into tests/bench/README.md. Needs the nevada bake (--theatre, default
+#            ~/.cache/viper/out/nevada here) and the scene tools/stress/extract_osm.py made
+#            (~/.cache/viper/stress/vegas.vscene, or VIPER_CHECK_STRESS_SCENE); skips if absent
+#   all      build test lint models gpu (not vr, bench, bench-stress, bake: they need you or a quiet machine)
 #
 # Options:
 #   --preset NAME   CMake preset (default linux-clang)
@@ -74,7 +82,7 @@ expanded=()
 for s in "${steps[@]}"; do
     case "$s" in
         all) expanded+=(build test lint models gpu) ;;
-        build | test | lint | models | gpu | vr | bench | bench-vr | bake) expanded+=("$s") ;;
+        build | test | lint | models | gpu | vr | bench | bench-vr | stress | bench-stress | bake) expanded+=("$s") ;;
         *) echo "unknown step $s (see --help)" >&2; exit 2 ;;
     esac
 done
@@ -167,6 +175,7 @@ step_lint() {
     py "store drag tables match the method" tools/fm_stores/store_drag.py data/fm --check
     py "model validator tests" tools/art/test_check_model.py
     py "bench results table tests" tools/bench/test_update_results.py
+    py "stress tool tests" tools/stress/test_stress_tools.py
     py "terrain test theatre" tools/terrain/check_theatre.py data/terrain/nellis-test
     return $rc
 }
@@ -318,6 +327,43 @@ step_bench-vr() {
         return
     fi
     bench_merge "$rows" || rc=1
+    return $rc
+}
+
+step_stress() {
+    need_app || return 1
+    [ -f "$theatre/manifest.json" ] || { skip "no theatre at $theatre (pass --theatre DIR)"; return; }
+    local rows="$out/stress-smoke.jsonl"
+    : > "$rows"
+    echo "-- viper --stress generated: validation on, the GPU cull compared with the CPU's (exit 8: it differed)"
+    "$app" --theatre "$theatre" --validation --stress generated --stress-verify \
+        --render-scale 0.25 --msaa 1 --bench 30 --bench-cameras "$root/tests/bench/nellis.cameras" \
+        --bench-camera final-03l --bench-out "$rows" --bench-commit smoke --bench-theatre smoke \
+        "${driver_args[@]}" --log-dir "$out/logs" || { echo "viper exited with $?"; return 1; }
+    test -s "$rows" || { echo "no row written"; return 1; }
+    grep -o '"stress":{[^}]*}' "$rows"
+}
+
+step_bench-stress() {
+    local scene="${VIPER_CHECK_STRESS_SCENE:-vegas}" rc=0 rows="$out/bench-stress-rows.jsonl"
+    local file="${XDG_CACHE_HOME:-$HOME/.cache}/viper/stress/$scene.vscene"
+    # The default theatre (a few km around the runways) has no Las Vegas.
+    [ "$theatre" = "$root/data/terrain/nellis-test" ] &&
+        theatre="${XDG_CACHE_HOME:-$HOME/.cache}/viper/out/nevada"
+    [ -f "$file" ] || { skip "no stress scene at $file (tools/stress/README.md)"; return; }
+    VIPER_CHECK_BENCH_CAMERAS="${VIPER_CHECK_BENCH_CAMERAS:-$root/tests/bench/vegas.cameras}"
+    bench_prepare || return
+    : > "$rows"
+    echo "scene: $scene, $(sha256sum "$file" | cut -c1-16) (sha256 of the file; the rows carry its own hash)"
+    local frames="${VIPER_CHECK_BENCH_FRAMES:-600}"
+    # The baseline first: the same cameras with the stress scene off, so the rows compare line by line.
+    bench_cameras_run bench-baseline "$frames" "$rows" || rc=1
+    bench_cameras_run bench-stress "$frames" "$rows" --stress "$scene" || rc=1
+    bench_cameras_run bench-stress-unlimited "$frames" "$rows" --stress "$scene" --stress-tree-distance 0 || rc=1
+    bench_cameras_run bench-stress-validation 120 "$rows" --validation --stress "$scene" || rc=1
+    bench_merge "$rows" || rc=1
+    echo "rows: $rows; table: tests/bench/README.md (commit the change first, then the table)"
+    echo "Screenshots of OpenStreetMap-derived buildings go with the line: (c) OpenStreetMap contributors"
     return $rc
 }
 

@@ -51,6 +51,8 @@ jobs:
         run: python3 -I tools/art/test_check_model.py
       - name: Bench results table tests
         run: python3 -I tools/bench/test_update_results.py
+      - name: Stress scene tool tests
+        run: python3 -I tools/stress/test_stress_tools.py
       - name: Committed models pass the validator
         run: |
           shopt -s globstar nullglob
@@ -170,6 +172,24 @@ jobs:
             --bench-camera final-03l --bench-out $rows --bench-commit ci --bench-theatre nellis-test
           test -s $rows
           python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert r["run"]["frames"]==30 and r["passes"], r' $rows
+      - name: Stress scene smoke run (lavapipe, validation on, the generated scene)
+        if: matrix.preset == 'ci-linux-clang'
+        run: |
+          # --stress generated: a tiny scene made in code (no OpenStreetMap data), drawn
+          # through the GPU cull and the indirect draws on the test theatre. The numbers
+          # mean nothing here. The run must complete, write a row naming the scene, raise no
+          # validation message (exit 3), and the GPU cull's counts must match the CPU's
+          # (--stress-verify, exit 8).
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+          rows=build/${{ matrix.preset }}/stress-smoke.jsonl
+          rm -f $rows
+          xvfb-run -a -s "-screen 0 1920x1080x24" build/${{ matrix.preset }}/apps/viper \
+            --validation --video-driver x11 --log-dir build/${{ matrix.preset }}/logs \
+            --theatre data/terrain/nellis-test --stress generated --stress-verify \
+            --render-scale 0.25 --msaa 1 --bench 30 --bench-cameras tests/bench/nellis.cameras \
+            --bench-camera final-03l --bench-out $rows --bench-commit ci --bench-theatre nellis-test
+          test -s $rows
+          python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); s=r["stress"]; assert s["scene"]=="generated" and s["buildings"]==100 and s["trees"]==4000, s; assert any(p["name"]=="stress cull" for p in r["passes"]), r["passes"]' $rows
       - name: VR smoke test (OpenXR, Monado's simulated headset and null compositor)
         if: matrix.preset == 'ci-linux-clang'
         run: |

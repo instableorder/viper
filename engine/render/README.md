@@ -27,13 +27,15 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 
 | Pass | What |
 | --- | --- |
+| displays | the cockpit display images (`Scene::displays`), once a frame before the views |
 | terrain upload | new terrain nodes: slot records, heights and imagery from the staging buffer |
 | terrain shadows | horizon-angle cache of new nodes, and of up to 32 drawn nodes once the sun's azimuth has moved half a degree (`terrain_horizon.comp`) |
+| stress clear, stress cull, stress readback | with `--stress`: the commands and counts of the stress scene's GPU cull, one cull against the union of the main view's eye frusta (`stress_cull.comp`), and its counts copied back for the overlay and the bench |
 | transmittance + multiple scattering | atmosphere tables, only when the haze setting changes |
 | sky view | sky radiance by direction for the eye (256 x 192, rows concentrated at the horizon) |
 | sky irradiance | ambient light from the sky and ground, as spherical harmonics (9 coefficients) |
 | aerial perspective | the haze volume: in-scattering and transmittance by direction and distance from the eye, 64 x 64 x 32, aligned with the sky (azimuth from the sun, elevation from the horizon) and shared by all views |
-| scene | terrain, backdrop, sky, cockpit, combiner glass into an HDR target (RGBA16F, D32), 4x MSAA |
+| scene | terrain, backdrop, models, the stress scene (`--stress`), sky, cockpit, combiner glass into an HDR target (RGBA16F, D32), 4x MSAA |
 | resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014); velocity takes sample 0 |
 | tonemap | ACES fit and dither to the swapchain |
 | hud | HUD lines on the swapchain at full resolution, where the combiner glass is seen |
@@ -63,12 +65,32 @@ descriptor sets:
 | `resolve_pass` | the MSAA resolve |
 | `terrain_pass` | the terrain streamer (`terrain_renderer`), its upload pass and pipeline |
 | `hud_pass` | HUD segment buffers and the line pipeline (drawn on the output) |
+| `stress_pass` | the stress scene (`features::kStress`, `--stress`): one vertex and index buffer of meshes, an instance table, one GPU cull per frame and indirect draws (below) |
 | `display_pass` | cockpit display images (`Scene::displays`: MFDs, DED): 2D lines drawn into mipmapped images in the material table, before the views |
 | `cockpit_pass` | the placeholder cockpit mesh, opaque and glass pipelines; its screens show the display images |
 | `tonemap_pass` | scene target layer to an output image (the window's swapchain or a VR eye), or a debug view |
 | `screenshot` | copy of the output before the debug UI, written as PNG |
 | `ui_layer` | the Dear ImGui backends |
 | `rml_pass` | RmlUi's render interface for the product UI (`engine/ui`): geometry and texture uploads, draws recorded during `Rml::Context::Render()`, one `ui` pass on the window; no clip masks, layers or filters yet |
+
+The stress scene (`stress_pass`, PR 1 of the visual-fidelity slice, DR-56) is the renderer's first
+GPU-driven draw path, built to be what `ModelPass` later moves onto. `StressContent`
+(`stress_content.hpp`) holds meshes and instances with no idea where they came from; the stress
+scene file (`stress_scene.hpp`, written by `tools/stress/extract_osm.py`) is the first thing that
+builds one. Meshes are *unique* (a building: one indirect draw per kept instance, compacted by the
+cull into `vkCmdDrawIndexedIndirectCount`, the instance in `firstInstance`) or *instanced* (a tree
+crown: one `vkCmdDrawIndexedIndirect` whose instance count the cull writes, a visible list the
+vertex shader reads). One cull per frame against the union of the main view's eye frusta, with a
+distance limit and fade for instanced meshes (`RenderSettings::stress_tree_distance_m`, reported
+in `StressStats` and the bench row); extra views (`--mirror`) do not select the feature. Instances
+are in the scene anchor's tangent frame (east, north, up, floats, DR-03) and reach the GPU with
+the frame's rotation and its offset from the view's reference eye in the push constants.
+`stress_cull.cpp` is the CPU form of the cull's arithmetic, and `--stress-verify` compares the
+two every frame. The device features: `multiDrawIndirect` and `drawIndirectFirstInstance` (core)
+and `VK_KHR_draw_indirect_count` are enabled where the GPU has them and required by nothing at
+start; `Renderer::add_stress_scene` fails loudly (exit 5) if unique meshes cannot be drawn
+without the first two, and without the count extension the unique draws are one fixed-size
+indirect draw of every instance's slot, the unused ones empty.
 
 Light is in physical units: the sun is 128,000 lux at the top of the
 atmosphere, surfaces are Lambertian (luminance in cd/m2). Every shader that
