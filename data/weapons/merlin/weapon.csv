@@ -70,7 +70,7 @@ arm_time,1,s,,tuning,invented for Viper
 arm_distance,100,m,,tuning,invented for Viper
 trigger_radius,8,m,,tuning,invented for Viper: as kestrel; one direct hit kills the bandit whose Health is 0.5
 delay_gain,0,,,tuning,invented for Viper
-damage_radius,12,m,,tuning,invented for Viper
+damage_radius,22,m,,tuning,invented for Viper: P8 widened from the kestrel 12 m so a proximity burst inside the 8 m trigger radius kills the BVR target
 damage_at_centre,1,,,tuning,invented for Viper
 falloff_shape,1,,,tuning,invented for Viper
 damage_scatter,0,,,tuning,invented for Viper
