@@ -253,6 +253,7 @@ struct Options {
     bool mirror = false;
     bool no_mirror = false;  // VR only: no window image, no left-eye mirror
     std::uint32_t terrain_slots = 2048;
+    bool terrain_slots_set = false;  // --terrain-slots given (vs the default)
     double terrain_lod_pixels = 3.0;
     std::string terrain_materials;
     std::optional<std::uint16_t> opentrack;
@@ -491,6 +492,9 @@ std::optional<Options> parse_args(int argc, char** argv) {
                  o.terrain_lod_pixels <= 16.0;
         } else if (a == "--terrain-slots") {
             ok = parse_number(value(), o.terrain_slots) && o.terrain_slots >= 64;
+            if (ok) {
+                o.terrain_slots_set = true;
+            }
         } else if (a == "--opentrack") {
             std::uint16_t port = 4242;
             if (i + 1 < argc && argv[i + 1][0] != '-') {
@@ -937,7 +941,11 @@ int main(int argc, char** argv) {
     ropt.theatre = theatre_dir;
     ropt.mirror = !o.no_mirror;
     ropt.pipeline_cache_dir = platform::cache_dir() / "pipelines";
-    ropt.terrain.slots = o.terrain_slots;
+    // In VR the two eyes' union keeps far more high-detail nodes resident
+    // than one eye, and 2048 slots pushed ground-heavy frames over the
+    // display period (headset tearing). Default to 1024 there unless the
+    // user asked for another count.
+    ropt.terrain.slots = o.vr && xr_runtime && !o.terrain_slots_set ? 1024 : o.terrain_slots;
     ropt.terrain.lod_pixels = o.terrain_lod_pixels;
     if (o.terrain_materials.empty()) {
         std::error_code ec;
