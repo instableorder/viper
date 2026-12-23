@@ -1,0 +1,47 @@
+# W-gate P8 add-on (185): the straight MERLIN miss — a fleeing bandit outruns
+# the missile's reach. The complement to merlin_bvr_kill.scn (the hit): the
+# MERLIN is not omniscient. It has a finite reach and a finite energy state,
+# and a bandit that keeps running can shake it.
+#
+# Geometry: a pulled-in OVERTAKE (fleeing), not the head-on shot. The bandit
+# flies the jet's heading (090) at 250 kt, 16.5 km ahead; the jet gives chase
+# at 450 kt. Both stay level at 20000 ft, so the elevation stays ~0 and the
+# radar's down-looking clutter notch does not apply. The jet's FCR sees the
+# bandit's tail and holds Track by launch, so the MERLIN leaves at t=14 (the
+# runner holds a radar-seeker shot until the radar is in Track, so the t= is
+# the earliest, not the exact, fire tick — here it fires right at t=14).
+#
+# Why an overtake and not the head-on straight: the head-on geometry sits on
+# the hit/miss cliff near 30 km (184), and its per-seed noise holds a "homing
+# outlier" class — a few percent of seeds draw a seeker/guidance noise stream
+# whose missile stays above min_speed at closest approach and keeps converging
+# to within tens of metres, while the other seeds fall hundreds of metres
+# short (within seeds 1..16 that is seed 13). So there is no head-on range
+# where all 16 seeds miss by a few hundred metres: once the stragglers stop
+# converging, the rest are kilometres short. The overtake geometry has no such
+# outlier class — every seed's missile runs its motor out the same way — so
+# the miss is seed-stable. (185 swept both; this is the robust one.)
+#
+# The miss itself: the MERLIN launches at t=14 from ~15 km (14 s of chase
+# closure). Its motor burns 6 s, then it coasts. It genuinely runs the chase
+# down — closing from ~15 km to within ~550 m over a ~46 s flight — but the
+# coasting missile bleeds to the 200 m/s min_speed floor before it can close
+# the last few hundred metres, and the round ends `slow`. A reach/energy miss:
+# the missile tried, got close, and ran out of push. It is not a blowout — at
+# 25 km the same geometry fell ~9 km short; 16.5 km pulls the chase in to a
+# few hundred metres.
+#
+# Robustness: the miss distance is seed-stable. Seeds 1..64 all miss, with the
+# closest approach spanning 522-566 m (seed 1: 553 m) — a few hundred metres
+# of clear margin, far above the 8 m fuze trigger, and no seed near the
+# geometry's hit/miss cliff (~15.8 km here). As in P5/P8 the logged
+# miss_distance is the closest separation *sampled* on the previous tick — an
+# upper bound; the fuze bursts on the first tick whose within-tick closest
+# approach drops under the trigger, so a miss means it never did.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target  bandit at bearing 090 from shooter 16.5km 20000ft hdg 090 250kt side red
+shoot   merlin at t=14.0 from shooter at target
+expect  miss

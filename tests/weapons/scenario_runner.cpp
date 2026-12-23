@@ -39,7 +39,7 @@
 // byte-identical files.
 //
 // It builds a session::Session (the composition root the headless app uses),
-// populates the shooter and the target drones from the scenario, fires each
+// populates the shooter and the target drones (or bandits) from the scenario, fires each
 // shot through the real weapons path (spawn_munition with a LaunchState built
 // from the shooter's state, aimed at the target — see "Aim" below), runs the
 // world headless to the end of the engagement and reports per shot: outcome
@@ -62,6 +62,14 @@
 //   shooter jet|drone at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>
 //   target drone at bearing <deg> from shooter <dist> <alt> hdg <deg> <speed> side <blue|red>
 //   target drone at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>
+//   target bandit at bearing <deg> from shooter <dist> <alt> hdg <deg> <speed> side red [weave]
+//   target bandit at <lat> <lon> <alt> hdg <deg> <speed> side red [weave]
+//                              the bandit's side is data-driven (its signature
+//                              is always hostile); it flies straight, or weaves
+//                              (add `weave`, or `weave <period_s>` for a
+//                              specific period): its heading oscillates ±30°
+//                              around the spawn heading, switching every half
+//                              period
 //   target script <leg> ; <leg> ; ...     the legs of the last target
 //   shoot <weapon> at t=<s> from shooter at target
 //   shoot <weapon> at edge <frac> from shooter at target
@@ -144,11 +152,14 @@
 //
 // Ordering note: the drone mover is a sim::Vehicles the runner adds after the
 // session, so in the Physics group the drones step after the fuze (and after
-// the munitions). The fuze recovers a candidate's start-of-tick position from
-// its end-of-tick one, so a drone it tests is a tick behind — under one tick
-// of travel, deterministic, and the reason the targets belong inside the
-// session before the fuze member (a later phase wires that; see the report).
-// Everything the runner reads is end-of-tick state, which is consistent.
+// the munitions). A bandit target joins the same container and steps with
+// them, on the same footing; its AI decision runs on the Tactical tick ahead
+// of the Physics group, as anywhere. The fuze recovers a candidate's
+// start-of-tick position from its end-of-tick one, so a drone or bandit it
+// tests is a tick behind — under one tick of travel, deterministic, and the
+// reason the targets belong inside the session before the fuze member (a
+// later phase wires that; see the report). Everything the runner reads is
+// end-of-tick state, which is consistent.
 //
 // No wall clock: the runner runs the sim as fast as it goes and reports sim
 // time only (DR-02; the sim itself is deterministic per build and platform).
@@ -156,9 +167,11 @@
 #include "scenario_seeds.hpp"
 #include "trace_engine.hpp"
 
+#include <viper/avionics/radar.hpp>
 #include <viper/core/dmath.hpp>
 #include <viper/core/log.hpp>
 #include <viper/flight/acmi.hpp>
+#include <viper/flight/bandit.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/session/session.hpp>
 #include <viper/sim/geo.hpp>
@@ -198,6 +211,7 @@
 namespace {
 
 namespace sim = viper::sim;
+namespace av = viper::avionics;
 namespace session = viper::session;
 namespace tg = viper::targets;
 namespace wp = viper::weapons;
@@ -213,6 +227,9 @@ namespace tr = viper::trace;
 // not run forever. 400 s covers every shipped weapon's max_flight_time with
 // room; a scenario that hits it is reported, not hidden.
 constexpr sim::Tick kTickCap = static_cast<sim::Tick>(400) * sim::kBaseRateHz;
+
+// Rad per degree (the codebase's fixed literal, as in radar.cpp).
+constexpr double kRadToDeg = 57.29577951308232;
 
 // The ACMI sample cadence (W08 P3c): every kBaseRateHz/kRateHz base ticks —
 // 10 Hz, the writer's kRateHz and the cadence the viper app samples at (its
@@ -376,6 +393,14 @@ struct ShooterSpec {
 
 struct TargetSpec {
     int line = 0;
+    // A bandit (flight::BanditType) rather than a drone: the same placement
+    // syntax, the mover is not, and the bandit's side is data-driven (red).
+    bool is_bandit = false;
+    // Weave: a bandit oscillates its heading around the spawn heading
+    // (flight::BanditBehaviour::Weave) instead of holding straight. The
+    // period is in seconds; 0 keeps the bandit's default. Bandits only.
+    bool weave = false;
+    double weave_period_s = 0.0;
     // Bearing placement relative to the shooter, or absolute coordinates.
     bool by_bearing = false;
     double bearing_deg = 0.0;  // true from the shooter
@@ -790,6 +815,11 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                 if (sc.targets.empty()) {
                     err.message = "target script before any target drone";
                     ok = false;
+                } else if (sc.targets.back().is_bandit) {
+                    err.message =
+                        "target script needs a drone target; a bandit flies its "
+                        "behaviour";
+                    ok = false;
                 } else {
                     TargetSpec& t = sc.targets.back();
                     if (t.has_script) {
@@ -843,12 +873,34 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                         }
                     }
                 }
-            } else if (tok.size() >= 3 && tok[1] == "drone" && tok[2] == "at") {
+            } else if (tok.size() >= 3 && (tok[1] == "drone" || tok[1] == "bandit") &&
+                       tok[2] == "at") {
                 // Two shapes, both ending <alt> hdg <deg> <speed> side <name>:
                 //   target drone at bearing <deg> from shooter <dist> ...
                 //   target drone at <lat> <lon> <alt> ...
+                // A bandit may end with "weave" or "weave <period_s>"; strip
+                // it here so the exact-count placement parse below is unchanged.
+                bool weave = false;
+                double weave_period_s = 0.0;
+                if (tok[1] == "bandit") {
+                    if (tok.back() == "weave") {
+                        weave = true;
+                        tok.pop_back();
+                    } else if (tok.size() >= 2 && tok[tok.size() - 2] == "weave") {
+                        double period = 0.0;
+                        if (parse_double(tok.back(), period) && period > 0.0) {
+                            weave = true;
+                            weave_period_s = period;
+                            tok.pop_back();
+                            tok.pop_back();
+                        }
+                    }
+                }
                 TargetSpec t;
                 t.line = no;
+                t.is_bandit = tok[1] == "bandit";
+                t.weave = weave;
+                t.weave_period_s = weave_period_s;
                 std::size_t i = 3;
                 if (i < tok.size() && tok[i] == "bearing") {
                     // bearing <deg> from shooter <dist>, then the tail.
@@ -884,7 +936,18 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                         spd <= 0.0) {
                         err.message = "target: bad position, heading, speed or side";
                         ok = false;
-                    } else {
+                    } else if (t.is_bandit) {
+                        // The bandit's side is data-driven (its signature is
+                        // always hostile, flight/bandit.cpp), so a blue
+                        // statement is refused rather than silently ignored.
+                        if (side != 1) {
+                            err.message =
+                                "target bandit: its signature is side red; the "
+                                "scenario says side blue";
+                            ok = false;
+                        }
+                    }
+                    if (ok) {
                         t.lat_deg = lat;
                         t.lon_deg = lon;
                         t.alt_m = alt;
@@ -895,7 +958,7 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                     }
                 }
             } else {
-                err.message = "target is \"drone at ...\" or \"script ...\"";
+                err.message = "target is \"drone at ...\", \"bandit at ...\" or \"script ...\"";
                 ok = false;
             }
         } else if (head == "shoot") {
@@ -1235,9 +1298,9 @@ sim::Vec3 target_position(const TargetSpec& t, const sim::Vec3& shooter_ecef) {
 
 // The published list for one ACMI sample: the Session's entities (the
 // flight's vehicles — the jet — and the munitions, kind 100 + type) plus the
-// drones, which the runner moves in its own sim::Vehicles (the header's
-// ordering note: the drones step after the fuze), so Session::entities does
-// not see them. The same merge the P3b engagement test makes ("the
+// drones and any bandit, which the runner moves in its own sim::Vehicles (the
+// header's ordering note: they step after the fuze), so Session::entities
+// does not see them. The same merge the P3b engagement test makes ("the
 // Session::entities shape"): the live app needs no merge because its drones
 // and bandits are registered in the flight's vehicles (fight.cpp adds the
 // bandits there); the runner cannot, without changing the step order and
@@ -1262,7 +1325,8 @@ std::vector<sim::EntityPose> acmi_poses(session::Session& session, sim::Vehicles
 // The ACMI covers this one run — the caller passes the writer for the first
 // seed only, like the trace.
 RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& drone_data,
-                   bool verbose, tr::Writer* trace, flt::AcmiWriter* acmi) {
+                   const flt::BanditData& bandit_data, bool verbose, tr::Writer* trace,
+                   flt::AcmiWriter* acmi) {
     RunResult out;
     sim::World world(seed);
     sim::Ecs& ecs = world.ecs();
@@ -1288,6 +1352,22 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
     sim::Vehicles vehicles(world);
     tg::DroneType& drone_type =
         vehicles.add(std::make_unique<tg::DroneType>(world, session.environment, drone_data));
+    // The bandit mover, only for scenarios with a bandit target: the bandit
+    // type is added only by scenarios that want bandits (the bandit.hpp
+    // header — a world without one registers nothing and hashes as before).
+    // It joins the same Vehicles container as the drones, so it steps with
+    // them — after the session's Physics systems, the fuze included (the
+    // header's ordering note).
+    flt::BanditType* bandit_type = nullptr;
+    for (const TargetSpec& t : sc.targets) {
+        if (t.is_bandit) {
+            // Through Vehicles::add, like the drone: that is what registers the
+            // type's step, so the bandit's motion integrates with the world.
+            bandit_type = &vehicles.add(std::make_unique<flt::BanditType>(
+                world, vehicles, session.environment, bandit_data));
+            break;
+        }
+    }
 
     // The shooter.
     sim::Entity shooter{};
@@ -1359,17 +1439,37 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
     for (const TargetSpec& t : sc.targets) {
         const sim::Vec3 pos = target_position(t, shooter_ecef);
         const sim::geo::Geodetic g = sim::geo::to_geodetic(pos);
-        tg::DroneSpawn ds;
-        ds.lat_deg = sim::to_degrees(g.latitude);
-        ds.lon_deg = sim::to_degrees(g.longitude);
-        ds.altitude = g.height.si();
-        ds.heading_deg = t.hdg_deg;
-        ds.speed = t.speed_ms;
-        ds.side = t.side;
-        ds.legs = t.legs;
-        const sim::Entity e = drone_type.spawn(world, ds);
+        sim::Entity e;
+        if (t.is_bandit) {
+            flt::BanditSpawn bs;
+            bs.lat_deg = sim::to_degrees(g.latitude);
+            bs.lon_deg = sim::to_degrees(g.longitude);
+            bs.altitude = g.height.si();
+            bs.heading_deg = t.hdg_deg;
+            bs.speed = t.speed_ms;
+            bs.behaviour = t.weave ? flt::BanditBehaviour::Weave : flt::BanditBehaviour::Straight;
+            bs.target = shooter_id;
+            e = bandit_type->spawn(world, bs);
+            if (t.weave && t.weave_period_s > 0.0) {
+                // The period is a scenario tuning knob and BanditSpawn has no
+                // field for it; set it on the component before the first step
+                // rather than widen the flight module's spawn API for the harness.
+                ecs.get<flt::BanditAi>(e).weave_period = t.weave_period_s;
+            }
+        } else {
+            tg::DroneSpawn ds;
+            ds.lat_deg = sim::to_degrees(g.latitude);
+            ds.lon_deg = sim::to_degrees(g.longitude);
+            ds.altitude = g.height.si();
+            ds.heading_deg = t.hdg_deg;
+            ds.speed = t.speed_ms;
+            ds.side = t.side;
+            ds.legs = t.legs;
+            e = drone_type.spawn(world, ds);
+        }
         if (e.is_null()) {
-            throw SetupError{std::format("target {} was refused (script?)", t.line)};
+            throw SetupError{std::format("target {} was refused ({})", t.line,
+                                         t.is_bandit ? "bandit spawn" : "script?")};
         }
         target_ents.push_back(e);
         target_ids.push_back(ecs.sim_id(e));
@@ -1399,6 +1499,44 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
                                 s.line, s.weapon)};
             }
             edge_ranges[i] = s.edge_frac * zone.r_max;
+        }
+    }
+
+    // The FCR (P8): a shot whose weapon carries an active radar seeker needs
+    // the launcher's real radar to hold a lock — the midcourse fix rides the
+    // radar's designation (weapons/support.cpp) and the seeker stays dark
+    // until the support gate opens. The jet's pose comes from its
+    // world::Kinematics (the flight system publishes it every tick) and the
+    // radar reads the platform from the ECS (avionics/radar.cpp), so the jet
+    // does not have to be in the runner's vehicles roster; the targets stay
+    // roster-sourced.
+    std::vector<bool> radar_shot(sc.shots.size(), false);
+    bool any_radar_shot = false;
+    std::size_t radar_shot_index = 0;
+    for (std::size_t i = 0; i < sc.shots.size(); ++i) {
+        if (session.library[shot_types[i]].seeker.kind == wp::SeekerKind::RadarActive) {
+            radar_shot[i] = true;
+            if (!any_radar_shot) {
+                radar_shot_index = i;
+            }
+            any_radar_shot = true;
+        }
+    }
+    // Only a jet carries the FCR (a drone shooter has no radar to drive).
+    const bool need_radar = any_radar_shot && sc.shooter.kind == ShooterKind::Jet;
+
+    // The jet's radar, when a shot needs it: created after the world and the
+    // vehicles roster (it reads the targets from the roster) and declared
+    // here so it outlives the run loop; the destruction order then tears it
+    // down before the world — safe, its scan lambda only runs inside
+    // world.step() in the loop below. Power on: Search, the scan starts.
+    std::unique_ptr<av::Radar> radar;
+    sim::Entity radar_e{};
+    if (need_radar) {
+        radar = std::make_unique<av::Radar>(world, vehicles);
+        radar_e = radar->install(world, shooter_id);
+        if (!world.submit({world.tick(), av::command::kRadar, av::radar_setting::kPower, 1.0})) {
+            throw SetupError{"the radar power-on command was refused"};
         }
     }
 
@@ -1465,6 +1603,26 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
     while (world.tick() < kTickCap) {
         const sim::Tick tick = world.tick();
         acmi_last_tick = tick;
+        // The FCR's TMS up (P8): while the radar is searching, point it at
+        // the target the radar shot rides — the cursor is the target's range
+        // and its bearing from the jet's nose, positive right (the convention
+        // Radar::geometry uses; the jet's pose from its Kinematics, the
+        // target's from its own). kDesignate is a no-op outside Search, so
+        // submitting every tick is safe; a lock lost in flight is re-made.
+        // The cursor rides the first radar shot's target: correct when all
+        // radar shots engage the same target (the common case); a scenario
+        // firing radar shots at different targets is not supported and would
+        // end honestly as "unfinished".
+        if (radar != nullptr && ecs.get<av::RadarState>(radar_e).mode == av::RadarMode::Search) {
+            const wd::Kinematics& jk = ecs.get<wd::Kinematics>(shooter);
+            const wd::Kinematics& tk =
+                ecs.get<wd::Kinematics>(target_ents[sc.shots[radar_shot_index].target]);
+            const av::Radar::Frame f = av::Radar::frame_of(jk.ecef, jk.velocity, jk.attitude);
+            const sim::Vec3 rel = tk.ecef - jk.ecef;
+            const double az_deg = dm::atan2(sim::dot(rel, f.y), sim::dot(rel, f.x)) * kRadToDeg;
+            world.submit({tick, av::command::kRadar, av::radar_setting::kDesignate,
+                          av::radar::pack_cursor(sim::norm(rel), az_deg)});
+        }
         // Fire the shots due this tick, in scenario order.
         for (std::size_t i = 0; i < sc.shots.size(); ++i) {
             if (fired[i]) {
@@ -1472,6 +1630,16 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
             }
             if (!sc.shots[i].by_edge) {
                 if (tick >= fire_ticks[i]) {
+                    // A radar-seeker shot is held until the launcher's radar
+                    // holds a lock (P8): fired into no lock it would ride no
+                    // support fix and its seeker would stay dark — a silent
+                    // miss. The scenario's t= is then the earliest, not the
+                    // exact, fire tick. (With no radar created — a drone
+                    // shooter — nothing is held.)
+                    if (radar != nullptr && radar_shot[i] &&
+                        ecs.get<av::RadarState>(radar_e).mode != av::RadarMode::Track) {
+                        continue;
+                    }
                     fire(i);
                 }
             } else {
@@ -1844,8 +2012,9 @@ void print_shot(const ShotResult& r, const ShotSpec& s, std::size_t index) {
 // verdict (and prints the report). The report shows the first run; --verbose
 // shows every seed. `acmi` (null: no ACMI) receives the first seed's run only
 // — one ACMI file is one engagement, like the trace.
-Verdict run_scenario(const Scenario& sc, const tg::DroneData& drone_data, bool verbose,
-                     bool summary_row, std::FILE* csv, tr::Writer* trace, flt::AcmiWriter* acmi) {
+Verdict run_scenario(const Scenario& sc, const tg::DroneData& drone_data,
+                     const flt::BanditData& bandit_data, bool verbose, bool summary_row,
+                     std::FILE* csv, tr::Writer* trace, flt::AcmiWriter* acmi) {
     // The seeds this scenario runs (the factored selection, unit-tested in
     // tests/unit/test_scenario_seeds.cpp): "seeds N" runs 1..N, "seed N"
     // alone runs N, neither runs seed 1. (Review 137 W1: the old loop ran
@@ -1874,8 +2043,8 @@ Verdict run_scenario(const Scenario& sc, const tg::DroneData& drone_data, bool v
     runs.reserve(seeds.size());
     verdicts.reserve(seeds.size());
     for (std::size_t s = 0; s < seeds.size(); ++s) {
-        runs.push_back(run_once(sc, seeds[s], drone_data, verbose, s == 0 ? trace : nullptr,
-                                s == 0 ? acmi : nullptr));
+        runs.push_back(run_once(sc, seeds[s], drone_data, bandit_data, verbose,
+                                s == 0 ? trace : nullptr, s == 0 ? acmi : nullptr));
         verdicts.push_back(evaluate(sc, runs.back().shots));
     }
     check_seed_agreement(sc, seeds, runs, verdicts);
@@ -2015,10 +2184,13 @@ int main(int argc, char** argv) {
                      "scenario,seed,shot,outcome,reason,miss_distance_m,lock_time_s,"
                      "target_speed_loss_ms,verdict\n");
         tg::DroneData drone_data;
+        flt::BanditData bandit_data;
         try {
             drone_data = tg::DroneData::load(std::filesystem::path{VIPER_DATA_DIR} / "world");
+            bandit_data = flt::BanditData::load(std::filesystem::path{VIPER_DATA_DIR} / "ai" /
+                                                "bandit_l1.csv");
         } catch (const std::exception& e) {
-            std::fprintf(stderr, "cannot load the drone data: %s\n", e.what());
+            std::fprintf(stderr, "cannot load the target data: %s\n", e.what());
             std::fclose(csv);
             return 2;
         }
@@ -2033,7 +2205,8 @@ int main(int argc, char** argv) {
             bool scenario_ok = true;
             try {
                 scenario_ok =
-                    run_scenario(*sc, drone_data, verbose, true, csv, nullptr, nullptr).ok;
+                    run_scenario(*sc, drone_data, bandit_data, verbose, true, csv, nullptr, nullptr)
+                        .ok;
             } catch (const SetupError& e) {
                 std::fprintf(stderr, "%s: %s\n", path.string().c_str(), e.message.c_str());
                 std::fclose(csv);
@@ -2066,10 +2239,13 @@ int main(int argc, char** argv) {
         return 2;
     }
     tg::DroneData drone_data;
+    flt::BanditData bandit_data;
     try {
         drone_data = tg::DroneData::load(std::filesystem::path{VIPER_DATA_DIR} / "world");
+        bandit_data =
+            flt::BanditData::load(std::filesystem::path{VIPER_DATA_DIR} / "ai" / "bandit_l1.csv");
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "cannot load the drone data: %s\n", e.what());
+        std::fprintf(stderr, "cannot load the target data: %s\n", e.what());
         return 2;
     }
     if (verbose) {
@@ -2112,7 +2288,8 @@ int main(int argc, char** argv) {
     }
     Verdict v;
     try {
-        v = run_scenario(*sc, drone_data, verbose, false, nullptr, tracer.get(), acmi.get());
+        v = run_scenario(*sc, drone_data, bandit_data, verbose, false, nullptr, tracer.get(),
+                         acmi.get());
     } catch (const SetupError& e) {
         std::fprintf(stderr, "%s: %s\n", sc->path.string().c_str(), e.message.c_str());
         return 2;

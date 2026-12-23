@@ -53,9 +53,11 @@ inline constexpr std::uint8_t kMemory = 3;  // lock lost, last track held
 // track; kNone while it holds one. The basic IR seeker (W10) sets kFov, kSignal
 // or kMasked; W10b adds kSun and (since P3) records the cause on the Memory
 // entry — held to the terminal Off, cleared on a re-acquired Track; W13 adds
-// causes (the W10b table lists decoy among them). Guidance does not read it
-// yet; W13 will treat a non-kNone cause on an Off as the seeker's declared
-// terminal loss (see the timer contract's exit semantics and the W13 plan).
+// causes (the W10b table lists decoy among them). Guidance (W13 C1) reads it:
+// a non-kNone cause on an Off is the seeker's declared terminal loss, so the
+// ballistic entry fires even when an aim point is held — a supported round that
+// gave up self-destructs instead of flying on midcourse on a stale fix. A
+// no-cause Off with an aim point (pre-activation) keeps flying.
 //
 // APPEND-ONLY: the values are saved in snapshots (MunitionSeeker is Saved),
 // so existing values must never be renumbered — a saved 2 has to keep
@@ -66,6 +68,9 @@ inline constexpr std::uint8_t kFov = 1;     // W10: the target left the field of
 inline constexpr std::uint8_t kSignal = 2;  // W10: the signal fell below the sensitivity
 inline constexpr std::uint8_t kMasked = 3;  // W10: terrain broke the line of sight
 inline constexpr std::uint8_t kSun = 4;     // W10b: the sun's pull dragged the head off the target
+inline constexpr std::uint8_t kNotch = 5;   // W13: the target notched the radar seeker
+inline constexpr std::uint8_t kRange =
+    6;  // W13: the target was never detected / out of radar range
 }  // namespace loss_cause
 
 // MunitionGuidance::phase.

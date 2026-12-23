@@ -5,6 +5,7 @@
 #include <viper/sim/geo.hpp>
 #include <viper/sim/tick.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/world/components.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -182,10 +183,48 @@ double BanditData::thrust(double throttle, double density, double mach) const no
 BanditType::BanditType(sim::World& world, const sim::Vehicles& vehicles,
                        const world::Environment& env, const BanditData& data)
     : vehicles_(vehicles), env_(env), data_(data) {
+    world::register_components(world.ecs());  // the bandit mirrors into Kinematics
     world.ecs().register_component<Bandit>();
     world.ecs().register_component<BanditAi>();
     world.add_system(sim::RateGroup::Tactical, "bandit.ai", [this](sim::World& w) { think(w); });
 }
+
+namespace {
+
+// Fictional tuning values (DR-64): the drone's signature at military power
+// (heat, aspect, rcs, hardness — data/world/drone.csv) at a fighter's length
+// (size 15, as the jet's): a fighter-sized hostile (side 1; the player is
+// side 0) that a radar and an IR seeker both see. The kill scenarios tune
+// against these. No skin-heat model yet: skin_heat stays 0, as for the drone.
+const world::Signature kBanditSignature = [] {
+    world::Signature s;
+    s.heat = 25.0;
+    s.heat_aspect = {0.2, 0.6, 1.0};
+    s.rcs = {1.5, 5.0, 2.5};
+    s.size = 15.0;
+    s.category = world::category::kAir;
+    s.side = 1;
+    s.hardness = 1;
+    return s;
+}();
+
+// Bandit stays the source of truth; Kinematics is its copy for the sensors.
+void mirror_kinematics(world::Kinematics& k, const Bandit& b) {
+    k.ecef = b.ecef;
+    k.velocity = b.velocity;
+    k.attitude = b.attitude;
+}
+
+// The bandit's starting Health (DR-64, fictional): a kill budget in the
+// damage model's abstract points, chosen against the fuze's numbers so the
+// phase's weapon can spend it. A KESTREL burst does at most 0.8 to an air
+// target of hardness 1 (damage_at_centre 1 x hardness_factor_1 0.8 x the air
+// category factor 1), so a fighter that takes one direct hit dies. The
+// drone's 1.0 (data/world/drone.csv) predates the fuze's damage economy — no
+// shipped weapon reaches it — and is not this phase's business.
+constexpr double kBanditHealth = 0.5;
+
+}  // namespace
 
 sim::Entity BanditType::spawn(sim::World& world, const BanditSpawn& s) const {
     const sim::geo::Geodetic g{sim::radians(s.lat_deg * kDeg), sim::radians(s.lon_deg * kDeg),
@@ -206,9 +245,16 @@ sim::Entity BanditType::spawn(sim::World& world, const BanditSpawn& s) const {
     ai.altitude = s.altitude;
     ai.speed = s.speed;
     sim::Ecs& ecs = world.ecs();
-    const sim::Entity e = ecs.create<Bandit, BanditAi>();
+    // The killable target (W-gate P5): the fuze's damage iteration is generic
+    // over Health + Kinematics + Signature — the P4 seam — so the Health
+    // rides with the seam components and a burst can kill the bandit.
+    const sim::Entity e =
+        ecs.create<Bandit, BanditAi, world::Kinematics, world::Signature, world::Health>();
     ecs.get<Bandit>(e) = b;
     ecs.get<BanditAi>(e) = ai;
+    mirror_kinematics(ecs.get<world::Kinematics>(e), b);
+    ecs.get<world::Signature>(e) = kBanditSignature;
+    ecs.get<world::Health>(e).value = kBanditHealth;
     return e;
 }
 
@@ -229,7 +275,8 @@ void BanditType::step(sim::World& world) {
     const BanditData& d = data_;
     const double dt = sim::kTickSeconds;
     const sim::Ground& ground = env_.ground();
-    world.ecs().each<Bandit, BanditAi>([&](sim::Entity, Bandit& b, const BanditAi& ai) {
+    sim::Ecs& ecs = world.ecs();
+    ecs.each<Bandit, BanditAi>([&](sim::Entity self, Bandit& b, const BanditAi& ai) {
         if (b.status != BanditStatus::Flying) {
             return;
         }
@@ -283,6 +330,9 @@ void BanditType::step(sim::World& world) {
         if (ground.height_above(b.ecef, up_ground) <= 0.0) {
             b.status = BanditStatus::Crashed;
             b.velocity = {};
+        }
+        if (ecs.has<world::Kinematics>(self)) {
+            mirror_kinematics(ecs.get<world::Kinematics>(self), b);
         }
     });
 }

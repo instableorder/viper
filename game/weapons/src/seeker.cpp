@@ -6,11 +6,13 @@
 #include <viper/core/dmath.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/sensors/infrared.hpp>
+#include <viper/sensors/radar.hpp>
 #include <viper/sim/tick.hpp>
 #include <viper/weapons/body.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/weapons/seeker.hpp>
+#include <viper/world/aspect.hpp>
 #include <viper/world/components.hpp>
 
 #include <algorithm>
@@ -85,6 +87,8 @@ inline constexpr std::uint8_t kOk = 0;
 inline constexpr std::uint8_t kFov = 1;
 inline constexpr std::uint8_t kMasked = 2;
 inline constexpr std::uint8_t kSignal = 3;
+inline constexpr std::uint8_t kNotch = 4;  // radar only
+inline constexpr std::uint8_t kRange = 5;  // radar only: out of range or co-located
 }  // namespace gate
 
 // One candidate's evaluation against the seeker head: the shared gate chain
@@ -100,6 +104,7 @@ struct Evaluation {
     std::uint8_t result = gate::kOk;
     sim::Vec3 dir{};      // unit, munition -> candidate
     double signal = 0.0;  // the candidate's IR signal at its real range
+    double range = 0.0;   // m, munition -> candidate (the radar gates set it)
     // The signal it needed: the sensitivity, times the clutter of the ground
     // behind it (sensors::ir_threshold). Set once the gate chain reaches the
     // lockability test; until then (or for a candidate that fails an earlier
@@ -172,6 +177,76 @@ Evaluation evaluate_candidate(const Candidate& c, const world::Kinematics& senso
     if (!lockable()) {
         ev.result = gate::kSignal;
         return ev;
+    }
+    return ev;
+}
+
+// The radar seeker's version of evaluate_candidate (W13 "Detectable"): the
+// same Evaluation, the radar's gates. `head` is the beam axis and `beam` its
+// half-angle (field_of_view in Track, search_half_angle in Search); `body` is
+// the gimbal limit's reference (a zero body — a round at rest — skips the
+// gimbal test, like the clamp). Detectable = inside the beam and the gimbal
+// limit, line of sight, range <= radar_range(the aspect rcs) and not notched.
+// There is no threshold/clutter test and no sun (a radar does not see them).
+// `signal` is the return strength rcs / range^4 (W13: candidates rank by it)
+// and `threshold` the strength at the radar's reference range, so signal >
+// threshold reads the same as "inside the radar range" in telemetry.
+// Cause order (want_cause): terrain, field of view (beam or gimbal), notch,
+// range; the per-update order runs the cheap gates first (the ground raycasts
+// of the line of sight and the notch last) — LOS is pure, same outcomes.
+double radar_threshold(const sensors::RadarParams& radar) noexcept {
+    const double r2 = radar.reference_range * radar.reference_range;
+    const double r4 = r2 * r2;
+    return radar.reference_rcs / (r4 > kMinRange ? r4 : kMinRange);
+}
+
+Evaluation evaluate_radar(const Candidate& c, const world::Kinematics& sensor,
+                          const sim::Vec3& head, const sim::Vec3& body, double beam,
+                          const Seeker& seeker, const world::Environment& env, bool want_cause) {
+    Evaluation ev{};
+    ev.threshold = radar_threshold(seeker.radar);
+    const sim::Vec3 rel = c.kin.ecef - sensor.ecef;
+    const double range = sim::norm(rel);
+    if (!(range > kMinRange)) {
+        ev.result = gate::kRange;  // co-located: no direction, no return
+        return ev;
+    }
+    ev.range = range;
+    ev.dir = rel * (1.0 / range);
+    double ccos = sim::dot(head, ev.dir);
+    ccos = ccos < -1.0 ? -1.0 : (ccos > 1.0 ? 1.0 : ccos);
+    const sensors::Look look = sensors::look(sensor, body, c.kin);
+    const bool in_view =
+        core::dm::acos(ccos) <= beam &&
+        (!(sim::norm(body) > kMinLos) || look.off_boresight <= seeker.gimbal_limit);
+    const double rcs =
+        world::blend(c.sig.rcs, world::aspect_weights(look.direction, c.kin.attitude));
+    const double r2 = range * range;
+    ev.signal = rcs / (r2 * r2);
+    const bool in_range = range <= sensors::radar_range(seeker.radar, rcs);
+    const auto notched = [&]() {
+        return sensors::in_notch(env, seeker.radar, sensor, c.kin, look);
+    };
+    if (want_cause) {
+        if (!env.line_of_sight(sensor.ecef, c.kin.ecef)) {
+            ev.result = gate::kMasked;
+        } else if (!in_view) {
+            ev.result = gate::kFov;
+        } else if (notched()) {
+            ev.result = gate::kNotch;
+        } else if (!in_range) {
+            ev.result = gate::kRange;
+        }
+        return ev;
+    }
+    if (!in_view) {
+        ev.result = gate::kFov;
+    } else if (!in_range) {
+        ev.result = gate::kRange;
+    } else if (!env.line_of_sight(sensor.ecef, c.kin.ecef)) {
+        ev.result = gate::kMasked;
+    } else if (notched()) {
+        ev.result = gate::kNotch;
     }
     return ev;
 }
@@ -282,6 +357,22 @@ void enter_memory(MunitionSeeker& sk, std::uint8_t cause, sim::Tick now) noexcep
     sk.state_since_tick = static_cast<std::uint32_t>(now);
 }
 
+// The active radar seeker's way out of a lost track (W13 "Otherwise back to
+// Search around the prediction"): Search again, with the scan clock restarted
+// (state_since_tick — the scan is a function of it), the target and the dwell
+// cleared, and the cause kept: it is held while the seeker searches and is
+// the cause of the terminal Off if the scan finds nothing (the W09 C1 rule;
+// radar_search). The cause being non-kNone is also what marks this Search as
+// one that radiates regardless of activation.
+void resume_search(MunitionSeeker& sk, std::uint8_t cause, sim::Tick now) noexcept {
+    sk.state = seeker_state::kSearch;
+    sk.loss_cause = cause;
+    sk.state_since_tick = static_cast<std::uint32_t>(now);
+    sk.target = sim::SimId{};
+    sk.dwell_target = {};
+    sk.dwell_since_tick = 0;
+}
+
 // The Search update with nothing lockable in view: the head rides the body
 // axis (owner decision, W10 P1 — the caged seeker follows boresight; W10b's
 // search scan is boresight + a scan pattern, added here), the track fields
@@ -307,6 +398,97 @@ world::Kinematics sensor_kinematics(const MunitionBody& b) {
     sensor.ecef = b.s.ecef;
     sensor.velocity = b.s.velocity;
     return sensor;
+}
+
+// Plan steps 4-5, shared by every seeker kind: turn the axis toward `want` at
+// no more than track_rate_limit (rad/s scaled by the 100 Hz dt), stop at
+// gimbal_limit from the body axis, and write the track. los_rate is the
+// axis's actual change per update — after the gimbal clamp, which can only
+// reduce the turn — first-order filtered with track_tau (W10b P3): the exact
+// discrete form of the continuous lag dy/dt = (x - y) / tau, y += (x - y) *
+// (1 - exp(-dt / tau)). The track noise rides on the filter's INPUT (review
+// M2): the raw change plus this update's noise is the filter's x, and the
+// filter state y is the previously written (filtered) los_rate — so the
+// filter genuinely attenuates the noise (stationary std sigma * sqrt(alpha /
+// (2 - alpha)) for a noise std of sigma). The P3 draft had the noise after
+// the filter instead — an AR(1) driven by the full noise, stationary std
+// sigma / sqrt(alpha * (2 - alpha)): more filtering meant MORE reported
+// noise. Writing the raw change, then the noise, then the filter keeps one
+// helper, one draw pair per update, and the stream order unchanged. track_tau
+// <= 0 is passthrough (the W10 door): the raw change plus the noise, bit for
+// bit. `range` and `closing` are the seeker's measurements: a passive IR
+// seeker does not range and passes 0 and -1 (unknown; the target distance
+// was used for the signal formula only and is never reported); the active
+// radar passes what it measured. The noise scaler reads sk.range, so it is
+// written before the noise.
+void write_track(const WeaponDefinition& def, MunitionBody& b, MunitionSeeker& sk,
+                 const sim::Vec3& head, const sim::Vec3& want, const sim::Vec3& body,
+                 double body_norm, double dt, double range, double closing, double signal,
+                 double threshold) noexcept {
+    sim::Vec3 axis = rotate_toward(head, want, def.seeker.track_rate_limit * dt);
+    if (body_norm > kMinLos) {
+        axis = clamp_gimbal(axis, body, def.seeker.gimbal_limit);
+    }
+    double ac = sim::dot(head, axis);
+    ac = ac < -1.0 ? -1.0 : (ac > 1.0 ? 1.0 : ac);
+    const double angle = core::dm::acos(ac);
+    sim::Vec3 raw_rate{};
+    if (angle > kMinLos) {
+        const sim::Vec3 n = sim::cross(head, axis);
+        const double nn = sim::norm(n);
+        if (nn > kMinLos) {
+            raw_rate = n * (angle / (dt * nn));
+        }
+    }
+    const sim::Vec3 prev = sk.los_rate;  // the filter state: the written value
+    sk.axis = axis;
+    sk.los = axis;
+    sk.los_rate = raw_rate;
+    sk.range = range;
+    sk.closing = closing;
+    sk.signal = signal;
+    sk.threshold = threshold;
+    // Track noise (W09 C2): the shared helper on the track just written, from
+    // the munition's saved stream (DR-02) — on the filter's input (M2). A
+    // no-op while track_noise is 0.
+    apply_track_noise(def.guidance, sk, b.rng);
+    if (def.seeker.track_tau > 0.0) {
+        const double alpha = 1.0 - core::dm::exp(-dt / def.seeker.track_tau);
+        sk.los_rate = prev + (sk.los_rate - prev) * alpha;
+    }
+}
+
+// The Search -> Track dwell (W10b P5, plan step 2), shared: the strongest
+// candidate must stay strongest for lock_time before the seeker enters Track.
+// The dwell holds on the candidate's identity, not on a direction: a
+// different source becoming strongest restarts the streak here, and no
+// lockable candidate at all breaks it (the callers clear it). lock_time 0 is
+// the W10 door: ticks_for(0) is 0, so the first update with a candidate
+// enters Track at once — and the dwell fields are written and cleared within
+// the same update, leaving no trace in the state hash. This "must stay
+// strongest" policy is the plan-literal rule, kept by owner decision (DR-72);
+// the hold-on-identity alternative (latch the first dwelled target, break it
+// only if it is lost) is deferred as an edge case — see
+// docs/plans/L00-later.md. Returns true when the dwell held and the state is
+// now Track: the timer contract's tick of the change, the loss cause cleared
+// with the entry (it is kNone while the seeker holds a track; the Memory ->
+// Track re-acquisition clears it at its own entry), the dwell ended.
+bool dwell_held(MunitionSeeker& sk, sim::SimId id, double lock_time, sim::Tick now) noexcept {
+    if (sk.dwell_target != id) {
+        sk.dwell_target = id;  // a different source is strongest: restart
+        sk.dwell_since_tick = static_cast<std::uint32_t>(now);
+    }
+    const std::uint64_t since = static_cast<std::uint64_t>(sk.dwell_since_tick);
+    const std::uint64_t elapsed = now > since ? now - since : 0;
+    if (elapsed < ticks_for(lock_time)) {
+        return false;
+    }
+    sk.state = seeker_state::kTrack;
+    sk.state_since_tick = static_cast<std::uint32_t>(now);
+    sk.loss_cause = loss_cause::kNone;
+    sk.dwell_target = {};  // the dwell ends with the entry
+    sk.dwell_since_tick = 0;
+    return true;
 }
 
 // The Memory update (plan step 6, W10b P3), with `head` the resolved axis
@@ -379,6 +561,7 @@ bool update_memory(const sim::World& world, const world::Environment& env, sim::
     const sim::Ecs& ecs = world.ecs();
     const sim::Entity launcher = b.launcher.valid() ? ecs.find(b.launcher) : sim::Entity{};
     const std::uint8_t mask = def.seeker.target_categories;
+    const bool radar = def.seeker.kind == SeekerKind::RadarActive;
     const Candidate* held = nullptr;
     for (const Candidate& c : candidates) {
         if (!is_candidate(c, e, launcher, mask)) {
@@ -396,8 +579,13 @@ bool update_memory(const sim::World& world, const world::Environment& env, sim::
     // half-open ray the lower bound alone would give.
     if (held != nullptr && elapsed >= ticks_for(def.seeker.reacquire_time) &&
         elapsed <= ticks_for(def.seeker.memory_time)) {
-        const Evaluation ev = evaluate_candidate(*held, sensor, head, def.seeker.field_of_view,
-                                                 def.seeker.ir, env, /*want_cause=*/false);
+        // The radar seeker re-acquires on its own detectability (W13), not the
+        // IR signal.
+        const Evaluation ev =
+            radar ? evaluate_radar(*held, sensor, head, body, def.seeker.field_of_view, def.seeker,
+                                   env, /*want_cause=*/false)
+                  : evaluate_candidate(*held, sensor, head, def.seeker.field_of_view, def.seeker.ir,
+                                       env, /*want_cause=*/false);
         if (ev.result == gate::kOk) {
             sk.state = seeker_state::kTrack;
             sk.state_since_tick = static_cast<std::uint32_t>(now);
@@ -406,7 +594,11 @@ bool update_memory(const sim::World& world, const world::Environment& env, sim::
         }
     }
     if (elapsed >= ticks_for(def.seeker.memory_time)) {
-        lose(sk, sk.loss_cause, now);  // the cause the Memory entry recorded
+        if (radar) {
+            resume_search(sk, sk.loss_cause, now);  // around the prediction (W13)
+        } else {
+            lose(sk, sk.loss_cause, now);  // the cause the Memory entry recorded
+        }
         return true;
     }
     // Hold: the axis keeps turning at the constant last rate (plan step 6);
@@ -428,6 +620,204 @@ bool update_memory(const sim::World& world, const world::Environment& env, sim::
     sk.axis = axis;
     sk.los = axis;
     return true;
+}
+
+// W13 "Activation": a support-lost round goes active after the support has
+// been silent for this many support intervals — the data time the plan asks
+// for, derived from the definition's own support_interval (there is no
+// separate key: no data-format change). Three missed updates is a lost link,
+// not a late one.
+constexpr double kSupportLostIntervals = 3.0;
+
+// What the launcher's support has told the round: the datalinked aim point
+// extrapolated to now with the datalinked velocity (the midcourse law's own
+// target estimate, without the inertial drift) and the time the support has
+// been silent. With no aim point yet the silence is the round's age: a round
+// the launcher never supports still goes active after the same time.
+struct Support {
+    bool has_aim = false;
+    sim::Vec3 aim{};
+    double silent = 0.0;  // s
+};
+
+Support read_support(const sim::Ecs& ecs, sim::Entity e, const MunitionBody& b, sim::Tick now) {
+    Support out;
+    out.silent = b.s.age;
+    if (!ecs.has<MunitionGuidance>(e)) {
+        return out;
+    }
+    const MunitionGuidance& g = ecs.get<MunitionGuidance>(e);
+    if (!(sim::norm_squared(g.aim_point) > 0.0)) {
+        return out;  // the has_aim sentinel (guidance.cpp): a zero aim point is none
+    }
+    const std::uint64_t last = static_cast<std::uint64_t>(g.last_support_tick);
+    const std::uint64_t ticks = now > last ? now - last : 0;
+    out.silent = static_cast<double>(ticks) * sim::kTickSeconds;
+    out.has_aim = true;
+    out.aim = g.aim_point + g.aim_velocity * out.silent;
+    return out;
+}
+
+// The activation gate (W13): the radar radiates when the range to the aim
+// point has fallen below activation_range, or when the support has been lost
+// for longer than the data time. A definition with no support_interval has no
+// datalink to lose: with an aim point (fixed coordinates) only the range
+// opens the gate, with none the seeker is a fire-and-forget head and radiates
+// at once. Stateless: re-evaluated every update while the seeker has no loss
+// cause (radar_step).
+bool radar_active(const Support& support, const WeaponDefinition& def, const MunitionBody& b) {
+    if (support.has_aim && sim::norm(support.aim - b.s.ecef) < def.seeker.activation_range) {
+        return true;
+    }
+    const double interval = def.guidance.support_interval;
+    if (!(interval > 0.0)) {
+        return !support.has_aim;
+    }
+    return support.silent > kSupportLostIntervals * interval;
+}
+
+// One active-radar munition's update (W13 "Active seeker"), after the Memory
+// block of step_one: the same states, the radar's signal model. States:
+//
+//   Standby (option (b)): spawn_munition puts every round in Search (owner
+//   decision, W09), so the dark phase before activation is a Search that does
+//   not radiate: while the seeker has no loss cause and the activation gate
+//   is closed it detects nothing, holds the body axis and keeps restamping
+//   state_since_tick, so the scan clock starts at the tick the gate opens. It
+//   never goes Off before activation: Off is terminal here, and guidance
+//   enters Ballistic on an Off round with no aim point — the first instants
+//   of midcourse, before the first support update, must not start the
+//   self-destruct clock (W09 C1 / guidance.hpp timer contract).
+//
+//   Search: the head scans a cone of search_half_angle about the direction to
+//   the predicted aim point (the body axis when there is none). Simplified
+//   for the gate cut: a candidate inside the cone that is detectable is
+//   found at once rather than when a linear sweep crosses it; the head sits
+//   on the cone's centre (a deterministic function of the aim, and of
+//   nothing in the component). The strongest return (rcs / range^4) wins,
+//   ties keep the first in storage order, and the Search -> Track dwell
+//   (lock_time) is the shared one. A scan of search_time that finds nothing
+//   ends Off with a loss cause (W09 C1): the seeker's terminal, kRange for a
+//   Search that never detected, the held cause for a post-Memory one.
+//   search_time 0 is unlimited, like run_time 0.
+//
+//   Track: the head follows the held target (a measured return, not a
+//   centroid) and writes the MEASURED range and closing rate — the active
+//   seeker ranges, unlike IR. closing is the rate the range falls (positive
+//   when closing, negative when receding); guidance's ProNav uses it when it
+//   is >= 0. Lost -> Memory (or straight to Search with memory_time 0) with
+//   the cause in the recorded order: terrain, field of view, notch, range.
+//   The Memory coast and re-acquisition are update_memory's; its expiry
+//   returns to Search around the prediction (resume_search).
+//
+// Out of scope here: multipath, decoys (W12), the wrong-aircraft hazard.
+void step_radar(const sim::World& world, const world::Environment& env, sim::Entity e,
+                MunitionBody& b, MunitionSeeker& sk, const WeaponDefinition& def,
+                const std::vector<Candidate>& candidates, sim::Tick now, double dt,
+                const sim::Vec3& held_head, const sim::Vec3& body, double body_norm) {
+    const sim::Ecs& ecs = world.ecs();
+    const Seeker& seeker = def.seeker;
+    const world::Kinematics sensor = sensor_kinematics(b);
+    const sim::Entity launcher = b.launcher.valid() ? ecs.find(b.launcher) : sim::Entity{};
+    const std::uint8_t mask = seeker.target_categories;
+    const double threshold = radar_threshold(seeker.radar);
+
+    if (sk.state == seeker_state::kTrack) {
+        const Candidate* held = nullptr;
+        for (const Candidate& c : candidates) {
+            if (is_candidate(c, e, launcher, mask) && c.id == sk.target) {
+                held = &c;
+                break;
+            }
+        }
+        Evaluation ev{};
+        if (held != nullptr) {
+            ev = evaluate_radar(*held, sensor, held_head, body, seeker.field_of_view, seeker, env,
+                                /*want_cause=*/false);
+        }
+        if (held == nullptr || ev.result != gate::kOk) {
+            std::uint8_t cause = loss_cause::kRange;
+            if (held != nullptr) {
+                const Evaluation why = evaluate_radar(*held, sensor, held_head, body,
+                                                      seeker.field_of_view, seeker, env,
+                                                      /*want_cause=*/true);
+                if (why.result == gate::kMasked) {
+                    cause = loss_cause::kMasked;
+                } else if (why.result == gate::kFov) {
+                    cause = loss_cause::kFov;
+                } else if (why.result == gate::kNotch) {
+                    cause = loss_cause::kNotch;
+                }
+            }
+            if (ticks_for(seeker.memory_time) == 0) {
+                resume_search(sk, cause, now);
+            } else {
+                enter_memory(sk, cause, now);
+            }
+            return;
+        }
+        // Closing rate: the relative velocity along the line of sight, signed
+        // so a falling range is positive.
+        const double closing = -sim::dot(held->kin.velocity - b.s.velocity, ev.dir);
+        write_track(def, b, sk, held_head, ev.dir, body, body_norm, dt, ev.range, closing,
+                    ev.signal, ev.threshold);
+        return;
+    }
+
+    // Search (standby or scanning).
+    const Support support = read_support(ecs, e, b, now);
+    if (sk.loss_cause == loss_cause::kNone && !radar_active(support, def, b)) {
+        hold_search(sk, held_head, threshold);
+        sk.state_since_tick = static_cast<std::uint32_t>(now);
+        sk.dwell_target = {};
+        sk.dwell_since_tick = 0;
+        return;
+    }
+    sim::Vec3 centre = held_head;  // the body axis in Search
+    if (support.has_aim) {
+        const sim::Vec3 to_aim = support.aim - sensor.ecef;
+        const double n = sim::norm(to_aim);
+        if (n > kMinRange) {
+            centre = to_aim * (1.0 / n);
+        }
+    }
+    const sim::Vec3 head =
+        body_norm > kMinLos ? clamp_gimbal(centre, body, seeker.gimbal_limit) : centre;
+    bool found = false;
+    std::size_t best = 0;
+    Evaluation best_ev{};
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        const Candidate& c = candidates[i];
+        if (!is_candidate(c, e, launcher, mask)) {
+            continue;
+        }
+        const Evaluation ev = evaluate_radar(c, sensor, centre, body, seeker.search_half_angle,
+                                             seeker, env, /*want_cause=*/false);
+        if (ev.result == gate::kOk && (!found || ev.signal > best_ev.signal)) {
+            found = true;
+            best = i;
+            best_ev = ev;
+        }
+    }
+    if (found && dwell_held(sk, candidates[best].id, seeker.lock_time, now)) {
+        const Candidate& tc = candidates[best];
+        sk.target = tc.id;
+        const double closing = -sim::dot(tc.kin.velocity - b.s.velocity, best_ev.dir);
+        write_track(def, b, sk, head, best_ev.dir, body, body_norm, dt, best_ev.range, closing,
+                    best_ev.signal, best_ev.threshold);
+        return;
+    }
+    hold_search(sk, head, threshold);
+    if (!found) {
+        sk.dwell_target = {};  // the streak breaks
+        sk.dwell_since_tick = 0;
+        const std::uint64_t scan = ticks_for(seeker.search_time);
+        const std::uint64_t since = static_cast<std::uint64_t>(sk.state_since_tick);
+        const std::uint64_t elapsed = now > since ? now - since : 0;
+        if (scan > 0 && elapsed >= scan) {
+            lose(sk, sk.loss_cause == loss_cause::kNone ? loss_cause::kRange : sk.loss_cause, now);
+        }
+    }
 }
 
 // One munition's seeker update: the plan's seven steps. `candidates` is the
@@ -529,6 +919,13 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     // ordinary Track path below; expiry and hold finish the update here.
     if (sk.state == seeker_state::kMemory &&
         update_memory(world, env, e, b, sk, def, candidates, now, dt, head, body, body_norm)) {
+        return;
+    }
+
+    // The active radar seeker (W13) has its own candidate pass, signal model
+    // and track measurements; the Memory block above is shared.
+    if (def.seeker.kind == SeekerKind::RadarActive) {
+        step_radar(world, env, e, b, sk, def, candidates, now, dt, head, body, body_norm);
         return;
     }
 
@@ -653,98 +1050,21 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     const double signal = best_signal;  // the strongest source's, for telemetry
     const double threshold = best_threshold;
     if (!tracking) {
-        // Search -> Track (plan step 2, W10b P5): the strongest candidate must
-        // stay strongest for lock_time before the seeker enters Track. The
-        // dwell holds on the candidate's identity, not on a direction: a
-        // different source becoming strongest restarts the streak here, and no
-        // lockable candidate at all breaks it (the !found path above). A
-        // source flickering at the edge of the view or below its threshold
-        // therefore never accumulates dwell time. lock_time 0 is the W10 door:
-        // ticks_for(0) is 0, so the first update with a candidate enters Track
-        // at once, exactly as W10 did — and the dwell fields are written and
-        // cleared within the same update, leaving no trace in the state hash.
-        // This "must stay strongest" policy is the plan-literal rule, kept by
-        // owner decision (DR-72); the hold-on-identity alternative (latch the
-        // first dwelled target, break it only if it is lost) is deferred as an
-        // edge case — see docs/plans/L00-later.md.
-        if (sk.dwell_target != tc.id) {
-            sk.dwell_target = tc.id;  // a different source is strongest: restart
-            sk.dwell_since_tick = static_cast<std::uint32_t>(now);
-        }
-        const std::uint64_t since = static_cast<std::uint64_t>(sk.dwell_since_tick);
-        const std::uint64_t elapsed = now > since ? now - since : 0;
-        if (elapsed >= ticks_for(def.seeker.lock_time)) {
-            // The dwell held. The timer contract: the tick of the change. The
-            // loss cause clears with the entry: it is kNone while the seeker
-            // holds a track (guidance.hpp); the Memory -> Track re-acquisition
-            // clears it at its own entry (update_memory).
-            sk.state = seeker_state::kTrack;
-            sk.state_since_tick = static_cast<std::uint32_t>(now);
-            sk.loss_cause = loss_cause::kNone;
-            sk.dwell_target = {};  // the dwell ends with the entry
-            sk.dwell_since_tick = 0;
-        } else {
-            // Not yet: the seeker stays in Search — the head rides the body
-            // axis like any Search update, and nothing is written as a track
-            // (the dwell fields above are the only change).
+        // Search -> Track (plan step 2, W10b P5): the lock_time dwell, see
+        // dwell_held. Not yet: the seeker stays in Search — the head rides the
+        // body axis like any Search update, and nothing is written as a track
+        // (the dwell fields are the only change).
+        if (!dwell_held(sk, tc.id, def.seeker.lock_time, now)) {
             hold_search(sk, head, sensitivity);
             return;
         }
     }
     sk.target = tc.id;  // the strongest contributor
 
-    // Plan step 4: turn the axis toward the centroid (the strongest source in the Search->Track
-    // update) at no more than track_rate_limit (rad/s scaled by the 100 Hz dt); stop at
-    // gimbal_limit from the body axis.
-    sim::Vec3 axis = rotate_toward(head, want, def.seeker.track_rate_limit * dt);
-    if (body_norm > kMinLos) {
-        axis = clamp_gimbal(axis, body, def.seeker.gimbal_limit);
-    }
-
-    // Plan step 5: the output. los_rate is the axis's actual change per
-    // update — after the gimbal clamp, which can only reduce the turn —
-    // first-order filtered with track_tau (W10b P3): the exact discrete form
-    // of the continuous lag dy/dt = (x - y) / tau, y += (x - y) * (1 -
-    // exp(-dt / tau)). The track noise rides on the filter's INPUT (review
-    // M2): the raw change plus this update's noise is the filter's x, and the
-    // filter state y is the previously written (filtered) los_rate — so the
-    // filter genuinely attenuates the noise (stationary std sigma * sqrt(
-    // alpha / (2 - alpha)) for a noise std of sigma). The P3 draft had the
-    // noise after the filter instead — an AR(1) driven by the full noise,
-    // stationary std sigma / sqrt(alpha * (2 - alpha)): more filtering meant
-    // MORE reported noise. Writing the raw change, then the noise, then the
-    // filter keeps one helper, one draw pair per update, and the stream order
-    // unchanged. track_tau <= 0 is passthrough (the W10 door): the raw change
-    // plus the noise, bit for bit. A passive IR seeker does not range: range
-    // 0, closing -1 (unknown); the target distance was used for the signal
-    // formula only and is never reported as a measurement.
-    double ac = sim::dot(head, axis);
-    ac = ac < -1.0 ? -1.0 : (ac > 1.0 ? 1.0 : ac);
-    const double angle = core::dm::acos(ac);
-    sim::Vec3 raw_rate{};
-    if (angle > kMinLos) {
-        const sim::Vec3 n = sim::cross(head, axis);
-        const double nn = sim::norm(n);
-        if (nn > kMinLos) {
-            raw_rate = n * (angle / (dt * nn));
-        }
-    }
-    const sim::Vec3 prev = sk.los_rate;  // the filter state: the written value
-    sk.axis = axis;
-    sk.los = axis;
-    sk.los_rate = raw_rate;
-    sk.range = 0.0;
-    sk.closing = -1.0;
-    sk.signal = signal;
-    sk.threshold = threshold;
-    // Track noise (W09 C2): the shared helper on the track just written, from
-    // the munition's saved stream (DR-02) — on the filter's input (M2). A
-    // no-op while track_noise is 0.
-    apply_track_noise(def.guidance, sk, b.rng);
-    if (def.seeker.track_tau > 0.0) {
-        const double alpha = 1.0 - core::dm::exp(-dt / def.seeker.track_tau);
-        sk.los_rate = prev + (sk.los_rate - prev) * alpha;
-    }
+    // Plan steps 4-5: turn the head toward the centroid (the strongest source
+    // in the Search->Track update) and write the track. A passive IR seeker
+    // does not range: range 0, closing -1 (unknown).
+    write_track(def, b, sk, head, want, body, body_norm, dt, 0.0, -1.0, signal, threshold);
 }
 
 }  // namespace
@@ -787,11 +1107,12 @@ void SeekerSystem::step(sim::World& world) {
         }
         // Throws for a type the library lacks (see the class comment).
         const WeaponDefinition& def = library_[b.type];
-        // W10 implements the infrared seeker only; the other kinds are
-        // W13's (radar, anti-radiation, laser) and W16's. A definition
-        // with SeekerKind::None keeps its MunitionSeeker for the
-        // test-side truth seeker, which is gated the same way.
-        if (def.seeker.kind != SeekerKind::Infrared) {
+        // The infrared (W10) and the active radar (W13) seekers are
+        // implemented; the other kinds are W13's later parts (semi-active,
+        // anti-radiation) and W16's. A definition with SeekerKind::None keeps
+        // its MunitionSeeker for the test-side truth seeker, which is gated
+        // the same way.
+        if (def.seeker.kind != SeekerKind::Infrared && def.seeker.kind != SeekerKind::RadarActive) {
             return;
         }
         // Off is terminal (a loss for good, or a spent head — W10b P3):

@@ -661,8 +661,8 @@ VIPER_TEST("stores: looking down at cluttered ground raises the rail seeker's th
 
 // --- W10b P4b: boresight self-acquisition ----------------------------------------
 
-// Nothing in the live game writes Designation, so before P4b an infrared
-// weapon could never lock or release in the real game: with no valid
+// Designation is written only while the radar holds a lock, so before P4b an
+// infrared weapon could not lock or release otherwise: with no valid
 // designation inside the slaving cone the head must scan for a lockable
 // source itself (the plan: "axis slaved to boresight, or to the jet's
 // `Designation` if within `max_off_boresight"").

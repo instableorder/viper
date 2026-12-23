@@ -4,6 +4,7 @@
 #include <viper/sim/geo.hpp>
 #include <viper/sim/track.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/world/components.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -22,6 +23,10 @@ constexpr double kSqrt3 = 1.7320508075688772;
 constexpr double kCosGimbal = 0.5;
 constexpr double kTerrainStep = 1000.0;  // m between line-of-sight samples
 constexpr double kCursorScale = 65536.0;
+// The emitter's radiated power in game units. Nothing reads it yet (W13's
+// support conditions check on and kind only), so a nominal 1.0 until a
+// consumer sets a scale.
+constexpr double kEmitterPower = 1.0;
 
 // Purpose tags of the radar's random streams (World::make_stream).
 constexpr std::uint64_t kPurposeDetect = 0x5241444152444554ULL;  // "RADARDET"
@@ -46,6 +51,54 @@ struct Detection {
     sim::Vec3 ecef;
 };
 
+// The lock seam (W13): the platform radiates a track radar on the target and
+// designates it, so a launcher-support system can read Emitter and
+// Designation. Added on first write; the values are the radar's own
+// knowledge — the track's filtered position and the beam direction in the
+// platform's body axes.
+void write_lock(sim::Ecs& ecs, sim::SimId platform, sim::SimId target, sim::Vec3 point_ecef,
+                const sim::Vec3& boresight_body) {
+    const sim::Entity e = ecs.find(platform);
+    if (e.is_null()) {
+        return;  // the platform is gone
+    }
+    if (!ecs.has<world::Emitter>(e)) {
+        ecs.add<world::Emitter>(e, world::Emitter{});
+    }
+    if (!ecs.has<world::Designation>(e)) {
+        ecs.add<world::Designation>(e, world::Designation{});
+    }
+    world::Emitter& em = ecs.get<world::Emitter>(e);
+    em.kind = world::emitter::kTrackRadar;
+    em.on = 1;
+    em.power = kEmitterPower;
+    em.boresight_body = boresight_body;
+    em.beam_half_angle = 0.5 * radar::kAzBeamwidthDeg * kDeg;
+    em.gimbal_limit = radar::kGimbalDeg * kDeg;
+    world::Designation& de = ecs.get<world::Designation>(e);
+    de.target = target;
+    de.point_ecef = point_ecef;
+    de.kind = world::designation::kTrack;
+}
+
+// The lock is over: the emitter stops radiating and the designation is
+// cleared. The components stay on the entity: they describe the airframe,
+// not the lock.
+void clear_lock(sim::Ecs& ecs, sim::SimId platform) {
+    const sim::Entity e = ecs.find(platform);
+    if (e.is_null()) {
+        return;
+    }
+    if (ecs.has<world::Emitter>(e)) {
+        ecs.get<world::Emitter>(e).on = 0;
+    }
+    if (ecs.has<world::Designation>(e)) {
+        world::Designation& de = ecs.get<world::Designation>(e);
+        de.kind = world::designation::kNone;
+        de.target = {};
+    }
+}
+
 // Back to search: the locked or acquiring track becomes a plain search
 // track again (it ages out unless the scan sees it), the antenna resumes
 // the scan from where it points.
@@ -64,6 +117,7 @@ void end_lock(sim::Ecs& ecs, RadarState& s) {
     s.target_track = 0;
     s.target = {};
     s.acquire_hits = 0;
+    clear_lock(ecs, s.platform);
     const double w = s.az_half_width;
     s.scan_az = std::clamp(s.scan_az, -w, w);
 }
@@ -110,6 +164,11 @@ void radar::unpack_cursor(double value, double& range_m, double& az_deg) noexcep
 
 Radar::Radar(sim::World& world, const sim::Vehicles& vehicles) : vehicles_(vehicles) {
     world.ecs().register_component<RadarState>();
+    // The radar writes the shared emitter/designation components while it
+    // holds a lock; registering them here keeps worlds without a radar
+    // unchanged (an empty column is not saved, hashed or snapshotted).
+    world.ecs().register_component<world::Emitter>();
+    world.ecs().register_component<world::Designation>();
     sim::register_tracks(world.ecs());
     sim::Tunables& t = world.tunables();
     ref_range_ = t.add({"radar.ref_range", 35.0, 5.0, 100.0, "nm",
@@ -138,13 +197,14 @@ sim::Entity Radar::install(sim::World& world, sim::SimId platform) {
 
 // --- geometry ----------------------------------------------------------------
 
-Radar::Frame Radar::frame_of(const sim::VehicleState& v) {
-    const sim::geo::Geodetic g = sim::geo::to_geodetic(v.ecef);
+Radar::Frame Radar::frame_of(const sim::Vec3& ecef, const sim::Vec3& velocity,
+                             const sim::Quat& attitude) {
+    const sim::geo::Geodetic g = sim::geo::to_geodetic(ecef);
     const sim::geo::NedFrame ned = sim::geo::ned_frame(g.latitude, g.longitude);
     Frame f;
-    f.origin = v.ecef;
-    f.velocity = v.velocity;
-    f.nose = sim::rotate(v.attitude, {1.0, 0.0, 0.0});
+    f.origin = ecef;
+    f.velocity = velocity;
+    f.nose = sim::rotate(attitude, {1.0, 0.0, 0.0});
     const double fn = sim::dot(f.nose, ned.north);
     const double fe = sim::dot(f.nose, ned.east);
     const double level = std::sqrt(fn * fn + fe * fe);
@@ -152,6 +212,10 @@ Radar::Frame Radar::frame_of(const sim::VehicleState& v) {
     f.z = ned.down;
     f.y = sim::cross(f.z, f.x);
     return f;
+}
+
+Radar::Frame Radar::frame_of(const sim::VehicleState& v) {
+    return frame_of(v.ecef, v.velocity, v.attitude);
 }
 
 Radar::Geometry Radar::geometry(const Frame& f, const sim::Vec3& ecef) {
@@ -236,6 +300,7 @@ void Radar::apply(sim::World& world, const sim::Command& c) {
                     s.target_track = 0;
                     s.target = {};
                     s.acquire_hits = 0;
+                    clear_lock(ecs, s.platform);
                 }
                 if (v == 0.0 || s.mode == RadarMode::Off) {
                     s.mode = v != 0.0 ? RadarMode::Search : RadarMode::Off;
@@ -284,18 +349,20 @@ void Radar::apply(sim::World& world, const sim::Command& c) {
 }
 
 // TMS up: start acquiring the search track nearest the cursor, if one is
-// within the gate.
+// within the gate. The platform is its own entity in the world: its frame
+// comes from the published world::Kinematics, not from the vehicles roster
+// (the same source Radar::scan reads, so a designate agrees with the scan).
 void Radar::designate(const sim::World& world, RadarState& s, double cursor) const {
-    const std::vector<sim::VehicleState> vehicles = vehicles_.states(world);
-    const auto own = std::find_if(vehicles.begin(), vehicles.end(),
-                                  [&](const sim::VehicleState& v) { return v.id == s.platform; });
-    if (own == vehicles.end()) {
-        return;
+    const sim::Ecs& ecs = world.ecs();
+    const sim::Entity plat = ecs.find(s.platform);
+    if (plat.is_null() || !ecs.has<world::Kinematics>(plat)) {
+        return;  // the platform is gone
     }
+    const world::Kinematics& kin = ecs.get<world::Kinematics>(plat);
     double cursor_range = 0.0;
     double cursor_az = 0.0;
     radar::unpack_cursor(cursor, cursor_range, cursor_az);
-    const Frame f = frame_of(*own);
+    const Frame f = frame_of(kin.ecef, kin.velocity, kin.attitude);
     const sim::Track* best = nullptr;
     double best_score = 2.0;  // inside the gate: at most 1 + 1
     const std::vector<sim::Track> tracks = sim::tracks_of(world, s.platform);
@@ -330,27 +397,34 @@ void Radar::designate(const sim::World& world, RadarState& s, double cursor) con
 
 void Radar::scan(sim::World& world) {
     VIPER_PROFILE_ZONE("radar.scan");
-    const std::vector<sim::Entity> radars = world.ecs().entities(sim::component_bit<RadarState>());
+    sim::Ecs& ecs = world.ecs();
+    const std::vector<sim::Entity> radars = ecs.entities(sim::component_bit<RadarState>());
     if (radars.empty()) {
         return;
     }
+    // The targets come from the vehicles roster; the platform is its own
+    // entity in the world, read from the world::Kinematics the flight
+    // publishes every tick — a scenario harness keeps the jet out of the
+    // roster it hands the radar, and the live app's jet publishes the same
+    // state the roster would collect. The scan runs before the tick's
+    // physics, so at worst the frame is one tick stale: irrelevant at radar
+    // ranges. No wall clock, no extra state (DR-02).
     const std::vector<sim::VehicleState> vehicles = vehicles_.states(world);
     for (const sim::Entity e : radars) {
-        const RadarState& s = world.ecs().get<RadarState>(e);
+        const RadarState& s = ecs.get<RadarState>(e);
         if (s.mode == RadarMode::Off) {
             continue;
         }
-        const auto own =
-            std::find_if(vehicles.begin(), vehicles.end(),
-                         [&](const sim::VehicleState& v) { return v.id == s.platform; });
-        if (own == vehicles.end()) {
+        const sim::Entity plat = ecs.find(s.platform);
+        if (plat.is_null() || !ecs.has<world::Kinematics>(plat)) {
             continue;  // the platform is gone
         }
-        const Frame f = frame_of(*own);
+        const world::Kinematics& kin = ecs.get<world::Kinematics>(plat);
+        const Frame f = frame_of(kin.ecef, kin.velocity, kin.attitude);
         if (s.mode == RadarMode::Search) {
             search(world, e, f, vehicles);
         } else {
-            track(world, e, f, vehicles);
+            track(world, e, f, kin.attitude, vehicles);
         }
     }
 }
@@ -449,7 +523,7 @@ void Radar::search(sim::World& world, sim::Entity radar_entity, const Frame& f,
 
 // Acquire and Track: the antenna follows the target, one look every 100 ms.
 void Radar::track(sim::World& world, sim::Entity radar_entity, const Frame& f,
-                  const std::vector<sim::VehicleState>& vehicles) {
+                  const sim::Quat& attitude, const std::vector<sim::VehicleState>& vehicles) {
     sim::Ecs& ecs = world.ecs();
     RadarState& s = ecs.get<RadarState>(radar_entity);
     const sim::Tick now = world.tick();
@@ -468,6 +542,21 @@ void Radar::track(sim::World& world, sim::Entity radar_entity, const Frame& f,
     }
     s.scan_az = g.az;
     s.track_el = g.el;
+    sim::Track& t = ecs.get<sim::Track>(te);
+    // The lock seam (W13): once the radar holds the target (not while it is
+    // still acquiring) it radiates and designates it, every tick. The antenna
+    // points at the target, so the beam is the line of sight; the attitude
+    // rotation inverted gives it in the platform's body axes. The track
+    // position updates once per look, so the designated point is carried
+    // forward on the track's velocity to this tick.
+    if (s.mode == RadarMode::Track) {
+        // The subtraction cannot underflow: Track is only entered through an
+        // Acquire look that set next_look = now + kLookTicks, and it is saved.
+        const sim::Tick last_look = s.next_look - radar::kLookTicks;
+        const sim::Vec3 point =
+            t.ecef + t.velocity * (static_cast<double>(now - last_look) * sim::kTickSeconds);
+        write_lock(ecs, s.platform, s.target, point, sim::rotate(sim::conjugate(attitude), g.u));
+    }
     if (now < s.next_look) {
         return;
     }
@@ -478,7 +567,6 @@ void Radar::track(sim::World& world, sim::Entity radar_entity, const Frame& f,
     const double draw = s.detect.next_double(0.0, 1.0);
     const bool hit =
         detects(*target, f, g, draw, tun.get(ref_range_) * radar::kNmToM, tun.get(notch_speed_));
-    sim::Track& t = ecs.get<sim::Track>(te);
 
     if (s.mode == RadarMode::Acquire) {
         if (hit) {

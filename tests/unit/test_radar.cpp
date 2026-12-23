@@ -10,6 +10,7 @@
 #include <viper/sim/track.hpp>
 #include <viper/sim/vehicle.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/world/components.hpp>
 #include <viper/world/ids.hpp>
 
 #include <algorithm>
@@ -29,6 +30,7 @@
 namespace sim = viper::sim;
 namespace av = viper::avionics;
 namespace dm = viper::core::dm;
+namespace world = viper::world;
 
 namespace {
 
@@ -63,8 +65,18 @@ public:
     explicit GliderType(sim::World& world) { world.ecs().register_component<Glider>(); }
     [[nodiscard]] std::string_view name() const noexcept override { return "glider"; }
     void step(sim::World& world) override {
-        world.ecs().each<Glider>(
-            [](sim::Entity, Glider& g) { g.ecef += g.velocity * sim::kTickSeconds; });
+        world.ecs().each<Glider>([&world](sim::Entity e, Glider& g) {
+            g.ecef += g.velocity * sim::kTickSeconds;
+            // The radar sources its platform from the ECS (world::Kinematics,
+            // published like the flight system does): mirror the glide state
+            // into it whenever the entity carries one.
+            if (world.ecs().has<world::Kinematics>(e)) {
+                world::Kinematics& k = world.ecs().get<world::Kinematics>(e);
+                k.ecef = g.ecef;
+                k.velocity = g.velocity;
+                k.attitude = g.attitude;
+            }
+        });
     }
     void collect(const sim::World& world, std::vector<sim::VehicleState>& out) const override {
         const sim::Ecs& ecs = world.ecs();
@@ -133,6 +145,18 @@ Glider make_glider(const Place& p) {
     return {pos, x * p.speed, from_axes(x, y, z), p.kind};
 }
 
+// A glider entity carrying the shared world::Kinematics the radar reads its
+// platform from (radar.cpp sources the platform from the ECS, not the roster).
+sim::Entity add_glider(sim::World& world, const Glider& g) {
+    const sim::Entity e = world.ecs().create<Glider, world::Kinematics>();
+    world.ecs().get<Glider>(e) = g;
+    world::Kinematics& k = world.ecs().get<world::Kinematics>(e);
+    k.ecef = g.ecef;
+    k.velocity = g.velocity;
+    k.attitude = g.attitude;
+    return e;
+}
+
 struct RadarWorld {
     std::unique_ptr<sim::World> world;
     std::unique_ptr<sim::Vehicles> vehicles;
@@ -141,15 +165,14 @@ struct RadarWorld {
 
     explicit RadarWorld(std::uint64_t seed = 7) {
         world = std::make_unique<sim::World>(seed);
+        world->ecs().register_component<world::Kinematics>();
         vehicles = std::make_unique<sim::Vehicles>(*world);
         gliders = &vehicles->add(std::make_unique<GliderType>(*world));
         radar = std::make_unique<av::Radar>(*world, *vehicles);
     }
 
     sim::SimId add(const Place& p) {
-        const sim::Entity e = world->ecs().create<Glider>();
-        world->ecs().get<Glider>(e) = make_glider(p);
-        return world->ecs().sim_id(e);
+        return world->ecs().sim_id(add_glider(*world, make_glider(p)));
     }
 
     void set(std::uint32_t setting, double value) {
@@ -240,8 +263,7 @@ VIPER_TEST("radar: a +-60 deg, 4-bar frame takes 8 s and the scan stays level in
         const double s = dm::sin(bank * kDeg);
         g.attitude = from_axes(x, y * c + z * s, z * c - y * s);
         g.velocity = {};
-        const sim::Entity je = b.world->ecs().create<Glider>();
-        b.world->ecs().get<Glider>(je) = g;
+        const sim::Entity je = add_glider(*b.world, g);
         const sim::SimId j = b.world->ecs().sim_id(je);
         (void)b.add({.north = 8.0 * kNm, .alt = 6000.0, .heading = 180.0});
         (void)b.radar->install(*b.world, j);
@@ -470,6 +492,23 @@ av::RadarMode mode_of(const RadarWorld& r, sim::SimId jet) {
     return r.radar->view(*r.world, jet).mode;
 }
 
+// The designate cursor value of the contact with this truth, or false when
+// the platform has no such contact.
+bool cursor_of(const RadarWorld& r, sim::SimId jet, sim::SimId truth, double& cursor) {
+    for (const sim::Track& t : r.tracks(jet)) {
+        if (t.truth != truth) {
+            continue;
+        }
+        for (const av::RadarView::Contact& c : r.radar->view(*r.world, jet).contacts) {
+            if (c.track == t.id) {
+                cursor = av::radar::pack_cursor(c.range, c.az);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 void run_seconds(RadarWorld& r, double s) {
     r.world->run_until(r.world->tick() + static_cast<sim::Tick>(s * sim::kBaseRateHz));
 }
@@ -558,6 +597,123 @@ VIPER_TEST("radar: the lock is lost at once when the target leaves the gimbal") 
     r.world->run_until(r.world->tick() + 8);
     CHECK(mode_of(r, jet) == av::RadarMode::Search);
     CHECK(!r.radar->view(*r.world, jet).lock.has_value());
+    // The lock seam goes with it: the emitter is off, the designation gone.
+    const sim::Entity je = r.world->ecs().find(jet);
+    CHECK(r.world->ecs().get<world::Emitter>(je).on == 0);
+    CHECK(r.world->ecs().get<world::Designation>(je).kind == world::designation::kNone);
+    CHECK(!r.world->ecs().get<world::Designation>(je).target.valid());
+}
+
+VIPER_TEST("radar: a lock writes the jet's Emitter and Designation; breaking it clears them") {
+    RadarWorld r;
+    const sim::SimId jet = r.add({});
+    const sim::SimId bandit = r.add({.north = 10.0 * kNm, .alt = 6500.0, .heading = 180.0});
+    (void)r.radar->install(*r.world, jet);
+    const sim::Entity je = r.world->ecs().find(jet);
+    r.set(av::radar_setting::kPower, 1.0);
+    // No lock yet: nothing radiates, nothing is designated.
+    CHECK(!r.world->ecs().has<world::Emitter>(je));
+    CHECK(!r.world->ecs().has<world::Designation>(je));
+    CHECK(designate_first(r, jet));
+    // Acquiring is not a lock: no designation, so nothing can support on it.
+    run_seconds(r, 0.1);
+    CHECK(mode_of(r, jet) == av::RadarMode::Acquire);
+    CHECK(!r.world->ecs().has<world::Designation>(je) ||
+          r.world->ecs().get<world::Designation>(je).kind == world::designation::kNone);
+    // ...and nothing radiates while acquiring (S4 option 1), so a change to
+    // "radiate in Acquire" has to be deliberate.
+    CHECK(!r.world->ecs().has<world::Emitter>(je) || !r.world->ecs().get<world::Emitter>(je).on);
+    run_seconds(r, 0.5);
+    CHECK(mode_of(r, jet) == av::RadarMode::Track);
+
+    const world::Emitter& em = r.world->ecs().get<world::Emitter>(je);
+    CHECK(em.kind == world::emitter::kTrackRadar);
+    CHECK(em.on == 1);
+    CHECK(em.power == 1.0);
+    CHECK(std::abs(em.gimbal_limit - av::radar::kGimbalDeg * kDeg) < 1e-15);
+    CHECK(std::abs(em.beam_half_angle - 0.5 * av::radar::kAzBeamwidthDeg * kDeg) < 1e-15);
+    const world::Designation& de = r.world->ecs().get<world::Designation>(je);
+    CHECK(de.kind == world::designation::kTrack);
+    CHECK(de.target == bandit);
+    CHECK(distance(de.point_ecef, position_of(r, bandit)) < 500.0);
+    // The beam points at the bandit: rotating the boresight by the jet's
+    // attitude must give the line of sight to it.
+    const Glider& g = r.world->ecs().get<Glider>(je);
+    const sim::Vec3 beam = sim::rotate(g.attitude, em.boresight_body);
+    const sim::Vec3 to_bandit = sim::normalized(position_of(r, bandit) - position_of(r, jet));
+    CHECK(sim::dot(beam, to_bandit) > 0.999);
+
+    // TMS down: the emitter stops radiating, the designation is cleared.
+    r.set(av::radar_setting::kBreakLock, 0.0);
+    r.world->step();
+    CHECK(mode_of(r, jet) == av::RadarMode::Search);
+    CHECK(r.world->ecs().get<world::Emitter>(je).on == 0);
+    CHECK(r.world->ecs().get<world::Designation>(je).kind == world::designation::kNone);
+    CHECK(!r.world->ecs().get<world::Designation>(je).target.valid());
+
+    // Lock again: the seam is written anew.
+    CHECK(designate_first(r, jet));
+    run_seconds(r, 0.6);
+    CHECK(mode_of(r, jet) == av::RadarMode::Track);
+    CHECK(r.world->ecs().get<world::Emitter>(je).on == 1);
+    CHECK(r.world->ecs().get<world::Designation>(je).target == bandit);
+
+    // Bank the jet 60 deg about its nose: the boresight lives in the body
+    // axes, so rotating it back by the attitude still gives the line of
+    // sight — a horizon-frame boresight would not survive the bank.
+    Glider b = r.world->ecs().get<Glider>(je);
+    const sim::Vec3 x = sim::rotate(b.attitude, {1, 0, 0});
+    const sim::Vec3 y = sim::rotate(b.attitude, {0, 1, 0});
+    const sim::Vec3 z = sim::rotate(b.attitude, {0, 0, 1});
+    const double c = dm::cos(60.0 * kDeg);
+    const double s = dm::sin(60.0 * kDeg);
+    b.attitude = from_axes(x, y * c + z * s, z * c - y * s);
+    r.world->ecs().get<Glider>(je) = b;
+    run_seconds(r, 0.1);
+    CHECK(mode_of(r, jet) == av::RadarMode::Track);
+    const world::Emitter& banked = r.world->ecs().get<world::Emitter>(je);
+    CHECK(banked.on == 1);
+    const sim::Vec3 beam_banked = sim::rotate(b.attitude, banked.boresight_body);
+    const sim::Vec3 to_bandit2 = sim::normalized(position_of(r, bandit) - position_of(r, jet));
+    CHECK(sim::dot(beam_banked, to_bandit2) > 0.999);
+}
+
+VIPER_TEST("radar: designating a second contact moves the Designation to it") {
+    RadarWorld r;
+    const sim::SimId jet = r.add({.speed = 0.0});
+    const sim::SimId near_bandit =
+        r.add({.north = 10.0 * kNm, .alt = 6500.0, .heading = 180.0, .speed = 0.0});
+    const sim::SimId far_bandit =
+        r.add({.north = 15.0 * kNm, .alt = 6500.0, .heading = 180.0, .speed = 0.0});
+    (void)r.radar->install(*r.world, jet);
+    r.set(av::radar_setting::kPower, 1.0);
+    // One frame of the scan sees both; the tracks age out only after two
+    // frames unseen, so both are still there well inside it.
+    const auto end = r.world->tick() + static_cast<sim::Tick>(9.0 * sim::kBaseRateHz);
+    while (r.world->tick() < end && r.tracks(jet).size() < 2) {
+        r.world->step();
+    }
+    CHECK(r.tracks(jet).size() == 2);
+    const sim::Entity je = r.world->ecs().find(jet);
+
+    // Lock the near one, break the lock...
+    double cursor = 0.0;
+    CHECK(cursor_of(r, jet, near_bandit, cursor));
+    r.set(av::radar_setting::kDesignate, cursor);
+    run_seconds(r, 0.6);
+    CHECK(mode_of(r, jet) == av::RadarMode::Track);
+    CHECK(r.world->ecs().get<world::Designation>(je).target == near_bandit);
+    r.set(av::radar_setting::kBreakLock, 0.0);
+    r.world->step();
+    // ...and designate the far one: the Designation moves to it.
+    CHECK(cursor_of(r, jet, far_bandit, cursor));
+    r.set(av::radar_setting::kDesignate, cursor);
+    run_seconds(r, 0.6);
+    CHECK(mode_of(r, jet) == av::RadarMode::Track);
+    CHECK(r.world->ecs().get<world::Designation>(je).target == far_bandit);
+    CHECK(r.world->ecs().get<world::Designation>(je).kind == world::designation::kTrack);
+    CHECK(r.world->ecs().get<world::Emitter>(je).on == 1);
+    CHECK(r.world->ecs().get<world::Emitter>(je).kind == world::emitter::kTrackRadar);
 }
 
 VIPER_TEST("radar: behind terrain the lock coasts after 1 s and drops after 3 s") {
@@ -681,8 +837,8 @@ VIPER_TEST("acmi: the radar's scan and lock are written as Tacview radar propert
     std::filesystem::remove(path, ec);
 }
 
-// avionics does not link viper::world, so the radar keeps a literal id; this
-// pins it to the allocation table in world/ids.hpp.
+// The radar's own component keeps a literal id (the avionics block of the
+// allocation table); this pins it to world/ids.hpp.
 VIPER_TEST("radar: RadarState id matches world/ids.hpp") {
     CHECK(av::RadarState::kComponentId == viper::world::component::kRadarState);
 }

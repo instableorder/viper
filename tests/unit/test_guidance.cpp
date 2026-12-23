@@ -1784,3 +1784,94 @@ VIPER_TEST("guidance: the debug saturated-g counter tracks the guidance saturate
     CHECK(prev_guidance > 0);
     CHECK(w.get<wp::MunitionDebug>(id).saturated_g_ticks == prev_guidance);
 }
+
+// W13 C1: the ballistic entry also fires on an Off that carries a loss
+// cause, giving a supported round — whose aim point the launcher support
+// never clears, so "Off && !has_aim" can never fire for it — a terminal
+// state. A seeker that gave up self-destructs instead of flying on midcourse
+// on a stale fix forever. An Off with no cause but an aim point
+// (pre-activation, or waiting for the first support update) is not a
+// declared loss and keeps flying.
+VIPER_TEST(
+    "guidance: W13 C1 — a supported round whose seeker gave up goes ballistic; a causeless Off "
+    "does not") {
+    const Fixture f("pn_c1", {{"@guidance", "midcourse_pronav"},
+                              {"nav_gain", "4"},
+                              {"unlock_time", "0"},
+                              {"self_destruct_after_loss", "0.5"},
+                              {"memory_time", "0.5"}});
+    GuideWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "pn_c1");
+
+    // A: supported (aim point set) + the seeker declared a terminal loss
+    // (Off with a cause). Only the loss-cause clause makes this ballistic.
+    const sim::SimId a = w.spawn(type, 3000.0, w.site.ned.east, 300.0, sim::SimId{81});
+    w.run(0.05);
+    w.world->ecs().get<wp::MunitionGuidance>(w.entity(a)).aim_point =
+        w.body(a).s.ecef + w.site.ned.east * 5000.0;
+    const sim::Tick off = w.world->tick();
+    wp::MunitionSeeker& ska = w.world->ecs().get<wp::MunitionSeeker>(w.entity(a));
+    ska.state = wp::seeker_state::kOff;
+    ska.loss_cause = wp::loss_cause::kNotch;
+    ska.state_since_tick = static_cast<std::uint32_t>(off);  // the timer contract
+    w.world->step();
+    CHECK(w.guidance_of(a).phase == wp::guidance_phase::kBallistic);
+    CHECK(sim::norm(w.guidance_of(a).accel_command) == 0.0);
+    CHECK(w.run_to_death(a, 2.0));
+    CHECK(w.body(a).end_reason == wp::end_reason::kLostTarget);
+    CHECK(w.body(a).dead_tick == off + 200);  // 0.5 s after the Off tick
+
+    // B: the clause must not over-fire. An aim-pointed Off with no cause is
+    // not a declared loss: not ballistic, the round keeps flying.
+    const sim::SimId b = w.spawn(type, 3000.0, w.site.ned.east, 300.0, sim::SimId{82});
+    w.run(0.05);
+    w.world->ecs().get<wp::MunitionGuidance>(w.entity(b)).aim_point =
+        w.body(b).s.ecef + w.site.ned.east * 5000.0;
+    wp::MunitionSeeker& skb = w.world->ecs().get<wp::MunitionSeeker>(w.entity(b));
+    skb.state = wp::seeker_state::kOff;
+    skb.loss_cause = wp::loss_cause::kNone;
+    skb.state_since_tick = static_cast<std::uint32_t>(w.world->tick());
+    w.world->step();
+    CHECK(w.guidance_of(b).phase != wp::guidance_phase::kBallistic);
+    w.run(0.3);
+    CHECK(w.body(b).phase != wp::phase::kDead);
+}
+
+// W13 C1: the ballistic entry stays level-triggered, never a one-way latch
+// (the review's binding rule). The transition below is hand-built to
+// exercise the exit — the gate's active seeker parks in a terminal Off, but
+// the guidance entry must drop kBallistic and cancel the countdown for any
+// seeker that leaves a loss state, so a future re-searching seeker is not
+// killed by a stale countdown.
+VIPER_TEST(
+    "guidance: W13 C1 — the ballistic entry is not latched; leaving the loss state cancels the "
+    "self-destruct") {
+    const Fixture f("pn_c1x", {{"@guidance", "midcourse_pronav"},
+                               {"nav_gain", "4"},
+                               {"unlock_time", "0"},
+                               {"self_destruct_after_loss", "0.5"},
+                               {"memory_time", "0.5"}});
+    GuideWorld w(*f.lib);
+    const std::uint16_t type = type_of(*f.lib, "pn_c1x");
+    const sim::SimId id = w.spawn(type, 3000.0, w.site.ned.east, 300.0, sim::SimId{83});
+    w.run(0.05);
+    w.world->ecs().get<wp::MunitionGuidance>(w.entity(id)).aim_point =
+        w.body(id).s.ecef + w.site.ned.east * 5000.0;
+    wp::MunitionSeeker& sk = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id));
+    const sim::Tick off = w.world->tick();
+    sk.state = wp::seeker_state::kOff;
+    sk.loss_cause = wp::loss_cause::kNotch;
+    sk.state_since_tick = static_cast<std::uint32_t>(off);
+    w.world->step();
+    CHECK(w.guidance_of(id).phase == wp::guidance_phase::kBallistic);
+
+    w.run(0.1);  // 0.1 s into the 0.5 s countdown: still ballistic, still alive
+    CHECK(w.guidance_of(id).phase == wp::guidance_phase::kBallistic);
+    CHECK(w.body(id).phase != wp::phase::kDead);
+
+    sk.state = wp::seeker_state::kSearch;  // the seeker leaves the loss state
+    w.world->step();
+    CHECK(w.guidance_of(id).phase != wp::guidance_phase::kBallistic);
+    w.run(0.5);                                   // past the 0.5 s limit that started at `off`
+    CHECK(w.body(id).phase != wp::phase::kDead);  // a latch would have killed it here
+}

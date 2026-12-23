@@ -3438,3 +3438,329 @@ VIPER_TEST(
     }
     CHECK(all_agree);
 }
+
+// ---------------------------------------------------------------------------
+// W13 P6: the active radar seeker (SeekerKind::RadarActive). The fixture is the
+// IR one with the radar kind and a radar: reference range 10 km at 1 m^2, the
+// scenario target's rcs {nose 1, beam 4, tail 16} m^2, so the nose aspect is
+// seen out to 10 km, the beam to ~14.1 km and the tail to 20 km. With no
+// support_interval (the default) the seeker has no datalink to wait for and
+// radiates at once; the activation tests give it one.
+// ---------------------------------------------------------------------------
+namespace {
+
+std::vector<std::pair<std::string, std::string>> radar_edits(
+    const std::vector<std::pair<std::string, std::string>>& extra = {}) {
+    std::vector<std::pair<std::string, std::string>> e = {
+        {"@guidance", "pronav"},
+        {"@seeker", "radar_active"},
+        {"field_of_view", "0.5"},
+        {"gimbal_limit", "0.5"},
+        {"track_rate_limit", "2.0"},
+        {"target_categories", "1"},
+        {"eject_speed", "0"},
+        {"nav_gain", "4"},
+        {"radar_reference_range", "10000"},
+        {"radar_reference_rcs", "1"},
+        {"search_half_angle", "0.3"},
+        {"search_time", "0.5"},
+        {"memory_time", "0.5"},
+        {"reacquire_time", "0.1"},
+    };
+    for (const auto& [key, value] : extra) {
+        bool found = false;
+        for (auto& kv : e) {
+            if (kv.first == key) {
+                kv.second = value;
+                found = true;
+            }
+        }
+        if (!found) {
+            e.emplace_back(key, value);
+        }
+    }
+    return e;
+}
+
+// A radar target: the drone with the {1, 4, 16} m^2 aspect rcs and a velocity.
+// `nose` along the look direction (east, from the round) shows the tail.
+sim::Entity radar_target(SeekWorld& w, const sim::Vec3& ecef, const sim::Vec3& nose,
+                         const sim::Vec3& velocity = {}) {
+    const sim::Entity t = w.target(ecef, nose, 0.0);
+    w.world->ecs().get<wd::Signature>(t).rcs = {1.0, 4.0, 16.0};
+    w.world->ecs().get<wd::Kinematics>(t).velocity = velocity;
+    return t;
+}
+
+}  // namespace
+
+// Detection: a target inside radar_range(aspect rcs) is found, one beyond it is
+// not, and the aspect matters — the tail is seen further than the nose.
+VIPER_TEST("radar seeker: detection is range-gated by the aspect rcs (tail further than nose)") {
+    const Fixture f("rk_detect", radar_edits());
+    const std::uint16_t type = type_of(*f.lib, "rk_detect");
+    const auto locks = [&](double range, bool tail) {
+        SeekWorld w(*f.lib);
+        const sim::Vec3 east = w.site.ned.east;
+        radar_target(w, w.site.at(1000.0) + east * range, tail ? east : east * -1.0);
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        w.world->step();
+        return w.seeker(id).state == wp::seeker_state::kTrack;
+    };
+    CHECK(locks(9500.0, false));    // nose aspect, inside 10 km
+    CHECK(!locks(10500.0, false));  // nose aspect, beyond 10 km
+    CHECK(locks(19000.0, true));    // tail aspect, inside 20 km
+    CHECK(!locks(21000.0, true));   // tail aspect, beyond 20 km
+    CHECK(locks(10500.0, true));    // the same range the nose aspect could not see
+}
+
+// Track measures: a real range and a signed closing rate (the IR placeholders
+// are 0 and -1), and the strength is rcs / range^4.
+VIPER_TEST("radar seeker: Track writes the measured range and a signed closing rate") {
+    const Fixture f("rk_track", radar_edits());
+    const std::uint16_t type = type_of(*f.lib, "rk_track");
+    struct Shot {
+        double range;
+        double closing;
+        double signal;
+        double later_range;
+        double later_closing;
+    };
+    const auto shoot = [&](double target_speed_east) {
+        SeekWorld w(*f.lib);
+        const sim::Vec3 east = w.site.ned.east;
+        radar_target(w, w.site.at(1000.0) + east * 6000.0, east, east * target_speed_east);
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        w.world->step();
+        const wp::MunitionSeeker& sk = w.seeker(id);
+        CHECK(sk.state == wp::seeker_state::kTrack);
+        CHECK(sk.target.valid());
+        const Shot first{sk.range, sk.closing, sk.signal, 0.0, 0.0};
+        w.run(0.05);  // several held-Track updates
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        return Shot{first.range, first.closing, first.signal, w.seeker(id).range,
+                    w.seeker(id).closing};
+    };
+    const Shot closing = shoot(-100.0);  // flying toward the round: 300 + 100
+    const Shot still = shoot(0.0);       // 300
+    const Shot receding = shoot(500.0);  // 300 - 500
+    // The held-Track updates measure too (not just the lock-on update).
+    CHECK(std::abs(closing.later_closing - 400.0) < 1e-6);
+    CHECK(std::abs(receding.later_closing + 200.0) < 1e-6);
+    CHECK(std::abs(closing.later_range - 6000.0) < 1.0);
+    CHECK(std::abs(closing.range - 6000.0) < 1.0);
+    CHECK(std::abs(closing.closing - 400.0) < 1e-6);
+    CHECK(std::abs(still.closing - 300.0) < 1e-6);
+    CHECK(std::abs(receding.closing + 200.0) < 1e-6);  // negative: the range grows
+    // Tail aspect: rcs 16 at 6 km.
+    CHECK(std::abs(still.signal - 16.0 / (6000.0 * 6000.0 * 6000.0 * 6000.0)) < 1e-18);
+}
+
+// Activation: the radar is dark until the range to the aim point falls below
+// activation_range, and until then the round is held in Search (the standby);
+// support lost for 3 support intervals opens the gate too.
+VIPER_TEST("radar seeker: dark before activation_range, active inside it and after support loss") {
+    const Fixture f("rk_act",
+                    radar_edits({{"activation_range", "5000"}, {"support_interval", "0.5"}}));
+    const std::uint16_t type = type_of(*f.lib, "rk_act");
+    // One round, one detectable target 4 km ahead; the aim point at `aim_range`.
+    const auto fly = [&](double aim_range, double seconds, std::uint32_t last_support) {
+        SeekWorld w(*f.lib);
+        const sim::Vec3 east = w.site.ned.east;
+        radar_target(w, w.site.at(1000.0) + east * 4000.0, east);
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        wp::MunitionGuidance& g = w.world->ecs().get<wp::MunitionGuidance>(w.entity(id));
+        g.aim_point = w.site.at(1000.0) + east * aim_range;
+        g.last_support_tick = last_support;
+        w.run(seconds);
+        return w.seeker(id);
+    };
+    // Aim 8 km out: dark. In Search (never Off: guidance would go ballistic
+    // on an Off round with no support), nothing detected, the scan clock held
+    // at the current tick, and the return strength zero.
+    const wp::MunitionSeeker dark = fly(8000.0, 0.5, 0);
+    CHECK(dark.state == wp::seeker_state::kSearch);
+    CHECK(dark.loss_cause == wp::loss_cause::kNone);
+    CHECK(!dark.target.valid());
+    CHECK(dark.signal == 0.0);
+    CHECK(dark.state_since_tick >= 190);  // restamped while dark
+    // Aim 4 km out: inside activation_range, the target 4 km ahead is found.
+    const wp::MunitionSeeker active = fly(4000.0, 0.1, 0);
+    CHECK(active.state == wp::seeker_state::kTrack);
+    CHECK(active.target.valid());
+    // Aim 8 km out but the support last spoke at tick 0 and 1.0 s have passed
+    // (< 3 x 0.5 s): still dark; at 1.6 s: support lost, active.
+    CHECK(fly(8000.0, 1.0, 0).state == wp::seeker_state::kSearch);
+    const wp::MunitionSeeker lost = fly(8000.0, 1.6, 0);
+    CHECK(lost.state == wp::seeker_state::kTrack);
+}
+
+// The search cone is about the direction to the aim point: a target inside
+// search_half_angle of it is found, one outside is not (although it is inside
+// the Track beam and the gimbal limit).
+VIPER_TEST("radar seeker: Search finds only candidates inside the cone about the aim point") {
+    const Fixture f("rk_cone", radar_edits({{"activation_range", "9000"},
+                                            {"support_interval", "0.5"},
+                                            {"gimbal_limit", "1.0"}}));
+    const std::uint16_t type = type_of(*f.lib, "rk_cone");
+    const auto locks = [&](double off_aim) {
+        SeekWorld w(*f.lib);
+        const sim::Vec3 east = w.site.ned.east;
+        const sim::Vec3 north = w.site.ned.north;
+        const sim::Vec3 dir = sim::normalized(east * std::cos(off_aim) + north * std::sin(off_aim));
+        radar_target(w, w.site.at(1000.0) + dir * 4000.0, east);
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        wp::MunitionGuidance& g = w.world->ecs().get<wp::MunitionGuidance>(w.entity(id));
+        g.aim_point = w.site.at(1000.0) + east * 4000.0;  // aim straight ahead
+        w.world->step();
+        return w.seeker(id).state == wp::seeker_state::kTrack;
+    };
+    CHECK(locks(0.2));   // inside the 0.3 rad half angle
+    CHECK(!locks(0.4));  // outside it
+}
+
+// Notch: a beaming target (radial speed under notch_speed) is not detectable;
+// never detected within one scan the seeker ends Off with kRange (the W09 C1
+// terminal); the same target with radial speed is held.
+VIPER_TEST("radar seeker: a notching target is not found, an unfound scan ends Off (kRange)") {
+    const Fixture f("rk_notch", radar_edits({{"radar_notch_speed", "50"},
+                                             {"radar_filter_without_clutter", "1"}}));
+    const std::uint16_t type = type_of(*f.lib, "rk_notch");
+    SeekWorld w(*f.lib);
+    const sim::Vec3 east = w.site.ned.east;
+    radar_target(w, w.site.at(1000.0) + east * 5000.0, east, w.site.ned.north * 200.0);  // beam
+    const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+    w.run(0.3);
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    CHECK(!w.seeker(id).target.valid());
+    // search_time 0.5 s: the scan completes with nothing found.
+    const bool off =
+        w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kOff; });
+    CHECK(off);
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kRange);
+    w.run(0.2);
+    CHECK(w.seeker(id).state == wp::seeker_state::kOff);  // terminal
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kRange);
+
+    SeekWorld w2(*f.lib);
+    radar_target(w2, w2.site.at(1000.0) + east * 5000.0, east, east * 200.0);  // radial
+    const sim::SimId id2 = w2.spawn(type, 1000.0, east, 300.0);
+    w2.world->step();
+    CHECK(w2.seeker(id2).state == wp::seeker_state::kTrack);
+}
+
+// Loss causes of a held Track, each into Memory: notch, range, fov, masked.
+VIPER_TEST("radar seeker: a lost Track enters Memory with the recorded cause") {
+    RidgeGround ridge;
+    {
+        const Site site;
+        ridge.base = site.at(0.0) + site.ned.east * 2000.0;
+        ridge.normal = site.ned.east;
+        ridge.ridge_height = 800.0;
+    }
+    const Fixture f("rk_cause", radar_edits({{"radar_notch_speed", "50"},
+                                             {"radar_filter_without_clutter", "1"}}));
+    const std::uint16_t type = type_of(*f.lib, "rk_cause");
+    enum class Break : std::uint8_t { Notch, Range, Fov, Masked, NotchBeyondRange };
+    const auto lose = [&](Break how) {
+        SeekWorld w(*f.lib, false, 21, &ridge);
+        const sim::Vec3 east = w.site.ned.east;
+        const sim::Entity t =
+            radar_target(w, w.site.at(1000.0) + east * 1000.0, east, east * 200.0);
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        w.world->step();
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        wd::Kinematics& tk = w.world->ecs().get<wd::Kinematics>(t);
+        switch (how) {
+            case Break::Notch: tk.velocity = w.site.ned.north * 200.0; break;
+            case Break::Range: tk.ecef = w.site.at(1000.0) + east * 1000.0 + east * 30000.0; break;
+            case Break::Fov:
+                tk.ecef = w.site.at(1000.0) + w.site.ned.north * 1000.0;  // 90 deg off the axis
+                break;
+            case Break::Masked: tk.ecef = w.site.at(200.0) + east * 3000.0; break;
+            case Break::NotchBeyondRange:
+                tk.ecef = w.site.at(1000.0) + east * 31000.0;
+                tk.velocity = w.site.ned.north * 200.0;
+                break;
+        }
+        CHECK(w.step_until(
+            [&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kMemory; }));
+        CHECK(w.seeker(id).target.valid());  // held for the re-acquisition
+        return w.seeker(id).loss_cause;
+    };
+    CHECK(lose(Break::Notch) == wp::loss_cause::kNotch);
+    CHECK(lose(Break::Range) == wp::loss_cause::kRange);
+    CHECK(lose(Break::Fov) == wp::loss_cause::kFov);
+    CHECK(lose(Break::Masked) == wp::loss_cause::kMasked);
+    // Both notched and out of range: the recorded order puts the notch first.
+    CHECK(lose(Break::NotchBeyondRange) == wp::loss_cause::kNotch);
+}
+
+// Memory coast and re-acquisition through a brief notch, then expiry back to
+// Search around the prediction and the terminal Off (cause held).
+VIPER_TEST("radar seeker: Memory re-acquires after a brief notch; expiry searches, then Off") {
+    const Fixture f("rk_mem", radar_edits({{"radar_notch_speed", "50"},
+                                           {"radar_filter_without_clutter", "1"}}));
+    const std::uint16_t type = type_of(*f.lib, "rk_mem");
+    const auto setup = [&](SeekWorld& w, sim::Entity& t) {
+        const sim::Vec3 east = w.site.ned.east;
+        t = radar_target(w, w.site.at(1000.0) + east * 4000.0, east, east * 200.0);
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        w.world->step();
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        w.world->ecs().get<wd::Kinematics>(t).velocity = w.site.ned.north * 200.0;  // notch
+        CHECK(w.step_until(
+            [&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kMemory; }));
+        CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNotch);
+        return id;
+    };
+    {
+        SeekWorld w(*f.lib);
+        sim::Entity t{};
+        const sim::SimId id = setup(w, t);
+        // Notched for 0.2 s (memory_time 0.5, reacquire_time 0.1), then free.
+        w.run(0.2);
+        CHECK(w.seeker(id).state == wp::seeker_state::kMemory);
+        w.world->ecs().get<wd::Kinematics>(t).velocity = w.site.ned.east * 200.0;
+        const bool back =
+            w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kTrack; });
+        CHECK(back);
+        CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNone);
+        CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));
+        CHECK(w.seeker(id).range > 0.0);
+    }
+    {
+        // Held notch: re-acquisition never comes. Memory expires into Search
+        // (the cause kept, no Off yet), a full scan finds nothing: Off, kNotch.
+        SeekWorld w(*f.lib);
+        sim::Entity t{};
+        const sim::SimId id = setup(w, t);
+        const bool searching = w.step_until(
+            [&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kSearch; });
+        CHECK(searching);
+        CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNotch);
+        CHECK(!w.seeker(id).target.valid());
+        const bool off =
+            w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kOff; });
+        CHECK(off);
+        CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNotch);
+    }
+}
+
+// The guidance timer pitfall (guidance.hpp): a radar round before activation,
+// with no aim point yet, must not start the self-destruct clock — the standby
+// is a Search, not an Off.
+VIPER_TEST("radar seeker: a dark round with no support yet does not go ballistic") {
+    const Fixture f("rk_ballistic", radar_edits({{"@guidance", "midcourse_pronav"},
+                                                 {"activation_range", "5000"},
+                                                 {"support_interval", "0.5"},
+                                                 {"self_destruct_after_loss", "0.2"}}));
+    const std::uint16_t type = type_of(*f.lib, "rk_ballistic");
+    SeekWorld w(*f.lib, true);
+    const sim::Vec3 east = w.site.ned.east;
+    const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+    w.run(1.0);  // well past self_destruct_after_loss; support lost only after 1.5 s
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    CHECK(w.body(id).phase != wp::phase::kDead);
+    CHECK(w.get<wp::MunitionGuidance>(id).phase != wp::guidance_phase::kBallistic);
+}

@@ -1,0 +1,54 @@
+# W-gate P8: the BVR MERLIN kill — the jet's real FCR radar locks a weaving
+# bandit and a MERLIN missile kills it, end to end through the runner.
+#
+# The chain this scenario exercises (each link built in an earlier phase,
+# wired together here): the runner powers the jet's avionics::Radar (the
+# platform is sourced from the jet's world::Kinematics in the world ECS, P8),
+# designates the bandit (TMS up, the cursor from the jet's nose frame), and
+# the radar goes Search -> Acquire -> Track, writing the Emitter + Designation
+# the launcher-support system reads. The MERLIN launches only once the radar
+# holds Track (the runner holds a radar-seeker shot until the lock exists):
+# its midcourse rides the support fix (aim point + the radar track's velocity
+# estimate), and its active radar seeker stays dark until the support gate
+# opens, then finds the bandit on its own radar and finishes with ProNav.
+#
+# The geometry is head-on, not the tail shot of the IR scenarios: a MERLIN
+# launched from 20 km must reach a target flying away from it, and the motor
+# cannot do that — the overtake geometry fell 10.9 km short at 25 km even
+# after the thrust raise below. Head-on, the bandit's 250 kt closes the range
+# for the missile (and the jet's FCR sees the bandit's nose, RCS 1.5 m^2, at
+# Pd ~0.95 per look at 20 km — the lock holds through the weave). Both fly
+# level at 20000 ft, so the elevation stays ~0 and the radar's down-looking
+# clutter notch does not apply. The bandit starts 20 km ahead (the BVR window);
+# by the launch (t=14 s, after the radar's lock at ~2-3 s) the head-on
+# closure has brought it to ~15 km.
+#
+# shoot merlin at t=14.0 is after the radar lock, and the runner's hold makes
+# it robust anyway: a radar-seeker shot fires at the first tick the radar is
+# in Track at or after t=, never into no lock (a round fired into no lock
+# would ride no support fix and its seeker would stay dark — a silent miss).
+#
+# Two MERLIN data changes came with this scenario (P8, noted in the report):
+# the thrust table is raised 25 percent (the motor could not reach a BVR
+# range against a receding target otherwise), and the fuze's damage_radius is
+# widened from the kestrel's 12 m to 22 m — a BVR intercept bursts metres from
+# the target, and at 22 m a burst anywhere inside the 8 m trigger radius
+# (the burst is always nearer than the trigger that started it) does the 0.5
+# damage that kills the bandit; a direct hit (inside 7.5 m, half the bandit's
+# 15 m size) still does the full 0.8. The kill is a hit at every weave phase
+# and every seed tested.
+#
+# Single seed on purpose, as in the IR scenarios: the seeker's track noise is
+# drawn from the per-seed stream, so the exact miss distance varies by seed;
+# the verdict (hit) is stable across seeds 1..16. As in P5 the logged
+# miss_distance is the closest separation *sampled* on the previous tick — an
+# upper bound; the fuze bursts on the first tick whose within-tick closest
+# approach drops under the trigger radius, so the logged figure does not
+# contradict the hit.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target  bandit at bearing 090 from shooter 20km 20000ft hdg 270 250kt side red weave 6
+shoot   merlin at t=14.0 from shooter at target
+expect  hit

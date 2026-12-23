@@ -37,6 +37,7 @@ Session::Session(sim::World& world, const std::filesystem::path& data, const sim
       library(data / "weapons"),
       flight(world, data, environment),
       seekers(world, environment, library),
+      support(world, environment, library),
       guidance(world, environment, library),
       munitions(world, environment, library),
       fuze(world, environment, library, munitions) {
