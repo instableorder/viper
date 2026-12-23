@@ -76,7 +76,8 @@ VIPER_TEST("clouds: the dither is a pure function of the world cell, whatever th
     CHECK(ca.metre[0] == 6000000 && ca.remainder[0] == 0.25F);
     for (std::uint32_t shift = 0; shift < 5; ++shift) {
         for (int i = -20; i <= 20; ++i) {
-            const std::array<float, 3> rel_a{static_cast<float>(i) * 3.5F, 11.0F - static_cast<float>(i),
+            const std::array<float, 3> rel_a{static_cast<float>(i) * 3.5F,
+                                             11.0F - static_cast<float>(i),
                                              -4.25F * static_cast<float>(i)};
             // The same world point as seen from the other eye.
             const std::array<float, 3> rel_b{rel_a[0] - 13.0F, rel_a[1] + 7.0F, rel_a[2] - 5.0F};
@@ -106,7 +107,7 @@ VIPER_TEST("clouds: the dither is a pure function of the world cell, whatever th
 }
 
 VIPER_TEST("clouds: the dither cell is about one march pixel wide, 1 m to 256 m") {
-    CHECK(dither_shift(1000.0, 0.001) == 0);  // under a metre: the finest
+    CHECK(dither_shift(1000.0, 0.001) == 0);   // under a metre: the finest
     CHECK(dither_shift(20000.0, 0.001) == 4);  // 20 m: a 16 m cell
     CHECK(dither_shift(1.0e7, 0.01) == 8);     // capped at 256 m
 }
@@ -131,7 +132,8 @@ VIPER_TEST("clouds: the shell is a height band around the planet, not a plane") 
     CHECK(near(h.pieces[0].enter, 1400.0, 1e-3) && near(h.pieces[0].exit, 2900.0, 1e-3));
     // Inside it, straight up and straight down.
     h = intersect_shell(2500.0, 1.0, kPlanet, base, top);
-    CHECK(h.count == 1 && near(h.pieces[0].enter, 0.0, 0.0) && near(h.pieces[0].exit, 1000.0, 1e-3));
+    CHECK(h.count == 1 && near(h.pieces[0].enter, 0.0, 0.0) &&
+          near(h.pieces[0].exit, 1000.0, 1e-3));
     h = intersect_shell(2500.0, -1.0, kPlanet, base, top);
     CHECK(h.count == 2);  // out at the base, then the far side of the planet
     CHECK(near(h.pieces[0].enter, 0.0, 0.0) && near(h.pieces[0].exit, 500.0, 1e-3));

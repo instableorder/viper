@@ -1202,7 +1202,8 @@ int main(int argc, char** argv) {
     console.add_command(
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
-        "mie, hud, displays (cockpit display brightness), fov, scale, cloud-coverage and cloud-scale "
+        "mie, hud, displays (cockpit display brightness), fov, scale, cloud-coverage and "
+        "cloud-scale "
         "(with --clouds), msaa, view (no value: "
         "show all); render passes: the frame's "
         "passes; render mirror on|off: a rear-view mirror (a second view, 20 Hz)",
@@ -1212,16 +1213,17 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 10> knobs{{{"ev100", &settings.fixed_ev100, -6.0, 20.0},
-                                             {"ev", &settings.exposure_compensation, -6.0, 6.0},
-                                             {"relief", &settings.relief, 0.0, 1.0},
-                                             {"mie", &settings.mie, 0.0, 20.0},
-                                             {"hud", &settings.hud_brightness, 0.0, 4.0},
-                                             {"displays", &settings.display_brightness, 0.0, 8.0},
-                                             {"fov", &view.vfov_deg, 10.0, 120.0},
-                                             {"scale", &settings.render_scale, 0.25, 2.0},
-                                             {"cloud-coverage", &settings.clouds_coverage, 0.0, 1.0},
-                                             {"cloud-scale", &settings.clouds_march_scale, 0.1, 1.0}}};
+            const std::array<Knob, 10> knobs{
+                {{"ev100", &settings.fixed_ev100, -6.0, 20.0},
+                 {"ev", &settings.exposure_compensation, -6.0, 6.0},
+                 {"relief", &settings.relief, 0.0, 1.0},
+                 {"mie", &settings.mie, 0.0, 20.0},
+                 {"hud", &settings.hud_brightness, 0.0, 4.0},
+                 {"displays", &settings.display_brightness, 0.0, 8.0},
+                 {"fov", &view.vfov_deg, 10.0, 120.0},
+                 {"scale", &settings.render_scale, 0.25, 2.0},
+                 {"cloud-coverage", &settings.clouds_coverage, 0.0, 1.0},
+                 {"cloud-scale", &settings.clouds_march_scale, 0.1, 1.0}}};
             if (args.empty()) {
                 for (const Knob& k : knobs) {
                     out.push_back(std::format("{} {}", k.name, *k.value));
@@ -1334,7 +1336,8 @@ int main(int argc, char** argv) {
         }
         clouds_info = viper::bench::CloudsInfo{
             o.clouds_quality == viper::render::clouds::Quality::Target ? "target" : "crude",
-            o.clouds_scale, viper::render::clouds::effective_steps(o.clouds_quality, o.clouds_steps),
+            o.clouds_scale,
+            viper::render::clouds::effective_steps(o.clouds_quality, o.clouds_steps),
             o.clouds_coverage};
     }
 

@@ -157,7 +157,8 @@ ShellHits intersect_shell(double eye_height_m, double mu, double planet_radius_m
         return out;
     }
     if (base.near_t > enter) {
-        out.pieces[static_cast<std::size_t>(out.count++)] = {enter, std::min(base.near_t, top.far_t)};
+        out.pieces[static_cast<std::size_t>(out.count++)] = {enter,
+                                                             std::min(base.near_t, top.far_t)};
     }
     const double again = std::max(base.far_t, enter);
     if (top.far_t > again) {
@@ -240,11 +241,13 @@ std::vector<std::uint8_t> bake_noise(std::uint32_t size, std::uint32_t seed) {
     for (std::uint32_t z = 0; z < size; ++z) {
         for (std::uint32_t y = 0; y < size; ++y) {
             for (std::uint32_t x = 0; x < size; ++x) {
-                const F3 u{(static_cast<float>(x) + 0.5F) * inv, (static_cast<float>(y) + 0.5F) * inv,
+                const F3 u{(static_cast<float>(x) + 0.5F) * inv,
+                           (static_cast<float>(y) + 0.5F) * inv,
                            (static_cast<float>(z) + 0.5F) * inv};
                 const float lumps = fbm_worley(u, 4, 3);
                 const float body = fbm_perlin(u);
-                out[at++] = quantise(lumps + body * (1.0F - lumps));  // remap(perlin, 0, 1, worley, 1)
+                out[at++] =
+                    quantise(lumps + body * (1.0F - lumps));  // remap(perlin, 0, 1, worley, 1)
                 out[at++] = quantise(lumps);
                 out[at++] = quantise(fbm_worley(u, 8, 3));
                 out[at++] = quantise(fbm_worley(u, 16, 2));

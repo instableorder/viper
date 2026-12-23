@@ -35,12 +35,9 @@ VkSampler make_sampler(VkDevice device, VkFilter filter, VkSamplerAddressMode mo
 }
 
 void set_viewport(VkCommandBuffer cmd, VkExtent2D extent) {
-    const VkViewport vp{0.0F,
-                        0.0F,
-                        static_cast<float>(extent.width),
-                        static_cast<float>(extent.height),
-                        0.0F,
-                        1.0F};
+    const VkViewport vp{
+        0.0F, 0.0F, static_cast<float>(extent.width), static_cast<float>(extent.height),
+        0.0F, 1.0F};
     const VkRect2D sc{{0, 0}, extent};
     vkCmdSetViewport(cmd, 0, 1, &vp);
     vkCmdSetScissor(cmd, 0, 1, &sc);
@@ -87,7 +84,8 @@ CloudsPass::~CloudsPass() {
 
 bool CloudsPass::upload_noise() {
     Gpu& g = ctx_.gpu();
-    const std::vector<std::uint8_t> bytes = clouds::bake_noise(clouds::kNoiseSize, clouds::kNoiseSeed);
+    const std::vector<std::uint8_t> bytes =
+        clouds::bake_noise(clouds::kNoiseSize, clouds::kNoiseSeed);
     ImageDesc desc;
     desc.format = VK_FORMAT_R8G8B8A8_UNORM;
     desc.extent = {clouds::kNoiseSize, clouds::kNoiseSize, clouds::kNoiseSize};
@@ -95,8 +93,8 @@ bool CloudsPass::upload_noise() {
     desc.view_type = VK_IMAGE_VIEW_TYPE_3D;
     desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     noise_ = g.create_image(desc, "cloud noise");
-    Buffer staging =
-        g.create_buffer(bytes.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, "cloud noise staging");
+    Buffer staging = g.create_buffer(bytes.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true,
+                                     "cloud noise staging");
     if (noise_.image == VK_NULL_HANDLE || staging.mapped == nullptr) {
         g.destroy(staging);
         VIPER_LOG_ERROR("render", "clouds: cannot create the noise volume");
@@ -268,8 +266,7 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     push.eye_y = eye.metre[1];
     push.eye_z = eye.metre[2];
     push.steps = static_cast<int>(clouds::effective_steps(quality, settings_.clouds_steps));
-    push.layer = {static_cast<float>(clouds::kBaseHeightM),
-                  static_cast<float>(clouds::kThicknessM),
+    push.layer = {static_cast<float>(clouds::kBaseHeightM), static_cast<float>(clouds::kThicknessM),
                   static_cast<float>(std::clamp(settings_.clouds_coverage, 0.0, 1.0)), 1.0F};
 
     const std::string suffix = rc.name == "main" ? "" : std::format(" ({})", rc.name);

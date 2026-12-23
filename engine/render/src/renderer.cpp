@@ -206,8 +206,8 @@ struct Renderer::Modules {
         if (clouds) {
             features.push_back(clouds.get());  // after resolve: no scene-pass draws
         }
-        features.push_back(&cockpit);     // then the cockpit, its combiner glass last
-        features.push_back(&hud);         // on the output
+        features.push_back(&cockpit);  // then the cockpit, its combiner glass last
+        features.push_back(&hud);      // on the output
     }
 };
 
@@ -808,11 +808,12 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     const TonemapPass::DebugView debug{static_cast<int>(rs.debug_view), rs.near_plane};
     for (const Drawn& d : drawn) {
         ViewState& v = *d.state;
-        const std::string_view view_name = d.spec != nullptr ? std::string_view{d.spec->name} : "main";
+        const std::string_view view_name =
+            d.spec != nullptr ? std::string_view{d.spec->name} : "main";
         add_view_passes(v, d.features, view_name);
         {
-            ResolvedContext rc{*graph_, view_name, v.sets[frame_index_], v.ref_eye, v.target,
-                               frame_index_};
+            ResolvedContext rc{*graph_,   view_name, v.sets[frame_index_],
+                               v.ref_eye, v.target,  frame_index_};
             for (Feature* f : m.features) {
                 if ((d.features & f->bit()) != 0) {
                     f->add_resolved_passes(rc);

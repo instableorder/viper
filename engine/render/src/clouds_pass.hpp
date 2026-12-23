@@ -76,7 +76,8 @@ private:
     };
 
     [[nodiscard]] bool upload_noise();
-    // The view's images, made again if its target or the march scale changed; null (logged) on failure.
+    // The view's images, made again if its target or the march scale changed; null (logged) on
+    // failure.
     [[nodiscard]] ViewImages* images_for(std::string_view name, ViewTarget& target,
                                          VkExtent2D march_extent);
     void release(ViewImages& v);
