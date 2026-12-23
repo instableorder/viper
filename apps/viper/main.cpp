@@ -59,6 +59,8 @@
 //     --terrain-slots N    resident terrain nodes (default 2048, ~300 KB each with BC7)
 //     --terrain-lod-pixels F  pixels a terrain mesh cell may span, 1..16 (default 3, in
 //                          the headset 5; console: render terrain-lod-pixels F)
+//     --terrain-detail-distance M  where the close-up ground textures are gone,
+//                          100..20000 (default 1500; they fade from a fifth of it)
 //     --terrain-materials FILE  detail materials (tools/materials/build.py; default
 //                          <cache dir>/materials/terrain.vmt if built; "none": off)
 //     --opentrack [PORT]   head tracking from OpenTrack's UDP output (default 4242)
@@ -254,6 +256,7 @@ struct Options {
     bool no_mirror = false;  // VR only: no window image, no left-eye mirror
     std::uint32_t terrain_slots = 2048;
     std::optional<double> terrain_lod_pixels;  // empty: 3, in the headset 5
+    double terrain_detail_distance = 1500.0;
     std::string terrain_materials;
     std::optional<std::uint16_t> opentrack;
     bool vr = false;
@@ -490,6 +493,9 @@ std::optional<Options> parse_args(int argc, char** argv) {
             double pixels = 0.0;
             ok = parse_number(value(), pixels) && pixels >= 1.0 && pixels <= 16.0;
             o.terrain_lod_pixels = pixels;
+        } else if (a == "--terrain-detail-distance") {
+            ok = parse_number(value(), o.terrain_detail_distance) &&
+                 o.terrain_detail_distance >= 100.0 && o.terrain_detail_distance <= 20000.0;
         } else if (a == "--terrain-slots") {
             ok = parse_number(value(), o.terrain_slots) && o.terrain_slots >= 64;
         } else if (a == "--opentrack") {
@@ -944,6 +950,7 @@ int main(int argc, char** argv) {
     // never load.
     const double terrain_lod_pixels = o.terrain_lod_pixels.value_or(xr_runtime ? 5.0 : 3.0);
     ropt.terrain.lod_pixels = terrain_lod_pixels;
+    ropt.terrain.detail_distance_m = o.terrain_detail_distance;
     if (o.terrain_materials.empty()) {
         std::error_code ec;
         const std::filesystem::path built = platform::cache_dir() / "materials" / "terrain.vmt";

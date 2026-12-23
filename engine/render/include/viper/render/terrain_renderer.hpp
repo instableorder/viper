@@ -95,6 +95,8 @@ struct TerrainOptions {
     // Detail material set (tools/materials/build.py); empty or missing:
     // imagery only.
     std::filesystem::path materials;
+    // Where the detail materials are gone (m); they fade from a fifth of it.
+    double detail_distance_m = 1500.0;
 };
 
 // One view as the terrain selection needs it.

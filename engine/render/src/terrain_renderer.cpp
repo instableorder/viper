@@ -988,7 +988,8 @@ bool TerrainRenderer::load_materials(const terrain::Theatre& th) {
     }
 
     gpu::TerrainDetail rec{};
-    rec.info = {0.0F, 300.0F, 1500.0F, -1.0F};
+    const auto detail_end = static_cast<float>(options_.detail_distance_m);
+    rec.info = {0.0F, detail_end / 5.0F, detail_end, -1.0F};
     for (gpu::vec4& c : rec.classes) {
         c = {-1.0F, -1.0F, -1.0F, -1.0F};
     }
