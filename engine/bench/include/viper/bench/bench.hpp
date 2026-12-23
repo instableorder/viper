@@ -76,6 +76,9 @@ public:
         return phase_ == Phase::Done || phase_ == Phase::Failed;
     }
     [[nodiscard]] std::uint32_t settle_frames() const noexcept { return settle_frames_; }
+    // Sampling frames in which the terrain was still loading: their costs are
+    // in the samples, so a row carrying a non-zero value is skewed.
+    [[nodiscard]] std::uint32_t busy_frames() const noexcept { return busy_frames_; }
 
 private:
     RunPlan plan_;
@@ -83,6 +86,7 @@ private:
     std::uint32_t settle_frames_ = 0;
     std::uint32_t idle_run_ = 0;
     std::uint32_t phase_frames_ = 0;
+    std::uint32_t busy_frames_ = 0;
 };
 
 // ---- samples ------------------------------------------------------------------
@@ -174,6 +178,10 @@ struct RunInfo {
     bool validation = false;
     std::uint32_t warmup_frames = 0;
     std::uint32_t settle_frames = 0;
+    std::uint32_t busy_frames = 0;  // sampling frames with the terrain still loading
+    std::uint64_t untimed_frames = 0;  // frames whose GPU timestamps were not ready
+    bool sim_paused = true;      // the clock state when the run ended
+    bool vsync = false;          // the window presented with vsync (FIFO)
     std::uint32_t validation_warnings = 0;
     std::uint32_t validation_errors = 0;
     TerrainCounts terrain;

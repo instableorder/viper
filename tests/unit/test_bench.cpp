@@ -195,6 +195,21 @@ VIPER_TEST("bench: json strings are escaped") {
     CHECK(json_string(std::string_view{"x\x01", 2}) == "\"x\\u0001\"");
 }
 
+VIPER_TEST("bench: sampling frames with the terrain still loading are counted") {
+    RunSteps run{RunPlan{.idle_frames = 1, .settle_limit = 10, .warmup_frames = 1,
+                         .sample_frames = 3}};
+    CHECK(run.finish_frame(true) == Phase::Settling);
+    CHECK(run.finish_frame(true) == Phase::Warmup);
+    CHECK(run.finish_frame(true) == Phase::Sampling);  // sampled frame 1, idle
+    CHECK(run.finish_frame(false) == Phase::Sampling); // sampled frame 2, loading
+    CHECK(run.busy_frames() == 1);
+    CHECK(run.finish_frame(true) == Phase::Sampling);  // sampled frame 3, idle
+    CHECK(run.phase() == Phase::Done);
+    CHECK(run.busy_frames() == 1);
+    CHECK(run.finish_frame(false) == Phase::Done);     // past the run: nothing counts
+    CHECK(run.busy_frames() == 1);
+}
+
 VIPER_TEST("bench: the NVIDIA driver version is unpacked, others stay raw") {
     // 570.172.8 style: major<<22 | minor<<14 | patch<<6
     const std::uint32_t raw = (570U << 22) | (172U << 14) | (8U << 6);
@@ -240,13 +255,24 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
     CHECK(contains(row,
                    "\"fixed\":{\"exposure_ev100\":14.0000,\"utc_days_j2000\":9784.270833,\"sim\":"
                    "\"paused\",\"vsync\":false}"));
-    CHECK(contains(row, "\"run\":{\"settle_frames\":45,\"warmup_frames\":120,\"frames\":20}"));
+    CHECK(contains(row,
+                   "\"run\":{\"settle_frames\":45,\"warmup_frames\":120,\"frames\":20,"
+                   "\"busy_frames\":0,\"untimed_frames\":0}"));
     CHECK(contains(row, "\"total\":{\"median_ms\":10.5000,\"p95_ms\":19.0000}"));
     CHECK(contains(row,
                    "{\"name\":\"terrain\",\"median_ms\":10.5000,\"p95_ms\":19.0000,\"draws\":2,"
                    "\"triangles\":500,\"dispatch_groups\":0}"));
     CHECK(contains(row, "\"terrain\":{\"drawn\":12,\"resident\":40,\"pending\":0}"));
     CHECK(!contains(row, "\"vr\""));
+    // The row states the run as it ended, not as it asked to be.
+    info.sim_paused = false;
+    info.vsync = true;
+    info.busy_frames = 3;
+    info.untimed_frames = 2;
+    const std::string actual = format_row(info, s);
+    CHECK(contains(actual, "\"sim\":\"running\""));
+    CHECK(contains(actual, "\"vsync\":true"));
+    CHECK(contains(actual, "\"busy_frames\":3,\"untimed_frames\":2}"));
 
     info.vr = VrInfo{75.0, 13.3333, 600, 2, 3};
     info.validation = true;

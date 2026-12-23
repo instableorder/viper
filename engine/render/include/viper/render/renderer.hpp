@@ -237,11 +237,21 @@ public:
 
     [[nodiscard]] std::uint32_t width() const noexcept { return swapchain_.extent().width; }
     [[nodiscard]] std::uint32_t height() const noexcept { return swapchain_.extent().height; }
+    // True if the window's swapchain presents with vsync (FIFO). A bench run
+    // asks for mailbox or immediate; this says what the run actually got.
+    [[nodiscard]] bool swapchain_vsync() const noexcept {
+        return swapchain_.present_mode() == VK_PRESENT_MODE_FIFO_KHR;
+    }
     [[nodiscard]] std::uint64_t swapchain_rebuilds() const noexcept { return rebuilds_; }
     // Times the scene pipelines were built (once, plus once per MSAA or
     // view-count change; a resize builds none).
     [[nodiscard]] std::uint64_t pipeline_builds() const noexcept { return pipeline_builds_; }
     [[nodiscard]] const std::vector<PassStats>& pass_stats() const noexcept;
+    // Frames whose GPU timestamps were not ready: their pass times are 0, so
+    // a benchmark row carrying a non-zero count is skewed.
+    [[nodiscard]] std::uint64_t untimed_frames() const noexcept {
+        return graph_ ? graph_->untimed_frames() : 0;
+    }
     // The last frame's passes in order, each with its images and their use.
     [[nodiscard]] const std::vector<std::string>& pass_list() const noexcept;
     [[nodiscard]] double gpu_ms() const noexcept;

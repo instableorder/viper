@@ -261,6 +261,9 @@ void RenderGraph::begin(std::uint32_t slot) {
                          static_cast<std::uint32_t>(ts.size()), ts.size() * sizeof(std::uint64_t),
                          ts.data(), sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
     }
+    if (!have_times) {
+        ++untimed_frames_;  // every raw time below stays 0; the row must show it
+    }
     std::vector<PassStats> next(names.size());
     for (std::size_t i = 0; i < names.size(); ++i) {
         next[i].name = names[i];

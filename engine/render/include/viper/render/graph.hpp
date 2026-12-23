@@ -122,6 +122,10 @@ public:
     // The last executed frame: one line per pass, its images and their use.
     [[nodiscard]] const std::vector<std::string>& describe() const noexcept { return described_; }
     [[nodiscard]] double gpu_total_ms() const noexcept;
+    // Frames whose pass timestamps were not ready when the graph read them:
+    // their raw times are 0, so a benchmark row carrying a non-zero count is
+    // skewed.
+    [[nodiscard]] std::uint64_t untimed_frames() const noexcept { return untimed_frames_; }
 
 private:
     struct Pass {
@@ -137,6 +141,7 @@ private:
     VkQueryPool queries_ = VK_NULL_HANDLE;
     std::uint32_t capacity_ = 0;  // passes per slot the query pool holds
     std::uint32_t slot_ = 0;
+    std::uint64_t untimed_frames_ = 0;
     std::array<std::vector<std::string>, kSlots> slot_names_{};
     std::array<std::vector<PassContext>, kSlots> slot_counts_{};
     std::vector<Pass> passes_;

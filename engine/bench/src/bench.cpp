@@ -150,6 +150,9 @@ Phase RunSteps::finish_frame(bool terrain_idle) {
             }
             break;
         case Phase::Sampling:
+            if (!terrain_idle) {
+                ++busy_frames_;
+            }
             if (++phase_frames_ >= plan_.sample_frames) {
                 phase_ = Phase::Done;
             }
@@ -243,9 +246,12 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
         info.width, info.height, info.views, info.msaa, num(info.render_scale));
     r += ",\"fixed\":{\"exposure_ev100\":" + num(info.exposure_ev100) +
          ",\"utc_days_j2000\":" + std::format("{:.6f}", info.utc_days) +
-         ",\"sim\":\"paused\",\"vsync\":false}";
-    r += std::format(",\"run\":{{\"settle_frames\":{},\"warmup_frames\":{},\"frames\":{}}}",
-                     info.settle_frames, info.warmup_frames, samples.frames());
+         ",\"sim\":" + (info.sim_paused ? "\"paused\"" : "\"running\"") +
+         ",\"vsync\":" + (info.vsync ? "true" : "false") + "}";
+    r += std::format(",\"run\":{{\"settle_frames\":{},\"warmup_frames\":{},\"frames\":{},"
+                     "\"busy_frames\":{},\"untimed_frames\":{}}}",
+                     info.settle_frames, info.warmup_frames, samples.frames(), info.busy_frames,
+                     info.untimed_frames);
     r += ",\"total\":{\"median_ms\":" + num(median(total)) +
          ",\"p95_ms\":" + num(percentile(total, kHighPercentile)) + "}";
     r += ",\"passes\":[";
