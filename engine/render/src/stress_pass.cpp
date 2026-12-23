@@ -125,6 +125,13 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
     const VkDeviceSize mat_bytes = materials.size() * sizeof(gpu::vec4);
     const VkDeviceSize cmd_bytes = kUniqueOffset + std::max(1U, unique_total_) * kCommandBytes;
     const VkDeviceSize vis_bytes = std::max(1U, instanced_total_) * sizeof(std::uint32_t);
+    if (unique_total_ > g.limits().maxDrawIndirectCount) {
+        VIPER_LOG_ERROR(
+            "render",
+            "stress scene: {} unique instances are more indirect draws than this GPU takes ({})",
+            unique_total_, g.limits().maxDrawIndirectCount);
+        return false;
+    }
     const VkDeviceSize range = g.limits().maxStorageBufferRange;
     if (inst_bytes > range || mesh_bytes > range || cmd_bytes > range) {
         VIPER_LOG_ERROR("render",
