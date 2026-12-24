@@ -85,6 +85,8 @@
 //                          drawIndirectFirstInstance for the buildings)
 //     --stress-tree-distance M  trees beyond M metres are culled and shrink away over the
 //                          last fifth of it (default 5000; 0: no limit, the worst case)
+//     --stress-min-pixels P  buildings, roads and trees smaller than P pixels on screen are
+//                          not drawn (0..50, default 2.5; 0: draw all)
 //     --stress-verify      compare the GPU cull's counts with a CPU cull every frame; exit 8
 //                          if they differ (or were never compared)
 //   Clouds (visual-fidelity slice):
@@ -295,6 +297,7 @@ struct Options {
     // Stress scene.
     std::string stress;
     double stress_tree_distance = 5000.0;
+    double stress_min_pixels = 2.5;
     bool stress_verify = false;
     // Clouds.
     bool clouds = false;
@@ -440,6 +443,9 @@ std::optional<Options> parse_args(int argc, char** argv) {
             ok = !o.stress.empty();
         } else if (a == "--stress-tree-distance") {
             ok = parse_number(value(), o.stress_tree_distance) && o.stress_tree_distance >= 0.0;
+        } else if (a == "--stress-min-pixels") {
+            ok = parse_number(value(), o.stress_min_pixels) && o.stress_min_pixels >= 0.0 &&
+                 o.stress_min_pixels <= 50.0;
         } else if (a == "--stress-verify") {
             o.stress_verify = true;
         } else if (a == "--clouds") {
@@ -1258,6 +1264,7 @@ int main(int argc, char** argv) {
     settings.debug_view = o.debug_view;
     settings.terrain_lod_pixels = terrain_lod_pixels;
     settings.stress_tree_distance_m = o.stress_tree_distance;
+    settings.stress_min_pixels = o.stress_min_pixels;
     settings.clouds_march_scale = o.clouds_scale;
     settings.clouds_steps = o.clouds_steps;
     settings.clouds_coverage = o.clouds_coverage;
@@ -1284,7 +1291,8 @@ int main(int argc, char** argv) {
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
         "mie, hud, displays (cockpit display brightness), fov, scale, cloud-coverage and "
-        "cloud-scale (with --clouds), terrain-lod-pixels, msaa, view (no value: "
+        "cloud-scale (with --clouds), stress-min-pixels (with --stress), terrain-lod-pixels, "
+        "msaa, view (no value: "
         "show all); render passes: the frame's "
         "passes; render mirror on|off: a rear-view mirror (a second view, 20 Hz)",
         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
@@ -1293,7 +1301,7 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 11> knobs{
+            const std::array<Knob, 12> knobs{
                 {{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                  {"ev", &settings.exposure_compensation, -6.0, 6.0},
                  {"relief", &settings.relief, 0.0, 1.0},
@@ -1304,7 +1312,8 @@ int main(int argc, char** argv) {
                  {"scale", &settings.render_scale, 0.25, 2.0},
                  {"cloud-coverage", &settings.clouds_coverage, 0.0, 1.0},
                  {"cloud-scale", &settings.clouds_march_scale, 0.25, 1.0},
-                 {"terrain-lod-pixels", &settings.terrain_lod_pixels, 1.0, 16.0}}};
+                 {"terrain-lod-pixels", &settings.terrain_lod_pixels, 1.0, 16.0},
+                 {"stress-min-pixels", &settings.stress_min_pixels, 0.0, 50.0}}};
             if (args.empty()) {
                 for (const Knob& k : knobs) {
                     out.push_back(std::format("{} {}", k.name, *k.value));
@@ -1348,8 +1357,8 @@ int main(int argc, char** argv) {
                 }
             }
             out.emplace_back(
-                "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels "
-                "VALUE, "
+                "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels|"
+                "stress-min-pixels VALUE, "
                 "render msaa 1|2|4|8, "
                 "render view final|depth|velocity|luminance|photos, render passes, "
                 "render mirror on|off");

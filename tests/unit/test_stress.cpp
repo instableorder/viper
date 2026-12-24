@@ -4,6 +4,7 @@
 #include "test_harness.hpp"
 
 #include <viper/core/binary_io.hpp>
+#include <viper/core/dmath.hpp>
 #include <viper/core/pcg.hpp>
 #include <viper/render/stress_content.hpp>
 #include <viper/render/stress_cull.hpp>
@@ -509,16 +510,57 @@ VIPER_TEST(
     const CullParams p = make_cull_params(std::span{&view, 1}, f, {0.0F, 1000.0F}, 0.2F);
     const Sphere near_s{{0, 500, 0}, 3.0F};
     const Sphere far_s{{0, 1200, 0}, 3.0F};
-    CHECK(visible(p, MeshMode::Instanced, near_s));
-    CHECK(!visible(p, MeshMode::Instanced, far_s));
-    CHECK(visible(p, MeshMode::Unique, far_s));  // no limit on the unique meshes
+    CHECK(visible(p, MeshMode::Instanced, near_s, 7.0F));
+    CHECK(!visible(p, MeshMode::Instanced, far_s, 7.0F));
+    CHECK(visible(p, MeshMode::Unique, far_s, 7.0F));  // no limit on the unique meshes
     CHECK(near(distance_fade(p, MeshMode::Instanced, near_s), 1.0));
     CHECK(near(distance_fade(p, MeshMode::Instanced, {{0, 900, 0}, 3.0F}), 0.5));
     CHECK(near(distance_fade(p, MeshMode::Instanced, {{0, 1000, 0}, 3.0F}), 0.0));
     CHECK(near(distance_fade(p, MeshMode::Unique, far_s), 1.0));
     // Nothing is visible at fade 0: the cull drops it at the same distance.
-    CHECK(!visible(p, MeshMode::Instanced, {{0, 1000, 0}, 3.0F}));
-    CHECK(visible(p, MeshMode::Instanced, {{0, 999, 0}, 3.0F}));
+    CHECK(!visible(p, MeshMode::Instanced, {{0, 1000, 0}, 3.0F}, 7.0F));
+    CHECK(visible(p, MeshMode::Instanced, {{0, 999, 0}, 3.0F}, 7.0F));
+}
+
+VIPER_TEST("stress cull: an instance too small on screen is dropped, a tall one further out") {
+    const SceneFrame f = make_frame(test_scene_anchor());
+    CullView view = camera(f, {0, 0, 0}, {5.0, 5.0, 5.0, 5.0});
+    view.pixels_per_tangent = 1000.0;
+    // 2 pixels at 1000 pixels per tangent: 500 m of distance per metre of size.
+    const CullParams p = make_cull_params(std::span{&view, 1}, f, {0.0F, 0.0F}, 0.2F, 2.0F);
+    const auto at = [](float north) { return Sphere{{0, north, 0}, 3.0F}; };
+    const auto kept = [&](float north, float size) {
+        return visible(p, MeshMode::Unique, at(north), size);
+    };
+    CHECK(kept(4999.0F, 10.0F) && !kept(5000.0F, 10.0F) && !kept(5001.0F, 10.0F));
+    CHECK(!kept(6000.0F, 9.0F) && kept(6000.0F, 100.0F));
+    CHECK(kept(0.0F, 9.0F));  // at the eye itself
+    CHECK(near(size_fade(p, at(0.0F), 9.0F), 1.0));
+    CHECK(near(size_fade(p, at(3750.0F), 10.0F), 1.0));
+    float last = 1.0F;
+    for (float north = 3850.0F; north < 5000.0F; north += 100.0F) {
+        const float fade = size_fade(p, at(north), 10.0F);
+        CHECK(fade < last && fade > 0.0F);
+        last = fade;
+    }
+    CHECK(near(size_fade(p, at(4375.0F), 10.0F), 0.5));
+    CHECK(near(size_fade(p, at(5000.0F), 10.0F), 0.0));
+
+    const CullParams off = make_cull_params(std::span{&view, 1}, f, {0.0F, 0.0F}, 0.2F, 0.0F);
+    CHECK(visible(off, MeshMode::Unique, at(1e6F), 0.1F));
+    CHECK(near(size_fade(off, at(1e6F), 0.1F), 1.0));
+}
+
+VIPER_TEST("stress cull: the size limit counts the sharpest eye, from the middle of both") {
+    const SceneFrame f = make_frame(test_scene_anchor());
+    std::array<CullView, 2> eyes{camera(f, {-500, 0, 0}, {5.0, 5.0, 5.0, 5.0}),
+                                 camera(f, {500, 0, 0}, {5.0, 5.0, 5.0, 5.0})};
+    eyes[0].pixels_per_tangent = 700.0;
+    eyes[1].pixels_per_tangent = 2000.0;
+    const CullParams p = make_cull_params(eyes, f, {0.0F, 0.0F}, 0.2F, 2.0F);
+    CHECK(near(p.size_reach, 1000.0));
+    CHECK(visible(p, MeshMode::Unique, {{0, 9990, 0}, 3.0F}, 10.0F));
+    CHECK(!visible(p, MeshMode::Unique, {{0, 10010, 0}, 3.0F}, 10.0F));
 }
 
 VIPER_TEST("stress cull: the reference splits a scene's instances, in order, with no repeats") {
@@ -573,4 +615,29 @@ VIPER_TEST("stress content: the generated scene stands entirely on the test thea
     }
     // The scene's frame sits at the ellipsoid (height 0): the ground is above it.
     CHECK(lo > 400.0F && hi < 700.0F && hi - lo < 60.0F);
+
+    // The smoke run draws some of each kind, and drops some: camera final-03l,
+    // 1600x900 at render scale 0.25, its --stress-min-pixels.
+    const double heading = core::dm::kPi / 6.0;
+    const double sh = core::dm::sin(heading);
+    const double ch = core::dm::cos(heading);
+    const auto axis = [&](double east, double north, double up) {
+        return c.frame().to_ecef * sim::Vec3{east, north, up};
+    };
+    CullView view;
+    view.eye = scene_to_ecef(c.frame(), scene_position(c.frame(), 36.2236, -115.0490, 746.8));
+    view.ecef_to_cam = Mat3d{{axis(ch, -sh, 0), axis(0, 0, -1), axis(sh, ch, 0)}};
+    const double up = core::dm::tan(35.0 * core::dm::kPi / 180.0);
+    view.fov = {up * 16.0 / 9.0, up * 16.0 / 9.0, up, up};
+    view.pixels_per_tangent = 225.0 / (2.0 * up);
+    const CullParams p =
+        make_cull_params(std::span{&view, 1}, c.frame(), {0.0F, 5000.0F}, 0.2F, 0.5F);
+    const CullResult r = cull_reference(c, p);
+    std::size_t buildings = 0;
+    std::size_t ribbons = 0;
+    for (const std::uint32_t i : r.unique) {
+        (c.instances()[i].sinks != 0 ? buildings : ribbons) += 1;
+    }
+    CHECK(buildings > 0 && ribbons > 0 && !r.instanced.empty());
+    CHECK(r.instanced.size() < c.instance_count(MeshMode::Instanced));
 }

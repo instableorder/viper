@@ -303,7 +303,7 @@ std::int32_t StressContent::add_material(float3 albedo) {
 }
 
 void StressContent::add_instance(std::int32_t mesh, std::int32_t material, float3 position,
-                                 float scale, float yaw) {
+                                 float scale, float yaw, float size, std::int32_t sinks) {
     const Sphere& b = meshes_[static_cast<std::size_t>(mesh)].bounds;
     Instance i;
     i.position = position;
@@ -311,6 +311,8 @@ void StressContent::add_instance(std::int32_t mesh, std::int32_t material, float
     i.yaw = yaw;
     i.mesh = mesh;
     i.material = material;
+    i.size = size;
+    i.sinks = sinks;
     i.sphere.centre =
         position + yaw_rotate(b.centre * scale, static_cast<float>(core::dm::cos(dbl(yaw))),
                               static_cast<float>(core::dm::sin(dbl(yaw))));
@@ -384,7 +386,7 @@ StressContent build_content(const SceneFile& scene, const HeightFn& ground,
             (i * 2654435761ULL >> 13) % static_cast<std::uint64_t>(kBuildingMaterials));
         content.add_instance(
             id, shade, scene_position(frame, lat_of(dbl(b.north)), lon_of(dbl(b.east)), *base),
-            1.0F, 0.0F);
+            1.0F, 0.0F, b.height_m, 1);
         ++stats.buildings;
     }
 
@@ -408,7 +410,7 @@ StressContent build_content(const SceneFile& scene, const HeightFn& ground,
                 if (!mesh.indices.empty()) {
                     const std::int32_t id = content.add_mesh(std::move(mesh), MeshMode::Unique);
                     content.add_instance(id, road ? kRoadMaterial : kWaterwayMaterial, origin, 1.0F,
-                                         0.0F);
+                                         0.0F, r.width_m);
                     ++stats.ribbon_chunks;
                 }
             }
@@ -450,7 +452,8 @@ StressContent build_content(const SceneFile& scene, const HeightFn& ground,
                 continue;
             }
             content.add_instance(crown, kTreeMaterial, scene_position(frame, lat, lon, *h),
-                                 t.scale * options.tree_height_m, t.yaw);
+                                 t.scale * options.tree_height_m, t.yaw,
+                                 t.scale * options.tree_height_m);
             ++stats.trees;
         }
     }

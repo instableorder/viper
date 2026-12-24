@@ -337,7 +337,7 @@ step_stress() {
     : > "$rows"
     echo "-- viper --stress generated: validation on, the GPU cull compared with the CPU's (exit 8: it differed)"
     "$app" --theatre "$theatre" --validation --stress generated --stress-verify \
-        --render-scale 0.25 --msaa 1 --bench 30 --bench-cameras "$root/tests/bench/nellis.cameras" \
+        --stress-min-pixels 0.5 --render-scale 0.25 --msaa 1 --bench 30 --bench-cameras "$root/tests/bench/nellis.cameras" \
         --bench-camera final-03l --bench-out "$rows" --bench-commit smoke --bench-theatre smoke \
         "${driver_args[@]}" --log-dir "$out/logs" || { echo "viper exited with $?"; return 1; }
     test -s "$rows" || { echo "no row written"; return 1; }

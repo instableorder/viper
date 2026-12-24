@@ -180,13 +180,15 @@ jobs:
           # mean nothing here. The run must complete, write a row naming the scene, raise no
           # validation message (exit 3), and the GPU cull's counts must match the CPU's
           # (--stress-verify, exit 8).
+          # At this tiny render scale the default --stress-min-pixels would drop every tree
+          # and road; 0.5 keeps some of each kind and still drops some trees.
           export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
           rows=build/${{ matrix.preset }}/stress-smoke.jsonl
           rm -f $rows
           xvfb-run -a -s "-screen 0 1920x1080x24" build/${{ matrix.preset }}/apps/viper \
             --validation --video-driver x11 --log-dir build/${{ matrix.preset }}/logs \
             --theatre data/terrain/nellis-test --stress generated --stress-verify \
-            --render-scale 0.25 --msaa 1 --bench 30 --bench-cameras tests/bench/nellis.cameras \
+            --stress-min-pixels 0.5 --render-scale 0.25 --msaa 1 --bench 30 --bench-cameras tests/bench/nellis.cameras \
             --bench-camera final-03l --bench-out $rows --bench-commit ci --bench-theatre nellis-test
           test -s $rows
           python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); s=r["stress"]; assert s["scene"]=="generated" and s["buildings"]==100 and s["trees"]==4000 and s["unique_visible"] > 0 and s["instanced_visible"] > 0, s; assert any(p["name"]=="stress cull" for p in r["passes"]), r["passes"]' $rows

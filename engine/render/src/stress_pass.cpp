@@ -15,6 +15,7 @@ namespace {
 
 static_assert(VIPER_STRESS_MAX_EYES == stress::kMaxEyes &&
               VIPER_STRESS_PLANES == stress::kPlanesPerEye);
+static_assert(static_cast<float>(VIPER_STRESS_SIZE_FADE) == stress::kSizeFadeFraction);
 constexpr std::uint32_t kSlots = VIPER_STRESS_INSTANCED_SLOTS;
 constexpr VkDeviceSize kCommandBytes = sizeof(VkDrawIndexedIndirectCommand);
 static_assert(kCommandBytes == 20);
@@ -197,7 +198,7 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
         gi.sphere = {s.sphere.centre.x, s.sphere.centre.y, s.sphere.centre.z, s.sphere.radius};
         const double yaw = static_cast<double>(s.yaw);
         gi.orient = {static_cast<float>(core::dm::cos(yaw)), static_cast<float>(core::dm::sin(yaw)),
-                     0.0F, 0.0F};
+                     s.size, static_cast<float>(s.sinks)};
         gi.mesh = s.mesh;
         gi.material = s.material;
         gi.instanced = table[static_cast<std::size_t>(s.mesh)].slot >= 0 ? 1 : 0;
@@ -383,16 +384,20 @@ void StressPass::extract(const Scene& scene, std::span<const CullView> cull, std
     }
     const RenderSettings& rs = scene.settings;
     const auto limit = static_cast<float>(std::max(rs.stress_tree_distance_m, 0.0));
-    const stress::CullParams params = stress::make_cull_params(
-        cull.first(eyes), frame_, {0.0F, limit}, static_cast<float>(rs.stress_fade_fraction));
+    const auto min_pixels = static_cast<float>(std::max(rs.stress_min_pixels, 0.0));
+    const stress::CullParams params =
+        stress::make_cull_params(cull.first(eyes), frame_, {0.0F, limit},
+                                 static_cast<float>(rs.stress_fade_fraction), min_pixels);
     stats_.tree_distance_m = static_cast<double>(limit);
+    stats_.min_pixels = static_cast<double>(min_pixels);
 
     gpu::StressCull u{};
     static_assert(sizeof(u.planes) == sizeof(params.planes),
                   "the CPU and GPU cull plane arrays must match for the copy below");
     std::memcpy(u.planes.data(), params.planes.data(), sizeof(u.planes));
     u.eye = {params.eye.x, params.eye.y, params.eye.z, 0.0F};
-    u.limits = {params.max_distance[0], params.max_distance[1], params.fade_fraction, 0.0F};
+    u.limits = {params.max_distance[0], params.max_distance[1], params.fade_fraction,
+                params.size_reach};
     u.instances = static_cast<int>(unique_total_ + instanced_total_);
     u.eyes = static_cast<int>(params.eyes);
     std::memcpy(cull_params_[slot].mapped, &u, sizeof(u));

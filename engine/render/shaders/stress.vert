@@ -4,8 +4,9 @@
 // frame, placed by the instance (scale, yaw about up, position in the scene
 // frame), then by the scene's rotation and offset to camera-relative ECEF metres
 // (push constants). A unique draw's instance is its firstInstance; an instanced
-// draw reads the cull's visible list, and shrinks the instance across the last
-// part of the distance limit so the cull never pops one.
+// draw reads the cull's visible list. So that the cull never pops one, an
+// instance shrinks across the last part of the distance limit, and near the
+// size limit a tree shrinks and a building sinks into the ground.
 #include "common.glsl"
 
 layout(set = 1, binding = 0, std430) readonly buffer Instances {
@@ -33,14 +34,24 @@ void main() {
     uint index = instanced ? visible[pc.list_base + gl_InstanceIndex] : uint(gl_InstanceIndex);
     StressInstance s = instances[index];
     float scale = s.position.w;
+    float d = length(s.sphere.xyz - cull.eye.xyz);
+    float distance_fade = 1.0;
     float limit = cull.limits.y;
     if (instanced && limit > 0.0 && cull.limits.z > 0.0) {
-        float d = length(s.sphere.xyz - cull.eye.xyz);
-        scale *= clamp((limit - d) / (cull.limits.z * limit), 0.0, 1.0);
+        distance_fade = clamp((limit - d) / (cull.limits.z * limit), 0.0, 1.0);
     }
+    float size_fade = 1.0;
+    float size_limit = s.orient.z * cull.limits.w;
+    if (size_limit > 0.0) {
+        size_fade = clamp((size_limit - d) / (VIPER_STRESS_SIZE_FADE * size_limit), 0.0, 1.0);
+    }
+    scale *= instanced ? min(distance_fade, size_fade) : 1.0;
     float c = s.orient.x;
     float sn = s.orient.y;
     vec3 p = in_pos * scale;
+    if (s.orient.w > 0.0 && p.z > 0.0) {
+        p.z *= size_fade;  // the foundation stays
+    }
     p = vec3(c * p.x - sn * p.y, sn * p.x + c * p.y, p.z) + s.position.xyz;
     vec3 n = vec3(c * in_normal.x - sn * in_normal.y, sn * in_normal.x + c * in_normal.y,
                   in_normal.z);
