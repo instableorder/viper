@@ -149,26 +149,25 @@ size, levels, strength, `trees` and `frozen`, a row at another time than the def
 narrow`, `two` and `mixed` are cheaper lookups that were tried and dropped: they saved at most
 0.06 ms and looked the same. No `lookup` is the one in use.
 
-The cloud layer (`viper --clouds`) has its own cameras, `clouds.cameras` (below, just under, between
-and above the clouds, over the Strip), and its own step in the headset:
+The cloud layer (`viper --clouds`) has its own cameras, `clouds.cameras` (below, just under, between,
+just above and well above the clouds, over the Strip), and its own step in the headset:
 
 ```sh
 tools/local/check.sh bench-clouds-vr    # nevada theatre; headset awake, on the desk
 ```
 
-Its 16 runs of 900 frames are: a broken sky (`--clouds-coverage 0.4`) in both qualities from all four
-cameras; between the clouds, where the march may cost the most, also 48 and 64 steps and
-march scales 0.25 and 1, and a closed sky (1), which is there the inside of a cloud; from below also no
-clouds, a clear sky (0), and the broken one over the stress scene with live shadows. That last run is
-left out if the scene file is missing. Read the two cloud passes, not the totals. The upsample leaves
-early where there is no cloud, so its full price is that of the closed run, where every ray meets some.
-Compare the scales by the march size in **Mode**: 0.25 is limited to a quarter of the eye image's width.
+Its 13 runs of 900 frames are: a broken sky (`--clouds-coverage 0.4`) in both qualities from all five
+cameras; in the target quality also a closed sky (1) at `clouds-9000`, which is there the inside of a
+cloud, and from below a clear sky (0) and the broken one over the stress scene with live shadows. That
+last run is left out if the scene file is missing. Read the two cloud passes, not the totals. The
+upsample leaves early where there is no cloud, so its full price is that of the closed run, where every
+ray meets some.
 
 Single settings can be run by hand, for example:
 
 ```sh
 build/linux-clang/apps/viper --theatre ~/.cache/viper/out/nevada --clouds --clouds-scale 0.5 \
-  --clouds-steps 24 --bench 600 --bench-cameras tests/bench/vegas.cameras --bench-camera NAME \
+  --clouds-quality target --bench 600 --bench-cameras tests/bench/vegas.cameras --bench-camera NAME \
   --bench-out rows.jsonl --bench-commit "$(git rev-parse --short HEAD)" --bench-theatre nevada
 ```
 

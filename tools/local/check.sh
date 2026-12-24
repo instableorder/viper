@@ -36,11 +36,11 @@
 #            tests/bench/README.md. Needs what bench-stress needs; more viper flags for the
 #            shadowed runs in VIPER_CHECK_SHADOW_ARGS (e.g. --stress-shadow-trees)
 #   bench-shadows-vr  the same off, frozen and live in the headset, 500 ft over the Strip
-#   bench-clouds-vr  the cloud layer in the headset, 16 runs of 900 frames: a broken sky in both
-#            qualities from every camera of clouds.cameras; more steps and other march scales
-#            between the clouds, and there a closed sky too; from below also no clouds, a clear sky
-#            and the broken one over the stress scene with live shadows (left out without the scene
-#            file). Needs the nevada bake; merges the rows into tests/bench/README.md
+#   bench-clouds-vr  the cloud layer in the headset, 13 runs of 900 frames: a broken sky in both
+#            qualities from every camera of clouds.cameras; the inside of a cloud; from below also
+#            a clear sky and the broken one over the stress scene with live shadows (left out
+#            without the scene file). Needs the nevada bake; merges the rows into
+#            tests/bench/README.md
 #   all      build test lint models gpu (not vr, the bench steps, bake: they need you or a quiet machine)
 #
 # Options:
@@ -473,8 +473,8 @@ step_bench-shadows-vr() {
 }
 
 step_bench-clouds-vr() {
-    local scene rc=0 rows="$out/bench-clouds-vr-rows.jsonl" frames="${VIPER_CHECK_BENCH_FRAMES:-900}" steps scale
-    local vr=(--vr --bench-hz 75) broken=(--clouds --clouds-coverage 0.4)
+    local scene rc=0 rows="$out/bench-clouds-vr-rows.jsonl" frames="${VIPER_CHECK_BENCH_FRAMES:-900}"
+    local vr=(--vr --bench-hz 75) target=(--clouds --clouds-quality target)
     las_vegas_theatre
     VIPER_CHECK_BENCH_CAMERAS="$root/tests/bench/clouds.cameras" bench_prepare || return
     : > "$rows"
@@ -483,23 +483,14 @@ step_bench-clouds-vr() {
     echo "falls asleep: cover its proximity sensor, or turn off SteamVR's pause when idle. A run that"
     echo "takes minutes has stalled: wake the headset and it goes on."
     confirm "SteamVR running at 75 Hz, headset awake?" || { skip "not confirmed"; return; }
-    bench_cameras_run clouds-vr-crude "$frames" "$rows" "${vr[@]}" "${broken[@]}" || rc=1
-    bench_cameras_run clouds-vr-target "$frames" "$rows" "${vr[@]}" "${broken[@]}" --clouds-quality target || rc=1
+    bench_cameras_run clouds-vr-crude "$frames" "$rows" "${vr[@]}" --clouds --clouds-coverage 0.4 || rc=1
+    bench_cameras_run clouds-vr-target "$frames" "$rows" "${vr[@]}" "${target[@]}" --clouds-coverage 0.4 || rc=1
     bench_names=(clouds-9000)
-    for steps in 48 64; do
-        bench_cameras_run "clouds-vr-steps-$steps" "$frames" "$rows" "${vr[@]}" "${broken[@]}" \
-            --clouds-steps "$steps" || rc=1
-    done
-    for scale in 0.25 1.0; do
-        bench_cameras_run "clouds-vr-scale-$scale" "$frames" "$rows" "${vr[@]}" "${broken[@]}" \
-            --clouds-scale "$scale" || rc=1
-    done
-    bench_cameras_run clouds-vr-closed "$frames" "$rows" "${vr[@]}" --clouds --clouds-coverage 1 || rc=1
+    bench_cameras_run clouds-vr-closed "$frames" "$rows" "${vr[@]}" "${target[@]}" --clouds-coverage 1 || rc=1
     bench_names=(clouds-2600)
-    bench_cameras_run clouds-vr-off "$frames" "$rows" "${vr[@]}" || rc=1
-    bench_cameras_run clouds-vr-clear "$frames" "$rows" "${vr[@]}" --clouds --clouds-coverage 0 || rc=1
+    bench_cameras_run clouds-vr-clear "$frames" "$rows" "${vr[@]}" "${target[@]}" --clouds-coverage 0 || rc=1
     if stress_prepare; then
-        bench_cameras_run clouds-vr-city "$frames" "$rows" "${vr[@]}" "${broken[@]}" \
+        bench_cameras_run clouds-vr-city "$frames" "$rows" "${vr[@]}" "${target[@]}" --clouds-coverage 0.4 \
             --stress "$scene" --stress-shadows || rc=1
     else
         echo "left out: the run over the city with live shadows"
