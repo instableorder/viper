@@ -187,17 +187,22 @@ inline constexpr std::size_t kVrStages = 7;
 // it to its own. A late frame is noticed when the runtime skips a period, but its
 // cause is in the frames before, and a frame's GPU time is known `gpu_delay`
 // frames later: the report covers the three frames up to the late one.
+//
+// It also reports when the runtime starts handing out frames earlier or later
+// before their display, for good: SteamVR does so after some late frames.
 class LateFrameLog {
 public:
     explicit LateFrameLog(std::uint32_t gpu_delay) : gpu_delay_(gpu_delay) {}
 
     void mark(VrStage stage, std::uint64_t now_ns);
     // The frame is handed over. `display_ns`: when it is shown, on the marks'
-    // clock; `gpu_ms`: of the frame `gpu_delay` before. The report, if one is due
-    // (one at a time: frames late while it is pending are only counted).
-    std::optional<std::string> finish(std::int64_t display_ns, std::int64_t period_ns,
-                                      double gpu_ms);
+    // clock; `gpu_ms`: of the frame `gpu_delay` before. The reports that are due
+    // (late frames one at a time: more while one is pending are only counted).
+    [[nodiscard]] std::vector<std::string> finish(std::int64_t display_ns, std::int64_t period_ns,
+                                                  double gpu_ms);
 
+    // The latest three frames whose GPU time is known.
+    [[nodiscard]] std::string recent() const;
     [[nodiscard]] const LateFrames& late() const noexcept { return late_; }
 
 private:
@@ -207,6 +212,10 @@ private:
         double gpu_ms = 0.0;
     };
     static constexpr std::size_t kKept = 8;
+    static constexpr double kSameLeadMs = 2.0;
+    static constexpr int kSteadyFrames = 30;
+    [[nodiscard]] std::string stages(std::uint64_t last) const;  // three frames up to `last`
+    [[nodiscard]] std::optional<std::string> follow_lead(double ahead_ms);
     std::uint32_t gpu_delay_;
     std::array<Entry, kKept> entries_{};
     Entry current_{};
@@ -214,6 +223,9 @@ private:
     std::uint64_t waited_ns_ = 0;
     std::uint64_t frame_ = 0;
     std::optional<std::uint64_t> reported_;  // the late frame a report is due for
+    std::optional<double> lead_ms_;          // the runtime's settled lead
+    double new_lead_ms_ = 0.0;               // a lead held for new_lead_frames_ frames
+    int new_lead_frames_ = 0;
     LateFrames late_;
 };
 

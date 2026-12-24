@@ -138,14 +138,13 @@
 //                          --screenshot-after S, default 4 s, at the latest
 //                          three times that), then quit
 //
-// Keys: ` or F1 console, F11 or Alt+Enter fullscreen, F3 overlay, F4 sound panel, F12
-// screenshot (to the log directory), right mouse drag to look around, wheel
-// to zoom, keypad 4/6/8/2 to slew the head, keypad 5 to centre. Flight world: the
-// bindings (defaults: arrows stick, Z/X rudder, Page Up/Down throttle, G gear,
-// B speed brake, W wheel brakes, P pause, F2 binding screen). Testbed: Page
-// Up/Down throttle, arrows pitch and roll, Pause pause. Console: help,
-// set/get/reset tunables, save FILE, load FILE, pause, resume, timescale X,
-// fullscreen, quit.
+// Keys: ` or F1 console, F11 or Alt+Enter fullscreen, F3 overlay, F4 sound panel, F10
+// a mark in the log (press it when something looks wrong), F12 screenshot (to the log directory),
+// right mouse drag to look around, wheel to zoom, keypad 4/6/8/2 to slew the head, keypad 5 to
+// centre. Flight world: the bindings (defaults: arrows stick, Z/X rudder, Page Up/Down throttle, G
+// gear, B speed brake, W wheel brakes, P pause, F2 binding screen). Testbed: Page Up/Down throttle,
+// arrows pitch and roll, Pause pause. Console: help, set/get/reset tunables, save FILE, load FILE,
+// pause, resume, timescale X, fullscreen, quit.
 //
 // Recordings of the flight world replay with
 //   viper_headless --world flight --replay FILE
@@ -1662,6 +1661,9 @@ int main(int argc, char** argv) {
                         if (sound_panel) {
                             sound_panel->toggle();
                         }
+                    } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F10) {
+                        VIPER_LOG_WARN("app", "MARK by the user; ms of the latest frames:{}",
+                                       vr_late.recent());
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F12) {
                         const std::filesystem::path shot =
                             session.log_path().parent_path() /
@@ -2158,10 +2160,10 @@ int main(int argc, char** argv) {
             if (xr_frame) {
                 xr_session->end_frame(*xr_frame);  // the eyes' GPU work is submitted
                 vr_mark(viper::bench::VrStage::HandOver);
-                if (const auto report =
-                        vr_late.finish(static_cast<std::int64_t>(xr_frame->display_monotonic_ns),
-                                       xr_frame->period_ns, renderer->gpu_span_ms())) {
-                    VIPER_LOG_WARN("xr", "{}", *report);
+                for (const std::string& report :
+                     vr_late.finish(static_cast<std::int64_t>(xr_frame->display_monotonic_ns),
+                                    xr_frame->period_ns, renderer->gpu_span_ms())) {
+                    VIPER_LOG_WARN("xr", "{}", report);
                 }
             }
             if (bench || o.spike_ms > 0.0) {
@@ -2179,7 +2181,7 @@ int main(int argc, char** argv) {
             }
             for (const render::PassStats& ps : renderer->pass_stats()) {
                 double& peak = pass_peak_ms[ps.name];
-                peak = std::max(peak, ps.gpu_ms);
+                peak = std::max(peak, ps.raw_ms);
             }
             if (now_s - start_s >= next_pass_log) {
                 next_pass_log += 5.0;

@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include <format>
+#include <utility>
 
 namespace viper::bench {
 
@@ -252,12 +253,47 @@ void LateFrameLog::mark(VrStage stage, std::uint64_t now_ns) {
     }
 }
 
-std::optional<std::string> LateFrameLog::finish(std::int64_t display_ns, std::int64_t period_ns,
-                                                double gpu_ms) {
+std::string LateFrameLog::stages(std::uint64_t last) const {
+    std::string r;
+    for (std::uint64_t f = last - 2; f <= last; ++f) {
+        const Entry& e = entries_[f % kKept];
+        r += std::format(
+            " [other {:.1f} wait {:.1f} fence {:.1f} build {:.1f} images {:.1f} submit {:.1f} "
+            "hand-over {:.1f} | gpu {:.1f} | ahead {:.1f}]",
+            e.ms[0], e.ms[1], e.ms[2], e.ms[3], e.ms[4], e.ms[5], e.ms[6], e.gpu_ms, e.ahead_ms);
+    }
+    return r;
+}
+
+std::string LateFrameLog::recent() const {
+    return frame_ < gpu_delay_ + 3U ? std::string{} : stages(frame_ - 1 - gpu_delay_);
+}
+
+std::optional<std::string> LateFrameLog::follow_lead(double ahead_ms) {
+    if (std::abs(ahead_ms - new_lead_ms_) > kSameLeadMs) {
+        new_lead_ms_ = ahead_ms;
+        new_lead_frames_ = 0;
+    }
+    if (++new_lead_frames_ != kSteadyFrames) {
+        return std::nullopt;
+    }
+    const std::optional<double> old = std::exchange(lead_ms_, new_lead_ms_);
+    if (!old) {
+        return std::format("frames start {:.1f} ms before their display", new_lead_ms_);
+    }
+    if (std::abs(new_lead_ms_ - *old) <= kSameLeadMs) {
+        return std::nullopt;
+    }
+    return std::format(
+        "frames now start {:.1f} ms before their display, {:.1f} until {} frames ago", new_lead_ms_,
+        *old, kSteadyFrames);
+}
+
+std::vector<std::string> LateFrameLog::finish(std::int64_t display_ns, std::int64_t period_ns,
+                                              double gpu_ms) {
     current_.ahead_ms =
         static_cast<double>(display_ns - static_cast<std::int64_t>(waited_ns_)) * 1e-6;
     entries_[frame_ % kKept] = current_;
-    current_ = {};
     if (frame_ >= gpu_delay_) {
         entries_[(frame_ - gpu_delay_) % kKept].gpu_ms = gpu_ms;
     }
@@ -266,23 +302,18 @@ std::optional<std::string> LateFrameLog::finish(std::int64_t display_ns, std::in
     if (late_.late() != before && !reported_ && frame_ >= 2) {
         reported_ = frame_;
     }
-    std::optional<std::string> report;
+    std::vector<std::string> reports;
     if (reported_ && frame_ == *reported_ + gpu_delay_) {
-        std::string r = std::format("late frame {} ({} so far); ms, the late one last:", *reported_,
-                                    late_.late());
-        for (std::uint64_t f = *reported_ - 2; f <= *reported_; ++f) {
-            const Entry& e = entries_[f % kKept];
-            r += std::format(
-                " [other {:.1f} wait {:.1f} fence {:.1f} build {:.1f} images {:.1f} submit {:.1f} "
-                "hand-over {:.1f} | gpu {:.1f} | ahead {:.1f}]",
-                e.ms[0], e.ms[1], e.ms[2], e.ms[3], e.ms[4], e.ms[5], e.ms[6], e.gpu_ms,
-                e.ahead_ms);
-        }
-        report = std::move(r);
+        reports.push_back(std::format("late frame {} ({} so far); ms, the late one last:{}",
+                                      *reported_, late_.late(), stages(*reported_)));
         reported_.reset();
     }
+    if (auto lead = follow_lead(current_.ahead_ms)) {
+        reports.push_back(std::move(*lead));
+    }
+    current_ = {};
     ++frame_;
-    return report;
+    return reports;
 }
 
 std::string json_string(std::string_view text) {

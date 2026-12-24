@@ -360,9 +360,9 @@ VIPER_TEST("bench: a late headset frame is reported with the stages and GPU time
         now += 7'000'000;
         display += f == 6 ? 2 * kPeriod : kPeriod;  // so the runtime skips one at frame 6
         // The GPU time arriving in frame f is of frame f - 2.
-        if (auto r = log.finish(display, kPeriod, static_cast<double>(f - 2))) {
+        for (std::string& r : log.finish(display, kPeriod, static_cast<double>(f - 2))) {
             CHECK(f == 8);
-            reports.push_back(*r);
+            reports.push_back(std::move(r));
         }
     }
     CHECK(reports.size() == 1);
@@ -371,6 +371,27 @@ VIPER_TEST("bench: a late headset frame is reported with the stages and GPU time
     CHECK(contains(reports[0],
                    "wait 5.0 fence 0.0 build 14.0 images 0.0 submit 0.0 hand-over 0.0 | gpu 5.0"));
     CHECK(contains(reports[0], "| gpu 4.0 |") && contains(reports[0], "| gpu 6.0 |"));
+}
+
+VIPER_TEST("bench: a lasting change of the runtime's lead is reported once, a short one never") {
+    LateFrameLog log{2};
+    constexpr std::int64_t kPeriod = 13'000'000;
+    std::vector<std::pair<int, std::string>> reports;
+    CHECK(log.recent().empty());
+    for (int f = 0; f < 200; ++f) {
+        const std::int64_t waited = 1'000'000'000 + f * kPeriod;
+        log.mark(VrStage::Wait, static_cast<std::uint64_t>(waited));
+        const bool longer = f >= 100 || (f >= 50 && f < 60);
+        const std::int64_t jitter = (f % 3) * 200'000;
+        const std::int64_t display = waited + (longer ? 22'900'000 : 16'900'000) + jitter;
+        for (std::string& r : log.finish(display, kPeriod, 5.0)) {
+            reports.emplace_back(f, std::move(r));
+        }
+    }
+    CHECK(reports.size() == 2);
+    CHECK(reports[0].first == 29 && contains(reports[0].second, "start 16.9 ms before"));
+    CHECK(reports[1].first == 129 && contains(reports[1].second, "now start 23.1 ms before"));
+    CHECK(contains(log.recent(), "| gpu 5.0 | ahead 2"));
 }
 
 VIPER_TEST("bench: a sweep runs linearly from the first sampled frame to the last") {
