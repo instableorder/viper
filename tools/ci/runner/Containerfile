@@ -17,11 +17,11 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 COPY apt-build.txt apt-test.txt /tmp/
 # Besides the CI package lists: git (actions/checkout clones with it), CMake
-# (Noble's 3.28 is the project's declared minimum), Python with numpy for
-# the ctest checks, and clang-format 18 for running the lint job here too.
+# (Noble's 3.28 is the project's declared minimum) and Python with numpy for
+# the ctest checks.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl git cmake python3 python3-numpy clang-format-18 \
+      ca-certificates curl git cmake python3 python3-numpy \
       $(grep -hv '^\s*#' /tmp/apt-build.txt /tmp/apt-test.txt) \
  && rm -rf /var/lib/apt/lists/* /tmp/apt-*.txt
 

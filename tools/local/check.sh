@@ -160,11 +160,14 @@ step_test() {
 }
 
 step_lint() {
-    local rc=0
-    if have clang-format-18; then cf=clang-format-18; elif have clang-format; then cf=clang-format; else cf=""; fi
-    if [ -n "$cf" ]; then
-        echo "-- $cf"
-        git ls-files '*.cpp' '*.hpp' '*.h' | xargs "$cf" --dry-run --Werror || rc=1
+    local rc=0 ours ci
+    if have clang-format; then
+        ours="$(clang-format --version | sed -E 's/.*version ([0-9]+).*/\1/')"
+        ci="$(sed -nE 's/^clang-format==([0-9]+).*/\1/p' tools/ci/clang-format.txt)"
+        echo "-- clang-format $ours"
+        [ "$ours" = "$ci" ] ||
+            echo "   CI uses version $ci, which formats some code differently (tools/ci/clang-format.txt)"
+        git ls-files '*.cpp' '*.hpp' '*.h' | xargs clang-format --dry-run --Werror || rc=1
     else
         echo "-- clang-format not found, skipped"
     fi
