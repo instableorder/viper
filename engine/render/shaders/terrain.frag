@@ -19,6 +19,38 @@ layout(location = 4) flat in int in_instance;
 layout(location = 5) in float in_skirt;
 layout(location = 0) out vec4 out_color;
 
+layout(set = 1, binding = 9) uniform sampler2DArray terrain_sharp_albedo;  // one level finer
+
+int photo_layer(vec4 where) {
+    return int(where.x < 0.0 ? -where.x - 1.0 : where.x);
+}
+
+// The imagery at node coordinates uv (TerrainInstance::albedo).
+vec3 terrain_photo(vec4 where, vec2 uv) {
+    vec3 at = vec3(uv * where.y + where.zw, float(photo_layer(where)));
+    if (where.x < 0.0) {
+        return texture(terrain_sharp_albedo, at).rgb;
+    }
+    return texture(terrain_albedo, at).rgb;
+}
+
+// Debug view "photos": a colour per imagery resolution, darkened where the
+// sampler reads a smaller mip than the photo itself.
+vec3 photo_tint(vec4 where, vec2 uv) {
+    bool sharp = where.x < 0.0;
+    float metres = terrain_slots[photo_layer(where)].frame[0].w;  // 0: no photo
+    int coarser = metres > 0.0 ? int(round(log2(metres / 0.6))) - int(sharp) : 99;
+    vec3 tint = coarser <= 0   ? vec3(0.2, 0.4, 1.0)    // 0.6 m
+                : coarser == 1 ? vec3(0.1, 1.0, 0.1)    // 1.2 m
+                : coarser == 2 ? vec3(1.0, 1.0, 0.1)    // 2.4 m
+                : coarser == 3 ? vec3(1.0, 0.45, 0.05)  // 4.8 m
+                               : vec3(1.0, 0.1, 0.1);
+    vec2 at = uv * where.y + where.zw;
+    float mip = sharp ? textureQueryLod(terrain_sharp_albedo, at).x
+                      : textureQueryLod(terrain_albedo, at).x;
+    return tint * mix(1.0, 0.35, clamp(mip, 0.0, 1.0));
+}
+
 void main() {
     int view = gl_ViewIndex;
     ViewData v = frame.views[view];
@@ -34,17 +66,14 @@ void main() {
     vec3 drx = dFdx(in_rel);
     vec3 dry = dFdy(in_rel);
 
-    vec3 albedo =
-        texture(terrain_albedo, vec3(uv * inst.albedo.y + inst.albedo.zw, inst.albedo.x)).rgb;
+    vec3 albedo = terrain_photo(inst.albedo, uv);
     vec2 grad = terrain_gradient(layer, s, uv);
     float k = terrain_morph(inst, length(in_rel - pc.origin.xyz));
     if (k > 0.0) {
         int parent = int(inst.morph.z);
         int q = int(inst.morph.w);
         vec2 puv = (uv + vec2(q & 1, q >> 1)) * 0.5;
-        vec3 pa = texture(terrain_albedo, vec3(puv * inst.parent_albedo.y + inst.parent_albedo.zw,
-                                               inst.parent_albedo.x))
-                      .rgb;
+        vec3 pa = terrain_photo(inst.parent_albedo, puv);
         vec2 pg = terrain_gradient(parent, terrain_slots[parent], puv) * 0.5;
         albedo = mix(albedo, pa, k);
         grad = mix(grad, pg, k);
@@ -83,7 +112,8 @@ void main() {
             // samples around the pixel (paint is brighter than pavement,
             // so a mean would keep some of it; rubber stays, being darker
             // still at full resolution).
-            vec3 auv = vec3(uv * inst.albedo.y + inst.albedo.zw, inst.albedo.x);
+            vec3 auv =
+                vec3(uv * inst.albedo.y + inst.albedo.zw, float(photo_layer(inst.albedo)));
             const float k_lod = 3.0;
             vec2 o = 1.5 * exp2(k_lod) / vec2(textureSize(terrain_albedo, 0).xy);
             vec3 bare = textureLod(terrain_albedo, auv, k_lod).rgb;
@@ -151,4 +181,15 @@ void main() {
     vec4 ap = aerial_perspective(in_rel);
     vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb;
     out_color = vec4(min(L * exposure.pre_exposure, vec3(HDR_MAX)), 0.0);
+    if (frame.params.x > 0.0) {
+        vec3 tint = photo_tint(inst.albedo, uv);
+        if (k > 0.0) {
+            int q = int(inst.morph.w);
+            tint = mix(tint,
+                       photo_tint(inst.parent_albedo,
+                                  (uv + vec2(q & 1, q >> 1)) * 0.5),
+                       k);
+        }
+        out_color.rgb = dot(out_color.rgb, vec3(0.2126, 0.7152, 0.0722)) * 2.0 * tint;
+    }
 }

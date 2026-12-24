@@ -1,0 +1,17 @@
+# W13: chaff dispensed before the seeker locks steals the lock. The target
+# dispenses at spawn (before launch); the seeker, already active at this
+# 10 km range, takes the chaff cloud as its strongest candidate and loses
+# the target: miss, `decoy`. The identical file without the dispense hits.
+# This replaces the beam-low + chaff geometry, which did not discriminate:
+# there the seeker locks the target before the beam and chaff dispensed
+# in the beam is notched with it, so with and without chaff the result was
+# identical (see comms/251).
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 090 from shooter 10km 6096m hdg 270 180 side red health 0.5
+target script straight dispense chaff ; straight
+designate at t=0 shooter target track
+shoot   merlin at t=1.0 from shooter at target
+expect  miss reason decoy

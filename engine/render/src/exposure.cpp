@@ -20,6 +20,7 @@ AutoExposure::AutoExposure(RenderContext& ctx) : ctx_(ctx) {
     const BindingDesc bindings[] = {
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_COMPUTE_BIT},
         {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_COMPUTE_BIT},
+        {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_COMPUTE_BIT},
     };
     set_layout_ = create_set_layout(g, bindings);
     layout_ = ctx_.pipeline_layout(set_layout_);
@@ -58,6 +59,8 @@ void AutoExposure::set_source(const ViewTarget& target) {
         .image(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, target.color.view,
                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, ctx_.linear_clamp())
         .buffer(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, buffer_)
+        .image(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, target.resolved_depth().view,
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, ctx_.linear_clamp())
         .write(ctx_.device(), set_);
 }
 
@@ -70,7 +73,8 @@ void AutoExposure::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewT
     // and the CPU reads it back for the overlay: the graph orders this
     // frame's write after all of those and before the next ones.
     graph.add_pass(
-        "exposure", {{&source.color, Use::SampledCompute}},
+        "exposure",
+        {{&source.color, Use::SampledCompute}, {&source.resolved_depth(), Use::SampledCompute}},
         {{&buffer_, BufferUse::StorageReadWriteCompute}}, [this, frame_set, push](PassContext& c) {
             const VkDescriptorSet sets[] = {frame_set, set_};
             vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_);

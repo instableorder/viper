@@ -1,0 +1,22 @@
+# W13: the target notches the launcher during midcourse, so the updates
+# stop, and keeps beaming: the seeker, activating on the stale aim point,
+# never leaves Search and gives up (range). Twin of
+# w13_notch_launcher_turns_back.scn: only the target's later path differs.
+# The target flies low (1600 m, 1000 m above the ground at 600 m) so the
+# ground lies within 5 km behind it on the launcher's line of sight, and
+# it turns at t=2 s, reaching the beam while the seeker is still in
+# Search (the seeker radiates after at most 1.5 s without support but
+# stays in Search; first non-Search state at ~16.5 s on seed 1).
+# `silence>4` asserts the support updates actually stop while the
+# seeker is in Search: the longest gap between refreshes of
+# last_support_tick is 11.5 s on seed 1, against the 0.5 s support
+# cadence while supported.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 090 from shooter 24km 1600m hdg 270 220 side red health 0.5
+target script straight for 2s ; turn 9g left until bearing 90 ; straight
+designate at t=0 shooter target track
+shoot   merlin at t=1.0 from shooter at target
+expect  miss reason range margin miss>1000,silence>4.0

@@ -1,0 +1,11 @@
+# W13: an ADDER (the semi-active test weapon) whose illuminator is switched
+# off about half way: support_lost.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 090 from shooter 16km 20000ft hdg 270 200 side red health 0.5
+designate at t=0 shooter target illuminate
+designate at t=10 shooter target off
+shoot   adder at t=1.0 from shooter at target
+expect  miss reason support_lost

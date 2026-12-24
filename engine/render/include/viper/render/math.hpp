@@ -11,11 +11,13 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
 
 namespace viper::render {
 
 struct float2 {
     float x = 0.0F, y = 0.0F;
+    friend constexpr bool operator==(const float2&, const float2&) noexcept = default;
 };
 
 struct float3 {

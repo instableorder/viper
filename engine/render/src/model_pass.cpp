@@ -590,6 +590,13 @@ void ModelPass::draw_scene(PassContext& pass, const ViewContext& view) const {
     }
     draw(pass, view, *p, p->opaque, opaque_);
     draw(pass, view, *p, p->double_sided, double_sided_);
+}
+
+void ModelPass::draw_blended(PassContext& pass, const ViewContext& view) const {
+    const Pipes* p = pipes_.find(view.target.format);
+    if (p == nullptr) {
+        return;
+    }
     draw(pass, view, *p, p->blend, blend_);
 }
 

@@ -90,6 +90,16 @@
 // range and the signal formula carries the 1/r^2 falloff. The data file
 // carries every key of the full model, so W10b changes no file format.
 //
+// The semi-active seeker (W13, SeekerKind::RadarSemiActive) runs the same
+// state machine with detectability replaced by illumination: a radar-kind
+// emitter on, with Designation kIlluminate on the candidate, and the
+// bistatic geometry closing (passive: range 0, closing -1; illumination
+// loss enters Memory with kSupportLost). The anti-radiation seeker (W13,
+// SeekerKind::AntiRadiation) homes on the strongest emitter above threshold
+// instead of a reflected return, writes the last measured emitter position
+// into the guidance aim point, and never expires Memory (fixed-point drift
+// until run_time). Laser / ImagingInfrared are W16 and keep skipping.
+//
 // The active radar seeker (W13, SeekerKind::RadarActive) runs the same state
 // machine beside it: the same candidate filter, head slew, gimbal clamp,
 // track filter, Memory coast and re-acquisition, with a radar signal model
@@ -99,7 +109,9 @@
 // three support intervals; dark Search standby before that), a scan cone
 // about the aim point that ends Off with a loss cause after one search_time,
 // and a Track that measures range and closing rate. See step_radar in
-// seeker.cpp; multipath, decoys and the wrong-aircraft hazard are not built.
+// seeker.cpp; multipath (Track, vertical plane), decoy (chaff) candidates
+// and the wrong-aircraft hazard (every non-launcher entity admitted by
+// target_categories, side not exempt) are built there.
 //
 // Track noise (W09 C2): every track update calls apply_track_noise with the
 // munition's saved stream (MunitionBody::rng — DR-02) and the definition's

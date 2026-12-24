@@ -1,11 +1,12 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// Terrain nodes, all in one instanced draw. The grid is implicit: vertex
-// index -> post (i, j) of the 65 x 65 grid, or a skirt vertex below an edge
-// post. Position = the node frame at the post plus up times the height,
-// after sliding onto the parent's grid across the morph band (CDLOD-style:
-// odd posts move to their even neighbour, so a fully morphed node has the
-// parent's vertices and triangles).
+// Terrain nodes, one instanced draw per mesh density. The grid is implicit:
+// vertex index -> post (i, j) of the finest grid, or a skirt vertex below an
+// edge post. Position = the node frame at the post plus up times the height,
+// which blends to the parent's across the morph band, so both sides of an
+// edge between levels follow the same heights. On the ordinary grid the odd
+// posts also slide to their even neighbour (CDLOD-style), so a fully morphed
+// node has the vertices and triangles of a parent on that grid.
 #include "terrain.glsl"
 
 layout(location = 0) out vec3 out_rel;  // relative to the view's reference eye
@@ -35,15 +36,24 @@ void main() {
     vec3 p, up, tu, tv;
     vec2 uv = vec2(g) / float(T_GRID);
     terrain_frame(s, uv, p, up, tu, tv);
-    vec3 own = inst.origin.xyz + p + up * terrain_height(layer, s, uv);
-    float k = terrain_morph(inst, length(own));
-    vec2 gm = vec2(g) - fract(vec2(g) * 0.5) * 2.0 * k;
-    uv = gm / float(T_GRID);
-
-    terrain_frame(s, uv, p, up, tu, tv);
-    vec3 pos = p + up * terrain_height(layer, s, uv);
+    float h = terrain_height(layer, s, uv);
+    float dist = length(inst.origin.xyz + p + up * h);
+    float k = terrain_morph(inst, dist);
+    if (k > 0.0) {
+        float slide = pc.anchor.w;
+        if (slide > 0.0) {
+            uv = (vec2(g) - mod(vec2(g), 2.0 * slide) * k) / float(T_GRID);
+            terrain_frame(s, uv, p, up, tu, tv);
+            h = terrain_height(layer, s, uv);
+        }
+        int parent = int(inst.morph.z);
+        int q = int(inst.morph.w);
+        vec2 puv = (uv + vec2(q & 1, q >> 1)) * 0.5;
+        h = mix(h, terrain_height(parent, terrain_slots[parent], puv), k);
+    }
+    vec3 pos = p + up * h;
     if (skirt) {
-        pos -= up * s.height.z;
+        pos -= up * max(s.height.z, pc.origin.w * dist);
     }
     vec3 rel = inst.origin.xyz + pc.origin.xyz + pos;
     out_rel = rel;

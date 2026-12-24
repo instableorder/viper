@@ -3595,15 +3595,16 @@ VIPER_TEST("radar seeker: dark before activation_range, active inside it and aft
     CHECK(lost.state == wp::seeker_state::kTrack);
 }
 
-// The search cone is about the direction to the aim point: a target inside
-// search_half_angle of it is found, one outside is not (although it is inside
-// the Track beam and the gimbal limit).
-VIPER_TEST("radar seeker: Search finds only candidates inside the cone about the aim point") {
+// The timed sweep: a narrow field_of_view beam sweeps +-search_half_angle
+// about the aim point over search_time, so a target inside the cone is found
+// only when the sweep passes it, and one beyond cone + beam never is.
+VIPER_TEST("radar seeker: Search sweeps the cone; inside is found, beyond cone+beam is not") {
     const Fixture f("rk_cone", radar_edits({{"activation_range", "9000"},
                                             {"support_interval", "0.5"},
-                                            {"gimbal_limit", "1.0"}}));
+                                            {"gimbal_limit", "1.0"},
+                                            {"field_of_view", "0.1"}}));
     const std::uint16_t type = type_of(*f.lib, "rk_cone");
-    const auto locks = [&](double off_aim) {
+    const auto locks = [&](double off_aim, double seconds) {
         SeekWorld w(*f.lib);
         const sim::Vec3 east = w.site.ned.east;
         const sim::Vec3 north = w.site.ned.north;
@@ -3612,11 +3613,124 @@ VIPER_TEST("radar seeker: Search finds only candidates inside the cone about the
         const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
         wp::MunitionGuidance& g = w.world->ecs().get<wp::MunitionGuidance>(w.entity(id));
         g.aim_point = w.site.at(1000.0) + east * 4000.0;  // aim straight ahead
-        w.world->step();
+        w.run(seconds);
         return w.seeker(id).state == wp::seeker_state::kTrack;
     };
-    CHECK(locks(0.2));   // inside the 0.3 rad half angle
-    CHECK(!locks(0.4));  // outside it
+    CHECK(!locks(0.2, 0.01));  // sweep still on the centre: beam 0.1 misses 0.2
+    CHECK(locks(0.2, 0.2));    // the sweep has passed 0.2 within its 0.5 s scan
+    CHECK(!locks(0.45, 0.4));  // beyond search_half_angle + field_of_view (0.4)
+}
+
+// The raster covers the cone, not a horizontal strip: a target offset in
+// the vertical plane by 0.2 rad (outside the 0.1 rad beam about the centre)
+// is found when its bar is swept, inside one scan.
+VIPER_TEST("radar seeker: Search raster covers the cone vertically, not only horizontally") {
+    const Fixture f("rk_cone_v", radar_edits({{"activation_range", "9000"},
+                                              {"support_interval", "0.5"},
+                                              {"gimbal_limit", "1.0"},
+                                              {"field_of_view", "0.1"}}));
+    const std::uint16_t type = type_of(*f.lib, "rk_cone_v");
+    SeekWorld w(*f.lib);
+    const sim::Vec3 east = w.site.ned.east;
+    const sim::Vec3 up = w.site.ned.down * -1.0;
+    const sim::Vec3 dir = sim::normalized(east * std::cos(0.2) + up * std::sin(0.2));
+    radar_target(w, w.site.at(1000.0) + dir * 4000.0, east);
+    const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+    wp::MunitionGuidance& g = w.world->ecs().get<wp::MunitionGuidance>(w.entity(id));
+    g.aim_point = w.site.at(1000.0) + east * 4000.0;
+    w.run(0.01);
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);  // centre bar: beam misses 0.2 up
+    const bool locked =
+        w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kTrack; });
+    CHECK(locked);
+}
+
+// A dwell holds the sweep still: with lock_time 0.2 s longer than the
+// beam's crossing time (0.1 * 0.5 / (2 * 0.3) ~ 0.083 s), an off-centre
+// target still locks once the sweep first sees it.
+VIPER_TEST("radar seeker: a dwell freezes the sweep so a long lock_time still locks") {
+    const Fixture f("rk_dwell_sweep", radar_edits({{"activation_range", "9000"},
+                                                   {"support_interval", "0.5"},
+                                                   {"gimbal_limit", "1.0"},
+                                                   {"field_of_view", "0.1"},
+                                                   {"lock_time", "0.2"}}));
+    const std::uint16_t type = type_of(*f.lib, "rk_dwell_sweep");
+    SeekWorld w(*f.lib);
+    const sim::Vec3 east = w.site.ned.east;
+    const sim::Vec3 north = w.site.ned.north;
+    const sim::Vec3 dir = sim::normalized(east * std::cos(0.2) + north * std::sin(0.2));
+    radar_target(w, w.site.at(1000.0) + dir * 4000.0, east);
+    const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+    wp::MunitionGuidance& g = w.world->ecs().get<wp::MunitionGuidance>(w.entity(id));
+    g.aim_point = w.site.at(1000.0) + east * 4000.0;
+    const bool locked =
+        w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kTrack; });
+    CHECK(locked);
+}
+
+// radar.gimbal_limit gates evaluate_radar independently of the seeker
+// gimbal: a target at 0.3 rad off boresight (inside the 0.5 seeker gimbal
+// and beam, outside a 0.2 radar gimbal) is never detected; with the radar
+// limit off (0) the same geometry locks.
+VIPER_TEST("radar seeker: radar.gimbal_limit gates detection when the seeker gimbal does not") {
+    const auto attempt = [](const char* name, const char* radar_gimbal) {
+        const Fixture f(name, radar_edits({{"radar_gimbal_limit", radar_gimbal}}));
+        const std::uint16_t type = type_of(*f.lib, name);
+        SeekWorld w(*f.lib);
+        const sim::Vec3 east = w.site.ned.east;
+        const sim::Vec3 north = w.site.ned.north;
+        const sim::Vec3 dir = sim::normalized(east * std::cos(0.3) + north * std::sin(0.3));
+        radar_target(w, w.site.at(1000.0) + dir * 4000.0, east);
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        w.run(0.2);
+        return w.seeker(id);
+    };
+    const wp::MunitionSeeker gated = attempt("rk_radar_gimbal", "0.2");
+    CHECK(gated.state == wp::seeker_state::kSearch);
+    CHECK(!gated.target.valid());
+    const wp::MunitionSeeker ungated = attempt("rk_radar_gimbal_off", "0");
+    CHECK(ungated.state == wp::seeker_state::kTrack);
+}
+
+// Multipath (Track only): a target 100 m up (mp = 1 - 100/500 = 0.8)
+// displaces the written los by mp * field_of_view in the vertical plane,
+// toward down in the first half-period and away after the 1.0 s flip; a
+// target at 1000 m (above the height) is unperturbed.
+VIPER_TEST("radar seeker: multipath perturbs the Track los vertically below its height only") {
+    const Fixture f("rk_multipath", radar_edits({{"radar_multipath_height", "500"},
+                                                 {"field_of_view", "0.1"},
+                                                 {"track_rate_limit", "20.0"}}));
+    const std::uint16_t type = type_of(*f.lib, "rk_multipath");
+    {
+        SeekWorld w(*f.lib);
+        const sim::Vec3 east = w.site.ned.east;
+        const sim::Vec3 down = w.site.ned.down;
+        const sim::Vec3 target_ecef = w.site.at(100.0) + east * 4000.0;
+        const sim::Vec3 dir = sim::normalized(target_ecef - w.site.at(1000.0));
+        radar_target(w, target_ecef, east);
+        const sim::SimId id = w.spawn(type, 1000.0, dir, 300.0);
+        w.world->step();
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        w.run(0.01);  // a held-Track update: multipath perturbs the measured direction
+        // First half-period (tick 0): toward down.
+        CHECK(sim::dot(w.seeker(id).los, down) > sim::dot(dir, down) + 0.01);
+        CHECK(angle_between(w.seeker(id).los, dir) > 0.01);
+        w.run(1.0);  // past the 1.0 s flip
+        w.run(0.01);
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        CHECK(sim::dot(w.seeker(id).los, down) < sim::dot(dir, down) - 0.01);
+    }
+    {
+        SeekWorld w(*f.lib);
+        const sim::Vec3 east = w.site.ned.east;
+        radar_target(w, w.site.at(1000.0) + east * 4000.0, east);
+        const sim::Vec3 dir = east;
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        w.world->step();
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        w.run(0.01);  // a Track update, not the Search-to-Track entry
+        CHECK(angle_between(w.seeker(id).los, dir) < 1e-9);
+    }
 }
 
 // Notch: a beaming target (radial speed under notch_speed) is not detectable;
@@ -3744,6 +3858,96 @@ VIPER_TEST("radar seeker: Memory re-acquires after a brief notch; expiry searche
             w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kOff; });
         CHECK(off);
         CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNotch);
+    }
+}
+
+// Re-acquisition gates on the coasted (predicted) axis: a target that
+// re-appears on-axis re-acquires, one off-axis does not.
+VIPER_TEST("radar seeker: re-acquisition needs the target on the coasted axis") {
+    const Fixture f("rk_reacq", radar_edits({{"radar_notch_speed", "50"},
+                                             {"radar_filter_without_clutter", "1"}}));
+    const std::uint16_t type = type_of(*f.lib, "rk_reacq");
+    SeekWorld w(*f.lib);
+    const sim::Vec3 east = w.site.ned.east;
+    const sim::Vec3 north = w.site.ned.north;
+    const sim::Entity t = radar_target(w, w.site.at(1000.0) + east * 4000.0, east, east * 200.0);
+    const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    wd::Kinematics& tk = w.world->ecs().get<wd::Kinematics>(t);
+    tk.velocity = north * 200.0;  // notch -> Memory (coast stays on east)
+    CHECK(w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kMemory; }));
+    w.run(0.2);  // past reacquire_time, inside memory_time
+    tk.velocity = east * 200.0;
+    tk.ecef =
+        w.site.at(1000.0) + sim::normalized(east * std::cos(0.8) + north * std::sin(0.8)) * 4000.0;
+    w.run(0.1);
+    CHECK(w.seeker(id).state == wp::seeker_state::kMemory);  // 0.8 rad off the coast
+    tk.ecef = w.site.at(1000.0) + east * 4000.0;
+    const bool back =
+        w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kTrack; });
+    CHECK(back);
+}
+
+// Chaff (kDecoy) is admitted by target_categories 5 (Air + Decoy) through the
+// same evaluate_radar + rcs/range^4 ranking: a stronger chaff return wins,
+// losing it records kDecoy, and chaff off-axis in straight flight is ignored.
+VIPER_TEST("radar seeker: chaff outranks aircraft, its loss records kDecoy, off-axis ignored") {
+    const Fixture f("rk_chaff", radar_edits({{"target_categories", "5"}}));
+    const std::uint16_t type = type_of(*f.lib, "rk_chaff");
+    const auto chaff = [&](SeekWorld& w, const sim::Vec3& ecef, const sim::Vec3& nose,
+                           double rcs = 100.0) {
+        const sim::Entity c = w.target(ecef, nose, 0.0, wd::category::kDecoy);
+        w.world->ecs().get<wd::Signature>(c).rcs = {rcs, rcs, rcs};
+        return c;
+    };
+    {  // Chaff at 3 km (rcs 100) beats the aircraft at 6 km (tail rcs 16).
+        SeekWorld w(*f.lib);
+        const sim::Vec3 east = w.site.ned.east;
+        radar_target(w, w.site.at(1000.0) + east * 6000.0, east);
+        const sim::Entity c = chaff(w, w.site.at(1000.0) + east * 3000.0, east);
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        w.world->step();
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        CHECK(w.seeker(id).target == w.world->ecs().sim_id(c));
+    }
+    {  // Locked on chaff, then it leaves the beam: Memory with kDecoy.
+        SeekWorld w(*f.lib);
+        const sim::Vec3 east = w.site.ned.east;
+        const sim::Entity c = chaff(w, w.site.at(1000.0) + east * 3000.0, east);
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        w.world->step();
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        w.world->ecs().get<wd::Kinematics>(c).ecef = w.site.at(1000.0) + w.site.ned.north * 3000.0;
+        CHECK(w.step_until(
+            [&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kMemory; }));
+        CHECK(w.seeker(id).loss_cause == wp::loss_cause::kDecoy);
+    }
+    {  // Held chaff destroyed (its lifetime): held == nullptr, still kDecoy.
+        SeekWorld w(*f.lib);
+        const sim::Vec3 east = w.site.ned.east;
+        const sim::Entity c = chaff(w, w.site.at(1000.0) + east * 3000.0, east);
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        w.world->step();
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        w.world->ecs().destroy(c);
+        CHECK(w.step_until(
+            [&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kMemory; }));
+        CHECK(w.seeker(id).loss_cause == wp::loss_cause::kDecoy);
+    }
+    {  // Straight flight: chaff 1.0 rad off-axis never enters the beam.
+        SeekWorld w(*f.lib);
+        const sim::Vec3 east = w.site.ned.east;
+        const sim::Vec3 north = w.site.ned.north;
+        const sim::Entity t = radar_target(w, w.site.at(1000.0) + east * 4000.0, east);
+        chaff(w,
+              w.site.at(1000.0) +
+                  sim::normalized(east * std::cos(1.0) + north * std::sin(1.0)) * 4000.0,
+              east);
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        w.world->step();
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        CHECK(w.seeker(id).target == w.world->ecs().sim_id(t));
     }
 }
 
@@ -4067,4 +4271,404 @@ VIPER_TEST("seekers: losing the track while a decoy holds the head records kDeco
         CHECK(r.seeker().state == wp::seeker_state::kOff);
         CHECK(r.seeker().loss_cause == wp::loss_cause::kDecoy);
     }
+}
+
+// W13 P2: semi-active and anti-radiation seekers.
+namespace {
+std::vector<std::pair<std::string, std::string>> semi_edits(
+    const std::vector<std::pair<std::string, std::string>>& extra = {}) {
+    std::vector<std::pair<std::string, std::string>> e = {
+        {"@guidance", "midcourse_pronav"},
+        {"@seeker", "radar_semi_active"},
+        {"field_of_view", "0.5"},
+        {"gimbal_limit", "0.5"},
+        {"track_rate_limit", "2.0"},
+        {"target_categories", "1"},
+        {"eject_speed", "0"},
+        {"nav_gain", "4"},
+        {"radar_reference_range", "10000"},
+        {"radar_reference_rcs", "1"},
+        {"search_half_angle", "0.3"},
+        {"search_time", "0.5"},
+        {"memory_time", "0.5"},
+        {"reacquire_time", "0.1"},
+        {"support_interval", "0.5"},
+        {"activation_range", "9000"},
+    };
+    for (const auto& [key, value] : extra) {
+        bool found = false;
+        for (auto& kv : e) {
+            if (kv.first == key) {
+                kv.second = value;
+                found = true;
+            }
+        }
+        if (!found) {
+            e.emplace_back(key, value);
+        }
+    }
+    return e;
+}
+std::vector<std::pair<std::string, std::string>> ar_edits(
+    const std::vector<std::pair<std::string, std::string>>& extra = {}) {
+    std::vector<std::pair<std::string, std::string>> e = {
+        {"@guidance", "fixed_point"},
+        {"@seeker", "anti_radiation"},
+        {"field_of_view", "0.5"},
+        {"gimbal_limit", "0.5"},
+        {"track_rate_limit", "2.0"},
+        {"target_categories", "1"},
+        {"eject_speed", "0"},
+        {"nav_gain", "4"},
+        {"radar_reference_range", "10000"},
+        {"radar_reference_rcs", "1"},
+        {"search_half_angle", "0.3"},
+        {"search_time", "0.5"},
+        {"memory_time", "0.5"},
+        {"reacquire_time", "0.1"},
+        {"support_interval", "0"},
+        {"inertial_drift", "10"},
+    };
+    for (const auto& [key, value] : extra) {
+        bool found = false;
+        for (auto& kv : e) {
+            if (kv.first == key) {
+                kv.second = value;
+                found = true;
+            }
+        }
+        if (!found) {
+            e.emplace_back(key, value);
+        }
+    }
+    return e;
+}
+// An illuminator / emitter entity: Kinematics + Emitter + Designation.
+sim::Entity emitter_entity(SeekWorld& w, const sim::Vec3& ecef, const sim::Vec3& nose,
+                           std::uint8_t kind = wd::emitter::kTrackRadar, bool on = true,
+                           double power = 1.0) {
+    const sim::Entity e = w.world->ecs().create<wd::Kinematics, wd::Emitter, wd::Designation>();
+    wd::Kinematics& k = w.world->ecs().get<wd::Kinematics>(e);
+    k.ecef = ecef;
+    k.attitude = w.site.attitude(nose);
+    wd::Emitter& em = w.world->ecs().get<wd::Emitter>(e);
+    em.kind = kind;
+    em.on = on ? 1 : 0;
+    em.power = power;
+    em.boresight_body = {1.0, 0.0, 0.0};
+    em.beam_half_angle = 0.5;
+    em.gimbal_limit = 0.5;
+    return e;
+}
+}  // namespace
+
+VIPER_TEST("semi-active seeker: locks only under illumination, passive range") {
+    const Fixture f("sa_illum", semi_edits());
+    const std::uint16_t type = type_of(*f.lib, "sa_illum");
+    SeekWorld w(*f.lib);
+    const sim::Vec3 east = w.site.ned.east;
+    const sim::Entity t = radar_target(w, w.site.at(1000.0) + east * 4000.0, east);
+    const sim::Entity illum =
+        emitter_entity(w, w.site.at(1000.0) + w.site.ned.north * 1000.0, east);
+    wd::Designation& des = w.world->ecs().get<wd::Designation>(illum);
+    des.target = w.world->ecs().sim_id(t);
+    des.kind = wd::designation::kIlluminate;
+    const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+    w.world->ecs().get<wp::MunitionGuidance>(w.entity(id)).aim_point =
+        w.world->ecs().get<wd::Kinematics>(t).ecef;
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    CHECK(w.seeker(id).range == 0.0);
+    CHECK(w.seeker(id).closing == -1.0);
+    // Illumination off: Memory with kSupportLost, then Off with it.
+    des.kind = wd::designation::kNone;
+    CHECK(w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kMemory; }));
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSupportLost);
+    CHECK(w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kOff; }));
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSupportLost);
+    // No illumination from the start: never locks.
+    SeekWorld w2(*f.lib);
+    radar_target(w2, w2.site.at(1000.0) + east * 4000.0, east);
+    const sim::SimId id2 = w2.spawn(type, 1000.0, east, 300.0);
+    w2.run(0.1);
+    CHECK(w2.seeker(id2).state == wp::seeker_state::kSearch);
+}
+
+VIPER_TEST("semi-active seeker: bistatic geometry gates detection") {
+    const Fixture f("sa_bistatic", semi_edits());
+    const std::uint16_t type = type_of(*f.lib, "sa_bistatic");
+    const auto attempt = [&](double illum_east) {
+        SeekWorld w(*f.lib);
+        const sim::Vec3 east = w.site.ned.east;
+        const sim::Entity t = radar_target(w, w.site.at(1000.0) + east * 4000.0, east);
+        const sim::Entity illum = emitter_entity(w, w.site.at(1000.0) + east * illum_east, east);
+        wd::Designation& des = w.world->ecs().get<wd::Designation>(illum);
+        des.target = w.world->ecs().sim_id(t);
+        des.kind = wd::designation::kIlluminate;
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        w.world->ecs().get<wp::MunitionGuidance>(w.entity(id)).aim_point =
+            w.world->ecs().get<wd::Kinematics>(t).ecef;
+        w.world->step();
+        return w.seeker(id).state;
+    };
+    CHECK(attempt(0.0) == wp::seeker_state::kTrack);        // legs 4 km + 4 km
+    CHECK(attempt(200000.0) == wp::seeker_state::kSearch);  // one leg ~200 km
+}
+
+VIPER_TEST("anti-radiation seeker: main beam locks, sidelobe and off do not") {
+    const Fixture f("ar_beam", ar_edits());
+    const std::uint16_t type = type_of(*f.lib, "ar_beam");
+    const auto attempt = [&](bool on, const sim::Vec3& nose) {
+        SeekWorld w(*f.lib);
+        const sim::Vec3 east = w.site.ned.east;
+        emitter_entity(w, w.site.at(1000.0) + east * 6000.0, nose, wd::emitter::kTrackRadar, on);
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        w.world->step();
+        return w.seeker(id);
+    };
+    const sim::Vec3 east = Site{}.ned.east;
+    CHECK(attempt(true, east * -1.0).state == wp::seeker_state::kTrack);    // main beam on receiver
+    CHECK(attempt(true, east).state == wp::seeker_state::kSearch);          // sidelobe only
+    CHECK(attempt(false, east * -1.0).state == wp::seeker_state::kSearch);  // off
+}
+
+VIPER_TEST("anti-radiation seeker: Track writes aim_point; quiet enters Memory (kSignal)") {
+    const Fixture f("ar_memory", ar_edits());
+    const std::uint16_t type = type_of(*f.lib, "ar_memory");
+    SeekWorld w(*f.lib);
+    const sim::Vec3 east = w.site.ned.east;
+    const sim::Vec3 emitter_pos = w.site.at(1000.0) + east * 6000.0;
+    const sim::Entity em = emitter_entity(w, emitter_pos, east * -1.0);
+    const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    CHECK(w.seeker(id).range == 0.0);
+    CHECK(w.seeker(id).closing == -1.0);
+    CHECK(sim::norm(w.get<wp::MunitionGuidance>(id).aim_point - emitter_pos) < 1e-9);
+    w.world->ecs().get<wd::Emitter>(em).on = 0;
+    CHECK(w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kMemory; }));
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSignal);
+    // Memory never expires to Off.
+    w.run(1.0);
+    CHECK(w.seeker(id).state == wp::seeker_state::kMemory);
+    // Back on: re-acquires.
+    w.world->ecs().get<wd::Emitter>(em).on = 1;
+    CHECK(w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kTrack; }));
+}
+
+VIPER_TEST("semi-active seeker: emitter off alone (designation kept) loses support") {
+    const Fixture f("sa_illum_off", semi_edits());
+    const std::uint16_t type = type_of(*f.lib, "sa_illum_off");
+    SeekWorld w(*f.lib);
+    const sim::Vec3 east = w.site.ned.east;
+    const sim::Entity t = radar_target(w, w.site.at(1000.0) + east * 4000.0, east);
+    const sim::Entity illum =
+        emitter_entity(w, w.site.at(1000.0) + w.site.ned.north * 1000.0, east);
+    wd::Designation& des = w.world->ecs().get<wd::Designation>(illum);
+    des.target = w.world->ecs().sim_id(t);
+    des.kind = wd::designation::kIlluminate;
+    const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+    w.world->ecs().get<wp::MunitionGuidance>(w.entity(id)).aim_point =
+        w.world->ecs().get<wd::Kinematics>(t).ecef;
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    // Only the emitter goes off: the designation is still present.
+    w.world->ecs().get<wd::Emitter>(illum).on = 0;
+    CHECK(w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kMemory; }));
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSupportLost);
+    CHECK(w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kOff; }));
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kSupportLost);
+}
+
+VIPER_TEST("anti-radiation Memory holds the head and re-acquires when the emitter returns") {
+    const Fixture f("ar_memory_hold", ar_edits());
+    const std::uint16_t type = type_of(*f.lib, "ar_memory_hold");
+    SeekWorld w(*f.lib);
+    const sim::Vec3 east = w.site.ned.east;
+    const sim::Entity em = emitter_entity(w, w.site.at(1000.0) + east * 6000.0, east * -1.0);
+    const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    // A large held rate would drift the axis out of the beam if Memory coasted.
+    const sim::Vec3 held_axis = w.seeker(id).axis;
+    wp::MunitionSeeker& sk = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id));
+    sk.los_rate = w.site.ned.north * 0.5;
+    w.world->ecs().get<wd::Emitter>(em).on = 0;
+    CHECK(w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kMemory; }));
+    w.run(0.5);
+    CHECK(w.seeker(id).state == wp::seeker_state::kMemory);
+    CHECK(sim::norm(w.seeker(id).axis - held_axis) < 1e-9);
+    w.world->ecs().get<wd::Emitter>(em).on = 1;
+    CHECK(w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kTrack; }));
+}
+
+VIPER_TEST("semi-active seeker: Memory expiry keeps the entry cause") {
+    const Fixture f("sa_expiry_cause", semi_edits({{"radar_notch_speed", "50"},
+                                                   {"radar_filter_without_clutter", "1"}}));
+    const std::uint16_t type = type_of(*f.lib, "sa_expiry_cause");
+    SeekWorld w(*f.lib);
+    const sim::Vec3 east = w.site.ned.east;
+    const sim::Entity t = radar_target(w, w.site.at(1000.0) + east * 4000.0, east, east * 200.0);
+    const sim::Entity illum =
+        emitter_entity(w, w.site.at(1000.0) + w.site.ned.north * 1000.0, east);
+    wd::Designation& des = w.world->ecs().get<wd::Designation>(illum);
+    des.target = w.world->ecs().sim_id(t);
+    des.kind = wd::designation::kIlluminate;
+    const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+    w.world->ecs().get<wp::MunitionGuidance>(w.entity(id)).aim_point =
+        w.world->ecs().get<wd::Kinematics>(t).ecef;
+    w.world->step();
+    CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+    // Beam: radial speed under the notch, so the Track breaks on the notch.
+    w.world->ecs().get<wd::Kinematics>(t).velocity = w.site.ned.north * 200.0;
+    CHECK(w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kMemory; }));
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNotch);
+    // Expiry goes Off with the entry cause, not kSupportLost.
+    CHECK(w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kOff; }));
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNotch);
+}
+
+VIPER_TEST("anti-radiation seeker: loss cause is kFov or kMasked, not kSignal") {
+    RidgeGround ridge;
+    {
+        const Site site;
+        ridge.base = site.at(0.0) + site.ned.east * 2000.0;
+        ridge.normal = site.ned.east;
+        ridge.ridge_height = 800.0;
+    }
+    const Fixture f("ar_causes", ar_edits());
+    const std::uint16_t type = type_of(*f.lib, "ar_causes");
+    const sim::Vec3 east = Site{}.ned.east;
+    {
+        SeekWorld w(*f.lib, false, 21, &ridge);
+        const sim::Entity em = emitter_entity(w, w.site.at(1000.0) + east * 6000.0, east * -1.0);
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        w.world->step();
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        w.world->ecs().get<wd::Kinematics>(em).ecef =
+            w.site.at(1000.0) + w.site.ned.north * 1000.0;  // 90 deg off the axis
+        CHECK(w.step_until(
+            [&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kMemory; }));
+        CHECK(w.seeker(id).loss_cause == wp::loss_cause::kFov);
+    }
+    {
+        SeekWorld w(*f.lib, false, 21, &ridge);
+        const sim::Entity em = emitter_entity(w, w.site.at(1000.0) + east * 1000.0, east * -1.0);
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        w.world->step();
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        // Move the emitter low behind the ridge: line of sight breaks.
+        w.world->ecs().get<wd::Kinematics>(em).ecef = w.site.at(200.0) + east * 3000.0;
+        CHECK(w.step_until(
+            [&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kMemory; }));
+        CHECK(w.seeker(id).loss_cause == wp::loss_cause::kMasked);
+    }
+}
+
+VIPER_TEST("anti-radiation: laser kind, launcher, and intended-in-Track") {
+    const Fixture f("ar_prefs", ar_edits());
+    const std::uint16_t type = type_of(*f.lib, "ar_prefs");
+    const sim::Vec3 east = Site{}.ned.east;
+    // kLaser is not a radar emitter.
+    {
+        SeekWorld w(*f.lib);
+        emitter_entity(w, w.site.at(1000.0) + east * 6000.0, east * -1.0, wd::emitter::kLaser);
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        w.world->step();
+        CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    }
+    // The launcher is excluded even when it is the strongest emitter.
+    {
+        SeekWorld w(*f.lib);
+        const sim::Entity launcher_em =
+            emitter_entity(w, w.site.at(1000.0) + east * 2000.0, east * -1.0);
+        const sim::SimId id =
+            w.spawn(type, 1000.0, east, 300.0, {}, w.world->ecs().sim_id(launcher_em));
+        w.world->step();
+        CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    }
+    // In Track, an intended emitter above threshold is preferred over the held one.
+    {
+        SeekWorld w(*f.lib);
+        const sim::Entity near_em =
+            emitter_entity(w, w.site.at(1000.0) + east * 6000.0, east * -1.0);
+        const sim::Entity far_em =
+            emitter_entity(w, w.site.at(1000.0) + east * 8000.0, east * -1.0);
+        const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+        w.world->step();
+        CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
+        CHECK(w.seeker(id).target == w.world->ecs().sim_id(near_em));
+        wp::MunitionSeeker& sk = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id));
+        sk.intended = w.world->ecs().sim_id(far_em);
+        CHECK(w.step_until(
+            [&](sim::Tick) { return w.seeker(id).target == w.world->ecs().sim_id(far_em); }));
+    }
+}
+
+VIPER_TEST(
+    "anti-radiation guidance: ProNav in Track, drifted fixed point in Memory, no ballistic") {
+    const Fixture f("ar_guidance", ar_edits());
+    const std::uint16_t type = type_of(*f.lib, "ar_guidance");
+    SeekWorld w(*f.lib, true);
+    w.run(1.1);  // advance the tick so a 1 s Memory entry can be in the past
+    const sim::Vec3 east = w.site.ned.east;
+    const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+    const sim::Vec3 aim = w.site.at(1000.0) + east * 6000.0;
+    auto& g = w.world->ecs().get<wp::MunitionGuidance>(w.entity(id));
+    g.aim_point = aim;
+    g.drift_direction = w.site.ned.north;
+    const wp::Guidance& gd = (*f.lib)[type].guidance;
+    const sim::Vec3 down = w.env.down(w.body(id).s.ecef);
+
+    // Track: ProNav on the held track.
+    {
+        wp::MunitionSeeker& sk = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id));
+        sk.state = wp::seeker_state::kTrack;
+        sk.los = east;
+        sk.los_rate = w.site.ned.north * 0.1;
+        sk.range = 0.0;
+        sk.closing = -1.0;
+        sk.state_since_tick = static_cast<std::uint32_t>(w.world->tick());
+        const sim::Vec3 expected = wp::pronav_accel(gd, sk, w.body(id).s.velocity, down);
+        w.guidance->step(*w.world);
+        CHECK(w.get<wp::MunitionGuidance>(id).phase == wp::guidance_phase::kTerminal);
+        CHECK(sim::norm(w.get<wp::MunitionGuidance>(id).accel_command - expected) < 1e-9);
+    }
+    // Memory (past memory_time): drifted fixed point, not ballistic.
+    {
+        wp::MunitionSeeker& sk = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id));
+        sk.state = wp::seeker_state::kMemory;
+        sk.state_since_tick =
+            static_cast<std::uint32_t>(w.world->tick()) - sim::kBaseRateHz;  // 1 s ago
+        w.guidance->step(*w.world);
+        const wp::MunitionGuidance& out = w.get<wp::MunitionGuidance>(id);
+        CHECK(out.phase == wp::guidance_phase::kTerminal);
+        CHECK(std::abs(out.drift - gd.inertial_drift * 1.0) < 1e-9);
+        const sim::Vec3 expected =
+            wp::fixed_point_accel(gd, aim + w.site.ned.north * (gd.inertial_drift * 1.0),
+                                  w.body(id).s.ecef, w.body(id).s.velocity, down);
+        CHECK(sim::norm(out.accel_command - expected) < 1e-6);
+    }
+    // Off with a loss cause still goes ballistic.
+    {
+        wp::MunitionSeeker& sk = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id));
+        sk.state = wp::seeker_state::kOff;
+        sk.loss_cause = wp::loss_cause::kSignal;
+        sk.state_since_tick = static_cast<std::uint32_t>(w.world->tick());
+        w.guidance->step(*w.world);
+        CHECK(w.get<wp::MunitionGuidance>(id).phase == wp::guidance_phase::kBallistic);
+    }
+}
+
+VIPER_TEST("spawn draws drift_direction for FixedPoint anti-radiation only") {
+    const Fixture f("ar_spawn", ar_edits());
+    const std::uint16_t type = type_of(*f.lib, "ar_spawn");
+    SeekWorld w(*f.lib);
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    CHECK(std::abs(sim::norm(w.get<wp::MunitionGuidance>(id).drift_direction) - 1.0) < 1e-9);
+    const Fixture f2("pn_spawn", seeker_edits());
+    const std::uint16_t type2 = type_of(*f2.lib, "pn_spawn");
+    SeekWorld w2(*f2.lib);
+    const sim::SimId id2 = w2.spawn(type2, 1000.0, w2.site.ned.east, 300.0);
+    CHECK(sim::norm(w2.get<wp::MunitionGuidance>(id2).drift_direction) == 0.0);
 }

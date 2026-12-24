@@ -1,0 +1,22 @@
+# W13: the target notches the launcher during midcourse, so the updates
+# stop, then turns back (from t=9 s) and leaves the beam: the seeker,
+# in Search through the beam, acquires it after the beam ends
+# (first Track at ~11.5 s on seed 1) and hits. Support refreshes
+# resume at ~10.24 s, before the lock. Twin of
+# w13_notch_launcher_keeps.scn: same 24 km / 1600 m / 9 g notch, only the
+# target's later path differs. The target flies low (1600 m, 1000 m above
+# the ground at 600 m) so the ground lies within 5 km behind it on the
+# launcher's line of sight, and it turns at t=2 s, reaching the beam
+# while the seeker is in Search. `silence>4` asserts the support updates
+# actually stop while the seeker is in Search: the longest gap between refreshes of
+# last_support_tick is 5.2 s on seed 1, against the 0.5 s support
+# cadence while supported.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 090 from shooter 24km 1600m hdg 270 220 side red health 0.5
+target script straight for 2s ; turn 9g left until bearing 90 ; straight for 9s ; turn 3g right for 20s ; straight
+designate at t=0 shooter target track
+shoot   merlin at t=1.0 from shooter at target
+expect  hit margin silence>4.0

@@ -19,15 +19,18 @@
 // its last update. A munition with no support_interval is never touched.
 //
 // aim_point is the Designation's point_ecef, the radar's own filtered track.
-// Designation carries no velocity, so aim_velocity is the target's velocity
-// from its Kinematics — the datalink stand-in until the radar publishes a
-// track velocity. Nothing here reads the munition's own seeker: the rail
+// Designation carries no velocity, so aim_velocity is the radar's Track
+// velocity estimate for the target when the launcher has one (the radar
+// publishes it as a sim::Track), else zero — never the target's raw
+// Kinematics velocity. Nothing here reads the munition's own seeker: the rail
 // seeker's self-acquisition is unaffected.
 //
 // Jet launchers only: sites (sites.track, W15) and scripted drones have no
 // writer yet. The system runs before guidance (Physics) in the same tick; it
-// is registered at session build, before the radar's own Systems system, so
-// it reads the Designation the radar wrote one tick (10 ms) earlier.
+// is registered at session build after the seekers (SeekerSystem) and before
+// guidance. The radar that writes the Designation (radar.scan) is registered
+// after weapons.support in the same Systems group, so support reads the
+// Designation as written on the previous tick (one tick, 10 ms, earlier).
 #pragma once
 
 #include <viper/sensors/radar.hpp>

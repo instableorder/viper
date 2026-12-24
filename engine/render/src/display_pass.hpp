@@ -57,7 +57,8 @@ private:
     struct Display {
         std::string name;
         Image image;
-        std::uint32_t slot = 0;  // material table
+        VkImageView target = VK_NULL_HANDLE;  // mip 0, which is drawn into
+        std::uint32_t slot = 0;               // material table
         float luminance = 0.0F;
         float line_px = 1.0F;
         std::uint32_t first = 0;  // segments this frame

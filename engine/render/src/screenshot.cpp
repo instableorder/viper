@@ -8,9 +8,16 @@
 
 namespace viper::render {
 
+Screenshot::~Screenshot() {
+    if (writer_.joinable()) {
+        writer_.join();
+    }
+    gpu_.destroy(buffer_);
+}
+
 void Screenshot::add_pass(RenderGraph& graph, Image& image, VkExtent2D extent, bool copyable,
                           std::uint32_t slot) {
-    if (request_.empty() || slot_ != UINT32_MAX) {
+    if (request_.empty() || busy()) {
         return;
     }
     const VkDeviceSize bytes = VkDeviceSize{extent.width} * extent.height * 4;
@@ -43,6 +50,18 @@ void Screenshot::finish(std::uint32_t slot) {
     if (slot_ != slot) {
         return;
     }
+    if (writer_.joinable()) {
+        writer_.join();  // done already: add_pass() waits for it before the next shot
+    }
+    writing_ = true;
+    slot_ = UINT32_MAX;
+    writer_ = std::thread{[this] {
+        write();
+        writing_ = false;
+    }};
+}
+
+void Screenshot::write() const {
     const std::uint32_t w = extent_.width;
     const std::uint32_t h = extent_.height;
     std::vector<std::uint8_t> rgb(static_cast<std::size_t>(w) * h * 3);
@@ -66,7 +85,6 @@ void Screenshot::finish(std::uint32_t slot) {
     } else {
         VIPER_LOG_ERROR("render", "cannot write screenshot {}", path_.string());
     }
-    slot_ = UINT32_MAX;
 }
 
 }  // namespace viper::render

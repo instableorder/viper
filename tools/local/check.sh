@@ -15,10 +15,26 @@
 #   vr       headset smoke test: SteamVR running and headset on; asks first
 #   bake     small Nellis dev bake with a worker and memory cap, then
 #            check_theatre.py on the result; asks first
-#   all      build test lint models gpu (not vr, not bake: they need you)
+#   bench    benchmark: every camera in tests/bench/nellis.cameras, N frames of raw
+#            per-pass GPU times (a timed run, then a separate short run with
+#            validation layers); merges the rows into tests/bench/README.md.
+#            Skips if the theatre is absent
+#   bench-vr as bench, in the headset: SteamVR running, headset on; asks before
+#            the run (75 Hz, yours); reports
+#            late frames from the runtime's frame times
+#   stress   the stress scene smoke run: viper --stress generated (a tiny scene made in code, no
+#            OpenStreetMap data) with validation layers and the GPU cull checked against the
+#            CPU's, over the test theatre. Skips if the theatre is absent
+#   bench-stress  the PR 1 benchmark: every camera in tests/bench/vegas.cameras with the stress
+#            scene off (the baseline), on, on with unlimited trees, and a validation run;
+#            merges the rows into tests/bench/README.md. Needs the nevada bake (--theatre, default
+#            ~/.cache/viper/out/nevada here) and the scene tools/stress/extract_osm.py made
+#            (~/.cache/viper/stress/vegas.vscene, or VIPER_CHECK_STRESS_SCENE); skips if absent
+#   all      build test lint models gpu (not vr, bench, bench-stress, bake: they need you or a quiet machine)
 #
 # Options:
 #   --preset NAME   CMake preset (default linux-clang)
+#   --theatre DIR   theatre for bench and bench-vr (default data/terrain/nellis-test)
 #   --out DIR       logs and pictures (default build/local-check/<time>)
 #   --yes           do not ask before vr or bake (for scripts)
 #   --keep-going    run every step even after one fails (default)
@@ -28,7 +44,8 @@
 # Environment: VIPER_CHECK_VIDEO_DRIVER (wayland or x11; default SDL's choice),
 # VIPER_CHECK_BAKE_JOBS (default 4), VIPER_CHECK_MEM_GB (bake memory cap,
 # default 22 of the 30 GB the machine has), VIPER_CHECK_BAKE_OUT (default
-# ~/.cache/viper/out/nellis-dev).
+# ~/.cache/viper/out/nellis-dev), VIPER_CHECK_BENCH_FRAMES (timed frames per camera,
+# default 600), VIPER_CHECK_BENCH_CAMERAS (default tests/bench/nellis.cameras).
 #
 # Exit status: 0 all steps passed or were skipped, 1 a step failed.
 
@@ -38,6 +55,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root" || exit 1
 
 preset=linux-clang
+theatre="$root/data/terrain/nellis-test"
 out=""
 assume_yes=0
 fail_fast=0
@@ -48,6 +66,7 @@ usage() { sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --preset) preset="${2:?--preset needs a name}"; shift 2 ;;
+        --theatre) theatre="${2:?--theatre needs a directory}"; shift 2 ;;
         --out) out="${2:?--out needs a directory}"; shift 2 ;;
         --yes) assume_yes=1; shift ;;
         --keep-going) fail_fast=0; shift ;;
@@ -63,7 +82,7 @@ expanded=()
 for s in "${steps[@]}"; do
     case "$s" in
         all) expanded+=(build test lint models gpu) ;;
-        build | test | lint | models | gpu | vr | bake) expanded+=("$s") ;;
+        build | test | lint | models | gpu | vr | bench | bench-vr | stress | bench-stress | bake) expanded+=("$s") ;;
         *) echo "unknown step $s (see --help)" >&2; exit 2 ;;
     esac
 done
@@ -85,6 +104,7 @@ record() { results+=("$1|$2|$3|$4"); }
 # run_step NAME FUNCTION: times a step, logs to $out/NAME.log, records result.
 run_step() {
     local name="$1" fn="$2" start rc note=""
+    bench_spoiled=0  # set when another program used the GPU during a bench step
     start=$(date +%s)
     echo "== $name"
     "$fn" > >(tee "$out/$name.log") 2>&1
@@ -155,6 +175,8 @@ step_lint() {
     py "Mach tables match the digitized curves" tools/fm_tables/mach_tables.py data/fm --check
     py "store drag tables match the method" tools/fm_stores/store_drag.py data/fm --check
     py "model validator tests" tools/art/test_check_model.py
+    py "bench results table tests" tools/bench/test_update_results.py
+    py "stress tool tests" tools/stress/test_stress_tools.py
     py "terrain test theatre" tools/terrain/check_theatre.py data/terrain/nellis-test
     return $rc
 }
@@ -217,6 +239,161 @@ step_vr() {
     echo "your 75 Hz setting and that the cockpit sits where your body is."
 }
 
+# gpu_sharers: programs other than viper that compute on the GPU and hold at
+# least 1 GB of its memory (a local language model, say), one per line.
+gpu_sharers() {
+    have nvidia-smi || return 0
+    nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader,nounits 2> /dev/null |
+        awk -F', *' '$NF + 0 >= 1000 && $2 !~ /viper$/ {print "  " $2 " (pid " $1 ", " $NF " MB)"}'
+}
+
+# gpu_is_ours WHEN: fails when another program shares the GPU, unless
+# VIPER_CHECK_SHARED_GPU=1 allows it.
+gpu_is_ours() {
+    local others
+    others="$(gpu_sharers)"
+    [ -z "$others" ] && return 0
+    echo "another program is on the GPU $1:"
+    echo "$others"
+    [ "${VIPER_CHECK_SHARED_GPU:-0}" = 1 ] && return 0
+    echo "the times would not be a baseline: stop it, or set VIPER_CHECK_SHARED_GPU=1 to run anyway"
+    return 1
+}
+
+# bench_prepare: sets bench_cameras, bench_names, bench_commit, bench_theatre_id;
+# returns 77 (skip) when there is no theatre to run on.
+bench_prepare() {
+    if [ ! -f "$theatre/manifest.json" ]; then
+        skip "no theatre at $theatre (pass --theatre DIR)"
+        return 77
+    fi
+    need_app || return 1
+    gpu_is_ours "before the bench" || return 1
+    have python3 || { echo "python3 not found"; return 1; }
+    bench_cameras="${VIPER_CHECK_BENCH_CAMERAS:-$root/tests/bench/nellis.cameras}"
+    [ -f "$bench_cameras" ] || { echo "no camera file $bench_cameras"; return 1; }
+    mapfile -t bench_names < <(awk '!/^#/ && NF && $1 != "confirmed:" {print $1}' "$bench_cameras")
+    [ ${#bench_names[@]} -gt 0 ] || { echo "no cameras in $bench_cameras"; return 1; }
+    bench_commit="$(git rev-parse --short=10 HEAD 2> /dev/null || echo unknown)"
+    # The bench step rewrites tests/bench/README.md itself; that rewrite must
+    # not make the next run look dirty.
+    git diff --quiet HEAD -- . ':!tests/bench/README.md' 2> /dev/null ||
+        bench_commit="$bench_commit-dirty"
+    # The theatre's identity is its checksum list (or manifest), not its path.
+    local sums="$theatre/SHA256SUMS"
+    [ -f "$sums" ] || sums="$theatre/manifest.json"
+    bench_theatre_id="$(basename "$theatre") sha256:$(sha256sum "$sums" | cut -c1-16)"
+    echo "commit: $bench_commit"
+    echo "theatre: $bench_theatre_id"
+    echo "cameras: ${bench_names[*]}"
+    grep -q '^confirmed: yes' "$bench_cameras" ||
+        echo "NOTE: the camera coordinates are not confirmed yet (see $bench_cameras); do not record these as the baseline"
+}
+
+# bench_cameras_run LABEL FRAMES ROWS-FILE [APP ARGS...]: every camera once. Once another
+# program has used the GPU, the step's remaining runs are skipped and nothing is merged.
+bench_cameras_run() {
+    local label="$1" frames="$2" rows="$3" cam rc=0 app_rc
+    shift 3
+    [ "$bench_spoiled" -eq 0 ] || return 1
+    for cam in "${bench_names[@]}"; do
+        echo "-- $label: $cam, $frames frames"
+        "$app" --theatre "$theatre" --bench "$frames" --bench-cameras "$bench_cameras" \
+            --bench-camera "$cam" --bench-out "$rows" --bench-commit "$bench_commit" \
+            --bench-theatre "$bench_theatre_id" "${driver_args[@]}" --log-dir "$out/logs" \
+            "$@" 2>&1 | tee -a "$out/$label-$cam.log"
+        app_rc=${PIPESTATUS[0]}
+        if [ "$app_rc" -ne 0 ]; then
+            echo "viper exited with $app_rc for $cam (3: validation message, 7: bench run incomplete)"
+            rc=1
+        fi
+        gpu_is_ours "after $cam" || { bench_spoiled=1; return 1; }
+    done
+    return $rc
+}
+
+bench_merge() {
+    [ "$bench_spoiled" -eq 0 ] || { echo "not merged: another program used the GPU; run the step again"; return 1; }
+    python3 -I tools/bench/update_results.py "$1" --readme tests/bench/README.md
+}
+
+step_bench() {
+    local rc=0 rows="$out/bench-rows.jsonl" name
+    bench_prepare || return
+    : > "$rows"
+    name="$(gpu_name)"
+    case "$name" in *llvmpipe* | *lavapipe*) echo "this is the software driver: the numbers mean nothing" ;; esac
+    # Timed runs never share a run with validation: it skews the timings.
+    bench_cameras_run bench "${VIPER_CHECK_BENCH_FRAMES:-600}" "$rows" || rc=1
+    bench_cameras_run bench-validation 120 "$rows" --validation || rc=1
+    bench_merge "$rows" || rc=1
+    echo "rows: $rows; table: tests/bench/README.md (commit the change first, then the table)"
+    return $rc
+}
+
+step_bench-vr() {
+    local rc=0 rows="$out/bench-vr-rows.jsonl" hz confirmed=0
+    bench_prepare || return
+    : > "$rows"
+    echo "VR bench: SteamVR running, headset on and awake. The app opens in the headset."
+    echo "Set the refresh rate in SteamVR before each run; the row states the rate you labelled"
+    echo "and the runtime's own frame period, so a wrong setting shows."
+    for hz in 75; do
+        confirm "Run at $hz Hz now (refresh rate set to $hz Hz)?" || { echo "skipped $hz Hz"; continue; }
+        confirmed=1
+        bench_cameras_run "bench-vr-$hz" "${VIPER_CHECK_BENCH_FRAMES:-600}" "$rows" --vr --bench-hz "$hz" || rc=1
+        if grep -q "flat screen only" "$out"/bench-vr-"$hz"-*.log 2> /dev/null; then
+            echo "fell back to the flat screen: no OpenXR runtime or headset"
+            rc=1
+        fi
+    done
+    # Skip only when nothing was confirmed; confirmed runs that failed are a
+    # failure, not a skip.
+    if [ "$confirmed" -eq 0 ]; then
+        skip "no VR run was confirmed"
+        return
+    fi
+    bench_merge "$rows" || rc=1
+    return $rc
+}
+
+step_stress() {
+    need_app || return 1
+    [ -f "$theatre/manifest.json" ] || { skip "no theatre at $theatre (pass --theatre DIR)"; return; }
+    local rows="$out/stress-smoke.jsonl"
+    : > "$rows"
+    echo "-- viper --stress generated: validation on, the GPU cull compared with the CPU's (exit 8: it differed)"
+    "$app" --theatre "$theatre" --validation --stress generated --stress-verify \
+        --stress-min-pixels 0.5 --render-scale 0.25 --msaa 1 --bench 30 --bench-cameras "$root/tests/bench/nellis.cameras" \
+        --bench-camera final-03l --bench-out "$rows" --bench-commit smoke --bench-theatre smoke \
+        "${driver_args[@]}" --log-dir "$out/logs" || { echo "viper exited with $?"; return 1; }
+    test -s "$rows" || { echo "no row written"; return 1; }
+    grep -o '"stress":{[^}]*}' "$rows"
+}
+
+step_bench-stress() {
+    local scene="${VIPER_CHECK_STRESS_SCENE:-vegas}" rc=0 rows="$out/bench-stress-rows.jsonl"
+    local file="${XDG_CACHE_HOME:-$HOME/.cache}/viper/stress/$scene.vscene"
+    # The default theatre (a few km around the runways) has no Las Vegas.
+    [ "$theatre" = "$root/data/terrain/nellis-test" ] &&
+        theatre="${XDG_CACHE_HOME:-$HOME/.cache}/viper/out/nevada"
+    [ -f "$file" ] || { skip "no stress scene at $file (tools/stress/README.md)"; return; }
+    VIPER_CHECK_BENCH_CAMERAS="${VIPER_CHECK_BENCH_CAMERAS:-$root/tests/bench/vegas.cameras}"
+    bench_prepare || return
+    : > "$rows"
+    echo "scene: $scene, $(sha256sum "$file" | cut -c1-16) (sha256 of the file; the rows carry its own hash)"
+    local frames="${VIPER_CHECK_BENCH_FRAMES:-600}"
+    # The baseline first: the same cameras with the stress scene off, so the rows compare line by line.
+    bench_cameras_run bench-baseline "$frames" "$rows" || rc=1
+    bench_cameras_run bench-stress "$frames" "$rows" --stress "$scene" || rc=1
+    bench_cameras_run bench-stress-unlimited "$frames" "$rows" --stress "$scene" --stress-tree-distance 0 --stress-min-pixels 0 || rc=1
+    bench_cameras_run bench-stress-validation 120 "$rows" --validation --stress "$scene" || rc=1
+    bench_merge "$rows" || rc=1
+    echo "rows: $rows; table: tests/bench/README.md (commit the change first, then the table)"
+    echo "Screenshots of OpenStreetMap-derived buildings go with the line: (c) OpenStreetMap contributors"
+    return $rc
+}
+
 step_bake() {
     have python3 || { echo "python3 not found"; return 1; }
     python3 -c "import rasterio" 2> /dev/null || {
@@ -257,7 +434,7 @@ echo
 echo "== Summary"
 for r in "${results[@]}"; do
     IFS='|' read -r status name secs note <<< "$r"
-    printf '%-5s %-7s %5ss  %s\n' "$status" "$name" "$secs" "$note"
+    printf '%-5s %-8s %5ss  %s\n' "$status" "$name" "$secs" "$note"
 done
 echo "Logs and pictures: $out"
 exit "$failed"

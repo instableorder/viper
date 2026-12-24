@@ -89,6 +89,8 @@ State required(BufferUse use) {
                      VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT);
         case BufferUse::Index:
             return s(VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT);
+        case BufferUse::Indirect:
+            return s(VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
         case BufferUse::Uniform: return s(kShaders, VK_ACCESS_2_UNIFORM_READ_BIT);
         case BufferUse::StorageReadGraphics:
             return s(kGraphics, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
@@ -233,7 +235,7 @@ void RenderGraph::create_queries(std::uint32_t passes) {
     VkQueryPoolCreateInfo ci{};
     ci.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
     ci.queryType = VK_QUERY_TYPE_TIMESTAMP;
-    ci.queryCount = kSlots * passes * 2;
+    ci.queryCount = kSlots * stamps_per_slot(passes);
     if (vkCreateQueryPool(gpu_.device(), &ci, nullptr, &queries_) != VK_SUCCESS) {
         queries_ = VK_NULL_HANDLE;
         capacity_ = 0;
@@ -246,6 +248,33 @@ void RenderGraph::create_queries(std::uint32_t passes) {
     }
 }
 
+void RenderGraph::write_stamp(VkCommandBuffer cmd, std::uint32_t boundary) const {
+    // One stage for every boundary. Each interval is this pass's finish minus the
+    // previous pass's finish, not the pass's own execution time: a stamp waits for
+    // earlier work but does not hold back later work, so overlapped work is charged
+    // to the earlier pass.
+    vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, queries_,
+                         first_stamp(slot_, capacity_) + boundary);
+}
+
+BoundaryTimes boundary_times(std::span<const std::uint64_t> stamps, double period_ns) {
+    BoundaryTimes out;
+    if (stamps.size() < 2) {
+        return out;
+    }
+    const double to_ms = period_ns * 1e-6;
+    out.pass_ms.reserve(stamps.size() - 1);
+    for (std::size_t i = 0; i + 1 < stamps.size(); ++i) {
+        out.pass_ms.push_back(stamps[i + 1] >= stamps[i]
+                                  ? static_cast<double>(stamps[i + 1] - stamps[i]) * to_ms
+                                  : 0.0);
+    }
+    if (stamps.back() >= stamps.front()) {
+        out.span_ms = static_cast<double>(stamps.back() - stamps.front()) * to_ms;
+    }
+    return out;
+}
+
 void RenderGraph::begin(std::uint32_t slot) {
     slot_ = slot % kSlots;
     passes_.clear();
@@ -253,14 +282,21 @@ void RenderGraph::begin(std::uint32_t slot) {
     if (names.empty()) {
         return;
     }
-    std::vector<std::uint64_t> ts(names.size() * 2, 0);
+    std::vector<std::uint64_t> ts(stamps_per_slot(static_cast<std::uint32_t>(names.size())), 0);
     bool have_times = false;
     if (queries_ != VK_NULL_HANDLE) {
         have_times = vkGetQueryPoolResults(
-                         gpu_.device(), queries_, slot_ * capacity_ * 2,
+                         gpu_.device(), queries_, first_stamp(slot_, capacity_),
                          static_cast<std::uint32_t>(ts.size()), ts.size() * sizeof(std::uint64_t),
                          ts.data(), sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
     }
+    if (!have_times) {
+        ++untimed_frames_;  // every raw time below stays 0; the row must show it
+    }
+    const BoundaryTimes times =
+        have_times ? boundary_times(ts, static_cast<double>(gpu_.timestamp_period_ns()))
+                   : BoundaryTimes{std::vector<double>(names.size(), 0.0), 0.0};
+    frame_span_ms_ = times.span_ms;
     std::vector<PassStats> next(names.size());
     for (std::size_t i = 0; i < names.size(); ++i) {
         next[i].name = names[i];
@@ -268,11 +304,8 @@ void RenderGraph::begin(std::uint32_t slot) {
         next[i].draws = c.draws;
         next[i].triangles = c.triangles;
         next[i].dispatch_groups = c.dispatch_groups;
-        double ms = 0.0;
-        if (have_times && ts[2 * i + 1] >= ts[2 * i]) {
-            ms = static_cast<double>(ts[2 * i + 1] - ts[2 * i]) *
-                 static_cast<double>(gpu_.timestamp_period_ns()) * 1e-6;
-        }
+        const double ms = times.pass_ms[i];
+        next[i].raw_ms = ms;
         // Smooth against the previous value of the same pass, if it existed.
         const auto prev = std::find_if(stats_.begin(), stats_.end(),
                                        [&](const PassStats& s) { return s.name == names[i]; });
@@ -299,23 +332,32 @@ void RenderGraph::execute(VkCommandBuffer cmd) {
     }
     const auto count = static_cast<std::uint32_t>(passes_.size());
     if (queries_ != VK_NULL_HANDLE) {
-        vkCmdResetQueryPool(cmd, queries_, slot_ * capacity_ * 2, capacity_ * 2);
+        vkCmdResetQueryPool(cmd, queries_, first_stamp(slot_, capacity_),
+                            stamps_per_slot(capacity_));
     }
     slot_names_[slot_].clear();
     slot_counts_[slot_].assign(count, PassContext{});
     described_.clear();
+    executed_.resize(count);
     for (std::uint32_t p = 0; p < passes_.size(); ++p) {
         Pass& pass = passes_[p];
-        std::string line = std::format("{:2} {}:", p, pass.name);
+        Executed& done = executed_[p];
+        done.uses.resize(pass.uses.size() + pass.buffers.size());
+        std::size_t n = 0;
         for (const ImageUse& u : pass.uses) {
-            line += std::format(" {} ({})", u.image->name.empty() ? "?" : u.image->name,
-                                use_name(u.use));
+            done.uses[n].first = u.image->name;
+            done.uses[n++].second = use_name(u.use);
         }
         for (const BufferAccess& u : pass.buffers) {
-            line += std::format(" {} ({})", u.buffer->name.empty() ? "?" : u.buffer->name,
-                                use_name(u.use));
+            done.uses[n].first = u.buffer->name;
+            done.uses[n++].second = use_name(u.use);
         }
-        described_.push_back(std::move(line));
+        const bool timed = queries_ != VK_NULL_HANDLE;
+        if (timed) {
+            // The boundary before this pass, ahead of its barriers: the barrier and layout
+            // transition work belongs to the pass it prepares, not to a gap before it.
+            write_stamp(cmd, p);
+        }
         const PassBarriers barriers = derive_barriers(pass.uses, pass.buffers);
         if (!barriers.images.empty() || !barriers.buffers.empty()) {
             VkDependencyInfo dep{};
@@ -325,11 +367,6 @@ void RenderGraph::execute(VkCommandBuffer cmd) {
             dep.bufferMemoryBarrierCount = static_cast<std::uint32_t>(barriers.buffers.size());
             dep.pBufferMemoryBarriers = barriers.buffers.data();
             vkCmdPipelineBarrier2(cmd, &dep);
-        }
-        const bool timed = queries_ != VK_NULL_HANDLE && p < count;
-        if (timed) {
-            vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, queries_,
-                                 slot_ * capacity_ * 2 + p * 2);
         }
         const bool label = vkCmdBeginDebugUtilsLabelEXT != nullptr;
         if (label) {
@@ -346,16 +383,27 @@ void RenderGraph::execute(VkCommandBuffer cmd) {
         if (label) {
             vkCmdEndDebugUtilsLabelEXT(cmd);
         }
-        if (timed) {
-            vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, queries_,
-                                 slot_ * capacity_ * 2 + p * 2 + 1);
-        }
-        if (p < count) {
-            slot_names_[slot_].push_back(pass.name);
-            slot_counts_[slot_][p] = ctx;
-        }
+        slot_names_[slot_].push_back(pass.name);
+        slot_counts_[slot_][p] = ctx;
+        done.name = std::move(pass.name);
+    }
+    if (queries_ != VK_NULL_HANDLE) {
+        write_stamp(cmd, count);  // the end of the last pass: the frame's closing boundary
     }
     passes_.clear();
+}
+
+const std::vector<std::string>& RenderGraph::describe() const {
+    if (described_.empty()) {
+        for (std::size_t p = 0; p < executed_.size(); ++p) {
+            std::string line = std::format("{:2} {}:", p, executed_[p].name);
+            for (const auto& [resource, use] : executed_[p].uses) {
+                line += std::format(" {} ({})", resource.empty() ? "?" : resource, use);
+            }
+            described_.push_back(std::move(line));
+        }
+    }
+    return described_;
 }
 
 std::string_view use_name(Use use) noexcept {
@@ -380,6 +428,7 @@ std::string_view use_name(BufferUse use) noexcept {
         case BufferUse::TransferDst: return "copy to";
         case BufferUse::Vertex: return "vertices";
         case BufferUse::Index: return "indices";
+        case BufferUse::Indirect: return "indirect draw arguments";
         case BufferUse::Uniform: return "uniform";
         case BufferUse::StorageReadGraphics: return "storage read";
         case BufferUse::StorageReadCompute: return "storage read, compute";

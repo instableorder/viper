@@ -190,8 +190,20 @@ VIPER_TEST("presentation: attitude blend takes the short way and stays unit") {
 
 VIPER_TEST("presentation: display lead filter smooths jitter, restarts on a jump") {
     LeadFilter f;
-    CHECK(near(f.update(25e6), 25e6));
-    const double v = f.update(27e6);
+    CHECK(near(f.update(25e6, 13.33e6), 25e6));
+    const double v = f.update(27e6, 13.33e6);
     CHECK(v > 25e6 && v < 26e6);
-    CHECK(near(f.update(80e6), 80e6));  // > 20 ms away: restart
+    CHECK(near(f.update(80e6, 13.33e6), 80e6));  // > 20 ms away: restart
+}
+
+VIPER_TEST("presentation: display lead filter follows a whole-period step at once") {
+    LeadFilter f;
+    CHECK(near(f.update(25e6, 13.33e6), 25e6));
+    // One period later (plus jitter): the step is followed, not smoothed
+    // over ~33 frames, so the sampled time does not lag a whole tick.
+    const double stepped = f.update(25e6 + 13.33e6 + 0.4e6, 13.33e6);
+    CHECK(stepped > 38e6 && stepped < 39e6);
+    // Half a period away is jitter, not a step: smoothed as before.
+    const double half = f.update(stepped + 6.6e6, 13.33e6);
+    CHECK(half > stepped && half < stepped + 1e6);
 }

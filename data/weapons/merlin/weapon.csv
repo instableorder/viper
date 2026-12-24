@@ -37,7 +37,7 @@ field_of_view,0.1,rad,,tuning,invented for Viper: the Track beam half-angle
 gimbal_limit,0.5,rad,,tuning,invented for Viper: the seeker head slew range
 track_rate_limit,0.3,rad/s,,tuning,invented for Viper
 track_tau,0.1,s,,tuning,invented for Viper
-memory_time,1,s,,tuning,invented for Viper
+memory_time,4,s,,tuning,invented for Viper: the track coasts through a short beam (W13 P3: longer than a 2 s notch)
 reacquire_time,0.5,s,,tuning,invented for Viper
 lock_time,0.3,s,,tuning,invented for Viper: a short dwell; the weaving target must hold as strongest candidate long enough to lock
 activation_range,20000,m,,tuning,invented for Viper: the seeker radiates inside 20 km of the aim point in the terminal and stays dark before
@@ -60,12 +60,12 @@ radar_reference_rcs,5,m2,,tuning,invented for Viper
 radar_notch_speed,30,m/s,,tuning,invented for Viper: as the jet radar; the weaving bandit must not sit in the notch
 radar_gimbal_limit,0,rad,,tuning,invented for Viper
 radar_filter_without_clutter,0,,,tuning,invented for Viper
-radar_multipath_height,0,m,,tuning,invented for Viper
+radar_multipath_height,500,m,,tuning,invented for Viper: low targets over Bare Paved or Water trigger multipath
 decoy_resistance,0.3,,,tuning,invented for Viper
 rise_gate,0.5,,,tuning,invented for Viper
 separation_gate,0.5,,,tuning,invented for Viper
 track_fov_factor,1.0,,,tuning,invented for Viper
-target_categories,1,,,tuning,invented for Viper: air
+target_categories,5,,,tuning,invented for Viper: air + decoy (chaff)
 fuze,0,proximity,,tuning,invented for Viper
 arm_time,1,s,,tuning,invented for Viper
 arm_distance,100,m,,tuning,invented for Viper

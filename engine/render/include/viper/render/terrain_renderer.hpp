@@ -4,13 +4,14 @@
 //
 // A node is textures, not a mesh: heights (16-bit, 4 samples per mesh cell
 // and a one-sample border) and the albedo, one layer each per resident
-// node, plus its curved frame in a slot table. Every node is drawn by the
-// same 64 x 64-cell grid with skirts, all of them in one instanced draw:
-// the vertex shader places each vertex from the frame and the height
-// texture and slides it onto the parent's grid across the outer part of its
-// level's range. Normals are computed per pixel from the height texture,
-// so distant mountains are lit at the data's resolution on coarse meshes,
-// and albedo and normals fade to the parent's over the same band.
+// node, plus its curved frame in a slot table. Every node is drawn by a
+// grid with skirts whose density follows its relief (terrain_lod.hpp), one
+// instanced draw per density: the vertex shader places each vertex from the
+// frame and the height texture and blends its height to the parent's across
+// the outer part of its level's range. Normals are computed per pixel from
+// the height texture, so distant mountains are lit at the data's resolution
+// on coarse meshes, and albedo and normals fade to the parent's over the
+// same band.
 //
 // Heights come from the theatre's base surface (terrain::BaseSurface,
 // bicubic through the posts) of the finest level at or above the node; the
@@ -33,9 +34,12 @@
 // Shadows of the terrain on itself (terrain plan PR 6) are cached per node:
 // a 128 x 128 layer holds, for each point, the elevation angle of the
 // terrain horizon towards the sun's compass direction. A compute pass fills
-// it when the node arrives (before its first draw) and again, a few nodes
-// a frame, once the sun's azimuth has drifted by half a degree; the sun's
-// elevation can change freely in between. Rays march first through the
+// it when the node arrives and again once the sun's azimuth has drifted by
+// half a degree, at most kMaxShadowJobs nodes a frame: never-cached nodes
+// first, then stale ones, each near to far (a stale cache is wrong by half
+// a degree of azimuth; a new node drawn with another node's shadows is
+// wrong outright); the
+// sun's elevation can change freely in between. Rays march first through the
 // node's own heights, then through a theatre-wide 40 m height field out to
 // about 60 km, with the earth's curvature. Shading compares the angle with
 // the sun's elevation over a soft penumbra: one texture read.
@@ -67,30 +71,49 @@ namespace viper::terrain {
 class Theatre;
 }
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace viper::render {
+
+// How the drawn nodes' grids are chosen (terrain_lod.hpp).
+enum class TerrainMesh : std::uint8_t {
+    Fixed,     // the same grid for every node
+    Adaptive,  // coarser where the ground is flat
+    Fine,      // and finer on the nearest ridges, within a triangle budget
+};
+[[nodiscard]] std::string_view terrain_mesh_name(TerrainMesh m) noexcept;
+[[nodiscard]] std::optional<TerrainMesh> parse_terrain_mesh(std::string_view name) noexcept;
 
 struct TerrainOptions {
     std::filesystem::path theatre;
     std::uint32_t slots = 2048;  // resident nodes (GPU memory: about 300 KB each with BC7)
     std::uint32_t workers = 2;   // loading threads
-    double lod_pixels = 3.0;     // a mesh cell spans at most this many pixels (terrain_lod.hpp)
+    double lod_pixels = 3.0;     // a mesh cell spans at most this many pixels (terrain_lod.hpp);
+                                 // overwritten from RenderSettings each update (terrain_pass.cpp)
     std::uint32_t uploads_per_frame = 24;
     // Detail material set (tools/materials/build.py); empty or missing:
     // imagery only.
     std::filesystem::path materials;
+    // Nodes also carry the next finer level's imagery where it exists, so it
+    // reaches twice as far at the same mesh. GPU memory per slot: about 1 MB
+    // more for JPEG imagery, 350 KB for BC7.
+    bool sharp_photos = false;
 };
 
 // One view as the terrain selection needs it.
@@ -111,18 +134,26 @@ struct TerrainStats {
     double load_ms_mean = 0.0;               // worker time per node
     std::uint32_t shadow_updates = 0;        // shadow caches computed this frame
     std::uint64_t shadow_updates_total = 0;  // since start (the log samples single frames)
+    double lod_pixels = 0.0;                 // used by the last selection
+    double range_cells = 0.0;                // effective mesh cells drawn (clamped at kMinCells)
+    // Drawn nodes per mesh density (terrain_lod::kDensities).
+    std::array<std::uint32_t, terrain_lod::kDensityCount> drawn_by_density{};
+    std::uint64_t triangles = 0;  // of the drawn nodes, skirts included, once
 };
+
+// The mesh part of the stats as one line.
+[[nodiscard]] std::string mesh_summary(const TerrainStats& s);
 
 class TerrainRenderer {
 public:
     static constexpr int kGrid = terrain_lod::kGrid;
-    static constexpr int kPosts = kGrid + 1;
-    static constexpr std::uint32_t kVertices = kPosts * kPosts + 4 * kPosts;
-    static constexpr std::uint32_t kHeightSize = 4 * kGrid + 3;  // 259: 4 per cell, border 1
+    // 259: 4 samples per cell of kGrid, border 1
+    static constexpr std::uint32_t kHeightSize = terrain_lod::kSamples + 3;
     static constexpr std::uint32_t kTexSize = 256;
     static constexpr std::uint32_t kTexMips = 9;
-    static constexpr std::uint32_t kHorizonSize = 128;  // shadow cache texels per node side
-    static constexpr std::uint32_t kClassSize = 64;     // surface class texels per node side
+    static constexpr std::uint32_t kSharpSize = 2 * kTexSize;  // TerrainOptions::sharp_photos
+    static constexpr std::uint32_t kHorizonSize = 128;         // shadow cache texels per node side
+    static constexpr std::uint32_t kClassSize = 64;            // surface class texels per node side
 
     // The backdrop's vertices (the nodes have none: the grid is implicit).
     struct Vertex {
@@ -142,6 +173,8 @@ public:
     [[nodiscard]] bool ok() const noexcept { return ok_; }
     [[nodiscard]] const std::string& error() const noexcept { return error_; }
     [[nodiscard]] Image& albedo() noexcept { return albedo_; }
+    // The nodes' imagery one level finer (a 1-layer stand-in without sharp_photos).
+    [[nodiscard]] Image& sharp_albedo() noexcept { return sharp_albedo_; }
     [[nodiscard]] Image& heights() noexcept { return heights_; }
     // Detail materials: classes per node (R8_UINT, texelFetch), the set's
     // albedo and normal arrays, and its gpu::TerrainDetail record. Present
@@ -170,6 +203,14 @@ public:
     [[nodiscard]] float4 field_scale() const noexcept { return field_scale_; }
     // The sun (ECEF unit vector) for this frame, before update().
     void set_sun(const sim::Vec3& sun_ecef);
+    // TerrainOptions::lod_pixels from the next update() on.
+    void set_lod_pixels(double pixels) noexcept { options_.lod_pixels = pixels; }
+    // `pixels` is the error on screen a coarser grid may have. From the next
+    // update() on.
+    void set_mesh(TerrainMesh mesh, double pixels) noexcept {
+        mesh_ = mesh;
+        mesh_pixels_ = pixels;
+    }
     [[nodiscard]] const TerrainStats& stats() const noexcept { return stats_; }
 
     // Choose the nodes to draw for these views and queue what is missing.
@@ -179,16 +220,16 @@ public:
     // is written.
     void update(std::span<const CullView> views, const sim::Vec3& lod_eye,
                 double pixels_per_tangent, std::uint32_t frame);
-    // Take finished nodes into `staging` (host-visible), at most
-    // `max_bytes`, and make them resident; true if there is anything to
-    // copy this frame.
-    bool prepare_upload(Buffer& staging, std::uint64_t max_bytes);
+    // Take finished nodes into `staging` (host-visible), at most `max_bytes`
+    // and for about `max_ms` of CPU time, and make them resident; the rest
+    // wait for later frames. True if there is anything to copy this frame.
+    bool prepare_upload(Buffer& staging, std::uint64_t max_bytes, double max_ms);
     // Record the copies prepare_upload() staged. The slot table's barriers
     // come from the render graph (the upload pass declares it); the height
     // and albedo layers, one per node, get their own here.
     void record_upload(VkCommandBuffer cmd);
-    // Draw the selected nodes, one instanced draw; positions relative to
-    // `ref_eye`.
+    // Draw the selected nodes, one instanced draw per mesh density, the
+    // finest first; positions relative to `ref_eye`.
     void draw(PassContext& ctx, VkPipelineLayout layout, const sim::Vec3& ref_eye) const;
     // Draw the backdrop: the ground around the theatre out to the horizon.
     void draw_backdrop(PassContext& ctx, VkPipelineLayout layout, const sim::Vec3& ref_eye,
@@ -196,7 +237,8 @@ public:
 
     [[nodiscard]] const terrain_lod::Ranges& ranges() const noexcept { return ranges_; }
 
-    // True when nothing is pending (tests and screenshots).
+    // True when nothing is pending, shadow caches included (tests and
+    // screenshots).
     [[nodiscard]] bool idle() const;
 
     struct NodeData;  // built by the workers (terrain_renderer.cpp)
@@ -212,8 +254,15 @@ private:
         std::uint64_t last_used = 0;
         bool detail = false;            // surface detail here: may refine to the finest level
         bool own_albedo = true;         // has an albedo layer (else an ancestor's, BC7 mode)
+        bool sharp = false;             // has a sharp_albedo_ layer
         std::uint64_t sun_version = 0;  // shadow cache made for this sun azimuth (0: none)
+        terrain_lod::NodeErrors errors{};
+        double top = 0.0;  // highest height, m above the ellipsoid
     };
+
+    // Shadow caches computed per frame, new and stale nodes together: bounds
+    // the compute pass's time.
+    static constexpr std::size_t kMaxShadowJobs = 32;
 
     void worker_main(std::uint32_t index);
     void build_backdrop(const terrain::Theatre& th, std::uint32_t root_level);
@@ -247,15 +296,16 @@ private:
         VkDeviceSize heights;
         VkDeviceSize texels;
         VkDeviceSize classes;
+        VkDeviceSize sharp;
     };
-    static constexpr VkDeviceSize kNoTexels = ~VkDeviceSize{0};  // Copy::texels: no albedo
+    static constexpr VkDeviceSize kNoTexels = ~VkDeviceSize{0};  // Copy::texels, sharp: none
     std::vector<Copy> copies_;                                   // staged by prepare_upload()
     Buffer* staging_ = nullptr;
     Image heights_;
-    Image albedo_;  // RGBA8, or BC7 when the theatre's imagery is (bc7_)
-    bool bc7_ = false;
-    Image horizon_;  // R8 horizon angle per node (kHorizonSize^2 per layer)
-    Image classes_;  // R8_UINT surface classes per node (kClassSize^2 per layer)
+    Image albedo_;        // RGBA8, or BC7 when the theatre's imagery is (bc7_)
+    Image sharp_albedo_;  // kSharpSize: the children's imagery, then albedo_'s mips
+    Image horizon_;       // R8 horizon angle per node (kHorizonSize^2 per layer)
+    Image classes_;       // R8_UINT surface classes per node (kClassSize^2 per layer)
     Image detail_albedo_;
     Image detail_normal_;
     Buffer detail_;  // gpu::TerrainDetail
@@ -269,7 +319,6 @@ private:
     sim::Vec3 sun_ecef_{0.0, 0.0, 1.0};
     double sun_east_ = 0.0, sun_north_ = 1.0;  // unit, at the theatre's middle
     std::uint64_t sun_version_ = 1;
-    bool sun_known_ = false;
     std::vector<ShadowJob> jobs_;
 
     // Backdrop ring (build_backdrop): its own vertices and indices.
@@ -280,7 +329,8 @@ private:
 
     std::map<terrain::TileKey, Node> nodes_;
     std::vector<std::uint32_t> free_slots_;
-    std::vector<terrain::TileKey> draw_list_;
+    // This frame's drawn nodes, near to far (squared distance from lod_eye_).
+    std::vector<std::pair<double, terrain::TileKey>> draw_list_;
     std::vector<std::pair<double, terrain::TileKey>> wanted_;
     sim::Vec3 lod_eye_{};  // the terrain origin of this frame's instance list
     std::uint64_t frame_ = 0;
@@ -296,10 +346,19 @@ private:
     std::vector<std::thread> workers_;
 
     std::uint32_t root_level_ = 0;
-    std::uint32_t index_count_ = 0;
+    std::array<terrain_lod::IndexRange, terrain_lod::kDensityCount> index_ranges_{};
+    // This frame's instances per density, in the list's order: finest first.
+    std::array<std::uint32_t, terrain_lod::kDensityCount> density_count_{};
+    std::vector<std::uint8_t> densities_;  // per draw_list_ entry
+    double mesh_pixels_ = 1.0;
+    float skirt_per_metre_ = 0.0F;
     std::uint32_t backdrop_index_count_ = 0;
     std::uint32_t instance_base_ = 0;  // first instance of this frame's list
     std::uint32_t in_flight_ = 0;      // worker queue (mutex_)
+    TerrainMesh mesh_ = TerrainMesh::Adaptive;
+    bool bc7_ = false;  // the theatre's imagery is compressed
+    bool sun_known_ = false;
+    bool shadows_deferred_ = false;  // a node is waiting for its turn (kMaxShadowJobs)
     bool ok_ = false;
     bool shadows_ = false;
     bool materials_ = false;

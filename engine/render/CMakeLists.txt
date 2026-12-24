@@ -2,12 +2,15 @@
 # placeholder cockpit, tonemapping, and the Dear ImGui debug UI on top.
 add_library(viper_render STATIC
   src/atmosphere.cpp
+  src/clouds.cpp
+  src/clouds_pass.cpp
   src/cockpit.cpp
   src/cockpit_pass.cpp
   src/context.cpp
   src/debug_ui.cpp
   src/display_pass.cpp
   src/exposure.cpp
+  src/eye_mask_pass.cpp
   src/gpu.cpp
   src/material_table.cpp
   src/model_pass.cpp
@@ -18,6 +21,10 @@ add_library(viper_render STATIC
   src/rml_pass.cpp
   src/screenshot.cpp
   src/stb.cpp
+  src/stress_content.cpp
+  src/stress_cull.cpp
+  src/stress_pass.cpp
+  src/stress_scene.cpp
   src/terrain_pass.cpp
   src/terrain_lod.cpp
   src/terrain_materials.cpp
@@ -40,12 +47,17 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   atmo_transmittance.comp
   backdrop.frag
   backdrop.vert
+  clouds_march.frag
+  clouds_march_target.frag
+  clouds_upsample.frag
   cockpit.frag
   cockpit.vert
   cockpit_velocity.frag
   display.frag
   display.vert
   exposure.comp
+  eye_mask.frag
+  eye_mask.vert
   fullscreen.vert
   hud.frag
   hud.vert
@@ -57,6 +69,9 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   rml.frag
   rml.vert
   sky.frag
+  stress.frag
+  stress.vert
+  stress_cull.comp
   terrain.frag
   terrain_horizon.comp
   terrain.vert

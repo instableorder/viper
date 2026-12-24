@@ -83,9 +83,10 @@ It needs the OpenXR loader at run time (Arch: `sudo pacman -S openxr`,
 Ubuntu: `libopenxr-loader1`, Windows: `openxr_loader.dll` next to
 `viper.exe`); building does not. The headset sets the frame rate; each eye
 is drawn at the runtime's recommended size times `--render-scale`, with 4x
-MSAA. Your head sits at the F-16's design eye when the app starts; keypad
-<kbd>5</kbd> recentres. Without a runtime or headset it says so and runs on
-the flat screen.
+MSAA. What the lenses never show is not shaded, if the runtime says where
+that is (`--no-eye-mask` turns this off, to compare). Your head sits at the
+F-16's design eye when the app starts; keypad <kbd>5</kbd> recentres. Without
+a runtime or headset it says so and runs on the flat screen.
 
 Flying (default keyboard bindings): arrows stick, <kbd>Z</kbd>/<kbd>X</kbd>
 rudder, <kbd>Page Up</kbd>/<kbd>Page Down</kbd> throttle (military at 77 %,

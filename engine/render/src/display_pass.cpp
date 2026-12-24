@@ -123,6 +123,7 @@ DisplayPass::~DisplayPass() {
 
 void DisplayPass::retire(Display& d) {
     ctx_.materials().remove_texture(d.slot);
+    ctx_.gpu().destroy_later(d.target);
     ctx_.gpu().destroy_later(d.image);
 }
 
@@ -163,9 +164,13 @@ void DisplayPass::extract(const Scene& scene, std::span<const CullView> /*cull*/
             desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
             d.image = ctx_.gpu().create_image(desc, std::format("display {}", p.name));
-            d.slot = d.image.image != VK_NULL_HANDLE ? ctx_.materials().add_texture(d.image.view)
-                                                     : MaterialTable::kNone;
+            if (d.image.image != VK_NULL_HANDLE) {
+                d.target = ctx_.gpu().create_view(d.image, VK_IMAGE_VIEW_TYPE_2D, 0, 1);
+            }
+            d.slot = d.target != VK_NULL_HANDLE ? ctx_.materials().add_texture(d.image.view)
+                                                : MaterialTable::kNone;
             if (d.slot == MaterialTable::kNone) {
+                ctx_.gpu().destroy_later(d.target);
                 ctx_.gpu().destroy(d.image);
                 VIPER_LOG_WARN("render", "display {}: no image", p.name);
                 continue;
@@ -213,7 +218,7 @@ void DisplayPass::prepare(PrepareContext& ctx) {
                 const VkExtent2D ext{d.image.extent.width, d.image.extent.height};
                 VkRenderingAttachmentInfo color{};
                 color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-                color.imageView = d.image.view;
+                color.imageView = d.target;
                 color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
                 color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
                 color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;

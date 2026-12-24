@@ -13,6 +13,8 @@ layout(set = 1, binding = 1, std430) buffer ExposureState {
     ExposureData state;
 };
 
+layout(set = 1, binding = 2) uniform sampler2DArray scene_depth;  // resolved
+
 layout(push_constant) uniform PushBlock {
     ExposurePush pc;
 };
@@ -29,6 +31,20 @@ const float SPEED = 1.5;  // 1/s, towards the metered value
 
 shared uint histogram[BINS];
 
+// Whether a texel the linear fetch at uv blends is under the hidden-area mask
+// (depth 1, the near plane; eye_mask.vert): black there, but not dark scenery.
+bool masked(vec2 uv) {
+    ivec2 size = textureSize(scene_depth, 0).xy;
+    ivec2 first = ivec2(floor(uv * vec2(size) - 0.5));
+    for (int k = 0; k < 4; ++k) {
+        ivec2 p = clamp(first + ivec2(k & 1, k >> 1), ivec2(0), size - 1);
+        if (texelFetch(scene_depth, ivec3(p, 0), 0).r >= 1.0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void main() {
     uint t = gl_LocalInvocationIndex;
     if (t < BINS) {
@@ -40,6 +56,9 @@ void main() {
     for (uint y = gl_LocalInvocationID.y; y < GRID.y; y += 16u) {
         for (uint x = gl_LocalInvocationID.x; x < GRID.x; x += 16u) {
             vec2 uv = (vec2(x, y) + 0.5) / vec2(GRID);
+            if (masked(uv)) {
+                continue;
+            }
             vec3 c = textureLod(scene, vec3(uv, 0.0), 0.0).rgb;
             float lum = dot(c, vec3(0.2126, 0.7152, 0.0722)) / pre;
             float l2 = log2(max(lum, 1e-9));
@@ -75,8 +94,10 @@ void main() {
     }
     float avg_log2 = weight > 0.0 ? sum / weight : 0.0;
     // Reflected-light meter: EV100 = log2(L * S / K), S = 100, K = 12.5.
-    float target = clamp(avg_log2 + log2(100.0 / 12.5), EV_MIN, EV_MAX);
     float ev = state.ev100;
+    // Nothing metered (all of it masked): the exposure stays.
+    float target =
+        weight > 0.0 ? clamp(avg_log2 + log2(100.0 / 12.5), EV_MIN, EV_MAX) : ev;
     if (pc.fixed_ev100 != 0.0) {
         ev = pc.fixed_ev100;
     } else if (state.initialised == 0.0) {
