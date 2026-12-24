@@ -92,7 +92,7 @@
 //     --stress-tree-distance M  trees beyond M metres are culled and shrink away over the
 //                          last fifth of it (default 5000; 0: no limit, the worst case)
 //     --stress-min-pixels P  buildings and roads smaller than P pixels on screen are
-//                          not drawn (0..50, default 2.5; 0: draw all)
+//                          not drawn (0..50, default 1; 0: draw all)
 //     --stress-verify      compare the GPU cull's counts with a CPU cull every frame; exit 8
 //                          if they differ (or were never compared)
 //   Clouds (visual-fidelity slice):
@@ -305,7 +305,7 @@ struct Options {
     // Stress scene.
     std::string stress;
     double stress_tree_distance = 5000.0;
-    double stress_min_pixels = 2.5;
+    double stress_min_pixels = 1.0;
     bool stress_verify = false;
     // Clouds.
     bool clouds = false;

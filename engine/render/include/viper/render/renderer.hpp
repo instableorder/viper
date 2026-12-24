@@ -127,7 +127,7 @@ struct RenderSettings {
     double stress_fade_fraction = 0.2;
     // Buildings and ribbons of the stress scene smaller than this on screen (pixels,
     // stress::Instance::size) are not drawn (0: draw all).
-    double stress_min_pixels = 2.5;
+    double stress_min_pixels = 1.0;
     // The cloud layer (Renderer::add_clouds): the march image's size relative to the scene
     // target (0.25..1; in a view with several cameras a resolution by angle,
     // clouds::march_extent_by_angle), the march steps (0: the quality's own), coverage (0 clear ..
