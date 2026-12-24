@@ -36,9 +36,9 @@
 #            tests/bench/README.md. Needs what bench-stress needs; more viper flags for the
 #            shadowed runs in VIPER_CHECK_SHADOW_ARGS (e.g. --stress-shadow-trees)
 #   bench-shadows-vr  the same off, frozen and live in the headset, 500 ft over the Strip
-#   bench-clouds-vr  the cloud layer in the headset, 13 runs of 900 frames: a broken sky in both
+#   bench-clouds-vr  the cloud layer in the headset, 14 runs of 900 frames: a broken sky in both
 #            qualities from every camera of clouds.cameras; the inside of a cloud; from below also
-#            a clear sky and the broken one over the stress scene with live shadows (left out
+#            no clouds, a clear sky and the broken one over the stress scene with live shadows (left out
 #            without the scene file). Needs the nevada bake; merges the rows into
 #            tests/bench/README.md
 #   all      build test lint models gpu (not vr, the bench steps, bake: they need you or a quiet machine)
@@ -488,6 +488,7 @@ step_bench-clouds-vr() {
     bench_names=(clouds-9000)
     bench_cameras_run clouds-vr-closed "$frames" "$rows" "${vr[@]}" "${target[@]}" --clouds-coverage 1 || rc=1
     bench_names=(clouds-2600)
+    bench_cameras_run clouds-vr-off "$frames" "$rows" "${vr[@]}" || rc=1
     bench_cameras_run clouds-vr-clear "$frames" "$rows" "${vr[@]}" "${target[@]}" --clouds-coverage 0 || rc=1
     if stress_prepare; then
         bench_cameras_run clouds-vr-city "$frames" "$rows" "${vr[@]}" "${target[@]}" --clouds-coverage 0.4 \

@@ -156,12 +156,12 @@ just above and well above the clouds, over the Strip), and its own step in the h
 tools/local/check.sh bench-clouds-vr    # nevada theatre; headset awake, on the desk
 ```
 
-Its 13 runs of 900 frames are: a broken sky (`--clouds-coverage 0.4`) in both qualities from all five
+Its 14 runs of 900 frames are: a broken sky (`--clouds-coverage 0.4`) in both qualities from all five
 cameras; in the target quality also a closed sky (1) at `clouds-9000`, which is there the inside of a
-cloud, and from below a clear sky (0) and the broken one over the stress scene with live shadows. That
-last run is left out if the scene file is missing. Read the two cloud passes, not the totals. The
-upsample leaves early where there is no cloud, so its full price is that of the closed run, where every
-ray meets some.
+cloud, and from below a clear sky (0) and the broken one over the stress scene with live shadows; and
+from below no clouds at all, the baseline for the totals. The run over the stress scene is left out if
+the scene file is missing. Read the two cloud passes, not the totals. The upsample leaves early where
+there is no cloud, so its full price is that of the closed run, where every ray meets some.
 
 Single settings can be run by hand, for example:
 
@@ -173,7 +173,7 @@ build/linux-clang/apps/viper --theatre ~/.cache/viper/out/nevada --clouds --clou
 
 A clouds row's **Mode** says the quality, march scale, the most samples a ray may take, coverage, the
 step offset if it is not `world`, and the size marched
-(`flat, clouds target (scale 0.5, at most 128 samples, coverage 0.4, offset off, march 614x488)`), so
+(`flat, clouds target (scale 0.5, at most 256 samples, coverage 0.4, offset off, march 614x488)`), so
 each setting is its own line and none replaces the baseline. Rows that say `24 steps` (up to 1b1eda02b3)
 are of a march that split every ray into that many steps, with darker clouds: compare their times, not
 their step counts, with later rows. A row has the settings in use when the run
