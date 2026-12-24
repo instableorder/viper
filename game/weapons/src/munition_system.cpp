@@ -240,7 +240,9 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
     // stream, so it is deterministic and snapshot-safe. W09 P2 drew it at
     // midcourse entry instead; the draw is the same, only its place in the
     // stream moved.
-    if (def.guidance.kind == GuidanceKind::MidcourseThenProNav) {
+    if (def.guidance.kind == GuidanceKind::MidcourseThenProNav ||
+        (def.guidance.kind == GuidanceKind::FixedPoint &&
+         def.seeker.kind == SeekerKind::AntiRadiation)) {
         ecs.get<MunitionGuidance>(e).drift_direction = draw_unit_direction(b.rng);
     }
 

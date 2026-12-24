@@ -49,6 +49,23 @@ lengths `m`/`km`/`ft`/`nm` (bare numbers are metres), speeds `m/s` or `kt`
     shoot <weapon> at edge <frac> from shooter at target
                               fire when t seconds have passed, or when the
                               shooter-target range falls to frac * r_max
+    designate at t=<s> shooter target <track|illuminate|off>
+                              scripted shooter designation (W13 P2): writes
+                              world::Emitter / world::Designation directly
+                              on the shooter (TrackRadar, power 1) before the step that processes t, so that step sees it; the
+                              designation's point_ecef follows the most
+                              recently declared target while active.
+                              `illuminate` is what a semi-active seeker
+                              needs; `track` feeds midcourse support.
+                              Combining `designate` with a jet radar shot is
+                              rejected: the real radar overwrites the
+                              scripted designation
+    emitter at t=<s> target <on|off>
+                              scripted target-side radar emitter (W13 P2):
+                              a TrackRadar (power 1, beam 0.5 rad) on the
+                              most recently declared target, on or off from
+                              the step processing t. What an anti-radiation
+                              seeker homes on
     expect hit|miss [reason <a>|<b>|...] [margin miss<op><N>[,...]]
                               one per shot, pairing in order; <op> is >, >=, <
                               or <=

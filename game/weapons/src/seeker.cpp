@@ -46,6 +46,18 @@ struct Candidate {
     world::Signature sig{};
 };
 
+// An emitter the seeker may home on or be illuminated by, snapshotted with
+// the candidates: entities having Emitter + Kinematics (Designation default
+// when absent). Semi-active seekers read the Designation for illumination;
+// anti-radiation seekers read the Emitter itself.
+struct EmitterSource {
+    sim::Entity entity{};
+    sim::SimId id{};
+    world::Kinematics kin{};
+    world::Emitter emitter{};
+    world::Designation designation{};
+};
+
 // The candidate-list filter shared by the Memory re-acquisition scan and the
 // main candidate pass (review m4, one definition so the two cannot drift):
 // not the munition itself (it sits at the munition's own position, range 0,
@@ -206,7 +218,8 @@ double radar_threshold(const sensors::RadarParams& radar) noexcept {
 
 Evaluation evaluate_radar(const Candidate& c, const world::Kinematics& sensor,
                           const sim::Vec3& head, const sim::Vec3& body, double beam,
-                          const Seeker& seeker, const world::Environment& env, bool want_cause) {
+                          const Seeker& seeker, const world::Environment& env, bool want_cause,
+                          const std::vector<EmitterSource>* illuminators = nullptr) {
     Evaluation ev{};
     ev.threshold = radar_threshold(seeker.radar);
     const sim::Vec3 rel = c.kin.ecef - sensor.ecef;
@@ -229,7 +242,26 @@ Evaluation evaluate_radar(const Candidate& c, const world::Kinematics& sensor,
         world::blend(c.sig.rcs, world::aspect_weights(look.direction, c.kin.attitude));
     const double r2 = range * range;
     ev.signal = rcs / (r2 * r2);
-    const bool in_range = range <= sensors::radar_range(seeker.radar, rcs);
+    // The range test is the only gate the semi-active seeker replaces:
+    // with illuminators supplied, detectable means some illuminator
+    // designates this candidate and the bistatic geometry closes; else the
+    // monostatic radar_range of the aspect rcs. All other gates are shared.
+    bool in_range = range <= sensors::radar_range(seeker.radar, rcs);
+    if (illuminators != nullptr) {
+        in_range = false;
+        for (const EmitterSource& illum : *illuminators) {
+            if (illum.emitter.on &&
+                (illum.emitter.kind == world::emitter::kSearchRadar ||
+                 illum.emitter.kind == world::emitter::kTrackRadar) &&
+                illum.designation.kind == world::designation::kIlluminate &&
+                illum.designation.target == c.id &&
+                sensors::bistatic_seen(env, seeker.radar, illum.kin.ecef, illum.emitter.power, rcs,
+                                       c.kin.ecef, sensor.ecef)) {
+                in_range = true;
+                break;
+            }
+        }
+    }
     const auto notched = [&]() {
         return sensors::in_notch(env, seeker.radar, sensor, c.kin, look);
     };
@@ -535,6 +567,58 @@ bool dwell_held(MunitionSeeker& sk, sim::SimId id, double lock_time, sim::Tick n
     return true;
 }
 
+// Anti-radiation detectability (W13): an emitter on, of a radar kind, whose
+// signal at the receiver beats 1 / reference_range^2 (power normalised to 1,
+// as avionics kEmitterPower), with line of sight and the candidate in the
+// head's beam and gimbal. Passive: no range. Pure, from the snapshot.
+struct ArEvaluation {
+    bool ok = false;
+    std::uint8_t result = gate::kSignal;  // kOk when ok; else the loss cause class
+    sim::Vec3 dir{};
+    double signal = 0.0;
+};
+
+ArEvaluation evaluate_emitter(const EmitterSource& em, const world::Kinematics& sensor,
+                              const sim::Vec3& head, const sim::Vec3& body, double beam,
+                              const Seeker& seeker, const world::Environment& env) {
+    ArEvaluation ev{};
+    if (!em.emitter.on || (em.emitter.kind != world::emitter::kSearchRadar &&
+                           em.emitter.kind != world::emitter::kTrackRadar)) {
+        return ev;  // quiet / non-radar: kSignal
+    }
+    const sim::Vec3 rel = em.kin.ecef - sensor.ecef;
+    const double range = sim::norm(rel);
+    if (!(range > kMinRange)) {
+        return ev;
+    }
+    ev.dir = rel * (1.0 / range);
+    double ccos = sim::dot(head, ev.dir);
+    ccos = ccos < -1.0 ? -1.0 : (ccos > 1.0 ? 1.0 : ccos);
+    if (core::dm::acos(ccos) > beam) {
+        ev.result = gate::kFov;
+        return ev;
+    }
+    if (sim::norm(body) > kMinLos) {
+        const sensors::Look look = sensors::look(sensor, body, em.kin);
+        if (look.off_boresight > seeker.gimbal_limit ||
+            (seeker.radar.gimbal_limit > 0.0 && look.off_boresight > seeker.radar.gimbal_limit)) {
+            ev.result = gate::kFov;
+            return ev;
+        }
+    }
+    if (!env.line_of_sight(sensor.ecef, em.kin.ecef)) {
+        ev.result = gate::kMasked;
+        return ev;
+    }
+    ev.signal = sensors::emitter_signal(em.emitter, em.kin, sensor.ecef);
+    const double ref = seeker.radar.reference_range;
+    ev.ok = ref > 0.0 && ev.signal > 1.0 / (ref * ref);
+    if (ev.ok) {
+        ev.result = gate::kOk;
+    }
+    return ev;
+}
+
 // The Memory update (plan step 6, W10b P3), with `head` the resolved axis
 // (the held one, like Track) and `body`/`body_norm` for the gimbal clamp.
 // Returns false when the seeker re-acquired and the update should fall
@@ -599,13 +683,16 @@ bool dwell_held(MunitionSeeker& sk, sim::SimId id, double lock_time, sim::Tick n
 //   and closing stay as they were (held for guidance and telemetry).
 bool update_memory(const sim::World& world, const world::Environment& env, sim::Entity e,
                    const MunitionBody& b, MunitionSeeker& sk, const WeaponDefinition& def,
-                   const std::vector<Candidate>& candidates, sim::Tick now, double dt,
+                   const std::vector<Candidate>& candidates,
+                   const std::vector<EmitterSource>& emitters, sim::Tick now, double dt,
                    const sim::Vec3& head, const sim::Vec3& body, double body_norm) {
     const world::Kinematics sensor = sensor_kinematics(b);
     const sim::Ecs& ecs = world.ecs();
     const sim::Entity launcher = b.launcher.valid() ? ecs.find(b.launcher) : sim::Entity{};
     const std::uint8_t mask = def.seeker.target_categories;
     const bool radar = def.seeker.kind == SeekerKind::RadarActive;
+    const bool semi_active = def.seeker.kind == SeekerKind::RadarSemiActive;
+    const bool anti_radiation = def.seeker.kind == SeekerKind::AntiRadiation;
     const Candidate* held = nullptr;
     for (const Candidate& c : candidates) {
         if (!is_candidate(c, e, launcher, mask)) {
@@ -621,6 +708,32 @@ bool update_memory(const sim::World& world, const world::Environment& env, sim::
     // The gate opens at reacquire_time and closes at the Memory expiry
     // (review m1): the re-acquisition window is the Memory itself, not the
     // half-open ray the lower bound alone would give.
+    // Anti-radiation Memory never expires (guidance drifts on the last
+    // aim point until run_time): only re-acquisition of the held emitter
+    // leaves it. Hold the axis on the last known direction instead of
+    // coasting at the last rate — Memory is unbounded, so a coast would
+    // drift out of the re-acquisition beam and the emitter could never
+    // be re-acquired (the emitter is a fixed source).
+    if (anti_radiation) {
+        if (elapsed >= ticks_for(def.seeker.reacquire_time)) {
+            for (const EmitterSource& em : emitters) {
+                if (em.id == sk.target) {
+                    if (evaluate_emitter(em, sensor, head, body, def.seeker.field_of_view,
+                                         def.seeker, env)
+                            .ok) {
+                        sk.state = seeker_state::kTrack;
+                        sk.state_since_tick = static_cast<std::uint32_t>(now);
+                        sk.loss_cause = loss_cause::kNone;
+                        return false;  // fall through to the Track path
+                    }
+                    break;
+                }
+            }
+        }
+        sk.axis = head;
+        sk.los = head;
+        return true;
+    }
     // The coast is the prediction: rotating `head` by the constant last
     // los_rate for this update gives the axis the track is expected on now.
     // A radar re-acquisition is gated on angular separation from that
@@ -642,14 +755,15 @@ bool update_memory(const sim::World& world, const world::Environment& env, sim::
     }
     if (held != nullptr && elapsed >= ticks_for(def.seeker.reacquire_time) &&
         elapsed <= ticks_for(def.seeker.memory_time)) {
-        // The radar seeker re-acquires on its own detectability (W13), not the
-        // IR signal.
+        // The radar seekers re-acquire on their own detectability (W13), not
+        // the IR signal; semi-active re-acquires only under illumination.
         const Evaluation ev =
-            radar
-                ? evaluate_radar(*held, sensor, coasted, body, def.seeker.field_of_view, def.seeker,
-                                 env, /*want_cause=*/false)
-                : evaluate_candidate(*held, sensor, head, track_fov(def.seeker), def.seeker.ir, env,
-                                     /*want_cause=*/false);
+            radar         ? evaluate_radar(*held, sensor, coasted, body, def.seeker.field_of_view,
+                                           def.seeker, env, /*want_cause=*/false)
+            : semi_active ? evaluate_radar(*held, sensor, coasted, body, def.seeker.field_of_view,
+                                           def.seeker, env, /*want_cause=*/false, &emitters)
+                          : evaluate_candidate(*held, sensor, head, track_fov(def.seeker),
+                                               def.seeker.ir, env, /*want_cause=*/false);
         if (ev.result == gate::kOk) {
             sk.state = seeker_state::kTrack;
             sk.state_since_tick = static_cast<std::uint32_t>(now);
@@ -658,7 +772,11 @@ bool update_memory(const sim::World& world, const world::Environment& env, sim::
         }
     }
     if (elapsed >= ticks_for(def.seeker.memory_time)) {
-        if (radar) {
+        if (semi_active) {
+            // Preserve the entry cause: illumination loss entered Memory
+            // with kSupportLost; other losses keep their own cause.
+            lose(sk, sk.loss_cause, now);
+        } else if (radar) {
             resume_search(sk, sk.loss_cause, now);  // around the prediction (W13)
         } else {
             lose(sk, sk.loss_cause, now);  // the cause the Memory entry recorded
@@ -801,6 +919,30 @@ constexpr double kMultipathHalfPeriod = 1.0;  // s
     return axis;
 }
 
+// Shared Search head: hold on the last axis while a candidate dwells,
+// otherwise sweep about `centre`, gimbal-clamped when a body axis exists.
+// The three radar seekers' Search blocks differ in their candidate
+// evaluators and Track writes, not in this head or the scan expiry below.
+sim::Vec3 search_head(const world::Environment& env, const sim::Vec3& origin,
+                      const sim::Vec3& centre, const Seeker& seeker, const MunitionSeeker& sk,
+                      const sim::Vec3& body, double body_norm, sim::Tick now) {
+    if (sk.dwell_target.valid()) {
+        return sk.axis;
+    }
+    const sim::Vec3 sweep =
+        sweep_axis(env, origin, centre, seeker.search_half_angle, seeker.search_time,
+                   seeker.field_of_view, now, sk.state_since_tick);
+    return body_norm > kMinLos ? clamp_gimbal(sweep, body, seeker.gimbal_limit) : sweep;
+}
+
+// Whether a Search scan of search_time has elapsed without a detection
+// (search_time 0 is unlimited).
+bool search_scan_expired(const Seeker& seeker, const MunitionSeeker& sk, sim::Tick now) {
+    const std::uint64_t scan = ticks_for(seeker.search_time);
+    const std::uint64_t since = static_cast<std::uint64_t>(sk.state_since_tick);
+    return scan > 0 && now > since && now - since >= scan;
+}
+
 // One active-radar munition's update (W13 "Active seeker"), after the Memory
 // block of step_one: the same states, the radar's signal model. States:
 //
@@ -932,16 +1074,7 @@ void step_radar(const sim::World& world, const world::Environment& env, sim::Ent
     // beam stops on a detection, so a lock_time longer than the beam's
     // crossing time can still lock, and a different candidate becoming
     // strongest cannot jump the sweep away from the dwell.
-    sim::Vec3 head;
-    if (sk.dwell_target.valid()) {
-        head = sk.axis;
-    } else {
-        const sim::Vec3 sweep = sweep_axis(env, sensor.ecef, centre,
-                                           seeker.search_half_angle,
-                                           seeker.search_time, seeker.field_of_view,
-                                           now, sk.state_since_tick);
-        head = body_norm > kMinLos ? clamp_gimbal(sweep, body, seeker.gimbal_limit) : sweep;
-    }
+    const sim::Vec3 head = search_head(env, sensor.ecef, centre, seeker, sk, body, body_norm, now);
     bool found = false;
     std::size_t best = 0;
     Evaluation best_ev{};
@@ -973,11 +1106,233 @@ void step_radar(const sim::World& world, const world::Environment& env, sim::Ent
     if (!found) {
         sk.dwell_target = {};  // the streak breaks
         sk.dwell_since_tick = 0;
-        const std::uint64_t scan = ticks_for(seeker.search_time);
-        const std::uint64_t since = static_cast<std::uint64_t>(sk.state_since_tick);
-        const std::uint64_t elapsed = now > since ? now - since : 0;
-        if (scan > 0 && elapsed >= scan) {
+        if (search_scan_expired(seeker, sk, now)) {
             lose(sk, sk.loss_cause == loss_cause::kNone ? loss_cause::kRange : sk.loss_cause, now);
+        }
+    }
+}
+
+// Semi-active seeker (W13): the active radar's states, activation gate and
+// sweep, with detectability replaced by illumination (evaluate_radar with
+// the emitter snapshot). No own range: Track writes range 0, closing -1.
+// Illumination loss enters Memory with kSupportLost.
+void step_semi_active(const sim::World& world, const world::Environment& env, sim::Entity e,
+                      MunitionBody& b, MunitionSeeker& sk, const WeaponDefinition& def,
+                      const std::vector<Candidate>& candidates,
+                      const std::vector<EmitterSource>& emitters, sim::Tick now, double dt,
+                      const sim::Vec3& held_head, const sim::Vec3& body, double body_norm) {
+    const sim::Ecs& ecs = world.ecs();
+    const Seeker& seeker = def.seeker;
+    const world::Kinematics sensor = sensor_kinematics(b);
+    const sim::Entity launcher = b.launcher.valid() ? ecs.find(b.launcher) : sim::Entity{};
+    const std::uint8_t mask = seeker.target_categories;
+    const double threshold = radar_threshold(seeker.radar);
+    if (sk.state == seeker_state::kTrack) {
+        const Candidate* held = nullptr;
+        for (const Candidate& c : candidates) {
+            if (is_candidate(c, e, launcher, mask) && c.id == sk.target) {
+                held = &c;
+                break;
+            }
+        }
+        Evaluation ev{};
+        if (held != nullptr) {
+            ev = evaluate_radar(*held, sensor, held_head, body, seeker.field_of_view, seeker, env,
+                                /*want_cause=*/false, &emitters);
+        }
+        if (held == nullptr || ev.result != gate::kOk) {
+            std::uint8_t cause = loss_cause::kSupportLost;
+            if (held != nullptr) {
+                const Evaluation why = evaluate_radar(*held, sensor, held_head, body,
+                                                      seeker.field_of_view, seeker, env,
+                                                      /*want_cause=*/true, &emitters);
+                if (why.result == gate::kMasked) {
+                    cause = loss_cause::kMasked;
+                } else if (why.result == gate::kFov) {
+                    cause = loss_cause::kFov;
+                } else if (why.result == gate::kNotch) {
+                    cause = loss_cause::kNotch;
+                }  // kRange here is the illumination gate: kSupportLost
+            }
+            if (ticks_for(seeker.memory_time) == 0) {
+                lose(sk, cause, now);
+            } else {
+                enter_memory(sk, cause, now);
+            }
+            return;
+        }
+        write_track(def, b, sk, held_head, ev.dir, body, body_norm, dt, 0.0, -1.0, ev.signal,
+                    ev.threshold);
+        return;
+    }
+    const Support support = read_support(ecs, e, b, now);
+    if (sk.loss_cause == loss_cause::kNone && !radar_active(support, def, b)) {
+        hold_search(sk, held_head, threshold);
+        sk.state_since_tick = static_cast<std::uint32_t>(now);
+        sk.dwell_target = {};
+        sk.dwell_since_tick = 0;
+        return;
+    }
+    sim::Vec3 centre = held_head;
+    if (support.has_aim) {
+        const sim::Vec3 to_aim = support.aim - sensor.ecef;
+        const double n = sim::norm(to_aim);
+        if (n > kMinRange) {
+            centre = to_aim * (1.0 / n);
+        }
+    }
+    const sim::Vec3 head = search_head(env, sensor.ecef, centre, seeker, sk, body, body_norm, now);
+    bool found = false;
+    std::size_t best = 0;
+    Evaluation best_ev{};
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        const Candidate& c = candidates[i];
+        if (!is_candidate(c, e, launcher, mask)) {
+            continue;
+        }
+        const Evaluation ev = evaluate_radar(c, sensor, head, body, seeker.field_of_view, seeker,
+                                             env, /*want_cause=*/false, &emitters);
+        if (ev.result == gate::kOk && (!found || ev.signal > best_ev.signal)) {
+            found = true;
+            best = i;
+            best_ev = ev;
+        }
+    }
+    if (found && dwell_held(sk, candidates[best].id, seeker.lock_time, now)) {
+        sk.target = candidates[best].id;
+        write_track(def, b, sk, head, best_ev.dir, body, body_norm, dt, 0.0, -1.0, best_ev.signal,
+                    best_ev.threshold);
+        return;
+    }
+    hold_search(sk, head, threshold);
+    if (!found) {
+        sk.dwell_target = {};
+        sk.dwell_since_tick = 0;
+        if (search_scan_expired(seeker, sk, now)) {
+            lose(sk, sk.loss_cause == loss_cause::kNone ? loss_cause::kRange : sk.loss_cause, now);
+        }
+    }
+}
+
+// Anti-radiation seeker (W13): candidates are the emitter snapshot. Track
+// writes the last measured emitter position into MunitionGuidance::aim_point;
+// an emitter going quiet enters Memory with kSignal. Passive range 0.
+void step_anti_radiation(sim::World& world, const world::Environment& env, sim::Entity e,
+                         MunitionBody& b, MunitionSeeker& sk, const WeaponDefinition& def,
+                         const std::vector<EmitterSource>& emitters, sim::Tick now, double dt,
+                         const sim::Vec3& held_head, const sim::Vec3& body, double body_norm) {
+    sim::Ecs& ecs = world.ecs();  // non-const: Track writes MunitionGuidance::aim_point
+    const Seeker& seeker = def.seeker;
+    const world::Kinematics sensor = sensor_kinematics(b);
+    const double ref = seeker.radar.reference_range;
+    const double threshold = ref > 0.0 ? 1.0 / (ref * ref) : 0.0;
+    const auto write_aim = [&](const EmitterSource& em) {
+        if (ecs.has<MunitionGuidance>(e)) {
+            ecs.get<MunitionGuidance>(e).aim_point = em.kin.ecef;
+        }
+    };
+    const sim::Entity launcher = b.launcher.valid() ? ecs.find(b.launcher) : sim::Entity{};
+    const auto is_ar_candidate = [&](const EmitterSource& em) {
+        return em.entity != e && (launcher.is_null() || em.entity != launcher);
+    };
+    if (sk.state == seeker_state::kTrack) {
+        // Prefer the intended emitter while it is above threshold, as in
+        // Search: switch to it if it is detectable now.
+        const EmitterSource* held = nullptr;
+        if (sk.intended.valid() && sk.intended != sk.target) {
+            for (const EmitterSource& em : emitters) {
+                if (is_ar_candidate(em) && em.id == sk.intended) {
+                    held = &em;
+                    break;
+                }
+            }
+        }
+        if (held == nullptr ||
+            !evaluate_emitter(*held, sensor, held_head, body, seeker.field_of_view, seeker, env)
+                 .ok) {
+            held = nullptr;
+            for (const EmitterSource& em : emitters) {
+                if (is_ar_candidate(em) && em.id == sk.target) {
+                    held = &em;
+                    break;
+                }
+            }
+        }
+        const ArEvaluation ev = held != nullptr
+                                    ? evaluate_emitter(*held, sensor, held_head, body,
+                                                       seeker.field_of_view, seeker, env)
+                                    : ArEvaluation{};
+        if (held == nullptr || !ev.ok) {
+            std::uint8_t cause = loss_cause::kSignal;
+            if (held != nullptr) {
+                if (ev.result == gate::kMasked) {
+                    cause = loss_cause::kMasked;
+                } else if (ev.result == gate::kFov) {
+                    cause = loss_cause::kFov;
+                }
+            }
+            if (ticks_for(seeker.memory_time) == 0) {
+                lose(sk, cause, now);
+            } else {
+                enter_memory(sk, cause, now);
+            }
+            return;
+        }
+        sk.target = held->id;
+        write_track(def, b, sk, held_head, ev.dir, body, body_norm, dt, 0.0, -1.0, ev.signal,
+                    threshold);
+        write_aim(*held);
+        return;
+    }
+    // Search: sweep about the aim point (if any) or the body axis.
+    const Support support = read_support(ecs, e, b, now);
+    sim::Vec3 centre = held_head;
+    if (support.has_aim) {
+        const sim::Vec3 to_aim = support.aim - sensor.ecef;
+        const double n = sim::norm(to_aim);
+        if (n > kMinRange) {
+            centre = to_aim * (1.0 / n);
+        }
+    }
+    const sim::Vec3 head = search_head(env, sensor.ecef, centre, seeker, sk, body, body_norm, now);
+    // Prefer the intended emitter while above threshold; else the strongest.
+    bool found = false;
+    std::size_t best = 0;
+    ArEvaluation best_ev{};
+    for (std::size_t i = 0; i < emitters.size(); ++i) {
+        if (!is_ar_candidate(emitters[i])) {
+            continue;
+        }
+        const ArEvaluation ev =
+            evaluate_emitter(emitters[i], sensor, head, body, seeker.field_of_view, seeker, env);
+        if (!ev.ok) {
+            continue;
+        }
+        if (sk.intended.valid() && emitters[i].id == sk.intended) {
+            found = true;
+            best = i;
+            best_ev = ev;
+            break;
+        }
+        if (!found || ev.signal > best_ev.signal) {
+            found = true;
+            best = i;
+            best_ev = ev;
+        }
+    }
+    if (found && dwell_held(sk, emitters[best].id, seeker.lock_time, now)) {
+        sk.target = emitters[best].id;
+        write_track(def, b, sk, head, best_ev.dir, body, body_norm, dt, 0.0, -1.0, best_ev.signal,
+                    threshold);
+        write_aim(emitters[best]);
+        return;
+    }
+    hold_search(sk, head, threshold);
+    if (!found) {
+        sk.dwell_target = {};
+        sk.dwell_since_tick = 0;
+        if (search_scan_expired(seeker, sk, now)) {
+            lose(sk, loss_cause::kRange, now);
         }
     }
 }
@@ -985,9 +1340,10 @@ void step_radar(const sim::World& world, const world::Environment& env, sim::Ent
 // One munition's seeker update: the plan's seven steps. `candidates` is the
 // step's snapshot of every entity with Signature and Kinematics, in the ECS's
 // deterministic storage order.
-void step_one(const sim::World& world, const world::Environment& env, sim::Entity e,
-              MunitionBody& b, MunitionSeeker& sk, const WeaponDefinition& def,
-              const std::vector<Candidate>& candidates, sim::Tick now, double dt) {
+void step_one(sim::World& world, const world::Environment& env, sim::Entity e, MunitionBody& b,
+              MunitionSeeker& sk, const WeaponDefinition& def,
+              const std::vector<Candidate>& candidates, const std::vector<EmitterSource>& emitters,
+              sim::Tick now, double dt) {
     const sim::Ecs& ecs = world.ecs();
     // Plan step 7 (W10b P3): the head is spent after run_time seconds of
     // flight — Off, terminal, however it got there (Search, Track or Memory).
@@ -1081,14 +1437,24 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     // re-acquisition leaves the state in Track and falls through to the
     // ordinary Track path below; expiry and hold finish the update here.
     if (sk.state == seeker_state::kMemory &&
-        update_memory(world, env, e, b, sk, def, candidates, now, dt, head, body, body_norm)) {
+        update_memory(world, env, e, b, sk, def, candidates, emitters, now, dt, head, body,
+                      body_norm)) {
         return;
     }
 
-    // The active radar seeker (W13) has its own candidate pass, signal model
-    // and track measurements; the Memory block above is shared.
+    // The radar seekers (W13) have their own candidate passes and signal
+    // models; the Memory block above is shared.
     if (def.seeker.kind == SeekerKind::RadarActive) {
         step_radar(world, env, e, b, sk, def, candidates, now, dt, head, body, body_norm);
+        return;
+    }
+    if (def.seeker.kind == SeekerKind::RadarSemiActive) {
+        step_semi_active(world, env, e, b, sk, def, candidates, emitters, now, dt, head, body,
+                         body_norm);
+        return;
+    }
+    if (def.seeker.kind == SeekerKind::AntiRadiation) {
+        step_anti_radiation(world, env, e, b, sk, def, emitters, now, dt, head, body, body_norm);
         return;
     }
 
@@ -1295,12 +1661,14 @@ void SeekerSystem::step(sim::World& world) {
         }
         // Throws for a type the library lacks (see the class comment).
         const WeaponDefinition& def = library_[b.type];
-        // The infrared (W10) and the active radar (W13) seekers are
-        // implemented; the other kinds are W13's later parts (semi-active,
-        // anti-radiation) and W16's. A definition with SeekerKind::None keeps
-        // its MunitionSeeker for the test-side truth seeker, which is gated
-        // the same way.
-        if (def.seeker.kind != SeekerKind::Infrared && def.seeker.kind != SeekerKind::RadarActive) {
+        // The infrared (W10), active, semi-active and anti-radiation (W13)
+        // seekers are implemented; Laser / ImagingInfrared are W16 and
+        // keep skipping here (no load-and-never-guide). A definition with
+        // SeekerKind::None keeps its MunitionSeeker for the test-side truth
+        // seeker, which is gated the same way.
+        if (def.seeker.kind != SeekerKind::Infrared && def.seeker.kind != SeekerKind::RadarActive &&
+            def.seeker.kind != SeekerKind::RadarSemiActive &&
+            def.seeker.kind != SeekerKind::AntiRadiation) {
             return;
         }
         // Off is terminal (a loss for good, or a spent head — W10b P3):
@@ -1330,9 +1698,25 @@ void SeekerSystem::step(sim::World& world) {
             candidates.push_back(Candidate{es[i], ecs.sim_id(es[i]), kins[i], sigs[i]});
         }
     });
+    // Parallel emitter snapshot (W13): Emitter + Kinematics, Designation
+    // defaulted when absent. Taken before any round is processed, like the
+    // candidates, so per-round processing reads no live ECS state.
+    std::vector<EmitterSource> emitters;
+    ecs.each<world::Emitter, world::Kinematics>(
+        [&](sim::Entity e, world::Emitter& em, world::Kinematics& kin) {
+            EmitterSource src;
+            src.entity = e;
+            src.id = ecs.sim_id(e);
+            src.kin = kin;
+            src.emitter = em;
+            if (ecs.has<world::Designation>(e)) {
+                src.designation = ecs.get<world::Designation>(e);
+            }
+            emitters.push_back(src);
+        });
 
     for (const Round& r : rounds) {
-        step_one(world, env_, r.entity, *r.body, *r.seeker, *r.def, candidates, now, dt);
+        step_one(world, env_, r.entity, *r.body, *r.seeker, *r.def, candidates, emitters, now, dt);
     }
 }
 

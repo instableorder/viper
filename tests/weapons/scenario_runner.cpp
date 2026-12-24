@@ -436,6 +436,19 @@ struct ExpectSpec {
     std::vector<MarginSpec> margins;
 };
 
+// Scripted emitter / designation (W13 P2): written directly on a named
+// entity before the world.step() that processes the directive's tick, so
+// that same step sees it. A designation keeps point_ecef following its
+// target while active.
+struct Directive {
+    int line = 0;
+    bool is_designate = false;  // else an emitter on/off
+    double t_s = 0.0;
+    std::size_t target = 0;  // the most recently declared target
+    // Designate: 1 = track, 2 = illuminate, 0 = off. Emitter: 1 = on, 0 = off.
+    std::uint8_t value = 0;
+};
+
 struct Scenario {
     std::filesystem::path path;
     std::uint64_t seed = 1;
@@ -450,6 +463,7 @@ struct Scenario {
     std::vector<TargetSpec> targets;
     std::vector<ShotSpec> shots;
     std::vector<ExpectSpec> expects;
+    std::vector<Directive> directives;
 };
 
 // A parse failure: the message names the scenario line.
@@ -1178,6 +1192,56 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                     sc.expects.push_back(e);
                 }
             }
+        } else if (head == "designate" || head == "emitter") {
+            // designate at t=<s> shooter target <track|illuminate|off>
+            // emitter   at t=<s> target <on|off>
+            const bool designate = head == "designate";
+            if (sc.targets.empty()) {
+                err.message = std::string(head) + " before any target";
+                ok = false;
+            } else if (tok.size() != (designate ? 6u : 5u) || tok[1] != "at" ||
+                       !tok[2].starts_with("t=") ||
+                       (designate ? tok[3] != "shooter" : tok[3] != "target") ||
+                       (designate && tok[4] != "target")) {
+                err.message = designate ? "designate at t=<s> shooter target <track|illuminate|off>"
+                                        : "emitter at t=<s> target <on|off>";
+                ok = false;
+            } else {
+                Directive d;
+                d.line = no;
+                d.is_designate = designate;
+                d.target = sc.targets.size() - 1;
+                double t = 0.0;
+                ok = parse_double(tok[2].substr(2), t) && t >= 0.0;
+                if (!ok) {
+                    err.message = std::string(head) + ": bad time \"" + std::string(tok[2]) + "\"";
+                } else {
+                    d.t_s = t;
+                    const std::string_view word = designate ? tok[5] : tok[4];
+                    if (designate) {
+                        if (word == "track") {
+                            d.value = wd::designation::kTrack;
+                        } else if (word == "illuminate") {
+                            d.value = wd::designation::kIlluminate;
+                        } else if (word == "off") {
+                            d.value = wd::designation::kNone;
+                        } else {
+                            err.message = "designate: track, illuminate or off";
+                            ok = false;
+                        }
+                    } else if (word == "on") {
+                        d.value = 1;
+                    } else if (word == "off") {
+                        d.value = 0;
+                    } else {
+                        err.message = "emitter: on or off";
+                        ok = false;
+                    }
+                }
+                if (ok) {
+                    sc.directives.push_back(d);
+                }
+            }
         } else {
             err.message = "unknown statement \"" + std::string(head) + "\"";
             ok = false;
@@ -1558,6 +1622,16 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
     }
     // Only a jet carries the FCR (a drone shooter has no radar to drive).
     const bool need_radar = any_radar_shot && sc.shooter.kind == ShooterKind::Jet;
+    // A scripted designation writes the shooter's Emitter/Designation
+    // directly; the real radar's write_lock writes the same components and
+    // would overwrite a scripted illuminate. Reject the combination rather
+    // than silently losing the script.
+    if (need_radar && std::any_of(sc.directives.begin(), sc.directives.end(),
+                                  [](const Directive& d) { return d.is_designate; })) {
+        throw SetupError{
+            "designate directives conflict with a jet radar shot: the real "
+            "radar overwrites the scripted designation"};
+    }
 
     // The jet's radar, when a shot needs it: created after the world and the
     // vehicles roster (it reads the targets from the roster) and declared
@@ -1631,6 +1705,55 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         }
     };
 
+    // Scripted emitter / designation directives (W13 P2): applied before
+    // world.step() when due, so the step processing that tick sees them.
+    // An active designation's point_ecef follows its target every tick
+    // until turned off.
+    std::vector<sim::Tick> directive_ticks(sc.directives.size(), 0);
+    for (std::size_t i = 0; i < sc.directives.size(); ++i) {
+        directive_ticks[i] = static_cast<sim::Tick>(
+            std::llround(sc.directives[i].t_s * static_cast<double>(sim::kBaseRateHz)));
+    }
+    std::vector<bool> directive_applied(sc.directives.size(), false);
+    std::optional<std::size_t> active_designate;
+    const auto ensure_emitter = [&](sim::Entity e) -> wd::Emitter& {
+        if (!ecs.has<wd::Emitter>(e)) {
+            ecs.add<wd::Emitter>(e, wd::Emitter{});
+        }
+        wd::Emitter& em = ecs.get<wd::Emitter>(e);
+        em.kind = wd::emitter::kTrackRadar;
+        em.power = 1.0;
+        em.boresight_body = {1.0, 0.0, 0.0};
+        em.beam_half_angle = 0.5;
+        em.gimbal_limit = 0.5;
+        return em;
+    };
+    const auto apply_directive = [&](std::size_t i) {
+        const Directive& d = sc.directives[i];
+        if (d.is_designate) {
+            ensure_emitter(shooter);
+            if (!ecs.has<wd::Designation>(shooter)) {
+                ecs.add<wd::Designation>(shooter, wd::Designation{});
+            }
+            wd::Emitter& em = ecs.get<wd::Emitter>(shooter);
+            wd::Designation& de = ecs.get<wd::Designation>(shooter);
+            if (d.value == wd::designation::kNone) {
+                em.on = 0;
+                de.kind = wd::designation::kNone;
+                active_designate.reset();
+            } else {
+                em.on = 1;
+                de.target = target_ids[d.target];
+                de.kind = d.value;
+                de.point_ecef = ecs.get<wd::Kinematics>(target_ents[d.target]).ecef;
+                active_designate = i;
+            }
+        } else {
+            wd::Emitter& em = ensure_emitter(target_ents[d.target]);
+            em.on = d.value;
+        }
+    };
+
     bool cap_reached = true;
     std::set<std::uint64_t> acmi_seen;  // the ACMI objects of the last sample
     sim::Tick acmi_last_tick = 0;       // the last tick the loop processed
@@ -1656,6 +1779,21 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
             const double az_deg = dm::atan2(sim::dot(rel, f.y), sim::dot(rel, f.x)) * kRadToDeg;
             world.submit({tick, av::command::kRadar, av::radar_setting::kDesignate,
                           av::radar::pack_cursor(sim::norm(rel), az_deg)});
+        }
+        // Scripted emitter / designation directives due this tick, then
+        // refresh an active designation's point on the target.
+        for (std::size_t i = 0; i < sc.directives.size(); ++i) {
+            if (!directive_applied[i] && tick >= directive_ticks[i]) {
+                apply_directive(i);
+                directive_applied[i] = true;
+            }
+        }
+        if (active_designate.has_value()) {
+            const Directive& d = sc.directives[*active_designate];
+            if (ecs.has<wd::Designation>(shooter)) {
+                ecs.get<wd::Designation>(shooter).point_ecef =
+                    ecs.get<wd::Kinematics>(target_ents[d.target]).ecef;
+            }
         }
         // Fire the shots due this tick, in scenario order.
         for (std::size_t i = 0; i < sc.shots.size(); ++i) {

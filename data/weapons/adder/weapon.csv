@@ -1,0 +1,94 @@
+# weapon.csv: scalars and kind selectors of adder. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+# adder is a semi-active radar missile (W13): midcourse-then-ProNav guidance riding
+# the launcher's fix, finished by a passive receiver homing on energy an illuminator
+# bounces off the target. The seeker parameters (activation_range, the Search cone,
+# the bistatic detection model) are the W13 P2 model.
+key,value,unit,page,status,basis
+mass_launch,150,kg,,tuning,invented for Viper: launch mass for the semi-active reach
+mass_burnout,110,kg,,tuning,invented for Viper: launch mass less about 27 percent propellant for the midcourse reach
+reference_area,0.025,m2,,tuning,invented for Viper: the 0.18 m diameter body cross-section
+n_max,30,g,,tuning,invented for Viper: as kestrel; the terminal dash against a weaving target needs the same chase authority
+alpha_max,0.4,rad,,tuning,invented for Viper
+alpha_max_burning,0.3,rad,,tuning,invented for Viper
+cl_alpha,7,1/rad,,tuning,invented for Viper
+autopilot_tau,0.15,s,,tuning,invented for Viper
+accel_rate_limit,600,m/s3,,tuning,invented for Viper
+exit_area,0.005,m2,,tuning,invented for Viper
+recovery_drag_gain,0.8,,,tuning,invented for Viper
+recovery_drag_time,1,s,,tuning,invented for Viper
+propulsion,0,rocket,,tuning,invented for Viper
+burn_time,6,s,,tuning,invented for Viper: a longer boost than kestrel 5 s for the midcourse reach
+thrust_vectoring,0,,,tuning,invented for Viper
+guidance,0,midcourse_pronav,,tuning,invented for Viper: rides the launcher radar midcourse fix then ProNav on the seeker terminal track
+nav_gain,4,,,tuning,invented for Viper: as kestrel; proven against the weaving bandit
+unlock_time,0.3,s,,tuning,invented for Viper
+g_ramp_time,0.4,s,,tuning,invented for Viper
+gravity_compensation,1,,,tuning,invented for Viper
+target_accel_term,0,,,tuning,invented for Viper
+support_interval,0.5,s,,tuning,invented for Viper: the midcourse fix refreshes twice a second while the launcher holds lock
+inertial_drift,0,m/s,,tuning,invented for Viper
+track_noise,0.002,rad,,tuning,invented for Viper
+track_noise_range,0,m,,tuning,invented for Viper
+bang_bang,0,,,tuning,invented for Viper
+laser_dead_band,0,rad,,tuning,invented for Viper
+impact_angle_bias,0,rad,,tuning,invented for Viper
+seeker,0,radar_semi_active,,tuning,invented for Viper: the semi-active receiver from W13 P2
+field_of_view,0.1,rad,,tuning,invented for Viper: the Track beam half-angle
+gimbal_limit,0.5,rad,,tuning,invented for Viper: the seeker head slew range
+track_rate_limit,0.3,rad/s,,tuning,invented for Viper
+track_tau,0.1,s,,tuning,invented for Viper
+memory_time,1,s,,tuning,invented for Viper
+reacquire_time,0.5,s,,tuning,invented for Viper
+lock_time,0.3,s,,tuning,invented for Viper: a short dwell; the weaving target must hold as strongest candidate long enough to lock
+activation_range,20000,m,,tuning,invented for Viper: the passive seeker starts receiving inside 20 km of the aim point in the terminal and stays dark before
+search_half_angle,0.4,rad,,tuning,invented for Viper: the Search cone about the predicted aim point
+search_time,10,s,,tuning,invented for Viper: the search gives up Off with kRange after 10 s without a hit
+run_time,60,s,,tuning,invented for Viper: the head is spent after 60 s of flight
+ir_sensitivity,0,,,tuning,invented for Viper: unused by a radar seeker
+ir_atmosphere_loss,0,1/km,,tuning,invented for Viper: unused by a radar seeker
+ir_ground_clutter_unknown,1,,,tuning,invented for Viper: unused by a radar seeker
+ir_ground_clutter_water,1,,,tuning,invented for Viper: unused by a radar seeker
+ir_ground_clutter_bare,1,,,tuning,invented for Viper: unused by a radar seeker
+ir_ground_clutter_vegetation,1,,,tuning,invented for Viper: unused by a radar seeker
+ir_ground_clutter_urban,1,,,tuning,invented for Viper: unused by a radar seeker
+ir_ground_clutter_paved,1,,,tuning,invented for Viper: unused by a radar seeker
+ir_ground_clutter_snow,1,,,tuning,invented for Viper: unused by a radar seeker
+ir_sun_strength,0,,,tuning,invented for Viper: unused by a radar seeker
+ir_sun_half_angle,0,rad,,tuning,invented for Viper: unused by a radar seeker
+radar_reference_range,30000,m,,tuning,invented for Viper: the detection budget for bistatic_seen; the illuminator's return must be strong enough at this reference range; not a monostatic range
+radar_reference_rcs,5,m2,,tuning,invented for Viper
+radar_notch_speed,30,m/s,,tuning,invented for Viper: as the jet radar; the weaving bandit must not sit in the notch
+radar_gimbal_limit,0,rad,,tuning,invented for Viper
+radar_filter_without_clutter,0,,,tuning,invented for Viper
+radar_multipath_height,500,m,,tuning,invented for Viper: unused by the semi-active seeker; the multipath model applies to the active seeker only
+decoy_resistance,0.3,,,tuning,invented for Viper
+rise_gate,0.5,,,tuning,invented for Viper
+separation_gate,0.5,,,tuning,invented for Viper
+track_fov_factor,1.0,,,tuning,invented for Viper
+target_categories,5,,,tuning,invented for Viper: air + decoy (chaff)
+fuze,0,proximity,,tuning,invented for Viper
+arm_time,1,s,,tuning,invented for Viper
+arm_distance,100,m,,tuning,invented for Viper
+trigger_radius,8,m,,tuning,invented for Viper: as kestrel; one direct hit kills the bandit whose Health is 0.5
+delay_gain,0,,,tuning,invented for Viper
+damage_radius,22,m,,tuning,invented for Viper: P8 widened from the kestrel 12 m so a proximity burst inside the 8 m trigger radius kills the BVR target
+damage_at_centre,1,,,tuning,invented for Viper
+falloff_shape,1,,,tuning,invented for Viper
+damage_scatter,0,,,tuning,invented for Viper
+hardness_factor_0,1,,,tuning,invented for Viper
+hardness_factor_1,0.8,,,tuning,invented for Viper
+hardness_factor_2,0.6,,,tuning,invented for Viper
+hardness_factor_3,0.4,,,tuning,invented for Viper
+category_factor_0,1,,,tuning,invented for Viper
+category_factor_1,0.5,,,tuning,invented for Viper
+category_factor_2,0.2,,,tuning,invented for Viper
+category_factor_3,1,,,tuning,invented for Viper
+launch,0,rail,,tuning,invented for Viper
+max_flight_time,90,s,,tuning,invented for Viper: the BVR flight is longer than kestrel
+min_speed,200,m/s,,tuning,invented for Viper
+no_escape_g,9,g,,tuning,invented for Viper: as kestrel; the launch-zone bisection escape target
+min_g_available,2,g,,tuning,invented for Viper: as kestrel; the reaches g_available floor
+self_destruct_after_loss,5,s,,tuning,invented for Viper: as kestrel
+max_off_boresight,0.3,rad,,tuning,invented for Viper: as kestrel; the rail acquisition cone inside the tracking envelope
+eject_speed,0,m/s,,tuning,invented for Viper

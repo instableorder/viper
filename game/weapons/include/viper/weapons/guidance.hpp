@@ -74,6 +74,7 @@ inline constexpr std::uint8_t kNotch = 5;   // W13: the target notched the radar
 inline constexpr std::uint8_t kRange =
     6;  // W13: the target was never detected / out of radar range
 inline constexpr std::uint8_t kDecoy = 7;  // W12: a decoy held the head when the track was lost
+inline constexpr std::uint8_t kSupportLost = 8;  // W13: the semi-active illumination stopped
 }  // namespace loss_cause
 
 // MunitionGuidance::phase.
