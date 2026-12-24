@@ -147,12 +147,12 @@
 //                          three times that), then quit
 //
 // Keys: ` or F1 console, F11 or Alt+Enter fullscreen, F3 overlay, F4 sound panel, F10
-// a mark in the log (press it when something looks wrong), F12 screenshot (to the log directory),
-// right mouse drag to look around, wheel to zoom, keypad 4/6/8/2 to slew the head, keypad 5 to
-// centre. Flight world: the bindings (defaults: arrows stick, Z/X rudder, Page Up/Down throttle, G
-// gear, B speed brake, W wheel brakes, P pause, F2 binding screen). Testbed: Page Up/Down throttle,
-// arrows pitch and roll, Pause pause. Console: help, set/get/reset tunables, save FILE, load FILE,
-// pause, resume, timescale X, fullscreen, quit.
+// a mark in the log (press it when something looks wrong; bindable as mark_log), F12 screenshot (to
+// the log directory), right mouse drag to look around, wheel to zoom, keypad 4/6/8/2 to slew the
+// head, keypad 5 to centre. Flight world: the bindings (defaults: arrows stick, Z/X rudder, Page
+// Up/Down throttle, G gear, B speed brake, W wheel brakes, P pause, F2 binding screen). Testbed:
+// Page Up/Down throttle, arrows pitch and roll, Pause pause. Console: help, set/get/reset tunables,
+// save FILE, load FILE, pause, resume, timescale X, fullscreen, quit.
 //
 // Recordings of the flight world replay with
 //   viper_headless --world flight --replay FILE
@@ -1531,6 +1531,7 @@ int main(int argc, char** argv) {
                     VIPER_LOG_INFO("app", "{}", clock.paused() ? "paused" : "running");
                     break;
                 case flight::action::kConsole:
+                case flight::action::kMarkLog:
                 case flight::action::kBindingScreen: local_actions.push_back(e.action); break;
                 default: break;
             }
@@ -1625,6 +1626,11 @@ int main(int argc, char** argv) {
 
     viper::app::FrameRecords frame_records;
     viper::bench::LateFrameLog vr_late{render::kFramesInFlight};
+    int marks = 0;
+    const auto mark_log = [&] {
+        VIPER_LOG_WARN("app", "MARK {} by the user; ms of the latest frames:{}", ++marks,
+                       vr_late.recent());
+    };
     const auto vr_mark = [&](viper::bench::VrStage stage) {
         vr_late.mark(stage, platform::monotonic_ns());
     };
@@ -1713,8 +1719,7 @@ int main(int argc, char** argv) {
                             sound_panel->toggle();
                         }
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F10) {
-                        VIPER_LOG_WARN("app", "MARK by the user; ms of the latest frames:{}",
-                                       vr_late.recent());
+                        mark_log();
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F12) {
                         const std::filesystem::path shot =
                             session.log_path().parent_path() /
@@ -1775,6 +1780,8 @@ int main(int argc, char** argv) {
                     ui.toggle_console();
                 } else if (action == flight::action::kBindingScreen) {
                     binding_screen->toggle();
+                } else if (action == flight::action::kMarkLog) {
+                    mark_log();
                 }
             }
             local_actions.clear();
