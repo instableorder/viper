@@ -322,7 +322,8 @@ VIPER_TEST("bombs: ripple of four through kRelease spaced by ground speed x 0.25
     env.set_flat_elevation(570.0);
     std::map<sim::SimId, sim::Vec3> previous;
     std::map<sim::SimId, sim::Vec3> impacts;
-    for (sim::Tick t = 0; t < 120 * sim::kBaseRateHz && impacts.size() < 4; ++t) {
+    for (sim::Tick t = 0; t < static_cast<sim::Tick>(120) * sim::kBaseRateHz && impacts.size() < 4;
+         ++t) {
         r.run(1);
         r.world.ecs().each<wp::MunitionBody>([&](sim::Entity e, const wp::MunitionBody& b) {
             const sim::SimId id = r.world.ecs().sim_id(e);
@@ -347,6 +348,7 @@ VIPER_TEST("bombs: ripple of four through kRelease spaced by ground speed x 0.25
     }
     CHECK(impacts.size() == 4);
     std::vector<sim::Vec3> sorted;
+    sorted.reserve(impacts.size());
     for (const auto& [id, impact] : impacts) {
         sorted.push_back(impact);
     }
@@ -614,7 +616,7 @@ VIPER_TEST("bombs: BEAM designator off 5 s before impact misses by ballistic err
         bomb_launch(held.site, 1500.0, held.site.ned.east, 250.0), &held.events));
     const double held_err = sim::norm(held.fly(held_id, 120.0, [](sim::Tick) {}) - spot);
     CHECK(held_err <= 3.0);
-    const sim::Tick off_at = held.last_flight_ticks - 5 * sim::kBaseRateHz;
+    const sim::Tick off_at = held.last_flight_ticks - static_cast<sim::Tick>(5) * sim::kBaseRateHz;
 
     BeamWorld off;
     const sim::Entity des = off.designator(off.site.at(1500.0) - off.site.ned.east * 1000.0, spot);
@@ -654,7 +656,7 @@ VIPER_TEST("bombs: BEAM designator off 8 s before impact still reaches the groun
         bomb_launch(held.site, 1500.0, held.site.ned.east, 250.0), &held.events));
     const double held_err = sim::norm(held.fly(held_id, 120.0, [](sim::Tick) {}) - spot);
     CHECK(held_err <= 3.0);
-    const sim::Tick off_at = held.last_flight_ticks - 8 * sim::kBaseRateHz;
+    const sim::Tick off_at = held.last_flight_ticks - static_cast<sim::Tick>(8) * sim::kBaseRateHz;
 
     BeamWorld off;
     const sim::Entity des = off.designator(off.site.at(1500.0) - off.site.ned.east * 1000.0, spot);
@@ -685,7 +687,7 @@ VIPER_TEST("bombs: BEAM spot moved 200 m in the last 3 s misses") {
         *held.world, library(), type_of(library(), "beam_light"),
         bomb_launch(held.site, 1500.0, held.site.ned.east, 250.0), &held.events));
     CHECK(sim::norm(held.fly(held_id, 120.0, [](sim::Tick) {}) - spot) <= 3.0);
-    const sim::Tick move_at = held.last_flight_ticks - 3 * sim::kBaseRateHz;
+    const sim::Tick move_at = held.last_flight_ticks - static_cast<sim::Tick>(3) * sim::kBaseRateHz;
 
     BeamWorld w;
     const sim::Vec3 moved_spot = w.surface(3800.0, 200.0);
@@ -822,7 +824,7 @@ VIPER_TEST("bombs: BEAM re-acquires the spot within memory_time") {
     // and this test's elapsed gate below would catch it. The gate must
     // hold Memory until 0.5 s has elapsed, then re-acquire (inside
     // memory_time 3 s) and still hit within 3 m.
-    const sim::Tick off_at = 5 * sim::kBaseRateHz;
+    const sim::Tick off_at = static_cast<sim::Tick>(5) * sim::kBaseRateHz;
     const sim::Tick on_at = off_at + sim::kBaseRateHz / 5;
     bool saw_memory = false;
     bool reacquired = false;
@@ -1136,7 +1138,8 @@ VIPER_TEST("bombs: DRIFT release takes the aim point from the designation and fr
         [&](sim::Entity, const wp::MunitionGuidance& g) { spawned = g.aim_point; });
     CHECK(sim::norm(spawned - aim) == 0.0);
     sim::Vec3 last{};
-    for (sim::Tick t = 0; t < 120 * sim::kBaseRateHz && r.munition_count() > 0; ++t) {
+    for (sim::Tick t = 0;
+         t < static_cast<sim::Tick>(120) * sim::kBaseRateHz && r.munition_count() > 0; ++t) {
         r.run(1);
         r.world.ecs().each<wp::MunitionBody>(
             [&](sim::Entity, const wp::MunitionBody& b) { last = b.s.ecef; });

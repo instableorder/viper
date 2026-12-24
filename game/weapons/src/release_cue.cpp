@@ -86,8 +86,7 @@ std::optional<double> accepted_root(const WeaponDefinition& def, const world::En
     // The along-track error alone misses height: near a steep face a
     // release can sit within 10 m along the track while landing tens
     // of metres off in 3D. Check the actual impact point.
-    const ImpactPrediction p =
-        predict_impact(def, env, jet, jet.ecef + jet.velocity * root);
+    const ImpactPrediction p = predict_impact(def, env, jet, jet.ecef + jet.velocity * root);
     if (!p.valid || sim::norm(p.point_ecef - target_ecef) > kAcceptMissM) {
         return std::nullopt;
     }
@@ -138,7 +137,9 @@ double time_to_release(const WeaponDefinition& def, const world::Environment& en
     std::optional<double> latest_negative;
     std::optional<double> prev_t;
     std::optional<double> prev_f;
-    for (double t = -kHorizon; t <= kHorizon + 1e-9; t += 0.25) {
+    constexpr int kSteps = static_cast<int>(2.0 * kHorizon / 0.25);
+    for (int step = 0; step <= kSteps; ++step) {
+        const double t = -kHorizon + step * 0.25;
         const std::optional<double> f = signed_error(def, env, jet, target_ecef, t);
         if (!f) {
             prev_t.reset();
@@ -156,7 +157,7 @@ double time_to_release(const WeaponDefinition& def, const world::Environment& en
                 if (*root >= 0.0) {
                     return *root;
                 }
-                latest_negative = *root;
+                latest_negative = root;
             }
         }
         prev_t = t;
