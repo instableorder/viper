@@ -364,6 +364,16 @@ VIPER_TEST("clouds: a clear sky is empty everywhere, not only where it was sampl
     }
 }
 
+VIPER_TEST("clouds: the names of the settings give the settings back") {
+    for (const Quality q : {Quality::Crude, Quality::Target}) {
+        CHECK(parse_quality(quality_name(q)) == q);
+    }
+    for (const StepOffset o : {StepOffset::World, StepOffset::Fixed, StepOffset::Off}) {
+        CHECK(parse_offset(offset_name(o)) == o);
+    }
+    CHECK(!parse_quality("good") && !parse_offset(""));
+}
+
 VIPER_TEST("clouds: the march image is the target scaled, never empty") {
     CHECK((march_extent({1920, 1080}, 0.5) == Extent2{960, 540}));
     CHECK((march_extent({1920, 1080}, 1.0) == Extent2{1920, 1080}));

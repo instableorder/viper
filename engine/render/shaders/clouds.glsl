@@ -56,13 +56,17 @@ uvec3 pcg3d(uvec3 v) {
     return v;
 }
 
+// The hash of a cell, 0..1.
+float hash_unit(uvec3 cell) {
+    return float(pcg3d(cell).x >> 8u) * (1.0 / 16777216.0);
+}
+
 // `rel`: a sample's camera-relative position; `distance`: how far it is; `pixel_angle`: the
 // tangent one march pixel covers. Cells are about a pixel wide there, 1 m to 256 m.
 float world_dither(ViewData v, vec3 rel, float distance, float pixel_angle) {
     int shift = findMSB(uint(clamp(distance * pixel_angle, 1.0, 256.0)));
     ivec3 world = ivec3(v.eye_x, v.eye_y, v.eye_z) + ivec3(floor(v.eye_rem.xyz + rel));
-    uvec3 h = pcg3d(uvec3(world >> shift));
-    return float(h.x >> 8u) * (1.0 / 16777216.0);
+    return hash_unit(uvec3(world >> shift));
 }
 
 // --- Density ----------------------------------------------------------------------------------

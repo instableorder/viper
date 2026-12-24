@@ -64,6 +64,10 @@ def table_line(row: dict) -> str:
         # scales march the same image.
         march = (f", march {clouds['march_width']}x{clouds['march_height']}"
                  if clouds.get("march_width") else "")
+        # A row from before the offset could be switched has no field: it was the world's.
+        offset = clouds.get("offset", "world")
+        if offset != "world":
+            march = f", offset {offset}{march}"
         mode += (f", clouds {clouds['quality']} (scale {clouds['march_scale']:g}, "
                  f"{clouds['steps']} steps, coverage {clouds['coverage']:g}{march})")
     # Part of the key only when not the default, so earlier lines keep matching.

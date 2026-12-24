@@ -296,6 +296,7 @@ struct CloudsInfo {
     double march_scale = 0.0;
     std::uint32_t steps = 0;  // in use (the quality's own if none was asked for)
     double coverage = 0.0;
+    std::string offset = "world";   // where in its step a sample is taken (clouds::StepOffset)
     std::uint32_t march_width = 0;  // march image as drawn (0: not yet known)
     std::uint32_t march_height = 0;
 };
@@ -336,7 +337,7 @@ struct RunInfo {
     TerrainCounts terrain;
     std::optional<VrInfo> vr;
     std::optional<StressInfo> stress;  // only with --stress
-    std::optional<CloudsInfo> clouds;  // only with --clouds
+    std::optional<CloudsInfo> clouds;  // only with clouds drawn when the run ended
     std::optional<MemoryInfo> memory;
 };
 

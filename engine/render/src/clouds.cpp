@@ -217,6 +217,37 @@ std::vector<std::uint8_t> bake_noise(std::uint32_t size, std::uint32_t seed) {
     return out;
 }
 
+std::string_view quality_name(Quality q) noexcept {
+    return q == Quality::Target ? "target" : "crude";
+}
+
+std::optional<Quality> parse_quality(std::string_view name) noexcept {
+    for (const Quality q : {Quality::Crude, Quality::Target}) {
+        if (name == quality_name(q)) {
+            return q;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string_view offset_name(StepOffset o) noexcept {
+    switch (o) {
+        case StepOffset::World: return "world";
+        case StepOffset::Fixed: return "fixed";
+        case StepOffset::Off: return "off";
+    }
+    return "world";
+}
+
+std::optional<StepOffset> parse_offset(std::string_view name) noexcept {
+    for (const StepOffset o : {StepOffset::World, StepOffset::Fixed, StepOffset::Off}) {
+        if (name == offset_name(o)) {
+            return o;
+        }
+    }
+    return std::nullopt;
+}
+
 double cover_offset(Quality quality, double coverage) noexcept {
     constexpr double kClear = -1.0;  // the densest noise under the densest weather stays empty
     constexpr double kClosed = 1.0;

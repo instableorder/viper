@@ -68,6 +68,9 @@ void main() {
     float pixel_angle = (v.fov.x + v.fov.y) / pc.march_width;
     vec3 centre = v.eye_up.xyz * (bottom_radius() * 1000.0 + v.eye_up.w);
     float n = float(pc.steps);
+    // gl_FragCoord is the same in both eyes, so they share the fixed offset.
+    float pixel_offset = pc.step_offset == VIPER_CLOUDS_OFFSET_FIXED
+                             ? hash_unit(uvec3(gl_FragCoord.xy, 0u)) : 0.5;
 
     vec3 radiance = vec3(0.0);
     float transmittance = 1.0;
@@ -77,8 +80,9 @@ void main() {
         // Steps lengthen with distance: u^2 packs them near the eye and the horizon still gets some.
         float u_mid = (float(i) + 0.5) / n;
         float t_mid = t0 + length_m * u_mid * u_mid;
-        float jitter = world_dither(v, dir * t_mid, t_mid, pixel_angle);
-        float u = (float(i) + jitter) / n;
+        float offset = pc.step_offset == VIPER_CLOUDS_OFFSET_WORLD
+                           ? world_dither(v, dir * t_mid, t_mid, pixel_angle) : pixel_offset;
+        float u = (float(i) + offset) / n;
         float t = t0 + length_m * u * u;
         float dt = length_m * (2.0 * float(i) + 1.0) / (n * n);
         vec3 rel = dir * t;

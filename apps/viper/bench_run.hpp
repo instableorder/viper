@@ -13,7 +13,8 @@
 
 namespace viper::render {
 class Renderer;
-}
+struct RenderSettings;
+}  // namespace viper::render
 namespace viper::xr {
 struct Frame;
 }
@@ -40,10 +41,12 @@ public:
 
     // Appends the row to the output file. False if the row cannot be written;
     // a series failure is logged and the row still goes out.
-    // `sim_paused`: the sim clock's state when the run ended (the row states
+    // `settings`, `sim_paused`: as they were when the run ended (the row states
     // what the run actually was, not what it asked to be).
-    [[nodiscard]] bool write(const render::Renderer& renderer, std::uint32_t validation_warnings,
-                             std::uint32_t validation_errors, bool sim_paused);
+    [[nodiscard]] bool write(const render::Renderer& renderer,
+                             const render::RenderSettings& settings,
+                             std::uint32_t validation_warnings, std::uint32_t validation_errors,
+                             bool sim_paused);
 
 private:
     bench::RunInfo info_;

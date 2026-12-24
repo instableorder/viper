@@ -15,7 +15,9 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace viper::render::clouds {
@@ -85,6 +87,8 @@ struct EyeCell {
 enum class Quality : std::uint8_t { Crude, Target };
 inline constexpr std::uint32_t kCrudeSteps = 24;
 inline constexpr std::uint32_t kTargetSteps = 64;
+[[nodiscard]] std::string_view quality_name(Quality q) noexcept;
+[[nodiscard]] std::optional<Quality> parse_quality(std::string_view name) noexcept;
 // Steps for a setting: `requested` if given (0: the quality's own), kept within what the shader
 // can use.
 [[nodiscard]] constexpr std::uint32_t effective_steps(Quality quality,
@@ -93,6 +97,15 @@ inline constexpr std::uint32_t kTargetSteps = 64;
         requested != 0 ? requested : (quality == Quality::Target ? kTargetSteps : kCrudeSteps);
     return steps < 4 ? 4 : (steps > 256 ? 256 : steps);
 }
+
+// Where in its step a march sample is taken.
+enum class StepOffset : std::uint8_t {
+    World,  // the dither of the world cell the step falls in: new values as the eye moves
+    Fixed,  // one value per march pixel for all its steps, the same every frame and in both eyes
+    Off,    // the middle
+};
+[[nodiscard]] std::string_view offset_name(StepOffset o) noexcept;
+[[nodiscard]] std::optional<StepOffset> parse_offset(std::string_view name) noexcept;
 
 // What cloud_shape (shaders/clouds_shape.h) adds to the weather so that `coverage` (0..1) is the
 // share of the sky with cloud overhead (optical depth over 0.1), in either quality. 0: no cloud

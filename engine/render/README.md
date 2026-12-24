@@ -132,9 +132,13 @@ pixels per degree at 0.5, `march_extent_by_angle`), with
 below) to the resolved depth or the shell's exit,
 the sun's light by a few samples toward it, the sky irradiance as ambient and the haze volume
 applied at the cloud's mean distance. Only the ray's first piece in the shell is marched: seen from
-inside or above, cloud that a ray would meet again beyond the horizon's dip is missing. A fixed
-dither (a hash of the world's metre cell, `dither_at`, independent of the camera) offsets each step:
-with no history, banding is suppressed, not removed.
+inside or above, cloud that a ray would meet again beyond the horizon's dip is missing. Each step is
+sampled at an offset that hides banding (`clouds_offset`, `--clouds-offset`): `world`, a hash of the
+world's metre cell (`dither_at`), which is a new value for nearly every step as the aircraft moves;
+`fixed`, one value per march pixel, still but stuck to the image; or `off`, the middle of the step.
+With no history, banding is suppressed, not removed. While flying, `render clouds off` takes both
+passes out of the frame, and `render cloud-steps`, `cloud-quality`, `cloud-offset`, `cloud-coverage`
+and `cloud-scale` change the settings.
 Its output, the march image (radiance and transmittance, and the distance each ray stopped at), is
 the only thing `clouds upsample` reads: that pass weights the four nearest march pixels by how well
 their distance fits the pixel's own depth and blends the result into the scene colour with the alpha

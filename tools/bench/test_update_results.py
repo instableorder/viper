@@ -160,6 +160,14 @@ class UpdateResults(unittest.TestCase):
                                 row(clouds={**clouds, "quality": "target", "steps": 64})])
         self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 4)
 
+    def test_clouds_step_offset_is_in_the_key_only_when_not_the_default(self):
+        clouds = {"quality": "crude", "march_scale": 0.5, "steps": 24, "coverage": 0.5,
+                  "march_width": 1280, "march_height": 720}
+        self.assertEqual(ur.table_line(row(clouds=clouds)),
+                         ur.table_line(row(clouds={**clouds, "offset": "world"})))
+        self.assertIn("coverage 0.5, offset fixed, march 1280x720)",
+                      ur.table_line(row(clouds={**clouds, "offset": "fixed"})))
+
     def test_new_style_row_shows_span_and_unattributed_min(self):
         # Unattributed is <= 0 by construction; its minimum (the largest
         # double-count) is the anomaly tail, not its max.

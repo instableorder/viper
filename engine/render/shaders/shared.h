@@ -325,6 +325,11 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
                                                  // map, z texel (m), w width (m)
 };
 
+// clouds::StepOffset
+#define VIPER_CLOUDS_OFFSET_WORLD 0
+#define VIPER_CLOUDS_OFFSET_FIXED 1
+#define VIPER_CLOUDS_OFFSET_OFF 2
+
 // The clouds passes (src/clouds_pass.hpp): what every eye shares. Each eye's
 // own position is in its ViewData.
 struct CloudsPush {
@@ -333,7 +338,7 @@ struct CloudsPush {
     float near_plane;   // m
     float march_width;  // march image width, pixels
     int steps;          // march steps
-    int pad;
+    int step_offset;    // VIPER_CLOUDS_OFFSET_*
 };
 
 struct ExposurePush {
