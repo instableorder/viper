@@ -265,10 +265,11 @@ Renderer::Renderer(platform::Window& window, platform::VulkanDevice& device,
         m_->rml.reset();
     }
     ok_ = true;
+    const MemoryBudget mem = gpu_->memory_budget();
     VIPER_LOG_INFO("render",
                    "renderer ready: {} frames in flight, render graph, reverse-Z, "
-                   "{:.0f} MB GPU memory",
-                   kFramesInFlight, static_cast<double>(gpu_->allocated_bytes()) / 1048576.0);
+                   "{} MB GPU memory, {} MB left",
+                   kFramesInFlight, mem.ours >> 20, mem.left() >> 20);
 }
 
 bool Renderer::create_frames() {

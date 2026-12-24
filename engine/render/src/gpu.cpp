@@ -341,6 +341,10 @@ void Gpu::destroy_later(VkImageView& view) {
 
 void Gpu::begin_frame() {
     ++frame_;
+    constexpr std::uint64_t kBudgetFrames = 64;
+    if (frame_ % kBudgetFrames == 0) {
+        vmaSetCurrentFrameIndex(allocator_, static_cast<std::uint32_t>(frame_));
+    }
     // Queued during frame f: the GPU is done with it once frame
     // f + kFramesInFlight starts (its fence covered frame f).
     std::size_t done = 0;

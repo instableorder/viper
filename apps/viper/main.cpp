@@ -1198,6 +1198,7 @@ int main(int argc, char** argv) {
     // Peak GPU time per pass between log lines: passes that only run on
     // some frames (terrain upload, terrain shadows) are rarely in the
     // sampled frame.
+    bool memory_low = false;
     std::map<std::string, double> pass_peak_ms;
     std::uint32_t screenshots_taken = 0;
 
@@ -2239,6 +2240,16 @@ int main(int argc, char** argv) {
                 double& peak = pass_peak_ms[ps.name];
                 peak = std::max(peak, ps.raw_ms);
             }
+            const render::MemoryBudget gpu_memory = renderer->gpu_memory_budget();
+            if (!memory_low && gpu_memory.left() < render::MemoryBudget::kLowBytes) {
+                VIPER_LOG_WARN(
+                    "render",
+                    "GPU memory is nearly full: {} MB in use here, {} MB left. Frames may "
+                    "become very slow; other programs may hold the rest",
+                    gpu_memory.used >> 20, gpu_memory.left() >> 20);
+            }
+            // Low until twice the limit is free again, or it would warn on every wobble.
+            memory_low = gpu_memory.left() < render::MemoryBudget::kLowBytes * (memory_low ? 2 : 1);
             if (now_s - start_s >= next_pass_log) {
                 next_pass_log += 5.0;
                 std::string line = std::format("gpu {:.2f} ms:", renderer->gpu_ms());
@@ -2253,6 +2264,8 @@ int main(int argc, char** argv) {
                         ts->shadow_updates, ts->shadow_updates_total);
                     line += ", " + render::mesh_summary(*ts);
                 }
+                line += std::format("; memory {} MB used, {} MB left", gpu_memory.used >> 20,
+                                    gpu_memory.left() >> 20);
                 line += "; peak since last line:";
                 for (const auto& [name, ms] : pass_peak_ms) {
                     line += std::format(" {} {:.3f}", name, ms);

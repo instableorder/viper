@@ -278,6 +278,13 @@ struct CloudsInfo {
 };
 
 // Everything a row states besides the samples.
+// GPU memory while sampling. Other programs take from what is left; near 0 the
+// driver moves images out of the GPU's memory and the times mean nothing.
+struct MemoryInfo {
+    std::int64_t used_mb = 0;        // by this process, at the end of the run
+    std::int64_t least_left_mb = 0;  // over the sampled frames
+};
+
 struct RunInfo {
     std::string commit;
     std::string gpu;
@@ -307,6 +314,7 @@ struct RunInfo {
     std::optional<VrInfo> vr;
     std::optional<StressInfo> stress;  // only with --stress
     std::optional<CloudsInfo> clouds;  // only with --clouds
+    std::optional<MemoryInfo> memory;
 };
 
 // One line of JSON (no trailing newline); the results file is generated from

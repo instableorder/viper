@@ -22,6 +22,7 @@ END = "<!-- BENCH-TABLE-END -->"
 COLUMNS = ["Commit", "GPU", "Driver", "Theatre", "Mode", "Camera", "Resolution", "MSAA",
            "Scale", "Frames", "Total ms p50 / p95 / p99 / max", "Passes ms p50 / p95",
            "Frame span ms p50 / max, unattributed min / max", "Counts"]
+LOW_MEMORY_MB = 512  # render::MemoryBudget::kLowBytes
 KEY_COLUMNS = 9  # the cells that identify a line: Commit .. Scale
 
 
@@ -94,6 +95,11 @@ def table_line(row: dict) -> str:
     busy = row["run"].get("busy_frames", 0)
     if busy:
         counts += f"; {busy} busy frames"
+    memory = row.get("memory")
+    if memory:
+        counts += f"; {memory['used_mb']} MB GPU memory, {memory['least_left_mb']} MB left"
+        if memory["least_left_mb"] < LOW_MEMORY_MB:
+            counts += " (NEARLY FULL: not a baseline)"
     total = row["total"]
     tail = f" / {total['p99_ms']:.3f} / {total['max_ms']:.3f}" if "max_ms" in total else ""
     span, lost = row.get("span_ms"), row.get("unattributed_ms")

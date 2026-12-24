@@ -240,12 +240,35 @@ step_vr() {
 
 # bench_prepare: sets bench_cameras, bench_names, bench_commit, bench_theatre_id;
 # returns 77 (skip) when there is no theatre to run on.
+# gpu_sharers: programs other than viper that compute on the GPU and hold at
+# least 1 GB of its memory (a local language model, say), one per line.
+gpu_sharers() {
+    have nvidia-smi || return 0
+    nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader,nounits 2> /dev/null |
+        awk -F', *' '$NF + 0 >= 1000 && $2 !~ /viper$/ {print "  " $2 " (pid " $1 ", " $NF " MB)"}'
+}
+
+# gpu_is_ours WHEN: fails when another program shares the GPU, unless
+# VIPER_CHECK_SHARED_GPU=1 allows it.
+gpu_is_ours() {
+    local others
+    others="$(gpu_sharers)"
+    [ -z "$others" ] && return 0
+    echo "another program is on the GPU $1:"
+    echo "$others"
+    [ "${VIPER_CHECK_SHARED_GPU:-0}" = 1 ] && return 0
+    echo "the times would not be a baseline: stop it, or set VIPER_CHECK_SHARED_GPU=1 to run anyway"
+    return 1
+}
+
 bench_prepare() {
     if [ ! -f "$theatre/manifest.json" ]; then
         skip "no theatre at $theatre (pass --theatre DIR)"
         return 77
     fi
     need_app || return 1
+    bench_spoiled=0
+    gpu_is_ours "before the bench" || return 1
     have python3 || { echo "python3 not found"; return 1; }
     bench_cameras="${VIPER_CHECK_BENCH_CAMERAS:-$root/tests/bench/nellis.cameras}"
     [ -f "$bench_cameras" ] || { echo "no camera file $bench_cameras"; return 1; }
@@ -267,10 +290,12 @@ bench_prepare() {
         echo "NOTE: the camera coordinates are not confirmed yet (see $bench_cameras); do not record these as the baseline"
 }
 
-# bench_cameras_run LABEL FRAMES ROWS-FILE [APP ARGS...]: every camera once.
+# bench_cameras_run LABEL FRAMES ROWS-FILE [APP ARGS...]: every camera once. Once another
+# program has used the GPU, the step's remaining runs are skipped and nothing is merged.
 bench_cameras_run() {
     local label="$1" frames="$2" rows="$3" cam rc=0 app_rc
     shift 3
+    [ "$bench_spoiled" -eq 0 ] || return 1
     for cam in "${bench_names[@]}"; do
         echo "-- $label: $cam, $frames frames"
         "$app" --theatre "$theatre" --bench "$frames" --bench-cameras "$bench_cameras" \
@@ -282,11 +307,13 @@ bench_cameras_run() {
             echo "viper exited with $app_rc for $cam (3: validation message, 7: bench run incomplete)"
             rc=1
         fi
+        gpu_is_ours "after $cam" || { bench_spoiled=1; return 1; }
     done
     return $rc
 }
 
 bench_merge() {
+    [ "$bench_spoiled" -eq 0 ] || { echo "not merged: another program used the GPU; run the step again"; return 1; }
     python3 -I tools/bench/update_results.py "$1" --readme tests/bench/README.md
 }
 
