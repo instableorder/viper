@@ -109,6 +109,7 @@ record() { results+=("$1|$2|$3|$4"); }
 # run_step NAME FUNCTION: times a step, logs to $out/NAME.log, records result.
 run_step() {
     local name="$1" fn="$2" start rc note=""
+    bench_spoiled=0  # set when another program used the GPU during a bench step
     start=$(date +%s)
     echo "== $name"
     "$fn" > >(tee "$out/$name.log") 2>&1
@@ -243,8 +244,6 @@ step_vr() {
     echo "your 75 Hz setting and that the cockpit sits where your body is."
 }
 
-# bench_prepare: sets bench_cameras, bench_names, bench_commit, bench_theatre_id;
-# returns 77 (skip) when there is no theatre to run on.
 # gpu_sharers: programs other than viper that compute on the GPU and hold at
 # least 1 GB of its memory (a local language model, say), one per line.
 gpu_sharers() {
@@ -266,13 +265,14 @@ gpu_is_ours() {
     return 1
 }
 
+# bench_prepare: sets bench_cameras, bench_names, bench_commit, bench_theatre_id;
+# returns 77 (skip) when there is no theatre to run on.
 bench_prepare() {
     if [ ! -f "$theatre/manifest.json" ]; then
         skip "no theatre at $theatre (pass --theatre DIR)"
         return 77
     fi
     need_app || return 1
-    bench_spoiled=0
     gpu_is_ours "before the bench" || return 1
     have python3 || { echo "python3 not found"; return 1; }
     bench_cameras="${VIPER_CHECK_BENCH_CAMERAS:-$root/tests/bench/nellis.cameras}"
