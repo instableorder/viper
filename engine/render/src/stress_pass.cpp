@@ -669,6 +669,10 @@ void StressPass::draw_scene(PassContext& pass, const ViewContext& view) const {
     }
     if (instanced_slots_ > 0) {
         push.instanced = 1;
+        // Trees receive nothing: per pixel on their few facets it would only be noise.
+        if (view.sun_shadows) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p->draw);
+        }
         for (std::uint32_t s = 0; s < instanced_slots_; ++s) {
             // Each instanced mesh's kept instances live at its own section of the
             // visible list; the draw reads from there, not from the list's start.

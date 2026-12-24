@@ -109,7 +109,8 @@ lookup): up to six depth levels of 512 m to 16 km around the eye, snapped to the
 `--stress-shadow-trees` and in the four fine levels) and a depth-only draw (`stress_shadow.vert`).
 The terrain and the scene's surfaces receive them through variants of their fragment shaders
 (`sun_visibility.glsl`: four comparison fetches along the pixel's long axis), used in the main view
-only while there is a map to read; the default shaders are unchanged. Trees receive nothing.
+only while there is a map to read; the default shaders are unchanged. Trees receive nothing: they are
+drawn with the default shader.
 
 The cloud layer (`clouds_pass`, PR 2 of the visual-fidelity slice, DR-56) is the first client of
 the post-resolve hook. In a view with several cameras (the headset) each eye's rays start at

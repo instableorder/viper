@@ -7,10 +7,6 @@
 #include "atmosphere.glsl"
 #ifdef SUN_SHADOWS
 #include "sun_visibility.glsl"
-
-layout(push_constant) uniform Push {
-    StressPush pc;
-};
 #endif
 
 layout(set = 1, binding = 6, std430) readonly buffer Materials {
@@ -40,11 +36,7 @@ void main() {
     vec3 sun_t = sun_transmittance(r, dot(p / r, sun));
     vec3 sun_e = frame.sun_illum.rgb * sun_t;
 #ifdef SUN_SHADOWS
-    // Trees (the instanced draws) receive nothing: per pixel on their few
-    // facets it would only be noise.
-    if (pc.instanced == 0) {
-        sun_e *= sun_visibility(in_rel, drx, dry, n);
-    }
+    sun_e *= sun_visibility(in_rel, drx, dry, n);
 #endif
     vec3 lit = base / PI * (max(dot(n, sun), 0.0) * sun_e + sky_irradiance_at(n));
 

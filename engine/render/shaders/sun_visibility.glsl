@@ -4,6 +4,7 @@
 #ifndef VIPER_SUN_VISIBILITY_GLSL
 #define VIPER_SUN_VISIBILITY_GLSL
 
+#extension GL_EXT_texture_shadow_lod : require
 #include "common.glsl"
 
 layout(set = 0, binding = 7) uniform sampler2DArrayShadow sun_maps;
@@ -30,8 +31,9 @@ float sun_level_visibility(int level, vec3 rel, vec2 shift, vec2 axis, float spr
         float along = (float(k) - 1.5) * stride;
         float across = ((k & 1) == 0 ? 0.25 : -0.25) * texel;
         vec2 uv = (p + axis * along + vec2(-axis.y, axis.x) * across) / width + 0.5;
-        // One mip: zero gradients, so no derivative is taken inside a branch.
-        sum += textureGrad(sun_maps, vec4(uv, float(level), depth), vec2(0.0), vec2(0.0));
+        // The maps have one mip; naming it takes no derivative inside a branch.
+        // Not textureGrad: with it (and the trees) the lookup cost four times as much.
+        sum += textureLod(sun_maps, vec4(uv, float(level), depth), 0.0);
     }
     return 0.25 * sum;
 }
