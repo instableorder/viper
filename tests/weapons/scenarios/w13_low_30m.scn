@@ -1,0 +1,13 @@
+# W13: a target 30 m up over flat bare ground: the measured direction
+# porpoises and the miss is large. DEVIATION from the plan row (30 m over
+# water): this ground is bare, not water - `multipath_error` treats both
+# alike, so the multipath behaviour is the same; recorded in comms/251.
+# Twin of w13_low_300m.scn.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 2000m hdg 090 450kt side blue
+target drone at bearing 090 from shooter 10km 630m hdg 270 200 side red health 0.5
+designate at t=0 shooter target track
+shoot   merlin at t=1.0 from shooter at target
+expect  miss margin miss>20

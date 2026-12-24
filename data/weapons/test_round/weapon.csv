@@ -61,6 +61,7 @@ radar_multipath_height,0,m,,tuning,invented for Viper
 decoy_resistance,0,,,tuning,invented for Viper
 rise_gate,0,,,tuning,invented for Viper
 separation_gate,0,,,tuning,invented for Viper
+track_fov_factor,1.0,,,tuning,invented for Viper
 target_categories,0,,,tuning,invented for Viper
 fuze,0,impact,,tuning,invented for Viper
 arm_time,0,s,,tuning,invented for Viper

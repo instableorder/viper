@@ -1,0 +1,20 @@
+# W13: the emitter goes quiet about 10 s before impact (off at t=12.3 s;
+# the emitter-on twin impacts at about t=21.4 s). The emitter sits at
+# 2000 m, 1400 m above the ground at 600 m, so the missile does not hit
+# terrain on some seeds and distort the miss. The EEL coasts in
+# Memory on the last measured position plus inertial drift, and misses by
+# the drift projected across the flight path. The runner reads the seed's
+# drawn `drift_direction` and accumulated `drift` from MunitionGuidance at
+# the closest approach and projects `drift_direction * drift` perpendicular
+# to the munition's velocity there; `drift` is miss / that projection and
+# must stay within +/-20 % (0.8..1.2). The drift direction itself is not
+# changed to suit the test.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 3000m hdg 090 450kt side blue
+target emitter at bearing 090 from shooter 12km 2000m side red
+emitter at t=0 target on
+emitter at t=12.3 target off
+shoot   eel at t=1.0 from shooter at target
+expect  miss margin drift>0.8,drift<1.2

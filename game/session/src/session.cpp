@@ -36,6 +36,7 @@ Session::Session(sim::World& world, const std::filesystem::path& data, const sim
     : environment(make_environment(world, ground)),
       library(data / "weapons"),
       flight(world, data, environment),
+      decoys(world, environment, data / "world"),
       seekers(world, environment, library),
       support(world, environment, library),
       guidance(world, environment, library),
@@ -54,6 +55,7 @@ Session::Session(sim::World& world, const std::filesystem::path& data, const sim
 std::vector<sim::EntityPose> Session::entities(const sim::World& world) const {
     std::vector<sim::EntityPose> poses = flight.entities(world);
     weapons::collect_munitions(world, poses);
+    world::collect_decoys(world, poses);
     std::ranges::sort(poses, {}, &sim::EntityPose::id);
     return poses;
 }

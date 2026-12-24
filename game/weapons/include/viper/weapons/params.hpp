@@ -102,9 +102,10 @@ struct Seeker {
     double run_time = 0.0;           // s
     sensors::IrParams ir;
     sensors::RadarParams radar;
-    double decoy_resistance = 0.0;
-    double rise_gate = 0.0;
-    double separation_gate = 0.0;
+    double decoy_resistance = 0.0;       // 0..1, the signal discount of a rejected decoy
+    double rise_gate = 0.0;              // 1/s, relative signal rise; 0 disables
+    double separation_gate = 0.0;        // rad/s off the track's LOS rate; 0 disables
+    double track_fov_factor = 1.0;       // (0, 1], the infrared field of view in Track
     std::uint8_t target_categories = 0;  // bit mask of world::category values
 };
 

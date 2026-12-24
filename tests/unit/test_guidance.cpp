@@ -835,6 +835,14 @@ VIPER_TEST("guidance: seeker and guidance round-trip a snapshot with non-default
     sk.threshold = 0.25;
     sk.state_since_tick = 123;
     sk.axis = {0.0, 1.0, 0.0};
+    constexpr std::size_t kLast = wp::DecoyHistory::kSlots - 1;
+    sk.decoys.id[0] = sim::SimId{51};
+    sk.decoys.id[kLast] = sim::SimId{52};
+    sk.decoys.signal[kLast] = 0.5;
+    sk.decoys.los[kLast] = {0.0, 0.6, 0.8};
+    sk.decoys.risen[kLast] = true;
+    sk.prev_tick = 122;
+    sk.decoy_contributor = sim::SimId{52};
     wp::MunitionGuidance& g = a->ecs().get<wp::MunitionGuidance>(e);
     g.phase = wp::guidance_phase::kMidcourse;
     g.accel_command = {1.0, 2.0, 3.0};
@@ -867,6 +875,12 @@ VIPER_TEST("guidance: seeker and guidance round-trip a snapshot with non-default
     CHECK(sk2.threshold == sk.threshold);
     CHECK(sk2.state_since_tick == sk.state_since_tick);
     CHECK(sk2.axis == sk.axis);
+    CHECK(sk2.decoys.id == sk.decoys.id);
+    CHECK(sk2.decoys.signal == sk.decoys.signal);
+    CHECK(sk2.decoys.los == sk.decoys.los);
+    CHECK(sk2.decoys.risen == sk.decoys.risen);
+    CHECK(sk2.prev_tick == sk.prev_tick);
+    CHECK(sk2.decoy_contributor == sk.decoy_contributor);
     const wp::MunitionGuidance& g2 = b->ecs().get<wp::MunitionGuidance>(e2);
     CHECK(g2.phase == g.phase);
     CHECK(g2.accel_command == g.accel_command);

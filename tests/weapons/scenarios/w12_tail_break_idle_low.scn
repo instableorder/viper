@@ -1,0 +1,16 @@
+# W12 acceptance row 3 (low resistance): tail chase, six flares plus a break
+# turn, target at idle. The drone flies at idle and leaves a six-flare salvo
+# (one flare every 0.3 s, from t=4 s — after the missile has locked), and breaks
+# 7 g when the round comes within 600 m. The plan's expectation: a miss — the
+# flare plus the geometry outworks a resistance-0 head (the flares hold the head
+# at full weight, the break turn takes the drone out of the view); the reason is
+# not pinned because either loss path explains it. The high-resistance twin
+# (…_high.scn) expects the miss with the reason pinned to `decoy` or `fov`.
+seeds 3
+ground flat 600
+date 2026-10-15T18:30Z
+shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 090 from shooter 1.0nm 20000ft hdg 090 450kt side red
+target script straight for 4s at idle ; straight dispense flare ; straight for 0.3s ; straight dispense flare ; straight for 0.3s ; straight dispense flare ; straight for 0.3s ; straight dispense flare ; straight for 0.3s ; straight dispense flare ; straight for 0.3s ; straight dispense flare ; on range<600m turn 7g left for 8s
+shoot test_z_kestrel_low at t=2.0 from shooter at target
+expect miss

@@ -10,6 +10,7 @@
 #include <viper/weapons/munition.hpp>
 #include <viper/weapons/seeker.hpp>
 #include <viper/world/components.hpp>
+#include <viper/world/decoys.hpp>
 
 #include <algorithm>
 #include <array>
@@ -59,9 +60,9 @@ std::uint8_t byte_constant(const std::map<std::string, double>& c, const std::st
     return static_cast<std::uint8_t>(v);
 }
 
-constexpr std::array<sim::CommandType, 5> kCommandTypes{command::kAxis, command::kAction,
-                                                        command::kMasterArm,
-                                                        command::kSelectStation, command::kRelease};
+constexpr std::array<sim::CommandType, 6> kCommandTypes{
+    command::kAxis,          command::kAction,  command::kMasterArm,
+    command::kSelectStation, command::kRelease, command::kDispense};
 
 // Station sides: stations 1-4 (index 0-3) left, 6-9 right, 5 the centreline.
 constexpr int side_of(std::size_t station) noexcept {
@@ -173,6 +174,7 @@ static_assert(fm::kStoreKinds == 4);
 static_assert(PilotControls::kComponentId == world::component::kPilotControls);
 static_assert(FmState::kComponentId == world::component::kFmState);
 static_assert(StoresControl::kComponentId == world::component::kStoresControl);
+static_assert(Dispenser::kComponentId == world::component::kDispenser);
 static_assert(kind::kF16 == world::kind::kJet);
 
 }  // namespace
@@ -186,6 +188,7 @@ struct F16Vehicle::Tunings {
     fm::Table1 heat_by_power;  // engine heat by power, percent
     fm::Table1 skin_by_mach;   // skin heat by Mach number
     std::map<std::string, double> body;
+    world::DecoyData decoys;
 };
 
 F16Vehicle::F16Vehicle(sim::World& world, const std::filesystem::path& data_dir,
@@ -198,9 +201,11 @@ F16Vehicle::F16Vehicle(sim::World& world, const std::filesystem::path& data_dir,
     tunings_->heat_by_power = fm::load_table1(world_dir / "signature_jet.csv");
     tunings_->skin_by_mach = fm::load_table1(world_dir / "signature_jet_skin.csv");
     tunings_->body = fm::load_constants(world_dir / "signature_jet_body.csv");
+    tunings_->decoys = world::DecoyData::load(world_dir);
     ecs.register_component<PilotControls>();
     ecs.register_component<FmState>();
     ecs.register_component<StoresControl>();
+    ecs.register_component<Dispenser>();
 
     sim::Tunables& t = world.tunables();
     tunings_->pitch_trim_rate =
@@ -244,8 +249,10 @@ sim::Entity F16Vehicle::spawn(sim::World& world, const Spawn& spawn) {
                               env_.ground(), 0.0, spawn.fuel_fraction);
     }
     const sim::Entity e =
-        ecs.create<PilotControls, FmState, StoresControl, world::Kinematics, world::Signature,
-                   world::Emitter, world::Designation, world::Health>();
+        ecs.create<PilotControls, FmState, StoresControl, Dispenser, world::Kinematics,
+                   world::Signature, world::Emitter, world::Designation, world::Health>();
+    ecs.get<Dispenser>(e) = {kInitialFlares, kInitialChaff,
+                             static_cast<std::uint32_t>(world.tick()) - kMinDispenseTicks};
     ecs.get<PilotControls>(e) = PilotControls{};  // create() zero-fills
     StoresControl& sc = ecs.get<StoresControl>(e);
     sc = StoresControl{};
@@ -307,6 +314,11 @@ void F16Vehicle::restore(sim::World& world) {
                            "the jet in this snapshot has no stores control (saved by an older "
                            "build): it cannot release stores");
         }
+        if (!world.ecs().has<Dispenser>(e)) {
+            VIPER_LOG_WARN("flight",
+                           "the jet in this snapshot has no dispenser (saved by an older "
+                           "build): it cannot dispense decoys");
+        }
         env_.set_flat_elevation(st.ground_elevation);
         env_.atmosphere().geoid_undulation = st.geoid_undulation;
         const std::span<const double> values{st.values.data(), st.size};
@@ -337,6 +349,11 @@ void F16Vehicle::control(sim::World& world, const sim::Command& c) {
         case command::kMasterArm: master_arm(world, c.value != 0.0); return;
         case command::kSelectStation: select_station(world, c.target); return;
         case command::kRelease: press_release(world, c.value != 0.0, c.target); return;
+        case command::kDispense:
+            if (c.value != 0.0) {
+                dispense(world, c.target);
+            }
+            return;
         default: break;
     }
     world.ecs().each<PilotControls>([&](sim::Entity, PilotControls& pc) {
@@ -469,6 +486,45 @@ void F16Vehicle::press_release(sim::World& world, bool pressed, std::uint32_t co
     // schedule. Nothing is written until the first store leaves (a refused
     // press changes only last_refusal and ends a ripple that was running).
     (void)release(world, false, std::min<std::uint32_t>(count, fm::kStations));
+}
+
+void F16Vehicle::dispense(sim::World& world, std::uint32_t kind) {
+    if (kind != world::decoy::kFlare && kind != world::decoy::kChaff) {
+        return;
+    }
+    const auto decoy_kind = static_cast<std::uint8_t>(kind);
+    const world::DecoySpec& spec = tunings_->decoys.of(decoy_kind);
+    const auto now = static_cast<std::uint32_t>(world.tick());
+    struct Request {
+        sim::Vec3 ecef;
+        sim::Vec3 velocity;
+        std::uint8_t side;
+    };
+    std::optional<Request> request;  // one jet per world
+    world.ecs().each<Dispenser, world::Kinematics, world::Signature>(
+        [&](sim::Entity, Dispenser& d, const world::Kinematics& kin, const world::Signature& sig) {
+            std::uint16_t& count = decoy_kind == world::decoy::kFlare ? d.flares : d.chaff;
+            if (count == 0 || static_cast<std::uint32_t>(now - d.last_tick) < kMinDispenseTicks) {
+                return;
+            }
+            --count;
+            d.last_tick = now;
+            request = Request{
+                kin.ecef, kin.velocity + sim::rotate(kin.attitude, {0.0, 0.0, spec.eject_speed}),
+                sig.side};
+        });
+    if (!request) {
+        return;
+    }
+    const sim::Entity e = world::create_decoy(world, decoy_kind, request->ecef, request->velocity,
+                                              spec.drag_area_over_mass, request->side, now);
+    if (events_ != nullptr) {
+        events_->push(
+            {sim::published_tick(world.tick()), sim::EventKind::DecoyReleased,
+             world.ecs().sim_id(e).value,
+             decoy_kind == world::decoy::kFlare ? world::kind::kFlare : world::kind::kChaff,
+             request->ecef, request->velocity, spec.size});
+    }
 }
 
 void F16Vehicle::step_ripple(sim::World& world) {

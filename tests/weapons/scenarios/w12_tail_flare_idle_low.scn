@@ -1,0 +1,19 @@
+# W12 acceptance row 1 (low resistance): tail chase, one flare at idle.
+# The target drone flies the whole engagement at idle throttle (heat 6, the
+# tail aspect's hottest-looking value is small), and one flare leaves it at
+# t=4 s — after the missile has locked it (the lock_time dwell is 0.5 s on a
+# launch at t=2). With decoy_resistance 0 the gates discount nothing (the
+# discount is (1 - resistance) = x1), so the flare — peak heat 15, two and a
+# half times the idle drone — holds the head; the round chases the falling
+# flare and the drone survives. The loss of the track while the flare was the
+# strongest contributor reports `decoy`. The high-resistance twin (…_high.scn)
+# expects the same geometry to end in a hit: the discounted flare must not
+# outweigh the idle drone.
+seeds 3
+ground flat 600
+date 2026-10-15T18:30Z
+shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 090 from shooter 1.0nm 20000ft hdg 090 450kt side red
+target script straight for 4s at idle ; straight for 20s dispense flare
+shoot test_z_kestrel_low at t=2.0 from shooter at target
+expect miss reason decoy

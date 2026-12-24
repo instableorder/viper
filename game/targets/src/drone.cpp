@@ -124,6 +124,7 @@ DroneData DroneData::load(const std::filesystem::path& world_dir) {
     d.health = get("health");
     d.twr_mil = fm::load_table2(world_dir / "drone_twr_mil.csv");
     d.twr_ab = fm::load_table2(world_dir / "drone_twr_ab.csv");
+    d.decoys = world::DecoyData::load(world_dir);
     return d;
 }
 
@@ -303,6 +304,7 @@ void DroneType::step(sim::World& world) {
         return best;
     };
 
+    releases_.clear();
     world.ecs().each<Drone, world::Kinematics, world::Signature, world::Health>(
         [&](sim::Entity e, Drone& drone, world::Kinematics& kin, world::Signature& sig,
             world::Health& health) {
@@ -343,7 +345,7 @@ void DroneType::step(sim::World& world) {
                 double bank = 0.0;
                 double throttle = static_cast<double>(drone.hold_throttle);
                 while (drone.leg < drone.leg_count) {
-                    const Leg& leg = drone.legs[drone.leg];
+                    Leg& leg = drone.legs[drone.leg];
                     // The leg's throttle: the fixed one, or — the hold
                     // sentinel (W08) — the hold throttle itself. A fixed
                     // throttle becomes the hold when the leg ends.
@@ -374,6 +376,14 @@ void DroneType::step(sim::World& world) {
                         drone.leg_start_tick = now;
                         VIPER_LOG_INFO("targets", "drone {}: leg {} triggered at tick {}", id.value,
                                        static_cast<unsigned>(drone.leg) + 1U, now);
+                    }
+                    if (leg.dispense != dispense::kNone) {
+                        const double eject = d.decoys.of(leg.dispense).eject_speed;
+                        releases_.push_back(
+                            {leg.dispense, kin.ecef,
+                             kin.velocity + sim::rotate(kin.attitude, {0.0, 0.0, eject}),
+                             sig.side});
+                        leg.dispense = dispense::kNone;
                     }
                     // Does the leg end this tick? A tick-based leg ends at
                     // its until_tick (counted from the spawn, from the leg
@@ -520,6 +530,11 @@ void DroneType::step(sim::World& world) {
                 VIPER_LOG_WARN("targets", "drone {}: hit the ground at tick {}", id.value, now);
             }
         });
+    for (const Release& r : releases_) {
+        world::create_decoy(world, r.kind, r.ecef, r.velocity,
+                            d.decoys.of(r.kind).drag_area_over_mass, r.side,
+                            static_cast<std::uint32_t>(now));
+    }
 }
 
 void DroneType::collect(const sim::World& world, std::vector<sim::VehicleState>& out) const {

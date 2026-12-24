@@ -175,6 +175,25 @@ struct Clock {
     }
 };
 
+// A flare or chaff bundle in the air (decoys.hpp).
+struct Decoy {
+    static constexpr sim::ComponentId kComponentId = component::kDecoy;
+    static constexpr std::string_view kComponentName = "world.Decoy";
+    static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
+    static constexpr std::uint32_t kVersion = 1;
+
+    std::uint8_t kind = 0;  // decoy::kFlare, decoy::kChaff
+    std::uint32_t born_tick = 0;
+    double drag_area_over_mass = 0.0;  // m^2/kg
+
+    template <typename S, typename V>
+    static void fields(S& s, V&& v) {
+        v("kind", s.kind);
+        v("born_tick", s.born_tick);
+        v("drag_area_over_mass", s.drag_area_over_mass);
+    }
+};
+
 // Register the world components with a world's ECS.
 void register_components(sim::Ecs& ecs);
 

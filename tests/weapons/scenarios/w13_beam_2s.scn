@@ -1,0 +1,12 @@
+# W13: a low target turns into the beam, holds it for about 2 s and turns
+# back: shorter than the MERLIN's memory_time, so the seeker coasts and re-
+# acquires: hit. The legs' `for` times count from the spawn.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 090 from shooter 14km 1500m hdg 225 150 side red health 0.5
+target script straight for 10s ; turn 6g left for 12.1s ; straight for 14s ; turn 6g right for 16.1s ; straight
+designate at t=0 shooter target track
+shoot   merlin at t=1.0 from shooter at target
+expect  hit memory

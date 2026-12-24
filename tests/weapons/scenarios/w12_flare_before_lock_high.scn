@@ -1,0 +1,21 @@
+# W12 acceptance row 4 (high resistance): a flare in view before lock.
+# The twin of w12_flare_before_lock_low.scn with decoy_resistance 0.8. The
+# flare is seen while the seeker is still in Search — before any track
+# exists — so no gate applies to it (the gates discount only with a track
+# and a history): the dwell runs on the brightest source, the flare, and the
+# head locks the flare at either resistance. The round chases the falling
+# flare and misses: `expect miss reason decoy`. As in the low twin, the reason
+# does not by itself prove the flare was the locked source (no lock-target
+# expect exists), but the golden backs it up: the head holds the track for
+# 2.440 s, ending as the flare burns out near 5 s. The scenario also pins
+# that the high-resistance head does not swing from the flare back to the
+# jet after the flare decays: the swing must not produce a kill of the
+# drone within the round's flight.
+seeds 3
+ground flat 600
+date 2026-10-15T18:30Z
+shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 090 from shooter 1.0nm 20000ft hdg 090 450kt side red
+target script straight at idle ; straight for 20s dispense flare
+shoot test_z_kestrel_high at t=2.0 from shooter at target
+expect miss reason decoy

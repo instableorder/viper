@@ -1,0 +1,9 @@
+# W13: an EEL against a ground radar that stays on: hit.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 3000m hdg 090 450kt side blue
+target emitter at bearing 090 from shooter 12km 610m side red
+emitter at t=0 target on
+shoot   eel at t=1.0 from shooter at target
+expect  hit

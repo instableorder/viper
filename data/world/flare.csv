@@ -1,0 +1,11 @@
+# flare: the flare decoy (W12): signature curve over age (heat rises to peak in rise_time, holds hold_time, falls to end over decay_time; then the decoy is removed) and its flight. Fictional: invented for Viper, every value a tuning value chosen for feel, not performance. Project: https://github.com/instableorder/viper
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+key,value,unit,page,status,basis
+peak,15,heat,,tuning,"invented for Viper: 2.5x the idle drone, dimmer than the military jet; discounted x0.2 it must not outweigh the idle target (W12 rows)"
+end,0,heat,,tuning,invented for Viper: burnt out
+rise_time,0.25,s,,tuning,invented for Viper: ignition
+hold_time,2,s,,tuning,invented for Viper: full burn
+decay_time,2.75,s,,tuning,invented for Viper: burn-out
+drag_area_over_mass,0.015,m2/kg,,tuning,invented for Viper: slows and falls
+eject_speed,30,m/s,,tuning,invented for Viper: dispenser ejection
+size,0.2,m,,tuning,invented for Viper: for imaging seekers

@@ -6,7 +6,8 @@
 // (components, commands), then flight, whose systems run in registration
 // order within a rate group, then the munitions (W06): they step after the
 // jet, so a store a ripple spawns inside the jet's step is stepped in its
-// spawn tick, like one a command spawns. The seeker system (W10) comes
+// spawn tick, like one a command spawns. world.decoys steps after the vehicles
+// that dispense them and before the munitions. The seeker system (W10) comes
 // before the guidance system: weapons.seekers writes MunitionSeeker at 100 Hz
 // (the Systems group) and weapons.guidance reads it at 400 Hz (Physics), and
 // the Systems group runs before Physics, so a track the seekers write on a
@@ -41,6 +42,7 @@
 #include <viper/weapons/munition.hpp>
 #include <viper/weapons/seeker.hpp>
 #include <viper/weapons/support.hpp>
+#include <viper/world/decoys.hpp>
 #include <viper/world/environment.hpp>
 
 #include <cstdint>
@@ -68,8 +70,8 @@ struct Session {
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
 
-    // Every entity to show: the flight's vehicles and the munitions (kind
-    // world::kMunitionBase + type), sorted by id.
+    // Every entity to show: the flight's vehicles, the decoys and the munitions
+    // (kind world::kMunitionBase + type), sorted by id.
     [[nodiscard]] std::vector<sim::EntityPose> entities(const sim::World& world) const;
 
     // What the tick just stepped publishes: entities, the jet's view and the
@@ -105,6 +107,7 @@ struct Session {
     weapons::WeaponLibrary library;
     sim::EventBuffer events;
     flight::Flight flight;
+    world::DecoySystem decoys;               // after flight: decoys step after the dispensers
     weapons::SeekerSystem seekers;           // before guidance: seekers write, guidance reads
     weapons::LauncherSupportSystem support;  // after seekers, before guidance (within Systems)
     weapons::GuidanceSystem guidance;        // before munitions: weapons.guidance first

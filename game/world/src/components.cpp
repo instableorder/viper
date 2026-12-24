@@ -11,6 +11,7 @@ void register_components(sim::Ecs& ecs) {
     ecs.register_component<Designation>();
     ecs.register_component<Health>();
     ecs.register_component<Clock>();
+    ecs.register_component<Decoy>();
 }
 
 void register_commands(sim::World& world) {
