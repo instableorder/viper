@@ -1,0 +1,17 @@
+# W13: a long MERLIN shot; after midcourse the target turns away gently
+# (2 g from t=18 s) and the round chases, bleeding speed until it falls
+# below min_speed: miss, `slow`. DEVIATION from the plan row's `energy`:
+# MERLIN's 200 m/s min_speed ends the flight before the 100 m/s energy
+# threshold can apply, and `slow` precedes `energy` in the derivation, so
+# `energy` is unreachable here (see comms/251). The intent - the round runs
+# out of energy against a turning target - survives in `slow`. The straight
+# twin at this range hits, so the turn is what costs the shot.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 090 from shooter 25km 20000ft hdg 270 180 side red health 0.5
+target script straight for 18s ; turn 2g left for 45s ; straight
+designate at t=0 shooter target track
+shoot   merlin at t=1.0 from shooter at target
+expect  miss reason slow

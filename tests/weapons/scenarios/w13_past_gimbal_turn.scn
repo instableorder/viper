@@ -1,0 +1,25 @@
+# W13: the launcher turns past its radar gimbal (60 deg, midcourse-window
+# closure below 0.5) so support stops, and the low target turns to the
+# side: the seeker searches around the stale prediction, never detects it
+# and gives up (support lost, then `range`). Twin of
+# w13_past_gimbal_straight.scn. The launcher's 8 g turn starts at t=1 s and
+# is lift-limited to about 7 g, so 60 deg takes about 3.5 s: the gimbal
+# breaks at about t=4.5 s, before the target (turning from t=2 s) reaches
+# the beam, so the gimbal is what breaks support first. `closure` is the
+# midcourse-window minimum and `silence>1` asserts the support updates
+# stopped before the seeker left Search (11.5 s on seed 1, against the
+# 0.5 s cadence while supported). Control run (same file, no shooter
+# script): also `range`, lock 0, silence 11.4 s — the low target notches
+# a straight launcher too, so the outcome alone does not separate the
+# gimbal from the notch; `closure` (0.053 here, 0.962 in the control)
+# does.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
+shooter script straight for 1s ; turn 8g left for 6s ; straight
+target drone at bearing 090 from shooter 24km 1200m hdg 270 180 side red health 0.5
+target script straight for 2s ; turn 7g left until bearing 90 ; straight
+designate at t=0 shooter target track
+shoot   merlin at t=1.0 from shooter at target
+expect  miss reason range margin closure<0.5,silence>1.0

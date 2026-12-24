@@ -62,6 +62,8 @@
 //   shooter jet|drone at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>
 //   target drone at bearing <deg> from shooter <dist> <alt> hdg <deg> <speed> side <blue|red>
 //   target drone at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>
+//                              either drone form may end with `health <x>`
+//                              (the drone data's health otherwise)
 //   target bandit at bearing <deg> from shooter <dist> <alt> hdg <deg> <speed> side red [weave]
 //   target bandit at <lat> <lon> <alt> hdg <deg> <speed> side red [weave]
 //                              the bandit's side is data-driven (its signature
@@ -70,10 +72,15 @@
 //                              specific period): its heading oscillates ±30°
 //                              around the spawn heading, switching every half
 //                              period
+//   target emitter at bearing <deg> from shooter <dist> <alt> side <blue|red>
+//                              a stationary ground radar (switch it with
+//                              `emitter`)
 //   target script <leg> ; <leg> ; ...     the legs of the last target
+//   shooter script <leg> ; <leg> ; ...    the legs of a drone shooter
 //   shoot <weapon> at t=<s> from shooter at target
 //   shoot <weapon> at edge <frac> from shooter at target
-//   expect <hit|miss> [reason <a>|<b>] [margin miss><N>[,...]]
+//   expect <hit|miss> [memory] [reason <a>|<b>] [margin
+//   miss><N>|closure<<N>|drift><N>|silence><N>[,...]]
 //
 // SI units unless a suffix says otherwise: lengths bare = m (m, km, ft, nm),
 // speeds bare = m/s (kt), durations bare = s ("30s" or "for 30s"). Angles are
@@ -105,8 +112,9 @@
 //            seeker's view), its kMasked as masked (terrain broke the line
 //            of sight), its kSun as sun (W10b P6: the sun's pull dragged the
 //            head off). kSignal refines nothing — it does not say which
-//            weakness lost the lock — and kNone, or an absent component,
-//            leaves the raw name.
+//            weakness lost the lock. W13 P3 adds kNotch as notch,
+//            kSupportLost as support_lost and kRange as range. kNone, or
+//            an absent component, leaves the raw name.
 //   dud, steps   the kDud and kSteps ends, under their raw names
 //   overload  W08 P4: the debug component's saturated-g ticks at or above
 //            the threshold (kOverloadSaturatedTicks, one second at 400 Hz)
@@ -129,7 +137,7 @@
 // The raw ends come before the heuristics (P1 review W4: a lost-target or
 // dud round that never closed is reported as itself, not folded into
 // energy). An `expect` naming a reason the runner cannot derive at all
-// (notch, decoy, support_lost) is reported as such — the runner prints the
+// is reported as such — the runner prints the
 // closest derivable reason it has and fails the reason check; it never fakes
 // one. A munition without the debug component (an older save) derives
 // exactly as it did before the component existed.
@@ -389,6 +397,7 @@ struct ShooterSpec {
     double hdg_deg = 0.0;
     double speed_ms = 0.0;
     std::uint8_t side = 0;
+    std::vector<tg::Leg> legs;  // `shooter script`, drone shooters only
 };
 
 struct TargetSpec {
@@ -396,6 +405,10 @@ struct TargetSpec {
     // A bandit (flight::BanditType) rather than a drone: the same placement
     // syntax, the mover is not, and the bandit's side is data-driven (red).
     bool is_bandit = false;
+    // A stationary ground radar, for an anti-radiation shot: placed by bearing,
+    // no heading or speed.
+    bool is_emitter = false;
+    double health = 0.0;  // drones only; 0 keeps the drone data's health
     // Weave: a bandit oscillates its heading around the spawn heading
     // (flight::BanditBehaviour::Weave) instead of holding straight. The
     // period is in seconds; 0 keeps the bandit's default. Bandits only.
@@ -425,13 +438,17 @@ struct ShotSpec {
 };
 
 struct MarginSpec {
-    bool greater = true;  // '>' (miss bigger than the bound) vs '<'
-    double value_m = 0.0;
+    bool closure = false;      // the launcher's closure fraction (midcourse window)
+    bool drift_ratio = false;  // miss / projected inertial-drift miss (EEL Memory)
+    bool silence = false;      // longest support silence before the seeker leaves Search
+    bool greater = true;       // '>' (bigger than the bound) vs '<'
+    double value = 0.0;
 };
 
 struct ExpectSpec {
     int line = 0;
     bool outcome_hit = false;
+    bool require_memory = false;       // the seeker entered Memory and re-acquired Track
     std::vector<std::string> reasons;  // empty: any reason
     std::vector<MarginSpec> margins;
 };
@@ -727,6 +744,40 @@ std::optional<tg::Leg> parse_leg(std::string_view text, ScenarioError& err) {
     return leg;
 }
 
+// The `;`-separated legs after the word "script" (a trailing comment ignored).
+bool parse_script(std::string_view line, int no, std::vector<tg::Leg>& legs, ScenarioError& err) {
+    std::string_view rest = line.substr(0, line.find('#'));
+    rest = rest.substr(rest.find("script") + 6);
+    std::size_t pos = 0;
+    while (pos <= rest.size()) {
+        const std::size_t semi = rest.find(';', pos);
+        const std::string_view leg_text = trim(
+            rest.substr(pos, semi == std::string_view::npos ? std::string_view::npos : semi - pos));
+        if (!leg_text.empty()) {
+            ScenarioError leg_err{no, ""};
+            const std::optional<tg::Leg> leg = parse_leg(leg_text, leg_err);
+            if (!leg.has_value()) {
+                err.message = leg_err.message;
+                return false;
+            }
+            if (legs.size() >= tg::kMaxLegs) {
+                err.message = "script longer than the drone's legs";
+                return false;
+            }
+            legs.push_back(*leg);
+        }
+        if (semi == std::string_view::npos) {
+            break;
+        }
+        pos = semi + 1;
+    }
+    if (legs.empty()) {
+        err.message = "empty script";
+        return false;
+    }
+    return true;
+}
+
 // The whole-file parser. The first error wins: the message names the line.
 std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
     std::ifstream in(path);
@@ -805,6 +856,16 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                     sc.epoch_days = days;
                 }
             }
+        } else if (head == "shooter" && tok.size() >= 2 && tok[1] == "script") {
+            if (!sc.have_shooter || sc.shooter.kind != ShooterKind::Drone) {
+                err.message = "shooter script needs a drone shooter declared first";
+                ok = false;
+            } else if (!sc.shooter.legs.empty()) {
+                err.message = "the shooter already has a script";
+                ok = false;
+            } else {
+                ok = parse_script(line, no, sc.shooter.legs, err);
+            }
         } else if (head == "shooter") {
             if (sc.have_shooter) {
                 err.message = "a second shooter (one per scenario)";
@@ -860,7 +921,7 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                 if (sc.targets.empty()) {
                     err.message = "target script before any target drone";
                     ok = false;
-                } else if (sc.targets.back().is_bandit) {
+                } else if (sc.targets.back().is_bandit || sc.targets.back().is_emitter) {
                     err.message =
                         "target script needs a drone target; a bandit flies its "
                         "behaviour";
@@ -871,52 +932,25 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                         err.message = "this target already has a script";
                         ok = false;
                     } else {
-                        // Split the rest on ';', ignoring a trailing comment.
-                        std::string_view rest = line;
-                        const auto first_hash = rest.find('#');
-                        if (first_hash != std::string_view::npos) {
-                            rest = rest.substr(0, first_hash);
-                        }
-                        const auto target_kw = rest.find("script");
-                        rest = rest.substr(target_kw + 6);
-                        std::size_t pos = 0;
-                        bool any = false;
-                        while (pos <= rest.size()) {
-                            const std::size_t semi = rest.find(';', pos);
-                            std::string_view leg_text = rest.substr(
-                                pos, semi == std::string_view::npos ? std::string_view::npos
-                                                                    : semi - pos);
-                            leg_text = trim(leg_text);
-                            if (!leg_text.empty()) {
-                                ScenarioError leg_err{no, ""};
-                                std::optional<tg::Leg> leg = parse_leg(leg_text, leg_err);
-                                if (!leg.has_value()) {
-                                    err.message = leg_err.message;
-                                    ok = false;
-                                    break;
-                                }
-                                if (t.legs.size() >= tg::kMaxLegs) {
-                                    err.message = "script longer than the drone's legs";
-                                    ok = false;
-                                    break;
-                                }
-                                t.legs.push_back(*leg);
-                                any = true;
-                            }
-                            if (semi == std::string_view::npos) {
-                                break;
-                            }
-                            pos = semi + 1;
-                        }
-                        if (ok) {
-                            if (!any) {
-                                err.message = "empty script";
-                                ok = false;
-                            } else {
-                                t.has_script = true;
-                            }
-                        }
+                        ok = parse_script(line, no, t.legs, err);
+                        t.has_script = ok;
                     }
+                }
+            } else if (tok.size() >= 3 && tok[1] == "emitter") {
+                TargetSpec t;
+                t.line = no;
+                t.is_emitter = true;
+                t.by_bearing = true;
+                ok = tok.size() == 11 && tok[2] == "at" && tok[3] == "bearing" &&
+                     parse_angle_deg(tok[4], t.bearing_deg) && tok[5] == "from" &&
+                     tok[6] == "shooter" && parse_length(tok[7], t.dist_m) && t.dist_m > 0.0 &&
+                     parse_length(tok[8], t.alt_m) && tok[9] == "side" &&
+                     parse_side(tok[10], t.side);
+                if (ok) {
+                    sc.targets.push_back(t);
+                } else {
+                    err.message =
+                        "target emitter at bearing <deg> from shooter <dist> <alt> side <blue|red>";
                 }
             } else if (tok.size() >= 3 && (tok[1] == "drone" || tok[1] == "bandit") &&
                        tok[2] == "at") {
@@ -927,6 +961,12 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                 // it here so the exact-count placement parse below is unchanged.
                 bool weave = false;
                 double weave_period_s = 0.0;
+                double health = 0.0;
+                if (tok[1] == "drone" && tok.size() >= 2 && tok[tok.size() - 2] == "health" &&
+                    parse_double(tok.back(), health) && health > 0.0) {
+                    tok.pop_back();
+                    tok.pop_back();
+                }
                 if (tok[1] == "bandit") {
                     if (tok.back() == "weave") {
                         weave = true;
@@ -946,6 +986,7 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                 t.is_bandit = tok[1] == "bandit";
                 t.weave = weave;
                 t.weave_period_s = weave_period_s;
+                t.health = health;
                 std::size_t i = 3;
                 if (i < tok.size() && tok[i] == "bearing") {
                     // bearing <deg> from shooter <dist>, then the tail.
@@ -1083,6 +1124,11 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                 // separator must have a word on each side.
                 std::size_t i = 2;
                 while (ok && i < tok.size()) {
+                    if (tok[i] == "memory") {
+                        e.require_memory = true;
+                        ++i;
+                        continue;
+                    }
                     if (tok[i] == "reason" || tok[i] == "margin") {
                         const bool is_reason = tok[i] == "reason";
                         std::vector<std::string_view> pieces;
@@ -1136,12 +1182,19 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                                     std::string_view body = piece.substr(
                                         p, sep == std::string_view::npos ? std::string_view::npos
                                                                          : sep - p);
-                                    if (!body.starts_with("miss")) {
-                                        err.message = "expect: margin clauses are miss<...>";
+                                    m.closure = body.starts_with("closure");
+                                    m.drift_ratio = body.starts_with("drift");
+                                    m.silence = body.starts_with("silence");
+                                    if (!m.closure && !m.drift_ratio && !m.silence &&
+                                        !body.starts_with("miss")) {
+                                        err.message =
+                                            "expect: margin clauses are miss<...>, closure<...>, "
+                                            "drift<...> or silence<...> or silence>...";
                                         ok = false;
                                         break;
                                     }
-                                    body.remove_prefix(4);
+                                    body.remove_prefix(
+                                        m.silence ? 7 : (m.drift_ratio ? 5 : (m.closure ? 7 : 4)));
                                     if (body.starts_with(">=")) {
                                         m.greater = true;
                                         body.remove_prefix(2);
@@ -1160,12 +1213,15 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                                         break;
                                     }
                                     double v = 0.0;
-                                    if (!parse_length(body, v) || v < 0.0) {
+                                    if (!((m.closure || m.drift_ratio || m.silence)
+                                              ? parse_double(body, v)
+                                              : parse_length(body, v)) ||
+                                        v < 0.0) {
                                         err.message = "expect: bad margin value";
                                         ok = false;
                                         break;
                                     }
-                                    m.value_m = v;
+                                    m.value = v;
                                     e.margins.push_back(m);
                                 }
                                 expecting_separator = true;
@@ -1288,6 +1344,21 @@ struct Track {
     sim::Vec3 mun_prev{};
     sim::Vec3 tgt_prev{};
     double launch_range = 0.0;
+    double min_closure_window = 1.0;  // ShotResult::launcher_closure: dark (Search) phase only
+    bool window_closed = false;       // seeker first left Search: the window closes
+    bool saw_memory = false;
+    bool reacquired = false;
+    // Longest support silence (tick - last_support_tick) while the seeker
+    // was still in Search, measured from the first observed refresh so the
+    // pre-launch last_support_tick of 0 does not count. Closed with the
+    // seeker window: once it leaves Search, the window closes.
+    bool seen_support = false;
+    bool silence_closed = false;
+    double max_support_silence_s = 0.0;
+    sim::Vec3 ca_velocity{};  // munition velocity at the closest approach
+    sim::Vec3 ca_drift_direction{};
+    double ca_drift = 0.0;  // MunitionGuidance::drift at the closest approach
+    bool ca_has_drift = false;
     double min_ca = 0.0;           // initialised to the launch range
     double best_closing = 0.0;     // the most positive closing seen: <= 0 never closed
     double ca_speed = 0.0;         // the munition's speed at the closest approach
@@ -1320,6 +1391,17 @@ struct ShotResult {
     double g_at_ca = 0.0;
     double lock_time_s = 0.0;
     double target_speed_loss_ms = 0.0;
+    // The launcher's lowest closure while the seeker was in Search: its
+    // velocity along its line to the target over its speed.
+    // 1 straight at it, 0.5 at 60 degrees off (the jet radar's gimbal edge),
+    // negative flying away. Once the seeker leaves Search the launcher's
+    // the window has closed, so later ticks do not lower it.
+    double launcher_closure = 0.0;
+    double drift_expected_m = 0.0;  // perpendicular component of drift_direction * drift at CA
+    double drift_ratio = 0.0;       // miss_distance_m / drift_expected_m
+    bool memory_seen = false;
+    bool reacquired = false;
+    double support_silence_s = 0.0;  // longest gap between support refreshes, while in Search
     bool ground_impact = false;
     std::uint8_t end_reason = 0;
     sim::Tick end_tick = 0;
@@ -1338,9 +1420,8 @@ struct RunResult {
 // fov and masked — the MunitionDebug component's counters derive them. W10b
 // P6 adds sun — the lost-target end refined by the seeker's kSun cause.
 // W12 P2 adds decoy — the lost-target end refined by the seeker's kDecoy
-// cause. A reason outside this set is never derived by the runner (notch,
-// support_lost, ...) — an expect naming one gets the "cannot derive" note
-// and the closest derivable reason.
+// cause. A reason outside this set is never derived by the runner — an expect naming one gets the
+// "cannot derive" note and the closest derivable reason.
 bool derivable_reason(std::string_view word) {
     return word == "none" || word == "fuze" || word == "ground" || word == "timeout" ||
            word == "slow" || word == "energy" ||
@@ -1350,6 +1431,8 @@ bool derivable_reason(std::string_view word) {
            word == "sun" ||
            // W12 P2: the lost-target end refined by the kDecoy loss cause.
            word == "decoy" ||
+           // W13 P3: the lost-target end refined by the radar seekers' causes.
+           word == "notch" || word == "support_lost" || word == "range" ||
            // W08 final review: the engine derives the raw end names too; an
            // expect naming one was getting a false "cannot derive" note.
            word == "lost_target" || word == "dud" || word == "steps" || word == "unfinished";
@@ -1392,6 +1475,25 @@ sim::Vec3 target_position(const TargetSpec& t, const sim::Vec3& shooter_ecef) {
     const sim::geo::NedFrame on = sim::geo::ned_frame(off.latitude, off.longitude);
     pos = pos - on.down * (t.alt_m - off.height.si());
     return pos;
+}
+
+// A stationary ground radar: what a `target emitter` is. Level with its nose
+// toward the shooter, so the main beam of a switched-on emitter faces the
+// launch. Health is low enough for one near burst against a ground category.
+sim::Entity spawn_emitter(sim::World& world, const sim::Vec3& pos, const sim::Vec3& shooter,
+                          std::uint8_t side) {
+    sim::Ecs& ecs = world.ecs();
+    const sim::Entity e = ecs.create<wd::Kinematics, wd::Signature, wd::Health>();
+    wd::Kinematics& kin = ecs.get<wd::Kinematics>(e);
+    kin.ecef = pos;
+    kin.attitude = aim_attitude(pos, shooter);
+    wd::Signature& sig = ecs.get<wd::Signature>(e);
+    sig.rcs = {10.0, 10.0, 10.0};
+    sig.size = 10.0;
+    sig.category = wd::category::kGround;
+    sig.side = side;
+    ecs.get<wd::Health>(e).value = 0.25;
+    return e;
 }
 
 // The published list for one ACMI sample: the Session's entities (the
@@ -1522,6 +1624,7 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         ds.heading_deg = sc.shooter.hdg_deg;
         ds.speed = sc.shooter.speed_ms;
         ds.side = sc.shooter.side;
+        ds.legs = sc.shooter.legs;
         shooter = drone_type.spawn(world, ds);
         if (shooter.is_null()) {
             throw SetupError{"the drone shooter was refused"};
@@ -1538,7 +1641,9 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         const sim::Vec3 pos = target_position(t, shooter_ecef);
         const sim::geo::Geodetic g = sim::geo::to_geodetic(pos);
         sim::Entity e;
-        if (t.is_bandit) {
+        if (t.is_emitter) {
+            e = spawn_emitter(world, pos, shooter_ecef, t.side);
+        } else if (t.is_bandit) {
             flt::BanditSpawn bs;
             bs.lat_deg = sim::to_degrees(g.latitude);
             bs.lon_deg = sim::to_degrees(g.longitude);
@@ -1564,6 +1669,9 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
             ds.side = t.side;
             ds.legs = t.legs;
             e = drone_type.spawn(world, ds);
+            if (!e.is_null() && t.health > 0.0) {
+                ecs.get<wd::Health>(e).value = t.health;
+            }
         }
         if (e.is_null()) {
             throw SetupError{std::format("target {} was refused ({})", t.line,
@@ -1731,7 +1839,8 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
     const auto apply_directive = [&](std::size_t i) {
         const Directive& d = sc.directives[i];
         if (d.is_designate) {
-            ensure_emitter(shooter);
+            // A scripted launcher radar gimbals like the jet's.
+            ensure_emitter(shooter).gimbal_limit = av::radar::kGimbalDeg / kRadToDeg;
             if (!ecs.has<wd::Designation>(shooter)) {
                 ecs.add<wd::Designation>(shooter, wd::Designation{});
             }
@@ -1886,6 +1995,47 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
             }
             const sim::Vec3 mpos = b.s.ecef;
             const wd::Kinematics& tk = ecs.get<wd::Kinematics>(target_ents[t.target]);
+            const wd::Kinematics& sk = ecs.get<wd::Kinematics>(shooter);
+            const sim::Vec3 line = tk.ecef - sk.ecef;
+            const double denom = sim::norm(line) * sim::norm(sk.velocity);
+            if (denom > 0.0) {
+                const double closure = sim::dot(line, sk.velocity) / denom;
+                // Midcourse window: only while the seeker is in Search.
+                // Leaving Search closes the window
+                // for good, so a later Memory/Search return does not reopen it.
+                if (!t.window_closed) {
+                    if (t.has_seeker &&
+                        ecs.get<wp::MunitionSeeker>(t.mun).state != wp::seeker_state::kSearch) {
+                        t.window_closed = true;
+                    } else {
+                        t.min_closure_window = std::min(t.min_closure_window, closure);
+                    }
+                }
+            }
+            if (t.has_seeker) {
+                const std::uint8_t state = ecs.get<wp::MunitionSeeker>(t.mun).state;
+                if (!t.silence_closed && t.has_guidance) {
+                    const std::uint32_t last =
+                        ecs.get<wp::MunitionGuidance>(t.mun).last_support_tick;
+                    if (last > 0) {
+                        t.seen_support = true;
+                    }
+                    if (t.seen_support) {
+                        const double silence =
+                            static_cast<double>(tick - static_cast<sim::Tick>(last)) /
+                            static_cast<double>(sim::kBaseRateHz);
+                        t.max_support_silence_s = std::max(t.max_support_silence_s, silence);
+                    }
+                    if (state != wp::seeker_state::kSearch) {
+                        t.silence_closed = true;
+                    }
+                }
+                if (state == wp::seeker_state::kMemory) {
+                    t.saw_memory = true;
+                } else if (state == wp::seeker_state::kTrack && t.saw_memory) {
+                    t.reacquired = true;
+                }
+            }
             if (t.have_prev) {
                 const wp::Approach a =
                     wp::closest_approach(t.tgt_prev - t.mun_prev, tk.ecef - mpos);
@@ -1901,6 +2051,13 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
                     t.ca_speed = b.s.speed;
                     t.ca_g = b.s.g_available;
                     t.ca_closing = closing;
+                    t.ca_velocity = b.s.velocity;
+                    if (t.has_guidance) {
+                        const wp::MunitionGuidance& g = ecs.get<wp::MunitionGuidance>(t.mun);
+                        t.ca_drift_direction = g.drift_direction;
+                        t.ca_drift = g.drift;
+                        t.ca_has_drift = sim::norm(g.drift_direction) > 0.5;
+                    }
                 }
             }
             t.mun_prev = mpos;
@@ -2009,6 +2166,18 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         r.g_at_ca = t->ca_g;
         r.lock_time_s = static_cast<double>(t->lock_ticks) / static_cast<double>(sim::kBaseRateHz);
         r.target_speed_loss_ms = target_spawn_speed[t->target] - sim::norm(t->tgt_vel_end);
+        r.launcher_closure = t->min_closure_window;
+        r.memory_seen = t->saw_memory;
+        r.reacquired = t->reacquired;
+        r.support_silence_s = t->max_support_silence_s;
+        if (t->ca_has_drift && sim::norm(t->ca_velocity) > 1e-9) {
+            const sim::Vec3 dir = t->ca_velocity / sim::norm(t->ca_velocity);
+            const sim::Vec3 drift_vec = t->ca_drift_direction * t->ca_drift;
+            r.drift_expected_m = sim::norm(drift_vec - dir * sim::dot(drift_vec, dir));
+            if (r.drift_expected_m > 1e-9) {
+                r.drift_ratio = t->min_ca / r.drift_expected_m;
+            }
+        }
         r.ground_impact = t->ground_impact;
         r.end_reason = t->end_reason;
         r.end_tick = t->end_tick;
@@ -2071,7 +2240,10 @@ std::string join(const std::vector<std::string>& parts, std::string_view sep) {
 }
 
 std::string margin_text(const MarginSpec& m) {
-    return std::format("miss{}{:.3f} m", m.greater ? ">" : "<", m.value_m);
+    return std::format(
+        "{}{}{:.3f}{}",
+        m.silence ? "silence" : (m.drift_ratio ? "drift" : (m.closure ? "closure" : "miss")),
+        m.greater ? ">" : "<", m.value, (m.closure || m.drift_ratio || m.silence) ? "" : " m");
 }
 
 // The expect lines against the run's results. Every failure names the
@@ -2115,14 +2287,22 @@ Verdict evaluate(const Scenario& sc, const std::vector<ShotResult>& results) {
                 v.ok = false;
             }
         }
+        if (e.require_memory && !(r.memory_seen && r.reacquired)) {
+            v.failures.push_back(std::format(
+                "{}: expected a Memory entry and re-acquisition, shot {} had memory_seen={} "
+                "reacquired={}",
+                line, i + 1, r.memory_seen ? "true" : "false", r.reacquired ? "true" : "false"));
+            v.ok = false;
+        }
         for (const MarginSpec& m : e.margins) {
-            const bool met =
-                m.greater ? r.miss_distance_m > m.value_m : r.miss_distance_m < m.value_m;
+            const double got =
+                m.silence ? r.support_silence_s
+                          : (m.drift_ratio ? r.drift_ratio
+                                           : (m.closure ? r.launcher_closure : r.miss_distance_m));
+            const bool met = m.greater ? got > m.value : got < m.value;
             if (!met) {
                 v.failures.push_back(
-                    std::format("{}: margin {} not met (miss_distance "
-                                "{:.3f} m)",
-                                line, margin_text(m), r.miss_distance_m));
+                    std::format("{}: margin {} not met (got {:.3f})", line, margin_text(m), got));
                 v.ok = false;
             }
         }
@@ -2173,6 +2353,14 @@ void print_shot(const ShotResult& r, const ShotSpec& s, std::size_t index) {
         std::printf("  g_available_at_end %.3f g (at the closest approach)\n", r.g_at_ca);
         std::printf("  lock_time:         %.3f s\n", r.lock_time_s);
         std::printf("  target_speed_loss: %.3f m/s\n", r.target_speed_loss_ms);
+        std::printf("  launcher_closure:  %.3f (midcourse window)\n", r.launcher_closure);
+        std::printf("  support_silence:   %.3f s (Search max)\n", r.support_silence_s);
+        std::printf("  seeker memory:     %s, reacquired: %s\n", r.memory_seen ? "yes" : "no",
+                    r.reacquired ? "yes" : "no");
+        if (r.drift_expected_m > 0.0) {
+            std::printf("  drift_expected:    %.3f m, drift_ratio: %.3f\n", r.drift_expected_m,
+                        r.drift_ratio);
+        }
         std::printf("  end:               end_reason %u at tick %llu%s\n",
                     static_cast<unsigned>(r.end_reason),
                     static_cast<unsigned long long>(r.end_tick),

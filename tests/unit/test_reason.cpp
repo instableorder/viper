@@ -85,7 +85,7 @@ VIPER_TEST("reason: slow and the raw ends come before the heuristics (W4)") {
     CHECK(derive_reason(steps) == "steps");
 }
 
-VIPER_TEST("reason: the debug component refines a lost-target end into fov, masked or sun") {
+VIPER_TEST("reason: the debug component refines a lost-target end into its loss cause") {
     // W08 P4: a lost-target end is refined by the seeker's recorded loss
     // cause when the debug component is present. kFov reads as fov, kMasked
     // as masked, and (W10b P6) kSun as sun; kSignal refines nothing (it does
@@ -112,6 +112,26 @@ VIPER_TEST("reason: the debug component refines a lost-target end into fov, mask
     decoy.debug.present = true;
     decoy.debug.lock_loss_cause = lc::kDecoy;
     CHECK(derive_reason(decoy) == "decoy");
+
+    // W13 P3: the radar seekers' causes read as themselves.
+    const struct {
+        std::uint8_t cause;
+        const char* want;
+    } radar_causes[] = {
+        {lc::kNotch, "notch"}, {lc::kSupportLost, "support_lost"}, {lc::kRange, "range"}};
+    for (const auto& c : radar_causes) {
+        ReasonInput in = closed_fast_miss(er::kLostTarget);
+        in.debug.present = true;
+        in.debug.lock_loss_cause = c.cause;
+        CHECK(derive_reason(in) == c.want);
+        // Only where the component is present, and only for the lost-target end.
+        in.debug.present = false;
+        CHECK(derive_reason(in) == "lost_target");
+        in.debug.present = true;
+        in.end_reason = er::kGround;
+        in.ground_impact = true;
+        CHECK(derive_reason(in) == "ground");
+    }
 
     // kSignal: the lock was lost to something, but the seeker does not say
     // which weakness — the raw name stands, not a guessed refinement.
