@@ -1439,10 +1439,8 @@ void step_anti_radiation(sim::World& world, const world::Environment& env, sim::
 // deterministic storage order.
 void step_one(sim::World& world, const world::Environment& env, sim::Entity e, MunitionBody& b,
               MunitionSeeker& sk, const WeaponDefinition& def,
-              const std::vector<Candidate>& candidates,
-              const std::vector<EmitterSource>& emitters,
-              const std::vector<Designator>& designators,
-              sim::Tick now, double dt) {
+              const std::vector<Candidate>& candidates, const std::vector<EmitterSource>& emitters,
+              const std::vector<Designator>& designators, sim::Tick now, double dt) {
     const sim::Ecs& ecs = world.ecs();
     // Plan step 7 (W10b P3): the head is spent after run_time seconds of
     // flight — Off, terminal, however it got there (Search, Track or Memory).
