@@ -427,6 +427,7 @@ const char* event_name(sim::EventKind k) {
         case sim::EventKind::GroundImpact: return "GroundImpact";
         case sim::EventKind::Destroyed: return "Destroyed";
         case sim::EventKind::Burst: return "Burst";
+        case sim::EventKind::DecoyReleased: return "DecoyReleased";
     }
     return "event";
 }

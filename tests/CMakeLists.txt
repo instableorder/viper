@@ -12,6 +12,7 @@ add_executable(viper_unit_tests
   unit/test_sweep.cpp
   unit/test_trace.cpp
   unit/test_core.cpp
+  unit/test_decoys.cpp
   unit/test_displays.cpp
   unit/test_ecs.cpp
   unit/test_fm.cpp

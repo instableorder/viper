@@ -66,6 +66,7 @@ A script is `;`-separated legs on the target drone:
     for <Ns>                  ... for that long (else until its end condition)
     until bearing <deg>       ... until the threat bears that wide (a munition
     until range <dist>        ... is within that range of the drone)
+    dispense flare|chaff      one decoy, once, when the leg starts
 
 A leg without `for`/`until` ends at once: the drone then *holds* — wings
 level, 1 g, the previous throttle — until the next leg or a trigger fires.

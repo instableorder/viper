@@ -584,7 +584,18 @@ std::optional<tg::Leg> parse_leg(std::string_view text, ScenarioError& err) {
     bool have_duration = false;
     bool have_until = false;
     while (i < tok.size()) {
-        if (tok[i] == "for") {
+        if (tok[i] == "dispense") {
+            if (i + 1 >= tok.size() || (tok[i + 1] != "flare" && tok[i + 1] != "chaff")) {
+                err.message = "leg: \"dispense\" needs flare or chaff";
+                return std::nullopt;
+            }
+            if (leg.dispense != tg::dispense::kNone) {
+                err.message = "leg: two dispense clauses";
+                return std::nullopt;
+            }
+            leg.dispense = tok[i + 1] == "flare" ? tg::dispense::kFlare : tg::dispense::kChaff;
+            i += 2;
+        } else if (tok[i] == "for") {
             if (i + 1 >= tok.size()) {
                 err.message = "leg: \"for\" needs a duration";
                 return std::nullopt;

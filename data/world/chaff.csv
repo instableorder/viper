@@ -1,0 +1,11 @@
+# chaff: the chaff decoy (W12): signature curve over age (cross-section rises to peak in rise_time, holds hold_time, falls to end over decay_time; then the decoy is removed) and its flight. Fictional: invented for Viper, every value a tuning value chosen for feel, not performance. Project: https://github.com/instableorder/viper
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+key,value,unit,page,status,basis
+peak,15,m2,,tuning,invented for Viper: a larger return than the jet
+end,5,m2,,tuning,invented for Viper: the cloud thinning
+rise_time,1,s,,tuning,invented for Viper: bloom
+hold_time,0,s,,tuning,invented for Viper: the decay starts at the peak
+decay_time,19,s,,tuning,invented for Viper: slow decay
+drag_area_over_mass,1.5,m2/kg,,tuning,invented for Viper: stops in the air within two seconds
+eject_speed,30,m/s,,tuning,invented for Viper: dispenser ejection
+size,5,m,,tuning,invented for Viper: for imaging seekers

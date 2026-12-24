@@ -85,7 +85,7 @@ struct EntityPose {
 
 // What happened. The numbers are part of the stream (a recording of it, a
 // sound table): add new kinds at the end, never renumber. W11 added Burst,
-// W12 adds decoy released, and so on, as they create them.
+// W12 DecoyReleased, and so on, as they create them.
 enum class EventKind : std::uint8_t {
     Launch = 1,   // a munition left its launcher
     Burnout = 2,  // the motor stopped
@@ -111,6 +111,10 @@ enum class EventKind : std::uint8_t {
     // GroundImpact. (A drain orders by kind within a tick: GroundImpact,
     // Destroyed, Burst.)
     Burst = 5,
+    // A flare or chaff bundle left the jet's dispenser: entity and
+    // source_kind are the decoy's, position and velocity its first ones.
+    // (Drone releases emit no event; the drone has no event sink.)
+    DecoyReleased = 6,
 };
 
 // The tick a change made now first shows in: the world tick after the step it
