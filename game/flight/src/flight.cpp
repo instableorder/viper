@@ -160,6 +160,9 @@ JetView JetView::lerp(const JetView& a, const JetView& b, double t) {
     // above; the locked flag snaps to the newer tick (the copy above).
     v.seeker_signal = mix(a.seeker_signal, b.seeker_signal);
     v.seeker_threshold = mix(a.seeker_threshold, b.seeker_threshold);
+    if (a.impact_valid && b.impact_valid) {
+        v.impact_point = a.impact_point + (b.impact_point - a.impact_point) * t;
+    }
     if (a.has_target && b.has_target) {
         // Both ticks hold a target: the position blends. The slice has one
         // bandit, so a between-tick re-lock onto another contact cannot
@@ -290,6 +293,8 @@ JetView Flight::view(const sim::World& world) const {
     // — a store list hard-coded here would copy the mapping and go stale
     // with a third weapon.
     v.shoot_cue = f16_->shot_ready(world);
+    v.impact_point = f16_->impact_point();
+    v.impact_valid = f16_->impact_valid();
     return v;
 }
 

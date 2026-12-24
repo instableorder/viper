@@ -40,6 +40,7 @@ add_executable(viper_unit_tests
   unit/test_tick.cpp
   unit/test_vehicle.cpp
   unit/test_weapons.cpp
+  unit/test_bombs.cpp
   unit/test_world.cpp)
 target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::asset viper::input
   viper::session viper::sensors viper::weapons viper::targets viper::flight viper::avionics viper::fight viper::hud viper::displays viper::testbed viper::platform viper::audio viper::sound)
