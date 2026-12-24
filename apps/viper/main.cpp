@@ -70,6 +70,8 @@
 //     --opentrack [PORT]   head tracking from OpenTrack's UDP output (default 4242)
 //     --vr                 VR through OpenXR (SteamVR, Monado): the headset shows the
 //                          cockpit, the window mirrors the left eye; keypad 5 recentres
+//     --no-eye-mask        VR only: also shade what the headset's lenses never show (to
+//                          compare; by default the runtime's hidden-area mask is drawn first)
 //     --menu               show the main menu (RmlUi product UI spike; Esc toggles it)
 //     --cockpit FILE       a cockpit model (.glb) in place of the code placeholder:
 //                          the head starts at its pt_eye_design (tools/art/
@@ -263,6 +265,7 @@ struct Options {
     std::string terrain_materials;
     std::optional<std::uint16_t> opentrack;
     bool vr = false;
+    bool no_eye_mask = false;  // VR only: ignore the runtime's hidden-area mask
     bool menu = false;
     std::string screenshot;
     double screenshot_after = 4.0;
@@ -510,6 +513,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.opentrack = port;
         } else if (a == "--vr") {
             o.vr = true;
+        } else if (a == "--no-eye-mask") {
+            o.no_eye_mask = true;
         } else if (a == "--menu") {
             o.menu = true;
         } else if (a == "--fight") {
@@ -822,6 +827,16 @@ flight::Spawn spawn_point(const Options& o, const viper::terrain::EnvironmentSer
     return s;
 }
 
+void set_eye_mask(render::Renderer& renderer, const viper::xr::HiddenMesh& mesh) {
+    std::array<std::vector<render::float2>, 2> eyes;
+    for (std::size_t i = 0; i < 2; ++i) {
+        for (const viper::xr::TangentPoint p : mesh.eyes[i]) {
+            eyes[i].push_back({p.x, p.y});
+        }
+    }
+    renderer.set_eye_mask(eyes[0], eyes[1]);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1039,6 +1054,8 @@ int main(int argc, char** argv) {
             VIPER_LOG_WARN("app", "--vr: no OpenXR session; flat screen only");
         }
     }
+
+    std::uint64_t eye_mask_revision = 0;
 
     // Input (flight world): devices -> mapper -> commands, once per tick.
     std::unique_ptr<input::SdlInput> devices;
@@ -1816,6 +1833,11 @@ int main(int argc, char** argv) {
         std::optional<viper::xr::Frame> xr_frame;
         if (xr_session) {
             xr_session->poll();
+            if (const viper::xr::HiddenMesh& mesh = xr_session->hidden_mesh();
+                !o.no_eye_mask && mesh.revision != eye_mask_revision) {
+                eye_mask_revision = mesh.revision;
+                set_eye_mask(*renderer, mesh);
+            }
             if (xr_session->exit_requested()) {
                 quit = true;
             } else if (xr_session->running()) {

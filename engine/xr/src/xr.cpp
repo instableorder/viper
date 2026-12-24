@@ -203,6 +203,9 @@ struct Runtime::Impl final : platform::VulkanHooks {
     PFN_xrConvertTimeToTimespecTimeKHR to_os_clock = nullptr;
 #endif
 
+    // Null when the runtime lacks XR_KHR_visibility_mask.
+    PFN_xrGetVisibilityMaskKHR get_visibility_mask = nullptr;
+
     // The monotonic_ns() time of an XrTime, or 0 when it cannot be converted.
     [[nodiscard]] std::uint64_t monotonic_ns(XrTime t) const {
         if (to_os_clock == nullptr) {
@@ -327,6 +330,7 @@ std::unique_ptr<Runtime> Runtime::create(bool debug) {
     api.xrEnumerateInstanceExtensionProperties(nullptr, n, &n, exts.data());
     bool vulkan2 = false;
     bool clock = false;
+    bool visibility_mask = false;
     for (const XrExtensionProperties& e : exts) {
         if (debug) {
             VIPER_LOG_INFO("xr", "extension {} v{}", e.extensionName, e.extensionVersion);
@@ -334,13 +338,21 @@ std::unique_ptr<Runtime> Runtime::create(bool debug) {
         vulkan2 =
             vulkan2 || std::strcmp(e.extensionName, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME) == 0;
         clock = clock || std::strcmp(e.extensionName, kClockExtension) == 0;
+        visibility_mask = visibility_mask ||
+                          std::strcmp(e.extensionName, XR_KHR_VISIBILITY_MASK_EXTENSION_NAME) == 0;
     }
     if (!vulkan2) {
         VIPER_LOG_ERROR("xr", "the OpenXR runtime has no {}", XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME);
         return nullptr;
     }
 
-    const char* const enabled[] = {XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, kClockExtension};
+    std::vector<const char*> enabled{XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME};
+    if (clock) {
+        enabled.push_back(kClockExtension);
+    }
+    if (visibility_mask) {
+        enabled.push_back(XR_KHR_VISIBILITY_MASK_EXTENSION_NAME);
+    }
     auto ci = make<XrInstanceCreateInfo>(XR_TYPE_INSTANCE_CREATE_INFO);
     constexpr char kName[] = "Viper";
     static_assert(sizeof(kName) <= XR_MAX_APPLICATION_NAME_SIZE);
@@ -350,8 +362,8 @@ std::unique_ptr<Runtime> Runtime::create(bool debug) {
     ci.applicationInfo.engineVersion = 1;
     // OpenXR 1.0: what SteamVR offers (2.19); 1.1 runtimes accept it too.
     ci.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
-    ci.enabledExtensionCount = clock ? 2 : 1;
-    ci.enabledExtensionNames = enabled;
+    ci.enabledExtensionCount = static_cast<std::uint32_t>(enabled.size());
+    ci.enabledExtensionNames = enabled.data();
     if (!x.check(api.xrCreateInstance(&ci, &x.instance), "xrCreateInstance")) {
         x.instance = XR_NULL_HANDLE;
         return nullptr;
@@ -372,6 +384,11 @@ std::unique_ptr<Runtime> Runtime::create(bool debug) {
     }
     if (x.to_os_clock == nullptr) {
         VIPER_LOG_WARN("xr", "the runtime has no {}: display times are estimated", kClockExtension);
+    }
+    if (visibility_mask && XR_FAILED(api.xrGetInstanceProcAddr(
+                               x.instance, "xrGetVisibilityMaskKHR",
+                               reinterpret_cast<PFN_xrVoidFunction*>(&x.get_visibility_mask)))) {
+        x.get_visibility_mask = nullptr;
     }
     auto ip = make<XrInstanceProperties>(XR_TYPE_INSTANCE_PROPERTIES);
     if (XR_SUCCEEDED(api.xrGetInstanceProperties(x.instance, &ip))) {
@@ -417,10 +434,51 @@ struct Session::Impl {
         std::uint32_t acquired = UINT32_MAX;  // image index this frame
     };
     std::array<Eye, 2> eyes{};
+    HiddenMesh hidden;
 
+    void read_hidden_mesh();
     [[nodiscard]] const Api& api() const { return rt->api; }
     bool check(XrResult r, std::string_view what) const { return rt->check(r, what); }
 };
+
+void Session::Impl::read_hidden_mesh() {
+    std::array<std::vector<TangentPoint>, 2> mesh;
+    for (std::uint32_t eye = 0; eye < 2 && rt->get_visibility_mask != nullptr; ++eye) {
+        const auto get = [&](XrVisibilityMaskKHR& m) {
+            return check(
+                rt->get_visibility_mask(session, kViewConfig, eye,
+                                        XR_VISIBILITY_MASK_TYPE_HIDDEN_TRIANGLE_MESH_KHR, &m),
+                "xrGetVisibilityMaskKHR");
+        };
+        auto m = make<XrVisibilityMaskKHR>(XR_TYPE_VISIBILITY_MASK_KHR);
+        if (!get(m) || m.vertexCountOutput == 0 || m.indexCountOutput == 0) {
+            continue;
+        }
+        std::vector<XrVector2f> vertices(m.vertexCountOutput);
+        std::vector<std::uint32_t> indices(m.indexCountOutput);
+        m.vertexCapacityInput = m.vertexCountOutput;
+        m.vertices = vertices.data();
+        m.indexCapacityInput = m.indexCountOutput;
+        m.indices = indices.data();
+        if (!get(m)) {
+            continue;
+        }
+        for (const std::uint32_t i : indices) {
+            const XrVector2f v = i < vertices.size() ? vertices[i] : XrVector2f{};
+            mesh[eye].push_back({v.x, v.y});
+        }
+    }
+    if (mesh[0].empty() && mesh[1].empty()) {
+        VIPER_LOG_INFO("xr", "no hidden-area mask: {}",
+                       rt->get_visibility_mask == nullptr
+                           ? "the runtime has no " XR_KHR_VISIBILITY_MASK_EXTENSION_NAME
+                           : "the runtime gives none");
+    }
+    if (mesh != hidden.eyes) {
+        hidden.eyes = std::move(mesh);
+        ++hidden.revision;
+    }
+}
 
 Session::Session() : impl_(std::make_unique<Impl>()) {}
 
@@ -555,6 +613,7 @@ std::unique_ptr<Session> Session::create(Runtime& runtime, platform::VulkanDevic
     VIPER_LOG_INFO("xr", "session created: 2 eye swapchains of {} images, {}x{}, format {}",
                    s.eyes[0].images.size(), s.extent.width, s.extent.height,
                    static_cast<int>(s.format));
+    s.read_hidden_mesh();
     return out;
 }
 
@@ -581,6 +640,7 @@ void Session::poll() {
                 }
                 break;
             }
+            case XR_TYPE_EVENT_DATA_VISIBILITY_MASK_CHANGED_KHR: s.read_hidden_mesh(); break;
             case XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING:
                 VIPER_LOG_WARN("xr", "the OpenXR runtime is going away");
                 s.exit = true;
@@ -604,6 +664,10 @@ bool Session::focused() const noexcept {
 
 bool Session::exit_requested() const noexcept {
     return impl_->exit;
+}
+
+const HiddenMesh& Session::hidden_mesh() const noexcept {
+    return impl_->hidden;
 }
 
 VkExtent2D Session::eye_extent() const noexcept {
