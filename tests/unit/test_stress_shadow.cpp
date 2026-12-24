@@ -90,7 +90,7 @@ public:
     [[nodiscard]] float texel(int x, int y) const {
         x = std::clamp(x, 0, size_ - 1);
         y = std::clamp(y, 0, size_ - 1);
-        return depth_[static_cast<std::size_t>(y * size_ + x)];
+        return depth_[index(x, y)];
     }
     // One nearest-texel comparison, as GREATER_OR_EQUAL.
     [[nodiscard]] float fetch(float2 uv, float reference) const {
@@ -102,6 +102,10 @@ public:
     }
 
 private:
+    [[nodiscard]] std::size_t index(int x, int y) const {
+        return static_cast<std::size_t>(y) * static_cast<std::size_t>(size_) +
+               static_cast<std::size_t>(x);
+    }
     void triangle(const float3& a, const float3& b, const float3& c) {
         const auto s = static_cast<float>(size_);
         const auto px = [s](const float3& p) {
@@ -128,7 +132,7 @@ private:
                 const float w0 = edge(p1, p2);
                 const float w1 = edge(p2, p0);
                 if (w0 >= 0.0F && w1 >= 0.0F && w2 >= 0.0F) {
-                    float& d = depth_[static_cast<std::size_t>(y * size_ + x)];
+                    float& d = depth_[index(x, y)];
                     d = std::max(d, w0 * a.z + w1 * b.z + w2 * c.z);
                 }
             }

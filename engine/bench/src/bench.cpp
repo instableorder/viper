@@ -231,7 +231,9 @@ std::string format_frame(std::uint64_t frame, const FrameRecord& record) {
 }
 
 double LateFrames::mean_interval_ms() const noexcept {
-    return frames_ < 2 ? 0.0 : static_cast<double>(*previous_ - first_) * 1e-6 / (frames_ - 1);
+    return frames_ < 2
+               ? 0.0
+               : static_cast<double>(previous_.value_or(first_) - first_) * 1e-6 / (frames_ - 1);
 }
 
 void LateFrames::on_frame(std::int64_t display_time_ns, std::int64_t period_ns) {

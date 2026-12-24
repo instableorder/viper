@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace viper::render {
 
@@ -431,7 +432,9 @@ void StressPass::read_back_shadows(std::uint32_t slot) {
     }
     stats_.shadows.buildings = c.buildings;
     stats_.shadows.trees_drawn = c.trees;
-    if (!expected_casters_[slot]) {
+    const std::optional<StressSunMaps::Counts> expected =
+        std::exchange(expected_casters_[slot], std::nullopt);
+    if (!expected) {
         return;
     }
     // As for the scene's cull, rounding may flip a few.
@@ -440,13 +443,12 @@ void StressPass::read_back_shadows(std::uint32_t slot) {
     };
     bool mismatch = false;
     for (std::size_t i = 0; i < c.buildings.size(); ++i) {
-        mismatch = mismatch || differs(c.buildings[i], expected_casters_[slot]->buildings[i]) ||
-                   differs(c.trees[i], expected_casters_[slot]->trees[i]);
+        mismatch = mismatch || differs(c.buildings[i], expected->buildings[i]) ||
+                   differs(c.trees[i], expected->trees[i]);
     }
     if (mismatch && ++stats_.mismatched_frames <= 3) {
         VIPER_LOG_ERROR("render", "sun maps: the GPU's casters differ from the CPU reference's");
     }
-    expected_casters_[slot].reset();
 }
 
 void StressPass::extract_shadows(const Scene& scene, std::span<const CullView> cull,
