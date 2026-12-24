@@ -332,6 +332,7 @@ VIPER_TEST(
     st.ribbon_chunks = 4321;
     st.trees = 1000000;
     st.tree_distance_m = 5000.0;
+    st.min_pixels = 2.5;
     st.unique_visible = 1500;
     st.instanced_visible = 250000;
     st.indirect_count = true;
@@ -340,7 +341,7 @@ VIPER_TEST(
     CHECK(contains(row,
                    "\"stress\":{\"scene\":\"vegas\",\"scene_hash\":\"00ff00ff00ff00ff\","
                    "\"buildings\":98765,\"ribbon_chunks\":4321,\"trees\":1000000,"
-                   "\"tree_distance_m\":5000.0000,\"unique_visible\":1500,"
+                   "\"tree_distance_m\":5000.0000,\"min_pixels\":2.5000,\"unique_visible\":1500,"
                    "\"instanced_visible\":250000,\"indirect_count\":true}"));
     CHECK(row.back() == '}' && row.find('\n') == std::string::npos);
 }

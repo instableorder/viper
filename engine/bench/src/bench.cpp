@@ -425,6 +425,7 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
              std::format(",\"buildings\":{},\"ribbon_chunks\":{},\"trees\":{}", st.buildings,
                          st.ribbon_chunks, st.trees) +
              ",\"tree_distance_m\":" + num(st.tree_distance_m) +
+             ",\"min_pixels\":" + num(st.min_pixels) +
              std::format(",\"unique_visible\":{},\"instanced_visible\":{},\"indirect_count\":{}}}",
                          st.unique_visible, st.instanced_visible,
                          st.indirect_count ? "true" : "false");

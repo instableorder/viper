@@ -257,6 +257,7 @@ struct StressInfo {
     std::uint32_t ribbon_chunks = 0;
     std::uint32_t trees = 0;
     double tree_distance_m = 0.0;      // the knob: instanced meshes beyond it are culled (0: none)
+    double min_pixels = 0.0;           // the knob: smaller instances are not drawn (0: all are)
     std::uint32_t unique_visible = 0;  // kept by the cull at the end of the run
     std::uint32_t instanced_visible = 0;
     bool indirect_count = false;

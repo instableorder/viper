@@ -76,6 +76,17 @@ class UpdateResults(unittest.TestCase):
         out = ur.merge(README, [row(), row(stress=stress), row(stress={**stress, "tree_distance_m": 2000.0})])
         self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 3)
 
+    def test_stress_row_states_the_size_limit_only_when_on(self):
+        stress = {"scene": "vegas", "scene_hash": "00ff00ff00ff00ff", "buildings": 1, "ribbon_chunks": 1,
+                  "trees": 1, "tree_distance_m": 5000.0, "unique_visible": 1, "instanced_visible": 1,
+                  "indirect_count": True}
+        limited = {**stress, "min_pixels": 2.5}
+        self.assertIn("stress vegas (trees to 5000 m, min 2.5 px)", ur.table_line(row(stress=limited)))
+        # A row recorded before the field existed reads as one with the limit off.
+        self.assertEqual(ur.table_line(row(stress=stress)), ur.table_line(row(stress={**stress, "min_pixels": 0.0})))
+        out = ur.merge(README, [row(stress=stress), row(stress=limited)])
+        self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 2)
+
     def test_terrain_density_other_than_the_default_is_its_own_line(self):
         def terrain(lod, cells=None):
             t = {"drawn": 10, "resident": 20, "pending": 0, "lod_pixels": lod}
