@@ -30,7 +30,12 @@
 #            merges the rows into tests/bench/README.md. Needs the nevada bake (--theatre, default
 #            ~/.cache/viper/out/nevada here) and the scene tools/stress/extract_osm.py made
 #            (~/.cache/viper/stress/vegas.vscene, or VIPER_CHECK_STRESS_SCENE); skips if absent
-#   all      build test lint models gpu (not vr, bench, bench-stress, bake: they need you or a quiet machine)
+#   bench-shadows  the sun shadows of the stress scene: every camera of vegas.cameras and
+#            shadows.cameras with shadows off, frozen and live, at the default time and with the
+#            sun about 10 degrees up, and a validation run; merges the rows into
+#            tests/bench/README.md. Needs what bench-stress needs; more viper flags for the
+#            shadowed runs in VIPER_CHECK_SHADOW_ARGS (e.g. --stress-shadow-trees)
+#   all      build test lint models gpu (not vr, the bench steps, bake: they need you or a quiet machine)
 #
 # Options:
 #   --preset NAME   CMake preset (default linux-clang)
@@ -82,7 +87,7 @@ expanded=()
 for s in "${steps[@]}"; do
     case "$s" in
         all) expanded+=(build test lint models gpu) ;;
-        build | test | lint | models | gpu | vr | bench | bench-vr | stress | bench-stress | bake) expanded+=("$s") ;;
+        build | test | lint | models | gpu | vr | bench | bench-vr | stress | bench-stress | bench-shadows | bake) expanded+=("$s") ;;
         *) echo "unknown step $s (see --help)" >&2; exit 2 ;;
     esac
 done
@@ -344,23 +349,58 @@ step_stress() {
     grep -o '"stress":{[^}]*}' "$rows"
 }
 
-step_bench-stress() {
-    local scene="${VIPER_CHECK_STRESS_SCENE:-vegas}" rc=0 rows="$out/bench-stress-rows.jsonl"
+# stress_prepare: sets scene to the stress scene's id and theatre to the one that holds
+# it; returns 77 (skip) without the scene file.
+stress_prepare() {
+    scene="${VIPER_CHECK_STRESS_SCENE:-vegas}"
     local file="${XDG_CACHE_HOME:-$HOME/.cache}/viper/stress/$scene.vscene"
     # The default theatre (a few km around the runways) has no Las Vegas.
     [ "$theatre" = "$root/data/terrain/nellis-test" ] &&
         theatre="${XDG_CACHE_HOME:-$HOME/.cache}/viper/out/nevada"
     [ -f "$file" ] || { skip "no stress scene at $file (tools/stress/README.md)"; return; }
+    echo "scene: $scene, $(sha256sum "$file" | cut -c1-16) (sha256 of the file; the rows carry its own hash)"
+}
+
+step_bench-stress() {
+    local scene rc=0 rows="$out/bench-stress-rows.jsonl"
+    stress_prepare || return
     VIPER_CHECK_BENCH_CAMERAS="${VIPER_CHECK_BENCH_CAMERAS:-$root/tests/bench/vegas.cameras}"
     bench_prepare || return
     : > "$rows"
-    echo "scene: $scene, $(sha256sum "$file" | cut -c1-16) (sha256 of the file; the rows carry its own hash)"
     local frames="${VIPER_CHECK_BENCH_FRAMES:-600}"
     # The baseline first: the same cameras with the stress scene off, so the rows compare line by line.
     bench_cameras_run bench-baseline "$frames" "$rows" || rc=1
     bench_cameras_run bench-stress "$frames" "$rows" --stress "$scene" || rc=1
     bench_cameras_run bench-stress-unlimited "$frames" "$rows" --stress "$scene" --stress-tree-distance 0 --stress-min-pixels 0 || rc=1
     bench_cameras_run bench-stress-validation 120 "$rows" --validation --stress "$scene" || rc=1
+    bench_merge "$rows" || rc=1
+    echo "rows: $rows; table: tests/bench/README.md (commit the change first, then the table)"
+    echo "Screenshots of OpenStreetMap-derived buildings go with the line: (c) OpenStreetMap contributors"
+    return $rc
+}
+
+step_bench-shadows() {
+    local scene rc=0 rows="$out/bench-shadow-rows.jsonl" file time utc_args=() extra=()
+    stress_prepare || return
+    read -r -a extra <<< "${VIPER_CHECK_SHADOW_ARGS:-}"
+    local frames="${VIPER_CHECK_BENCH_FRAMES:-600}"
+    : > "$rows"
+    for file in vegas shadows; do
+        VIPER_CHECK_BENCH_CAMERAS="$root/tests/bench/$file.cameras" bench_prepare || return
+        # "" is the default date and time; 14:42 UTC has the sun about 10 degrees up.
+        for time in "" 2026-10-15T14:42; do
+            utc_args=()
+            [ -n "$time" ] && utc_args=(--utc "$time")
+            local label="shadows-$file${time:+-low}"
+            bench_cameras_run "$label-off" "$frames" "$rows" --stress "$scene" "${utc_args[@]}" || rc=1
+            bench_cameras_run "$label-frozen" "$frames" "$rows" --stress "$scene" "${utc_args[@]}" \
+                --stress-shadows --stress-shadow-freeze "${extra[@]}" || rc=1
+            bench_cameras_run "$label-live" "$frames" "$rows" --stress "$scene" "${utc_args[@]}" \
+                --stress-shadows "${extra[@]}" || rc=1
+        done
+        bench_cameras_run "shadows-$file-validation" 120 "$rows" --validation --stress "$scene" \
+            --stress-shadows --stress-shadow-trees || rc=1
+    done
     bench_merge "$rows" || rc=1
     echo "rows: $rows; table: tests/bench/README.md (commit the change first, then the table)"
     echo "Screenshots of OpenStreetMap-derived buildings go with the line: (c) OpenStreetMap contributors"

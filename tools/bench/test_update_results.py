@@ -91,6 +91,30 @@ class UpdateResults(unittest.TestCase):
         out = ur.merge(README, [row(stress=stress), row(stress=limited)])
         self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 2)
 
+    def test_shadow_switches_and_the_sun_are_part_of_the_key(self):
+        stress = {"scene": "vegas", "scene_hash": "00ff00ff00ff00ff", "buildings": 1, "ribbon_chunks": 1,
+                  "trees": 1, "tree_distance_m": 5000.0, "unique_visible": 1, "instanced_visible": 1,
+                  "indirect_count": True}
+        shadows = {"trees": False, "freeze": False, "size": 2048, "levels": 6, "strength": 0.75,
+                   "sun_elevation_deg": 43.21, "format": "D16", "building_casters": [1, 2, 3, 4, 5, 6],
+                   "tree_casters": [0, 0, 0, 0, 0, 0]}
+
+        def shadowed(**changed):
+            return row(stress={**stress, "shadows": {**shadows, **changed}})
+
+        line = ur.table_line(shadowed())
+        for part in ("shadows (2048, 6 levels, strength 0.75)", "sun 43.2 deg, D16",
+                     "1/2/3/4/5/6 buildings"):
+            self.assertIn(part, line)
+        self.assertIn("trees, frozen)", ur.table_line(shadowed(trees=True, freeze=True)))
+        low = {"utc_days_j2000": 9784.1125}
+        self.assertIn("at 2026-10-15T14:42", ur.table_line(row(fixed=low)))
+        self.assertEqual(ur.table_line(row(fixed={"utc_days_j2000": 9784.270833})), ur.table_line(row()))
+        rows = [row(stress=stress), shadowed(), shadowed(freeze=True), shadowed(trees=True), shadowed(size=4096),
+                shadowed(levels=4), shadowed(strength=1.0), row(stress=stress, fixed=low)]
+        out = ur.merge(README, rows)
+        self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), len(rows))
+
     def test_terrain_density_other_than_the_default_is_its_own_line(self):
         def terrain(lod, cells=None):
             t = {"drawn": 10, "resident": 20, "pending": 0, "lod_pixels": lod}

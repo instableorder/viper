@@ -251,6 +251,20 @@ struct TerrainCounts {
         0.0;  // effective mesh cells drawn (kMinCells clamp makes the knob saturate)
 };
 
+// The stress scene's sun shadows (--stress-shadows): the switches the cost depends on, the
+// sun they were drawn for and the casters drawn into each level of the maps.
+struct ShadowInfo {
+    bool trees = false;
+    bool freeze = false;
+    std::uint32_t size = 0;
+    std::uint32_t levels = 0;
+    double strength = 0.0;
+    double sun_elevation_deg = 0.0;
+    std::string format;                           // "D16" or "D32"
+    std::vector<std::uint32_t> building_casters;  // per level
+    std::vector<std::uint32_t> tree_casters;
+};
+
 // The stress scene of a run (viper --stress): what was loaded and what the cull
 // kept, so a row states the density it was measured at and the distance knob.
 struct StressInfo {
@@ -264,6 +278,7 @@ struct StressInfo {
     std::uint32_t unique_visible = 0;  // kept by the cull at the end of the run
     std::uint32_t instanced_visible = 0;
     bool indirect_count = false;
+    std::optional<ShadowInfo> shadows;  // only with sun shadows on
 };
 
 // The cloud layer of a run (viper --clouds): the knobs the cost depends on, so a row of the

@@ -359,6 +359,25 @@ std::string stat_object(std::span<const double> values, bool with_min = false) {
     return s + "}";
 }
 
+std::string counts(std::span<const std::uint32_t> values) {
+    std::string s = "[";
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        s += std::format("{}{}", i == 0 ? "" : ",", values[i]);
+    }
+    return s + "]";
+}
+
+// The stress object's "shadows" member.
+std::string shadow_object(const ShadowInfo& sh) {
+    return std::format(",\"shadows\":{{\"trees\":{},\"freeze\":{},\"size\":{},\"levels\":{}",
+                       sh.trees, sh.freeze, sh.size, sh.levels) +
+           ",\"strength\":" + num(sh.strength) +
+           ",\"sun_elevation_deg\":" + num(sh.sun_elevation_deg) +
+           ",\"format\":" + json_string(sh.format) +
+           ",\"building_casters\":" + counts(sh.building_casters) +
+           ",\"tree_casters\":" + counts(sh.tree_casters) + "}";
+}
+
 }  // namespace
 
 std::string format_row(const RunInfo& info, const FrameSamples& samples) {
@@ -426,9 +445,13 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
                          st.ribbon_chunks, st.trees) +
              ",\"tree_distance_m\":" + num(st.tree_distance_m) +
              ",\"min_pixels\":" + num(st.min_pixels) +
-             std::format(",\"unique_visible\":{},\"instanced_visible\":{},\"indirect_count\":{}}}",
+             std::format(",\"unique_visible\":{},\"instanced_visible\":{},\"indirect_count\":{}",
                          st.unique_visible, st.instanced_visible,
                          st.indirect_count ? "true" : "false");
+        if (st.shadows) {
+            r += shadow_object(*st.shadows);
+        }
+        r += '}';
     }
     if (info.clouds) {
         r += ",\"clouds\":{\"quality\":" + json_string(info.clouds->quality) +

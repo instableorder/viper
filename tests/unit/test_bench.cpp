@@ -346,6 +346,20 @@ VIPER_TEST(
                    "\"buildings\":98765,\"ribbon_chunks\":4321,\"trees\":1000000,"
                    "\"tree_distance_m\":5000.0000,\"min_pixels\":2.5000,\"unique_visible\":1500,"
                    "\"instanced_visible\":250000,\"indirect_count\":true}"));
+    CHECK(!contains(row, "\"shadows\""));
+    info.stress->shadows = ShadowInfo{.trees = true,
+                                      .freeze = false,
+                                      .size = 2048,
+                                      .levels = 2,
+                                      .strength = 0.75,
+                                      .sun_elevation_deg = 10.0,
+                                      .format = "D16",
+                                      .building_casters = {12, 34},
+                                      .tree_casters = {5, 0}};
+    CHECK(contains(format_row(info, s),
+                   "\"indirect_count\":true,\"shadows\":{\"trees\":true,\"freeze\":false,"
+                   "\"size\":2048,\"levels\":2,\"strength\":0.7500,\"sun_elevation_deg\":10.0000,"
+                   "\"format\":\"D16\",\"building_casters\":[12,34],\"tree_casters\":[5,0]}}"));
     CHECK(row.back() == '}' && row.find('\n') == std::string::npos);
 }
 

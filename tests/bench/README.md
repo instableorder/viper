@@ -124,6 +124,21 @@ contributors". The stress passes are `stress clear`, `stress cull` and `stress r
 draws are in the `scene` pass: a stress cost is the difference of the `scene` and total times
 against the baseline row, plus the three passes. The city number is recorded, not gated.
 
+The sun shadows of the same scene (`viper --stress ID --stress-shadows`) have their own step:
+
+```sh
+tools/local/check.sh bench-shadows
+```
+
+It runs every camera of `vegas.cameras` and `shadows.cameras` (a pass 500 ft over the Strip and one
+on the ground at Nellis) with shadows off, frozen (`--stress-shadow-freeze`: the maps are drawn once)
+and live, each at the default time and with the sun about 10 degrees up, then a validation run.
+Frozen minus off is the cost of the lookup in the terrain and surface shaders, live minus frozen
+that of drawing the maps. Each level's cull and draw are passes of their own (`shadow cull 0`,
+`shadow draw 0`, with `shadow clear` and `shadow readback`). A shadowed row's **Mode** says the map
+size, levels, strength, `trees` and `frozen`, a row at another time than the default says it, and the
+**Counts** state the sun's elevation, the map format and the casters drawn per level.
+
 The cloud layer (`viper --clouds`) is measured with the same cameras by hand, one run per
 setting of the grid (`--clouds-scale` x `--clouds-steps`, with `--clouds-quality crude` and `target`),
 for example:

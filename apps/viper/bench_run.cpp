@@ -4,6 +4,9 @@
 #include <viper/render/renderer.hpp>
 #include <viper/xr/xr.hpp>
 
+#include <cstdint>
+#include <vector>
+
 namespace viper::app {
 
 BenchRun::BenchRun(bench::RunInfo info, const bench::RunPlan& plan, std::filesystem::path out,
@@ -74,6 +77,21 @@ bool BenchRun::write(const render::Renderer& renderer, std::uint32_t validation_
             info_.stress->tree_distance_m = st->tree_distance_m;
             info_.stress->min_pixels = st->min_pixels;
             info_.stress->indirect_count = st->indirect_count;
+            if (const render::StressShadowStats& sh = st->shadows; sh.enabled) {
+                const auto per_level = [&sh](const auto& counts) {
+                    return std::vector<std::uint32_t>(counts.begin(), counts.begin() + sh.levels);
+                };
+                info_.stress->shadows =
+                    bench::ShadowInfo{.trees = sh.trees,
+                                      .freeze = sh.freeze,
+                                      .size = sh.size,
+                                      .levels = sh.levels,
+                                      .strength = sh.strength,
+                                      .sun_elevation_deg = sh.sun_elevation_deg,
+                                      .format = sh.d32 ? "D32" : "D16",
+                                      .building_casters = per_level(sh.buildings),
+                                      .tree_casters = per_level(sh.trees_drawn)};
+            }
         }
     }
     info_.validation_warnings = validation_warnings;

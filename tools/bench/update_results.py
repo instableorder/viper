@@ -13,6 +13,7 @@ they only have to be clean, and the script exits 1 if one is not.
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import sys
 from pathlib import Path
@@ -23,6 +24,8 @@ COLUMNS = ["Commit", "GPU", "Driver", "Theatre", "Mode", "Camera", "Resolution",
            "Scale", "Frames", "Total ms p50 / p95 / p99 / max", "Passes ms p50 / p95",
            "Frame span ms p50 / max, unattributed min / max", "Counts"]
 KEY_COLUMNS = 9  # the cells that identify a line: Commit .. Scale
+J2000 = datetime.datetime(2000, 1, 1, 12)
+DEFAULT_UTC_DAYS = 9784.270833  # 2026-10-15T18:30, the app's default date and time
 
 
 def cell(text: object) -> str:
@@ -47,6 +50,12 @@ def table_line(row: dict) -> str:
         if stress.get("min_pixels", 0) > 0:
             limit += f", min {stress['min_pixels']:g} px"
         mode += f", stress {stress['scene']} ({limit})"
+        shadows = stress.get("shadows")
+        if shadows:
+            knobs = [f"{shadows['size']}", f"{shadows['levels']} levels", f"strength {shadows['strength']:g}"]
+            knobs += ["trees"] if shadows["trees"] else []
+            knobs += ["frozen"] if shadows["freeze"] else []
+            mode += f", shadows ({', '.join(knobs)})"
     clouds = row.get("clouds")
     if clouds:
         # Quality, march scale and steps are what the cost depends on: part of the key.
@@ -64,6 +73,12 @@ def table_line(row: dict) -> str:
         # The requested value saturates at kMinCells: state what was drawn.
         if "range_cells" in row["terrain"]:
             mode += f" ({row['terrain']['range_cells']:g} cells)"
+    # The sun's place changes the cost of shadows, and of the baseline they are compared
+    # with. Part of the key only when not the default, so earlier lines keep matching.
+    utc = row.get("fixed", {}).get("utc_days_j2000", DEFAULT_UTC_DAYS)
+    if abs(utc - DEFAULT_UTC_DAYS) > 1e-4:
+        at = J2000 + datetime.timedelta(minutes=round(utc * 1440))
+        mode += f", at {at:%Y-%m-%dT%H:%M}"
     camera = row["camera"]["name"] + ("" if row["camera"]["confirmed"] else " (unconfirmed)")
     sweep = row.get("sweep")
     if sweep:
@@ -91,6 +106,13 @@ def table_line(row: dict) -> str:
                    f"{stress['ribbon_chunks']} ribbon pieces, {stress['trees']} trees loaded, "
                    f"{stress['unique_visible']} unique and {stress['instanced_visible']} instanced kept"
                    f"{'' if stress['indirect_count'] else ' (no drawIndirectCount)'}")
+        shadows = stress.get("shadows")
+        if shadows:
+            def per_level(values: list) -> str:
+                return "/".join(str(v) for v in values)
+            counts += (f"; sun {shadows['sun_elevation_deg']:.1f} deg, {shadows['format']}, casters per level: "
+                       f"{per_level(shadows['building_casters'])} buildings, "
+                       f"{per_level(shadows['tree_casters'])} trees")
     busy = row["run"].get("busy_frames", 0)
     if busy:
         counts += f"; {busy} busy frames"
