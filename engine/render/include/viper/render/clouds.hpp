@@ -1,10 +1,8 @@
-// The clouds feature's pure parts (features::kClouds, DR-56): the layer shell,
-// the world-anchored dither and noise coordinates, and the baked noise volume.
-// Each has a counterpart in shaders/clouds.glsl that does the same arithmetic
-// (the shell root solvers differ in form only: plain -b +/- s here in double,
-// the cancellation-free stable_roots there in float, agreeing where it
-// matters); the unit tests pin this side down, and the GPU side follows it by
-// construction.
+// The clouds feature's pure parts (features::kClouds, DR-56): the world-anchored
+// dither and noise coordinates, and the baked noise volume.
+// The dither and the noise coordinates have counterparts in shaders/clouds.glsl
+// that do the same arithmetic; the unit tests pin this side down. The layer's
+// shell is in shaders/clouds_shape.h, which the tests run as it is.
 //
 // One hand-set layer, no weather: a shell around the ellipsoid between two
 // geodetic heights. The planet is the sphere the atmosphere tables use (radius
@@ -34,26 +32,6 @@ inline constexpr double kMaxRangeM = 100000.0;
 inline constexpr std::uint32_t kNoiseSize = 64;
 inline constexpr double kNoiseTileM = 12000.0;
 inline constexpr std::uint32_t kNoiseSeed = 0x5eed'c10dU;
-
-// A range along a ray (m from its origin).
-struct Interval {
-    double enter = 0.0;
-    double exit = 0.0;
-};
-
-// Where a ray from the eye lies inside the shell (base to top, heights above
-// the ellipsoid), in order along the ray, from distance 0 on. `mu` is the
-// cosine between the ray and the geodetic up. Two pieces only if the ray dips
-// through the hole under the shell and comes out again; the second piece can
-// start well inside kMaxRangeM (a ray dipping just under the base from just
-// above it re-enters after about 9 km), so the GLSL march covers it by
-// marching through the hole. None if it never meets the shell.
-struct ShellHits {
-    std::array<Interval, 2> pieces{};
-    int count = 0;
-};
-[[nodiscard]] ShellHits intersect_shell(double eye_height_m, double mu, double planet_radius_m,
-                                        double base_m, double top_m) noexcept;
 
 // --- The world-anchored dither ------------------------------------------------------------
 // A fixed pattern in the world, a hash of the integer ECEF metre cell (position

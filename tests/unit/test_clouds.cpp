@@ -1,13 +1,16 @@
 // The clouds feature's pure parts (PR 2): the noise bake, the world-anchored
-// dither, the layer shell and the noise coordinates. No GPU.
+// dither, the noise coordinates, and the layer's shell as the shaders compute it
+// (clouds_shape.h). No GPU.
 #include "test_harness.hpp"
 
 #include <viper/render/clouds.hpp>
 
 #include <algorithm>
 #include <array>
+#include <clouds_shape.h>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 using namespace viper;
 using namespace viper::render::clouds;
@@ -15,6 +18,10 @@ using namespace viper::render::clouds;
 namespace {
 
 constexpr double kPlanet = 6360000.0;
+
+struct Interval {
+    double enter, exit;
+};
 
 bool near(double a, double b, double eps) {
     return std::abs(a - b) <= eps;
@@ -26,6 +33,20 @@ double far_root(double eye_h, double mu, double height) {
     const double c = kPlanet + eye_h;
     const double r = kPlanet + height;
     return -c * mu + std::sqrt(c * c * mu * mu - c * c + r * r);
+}
+
+// clouds_shape.h's shell for the layer as it is drawn, in the shader's floats.
+Interval shell(double eye_h, double mu) {
+    const render::gpu::vec2 piece = render::gpu::shell_first_piece(
+        static_cast<float>(kPlanet), static_cast<float>(eye_h), static_cast<float>(mu),
+        static_cast<float>(kBaseHeightM), static_cast<float>(kBaseHeightM + kThicknessM));
+    return {static_cast<double>(piece.x), static_cast<double>(piece.y)};
+}
+
+// Height above the planet at distance t along the ray.
+double height_along(double eye_h, double mu, double t) {
+    const double c = kPlanet + eye_h;
+    return std::sqrt(c * c + 2.0 * c * mu * t + t * t) - kPlanet;
 }
 
 }  // namespace
@@ -198,63 +219,61 @@ VIPER_TEST("clouds: the noise origin keeps every shader lookup anchored across a
 }
 
 VIPER_TEST("clouds: the shell is a height band around the planet, not a plane") {
-    constexpr double base = 2000.0;
-    constexpr double top = 3500.0;
+    constexpr double top = kBaseHeightM + kThicknessM;
     // Under the deck, straight up: in at the base, out at the top.
-    ShellHits h = intersect_shell(600.0, 1.0, kPlanet, base, top);
-    CHECK(h.count == 1);
-    CHECK(near(h.pieces[0].enter, 1400.0, 1e-3) && near(h.pieces[0].exit, 2900.0, 1e-3));
+    Interval h = shell(600.0, 1.0);
+    CHECK(near(h.enter, 1400.0, 0.5) && near(h.exit, 2900.0, 0.5));
     // Inside it, straight up and straight down.
-    h = intersect_shell(2500.0, 1.0, kPlanet, base, top);
-    CHECK(h.count == 1 && near(h.pieces[0].enter, 0.0, 0.0) &&
-          near(h.pieces[0].exit, 1000.0, 1e-3));
-    h = intersect_shell(2500.0, -1.0, kPlanet, base, top);
-    CHECK(h.count == 2);  // out at the base, then the far side of the planet
-    CHECK(near(h.pieces[0].enter, 0.0, 0.0) && near(h.pieces[0].exit, 500.0, 1e-3));
-    CHECK(h.pieces[1].enter > 1.0e7);
+    h = shell(2500.0, 1.0);
+    CHECK(near(h.enter, 0.0, 0.0) && near(h.exit, 1000.0, 0.5));
+    h = shell(2500.0, -1.0);
+    CHECK(near(h.enter, 0.0, 0.0) && near(h.exit, 500.0, 0.5));
     // Above it, looking down: in at the top, out at the base.
-    h = intersect_shell(5000.0, -1.0, kPlanet, base, top);
-    CHECK(h.count == 2 && near(h.pieces[0].enter, 1500.0, 1e-3) &&
-          near(h.pieces[0].exit, 3000.0, 1e-3));
-    // Never enters: above and looking up or level; below the deck's own horizon cone...
-    CHECK(intersect_shell(5000.0, 1.0, kPlanet, base, top).count == 0);
-    CHECK(intersect_shell(5000.0, 0.0, kPlanet, base, top).count == 0);
-    // ...and the horizon matters: from inside, a level ray leaves through the top
-    // at the distance the curvature gives, not never.
-    h = intersect_shell(2500.0, 0.0, kPlanet, base, top);
-    CHECK(h.count == 1);
-    CHECK(near(h.pieces[0].exit, far_root(2500.0, 0.0, top), 1e-2));
-    CHECK(h.pieces[0].exit > 100000.0 && h.pieces[0].exit < 120000.0);
-    // A ray from just above the base that dips just under it re-enters the
-    // shell well inside kMaxRangeM (the second piece is not the far side of
-    // the planet): the GLSL march covers it by marching through the hole.
-    {
-        const double dip = 1990.0;
-        // A ray from 2200 m dipping to 1990 m: mu is negative (initially
-        // downward), so the closest approach to the planet is ahead of the eye.
-        const double mu = -std::sqrt(1.0 - ((kPlanet + dip) / (kPlanet + 2200.0)) *
-                                               ((kPlanet + dip) / (kPlanet + 2200.0)));
-        h = intersect_shell(2200.0, mu, kPlanet, base, top);
-        CHECK(h.count == 2);
-        CHECK(h.pieces[1].enter > 0.0 && h.pieces[1].enter < kMaxRangeM);
-    }
-    // From under the deck a level ray reaches it at the curvature distance too.
-    h = intersect_shell(600.0, 0.0, kPlanet, base, top);
-    CHECK(h.count == 1);
-    CHECK(near(h.pieces[0].enter, far_root(600.0, 0.0, base), 1e-2));
-    // Pieces are ordered and positive.
-    for (double eye : {100.0, 1900.0, 2000.0, 2750.0, 3500.0, 9000.0}) {
-        for (double mu : {-1.0, -0.2, -0.01, 0.0, 0.01, 0.2, 1.0}) {
-            const ShellHits s = intersect_shell(eye, mu, kPlanet, base, top);
-            double last = 0.0;
-            for (int i = 0; i < s.count; ++i) {
-                CHECK(s.pieces[static_cast<std::size_t>(i)].enter >= last);
-                CHECK(s.pieces[static_cast<std::size_t>(i)].exit >=
-                      s.pieces[static_cast<std::size_t>(i)].enter);
-                last = s.pieces[static_cast<std::size_t>(i)].exit;
+    h = shell(5000.0, -1.0);
+    CHECK(near(h.enter, 1500.0, 0.5) && near(h.exit, 3000.0, 0.5));
+    // Never inside: above it and looking up or level.
+    CHECK(!(shell(5000.0, 1.0).exit > shell(5000.0, 1.0).enter));
+    CHECK(!(shell(5000.0, 0.0).exit > shell(5000.0, 0.0).enter));
+    // From inside, a level ray leaves through the top at the distance the curvature
+    // gives, not never; from under the deck it reaches the base the same way.
+    h = shell(2500.0, 0.0);
+    CHECK(near(h.exit, far_root(2500.0, 0.0, top), 1.0));
+    CHECK(h.exit > 100000.0 && h.exit < 120000.0);
+    CHECK(near(shell(600.0, 0.0).enter, far_root(600.0, 0.0, kBaseHeightM), 1.0));
+}
+
+VIPER_TEST("clouds: the march starts where the ray enters the layer and stays in it") {
+    constexpr double top = kBaseHeightM + kThicknessM;
+    constexpr double tolerance = 2.0;  // m, the shader's floats
+    const auto inside = [&](double height, double slack) {
+        return height > kBaseHeightM - slack && height < top + slack;
+    };
+    int marched = 0;
+    for (const double eye :
+         {100.0, 760.0, 1830.0, 1990.0, 2010.0, 2750.0, 3490.0, 3510.0, 9000.0}) {
+        for (int half_degrees = -120; half_degrees <= 120; ++half_degrees) {
+            const double mu = std::sin(half_degrees * 3.14159265358979 / 360.0);
+            const Interval h = shell(eye, mu);
+            if (h.exit <= h.enter || h.enter > kMaxRangeM) {
+                // Nothing to march: right only if the ray meets no layer within range.
+                for (int i = 0; i < 200; ++i) {
+                    CHECK(!inside(height_along(eye, mu, kMaxRangeM * i / 200.0), -tolerance));
+                }
+                continue;
             }
+            ++marched;
+            for (int i = 0; i <= 24; ++i) {
+                const double t = h.enter + (h.exit - h.enter) * i / 24.0;
+                CHECK(inside(height_along(eye, mu, t), tolerance));
+            }
+            // It ends where the ray leaves the layer, and starts there or at the eye.
+            CHECK(!inside(height_along(eye, mu, h.exit + 200.0), -tolerance) ||
+                  h.exit > kMaxRangeM);
+            CHECK(near(h.enter, 0.0, 0.0) ||
+                  !inside(height_along(eye, mu, h.enter - 1.0), -tolerance));
         }
     }
+    CHECK(marched > 500);
 }
 
 VIPER_TEST("clouds: the march image is the target scaled, never empty") {

@@ -1,7 +1,8 @@
-// The clouds feature's shared shader code (features::kClouds, DR-56): the layer
-// shell, the world-anchored dither and noise coordinates, density and lighting.
-// include/viper/render/clouds.hpp has the same shell, dither and noise
-// arithmetic in C++ (the unit tests pin that side down); keep them together.
+// The clouds feature's shared shader code (features::kClouds, DR-56): the
+// world-anchored dither and noise coordinates, density and lighting.
+// include/viper/render/clouds.hpp has the same dither and noise coordinates in
+// C++ (the unit tests pin that side down); keep them together. The layer's
+// shell is in clouds_shape.h, which the tests run themselves.
 //
 // One layer between two heights above the ellipsoid, a shell around the
 // planet sphere the atmosphere uses. Lengths in metres here (the atmosphere's
@@ -10,6 +11,7 @@
 #define VIPER_CLOUDS_GLSL
 
 #include "atmosphere.glsl"
+#include "clouds_shape.h"
 
 layout(push_constant) uniform PushBlock {
     CloudsPush pc;
@@ -19,53 +21,6 @@ const float NOISE_TILE_M = 12000.0;  // clouds::kNoiseTileM
 const float MAX_RANGE_M = 100000.0;  // clouds::kMaxRangeM
 const float SIGMA_E = 0.04;          // extinction of density 1, per metre
 const float NO_SURFACE = 1.0e7;      // distance stored where the scene target has no depth
-
-// Roots of t^2 + 2 b t + c = 0 without cancelling: x = near, y = far.
-vec2 stable_roots(float b, float c, float s) {
-    float q = -(b + (b >= 0.0 ? s : -s));  // the larger root in magnitude
-    float r = q != 0.0 ? c / q : q;
-    return vec2(min(q, r), max(q, r));
-}
-
-// clouds::intersect_shell, first piece only: where a ray from the eye (height
-// h_eye, up-cosine mu) is inside the shell. False if it never meets it. A ray
-// that dips under the base and comes back up crosses the shell a second time;
-// that piece can start well inside MAX_RANGE_M, so when it does we march
-// straight through the hole (density is zero below the base) instead of
-// dropping it.
-bool shell_first_piece(float h_eye, float mu, float base, float top, out vec2 piece) {
-    float rg = bottom_radius() * 1000.0;
-    float centre = rg + h_eye;
-    float b = centre * mu;
-    float c_top = (h_eye - top) * (centre + rg + top);
-    float disc_top = b * b - c_top;
-    piece = vec2(0.0);
-    if (disc_top < 0.0) {
-        return false;
-    }
-    vec2 rt = stable_roots(b, c_top, sqrt(disc_top));
-    if (rt.y <= 0.0) {
-        return false;
-    }
-    float enter = max(rt.x, 0.0);
-    float c_base = (h_eye - base) * (centre + rg + base);
-    float disc_base = b * b - c_base;
-    if (disc_base >= 0.0) {
-        vec2 rb = stable_roots(b, c_base, sqrt(disc_base));
-        if (rb.y > enter) {
-            if (rb.x > enter) {
-                piece = vec2(enter, min(rb.x, rt.y));
-                return true;
-            }
-            // The base's far root is the second piece's entry. Within range,
-            // march through the hole to the top exit; beyond it, start there.
-            piece = rb.y < MAX_RANGE_M ? vec2(enter, rt.y) : vec2(max(rb.y, enter), rt.y);
-            return true;
-        }
-    }
-    piece = vec2(enter, rt.y);
-    return true;
-}
 
 // Height above the ellipsoid of the point `rel` metres from the eye.
 float height_at(ViewData v, vec3 rel) {

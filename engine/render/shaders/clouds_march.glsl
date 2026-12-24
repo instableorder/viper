@@ -52,10 +52,7 @@ void main() {
 
     float base = pc.layer.x;
     float top = base + pc.layer.y;
-    vec2 piece;
-    if (!shell_first_piece(v.eye_up.w, dot(dir, v.eye_up.xyz), base, top, piece)) {
-        return;
-    }
+    vec2 piece = shell_first_piece(bottom_radius() * 1000.0, v.eye_up.w, dot(dir, v.eye_up.xyz), base, top);
     float t0 = piece.x;
     float length_m = min(min(piece.y, surface), MAX_RANGE_M) - t0;
     if (length_m <= 0.0) {

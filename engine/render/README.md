@@ -121,14 +121,19 @@ layer, no weather: a shell between
 terrain around Las Vegas on purpose. The noise is a 64^3 volume baked at startup from a fixed seed
 (`clouds.hpp`, `bake_noise`): Perlin-Worley for the body, three Worley channels for erosion; it tiles
 every 12 km and is read through the eye's position in tiles (reduced in integer metres, so float is
-enough) so the clouds stay where they are as the eye moves. `clouds march` is a
+enough) so the clouds stay where they are as the eye moves. Where a ray is inside the
+shell is a function in `shaders/clouds_shape.h`, which C++ can include too: `test_clouds` runs the
+shader's own code. `clouds march` is a
 fullscreen fragment pass in the multiview path at `clouds_march_scale` of the target (in a view
 with several cameras, by angle: as fine as that scale on a 1080p, 60 degree screen, about 9 march
 pixels per degree at 0.5, `march_extent_by_angle`), with
-`clouds_steps` steps spaced quadratically along the ray from the shell's entry to the resolved depth,
+`clouds_steps` steps spaced quadratically along the ray from the shell's entry (the base, seen from
+below) to the resolved depth or the shell's exit,
 the sun's light by a few samples toward it, the sky irradiance as ambient and the haze volume
-applied at the cloud's mean distance. A fixed dither (a hash of the world's metre cell, `dither_at`,
-independent of the camera) offsets each step: with no history, banding is suppressed, not removed.
+applied at the cloud's mean distance. Only the ray's first piece in the shell is marched: seen from
+inside or above, cloud that a ray would meet again beyond the horizon's dip is missing. A fixed
+dither (a hash of the world's metre cell, `dither_at`, independent of the camera) offsets each step:
+with no history, banding is suppressed, not removed.
 Its output, the march image (radiance and transmittance, and the distance each ray stopped at), is
 the only thing `clouds upsample` reads: that pass weights the four nearest march pixels by how well
 their distance fits the pixel's own depth and blends the result into the scene colour with the alpha

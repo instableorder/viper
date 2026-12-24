@@ -125,48 +125,6 @@ std::uint8_t quantise(float v) noexcept {
 
 }  // namespace
 
-ShellHits intersect_shell(double eye_height_m, double mu, double planet_radius_m, double base_m,
-                          double top_m) noexcept {
-    // |o|^2 - (R + H)^2 as (h - H)(|o| + R + H): no cancellation between two
-    // numbers of 4e13 for a layer a few kilometres above the eye.
-    const double centre = planet_radius_m + eye_height_m;
-    const double b = centre * mu;
-    struct Roots {
-        double near_t, far_t;
-        bool hit;
-    };
-    const auto sphere = [&](double height) {
-        const double c = (eye_height_m - height) * (centre + planet_radius_m + height);
-        const double disc = b * b - c;
-        if (disc < 0.0) {
-            return Roots{0.0, 0.0, false};
-        }
-        const double s = std::sqrt(disc);
-        return Roots{-b - s, -b + s, true};
-    };
-    ShellHits out;
-    const Roots top = sphere(top_m);
-    if (!top.hit || top.far_t <= 0.0) {
-        return out;
-    }
-    const double enter = std::max(top.near_t, 0.0);
-    const Roots base = sphere(base_m);
-    if (!base.hit || base.far_t <= enter) {
-        out.pieces[0] = {enter, top.far_t};
-        out.count = 1;
-        return out;
-    }
-    if (base.near_t > enter) {
-        out.pieces[static_cast<std::size_t>(out.count++)] = {enter,
-                                                             std::min(base.near_t, top.far_t)};
-    }
-    const double again = std::max(base.far_t, enter);
-    if (top.far_t > again) {
-        out.pieces[static_cast<std::size_t>(out.count++)] = {again, top.far_t};
-    }
-    return out;
-}
-
 std::uint32_t hash_cell(std::int32_t x, std::int32_t y, std::int32_t z) noexcept {
     return pcg3d({static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y),
                   static_cast<std::uint32_t>(z)})[0];
