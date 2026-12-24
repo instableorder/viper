@@ -18,6 +18,10 @@ struct Vertex {
     float x, y, eye;
 };
 
+constexpr double dbl(float v) noexcept {
+    return static_cast<double>(v);
+}
+
 // A triangle cut by four edges has at most seven corners; rounding may add some.
 using Polygon = std::array<float2, 16>;
 
@@ -27,8 +31,8 @@ std::size_t clip(const Polygon& in, std::size_t n, Polygon& out, double a, doubl
     for (std::size_t i = 0; i < n && m + 2 <= out.size(); ++i) {
         const float2 p = in[i];
         const float2 q = in[(i + 1) % n];
-        const double dp = a * double{p.x} + b * double{p.y} - c;
-        const double dq = a * double{q.x} + b * double{q.y} - c;
+        const double dp = a * dbl(p.x) + b * dbl(p.y) - c;
+        const double dq = a * dbl(q.x) + b * dbl(q.y) - c;
         if (dp <= 0.0) {
             out[m++] = p;
         }
@@ -63,7 +67,7 @@ double eye_mask_hidden_share(std::span<const float2> triangles, const Fov& fov) 
         for (std::size_t i = 0; i < n; ++i) {
             const float2 p = a[i];
             const float2 q = a[(i + 1) % n];
-            twice += double{p.x} * double{q.y} - double{q.x} * double{p.y};
+            twice += dbl(p.x) * dbl(q.y) - dbl(q.x) * dbl(p.y);
         }
         area += 0.5 * std::abs(twice);
     }
