@@ -36,12 +36,10 @@ vec3 terrain_photo(vec4 where, vec2 uv) {
 
 // Debug view "photos": a colour per imagery resolution, darkened where the
 // sampler reads a smaller mip than the photo itself.
-vec3 photo_tint(TerrainSlot s, vec4 where, vec2 uv) {
+vec3 photo_tint(vec4 where, vec2 uv) {
     bool sharp = where.x < 0.0;
-    float texels =
-        float(sharp ? textureSize(terrain_sharp_albedo, 0).y : textureSize(terrain_albedo, 0).y);
-    float metres = abs(s.detail.w) / (where.y * texels);  // of ground per photo pixel
-    int coarser = int(round(log2(metres / 0.6)));
+    float metres = terrain_slots[photo_layer(where)].frame[0].w;  // 0: no photo
+    int coarser = metres > 0.0 ? int(round(log2(metres / 0.6))) - int(sharp) : 99;
     vec3 tint = coarser <= 0   ? vec3(0.2, 0.4, 1.0)    // 0.6 m
                 : coarser == 1 ? vec3(0.1, 1.0, 0.1)    // 1.2 m
                 : coarser == 2 ? vec3(1.0, 1.0, 0.1)    // 2.4 m
@@ -184,11 +182,11 @@ void main() {
     vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb;
     out_color = vec4(min(L * exposure.pre_exposure, vec3(HDR_MAX)), 0.0);
     if (frame.params.x > 0.0) {
-        vec3 tint = photo_tint(s, inst.albedo, uv);
+        vec3 tint = photo_tint(inst.albedo, uv);
         if (k > 0.0) {
             int q = int(inst.morph.w);
             tint = mix(tint,
-                       photo_tint(terrain_slots[int(inst.morph.z)], inst.parent_albedo,
+                       photo_tint(inst.parent_albedo,
                                   (uv + vec2(q & 1, q >> 1)) * 0.5),
                        k);
         }

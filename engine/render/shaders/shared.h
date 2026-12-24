@@ -151,7 +151,8 @@ struct TerrainPush {
 // nine points on the ellipsoid at (u, v) = (i / 2, j / 2), u east, v south,
 // index 3 j + i.
 struct TerrainSlot {
-    VIPER_ARRAY(vec4, frame, 9);  // xyz ellipsoid point, m from the node origin; w unused
+    VIPER_ARRAY(vec4, frame, 9);  // xyz ellipsoid point, m from the node origin; w unused, but
+                                  // frame[0].w ground metres per pixel of the imagery (0: none)
     VIPER_ARRAY(vec4, up, 9);     // xyz geodetic up at the same points; w unused
     vec4 height;                  // x height of texel value 0 (m above the ellipsoid), y metres
                                   // per unit of the unorm texel, z skirt depth (m), w level

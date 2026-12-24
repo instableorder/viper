@@ -298,6 +298,42 @@ constexpr VkDeviceSize kClassBytes =
     VkDeviceSize{TerrainRenderer::kClassSize} * TerrainRenderer::kClassSize;
 static_assert(TerrainRenderer::kClassSize == VIPER_TERRAIN_CLASS_SIZE);
 
+bool any_contains(const std::vector<TileRect>& rects, const TileKey& k) {
+    return std::any_of(rects.begin(), rects.end(),
+                       [&](const TileRect& r) { return r.contains(k); });
+}
+
+TileKey child_key(const TileKey& k, std::uint32_t q) {
+    return {k.z + 1, k.x * 2 + (q & 1U), k.y * 2 + (q >> 1U)};
+}
+
+// A tile's decoded imagery: its own, or its four children's at half size. A
+// theatre can have a fine region over a coarse base with levels missing
+// between them.
+bool load_photo(const terrain::Theatre& th, const std::vector<TileRect>& image_rects,
+                const TileKey& k, std::vector<std::uint8_t>& rgb) {
+    if (any_contains(image_rects, k)) {
+        return load_image(th, k, rgb);
+    }
+    constexpr std::size_t S = TerrainRenderer::kTexSize;
+    std::vector<std::uint8_t> both(4 * S * S * 3);
+    for (std::uint32_t q = 0; q < 4; ++q) {
+        const TileKey c = child_key(k, q);
+        if (!any_contains(image_rects, c) || !load_image(th, c, rgb)) {
+            return false;
+        }
+        terrain::place_quarter(rgb, S * 3, q & 1U, q >> 1U, both);
+    }
+    terrain::halve_rgb(both, S, rgb);
+    return true;
+}
+
+// Ground metres per pixel of a level's imagery (north-south).
+float photo_metres(std::uint32_t level) {
+    return static_cast<float>(span_deg(static_cast<int>(level)) * kMetresPerDegree /
+                              TerrainRenderer::kTexSize);
+}
+
 // Albedo: own imagery, else a crop of the nearest ancestor's, else material
 // colours from the heights' level `hz`.
 void build_albedo(const terrain::Theatre& th, const std::vector<TileRect>& image_rects,
@@ -310,9 +346,8 @@ void build_albedo(const terrain::Theatre& th, const std::vector<TileRect>& image
     for (std::uint32_t l = k.z;; --l) {
         const std::uint32_t d = k.z - l;
         const TileKey a{l, k.x >> d, k.y >> d};
-        const bool listed = std::any_of(image_rects.begin(), image_rects.end(),
-                                        [&](const TileRect& r) { return r.contains(a); });
-        if (listed && load_image(th, a, rgb)) {
+        if (load_photo(th, image_rects, a, rgb)) {
+            out.slot.frame[0].w = photo_metres(l);
             const double scale = static_cast<double>(1U << d);
             for (std::uint32_t y = 0; y < S; ++y) {
                 for (std::uint32_t x = 0; x < S; ++x) {
@@ -385,15 +420,13 @@ void build_albedo(const terrain::Theatre& th, const std::vector<TileRect>& image
 void build_albedo_bc7(const terrain::Theatre& th, const std::vector<TileRect>& image_rects,
                       std::uint32_t hz, std::uint32_t root_level, TerrainRenderer::NodeData& out) {
     const TileKey k = out.key;
-    const auto listed = [&](const TileKey& a) {
-        return std::any_of(image_rects.begin(), image_rects.end(),
-                           [&](const TileRect& r) { return r.contains(a); });
-    };
+    const auto listed = [&](const TileKey& a) { return any_contains(image_rects, a); };
     if (listed(k)) {
         std::vector<std::uint8_t> bytes;
         std::string err;
         if (th.image_bytes(k, bytes) && terrain::decode_bc7_tile(bytes, out.texels, err)) {
             out.own_albedo = true;
+            out.slot.frame[0].w = photo_metres(k.z);
             return;
         }
         VIPER_LOG_WARN("render", "terrain: imagery tile {}/{}/{}: {}", k.z, k.x, k.y,
@@ -415,20 +448,12 @@ void build_albedo_bc7(const terrain::Theatre& th, const std::vector<TileRect>& i
     out.own_albedo = true;
 }
 
-// The imagery of the node's four children, for a node with imagery of its own
-// (whose mips continue it). Left empty unless all four have it.
+// The imagery of the node's four children, for a node whose texels are of its
+// own level (their mips continue it). Left empty unless all four have it.
 void build_sharp(const terrain::Theatre& th, const std::vector<TileRect>& image_rects, bool bc7,
                  TerrainRenderer::NodeData& out) {
     const TileKey k = out.key;
-    const auto listed = [&](const TileKey& a) {
-        return std::any_of(image_rects.begin(), image_rects.end(),
-                           [&](const TileRect& r) { return r.contains(a); });
-    };
-    const auto child = [&](std::uint32_t q) {
-        return TileKey{k.z + 1, k.x * 2 + (q & 1U), k.y * 2 + (q >> 1U)};
-    };
-    if (!listed(k) || !listed(child(0)) || !listed(child(1)) || !listed(child(2)) ||
-        !listed(child(3))) {
+    if (out.slot.frame[0].w != photo_metres(k.z)) {
         return;
     }
     const std::size_t top = bc7 ? kBc7TopBytes : kTexTopBytes;
@@ -438,11 +463,13 @@ void build_sharp(const terrain::Theatre& th, const std::vector<TileRect>& image_
     std::string err;
     for (std::uint32_t q = 0; q < 4; ++q) {
         if (bc7) {
-            if (!th.image_bytes(child(q), bytes) || !terrain::decode_bc7_tile(bytes, tile, err)) {
+            const TileKey c = child_key(k, q);
+            if (!any_contains(image_rects, c) || !th.image_bytes(c, bytes) ||
+                !terrain::decode_bc7_tile(bytes, tile, err)) {
                 return;
             }
         } else {
-            if (!load_image(th, child(q), bytes)) {
+            if (!load_photo(th, image_rects, child_key(k, q), bytes)) {
                 return;
             }
             tile.assign(top, 255);

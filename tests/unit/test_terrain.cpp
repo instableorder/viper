@@ -629,3 +629,16 @@ VIPER_TEST("terrain: four tiles side by side keep their places, west to east and
                                             20, 21, 22, 30, 31, 32, 23, 24, 25, 33, 34, 35};
     CHECK(out == want);
 }
+
+VIPER_TEST("terrain: an image at half size is the mean of each four pixels, per channel") {
+    // 4 x 4 pixels: red is the column, green ten times the row, blue 7.
+    std::array<std::uint8_t, 48> image{};
+    for (std::size_t i = 0; i < 16; ++i) {
+        image[i * 3] = static_cast<std::uint8_t>(2 * (i % 4));
+        image[(i * 3) + 1] = static_cast<std::uint8_t>(20 * (i / 4));
+        image[(i * 3) + 2] = 7;
+    }
+    std::vector<std::uint8_t> half;
+    terrain::halve_rgb(image, 2, half);
+    CHECK((half == std::vector<std::uint8_t>{1, 10, 7, 5, 10, 7, 1, 50, 7, 5, 50, 7}));
+}

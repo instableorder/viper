@@ -183,4 +183,19 @@ void place_quarter(std::span<const std::uint8_t> image, std::size_t row_bytes, s
     }
 }
 
+void halve_rgb(std::span<const std::uint8_t> image, std::size_t size,
+               std::vector<std::uint8_t>& out) {
+    assert(image.size() == 4 * size * size * 3);
+    out.resize(size * size * 3);
+    const std::size_t row = 2 * size * 3;
+    for (std::size_t y = 0; y < size; ++y) {
+        for (std::size_t x = 0; x < size * 3; ++x) {
+            const std::size_t at = 2 * y * row + (x / 3) * 6 + x % 3;
+            const unsigned sum =
+                0U + image[at] + image[at + 3] + image[at + row] + image[at + row + 3];
+            out[(y * size * 3) + x] = static_cast<std::uint8_t>((sum + 2) / 4);
+        }
+    }
+}
+
 }  // namespace viper::terrain

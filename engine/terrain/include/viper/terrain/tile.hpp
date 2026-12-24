@@ -118,4 +118,8 @@ inline constexpr std::uint32_t kBc7TileMips = 9;
 void place_quarter(std::span<const std::uint8_t> image, std::size_t row_bytes, std::uint32_t dx,
                    std::uint32_t dy, std::span<std::uint8_t> out);
 
+// An RGB image of 2 size x 2 size pixels at half size, each pixel the mean of four.
+void halve_rgb(std::span<const std::uint8_t> image, std::size_t size,
+               std::vector<std::uint8_t>& out);
+
 }  // namespace viper::terrain
