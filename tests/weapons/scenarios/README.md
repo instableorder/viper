@@ -43,15 +43,57 @@ lengths `m`/`km`/`ft`/`nm` (bare numbers are metres), speeds `m/s` or `kt`
                               weaves — its heading oscillates ±30° around the
                               spawn heading, switching every half period — to
                               make it a harder target to hit
+                              either drone form may end with `health <x>`
+                              (the drone data's health otherwise)
+    target emitter at bearing <deg> from shooter <dist> <alt> side <blue|red>
+                              a stationary ground radar, what an
+                              anti-radiation shot engages; switch it with
+                              `emitter`
     target script <leg> ; <leg> ; ...
                               the last target's flight script (see below)
+    shooter script <leg> ; <leg> ; ...
+                              a drone shooter's flight script
     shoot <weapon> at t=<s> from shooter at target
     shoot <weapon> at edge <frac> from shooter at target
                               fire when t seconds have passed, or when the
                               shooter-target range falls to frac * r_max
-    expect hit|miss [reason <a>|<b>|...] [margin miss<op><N>[,...]]
+    designate at t=<s> shooter target <track|illuminate|off>
+                              scripted shooter designation (W13 P2): writes
+                              world::Emitter / world::Designation directly
+                              on the shooter (TrackRadar, power 1, the jet
+                              radar's gimbal limit) before the step that processes t, so that step sees it; the
+                              designation's point_ecef follows the most
+                              recently declared target while active.
+                              `illuminate` is what a semi-active seeker
+                              needs; `track` feeds midcourse support.
+                              Combining `designate` with a jet radar shot is
+                              rejected: the real radar overwrites the
+                              scripted designation
+    emitter at t=<s> target <on|off>
+                              scripted target-side radar emitter (W13 P2):
+                              a TrackRadar (power 1, beam 0.5 rad) on the
+                              most recently declared target, on or off from
+                              the step processing t. What an anti-radiation
+                              seeker homes on
+    expect hit|miss [memory] [reason <a>|<b>|...] [margin miss|closure|drift|silence<op><N>[,...]]
                               one per shot, pairing in order; <op> is >, >=, <
-                              or <=
+                              or <=. `memory` requires the seeker to have
+                              entered Memory and re-acquired Track. `closure`
+                              is the launcher's lowest velocity along its line
+                              to the target over its speed while the seeker was
+                              in Search - the
+                              midcourse window, when support mattered: 1
+                              straight at it, 0.5 at 60 degrees off (the jet
+                              radar's gimbal). `silence` is the longest gap
+                              (s) between support refreshes of
+                              `last_support_tick` while the seeker was still
+                              in Search: 0.5 s while
+                              supported, so a bound above that proves the
+                              updates stopped. `drift` is the miss distance
+                              over the seed's inertial-drift displacement
+                              projected perpendicular to the munition's
+                              velocity at the closest approach (the anti-
+                              radiation Memory model, W13 P3)
 
 `at edge` uses the weapon's launch-zone envelope at tick 0 (`wp::launch_zone`),
 not a prediction for this target; an unguided weapon has no finite r_max and
@@ -59,7 +101,10 @@ the runner says so rather than guessing.
 
 ### Legs
 
-A script is `;`-separated legs on the target drone:
+A script is `;`-separated legs on the target drone (or the drone shooter). A
+`for` time counts from the spawn, not from the previous leg's end, until a
+trigger has fired; `until bearing` ends once the threat bears at least that
+wide, so it cannot turn a drone back towards the threat:
 
     straight                  fly the leg's heading
     turn <n>g left|right      a coordinated bank of n g
@@ -110,6 +155,9 @@ order (the precedence is pinned by `tests/unit/test_reason.cpp`):
 | `masked`      | terrain broke the line of sight (lost-target end, cause `kMasked`) |
 | `sun`         | the sun's pull dragged the head off the target (lost-target end, cause `kSun`) |
 | `decoy`       | a decoy was the strongest contributor when the track was lost (lost-target end, cause `kDecoy`) |
+| `notch`       | the target notched the radar seeker (lost-target end, cause `kNotch`) |
+| `support_lost` | the semi-active illumination stopped (lost-target end, cause `kSupportLost`) |
+| `range`       | the radar seeker never detected the target (lost-target end, cause `kRange`) |
 | `dud`         | the munition was a dud (end condition)                       |
 | `steps`       | the munition ran out of steps (end condition)                |
 | `overload`    | the round wanted more g than the airframe had for longer than the threshold (the debug component's saturated-g ticks, at or above one second in total at 400 Hz — the runner's `kOverloadSaturatedTicks`; never for an in-air fuze) |
@@ -125,17 +173,14 @@ not folded into energy); `overload` comes before `energy` (the counters are the
 sharper diagnosis of an energy-family miss), except that an in-air fuze
 reports `fuze`, not `overload` (the round reached its fuze; g was not what
 failed). An `expect` naming a reason the
-runner cannot derive at all (`notch`, `support_lost`) gets a note and
-the closest derivable reason; the verdict is still evaluated against what was
-derived.
+runner cannot derive at all gets a note and the closest derivable reason; the
+verdict is still evaluated against what was derived.
 
-**Deferred (documented, not faked):** the per-tick debug component the plan
-asked for is built (W08 P4: `MunitionDebug`, world::component 38 — saturated-g
-ticks, minimum closing speed, lock-loss cause), and the runner derives
-`overload`, `fov`, `masked`, `sun` and `decoy` from it. A munition of an older
-save carries no component and derives exactly as it did before. Still **not**
-derivable — the seeker records no cause for them, and naming one would be a
-guess: `notch`, `support_lost`.
+The per-tick debug component the plan asked for (W08 P4: `MunitionDebug`,
+world::component 38 — saturated-g ticks, minimum closing speed, lock-loss
+cause) is what the runner derives `overload` and the lost-target refinements
+from. A munition of an older save carries no component and derives exactly as
+it did before.
 
 ## Telemetry
 

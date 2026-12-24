@@ -1,0 +1,13 @@
+# W13: the target beams low with the missile above it, so the ground is behind
+# it: the radar seeker (and the launcher's radar) lose it in the notch. Twin
+# of w13_beam_high.scn: same range, speed and turn, only the target altitude
+# differs.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 090 from shooter 14km 1500m hdg 270 150 side red health 0.5
+target script straight for 4s ; turn 6g left until bearing 90 ; straight
+designate at t=0 shooter target track
+shoot   merlin at t=1.0 from shooter at target
+expect  miss reason notch

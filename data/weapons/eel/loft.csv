@@ -1,0 +1,11 @@
+# loft.csv: climb angle over range to go of merlin. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+# The merlin is the long-range missile, so the table runs out to 30 km: a slight
+# climb close in (the same 0.05 rad at 5 km as the kestrel), the kestrel's 0.15 rad
+# at 15 km, and a real climb far out (0.22 rad = 12.6 deg at 30 km and beyond,
+# clamped past the last entry).
+range,value,unit,page,status,basis
+0,0,rad,,tuning,invented for Viper
+5000,0.05,rad,,tuning,invented for Viper
+15000,0.15,rad,,tuning,invented for Viper
+30000,0.22,rad,,tuning,invented for Viper

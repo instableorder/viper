@@ -32,7 +32,7 @@
 # few hundred metres.
 #
 # Robustness: the miss distance is seed-stable. Seeds 1..64 all miss, with the
-# closest approach spanning 522-566 m (seed 1: 553 m) — a few hundred metres
+# closest approach spanning 560-586 m (seed 1: 580 m) — a few hundred metres
 # of clear margin, far above the 8 m fuze trigger, and no seed near the
 # geometry's hit/miss cliff (~15.8 km here). As in P5/P8 the logged
 # miss_distance is the closest separation *sampled* on the previous tick — an

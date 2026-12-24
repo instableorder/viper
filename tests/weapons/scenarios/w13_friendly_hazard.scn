@@ -1,0 +1,15 @@
+# W13 documented hazard: a friendly drone nearer the missile than the
+# target (14 km vs 18 km, not nearer the aim point as the plan words it)
+# is in the
+# seeker's view when it goes active and returns more: the MERLIN takes the
+# friendly. The miss on the intended target, fuzed kilometres short of it, is
+# the evidence. The shot is at the last declared target.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 093 from shooter 14km 20000ft hdg 270 200 side blue health 0.5
+target drone at bearing 090 from shooter 18km 20000ft hdg 270 200 side red health 0.5
+designate at t=0 shooter target track
+shoot   merlin at t=1.0 from shooter at target
+expect  miss reason fuze margin miss>1000

@@ -1,0 +1,15 @@
+# W13: the launcher cranks to just inside the 60 deg gimbal: hit, and its
+# lowest midcourse-window closure on the target is about half its speed
+# (closure is the velocity along the line to the target over the speed;
+# 0.5 is the gimbal edge). The window closes when the seeker first leaves
+# Search, so the check is about the crank while support mattered, not a
+# later line-of-sight drift.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
+shooter script straight for 1s ; turn 5g left for 5.5s ; straight
+target drone at bearing 090 from shooter 24km 20000ft hdg 270 200 side red health 0.5
+designate at t=0 shooter target track
+shoot   merlin at t=1.0 from shooter at target
+expect  hit margin closure>0.5,closure<0.55

@@ -25,7 +25,7 @@
 # ~42 s of it), but the coasting missile is at
 # ~211 m/s at closest approach and below its 200 m/s min_speed floor shortly
 # after, and the round ends `slow`. The weave is what tightens the pass
-# (the straight bandit of merlin_straight_miss.scn is missed by ~553 m at
+# (the straight bandit of merlin_straight_miss.scn is missed by ~580 m at
 # the same range): the weaving bandit swings across the missile's path, and
 # the missile, low in energy, meets it at the swing's edge instead of closing
 # the last few hundred metres.

@@ -1,0 +1,8 @@
+# W13: a short shot inside the activation range: hit.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 090 from shooter 10km 20000ft hdg 270 180 side red health 0.5
+shoot   merlin at t=5.0 from shooter at target
+expect  hit

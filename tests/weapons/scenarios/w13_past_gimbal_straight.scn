@@ -1,0 +1,14 @@
+# W13: the launcher turns past its gimbal but the target flies straight:
+# the seeker finds it in its search cone: hit. Twin of
+# w13_past_gimbal_turn.scn: same 24 km launch and 8 g launcher turn, so
+# the midcourse-window closure is well below the 0.5 gimbal edge before
+# the seeker leaves Search.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
+shooter script straight for 1s ; turn 8g left for 6s ; straight
+target drone at bearing 090 from shooter 24km 1200m hdg 270 180 side red health 0.5
+designate at t=0 shooter target track
+shoot   merlin at t=1.0 from shooter at target
+expect  hit margin closure<0.5, silence>1.0

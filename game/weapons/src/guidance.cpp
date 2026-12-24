@@ -368,7 +368,10 @@ void GuidanceSystem::step(sim::World& world) {
             bool ballistic = false;
             sim::Tick loss_tick = now;
             if (sk != nullptr) {
-                if (sk->state == seeker_state::kMemory) {
+                // Anti-radiation Memory never goes ballistic: fixed-point
+                // drift continues until run_time spends the head (Off).
+                if (sk->state == seeker_state::kMemory &&
+                    def.seeker.kind != SeekerKind::AntiRadiation) {
                     const std::uint64_t memory_ticks = ticks_for(def.seeker.memory_time);
                     const std::uint64_t since = static_cast<std::uint64_t>(sk->state_since_tick);
                     // Compare elapsed ticks, not `now >= since + memory_ticks`
@@ -386,7 +389,8 @@ void GuidanceSystem::step(sim::World& world) {
                         loss_tick = since + memory_ticks;
                     }
                 } else if (sk->state == seeker_state::kOff &&
-                           (sk->loss_cause != loss_cause::kNone || !has_aim)) {
+                           (sk->loss_cause != loss_cause::kNone || !has_aim ||
+                            def.seeker.kind == SeekerKind::AntiRadiation)) {
                     ballistic = true;
                     loss_tick = sk->state_since_tick;
                 }
@@ -515,11 +519,32 @@ void GuidanceSystem::step(sim::World& world) {
                     }
                     break;
                 case GuidanceKind::FixedPoint:
-                    // ProNav on the fixed aim point; nothing to steer toward
-                    // until one is set (the has_aim sentinel above).
-                    run = has_aim;
-                    if (run) {
-                        cmd = fixed_point_accel(gd, g.aim_point, b.s.ecef, b.s.velocity, down);
+                    // Anti-radiation (W13): ProNav on the track while the
+                    // emitter radiates; on Memory, fixed point at the last
+                    // measured aim point displaced by inertial drift since
+                    // Memory entry. Other kinds: fixed-point law on the
+                    // fixed aim point.
+                    if (def.seeker.kind == SeekerKind::AntiRadiation && sk != nullptr &&
+                        sk->state == seeker_state::kTrack) {
+                        run = true;
+                        cmd = pronav_accel(gd, *sk, b.s.velocity, down);
+                    } else {
+                        run = has_aim;
+                        if (run) {
+                            sim::Vec3 aim = g.aim_point;
+                            if (def.seeker.kind == SeekerKind::AntiRadiation && sk != nullptr &&
+                                sk->state == seeker_state::kMemory) {
+                                const std::uint64_t since =
+                                    static_cast<std::uint64_t>(sk->state_since_tick);
+                                const double elapsed =
+                                    now > since
+                                        ? static_cast<double>(now - since) * sim::kTickSeconds
+                                        : 0.0;
+                                g.drift = gd.inertial_drift * elapsed;
+                                aim = aim + g.drift_direction * g.drift;
+                            }
+                            cmd = fixed_point_accel(gd, aim, b.s.ecef, b.s.velocity, down);
+                        }
                     }
                     break;
                 case GuidanceKind::LaserHome:

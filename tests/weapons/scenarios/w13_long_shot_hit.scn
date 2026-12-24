@@ -1,0 +1,14 @@
+# W13: a long MERLIN shot, supported all the way, target flying straight and
+# head-on: hit. Launch at 25 km, beyond the seeker's 20 km activation range,
+# so the round flies a real supported midcourse leg (seeker still dark in
+# Search for about 7 s) before the head radiates. The drone carries the L1
+# bandit's 0.5 health (`health 0.5`) because a MERLIN burst does at most 0.8
+# damage to a drone's hardness class.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 090 from shooter 25km 20000ft hdg 270 180 side red health 0.5
+designate at t=0 shooter target track
+shoot   merlin at t=1.0 from shooter at target
+expect  hit

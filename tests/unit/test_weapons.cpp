@@ -301,6 +301,9 @@ VIPER_TEST("weapons: every scalar key of each shipped weapon.csv equals its load
     check_scalars(data_weapons() / "merlin");
     check_scalars(data_weapons() / "test_round");
     check_scalars(data_weapons() / "test_missile");
+    check_scalars(data_weapons() / "eel");
+    check_scalars(data_weapons() / "adder");
+    check_scalars(data_weapons() / "mamba");
 }
 
 VIPER_TEST("weapons: every scalar key lands in its own field (all values distinct)") {
@@ -775,8 +778,9 @@ VIPER_TEST("weapons: a failed reload throws naming the path and leaves no stale 
     kept.emplace(data_weapons());
     CHECK(kept.has_value());
     const std::uint64_t good = kept->fingerprint();
-    // kestrel, merlin, test_missile, test_round, test_z_kestrel_high/low, wasp
-    CHECK(kept->size() == 7);
+    // kestrel, merlin, test_missile, test_round, test_z_kestrel_high/low, wasp,
+    // eel, adder, mamba
+    CHECK(kept->size() == 10);
 
     const fs::path bad = fs::temp_directory_path() / "viper_weapons_reload_no_such_dir";
     fs::remove_all(bad);
@@ -831,7 +835,7 @@ VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash 
 // snapshot refusal.
 VIPER_TEST("weapons: the shipped library fingerprint is the pinned cross-platform value") {
     const wp::WeaponLibrary lib(data_weapons());
-    CHECK(lib.fingerprint() == 0xb0505353245acc90ULL);
+    CHECK(lib.fingerprint() == 0x109d4e28e615adedULL);
 }
 
 VIPER_TEST("weapons: changing any single value changes the fingerprint") {
@@ -1031,5 +1035,22 @@ VIPER_TEST("weapons: a corrupt snapshot is refused and the world is put back") {
         CHECK(has(r.error, "state hash after load"));
         CHECK(b.world->state_hash() == hash_before);
         CHECK(stored_fingerprint(*b.world) == lib.fingerprint());
+    }
+}
+
+VIPER_TEST("weapons: W13 P2 weapons load with their kind, guidance and masks") {
+    const wp::WeaponParams eel = wp::load_weapon_params(data_weapons() / "eel");
+    CHECK(eel.seeker.kind == wp::SeekerKind::AntiRadiation);
+    CHECK(eel.guidance.kind == wp::GuidanceKind::FixedPoint);
+    CHECK(eel.guidance.support_interval == 0.0);
+    CHECK(eel.guidance.track_noise_range == 0.0);
+    CHECK(eel.seeker.radar.multipath_height == 0.0);
+    CHECK(eel.seeker.radar.reference_range > 0.0);
+    for (const char* name : {"adder", "mamba"}) {
+        const wp::WeaponParams w = wp::load_weapon_params(data_weapons() / name);
+        CHECK(w.seeker.kind == wp::SeekerKind::RadarSemiActive);
+        CHECK(w.guidance.kind == wp::GuidanceKind::MidcourseThenProNav);
+        CHECK(w.guidance.support_interval > 0.0);
+        CHECK(w.guidance.track_noise_range == 0.0);
     }
 }
