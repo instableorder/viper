@@ -55,6 +55,18 @@ sim::Vec3 vec(const std::array<double, 3>& a) {
     return {a[0], a[1], a[2]};
 }
 
+// The point between the eyes, facing where the left eye does, about OpenXR's up axis only.
+xr::Pose level_head(const std::array<xr::EyeView, 2>& eyes) {
+    xr::Pose head;
+    for (std::size_t i = 0; i < 3; ++i) {
+        head.position[i] = 0.5 * (eyes[0].pose.position[i] + eyes[1].pose.position[i]);
+    }
+    const sim::Vec3 fwd = rotate(eyes[0].pose.orientation, {0.0, 0.0, -1.0});
+    const double yaw = std::atan2(-fwd.x, -fwd.z);
+    head.orientation = {0.0, std::sin(yaw * 0.5), 0.0, std::cos(yaw * 0.5)};
+    return head;
+}
+
 render::DisplayPicture picture(std::string name, const displays::Picture& p, VkExtent2D pixels,
                                float line_px, float luminance) {
     render::DisplayPicture out;
@@ -142,15 +154,23 @@ void ViewControl::centre() {
 }
 
 void ViewControl::set_vr_origin(const std::array<xr::EyeView, 2>& eyes) {
-    xr::Pose o = eyes[0].pose;
-    for (std::size_t i = 0; i < 3; ++i) {
-        o.position[i] = 0.5 * (eyes[0].pose.position[i] + eyes[1].pose.position[i]);
+    vr_origin = level_head(eyes);
+}
+
+std::array<xr::EyeView, 2> level_eyes(std::array<xr::EyeView, 2> eyes) {
+    const xr::Pose head = level_head(eyes);
+    const auto quat = [](const std::array<double, 4>& q) {
+        return sim::Quat{.w = q[3], .x = q[0], .y = q[1], .z = q[2]};
+    };
+    const sim::Quat turn = quat(head.orientation) * sim::conjugate(quat(eyes[0].pose.orientation));
+    for (xr::EyeView& e : eyes) {
+        const sim::Quat q = turn * quat(e.pose.orientation);
+        e.pose.orientation = {q.x, q.y, q.z, q.w};
+        const sim::Vec3 at =
+            vec(head.position) + sim::rotate(turn, vec(e.pose.position) - vec(head.position));
+        e.pose.position = {at.x, at.y, at.z};
     }
-    // Heading of the left eye's forward axis (-z), about OpenXR's up axis.
-    const sim::Vec3 fwd = rotate(o.orientation, {0.0, 0.0, -1.0});
-    const double yaw = std::atan2(-fwd.x, -fwd.z);
-    o.orientation = {0.0, std::sin(yaw * 0.5), 0.0, std::cos(yaw * 0.5)};
-    vr_origin = o;
+    return eyes;
 }
 
 void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene& scene,

@@ -1742,6 +1742,7 @@ int main(int argc, char** argv) {
     // VR bench runs freeze the head on the first frame's eyes: terrain
     // selection follows the head, so a live head keeps the wanted set
     // changing and the bench never settles (only parent nodes are drawn).
+    // Levelled, so that a row does not depend on how the headset lies.
     std::optional<std::array<viper::xr::EyeView, 2>> bench_eyes;
     std::uint64_t vr_samples = 0;
     sim_thread.start();
@@ -2102,7 +2103,7 @@ int main(int argc, char** argv) {
             }
             const bool draw_scene = game != nullptr || view.free.has_value();
             if (vr_draw && bench && !bench_eyes) {
-                bench_eyes = xr_frame->eyes;
+                bench_eyes = viper::app::level_eyes(xr_frame->eyes);
             }
             if (vr_draw && bench_eyes) {
                 xr_frame->drawn = *bench_eyes;  // submit the frozen poses too
