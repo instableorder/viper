@@ -31,6 +31,7 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | terrain upload | new terrain nodes: slot records, heights and imagery from the staging buffer |
 | terrain shadows | horizon-angle cache of new nodes and of drawn nodes whose sun azimuth has moved half a degree, at most 32 jobs a frame in total (`terrain_horizon.comp`) |
 | stress clear, stress cull, stress readback | with `--stress`: the commands and counts of the stress scene's GPU cull, one cull against the union of the main view's eye frusta (`stress_cull.comp`), and its counts copied back for the overlay and the bench |
+| shadow clear, shadow cull N, shadow draw N, shadow readback | with `--stress-shadows`: per level of the sun maps a cull of the casters and a depth-only draw; no pass in a frozen frame, below 3 degrees of sun or above the maps' reach |
 | transmittance + multiple scattering | atmosphere tables, only when the haze setting changes |
 | sky view | sky radiance by direction for the eye (256 x 192, rows concentrated at the horizon) |
 | sky irradiance | ambient light from the sky and ground, as spherical harmonics (9 coefficients) |
@@ -98,6 +99,17 @@ and `VK_KHR_draw_indirect_count` are enabled where the GPU has them and required
 start; `Renderer::add_stress_scene` fails loudly (exit 5) if unique meshes cannot be drawn
 without the first two, and without the count extension the unique draws are one fixed-size
 indirect draw of every instance's slot, the unused ones empty.
+
+Sun shadows of the scene (`--stress-shadows`, off by default) are maps looked along the sun over
+the scene's ground plane (`stress_shadow.hpp`, the CPU form of the projection, the cull and the
+lookup): up to six depth levels of 512 m to 16 km around the eye, snapped to their own texels
+(`stress_sun_maps`, D16, D32 where D16 does not filter). All levels in use are drawn every frame
+(`--stress-shadow-freeze` draws them once), each with its own cull (`stress_cull.comp` built with
+`SUN_CASTERS`: buildings whose shadow is at least a texel, trees only with
+`--stress-shadow-trees` and in the four fine levels) and a depth-only draw (`stress_shadow.vert`).
+The terrain and the scene's surfaces receive them through variants of their fragment shaders
+(`sun_visibility.glsl`: four comparison fetches along the pixel's long axis), used in the main view
+only while there is a map to read; the default shaders are unchanged. Trees receive nothing.
 
 The cloud layer (`clouds_pass`, PR 2 of the visual-fidelity slice, DR-56) is the first client of
 the post-resolve hook. In a view with several cameras (the headset) each eye's rays start at

@@ -50,7 +50,7 @@ if(TARGET viper::render)
   # The render-graph and terrain render tests need the renderer, which a
   # build with VIPER_WITH_WINDOW=OFF (no SDL or Vulkan) does not have.
   target_sources(viper_unit_tests PRIVATE unit/test_render_graph.cpp unit/test_terrain_lod.cpp
-    unit/test_terrain_materials.cpp unit/test_stress.cpp
+    unit/test_terrain_materials.cpp unit/test_stress.cpp unit/test_stress_shadow.cpp
     unit/test_clouds.cpp unit/test_eye_mask.cpp)
   target_link_libraries(viper_unit_tests PRIVATE viper::render)
 endif()

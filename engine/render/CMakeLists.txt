@@ -25,6 +25,8 @@ add_library(viper_render STATIC
   src/stress_cull.cpp
   src/stress_pass.cpp
   src/stress_scene.cpp
+  src/stress_shadow.cpp
+  src/stress_sun_maps.cpp
   src/terrain_pass.cpp
   src/terrain_lod.cpp
   src/terrain_materials.cpp
@@ -70,9 +72,13 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   rml.vert
   sky.frag
   stress.frag
+  stress.frag+SUN_SHADOWS
   stress.vert
   stress_cull.comp
+  stress_cull.comp+SUN_CASTERS
+  stress_shadow.vert
   terrain.frag
+  terrain.frag+SUN_SHADOWS
   terrain_horizon.comp
   terrain.vert
   tonemap.frag

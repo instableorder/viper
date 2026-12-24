@@ -36,6 +36,8 @@ RenderContext::RenderContext(Gpu& gpu) : gpu_(gpu) {
         {kAerialLut, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_ALL},
         {kExposureBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_ALL},
         {kSkyIrradianceBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_ALL},
+        {kSunMaps, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
+        {kSunShadowBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_FRAGMENT_BIT},
     };
     frame_layout_ = create_set_layout(gpu_, frame);
 
@@ -44,7 +46,7 @@ RenderContext::RenderContext(Gpu& gpu) : gpu_(gpu) {
     const VkDescriptorPoolSize sizes[] = {
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64},
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 160},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 288},
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 16},
     };
     VkDescriptorPoolCreateInfo dpi{};

@@ -154,6 +154,7 @@ struct ViewState {
     std::uint64_t ui_texture = 0;
     std::uint64_t last_drawn_ns = 0;
     bool drawn_once = false;
+    std::array<bool, kFramesInFlight> sun_bound{};  // main view: the sun maps are in its sets
     sim::Vec3 ref_eye{};  // its first camera: positions on the GPU are relative to it
 };
 
@@ -828,8 +829,17 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     const VkDescriptorSet main_set = m.views[0].sets[frame_index_];
 
     // --- 1. extract, 2. prepare: once for all views ----------------------------------------
+    if (m.stress) {
+        m.stress->set_settled(terrain_idle());
+    }
     for (Feature* f : m.features) {
         f->extract(scene, cull, frame_index_);
+    }
+    // The sun maps into the main view's frame set, the first frame each slot
+    // uses them: this slot's set is not in use.
+    if (m.stress && m.stress->sun_shadows_active() && !m.views[0].sun_bound[frame_index_]) {
+        m.stress->sun_maps()->write_frame_set(m.views[0].sets[frame_index_], frame_index_);
+        m.views[0].sun_bound[frame_index_] = true;
     }
     PrepareContext prep{*graph_, main_set, frame_index_, {}};
     for (Feature* f : m.features) {
@@ -949,10 +959,12 @@ void Renderer::add_view_passes(ViewState& v, FeatureMask mask, std::string_view 
     const VkResolveModeFlagBits depth_resolve = gpu_->depth_resolve_mode();
     const std::string pass_name = name == "main" ? "scene" : std::format("scene ({})", name);
     const std::uint32_t slot = frame_index_;
+    const bool sun_shadows = name == "main" && m.stress && (mask & m.stress->bit()) != 0 &&
+                             m.stress->sun_shadows_active();
     graph_->add_pass(
         pass_name, std::move(uses), std::move(buffers),
         [this, &t, set, msaa, velocity, depth_resolve, active = std::move(active), slot,
-         ref = v.ref_eye, name = std::string{name}](PassContext& c) {
+         sun_shadows, ref = v.ref_eye, name = std::string{name}](PassContext& c) {
             // With MSAA the scene goes into the multisampled images; the
             // resolve pass averages the colour into the target's after, and
             // depth is resolved here, at the end of the pass.
@@ -990,7 +1002,7 @@ void Renderer::add_view_passes(ViewState& v, FeatureMask mask, std::string_view 
             ri.pDepthAttachment = &depth;
             vkCmdBeginRendering(c.cmd, &ri);
             viewport_scissor(c.cmd, ext);
-            const ViewContext vc{*graph_, name, set, ref, t, slot};
+            const ViewContext vc{*graph_, name, set, ref, t, slot, sun_shadows};
             for (const Feature* f : active) {
                 f->draw_scene(c, vc);
             }

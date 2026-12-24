@@ -128,6 +128,15 @@ struct RenderSettings {
     // Buildings and ribbons of the stress scene smaller than this on screen (pixels,
     // stress::Instance::size) are not drawn (0: draw all).
     double stress_min_pixels = 2.5;
+    // Sun shadows of the stress scene's buildings (and, with trees, its trees) on the
+    // terrain and the scene's own surfaces (stress_shadow.hpp). Off: nothing changes.
+    bool stress_shadows = false;
+    bool stress_shadow_trees = false;
+    bool stress_shadow_freeze = false;     // draw the maps once, then keep them
+    double stress_shadow_strength = 0.75;  // on the photo terrain; on objects always 1
+    // Texels of a map's side and the number of levels: read when the maps are first made.
+    std::uint32_t stress_shadow_size = 2048;
+    std::uint32_t stress_shadow_levels = 6;
     // The cloud layer (Renderer::add_clouds): the march image's size relative to the scene
     // target (0.25..1; in a view with several cameras a resolution by angle,
     // clouds::march_extent_by_angle), the march steps (0: the quality's own), coverage (0 clear ..
@@ -136,6 +145,21 @@ struct RenderSettings {
     std::uint32_t clouds_steps = 0;
     double clouds_coverage = 0.5;
     clouds::Quality clouds_quality = clouds::Quality::Crude;
+};
+
+// The sun maps of the stress scene as the last frame used them (StressStats::shadows).
+struct StressShadowStats {
+    bool enabled = false;  // the rest is only meaningful when true
+    bool trees = false;
+    bool freeze = false;
+    std::uint32_t size = 0;
+    std::uint32_t levels = 0;
+    double strength = 0.0;
+    double sun_elevation_deg = 0.0;
+    bool d32 = false;  // D32 where the GPU cannot filter D16
+    // Casters drawn per level, from a frame or two ago (or from when the maps froze).
+    std::array<std::uint32_t, 6> buildings{};
+    std::array<std::uint32_t, 6> trees_drawn{};
 };
 
 // What the stress scene holds and what its cull kept (Renderer::stress_stats).
@@ -149,6 +173,7 @@ struct StressStats {
     bool indirect_count = false;          // drawn with vkCmdDrawIndexedIndirectCount
     std::uint64_t checked_frames = 0;     // verify mode: frames compared with the CPU cull
     std::uint64_t mismatched_frames = 0;  //   and those that differed by more than rounding
+    StressShadowStats shadows;
 };
 
 // A model loaded with Renderer::add_model().
@@ -194,6 +219,9 @@ struct DisplayPicture {
 struct Scene {
     std::vector<SceneView> views;      // one for the flat screen
     sim::Vec3 sun_dir{0.0, 0.0, 1.0};  // ECEF unit vector
+    // Of the middle of the main view's eyes above the ground, m, for the stress
+    // scene's sun maps; unknown: its height above the scene's anchor plane.
+    std::optional<double> height_agl_m;
     // The aircraft, for the cockpit and the HUD.
     bool cockpit = false;
     // Draw the code placeholder cockpit (with cockpit). Off when a cockpit

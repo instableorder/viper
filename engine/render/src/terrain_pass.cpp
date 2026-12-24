@@ -252,6 +252,8 @@ bool TerrainPass::create_pipelines(const TargetFormat& format) {
     d.view_mask = format.view_mask();
     d.samples = format.samples;
     pipes.nodes = create_graphics_pipeline(ctx_.gpu(), d);
+    d.fragment = "terrain.frag+SUN_SHADOWS";
+    pipes.nodes_shadowed = create_graphics_pipeline(ctx_.gpu(), d);
     d.vertex = "backdrop.vert";
     d.fragment = "backdrop.frag";
     d.bindings = {{0, sizeof(TerrainRenderer::Vertex), VK_VERTEX_INPUT_RATE_VERTEX}};
@@ -259,7 +261,8 @@ bool TerrainPass::create_pipelines(const TargetFormat& format) {
                     {1, 0, VK_FORMAT_R8G8B8A8_SNORM, 12},
                     {2, 0, VK_FORMAT_R16G16_UNORM, 16}};
     pipes.backdrop = create_graphics_pipeline(ctx_.gpu(), d);
-    const bool ok = pipes.nodes != VK_NULL_HANDLE && pipes.backdrop != VK_NULL_HANDLE;
+    const bool ok = pipes.nodes != VK_NULL_HANDLE && pipes.nodes_shadowed != VK_NULL_HANDLE &&
+                    pipes.backdrop != VK_NULL_HANDLE;
     pipes_.add(format, pipes);
     return ok;
 }
@@ -270,7 +273,8 @@ void TerrainPass::draw_scene(PassContext& pass, const ViewContext& view) const {
         return;
     }
     const VkDescriptorSet sets[] = {view.frame_set, set_, ctx_.materials().set()};
-    vkCmdBindPipeline(pass.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p->nodes);
+    vkCmdBindPipeline(pass.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                      view.sun_shadows ? p->nodes_shadowed : p->nodes);
     vkCmdBindDescriptorSets(pass.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 3, sets, 0,
                             nullptr);
     terrain_->draw(pass, layout_, view.ref_eye);

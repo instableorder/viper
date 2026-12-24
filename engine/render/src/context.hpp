@@ -38,6 +38,10 @@ inline constexpr std::uint32_t kSkyviewLut = 3;
 inline constexpr std::uint32_t kAerialLut = 4;
 inline constexpr std::uint32_t kExposureBuffer = 5;
 inline constexpr std::uint32_t kSkyIrradianceBuffer = 6;
+// Written (main view only) once the stress scene's sun maps exist; only the
+// shader variants that receive them use these two.
+inline constexpr std::uint32_t kSunMaps = 7;
+inline constexpr std::uint32_t kSunShadowBuffer = 8;
 
 // The scene target's formats: pipelines are built for these and rebuilt
 // only when they change (never on a plain resize).

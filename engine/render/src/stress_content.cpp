@@ -303,7 +303,8 @@ std::int32_t StressContent::add_material(float3 albedo) {
 }
 
 void StressContent::add_instance(std::int32_t mesh, std::int32_t material, float3 position,
-                                 float scale, float yaw, float size, std::int32_t sinks) {
+                                 float scale, float yaw, float size, std::int32_t sinks,
+                                 float height) {
     const Sphere& b = meshes_[static_cast<std::size_t>(mesh)].bounds;
     Instance i;
     i.position = position;
@@ -313,6 +314,7 @@ void StressContent::add_instance(std::int32_t mesh, std::int32_t material, float
     i.material = material;
     i.size = size;
     i.sinks = sinks;
+    i.height = height;
     i.sphere.centre =
         position + yaw_rotate(b.centre * scale, static_cast<float>(core::dm::cos(dbl(yaw))),
                               static_cast<float>(core::dm::sin(dbl(yaw))));
@@ -389,7 +391,7 @@ StressContent build_content(const SceneFile& scene, const HeightFn& ground,
             1.0F, 0.0F,
             std::max(b.height_m,
                      0.35F * content.meshes()[static_cast<std::size_t>(id)].bounds.radius),
-            1);
+            1, b.height_m);
         ++stats.buildings;
     }
 

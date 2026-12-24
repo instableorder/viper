@@ -50,4 +50,7 @@ static_assert(sizeof(gpu::StressCull) == 240 && offsetof(gpu::StressCull, eye) =
 static_assert(sizeof(gpu::StressPush) == 64 && offsetof(gpu::StressPush, instanced) == 48 &&
               offsetof(gpu::StressPush, list_base) == 52);
 
+static_assert(sizeof(gpu::SunMapPush) == 48 && offsetof(gpu::SunMapPush, instanced) == 32);
+static_assert(sizeof(gpu::SunShadow) == 192 && offsetof(gpu::SunShadow, level) == 96);
+
 }  // namespace viper::render

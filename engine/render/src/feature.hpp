@@ -51,6 +51,7 @@ struct ViewContext {
     sim::Vec3 ref_eye;          // positions reach the GPU relative to this
     ViewTarget& target;
     std::uint32_t slot;
+    bool sun_shadows = false;  // the frame set has the sun maps: draw with them
 };
 
 // A view's resolved scene target, for features that draw after the scene

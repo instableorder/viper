@@ -353,6 +353,9 @@ VIPER_TEST("stress content: every building, ribbon piece and tree of a scene bec
     CHECK(c.meshes().size() == 100 + st.ribbon_chunks + 1);
     CHECK(c.vertex_count() == st.vertices && c.index_count() == st.indices);
     CHECK(c.materials().size() == 7);
+    // Only buildings have a height for the sun maps: ribbons lie flat.
+    CHECK(std::count_if(c.instances().begin(), c.instances().end(),
+                        [](const Instance& i) { return i.height > 0.0F; }) == 100);
 }
 
 VIPER_TEST("stress content: a tree stands where the file says, on the ground, at its scale") {

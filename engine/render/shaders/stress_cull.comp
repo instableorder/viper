@@ -49,6 +49,13 @@ void main() {
     vec3 c = s.sphere.xyz;
     float r = s.sphere.w;
 
+#ifdef SUN_CASTERS
+    // What casts into a sun map does not depend on where the eye is (casts() in
+    // stress_shadow.cpp).
+    if (instanced ? cull.limits.y == 0.0 : s.height < cull.limits.x) {
+        return;
+    }
+#else
     vec3 d = c - cull.eye.xyz;
     float limit = instanced ? cull.limits.y : cull.limits.x;
     if (limit > 0.0 && dot(d, d) >= limit * limit) {
@@ -58,6 +65,7 @@ void main() {
     if (size_limit > 0.0 && dot(d, d) >= size_limit * size_limit) {
         return;
     }
+#endif
     bool seen = false;
     for (int e = 0; e < cull.eyes && !seen; ++e) {
         bool inside = true;
