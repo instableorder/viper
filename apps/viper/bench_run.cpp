@@ -4,6 +4,7 @@
 #include <viper/render/renderer.hpp>
 #include <viper/xr/xr.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -53,6 +54,11 @@ void BenchRun::after_frame(const render::Renderer& renderer, const bench::FrameR
         series_ << bench::format_frame(samples_.frames(), record) << '\n';
     }
     samples_.add_frame(record.passes, record.span_ms);
+    const render::MemoryBudget mem = renderer.gpu_memory_budget();
+    const std::int64_t left_mb = mem.left() / (1 << 20);
+    info_.memory =
+        bench::MemoryInfo{static_cast<std::int64_t>(mem.used >> 20),
+                          info_.memory ? std::min(info_.memory->least_left_mb, left_mb) : left_mb};
     if (xr_frame != nullptr && xr_frame->period_ns > 0) {
         period_ns_ = xr_frame->period_ns;
         late_.on_frame(xr_frame->display_time, xr_frame->period_ns);

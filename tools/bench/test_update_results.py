@@ -55,6 +55,12 @@ class UpdateResults(unittest.TestCase):
         self.assertIn("5 busy frames", ur.table_line(row(run=run)))
         self.assertNotIn("busy frames", ur.table_line(row()))
 
+    def test_gpu_memory_shows_and_marks_a_full_gpu(self):
+        line = ur.table_line(row(memory={"used_mb": 1900, "least_left_mb": 20000}))
+        self.assertIn("1900 MB GPU memory, 20000 MB left", line)
+        self.assertNotIn("not a baseline", line)
+        self.assertIn("not a baseline", ur.table_line(row(memory={"used_mb": 7000, "least_left_mb": -5})))
+
     def test_vr_row_states_rate_and_late_frames(self):
         line = ur.table_line(row(mode="vr", vr={"target_hz": 75.0, "runtime_period_ms": 13.33, "frames": 600,
                                                "late_frames": 2, "missed_periods": 3}))

@@ -31,6 +31,11 @@ the same GPU and driver; every row says which.
   still loading or refreshing shadow caches, `untimed_frames` counts frames whose GPU timestamps were not
   ready (their pass times are 0). A row with either non-zero is skewed; re-run
   it.
+- **GPU to itself:** the bench steps do not start, and stop, while another program
+  computes on the GPU with 1 GB or more of its memory (`VIPER_CHECK_SHARED_GPU=1`
+  runs anyway). Rows state the memory in use and the least that was left while
+  sampling (`memory`); below 512 MB the driver may move images to the PC's memory,
+  and the row says it is not a baseline.
 - **p50 / p95:** the median and the nearest-rank 95th percentile of the
   per-frame values (one of the samples, never an interpolation). "Total" is the
   sum of the passes of each frame.

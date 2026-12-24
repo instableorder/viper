@@ -461,6 +461,10 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
              std::format(",\"march_width\":{},\"march_height\":{}}}", info.clouds->march_width,
                          info.clouds->march_height);
     }
+    if (info.memory) {
+        r += std::format(",\"memory\":{{\"used_mb\":{},\"least_left_mb\":{}}}",
+                         info.memory->used_mb, info.memory->least_left_mb);
+    }
     if (info.vr) {
         r += ",\"vr\":{\"target_hz\":" + num(info.vr->target_hz) +
              ",\"eye_mask\":" + (info.vr->eye_mask ? "true" : "false") +

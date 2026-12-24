@@ -291,6 +291,10 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
     CHECK(contains(actual, "\"vsync\":true"));
     CHECK(contains(actual, "\"busy_frames\":3,\"untimed_frames\":2}"));
 
+    CHECK(!contains(actual, "\"memory\""));
+    info.memory = MemoryInfo{4011, -12};
+    CHECK(contains(format_row(info, s), "\"memory\":{\"used_mb\":4011,\"least_left_mb\":-12}"));
+
     info.vr = VrInfo{75.0, true, 13.3333, 600, 2, 3};
     info.validation = true;
     const std::string vr = format_row(info, s);
