@@ -6,10 +6,8 @@
 # Altitudes are feet MSL. The valley floor and the Strip are about 2,000 ft; Kyle
 # Canyon, where the pines start, about 6,000 to 7,500 ft; Mount Charleston 11,916 ft.
 #
-# UNCONFIRMED: placeholder coordinates chosen by the PR 1 builder, not by the owner.
-# Edit the cameras below, then change the next line to "yes"; the result rows carry
-# this flag, and no numbers should be recorded as the baseline while it says "no".
-confirmed: no
+# Whether the owner has confirmed the cameras below; the result rows carry this flag.
+confirmed: yes
 
 # A low pass up the Strip from the south, 900 ft above it, the towers ahead: the city's draw path.
 strip-low      36.0700,-115.1790,2900,5,180

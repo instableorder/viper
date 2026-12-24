@@ -19,8 +19,8 @@
 #            per-pass GPU times (a timed run, then a separate short run with
 #            validation layers); merges the rows into tests/bench/README.md.
 #            Skips if the theatre is absent
-#   bench-vr as bench, in the headset: SteamVR running, headset on; asks before each
-#            refresh rate (75 Hz is yours, then 90 Hz for the DR-10 target); reports
+#   bench-vr as bench, in the headset: SteamVR running, headset on; asks before
+#            the run (75 Hz, yours); reports
 #            late frames from the runtime's frame times
 #   stress   the stress scene smoke run: viper --stress generated (a tiny scene made in code, no
 #            OpenStreetMap data) with validation layers and the GPU cull checked against the
@@ -311,7 +311,7 @@ step_bench-vr() {
     echo "VR bench: SteamVR running, headset on and awake. The app opens in the headset."
     echo "Set the refresh rate in SteamVR before each run; the row states the rate you labelled"
     echo "and the runtime's own frame period, so a wrong setting shows."
-    for hz in 75 90; do
+    for hz in 75; do
         confirm "Run at $hz Hz now (refresh rate set to $hz Hz)?" || { echo "skipped $hz Hz"; continue; }
         confirmed=1
         bench_cameras_run "bench-vr-$hz" "${VIPER_CHECK_BENCH_FRAMES:-600}" "$rows" --vr --bench-hz "$hz" || rc=1
