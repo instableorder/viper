@@ -53,6 +53,7 @@
 #include <viper/sim/ids.hpp>
 #include <viper/sim/vec.hpp>
 #include <viper/sim/vehicle.hpp>
+#include <viper/world/decoys.hpp>
 #include <viper/world/environment.hpp>
 #include <viper/world/ids.hpp>
 
@@ -72,11 +73,12 @@ inline constexpr std::uint8_t kOnRangeBelow = 2;  // trigger_value: m
 inline constexpr std::uint8_t kOnSeekerActive = 3;
 }  // namespace trigger
 
-// Leg::dispense (W12).
+// Leg::dispense: one decoy of this kind leaves the drone when the leg starts.
+// The values are world::decoy's.
 namespace dispense {
 inline constexpr std::uint8_t kNone = 0;
-inline constexpr std::uint8_t kFlare = 1;
-inline constexpr std::uint8_t kChaff = 2;
+inline constexpr std::uint8_t kFlare = world::decoy::kFlare;
+inline constexpr std::uint8_t kChaff = world::decoy::kChaff;
 }  // namespace dispense
 
 // What ends a leg before its until_tick (Leg::until_kind, W08). Both read the
@@ -107,9 +109,9 @@ struct Leg {
     float throttle = 1.0F;         // 0 idle, 1 military, 2 afterburner, or kThrottleHold
     std::uint8_t trigger = trigger::kNone;
     float trigger_value = 0.0F;
-    std::uint8_t dispense = dispense::kNone;
-    std::uint8_t until_kind = until::kNone;  // 0: end at until_tick (W08)
-    float until_value = 0.0F;                // deg (kThreatBearing) or m (kThreatRange) (W08)
+    std::uint8_t dispense = dispense::kNone;  // cleared once acted on
+    std::uint8_t until_kind = until::kNone;   // 0: end at until_tick (W08)
+    float until_value = 0.0F;                 // deg (kThreatBearing) or m (kThreatRange) (W08)
 };
 
 // The tunable numbers (data/world/drone*.csv), SI units.
@@ -135,9 +137,10 @@ struct DroneData {
     double health = 1.0;
     fm::Table2 twr_mil;  // thrust / weight by Mach, height above MSL (m)
     fm::Table2 twr_ab;
+    world::DecoyData decoys;
 
-    // Reads drone.csv, drone_twr_mil.csv and drone_twr_ab.csv from a data
-    // directory's world/ folder. Throws std::runtime_error on a missing key.
+    // Reads drone.csv, drone_twr_mil.csv, drone_twr_ab.csv and the decoy files
+    // from a data directory's world/ folder. Throws std::runtime_error on a missing key.
     static DroneData load(const std::filesystem::path& world_dir);
 
     [[nodiscard]] double zero_lift_drag(double mach) const noexcept;
@@ -246,6 +249,13 @@ private:
     const world::Environment& env_;
     DroneData data_;
     std::vector<Threat> threats_;  // scratch, rebuilt every step
+    struct Release {
+        std::uint8_t kind;
+        sim::Vec3 ecef;
+        sim::Vec3 velocity;
+        std::uint8_t side;
+    };
+    std::vector<Release> releases_;  // scratch: decoys to create after the loop
 };
 
 }  // namespace viper::targets

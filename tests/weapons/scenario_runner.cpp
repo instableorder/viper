@@ -495,15 +495,18 @@ std::string_view trim(std::string_view s) {
 // One leg of a target script. The forms (the plan's example is
 // "straight ; on range<4km turn 7g left 180 ; straight"):
 //
-//   straight [for Ns | Ns]
+//   straight [for Ns | Ns] [at idle|mil|ab]
 //   turn <n>g <left|right> [until bearing <deg> | until range <dist>] [for Ns | Ns | <deg>]
+//                            [at idle|mil|ab]
 //   on range<<dist> <leg>        the kOnRangeBelow trigger, then a leg
 //
 // A bare number after a turn command is the until-bearing angle in degrees —
 // the plan's shorthand ("turn 7g left 180"); a duration needs the "s" suffix
 // or the "for" keyword. Scenario legs fly at the hold throttle (the
-// kThrottleHold sentinel): the scenario format names no throttles, and the
-// drone's hold is what a leg that does not name one should leave alone.
+// kThrottleHold sentinel) unless `at idle|mil|ab` names a fixed one (the
+// drone model's leg throttle: 0, 1, 2); a fixed throttle becomes the hold
+// when the leg ends, so `straight at idle` sets the drone's throttle and
+// leaves the following legs to fly at it.
 std::optional<tg::Leg> parse_leg(std::string_view text, ScenarioError& err) {
     // Glue-break: "<" and ">" only appear in "range<4km"-style clauses.
     std::string spaced;
@@ -583,8 +586,36 @@ std::optional<tg::Leg> parse_leg(std::string_view text, ScenarioError& err) {
     // until_tick.
     bool have_duration = false;
     bool have_until = false;
+    bool have_throttle = false;
     while (i < tok.size()) {
-        if (tok[i] == "for") {
+        if (tok[i] == "at") {
+            // The W12 clause: a fixed throttle for the leg (and, when the leg
+            // ends, the new hold). The drone model carries it; the scenario
+            // format names the powers, not the numbers.
+            if (i + 1 >= tok.size() ||
+                (tok[i + 1] != "idle" && tok[i + 1] != "mil" && tok[i + 1] != "ab")) {
+                err.message = "leg: \"at\" needs idle, mil or ab";
+                return std::nullopt;
+            }
+            if (have_throttle) {
+                err.message = "leg: two throttles";
+                return std::nullopt;
+            }
+            leg.throttle = tok[i + 1] == "idle" ? 0.0F : tok[i + 1] == "mil" ? 1.0F : 2.0F;
+            have_throttle = true;
+            i += 2;
+        } else if (tok[i] == "dispense") {
+            if (i + 1 >= tok.size() || (tok[i + 1] != "flare" && tok[i + 1] != "chaff")) {
+                err.message = "leg: \"dispense\" needs flare or chaff";
+                return std::nullopt;
+            }
+            if (leg.dispense != tg::dispense::kNone) {
+                err.message = "leg: two dispense clauses";
+                return std::nullopt;
+            }
+            leg.dispense = tok[i + 1] == "flare" ? tg::dispense::kFlare : tg::dispense::kChaff;
+            i += 2;
+        } else if (tok[i] == "for") {
             if (i + 1 >= tok.size()) {
                 err.message = "leg: \"for\" needs a duration";
                 return std::nullopt;
@@ -1241,8 +1272,9 @@ struct RunResult {
 // The reason vocabulary the runner derives (the header lists what each
 // means; the engine header documents the ordering). W08 P4 adds overload,
 // fov and masked — the MunitionDebug component's counters derive them. W10b
-// P6 adds sun — the lost-target end refined by the seeker's kSun cause. A
-// reason outside this set is never derived by the runner (notch, decoy,
+// P6 adds sun — the lost-target end refined by the seeker's kSun cause.
+// W12 P2 adds decoy — the lost-target end refined by the seeker's kDecoy
+// cause. A reason outside this set is never derived by the runner (notch,
 // support_lost, ...) — an expect naming one gets the "cannot derive" note
 // and the closest derivable reason.
 bool derivable_reason(std::string_view word) {
@@ -1252,6 +1284,8 @@ bool derivable_reason(std::string_view word) {
            word == "overload" || word == "fov" || word == "masked" ||
            // W10b P6: the lost-target end refined by the kSun loss cause.
            word == "sun" ||
+           // W12 P2: the lost-target end refined by the kDecoy loss cause.
+           word == "decoy" ||
            // W08 final review: the engine derives the raw end names too; an
            // expect naming one was getting a false "cannot derive" note.
            word == "lost_target" || word == "dud" || word == "steps" || word == "unfinished";

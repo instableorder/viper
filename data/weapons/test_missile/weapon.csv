@@ -68,6 +68,7 @@ radar_multipath_height,0,m,,tuning,invented for Viper
 decoy_resistance,0,,,tuning,invented for Viper
 rise_gate,0,,,tuning,invented for Viper
 separation_gate,0,,,tuning,invented for Viper
+track_fov_factor,1.0,,,tuning,invented for Viper
 target_categories,1,,,tuning,invented for Viper: air - the scenarios' target category
 fuze,0,impact,,tuning,invented for Viper: the scenarios have no fuze (W11); the hit criterion is the plan's 2 m closest approach which trigger_radius mirrors
 arm_time,0.5,s,,tuning,invented for Viper

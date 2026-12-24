@@ -105,6 +105,9 @@ private:
     void master_arm(sim::World& world, bool armed);
     void select_station(sim::World& world, std::uint32_t target);
     void press_release(sim::World& world, bool pressed, std::uint32_t count);
+    // One decoy of `kind` leaves the jet, unless that kind is used up or the
+    // last item is less than kMinDispenseTicks old.
+    void dispense(sim::World& world, std::uint32_t kind);
     // The Physics-tick part of a ripple: the next store when it is due.
     void step_ripple(sim::World& world);
     // Recompute rail_seeker_ from the jet's state and the jet's Designation

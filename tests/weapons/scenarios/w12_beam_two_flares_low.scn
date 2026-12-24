@@ -1,0 +1,24 @@
+# W12 acceptance row 5 (low resistance): beam aspect, two flares.
+# Beam geometry: the shooter flies north and launches at a drone that sits
+# north of it and crosses west, so the missile sees the drone's side (the beam
+# aspect multiplier 0.6 over its military-power heat, 25 x 0.6 = 15). The drone
+# crosses at 180 kt - above the ~170 kt it needs to hold level flight at 20,000 ft
+# (drone.csv: 6000 kg, 20 m2, cl_max 1.2; at 100 kt it could lift only ~0.35 g
+# and would sink), so this is a clean beam pass. The shot is released at t=0 so
+# the drone is inside the seeker's +/-0.05 rad search cone for the whole 0.5 s
+# dwell; a later launch lets the crossing drone walk out of that cone before the
+# dwell completes and the row would test nothing. The seeker locks the drone at
+# ~t=0.5 s; two flares leave the drone as a salvo at t=2.0 s, after the lock. At
+# resistance 0 the flares carry full weight (the discount is x1), they outshine
+# the beam-aspect drone, and the round chases the flare cloud: the plan's
+# expectation for this row is a miss (the reason is not pinned by the plan; it is
+# observed to be `decoy`, the head decoyed off the drone). The high-resistance
+# twin (…_high.scn) is the other half of the row.
+seeds 3
+ground flat 600
+date 2026-10-15T18:30Z
+shooter jet at 36.5 -115.5 20000ft hdg 000 450kt side blue
+target drone at bearing 000 from shooter 1.0nm 20000ft hdg 270 180kt side red
+target script straight for 2s at mil ; straight dispense flare ; straight dispense flare
+shoot test_z_kestrel_low at t=0.0 from shooter at target
+expect miss

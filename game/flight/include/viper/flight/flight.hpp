@@ -123,6 +123,9 @@ inline constexpr sim::CommandType kSelectStation = sim::kFirstGameCommand + 19;
 // press during one restarts it if its first store passes the interlocks (the
 // minimum interval since the last release included) and ends it if refused.
 inline constexpr sim::CommandType kRelease = sim::kFirstGameCommand + 20;
+// target = world::decoy::kFlare or kChaff, value 1 = pressed: one item per
+// press; value 0 does nothing.
+inline constexpr sim::CommandType kDispense = sim::kFirstGameCommand + 21;
 }  // namespace command
 
 // --- components (ids 16+) ----------------------------------------------------
@@ -177,6 +180,30 @@ struct FmState {
         v("data", s.data);
         v("size", s.size);
         v("values", s.values);
+    }
+};
+
+// The countermeasure dispenser, on the jet entity.
+inline constexpr std::uint16_t kInitialFlares = 30;
+inline constexpr std::uint16_t kInitialChaff = 30;
+// Between two items of either kind.
+inline constexpr std::uint32_t kMinDispenseTicks = sim::kBaseRateHz / 4;
+
+struct Dispenser {
+    static constexpr sim::ComponentId kComponentId = world::component::kDispenser;
+    static constexpr std::string_view kComponentName = "flight.Dispenser";
+    static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
+    static constexpr std::uint32_t kVersion = 1;
+
+    std::uint16_t flares = 0;
+    std::uint16_t chaff = 0;
+    std::uint32_t last_tick = 0;  // world tick (mod 2^32) of the last item
+
+    template <typename S, typename V>
+    static void fields(S& s, V&& v) {
+        v("flares", s.flares);
+        v("chaff", s.chaff);
+        v("last_tick", s.last_tick);
     }
 };
 

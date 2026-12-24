@@ -1,0 +1,24 @@
+# W12 acceptance row 4 (low resistance): a flare in view before lock.
+# The drone leaves one flare at t=0 s; the missile launches at t=2 s, when
+# the flare is still in its hold phase at its peak heat 15 and the idle drone
+# is at heat 6. In Search no gate applies (no track exists yet), so the dwell
+# runs on the strongest candidate — the flare — and the seeker locks the flare
+# instead of the target. The round then chases the falling flare and misses
+# the drone: `expect miss reason decoy` is the check, and it is a real check
+# because the opposite outcome is a kill — an idle drone tracked to convergence
+# at this range sits inside the test weapon's 12 m kill radius (the row-1 high
+# twin, which locks the idle drone, is a hit). Note that `miss reason decoy`
+# does not by itself prove the flare was the locked source — the runner has no
+# lock-target expect — but the golden backs it up: both heads hold the track for
+# 2.440 s, which from a lock at ~2.5 s ends as the flare burns out near 5 s
+# (a head locked on the idle drone would hold far longer). The plan expects the
+# same lock-at-either-resistance: the gates cannot discount a flare that was
+# seen before the track existed.
+seeds 3
+ground flat 600
+date 2026-10-15T18:30Z
+shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 090 from shooter 1.0nm 20000ft hdg 090 450kt side red
+target script straight at idle ; straight for 20s dispense flare
+shoot test_z_kestrel_low at t=2.0 from shooter at target
+expect miss reason decoy

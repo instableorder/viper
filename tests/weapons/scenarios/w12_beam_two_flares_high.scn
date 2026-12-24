@@ -1,0 +1,23 @@
+# W12 acceptance row 5 (high resistance): beam aspect, two flares.
+# The twin of w12_beam_two_flares_low.scn with decoy_resistance 0.8: the same
+# beam geometry - the same 180 kt level-flight crossing drone at military
+# power (beam-aspect heat 25 x 0.6 = 15), the same two-flare salvo at t=2.0 s
+# after the ~t=0.5 s lock. The discount now applies: the flares' rise latches
+# the rise gate and their contribution falls to 0.2 x 15 = 3 each, well below
+# the beam-aspect drone's 15, so the high-resistance head is NOT decoyed off
+# the drone. The plan's cell for this row is "hit or miss within stated
+# margin band" - a disjunction the scenario language cannot express (no OR
+# expect), so the row is encoded as a bare `hit`, stricter than the plan.
+# A hit needs a burst inside the 12 m kill radius, so no miss-distance
+# bound could add a check on top of it. The low twin is the regression
+# guard: it is decoyed off the drone to an ~85 m miss, so any change that
+# let the high-resistance head drift onto the flares would fail the `hit`
+# at once. Observed closest approach ~9.1 m across seeds 1-3.
+seeds 3
+ground flat 600
+date 2026-10-15T18:30Z
+shooter jet at 36.5 -115.5 20000ft hdg 000 450kt side blue
+target drone at bearing 000 from shooter 1.0nm 20000ft hdg 270 180kt side red
+target script straight for 2s at mil ; straight dispense flare ; straight dispense flare
+shoot test_z_kestrel_high at t=0.0 from shooter at target
+expect hit

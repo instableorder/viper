@@ -261,8 +261,15 @@ WeaponParams load_weapon_params(const fs::path& dir) {
     k.radar.filter_without_clutter = s.flag("radar_filter_without_clutter");
     k.radar.multipath_height = s.num("radar_multipath_height");
     k.decoy_resistance = s.num("decoy_resistance");
+    if (!(k.decoy_resistance >= 0.0 && k.decoy_resistance <= 1.0)) {
+        fail(dir / "weapon.csv", "decoy_resistance", "must be from 0 to 1");
+    }
     k.rise_gate = s.num("rise_gate");
     k.separation_gate = s.num("separation_gate");
+    k.track_fov_factor = s.num("track_fov_factor");
+    if (!(k.track_fov_factor > 0.0 && k.track_fov_factor <= 1.0)) {
+        fail(dir / "weapon.csv", "track_fov_factor", "must be above 0 and at most 1");
+    }
     const double mask = s.num("target_categories");
     if (mask < 0.0 || mask > 15.0 || mask != std::floor(mask)) {
         fail(dir / "weapon.csv", "target_categories", "must be an integer from 0 to 15");

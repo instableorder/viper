@@ -66,12 +66,19 @@ A script is `;`-separated legs on the target drone:
     for <Ns>                  ... for that long (else until its end condition)
     until bearing <deg>       ... until the threat bears that wide (a munition
     until range <dist>        ... is within that range of the drone)
+    at idle|mil|ab            fly the leg at a fixed throttle (0, 1, 2 of the
+                              drone model); a fixed throttle becomes the hold
+                              when the leg ends, so `straight at idle` sets the
+                              drone's throttle for the legs after it
+    dispense flare|chaff      one decoy, once, when the leg starts
 
 A leg without `for`/`until` ends at once: the drone then *holds* — wings
 level, 1 g, the previous throttle — until the next leg or a trigger fires.
 For `straight` the observable result coincides (holding is straight), but
 `turn 3g left` with no duration is skipped immediately, not flown forever —
-give a turn a `for` or an `until`.
+give a turn a `for` or an `until`. Legs without `at` fly at the hold
+throttle — the trim throttle at spawn if no leg named one; `at` is how a
+scenario puts the target at idle or in afterburner (W12).
 
 `on range <dist>` starts the leg when a munition comes within `dist`;
 `until range <dist>` ends it when the threat is within `dist`. They are
@@ -102,6 +109,7 @@ order (the precedence is pinned by `tests/unit/test_reason.cpp`):
 | `fov`         | the target left the seeker's field of view (lost-target end, cause `kFov`) |
 | `masked`      | terrain broke the line of sight (lost-target end, cause `kMasked`) |
 | `sun`         | the sun's pull dragged the head off the target (lost-target end, cause `kSun`) |
+| `decoy`       | a decoy was the strongest contributor when the track was lost (lost-target end, cause `kDecoy`) |
 | `dud`         | the munition was a dud (end condition)                       |
 | `steps`       | the munition ran out of steps (end condition)                |
 | `overload`    | the round wanted more g than the airframe had for longer than the threshold (the debug component's saturated-g ticks, at or above one second in total at 400 Hz — the runner's `kOverloadSaturatedTicks`; never for an in-air fuze) |
@@ -117,17 +125,17 @@ not folded into energy); `overload` comes before `energy` (the counters are the
 sharper diagnosis of an energy-family miss), except that an in-air fuze
 reports `fuze`, not `overload` (the round reached its fuze; g was not what
 failed). An `expect` naming a reason the
-runner cannot derive at all (`notch`, `decoy`, `support_lost`) gets a note and
+runner cannot derive at all (`notch`, `support_lost`) gets a note and
 the closest derivable reason; the verdict is still evaluated against what was
 derived.
 
 **Deferred (documented, not faked):** the per-tick debug component the plan
 asked for is built (W08 P4: `MunitionDebug`, world::component 38 — saturated-g
 ticks, minimum closing speed, lock-loss cause), and the runner derives
-`overload`, `fov`, `masked` and `sun` from it. A munition of an older save carries no
-component and derives exactly as it did before. Still **not** derivable — the
-seeker records no cause for them, and naming one would be a guess: `notch`,
-`decoy`, `support_lost`.
+`overload`, `fov`, `masked`, `sun` and `decoy` from it. A munition of an older
+save carries no component and derives exactly as it did before. Still **not**
+derivable — the seeker records no cause for them, and naming one would be a
+guess: `notch`, `support_lost`.
 
 ## Telemetry
 

@@ -118,7 +118,8 @@ std::uint64_t fingerprint_of(const WeaponParams& w) noexcept {
     h.add(s.radar.gimbal_limit);
     h.add(static_cast<std::uint8_t>(s.radar.filter_without_clutter));
     h.add(s.radar.multipath_height);
-    for (const double v : {s.decoy_resistance, s.rise_gate, s.separation_gate}) {
+    for (const double v :
+         {s.decoy_resistance, s.rise_gate, s.separation_gate, s.track_fov_factor}) {
         h.add(v);
     }
     h.add(s.target_categories);

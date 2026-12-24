@@ -3764,3 +3764,307 @@ VIPER_TEST("radar seeker: a dark round with no support yet does not go ballistic
     CHECK(w.body(id).phase != wp::phase::kDead);
     CHECK(w.get<wp::MunitionGuidance>(id).phase != wp::guidance_phase::kBallistic);
 }
+
+// ---- W12 P2: decoy rejection ---------------------------------------------------
+
+namespace {
+
+std::vector<std::pair<std::string, std::string>> decoy_edits(const char* resistance,
+                                                             const char* rise,
+                                                             const char* separation,
+                                                             const char* fov_factor = "1.0") {
+    return seeker_edits({{"target_categories", "5"},
+                         {"track_rate_limit", "50.0"},
+                         // As the test weapons: unfiltered, the head's own step
+                         // onto a new source reads as a line-of-sight rate.
+                         {"track_tau", "0.1"},
+                         {"decoy_resistance", resistance},
+                         {"rise_gate", rise},
+                         {"separation_gate", separation},
+                         {"track_fov_factor", fov_factor}});
+}
+
+// A round at 1000 m looking east, with targets and flares placed 1000 m out at
+// an angle above the boresight. Heat 25 is the unit of brightness.
+struct DecoyRig {
+    const char* codename;
+    Fixture f;
+    SeekWorld w;
+    sim::SimId round{};
+
+    DecoyRig(const char* name, const std::vector<std::pair<std::string, std::string>>& edits)
+        : codename(name), f(name, edits), w(*f.lib) {}
+
+    [[nodiscard]] sim::Vec3 dir(double angle) const {
+        return w.site.ned.east * std::cos(angle) - w.site.ned.down * std::sin(angle);
+    }
+    [[nodiscard]] sim::Vec3 at(double angle) const {
+        return w.site.at(1000.0) + dir(angle) * 1000.0;
+    }
+    sim::Entity source(double angle, double brightness,
+                       std::uint8_t category = wd::category::kDecoy) {
+        return w.target(at(angle), dir(angle), 25.0 * brightness, category);
+    }
+    void move(sim::Entity e, double angle) {
+        wd::Kinematics& kin = w.world->ecs().get<wd::Kinematics>(e);
+        kin.ecef = at(angle);
+        kin.attitude = w.site.attitude(dir(angle));
+    }
+    void light(sim::Entity e, double brightness) {
+        w.world->ecs().get<wd::Signature>(e).heat = 25.0 * brightness;
+    }
+    // How far the head sits off the boresight, towards the flares.
+    [[nodiscard]] double pull() const {
+        return std::atan2(-sim::dot(seeker().los, w.site.ned.down),
+                          sim::dot(seeker().los, w.site.ned.east));
+    }
+    void launch() { round = w.spawn(type_of(*f.lib, codename), 1000.0, w.site.ned.east, 300.0); }
+    void update() { w.run(0.01); }
+    [[nodiscard]] const wp::MunitionSeeker& seeker() const { return w.seeker(round); }
+    [[nodiscard]] sim::SimId id(sim::Entity e) const { return w.world->ecs().sim_id(e); }
+    // Signal of a unit-brightness source: tail aspect, 1000 m.
+    [[nodiscard]] double unit() const { return seeker().signal; }
+};
+
+struct Seen {
+    bool flare_held = false;
+    double ratio = 0.0;  // the strongest contribution over the target's own signal
+};
+
+// Lock a target on the boresight, show a faint flare next to `angle`, then in
+// one update light it to `brightness` and move it by `step` onto `angle`.
+Seen light_flare(const std::vector<std::pair<std::string, std::string>>& edits, double brightness,
+                 double angle, double step = 0.0, std::uint8_t category = wd::category::kDecoy) {
+    DecoyRig r("sk_decoy", edits);
+    r.source(0.0, 1.0, wd::category::kAir);
+    r.launch();
+    r.update();
+    r.update();
+    const double unit = r.unit();
+    const sim::Entity flare = r.source(angle - step, 0.1 * brightness, category);
+    r.update();
+    r.light(flare, brightness);
+    r.move(flare, angle);
+    r.update();
+    return {r.seeker().target == r.id(flare), r.seeker().signal / unit};
+}
+
+bool near(double a, double b) {
+    return std::fabs(a - b) < 1e-3;
+}
+
+// The centroid angle of the target on the boresight and one source of relative
+// weight `weight` at `angle`.
+double pulled(double weight, double angle) {
+    return std::atan2(weight * std::sin(angle), 1.0 + weight * std::cos(angle));
+}
+
+bool same_angle(double a, double b) {
+    return std::fabs(a - b) < 1e-5;
+}
+
+}  // namespace
+
+VIPER_TEST("seekers: the rise gate discounts a brighter decoy by the resistance") {
+    // Same line of sight, so only the rise can give the flare away.
+    const Seen none = light_flare(decoy_edits("0.8", "0", "0"), 10.0, 0.0);
+    CHECK(none.flare_held && near(none.ratio, 10.0));
+    const Seen high = light_flare(decoy_edits("0.8", "1.0", "0"), 10.0, 0.0);
+    CHECK(high.flare_held && near(high.ratio, 2.0));
+    const Seen mid = light_flare(decoy_edits("0.5", "1.0", "0"), 10.0, 0.0);
+    CHECK(mid.flare_held && near(mid.ratio, 5.0));
+    const Seen zero = light_flare(decoy_edits("0", "1.0", "0"), 10.0, 0.0);
+    CHECK(zero.flare_held && near(zero.ratio, 10.0));
+    const Seen beaten = light_flare(decoy_edits("0.8", "1.0", "0"), 2.0, 0.0);
+    CHECK(!beaten.flare_held && near(beaten.ratio, 1.0));
+    // Not a decoy: never discounted.
+    const Seen air =
+        light_flare(decoy_edits("0.8", "1.0", "0.05"), 2.0, 0.1, 0.01, wd::category::kAir);
+    CHECK(air.flare_held && near(air.ratio, 2.0));
+}
+
+VIPER_TEST("seekers: a dim decoy that ignites stays discounted while the track lasts") {
+    DecoyRig r("sk_latch", decoy_edits("0.8", "2.0", "0"));
+    r.source(0.0, 1.0, wd::category::kAir);
+    r.launch();
+    r.update();
+    const sim::Entity flare = r.source(0.1, 0.1);
+    r.update();
+    CHECK(same_angle(r.pull(), pulled(0.1, 0.1)));  // first sight: no history
+    r.light(flare, 0.5);
+    for (int i = 0; i < 5; ++i) {  // the rise, then a steady burn
+        r.update();
+        CHECK(same_angle(r.pull(), pulled(0.1, 0.1)));
+    }
+    r.move(flare, 1.5);
+    r.update();
+    r.move(flare, 0.1);
+    r.update();
+    CHECK(same_angle(r.pull(), pulled(0.5, 0.1)));  // it left: forgotten
+}
+
+VIPER_TEST("seekers: each decoy rises against its own signal") {
+    DecoyRig r("sk_own", decoy_edits("1.0", "2.0", "0"));
+    r.source(0.0, 1.0, wd::category::kAir);
+    r.launch();
+    r.update();
+    r.source(0.1, 2.0);
+    const sim::Entity dim = r.source(-0.1, 0.1);
+    r.update();
+    r.light(dim, 0.5);  // still dimmer than the target and the other flare
+    for (int i = 0; i < 5; ++i) {
+        r.update();
+        // Only the steady bright flare pulls.
+        CHECK(same_angle(r.pull(), pulled(2.0, 0.1)));
+    }
+}
+
+VIPER_TEST("seekers: the rise gate trips at its size, not at any brightening") {
+    // rise_gate 2.0/s over one 0.01 s update is a factor of 1.02: a flare
+    // brightening by 1.01 keeps full weight, by 1.03 it is discounted.
+    for (const double factor : {1.01, 1.03}) {
+        DecoyRig r("sk_rise_size", decoy_edits("0.8", "2.0", "0"));
+        r.source(0.0, 1.0, wd::category::kAir);
+        r.launch();
+        r.update();
+        const sim::Entity flare = r.source(0.1, 1.0);
+        r.update();  // history: the flare's signal at brightness 1.0
+        r.light(flare, factor);
+        r.update();
+        const double weight = factor < 1.02 ? factor : factor * (1.0 - 0.8);
+        CHECK(same_angle(r.pull(), pulled(weight, 0.1)));
+    }
+}
+
+VIPER_TEST("seekers: the separation gate compares line-of-sight rates, not offsets") {
+    DecoyRig r("sk_rate", decoy_edits("0.8", "0", "0.05"));
+    r.source(0.0, 1.0, wd::category::kAir);
+    r.launch();
+    r.update();
+    double angle = 0.005;  // 5 m from the target at 1000 m
+    const sim::Entity flare = r.source(angle, 1.0);
+    for (int i = 0; i < 5; ++i) {
+        r.update();
+        CHECK(same_angle(r.pull(), pulled(1.0, angle)));
+    }
+    for (int i = 0; i < 5; ++i) {
+        angle += 0.001;  // 0.1 rad/s away from the track
+        r.move(flare, angle);
+        r.update();
+        CHECK(same_angle(r.pull(), pulled(0.2, angle)));
+    }
+    r.w.run(1.0);  // at rest again: the separation result is not latched
+    CHECK(same_angle(r.pull(), pulled(1.0, angle)));
+}
+
+VIPER_TEST("seekers: a decoy moving with the track is not separated") {
+    DecoyRig r("sk_together", decoy_edits("0.8", "0", "0.05"));
+    const sim::Entity t = r.source(0.0, 1.0, wd::category::kAir);
+    r.launch();
+    r.update();
+    const sim::Entity flare = r.source(0.005, 1.0);
+    r.update();
+    r.w.run(0.5);
+    double angle = 0.0;
+    double rate = 0.0;
+    for (int i = 0; i < 50; ++i) {
+        rate += 0.002;  // both speed up to 0.1 rad/s, gently enough to stay matched
+        angle += rate * 0.01;
+        r.move(t, angle);
+        r.move(flare, angle + 0.005);
+        r.update();
+        CHECK(same_angle(r.pull(), angle + pulled(1.0, 0.005)));
+    }
+}
+
+VIPER_TEST("seekers: both gates tripping discount once") {
+    const Seen both = light_flare(decoy_edits("0.8", "1.0", "0.05"), 10.0, 0.1, 0.01);
+    CHECK(both.flare_held && near(both.ratio, 2.0));
+    const Seen moved = light_flare(decoy_edits("0.8", "0", "0.05"), 2.0, 0.1, 0.01);
+    CHECK(!moved.flare_held && near(moved.ratio, 1.0));
+}
+
+VIPER_TEST("seekers: a steady bright decoy is not discounted by the rise gate") {
+    DecoyRig r("sk_steady", decoy_edits("0.8", "2.0", "0"));
+    r.source(0.0, 1.0, wd::category::kAir);
+    r.launch();
+    r.update();
+    r.source(0.1, 2.0);
+    for (int i = 0; i < 5; ++i) {
+        r.update();
+        CHECK(same_angle(r.pull(), pulled(2.0, 0.1)));
+    }
+}
+
+VIPER_TEST("seekers: the field of view shrinks in Track only") {
+    for (const char* factor : {"1.0", "0.5"}) {
+        DecoyRig r("sk_shrink", decoy_edits("0", "0", "0", factor));
+        const sim::Entity t = r.source(0.4, 1.0, wd::category::kAir);
+        r.launch();
+        r.update();
+        CHECK(r.seeker().state == wp::seeker_state::kTrack);  // Search: the full 0.5 rad
+        r.update();
+        r.move(t, 0.8);  // 0.4 rad off the head
+        r.update();
+        const bool shrunk = std::string(factor) == "0.5";
+        CHECK(r.seeker().state == (shrunk ? wp::seeker_state::kOff : wp::seeker_state::kTrack));
+        CHECK(r.seeker().loss_cause == (shrunk ? wp::loss_cause::kFov : wp::loss_cause::kNone));
+    }
+}
+
+VIPER_TEST("seekers: a Memory re-acquisition needs the target inside the Track view") {
+    auto edits = decoy_edits("0", "0", "0", "0.5");
+    edits.emplace_back("memory_time", "0.4");
+    edits.emplace_back("reacquire_time", "0.1");
+    DecoyRig r("sk_reacq_view", edits);
+    const sim::Entity t = r.source(0.0, 1.0, wd::category::kAir);
+    r.launch();
+    r.update();
+    r.move(t, 0.4);  // inside the Search view, outside the Track view
+    r.update();
+    CHECK(r.seeker().state == wp::seeker_state::kMemory);
+    r.w.run(0.2);
+    CHECK(r.seeker().state == wp::seeker_state::kMemory);
+    r.move(t, 0.2);
+    r.update();
+    CHECK(r.seeker().state == wp::seeker_state::kTrack);
+}
+
+VIPER_TEST("seekers: Search applies no gates, a flare in view before lock is locked") {
+    DecoyRig r("sk_prelock", decoy_edits("0.8", "1.0", "0.05"));
+    r.source(0.0, 1.0, wd::category::kAir);
+    const sim::Entity flare = r.source(0.1, 2.0);
+    r.launch();
+    r.update();
+    CHECK(r.seeker().state == wp::seeker_state::kTrack);
+    CHECK(r.seeker().target == r.id(flare));
+}
+
+VIPER_TEST("seekers: losing the track while a decoy holds the head records kDecoy") {
+    enum class End : std::uint8_t { LeavesView, BurnsOut };
+    for (const End end : {End::LeavesView, End::BurnsOut}) {
+        auto edits = decoy_edits("0", "0", "0");
+        edits.emplace_back("memory_time", "0.2");
+        DecoyRig r("sk_cause", edits);
+        const sim::Entity t = r.source(0.0, 1.0, wd::category::kAir);
+        r.launch();
+        r.update();
+        const sim::Entity flare = r.source(0.0, 10.0);
+        r.update();
+        CHECK(r.seeker().decoy_contributor == r.id(flare));
+        r.move(t, 1.5);
+        if (end == End::LeavesView) {
+            r.move(flare, 1.5);
+        } else {
+            r.w.world->ecs().destroy(flare);
+        }
+        r.update();
+        CHECK(r.seeker().state == wp::seeker_state::kMemory);
+        CHECK(r.seeker().loss_cause == wp::loss_cause::kDecoy);
+        CHECK(!r.seeker().decoy_contributor.valid());
+        CHECK(!r.seeker().decoys.id[0].valid());
+        r.w.run(0.3);
+        CHECK(r.seeker().state == wp::seeker_state::kOff);
+        CHECK(r.seeker().loss_cause == wp::loss_cause::kDecoy);
+    }
+}

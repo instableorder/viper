@@ -203,6 +203,7 @@ const Field kFields[] = {
     {"decoy_resistance", [](const wp::WeaponParams& w) { return w.seeker.decoy_resistance; }},
     {"rise_gate", [](const wp::WeaponParams& w) { return w.seeker.rise_gate; }},
     {"separation_gate", [](const wp::WeaponParams& w) { return w.seeker.separation_gate; }},
+    {"track_fov_factor", [](const wp::WeaponParams& w) { return w.seeker.track_fov_factor; }},
     {"target_categories", [](const wp::WeaponParams& w) { return static_cast<double>(w.seeker.target_categories); }},
     {"arm_time", [](const wp::WeaponParams& w) { return w.fuze.arm_time; }},
     {"arm_distance", [](const wp::WeaponParams& w) { return w.fuze.arm_distance; }},
@@ -319,6 +320,10 @@ VIPER_TEST("weapons: every scalar key lands in its own field (all values distinc
                 v = "10";
             } else if (r.key == "damage_scatter") {
                 v = "0.75";  // the loader accepts 0..1 only; still distinct from every other value
+            } else if (r.key == "track_fov_factor") {
+                v = "0.625";  // above 0, at most 1
+            } else if (r.key == "decoy_resistance") {
+                v = "0.375";  // 0..1
             } else {
                 const bool flag = r.key == flags[0] || r.key == flags[1] || r.key == flags[2] ||
                                   r.key == flags[3] || r.key == flags[4];
@@ -523,6 +528,37 @@ VIPER_TEST("weapons: negative fuze and damage data name the key") {
     zero.replace("weapon.csv", "damage_at_centre,1,", "damage_at_centre,0,");
     zero.replace("weapon.csv", "category_factor_0,1,", "category_factor_0,0,");
     CHECK(error_of(zero.dir()).empty());
+}
+
+VIPER_TEST("weapons: track_fov_factor out of (0, 1] names the key") {
+    for (const char* bad : {"0", "-0.5", "1.5"}) {
+        const Scratch s;
+        s.replace("weapon.csv", "track_fov_factor,1.0", std::string("track_fov_factor,") + bad);
+        CHECK(has(error_of(s.dir()), "'track_fov_factor'"));
+    }
+}
+
+VIPER_TEST("weapons: decoy_resistance out of [0, 1] names the key") {
+    for (const char* bad : {"-0.1", "1.5"}) {
+        const Scratch s;
+        s.replace("weapon.csv", "decoy_resistance,0.3,",
+                  std::string("decoy_resistance,") + bad + ",");
+        CHECK(has(error_of(s.dir()), "'decoy_resistance'"));
+    }
+}
+
+VIPER_TEST("weapons: the W12 test weapons see decoys and differ only in resistance") {
+    const wp::WeaponParams low = wp::load_weapon_params(data_weapons() / "test_z_kestrel_low");
+    const wp::WeaponParams high = wp::load_weapon_params(data_weapons() / "test_z_kestrel_high");
+    CHECK(low.seeker.target_categories == 5);
+    CHECK(high.seeker.target_categories == 5);
+    CHECK(low.seeker.decoy_resistance == 0.0);
+    CHECK(high.seeker.decoy_resistance == 0.8);
+    CHECK(low.seeker.rise_gate > 0.0 && low.seeker.rise_gate == high.seeker.rise_gate);
+    CHECK(low.seeker.separation_gate > 0.0 &&
+          low.seeker.separation_gate == high.seeker.separation_gate);
+    CHECK(low.seeker.track_fov_factor > 0.0 &&
+          low.seeker.track_fov_factor == high.seeker.track_fov_factor);
 }
 
 VIPER_TEST("weapons: target_categories out of range names the key") {
@@ -739,7 +775,8 @@ VIPER_TEST("weapons: a failed reload throws naming the path and leaves no stale 
     kept.emplace(data_weapons());
     CHECK(kept.has_value());
     const std::uint64_t good = kept->fingerprint();
-    CHECK(kept->size() == 5);  // kestrel, merlin, test_missile, test_round, wasp
+    // kestrel, merlin, test_missile, test_round, test_z_kestrel_high/low, wasp
+    CHECK(kept->size() == 7);
 
     const fs::path bad = fs::temp_directory_path() / "viper_weapons_reload_no_such_dir";
     fs::remove_all(bad);
@@ -794,7 +831,7 @@ VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash 
 // snapshot refusal.
 VIPER_TEST("weapons: the shipped library fingerprint is the pinned cross-platform value") {
     const wp::WeaponLibrary lib(data_weapons());
-    CHECK(lib.fingerprint() == 0x7288ecabad42498bULL);
+    CHECK(lib.fingerprint() == 0xb0505353245acc90ULL);
 }
 
 VIPER_TEST("weapons: changing any single value changes the fingerprint") {
@@ -845,6 +882,7 @@ VIPER_TEST("weapons: changing any single value changes the fingerprint") {
                             key == "bang_bang";
                         const double nv = flag                         ? 1.0 - v
                                           : key == "target_categories" ? v + 2.0
+                                          : key == "track_fov_factor"  ? v - 0.125
                                                                        : v + 0.125;
                         changes.emplace_back(1, number_text(nv));
                     }

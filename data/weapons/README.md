@@ -29,8 +29,10 @@ KESTREL and MERLIN already exist as carried stores in the flight model
 (`data/fm/stores/kestrel.csv`, `data/fm/stores/merlin.csv`), with the same
 `tuning` convention.
 
-Two directories are test weapons rather than carried stores: `test_round`
-(the unguided dummy of the W05 dynamics regression) and `test_missile`
+Four directories are test weapons rather than carried stores: `test_round`
+(the unguided dummy of the W05 dynamics regression), `test_z_kestrel_low` and
+`test_z_kestrel_high` (W12 copies of `kestrel` that see decoys, resistance 0 and
+0.8; named to sort after the other test weapons) and `test_missile`
 (the W09 guidance-scenario weapon: midcourse-then-ProNav, no seeker of its
 own so the test-side truth seeker can stand in for one, a loft table and
 loss timers for the ballistic cases). Their design intent and per-value
@@ -86,7 +88,7 @@ ascending, as `data/fm` tables.
 `ir_sun_half_angle`, `radar_reference_range`, `radar_reference_rcs`,
 `radar_notch_speed`, `radar_gimbal_limit`, `radar_filter_without_clutter`,
 `radar_multipath_height`, `decoy_resistance`, `rise_gate`,
-`separation_gate`, `target_categories`, `arm_time`, `arm_distance`,
+`separation_gate`, `track_fov_factor`, `target_categories`, `arm_time`, `arm_distance`,
 `trigger_radius`, `delay_gain`, `damage_radius`, `damage_at_centre`,
 `falloff_shape`, `damage_scatter`,
 `hardness_factor_0..3`, `category_factor_0..3`, `max_flight_time`,
@@ -112,6 +114,16 @@ strongest candidate above threshold must stay strongest for `lock_time`
 before the seeker enters `Track`; 0 is the immediate lock (the W10 door). It
 does not apply before launch — the rail seeker locks immediately — and not
 to a Memory re-acquisition, which waits `reacquire_time` from the loss.
+
+The decoy keys (W12, infrared only) act in `Track` on decoy-category
+sources, each compared with itself at the previous update.
+`rise_gate` (1/s): the decoy brightened by more than this relative rate; once
+tripped it stays discounted until it leaves the view or the track is lost.
+`separation_gate` (rad/s): the decoy's line-of-sight rate differs from the
+track's by more than this. 0 disables a gate. A tripped decoy's signal is
+multiplied once by `1 - decoy_resistance` (0 to 1). `track_fov_factor`
+(above 0, at most 1) scales `field_of_view` in `Track` and on a Memory
+re-acquisition; `Search` uses the full view and no gates.
 
 Flags (`thrust_vectoring`, `gravity_compensation`, `target_accel_term`,
 `bang_bang`, `radar_filter_without_clutter`) have value 0 or 1. `target_categories` is

@@ -34,8 +34,8 @@ constexpr std::uint8_t kSideUnknown = 2;  // not a side the sim defines
 // The ACMI type and name for an entity kind, and the coalition and colour for
 // a side. The type strings are Viper's convention (Tacview shows an unknown
 // type with a default icon and the object's name); the colours follow the
-// player jet's own line. Sites and decoys are not in the published list yet;
-// they (and any other kind) are written as an unknown object.
+// player jet's own line. Sites are not in the published list yet; they
+// (and any other kind) are written as an unknown object.
 struct AcmiIdentity {
     const char* type;
     const char* name;

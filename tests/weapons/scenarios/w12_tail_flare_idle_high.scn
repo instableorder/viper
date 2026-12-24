@@ -1,0 +1,18 @@
+# W12 acceptance row 1 (high resistance): tail chase, one flare at idle.
+# The twin of w12_tail_flare_idle_low.scn with decoy_resistance 0.8: the
+# same 1.0 nm launch range, the same idle target, the same one flare after
+# lock, so resistance is what decides the outcome. The flare's rise latches
+# the rise gate, so its contribution is discounted by decoy_resistance; at
+# the flare's peak heat 15 the discounted signal (0.2 x 15 = 3) stays below
+# the idle drone's own (6), and a high-resistance head is NOT fooled by one
+# flare: the round still kills the idle drone (hit). Even discounted the
+# flare still pulls the centroid off the drone, so the narrowed Track view
+# (track_fov_factor 0.675) is what lets the head hold the drone to the kill.
+seeds 3
+ground flat 600
+date 2026-10-15T18:30Z
+shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 090 from shooter 1.0nm 20000ft hdg 090 450kt side red
+target script straight for 4s at idle ; straight for 20s dispense flare
+shoot test_z_kestrel_high at t=2.0 from shooter at target
+expect hit

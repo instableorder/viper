@@ -108,6 +108,11 @@ VIPER_TEST("reason: the debug component refines a lost-target end into fov, mask
     sun.debug.lock_loss_cause = lc::kSun;
     CHECK(derive_reason(sun) == "sun");
 
+    ReasonInput decoy = closed_fast_miss(er::kLostTarget);
+    decoy.debug.present = true;
+    decoy.debug.lock_loss_cause = lc::kDecoy;
+    CHECK(derive_reason(decoy) == "decoy");
+
     // kSignal: the lock was lost to something, but the seeker does not say
     // which weakness — the raw name stands, not a guessed refinement.
     ReasonInput signal = closed_fast_miss(er::kLostTarget);
