@@ -126,18 +126,20 @@ struct TonemapPush {
 
 // Terrain nodes and the backdrop share one pipeline layout. Nodes: xyz the
 // terrain origin (where the nodes' level of detail was chosen) relative to
-// the view's reference eye, w unused. Backdrop: xyz its origin relative to
-// the reference eye, w its material.
+// the view's reference eye, w the skirt depth per metre of distance.
+// Backdrop: xyz its origin relative to the reference eye, w its material.
 struct TerrainPush {
     vec4 origin;
-    vec4 anchor;  // nodes: xyz the runway anchor (TerrainRunway) relative to the terrain origin
+    vec4 anchor;  // nodes: xyz the runway anchor (TerrainRunway) relative to the terrain origin,
+                  // w the mesh posts by which odd posts slide across the morph band (0: none)
 };
 
-// Terrain node grid: 64 x 64 cells over a node's tile, 65 x 65 posts, then
-// four skirts of 65 vertices (north, south, west, east). The height texture
-// holds 4 samples per cell and a border of one: 259 x 259 texels, texel
-// i + 1 at post coordinate i (0..256).
-#define VIPER_TERRAIN_GRID 64
+// Terrain node mesh (terrain_lod.hpp): vertices are numbered on the finest
+// grid over a node's tile, its posts row by row, then four skirts of one row
+// each (north, south, west, east). The height texture holds 256 sample
+// intervals and a border of one: 259 x 259 texels, texel i + 1 at sample
+// coordinate i (0..256).
+#define VIPER_TERRAIN_MESH_GRID 128
 #define VIPER_TERRAIN_HEIGHT_SIZE 259
 
 // Terrain shadow cache: per node 128 x 128 horizon elevation angles, stored

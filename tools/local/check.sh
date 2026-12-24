@@ -359,7 +359,7 @@ step_bench-stress() {
     # The baseline first: the same cameras with the stress scene off, so the rows compare line by line.
     bench_cameras_run bench-baseline "$frames" "$rows" || rc=1
     bench_cameras_run bench-stress "$frames" "$rows" --stress "$scene" || rc=1
-    bench_cameras_run bench-stress-unlimited "$frames" "$rows" --stress "$scene" --stress-tree-distance 0 || rc=1
+    bench_cameras_run bench-stress-unlimited "$frames" "$rows" --stress "$scene" --stress-tree-distance 0 --stress-min-pixels 0 || rc=1
     bench_cameras_run bench-stress-validation 120 "$rows" --validation --stress "$scene" || rc=1
     bench_merge "$rows" || rc=1
     echo "rows: $rows; table: tests/bench/README.md (commit the change first, then the table)"

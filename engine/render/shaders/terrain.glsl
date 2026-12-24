@@ -19,9 +19,9 @@ layout(push_constant) uniform PushBlock {
     TerrainPush pc;
 };
 
-const int T_GRID = VIPER_TERRAIN_GRID;
-const int T_POSTS = VIPER_TERRAIN_GRID + 1;
-const float T_SAMPLES = float(4 * VIPER_TERRAIN_GRID);  // height samples per node side
+const int T_GRID = VIPER_TERRAIN_MESH_GRID;
+const int T_POSTS = VIPER_TERRAIN_MESH_GRID + 1;
+const float T_SAMPLES = float(VIPER_TERRAIN_HEIGHT_SIZE - 3);  // sample intervals per node side
 
 // Morph factor at a distance from the terrain origin: 0 on the node's own
 // grid, 1 on its parent's.

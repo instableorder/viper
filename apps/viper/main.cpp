@@ -62,6 +62,9 @@
 //     --terrain-slots N    resident terrain nodes (default 2048, ~300 KB each with BC7)
 //     --terrain-lod-pixels F  pixels a terrain mesh cell may span, 1..16 (default 3, in
 //                          the headset 4; console: render terrain-lod-pixels F)
+//     --terrain-mesh fixed|adaptive  terrain grid density by relief (adaptive,
+//                          the default) or the same for every node; console:
+//                          render terrain-mesh, render terrain-mesh-pixels F
 //     --terrain-sharp-photos on|off  each terrain node carries the next finer level's
 //                          photos too: they reach twice as far with the same mesh, for more
 //                          GPU memory (default: on in the headset, else off)
@@ -264,6 +267,7 @@ struct Options {
     std::uint32_t terrain_slots = 2048;
     std::optional<double> terrain_lod_pixels;  // empty: 3, in the headset 4
     std::optional<bool> terrain_sharp_photos;  // empty: on in the headset
+    bool terrain_adaptive_mesh = true;
     std::string terrain_materials;
     std::optional<std::uint16_t> opentrack;
     bool vr = false;
@@ -505,6 +509,10 @@ std::optional<Options> parse_args(int argc, char** argv) {
             double pixels = 0.0;
             ok = parse_number(value(), pixels) && pixels >= 1.0 && pixels <= 16.0;
             o.terrain_lod_pixels = pixels;
+        } else if (a == "--terrain-mesh") {
+            const std::string_view v = value();
+            ok = v == "fixed" || v == "adaptive";
+            o.terrain_adaptive_mesh = v == "adaptive";
         } else if (a == "--terrain-sharp-photos") {
             const std::string_view v = value();
             ok = v == "on" || v == "off";
@@ -1280,6 +1288,7 @@ int main(int argc, char** argv) {
     settings.msaa = o.msaa;
     settings.debug_view = o.debug_view;
     settings.terrain_lod_pixels = terrain_lod_pixels;
+    settings.terrain_adaptive_mesh = o.terrain_adaptive_mesh;
     settings.stress_tree_distance_m = o.stress_tree_distance;
     settings.stress_min_pixels = o.stress_min_pixels;
     settings.clouds_march_scale = o.clouds_scale;
@@ -1309,7 +1318,7 @@ int main(int argc, char** argv) {
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
         "mie, hud, displays (cockpit display brightness), fov, scale, cloud-coverage and "
         "cloud-scale (with --clouds), stress-min-pixels (with --stress), terrain-lod-pixels, "
-        "msaa, view (no value: "
+        "terrain-mesh-pixels, terrain-mesh fixed|adaptive, msaa, view (no value: "
         "show all); render passes: the frame's "
         "passes; render mirror on|off: a rear-view mirror (a second view, 20 Hz)",
         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
@@ -1318,7 +1327,7 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 12> knobs{
+            const std::array<Knob, 13> knobs{
                 {{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                  {"ev", &settings.exposure_compensation, -6.0, 6.0},
                  {"relief", &settings.relief, 0.0, 1.0},
@@ -1330,12 +1339,15 @@ int main(int argc, char** argv) {
                  {"cloud-coverage", &settings.clouds_coverage, 0.0, 1.0},
                  {"cloud-scale", &settings.clouds_march_scale, 0.25, 1.0},
                  {"terrain-lod-pixels", &settings.terrain_lod_pixels, 1.0, 16.0},
-                 {"stress-min-pixels", &settings.stress_min_pixels, 0.0, 50.0}}};
+                 {"stress-min-pixels", &settings.stress_min_pixels, 0.0, 50.0},
+                 {"terrain-mesh-pixels", &settings.terrain_mesh_pixels, 0.25, 8.0}}};
             if (args.empty()) {
                 for (const Knob& k : knobs) {
                     out.push_back(std::format("{} {}", k.name, *k.value));
                 }
                 out.push_back(std::format("msaa {}", settings.msaa));
+                out.push_back(std::format("terrain-mesh {}",
+                                          settings.terrain_adaptive_mesh ? "adaptive" : "fixed"));
                 out.push_back(std::format("view {}", render::debug_view_name(settings.debug_view)));
                 return;
             }
@@ -1349,6 +1361,12 @@ int main(int argc, char** argv) {
             if (args.size() == 2 && args[0] == "mirror" && (args[1] == "on" || args[1] == "off")) {
                 mirror = args[1] == "on";
                 out.push_back(std::format("mirror {}", args[1]));
+                return;
+            }
+            if (args.size() == 2 && args[0] == "terrain-mesh" &&
+                (args[1] == "fixed" || args[1] == "adaptive")) {
+                settings.terrain_adaptive_mesh = args[1] == "adaptive";
+                out.push_back(std::format("terrain-mesh {}", args[1]));
                 return;
             }
             if (args.size() == 1 && args[0] == "passes") {
@@ -1375,7 +1393,8 @@ int main(int argc, char** argv) {
             }
             out.emplace_back(
                 "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels|"
-                "stress-min-pixels VALUE, "
+                "stress-min-pixels|terrain-mesh-pixels VALUE, "
+                "render terrain-mesh fixed|adaptive, "
                 "render msaa 1|2|4|8, "
                 "render view final|depth|velocity|luminance|photos, render passes, "
                 "render mirror on|off");
@@ -2124,6 +2143,7 @@ int main(int argc, char** argv) {
                                            "{:.1f} ms per node load",
                                            ts->drawn, ts->resident, ts->pending, ts->deepest_level,
                                            ts->load_ms_mean));
+                overlay.emplace_back("  mesh", render::mesh_summary(*ts));
             }
             if (const render::StressStats* ss = renderer->stress_stats()) {
                 overlay.emplace_back(
@@ -2226,6 +2246,7 @@ int main(int argc, char** argv) {
                         "{} shadow updates ({} since start)",
                         ts->drawn, ts->resident, ts->pending, ts->deepest_level, ts->load_ms_mean,
                         ts->shadow_updates, ts->shadow_updates_total);
+                    line += ", " + render::mesh_summary(*ts);
                 }
                 line += "; peak since last line:";
                 for (const auto& [name, ms] : pass_peak_ms) {

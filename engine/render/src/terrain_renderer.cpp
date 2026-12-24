@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -32,6 +33,8 @@ struct TerrainRenderer::NodeData {
     sim::Vec3 origin{};
     sim::Vec3 center{};
     double radius = 0.0;
+    double top = 0.0;
+    terrain_lod::NodeErrors errors{};
     bool detail = false;  // the surface's detail reaches into this node
     gpu::TerrainSlot slot{};
     std::vector<std::uint16_t> heights;  // kHeightSize^2, unorm
@@ -290,7 +293,7 @@ namespace {
 
 static_assert(TerrainRenderer::kHorizonSize == VIPER_TERRAIN_HORIZON_SIZE);
 static_assert(TerrainRenderer::kHeightSize == VIPER_TERRAIN_HEIGHT_SIZE &&
-              TerrainRenderer::kGrid == VIPER_TERRAIN_GRID);
+              terrain_lod::kMeshGrid == VIPER_TERRAIN_MESH_GRID);
 
 constexpr VkDeviceSize kHeightBytes = VkDeviceSize{TerrainRenderer::kHeightSize} *
                                       TerrainRenderer::kHeightSize * sizeof(std::uint16_t);
@@ -619,6 +622,10 @@ void build_node(const terrain::Theatre& th, const std::vector<TileRect>& image_r
             std::lround(std::clamp((h[at] - lo) / range, 0.0, 1.0) * 65535.0));
     }
 
+    // North-south size, the larger one, for the curvature the cells cut off.
+    out.errors = terrain_lod::node_errors(h, span * terrain_lod::kMetresPerDegree);
+    out.top = hi;
+
     const terrain_lod::NodeFrame f = terrain_lod::node_frame(k, 0.5 * (lo + hi));
     out.origin = f.origin;
     for (std::size_t c = 0; c < 9; ++c) {
@@ -737,34 +744,10 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
         VkDeviceSize{kFramesInFlight} * options_.slots * sizeof(gpu::TerrainInstance),
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, "terrain instances");
 
-    // Shared index list over the implicit grid (terrain.vert): cells split
-    // north-west to south-east like the sim's surface, then the skirts.
-    std::vector<std::uint16_t> idx;
-    const auto post = [](int i, int j) { return static_cast<std::uint16_t>(j * kPosts + i); };
-    for (int j = 0; j < kGrid; ++j) {
-        for (int i = 0; i < kGrid; ++i) {
-            const std::uint16_t a = post(i, j);          // NW
-            const std::uint16_t b = post(i + 1, j);      // NE
-            const std::uint16_t c = post(i, j + 1);      // SW
-            const std::uint16_t d = post(i + 1, j + 1);  // SE
-            idx.insert(idx.end(), {a, c, d, a, d, b});
-        }
-    }
-    for (int e = 0; e < 4; ++e) {
-        for (int s = 0; s < kGrid; ++s) {
-            const auto edge = [&](int t) {
-                const int i = e < 2 ? t : (e == 2 ? 0 : kGrid);
-                const int j = e < 2 ? (e == 0 ? 0 : kGrid) : t;
-                return post(i, j);
-            };
-            const auto skirt = [&](int t) {
-                return static_cast<std::uint16_t>(kPosts * kPosts + e * kPosts + t);
-            };
-            idx.insert(idx.end(),
-                       {edge(s), edge(s + 1), skirt(s + 1), edge(s), skirt(s + 1), skirt(s)});
-        }
-    }
-    index_count_ = static_cast<std::uint32_t>(idx.size());
+    // Shared index list over the implicit grid (terrain.vert).
+    const terrain_lod::GridMesh mesh = terrain_lod::grid_mesh();
+    const std::vector<std::uint16_t>& idx = mesh.indices;
+    index_ranges_ = mesh.ranges;
     indices_ =
         gpu_.create_buffer(idx.size() * sizeof(std::uint16_t),
                            VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -1535,6 +1518,10 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
     ranges_ = terrain_lod::Ranges::from_view(pixels_per_tangent, options_.lod_pixels, root_level_);
     stats_.lod_pixels = options_.lod_pixels;
     stats_.range_cells = ranges_.cells;
+    skirt_per_metre_ =
+        adaptive_mesh_
+            ? static_cast<float>(terrain_lod::skirt_per_metre(mesh_pixels_, pixels_per_tangent))
+            : 0.0F;
     draw_list_.clear();
     wanted_.clear();
     stats_.deepest_level = 0;
@@ -1571,31 +1558,73 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
     }
     wake_.notify_all();
 
+    // The mesh density of every drawn node: the coarsest grid whose error
+    // stays under mesh_pixels_ at the node's nearest point.
+    const double eye_height = sim::geo::to_geodetic(lod_eye_).height.si();
+    densities_.clear();
+    density_count_ = {};
+    for (const auto& [distance2, k] : draw_list_) {
+        std::size_t density = terrain_lod::kFixedDensity;
+        if (adaptive_mesh_) {
+            const Node& node = nodes_.at(k);
+            const double to_center = std::sqrt(distance2);
+            terrain_lod::GridErrors errors = node.errors.own;
+            // Where it morphs, the parent's heights count too.
+            if (k.z > root_level_ && to_center + node.radius > ranges_.morph_start(k.z)) {
+                const auto p = nodes_.find({k.z - 1, k.x / 2, k.y / 2});
+                if (p != nodes_.end() && p->second.state == State::Resident) {
+                    errors = terrain_lod::worst(
+                        errors, p->second.errors.quadrant[(k.x & 1U) + 2 * (k.y & 1U)]);
+                }
+            }
+            const double nearest =
+                terrain_lod::nearest_distance(to_center, node.radius, eye_height, node.top);
+            density = terrain_lod::choose_density(
+                errors, terrain_lod::allowed_error(mesh_pixels_, nearest, pixels_per_tangent));
+        }
+        densities_.push_back(static_cast<std::uint8_t>(density));
+    }
+    terrain_lod::apply_budget(densities_);  // near to far, as draw_list_
+    for (const std::uint8_t density : densities_) {
+        ++density_count_[density];
+    }
+
     // This frame's instance list, relative to the LOD eye (the terrain
-    // origin): one entry per drawn node with its morph band and parent.
+    // origin): one entry per drawn node with its morph band and parent,
+    // grouped by density, the finest first, each group near to far.
     instance_base_ = (frame % kFramesInFlight) * options_.slots;
     auto* inst = static_cast<gpu::TerrainInstance*>(instances_.mapped) + instance_base_;
     std::uint32_t n = 0;
-    for (const auto& [distance2, k] : draw_list_) {
-        const Node& node = nodes_.at(k);
-        gpu::TerrainInstance& e = inst[n++];
-        e.origin = to_float4(node.origin - lod_eye_, static_cast<float>(node.slot));
-        std::uint32_t parent_slot = node.slot;
-        if (k.z > root_level_) {
-            const auto p = nodes_.find({k.z - 1, k.x / 2, k.y / 2});
-            if (p != nodes_.end() && p->second.state == State::Resident) {
-                parent_slot = p->second.slot;
+    stats_.triangles = 0;
+    for (std::size_t density = terrain_lod::kDensityCount; density-- > 0;) {
+        stats_.drawn_by_density[density] = density_count_[density];
+        stats_.triangles +=
+            std::uint64_t{terrain_lod::triangles(density)} * density_count_[density];
+        for (std::size_t at = 0; at < draw_list_.size(); ++at) {
+            if (densities_[at] != density) {
+                continue;
             }
+            const TileKey& k = draw_list_[at].second;
+            const Node& node = nodes_.at(k);
+            gpu::TerrainInstance& e = inst[n++];
+            e.origin = to_float4(node.origin - lod_eye_, static_cast<float>(node.slot));
+            std::uint32_t parent_slot = node.slot;
+            if (k.z > root_level_) {
+                const auto p = nodes_.find({k.z - 1, k.x / 2, k.y / 2});
+                if (p != nodes_.end() && p->second.state == State::Resident) {
+                    parent_slot = p->second.slot;
+                }
+            }
+            const bool morphs = k.z > root_level_ && parent_slot != node.slot;
+            const double start = ranges_.morph_start(k.z);
+            const double end = ranges_.morph_end(k.z);
+            e.morph = {morphs ? static_cast<float>(start) : 0.0F,
+                       morphs ? static_cast<float>(1.0 / (end - start)) : 0.0F,
+                       static_cast<float>(parent_slot),
+                       static_cast<float>((k.x & 1U) + 2 * (k.y & 1U))};
+            e.albedo = albedo_ref(k);
+            e.parent_albedo = morphs ? albedo_ref({k.z - 1, k.x / 2, k.y / 2}) : e.albedo;
         }
-        const bool morphs = k.z > root_level_ && parent_slot != node.slot;
-        const double start = ranges_.morph_start(k.z);
-        const double end = ranges_.morph_end(k.z);
-        e.morph = {morphs ? static_cast<float>(start) : 0.0F,
-                   morphs ? static_cast<float>(1.0 / (end - start)) : 0.0F,
-                   static_cast<float>(parent_slot),
-                   static_cast<float>((k.x & 1U) + 2 * (k.y & 1U))};
-        e.albedo = albedo_ref(k);
-        e.parent_albedo = morphs ? albedo_ref({k.z - 1, k.x / 2, k.y / 2}) : e.albedo;
     }
     stats_.drawn = n;
     stats_.resident = options_.slots - static_cast<std::uint32_t>(free_slots_.size());
@@ -1779,6 +1808,8 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes, d
         n.origin = d->origin;
         n.center = d->center;
         n.radius = d->radius;
+        n.errors = d->errors;
+        n.top = d->top;
         n.detail = d->detail;
         n.own_albedo = d->own_albedo;
         n.sharp = !d->sharp.empty();
@@ -1908,13 +1939,35 @@ void TerrainRenderer::draw(PassContext& ctx, VkPipelineLayout layout,
         return;
     }
     vkCmdBindIndexBuffer(ctx.cmd, indices_.buffer, 0, VK_INDEX_TYPE_UINT16);
-    const std::array<float4, 2> push{to_float4(lod_eye_ - ref_eye, 0.0F),
-                                     to_float4(runway_anchor_ - lod_eye_, 0.0F)};
+    // A fixed mesh morphs by sliding the odd posts onto the parent's grid,
+    // which is then the same grid on both sides of a level boundary.
+    const float slide =
+        adaptive_mesh_ ? 0.0F
+                       : static_cast<float>(terrain_lod::kMeshGrid /
+                                            terrain_lod::kDensities[terrain_lod::kFixedDensity]);
+    const std::array<float4, 2> push{to_float4(lod_eye_ - ref_eye, skirt_per_metre_),
+                                     to_float4(runway_anchor_ - lod_eye_, slide)};
     vkCmdPushConstants(ctx.cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(push), push.data());
-    const auto n = static_cast<std::uint32_t>(draw_list_.size());
-    vkCmdDrawIndexed(ctx.cmd, index_count_, n, 0, 0, instance_base_);
-    ++ctx.draws;
-    ctx.triangles += std::uint64_t{index_count_ / 3} * n;
+    std::uint32_t first_instance = instance_base_;
+    for (std::size_t d = terrain_lod::kDensityCount; d-- > 0;) {
+        const std::uint32_t n = density_count_[d];
+        if (n == 0) {
+            continue;
+        }
+        vkCmdDrawIndexed(ctx.cmd, index_ranges_[d].count, n, index_ranges_[d].first, 0,
+                         first_instance);
+        first_instance += n;
+        ++ctx.draws;
+        ctx.triangles += std::uint64_t{terrain_lod::triangles(d)} * n;
+    }
+}
+
+std::string mesh_summary(const TerrainStats& s) {
+    std::string out = "nodes per grid";
+    for (std::size_t d = 0; d < terrain_lod::kDensityCount; ++d) {
+        out += std::format(" {}: {}", terrain_lod::kDensities[d], s.drawn_by_density[d]);
+    }
+    return out + std::format(", {} k tris", s.triangles / 1000);
 }
 
 bool TerrainRenderer::idle() const {
