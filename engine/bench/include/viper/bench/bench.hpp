@@ -267,6 +267,8 @@ struct ShadowInfo {
     std::uint32_t size = 0;
     std::uint32_t levels = 0;
     double strength = 0.0;
+    bool view_cull = false;   // low far casters only near the view
+    double far_texels = 0.0;  // the shortest building shadow in the farthest level
     double sun_elevation_deg = 0.0;
     std::string format;                           // "D16" or "D32"
     std::vector<std::uint32_t> building_casters;  // per level

@@ -422,7 +422,7 @@ void StressPass::extract(const Scene& scene, std::span<const CullView> cull, std
     }
     slot_ = slot;
     active_ = true;
-    extract_shadows(scene, cull, eyes);
+    extract_shadows(scene, cull.first(eyes), params);
 }
 
 void StressPass::read_back_shadows(std::uint32_t slot) {
@@ -451,8 +451,8 @@ void StressPass::read_back_shadows(std::uint32_t slot) {
     }
 }
 
-void StressPass::extract_shadows(const Scene& scene, std::span<const CullView> cull,
-                                 std::size_t eyes) {
+void StressPass::extract_shadows(const Scene& scene, std::span<const CullView> eyes,
+                                 const stress::CullParams& view) {
     const RenderSettings& rs = scene.settings;
     StressShadowStats& st = stats_.shadows;
     st.enabled = false;
@@ -483,17 +483,23 @@ void StressPass::extract_shadows(const Scene& scene, std::span<const CullView> c
         sun_maps_ = std::move(maps);
     }
     sim::Vec3 middle{};
-    for (std::size_t i = 0; i < eyes; ++i) {
-        middle = middle + cull[i].eye;
+    for (const CullView& eye : eyes) {
+        middle = middle + eye.eye;
     }
-    middle = middle * (1.0 / static_cast<double>(eyes));
+    middle = middle * (1.0 / static_cast<double>(eyes.size()));
     const Mat3d from_ecef = frame_.to_ecef.transposed();
 
     // A frozen map stays until freezing ends or what casts changes.
-    if (!rs.stress_shadow_freeze || rs.stress_shadow_trees != sun_trees_) {
+    if (!rs.stress_shadow_freeze || rs.stress_shadow_trees != sun_trees_ ||
+        rs.stress_shadow_far_texels != sun_.far_texels) {
         frozen_.reset();
     }
     sun_trees_ = rs.stress_shadow_trees;
+    // Maps that are kept must hold what a turned head will see.
+    sun_view_.reset();
+    if (rs.stress_shadow_view_cull && !rs.stress_shadow_freeze) {
+        sun_view_ = view;
+    }
     if (frozen_) {
         sun_ = *frozen_;
     } else {
@@ -505,6 +511,7 @@ void StressPass::extract_shadows(const Scene& scene, std::span<const CullView> c
         in.z_max = caster_z_max_ + 1.0;
         in.size = sun_maps_->size();
         in.levels = static_cast<int>(sun_maps_->levels());
+        in.far_texels = rs.stress_shadow_far_texels;
         sun_ = stress::make_sun_maps(in);
         sun_redraw_ = sun_.active();
         if (rs.stress_shadow_freeze && settled_ && sun_redraw_) {
@@ -523,6 +530,8 @@ void StressPass::extract_shadows(const Scene& scene, std::span<const CullView> c
     st.size = sun_maps_->size();
     st.levels = sun_maps_->levels();
     st.strength = rs.stress_shadow_strength;
+    st.far_texels = sun_.far_texels;
+    st.view_cull = sun_view_.has_value();
     st.sun_elevation_deg = sun_.elevation_deg;
     st.d32 = sun_maps_->d32();
     if (!sun_active_) {
@@ -536,14 +545,15 @@ void StressPass::extract_shadows(const Scene& scene, std::span<const CullView> c
         st.trees_drawn[static_cast<std::size_t>(i)] = 0;
     }
     sun_maps_->set_receiver(
-        slot_, stress::make_sun_receiver(sun_, frame_, cull[0].eye,
+        slot_, stress::make_sun_receiver(sun_, frame_, eyes[0].eye,
                                          static_cast<float>(rs.stress_shadow_strength)));
 
     expected_casters_[slot_].reset();
     if (verify_ && sun_redraw_) {
         StressSunMaps::Counts want;
         for (int level = sun_.first; level < sun_.count; ++level) {
-            const stress::CasterParams p = stress::make_caster_params(sun_, level, sun_trees_);
+            const stress::CasterParams p = stress::make_caster_params(
+                sun_, level, sun_trees_, sun_view_ ? &*sun_view_ : nullptr);
             const auto l = static_cast<std::size_t>(level);
             for (const stress::Instance& i : ref_instances_) {
                 const stress::MeshMode mode = ref_modes_[static_cast<std::size_t>(i.mesh)];
@@ -608,7 +618,7 @@ void StressPass::prepare(PrepareContext& ctx) {
     ctx.graph.add_pass("stress readback out", {}, {{&readback_[slot], BufferUse::HostRead}}, {});
     readback_pending_[slot] = true;
     if (sun_redraw_) {
-        sun_maps_->add_passes(ctx, sun_, sun_trees_);
+        sun_maps_->add_passes(ctx, sun_, sun_trees_, sun_view_ ? &*sun_view_ : nullptr);
     }
 }
 

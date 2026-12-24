@@ -45,8 +45,8 @@ static_assert(sizeof(gpu::CloudsPush) == 32 && offsetof(gpu::CloudsPush, near_pl
 
 static_assert(sizeof(gpu::StressInstance) == 64 && offsetof(gpu::StressInstance, mesh) == 48);
 static_assert(sizeof(gpu::StressMesh) == 32);
-static_assert(sizeof(gpu::StressCull) == 240 && offsetof(gpu::StressCull, eye) == 192 &&
-              offsetof(gpu::StressCull, instances) == 224);
+static_assert(sizeof(gpu::StressCull) == 304 && offsetof(gpu::StressCull, eye) == 192 &&
+              offsetof(gpu::StressCull, box) == 240 && offsetof(gpu::StressCull, instances) == 224);
 static_assert(sizeof(gpu::StressPush) == 64 && offsetof(gpu::StressPush, instanced) == 48 &&
               offsetof(gpu::StressPush, list_base) == 52);
 

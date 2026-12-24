@@ -288,6 +288,74 @@ VIPER_TEST("sun map drops ribbons small casters and trees beyond their levels") 
     }
 }
 
+VIPER_TEST("sun map drops short shadows from the farthest level alone") {
+    SunMapsInput in = input(45.0);
+    in.far_texels = 3.0;
+    const SunMaps maps = make_sun_maps(in);
+    const Sphere at{{0.0F, 0.0F, 0.0F}, 5.0F};
+    const CasterParams far = make_caster_params(maps, 5, false);  // 8 m texels
+    CHECK(!casts(far, MeshMode::Unique, at, 23.0F));
+    CHECK(casts(far, MeshMode::Unique, at, 25.0F));
+    CHECK(casts(make_caster_params(maps, 4, false), MeshMode::Unique, at, 5.0F));
+    // The limit is the shadow's length: with a low sun lower buildings keep theirs.
+    in.sun = sun_at(10.0, 130.0);
+    CHECK(casts(make_caster_params(make_sun_maps(in), 5, false), MeshMode::Unique, at, 5.0F));
+}
+
+VIPER_TEST("sun map view cull keeps every low caster whose shadow is in view") {
+    const SceneFrame frame = identity_frame();
+    core::Pcg32 rng(21, 1);
+    int in_view = 0;
+    int dropped = 0;
+    for (int look = 0; look < 40; ++look) {
+        // The lowest sun with full shadows, and higher ones, from any side.
+        SunMapsInput in = input(rng.next_double(5.0, 60.0));
+        in.sun = sun_at(rng.next_double(5.0, 60.0), rng.next_double(0.0, 360.0));
+        in.eye.z = in.height_agl = rng.next_double(2.0, 1500.0);
+        const SunMaps maps = make_sun_maps(in);
+        const double heading = rng.next_double(0.0, 360.0) * kD2R;
+        const double down = rng.next_double(-20.0, 80.0) * kD2R;
+        const sim::Vec3 fwd{std::sin(heading) * std::cos(down), std::cos(heading) * std::cos(down),
+                            -std::sin(down)};
+        const sim::Vec3 right{std::cos(heading), -std::sin(heading), 0.0};
+        const sim::Vec3 below{-std::sin(heading) * std::sin(down),
+                              -std::cos(heading) * std::sin(down), -std::cos(down)};
+        CullView eye;
+        eye.eye = in.eye;
+        eye.ecef_to_cam.r = {right, below, fwd};
+        eye.fov = {1.2, 1.2, 1.2, 1.2};
+        const std::array eyes{eye};
+        const CullParams view = make_cull_params(eyes, frame, {}, 0.0F);
+        const CasterParams near_view = make_caster_params(maps, 5, false, &view);
+        const CasterParams around = make_caster_params(maps, 5, false);
+        for (int i = 0; i < 4000; ++i) {
+            const auto h = static_cast<float>(rng.next_double(3.0, 14.9));
+            const Sphere s{{static_cast<float>(rng.next_double(-7000.0, 7000.0)),
+                            static_cast<float>(rng.next_double(-7000.0, 7000.0)), 0.5F * h},
+                           10.0F};
+            if (!casts(around, MeshMode::Unique, s, h)) {
+                continue;
+            }
+            const float reach = h / static_cast<float>(in.sun.z);
+            bool shadow_seen = false;
+            for (int k = 0; k <= 16; ++k) {
+                const float t = reach * static_cast<float>(k) / 16.0F;
+                const float3 roof{s.centre.x, s.centre.y, h};
+                shadow_seen = shadow_seen || in_frusta(view, {roof - to_float(in.sun) * t, 0.0F});
+            }
+            const bool kept = casts(near_view, MeshMode::Unique, s, h);
+            CHECK(kept || !shadow_seen);
+            CHECK(casts(near_view, MeshMode::Unique, s, 40.0F));  // a tower, wherever it is
+            in_view += shadow_seen ? 1 : 0;
+            dropped += kept ? 0 : 1;
+        }
+        // The near levels hold casters all around.
+        CHECK(make_caster_params(maps, kSunViewLevel - 1, false, &view).view.eyes == 0);
+    }
+    CHECK(in_view > 1000);
+    CHECK(dropped > 1000);
+}
+
 VIPER_TEST("sun map fades at low sun and drops fine levels high up") {
     CHECK(make_sun_maps(input(2.9)).fade == 0.0F);
     CHECK(!make_sun_maps(input(2.9)).active());

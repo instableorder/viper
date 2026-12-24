@@ -93,6 +93,8 @@ bool BenchRun::write(const render::Renderer& renderer, std::uint32_t validation_
                                       .size = sh.size,
                                       .levels = sh.levels,
                                       .strength = sh.strength,
+                                      .view_cull = sh.view_cull,
+                                      .far_texels = sh.far_texels,
                                       .sun_elevation_deg = sh.sun_elevation_deg,
                                       .format = sh.d32 ? "D32" : "D16",
                                       .building_casters = per_level(sh.buildings),

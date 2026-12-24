@@ -105,7 +105,10 @@ the scene's ground plane (`stress_shadow.hpp`, the CPU form of the projection, t
 lookup): up to six depth levels of 512 m to 16 km around the eye, snapped to their own texels
 (`stress_sun_maps`, D16, D32 where D16 does not filter). All levels in use are drawn every frame
 (`--stress-shadow-freeze` draws them once), each with its own cull (`stress_cull.comp` built with
-`SUN_CASTERS`: buildings whose shadow is at least a texel, trees only with
+`SUN_CASTERS`: buildings whose shadow is at least a texel, in the
+farthest level `--stress-shadow-far-texels` (more is cheaper, but distant suburbs get visibly
+brighter); in the two farthest levels buildings under 15 m only within 200 m of the view
+(`--no-stress-shadow-view-cull`: all around); trees only with
 `--stress-shadow-trees` and in the four fine levels) and a depth-only draw (`stress_shadow.vert`).
 The terrain and the scene's surfaces receive them through variants of their fragment shaders
 (`sun_visibility.glsl`: four comparison fetches along the pixel's long axis), used in the main view

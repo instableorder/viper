@@ -34,7 +34,12 @@ inline constexpr double kSunFadeOutDeg = 3.0;
 inline constexpr double kSunFullDeg = 5.0;
 inline constexpr float kSunDepthBiasM = 0.1F;
 inline constexpr float kSunNormalTexels = 1.5F;  // bias along the normal's horizontal part
-inline constexpr float kSunBlendShare = 0.25F;   // of a level that mixes with the next
+// In the levels from this one on (beyond about 1.8 km) a low building casts only if it is in
+// view or this near to it: at the lowest full sun its shadow reaches 171 m on level ground.
+inline constexpr int kSunViewLevel = 4;
+inline constexpr float kSunViewMarginM = 200.0F;
+inline constexpr float kSunLowBuildingM = 15.0F;
+inline constexpr float kSunBlendShare = 0.25F;  // of a level that mixes with the next
 
 struct SunLevel {
     double centre_x = 0.0;  // map plane, a whole multiple of the texel
@@ -52,6 +57,7 @@ struct SunMaps {
     float fade = 0.0F;  // 0: the sun is too low, 1: full shadows
     int first = 0;      // levels [first, count) are on
     int count = 0;
+    double far_texels = 1.0;  // SunMapsInput::far_texels
     std::array<SunLevel, kSunLevels> levels{};
 
     [[nodiscard]] bool active() const noexcept { return fade > 0.0F && first < count; }
@@ -65,6 +71,9 @@ struct SunMapsInput {
     double z_max = 1.0;
     std::uint32_t size = 2048;  // texels of a level's side
     int levels = kSunLevels;    // 1 to kSunLevels
+    // The shortest shadow a building casts into the farthest level (3.6 to 7 km),
+    // texels; in the others it is one.
+    double far_texels = 1.0;
 };
 [[nodiscard]] SunMaps make_sun_maps(const SunMapsInput& in) noexcept;
 
@@ -72,14 +81,18 @@ struct SunMapsInput {
 // frame point, as stress_shadow.vert computes it.
 [[nodiscard]] float3 sun_clip(const SunMaps& maps, int level, const float3& p) noexcept;
 
-// What the cull keeps for a level: the planes of its box along the sun, a
-// smallest building height (one texel of shadow) and whether trees cast.
+// What the cull keeps for a level: the sides of its box along the sun, a
+// smallest building height (one texel of shadow, SunMaps::far_texels far off) and whether trees
+// cast.
 struct CasterParams {
-    CullParams planes;
+    std::array<float4, 4> box{};
+    CullParams view;  // the eyes' frusta, widened; no eyes: casters all around
     float min_height = 0.0F;
     bool trees = false;
 };
-[[nodiscard]] CasterParams make_caster_params(const SunMaps& maps, int level, bool trees) noexcept;
+// With `view`, the low buildings of the far levels are limited to it.
+[[nodiscard]] CasterParams make_caster_params(const SunMaps& maps, int level, bool trees,
+                                              const CullParams* view = nullptr) noexcept;
 [[nodiscard]] bool casts(const CasterParams& params, MeshMode mode, const Sphere& s,
                          float height) noexcept;
 
