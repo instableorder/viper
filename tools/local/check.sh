@@ -35,7 +35,8 @@
 #            sun about 10 degrees up, and a validation run; merges the rows into
 #            tests/bench/README.md. Needs what bench-stress needs; more viper flags for the
 #            shadowed runs in VIPER_CHECK_SHADOW_ARGS (e.g. --stress-shadow-trees)
-#   bench-shadows-vr  the same off, frozen and live in the headset, 500 ft over the Strip
+#   bench-shadows-vr  the same off, frozen and live in the headset, 500 ft over the Strip; live
+#            with casters all around, then near the view with --stress-shadow-far-texels 1, 2, 3
 #   bench-clouds-vr  the cloud layer in the headset, 14 runs of 900 frames: a broken sky in both
 #            qualities from every camera of clouds.cameras; the inside of a cloud; from below also
 #            no clouds, a clear sky and the broken one over the stress scene with live shadows (left out
@@ -453,7 +454,7 @@ step_bench-shadows() {
 }
 
 step_bench-shadows-vr() {
-    local scene rc=0 rows="$out/bench-shadow-vr-rows.jsonl" frames="${VIPER_CHECK_BENCH_FRAMES:-600}"
+    local scene rc=0 rows="$out/bench-shadow-vr-rows.jsonl" texels frames="${VIPER_CHECK_BENCH_FRAMES:-600}"
     stress_prepare || return
     VIPER_CHECK_BENCH_CAMERAS="$root/tests/bench/shadows.cameras" bench_prepare || return
     bench_names=(strip-500)
@@ -462,8 +463,12 @@ step_bench-shadows-vr() {
     bench_cameras_run shadows-vr-off "$frames" "$rows" --vr --bench-hz 75 --stress "$scene" || rc=1
     bench_cameras_run shadows-vr-frozen "$frames" "$rows" --vr --bench-hz 75 --stress "$scene" \
         --stress-shadows --stress-shadow-freeze || rc=1
-    bench_cameras_run shadows-vr-live "$frames" "$rows" --vr --bench-hz 75 --stress "$scene" \
-        --stress-shadows || rc=1
+    bench_cameras_run shadows-vr-live-all-around "$frames" "$rows" --vr --bench-hz 75 --stress "$scene" \
+        --stress-shadows --no-stress-shadow-view-cull || rc=1
+    for texels in 1 2 3; do
+        bench_cameras_run "shadows-vr-live-far-$texels" "$frames" "$rows" --vr --bench-hz 75 --stress "$scene" \
+            --stress-shadows --stress-shadow-far-texels "$texels" || rc=1
+    done
     if grep -q "flat screen only" "$out"/shadows-vr-*.log 2> /dev/null; then
         echo "fell back to the flat screen: no OpenXR runtime or headset"
         return 1

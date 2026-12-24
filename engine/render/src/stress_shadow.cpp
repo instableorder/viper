@@ -41,6 +41,7 @@ SunMaps make_sun_maps(const SunMapsInput& in) noexcept {
     m.fade = static_cast<float>(
         std::clamp((m.elevation_deg - kSunFadeOutDeg) / (kSunFullDeg - kSunFadeOutDeg), 0.0, 1.0));
     m.count = std::clamp(in.levels, 1, kSunLevels);
+    m.far_texels = in.far_texels;
     m.z_min = in.z_min;
     m.z_max = std::max(in.z_max, in.z_min + 1.0);
     if (!(m.fade > 0.0F)) {
@@ -75,13 +76,20 @@ float3 sun_clip(const SunMaps& maps, int level, const float3& p) noexcept {
     return {x * k, y * k, depth};
 }
 
-CasterParams make_caster_params(const SunMaps& maps, int level, bool trees) noexcept {
+CasterParams make_caster_params(const SunMaps& maps, int level, bool trees,
+                                const CullParams* view) noexcept {
     const SunLevel& l = maps.levels[static_cast<std::size_t>(level)];
     CasterParams p;
-    p.planes.eyes = 1;
+    if (view != nullptr && level >= kSunViewLevel) {
+        p.view = *view;
+        for (float4& plane : p.view.planes) {
+            plane.w += kSunViewMarginM;
+        }
+    }
     p.trees = trees && level < kSunTreeLevels;
-    // A building of this height throws a shadow one texel long.
-    p.min_height = static_cast<float>(l.texel / std::hypot(maps.c_x, maps.c_y));
+    // A building of this height throws a shadow this many texels long.
+    const double texels = level == kSunLevels - 1 ? maps.far_texels : 1.0;
+    p.min_height = static_cast<float>(texels * l.texel / std::hypot(maps.c_x, maps.c_y));
     const double half = 0.5 * l.width;
     // The box's four sides are planes that lean along the sun.
     const auto side = [](double nx, double ny, double nz, double w) {
@@ -89,18 +97,21 @@ CasterParams make_caster_params(const SunMaps& maps, int level, bool trees) noex
         return float4{static_cast<float>(nx / len), static_cast<float>(ny / len),
                       static_cast<float>(nz / len), static_cast<float>(w / len)};
     };
-    p.planes.planes[0] = side(1.0, 0.0, -maps.c_x, half - l.centre_x);
-    p.planes.planes[1] = side(-1.0, 0.0, maps.c_x, half + l.centre_x);
-    p.planes.planes[2] = side(0.0, 1.0, -maps.c_y, half - l.centre_y);
-    p.planes.planes[3] = side(0.0, -1.0, maps.c_y, half + l.centre_y);
-    p.planes.planes[4] = {0.0F, 0.0F, 0.0F, 1.0F};
-    p.planes.planes[5] = {0.0F, 0.0F, 0.0F, 1.0F};
+    p.box[0] = side(1.0, 0.0, -maps.c_x, half - l.centre_x);
+    p.box[1] = side(-1.0, 0.0, maps.c_x, half + l.centre_x);
+    p.box[2] = side(0.0, 1.0, -maps.c_y, half - l.centre_y);
+    p.box[3] = side(0.0, -1.0, maps.c_y, half + l.centre_y);
     return p;
 }
 
 bool casts(const CasterParams& params, MeshMode mode, const Sphere& s, float height) noexcept {
     const bool wanted = mode == MeshMode::Instanced ? params.trees : height >= params.min_height;
-    return wanted && in_frusta(params.planes, s);
+    const bool in_box = std::all_of(params.box.begin(), params.box.end(), [&s](const float4& side) {
+        return dot(xyz(side), s.centre) + side.w >= -s.radius;
+    });
+    const bool in_view =
+        params.view.eyes == 0 || height >= kSunLowBuildingM || in_frusta(params.view, s);
+    return wanted && in_box && in_view;
 }
 
 SunReceiver make_sun_receiver(const SunMaps& maps, const SceneFrame& frame,

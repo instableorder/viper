@@ -284,6 +284,7 @@ struct StressCull {                 // set 1 binding 2 (std430), one per frame i
     int eyes;
     int pad0;
     int pad1;
+    VIPER_ARRAY(vec4, box, 4);  // SUN_CASTERS: the sides of the level's box, like planes
 };
 
 struct StressPush {
@@ -298,8 +299,8 @@ struct StressPush {
 
 // Sun shadows of the stress scene (src/stress_sun_maps.hpp, shaders/sun_visibility.glsl;
 // the CPU form is stress_shadow.hpp). The cull of a level's casters is stress_cull.comp
-// built with SUN_CASTERS: StressCull with the box's sides as eye 0's planes, limits.x the
-// smallest building height and limits.y 1 if trees cast.
+// built with SUN_CASTERS: StressCull with limits.x the smallest building height, limits.y 1 if
+// trees cast, and unless eyes is 0 only what is in the widened frusta or limits.z high.
 #define VIPER_SUN_LEVELS 6
 #define VIPER_SUN_USABLE_SHARE 0.4375  // of a level's width, from its centre
 #define VIPER_SUN_BLEND_SHARE 0.25     // of a level that mixes with the next

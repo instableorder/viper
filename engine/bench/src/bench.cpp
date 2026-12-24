@@ -390,7 +390,8 @@ std::string counts(std::span<const std::uint32_t> values) {
 std::string shadow_object(const ShadowInfo& sh) {
     return std::format(",\"shadows\":{{\"trees\":{},\"freeze\":{},\"size\":{},\"levels\":{}",
                        sh.trees, sh.freeze, sh.size, sh.levels) +
-           ",\"strength\":" + num(sh.strength) +
+           ",\"strength\":" + num(sh.strength) + ",\"far_texels\":" + num(sh.far_texels) +
+           std::format(",\"view_cull\":{}", sh.view_cull) +
            ",\"sun_elevation_deg\":" + num(sh.sun_elevation_deg) +
            ",\"format\":" + json_string(sh.format) +
            ",\"building_casters\":" + counts(sh.building_casters) +

@@ -58,7 +58,8 @@ public:
     [[nodiscard]] Image& image() noexcept { return depth_; }
 
     // Cull and draw levels [maps.first, maps.count) of `maps`.
-    void add_passes(PrepareContext& ctx, const stress::SunMaps& maps, bool trees);
+    void add_passes(PrepareContext& ctx, const stress::SunMaps& maps, bool trees,
+                    const stress::CullParams* view);
 
     // Casters of each level that `slot` culled last; false if it culled none.
     struct Counts {

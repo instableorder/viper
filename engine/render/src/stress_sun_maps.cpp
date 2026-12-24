@@ -222,7 +222,8 @@ void StressSunMaps::draw_level(PassContext& pass, const Level& level, std::uint3
     vkCmdEndRendering(cmd);
 }
 
-void StressSunMaps::add_passes(PrepareContext& ctx, const stress::SunMaps& maps, bool trees) {
+void StressSunMaps::add_passes(PrepareContext& ctx, const stress::SunMaps& maps, bool trees,
+                               const stress::CullParams* view) {
     const std::uint32_t slot = ctx.slot % kFramesInFlight;
     const auto first = static_cast<std::uint32_t>(maps.first);
     const std::uint32_t count = std::min(static_cast<std::uint32_t>(maps.count), levels_);
@@ -252,13 +253,15 @@ void StressSunMaps::add_passes(PrepareContext& ctx, const stress::SunMaps& maps,
     for (std::uint32_t i = first; i < count; ++i) {
         Level& l = level_[i];
         const stress::CasterParams params =
-            stress::make_caster_params(maps, static_cast<int>(i), trees);
+            stress::make_caster_params(maps, static_cast<int>(i), trees, view);
         gpu::StressCull u{};
-        static_assert(sizeof(u.planes) == sizeof(params.planes.planes));
-        std::memcpy(u.planes.data(), params.planes.planes.data(), sizeof(u.planes));
-        u.limits = {params.min_height, params.trees ? 1.0F : 0.0F, 0.0F, 0.0F};
+        static_assert(sizeof(u.planes) == sizeof(params.view.planes) &&
+                      sizeof(u.box) == sizeof(params.box));
+        std::memcpy(u.planes.data(), params.view.planes.data(), sizeof(u.planes));
+        std::memcpy(u.box.data(), params.box.data(), sizeof(u.box));
+        u.limits = {params.min_height, params.trees ? 1.0F : 0.0F, stress::kSunLowBuildingM, 0.0F};
         u.instances = static_cast<int>(geo_.unique_total + geo_.instanced_total);
-        u.eyes = 1;
+        u.eyes = static_cast<int>(params.view.eyes);
         std::memcpy(l.params[slot].mapped, &u, sizeof(u));
 
         ctx.graph.add_pass(std::format("shadow cull {}", i), {},
