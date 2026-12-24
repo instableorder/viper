@@ -92,7 +92,7 @@ std::vector<RunwayInfo> read_runways(const std::filesystem::path& p) {
     if (list == nullptr || !list->is_array()) {
         return out;
     }
-    const auto pair = [](const json::Value* v, double(&dst)[2]) {
+    const auto pair = [](const json::Value* v, double (&dst)[2]) {
         if (v == nullptr || !v->is_array() || v->array.size() != 2 || !v->array[0].is_number() ||
             !v->array[1].is_number()) {
             return false;
