@@ -147,9 +147,22 @@ size, levels, strength, `trees` and `frozen`, a row at another time than the def
 narrow`, `two` and `mixed` are cheaper lookups that were tried and dropped: they saved at most
 0.06 ms and looked the same. No `lookup` is the one in use.
 
-The cloud layer (`viper --clouds`) is measured with the same cameras by hand, one run per
-setting of the grid (`--clouds-scale` x `--clouds-steps`, with `--clouds-quality crude` and `target`),
-for example:
+The cloud layer (`viper --clouds`) has its own cameras, `clouds.cameras` (below, just under, between
+and above the clouds, over the Strip), and its own step in the headset:
+
+```sh
+tools/local/check.sh bench-clouds-vr    # nevada theatre; headset awake, lying level, not moved
+```
+
+Its 16 runs of 900 frames are: a broken sky (`--clouds-coverage 0.4`) in both qualities from all four
+cameras; between the clouds, where the march is expected to cost the most, also 48 and 64 steps and
+march scales 0.25 and 1; from below also no clouds, a clear sky (0), a closed one (1), and the broken
+one over the stress scene with live shadows. That last run is left out if the scene file is missing.
+Read the two cloud passes, not the totals. The upsample leaves early where there is no cloud, so its
+full price is that of the closed run. Compare the scales by the march size in **Mode**: 0.25 is
+limited to a quarter of the eye image's width, about two thirds of the rays at 0.5.
+
+Single settings can be run by hand, for example:
 
 ```sh
 build/linux-clang/apps/viper --theatre ~/.cache/viper/out/nevada --clouds --clouds-scale 0.5 \
@@ -157,13 +170,15 @@ build/linux-clang/apps/viper --theatre ~/.cache/viper/out/nevada --clouds --clou
   --bench-out rows.jsonl --bench-commit "$(git rev-parse --short HEAD)" --bench-theatre nevada
 ```
 
-A clouds row's **Mode** says the quality, march scale, steps and coverage
-(`flat, clouds crude (scale 0.5, 24 steps, coverage 0.5)`), so each setting is its own line and none
-replaces the baseline. The cost is the `clouds march` and `clouds upsample` passes. The bar is
-0.67 ms on the 5090 at one-eye-equivalent resolution; it is recorded, not gated.
+A clouds row's **Mode** says the quality, march scale, steps and coverage, the step offset if it is
+not `world`, and the size marched
+(`flat, clouds crude (scale 0.5, 24 steps, coverage 0.5, offset fixed, march 614x488)`), so each
+setting is its own line and none replaces the baseline. They are the settings in use when the run
+ended, as are MSAA, render scale and exposure; with `render clouds off` by then the row names no
+clouds. The cost is the `clouds march` and `clouds upsample` passes. The target is 0.8 ms for both
+passes and both eyes at 2 x 3560 x 3560 on the 5090; it is recorded, not gated.
 
-In the headset, add `--vr --bench-hz 75` to the same command; `check.sh bench-vr`
-does not switch the clouds on. There the march scale is a resolution by angle, not a fraction of
+In the headset, add `--vr --bench-hz 75` to the same command. There the march scale is a resolution by angle, not a fraction of
 the eye image: a march pixel covers what it covers at that scale on a 1080p, 60 degree screen. The
 passes' times cover both eyes.
 

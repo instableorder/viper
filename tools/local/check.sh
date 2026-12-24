@@ -36,6 +36,11 @@
 #            tests/bench/README.md. Needs what bench-stress needs; more viper flags for the
 #            shadowed runs in VIPER_CHECK_SHADOW_ARGS (e.g. --stress-shadow-trees)
 #   bench-shadows-vr  the same off, frozen and live in the headset, 500 ft over the Strip
+#   bench-clouds-vr  the cloud layer in the headset, 16 runs of 900 frames: a broken sky in both
+#            qualities from every camera of clouds.cameras; more steps and other march scales
+#            between the clouds; from below also no clouds, a clear and a closed sky, and the
+#            broken one over the stress scene with live shadows (left out without the scene
+#            file). Needs the nevada bake; merges the rows into tests/bench/README.md
 #   all      build test lint models gpu (not vr, the bench steps, bake: they need you or a quiet machine)
 #
 # Options:
@@ -88,7 +93,7 @@ expanded=()
 for s in "${steps[@]}"; do
     case "$s" in
         all) expanded+=(build test lint models gpu) ;;
-        build | test | lint | models | gpu | vr | bench | bench-vr | stress | bench-stress | bench-shadows | bench-shadows-vr | bake) expanded+=("$s") ;;
+        build | test | lint | models | gpu | vr | bench | bench-vr | stress | bench-stress | bench-shadows | bench-shadows-vr | bench-clouds-vr | bake) expanded+=("$s") ;;
         *) echo "unknown step $s (see --help)" >&2; exit 2 ;;
     esac
 done
@@ -381,14 +386,19 @@ step_stress() {
     grep -o '"stress":{[^}]*}' "$rows"
 }
 
+# las_vegas_theatre: the nevada bake unless --theatre named another; the default theatre (a few
+# km around the runways) has no Las Vegas.
+las_vegas_theatre() {
+    [ "$theatre" != "$root/data/terrain/nellis-test" ] ||
+        theatre="${XDG_CACHE_HOME:-$HOME/.cache}/viper/out/nevada"
+}
+
 # stress_prepare: sets scene to the stress scene's id and theatre to the one that holds
 # it; returns 77 (skip) without the scene file.
 stress_prepare() {
     scene="${VIPER_CHECK_STRESS_SCENE:-vegas}"
     local file="${XDG_CACHE_HOME:-$HOME/.cache}/viper/stress/$scene.vscene"
-    # The default theatre (a few km around the runways) has no Las Vegas.
-    [ "$theatre" = "$root/data/terrain/nellis-test" ] &&
-        theatre="${XDG_CACHE_HOME:-$HOME/.cache}/viper/out/nevada"
+    las_vegas_theatre
     [ -f "$file" ] || { skip "no stress scene at $file (tools/stress/README.md)"; return; }
     echo "scene: $scene, $(sha256sum "$file" | cut -c1-16) (sha256 of the file; the rows carry its own hash)"
 }
@@ -456,6 +466,45 @@ step_bench-shadows-vr() {
         return 1
     fi
     bench_merge "$rows" || rc=1
+    return $rc
+}
+
+step_bench-clouds-vr() {
+    local scene rc=0 rows="$out/bench-clouds-vr-rows.jsonl" frames="${VIPER_CHECK_BENCH_FRAMES:-900}" steps scale
+    local vr=(--vr --bench-hz 75) broken=(--clouds --clouds-coverage 0.4)
+    las_vegas_theatre
+    VIPER_CHECK_BENCH_CAMERAS="$root/tests/bench/clouds.cameras" bench_prepare || return
+    : > "$rows"
+    echo "Put the headset down facing level, awake, and leave it there until the last run is over:"
+    echo "every run draws the view it finds at its start."
+    confirm "SteamVR running at 75 Hz, headset awake and lying level?" || { skip "not confirmed"; return; }
+    bench_cameras_run clouds-vr-crude "$frames" "$rows" "${vr[@]}" "${broken[@]}" || rc=1
+    bench_cameras_run clouds-vr-target "$frames" "$rows" "${vr[@]}" "${broken[@]}" --clouds-quality target || rc=1
+    bench_names=(clouds-9000)
+    for steps in 48 64; do
+        bench_cameras_run "clouds-vr-steps-$steps" "$frames" "$rows" "${vr[@]}" "${broken[@]}" \
+            --clouds-steps "$steps" || rc=1
+    done
+    for scale in 0.25 1.0; do
+        bench_cameras_run "clouds-vr-scale-$scale" "$frames" "$rows" "${vr[@]}" "${broken[@]}" \
+            --clouds-scale "$scale" || rc=1
+    done
+    bench_names=(clouds-2600)
+    bench_cameras_run clouds-vr-off "$frames" "$rows" "${vr[@]}" || rc=1
+    bench_cameras_run clouds-vr-clear "$frames" "$rows" "${vr[@]}" --clouds --clouds-coverage 0 || rc=1
+    bench_cameras_run clouds-vr-closed "$frames" "$rows" "${vr[@]}" --clouds --clouds-coverage 1 || rc=1
+    if stress_prepare; then
+        bench_cameras_run clouds-vr-city "$frames" "$rows" "${vr[@]}" "${broken[@]}" \
+            --stress "$scene" --stress-shadows || rc=1
+    else
+        echo "left out: the run over the city with live shadows"
+    fi
+    if grep -q "flat screen only" "$out"/clouds-vr-*.log 2> /dev/null; then
+        echo "fell back to the flat screen: no OpenXR runtime or headset"
+        return 1
+    fi
+    bench_merge "$rows" || rc=1
+    echo "rows: $rows; table: tests/bench/README.md (commit the change first, then the table)"
     return $rc
 }
 
