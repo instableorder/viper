@@ -127,7 +127,7 @@ struct RenderSettings {
     double stress_fade_fraction = 0.2;
     // Buildings and ribbons of the stress scene smaller than this on screen (pixels,
     // stress::Instance::size) are not drawn (0: draw all).
-    double stress_min_pixels = 2.5;
+    double stress_min_pixels = 1.0;
     // Sun shadows of the stress scene's buildings (and, with trees, its trees) on the
     // terrain and the scene's own surfaces (stress_shadow.hpp). Off: nothing changes.
     bool stress_shadows = false;
