@@ -763,6 +763,7 @@ bool F16Vehicle::shot_ready(const sim::World& world) const {
         }
         const weapons::SeekerKind seeker = (*library_)[*weapon].seeker.kind;
         ready = seeker == weapons::SeekerKind::Infrared ? rail_seeker_.locked
+                : seeker == weapons::SeekerKind::Laser  ? des.kind == world::designation::kLaserSpot
                                                         : des.kind == world::designation::kTrack;
     });
     return ready;
@@ -823,6 +824,10 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
             const weapons::SeekerKind seeker = (*library_)[*weapon].seeker.kind;
             if (seeker == weapons::SeekerKind::Infrared) {
                 if (!rail_seeker_.locked) {
+                    return refuse(refusal::kNoLock);
+                }
+            } else if (seeker == weapons::SeekerKind::Laser) {
+                if (des.kind != world::designation::kLaserSpot) {
                     return refuse(refusal::kNoLock);
                 }
             } else if (seeker != weapons::SeekerKind::None &&

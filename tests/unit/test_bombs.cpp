@@ -10,14 +10,17 @@
 #include <viper/sim/presentation.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/weapons/guidance.hpp>
 #include <viper/weapons/library.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/weapons/release_cue.hpp>
+#include <viper/weapons/seeker.hpp>
 #include <viper/world/environment.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <memory>
 #include <utility>
@@ -493,4 +496,400 @@ VIPER_TEST("bombs: JetView impact blends only when both ticks are valid") {
     const flight::JetView v = flight::JetView::lerp(a, b, 0.5);
     CHECK(v.impact_point.x == 100.0);  // snapped to b
     CHECK(!v.impact_valid);
+}
+
+// --- W14 P2: BEAM laser seeker ---
+// A world with the full weapons chain (seekers before guidance before
+// dynamics) over flat ground or a supplied ground.
+struct BeamWorld {
+    std::unique_ptr<sim::World> world;
+    std::unique_ptr<sim::Ground> ground;
+    wd::Environment env;
+    std::unique_ptr<wp::SeekerSystem> seekers;
+    std::unique_ptr<wp::GuidanceSystem> guidance;
+    std::unique_ptr<wp::MunitionSystem> munitions;
+    sim::EventBuffer events;
+    Site site;
+    sim::Tick last_flight_ticks = 0;
+    // The ground point `east`/`north` metres from the site origin, projected
+    // onto the actual ground (geodetic height = ground elevation there): a
+    // tangent-plane point floats above the curved ground by d^2/2R, which
+    // masquerades as overshoot in the basket measurement.
+    sim::Vec3 surface(double east, double north = 0.0) const {
+        sim::Vec3 p = site.at(0.0) + site.ned.east * east + site.ned.north * north;
+        for (int i = 0; i < 4; ++i) {
+            sim::Vec3 up;
+            const double h = env.ground().height_above(p, up);
+            if (std::abs(h) < 1e-9) {
+                break;
+            }
+            p -= up * h;
+        }
+        return p;
+    }
+
+    explicit BeamWorld(std::unique_ptr<sim::Ground> g = nullptr) {
+        ground = std::move(g);
+        env = ground ? wd::Environment(*ground, fm::Atmosphere{}) : wd::Environment{};
+        world = std::make_unique<sim::World>(21);
+        sim::register_engine_components(world->ecs());
+        wd::register_components(world->ecs());
+        wp::register_components(world->ecs());
+        seekers = std::make_unique<wp::SeekerSystem>(*world, env, library());
+        guidance = std::make_unique<wp::GuidanceSystem>(*world, env, library());
+        munitions = std::make_unique<wp::MunitionSystem>(*world, env, library());
+        guidance->set_event_sink(&events);
+        munitions->set_event_sink(&events);
+    }
+    // Scripted designation (tests only): an entity with Kinematics, Emitter
+    // {kLaser, on} and Designation {kLaserSpot, point_ecef}. Returns the
+    // entity; tests flip Emitter.on or move Designation.point_ecef.
+    sim::Entity designator(const sim::Vec3& pos, const sim::Vec3& spot) {
+        const sim::Entity e = world->ecs().create<wd::Kinematics, wd::Emitter, wd::Designation>();
+        wd::Kinematics& k = world->ecs().get<wd::Kinematics>(e);
+        k.ecef = pos;
+        wd::Emitter& em = world->ecs().get<wd::Emitter>(e);
+        em.kind = wd::emitter::kLaser;
+        em.on = 1;
+        wd::Designation& d = world->ecs().get<wd::Designation>(e);
+        d.kind = wd::designation::kLaserSpot;
+        d.point_ecef = spot;
+        return e;
+    }
+    // Fly until dead (or max_s), calling script(ticks_elapsed) before each
+    // step and recording whether the seeker ever entered Track. Returns the
+    // ground-crossing-interpolated impact point.
+    sim::Vec3 fly(sim::SimId id, double max_s, const std::function<void(sim::Tick)>& script) {
+        sim::Vec3 above{};
+        sim::Vec3 below{};
+        bool have_above = false;
+        bool dead = false;
+        const sim::Tick start = world->tick();
+        const sim::Tick end = start + static_cast<sim::Tick>(max_s * sim::kBaseRateHz);
+        while (world->tick() < end) {
+            script(world->tick() - start);
+            world->step();
+            const wp::MunitionBody& b = world->ecs().get<wp::MunitionBody>(world->ecs().find(id));
+            if (b.phase == wp::phase::kDead) {
+                below = b.s.ecef;
+                dead = true;
+                break;
+            }
+            above = b.s.ecef;
+            have_above = true;
+        }
+        // A mid-air death (e.g. a self-destruct) is not an impact: the
+        // round must have died on the ground, or the interpolated point
+        // would masquerade as a ground impact.
+        CHECK(dead);
+        CHECK(have_above);
+        last_flight_ticks = world->tick() - start;
+        const double h0 = env.height_above_ground(above);
+        const double h1 = env.height_above_ground(below);
+        CHECK(h1 <= 1.0);
+        return above + (below - above) * (h0 - h1 > 0.0 ? h0 / (h0 - h1) : 0.0);
+    }
+};
+
+VIPER_TEST("bombs: BEAM held spot within 3 m, both weapons") {
+    for (const char* name : {"beam_light", "beam_heavy"}) {
+        BeamWorld w;
+        const sim::Vec3 spot = w.surface(3000.0);
+        w.designator(w.site.at(1500.0) - w.site.ned.east * 1000.0, spot);
+        const sim::SimId id = w.world->ecs().sim_id(
+            wp::spawn_munition(*w.world, library(), type_of(library(), name),
+                               bomb_launch(w.site, 1500.0, w.site.ned.east, 250.0), &w.events));
+        const sim::Vec3 impact = w.fly(id, 120.0, [](sim::Tick) {});
+        CHECK(sim::norm(impact - spot) <= 3.0);
+    }
+}
+
+VIPER_TEST("bombs: BEAM designator off 5 s before impact misses by ballistic error") {
+    BeamWorld held;
+    const sim::Vec3 spot = held.surface(3800.0);
+    held.designator(held.site.at(1500.0) - held.site.ned.east * 1000.0, spot);
+    const sim::SimId held_id = held.world->ecs().sim_id(wp::spawn_munition(
+        *held.world, library(), type_of(library(), "beam_light"),
+        bomb_launch(held.site, 1500.0, held.site.ned.east, 250.0), &held.events));
+    const double held_err = sim::norm(held.fly(held_id, 120.0, [](sim::Tick) {}) - spot);
+    CHECK(held_err <= 3.0);
+    const sim::Tick off_at = held.last_flight_ticks - 5 * sim::kBaseRateHz;
+
+    BeamWorld off;
+    const sim::Entity des = off.designator(off.site.at(1500.0) - off.site.ned.east * 1000.0, spot);
+    const sim::SimId id = off.world->ecs().sim_id(
+        wp::spawn_munition(*off.world, library(), type_of(library(), "beam_light"),
+                           bomb_launch(off.site, 1500.0, off.site.ned.east, 250.0), &off.events));
+    bool switched = false;
+    bool tracked_at_switch = false;
+    const sim::Vec3 impact = off.fly(id, 120.0, [&](sim::Tick elapsed) {
+        if (!switched && elapsed >= off_at) {
+            tracked_at_switch =
+                off.world->ecs().get<wp::MunitionSeeker>(off.world->ecs().find(id)).state ==
+                wp::seeker_state::kTrack;
+            off.world->ecs().get<wd::Emitter>(des).on = 0;
+            switched = true;
+        }
+    });
+    CHECK(switched);
+    CHECK(tracked_at_switch);
+    // The loss is recorded as masked (no spot exists), not kFov.
+    CHECK(off.world->ecs().get<wp::MunitionSeeker>(off.world->ecs().find(id)).loss_cause ==
+          wp::loss_cause::kMasked);
+    const double off_err = sim::norm(impact - spot);
+    CHECK(off_err > held_err + 10.0);
+}
+
+VIPER_TEST("bombs: BEAM designator off 8 s before impact still reaches the ground") {
+    // Pins the self_destruct_after_loss fix: with the old 2 s value the
+    // bomb would be deleted 3 s (memory_time) + 2 s = 5 s after switch-off,
+    // about 3 s before impact; fly() asserts a ground death, so a mid-air
+    // deletion fails here.
+    BeamWorld held;
+    const sim::Vec3 spot = held.surface(3800.0);
+    held.designator(held.site.at(1500.0) - held.site.ned.east * 1000.0, spot);
+    const sim::SimId held_id = held.world->ecs().sim_id(wp::spawn_munition(
+        *held.world, library(), type_of(library(), "beam_light"),
+        bomb_launch(held.site, 1500.0, held.site.ned.east, 250.0), &held.events));
+    const double held_err = sim::norm(held.fly(held_id, 120.0, [](sim::Tick) {}) - spot);
+    CHECK(held_err <= 3.0);
+    const sim::Tick off_at = held.last_flight_ticks - 8 * sim::kBaseRateHz;
+
+    BeamWorld off;
+    const sim::Entity des = off.designator(off.site.at(1500.0) - off.site.ned.east * 1000.0, spot);
+    const sim::SimId id = off.world->ecs().sim_id(
+        wp::spawn_munition(*off.world, library(), type_of(library(), "beam_light"),
+                           bomb_launch(off.site, 1500.0, off.site.ned.east, 250.0), &off.events));
+    bool switched = false;
+    bool tracked_at_switch = false;
+    const sim::Vec3 impact = off.fly(id, 120.0, [&](sim::Tick elapsed) {
+        if (!switched && elapsed >= off_at) {
+            tracked_at_switch =
+                off.world->ecs().get<wp::MunitionSeeker>(off.world->ecs().find(id)).state ==
+                wp::seeker_state::kTrack;
+            off.world->ecs().get<wd::Emitter>(des).on = 0;
+            switched = true;
+        }
+    });
+    CHECK(switched);
+    CHECK(tracked_at_switch);
+    CHECK(sim::norm(impact - spot) > held_err + 10.0);
+}
+
+VIPER_TEST("bombs: BEAM spot moved 200 m in the last 3 s misses") {
+    BeamWorld held;
+    const sim::Vec3 spot = held.surface(3800.0);
+    held.designator(held.site.at(1500.0) - held.site.ned.east * 1000.0, spot);
+    const sim::SimId held_id = held.world->ecs().sim_id(wp::spawn_munition(
+        *held.world, library(), type_of(library(), "beam_light"),
+        bomb_launch(held.site, 1500.0, held.site.ned.east, 250.0), &held.events));
+    CHECK(sim::norm(held.fly(held_id, 120.0, [](sim::Tick) {}) - spot) <= 3.0);
+    const sim::Tick move_at = held.last_flight_ticks - 3 * sim::kBaseRateHz;
+
+    BeamWorld w;
+    const sim::Vec3 moved_spot = w.surface(3800.0, 200.0);
+    const sim::Entity des = w.designator(w.site.at(1500.0) - w.site.ned.east * 1000.0, spot);
+    const sim::SimId id = w.world->ecs().sim_id(
+        wp::spawn_munition(*w.world, library(), type_of(library(), "beam_light"),
+                           bomb_launch(w.site, 1500.0, w.site.ned.east, 250.0), &w.events));
+    bool moved = false;
+    bool tracked_at_move = false;
+    bool tracked_after_move = false;
+    const sim::Vec3 impact = w.fly(id, 120.0, [&](sim::Tick elapsed) {
+        if (!moved && elapsed >= move_at) {
+            tracked_at_move =
+                w.world->ecs().get<wp::MunitionSeeker>(w.world->ecs().find(id)).state ==
+                wp::seeker_state::kTrack;
+            w.world->ecs().get<wd::Designation>(des).point_ecef = moved_spot;
+            moved = true;
+        }
+        // Half a second after the move the moved spot must still be in the
+        // seeker's view: this is an energy miss (cannot turn far enough in
+        // 3 s), not a field-of-view loss.
+        if (moved && !tracked_after_move && elapsed >= move_at + sim::kBaseRateHz / 2) {
+            tracked_after_move =
+                w.world->ecs().get<wp::MunitionSeeker>(w.world->ecs().find(id)).state ==
+                wp::seeker_state::kTrack;
+        }
+    });
+    CHECK(moved);
+    CHECK(tracked_at_move);
+    CHECK(tracked_after_move);
+    // The bomb stays in Track but cannot turn enough in 3 s to follow the
+    // 200 m move, so the miss is well above the held case's ~0 m error.
+    CHECK(sim::norm(impact - moved_spot) >= 100.0);
+}
+
+VIPER_TEST("bombs: BEAM ridge between designator and spot never tracks") {
+    // Crest 300 m high at east 1000, lee side ending at east 1500, so the
+    // spot at east 3800 sits on flat ground (asserted below). The low
+    // designator (200 m, east -1000) to spot segment is at ~116 m at the
+    // crest, blocked; an overhead designator on the same ridge sees it, and
+    // the bomb (1500 m) sees the spot over the 300 m crest from release.
+    BeamWorld control(std::make_unique<RidgeGround>(Site{}, 1000.0, 300.0, 1000.0, 500.0));
+    const sim::Vec3 spot = control.surface(3800.0);
+    CHECK(std::abs(control.env.height_above_ground(spot)) <= 1.0);
+    control.designator(control.site.at(2000.0) + control.site.ned.east * 3800.0, spot);
+    const sim::SimId control_id = control.world->ecs().sim_id(wp::spawn_munition(
+        *control.world, library(), type_of(library(), "beam_light"),
+        bomb_launch(control.site, 1500.0, control.site.ned.east, 250.0), &control.events));
+    bool control_tracked = false;
+    const sim::Vec3 control_impact = control.fly(control_id, 120.0, [&](sim::Tick) {
+        if (control.world->ecs()
+                .get<wp::MunitionSeeker>(control.world->ecs().find(control_id))
+                .state == wp::seeker_state::kTrack) {
+            control_tracked = true;
+        }
+    });
+    CHECK(control_tracked);
+    CHECK(sim::norm(control_impact - spot) <= 3.0);
+
+    BeamWorld w(std::make_unique<RidgeGround>(Site{}, 1000.0, 300.0, 1000.0, 500.0));
+    const sim::Vec3 ridge_spot = w.surface(3800.0);
+    CHECK(std::abs(w.env.height_above_ground(ridge_spot)) <= 1.0);
+    w.designator(w.site.at(200.0) - w.site.ned.east * 1000.0, ridge_spot);
+    const sim::SimId id = w.world->ecs().sim_id(
+        wp::spawn_munition(*w.world, library(), type_of(library(), "beam_light"),
+                           bomb_launch(w.site, 1500.0, w.site.ned.east, 250.0), &w.events));
+    bool ever_track = false;
+    const sim::Vec3 impact = w.fly(id, 120.0, [&](sim::Tick) {
+        if (w.world->ecs().get<wp::MunitionSeeker>(w.world->ecs().find(id)).state ==
+            wp::seeker_state::kTrack) {
+            ever_track = true;
+        }
+    });
+    CHECK(!ever_track);
+    CHECK(sim::norm(impact - ridge_spot) > 50.0);
+}
+
+VIPER_TEST("bombs: BEAM released 30% beyond basket falls short") {
+    // Basket measured at 1500 m / 250 m/s (beam_light, cd0 0.25, spots on
+    // the ground surface): 6300 m hits within 0.9 m and 6400 m already
+    // falls short by 4.8 m, so 6300 m is the largest range that still hits
+    // within 3 m. (The old 12 km "overshoot" was test geometry: a
+    // tangent-plane spot floats ~11 m above the curved ground, and a bomb
+    // passing 11 m up on a ~7 deg descent lands ~90 m beyond it.)
+    // run_time is 0 (unlimited), so the seeker outlives the ~52 s flight
+    // and the shortfall below is energy, not head expiry. 1.3x = 8190 m:
+    // activation_range (20000 m) exceeds the slant range at release, the
+    // bomb is still in Track 1 s before impact, and it falls short by
+    // ~983 m.
+    constexpr double reachable = 6300.0;
+    constexpr double beyond = 1.3 * reachable;
+    const auto& def = library()[type_of(library(), "beam_light")];
+    CHECK(def.seeker.activation_range > std::sqrt(beyond * beyond + 1500.0 * 1500.0));
+
+    BeamWorld reach;
+    const sim::Vec3 reach_spot = reach.surface(reachable);
+    reach.designator(reach.site.at(1500.0) - reach.site.ned.east * 1000.0, reach_spot);
+    const sim::SimId reach_id = reach.world->ecs().sim_id(wp::spawn_munition(
+        *reach.world, library(), type_of(library(), "beam_light"),
+        bomb_launch(reach.site, 1500.0, reach.site.ned.east, 250.0), &reach.events));
+    const sim::Vec3 reach_impact = reach.fly(reach_id, 120.0, [](sim::Tick) {});
+    CHECK(sim::norm(reach_impact - reach_spot) <= 3.0);
+
+    BeamWorld w;
+    const sim::Vec3 spot = w.surface(beyond);
+    w.designator(w.site.at(1500.0) - w.site.ned.east * 1000.0, spot);
+    const sim::SimId id = w.world->ecs().sim_id(
+        wp::spawn_munition(*w.world, library(), type_of(library(), "beam_light"),
+                           bomb_launch(w.site, 1500.0, w.site.ned.east, 250.0), &w.events));
+    std::vector<std::uint8_t> states;
+    const sim::Vec3 impact = w.fly(id, 120.0, [&](sim::Tick elapsed) {
+        if (elapsed == static_cast<sim::Tick>(states.size())) {
+            states.push_back(w.world->ecs().get<wp::MunitionSeeker>(w.world->ecs().find(id)).state);
+        }
+    });
+    // Still tracking 1 s before impact: the shortfall is not a spent head
+    // or a lost spot, it is the bomb running out of energy.
+    CHECK(states[w.last_flight_ticks - sim::kBaseRateHz] == wp::seeker_state::kTrack);
+    // Measured shortfall ~983 m west of the spot: a band around it, so a
+    // later drag change is noticed rather than passing on any shortfall.
+    const double shortfall = -sim::dot(impact - spot, w.site.ned.east);
+    CHECK(shortfall > 850.0 && shortfall < 1100.0);
+}
+
+VIPER_TEST("bombs: BEAM re-acquires the spot within memory_time") {
+    BeamWorld w;
+    const sim::Vec3 spot = w.surface(3800.0);
+    const sim::Entity des = w.designator(w.site.at(1500.0) - w.site.ned.east * 1000.0, spot);
+    const sim::SimId id = w.world->ecs().sim_id(
+        wp::spawn_munition(*w.world, library(), type_of(library(), "beam_light"),
+                           bomb_launch(w.site, 1500.0, w.site.ned.east, 250.0), &w.events));
+    // Off for 0.2 s only: the spot returns before reacquire_time (0.5 s)
+    // after Memory entry, so a check-free seeker would re-acquire at once
+    // and this test's elapsed gate below would catch it. The gate must
+    // hold Memory until 0.5 s has elapsed, then re-acquire (inside
+    // memory_time 3 s) and still hit within 3 m.
+    const sim::Tick off_at = 5 * sim::kBaseRateHz;
+    const sim::Tick on_at = off_at + sim::kBaseRateHz / 5;
+    bool saw_memory = false;
+    bool reacquired = false;
+    std::uint32_t memory_since = 0;
+    sim::Tick reacquire_at = 0;
+    const sim::Vec3 impact = w.fly(id, 120.0, [&](sim::Tick elapsed) {
+        if (elapsed == off_at) {
+            w.world->ecs().get<wd::Emitter>(des).on = 0;
+        }
+        if (elapsed == on_at) {
+            w.world->ecs().get<wd::Emitter>(des).on = 1;
+        }
+        const auto& seeker = w.world->ecs().get<wp::MunitionSeeker>(w.world->ecs().find(id));
+        if (seeker.state == wp::seeker_state::kMemory) {
+            if (!saw_memory) {
+                memory_since = seeker.state_since_tick;
+            }
+            saw_memory = true;
+        }
+        if (seeker.state == wp::seeker_state::kTrack && elapsed > on_at && !reacquired) {
+            reacquired = true;
+            reacquire_at = elapsed;
+        }
+    });
+    CHECK(saw_memory);
+    CHECK(reacquired);
+    // Re-acquisition no earlier than reacquire_time after Memory entry
+    // (one base tick of slack for the seeker-update grid).
+    CHECK(static_cast<sim::Tick>(reacquire_at) >= memory_since + sim::kBaseRateHz / 2 - 1);
+    CHECK(sim::norm(impact - spot) <= 3.0);
+}
+
+VIPER_TEST("bombs: laser store refuses release without a kLaserSpot designation") {
+    Loadout one{};
+    one[0] = Store::kMerlin;
+    const auto set_des = [](Rig& r, std::uint8_t kind) {
+        r.world.ecs().each<wd::Designation>(
+            [&](sim::Entity, wd::Designation& d) { d.kind = kind; });
+    };
+    Rig refused_kTrack(one, {{Store::kMerlin, "beam_light"}});
+    arm_and_select(refused_kTrack, 0);
+    refused_kTrack.run(10);
+    set_des(refused_kTrack, wd::designation::kTrack);
+    refused_kTrack.run(10);
+    CHECK(!refused_kTrack.view().shoot_cue);
+    refused_kTrack.send(flight::command::kRelease, 1, 1.0);
+    refused_kTrack.run(10);
+    CHECK(refused_kTrack.view().refusal == flight::refusal::kNoLock);
+    CHECK(refused_kTrack.munition_count() == 0);
+
+    Rig refused_none(one, {{Store::kMerlin, "beam_light"}});
+    arm_and_select(refused_none, 0);
+    refused_none.run(10);
+    set_des(refused_none, wd::designation::kNone);
+    refused_none.run(10);
+    CHECK(!refused_none.view().shoot_cue);
+    refused_none.send(flight::command::kRelease, 1, 1.0);
+    refused_none.run(10);
+    CHECK(refused_none.view().refusal == flight::refusal::kNoLock);
+    CHECK(refused_none.munition_count() == 0);
+
+    Rig accepted(one, {{Store::kMerlin, "beam_light"}});
+    arm_and_select(accepted, 0);
+    accepted.run(10);
+    set_des(accepted, wd::designation::kLaserSpot);
+    accepted.run(10);
+    CHECK(accepted.view().shoot_cue);
+    accepted.send(flight::command::kRelease, 1, 1.0);
+    accepted.run(10);
+    CHECK(accepted.munition_count() == 1);
 }

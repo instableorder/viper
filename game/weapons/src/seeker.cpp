@@ -6,6 +6,7 @@
 #include <viper/core/dmath.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/sensors/infrared.hpp>
+#include <viper/sensors/laser.hpp>
 #include <viper/sensors/radar.hpp>
 #include <viper/sim/tick.hpp>
 #include <viper/weapons/body.hpp>
@@ -859,12 +860,112 @@ void step_radar(const sim::World& world, const world::Environment& env, sim::Ent
     }
 }
 
+// A laser designator: an entity with Emitter{kLaser, on} and
+// Designation{kLaserSpot}. The spot is always Designation.point_ecef.
+struct Designator {
+    sim::Entity entity{};
+    sim::SimId id{};
+    sim::Vec3 ecef{};
+    sim::Vec3 spot{};
+};
+
+// The laser seeker (W14 P2): scans the designator snapshot, takes the spot
+// from Designation.point_ecef, and tests sensors::laser_spot_visible from
+// the designator and from the bomb's seeker axis (activation_range as the
+// seeker's max range). Visible -> Track with los to the spot (los_rate from
+// the finite difference of the LOS direction, via write_track); not visible
+// -> Memory with kMasked (LOS broken / out of range) or kFov (spot outside
+// view), then Off past memory_time. Memory re-acquires when the spot
+// reappears within memory_time. No candidate filtering: any designator may
+// designate.
+void laser_step(const world::Environment& env, MunitionBody& b, MunitionSeeker& sk,
+                const WeaponDefinition& def, const std::vector<Designator>& designators,
+                sim::Tick now, double dt, const sim::Vec3& head, const sim::Vec3& body,
+                double body_norm) {
+    const Seeker& seeker = def.seeker;
+    bool visible = false;
+    double best_signal = 0.0;
+    sim::Vec3 best_dir{};
+    sim::SimId best_id{};
+    bool any_in_fov = false;
+    for (const Designator& d : designators) {
+        const sim::Vec3 rel = d.spot - b.s.ecef;
+        const double range = sim::norm(rel);
+        if (!(range > 0.0)) {
+            continue;  // at the spot: no direction to track; 1/range would be NaN
+        }
+        if (range > kMinRange) {
+            const double c = std::clamp(sim::dot(head, rel * (1.0 / range)), -1.0, 1.0);
+            if (core::dm::acos(c) <= seeker.field_of_view) {
+                any_in_fov = true;
+            }
+        }
+        const double v = sensors::laser_spot_visible(
+            env, d.ecef, d.spot, b.s.ecef, seeker.activation_range, seeker.field_of_view, head);
+        if (v > 0.0 && (!visible || v > best_signal)) {
+            visible = true;
+            best_signal = v;
+            best_dir = rel * (1.0 / range);
+            best_id = d.id;
+        }
+    }
+    if (visible) {
+        if (sk.state != seeker_state::kTrack) {
+            // Re-acquisition from Memory only within memory_time, and not
+            // before reacquire_time after the Memory entry (update_memory's
+            // gate, same elapsed-tick convention).
+            if (sk.state == seeker_state::kMemory) {
+                const std::uint64_t elapsed =
+                    now > static_cast<sim::Tick>(sk.state_since_tick)
+                        ? static_cast<std::uint64_t>(now - sk.state_since_tick)
+                        : 0;
+                if (elapsed > ticks_for(seeker.memory_time)) {
+                    lose(sk, sk.loss_cause, now);
+                    return;
+                }
+                if (elapsed < ticks_for(seeker.reacquire_time)) {
+                    return;  // hold the Memory coast until the gate opens
+                }
+            }
+            sk.state = seeker_state::kTrack;
+            sk.state_since_tick = static_cast<std::uint32_t>(now);
+            sk.loss_cause = loss_cause::kNone;
+        }
+        sk.target = best_id;
+        write_track(def, b, sk, head, best_dir, body, body_norm, dt, 0.0, -1.0, best_signal, 0.0);
+        return;
+    }
+    // No designator at all (e.g. switched off) means there is no spot to
+    // view: record kMasked (line of sight broken), not kFov (spot outside
+    // view). With a designator present, kFov only when the spot is off-axis.
+    const std::uint8_t cause =
+        designators.empty() || any_in_fov ? loss_cause::kMasked : loss_cause::kFov;
+    if (sk.state == seeker_state::kTrack) {
+        if (ticks_for(seeker.memory_time) == 0) {
+            lose(sk, cause, now);
+        } else {
+            enter_memory(sk, cause, now);
+        }
+        return;
+    }
+    if (sk.state == seeker_state::kMemory) {
+        const std::uint64_t since = static_cast<std::uint64_t>(sk.state_since_tick);
+        const std::uint64_t elapsed = now > since ? now - since : 0;
+        if (elapsed >= ticks_for(seeker.memory_time)) {
+            lose(sk, sk.loss_cause, now);
+        }
+        return;  // hold the last track; guidance decays its authority
+    }
+    hold_search(sk, head, 0.0);
+}
+
 // One munition's seeker update: the plan's seven steps. `candidates` is the
 // step's snapshot of every entity with Signature and Kinematics, in the ECS's
 // deterministic storage order.
 void step_one(const sim::World& world, const world::Environment& env, sim::Entity e,
               MunitionBody& b, MunitionSeeker& sk, const WeaponDefinition& def,
-              const std::vector<Candidate>& candidates, sim::Tick now, double dt) {
+              const std::vector<Candidate>& candidates, const std::vector<Designator>& designators,
+              sim::Tick now, double dt) {
     const sim::Ecs& ecs = world.ecs();
     // Plan step 7 (W10b P3): the head is spent after run_time seconds of
     // flight — Off, terminal, however it got there (Search, Track or Memory).
@@ -947,6 +1048,13 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     }
     if (sim::norm(head) <= kMinLos) {
         return;  // at rest with no axis: nothing to point
+    }
+
+    // The laser seeker (W14 P2) has its own scan: designators, not
+    // candidates. Its Memory is handled inside laser_step.
+    if (def.seeker.kind == SeekerKind::Laser) {
+        laser_step(env, b, sk, def, designators, now, dt, head, body, body_norm);
+        return;
     }
 
     const std::uint8_t mask = def.seeker.target_categories;
@@ -1172,12 +1280,13 @@ void SeekerSystem::step(sim::World& world) {
         }
         // Throws for a type the library lacks (see the class comment).
         const WeaponDefinition& def = library_[b.type];
-        // The infrared (W10) and the active radar (W13) seekers are
+        // The infrared (W10), active radar (W13) and laser (W14) seekers are
         // implemented; the other kinds are W13's later parts (semi-active,
         // anti-radiation) and W16's. A definition with SeekerKind::None keeps
         // its MunitionSeeker for the test-side truth seeker, which is gated
         // the same way.
-        if (def.seeker.kind != SeekerKind::Infrared && def.seeker.kind != SeekerKind::RadarActive) {
+        if (def.seeker.kind != SeekerKind::Infrared && def.seeker.kind != SeekerKind::RadarActive &&
+            def.seeker.kind != SeekerKind::Laser) {
             return;
         }
         // Off is terminal (a loss for good, or a spent head — W10b P3):
@@ -1208,8 +1317,32 @@ void SeekerSystem::step(sim::World& world) {
         }
     });
 
+    // The designator snapshot (W14 P2): only when a laser round flies.
+    bool has_laser = false;
     for (const Round& r : rounds) {
-        step_one(world, env_, r.entity, *r.body, *r.seeker, *r.def, candidates, now, dt);
+        if (r.def->seeker.kind == SeekerKind::Laser) {
+            has_laser = true;
+            break;
+        }
+    }
+    std::vector<Designator> designators;
+    if (has_laser) {
+        ecs.each_chunk<world::Emitter, world::Designation, world::Kinematics>(
+            [&](std::uint32_t n, const sim::Entity* es, const world::Emitter* ems,
+                const world::Designation* dess, const world::Kinematics* kins) {
+                for (std::uint32_t i = 0; i < n; ++i) {
+                    if (ems[i].kind == world::emitter::kLaser && ems[i].on != 0 &&
+                        dess[i].kind == world::designation::kLaserSpot) {
+                        designators.push_back(
+                            Designator{es[i], ecs.sim_id(es[i]), kins[i].ecef, dess[i].point_ecef});
+                    }
+                }
+            });
+    }
+
+    for (const Round& r : rounds) {
+        step_one(world, env_, r.entity, *r.body, *r.seeker, *r.def, candidates, designators, now,
+                 dt);
     }
 }
 
