@@ -112,4 +112,10 @@ inline constexpr std::uint32_t kBc7TileMips = 9;
 [[nodiscard]] bool decode_bc7_tile(std::span<const std::uint8_t> bytes,
                                    std::vector<std::uint8_t>& blocks, std::string& error);
 
+// Copy one image into its quarter of an image twice as wide and high: column
+// dx and row dy (0 or 1, rows from the top). A row is a row of pixels, or of
+// 4 x 4 blocks for BC7; `row_bytes` is the small image's.
+void place_quarter(std::span<const std::uint8_t> image, std::size_t row_bytes, std::uint32_t dx,
+                   std::uint32_t dy, std::span<std::uint8_t> out);
+
 }  // namespace viper::terrain

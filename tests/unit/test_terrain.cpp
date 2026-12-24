@@ -614,3 +614,18 @@ VIPER_TEST("terrain: a packed theatre (format 2) reads the same tiles as format 
     std::error_code ec;
     std::filesystem::remove_all(dst, ec);
 }
+
+VIPER_TEST("terrain: four tiles side by side keep their places, west to east and north to south") {
+    // Tiles of 2 rows of 3 bytes: tile q's bytes are 10 q + 0..5.
+    std::array<std::uint8_t, 24> out{};
+    for (std::uint8_t q = 0; q < 4; ++q) {
+        std::array<std::uint8_t, 6> tile{};
+        for (std::uint8_t i = 0; i < 6; ++i) {
+            tile[i] = static_cast<std::uint8_t>(10 * q + i);
+        }
+        terrain::place_quarter(tile, 3, q & 1U, q >> 1U, out);
+    }
+    const std::array<std::uint8_t, 24> want{0,  1,  2,  10, 11, 12, 3,  4,  5,  13, 14, 15,
+                                            20, 21, 22, 30, 31, 32, 23, 24, 25, 33, 34, 35};
+    CHECK(out == want);
+}

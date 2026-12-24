@@ -202,7 +202,7 @@ struct TerrainInstance {
                          // parent: x + 2 y of the child's position (0..3)
     vec4 albedo;         // where the node's albedo is: x albedo layer, y scale, zw offset (the
                          // layer's uv = node uv * y + zw; an ancestor's layer for nodes without
-                         // imagery of their own)
+                         // imagery of their own); x < 0: layer -x - 1, also in the sharp albedo
     vec4 parent_albedo;  // the same for the parent (morph band)
 };
 

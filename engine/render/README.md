@@ -192,7 +192,8 @@ atmosphere shaders are km.
 * `terrain_renderer.*`, `terrain_lod.*`: a quadtree on the theatre's
   geographic tiles (terrain plan PR 3). A node is textures: heights (R16,
   259 x 259: four samples per mesh cell and a one-sample border) and a
-  256 x 256 albedo layer, plus its curved frame (a biquadratic patch through
+  256 x 256 albedo layer (with `--terrain-sharp-photos`, the headset's default, also a
+  512 x 512 one of the next finer level's photos), plus its curved frame (a biquadratic patch through
   nine ellipsoid points) in a slot table. All nodes are drawn by one
   instanced draw of an implicit 64 x 64-cell grid with skirts
   (`terrain.vert`): no vertex buffer, the vertex shader places each post from

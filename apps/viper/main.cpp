@@ -61,9 +61,10 @@
 //     --msaa N             anti-aliasing samples per pixel: 1 (off), 2, 4, 8 (default 4)
 //     --terrain-slots N    resident terrain nodes (default 2048, ~300 KB each with BC7)
 //     --terrain-lod-pixels F  pixels a terrain mesh cell may span, 1..16 (default 3, in
-//                          the headset 5; console: render terrain-lod-pixels F)
-//     --terrain-detail-distance M  where the close-up ground textures are gone,
-//                          100..20000 (default 1500; they fade from a fifth of it)
+//                          the headset 4; console: render terrain-lod-pixels F)
+//     --terrain-sharp-photos on|off  each terrain node carries the next finer level's
+//                          photos too: they reach twice as far with the same mesh, for more
+//                          GPU memory (default: on in the headset, else off)
 //     --terrain-materials FILE  detail materials (tools/materials/build.py; default
 //                          <cache dir>/materials/terrain.vmt if built; "none": off)
 //     --opentrack [PORT]   head tracking from OpenTrack's UDP output (default 4242)
@@ -258,8 +259,8 @@ struct Options {
     bool mirror = false;
     bool no_mirror = false;  // VR only: no window image, no left-eye mirror
     std::uint32_t terrain_slots = 2048;
-    std::optional<double> terrain_lod_pixels;  // empty: 3, in the headset 5
-    double terrain_detail_distance = 1500.0;
+    std::optional<double> terrain_lod_pixels;  // empty: 3, in the headset 4
+    std::optional<bool> terrain_sharp_photos;  // empty: on in the headset
     std::string terrain_materials;
     std::optional<std::uint16_t> opentrack;
     bool vr = false;
@@ -496,9 +497,10 @@ std::optional<Options> parse_args(int argc, char** argv) {
             double pixels = 0.0;
             ok = parse_number(value(), pixels) && pixels >= 1.0 && pixels <= 16.0;
             o.terrain_lod_pixels = pixels;
-        } else if (a == "--terrain-detail-distance") {
-            ok = parse_number(value(), o.terrain_detail_distance) &&
-                 o.terrain_detail_distance >= 100.0 && o.terrain_detail_distance <= 20000.0;
+        } else if (a == "--terrain-sharp-photos") {
+            const std::string_view v = value();
+            ok = v == "on" || v == "off";
+            o.terrain_sharp_photos = v == "on";
         } else if (a == "--terrain-slots") {
             ok = parse_number(value(), o.terrain_slots) && o.terrain_slots >= 64;
         } else if (a == "--opentrack") {
@@ -948,12 +950,13 @@ int main(int argc, char** argv) {
     ropt.mirror = !o.no_mirror;
     ropt.pipeline_cache_dir = platform::cache_dir() / "pipelines";
     ropt.terrain.slots = o.terrain_slots;
-    // A headset eye has several times a monitor's pixels: at 3 pixels a cell the
-    // view can want more nodes than there are slots, and then the finest ones
-    // never load.
-    const double terrain_lod_pixels = o.terrain_lod_pixels.value_or(xr_runtime ? 5.0 : 3.0);
+    // A headset eye has several times a monitor's pixels, so a finer mesh can want
+    // more nodes than there are slots, and then the finest ones never load. At 4
+    // with sharp photos (8 photo pixels a cell, 4 at a level's near end) no photo
+    // pixel is wider than a screen pixel, unless the imagery itself ends there.
+    const double terrain_lod_pixels = o.terrain_lod_pixels.value_or(xr_runtime ? 4.0 : 3.0);
     ropt.terrain.lod_pixels = terrain_lod_pixels;
-    ropt.terrain.detail_distance_m = o.terrain_detail_distance;
+    ropt.terrain.sharp_photos = o.terrain_sharp_photos.value_or(xr_runtime != nullptr);
     if (o.terrain_materials.empty()) {
         std::error_code ec;
         const std::filesystem::path built = platform::cache_dir() / "materials" / "terrain.vmt";

@@ -95,8 +95,10 @@ struct TerrainOptions {
     // Detail material set (tools/materials/build.py); empty or missing:
     // imagery only.
     std::filesystem::path materials;
-    // Where the detail materials are gone (m); they fade from a fifth of it.
-    double detail_distance_m = 1500.0;
+    // Nodes also carry the next finer level's imagery where it exists, so it
+    // reaches twice as far at the same mesh. GPU memory per slot: about 1 MB
+    // more for JPEG imagery, 350 KB for BC7.
+    bool sharp_photos = false;
 };
 
 // One view as the terrain selection needs it.
@@ -129,8 +131,9 @@ public:
     static constexpr std::uint32_t kHeightSize = 4 * kGrid + 3;  // 259: 4 per cell, border 1
     static constexpr std::uint32_t kTexSize = 256;
     static constexpr std::uint32_t kTexMips = 9;
-    static constexpr std::uint32_t kHorizonSize = 128;  // shadow cache texels per node side
-    static constexpr std::uint32_t kClassSize = 64;     // surface class texels per node side
+    static constexpr std::uint32_t kSharpSize = 2 * kTexSize;  // TerrainOptions::sharp_photos
+    static constexpr std::uint32_t kHorizonSize = 128;         // shadow cache texels per node side
+    static constexpr std::uint32_t kClassSize = 64;            // surface class texels per node side
 
     // The backdrop's vertices (the nodes have none: the grid is implicit).
     struct Vertex {
@@ -150,6 +153,8 @@ public:
     [[nodiscard]] bool ok() const noexcept { return ok_; }
     [[nodiscard]] const std::string& error() const noexcept { return error_; }
     [[nodiscard]] Image& albedo() noexcept { return albedo_; }
+    // The nodes' imagery one level finer (a 1-layer stand-in without sharp_photos).
+    [[nodiscard]] Image& sharp_albedo() noexcept { return sharp_albedo_; }
     [[nodiscard]] Image& heights() noexcept { return heights_; }
     // Detail materials: classes per node (R8_UINT, texelFetch), the set's
     // albedo and normal arrays, and its gpu::TerrainDetail record. Present
@@ -223,6 +228,7 @@ private:
         std::uint64_t last_used = 0;
         bool detail = false;            // surface detail here: may refine to the finest level
         bool own_albedo = true;         // has an albedo layer (else an ancestor's, BC7 mode)
+        bool sharp = false;             // has a sharp_albedo_ layer
         std::uint64_t sun_version = 0;  // shadow cache made for this sun azimuth (0: none)
     };
 
@@ -262,12 +268,14 @@ private:
         VkDeviceSize heights;
         VkDeviceSize texels;
         VkDeviceSize classes;
+        VkDeviceSize sharp;
     };
-    static constexpr VkDeviceSize kNoTexels = ~VkDeviceSize{0};  // Copy::texels: no albedo
+    static constexpr VkDeviceSize kNoTexels = ~VkDeviceSize{0};  // Copy::texels, sharp: none
     std::vector<Copy> copies_;                                   // staged by prepare_upload()
     Buffer* staging_ = nullptr;
     Image heights_;
-    Image albedo_;  // RGBA8, or BC7 when the theatre's imagery is (bc7_)
+    Image albedo_;        // RGBA8, or BC7 when the theatre's imagery is (bc7_)
+    Image sharp_albedo_;  // kSharpSize: the children's imagery, then albedo_'s mips
     bool bc7_ = false;
     Image horizon_;  // R8 horizon angle per node (kHorizonSize^2 per layer)
     Image classes_;  // R8_UINT surface classes per node (kClassSize^2 per layer)

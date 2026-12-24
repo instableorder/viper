@@ -3,6 +3,8 @@
 #include <viper/terrain/tile.hpp>
 
 #include <algorithm>
+#include <cassert>
+#include <cstring>
 #include <zlib.h>
 
 namespace viper::terrain {
@@ -169,6 +171,16 @@ bool decode_bc7_tile(std::span<const std::uint8_t> bytes, std::vector<std::uint8
         return false;
     }
     return true;
+}
+
+void place_quarter(std::span<const std::uint8_t> image, std::size_t row_bytes, std::uint32_t dx,
+                   std::uint32_t dy, std::span<std::uint8_t> out) {
+    const std::size_t rows = image.size() / row_bytes;
+    assert(out.size() == 4 * image.size() && dx < 2 && dy < 2);
+    for (std::size_t y = 0; y < rows; ++y) {
+        const std::size_t at = ((dy * rows + y) * 2 + dx) * row_bytes;
+        std::memcpy(out.data() + at, image.data() + y * row_bytes, row_bytes);
+    }
 }
 
 }  // namespace viper::terrain
