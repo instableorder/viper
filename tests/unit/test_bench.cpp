@@ -312,19 +312,19 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
                    "\"late_frames\":2,\"missed_periods\":3,\"frame_interval_ms\":13.4000}"));
 }
 
-VIPER_TEST(
-    "bench: a clouds run's row states the quality, the march scale, the steps and coverage") {
+VIPER_TEST("bench: a clouds run's row states the settings its cost depends on") {
     FrameSamples s;
     const std::array<PassSample, 2> passes{PassSample{"clouds march", 0.4, 0, 1, 0},
                                            PassSample{"clouds upsample", 0.1, 0, 1, 0}};
     s.add_frame(passes, 0.5);
     RunInfo info;
     CHECK(!contains(format_row(info, s), "\"clouds\":"));
-    info.clouds = CloudsInfo{"target", 0.5, 64, 0.5};
+    info.clouds = CloudsInfo{"target", 0.5, 64, 0.5, "fixed"};
     const std::string row = format_row(info, s);
-    CHECK(contains(row,
-                   "\"clouds\":{\"quality\":\"target\",\"march_scale\":0.5000,\"steps\":64,"
-                   "\"coverage\":0.5000,\"march_width\":0,\"march_height\":0}"));
+    CHECK(
+        contains(row,
+                 "\"clouds\":{\"quality\":\"target\",\"march_scale\":0.5000,\"max_samples\":64,"
+                 "\"coverage\":0.5000,\"offset\":\"fixed\",\"march_width\":0,\"march_height\":0}"));
     // The pass names are the ones the graph reports: the clouds passes are in the row.
     CHECK(contains(row, "\"name\":\"clouds march\""));
     CHECK(contains(row, "\"name\":\"clouds upsample\""));

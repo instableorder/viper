@@ -65,16 +65,26 @@ void BenchRun::after_frame(const render::Renderer& renderer, const bench::FrameR
     }
 }
 
-bool BenchRun::write(const render::Renderer& renderer, std::uint32_t validation_warnings,
-                     std::uint32_t validation_errors, bool sim_paused) {
+bool BenchRun::write(const render::Renderer& renderer, const render::RenderSettings& settings,
+                     std::uint32_t validation_warnings, std::uint32_t validation_errors,
+                     bool sim_paused) {
+    info_.msaa = settings.msaa;
+    info_.render_scale = settings.render_scale;
+    info_.exposure_ev100 = settings.fixed_ev100;
     if (const render::TerrainStats* ts = renderer.terrain_stats()) {
         info_.terrain = {ts->drawn, ts->resident, ts->pending, ts->lod_pixels, ts->range_cells};
     }
-    if (info_.clouds) {
-        if (const std::optional<VkExtent2D> e = renderer.clouds_march_extent()) {
-            info_.clouds->march_width = e->width;
-            info_.clouds->march_height = e->height;
-        }
+    // Empty without --clouds: then there is no layer, whatever the settings say.
+    const std::optional<VkExtent2D> march = renderer.clouds_march_extent();
+    if (march && settings.clouds_on) {
+        info_.clouds = bench::CloudsInfo{
+            .quality = std::string{render::clouds::quality_name(settings.clouds_quality)},
+            .march_scale = settings.clouds_march_scale,
+            .max_samples = render::clouds::effective_steps(settings.clouds_steps),
+            .coverage = settings.clouds_coverage,
+            .offset = std::string{render::clouds::offset_name(settings.clouds_offset)},
+            .march_width = march->width,
+            .march_height = march->height};
     }
     if (info_.stress) {
         if (const render::StressStats* st = renderer.stress_stats()) {

@@ -326,15 +326,20 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
                                                  // map, z texel (m), w width (m)
 };
 
+// clouds::StepOffset
+#define VIPER_CLOUDS_OFFSET_WORLD 0
+#define VIPER_CLOUDS_OFFSET_FIXED 1
+#define VIPER_CLOUDS_OFFSET_OFF 2
+
 // The clouds passes (src/clouds_pass.hpp): what every eye shares. Each eye's
 // own position is in its ViewData.
 struct CloudsPush {
-    vec4 layer;         // x base height above the ellipsoid (m), y thickness (m), z coverage 0..1,
-                        // w density scale
+    vec4 layer;         // x base height above the ellipsoid (m), y thickness (m),
+                        // z clouds::cover_offset, w unused
     float near_plane;   // m
     float march_width;  // march image width, pixels
-    int steps;          // march steps
-    int pad;
+    int samples;        // the most densities a ray may read along its way
+    int step_offset;    // VIPER_CLOUDS_OFFSET_*
 };
 
 struct ExposurePush {

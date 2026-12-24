@@ -125,48 +125,6 @@ std::uint8_t quantise(float v) noexcept {
 
 }  // namespace
 
-ShellHits intersect_shell(double eye_height_m, double mu, double planet_radius_m, double base_m,
-                          double top_m) noexcept {
-    // |o|^2 - (R + H)^2 as (h - H)(|o| + R + H): no cancellation between two
-    // numbers of 4e13 for a layer a few kilometres above the eye.
-    const double centre = planet_radius_m + eye_height_m;
-    const double b = centre * mu;
-    struct Roots {
-        double near_t, far_t;
-        bool hit;
-    };
-    const auto sphere = [&](double height) {
-        const double c = (eye_height_m - height) * (centre + planet_radius_m + height);
-        const double disc = b * b - c;
-        if (disc < 0.0) {
-            return Roots{0.0, 0.0, false};
-        }
-        const double s = std::sqrt(disc);
-        return Roots{-b - s, -b + s, true};
-    };
-    ShellHits out;
-    const Roots top = sphere(top_m);
-    if (!top.hit || top.far_t <= 0.0) {
-        return out;
-    }
-    const double enter = std::max(top.near_t, 0.0);
-    const Roots base = sphere(base_m);
-    if (!base.hit || base.far_t <= enter) {
-        out.pieces[0] = {enter, top.far_t};
-        out.count = 1;
-        return out;
-    }
-    if (base.near_t > enter) {
-        out.pieces[static_cast<std::size_t>(out.count++)] = {enter,
-                                                             std::min(base.near_t, top.far_t)};
-    }
-    const double again = std::max(base.far_t, enter);
-    if (top.far_t > again) {
-        out.pieces[static_cast<std::size_t>(out.count++)] = {again, top.far_t};
-    }
-    return out;
-}
-
 std::uint32_t hash_cell(std::int32_t x, std::int32_t y, std::int32_t z) noexcept {
     return pcg3d({static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y),
                   static_cast<std::uint32_t>(z)})[0];
@@ -257,6 +215,53 @@ std::vector<std::uint8_t> bake_noise(std::uint32_t size, std::uint32_t seed) {
         }
     }
     return out;
+}
+
+std::string_view quality_name(Quality q) noexcept {
+    return q == Quality::Target ? "target" : "crude";
+}
+
+std::optional<Quality> parse_quality(std::string_view name) noexcept {
+    for (const Quality q : {Quality::Crude, Quality::Target}) {
+        if (name == quality_name(q)) {
+            return q;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string_view offset_name(StepOffset o) noexcept {
+    switch (o) {
+        case StepOffset::World: return "world";
+        case StepOffset::Fixed: return "fixed";
+        case StepOffset::Off: return "off";
+    }
+    return "world";
+}
+
+std::optional<StepOffset> parse_offset(std::string_view name) noexcept {
+    for (const StepOffset o : {StepOffset::World, StepOffset::Fixed, StepOffset::Off}) {
+        if (name == offset_name(o)) {
+            return o;
+        }
+    }
+    return std::nullopt;
+}
+
+double cover_offset(Quality quality, double coverage) noexcept {
+    constexpr double kClear = -1.0;  // the densest noise under the densest weather stays empty
+    constexpr double kClosed = 1.0;
+    if (coverage <= 0.0) {
+        return kClear;
+    }
+    if (coverage >= 1.0) {
+        return kClosed;
+    }
+    // Fitted to the baked noise: the offsets at which columns close are spread like a logistic
+    // distribution. The target quality's erosion takes the same bite everywhere.
+    const double eroded = quality == Quality::Target ? 0.078 : 0.0;
+    const double offset = 0.009 + 0.123 * std::log(coverage / (1.0 - coverage)) + eroded;
+    return std::clamp(offset, kClear, kClosed);
 }
 
 Extent2 march_extent(Extent2 target, double scale) noexcept {

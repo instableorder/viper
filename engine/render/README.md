@@ -124,21 +124,41 @@ layer, no weather: a shell between
 terrain around Las Vegas on purpose. The noise is a 64^3 volume baked at startup from a fixed seed
 (`clouds.hpp`, `bake_noise`): Perlin-Worley for the body, three Worley channels for erosion; it tiles
 every 12 km and is read through the eye's position in tiles (reduced in integer metres, so float is
-enough) so the clouds stay where they are as the eye moves. `clouds march` is a
+enough) so the clouds stay where they are as the eye moves. Coverage is the share of the sky with
+cloud overhead, 0 clear to 1 closed, the same in both qualities (`clouds::cover_offset`, fitted to
+the noise). The shell and the density are functions in `shaders/clouds_shape.h`, the light and the
+march in `clouds_ray.h`, the upsample's weights in `clouds_upsample.h`, which C++ can
+include too: `test_clouds` runs the shader's own code. `clouds march` is a
 fullscreen fragment pass in the multiview path at `clouds_march_scale` of the target (in a view
 with several cameras, by angle: as fine as that scale on a 1080p, 60 degree screen, about 9 march
-pixels per degree at 0.5, `march_extent_by_angle`), with
-`clouds_steps` steps spaced quadratically along the ray from the shell's entry to the resolved depth,
-the sun's light by a few samples toward it, the sky irradiance as ambient and the haze volume
-applied at the cloud's mean distance. A fixed dither (a hash of the world's metre cell, `dither_at`,
-independent of the camera) offsets each step: with no history, banding is suppressed, not removed.
+pixels per degree at 0.5, `march_extent_by_angle`), from the shell's entry (the base, seen from
+below) to the resolved depth or the shell's exit. The density is signed: below 0 it says how empty the
+air is. Outside cloud a ray takes long steps by that; when one lands in cloud it goes back to the edge
+and takes short steps from there until it is opaque or out again. So a pixel's samples hang on the
+cloud and not on the eye, which keeps its brightness steady in flight. Far clouds near the horizon have
+detail finer than a march pixel and can still shimmer when the head turns. `clouds_steps` is the most
+samples a ray may take on its way; most take far fewer, and one that runs short lengthens its steps: it
+reaches its end but may miss clouds on the last kilometres. In cloud each sample reads three more towards the sun. Light scattered once has a
+phase (the bright rim towards the sun) and fades exponentially with the depth to the sun; light
+scattered many times has none, needs dense cloud, and fades as 1 / depth. Together with the sky
+irradiance as ambient that puts thick sunlit tops at about 70 % of a white matt surface, sides at about
+40 % and bases at 20 to 25 % (43 degrees of sun). The haze volume is applied at the cloud's mean
+distance. Only the ray's first piece in the shell is marched: seen from
+inside or above, cloud that a ray would meet again beyond the horizon's dip is missing.
+`clouds_offset` (`--clouds-offset`) can scale a ray's first steps, in the open and in each cloud, by a
+pattern: `off`, the default, by none; `fixed` by one value per march pixel, still but stuck to the
+image; `world` by a hash of the world's metre cell where the ray enters the layer (`dither_at`), which
+is new for most rays in every frame as the aircraft moves. No averaging over time. While flying, `render clouds off` takes both
+passes out of the frame, and `render cloud-steps`, `cloud-quality`, `cloud-offset`, `cloud-coverage`
+and `cloud-scale` change the settings.
 Its output, the march image (radiance and transmittance, and the distance each ray stopped at), is
 the only thing `clouds upsample` reads: that pass weights the four nearest march pixels by how well
-their distance fits the pixel's own depth and blends the result into the scene colour with the alpha
+their distance fits the pixel's own depth, looks one march pixel further where none of the four fits
+(beside a ridge or the cockpit's edge, where all four stopped at the edge), and blends the result into the scene colour with the alpha
 (the HUD mask) left alone. A temporal pass (deferred, decision 1) goes between the two without
 touching either. The clouds are composited after the scene pass, so they lie over the cockpit glass;
-the cockpit itself is nearer than the layer and stays clear. `--clouds-quality target` adds detail
-erosion, a multiple-scattering approximation and a higher default step count.
+the cockpit itself is nearer than the layer and stays clear. `--clouds-quality target` adds wisps and
+billows to the edges, for one more noise read per sample in cloud; light and steps are the same.
 
 Light is in physical units: the sun is 128,000 lux at the top of the
 atmosphere, surfaces are Lambertian (luminance in cd/m2). Every shader that

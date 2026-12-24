@@ -63,13 +63,20 @@ def table_line(row: dict) -> str:
             mode += f", shadows ({', '.join(knobs)})"
     clouds = row.get("clouds")
     if clouds:
-        # Quality, march scale and steps are what the cost depends on: part of the key.
+        # Quality, march scale and samples are what the cost depends on: part of the key.
         # The size as drawn: in VR the clamp can make different requested
         # scales march the same image.
         march = (f", march {clouds['march_width']}x{clouds['march_height']}"
                  if clouds.get("march_width") else "")
+        # Rows with "steps" are of the march that split every ray into that many. It sampled at
+        # the world's offset: one from before the offset could be switched has no field.
+        samples = (f"at most {clouds['max_samples']} samples" if "max_samples" in clouds
+                   else f"{clouds['steps']} steps")
+        offset = clouds.get("offset", "world")
+        if offset != "world":
+            march = f", offset {offset}{march}"
         mode += (f", clouds {clouds['quality']} (scale {clouds['march_scale']:g}, "
-                 f"{clouds['steps']} steps, coverage {clouds['coverage']:g}{march})")
+                 f"{samples}, coverage {clouds['coverage']:g}{march})")
     # Part of the key only when not the default, so earlier lines keep matching.
     # A row without terrain records 0.
     lod = row["terrain"].get("lod_pixels", 3.0)

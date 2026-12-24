@@ -14,6 +14,10 @@ namespace viper::render {
 
 namespace {
 
+static_assert(static_cast<int>(clouds::StepOffset::World) == VIPER_CLOUDS_OFFSET_WORLD &&
+              static_cast<int>(clouds::StepOffset::Fixed) == VIPER_CLOUDS_OFFSET_FIXED &&
+              static_cast<int>(clouds::StepOffset::Off) == VIPER_CLOUDS_OFFSET_OFF);
+
 constexpr VkFormat kMarchFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr VkFormat kDistanceFormat = VK_FORMAT_R32_SFLOAT;
 constexpr VkColorComponentFlags kRgb =
@@ -230,7 +234,7 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
 
 void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     ViewTarget& t = rc.target;
-    if (!ok_ || !t.valid()) {
+    if (!ok_ || !settings_.clouds_on || !t.valid()) {
         return;
     }
     const Pipes* pipes = pipes_.find(t.format);
@@ -262,9 +266,11 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     gpu::CloudsPush push{};
     push.near_plane = static_cast<float>(settings_.near_plane);
     push.march_width = static_cast<float>(size.width);
-    push.steps = static_cast<int>(clouds::effective_steps(quality, settings_.clouds_steps));
+    push.samples = static_cast<int>(clouds::effective_steps(settings_.clouds_steps));
+    push.step_offset = static_cast<int>(settings_.clouds_offset);
     push.layer = {static_cast<float>(clouds::kBaseHeightM), static_cast<float>(clouds::kThicknessM),
-                  static_cast<float>(std::clamp(settings_.clouds_coverage, 0.0, 1.0)), 1.0F};
+                  static_cast<float>(clouds::cover_offset(quality, settings_.clouds_coverage)),
+                  0.0F};
 
     const std::string suffix = rc.name == "main" ? "" : std::format(" ({})", rc.name);
     const VkDescriptorSet frame_set = rc.frame_set;

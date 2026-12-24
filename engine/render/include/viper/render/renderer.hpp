@@ -141,14 +141,17 @@ struct RenderSettings {
     // Texels of a map's side and the number of levels: read when the maps are first made.
     std::uint32_t stress_shadow_size = 2048;
     std::uint32_t stress_shadow_levels = 6;
-    // The cloud layer (Renderer::add_clouds): the march image's size relative to the scene
-    // target (0.25..1; in a view with several cameras a resolution by angle,
-    // clouds::march_extent_by_angle), the march steps (0: the quality's own), coverage (0 clear ..
-    // 1 overcast) and the quality setting.
+    // The cloud layer (Renderer::add_clouds): drawn or not (off: no pass), the march image's
+    // size relative to the scene target (0.25..1; in a view with several cameras a resolution by
+    // angle, clouds::march_extent_by_angle), the most samples of a ray (0: the default), coverage
+    // (the share of the sky with cloud), the quality of the edges and the pattern on a ray's first
+    // steps.
+    bool clouds_on = true;
     double clouds_march_scale = 0.5;
     std::uint32_t clouds_steps = 0;
     double clouds_coverage = 0.5;
     clouds::Quality clouds_quality = clouds::Quality::Crude;
+    clouds::StepOffset clouds_offset = clouds::StepOffset::Off;
 };
 
 // The sun maps of the stress scene as the last frame used them (StressStats::shadows).

@@ -218,19 +218,25 @@ jobs:
           # nothing here. Each run must complete, write a row that names its cloud settings and
           # has both cloud passes, and raise no validation message (exit 3). Both MSAA settings
           # run: --msaa 4 is the default path, where the resolve pass writes depth_resolved
-          # and the march samples it; --msaa 1 has no resolve pass at all.
+          # and the march samples it; --msaa 1 has no resolve pass at all. The latter
+          # runs also use the step offsets that are not the default.
           export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
           for msaa in 1 4; do
             for quality in crude target; do
+              case $msaa-$quality in
+                1-crude) offset=fixed ;;
+                1-target) offset=world ;;
+                *) offset=off ;;
+              esac
               rows=build/${{ matrix.preset }}/clouds-smoke-$quality-msaa$msaa.jsonl
               rm -f $rows
               xvfb-run -a -s "-screen 0 1920x1080x24" build/${{ matrix.preset }}/apps/viper \
                 --validation --video-driver x11 --log-dir build/${{ matrix.preset }}/logs \
                 --theatre data/terrain/nellis-test --clouds --clouds-quality $quality --clouds-steps 8 \
-                --render-scale 0.25 --msaa $msaa --bench 30 --bench-cameras tests/bench/nellis.cameras \
+                --clouds-offset $offset --render-scale 0.25 --msaa $msaa --bench 30 --bench-cameras tests/bench/nellis.cameras \
                 --bench-camera final-03l --bench-out $rows --bench-commit ci --bench-theatre nellis-test
               test -s $rows
-              python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); c=r["clouds"]; assert c["quality"]==sys.argv[2] and c["steps"]==8, c; names=[p["name"] for p in r["passes"]]; assert "clouds march" in names and "clouds upsample" in names, names' $rows $quality
+              python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); c=r["clouds"]; assert c["quality"]==sys.argv[2] and c["max_samples"]==8 and c["offset"]==sys.argv[3], c; names=[p["name"] for p in r["passes"]]; assert "clouds march" in names and "clouds upsample" in names, names' $rows $quality $offset
             done
           done
       - name: VR smoke test (OpenXR, Monado's simulated headset and null compositor)

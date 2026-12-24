@@ -476,8 +476,9 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
     if (info.clouds) {
         r += ",\"clouds\":{\"quality\":" + json_string(info.clouds->quality) +
              ",\"march_scale\":" + num(info.clouds->march_scale) +
-             std::format(",\"steps\":{}", info.clouds->steps) +
+             std::format(",\"max_samples\":{}", info.clouds->max_samples) +
              ",\"coverage\":" + num(info.clouds->coverage) +
+             ",\"offset\":" + json_string(info.clouds->offset) +
              std::format(",\"march_width\":{},\"march_height\":{}}}", info.clouds->march_width,
                          info.clouds->march_height);
     }

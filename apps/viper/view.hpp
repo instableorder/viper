@@ -74,6 +74,9 @@ public:
     void set_vr_origin(const std::array<xr::EyeView, 2>& eyes);
 };
 
+// The eyes with the head's pitch and roll taken out, turned about the point between them.
+[[nodiscard]] std::array<xr::EyeView, 2> level_eyes(std::array<xr::EyeView, 2> eyes);
+
 // The cockpit displays (MFDs, DED) for this frame into scene.displays;
 // none without a cockpit. `utc_days`: days since J2000.0 (the DED's clock).
 // `jet`: the published jet view. `in_game`: false only for the testbed —

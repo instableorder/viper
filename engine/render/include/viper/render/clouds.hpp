@@ -1,10 +1,10 @@
-// The clouds feature's pure parts (features::kClouds, DR-56): the layer shell,
-// the world-anchored dither and noise coordinates, and the baked noise volume.
-// Each has a counterpart in shaders/clouds.glsl that does the same arithmetic
-// (the shell root solvers differ in form only: plain -b +/- s here in double,
-// the cancellation-free stable_roots there in float, agreeing where it
-// matters); the unit tests pin this side down, and the GPU side follows it by
-// construction.
+// The clouds feature's pure parts (features::kClouds, DR-56): the world-anchored
+// dither and noise coordinates, the baked noise volume and what the settings mean.
+// The dither and the noise coordinates have counterparts in shaders/clouds.glsl
+// that do the same arithmetic; the unit tests pin this side down. The layer's
+// shell and density, the light and the march, and the upsample's weights are in
+// shaders/clouds_shape.h, clouds_ray.h and clouds_upsample.h, which the tests
+// run as they are.
 //
 // One hand-set layer, no weather: a shell around the ellipsoid between two
 // geodetic heights. The planet is the sphere the atmosphere tables use (radius
@@ -17,7 +17,9 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace viper::render::clouds {
@@ -34,26 +36,6 @@ inline constexpr double kMaxRangeM = 100000.0;
 inline constexpr std::uint32_t kNoiseSize = 64;
 inline constexpr double kNoiseTileM = 12000.0;
 inline constexpr std::uint32_t kNoiseSeed = 0x5eed'c10dU;
-
-// A range along a ray (m from its origin).
-struct Interval {
-    double enter = 0.0;
-    double exit = 0.0;
-};
-
-// Where a ray from the eye lies inside the shell (base to top, heights above
-// the ellipsoid), in order along the ray, from distance 0 on. `mu` is the
-// cosine between the ray and the geodetic up. Two pieces only if the ray dips
-// through the hole under the shell and comes out again; the second piece can
-// start well inside kMaxRangeM (a ray dipping just under the base from just
-// above it re-enters after about 9 km), so the GLSL march covers it by
-// marching through the hole. None if it never meets the shell.
-struct ShellHits {
-    std::array<Interval, 2> pieces{};
-    int count = 0;
-};
-[[nodiscard]] ShellHits intersect_shell(double eye_height_m, double mu, double planet_radius_m,
-                                        double base_m, double top_m) noexcept;
 
 // --- The world-anchored dither ------------------------------------------------------------
 // A fixed pattern in the world, a hash of the integer ECEF metre cell (position
@@ -100,21 +82,34 @@ struct EyeCell {
 // Worley channels are inverted: 1 at a feature point.
 [[nodiscard]] std::vector<std::uint8_t> bake_noise(std::uint32_t size, std::uint32_t seed);
 
-// How much the march costs per pixel: the crude setting is the cheap core, the target
-// setting adds detail erosion, a multiple-scattering approximation and more steps
-// (DR-56: a cost for a visibly cheaper cloud is not the number asked for, so both
-// are first-class and the benchmark states which one it ran).
+// The cloud's edges: crude has the smooth body noise alone, target adds wisps and billows, one
+// more texture read per sample in cloud. Light and steps are the same in both.
 enum class Quality : std::uint8_t { Crude, Target };
-inline constexpr std::uint32_t kCrudeSteps = 24;
-inline constexpr std::uint32_t kTargetSteps = 64;
-// Steps for a setting: `requested` if given (0: the quality's own), kept within what the shader
-// can use.
-[[nodiscard]] constexpr std::uint32_t effective_steps(Quality quality,
-                                                      std::uint32_t requested) noexcept {
-    const std::uint32_t steps =
-        requested != 0 ? requested : (quality == Quality::Target ? kTargetSteps : kCrudeSteps);
+[[nodiscard]] std::string_view quality_name(Quality q) noexcept;
+[[nodiscard]] std::optional<Quality> parse_quality(std::string_view name) noexcept;
+// The most densities a ray reads along its way (not counting those towards the sun). The march
+// chooses its steps by what it meets and most rays need far fewer; one that runs short lengthens
+// its steps, so it still reaches its end, but may miss far clouds. A level ray through broken cloud
+// needs up to about 230. `requested` 0: the default.
+inline constexpr std::uint32_t kDefaultSteps = 256;
+[[nodiscard]] constexpr std::uint32_t effective_steps(std::uint32_t requested) noexcept {
+    const std::uint32_t steps = requested != 0 ? requested : kDefaultSteps;
     return steps < 4 ? 4 : (steps > 256 ? 256 : steps);
 }
+
+// What scales a ray's first steps, in the open and in each cloud, by 0.5 to 1.5.
+enum class StepOffset : std::uint8_t {
+    World,  // the dither of the world cell where the ray enters the layer: new as the eye moves
+    Fixed,  // one value per march pixel, the same every frame and in both eyes
+    Off,    // nothing: neighbouring rays step alike, and a ray steps alike from frame to frame
+};
+[[nodiscard]] std::string_view offset_name(StepOffset o) noexcept;
+[[nodiscard]] std::optional<StepOffset> parse_offset(std::string_view name) noexcept;
+
+// What cloud_body (shaders/clouds_shape.h) adds to the weather so that `coverage` (0..1) is the
+// share of the sky with cloud overhead (optical depth over 0.1), in either quality. 0: no cloud
+// anywhere; 1: closed.
+[[nodiscard]] double cover_offset(Quality quality, double coverage) noexcept;
 
 // March image size for a scene target size and a march scale (0..1), at least 1 x 1.
 struct Extent2 {
