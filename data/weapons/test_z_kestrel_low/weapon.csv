@@ -1,6 +1,6 @@
 # weapon.csv: scalars and kind selectors of test_z_kestrel_low. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
 # status tuning: invented for the game; page is empty by design; basis names the kind of value
-# test_z_kestrel_low is a W12 decoy-rejection test weapon (docs/plans/W12-countermeasures.md): kestrel with decoys visible and fixed gates.
+# test_z_kestrel_low is a W12 decoy-rejection test weapon (docs/plans/W12-countermeasures.md): kestrel with decoys visible, fixed gates and a retuned proximity fuze.
 key,value,unit,page,status,basis
 mass_launch,90,kg,,tuning,invented for Viper
 mass_burnout,70,kg,,tuning,invented for Viper
@@ -62,15 +62,15 @@ radar_multipath_height,0,m,,tuning,invented for Viper
 decoy_resistance,0,,,tuning,invented for Viper: the resistance variant under test
 rise_gate,2.0,,,tuning,invented for Viper: relative signal rise per second
 separation_gate,0.05,,,tuning,invented for Viper: LOS rate off the track in rad per s
-track_fov_factor,0.8,,,tuning,invented for Viper: the Track view narrows by a fifth
+track_fov_factor,0.675,,,tuning,"invented for Viper: Track view narrows by this factor; 0.675 is the widest factor that holds the 1.0 nm tail-chase target to the kill (0.70 misses, 0.60 fails on seed 3)"
 target_categories,5,,,tuning,invented for Viper: Air and Decoy
 fuze,0,proximity,,tuning,invented for Viper
 arm_time,1,s,,tuning,invented for Viper
 arm_distance,100,m,,tuning,invented for Viper
 trigger_radius,8,m,,tuning,invented for Viper
 delay_gain,0,,,tuning,invented for Viper
-damage_radius,12,m,,tuning,invented for Viper
-damage_at_centre,1,,,tuning,invented for Viper
+damage_radius,24,m,,tuning,invented for Viper: falloff is zero past the 24 m radius so a decoyed burst stays harmless; within 12 m of burst the damage is >= 1.0 (2.5 x 0.8 hardness factor x falloff) against the drone's health 1.0
+damage_at_centre,2.5,,,tuning,invented for Viper: the proximity fuze bursts inside the 8 m trigger radius (delay_gain 0 - immediate); 2.5 x 0.8 (the drone's hardness class 1 factor) x falloff must deal >= 1.0 to health 1.0 at the burst - 1.33 at 8 m
 falloff_shape,1,,,tuning,invented for Viper
 damage_scatter,0,,,tuning,invented for Viper
 hardness_factor_0,1,,,tuning,invented for Viper

@@ -1,0 +1,15 @@
+# W12 acceptance row 3 (high resistance): tail chase, six flares plus a break
+# turn, target at idle. The twin of w12_tail_break_idle_low.scn with
+# decoy_resistance 0.8. The plan's expectation: a miss whose reason is
+# `decoy` (a flare was the strongest contributor when the track was lost) or
+# `fov` (the break turn took the drone out of the view) — several discounted
+# flares plus the geometry still outwork a high-resistance head, but by the
+# loss-cause the sim logs, not by a bare miss.
+seeds 3
+ground flat 600
+date 2026-10-15T18:30Z
+shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 090 from shooter 1.0nm 20000ft hdg 090 450kt side red
+target script straight for 4s at idle ; straight dispense flare ; straight for 0.3s ; straight dispense flare ; straight for 0.3s ; straight dispense flare ; straight for 0.3s ; straight dispense flare ; straight for 0.3s ; straight dispense flare ; straight for 0.3s ; straight dispense flare ; on range<600m turn 7g left for 8s
+shoot test_z_kestrel_high at t=2.0 from shooter at target
+expect miss reason decoy|fov

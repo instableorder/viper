@@ -1,0 +1,15 @@
+# W12 acceptance row 2 (high resistance): tail chase, one flare in afterburner.
+# The twin of w12_tail_flare_ab_low.scn with decoy_resistance 0.8. The
+# afterburner drone (heat 80) dwarfs the flare (peak heat 15) at either
+# resistance: the flare's rise latches the rise gate, its contribution is
+# discounted to 0.2 x 15 = 3, and nothing else is close — the head never
+# leaves the drone and the round kills it, the plan's expectation for this row
+# at either resistance when the target's own signal is large.
+seeds 3
+ground flat 600
+date 2026-10-15T18:30Z
+shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target drone at bearing 090 from shooter 1.0nm 20000ft hdg 090 450kt side red
+target script straight for 4s at ab ; straight for 20s dispense flare
+shoot test_z_kestrel_high at t=2.0 from shooter at target
+expect hit

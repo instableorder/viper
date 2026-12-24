@@ -66,13 +66,19 @@ A script is `;`-separated legs on the target drone:
     for <Ns>                  ... for that long (else until its end condition)
     until bearing <deg>       ... until the threat bears that wide (a munition
     until range <dist>        ... is within that range of the drone)
+    at idle|mil|ab            fly the leg at a fixed throttle (0, 1, 2 of the
+                              drone model); a fixed throttle becomes the hold
+                              when the leg ends, so `straight at idle` sets the
+                              drone's throttle for the legs after it
     dispense flare|chaff      one decoy, once, when the leg starts
 
 A leg without `for`/`until` ends at once: the drone then *holds* — wings
 level, 1 g, the previous throttle — until the next leg or a trigger fires.
 For `straight` the observable result coincides (holding is straight), but
 `turn 3g left` with no duration is skipped immediately, not flown forever —
-give a turn a `for` or an `until`.
+give a turn a `for` or an `until`. Legs without `at` fly at the hold
+throttle — the trim throttle at spawn if no leg named one; `at` is how a
+scenario puts the target at idle or in afterburner (W12).
 
 `on range <dist>` starts the leg when a munition comes within `dist`;
 `until range <dist>` ends it when the threat is within `dist`. They are
