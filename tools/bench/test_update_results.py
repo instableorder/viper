@@ -116,14 +116,11 @@ class UpdateResults(unittest.TestCase):
                      "1/2/3/4/5/6 buildings"):
             self.assertIn(part, line)
         self.assertIn("trees, frozen)", ur.table_line(shadowed(trees=True, freeze=True)))
-        self.assertIn("strength 0.75, lookup mixed, frozen)", ur.table_line(shadowed(lookup="mixed", freeze=True)))
-        # A row from before the field existed was read with the full lookup.
-        self.assertEqual(ur.table_line(shadowed(lookup="full")), line)
         low = {"utc_days_j2000": 9784.1125}
         self.assertIn("at 2026-10-15T14:42", ur.table_line(row(fixed=low)))
         self.assertEqual(ur.table_line(row(fixed={"utc_days_j2000": 9784.270833})), ur.table_line(row()))
         rows = [row(stress=stress), shadowed(), shadowed(freeze=True), shadowed(trees=True), shadowed(size=4096),
-                shadowed(levels=4), shadowed(strength=1.0), shadowed(lookup="two"), row(stress=stress, fixed=low)]
+                shadowed(levels=4), shadowed(strength=1.0), row(stress=stress, fixed=low)]
         out = ur.merge(README, rows)
         self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), len(rows))
 

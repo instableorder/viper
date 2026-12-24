@@ -8,7 +8,6 @@
 #include "context.hpp"
 #include "feature.hpp"
 
-#include <viper/render/stress_shadow.hpp>
 #include <viper/render/terrain_renderer.hpp>
 
 #include <array>
@@ -59,14 +58,11 @@ private:
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     struct Pipes {
         VkPipeline nodes = VK_NULL_HANDLE;
-        // Receiving the sun maps, by stress::SunFilter.
-        std::array<VkPipeline, stress::kSunFilters.size()> nodes_shadowed{};
+        VkPipeline nodes_shadowed = VK_NULL_HANDLE;  // receiving the sun maps
         VkPipeline backdrop = VK_NULL_HANDLE;
         void destroy(Gpu& gpu) {
             gpu.destroy_later(nodes);
-            for (VkPipeline& p : nodes_shadowed) {
-                gpu.destroy_later(p);
-            }
+            gpu.destroy_later(nodes_shadowed);
             gpu.destroy_later(backdrop);
         }
     };

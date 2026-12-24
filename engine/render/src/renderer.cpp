@@ -838,7 +838,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     }
     // The sun maps into the main view's frame set, the first frame each slot
     // uses them: this slot's set is not in use.
-    if (m.stress && m.stress->sun_shadows() && !m.views[0].sun_bound[frame_index_]) {
+    if (m.stress && m.stress->sun_shadows_active() && !m.views[0].sun_bound[frame_index_]) {
         m.stress->sun_maps()->write_frame_set(m.views[0].sets[frame_index_], frame_index_);
         m.views[0].sun_bound[frame_index_] = true;
     }
@@ -960,10 +960,8 @@ void Renderer::add_view_passes(ViewState& v, FeatureMask mask, std::string_view 
     const VkResolveModeFlagBits depth_resolve = gpu_->depth_resolve_mode();
     const std::string pass_name = name == "main" ? "scene" : std::format("scene ({})", name);
     const std::uint32_t slot = frame_index_;
-    std::optional<stress::SunFilter> sun_shadows;
-    if (name == "main" && m.stress && (mask & m.stress->bit()) != 0) {
-        sun_shadows = m.stress->sun_shadows();
-    }
+    const bool sun_shadows = name == "main" && m.stress && (mask & m.stress->bit()) != 0 &&
+                             m.stress->sun_shadows_active();
     graph_->add_pass(
         pass_name, std::move(uses), std::move(buffers),
         [this, &t, set, msaa, velocity, depth_resolve, active = std::move(active), slot,

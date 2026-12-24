@@ -20,10 +20,8 @@
 
 #include <viper/render/graph.hpp>
 #include <viper/render/renderer.hpp>
-#include <viper/render/stress_shadow.hpp>
 
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -53,8 +51,7 @@ struct ViewContext {
     sim::Vec3 ref_eye;          // positions reach the GPU relative to this
     ViewTarget& target;
     std::uint32_t slot;
-    // Set: the frame set has the sun maps, draw with them, read this way.
-    std::optional<stress::SunFilter> sun_shadows;
+    bool sun_shadows = false;  // the frame set has the sun maps: draw with them
 };
 
 // A view's resolved scene target, for features that draw after the scene

@@ -31,7 +31,6 @@
 
 #include <viper/render/stress_content.hpp>
 #include <viper/render/stress_cull.hpp>
-#include <viper/render/stress_shadow.hpp>
 
 #include <array>
 #include <cstdint>
@@ -56,10 +55,8 @@ public:
 
     // The terrain has finished loading: a frozen sun map may be taken now.
     void set_settled(bool settled) noexcept { settled_ = settled; }
-    // Set if this frame's main view receives sun shadows (after extract()): how.
-    [[nodiscard]] std::optional<stress::SunFilter> sun_shadows() const noexcept {
-        return sun_active_ ? std::optional{sun_filter_} : std::nullopt;
-    }
+    // This frame's main view receives sun shadows (after extract()).
+    [[nodiscard]] bool sun_shadows_active() const noexcept { return sun_active_; }
     // Null until shadows were first switched on.
     [[nodiscard]] const StressSunMaps* sun_maps() const noexcept { return sun_maps_.get(); }
 
@@ -75,13 +72,10 @@ public:
 private:
     struct Pipes {
         VkPipeline draw = VK_NULL_HANDLE;
-        // Receiving the sun maps, by stress::SunFilter.
-        std::array<VkPipeline, stress::kSunFilters.size()> draw_shadowed{};
+        VkPipeline draw_shadowed = VK_NULL_HANDLE;
         void destroy(Gpu& gpu) {
             gpu.destroy_later(draw);
-            for (VkPipeline& p : draw_shadowed) {
-                gpu.destroy_later(p);
-            }
+            gpu.destroy_later(draw_shadowed);
         }
     };
     struct Expected {  // what the CPU cull kept for a frame, by slot
@@ -130,7 +124,6 @@ private:
     bool sun_active_ = false;
     bool sun_redraw_ = false;
     bool sun_trees_ = false;
-    stress::SunFilter sun_filter_ = stress::SunFilter::Full;
     bool settled_ = false;
     std::optional<stress::SunMaps> frozen_;
     stress::SunMaps sun_;  // the maps' levels as drawn

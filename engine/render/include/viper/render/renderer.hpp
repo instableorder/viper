@@ -24,7 +24,6 @@
 #include <viper/render/gpu.hpp>
 #include <viper/render/graph.hpp>
 #include <viper/render/math.hpp>
-#include <viper/render/stress_shadow.hpp>
 #include <viper/render/terrain_renderer.hpp>
 #include <viper/sim/console.hpp>
 
@@ -133,8 +132,7 @@ struct RenderSettings {
     // terrain and the scene's own surfaces (stress_shadow.hpp). Off: nothing changes.
     bool stress_shadows = false;
     bool stress_shadow_trees = false;
-    bool stress_shadow_freeze = false;  // draw the maps once, then keep them
-    stress::SunFilter stress_shadow_lookup = stress::SunFilter::Full;
+    bool stress_shadow_freeze = false;     // draw the maps once, then keep them
     double stress_shadow_strength = 0.75;  // on the photo terrain; on objects always 1
     // Texels of a map's side and the number of levels: read when the maps are first made.
     std::uint32_t stress_shadow_size = 2048;
@@ -157,7 +155,6 @@ struct StressShadowStats {
     std::uint32_t size = 0;
     std::uint32_t levels = 0;
     double strength = 0.0;
-    stress::SunFilter lookup = stress::SunFilter::Full;
     double sun_elevation_deg = 0.0;
     bool d32 = false;  // D32 where the GPU cannot filter D16
     // Casters drawn per level, from a frame or two ago (or from when the maps froze).

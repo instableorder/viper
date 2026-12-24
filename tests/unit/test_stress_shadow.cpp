@@ -326,56 +326,6 @@ VIPER_TEST("sun lookup picks levels by place and pixel and follows the long axis
     CHECK(std::abs(grazing.spread - 7.5F) < 0.01F);
 }
 
-VIPER_TEST("sun filters have names that parse back") {
-    for (const SunFilter f : kSunFilters) {
-        CHECK(parse_sun_filter(sun_filter_name(f)) == f);
-    }
-    CHECK(!parse_sun_filter("fast"));
-}
-
-VIPER_TEST("cheaper sun filters read less and cover the same length") {
-    SunMapsInput in = input(45.0);
-    in.height_agl = 0.0;
-    in.eye = {0.0, 0.0, 0.0};
-    const SunReceiver r = make_sun_receiver(make_sun_maps(in), identity_frame(), {}, 1.0F);
-    struct Reads {
-        int count = 0;
-        float lo = 1.0F;
-        float hi = 0.0F;
-    };
-    const auto reads = [&r](SunFilter f, float x, float length) {
-        Reads out;
-        const SunFetch fetch = [&out](int /*level*/, float2 uv, float /*ref*/) {
-            ++out.count;
-            out.lo = std::min(out.lo, uv.y);
-            out.hi = std::max(out.hi, uv.y);
-            return 1.0F;
-        };
-        const float3 up{0.0F, 0.0F, 1.0F};
-        CHECK(sun_visibility(r, {x, 0.0F, 0.0F}, {0.01F, 0.0F, 0.0F}, {0.0F, length, 0.0F}, up, up,
-                             fetch, f) == 1.0F);
-        return out;
-    };
-    // Near, inside level 0: two fetches do for Two and Mixed.
-    CHECK(reads(SunFilter::Full, 10.0F, 0.02F).count == 4);
-    CHECK(reads(SunFilter::Narrow, 10.0F, 0.02F).count == 4);
-    CHECK(reads(SunFilter::Two, 10.0F, 0.02F).count == 2);
-    CHECK(reads(SunFilter::Mixed, 10.0F, 0.02F).count == 2);
-    // At 85 % of level 0's reach only the wide bands mix in level 1.
-    CHECK(reads(SunFilter::Full, 190.0F, 0.02F).count == 8);
-    CHECK(reads(SunFilter::Narrow, 190.0F, 0.02F).count == 4);
-    CHECK(reads(SunFilter::Two, 190.0F, 0.02F).count == 4);
-    CHECK(reads(SunFilter::Mixed, 190.0F, 0.02F).count == 2);
-    // A pixel 0.88 m long: 0.22 m between four fetches, more than 0.75 texels of level 0.
-    CHECK(reads(SunFilter::Mixed, 10.0F, 0.88F).count == 4);
-    const Reads four = reads(SunFilter::Narrow, 10.0F, 0.88F);
-    const Reads two = reads(SunFilter::Two, 10.0F, 0.88F);
-    // Each fetch stands for its share of the length: 4 x 0.22 m and 2 x 0.44 m.
-    const float width = r.level[0].w;
-    CHECK(std::abs((four.hi - four.lo) * width - 0.66F) < 0.05F);
-    CHECK(std::abs((two.hi - two.lo) * width - 0.44F) < 0.05F);
-}
-
 VIPER_TEST("sun receiver maps positions as the casters are drawn") {
     // A frame turned and moved away from ECEF's axes, and an eye off its origin.
     const SceneFrame frame = make_frame({36.15, -115.15, 600.0});

@@ -110,10 +110,7 @@ lookup): up to six depth levels of 512 m to 16 km around the eye, snapped to the
 The terrain and the scene's surfaces receive them through variants of their fragment shaders
 (`sun_visibility.glsl`: four comparison fetches along the pixel's long axis), used in the main view
 only while there is a map to read; the default shaders are unchanged. Trees receive nothing: they are
-drawn with the default shader. Three cheaper lookups are builds of their own to compare in flight
-(`--stress-shadow-lookup`, `stress::SunFilter`): `narrow` mixes two levels over a tenth of a level
-instead of a quarter, `two` takes two fetches a level, `mixed` has the narrow bands and takes four
-fetches only where a pixel is long in the map (far off, at a flat angle).
+drawn with the default shader.
 
 The cloud layer (`clouds_pass`, PR 2 of the visual-fidelity slice, DR-56) is the first client of
 the post-resolve hook. In a view with several cameras (the headset) each eye's rays start at
