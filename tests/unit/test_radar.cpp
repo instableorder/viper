@@ -364,7 +364,7 @@ public:
 
 private:
     sim::Vec3 origin_ =
-        sim::geo::to_ecef({sim::radians(kLat * kDeg), sim::radians(kLon* kDeg), sim::metres(0.0)});
+        sim::geo::to_ecef({sim::radians(kLat * kDeg), sim::radians(kLon * kDeg), sim::metres(0.0)});
 };
 
 }  // namespace
@@ -771,9 +771,9 @@ VIPER_TEST("tracks: only scoring, ACMI, sensors and tests read Track::truth") {
     // The honesty rule of track.hpp: avionics, HUD, AI and missiles use the
     // estimates. A new reader of .truth must be added here on purpose.
     const std::filesystem::path root{VIPER_SOURCE_DIR};
-    const std::vector<std::string> allowed{"engine/sim/include/viper/sim/track.hpp",
-                                           "engine/sim/src/track.cpp",
-                                           "game/avionics/src/radar.cpp"};
+    const std::vector<std::string> allowed{
+        "engine/sim/include/viper/sim/track.hpp", "engine/sim/src/track.cpp",
+        "game/avionics/src/radar.cpp", "game/sites/src/sites.cpp"};
     try {
         for (const char* top : {"engine", "game", "apps"}) {
             for (const auto& entry : std::filesystem::recursive_directory_iterator(root / top)) {

@@ -179,6 +179,7 @@ step_lint() {
     py "data licences" tools/ci/check_data_licenses.py data
     py "flight-model provenance" tools/ci/check_fm_provenance.py data/fm
     py "world data provenance" tools/ci/check_fm_provenance.py data/world
+    py "sites data provenance" tools/ci/check_fm_provenance.py data/sites
     py "engine tables match the cycle model" tools/fm_engine/make_tables.py data/fm --check
     py "Mach tables match the digitized curves" tools/fm_tables/mach_tables.py data/fm --check
     py "store drag tables match the method" tools/fm_stores/store_drag.py data/fm --check
