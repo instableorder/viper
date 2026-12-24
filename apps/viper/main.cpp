@@ -102,6 +102,12 @@
 //     --stress-shadow-freeze  draw the shadow maps once, then keep them
 //     --stress-shadow-strength F  how dark on the photo terrain, 0..1 (default 0.75; on
 //                          objects always 1)
+//     --stress-shadow-far-texels T  beyond about 3.6 km only buildings whose shadow is at
+//                          least T map texels (8 m each) long cast one, 1..8 (default 1;
+//                          more is cheaper, but distant suburbs get brighter; console:
+//                          render stress-shadow-far-texels)
+//     --no-stress-shadow-view-cull  beyond about 1.8 km draw the shadows of low buildings
+//                          behind you too (to compare; console: render stress-shadow-view-cull)
 //     --stress-shadow-size N  texels of a map's side: 1024, 2048 (default) or 4096
 //     --stress-shadow-levels N  map levels, 1..6 (default 6: out to about 7 km)
 //   Clouds (visual-fidelity slice):
@@ -320,6 +326,8 @@ struct Options {
     bool stress_shadow_trees = false;
     bool stress_shadow_freeze = false;
     double stress_shadow_strength = 0.75;
+    double stress_shadow_far_texels = 1.0;
+    bool stress_shadow_view_cull = true;
     std::uint32_t stress_shadow_size = 2048;
     std::uint32_t stress_shadow_levels = 6;
     // Clouds.
@@ -480,6 +488,11 @@ std::optional<Options> parse_args(int argc, char** argv) {
         } else if (a == "--stress-shadow-strength") {
             ok = parse_number(value(), o.stress_shadow_strength) &&
                  o.stress_shadow_strength >= 0.0 && o.stress_shadow_strength <= 1.0;
+        } else if (a == "--no-stress-shadow-view-cull") {
+            o.stress_shadow_view_cull = false;
+        } else if (a == "--stress-shadow-far-texels") {
+            ok = parse_number(value(), o.stress_shadow_far_texels) &&
+                 o.stress_shadow_far_texels >= 1.0 && o.stress_shadow_far_texels <= 8.0;
         } else if (a == "--stress-shadow-size") {
             ok = parse_number(value(), o.stress_shadow_size) &&
                  (o.stress_shadow_size == 1024 || o.stress_shadow_size == 2048 ||
@@ -1332,6 +1345,8 @@ int main(int argc, char** argv) {
     settings.stress_shadow_trees = o.stress_shadow_trees;
     settings.stress_shadow_freeze = o.stress_shadow_freeze;
     settings.stress_shadow_strength = o.stress_shadow_strength;
+    settings.stress_shadow_view_cull = o.stress_shadow_view_cull;
+    settings.stress_shadow_far_texels = o.stress_shadow_far_texels;
     settings.stress_shadow_size = o.stress_shadow_size;
     settings.stress_shadow_levels = o.stress_shadow_levels;
     settings.clouds_march_scale = o.clouds_scale;
@@ -1360,8 +1375,10 @@ int main(int argc, char** argv) {
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
         "mie, hud, displays (cockpit display brightness), fov, scale, cloud-coverage and "
-        "cloud-scale (with --clouds), stress-min-pixels, stress-shadow-strength and "
-        "stress-shadows|stress-shadow-trees|stress-shadow-freeze on|off (with --stress), "
+        "cloud-scale (with --clouds), stress-min-pixels, stress-shadow-strength, "
+        "stress-shadow-far-texels and "
+        "stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
+        "stress-shadow-view-cull on|off (with --stress), "
         "terrain-lod-pixels, "
         "terrain-mesh-pixels, terrain-mesh fixed|adaptive|fine, msaa, view (no value: "
         "show all); render passes: the frame's "
@@ -1372,7 +1389,7 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 14> knobs{
+            const std::array<Knob, 15> knobs{
                 {{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                  {"ev", &settings.exposure_compensation, -6.0, 6.0},
                  {"relief", &settings.relief, 0.0, 1.0},
@@ -1386,15 +1403,17 @@ int main(int argc, char** argv) {
                  {"terrain-lod-pixels", &settings.terrain_lod_pixels, 1.0, 16.0},
                  {"stress-min-pixels", &settings.stress_min_pixels, 0.0, 50.0},
                  {"stress-shadow-strength", &settings.stress_shadow_strength, 0.0, 1.0},
+                 {"stress-shadow-far-texels", &settings.stress_shadow_far_texels, 1.0, 8.0},
                  {"terrain-mesh-pixels", &settings.terrain_mesh_pixels, 0.25, 8.0}}};
             struct Switch {
                 std::string_view name;
                 bool* value;
             };
-            const std::array<Switch, 3> switches{
+            const std::array<Switch, 4> switches{
                 {{"stress-shadows", &settings.stress_shadows},
                  {"stress-shadow-trees", &settings.stress_shadow_trees},
-                 {"stress-shadow-freeze", &settings.stress_shadow_freeze}}};
+                 {"stress-shadow-freeze", &settings.stress_shadow_freeze},
+                 {"stress-shadow-view-cull", &settings.stress_shadow_view_cull}}};
             if (args.empty()) {
                 for (const Knob& k : knobs) {
                     out.push_back(std::format("{} {}", k.name, *k.value));
@@ -1459,8 +1478,10 @@ int main(int argc, char** argv) {
             }
             out.emplace_back(
                 "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels|"
-                "stress-min-pixels|stress-shadow-strength|terrain-mesh-pixels VALUE, "
-                "render stress-shadows|stress-shadow-trees|stress-shadow-freeze on|off, "
+                "stress-min-pixels|stress-shadow-strength|stress-shadow-far-texels|"
+                "terrain-mesh-pixels VALUE, "
+                "render stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
+                "stress-shadow-view-cull on|off, "
                 "render terrain-mesh fixed|adaptive|fine, "
                 "render msaa 1|2|4|8, "
                 "render view final|depth|velocity|luminance|photos, render passes, "

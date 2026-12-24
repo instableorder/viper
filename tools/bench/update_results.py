@@ -54,6 +54,10 @@ def table_line(row: dict) -> str:
         shadows = stress.get("shadows")
         if shadows:
             knobs = [f"{shadows['size']}", f"{shadows['levels']} levels", f"strength {shadows['strength']:g}"]
+            # Only when not the default, so earlier lines keep matching.
+            far = shadows.get("far_texels", 1)
+            knobs += [f"far casters {far:g} texels"] if far != 1 else []
+            knobs += ["view cull"] if shadows.get("view_cull") else []
             knobs += ["trees"] if shadows["trees"] else []
             knobs += ["frozen"] if shadows["freeze"] else []
             mode += f", shadows ({', '.join(knobs)})"

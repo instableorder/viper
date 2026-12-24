@@ -85,7 +85,9 @@ private:
     };
 
     void read_back(std::uint32_t slot);
-    void extract_shadows(const Scene& scene, std::span<const CullView> cull, std::size_t eyes);
+    // `eyes` are the main view's, `view` their cull.
+    void extract_shadows(const Scene& scene, std::span<const CullView> eyes,
+                         const stress::CullParams& view);
     void read_back_shadows(std::uint32_t slot);
 
     RenderContext& ctx_;
@@ -124,6 +126,7 @@ private:
     bool sun_active_ = false;
     bool sun_redraw_ = false;
     bool sun_trees_ = false;
+    std::optional<stress::CullParams> sun_view_;  // set: low far casters only near this view
     bool settled_ = false;
     std::optional<stress::SunMaps> frozen_;
     stress::SunMaps sun_;  // the maps' levels as drawn

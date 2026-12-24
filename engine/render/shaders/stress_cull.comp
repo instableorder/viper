@@ -50,10 +50,14 @@ void main() {
     float r = s.sphere.w;
 
 #ifdef SUN_CASTERS
-    // What casts into a sun map does not depend on where the eye is (casts() in
-    // stress_shadow.cpp).
+    // casts() in stress_shadow.cpp.
     if (instanced ? cull.limits.y == 0.0 : s.height < cull.limits.x) {
         return;
+    }
+    for (int k = 0; k < 4; ++k) {
+        if (dot(cull.box[k].xyz, c) + cull.box[k].w < -r) {
+            return;
+        }
     }
 #else
     vec3 d = c - cull.eye.xyz;
@@ -66,7 +70,11 @@ void main() {
         return;
     }
 #endif
+#ifdef SUN_CASTERS
+    bool seen = cull.eyes == 0 || s.height >= cull.limits.z;
+#else
     bool seen = false;
+#endif
     for (int e = 0; e < cull.eyes && !seen; ++e) {
         bool inside = true;
         for (int k = 0; k < VIPER_STRESS_PLANES; ++k) {

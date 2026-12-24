@@ -132,8 +132,12 @@ struct RenderSettings {
     // terrain and the scene's own surfaces (stress_shadow.hpp). Off: nothing changes.
     bool stress_shadows = false;
     bool stress_shadow_trees = false;
-    bool stress_shadow_freeze = false;     // draw the maps once, then keep them
-    double stress_shadow_strength = 0.75;  // on the photo terrain; on objects always 1
+    bool stress_shadow_freeze = false;  // draw the maps once, then keep them
+    // Low buildings far off cast only near the main view (stress::kSunViewLevel); kept
+    // (frozen) maps are always drawn all around.
+    bool stress_shadow_view_cull = true;
+    double stress_shadow_strength = 0.75;   // on the photo terrain; on objects always 1
+    double stress_shadow_far_texels = 1.0;  // stress::SunMapsInput::far_texels
     // Texels of a map's side and the number of levels: read when the maps are first made.
     std::uint32_t stress_shadow_size = 2048;
     std::uint32_t stress_shadow_levels = 6;
@@ -155,6 +159,8 @@ struct StressShadowStats {
     std::uint32_t size = 0;
     std::uint32_t levels = 0;
     double strength = 0.0;
+    double far_texels = 0.0;
+    bool view_cull = false;
     double sun_elevation_deg = 0.0;
     bool d32 = false;  // D32 where the GPU cannot filter D16
     // Casters drawn per level, from a frame or two ago (or from when the maps froze).
