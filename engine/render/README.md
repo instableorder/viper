@@ -197,10 +197,12 @@ atmosphere shaders are km.
   nine ellipsoid points) in a slot table. Nodes are drawn by an implicit
   grid with skirts, one instanced draw per grid density, the finest first
   (`terrain.vert`): no vertex buffer, the vertex shader places each post from
-  the frame and the heights. A node takes the coarsest grid (16, 32 or 64
+  the frame and the heights. A node takes the coarsest grid (16, 32, 64 or 128
   cells) whose vertical error, computed by the worker that builds it, is at
   most `terrain-mesh-pixels` (default 1) at its nearest point, so flat ground
-  costs few triangles; `--terrain-mesh fixed` draws every node with 64 cells.
+  costs few triangles. The 128 grid goes to the nearest nodes only, as long
+  as a view stays within 1.5 times the triangles of `--terrain-mesh fixed`,
+  which draws every node with 64 cells.
   Level of detail is by distance from the middle
   of the main view's eyes: level z is drawn out to `range(z)`, half as far
   for each finer level (about `lod_pixels` pixels per mesh cell, at least

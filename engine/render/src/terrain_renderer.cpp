@@ -1583,6 +1583,9 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
                 errors, terrain_lod::allowed_error(mesh_pixels_, nearest, pixels_per_tangent));
         }
         densities_.push_back(static_cast<std::uint8_t>(density));
+    }
+    terrain_lod::apply_budget(densities_);  // near to far, as draw_list_
+    for (const std::uint8_t density : densities_) {
         ++density_count_[density];
     }
 
@@ -1596,7 +1599,7 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
     for (std::size_t density = terrain_lod::kDensityCount; density-- > 0;) {
         stats_.drawn_by_density[density] = density_count_[density];
         stats_.triangles +=
-            std::uint64_t{index_ranges_[density].count / 3} * density_count_[density];
+            std::uint64_t{terrain_lod::triangles(density)} * density_count_[density];
         for (std::size_t at = 0; at < draw_list_.size(); ++at) {
             if (densities_[at] != density) {
                 continue;
@@ -1955,7 +1958,7 @@ void TerrainRenderer::draw(PassContext& ctx, VkPipelineLayout layout,
                          first_instance);
         first_instance += n;
         ++ctx.draws;
-        ctx.triangles += std::uint64_t{index_ranges_[d].count / 3} * n;
+        ctx.triangles += std::uint64_t{terrain_lod::triangles(d)} * n;
     }
 }
 

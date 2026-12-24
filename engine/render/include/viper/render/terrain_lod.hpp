@@ -19,7 +19,8 @@
 // the coarsest whose vertical error stays under a few pixels. Where a node
 // morphs it keeps its posts and blends their heights to the parent's, so two
 // surfaces along a shared edge are apart by at most their two errors; the
-// skirts cover that.
+// skirts cover that. Over rough ground the finest grid would multiply the
+// triangles, so only the nearest nodes get it, within a budget.
 //
 // The node frame: a node's ellipsoid surface as a biquadratic patch
 // through nine points, evaluated on the GPU. Its error is under 1 m for a
@@ -48,15 +49,28 @@ inline constexpr double kMorphBand = 0.3;  // share of a level's ring used for t
 inline constexpr int kSamples = 4 * kGrid;  // height sample intervals per node side
 
 // Mesh densities (cells per node side), coarsest first.
-inline constexpr std::array<int, 3> kDensities{16, 32, 64};
+inline constexpr std::array<int, 4> kDensities{16, 32, 64, 128};
 inline constexpr std::size_t kDensityCount = kDensities.size();
 inline constexpr std::size_t kFixedDensity = 2;  // every node's grid with a fixed mesh: kGrid
 static_assert(kDensities[kFixedDensity] == kGrid);
 // The grid the vertices are numbered on, the finest: its (kMeshGrid + 1)^2
 // posts row by row, then four skirts of kMeshGrid + 1 (north, south, west,
-// east). A coarser density uses every 2nd or 4th of them.
+// east). A coarser density uses every 2nd, 4th or 8th of them.
 inline constexpr int kMeshGrid = kDensities.back();
 inline constexpr int kMeshPosts = kMeshGrid + 1;
+static_assert(kMeshPosts * kMeshPosts + 4 * kMeshPosts <= 0x10000);  // 16-bit indices
+
+// Triangles of one node at a density, skirts included.
+[[nodiscard]] constexpr std::uint32_t triangles(std::size_t density) noexcept {
+    const auto n = static_cast<std::uint32_t>(kDensities[density]);
+    return 2 * n * n + 8 * n;
+}
+
+// What a view's nodes may draw, in times the fixed mesh's triangles.
+inline constexpr double kTriangleBudget = 1.5;
+// Keeps the finest grid on as many nodes as the budget allows, in the order
+// given (near to far); the others take the next coarser one.
+void apply_budget(std::span<std::uint8_t> densities);
 
 struct IndexRange {
     std::uint32_t first = 0;

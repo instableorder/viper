@@ -139,7 +139,7 @@ struct TerrainPush {
 // each (north, south, west, east). The height texture holds 256 sample
 // intervals and a border of one: 259 x 259 texels, texel i + 1 at sample
 // coordinate i (0..256).
-#define VIPER_TERRAIN_MESH_GRID 64
+#define VIPER_TERRAIN_MESH_GRID 128
 #define VIPER_TERRAIN_HEIGHT_SIZE 259
 
 // Terrain shadow cache: per node 128 x 128 horizon elevation angles, stored

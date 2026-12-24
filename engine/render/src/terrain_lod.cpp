@@ -49,6 +49,27 @@ constexpr double kEarthRadius = 6.371e6;
 
 }  // namespace
 
+void apply_budget(std::span<std::uint8_t> densities) {
+    constexpr std::size_t kFinest = kDensityCount - 1;
+    std::uint64_t total = 0;
+    for (const std::uint8_t d : densities) {
+        total += triangles(std::min<std::size_t>(d, kFinest - 1));
+    }
+    const double budget = kTriangleBudget * static_cast<double>(triangles(kFixedDensity)) *
+                          static_cast<double>(densities.size());
+    constexpr std::uint32_t kExtra = triangles(kFinest) - triangles(kFinest - 1);
+    for (std::uint8_t& d : densities) {
+        if (d != kFinest) {
+            continue;
+        }
+        if (static_cast<double>(total + kExtra) <= budget) {
+            total += kExtra;
+        } else {
+            d = static_cast<std::uint8_t>(kFinest - 1);
+        }
+    }
+}
+
 GridMesh grid_mesh() {
     GridMesh mesh;
     std::vector<std::uint16_t>& idx = mesh.indices;

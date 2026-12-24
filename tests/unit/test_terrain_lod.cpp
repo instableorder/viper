@@ -112,13 +112,14 @@ VIPER_TEST("terrain lod: grid errors of a plane, a ridge and a diagonal") {
         CHECK(e < 1e-4F);
     }
     // A ridge along sample column 4, 30 m high and one sample wide: on a post
-    // of the 64 grid only.
+    // of the two finest grids only.
     const lod::GridErrors ridge =
         lod::node_errors(samples([](int x, int) { return x == 4 ? 30.0 : 0.0; }), 0.0).own;
     CHECK(ridge[0] == 30.0F);
     CHECK(ridge[1] == 30.0F);
     // On the 64 grid the sides of the ridge's triangles are 4 samples wide.
     CHECK(std::abs(ridge[2] - 22.5F) < 1e-4F);
+    CHECK(std::abs(ridge[3] - 15.0F) < 1e-4F);
     // A crease along the cells' split is kept, one across it is not.
     const auto crease = [](int sign) {
         return lod::node_errors(samples([sign](int x, int y) {
@@ -178,7 +179,7 @@ VIPER_TEST("terrain lod: every grid covers the tile once, one way round") {
         const lod::IndexRange r = mesh.ranges[d];
         const int cells = lod::kDensities[d];
         CHECK(r.first == next);
-        CHECK(r.count == static_cast<std::uint32_t>(6 * (cells * cells + 4 * cells)));
+        CHECK(r.count == 3 * lod::triangles(d));
         next += r.count;
         std::map<std::pair<int, int>, int> edges;  // directed edges of the surface
         long long area = 0;                        // twice, in mesh posts
@@ -218,6 +219,32 @@ VIPER_TEST("terrain lod: every grid covers the tile once, one way round") {
         CHECK(border == 4 * cells);
     }
     CHECK(next == mesh.indices.size());
+}
+
+VIPER_TEST("terrain lod: the finest grid goes to the nearest nodes within the budget") {
+    constexpr auto kFinest = static_cast<std::uint8_t>(lod::kDensityCount - 1);
+    const auto total = [](const std::vector<std::uint8_t>& d) {
+        double n = 0.0;
+        for (const std::uint8_t i : d) {
+            n += lod::triangles(i);
+        }
+        return n;
+    };
+    const double fixed = 100.0 * lod::triangles(lod::kFixedDensity);
+    std::vector<std::uint8_t> rough_ground(100, kFinest);
+    lod::apply_budget(rough_ground);
+    const auto first_coarser = std::find(rough_ground.begin(), rough_ground.end(), kFinest - 1);
+    CHECK(first_coarser != rough_ground.begin());
+    CHECK(std::all_of(first_coarser, rough_ground.end(),
+                      [](std::uint8_t d) { return d == kFinest - 1; }));
+    CHECK(total(rough_ground) <= lod::kTriangleBudget * fixed);
+    CHECK(total(rough_ground) > (lod::kTriangleBudget - 0.05) * fixed);
+    // Within the budget nothing changes.
+    std::vector<std::uint8_t> flat(100, 0);
+    flat.back() = kFinest;
+    lod::apply_budget(flat);
+    CHECK(flat.back() == kFinest);
+    CHECK(flat.front() == 0);
 }
 
 VIPER_TEST("terrain lod: shared edges stay within the two errors") {
