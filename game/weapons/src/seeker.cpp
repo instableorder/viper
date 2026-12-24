@@ -328,6 +328,51 @@ sim::Vec3 clamp_gimbal(const sim::Vec3& axis, const sim::Vec3& body, double gimb
     return body * core::dm::cos(gimbal) + perp * core::dm::sin(gimbal);
 }
 
+// The IR head's half-angle once it holds a track.
+double track_fov(const Seeker& seeker) noexcept {
+    return seeker.field_of_view * seeker.track_fov_factor;
+}
+
+// The turn carrying unit `from` onto unit `to` in `dt`, as a rate vector.
+sim::Vec3 rotation_rate(const sim::Vec3& from, const sim::Vec3& to, double dt) noexcept {
+    double c = sim::dot(from, to);
+    c = c < -1.0 ? -1.0 : (c > 1.0 ? 1.0 : c);
+    const double angle = core::dm::acos(c);
+    if (angle > kMinLos) {
+        const sim::Vec3 n = sim::cross(from, to);
+        const double nn = sim::norm(n);
+        if (nn > kMinLos) {
+            return n * (angle / (dt * nn));
+        }
+    }
+    return {};
+}
+
+// W12 rejection: does a decoy seen at `dir` with `signal` trip a gate against
+// its own previous Track update? `risen` receives the latched rise result.
+bool decoy_rejected(const Seeker& seeker, const MunitionSeeker& sk, sim::SimId id,
+                    const sim::Vec3& dir, double signal, sim::Tick now, bool& risen) noexcept {
+    const auto at = std::find(sk.decoys.id.begin(), sk.decoys.id.end(), id);
+    if (at == sk.decoys.id.end() || now <= sk.prev_tick) {
+        return false;
+    }
+    const auto i = static_cast<std::size_t>(at - sk.decoys.id.begin());
+    const double elapsed = static_cast<double>(now - sk.prev_tick) * sim::kTickSeconds;
+    risen =
+        sk.decoys.risen[i] || (seeker.rise_gate > 0.0 &&
+                               signal > sk.decoys.signal[i] * (1.0 + seeker.rise_gate * elapsed));
+    const bool separated = seeker.separation_gate > 0.0 &&
+                           sim::norm(rotation_rate(sk.decoys.los[i], dir, elapsed) - sk.los_rate) >
+                               seeker.separation_gate;
+    return risen || separated;
+}
+
+void clear_history(MunitionSeeker& sk) noexcept {
+    sk.decoys = {};
+    sk.prev_tick = 0;
+    sk.decoy_contributor = {};
+}
+
 // The terminal Off: Off for good, the cause recorded, the timer contract
 // honoured (the Off entry starts guidance's ballistic clock — the W09 C1
 // resolution: the seeker owns its state, guidance's existing
@@ -342,6 +387,7 @@ void lose(MunitionSeeker& sk, std::uint8_t cause, sim::Tick now) noexcept {
     sk.loss_cause = cause;
     sk.state_since_tick = static_cast<std::uint32_t>(now);
     sk.target = sim::SimId{};
+    clear_history(sk);
 }
 
 // The Memory entry (plan step 6, W10b P3): a lost Track is not gone for good
@@ -355,6 +401,7 @@ void enter_memory(MunitionSeeker& sk, std::uint8_t cause, sim::Tick now) noexcep
     sk.state = seeker_state::kMemory;
     sk.loss_cause = cause;
     sk.state_since_tick = static_cast<std::uint32_t>(now);
+    clear_history(sk);
 }
 
 // The active radar seeker's way out of a lost track (W13 "Otherwise back to
@@ -371,6 +418,7 @@ void resume_search(MunitionSeeker& sk, std::uint8_t cause, sim::Tick now) noexce
     sk.target = sim::SimId{};
     sk.dwell_target = {};
     sk.dwell_since_tick = 0;
+    clear_history(sk);
 }
 
 // The Search update with nothing lockable in view: the head rides the body
@@ -429,17 +477,7 @@ void write_track(const WeaponDefinition& def, MunitionBody& b, MunitionSeeker& s
     if (body_norm > kMinLos) {
         axis = clamp_gimbal(axis, body, def.seeker.gimbal_limit);
     }
-    double ac = sim::dot(head, axis);
-    ac = ac < -1.0 ? -1.0 : (ac > 1.0 ? 1.0 : ac);
-    const double angle = core::dm::acos(ac);
-    sim::Vec3 raw_rate{};
-    if (angle > kMinLos) {
-        const sim::Vec3 n = sim::cross(head, axis);
-        const double nn = sim::norm(n);
-        if (nn > kMinLos) {
-            raw_rate = n * (angle / (dt * nn));
-        }
-    }
+    const sim::Vec3 raw_rate = rotation_rate(head, axis, dt);
     const sim::Vec3 prev = sk.los_rate;  // the filter state: the written value
     sk.axis = axis;
     sk.los = axis;
@@ -582,10 +620,11 @@ bool update_memory(const sim::World& world, const world::Environment& env, sim::
         // The radar seeker re-acquires on its own detectability (W13), not the
         // IR signal.
         const Evaluation ev =
-            radar ? evaluate_radar(*held, sensor, head, body, def.seeker.field_of_view, def.seeker,
-                                   env, /*want_cause=*/false)
-                  : evaluate_candidate(*held, sensor, head, def.seeker.field_of_view, def.seeker.ir,
-                                       env, /*want_cause=*/false);
+            radar
+                ? evaluate_radar(*held, sensor, head, body, def.seeker.field_of_view, def.seeker,
+                                 env, /*want_cause=*/false)
+                : evaluate_candidate(*held, sensor, head, track_fov(def.seeker), def.seeker.ir, env,
+                                     /*want_cause=*/false);
         if (ev.result == gate::kOk) {
             sk.state = seeker_state::kTrack;
             sk.state_since_tick = static_cast<std::uint32_t>(now);
@@ -841,6 +880,7 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
         sk.target = sim::SimId{};
         sk.dwell_target = {};  // leaving Search ends the dwell
         sk.dwell_since_tick = 0;
+        clear_history(sk);
         return;
     }
     const world::Kinematics sensor = sensor_kinematics(b);
@@ -862,6 +902,7 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     if (sk.state == seeker_state::kTrack && !sk.target.valid()) {
         sk.state = seeker_state::kSearch;
         sk.state_since_tick = static_cast<std::uint32_t>(now);
+        clear_history(sk);
     }
 
     // The head's current direction. In Search the head rides the body axis
@@ -909,7 +950,6 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     }
 
     const std::uint8_t mask = def.seeker.target_categories;
-    const double fov = def.seeker.field_of_view;
     const double sensitivity = def.seeker.ir.sensitivity;
     const sim::Entity launcher = b.launcher.valid() ? ecs.find(b.launcher) : sim::Entity{};
 
@@ -939,6 +979,7 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     // order, strict >); Track aims at the signal-weighted centroid of all of
     // them, in the same fixed order, so both are deterministic.
     const bool tracking = sk.state == seeker_state::kTrack;
+    const double fov = tracking ? track_fov(def.seeker) : def.seeker.field_of_view;
     bool found = false;
     double best_signal = 0.0;
     double best_threshold = sensitivity;
@@ -946,6 +987,8 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     sim::Vec3 best_dir{};
     sim::Vec3 weighted{};  // sum of signal_i * dir_i
     double total = 0.0;    // sum of signal_i: the scale of `weighted`
+    DecoyHistory seen{};
+    std::size_t seen_count = 0;
     for (std::size_t i = 0; i < candidates.size(); ++i) {
         const Candidate& c = candidates[i];
         if (!is_candidate(c, e, launcher, mask)) {
@@ -956,11 +999,25 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
         if (ev.result != gate::kOk) {
             continue;
         }
-        weighted = weighted + ev.dir * ev.signal;
-        total += ev.signal;
-        if (!found || ev.signal > best_signal) {
+        double contribution = ev.signal;
+        if (c.sig.category == world::category::kDecoy) {
+            bool risen = false;
+            if (decoy_rejected(def.seeker, sk, c.id, ev.dir, ev.signal, now, risen)) {
+                contribution *= 1.0 - def.seeker.decoy_resistance;
+            }
+            if (seen_count < DecoyHistory::kSlots) {
+                seen.id[seen_count] = c.id;
+                seen.signal[seen_count] = ev.signal;
+                seen.los[seen_count] = ev.dir;
+                seen.risen[seen_count] = risen;
+                ++seen_count;
+            }
+        }
+        weighted = weighted + ev.dir * contribution;
+        total += contribution;
+        if (!found || contribution > best_signal) {
             found = true;
-            best_signal = ev.signal;
+            best_signal = contribution;
             best_threshold = ev.threshold;
             best = i;
             best_dir = ev.dir;
@@ -984,8 +1041,9 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
         // sun's pull can drag the head off a target, so a loss
         // that would read kFov reads kSun when the sun is inside the head's
         // sun cone and at least as strong as the target was (the held
-        // sk.signal) — the sun dominated the centroid. Precedence: kMasked
-        // keeps its cause and kSun outranks only kFov, which it explains.
+        // sk.signal) — the sun dominated the centroid. Precedence among the
+        // held target's causes: kMasked keeps its cause and kSun outranks only
+        // kFov, which it explains.
         // That is the gate order (terrain, FOV, signal), so a target both out
         // of view and cold reads kFov, hence kSun: kSignal keeps its cause
         // only for a target still in view. The sun counts only when visible
@@ -1006,6 +1064,10 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
             }  // co-located or not lockable: kSignal (kOk only for a target the
                // candidate filters dropped: also kSignal)
             break;
+        }
+        // W12: a decoy that held the head outranks the held target's cause.
+        if (sk.decoy_contributor.valid()) {
+            cause = loss_cause::kDecoy;
         }
         // Plan step 6 (W10b P3): the lost Track is not gone for good — it
         // enters Memory: the head coasts on the last track for memory_time,
@@ -1065,6 +1127,9 @@ void step_one(const sim::World& world, const world::Environment& env, sim::Entit
     // in the Search->Track update) and write the track. A passive IR seeker
     // does not range: range 0, closing -1 (unknown).
     write_track(def, b, sk, head, want, body, body_norm, dt, 0.0, -1.0, signal, threshold);
+    sk.decoys = seen;
+    sk.prev_tick = static_cast<std::uint32_t>(now);
+    sk.decoy_contributor = tc.sig.category == world::category::kDecoy ? tc.id : sim::SimId{};
 }
 
 }  // namespace

@@ -1,0 +1,8 @@
+# cd0_on.csv: zero-lift drag, motor burning of test_z_kestrel_low. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+mach,value,unit,page,status,basis
+0,0.3,,,tuning,invented for Viper
+0.9,0.35,,,tuning,invented for Viper
+1.2,0.5,,,tuning,invented for Viper
+2,0.45,,,tuning,invented for Viper
+4,0.35,,,tuning,invented for Viper

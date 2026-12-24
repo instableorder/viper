@@ -116,7 +116,7 @@ struct ReasonInput {
 //                 even when the g count saturated (item 4 skips it).
 //  9. unfinished  a round still flying when the tick cap hit.
 //
-// A reason the derivation does not produce (notch, decoy, support_lost, ...)
+// A reason the derivation does not produce (notch, support_lost, ...)
 // is never invented: the runner's expect check names the gap (the "cannot
 // derive" note) and evaluates against what was derived.
 inline std::string derive_reason(const ReasonInput& in) {
@@ -132,7 +132,7 @@ inline std::string derive_reason(const ReasonInput& in) {
     switch (in.end_reason) {
         case weapons::end_reason::kLostTarget:
             // W08 P4: the lost-target end, refined by the seeker's recorded
-            // loss cause when the debug component has one. kFov, kMasked and
+            // loss cause when the debug component has one. kFov, kMasked, kDecoy and
             // (W10b P6) kSun name the cause; kSignal and kNone (and an absent
             // component) leave the raw name — kSignal does not say which
             // weakness lost the lock, and the derivation never guesses.
@@ -145,6 +145,9 @@ inline std::string derive_reason(const ReasonInput& in) {
                 }
                 if (in.debug.lock_loss_cause == weapons::loss_cause::kSun) {
                     return "sun";
+                }
+                if (in.debug.lock_loss_cause == weapons::loss_cause::kDecoy) {
+                    return "decoy";
                 }
             }
             return "lost_target";

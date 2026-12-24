@@ -36,6 +36,8 @@
 #include <viper/world/environment.hpp>
 #include <viper/world/ids.hpp>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
@@ -71,6 +73,7 @@ inline constexpr std::uint8_t kSun = 4;     // W10b: the sun's pull dragged the 
 inline constexpr std::uint8_t kNotch = 5;   // W13: the target notched the radar seeker
 inline constexpr std::uint8_t kRange =
     6;  // W13: the target was never detected / out of radar range
+inline constexpr std::uint8_t kDecoy = 7;  // W12: a decoy held the head when the track was lost
 }  // namespace loss_cause
 
 // MunitionGuidance::phase.
@@ -80,6 +83,19 @@ inline constexpr std::uint8_t kMidcourse = 1;  // support-updated flight (P2 law
 inline constexpr std::uint8_t kTerminal = 2;   // seeker Track: the P1 law runs
 inline constexpr std::uint8_t kBallistic = 3;  // zero command, self-destruct runs
 }  // namespace guidance_phase
+
+// What the previous infrared Track update saw of each decoy in view, the
+// reference of the decoy gates (W12). Entries are keyed by `id`, packed from
+// slot 0; an invalid id ends them. The slots exceed one aircraft's whole flare
+// stock; decoys beyond them (storage order) are not gated.
+struct DecoyHistory {
+    static constexpr std::size_t kSlots = 32;
+    std::array<sim::SimId, kSlots> id{};
+    std::array<double, kSlots> signal{};  // before any discount
+    std::array<sim::Vec3, kSlots> los{};  // unit
+    // The rise gate has tripped. Latched: a flare rises only while it ignites.
+    std::array<bool, kSlots> risen{};
+};
 
 // The track guidance reads (world::component 34, Saved). A seeker writes it
 // at 100 Hz; guidance holds its values between updates (zero-order hold).
@@ -125,7 +141,8 @@ struct MunitionSeeker {
     // would not misparse — snapshot.cpp frames each chunk by size and the
     // reader is bounds-checked, so it fails as truncated — the bump buys the
     // precise "saved version 1 but this build has version 2" error instead.
-    static constexpr std::uint32_t kVersion = 2;
+    // 3 (W12 P2): the decoy-rejection history appended.
+    static constexpr std::uint32_t kVersion = 3;
 
     std::uint8_t state = seeker_state::kOff;
     std::uint8_t loss_cause = loss_cause::kNone;
@@ -152,6 +169,12 @@ struct MunitionSeeker {
     // of restarting it.
     sim::SimId dwell_target{};
     std::uint32_t dwell_since_tick = 0;
+    // All empty outside Track. `decoy_contributor` is the previous update's
+    // strongest contributor only if it was a decoy: a flare that has burnt out
+    // is gone by the time the loss is attributed.
+    DecoyHistory decoys{};
+    std::uint32_t prev_tick = 0;  // the update `decoys` was written
+    sim::SimId decoy_contributor{};
 
     template <typename S, typename V>
     static void fields(S& s, V&& v) {
@@ -170,6 +193,12 @@ struct MunitionSeeker {
         v("axis", s.axis);
         v("dwell_target", s.dwell_target);
         v("dwell_since_tick", s.dwell_since_tick);
+        v("decoy_id", s.decoys.id);
+        v("decoy_signal", s.decoys.signal);
+        v("decoy_los", s.decoys.los);
+        v("decoy_risen", s.decoys.risen);
+        v("prev_tick", s.prev_tick);
+        v("decoy_contributor", s.decoy_contributor);
     }
 };
 
