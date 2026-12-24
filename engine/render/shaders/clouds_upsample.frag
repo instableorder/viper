@@ -4,13 +4,15 @@
 // target's size, depth-aware. Each pixel takes the four nearest march pixels
 // weighted bilinearly and by how well the distance the march stopped at agrees
 // with this pixel's own depth, so clouds do not leak across the edge of the
-// cockpit, an aircraft or a ridge. Then composited into the scene colour:
+// cockpit, an aircraft or a ridge; where none of the four agrees it looks one
+// march pixel further (clouds_upsample.h). Then composited into the scene colour:
 // scene * transmittance + radiance, with the target's alpha (the HUD mask)
 // untouched (colour write mask, set by the pipeline).
 //
 // It reads the march image through its two textures and nothing else of the
 // march, so a temporal stage can take over the march image here.
 #include "clouds.glsl"
+#include "clouds_upsample.h"
 
 layout(set = 1, binding = 0) uniform sampler2DArray scene_depth;     // resolved, full size
 layout(set = 1, binding = 2) uniform sampler2DArray march_image;     // radiance rgb, transmittance
@@ -35,40 +37,53 @@ void main() {
         march[k] = texelFetch(march_image, ivec3(clamp(i0 + d, ivec2(0), low - 1), gl_ViewIndex), 0);
         empty = empty && march[k] == vec4(0.0, 0.0, 0.0, 1.0);
     }
-    if (empty) {
-        discard;  // no cloud in reach: the blend would leave the scene as it is
-    }
-
-    ViewData v = frame.views[gl_ViewIndex];
-    float depth = texelFetch(scene_depth, ivec3(pixel, gl_ViewIndex), 0).r;
-    float distance_here = surface_distance(depth, ray_scale(v, in_ndc));
     // Gathered at the corner the four share (the sampler clamps at the edges,
     // as above), reordered from the gather's order to k.
     vec2 corner = vec2(i0 + 1) / vec2(low);
     vec4 distances = textureGather(march_distance, vec3(corner, gl_ViewIndex), 0).wzxy;
+    // No cloud as far as the four saw: the blend would leave the scene as it is. A pixel beyond
+    // that may still have some, behind the edge that stopped them.
+    float farthest = max(max(distances.x, distances.y), max(distances.z, distances.w));
+    if (empty && farthest >= NO_SURFACE) {
+        discard;
+    }
+    ViewData v = frame.views[gl_ViewIndex];
+    float depth = texelFetch(scene_depth, ivec3(pixel, gl_ViewIndex), 0).r;
+    float distance_here = surface_distance(depth, ray_scale(v, in_ndc));
+    if (empty && (distance_here <= farthest || distance_fit(farthest, distance_here) > 0.5)) {
+        discard;
+    }
 
     vec4 sum = vec4(0.0);
     float weights = 0.0;
-    float best = 0.0;  // largest weight: no neighbour agrees on distance when all are at the floor
+    float best = 0.0;
     for (int k = 0; k < 4; ++k) {
         ivec2 d = ivec2(k & 1, k >> 1);
         float bilinear = (d.x == 1 ? f.x : 1.0 - f.x) * (d.y == 1 ? f.y : 1.0 - f.y);
-        float apart = abs(distances[k] - distance_here);
-        float w = bilinear * (1e-3 + exp(-apart / (0.1 * distance_here + 5.0)));
+        float w = near_march_weight(bilinear, distances[k], distance_here);
         sum += w * march[k];
         weights += w;
         best = max(best, w);
     }
-    // Every neighbour disagrees on distance (all weights are just the 1e-3
-    // floor): a march pixel that stopped at a ridge inside its footprint.
-    // Normalising the floor would smear that pixel's cloud over sky (and
-    // vice versa), tearing the cloud field along the ridge as the head
-    // moves. The nearest neighbour always carries bilinear >= 0.25 when
-    // it agrees, so 0.01 separates the two cases.
-    if (best < 0.01) {
-        discard;
+    if (best < MARCH_NONE_FITS) {
+        // The four's cloud would end at the edge they stopped at: seen from inside a cloud a bright
+        // line along every ridge, and from outside a gap before the cloud behind it.
+        sum = vec4(0.0);
+        weights = 0.0;
+        for (int y = -1; y <= 2; ++y) {
+            for (int x = -1; x <= 2; ++x) {
+                ivec3 at_march = ivec3(clamp(i0 + ivec2(x, y), ivec2(0), low - 1), gl_ViewIndex);
+                float w = wide_march_weight(float(x) - f.x, float(y) - f.y,
+                                            texelFetch(march_distance, at_march, 0).r, distance_here);
+                sum += w * texelFetch(march_image, at_march, 0);
+                weights += w;
+            }
+        }
+        if (weights <= 0.0) {
+            discard;  // nearer than all of them: their cloud may lie behind this pixel
+        }
     }
-    vec4 m = sum / max(weights, 1e-9);
+    vec4 m = sum / weights;
     // Premultiplied blend over the scene: radiance + scene * (1 - (1 - transmittance)).
     out_color = vec4(m.rgb, 1.0 - m.a);
 }

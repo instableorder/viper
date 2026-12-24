@@ -141,7 +141,8 @@ passes out of the frame, and `render cloud-steps`, `cloud-quality`, `cloud-offse
 and `cloud-scale` change the settings.
 Its output, the march image (radiance and transmittance, and the distance each ray stopped at), is
 the only thing `clouds upsample` reads: that pass weights the four nearest march pixels by how well
-their distance fits the pixel's own depth and blends the result into the scene colour with the alpha
+their distance fits the pixel's own depth, looks one march pixel further where none of the four fits
+(beside a ridge or the cockpit's edge, where all four stopped at the edge), and blends the result into the scene colour with the alpha
 (the HUD mask) left alone. A temporal pass (deferred, decision 1) goes between the two without
 touching either. The clouds are composited after the scene pass, so they lie over the cockpit glass;
 the cockpit itself is nearer than the layer and stays clear. `--clouds-quality target` adds detail

@@ -9,8 +9,10 @@
 #include <algorithm>
 #include <array>
 #include <clouds_shape.h>
+#include <clouds_upsample.h>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 using namespace viper;
@@ -361,6 +363,33 @@ VIPER_TEST("clouds: a clear sky is empty everywhere, not only where it was sampl
     for (const Quality quality : {Quality::Crude, Quality::Target}) {
         const double cover = cover_offset(quality, 0.0) + (most[1] / 255.0 - 0.4) * 1.5;
         CHECK(most[0] / 255.0 <= (1.0 - cover) * 0.85);
+    }
+}
+
+VIPER_TEST("clouds: a pixel beside a ridge or the cockpit takes the cloud its own depth sees") {
+    using render::gpu::near_march_weight;
+    using render::gpu::wide_march_weight;
+    constexpr float sky = 1.0e7F;
+    constexpr float ridge = 6000.0F;
+    constexpr float cockpit = 0.8F;
+    const auto none_of_four_fits = [](float stopped, float here) {
+        return near_march_weight(1.0F, stopped, here) < render::gpu::MARCH_NONE_FITS;
+    };
+    // The march pixel holding a pixel has a bilinear weight of at least a quarter.
+    for (const float here : {cockpit, 300.0F, ridge, 40000.0F, sky}) {
+        CHECK(near_march_weight(0.25F, here, here) > render::gpu::MARCH_NONE_FITS);
+    }
+    for (const auto& [here, edge] : {std::pair{sky, ridge}, std::pair{sky, cockpit},
+                                     std::pair{ridge, cockpit}, std::pair{40000.0F, ridge}}) {
+        CHECK(none_of_four_fits(edge, here));
+        // One further out that fits outweighs all fifteen others together.
+        CHECK(wide_march_weight(2.0F, 2.0F, here, here) >
+              3.0F * 15.0F * wide_march_weight(0.5F, 0.5F, edge, here));
+        // Without one, what is in front of the edge is in front of the pixel too.
+        CHECK(wide_march_weight(0.5F, 0.5F, edge, here) > 0.0F);
+        // The other way round the march saw past the pixel: never.
+        CHECK(none_of_four_fits(here, edge));
+        CHECK(near(static_cast<double>(wide_march_weight(0.0F, 0.0F, here, edge)), 0.0, 0.0));
     }
 }
 

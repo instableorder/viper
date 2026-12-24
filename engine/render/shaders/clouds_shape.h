@@ -12,6 +12,7 @@
 
 namespace viper::render::gpu {
 #define VIPER_INLINE inline
+#define VIPER_CONST inline constexpr
 using vec3 = float3;
 using std::clamp;
 using std::max;
@@ -23,6 +24,7 @@ inline float smoothstep(float edge0, float edge1, float x) {
 }
 #else
 #define VIPER_INLINE
+#define VIPER_CONST const
 #endif
 
 // The noise volume (clouds::bake_noise), `q` in tiles, repeating.
