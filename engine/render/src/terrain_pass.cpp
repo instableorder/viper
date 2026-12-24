@@ -176,6 +176,7 @@ void TerrainPass::extract(const Scene& scene, std::span<const CullView> cull, st
     }
     terrain_->set_sun(scene.sun_dir);
     terrain_->set_lod_pixels(scene.settings.terrain_lod_pixels);
+    terrain_->set_mesh(scene.settings.terrain_adaptive_mesh, scene.settings.terrain_mesh_pixels);
     terrain_->update(cull, eye, ppt, slot);
 }
 

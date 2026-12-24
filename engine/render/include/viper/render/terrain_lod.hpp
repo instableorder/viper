@@ -15,6 +15,12 @@
 // cells; kMinCells keeps a margin (skirts remain as a safety net for
 // relief and for nodes still loading).
 //
+// The mesh: each drawn node takes one of a few grid densities by its relief,
+// the coarsest whose vertical error stays under a few pixels. Where a node
+// morphs it keeps its posts and blends their heights to the parent's, so two
+// surfaces along a shared edge are apart by at most their two errors; the
+// skirts cover that.
+//
 // The node frame: a node's ellipsoid surface as a biquadratic patch
 // through nine points, evaluated on the GPU. Its error is under 1 m for a
 // level-7 node (156 km) and under 2 cm from level 9 down; level 6 nodes
@@ -27,6 +33,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
 
 namespace viper::render::terrain_lod {
 
@@ -34,6 +44,93 @@ inline constexpr int kGrid = 64;                      // mesh cells per node sid
 inline constexpr double kMetresPerDegree = 111320.0;  // of latitude, for sizes only
 inline constexpr double kMinCells = 320.0;
 inline constexpr double kMorphBand = 0.3;  // share of a level's ring used for the morph
+
+inline constexpr int kSamples = 4 * kGrid;  // height sample intervals per node side
+
+// Mesh densities (cells per node side), coarsest first.
+inline constexpr std::array<int, 3> kDensities{16, 32, 64};
+inline constexpr std::size_t kDensityCount = kDensities.size();
+inline constexpr std::size_t kFixedDensity = 2;  // every node's grid with a fixed mesh: kGrid
+static_assert(kDensities[kFixedDensity] == kGrid);
+// The grid the vertices are numbered on, the finest: its (kMeshGrid + 1)^2
+// posts row by row, then four skirts of kMeshGrid + 1 (north, south, west,
+// east). A coarser density uses every 2nd or 4th of them.
+inline constexpr int kMeshGrid = kDensities.back();
+inline constexpr int kMeshPosts = kMeshGrid + 1;
+
+struct IndexRange {
+    std::uint32_t first = 0;
+    std::uint32_t count = 0;
+};
+// One index list for all densities: cells split north-west to south-east
+// like the sim's surface, then the skirts.
+struct GridMesh {
+    std::vector<std::uint16_t> indices;
+    std::array<IndexRange, kDensityCount> ranges{};
+};
+[[nodiscard]] GridMesh grid_mesh();
+
+// Per density, the largest vertical distance (m) between a node's height
+// samples and that grid's triangles, plus the planet's curvature its cells
+// cut off.
+using GridErrors = std::array<float, kDensityCount>;
+
+// A square of height samples: samples + 1 per side, `row` apart in memory.
+struct HeightWindow {
+    const double* first = nullptr;
+    std::size_t row = 0;
+    int samples = 0;  // intervals per side, a multiple of every density
+};
+// side_m is the window's size on the ground (0: flat earth).
+[[nodiscard]] GridErrors grid_errors(const HeightWindow& w, double side_m);
+
+struct NodeErrors {
+    GridErrors own{};
+    // Per child (x + 2 y): the error of the child's grids if it takes this
+    // node's heights, as it does where it morphs.
+    std::array<GridErrors, 4> quadrant{};
+};
+// From a node's height samples with their one-sample border
+// ((kSamples + 3)^2, row by row from the north-west).
+[[nodiscard]] NodeErrors node_errors(std::span<const double> heights, double side_m);
+
+// The larger of two errors per density, for a node between two height sets.
+[[nodiscard]] constexpr GridErrors worst(GridErrors a, const GridErrors& b) noexcept {
+    for (std::size_t i = 0; i < kDensityCount; ++i) {
+        a[i] = std::max(a[i], b[i]);
+    }
+    return a;
+}
+
+// The coarsest density (index into kDensities) whose error is at most
+// `allowed` metres, else the finest.
+[[nodiscard]] constexpr std::size_t choose_density(const GridErrors& e, double allowed) noexcept {
+    std::size_t i = 0;
+    while (i + 1 < kDensityCount && static_cast<double>(e[i]) > allowed) {
+        ++i;
+    }
+    return i;
+}
+
+// The error that looks `pixels` pixels high at `distance`.
+[[nodiscard]] constexpr double allowed_error(double pixels, double distance,
+                                             double pixels_per_tangent) noexcept {
+    return pixels * distance / pixels_per_tangent;
+}
+
+// A lower bound on the distance from the eye to a node: its bounding sphere,
+// or the eye's height above the node's highest point, which is much closer
+// to the truth for the nodes underneath.
+[[nodiscard]] constexpr double nearest_distance(double to_center, double radius, double eye_height,
+                                                double node_top) noexcept {
+    return std::max({to_center - radius, eye_height - node_top, 1.0});
+}
+
+// Skirt depth per metre of distance: neighbours may be apart by their two
+// allowed errors.
+[[nodiscard]] constexpr double skirt_per_metre(double pixels, double pixels_per_tangent) noexcept {
+    return allowed_error(2.0 * pixels, 1.0, pixels_per_tangent);
+}
 
 // Mesh cell size of a level, metres (north-south).
 [[nodiscard]] constexpr double cell_m(std::uint32_t z) noexcept {

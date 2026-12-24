@@ -194,16 +194,21 @@ atmosphere shaders are km.
   259 x 259: four samples per mesh cell and a one-sample border) and a
   256 x 256 albedo layer (with `--terrain-sharp-photos`, the headset's default, also a
   512 x 512 one of the next finer level's photos), plus its curved frame (a biquadratic patch through
-  nine ellipsoid points) in a slot table. All nodes are drawn by one
-  instanced draw of an implicit 64 x 64-cell grid with skirts
+  nine ellipsoid points) in a slot table. Nodes are drawn by an implicit
+  grid with skirts, one instanced draw per grid density, the finest first
   (`terrain.vert`): no vertex buffer, the vertex shader places each post from
-  the frame and the heights. Level of detail is by distance from the middle
+  the frame and the heights. A node takes the coarsest grid (16, 32 or 64
+  cells) whose vertical error, computed by the worker that builds it, is at
+  most `terrain-mesh-pixels` (default 1) at its nearest point, so flat ground
+  costs few triangles; `--terrain-mesh fixed` draws every node with 64 cells.
+  Level of detail is by distance from the middle
   of the main view's eyes: level z is drawn out to `range(z)`, half as far
   for each finer level (about `lod_pixels` pixels per mesh cell, at least
-  320 cells), and across the outer 30 % of that range vertices slide onto
-  the parent's grid while albedo and normals fade to the parent's, so
-  neighbours meet without cracks and splits do not pop (the rule is checked
-  in `test_terrain_lod.cpp`). Normals are per pixel from the height texture
+  320 cells), and across the outer 30 % of that range heights, albedo and
+  normals blend to the parent's (with a fixed mesh the odd posts also slide
+  onto the parent's grid, so the two meet exactly). Neighbours along an edge
+  are apart by at most their two errors, about two `terrain-mesh-pixels`,
+  which the skirts cover (checked in `test_terrain_lod.cpp`). Normals are per pixel from the height texture
   (`terrain.frag`). Nodes are built on worker threads from the theatre's
   surface function S (`terrain::Surface`, the sim's own ground) and imagery (JPEG,
   stb_image), with material colours where there is no imagery, refine down

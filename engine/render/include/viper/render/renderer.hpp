@@ -117,6 +117,8 @@ struct RenderSettings {
     DebugView debug_view = DebugView::Final;
     bool velocity = false;            // keep a velocity target (on by itself for the velocity view)
     double terrain_lod_pixels = 3.0;  // TerrainOptions::lod_pixels for this frame
+    bool terrain_adaptive_mesh = true;  // mesh density by relief (TerrainRenderer::set_mesh)
+    double terrain_mesh_pixels = 1.0;   // the error on screen a coarser mesh may have
     // The stress scene's distance knob: instanced meshes (the trees) beyond this
     // are culled and shrink away over the last stress_fade_fraction of it
     // (m; 0: no limit). Reported in StressStats and the bench row.

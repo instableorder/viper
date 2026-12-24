@@ -72,7 +72,200 @@ const TileKey* leaf_at(const std::map<TileKey, int>& leaves, double lat, double 
     return nullptr;
 }
 
+// A node's height samples with their border, from a height per sample
+// coordinate (0 .. lod::kSamples across the node).
+template <class F>
+std::vector<double> samples(F height) {
+    constexpr int kRow = lod::kSamples + 3;
+    std::vector<double> h;
+    h.reserve(std::size_t{kRow} * kRow);
+    for (int y = 0; y < kRow; ++y) {
+        for (int x = 0; x < kRow; ++x) {
+            h.push_back(height(x - 1, y - 1));
+        }
+    }
+    return h;
+}
+
+// Rough ground with features of many sizes, per sample coordinate.
+double rough(double x, double y) {
+    return 40.0 * std::sin(x * 0.031 + y * 0.012) + 9.0 * std::sin(x * 0.17 - y * 0.23) +
+           2.5 * std::sin(x * 0.71) * std::sin(y * 0.53) + 0.6 * std::sin((x + 2 * y) * 1.9);
+}
+
+// Height of a `cells` grid's edge at sample coordinate t along it, the edge's
+// posts taking the heights of `post`.
+template <class F>
+double edge_height(int cells, int samples_per_side, int t, F post) {
+    const int stride = samples_per_side / cells;
+    const int t0 = std::min(t / stride, cells - 1) * stride;
+    const double f = static_cast<double>(t - t0) / stride;
+    return post(t0) * (1.0 - f) + post(t0 + stride) * f;
+}
+
 }  // namespace
+
+VIPER_TEST("terrain lod: grid errors of a plane, a ridge and a diagonal") {
+    const lod::GridErrors plane =
+        lod::node_errors(samples([](int x, int y) { return 100.0 + 0.5 * x - 0.25 * y; }), 0.0).own;
+    for (const float e : plane) {
+        CHECK(e < 1e-4F);
+    }
+    // A ridge along sample column 4, 30 m high and one sample wide: on a post
+    // of the 64 grid only.
+    const lod::GridErrors ridge =
+        lod::node_errors(samples([](int x, int) { return x == 4 ? 30.0 : 0.0; }), 0.0).own;
+    CHECK(ridge[0] == 30.0F);
+    CHECK(ridge[1] == 30.0F);
+    // On the 64 grid the sides of the ridge's triangles are 4 samples wide.
+    CHECK(std::abs(ridge[2] - 22.5F) < 1e-4F);
+    // A crease along the cells' split is kept, one across it is not.
+    const auto crease = [](int sign) {
+        return lod::node_errors(samples([sign](int x, int y) {
+                                    const int across = ((x - sign * y) % 32 + 32) % 32;
+                                    return static_cast<double>(std::abs(across - 16));
+                                }),
+                                0.0)
+            .own[0];
+    };
+    CHECK(crease(1) < 1e-4F);
+    CHECK(crease(-1) == 16.0F);
+    // The curvature a cell cuts off.
+    const lod::GridErrors flat =
+        lod::node_errors(samples([](int, int) { return 0.0; }), 100000.0).own;
+    for (std::size_t d = 0; d < lod::kDensityCount; ++d) {
+        const double cell = 100000.0 / lod::kDensities[d];
+        CHECK(std::abs(static_cast<double>(flat[d]) - cell * cell / (8.0 * 6.371e6)) < 1e-4);
+    }
+}
+
+VIPER_TEST("terrain lod: a coarser grid is never better, the choice is monotonic") {
+    const lod::NodeErrors e =
+        lod::node_errors(samples([](int x, int y) { return rough(x, y); }), 1200.0);
+    for (std::size_t d = 0; d + 1 < lod::kDensityCount; ++d) {
+        CHECK(e.own[d] >= e.own[d + 1]);
+        for (const lod::GridErrors& q : e.quadrant) {
+            CHECK(q[d] >= q[d + 1]);
+        }
+    }
+    std::size_t at_distance = lod::kDensityCount - 1;
+    for (double dist = 1.0; dist < 1e6; dist *= 1.3) {
+        const std::size_t c = lod::choose_density(e.own, lod::allowed_error(1.0, dist, 1000.0));
+        CHECK(c <= at_distance);
+        at_distance = c;
+    }
+    CHECK(at_distance == 0);
+    std::size_t at_pixels = lod::kDensityCount - 1;
+    for (double px = 0.25; px < 1000.0; px *= 1.5) {
+        const std::size_t c = lod::choose_density(e.own, lod::allowed_error(px, 2000.0, 1000.0));
+        CHECK(c <= at_pixels);
+        at_pixels = c;
+    }
+    // Under the eye the sphere says nothing; the height above the node does.
+    CHECK(lod::nearest_distance(500.0, 700.0, 3000.0, 1000.0) == 2000.0);
+    CHECK(lod::nearest_distance(500.0, 700.0, 900.0, 1000.0) == 1.0);
+    // Skirts reach at least as far down as two allowed errors.
+    CHECK(lod::skirt_per_metre(1.0, 1000.0) * 5000.0 >=
+          2.0 * lod::allowed_error(1.0, 5000.0, 1000.0));
+}
+
+VIPER_TEST("terrain lod: every grid covers the tile once, one way round") {
+    const lod::GridMesh mesh = lod::grid_mesh();
+    constexpr int kPosts = lod::kMeshPosts;
+    constexpr int kSurface = kPosts * kPosts;
+    std::uint32_t next = 0;
+    for (std::size_t d = 0; d < lod::kDensityCount; ++d) {
+        const lod::IndexRange r = mesh.ranges[d];
+        const int cells = lod::kDensities[d];
+        CHECK(r.first == next);
+        CHECK(r.count == static_cast<std::uint32_t>(6 * (cells * cells + 4 * cells)));
+        next += r.count;
+        std::map<std::pair<int, int>, int> edges;  // directed edges of the surface
+        long long area = 0;                        // twice, in mesh posts
+        int bad_index = 0;
+        int bad_winding = 0;
+        int skirts = 0;
+        for (std::uint32_t t = r.first; t < r.first + r.count; t += 3) {
+            const int v[3] = {mesh.indices[t], mesh.indices[t + 1], mesh.indices[t + 2]};
+            if (v[0] >= kSurface || v[1] >= kSurface || v[2] >= kSurface) {
+                ++skirts;
+                for (const int i : v) {
+                    bad_index += i >= kSurface + 4 * kPosts ? 1 : 0;
+                }
+                continue;
+            }
+            const auto x = [&](int i) { return v[i] % kPosts; };
+            const auto y = [&](int i) { return v[i] / kPosts; };
+            const int twice = (x(1) - x(0)) * (y(2) - y(0)) - (x(2) - x(0)) * (y(1) - y(0));
+            bad_winding += twice >= 0 ? 1 : 0;
+            area -= twice;
+            for (int i = 0; i < 3; ++i) {
+                ++edges[{v[i], v[(i + 1) % 3]}];
+            }
+        }
+        CHECK(bad_index == 0);
+        CHECK(bad_winding == 0);
+        CHECK(skirts == 8 * cells);
+        CHECK(area == 2LL * lod::kMeshGrid * lod::kMeshGrid);
+        // No edge twice the same way, and unmatched only along the border.
+        int overlaps = 0;
+        int border = 0;
+        for (const auto& [e, count] : edges) {
+            overlaps += count > 1 ? 1 : 0;
+            border += edges.contains({e.second, e.first}) ? 0 : 1;
+        }
+        CHECK(overlaps == 0);
+        CHECK(border == 4 * cells);
+    }
+    CHECK(next == mesh.indices.size());
+}
+
+VIPER_TEST("terrain lod: shared edges stay within the two errors") {
+    constexpr int S = lod::kSamples;
+    // Two nodes of one level side by side, west and east.
+    const auto west = [](int x, int y) { return rough(x, y); };
+    const auto east = [](int x, int y) { return rough(x + S, y); };
+    const lod::NodeErrors w = lod::node_errors(samples(west), 0.0);
+    const lod::NodeErrors e = lod::node_errors(samples(east), 0.0);
+    int apart = 0;
+    for (std::size_t a = 0; a < lod::kDensityCount; ++a) {
+        for (std::size_t b = 0; b < lod::kDensityCount; ++b) {
+            for (int t = 0; t <= S; ++t) {
+                const double l =
+                    edge_height(lod::kDensities[a], S, t, [&](int y) { return west(S, y); });
+                const double r =
+                    edge_height(lod::kDensities[b], S, t, [&](int y) { return east(0, y); });
+                apart += std::abs(l - r) > static_cast<double>(w.own[a] + e.own[b]) + 1e-4 ? 1 : 0;
+            }
+        }
+    }
+    CHECK(apart == 0);
+    // A node's western half-size neighbour, at the end of its morph band: the
+    // coarse node's heights at every second sample, the fine node's posts
+    // blended all the way to them.
+    const auto coarse = [](int x, int y) { return rough(2 * x, 2 * y); };
+    const lod::NodeErrors c = lod::node_errors(samples(coarse), 0.0);
+    // The fine node is the north-east child of the node west of `coarse`, so
+    // its east edge is the northern half of the coarse west edge.
+    const lod::NodeErrors parent =
+        lod::node_errors(samples([&](int x, int y) { return coarse(x - S, y); }), 0.0);
+    apart = 0;
+    for (std::size_t a = 0; a < lod::kDensityCount; ++a) {
+        for (std::size_t b = 0; b < lod::kDensityCount; ++b) {
+            for (int t = 0; t <= S / 2; ++t) {  // parent samples
+                const double fine =
+                    edge_height(lod::kDensities[a], S / 2, t, [&](int y) { return coarse(0, y); });
+                const double other =
+                    edge_height(lod::kDensities[b], S, t, [&](int y) { return coarse(0, y); });
+                apart += std::abs(fine - other) >
+                                 static_cast<double>(parent.quadrant[1][a] + c.own[b]) + 1e-4
+                             ? 1
+                             : 0;
+            }
+        }
+    }
+    CHECK(apart == 0);
+}
 
 VIPER_TEST("terrain lod: node frame within 2 cm of the ellipsoid from level 9") {
     for (std::uint32_t z = 7; z <= 18; ++z) {
