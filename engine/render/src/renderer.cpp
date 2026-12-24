@@ -8,6 +8,7 @@
 #include "context.hpp"
 #include "display_pass.hpp"
 #include "exposure.hpp"
+#include "eye_mask_pass.hpp"
 #include "feature.hpp"
 #include "hud_pass.hpp"
 #include "model_pass.hpp"
@@ -162,6 +163,7 @@ struct Renderer::Modules {
         : ctx(gpu),
           atmosphere(ctx),
           exposure(ctx),
+          eye_mask(ctx),
           hud(ctx),
           displays(ctx),
           cockpit(ctx, displays),
@@ -174,6 +176,7 @@ struct Renderer::Modules {
     RenderContext ctx;
     Atmosphere atmosphere;
     AutoExposure exposure;
+    EyeMaskPass eye_mask;
     HudPass hud;
     DisplayPass displays;
     CockpitPass cockpit;
@@ -197,6 +200,7 @@ struct Renderer::Modules {
     void list_features() {
         features.clear();
         features.push_back(&displays);  // first: the cockpit and models find its images
+        features.push_back(&eye_mask);  // before every scene draw it should reject
         if (stress) {
             features.push_back(stress.get());  // before the terrain its solids hide
         }
@@ -225,9 +229,9 @@ Renderer::Renderer(platform::Window& window, platform::VulkanDevice& device,
         return;
     }
     m_ = std::make_unique<Modules>(*gpu_);
-    if (!m_->ctx.ok() || !m_->atmosphere.ok() || !m_->exposure.ok() || !m_->hud.ok() ||
-        !m_->displays.ok() || !m_->cockpit.ok() || !m_->models.ok() || !m_->resolve.ok() ||
-        !m_->tonemap.ok()) {
+    if (!m_->ctx.ok() || !m_->atmosphere.ok() || !m_->exposure.ok() || !m_->eye_mask.ok() ||
+        !m_->hud.ok() || !m_->displays.ok() || !m_->cockpit.ok() || !m_->models.ok() ||
+        !m_->resolve.ok() || !m_->tonemap.ok()) {
         VIPER_LOG_ERROR("render", "cannot create the renderer's GPU resources");
         return;
     }
@@ -345,6 +349,12 @@ std::optional<ModelId> Renderer::add_model(const asset::Model& model, std::strin
 void Renderer::remove_model(ModelId id) {
     if (m_) {
         m_->models.remove(id);
+    }
+}
+
+void Renderer::set_eye_mask(std::span<const float2> left, std::span<const float2> right) {
+    if (ok_) {
+        m_->eye_mask.set_mesh(left, right);
     }
 }
 
@@ -613,6 +623,9 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     if (!scene.cockpit || !scene.cockpit_placeholder) {
         main_features &= ~features::kCockpit;
     }
+    if (!vr) {
+        main_features &= ~features::kEyeMask;
+    }
     drawn.push_back({&m.views[0],
                      {scene.views.begin(), scene.views.begin() + main_format.views},
                      main_features,
@@ -644,7 +657,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         f.velocity = VK_FORMAT_UNDEFINED;
         drawn.push_back({&*it,
                          {spec.camera},
-                         spec.features & ~features::kHud,  // the HUD is the main view's
+                         spec.features & ~(features::kHud | features::kEyeMask),  // the main view's
                          scaled(spec.size, spec.quality),
                          f,
                          &spec});

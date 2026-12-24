@@ -10,6 +10,7 @@ add_library(viper_render STATIC
   src/debug_ui.cpp
   src/display_pass.cpp
   src/exposure.cpp
+  src/eye_mask_pass.cpp
   src/gpu.cpp
   src/material_table.cpp
   src/model_pass.cpp
@@ -55,6 +56,8 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   display.frag
   display.vert
   exposure.comp
+  eye_mask.frag
+  eye_mask.vert
   fullscreen.vert
   hud.frag
   hud.vert

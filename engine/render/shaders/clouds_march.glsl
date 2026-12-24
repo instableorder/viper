@@ -26,12 +26,22 @@ void main() {
     ivec2 full = textureSize(scene_depth, 0).xy;
     ivec2 centre_px = ivec2((in_ndc * 0.5 + 0.5) * vec2(full));
     int span = clamp(int(ceil(float(full.x) / pc.march_width)), 1, 4);  // full-size pixels per march pixel
+    // Depth 1 is the hidden-area mask (eye_mask.vert), no surface: it must not
+    // cut the march short for the visible pixels beside it.
     float depth = 0.0;
+    bool visible = false;
     for (int y = 0; y < span; ++y) {
         for (int x = 0; x < span; ++x) {
             ivec2 p = clamp(centre_px + ivec2(x, y) - span / 2, ivec2(0), full - 1);
-            depth = max(depth, texelFetch(scene_depth, ivec3(p, gl_ViewIndex), 0).r);
+            float d = texelFetch(scene_depth, ivec3(p, gl_ViewIndex), 0).r;
+            if (d < 1.0) {
+                depth = max(depth, d);
+                visible = true;
+            }
         }
+    }
+    if (!visible) {
+        depth = 1.0;
     }
     float surface = surface_distance(depth, scale);
     out_march = vec4(0.0, 0.0, 0.0, 1.0);

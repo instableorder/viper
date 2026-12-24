@@ -86,6 +86,7 @@ inline constexpr FeatureMask kModels = 1U << 4;
 inline constexpr FeatureMask kDisplays = 1U << 5;  // cockpit display images (Scene::displays)
 inline constexpr FeatureMask kStress = 1U << 6;    // the stress scene (add_stress_scene)
 inline constexpr FeatureMask kClouds = 1U << 7;    // the cloud layer (add_clouds)
+inline constexpr FeatureMask kEyeMask = 1U << 8;   // set_eye_mask; the VR main view only
 inline constexpr FeatureMask kAll = ~0U;
 }  // namespace features
 
@@ -264,6 +265,10 @@ public:
                                                    std::string_view name);
     // Free a model once the frames in flight are done with it.
     void remove_model(ModelId id);
+
+    // The hidden-area mask of the headset's eyes (viper/render/eye_mask.hpp):
+    // nothing is shaded under it in the VR main view. Empty spans: no mask.
+    void set_eye_mask(std::span<const float2> left, std::span<const float2> right);
 
     // The stress scene (features::kStress, draws in the main view): upload the
     // content, waited for (load time only), once. False (logged) if the GPU
