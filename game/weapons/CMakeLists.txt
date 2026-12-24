@@ -8,7 +8,7 @@
 # W07 (fly_out / impact_point on the same step_body).
 # See include/viper/weapons/{definition,library,body,munition,guidance,support,seeker,fuze,flyout}.hpp.
 add_library(viper_weapons STATIC src/params.cpp src/library.cpp src/body.cpp src/munition_system.cpp
-  src/guidance.cpp src/support.cpp src/seeker.cpp src/fuze.cpp src/flyout.cpp)
+  src/guidance.cpp src/support.cpp src/seeker.cpp src/fuze.cpp src/flyout.cpp src/release_cue.cpp)
 add_library(viper::weapons ALIAS viper_weapons)
 target_include_directories(viper_weapons PUBLIC include)
 target_link_libraries(viper_weapons PUBLIC viper::sensors viper::world viper::sim viper::fm viper::core)

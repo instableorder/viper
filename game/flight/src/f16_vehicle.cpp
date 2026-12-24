@@ -8,6 +8,7 @@
 #include <viper/sensors/infrared.hpp>
 #include <viper/sim/tick.hpp>
 #include <viper/weapons/munition.hpp>
+#include <viper/weapons/release_cue.hpp>
 #include <viper/weapons/seeker.hpp>
 #include <viper/world/components.hpp>
 #include <viper/world/decoys.hpp>
@@ -342,6 +343,40 @@ void F16Vehicle::restore(sim::World& world) {
     // pre-load lock in Flight::view() until the next step (review 160 m6).
     // update_rail_seeker tolerates a null library (an unarmed world stays dead).
     update_rail_seeker(world);
+    update_impact_prediction(world);
+}
+
+void F16Vehicle::update_impact_prediction(const sim::World& world) {
+    impact_point_ = {};
+    impact_valid_ = false;
+    if (library_ == nullptr) {
+        return;
+    }
+    world.ecs().each<StoresControl, world::Kinematics>(
+        [&](sim::Entity, const StoresControl& sc, const world::Kinematics& kin) {
+            if (sc.selected >= fm::kStations) {
+                return;
+            }
+            const std::optional<std::uint16_t>& weapon =
+                weapon_of_store_[static_cast<std::size_t>(jet_->stores().store[sc.selected])];
+            if (!weapon) {
+                return;
+            }
+            const weapons::WeaponDefinition& def = (*library_)[*weapon];
+            if (def.guidance.kind != weapons::GuidanceKind::None) {
+                return;
+            }
+            // The release launches from the station's position and velocity
+            // (release() uses station_state), which includes the rotation
+            // term; the cue must fly from the same state, not the CG's.
+            const fm::F16::StationState at = jet_->station_state(sc.selected);
+            world::Kinematics station_kin = kin;
+            station_kin.velocity = at.velocity;
+            const weapons::ImpactPrediction p =
+                weapons::predict_impact(def, env_, station_kin, at.position);
+            impact_point_ = p.point_ecef;
+            impact_valid_ = p.valid;
+        });
 }
 
 void F16Vehicle::control(sim::World& world, const sim::Command& c) {
@@ -728,6 +763,7 @@ bool F16Vehicle::shot_ready(const sim::World& world) const {
         }
         const weapons::SeekerKind seeker = (*library_)[*weapon].seeker.kind;
         ready = seeker == weapons::SeekerKind::Infrared ? rail_seeker_.locked
+                : seeker == weapons::SeekerKind::Laser  ? des.kind == world::designation::kLaserSpot
                                                         : des.kind == world::designation::kTrack;
     });
     return ready;
@@ -790,6 +826,10 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
                 if (!rail_seeker_.locked) {
                     return refuse(refusal::kNoLock);
                 }
+            } else if (seeker == weapons::SeekerKind::Laser) {
+                if (des.kind != world::designation::kLaserSpot) {
+                    return refuse(refusal::kNoLock);
+                }
             } else if (seeker != weapons::SeekerKind::None &&
                        seeker != weapons::SeekerKind::RadarActive &&
                        des.kind == world::designation::kNone) {
@@ -829,6 +869,13 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
             launch.seeker_axis = rail_seeker_.axis;
             launch.seeker_signal = rail_seeker_.signal;
             launch.seeker_threshold = rail_seeker_.threshold;
+            // A FixedPoint store (W14 DRIFT) takes its aim point from the
+            // designation at this instant; spawn freezes it there.
+            if ((*library_)[*weapon].guidance.kind == weapons::GuidanceKind::FixedPoint &&
+                des.kind != world::designation::kNone) {
+                launch.aim_point = des.point_ecef;
+                launch.has_aim_point = true;
+            }
             type = *weapon;
             released = true;
             // 6. On to the next station with the same store; none: stay, and
@@ -938,6 +985,12 @@ void F16Vehicle::step(sim::World& world) {
     // release gate never reads a state older than the last step.
     if (sim::is_due(world.tick(), sim::RateGroup::Systems)) {
         update_rail_seeker(world);
+        // The release cue is a 20 Hz display value, not 100 Hz: every fifth
+        // Systems tick. The cache is derived and feeds nothing in the sim,
+        // so the gate does not affect determinism.
+        if (world.tick() % 20 == 0) {
+            update_impact_prediction(world);
+        }
     }
 }
 

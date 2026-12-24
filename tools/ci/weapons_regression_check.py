@@ -1,25 +1,30 @@
 #!/usr/bin/env python3
-"""Munition-dynamics regression check (W05 P3b).
+"""Munition-dynamics regression check (W05 P3b, extended W14 P3).
 
-Runs tests/weapons/weapons_regression.cpp: test_round released level at three
-altitudes through the real path (sim::World, flat Environment, WeaponLibrary,
-MunitionSystem), and compares its trace with the golden trace, value for
-value. The sim is deterministic per build and platform (DR-02), so the
-expected difference is zero: any change to the dynamics system, the
-integrator, the atmosphere or the test_round data shows up here; only a
-difference of one in the last printed digit, from C-runtime rounding, is
-accepted. On a mismatch the check prints the first differing row and the
-largest difference per column, which tells an intended change (a small,
-spread-out drift) from a broken one.
+Runs tests/weapons/weapons_regression.cpp: one trajectory per W14 family
+(test_round at three altitudes, gravel_medium, beam_light and drift: one
+release each) through the real path (sim::World, flat Environment,
+WeaponLibrary, SeekerSystem, GuidanceSystem, MunitionSystem), and compares
+the trace with the golden trace, value for value. The sim is deterministic
+per build and platform (DR-02), so the expected difference is zero: any
+change to the dynamics system, the integrator, the atmosphere or the
+family data shows up here; only a difference of one in the last printed
+digit, from C-runtime rounding, is accepted. On a mismatch the check
+prints the first differing row and the largest difference per column,
+which tells an intended change (a small, spread-out drift) from a broken
+one.
 
-The release: 36.6 N, 115.5 W over the flat plane at 0 m, at 1000, 5000 and
-10000 m above ground (rounds 0, 1, 2), velocity horizontal (due east in the
-local frame) at 300 m/s; test_round is an Eject round, so it also starts with
-5 m/s downward. It has no motor, no guidance and no random draws.
+The release: 36.6 N, 115.5 W over the flat plane at 0 m, velocity
+horizontal (due east in the local frame); test_round at 1000, 5000 and
+10000 m above ground (rounds 0, 1, 2) at 300 m/s, the other families at
+1500 m at 250 m/s. All are Eject rounds, so they also start with 5 m/s
+downward. The ballistic rounds have no motor, no guidance and no random
+draws.
 
 Trace columns (one CSV row per round per 0.1 s of sim time, plus one impact
 row per round):
-    round        0..2, the altitude order above
+    family       test_round, gravel, beam or drift
+    round        index within its family (0..2 for test_round, 0 otherwise)
     t            sim time in s since the release (the impact row is on the
                  400 Hz tick grid, not the 0.1 s one)
     phase        "flight", or "impact" for the row of the tick that ended the flight
@@ -31,11 +36,12 @@ row per round):
     mach         Mach number (likewise)
 
 The check also looks at an envelope that does not depend on the golden: all
-values finite; per round the time strictly increases, the 0.1 s rows follow
-each other without a gap, the impact row comes within one step of the last
-flight row, the height never increases after the release (a ballistic round
-with a downward start), speed and Mach are 0 in the t=0 row and positive
-after it, the round ids are 0, 1, 2, and the round ends with exactly one
+values finite; per (family, round) the time strictly increases, the 0.1 s
+rows follow each other without a gap, the impact row comes within one step
+of the last flight row, the height never increases after the release for
+the ballistic families (test_round and gravel, with a downward start), speed
+and Mach are 0 in the t=0 row and positive after it, the (family, round)
+groups are exactly EXPECTED_GROUPS, and the round ends with exactly one
 impact row, at or just below the ground.
 
 Accept an intended change by recording a new golden:
@@ -60,8 +66,15 @@ import sys
 import tempfile
 from pathlib import Path
 
-EXPECTED_ROUNDS = 3
-TEXT_COLUMNS = ("phase",)
+EXPECTED_GROUPS = {
+    ("test_round", "0"),
+    ("test_round", "1"),
+    ("test_round", "2"),
+    ("gravel", "0"),
+    ("beam", "0"),
+    ("drift", "0"),
+}
+TEXT_COLUMNS = ("family", "phase")
 STEP = 0.1                # s between flight rows
 IMPACT_BELOW_M = 5.0      # the impact row is at most this far below the ground (the golden shows -0.03 to -0.29 m)
 
@@ -77,46 +90,45 @@ def read(path: Path) -> tuple[list[str], list[list[str]]]:
 def envelope(header: list[str], rows: list[list[str]]) -> list[str]:
     errs: list[str] = []
     col = {name: i for i, name in enumerate(header)}
-    per_round: dict[str, list[list[str]]] = {}
+    per_round: dict[tuple[str, str], list[list[str]]] = {}
     for r in rows:
         for name, i in col.items():
             if name not in TEXT_COLUMNS and not math.isfinite(float(r[i])):
-                errs.append(f"round {r[col['round']]} t={r[col['t']]}: {name} is not finite")
-        per_round.setdefault(r[col["round"]], []).append(r)
-    if len(per_round) != EXPECTED_ROUNDS:
-        errs.append(f"{len(per_round)} rounds in the trace, expected {EXPECTED_ROUNDS}")
-    if set(per_round) != {"0", "1", "2"}:
-        errs.append(f"round ids {sorted(per_round)}, expected 0, 1, 2")
-    for rid, rs in per_round.items():
+                errs.append(f"round {r[col['family']]}/{r[col['round']]} t={r[col['t']]}: {name} is not finite")
+        per_round.setdefault((r[col["family"]], r[col["round"]]), []).append(r)
+    if set(per_round) != EXPECTED_GROUPS:
+        errs.append(f"rounds {sorted(per_round)}, expected {sorted(EXPECTED_GROUPS)}")
+    for (family, rid), rs in per_round.items():
         phases = [r[col["phase"]] for r in rs]
         if phases[-1] != "impact" or phases.count("impact") != 1:
-            errs.append(f"round {rid}: must end with exactly one impact row")
+            errs.append(f"round {family}/{rid}: must end with exactly one impact row")
         prev_t = prev_h = None
         for n, r in enumerate(rs):
             t, h = float(r[col["t"]]), float(r[col["alt_agl_m"]])
             if prev_t is not None:
                 if t <= prev_t:
-                    errs.append(f"round {rid}: time not increasing at t={t}")
+                    errs.append(f"round {family}/{rid}: time not increasing at t={t}")
                 elif r[col["phase"]] == "flight" and abs(t - prev_t - STEP) > 1e-6:
-                    errs.append(f"round {rid}: gap in the 0.1 s rows at t={t}")
+                    errs.append(f"round {family}/{rid}: gap in the 0.1 s rows at t={t}")
                 elif r[col["phase"]] == "impact" and t - prev_t > STEP + 1e-6:
                     errs.append(
-                        f"round {rid}: impact row more than one step after the last "
+                        f"round {family}/{rid}: impact row more than one step after the last "
                         f"flight row at t={t}")
-                if h > prev_h + 1e-6:
-                    errs.append(f"round {rid}: height increased at t={t} ({prev_h:.3f} -> {h:.3f} m)")
+                if family in ("test_round", "gravel") and h > prev_h + 1e-6:
+                    errs.append(
+                        f"round {family}/{rid}: height increased at t={t} ({prev_h:.3f} -> {h:.3f} m)")
             elif r[col["phase"]] != "flight" or t != 0.0:
-                errs.append(f"round {rid}: must start with a flight row at t=0")
+                errs.append(f"round {family}/{rid}: must start with a flight row at t=0")
             speed, mach = float(r[col["speed"]]), float(r[col["mach"]])
             if t == 0.0:
                 if speed != 0.0 or mach != 0.0:
-                    errs.append(f"round {rid}: the t=0 row must show the release speed 0")
+                    errs.append(f"round {family}/{rid}: the t=0 row must show the release speed 0")
             elif speed <= 0.0 or mach <= 0.0:
-                errs.append(f"round {rid}: speed or Mach not positive at t={t}")
+                errs.append(f"round {family}/{rid}: speed or Mach not positive at t={t}")
             if r[col["phase"]] == "flight" and h < 0.0:
-                errs.append(f"round {rid}: flight row below the ground at t={t}")
+                errs.append(f"round {family}/{rid}: flight row below the ground at t={t}")
             if r[col["phase"]] == "impact" and not -IMPACT_BELOW_M < h < 0.0:
-                errs.append(f"round {rid}: impact row at {h:.2f} m, expected just below the ground")
+                errs.append(f"round {family}/{rid}: impact row at {h:.2f} m, expected just below the ground")
             prev_t, prev_h = t, h
         if len(errs) > 20:
             errs.append("...")
@@ -147,7 +159,7 @@ def compare(header: list[str], got: list[list[str]], golden_header: list[str], w
     for g, w in zip(got, want):
         if g == w:
             continue
-        where = f"round {g[0]} t={g[1]}"
+        where = f"round {g[0]}/{g[1]} t={g[2]}"
         for name, a, b in zip(header, g, w):
             if a == b:
                 continue

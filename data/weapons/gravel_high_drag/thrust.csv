@@ -1,0 +1,4 @@
+# thrust.csv: thrust over time since ignition (none: unpowered) of gravel_high_drag. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+time,value,unit,page,status,basis
+0,0,N,,tuning,invented for Viper

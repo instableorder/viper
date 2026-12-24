@@ -245,6 +245,15 @@ sim::Entity spawn_munition(sim::World& world, const WeaponLibrary& library, std:
          def.seeker.kind == SeekerKind::AntiRadiation)) {
         ecs.get<MunitionGuidance>(e).drift_direction = draw_unit_direction(b.rng);
     }
+    // A FixedPoint round's aim point is fixed at release (W14 DRIFT): seed
+    // it from the launch, stamped with the spawn tick as its support tick
+    // (support_interval=0, so no support system ever rewrites it).
+    if (def.guidance.kind == GuidanceKind::FixedPoint && launch.has_aim_point &&
+        ecs.has<MunitionGuidance>(e)) {
+        MunitionGuidance& g = ecs.get<MunitionGuidance>(e);
+        g.aim_point = launch.aim_point;
+        g.last_support_tick = static_cast<std::uint32_t>(world.tick());
+    }
 
     if (ecs.has<MunitionSeeker>(e)) {
         // The seeker starts in Search, not Off (owner decision, W09): until

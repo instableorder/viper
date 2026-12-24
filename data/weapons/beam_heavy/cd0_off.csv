@@ -1,0 +1,5 @@
+# cd0_off.csv: table of beam_heavy. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+mach,value,unit,page,status,basis
+0,0.20,,,tuning,invented for Viper: raised 0.06 to 0.20: at 0.06 the heavy bomb reached far beyond beam_light's basket and approached DRIFT's glide role; 0.20 gives a ~6000 m basket from 1500 m at 250 m/s (6050 m falls short by 3.1 m) comparable to beam_light's 6300 m
+3,0.20,,,tuning,invented for Viper: raised 0.06 to 0.20: at 0.06 the heavy bomb reached far beyond beam_light's basket and approached DRIFT's glide role; 0.20 gives a ~6000 m basket from 1500 m at 250 m/s (6050 m falls short by 3.1 m) comparable to beam_light's 6300 m

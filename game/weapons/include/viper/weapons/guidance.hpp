@@ -207,7 +207,10 @@ struct MunitionSeeker {
 // writers, disjoint fields: the weapons.guidance system writes `phase`,
 // `accel_command`, `drift` and the debug counters every Physics tick; the
 // launcher support / datalink (W13) writes `aim_point`, `aim_velocity` and
-// `last_support_tick`; spawn writes `drift_direction` once. The
+// `last_support_tick` (and returns early when support_interval is 0); spawn
+// writes `drift_direction` once, and for a FixedPoint round with a release
+// aim point also seeds `aim_point` and `last_support_tick` (W14 DRIFT).
+// The
 // weapons.dynamics system reads `accel_command` and feeds it to step_body.
 struct MunitionGuidance {
     static constexpr sim::ComponentId kComponentId = world::component::kMunitionGuidance;

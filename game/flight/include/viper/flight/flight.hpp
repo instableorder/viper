@@ -298,6 +298,12 @@ struct JetView {
     bool has_target = false;
     sim::Vec3 target_ecef{};
     bool shoot_cue = false;
+    // The selected store's predicted impact (W14 release cue), cached in
+    // F16Vehicle every fifth Systems tick (every 20th base tick, 20 Hz).
+    // impact_point blends in lerp only when
+    // both ticks are valid; impact_valid snaps to the newer tick.
+    sim::Vec3 impact_point{};
+    bool impact_valid = false;
     // The jet's Health is dead: a burst took its last Health (W11). The jet
     // is a wreck for now — what death does to the flight is the aircraft
     // damage plan's business (docs/plans/W11-fuze-and-damage.md, "Damage").

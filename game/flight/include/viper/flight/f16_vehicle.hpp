@@ -88,6 +88,12 @@ public:
     // cockpit shows, it does not refresh it (release() does that at its top).
     [[nodiscard]] bool shot_ready(const sim::World& world) const;
 
+    // The selected store's cached impact prediction (W14 release cue),
+    // refreshed every fifth Systems tick (every 20th base tick, 20 Hz);
+    // Flight::view() copies it into JetView.
+    [[nodiscard]] sim::Vec3 impact_point() const noexcept { return impact_point_; }
+    [[nodiscard]] bool impact_valid() const noexcept { return impact_valid_; }
+
 private:
     struct Tunings;
 
@@ -120,6 +126,8 @@ private:
     // the publish), on snapshot restore, and at the top of release(), so the
     // gate and the cockpit read the same fresh state.
     void update_rail_seeker(const sim::World& world);
+    // Refresh the impact prediction cache from the selected store (W14).
+    void update_impact_prediction(const sim::World& world);
 
     std::unique_ptr<fm::F16> jet_;
     // The jet's Health went dead on an earlier step (W11): the one-shot log
@@ -133,6 +141,8 @@ private:
     // The selected station's pre-launch seeker state (W10b P4): runtime cache,
     // not saved state (see stores_control.hpp).
     RailSeeker rail_seeker_;
+    sim::Vec3 impact_point_{};
+    bool impact_valid_ = false;
     world::Environment& env_;
     std::unique_ptr<Tunings> tunings_;
 };
