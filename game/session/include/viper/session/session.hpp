@@ -107,8 +107,7 @@ struct Session {
     weapons::WeaponLibrary library;
     sim::EventBuffer events;
     flight::Flight flight;
-    world::DecoySystem decoys;  // after flight: decoys step after the jet's dispenser
-                                // (drone dispensers step above the session, one tick later)
+    world::DecoySystem decoys;               // after flight: decoys step after the dispensers
     weapons::SeekerSystem seekers;           // before guidance: seekers write, guidance reads
     weapons::LauncherSupportSystem support;  // after seekers, before guidance (within Systems)
     weapons::GuidanceSystem guidance;        // before munitions: weapons.guidance first

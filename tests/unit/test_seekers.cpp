@@ -4041,7 +4041,7 @@ VIPER_TEST("seekers: Search applies no gates, a flare in view before lock is loc
 }
 
 VIPER_TEST("seekers: losing the track while a decoy holds the head records kDecoy") {
-    enum class End { LeavesView, BurnsOut };
+    enum class End : std::uint8_t { LeavesView, BurnsOut };
     for (const End end : {End::LeavesView, End::BurnsOut}) {
         auto edits = decoy_edits("0", "0", "0");
         edits.emplace_back("memory_time", "0.2");
