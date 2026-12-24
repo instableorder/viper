@@ -2,7 +2,9 @@
 // dither and noise coordinates, the baked noise volume and what the settings mean.
 // The dither and the noise coordinates have counterparts in shaders/clouds.glsl
 // that do the same arithmetic; the unit tests pin this side down. The layer's
-// shell and density are in shaders/clouds_shape.h, which the tests run as it is.
+// shell and density, the light and the march, and the upsample's weights are in
+// shaders/clouds_shape.h, clouds_ray.h and clouds_upsample.h, which the tests
+// run as they are.
 //
 // One hand-set layer, no weather: a shell around the ellipsoid between two
 // geodetic heights. The planet is the sphere the atmosphere tables use (radius
@@ -80,34 +82,30 @@ struct EyeCell {
 // Worley channels are inverted: 1 at a feature point.
 [[nodiscard]] std::vector<std::uint8_t> bake_noise(std::uint32_t size, std::uint32_t seed);
 
-// How much the march costs per pixel: the crude setting is the cheap core, the target
-// setting adds detail erosion, a multiple-scattering approximation and more steps
-// (DR-56: a cost for a visibly cheaper cloud is not the number asked for, so both
-// are first-class and the benchmark states which one it ran).
+// The cloud's edges: crude has the smooth body noise alone, target adds wisps and billows, one
+// more texture read per sample in cloud. Light and steps are the same in both.
 enum class Quality : std::uint8_t { Crude, Target };
-inline constexpr std::uint32_t kCrudeSteps = 24;
-inline constexpr std::uint32_t kTargetSteps = 64;
 [[nodiscard]] std::string_view quality_name(Quality q) noexcept;
 [[nodiscard]] std::optional<Quality> parse_quality(std::string_view name) noexcept;
-// Steps for a setting: `requested` if given (0: the quality's own), kept within what the shader
-// can use.
-[[nodiscard]] constexpr std::uint32_t effective_steps(Quality quality,
-                                                      std::uint32_t requested) noexcept {
-    const std::uint32_t steps =
-        requested != 0 ? requested : (quality == Quality::Target ? kTargetSteps : kCrudeSteps);
+// The most densities a ray reads along its way (not counting those towards the sun). The march
+// chooses its steps by what it meets and most rays need far fewer; one that runs short lengthens
+// its steps, so it still reaches its end. `requested` 0: the default.
+inline constexpr std::uint32_t kDefaultSteps = 128;
+[[nodiscard]] constexpr std::uint32_t effective_steps(std::uint32_t requested) noexcept {
+    const std::uint32_t steps = requested != 0 ? requested : kDefaultSteps;
     return steps < 4 ? 4 : (steps > 256 ? 256 : steps);
 }
 
-// Where in its step a march sample is taken.
+// What scales a ray's first steps, in the open and in each cloud, by 0.5 to 1.5.
 enum class StepOffset : std::uint8_t {
-    World,  // the dither of the world cell the step falls in: new values as the eye moves
-    Fixed,  // one value per march pixel for all its steps, the same every frame and in both eyes
-    Off,    // the middle
+    World,  // the dither of the world cell where the ray enters the layer: new as the eye moves
+    Fixed,  // one value per march pixel, the same every frame and in both eyes
+    Off,    // nothing: neighbouring rays step alike, and a ray steps alike from frame to frame
 };
 [[nodiscard]] std::string_view offset_name(StepOffset o) noexcept;
 [[nodiscard]] std::optional<StepOffset> parse_offset(std::string_view name) noexcept;
 
-// What cloud_shape (shaders/clouds_shape.h) adds to the weather so that `coverage` (0..1) is the
+// What cloud_body (shaders/clouds_shape.h) adds to the weather so that `coverage` (0..1) is the
 // share of the sky with cloud overhead (optical depth over 0.1), in either quality. 0: no cloud
 // anywhere; 1: closed.
 [[nodiscard]] double cover_offset(Quality quality, double coverage) noexcept;

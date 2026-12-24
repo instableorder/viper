@@ -1,6 +1,7 @@
 // The cloud march (src/clouds_pass.hpp), at the march resolution: one ray per
 // pixel through the layer shell, from the eye to the scene's surface or the
-// layer's far side, in the multiview path (one pass for every eye).
+// layer's far side, in the multiview path (one pass for every eye). The steps
+// are march_clouds (clouds_ray.h); here is what they meet.
 //
 // Writes the march image, the whole interface to the next stage:
 //   location 0   rgb the clouds' in-scattered radiance along the ray, haze
@@ -8,12 +9,42 @@
 //   location 1   the distance along the ray to the surface the march stopped at
 // A temporal stage would sit between this and the upsample and read both.
 #include "clouds.glsl"
+#include "clouds_ray.h"
 
 layout(set = 1, binding = 0) uniform sampler2DArray scene_depth;  // resolved, full size
 
 layout(location = 0) in vec2 in_ndc;
 layout(location = 0) out vec4 out_march;
 layout(location = 1) out float out_distance;
+
+// The ray being marched, set before march_clouds.
+vec3 ray_dir;
+vec3 ray_centre;  // the eye from the planet's centre, m
+float ray_phase;
+
+float ray_density(float t) {
+    vec3 rel = ray_dir * t;
+    return cloud_density(rel, height_at(frame.views[gl_ViewIndex], rel));
+}
+
+float ray_sun_density(float t, float s) {
+    vec3 rel = ray_dir * t + frame.sun_dir.xyz * s;
+    float h = height_at(frame.views[gl_ViewIndex], rel);
+    if (h >= pc.layer.x + pc.layer.y) {
+        return 0.0;  // above the layer
+    }
+    return cloud_density_smooth(rel, h);
+}
+
+vec3 ray_light(float t, float density) {
+    vec3 rel = ray_dir * t;
+    float h = height_at(frame.views[gl_ViewIndex], rel);
+    vec3 up = normalize(ray_centre + rel);
+    vec3 sun_e = frame.sun_illum.rgb * sun_transmittance(bottom_radius() + h * 1e-3, dot(up, frame.sun_dir.xyz));
+    float hf = (h - pc.layer.x) / pc.layer.y;
+    return sun_e * cloud_sunlight(ray_phase, sun_optical_depth(t)) +
+           cloud_ambient(sky_irradiance_at(-up), sky_irradiance_at(up), hf);
+}
 
 void main() {
     ViewData v = frame.views[gl_ViewIndex];
@@ -59,75 +90,32 @@ void main() {
         return;
     }
 
-    vec3 sun = frame.sun_dir.xyz;
-#ifdef CLOUDS_TARGET
-    vec4 phase = sun_phase(dot(dir, sun));
-#else
-    float phase = sun_phase(dot(dir, sun));
-#endif
-    float pixel_angle = (v.fov.x + v.fov.y) / pc.march_width;
-    vec3 centre = v.eye_up.xyz * (bottom_radius() * 1000.0 + v.eye_up.w);
-    float n = float(pc.steps);
-    // gl_FragCoord is the same in both eyes, so they share the fixed offset.
-    float pixel_offset = pc.step_offset == VIPER_CLOUDS_OFFSET_FIXED
-                             ? hash_unit(uvec3(gl_FragCoord.xy, 0u)) : 0.5;
-
-    vec3 radiance = vec3(0.0);
-    float transmittance = 1.0;
-    float weighted_distance = 0.0;
-    float weight_sum = 0.0;
-    for (int i = 0; i < pc.steps; ++i) {
-        // Steps lengthen with distance: u^2 packs them near the eye and the horizon still gets some.
-        float u_mid = (float(i) + 0.5) / n;
-        float t_mid = t0 + length_m * u_mid * u_mid;
-        float offset = pc.step_offset == VIPER_CLOUDS_OFFSET_WORLD
-                           ? world_dither(v, dir * t_mid, t_mid, pixel_angle) : pixel_offset;
-        float u = (float(i) + offset) / n;
-        float t = t0 + length_m * u * u;
-        float dt = length_m * (2.0 * float(i) + 1.0) / (n * n);
-        vec3 rel = dir * t;
-        float h = height_at(v, rel);
-        float density = cloud_density(rel, h);
-        if (density <= 0.002) {
-            continue;
-        }
-        float sigma = SIGMA_E * pc.layer.w * density;
-
-        vec3 p = centre + rel;
-        float r = length(p);
-        vec3 up = p / r;
-        vec3 sun_e = frame.sun_illum.rgb * sun_transmittance(bottom_radius() + h * 1e-3, dot(up, sun));
-        float tau = sun_optical_depth(v, rel, sun);
-        float hf = (h - base) / pc.layer.y;
-        // The sky above and the ground below, brighter at the top; as radiance, not irradiance.
-        vec3 ambient = mix(sky_irradiance_at(-up), sky_irradiance_at(up), 0.5 + 0.5 * hf) / PI;
-        vec3 scattered = sun_e * sun_scatter(phase, tau) + ambient * mix(0.6, 1.0, hf);
-
-        float step_t = exp(-sigma * dt);
-        float w = transmittance * (1.0 - step_t);
-        radiance += w * scattered;
-        weighted_distance += w * t;
-        weight_sum += w;
-        transmittance *= step_t;
-        if (transmittance < 0.01) {
-            transmittance = 0.0;
-            break;
-        }
+    ray_dir = dir;
+    ray_centre = v.eye_up.xyz * (bottom_radius() * 1000.0 + v.eye_up.w);
+    ray_phase = cloud_phase(dot(dir, frame.sun_dir.xyz));
+    float offset = 0.5;
+    if (pc.step_offset == VIPER_CLOUDS_OFFSET_WORLD) {
+        // Where the ray enters the layer. Rays from inside it all enter at the eye, and the picture
+        // would pulse with the one cell they share.
+        float at = max(t0, 500.0);
+        offset = world_dither(v, dir * at, at, (v.fov.x + v.fov.y) / pc.march_width);
+    } else if (pc.step_offset == VIPER_CLOUDS_OFFSET_FIXED) {
+        // gl_FragCoord is the same in both eyes, so they share it.
+        offset = hash_unit(uvec3(gl_FragCoord.xy, 0u));
     }
-    if (weight_sum <= 0.0) {
+    CloudMarch cloud = march_clouds(t0, t0 + length_m, dot(dir, v.eye_up.xyz), pc.samples, 0.5 + offset);
+    if (cloud.transmittance >= 1.0) {
         return;
     }
 
     // Haze up to the cloud's mean distance: the cloud is seen through it, and
     // what the cloud hides is seen without it (the scene's own haze, in front of the cloud, stays).
-    float cloud_distance = weighted_distance / weight_sum;
-    vec4 ap = aerial_perspective(dir * cloud_distance);
+    vec4 ap = aerial_perspective(dir * cloud.distance);
     vec3 haze = ap.rgb * frame.sun_illum.rgb;
-    float opacity = 1.0 - transmittance;
-    radiance = radiance * ap.a + haze * opacity;
+    vec3 radiance = cloud.light * ap.a + haze * (1.0 - cloud.transmittance);
     // Fade out towards the range limit, so the layer's edge never pops.
-    float fade = 1.0 - smoothstep(0.6, 1.0, cloud_distance / MAX_RANGE_M);
+    float fade = 1.0 - smoothstep(0.6, 1.0, cloud.distance / MAX_RANGE_M);
     radiance *= fade;
-    transmittance = mix(1.0, transmittance, fade);
+    float transmittance = mix(1.0, cloud.transmittance, fade);
     out_march = vec4(min(radiance * exposure.pre_exposure, vec3(HDR_MAX)), transmittance);
 }

@@ -2,7 +2,8 @@
 // world-anchored dither and noise coordinates, density and lighting.
 // include/viper/render/clouds.hpp has the same dither and noise coordinates in
 // C++ (the unit tests pin that side down); keep them together. The layer's
-// shell and density are in clouds_shape.h, which the tests run themselves.
+// shell and density are in clouds_shape.h, the light in a cloud and the march
+// in clouds_ray.h; the tests run those themselves.
 //
 // One layer between two heights above the ellipsoid, a shell around the
 // planet sphere the atmosphere uses. Lengths in metres here (the atmosphere's
@@ -19,7 +20,6 @@ layout(push_constant) uniform PushBlock {
 
 const float NOISE_TILE_M = 12000.0;  // clouds::kNoiseTileM
 const float MAX_RANGE_M = 100000.0;  // clouds::kMaxRangeM
-const float SIGMA_E = 0.04;          // extinction of density 1, per metre
 const float NO_SURFACE = 1.0e7;      // distance stored where the scene target has no depth
 
 // Height above the ellipsoid of the point `rel` metres from the eye.
@@ -88,68 +88,26 @@ vec4 cloud_noise(vec3 q) {
     return textureLod(noise_volume, q, 0.0);
 }
 
-#ifdef CLOUDS_TARGET
-const bool ERODED = true;
-#else
-const bool ERODED = false;
-#endif
-
-// Density 0..1 at `rel`, `h` metres above the ellipsoid.
+// Signed density (clouds_shape.h) at `rel`, `h` metres above the ellipsoid.
 float cloud_density(vec3 rel, float h) {
-    return cloud_shape(eye_noise + rel / NOISE_TILE_M, (h - pc.layer.x) / pc.layer.y, pc.layer.z, ERODED);
-}
-
-// --- Light -----------------------------------------------------------------------------------
-float henyey_greenstein(float g, float c) {
-    float g2 = g * g;
-    return (1.0 - g2) / (4.0 * PI * pow(max(1.0 + g2 - 2.0 * g * c, 1e-4), 1.5));
-}
-
-// A forward lobe and a back lobe; `k` narrows both (the multiple-scattering octaves).
-float cloud_phase(float c, float k) {
-    return mix(henyey_greenstein(0.8 * k, c), henyey_greenstein(-0.3 * k, c), 0.25);
-}
-
+    vec3 q = eye_noise + rel / NOISE_TILE_M;
+    float body = cloud_body(q, (h - pc.layer.x) / pc.layer.y, pc.layer.z);
 #ifdef CLOUDS_TARGET
-const int LIGHT_STEPS = 5;
+    return cloud_detail(q, body);
 #else
-const int LIGHT_STEPS = 3;
+    return body;
 #endif
-
-// Optical depth from `rel` towards the sun, a few samples that double in length.
-float sun_optical_depth(ViewData v, vec3 rel, vec3 sun) {
-    float tau = 0.0;
-    float len = 80.0;
-    float at = 0.0;
-    for (int i = 0; i < LIGHT_STEPS; ++i) {
-        vec3 p = rel + sun * (at + 0.5 * len);
-        tau += cloud_density(p, height_at(v, p)) * SIGMA_E * pc.layer.w * len;
-        at += len;
-        len *= 2.0;
-    }
-    return tau;
 }
 
-// Sunlight scattered towards the eye is this phase times what the optical depth to the sun lets
-// through. `c` is the cosine between the ray and the sun, so a ray needs its phase only once.
+// The same for the way to the sun, where the detail counts only by its mean.
+float cloud_density_smooth(vec3 rel, float h) {
+    vec3 q = eye_noise + rel / NOISE_TILE_M;
+    float body = cloud_body(q, (h - pc.layer.x) / pc.layer.y, pc.layer.z);
 #ifdef CLOUDS_TARGET
-// Wrenninge's multiple-scattering approximation: octaves that scatter less,
-// are attenuated less and are less forward-peaked.
-const vec4 OCTAVES = vec4(1.0, 0.5, 0.25, 0.125);
-vec4 sun_phase(float c) {
-    return OCTAVES * vec4(cloud_phase(c, OCTAVES.x), cloud_phase(c, OCTAVES.y),
-                          cloud_phase(c, OCTAVES.z), cloud_phase(c, OCTAVES.w));
-}
-float sun_scatter(vec4 phase, float tau) {
-    return dot(phase, exp(-tau * OCTAVES));
-}
+    return body - CLOUD_MEAN_BITE;
 #else
-float sun_phase(float c) {
-    return cloud_phase(c, 1.0);
-}
-float sun_scatter(float phase, float tau) {
-    return phase * exp(-tau);
-}
+    return body;
 #endif
+}
 
 #endif

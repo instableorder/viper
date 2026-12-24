@@ -323,7 +323,7 @@ VIPER_TEST("bench: a clouds run's row states the settings its cost depends on") 
     const std::string row = format_row(info, s);
     CHECK(
         contains(row,
-                 "\"clouds\":{\"quality\":\"target\",\"march_scale\":0.5000,\"steps\":64,"
+                 "\"clouds\":{\"quality\":\"target\",\"march_scale\":0.5000,\"max_samples\":64,"
                  "\"coverage\":0.5000,\"offset\":\"fixed\",\"march_width\":0,\"march_height\":0}"));
     // The pass names are the ones the graph reports: the clouds passes are in the row.
     CHECK(contains(row, "\"name\":\"clouds march\""));

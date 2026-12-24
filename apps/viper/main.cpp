@@ -110,14 +110,15 @@
 //                          it off nothing changes. Exit 5 if the noise volume cannot be made.
 //     --clouds-scale F     march resolution relative to the scene target (0.25..1, default 0.5);
 //                          in a headset by angle: as fine as that scale on a 1080p screen
-//     --clouds-steps N     march steps (4..256; default 24 crude, 64 target)
-//     --clouds-quality Q   crude (default) or target: detail erosion, a multiple-scattering
-//                          approximation and more steps
+//     --clouds-steps N     the most samples a ray takes on its way (4..256; default 128). Few need
+//                          that many; with too few the clouds coarsen, the far ones first
+//     --clouds-quality Q   the clouds' edges: crude (default) smooth, target with wisps and billows
 //     --clouds-coverage F  the share of the sky with cloud overhead: 0 clear .. 1 closed
 //                          (default 0.5)
-//     --clouds-offset O    where in its step a march sample is taken: world (default, a pattern
-//                          fixed to the ground, new values as you fly), fixed (one value per
-//                          pixel, the same every frame and in both eyes) or off (the middle).
+//     --clouds-offset O    a pattern on the length of a ray's first steps, which would hide
+//                          bands if there were any: off (default, none), fixed (one value per
+//                          pixel, the same every frame and in both eyes) or world (fixed to the
+//                          ground, new values as you fly)
 //                          Console, while flying: render clouds on|off, cloud-steps,
 //                          cloud-quality, cloud-offset, cloud-coverage, cloud-scale
 //   Fight (crude-fight slice):
@@ -331,10 +332,10 @@ struct Options {
     // Clouds.
     bool clouds = false;
     double clouds_scale = 0.5;
-    std::uint32_t clouds_steps = 0;  // 0: the quality's own
+    std::uint32_t clouds_steps = 0;  // 0: the default
     double clouds_coverage = 0.5;
     render::clouds::Quality clouds_quality = render::clouds::Quality::Crude;
-    render::clouds::StepOffset clouds_offset = render::clouds::StepOffset::World;
+    render::clouds::StepOffset clouds_offset = render::clouds::StepOffset::Off;
 };
 
 // "a,b,c,..." into exactly N numbers.
@@ -1372,7 +1373,7 @@ int main(int argc, char** argv) {
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
         "mie, hud, displays (cockpit display brightness), fov, scale, clouds on|off, "
-        "cloud-coverage, cloud-scale, cloud-steps (0: the quality's own), "
+        "cloud-coverage, cloud-scale, cloud-steps (the most samples of a ray, 0: the default), "
         "cloud-quality crude|target and cloud-offset world|fixed|off (with --clouds), "
         "stress-min-pixels, stress-shadow-strength and "
         "stress-shadows|stress-shadow-trees|stress-shadow-freeze on|off (with --stress), "
@@ -1412,8 +1413,7 @@ int main(int argc, char** argv) {
                  {"stress-shadow-freeze", &settings.stress_shadow_freeze}}};
             const auto cloud_steps = [&settings] {
                 return std::format("cloud-steps {}",
-                                   render::clouds::effective_steps(settings.clouds_quality,
-                                                                   settings.clouds_steps));
+                                   render::clouds::effective_steps(settings.clouds_steps));
             };
             if (args.empty()) {
                 for (const Knob& k : knobs) {
@@ -1486,7 +1486,7 @@ int main(int argc, char** argv) {
             if (args.size() == 2 && args[0] == "cloud-quality") {
                 if (const auto quality = render::clouds::parse_quality(args[1])) {
                     settings.clouds_quality = *quality;
-                    out.push_back(std::format("cloud-quality {}, {}", args[1], cloud_steps()));
+                    out.push_back(std::format("cloud-quality {}", args[1]));
                     return;
                 }
             }

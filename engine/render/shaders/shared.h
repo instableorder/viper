@@ -334,10 +334,10 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 // own position is in its ViewData.
 struct CloudsPush {
     vec4 layer;         // x base height above the ellipsoid (m), y thickness (m),
-                        // z clouds::cover_offset, w density scale
+                        // z clouds::cover_offset, w unused
     float near_plane;   // m
     float march_width;  // march image width, pixels
-    int steps;          // march steps
+    int samples;        // the most densities a ray may read along its way
     int step_offset;    // VIPER_CLOUDS_OFFSET_*
 };
 

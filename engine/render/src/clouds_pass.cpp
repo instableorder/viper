@@ -266,11 +266,11 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     gpu::CloudsPush push{};
     push.near_plane = static_cast<float>(settings_.near_plane);
     push.march_width = static_cast<float>(size.width);
-    push.steps = static_cast<int>(clouds::effective_steps(quality, settings_.clouds_steps));
+    push.samples = static_cast<int>(clouds::effective_steps(settings_.clouds_steps));
     push.step_offset = static_cast<int>(settings_.clouds_offset);
     push.layer = {static_cast<float>(clouds::kBaseHeightM), static_cast<float>(clouds::kThicknessM),
                   static_cast<float>(clouds::cover_offset(quality, settings_.clouds_coverage)),
-                  1.0F};
+                  0.0F};
 
     const std::string suffix = rc.name == "main" ? "" : std::format(" ({})", rc.name);
     const VkDescriptorSet frame_set = rc.frame_set;

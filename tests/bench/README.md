@@ -172,11 +172,13 @@ build/linux-clang/apps/viper --theatre ~/.cache/viper/out/nevada --clouds --clou
   --bench-out rows.jsonl --bench-commit "$(git rev-parse --short HEAD)" --bench-theatre nevada
 ```
 
-A clouds row's **Mode** says the quality, march scale, steps and coverage, the step offset if it is
-not `world`, and the size marched
-(`flat, clouds crude (scale 0.5, 24 steps, coverage 0.5, offset fixed, march 614x488)`), so each
-setting is its own line and none replaces the baseline. They are the settings in use when the run
-ended, as are MSAA, render scale and exposure; with `render clouds off` by then the row names no
+A clouds row's **Mode** says the quality, march scale, the most samples a ray may take, coverage, the
+step offset if it is not `world`, and the size marched
+(`flat, clouds target (scale 0.5, at most 128 samples, coverage 0.4, offset off, march 614x488)`), so
+each setting is its own line and none replaces the baseline. Rows that say `24 steps` (up to 1b1eda02b3)
+are of a march that split every ray into that many steps, with darker clouds: compare their times, not
+their step counts, with later rows. A row has the settings in use when the run
+ended, as with MSAA, render scale and exposure; with `render clouds off` by then the row names no
 clouds. The cost is the `clouds march` and `clouds upsample` passes. The target is 0.8 ms for both
 passes and both eyes at 2 x 3560 x 3560 on the 5090; it is recorded, not gated.
 

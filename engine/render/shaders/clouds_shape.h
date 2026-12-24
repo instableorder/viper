@@ -72,12 +72,10 @@ VIPER_INLINE vec2 shell_first_piece(float planet_m, float h_eye, float mu, float
     return piece;
 }
 
-// Density 0..1 at `q` (noise tiles), at the share `hf` of the layer's height. `cover_offset` is
-// clouds::cover_offset of the coverage asked for; `eroded` the target quality.
-VIPER_INLINE float cloud_shape(vec3 q, float hf, float cover_offset, bool eroded) {
-    if (hf <= 0.0f || hf >= 1.0f) {
-        return 0.0f;
-    }
+// Signed density at `q` (noise tiles), at the share `hf` of the layer's height: 0..1 in cloud;
+// below 0 outside it, the further below the emptier the air, which tells the march how far it may
+// step. `cover_offset` is clouds::cover_offset of the coverage asked for.
+VIPER_INLINE float cloud_body(vec3 q, float hf, float cover_offset) {
     // Coverage varies over tens of kilometres: the lumps channel read at a fraction of the
     // frequency. No lower limit: held at 0 the densest noise would stay cloud in a clear sky.
     vec3 weather_shift = {0.31f, 0.31f, 0.31f};
@@ -85,18 +83,23 @@ VIPER_INLINE float cloud_shape(vec3 q, float hf, float cover_offset, bool eroded
     float cover = min(cover_offset + (weather - 0.4f) * 1.5f, 1.0f);
     float threshold = (1.0f - cover) * 0.85f;
     float profile = smoothstep(0.0f, 0.12f, hf) * (1.0f - smoothstep(0.55f, 1.0f, hf));
-    // The body noise is at most 1, so here the density below is 0 whatever it is: spare the fetch.
-    if (threshold >= profile) {
-        return 0.0f;
+    // The body noise is at most 1, so here it is no cloud whatever it is: spare the fetch.
+    float body = threshold >= profile ? 1.0f : cloud_noise(q).x;
+    return min((body * profile - threshold) * 2.5f, 1.0f);
+}
+
+// What the detail takes from the density, about, where it is not looked up: outside the cloud, and
+// on the way to the sun.
+VIPER_CONST float CLOUD_MEAN_BITE = 0.15f;
+
+// Wisps and billows eat the edges, more where the cloud is thin. `body` is cloud_body at `q`.
+VIPER_INLINE float cloud_detail(vec3 q, float body) {
+    if (body <= 0.0f) {
+        return body - CLOUD_MEAN_BITE;
     }
-    float d = clamp((cloud_noise(q).x * profile - threshold) * 2.5f, 0.0f, 1.0f);
-    if (eroded && d > 0.0f) {
-        // Wisps and billows eat the edges, more where the cloud is thin.
-        vec4 n = cloud_noise(q * 4.0f);
-        float wisps = n.y * 0.5f + n.z * 0.3f + n.w * 0.2f;
-        d = clamp(d - (1.0f - wisps) * 0.35f * (1.0f - 0.5f * d), 0.0f, 1.0f);
-    }
-    return d;
+    vec4 n = cloud_noise(q * 4.0f);
+    float wisps = n.y * 0.5f + n.z * 0.3f + n.w * 0.2f;
+    return body - (1.0f - wisps) * 0.35f * (1.0f - 0.5f * body);
 }
 
 #ifdef __cplusplus

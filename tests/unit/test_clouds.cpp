@@ -1,6 +1,7 @@
 // The clouds feature's pure parts (PR 2): the noise bake, the world-anchored
-// dither, the noise coordinates, and the layer's shell and density as the shaders
-// compute them (clouds_shape.h). No GPU.
+// dither, the noise coordinates, and what the shaders compute themselves: the
+// layer's shell and density (clouds_shape.h), the light and the march
+// (clouds_ray.h) and the upsample's weights (clouds_upsample.h). No GPU.
 #include "test_harness.hpp"
 
 #include <viper/render/clouds.hpp>
@@ -8,10 +9,11 @@
 
 #include <algorithm>
 #include <array>
-#include <clouds_shape.h>
+#include <clouds_ray.h>
 #include <clouds_upsample.h>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -21,7 +23,7 @@ using namespace viper::render::clouds;
 namespace {
 
 constexpr double kPlanet = 6360000.0;
-constexpr double kExtinction = 0.04;  // of density 1, per metre (SIGMA_E in clouds.glsl)
+constexpr auto kExtinction = static_cast<double>(render::gpu::CLOUD_EXTINCTION);
 
 struct Interval {
     double enter, exit;
@@ -53,6 +55,45 @@ double height_along(double eye_h, double mu, double t) {
     return std::sqrt(c * c + 2.0 * c * mu * t + t * t) - kPlanet;
 }
 
+float layer_density(render::gpu::vec3 q, float hf, float offset, Quality quality) {
+    const float body = render::gpu::cloud_body(q, hf, offset);
+    return quality == Quality::Target ? render::gpu::cloud_detail(q, body) : body;
+}
+
+// What the shaders' march meets in these tests: signed density along the ray, the same towards the
+// sun, and the phase. The illuminance of a surface that faces the sun is 1.
+struct RayScene {
+    std::function<float(float)> density;
+    std::function<float(float, float)> sun_density;
+    float phase = 0.0F;
+};
+RayScene ray_scene;
+
+render::gpu::CloudMarch march(float start, float end, double climb = 0.0,
+                              std::uint32_t samples = kDefaultSteps) {
+    return render::gpu::march_clouds(start, end, static_cast<float>(climb),
+                                     static_cast<int>(samples), 1.0F);
+}
+
+// A cloud along the ray whose density rises over `ramp` metres from its near edge to `most`, and
+// falls the same way to its far edge; below 0 outside as steeply.
+std::function<float(float)> cloud_between(float near_edge, float far_edge, float ramp, float most) {
+    return [=](float t) {
+        const float in = std::min(t - near_edge, far_edge - t) / ramp;
+        return std::clamp(in * most, -1.0F, most);
+    };
+}
+
+double exact_transmittance(const std::function<float(float)>& density, float start, float end) {
+    double sum = 0.0;
+    const auto metres = static_cast<int>(end - start);
+    for (int i = 0; i < metres; ++i) {
+        const float t = start + 0.5F + static_cast<float>(i);
+        sum += std::max(static_cast<double>(density(t)), 0.0);
+    }
+    return std::exp(-sum * kExtinction);
+}
+
 // Share of the sky over southern Nevada, 200 km across, that holds cloud overhead.
 double covered_share(Quality quality, double coverage) {
     constexpr int kSide = 45;
@@ -70,10 +111,9 @@ double covered_share(Quality quality, double coverage) {
             const double up = (k + 0.5) * kStepM;
             const std::array<float, 3> q = noise_origin(eye_cell(sim::geo::to_ecef(
                 {sim::degrees(lat), sim::degrees(lon), sim::metres(kBaseHeightM + up)})));
-            const float density =
-                render::gpu::cloud_shape({q[0], q[1], q[2]}, static_cast<float>(up / kThicknessM),
-                                         offset, quality == Quality::Target);
-            optical_depth += static_cast<double>(density) * kExtinction * kStepM;
+            const float density = layer_density(
+                {q[0], q[1], q[2]}, static_cast<float>(up / kThicknessM), offset, quality);
+            optical_depth += std::max(static_cast<double>(density), 0.0) * kExtinction * kStepM;
         }
         covered += optical_depth > 0.1 ? 1 : 0;
     }
@@ -110,6 +150,19 @@ render::gpu::vec4 render::gpu::cloud_noise(vec3 q) {
         }
     }
     return {sum[0], sum[1], sum[2], sum[3]};
+}
+
+float render::gpu::ray_density(float t) {
+    return ray_scene.density(t);
+}
+
+float render::gpu::ray_sun_density(float t, float s) {
+    return ray_scene.sun_density(t, s);
+}
+
+render::gpu::vec3 render::gpu::ray_light(float t, float /*density*/) {
+    const float light = cloud_sunlight(ray_scene.phase, sun_optical_depth(t));
+    return {light, light, light};
 }
 
 VIPER_TEST("clouds: the noise bake is deterministic and depends on its seed") {
@@ -363,6 +416,66 @@ VIPER_TEST("clouds: a clear sky is empty everywhere, not only where it was sampl
     for (const Quality quality : {Quality::Crude, Quality::Target}) {
         const double cover = cover_offset(quality, 0.0) + (most[1] / 255.0 - 0.4) * 1.5;
         CHECK(most[0] / 255.0 <= (1.0 - cover) * 0.85);
+    }
+}
+
+VIPER_TEST("clouds: the march sees as much cloud as there is, wherever its steps fall") {
+    ray_scene.sun_density = [](float, float) { return 0.0F; };
+    ray_scene.phase = 0.0F;
+    struct Cloud {
+        float length, ramp, most;
+    };
+    for (const Cloud c : {Cloud{300.0F, 140.0F, 0.1F}, Cloud{400.0F, 150.0F, 0.1F},
+                          Cloud{600.0F, 250.0F, 0.3F}, Cloud{3000.0F, 800.0F, 0.6F}}) {
+        for (int i = 0; i < 60; ++i) {
+            const float at = 100.0F + 331.0F * static_cast<float>(i);
+            ray_scene.density = cloud_between(at, at + c.length, c.ramp, c.most);
+            const double seen = static_cast<double>(march(0.0F, 30000.0F).transmittance);
+            CHECK(near(seen, exact_transmittance(ray_scene.density, at, at + c.length), 0.04));
+        }
+    }
+    // Nothing there: nothing seen.
+    ray_scene.density = [](float) { return -0.2F; };
+    CHECK(near(static_cast<double>(march(0.0F, 100000.0F).transmittance), 1.0, 0.0));
+}
+
+VIPER_TEST("clouds: a cloud keeps its brightness while the eye comes nearer") {
+    // Half in the sun: a sample that wanders along the ray changes the light it finds.
+    ray_scene.sun_density = [](float t, float) {
+        return std::clamp((t - 5000.0F) / 500.0F, 0.0F, 0.6F);
+    };
+    ray_scene.phase = 0.2F;
+    ray_scene.density = cloud_between(5000.0F, 7000.0F, 700.0F, 0.5F);
+    std::array<double, 2> light{1.0e9, 0.0};
+    std::array<double, 2> through{1.0e9, 0.0};
+    for (int frame = 0; frame < 1100; ++frame) {
+        const float start = 2.67F * static_cast<float>(frame);  // 200 m/s, 75 frames a second
+        const render::gpu::CloudMarch seen = march(start, 30000.0F);
+        const auto l = static_cast<double>(seen.light.x);
+        const auto t = static_cast<double>(seen.transmittance);
+        light = {std::min(light[0], l), std::max(light[1], l)};
+        through = {std::min(through[0], t), std::max(through[1], t)};
+    }
+    CHECK(light[1] < 1.02 * light[0]);
+    CHECK(through[1] - through[0] < 0.005);
+}
+
+VIPER_TEST("clouds: the march ends at the surface, starts at the eye and never gives up early") {
+    ray_scene.sun_density = [](float, float) { return 0.0F; };
+    ray_scene.phase = 0.1F;
+    // The eye in cloud, with a surface at various distances: only what is in front of it.
+    ray_scene.density = [](float) { return 0.2F; };
+    for (const float surface : {0.8F, 20.0F, 100.0F, 300.0F}) {
+        const render::gpu::CloudMarch seen = march(0.0F, surface);
+        CHECK(near(static_cast<double>(seen.transmittance),
+                   std::exp(-0.008 * static_cast<double>(surface)), 1e-4));
+        CHECK(seen.light.x > 0.0F);
+        CHECK(seen.distance > 0.0F && seen.distance < surface);
+    }
+    // Nearly cloud all the way, so every step is short, then cloud: too few samples to creep there.
+    ray_scene.density = [](float t) { return t < 90000.0F ? -0.001F : 0.5F; };
+    for (const std::uint32_t samples : {8U, 32U, kDefaultSteps}) {
+        CHECK(march(0.0F, 100000.0F, 0.0, samples).transmittance < 0.05F);
     }
 }
 
