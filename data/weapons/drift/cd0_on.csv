@@ -1,0 +1,6 @@
+# cd0_on.csv: table of drift; low cd0 so the glide outranges an unguided fall from 1500 m at 250 m/s. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+mach,value,unit,page,status,basis
+0,0.05,,,tuning,invented for Viper: drift glide tuning
+1,0.08,,,tuning,invented for Viper: drift glide tuning
+3,0.08,,,tuning,invented for Viper: drift glide tuning

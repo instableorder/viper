@@ -1,0 +1,90 @@
+# weapon.csv: scalars and kind selectors of drift. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+key,value,unit,page,status,basis
+mass_launch,120,kg,,tuning,invented for Viper
+mass_burnout,120,kg,,tuning,invented for Viper
+reference_area,0.15,m2,,tuning,invented for Viper
+n_max,6,g,,tuning,invented for Viper
+alpha_max,0.625,rad,,tuning,invented for Viper: cl_alpha 4.0 times 0.625 reaches the cl_max table value 2.5 and so the table binds
+alpha_max_burning,0.625,rad,,tuning,invented for Viper: matches alpha_max; DRIFT has no burning phase
+cl_alpha,4.0,1/rad,,tuning,invented for Viper
+autopilot_tau,0.1,s,,tuning,invented for Viper
+accel_rate_limit,1000,m/s3,,tuning,invented for Viper
+exit_area,0,m2,,tuning,invented for Viper
+recovery_drag_gain,0,,,tuning,invented for Viper
+recovery_drag_time,0,s,,tuning,invented for Viper
+propulsion,0,none,,tuning,invented for Viper
+burn_time,0,s,,tuning,invented for Viper
+thrust_vectoring,0,,,tuning,invented for Viper
+guidance,0,fixed_point,,tuning,invented for Viper: DRIFT fixed-point glide
+nav_gain,3,,,tuning,invented for Viper
+unlock_time,1.0,s,,tuning,invented for Viper: deployment delay before the glide law runs
+g_ramp_time,1.0,s,,tuning,invented for Viper: deployment delay and lift ramps in after unlock
+gravity_compensation,0,,,tuning,invented for Viper
+target_accel_term,0,,,tuning,invented for Viper
+support_interval,0,s,,tuning,invented for Viper
+inertial_drift,0,m/s,,tuning,invented for Viper
+track_noise,0,rad,,tuning,invented for Viper
+track_noise_range,0,m,,tuning,invented for Viper
+bang_bang,1,,,tuning,invented for Viper
+laser_dead_band,0.0003,rad,,tuning,invented for Viper
+impact_angle_bias,0,rad,,tuning,invented for Viper
+seeker,0,none,,tuning,invented for Viper
+field_of_view,0,rad,,tuning,invented for Viper
+gimbal_limit,0,rad,,tuning,invented for Viper
+track_rate_limit,0,rad/s,,tuning,invented for Viper
+track_tau,0,s,,tuning,invented for Viper
+memory_time,0,s,,tuning,invented for Viper
+reacquire_time,0,s,,tuning,invented for Viper
+lock_time,0,s,,tuning,invented for Viper
+activation_range,0,m,,tuning,invented for Viper
+search_half_angle,0,rad,,tuning,invented for Viper
+search_time,0,s,,tuning,invented for Viper
+run_time,0,s,,tuning,invented for Viper: 0 is unlimited; no seeker and so reach shortfall is glide energy not head expiry
+ir_sensitivity,0,,,tuning,invented for Viper
+ir_atmosphere_loss,0,1/km,,tuning,invented for Viper
+ir_ground_clutter_unknown,1,,,tuning,invented for Viper
+ir_ground_clutter_water,1,,,tuning,invented for Viper
+ir_ground_clutter_bare,1,,,tuning,invented for Viper
+ir_ground_clutter_vegetation,1,,,tuning,invented for Viper
+ir_ground_clutter_urban,1,,,tuning,invented for Viper
+ir_ground_clutter_paved,1,,,tuning,invented for Viper
+ir_ground_clutter_snow,1,,,tuning,invented for Viper
+ir_sun_strength,0,,,tuning,invented for Viper
+ir_sun_half_angle,0,rad,,tuning,invented for Viper
+radar_reference_range,0,m,,tuning,invented for Viper
+radar_reference_rcs,1,m2,,tuning,invented for Viper
+radar_notch_speed,0,m/s,,tuning,invented for Viper
+radar_gimbal_limit,0,rad,,tuning,invented for Viper
+radar_filter_without_clutter,0,,,tuning,invented for Viper
+radar_multipath_height,0,m,,tuning,invented for Viper
+decoy_resistance,0,,,tuning,invented for Viper
+rise_gate,0,,,tuning,invented for Viper
+separation_gate,0,,,tuning,invented for Viper
+track_fov_factor,1.0,,,tuning,invented for Viper
+target_categories,0,,,tuning,invented for Viper
+fuze,0,impact,,tuning,invented for Viper
+arm_time,0,s,,tuning,invented for Viper
+arm_distance,0,m,,tuning,invented for Viper
+trigger_radius,0,m,,tuning,invented for Viper
+delay_gain,0,,,tuning,invented for Viper
+damage_radius,30,m,,tuning,invented for Viper
+damage_at_centre,200,,,tuning,invented for Viper
+falloff_shape,1,,,tuning,invented for Viper
+damage_scatter,0,,,tuning,invented for Viper
+hardness_factor_0,1,,,tuning,invented for Viper: soft ground: full damage
+hardness_factor_1,0.6,,,tuning,invented for Viper: medium hardness: reduced damage
+hardness_factor_2,0.25,,,tuning,invented for Viper: hard ground: steep reduction
+hardness_factor_3,0,,,tuning,invented for Viper: very hard ground: no damage in the radius
+category_factor_0,0.5,,,tuning,invented for Viper: air targets: half ground damage
+category_factor_1,1,,,tuning,invented for Viper: ground targets: full damage and the bomb's intended target
+category_factor_2,0.5,,,tuning,invented for Viper: decoys: half ground damage
+category_factor_3,0.5,,,tuning,invented for Viper: munitions: half ground damage
+launch,0,eject,,tuning,invented for Viper
+max_flight_time,120,s,,tuning,invented for Viper
+min_speed,0,m/s,,tuning,invented for Viper
+no_escape_g,0,g,,tuning,invented for Viper: fixed_point glide store; 0 records that there is no evasion-turn launch-zone concept for it
+min_g_available,0,g,,tuning,invented for Viper: fixed_point glide store; 0 records no g_available floor for reaches
+self_destruct_after_loss,120,s,,tuning,invented for Viper: at max_flight_time so a glide store flies ballistically to the ground
+max_off_boresight,0,rad,,tuning,invented for Viper
+eject_speed,5,m/s,,tuning,invented for Viper

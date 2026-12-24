@@ -10,6 +10,7 @@
 #include <viper/sim/presentation.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/weapons/fuze.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/library.hpp>
 #include <viper/weapons/munition.hpp>
@@ -892,4 +893,278 @@ VIPER_TEST("bombs: laser store refuses release without a kLaserSpot designation"
     accepted.send(flight::command::kRelease, 1, 1.0);
     accepted.run(10);
     CHECK(accepted.munition_count() == 1);
+}
+
+// --- W14 P3: DRIFT fixed-point glide ---
+// Guidance + dynamics (and, for the damage acceptance, the fuze) over flat
+// ground. The aim point is seeded through LaunchState, as release does.
+struct DriftWorld {
+    std::unique_ptr<sim::World> world;
+    wd::Environment env;
+    std::unique_ptr<wp::GuidanceSystem> guidance;
+    std::unique_ptr<wp::MunitionSystem> munitions;
+    std::unique_ptr<wp::FuzeSystem> fuze;
+    sim::EventBuffer events;
+    Site site;
+
+    explicit DriftWorld(bool with_fuze = false) {
+        world = std::make_unique<sim::World>(21);
+        sim::register_engine_components(world->ecs());
+        wd::register_components(world->ecs());
+        wp::register_components(world->ecs());
+        guidance = std::make_unique<wp::GuidanceSystem>(*world, env, library());
+        munitions = std::make_unique<wp::MunitionSystem>(*world, env, library());
+        if (with_fuze) {
+            fuze = std::make_unique<wp::FuzeSystem>(*world, env, library(), *munitions);
+            fuze->set_event_sink(&events);
+        }
+        munitions->set_event_sink(&events);
+    }
+    sim::Vec3 surface(double east, double north = 0.0) const {
+        sim::Vec3 p = site.at(0.0) + site.ned.east * east + site.ned.north * north;
+        for (int i = 0; i < 4; ++i) {
+            sim::Vec3 up;
+            const double h = env.ground().height_above(p, up);
+            if (std::abs(h) < 1e-9) {
+                break;
+            }
+            p -= up * h;
+        }
+        return p;
+    }
+    wp::LaunchState launch_at(const sim::Vec3& aim) const {
+        wp::LaunchState ls = bomb_launch(site, 1500.0, site.ned.east, 250.0);
+        ls.aim_point = aim;
+        ls.has_aim_point = true;
+        return ls;
+    }
+    sim::Vec3 fly(sim::SimId id, double max_s) {
+        sim::Vec3 above{};
+        sim::Vec3 below{};
+        bool have_above = false;
+        const sim::Tick end = world->tick() + static_cast<sim::Tick>(max_s * sim::kBaseRateHz);
+        while (world->tick() < end) {
+            world->step();
+            const wp::MunitionBody& b = world->ecs().get<wp::MunitionBody>(world->ecs().find(id));
+            if (b.phase == wp::phase::kDead) {
+                below = b.s.ecef;
+                break;
+            }
+            above = b.s.ecef;
+            have_above = true;
+        }
+        CHECK(have_above);
+        const double h0 = env.height_above_ground(above);
+        const double h1 = env.height_above_ground(below);
+        return above + (below - above) * (h0 - h1 > 0.0 ? h0 / (h0 - h1) : 0.0);
+    }
+    sim::SimId ground_target(const sim::Vec3& pos, std::uint8_t hardness, double health = 100.0) {
+        const sim::Entity e = world->ecs().create<wd::Kinematics, wd::Signature, wd::Health>();
+        world->ecs().get<wd::Kinematics>(e).ecef = pos;
+        wd::Signature& sig = world->ecs().get<wd::Signature>(e);
+        sig.category = wd::category::kGround;
+        sig.hardness = hardness;
+        world->ecs().get<wd::Health>(e).value = health;
+        return world->ecs().sim_id(e);
+    }
+};
+
+VIPER_TEST("bombs: DRIFT inside glide reach lands within 5 m, beyond an unguided fall") {
+    // Aim off the release heading (4500 m east, 1500 m north: 4743 m out),
+    // past the unguided range from 1500 m at 250 m/s (gravel_medium falls
+    // 4002 m east, north 0), so only a gliding, steering round can hit it.
+    DriftWorld w;
+    const sim::Vec3 aim = w.surface(4500.0, 1500.0);
+    const sim::SimId id = w.world->ecs().sim_id(wp::spawn_munition(
+        *w.world, library(), type_of(library(), "drift"), w.launch_at(aim), &w.events));
+    CHECK(sim::norm(w.world->ecs().get<wp::MunitionGuidance>(w.world->ecs().find(id)).aim_point -
+                    aim) == 0.0);
+    const sim::Vec3 impact = w.fly(id, 120.0);
+    CHECK(w.world->ecs().get<wp::MunitionBody>(w.world->ecs().find(id)).end_reason ==
+          wp::end_reason::kGround);
+    CHECK(sim::norm(impact - aim) <= 5.0);
+    // The same release unguided (gravel_medium, no aim point) falls far short.
+    DriftWorld unguided;
+    const wp::LaunchState ls = bomb_launch(unguided.site, 1500.0, unguided.site.ned.east, 250.0);
+    const sim::SimId gid = unguided.world->ecs().sim_id(wp::spawn_munition(
+        *unguided.world, library(), type_of(library(), "gravel_medium"), ls, &unguided.events));
+    CHECK(sim::norm(unguided.fly(gid, 120.0) - aim) > 1000.0);
+}
+
+VIPER_TEST("bombs: DRIFT outside glide reach lands short, on the line to the target") {
+    // Aim 7000 m east, 1000 m north (7071 m out, off the release heading):
+    // beyond glide reach, so the round runs out of energy short of it but
+    // still downrange of the unguided fall (4002 m east).
+    DriftWorld w;
+    const sim::Vec3 aim = w.surface(7000.0, 1000.0);
+    const sim::SimId id = w.world->ecs().sim_id(wp::spawn_munition(
+        *w.world, library(), type_of(library(), "drift"), w.launch_at(aim), &w.events));
+    const sim::Vec3 impact = w.fly(id, 120.0);
+    CHECK(w.world->ecs().get<wp::MunitionBody>(w.world->ecs().find(id)).end_reason ==
+          wp::end_reason::kGround);
+    const sim::Vec3 along = sim::normalized(aim - w.site.at(1500.0));
+    const sim::Vec3 across = sim::cross(along, w.site.ned.down);
+    const double travelled = sim::dot(impact - w.site.at(1500.0), along);
+    CHECK(travelled > 4500.0);  // past the unguided fall's reach on this line
+    const double shortfall = sim::dot(aim - impact, along);
+    CHECK(shortfall > 1800.0 && shortfall < 2300.0);  // measured band, not just "short"
+    CHECK(std::abs(sim::dot(impact - w.site.at(1500.0), across)) <= 200.0);
+}
+
+VIPER_TEST("bombs: DRIFT ignores a designation coordinate changed after release") {
+    DriftWorld w;
+    const sim::Vec3 aim = w.surface(3000.0);
+    const sim::Entity des = w.world->ecs().create<wd::Designation>();
+    w.world->ecs().get<wd::Designation>(des).point_ecef = aim;
+    wp::LaunchState ls = w.launch_at(w.world->ecs().get<wd::Designation>(des).point_ecef);
+    const sim::SimId id = w.world->ecs().sim_id(
+        wp::spawn_munition(*w.world, library(), type_of(library(), "drift"), ls, &w.events));
+    // The designation moves 2 km north after release; the round's aim
+    // point was copied at spawn and support_interval=0 freezes it.
+    w.world->ecs().get<wd::Designation>(des).point_ecef = w.surface(3000.0, 2000.0);
+    CHECK(sim::norm(w.fly(id, 120.0) - aim) <= 5.0);
+    const wp::MunitionGuidance& g =
+        w.world->ecs().get<wp::MunitionGuidance>(w.world->ecs().find(id));
+    CHECK(sim::norm(g.aim_point - aim) == 0.0);
+}
+
+VIPER_TEST(
+    "bombs: DRIFT hit on a soft ground target kills it; a 50 m miss on a hard one does nothing") {
+    {
+        DriftWorld w(true);
+        const sim::Vec3 aim = w.surface(3000.0);
+        const sim::SimId target = w.ground_target(aim, 0);
+        const sim::SimId id = w.world->ecs().sim_id(wp::spawn_munition(
+            *w.world, library(), type_of(library(), "drift"), w.launch_at(aim), &w.events));
+        w.fly(id, 120.0);
+        const wd::Health& h = w.world->ecs().get<wd::Health>(w.world->ecs().find(target));
+        CHECK(h.dead != 0);
+        CHECK(h.value <= 0.0);
+    }
+    {
+        DriftWorld w(true);
+        const sim::Vec3 aim = w.surface(3000.0);
+        const sim::SimId target = w.ground_target(w.surface(3000.0, 50.0), 3);
+        const sim::SimId id = w.world->ecs().sim_id(wp::spawn_munition(
+            *w.world, library(), type_of(library(), "drift"), w.launch_at(aim), &w.events));
+        const sim::Vec3 impact = w.fly(id, 120.0);
+        CHECK(sim::norm(impact - aim) <= 5.0);  // the miss is the target's offset, not the bomb's
+        const wd::Health& h = w.world->ecs().get<wd::Health>(w.world->ecs().find(target));
+        CHECK(h.dead == 0);
+        CHECK(h.value == 100.0);
+    }
+    // Inside the 30 m damage radius, hardness decides: an 8 m near miss
+    // (falloff ~0.73) kills a soft target (200 x 0.73 x 1.0 ground x 1.0)
+    // but does no damage to a very hard one (hardness_factor_3 = 0).
+    for (const std::uint8_t hardness : {std::uint8_t{0}, std::uint8_t{3}}) {
+        DriftWorld w(true);
+        const sim::Vec3 aim = w.surface(3000.0);
+        const sim::SimId target = w.ground_target(w.surface(3000.0, 8.0), hardness);
+        const sim::SimId id = w.world->ecs().sim_id(wp::spawn_munition(
+            *w.world, library(), type_of(library(), "drift"), w.launch_at(aim), &w.events));
+        CHECK(sim::norm(w.fly(id, 120.0) - aim) <= 5.0);
+        const wd::Health& h = w.world->ecs().get<wd::Health>(w.world->ecs().find(target));
+        if (hardness == 0) {
+            CHECK(h.dead != 0);
+            CHECK(h.value <= 0.0);
+        } else {
+            CHECK(h.dead == 0);
+            CHECK(h.value == 100.0);
+        }
+    }
+}
+
+// DRIFT through F16Vehicle::release (the Rig): the aim point is copied from
+// the jet's Designation at release, frozen afterwards, and absent when no
+// designation is set. This is the only place the release fill is exercised.
+VIPER_TEST("bombs: DRIFT release takes the aim point from the designation and freezes it") {
+    const auto& lib = library();
+    const std::uint16_t drift = type_of(lib, "drift");
+    CHECK(lib[drift].guidance.kind == wp::GuidanceKind::FixedPoint);
+    CHECK(lib[drift].guidance.support_interval == 0.0);
+    Loadout one{};
+    one[0] = Store::kMerlin;
+    Rig r(one, {{Store::kMerlin, "drift"}});
+    arm_and_select(r, 0);
+    r.run(10);
+    // A ground point 4000 m east of the jet, in the local NED frame.
+    const sim::geo::NedFrame ned =
+        sim::geo::ned_frame(sim::radians(36.5 * 3.141592653589793 / 180.0),
+                            sim::radians(-115.5 * 3.141592653589793 / 180.0));
+    sim::Vec3 jet_pos{};
+    sim::Vec3 jet_vel{};
+    r.world.ecs().each<wd::Kinematics>([&](sim::Entity, const wd::Kinematics& k) {
+        jet_pos = k.ecef;
+        jet_vel = k.velocity;
+    });
+    // Ahead of the jet, on the ground: the glide cannot turn 90 degrees,
+    // and a point at jet altitude would be flown past, not landed on.
+    sim::Vec3 aim = jet_pos + jet_vel * (4000.0 / sim::norm(jet_vel));
+    for (int i = 0; i < 4; ++i) {
+        sim::Vec3 up;
+        const double h = r.session.environment.ground().height_above(aim, up);
+        if (std::abs(h) < 1e-9) {
+            break;
+        }
+        aim -= up * h;
+    }
+    const auto set_des = [&](std::uint8_t kind, const sim::Vec3& point) {
+        r.world.ecs().each<wd::Designation>([&](sim::Entity, wd::Designation& d) {
+            d.kind = kind;
+            d.point_ecef = point;
+        });
+    };
+    set_des(wd::designation::kTrack, aim);
+    r.run(10);
+    r.send(flight::command::kRelease, 1, 1.0);
+    r.run(10);
+    CHECK(r.munition_count() == 1);
+    sim::Vec3 spawned{};
+    bool have_guidance = false;
+    r.world.ecs().each<wp::MunitionGuidance>([&](sim::Entity, const wp::MunitionGuidance& g) {
+        spawned = g.aim_point;
+        have_guidance = true;
+    });
+    CHECK(have_guidance);
+    CHECK(sim::norm(spawned - aim) == 0.0);
+    // Moving the (linked) designation after release must not move the round:
+    // the aim point stays, and the bomb still lands on the original point.
+    const sim::Vec3 moved = aim + ned.north * 2000.0;
+    set_des(wd::designation::kTrack, moved);
+    r.run(10);
+    r.world.ecs().each<wp::MunitionGuidance>(
+        [&](sim::Entity, const wp::MunitionGuidance& g) { spawned = g.aim_point; });
+    CHECK(sim::norm(spawned - aim) == 0.0);
+    sim::Vec3 last{};
+    for (sim::Tick t = 0; t < 120 * sim::kBaseRateHz && r.munition_count() > 0; ++t) {
+        r.run(1);
+        r.world.ecs().each<wp::MunitionBody>(
+            [&](sim::Entity, const wp::MunitionBody& b) { last = b.s.ecef; });
+    }
+    CHECK(r.munition_count() == 0);
+    CHECK(sim::norm(last - aim) < 100.0);
+    CHECK(sim::norm(last - moved) > 1000.0);
+
+    // No designation: the round still releases, with no aim point.
+    Rig bare(one, {{Store::kMerlin, "drift"}});
+    arm_and_select(bare, 0);
+    bare.run(10);
+    bare.world.ecs().each<wd::Designation>(
+        [&](sim::Entity, wd::Designation& d) { d.kind = wd::designation::kNone; });
+    bare.run(10);
+    bare.send(flight::command::kRelease, 1, 1.0);
+    bare.run(10);
+    CHECK(bare.munition_count() == 1);
+    bare.world.ecs().each<wp::MunitionGuidance>(
+        [&](sim::Entity, const wp::MunitionGuidance& g) { CHECK(sim::norm(g.aim_point) == 0.0); });
+}
+
+VIPER_TEST("bombs: DRIFT cl_max binds at 2.5, not at cl_alpha x alpha_max below it") {
+    const auto& lib = library();
+    const wp::WeaponDefinition& d = lib[type_of(lib, "drift")];
+    // step_body caps lift at min(cl_max, cl_alpha * alpha_max): the alpha
+    // limit must reach the table value or cl_max is dead data.
+    CHECK(d.airframe.cl_max(0.0) == 2.5);
+    CHECK(d.airframe.cl_alpha * d.airframe.alpha_max >= d.airframe.cl_max(0.0));
+    CHECK(d.airframe.cl_alpha * d.airframe.alpha_max_burning >= d.airframe.cl_max(0.0));
 }

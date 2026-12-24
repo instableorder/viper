@@ -869,6 +869,13 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
             launch.seeker_axis = rail_seeker_.axis;
             launch.seeker_signal = rail_seeker_.signal;
             launch.seeker_threshold = rail_seeker_.threshold;
+            // A FixedPoint store (W14 DRIFT) takes its aim point from the
+            // designation at this instant; spawn freezes it there.
+            if ((*library_)[*weapon].guidance.kind == weapons::GuidanceKind::FixedPoint &&
+                des.kind != world::designation::kNone) {
+                launch.aim_point = des.point_ecef;
+                launch.has_aim_point = true;
+            }
             type = *weapon;
             released = true;
             // 6. On to the next station with the same store; none: stay, and

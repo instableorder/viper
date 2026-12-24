@@ -242,6 +242,13 @@ struct LaunchState {
     sim::Vec3 seeker_axis{};
     double seeker_signal = 0.0;
     double seeker_threshold = 0.0;
+    // The fixed-point designation point at release (W14 DRIFT): the
+    // launcher's Designation.point_ecef, copied once for a FixedPoint def
+    // when a designation exists. spawn_munition seeds MunitionGuidance from
+    // it; nothing rewrites it afterwards (support_interval=0 keeps the
+    // launcher-support system out). False (the default): no aim point.
+    sim::Vec3 aim_point{};
+    bool has_aim_point = false;
 };
 
 // Creates a munition of library type `type` with MunitionBody, Kinematics and
