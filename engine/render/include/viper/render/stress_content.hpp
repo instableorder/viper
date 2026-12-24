@@ -19,6 +19,7 @@
 #include <viper/render/math.hpp>
 #include <viper/render/stress_scene.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>

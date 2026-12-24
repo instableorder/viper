@@ -13,9 +13,12 @@
 #include <viper/terrain/theatre.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <optional>
+#include <span>
 
 using namespace viper;
 using namespace viper::render;
@@ -538,7 +541,8 @@ VIPER_TEST("stress cull: an instance too small on screen is dropped, a tall one 
     CHECK(near(size_fade(p, at(0.0F), 9.0F), 1.0));
     CHECK(near(size_fade(p, at(3750.0F), 10.0F), 1.0));
     float last = 1.0F;
-    for (float north = 3850.0F; north < 5000.0F; north += 100.0F) {
+    for (int step = 0; step < 12; ++step) {
+        const float north = 3850.0F + 100.0F * static_cast<float>(step);
         const float fade = size_fade(p, at(north), 10.0F);
         CHECK(fade < last && fade > 0.0F);
         last = fade;

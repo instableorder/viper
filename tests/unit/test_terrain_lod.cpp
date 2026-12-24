@@ -5,6 +5,8 @@
 #include <viper/render/terrain_lod.hpp>
 #include <viper/sim/geo.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <vector>
@@ -185,7 +187,8 @@ VIPER_TEST("terrain lod: a coarser grid is never better, the choice is monotonic
         }
     }
     std::size_t at_distance = lod::kDensityCount - 1;
-    for (double dist = 1.0; dist < 1e6; dist *= 1.3) {
+    for (int step = 0; step < 53; ++step) {
+        const double dist = std::pow(1.3, step);  // to 840 km
         const std::size_t c = lod::choose_density(e.own, lod::allowed_error(1.0, dist, 1000.0));
         CHECK(c <= at_distance);
         at_distance = c;
@@ -193,7 +196,8 @@ VIPER_TEST("terrain lod: a coarser grid is never better, the choice is monotonic
     CHECK(at_distance == 0);
     CHECK(lod::choose_density(e.own, 0.0, lod::kFixedDensity) == lod::kFixedDensity);
     std::size_t at_pixels = lod::kDensityCount - 1;
-    for (double px = 0.25; px < 1000.0; px *= 1.5) {
+    for (int step = 0; step < 21; ++step) {
+        const double px = 0.25 * std::pow(1.5, step);  // to 830
         const std::size_t c = lod::choose_density(e.own, lod::allowed_error(px, 2000.0, 1000.0));
         CHECK(c <= at_pixels);
         at_pixels = c;

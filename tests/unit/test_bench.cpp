@@ -7,8 +7,10 @@
 #include <array>
 #include <cmath>
 #include <fstream>
+#include <span>
 #include <sstream>
 #include <string>
+#include <string_view>
 
 using namespace viper::bench;
 
@@ -384,7 +386,7 @@ VIPER_TEST("bench: a lasting change of the runtime's lead is reported once, a sh
         const std::int64_t waited = 1'000'000'000 + f * kPeriod;
         log.mark(VrStage::Wait, static_cast<std::uint64_t>(waited));
         const bool longer = f >= 100 || (f >= 50 && f < 60);
-        const std::int64_t jitter = (f % 3) * 200'000;
+        const std::int64_t jitter = std::int64_t{f % 3} * 200'000;
         const std::int64_t display = waited + (longer ? 22'900'000 : 16'900'000) + jitter;
         for (std::string& r : log.finish(display, kPeriod, 5.0)) {
             reports.emplace_back(f, std::move(r));

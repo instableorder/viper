@@ -3,6 +3,8 @@
 // it is reproducible: settle, warm up, then sample N frames.
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>

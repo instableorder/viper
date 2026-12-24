@@ -21,6 +21,7 @@
 #include <viper/render/terrain_renderer.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>

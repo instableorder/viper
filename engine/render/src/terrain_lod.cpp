@@ -41,7 +41,9 @@ namespace {
             const double ne = at(x0 + stride, y0);
             const double sw = at(x0, y0 + stride);
             const double se = at(x0 + stride, y0 + stride);
-            double& w = worst[static_cast<std::size_t>(cx / half + 2 * (cy / half))];
+            const auto east = static_cast<std::size_t>(cx / half);
+            const auto south = static_cast<std::size_t>(cy / half);
+            double& w = worst[east + 2 * south];
             for (int y = 0; y < samples_of(cy); ++y) {
                 for (int x = 0; x < samples_of(cx); ++x) {
                     const double m = on_cell(nw, ne, sw, se, x * step, y * step);

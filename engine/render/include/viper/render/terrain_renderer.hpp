@@ -71,17 +71,22 @@ namespace viper::terrain {
 class Theatre;
 }
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace viper::render {
@@ -299,9 +304,8 @@ private:
     Image heights_;
     Image albedo_;        // RGBA8, or BC7 when the theatre's imagery is (bc7_)
     Image sharp_albedo_;  // kSharpSize: the children's imagery, then albedo_'s mips
-    bool bc7_ = false;
-    Image horizon_;  // R8 horizon angle per node (kHorizonSize^2 per layer)
-    Image classes_;  // R8_UINT surface classes per node (kClassSize^2 per layer)
+    Image horizon_;       // R8 horizon angle per node (kHorizonSize^2 per layer)
+    Image classes_;       // R8_UINT surface classes per node (kClassSize^2 per layer)
     Image detail_albedo_;
     Image detail_normal_;
     Buffer detail_;  // gpu::TerrainDetail
@@ -315,9 +319,7 @@ private:
     sim::Vec3 sun_ecef_{0.0, 0.0, 1.0};
     double sun_east_ = 0.0, sun_north_ = 1.0;  // unit, at the theatre's middle
     std::uint64_t sun_version_ = 1;
-    bool sun_known_ = false;
     std::vector<ShadowJob> jobs_;
-    bool shadows_deferred_ = false;  // a node is waiting for its turn (kMaxShadowJobs)
 
     // Backdrop ring (build_backdrop): its own vertices and indices.
     Buffer backdrop_vertices_;
@@ -348,12 +350,15 @@ private:
     // This frame's instances per density, in the list's order: finest first.
     std::array<std::uint32_t, terrain_lod::kDensityCount> density_count_{};
     std::vector<std::uint8_t> densities_;  // per draw_list_ entry
-    TerrainMesh mesh_ = TerrainMesh::Adaptive;
     double mesh_pixels_ = 1.0;
     float skirt_per_metre_ = 0.0F;
     std::uint32_t backdrop_index_count_ = 0;
     std::uint32_t instance_base_ = 0;  // first instance of this frame's list
     std::uint32_t in_flight_ = 0;      // worker queue (mutex_)
+    TerrainMesh mesh_ = TerrainMesh::Adaptive;
+    bool bc7_ = false;  // the theatre's imagery is compressed
+    bool sun_known_ = false;
+    bool shadows_deferred_ = false;  // a node is waiting for its turn (kMaxShadowJobs)
     bool ok_ = false;
     bool shadows_ = false;
     bool materials_ = false;

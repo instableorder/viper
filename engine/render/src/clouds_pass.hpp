@@ -32,8 +32,11 @@
 #include "feature.hpp"
 
 #include <array>
+#include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace viper::render {

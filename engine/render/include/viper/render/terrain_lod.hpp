@@ -116,7 +116,10 @@ struct NodeErrors {
                                                    std::size_t finest = kDensityCount -
                                                                         1) noexcept {
     std::size_t i = 0;
-    while (i<finest&& static_cast<double>(e[i])> allowed) {
+    while (i < finest) {
+        if (static_cast<double>(e[i]) <= allowed) {
+            break;
+        }
         ++i;
     }
     return i;
