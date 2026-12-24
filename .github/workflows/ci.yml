@@ -33,8 +33,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: clang-format
         run: |
-          clang-format-18 --version
-          git ls-files '*.cpp' '*.hpp' '*.h' | xargs clang-format-18 --dry-run --Werror
+          python3 -m pip install --user --break-system-packages -q -r tools/ci/clang-format.txt
+          cf=$HOME/.local/bin/clang-format  # the image has an older one of its own
+          "$cf" --version
+          git ls-files '*.cpp' '*.hpp' '*.h' | xargs "$cf" --dry-run --Werror
       - name: DR-02 source rules
         run: python3 tools/lint/check_sim_rules.py .
       - name: Data licences

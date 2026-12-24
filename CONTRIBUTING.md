@@ -23,8 +23,9 @@ Viper is built only from original work and public sources.
 * Follow DR-02: no wall-clock reads in sim code, no `std::unordered_*` in sim
   state, one seeded PCG stream per random consumer, no compiler flags or
   pragmas that relax floating-point rules.
-* Format with `clang-format` (config in the repository root); CI runs
-  `clang-format --dry-run --Werror` and `clang-tidy`.
+* Format with `clang-format` (config in the repository root), of the major
+  version in `tools/ci/clang-format.txt`: others format some code differently.
+  CI runs `clang-format --dry-run --Werror` and `clang-tidy`.
 * Any change that alters sim results on purpose re-records the determinism
   goldens in the same pull request and says why.
 
