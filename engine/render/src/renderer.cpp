@@ -123,13 +123,14 @@ std::string_view debug_view_name(DebugView v) noexcept {
         case DebugView::Depth: return "depth";
         case DebugView::Velocity: return "velocity";
         case DebugView::Luminance: return "luminance";
+        case DebugView::Photos: return "photos";
     }
     return "final";
 }
 
 std::optional<DebugView> parse_debug_view(std::string_view name) noexcept {
-    for (const DebugView v :
-         {DebugView::Final, DebugView::Depth, DebugView::Velocity, DebugView::Luminance}) {
+    for (const DebugView v : {DebugView::Final, DebugView::Depth, DebugView::Velocity,
+                              DebugView::Luminance, DebugView::Photos}) {
         if (name == debug_view_name(v)) {
             return v;
         }
@@ -805,7 +806,8 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         // does not follow the scene's (the pilot sets it with the knob).
         const auto hud_k = static_cast<float>(rs.hud_brightness);
         u.hud_color = {0.25F * hud_k, 1.6F * hud_k, 0.45F * hud_k, 0.0F};
-        u.params = {0.0F, static_cast<float>(d.format.views), static_cast<float>(rs.relief),
+        u.params = {rs.debug_view == DebugView::Photos ? 1.0F : 0.0F,
+                    static_cast<float>(d.format.views), static_cast<float>(rs.relief),
                     static_cast<float>(rs.mie)};
         u.ground_albedo = {kGroundAlbedo[0], kGroundAlbedo[1], kGroundAlbedo[2], 0.0F};
         std::memcpy(v.uniforms[frame_index_].mapped, &u, sizeof(u));
@@ -822,7 +824,10 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     }
 
     // --- 3. each view's passes -------------------------------------------------------------
-    const TonemapPass::DebugView debug{static_cast<int>(rs.debug_view), rs.near_plane};
+    // Photos is drawn by the terrain shader and tonemapped like the picture.
+    const DebugView output_view =
+        rs.debug_view == DebugView::Photos ? DebugView::Final : rs.debug_view;
+    const TonemapPass::DebugView debug{static_cast<int>(output_view), rs.near_plane};
     for (const Drawn& d : drawn) {
         ViewState& v = *d.state;
         const std::string_view view_name =

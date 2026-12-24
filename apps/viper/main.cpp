@@ -53,7 +53,10 @@
 //     --no-mirror          VR only: do not acquire a window image (the eyes
 //                          then wait on nothing outside themselves)
 //     --exposure EV100     fixed exposure value (default: automatic exposure)
-//     --debug-view NAME    depth, velocity or luminance in false colour (default: final)
+//     --debug-view NAME    depth, velocity or luminance in false colour, or photos: the
+//                          terrain tinted by its imagery's metres per pixel (0.6 blue,
+//                          1.2 green, 2.4 yellow, 4.8 orange, coarser red; darker where a
+//                          smaller mip is read) (default: final)
 //     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
 //     --msaa N             anti-aliasing samples per pixel: 1 (off), 2, 4, 8 (default 4)
 //     --terrain-slots N    resident terrain nodes (default 2048, ~300 KB each with BC7)
@@ -1346,7 +1349,7 @@ int main(int argc, char** argv) {
                 "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels "
                 "VALUE, "
                 "render msaa 1|2|4|8, "
-                "render view final|depth|velocity|luminance, render passes, "
+                "render view final|depth|velocity|luminance|photos, render passes, "
                 "render mirror on|off");
         });
     console.add_command(

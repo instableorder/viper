@@ -63,8 +63,9 @@ struct RendererOptions {
 };
 
 // What the window shows: the picture, or a debug view of the scene target
-// in false colour (console: render view NAME).
-enum class DebugView : std::uint8_t { Final, Depth, Velocity, Luminance };
+// in false colour (console: render view NAME). Photos is the picture with the
+// terrain tinted by the imagery it samples (terrain.frag).
+enum class DebugView : std::uint8_t { Final, Depth, Velocity, Luminance, Photos };
 [[nodiscard]] std::string_view debug_view_name(DebugView v) noexcept;
 [[nodiscard]] std::optional<DebugView> parse_debug_view(std::string_view name) noexcept;
 

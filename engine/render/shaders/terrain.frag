@@ -19,6 +19,21 @@ layout(location = 4) flat in int in_instance;
 layout(location = 5) in float in_skirt;
 layout(location = 0) out vec4 out_color;
 
+// Debug view "photos": a colour per imagery resolution, darkened where the
+// sampler reads a smaller mip than the photo itself.
+vec3 photo_tint(TerrainSlot s, vec4 where, vec2 uv) {
+    float texels = float(textureSize(terrain_albedo, 0).y);
+    float metres = abs(s.detail.w) / (where.y * texels);  // of ground per photo pixel
+    int coarser = int(round(log2(metres / 0.6)));
+    vec3 tint = coarser <= 0   ? vec3(0.2, 0.4, 1.0)    // 0.6 m
+                : coarser == 1 ? vec3(0.1, 1.0, 0.1)    // 1.2 m
+                : coarser == 2 ? vec3(1.0, 1.0, 0.1)    // 2.4 m
+                : coarser == 3 ? vec3(1.0, 0.45, 0.05)  // 4.8 m
+                               : vec3(1.0, 0.1, 0.1);
+    float mip = textureQueryLod(terrain_albedo, uv * where.y + where.zw).x;
+    return tint * mix(1.0, 0.35, clamp(mip, 0.0, 1.0));
+}
+
 void main() {
     int view = gl_ViewIndex;
     ViewData v = frame.views[view];
@@ -151,4 +166,15 @@ void main() {
     vec4 ap = aerial_perspective(in_rel);
     vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb;
     out_color = vec4(min(L * exposure.pre_exposure, vec3(HDR_MAX)), 0.0);
+    if (frame.params.x > 0.0) {
+        vec3 tint = photo_tint(s, inst.albedo, uv);
+        if (k > 0.0) {
+            int q = int(inst.morph.w);
+            tint = mix(tint,
+                       photo_tint(terrain_slots[int(inst.morph.z)], inst.parent_albedo,
+                                  (uv + vec2(q & 1, q >> 1)) * 0.5),
+                       k);
+        }
+        out_color.rgb = dot(out_color.rgb, vec3(0.2126, 0.7152, 0.0722)) * 2.0 * tint;
+    }
 }

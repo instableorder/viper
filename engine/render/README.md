@@ -166,8 +166,9 @@ geometry will be reprojected from depth; it is groundwork for an upscaler.
 
 Debug views (`--debug-view NAME`, console `render view NAME`): `final`,
 `depth` (log ramp, 10 cm to 1,000 km), `velocity` (hue = direction,
-saturation = length up to 63 px, mid grey = still, dark grey = none) and `luminance` (false colour, EV100 -2 to
-18). Every graph pass has a debug label (RenderDoc, validation messages) and
+saturation = length up to 63 px, mid grey = still, dark grey = none), `luminance` (false colour, EV100 -2 to
+18) and `photos` (the picture with the terrain tinted by its imagery's metres per pixel: 0.6 blue, 1.2
+green, 2.4 yellow, 4.8 orange, coarser red; darker where a smaller mip is read). Every graph pass has a debug label (RenderDoc, validation messages) and
 `render passes` in the console lists the frame's passes with their images.
 
 Render graph (R4): a pass declares the images it uses (`ImageUse`) and the

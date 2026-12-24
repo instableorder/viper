@@ -57,7 +57,7 @@ struct FrameUniforms {
     vec4 atmo;           // x bottom radius km, y top radius km, z camera radius km, w haze range km
     vec4 hud_rect;       // HUD field: az min, az max, el min, el max (radians, body)
     vec4 hud_color;      // rgb, already exposed (does not follow the scene), w unused
-    vec4 params;         // x unused, y view count, z terrain relief lighting, w mie scale
+    vec4 params;         // x 1: "photos" view, y view count, z terrain relief lighting, w mie scale
     vec4 ground_albedo;  // rgb albedo of the backdrop and the sphere beyond, w unused
     mat4 sky_frame;      // rotation ECEF -> sky frame at the reference eye (x towards the
                          // sun's azimuth, z geodetic up): mat3(sky_frame) * d
