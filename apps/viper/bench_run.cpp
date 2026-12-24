@@ -72,6 +72,7 @@ bool BenchRun::write(const render::Renderer& renderer, std::uint32_t validation_
             info_.stress->unique_visible = st->unique_visible;
             info_.stress->instanced_visible = st->instanced_visible;
             info_.stress->tree_distance_m = st->tree_distance_m;
+            info_.stress->min_pixels = st->min_pixels;
             info_.stress->indirect_count = st->indirect_count;
         }
     }

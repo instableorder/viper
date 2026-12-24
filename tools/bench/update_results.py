@@ -37,9 +37,12 @@ def table_line(row: dict) -> str:
         mode = f"vr {vr['target_hz']:g} Hz"
     stress = row.get("stress")
     if stress:
-        # The scene and the distance knob are part of what a row measures, so they
-        # are part of its key (a baseline row of the same camera has neither).
+        # The scene and the distance and size knobs are part of what a row measures, so
+        # they are part of its key (a baseline row of the same camera has none).
         limit = f"trees to {stress['tree_distance_m']:g} m" if stress["tree_distance_m"] > 0 else "trees unlimited"
+        # A row from before the size limit has no field: it drew everything.
+        if stress.get("min_pixels", 0) > 0:
+            limit += f", min {stress['min_pixels']:g} px"
         mode += f", stress {stress['scene']} ({limit})"
     clouds = row.get("clouds")
     if clouds:

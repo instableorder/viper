@@ -123,6 +123,9 @@ struct RenderSettings {
     // (m; 0: no limit). Reported in StressStats and the bench row.
     double stress_tree_distance_m = 5000.0;
     double stress_fade_fraction = 0.2;
+    // Stress scene instances smaller than this on screen (pixels of a building's
+    // height, a ribbon's width, a tree's height) are not drawn (0: draw all).
+    double stress_min_pixels = 2.5;
     // The cloud layer (Renderer::add_clouds): the march image's size relative to the scene
     // target (0.25..1; in a view with several cameras a resolution by angle,
     // clouds::march_extent_by_angle), the march steps (0: the quality's own), coverage (0 clear ..
@@ -140,6 +143,7 @@ struct StressStats {
     std::uint32_t unique_visible = 0;     // kept by the cull, from a frame or two ago
     std::uint32_t instanced_visible = 0;  //   (valid once frames have gone by)
     double tree_distance_m = 0.0;         // the distance limit in use
+    double min_pixels = 0.0;              // the size limit in use
     bool indirect_count = false;          // drawn with vkCmdDrawIndexedIndirectCount
     std::uint64_t checked_frames = 0;     // verify mode: frames compared with the CPU cull
     std::uint64_t mismatched_frames = 0;  //   and those that differed by more than rounding

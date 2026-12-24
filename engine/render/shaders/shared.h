@@ -247,11 +247,14 @@ struct ModelPush {
 #define VIPER_STRESS_PLANES 6  // per eye: left, right, up, down, near, always inside
 #define VIPER_STRESS_MAX_EYES 2
 #define VIPER_STRESS_INSTANCED_SLOTS 8  // instanced meshes (one indirect draw each)
+// The share of the size limit's distance over which a building sinks and a tree shrinks.
+#define VIPER_STRESS_SIZE_FADE 0.25
 
 struct StressInstance {  // set 1 binding 0 (std430)
     vec4 position;       // xyz scene frame, w uniform scale
     vec4 sphere;         // xyz bounding sphere centre (scene frame), w radius
-    vec4 orient;         // x cos(yaw), y sin(yaw) about up, zw unused
+    vec4 orient;         // x cos(yaw), y sin(yaw) about up, z size (m, the size limit's),
+                         // w 1: sinks into the ground near the size limit
     int mesh;
     int material;
     int instanced;  // 1: the mesh is instanced (the cull's distance limit, before the mesh table)
@@ -273,7 +276,8 @@ struct StressCull {                 // set 1 binding 2 (std430), one per frame i
     VIPER_ARRAY(vec4, planes, 12);  // eye e, plane k at 6 e + k: xyz inward unit normal, w offset
     vec4 eye;                       // xyz the middle of the eyes (scene frame)
     vec4 limits;  // x distance limit of unique meshes, y of instanced ones (m, 0: none), z the
-                  // fraction of the instanced limit over which an instance shrinks to nothing
+                  // fraction of the instanced limit over which an instance shrinks to nothing,
+                  // w the size limit: metres of distance per metre of size (0: none)
     int instances;
     int eyes;
     int pad0;

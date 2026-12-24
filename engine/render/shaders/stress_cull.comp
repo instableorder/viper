@@ -1,8 +1,8 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 // The stress scene's cull (src/stress_pass.hpp): one thread per instance,
-// kept if it is within its mode's distance limit and any eye's frustum sees
-// its bounding sphere (the CPU reference is stress_cull.cpp: keep the two
+// kept if it is within its mode's distance limit, large enough on screen and
+// any eye's frustum sees its bounding sphere (the CPU reference is stress_cull.cpp: keep the two
 // the same). A kept unique instance appends one indexed draw to the
 // commands, firstInstance naming it; a kept instance of an instanced mesh
 // raises that draw's instance count and joins its visible list.
@@ -49,12 +49,14 @@ void main() {
     vec3 c = s.sphere.xyz;
     float r = s.sphere.w;
 
+    vec3 d = c - cull.eye.xyz;
     float limit = instanced ? cull.limits.y : cull.limits.x;
-    if (limit > 0.0) {
-        vec3 d = c - cull.eye.xyz;
-        if (dot(d, d) >= limit * limit) {
-            return;
-        }
+    if (limit > 0.0 && dot(d, d) >= limit * limit) {
+        return;
+    }
+    float size_limit = s.orient.z * cull.limits.w;
+    if (cull.limits.w > 0.0 && dot(d, d) >= size_limit * size_limit) {
+        return;
     }
     bool seen = false;
     for (int e = 0; e < cull.eyes && !seen; ++e) {

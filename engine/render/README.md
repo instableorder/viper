@@ -86,7 +86,11 @@ cull into `vkCmdDrawIndexedIndirectCount`, the instance in `firstInstance`) or *
 crown: one `vkCmdDrawIndexedIndirect` whose instance count the cull writes, a visible list the
 vertex shader reads). One cull per frame against the union of the main view's eye frusta, with a
 distance limit and fade for instanced meshes (`RenderSettings::stress_tree_distance_m`, reported
-in `StressStats` and the bench row); extra views (`--mirror`) do not select the feature. Instances
+in `StressStats` and the bench row), and a size limit for every instance
+(`RenderSettings::stress_min_pixels`): one whose building height, ribbon width or tree height
+would cover fewer pixels than that is dropped, since the aerial photo under it shows it already;
+buildings sink into the ground and trees shrink just before. Extra views (`--mirror`) do not
+select the feature. Instances
 are in the scene anchor's tangent frame (east, north, up, floats, DR-03) and reach the GPU with
 the frame's rotation and its offset from the view's reference eye in the push constants.
 `stress_cull.cpp` is the CPU form of the cull's arithmetic, and `--stress-verify` compares the
