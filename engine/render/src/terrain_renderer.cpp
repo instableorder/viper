@@ -774,12 +774,18 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
     if (options_.sharp_photos) {
         d.extent = {kSharpSize, kSharpSize, 1};
         d.mips = kTexMips + 1;
-    } else {
+        sharp_albedo_ = gpu_.create_image(d, "terrain sharp albedo");
+        if (sharp_albedo_.image == VK_NULL_HANDLE) {
+            VIPER_LOG_WARN("render", "terrain: no memory for the sharp photos: ordinary ones only");
+            options_.sharp_photos = false;
+        }
+    }
+    if (!options_.sharp_photos) {
         d.extent = {4, 4, 1};
         d.layers = 1;
         d.mips = 1;
+        sharp_albedo_ = gpu_.create_image(d, "terrain sharp albedo");
     }
-    sharp_albedo_ = gpu_.create_image(d, "terrain sharp albedo");
     d.layers = options_.slots;
     // Heights are read unfiltered and filtered in the shaders, in
     // full float precision (hardware filtering quantizes its weights, which

@@ -231,10 +231,13 @@ jobs:
           sleep 3
           # --clouds exercises the two-eye march and upsample (view mask 0b11,
           # layered images and barriers) with validation on, before any headset
-          # session; the mirror picture is not compared with a golden.
+          # session; the mirror picture is not compared with a golden. 1024 terrain
+          # slots: the sharp photos of 2048 are more than lavapipe allocates at once.
           xvfb-run -a -s "-screen 0 1920x1080x24" build/${{ matrix.preset }}/apps/viper --vr \
             --validation --paused --video-driver x11 --log-dir $logs --clouds --clouds-steps 8 \
+            --terrain-slots 1024 \
             --screenshot build/${{ matrix.preset }}/screenshots/vr-mirror.png | tee $logs/vr.txt
+          ! grep -q "no memory for the sharp photos" $logs/vr.txt
           # It must have drawn for the headset, not fallen back to the flat screen.
           grep -q "session focused" $logs/vr.txt
           ! grep -q "flat screen only" $logs/vr.txt
