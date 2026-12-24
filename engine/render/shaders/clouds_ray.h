@@ -50,8 +50,16 @@ VIPER_INLINE float cloud_phase(float c) {
 
 // Share of the sun's illuminance that a point in the cloud scatters towards the eye. `phase` is for
 // light scattered once, `tau` the optical depth to the sun.
-VIPER_INLINE float cloud_sunlight(float phase, float tau) {
-    return phase * exp(-tau);
+// Most light in a cloud has been scattered many times. It comes from everywhere, so it needs no
+// phase, and it fades far more slowly than direct light: as 1 / depth, not exponentially, which is
+// why a base is grey and not black. It builds up only with much cloud around, and the density
+// stands for that: thin cloud and wisps are never dense. The three numbers are chosen
+// for the look the unit test holds: sunlit tops at about 70 % of white, sides and bases clearly
+// darker.
+VIPER_INLINE float cloud_sunlight(float phase, float density, float tau) {
+    float squared = density * density;
+    float built_up = squared / (squared + 0.0144f);  // half at density 0.12
+    return phase * exp(-tau) + 0.295f * built_up / (1.0f + 0.8f * tau);
 }
 
 // Radiance scattered from the sky above and the ground below, given their irradiance, at the share

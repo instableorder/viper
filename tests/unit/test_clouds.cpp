@@ -24,6 +24,7 @@ namespace {
 
 constexpr double kPlanet = 6360000.0;
 constexpr auto kExtinction = static_cast<double>(render::gpu::CLOUD_EXTINCTION);
+constexpr double kPi = 3.14159265358979;
 
 struct Interval {
     double enter, exit;
@@ -61,11 +62,13 @@ float layer_density(render::gpu::vec3 q, float hf, float offset, Quality quality
 }
 
 // What the shaders' march meets in these tests: signed density along the ray, the same towards the
-// sun, and the phase. The illuminance of a surface that faces the sun is 1.
+// sun, the phase, and the radiance of sky and ground scattered to the eye (none if empty). The
+// illuminance of a surface that faces the sun is 1.
 struct RayScene {
     std::function<float(float)> density;
     std::function<float(float, float)> sun_density;
     float phase = 0.0F;
+    std::function<float(float)> ambient;
 };
 RayScene ray_scene;
 
@@ -92,6 +95,70 @@ double exact_transmittance(const std::function<float(float)>& density, float sta
         sum += std::max(static_cast<double>(density(t)), 0.0);
     }
     return std::exp(-sum * kExtinction);
+}
+
+// Mean brightness of the clouds that hide what is behind them, as a share of a white matt surface
+// lying flat in the same light, for rays from `eye_h` at `elevation` and `from_sun` degrees of
+// azimuth away from the sun, over 100 km of the broken sky.
+double cloud_brightness(Quality quality, double eye_h, double elevation, double from_sun) {
+    constexpr double kRad = kPi / 180.0;
+    constexpr double kSunElevation = 43.24 * kRad;
+    // What the renderer's sky and desert ground give at that hour, as a share of the sun's.
+    constexpr float kSky = 0.057F;
+    constexpr float kGround = 0.22F;
+    const auto offset = static_cast<float>(cover_offset(quality, 0.4));
+    double sum = 0.0;
+    int opaque = 0;
+    for (int i = 0; i < 400; ++i) {
+        const int row = i / 20;
+        const int column = i % 20;
+        const double lat = 36.1 + 0.9 * (column / 19.0 - 0.5);
+        const double lon = -115.2 + 1.1 * (row / 19.0 - 0.5);
+        const sim::geo::Geodetic at{sim::degrees(lat), sim::degrees(lon), sim::metres(eye_h)};
+        const sim::geo::NedFrame ned = sim::geo::ned_frame(at.latitude, at.longitude);
+        const auto direction = [&ned](double azimuth, double up) {
+            return render::to_float(ned.north * (std::cos(azimuth) * std::cos(up)) +
+                                    ned.east * (std::sin(azimuth) * std::cos(up)) -
+                                    ned.down * std::sin(up));
+        };
+        const double sun_azimuth = 160.4 * kRad;
+        const render::float3 sun = direction(sun_azimuth, kSunElevation);
+        const render::float3 ray = direction(sun_azimuth + from_sun * kRad, elevation * kRad);
+        const render::float3 up = render::to_float(-ned.down);
+        const std::array<float, 3> origin = noise_origin(eye_cell(sim::geo::to_ecef(at)));
+        const auto layer_share = [&](render::float3 rel) {
+            const auto centre = static_cast<float>(kPlanet + eye_h);
+            const render::float3 p = up * centre + rel;
+            const float h =
+                static_cast<float>(eye_h) +
+                (2.0F * centre * dot(rel, up) + dot(rel, rel)) / (std::sqrt(dot(p, p)) + centre);
+            return (h - static_cast<float>(kBaseHeightM)) / static_cast<float>(kThicknessM);
+        };
+        const auto density_at = [&, quality, offset](render::float3 rel) {
+            const auto scale = static_cast<float>(1.0 / kNoiseTileM);
+            return layer_density(render::float3{origin[0], origin[1], origin[2]} + rel * scale,
+                                 layer_share(rel), offset, quality);
+        };
+        ray_scene.density = [&](float t) { return density_at(ray * t); };
+        ray_scene.sun_density = [&](float t, float s) { return density_at(ray * t + sun * s); };
+        ray_scene.phase = render::gpu::cloud_phase(dot(ray, sun));
+        ray_scene.ambient = [&](float t) {
+            return render::gpu::cloud_ambient({kGround, 0.0F, 0.0F}, {kSky, 0.0F, 0.0F},
+                                              layer_share(ray * t))
+                .x;
+        };
+        const Interval h = shell(eye_h, std::sin(elevation * kRad));
+        const render::gpu::CloudMarch seen =
+            march(static_cast<float>(h.enter), static_cast<float>(std::min(h.exit, 20000.0)),
+                  std::sin(elevation * kRad));
+        if (seen.transmittance < 0.02F) {
+            sum += static_cast<double>(seen.light.x);
+            ++opaque;
+        }
+    }
+    ray_scene = {};
+    CHECK(opaque > 30);
+    return sum / opaque / ((std::sin(kSunElevation) + static_cast<double>(kSky)) / kPi);
 }
 
 // Share of the sky over southern Nevada, 200 km across, that holds cloud overhead.
@@ -160,9 +227,10 @@ float render::gpu::ray_sun_density(float t, float s) {
     return ray_scene.sun_density(t, s);
 }
 
-render::gpu::vec3 render::gpu::ray_light(float t, float /*density*/) {
-    const float light = cloud_sunlight(ray_scene.phase, sun_optical_depth(t));
-    return {light, light, light};
+render::gpu::vec3 render::gpu::ray_light(float t, float density) {
+    const float light = cloud_sunlight(ray_scene.phase, density, sun_optical_depth(t));
+    const float all = light + (ray_scene.ambient ? ray_scene.ambient(t) : 0.0F);
+    return {all, all, all};
 }
 
 VIPER_TEST("clouds: the noise bake is deterministic and depends on its seed") {
@@ -417,6 +485,37 @@ VIPER_TEST("clouds: a clear sky is empty everywhere, not only where it was sampl
         const double cover = cover_offset(quality, 0.0) + (most[1] / 255.0 - 0.4) * 1.5;
         CHECK(most[0] / 255.0 <= (1.0 - cover) * 0.85);
     }
+}
+
+VIPER_TEST("clouds: sunlit tops are near white, sides and bases darker, none black") {
+    for (const Quality quality : {Quality::Crude, Quality::Target}) {
+        const double top = cloud_brightness(quality, 4600.0, -30.0, 90.0);
+        const double sunlit_side = cloud_brightness(quality, 2715.0, 0.0, 180.0);
+        const double side = cloud_brightness(quality, 2715.0, 0.0, 0.0);
+        const double base = cloud_brightness(quality, 700.0, 40.0, 90.0);
+        CHECK(near(top, 0.70, 0.05));
+        CHECK(top > 1.3 * sunlit_side);
+        CHECK(sunlit_side > side);
+        CHECK(side > 1.5 * base);
+        CHECK(base > 0.15);
+    }
+}
+
+VIPER_TEST("clouds: light scattered many times needs much cloud, and fades slowly inside it") {
+    using render::gpu::cloud_sunlight;
+    // A cloud never denser than this is thin: it scatters a small part of what a thick one does.
+    CHECK(cloud_sunlight(0.0F, 0.03F, 0.5F) < 0.1F * cloud_sunlight(0.0F, 0.6F, 0.5F));
+    float last = cloud_sunlight(0.0F, 0.3F, 0.0F);
+    for (int i = 1; i < 80; ++i) {
+        const float tau = 0.5F * static_cast<float>(i);
+        const float light = cloud_sunlight(0.0F, 0.3F, tau);
+        CHECK(light < last);
+        last = light;
+    }
+    CHECK(last > 0.02F * cloud_sunlight(0.0F, 0.3F, 0.0F));
+    // The rim: towards the sun light scattered once is on top, at the edge and not deep inside.
+    CHECK(cloud_sunlight(1.0F, 0.05F, 0.2F) > 5.0F * cloud_sunlight(0.05F, 0.05F, 0.2F));
+    CHECK(cloud_sunlight(1.0F, 0.5F, 10.0F) < 1.01F * cloud_sunlight(0.05F, 0.5F, 10.0F));
 }
 
 VIPER_TEST("clouds: the march sees as much cloud as there is, wherever its steps fall") {

@@ -134,8 +134,11 @@ air is. Outside cloud a ray takes long steps by that; when one lands in cloud it
 and takes short steps from there until it is opaque or out again. So a pixel's samples hang on the
 cloud and not on the eye, and its brightness is as steady as the cloud. `clouds_steps` is the most
 samples a ray may take on its way; most take far fewer, and one that runs short lengthens its steps, so
-no ray ends early. In cloud each sample reads three more
-towards the sun; the sky irradiance is the ambient. The haze volume is applied at the cloud's mean
+no ray ends early. In cloud each sample reads three more towards the sun. Light scattered once has a
+phase (the bright rim towards the sun) and fades exponentially with the depth to the sun; light
+scattered many times has none, needs dense cloud, and fades as 1 / depth. Together with the sky
+irradiance as ambient that puts thick sunlit tops at about 70 % of a white matt surface, sides at about
+40 % and bases at 20 to 25 % (43 degrees of sun). The haze volume is applied at the cloud's mean
 distance. Only the ray's first piece in the shell is marched: seen from
 inside or above, cloud that a ray would meet again beyond the horizon's dip is missing.
 `clouds_offset` (`--clouds-offset`) can scale a ray's first steps, in the open and in each cloud, by a

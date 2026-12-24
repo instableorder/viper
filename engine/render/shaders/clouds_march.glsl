@@ -42,7 +42,7 @@ vec3 ray_light(float t, float density) {
     vec3 up = normalize(ray_centre + rel);
     vec3 sun_e = frame.sun_illum.rgb * sun_transmittance(bottom_radius() + h * 1e-3, dot(up, frame.sun_dir.xyz));
     float hf = (h - pc.layer.x) / pc.layer.y;
-    return sun_e * cloud_sunlight(ray_phase, sun_optical_depth(t)) +
+    return sun_e * cloud_sunlight(ray_phase, density, sun_optical_depth(t)) +
            cloud_ambient(sky_irradiance_at(-up), sky_irradiance_at(up), hf);
 }
 
