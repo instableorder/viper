@@ -99,7 +99,9 @@
 // three support intervals; dark Search standby before that), a scan cone
 // about the aim point that ends Off with a loss cause after one search_time,
 // and a Track that measures range and closing rate. See step_radar in
-// seeker.cpp; multipath, decoys and the wrong-aircraft hazard are not built.
+// seeker.cpp; multipath (Track, vertical plane), decoy (chaff) candidates
+// and the wrong-aircraft hazard (every non-launcher entity admitted by
+// target_categories, side not exempt) are built there.
 //
 // Track noise (W09 C2): every track update calls apply_track_noise with the
 // munition's saved stream (MunitionBody::rng — DR-02) and the definition's

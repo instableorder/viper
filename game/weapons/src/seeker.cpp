@@ -52,6 +52,10 @@ struct Candidate {
 // degenerate, and is excluded by entity anyway), not the launcher, and the
 // category inside the target_categories mask — the shared category_admitted
 // (seeker.hpp), which the pre-launch rail seeker runs too (review 160 M1).
+// Wrong-aircraft hazard (W13): the launcher alone is excluded — it is the
+// shooter, range ~0 at launch. Every other entity admitted by
+// target_categories is ranked, side not exempt: a seeker that goes active
+// early can take a friendly.
 bool is_candidate(const Candidate& c, sim::Entity self, sim::Entity launcher, std::uint8_t mask) {
     if (c.entity == self) {
         return false;
@@ -183,7 +187,7 @@ Evaluation evaluate_candidate(const Candidate& c, const world::Kinematics& senso
 
 // The radar seeker's version of evaluate_candidate (W13 "Detectable"): the
 // same Evaluation, the radar's gates. `head` is the beam axis and `beam` its
-// half-angle (field_of_view in Track, search_half_angle in Search); `body` is
+// half-angle (field_of_view in both Search and Track); `body` is
 // the gimbal limit's reference (a zero body — a round at rest — skips the
 // gimbal test, like the clamp). Detectable = inside the beam and the gimbal
 // limit, line of sight, range <= radar_range(the aspect rcs) and not notched.
@@ -218,7 +222,9 @@ Evaluation evaluate_radar(const Candidate& c, const world::Kinematics& sensor,
     const sensors::Look look = sensors::look(sensor, body, c.kin);
     const bool in_view =
         core::dm::acos(ccos) <= beam &&
-        (!(sim::norm(body) > kMinLos) || look.off_boresight <= seeker.gimbal_limit);
+        (!(sim::norm(body) > kMinLos) ||
+         (look.off_boresight <= seeker.gimbal_limit &&
+          (seeker.radar.gimbal_limit <= 0.0 || look.off_boresight <= seeker.radar.gimbal_limit)));
     const double rcs =
         world::blend(c.sig.rcs, world::aspect_weights(look.direction, c.kin.attitude));
     const double r2 = range * range;
@@ -615,13 +621,32 @@ bool update_memory(const sim::World& world, const world::Environment& env, sim::
     // The gate opens at reacquire_time and closes at the Memory expiry
     // (review m1): the re-acquisition window is the Memory itself, not the
     // half-open ray the lower bound alone would give.
+    // The coast is the prediction: rotating `head` by the constant last
+    // los_rate for this update gives the axis the track is expected on now.
+    // A radar re-acquisition is gated on angular separation from that
+    // coasted axis (<= field_of_view, via evaluate_radar's beam) plus the
+    // existing radar gates; there is no range gate (no gate-size data).
+    sim::Vec3 coasted = head;
+    {
+        const double rate0 = sim::norm(sk.los_rate);
+        if (rate0 > kMinLos) {
+            const sim::Vec3 move = sim::cross(sk.los_rate, coasted);
+            const double mn = sim::norm(move);
+            if (mn > kMinLos) {
+                coasted = rotate_toward(coasted, move * (1.0 / mn), rate0 * dt);
+                if (body_norm > kMinLos) {
+                    coasted = clamp_gimbal(coasted, body, def.seeker.gimbal_limit);
+                }
+            }
+        }
+    }
     if (held != nullptr && elapsed >= ticks_for(def.seeker.reacquire_time) &&
         elapsed <= ticks_for(def.seeker.memory_time)) {
         // The radar seeker re-acquires on its own detectability (W13), not the
         // IR signal.
         const Evaluation ev =
             radar
-                ? evaluate_radar(*held, sensor, head, body, def.seeker.field_of_view, def.seeker,
+                ? evaluate_radar(*held, sensor, coasted, body, def.seeker.field_of_view, def.seeker,
                                  env, /*want_cause=*/false)
                 : evaluate_candidate(*held, sensor, head, track_fov(def.seeker), def.seeker.ir, env,
                                      /*want_cause=*/false);
@@ -643,21 +668,9 @@ bool update_memory(const sim::World& world, const world::Environment& env, sim::
     // Hold: the axis keeps turning at the constant last rate (plan step 6);
     // sk.los_rate keeps the entry rate — the decay of guidance's authority
     // over the coast lives in guidance's read (guidance.cpp, kMemorySettle),
-    // not here (review M1(a)).
-    const double rate = sim::norm(sk.los_rate);
-    sim::Vec3 axis = head;
-    if (rate > kMinLos) {
-        const sim::Vec3 move = sim::cross(sk.los_rate, axis);
-        const double mn = sim::norm(move);
-        if (mn > kMinLos) {
-            axis = rotate_toward(axis, move * (1.0 / mn), rate * dt);
-            if (body_norm > kMinLos) {
-                axis = clamp_gimbal(axis, body, def.seeker.gimbal_limit);
-            }
-        }
-    }
-    sk.axis = axis;
-    sk.los = axis;
+    // not here (review M1(a)). `coasted` above is that turn.
+    sk.axis = coasted;
+    sk.los = coasted;
     return true;
 }
 
@@ -715,6 +728,79 @@ bool radar_active(const Support& support, const WeaponDefinition& def, const Mun
     return support.silent > kSupportLostIntervals * interval;
 }
 
+// Multipath sign flips every kMultipathHalfPeriod seconds (W13): the
+// measured direction is perturbed toward/away from the ground.
+constexpr double kMultipathHalfPeriod = 1.0;  // s
+
+// The timed Search sweep axis (W13 P1), stateless from the scan clock:
+// elapsed = now - state_since_tick over search_time. The scan is a multi-bar
+// raster covering the +-search_half_angle cone: each bar is a triangle
+// across +-search_half_angle in the plane spanned by `centre` and the
+// horizontal perpendicular to `centre` (perpendicular to env.down, so the
+// plane is tilted when `centre` is pitched), and successive bars step the
+// axis across the perpendicular (vertical) axis in steps of at most
+// field_of_view. The bar order goes from the centre outward and back through
+// the centre to the other side and back (4K+1 bars, K = ceil(half / beam)),
+// so phase 0 and phase 0.5 both sit on the centre bar with the triangle at
+// its centre. search_time 0 is unlimited: the axis stays on the centre.
+[[nodiscard]] sim::Vec3 sweep_axis(const world::Environment& env, const sim::Vec3& origin,
+                                   const sim::Vec3& centre, double search_half_angle,
+                                   double search_time, double field_of_view, sim::Tick now,
+                                   std::uint32_t state_since_tick) {
+    const std::uint64_t scan = ticks_for(search_time);
+    if (scan == 0 || !(search_half_angle > 0.0)) {
+        return centre;
+    }
+    const std::uint64_t since = static_cast<std::uint64_t>(state_since_tick);
+    const std::uint64_t elapsed = now > since ? now - since : 0;
+    const double phase = static_cast<double>(elapsed % scan) / static_cast<double>(scan);
+    const int bars =
+        field_of_view > 0.0 ? static_cast<int>(std::ceil(search_half_angle / field_of_view)) : 1;
+    const int slots = 4 * bars + 1;
+    const double slot_frac = phase * static_cast<double>(slots);
+    const int slot = static_cast<int>(slot_frac);
+    const double local = slot_frac - static_cast<double>(slot);
+    double factor = 0.0;
+    if (local < 0.25) {
+        factor = 4.0 * local;
+    } else if (local < 0.75) {
+        factor = 2.0 - 4.0 * local;
+    } else {
+        factor = 4.0 * local - 4.0;
+    }
+    const int bar = slot <= bars       ? slot
+                    : slot <= 2 * bars ? 2 * bars - slot
+                    : slot <= 3 * bars ? -(slot - 2 * bars)
+                                       : -(4 * bars - slot);
+    const double step = search_half_angle / static_cast<double>(bars);
+    sim::Vec3 perp = sim::cross(centre, env.down(origin));
+    const double pn = sim::norm(perp);
+    if (!(pn > kMinLos)) {
+        // Centre near vertical: fall back to the least-aligned coordinate axis.
+        const double ax = std::fabs(centre.x);
+        const double ay = std::fabs(centre.y);
+        const double az = std::fabs(centre.z);
+        const sim::Vec3 ref = (ax <= ay && ax <= az) ? sim::Vec3{1.0, 0.0, 0.0}
+                              : (ay <= az)           ? sim::Vec3{0.0, 1.0, 0.0}
+                                                     : sim::Vec3{0.0, 0.0, 1.0};
+        perp = sim::normalized(sim::cross(centre, ref));
+    } else {
+        perp = perp * (1.0 / pn);
+    }
+    sim::Vec3 axis = centre;
+    const double offset = factor * search_half_angle;
+    if (std::fabs(offset) > kMinLos) {
+        axis = rotate_toward(axis, offset > 0.0 ? perp : perp * -1.0, std::fabs(offset));
+    }
+    const double bar_offset = static_cast<double>(bar) * step;
+    if (std::fabs(bar_offset) > kMinLos) {
+        const sim::Vec3 perp_v = sim::normalized(sim::cross(perp, centre));
+        axis =
+            rotate_toward(axis, bar_offset > 0.0 ? perp_v : perp_v * -1.0, std::fabs(bar_offset));
+    }
+    return axis;
+}
+
 // One active-radar munition's update (W13 "Active seeker"), after the Memory
 // block of step_one: the same states, the radar's signal model. States:
 //
@@ -728,28 +814,33 @@ bool radar_active(const Support& support, const WeaponDefinition& def, const Mun
 //   of midcourse, before the first support update, must not start the
 //   self-destruct clock (W09 C1 / guidance.hpp timer contract).
 //
-//   Search: the head scans a cone of search_half_angle about the direction to
-//   the predicted aim point (the body axis when there is none). Simplified
-//   for the gate cut: a candidate inside the cone that is detectable is
-//   found at once rather than when a linear sweep crosses it; the head sits
-//   on the cone's centre (a deterministic function of the aim, and of
-//   nothing in the component). The strongest return (rcs / range^4) wins,
-//   ties keep the first in storage order, and the Search -> Track dwell
-//   (lock_time) is the shared one. A scan of search_time that finds nothing
-//   ends Off with a loss cause (W09 C1): the seeker's terminal, kRange for a
-//   Search that never detected, the held cause for a post-Memory one.
-//   search_time 0 is unlimited, like run_time 0.
+//   Search: the head sweeps a timed triangle across +-search_half_angle
+//   about the direction to the predicted aim point (the body axis when
+//   there is none), stateless from state_since_tick over search_time
+//   (centre at phase 0 and 0.5); detection is by the instantaneous
+//   field_of_view beam about the sweep axis (sweep_axis). The strongest
+//   return (rcs / range^4) wins, ties keep the first in storage order, and
+//   the Search -> Track dwell (lock_time) is the shared one. A scan of
+//   search_time that finds nothing ends Off with a loss cause (W09 C1):
+//   the seeker's terminal, kRange for a Search that never detected, the
+//   held cause for a post-Memory one. search_time 0 is unlimited, like
+//   run_time 0.
 //
 //   Track: the head follows the held target (a measured return, not a
 //   centroid) and writes the MEASURED range and closing rate — the active
 //   seeker ranges, unlike IR. closing is the rate the range falls (positive
 //   when closing, negative when receding); guidance's ProNav uses it when it
-//   is >= 0. Lost -> Memory (or straight to Search with memory_time 0) with
-//   the cause in the recorded order: terrain, field of view, notch, range.
-//   The Memory coast and re-acquisition are update_memory's; its expiry
-//   returns to Search around the prediction (resume_search).
+//   is >= 0. Multipath perturbs the measured direction in the vertical
+//   plane (sign alternating every kMultipathHalfPeriod). Lost -> Memory
+//   (or straight to Search with memory_time 0) with the cause in the
+//   recorded order: terrain, field of view, notch, range — a held decoy
+//   records kDecoy. The Memory coast and re-acquisition are update_memory's;
+//   its expiry returns to Search around the prediction (resume_search).
 //
-// Out of scope here: multipath, decoys (W12), the wrong-aircraft hazard.
+//   Candidates: every entity admitted by target_categories (chaff, kDecoy,
+//   through the same evaluate_radar + rcs / range^4 ranking, no IR
+//   decoy-resistance/rise gates) except the launcher — any other entity,
+//   side not exempt, is the wrong-aircraft hazard.
 void step_radar(const sim::World& world, const world::Environment& env, sim::Entity e,
                 MunitionBody& b, MunitionSeeker& sk, const WeaponDefinition& def,
                 const std::vector<Candidate>& candidates, sim::Tick now, double dt,
@@ -776,7 +867,11 @@ void step_radar(const sim::World& world, const world::Environment& env, sim::Ent
         }
         if (held == nullptr || ev.result != gate::kOk) {
             std::uint8_t cause = loss_cause::kRange;
-            if (held != nullptr) {
+            if (held == nullptr && sk.decoy_contributor.valid()) {
+                cause = loss_cause::kDecoy;  // held chaff destroyed (e.g. at its lifetime)
+            } else if (held != nullptr && held->sig.category == world::category::kDecoy) {
+                cause = loss_cause::kDecoy;  // a chaff return held the track
+            } else if (held != nullptr) {
                 const Evaluation why = evaluate_radar(*held, sensor, held_head, body,
                                                       seeker.field_of_view, seeker, env,
                                                       /*want_cause=*/true);
@@ -795,11 +890,24 @@ void step_radar(const sim::World& world, const world::Environment& env, sim::Ent
             }
             return;
         }
+        // Multipath (Track only, W13): perturb the measured direction in
+        // the vertical plane by multipath_error * field_of_view, sign
+        // alternating every kMultipathHalfPeriod from `now`.
+        sim::Vec3 dir = ev.dir;
+        const double mp = sensors::multipath_error(env, seeker.radar, held->kin);
+        if (mp > 0.0 && seeker.field_of_view > 0.0) {
+            const sim::Vec3 down = env.down(sensor.ecef);
+            const bool toward_down =
+                (static_cast<std::uint64_t>(now) / ticks_for(kMultipathHalfPeriod)) % 2 == 0;
+            dir = rotate_toward(dir, toward_down ? down : down * -1.0, mp * seeker.field_of_view);
+        }
         // Closing rate: the relative velocity along the line of sight, signed
         // so a falling range is positive.
-        const double closing = -sim::dot(held->kin.velocity - b.s.velocity, ev.dir);
-        write_track(def, b, sk, held_head, ev.dir, body, body_norm, dt, ev.range, closing,
-                    ev.signal, ev.threshold);
+        const double closing = -sim::dot(held->kin.velocity - b.s.velocity, dir);
+        write_track(def, b, sk, held_head, dir, body, body_norm, dt, ev.range, closing, ev.signal,
+                    ev.threshold);
+        sk.decoy_contributor =
+            held->sig.category == world::category::kDecoy ? held->id : sim::SimId{};
         return;
     }
 
@@ -820,8 +928,20 @@ void step_radar(const sim::World& world, const world::Environment& env, sim::Ent
             centre = to_aim * (1.0 / n);
         }
     }
-    const sim::Vec3 head =
-        body_norm > kMinLos ? clamp_gimbal(centre, body, seeker.gimbal_limit) : centre;
+    // While a candidate dwells, hold the head where it first saw it: the
+    // beam stops on a detection, so a lock_time longer than the beam's
+    // crossing time can still lock, and a different candidate becoming
+    // strongest cannot jump the sweep away from the dwell.
+    sim::Vec3 head;
+    if (sk.dwell_target.valid()) {
+        head = sk.axis;
+    } else {
+        const sim::Vec3 sweep = sweep_axis(env, sensor.ecef, centre,
+                                           seeker.search_half_angle,
+                                           seeker.search_time, seeker.field_of_view,
+                                           now, sk.state_since_tick);
+        head = body_norm > kMinLos ? clamp_gimbal(sweep, body, seeker.gimbal_limit) : sweep;
+    }
     bool found = false;
     std::size_t best = 0;
     Evaluation best_ev{};
@@ -830,8 +950,10 @@ void step_radar(const sim::World& world, const world::Environment& env, sim::Ent
         if (!is_candidate(c, e, launcher, mask)) {
             continue;
         }
-        const Evaluation ev = evaluate_radar(c, sensor, centre, body, seeker.search_half_angle,
-                                             seeker, env, /*want_cause=*/false);
+        // Instantaneous beam only: detection when the sweep axis is within
+        // field_of_view of the candidate (ranking still rcs / range^4).
+        const Evaluation ev = evaluate_radar(c, sensor, head, body, seeker.field_of_view, seeker,
+                                             env, /*want_cause=*/false);
         if (ev.result == gate::kOk && (!found || ev.signal > best_ev.signal)) {
             found = true;
             best = i;
@@ -844,6 +966,7 @@ void step_radar(const sim::World& world, const world::Environment& env, sim::Ent
         const double closing = -sim::dot(tc.kin.velocity - b.s.velocity, best_ev.dir);
         write_track(def, b, sk, head, best_ev.dir, body, body_norm, dt, best_ev.range, closing,
                     best_ev.signal, best_ev.threshold);
+        sk.decoy_contributor = tc.sig.category == world::category::kDecoy ? tc.id : sim::SimId{};
         return;
     }
     hold_search(sk, head, threshold);

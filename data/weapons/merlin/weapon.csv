@@ -60,12 +60,12 @@ radar_reference_rcs,5,m2,,tuning,invented for Viper
 radar_notch_speed,30,m/s,,tuning,invented for Viper: as the jet radar; the weaving bandit must not sit in the notch
 radar_gimbal_limit,0,rad,,tuning,invented for Viper
 radar_filter_without_clutter,0,,,tuning,invented for Viper
-radar_multipath_height,0,m,,tuning,invented for Viper
+radar_multipath_height,500,m,,tuning,invented for Viper: low targets over Bare Paved or Water trigger multipath
 decoy_resistance,0.3,,,tuning,invented for Viper
 rise_gate,0.5,,,tuning,invented for Viper
 separation_gate,0.5,,,tuning,invented for Viper
 track_fov_factor,1.0,,,tuning,invented for Viper
-target_categories,1,,,tuning,invented for Viper: air
+target_categories,5,,,tuning,invented for Viper: air + decoy (chaff)
 fuze,0,proximity,,tuning,invented for Viper
 arm_time,1,s,,tuning,invented for Viper
 arm_distance,100,m,,tuning,invented for Viper
