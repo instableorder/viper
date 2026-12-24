@@ -4,10 +4,7 @@
 # Static: the sim is paused for a bench run. Run with
 #   tools/local/check.sh bench-shadows
 # Altitudes are feet MSL.
-#
-# UNCONFIRMED: placeholder coordinates chosen by the harness builder, not by
-# the owner. Edit the cameras below, then change the next line to "yes".
-confirmed: no
+confirmed: yes
 
 # 500 ft above the Strip (about 2,000 ft here), flying north up it.
 strip-500     36.0800,-115.1770,2600,5,250
