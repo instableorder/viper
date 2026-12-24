@@ -559,6 +559,21 @@ VIPER_TEST("clouds: a cloud keeps its brightness while the eye comes nearer") {
     CHECK(through[1] - through[0] < 0.005);
 }
 
+VIPER_TEST("clouds: a thin cloud with hard edges does not come and go as the eye comes nearer") {
+    // The search meets it with a step longer than it is thick, and no straight line between two
+    // samples finds a hard edge: only the return to the edge does.
+    ray_scene.sun_density = [](float, float) { return 0.0F; };
+    ray_scene.phase = 0.1F;
+    ray_scene.density = [](float t) {
+        const float outside = std::max(5000.0F - t, t - 5120.0F);
+        return outside < 0.0F ? 0.5F : -std::min(outside / 1200.0F + 0.05F, 1.0F);
+    };
+    for (int frame = 0; frame < 1500; ++frame) {
+        const float start = 2.67F * static_cast<float>(frame);
+        CHECK(march(start, 30000.0F).transmittance < 0.3F);  // exactly: 0.09
+    }
+}
+
 VIPER_TEST("clouds: the march ends at the surface, starts at the eye and never gives up early") {
     ray_scene.sun_density = [](float, float) { return 0.0F; };
     ray_scene.phase = 0.1F;

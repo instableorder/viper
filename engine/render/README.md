@@ -132,9 +132,10 @@ pixels per degree at 0.5, `march_extent_by_angle`), from the shell's entry (the 
 below) to the resolved depth or the shell's exit. The density is signed: below 0 it says how empty the
 air is. Outside cloud a ray takes long steps by that; when one lands in cloud it goes back to the edge
 and takes short steps from there until it is opaque or out again. So a pixel's samples hang on the
-cloud and not on the eye, and its brightness is as steady as the cloud. `clouds_steps` is the most
-samples a ray may take on its way; most take far fewer, and one that runs short lengthens its steps, so
-no ray ends early. In cloud each sample reads three more towards the sun. Light scattered once has a
+cloud and not on the eye, which keeps its brightness steady in flight. Far clouds near the horizon have
+detail finer than a march pixel and can still shimmer when the head turns. `clouds_steps` is the most
+samples a ray may take on its way; most take far fewer, and one that runs short lengthens its steps: it
+reaches its end but may miss clouds on the last kilometres. In cloud each sample reads three more towards the sun. Light scattered once has a
 phase (the bright rim towards the sun) and fades exponentially with the depth to the sun; light
 scattered many times has none, needs dense cloud, and fades as 1 / depth. Together with the sky
 irradiance as ambient that puts thick sunlit tops at about 70 % of a white matt surface, sides at about

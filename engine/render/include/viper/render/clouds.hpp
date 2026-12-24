@@ -89,8 +89,9 @@ enum class Quality : std::uint8_t { Crude, Target };
 [[nodiscard]] std::optional<Quality> parse_quality(std::string_view name) noexcept;
 // The most densities a ray reads along its way (not counting those towards the sun). The march
 // chooses its steps by what it meets and most rays need far fewer; one that runs short lengthens
-// its steps, so it still reaches its end. `requested` 0: the default.
-inline constexpr std::uint32_t kDefaultSteps = 128;
+// its steps, so it still reaches its end, but may miss far clouds. A level ray through broken cloud
+// needs up to about 230. `requested` 0: the default.
+inline constexpr std::uint32_t kDefaultSteps = 256;
 [[nodiscard]] constexpr std::uint32_t effective_steps(std::uint32_t requested) noexcept {
     const std::uint32_t steps = requested != 0 ? requested : kDefaultSteps;
     return steps < 4 ? 4 : (steps > 256 ? 256 : steps);

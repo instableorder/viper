@@ -110,7 +110,7 @@
 //                          it off nothing changes. Exit 5 if the noise volume cannot be made.
 //     --clouds-scale F     march resolution relative to the scene target (0.25..1, default 0.5);
 //                          in a headset by angle: as fine as that scale on a 1080p screen
-//     --clouds-steps N     the most samples a ray takes on its way (4..256; default 128). Few need
+//     --clouds-steps N     the most samples a ray takes on its way (4..256; default 256). Few need
 //                          that many; with too few the clouds coarsen, the far ones first
 //     --clouds-quality Q   the clouds' edges: crude (default) smooth, target with wisps and billows
 //     --clouds-coverage F  the share of the sky with cloud overhead: 0 clear .. 1 closed

@@ -108,8 +108,9 @@ VIPER_INLINE CloudMarch march_clouds(float start, float end, float climb, int sa
         float shortest = (end - t) / (float(left) * float(left));
         float stride = inside_step;
         if (!in_cloud) {
-            // How fast the density can rise on the way: by 1 in 1,200 m through the noise, by far
-            // more up or down through the layer's edges. At least 30 m, and more far away, or a ray
+            // How fast the density mostly rises on the way: by 1 in 1,200 m through the noise, by
+            // far more up or down through the layer's edges. Where it rises faster a thin cloud can
+            // be missed. At least 30 m, and more far away, or a ray
             // that grazes a cloud would hardly move on.
             float slope = 1.0f / 1200.0f + steepness / 100.0f;
             float least = 30.0f + 0.005f * t;
