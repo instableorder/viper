@@ -111,6 +111,8 @@ record() { results+=("$1|$2|$3|$4"); }
 run_step() {
     local name="$1" fn="$2" start rc note=""
     bench_spoiled=0  # set when another program used the GPU during a bench step
+    headset_step=0
+    [[ "$name" == bench*-vr ]] && headset_step=1
     start=$(date +%s)
     echo "== $name"
     "$fn" > >(tee "$out/$name.log") 2>&1
@@ -246,11 +248,13 @@ step_vr() {
 }
 
 # gpu_sharers: programs other than viper that compute on the GPU and hold at
-# least 1 GB of its memory (a local language model, say), one per line.
+# least 1 GB of its memory (a local language model, say), one per line. SteamVR is
+# part of a headset step, and in the way of any other.
 gpu_sharers() {
     have nvidia-smi || return 0
     nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader,nounits 2> /dev/null |
-        awk -F', *' '$NF + 0 >= 1000 && $2 !~ /viper$/ {print "  " $2 " (pid " $1 ", " $NF " MB)"}'
+        awk -F', *' -v vr="$headset_step" \
+            '$NF + 0 >= 1000 && $2 !~ /viper$/ && !(vr && $2 ~ /\/SteamVR\//) {print "  " $2 " (pid " $1 ", " $NF " MB)"}'
 }
 
 # gpu_is_ours WHEN: fails when another program shares the GPU, unless
