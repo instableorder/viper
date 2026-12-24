@@ -221,7 +221,7 @@ void memory_barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src_stage, VkAcce
 // described by bindings/attributes; viewport and scissor are dynamic.
 struct GraphicsPipelineDesc {
     std::string_view vertex;
-    std::string_view fragment;
+    std::string_view fragment;  // empty: none (depth only)
     VkPipelineLayout layout = VK_NULL_HANDLE;
     std::vector<VkVertexInputBindingDescription> bindings;
     std::vector<VkVertexInputAttributeDescription> attributes;
