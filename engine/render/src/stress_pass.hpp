@@ -77,8 +77,9 @@ private:
     std::uint32_t slot_ = 0;
     std::uint32_t unique_total_ = 0;
     std::uint32_t instanced_total_ = 0;
-    std::uint32_t instanced_slots_ = 0;  // instanced meshes
-    std::vector<std::int32_t> instanced_list_base_;  // per instanced slot: where its kept instances start in the visible list
+    std::uint32_t instanced_slots_ = 0;              // instanced meshes
+    std::vector<std::int32_t> instanced_list_base_;  // per instanced slot: where its kept instances
+                                                     // start in the visible list
     stress::SceneFrame frame_;
     Buffer vertices_, indices_, instances_, meshes_, materials_;
     Buffer commands_, counters_, visible_;
