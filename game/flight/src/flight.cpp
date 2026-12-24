@@ -54,6 +54,8 @@ const input::ControlSet& control_set() {
                 {"weapon_release", false,
                  "release the selected store (press), end a ripple (release)"},
                 {"mark_log", true, "a mark in the log: something looked wrong just now (also F10)"},
+                {"view_centre", true,
+                 "centre the view, in the headset where the head is (also keypad 5)"},
             },
     };
     return set;

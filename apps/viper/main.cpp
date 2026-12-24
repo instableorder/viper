@@ -158,10 +158,10 @@
 // Keys: ` or F1 console, F11 or Alt+Enter fullscreen, F3 overlay, F4 sound panel, F10
 // a mark in the log (press it when something looks wrong; bindable as mark_log), F12 screenshot (to
 // the log directory), right mouse drag to look around, wheel to zoom, keypad 4/6/8/2 to slew the
-// head, keypad 5 to centre. Flight world: the bindings (defaults: arrows stick, Z/X rudder, Page
-// Up/Down throttle, G gear, B speed brake, W wheel brakes, P pause, F2 binding screen). Testbed:
-// Page Up/Down throttle, arrows pitch and roll, Pause pause. Console: help, set/get/reset tunables,
-// save FILE, load FILE, pause, resume, timescale X, fullscreen, quit.
+// head, keypad 5 to centre (bindable as view_centre). Flight world: the bindings (defaults: arrows
+// stick, Z/X rudder, Page Up/Down throttle, G gear, B speed brake, W wheel brakes, P pause, F2
+// binding screen). Testbed: Page Up/Down throttle, arrows pitch and roll, Pause pause. Console:
+// help, set/get/reset tunables, save FILE, load FILE, pause, resume, timescale X, fullscreen, quit.
 //
 // Recordings of the flight world replay with
 //   viper_headless --world flight --replay FILE
@@ -1596,6 +1596,7 @@ int main(int argc, char** argv) {
                     break;
                 case flight::action::kConsole:
                 case flight::action::kMarkLog:
+                case flight::action::kViewCentre:
                 case flight::action::kBindingScreen: local_actions.push_back(e.action); break;
                 default: break;
             }
@@ -1846,6 +1847,8 @@ int main(int argc, char** argv) {
                     binding_screen->toggle();
                 } else if (action == flight::action::kMarkLog) {
                     mark_log();
+                } else if (action == flight::action::kViewCentre) {
+                    view.centre();
                 }
             }
             local_actions.clear();
