@@ -1338,47 +1338,46 @@ struct Track {
     sim::SimId mun_id{};
     std::size_t target = 0;
     sim::SimId target_id{};
+    double launch_range = 0.0;
+    double min_closure_window = 1.0;  // ShotResult::launcher_closure: Search phase only
+    // Longest support silence (tick - last_support_tick) while the seeker
+    // was in Search, measured from the first observed refresh so the
+    // pre-launch last_support_tick of 0 does not count.
+    double max_support_silence_s = 0.0;
+    double ca_drift = 0.0;  // MunitionGuidance::drift at the closest approach
     // The closest-approach segment walk: the previous tick's positions, the
     // running minimum and the closing rates.
-    bool have_prev = false;
+    double min_ca = 0.0;        // initialised to the launch range
+    double best_closing = 0.0;  // the most positive closing seen: <= 0 never closed
+    double ca_speed = 0.0;      // the munition's speed at the closest approach
+    double ca_g = 0.0;          // its g_available there
+    double ca_closing = 0.0;    // the closing rate at that tick
+    sim::Tick end_tick = 0;
     sim::Vec3 mun_prev{};
     sim::Vec3 tgt_prev{};
-    double launch_range = 0.0;
-    double min_closure_window = 1.0;  // ShotResult::launcher_closure: dark (Search) phase only
-    bool window_closed = false;       // seeker first left Search: the window closes
-    bool saw_memory = false;
-    bool reacquired = false;
-    // Longest support silence (tick - last_support_tick) while the seeker
-    // was still in Search, measured from the first observed refresh so the
-    // pre-launch last_support_tick of 0 does not count. Closed with the
-    // seeker window: once it leaves Search, the window closes.
-    bool seen_support = false;
-    bool silence_closed = false;
-    double max_support_silence_s = 0.0;
     sim::Vec3 ca_velocity{};  // munition velocity at the closest approach
     sim::Vec3 ca_drift_direction{};
-    double ca_drift = 0.0;  // MunitionGuidance::drift at the closest approach
-    bool ca_has_drift = false;
-    double min_ca = 0.0;           // initialised to the launch range
-    double best_closing = 0.0;     // the most positive closing seen: <= 0 never closed
-    double ca_speed = 0.0;         // the munition's speed at the closest approach
-    double ca_g = 0.0;             // its g_available there
-    double ca_closing = 0.0;       // the closing rate at that tick
+    sim::Vec3 tgt_vel_end{};
     std::uint32_t lock_ticks = 0;  // ticks the seeker sat in Track
-    bool has_guidance = false;     // the munition has a MunitionGuidance
+    std::uint32_t saturated_g_ticks = 0;
+    bool have_prev = false;
+    bool window_closed = false;  // seeker first left Search: the window closes
+    bool saw_memory = false;
+    bool reacquired = false;
+    bool seen_support = false;
+    bool silence_closed = false;
+    bool ca_has_drift = false;
+    bool has_guidance = false;  // the munition has a MunitionGuidance
     bool has_seeker = false;
     // The end.
     bool done = false;
     bool ground_impact = false;
     std::uint8_t end_reason = 0;
-    sim::Tick end_tick = 0;
-    sim::Vec3 tgt_vel_end{};
     // W08 P4: the debug component's counters, snapshotted at the munition's
     // end (the component is destroyed with the munition). has_debug is false
     // for a munition of an older save (no component): the reason derivation
     // then behaves exactly as it did before the component existed.
     bool has_debug = false;
-    std::uint32_t saturated_g_ticks = 0;
     std::uint8_t lock_loss_cause = 0;  // loss_cause::*; 0 is kNone: no loss recorded
 };
 

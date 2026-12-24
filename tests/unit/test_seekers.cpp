@@ -4503,14 +4503,12 @@ VIPER_TEST("anti-radiation Memory holds the head and re-acquires when the emitte
 }
 
 VIPER_TEST("semi-active seeker: Memory expiry keeps the entry cause") {
-    const Fixture f("sa_expiry_cause",
-                    semi_edits({{"radar_notch_speed", "50"},
-                                {"radar_filter_without_clutter", "1"}}));
+    const Fixture f("sa_expiry_cause", semi_edits({{"radar_notch_speed", "50"},
+                                                   {"radar_filter_without_clutter", "1"}}));
     const std::uint16_t type = type_of(*f.lib, "sa_expiry_cause");
     SeekWorld w(*f.lib);
     const sim::Vec3 east = w.site.ned.east;
-    const sim::Entity t =
-        radar_target(w, w.site.at(1000.0) + east * 4000.0, east, east * 200.0);
+    const sim::Entity t = radar_target(w, w.site.at(1000.0) + east * 4000.0, east, east * 200.0);
     const sim::Entity illum =
         emitter_entity(w, w.site.at(1000.0) + w.site.ned.north * 1000.0, east);
     wd::Designation& des = w.world->ecs().get<wd::Designation>(illum);
@@ -4543,8 +4541,7 @@ VIPER_TEST("anti-radiation seeker: loss cause is kFov or kMasked, not kSignal") 
     const sim::Vec3 east = Site{}.ned.east;
     {
         SeekWorld w(*f.lib, false, 21, &ridge);
-        const sim::Entity em =
-            emitter_entity(w, w.site.at(1000.0) + east * 6000.0, east * -1.0);
+        const sim::Entity em = emitter_entity(w, w.site.at(1000.0) + east * 6000.0, east * -1.0);
         const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
         w.world->step();
         CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
@@ -4556,14 +4553,12 @@ VIPER_TEST("anti-radiation seeker: loss cause is kFov or kMasked, not kSignal") 
     }
     {
         SeekWorld w(*f.lib, false, 21, &ridge);
-        const sim::Entity em =
-            emitter_entity(w, w.site.at(1000.0) + east * 1000.0, east * -1.0);
+        const sim::Entity em = emitter_entity(w, w.site.at(1000.0) + east * 1000.0, east * -1.0);
         const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
         w.world->step();
         CHECK(w.seeker(id).state == wp::seeker_state::kTrack);
         // Move the emitter low behind the ridge: line of sight breaks.
-        w.world->ecs().get<wd::Kinematics>(em).ecef =
-            w.site.at(200.0) + east * 3000.0;
+        w.world->ecs().get<wd::Kinematics>(em).ecef = w.site.at(200.0) + east * 3000.0;
         CHECK(w.step_until(
             [&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kMemory; }));
         CHECK(w.seeker(id).loss_cause == wp::loss_cause::kMasked);

@@ -772,14 +772,12 @@ bool update_memory(const sim::World& world, const world::Environment& env, sim::
         }
     }
     if (elapsed >= ticks_for(def.seeker.memory_time)) {
-        if (semi_active) {
+        if (radar && !semi_active) {
+            resume_search(sk, sk.loss_cause, now);  // around the prediction (W13)
+        } else {
             // Preserve the entry cause: illumination loss entered Memory
             // with kSupportLost; other losses keep their own cause.
             lose(sk, sk.loss_cause, now);
-        } else if (radar) {
-            resume_search(sk, sk.loss_cause, now);  // around the prediction (W13)
-        } else {
-            lose(sk, sk.loss_cause, now);  // the cause the Memory entry recorded
         }
         return true;
     }
@@ -1009,10 +1007,9 @@ void step_radar(const sim::World& world, const world::Environment& env, sim::Ent
         }
         if (held == nullptr || ev.result != gate::kOk) {
             std::uint8_t cause = loss_cause::kRange;
-            if (held == nullptr && sk.decoy_contributor.valid()) {
-                cause = loss_cause::kDecoy;  // held chaff destroyed (e.g. at its lifetime)
-            } else if (held != nullptr && held->sig.category == world::category::kDecoy) {
-                cause = loss_cause::kDecoy;  // a chaff return held the track
+            if ((held == nullptr && sk.decoy_contributor.valid()) ||
+                (held != nullptr && held->sig.category == world::category::kDecoy)) {
+                cause = loss_cause::kDecoy;  // held chaff (destroyed, e.g. at its lifetime)
             } else if (held != nullptr) {
                 const Evaluation why = evaluate_radar(*held, sensor, held_head, body,
                                                       seeker.field_of_view, seeker, env,
