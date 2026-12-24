@@ -95,6 +95,9 @@ public:
     [[nodiscard]] VkQueue queue() const noexcept { return queue_; }
     [[nodiscard]] std::uint32_t queue_family() const noexcept { return queue_family_; }
     [[nodiscard]] const std::string& device_name() const noexcept { return device_name_; }
+    [[nodiscard]] std::uint32_t vendor_id() const noexcept { return vendor_id_; }
+    // As the driver reports it; the encoding is the vendor's (see the bench).
+    [[nodiscard]] std::uint32_t driver_version() const noexcept { return driver_version_; }
     [[nodiscard]] bool vsync() const noexcept { return vsync_; }
     [[nodiscard]] bool anisotropy() const noexcept { return anisotropy_; }
     // Per-attachment blend state and write masks (the velocity target).
@@ -108,6 +111,16 @@ public:
     // Descriptor indexing for one bindless texture table (sampled image
     // arrays: runtime size, partially bound, update after bind, non-uniform).
     [[nodiscard]] bool bindless() const noexcept { return bindless_; }
+    // Indirect draws (the stress scene's GPU-culled draws): enabled where the GPU has them,
+    // never required at start. multiDrawIndirect and drawIndirectFirstInstance are device
+    // features; drawIndirectCount is VK_KHR_draw_indirect_count (core in 1.2, enabled by the
+    // extension: the device chain cannot carry Vulkan12Features beside an OpenXR runtime's
+    // own 1.2 structures).
+    [[nodiscard]] bool multi_draw_indirect() const noexcept { return multi_draw_indirect_; }
+    [[nodiscard]] bool draw_indirect_first_instance() const noexcept {
+        return draw_indirect_first_instance_;
+    }
+    [[nodiscard]] bool draw_indirect_count() const noexcept { return draw_indirect_count_; }
 
     // Validation messages of warning or error severity seen so far.
     [[nodiscard]] static std::uint64_t validation_warnings() noexcept;
@@ -128,6 +141,8 @@ private:
     VkQueue queue_ = VK_NULL_HANDLE;
     std::uint32_t queue_family_ = 0;
     std::string device_name_;
+    std::uint32_t vendor_id_ = 0;
+    std::uint32_t driver_version_ = 0;
     bool vsync_ = true;
     bool anisotropy_ = false;
     bool independent_blend_ = false;
@@ -135,6 +150,9 @@ private:
     bool texture_bc_ = false;
     bool memory_budget_ = false;
     bool bindless_ = false;
+    bool multi_draw_indirect_ = false;
+    bool draw_indirect_first_instance_ = false;
+    bool draw_indirect_count_ = false;
 };
 
 class Swapchain {

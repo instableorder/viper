@@ -70,6 +70,7 @@ TerrainPass::TerrainPass(RenderContext& ctx, const TerrainOptions& options) : ct
         {6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
         {7, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
         {8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_FRAGMENT_BIT},
+        {9, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
     };
     set_layout_ = create_set_layout(g, bindings);
     layout_ = ctx_.pipeline_layout(set_layout_, true);
@@ -89,7 +90,7 @@ TerrainPass::TerrainPass(RenderContext& ctx, const TerrainOptions& options) : ct
         .image(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->albedo().view,
                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, sampler_)
         .image(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->heights().view,
-               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, sampler_)
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, nearest_sampler_)
         .buffer(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, terrain_->slot_buffer())
         .buffer(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, terrain_->instance_buffer())
         .image(4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->horizon().view,
@@ -101,6 +102,8 @@ TerrainPass::TerrainPass(RenderContext& ctx, const TerrainOptions& options) : ct
         .image(7, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->detail_normal().view,
                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, repeat_sampler_)
         .buffer(8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, terrain_->detail_buffer())
+        .image(9, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, terrain_->sharp_albedo().view,
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, sampler_)
         .write(ctx_.device(), set_);
 
     if (terrain_->shadows()) {
@@ -172,12 +175,14 @@ void TerrainPass::extract(const Scene& scene, std::span<const CullView> cull, st
         eye = eye * (1.0 / static_cast<double>(main_views));
     }
     terrain_->set_sun(scene.sun_dir);
+    terrain_->set_lod_pixels(scene.settings.terrain_lod_pixels);
+    terrain_->set_mesh(scene.settings.terrain_mesh, scene.settings.terrain_mesh_pixels);
     terrain_->update(cull, eye, ppt, slot);
 }
 
 void TerrainPass::prepare(PrepareContext& ctx) {
     Buffer& staging = staging_[ctx.slot % kFramesInFlight];
-    if (terrain_->prepare_upload(staging, ctx.budget.upload_bytes)) {
+    if (terrain_->prepare_upload(staging, ctx.budget.upload_bytes, ctx.budget.cpu_ms)) {
         ctx.graph.add_pass("terrain upload", {},
                            {{&staging, BufferUse::TransferSrc},
                             {&terrain_->slot_buffer(), BufferUse::TransferDst}},

@@ -24,7 +24,7 @@ layout(push_constant) uniform Push {
     vec4 misc;   // x layer, y field height offset, z field height range
 } pc;
 
-const float T_SAMPLES = float(4 * VIPER_TERRAIN_GRID);
+const float T_SAMPLES = float(VIPER_TERRAIN_HEIGHT_SIZE - 3);
 const float EARTH_R = 6371000.0;
 
 // The node's heights, bilinear between samples (as terrain.glsl).

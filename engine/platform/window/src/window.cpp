@@ -324,6 +324,8 @@ bool VulkanDevice::pick_physical_device() {
     }
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(physical_, &props);
+    vendor_id_ = props.vendorID;
+    driver_version_ = props.driverVersion;
     VIPER_LOG_INFO("vk", "device: {} (API {}, driver {:#x})", device_name_,
                    version_text(props.apiVersion), props.driverVersion);
     return true;
@@ -345,6 +347,10 @@ bool VulkanDevice::create_device() {
     independent_blend_ = have.independentBlend == VK_TRUE;
     storage_extended_ = have.shaderStorageImageExtendedFormats == VK_TRUE;
     texture_bc_ = have.textureCompressionBC == VK_TRUE;
+    multi_draw_indirect_ = have.multiDrawIndirect == VK_TRUE;
+    draw_indirect_first_instance_ = have.drawIndirectFirstInstance == VK_TRUE;
+    draw_indirect_count_ =
+        has_device_extension(physical_, VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME);
     VkPhysicalDeviceVulkan13Features f13{};
     f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     f13.dynamicRendering = VK_TRUE;
@@ -386,8 +392,13 @@ bool VulkanDevice::create_device() {
     // Terrain shadow cache (r8 storage image), when the GPU has it.
     f2.features.shaderStorageImageExtendedFormats = storage_extended_ ? VK_TRUE : VK_FALSE;
     f2.features.textureCompressionBC = texture_bc_ ? VK_TRUE : VK_FALSE;
+    f2.features.multiDrawIndirect = multi_draw_indirect_ ? VK_TRUE : VK_FALSE;
+    f2.features.drawIndirectFirstInstance = draw_indirect_first_instance_ ? VK_TRUE : VK_FALSE;
 
     std::vector<const char*> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    if (draw_indirect_count_) {
+        extensions.push_back(VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME);
+    }
     memory_budget_ = has_device_extension(physical_, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     if (memory_budget_) {
         extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);

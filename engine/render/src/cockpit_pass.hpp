@@ -28,9 +28,11 @@ public:
     void retain_pipelines(std::span<const TargetFormat> used) override;
     void extract(const Scene& scene, std::span<const CullView> cull, std::uint32_t slot) override;
     void scene_uses(std::vector<ImageUse>& images, std::vector<BufferAccess>& buffers) override;
-    // The combiner glass last: where it is seen, it marks the scene
-    // target's alpha for the HUD.
+    // Opaque parts and the screens (opaque pipeline).
     void draw_scene(PassContext& pass, const ViewContext& view) const override;
+    // The combiner glass last of the blended phase: where it is seen, it marks the scene
+    // target's alpha for the HUD.
+    void draw_blended(PassContext& pass, const ViewContext& view) const override;
 
 private:
     struct Pipes {

@@ -67,6 +67,8 @@ public:
     void extract(const Scene& scene, std::span<const CullView> cull, std::uint32_t slot) override;
     void scene_uses(std::vector<ImageUse>& images, std::vector<BufferAccess>& buffers) override;
     void draw_scene(PassContext& pass, const ViewContext& view) const override;
+    // The blended parts, after the sky and the stress scene have drawn.
+    void draw_blended(PassContext& pass, const ViewContext& view) const override;
 
 private:
     struct Part {

@@ -337,16 +337,25 @@ private:
 // Smooths how far ahead of "now" the headset will show a frame, so the
 // sampled sim time steps with the display (one period per frame) instead of
 // with when the main loop happened to run. A jump of more than 20 ms (a
-// stall, a runtime change) restarts it.
+// stall, a runtime change) restarts it. A whole number of display periods
+// is followed at once: smoothing a one-period step at 5% a frame would
+// leave the sampled time behind for ~0.4 s, and the world would jump in
+// whole ticks against a steady cockpit.
 class LeadFilter {
 public:
-    double update(double lead_ns) noexcept {
+    double update(double lead_ns, double period_ns) noexcept {
         if (!primed_ || std::abs(lead_ns - value_) > 20e6) {
             value_ = lead_ns;
             primed_ = true;
-        } else {
-            value_ += (lead_ns - value_) * 0.05;
+            return value_;
         }
+        if (period_ns > 0.0) {
+            const double periods = std::round((lead_ns - value_) / period_ns);
+            if (periods != 0.0 && std::abs(lead_ns - value_ - periods * period_ns) < 2e6) {
+                value_ += periods * period_ns;
+            }
+        }
+        value_ += (lead_ns - value_) * 0.05;
         return value_;
     }
     [[nodiscard]] double value() const noexcept { return value_; }

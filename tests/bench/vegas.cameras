@@ -1,0 +1,19 @@
+# Bench cameras over the Las Vegas stress scene (tools/stress/scenes/vegas.toml; box
+# 36.05..36.30 N, -115.75..-115.05 E) in the owner's local `nevada` theatre. One per line:
+#   NAME LAT,LON,FT,HDG,KT      the form of viper's --air flag
+# Static: the sim is paused for a bench run, so the jet does not move. Run with
+#   tools/local/check.sh bench-stress
+# Altitudes are feet MSL. The valley floor and the Strip are about 2,000 ft; Kyle
+# Canyon, where the pines start, about 6,000 to 7,500 ft; Mount Charleston 11,916 ft.
+#
+# Whether the owner has confirmed the cameras below; the result rows carry this flag.
+confirmed: yes
+
+# A low pass up the Strip from the south, 900 ft above it, the towers ahead: the city's draw path.
+strip-low      36.0700,-115.1790,2900,5,180
+# High and oblique from the south-west, the whole valley and the mountains behind it in view.
+strip-oblique  36.0500,-115.2400,6000,35,300
+# Over the east of the valley looking west into the Spring Mountains: the city in front of the forest.
+valley-west    36.1500,-115.0800,5500,270,300
+# 5,000 ft above the east slope of the Spring Mountains, looking up it into the pines: the tree path.
+spring-forest  36.2200,-115.4800,9000,285,250

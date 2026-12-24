@@ -614,3 +614,31 @@ VIPER_TEST("terrain: a packed theatre (format 2) reads the same tiles as format 
     std::error_code ec;
     std::filesystem::remove_all(dst, ec);
 }
+
+VIPER_TEST("terrain: four tiles side by side keep their places, west to east and north to south") {
+    // Tiles of 2 rows of 3 bytes: tile q's bytes are 10 q + 0..5.
+    std::array<std::uint8_t, 24> out{};
+    for (std::uint8_t q = 0; q < 4; ++q) {
+        std::array<std::uint8_t, 6> tile{};
+        for (std::uint8_t i = 0; i < 6; ++i) {
+            tile[i] = static_cast<std::uint8_t>(10 * q + i);
+        }
+        terrain::place_quarter(tile, 3, q & 1U, q >> 1U, out);
+    }
+    const std::array<std::uint8_t, 24> want{0,  1,  2,  10, 11, 12, 3,  4,  5,  13, 14, 15,
+                                            20, 21, 22, 30, 31, 32, 23, 24, 25, 33, 34, 35};
+    CHECK(out == want);
+}
+
+VIPER_TEST("terrain: an image at half size is the mean of each four pixels, per channel") {
+    // 4 x 4 pixels: red is the column, green ten times the row, blue 7.
+    std::array<std::uint8_t, 48> image{};
+    for (std::size_t i = 0; i < 16; ++i) {
+        image[i * 3] = static_cast<std::uint8_t>(2 * (i % 4));
+        image[(i * 3) + 1] = static_cast<std::uint8_t>(20 * (i / 4));
+        image[(i * 3) + 2] = 7;
+    }
+    std::vector<std::uint8_t> half;
+    terrain::halve_rgb(image, 2, half);
+    CHECK((half == std::vector<std::uint8_t>{1, 10, 7, 5, 10, 7, 1, 50, 7, 5, 50, 7}));
+}

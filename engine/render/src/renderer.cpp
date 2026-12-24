@@ -3,10 +3,12 @@
 // tonemap_pass, screenshot, ui_layer); this file owns the frames in flight,
 // the frame uniforms and the scene target, and puts the passes in order.
 #include "atmosphere.hpp"
+#include "clouds_pass.hpp"
 #include "cockpit_pass.hpp"
 #include "context.hpp"
 #include "display_pass.hpp"
 #include "exposure.hpp"
+#include "eye_mask_pass.hpp"
 #include "feature.hpp"
 #include "hud_pass.hpp"
 #include "model_pass.hpp"
@@ -14,6 +16,7 @@
 #include "rml_pass.hpp"
 #include "screenshot.hpp"
 #include "shader_types.hpp"
+#include "stress_pass.hpp"
 #include "terrain_pass.hpp"
 #include "tonemap_pass.hpp"
 #include "ui_layer.hpp"
@@ -22,6 +25,7 @@
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/platform/platform.hpp>
+#include <viper/render/clouds.hpp>
 #include <viper/render/renderer.hpp>
 #include <viper/sim/geo.hpp>
 
@@ -120,13 +124,14 @@ std::string_view debug_view_name(DebugView v) noexcept {
         case DebugView::Depth: return "depth";
         case DebugView::Velocity: return "velocity";
         case DebugView::Luminance: return "luminance";
+        case DebugView::Photos: return "photos";
     }
     return "final";
 }
 
 std::optional<DebugView> parse_debug_view(std::string_view name) noexcept {
-    for (const DebugView v :
-         {DebugView::Final, DebugView::Depth, DebugView::Velocity, DebugView::Luminance}) {
+    for (const DebugView v : {DebugView::Final, DebugView::Depth, DebugView::Velocity,
+                              DebugView::Luminance, DebugView::Photos}) {
         if (name == debug_view_name(v)) {
             return v;
         }
@@ -158,6 +163,7 @@ struct Renderer::Modules {
         : ctx(gpu),
           atmosphere(ctx),
           exposure(ctx),
+          eye_mask(ctx),
           hud(ctx),
           displays(ctx),
           cockpit(ctx, displays),
@@ -170,6 +176,7 @@ struct Renderer::Modules {
     RenderContext ctx;
     Atmosphere atmosphere;
     AutoExposure exposure;
+    EyeMaskPass eye_mask;
     HudPass hud;
     DisplayPass displays;
     CockpitPass cockpit;
@@ -180,6 +187,8 @@ struct Renderer::Modules {
     Screenshot view_shot;  // an extra view's picture
     std::string view_shot_name;
     std::unique_ptr<TerrainPass> terrain;  // null without a theatre
+    std::unique_ptr<StressPass> stress;    // null unless a stress scene was added
+    std::unique_ptr<CloudsPass> clouds;    // null unless add_clouds() was called
     std::unique_ptr<UiLayer> ui;
     std::unique_ptr<RmlPass> rml;  // product UI (RmlUi); null if it could not start
     // The features in the order they draw (R2): adding one is one line here.
@@ -191,13 +200,20 @@ struct Renderer::Modules {
     void list_features() {
         features.clear();
         features.push_back(&displays);  // first: the cockpit and models find its images
+        features.push_back(&eye_mask);  // before every scene draw it should reject
+        if (stress) {
+            features.push_back(stress.get());  // before the terrain its solids hide
+        }
         if (terrain) {
             features.push_back(terrain.get());
         }
         features.push_back(&models);      // before the sky, which then skips them
         features.push_back(&atmosphere);  // the sky, where the terrain left depth cleared
-        features.push_back(&cockpit);     // then the cockpit, its combiner glass last
-        features.push_back(&hud);         // on the output
+        if (clouds) {
+            features.push_back(clouds.get());  // after resolve: no scene-pass draws
+        }
+        features.push_back(&cockpit);  // then the cockpit, its combiner glass last
+        features.push_back(&hud);      // on the output
     }
 };
 
@@ -213,9 +229,9 @@ Renderer::Renderer(platform::Window& window, platform::VulkanDevice& device,
         return;
     }
     m_ = std::make_unique<Modules>(*gpu_);
-    if (!m_->ctx.ok() || !m_->atmosphere.ok() || !m_->exposure.ok() || !m_->hud.ok() ||
-        !m_->displays.ok() || !m_->cockpit.ok() || !m_->models.ok() || !m_->resolve.ok() ||
-        !m_->tonemap.ok()) {
+    if (!m_->ctx.ok() || !m_->atmosphere.ok() || !m_->exposure.ok() || !m_->eye_mask.ok() ||
+        !m_->hud.ok() || !m_->displays.ok() || !m_->cockpit.ok() || !m_->models.ok() ||
+        !m_->resolve.ok() || !m_->tonemap.ok()) {
         VIPER_LOG_ERROR("render", "cannot create the renderer's GPU resources");
         return;
     }
@@ -249,10 +265,11 @@ Renderer::Renderer(platform::Window& window, platform::VulkanDevice& device,
         m_->rml.reset();
     }
     ok_ = true;
+    const MemoryBudget mem = gpu_->memory_budget();
     VIPER_LOG_INFO("render",
                    "renderer ready: {} frames in flight, render graph, reverse-Z, "
-                   "{:.0f} MB GPU memory",
-                   kFramesInFlight, static_cast<double>(gpu_->allocated_bytes()) / 1048576.0);
+                   "{} MB GPU memory, {} MB left",
+                   kFramesInFlight, mem.ours >> 20, mem.left() >> 20);
 }
 
 bool Renderer::create_frames() {
@@ -336,6 +353,62 @@ void Renderer::remove_model(ModelId id) {
     }
 }
 
+void Renderer::set_eye_mask(std::span<const float2> left, std::span<const float2> right) {
+    if (ok_) {
+        m_->eye_mask.set_mesh(left, right);
+    }
+}
+
+bool Renderer::add_stress_scene(const stress::StressContent& content, bool verify) {
+    if (!ok_ || m_->stress) {
+        return false;
+    }
+    auto pass = std::make_unique<StressPass>(m_->ctx);
+    if (!pass->load(content, verify)) {
+        return false;  // logged
+    }
+    // Formats already built (a scene added after the first frame) need its pipelines too.
+    for (const TargetFormat& f : m_->formats) {
+        if (!pass->create_pipelines(f)) {
+            return false;
+        }
+    }
+    m_->stress = std::move(pass);
+    m_->list_features();
+    return true;
+}
+
+bool Renderer::add_clouds() {
+    if (!ok_ || m_->clouds) {
+        VIPER_LOG_ERROR("render", "clouds: already set up, or the renderer is not running");
+        return false;
+    }
+    auto pass = std::make_unique<CloudsPass>(m_->ctx, m_->atmosphere);
+    if (!pass->ok()) {
+        return false;  // logged
+    }
+    for (const TargetFormat& f : m_->formats) {
+        if (!pass->create_pipelines(f)) {
+            return false;
+        }
+    }
+    m_->clouds = std::move(pass);
+    m_->list_features();
+    return true;
+}
+
+const StressStats* Renderer::stress_stats() const noexcept {
+    return m_ && m_->stress ? &m_->stress->stats() : nullptr;
+}
+
+std::optional<VkExtent2D> Renderer::clouds_march_extent() const noexcept {
+    if (!m_ || !m_->clouds) {
+        return std::nullopt;
+    }
+    const VkExtent2D e = m_->clouds->march_extent();
+    return e.width == 0 ? std::nullopt : std::optional<VkExtent2D>{e};
+}
+
 void Renderer::request_screenshot(const std::filesystem::path& png) {
     if (m_) {
         m_->screenshot.request(png);
@@ -416,8 +489,10 @@ bool Renderer::begin_frame(bool headset) {
 
     // With the headset setting the pace, take a window image only if one is
     // free now (timeout 0): a 60 Hz window must not hold back a 90 Hz headset.
+    // With the mirror off there is no window image at all: the submit then
+    // waits on nothing outside the eyes.
     window_image_ = false;
-    if (window && swapchain_.handle() != VK_NULL_HANDLE) {
+    if (window && swapchain_.handle() != VK_NULL_HANDLE && !(headset && !options_.mirror)) {
         const VkResult acquired =
             vkAcquireNextImageKHR(d, swapchain_.handle(), headset ? 0 : UINT64_MAX,
                                   f.image_acquired, VK_NULL_HANDLE, &image_index_);
@@ -549,6 +624,9 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     if (!scene.cockpit || !scene.cockpit_placeholder) {
         main_features &= ~features::kCockpit;
     }
+    if (!vr) {
+        main_features &= ~features::kEyeMask;
+    }
     drawn.push_back({&m.views[0],
                      {scene.views.begin(), scene.views.begin() + main_format.views},
                      main_features,
@@ -580,7 +658,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         f.velocity = VK_FORMAT_UNDEFINED;
         drawn.push_back({&*it,
                          {spec.camera},
-                         spec.features & ~features::kHud,  // the HUD is the main view's
+                         spec.features & ~(features::kHud | features::kEyeMask),  // the main view's
                          scaled(spec.size, spec.quality),
                          f,
                          &spec});
@@ -716,6 +794,11 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
             u.views[i].viewport = {static_cast<float>(ext.width), static_cast<float>(ext.height),
                                    1.0F / static_cast<float>(ext.width),
                                    1.0F / static_cast<float>(ext.height)};
+            const clouds::EyeCell cell = clouds::eye_cell(c.eye);
+            u.views[i].eye_rem = {cell.remainder[0], cell.remainder[1], cell.remainder[2], 0.0F};
+            u.views[i].eye_x = cell.metre[0];
+            u.views[i].eye_y = cell.metre[1];
+            u.views[i].eye_z = cell.metre[2];
             cull.push_back({c.eye, c.ecef_to_cam, c.fov,
                             static_cast<double>(ext.height) / (c.fov.up + c.fov.down)});
         }
@@ -737,7 +820,8 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         // does not follow the scene's (the pilot sets it with the knob).
         const auto hud_k = static_cast<float>(rs.hud_brightness);
         u.hud_color = {0.25F * hud_k, 1.6F * hud_k, 0.45F * hud_k, 0.0F};
-        u.params = {0.0F, static_cast<float>(d.format.views), static_cast<float>(rs.relief),
+        u.params = {rs.debug_view == DebugView::Photos ? 1.0F : 0.0F,
+                    static_cast<float>(d.format.views), static_cast<float>(rs.relief),
                     static_cast<float>(rs.mie)};
         u.ground_albedo = {kGroundAlbedo[0], kGroundAlbedo[1], kGroundAlbedo[2], 0.0F};
         std::memcpy(v.uniforms[frame_index_].mapped, &u, sizeof(u));
@@ -754,10 +838,24 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     }
 
     // --- 3. each view's passes -------------------------------------------------------------
-    const TonemapPass::DebugView debug{static_cast<int>(rs.debug_view), rs.near_plane};
+    // Photos is drawn by the terrain shader and tonemapped like the picture.
+    const DebugView output_view =
+        rs.debug_view == DebugView::Photos ? DebugView::Final : rs.debug_view;
+    const TonemapPass::DebugView debug{static_cast<int>(output_view), rs.near_plane};
     for (const Drawn& d : drawn) {
         ViewState& v = *d.state;
-        add_view_passes(v, d.features, d.spec != nullptr ? d.spec->name : "main");
+        const std::string_view view_name =
+            d.spec != nullptr ? std::string_view{d.spec->name} : "main";
+        add_view_passes(v, d.features, view_name);
+        {
+            ResolvedContext rc{*graph_,   view_name, v.sets[frame_index_],
+                               d.cameras, v.target,  frame_index_};
+            for (Feature* f : m.features) {
+                if ((d.features & f->bit()) != 0) {
+                    f->add_resolved_passes(rc);
+                }
+            }
+        }
         v.last_drawn_ns = now_ns;
         v.drawn_once = true;
         const VkDescriptorSet set = v.sets[frame_index_];
@@ -897,6 +995,9 @@ void Renderer::add_view_passes(ViewState& v, FeatureMask mask, std::string_view 
             for (const Feature* f : active) {
                 f->draw_scene(c, vc);
             }
+            for (const Feature* f : active) {
+                f->draw_blended(c, vc);
+            }
             vkCmdEndRendering(c.cmd);
         });
     if (msaa) {
@@ -1024,12 +1125,16 @@ const std::vector<PassStats>& Renderer::pass_stats() const noexcept {
     return graph_->stats();
 }
 
-const std::vector<std::string>& Renderer::pass_list() const noexcept {
+const std::vector<std::string>& Renderer::pass_list() const {
     return graph_->describe();
 }
 
 double Renderer::gpu_ms() const noexcept {
     return graph_->gpu_total_ms();
+}
+
+double Renderer::gpu_span_ms() const noexcept {
+    return graph_->frame_span_ms();
 }
 
 const TerrainStats* Renderer::terrain_stats() const noexcept {

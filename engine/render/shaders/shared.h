@@ -37,6 +37,14 @@ struct ViewData {
     vec4 fov;          // tangents: left, right, up, down
     vec4 eye_up;       // xyz geodetic up at the eye (ECEF), w eye height above ellipsoid (m)
     vec4 viewport;     // width, height, 1/width, 1/height (pixels of the scene target)
+    // The eye's ECEF position in two pieces (clouds::EyeCell): the integer metre
+    // is exact, the float remainder is rounded (under 1e-7 m). For patterns
+    // anchored to the world.
+    vec4 eye_rem;  // xyz remainder within the integer metre (m), w unused
+    int eye_x;     // integer metre
+    int eye_y;
+    int eye_z;
+    int eye_pad;
 };
 
 // Set 0 binding 0, every pipeline (std140).
@@ -49,7 +57,7 @@ struct FrameUniforms {
     vec4 atmo;           // x bottom radius km, y top radius km, z camera radius km, w haze range km
     vec4 hud_rect;       // HUD field: az min, az max, el min, el max (radians, body)
     vec4 hud_color;      // rgb, already exposed (does not follow the scene), w unused
-    vec4 params;         // x unused, y view count, z terrain relief lighting, w mie scale
+    vec4 params;         // x 1: "photos" view, y view count, z terrain relief lighting, w mie scale
     vec4 ground_albedo;  // rgb albedo of the backdrop and the sphere beyond, w unused
     mat4 sky_frame;      // rotation ECEF -> sky frame at the reference eye (x towards the
                          // sun's azimuth, z geodetic up): mat3(sky_frame) * d
@@ -118,18 +126,20 @@ struct TonemapPush {
 
 // Terrain nodes and the backdrop share one pipeline layout. Nodes: xyz the
 // terrain origin (where the nodes' level of detail was chosen) relative to
-// the view's reference eye, w unused. Backdrop: xyz its origin relative to
-// the reference eye, w its material.
+// the view's reference eye, w the skirt depth per metre of distance.
+// Backdrop: xyz its origin relative to the reference eye, w its material.
 struct TerrainPush {
     vec4 origin;
-    vec4 anchor;  // nodes: xyz the runway anchor (TerrainRunway) relative to the terrain origin
+    vec4 anchor;  // nodes: xyz the runway anchor (TerrainRunway) relative to the terrain origin,
+                  // w the mesh posts by which odd posts slide across the morph band (0: none)
 };
 
-// Terrain node grid: 64 x 64 cells over a node's tile, 65 x 65 posts, then
-// four skirts of 65 vertices (north, south, west, east). The height texture
-// holds 4 samples per cell and a border of one: 259 x 259 texels, texel
-// i + 1 at post coordinate i (0..256).
-#define VIPER_TERRAIN_GRID 64
+// Terrain node mesh (terrain_lod.hpp): vertices are numbered on the finest
+// grid over a node's tile, its posts row by row, then four skirts of one row
+// each (north, south, west, east). The height texture holds 256 sample
+// intervals and a border of one: 259 x 259 texels, texel i + 1 at sample
+// coordinate i (0..256).
+#define VIPER_TERRAIN_MESH_GRID 128
 #define VIPER_TERRAIN_HEIGHT_SIZE 259
 
 // Terrain shadow cache: per node 128 x 128 horizon elevation angles, stored
@@ -143,7 +153,8 @@ struct TerrainPush {
 // nine points on the ellipsoid at (u, v) = (i / 2, j / 2), u east, v south,
 // index 3 j + i.
 struct TerrainSlot {
-    VIPER_ARRAY(vec4, frame, 9);  // xyz ellipsoid point, m from the node origin; w unused
+    VIPER_ARRAY(vec4, frame, 9);  // xyz ellipsoid point, m from the node origin; w unused, but
+                                  // frame[0].w ground metres per pixel of the imagery (0: none)
     VIPER_ARRAY(vec4, up, 9);     // xyz geodetic up at the same points; w unused
     vec4 height;                  // x height of texel value 0 (m above the ellipsoid), y metres
                                   // per unit of the unorm texel, z skirt depth (m), w level
@@ -194,7 +205,7 @@ struct TerrainInstance {
                          // parent: x + 2 y of the child's position (0..3)
     vec4 albedo;         // where the node's albedo is: x albedo layer, y scale, zw offset (the
                          // layer's uv = node uv * y + zw; an ancestor's layer for nodes without
-                         // imagery of their own)
+                         // imagery of their own); x < 0: layer -x - 1, also in the sharp albedo
     vec4 parent_albedo;  // the same for the parent (morph band)
 };
 
@@ -229,6 +240,71 @@ struct ModelPush {
     int has_tangents;
     int display;              // disp_ nodes: the display image's texture slot, else -1
     float display_luminance;  // cd/m2 for a texel of 1
+};
+
+// The stress scene (src/stress_pass.hpp): a mesh pool with GPU culling and indirect
+// draws. Instances and the cull parameters are in the scene frame (the anchor's
+// tangent plane: x east, y north, z up, metres); the draw's push constants carry
+// the scene's rotation to ECEF and its offset from the view's reference eye.
+#define VIPER_STRESS_PLANES 6  // per eye: left, right, up, down, near, always inside
+#define VIPER_STRESS_MAX_EYES 2
+#define VIPER_STRESS_INSTANCED_SLOTS 8  // instanced meshes (one indirect draw each)
+// The share of the size limit's distance over which a building sinks.
+#define VIPER_STRESS_SIZE_FADE 0.25
+
+struct StressInstance {  // set 1 binding 0 (std430)
+    vec4 position;       // xyz scene frame, w uniform scale
+    vec4 sphere;         // xyz bounding sphere centre (scene frame), w radius
+    vec4 orient;         // x cos(yaw), y sin(yaw) about up, z size (m, the size limit's; 0: none),
+                         // w 1: sinks into the ground near the size limit
+    int mesh;
+    int material;
+    int instanced;  // 1: the mesh is instanced (the cull's distance limit, before the mesh table)
+    int pad1;
+};
+
+struct StressMesh {  // set 1 binding 1 (std430)
+    int first_index;
+    int index_count;
+    int vertex_offset;
+    int slot;       // -1: unique (one draw per visible instance); else its instanced draw
+    int list_base;  // instanced: where its visible instances start in the visible list
+    int pad0;
+    int pad1;
+    int pad2;
+};
+
+struct StressCull {                 // set 1 binding 2 (std430), one per frame in flight
+    VIPER_ARRAY(vec4, planes, 12);  // eye e, plane k at 6 e + k: xyz inward unit normal, w offset
+    vec4 eye;                       // xyz the middle of the eyes (scene frame)
+    vec4 limits;  // x distance limit of unique meshes, y of instanced ones (m, 0: none), z the
+                  // fraction of the instanced limit over which an instance shrinks to nothing,
+                  // w the size limit: metres of distance per metre of size (0: none)
+    int instances;
+    int eyes;
+    int pad0;
+    int pad1;
+};
+
+struct StressPush {
+    vec4 row0;  // scene frame -> ECEF metres from the view's reference eye: rotation, offset in w
+    vec4 row1;
+    vec4 row2;
+    int instanced;  // 1: the instance comes from the visible list
+    int list_base;  // instanced draws: where this mesh's kept instances start in the visible list
+    int pad1;
+    int pad2;
+};
+
+// The clouds passes (src/clouds_pass.hpp): what every eye shares. Each eye's
+// own position is in its ViewData.
+struct CloudsPush {
+    vec4 layer;         // x base height above the ellipsoid (m), y thickness (m), z coverage 0..1,
+                        // w density scale
+    float near_plane;   // m
+    float march_width;  // march image width, pixels
+    int steps;          // march steps
+    int pad;
 };
 
 struct ExposurePush {

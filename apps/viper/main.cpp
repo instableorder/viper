@@ -24,6 +24,8 @@
 //     --fullscreen         start in borderless fullscreen
 //     --no-vsync           mailbox/immediate present instead of FIFO
 //     --seconds S          quit after S wall seconds
+//     --spike-ms F         log a warning line for every frame whose GPU span exceeds F ms:
+//                          per-pass times and terrain/stress counters (default 0: off)
 //     --paused             start with the sim clock paused (repeatable screenshots)
 //     --self-test          toggle fullscreen, resize, use the console, then quit;
 //                          exit code 3 if any validation message was seen,
@@ -48,22 +50,61 @@
 //     --mirror             a rear-view mirror window (a second view; console:
 //                          render mirror on|off); with --screenshot also
 //                          writes FILE's name with -mirror added
+//     --no-mirror          VR only: do not acquire a window image (the eyes
+//                          then wait on nothing outside themselves)
 //     --exposure EV100     fixed exposure value (default: automatic exposure)
-//     --debug-view NAME    depth, velocity or luminance in false colour (default: final)
+//     --debug-view NAME    depth, velocity or luminance in false colour, or photos: the
+//                          terrain tinted by its imagery's metres per pixel (0.6 blue,
+//                          1.2 green, 2.4 yellow, 4.8 orange, coarser red; darker where a
+//                          smaller mip is read) (default: final)
 //     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
 //     --msaa N             anti-aliasing samples per pixel: 1 (off), 2, 4, 8 (default 4)
 //     --terrain-slots N    resident terrain nodes (default 2048, ~300 KB each with BC7)
+//     --terrain-lod-pixels F  pixels a terrain mesh cell may span, 1..16 (default 3, in
+//                          the headset 4; console: render terrain-lod-pixels F)
+//     --terrain-mesh fixed|adaptive|fine  the same grid for every terrain node, coarser
+//                          where the ground is flat (the default), or also finer on the
+//                          nearest ridges (more triangles there); console: render
+//                          terrain-mesh, render terrain-mesh-pixels F
+//     --terrain-sharp-photos on|off  each terrain node carries the next finer level's
+//                          photos too: they reach twice as far with the same mesh, for more
+//                          GPU memory (default: on in the headset, else off)
 //     --terrain-materials FILE  detail materials (tools/materials/build.py; default
 //                          <cache dir>/materials/terrain.vmt if built; "none": off)
 //     --opentrack [PORT]   head tracking from OpenTrack's UDP output (default 4242)
 //     --vr                 VR through OpenXR (SteamVR, Monado): the headset shows the
 //                          cockpit, the window mirrors the left eye; keypad 5 recentres
+//     --no-eye-mask        VR only: also shade what the headset's lenses never show (to
+//                          compare; by default the runtime's hidden-area mask is drawn first)
 //     --menu               show the main menu (RmlUi product UI spike; Esc toggles it)
 //     --cockpit FILE       a cockpit model (.glb) in place of the code placeholder:
 //                          the head starts at its pt_eye_design (tools/art/
 //                          cockpit_blockout.py makes one)
 //     --place-model FILE   draw a glTF model (.glb/.gltf) 25 m ahead of the first
 //                          view, seen from its front left (model loader check)
+//   Stress scene (visual-fidelity slice; tools/stress/README.md):
+//     --stress ID          draw a city and forest stress scene: "generated" (a tiny one made
+//                          in code, no data needed) or <cache dir>/stress/ID.vscene as
+//                          tools/stress/extract_osm.py wrote it. Off by default; with it off
+//                          nothing changes. Exit 2 if the scene cannot be read, 5 if the
+//                          GPU cannot draw it (it needs multiDrawIndirect and
+//                          drawIndirectFirstInstance for the buildings)
+//     --stress-tree-distance M  trees beyond M metres are culled and shrink away over the
+//                          last fifth of it (default 5000; 0: no limit, the worst case)
+//     --stress-min-pixels P  buildings and roads smaller than P pixels on screen are
+//                          not drawn (0..50, default 1; 0: draw all)
+//     --stress-verify      compare the GPU cull's counts with a CPU cull every frame; exit 8
+//                          if they differ (or were never compared)
+//   Clouds (visual-fidelity slice):
+//     --clouds             draw one hand-set cloud layer (2,000 m base, 1,500 m thick, a shell
+//                          around the ellipsoid, over the whole scene). Off by default; with
+//                          it off nothing changes. Exit 5 if the noise volume cannot be made.
+//     --clouds-scale F     march resolution relative to the scene target (0.25..1, default 0.5);
+//                          in a headset by angle: as fine as that scale on a 1080p screen
+//     --clouds-steps N     march steps (4..256; default 24 crude, 64 target)
+//     --clouds-quality Q   crude (default) or target: detail erosion, a multiple-scattering
+//                          approximation and more steps
+//     --clouds-coverage F  0 clear .. 1 overcast (default 0.5)
 //   Fight (crude-fight slice):
 //     --fight              the fight scenario: radar on, an AI bandit ahead; starts
 //                          in the air north of Nellis unless --air is given
@@ -77,6 +118,21 @@
 //                          move it (Shift: 10 steps; a step is 1 deg or 1 cm), 0 zeroes
 //                          all parts, Home resets the camera, F3 shows the part and the
 //                          model's numbers, F12 or --screenshot takes a picture
+//   Benchmark (tests/bench/README.md; tools/local/check.sh bench):
+//     --bench N            settle the terrain, warm up, sample N frames of raw per-pass GPU
+//                          times, append one JSON row to --bench-out, quit. Implies --paused,
+//                          --no-vsync and a fixed exposure (EV100 14 unless --exposure).
+//                          Exit 7 if the terrain never settled or the run stopped early
+//                          (no row written), 3 if validation saw a message
+//     --bench-cameras FILE, --bench-camera NAME   the camera: a line of FILE, used as --air
+//     --bench-sweep FROM TO  instead of --bench-camera: two lines of FILE. A free camera (no
+//                          cockpit, level) holds FROM until sampling, then flies linearly to
+//                          TO over the sampled frames; the sim stays paused
+//     --bench-series FILE  also write one JSON line per sampled frame to FILE
+//     --bench-out FILE     where the row is appended
+//     --bench-commit TEXT, --bench-theatre TEXT   identity stated in the row
+//     --bench-hz HZ        with --vr: the headset refresh rate this run is labelled with
+//                          (set it in the runtime; the row also states the runtime's period)
 //   Sound (plan B; flight world):
 //     --no-sound           no audio device, no sound
 //     --audio-device NAME  play on the device whose name contains NAME (default:
@@ -90,26 +146,29 @@
 //                          --screenshot-after S, default 4 s, at the latest
 //                          three times that), then quit
 //
-// Keys: ` or F1 console, F11 or Alt+Enter fullscreen, F3 overlay, F4 sound panel, F12
-// screenshot (to the log directory), right mouse drag to look around, wheel
-// to zoom, keypad 4/6/8/2 to slew the head, keypad 5 to centre. Flight world: the
-// bindings (defaults: arrows stick, Z/X rudder, Page Up/Down throttle, G gear,
-// B speed brake, W wheel brakes, P pause, F2 binding screen). Testbed: Page
-// Up/Down throttle, arrows pitch and roll, Pause pause. Console: help,
-// set/get/reset tunables, save FILE, load FILE, pause, resume, timescale X,
-// fullscreen, quit.
+// Keys: ` or F1 console, F11 or Alt+Enter fullscreen, F3 overlay, F4 sound panel, F10
+// a mark in the log (press it when something looks wrong; bindable as mark_log), F12 screenshot (to
+// the log directory), right mouse drag to look around, wheel to zoom, keypad 4/6/8/2 to slew the
+// head, keypad 5 to centre (bindable as view_centre). Flight world: the bindings (defaults: arrows
+// stick, Z/X rudder, Page Up/Down throttle, G gear, B speed brake, W wheel brakes, P pause, F2
+// binding screen). Testbed: Page Up/Down throttle, arrows pitch and roll, Pause pause. Console:
+// help, set/get/reset tunables, save FILE, load FILE, pause, resume, timescale X, fullscreen, quit.
 //
 // Recordings of the flight world replay with
 //   viper_headless --world flight --replay FILE
+#include "bench_run.hpp"
 #include "binding_screen.hpp"
+#include "frame_record.hpp"
 #include "model_viewer.hpp"
 #include "opentrack.hpp"
 #include "sound_panel.hpp"
+#include "stress_load.hpp"
 #include "view.hpp"
 
 #include <viper/asset/model.hpp>
 #include <viper/audio/device.hpp>
 #include <viper/audio/mixer.hpp>
+#include <viper/bench/bench.hpp>
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/fight/fight.hpp>
@@ -148,6 +207,7 @@
 #include <exception>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <imgui.h>
 #include <map>
@@ -155,6 +215,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -183,6 +244,7 @@ struct Options {
     platform::WindowOptions window;
     platform::VulkanOptions vulkan;
     std::optional<double> seconds;
+    double spike_ms = 0.0;  // 0: no spike log
     bool self_test = false;
     std::string log_dir;
     LogLevel log_level = LogLevel::Info;
@@ -202,10 +264,15 @@ struct Options {
     viper::render::DebugView debug_view = viper::render::DebugView::Final;
     bool paused = false;
     bool mirror = false;
+    bool no_mirror = false;  // VR only: no window image, no left-eye mirror
     std::uint32_t terrain_slots = 2048;
+    std::optional<double> terrain_lod_pixels;  // empty: 3, in the headset 4
+    std::optional<bool> terrain_sharp_photos;  // empty: on in the headset
+    render::TerrainMesh terrain_mesh = render::TerrainMesh::Adaptive;
     std::string terrain_materials;
     std::optional<std::uint16_t> opentrack;
     bool vr = false;
+    bool no_eye_mask = false;  // VR only: ignore the runtime's hidden-area mask
     bool menu = false;
     std::string screenshot;
     double screenshot_after = 4.0;
@@ -221,6 +288,31 @@ struct Options {
     double volume_db = 0.0;
     std::string sound_tuning;
     bool sound_bench = false;
+    bool bench_cameras_confirmed = false;
+    // Benchmark.
+    std::uint32_t bench_frames = 0;  // 0: no bench run
+    std::string bench_cameras;
+    std::string bench_camera;
+    std::string bench_sweep_from;
+    std::string bench_sweep_to;
+    std::string bench_series;
+    std::string bench_out;
+    std::string bench_commit = "unknown";
+    std::string bench_theatre = "unknown";
+    double bench_hz = 0.0;
+    viper::bench::Camera bench_cam;
+    std::optional<viper::bench::Camera> bench_sweep_cam;  // where --bench-sweep ends
+    // Stress scene.
+    std::string stress;
+    double stress_tree_distance = 5000.0;
+    double stress_min_pixels = 1.0;
+    bool stress_verify = false;
+    // Clouds.
+    bool clouds = false;
+    double clouds_scale = 0.5;
+    std::uint32_t clouds_steps = 0;  // 0: the quality's own
+    double clouds_coverage = 0.5;
+    viper::render::clouds::Quality clouds_quality = viper::render::clouds::Quality::Crude;
 };
 
 // "a,b,c,..." into exactly N numbers.
@@ -288,6 +380,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             double s = 0.0;
             ok = parse_number(value(), s) && s > 0.0;
             o.seconds = s;
+        } else if (a == "--spike-ms") {
+            ok = parse_number(value(), o.spike_ms) && o.spike_ms >= 0.0;
         } else if (a == "--self-test") {
             o.self_test = true;
         } else if (a == "--log-dir") {
@@ -328,6 +422,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             }
         } else if (a == "--mirror") {
             o.mirror = true;
+        } else if (a == "--no-mirror") {
+            o.no_mirror = true;
         } else if (a == "--look") {
             const auto v = parse_list<2>(value());
             ok = v.has_value() && std::abs((*v)[0]) <= 170.0 && (*v)[1] >= -60.0 && (*v)[1] <= 89.0;
@@ -350,6 +446,56 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.sound_tuning = value();
         } else if (a == "--sound-bench") {
             o.sound_bench = true;
+        } else if (a == "--stress") {
+            o.stress = value();
+            ok = !o.stress.empty();
+        } else if (a == "--stress-tree-distance") {
+            ok = parse_number(value(), o.stress_tree_distance) && o.stress_tree_distance >= 0.0;
+        } else if (a == "--stress-min-pixels") {
+            ok = parse_number(value(), o.stress_min_pixels) && o.stress_min_pixels >= 0.0 &&
+                 o.stress_min_pixels <= 50.0;
+        } else if (a == "--stress-verify") {
+            o.stress_verify = true;
+        } else if (a == "--clouds") {
+            o.clouds = true;
+        } else if (a == "--clouds-scale") {
+            // 0.25 is the floor: below it a march pixel covers more than the
+            // 4-pixel nearest-depth footprint the march caps at, so a cockpit
+            // edge inside a footprint could be missed and cloud drawn over it.
+            ok = parse_number(value(), o.clouds_scale) && o.clouds_scale >= 0.25 &&
+                 o.clouds_scale <= 1.0;
+        } else if (a == "--clouds-steps") {
+            ok = parse_number(value(), o.clouds_steps) && o.clouds_steps >= 4 &&
+                 o.clouds_steps <= 256;
+        } else if (a == "--clouds-quality") {
+            const std::string_view q = value();
+            ok = q == "crude" || q == "target";
+            o.clouds_quality = q == "target" ? viper::render::clouds::Quality::Target
+                                             : viper::render::clouds::Quality::Crude;
+        } else if (a == "--clouds-coverage") {
+            ok = parse_number(value(), o.clouds_coverage) && o.clouds_coverage >= 0.0 &&
+                 o.clouds_coverage <= 1.0;
+        } else if (a == "--bench") {
+            ok = parse_number(value(), o.bench_frames) && o.bench_frames > 0;
+        } else if (a == "--bench-cameras") {
+            o.bench_cameras = value();
+        } else if (a == "--bench-camera") {
+            o.bench_camera = value();
+        } else if (a == "--bench-sweep") {
+            o.bench_sweep_from = value();
+            o.bench_sweep_to = value();
+            ok = !o.bench_sweep_from.empty() && !o.bench_sweep_to.empty();
+        } else if (a == "--bench-series") {
+            o.bench_series = value();
+            ok = !o.bench_series.empty();
+        } else if (a == "--bench-out") {
+            o.bench_out = value();
+        } else if (a == "--bench-commit") {
+            o.bench_commit = value();
+        } else if (a == "--bench-theatre") {
+            o.bench_theatre = value();
+        } else if (a == "--bench-hz") {
+            ok = parse_number(value(), o.bench_hz) && o.bench_hz > 0.0;
         } else if (a == "--paused") {
             o.paused = true;
         } else if (a == "--msaa") {
@@ -360,6 +506,18 @@ std::optional<Options> parse_args(int argc, char** argv) {
                  o.render_scale <= 2.0;
         } else if (a == "--terrain-materials") {
             o.terrain_materials = value();
+        } else if (a == "--terrain-lod-pixels") {
+            double pixels = 0.0;
+            ok = parse_number(value(), pixels) && pixels >= 1.0 && pixels <= 16.0;
+            o.terrain_lod_pixels = pixels;
+        } else if (a == "--terrain-mesh") {
+            const auto mesh = render::parse_terrain_mesh(value());
+            ok = mesh.has_value();
+            o.terrain_mesh = mesh.value_or(o.terrain_mesh);
+        } else if (a == "--terrain-sharp-photos") {
+            const std::string_view v = value();
+            ok = v == "on" || v == "off";
+            o.terrain_sharp_photos = v == "on";
         } else if (a == "--terrain-slots") {
             ok = parse_number(value(), o.terrain_slots) && o.terrain_slots >= 64;
         } else if (a == "--opentrack") {
@@ -370,6 +528,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.opentrack = port;
         } else if (a == "--vr") {
             o.vr = true;
+        } else if (a == "--no-eye-mask") {
+            o.no_eye_mask = true;
         } else if (a == "--menu") {
             o.menu = true;
         } else if (a == "--fight") {
@@ -410,6 +570,63 @@ std::optional<Options> parse_args(int argc, char** argv) {
         if (!ok) {
             std::fprintf(stderr, "bad value for %s\n", argv[i]);
             return std::nullopt;
+        }
+    }
+    const bool sweep = !o.bench_sweep_from.empty();
+    if (o.bench_frames == 0 && (sweep || !o.bench_series.empty())) {
+        std::fprintf(stderr, "--bench-sweep and --bench-series need --bench N\n");
+        return std::nullopt;
+    }
+    if (sweep && (!o.bench_camera.empty() || o.view)) {
+        std::fprintf(stderr, "--bench-sweep cannot be combined with --bench-camera or --view\n");
+        return std::nullopt;
+    }
+    if (o.bench_frames > 0) {
+        if (o.bench_out.empty()) {
+            std::fprintf(stderr, "--bench needs --bench-out FILE\n");
+            return std::nullopt;
+        }
+        std::ifstream file(o.bench_cameras);
+        if (!file) {
+            std::fprintf(stderr, "cannot open --bench-cameras %s\n", o.bench_cameras.c_str());
+            return std::nullopt;
+        }
+        std::ostringstream text;
+        text << file.rdbuf();
+        const auto set = viper::bench::parse_cameras(text.str());
+        if (!set) {
+            std::fprintf(stderr, "--bench-cameras %s could not be parsed\n",
+                         o.bench_cameras.c_str());
+            return std::nullopt;
+        }
+        const auto find = [&](const std::string& name) -> std::optional<viper::bench::Camera> {
+            const auto it = std::find_if(set->cameras.begin(), set->cameras.end(),
+                                         [&](const auto& c) { return c.name == name; });
+            if (it == set->cameras.end()) {
+                std::fprintf(stderr, "no camera %s in %s\n", name.c_str(), o.bench_cameras.c_str());
+                return std::nullopt;
+            }
+            return *it;
+        };
+        const auto cam = find(sweep ? o.bench_sweep_from : o.bench_camera);
+        if (!cam) {
+            return std::nullopt;
+        }
+        if (sweep) {
+            o.bench_sweep_cam = find(o.bench_sweep_to);
+            if (!o.bench_sweep_cam) {
+                return std::nullopt;
+            }
+        }
+        o.bench_cam = *cam;
+        o.bench_cameras_confirmed = set->confirmed;
+        o.air = std::array<double, 5>{cam->lat_deg, cam->lon_deg, cam->altitude_ft,
+                                      cam->heading_deg, cam->speed_kt};
+        o.paused = true;
+        o.vulkan.vsync = false;
+        if (o.exposure == 0.0) {
+            o.exposure =
+                14.0;  // a fixed value: automatic exposure adapts, and so would the pass costs
         }
     }
     if (o.fight && !o.air && !o.testbed) {
@@ -625,6 +842,16 @@ flight::Spawn spawn_point(const Options& o, const viper::terrain::EnvironmentSer
     return s;
 }
 
+void set_eye_mask(render::Renderer& renderer, const viper::xr::HiddenMesh& mesh) {
+    std::array<std::vector<render::float2>, 2> eyes;
+    for (std::size_t i = 0; i < 2; ++i) {
+        for (const viper::xr::TangentPoint p : mesh.eyes[i]) {
+            eyes[i].push_back({p.x, p.y});
+        }
+    }
+    renderer.set_eye_mask(eyes[0], eyes[1]);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -734,6 +961,11 @@ int main(int argc, char** argv) {
         xr_runtime = viper::xr::Runtime::create(false);
         if (xr_runtime) {
             vulkan_options.hooks = &xr_runtime->vulkan_hooks();
+            // The window only mirrors the left eye in VR; its present must
+            // not pace the headset frame (a FIFO present can block until the
+            // monitor is ready, delaying xrEndFrame). The mirror may tear on
+            // a surface without MAILBOX; the lenses do not.
+            vulkan_options.vsync = false;
         } else {
             VIPER_LOG_WARN("app", "--vr: no OpenXR runtime or headset; flat screen only");
         }
@@ -744,8 +976,16 @@ int main(int argc, char** argv) {
     }
     render::RendererOptions ropt;
     ropt.theatre = theatre_dir;
+    ropt.mirror = !o.no_mirror;
     ropt.pipeline_cache_dir = platform::cache_dir() / "pipelines";
     ropt.terrain.slots = o.terrain_slots;
+    // A headset eye has several times a monitor's pixels, so a finer mesh can want
+    // more nodes than there are slots, and then the finest ones never load. At 4
+    // with sharp photos (8 photo pixels a cell, 4 at a level's near end) no photo
+    // pixel is wider than a screen pixel, unless the imagery itself ends there.
+    const double terrain_lod_pixels = o.terrain_lod_pixels.value_or(xr_runtime ? 4.0 : 3.0);
+    ropt.terrain.lod_pixels = terrain_lod_pixels;
+    ropt.terrain.sharp_photos = o.terrain_sharp_photos.value_or(xr_runtime != nullptr);
     if (o.terrain_materials.empty()) {
         std::error_code ec;
         const std::filesystem::path built = platform::cache_dir() / "materials" / "terrain.vmt";
@@ -829,6 +1069,8 @@ int main(int argc, char** argv) {
             VIPER_LOG_WARN("app", "--vr: no OpenXR session; flat screen only");
         }
     }
+
+    std::uint64_t eye_mask_revision = 0;
 
     // Input (flight world): devices -> mapper -> commands, once per tick.
     std::unique_ptr<input::SdlInput> devices;
@@ -956,6 +1198,7 @@ int main(int argc, char** argv) {
     // Peak GPU time per pass between log lines: passes that only run on
     // some frames (terrain upload, terrain shadows) are rarely in the
     // sampled frame.
+    bool memory_low = false;
     std::map<std::string, double> pass_peak_ms;
     std::uint32_t screenshots_taken = 0;
 
@@ -1046,6 +1289,14 @@ int main(int argc, char** argv) {
     settings.render_scale = o.render_scale;
     settings.msaa = o.msaa;
     settings.debug_view = o.debug_view;
+    settings.terrain_lod_pixels = terrain_lod_pixels;
+    settings.terrain_mesh = o.terrain_mesh;
+    settings.stress_tree_distance_m = o.stress_tree_distance;
+    settings.stress_min_pixels = o.stress_min_pixels;
+    settings.clouds_march_scale = o.clouds_scale;
+    settings.clouds_steps = o.clouds_steps;
+    settings.clouds_coverage = o.clouds_coverage;
+    settings.clouds_quality = o.clouds_quality;
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;
     if (cockpit_eye) {
@@ -1067,7 +1318,9 @@ int main(int argc, char** argv) {
     console.add_command(
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
-        "mie, hud, displays (cockpit display brightness), fov, scale, msaa, view (no value: "
+        "mie, hud, displays (cockpit display brightness), fov, scale, cloud-coverage and "
+        "cloud-scale (with --clouds), stress-min-pixels (with --stress), terrain-lod-pixels, "
+        "terrain-mesh-pixels, terrain-mesh fixed|adaptive|fine, msaa, view (no value: "
         "show all); render passes: the frame's "
         "passes; render mirror on|off: a rear-view mirror (a second view, 20 Hz)",
         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
@@ -1076,19 +1329,27 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 8> knobs{{{"ev100", &settings.fixed_ev100, -6.0, 20.0},
-                                             {"ev", &settings.exposure_compensation, -6.0, 6.0},
-                                             {"relief", &settings.relief, 0.0, 1.0},
-                                             {"mie", &settings.mie, 0.0, 20.0},
-                                             {"hud", &settings.hud_brightness, 0.0, 4.0},
-                                             {"displays", &settings.display_brightness, 0.0, 8.0},
-                                             {"fov", &view.vfov_deg, 10.0, 120.0},
-                                             {"scale", &settings.render_scale, 0.25, 2.0}}};
+            const std::array<Knob, 13> knobs{
+                {{"ev100", &settings.fixed_ev100, -6.0, 20.0},
+                 {"ev", &settings.exposure_compensation, -6.0, 6.0},
+                 {"relief", &settings.relief, 0.0, 1.0},
+                 {"mie", &settings.mie, 0.0, 20.0},
+                 {"hud", &settings.hud_brightness, 0.0, 4.0},
+                 {"displays", &settings.display_brightness, 0.0, 8.0},
+                 {"fov", &view.vfov_deg, 10.0, 120.0},
+                 {"scale", &settings.render_scale, 0.25, 2.0},
+                 {"cloud-coverage", &settings.clouds_coverage, 0.0, 1.0},
+                 {"cloud-scale", &settings.clouds_march_scale, 0.25, 1.0},
+                 {"terrain-lod-pixels", &settings.terrain_lod_pixels, 1.0, 16.0},
+                 {"stress-min-pixels", &settings.stress_min_pixels, 0.0, 50.0},
+                 {"terrain-mesh-pixels", &settings.terrain_mesh_pixels, 0.25, 8.0}}};
             if (args.empty()) {
                 for (const Knob& k : knobs) {
                     out.push_back(std::format("{} {}", k.name, *k.value));
                 }
                 out.push_back(std::format("msaa {}", settings.msaa));
+                out.push_back(std::format("terrain-mesh {}",
+                                          render::terrain_mesh_name(settings.terrain_mesh)));
                 out.push_back(std::format("view {}", render::debug_view_name(settings.debug_view)));
                 return;
             }
@@ -1103,6 +1364,13 @@ int main(int argc, char** argv) {
                 mirror = args[1] == "on";
                 out.push_back(std::format("mirror {}", args[1]));
                 return;
+            }
+            if (args.size() == 2 && args[0] == "terrain-mesh") {
+                if (const auto mesh = render::parse_terrain_mesh(args[1])) {
+                    settings.terrain_mesh = *mesh;
+                    out.push_back(std::format("terrain-mesh {}", args[1]));
+                    return;
+                }
             }
             if (args.size() == 1 && args[0] == "passes") {
                 for (const std::string& line : renderer->pass_list()) {
@@ -1127,9 +1395,11 @@ int main(int argc, char** argv) {
                 }
             }
             out.emplace_back(
-                "usage: render ev100|ev|relief|mie|hud|displays|fov|scale VALUE, "
+                "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels|"
+                "stress-min-pixels|terrain-mesh-pixels VALUE, "
+                "render terrain-mesh fixed|adaptive|fine, "
                 "render msaa 1|2|4|8, "
-                "render view final|depth|velocity|luminance, render passes, "
+                "render view final|depth|velocity|luminance|photos, render passes, "
                 "render mirror on|off");
         });
     console.add_command(
@@ -1176,6 +1446,66 @@ int main(int argc, char** argv) {
     const double start_s = platform::seconds_since_start();
     std::uint64_t frames = 0;
 
+    // --stress: after the theatre and the renderer, before the bench states the scene.
+    std::optional<viper::bench::StressInfo> stress_info;
+    if (!o.stress.empty()) {
+        viper::app::StressLoad loaded =
+            viper::app::load_stress_scene(*renderer, environment.get(), o.stress, o.stress_verify);
+        if (!loaded.ok) {
+            return loaded.exit_code;
+        }
+        stress_info = std::move(loaded.info);
+    }
+
+    // --clouds: the layer's noise volume, before the first frame.
+    std::optional<viper::bench::CloudsInfo> clouds_info;
+    if (o.clouds) {
+        if (!renderer->add_clouds()) {
+            VIPER_LOG_ERROR("render", "clouds: cannot set up the cloud layer");
+            return 5;
+        }
+        clouds_info = viper::bench::CloudsInfo{
+            o.clouds_quality == viper::render::clouds::Quality::Target ? "target" : "crude",
+            o.clouds_scale,
+            viper::render::clouds::effective_steps(o.clouds_quality, o.clouds_steps),
+            o.clouds_coverage};
+    }
+
+    std::optional<viper::app::BenchRun> bench;
+    if (o.bench_frames > 0) {
+        viper::bench::RunInfo info;
+        info.commit = o.bench_commit;
+        info.gpu = device.device_name();
+        info.driver =
+            viper::bench::driver_version_text(device.vendor_id(), device.driver_version());
+        info.theatre = o.bench_theatre;
+        info.camera = o.bench_cam;
+        info.sweep_to = o.bench_sweep_cam;
+        info.cameras_confirmed = o.bench_cameras_confirmed;
+        info.width = renderer->width();
+        info.height = renderer->height();
+        info.msaa = o.msaa;
+        info.render_scale = o.render_scale;
+        info.exposure_ev100 = o.exposure;
+        info.utc_days = o.utc_days;
+        info.validation = o.vulkan.validation;
+        info.stress = stress_info;
+        info.clouds = clouds_info;
+        if (xr_session) {
+            const VkExtent2D e = xr_session->eye_extent();
+            info.width = e.width;
+            info.height = e.height;
+            info.views = 2;
+            const viper::xr::HiddenMesh& mesh = xr_session->hidden_mesh();
+            info.vr = viper::bench::VrInfo{
+                .target_hz = o.bench_hz,
+                .eye_mask = !o.no_eye_mask && !(mesh.eyes[0].empty() && mesh.eyes[1].empty())};
+        }
+        viper::bench::RunPlan plan;
+        plan.sample_frames = o.bench_frames;
+        bench.emplace(std::move(info), plan, o.bench_out, o.bench_series);
+    }
+
     const auto submit = [&](sim::CommandType type, double value) {
         (void)world.submit({.tick = world.tick(), .type = type, .target = 0, .value = value});
     };
@@ -1201,6 +1531,8 @@ int main(int argc, char** argv) {
                     VIPER_LOG_INFO("app", "{}", clock.paused() ? "paused" : "running");
                     break;
                 case flight::action::kConsole:
+                case flight::action::kMarkLog:
+                case flight::action::kViewCentre:
                 case flight::action::kBindingScreen: local_actions.push_back(e.action); break;
                 default: break;
             }
@@ -1293,7 +1625,21 @@ int main(int argc, char** argv) {
                SDL_PeepEvents(&ev, 1, SDL_GETEVENT, kLastJoystickEvent + 1, SDL_EVENT_LAST) > 0;
     };
 
+    viper::app::FrameRecords frame_records;
+    viper::bench::LateFrameLog vr_late{render::kFramesInFlight};
+    int marks = 0;
+    const auto mark_log = [&] {
+        VIPER_LOG_WARN("app", "MARK {} by the user; ms of the latest frames:{}", ++marks,
+                       vr_late.recent());
+    };
+    const auto vr_mark = [&](viper::bench::VrStage stage) {
+        vr_late.mark(stage, platform::monotonic_ns());
+    };
     sim::LeadFilter display_lead;  // VR: how far ahead the headset shows a frame
+    // VR bench runs freeze the head on the first frame's eyes: terrain
+    // selection follows the head, so a live head keeps the wanted set
+    // changing and the bench never settles (only parent nodes are drawn).
+    std::optional<std::array<viper::xr::EyeView, 2>> bench_eyes;
     std::uint64_t vr_samples = 0;
     sim_thread.start();
     bool renderer_failed = false;
@@ -1373,6 +1719,8 @@ int main(int argc, char** argv) {
                         if (sound_panel) {
                             sound_panel->toggle();
                         }
+                    } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F10) {
+                        mark_log();
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F12) {
                         const std::filesystem::path shot =
                             session.log_path().parent_path() /
@@ -1433,6 +1781,10 @@ int main(int argc, char** argv) {
                     ui.toggle_console();
                 } else if (action == flight::action::kBindingScreen) {
                     binding_screen->toggle();
+                } else if (action == flight::action::kMarkLog) {
+                    mark_log();
+                } else if (action == flight::action::kViewCentre) {
+                    view.centre();
                 }
             }
             local_actions.clear();
@@ -1525,10 +1877,17 @@ int main(int argc, char** argv) {
         std::optional<viper::xr::Frame> xr_frame;
         if (xr_session) {
             xr_session->poll();
+            if (const viper::xr::HiddenMesh& mesh = xr_session->hidden_mesh();
+                !o.no_eye_mask && mesh.revision != eye_mask_revision) {
+                eye_mask_revision = mesh.revision;
+                set_eye_mask(*renderer, mesh);
+            }
             if (xr_session->exit_requested()) {
                 quit = true;
             } else if (xr_session->running()) {
+                vr_mark(viper::bench::VrStage::Other);
                 xr_frame = xr_session->wait_frame();
+                vr_mark(viper::bench::VrStage::Wait);
             }
         }
         const bool vr_draw =
@@ -1542,6 +1901,7 @@ int main(int argc, char** argv) {
         // the display. The debug UI takes the lock again (console commands
         // and the binding screen touch the sim).
         if (renderer->begin_frame(xr_frame.has_value())) {
+            vr_mark(viper::bench::VrStage::Fence);
             lock.lock();
             const std::uint64_t now_ns = platform::monotonic_ns();
             sim::Published<flight::JetView> jet_now;
@@ -1549,7 +1909,8 @@ int main(int argc, char** argv) {
             if (vr_draw && xr_frame->display_monotonic_ns != 0) {
                 const double lead_ns =
                     display_lead.update(static_cast<double>(xr_frame->display_monotonic_ns) -
-                                        static_cast<double>(now_ns));
+                                            static_cast<double>(now_ns),
+                                        static_cast<double>(xr_frame->period_ns));
                 if (vr_samples++ % 1000 == 0) {
                     VIPER_LOG_INFO("xr", "display {:.2f} ms ahead (smoothed) at frame {}",
                                    lead_ns * 1e-6, frames);
@@ -1630,13 +1991,26 @@ int main(int argc, char** argv) {
             if (model_viewer) {
                 view.free = model_viewer->camera();
             }
+            if (bench) {
+                if (const auto c = bench->sweep_view()) {
+                    view.free = viper::app::FreeCamera{c->lat_deg, c->lon_deg, c->altitude_ft,
+                                                       c->heading_deg};
+                }
+            }
             const bool draw_scene = game != nullptr || view.free.has_value();
+            if (vr_draw && bench && !bench_eyes) {
+                bench_eyes = xr_frame->eyes;
+            }
+            if (vr_draw && bench_eyes) {
+                xr_frame->drawn = *bench_eyes;  // submit the frozen poses too
+            }
             if (vr_draw && !view.vr_origin) {
                 view.set_vr_origin(xr_frame->eyes);
             }
             if (draw_scene) {
                 const flight::JetView jet_view = game ? jet_now.player : flight::JetView{};
-                view.build(jet_view, aspect, scene, vr_draw ? &xr_frame->eyes : nullptr);
+                view.build(jet_view, aspect, scene,
+                           bench_eyes ? &*bench_eyes : (vr_draw ? &xr_frame->eyes : nullptr));
                 // One source of time: the sim date published with the jet (the
                 // testbed has no clock: its date is the --utc option).
                 scene.sun_dir =
@@ -1785,6 +2159,15 @@ int main(int argc, char** argv) {
                                            "{:.1f} ms per node load",
                                            ts->drawn, ts->resident, ts->pending, ts->deepest_level,
                                            ts->load_ms_mean));
+                overlay.emplace_back("  mesh", render::mesh_summary(*ts));
+            }
+            if (const render::StressStats* ss = renderer->stress_stats()) {
+                overlay.emplace_back(
+                    "stress",
+                    std::format("{}/{} buildings and ribbons, {}/{} trees kept; trees to {} m; {}",
+                                ss->unique_visible, ss->unique_total, ss->instanced_visible,
+                                ss->instanced_total, ss->tree_distance_m,
+                                ss->indirect_count ? "indirect count" : "no drawIndirectCount"));
             }
             if (view.free) {
                 overlay.emplace_back("camera", "free (--view)");
@@ -1831,20 +2214,52 @@ int main(int argc, char** argv) {
                 menu->render();
                 quit = quit || quit_from_menu;
             }
+            vr_mark(viper::bench::VrStage::Build);
             std::vector<render::EyeOutput> eyes;
             if (vr_draw && draw_scene) {
                 for (const viper::xr::EyeImage& e : xr_session->acquire()) {
                     eyes.push_back({e.image, e.view, e.format, e.extent});
                 }
             }
+            vr_mark(viper::bench::VrStage::Images);
             renderer->end_frame(draw_scene ? &scene : nullptr, {0.05F, 0.09F, 0.16F, 1.0F}, eyes);
+            vr_mark(viper::bench::VrStage::Submit);
             if (xr_frame) {
                 xr_session->end_frame(*xr_frame);  // the eyes' GPU work is submitted
+                vr_mark(viper::bench::VrStage::HandOver);
+                for (const std::string& report :
+                     vr_late.finish(static_cast<std::int64_t>(xr_frame->display_monotonic_ns),
+                                    xr_frame->period_ns, renderer->gpu_span_ms())) {
+                    VIPER_LOG_WARN("xr", "{}", report);
+                }
+            }
+            if (bench || o.spike_ms > 0.0) {
+                const viper::bench::FrameRecord record = frame_records.next(*renderer);
+                if (bench) {
+                    bench->after_frame(*renderer, record, vr_draw ? &*xr_frame : nullptr);
+                    quit = quit || bench->finished();
+                }
+                if (o.spike_ms > 0.0 && record.span_ms > o.spike_ms) {
+                    // The record is of the frame the GPU times are of, not this one.
+                    VIPER_LOG_WARN(
+                        "render", "spike: {}",
+                        viper::bench::format_frame(frames - render::kFramesInFlight, record));
+                }
             }
             for (const render::PassStats& ps : renderer->pass_stats()) {
                 double& peak = pass_peak_ms[ps.name];
-                peak = std::max(peak, ps.gpu_ms);
+                peak = std::max(peak, ps.raw_ms);
             }
+            const render::MemoryBudget gpu_memory = renderer->gpu_memory_budget();
+            if (!memory_low && gpu_memory.left() < render::MemoryBudget::kLowBytes) {
+                VIPER_LOG_WARN(
+                    "render",
+                    "GPU memory is nearly full: {} MB in use here, {} MB left. Frames may "
+                    "become very slow; other programs may hold the rest",
+                    gpu_memory.used >> 20, gpu_memory.left() >> 20);
+            }
+            // Low until twice the limit is free again, or it would warn on every wobble.
+            memory_low = gpu_memory.left() < render::MemoryBudget::kLowBytes * (memory_low ? 2 : 1);
             if (now_s - start_s >= next_pass_log) {
                 next_pass_log += 5.0;
                 std::string line = std::format("gpu {:.2f} ms:", renderer->gpu_ms());
@@ -1857,7 +2272,10 @@ int main(int argc, char** argv) {
                         "{} shadow updates ({} since start)",
                         ts->drawn, ts->resident, ts->pending, ts->deepest_level, ts->load_ms_mean,
                         ts->shadow_updates, ts->shadow_updates_total);
+                    line += ", " + render::mesh_summary(*ts);
                 }
+                line += std::format("; memory {} MB used, {} MB left", gpu_memory.used >> 20,
+                                    gpu_memory.left() >> 20);
                 line += "; peak since last line:";
                 for (const auto& [name, ms] : pass_peak_ms) {
                     line += std::format(" {} {:.3f}", name, ms);
@@ -1905,6 +2323,10 @@ int main(int argc, char** argv) {
                    "validation {} warnings / {} errors, final hash {:016x}",
                    frames, world.tick(), renderer->swapchain_rebuilds(),
                    renderer->pipeline_builds(), warnings, errors, world.state_hash());
+    if (xr_session) {
+        VIPER_LOG_INFO("xr", "{} of {} frames late, {} periods missed", vr_late.late().late(),
+                       vr_late.late().frames(), vr_late.late().missed_periods());
+    }
     binding_screen.reset();
     if (audio_device && audio_device->ok()) {
         const viper::audio::Mixer::Meter am = mixer->meter();
@@ -1921,7 +2343,6 @@ int main(int argc, char** argv) {
     const bool renderer_shot_pending = renderer->screenshot_pending();
     xr_session.reset();  // before the renderer and the device it draws with
     menu.reset();        // RmlUi releases its textures through the renderer
-    renderer.reset();
     if (renderer_failed) {
         VIPER_LOG_ERROR("app", "the renderer stopped (see the log above)");
         return 5;
@@ -1931,7 +2352,40 @@ int main(int argc, char** argv) {
         VIPER_LOG_ERROR("app", "screenshot {} was not written", o.screenshot);
         return 4;
     }
-    if ((o.self_test || !o.screenshot.empty()) && (errors > 0 || warnings > 0 || frames == 0)) {
+    if (bench) {
+        if (bench->failed()) {
+            VIPER_LOG_ERROR("bench", "the terrain never settled; no row written");
+            return 7;
+        }
+        if (!bench->finished()) {
+            VIPER_LOG_ERROR("bench", "stopped before the run was complete; no row written");
+            return 7;
+        }
+        std::unique_lock lock{sim_thread.mutex()};
+        const bool sim_paused = clock.paused();
+        lock.unlock();
+        if (!bench->write(*renderer, static_cast<std::uint32_t>(warnings),
+                          static_cast<std::uint32_t>(errors), sim_paused)) {
+            return 7;
+        }
+    }
+    bool stress_mismatch = false;
+    if (const render::StressStats* ss = renderer->stress_stats()) {
+        VIPER_LOG_INFO("app",
+                       "stress: {}/{} buildings and ribbons and {}/{} trees kept in the last frame "
+                       "(trees to {} m), cull checked against the CPU in {} frames, {} differed",
+                       ss->unique_visible, ss->unique_total, ss->instanced_visible,
+                       ss->instanced_total, ss->tree_distance_m, ss->checked_frames,
+                       ss->mismatched_frames);
+        stress_mismatch = o.stress_verify && (ss->mismatched_frames > 0 || ss->checked_frames == 0);
+    }
+    renderer.reset();  // the bench row above reads the renderer's counters
+    if (stress_mismatch) {
+        VIPER_LOG_ERROR("stress", "FAILED: the GPU cull disagreed with the CPU reference");
+        return 8;
+    }
+    if ((o.self_test || !o.screenshot.empty() || bench) &&
+        (errors > 0 || warnings > 0 || frames == 0)) {
         VIPER_LOG_ERROR("selftest", "FAILED: {} frames, {} validation warnings, {} errors", frames,
                         warnings, errors);
         return 3;

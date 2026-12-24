@@ -15,16 +15,17 @@ using gpu::FrameUniforms;
 using gpu::ViewData;
 
 static_assert(VIPER_MAX_VIEWS == kMaxViews);
-static_assert(sizeof(ViewData) == 176);
+static_assert(sizeof(ViewData) == 208);
 static_assert(offsetof(ViewData, fov) == 128);
 static_assert(offsetof(ViewData, viewport) == 160);
-static_assert(offsetof(FrameUniforms, cockpit) == 352);
-static_assert(offsetof(FrameUniforms, body_to_ecef) == 416);
-static_assert(offsetof(FrameUniforms, sun_dir) == 480);
-static_assert(offsetof(FrameUniforms, hud_color) == 544);
-static_assert(offsetof(FrameUniforms, ground_albedo) == 576);
-static_assert(offsetof(FrameUniforms, sky_frame) == 592);
-static_assert(sizeof(FrameUniforms) == 656);
+static_assert(offsetof(ViewData, eye_rem) == 176 && offsetof(ViewData, eye_x) == 192);
+static_assert(offsetof(FrameUniforms, cockpit) == 416);
+static_assert(offsetof(FrameUniforms, body_to_ecef) == 480);
+static_assert(offsetof(FrameUniforms, sun_dir) == 544);
+static_assert(offsetof(FrameUniforms, hud_color) == 608);
+static_assert(offsetof(FrameUniforms, ground_albedo) == 640);
+static_assert(offsetof(FrameUniforms, sky_frame) == 656);
+static_assert(sizeof(FrameUniforms) == 720);
 static_assert(sizeof(ExposureData) == 16);
 static_assert(sizeof(gpu::HudSegment) == 32);
 static_assert(sizeof(gpu::HudPush) == 16 && offsetof(gpu::HudPush, size) == 8);
@@ -39,5 +40,14 @@ static_assert(sizeof(gpu::ExposurePush) == 16);
 static_assert(sizeof(gpu::Material) == 32 && offsetof(gpu::Material, albedo) == 16);
 static_assert(sizeof(gpu::ModelMaterial) == 80 && offsetof(gpu::ModelMaterial, base_tex) == 48);
 static_assert(sizeof(gpu::ModelPush) == 64 && offsetof(gpu::ModelPush, material) == 48);
+
+static_assert(sizeof(gpu::CloudsPush) == 32 && offsetof(gpu::CloudsPush, near_plane) == 16);
+
+static_assert(sizeof(gpu::StressInstance) == 64 && offsetof(gpu::StressInstance, mesh) == 48);
+static_assert(sizeof(gpu::StressMesh) == 32);
+static_assert(sizeof(gpu::StressCull) == 240 && offsetof(gpu::StressCull, eye) == 192 &&
+              offsetof(gpu::StressCull, instances) == 224);
+static_assert(sizeof(gpu::StressPush) == 64 && offsetof(gpu::StressPush, instanced) == 48 &&
+              offsetof(gpu::StressPush, list_base) == 52);
 
 }  // namespace viper::render

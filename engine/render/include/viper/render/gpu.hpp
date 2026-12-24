@@ -89,9 +89,16 @@ struct ImageDesc {
 };
 
 struct MemoryBudget {
-    std::uint64_t used = 0;    // bytes in use on the device-local heaps (all processes, if known)
-    std::uint64_t budget = 0;  // bytes the driver says this process may use there
+    std::uint64_t used = 0;    // bytes this process uses on the device-local heaps
+    std::uint64_t budget = 0;  // bytes the driver says it may use there: less when others use more
     std::uint64_t ours = 0;    // bytes of the renderer's own allocations there
+
+    // With less than this left the driver may move images to the PC's memory,
+    // where drawing into them is tens of times slower.
+    static constexpr std::int64_t kLowBytes = std::int64_t{512} << 20;
+    [[nodiscard]] constexpr std::int64_t left() const noexcept {
+        return static_cast<std::int64_t>(budget) - static_cast<std::int64_t>(used);
+    }
 };
 
 class Gpu {
@@ -121,8 +128,14 @@ public:
     }
     [[nodiscard]] bool texture_bc() const noexcept { return dev_.texture_bc(); }
     [[nodiscard]] bool bindless() const noexcept { return dev_.bindless(); }
+    [[nodiscard]] bool multi_draw_indirect() const noexcept { return dev_.multi_draw_indirect(); }
+    [[nodiscard]] bool draw_indirect_first_instance() const noexcept {
+        return dev_.draw_indirect_first_instance();
+    }
+    [[nodiscard]] bool draw_indirect_count() const noexcept { return dev_.draw_indirect_count(); }
     // Device-local bytes allocated through this object.
     [[nodiscard]] std::uint64_t allocated_bytes() const noexcept;
+    // As of a second or so ago: begin_frame() asks the driver now and then.
     [[nodiscard]] MemoryBudget memory_budget() const noexcept;
     [[nodiscard]] VkPipelineCache pipeline_cache() const noexcept { return pipeline_cache_; }
     // How MSAA depth is resolved at the end of the scene pass: the nearest

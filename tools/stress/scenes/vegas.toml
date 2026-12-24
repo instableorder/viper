@@ -1,0 +1,38 @@
+# The Las Vegas stress scene (visual-fidelity slice, PR 1): the Strip and the
+# valley, with the tree-covered Spring Mountains to the west. Extract it with
+#   python3 tools/stress/extract_osm.py tools/stress/scenes/vegas.toml \
+#       --osm ~/.cache/viper/osm/<the extract named below> --theatre ~/.cache/viper/out/nevada
+# The scene file goes to ~/.cache/viper/stress/vegas.vscene and is never
+# committed: it is derived from OpenStreetMap (ODbL, DR-14), so it stays local.
+
+[scene]
+id = "vegas"
+# The box, inside the 1.2 m imagery regions of tools/terrain/theatres/nevada.toml
+# (las-vegas and spring-mountains).
+south = 36.05
+north = 36.30
+west = -115.75
+east = -115.05
+# The anchor of the scene's east/north/up frame: on the Strip, so the buildings
+# (tilted by their distance from it: about 0.18° at 20 km, half a degree at the
+# box's far west edge) stand straightest where they are tallest. Height is above
+# the ellipsoid, metres.
+anchor_lat = 36.1147
+anchor_lon = -115.1728
+anchor_height_m = 600.0
+
+[osm]
+# A "custom area" extract of the box in OSM XML (BBBike: extract.bbbike.org,
+# format "OSM XML gzip", or .xz), downloaded once by hand and kept dated. The
+# benchmark must not drift under the map, so there is no live query: record the
+# date and the SHA-256 of the file as downloaded, and commit them here. The
+# extractor refuses a file whose checksum is not the one written here.
+file = "planet_-115.750,36.050_-115.050,36.300.osm.gz"        # the file name under ~/.cache/viper/osm, e.g. "vegas-2026-12-23.osm.gz"
+date = "2026-12-23"        # the extract's date
+sha256 = "32e5017d611505f47544ff7e8d1ab152130cfd7580a0e5ab05b44e6bd2aaece1"      # of that file, as `sha256sum` prints it
+
+[scatter]
+seed = 20261223
+max_trees = 1000000
+cell_m = 25.0    # one cell draws its trees at once: the finest the density follows
+default_building_height_m = 9.0

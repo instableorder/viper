@@ -20,6 +20,7 @@
 
 #include <viper/core/log.hpp>
 #include <viper/platform/window.hpp>
+#include <viper/render/clouds.hpp>
 #include <viper/render/gpu.hpp>
 #include <viper/render/graph.hpp>
 #include <viper/render/math.hpp>
@@ -44,6 +45,9 @@ struct Model;
 namespace Rml {
 class RenderInterface;
 }
+namespace viper::render::stress {
+class StressContent;
+}
 
 namespace viper::render {
 
@@ -52,11 +56,16 @@ struct RendererOptions {
     // Where compiled pipelines are kept between runs (empty: not kept).
     std::filesystem::path pipeline_cache_dir;
     TerrainOptions terrain;
+    // In VR the window only mirrors the left eye; false skips acquiring a
+    // window image (and the mirror) entirely, so nothing in the headset
+    // frame waits on the window. Ignored on the flat screen.
+    bool mirror = true;
 };
 
 // What the window shows: the picture, or a debug view of the scene target
-// in false colour (console: render view NAME).
-enum class DebugView : std::uint8_t { Final, Depth, Velocity, Luminance };
+// in false colour (console: render view NAME). Photos is the picture with the
+// terrain tinted by the imagery it samples (terrain.frag).
+enum class DebugView : std::uint8_t { Final, Depth, Velocity, Luminance, Photos };
 [[nodiscard]] std::string_view debug_view_name(DebugView v) noexcept;
 [[nodiscard]] std::optional<DebugView> parse_debug_view(std::string_view name) noexcept;
 
@@ -75,6 +84,9 @@ inline constexpr FeatureMask kCockpit = 1U << 2;
 inline constexpr FeatureMask kHud = 1U << 3;  // the main view only
 inline constexpr FeatureMask kModels = 1U << 4;
 inline constexpr FeatureMask kDisplays = 1U << 5;  // cockpit display images (Scene::displays)
+inline constexpr FeatureMask kStress = 1U << 6;    // the stress scene (add_stress_scene)
+inline constexpr FeatureMask kClouds = 1U << 7;    // the cloud layer (add_clouds)
+inline constexpr FeatureMask kEyeMask = 1U << 8;   // set_eye_mask; the VR main view only
 inline constexpr FeatureMask kAll = ~0U;
 }  // namespace features
 
@@ -104,7 +116,39 @@ struct RenderSettings {
     double render_scale = 1.0;        // scene target size / window size (0.25..2)
     std::uint32_t msaa = 4;           // samples per pixel in the scene pass (1 = off; 2, 4, 8)
     DebugView debug_view = DebugView::Final;
-    bool velocity = false;  // keep a velocity target (on by itself for the velocity view)
+    bool velocity = false;            // keep a velocity target (on by itself for the velocity view)
+    double terrain_lod_pixels = 3.0;  // TerrainOptions::lod_pixels for this frame
+    TerrainMesh terrain_mesh = TerrainMesh::Adaptive;
+    double terrain_mesh_pixels = 1.0;  // the error on screen a coarser mesh may have
+    // The stress scene's distance knob: instanced meshes (the trees) beyond this
+    // are culled and shrink away over the last stress_fade_fraction of it
+    // (m; 0: no limit). Reported in StressStats and the bench row.
+    double stress_tree_distance_m = 5000.0;
+    double stress_fade_fraction = 0.2;
+    // Buildings and ribbons of the stress scene smaller than this on screen (pixels,
+    // stress::Instance::size) are not drawn (0: draw all).
+    double stress_min_pixels = 1.0;
+    // The cloud layer (Renderer::add_clouds): the march image's size relative to the scene
+    // target (0.25..1; in a view with several cameras a resolution by angle,
+    // clouds::march_extent_by_angle), the march steps (0: the quality's own), coverage (0 clear ..
+    // 1 overcast) and the quality setting.
+    double clouds_march_scale = 0.5;
+    std::uint32_t clouds_steps = 0;
+    double clouds_coverage = 0.5;
+    clouds::Quality clouds_quality = clouds::Quality::Crude;
+};
+
+// What the stress scene holds and what its cull kept (Renderer::stress_stats).
+struct StressStats {
+    std::uint32_t unique_total = 0;       // instances loaded: unique meshes (buildings, ribbons)
+    std::uint32_t instanced_total = 0;    //   and instanced ones (trees)
+    std::uint32_t unique_visible = 0;     // kept by the cull, from a frame or two ago
+    std::uint32_t instanced_visible = 0;  //   (valid once frames have gone by)
+    double tree_distance_m = 0.0;         // the distance limit in use
+    double min_pixels = 0.0;              // the size limit in use
+    bool indirect_count = false;          // drawn with vkCmdDrawIndexedIndirectCount
+    std::uint64_t checked_frames = 0;     // verify mode: frames compared with the CPU cull
+    std::uint64_t mismatched_frames = 0;  //   and those that differed by more than rounding
 };
 
 // A model loaded with Renderer::add_model().
@@ -228,6 +272,24 @@ public:
     // Free a model once the frames in flight are done with it.
     void remove_model(ModelId id);
 
+    // The hidden-area mask of the headset's eyes (viper/render/eye_mask.hpp):
+    // nothing is shaded under it in the VR main view. Empty spans: no mask.
+    void set_eye_mask(std::span<const float2> left, std::span<const float2> right);
+
+    // The stress scene (features::kStress, draws in the main view): upload the
+    // content, waited for (load time only), once. False (logged) if the GPU
+    // cannot take it, e.g. it lacks the indirect draw features the unique meshes
+    // need. `verify` compares the GPU cull's counts with a CPU cull every frame.
+    [[nodiscard]] bool add_stress_scene(const stress::StressContent& content, bool verify);
+    [[nodiscard]] const StressStats* stress_stats() const noexcept;
+
+    // The cloud layer (features::kClouds, the main view): bake and upload the noise volume.
+    // False (logged) if the GPU cannot take it. Settings: RenderSettings::clouds_*.
+    [[nodiscard]] bool add_clouds();
+    // The march image size of the last view whose cloud images were made (empty when
+    // no cloud layer was added).
+    [[nodiscard]] std::optional<VkExtent2D> clouds_march_extent() const noexcept;
+
     // Write the next frame (without the debug UI) to a PNG file once the GPU
     // has finished it.
     void request_screenshot(const std::filesystem::path& png);
@@ -237,14 +299,26 @@ public:
 
     [[nodiscard]] std::uint32_t width() const noexcept { return swapchain_.extent().width; }
     [[nodiscard]] std::uint32_t height() const noexcept { return swapchain_.extent().height; }
+    // True if the window's swapchain presents with vsync (FIFO). A bench run
+    // asks for mailbox or immediate; this says what the run actually got.
+    [[nodiscard]] bool swapchain_vsync() const noexcept {
+        return swapchain_.present_mode() == VK_PRESENT_MODE_FIFO_KHR;
+    }
     [[nodiscard]] std::uint64_t swapchain_rebuilds() const noexcept { return rebuilds_; }
     // Times the scene pipelines were built (once, plus once per MSAA or
     // view-count change; a resize builds none).
     [[nodiscard]] std::uint64_t pipeline_builds() const noexcept { return pipeline_builds_; }
     [[nodiscard]] const std::vector<PassStats>& pass_stats() const noexcept;
+    // Frames whose GPU timestamps were not ready: their pass times are 0, so
+    // a benchmark row carrying a non-zero count is skewed.
+    [[nodiscard]] std::uint64_t untimed_frames() const noexcept {
+        return graph_ ? graph_->untimed_frames() : 0;
+    }
     // The last frame's passes in order, each with its images and their use.
-    [[nodiscard]] const std::vector<std::string>& pass_list() const noexcept;
+    [[nodiscard]] const std::vector<std::string>& pass_list() const;
     [[nodiscard]] double gpu_ms() const noexcept;
+    // The last read frame's first-to-last timestamp span, unsmoothed.
+    [[nodiscard]] double gpu_span_ms() const noexcept;
     [[nodiscard]] const TerrainStats* terrain_stats() const noexcept;
     [[nodiscard]] bool terrain_idle() const;
     [[nodiscard]] std::uint64_t gpu_memory_bytes() const noexcept;

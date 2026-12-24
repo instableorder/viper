@@ -77,6 +77,20 @@ struct EyeImage {
     VkExtent2D extent{};
 };
 
+// A point on the z = -1 plane of an eye's view space (x right, y up): the
+// tangents of its direction, like FovTan's.
+struct TangentPoint {
+    float x = 0.0F, y = 0.0F;
+    friend constexpr bool operator==(const TangentPoint&, const TangentPoint&) noexcept = default;
+};
+
+// What the lenses never show of each eye's image (XR_KHR_visibility_mask), as
+// a triangle list; empty without the extension. `revision` counts changes.
+struct HiddenMesh {
+    std::array<std::vector<TangentPoint>, 2> eyes;
+    std::uint64_t revision = 0;
+};
+
 class Session;
 
 class Runtime {
@@ -138,6 +152,9 @@ public:
     // Release the images (call after submitting the GPU work that draws
     // them) and end the frame: the projection layer if images were acquired.
     void end_frame(const Frame& frame);
+
+    // Fetched with the session, and again by poll() when the runtime changes it.
+    [[nodiscard]] const HiddenMesh& hidden_mesh() const noexcept;
 
     [[nodiscard]] VkExtent2D eye_extent() const noexcept;
     [[nodiscard]] VkFormat format() const noexcept;

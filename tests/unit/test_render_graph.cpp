@@ -141,3 +141,58 @@ VIPER_TEST("render graph: present ends in the present layout") {
     CHECK(b.images[0].newLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     CHECK(b.images[0].dstStageMask == VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT);
 }
+
+VIPER_TEST(
+    "render graph: GPU-culled indirect arguments, cleared, written by compute, read, cleared") {
+    Buffer cmds = buffer();
+    // Frame 1: cleared by a copy, filled by the cull pass, read by the draw.
+    (void)derive_barriers({}, std::vector<BufferAccess>{{&cmds, BufferUse::TransferDst}});
+    PassBarriers b =
+        derive_barriers({}, std::vector<BufferAccess>{{&cmds, BufferUse::StorageReadWriteCompute}});
+    CHECK(b.buffers.size() == 1);
+    CHECK(b.buffers[0].srcStageMask == VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT);
+    CHECK(has(b.buffers[0].srcAccessMask, VK_ACCESS_2_TRANSFER_WRITE_BIT));
+    CHECK(b.buffers[0].dstStageMask == VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+
+    b = derive_barriers({}, std::vector<BufferAccess>{{&cmds, BufferUse::Indirect}});
+    CHECK(b.buffers.size() == 1);
+    CHECK(b.buffers[0].srcStageMask == VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+    CHECK(has(b.buffers[0].srcAccessMask, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT));
+    CHECK(b.buffers[0].dstStageMask == VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT);
+    CHECK(b.buffers[0].dstAccessMask == VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+
+    // Frame 2's clear waits for the indirect read of frame 1.
+    b = derive_barriers({}, std::vector<BufferAccess>{{&cmds, BufferUse::TransferDst}});
+    CHECK(b.buffers.size() == 1);
+    CHECK(has(b.buffers[0].srcStageMask, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT));
+    CHECK(b.buffers[0].dstStageMask == VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT);
+    CHECK(use_name(BufferUse::Indirect) == "indirect draw arguments");
+}
+
+VIPER_TEST("render graph: N passes use N + 1 boundary stamps, slots do not overlap") {
+    CHECK(stamps_per_slot(0) == 1);
+    CHECK(stamps_per_slot(5) == 6);
+    CHECK(first_stamp(0, 32) == 0);
+    CHECK(first_stamp(1, 32) == 33);  // slot 1 starts right after slot 0's last boundary
+    CHECK(first_stamp(1, 32) + 32 == 2 * stamps_per_slot(32) - 1);
+}
+
+VIPER_TEST("render graph: a pass is the difference of the two stamps around it") {
+    // Boundaries: frame begin, after pass 0, after pass 1, after pass 2. 1000 ticks of 1000 ns.
+    const std::vector<std::uint64_t> stamps{1000, 3000, 3500, 9000};
+    const BoundaryTimes t = boundary_times(stamps, 1000.0);
+    CHECK(t.pass_ms.size() == 3);
+    CHECK(t.pass_ms[0] == 2.0);
+    CHECK(t.pass_ms[1] == 0.5);
+    CHECK(t.pass_ms[2] == 5.5);
+    CHECK(t.span_ms == 8.0);  // the passes partition the span
+}
+
+VIPER_TEST("render graph: a stamp that runs backwards costs 0 and shows in the span") {
+    const std::vector<std::uint64_t> stamps{1000, 4000, 3000, 6000};
+    const BoundaryTimes t = boundary_times(stamps, 1000.0);
+    CHECK(t.pass_ms[1] == 0.0);
+    CHECK(t.span_ms == 5.0);
+    CHECK(t.pass_ms[0] + t.pass_ms[1] + t.pass_ms[2] == 6.0);
+    CHECK(boundary_times(std::vector<std::uint64_t>{7}, 1000.0).pass_ms.empty());
+}

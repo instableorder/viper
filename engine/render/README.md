@@ -27,18 +27,21 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 
 | Pass | What |
 | --- | --- |
+| displays | the cockpit display images (`Scene::displays`), once a frame before the views |
 | terrain upload | new terrain nodes: slot records, heights and imagery from the staging buffer |
-| terrain shadows | horizon-angle cache of new nodes, and of up to 32 drawn nodes once the sun's azimuth has moved half a degree (`terrain_horizon.comp`) |
+| terrain shadows | horizon-angle cache of new nodes and of drawn nodes whose sun azimuth has moved half a degree, at most 32 jobs a frame in total (`terrain_horizon.comp`) |
+| stress clear, stress cull, stress readback | with `--stress`: the commands and counts of the stress scene's GPU cull, one cull against the union of the main view's eye frusta (`stress_cull.comp`), and its counts copied back for the overlay and the bench |
 | transmittance + multiple scattering | atmosphere tables, only when the haze setting changes |
 | sky view | sky radiance by direction for the eye (256 x 192, rows concentrated at the horizon) |
 | sky irradiance | ambient light from the sky and ground, as spherical harmonics (9 coefficients) |
 | aerial perspective | the haze volume: in-scattering and transmittance by direction and distance from the eye, 64 x 64 x 32, aligned with the sky (azimuth from the sun, elevation from the horizon) and shared by all views |
-| scene | terrain, backdrop, sky, cockpit, combiner glass into an HDR target (RGBA16F, D32), 4x MSAA |
+| scene | the stress scene (`--stress`), terrain, backdrop, models, sky, cockpit into an HDR target (RGBA16F, D32), 4x MSAA; then a blended phase: model blend parts, then cockpit glass last |
 | resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014); velocity takes sample 0 |
+| clouds march, clouds upsample | with `--clouds`, on each view after its resolve: the cloud layer ray marched at a fraction of the target's size, then upsampled against the resolved depth into the scene colour (below) |
 | tonemap | ACES fit and dither to the swapchain |
 | hud | HUD lines on the swapchain at full resolution, where the combiner glass is seen |
-| exposure | meters the scene (luminance histogram) and sets the next frame's exposure |
 | (per extra view) scene, resolve, tonemap | the same passes into the view's target and output |
+| exposure | meters the scene (luminance histogram) and sets the next frame's exposure; last of the scene passes, so it sees the clouds |
 | ui | the product UI (RmlUi documents: menus), when the app rendered any this frame |
 | debug ui | Dear ImGui overlay and console |
 
@@ -46,9 +49,11 @@ Code layout: `renderer.cpp` owns the frames in flight, the views (target,
 uniforms, frame sets) and puts the passes in order. Terrain, atmosphere,
 cockpit and HUD implement one interface (`src/feature.hpp`, R2): `extract`
 (copy what they need from the scene, cull per view), `prepare` (once per
-frame, within a CPU time and upload budget), `scene_uses` and `draw_scene`
-(inside each view's scene pass) and `add_output_passes` (after tonemapping,
-on the window or an eye). Each feature has a bit (`features::kTerrain`, ...)
+frame, within a CPU time and upload budget), `scene_uses`, `draw_scene` and
+`draw_blended` (inside each view's scene pass; every feature's blended draws
+come after all opaque ones), `add_resolved_passes` (after the resolve,
+before tonemapping, on the scene colour and the resolved depth) and
+`add_output_passes` (after tonemapping, on the window or an eye). Each feature has a bit (`features::kTerrain`, ...)
 that views select. Modules in `src/` own their GPU resources, pipelines and
 descriptor sets:
 
@@ -63,12 +68,61 @@ descriptor sets:
 | `resolve_pass` | the MSAA resolve |
 | `terrain_pass` | the terrain streamer (`terrain_renderer`), its upload pass and pipeline |
 | `hud_pass` | HUD segment buffers and the line pipeline (drawn on the output) |
+| `stress_pass` | the stress scene (`features::kStress`, `--stress`): one vertex and index buffer of meshes, an instance table, one GPU cull per frame and indirect draws (below) |
+| `clouds_pass` | the cloud layer (`features::kClouds`, `--clouds`): the noise volume, the march and the depth-aware upsample (below) |
 | `display_pass` | cockpit display images (`Scene::displays`: MFDs, DED): 2D lines drawn into mipmapped images in the material table, before the views |
 | `cockpit_pass` | the placeholder cockpit mesh, opaque and glass pipelines; its screens show the display images |
 | `tonemap_pass` | scene target layer to an output image (the window's swapchain or a VR eye), or a debug view |
 | `screenshot` | copy of the output before the debug UI, written as PNG |
 | `ui_layer` | the Dear ImGui backends |
 | `rml_pass` | RmlUi's render interface for the product UI (`engine/ui`): geometry and texture uploads, draws recorded during `Rml::Context::Render()`, one `ui` pass on the window; no clip masks, layers or filters yet |
+
+The stress scene (`stress_pass`, PR 1 of the visual-fidelity slice, DR-56) is the renderer's first
+GPU-driven draw path, built to be what `ModelPass` later moves onto. `StressContent`
+(`stress_content.hpp`) holds meshes and instances with no idea where they came from; the stress
+scene file (`stress_scene.hpp`, written by `tools/stress/extract_osm.py`) is the first thing that
+builds one. Meshes are *unique* (a building: one indirect draw per kept instance, compacted by the
+cull into `vkCmdDrawIndexedIndirectCount`, the instance in `firstInstance`) or *instanced* (a tree
+crown: one `vkCmdDrawIndexedIndirect` whose instance count the cull writes, a visible list the
+vertex shader reads). One cull per frame against the union of the main view's eye frusta, with a
+distance limit and fade for instanced meshes (`RenderSettings::stress_tree_distance_m`, reported
+in `StressStats` and the bench row), and a size limit for buildings and ribbons
+(`RenderSettings::stress_min_pixels`): one that would cover fewer pixels than that is dropped,
+since the aerial photo under it shows it already; buildings sink into the ground just before. Extra views (`--mirror`) do not
+select the feature. Instances
+are in the scene anchor's tangent frame (east, north, up, floats, DR-03) and reach the GPU with
+the frame's rotation and its offset from the view's reference eye in the push constants.
+`stress_cull.cpp` is the CPU form of the cull's arithmetic, and `--stress-verify` compares the
+two every frame. The device features: `multiDrawIndirect` and `drawIndirectFirstInstance` (core)
+and `VK_KHR_draw_indirect_count` are enabled where the GPU has them and required by nothing at
+start; `Renderer::add_stress_scene` fails loudly (exit 5) if unique meshes cannot be drawn
+without the first two, and without the count extension the unique draws are one fixed-size
+indirect draw of every instance's slot, the unused ones empty.
+
+The cloud layer (`clouds_pass`, PR 2 of the visual-fidelity slice, DR-56) is the first client of
+the post-resolve hook. In a view with several cameras (the headset) each eye's rays start at
+that eye: its position is in the view uniforms, split into an integer metre and a float
+remainder, and the noise and the dither are anchored to the world from it. One hand-set
+layer, no weather: a shell between
+2,000 m and 3,500 m above the ellipsoid (the planet is the atmosphere's sphere), so it cuts the
+terrain around Las Vegas on purpose. The noise is a 64^3 volume baked at startup from a fixed seed
+(`clouds.hpp`, `bake_noise`): Perlin-Worley for the body, three Worley channels for erosion; it tiles
+every 12 km and is read through the eye's position in tiles (reduced in integer metres, so float is
+enough) so the clouds stay where they are as the eye moves. `clouds march` is a
+fullscreen fragment pass in the multiview path at `clouds_march_scale` of the target (in a view
+with several cameras, by angle: as fine as that scale on a 1080p, 60 degree screen, about 9 march
+pixels per degree at 0.5, `march_extent_by_angle`), with
+`clouds_steps` steps spaced quadratically along the ray from the shell's entry to the resolved depth,
+the sun's light by a few samples toward it, the sky irradiance as ambient and the haze volume
+applied at the cloud's mean distance. A fixed dither (a hash of the world's metre cell, `dither_at`,
+independent of the camera) offsets each step: with no history, banding is suppressed, not removed.
+Its output, the march image (radiance and transmittance, and the distance each ray stopped at), is
+the only thing `clouds upsample` reads: that pass weights the four nearest march pixels by how well
+their distance fits the pixel's own depth and blends the result into the scene colour with the alpha
+(the HUD mask) left alone. A temporal pass (deferred, decision 1) goes between the two without
+touching either. The clouds are composited after the scene pass, so they lie over the cockpit glass;
+the cockpit itself is nearer than the layer and stays clear. `--clouds-quality target` adds detail
+erosion, a multiple-scattering approximation and a higher default step count.
 
 Light is in physical units: the sun is 128,000 lux at the top of the
 atmosphere, surfaces are Lambertian (luminance in cd/m2). Every shader that
@@ -115,8 +169,9 @@ geometry will be reprojected from depth; it is groundwork for an upscaler.
 
 Debug views (`--debug-view NAME`, console `render view NAME`): `final`,
 `depth` (log ramp, 10 cm to 1,000 km), `velocity` (hue = direction,
-saturation = length up to 63 px, mid grey = still, dark grey = none) and `luminance` (false colour, EV100 -2 to
-18). Every graph pass has a debug label (RenderDoc, validation messages) and
+saturation = length up to 63 px, mid grey = still, dark grey = none), `luminance` (false colour, EV100 -2 to
+18) and `photos` (the picture with the terrain tinted by its imagery's metres per pixel: 0.6 blue, 1.2
+green, 2.4 yellow, 4.8 orange, coarser red; darker where a smaller mip is read). Every graph pass has a debug label (RenderDoc, validation messages) and
 `render passes` in the console lists the frame's passes with their images.
 
 Render graph (R4): a pass declares the images it uses (`ImageUse`) and the
@@ -140,17 +195,25 @@ atmosphere shaders are km.
 * `terrain_renderer.*`, `terrain_lod.*`: a quadtree on the theatre's
   geographic tiles (terrain plan PR 3). A node is textures: heights (R16,
   259 x 259: four samples per mesh cell and a one-sample border) and a
-  256 x 256 albedo layer, plus its curved frame (a biquadratic patch through
-  nine ellipsoid points) in a slot table. All nodes are drawn by one
-  instanced draw of an implicit 64 x 64-cell grid with skirts
+  256 x 256 albedo layer (with `--terrain-sharp-photos`, the headset's default, also a
+  512 x 512 one of the next finer level's photos), plus its curved frame (a biquadratic patch through
+  nine ellipsoid points) in a slot table. Nodes are drawn by an implicit
+  grid with skirts, one instanced draw per grid density, the finest first
   (`terrain.vert`): no vertex buffer, the vertex shader places each post from
-  the frame and the heights. Level of detail is by distance from the middle
+  the frame and the heights. A node takes the coarsest grid (16, 32 or 64
+  cells) whose vertical error, computed by the worker that builds it, is at
+  most `terrain-mesh-pixels` (default 1) at its nearest point, so flat ground
+  costs few triangles. `--terrain-mesh fixed` draws every node with 64
+  cells; `fine` also gives the nearest ridges 128, as long as a view stays
+  within 1.5 times the triangles of `fixed`. Level of detail is by distance from the middle
   of the main view's eyes: level z is drawn out to `range(z)`, half as far
   for each finer level (about `lod_pixels` pixels per mesh cell, at least
-  320 cells), and across the outer 30 % of that range vertices slide onto
-  the parent's grid while albedo and normals fade to the parent's, so
-  neighbours meet without cracks and splits do not pop (the rule is checked
-  in `test_terrain_lod.cpp`). Normals are per pixel from the height texture
+  320 cells), and across the outer 30 % of that range heights, albedo and
+  normals blend to the parent's (the 64 grid's odd posts also slide onto the
+  parent's grid, so where both have 64 cells the two meet exactly).
+  Neighbours along an edge
+  are apart by at most their two errors, about two `terrain-mesh-pixels`,
+  which the skirts cover (checked in `test_terrain_lod.cpp`). Normals are per pixel from the height texture
   (`terrain.frag`). Nodes are built on worker threads from the theatre's
   surface function S (`terrain::Surface`, the sim's own ground) and imagery (JPEG,
   stb_image), with material colours where there is no imagery, refine down

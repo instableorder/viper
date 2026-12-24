@@ -49,6 +49,10 @@ jobs:
         run: python3 tools/fm_stores/store_drag.py data/fm --check
       - name: Model validator tests
         run: python3 -I tools/art/test_check_model.py
+      - name: Bench results table tests
+        run: python3 -I tools/bench/test_update_results.py
+      - name: Stress scene tool tests
+        run: python3 -I tools/stress/test_stress_tools.py
       - name: Committed models pass the validator
         run: |
           shopt -s globstar nullglob
@@ -152,6 +156,64 @@ jobs:
           for s in runway air; do
             build/${{ matrix.preset }}/tests/viper_image_diff $shots/$s.png tests/render/golden/$s.png
           done
+      - name: Bench smoke run (lavapipe, validation on, test theatre)
+        if: matrix.preset == 'ci-linux-clang'
+        run: |
+          # The harness end to end on the committed test theatre (generated
+          # data, no OSM): the numbers mean nothing here, the run must
+          # complete, write a row and raise no validation message (exit 3).
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+          rows=build/${{ matrix.preset }}/bench-smoke.jsonl
+          rm -f $rows
+          xvfb-run -a -s "-screen 0 1920x1080x24" build/${{ matrix.preset }}/apps/viper \
+            --validation --video-driver x11 --log-dir build/${{ matrix.preset }}/logs \
+            --theatre data/terrain/nellis-test \
+            --render-scale 0.25 --msaa 1 --bench 30 --bench-cameras tests/bench/nellis.cameras \
+            --bench-camera final-03l --bench-out $rows --bench-commit ci --bench-theatre nellis-test
+          test -s $rows
+          python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert r["run"]["frames"]==30 and r["passes"], r' $rows
+      - name: Stress scene smoke run (lavapipe, validation on, the generated scene)
+        if: matrix.preset == 'ci-linux-clang'
+        run: |
+          # --stress generated: a tiny scene made in code (no OpenStreetMap data), drawn
+          # through the GPU cull and the indirect draws on the test theatre. The numbers
+          # mean nothing here. The run must complete, write a row naming the scene, raise no
+          # validation message (exit 3), and the GPU cull's counts must match the CPU's
+          # (--stress-verify, exit 8).
+          # At this tiny render scale the default --stress-min-pixels would drop every road.
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+          rows=build/${{ matrix.preset }}/stress-smoke.jsonl
+          rm -f $rows
+          xvfb-run -a -s "-screen 0 1920x1080x24" build/${{ matrix.preset }}/apps/viper \
+            --validation --video-driver x11 --log-dir build/${{ matrix.preset }}/logs \
+            --theatre data/terrain/nellis-test --stress generated --stress-verify \
+            --stress-min-pixels 0.5 --render-scale 0.25 --msaa 1 --bench 30 --bench-cameras tests/bench/nellis.cameras \
+            --bench-camera final-03l --bench-out $rows --bench-commit ci --bench-theatre nellis-test
+          test -s $rows
+          python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); s=r["stress"]; assert s["scene"]=="generated" and s["buildings"]==100 and s["trees"]==4000 and s["unique_visible"] > 0 and s["instanced_visible"] > 0 and s["min_pixels"]==0.5, s; assert any(p["name"]=="stress cull" for p in r["passes"]), r["passes"]' $rows
+      - name: Clouds smoke run (lavapipe, validation on, both quality settings)
+        if: matrix.preset == 'ci-linux-clang'
+        run: |
+          # --clouds: the first real execution of the post-resolve hook, the multiview march
+          # and the depth-aware upsample (nothing else runs them without a GPU). The numbers mean
+          # nothing here. Each run must complete, write a row that names its cloud settings and
+          # has both cloud passes, and raise no validation message (exit 3). Both MSAA settings
+          # run: --msaa 4 is the default path, where the resolve pass writes depth_resolved
+          # and the march samples it; --msaa 1 has no resolve pass at all.
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+          for msaa in 1 4; do
+            for quality in crude target; do
+              rows=build/${{ matrix.preset }}/clouds-smoke-$quality-msaa$msaa.jsonl
+              rm -f $rows
+              xvfb-run -a -s "-screen 0 1920x1080x24" build/${{ matrix.preset }}/apps/viper \
+                --validation --video-driver x11 --log-dir build/${{ matrix.preset }}/logs \
+                --theatre data/terrain/nellis-test --clouds --clouds-quality $quality --clouds-steps 8 \
+                --render-scale 0.25 --msaa $msaa --bench 30 --bench-cameras tests/bench/nellis.cameras \
+                --bench-camera final-03l --bench-out $rows --bench-commit ci --bench-theatre nellis-test
+              test -s $rows
+              python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); c=r["clouds"]; assert c["quality"]==sys.argv[2] and c["steps"]==8, c; names=[p["name"] for p in r["passes"]]; assert "clouds march" in names and "clouds upsample" in names, names' $rows $quality
+            done
+          done
       - name: VR smoke test (OpenXR, Monado's simulated headset and null compositor)
         if: matrix.preset == 'ci-linux-clang'
         run: |
@@ -167,9 +229,15 @@ jobs:
           # shows nothing and needs no display.
           (sleep 600 | XRT_COMPOSITOR_NULL=1 monado-service > $logs/monado.txt 2>&1 &)
           sleep 3
+          # --clouds exercises the two-eye march and upsample (view mask 0b11,
+          # layered images and barriers) with validation on, before any headset
+          # session; the mirror picture is not compared with a golden. 1024 terrain
+          # slots: the sharp photos of 2048 are more than lavapipe allocates at once.
           xvfb-run -a -s "-screen 0 1920x1080x24" build/${{ matrix.preset }}/apps/viper --vr \
-            --validation --paused --video-driver x11 --log-dir $logs \
+            --validation --paused --video-driver x11 --log-dir $logs --clouds --clouds-steps 8 \
+            --terrain-slots 1024 \
             --screenshot build/${{ matrix.preset }}/screenshots/vr-mirror.png | tee $logs/vr.txt
+          ! grep -q "no memory for the sharp photos" $logs/vr.txt
           # It must have drawn for the headset, not fallen back to the flat screen.
           grep -q "session focused" $logs/vr.txt
           ! grep -q "flat screen only" $logs/vr.txt
