@@ -53,6 +53,8 @@ the same GPU and driver; every row says which.
   runtime: 75 Hz, the owner's setting) and the runtime's frame period. Late
   frames are counted from the runtime's predicted display times: a frame is late
   when the display time moved by more than 1.5 periods since the previous one.
+  The head stays where the run found it, turned level along the camera's heading.
+  (Up to 40112a8a51 the headset's pitch and roll stayed in the view.)
 - **Camera:** from `nellis.cameras`, in the form of `viper --air`
   (`lat,lon,ft,hdg,kt`). "(unconfirmed)" means the owner has not yet confirmed
   the coordinates; do not treat such rows as the baseline.
@@ -151,16 +153,16 @@ The cloud layer (`viper --clouds`) has its own cameras, `clouds.cameras` (below,
 and above the clouds, over the Strip), and its own step in the headset:
 
 ```sh
-tools/local/check.sh bench-clouds-vr    # nevada theatre; headset awake, lying level, not moved
+tools/local/check.sh bench-clouds-vr    # nevada theatre; headset awake, on the desk
 ```
 
 Its 16 runs of 900 frames are: a broken sky (`--clouds-coverage 0.4`) in both qualities from all four
-cameras; between the clouds, where the march is expected to cost the most, also 48 and 64 steps and
-march scales 0.25 and 1; from below also no clouds, a clear sky (0), a closed one (1), and the broken
-one over the stress scene with live shadows. That last run is left out if the scene file is missing.
-Read the two cloud passes, not the totals. The upsample leaves early where there is no cloud, so its
-full price is that of the closed run. Compare the scales by the march size in **Mode**: 0.25 is
-limited to a quarter of the eye image's width, about two thirds of the rays at 0.5.
+cameras; between the clouds, where the march may cost the most, also 48 and 64 steps and
+march scales 0.25 and 1, and a closed sky (1), which is there the inside of a cloud; from below also no
+clouds, a clear sky (0), and the broken one over the stress scene with live shadows. That last run is
+left out if the scene file is missing. Read the two cloud passes, not the totals. The upsample leaves
+early where there is no cloud, so its full price is that of the closed run, where every ray meets some.
+Compare the scales by the march size in **Mode**: 0.25 is limited to a quarter of the eye image's width.
 
 Single settings can be run by hand, for example:
 

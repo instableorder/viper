@@ -13,7 +13,7 @@ clouds-2600   36.1200,-115.1800,2600,90,250
 # Just under the base (about 650 ft).
 clouds-6000   36.1200,-115.1800,6000,90,300
 # In the gap, half way up the layer, the nearest cloud about 600 m away: about twice the texture
-# reads per ray of the others, so expected to cost the most.
+# reads per ray of the others, so it may cost the most.
 clouds-9000   36.1200,-115.1800,9000,90,300
 # Above the tops.
 clouds-15000  36.1200,-115.1800,15000,90,300

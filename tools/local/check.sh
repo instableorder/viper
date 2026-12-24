@@ -38,8 +38,8 @@
 #   bench-shadows-vr  the same off, frozen and live in the headset, 500 ft over the Strip
 #   bench-clouds-vr  the cloud layer in the headset, 16 runs of 900 frames: a broken sky in both
 #            qualities from every camera of clouds.cameras; more steps and other march scales
-#            between the clouds; from below also no clouds, a clear and a closed sky, and the
-#            broken one over the stress scene with live shadows (left out without the scene
+#            between the clouds, and there a closed sky too; from below also no clouds, a clear sky
+#            and the broken one over the stress scene with live shadows (left out without the scene
 #            file). Needs the nevada bake; merges the rows into tests/bench/README.md
 #   all      build test lint models gpu (not vr, the bench steps, bake: they need you or a quiet machine)
 #
@@ -475,9 +475,11 @@ step_bench-clouds-vr() {
     las_vegas_theatre
     VIPER_CHECK_BENCH_CAMERAS="$root/tests/bench/clouds.cameras" bench_prepare || return
     : > "$rows"
-    echo "Put the headset down facing level, awake, and leave it there until the last run is over:"
-    echo "every run draws the view it finds at its start."
-    confirm "SteamVR running at 75 Hz, headset awake and lying level?" || { skip "not confirmed"; return; }
+    echo "Put the headset down, awake. How it lies does not matter: every run looks level along the"
+    echo "camera's heading. A run only counts frames the headset takes, so it stalls if the headset"
+    echo "falls asleep: cover its proximity sensor, or turn off SteamVR's pause when idle. A run that"
+    echo "takes minutes has stalled: wake the headset and it goes on."
+    confirm "SteamVR running at 75 Hz, headset awake?" || { skip "not confirmed"; return; }
     bench_cameras_run clouds-vr-crude "$frames" "$rows" "${vr[@]}" "${broken[@]}" || rc=1
     bench_cameras_run clouds-vr-target "$frames" "$rows" "${vr[@]}" "${broken[@]}" --clouds-quality target || rc=1
     bench_names=(clouds-9000)
@@ -489,10 +491,10 @@ step_bench-clouds-vr() {
         bench_cameras_run "clouds-vr-scale-$scale" "$frames" "$rows" "${vr[@]}" "${broken[@]}" \
             --clouds-scale "$scale" || rc=1
     done
+    bench_cameras_run clouds-vr-closed "$frames" "$rows" "${vr[@]}" --clouds --clouds-coverage 1 || rc=1
     bench_names=(clouds-2600)
     bench_cameras_run clouds-vr-off "$frames" "$rows" "${vr[@]}" || rc=1
     bench_cameras_run clouds-vr-clear "$frames" "$rows" "${vr[@]}" --clouds --clouds-coverage 0 || rc=1
-    bench_cameras_run clouds-vr-closed "$frames" "$rows" "${vr[@]}" --clouds --clouds-coverage 1 || rc=1
     if stress_prepare; then
         bench_cameras_run clouds-vr-city "$frames" "$rows" "${vr[@]}" "${broken[@]}" \
             --stress "$scene" --stress-shadows || rc=1
