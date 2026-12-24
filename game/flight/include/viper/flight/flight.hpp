@@ -85,7 +85,9 @@ inline constexpr std::size_t kBindingScreen = 16;
 inline constexpr std::size_t kMasterArmToggle = 17;
 inline constexpr std::size_t kStationNext = 18;
 inline constexpr std::size_t kWeaponRelease = 19;
-inline constexpr std::size_t kCount = 20;
+inline constexpr std::size_t kCount = 20;  // of the slots in PilotControls::held (saved)
+// Local too. Past kCount: the jet neither sees nor saves it.
+inline constexpr std::size_t kMarkLog = 20;
 }  // namespace action
 
 [[nodiscard]] const input::ControlSet& control_set();

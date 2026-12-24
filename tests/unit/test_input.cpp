@@ -260,9 +260,11 @@ VIPER_TEST("input: command emitter sends changes only, quantised") {
     em.emit(f, 12, out);
     CHECK(out.empty());
     f.axes[flight::axis::kRoll] = 0.3;
-    f.edges = {{flight::action::kGearToggle, true}, {flight::action::kPause, true}};
+    f.edges = {{flight::action::kGearToggle, true},
+               {flight::action::kPause, true},
+               {flight::action::kMarkLog, true}};
     em.emit(f, 13, out);
-    CHECK(out.size() == 2);  // the roll change and the gear press, not pause
+    CHECK(out.size() == 2);  // the roll change and the gear press, not the local ones
     CHECK(out[0].type == flight::command::kAxis && out[0].target == flight::axis::kRoll);
     CHECK(out[0].value == input::CommandEmitter::quantise(0.3) && out[0].tick == 13);
     CHECK(out[1].type == flight::command::kAction && out[1].value == 1.0);
