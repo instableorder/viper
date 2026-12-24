@@ -95,6 +95,15 @@
 //                          not drawn (0..50, default 1; 0: draw all)
 //     --stress-verify      compare the GPU cull's counts with a CPU cull every frame; exit 8
 //                          if they differ (or were never compared)
+//     --stress-shadows     sun shadows of the buildings on the terrain and on each other
+//                          (needs --stress; off by default, then nothing changes; faded out
+//                          between 5 and 3 degrees of sun; console: render stress-shadows)
+//     --stress-shadow-trees  the trees cast too, out to about 1.8 km
+//     --stress-shadow-freeze  draw the shadow maps once, then keep them
+//     --stress-shadow-strength F  how dark on the photo terrain, 0..1 (default 0.75; on
+//                          objects always 1)
+//     --stress-shadow-size N  texels of a map's side: 1024, 2048 (default) or 4096
+//     --stress-shadow-levels N  map levels, 1..6 (default 6: out to about 7 km)
 //   Clouds (visual-fidelity slice):
 //     --clouds             draw one hand-set cloud layer (2,000 m base, 1,500 m thick, a shell
 //                          around the ellipsoid, over the whole scene). Off by default; with
@@ -307,6 +316,12 @@ struct Options {
     double stress_tree_distance = 5000.0;
     double stress_min_pixels = 1.0;
     bool stress_verify = false;
+    bool stress_shadows = false;
+    bool stress_shadow_trees = false;
+    bool stress_shadow_freeze = false;
+    double stress_shadow_strength = 0.75;
+    std::uint32_t stress_shadow_size = 2048;
+    std::uint32_t stress_shadow_levels = 6;
     // Clouds.
     bool clouds = false;
     double clouds_scale = 0.5;
@@ -456,6 +471,22 @@ std::optional<Options> parse_args(int argc, char** argv) {
                  o.stress_min_pixels <= 50.0;
         } else if (a == "--stress-verify") {
             o.stress_verify = true;
+        } else if (a == "--stress-shadows") {
+            o.stress_shadows = true;
+        } else if (a == "--stress-shadow-trees") {
+            o.stress_shadow_trees = true;
+        } else if (a == "--stress-shadow-freeze") {
+            o.stress_shadow_freeze = true;
+        } else if (a == "--stress-shadow-strength") {
+            ok = parse_number(value(), o.stress_shadow_strength) &&
+                 o.stress_shadow_strength >= 0.0 && o.stress_shadow_strength <= 1.0;
+        } else if (a == "--stress-shadow-size") {
+            ok = parse_number(value(), o.stress_shadow_size) &&
+                 (o.stress_shadow_size == 1024 || o.stress_shadow_size == 2048 ||
+                  o.stress_shadow_size == 4096);
+        } else if (a == "--stress-shadow-levels") {
+            ok = parse_number(value(), o.stress_shadow_levels) && o.stress_shadow_levels >= 1 &&
+                 o.stress_shadow_levels <= 6;
         } else if (a == "--clouds") {
             o.clouds = true;
         } else if (a == "--clouds-scale") {
@@ -571,6 +602,10 @@ std::optional<Options> parse_args(int argc, char** argv) {
             std::fprintf(stderr, "bad value for %s\n", argv[i]);
             return std::nullopt;
         }
+    }
+    if (o.stress_shadows && o.stress.empty()) {
+        std::fprintf(stderr, "--stress-shadows needs --stress ID\n");
+        return std::nullopt;
     }
     const bool sweep = !o.bench_sweep_from.empty();
     if (o.bench_frames == 0 && (sweep || !o.bench_series.empty())) {
@@ -1293,6 +1328,12 @@ int main(int argc, char** argv) {
     settings.terrain_mesh = o.terrain_mesh;
     settings.stress_tree_distance_m = o.stress_tree_distance;
     settings.stress_min_pixels = o.stress_min_pixels;
+    settings.stress_shadows = o.stress_shadows;
+    settings.stress_shadow_trees = o.stress_shadow_trees;
+    settings.stress_shadow_freeze = o.stress_shadow_freeze;
+    settings.stress_shadow_strength = o.stress_shadow_strength;
+    settings.stress_shadow_size = o.stress_shadow_size;
+    settings.stress_shadow_levels = o.stress_shadow_levels;
     settings.clouds_march_scale = o.clouds_scale;
     settings.clouds_steps = o.clouds_steps;
     settings.clouds_coverage = o.clouds_coverage;
@@ -1319,7 +1360,9 @@ int main(int argc, char** argv) {
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
         "mie, hud, displays (cockpit display brightness), fov, scale, cloud-coverage and "
-        "cloud-scale (with --clouds), stress-min-pixels (with --stress), terrain-lod-pixels, "
+        "cloud-scale (with --clouds), stress-min-pixels, stress-shadow-strength and "
+        "stress-shadows|stress-shadow-trees|stress-shadow-freeze on|off (with --stress), "
+        "terrain-lod-pixels, "
         "terrain-mesh-pixels, terrain-mesh fixed|adaptive|fine, msaa, view (no value: "
         "show all); render passes: the frame's "
         "passes; render mirror on|off: a rear-view mirror (a second view, 20 Hz)",
@@ -1329,7 +1372,7 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 13> knobs{
+            const std::array<Knob, 14> knobs{
                 {{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                  {"ev", &settings.exposure_compensation, -6.0, 6.0},
                  {"relief", &settings.relief, 0.0, 1.0},
@@ -1342,10 +1385,22 @@ int main(int argc, char** argv) {
                  {"cloud-scale", &settings.clouds_march_scale, 0.25, 1.0},
                  {"terrain-lod-pixels", &settings.terrain_lod_pixels, 1.0, 16.0},
                  {"stress-min-pixels", &settings.stress_min_pixels, 0.0, 50.0},
+                 {"stress-shadow-strength", &settings.stress_shadow_strength, 0.0, 1.0},
                  {"terrain-mesh-pixels", &settings.terrain_mesh_pixels, 0.25, 8.0}}};
+            struct Switch {
+                std::string_view name;
+                bool* value;
+            };
+            const std::array<Switch, 3> switches{
+                {{"stress-shadows", &settings.stress_shadows},
+                 {"stress-shadow-trees", &settings.stress_shadow_trees},
+                 {"stress-shadow-freeze", &settings.stress_shadow_freeze}}};
             if (args.empty()) {
                 for (const Knob& k : knobs) {
                     out.push_back(std::format("{} {}", k.name, *k.value));
+                }
+                for (const Switch& s : switches) {
+                    out.push_back(std::format("{} {}", s.name, *s.value ? "on" : "off"));
                 }
                 out.push_back(std::format("msaa {}", settings.msaa));
                 out.push_back(std::format("terrain-mesh {}",
@@ -1369,6 +1424,14 @@ int main(int argc, char** argv) {
                 if (const auto mesh = render::parse_terrain_mesh(args[1])) {
                     settings.terrain_mesh = *mesh;
                     out.push_back(std::format("terrain-mesh {}", args[1]));
+                    return;
+                }
+            }
+            for (const Switch& s : switches) {
+                if (args.size() == 2 && args[0] == s.name &&
+                    (args[1] == "on" || args[1] == "off")) {
+                    *s.value = args[1] == "on";
+                    out.push_back(std::format("{} {}", s.name, args[1]));
                     return;
                 }
             }
@@ -1396,7 +1459,8 @@ int main(int argc, char** argv) {
             }
             out.emplace_back(
                 "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels|"
-                "stress-min-pixels|terrain-mesh-pixels VALUE, "
+                "stress-min-pixels|stress-shadow-strength|terrain-mesh-pixels VALUE, "
+                "render stress-shadows|stress-shadow-trees|stress-shadow-freeze on|off, "
                 "render terrain-mesh fixed|adaptive|fine, "
                 "render msaa 1|2|4|8, "
                 "render view final|depth|velocity|luminance|photos, render passes, "
@@ -2022,6 +2086,17 @@ int main(int argc, char** argv) {
                     game ? jet_now.player.sim_days : o.utc_days + sim::seconds(tick) / 86400.0,
                     jet_view, game != nullptr, scene);
                 scene.settings = settings;
+                // The sun maps are centred on the ground below the eyes, and their finest
+                // levels are off high above it.
+                scene.height_agl_m.reset();
+                if (stress_info && settings.stress_shadows && environment && !scene.views.empty()) {
+                    const sim::geo::Geodetic eye = sim::geo::to_geodetic(scene.views[0].eye);
+                    const std::optional<double> ground = environment->surface().height(
+                        sim::to_degrees(eye.latitude), sim::to_degrees(eye.longitude), 31, 16.0);
+                    if (ground) {
+                        scene.height_agl_m = std::max(eye.height.si() - *ground, 0.0);
+                    }
+                }
                 scene.models.clear();
                 scene.cockpit_placeholder = !cockpit_model;
                 if (cockpit_model && scene.cockpit) {

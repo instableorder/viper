@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace viper::render {
 
@@ -43,6 +44,7 @@ StressPass::StressPass(RenderContext& ctx) : ctx_(ctx) {}
 
 StressPass::~StressPass() {
     Gpu& g = ctx_.gpu();
+    sun_maps_.reset();
     pipes_.destroy_all(g);
     const VkDevice d = ctx_.device();
     destroy_pipeline(d, cull_pipe_);
@@ -202,12 +204,18 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
         gi.mesh = s.mesh;
         gi.material = s.material;
         gi.instanced = table[static_cast<std::size_t>(s.mesh)].slot >= 0 ? 1 : 0;
+        gi.height = s.height;
+        const double z = static_cast<double>(s.sphere.centre.z);
+        const double r = static_cast<double>(s.sphere.radius);
+        caster_z_min_ = k == 0 ? z - r : std::min(caster_z_min_, z - r);
+        caster_z_max_ = k == 0 ? z + r : std::max(caster_z_max_, z + r);
         std::memcpy(base + n_at + k * sizeof(gi), &gi, sizeof(gi));
     }
     std::memcpy(base + m_at, table.data(), mesh_bytes);
     // The commands: the instanced meshes' draws, fixed but for the instance count
     // the cull writes; the unique ones are written by the cull each frame.
     std::memset(base + c_at, 0, cmd_bytes);
+    instanced_commands_.resize(instanced_slots_);
     for (std::size_t m = 0; m < meshes.size(); ++m) {
         if (table[m].slot >= 0) {
             VkDrawIndexedIndirectCommand c{};
@@ -216,6 +224,7 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
             c.vertexOffset = table[m].vertex_offset;
             std::memcpy(base + c_at + static_cast<VkDeviceSize>(table[m].slot) * kCommandBytes, &c,
                         sizeof(c));
+            instanced_commands_[static_cast<std::size_t>(table[m].slot)] = c;
         }
     }
     for (std::size_t k = 0; k < materials.size(); ++k) {
@@ -327,7 +336,9 @@ bool StressPass::create_pipelines(const TargetFormat& format) {
     p.bindings = {{0, sizeof(stress::Vertex), VK_VERTEX_INPUT_RATE_VERTEX}};
     p.attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12}};
     pipes.draw = create_graphics_pipeline(ctx_.gpu(), p);
-    const bool ok = pipes.draw != VK_NULL_HANDLE;
+    p.fragment = "stress.frag+SUN_SHADOWS";
+    pipes.draw_shadowed = create_graphics_pipeline(ctx_.gpu(), p);
+    const bool ok = pipes.draw != VK_NULL_HANDLE && pipes.draw_shadowed != VK_NULL_HANDLE;
     pipes_.add(format, pipes);
     return ok;
 }
@@ -374,7 +385,10 @@ void StressPass::extract(const Scene& scene, std::span<const CullView> cull, std
         return;
     }
     slot %= kFramesInFlight;
+    sun_active_ = false;
+    sun_redraw_ = false;
     read_back(slot);  // this slot's last frame is done: its fence was waited for
+    read_back_shadows(slot);
     // One cull for the main view: its eyes are the first cameras (the VR view's two,
     // or the flat screen's one); the extra views' cameras follow and are not culled for.
     const std::size_t eyes = std::min({scene.views.size(), cull.size(), stress::kMaxEyes});
@@ -408,6 +422,138 @@ void StressPass::extract(const Scene& scene, std::span<const CullView> cull, std
     }
     slot_ = slot;
     active_ = true;
+    extract_shadows(scene, cull, eyes);
+}
+
+void StressPass::read_back_shadows(std::uint32_t slot) {
+    StressSunMaps::Counts c;
+    if (!sun_maps_ || !sun_maps_->read_back(slot, c)) {
+        return;
+    }
+    stats_.shadows.buildings = c.buildings;
+    stats_.shadows.trees_drawn = c.trees;
+    const std::optional<StressSunMaps::Counts> expected =
+        std::exchange(expected_casters_[slot], std::nullopt);
+    if (!expected) {
+        return;
+    }
+    // As for the scene's cull, rounding may flip a few.
+    const auto differs = [](std::uint32_t got, std::uint32_t want) {
+        return (got > want ? got - want : want - got) > std::max(2U, want / 500U);
+    };
+    bool mismatch = false;
+    for (std::size_t i = 0; i < c.buildings.size(); ++i) {
+        mismatch = mismatch || differs(c.buildings[i], expected->buildings[i]) ||
+                   differs(c.trees[i], expected->trees[i]);
+    }
+    if (mismatch && ++stats_.mismatched_frames <= 3) {
+        VIPER_LOG_ERROR("render", "sun maps: the GPU's casters differ from the CPU reference's");
+    }
+}
+
+void StressPass::extract_shadows(const Scene& scene, std::span<const CullView> cull,
+                                 std::size_t eyes) {
+    const RenderSettings& rs = scene.settings;
+    StressShadowStats& st = stats_.shadows;
+    st.enabled = false;
+    if (!rs.stress_shadows || sun_failed_) {
+        frozen_.reset();
+        return;
+    }
+    if (!sun_maps_) {
+        auto maps = std::make_unique<StressSunMaps>(ctx_);
+        const StressGeometry geometry{.vertices = &vertices_,
+                                      .indices = &indices_,
+                                      .instances = &instances_,
+                                      .meshes = &meshes_,
+                                      .materials = &materials_,
+                                      .unique_total = unique_total_,
+                                      .instanced_total = instanced_total_,
+                                      .cull_groups = cull_groups_,
+                                      .instanced_commands = instanced_commands_,
+                                      .instanced_list_base = instanced_list_base_,
+                                      .set_layout = set_layout_,
+                                      .layout = layout_,
+                                      .count_draw = count_draw_};
+        if (!maps->create(geometry, rs.stress_shadow_size, rs.stress_shadow_levels)) {
+            VIPER_LOG_ERROR("render", "sun shadows: cannot make the maps (left off)");
+            sun_failed_ = true;
+            return;
+        }
+        sun_maps_ = std::move(maps);
+    }
+    sim::Vec3 middle{};
+    for (std::size_t i = 0; i < eyes; ++i) {
+        middle = middle + cull[i].eye;
+    }
+    middle = middle * (1.0 / static_cast<double>(eyes));
+    const Mat3d from_ecef = frame_.to_ecef.transposed();
+
+    // A frozen map stays until freezing ends or what casts changes.
+    if (!rs.stress_shadow_freeze || rs.stress_shadow_trees != sun_trees_) {
+        frozen_.reset();
+    }
+    sun_trees_ = rs.stress_shadow_trees;
+    if (frozen_) {
+        sun_ = *frozen_;
+    } else {
+        stress::SunMapsInput in;
+        in.sun = from_ecef * sim::normalized(scene.sun_dir);
+        in.eye = from_ecef * (middle - frame_.origin_ecef);
+        in.height_agl = scene.height_agl_m.value_or(in.eye.z);
+        in.z_min = caster_z_min_ - 1.0;
+        in.z_max = caster_z_max_ + 1.0;
+        in.size = sun_maps_->size();
+        in.levels = static_cast<int>(sun_maps_->levels());
+        sun_ = stress::make_sun_maps(in);
+        sun_redraw_ = sun_.active();
+        if (rs.stress_shadow_freeze && settled_ && sun_redraw_) {
+            frozen_ = sun_;
+            VIPER_LOG_INFO("render",
+                           "sun shadows frozen: sun {:.1f} degrees up, levels {} to {}, eye "
+                           "{:.0f} m above ground",
+                           sun_.elevation_deg, sun_.first, sun_.count - 1, in.height_agl);
+        }
+    }
+    sun_active_ = sun_.active();
+
+    st.enabled = true;
+    st.trees = rs.stress_shadow_trees;
+    st.freeze = rs.stress_shadow_freeze;
+    st.size = sun_maps_->size();
+    st.levels = sun_maps_->levels();
+    st.strength = rs.stress_shadow_strength;
+    st.sun_elevation_deg = sun_.elevation_deg;
+    st.d32 = sun_maps_->d32();
+    if (!sun_active_) {
+        st.buildings = {};
+        st.trees_drawn = {};
+        return;
+    }
+    // The casters of levels that are now off are gone from the counts.
+    for (int i = 0; i < sun_.first; ++i) {
+        st.buildings[static_cast<std::size_t>(i)] = 0;
+        st.trees_drawn[static_cast<std::size_t>(i)] = 0;
+    }
+    sun_maps_->set_receiver(
+        slot_, stress::make_sun_receiver(sun_, frame_, cull[0].eye,
+                                         static_cast<float>(rs.stress_shadow_strength)));
+
+    expected_casters_[slot_].reset();
+    if (verify_ && sun_redraw_) {
+        StressSunMaps::Counts want;
+        for (int level = sun_.first; level < sun_.count; ++level) {
+            const stress::CasterParams p = stress::make_caster_params(sun_, level, sun_trees_);
+            const auto l = static_cast<std::size_t>(level);
+            for (const stress::Instance& i : ref_instances_) {
+                const stress::MeshMode mode = ref_modes_[static_cast<std::size_t>(i.mesh)];
+                if (stress::casts(p, mode, i.sphere, i.height)) {
+                    ++(mode == stress::MeshMode::Unique ? want.buildings : want.trees)[l];
+                }
+            }
+        }
+        expected_casters_[slot_] = want;
+    }
 }
 
 void StressPass::prepare(PrepareContext& ctx) {
@@ -461,11 +607,17 @@ void StressPass::prepare(PrepareContext& ctx) {
     // for read_back(), the same way the exposure readback does.
     ctx.graph.add_pass("stress readback out", {}, {{&readback_[slot], BufferUse::HostRead}}, {});
     readback_pending_[slot] = true;
+    if (sun_redraw_) {
+        sun_maps_->add_passes(ctx, sun_, sun_trees_);
+    }
 }
 
-void StressPass::scene_uses(std::vector<ImageUse>& /*images*/, std::vector<BufferAccess>& buffers) {
+void StressPass::scene_uses(std::vector<ImageUse>& images, std::vector<BufferAccess>& buffers) {
     if (!active_) {
         return;
+    }
+    if (sun_active_) {
+        images.push_back({&sun_maps_->image(), Use::SampledGraphics});
     }
     buffers.push_back({&vertices_, BufferUse::Vertex});
     buffers.push_back({&indices_, BufferUse::Index});
@@ -483,7 +635,8 @@ void StressPass::draw_scene(PassContext& pass, const ViewContext& view) const {
         return;
     }
     const VkCommandBuffer cmd = pass.cmd;
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p->draw);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                      view.sun_shadows ? p->draw_shadowed : p->draw);
     const VkDescriptorSet sets[] = {view.frame_set, sets_[slot_]};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
     const VkDeviceSize zero = 0;

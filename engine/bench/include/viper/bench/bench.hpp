@@ -173,8 +173,13 @@ public:
     [[nodiscard]] std::uint32_t frames() const noexcept { return frames_; }
     [[nodiscard]] std::uint32_t late() const noexcept { return late_; }
     [[nodiscard]] std::uint32_t missed_periods() const noexcept { return missed_; }
+    // The mean step of the display time, 0 before the second frame. A runtime that
+    // halves the frame rate doubles its period with it: no frame is late then, but
+    // this shows it.
+    [[nodiscard]] double mean_interval_ms() const noexcept;
 
 private:
+    std::int64_t first_ = 0;
     std::optional<std::int64_t> previous_;
     std::uint32_t frames_ = 0;
     std::uint32_t late_ = 0;
@@ -191,7 +196,8 @@ inline constexpr std::size_t kVrStages = 7;
 // frames later: the report covers the three frames up to the late one.
 //
 // It also reports when the runtime starts handing out frames earlier or later
-// before their display, for good: SteamVR does so after some late frames.
+// before their display, for good: SteamVR does so after some late frames; and when
+// it changes its frame period: SteamVR doubles it for an app that is too slow.
 class LateFrameLog {
 public:
     explicit LateFrameLog(std::uint32_t gpu_delay) : gpu_delay_(gpu_delay) {}
@@ -219,6 +225,7 @@ private:
     [[nodiscard]] std::string stages(std::uint64_t last) const;  // three frames up to `last`
     [[nodiscard]] std::optional<std::string> follow_lead(double ahead_ms);
     std::uint32_t gpu_delay_;
+    std::int64_t period_ns_ = 0;
     std::array<Entry, kKept> entries_{};
     Entry current_{};
     std::uint64_t last_mark_ns_ = 0;
@@ -240,6 +247,7 @@ struct VrInfo {
     std::uint32_t frames = 0;
     std::uint32_t late_frames = 0;
     std::uint32_t missed_periods = 0;
+    double frame_interval_ms = 0.0;  // LateFrames::mean_interval_ms
 };
 
 struct TerrainCounts {
@@ -249,6 +257,20 @@ struct TerrainCounts {
     double lod_pixels = 0.0;  // the density knob (viper --terrain-lod-pixels)
     double range_cells =
         0.0;  // effective mesh cells drawn (kMinCells clamp makes the knob saturate)
+};
+
+// The stress scene's sun shadows (--stress-shadows): the switches the cost depends on, the
+// sun they were drawn for and the casters drawn into each level of the maps.
+struct ShadowInfo {
+    bool trees = false;
+    bool freeze = false;
+    std::uint32_t size = 0;
+    std::uint32_t levels = 0;
+    double strength = 0.0;
+    double sun_elevation_deg = 0.0;
+    std::string format;                           // "D16" or "D32"
+    std::vector<std::uint32_t> building_casters;  // per level
+    std::vector<std::uint32_t> tree_casters;
 };
 
 // The stress scene of a run (viper --stress): what was loaded and what the cull
@@ -264,6 +286,7 @@ struct StressInfo {
     std::uint32_t unique_visible = 0;  // kept by the cull at the end of the run
     std::uint32_t instanced_visible = 0;
     bool indirect_count = false;
+    std::optional<ShadowInfo> shadows;  // only with sun shadows on
 };
 
 // The cloud layer of a run (viper --clouds): the knobs the cost depends on, so a row of the

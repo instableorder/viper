@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <vector>
 
 namespace viper::app {
 
@@ -82,6 +83,21 @@ bool BenchRun::write(const render::Renderer& renderer, std::uint32_t validation_
             info_.stress->tree_distance_m = st->tree_distance_m;
             info_.stress->min_pixels = st->min_pixels;
             info_.stress->indirect_count = st->indirect_count;
+            if (const render::StressShadowStats& sh = st->shadows; sh.enabled) {
+                const auto per_level = [&sh](const auto& counts) {
+                    return std::vector<std::uint32_t>(counts.begin(), counts.begin() + sh.levels);
+                };
+                info_.stress->shadows =
+                    bench::ShadowInfo{.trees = sh.trees,
+                                      .freeze = sh.freeze,
+                                      .size = sh.size,
+                                      .levels = sh.levels,
+                                      .strength = sh.strength,
+                                      .sun_elevation_deg = sh.sun_elevation_deg,
+                                      .format = sh.d32 ? "D32" : "D16",
+                                      .building_casters = per_level(sh.buildings),
+                                      .tree_casters = per_level(sh.trees_drawn)};
+            }
         }
     }
     info_.validation_warnings = validation_warnings;
@@ -95,6 +111,7 @@ bool BenchRun::write(const render::Renderer& renderer, std::uint32_t validation_
         info_.vr->frames = late_.frames();
         info_.vr->late_frames = late_.late();
         info_.vr->missed_periods = late_.missed_periods();
+        info_.vr->frame_interval_ms = late_.mean_interval_ms();
     }
     const std::string row = bench::format_row(info_, samples_);
     std::ofstream file(out_, std::ios::app);

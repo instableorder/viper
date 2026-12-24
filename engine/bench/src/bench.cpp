@@ -230,8 +230,17 @@ std::string format_frame(std::uint64_t frame, const FrameRecord& record) {
     return r;
 }
 
+double LateFrames::mean_interval_ms() const noexcept {
+    return frames_ < 2
+               ? 0.0
+               : static_cast<double>(previous_.value_or(first_) - first_) * 1e-6 / (frames_ - 1);
+}
+
 void LateFrames::on_frame(std::int64_t display_time_ns, std::int64_t period_ns) {
     ++frames_;
+    if (!previous_) {
+        first_ = display_time_ns;
+    }
     if (previous_ && period_ns > 0) {
         const std::int64_t gap = display_time_ns - *previous_;
         if (gap * 2 > period_ns * 3) {
@@ -308,6 +317,16 @@ std::vector<std::string> LateFrameLog::finish(std::int64_t display_ns, std::int6
                                       *reported_, late_.late(), stages(*reported_)));
         reported_.reset();
     }
+    if (period_ns > 0 && period_ns != period_ns_) {
+        // Predictions wobble a little; a changed frame rate is a large step.
+        if (period_ns_ > 0 && std::abs(period_ns - period_ns_) > period_ns_ / 4) {
+            reports.push_back(std::format(
+                "the runtime's frame period is now {:.1f} ms, was {:.1f}; gpu {:.1f} ms",
+                static_cast<double>(period_ns) * 1e-6, static_cast<double>(period_ns_) * 1e-6,
+                gpu_ms));
+        }
+        period_ns_ = period_ns;
+    }
     if (auto lead = follow_lead(current_.ahead_ms)) {
         reports.push_back(std::move(*lead));
     }
@@ -357,6 +376,25 @@ std::string stat_object(std::span<const double> values, bool with_min = false) {
         s += ",\"min_ms\":" + num(minimum(values));
     }
     return s + "}";
+}
+
+std::string counts(std::span<const std::uint32_t> values) {
+    std::string s = "[";
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        s += std::format("{}{}", i == 0 ? "" : ",", values[i]);
+    }
+    return s + "]";
+}
+
+// The stress object's "shadows" member.
+std::string shadow_object(const ShadowInfo& sh) {
+    return std::format(",\"shadows\":{{\"trees\":{},\"freeze\":{},\"size\":{},\"levels\":{}",
+                       sh.trees, sh.freeze, sh.size, sh.levels) +
+           ",\"strength\":" + num(sh.strength) +
+           ",\"sun_elevation_deg\":" + num(sh.sun_elevation_deg) +
+           ",\"format\":" + json_string(sh.format) +
+           ",\"building_casters\":" + counts(sh.building_casters) +
+           ",\"tree_casters\":" + counts(sh.tree_casters) + "}";
 }
 
 }  // namespace
@@ -426,9 +464,13 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
                          st.ribbon_chunks, st.trees) +
              ",\"tree_distance_m\":" + num(st.tree_distance_m) +
              ",\"min_pixels\":" + num(st.min_pixels) +
-             std::format(",\"unique_visible\":{},\"instanced_visible\":{},\"indirect_count\":{}}}",
+             std::format(",\"unique_visible\":{},\"instanced_visible\":{},\"indirect_count\":{}",
                          st.unique_visible, st.instanced_visible,
                          st.indirect_count ? "true" : "false");
+        if (st.shadows) {
+            r += shadow_object(*st.shadows);
+        }
+        r += '}';
     }
     if (info.clouds) {
         r += ",\"clouds\":{\"quality\":" + json_string(info.clouds->quality) +
@@ -446,8 +488,9 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
         r += ",\"vr\":{\"target_hz\":" + num(info.vr->target_hz) +
              ",\"eye_mask\":" + (info.vr->eye_mask ? "true" : "false") +
              ",\"runtime_period_ms\":" + num(info.vr->runtime_period_ms) +
-             std::format(",\"frames\":{},\"late_frames\":{},\"missed_periods\":{}}}",
-                         info.vr->frames, info.vr->late_frames, info.vr->missed_periods);
+             std::format(",\"frames\":{},\"late_frames\":{},\"missed_periods\":{}", info.vr->frames,
+                         info.vr->late_frames, info.vr->missed_periods) +
+             ",\"frame_interval_ms\":" + num(info.vr->frame_interval_ms) + "}";
     }
     r += '}';
     return r;

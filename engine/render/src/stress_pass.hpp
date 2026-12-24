@@ -13,6 +13,7 @@
 //   stress clear, stress cull   (compute, stress_cull.comp): the commands and
 //              visible lists for this frame, compacted on the GPU;
 //   stress readback   the counts, for the overlay and the bench;
+//   shadow ...  with sun shadows on, the sun maps (stress_sun_maps.hpp);
 //   draw_scene each view that selects it: unique meshes (buildings, ribbons) with
 //              vkCmdDrawIndexedIndirectCount, one draw per kept instance;
 //              instanced meshes (trees) with one vkCmdDrawIndexedIndirect each.
@@ -26,12 +27,15 @@
 
 #include "context.hpp"
 #include "feature.hpp"
+#include "stress_sun_maps.hpp"
 
 #include <viper/render/stress_content.hpp>
 #include <viper/render/stress_cull.hpp>
 
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -49,6 +53,13 @@ public:
     [[nodiscard]] bool load(const stress::StressContent& content, bool verify);
     [[nodiscard]] const StressStats& stats() const noexcept { return stats_; }
 
+    // The terrain has finished loading: a frozen sun map may be taken now.
+    void set_settled(bool settled) noexcept { settled_ = settled; }
+    // This frame's main view receives sun shadows (after extract()).
+    [[nodiscard]] bool sun_shadows_active() const noexcept { return sun_active_; }
+    // Null until shadows were first switched on.
+    [[nodiscard]] const StressSunMaps* sun_maps() const noexcept { return sun_maps_.get(); }
+
     [[nodiscard]] std::string_view name() const override { return "stress"; }
     [[nodiscard]] FeatureMask bit() const override { return features::kStress; }
     [[nodiscard]] bool create_pipelines(const TargetFormat& format) override;
@@ -61,7 +72,11 @@ public:
 private:
     struct Pipes {
         VkPipeline draw = VK_NULL_HANDLE;
-        void destroy(Gpu& gpu) { gpu.destroy_later(draw); }
+        VkPipeline draw_shadowed = VK_NULL_HANDLE;
+        void destroy(Gpu& gpu) {
+            gpu.destroy_later(draw);
+            gpu.destroy_later(draw_shadowed);
+        }
     };
     struct Expected {  // what the CPU cull kept for a frame, by slot
         std::uint32_t unique = 0;
@@ -70,6 +85,8 @@ private:
     };
 
     void read_back(std::uint32_t slot);
+    void extract_shadows(const Scene& scene, std::span<const CullView> cull, std::size_t eyes);
+    void read_back_shadows(std::uint32_t slot);
 
     RenderContext& ctx_;
     bool loaded_ = false;
@@ -100,6 +117,21 @@ private:
     std::vector<stress::MeshMode> ref_modes_;
     stress::CullParams last_params_;
     StressStats stats_;
+
+    // Sun shadows.
+    std::unique_ptr<StressSunMaps> sun_maps_;
+    bool sun_failed_ = false;  // the maps could not be made: not tried again
+    bool sun_active_ = false;
+    bool sun_redraw_ = false;
+    bool sun_trees_ = false;
+    bool settled_ = false;
+    std::optional<stress::SunMaps> frozen_;
+    stress::SunMaps sun_;  // the maps' levels as drawn
+    std::vector<VkDrawIndexedIndirectCommand> instanced_commands_;
+    double caster_z_min_ = 0.0;
+    double caster_z_max_ = 0.0;
+    // For verify mode: the casters the CPU counts, by slot.
+    std::array<std::optional<StressSunMaps::Counts>, kFramesInFlight> expected_casters_{};
 };
 
 }  // namespace viper::render

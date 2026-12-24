@@ -478,8 +478,9 @@ void memory_barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src_stage, VkAcce
 
 VkPipeline create_graphics_pipeline(Gpu& gpu, const GraphicsPipelineDesc& d) {
     const VkShaderModule vs = gpu.shader_module(d.vertex);
-    const VkShaderModule fs = gpu.shader_module(d.fragment);
-    if (vs == VK_NULL_HANDLE || fs == VK_NULL_HANDLE) {
+    const bool shaded = !d.fragment.empty();
+    const VkShaderModule fs = shaded ? gpu.shader_module(d.fragment) : VK_NULL_HANDLE;
+    if (vs == VK_NULL_HANDLE || (shaded && fs == VK_NULL_HANDLE)) {
         return VK_NULL_HANDLE;
     }
     VkPipelineShaderStageCreateInfo stages[2]{};
@@ -582,7 +583,7 @@ VkPipeline create_graphics_pipeline(Gpu& gpu, const GraphicsPipelineDesc& d) {
     VkGraphicsPipelineCreateInfo ci{};
     ci.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
     ci.pNext = &rci;
-    ci.stageCount = 2;
+    ci.stageCount = shaded ? 2 : 1;
     ci.pStages = stages;
     ci.pVertexInputState = &vin;
     ci.pInputAssemblyState = &ia;

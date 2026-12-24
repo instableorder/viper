@@ -10,6 +10,9 @@
 #include "terrain.glsl"
 #include "terrain_detail.glsl"
 #include "terrain_markings.glsl"
+#ifdef SUN_SHADOWS
+#include "sun_visibility.glsl"
+#endif
 
 layout(location = 0) in vec3 in_rel;
 layout(location = 1) in vec2 in_uv;
@@ -146,6 +149,14 @@ void main() {
                               texture(terrain_horizon, vec3(uv, float(layer))).r;
     float sun_elev = asin(clamp(dot(up, sun), -1.0, 1.0));
     float vis = clamp(0.5 + (sun_elev - horizon_angle) / (2.0 * k_penumbra), 0.0, 1.0);
+#ifdef SUN_SHADOWS
+    // The objects' shadows. The smaller of the two, not the product: two soft
+    // edges that overlap must not darken twice. The photos have their own
+    // shadows, so ours are only partly applied.
+    if (vis > 0.0) {
+        vis = min(vis, mix(1.0, sun_visibility(in_rel, drx, dry, n), sun_shadow.info.w));
+    }
+#endif
     // Light the shadowed ground bounces back from the sunlit ground around.
     const float k_bounce = 0.12;
     float sun_flat = max(dot(pu, sun), 0.0);

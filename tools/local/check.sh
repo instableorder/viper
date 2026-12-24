@@ -30,7 +30,13 @@
 #            merges the rows into tests/bench/README.md. Needs the nevada bake (--theatre, default
 #            ~/.cache/viper/out/nevada here) and the scene tools/stress/extract_osm.py made
 #            (~/.cache/viper/stress/vegas.vscene, or VIPER_CHECK_STRESS_SCENE); skips if absent
-#   all      build test lint models gpu (not vr, bench, bench-stress, bake: they need you or a quiet machine)
+#   bench-shadows  the sun shadows of the stress scene: every camera of vegas.cameras and
+#            shadows.cameras with shadows off, frozen and live, at the default time and with the
+#            sun about 10 degrees up, and a validation run; merges the rows into
+#            tests/bench/README.md. Needs what bench-stress needs; more viper flags for the
+#            shadowed runs in VIPER_CHECK_SHADOW_ARGS (e.g. --stress-shadow-trees)
+#   bench-shadows-vr  the same off, frozen and live in the headset, 500 ft over the Strip
+#   all      build test lint models gpu (not vr, the bench steps, bake: they need you or a quiet machine)
 #
 # Options:
 #   --preset NAME   CMake preset (default linux-clang)
@@ -82,7 +88,7 @@ expanded=()
 for s in "${steps[@]}"; do
     case "$s" in
         all) expanded+=(build test lint models gpu) ;;
-        build | test | lint | models | gpu | vr | bench | bench-vr | stress | bench-stress | bake) expanded+=("$s") ;;
+        build | test | lint | models | gpu | vr | bench | bench-vr | stress | bench-stress | bench-shadows | bench-shadows-vr | bake) expanded+=("$s") ;;
         *) echo "unknown step $s (see --help)" >&2; exit 2 ;;
     esac
 done
@@ -105,6 +111,8 @@ record() { results+=("$1|$2|$3|$4"); }
 run_step() {
     local name="$1" fn="$2" start rc note=""
     bench_spoiled=0  # set when another program used the GPU during a bench step
+    headset_step=0
+    [[ "$name" == bench*-vr ]] && headset_step=1
     start=$(date +%s)
     echo "== $name"
     "$fn" > >(tee "$out/$name.log") 2>&1
@@ -240,11 +248,13 @@ step_vr() {
 }
 
 # gpu_sharers: programs other than viper that compute on the GPU and hold at
-# least 1 GB of its memory (a local language model, say), one per line.
+# least 1 GB of its memory (a local language model, say), one per line. SteamVR is
+# part of a headset step, and in the way of any other.
 gpu_sharers() {
     have nvidia-smi || return 0
     nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader,nounits 2> /dev/null |
-        awk -F', *' '$NF + 0 >= 1000 && $2 !~ /viper$/ {print "  " $2 " (pid " $1 ", " $NF " MB)"}'
+        awk -F', *' -v vr="$headset_step" \
+            '$NF + 0 >= 1000 && $2 !~ /viper$/ && !(vr && $2 ~ /\/SteamVR\//) {print "  " $2 " (pid " $1 ", " $NF " MB)"}'
 }
 
 # gpu_is_ours WHEN: fails when another program shares the GPU, unless
@@ -371,17 +381,24 @@ step_stress() {
     grep -o '"stress":{[^}]*}' "$rows"
 }
 
-step_bench-stress() {
-    local scene="${VIPER_CHECK_STRESS_SCENE:-vegas}" rc=0 rows="$out/bench-stress-rows.jsonl"
+# stress_prepare: sets scene to the stress scene's id and theatre to the one that holds
+# it; returns 77 (skip) without the scene file.
+stress_prepare() {
+    scene="${VIPER_CHECK_STRESS_SCENE:-vegas}"
     local file="${XDG_CACHE_HOME:-$HOME/.cache}/viper/stress/$scene.vscene"
     # The default theatre (a few km around the runways) has no Las Vegas.
     [ "$theatre" = "$root/data/terrain/nellis-test" ] &&
         theatre="${XDG_CACHE_HOME:-$HOME/.cache}/viper/out/nevada"
     [ -f "$file" ] || { skip "no stress scene at $file (tools/stress/README.md)"; return; }
+    echo "scene: $scene, $(sha256sum "$file" | cut -c1-16) (sha256 of the file; the rows carry its own hash)"
+}
+
+step_bench-stress() {
+    local scene rc=0 rows="$out/bench-stress-rows.jsonl"
+    stress_prepare || return
     VIPER_CHECK_BENCH_CAMERAS="${VIPER_CHECK_BENCH_CAMERAS:-$root/tests/bench/vegas.cameras}"
     bench_prepare || return
     : > "$rows"
-    echo "scene: $scene, $(sha256sum "$file" | cut -c1-16) (sha256 of the file; the rows carry its own hash)"
     local frames="${VIPER_CHECK_BENCH_FRAMES:-600}"
     # The baseline first: the same cameras with the stress scene off, so the rows compare line by line.
     bench_cameras_run bench-baseline "$frames" "$rows" || rc=1
@@ -391,6 +408,54 @@ step_bench-stress() {
     bench_merge "$rows" || rc=1
     echo "rows: $rows; table: tests/bench/README.md (commit the change first, then the table)"
     echo "Screenshots of OpenStreetMap-derived buildings go with the line: (c) OpenStreetMap contributors"
+    return $rc
+}
+
+step_bench-shadows() {
+    local scene rc=0 rows="$out/bench-shadow-rows.jsonl" file time utc_args=() extra=()
+    stress_prepare || return
+    read -r -a extra <<< "${VIPER_CHECK_SHADOW_ARGS:-}"
+    local frames="${VIPER_CHECK_BENCH_FRAMES:-600}"
+    : > "$rows"
+    for file in vegas shadows; do
+        VIPER_CHECK_BENCH_CAMERAS="$root/tests/bench/$file.cameras" bench_prepare || return
+        # "" is the default date and time; 14:42 UTC has the sun about 10 degrees up.
+        for time in "" 2026-10-15T14:42; do
+            utc_args=()
+            [ -n "$time" ] && utc_args=(--utc "$time")
+            local label="shadows-$file${time:+-low}"
+            bench_cameras_run "$label-off" "$frames" "$rows" --stress "$scene" "${utc_args[@]}" || rc=1
+            bench_cameras_run "$label-frozen" "$frames" "$rows" --stress "$scene" "${utc_args[@]}" \
+                --stress-shadows --stress-shadow-freeze "${extra[@]}" || rc=1
+            bench_cameras_run "$label-live" "$frames" "$rows" --stress "$scene" "${utc_args[@]}" \
+                --stress-shadows "${extra[@]}" || rc=1
+        done
+        bench_cameras_run "shadows-$file-validation" 120 "$rows" --validation --stress "$scene" \
+            --stress-shadows --stress-shadow-trees || rc=1
+    done
+    bench_merge "$rows" || rc=1
+    echo "rows: $rows; table: tests/bench/README.md (commit the change first, then the table)"
+    echo "Screenshots of OpenStreetMap-derived buildings go with the line: (c) OpenStreetMap contributors"
+    return $rc
+}
+
+step_bench-shadows-vr() {
+    local scene rc=0 rows="$out/bench-shadow-vr-rows.jsonl" frames="${VIPER_CHECK_BENCH_FRAMES:-600}"
+    stress_prepare || return
+    VIPER_CHECK_BENCH_CAMERAS="$root/tests/bench/shadows.cameras" bench_prepare || return
+    bench_names=(strip-500)
+    : > "$rows"
+    confirm "SteamVR running at 75 Hz, headset on and awake?" || { skip "not confirmed"; return; }
+    bench_cameras_run shadows-vr-off "$frames" "$rows" --vr --bench-hz 75 --stress "$scene" || rc=1
+    bench_cameras_run shadows-vr-frozen "$frames" "$rows" --vr --bench-hz 75 --stress "$scene" \
+        --stress-shadows --stress-shadow-freeze || rc=1
+    bench_cameras_run shadows-vr-live "$frames" "$rows" --vr --bench-hz 75 --stress "$scene" \
+        --stress-shadows || rc=1
+    if grep -q "flat screen only" "$out"/shadows-vr-*.log 2> /dev/null; then
+        echo "fell back to the flat screen: no OpenXR runtime or headset"
+        return 1
+    fi
+    bench_merge "$rows" || rc=1
     return $rc
 }
 

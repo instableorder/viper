@@ -58,9 +58,11 @@ private:
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     struct Pipes {
         VkPipeline nodes = VK_NULL_HANDLE;
+        VkPipeline nodes_shadowed = VK_NULL_HANDLE;  // receiving the sun maps
         VkPipeline backdrop = VK_NULL_HANDLE;
         void destroy(Gpu& gpu) {
             gpu.destroy_later(nodes);
+            gpu.destroy_later(nodes_shadowed);
             gpu.destroy_later(backdrop);
         }
     };

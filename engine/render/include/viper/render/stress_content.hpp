@@ -78,6 +78,9 @@ struct Instance {
     // 1: near the size limit its part above z = 0 flattens into the ground. A whole word, so
     // the struct has no padding and identical content compares byte for byte.
     std::int32_t sinks = 0;
+    // A building's height above the ground, m, for its sun shadow; 0: casts
+    // none (ribbons lie flat; trees are limited by the map's level instead).
+    float height = 0.0F;
     Sphere sphere;  // bounding sphere in the scene frame, from the mesh, scale and yaw
 };
 
@@ -109,7 +112,7 @@ public:
     std::int32_t add_material(float3 albedo);
     // `mesh` must be a mesh added before. The sphere is worked out here.
     void add_instance(std::int32_t mesh, std::int32_t material, float3 position, float scale,
-                      float yaw, float size, std::int32_t sinks = 0);
+                      float yaw, float size, std::int32_t sinks = 0, float height = 0.0F);
 
     [[nodiscard]] const SceneFrame& frame() const noexcept { return frame_; }
     [[nodiscard]] std::span<const Mesh> meshes() const noexcept { return meshes_; }

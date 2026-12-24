@@ -260,7 +260,7 @@ struct StressInstance {  // set 1 binding 0 (std430)
     int mesh;
     int material;
     int instanced;  // 1: the mesh is instanced (the cull's distance limit, before the mesh table)
-    int pad1;
+    float height;   // m above the ground, for the sun maps' smallest caster; 0: casts nothing
 };
 
 struct StressMesh {  // set 1 binding 1 (std430)
@@ -294,6 +294,35 @@ struct StressPush {
     int list_base;  // instanced draws: where this mesh's kept instances start in the visible list
     int pad1;
     int pad2;
+};
+
+// Sun shadows of the stress scene (src/stress_sun_maps.hpp, shaders/sun_visibility.glsl;
+// the CPU form is stress_shadow.hpp). The cull of a level's casters is stress_cull.comp
+// built with SUN_CASTERS: StressCull with the box's sides as eye 0's planes, limits.x the
+// smallest building height and limits.y 1 if trees cast.
+#define VIPER_SUN_LEVELS 6
+#define VIPER_SUN_USABLE_SHARE 0.4375  // of a level's width, from its centre
+#define VIPER_SUN_BLEND_SHARE 0.25     // of a level that mixes with the next
+#define VIPER_SUN_NORMAL_TEXELS 1.5    // bias along the normal's horizontal part
+
+struct SunMapPush {
+    vec4 box;       // xy the level's centre in the map plane, z 2 / width, w unused
+    vec4 sun;       // xy map shift per metre of height, z height of depth 0, w depth per metre
+    int instanced;  // as in StressPush
+    int list_base;
+    int pad1;
+    int pad2;
+};
+
+struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
+    vec4 row_x;     // map x per metre of ECEF position from the reference eye
+    vec4 row_y;
+    vec4 row_z;  // depth per metre, w the reference eye's depth
+    vec4 east;   // xyz the scene frame's east in ECEF, w the depth bias
+    vec4 north;  // xyz the same for north
+    vec4 info;   // x first level, y level count, z fade, w strength on the ground
+    VIPER_ARRAY(vec4, level, VIPER_SUN_LEVELS);  // xy reference eye from the centre in the
+                                                 // map, z texel (m), w width (m)
 };
 
 // The clouds passes (src/clouds_pass.hpp): what every eye shares. Each eye's
