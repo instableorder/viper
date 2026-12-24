@@ -241,6 +241,50 @@ void LateFrames::on_frame(std::int64_t display_time_ns, std::int64_t period_ns) 
     previous_ = display_time_ns;
 }
 
+void LateFrameLog::mark(VrStage stage, std::uint64_t now_ns) {
+    if (last_mark_ns_ != 0) {
+        current_.ms[static_cast<std::size_t>(stage)] +=
+            static_cast<double>(now_ns - last_mark_ns_) * 1e-6;
+    }
+    last_mark_ns_ = now_ns;
+    if (stage == VrStage::Wait) {
+        waited_ns_ = now_ns;
+    }
+}
+
+std::optional<std::string> LateFrameLog::finish(std::int64_t display_ns, std::int64_t period_ns,
+                                                double gpu_ms) {
+    current_.ahead_ms =
+        static_cast<double>(display_ns - static_cast<std::int64_t>(waited_ns_)) * 1e-6;
+    entries_[frame_ % kKept] = current_;
+    current_ = {};
+    if (frame_ >= gpu_delay_) {
+        entries_[(frame_ - gpu_delay_) % kKept].gpu_ms = gpu_ms;
+    }
+    const std::uint32_t before = late_.late();
+    late_.on_frame(display_ns, period_ns);
+    if (late_.late() != before && !reported_ && frame_ >= 2) {
+        reported_ = frame_;
+    }
+    std::optional<std::string> report;
+    if (reported_ && frame_ == *reported_ + gpu_delay_) {
+        std::string r = std::format("late frame {} ({} so far); ms, the late one last:", *reported_,
+                                    late_.late());
+        for (std::uint64_t f = *reported_ - 2; f <= *reported_; ++f) {
+            const Entry& e = entries_[f % kKept];
+            r += std::format(
+                " [other {:.1f} wait {:.1f} fence {:.1f} build {:.1f} images {:.1f} submit {:.1f} "
+                "hand-over {:.1f} | gpu {:.1f} | ahead {:.1f}]",
+                e.ms[0], e.ms[1], e.ms[2], e.ms[3], e.ms[4], e.ms[5], e.ms[6], e.gpu_ms,
+                e.ahead_ms);
+        }
+        report = std::move(r);
+        reported_.reset();
+    }
+    ++frame_;
+    return report;
+}
+
 std::string json_string(std::string_view text) {
     std::string out = "\"";
     for (const char c : text) {

@@ -345,6 +345,34 @@ VIPER_TEST(
     CHECK(row.back() == '}' && row.find('\n') == std::string::npos);
 }
 
+VIPER_TEST("bench: a late headset frame is reported with the stages and GPU times before it") {
+    LateFrameLog log{2};
+    constexpr std::int64_t kPeriod = 13'000'000;
+    std::uint64_t now = 1'000'000'000;
+    std::int64_t display = 1'030'000'000;
+    std::vector<std::string> reports;
+    for (int f = 0; f < 12; ++f) {
+        log.mark(VrStage::Other, now);
+        now += 5'000'000;
+        log.mark(VrStage::Wait, now);
+        now += f == 5 ? 14'000'000 : 1'000'000;  // frame 5 is held up while building
+        log.mark(VrStage::Build, now);
+        now += 7'000'000;
+        display += f == 6 ? 2 * kPeriod : kPeriod;  // so the runtime skips one at frame 6
+        // The GPU time arriving in frame f is of frame f - 2.
+        if (auto r = log.finish(display, kPeriod, static_cast<double>(f - 2))) {
+            CHECK(f == 8);
+            reports.push_back(*r);
+        }
+    }
+    CHECK(reports.size() == 1);
+    CHECK(log.late().late() == 1 && log.late().missed_periods() == 1);
+    CHECK(contains(reports[0], "late frame 6 (1 so far)"));
+    CHECK(contains(reports[0],
+                   "wait 5.0 fence 0.0 build 14.0 images 0.0 submit 0.0 hand-over 0.0 | gpu 5.0"));
+    CHECK(contains(reports[0], "| gpu 4.0 |") && contains(reports[0], "| gpu 6.0 |"));
+}
+
 VIPER_TEST("bench: a sweep runs linearly from the first sampled frame to the last") {
     const Camera from{"a", 36.0, -115.0, 3000, 90, 200};
     const Camera to{"b", 37.0, -116.0, 5000, 180, 400};

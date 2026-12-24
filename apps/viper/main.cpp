@@ -1574,6 +1574,10 @@ int main(int argc, char** argv) {
     };
 
     viper::app::FrameRecords frame_records;
+    viper::bench::LateFrameLog vr_late{render::kFramesInFlight};
+    const auto vr_mark = [&](viper::bench::VrStage stage) {
+        vr_late.mark(stage, platform::monotonic_ns());
+    };
     sim::LeadFilter display_lead;  // VR: how far ahead the headset shows a frame
     // VR bench runs freeze the head on the first frame's eyes: terrain
     // selection follows the head, so a live head keeps the wanted set
@@ -1813,7 +1817,9 @@ int main(int argc, char** argv) {
             if (xr_session->exit_requested()) {
                 quit = true;
             } else if (xr_session->running()) {
+                vr_mark(viper::bench::VrStage::Other);
                 xr_frame = xr_session->wait_frame();
+                vr_mark(viper::bench::VrStage::Wait);
             }
         }
         const bool vr_draw =
@@ -1827,6 +1833,7 @@ int main(int argc, char** argv) {
         // the display. The debug UI takes the lock again (console commands
         // and the binding screen touch the sim).
         if (renderer->begin_frame(xr_frame.has_value())) {
+            vr_mark(viper::bench::VrStage::Fence);
             lock.lock();
             const std::uint64_t now_ns = platform::monotonic_ns();
             sim::Published<flight::JetView> jet_now;
@@ -2138,15 +2145,24 @@ int main(int argc, char** argv) {
                 menu->render();
                 quit = quit || quit_from_menu;
             }
+            vr_mark(viper::bench::VrStage::Build);
             std::vector<render::EyeOutput> eyes;
             if (vr_draw && draw_scene) {
                 for (const viper::xr::EyeImage& e : xr_session->acquire()) {
                     eyes.push_back({e.image, e.view, e.format, e.extent});
                 }
             }
+            vr_mark(viper::bench::VrStage::Images);
             renderer->end_frame(draw_scene ? &scene : nullptr, {0.05F, 0.09F, 0.16F, 1.0F}, eyes);
+            vr_mark(viper::bench::VrStage::Submit);
             if (xr_frame) {
                 xr_session->end_frame(*xr_frame);  // the eyes' GPU work is submitted
+                vr_mark(viper::bench::VrStage::HandOver);
+                if (const auto report =
+                        vr_late.finish(static_cast<std::int64_t>(xr_frame->display_monotonic_ns),
+                                       xr_frame->period_ns, renderer->gpu_span_ms())) {
+                    VIPER_LOG_WARN("xr", "{}", *report);
+                }
             }
             if (bench || o.spike_ms > 0.0) {
                 const viper::bench::FrameRecord record = frame_records.next(*renderer);
@@ -2225,6 +2241,10 @@ int main(int argc, char** argv) {
                    "validation {} warnings / {} errors, final hash {:016x}",
                    frames, world.tick(), renderer->swapchain_rebuilds(),
                    renderer->pipeline_builds(), warnings, errors, world.state_hash());
+    if (xr_session) {
+        VIPER_LOG_INFO("xr", "{} of {} frames late, {} periods missed", vr_late.late().late(),
+                       vr_late.late().frames(), vr_late.late().missed_periods());
+    }
     binding_screen.reset();
     if (audio_device && audio_device->ok()) {
         const viper::audio::Mixer::Meter am = mixer->meter();

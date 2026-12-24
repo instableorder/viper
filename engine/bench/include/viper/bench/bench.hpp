@@ -179,6 +179,44 @@ private:
     std::uint32_t missed_ = 0;
 };
 
+// The stages of a headset frame on the main thread, in order.
+enum class VrStage : std::uint8_t { Other, Wait, Fence, Build, Images, Submit, HandOver };
+inline constexpr std::size_t kVrStages = 7;
+
+// Where the time went around a late frame. Each stage runs from the mark before
+// it to its own. A late frame is noticed when the runtime skips a period, but its
+// cause is in the frames before, and a frame's GPU time is known `gpu_delay`
+// frames later: the report covers the three frames up to the late one.
+class LateFrameLog {
+public:
+    explicit LateFrameLog(std::uint32_t gpu_delay) : gpu_delay_(gpu_delay) {}
+
+    void mark(VrStage stage, std::uint64_t now_ns);
+    // The frame is handed over. `display_ns`: when it is shown, on the marks'
+    // clock; `gpu_ms`: of the frame `gpu_delay` before. The report, if one is due
+    // (one at a time: frames late while it is pending are only counted).
+    std::optional<std::string> finish(std::int64_t display_ns, std::int64_t period_ns,
+                                      double gpu_ms);
+
+    [[nodiscard]] const LateFrames& late() const noexcept { return late_; }
+
+private:
+    struct Entry {
+        std::array<double, kVrStages> ms{};
+        double ahead_ms = 0.0;  // from the end of the wait to the display time
+        double gpu_ms = 0.0;
+    };
+    static constexpr std::size_t kKept = 8;
+    std::uint32_t gpu_delay_;
+    std::array<Entry, kKept> entries_{};
+    Entry current_{};
+    std::uint64_t last_mark_ns_ = 0;
+    std::uint64_t waited_ns_ = 0;
+    std::uint64_t frame_ = 0;
+    std::optional<std::uint64_t> reported_;  // the late frame a report is due for
+    LateFrames late_;
+};
+
 // ---- result row -------------------------------------------------------------------
 
 struct VrInfo {
