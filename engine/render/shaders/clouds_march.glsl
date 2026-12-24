@@ -60,7 +60,11 @@ void main() {
     }
 
     vec3 sun = frame.sun_dir.xyz;
-    float cos_sun = dot(dir, sun);
+#ifdef CLOUDS_TARGET
+    vec4 phase = sun_phase(dot(dir, sun));
+#else
+    float phase = sun_phase(dot(dir, sun));
+#endif
     float pixel_angle = (v.fov.x + v.fov.y) / pc.march_width;
     vec3 centre = v.eye_up.xyz * (bottom_radius() * 1000.0 + v.eye_up.w);
     float n = float(pc.steps);
@@ -93,7 +97,7 @@ void main() {
         float hf = (h - base) / pc.layer.y;
         // The sky above and the ground below, brighter at the top; as radiance, not irradiance.
         vec3 ambient = mix(sky_irradiance_at(-up), sky_irradiance_at(up), 0.5 + 0.5 * hf) / PI;
-        vec3 scattered = sun_e * sun_scatter(tau, cos_sun) + ambient * mix(0.6, 1.0, hf);
+        vec3 scattered = sun_e * sun_scatter(phase, tau) + ambient * mix(0.6, 1.0, hf);
 
         float step_t = exp(-sigma * dt);
         float w = transmittance * (1.0 - step_t);

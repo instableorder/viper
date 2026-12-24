@@ -126,25 +126,26 @@ float sun_optical_depth(ViewData v, vec3 rel, vec3 sun) {
     return tau;
 }
 
-// The sun's scattering at a point: its phase function times what reaches it.
-float sun_scatter(float tau, float c) {
+// Sunlight scattered towards the eye is this phase times what the optical depth to the sun lets
+// through. `c` is the cosine between the ray and the sun, so a ray needs its phase only once.
 #ifdef CLOUDS_TARGET
-    // Wrenninge's multiple-scattering approximation: octaves that scatter less,
-    // are attenuated less and are less forward-peaked.
-    float sum = 0.0;
-    float a = 1.0;
-    float b = 1.0;
-    float k = 1.0;
-    for (int i = 0; i < 4; ++i) {
-        sum += a * cloud_phase(c, k) * exp(-tau * b);
-        a *= 0.5;
-        b *= 0.5;
-        k *= 0.5;
-    }
-    return sum;
-#else
-    return cloud_phase(c, 1.0) * exp(-tau);
-#endif
+// Wrenninge's multiple-scattering approximation: octaves that scatter less,
+// are attenuated less and are less forward-peaked.
+const vec4 OCTAVES = vec4(1.0, 0.5, 0.25, 0.125);
+vec4 sun_phase(float c) {
+    return OCTAVES * vec4(cloud_phase(c, OCTAVES.x), cloud_phase(c, OCTAVES.y),
+                          cloud_phase(c, OCTAVES.z), cloud_phase(c, OCTAVES.w));
 }
+float sun_scatter(vec4 phase, float tau) {
+    return dot(phase, exp(-tau * OCTAVES));
+}
+#else
+float sun_phase(float c) {
+    return cloud_phase(c, 1.0);
+}
+float sun_scatter(float phase, float tau) {
+    return phase * exp(-tau);
+}
+#endif
 
 #endif
