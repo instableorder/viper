@@ -35,7 +35,8 @@
 #            sun about 10 degrees up, and a validation run; merges the rows into
 #            tests/bench/README.md. Needs what bench-stress needs; more viper flags for the
 #            shadowed runs in VIPER_CHECK_SHADOW_ARGS (e.g. --stress-shadow-trees)
-#   bench-shadows-vr  the same off, frozen and live in the headset, 500 ft over the Strip
+#   bench-shadows-vr  in the headset, 500 ft over the Strip: off, live, and frozen with each
+#            --stress-shadow-lookup and with five levels instead of six
 #   all      build test lint models gpu (not vr, the bench steps, bake: they need you or a quiet machine)
 #
 # Options:
@@ -440,15 +441,21 @@ step_bench-shadows() {
 }
 
 step_bench-shadows-vr() {
-    local scene rc=0 rows="$out/bench-shadow-vr-rows.jsonl" frames="${VIPER_CHECK_BENCH_FRAMES:-600}"
+    local scene rc=0 rows="$out/bench-shadow-vr-rows.jsonl" lookup frames="${VIPER_CHECK_BENCH_FRAMES:-600}"
     stress_prepare || return
     VIPER_CHECK_BENCH_CAMERAS="$root/tests/bench/shadows.cameras" bench_prepare || return
     bench_names=(strip-500)
     : > "$rows"
     confirm "SteamVR running at 75 Hz, headset on and awake?" || { skip "not confirmed"; return; }
     bench_cameras_run shadows-vr-off "$frames" "$rows" --vr --bench-hz 75 --stress "$scene" || rc=1
-    bench_cameras_run shadows-vr-frozen "$frames" "$rows" --vr --bench-hz 75 --stress "$scene" \
-        --stress-shadows --stress-shadow-freeze || rc=1
+    # Frozen minus off is the lookup alone: one run for each lookup, and the full one
+    # without the farthest level.
+    for lookup in full narrow two mixed; do
+        bench_cameras_run "shadows-vr-frozen-$lookup" "$frames" "$rows" --vr --bench-hz 75 --stress "$scene" \
+            --stress-shadows --stress-shadow-freeze --stress-shadow-lookup "$lookup" || rc=1
+    done
+    bench_cameras_run shadows-vr-frozen-5-levels "$frames" "$rows" --vr --bench-hz 75 --stress "$scene" \
+        --stress-shadows --stress-shadow-freeze --stress-shadow-levels 5 || rc=1
     bench_cameras_run shadows-vr-live "$frames" "$rows" --vr --bench-hz 75 --stress "$scene" \
         --stress-shadows || rc=1
     if grep -q "flat screen only" "$out"/shadows-vr-*.log 2> /dev/null; then

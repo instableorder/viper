@@ -362,13 +362,15 @@ VIPER_TEST(
                                       .size = 2048,
                                       .levels = 2,
                                       .strength = 0.75,
+                                      .lookup = "mixed",
                                       .sun_elevation_deg = 10.0,
                                       .format = "D16",
                                       .building_casters = {12, 34},
                                       .tree_casters = {5, 0}};
     CHECK(contains(format_row(info, s),
                    "\"indirect_count\":true,\"shadows\":{\"trees\":true,\"freeze\":false,"
-                   "\"size\":2048,\"levels\":2,\"strength\":0.7500,\"sun_elevation_deg\":10.0000,"
+                   "\"size\":2048,\"levels\":2,\"strength\":0.7500,\"lookup\":\"mixed\","
+                   "\"sun_elevation_deg\":10.0000,"
                    "\"format\":\"D16\",\"building_casters\":[12,34],\"tree_casters\":[5,0]}}"));
     CHECK(row.back() == '}' && row.find('\n') == std::string::npos);
 }

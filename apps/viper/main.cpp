@@ -102,6 +102,9 @@
 //     --stress-shadow-freeze  draw the shadow maps once, then keep them
 //     --stress-shadow-strength F  how dark on the photo terrain, 0..1 (default 0.75; on
 //                          objects always 1)
+//     --stress-shadow-lookup full|narrow|two|mixed  how pixels read the maps: full (default)
+//                          is the reference, the others are cheaper (engine/render/README.md;
+//                          console: render stress-shadow-lookup)
 //     --stress-shadow-size N  texels of a map's side: 1024, 2048 (default) or 4096
 //     --stress-shadow-levels N  map levels, 1..6 (default 6: out to about 7 km)
 //   Clouds (visual-fidelity slice):
@@ -320,6 +323,7 @@ struct Options {
     bool stress_shadow_trees = false;
     bool stress_shadow_freeze = false;
     double stress_shadow_strength = 0.75;
+    viper::render::stress::SunFilter stress_shadow_lookup = viper::render::stress::SunFilter::Full;
     std::uint32_t stress_shadow_size = 2048;
     std::uint32_t stress_shadow_levels = 6;
     // Clouds.
@@ -480,6 +484,10 @@ std::optional<Options> parse_args(int argc, char** argv) {
         } else if (a == "--stress-shadow-strength") {
             ok = parse_number(value(), o.stress_shadow_strength) &&
                  o.stress_shadow_strength >= 0.0 && o.stress_shadow_strength <= 1.0;
+        } else if (a == "--stress-shadow-lookup") {
+            const auto lookup = viper::render::stress::parse_sun_filter(value());
+            ok = lookup.has_value();
+            o.stress_shadow_lookup = lookup.value_or(o.stress_shadow_lookup);
         } else if (a == "--stress-shadow-size") {
             ok = parse_number(value(), o.stress_shadow_size) &&
                  (o.stress_shadow_size == 1024 || o.stress_shadow_size == 2048 ||
@@ -1332,6 +1340,7 @@ int main(int argc, char** argv) {
     settings.stress_shadow_trees = o.stress_shadow_trees;
     settings.stress_shadow_freeze = o.stress_shadow_freeze;
     settings.stress_shadow_strength = o.stress_shadow_strength;
+    settings.stress_shadow_lookup = o.stress_shadow_lookup;
     settings.stress_shadow_size = o.stress_shadow_size;
     settings.stress_shadow_levels = o.stress_shadow_levels;
     settings.clouds_march_scale = o.clouds_scale;
@@ -1362,6 +1371,7 @@ int main(int argc, char** argv) {
         "mie, hud, displays (cockpit display brightness), fov, scale, cloud-coverage and "
         "cloud-scale (with --clouds), stress-min-pixels, stress-shadow-strength and "
         "stress-shadows|stress-shadow-trees|stress-shadow-freeze on|off (with --stress), "
+        "stress-shadow-lookup full|narrow|two|mixed, "
         "terrain-lod-pixels, "
         "terrain-mesh-pixels, terrain-mesh fixed|adaptive|fine, msaa, view (no value: "
         "show all); render passes: the frame's "
@@ -1402,6 +1412,9 @@ int main(int argc, char** argv) {
                 for (const Switch& s : switches) {
                     out.push_back(std::format("{} {}", s.name, *s.value ? "on" : "off"));
                 }
+                out.push_back(
+                    std::format("stress-shadow-lookup {}",
+                                render::stress::sun_filter_name(settings.stress_shadow_lookup)));
                 out.push_back(std::format("msaa {}", settings.msaa));
                 out.push_back(std::format("terrain-mesh {}",
                                           render::terrain_mesh_name(settings.terrain_mesh)));
@@ -1424,6 +1437,13 @@ int main(int argc, char** argv) {
                 if (const auto mesh = render::parse_terrain_mesh(args[1])) {
                     settings.terrain_mesh = *mesh;
                     out.push_back(std::format("terrain-mesh {}", args[1]));
+                    return;
+                }
+            }
+            if (args.size() == 2 && args[0] == "stress-shadow-lookup") {
+                if (const auto lookup = render::stress::parse_sun_filter(args[1])) {
+                    settings.stress_shadow_lookup = *lookup;
+                    out.push_back(std::format("stress-shadow-lookup {}", args[1]));
                     return;
                 }
             }
@@ -1461,6 +1481,7 @@ int main(int argc, char** argv) {
                 "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels|"
                 "stress-min-pixels|stress-shadow-strength|terrain-mesh-pixels VALUE, "
                 "render stress-shadows|stress-shadow-trees|stress-shadow-freeze on|off, "
+                "render stress-shadow-lookup full|narrow|two|mixed, "
                 "render terrain-mesh fixed|adaptive|fine, "
                 "render msaa 1|2|4|8, "
                 "render view final|depth|velocity|luminance|photos, render passes, "

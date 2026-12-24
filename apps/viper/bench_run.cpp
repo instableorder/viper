@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace viper::app {
@@ -87,16 +88,17 @@ bool BenchRun::write(const render::Renderer& renderer, std::uint32_t validation_
                 const auto per_level = [&sh](const auto& counts) {
                     return std::vector<std::uint32_t>(counts.begin(), counts.begin() + sh.levels);
                 };
-                info_.stress->shadows =
-                    bench::ShadowInfo{.trees = sh.trees,
-                                      .freeze = sh.freeze,
-                                      .size = sh.size,
-                                      .levels = sh.levels,
-                                      .strength = sh.strength,
-                                      .sun_elevation_deg = sh.sun_elevation_deg,
-                                      .format = sh.d32 ? "D32" : "D16",
-                                      .building_casters = per_level(sh.buildings),
-                                      .tree_casters = per_level(sh.trees_drawn)};
+                info_.stress->shadows = bench::ShadowInfo{
+                    .trees = sh.trees,
+                    .freeze = sh.freeze,
+                    .size = sh.size,
+                    .levels = sh.levels,
+                    .strength = sh.strength,
+                    .lookup = std::string{render::stress::sun_filter_name(sh.lookup)},
+                    .sun_elevation_deg = sh.sun_elevation_deg,
+                    .format = sh.d32 ? "D32" : "D16",
+                    .building_casters = per_level(sh.buildings),
+                    .tree_casters = per_level(sh.trees_drawn)};
             }
         }
     }

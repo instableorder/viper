@@ -10,6 +10,7 @@ namespace viper::render::stress {
 namespace {
 
 constexpr auto kShare = static_cast<float>(kSunUsableShare);
+constexpr float kMinStride = 0.75F;  // between four fetches, texels
 
 float3 to_f3(const sim::Vec3& v) {
     return to_float(v);
@@ -23,9 +24,9 @@ float3 xyz(const float4& v) {
     return {v.x, v.y, v.z};
 }
 
-// How much of a level's last kSunBlendShare a fraction 0..1 is into.
-float ramp(float x) {
-    return std::clamp((x - (1.0F - kSunBlendShare)) / kSunBlendShare, 0.0F, 1.0F);
+// How much of its last `share` a fraction 0..1 is into.
+float ramp(float x, float share) {
+    return std::clamp((x - (1.0F - share)) / share, 0.0F, 1.0F);
 }
 
 float2 position_in(const SunReceiver& r, int level, const float3& rel) {
@@ -128,9 +129,39 @@ SunReceiver make_sun_receiver(const SunMaps& maps, const SceneFrame& frame,
     return r;
 }
 
-SunLookup sun_lookup(const SunReceiver& r, const float3& rel, const float3& drx,
-                     const float3& dry) noexcept {
+std::string_view sun_filter_name(SunFilter f) noexcept {
+    switch (f) {
+        case SunFilter::Full: return "full";
+        case SunFilter::Narrow: return "narrow";
+        case SunFilter::Two: return "two";
+        case SunFilter::Mixed: return "mixed";
+    }
+    return "full";
+}
+
+std::optional<SunFilter> parse_sun_filter(std::string_view name) noexcept {
+    for (const SunFilter f : kSunFilters) {
+        if (name == sun_filter_name(f)) {
+            return f;
+        }
+    }
+    return std::nullopt;
+}
+
+int sun_fetches(SunFilter f, float spread, float texel) noexcept {
+    // Up to kMinStride the fetches only soften the edge; beyond, they average the pixel.
+    const bool two = f == SunFilter::Two || (f == SunFilter::Mixed && spread <= kMinStride * texel);
+    return two ? 2 : 4;
+}
+
+float sun_blend_share(SunFilter f) noexcept {
+    return f == SunFilter::Narrow || f == SunFilter::Mixed ? kSunNarrowShare : kSunBlendShare;
+}
+
+SunLookup sun_lookup(const SunReceiver& r, const float3& rel, const float3& drx, const float3& dry,
+                     SunFilter filter) noexcept {
     SunLookup out;
+    const float share = sun_blend_share(filter);
     const int first = static_cast<int>(r.info.x);
     const int count = static_cast<int>(r.info.y);
     float by_position = 0.0F;
@@ -141,8 +172,8 @@ SunLookup sun_lookup(const SunReceiver& r, const float3& rel, const float3& drx,
         if (reach < 1.0F) {
             out.inside = true;
             const bool last = i == count - 1;
-            out.fade_out = last ? ramp(reach) : 0.0F;
-            by_position = static_cast<float>(i) + (last ? 0.0F : ramp(reach));
+            out.fade_out = last ? ramp(reach, kSunBlendShare) : 0.0F;
+            by_position = static_cast<float>(i) + (last ? 0.0F : ramp(reach, share));
         }
     }
     if (!out.inside) {
@@ -172,7 +203,7 @@ SunLookup sun_lookup(const SunReceiver& r, const float3& rel, const float3& drx,
     const float wanted = std::max({short_axis, out.spread, 1e-6F});
     const float by_size = std::log2(wanted / r.level[0].z);
     const float whole = std::floor(by_size);
-    const float level = std::min(std::max(by_position, whole + ramp(by_size - whole)),
+    const float level = std::min(std::max(by_position, whole + ramp(by_size - whole, share)),
                                  static_cast<float>(count - 1));
     out.level = static_cast<int>(level);
     out.blend = level - std::floor(level);
@@ -180,11 +211,12 @@ SunLookup sun_lookup(const SunReceiver& r, const float3& rel, const float3& drx,
 }
 
 float sun_visibility(const SunReceiver& r, const float3& rel, const float3& drx, const float3& dry,
-                     const float3& normal, const float3& sun, const SunFetch& fetch) {
+                     const float3& normal, const float3& sun, const SunFetch& fetch,
+                     SunFilter filter) {
     if (dot(normal, sun) <= 0.0F) {
         return 1.0F;
     }
-    const SunLookup l = sun_lookup(r, rel, drx, dry);
+    const SunLookup l = sun_lookup(r, rel, drx, dry, filter);
     if (!l.inside) {
         return 1.0F;
     }
@@ -195,10 +227,13 @@ float sun_visibility(const SunReceiver& r, const float3& rel, const float3& drx,
         const float4& box = r.level[static_cast<std::size_t>(i)];
         const float texel = box.z;
         const float2 p = position_in(r, i, rel);
-        const float step = std::max(l.spread, 0.75F * texel);
+        const int fetches = sun_fetches(filter, l.spread, texel);
+        const auto count = static_cast<float>(fetches);
+        // Fewer fetches lie further apart: the length they cover stays the same.
+        const float step = std::max(l.spread, kMinStride * texel) * (4.0F / count);
         float sum = 0.0F;
-        for (int k = 0; k < 4; ++k) {
-            const float along = (static_cast<float>(k) - 1.5F) * step;
+        for (int k = 0; k < fetches; ++k) {
+            const float along = (static_cast<float>(k) - 0.5F * (count - 1.0F)) * step;
             const float across = (k % 2 == 0 ? 0.25F : -0.25F) * texel;
             const float x =
                 p.x + shift.x * kSunNormalTexels * texel + l.axis.x * along - l.axis.y * across;
@@ -206,7 +241,7 @@ float sun_visibility(const SunReceiver& r, const float3& rel, const float3& drx,
                 p.y + shift.y * kSunNormalTexels * texel + l.axis.y * along + l.axis.x * across;
             sum += fetch(i, {x / box.w + 0.5F, y / box.w + 0.5F}, depth);
         }
-        return 0.25F * sum;
+        return sum / count;
     };
     float v = level_visibility(l.level);
     if (l.blend > 0.0F) {

@@ -267,6 +267,7 @@ struct ShadowInfo {
     std::uint32_t size = 0;
     std::uint32_t levels = 0;
     double strength = 0.0;
+    std::string lookup;  // stress::sun_filter_name
     double sun_elevation_deg = 0.0;
     std::string format;                           // "D16" or "D32"
     std::vector<std::uint32_t> building_casters;  // per level

@@ -6,8 +6,11 @@
 #include <viper/core/log.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
+#include <string_view>
 #include <utility>
 
 namespace viper::render {
@@ -17,6 +20,10 @@ namespace {
 static_assert(VIPER_STRESS_MAX_EYES == stress::kMaxEyes &&
               VIPER_STRESS_PLANES == stress::kPlanesPerEye);
 static_assert(static_cast<float>(VIPER_STRESS_SIZE_FADE) == stress::kSizeFadeFraction);
+// By stress::SunFilter.
+constexpr std::array<std::string_view, stress::kSunFilters.size()> kShadowedShaders{
+    "stress.frag+SUN_SHADOWS", "stress.frag+SUN_SHADOWS+SUN_NARROW",
+    "stress.frag+SUN_SHADOWS+SUN_TWO", "stress.frag+SUN_SHADOWS+SUN_MIXED"};
 constexpr std::uint32_t kSlots = VIPER_STRESS_INSTANCED_SLOTS;
 constexpr VkDeviceSize kCommandBytes = sizeof(VkDrawIndexedIndirectCommand);
 static_assert(kCommandBytes == 20);
@@ -336,9 +343,13 @@ bool StressPass::create_pipelines(const TargetFormat& format) {
     p.bindings = {{0, sizeof(stress::Vertex), VK_VERTEX_INPUT_RATE_VERTEX}};
     p.attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12}};
     pipes.draw = create_graphics_pipeline(ctx_.gpu(), p);
-    p.fragment = "stress.frag+SUN_SHADOWS";
-    pipes.draw_shadowed = create_graphics_pipeline(ctx_.gpu(), p);
-    const bool ok = pipes.draw != VK_NULL_HANDLE && pipes.draw_shadowed != VK_NULL_HANDLE;
+    bool shadowed_ok = true;
+    for (std::size_t i = 0; i < kShadowedShaders.size(); ++i) {
+        p.fragment = kShadowedShaders[i];
+        pipes.draw_shadowed[i] = create_graphics_pipeline(ctx_.gpu(), p);
+        shadowed_ok = shadowed_ok && pipes.draw_shadowed[i] != VK_NULL_HANDLE;
+    }
+    const bool ok = pipes.draw != VK_NULL_HANDLE && shadowed_ok;
     pipes_.add(format, pipes);
     return ok;
 }
@@ -494,6 +505,7 @@ void StressPass::extract_shadows(const Scene& scene, std::span<const CullView> c
         frozen_.reset();
     }
     sun_trees_ = rs.stress_shadow_trees;
+    sun_filter_ = rs.stress_shadow_lookup;
     if (frozen_) {
         sun_ = *frozen_;
     } else {
@@ -520,6 +532,7 @@ void StressPass::extract_shadows(const Scene& scene, std::span<const CullView> c
     st.enabled = true;
     st.trees = rs.stress_shadow_trees;
     st.freeze = rs.stress_shadow_freeze;
+    st.lookup = sun_filter_;
     st.size = sun_maps_->size();
     st.levels = sun_maps_->levels();
     st.strength = rs.stress_shadow_strength;
@@ -635,8 +648,9 @@ void StressPass::draw_scene(PassContext& pass, const ViewContext& view) const {
         return;
     }
     const VkCommandBuffer cmd = pass.cmd;
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                      view.sun_shadows ? p->draw_shadowed : p->draw);
+    const VkPipeline receiving =
+        view.sun_shadows ? p->draw_shadowed[static_cast<std::size_t>(*view.sun_shadows)] : p->draw;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, receiving);
     const VkDescriptorSet sets[] = {view.frame_set, sets_[slot_]};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
     const VkDeviceSize zero = 0;
@@ -669,6 +683,10 @@ void StressPass::draw_scene(PassContext& pass, const ViewContext& view) const {
     }
     if (instanced_slots_ > 0) {
         push.instanced = 1;
+        // Trees receive nothing: per pixel on their few facets it would only be noise.
+        if (receiving != p->draw) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p->draw);
+        }
         for (std::uint32_t s = 0; s < instanced_slots_; ++s) {
             // Each instanced mesh's kept instances live at its own section of the
             // visible list; the draw reads from there, not from the list's start.

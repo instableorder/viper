@@ -73,12 +73,18 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   sky.frag
   stress.frag
   stress.frag+SUN_SHADOWS
+  stress.frag+SUN_SHADOWS+SUN_MIXED
+  stress.frag+SUN_SHADOWS+SUN_NARROW
+  stress.frag+SUN_SHADOWS+SUN_TWO
   stress.vert
   stress_cull.comp
   stress_cull.comp+SUN_CASTERS
   stress_shadow.vert
   terrain.frag
   terrain.frag+SUN_SHADOWS
+  terrain.frag+SUN_SHADOWS+SUN_MIXED
+  terrain.frag+SUN_SHADOWS+SUN_NARROW
+  terrain.frag+SUN_SHADOWS+SUN_TWO
   terrain_horizon.comp
   terrain.vert
   tonemap.frag

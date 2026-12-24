@@ -303,6 +303,7 @@ struct StressPush {
 #define VIPER_SUN_LEVELS 6
 #define VIPER_SUN_USABLE_SHARE 0.4375  // of a level's width, from its centre
 #define VIPER_SUN_BLEND_SHARE 0.25     // of a level that mixes with the next
+#define VIPER_SUN_NARROW_SHARE 0.1     // the same for the lookups with narrow bands
 #define VIPER_SUN_NORMAL_TEXELS 1.5    // bias along the normal's horizontal part
 
 struct SunMapPush {

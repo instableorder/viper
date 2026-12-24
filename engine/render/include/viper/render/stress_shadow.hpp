@@ -22,6 +22,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
+#include <string_view>
 
 namespace viper::render::stress {
 
@@ -35,6 +37,22 @@ inline constexpr double kSunFullDeg = 5.0;
 inline constexpr float kSunDepthBiasM = 0.1F;
 inline constexpr float kSunNormalTexels = 1.5F;  // bias along the normal's horizontal part
 inline constexpr float kSunBlendShare = 0.25F;   // of a level that mixes with the next
+inline constexpr float kSunNarrowShare = 0.1F;   // the same for the lookups with narrow bands
+
+// How a receiver reads the maps. Each is a build of the receiver shaders of its own.
+enum class SunFilter : std::uint8_t {
+    Full,    // four fetches a level, wide bands where two levels mix
+    Narrow,  // narrow bands: fewer pixels read two levels
+    Two,     // two fetches a level
+    Mixed,   // narrow bands, and four fetches only where a pixel is long in the map
+};
+inline constexpr std::array kSunFilters{SunFilter::Full, SunFilter::Narrow, SunFilter::Two,
+                                        SunFilter::Mixed};
+[[nodiscard]] std::string_view sun_filter_name(SunFilter f) noexcept;
+[[nodiscard]] std::optional<SunFilter> parse_sun_filter(std::string_view name) noexcept;
+// Of a level with this texel, for a pixel with this SunLookup::spread.
+[[nodiscard]] int sun_fetches(SunFilter f, float spread, float texel) noexcept;
+[[nodiscard]] float sun_blend_share(SunFilter f) noexcept;
 
 struct SunLevel {
     double centre_x = 0.0;  // map plane, a whole multiple of the texel
@@ -108,13 +126,13 @@ struct SunLookup {
     float2 axis{1.0F, 0.0F};
 };
 [[nodiscard]] SunLookup sun_lookup(const SunReceiver& r, const float3& rel, const float3& drx,
-                                   const float3& dry) noexcept;
+                                   const float3& dry, SunFilter filter = SunFilter::Full) noexcept;
 
 // One comparison fetch: 1 lit, 0 shadowed, at uv of a level's layer.
 using SunFetch = std::function<float(int level, float2 uv, float reference_depth)>;
 // sun_visibility(): 1 lit .. 0 shadowed. `normal` is the surface's, ECEF.
 [[nodiscard]] float sun_visibility(const SunReceiver& r, const float3& rel, const float3& drx,
                                    const float3& dry, const float3& normal, const float3& sun,
-                                   const SunFetch& fetch);
+                                   const SunFetch& fetch, SunFilter filter = SunFilter::Full);
 
 }  // namespace viper::render::stress
