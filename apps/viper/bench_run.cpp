@@ -111,6 +111,7 @@ bool BenchRun::write(const render::Renderer& renderer, std::uint32_t validation_
         info_.vr->frames = late_.frames();
         info_.vr->late_frames = late_.late();
         info_.vr->missed_periods = late_.missed_periods();
+        info_.vr->frame_interval_ms = late_.mean_interval_ms();
     }
     const std::string row = bench::format_row(info_, samples_);
     std::ofstream file(out_, std::ios::app);

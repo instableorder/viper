@@ -193,6 +193,12 @@ VIPER_TEST("bench: late frames are display-time gaps over one and a half periods
     CHECK(lf.frames() == 5);
     CHECK(lf.late() == 2);
     CHECK(lf.missed_periods() == 4);
+    LateFrames steady;
+    CHECK(steady.mean_interval_ms() == 0.0);
+    for (std::int64_t f = 0; f < 5; ++f) {
+        steady.on_frame(1'000'000'000 + f * 26'000'000, 22'000'000);  // half rate: none late
+    }
+    CHECK(steady.late() == 0 && near(steady.mean_interval_ms(), 26.0));
 }
 
 VIPER_TEST("bench: json strings are escaped") {
@@ -295,7 +301,7 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
     info.memory = MemoryInfo{4011, -12};
     CHECK(contains(format_row(info, s), "\"memory\":{\"used_mb\":4011,\"least_left_mb\":-12}"));
 
-    info.vr = VrInfo{75.0, true, 13.3333, 600, 2, 3};
+    info.vr = VrInfo{75.0, true, 13.3333, 600, 2, 3, 13.4};
     info.validation = true;
     const std::string vr = format_row(info, s);
     CHECK(contains(vr, "\"mode\":\"vr\""));
@@ -303,7 +309,7 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
     CHECK(contains(vr,
                    "\"vr\":{\"target_hz\":75.0000,\"eye_mask\":true,\"runtime_period_ms\":13.3333,"
                    "\"frames\":600,"
-                   "\"late_frames\":2,\"missed_periods\":3}"));
+                   "\"late_frames\":2,\"missed_periods\":3,\"frame_interval_ms\":13.4000}"));
 }
 
 VIPER_TEST(
@@ -414,6 +420,21 @@ VIPER_TEST("bench: a lasting change of the runtime's lead is reported once, a sh
     CHECK(reports[0].first == 29 && contains(reports[0].second, "start 16.9 ms before"));
     CHECK(reports[1].first == 129 && contains(reports[1].second, "now start 23.1 ms before"));
     CHECK(contains(log.recent(), "| gpu 5.0 | ahead 2"));
+}
+
+VIPER_TEST("bench: a runtime that halves the frame rate is reported") {
+    LateFrameLog log{2};
+    std::vector<std::string> reports;
+    std::int64_t now = 1'000'000'000;
+    for (int f = 0; f < 20; ++f) {
+        const std::int64_t period = f < 10 ? 11'111'111 : 22'222'222;
+        now += period;
+        log.mark(VrStage::Wait, static_cast<std::uint64_t>(now));
+        for (std::string& r : log.finish(now + 17'000'000, period + f % 2, 9.0)) {
+            reports.push_back(std::move(r));
+        }
+    }
+    CHECK(reports.size() == 1 && contains(reports[0], "period is now 22.2 ms, was 11.1"));
 }
 
 VIPER_TEST("bench: a sweep runs linearly from the first sampled frame to the last") {

@@ -102,6 +102,11 @@ def table_line(row: dict) -> str:
     if vr:
         counts += (f"; {vr['late_frames']} late of {vr['frames']} frames, "
                    f"{vr['missed_periods']} periods missed, runtime period {vr['runtime_period_ms']:.2f} ms")
+        interval = vr.get("frame_interval_ms", 0)
+        if interval:
+            counts += f", a frame every {interval:.2f} ms"
+            if interval * vr["target_hz"] > 1100:
+                counts += " (BELOW the headset's rate)"
     if stress:
         counts += (f"; stress scene {stress['scene_hash']}: {stress['buildings']} buildings, "
                    f"{stress['ribbon_chunks']} ribbon pieces, {stress['trees']} trees loaded, "

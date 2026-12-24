@@ -67,6 +67,9 @@ class UpdateResults(unittest.TestCase):
         self.assertIn("vr 75 Hz", line)
         self.assertIn("2 late of 600 frames", line)
         self.assertNotIn("eye mask", line)
+        vr = {"target_hz": 75.0, "runtime_period_ms": 22.22, "frames": 600, "late_frames": 0, "missed_periods": 0}
+        self.assertIn("BELOW", ur.table_line(row(mode="vr", vr={**vr, "frame_interval_ms": 26.67})))
+        self.assertNotIn("BELOW", ur.table_line(row(mode="vr", vr={**vr, "frame_interval_ms": 13.33})))
         masked = row(mode="vr", vr={"target_hz": 75.0, "runtime_period_ms": 13.33, "frames": 600,
                                     "late_frames": 2, "missed_periods": 3, "eye_mask": True})
         self.assertIn("vr 75 Hz, eye mask", ur.table_line(masked))

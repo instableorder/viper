@@ -230,8 +230,15 @@ std::string format_frame(std::uint64_t frame, const FrameRecord& record) {
     return r;
 }
 
+double LateFrames::mean_interval_ms() const noexcept {
+    return frames_ < 2 ? 0.0 : static_cast<double>(*previous_ - first_) * 1e-6 / (frames_ - 1);
+}
+
 void LateFrames::on_frame(std::int64_t display_time_ns, std::int64_t period_ns) {
     ++frames_;
+    if (!previous_) {
+        first_ = display_time_ns;
+    }
     if (previous_ && period_ns > 0) {
         const std::int64_t gap = display_time_ns - *previous_;
         if (gap * 2 > period_ns * 3) {
@@ -307,6 +314,16 @@ std::vector<std::string> LateFrameLog::finish(std::int64_t display_ns, std::int6
         reports.push_back(std::format("late frame {} ({} so far); ms, the late one last:{}",
                                       *reported_, late_.late(), stages(*reported_)));
         reported_.reset();
+    }
+    if (period_ns > 0 && period_ns != period_ns_) {
+        // Predictions wobble a little; a changed frame rate is a large step.
+        if (period_ns_ > 0 && std::abs(period_ns - period_ns_) > period_ns_ / 4) {
+            reports.push_back(std::format(
+                "the runtime's frame period is now {:.1f} ms, was {:.1f}; gpu {:.1f} ms",
+                static_cast<double>(period_ns) * 1e-6, static_cast<double>(period_ns_) * 1e-6,
+                gpu_ms));
+        }
+        period_ns_ = period_ns;
     }
     if (auto lead = follow_lead(current_.ahead_ms)) {
         reports.push_back(std::move(*lead));
@@ -469,8 +486,9 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
         r += ",\"vr\":{\"target_hz\":" + num(info.vr->target_hz) +
              ",\"eye_mask\":" + (info.vr->eye_mask ? "true" : "false") +
              ",\"runtime_period_ms\":" + num(info.vr->runtime_period_ms) +
-             std::format(",\"frames\":{},\"late_frames\":{},\"missed_periods\":{}}}",
-                         info.vr->frames, info.vr->late_frames, info.vr->missed_periods);
+             std::format(",\"frames\":{},\"late_frames\":{},\"missed_periods\":{}", info.vr->frames,
+                         info.vr->late_frames, info.vr->missed_periods) +
+             ",\"frame_interval_ms\":" + num(info.vr->frame_interval_ms) + "}";
     }
     r += '}';
     return r;
