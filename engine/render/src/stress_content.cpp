@@ -386,7 +386,10 @@ StressContent build_content(const SceneFile& scene, const HeightFn& ground,
             (i * 2654435761ULL >> 13) % static_cast<std::uint64_t>(kBuildingMaterials));
         content.add_instance(
             id, shade, scene_position(frame, lat_of(dbl(b.north)), lon_of(dbl(b.east)), *base),
-            1.0F, 0.0F, b.height_m, 1);
+            1.0F, 0.0F,
+            std::max(b.height_m,
+                     0.35F * content.meshes()[static_cast<std::size_t>(id)].bounds.radius),
+            1);
         ++stats.buildings;
     }
 
@@ -452,8 +455,7 @@ StressContent build_content(const SceneFile& scene, const HeightFn& ground,
                 continue;
             }
             content.add_instance(crown, kTreeMaterial, scene_position(frame, lat, lon, *h),
-                                 t.scale * options.tree_height_m, t.yaw,
-                                 t.scale * options.tree_height_m);
+                                 t.scale * options.tree_height_m, t.yaw, 0.0F);
             ++stats.trees;
         }
     }

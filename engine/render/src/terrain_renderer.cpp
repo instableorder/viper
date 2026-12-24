@@ -1519,7 +1519,7 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
     stats_.lod_pixels = options_.lod_pixels;
     stats_.range_cells = ranges_.cells;
     skirt_per_metre_ =
-        adaptive_mesh_
+        mesh_ != TerrainMesh::Fixed
             ? static_cast<float>(terrain_lod::skirt_per_metre(mesh_pixels_, pixels_per_tangent))
             : 0.0F;
     draw_list_.clear();
@@ -1561,11 +1561,13 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
     // The mesh density of every drawn node: the coarsest grid whose error
     // stays under mesh_pixels_ at the node's nearest point.
     const double eye_height = sim::geo::to_geodetic(lod_eye_).height.si();
+    const std::size_t finest =
+        mesh_ == TerrainMesh::Fine ? terrain_lod::kDensityCount - 1 : terrain_lod::kFixedDensity;
     densities_.clear();
     density_count_ = {};
     for (const auto& [distance2, k] : draw_list_) {
         std::size_t density = terrain_lod::kFixedDensity;
-        if (adaptive_mesh_) {
+        if (mesh_ != TerrainMesh::Fixed) {
             const Node& node = nodes_.at(k);
             const double to_center = std::sqrt(distance2);
             terrain_lod::GridErrors errors = node.errors.own;
@@ -1580,11 +1582,14 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
             const double nearest =
                 terrain_lod::nearest_distance(to_center, node.radius, eye_height, node.top);
             density = terrain_lod::choose_density(
-                errors, terrain_lod::allowed_error(mesh_pixels_, nearest, pixels_per_tangent));
+                errors, terrain_lod::allowed_error(mesh_pixels_, nearest, pixels_per_tangent),
+                finest);
         }
         densities_.push_back(static_cast<std::uint8_t>(density));
     }
-    terrain_lod::apply_budget(densities_);  // near to far, as draw_list_
+    if (mesh_ == TerrainMesh::Fine) {
+        terrain_lod::apply_budget(densities_);  // near to far, as draw_list_
+    }
     for (const std::uint8_t density : densities_) {
         ++density_count_[density];
     }
@@ -1939,27 +1944,45 @@ void TerrainRenderer::draw(PassContext& ctx, VkPipelineLayout layout,
         return;
     }
     vkCmdBindIndexBuffer(ctx.cmd, indices_.buffer, 0, VK_INDEX_TYPE_UINT16);
-    // A fixed mesh morphs by sliding the odd posts onto the parent's grid,
-    // which is then the same grid on both sides of a level boundary.
-    const float slide =
-        adaptive_mesh_ ? 0.0F
-                       : static_cast<float>(terrain_lod::kMeshGrid /
-                                            terrain_lod::kDensities[terrain_lod::kFixedDensity]);
-    const std::array<float4, 2> push{to_float4(lod_eye_ - ref_eye, skirt_per_metre_),
-                                     to_float4(runway_anchor_ - lod_eye_, slide)};
-    vkCmdPushConstants(ctx.cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(push), push.data());
     std::uint32_t first_instance = instance_base_;
     for (std::size_t d = terrain_lod::kDensityCount; d-- > 0;) {
         const std::uint32_t n = density_count_[d];
         if (n == 0) {
             continue;
         }
+        // The ordinary grid morphs by sliding the odd posts onto the parent's, which
+        // over rough ground has the same grid: the two then match exactly. A parent
+        // with the finer grid matches a child that keeps its posts.
+        const bool slides = d == terrain_lod::kFixedDensity && mesh_ != TerrainMesh::Fine;
+        const auto slide =
+            static_cast<float>(slides ? terrain_lod::kMeshGrid / terrain_lod::kDensities[d] : 0);
+        const std::array<float4, 2> push{to_float4(lod_eye_ - ref_eye, skirt_per_metre_),
+                                         to_float4(runway_anchor_ - lod_eye_, slide)};
+        vkCmdPushConstants(ctx.cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(push), push.data());
         vkCmdDrawIndexed(ctx.cmd, index_ranges_[d].count, n, index_ranges_[d].first, 0,
                          first_instance);
         first_instance += n;
         ++ctx.draws;
         ctx.triangles += std::uint64_t{terrain_lod::triangles(d)} * n;
     }
+}
+
+std::string_view terrain_mesh_name(TerrainMesh m) noexcept {
+    switch (m) {
+        case TerrainMesh::Fixed: return "fixed";
+        case TerrainMesh::Adaptive: return "adaptive";
+        case TerrainMesh::Fine: return "fine";
+    }
+    return "adaptive";
+}
+
+std::optional<TerrainMesh> parse_terrain_mesh(std::string_view name) noexcept {
+    for (const TerrainMesh m : {TerrainMesh::Fixed, TerrainMesh::Adaptive, TerrainMesh::Fine}) {
+        if (name == terrain_mesh_name(m)) {
+            return m;
+        }
+    }
+    return std::nullopt;
 }
 
 std::string mesh_summary(const TerrainStats& s) {

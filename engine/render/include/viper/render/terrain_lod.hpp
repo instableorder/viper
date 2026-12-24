@@ -7,7 +7,8 @@
 // the eye is closer to it than range(z + 1). Across the outer part of a
 // level's range (morph_start .. range) its vertices slide onto the parent's
 // grid, so when a node meets a coarser neighbour its edge already has the
-// neighbour's shape: no cracks, and no pops when a node splits or merges.
+// neighbour's shape: no cracks, and no pops when a node splits or merges (with
+// the mesh densities below, none beyond the error they allow).
 //
 // That holds when no point of a split node is farther than the start of
 // its own morph band: split distance + node diameter <= morph_start(z).
@@ -16,11 +17,12 @@
 // relief and for nodes still loading).
 //
 // The mesh: each drawn node takes one of a few grid densities by its relief,
-// the coarsest whose vertical error stays under a few pixels. Where a node
-// morphs it keeps its posts and blends their heights to the parent's, so two
-// surfaces along a shared edge are apart by at most their two errors; the
-// skirts cover that. Over rough ground the finest grid would multiply the
-// triangles, so only the nearest nodes get it, within a budget.
+// the coarsest whose vertical error stays under a few pixels. The ordinary
+// grid (kGrid) slides as above; a coarser one keeps its posts and blends their
+// heights to the parent's, so two surfaces along a shared edge are apart by at
+// most their two errors, which the skirts cover. Finer than kGrid is an option
+// (TerrainMesh::Fine): over rough ground it would multiply the triangles, so
+// only the nearest nodes get it, within a budget.
 //
 // The node frame: a node's ellipsoid surface as a biquadratic patch
 // through nine points, evaluated on the GPU. Its error is under 1 m for a
@@ -85,18 +87,9 @@ struct GridMesh {
 [[nodiscard]] GridMesh grid_mesh();
 
 // Per density, the largest vertical distance (m) between a node's height
-// samples and that grid's triangles, plus the planet's curvature its cells
-// cut off.
+// samples and that grid's triangles, plus the planet's curvature a cell cuts
+// off along an edge.
 using GridErrors = std::array<float, kDensityCount>;
-
-// A square of height samples: samples + 1 per side, `row` apart in memory.
-struct HeightWindow {
-    const double* first = nullptr;
-    std::size_t row = 0;
-    int samples = 0;  // intervals per side, a multiple of every density
-};
-// side_m is the window's size on the ground (0: flat earth).
-[[nodiscard]] GridErrors grid_errors(const HeightWindow& w, double side_m);
 
 struct NodeErrors {
     GridErrors own{};
@@ -105,7 +98,8 @@ struct NodeErrors {
     std::array<GridErrors, 4> quadrant{};
 };
 // From a node's height samples with their one-sample border
-// ((kSamples + 3)^2, row by row from the north-west).
+// ((kSamples + 3)^2, row by row from the north-west); side_m is the node's size
+// on the ground (0: flat earth).
 [[nodiscard]] NodeErrors node_errors(std::span<const double> heights, double side_m);
 
 // The larger of two errors per density, for a node between two height sets.
@@ -117,10 +111,12 @@ struct NodeErrors {
 }
 
 // The coarsest density (index into kDensities) whose error is at most
-// `allowed` metres, else the finest.
-[[nodiscard]] constexpr std::size_t choose_density(const GridErrors& e, double allowed) noexcept {
+// `allowed` metres, else `finest`.
+[[nodiscard]] constexpr std::size_t choose_density(const GridErrors& e, double allowed,
+                                                   std::size_t finest = kDensityCount -
+                                                                        1) noexcept {
     std::size_t i = 0;
-    while (i + 1 < kDensityCount && static_cast<double>(e[i]) > allowed) {
+    while (i<finest&& static_cast<double>(e[i])> allowed) {
         ++i;
     }
     return i;

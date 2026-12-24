@@ -77,10 +77,10 @@ bool too_far(const CullParams& params, MeshMode mode, const Sphere& s) noexcept 
 }
 
 bool too_small(const CullParams& params, const Sphere& s, float size) noexcept {
-    if (!(params.size_reach > 0.0F)) {
+    const float limit = size * params.size_reach;
+    if (!(limit > 0.0F)) {
         return false;
     }
-    const float limit = size * params.size_reach;
     const float3 d = s.centre - params.eye;
     return dot(d, d) >= limit * limit;
 }

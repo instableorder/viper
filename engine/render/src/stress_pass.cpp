@@ -351,13 +351,12 @@ void StressPass::read_back(std::uint32_t slot) {
     const Expected& e = expected_[slot];
     if (verify_ && e.valid) {
         // Rounding may flip a sphere that sits on a plane: a few of them are not a mismatch.
-        const auto tolerance = [](std::uint32_t total) { return std::max(2U, total / 500U); };
-        const auto differs = [&](std::uint32_t got, std::uint32_t want, std::uint32_t total) {
-            return (got > want ? got - want : want - got) > tolerance(total);
+        const auto differs = [](std::uint32_t got, std::uint32_t want) {
+            return (got > want ? got - want : want - got) > std::max(2U, want / 500U);
         };
         ++stats_.checked_frames;
-        if (differs(stats_.unique_visible, e.unique, unique_total_) ||
-            differs(stats_.instanced_visible, e.instanced, instanced_total_)) {
+        if (differs(stats_.unique_visible, e.unique) ||
+            differs(stats_.instanced_visible, e.instanced)) {
             if (++stats_.mismatched_frames <= 3) {
                 VIPER_LOG_ERROR("render",
                                 "stress cull: the GPU kept {} unique and {} instanced instances, "

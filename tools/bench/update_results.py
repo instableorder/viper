@@ -35,6 +35,9 @@ def table_line(row: dict) -> str:
     vr = row.get("vr")
     if vr:
         mode = f"vr {vr['target_hz']:g} Hz"
+        # Part of the key, so a run without the mask stands beside the one with it.
+        if vr.get("eye_mask"):
+            mode += ", eye mask"
     stress = row.get("stress")
     if stress:
         # The scene and the distance and size knobs are part of what a row measures, so

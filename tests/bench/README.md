@@ -113,7 +113,8 @@ tools/local/check.sh bench-stress    # nevada theatre and ~/.cache/viper/stress/
 ```
 
 It runs every Vegas camera four times: with the scene off (the baseline the deltas are against),
-on, on with unlimited trees (`--stress-tree-distance 0`, the worst case), and a validation run.
+on, on with nothing left out (`--stress-tree-distance 0 --stress-min-pixels 0`, the worst case), and
+a validation run.
 A stress row's **Mode** says the scene, the distance knob and, unless it is off, the size limit
 (`--stress-min-pixels`; `flat, stress vegas (trees to 5000 m, min 2.5 px)`),
 so it never replaces the baseline row of the same camera, and its **Counts** state the instances

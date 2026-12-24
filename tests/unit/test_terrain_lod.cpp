@@ -140,6 +140,41 @@ VIPER_TEST("terrain lod: grid errors of a plane, a ridge and a diagonal") {
     }
 }
 
+VIPER_TEST("terrain lod: a quarter's errors are those of the quarter as a node of its own") {
+    constexpr int S = lod::kSamples;
+    const auto ground = [](int x, int y) { return rough(x, y); };
+    const lod::NodeErrors node = lod::node_errors(samples(ground), 2000.0);
+    for (int q = 0; q < 4; ++q) {
+        for (std::size_t d = 0; d + 1 < lod::kDensityCount; ++d) {
+            // Every sample of the quarter, its edges included, against the triangles.
+            const int stride = S / 2 / lod::kDensities[d];
+            double worst = 0.0;
+            for (int y = 0; y <= S / 2; ++y) {
+                for (int x = 0; x <= S / 2; ++x) {
+                    const int gx = x + (q & 1) * S / 2;
+                    const int gy = y + (q >> 1) * S / 2;
+                    const int x0 = std::min(x / stride, lod::kDensities[d] - 1) * stride + gx - x;
+                    const int y0 = std::min(y / stride, lod::kDensities[d] - 1) * stride + gy - y;
+                    const double fx = static_cast<double>(gx - x0) / stride;
+                    const double fy = static_cast<double>(gy - y0) / stride;
+                    const double nw = ground(x0, y0);
+                    const double se = ground(x0 + stride, y0 + stride);
+                    const double other =
+                        fy >= fx ? ground(x0, y0 + stride) : ground(x0 + stride, y0);
+                    const double low = std::min(fx, fy);
+                    const double high = std::max(fx, fy);
+                    const double on = nw * (1.0 - high) + other * (high - low) + se * low;
+                    worst = std::max(worst, std::abs(ground(gx, gy) - on));
+                }
+            }
+            const double cell = 1000.0 / lod::kDensities[d];
+            worst += cell * cell / (8.0 * 6.371e6);
+            CHECK(std::abs(static_cast<double>(node.quadrant[static_cast<std::size_t>(q)][d]) -
+                           worst) < 1e-4);
+        }
+    }
+}
+
 VIPER_TEST("terrain lod: a coarser grid is never better, the choice is monotonic") {
     const lod::NodeErrors e =
         lod::node_errors(samples([](int x, int y) { return rough(x, y); }), 1200.0);
@@ -156,6 +191,7 @@ VIPER_TEST("terrain lod: a coarser grid is never better, the choice is monotonic
         at_distance = c;
     }
     CHECK(at_distance == 0);
+    CHECK(lod::choose_density(e.own, 0.0, lod::kFixedDensity) == lod::kFixedDensity);
     std::size_t at_pixels = lod::kDensityCount - 1;
     for (double px = 0.25; px < 1000.0; px *= 1.5) {
         const std::size_t c = lod::choose_density(e.own, lod::allowed_error(px, 2000.0, 1000.0));

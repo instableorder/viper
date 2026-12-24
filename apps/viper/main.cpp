@@ -62,9 +62,10 @@
 //     --terrain-slots N    resident terrain nodes (default 2048, ~300 KB each with BC7)
 //     --terrain-lod-pixels F  pixels a terrain mesh cell may span, 1..16 (default 3, in
 //                          the headset 4; console: render terrain-lod-pixels F)
-//     --terrain-mesh fixed|adaptive  terrain grid density by relief (adaptive,
-//                          the default) or the same for every node; console:
-//                          render terrain-mesh, render terrain-mesh-pixels F
+//     --terrain-mesh fixed|adaptive|fine  the same grid for every terrain node, coarser
+//                          where the ground is flat (the default), or also finer on the
+//                          nearest ridges (more triangles there); console: render
+//                          terrain-mesh, render terrain-mesh-pixels F
 //     --terrain-sharp-photos on|off  each terrain node carries the next finer level's
 //                          photos too: they reach twice as far with the same mesh, for more
 //                          GPU memory (default: on in the headset, else off)
@@ -90,7 +91,7 @@
 //                          drawIndirectFirstInstance for the buildings)
 //     --stress-tree-distance M  trees beyond M metres are culled and shrink away over the
 //                          last fifth of it (default 5000; 0: no limit, the worst case)
-//     --stress-min-pixels P  buildings, roads and trees smaller than P pixels on screen are
+//     --stress-min-pixels P  buildings and roads smaller than P pixels on screen are
 //                          not drawn (0..50, default 2.5; 0: draw all)
 //     --stress-verify      compare the GPU cull's counts with a CPU cull every frame; exit 8
 //                          if they differ (or were never compared)
@@ -267,7 +268,7 @@ struct Options {
     std::uint32_t terrain_slots = 2048;
     std::optional<double> terrain_lod_pixels;  // empty: 3, in the headset 4
     std::optional<bool> terrain_sharp_photos;  // empty: on in the headset
-    bool terrain_adaptive_mesh = true;
+    render::TerrainMesh terrain_mesh = render::TerrainMesh::Adaptive;
     std::string terrain_materials;
     std::optional<std::uint16_t> opentrack;
     bool vr = false;
@@ -510,9 +511,9 @@ std::optional<Options> parse_args(int argc, char** argv) {
             ok = parse_number(value(), pixels) && pixels >= 1.0 && pixels <= 16.0;
             o.terrain_lod_pixels = pixels;
         } else if (a == "--terrain-mesh") {
-            const std::string_view v = value();
-            ok = v == "fixed" || v == "adaptive";
-            o.terrain_adaptive_mesh = v == "adaptive";
+            const auto mesh = render::parse_terrain_mesh(value());
+            ok = mesh.has_value();
+            o.terrain_mesh = mesh.value_or(o.terrain_mesh);
         } else if (a == "--terrain-sharp-photos") {
             const std::string_view v = value();
             ok = v == "on" || v == "off";
@@ -1288,7 +1289,7 @@ int main(int argc, char** argv) {
     settings.msaa = o.msaa;
     settings.debug_view = o.debug_view;
     settings.terrain_lod_pixels = terrain_lod_pixels;
-    settings.terrain_adaptive_mesh = o.terrain_adaptive_mesh;
+    settings.terrain_mesh = o.terrain_mesh;
     settings.stress_tree_distance_m = o.stress_tree_distance;
     settings.stress_min_pixels = o.stress_min_pixels;
     settings.clouds_march_scale = o.clouds_scale;
@@ -1318,7 +1319,7 @@ int main(int argc, char** argv) {
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
         "mie, hud, displays (cockpit display brightness), fov, scale, cloud-coverage and "
         "cloud-scale (with --clouds), stress-min-pixels (with --stress), terrain-lod-pixels, "
-        "terrain-mesh-pixels, terrain-mesh fixed|adaptive, msaa, view (no value: "
+        "terrain-mesh-pixels, terrain-mesh fixed|adaptive|fine, msaa, view (no value: "
         "show all); render passes: the frame's "
         "passes; render mirror on|off: a rear-view mirror (a second view, 20 Hz)",
         [&](std::span<const std::string_view> args, sim::Console::Output& out) {
@@ -1347,7 +1348,7 @@ int main(int argc, char** argv) {
                 }
                 out.push_back(std::format("msaa {}", settings.msaa));
                 out.push_back(std::format("terrain-mesh {}",
-                                          settings.terrain_adaptive_mesh ? "adaptive" : "fixed"));
+                                          render::terrain_mesh_name(settings.terrain_mesh)));
                 out.push_back(std::format("view {}", render::debug_view_name(settings.debug_view)));
                 return;
             }
@@ -1363,11 +1364,12 @@ int main(int argc, char** argv) {
                 out.push_back(std::format("mirror {}", args[1]));
                 return;
             }
-            if (args.size() == 2 && args[0] == "terrain-mesh" &&
-                (args[1] == "fixed" || args[1] == "adaptive")) {
-                settings.terrain_adaptive_mesh = args[1] == "adaptive";
-                out.push_back(std::format("terrain-mesh {}", args[1]));
-                return;
+            if (args.size() == 2 && args[0] == "terrain-mesh") {
+                if (const auto mesh = render::parse_terrain_mesh(args[1])) {
+                    settings.terrain_mesh = *mesh;
+                    out.push_back(std::format("terrain-mesh {}", args[1]));
+                    return;
+                }
             }
             if (args.size() == 1 && args[0] == "passes") {
                 for (const std::string& line : renderer->pass_list()) {
@@ -1394,7 +1396,7 @@ int main(int argc, char** argv) {
             out.emplace_back(
                 "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels|"
                 "stress-min-pixels|terrain-mesh-pixels VALUE, "
-                "render terrain-mesh fixed|adaptive, "
+                "render terrain-mesh fixed|adaptive|fine, "
                 "render msaa 1|2|4|8, "
                 "render view final|depth|velocity|luminance|photos, render passes, "
                 "render mirror on|off");
@@ -1493,7 +1495,10 @@ int main(int argc, char** argv) {
             info.width = e.width;
             info.height = e.height;
             info.views = 2;
-            info.vr = viper::bench::VrInfo{.target_hz = o.bench_hz};
+            const viper::xr::HiddenMesh& mesh = xr_session->hidden_mesh();
+            info.vr = viper::bench::VrInfo{
+                .target_hz = o.bench_hz,
+                .eye_mask = !o.no_eye_mask && !(mesh.eyes[0].empty() && mesh.eyes[1].empty())};
         }
         viper::bench::RunPlan plan;
         plan.sample_frames = o.bench_frames;

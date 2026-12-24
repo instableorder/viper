@@ -249,13 +249,13 @@ struct ModelPush {
 #define VIPER_STRESS_PLANES 6  // per eye: left, right, up, down, near, always inside
 #define VIPER_STRESS_MAX_EYES 2
 #define VIPER_STRESS_INSTANCED_SLOTS 8  // instanced meshes (one indirect draw each)
-// The share of the size limit's distance over which a building sinks and a tree shrinks.
+// The share of the size limit's distance over which a building sinks.
 #define VIPER_STRESS_SIZE_FADE 0.25
 
 struct StressInstance {  // set 1 binding 0 (std430)
     vec4 position;       // xyz scene frame, w uniform scale
     vec4 sphere;         // xyz bounding sphere centre (scene frame), w radius
-    vec4 orient;         // x cos(yaw), y sin(yaw) about up, z size (m, the size limit's),
+    vec4 orient;         // x cos(yaw), y sin(yaw) about up, z size (m, the size limit's; 0: none),
                          // w 1: sinks into the ground near the size limit
     int mesh;
     int material;

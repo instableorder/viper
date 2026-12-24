@@ -549,6 +549,8 @@ VIPER_TEST("stress cull: an instance too small on screen is dropped, a tall one 
     const CullParams off = make_cull_params(std::span{&view, 1}, f, {0.0F, 0.0F}, 0.2F, 0.0F);
     CHECK(visible(off, MeshMode::Unique, at(1e6F), 0.1F));
     CHECK(near(size_fade(off, at(1e6F), 0.1F), 1.0));
+    // Without a size (trees) there is no size limit.
+    CHECK(kept(1e6F, 0.0F) && near(size_fade(p, at(1e6F), 0.0F), 1.0));
 }
 
 VIPER_TEST("stress cull: the size limit counts the sharpest eye, from the middle of both") {
@@ -616,7 +618,7 @@ VIPER_TEST("stress content: the generated scene stands entirely on the test thea
     // The scene's frame sits at the ellipsoid (height 0): the ground is above it.
     CHECK(lo > 400.0F && hi < 700.0F && hi - lo < 60.0F);
 
-    // The smoke run draws some of each kind, and drops some: camera final-03l,
+    // The smoke run draws some of each kind: camera final-03l,
     // 1600x900 at render scale 0.25, its --stress-min-pixels.
     const double heading = core::dm::kPi / 6.0;
     const double sh = core::dm::sin(heading);
@@ -639,5 +641,4 @@ VIPER_TEST("stress content: the generated scene stands entirely on the test thea
         (c.instances()[i].sinks != 0 ? buildings : ribbons) += 1;
     }
     CHECK(buildings > 0 && ribbons > 0 && !r.instanced.empty());
-    CHECK(r.instanced.size() < c.instance_count(MeshMode::Instanced));
 }

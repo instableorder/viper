@@ -55,7 +55,7 @@ void main() {
         return;
     }
     float size_limit = s.orient.z * cull.limits.w;
-    if (cull.limits.w > 0.0 && dot(d, d) >= size_limit * size_limit) {
+    if (size_limit > 0.0 && dot(d, d) >= size_limit * size_limit) {
         return;
     }
     bool seen = false;

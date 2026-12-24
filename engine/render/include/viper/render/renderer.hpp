@@ -118,15 +118,15 @@ struct RenderSettings {
     DebugView debug_view = DebugView::Final;
     bool velocity = false;            // keep a velocity target (on by itself for the velocity view)
     double terrain_lod_pixels = 3.0;  // TerrainOptions::lod_pixels for this frame
-    bool terrain_adaptive_mesh = true;  // mesh density by relief (TerrainRenderer::set_mesh)
-    double terrain_mesh_pixels = 1.0;   // the error on screen a coarser mesh may have
+    TerrainMesh terrain_mesh = TerrainMesh::Adaptive;
+    double terrain_mesh_pixels = 1.0;  // the error on screen a coarser mesh may have
     // The stress scene's distance knob: instanced meshes (the trees) beyond this
     // are culled and shrink away over the last stress_fade_fraction of it
     // (m; 0: no limit). Reported in StressStats and the bench row.
     double stress_tree_distance_m = 5000.0;
     double stress_fade_fraction = 0.2;
-    // Stress scene instances smaller than this on screen (pixels of a building's
-    // height, a ribbon's width, a tree's height) are not drawn (0: draw all).
+    // Buildings and ribbons of the stress scene smaller than this on screen (pixels,
+    // stress::Instance::size) are not drawn (0: draw all).
     double stress_min_pixels = 2.5;
     // The cloud layer (Renderer::add_clouds): the march image's size relative to the scene
     // target (0.25..1; in a view with several cameras a resolution by angle,

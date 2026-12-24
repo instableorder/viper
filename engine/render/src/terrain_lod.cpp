@@ -1,6 +1,7 @@
 #include <viper/render/terrain_lod.hpp>
 #include <viper/sim/geo.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 namespace viper::render::terrain_lod {
@@ -19,12 +20,19 @@ namespace {
     return fy >= fx ? nw + fy * (sw - nw) + fx * (se - sw) : nw + fx * (ne - nw) + fy * (se - ne);
 }
 
-[[nodiscard]] double grid_error(const HeightWindow& w, int cells) {
-    const int stride = w.samples / cells;
+// The largest height error of a grid over a node, per quarter of the node
+// (x + 2 y). `inner` is the first sample past the border.
+[[nodiscard]] std::array<double, 4> grid_error(const double* inner, std::size_t row, int cells) {
+    const int stride = kSamples / cells;
+    const int half = cells / 2;
+    const double step = 1.0 / stride;
     const auto at = [&](int x, int y) {
-        return w.first[static_cast<std::size_t>(y) * w.row + static_cast<std::size_t>(x)];
+        return inner[static_cast<std::size_t>(y) * row + static_cast<std::size_t>(x)];
     };
-    double worst = 0.0;
+    // Two cells agree along the edge they share, so each cell leaves its last
+    // row and column to the next one, up to the quarter's edge.
+    const auto samples_of = [&](int cell) { return stride + ((cell + 1) % half == 0 ? 1 : 0); };
+    std::array<double, 4> worst{};
     for (int cy = 0; cy < cells; ++cy) {
         for (int cx = 0; cx < cells; ++cx) {
             const int x0 = cx * stride;
@@ -33,11 +41,11 @@ namespace {
             const double ne = at(x0 + stride, y0);
             const double sw = at(x0, y0 + stride);
             const double se = at(x0 + stride, y0 + stride);
-            for (int y = 0; y <= stride; ++y) {
-                for (int x = 0; x <= stride; ++x) {
-                    const double m = on_cell(nw, ne, sw, se, static_cast<double>(x) / stride,
-                                             static_cast<double>(y) / stride);
-                    worst = std::max(worst, std::abs(at(x0 + x, y0 + y) - m));
+            double& w = worst[static_cast<std::size_t>(cx / half + 2 * (cy / half))];
+            for (int y = 0; y < samples_of(cy); ++y) {
+                for (int x = 0; x < samples_of(cx); ++x) {
+                    const double m = on_cell(nw, ne, sw, se, x * step, y * step);
+                    w = std::max(w, std::abs(at(x0 + x, y0 + y) - m));
                 }
             }
         }
@@ -106,25 +114,24 @@ GridMesh grid_mesh() {
     return mesh;
 }
 
-GridErrors grid_errors(const HeightWindow& w, double side_m) {
-    GridErrors e{};
-    for (std::size_t d = 0; d < kDensityCount; ++d) {
-        const double cell = side_m / kDensities[d];
-        e[d] =
-            static_cast<float>(grid_error(w, kDensities[d]) + cell * cell / (8.0 * kEarthRadius));
-    }
-    return e;
-}
-
 NodeErrors node_errors(std::span<const double> heights, double side_m) {
     constexpr std::size_t kRow = kSamples + 3;
-    constexpr int kHalf = kSamples / 2;
-    const double* inner = heights.data() + kRow + 1;  // past the border
+    const double* inner = heights.data() + kRow + 1;
+    const auto with_curvature = [&](double error, int cells) {
+        const double cell = side_m / cells;
+        return static_cast<float>(error + cell * cell / (8.0 * kEarthRadius));
+    };
     NodeErrors out;
-    out.own = grid_errors({inner, kRow, kSamples}, side_m);
-    for (std::size_t q = 0; q < 4; ++q) {
-        const std::size_t at = (q >> 1U) * kHalf * kRow + (q & 1U) * kHalf;
-        out.quadrant[q] = grid_errors({inner + at, kRow, kHalf}, 0.5 * side_m);
+    for (std::size_t d = 0; d < kDensityCount; ++d) {
+        const std::array<double, 4> e = grid_error(inner, kRow, kDensities[d]);
+        out.own[d] = with_curvature(*std::max_element(e.begin(), e.end()), kDensities[d]);
+        for (std::size_t q = 0; q < 4 && d > 0; ++q) {
+            // A child's grid over this node's heights is the next finer grid here.
+            out.quadrant[q][d - 1] = with_curvature(e[q], kDensities[d]);
+        }
+    }
+    for (GridErrors& q : out.quadrant) {
+        q.back() = with_curvature(0.0, kSamples);  // a post on every sample
     }
     return out;
 }

@@ -71,7 +71,8 @@ struct Instance {
     std::int32_t mesh = 0;
     std::int32_t material = 0;
     // The metres the cull's size limit looks at: a building's height above the
-    // ground, a ribbon's width, a tree's height.
+    // ground, or a third of its half diagonal if that is more (a large flat roof is
+    // seen from above), a ribbon's width; 0: no size limit (trees).
     float size = 0.0F;
     // 1: near the size limit its part above z = 0 flattens into the ground. A whole word, so
     // the struct has no padding and identical content compares byte for byte.

@@ -289,13 +289,14 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
     CHECK(contains(actual, "\"vsync\":true"));
     CHECK(contains(actual, "\"busy_frames\":3,\"untimed_frames\":2}"));
 
-    info.vr = VrInfo{75.0, 13.3333, 600, 2, 3};
+    info.vr = VrInfo{75.0, true, 13.3333, 600, 2, 3};
     info.validation = true;
     const std::string vr = format_row(info, s);
     CHECK(contains(vr, "\"mode\":\"vr\""));
     CHECK(contains(vr, "\"validation\":true"));
     CHECK(contains(vr,
-                   "\"vr\":{\"target_hz\":75.0000,\"runtime_period_ms\":13.3333,\"frames\":600,"
+                   "\"vr\":{\"target_hz\":75.0000,\"eye_mask\":true,\"runtime_period_ms\":13.3333,"
+                   "\"frames\":600,"
                    "\"late_frames\":2,\"missed_periods\":3}"));
 }
 

@@ -94,8 +94,10 @@ void main() {
     }
     float avg_log2 = weight > 0.0 ? sum / weight : 0.0;
     // Reflected-light meter: EV100 = log2(L * S / K), S = 100, K = 12.5.
-    float target = clamp(avg_log2 + log2(100.0 / 12.5), EV_MIN, EV_MAX);
     float ev = state.ev100;
+    // Nothing metered (all of it masked): the exposure stays.
+    float target =
+        weight > 0.0 ? clamp(avg_log2 + log2(100.0 / 12.5), EV_MIN, EV_MAX) : ev;
     if (pc.fixed_ev100 != 0.0) {
         ev = pc.fixed_ev100;
     } else if (state.initialised == 0.0) {

@@ -86,6 +86,15 @@ class Theatre;
 
 namespace viper::render {
 
+// How the drawn nodes' grids are chosen (terrain_lod.hpp).
+enum class TerrainMesh : std::uint8_t {
+    Fixed,     // the same grid for every node
+    Adaptive,  // coarser where the ground is flat
+    Fine,      // and finer on the nearest ridges, within a triangle budget
+};
+[[nodiscard]] std::string_view terrain_mesh_name(TerrainMesh m) noexcept;
+[[nodiscard]] std::optional<TerrainMesh> parse_terrain_mesh(std::string_view name) noexcept;
+
 struct TerrainOptions {
     std::filesystem::path theatre;
     std::uint32_t slots = 2048;  // resident nodes (GPU memory: about 300 KB each with BC7)
@@ -191,10 +200,10 @@ public:
     void set_sun(const sim::Vec3& sun_ecef);
     // TerrainOptions::lod_pixels from the next update() on.
     void set_lod_pixels(double pixels) noexcept { options_.lod_pixels = pixels; }
-    // Mesh density by relief, or the same grid for every node; `pixels` is
-    // the error on screen a coarser grid may have. From the next update() on.
-    void set_mesh(bool adaptive, double pixels) noexcept {
-        adaptive_mesh_ = adaptive;
+    // `pixels` is the error on screen a coarser grid may have. From the next
+    // update() on.
+    void set_mesh(TerrainMesh mesh, double pixels) noexcept {
+        mesh_ = mesh;
         mesh_pixels_ = pixels;
     }
     [[nodiscard]] const TerrainStats& stats() const noexcept { return stats_; }
@@ -339,7 +348,7 @@ private:
     // This frame's instances per density, in the list's order: finest first.
     std::array<std::uint32_t, terrain_lod::kDensityCount> density_count_{};
     std::vector<std::uint8_t> densities_;  // per draw_list_ entry
-    bool adaptive_mesh_ = true;
+    TerrainMesh mesh_ = TerrainMesh::Adaptive;
     double mesh_pixels_ = 1.0;
     float skirt_per_metre_ = 0.0F;
     std::uint32_t backdrop_index_count_ = 0;

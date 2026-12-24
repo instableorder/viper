@@ -46,6 +46,9 @@ void main() {
     float surface = surface_distance(depth, scale);
     out_march = vec4(0.0, 0.0, 0.0, 1.0);
     out_distance = surface;
+    if (!visible) {
+        return;  // nobody sees it
+    }
 
     float base = pc.layer.x;
     float top = base + pc.layer.y;

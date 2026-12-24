@@ -18,11 +18,13 @@ struct Vertex {
     float x, y, eye;
 };
 
+// A triangle cut by four edges has at most seven corners; rounding may add some.
+using Polygon = std::array<float2, 16>;
+
 // Keeps the part of a convex polygon where a x + b y <= c.
-std::size_t clip(const std::array<float2, 7>& in, std::size_t n, std::array<float2, 7>& out,
-                 double a, double b, double c) {
+std::size_t clip(const Polygon& in, std::size_t n, Polygon& out, double a, double b, double c) {
     std::size_t m = 0;
-    for (std::size_t i = 0; i < n; ++i) {
+    for (std::size_t i = 0; i < n && m + 2 <= out.size(); ++i) {
         const float2 p = in[i];
         const float2 q = in[(i + 1) % n];
         const double dp = a * double{p.x} + b * double{p.y} - c;
@@ -51,9 +53,8 @@ float2 eye_mask_position(const Fov& fov, float2 vertex) noexcept {
 double eye_mask_hidden_share(std::span<const float2> triangles, const Fov& fov) noexcept {
     double area = 0.0;
     for (std::size_t t = 0; t + 2 < triangles.size(); t += 3) {
-        // A triangle cut by four edges has at most seven corners.
-        std::array<float2, 7> a{triangles[t], triangles[t + 1], triangles[t + 2]};
-        std::array<float2, 7> b{};
+        Polygon a{triangles[t], triangles[t + 1], triangles[t + 2]};
+        Polygon b{};
         std::size_t n = clip(a, 3, b, -1.0, 0.0, fov.left);
         n = clip(b, n, a, 1.0, 0.0, fov.right);
         n = clip(a, n, b, 0.0, 1.0, fov.up);
@@ -150,6 +151,10 @@ void EyeMaskPass::extract(const Scene& scene, std::span<const CullView> /*cull*/
                    "eye mask: {} and {} vertices, hiding {:.1f} % of the left eye's image and "
                    "{:.1f} % of the right's",
                    counts_[0], counts_[1], share[0] * 100.0, share[1] * 100.0);
+    constexpr double kPlausible = 0.4;
+    if (std::max(share[0], share[1]) > kPlausible) {
+        VIPER_LOG_WARN("render", "eye mask: that is a lot; --no-eye-mask turns it off");
+    }
 }
 
 void EyeMaskPass::draw_scene(PassContext& pass, const ViewContext& view) const {

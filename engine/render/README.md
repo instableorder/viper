@@ -86,10 +86,9 @@ cull into `vkCmdDrawIndexedIndirectCount`, the instance in `firstInstance`) or *
 crown: one `vkCmdDrawIndexedIndirect` whose instance count the cull writes, a visible list the
 vertex shader reads). One cull per frame against the union of the main view's eye frusta, with a
 distance limit and fade for instanced meshes (`RenderSettings::stress_tree_distance_m`, reported
-in `StressStats` and the bench row), and a size limit for every instance
-(`RenderSettings::stress_min_pixels`): one whose building height, ribbon width or tree height
-would cover fewer pixels than that is dropped, since the aerial photo under it shows it already;
-buildings sink into the ground and trees shrink just before. Extra views (`--mirror`) do not
+in `StressStats` and the bench row), and a size limit for buildings and ribbons
+(`RenderSettings::stress_min_pixels`): one that would cover fewer pixels than that is dropped,
+since the aerial photo under it shows it already; buildings sink into the ground just before. Extra views (`--mirror`) do not
 select the feature. Instances
 are in the scene anchor's tangent frame (east, north, up, floats, DR-03) and reach the GPU with
 the frame's rotation and its offset from the view's reference eye in the push constants.
@@ -201,18 +200,18 @@ atmosphere shaders are km.
   nine ellipsoid points) in a slot table. Nodes are drawn by an implicit
   grid with skirts, one instanced draw per grid density, the finest first
   (`terrain.vert`): no vertex buffer, the vertex shader places each post from
-  the frame and the heights. A node takes the coarsest grid (16, 32, 64 or 128
+  the frame and the heights. A node takes the coarsest grid (16, 32 or 64
   cells) whose vertical error, computed by the worker that builds it, is at
   most `terrain-mesh-pixels` (default 1) at its nearest point, so flat ground
-  costs few triangles. The 128 grid goes to the nearest nodes only, as long
-  as a view stays within 1.5 times the triangles of `--terrain-mesh fixed`,
-  which draws every node with 64 cells.
-  Level of detail is by distance from the middle
+  costs few triangles. `--terrain-mesh fixed` draws every node with 64
+  cells; `fine` also gives the nearest ridges 128, as long as a view stays
+  within 1.5 times the triangles of `fixed`. Level of detail is by distance from the middle
   of the main view's eyes: level z is drawn out to `range(z)`, half as far
   for each finer level (about `lod_pixels` pixels per mesh cell, at least
   320 cells), and across the outer 30 % of that range heights, albedo and
-  normals blend to the parent's (with a fixed mesh the odd posts also slide
-  onto the parent's grid, so the two meet exactly). Neighbours along an edge
+  normals blend to the parent's (the 64 grid's odd posts also slide onto the
+  parent's grid, so where both have 64 cells the two meet exactly).
+  Neighbours along an edge
   are apart by at most their two errors, about two `terrain-mesh-pixels`,
   which the skirts cover (checked in `test_terrain_lod.cpp`). Normals are per pixel from the height texture
   (`terrain.frag`). Nodes are built on worker threads from the theatre's

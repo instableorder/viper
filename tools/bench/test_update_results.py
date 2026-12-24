@@ -60,6 +60,10 @@ class UpdateResults(unittest.TestCase):
                                                "late_frames": 2, "missed_periods": 3}))
         self.assertIn("vr 75 Hz", line)
         self.assertIn("2 late of 600 frames", line)
+        self.assertNotIn("eye mask", line)
+        masked = row(mode="vr", vr={"target_hz": 75.0, "runtime_period_ms": 13.33, "frames": 600,
+                                    "late_frames": 2, "missed_periods": 3, "eye_mask": True})
+        self.assertIn("vr 75 Hz, eye mask", ur.table_line(masked))
 
     def test_stress_row_states_scene_and_knob_and_never_replaces_the_baseline(self):
         stress = {"scene": "vegas", "scene_hash": "00ff00ff00ff00ff", "buildings": 98765, "ribbon_chunks": 4321,

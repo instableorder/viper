@@ -30,6 +30,7 @@
 #include <cstring>
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
+#include <span>
 #include <string_view>
 
 namespace viper::xr {
@@ -463,9 +464,20 @@ void Session::Impl::read_hidden_mesh() {
         if (!get(m)) {
             continue;
         }
-        for (const std::uint32_t i : indices) {
-            const XrVector2f v = i < vertices.size() ? vertices[i] : XrVector2f{};
-            mesh[eye].push_back({v.x, v.y});
+        // Whole triangles with valid corners only: a wrong one would hide part of
+        // the view, or shift the other eye's.
+        const std::size_t vertex_count =
+            std::min<std::size_t>(vertices.size(), m.vertexCountOutput);
+        const std::size_t index_count = std::min<std::size_t>(indices.size(), m.indexCountOutput);
+        for (std::size_t t = 0; t + 2 < index_count; t += 3) {
+            const std::span<const std::uint32_t> corners{&indices[t], 3};
+            if (std::any_of(corners.begin(), corners.end(),
+                            [&](std::uint32_t i) { return i >= vertex_count; })) {
+                continue;
+            }
+            for (const std::uint32_t i : corners) {
+                mesh[eye].push_back({vertices[i].x, vertices[i].y});
+            }
         }
     }
     if (mesh[0].empty() && mesh[1].empty()) {
@@ -631,6 +643,7 @@ void Session::poll() {
                     auto bi = make<XrSessionBeginInfo>(XR_TYPE_SESSION_BEGIN_INFO);
                     bi.primaryViewConfigurationType = kViewConfig;
                     s.running = s.check(api.xrBeginSession(s.session, &bi), "xrBeginSession");
+                    s.read_hidden_mesh();  // some runtimes may know it only now
                 } else if (e.state == XR_SESSION_STATE_STOPPING && s.running) {
                     s.check(api.xrEndSession(s.session), "xrEndSession");
                     s.running = false;

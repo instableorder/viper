@@ -233,6 +233,7 @@ private:
 
 struct VrInfo {
     double target_hz = 0.0;  // the refresh rate this run was labelled with
+    bool eye_mask = false;   // what the lenses hide was left out
     double runtime_period_ms = 0.0;
     std::uint32_t frames = 0;
     std::uint32_t late_frames = 0;

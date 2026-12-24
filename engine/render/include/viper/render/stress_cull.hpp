@@ -7,8 +7,9 @@
 //
 // An instance too small on screen to add anything to the ground's aerial photo
 // is dropped as well (Instance::size, `min_pixels`). Over the last
-// kSizeFadeFraction before that distance a building sinks into the ground and a
-// tree shrinks; a ribbon is flat and just stops.
+// kSizeFadeFraction before that distance a building sinks into the ground; a
+// ribbon is flat and just stops. Trees have no size and only the distance limit:
+// a forest is seen as a mass, and they do not stand where the photo has them.
 //
 // Everything is in the scene frame (stress_content.hpp), float, with the
 // same arithmetic as the shader so the two agree on every sphere that is not

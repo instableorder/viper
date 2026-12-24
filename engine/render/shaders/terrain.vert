@@ -4,9 +4,9 @@
 // vertex index -> post (i, j) of the finest grid, or a skirt vertex below an
 // edge post. Position = the node frame at the post plus up times the height,
 // which blends to the parent's across the morph band, so both sides of an
-// edge between levels follow the same heights. With a fixed mesh the odd
+// edge between levels follow the same heights. On the ordinary grid the odd
 // posts also slide to their even neighbour (CDLOD-style), so a fully morphed
-// node has the parent's vertices and triangles.
+// node has the vertices and triangles of a parent on that grid.
 #include "terrain.glsl"
 
 layout(location = 0) out vec3 out_rel;  // relative to the view's reference eye

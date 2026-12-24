@@ -440,6 +440,7 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
     }
     if (info.vr) {
         r += ",\"vr\":{\"target_hz\":" + num(info.vr->target_hz) +
+             ",\"eye_mask\":" + (info.vr->eye_mask ? "true" : "false") +
              ",\"runtime_period_ms\":" + num(info.vr->runtime_period_ms) +
              std::format(",\"frames\":{},\"late_frames\":{},\"missed_periods\":{}}}",
                          info.vr->frames, info.vr->late_frames, info.vr->missed_periods);
