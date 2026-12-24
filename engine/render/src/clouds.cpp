@@ -217,6 +217,22 @@ std::vector<std::uint8_t> bake_noise(std::uint32_t size, std::uint32_t seed) {
     return out;
 }
 
+double cover_offset(Quality quality, double coverage) noexcept {
+    constexpr double kClear = -1.0;  // the densest noise under the densest weather stays empty
+    constexpr double kClosed = 1.0;
+    if (coverage <= 0.0) {
+        return kClear;
+    }
+    if (coverage >= 1.0) {
+        return kClosed;
+    }
+    // Fitted to the baked noise: the offsets at which columns close are spread like a logistic
+    // distribution. The target quality's erosion takes the same bite everywhere.
+    const double eroded = quality == Quality::Target ? 0.078 : 0.0;
+    const double offset = 0.009 + 0.123 * std::log(coverage / (1.0 - coverage)) + eroded;
+    return std::clamp(offset, kClear, kClosed);
+}
+
 Extent2 march_extent(Extent2 target, double scale) noexcept {
     const double s = std::clamp(scale, 0.05, 1.0);
     const auto scaled = [s](std::uint32_t v) {

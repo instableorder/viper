@@ -264,7 +264,8 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     push.march_width = static_cast<float>(size.width);
     push.steps = static_cast<int>(clouds::effective_steps(quality, settings_.clouds_steps));
     push.layer = {static_cast<float>(clouds::kBaseHeightM), static_cast<float>(clouds::kThicknessM),
-                  static_cast<float>(std::clamp(settings_.clouds_coverage, 0.0, 1.0)), 1.0F};
+                  static_cast<float>(clouds::cover_offset(quality, settings_.clouds_coverage)),
+                  1.0F};
 
     const std::string suffix = rc.name == "main" ? "" : std::format(" ({})", rc.name);
     const VkDescriptorSet frame_set = rc.frame_set;

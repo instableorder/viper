@@ -113,7 +113,8 @@
 //     --clouds-steps N     march steps (4..256; default 24 crude, 64 target)
 //     --clouds-quality Q   crude (default) or target: detail erosion, a multiple-scattering
 //                          approximation and more steps
-//     --clouds-coverage F  0 clear .. 1 overcast (default 0.5)
+//     --clouds-coverage F  the share of the sky with cloud overhead: 0 clear .. 1 closed
+//                          (default 0.5)
 //   Fight (crude-fight slice):
 //     --fight              the fight scenario: radar on, an AI bandit ahead; starts
 //                          in the air north of Nellis unless --air is given

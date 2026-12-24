@@ -1,9 +1,10 @@
 // The clouds feature's pure parts (PR 2): the noise bake, the world-anchored
-// dither, the noise coordinates, and the layer's shell as the shaders compute it
-// (clouds_shape.h). No GPU.
+// dither, the noise coordinates, and the layer's shell and density as the shaders
+// compute them (clouds_shape.h). No GPU.
 #include "test_harness.hpp"
 
 #include <viper/render/clouds.hpp>
+#include <viper/sim/geo.hpp>
 
 #include <algorithm>
 #include <array>
@@ -18,6 +19,7 @@ using namespace viper::render::clouds;
 namespace {
 
 constexpr double kPlanet = 6360000.0;
+constexpr double kExtinction = 0.04;  // of density 1, per metre (SIGMA_E in clouds.glsl)
 
 struct Interval {
     double enter, exit;
@@ -49,7 +51,64 @@ double height_along(double eye_h, double mu, double t) {
     return std::sqrt(c * c + 2.0 * c * mu * t + t * t) - kPlanet;
 }
 
+// Share of the sky over southern Nevada, 200 km across, that holds cloud overhead.
+double covered_share(Quality quality, double coverage) {
+    constexpr int kSide = 45;
+    constexpr int kSamples = 30;
+    constexpr double kStepM = kThicknessM / kSamples;
+    const auto offset = static_cast<float>(cover_offset(quality, coverage));
+    int covered = 0;
+    for (int i = 0; i < kSide * kSide; ++i) {
+        const int row = i / kSide;
+        const int column = i % kSide;
+        const double lat = 36.1 + 1.8 * (row / (kSide - 1.0) - 0.5);
+        const double lon = -115.2 + 2.2 * (column / (kSide - 1.0) - 0.5);
+        double optical_depth = 0.0;
+        for (int k = 0; k < kSamples; ++k) {
+            const double up = (k + 0.5) * kStepM;
+            const std::array<float, 3> q = noise_origin(eye_cell(sim::geo::to_ecef(
+                {sim::degrees(lat), sim::degrees(lon), sim::metres(kBaseHeightM + up)})));
+            const float density =
+                render::gpu::cloud_shape({q[0], q[1], q[2]}, static_cast<float>(up / kThicknessM),
+                                         offset, quality == Quality::Target);
+            optical_depth += static_cast<double>(density) * kExtinction * kStepM;
+        }
+        covered += optical_depth > 0.1 ? 1 : 0;
+    }
+    return static_cast<double>(covered) / (kSide * kSide);
+}
+
 }  // namespace
+
+// The volume as the GPU's sampler reads it: linear between texel centres, repeating.
+render::gpu::vec4 render::gpu::cloud_noise(vec3 q) {
+    static const std::vector<std::uint8_t> volume = bake_noise(kNoiseSize, kNoiseSeed);
+    constexpr auto n = static_cast<int>(kNoiseSize);
+    std::array<int, 3> cell{};
+    std::array<float, 3> part{};
+    const std::array<float, 3> at{q.x, q.y, q.z};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const float texel = at[axis] * static_cast<float>(n) - 0.5F;
+        const float whole = std::floor(texel);
+        part[axis] = texel - whole;
+        cell[axis] = static_cast<int>(whole);
+    }
+    std::array<float, 4> sum{};
+    for (int corner = 0; corner < 8; ++corner) {
+        float weight = 1.0F / 255.0F;
+        std::size_t texel = 0;
+        for (std::size_t axis = 3; axis-- > 0;) {
+            const int upper = (corner >> axis) & 1;
+            weight *= upper == 1 ? part[axis] : 1.0F - part[axis];
+            texel =
+                texel * kNoiseSize + static_cast<std::size_t>((((cell[axis] + upper) % n) + n) % n);
+        }
+        for (std::size_t c = 0; c < sum.size(); ++c) {
+            sum[c] += weight * static_cast<float>(volume[texel * 4 + c]);
+        }
+    }
+    return {sum[0], sum[1], sum[2], sum[3]};
+}
 
 VIPER_TEST("clouds: the noise bake is deterministic and depends on its seed") {
     const std::vector<std::uint8_t> a = bake_noise(16, kNoiseSeed);
@@ -274,6 +333,35 @@ VIPER_TEST("clouds: the march starts where the ray enters the layer and stays in
         }
     }
     CHECK(marched > 500);
+}
+
+VIPER_TEST("clouds: coverage is the share of the sky with cloud, in both qualities") {
+    for (const Quality quality : {Quality::Crude, Quality::Target}) {
+        CHECK(near(covered_share(quality, 0.0), 0.0, 0.0));
+        CHECK(near(covered_share(quality, 1.0), 1.0, 0.0));
+        double last = 0.0;
+        for (const double coverage : {0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95}) {
+            const double share = covered_share(quality, coverage);
+            CHECK(near(share, coverage, 0.05));
+            CHECK(share > last);
+            last = share;
+        }
+    }
+    CHECK(near(cover_offset(Quality::Crude, -1.0), cover_offset(Quality::Crude, 0.0), 0.0));
+    CHECK(near(cover_offset(Quality::Target, 2.0), cover_offset(Quality::Target, 1.0), 0.0));
+}
+
+VIPER_TEST("clouds: a clear sky is empty everywhere, not only where it was sampled") {
+    // The densest noise there is, in the middle of the layer's height profile.
+    std::array<std::uint8_t, 2> most{};
+    const std::vector<std::uint8_t> volume = bake_noise(kNoiseSize, kNoiseSeed);
+    for (std::size_t i = 0; i < volume.size(); i += 4) {
+        most = {std::max(most[0], volume[i]), std::max(most[1], volume[i + 1])};
+    }
+    for (const Quality quality : {Quality::Crude, Quality::Target}) {
+        const double cover = cover_offset(quality, 0.0) + (most[1] / 255.0 - 0.4) * 1.5;
+        CHECK(most[0] / 255.0 <= (1.0 - cover) * 0.85);
+    }
 }
 
 VIPER_TEST("clouds: the march image is the target scaled, never empty") {

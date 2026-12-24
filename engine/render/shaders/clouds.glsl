@@ -2,7 +2,7 @@
 // world-anchored dither and noise coordinates, density and lighting.
 // include/viper/render/clouds.hpp has the same dither and noise coordinates in
 // C++ (the unit tests pin that side down); keep them together. The layer's
-// shell is in clouds_shape.h, which the tests run themselves.
+// shell and density are in clouds_shape.h, which the tests run themselves.
 //
 // One layer between two heights above the ellipsoid, a shell around the
 // planet sphere the atmosphere uses. Lengths in metres here (the atmosphere's
@@ -80,32 +80,19 @@ vec3 noise_origin(ViewData v) {
 
 vec3 eye_noise;  // noise_origin of the eye being marched, set before cloud_density
 
+vec4 cloud_noise(vec3 q) {
+    return textureLod(noise_volume, q, 0.0);
+}
+
+#ifdef CLOUDS_TARGET
+const bool ERODED = true;
+#else
+const bool ERODED = false;
+#endif
+
 // Density 0..1 at `rel`, `h` metres above the ellipsoid.
 float cloud_density(vec3 rel, float h) {
-    float hf = (h - pc.layer.x) / pc.layer.y;
-    if (hf <= 0.0 || hf >= 1.0) {
-        return 0.0;
-    }
-    vec3 q = eye_noise + rel / NOISE_TILE_M;
-    // Coverage varies over tens of kilometres: the lumps channel read at a fraction of the frequency.
-    float weather = textureLod(noise_volume, q * 0.125 + 0.31, 0.0).g;
-    float cover = clamp(pc.layer.z + (weather - 0.4) * 1.5, 0.0, 1.0);
-    float profile = smoothstep(0.0, 0.12, hf) * smoothstep(1.0, 0.55, hf);
-    // shape <= 1, so here the density below is 0 whatever it is: spare the fetch.
-    if ((1.0 - cover) * 0.85 >= profile) {
-        return 0.0;
-    }
-    float shape = textureLod(noise_volume, q, 0.0).r;
-    float d = clamp((shape * profile - (1.0 - cover) * 0.85) * 2.5, 0.0, 1.0);
-#ifdef CLOUDS_TARGET
-    // Erosion: wisps and billows eat the edges, more where the cloud is thin.
-    if (d > 0.0) {
-        vec4 n = textureLod(noise_volume, q * 4.0, 0.0);
-        float wisps = n.g * 0.5 + n.b * 0.3 + n.a * 0.2;
-        d = clamp(d - (1.0 - wisps) * 0.35 * (1.0 - 0.5 * d), 0.0, 1.0);
-    }
-#endif
-    return d;
+    return cloud_shape(eye_noise + rel / NOISE_TILE_M, (h - pc.layer.x) / pc.layer.y, pc.layer.z, ERODED);
 }
 
 // --- Light -----------------------------------------------------------------------------------

@@ -328,8 +328,8 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 // The clouds passes (src/clouds_pass.hpp): what every eye shares. Each eye's
 // own position is in its ViewData.
 struct CloudsPush {
-    vec4 layer;         // x base height above the ellipsoid (m), y thickness (m), z coverage 0..1,
-                        // w density scale
+    vec4 layer;         // x base height above the ellipsoid (m), y thickness (m),
+                        // z clouds::cover_offset, w density scale
     float near_plane;   // m
     float march_width;  // march image width, pixels
     int steps;          // march steps

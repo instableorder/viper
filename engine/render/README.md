@@ -121,9 +121,10 @@ layer, no weather: a shell between
 terrain around Las Vegas on purpose. The noise is a 64^3 volume baked at startup from a fixed seed
 (`clouds.hpp`, `bake_noise`): Perlin-Worley for the body, three Worley channels for erosion; it tiles
 every 12 km and is read through the eye's position in tiles (reduced in integer metres, so float is
-enough) so the clouds stay where they are as the eye moves. Where a ray is inside the
-shell is a function in `shaders/clouds_shape.h`, which C++ can include too: `test_clouds` runs the
-shader's own code. `clouds march` is a
+enough) so the clouds stay where they are as the eye moves. Coverage is the share of the sky with
+cloud overhead, 0 clear to 1 closed, the same in both qualities (`clouds::cover_offset`, fitted to
+the noise). The shell and the density are functions in `shaders/clouds_shape.h`, which C++ can
+include too: `test_clouds` runs the shader's own code. `clouds march` is a
 fullscreen fragment pass in the multiview path at `clouds_march_scale` of the target (in a view
 with several cameras, by angle: as fine as that scale on a 1080p, 60 degree screen, about 9 march
 pixels per degree at 0.5, `march_extent_by_angle`), with

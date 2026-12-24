@@ -1,8 +1,8 @@
 // The clouds feature's pure parts (features::kClouds, DR-56): the world-anchored
-// dither and noise coordinates, and the baked noise volume.
+// dither and noise coordinates, the baked noise volume and what the settings mean.
 // The dither and the noise coordinates have counterparts in shaders/clouds.glsl
 // that do the same arithmetic; the unit tests pin this side down. The layer's
-// shell is in shaders/clouds_shape.h, which the tests run as it is.
+// shell and density are in shaders/clouds_shape.h, which the tests run as it is.
 //
 // One hand-set layer, no weather: a shell around the ellipsoid between two
 // geodetic heights. The planet is the sphere the atmosphere tables use (radius
@@ -93,6 +93,11 @@ inline constexpr std::uint32_t kTargetSteps = 64;
         requested != 0 ? requested : (quality == Quality::Target ? kTargetSteps : kCrudeSteps);
     return steps < 4 ? 4 : (steps > 256 ? 256 : steps);
 }
+
+// What cloud_shape (shaders/clouds_shape.h) adds to the weather so that `coverage` (0..1) is the
+// share of the sky with cloud overhead (optical depth over 0.1), in either quality. 0: no cloud
+// anywhere; 1: closed.
+[[nodiscard]] double cover_offset(Quality quality, double coverage) noexcept;
 
 // March image size for a scene target size and a march scale (0..1), at least 1 x 1.
 struct Extent2 {

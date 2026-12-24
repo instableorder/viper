@@ -1,5 +1,6 @@
 // The cloud layer's shape, shared by the cloud shaders and the unit tests, which run these
-// functions on the CPU: where a ray is inside the layer. No textures or uniforms here.
+// functions on the CPU: where a ray is inside the layer, and how dense the cloud is at a point.
+// No textures or uniforms here: the includer defines cloud_noise.
 #ifndef VIPER_CLOUDS_SHAPE_H
 #define VIPER_CLOUDS_SHAPE_H
 
@@ -11,12 +12,21 @@
 
 namespace viper::render::gpu {
 #define VIPER_INLINE inline
+using vec3 = float3;
+using std::clamp;
 using std::max;
 using std::min;
 using std::sqrt;
+inline float smoothstep(float edge0, float edge1, float x) {
+    const float t = clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
 #else
 #define VIPER_INLINE
 #endif
+
+// The noise volume (clouds::bake_noise), `q` in tiles, repeating.
+vec4 cloud_noise(vec3 q);
 
 // Roots of t^2 + 2 b t + c = 0 without cancelling: x = near, y = far.
 VIPER_INLINE vec2 stable_roots(float b, float c, float s) {
@@ -58,6 +68,33 @@ VIPER_INLINE vec2 shell_first_piece(float planet_m, float h_eye, float mu, float
         }
     }
     return piece;
+}
+
+// Density 0..1 at `q` (noise tiles), at the share `hf` of the layer's height. `cover_offset` is
+// clouds::cover_offset of the coverage asked for; `eroded` the target quality.
+VIPER_INLINE float cloud_shape(vec3 q, float hf, float cover_offset, bool eroded) {
+    if (hf <= 0.0f || hf >= 1.0f) {
+        return 0.0f;
+    }
+    // Coverage varies over tens of kilometres: the lumps channel read at a fraction of the
+    // frequency. No lower limit: held at 0 the densest noise would stay cloud in a clear sky.
+    vec3 weather_shift = {0.31f, 0.31f, 0.31f};
+    float weather = cloud_noise(q * 0.125f + weather_shift).y;
+    float cover = min(cover_offset + (weather - 0.4f) * 1.5f, 1.0f);
+    float threshold = (1.0f - cover) * 0.85f;
+    float profile = smoothstep(0.0f, 0.12f, hf) * (1.0f - smoothstep(0.55f, 1.0f, hf));
+    // The body noise is at most 1, so here the density below is 0 whatever it is: spare the fetch.
+    if (threshold >= profile) {
+        return 0.0f;
+    }
+    float d = clamp((cloud_noise(q).x * profile - threshold) * 2.5f, 0.0f, 1.0f);
+    if (eroded && d > 0.0f) {
+        // Wisps and billows eat the edges, more where the cloud is thin.
+        vec4 n = cloud_noise(q * 4.0f);
+        float wisps = n.y * 0.5f + n.z * 0.3f + n.w * 0.2f;
+        d = clamp(d - (1.0f - wisps) * 0.35f * (1.0f - 0.5f * d), 0.0f, 1.0f);
+    }
+    return d;
 }
 
 #ifdef __cplusplus
