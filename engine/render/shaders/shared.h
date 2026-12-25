@@ -37,14 +37,8 @@ struct ViewData {
     vec4 fov;          // tangents: left, right, up, down
     vec4 eye_up;       // xyz geodetic up at the eye (ECEF), w eye height above ellipsoid (m)
     vec4 viewport;     // width, height, 1/width, 1/height (pixels of the scene target)
-    // The eye's ECEF position in two pieces (clouds::EyeCell): the integer metre
-    // is exact, the float remainder is rounded (under 1e-7 m). For patterns
-    // anchored to the world.
-    vec4 eye_rem;  // xyz remainder within the integer metre (m), w unused
-    int eye_x;     // integer metre
-    int eye_y;
-    int eye_z;
-    int eye_pad;
+    // The eye in the cloud field (clouds::FieldEye): xy its place, zw from the anchor's axis.
+    vec4 cloud_eye;
 };
 
 // Set 0 binding 0, every pipeline (std140).
@@ -61,6 +55,9 @@ struct FrameUniforms {
     vec4 ground_albedo;  // rgb albedo of the backdrop and the sphere beyond, w unused
     mat4 sky_frame;      // rotation ECEF -> sky frame at the reference eye (x towards the
                          // sun's azimuth, z geodetic up): mat3(sky_frame) * d
+    vec4 cloud_east;     // xyz the cloud field's axes in ECEF (clouds::FieldFrame), w unused
+    vec4 cloud_north;
+    vec4 cloud_sun;  // xyz unit vector to the sun in the field, w unused
 };
 
 // Set 0 binding 5 (std430): written by exposure.comp at the end of a frame.
@@ -344,20 +341,32 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 #define VIPER_CLOUDS_OPEN_SIZE 256
 #define VIPER_CLOUDS_OPEN_LAYERS 16
 
-// clouds::StepOffset
-#define VIPER_CLOUDS_OFFSET_WORLD 0
-#define VIPER_CLOUDS_OFFSET_FIXED 1
-#define VIPER_CLOUDS_OFFSET_OFF 2
-
 // The clouds passes (src/clouds_pass.hpp): what every eye shares. Each eye's
-// own position is in its ViewData.
+// own place in the field is in its ViewData.
 struct CloudsPush {
-    vec4 layer;         // x base height above the ellipsoid (m), y thickness (m),
-                        // z clouds::cover_offset, w unused
+    vec4 layer;         // x base height above the ellipsoid (m), y thickness (m), z height of the
+                        // shape volume (m), w unused
     float near_plane;   // m
     float march_width;  // march image width, pixels
     int samples;        // the most densities a ray may read along its way
-    int step_offset;    // VIPER_CLOUDS_OFFSET_*
+    int sun_samples;    // from here on CloudQuality (clouds_ray.h)
+    float step;
+    float growth;
+    float sun_reach;
+    int detail;
+    int sun_detail;
+    int pad0;
+    int pad1;
+    int pad2;
+};
+
+// One layer of a light volume, or all (clouds_sun.comp, clouds_open.comp).
+struct CloudLightPush {
+    vec4 layer;  // as in CloudsPush
+    int first;   // the first layer to compute (0: the lowest)
+    int pad0;
+    int pad1;
+    int pad2;
 };
 
 struct ExposurePush {

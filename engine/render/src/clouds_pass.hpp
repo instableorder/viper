@@ -1,35 +1,35 @@
-// The cloud layer (features::kClouds, DR-56, visual-fidelity slice PR 2): one
-// hand-set layer, a shell between two heights above the ellipsoid, marched
-// through a baked noise volume.
+// The cloud layer (features::kClouds, DR-56, visual-fidelity slice): one layer, a shell between two
+// heights above the ellipsoid, filled with a field of clouds that repeats and is generated at start
+// (include/viper/render/clouds_field.hpp).
 //
-// A client of the post-resolve hook (Feature::add_resolved_passes): the scene
+// Once a frame, before the views: the light in the field, two volumes that repeat with it, so they
+// need nothing of the aircraft. "clouds light" renews one layer of one of them, as long as the sun
+// moves, and all of them when it jumps or the coverage changes (shaders/clouds_sun.comp,
+// clouds_open.comp). "clouds map" uploads the map of a new coverage.
+//
+// Then a client of the post-resolve hook (Feature::add_resolved_passes): the scene
 // pass and its resolve are done, so the resolved depth exists and the colour
-// is the scene's. Two passes per view, in the multiview path (one pass covers
+// is the scene's. Three passes per view, in the multiview path (one pass covers
 // every eye, each ray starting at its own eye, ViewData):
 //
 //   clouds march     the layer, ray marched at a fraction of the target's size
-//                    (RenderSettings::clouds_march_scale), early-out at the
+//                    (clouds::QualityNumbers::march_scale), early-out at the
 //                    resolved depth: radiance and transmittance, and the
-//                    distance each ray stopped at (shaders/clouds_march.glsl);
-//   clouds upsample  the march image up to the target's size, weighted by how
+//                    distance each ray stopped at (shaders/clouds_march.frag);
+//   clouds smooth    the march image, each pixel mixed with its neighbours, against flicker
+//                    (shaders/clouds_smooth.frag);
+//   clouds upsample  that image up to the target's size, weighted by how
 //                    well each march pixel's distance fits the pixel's own
 //                    depth, composited into the scene colour with the alpha
 //                    (the HUD mask) left alone (shaders/clouds_upsample.frag).
-//
-// The march image (two textures) is the only thing between them. A temporal
-// accumulation (decision 1 of the slice defers it) would be a third pass that
-// reads the march image and history and writes the image the upsample reads:
-// neither existing pass changes.
-//
-// Noise and dither are anchored to the ECEF axes through eye pieces (the
-// integer metre exact, the float remainder rounded)
-// (include/viper/render/clouds.hpp), so the clouds do not swim as the eye
-// moves.
 #pragma once
 
 #include "atmosphere.hpp"
 #include "context.hpp"
 #include "feature.hpp"
+
+#include <viper/render/clouds_field.hpp>
+#include <viper/sim/vec.hpp>
 
 #include <array>
 #include <cstdint>
@@ -43,10 +43,10 @@ namespace viper::render {
 
 class CloudsPass final : public Feature {
 public:
-    CloudsPass(RenderContext& ctx, Atmosphere& atmosphere);
+    CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds::FieldStyle& style);
     ~CloudsPass() override;
 
-    // The noise volume is baked and uploaded; false (logged) if not.
+    // The field is made and uploaded; false (logged) if not.
     [[nodiscard]] bool ok() const noexcept { return ok_; }
 
     [[nodiscard]] std::string_view name() const override { return "clouds"; }
@@ -54,22 +54,26 @@ public:
     [[nodiscard]] bool create_pipelines(const TargetFormat& format) override;
     void retain_pipelines(std::span<const TargetFormat> used) override;
     void extract(const Scene& scene, std::span<const CullView> cull, std::uint32_t slot) override;
+    void prepare(PrepareContext& ctx) override;
     void add_resolved_passes(ResolvedContext& resolved) override;
     // The march image size of the last view whose images were made (0 when none).
     [[nodiscard]] VkExtent2D march_extent() const noexcept { return last_march_extent_; }
 
+    [[nodiscard]] const clouds::FieldStyle& style() const noexcept { return field_.style(); }
+    [[nodiscard]] double greatest_coverage() const noexcept { return field_.greatest_coverage(); }
+
 private:
     struct Pipes {
-        VkPipeline march_crude = VK_NULL_HANDLE;
-        VkPipeline march_target = VK_NULL_HANDLE;
+        VkPipeline march = VK_NULL_HANDLE;
+        VkPipeline smooth = VK_NULL_HANDLE;
         VkPipeline upsample = VK_NULL_HANDLE;
         void destroy(Gpu& gpu) {
-            gpu.destroy_later(march_crude);
-            gpu.destroy_later(march_target);
+            gpu.destroy_later(march);
+            gpu.destroy_later(smooth);
             gpu.destroy_later(upsample);
         }
     };
-    // What a view keeps between frames: the march image and the set that reads them.
+    // What a view keeps between frames: the march image and the set that reads it.
     struct ViewImages {
         std::string name;
         VkExtent2D target_extent{};
@@ -78,26 +82,50 @@ private:
         VkImageView depth_view = VK_NULL_HANDLE;
         Image march;     // RGBA16F: radiance rgb (exposed), transmittance
         Image distance;  // R32F: where each ray stopped
+        Image smooth;    // the march image, smoothed
         VkDescriptorSet set = VK_NULL_HANDLE;
     };
 
-    [[nodiscard]] bool upload_noise();
+    [[nodiscard]] bool create_field();
+    [[nodiscard]] bool create_light();
     // The view's images, made again if its target or the march scale changed; null (logged) on
     // failure.
     [[nodiscard]] ViewImages* images_for(std::string_view name, ViewTarget& target,
                                          VkExtent2D march_extent);
     void release(ViewImages& v);
+    [[nodiscard]] std::array<float, 4> layer() const;
+    void add_map_pass(PrepareContext& ctx);
+    void add_sun_pass(PrepareContext& ctx, std::uint32_t layer_index);
+    void add_open_pass(PrepareContext& ctx, std::uint32_t first, std::uint32_t count);
 
     RenderContext& ctx_;
     Atmosphere& atmosphere_;
     bool ok_ = false;
     VkExtent2D last_march_extent_{};
     RenderSettings settings_;
-    Image noise_;
-    VkSampler repeat_ = VK_NULL_HANDLE;
+    clouds::CloudField field_;
+    double coverage_ = 0.0;  // the map's
+    Image shape_;
+    Image map_;
+    Image detail_;
+    Image sun_depth_;
+    Image openness_;
+    // The light volumes: the sun they were last lit by, and the next layer to renew, first the
+    // sun's from the top down, then the openness.
+    sim::Vec3 sun_;
+    sim::Vec3 lit_by_;
+    bool lit_ = false;
+    std::uint32_t next_layer_ = 0;
+    VkSampler field_sampler_ = VK_NULL_HANDLE;  // repeats across the ground, not in height
+    VkSampler detail_sampler_ = VK_NULL_HANDLE;
     VkSampler nearest_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout light_set_layout_ = VK_NULL_HANDLE;
+    VkPipelineLayout light_layout_ = VK_NULL_HANDLE;
+    VkDescriptorSet light_set_ = VK_NULL_HANDLE;
+    VkPipeline sun_pipe_ = VK_NULL_HANDLE;
+    VkPipeline open_pipe_ = VK_NULL_HANDLE;
     FormatCache<Pipes> pipes_;
     std::vector<std::unique_ptr<ViewImages>> views_;
 };

@@ -21,6 +21,7 @@
 #include <viper/core/log.hpp>
 #include <viper/platform/window.hpp>
 #include <viper/render/clouds.hpp>
+#include <viper/render/clouds_field.hpp>
 #include <viper/render/gpu.hpp>
 #include <viper/render/graph.hpp>
 #include <viper/render/math.hpp>
@@ -141,17 +142,15 @@ struct RenderSettings {
     // Texels of a map's side and the number of levels: read when the maps are first made.
     std::uint32_t stress_shadow_size = 2048;
     std::uint32_t stress_shadow_levels = 6;
-    // The cloud layer (Renderer::add_clouds): drawn or not (off: no pass), the march image's
-    // size relative to the scene target (0.25..1; in a view with several cameras a resolution by
-    // angle, clouds::march_extent_by_angle), the most samples of a ray (0: the default), coverage
-    // (the share of the sky with cloud), the quality of the edges and the pattern on a ray's first
-    // steps.
+    // The cloud layer (Renderer::add_clouds): drawn or not (off: no pass), the quality, the march
+    // image's scale (0: the quality's; in a view with several cameras a resolution by angle,
+    // clouds::march_extent_by_angle), the most samples of a ray (0: the default) and the share of
+    // the sky with cloud, up to Renderer::greatest_cloud_coverage.
     bool clouds_on = true;
-    double clouds_march_scale = 0.5;
+    clouds::Quality clouds_quality = clouds::Quality::Target;
+    double clouds_march_scale = 0.0;
     std::uint32_t clouds_steps = 0;
-    double clouds_coverage = 0.5;
-    clouds::Quality clouds_quality = clouds::Quality::Crude;
-    clouds::StepOffset clouds_offset = clouds::StepOffset::Off;
+    double clouds_coverage = clouds::kSmallCumulus.coverage;
 };
 
 // The sun maps of the stress scene as the last frame used them (StressStats::shadows).
@@ -320,9 +319,13 @@ public:
     [[nodiscard]] bool add_stress_scene(const stress::StressContent& content, bool verify);
     [[nodiscard]] const StressStats* stress_stats() const noexcept;
 
-    // The cloud layer (features::kClouds, the main view): bake and upload the noise volume.
+    // The cloud layer (features::kClouds, the main view): make and upload the cloud field.
     // False (logged) if the GPU cannot take it. Settings: RenderSettings::clouds_*.
-    [[nodiscard]] bool add_clouds();
+    [[nodiscard]] bool add_clouds(const clouds::FieldStyle& style);
+    // Its style (null without a cloud layer).
+    [[nodiscard]] const clouds::FieldStyle* cloud_style() const noexcept;
+    // The largest share of the sky the field can cover (0 without a cloud layer).
+    [[nodiscard]] double greatest_cloud_coverage() const noexcept;
     // The march image size of the last view whose cloud images were made (empty when
     // no cloud layer was added).
     [[nodiscard]] std::optional<VkExtent2D> clouds_march_extent() const noexcept;

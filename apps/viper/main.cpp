@@ -111,22 +111,23 @@
 //     --stress-shadow-size N  texels of a map's side: 1024, 2048 (default) or 4096
 //     --stress-shadow-levels N  map levels, 1..6 (default 6: out to about 7 km)
 //   Clouds (visual-fidelity slice):
-//     --clouds             draw one hand-set cloud layer (2,000 m base, 1,500 m thick, a shell
-//                          around the ellipsoid, over the whole scene). Off by default; with
-//                          it off nothing changes. Exit 5 if the noise volume cannot be made.
-//     --clouds-scale F     march resolution relative to the scene target (0.25..1, default 0.5);
-//                          in a headset by angle: as fine as that scale on a 1080p screen
-//     --clouds-steps N     the most samples a ray takes on its way (4..256; default 256). Few need
-//                          that many; with too few the clouds coarsen, the far ones first
-//     --clouds-quality Q   the clouds' edges: crude (default) smooth, target with wisps and billows
-//     --clouds-coverage F  the share of the sky with cloud overhead: 0 clear .. 1 closed
-//                          (default 0.5)
-//     --clouds-offset O    a pattern on the length of a ray's first steps, which would hide
-//                          bands if there were any: off (default, none), fixed (one value per
-//                          pixel, the same every frame and in both eyes) or world (fixed to the
-//                          ground, new values as you fly)
-//                          Console, while flying: render clouds on|off, cloud-steps,
-//                          cloud-quality, cloud-offset, cloud-coverage, cloud-scale
+//     --clouds             draw cumulus clouds with their base at 2,000 m, over the whole scene.
+//                          Off by default; with it off nothing changes. Exit 5 if the GPU cannot
+//                          take them.
+//     --clouds-field F     small (default): separate heaps up to 1,100 m tall; towers: up to
+//                          3,200 m tall, dearer
+//     --clouds-quality Q   reference (the best there is, up to about 4 ms in a headset), high,
+//                          target (default, the one to fly with) or low (for the heaviest city
+//                          view): resolution, step lengths and samples towards the sun
+//     --clouds-coverage F  the share of the sky with cloud overhead, from 0 (clear). small:
+//                          default 0.1, at most 0.16; towers: default 0.3, at most 0.46
+//     --clouds-scale F     march resolution relative to the scene target (0.25..1; default the
+//                          quality's); in a headset by angle: as fine as that scale on a 1080p
+//                          screen
+//     --clouds-steps N     the most samples a ray takes on its way (4..1024; default 1024). Few
+//                          need that many; with too few the far clouds are missing
+//                          Console, while flying: render clouds on|off, cloud-quality,
+//                          cloud-coverage, cloud-scale, cloud-steps
 //   Fight (crude-fight slice):
 //     --fight              the fight scenario: radar on, an AI bandit ahead; starts
 //                          in the air north of Nellis unless --air is given
@@ -339,11 +340,11 @@ struct Options {
     std::uint32_t stress_shadow_levels = 6;
     // Clouds.
     bool clouds = false;
-    double clouds_scale = 0.5;
-    std::uint32_t clouds_steps = 0;  // 0: the default
-    double clouds_coverage = 0.5;
-    render::clouds::Quality clouds_quality = render::clouds::Quality::Crude;
-    render::clouds::StepOffset clouds_offset = render::clouds::StepOffset::Off;
+    double clouds_scale = 0.0;              // 0: the quality's
+    std::uint32_t clouds_steps = 0;         // 0: the default
+    std::optional<double> clouds_coverage;  // the field's own if not given
+    const render::clouds::FieldStyle* clouds_field = &render::clouds::kSmallCumulus;
+    render::clouds::Quality clouds_quality = render::clouds::Quality::Target;
 };
 
 // "a,b,c,..." into exactly N numbers.
@@ -518,18 +519,18 @@ std::optional<Options> parse_args(int argc, char** argv) {
                  o.clouds_scale <= 1.0;
         } else if (a == "--clouds-steps") {
             ok = parse_number(value(), o.clouds_steps) && o.clouds_steps >= 4 &&
-                 o.clouds_steps <= 256;
+                 o.clouds_steps <= render::clouds::kDefaultSteps;
         } else if (a == "--clouds-quality") {
             const auto quality = render::clouds::parse_quality(value());
             ok = quality.has_value();
             o.clouds_quality = quality.value_or(o.clouds_quality);
-        } else if (a == "--clouds-offset") {
-            const auto offset = render::clouds::parse_offset(value());
-            ok = offset.has_value();
-            o.clouds_offset = offset.value_or(o.clouds_offset);
         } else if (a == "--clouds-coverage") {
-            ok = parse_number(value(), o.clouds_coverage) && o.clouds_coverage >= 0.0 &&
-                 o.clouds_coverage <= 1.0;
+            double coverage = 0.0;
+            ok = parse_number(value(), coverage) && coverage >= 0.0 && coverage <= 1.0;
+            o.clouds_coverage = coverage;
+        } else if (a == "--clouds-field") {
+            o.clouds_field = render::clouds::find_field_style(value());
+            ok = o.clouds_field != nullptr;
         } else if (a == "--bench") {
             ok = parse_number(value(), o.bench_frames) && o.bench_frames > 0;
         } else if (a == "--bench-cameras") {
@@ -1363,9 +1364,8 @@ int main(int argc, char** argv) {
     settings.clouds_on = o.clouds;
     settings.clouds_march_scale = o.clouds_scale;
     settings.clouds_steps = o.clouds_steps;
-    settings.clouds_coverage = o.clouds_coverage;
+    settings.clouds_coverage = o.clouds_coverage.value_or(o.clouds_field->coverage);
     settings.clouds_quality = o.clouds_quality;
-    settings.clouds_offset = o.clouds_offset;
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;
     if (cockpit_eye) {
@@ -1388,8 +1388,9 @@ int main(int argc, char** argv) {
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
         "mie, hud, displays (cockpit display brightness), fov, scale, clouds on|off, "
-        "cloud-coverage, cloud-scale, cloud-steps (the most samples of a ray, 0: the default), "
-        "cloud-quality crude|target and cloud-offset world|fixed|off (with --clouds), "
+        "cloud-quality reference|high|target|low, cloud-coverage (the share of the sky with "
+        "cloud), cloud-scale (0: the quality's) and cloud-steps (the most samples of a ray, 0: "
+        "the default) (with --clouds), "
         "stress-min-pixels, stress-shadow-strength, "
         "stress-shadow-far-texels and "
         "stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
@@ -1404,7 +1405,8 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 15> knobs{
+            const double most_cloud = renderer->greatest_cloud_coverage();
+            const std::array<Knob, 14> knobs{
                 {{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                  {"ev", &settings.exposure_compensation, -6.0, 6.0},
                  {"relief", &settings.relief, 0.0, 1.0},
@@ -1413,8 +1415,7 @@ int main(int argc, char** argv) {
                  {"displays", &settings.display_brightness, 0.0, 8.0},
                  {"fov", &view.vfov_deg, 10.0, 120.0},
                  {"scale", &settings.render_scale, 0.25, 2.0},
-                 {"cloud-coverage", &settings.clouds_coverage, 0.0, 1.0},
-                 {"cloud-scale", &settings.clouds_march_scale, 0.25, 1.0},
+                 {"cloud-coverage", &settings.clouds_coverage, 0.0, most_cloud},
                  {"terrain-lod-pixels", &settings.terrain_lod_pixels, 1.0, 16.0},
                  {"stress-min-pixels", &settings.stress_min_pixels, 0.0, 50.0},
                  {"stress-shadow-strength", &settings.stress_shadow_strength, 0.0, 1.0},
@@ -1434,6 +1435,11 @@ int main(int argc, char** argv) {
                 return std::format("cloud-steps {}",
                                    render::clouds::effective_steps(settings.clouds_steps));
             };
+            const auto cloud_scale = [&settings] {
+                return std::format("cloud-scale {}",
+                                   render::clouds::effective_scale(settings.clouds_march_scale,
+                                                                   settings.clouds_quality));
+            };
             if (args.empty()) {
                 for (const Knob& k : knobs) {
                     out.push_back(std::format("{} {}", k.name, *k.value));
@@ -1441,11 +1447,10 @@ int main(int argc, char** argv) {
                 for (const Switch& s : switches) {
                     out.push_back(std::format("{} {}", s.name, *s.value ? "on" : "off"));
                 }
+                out.push_back(cloud_scale());
                 out.push_back(cloud_steps());
                 out.push_back(std::format("cloud-quality {}",
                                           render::clouds::quality_name(settings.clouds_quality)));
-                out.push_back(std::format("cloud-offset {}",
-                                          render::clouds::offset_name(settings.clouds_offset)));
                 out.push_back(std::format("msaa {}", settings.msaa));
                 out.push_back(std::format("terrain-mesh {}",
                                           render::terrain_mesh_name(settings.terrain_mesh)));
@@ -1497,7 +1502,7 @@ int main(int argc, char** argv) {
                 return;
             }
             if (args.size() == 2 && args[0] == "cloud-steps" && parse_number(args[1], n) &&
-                (n == 0 || (n >= 4 && n <= 256))) {
+                (n == 0 || (n >= 4 && n <= render::clouds::kDefaultSteps))) {
                 settings.clouds_steps = n;
                 out.push_back(cloud_steps());
                 return;
@@ -1509,14 +1514,19 @@ int main(int argc, char** argv) {
                     return;
                 }
             }
-            if (args.size() == 2 && args[0] == "cloud-offset") {
-                if (const auto offset = render::clouds::parse_offset(args[1])) {
-                    settings.clouds_offset = *offset;
-                    out.push_back(std::format("cloud-offset {}", args[1]));
-                    return;
-                }
-            }
             double x = 0.0;
+            if (args.size() == 2 && args[0] == "cloud-scale" && sim::parse_double(args[1], x) &&
+                (x == 0.0 || (x >= 0.25 && x <= 1.0))) {
+                settings.clouds_march_scale = x;
+                out.push_back(cloud_scale());
+                return;
+            }
+            if (args.size() == 2 && args[0] == "cloud-coverage" && sim::parse_double(args[1], x) &&
+                x > most_cloud) {
+                out.push_back(
+                    std::format("cloud-coverage: these clouds cover at most {:.2f}", most_cloud));
+                return;
+            }
             for (const Knob& k : knobs) {
                 if (args.size() == 2 && args[0] == k.name && sim::parse_double(args[1], x) &&
                     x >= k.lo && x <= k.hi) {
@@ -1530,7 +1540,7 @@ int main(int argc, char** argv) {
                 "cloud-coverage|cloud-scale|cloud-steps|"
                 "stress-min-pixels|stress-shadow-strength|stress-shadow-far-texels|"
                 "terrain-mesh-pixels VALUE, "
-                "render cloud-quality crude|target, render cloud-offset world|fixed|off, "
+                "render cloud-quality reference|high|target|low, "
                 "render clouds|stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
                 "stress-shadow-view-cull on|off, "
                 "render terrain-mesh fixed|adaptive|fine, "
@@ -1593,10 +1603,20 @@ int main(int argc, char** argv) {
         stress_info = std::move(loaded.info);
     }
 
-    // --clouds: the layer's noise volume, before the first frame.
-    if (o.clouds && !renderer->add_clouds()) {
-        VIPER_LOG_ERROR("render", "clouds: cannot set up the cloud layer");
-        return 5;
+    // --clouds: the cloud field, before the first frame.
+    if (o.clouds) {
+        if (!renderer->add_clouds(*o.clouds_field)) {
+            VIPER_LOG_ERROR("render", "clouds: cannot set up the cloud layer");
+            return 5;
+        }
+        const double most = renderer->greatest_cloud_coverage();
+        if (settings.clouds_coverage > most) {
+            VIPER_LOG_WARN("render",
+                           "clouds: --clouds-coverage {} is more than these clouds can "
+                           "cover: {:.2f}",
+                           settings.clouds_coverage, most);
+            settings.clouds_coverage = most;
+        }
     }
 
     std::optional<viper::app::BenchRun> bench;

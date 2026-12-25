@@ -1,6 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// The cloud upsample (src/clouds_pass.hpp): the march image to the scene
+// The cloud upsample (src/clouds_pass.hpp): the smoothed march image to the scene
 // target's size, depth-aware. Each pixel takes the four nearest march pixels
 // weighted bilinearly and by how well the distance the march stopped at agrees
 // with this pixel's own depth, so clouds do not leak across the edge of the
@@ -8,15 +8,12 @@
 // march pixel further (clouds_upsample.h). Then composited into the scene colour:
 // scene * transmittance + radiance, with the target's alpha (the HUD mask)
 // untouched (colour write mask, set by the pipeline).
-//
-// It reads the march image through its two textures and nothing else of the
-// march, so a temporal stage can take over the march image here.
 #include "clouds.glsl"
 #include "clouds_upsample.h"
 
-layout(set = 1, binding = 0) uniform sampler2DArray scene_depth;     // resolved, full size
-layout(set = 1, binding = 2) uniform sampler2DArray march_image;     // radiance rgb, transmittance
-layout(set = 1, binding = 3) uniform sampler2DArray march_distance;  // distance the march stopped at
+layout(set = 1, binding = 6) uniform sampler2DArray scene_depth;     // resolved, full size
+layout(set = 1, binding = 8) uniform sampler2DArray march_distance;  // distance the march stopped at
+layout(set = 1, binding = 9) uniform sampler2DArray march_image;     // radiance rgb, transmittance
 
 layout(location = 0) in vec2 in_ndc;
 layout(location = 0) out vec4 out_color;

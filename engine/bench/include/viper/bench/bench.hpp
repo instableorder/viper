@@ -294,11 +294,11 @@ struct StressInfo {
 // The cloud layer of a run (viper --clouds): the knobs the cost depends on, so a row says which
 // setting it is.
 struct CloudsInfo {
-    std::string quality;  // "crude" or "target"
+    std::string quality;  // clouds::quality_name
     double march_scale = 0.0;
     std::uint32_t max_samples = 0;  // the most a ray may take (clouds::effective_steps)
     double coverage = 0.0;
-    std::string offset = "off";     // the pattern on a ray's first steps (clouds::StepOffset)
+    std::string field;              // what kind of clouds
     std::uint32_t march_width = 0;  // march image as drawn (0: not yet known)
     std::uint32_t march_height = 0;
 };
