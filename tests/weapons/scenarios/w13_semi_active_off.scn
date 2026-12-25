@@ -8,4 +8,4 @@ target drone at bearing 090 from shooter 16km 20000ft hdg 270 200 side red healt
 designate at t=0 shooter target illuminate
 designate at t=10 shooter target off
 shoot   adder at t=1.0 from shooter at target
-expect  miss reason support_lost
+expect  miss reason support_lost margin miss>1100m,miss<4500m

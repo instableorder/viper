@@ -44,4 +44,4 @@ date 2026-10-15T18:30Z
 shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
 target  bandit at bearing 090 from shooter 16.5km 20000ft hdg 090 250kt side red
 shoot   merlin at t=14.0 from shooter at target
-expect  miss
+expect  miss margin miss>300m,miss<1200m

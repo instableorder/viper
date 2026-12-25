@@ -19,6 +19,10 @@ scenario needs no CMake edit), the outcome-summary golden
 Exit codes: 0 verdict pass, 1 verdict fail (a wrong `expect`, or seeds that
 disagree), 2 the scenario does not parse or the run cannot be set up.
 
+Every scenario must be named by a statement in `../feel/contract.md`, the
+feel contract in player terms (CTest `feel_contract`). `ctest -L weapons` runs
+the weapons selection.
+
 ## The format
 
 One statement per line, `#` starts a comment. Units are SI unless suffixed:

@@ -238,6 +238,21 @@ if(Python3_FOUND)
   set_tests_properties(scenario_summary PROPERTIES TIMEOUT 3600)
 endif()
 
+# --- Weapons selection (W18 P1) ------------------------------------------------
+# `ctest -L weapons`: the unit tests, the weapons goldens, every scenario and
+# the check that tests/weapons/feel/contract.md and the scenarios agree.
+set(_viper_weapons_tests unit)
+foreach(_viper_scn IN LISTS _viper_scn_files)
+  get_filename_component(_viper_scn_name ${_viper_scn} NAME_WE)
+  list(APPEND _viper_weapons_tests scenario_${_viper_scn_name})
+endforeach()
+if(Python3_FOUND)
+  add_test(NAME feel_contract
+    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/weapons/check_contract.py)
+  list(APPEND _viper_weapons_tests feel_contract weapons_regression proximity_regression scenario_summary)
+endif()
+set_tests_properties(${_viper_weapons_tests} PROPERTIES LABELS weapons)
+
 # --- Reach-envelope sweep tool (W08 P2) ---------------------------------------
 # viper_wpn_sweep runs launch_zone over a grid of shooter altitude, shooter
 # speed, target aspect and target speed and prints the reach boundaries, the
