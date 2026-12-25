@@ -136,7 +136,7 @@ second, the same every time (`clouds_field.hpp`); `--clouds-field` chooses betwe
 
 About 37 MB in all (towers 50). Coverage is the share of the sky with cloud overhead; more of it adds
 clouds one by one until there is no room, which the console and the command line say. A new coverage
-means a new map, made on the CPU in some 10 ms.
+means a new map, made on the CPU in 10 to 100 ms: a short hitch.
 
 *Where it lies.* The field is flat. A point of the world is brought straight down to the ellipsoid and
 from there onto the plane that touches it at the anchor over Las Vegas (`CloudRay` in

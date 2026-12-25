@@ -26,8 +26,8 @@ void main() {
         nearest = min(nearest, min(min(d.x, d.y), min(d.z, d.w)));
         mean += 0.25 * textureLod(march_image, corner, 0.0);
     }
-    if (nearest >= NO_SURFACE) {
-        out_march = mean;  // nothing but sky
+    if (nearest >= NO_SURFACE || mean == vec4(0.0, 0.0, 0.0, 1.0)) {
+        out_march = mean;  // no surface to mind, or no cloud
         return;
     }
     ivec2 last = textureSize(march_image, 0).xy - 1;

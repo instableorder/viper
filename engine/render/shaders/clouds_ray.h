@@ -187,7 +187,8 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
             unlit = false;
         }
         if (c.density <= 0.0f) {
-            share = clamp(here_inside / (here_inside - c.inside), 0.0f, 1.0f);
+            // Both can be exactly 0: a step from the edge that ends on it.
+            share = clamp(here_inside / max(here_inside - c.inside, 1e-6f), 0.0f, 1.0f);
         }
         float tau = 0.5f * (here_sigma + sigma) * share * (next_t - t);
         float through = exp(-tau);
