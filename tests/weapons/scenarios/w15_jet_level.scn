@@ -1,0 +1,10 @@
+# W15: the real jet flies level through a MAMBA envelope: hit. health 0.5 as the
+# drone rows: the jet data's health (100) outlasts any one burst. Control for
+# w15_jet_defend: the same start, no defence.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+site mamba_battery at 36.6 -115.5 600 side red
+target jet at 36.6 -115.37 1200 hdg 270 200 side blue health 0.5
+duration 90s
+expect hit

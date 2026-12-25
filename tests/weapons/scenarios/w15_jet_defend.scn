@@ -1,0 +1,9 @@
+# W15: the jet breaks to the beam of the round, descends and drops chaff: miss.
+seeds 16
+ground flat 600
+date 2026-10-15T18:30Z
+site mamba_battery at 36.6 -115.5 600 side red
+target jet at 36.6 -115.37 1200 hdg 270 200 side blue health 0.5
+target script hold ; on range<10km bearing 90 altitude 750m dispense chaff every 0.5s
+duration 90s
+expect miss reason fov

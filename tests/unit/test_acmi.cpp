@@ -60,6 +60,7 @@
 #include <format>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -111,13 +112,19 @@ std::size_t count_lines(const std::string& contents, const std::string& prefix) 
 // the guidance Fixture and the trace test do.
 fs::path scratch_acmi(const char* base) {
     static int n = 0;
+    // A random suffix: stale directories from a crashed run must not
+    // collide with this process's counter starting back at 1.
+    std::random_device rd;
+    const std::uint64_t nonce =
+        (static_cast<std::uint64_t>(rd()) << 32) ^ rd();
     fs::path dir;
     std::error_code ec;
     bool claimed = false;
     for (int attempt = 0; attempt < 64 && !claimed; ++attempt) {
         ++n;
-        dir = fs::temp_directory_path() / (std::string("viper_w08_acmi_") + base + "_" +
-                                           std::to_string(n) + "_" + std::to_string(attempt));
+        dir = fs::temp_directory_path() /
+              (std::string("viper_w08_acmi_") + base + "_" + std::to_string(n) + "_" +
+               std::to_string(attempt) + "_" + std::to_string(nonce));
         claimed = fs::create_directory(dir, ec);
         if (!claimed && ec != std::errc::file_exists) {
             break;

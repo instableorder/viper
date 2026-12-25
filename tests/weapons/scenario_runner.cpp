@@ -75,6 +75,10 @@
 //   target emitter at bearing <deg> from shooter <dist> <alt> side <blue|red>
 //                              a stationary ground radar (switch it with
 //                              `emitter`)
+//   target jet at <lat> <lon> <alt> hdg <deg> <speed> side <blue|red>
+//                              the real jet as defender (W15, flat ground
+//                              only); `health <x>` as for drones. Its script
+//                              is the jet pilot's (jet_pilot.hpp)
 //   target script <leg> ; <leg> ; ...     the legs of the last target
 //   shooter script <leg> ; <leg> ; ...    the legs of a drone shooter
 //   shoot <weapon> at t=<s> from shooter at target
@@ -171,6 +175,7 @@
 //
 // No wall clock: the runner runs the sim as fast as it goes and reports sim
 // time only (DR-02; the sim itself is deterministic per build and platform).
+#include "jet_pilot.hpp"
 #include "reason_engine.hpp"
 #include "scenario_seeds.hpp"
 #include "trace_engine.hpp"
@@ -232,6 +237,7 @@ namespace ter = viper::terrain;
 namespace scen = viper::scenario;
 namespace tr = viper::trace;
 namespace st = viper::sites;
+namespace jp = viper::jet_pilot;
 
 // The runner's tick cap: an engagement ends when every munition is dead, but
 // a round that never ends (and a shot whose edge range is never reached) must
@@ -411,7 +417,10 @@ struct TargetSpec {
     // A stationary ground radar, for an anti-radiation shot: placed by bearing,
     // no heading or speed.
     bool is_emitter = false;
-    double health = 0.0;  // drones only; 0 keeps the drone data's health
+    // The real jet (flight::Flight), flown by the runner's jet pilot.
+    bool is_jet = false;
+    std::vector<jp::Leg> jet_legs;
+    double health = 0.0;  // drones and the jet; 0 keeps the data's health
     // Weave: a bandit oscillates its heading around the spawn heading
     // (flight::BanditBehaviour::Weave) instead of holding straight. The
     // period is in seconds; 0 keeps the bandit's default. Bandits only.
@@ -819,6 +828,112 @@ bool parse_script(std::string_view line, int no, std::vector<tg::Leg>& legs, Sce
     return true;
 }
 
+// One leg of a jet script:
+//   [on range<<dist>] hold | heading <deg> | bearing <deg>
+//       [altitude <alt>] [dispense flare|chaff [every <s>]] [for <Ns>]
+std::optional<jp::Leg> parse_jet_leg(std::string_view text, ScenarioError& err) {
+    std::string spaced;
+    for (char c : text) {
+        if (c == '<') {
+            spaced += " < ";
+        } else {
+            spaced += c;
+        }
+    }
+    const std::vector<std::string_view> tok = tokenize(spaced);
+    jp::Leg leg;
+    std::size_t i = 0;
+    const auto bad = [&](std::string message) -> std::optional<jp::Leg> {
+        err.message = "jet leg: " + std::move(message);
+        return std::nullopt;
+    };
+    if (i < tok.size() && tok[i] == "on") {
+        double dist = 0.0;
+        if (i + 3 >= tok.size() || tok[i + 1] != "range" || tok[i + 2] != "<" ||
+            !parse_length(tok[i + 3], dist) || dist <= 0.0) {
+            return bad("\"on range<<dist>\" is the only trigger");
+        }
+        leg.on_range_m = dist;
+        i += 4;
+    }
+    if (i < tok.size() && tok[i] == "hold") {
+        ++i;
+    } else if (i + 1 < tok.size() && (tok[i] == "heading" || tok[i] == "bearing")) {
+        const bool heading = tok[i] == "heading";
+        leg.steer = heading ? jp::Leg::Steer::Heading : jp::Leg::Steer::Bearing;
+        if (!parse_angle_deg(tok[i + 1], leg.angle_deg) ||
+            (!heading && (leg.angle_deg < 0.0 || leg.angle_deg > 180.0))) {
+            return bad("bad angle \"" + std::string(tok[i + 1]) + "\"");
+        }
+        i += 2;
+    } else {
+        return bad("expected hold, heading <deg> or bearing <deg>");
+    }
+    while (i < tok.size()) {
+        if (tok[i] == "altitude" && i + 1 < tok.size()) {
+            double altitude = 0.0;
+            if (!parse_length(tok[i + 1], altitude) || altitude <= 0.0) {
+                return bad("bad altitude \"" + std::string(tok[i + 1]) + "\"");
+            }
+            leg.altitude_m = altitude;
+            i += 2;
+        } else if (tok[i] == "dispense" && i + 1 < tok.size() &&
+                   (tok[i + 1] == "flare" || tok[i + 1] == "chaff")) {
+            leg.dispense = tok[i + 1] == "flare" ? wd::decoy::kFlare : wd::decoy::kChaff;
+            i += 2;
+            if (i < tok.size() && tok[i] == "every") {
+                if (i + 1 >= tok.size() || !parse_seconds(tok[i + 1], leg.dispense_every_s) ||
+                    leg.dispense_every_s <= 0.0) {
+                    return bad("\"every\" needs an interval");
+                }
+                i += 2;
+            }
+        } else if (tok[i] == "for" && i + 1 < tok.size()) {
+            if (!parse_seconds(tok[i + 1], leg.duration_s) || leg.duration_s <= 0.0) {
+                return bad("bad duration \"" + std::string(tok[i + 1]) + "\"");
+            }
+            i += 2;
+        } else {
+            return bad("unexpected \"" + std::string(tok[i]) + "\"");
+        }
+    }
+    return leg;
+}
+
+bool parse_jet_script(std::string_view line, int no, std::vector<jp::Leg>& legs,
+                      ScenarioError& err) {
+    std::string_view rest = line.substr(0, line.find('#'));
+    rest = rest.substr(rest.find("script") + 6);
+    std::size_t pos = 0;
+    while (pos <= rest.size()) {
+        const std::size_t semi = rest.find(';', pos);
+        const std::string_view leg_text = trim(
+            rest.substr(pos, semi == std::string_view::npos ? std::string_view::npos : semi - pos));
+        if (!leg_text.empty()) {
+            ScenarioError leg_err{no, ""};
+            const std::optional<jp::Leg> leg = parse_jet_leg(leg_text, leg_err);
+            if (!leg.has_value()) {
+                err.message = leg_err.message;
+                return false;
+            }
+            if (!legs.empty() && !leg->on_range_m.has_value() && legs.back().duration_s <= 0.0) {
+                err.message = "jet leg: needs \"on range\" or a \"for\" on the leg before";
+                return false;
+            }
+            legs.push_back(*leg);
+        }
+        if (semi == std::string_view::npos) {
+            break;
+        }
+        pos = semi + 1;
+    }
+    if (legs.empty()) {
+        err.message = "empty script";
+        return false;
+    }
+    return true;
+}
+
 // The whole-file parser. The first error wins: the message names the line.
 std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
     std::ifstream in(path);
@@ -1039,11 +1154,11 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
         } else if (head == "target") {
             if (tok.size() >= 2 && tok[1] == "script") {
                 if (sc.targets.empty()) {
-                    err.message = "target script before any target drone";
+                    err.message = "target script before any target drone or jet";
                     ok = false;
                 } else if (sc.targets.back().is_bandit || sc.targets.back().is_emitter) {
                     err.message =
-                        "target script needs a drone target; a bandit flies its "
+                        "target script needs a drone or jet target; a bandit flies its "
                         "behaviour";
                     ok = false;
                 } else {
@@ -1052,7 +1167,8 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                         err.message = "this target already has a script";
                         ok = false;
                     } else {
-                        ok = parse_script(line, no, t.legs, err);
+                        ok = t.is_jet ? parse_jet_script(line, no, t.jet_legs, err)
+                                      : parse_script(line, no, t.legs, err);
                         t.has_script = ok;
                     }
                 }
@@ -1072,7 +1188,8 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                     err.message =
                         "target emitter at bearing <deg> from shooter <dist> <alt> side <blue|red>";
                 }
-            } else if (tok.size() >= 3 && (tok[1] == "drone" || tok[1] == "bandit") &&
+            } else if (tok.size() >= 3 &&
+                       (tok[1] == "drone" || tok[1] == "bandit" || tok[1] == "jet") &&
                        tok[2] == "at") {
                 // Two shapes, both ending <alt> hdg <deg> <speed> side <name>:
                 //   target drone at bearing <deg> from shooter <dist> ...
@@ -1082,7 +1199,7 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                 bool weave = false;
                 double weave_period_s = 0.0;
                 double health = 0.0;
-                if (tok[1] == "drone" && tok.size() >= 2 && tok[tok.size() - 2] == "health" &&
+                if (tok[1] != "bandit" && tok.size() >= 2 && tok[tok.size() - 2] == "health" &&
                     parse_double(tok.back(), health) && health > 0.0) {
                     tok.pop_back();
                     tok.pop_back();
@@ -1104,11 +1221,12 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                 TargetSpec t;
                 t.line = no;
                 t.is_bandit = tok[1] == "bandit";
+                t.is_jet = tok[1] == "jet";
                 t.weave = weave;
                 t.weave_period_s = weave_period_s;
                 t.health = health;
                 std::size_t i = 3;
-                if (i < tok.size() && tok[i] == "bearing") {
+                if (!t.is_jet && i < tok.size() && tok[i] == "bearing") {
                     // bearing <deg> from shooter <dist>, then the tail.
                     double bearing = 0.0, dist = 0.0;
                     ok = tok.size() >= i + 5 && parse_angle_deg(tok[i + 1], bearing) &&
@@ -1164,7 +1282,9 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                     }
                 }
             } else {
-                err.message = "target is \"drone at ...\", \"bandit at ...\" or \"script ...\"";
+                err.message =
+                    "target is \"drone at ...\", \"bandit at ...\", \"jet at ...\" or "
+                    "\"script ...\"";
                 ok = false;
             }
         } else if (head == "shoot") {
@@ -1430,6 +1550,15 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
             std::fprintf(stderr, "%s:%d: %s\n", path.string().c_str(), no, e.message.c_str());
             return std::nullopt;
         }
+    }
+    const auto jets = std::ranges::count_if(sc.targets, &TargetSpec::is_jet);
+    if (jets > 0 && (jets > 1 || (sc.have_shooter && sc.shooter.kind == ShooterKind::Jet))) {
+        std::fprintf(stderr, "%s: one jet per scenario\n", path.string().c_str());
+        return std::nullopt;
+    }
+    if (jets > 0 && !sc.flat) {
+        std::fprintf(stderr, "%s: target jet needs flat ground\n", path.string().c_str());
+        return std::nullopt;
     }
     if (sc.is_site_scenario()) {
         if (sc.have_shooter || !sc.shots.empty()) {
@@ -1799,45 +1928,53 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         }
     }
 
-    // The shooter.
-    sim::Entity shooter{};
-    sim::SimId shooter_id{};
-    if (!site_mode && sc.shooter.kind == ShooterKind::Jet) {
+    // The jet, as shooter or as defender (one per world).
+    const auto spawn_jet = [&](double lat_deg, double lon_deg, double alt_m, double hdg_deg,
+                               double speed_ms, std::uint8_t side) {
         flt::Spawn sp;
-        sp.lat_deg = sc.shooter.lat_deg;
-        sp.lon_deg = sc.shooter.lon_deg;
-        sp.heading_deg = sc.shooter.hdg_deg;
+        sp.lat_deg = lat_deg;
+        sp.lon_deg = lon_deg;
+        sp.heading_deg = hdg_deg;
         sp.elevation = sc.ground_m;
-        sp.altitude = sc.shooter.alt_m;
-        sp.tas = sc.shooter.speed_ms;
+        sp.altitude = alt_m;
+        sp.tas = speed_ms;
         if (sc.epoch_days.has_value()) {
             sp.epoch_days = *sc.epoch_days;
         }
         if (env_service != nullptr) {
-            session.flight.use_ground(
-                ground, env_service->geoid_undulation(sim::degrees(sc.shooter.lat_deg),
-                                                      sim::degrees(sc.shooter.lon_deg)));
+            session.flight.use_ground(ground, env_service->geoid_undulation(sim::degrees(lat_deg),
+                                                                            sim::degrees(lon_deg)));
         }
         session.flight.populate(world, sp);
         // The one F-16 in the world, by kind.
+        sim::Entity jet{};
         for (const sim::EntityPose& pose : session.flight.entities(world)) {
             if (pose.kind == flt::kind::kF16) {
-                shooter_id = sim::SimId{pose.id};
-                shooter = ecs.find(shooter_id);
+                jet = ecs.find(sim::SimId{pose.id});
             }
         }
-        if (shooter.is_null()) {
+        if (jet.is_null()) {
             throw SetupError{"the jet did not spawn"};
         }
         // The jet's side is data-driven (the signature data); the scenario's
         // side statement must agree, or the LaunchState would lie.
-        const std::uint8_t jet_side = ecs.get<wd::Signature>(shooter).side;
-        if (jet_side != sc.shooter.side) {
+        const std::uint8_t jet_side = ecs.get<wd::Signature>(jet).side;
+        if (jet_side != side) {
             throw SetupError{
                 std::format("the jet's side is {} (its signature data); the "
                             "scenario says side {}",
-                            jet_side == 0 ? "blue" : "red", sc.shooter.side == 0 ? "blue" : "red")};
+                            jet_side == 0 ? "blue" : "red", side == 0 ? "blue" : "red")};
         }
+        return jet;
+    };
+
+    // The shooter.
+    sim::Entity shooter{};
+    sim::SimId shooter_id{};
+    if (!site_mode && sc.shooter.kind == ShooterKind::Jet) {
+        shooter = spawn_jet(sc.shooter.lat_deg, sc.shooter.lon_deg, sc.shooter.alt_m,
+                            sc.shooter.hdg_deg, sc.shooter.speed_ms, sc.shooter.side);
+        shooter_id = ecs.sim_id(shooter);
     } else if (!site_mode) {
         if (sc.flat) {
             // No jet to set the flat plane through populate(): the drones'
@@ -1875,11 +2012,18 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
     std::vector<sim::Entity> target_ents;
     std::vector<sim::SimId> target_ids;
     std::vector<double> target_spawn_speed;
+    std::optional<jp::Pilot> pilot;  // flies the jet target
     for (const TargetSpec& t : sc.targets) {
         const sim::Vec3 pos = target_position(t, shooter_ecef);
         const sim::geo::Geodetic g = sim::geo::to_geodetic(pos);
         sim::Entity e;
-        if (t.is_emitter) {
+        if (t.is_jet) {
+            e = spawn_jet(t.lat_deg, t.lon_deg, t.alt_m, t.hdg_deg, t.speed_ms, t.side);
+            if (t.health > 0.0) {
+                ecs.get<wd::Health>(e).value = t.health;
+            }
+            pilot.emplace(t.jet_legs, t.hdg_deg, t.alt_m);
+        } else if (t.is_emitter) {
             e = spawn_emitter(world, pos, shooter_ecef, t.side);
         } else if (t.is_bandit) {
             flt::BanditSpawn bs;
@@ -2211,6 +2355,20 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
                 }
             }
         }
+        if (pilot.has_value()) {
+            jp::Threat threat{shooter_ecef, std::nullopt};
+            const sim::Vec3 jet_ecef = session.flight.view(world).ecef;
+            for (const Track& t : tracks) {
+                if (t.done) {
+                    continue;
+                }
+                const double range = sim::norm(t.mun_prev - jet_ecef);
+                if (!threat.munition_range.has_value() || range < *threat.munition_range) {
+                    threat = {t.mun_prev, range};
+                }
+            }
+            pilot->fly(world, session.flight, threat, verbose);
+        }
         world.step();
         if (site_mode) {
             // Discover munitions the site just launched and start
@@ -2248,7 +2406,6 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
                 t.has_guidance = ecs.has<wp::MunitionGuidance>(e);
                 t.has_seeker = ecs.has<wp::MunitionSeeker>(e);
                 tracks.push_back(t);
-                site_quiet_since = tick;
             }
         }
         session.drain_events(world, events);
@@ -2278,6 +2435,7 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
             const wp::MunitionBody& b = ecs.get<wp::MunitionBody>(t.mun);
             if (b.phase == wp::phase::kDead) {
                 t.done = true;
+                site_quiet_since = tick;  // quiet period runs from the last live round
                 t.end_reason = b.end_reason;
                 t.end_tick = tick;
                 t.tgt_vel_end = ecs.get<wd::Kinematics>(target_ents[t.target]).velocity;

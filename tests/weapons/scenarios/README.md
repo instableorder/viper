@@ -158,6 +158,28 @@ A site engagement with no round fired is a miss with reason
 `unfired` (silent, depleted or never engaged). `duration` and
 `site_hook` apply to site scenarios only.
 
+### The jet as defender (W15)
+
+    target jet at <lat> <lon> <alt> hdg <deg> <speed> side blue [health <x>]
+
+The real jet (`flight::Flight`, trimmed in the air) as a target, flown by the
+runner's scripted pilot (`tests/weapons/jet_pilot.hpp`) through the stick,
+throttle and dispense commands the HOTAS sends. Flat ground only, one jet per
+scenario; its side is data-driven, and so is its health (100, which outlasts
+any one burst: give `health <x>` for a row that should kill). Without a script
+it holds its spawn heading, altitude and trim throttle. `target script` takes
+jet legs, not drone legs:
+
+    [on range<<dist>] hold|heading <deg>|bearing <deg>
+        [altitude <alt>] [dispense flare|chaff [every <s>]] [for <Ns>]
+
+`bearing <deg>` keeps the threat (the nearest live round, else the site or
+shooter) that far off the nose, on whichever side is the shorter turn when the
+leg starts: 90 is the beam, 180 drags. `altitude` is above the ellipsoid and
+stays commanded in later legs. `dispense` drops once at the leg start, or
+repeats `every <s>` while the leg runs. A leg after another needs an
+`on range` trigger, or a `for` on the leg before it.
+
 ## The verdict
 
 Per shot the runner reports `outcome` (hit/miss), `miss_distance` (the closest
