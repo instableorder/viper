@@ -62,8 +62,13 @@ def main() -> int:
                         default=os.environ.get("WEAPONS_GATE_BODY_FILE"),
                         help="pull request body file, for the Weapons-goldens-unchanged exception")
     args = parser.parse_args()
+    if args.body_file is None:
+        # event_base() writes the pull request body to a file and sets this.
+        args.body_file = os.environ.get("WEAPONS_GATE_BODY_FILE")
 
     base = args.base or event_base()
+    if args.body_file is None:
+        args.body_file = os.environ.get("WEAPONS_GATE_BODY_FILE")
     if base is None:
         return 0
     if not has_commit(base):
