@@ -37,6 +37,9 @@ jobs:
           cf=$HOME/.local/bin/clang-format  # the image has an older one of its own
           "$cf" --version
           git ls-files '*.cpp' '*.hpp' '*.h' | xargs "$cf" --dry-run --Werror
+      - name: Weapon changes re-record goldens
+        if: github.event_name == 'pull_request'
+        run: python3 tools/ci/weapons_gate.py
       - name: DR-02 source rules
         run: python3 tools/lint/check_sim_rules.py .
       - name: Data licences
