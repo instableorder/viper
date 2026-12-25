@@ -277,7 +277,9 @@ DroneType::Heard DroneType::listen(Drone& drone, sim::SimId id, const world::Kin
         return t.kind != threats::ThreatKind::Illumination &&
                t.kind != threats::ThreatKind::ActiveSeeker;
     });
-    std::ranges::sort(heard_, {}, &threats::Threat::source);
+    std::ranges::sort(heard_, [](const threats::Threat& a, const threats::Threat& b) {
+        return a.source < b.source;
+    });
 
     std::array<sim::SimId, kMaxLaunchSources> now{};
     for (std::size_t i = 0; i < std::min(heard_.size(), now.size()); ++i) {
@@ -285,8 +287,9 @@ DroneType::Heard DroneType::listen(Drone& drone, sim::SimId id, const world::Kin
         out.new_launch = out.new_launch || std::ranges::find(drone.launch_sources, now[i]) ==
                                                drone.launch_sources.end();
     }
-    out.seeker = std::ranges::find(heard_, threats::ThreatKind::ActiveSeeker,
-                                   &threats::Threat::kind) != heard_.end();
+    out.seeker = std::ranges::any_of(heard_, [](const threats::Threat& t) {
+        return t.kind == threats::ThreatKind::ActiveSeeker;
+    });
     drone.launch_sources = now;
     return out;
 }
