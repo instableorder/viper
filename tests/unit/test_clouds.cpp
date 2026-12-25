@@ -505,9 +505,22 @@ VIPER_TEST(
                 continue;
             }
             ++cloudy;
-            const gpu::vec3 step =
-                i % 3 == 0 ? gpu::vec3{0.0F, 0.0F, 2.0F} : direction(n, 0.0) * 2.0F;
-            CHECK(std::abs(look(at + step).density - here.density) < 0.14F);
+            gpu::vec3 step = i % 3 == 0 ? gpu::vec3{0.0F, 0.0F, 2.0F} : direction(n, 0.0) * 2.0F;
+            // On a shorter and shorter way a slope changes less and less, a wall does not.
+            gpu::vec3 from = at;
+            float before = here.density;
+            float after = look(at + step).density;
+            for (int halved = 0; halved < 3; ++halved) {
+                step = step * 0.5F;
+                const float middle = look(from + step).density;
+                if (std::abs(after - middle) > std::abs(middle - before)) {
+                    from = from + step;
+                    before = middle;
+                } else {
+                    after = middle;
+                }
+            }
+            CHECK(std::abs(after - before) < 0.14F);
         }
     }
     CHECK(cloudy > 20000);
@@ -764,7 +777,7 @@ VIPER_TEST("clouds: the looks a setting has are enough to lose no cloud, near or
             const float footprint = ray.spread * t;
             const gpu::CloudPoint c =
                 gpu::cloud_point(at, gpu::cloud_map(at), kBase, std::max(footprint, step),
-                                 gpu::cloud_soft(footprint, t), 2);
+                                 gpu::cloud_edge(footprint, t), 2);
             const float sigma = gpu::CLOUD_EXTINCTION * c.density;
             depth += sigma / (1.0F + 2.0F * sigma * footprint) * step;
             t += std::max(step, 0.8F * c.clear);

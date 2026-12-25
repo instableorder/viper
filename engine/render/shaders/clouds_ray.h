@@ -97,8 +97,18 @@ VIPER_INLINE vec3 cloud_lit(vec3 at, vec2 map, float base, float footprint, floa
            (light.from_sky * open.x + light.from_ground * open.y) * nook;
 }
 
-// Width of the edges of cloud `t` metres away, where a march pixel covers `footprint` (m). Far ones
-// are wider than a pixel: that is what keeps them still, and lets a ray pass them in long steps.
+// Width of the edges of cloud `t` metres away, where a march pixel covers `footprint` (m). The
+// heads are so dense that narrower edges would leave outlines finer than the pixels, which shimmer
+// when the head turns. Far clouds, only a few pixels high, would lose their shape in edges as wide.
+VIPER_CONST float CLOUD_EDGE_PIXELS = 4.0f;
+VIPER_CONST float CLOUD_FAR_EDGE_PIXELS = 3.0f;
+VIPER_INLINE float cloud_edge(float footprint, float t) {
+    return footprint *
+           mix(CLOUD_EDGE_PIXELS, CLOUD_FAR_EDGE_PIXELS, smoothstep(10000.0f, 30000.0f, t));
+}
+
+// How much of an edge a ray may step over (m). Far away all of it: that lets a ray pass far clouds
+// in long steps. Near the eye that would show as shimmer.
 VIPER_INLINE float cloud_soft(float footprint, float t) {
     return footprint * mix(1.0f, 3.0f, smoothstep(20000.0f, 60000.0f, t));
 }
@@ -153,10 +163,11 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
             vec3 at = cloud_ray_at(ray, t);
             float footprint = ray.spread * t;
             float soft = cloud_soft(footprint, t);
+            float edge = cloud_edge(footprint, t);
             float lane = 0.0f;  // not asked for between two points around an edge
             if (after < 0.0f) {
                 lane = cloud_lane(at, base, thickness, eighth, ray.climb, level) -
-                       cloud_edge_begins(soft) / level;
+                       cloud_edge_begins(edge) / level;
                 if (lane > max(100.0f, cloud_least(t, finest, soft, footprint, pace))) {
                     before = t;
                     before_inside = -lane;
@@ -165,7 +176,7 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
                 }
             }
             vec2 map = cloud_map(at);
-            CloudPoint c = cloud_point(at, map, base, max(footprint, finest), soft, q.detail);
+            CloudPoint c = cloud_point(at, map, base, max(footprint, finest), edge, q.detail);
             ease = cloud_ease(map.y);
             float least = cloud_least(t, ease * finest, soft, footprint, pace);
             if (c.inside <= 0.0f) {
@@ -213,8 +224,8 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
         vec2 map = cloud_map(at);
         ease = cloud_ease(map.y);
         float footprint = ray.spread * next_t;
-        float soft = cloud_soft(footprint, next_t);
-        CloudPoint c = cloud_point(at, map, base, max(footprint, 0.35f * stride), soft, q.detail);
+        float edge = cloud_edge(footprint, next_t);
+        CloudPoint c = cloud_point(at, map, base, max(footprint, 0.35f * stride), edge, q.detail);
         // Light has to get about two march pixels into a cloud, or the edges of far ones are finer
         // than the pixels and shimmer when the head turns.
         float sigma = CLOUD_EXTINCTION * c.density;
@@ -222,7 +233,7 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
         vec3 next_light = here_light;
         float share = 1.0f;
         if (c.density > 0.0f || unlit) {
-            next_light = cloud_lit(at, map, base, footprint, soft, c.crease, sunlight, light, q);
+            next_light = cloud_lit(at, map, base, footprint, edge, c.crease, sunlight, light, q);
         }
         if (unlit) {
             here_light = next_light;  // the edge itself is too thin for its light to matter
@@ -257,7 +268,8 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
             before = t;
             before_inside = min(c.inside, -1.0f);
             // On from here at once: another look at the same place would say no more.
-            t += max(max(c.clear, -c.inside), cloud_least(t, ease * finest, soft, footprint, pace));
+            t += max(max(c.clear, -c.inside),
+                     cloud_least(t, ease * finest, cloud_soft(footprint, t), footprint, pace));
         }
     }
     if (opacity > 0.0f) {

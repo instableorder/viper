@@ -145,10 +145,11 @@ from there onto the plane that touches it at the anchor over Las Vegas (`CloudRa
 less whole repeats, and is in the view uniforms, so a cloud has one place whatever eye looks at it.
 
 *What a cloud looks like* is in `cloud_point` (`shaders/clouds_shape.h`). The heads of growing clouds
-have a firm skin and lobes of every size from 370 m to 17 m; dissolving clouds and low sides have threads
-and a thin skin that glows against the sun. The underside is flat and solid in the middle. Towards its
-sides it thins out into a ragged haze, which the skirts of the shape carry beyond the cloud. The light
-volumes see the same base.
+have a firm skin, dense from 25 m on, and lobes of every size from 370 m to 17 m, within some 4 km of
+the eye down to 5 m in `target` and better; dissolving clouds and low sides have threads and a thin skin
+that glows against the sun. The underside is flat and solid in the middle. Towards its sides it thins
+out into a ragged haze, which the skirts of the shape carry beyond the cloud. The light volumes see the
+same base.
 
 *Light* is stored over the field, not around the aircraft, so nothing scrolls. `clouds light` fills the
 sun depth from the top layer down, each cell from the layer above (`clouds_sun.comp`), and the openness
@@ -163,26 +164,29 @@ sky and ground through the openness. A closed deck never sends back more than fa
 *The march.* `clouds march` is a fullscreen fragment pass in the multiview path, smaller than the target
 (in a view with several cameras by angle: as fine as that scale on a 1080p, 60 degree screen,
 `march_extent_by_angle`), from the shell's entry to the resolved depth, the shell's exit or 100 km. The
-time it takes hangs on the few rays that look most often, level ones that pass close to many clouds on
-their way to the horizon, and not on the mean or on the number of rays. So there is a hard limit of
-looks (`QualityNumbers::steps`), and three things keep rays under it without leaving cloud out:
+time it takes hangs first on the few rays that look most often, level ones that pass close to many clouds
+on their way to the horizon. So there is a hard limit of looks (`QualityNumbers::steps`). With it the time
+follows the number of rays (0.40 to 0.46 ms per million on the 5090 in all but `reference`). Three things
+keep rays under the limit without leaving cloud out:
 
 - the lanes: in clear air a ray goes on to where the next cloud in its direction and above its height may
   begin, in one read;
 - what it may step over near a cloud, and its steps inside one, grow with the distance, as the size of a
-  march pixel does. The edges of far clouds are made wider with it (`cloud_soft`), as much outwards as
-  inwards, so that they keep their size;
+  march pixel does (`cloud_soft`);
 - a ray that falls behind takes longer steps, just long enough to get to its end (`cloud_pace`).
 
 Near a cloud a ray finds the edge on a straight line between two samples, and the steps inside start
-there. So a pixel's samples hang on the cloud and not on the eye, which keeps it steady in flight. Detail
-is blurred by the size of a march pixel and the length of a step, and light always gets two march pixels
-into a cloud. `clouds smooth` mixes each march pixel with those around it, near clouds 1 2 1, far ones
-over five pixels: that keeps far clouds from shimmering when the head turns. For it the march also writes
-where the last cloud on the ray ends: what lies behind all of it does not matter, and a ridge in front
-of any of it does. The haze volume is applied at the cloud's mean distance. Only the ray's first piece in the shell
-is marched: seen from inside or above, cloud that a ray would meet again beyond the horizon's dip is
-missing.
+there. So a pixel's samples hang on the cloud and not on the eye, which keeps it steady in flight. The
+edges are at least four march pixels wide, far away three (`cloud_edge`), as much outwards as inwards,
+so that clouds keep their size: heads this dense would shimmer with sharper outlines when the head
+turns. Closer than about a kilometre and a half the edge has its own width of 10 m. Detail is blurred by
+the size of a march pixel and the length of a step, and light always gets two march pixels into a cloud.
+`clouds smooth` mixes each march pixel with those around it, near clouds 1 2 1, far ones over five
+pixels: that keeps far clouds from shimmering when the head turns. For it the march also writes where
+the last cloud on the ray ends: what lies behind all of it does not matter, and a ridge in front of any
+of it does. The haze volume is applied at the cloud's mean distance. Only the ray's first piece in the
+shell is marched: seen from inside or above, cloud that a ray would meet again beyond the horizon's dip
+is missing.
 
 *Qualities* are the same shader with other numbers (`clouds::quality_numbers`): `reference`, `high`,
 `target` (the default) and `low`. The most looks of a ray (256, 160, 128, 112), march scale, step length,

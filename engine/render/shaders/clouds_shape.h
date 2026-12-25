@@ -131,10 +131,14 @@ VIPER_CONST float CLOUD_CLOSE_M = VIPER_CLOUDS_MAP_M / 1825.0f;
 // Shifts of the first two. Any will do; these make the cloud over the anchor a fine one.
 VIPER_CONST vec3 CLOUD_COARSE_SHIFT = {0.9567f, 0.9807f, 0.9877f};
 VIPER_CONST vec3 CLOUD_FINE_SHIFT = {0.7904f, 0.0477f, 0.9443f};
-// How far they move the surface; the fine one further on the heads.
+// How far they move the surface; the finer two further on the heads.
 VIPER_CONST float CLOUD_COARSE_SWING = 170.0f;
 VIPER_CONST float CLOUD_FINE_SWING = 32.0f;
-VIPER_CONST float CLOUD_HEAD_SWING = 67.0f;
+VIPER_CONST float CLOUD_HEAD_FINE_SWING = 67.0f;
+VIPER_CONST float CLOUD_CLOSE_SWING = 7.7f;
+VIPER_CONST float CLOUD_HEAD_CLOSE_SWING = 18.0f;
+// The close one is gone where a sample stands for this many metres, and whole at half of it.
+VIPER_CONST float CLOUD_CLOSE_GONE_M = 7.0f;
 VIPER_CONST vec2 CLOUD_DETAIL_MEAN = {0.63f, 0.67f};
 
 VIPER_CONST float CLOUD_EXTINCTION = 0.07f;  // of density 1, per metre
@@ -143,8 +147,11 @@ VIPER_CONST float CLOUD_EDGE_M = 10.0f;      // from no density to that of the s
 // The heads of growing clouds have a denser and thinner one: they look firm.
 VIPER_CONST float CLOUD_SKIN = 0.06f;
 VIPER_CONST float CLOUD_SKIN_M = 200.0f;
-VIPER_CONST float CLOUD_HEAD_SKIN = 0.32f;
-VIPER_CONST float CLOUD_HEAD_SKIN_M = 80.0f;
+VIPER_CONST float CLOUD_HEAD_SKIN = 0.85f;
+VIPER_CONST float CLOUD_HEAD_SKIN_M = 25.0f;
+// Above the base there is no head up to the first height, and nothing else from the second on.
+VIPER_CONST float CLOUD_HEAD_FROM_M = 80.0f;
+VIPER_CONST float CLOUD_HEAD_FULL_M = 380.0f;
 // The rim: the lowest part of a cloud is thin at its sides and solid this deep. How ragged it is.
 VIPER_CONST float CLOUD_RIM_M = 225.0f;
 VIPER_CONST float CLOUD_RIM_RAGGED_M = 450.0f;
@@ -194,7 +201,8 @@ VIPER_INLINE CloudPoint cloud_point(vec3 at, vec2 map, float base, float footpri
         return none;
     }
     float solid = map.y;
-    float head = smoothstep(150.0f, 550.0f, above) * smoothstep(0.35f, 0.8f, solid);
+    float head =
+        smoothstep(CLOUD_HEAD_FROM_M, CLOUD_HEAD_FULL_M, above) * smoothstep(0.35f, 0.8f, solid);
     // The base is smoother than the heads.
     float calm = mix(0.75f, 1.0f, smoothstep(0.0f, 260.0f, above));
     vec3 q = at * (1.0f / CLOUD_COARSE_M) + CLOUD_COARSE_SHIFT;
@@ -211,7 +219,7 @@ VIPER_INLINE CloudPoint cloud_point(vec3 at, vec2 map, float base, float footpri
     // Not deep inside, where it hardly shows, nor where it is blurred to its mean.
     float fine_share =
         (1.0f - smoothstep(40.0f, 80.0f, d)) * (1.0f - smoothstep(3.5f, 5.0f, fine_lod));
-    float fine_swing = mix(CLOUD_FINE_SWING, CLOUD_HEAD_SWING, head);
+    float fine_swing = mix(CLOUD_FINE_SWING, CLOUD_HEAD_FINE_SWING, head);
     if (detail >= CLOUD_DETAIL_FINE && fine_share > 0.0f && d > -fine_swing) {
         // Turned against the coarse one, so that the two grids never line up.
         q.x = (0.8f * at.x + 0.6f * at.y) * (1.0f / CLOUD_FINE_M);
@@ -225,13 +233,16 @@ VIPER_INLINE CloudPoint cloud_point(vec3 at, vec2 map, float base, float footpri
              clamp(1.0f + 5.0f * a.y, 0.35f, 1.7f) * mix(b.x, 2.2f * b.y, wisp) *
              mix(1.8f, 1.0f, solid);
         // Close to the eye one more keeps the surface from going smooth.
-        float close_share = 1.0f - smoothstep(0.8f, 1.6f, footprint);
-        if (detail >= CLOUD_DETAIL_CLOSE && close_share > 0.0f && d > -8.0f && d < 30.0f) {
+        float close_share =
+            (1.0f - smoothstep(0.5f * CLOUD_CLOSE_GONE_M, CLOUD_CLOSE_GONE_M, footprint)) *
+            (1.0f - smoothstep(20.0f, 40.0f, d));
+        float close_swing = mix(CLOUD_CLOSE_SWING, CLOUD_HEAD_CLOSE_SWING, head);
+        if (detail >= CLOUD_DETAIL_CLOSE && close_share > 0.0f && d > -close_swing) {
             q.x = at.y * (1.0f / CLOUD_CLOSE_M);
             q.y = at.z * (1.0f / CLOUD_CLOSE_M);
             q.z = at.x * (1.0f / CLOUD_CLOSE_M);
             vec2 c = cloud_detail(q, cloud_lod(footprint, CLOUD_CLOSE_M));
-            d += CLOUD_FINE_SWING * 0.24f * close_share *
+            d += close_swing * close_share *
                  mix(c.x - CLOUD_DETAIL_MEAN.x, 1.5f * (c.y - CLOUD_DETAIL_MEAN.y), wisp);
         }
     }
