@@ -94,7 +94,7 @@
 //     --stress-tree-distance M  trees beyond M metres are culled and shrink away over the
 //                          last fifth of it (default 5000; 0: no limit, the worst case)
 //     --stress-min-pixels P  buildings and roads smaller than P pixels on screen are
-//                          not drawn (0..50, default 1; 0: draw all)
+//                          not drawn (0..50, default 0.5; 0: draw all)
 //     --stress-tree-far-pixels P  trees shorter than P pixels on screen are drawn with a
 //                          simpler shape (0..200, default 8; 0: none; console: render
 //                          stress-tree-far-pixels P)
@@ -328,7 +328,7 @@ struct Options {
     // Stress scene.
     std::string stress;
     double stress_tree_distance = 5000.0;
-    double stress_min_pixels = 1.0;
+    double stress_min_pixels = 0.5;
     double stress_tree_far_pixels = 8.0;
     bool stress_verify = false;
     bool stress_shadows = false;

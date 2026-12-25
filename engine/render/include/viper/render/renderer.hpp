@@ -127,7 +127,7 @@ struct RenderSettings {
     double stress_fade_fraction = 0.2;
     // Buildings and ribbons of the stress scene smaller than this on screen (pixels,
     // stress::Instance::size) are not drawn (0: draw all).
-    double stress_min_pixels = 1.0;
+    double stress_min_pixels = 0.5;
     // Trees of the stress scene shorter than this on screen (pixels) are drawn with
     // the simple crown (0: none).
     double stress_tree_far_pixels = 8.0;

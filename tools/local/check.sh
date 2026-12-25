@@ -38,7 +38,7 @@
 #   bench-shadows-vr  the same off, frozen and live in the headset, 500 ft over the Strip; live
 #            with casters all around, then near the view with --stress-shadow-far-texels 1, 2, 3
 #   bench-scene-vr  what the ground, houses and trees cost in the headset: 500 ft over the Strip
-#            and over the Spring Mountains' pines, with --stress-min-pixels 1, 2, 3 (Strip),
+#            and over the Spring Mountains' pines, with --stress-min-pixels 0.5, 1, 2 (Strip),
 #            --stress-tree-far-pixels 0, 8, 16 (pines) and --terrain-mesh fixed and
 #            --terrain-mesh-pixels 2 (both); no shadows. Needs what bench-stress needs
 #   all      build test lint models gpu (not vr, the bench steps, bake: they need you or a quiet machine)
@@ -480,7 +480,7 @@ step_bench-scene-vr() {
 
     VIPER_CHECK_BENCH_CAMERAS="$root/tests/bench/shadows.cameras" bench_prepare || return
     bench_names=(strip-500)
-    for pixels in 1 2 3; do
+    for pixels in 0.5 1 2; do
         bench_cameras_run "scene-vr-min-$pixels" "$frames" "$rows" "${vr[@]}" --stress "$scene" \
             --stress-min-pixels "$pixels" || rc=1
     done
