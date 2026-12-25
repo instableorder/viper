@@ -122,6 +122,13 @@ std::uint64_t fingerprint_of(const WeaponParams& w) noexcept {
          {s.decoy_resistance, s.rise_gate, s.separation_gate, s.track_fov_factor}) {
         h.add(v);
     }
+    h.add(s.imaging.sensitivity);
+    h.add(s.imaging.min_angle);
+    add(h, s.imaging.background);
+    add(h, s.imaging.sun_factor);
+    h.add(s.imaging.search_radius);
+    h.add(s.imaging.imaging_parked_speed);
+    h.add(static_cast<std::uint8_t>(s.lock_before_launch));
     h.add(s.target_categories);
 
     const Fuze& f = w.fuze;

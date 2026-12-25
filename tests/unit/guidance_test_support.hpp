@@ -12,6 +12,7 @@
 
 #include <viper/sim/components.hpp>
 #include <viper/sim/geo.hpp>
+#include <viper/sim/ground.hpp>
 #include <viper/sim/presentation.hpp>
 #include <viper/sim/vec.hpp>
 #include <viper/sim/world.hpp>
@@ -95,6 +96,70 @@ struct Site {
         const sim::Vec3 z = sim::normalized(ned.down - x * sim::dot(ned.down, x));
         return quat_from_axes(x, sim::cross(z, x), z);
     }
+};
+
+// A narrow ridge east of the site origin: ground rises `height` over
+// `windward` metres, then drops back to flat over `lee` metres. A target
+// just past the crest is masked: releases that hit the windward face land
+// short of it and releases that clear the crest land well past it. With a
+// `valley` depth the ground past the lee instead sinks `valley` metres
+// below flat over `valley_width` metres and rises back: a target on the
+// valley floor stays masked by the crest longer than one on flat ground,
+// while a release that clears the crest is unaffected.
+class CrestGround final : public sim::Ground {
+public:
+    CrestGround(const Site& site, double crest_east, double height, double windward, double lee,
+                double valley = 0.0, double valley_width = 300.0)
+        : site_(site),
+          crest_(crest_east),
+          height_(height),
+          windward_(windward),
+          lee_(lee),
+          valley_(valley),
+          valley_width_(valley_width) {}
+    double height_above(const sim::Vec3& ecef, sim::Vec3& up_ecef) const override {
+        const sim::geo::Geodetic g = sim::geo::to_geodetic(ecef);
+        up_ecef = -sim::geo::ned_frame(g.latitude, g.longitude).down;
+        const double east_m = sim::dot(ecef - origin_, site_.ned.east);
+        double elevation = 0.0;
+        if (east_m > crest_ - windward_ && east_m < crest_) {
+            elevation = height_ * (east_m - (crest_ - windward_)) / windward_;
+        } else if (east_m >= crest_ && east_m < crest_ + lee_) {
+            elevation = height_ * (1.0 - (east_m - crest_) / lee_);
+        } else if (valley_ > 0.0 && east_m >= crest_ + lee_ &&
+                   east_m < crest_ + lee_ + valley_width_) {
+            const double half = 0.5 * valley_width_;
+            const double into = east_m - (crest_ + lee_);
+            elevation =
+                into < half ? -valley_ * into / half : -valley_ * (1.0 - (into - half) / half);
+        }
+        return g.height.si() - elevation;
+    }
+    bool line_of_sight(const sim::Vec3& a, const sim::Vec3& b) const override {
+        sim::Vec3 up;
+        if (height_above(a, up) < 0.0 || height_above(b, up) < 0.0) {
+            return false;
+        }
+        for (int i = 1; i <= 256; ++i) {
+            if (height_above(a + (b - a) * (static_cast<double>(i) / 257.0), up) < 0.0) {
+                return false;
+            }
+        }
+        return true;
+    }
+    sim::SurfaceKind surface_kind(const sim::Vec3& /*ecef*/) const override {
+        return sim::SurfaceKind::Bare;
+    }
+
+private:
+    Site site_;
+    sim::Vec3 origin_ = site_.at(0.0);
+    double crest_ = 0.0;
+    double height_ = 0.0;
+    double windward_ = 0.0;
+    double lee_ = 0.0;
+    double valley_ = 0.0;
+    double valley_width_ = 300.0;
 };
 
 // A scratch library: the base weapon (test_round by default; the W09 P3

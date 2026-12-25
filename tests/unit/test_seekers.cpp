@@ -4672,3 +4672,306 @@ VIPER_TEST("spawn draws drift_direction for FixedPoint anti-radiation only") {
     const sim::SimId id2 = w2.spawn(type2, 1000.0, w2.site.ned.east, 300.0);
     CHECK(sim::norm(w2.get<wp::MunitionGuidance>(id2).drift_direction) == 0.0);
 }
+
+// ---- W16 P1: imaging seeker -------------------------------------------------
+std::vector<std::pair<std::string, std::string>> imaging_edits(
+    const std::vector<std::pair<std::string, std::string>>& extra = {}) {
+    std::vector<std::pair<std::string, std::string>> e = {
+        {"@guidance", "fixed_point"},     {"@seeker", "imaging_infrared"},
+        {"field_of_view", "0.5"},         {"gimbal_limit", "0.5"},
+        {"track_rate_limit", "2.0"},      {"memory_time", "0.5"},
+        {"reacquire_time", "0.2"},        {"lock_time", "0"},
+        {"target_categories", "3"},       {"eject_speed", "0"},
+        {"imaging_sensitivity", "1"},     {"imaging_min_angle", "0.001"},
+        {"imaging_background_bare", "0"}, {"imaging_search_radius", "500"},
+        {"imaging_parked_speed", "5"},
+    };
+    for (const auto& [key, value] : extra) {
+        bool found = false;
+        for (auto& kv : e) {
+            if (kv.first == key) {
+                kv.second = value;
+                found = true;
+            }
+        }
+        if (!found) {
+            e.emplace_back(key, value);
+        }
+    }
+    return e;
+}
+
+sim::Entity ground_target(SeekWorld& w, const sim::Vec3& ecef, double size, double heat) {
+    const sim::Entity e = w.world->ecs().create<wd::Kinematics, wd::Signature>();
+    w.world->ecs().get<wd::Kinematics>(e).ecef = ecef;
+    wd::Signature& s = w.world->ecs().get<wd::Signature>(e);
+    s.size = size;
+    s.heat = heat;
+    s.category = wd::category::kGround;
+    return e;
+}
+
+sim::SimId spawn_imaging(SeekWorld& w, std::uint16_t type, const sim::Vec3& aim) {
+    const sim::SimId id = w.spawn(type, 1000.0, w.site.ned.east, 300.0);
+    w.world->ecs().get<wp::MunitionGuidance>(w.entity(id)).aim_point = aim;
+    return id;
+}
+
+bool locks(SeekWorld& w, sim::SimId id) {
+    return w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kTrack; });
+}
+
+VIPER_TEST("imaging: a large object locks farther than a small one (min_angle)") {
+    const auto tables = std::vector<std::pair<std::string, std::vector<std::pair<double, double>>>>{
+        {"imaging_sun", {{-1.0, 1.0}, {1.0, 1.0}}}};
+    const Fixture f("img_size", imaging_edits(), tables);
+    const std::uint16_t type = type_of(*f.lib, "img_size");
+    {
+        SeekWorld w(*f.lib);
+        const sim::Vec3 target = w.site.at(0.0) + w.site.ned.east * 5000.0;
+        ground_target(w, target, 10.0, 5.0);
+        const sim::SimId id = spawn_imaging(w, type, target);
+        CHECK(locks(w, id));
+        CHECK(std::abs(w.seeker(id).range - sim::norm(target - w.body(id).s.ecef)) <
+              0.01 * sim::norm(target - w.body(id).s.ecef));
+    }
+    {
+        SeekWorld w(*f.lib);
+        const sim::Vec3 target = w.site.at(0.0) + w.site.ned.east * 5000.0;
+        ground_target(w, target, 2.0, 5.0);
+        const sim::SimId id = spawn_imaging(w, type, target);
+        CHECK(!locks(w, id));
+        CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    }
+}
+
+VIPER_TEST("imaging: an object on a similar-background surface locks worse than on a cold one") {
+    const auto tables = std::vector<std::pair<std::string, std::vector<std::pair<double, double>>>>{
+        {"imaging_sun", {{-1.0, 1.0}, {1.0, 1.0}}}};
+    const Fixture cold("img_cold", imaging_edits(), tables);
+    const std::uint16_t type_cold = type_of(*cold.lib, "img_cold");
+    {
+        SeekWorld w(*cold.lib);
+        const sim::Vec3 target = w.site.at(0.0) + w.site.ned.east * 5000.0;
+        ground_target(w, target, 10.0, 5.0);
+        CHECK(locks(w, spawn_imaging(w, type_cold, target)));
+    }
+    const Fixture similar("img_similar", imaging_edits({{"imaging_background_bare", "5"}}), tables);
+    const std::uint16_t type_sim = type_of(*similar.lib, "img_similar");
+    {
+        SeekWorld w(*similar.lib);
+        const sim::Vec3 target = w.site.at(0.0) + w.site.ned.east * 5000.0;
+        ground_target(w, target, 10.0, 5.0);
+        const sim::SimId id = spawn_imaging(w, type_sim, target);
+        CHECK(!locks(w, id));
+        CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    }
+}
+
+VIPER_TEST("imaging: the sun-factor table scales contrast and lock range") {
+    // Asymmetric, varying table: factor rises only for high positive sun
+    // elevation. Two Clock epochs put the sun at +0.43 rad (16:30 UTC, factor
+    // ~0.86) and -0.81 rad (10:30 UTC, factor 0.1) at the site; with heat 5
+    // against background 0 and sensitivity 3 the first locks and the second
+    // does not. Flipping the local-up sign in imaging_evaluate swaps the two
+    // elevations and fails this test.
+    const auto tables = std::vector<std::pair<std::string, std::vector<std::pair<double, double>>>>{
+        {"imaging_sun", {{-1.0, 0.1}, {-0.5, 0.1}, {0.0, 0.1}, {0.5, 1.0}, {1.0, 1.0}}}};
+    const Fixture f("img_sun", imaging_edits({{"imaging_sensitivity", "3"}}), tables);
+    const std::uint16_t type = type_of(*f.lib, "img_sun");
+    {
+        SeekWorld w(*f.lib);
+        wd::ensure_clock(w.world->ecs(), sim::days_since_j2000(2026, 10, 15, 16.5));
+        const sim::Vec3 target = w.site.at(0.0) + w.site.ned.east * 5000.0;
+        ground_target(w, target, 10.0, 5.0);
+        CHECK(locks(w, spawn_imaging(w, type, target)));
+    }
+    {
+        SeekWorld w(*f.lib);
+        wd::ensure_clock(w.world->ecs(), sim::days_since_j2000(2026, 10, 15, 10.5));
+        const sim::Vec3 target = w.site.at(0.0) + w.site.ned.east * 5000.0;
+        ground_target(w, target, 10.0, 5.0);
+        const sim::SimId id = spawn_imaging(w, type, target);
+        CHECK(!locks(w, id));
+        CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    }
+}
+
+VIPER_TEST("imaging: Search takes the candidate nearest the aim point, not the strongest") {
+    const auto tables = std::vector<std::pair<std::string, std::vector<std::pair<double, double>>>>{
+        {"imaging_sun", {{-1.0, 1.0}, {1.0, 1.0}}}};
+    const Fixture f("img_nearest", imaging_edits(), tables);
+    const std::uint16_t type = type_of(*f.lib, "img_nearest");
+    SeekWorld w(*f.lib);
+    const sim::Vec3 near_aim = w.site.at(0.0) + w.site.ned.east * 5000.0;
+    ground_target(w, near_aim + w.site.ned.east * 200.0, 10.0, 50.0);  // far, strong, first
+    const sim::Entity a = ground_target(w, near_aim, 10.0, 5.0);
+    const sim::SimId id = spawn_imaging(w, type, near_aim);
+    CHECK(locks(w, id));
+    CHECK(w.seeker(id).target == w.world->ecs().sim_id(a));
+}
+
+VIPER_TEST("imaging: Search gates candidates by distance to the aim point") {
+    const auto tables = std::vector<std::pair<std::string, std::vector<std::pair<double, double>>>>{
+        {"imaging_sun", {{-1.0, 1.0}, {1.0, 1.0}}}};
+    const Fixture f("img_gate", imaging_edits(), tables);
+    const std::uint16_t type = type_of(*f.lib, "img_gate");
+    SeekWorld w(*f.lib);
+    const sim::Vec3 target = w.site.at(0.0) + w.site.ned.east * 5000.0;
+    ground_target(w, target, 10.0, 5.0);
+    const sim::SimId id = spawn_imaging(w, type, target - w.site.ned.east * 600.0);
+    CHECK(!locks(w, id));
+    CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+}
+
+VIPER_TEST("imaging: Track loss enters Memory and expires to Off") {
+    const auto tables = std::vector<std::pair<std::string, std::vector<std::pair<double, double>>>>{
+        {"imaging_sun", {{-1.0, 1.0}, {1.0, 1.0}}}};
+    const Fixture f("img_loss", imaging_edits(), tables);
+    const std::uint16_t type = type_of(*f.lib, "img_loss");
+    SeekWorld w(*f.lib);
+    const sim::Vec3 target = w.site.at(0.0) + w.site.ned.east * 5000.0;
+    const sim::Entity t = ground_target(w, target, 10.0, 5.0);
+    const sim::SimId id = spawn_imaging(w, type, target);
+    CHECK(locks(w, id));
+    w.world->ecs().get<wd::Kinematics>(t).ecef = target + w.site.ned.north * 20000.0;
+    CHECK(w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kMemory; }));
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kFov);
+    CHECK(w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kOff; }));
+}
+
+VIPER_TEST("imaging: Memory re-acquires the held target after reacquire_time") {
+    const auto tables = std::vector<std::pair<std::string, std::vector<std::pair<double, double>>>>{
+        {"imaging_sun", {{-1.0, 1.0}, {1.0, 1.0}}}};
+    const Fixture f("img_reacq", imaging_edits(), tables);
+    const std::uint16_t type = type_of(*f.lib, "img_reacq");
+    SeekWorld w(*f.lib);
+    const sim::Vec3 target = w.site.at(0.0) + w.site.ned.east * 5000.0;
+    const sim::Entity t = ground_target(w, target, 10.0, 5.0);
+    const sim::SimId id = spawn_imaging(w, type, target);
+    CHECK(locks(w, id));
+    w.world->ecs().get<wd::Kinematics>(t).ecef = target + w.site.ned.north * 20000.0;
+    CHECK(w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kMemory; }));
+    // Back in view well inside memory_time (0.5 s) and past reacquire_time
+    // (0.2 s) on the next updates: the held target re-acquires to Track.
+    w.world->ecs().get<wd::Kinematics>(t).ecef = target;
+    CHECK(w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kTrack; }));
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kNone);
+}
+
+VIPER_TEST("imaging: a parked Air target locks, a moving one does not") {
+    const auto tables = std::vector<std::pair<std::string, std::vector<std::pair<double, double>>>>{
+        {"imaging_sun", {{-1.0, 1.0}, {1.0, 1.0}}}};
+    const Fixture f("img_parked", imaging_edits(), tables);
+    const std::uint16_t type = type_of(*f.lib, "img_parked");
+    const auto air_target = [&](SeekWorld& w, const sim::Vec3& ecef, double speed) {
+        const sim::Entity e = w.world->ecs().create<wd::Kinematics, wd::Signature>();
+        wd::Kinematics& k = w.world->ecs().get<wd::Kinematics>(e);
+        k.ecef = ecef;
+        k.velocity = w.site.ned.east * speed;
+        wd::Signature& s = w.world->ecs().get<wd::Signature>(e);
+        s.size = 10.0;
+        s.heat = 5.0;
+        s.category = wd::category::kAir;
+        return e;
+    };
+    {
+        SeekWorld w(*f.lib);
+        const sim::Vec3 target = w.site.at(0.0) + w.site.ned.east * 5000.0;
+        air_target(w, target, 0.0);
+        CHECK(locks(w, spawn_imaging(w, type, target)));
+    }
+    {
+        SeekWorld w(*f.lib);
+        const sim::Vec3 target = w.site.at(0.0) + w.site.ned.east * 5000.0;
+        air_target(w, target, 100.0);
+        const sim::SimId id = spawn_imaging(w, type, target);
+        CHECK(!locks(w, id));
+        CHECK(w.seeker(id).state == wp::seeker_state::kSearch);
+    }
+}
+
+VIPER_TEST("imaging guidance: ProNav on Track/Memory, fixed point otherwise") {
+    const auto tables = std::vector<std::pair<std::string, std::vector<std::pair<double, double>>>>{
+        {"imaging_sun", {{-1.0, 1.0}, {1.0, 1.0}}}};
+    const Fixture f(
+        "img_handover",
+        imaging_edits(
+            {{"nav_gain", "4"}, {"memory_time", "0.5"}, {"self_destruct_after_loss", "5"}}),
+        tables);
+    const std::uint16_t type = type_of(*f.lib, "img_handover");
+    SeekWorld w(*f.lib, /*dynamics=*/true);
+    w.run(1.1);  // advance the tick so a Memory entry can be in the past
+    const sim::Vec3 east = w.site.ned.east;
+    const sim::SimId id = w.spawn(type, 1000.0, east, 300.0);
+    const sim::Vec3 aim = w.site.at(1000.0) + east * 6000.0;
+    auto& g = w.world->ecs().get<wp::MunitionGuidance>(w.entity(id));
+    g.aim_point = aim;
+    const wp::Guidance& gd = (*f.lib)[type].guidance;
+    const sim::Vec3 down = w.env.down(w.body(id).s.ecef);
+    auto& sk = w.world->ecs().get<wp::MunitionSeeker>(w.entity(id));
+
+    // Search: fixed point on the designated point.
+    sk.state = wp::seeker_state::kSearch;
+    sk.state_since_tick = static_cast<std::uint32_t>(w.world->tick());
+    w.guidance->step(*w.world);
+    CHECK(w.get<wp::MunitionGuidance>(id).phase == wp::guidance_phase::kTerminal);
+    CHECK(sim::norm(w.get<wp::MunitionGuidance>(id).accel_command -
+                    wp::fixed_point_accel(gd, aim, w.body(id).s.ecef, w.body(id).s.velocity,
+                                          down)) < 1e-9);
+
+    // Track: ProNav on the held track.
+    sk.state = wp::seeker_state::kTrack;
+    sk.los = east;
+    sk.los_rate = w.site.ned.north * 0.1;
+    sk.closing = -1.0;
+    sk.state_since_tick = static_cast<std::uint32_t>(w.world->tick());
+    const sim::Vec3 track_expected = wp::pronav_accel(gd, sk, w.body(id).s.velocity, down);
+    w.guidance->step(*w.world);
+    CHECK(sim::norm(w.get<wp::MunitionGuidance>(id).accel_command - track_expected) < 1e-9);
+
+    // Memory: ProNav on the decayed track (elapsed 0.25 s of memory_time 0.5 s).
+    sk.state = wp::seeker_state::kMemory;
+    sk.state_since_tick = static_cast<std::uint32_t>(w.world->tick()) - sim::kBaseRateHz / 4;
+    wp::MunitionSeeker decayed = sk;
+    decayed.los_rate = sk.los_rate * core::dm::exp(-3.0 * 0.25 / 0.5);
+    const sim::Vec3 memory_expected = wp::pronav_accel(gd, decayed, w.body(id).s.velocity, down);
+    w.guidance->step(*w.world);
+    CHECK(w.get<wp::MunitionGuidance>(id).phase == wp::guidance_phase::kTerminal);
+    CHECK(sim::norm(w.get<wp::MunitionGuidance>(id).accel_command - memory_expected) < 1e-9);
+    CHECK(sim::norm(w.get<wp::MunitionGuidance>(id).accel_command - track_expected) > 1e-6);
+
+    // Off with a loss cause: fixed point on the designated point, not ballistic.
+    sk.state = wp::seeker_state::kOff;
+    sk.loss_cause = wp::loss_cause::kFov;
+    sk.state_since_tick = static_cast<std::uint32_t>(w.world->tick());
+    w.guidance->step(*w.world);
+    CHECK(w.get<wp::MunitionGuidance>(id).phase == wp::guidance_phase::kTerminal);
+    CHECK(sim::norm(w.get<wp::MunitionGuidance>(id).accel_command -
+                    wp::fixed_point_accel(gd, aim, w.body(id).s.ecef, w.body(id).s.velocity,
+                                          down)) < 1e-9);
+}
+
+VIPER_TEST("imaging: a lost track reaching Off still flies to the designated point") {
+    const auto tables = std::vector<std::pair<std::string, std::vector<std::pair<double, double>>>>{
+        {"imaging_sun", {{-1.0, 1.0}, {1.0, 1.0}}}};
+    const Fixture f("img_off_fixed",
+                    imaging_edits({{"nav_gain", "4"}, {"self_destruct_after_loss", "5"}}), tables);
+    const std::uint16_t type = type_of(*f.lib, "img_off_fixed");
+    SeekWorld w(*f.lib, /*dynamics=*/true);
+    const sim::Vec3 target = w.site.at(0.0) + w.site.ned.east * 5000.0;
+    const sim::Entity t = ground_target(w, target, 10.0, 5.0);
+    const sim::SimId id = spawn_imaging(w, type, target);
+    CHECK(locks(w, id));
+    w.world->ecs().get<wd::Kinematics>(t).ecef = target + w.site.ned.north * 20000.0;
+    CHECK(w.step_until([&](sim::Tick) { return w.seeker(id).state == wp::seeker_state::kOff; }));
+    CHECK(w.seeker(id).loss_cause == wp::loss_cause::kFov);
+    // Guidance on the seeker-driven Off: fixed point, not ballistic.
+    w.guidance->step(*w.world);
+    const wp::Guidance& gd = (*f.lib)[type].guidance;
+    const sim::Vec3 down = w.env.down(w.body(id).s.ecef);
+    CHECK(w.get<wp::MunitionGuidance>(id).phase == wp::guidance_phase::kTerminal);
+    CHECK(sim::norm(w.get<wp::MunitionGuidance>(id).accel_command -
+                    wp::fixed_point_accel(gd, target, w.body(id).s.ecef, w.body(id).s.velocity,
+                                          down)) < 1e-9);
+}
