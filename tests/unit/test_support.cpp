@@ -59,9 +59,8 @@ struct SupportWorld {
         wd::register_components(world.ecs());
         wp::register_components(world.ecs());
         env.set_ground(&ground);
-        support = std::make_unique<wp::LauncherSupportSystem>(world, env, library(),
-                                                              wp::kJetLauncherRadar,
-                                                              std::move(site_radar));
+        support = std::make_unique<wp::LauncherSupportSystem>(
+            world, env, library(), wp::kJetLauncherRadar, std::move(site_radar));
 
         sim::Ecs& ecs = world.ecs();
         launcher = ecs.create<wd::Kinematics, wd::Emitter, wd::Designation>();
