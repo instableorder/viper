@@ -33,9 +33,15 @@
 // trim throttle at spawn — instead of a fixed one. Existing legs never carry
 // a negative throttle, so this is additive.
 //
-// OnLaunchDetected and OnSeekerActive read the threat feed (W17); until that
-// exists they never fire. OnRangeBelow uses the nearest munition (Signature
-// category Munition) whose side differs from the drone's.
+// OnLaunchDetected and OnSeekerActive hear what the threat feed (W17) would
+// show the drone (threats::ThreatSources), evaluated in the step from live
+// state: the published feed is derived data that a snapshot load rebuilds, so
+// "new" is kept in the drone's saved state instead. OnSeekerActive fires while
+// an ActiveSeeker is heard. OnLaunchDetected fires when an Illumination or
+// ActiveSeeker source appears that was not heard the step before; one that
+// appears while no such leg waits is not remembered. OnRangeBelow uses the
+// nearest munition (Signature category Munition) whose side differs from the
+// drone's.
 //
 // The model is a target's, not a flight model's (as for the L1 bandit): the
 // state is the ground velocity (the wind is not read, so the spawn speed is
@@ -53,6 +59,8 @@
 #include <viper/sim/ids.hpp>
 #include <viper/sim/vec.hpp>
 #include <viper/sim/vehicle.hpp>
+#include <viper/threats/threat_feed.hpp>
+#include <viper/weapons/library.hpp>
 #include <viper/world/decoys.hpp>
 #include <viper/world/environment.hpp>
 #include <viper/world/ids.hpp>
@@ -92,6 +100,11 @@ inline constexpr std::uint8_t kThreatRange = 2;    // until_value: m, nearest th
 }  // namespace until
 
 inline constexpr std::size_t kMaxLegs = 16;
+// Launch sources a drone tells apart at once; any beyond (highest ids) are ignored.
+// Only the first kMaxLaunchSources launch sources (by source id) are
+// remembered per drone; a ninth source counts as new again once a lower
+// id disappears from the list.
+inline constexpr std::size_t kMaxLaunchSources = 8;
 
 // One leg of the script. W08 added until_kind/until_value (the runtime end
 // conditions the plan's beam/drag helper legs need — "turn until the nearest
@@ -138,8 +151,9 @@ struct DroneData {
     fm::Table2 twr_mil;  // thrust / weight by Mach, height above MSL (m)
     fm::Table2 twr_ab;
     world::DecoyData decoys;
+    double receiver_threshold = 0.0;  // receiver.csv, for the W17 triggers
 
-    // Reads drone.csv, drone_twr_mil.csv, drone_twr_ab.csv and the decoy files
+    // Reads drone.csv, drone_twr_mil.csv, drone_twr_ab.csv, receiver.csv and the decoy files
     // from a data directory's world/ folder. Throws std::runtime_error on a missing key.
     static DroneData load(const std::filesystem::path& world_dir);
 
@@ -159,7 +173,8 @@ struct Drone {
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
     // 2 (W08): until_kind/until_value joined the leg. Deliberate break: the
     // header comment above explains why no shipped snapshot can hold a drone.
-    static constexpr std::uint32_t kVersion = 2;
+    // 3 (W17): launch_sources.
+    static constexpr std::uint32_t kVersion = 3;
 
     std::array<Leg, kMaxLegs> legs{};
     std::uint8_t leg = 0;
@@ -177,6 +192,8 @@ struct Drone {
     double mass = 0.0;  // kg, this drone's: the step flies this mass, so fuel
                         // and stores can change it after spawn
     double load = 1.0;  // load factor flown last tick
+    // The illuminators and active seekers heard last step, by id; invalid = unused.
+    std::array<sim::SimId, kMaxLaunchSources> launch_sources{};
 
     template <typename S, typename V>
     static void fields(S& s, V&& v) {
@@ -204,6 +221,9 @@ struct Drone {
         v("hold_throttle", s.hold_throttle);
         v("mass", s.mass);
         v("load", s.load);
+        for (auto& id : s.launch_sources) {
+            v("launch_source", id);
+        }
     }
 };
 
@@ -227,9 +247,11 @@ sim::Entity spawn_drone(sim::World& world, const world::Environment& env, const 
 
 class DroneType final : public sim::VehicleType {
 public:
-    // Registers the Drone component. The environment must outlive this
-    // object; the world components must be registered already.
-    DroneType(sim::World& world, const world::Environment& env, const DroneData& data);
+    // Registers the Drone and weapons components. The environment and the
+    // library must outlive this object; the world components must be
+    // registered already.
+    DroneType(sim::World& world, const world::Environment& env,
+              const weapons::WeaponLibrary& library, const DroneData& data);
 
     [[nodiscard]] std::string_view name() const noexcept override { return "drone"; }
     void step(sim::World& world) override;
@@ -246,9 +268,19 @@ private:
         std::uint8_t side;
     };
 
+    // What the W17 triggers hear this step; updates drone.launch_sources.
+    struct Heard {
+        bool seeker = false;
+        bool new_launch = false;
+    };
+    Heard listen(Drone& drone, sim::SimId id, const world::Kinematics& kin);
+
     const world::Environment& env_;
+    const weapons::WeaponLibrary& library_;
     DroneData data_;
-    std::vector<Threat> threats_;  // scratch, rebuilt every step
+    threats::ThreatSources sources_;      // scratch, gathered every step
+    std::vector<threats::Threat> heard_;  // scratch
+    std::vector<Threat> threats_;         // scratch, rebuilt every step
     struct Release {
         std::uint8_t kind;
         sim::Vec3 ecef;

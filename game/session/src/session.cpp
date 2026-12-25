@@ -1,5 +1,6 @@
 #include <viper/core/binary_io.hpp>
 #include <viper/core/log.hpp>
+#include <viper/flight/stores_control.hpp>
 #include <viper/session/session.hpp>
 #include <viper/world/components.hpp>
 
@@ -39,6 +40,7 @@ Session::Session(sim::World& world, const std::filesystem::path& data, const sim
       decoys(world, environment, data / "world"),
       seekers(world, environment, library),
       support(world, environment, library),
+      threat_feed(world, environment, library, data / "world"),
       guidance(world, environment, library),
       munitions(world, environment, library),
       fuze(world, environment, library, munitions) {
@@ -62,6 +64,13 @@ std::vector<sim::EntityPose> Session::entities(const sim::World& world) const {
 
 sim::Published<flight::JetView> Session::published(const sim::World& world) {
     sim::Published<flight::JetView> p{entities(world), flight.view(world), {}};
+    const sim::Ecs& ecs = world.ecs();
+    ecs.each<flight::StoresControl>([&](sim::Entity e, const flight::StoresControl&) {
+        const std::span<const threats::Threat> list = threat_feed.threats(ecs.sim_id(e));
+        const std::size_t n = std::min(list.size(), p.player.threats.size());
+        std::copy_n(list.begin(), n, p.player.threats.begin());
+        p.player.threat_count = static_cast<std::uint8_t>(n);
+    });
     drain_events(world, p.events);
     return p;
 }
@@ -79,6 +88,7 @@ sim::LoadResult Session::load_snapshot(sim::World& world, std::span<const std::u
     sim::LoadResult r = weapons::load_snapshot_checked(world, bytes, library);
     if (r.ok) {
         events.clear();
+        threat_feed.rebuild(world);
     }
     return r;
 }

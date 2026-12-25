@@ -1,0 +1,4 @@
+# receiver: the threat receiver of an aircraft (W17): the weakest radar signal it notices. Fictional: invented for Viper, a tuning value chosen for feel, not performance. Project: https://github.com/instableorder/viper
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+key,value,unit,page,status,basis
+threshold,1e-10,power/m2,,tuning,"invented for Viper: a power-1 emitter is noticed out to 100 km in its main beam and about 3 km in its sidelobes"

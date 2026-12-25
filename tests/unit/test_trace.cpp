@@ -216,8 +216,8 @@ VIPER_TEST("trace: a 30 s trace of test_round_head_on round-trips without losing
     // Physics group the drones step after the fuze (the runner's ordering
     // note; deterministic and one tick of fuze-test lag at worst).
     sim::Vehicles vehicles(world);
-    tg::DroneType& drone_type =
-        vehicles.add(std::make_unique<tg::DroneType>(world, session.environment, drone_data));
+    tg::DroneType& drone_type = vehicles.add(
+        std::make_unique<tg::DroneType>(world, session.environment, session.library, drone_data));
 
     tg::DroneSpawn shooter_ds;
     shooter_ds.lat_deg = kLatDeg;
