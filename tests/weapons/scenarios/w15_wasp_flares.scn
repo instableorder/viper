@@ -1,0 +1,9 @@
+# W15: WASP team vs drone dispensing flares, low-resistance head: miss, decoy.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+site wasp_team at 36.6 -115.5 600 side blue
+target drone at 36.61 -115.5 1000 hdg 180 60 side red health 0.5
+target script straight ; on range<800m straight dispense flare ; on range<600m straight dispense flare ; on range<400m straight dispense flare ; straight dispense flare
+duration 40s
+expect miss reason decoy

@@ -54,12 +54,13 @@ struct SupportWorld {
     sim::SimId launcher_id, target_id, munition;
     sim::Vec3 designated_point;
 
-    SupportWorld() {
+    explicit SupportWorld(wp::LauncherSupportSystem::SiteRadarLookup site_radar = {}) {
         sim::register_engine_components(world.ecs());
         wd::register_components(world.ecs());
         wp::register_components(world.ecs());
         env.set_ground(&ground);
-        support = std::make_unique<wp::LauncherSupportSystem>(world, env, library());
+        support = std::make_unique<wp::LauncherSupportSystem>(
+            world, env, library(), wp::kJetLauncherRadar, std::move(site_radar));
 
         sim::Ecs& ecs = world.ecs();
         launcher = ecs.create<wd::Kinematics, wd::Emitter, wd::Designation>();
@@ -266,4 +267,17 @@ VIPER_TEST("support: the session registers weapons.support in the Systems group"
         registered = registered || s.name == "weapons.support";
     }
     CHECK(registered);
+}
+
+VIPER_TEST("support: a site_radar lookup overrides the jet radar params") {
+    // A lookup reporting a notch band covering everything must stop the
+    // refresh even though the jet params would allow it.
+    sensors::RadarParams site_radar = wp::kJetLauncherRadar;
+    site_radar.notch_speed = 1.0e9;
+    site_radar.filter_without_clutter = true;
+    SupportWorld w([&](const sim::Ecs&, sim::Entity) -> std::optional<sensors::RadarParams> {
+        return site_radar;
+    });
+    w.run(8);
+    CHECK(!has_aim(w.guidance()));
 }

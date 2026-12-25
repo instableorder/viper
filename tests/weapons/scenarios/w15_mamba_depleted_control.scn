@@ -1,0 +1,10 @@
+# W15 control for w15_mamba_depleted.scn: same geometry, site loaded.
+# The site fires and hits, so the depleted twin's miss is the
+# missing rounds, not the geometry.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+site mamba_battery at 36.6 -115.5 600 side blue
+target drone at 36.605 -115.5 1000 hdg 180 180 side red health 0.5
+duration 90s
+expect hit

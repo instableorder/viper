@@ -42,7 +42,7 @@ jobs:
       - name: Data licences
         run: python3 tools/ci/check_data_licenses.py data
       - name: Flight-model and world data provenance
-        run: python3 tools/ci/check_fm_provenance.py data/fm data/world
+        run: python3 tools/ci/check_fm_provenance.py data/fm data/weapons data/world data/sites
       - name: Engine tables match the cycle model
         run: python3 tools/fm_engine/make_tables.py data/fm --check
       - name: Mach tables match the digitized tunnel curves

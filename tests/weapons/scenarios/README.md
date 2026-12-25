@@ -108,6 +108,10 @@ wide, so it cannot turn a drone back towards the threat:
 
     straight                  fly the leg's heading
     turn <n>g left|right      a coordinated bank of n g
+    descend <alt>             wings level, dive (at most 45 degrees) to <alt>
+                              above the ellipsoid and level off there; a
+                              higher <alt> climbs. Needs a `for` long enough
+                              to level off
     for <Ns>                  ... for that long (else until its end condition)
     until bearing <deg>       ... until the threat bears that wide (a munition
     until range <dist>        ... is within that range of the drone)
@@ -130,6 +134,51 @@ scenario puts the target at idle or in afterburner (W12).
 opposite clauses — a trigger and an end condition — not the same thing.
 These are the runtime leg-end conditions the W08 drone extension added
 (`Drone::kVersion` 2); the physics is unchanged.
+
+## Site scenarios (W15)
+
+`ground ridge <height>` (site scenarios) is flat at `<height>` except an
+east-west ridge 1200 m higher, north of the first site: ramps from 2 to
+3 km and from 7 to 8 km.
+
+A site fires itself: no `shooter` or `shoot` lines. Declare the site
+and the drone targets by absolute coordinates, then one aggregate
+`expect` for the engagement (a hit if any site round kills a target;
+the reason of a miss from the first finished round):
+
+    site <type> at <lat> <lon> <alt> side <blue|red> [emission <normal|silent>]
+    duration <s>            run this long (default 120 s); the run also
+                            ends 10 s after every site round is done
+    site_hook at t=<s> <silent|normal|kill|deplete>
+                            first site: order silent/normal, kill
+                            (Health to 0 and dead), or deplete ready
+                            rounds (stored rounds stay for the reload)
+
+A site engagement with no round fired is a miss with reason
+`unfired` (silent, depleted or never engaged). `duration` and
+`site_hook` apply to site scenarios only.
+
+### The jet as defender (W15)
+
+    target jet at <lat> <lon> <alt> hdg <deg> <speed> side blue [health <x>]
+
+The real jet (`flight::Flight`, trimmed in the air) as a target, flown by the
+runner's scripted pilot (`tests/weapons/jet_pilot.hpp`) through the stick,
+throttle and dispense commands the HOTAS sends. Flat ground only, one jet per
+scenario; its side is data-driven, and so is its health (100, which outlasts
+any one burst: give `health <x>` for a row that should kill). Without a script
+it holds its spawn heading, altitude and trim throttle. `target script` takes
+jet legs, not drone legs:
+
+    [on range<<dist>] hold|heading <deg>|bearing <deg>
+        [altitude <alt>] [dispense flare|chaff [every <s>]] [for <Ns>]
+
+`bearing <deg>` keeps the threat (the nearest live round, else the site or
+shooter) that far off the nose, on whichever side is the shorter turn when the
+leg starts: 90 is the beam, 180 drags. `altitude` is above the ellipsoid and
+stays commanded in later legs. `dispense` drops once at the leg start, or
+repeats `every <s>` while the leg runs. A leg after another needs an
+`on range` trigger, or a `for` on the leg before it.
 
 ## The verdict
 

@@ -1,0 +1,34 @@
+# site.csv: scalars of wasp_team. Fictional: every value is invented for Viper.
+# status tuning: invented for Viper; every value is a fictional gameplay tuning value, never real-world data.
+key,value,unit,page,status,basis
+weapon,0,wasp,,tuning,invented for Viper: one named weapon per site kind
+search_reference_range,0,m,,tuning,invented for Viper: search radar detection budget
+search_reference_rcs,1,m2,,tuning,invented for Viper: reference cross-section
+search_notch_speed,0,m/s,,tuning,invented for Viper: rejected radial-speed band
+search_gimbal_limit,0.0,rad,,tuning,invented for Viper: gimbal limit
+search_filter_without_clutter,0,,,tuning,invented for Viper: clutter filter flag
+search_multipath_height,0,m,,tuning,invented for Viper: multipath height
+track_reference_range,0,m,,tuning,invented for Viper: track radar detection budget
+track_reference_rcs,1,m2,,tuning,invented for Viper: reference cross-section
+track_notch_speed,0,m/s,,tuning,invented for Viper: rejected radial-speed band
+track_gimbal_limit,0.0,rad,,tuning,invented for Viper: gimbal limit
+track_filter_without_clutter,0,,,tuning,invented for Viper: clutter filter flag
+track_multipath_height,0,m,,tuning,invented for Viper: multipath height
+acquire_time,0.5,s,,tuning,invented for Viper: pick to track radar on
+coast_time,2.0,s,,tuning,invented for Viper: coast before re-pick
+reaction_time,1.0,s,,tuning,invented for Viper: pick to first shot allowed
+rounds_ready,4,,,tuning,invented for Viper: ready rounds at spawn
+rounds_stored,4,,,tuning,invented for Viper: stored rounds at spawn
+reload_time,10,s,,tuning,invented for Viper: reload duration
+shots_at_track,2,,,tuning,invented for Viper: shots per pick
+min_shot_interval,3,s,,tuning,invented for Viper: minimum interval between shots
+altitude_min,0,m,,tuning,invented for Viper: lowest target altitude above ground
+altitude_max,3000,m,,tuning,invented for Viper: highest target altitude above ground
+launch_zone_fraction,0.9,,,tuning,invented for Viper: fraction of r_max for the engage gate
+pick_hold_time,0.5,s,,tuning,invented for Viper: minimum pick hold
+visual_range,3000,m,,tuning,invented for Viper: visual detection range (0: radar site)
+muzzle_speed,50,m/s,,tuning,invented for Viper: launch velocity along the launch attitude
+hardness,0,,,tuning,invented for Viper: damage class
+health,1,,,tuning,invented for Viper: hit points
+power,0,,,tuning,invented for Viper: emitter power
+beam_half_angle,0.0,rad,,tuning,invented for Viper: beam half-angle

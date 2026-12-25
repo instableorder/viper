@@ -46,6 +46,7 @@
 #include <viper/sim/ids.hpp>
 #include <viper/sim/units.hpp>
 #include <viper/sim/vehicle.hpp>
+#include <viper/sites/sites.hpp>
 #include <viper/targets/drone.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/munition.hpp>
@@ -59,6 +60,7 @@
 #include <format>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -67,6 +69,7 @@ using namespace viper;
 namespace wp = viper::weapons;
 namespace wd = viper::world;
 namespace tg = viper::targets;
+namespace st = viper::sites;
 namespace fl = viper::flight;
 namespace fs = std::filesystem;
 
@@ -109,13 +112,18 @@ std::size_t count_lines(const std::string& contents, const std::string& prefix) 
 // the guidance Fixture and the trace test do.
 fs::path scratch_acmi(const char* base) {
     static int n = 0;
+    // A random suffix: stale directories from a crashed run must not
+    // collide with this process's counter starting back at 1.
+    std::random_device rd;
+    const std::uint64_t nonce = (static_cast<std::uint64_t>(rd()) << 32) ^ rd();
     fs::path dir;
     std::error_code ec;
     bool claimed = false;
     for (int attempt = 0; attempt < 64 && !claimed; ++attempt) {
         ++n;
-        dir = fs::temp_directory_path() / (std::string("viper_w08_acmi_") + base + "_" +
-                                           std::to_string(n) + "_" + std::to_string(attempt));
+        dir = fs::temp_directory_path() /
+              (std::string("viper_w08_acmi_") + base + "_" + std::to_string(n) + "_" +
+               std::to_string(attempt) + "_" + std::to_string(nonce));
         claimed = fs::create_directory(dir, ec);
         if (!claimed && ec != std::errc::file_exists) {
             break;
@@ -429,4 +437,41 @@ VIPER_TEST("acmi: a pose whose entity the ECS cannot find is written neutral") {
 
     std::error_code ec;
     fs::remove_all(path.parent_path(), ec);
+}
+VIPER_TEST("acmi: a ground site is written with state and emission properties") {
+    const fs::path path = scratch_acmi("site");
+    sim::World world(1);
+    sim::Ecs& ecs = world.ecs();
+    sim::register_engine_components(ecs);
+    wd::register_components(ecs);
+    ecs.register_component<st::Site>();
+    wd::Environment env;
+    const sim::Entity e = ecs.create<wd::Kinematics, wd::Signature, wd::Emitter, st::Site>();
+    wd::Kinematics& kin = ecs.get<wd::Kinematics>(e);
+    kin.ecef = sim::Vec3{1.0, 0.0, 0.0};
+    kin.attitude = sim::Quat{1, 0, 0, 0};
+    wd::Signature& sig = ecs.get<wd::Signature>(e);
+    sig.category = wd::category::kGround;
+    sig.side = 1;  // red
+    wd::Emitter& em = ecs.get<wd::Emitter>(e);
+    em.kind = wd::emitter::kTrackRadar;
+    em.on = 1;
+    st::Site& site = ecs.get<st::Site>(e);
+    site.state = st::state::kTracking;
+    const std::vector<sim::EntityPose> poses{
+        {ecs.sim_id(e).value, wd::kind::kSite, kin.ecef, sim::Vec3{}, kin.attitude}};
+    {
+        fl::AcmiWriter w{path, "site", "2026-10-15T18:30:00Z"};
+        CHECK(w.ok());
+        w.sample(1.0);
+        fl::acmi_entities(w, world, env, poses, 0.0);
+    }
+    const std::string contents = read_file(path);
+    const std::string line = object_line(contents, fl::AcmiWriter::object_id(ecs.sim_id(e).value));
+    CHECK(!line.empty());
+    CHECK(line.find(",Type=Ground+SAM+Site,Name=GroundSite,Coalition=Enemies,Color=Red") !=
+          std::string::npos);
+    CHECK(line.find("SiteState=2") != std::string::npos);
+    CHECK(line.find("Emitting=1") != std::string::npos);
+    CHECK(line.find("EmitterKind=2") != std::string::npos);
 }

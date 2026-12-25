@@ -1,0 +1,9 @@
+# W15: track radar killed (Health to 0) with a round in flight: miss, support_lost.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+site mamba_battery at 36.6 -115.5 600 side blue
+target drone at 36.69 -115.5 5600 hdg 180 180 side red health 0.5
+site_hook at t=20 kill
+duration 90s
+expect miss reason support_lost

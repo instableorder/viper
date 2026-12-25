@@ -36,6 +36,7 @@
 #include <viper/sim/presentation.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/sites/sites.hpp>
 #include <viper/weapons/fuze.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/library.hpp>
@@ -109,6 +110,7 @@ struct Session {
     flight::Flight flight;
     world::DecoySystem decoys;               // after flight: decoys step after the dispensers
     weapons::SeekerSystem seekers;           // before guidance: seekers write, guidance reads
+    sites::SitesSystem sites;                // before support: fresh Designation / sim::Track
     weapons::LauncherSupportSystem support;  // after seekers, before guidance (within Systems)
     weapons::GuidanceSystem guidance;        // before munitions: weapons.guidance first
     weapons::MunitionSystem munitions;       // after flight: see the order above

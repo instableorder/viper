@@ -1,0 +1,9 @@
+# W15 control for beam_chaff: same start, altitude and speed, straight, no defence: hit.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+site mamba_battery at 36.6 -115.5 600 side blue
+target drone at 36.6 -115.41 1200 hdg 270 180 side red health 0.5
+target script straight
+duration 90s
+expect hit

@@ -7,6 +7,7 @@
 #include <charconv>
 #include <exception>
 #include <format>
+#include <optional>
 #include <string_view>
 
 namespace viper::session {
@@ -38,10 +39,18 @@ Session::Session(sim::World& world, const std::filesystem::path& data, const sim
       flight(world, data, environment),
       decoys(world, environment, data / "world"),
       seekers(world, environment, library),
-      support(world, environment, library),
+      sites(world, environment, data / "sites", library),
+      support(world, environment, library, weapons::kJetLauncherRadar,
+              [this](const sim::Ecs& ecs, sim::Entity e) -> std::optional<sensors::RadarParams> {
+                  if (!ecs.has<sites::Site>(e)) {
+                      return std::nullopt;
+                  }
+                  return sites.definitions()[ecs.get<sites::Site>(e).site_type].track;
+              }),
       guidance(world, environment, library),
       munitions(world, environment, library),
       fuze(world, environment, library, munitions) {
+    sites.set_event_sink(&events);
     flight.arm(world, library, &events, replace);
     guidance.set_event_sink(&events);
     munitions.set_event_sink(&events);
@@ -56,6 +65,7 @@ std::vector<sim::EntityPose> Session::entities(const sim::World& world) const {
     std::vector<sim::EntityPose> poses = flight.entities(world);
     weapons::collect_munitions(world, poses);
     world::collect_decoys(world, poses);
+    sites::collect_sites(world, poses);
     std::ranges::sort(poses, {}, &sim::EntityPose::id);
     return poses;
 }

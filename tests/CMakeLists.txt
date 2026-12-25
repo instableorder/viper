@@ -28,6 +28,7 @@ add_executable(viper_unit_tests
   unit/test_reason.cpp
   unit/test_seekers.cpp
   unit/test_support.cpp
+  unit/test_sites.cpp
   unit/test_fuze.cpp
   unit/test_platform.cpp
   unit/test_presentation.cpp
@@ -44,7 +45,7 @@ add_executable(viper_unit_tests
   unit/test_bombs.cpp
   unit/test_world.cpp)
 target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::asset viper::input
-  viper::session viper::sensors viper::weapons viper::targets viper::flight viper::avionics viper::fight viper::hud viper::displays viper::testbed viper::platform viper::audio viper::sound viper::bench)
+  viper::session viper::sensors viper::weapons viper::targets viper::sites viper::flight viper::avionics viper::fight viper::hud viper::displays viper::testbed viper::platform viper::audio viper::sound viper::bench)
 target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data"
   VIPER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 viper_target(viper_unit_tests)
@@ -138,6 +139,8 @@ if(Python3_FOUND)
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/check_fm_provenance.py ${PROJECT_SOURCE_DIR}/data/weapons)
   add_test(NAME world_provenance
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/check_fm_provenance.py ${PROJECT_SOURCE_DIR}/data/world)
+  add_test(NAME sites_provenance
+    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/check_fm_provenance.py ${PROJECT_SOURCE_DIR}/data/sites)
 endif()
 
 # --- Munition-dynamics regression (W05 P3b, extended W14 P3) -----------------
@@ -249,6 +252,24 @@ add_executable(viper_wpn_sweep weapons/sweep_tool.cpp)
 target_link_libraries(viper_wpn_sweep PRIVATE viper::weapons)
 target_compile_definitions(viper_wpn_sweep PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
 viper_target(viper_wpn_sweep)
+
+# --- W15 P2 site envelope ------------------------------------------------------
+# viper_wpn_site_envelope flies drones on an altitude x offset x speed grid
+# past a MAMBA site on flat ground and behind a synthetic ridge, records
+# detected/tracked/shot/hit per cell and compares against the golden table;
+# --record regenerates it.
+add_executable(viper_wpn_site_envelope weapons/site_envelope.cpp)
+target_link_libraries(viper_wpn_site_envelope PRIVATE viper::session viper::targets viper::terrain)
+target_compile_definitions(viper_wpn_site_envelope PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+viper_target(viper_wpn_site_envelope)
+# Golden recorded on Linux clang only (DR-02): GCC still runs the envelope
+# assertions, with --no-golden skipping the exact comparison.
+set(_viper_envelope_args ${CMAKE_CURRENT_SOURCE_DIR}/weapons/scenarios/golden/site_envelope.csv)
+if(VIPER_COMPILER STREQUAL "gcc")
+  list(APPEND _viper_envelope_args --no-golden)
+endif()
+add_test(NAME site_envelope COMMAND viper_wpn_site_envelope ${_viper_envelope_args})
+set_tests_properties(site_envelope PROPERTIES TIMEOUT 1800)
 
 # --- Flight-model validation against public anchors ----------------------------
 # One row per public number in fm/validation/anchors.csv. Known gaps are

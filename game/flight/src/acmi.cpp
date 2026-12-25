@@ -2,6 +2,7 @@
 #include <viper/sim/geo.hpp>
 #include <viper/sim/ids.hpp>
 #include <viper/sim/vec.hpp>
+#include <viper/sites/sites.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/world/components.hpp>
@@ -55,6 +56,9 @@ AcmiIdentity acmi_identity(std::uint32_t kind, std::uint8_t side) {
     } else if (kind == world::kind::kBandit) {
         type = "Medium+Air+FixedWing";
         name = "Bandit";
+    } else if (kind == world::kind::kSite) {
+        type = "Ground+SAM+Site";
+        name = "GroundSite";
     } else if (kind >= world::kind::kMunitionBase) {
         type = "Missile+Air+Air";
         name = "Munition";
@@ -202,6 +206,20 @@ void acmi_entities(AcmiWriter& writer, const sim::World& world, const world::Env
         const AcmiObject o{pose.id, pose.ecef,    pose.attitude, id.type,
                            id.name, id.coalition, id.color};
         props.clear();
+        if (pose.kind == world::kind::kSite && !e.is_null()) {
+            // State and emission as object properties: the site's
+            // state byte and its emitter on/off and kind.
+            if (world.ecs().has<sites::Site>(e)) {
+                props.push_back(
+                    {"SiteState", std::format("{}", static_cast<unsigned>(
+                                                        world.ecs().get<sites::Site>(e).state))});
+            }
+            if (world.ecs().has<world::Emitter>(e)) {
+                const world::Emitter& em = world.ecs().get<world::Emitter>(e);
+                props.push_back({"Emitting", std::format("{}", static_cast<unsigned>(em.on))});
+                props.push_back({"EmitterKind", std::format("{}", static_cast<unsigned>(em.kind))});
+            }
+        }
         if (pose.kind >= world::kind::kMunitionBase) {
             // Speed and Mach from the pose's velocity and the atmosphere's
             // sound speed at the round's position. (The sim's own air-data

@@ -17,7 +17,8 @@ Each CSV under the checked root needs:
     from the number check (it still needs a status and a basis).
 
 The script takes one or more roots (default: data/fm). A root whose name
-is 'weapons' (data/weapons/) or 'world' (data/world/) is checked in
+is 'weapons' (data/weapons/), 'world' (data/world/) or 'sites'
+(data/sites/) is checked in
 invented-data mode: every value there is invented for Viper, so only the
 'tuning' status is allowed and a sourced status is an error; the
 directory may hold no CSV files at all until the first definitions land
@@ -87,7 +88,7 @@ def main() -> int:
     roots = [Path(a) for a in sys.argv[1:]] or [Path("data/fm")]
     bad = 0
     for root in roots:
-        weapons = root.name in ("weapons", "world")
+        weapons = root.name in ("weapons", "world", "sites")
         files = sorted(root.rglob("*.csv"))
         if not files:
             if weapons:

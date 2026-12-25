@@ -1,0 +1,8 @@
+# W15: site ordered silent: no shot.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+site mamba_battery at 36.6 -115.5 600 side blue emission silent
+target drone at 36.69 -115.5 5600 hdg 180 180 side red health 0.5
+duration 40s
+expect miss reason unfired

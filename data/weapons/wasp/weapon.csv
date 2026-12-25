@@ -30,7 +30,7 @@ bang_bang,0,,,tuning,invented for Viper
 laser_dead_band,0,rad,,tuning,invented for Viper
 impact_angle_bias,0,rad,,tuning,invented for Viper
 seeker,0,infrared,,tuning,invented for Viper
-field_of_view,0.04,rad,,tuning,invented for Viper: a narrower cone than the kestrel's 0.05 - the cheaper head
+field_of_view,0.15,rad,,tuning,"invented for Viper: a wide cone - a ground-tube round launched at muzzle speed needs it: gravity rotates the flight path off the launch bearing before the first lock and a 0.04 rad cone never sees a receding target"
 gimbal_limit,0.4,rad,,tuning,invented for Viper: a tighter gimbal than the kestrel's 0.45
 track_rate_limit,0.2,rad/s,,tuning,invented for Viper: the same head slew as the kestrel - the short engagement needs no more
 track_tau,0.1,s,,tuning,invented for Viper
@@ -62,13 +62,13 @@ decoy_resistance,0.2,,,tuning,invented for Viper: the cheaper head rejects decoy
 rise_gate,0.5,,,tuning,invented for Viper
 separation_gate,0.5,,,tuning,invented for Viper
 track_fov_factor,1.0,,,tuning,invented for Viper
-target_categories,1,,,tuning,invented for Viper: air only like the kestrel
+target_categories,5,,,tuning,invented for Viper: air + decoy - the low-resistance head must see flares to be decoyed by them
 fuze,0,proximity,,tuning,invented for Viper
 arm_time,0.5,s,,tuning,invented for Viper: a shorter arming run than the kestrel's 1 s - the tube round arms sooner
 arm_distance,50,m,,tuning,invented for Viper: half the kestrel's arming distance
 trigger_radius,8,m,,tuning,invented for Viper: the same fuze trigger as the kestrel
 delay_gain,0,,,tuning,invented for Viper
-damage_radius,6,m,,tuning,invented for Viper: half the kestrel's blast radius - the weaker head
+damage_radius,20,m,,tuning,invented for Viper: as mamba P8 - a proximity burst at the 8 m trigger must still deliver more damage than a drone's 0.5 health; 6 m leaves the trigger burst outside the damage radius
 damage_at_centre,1,,,tuning,invented for Viper
 falloff_shape,1,,,tuning,invented for Viper
 damage_scatter,0,,,tuning,invented for Viper

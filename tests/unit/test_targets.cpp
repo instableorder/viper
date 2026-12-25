@@ -545,8 +545,31 @@ VIPER_TEST("targets: an until bearing leg ends when the threat draws astern") {
     CHECK(sim::dot(vel, n.north) < 0.0);
 
     // The version and the fields: the leg carried the new fields across the
-    // component, and the component says version 2 (W08).
-    CHECK(tg::Drone::kVersion == 2);
+    // component, and the component says version 3 (W08 added them, W15 the
+    // target altitude).
+    CHECK(tg::Drone::kVersion == 3);
+}
+
+VIPER_TEST("targets: a target altitude leg dives there and levels off") {
+    DroneWorld w;
+    tg::DroneSpawn s;
+    s.lat_deg = kLat;
+    s.lon_deg = kLon;
+    s.altitude = 4000.0;
+    s.speed = 200.0;
+    s.legs.push_back(
+        {.until_tick = 60 * 400, .throttle = tg::Leg::kThrottleHold, .target_altitude = 1500.0F});
+    const sim::SimId id = w.add(s);
+    const auto height = [&] {
+        const auto& kin = w.world->ecs().get<wd::Kinematics>(w.world->ecs().find(id));
+        return sim::geo::to_geodetic(kin.ecef).height.si();
+    };
+    w.run(10.0);
+    CHECK(height() < 3200.0);
+    CHECK(height() > 1500.0);
+    w.run(35.0);
+    CHECK(height() > 1450.0);
+    CHECK(height() < 1550.0);
 }
 
 VIPER_TEST("targets: an until range leg ends when the threat closes inside the value") {
