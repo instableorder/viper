@@ -20,8 +20,29 @@ Exit codes: 0 verdict pass, 1 verdict fail (a wrong `expect`, or seeds that
 disagree), 2 the scenario does not parse or the run cannot be set up.
 
 Every scenario must be named by a statement in `../feel/contract.md`, the
-feel contract in player terms (CTest `feel_contract`). `ctest -L weapons` runs
-the weapons selection.
+feel contract in player terms (CTest `feel_contract`). `ctest -L 'weapons$'`
+runs the weapons selection; `ctest -L weapons_slow` runs the robustness check.
+
+## Robustness sweeps
+
+    ./build/linux-clang/tests/viper_wpn_scenario --perturb <file.scn> [--perturb-out <out.csv>]
+
+runs 16 copies, one seed each: every up/down combination of range ±5 %, target
+speed ±5 %, shooter and target altitude ±500 m, and timing (`shoot at t=`,
+`emitter`/`designate at t=` and script leg times ±0.3 s, a leg's `dispense`
+moving with its start, together with `on range` thresholds ±5 %; all in the
+same direction within a copy). Exit 0 if every copy passes.
+The altitude shift applies only when the shooter or target stays at least
+500 m above the ground after the shift; lower ones keep their height.
+The timing axis moves the shot and the defence together, so it tests the
+spacing between them only through `on range` thresholds and dispense times
+(±0.3 s, ±5 %). `--axis timing|range|speed|altitude`
+runs two copies instead, with that axis alone down and up (default `all`).
+
+`tools/weapons/robustness_check.py` (CTest `feel_robustness`) applies this to
+the contract: a `[firm]` statement needs all 16 copies to pass; a `[skill]`
+statement needs the unperturbed run to pass and at least one timing-only copy
+to fail. CI excludes it (`ctest -LE weapons_slow`).
 
 ## The format
 
@@ -141,7 +162,9 @@ Per shot the runner reports `outcome` (hit/miss), `miss_distance` (the closest
 approach of the segment walk over the logged positions), `reason`,
 `speed_at_end` and `g_available_at_end` (at the closest approach),
 `lock_time` (ticks the seeker sat in Track, for guided weapons) and
-`target_speed_loss`. A shot is a **hit** when the target's Health is dead and
+`target_speed_loss`. The `lock_time<<N>s` margin is a different quantity: the
+time from launch to the seeker's first Track (`time_to_lock` in the report);
+a shot that never gets there fails it. A shot is a **hit** when the target's Health is dead and
 this shot's burst is in the damage log; a drone that died on its own (crashed,
 flew out of fuel) is a miss.
 

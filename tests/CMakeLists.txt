@@ -203,7 +203,7 @@ endforeach()
 if(Python3_FOUND)
   # The deliberately wrong expects (verdict/ is not globbed: every scenario in
   # scenarios/ must pass). The runner must fail, naming the scenario line.
-  foreach(_viper_bad wrong_expect wrong_margin)
+  foreach(_viper_bad wrong_expect wrong_margin never_locks)
     add_test(NAME scenario_${_viper_bad}
       COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/scenario_verdict_check.py
         --run $<TARGET_FILE:viper_wpn_scenario>
@@ -252,6 +252,16 @@ if(Python3_FOUND)
   list(APPEND _viper_weapons_tests feel_contract weapons_regression proximity_regression scenario_summary)
 endif()
 set_tests_properties(${_viper_weapons_tests} PROPERTIES LABELS weapons)
+# The perturbation sweeps of every contract scenario: slow, so its own label.
+if(Python3_FOUND)
+  add_test(NAME feel_robustness
+    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/weapons/robustness_check.py
+      --run $<TARGET_FILE:viper_wpn_scenario>
+      --report ${CMAKE_BINARY_DIR}/weapons/report.md)
+  cmake_host_system_information(RESULT _viper_cores QUERY NUMBER_OF_LOGICAL_CORES)
+  set_tests_properties(feel_robustness PROPERTIES
+    LABELS weapons_slow PROCESSORS ${_viper_cores} TIMEOUT 3600)
+endif()
 
 # --- Reach-envelope sweep tool (W08 P2) ---------------------------------------
 # viper_wpn_sweep runs launch_zone over a grid of shooter altitude, shooter

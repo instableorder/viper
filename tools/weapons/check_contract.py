@@ -14,16 +14,27 @@ import argparse
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 WEAPONS_TESTS = Path(__file__).resolve().parents[2] / "tests" / "weapons"
-STATEMENT = re.compile(r"- \[(?:firm|skill)\] (?P<text>.+)")
+STATEMENT = re.compile(r"- \[(?P<kind>firm|skill)\] (?P<text>.+)")
 
 
-def check(contract: Path, scenarios: Path) -> list[str]:
-    existing = {path.name for path in scenarios.glob("*.scn")}
-    mapped: set[str] = set()
+class Statement(NamedTuple):
+    line: int
+    weapon: str
+    kind: str
+    text: str
+    scenarios: list[str]
+
+
+def parse(contract: Path) -> tuple[list[Statement], list[str]]:
+    statements = []
     errors = []
+    weapon = ""
     for number, line in enumerate(contract.read_text(encoding="utf-8").splitlines(), 1):
+        if line.startswith("## "):
+            weapon = line[3:].strip()
         if not line.startswith("- "):
             continue
         where = f"{contract.name}:{number}"
@@ -35,11 +46,24 @@ def check(contract: Path, scenarios: Path) -> list[str]:
         if not separator:
             errors.append(f"{where}: statement has no scenario: {match['text']}")
             continue
-        for name in (part.strip() for part in files.split(",")):
+        names = [part.strip() for part in files.split(",")]
+        statements.append(Statement(number, weapon, match["kind"], text, names))
+    return statements, errors
+
+
+def check(contract: Path, scenarios: Path) -> list[str]:
+    existing = {path.name for path in scenarios.glob("*.scn")}
+    mapped: set[str] = set()
+    statements, errors = parse(contract)
+    for statement in statements:
+        for name in statement.scenarios:
             if name in existing:
                 mapped.add(name)
             else:
-                errors.append(f"{where}: missing scenario '{name}' for statement: {text}")
+                errors.append(
+                    f"{contract.name}:{statement.line}: missing scenario '{name}' "
+                    f"for statement: {statement.text}"
+                )
     errors.extend(f"unmapped scenario: {name}" for name in sorted(existing - mapped))
     return errors
 
