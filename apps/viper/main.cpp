@@ -118,14 +118,15 @@
 //                          3,200 m tall, dearer
 //     --clouds-quality Q   reference (the best there is, up to about 4 ms in a headset), high,
 //                          target (default, the one to fly with) or low (for the heaviest city
-//                          view): resolution, step lengths and samples towards the sun
+//                          view): resolution, how often a ray looks at most, step lengths and
+//                          samples towards the sun
 //     --clouds-coverage F  the share of the sky with cloud overhead, from 0 (clear). small:
 //                          default 0.1, at most 0.16; towers: default 0.3, at most 0.46
 //     --clouds-scale F     march resolution relative to the scene target (0.25..1; default the
 //                          quality's); in a headset by angle: as fine as that scale on a 1080p
 //                          screen
-//     --clouds-steps N     the most samples a ray takes on its way (4..1024; default 1024). Few
-//                          need that many; with too few the far clouds are missing
+//     --clouds-steps N     how often a ray looks at most on its way (4..1024; default the
+//                          quality's). With fewer it takes longer steps to the same end
 //                          Console, while flying: render clouds on|off, cloud-quality,
 //                          cloud-coverage, cloud-scale, cloud-steps
 //   Fight (crude-fight slice):
@@ -341,7 +342,7 @@ struct Options {
     // Clouds.
     bool clouds = false;
     double clouds_scale = 0.0;              // 0: the quality's
-    std::uint32_t clouds_steps = 0;         // 0: the default
+    std::uint32_t clouds_steps = 0;         // 0: the quality's
     std::optional<double> clouds_coverage;  // the field's own if not given
     const render::clouds::FieldStyle* clouds_field = &render::clouds::kSmallCumulus;
     render::clouds::Quality clouds_quality = render::clouds::Quality::Target;
@@ -519,7 +520,7 @@ std::optional<Options> parse_args(int argc, char** argv) {
                  o.clouds_scale <= 1.0;
         } else if (a == "--clouds-steps") {
             ok = parse_number(value(), o.clouds_steps) && o.clouds_steps >= 4 &&
-                 o.clouds_steps <= render::clouds::kDefaultSteps;
+                 o.clouds_steps <= render::clouds::kMostSteps;
         } else if (a == "--clouds-quality") {
             const auto quality = render::clouds::parse_quality(value());
             ok = quality.has_value();
@@ -1389,8 +1390,8 @@ int main(int argc, char** argv) {
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
         "mie, hud, displays (cockpit display brightness), fov, scale, clouds on|off, "
         "cloud-quality reference|high|target|low, cloud-coverage (the share of the sky with "
-        "cloud), cloud-scale (0: the quality's) and cloud-steps (the most samples of a ray, 0: "
-        "the default) (with --clouds), "
+        "cloud), cloud-scale (0: the quality's) and cloud-steps (how often a ray looks at most, "
+        "0: the quality's) (with --clouds), "
         "stress-min-pixels, stress-shadow-strength, "
         "stress-shadow-far-texels and "
         "stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
@@ -1433,7 +1434,8 @@ int main(int argc, char** argv) {
                  {"stress-shadow-view-cull", &settings.stress_shadow_view_cull}}};
             const auto cloud_steps = [&settings] {
                 return std::format("cloud-steps {}",
-                                   render::clouds::effective_steps(settings.clouds_steps));
+                                   render::clouds::effective_steps(settings.clouds_steps,
+                                                                   settings.clouds_quality));
             };
             const auto cloud_scale = [&settings] {
                 return std::format("cloud-scale {}",
@@ -1502,7 +1504,7 @@ int main(int argc, char** argv) {
                 return;
             }
             if (args.size() == 2 && args[0] == "cloud-steps" && parse_number(args[1], n) &&
-                (n == 0 || (n >= 4 && n <= render::clouds::kDefaultSteps))) {
+                (n == 0 || (n >= 4 && n <= render::clouds::kMostSteps))) {
                 settings.clouds_steps = n;
                 out.push_back(cloud_steps());
                 return;

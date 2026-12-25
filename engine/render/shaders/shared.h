@@ -332,10 +332,18 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 #define VIPER_CLOUDS_SHAPE_ROOM_M 200.0f  // its height less the layer's
 #define VIPER_CLOUDS_MAP_M 81920.0f
 #define VIPER_CLOUDS_MAP_SIZE 1024
-#define VIPER_CLOUDS_REACH_M 5100.0f
+// The lanes: a volume of VIPER_CLOUDS_LANE_LAYERS heights times eight directions, one after the
+// other.
+#define VIPER_CLOUDS_LANE_SIZE 512
+#define VIPER_CLOUDS_LANE_LAYERS 8
+#define VIPER_CLOUDS_LANE_EIGHTHS 8
+#define VIPER_CLOUDS_LANE_REACH_M 10200.0f
 #define VIPER_CLOUDS_DETAIL_SIZE 128
 #define VIPER_CLOUDS_DETAIL_LEVELS 6
-#define VIPER_CLOUDS_SWING_M 137.4f  // the most the detail moves the surface
+#define VIPER_CLOUDS_SWING_M 125.0f  // the most the detail moves the surface, and 10 m
+// Farther out there are only the tips of a few threads of dissolving cloud: rays may step over
+// them.
+#define VIPER_CLOUDS_CLEAR_M 100.0f
 #define VIPER_CLOUDS_SUN_SIZE 512
 #define VIPER_CLOUDS_SUN_LAYERS 32
 #define VIPER_CLOUDS_OPEN_SIZE 256

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <shared.h>
+#include <utility>
 #include <vector>
 
 using namespace viper::render::clouds;
@@ -18,6 +19,8 @@ namespace {
 
 constexpr std::size_t kShape = VIPER_CLOUDS_SHAPE_SIZE;
 constexpr std::size_t kMap = VIPER_CLOUDS_MAP_SIZE;
+constexpr std::size_t kLane = VIPER_CLOUDS_LANE_SIZE;
+constexpr std::size_t kSlices = std::size_t{VIPER_CLOUDS_LANE_LAYERS} * VIPER_CLOUDS_LANE_EIGHTHS;
 constexpr std::size_t kDetail = VIPER_CLOUDS_DETAIL_SIZE;
 
 const CloudField& field() {
@@ -30,7 +33,9 @@ const CloudField& field() {
 VIPER_TEST("cloud field: the same clouds every time, others for another seed") {
     const CloudField again{kSmallCumulus};
     CHECK(again.shape() == field().shape());
-    CHECK(again.map(kSmallCumulus.coverage) == field().map(kSmallCumulus.coverage));
+    const CloudField::Map map = again.map(kSmallCumulus.coverage);
+    CHECK(map.clouds == field().map(kSmallCumulus.coverage).clouds);
+    CHECK(map.lanes == field().map(kSmallCumulus.coverage).lanes);
     FieldStyle other = kSmallCumulus;
     other.seed = 2;
     CHECK(CloudField{other}.shape() != field().shape());
@@ -71,27 +76,34 @@ VIPER_TEST("cloud field: the shape repeats without a seam, is flat below and ope
 
 VIPER_TEST("cloud field: a larger coverage only adds clouds") {
     CHECK(field().greatest_coverage() > 0.15 && field().greatest_coverage() < 0.2);
-    std::vector<std::uint8_t> last = field().map(0.0);
+    CloudField::Map last = field().map(0.0);
     std::size_t left = 0;
-    for (std::size_t i = 0; i < last.size(); i += 4) {
-        // Nothing anywhere, as far as the map can say.
-        left += last[i] == 255 && last[i + 3] == 255 ? 0U : 1U;
+    for (std::size_t i = 0; i < last.clouds.size(); i += 2) {
+        left += last.clouds[i] == 255 ? 0U : 1U;
     }
     CHECK(left == 0);
+    // Nothing anywhere, as far as the lanes can say.
+    CHECK(*std::min_element(last.lanes.begin(), last.lanes.end()) == 255);
     double drawn_in = 0.0;
     for (const double coverage : {0.05, 0.1, 0.14, 1.0}) {
-        const std::vector<std::uint8_t> map = field().map(coverage);
-        CHECK(map.size() == kMap * kMap * 4);
+        CloudField::Map map = field().map(coverage);
+        CHECK(map.clouds.size() == kMap * kMap * 2);
+        CHECK(map.lanes.size() == kLane * kLane * kSlices);
         std::size_t less = 0;
         double cut = 0.0;
-        for (std::size_t i = 0; i < map.size(); i += 4) {
-            less += map[i] > last[i] ? 1U : 0U;
-            cut += map[i];
+        for (std::size_t i = 0; i < map.clouds.size(); i += 2) {
+            less += map.clouds[i] > last.clouds[i] ? 1U : 0U;
+            cut += map.clouds[i];
         }
         CHECK(less == 0);
+        std::size_t longer = 0;
+        for (std::size_t i = 0; i < map.lanes.size(); ++i) {
+            longer += map.lanes[i] > last.lanes[i] ? 1U : 0U;
+        }
+        CHECK(longer == 0);
         CHECK(drawn_in == 0.0 || cut < drawn_in);
         drawn_in = cut;
-        last = map;
+        last = std::move(map);
     }
 }
 
@@ -108,24 +120,31 @@ VIPER_TEST("cloud field: no cloud is sliced where a neighbour is left out") {
             highest[y * kCopy + x] =
                 std::max(highest[y * kCopy + x], static_cast<int>(f.shape()[i]));
         }
-        const std::vector<std::uint8_t> map = f.map(style->coverage);
-        int sliced = 0;
-        int cloudy = 0;
-        for (std::size_t y = 0; y < kMap; ++y) {
-            for (std::size_t x = 0; x + 1 < kMap; ++x) {
-                const auto high = [&](std::size_t at) {
-                    return highest[y % kCopy * kCopy + at % kCopy] > 128;
-                };
-                if (high(x) && high(x + 1)) {
-                    const int here = map[(y * kMap + x) * 4];
-                    const int next = map[(y * kMap + x + 1) * 4];
+        for (const double share : {0.4, 1.0, 1.4}) {
+            const std::vector<std::uint8_t> map = f.map(share * style->coverage).clouds;
+            int sliced = 0;
+            int cloudy = 0;
+            const auto high = [&](std::size_t x, std::size_t y) {
+                return highest[y % kCopy * kCopy + x % kCopy] > 128;
+            };
+            const auto drawn_in = [&](std::size_t x, std::size_t y) {
+                return static_cast<int>(map[(y % kMap * kMap + x % kMap) * 2]);
+            };
+            for (std::size_t i = 0; i < 2 * kMap * kMap; ++i) {
+                const std::size_t x = i / 2 % kMap;
+                const std::size_t y = i / 2 / kMap;
+                // The next one east and the next one north, over the edges of the copies too.
+                const std::size_t east = i % 2;
+                if (high(x, y) && high(x + east, y + 1 - east)) {
+                    const int here = drawn_in(x, y);
+                    const int next = drawn_in(x + east, y + 1 - east);
                     ++cloudy;
                     sliced += std::min(here, next) < 40 && std::abs(here - next) > 40 ? 1 : 0;
                 }
             }
+            CHECK(cloudy > 10000);
+            CHECK(sliced == 0);
         }
-        CHECK(cloudy > 10000);
-        CHECK(sliced == 0);
     }
 }
 

@@ -4,8 +4,8 @@
 //   shape    a volume that repeats every VIPER_CLOUDS_TILE_M: in each cell the distance to the
 //            surface of heaps of balls, cut off flat at the base;
 //   map      a square of VIPER_CLOUDS_MAP_M (several copies of the shape) that leaves out, shrinks
-//            and ages single clouds, so that no two copies look alike, and says how far it is to
-//            the next one;
+//            and ages single clouds, so that no two copies look alike;
+//   lanes    over the same square, how far it is to the next cloud, by height and direction;
 //   detail   two tiling 3D noises, round billows and curled wisps, that move the surface.
 //
 // How the three make a density is in shaders/clouds_shape.h.
@@ -84,13 +84,19 @@ public:
     [[nodiscard]] const std::vector<std::uint8_t>& shape() const noexcept { return shape_; }
     [[nodiscard]] std::uint32_t shape_layers() const noexcept { return layers_; }
 
-    // The map for a share of the sky with cloud overhead, 0 (none) to greatest_coverage(). RGBA8,
-    // VIPER_CLOUDS_MAP_SIZE texels a side, east fastest:
-    //   r  how far the surface is drawn in, in 2 VIPER_CLOUDS_SHAPE_SPAN_M: 1 leaves nothing
-    //   g  1 growing .. 0 dissolving
-    //   b  unused
-    //   a  level distance to the nearest place with cloud, in VIPER_CLOUDS_REACH_M, never too long
-    [[nodiscard]] std::vector<std::uint8_t> map(double coverage) const;
+    struct Map {
+        // RG8, VIPER_CLOUDS_MAP_SIZE texels a side, east fastest:
+        //   r  how far the surface is drawn in, in 2 VIPER_CLOUDS_SHAPE_SPAN_M: 1 leaves nothing
+        //   g  1 growing .. 0 dissolving
+        std::vector<std::uint8_t> clouds;
+        // R8, VIPER_CLOUDS_LANE_SIZE cells a side, east fastest, then north, then the eight
+        // directions, then VIPER_CLOUDS_LANE_LAYERS heights: from anywhere in the cell, how far any
+        // way in that eighth of the compass is free of cloud above that height (cloud_eighth and
+        // cloud_lane_height in clouds_shape.h). In VIPER_CLOUDS_LANE_REACH_M, never too long.
+        std::vector<std::uint8_t> lanes;
+    };
+    // For a share of the sky with cloud overhead, 0 (none) to greatest_coverage().
+    [[nodiscard]] Map map(double coverage) const;
 
     // With every cloud there is a place for.
     [[nodiscard]] double greatest_coverage() const noexcept { return greatest_; }
@@ -123,12 +129,14 @@ private:
     void bake_shape(const std::vector<Ball>& balls);
     void complete_owners();
     void order_places(std::size_t first_spare);
+    [[nodiscard]] std::vector<std::uint8_t> lanes(const std::vector<float>& drawn_in) const;
 
     FieldStyle style_;
     std::uint32_t layers_ = 0;
     std::vector<Cloud> clouds_;
     std::vector<std::uint8_t> shape_;
-    // Per map texel of one copy: its owner, and the most of the distances above it (m).
+    // Per map texel of one copy: its owner, and the most of the distances above it (m), above the
+    // base and above each height of the lanes.
     std::vector<Owner> owners_;
     std::vector<float> highest_;
     std::vector<Place> places_;  // in the order in which they appear as the coverage grows

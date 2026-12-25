@@ -1,6 +1,7 @@
-// Which march pixels a pixel takes its cloud from, shared by clouds_upsample.frag and the unit
-// tests. A march pixel saw the cloud up to the distance it stopped at, the nearest surface in its
-// footprint, so it fits only pixels whose own surface is about as far.
+// Which march pixels a pixel takes its cloud from, shared by clouds_smooth.frag,
+// clouds_upsample.frag and the unit tests. A march pixel saw the cloud up to the distance it
+// stopped at, the nearest surface in its footprint, so it fits only pixels whose own surface is
+// about as far.
 #ifndef VIPER_CLOUDS_UPSAMPLE_H
 #define VIPER_CLOUDS_UPSAMPLE_H
 
@@ -16,6 +17,28 @@ using std::exp;
 VIPER_INLINE float distance_fit(float stopped, float here) {
     float apart = max(stopped - here, here - stopped);
     return exp(-apart / (0.1f * here + 5.0f));
+}
+
+// The smoothing: a march pixel mixed with those around it. One ray a pixel leaves far clouds with
+// detail as fine as the pixels, which flickers when the head turns.
+//
+// Weight of a march pixel `x` and `y` pixels away, for cloud `cloud` metres away: 1 2 1 for near
+// cloud, about 5 pixels wide for the far one.
+VIPER_CONST float SMOOTH_FAR_FROM_M = 6000.0f;
+VIPER_INLINE float smooth_weight(float x, float y, float cloud) {
+    return exp2(-(x * x + y * y) *
+                mix(1.0f, 0.29f, smoothstep(SMOOTH_FAR_FROM_M, 45000.0f, cloud)));
+}
+
+// How well two march pixels fit that stopped at `stopped` and `here` metres and saw cloud at
+// `stopped_cloud` and `here_cloud` (0: none). In front of both surfaces it is the same cloud,
+// however far apart they are: the ground under far clouds lies kilometres farther on in the next
+// pixel.
+VIPER_INLINE float smooth_fit(float stopped, float stopped_cloud, float here, float here_cloud) {
+    if (min(stopped, here) > 1.05f * max(stopped_cloud, here_cloud)) {
+        return 1.0f;
+    }
+    return distance_fit(stopped, here);
 }
 
 // Weight of one of the four march pixels around the pixel. If the largest of the four is under

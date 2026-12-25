@@ -75,12 +75,17 @@ std::optional<Quality> parse_quality(std::string_view name) noexcept {
 
 QualityNumbers quality_numbers(Quality q) noexcept {
     switch (q) {
-        case Quality::Reference: return {0.9, 2.5F, 0.0F, 6, 240.0F, 3, 2};
-        case Quality::High: return {0.75, 3.0F, 0.01F, 3, 220.0F, 3, 1};
+        case Quality::Reference: return {0.9, 2.0F, 0.0F, 6, 240.0F, 3, 2, 256};
+        case Quality::High: return {0.75, 2.5F, 0.005F, 3, 220.0F, 3, 1, 160};
         case Quality::Target: break;
-        case Quality::Low: return {0.4, 5.0F, 0.02F, 1, 160.0F, 2, 1};
+        case Quality::Low: return {0.4, 4.0F, 0.02F, 1, 160.0F, 2, 1, 112};
     }
-    return {0.55, 4.0F, 0.02F, 2, 200.0F, 2, 1};
+    return {0.55, 3.0F, 0.01F, 2, 200.0F, 2, 1, 128};
+}
+
+std::uint32_t effective_steps(std::uint32_t requested, Quality q) noexcept {
+    constexpr std::uint32_t kFewest = 4;
+    return std::clamp(requested != 0 ? requested : quality_numbers(q).steps, kFewest, kMostSteps);
 }
 
 double effective_scale(double requested, Quality q) noexcept {

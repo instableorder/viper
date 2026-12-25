@@ -70,8 +70,8 @@ struct CloudMarch {
     float distance;       // m, the middle of what is seen of the cloud; 0 without cloud
 };
 
-VIPER_INLINE vec3 cloud_lit(vec3 at, vec4 map, float base, float footprint, float crease,
-                            vec3 sunlight, CloudLight light, CloudQuality q) {
+VIPER_INLINE vec3 cloud_lit(vec3 at, vec2 map, float base, float footprint, float soft,
+                            float crease, vec3 sunlight, CloudLight light, CloudQuality q) {
     float tau = 0.0f;
     float gone = 0.0f;
     // Each step to the sun is longer than the last by this factor.
@@ -79,7 +79,8 @@ VIPER_INLINE vec3 cloud_lit(vec3 at, vec4 map, float base, float footprint, floa
     float part = q.sun_reach * (grow - 1.0f) / (pow(grow, float(q.sun_samples)) - 1.0f + 1e-6f);
     for (int i = 0; i < q.sun_samples; ++i) {
         vec3 to = at + light.to_sun * (gone + 0.5f * part);
-        tau += cloud_point(to, map, base, max(footprint, 0.5f * part), q.sun_detail).density * part;
+        tau += cloud_point(to, map, base, max(footprint, 0.5f * part), soft, q.sun_detail).density *
+               part;
         gone += part;
         part *= grow;
     }
@@ -95,19 +96,48 @@ VIPER_INLINE vec3 cloud_lit(vec3 at, vec4 map, float base, float footprint, floa
            (light.from_sky * open.x + light.from_ground * open.y) * nook;
 }
 
-// From `start` to `end` metres along the ray, looking at most `samples` times.
+// Width of the edges of cloud `t` metres away, where a march pixel covers `footprint` (m). Far ones
+// are wider than a pixel: that is what keeps them still, and lets a ray pass them in long steps.
+VIPER_INLINE float cloud_soft(float footprint, float t) {
+    return footprint * mix(1.0f, 3.0f, smoothstep(20000.0f, 60000.0f, t));
+}
+
+// The step that brings a ray from `t` to `end` in `left` more looks, if each is longer than the
+// last by the same factor (from 1 km on: near the eye they are about equal). As long as there are
+// looks to spare it is counted as if there were up to four times as many: most rays never need this
+// step.
+VIPER_INLINE float cloud_pace(float t, float end, float left, float samples) {
+    float from = t + 1000.0f;
+    float looks = left * (1.0f + 3.0f * (left - 1.0f) / samples);
+    return from * (exp2(log2(max((end + 1000.0f) / from, 1.0f)) / looks) - 1.0f);
+}
+
+// How much longer steps may be in and near a cloud that dissolves: it is thin and has soft edges.
+VIPER_INLINE float cloud_ease(float solid) {
+    return mix(2.0f, 1.0f, smoothstep(0.3f, 0.8f, solid));
+}
+
+// The least step outside of cloud, `t` metres away. It may step over something: a thin tip where
+// edges are sharp, more where they are wide.
+VIPER_INLINE float cloud_least(float t, float finest, float soft, float footprint, float pace) {
+    return max(4.0f * finest + 0.002f * t + soft - footprint, pace);
+}
+
+// From `start` to `end` metres along the ray, looking at most `samples` times. The time the GPU
+// takes hangs on the ray that looks most often, not on the mean.
 VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQuality q, float base,
-                                     float start, float end, int samples) {
+                                     float thickness, float start, float end, int samples) {
     vec3 dark = {0.0f, 0.0f, 0.0f};
     CloudMarch seen = {dark, 1.0f, 0.0f};
     float level = max(sqrt(max(1.0f - ray.climb * ray.climb, 0.0f)), 0.05f);
+    float eighth = cloud_eighth(ray.along);
     float t = start;
     bool in_cloud = false;
+    float ease = 1.0f;  // cloud_ease at the last look
     // Outside: the last point known to be, and how far inside a cloud the nearest found point is.
     float before = start;
     float before_inside = -1.0f;
     float after = -1.0f;
-    float after_inside = 0.0f;
     // Inside: the last sample.
     float here_inside = 0.0f;
     float here_sigma = 0.0f;
@@ -116,63 +146,71 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
     vec3 sunlight = dark;
     float opacity = 0.0f;
     for (int left = samples; left > 0 && t < end; --left) {
+        float pace = cloud_pace(t, end, float(left), float(samples));
+        float finest = clamp(0.0016f * t, 4.0f, 12.0f);
         if (!in_cloud) {
             vec3 at = cloud_ray_at(ray, t);
-            vec4 map = cloud_map(at);
-            float reach = map.w * VIPER_CLOUDS_REACH_M;
             float footprint = ray.spread * t;
-            float finest = clamp(0.0016f * t, 4.0f, 12.0f);
-            if (after < 0.0f && reach > 100.0f) {
+            float soft = cloud_soft(footprint, t);
+            float lane = cloud_lane(at, base, thickness, eighth, ray.climb, level) -
+                         cloud_edge_begins(soft) / level;
+            if (after < 0.0f && lane > max(100.0f, cloud_least(t, finest, soft, footprint, pace))) {
                 before = t;
-                before_inside = -reach;
-                t += reach / level;
+                before_inside = -lane;
+                t += lane;
                 continue;
             }
-            CloudPoint c = cloud_point(at, map, base, max(footprint, finest), q.detail);
-            float close = 1.0f + 0.5f * finest;
+            vec2 map = cloud_map(at);
+            CloudPoint c = cloud_point(at, map, base, max(footprint, finest), soft, q.detail);
+            ease = cloud_ease(map.y);
+            float least = cloud_least(t, ease * finest, soft, footprint, pace);
             if (c.inside <= 0.0f) {
                 before = t;
                 before_inside = c.inside;
                 if (after < 0.0f) {
-                    t += max(max(c.clear, reach / level), max(-c.inside, 4.0f * finest));
+                    t += max(max(max(c.clear, lane), -c.inside) +
+                                 max(smoothstep(5000.0f, 25000.0f, t), ease - 1.0f) * least,
+                             least);
                     continue;
                 }
-            } else {
-                if (t <= start || c.inside < close || t - before < close) {
-                    in_cloud = true;
-                    after = -1.0f;
-                    here_inside = c.inside;
-                    here_sigma = CLOUD_EXTINCTION * c.density;
-                    sunlight = cloud_sunlight(t);
-                    unlit = true;
-                    if (t > start) {
-                        // It begins a little nearer, on the straight line.
-                        t -= (t - before) * c.inside / (c.inside - before_inside);
-                        here_inside = 0.0f;
-                        here_sigma = 0.0f;
-                    }
-                    continue;
-                }
-                after = t;
-                after_inside = c.inside;
-            }
-            // Between a point outside and one inside: look where a straight line says it begins.
-            if (after - before < close) {
-                t = after;
-                after = -1.0f;
+            } else if (t <= start) {
+                in_cloud = true;
+                here_inside = c.inside;
+                here_sigma = CLOUD_EXTINCTION * c.density;
+                sunlight = cloud_sunlight(t);
                 continue;
+            } else {
+                after = t;
+                here_inside = c.inside;
             }
-            t = before + (after - before) *
-                             clamp(before_inside / (before_inside - after_inside), 0.1f, 0.9f);
+            // Between a point outside and one inside: on a straight line it begins `back` before
+            // the one inside.
+            float gap = after - before;
+            float back = gap * here_inside / (here_inside - before_inside);
+            float close = 1.0f + max(max(0.5f * finest, 0.25f * soft), 0.1f * pace);
+            if (gap < close || max(here_inside, back) < close) {
+                in_cloud = true;
+                t = after - back;
+                after = -1.0f;
+                here_inside = 0.0f;
+                here_sigma = 0.0f;
+                sunlight = cloud_sunlight(t);
+                unlit = true;
+            } else {
+                t = after - clamp(back, 0.1f * gap, 0.9f * gap);
+            }
             continue;
         }
-        float finest = clamp(0.0016f * t, 4.0f, 12.0f);
-        float stride = q.step * finest * (1.0f + q.growth * max(here_inside, 0.0f));
+        float stride = max(max(ease * q.step * finest, ray.spread * t) *
+                               (1.0f + q.growth * max(here_inside, 0.0f)),
+                           0.5f * pace);
         float next_t = min(t + stride, end);
         vec3 at = cloud_ray_at(ray, next_t);
-        vec4 map = cloud_map(at);
+        vec2 map = cloud_map(at);
+        ease = cloud_ease(map.y);
         float footprint = ray.spread * next_t;
-        CloudPoint c = cloud_point(at, map, base, max(footprint, 0.35f * stride), q.detail);
+        float soft = cloud_soft(footprint, next_t);
+        CloudPoint c = cloud_point(at, map, base, max(footprint, 0.35f * stride), soft, q.detail);
         // Light has to get about two march pixels into a cloud, or the edges of far ones are finer
         // than the pixels and shimmer when the head turns.
         float sigma = CLOUD_EXTINCTION * c.density;
@@ -180,7 +218,7 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
         vec3 next_light = here_light;
         float share = 1.0f;
         if (c.density > 0.0f || unlit) {
-            next_light = cloud_lit(at, map, base, footprint, c.crease, sunlight, light, q);
+            next_light = cloud_lit(at, map, base, footprint, soft, c.crease, sunlight, light, q);
         }
         if (unlit) {
             here_light = next_light;  // the edge itself is too thin for its light to matter

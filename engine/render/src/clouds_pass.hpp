@@ -81,7 +81,7 @@ private:
         std::uint32_t views = 0;
         VkImageView depth_view = VK_NULL_HANDLE;
         Image march;     // RGBA16F: radiance rgb (exposed), transmittance
-        Image distance;  // R32F: where each ray stopped
+        Image distance;  // RG32F: where each ray stopped, and how far away its cloud is
         Image smooth;    // the march image, smoothed
         VkDescriptorSet set = VK_NULL_HANDLE;
     };
@@ -107,6 +107,7 @@ private:
     double coverage_ = 0.0;  // the map's
     Image shape_;
     Image map_;
+    Image lanes_;
     Image detail_;
     Image sun_depth_;
     Image openness_;

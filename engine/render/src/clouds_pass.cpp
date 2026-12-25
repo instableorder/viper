@@ -18,7 +18,7 @@ namespace viper::render {
 namespace {
 
 constexpr VkFormat kMarchFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-constexpr VkFormat kDistanceFormat = VK_FORMAT_R32_SFLOAT;
+constexpr VkFormat kDistanceFormat = VK_FORMAT_R32G32_SFLOAT;
 constexpr VkColorComponentFlags kRgb =
     VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
 
@@ -118,7 +118,7 @@ void set_viewport(VkCommandBuffer cmd, VkExtent2D extent) {
 
 // Set 1. 0 shape, 1 map, 2 detail; 3 and 4 the light volumes as the shaders that fill them write
 // them; read by the march (4, 5) they are plain textures. 6 depth, 7 march image (linear), 8 its
-// distances, 9 the smoothed image.
+// distances, 9 the smoothed image, 10 the lanes.
 CloudsPass::CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds::FieldStyle& style)
     : ctx_(ctx), atmosphere_(atmosphere), field_(style) {
     if (!ctx_.gpu().storage_image_extended()) {
@@ -129,7 +129,7 @@ CloudsPass::CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds:
     }
     constexpr VkDescriptorType kTexture = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     std::vector<BindingDesc> bindings;
-    for (const std::uint32_t b : {0U, 1U, 2U, 4U, 5U, 6U, 7U, 8U, 9U}) {
+    for (const std::uint32_t b : {0U, 1U, 2U, 4U, 5U, 6U, 7U, 8U, 9U, 10U}) {
         bindings.push_back({b, kTexture, VK_SHADER_STAGE_FRAGMENT_BIT});
     }
     set_layout_ = create_set_layout(ctx_.gpu(), bindings);
@@ -162,7 +162,7 @@ CloudsPass::~CloudsPass() {
     for (auto& v : views_) {
         release(*v);
     }
-    for (Image* i : {&shape_, &map_, &detail_, &sun_depth_, &openness_}) {
+    for (Image* i : {&shape_, &map_, &lanes_, &detail_, &sun_depth_, &openness_}) {
         g.destroy_later(*i);
     }
     g.destroy_later(sun_pipe_);
@@ -183,17 +183,23 @@ bool CloudsPass::create_field() {
     Gpu& g = ctx_.gpu();
     coverage_ = field_.style().coverage;
     ImageDesc map;
+    map.format = VK_FORMAT_R8G8_UNORM;
     map.extent = {VIPER_CLOUDS_MAP_SIZE, VIPER_CLOUDS_MAP_SIZE, 1};
     map.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     constexpr VkImageUsageFlags kCopied = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     ImageDesc detail =
         volume(VK_FORMAT_R8G8_UNORM, VIPER_CLOUDS_DETAIL_SIZE, VIPER_CLOUDS_DETAIL_SIZE, kCopied);
     detail.mips = VIPER_CLOUDS_DETAIL_LEVELS;
+    const clouds::CloudField::Map there = field_.map(coverage_);
     return upload(
                g, shape_,
                volume(VK_FORMAT_R8_UNORM, VIPER_CLOUDS_SHAPE_SIZE, field_.shape_layers(), kCopied),
                1, field_.shape(), "cloud shape") &&
-           upload(g, map_, map, 4, field_.map(coverage_), "cloud map") &&
+           upload(g, map_, map, 2, there.clouds, "cloud map") &&
+           upload(g, lanes_,
+                  volume(VK_FORMAT_R8_UNORM, VIPER_CLOUDS_LANE_SIZE,
+                         VIPER_CLOUDS_LANE_LAYERS * VIPER_CLOUDS_LANE_EIGHTHS, kCopied),
+                  1, there.lanes, "cloud lanes") &&
            upload(g, detail_, detail, 2, clouds::bake_detail(), "cloud detail");
 }
 
@@ -278,23 +284,31 @@ std::array<float, 4> CloudsPass::layer() const {
 
 void CloudsPass::add_map_pass(PrepareContext& ctx) {
     Gpu& g = ctx_.gpu();
-    const std::vector<std::uint8_t> bytes = field_.map(settings_.clouds_coverage);
-    Buffer staging =
-        g.create_buffer(bytes.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, "cloud map staging");
+    const clouds::CloudField::Map there = field_.map(settings_.clouds_coverage);
+    Buffer staging = g.create_buffer(there.clouds.size() + there.lanes.size(),
+                                     VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, "cloud map staging");
     if (staging.mapped == nullptr) {
         g.destroy(staging);
         VIPER_LOG_ERROR("render", "clouds: no memory for a new map, the coverage stays");
         return;
     }
-    std::memcpy(staging.mapped, bytes.data(), bytes.size());
-    ctx.graph.add_pass("clouds map", {{&map_, Use::TransferDst}},
-                       [this, buffer = staging.buffer](PassContext& c) {
-                           VkBufferImageCopy r{};
-                           r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-                           r.imageExtent = map_.extent;
-                           vkCmdCopyBufferToImage(c.cmd, buffer, map_.image,
-                                                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
-                       });
+    auto* bytes = static_cast<std::uint8_t*>(staging.mapped);
+    std::copy(there.clouds.begin(), there.clouds.end(), bytes);
+    std::copy(there.lanes.begin(), there.lanes.end(), bytes + there.clouds.size());
+    ctx.graph.add_pass(
+        "clouds map", {{&map_, Use::TransferDst}, {&lanes_, Use::TransferDst}},
+        [this, buffer = staging.buffer, lanes_at = there.clouds.size()](PassContext& c) {
+            const auto copy = [&](const Image& image, VkDeviceSize offset) {
+                VkBufferImageCopy r{};
+                r.bufferOffset = offset;
+                r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                r.imageExtent = image.extent;
+                vkCmdCopyBufferToImage(c.cmd, buffer, image.image,
+                                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+            };
+            copy(map_, 0);
+            copy(lanes_, lanes_at);
+        });
     g.destroy_later(staging);
 }
 
@@ -446,6 +460,7 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
         .image(7, kTexture, found->march.view, kRead, ctx_.linear_clamp())
         .image(8, kTexture, found->distance.view, kRead, nearest_)
         .image(9, kTexture, found->smooth.view, kRead, nearest_)
+        .image(10, kTexture, lanes_.view, kRead, nearest_)
         .write(ctx_.device(), found->set);
     return found;
 }
@@ -486,7 +501,8 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     push.layer = {l[0], l[1], l[2], l[3]};
     push.near_plane = static_cast<float>(settings_.near_plane);
     push.march_width = static_cast<float>(size.width);
-    push.samples = static_cast<int>(clouds::effective_steps(settings_.clouds_steps));
+    push.samples =
+        static_cast<int>(clouds::effective_steps(settings_.clouds_steps, settings_.clouds_quality));
     push.sun_samples = quality.sun_samples;
     push.step = quality.step;
     push.growth = quality.growth;
@@ -529,10 +545,11 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
 
     Image* depth = &t.resolved_depth();
     std::vector<ImageUse> uses{
-        {depth, Use::SampledGraphics},       {&shape_, Use::SampledGraphics},
-        {&map_, Use::SampledGraphics},       {&detail_, Use::SampledGraphics},
-        {&sun_depth_, Use::SampledGraphics}, {&openness_, Use::SampledGraphics},
-        {&v->march, Use::ColorWrite},        {&v->distance, Use::ColorWrite}};
+        {depth, Use::SampledGraphics},      {&shape_, Use::SampledGraphics},
+        {&map_, Use::SampledGraphics},      {&lanes_, Use::SampledGraphics},
+        {&detail_, Use::SampledGraphics},   {&sun_depth_, Use::SampledGraphics},
+        {&openness_, Use::SampledGraphics}, {&v->march, Use::ColorWrite},
+        {&v->distance, Use::ColorWrite}};
     std::vector<BufferAccess> buffers;
     atmosphere_.table_uses(uses, buffers);  // haze, transmittance and sky irradiance
     rc.graph.add_pass("clouds march" + suffix, std::move(uses), std::move(buffers),

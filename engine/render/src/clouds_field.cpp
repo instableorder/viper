@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <clouds_shape.h>
 #include <cmath>
 #include <cstddef>
 #include <numbers>
@@ -29,6 +30,13 @@ constexpr int kCopies = static_cast<int>(kMapM / kTileM);  // of the shape along
 constexpr int kOwners = kMap / kCopies;                    // map texels along a side of one copy
 constexpr int kShapePerMap = kShape / kOwners;
 static_assert(kCopies * kOwners == kMap && kShapePerMap * kOwners == kShape);
+
+constexpr int kLane = VIPER_CLOUDS_LANE_SIZE;
+constexpr float kLaneCellM = kMapM / static_cast<float>(kLane);
+constexpr int kLaneLayers = VIPER_CLOUDS_LANE_LAYERS;
+constexpr int kEighths = VIPER_CLOUDS_LANE_EIGHTHS;
+constexpr int kMapPerLane = kMap / kLane;
+static_assert(kMapPerLane * kLane == kMap && kMapPerLane % 2 == 0);
 
 // Smallest distance above a map texel that counts as cloud overhead: with it the footprints add up
 // to the share of the sky where the density really adds up to an optical depth over 0.1.
@@ -483,21 +491,33 @@ void CloudField::bake_shape(const std::vector<Ball>& balls) {
     });
     smooth(dist, layers);
     shape_.resize(dist.size());
-    highest_.assign(static_cast<std::size_t>(kOwners) * kOwners, -kSpanM);
+    constexpr std::size_t kTexels = static_cast<std::size_t>(kOwners) * kOwners;
+    highest_.assign(kTexels * (1 + kLaneLayers), -kSpanM);
     parallel_for(kOwners, [&](int my) {
         for (int y = my * kShapePerMap; y < (my + 1) * kShapePerMap; ++y) {
             for (int k = 0; k < layers; ++k) {
                 // Flat at the base: under it, distances to the base.
                 const float above = (static_cast<float>(k) + 0.5F) * kCellM + floor_z;
+                // The heights of the lanes this cell is above, or beside.
+                std::size_t reached = 1;
+                while (reached < kLaneLayers &&
+                       gpu::cloud_lane_height(static_cast<float>(reached), style_.thickness) <
+                           above + kCellM) {
+                    ++reached;
+                }
                 const std::size_t line =
                     (static_cast<std::size_t>(k) * row + static_cast<std::size_t>(y)) * row;
                 for (int x = 0; x < kShape; ++x) {
                     const std::size_t c = line + static_cast<std::size_t>(x);
                     const float d = std::min(dist[c], above);
                     shape_[c] = quantise((d + kSpanM) / (2.0F * kSpanM));
-                    float& most = highest_[static_cast<std::size_t>(my) * kOwners +
-                                           static_cast<std::size_t>(x / kShapePerMap)];
-                    most = std::max(most, d);
+                    const std::size_t texel = static_cast<std::size_t>(my) * kOwners +
+                                              static_cast<std::size_t>(x / kShapePerMap);
+                    highest_[texel] = std::max(highest_[texel], d);
+                    for (std::size_t l = 0; l < reached; ++l) {
+                        float& most = highest_[(l + 1) * kTexels + texel];
+                        most = std::max(most, d);
+                    }
                 }
             }
         }
@@ -577,7 +597,7 @@ void CloudField::order_places(std::size_t first_spare) {
     }
     // The sky each covers.
     std::vector<std::vector<float>> above(clouds_.size());
-    for (std::size_t t = 0; t < highest_.size(); ++t) {
+    for (std::size_t t = 0; t < owners_.size(); ++t) {
         if (highest_[t] > kCoveredM) {
             above[clouds_[owners_[t].cloud].cluster].push_back(highest_[t]);
         }
@@ -607,7 +627,7 @@ void CloudField::order_places(std::size_t first_spare) {
     greatest_ = sum;
 }
 
-std::vector<std::uint8_t> CloudField::map(double coverage) const {
+CloudField::Map CloudField::map(double coverage) const {
     const auto n = static_cast<std::size_t>(kMap);
     const std::size_t clouds = clouds_.size();
     std::vector<std::uint8_t> present(clouds * kCopies * kCopies, 0);
@@ -627,19 +647,19 @@ std::vector<std::uint8_t> CloudField::map(double coverage) const {
             const std::size_t t = static_cast<std::size_t>(j % kOwners) * kOwners +
                                   static_cast<std::size_t>(i % kOwners);
             const Owner& owner = owners_[t];
+            const Cloud& cloud = clouds_[owner.cloud];
             const int cx = wrap(i / kOwners + owner.dx, kCopies);
             const int cy = wrap(j / kOwners + owner.dy, kCopies);
             const auto copy = static_cast<std::uint32_t>(cy * kCopies + cx);
-            const std::uint32_t cluster = clouds_[owner.cloud].cluster;
+            const std::uint32_t cluster = cloud.cluster;
             const bool there = present[copy * clouds + cluster] != 0;
             raw[static_cast<std::size_t>(j) * n + static_cast<std::size_t>(i)] = {
-                there ? drawn_in(cluster, copy, clouds_[cluster].r) : 1.0F,
-                clouds_[owner.cloud].solid, there};
+                there ? drawn_in(cluster, copy, clouds_[cluster].r) : 1.0F, cloud.solid, there};
         }
     });
 
-    std::vector<std::uint8_t> out(n * n * 4);
-    std::vector<std::uint8_t> cloudy(n * n);
+    std::vector<std::uint8_t> out(n * n * 2);
+    std::vector<float> metres(n * n);  // how far the surface is drawn in
     parallel_for(kMap, [&](int j) {
         for (int i = 0; i < kMap; ++i) {
             Texel sum{0.0F, 0.0F, false};
@@ -655,46 +675,89 @@ std::vector<std::uint8_t> CloudField::map(double coverage) const {
             // The step from a cloud that is there to one that is not lies on the empty side, or a
             // neighbour left out would take a bite from it.
             sum.cut = raw[at].present ? raw[at].cut : sum.cut;
-            out[at * 4] = quantise(sum.cut);
-            out[at * 4 + 1] = quantise(sum.solid);
-            const std::size_t t = static_cast<std::size_t>(j % kOwners) * kOwners +
-                                  static_cast<std::size_t>(i % kOwners);
-            cloudy[at] = highest_[t] - 2.0F * kSpanM * sum.cut > -VIPER_CLOUDS_SWING_M ? 1 : 0;
+            out[at * 2] = quantise(sum.cut);
+            out[at * 2 + 1] = quantise(sum.solid);
+            metres[at] = 2.0F * kSpanM * sum.cut;
         }
     });
+    return {std::move(out), lanes(metres)};
+}
 
-    // Distances to the nearest cloudy texel, along the rows and then across them.
-    constexpr auto kReach = static_cast<int>(VIPER_CLOUDS_REACH_M / kMapCellM) + 4;
-    std::vector<float> along(n * n);
-    parallel_for(kMap, [&](int j) {
-        float* line = &along[static_cast<std::size_t>(j) * n];
-        const std::uint8_t* c = &cloudy[static_cast<std::size_t>(j) * n];
-        for (const int step : {1, -1}) {
-            int since = kReach;
-            for (int k = 0; k < 2 * kMap; ++k) {
-                const auto i = static_cast<std::size_t>(wrap(step * k, kMap));
-                since = c[i] != 0 ? 0 : std::min(since + 1, kReach);
-                const auto far = static_cast<float>(since);
-                line[i] = k < kMap && step == 1 ? far : std::min(line[i], far);
+// A lane is taken for free by the cells its rays may be in. With steps to the side and to the
+// corner of a cell, from any cell's middle to middles in its eighth, no ray is farther from one of
+// them than half a cell, and it may start half a cell from the first: a middle counts as cloudy
+// with cloud less than a cell away along both axes.
+std::vector<std::uint8_t> CloudField::lanes(const std::vector<float>& drawn_in) const {
+    constexpr auto kSide = static_cast<std::size_t>(kLane);
+    constexpr std::size_t kSlice = kSide * kSide;
+    constexpr std::size_t kTexels = static_cast<std::size_t>(kOwners) * kOwners;
+    // The cells whose middle is that near to a map texel, before and after its own.
+    constexpr int kNear = kMapPerLane / 2;
+    std::vector<std::uint8_t> out(kSlice * kEighths * kLaneLayers);
+    parallel_for(kLaneLayers, [&](int layer) {
+        const float* highest = &highest_[static_cast<std::size_t>(layer + 1) * kTexels];
+        std::vector<std::uint8_t> cloudy(kSlice, 0);
+        for (int j = 0; j < kMap; ++j) {
+            for (int i = 0; i < kMap; ++i) {
+                const float d =
+                    highest[static_cast<std::size_t>(j % kOwners) * kOwners +
+                            static_cast<std::size_t>(i % kOwners)] -
+                    drawn_in[static_cast<std::size_t>(j) * kMap + static_cast<std::size_t>(i)];
+                if (d <= -VIPER_CLOUDS_CLEAR_M) {
+                    continue;
+                }
+                for (const int y : {(j - kNear), (j + kNear)}) {
+                    for (const int x : {(i - kNear), (i + kNear)}) {
+                        cloudy[static_cast<std::size_t>(wrap(y, kMap) / kMapPerLane) * kSide +
+                               static_cast<std::size_t>(wrap(x, kMap) / kMapPerLane)] = 1;
+                    }
+                }
             }
         }
-    });
-    parallel_for(kMap, [&](int j) {
-        std::vector<float> best(n, static_cast<float>(kReach) * static_cast<float>(kReach));
-        for (int b = -kReach; b <= kReach; ++b) {
-            const float* line = &along[static_cast<std::size_t>(wrap(j + b, kMap)) * n];
-            const auto across = static_cast<float>(b * b);
-            for (std::size_t i = 0; i < n; ++i) {
-                best[i] = std::min(best[i], line[i] * line[i] + across);
+        // For each eighth its two steps: straight along an axis, and to a corner. In cells, along
+        // (`u`) and across (`v`) the axis of the straight one.
+        struct Steps {
+            bool north;  // the axis
+            int along, across;
+        };
+        constexpr std::array<Steps, kEighths> kSteps{{{false, 1, 1},
+                                                      {true, 1, 1},
+                                                      {true, 1, -1},
+                                                      {false, -1, 1},
+                                                      {false, -1, -1},
+                                                      {true, -1, -1},
+                                                      {true, -1, 1},
+                                                      {false, 1, -1}}};
+        constexpr float kMost = VIPER_CLOUDS_LANE_REACH_M / kLaneCellM * 1.1F;
+        std::vector<float> steps(kSlice);
+        for (std::size_t eighth = 0; eighth < kEighths; ++eighth) {
+            const Steps& s = kSteps[eighth];
+            const auto cell = [&s](int u, int v) {
+                return s.north ? static_cast<std::size_t>(u) * kSide + static_cast<std::size_t>(v)
+                               : static_cast<std::size_t>(v) * kSide + static_cast<std::size_t>(u);
+            };
+            std::fill(steps.begin(), steps.end(), kMost);
+            // Against the lane, twice around: the field repeats.
+            for (int k = 2 * kLane - 1; k >= 0; --k) {
+                const int u = wrap(s.along * k, kLane);
+                const int next = wrap(u + s.along, kLane);
+                for (int v = 0; v < kLane; ++v) {
+                    const std::size_t here = cell(u, v);
+                    steps[here] = cloudy[here] != 0
+                                      ? 0.0F
+                                      : std::min({kMost, steps[cell(next, v)] + 1.0F,
+                                                  steps[cell(next, wrap(v + s.across, kLane))] +
+                                                      std::numbers::sqrt2_v<float>});
+                }
             }
-        }
-        // Between the middles of texels; from any point read between four of them to any point of a
-        // cloudy one it can be this much less.
-        constexpr float kSlack = 1.5F * std::numbers::sqrt2_v<float> * kMapCellM;
-        for (std::size_t i = 0; i < n; ++i) {
-            const float metres = std::sqrt(best[i]) * kMapCellM - kSlack;
-            out[(static_cast<std::size_t>(j) * n + i) * 4 + 3] = static_cast<std::uint8_t>(
-                std::clamp(metres / VIPER_CLOUDS_REACH_M, 0.0F, 1.0F) * 255.0F);
+            // As the crow flies it can be this much shorter than in steps.
+            constexpr float kShorter = 0.9238F;
+            std::uint8_t* slice =
+                &out[(static_cast<std::size_t>(layer) * kEighths + eighth) * kSlice];
+            for (std::size_t c = 0; c < kSlice; ++c) {
+                const float lane = steps[c] * kShorter * kLaneCellM / VIPER_CLOUDS_LANE_REACH_M;
+                slice[c] = static_cast<std::uint8_t>(std::min(lane, 1.0F) * 255.0F);
+            }
         }
     });
     return out;

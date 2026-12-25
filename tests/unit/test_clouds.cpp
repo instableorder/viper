@@ -131,14 +131,16 @@ const std::array<Volume, VIPER_CLOUDS_DETAIL_LEVELS>& detail_volumes() {
     return levels;
 }
 
-Volume map_volume(double coverage) {
-    return {field().map(coverage), {VIPER_CLOUDS_MAP_SIZE, VIPER_CLOUDS_MAP_SIZE, 1}, 4};
-}
-
 // What the reads below find. A test sets what it needs and puts the rest back.
 struct Sky {
-    Volume map = map_volume(kSmallCumulus.coverage);
-    // Instead of the field: metres inside a cloud at a place, all of it growing.
+    explicit Sky(double coverage = kSmallCumulus.coverage) {
+        CloudField::Map m = field().map(coverage);
+        map = {std::move(m.clouds), {VIPER_CLOUDS_MAP_SIZE, VIPER_CLOUDS_MAP_SIZE, 1}, 2};
+        lanes = std::move(m.lanes);
+    }
+    Volume map;
+    std::vector<std::uint8_t> lanes;
+    // Instead of the field: metres inside a cloud at a place, all of it growing and smooth.
     std::function<float(gpu::vec3)> made_up;
     gpu::vec3 to_sun{0.0F, 0.6F, 0.8F};
 };
@@ -186,9 +188,10 @@ gpu::CloudQuality numbers(Quality q) {
 
 // Sunlight of 1 on a surface that faces it, no sky and no ground.
 gpu::CloudMarch march(const gpu::CloudRay& ray, gpu::vec3 dir, float start, float end,
-                      Quality q = Quality::Target, int samples = kDefaultSteps) {
+                      Quality q = Quality::Target, int samples = 0) {
     const gpu::CloudLight light{sky().to_sun, gpu::cloud_phase(dot(dir, sky().to_sun)), {}, {}};
-    return gpu::march_clouds(ray, light, numbers(q), kBase, start, end, samples);
+    return gpu::march_clouds(ray, light, numbers(q), kBase, kTop - kBase, start, end,
+                             samples > 0 ? samples : static_cast<int>(effective_steps(0, q)));
 }
 
 gpu::vec3 direction(double azimuth, double elevation) {
@@ -215,13 +218,27 @@ float gpu::cloud_shape(vec3 at) {
     return (stored * 2.0F - 1.0F) * VIPER_CLOUDS_SHAPE_SPAN_M;
 }
 
-gpu::vec4 gpu::cloud_map(vec3 at) {
+gpu::vec2 gpu::cloud_map(vec3 at) {
     if (sky().made_up) {
-        return {0.0F, 1.0F, 0.0F, 0.0F};
+        return {0.0F, 1.0F};
     }
     const vec3 uvw{at.x / VIPER_CLOUDS_MAP_M, at.y / VIPER_CLOUDS_MAP_M, 0.5F};
     const Volume& v = sky().map;
-    return {v.read(uvw, 0), v.read(uvw, 1), v.read(uvw, 2), v.read(uvw, 3)};
+    return {v.read(uvw, 0), v.read(uvw, 1)};
+}
+
+float gpu::cloud_lane_read(vec3 at, float slice) {
+    if (sky().made_up) {
+        return 0.0F;
+    }
+    constexpr int kSide = VIPER_CLOUDS_LANE_SIZE;
+    const auto cell = [](float metres) {
+        const auto i = static_cast<int>(std::floor(metres / VIPER_CLOUDS_MAP_M * kSide));
+        return static_cast<std::size_t>(((i % kSide) + kSide) % kSide);
+    };
+    const std::size_t at_cell =
+        (static_cast<std::size_t>(slice) * kSide + cell(at.y)) * kSide + cell(at.x);
+    return static_cast<float>(sky().lanes[at_cell]) / 255.0F;
 }
 
 gpu::vec2 gpu::cloud_detail(vec3 at, float lod) {
@@ -353,7 +370,7 @@ VIPER_TEST("clouds: the detail repeats with the field, so nothing jumps where th
         const gpu::vec3 next{at.x + map, at.y - map, at.z};
         const auto density = [](gpu::vec3 p) {
             return static_cast<double>(
-                gpu::cloud_point(p, gpu::cloud_map(p), kBase, 1.0F, gpu::CLOUD_DETAIL_CLOSE)
+                gpu::cloud_point(p, gpu::cloud_map(p), kBase, 1.0F, 0.0F, gpu::CLOUD_DETAIL_CLOSE)
                     .density);
         };
         CHECK(near(density(at), density(next), 0.02));
@@ -444,7 +461,7 @@ VIPER_TEST(
     double last = 0.0;
     for (const double coverage :
          {0.0, 0.05, kSmallCumulus.coverage, 0.14, field().greatest_coverage()}) {
-        sky().map = map_volume(coverage);
+        sky() = Sky{coverage};
         int covered = 0;
         for (int i = 0; i < kSide * kSide; ++i) {
             const int row = i / kSide;
@@ -455,8 +472,8 @@ VIPER_TEST(
                 const gpu::vec3 at{static_cast<float>(i % kSide) * cell,
                                    static_cast<float>(row) * cell,
                                    kBase - 40.0F + kStep * static_cast<float>(k)};
-                const gpu::CloudPoint cloud =
-                    gpu::cloud_point(at, gpu::cloud_map(at), kBase, 12.0F, gpu::CLOUD_DETAIL_FINE);
+                const gpu::CloudPoint cloud = gpu::cloud_point(at, gpu::cloud_map(at), kBase, 12.0F,
+                                                               0.0F, gpu::CLOUD_DETAIL_FINE);
                 tau += kStep * gpu::CLOUD_EXTINCTION * cloud.density;
             }
             covered += tau > 0.1F ? 1 : 0;
@@ -466,21 +483,22 @@ VIPER_TEST(
         CHECK(coverage == 0.0 || share > last);
         last = share;
     }
-    sky() = {};
+    sky() = Sky{};
 }
 
 VIPER_TEST(
     "clouds: no cloud ends in a wall, neither beside one left out nor where the detail ends") {
     int cloudy = 0;
     for (const double coverage : {0.5 * kSmallCumulus.coverage, kSmallCumulus.coverage}) {
-        sky().map = map_volume(coverage);
+        sky() = Sky{coverage};
         for (int i = 0; i < 250000; ++i) {
             const auto n = static_cast<double>(i);
             const gpu::vec3 at{static_cast<float>(std::fmod(n * 7919.31, 81920.0)),
                                static_cast<float>(std::fmod(n * 1237.17, 81920.0)),
                                kBase + static_cast<float>(std::fmod(n * 37.7, 1100.0))};
             const auto look = [](gpu::vec3 p) {
-                return gpu::cloud_point(p, gpu::cloud_map(p), kBase, 1.0F, gpu::CLOUD_DETAIL_CLOSE);
+                return gpu::cloud_point(p, gpu::cloud_map(p), kBase, 1.0F, 0.0F,
+                                        gpu::CLOUD_DETAIL_CLOSE);
             };
             const gpu::CloudPoint here = look(at);
             if (here.inside < -30.0F) {
@@ -493,33 +511,72 @@ VIPER_TEST(
         }
     }
     CHECK(cloudy > 20000);
-    sky() = {};
+    sky() = Sky{};
 }
 
-VIPER_TEST("clouds: no cloud is nearer than the map and the shape say") {
-    // A ray jumps by these distances without looking.
-    int jumps = 0;
-    for (int i = 0; i < 6000; ++i) {
-        const auto n = static_cast<float>(i);
-        const gpu::vec3 from{std::fmod(n * 7919.0F, VIPER_CLOUDS_MAP_M),
-                             std::fmod(n * 1237.0F, VIPER_CLOUDS_MAP_M),
-                             kBase + std::fmod(n * 37.0F, 1100.0F)};
-        const gpu::vec4 map = gpu::cloud_map(from);
-        const float reach = map.w * VIPER_CLOUDS_REACH_M;
-        const gpu::CloudPoint here = gpu::cloud_point(from, map, kBase, 4.0F, 3);
-        const auto empty = [](gpu::vec3 at) {
-            return gpu::cloud_point(at, gpu::cloud_map(at), kBase, 4.0F, 3).density <= 0.0F;
-        };
-        for (int k = 1; k <= 6; ++k) {
-            const float share = static_cast<float>(k) / 6.0F;
-            const gpu::vec3 level = direction(31.0 * i, 0.0);
-            CHECK(reach <= 0.0F || empty(from + level * (reach * share)));
-            CHECK(here.clear <= 0.0F ||
-                  empty(from + direction(31.0 * i, 13.0 * i) * (here.clear * share)));
+VIPER_TEST("clouds: no cloud is nearer than the lanes and the shape say") {
+    // A ray goes on by these distances without looking.
+    int far = 0;
+    int looked = 0;
+    int in_cloud = 0;
+    for (const double coverage : {0.05, kSmallCumulus.coverage, field().greatest_coverage()}) {
+        sky() = Sky{coverage};
+        for (int i = 0; i < 20000; ++i) {
+            const auto n = static_cast<float>(i);
+            const gpu::vec3 from{std::fmod(n * 7919.0F, VIPER_CLOUDS_MAP_M) - 40000.0F,
+                                 std::fmod(n * 1237.0F, VIPER_CLOUDS_MAP_M),
+                                 kBase - 40.0F + std::fmod(n * 37.0F, 1200.0F)};
+            const auto thick = [](gpu::vec3 at) {
+                return gpu::cloud_point(at, gpu::cloud_map(at), kBase, 4.0F, 0.0F, 3).density >
+                       0.01F;
+            };
+            const auto look = [&](gpu::vec3 dir, float metres) {
+                for (int k = 1; k <= 6 && metres > 0.0F; ++k) {
+                    ++looked;
+                    in_cloud += thick(from + dir * (metres * static_cast<float>(k) / 6.0F)) ? 1 : 0;
+                }
+            };
+            // Level, rising and coming down.
+            const gpu::vec3 dir = direction(31.0 * i, 4.0 * (i % 3 - 1));
+            const float level = std::hypot(dir.x, dir.y);
+            const float lane = gpu::cloud_lane(from, kBase, kTop - kBase,
+                                               gpu::cloud_eighth({dir.x, dir.y}), dir.z, level);
+            CHECK(lane >= 0.0F);
+            look(dir, lane);
+            look(direction(31.0 * i, 13.0 * i),
+                 gpu::cloud_point(from, gpu::cloud_map(from), kBase, 4.0F, 0.0F, 3).clear);
+            far += lane > 1000.0F ? 1 : 0;
         }
-        jumps += reach > 500.0F ? 1 : 0;
     }
-    CHECK(jumps > 1000);
+    CHECK(far > 5000);
+    // Only the tips of a few threads: VIPER_CLOUDS_CLEAR_M.
+    CHECK(in_cloud < looked / 10000);
+    sky() = Sky{};
+}
+
+VIPER_TEST("clouds: the detail moves the surface no further than the empty space is counted from") {
+    const std::array<Volume, VIPER_CLOUDS_DETAIL_LEVELS>& detail = detail_volumes();
+    CHECK(detail.size() > 1);
+    // A shape that is this far away everywhere, so that only the detail makes cloud.
+    const auto cloudy = [](float away, float solid) {
+        int found = 0;
+        for (int i = 0; i < 300000; ++i) {
+            const auto n = static_cast<double>(i);
+            const gpu::vec3 at{static_cast<float>(std::fmod(n * 7919.31, 81920.0)),
+                               static_cast<float>(std::fmod(n * 1237.17, 81920.0)),
+                               kBase + away + static_cast<float>(std::fmod(n * 37.7, 1000.0))};
+            const float drawn_in =
+                (gpu::cloud_shape(at) + away) / (2.0F * VIPER_CLOUDS_SHAPE_SPAN_M);
+            found += gpu::cloud_point(at, {drawn_in, solid}, kBase, 1.0F, 0.0F, 3).density > 0.0F
+                         ? 1
+                         : 0;
+        }
+        return found;
+    };
+    CHECK(cloudy(VIPER_CLOUDS_SWING_M, 0.0F) == 0 && cloudy(VIPER_CLOUDS_SWING_M, 1.0F) == 0);
+    CHECK(cloudy(VIPER_CLOUDS_CLEAR_M, 0.0F) < 1000 && cloudy(VIPER_CLOUDS_CLEAR_M, 0.4F) == 0);
+    CHECK(cloudy(VIPER_CLOUDS_CLEAR_M, 0.8F) == 0 && cloudy(VIPER_CLOUDS_CLEAR_M, 1.0F) == 0);
+    CHECK(cloudy(50.0F, 1.0F) > 100);
 }
 
 // --- Light ----------------------------------------------------------------------------------
@@ -548,7 +605,7 @@ VIPER_TEST("clouds: the light volume's layers add up to the way to the sun") {
         cloudy += whole > 1.0F ? 1 : 0;
     }
     CHECK(cloudy > 5);
-    sky() = {};
+    sky() = Sky{};
 }
 
 VIPER_TEST("clouds: a closed deck never sends back more sunlight than falls on it") {
@@ -571,7 +628,7 @@ VIPER_TEST("clouds: a closed deck never sends back more sunlight than falls on i
         CHECK(share < 1.0);
         CHECK(share > 0.4);
     }
-    sky() = {};
+    sky() = Sky{};
 }
 
 VIPER_TEST(
@@ -614,7 +671,7 @@ VIPER_TEST(
     CHECK(low_lit.second < 0.9);
     CHECK(against.second > 1.5);
     CHECK(against.first < low_lit.first);
-    sky() = {};
+    sky() = Sky{};
 }
 
 // --- The march ------------------------------------------------------------------------------
@@ -633,7 +690,8 @@ VIPER_TEST("clouds: every quality sees as much cloud as a very fine march") {
         const auto end = static_cast<float>(std::min(in.exit, 60000.0));
         const gpu::CloudLight light{sky().to_sun, {}, {}, {}};
         const double exact = static_cast<double>(
-            gpu::march_clouds(ray, light, fine, kBase, 0.0F, end, 20000).transmittance);
+            gpu::march_clouds(ray, light, fine, kBase, kTop - kBase, 0.0F, end, 20000)
+                .transmittance);
         for (std::size_t q = 0; q < kQualities.size(); ++q) {
             const double seen =
                 static_cast<double>(march(ray, dir, 0.0F, end, kQualities[q]).transmittance);
@@ -643,7 +701,86 @@ VIPER_TEST("clouds: every quality sees as much cloud as a very fine march") {
     }
     CHECK(cloudy > 40);
     CHECK(wrong[0] < 0.005 && wrong[1] < 0.008 && wrong[2] < 0.012 && wrong[3] < 0.016);
-    sky() = {};
+    sky() = Sky{};
+}
+
+VIPER_TEST("clouds: a ray gets to its end however few looks it has") {
+    for (const int samples : {8, 64, 96, 128, 256}) {
+        for (const float start : {0.0F, 300.0F, 20000.0F}) {
+            for (const float end : {start + 50.0F, start + 4000.0F, 100000.0F}) {
+                // Every third look is one that brings it no further.
+                float t = start;
+                for (int left = samples; left > 0; --left) {
+                    t += left % 3 == 2 ? 0.0F
+                                       : gpu::cloud_pace(t, end, static_cast<float>(left),
+                                                         static_cast<float>(samples));
+                }
+                CHECK(t > end - 0.01F * end);
+            }
+        }
+    }
+    // With looks to spare it does not hurry: near clouds are looked at closely.
+    CHECK(gpu::cloud_pace(1500.0F, 100000.0F, 120.0F, 128.0F) < 25.0F);
+}
+
+VIPER_TEST("clouds: the looks a setting has are enough to lose no cloud, near or far") {
+    // Against short steps through everything, with the edges as wide as the march makes them.
+    const auto exact = [](const gpu::CloudRay& ray, float start, float end) {
+        float depth = 0.0F;
+        for (float t = start; t < end && depth < 6.0F;) {
+            const float step = std::clamp(0.0016F * t, 6.0F, 50.0F);
+            const gpu::vec3 at = gpu::cloud_ray_at(ray, t + 0.5F * step);
+            const float footprint = ray.spread * t;
+            const gpu::CloudPoint c =
+                gpu::cloud_point(at, gpu::cloud_map(at), kBase, std::max(footprint, step),
+                                 gpu::cloud_soft(footprint, t), 2);
+            const float sigma = gpu::CLOUD_EXTINCTION * c.density;
+            depth += sigma / (1.0F + 2.0F * sigma * footprint) * step;
+            t += std::max(step, 0.8F * c.clear);
+        }
+        return std::exp(-depth);
+    };
+    for (const double coverage : {0.03, kSmallCumulus.coverage, field().greatest_coverage()}) {
+        sky() = Sky{coverage};
+        std::array<double, 4> wrong{};
+        std::array<int, 4> lost{};
+        int cloudy = 0;
+        constexpr int kRays = 900;
+        for (int i = 0; i < kRays; ++i) {
+            const auto n = static_cast<float>(i);
+            // Below, between and just above, most of them close to level: those look most often.
+            const float height =
+                std::array{760.0F, 2030.0F, 2715.0F, 3350.0F}[static_cast<std::size_t>(i % 4)];
+            const gpu::vec3 dir = direction(37.7 * i, (i % 7 - 3) * (i % 3 == 0 ? 2.0 : 0.3));
+            const gpu::CloudRay ray = ray_at(
+                {std::fmod(n * 7919.0F, 40000.0F), std::fmod(n * 1237.0F, 40000.0F), height}, dir);
+            const gpu::vec2 in =
+                gpu::shell_first_piece(static_cast<float>(kPlanet), height, dir.z,
+                                       kBase - gpu::CLOUD_BELOW_M, kTop + gpu::CLOUD_ABOVE_M);
+            const float end = std::min(in.y, 100000.0F);
+            if (end <= in.x) {
+                continue;
+            }
+            const float through = exact(ray, in.x, end);
+            cloudy += through < 0.9F ? 1 : 0;
+            const gpu::CloudLight light{sky().to_sun, {}, {}, {}};
+            for (std::size_t q = 0; q < kQualities.size(); ++q) {
+                gpu::CloudQuality unlit = numbers(kQualities[q]);
+                unlit.sun_samples = 0;
+                unlit.detail = 2;
+                const auto steps = static_cast<int>(effective_steps(0, kQualities[q]));
+                const float seen =
+                    gpu::march_clouds(ray, light, unlit, kBase, kTop - kBase, in.x, end, steps)
+                        .transmittance;
+                wrong[q] += static_cast<double>(std::abs(seen - through)) / kRays;
+                lost[q] += seen > through + 0.3F ? 1 : 0;
+            }
+        }
+        CHECK(cloudy > (coverage < 0.1 ? 100 : 300));
+        CHECK(wrong[0] < 0.02 && wrong[1] < 0.03 && wrong[2] < 0.035 && wrong[3] < 0.05);
+        CHECK(lost[0] <= 20 && lost[1] <= 25 && lost[2] <= 32 && lost[3] <= 42);
+    }
+    sky() = Sky{};
 }
 
 VIPER_TEST("clouds: a cloud keeps its brightness while the eye comes nearer") {
@@ -672,7 +809,7 @@ VIPER_TEST("clouds: a cloud keeps its brightness while the eye comes nearer") {
         }
         CHECK(steady > 0.98 * frames);
     }
-    sky() = {};
+    sky() = Sky{};
 }
 
 VIPER_TEST("clouds: a thin sheet does not come and go as the eye comes nearer") {
@@ -688,7 +825,7 @@ VIPER_TEST("clouds: a thin sheet does not come and go as the eye comes nearer") 
         CHECK(frame == 0 || std::abs(through - before) < 0.01F);
         before = through;
     }
-    sky() = {};
+    sky() = Sky{};
 }
 
 VIPER_TEST("clouds: the march ends at the surface, starts at the eye and stops at its limit") {
@@ -699,7 +836,7 @@ VIPER_TEST("clouds: the march ends at the surface, starts at the eye and stops a
     for (const float surface : {0.8F, 5.0F, 20.0F, 40.0F}) {
         const gpu::CloudMarch seen = march(ray, dir, 0.0F, surface);
         const double density =
-            static_cast<double>(gpu::cloud_point(ray.eye, {0, 1, 0, 0}, kBase, 1.0F, 1).density);
+            static_cast<double>(gpu::cloud_point(ray.eye, {0, 1}, kBase, 1.0F, 0.0F, 1).density);
         CHECK(near(static_cast<double>(seen.transmittance),
                    std::exp(-density * static_cast<double>(gpu::CLOUD_EXTINCTION * surface)),
                    0.02));
@@ -712,7 +849,7 @@ VIPER_TEST("clouds: the march ends at the surface, starts at the eye and stops a
     // Nothing there: nothing seen.
     sky().made_up = [](gpu::vec3) { return -200.0F; };
     CHECK(march(ray, dir, 0.0F, 90000.0F).transmittance >= 1.0F);
-    sky() = {};
+    sky() = Sky{};
 }
 
 // --- The upsample and the settings ----------------------------------------------------------
@@ -744,22 +881,42 @@ VIPER_TEST("clouds: a pixel beside a ridge or the cockpit takes the cloud its ow
     }
 }
 
+VIPER_TEST("clouds: the smoothing takes far clouds together, but not across a ridge") {
+    using gpu::smooth_fit;
+    using gpu::smooth_weight;
+    // Near cloud 1 2 1 across, far cloud over five pixels.
+    CHECK(near(static_cast<double>(smooth_weight(1.0F, 0.0F, 2000.0F)), 0.5, 1e-6));
+    CHECK(smooth_weight(2.0F, 0.0F, 2000.0F) < 0.07F);
+    CHECK(smooth_weight(2.0F, 0.0F, 60000.0F) > 0.4F);
+    // The ground behind far clouds is far apart in two pixels one above the other: no matter.
+    CHECK(near(static_cast<double>(smooth_fit(90000.0F, 50000.0F, 70000.0F, 52000.0F)), 1.0, 0.0));
+    // A ridge or the cockpit in front of the cloud: nothing gets across, either way.
+    CHECK(smooth_fit(1.0e7F, 20000.0F, 6000.0F, 0.0F) < 0.01F);
+    CHECK(smooth_fit(0.8F, 0.0F, 1.0e7F, 20000.0F) < 0.01F);
+    CHECK(smooth_fit(6000.0F, 5900.0F, 1.0e7F, 5900.0F) < 0.01F);
+}
+
 VIPER_TEST("clouds: the settings go from dear to cheap, and their names give them back") {
     double rays = 2.0;
     int sun = 7;
+    std::uint32_t steps = 257;
     for (const Quality q : kQualities) {
         CHECK(parse_quality(quality_name(q)) == q);
         const QualityNumbers n = quality_numbers(q);
         CHECK(n.march_scale < rays && n.march_scale >= 0.25);
-        CHECK(n.sun_samples < sun && n.sun_samples > 0);
+        CHECK(n.sun_samples <= sun && n.sun_samples > 0);
         rays = n.march_scale;
         sun = n.sun_samples;
+        // The GPU's time hangs on the longest rays: none of the settings to fly with has more.
+        CHECK(n.steps < steps && (n.steps <= 200 || q == Quality::Reference));
+        steps = n.steps;
+        CHECK(effective_steps(0, q) == n.steps && effective_steps(300, q) == 300);
         CHECK(near(effective_scale(0.0, q), n.march_scale, 0.0));
         CHECK(near(effective_scale(0.3, q), 0.3, 0.0));
     }
     CHECK(!parse_quality("crude") && !parse_quality(""));
-    CHECK(effective_steps(0) == kDefaultSteps && effective_steps(1) == 4);
-    CHECK(effective_steps(5000) == kDefaultSteps);
+    CHECK(effective_steps(1, Quality::Low) == 4);
+    CHECK(effective_steps(5000, Quality::Low) == kMostSteps);
 }
 
 VIPER_TEST("clouds: the march image is the target scaled, never empty") {

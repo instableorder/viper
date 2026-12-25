@@ -17,6 +17,8 @@ namespace viper::render::gpu {
 using vec3 = float3;
 using std::clamp;
 using std::exp;
+using std::exp2;
+using std::floor;
 using std::log2;
 using std::max;
 using std::min;
@@ -37,9 +39,10 @@ inline float smoothstep(float edge0, float edge1, float x) {
 // --- The includer's reads, at metres in the field (x east, y north, z above the ellipsoid) --
 // Metres from the surface of the stored shape, positive inside.
 float cloud_shape(vec3 at);
-// The map: x how far the surface is drawn in, y growing (1) or dissolving (0), z unused, w level
-// distance without cloud, the last two of clouds_field.hpp's units.
-vec4 cloud_map(vec3 at);
+// The map (clouds_field.hpp): x how far the surface is drawn in, y growing (1) or dissolving (0).
+vec2 cloud_map(vec3 at);
+// How far it is to the next cloud: one slice of clouds_field.hpp's Map::lanes, 0..1.
+float cloud_lane_read(vec3 at, float slice);
 // The detail noise at `at` in repeats: x billows, y wisps.
 vec2 cloud_detail(vec3 at, float lod);
 
@@ -152,16 +155,25 @@ VIPER_INLINE float cloud_lod(float footprint, float repeat_m) {
     return log2(max(footprint * float(VIPER_CLOUDS_DETAIL_SIZE) / repeat_m, 1e-3f));
 }
 
+// How far before the surface the density of an edge this wide begins: as much cloud is gained
+// outside as is lost inside, so that clouds keep their size when their edges are widened.
+VIPER_INLINE float cloud_edge_begins(float edge) {
+    return 0.2f * edge;
+}
+
 // At `at`, where the map says `map`. `footprint`: how many metres the sample stands for, across the
-// ray or along it. `base`: height of the layer's base.
-VIPER_INLINE CloudPoint cloud_point(vec3 at, vec4 map, float base, float footprint, int detail) {
+// ray or along it. `soft`: the edge is at least this wide (m). `base`: height of the layer's base.
+VIPER_INLINE CloudPoint cloud_point(vec3 at, vec2 map, float base, float footprint, float soft,
+                                    int detail) {
     float above = at.z - base;
     float stored = cloud_shape(at);
     float dist = stored - 2.0f * VIPER_CLOUDS_SHAPE_SPAN_M * map.x;
-    CloudPoint none = {0.0f, dist + VIPER_CLOUDS_SWING_M, max(-stored - VIPER_CLOUDS_SWING_M, 0.0f),
-                       1.0f};
-    if (none.inside <= 0.0f || above < -CLOUD_BELOW_M) {
-        none.inside = min(none.inside, -1.0f);
+    float begins = cloud_edge_begins(soft);
+    float clear = max(-stored - VIPER_CLOUDS_CLEAR_M - begins, 0.0f);
+    // Where a cloud is left out its shape is far outside, but another cloud may be near: what is
+    // sure is `clear`.
+    CloudPoint none = {0.0f, min(-clear, -1.0f), clear, 1.0f};
+    if (dist + VIPER_CLOUDS_SWING_M + begins <= 0.0f || above < -CLOUD_BELOW_M) {
         return none;
     }
     float solid = map.y;
@@ -209,9 +221,9 @@ VIPER_INLINE CloudPoint cloud_point(vec3 at, vec4 map, float base, float footpri
     // One height at which the air begins to condense: nothing hangs below the base.
     d = min(d, above + 45.0f * a.y + 10.0f);
     // No edge sharper than what the sample stands for.
-    float edge = max(CLOUD_EDGE_M * mix(1.0f, 5.0f, wisp), footprint);
-    float begun = d / edge + 0.15f;
-    CloudPoint cloud = {0.0f, begun * edge, none.clear, 1.0f};
+    float edge = max(CLOUD_EDGE_M * mix(1.0f, 5.0f, wisp), max(footprint, soft));
+    float begun = (d + cloud_edge_begins(edge)) / edge;
+    CloudPoint cloud = {0.0f, begun * edge, clear, 1.0f};
     if (begun > 0.0f) {
         cloud.density = smoothstep(0.0f, 1.0f, begun) * mix(0.10f, 1.0f, solid * solid) *
                         mix(0.55f, 1.0f, smoothstep(0.0f, 500.0f, above)) *
@@ -227,9 +239,44 @@ VIPER_INLINE float cloud_smooth_extinction(vec3 at, float base) {
     if (at.z < base) {
         return 0.0f;
     }
-    vec4 map = cloud_map(at);
+    vec2 map = cloud_map(at);
     float dist = cloud_shape(at) - 2.0f * VIPER_CLOUDS_SHAPE_SPAN_M * map.x;
     return CLOUD_EXTINCTION * 0.9f * smoothstep(-30.0f, 50.0f, dist) * mix(0.25f, 1.0f, map.y);
+}
+
+// --- Free lanes ------------------------------------------------------------------------------
+// Which eighth of the compass a direction on the ground is in: 0 from east to north-east, then on
+// towards north.
+VIPER_INLINE float cloud_eighth(vec2 along) {
+    float x = max(along.x, -along.x);
+    float y = max(along.y, -along.y);
+    if (along.y >= 0.0f) {
+        return along.x >= 0.0f ? (y <= x ? 0.0f : 1.0f) : (y > x ? 2.0f : 3.0f);
+    }
+    return along.x < 0.0f ? (y <= x ? 4.0f : 5.0f) : (y > x ? 6.0f : 7.0f);
+}
+
+// Height of the slices of Map::lanes above the base.
+VIPER_INLINE float cloud_lane_height(float layer, float thickness) {
+    return layer * (thickness + VIPER_CLOUDS_SWING_M) / float(VIPER_CLOUDS_LANE_LAYERS);
+}
+
+// How far a ray in this eighth goes on from `at`, in metres along it, before it can meet a cloud.
+// A slice knows the clouds that reach above its height, whatever is below: a ray over the low ones
+// sees far. One that comes down leaves its slice, and must look again there. `level`: metres on the
+// ground per metre along the ray.
+VIPER_INLINE float cloud_lane(vec3 at, float base, float thickness, float eighth, float climb,
+                              float level) {
+    float above = at.z - base;
+    // Not the slice right under the ray, or one that comes down would hardly get on.
+    float layer = clamp(floor(above / cloud_lane_height(1.0f, thickness) - 0.3f), 0.0f,
+                        float(VIPER_CLOUDS_LANE_LAYERS - 1));
+    float lane = cloud_lane_read(at, layer * float(VIPER_CLOUDS_LANE_EIGHTHS) + eighth) *
+                 VIPER_CLOUDS_LANE_REACH_M / level;
+    if (layer > 0.0f && climb < 0.0f) {
+        lane = min(lane, (above - cloud_lane_height(layer, thickness)) / -climb);
+    }
+    return lane;
 }
 
 #ifdef __cplusplus

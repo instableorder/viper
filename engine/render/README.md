@@ -129,14 +129,15 @@ second, the same every time (`clouds_field.hpp`); `--clouds-field` chooses betwe
 | Texture | Size | Repeats every | What |
 | --- | --- | --- | --- |
 | shape | 512 x 512 x 33 (towers 85), R8 | 20 km | distance to the surface of heaps of balls, flat at the base, 256 m either way |
-| map | 1024 x 1024, RGBA8 | 82 km | which clouds of each copy are left out, shrunk or dissolving, and how far it is to the next one, up to 5 km |
+| map | 1024 x 1024, RG8 | 82 km | which clouds of each copy are left out, shrunk or dissolving |
+| lanes | 512 x 512 x 64, R8 | 82 km | how far it is to the next cloud, up to 10 km, for each eighth of the compass and above each of eight heights |
 | detail | 128^3 and five smaller copies, RG8 | 1,489, 210 and 45 m | round billows and curled wisps that move the surface |
 | sun depth | 512 x 512 x 32, R16F | 82 km | optical depth towards the sun |
 | openness | 256 x 256 x 16, RG8 | 82 km | how open a place is to the sky and to the sunlit ground |
 
-About 37 MB in all (towers 50). Coverage is the share of the sky with cloud overhead; more of it adds
+About 51 MB in all (towers 64). Coverage is the share of the sky with cloud overhead; more of it adds
 clouds one by one until there is no room, which the console and the command line say. A new coverage
-means a new map, made on the CPU in 10 to 100 ms: a short hitch.
+means a new map and new lanes, made on the CPU in 20 to 100 ms: a short hitch.
 
 *Where it lies.* The field is flat. A point of the world is brought straight down to the ellipsoid and
 from there onto the plane that touches it at the anchor over Las Vegas (`CloudRay` in
@@ -155,19 +156,32 @@ sky and ground through the openness. A closed deck never sends back more than fa
 
 *The march.* `clouds march` is a fullscreen fragment pass in the multiview path, smaller than the target
 (in a view with several cameras by angle: as fine as that scale on a 1080p, 60 degree screen,
-`march_extent_by_angle`), from the shell's entry to the resolved depth, the shell's exit or 100 km. In
-clear air a ray jumps by the distance in the map, then by the shape's; near a cloud it looks closer and
-finds the edge to a metre or two on a straight line between two samples, and the steps inside start
+`march_extent_by_angle`), from the shell's entry to the resolved depth, the shell's exit or 100 km. The
+time it takes hangs on the few rays that look most often, level ones that pass close to many clouds on
+their way to the horizon, and not on the mean or on the number of rays. So there is a hard limit of
+looks (`QualityNumbers::steps`), and three things keep rays under it without leaving cloud out:
+
+- the lanes: in clear air a ray goes on to where the next cloud in its direction and above its height may
+  begin, in one read;
+- what it may step over near a cloud, and its steps inside one, grow with the distance, as the size of a
+  march pixel does. The edges of far clouds are made wider with it (`cloud_soft`), as much outwards as
+  inwards, so that they keep their size;
+- a ray that falls behind takes longer steps, just long enough to get to its end (`cloud_pace`).
+
+Near a cloud a ray finds the edge on a straight line between two samples, and the steps inside start
 there. So a pixel's samples hang on the cloud and not on the eye, which keeps it steady in flight. Detail
 is blurred by the size of a march pixel and the length of a step, and light always gets two march pixels
-into a cloud. That and `clouds smooth`, which mixes each march pixel with its neighbours (1 2 1), keep
-far clouds from shimmering when the head turns. The haze volume is applied at the cloud's mean distance.
-Only the ray's first piece in the shell is marched: seen from inside or above, cloud that a ray would
-meet again beyond the horizon's dip is missing.
+into a cloud. `clouds smooth` mixes each march pixel with those around it, near clouds 1 2 1, far ones
+over five pixels: that keeps far clouds from shimmering when the head turns. For it the march also writes
+how far away the cloud is, so that the ground behind a cloud does not matter, and a ridge in front of
+it does. The haze volume is applied at the cloud's mean distance. Only the ray's first piece in the shell
+is marched: seen from inside or above, cloud that a ray would meet again beyond the horizon's dip is
+missing.
 
 *Qualities* are the same shader with other numbers (`clouds::quality_numbers`): `reference`, `high`,
-`target` (the default) and `low`. March scale, step length, samples towards the sun and the finest detail
-go down together. `--clouds-scale` and `--clouds-steps` (the most samples of a ray) change single ones.
+`target` (the default) and `low`. The most looks of a ray (256, 160, 128, 112), march scale, step length,
+samples towards the sun and the finest detail go down together. `--clouds-scale` and `--clouds-steps`
+(the most looks) change single ones.
 
 `clouds upsample` weights the four nearest pixels of the smoothed image by how well
 the distance each ray stopped at fits the pixel's own depth, looks one march pixel further where none of the four fits

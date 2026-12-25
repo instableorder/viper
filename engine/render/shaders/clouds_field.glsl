@@ -16,8 +16,8 @@ float cloud_shape(vec3 at) {
     return (textureLod(shape_volume, uvw, 0.0).r * 2.0 - 1.0) * VIPER_CLOUDS_SHAPE_SPAN_M;
 }
 
-vec4 cloud_map(vec3 at) {
-    return textureLod(cloud_map_image, at.xy / VIPER_CLOUDS_MAP_M, 0.0);
+vec2 cloud_map(vec3 at) {
+    return textureLod(cloud_map_image, at.xy / VIPER_CLOUDS_MAP_M, 0.0).rg;
 }
 
 vec2 cloud_detail(vec3 at, float lod) {

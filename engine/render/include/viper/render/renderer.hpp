@@ -144,8 +144,8 @@ struct RenderSettings {
     std::uint32_t stress_shadow_levels = 6;
     // The cloud layer (Renderer::add_clouds): drawn or not (off: no pass), the quality, the march
     // image's scale (0: the quality's; in a view with several cameras a resolution by angle,
-    // clouds::march_extent_by_angle), the most samples of a ray (0: the default) and the share of
-    // the sky with cloud, up to Renderer::greatest_cloud_coverage.
+    // clouds::march_extent_by_angle), how often a ray looks at most (0: the
+    // quality's) and the share of the sky with cloud, up to Renderer::greatest_cloud_coverage.
     bool clouds_on = true;
     clouds::Quality clouds_quality = clouds::Quality::Target;
     double clouds_march_scale = 0.0;

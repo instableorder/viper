@@ -82,7 +82,8 @@ bool BenchRun::write(const render::Renderer& renderer, const render::RenderSetti
             .quality = std::string{render::clouds::quality_name(settings.clouds_quality)},
             .march_scale = render::clouds::effective_scale(settings.clouds_march_scale,
                                                            settings.clouds_quality),
-            .max_samples = render::clouds::effective_steps(settings.clouds_steps),
+            .max_samples =
+                render::clouds::effective_steps(settings.clouds_steps, settings.clouds_quality),
             .coverage = settings.clouds_coverage,
             .field = std::string{style->name},
             .march_width = march->width,

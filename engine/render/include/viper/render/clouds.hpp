@@ -61,20 +61,19 @@ struct QualityNumbers {
     float sun_reach;
     int detail;
     int sun_detail;
+    std::uint32_t steps;  // the most places a ray looks at (effective_steps)
 };
 [[nodiscard]] QualityNumbers quality_numbers(Quality q) noexcept;
 
 // The march scale asked for, or the quality's own for 0.
 [[nodiscard]] double effective_scale(double requested, Quality q) noexcept;
 
-// The most densities a ray reads along its way (not counting those towards the sun). The march
-// chooses its steps by what it meets and most rays need under 40; one that runs out stops where it
-// is. Level rays through many far clouds need up to about 1,000. `requested` 0: the default.
-inline constexpr std::uint32_t kDefaultSteps = 1024;
-[[nodiscard]] constexpr std::uint32_t effective_steps(std::uint32_t requested) noexcept {
-    const std::uint32_t steps = requested != 0 ? requested : kDefaultSteps;
-    return steps < 4 ? 4 : (steps > kDefaultSteps ? kDefaultSteps : steps);
-}
+// The most places a ray looks at along its way (not counting those towards the sun), or the
+// quality's own for 0. A ray that runs short takes longer steps, so it always gets to its end
+// (cloud_pace, shaders/clouds_ray.h). A few rays along the horizon need the most, and the GPU's
+// time hangs on them: this limit is the first thing to turn.
+inline constexpr std::uint32_t kMostSteps = 1024;
+[[nodiscard]] std::uint32_t effective_steps(std::uint32_t requested, Quality q) noexcept;
 
 // March image size for a scene target size and a march scale (0..1), at least 1 x 1.
 struct Extent2 {
