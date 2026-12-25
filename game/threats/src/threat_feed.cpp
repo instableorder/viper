@@ -182,7 +182,8 @@ void ThreatFeed::record_launches(const sim::World& world) {
     std::ranges::sort(flying);
     seen_munitions_ = std::move(flying);
 
-    std::ranges::stable_sort(fresh, {}, &Launch::tick);
+    std::ranges::stable_sort(fresh,
+                             [](const Launch& a, const Launch& b) { return a.tick < b.tick; });
     launches_.insert(launches_.end(), fresh.begin(), fresh.end());
     if (launches_.size() > kLaunchRingSize) {
         launches_.erase(launches_.begin(),
