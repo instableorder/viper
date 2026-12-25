@@ -153,13 +153,16 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
             vec3 at = cloud_ray_at(ray, t);
             float footprint = ray.spread * t;
             float soft = cloud_soft(footprint, t);
-            float lane = cloud_lane(at, base, thickness, eighth, ray.climb, level) -
-                         cloud_edge_begins(soft) / level;
-            if (after < 0.0f && lane > max(100.0f, cloud_least(t, finest, soft, footprint, pace))) {
-                before = t;
-                before_inside = -lane;
-                t += lane;
-                continue;
+            float lane = 0.0f;  // not asked for between two points around an edge
+            if (after < 0.0f) {
+                lane = cloud_lane(at, base, thickness, eighth, ray.climb, level) -
+                       cloud_edge_begins(soft) / level;
+                if (lane > max(100.0f, cloud_least(t, finest, soft, footprint, pace))) {
+                    before = t;
+                    before_inside = -lane;
+                    t += lane;
+                    continue;
+                }
             }
             vec2 map = cloud_map(at);
             CloudPoint c = cloud_point(at, map, base, max(footprint, finest), soft, q.detail);
@@ -253,6 +256,8 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
             in_cloud = false;
             before = t;
             before_inside = min(c.inside, -1.0f);
+            // On from here at once: another look at the same place would say no more.
+            t += max(max(c.clear, -c.inside), cloud_least(t, ease * finest, soft, footprint, pace));
         }
     }
     if (opacity > 0.0f) {
