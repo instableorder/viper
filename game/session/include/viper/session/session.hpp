@@ -36,6 +36,7 @@
 #include <viper/sim/presentation.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/threats/threat_feed.hpp>
 #include <viper/weapons/fuze.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/library.hpp>
@@ -110,6 +111,7 @@ struct Session {
     world::DecoySystem decoys;               // after flight: decoys step after the dispensers
     weapons::SeekerSystem seekers;           // before guidance: seekers write, guidance reads
     weapons::LauncherSupportSystem support;  // after seekers, before guidance (within Systems)
+    threats::ThreatFeed threat_feed;         // after support (radar.scan registers later)
     weapons::GuidanceSystem guidance;        // before munitions: weapons.guidance first
     weapons::MunitionSystem munitions;       // after flight: see the order above
     // Targets and sites (movers of anything the fuze tests) are added ABOVE

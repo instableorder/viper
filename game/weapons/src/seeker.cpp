@@ -1727,6 +1727,15 @@ void step_one(sim::World& world, const world::Environment& env, sim::Entity e, M
 
 }  // namespace
 
+bool seeker_radiating(const sim::Ecs& ecs, sim::Entity round, const MunitionBody& b,
+                      const MunitionSeeker& sk, const WeaponDefinition& def, sim::Tick now) {
+    if (sk.state == seeker_state::kSearch) {
+        return sk.loss_cause != loss_cause::kNone ||
+               radar_active(read_support(ecs, round, b, now), def, b);
+    }
+    return sk.state != seeker_state::kOff;
+}
+
 SeekerSystem::SeekerSystem(sim::World& world, const world::Environment& env,
                            const WeaponLibrary& library)
     : env_(env), library_(library) {

@@ -31,6 +31,7 @@
 #include <viper/sim/vec.hpp>
 #include <viper/sim/vehicle.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/threats/threat_feed.hpp>
 #include <viper/world/components.hpp>
 #include <viper/world/environment.hpp>
 
@@ -311,6 +312,12 @@ struct JetView {
     // this flag; a snapshot reload that restores a living Health clears it.
     // Snaps to the newer tick in lerp (copied from b, like the stores).
     bool dead = false;
+    // What the jet's receiver notices (W17), strongest first; the first
+    // threat_count entries are valid. Filled by Session::published; snaps to
+    // the newer tick in lerp.
+    static constexpr std::size_t kThreats = 16;
+    std::array<viper::threats::Threat, kThreats> threats{};
+    std::uint8_t threat_count = 0;
 
     static JetView lerp(const JetView& a, const JetView& b, double t);
 };

@@ -120,6 +120,8 @@
 // its 16x cap (the C2 footgun). KESTREL carries 0.
 #pragma once
 
+#include <viper/sim/ecs.hpp>
+#include <viper/sim/tick.hpp>
 #include <viper/sim/world.hpp>
 #include <viper/weapons/library.hpp>
 #include <viper/world/environment.hpp>
@@ -137,6 +139,17 @@ namespace viper::weapons {
 [[nodiscard]] constexpr bool category_admitted(std::uint8_t category, std::uint8_t mask) noexcept {
     return category < 8 && (mask & static_cast<std::uint8_t>(1u << category)) != 0;
 }
+
+struct MunitionBody;
+struct MunitionSeeker;
+
+// Is this round's active radar seeker transmitting? A Track or Memory head is;
+// an Off one is not; a Search radiates once the activation gate has opened or
+// after a loss, and is dark standby before. Only meaningful for
+// SeekerKind::RadarActive.
+[[nodiscard]] bool seeker_radiating(const sim::Ecs& ecs, sim::Entity round, const MunitionBody& b,
+                                    const MunitionSeeker& sk, const WeaponDefinition& def,
+                                    sim::Tick now);
 
 // The seeker system. One object per world, created in setup code before the
 // GuidanceSystem (the Session declares it before guidance: member order is
