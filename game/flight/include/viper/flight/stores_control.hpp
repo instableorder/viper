@@ -27,7 +27,7 @@ inline constexpr std::uint8_t kSafe = 1;         // master arm is safe
 inline constexpr std::uint8_t kNoSelection = 2;  // no station selected
 inline constexpr std::uint8_t kEmpty = 3;        // nothing on the selected station
 inline constexpr std::uint8_t kOnGround = 4;     // weight on wheels
-inline constexpr std::uint8_t kTooSoon = 5;      // less than kMinReleaseTicks since the last one
+inline constexpr std::uint8_t kTooSoon = 5;      // inside the weapon's min_release_interval
 inline constexpr std::uint8_t kNoWeapon = 6;  // the store launches nothing (a tank), or no armament
 inline constexpr std::uint8_t kLoadFactor = 7;  // outside the launch load factor limits
 inline constexpr std::uint8_t kNoLock = 8;      // the weapon needs the rail seeker in Track
@@ -91,15 +91,6 @@ struct RailSeeker {
     double signal = 0.0;
     double threshold = 0.0;
 };
-
-// Release interlocks. Placeholders: the weapon data has no launch limits yet
-// (W10b brings the pre-launch seeker, W18 tunes).
-inline constexpr std::uint32_t kMinReleaseTicks = sim::kBaseRateHz / 5;  // 0.2 s between releases
-inline constexpr double kReleaseNzMin = 0.5;                             // g
-inline constexpr double kReleaseNzMax = 4.0;                             // g
-// Ripple: the interval between the stores of one press (never below the
-// minimum interval, which the release rule enforces for every release).
-inline constexpr std::uint32_t kRippleTicks = sim::kBaseRateHz / 4;  // 0.25 s
 
 // Component 18, Saved, on the jet entity.
 struct StoresControl {

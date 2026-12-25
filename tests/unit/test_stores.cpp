@@ -36,6 +36,12 @@ using fm::Store;
 
 namespace {
 
+// The launch limits of the shipped air-to-air weapon.csv files.
+constexpr double kReleaseNzMin = 0.5;                             // g
+constexpr double kReleaseNzMax = 4.0;                             // g
+constexpr std::uint32_t kMinReleaseTicks = sim::kBaseRateHz / 5;  // 0.2 s
+constexpr std::uint32_t kRippleTicks = sim::kBaseRateHz / 4;      // 0.25 s
+
 std::filesystem::path data_dir() {
     return std::filesystem::path(VIPER_DATA_DIR);
 }
@@ -390,7 +396,7 @@ VIPER_TEST("stores: a release outside the load factor limits is refused, inside 
         r.run(1);
         const double nz = pull(r, 1.0);  // full back stick
         std::printf("  pulled to %.1f g\n", nz);
-        CHECK(nz > fl::kReleaseNzMax);
+        CHECK(nz > kReleaseNzMax);
         refused(r, fl::refusal::kLoadFactor, "pulling");
     }
     {
@@ -399,15 +405,28 @@ VIPER_TEST("stores: a release outside the load factor limits is refused, inside 
         r.run(1);
         const double nz = pull(r, -1.0);  // full forward stick
         std::printf("  pushed to %.1f g\n", nz);
-        CHECK(nz < fl::kReleaseNzMin);
+        CHECK(nz < kReleaseNzMin);
         refused(r, fl::refusal::kLoadFactor, "pushing");
     }
     {
         Rig r(tips(Store::kMerlin));  // level flight is 1 g
         arm_and_select(r, 0);
         r.run(1);
-        CHECK(r.view().data.nz > fl::kReleaseNzMin && r.view().data.nz < fl::kReleaseNzMax);
+        CHECK(r.view().data.nz > kReleaseNzMin && r.view().data.nz < kReleaseNzMax);
     }
+}
+
+VIPER_TEST("stores: the load factor window is the weapon's own") {
+    // WASP's window ends at 2 g, inside the 4 g of the air-to-air missiles.
+    Options o;
+    o.replace = {{Store::kMerlin, "wasp"}};
+    Rig r(tips(Store::kMerlin), o);
+    arm_and_select(r, 0);
+    r.run(1);
+    const double nz = pull(r, 0.4);
+    std::printf("  pulled to %.1f g\n", nz);
+    CHECK(nz > 2.0 && nz < kReleaseNzMax);
+    refused(r, fl::refusal::kLoadFactor, "wasp pulling");
 }
 
 VIPER_TEST("stores: a seeker weapon needs the rail seeker in Track, a ballistic one does not") {
@@ -1136,8 +1155,8 @@ VIPER_TEST("stores: a ripple of four alternates the wings and keeps the interval
     //   nearest the mirror image of 0 (= 8): station 8 (index).
     //   from 8 (right): 1 (left), 7 (right): 1.   from 1 (left): 7.
     const std::array<std::size_t, 4> order{0, 8, 1, 7};
-    const sim::Tick interval = fl::kRippleTicks;
-    CHECK(interval >= fl::kMinReleaseTicks);
+    const sim::Tick interval = kRippleTicks;
+    CHECK(interval >= kMinReleaseTicks);
 
     std::vector<sim::Tick> release_tick;
     std::vector<std::size_t> station_gone;
@@ -1193,7 +1212,7 @@ VIPER_TEST("stores: a new press during a ripple is refused too soon and ends the
     r.send(fl::command::kRelease, 4, 1.0);  // pressed again inside the minimum interval
     r.run(1);
     CHECK(r.view().refusal == fl::refusal::kTooSoon);
-    r.run(sim::Tick{4} * fl::kRippleTicks);
+    r.run(sim::Tick{4} * kRippleTicks);
     CHECK(loaded_count(r.stores()) == 3);  // one went, the ripple is over
 }
 
@@ -1220,7 +1239,7 @@ VIPER_TEST("stores: letting go of the trigger ends the ripple") {
     r.send(fl::command::kRelease, 4, 1.0);
     r.run(1);  // the first is out
     r.send(fl::command::kRelease, 0, 0.0);
-    r.run(sim::Tick{4} * fl::kRippleTicks);
+    r.run(sim::Tick{4} * kRippleTicks);
     CHECK(loaded_count(r.stores()) == 3);
     CHECK(r.munition_count() == 1);
 }
@@ -1231,7 +1250,7 @@ VIPER_TEST("stores: a refused store ends the ripple") {
     r.send(fl::command::kRelease, 4, 1.0);
     r.run(1);
     r.send(fl::command::kMasterArm, 0, 0.0);  // back to safe in the middle of the ripple
-    r.run(sim::Tick{4} * fl::kRippleTicks);
+    r.run(sim::Tick{4} * kRippleTicks);
     CHECK(loaded_count(r.stores()) == 3);
     CHECK(r.view().refusal == fl::refusal::kSafe);
 }
@@ -1240,7 +1259,7 @@ VIPER_TEST("stores: a snapshot in the middle of a ripple resumes it identically"
     Rig a(four(Store::kMerlin));
     arm_and_select(a, 0);
     a.send(fl::command::kRelease, 4, 1.0);
-    a.run(fl::kRippleTicks + 10);  // two are out, the third is due in 90 ticks
+    a.run(kRippleTicks + 10);  // two are out, the third is due in 90 ticks
     CHECK(loaded_count(a.stores()) == 2);
     const std::vector<std::uint8_t> bytes = sim::save_snapshot(a.world);
 
@@ -1248,8 +1267,8 @@ VIPER_TEST("stores: a snapshot in the middle of a ripple resumes it identically"
     const sim::LoadResult lr = sim::load_snapshot(b.world, bytes);
     CHECK(lr.ok);
     CHECK(b.world.state_hash() == a.world.state_hash());
-    a.run(sim::Tick{3} * fl::kRippleTicks);
-    b.run(sim::Tick{3} * fl::kRippleTicks);
+    a.run(sim::Tick{3} * kRippleTicks);
+    b.run(sim::Tick{3} * kRippleTicks);
     CHECK(loaded_count(a.stores()) == 0 && loaded_count(b.stores()) == 0);
     CHECK(a.world.state_hash() == b.world.state_hash());
 }

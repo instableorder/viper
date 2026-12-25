@@ -88,3 +88,7 @@ min_g_available,0,g,,tuning,invented for Viper: unguided dummy - reaches is alwa
 self_destruct_after_loss,0,s,,tuning,invented for Viper
 max_off_boresight,0,rad,,tuning,invented for Viper
 eject_speed,5,m/s,,tuning,invented for Viper
+launch_min_nz,0.3,g,,tuning,invented for Viper: a gravity store leaves the rack in a wider load factor window
+launch_max_nz,5.0,g,,tuning,invented for Viper: a gravity store leaves the rack in a wider load factor window
+min_release_interval,0.2,s,,tuning,invented for Viper: the pause between two releases
+ripple_interval,0.25,s,,tuning,invented for Viper: the spacing of the stores of one ripple press
