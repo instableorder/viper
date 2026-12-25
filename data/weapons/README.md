@@ -68,6 +68,7 @@ non-finite value is an error naming the file and the key.
 | `cd0_on.csv`, `cd0_off.csv`, `induced_k.csv`, `cl_max.csv` | tables over Mach: first column `mach`, then `value` and the provenance columns |
 | `thrust.csv` | thrust (N) over time since ignition (s); an unpowered body has one row `0,0` |
 | `loft.csv` | optional: climb angle (rad) over range to go (m) |
+| `imaging_sun.csv` | optional: sun factor over sun elevation (rad); 0 at the horizon crossover, rising away from it |
 
 Table files have one key column before `value`, break points strictly
 ascending, as `data/fm` tables.
@@ -87,7 +88,10 @@ ascending, as `data/fm` tables.
 `vegetation`, `urban`, `paved`, `snow`), `ir_sun_strength`,
 `ir_sun_half_angle`, `radar_reference_range`, `radar_reference_rcs`,
 `radar_notch_speed`, `radar_gimbal_limit`, `radar_filter_without_clutter`,
-`radar_multipath_height`, `decoy_resistance`, `rise_gate`,
+`radar_multipath_height`, `imaging_sensitivity`, `imaging_min_angle`,
+`imaging_background_<surface>` (surface: `unknown`, `water`, `bare`,
+`vegetation`, `urban`, `paved`, `snow`), `imaging_search_radius`,
+`imaging_parked_speed`, `lock_before_launch`, `decoy_resistance`, `rise_gate`,
 `separation_gate`, `track_fov_factor`, `target_categories`, `arm_time`, `arm_distance`,
 `trigger_radius`, `delay_gain`, `damage_radius`, `damage_at_centre`,
 `falloff_shape`, `damage_scatter`,
@@ -108,6 +112,16 @@ that must still count as a reach.
 followed before launch; the head is slaved to it, so it must not exceed the
 seeker's `gimbal_limit` (the head cannot point further). The loader does not
 enforce the relation yet; the unit test checks it for the shipped weapons.
+
+`imaging_*` (W16) are the imaging seeker's data: `imaging_sensitivity`
+(contrast needed), `imaging_min_angle` (rad, `Signature.size / range`),
+`imaging_background_<surface>` (background level by surface), the optional
+`imaging_sun.csv` sun-factor table, `imaging_search_radius` (m from the aim
+point), `imaging_parked_speed` (m/s, Air admitted only below it). Non-imaging
+weapons carry 0/neutral values. A missing `imaging_sun.csv` means a sun
+factor of 1. `lock_before_launch` (flag, no default: the strict loader
+requires the key in every file) is whether a lock is required before launch;
+existing weapons carry 1, TALON is 0.
 
 `lock_time` (W10b P5) is the in-flight Search dwell: in `Search` the
 strongest candidate above threshold must stay strongest for `lock_time`

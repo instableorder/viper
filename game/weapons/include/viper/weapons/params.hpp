@@ -10,6 +10,7 @@
 #pragma once
 
 #include <viper/fm/table.hpp>
+#include <viper/sensors/imaging.hpp>
 #include <viper/sensors/infrared.hpp>
 #include <viper/sensors/radar.hpp>
 
@@ -102,6 +103,8 @@ struct Seeker {
     double run_time = 0.0;           // s
     sensors::IrParams ir;
     sensors::RadarParams radar;
+    sensors::ImagingParams imaging;
+    bool lock_before_launch = true;      // false: may launch without a lock (W16)
     double decoy_resistance = 0.0;       // 0..1, the signal discount of a rejected decoy
     double rise_gate = 0.0;              // 1/s, relative signal rise; 0 disables
     double separation_gate = 0.0;        // rad/s off the track's LOS rate; 0 disables

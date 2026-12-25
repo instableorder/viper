@@ -33,7 +33,7 @@ fs::path data_weapons() {
     return fs::path(VIPER_DATA_DIR) / "weapons";
 }
 
-// A scratch copy of kestrel and test_round under a fresh temp directory.
+// A scratch copy of kestrel, test_round and talon under a fresh temp directory.
 struct Scratch {
     fs::path root;
     Scratch() {
@@ -43,6 +43,7 @@ struct Scratch {
         fs::create_directories(root);
         fs::copy(data_weapons() / "kestrel", root / "kestrel", fs::copy_options::recursive);
         fs::copy(data_weapons() / "test_round", root / "test_round", fs::copy_options::recursive);
+        fs::copy(data_weapons() / "talon", root / "talon", fs::copy_options::recursive);
     }
     ~Scratch() {
         std::error_code ec;
@@ -134,6 +135,24 @@ VIPER_TEST("weapons: kestrel loads with the numbers in the files") {
     CHECK(w.limits.min_speed == 200.0);
 }
 
+VIPER_TEST("weapons: talon loads as an imaging fixed-point weapon") {
+    const wp::WeaponParams w = wp::load_weapon_params(data_weapons() / "talon");
+    CHECK(w.codename == "talon");
+    CHECK(w.seeker.kind == wp::SeekerKind::ImagingInfrared);
+    CHECK(w.guidance.kind == wp::GuidanceKind::FixedPoint);
+    CHECK(w.guidance.support_interval == 0.0);
+    CHECK(w.seeker.target_categories == 3);
+    CHECK(!w.seeker.lock_before_launch);
+    CHECK(w.seeker.imaging.min_angle == 0.001);
+    CHECK(w.seeker.imaging.background[1] == 1.0);
+    CHECK(w.seeker.imaging.background[4] == 5.0);
+    CHECK(w.seeker.imaging.search_radius == 500.0);
+    CHECK(w.seeker.imaging.imaging_parked_speed == 5.0);
+    CHECK(w.seeker.imaging.sun_factor(0.0) == 0.0);
+    CHECK(w.seeker.imaging.sun_factor(1.0) == 1.0);
+    CHECK(w.airframe.cd0_on.x.size() == 5);  // shared from kestrel
+}
+
 // ---- An independent key -> field oracle ----------------------------------------
 // The expected values come from reading weapon.csv here (a plain split, not the
 // loader), and the key -> field mapping is written out below by hand, so a
@@ -200,6 +219,18 @@ const Field kFields[] = {
     {"radar_gimbal_limit", [](const wp::WeaponParams& w) { return w.seeker.radar.gimbal_limit; }},
     {"radar_filter_without_clutter", [](const wp::WeaponParams& w) { return w.seeker.radar.filter_without_clutter ? 1.0 : 0.0; }},
     {"radar_multipath_height", [](const wp::WeaponParams& w) { return w.seeker.radar.multipath_height; }},
+    {"imaging_sensitivity", [](const wp::WeaponParams& w) { return w.seeker.imaging.sensitivity; }},
+    {"imaging_min_angle", [](const wp::WeaponParams& w) { return w.seeker.imaging.min_angle; }},
+    {"imaging_background_unknown", [](const wp::WeaponParams& w) { return w.seeker.imaging.background[0]; }},
+    {"imaging_background_water", [](const wp::WeaponParams& w) { return w.seeker.imaging.background[1]; }},
+    {"imaging_background_bare", [](const wp::WeaponParams& w) { return w.seeker.imaging.background[2]; }},
+    {"imaging_background_vegetation", [](const wp::WeaponParams& w) { return w.seeker.imaging.background[3]; }},
+    {"imaging_background_urban", [](const wp::WeaponParams& w) { return w.seeker.imaging.background[4]; }},
+    {"imaging_background_paved", [](const wp::WeaponParams& w) { return w.seeker.imaging.background[5]; }},
+    {"imaging_background_snow", [](const wp::WeaponParams& w) { return w.seeker.imaging.background[6]; }},
+    {"imaging_search_radius", [](const wp::WeaponParams& w) { return w.seeker.imaging.search_radius; }},
+    {"imaging_parked_speed", [](const wp::WeaponParams& w) { return w.seeker.imaging.imaging_parked_speed; }},
+    {"lock_before_launch", [](const wp::WeaponParams& w) { return w.seeker.lock_before_launch ? 1.0 : 0.0; }},
     {"decoy_resistance", [](const wp::WeaponParams& w) { return w.seeker.decoy_resistance; }},
     {"rise_gate", [](const wp::WeaponParams& w) { return w.seeker.rise_gate; }},
     {"separation_gate", [](const wp::WeaponParams& w) { return w.seeker.separation_gate; }},
@@ -309,9 +340,10 @@ VIPER_TEST("weapons: every scalar key of each shipped weapon.csv equals its load
 VIPER_TEST("weapons: every scalar key lands in its own field (all values distinct)") {
     // Each scalar gets a value no other key has, so a swapped key fails; the
     // flags are set one at a time, since they can only hold 0 or 1.
-    const char* flags[] = {"thrust_vectoring", "gravity_compensation", "target_accel_term",
-                           "radar_filter_without_clutter", "bang_bang"};
-    for (int on = 0; on < 5; ++on) {
+    const char* flags[] = {"thrust_vectoring",  "gravity_compensation",
+                           "target_accel_term", "radar_filter_without_clutter",
+                           "bang_bang",         "lock_before_launch"};
+    for (int on = 0; on < 6; ++on) {
         const Scratch s;
         std::string text = "key,value,unit,page,status,basis\n";
         int i = 0;
@@ -329,7 +361,7 @@ VIPER_TEST("weapons: every scalar key lands in its own field (all values distinc
                 v = "0.375";  // 0..1
             } else {
                 const bool flag = r.key == flags[0] || r.key == flags[1] || r.key == flags[2] ||
-                                  r.key == flags[3] || r.key == flags[4];
+                                  r.key == flags[3] || r.key == flags[4] || r.key == flags[5];
                 v = flag ? (r.key == flags[on] ? "1" : "0") : std::to_string(1000 + i) + ".25";
             }
             ++i;
@@ -780,8 +812,8 @@ VIPER_TEST("weapons: a failed reload throws naming the path and leaves no stale 
     const std::uint64_t good = kept->fingerprint();
     // adder, beam_heavy, beam_light, drift, eel, gravel_high_drag, gravel_heavy,
     // gravel_light, gravel_medium, kestrel, mamba, merlin, test_missile, test_round,
-    // test_z_kestrel_high/low, wasp
-    CHECK(kept->size() == 17);
+    // test_z_kestrel_high/low, talon, wasp
+    CHECK(kept->size() == 18);
 
     const fs::path bad = fs::temp_directory_path() / "viper_weapons_reload_no_such_dir";
     fs::remove_all(bad);
@@ -836,7 +868,7 @@ VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash 
 // snapshot refusal.
 VIPER_TEST("weapons: the shipped library fingerprint is the pinned cross-platform value") {
     const wp::WeaponLibrary lib(data_weapons());
-    CHECK(lib.fingerprint() == 0xc51dfe54f0bea88eULL);
+    CHECK(lib.fingerprint() == 0xe2bfbfd2cb3126bfULL);
 }
 
 VIPER_TEST("weapons: changing any single value changes the fingerprint") {
@@ -852,7 +884,7 @@ VIPER_TEST("weapons: changing any single value changes the fingerprint") {
         {"fuze", {"impact", "proximity"}},
         {"launch", {"eject", "rail"}}};
 
-    for (const char* codename : {"kestrel", "test_round"}) {
+    for (const char* codename : {"kestrel", "test_round", "talon"}) {
         for (const auto& entry : fs::directory_iterator(base.root / codename)) {
             const std::string file = entry.path().filename().string();
             const std::vector<std::string> lines = lines_of([&] {
@@ -879,12 +911,16 @@ VIPER_TEST("weapons: changing any single value changes the fingerprint") {
                             changes.emplace_back(2, f[2] == alts.first ? alts.second : alts.first);
                         }
                     }
-                    if (!is_kind) {
+                    if (key.size() > 5 && key.substr(key.size() - 5) == "_from") {
+                        // Shared table: value must stay 0, the codename in
+                        // the unit column selects the source weapon.
+                        changes.emplace_back(2, f[2] == "kestrel" ? "test_round" : "kestrel");
+                    } else if (!is_kind) {
                         const double v = std::stod(f[1]);
                         const bool flag =
                             key == "thrust_vectoring" || key == "gravity_compensation" ||
                             key == "target_accel_term" || key == "radar_filter_without_clutter" ||
-                            key == "bang_bang";
+                            key == "bang_bang" || key == "lock_before_launch";
                         const double nv = flag                         ? 1.0 - v
                                           : key == "target_categories" ? v + 2.0
                                           : key == "track_fov_factor"  ? v - 0.125
@@ -929,10 +965,24 @@ VIPER_TEST("weapons: changing any single value changes the fingerprint") {
 VIPER_TEST("weapons: the library fingerprint depends on the codenames and their order") {
     const Scratch s;
     const std::uint64_t before = library_fingerprint(s.root);
-    fs::rename(s.root / "kestrel", s.root / "zeta");  // sorts after test_round now
+    fs::rename(s.root / "kestrel", s.root / "zeta");  // sorts after talon and test_round now
+    {  // talon shares its tables from kestrel; point them at the new codename.
+        std::ifstream in(s.root / "talon" / "weapon.csv");
+        std::stringstream ss;
+        ss << in.rdbuf();
+        in.close();
+        std::string text = ss.str();
+        std::size_t at = text.find(",kestrel,,");
+        while (at != std::string::npos) {
+            text.replace(at, std::string(",kestrel,,").size(), ",zeta,,");
+            at = text.find(",kestrel,,", at + std::string(",zeta,,").size());
+        }
+        std::ofstream out(s.root / "talon" / "weapon.csv", std::ios::binary);
+        out << text;
+    }
     const wp::WeaponLibrary lib(s.root);
     CHECK(lib.fingerprint() != before);
-    CHECK(lib.find("zeta") == std::optional<std::uint16_t>{1});
+    CHECK(lib.find("zeta") == std::optional<std::uint16_t>{2});
     CHECK(!lib.find("kestrel").has_value());
 }
 

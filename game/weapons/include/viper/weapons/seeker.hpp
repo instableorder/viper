@@ -90,6 +90,13 @@
 // range and the signal formula carries the 1/r^2 falloff. The data file
 // carries every key of the full model, so W10b changes no file format.
 //
+// The imaging seeker (W16, SeekerKind::ImagingInfrared) has its own step
+// (step_imaging in seeker.cpp): Search rides the body axis and takes the
+// lockable candidate nearest the MunitionGuidance aim point within
+// imaging.search_radius, Track writes direction plus the measured range
+// from seeker height and depression angle, and loss enters its own
+// Memory/re-acquisition (not update_memory). See step_imaging.
+//
 // The semi-active seeker (W13, SeekerKind::RadarSemiActive) runs the same
 // state machine with detectability replaced by illumination: a radar-kind
 // emitter on, with Designation kIlluminate on the candidate, and the
@@ -98,7 +105,8 @@
 // SeekerKind::AntiRadiation) homes on the strongest emitter above threshold
 // instead of a reflected return, writes the last measured emitter position
 // into the guidance aim point, and never expires Memory (fixed-point drift
-// until run_time). Laser / ImagingInfrared are W16 and keep skipping.
+// until run_time). The laser seeker (W14) and imaging seeker (W16) have
+// their own steps (laser_step / step_imaging).
 //
 // The active radar seeker (W13, SeekerKind::RadarActive) runs the same state
 // machine beside it: the same candidate filter, head slew, gimbal clamp,
