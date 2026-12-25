@@ -454,7 +454,10 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
     r += std::format(",\"terrain\":{{\"drawn\":{},\"resident\":{},\"pending\":{}",
                      info.terrain.drawn, info.terrain.resident, info.terrain.pending) +
          ",\"lod_pixels\":" + num(info.terrain.lod_pixels) +
-         ",\"range_cells\":" + num(info.terrain.range_cells) + "}";
+         ",\"range_cells\":" + num(info.terrain.range_cells) +
+         ",\"mesh\":" + json_string(info.terrain.mesh) +
+         ",\"mesh_pixels\":" + num(info.terrain.mesh_pixels) +
+         std::format(",\"triangles\":{}}}", info.terrain.triangles);
     r += std::format(",\"validation_messages\":{{\"warnings\":{},\"errors\":{}}}",
                      info.validation_warnings, info.validation_errors);
     if (info.stress) {
@@ -465,9 +468,12 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
                          st.ribbon_chunks, st.trees) +
              ",\"tree_distance_m\":" + num(st.tree_distance_m) +
              ",\"min_pixels\":" + num(st.min_pixels) +
-             std::format(",\"unique_visible\":{},\"instanced_visible\":{},\"indirect_count\":{}",
-                         st.unique_visible, st.instanced_visible,
-                         st.indirect_count ? "true" : "false");
+             ",\"tree_far_pixels\":" + num(st.tree_far_pixels) +
+             std::format(
+                 ",\"unique_visible\":{},\"instanced_visible\":{},\"instanced_far\":{},"
+                 "\"indirect_count\":{}",
+                 st.unique_visible, st.instanced_visible, st.instanced_far,
+                 st.indirect_count ? "true" : "false");
         if (st.shadows) {
             r += shadow_object(*st.shadows);
         }

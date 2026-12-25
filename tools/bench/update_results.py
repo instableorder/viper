@@ -50,6 +50,10 @@ def table_line(row: dict) -> str:
         # A row from before the size limit has no field: it drew everything.
         if stress.get("min_pixels", 0) > 0:
             limit += f", min {stress['min_pixels']:g} px"
+        # Only when not the default, so earlier lines keep matching.
+        far = stress.get("tree_far_pixels", 8)
+        if far != 8:
+            limit += f", simple trees under {far:g} px" if far > 0 else ", no simple trees"
         mode += f", stress {stress['scene']} ({limit})"
         shadows = stress.get("shadows")
         if shadows:
@@ -78,6 +82,11 @@ def table_line(row: dict) -> str:
         # The requested value saturates at kMinCells: state what was drawn.
         if "range_cells" in row["terrain"]:
             mode += f" ({row['terrain']['range_cells']:g} cells)"
+    mesh, error = row["terrain"].get("mesh") or "adaptive", row["terrain"].get("mesh_pixels", 1.0)
+    if mesh != "adaptive":
+        mode += f", terrain mesh {mesh}"
+    if mesh != "fixed" and error not in (0, 1.0):
+        mode += f", terrain mesh error {error:g} px"
     # The sun's place changes the cost of shadows, and of the baseline they are compared
     # with. Part of the key only when not the default, so earlier lines keep matching.
     utc = row.get("fixed", {}).get("utc_days_j2000", DEFAULT_UTC_DAYS)
@@ -112,9 +121,11 @@ def table_line(row: dict) -> str:
             if interval * vr["target_hz"] > 1100:
                 counts += " (BELOW the headset's rate)"
     if stress:
+        far_trees = stress.get("instanced_far", 0)
         counts += (f"; stress scene {stress['scene_hash']}: {stress['buildings']} buildings, "
                    f"{stress['ribbon_chunks']} ribbon pieces, {stress['trees']} trees loaded, "
                    f"{stress['unique_visible']} unique and {stress['instanced_visible']} instanced kept"
+                   f"{f', {far_trees} of them simple' if far_trees else ''}"
                    f"{'' if stress['indirect_count'] else ' (no drawIndirectCount)'}")
         shadows = stress.get("shadows")
         if shadows:

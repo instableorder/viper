@@ -37,6 +37,10 @@
 #            shadowed runs in VIPER_CHECK_SHADOW_ARGS (e.g. --stress-shadow-trees)
 #   bench-shadows-vr  the same off, frozen and live in the headset, 500 ft over the Strip; live
 #            with casters all around, then near the view with --stress-shadow-far-texels 1, 2, 3
+#   bench-scene-vr  what the ground, houses and trees cost in the headset: 500 ft over the Strip
+#            and over the Spring Mountains' pines, with --stress-min-pixels 1, 2, 3 (Strip),
+#            --stress-tree-far-pixels 0, 8, 16 (pines) and --terrain-mesh fixed and
+#            --terrain-mesh-pixels 2 (both); no shadows. Needs what bench-stress needs
 #   all      build test lint models gpu (not vr, the bench steps, bake: they need you or a quiet machine)
 #
 # Options:
@@ -89,7 +93,7 @@ expanded=()
 for s in "${steps[@]}"; do
     case "$s" in
         all) expanded+=(build test lint models gpu) ;;
-        build | test | lint | models | gpu | vr | bench | bench-vr | stress | bench-stress | bench-shadows | bench-shadows-vr | bake) expanded+=("$s") ;;
+        build | test | lint | models | gpu | vr | bench | bench-vr | stress | bench-stress | bench-shadows | bench-shadows-vr | bench-scene-vr | bake) expanded+=("$s") ;;
         *) echo "unknown step $s (see --help)" >&2; exit 2 ;;
     esac
 done
@@ -464,6 +468,40 @@ step_bench-shadows-vr() {
         return 1
     fi
     bench_merge "$rows" || rc=1
+    return $rc
+}
+
+step_bench-scene-vr() {
+    local scene rc=0 rows="$out/bench-scene-vr-rows.jsonl" pixels frames="${VIPER_CHECK_BENCH_FRAMES:-600}"
+    local vr=(--vr --bench-hz 75)
+    stress_prepare || return
+    confirm "SteamVR running at 75 Hz, headset on and awake?" || { skip "not confirmed"; return; }
+    : > "$rows"
+
+    VIPER_CHECK_BENCH_CAMERAS="$root/tests/bench/shadows.cameras" bench_prepare || return
+    bench_names=(strip-500)
+    for pixels in 1 2 3; do
+        bench_cameras_run "scene-vr-min-$pixels" "$frames" "$rows" "${vr[@]}" --stress "$scene" \
+            --stress-min-pixels "$pixels" || rc=1
+    done
+    bench_cameras_run scene-vr-mesh-fixed "$frames" "$rows" "${vr[@]}" --stress "$scene" --terrain-mesh fixed || rc=1
+    bench_cameras_run scene-vr-mesh-2 "$frames" "$rows" "${vr[@]}" --stress "$scene" --terrain-mesh-pixels 2 || rc=1
+
+    VIPER_CHECK_BENCH_CAMERAS="$root/tests/bench/vegas.cameras" bench_prepare || return
+    bench_names=(spring-forest)
+    for pixels in 0 8 16; do
+        bench_cameras_run "scene-vr-far-$pixels" "$frames" "$rows" "${vr[@]}" --stress "$scene" \
+            --stress-tree-far-pixels "$pixels" || rc=1
+    done
+    bench_cameras_run scene-vr-mesh-fixed "$frames" "$rows" "${vr[@]}" --stress "$scene" --terrain-mesh fixed || rc=1
+    bench_cameras_run scene-vr-mesh-2 "$frames" "$rows" "${vr[@]}" --stress "$scene" --terrain-mesh-pixels 2 || rc=1
+
+    if grep -q "flat screen only" "$out"/scene-vr-*.log 2> /dev/null; then
+        echo "fell back to the flat screen: no OpenXR runtime or headset"
+        return 1
+    fi
+    bench_merge "$rows" || rc=1
+    echo "rows: $rows; table: tests/bench/README.md (commit the change first, then the table)"
     return $rc
 }
 

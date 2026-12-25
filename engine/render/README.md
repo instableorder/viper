@@ -222,7 +222,7 @@ atmosphere shaders are km.
   (`terrain.vert`): no vertex buffer, the vertex shader places each post from
   the frame and the heights. A node takes the coarsest grid (16, 32 or 64
   cells) whose vertical error, computed by the worker that builds it, is at
-  most `terrain-mesh-pixels` (default 1) at its nearest point, so flat ground
+  most `--terrain-mesh-pixels` (default 1) at its nearest point, so flat ground
   costs few triangles. `--terrain-mesh fixed` draws every node with 64
   cells; `fine` also gives the nearest ridges 128, as long as a view stays
   within 1.5 times the triangles of `fixed`. Level of detail is by distance from the middle

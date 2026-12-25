@@ -65,7 +65,9 @@
 //     --terrain-mesh fixed|adaptive|fine  the same grid for every terrain node, coarser
 //                          where the ground is flat (the default), or also finer on the
 //                          nearest ridges (more triangles there); console: render
-//                          terrain-mesh, render terrain-mesh-pixels F
+//                          terrain-mesh
+//     --terrain-mesh-pixels F  pixels of height error a coarser grid may have, 0.25..8
+//                          (default 1; console: render terrain-mesh-pixels F)
 //     --terrain-sharp-photos on|off  each terrain node carries the next finer level's
 //                          photos too: they reach twice as far with the same mesh, for more
 //                          GPU memory (default: on in the headset, else off)
@@ -287,6 +289,7 @@ struct Options {
     std::optional<double> terrain_lod_pixels;  // empty: 3, in the headset 4
     std::optional<bool> terrain_sharp_photos;  // empty: on in the headset
     render::TerrainMesh terrain_mesh = render::TerrainMesh::Adaptive;
+    double terrain_mesh_pixels = 1.0;
     std::string terrain_materials;
     std::optional<std::uint16_t> opentrack;
     bool vr = false;
@@ -565,6 +568,9 @@ std::optional<Options> parse_args(int argc, char** argv) {
             const auto mesh = render::parse_terrain_mesh(value());
             ok = mesh.has_value();
             o.terrain_mesh = mesh.value_or(o.terrain_mesh);
+        } else if (a == "--terrain-mesh-pixels") {
+            ok = parse_number(value(), o.terrain_mesh_pixels) && o.terrain_mesh_pixels >= 0.25 &&
+                 o.terrain_mesh_pixels <= 8.0;
         } else if (a == "--terrain-sharp-photos") {
             const std::string_view v = value();
             ok = v == "on" || v == "off";
@@ -1346,6 +1352,7 @@ int main(int argc, char** argv) {
     settings.debug_view = o.debug_view;
     settings.terrain_lod_pixels = terrain_lod_pixels;
     settings.terrain_mesh = o.terrain_mesh;
+    settings.terrain_mesh_pixels = o.terrain_mesh_pixels;
     settings.stress_tree_distance_m = o.stress_tree_distance;
     settings.stress_min_pixels = o.stress_min_pixels;
     settings.stress_tree_far_pixels = o.stress_tree_far_pixels;

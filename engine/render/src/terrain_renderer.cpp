@@ -1524,6 +1524,8 @@ void TerrainRenderer::update(std::span<const CullView> views, const sim::Vec3& l
     ranges_ = terrain_lod::Ranges::from_view(pixels_per_tangent, options_.lod_pixels, root_level_);
     stats_.lod_pixels = options_.lod_pixels;
     stats_.range_cells = ranges_.cells;
+    stats_.mesh = mesh_;
+    stats_.mesh_pixels = mesh_pixels_;
     skirt_per_metre_ =
         mesh_ != TerrainMesh::Fixed
             ? static_cast<float>(terrain_lod::skirt_per_metre(mesh_pixels_, pixels_per_tangent))

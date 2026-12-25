@@ -142,6 +142,29 @@ class UpdateResults(unittest.TestCase):
         out = ur.merge(README, [row(), row(terrain=terrain(6.0)), row(terrain=terrain(1.5))])
         self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 3)
 
+    def test_terrain_mesh_other_than_the_default_is_its_own_line(self):
+        def terrain(mesh, error=1.0):
+            return {"drawn": 10, "resident": 20, "pending": 0, "lod_pixels": 3.0, "mesh": mesh,
+                    "mesh_pixels": error, "triangles": 1000}
+
+        self.assertEqual(ur.table_line(row(terrain=terrain("adaptive"))), ur.table_line(row()))
+        self.assertIn("flat, terrain mesh fixed |", ur.table_line(row(terrain=terrain("fixed", 2.0))))
+        self.assertIn("flat, terrain mesh error 2 px |", ur.table_line(row(terrain=terrain("adaptive", 2.0))))
+        out = ur.merge(README, [row(), row(terrain=terrain("fixed")), row(terrain=terrain("adaptive", 2.0))])
+        self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 3)
+
+    def test_simple_trees_other_than_the_default_are_their_own_line(self):
+        stress = {"scene": "vegas", "scene_hash": "00ff00ff00ff00ff", "buildings": 1, "ribbon_chunks": 1,
+                  "trees": 1, "tree_distance_m": 5000.0, "unique_visible": 1, "instanced_visible": 5,
+                  "indirect_count": True}
+        default = {**stress, "tree_far_pixels": 8.0, "instanced_far": 4}
+        self.assertIn("(trees to 5000 m)", ur.table_line(row(stress=default)))
+        self.assertIn("5 instanced kept, 4 of them simple", ur.table_line(row(stress=default)))
+        self.assertIn("(trees to 5000 m, simple trees under 16 px)",
+                      ur.table_line(row(stress={**default, "tree_far_pixels": 16.0})))
+        self.assertIn("(trees to 5000 m, no simple trees)",
+                      ur.table_line(row(stress={**stress, "tree_far_pixels": 0.0})))
+
     def test_sweep_row_names_both_ends_and_never_replaces_the_static_line(self):
         sweep = {"from": {"name": "final-03l"}, "to": {"name": "overhead"}, "frames": 600}
         self.assertIn("sweep final-03l -> overhead (600 frames) (unconfirmed)",
