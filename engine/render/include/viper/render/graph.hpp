@@ -34,13 +34,14 @@
 namespace viper::render {
 
 enum class Use : std::uint8_t {
-    ColorWrite,       // colour attachment (load or clear, store)
-    DepthWrite,       // depth attachment, test and write
-    DepthTest,        // depth attachment, test only (read-only layout)
-    ResolveWrite,     // resolve attachment of a pass (written at its end)
-    SampledGraphics,  // sampled in vertex or fragment shaders
-    SampledCompute,   // sampled in compute shaders
-    StorageWrite,     // storage image written by compute
+    ColorWrite,        // colour attachment (load or clear, store)
+    DepthWrite,        // depth attachment, test and write
+    DepthTest,         // depth attachment, test only (read-only layout)
+    ResolveWrite,      // resolve attachment of a pass (written at its end)
+    SampledGraphics,   // sampled in vertex or fragment shaders
+    SampledCompute,    // sampled in compute shaders
+    StorageWrite,      // storage image written by compute
+    StorageReadWrite,  // read and written by compute
     TransferSrc,
     TransferDst,
     Present,  // hand the swapchain image to the presentation engine
