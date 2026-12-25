@@ -189,7 +189,7 @@ shell is marched: seen from inside or above, cloud that a ray would meet again b
 is missing.
 
 *Qualities* are the same shader with other numbers (`clouds::quality_numbers`): `reference`, `high`,
-`target` (the default) and `low`. The most looks of a ray (256, 160, 128, 112), march scale, step length,
+`target` (the default) and `low`. The most looks of a ray (256, 160, 120, 112), march scale, step length,
 samples towards the sun and the finest detail go down together. `--clouds-scale` and `--clouds-steps`
 (the most looks) change single ones.
 
