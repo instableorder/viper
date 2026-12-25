@@ -307,6 +307,27 @@ MeshData tree_crown() {
     return m;
 }
 
+MeshData tree_far_crown() {
+    constexpr std::size_t kSides = 3;
+    constexpr float kRadius = 0.45F;
+    constexpr float kWidestZ = 0.6F;
+    const float3 apex{0.0F, 0.0F, 1.0F};
+    const float3 foot{0.0F, 0.0F, 0.0F};
+    std::array<float3, kSides> ring{};
+    for (std::size_t k = 0; k < kSides; ++k) {
+        const double a = core::dm::kTwoPi * static_cast<double>(k) / static_cast<double>(kSides);
+        ring[k] = {kRadius * static_cast<float>(core::dm::cos(a)),
+                   kRadius * static_cast<float>(core::dm::sin(a)), kWidestZ};
+    }
+    MeshData m;
+    for (std::size_t k = 0; k < kSides; ++k) {
+        const std::size_t n = (k + 1) % kSides;
+        add_triangle(m, apex, ring[k], ring[n]);
+        add_triangle(m, foot, ring[n], ring[k]);
+    }
+    return m;
+}
+
 SceneFrame make_frame(const Anchor& anchor) {
     const sim::geo::Geodetic g{sim::degrees(anchor.latitude_deg),
                                sim::degrees(anchor.longitude_deg), sim::metres(anchor.height_m)};
@@ -330,11 +351,12 @@ float3 scene_position(const SceneFrame& frame, double latitude_deg, double longi
     return to_float(frame.to_ecef.transposed() * (p - frame.origin_ecef));
 }
 
-std::int32_t StressContent::add_mesh(MeshData data, MeshMode mode) {
+std::int32_t StressContent::add_mesh(MeshData data, MeshMode mode, std::int32_t far_mesh) {
     Mesh m;
     m.bounds = bounding_sphere(data);
     m.data = std::move(data);
     m.mode = mode;
+    m.far_mesh = far_mesh;
     meshes_.push_back(std::move(m));
     return static_cast<std::int32_t>(meshes_.size() - 1);
 }
@@ -489,7 +511,8 @@ StressContent build_content(const SceneFile& scene, const HeightFn& ground,
     }
 
     if (!scene.trees.empty()) {
-        const std::int32_t crown = content.add_mesh(tree_crown(), MeshMode::Instanced);
+        const std::int32_t far_crown = content.add_mesh(tree_far_crown(), MeshMode::Instanced);
+        const std::int32_t crown = content.add_mesh(tree_crown(), MeshMode::Instanced, far_crown);
         for (const TreeRecord& t : scene.trees) {
             const double lat = lat_of(dbl(t.north));
             const double lon = lon_of(dbl(t.east));

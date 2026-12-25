@@ -93,6 +93,9 @@
 //                          last fifth of it (default 5000; 0: no limit, the worst case)
 //     --stress-min-pixels P  buildings and roads smaller than P pixels on screen are
 //                          not drawn (0..50, default 1; 0: draw all)
+//     --stress-tree-far-pixels P  trees shorter than P pixels on screen are drawn with a
+//                          simpler shape (0..200, default 8; 0: none; console: render
+//                          stress-tree-far-pixels P)
 //     --stress-verify      compare the GPU cull's counts with a CPU cull every frame; exit 8
 //                          if they differ (or were never compared)
 //     --stress-shadows     sun shadows of the buildings on the terrain and on each other
@@ -321,6 +324,7 @@ struct Options {
     std::string stress;
     double stress_tree_distance = 5000.0;
     double stress_min_pixels = 1.0;
+    double stress_tree_far_pixels = 8.0;
     bool stress_verify = false;
     bool stress_shadows = false;
     bool stress_shadow_trees = false;
@@ -477,6 +481,9 @@ std::optional<Options> parse_args(int argc, char** argv) {
         } else if (a == "--stress-min-pixels") {
             ok = parse_number(value(), o.stress_min_pixels) && o.stress_min_pixels >= 0.0 &&
                  o.stress_min_pixels <= 50.0;
+        } else if (a == "--stress-tree-far-pixels") {
+            ok = parse_number(value(), o.stress_tree_far_pixels) &&
+                 o.stress_tree_far_pixels >= 0.0 && o.stress_tree_far_pixels <= 200.0;
         } else if (a == "--stress-verify") {
             o.stress_verify = true;
         } else if (a == "--stress-shadows") {
@@ -1341,6 +1348,7 @@ int main(int argc, char** argv) {
     settings.terrain_mesh = o.terrain_mesh;
     settings.stress_tree_distance_m = o.stress_tree_distance;
     settings.stress_min_pixels = o.stress_min_pixels;
+    settings.stress_tree_far_pixels = o.stress_tree_far_pixels;
     settings.stress_shadows = o.stress_shadows;
     settings.stress_shadow_trees = o.stress_shadow_trees;
     settings.stress_shadow_freeze = o.stress_shadow_freeze;
@@ -1375,7 +1383,8 @@ int main(int argc, char** argv) {
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
         "mie, hud, displays (cockpit display brightness), fov, scale, cloud-coverage and "
-        "cloud-scale (with --clouds), stress-min-pixels, stress-shadow-strength, "
+        "cloud-scale (with --clouds), stress-min-pixels, stress-tree-far-pixels, "
+        "stress-shadow-strength, "
         "stress-shadow-far-texels and "
         "stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
         "stress-shadow-view-cull on|off (with --stress), "
@@ -1389,7 +1398,7 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 15> knobs{
+            const std::array<Knob, 16> knobs{
                 {{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                  {"ev", &settings.exposure_compensation, -6.0, 6.0},
                  {"relief", &settings.relief, 0.0, 1.0},
@@ -1402,6 +1411,7 @@ int main(int argc, char** argv) {
                  {"cloud-scale", &settings.clouds_march_scale, 0.25, 1.0},
                  {"terrain-lod-pixels", &settings.terrain_lod_pixels, 1.0, 16.0},
                  {"stress-min-pixels", &settings.stress_min_pixels, 0.0, 50.0},
+                 {"stress-tree-far-pixels", &settings.stress_tree_far_pixels, 0.0, 200.0},
                  {"stress-shadow-strength", &settings.stress_shadow_strength, 0.0, 1.0},
                  {"stress-shadow-far-texels", &settings.stress_shadow_far_texels, 1.0, 8.0},
                  {"terrain-mesh-pixels", &settings.terrain_mesh_pixels, 0.25, 8.0}}};
@@ -1478,7 +1488,8 @@ int main(int argc, char** argv) {
             }
             out.emplace_back(
                 "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels|"
-                "stress-min-pixels|stress-shadow-strength|stress-shadow-far-texels|"
+                "stress-min-pixels|stress-tree-far-pixels|"
+                "stress-shadow-strength|stress-shadow-far-texels|"
                 "terrain-mesh-pixels VALUE, "
                 "render stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
                 "stress-shadow-view-cull on|off, "
@@ -2260,9 +2271,10 @@ int main(int argc, char** argv) {
             if (const render::StressStats* ss = renderer->stress_stats()) {
                 overlay.emplace_back(
                     "stress",
-                    std::format("{}/{} buildings and ribbons, {}/{} trees kept; trees to {} m; {}",
+                    std::format("{}/{} buildings and ribbons, {}/{} trees kept ({} simple); "
+                                "trees to {} m; {}",
                                 ss->unique_visible, ss->unique_total, ss->instanced_visible,
-                                ss->instanced_total, ss->tree_distance_m,
+                                ss->instanced_total, ss->instanced_far, ss->tree_distance_m,
                                 ss->indirect_count ? "indirect count" : "no drawIndirectCount"));
             }
             if (view.free) {

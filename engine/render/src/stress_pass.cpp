@@ -108,6 +108,7 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
         t.index_count = static_cast<int>(meshes[m].data.indices.size());
         t.vertex_offset = static_cast<int>(vertex_base);
         t.slot = -1;
+        t.far_slot = -1;
         if (meshes[m].mode == stress::MeshMode::Instanced) {
             if (instanced_slots_ >= kSlots) {
                 VIPER_LOG_ERROR("render", "stress scene: more than {} instanced meshes", kSlots);
@@ -122,13 +123,27 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
         index_base += static_cast<std::uint32_t>(meshes[m].data.indices.size());
     }
 
+    // The far meshes' lists come after all others: the sun maps' lists hold only those.
+    for (std::size_t m = 0; m < meshes.size(); ++m) {
+        if (meshes[m].far_mesh < 0) {
+            continue;
+        }
+        gpu::StressMesh& simple = table[static_cast<std::size_t>(meshes[m].far_mesh)];
+        simple.list_base = static_cast<int>(list_base);
+        instanced_list_base_[static_cast<std::size_t>(simple.slot)] = simple.list_base;
+        far_slots_ |= 1U << static_cast<std::uint32_t>(simple.slot);
+        table[m].far_slot = simple.slot;
+        table[m].far_list_base = simple.list_base;
+        list_base += per_mesh[m];
+    }
+
     const VkDeviceSize vbytes = VkDeviceSize{vertex_base} * sizeof(stress::Vertex);
     const VkDeviceSize ibytes = VkDeviceSize{index_base} * sizeof(std::uint32_t);
     const VkDeviceSize inst_bytes = instances.size() * sizeof(gpu::StressInstance);
     const VkDeviceSize mesh_bytes = table.size() * sizeof(gpu::StressMesh);
     const VkDeviceSize mat_bytes = materials.size() * sizeof(gpu::vec4);
     const VkDeviceSize cmd_bytes = kUniqueOffset + std::max(1U, unique_total_) * kCommandBytes;
-    const VkDeviceSize vis_bytes = std::max(1U, instanced_total_) * sizeof(std::uint32_t);
+    const VkDeviceSize vis_bytes = std::max(1U, list_base) * sizeof(std::uint32_t);
     if (unique_total_ > g.limits().maxDrawIndirectCount) {
         VIPER_LOG_ERROR(
             "render",
@@ -298,9 +313,7 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
 
     if (verify_) {
         ref_instances_.assign(instances.begin(), instances.end());
-        for (const stress::StressContent::Mesh& m : meshes) {
-            ref_modes_.push_back(m.mode);
-        }
+        ref_meshes_ = stress::mesh_traits(content);
     }
     stats_.unique_total = unique_total_;
     stats_.instanced_total = instanced_total_;
@@ -355,10 +368,14 @@ void StressPass::read_back(std::uint32_t slot) {
     const void* mem = readback_[slot].mapped;
     stats_.unique_visible = read32(mem, 0);
     std::uint32_t instanced = 0;
+    std::uint32_t far_count = 0;
     for (std::uint32_t s = 0; s < instanced_slots_; ++s) {
-        instanced += read32(mem, kReadbackCommands + s * kCommandBytes + 4);
+        const std::uint32_t n = read32(mem, kReadbackCommands + s * kCommandBytes + 4);
+        instanced += n;
+        far_count += ((far_slots_ >> s) & 1U) != 0 ? n : 0;
     }
     stats_.instanced_visible = instanced;
+    stats_.instanced_far = far_count;
     const Expected& e = expected_[slot];
     if (verify_ && e.valid) {
         // Rounding may flip a sphere that sits on a plane: a few of them are not a mismatch.
@@ -367,13 +384,14 @@ void StressPass::read_back(std::uint32_t slot) {
         };
         ++stats_.checked_frames;
         if (differs(stats_.unique_visible, e.unique) ||
-            differs(stats_.instanced_visible, e.instanced)) {
+            differs(stats_.instanced_visible, e.instanced) ||
+            differs(stats_.instanced_far, e.far_count)) {
             if (++stats_.mismatched_frames <= 3) {
                 VIPER_LOG_ERROR("render",
-                                "stress cull: the GPU kept {} unique and {} instanced instances, "
-                                "the CPU reference {} and {}",
-                                stats_.unique_visible, stats_.instanced_visible, e.unique,
-                                e.instanced);
+                                "stress cull: the GPU kept {} unique and {} instanced instances "
+                                "({} far), the CPU reference {} and {} ({} far)",
+                                stats_.unique_visible, stats_.instanced_visible,
+                                stats_.instanced_far, e.unique, e.instanced, e.far_count);
             }
         }
     }
@@ -398,17 +416,19 @@ void StressPass::extract(const Scene& scene, std::span<const CullView> cull, std
     const RenderSettings& rs = scene.settings;
     const auto limit = static_cast<float>(std::max(rs.stress_tree_distance_m, 0.0));
     const auto min_pixels = static_cast<float>(std::max(rs.stress_min_pixels, 0.0));
-    const stress::CullParams params =
-        stress::make_cull_params(cull.first(eyes), frame_, {0.0F, limit},
-                                 static_cast<float>(rs.stress_fade_fraction), min_pixels);
+    const auto far_pixels = static_cast<float>(std::max(rs.stress_tree_far_pixels, 0.0));
+    const stress::CullParams params = stress::make_cull_params(
+        cull.first(eyes), frame_, {0.0F, limit}, static_cast<float>(rs.stress_fade_fraction),
+        min_pixels, far_pixels);
     stats_.tree_distance_m = static_cast<double>(limit);
     stats_.min_pixels = static_cast<double>(min_pixels);
+    stats_.tree_far_pixels = static_cast<double>(far_pixels);
 
     gpu::StressCull u{};
     static_assert(sizeof(u.planes) == sizeof(params.planes),
                   "the CPU and GPU cull plane arrays must match for the copy below");
     std::memcpy(u.planes.data(), params.planes.data(), sizeof(u.planes));
-    u.eye = {params.eye.x, params.eye.y, params.eye.z, 0.0F};
+    u.eye = {params.eye.x, params.eye.y, params.eye.z, params.full_mesh_reach};
     u.limits = {params.max_distance[0], params.max_distance[1], params.fade_fraction,
                 params.size_reach};
     u.instances = static_cast<int>(unique_total_ + instanced_total_);
@@ -416,9 +436,9 @@ void StressPass::extract(const Scene& scene, std::span<const CullView> cull, std
     std::memcpy(cull_params_[slot].mapped, &u, sizeof(u));
 
     if (verify_) {
-        const stress::CullResult r = stress::cull_reference(ref_instances_, ref_modes_, params);
+        const stress::CullResult r = stress::cull_reference(ref_instances_, ref_meshes_, params);
         expected_[slot] = {static_cast<std::uint32_t>(r.unique.size()),
-                           static_cast<std::uint32_t>(r.instanced.size()), true};
+                           static_cast<std::uint32_t>(r.instanced.size()), r.far_count, true};
     }
     slot_ = slot;
     active_ = true;
@@ -556,7 +576,7 @@ void StressPass::extract_shadows(const Scene& scene, std::span<const CullView> e
                 sun_, level, sun_trees_, sun_view_ ? &*sun_view_ : nullptr);
             const auto l = static_cast<std::size_t>(level);
             for (const stress::Instance& i : ref_instances_) {
-                const stress::MeshMode mode = ref_modes_[static_cast<std::size_t>(i.mesh)];
+                const stress::MeshMode mode = ref_meshes_[static_cast<std::size_t>(i.mesh)].mode;
                 if (stress::casts(p, mode, i.sphere, i.height)) {
                     ++(mode == stress::MeshMode::Unique ? want.buildings : want.trees)[l];
                 }

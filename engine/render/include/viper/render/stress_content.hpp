@@ -61,6 +61,9 @@ struct Sphere {
 // alpha-tested billboards, whose overdraw and alpha-to-coverage would confound
 // the measurement of the draw path.
 [[nodiscard]] MeshData tree_crown();
+// The crown for trees a few pixels tall: 6 triangles, as tall and within a few
+// percent as large as the crown, from the side and from above.
+[[nodiscard]] MeshData tree_far_crown();
 
 enum class MeshMode : std::uint8_t {
     Unique = 0,     // one indirect draw per visible instance
@@ -104,13 +107,16 @@ public:
     struct Mesh {
         MeshData data;
         MeshMode mode = MeshMode::Unique;
-        Sphere bounds;  // of the mesh, in its own frame
+        Sphere bounds;               // of the mesh, in its own frame
+        std::int32_t far_mesh = -1;  // drawn instead where an instance is small on screen
     };
 
     explicit StressContent(const SceneFrame& frame = {}) : frame_(frame) {}
 
     // Mesh and material ids, in the order added.
-    std::int32_t add_mesh(MeshData data, MeshMode mode);
+    // `far_mesh`, for an Instanced mesh: an Instanced mesh added before, with no
+    // instances of its own, for this one's small instances; -1: none.
+    std::int32_t add_mesh(MeshData data, MeshMode mode, std::int32_t far_mesh = -1);
     std::int32_t add_material(float3 albedo);
     // `mesh` must be a mesh added before. The sphere is worked out here.
     void add_instance(std::int32_t mesh, std::int32_t material, float3 position, float scale,

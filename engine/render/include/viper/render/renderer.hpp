@@ -128,6 +128,9 @@ struct RenderSettings {
     // Buildings and ribbons of the stress scene smaller than this on screen (pixels,
     // stress::Instance::size) are not drawn (0: draw all).
     double stress_min_pixels = 1.0;
+    // Trees of the stress scene shorter than this on screen (pixels) are drawn with
+    // the simple crown (0: none).
+    double stress_tree_far_pixels = 8.0;
     // Sun shadows of the stress scene's buildings (and, with trees, its trees) on the
     // terrain and the scene's own surfaces (stress_shadow.hpp). Off: nothing changes.
     bool stress_shadows = false;
@@ -174,7 +177,9 @@ struct StressStats {
     std::uint32_t instanced_total = 0;    //   and instanced ones (trees)
     std::uint32_t unique_visible = 0;     // kept by the cull, from a frame or two ago
     std::uint32_t instanced_visible = 0;  //   (valid once frames have gone by)
+    std::uint32_t instanced_far = 0;      //   of those, drawn with their far mesh
     double tree_distance_m = 0.0;         // the distance limit in use
+    double tree_far_pixels = 0.0;         // the far mesh's size limit in use
     double min_pixels = 0.0;              // the size limit in use
     bool indirect_count = false;          // drawn with vkCmdDrawIndexedIndirectCount
     std::uint64_t checked_frames = 0;     // verify mode: frames compared with the CPU cull

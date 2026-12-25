@@ -351,6 +351,43 @@ VIPER_TEST("stress mesh: triangles share vertices and still have a flat normal e
     CHECK(first_vertices_carry_the_face_normals(tree_crown()));
 }
 
+VIPER_TEST("stress mesh: the far crown stands in for the crown at the same size") {
+    const MeshData crown = tree_crown();
+    const MeshData simple = tree_far_crown();
+    CHECK(simple.indices.size() == std::size_t{3} * 6 && simple.vertices.size() == 6);
+    CHECK(first_vertices_carry_the_face_normals(simple));
+    const Sphere s = bounding_sphere(crown);
+    for (const Vertex& v : simple.vertices) {
+        const float3 d = v.position - s.centre;
+        CHECK(std::sqrt(dot(d, d)) <= s.radius + 1e-5F);  // the cull uses the crown's sphere
+    }
+    bool outward = true;
+    for (std::size_t t = 0; t < simple.indices.size() / 3; ++t) {
+        const Tri tri = triangle(simple, t);
+        outward = outward && dot(normalize(tri.n), centroid(tri) - s.centre) > 0.0F;
+    }
+    CHECK(outward);
+    // Seen along `d`, a closed convex shape covers half the sum of its faces' projections.
+    const auto covers = [](const MeshData& m, float3 d) {
+        double sum = 0.0;
+        for (std::size_t t = 0; t < m.indices.size() / 3; ++t) {
+            sum += 0.25 * std::abs(static_cast<double>(dot(triangle(m, t).n, d)));
+        }
+        return sum;
+    };
+    const auto from_the_side = [&](const MeshData& m) {  // the mean over all yaws
+        double sum = 0.0;
+        for (int k = 0; k < 360; ++k) {
+            const double a = core::dm::kTwoPi * k / 360.0;
+            sum += covers(m, {static_cast<float>(core::dm::cos(a)),
+                              static_cast<float>(core::dm::sin(a)), 0.0F});
+        }
+        return sum / 360.0;
+    };
+    CHECK(near(from_the_side(simple) / from_the_side(crown), 1.0, 0.05));
+    CHECK(near(covers(simple, {0, 0, 1}) / covers(crown, {0, 0, 1}), 1.0, 0.05));
+}
+
 // --- content ----------------------------------------------------------------------------
 
 namespace {
@@ -377,8 +414,13 @@ VIPER_TEST("stress content: every building, ribbon piece and tree of a scene bec
     CHECK(c.instance_count(MeshMode::Instanced) == 4000);
     CHECK(c.instance_count(MeshMode::Unique) == 100 + st.ribbon_chunks);
     CHECK(c.instances().size() == 4000 + 100 + st.ribbon_chunks);
-    // One crown mesh for all trees; one mesh per building and ribbon piece.
-    CHECK(c.meshes().size() == 100 + st.ribbon_chunks + 1);
+    // One crown mesh for all trees and its far mesh; one mesh per building and ribbon piece.
+    CHECK(c.meshes().size() == 100 + st.ribbon_chunks + 2);
+    const std::int32_t crown = c.instances().back().mesh;
+    const std::int32_t simple = c.meshes()[static_cast<std::size_t>(crown)].far_mesh;
+    CHECK(simple >= 0 && simple != crown);
+    CHECK(std::none_of(c.instances().begin(), c.instances().end(),
+                       [simple](const Instance& i) { return i.mesh == simple; }));
     CHECK(c.vertex_count() == st.vertices && c.index_count() == st.indices);
     CHECK(c.materials().size() == 7);
     // Only buildings have a height for the sun maps: ribbons lie flat.
@@ -600,6 +642,36 @@ VIPER_TEST("stress cull: the size limit counts the sharpest eye, from the middle
     CHECK(!visible(p, MeshMode::Unique, {{0, 10010, 0}, 3.0F}, 10.0F));
 }
 
+VIPER_TEST("stress cull: a tree short on screen takes the far mesh, a tall one further out") {
+    const SceneFrame f = make_frame(test_scene_anchor());
+    CullView view = camera(f, {0, 0, 0}, {5.0, 5.0, 5.0, 5.0});
+    view.pixels_per_tangent = 1600.0;
+    // 8 pixels at 1600 pixels per tangent: 200 m of distance per metre of height.
+    const CullParams p = make_cull_params(std::span{&view, 1}, f, {0.0F, 0.0F}, 0.2F, 0.0F, 8.0F);
+    const auto tree = [](float north, float height) {
+        return Sphere{{0, north, 0}, 0.5F * height};
+    };
+    CHECK(!takes_far_mesh(p, tree(1390.0F, 7.0F)) && takes_far_mesh(p, tree(1410.0F, 7.0F)));
+    CHECK(!takes_far_mesh(p, tree(1410.0F, 10.0F)) && takes_far_mesh(p, tree(2010.0F, 10.0F)));
+    const CullParams never = make_cull_params(std::span{&view, 1}, f, {0.0F, 0.0F}, 0.2F);
+    CHECK(!takes_far_mesh(never, tree(1e6F, 7.0F)));
+
+    // The reference counts them among the kept trees; what has no far mesh never counts.
+    const SceneFile s = make_test_scene(test_scene_anchor(), 21);
+    BuildStats st;
+    const StressContent c = build_content(s, flat_ground(), {}, st);
+    CullView over = camera(c.frame(), {0, -700, 60}, {0.5, 0.5, 0.4, 0.4});
+    over.pixels_per_tangent = 1000.0;
+    const auto far_count = [&](float pixels) {
+        return cull_reference(
+            c, make_cull_params(std::span{&over, 1}, c.frame(), {0.0F, 0.0F}, 0.2F, 0.0F, pixels));
+    };
+    const CullResult some = far_count(8.0F);
+    CHECK(some.far_count > 0 && some.far_count < some.instanced.size());
+    CHECK(far_count(0.0F).far_count == 0);
+    CHECK(far_count(1e6F).far_count == some.instanced.size());
+}
+
 VIPER_TEST("stress cull: the reference splits a scene's instances, in order, with no repeats") {
     const SceneFile s = make_test_scene(test_scene_anchor(), 21);
     BuildStats st;
@@ -668,7 +740,7 @@ VIPER_TEST("stress content: the generated scene stands entirely on the test thea
     view.fov = {up * 16.0 / 9.0, up * 16.0 / 9.0, up, up};
     view.pixels_per_tangent = 225.0 / (2.0 * up);
     const CullParams p =
-        make_cull_params(std::span{&view, 1}, c.frame(), {0.0F, 5000.0F}, 0.2F, 0.5F);
+        make_cull_params(std::span{&view, 1}, c.frame(), {0.0F, 5000.0F}, 0.2F, 0.5F, 8.0F);
     const CullResult r = cull_reference(c, p);
     std::size_t buildings = 0;
     std::size_t ribbons = 0;
@@ -676,4 +748,5 @@ VIPER_TEST("stress content: the generated scene stands entirely on the test thea
         (c.instances()[i].sinks != 0 ? buildings : ribbons) += 1;
     }
     CHECK(buildings > 0 && ribbons > 0 && !r.instanced.empty());
+    CHECK(r.far_count > 0);
 }
