@@ -41,12 +41,12 @@
 #include "test_harness.hpp"
 
 #include <viper/flight/acmi.hpp>
-#include <viper/sites/sites.hpp>
 #include <viper/session/session.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/ids.hpp>
 #include <viper/sim/units.hpp>
 #include <viper/sim/vehicle.hpp>
+#include <viper/sites/sites.hpp>
 #include <viper/targets/drone.hpp>
 #include <viper/weapons/guidance.hpp>
 #include <viper/weapons/munition.hpp>
@@ -115,8 +115,7 @@ fs::path scratch_acmi(const char* base) {
     // A random suffix: stale directories from a crashed run must not
     // collide with this process's counter starting back at 1.
     std::random_device rd;
-    const std::uint64_t nonce =
-        (static_cast<std::uint64_t>(rd()) << 32) ^ rd();
+    const std::uint64_t nonce = (static_cast<std::uint64_t>(rd()) << 32) ^ rd();
     fs::path dir;
     std::error_code ec;
     bool claimed = false;

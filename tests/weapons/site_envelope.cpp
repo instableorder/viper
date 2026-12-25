@@ -150,7 +150,7 @@ Cell run_cell(const std::string& mode, const std::string& ground_name, sim::Grou
     spawn.lat_deg = kLat;
     spawn.lon_deg = kLon;
     spawn.side = 0;
-    spawn.site_type = *session.sites.definitions().find("mamba_battery");
+    spawn.site_type = session.sites.definitions().find("mamba_battery").value_or(0);
     const sim::Entity site = session.sites.spawn(world, spawn);
     const sim::SimId site_id = world.ecs().sim_id(site);
     const sim::Vec3 site_ecef = world.ecs().get<wd::Kinematics>(site).ecef;
@@ -192,12 +192,13 @@ Cell run_cell(const std::string& mode, const std::string& ground_name, sim::Grou
         const double drone_h = ground.height_above(drone_ecef, up);
         std::fprintf(stderr,
                      "parallel debug alt=%g north=%g: site height_above=%.1f "
-                     "drone height_above=%.1f ridge plateau=%.1f los=%d\n",
+                     "drone height_above=%.1f ridge plateau=%.1f los=%u\n",
                      alt, offset, site_h, drone_h, kRidgeHeight,
-                     static_cast<int>(ground.line_of_sight(site_ecef, drone_ecef)));
+                     ground.line_of_sight(site_ecef, drone_ecef));
     }
 
-    const int max_steps = (mode == "horizon" ? 330 : 130) * sim::kBaseRateHz;
+    const sim::Tick max_steps =
+        static_cast<sim::Tick>(mode == "horizon" ? 330 : 130) * sim::kBaseRateHz;
     Cell cell;
     cell.mode = mode;
     cell.ground = ground_name;

@@ -76,7 +76,7 @@ struct SitesWorld {
         spawn.lat_deg = kLat;
         spawn.lon_deg = kLon;
         spawn.side = 0;
-        spawn.site_type = *sites->definitions().find("mamba_battery");
+        spawn.site_type = sites->definitions().find("mamba_battery").value_or(0);
         site_entity = sites->spawn(*world, spawn);
         site_id = world->ecs().sim_id(site_entity);
     }
@@ -340,7 +340,7 @@ VIPER_TEST("sites: a dead site no longer supports a munition") {
     spawn.lat_deg = kLat;
     spawn.lon_deg = kLon;
     spawn.side = 0;
-    spawn.site_type = *sites->definitions().find("mamba_battery");
+    spawn.site_type = sites->definitions().find("mamba_battery").value_or(0);
     const sim::Entity site = sites->spawn(*world, spawn);
     const sim::SimId site_id = world->ecs().sim_id(site);
     sim::Ecs& ecs = world->ecs();
@@ -386,7 +386,7 @@ VIPER_TEST("sites: reload waits for in-flight rounds and then reloads") {
     spawn.lat_deg = kLat;
     spawn.lon_deg = kLon;
     spawn.side = 0;
-    spawn.site_type = *sites->definitions().find("mamba_battery");
+    spawn.site_type = sites->definitions().find("mamba_battery").value_or(0);
     const sim::Entity site = sites->spawn(*world, spawn);
     const sim::SimId site_id = world->ecs().sim_id(site);
     sim::Ecs& ecs = world->ecs();
@@ -433,7 +433,7 @@ VIPER_TEST("sites: WASP team detects visually, no emitter, and shoots") {
     spawn.lat_deg = kLat;
     spawn.lon_deg = kLon;
     spawn.side = 0;
-    spawn.site_type = *sites->definitions().find("wasp_team");
+    spawn.site_type = sites->definitions().find("wasp_team").value_or(0);
     const sim::Entity e = sites->spawn(*world, spawn);
     sim::Ecs& ecs = world->ecs();
     const sim::Entity target = ecs.create<wd::Kinematics, wd::Signature, wd::Health>();
@@ -569,7 +569,7 @@ VIPER_TEST("sites: WASP coasts and re-acquires on visual geometry") {
     spawn.lat_deg = kLat;
     spawn.lon_deg = kLon;
     spawn.side = 0;
-    spawn.site_type = *sites->definitions().find("wasp_team");
+    spawn.site_type = sites->definitions().find("wasp_team").value_or(0);
     const sim::Entity e = sites->spawn(*world, spawn);
     sim::Ecs& ecs = world->ecs();
     const sim::Entity target = ecs.create<wd::Kinematics, wd::Signature, wd::Health>();

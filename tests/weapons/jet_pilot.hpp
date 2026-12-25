@@ -64,8 +64,9 @@ public:
 
         if (!started_) {
             throttle_ = flight.jet().trim_throttle();
-            if (!legs_.empty() && legs_[0].on_range_m &&
-                (!threat.munition_range || *threat.munition_range >= *legs_[0].on_range_m)) {
+            const double first_range = legs_.empty() ? -1.0 : legs_[0].on_range_m.value_or(-1.0);
+            if (first_range >= 0.0 &&
+                (!threat.munition_range || *threat.munition_range >= first_range)) {
                 return;  // wait for the first leg's trigger, like the drone legs
             }
             start_leg(0, tick, heading, threat_bearing);
@@ -113,8 +114,9 @@ public:
         // the jet unloads and stops turning.
         const double min_pull = std::abs(heading_error) > 10.0 ? -0.15 : -0.5;
         const double pull = std::clamp(speed / (kG * 2.0) * (gamma_cmd - gamma), min_pull, 1.0);
-        const double nz_cmd = std::clamp(
-            (core::dm::cos(gamma) + pull) / std::max(core::dm::cos(v.data.roll), 0.2), 0.0, kMaxLoadG);
+        const double nz_cmd =
+            std::clamp((core::dm::cos(gamma) + pull) / std::max(core::dm::cos(v.data.roll), 0.2),
+                       0.0, kMaxLoadG);
         const double nz_error = nz_cmd - v.data.nz;
         pitch_integral_ =
             std::clamp(pitch_integral_ + 0.3 * nz_error * sim::kTickSeconds, -0.3, 0.8);
