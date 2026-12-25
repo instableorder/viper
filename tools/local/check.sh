@@ -37,11 +37,10 @@
 #            shadowed runs in VIPER_CHECK_SHADOW_ARGS (e.g. --stress-shadow-trees)
 #   bench-shadows-vr  the same off, frozen and live in the headset, 500 ft over the Strip; live
 #            with casters all around, then near the view with --stress-shadow-far-texels 1, 2, 3
-#   bench-clouds-vr  the cloud layer in the headset, 14 runs of 900 frames: a broken sky in both
-#            qualities from every camera of clouds.cameras; the inside of a cloud; from below also
-#            no clouds, a clear sky and the broken one over the stress scene with live shadows (left out
-#            without the scene file). Needs the nevada bake; merges the rows into
-#            tests/bench/README.md
+#   bench-clouds-vr  the cloud layer in the headset, 14 runs of 900 frames: all four qualities
+#            between the clouds and just above them, two from below, inside a dense and a dissolving
+#            cloud, over the stress scene with live shadows (left out without the scene file), and
+#            without clouds. Needs the nevada bake; merges the rows into tests/bench/README.md
 #   all      build test lint models gpu (not vr, the bench steps, bake: they need you or a quiet machine)
 #
 # Options:
@@ -496,7 +495,7 @@ step_bench-clouds-vr() {
     for quality in reference target; do
         bench_cameras_run "clouds-vr-below-$quality" "$frames" "$rows" "${vr[@]}" --clouds --clouds-quality "$quality" || rc=1
     done
-    bench_names=(cumulus-inside)
+    bench_names=(cumulus-inside cumulus-wisp)
     bench_cameras_run clouds-vr-inside "$frames" "$rows" "${vr[@]}" --clouds --clouds-quality target || rc=1
     bench_names=(cumulus-between)
     bench_cameras_run clouds-vr-off "$frames" "$rows" "${vr[@]}" || rc=1

@@ -158,8 +158,8 @@ and inside the clouds, over the Strip), and its own step in the headset:
 tools/local/check.sh bench-clouds-vr    # nevada theatre; headset awake, on the desk
 ```
 
-Its 13 runs of 900 frames are: all four qualities between the clouds and just above them; `reference`
-and `target` from below; `target` inside a cloud, and from below over the stress scene with live
+Its 14 runs of 900 frames are: all four qualities between the clouds and just above them; `reference`
+and `target` from below; `target` inside a cloud and inside a dissolving one, and from below over the stress scene with live
 shadows; and between the clouds without any, the baseline for the totals. The run over the stress scene
 is left out if the scene file is missing. What the clouds cost is the sum of `clouds march`, `clouds
 smooth` and `clouds upsample`. The upsample leaves early where there is no cloud, so its full price is

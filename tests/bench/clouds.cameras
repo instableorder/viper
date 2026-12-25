@@ -19,3 +19,6 @@ cumulus-between  36.1200,-115.1800,9000,0,300
 cumulus-tops     36.1200,-115.1800,10700,0,300
 # Inside that large cloud, 45 m from its edge: 93 % of the view is cloud.
 cumulus-inside   36.1340,-115.1800,9000,0,300
+# Inside a small dissolving cloud near the base, 90 m from its edge: thin cloud over two thirds of the
+# view, which rays cross in many short steps. Expected to be the dearest place.
+cumulus-wisp     36.1056,-115.2460,7100,0,300
