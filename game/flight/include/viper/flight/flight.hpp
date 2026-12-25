@@ -256,25 +256,14 @@ struct JetView {
     // work; W07 is the fly-out predictor), place the jet model at the
     // reference point (ecef + R (cg_aft, -cg_right, 0)) or accept the
     // centimetres.
-    sim::Vec3 ecef{};
-    sim::Vec3 velocity{};  // relative to the Earth, ECEF axes
-    sim::Quat attitude{};  // body -> ECEF
-    fm::FlightData data{};
-    std::array<double, axis::kCount> axes{};
+    // Fields are ordered by alignment (tidy performance.Padding): the
+    // doubles, then the vectors, then the presentation arrays, then the
+    // flags and the stores last.
     double power = 0.0;  // engine, percent
     double gear = 1.0;   // 0 up .. 1 down
-    bool speed_brake = false;
-    bool nws = true;
     double pitch_trim = 0.0, roll_trim = 0.0, yaw_trim = 0.0;
     // The sim date, days since J2000: where the renderer puts the sun.
     double sim_days = 0.0;
-    // Stores (W06): master arm, selected station (0..8, kNoStation), what
-    // hangs on each station now, and why the last release was refused
-    // (refusal::k*). Snap to the newer tick when blended.
-    bool master_arm = false;
-    std::uint8_t selected_station = kNoStation;
-    std::array<fm::Store, fm::kStations> stores{};
-    std::uint8_t refusal = refusal::kNone;
     // The pre-launch (rail) seeker (W10b P4): the selected station's seeker's
     // state, for the lock tone and the lock symbol — signal against threshold,
     // and locked for Track. Zero and false while the seeker is not alive (no
@@ -287,7 +276,8 @@ struct JetView {
     // signal > threshold.
     double seeker_signal = 0.0;
     double seeker_threshold = 0.0;
-    bool seeker_locked = false;
+    sim::Vec3 ecef{};
+    sim::Vec3 velocity{};  // relative to the Earth, ECEF axes
     // The cockpit's target picture: the jet's Designation Track (the radar's
     // lock), as the radar's filtered position in ECEF. has_target false: no
     // target symbols. shoot_cue: the shot is valid — F16Vehicle::shot_ready,
@@ -296,14 +286,31 @@ struct JetView {
     // weapon's own lock (the rail seeker for an infrared weapon, this Track
     // for the rest). The position blends in lerp when both ticks hold a
     // target; the flags snap to the newer tick.
-    bool has_target = false;
     sim::Vec3 target_ecef{};
-    bool shoot_cue = false;
     // The selected store's predicted impact (W14 release cue), cached in
     // F16Vehicle every fifth Systems tick (every 20th base tick, 20 Hz).
     // impact_point blends in lerp only when
     // both ticks are valid; impact_valid snaps to the newer tick.
     sim::Vec3 impact_point{};
+    sim::Quat attitude{};  // body -> ECEF
+    fm::FlightData data{};
+    std::array<double, axis::kCount> axes{};
+    // What the jet's receiver notices (W17), strongest first; the first
+    // threat_count entries are valid. Filled by Session::published; snaps to
+    // the newer tick in lerp.
+    static constexpr std::size_t kThreats = 16;
+    std::array<viper::threats::Threat, kThreats> threats{};
+    bool speed_brake = false;
+    bool nws = true;
+    // Stores (W06): master arm, selected station (0..8, kNoStation), what
+    // hangs on each station now, and why the last release was refused
+    // (refusal::k*). Snap to the newer tick when blended.
+    bool master_arm = false;
+    std::uint8_t selected_station = kNoStation;
+    std::uint8_t refusal = refusal::kNone;
+    bool seeker_locked = false;
+    bool has_target = false;
+    bool shoot_cue = false;
     bool impact_valid = false;
     // The jet's Health is dead: a burst took its last Health (W11). The jet
     // is a wreck for now — what death does to the flight is the aircraft
@@ -312,12 +319,8 @@ struct JetView {
     // this flag; a snapshot reload that restores a living Health clears it.
     // Snaps to the newer tick in lerp (copied from b, like the stores).
     bool dead = false;
-    // What the jet's receiver notices (W17), strongest first; the first
-    // threat_count entries are valid. Filled by Session::published; snaps to
-    // the newer tick in lerp.
-    static constexpr std::size_t kThreats = 16;
-    std::array<viper::threats::Threat, kThreats> threats{};
     std::uint8_t threat_count = 0;
+    std::array<fm::Store, fm::kStations> stores{};
 
     static JetView lerp(const JetView& a, const JetView& b, double t);
 };
