@@ -460,7 +460,7 @@ VIPER_TEST(
     constexpr int kSide = 90;
     double last = 0.0;
     for (const double coverage :
-         {0.0, 0.05, kSmallCumulus.coverage, 0.14, field().greatest_coverage()}) {
+         {0.0, 0.05, kSmallCumulus.coverage, 0.18, field().greatest_coverage()}) {
         sky() = Sky{coverage};
         int covered = 0;
         for (int i = 0; i < kSide * kSide; ++i) {
@@ -507,7 +507,7 @@ VIPER_TEST(
             ++cloudy;
             const gpu::vec3 step =
                 i % 3 == 0 ? gpu::vec3{0.0F, 0.0F, 2.0F} : direction(n, 0.0) * 2.0F;
-            CHECK(std::abs(look(at + step).density - here.density) < 0.08F);
+            CHECK(std::abs(look(at + step).density - here.density) < 0.14F);
         }
     }
     CHECK(cloudy > 20000);
@@ -576,7 +576,38 @@ VIPER_TEST("clouds: the detail moves the surface no further than the empty space
     CHECK(cloudy(VIPER_CLOUDS_SWING_M, 0.0F) == 0 && cloudy(VIPER_CLOUDS_SWING_M, 1.0F) == 0);
     CHECK(cloudy(VIPER_CLOUDS_CLEAR_M, 0.0F) < 1000 && cloudy(VIPER_CLOUDS_CLEAR_M, 0.4F) == 0);
     CHECK(cloudy(VIPER_CLOUDS_CLEAR_M, 0.8F) == 0 && cloudy(VIPER_CLOUDS_CLEAR_M, 1.0F) == 0);
-    CHECK(cloudy(50.0F, 1.0F) > 100);
+    // The heads do move that far: the bound is not idle.
+    CHECK(cloudy(50.0F, 1.0F) > 300);
+}
+
+VIPER_TEST("clouds: a base is solid in its middle and thins out to its sides") {
+    std::array<double, 2> depth{};
+    std::array<int, 2> columns{};
+    for (int i = 0; i < 60000; ++i) {
+        const auto n = static_cast<double>(i);
+        const float x = static_cast<float>(std::fmod(n * 7919.31, 81920.0));
+        const float y = static_cast<float>(std::fmod(n * 1237.17, 81920.0));
+        const gpu::vec2 map = gpu::cloud_map({x, y, kBase});
+        const float side =
+            gpu::cloud_shape({x, y, kBase + 60.0F}) - 2.0F * VIPER_CLOUDS_SHAPE_SPAN_M * map.x;
+        if (map.y < 0.8F || side < 10.0F || (side > 70.0F && side < 220.0F)) {
+            continue;
+        }
+        const std::size_t middle = side > 100.0F ? 1 : 0;
+        ++columns[middle];
+        for (int k = 0; k < 15; ++k) {
+            const float z = -50.0F + 20.0F * static_cast<float>(k);
+            const gpu::vec3 at{x, y, kBase + z};
+            const float density = gpu::cloud_point(at, map, kBase, 4.0F, 0.0F, 2).density;
+            depth[middle] += static_cast<double>(20.0F * gpu::CLOUD_EXTINCTION * density);
+            // Flat below, everywhere.
+            CHECK(z > -40.0F || density <= 0.0F);
+        }
+    }
+    CHECK(columns[0] > 300 && columns[1] > 100);
+    const double sides = depth[0] / columns[0];
+    const double middle = depth[1] / columns[1];
+    CHECK(sides < 2.5 && middle > 5.0);
 }
 
 // --- Light ----------------------------------------------------------------------------------
@@ -777,8 +808,8 @@ VIPER_TEST("clouds: the looks a setting has are enough to lose no cloud, near or
             }
         }
         CHECK(cloudy > (coverage < 0.1 ? 100 : 300));
-        CHECK(wrong[0] < 0.02 && wrong[1] < 0.03 && wrong[2] < 0.035 && wrong[3] < 0.05);
-        CHECK(lost[0] <= 20 && lost[1] <= 25 && lost[2] <= 32 && lost[3] <= 42);
+        CHECK(wrong[0] < 0.01 && wrong[1] < 0.012 && wrong[2] < 0.015 && wrong[3] < 0.03);
+        CHECK(lost[0] <= 5 && lost[1] <= 9 && lost[2] <= 12 && lost[3] <= 22);
     }
     sky() = Sky{};
 }

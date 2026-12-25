@@ -41,7 +41,7 @@ VIPER_TEST("cloud field: the same clouds every time, others for another seed") {
     CHECK(CloudField{other}.shape() != field().shape());
 }
 
-VIPER_TEST("cloud field: the shape repeats without a seam, is flat below and open above") {
+VIPER_TEST("cloud field: the shape repeats without a seam, is wide below and open above") {
     const std::vector<std::uint8_t>& shape = field().shape();
     const std::size_t layers = field().shape_layers();
     CHECK(shape.size() == kShape * kShape * layers);
@@ -54,6 +54,7 @@ VIPER_TEST("cloud field: the shape repeats without a seam, is flat below and ope
     int steepest = 0;
     int highest = 0;
     int cloudy = 0;
+    std::vector<int> wide(layers, 0);
     for (std::size_t z = 0; z < layers; ++z) {
         for (std::size_t i = 0; i < kShape; ++i) {
             for (const std::size_t j : {std::size_t{0}, std::size_t{100}}) {
@@ -63,19 +64,21 @@ VIPER_TEST("cloud field: the shape repeats without a seam, is flat below and ope
             }
             for (std::size_t j = 0; j < kShape; ++j) {
                 cloudy += at(i, j, z) > 128 ? 1 : 0;
+                wide[z] += at(i, j, z) > 128 ? 1 : 0;
                 highest = z + 1 == layers ? std::max(highest, at(i, j, z)) : highest;
             }
         }
     }
     CHECK(steepest <= kMost);
     CHECK(cloudy > 10000);
-    // The first cell is 60 m under the base, the last above the layer.
-    CHECK(*std::max_element(shape.begin(), shape.begin() + kShape * kShape) < 128 - 25);
+    // 60 m over the base, where the skirts are, and 300 m, where they are not. The last cell is
+    // above the layer.
+    CHECK(wide[3] > 1.5 * wide[9]);
     CHECK(highest < 128);
 }
 
 VIPER_TEST("cloud field: a larger coverage only adds clouds") {
-    CHECK(field().greatest_coverage() > 0.15 && field().greatest_coverage() < 0.2);
+    CHECK(field().greatest_coverage() > 0.2 && field().greatest_coverage() < 0.26);
     CloudField::Map last = field().map(0.0);
     std::size_t left = 0;
     for (std::size_t i = 0; i < last.clouds.size(); i += 2) {
@@ -153,7 +156,7 @@ VIPER_TEST("cloud field: towers are the same machine with other numbers") {
     CHECK(find_field_style("") == nullptr);
     const CloudField towers{kTowers};
     CHECK(towers.shape_layers() == 85);
-    CHECK(towers.greatest_coverage() > 0.4 && towers.greatest_coverage() < 0.5);
+    CHECK(towers.greatest_coverage() > 0.45 && towers.greatest_coverage() < 0.55);
     // Cloud up to near the top of the layer.
     const std::size_t high = kShape * kShape * 75;
     CHECK(*std::max_element(towers.shape().begin() + static_cast<std::ptrdiff_t>(high),

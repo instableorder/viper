@@ -78,7 +78,7 @@ QualityNumbers quality_numbers(Quality q) noexcept {
         case Quality::Reference: return {0.9, 2.0F, 0.0F, 6, 240.0F, 3, 2, 256};
         case Quality::High: return {0.75, 2.5F, 0.005F, 3, 220.0F, 3, 1, 160};
         case Quality::Target: break;
-        case Quality::Low: return {0.4, 4.0F, 0.02F, 1, 160.0F, 2, 1, 112};
+        case Quality::Low: return {0.4, 4.0F, 0.02F, 2, 200.0F, 2, 1, 112};
     }
     return {0.55, 3.0F, 0.01F, 2, 200.0F, 2, 1, 128};
 }

@@ -124,14 +124,14 @@ second, the same every time (`clouds_field.hpp`); `--clouds-field` chooses betwe
 | | `small` | `towers` |
 | --- | --- | --- |
 | Layer thickness | 1,100 m | 3,200 m |
-| Share of the sky with cloud: usual, most | 0.10, 0.16 | 0.30, 0.46 |
+| Share of the sky with cloud: usual, most | 0.11, 0.22 | 0.30, 0.49 |
 
 | Texture | Size | Repeats every | What |
 | --- | --- | --- | --- |
-| shape | 512 x 512 x 33 (towers 85), R8 | 20 km | distance to the surface of heaps of balls, flat at the base, 256 m either way |
+| shape | 512 x 512 x 33 (towers 85), R8 | 20 km | distance to the surface of heaps of balls, up to 110 m wider near the base, 256 m either way |
 | map | 1024 x 1024, RG8 | 82 km | which clouds of each copy are left out, shrunk or dissolving |
 | lanes | 512 x 512 x 64, R8 | 82 km | how far it is to the next cloud, up to 10 km, for each eighth of the compass and above each of eight heights |
-| detail | 128^3 and five smaller copies, RG8 | 1,489, 210 and 45 m | round billows and curled wisps that move the surface |
+| detail | 128^3 and five smaller copies, RG8 | 1,489, 328 and 45 m | round billows and curled wisps that move the surface |
 | sun depth | 512 x 512 x 32, R16F | 82 km | optical depth towards the sun |
 | openness | 256 x 256 x 16, RG8 | 82 km | how open a place is to the sky and to the sunlit ground |
 
@@ -143,6 +143,12 @@ means a new map and new lanes, made on the CPU in 20 to 100 ms: a short hitch.
 from there onto the plane that touches it at the anchor over Las Vegas (`CloudRay` in
 `shaders/clouds_shape.h`, `field_eye` in `clouds.hpp`). Each eye's place on it is worked out in doubles,
 less whole repeats, and is in the view uniforms, so a cloud has one place whatever eye looks at it.
+
+*What a cloud looks like* is in `cloud_point` (`shaders/clouds_shape.h`). The heads of growing clouds
+have a firm skin and lobes of every size from 370 m to 17 m; dissolving clouds and low sides have threads
+and a thin skin that glows against the sun. The underside is flat and solid in the middle. Towards its
+sides it thins out into a ragged haze, which the skirts of the shape carry beyond the cloud. The light
+volumes see the same base.
 
 *Light* is stored over the field, not around the aircraft, so nothing scrolls. `clouds light` fills the
 sun depth from the top layer down, each cell from the layer above (`clouds_sun.comp`), and the openness

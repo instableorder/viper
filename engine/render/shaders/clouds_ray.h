@@ -51,7 +51,7 @@ VIPER_INLINE float cloud_scattered(vec3 phase, float tau) {
 // Share of cloud_scattered that wide flat cloud keeps, for the sine of the sun's height: without it
 // the cloud would send back more light than falls on it when the sun is under 30 degrees.
 VIPER_INLINE float cloud_low_sun(float height) {
-    return mix(0.6f, 1.0f, smoothstep(0.3f, 0.75f, height));
+    return mix(0.3f, 1.0f, smoothstep(0.1f, 0.75f, height));
 }
 
 // --- The march ------------------------------------------------------------------------------
@@ -75,7 +75,7 @@ VIPER_INLINE vec3 cloud_lit(vec3 at, vec2 map, float base, float footprint, floa
     float tau = 0.0f;
     float gone = 0.0f;
     // Each step to the sun is longer than the last by this factor.
-    float grow = 1.7f;
+    float grow = 3.0f;
     float part = q.sun_reach * (grow - 1.0f) / (pow(grow, float(q.sun_samples)) - 1.0f + 1e-6f);
     for (int i = 0; i < q.sun_samples; ++i) {
         vec3 to = at + light.to_sun * (gone + 0.5f * part);
@@ -89,7 +89,7 @@ VIPER_INLINE vec3 cloud_lit(vec3 at, vec2 map, float base, float footprint, floa
     // A low sun spreads its light thinly over the flat top of wide cloud, though not over a side
     // that faces it. Such a top sees no ground.
     float spread =
-        mix(1.0f, cloud_low_sun(light.to_sun.z), clamp(1.0f - 8.0f * open.y, 0.0f, 1.0f));
+        mix(1.0f, cloud_low_sun(light.to_sun.z), clamp(1.0f - 5.0f * open.y, 0.0f, 1.0f));
     // Between two lobes less of the sky is in view.
     float nook = mix(0.55f, 1.12f, crease) * 2.6f * 0.0795774715f;
     return sunlight * (cloud_scattered(light.phase, tau) * spread) +

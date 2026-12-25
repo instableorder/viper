@@ -121,7 +121,7 @@
 //                          view): resolution, how often a ray looks at most, step lengths and
 //                          samples towards the sun
 //     --clouds-coverage F  the share of the sky with cloud overhead, from 0 (clear). small:
-//                          default 0.1, at most 0.16; towers: default 0.3, at most 0.46
+//                          default 0.11, at most 0.22; towers: default 0.3, at most 0.49
 //     --clouds-scale F     march resolution relative to the scene target (0.25..1; default the
 //                          quality's); in a headset by angle: as fine as that scale on a 1080p
 //                          screen

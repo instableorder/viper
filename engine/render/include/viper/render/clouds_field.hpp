@@ -2,7 +2,7 @@
 // code and the same every time, on every platform.
 //
 //   shape    a volume that repeats every VIPER_CLOUDS_TILE_M: in each cell the distance to the
-//            surface of heaps of balls, cut off flat at the base;
+//            surface of heaps of balls, wider near the base;
 //   map      a square of VIPER_CLOUDS_MAP_M (several copies of the shape) that leaves out, shrinks
 //            and ages single clouds, so that no two copies look alike;
 //   lanes    over the same square, how far it is to the next cloud, by height and direction;
@@ -36,6 +36,7 @@ struct FieldStyle {
     float crowd = 1.6F;           // how many columns a cloud has
     float taper = 0.4F;           // how much a column narrows
     float ball_min = 55.0F;       // radius of the smallest lobes
+    float skirt = 110.0F;         // how much wider a large growing cloud is at its base
     float clump = 0.6F;           // how much clouds gather
     float gap = 1.0F;             // least distance between two over the sum of their radii
     float decaying = 0.2F;        // share of small clouds that dissolve
@@ -45,7 +46,7 @@ struct FieldStyle {
 
 // Separate fair-weather heaps with blue gaps.
 inline constexpr FieldStyle kSmallCumulus{.name = "small",
-                                          .coverage = 0.10,
+                                          .coverage = 0.11,
                                           .thickness = 1100.0F,
                                           .cover = 0.22F,
                                           .radius_min = 150.0F,
@@ -80,7 +81,8 @@ public:
     [[nodiscard]] const FieldStyle& style() const noexcept { return style_; }
 
     // R8, VIPER_CLOUDS_SHAPE_SIZE texels a side and shape_layers() high, x fastest, height slowest:
-    // VIPER_CLOUDS_SHAPE_SPAN_M outside the surface is 0, as far inside is 1.
+    // VIPER_CLOUDS_SHAPE_SPAN_M outside the surface is 0, as far inside is 1. The heaps are not cut
+    // off at the base here: the density does that (clouds_shape.h).
     [[nodiscard]] const std::vector<std::uint8_t>& shape() const noexcept { return shape_; }
     [[nodiscard]] std::uint32_t shape_layers() const noexcept { return layers_; }
 
@@ -105,12 +107,17 @@ private:
     struct Ball {
         float x, y, z, r;     // z above the base
         std::uint32_t cloud;  // of clouds_
+        float skirt;          // how much larger r is near the base
     };
     struct Cloud {
-        float x, y, r, solid;
+        float x, y, r, solid, skirt;
         // The first of the clouds that touch it, and those they touch: they come and go together,
         // or one left out would take a flat slice off its neighbour.
         std::uint32_t cluster;
+        // The copy its cluster counts in, from the copy its own middle is in: a cluster may reach
+        // over the edge of a copy, and has to come and go there too.
+        int dx = 0;
+        int dy = 0;
     };
     // Which cloud a map texel of one copy belongs to.
     struct Owner {
