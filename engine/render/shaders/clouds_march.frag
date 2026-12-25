@@ -8,8 +8,8 @@
 // Writes the march image, the whole interface to the next stage:
 //   location 0   rgb the clouds' in-scattered radiance along the ray, haze
 //                applied, scaled by the pre-exposure; a the transmittance
-//   location 1   r the distance along the ray to the surface the march stopped at; g the clouds'
-//                mean distance, 0 without any
+//   location 1   r the distance along the ray to the surface the march stopped at; g where the last
+//                cloud on it ends, 0 without any
 #include "clouds.glsl"
 #define CLOUDS_BASE_M pc.layer.x
 #define CLOUDS_SHAPE_M pc.layer.z
@@ -133,6 +133,6 @@ void main() {
     float fade = 1.0 - smoothstep(0.6, 1.0, cloud.distance / MAX_RANGE_M);
     radiance *= fade;
     float transmittance = mix(1.0, cloud.transmittance, fade);
-    out_distance.g = cloud.distance;
+    out_distance.g = cloud.farthest;
     out_march = vec4(min(radiance * exposure.pre_exposure, vec3(HDR_MAX)), transmittance);
 }

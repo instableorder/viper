@@ -68,6 +68,7 @@ struct CloudMarch {
     vec3 light;           // scattered to the eye
     float transmittance;  // of what lies behind
     float distance;       // m, the middle of what is seen of the cloud; 0 without cloud
+    float farthest;       // m, where the last of it ends that shows
 };
 
 VIPER_INLINE vec3 cloud_lit(vec3 at, vec2 map, float base, float footprint, float soft,
@@ -128,7 +129,7 @@ VIPER_INLINE float cloud_least(float t, float finest, float soft, float footprin
 VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQuality q, float base,
                                      float thickness, float start, float end, int samples) {
     vec3 dark = {0.0f, 0.0f, 0.0f};
-    CloudMarch seen = {dark, 1.0f, 0.0f};
+    CloudMarch seen = {dark, 1.0f, 0.0f, 0.0f};
     float level = max(sqrt(max(1.0f - ray.climb * ray.climb, 0.0f)), 0.05f);
     float eighth = cloud_eighth(ray.along);
     float t = start;
@@ -234,6 +235,9 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
         seen.light = seen.light + (here_light + next_light) * (0.5f * weight);
         seen.distance += weight * 0.5f * (t + next_t);
         opacity += weight;
+        if (weight > 0.002f) {
+            seen.farthest = next_t;
+        }
         seen.transmittance *= through;
         if (seen.transmittance < 0.01f) {
             // What is left would look about the same.

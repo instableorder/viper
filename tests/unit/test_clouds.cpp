@@ -917,7 +917,8 @@ VIPER_TEST("clouds: the smoothing takes far clouds together, but not across a ri
     using gpu::smooth_weight;
     // Near cloud 1 2 1 across, far cloud over five pixels.
     CHECK(near(static_cast<double>(smooth_weight(1.0F, 0.0F, 2000.0F)), 0.5, 1e-6));
-    CHECK(smooth_weight(2.0F, 0.0F, 2000.0F) < 0.07F);
+    CHECK(near(static_cast<double>(smooth_weight(2.0F, 0.0F, 6000.0F)), 0.0, 1e-6));
+    CHECK(smooth_weight(2.0F, 0.0F, 6300.0F) < 0.01F);
     CHECK(smooth_weight(2.0F, 0.0F, 60000.0F) > 0.4F);
     // The ground behind far clouds is far apart in two pixels one above the other: no matter.
     CHECK(near(static_cast<double>(smooth_fit(90000.0F, 50000.0F, 70000.0F, 52000.0F)), 1.0, 0.0));
@@ -925,6 +926,8 @@ VIPER_TEST("clouds: the smoothing takes far clouds together, but not across a ri
     CHECK(smooth_fit(1.0e7F, 20000.0F, 6000.0F, 0.0F) < 0.01F);
     CHECK(smooth_fit(0.8F, 0.0F, 1.0e7F, 20000.0F) < 0.01F);
     CHECK(smooth_fit(6000.0F, 5900.0F, 1.0e7F, 5900.0F) < 0.01F);
+    // Thin cloud before the ridge and more behind it: what ends behind stays there.
+    CHECK(smooth_fit(1.0e7F, 13000.0F, 10000.0F, 2100.0F) < 0.01F);
 }
 
 VIPER_TEST("clouds: the settings go from dear to cheap, and their names give them back") {

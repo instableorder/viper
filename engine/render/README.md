@@ -179,8 +179,8 @@ there. So a pixel's samples hang on the cloud and not on the eye, which keeps it
 is blurred by the size of a march pixel and the length of a step, and light always gets two march pixels
 into a cloud. `clouds smooth` mixes each march pixel with those around it, near clouds 1 2 1, far ones
 over five pixels: that keeps far clouds from shimmering when the head turns. For it the march also writes
-how far away the cloud is, so that the ground behind a cloud does not matter, and a ridge in front of
-it does. The haze volume is applied at the cloud's mean distance. Only the ray's first piece in the shell
+where the last cloud on the ray ends: what lies behind all of it does not matter, and a ridge in front
+of any of it does. The haze volume is applied at the cloud's mean distance. Only the ray's first piece in the shell
 is marched: seen from inside or above, cloud that a ray would meet again beyond the horizon's dip is
 missing.
 

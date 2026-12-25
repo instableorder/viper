@@ -23,17 +23,20 @@ VIPER_INLINE float distance_fit(float stopped, float here) {
 // detail as fine as the pixels, which flickers when the head turns.
 //
 // Weight of a march pixel `x` and `y` pixels away, for cloud `cloud` metres away: 1 2 1 for near
-// cloud, about 5 pixels wide for the far one.
+// cloud, about 5 pixels wide for the far one. The outer pixels come in little by little.
 VIPER_CONST float SMOOTH_FAR_FROM_M = 6000.0f;
 VIPER_INLINE float smooth_weight(float x, float y, float cloud) {
-    return exp2(-(x * x + y * y) *
-                mix(1.0f, 0.29f, smoothstep(SMOOTH_FAR_FROM_M, 45000.0f, cloud)));
+    float outer = max(x * x, y * y) > 1.0f
+                      ? smoothstep(SMOOTH_FAR_FROM_M, 1.5f * SMOOTH_FAR_FROM_M, cloud)
+                      : 1.0f;
+    return outer * exp2(-(x * x + y * y) *
+                        mix(1.0f, 0.29f, smoothstep(SMOOTH_FAR_FROM_M, 45000.0f, cloud)));
 }
 
-// How well two march pixels fit that stopped at `stopped` and `here` metres and saw cloud at
-// `stopped_cloud` and `here_cloud` (0: none). In front of both surfaces it is the same cloud,
-// however far apart they are: the ground under far clouds lies kilometres farther on in the next
-// pixel.
+// How well two march pixels fit that stopped at `stopped` and `here` metres and saw cloud as far as
+// `stopped_cloud` and `here_cloud` (0: none). If all of it is in front of both surfaces it is the
+// same cloud, however far apart they are: the ground under far clouds lies kilometres farther on in
+// the next pixel. Cloud behind the nearer surface must not get onto it.
 VIPER_INLINE float smooth_fit(float stopped, float stopped_cloud, float here, float here_cloud) {
     if (min(stopped, here) > 1.05f * max(stopped_cloud, here_cloud)) {
         return 1.0f;
