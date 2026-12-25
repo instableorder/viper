@@ -26,4 +26,5 @@ it. It goes away once the F-16 can take its place.
 
 `threats/` (W17) is the threat feed: for each aircraft, the radars, seekers and
 laser spots its receiver notices, as plain derived data (in `JetView` for the
-jet), plus a ring of recent launches. No display or sound uses it yet.
+jet), plus a ring of recent launches. No display or sound uses it yet. The
+drone script triggers apply the same rules to the drone.

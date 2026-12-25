@@ -12,6 +12,7 @@
 #include <viper/sim/vehicle.hpp>
 #include <viper/sim/world.hpp>
 #include <viper/targets/drone.hpp>
+#include <viper/weapons/library.hpp>
 #include <viper/world/components.hpp>
 #include <viper/world/decoys.hpp>
 
@@ -244,8 +245,9 @@ VIPER_TEST("decoys: a drone leg dispenses its kind once when it starts") {
         sim::register_engine_components(world.ecs());
         wd::register_components(world.ecs());
         sim::Vehicles vehicles(world);
+        const viper::weapons::WeaponLibrary library(world_dir().parent_path() / "weapons");
         tg::DroneType& drones = vehicles.add(
-            std::make_unique<tg::DroneType>(world, env, tg::DroneData::load(world_dir())));
+            std::make_unique<tg::DroneType>(world, env, library, tg::DroneData::load(world_dir())));
 
         tg::DroneSpawn spawn;
         spawn.lat_deg = 36.6;

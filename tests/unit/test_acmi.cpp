@@ -209,8 +209,8 @@ VIPER_TEST("acmi: a jet-less sample carries one object per published entity, by 
         return;
     }
     sim::Vehicles vehicles(world);
-    tg::DroneType& drone_type =
-        vehicles.add(std::make_unique<tg::DroneType>(world, session.environment, drone_data));
+    tg::DroneType& drone_type = vehicles.add(
+        std::make_unique<tg::DroneType>(world, session.environment, session.library, drone_data));
 
     // A blue shooter and a red target, 4 nm apart (the acceptance scenario's
     // geometry, in metres above the ellipsoid as DroneSpawn takes it).

@@ -15,6 +15,7 @@
 #include <viper/sim/tick.hpp>
 #include <viper/sim/world.hpp>
 #include <viper/weapons/library.hpp>
+#include <viper/world/components.hpp>
 #include <viper/world/environment.hpp>
 
 #include <cstddef>
@@ -51,6 +52,37 @@ struct Launch {
 
 inline constexpr std::size_t kLaunchRingSize = 32;
 
+// The receiver threshold from receiver.csv in `world_dir`.
+[[nodiscard]] double load_receiver_threshold(const std::filesystem::path& world_dir);
+
+// The inclusion rules of the plan, on live world state: the feed and the drone
+// triggers share them. `gather` once, then ask for any number of receivers.
+class ThreatSources {
+public:
+    void gather(const sim::World& world, const weapons::WeaponLibrary& library);
+    // Appends what `receiver` notices, unsorted, new_this_update not set.
+    void heard_by(const world::Environment& env, double threshold, sim::SimId receiver,
+                  const world::Kinematics& me, std::vector<Threat>& out) const;
+
+private:
+    struct EmitterSource {
+        sim::SimId id;
+        world::Kinematics kin;
+        world::Emitter emitter;
+        world::Designation designation;  // kNone without one
+    };
+    struct SeekerSource {
+        sim::SimId id;
+        std::uint16_t type = 0;
+        sim::Vec3 ecef{};
+        sim::Vec3 axis{};
+        double half_angle = 0.0;
+    };
+
+    std::vector<EmitterSource> emitters_;
+    std::vector<SeekerSource> seekers_;
+};
+
 class ThreatFeed {
 public:
     // Reads receiver.csv from `world_dir`. The environment and the library must
@@ -84,6 +116,7 @@ private:
     const world::Environment& env_;
     const weapons::WeaponLibrary& library_;
     double threshold_ = 0.0;
+    ThreatSources sources_;
     std::map<sim::SimId, std::vector<Threat>> feeds_;
     std::vector<sim::SimId> seen_munitions_;  // sorted
     std::vector<Launch> launches_;

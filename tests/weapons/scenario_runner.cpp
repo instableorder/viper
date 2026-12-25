@@ -560,8 +560,8 @@ std::optional<tg::Leg> parse_leg(std::string_view text, ScenarioError& err) {
         ++i;
         if (i + 2 >= tok.size() || tok[i] != "range" || tok[i + 1] != "<") {
             err.message =
-                "leg: only \"on range <dist>\" triggers exist in P1 (the threat "
-                "feed is W17)";
+                "leg: only \"on range <dist>\" triggers exist in .scn files "
+                "(the threat-feed triggers are C++ only)";
             return std::nullopt;
         }
         double dist = 0.0;
@@ -1549,8 +1549,8 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
     // after the fuze (see the header's ordering note). The type goes through
     // Vehicles::add, which is what registers its step.
     sim::Vehicles vehicles(world);
-    tg::DroneType& drone_type =
-        vehicles.add(std::make_unique<tg::DroneType>(world, session.environment, drone_data));
+    tg::DroneType& drone_type = vehicles.add(
+        std::make_unique<tg::DroneType>(world, session.environment, session.library, drone_data));
     // The bandit mover, only for scenarios with a bandit target: the bandit
     // type is added only by scenarios that want bandits (the bandit.hpp
     // header — a world without one registers nothing and hashes as before).

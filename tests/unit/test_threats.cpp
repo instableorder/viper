@@ -1,11 +1,15 @@
-// W17 P1: the threat feed, the launch ring and JetView's copy. Hand-built
+// W17: the threat feed, the launch ring, JetView's copy and the
+// drone triggers on it. Hand-built
 // emitters stand in for sites (W15 is not on this branch).
 #include "guidance_test_support.hpp"
 
 #include <viper/session/session.hpp>
 #include <viper/sim/ground.hpp>
 #include <viper/sim/snapshot.hpp>
+#include <viper/sim/vehicle.hpp>
+#include <viper/targets/drone.hpp>
 #include <viper/threats/threat_feed.hpp>
+#include <viper/weapons/seeker.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -17,6 +21,7 @@ namespace {
 namespace th = viper::threats;
 using th::ThreatKind;
 namespace fl = viper::flight;
+namespace tg = viper::targets;
 
 class RidgeGround final : public sim::Ground {
 public:
@@ -122,6 +127,35 @@ struct SessionWorld {
     }
     void run(sim::Tick ticks) { world.run_until(world.tick() + ticks); }
 };
+
+// A session with scripted drones, flying south from `kDroneAlt`.
+struct DroneSession : SessionWorld {
+    static constexpr double kDroneAlt = 8000.0;
+    sim::Vehicles vehicles{world};
+    tg::DroneType& drones = vehicles.add(std::make_unique<tg::DroneType>(
+        world, session.environment, session.library, tg::DroneData::load(data_dir() / "world")));
+
+    sim::Entity drone(std::vector<tg::Leg> legs) {
+        tg::DroneSpawn s;
+        s.lat_deg = kLat;
+        s.lon_deg = kLon;
+        s.altitude = kDroneAlt;
+        s.heading_deg = 180.0;
+        s.side = 1;
+        s.legs = std::move(legs);
+        return drones.spawn(world, s);
+    }
+    [[nodiscard]] const tg::Drone& script(sim::Entity e) const {
+        return world.ecs().get<tg::Drone>(e);
+    }
+    [[nodiscard]] sim::Vec3 position(sim::Entity e) const {
+        return world.ecs().get<wd::Kinematics>(e).ecef;
+    }
+};
+
+tg::Leg beam_on(std::uint8_t trigger, std::uint32_t ticks = 4000) {
+    return {.until_tick = ticks, .n = 6.0F, .bank = 1.4F, .trigger = trigger};
+}
 
 }  // namespace
 
@@ -414,5 +448,169 @@ VIPER_TEST("threats: the feed after a snapshot load equals the uninterrupted run
         CHECK(x[i].signal == y[i].signal);
         CHECK(x[i].bearing_body[0] == y[i].bearing_body[0]);
         CHECK(x[i].bearing_body[1] == y[i].bearing_body[1]);
+    }
+}
+
+VIPER_TEST("threats: a drone turns on seeker activation, not before") {
+    DroneSession w;
+    sim::Ecs& ecs = w.world.ecs();
+    const sim::Entity target = w.drone({beam_on(tg::trigger::kOnSeekerActive)});
+    const sim::Vec3 there = w.position(target);
+    const sim::Vec3 from = there - w.site.ned.north * 30000.0;
+    const sim::Entity shooter = make_emitter(ecs, w.site, wd::emitter::kTrackRadar, from, there);
+    designate(ecs, shooter, target, wd::designation::kTrack);
+    const sim::SimId round =
+        w.spawn("merlin", ecs.sim_id(shooter), ecs.sim_id(target), from, there);
+    const wp::WeaponDefinition& def = w.session.library[type_of(w.session.library, "merlin")];
+
+    sim::Tick radiating_at = 0;
+    sim::Tick armed_at = 0;
+    for (int i = 0; i < 24000 && armed_at == 0; ++i) {
+        w.run(1);
+        const sim::Entity m = ecs.find(round);
+        if (m.is_null()) {
+            break;
+        }
+        if (radiating_at == 0 &&
+            wp::seeker_radiating(ecs, m, ecs.get<wp::MunitionBody>(m),
+                                 ecs.get<wp::MunitionSeeker>(m), def, w.world.tick())) {
+            radiating_at = w.world.tick();
+        }
+        if (w.script(target).armed != 0) {
+            armed_at = w.world.tick();
+        }
+    }
+    CHECK(radiating_at > 0);
+    CHECK(armed_at >= radiating_at);
+    CHECK(armed_at <= radiating_at + 4);
+    w.run(4);
+    CHECK(w.script(target).load > 3.0);
+}
+
+VIPER_TEST("threats: a drone launch trigger fires on a new active seeker") {
+    DroneSession w;
+    sim::Ecs& ecs = w.world.ecs();
+    const sim::Entity target = w.drone({beam_on(tg::trigger::kOnLaunchDetected)});
+    const sim::Vec3 there = w.position(target);
+    const sim::Vec3 from = there - w.site.ned.north * 30000.0;
+    const sim::Entity shooter = make_emitter(ecs, w.site, wd::emitter::kTrackRadar, from, there);
+    designate(ecs, shooter, target, wd::designation::kTrack);
+    const sim::SimId round =
+        w.spawn("merlin", ecs.sim_id(shooter), ecs.sim_id(target), from, there);
+    const wp::WeaponDefinition& def = w.session.library[type_of(w.session.library, "merlin")];
+
+    sim::Tick radiating_at = 0;
+    sim::Tick armed_at = 0;
+    for (int i = 0; i < 24000 && armed_at == 0; ++i) {
+        w.run(1);
+        const sim::Entity m = ecs.find(round);
+        if (m.is_null()) {
+            break;
+        }
+        if (radiating_at == 0 &&
+            wp::seeker_radiating(ecs, m, ecs.get<wp::MunitionBody>(m),
+                                 ecs.get<wp::MunitionSeeker>(m), def, w.world.tick())) {
+            radiating_at = w.world.tick();
+        }
+        if (w.script(target).armed != 0) {
+            armed_at = w.world.tick();
+        }
+    }
+    CHECK(radiating_at > 0);
+    CHECK(armed_at >= radiating_at);
+    CHECK(armed_at <= radiating_at + 4);
+}
+
+VIPER_TEST("threats: a seeker trigger stays quiet under illumination alone") {
+    DroneSession w;
+    sim::Ecs& ecs = w.world.ecs();
+    const sim::Entity target = w.drone({beam_on(tg::trigger::kOnSeekerActive)});
+    const sim::Vec3 there = w.position(target);
+    const sim::Vec3 from = there - w.site.ned.north * 20000.0;
+    const sim::Entity illuminator =
+        make_emitter(ecs, w.site, wd::emitter::kTrackRadar, from, there);
+    designate(ecs, illuminator, target, wd::designation::kIlluminate);
+    w.run(400);
+    CHECK(w.script(target).leg == 0 && w.script(target).armed == 0);
+}
+
+VIPER_TEST("threats: a drone launch trigger fires on new illumination and re-arms") {
+    DroneSession w;
+    sim::Ecs& ecs = w.world.ecs();
+    // Unmanoeuvring legs keep the drone inside the narrow radar beams.
+    const tg::Leg leg{.until_tick = 40, .trigger = tg::trigger::kOnLaunchDetected};
+    sim::Entity target = w.drone({leg, leg, leg});
+    const sim::Vec3 there = w.position(target);
+    const sim::Vec3 from = there - w.site.ned.north * 20000.0;
+    sim::Entity first = make_emitter(ecs, w.site, wd::emitter::kTrackRadar, from, there);
+    designate(ecs, first, target, wd::designation::kTrack);
+    w.run(100);
+    CHECK(w.script(target).leg == 0 && w.script(target).armed == 0);
+
+    designate(ecs, first, target, wd::designation::kIlluminate);
+    w.run(200);
+    // Still illuminated: the second leg waits.
+    CHECK(w.script(target).leg == 1 && w.script(target).armed == 0);
+
+    const sim::SimId target_id = ecs.sim_id(target);
+    const sim::SimId first_id = ecs.sim_id(first);
+    const std::vector<std::uint8_t> saved = sim::save_snapshot(w.world);
+    w.run(100);
+    const std::uint64_t hash = w.world.state_hash();
+    CHECK(w.session.load_snapshot(w.world, saved).ok);
+    w.run(100);
+    CHECK(w.world.state_hash() == hash);
+    target = ecs.find(target_id);
+    first = ecs.find(first_id);
+    CHECK(w.script(target).leg == 1 && w.script(target).armed == 0);
+
+    designate(ecs, first, target, wd::designation::kTrack);
+    w.run(8);
+    designate(ecs, first, target, wd::designation::kIlluminate);
+    w.run(200);
+    CHECK(w.script(target).leg == 2 && w.script(target).armed == 0);
+
+    // A second illuminator is new while the first is still on.
+    const sim::Entity second = make_emitter(ecs, w.site, wd::emitter::kTrackRadar,
+                                            from + w.site.ned.east * 5000.0, w.position(target));
+    designate(ecs, second, target, wd::designation::kIlluminate);
+    w.run(200);
+    CHECK(w.script(target).leg == 3);
+}
+
+VIPER_TEST("threats: kestrel and eel shots fire neither drone trigger") {
+    for (const char* weapon : {"kestrel", "eel"}) {
+        for (const std::uint8_t trigger :
+             {tg::trigger::kOnLaunchDetected, tg::trigger::kOnSeekerActive}) {
+            DroneSession w;
+            sim::Ecs& ecs = w.world.ecs();
+            const sim::Entity target = w.drone({beam_on(trigger)});
+            const sim::Vec3 there = w.position(target);
+            // The drone flies south: the kestrel chases its hot tail, the eel
+            // meets it head on.
+            const double north = std::string_view{weapon} == "kestrel" ? 1500.0 : -4000.0;
+            const sim::Vec3 from = there + w.site.ned.north * north;
+            // The drone radiates, so the eel has something to home on.
+            wd::Emitter& em = ecs.get<wd::Emitter>(target);
+            em.kind = wd::emitter::kSearchRadar;
+            em.on = 1;
+            em.power = 1.0;
+            em.boresight_body = {1.0, 0.0, 0.0};
+            em.beam_half_angle = 0.5;
+            const sim::SimId round = w.spawn(weapon, {}, ecs.sim_id(target), from, there);
+
+            bool tracked = false;
+            for (int i = 0; i < 2000; ++i) {
+                w.run(4);
+                CHECK(w.script(target).armed == 0);
+                const sim::Entity m = ecs.find(round);
+                if (m.is_null()) {
+                    break;
+                }
+                tracked =
+                    tracked || ecs.get<wp::MunitionSeeker>(m).state == wp::seeker_state::kTrack;
+            }
+            CHECK(tracked);
+        }
     }
 }

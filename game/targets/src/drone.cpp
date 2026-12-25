@@ -9,6 +9,7 @@
 #include <viper/sim/tick.hpp>
 #include <viper/sim/world.hpp>
 #include <viper/targets/drone.hpp>
+#include <viper/weapons/munition.hpp>
 #include <viper/world/components.hpp>
 #include <viper/world/ids.hpp>
 
@@ -125,6 +126,7 @@ DroneData DroneData::load(const std::filesystem::path& world_dir) {
     d.twr_mil = fm::load_table2(world_dir / "drone_twr_mil.csv");
     d.twr_ab = fm::load_table2(world_dir / "drone_twr_ab.csv");
     d.decoys = world::DecoyData::load(world_dir);
+    d.receiver_threshold = threats::load_receiver_threshold(world_dir);
     return d;
 }
 
@@ -253,9 +255,40 @@ sim::Entity spawn_drone(sim::World& world, const world::Environment& env, const 
 
 // --- the vehicle type -------------------------------------------------------------
 
-DroneType::DroneType(sim::World& world, const world::Environment& env, const DroneData& data)
-    : env_(env), data_(data) {
+DroneType::DroneType(sim::World& world, const world::Environment& env,
+                     const weapons::WeaponLibrary& library, const DroneData& data)
+    : env_(env), library_(library), data_(data) {
+    weapons::register_components(world.ecs());
     world.ecs().register_component<Drone>();
+}
+
+DroneType::Heard DroneType::listen(Drone& drone, sim::SimId id, const world::Kinematics& kin) {
+    Heard out;
+    const bool listens = std::any_of(
+        drone.legs.begin() + drone.leg, drone.legs.begin() + drone.leg_count, [](const Leg& l) {
+            return l.trigger == trigger::kOnLaunchDetected || l.trigger == trigger::kOnSeekerActive;
+        });
+    if (!listens) {
+        return out;
+    }
+    heard_.clear();
+    sources_.heard_by(env_, data_.receiver_threshold, id, kin, heard_);
+    std::erase_if(heard_, [](const threats::Threat& t) {
+        return t.kind != threats::ThreatKind::Illumination &&
+               t.kind != threats::ThreatKind::ActiveSeeker;
+    });
+    std::ranges::sort(heard_, {}, &threats::Threat::source);
+
+    std::array<sim::SimId, kMaxLaunchSources> now{};
+    for (std::size_t i = 0; i < std::min(heard_.size(), now.size()); ++i) {
+        now[i] = heard_[i].source;
+        out.new_launch = out.new_launch || std::ranges::find(drone.launch_sources, now[i]) ==
+                                               drone.launch_sources.end();
+    }
+    out.seeker = std::ranges::find(heard_, threats::ThreatKind::ActiveSeeker,
+                                   &threats::Threat::kind) != heard_.end();
+    drone.launch_sources = now;
+    return out;
 }
 
 void DroneType::step(sim::World& world) {
@@ -304,6 +337,8 @@ void DroneType::step(sim::World& world) {
         return best;
     };
 
+    sources_.gather(world, library_);
+
     releases_.clear();
     world.ecs().each<Drone, world::Kinematics, world::Signature, world::Health>(
         [&](sim::Entity e, Drone& drone, world::Kinematics& kin, world::Signature& sig,
@@ -344,6 +379,7 @@ void DroneType::step(sim::World& world) {
                 double n_cmd = 1.0;
                 double bank = 0.0;
                 double throttle = static_cast<double>(drone.hold_throttle);
+                Heard heard = listen(drone, id, kin);
                 while (drone.leg < drone.leg_count) {
                     Leg& leg = drone.legs[drone.leg];
                     // The leg's throttle: the fixed one, or — the hold
@@ -361,11 +397,11 @@ void DroneType::step(sim::World& world) {
                                                        static_cast<double>(leg.trigger_value));
                                 break;
                             case trigger::kOnLaunchDetected:
-                            case trigger::kOnSeekerActive:
-                            default:
-                                // The threat feed (W17) does not exist
-                                // yet: these never fire.
-                                fired = false;
+                                fired = heard.new_launch;
+                                heard.new_launch = false;  // one launch fires one leg
+                                break;
+                            case trigger::kOnSeekerActive: fired = heard.seeker; break;
+                            default:  // refused at spawn
                                 break;
                         }
                         if (!fired) {

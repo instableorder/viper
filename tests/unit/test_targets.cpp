@@ -11,6 +11,7 @@
 #include <viper/sim/vehicle.hpp>
 #include <viper/sim/world.hpp>
 #include <viper/targets/drone.hpp>
+#include <viper/weapons/library.hpp>
 #include <viper/world/components.hpp>
 #include <viper/world/environment.hpp>
 #include <viper/world/ids.hpp>
@@ -43,6 +44,12 @@ const tg::DroneData& data() {
     return d;
 }
 
+const viper::weapons::WeaponLibrary& library() {
+    static const viper::weapons::WeaponLibrary lib(std::filesystem::path{VIPER_DATA_DIR} /
+                                                   "weapons");
+    return lib;
+}
+
 struct DroneWorld {
     std::unique_ptr<sim::World> world;
     viper::world::Environment env;
@@ -54,7 +61,7 @@ struct DroneWorld {
         sim::register_engine_components(world->ecs());
         wd::register_components(world->ecs());
         vehicles = std::make_unique<sim::Vehicles>(*world);
-        drones = &vehicles->add(std::make_unique<tg::DroneType>(*world, env, data()));
+        drones = &vehicles->add(std::make_unique<tg::DroneType>(*world, env, library(), data()));
     }
 
     sim::SimId add(const tg::DroneSpawn& spawn) {
@@ -545,8 +552,8 @@ VIPER_TEST("targets: an until bearing leg ends when the threat draws astern") {
     CHECK(sim::dot(vel, n.north) < 0.0);
 
     // The version and the fields: the leg carried the new fields across the
-    // component, and the component says version 2 (W08).
-    CHECK(tg::Drone::kVersion == 2);
+    // component, and the component says version 3 (W17).
+    CHECK(tg::Drone::kVersion == 3);
 }
 
 VIPER_TEST("targets: an until range leg ends when the threat closes inside the value") {
@@ -728,7 +735,7 @@ VIPER_TEST("targets: a plain leg after a triggered leg runs after it") {
     CHECK(w.drone(id).load < 1.05);
 }
 
-VIPER_TEST("targets: the W17 triggers never fire, even with a munition close") {
+VIPER_TEST("targets: a bare munition signature fires neither W17 trigger") {
     DroneWorld w;
     tg::DroneSpawn s;
     s.lat_deg = kLat;
@@ -749,8 +756,8 @@ VIPER_TEST("targets: the W17 triggers never fire, even with a munition close") {
     const sim::SimId id2 = w.add(s2);
 
     // A hostile munition 500 m from each drone: well inside any range a
-    // range trigger would use, and the two deferred triggers must ignore it
-    // until the W17 threat feed exists.
+    // range trigger would use, but it has no radar seeker and nothing
+    // illuminates.
     for (const sim::SimId id : {id1, id2}) {
         const sim::Vec3 pos = w.position(id);
         const sim::geo::Geodetic g = sim::geo::to_geodetic(pos);
@@ -859,7 +866,7 @@ VIPER_TEST("targets: an unknown trigger or dispense value is refused") {
     s.legs.push_back(tg::Leg{.dispense = 3});  // past kChaff
     CHECK(w.drones->spawn(*w.world, s).is_null());
     s.legs.clear();
-    // The known values are fine, including the deferred W17 triggers.
+    // The known values are fine.
     s.legs.push_back(
         tg::Leg{.trigger = tg::trigger::kOnSeekerActive, .dispense = tg::dispense::kChaff});
     CHECK(!w.drones->spawn(*w.world, s).is_null());
