@@ -1,0 +1,11 @@
+# A correct engagement with a margin it cannot meet: test_round has no seeker,
+# so it never locks and any lock_time margin must FAIL rather than pass on a
+# zero (scenario_verdict_check.py). Do not "fix" the margin.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
+target  drone at bearing 090 from shooter 4nm 20000ft hdg 270 450kt side red
+target  script straight ; on range<4km turn 7g left 180 ; straight
+shoot   test_round at t=2.0 from shooter at target
+expect  miss margin lock_time<6s

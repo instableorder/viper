@@ -1,0 +1,96 @@
+# weapon.csv: scalars and kind selectors of peregrine. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+# peregrine is the long-range active radar air-to-air missile: merlin rescaled with a longer,
+# stronger motor, more mass and a longer-reaching seeker.
+key,value,unit,page,status,basis
+mass_launch,200,kg,,tuning,invented for Viper: heavier than merlin for the long motor
+mass_burnout,130,kg,,tuning,invented for Viper: launch mass less the larger propellant load
+reference_area,0.031,m2,,tuning,invented for Viper: a fatter body than merlin
+n_max,30,g,,tuning,invented for Viper: carried over from merlin
+alpha_max,0.4,rad,,tuning,invented for Viper: carried over from merlin
+alpha_max_burning,0.3,rad,,tuning,invented for Viper: carried over from merlin
+cl_alpha,7,1/rad,,tuning,invented for Viper: carried over from merlin
+autopilot_tau,0.15,s,,tuning,invented for Viper: carried over from merlin
+accel_rate_limit,600,m/s3,,tuning,invented for Viper: carried over from merlin
+exit_area,0.005,m2,,tuning,invented for Viper: carried over from merlin
+recovery_drag_gain,0.8,,,tuning,invented for Viper: carried over from merlin
+recovery_drag_time,1,s,,tuning,invented for Viper: carried over from merlin
+propulsion,0,rocket,,tuning,invented for Viper: carried over from merlin
+burn_time,8,s,,tuning,invented for Viper: a longer boost than merlin
+thrust_vectoring,0,,,tuning,invented for Viper: carried over from merlin
+guidance,0,midcourse_pronav,,tuning,invented for Viper: carried over from merlin
+nav_gain,4,,,tuning,invented for Viper: carried over from merlin
+unlock_time,0.3,s,,tuning,invented for Viper: carried over from merlin
+g_ramp_time,0.4,s,,tuning,invented for Viper: carried over from merlin
+gravity_compensation,1,,,tuning,invented for Viper: carried over from merlin
+target_accel_term,0,,,tuning,invented for Viper: carried over from merlin
+support_interval,0.5,s,,tuning,invented for Viper: carried over from merlin
+inertial_drift,0,m/s,,tuning,invented for Viper: carried over from merlin
+track_noise,0.002,rad,,tuning,invented for Viper: carried over from merlin
+track_noise_range,0,m,,tuning,invented for Viper: carried over from merlin
+bang_bang,0,,,tuning,invented for Viper: carried over from merlin
+laser_dead_band,0,rad,,tuning,invented for Viper: carried over from merlin
+impact_angle_bias,0,rad,,tuning,invented for Viper: carried over from merlin
+seeker,0,radar_active,,tuning,invented for Viper: carried over from merlin
+field_of_view,0.1,rad,,tuning,invented for Viper: carried over from merlin
+gimbal_limit,0.5,rad,,tuning,invented for Viper: carried over from merlin
+track_rate_limit,0.3,rad/s,,tuning,invented for Viper: carried over from merlin
+track_tau,0.1,s,,tuning,invented for Viper: carried over from merlin
+memory_time,4,s,,tuning,invented for Viper: carried over from merlin
+reacquire_time,0.5,s,,tuning,invented for Viper: carried over from merlin
+lock_time,0.3,s,,tuning,invented for Viper: carried over from merlin
+activation_range,25000,m,,tuning,invented for Viper: goes active earlier than merlin
+search_half_angle,0.4,rad,,tuning,invented for Viper: carried over from merlin
+search_time,10,s,,tuning,invented for Viper: carried over from merlin
+run_time,90,s,,tuning,invented for Viper: the head lasts the longer flight
+ir_sensitivity,0,,,tuning,invented for Viper: carried over from merlin
+ir_atmosphere_loss,0,1/km,,tuning,invented for Viper: carried over from merlin
+ir_ground_clutter_unknown,1,,,tuning,invented for Viper: carried over from merlin
+ir_ground_clutter_water,1,,,tuning,invented for Viper: carried over from merlin
+ir_ground_clutter_bare,1,,,tuning,invented for Viper: carried over from merlin
+ir_ground_clutter_vegetation,1,,,tuning,invented for Viper: carried over from merlin
+ir_ground_clutter_urban,1,,,tuning,invented for Viper: carried over from merlin
+ir_ground_clutter_paved,1,,,tuning,invented for Viper: carried over from merlin
+ir_ground_clutter_snow,1,,,tuning,invented for Viper: carried over from merlin
+ir_sun_strength,0,,,tuning,invented for Viper: carried over from merlin
+ir_sun_half_angle,0,rad,,tuning,invented for Viper: carried over from merlin
+radar_reference_range,40000,m,,tuning,invented for Viper: a longer-reaching head than merlin
+radar_reference_rcs,5,m2,,tuning,invented for Viper: carried over from merlin
+radar_notch_speed,30,m/s,,tuning,invented for Viper: carried over from merlin
+radar_gimbal_limit,0,rad,,tuning,invented for Viper: carried over from merlin
+radar_filter_without_clutter,0,,,tuning,invented for Viper: carried over from merlin
+radar_multipath_height,500,m,,tuning,invented for Viper: carried over from merlin
+decoy_resistance,0.3,,,tuning,invented for Viper: carried over from merlin
+rise_gate,0.5,,,tuning,invented for Viper: carried over from merlin
+separation_gate,0.5,,,tuning,invented for Viper: carried over from merlin
+track_fov_factor,1.0,,,tuning,invented for Viper: carried over from merlin
+target_categories,5,,,tuning,invented for Viper: carried over from merlin
+fuze,0,proximity,,tuning,invented for Viper: carried over from merlin
+arm_time,1,s,,tuning,invented for Viper: carried over from merlin
+arm_distance,100,m,,tuning,invented for Viper: carried over from merlin
+trigger_radius,8,m,,tuning,invented for Viper: carried over from merlin
+delay_gain,0,,,tuning,invented for Viper: carried over from merlin
+damage_radius,22,m,,tuning,invented for Viper: carried over from merlin
+damage_at_centre,1,,,tuning,invented for Viper: carried over from merlin
+falloff_shape,1,,,tuning,invented for Viper: carried over from merlin
+damage_scatter,0,,,tuning,invented for Viper: carried over from merlin
+hardness_factor_0,1,,,tuning,invented for Viper: carried over from merlin
+hardness_factor_1,0.8,,,tuning,invented for Viper: carried over from merlin
+hardness_factor_2,0.6,,,tuning,invented for Viper: carried over from merlin
+hardness_factor_3,0.4,,,tuning,invented for Viper: carried over from merlin
+category_factor_0,1,,,tuning,invented for Viper: carried over from merlin
+category_factor_1,0.5,,,tuning,invented for Viper: carried over from merlin
+category_factor_2,0.2,,,tuning,invented for Viper: carried over from merlin
+category_factor_3,1,,,tuning,invented for Viper: carried over from merlin
+launch,0,rail,,tuning,invented for Viper: carried over from merlin
+max_flight_time,120,s,,tuning,invented for Viper: the longer flight
+min_speed,200,m/s,,tuning,invented for Viper: carried over from merlin
+no_escape_g,9,g,,tuning,invented for Viper: carried over from merlin
+min_g_available,2,g,,tuning,invented for Viper: carried over from merlin
+self_destruct_after_loss,5,s,,tuning,invented for Viper: carried over from merlin
+max_off_boresight,0.3,rad,,tuning,invented for Viper: carried over from merlin
+eject_speed,0,m/s,,tuning,invented for Viper: carried over from merlin
+launch_min_nz,0.5,g,,tuning,invented for Viper: the guided missile release window
+launch_max_nz,4.0,g,,tuning,invented for Viper: the guided missile release window
+min_release_interval,0.2,s,,tuning,invented for Viper: the pause between two releases
+ripple_interval,0.25,s,,tuning,invented for Viper: the spacing of the stores of one ripple press

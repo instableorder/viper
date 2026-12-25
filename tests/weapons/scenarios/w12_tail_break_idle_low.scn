@@ -13,4 +13,4 @@ shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
 target drone at bearing 090 from shooter 1.0nm 20000ft hdg 090 450kt side red
 target script straight for 4s at idle ; straight dispense flare ; straight for 0.3s ; straight dispense flare ; straight for 0.3s ; straight dispense flare ; straight for 0.3s ; straight dispense flare ; straight for 0.3s ; straight dispense flare ; straight for 0.3s ; straight dispense flare ; on range<600m turn 7g left for 8s
 shoot test_z_kestrel_low at t=2.0 from shooter at target
-expect miss
+expect miss margin miss>50m,miss<200m

@@ -37,6 +37,9 @@ jobs:
           cf=$HOME/.local/bin/clang-format  # the image has an older one of its own
           "$cf" --version
           git ls-files '*.cpp' '*.hpp' '*.h' | xargs "$cf" --dry-run --Werror
+      - name: Weapon changes re-record goldens
+        if: github.event_name == 'pull_request'
+        run: python3 tools/ci/weapons_gate.py
       - name: DR-02 source rules
         run: python3 tools/lint/check_sim_rules.py .
       - name: Data licences
@@ -124,7 +127,8 @@ jobs:
           ccache -s
       - name: Test (incl. determinism)
         # The tests are independent (each writes its own files) and none times itself.
-        run: ctest --preset ${{ matrix.preset }} -j $(nproc)
+        # weapons_slow (the robustness sweeps) runs on demand only.
+        run: ctest --preset ${{ matrix.preset }} -j $(nproc) -LE weapons_slow
       - name: Window smoke test (lavapipe, Xvfb, validation layers)
         if: matrix.preset == 'ci-linux-clang'
         run: |
@@ -398,7 +402,7 @@ jobs:
           Write-Output "::notice title=ccache::$stats"
           exit $rc
       - name: Test (incl. determinism)
-        run: ctest --preset ci-windows-clang-cl-ninja -j 4
+        run: ctest --preset ci-windows-clang-cl-ninja -j 4 -LE weapons_slow
       - name: Upload determinism hashes
         if: always()
         uses: actions/upload-artifact@v4

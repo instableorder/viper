@@ -22,6 +22,7 @@ add_executable(viper_unit_tests
   unit/test_input.cpp
   unit/test_math.cpp
   unit/test_munition.cpp
+  unit/test_family_order.cpp
   unit/test_flyout.cpp
   unit/test_guidance.cpp
   unit/test_guidance_scenarios.cpp
@@ -203,7 +204,7 @@ endforeach()
 if(Python3_FOUND)
   # The deliberately wrong expects (verdict/ is not globbed: every scenario in
   # scenarios/ must pass). The runner must fail, naming the scenario line.
-  foreach(_viper_bad wrong_expect wrong_margin)
+  foreach(_viper_bad wrong_expect wrong_margin never_locks)
     add_test(NAME scenario_${_viper_bad}
       COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/scenario_verdict_check.py
         --run $<TARGET_FILE:viper_wpn_scenario>
@@ -236,6 +237,31 @@ if(Python3_FOUND)
   add_test(NAME scenario_summary
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ci/scenario_summary_check.py ${_viper_scenario_args})
   set_tests_properties(scenario_summary PROPERTIES TIMEOUT 3600)
+endif()
+
+# --- Weapons selection (W18 P1) ------------------------------------------------
+# `ctest -L weapons`: the unit tests, the weapons goldens, every scenario and
+# the check that tests/weapons/feel/contract.md and the scenarios agree.
+set(_viper_weapons_tests unit)
+foreach(_viper_scn IN LISTS _viper_scn_files)
+  get_filename_component(_viper_scn_name ${_viper_scn} NAME_WE)
+  list(APPEND _viper_weapons_tests scenario_${_viper_scn_name})
+endforeach()
+if(Python3_FOUND)
+  add_test(NAME feel_contract
+    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/weapons/check_contract.py)
+  list(APPEND _viper_weapons_tests feel_contract weapons_regression proximity_regression scenario_summary)
+endif()
+set_tests_properties(${_viper_weapons_tests} PROPERTIES LABELS weapons)
+# The perturbation sweeps of every contract scenario: slow, so its own label.
+if(Python3_FOUND)
+  add_test(NAME feel_robustness
+    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/weapons/robustness_check.py
+      --run $<TARGET_FILE:viper_wpn_scenario>
+      --report ${CMAKE_BINARY_DIR}/weapons/report.md)
+  cmake_host_system_information(RESULT _viper_cores QUERY NUMBER_OF_LOGICAL_CORES)
+  set_tests_properties(feel_robustness PROPERTIES
+    LABELS weapons_slow PROCESSORS ${_viper_cores} TIMEOUT 3600)
 endif()
 
 # --- Reach-envelope sweep tool (W08 P2) ---------------------------------------

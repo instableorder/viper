@@ -157,7 +157,7 @@ step_build() {
 
 step_test() {
     [ -d "$build_dir" ] || { echo "no $build_dir; run the build step first"; return 1; }
-    ctest --preset "$preset" --output-on-failure
+    ctest --preset "$preset" --output-on-failure -LE weapons_slow
 }
 
 step_lint() {

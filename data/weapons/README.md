@@ -93,7 +93,14 @@ ascending, as `data/fm` tables.
 `falloff_shape`, `damage_scatter`,
 `hardness_factor_0..3`, `category_factor_0..3`, `max_flight_time`,
 `min_speed`, `no_escape_g`, `min_g_available`, `self_destruct_after_loss`,
-`max_off_boresight`, `eject_speed`, plus the five kind selectors below.
+`max_off_boresight`, `eject_speed`, `launch_min_nz`, `launch_max_nz`,
+`min_release_interval`, `ripple_interval`, plus the five kind selectors below.
+
+The last four are the carrier's release interlocks: a release is refused
+outside the load factor window `launch_min_nz`..`launch_max_nz` (g, the
+maximum above the minimum) or sooner than `min_release_interval` (s) after
+the last one; `ripple_interval` (s) spaces the stores of one ripple press and
+must not be below `min_release_interval`.
 
 `no_escape_g` (g) is the escape target's turn g for the W07 launch-zone
 `r_no_escape` bisection: the g a designated target turns away with at launch

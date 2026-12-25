@@ -88,3 +88,7 @@ min_g_available,2,g,,tuning,invented for Viper: the reaches g_available floor - 
 self_destruct_after_loss,5,s,,tuning,invented for Viper
 max_off_boresight,0.3,rad,,tuning,invented for Viper: within the 0.4 gimbal_limit with 0.1 rad to spare - that does not cover the ~0.13 rad launch angle of attack the cone-plus-AoA constraint names - the wasp launches from a ground tube with no velocity axis at release so its cone/gimbal consistency is settled when it gets a launcher (W15)
 eject_speed,0,m/s,,tuning,invented for Viper: the ground tube adds no eject kick - the motor's 17:1 thrust-to-weight at ignition launches the round from rest
+launch_min_nz,0.7,g,,tuning,invented for Viper: the shoulder-launched round wants a steady launcher
+launch_max_nz,2.0,g,,tuning,invented for Viper: the shoulder-launched round wants a steady launcher
+min_release_interval,0.2,s,,tuning,invented for Viper: the pause between two releases
+ripple_interval,0.25,s,,tuning,invented for Viper: the spacing of the stores of one ripple press

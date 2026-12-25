@@ -95,3 +95,7 @@ min_g_available,0,g,,tuning,invented for Viper: no g floor for the test weapon; 
 self_destruct_after_loss,3,s,,tuning,invented for Viper: ballistic for 3 s after the loss then LostTarget; the ballistic sanity case pins it
 max_off_boresight,0,rad,,tuning,invented for Viper
 eject_speed,0,m/s,,tuning,invented for Viper
+launch_min_nz,0.5,g,,tuning,invented for Viper: the test weapon release window
+launch_max_nz,4.0,g,,tuning,invented for Viper: the test weapon release window
+min_release_interval,0.2,s,,tuning,invented for Viper: the pause between two releases
+ripple_interval,0.25,s,,tuning,invented for Viper: the spacing of the stores of one ripple press
