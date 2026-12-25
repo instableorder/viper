@@ -33,6 +33,7 @@ static_assert(kCopies * kOwners == kMap && kShapePerMap * kOwners == kShape);
 
 constexpr int kLane = VIPER_CLOUDS_LANE_SIZE;
 constexpr float kLaneCellM = kMapM / static_cast<float>(kLane);
+constexpr auto kLaneSide = static_cast<std::size_t>(kLane);
 constexpr int kLaneLayers = VIPER_CLOUDS_LANE_LAYERS;
 constexpr int kEighths = VIPER_CLOUDS_LANE_EIGHTHS;
 constexpr int kMapPerLane = kMap / kLane;
@@ -713,8 +714,7 @@ CloudField::Map CloudField::map(double coverage) const {
 // them than half a cell, and it may start half a cell from the first: a middle counts as cloudy
 // with cloud less than a cell away along both axes.
 std::vector<std::uint8_t> CloudField::lanes(const std::vector<float>& drawn_in) const {
-    constexpr auto kSide = static_cast<std::size_t>(kLane);
-    constexpr std::size_t kSlice = kSide * kSide;
+    constexpr std::size_t kSlice = kLaneSide * kLaneSide;
     constexpr std::size_t kTexels = static_cast<std::size_t>(kOwners) * kOwners;
     // The cells whose middle is that near to a map texel, before and after its own.
     constexpr int kNear = kMapPerLane / 2;
@@ -733,7 +733,7 @@ std::vector<std::uint8_t> CloudField::lanes(const std::vector<float>& drawn_in) 
                 }
                 for (const int y : {(j - kNear), (j + kNear)}) {
                     for (const int x : {(i - kNear), (i + kNear)}) {
-                        cloudy[static_cast<std::size_t>(wrap(y, kMap) / kMapPerLane) * kSide +
+                        cloudy[static_cast<std::size_t>(wrap(y, kMap) / kMapPerLane) * kLaneSide +
                                static_cast<std::size_t>(wrap(x, kMap) / kMapPerLane)] = 1;
                     }
                 }
@@ -758,8 +758,9 @@ std::vector<std::uint8_t> CloudField::lanes(const std::vector<float>& drawn_in) 
         for (std::size_t eighth = 0; eighth < kEighths; ++eighth) {
             const Steps& s = kSteps[eighth];
             const auto cell = [&s](int u, int v) {
-                return s.north ? static_cast<std::size_t>(u) * kSide + static_cast<std::size_t>(v)
-                               : static_cast<std::size_t>(v) * kSide + static_cast<std::size_t>(u);
+                return s.north
+                           ? static_cast<std::size_t>(u) * kLaneSide + static_cast<std::size_t>(v)
+                           : static_cast<std::size_t>(v) * kLaneSide + static_cast<std::size_t>(u);
             };
             std::fill(steps.begin(), steps.end(), kMost);
             // Against the lane, twice around: the field repeats.
