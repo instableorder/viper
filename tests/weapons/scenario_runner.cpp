@@ -183,12 +183,14 @@
 #include <viper/flight/flight.hpp>
 #include <viper/session/session.hpp>
 #include <viper/sim/geo.hpp>
+#include <viper/sim/ground.hpp>
 #include <viper/sim/sun.hpp>
 #include <viper/sim/tick.hpp>
 #include <viper/sim/units.hpp>
 #include <viper/sim/vec.hpp>
 #include <viper/sim/vehicle.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/sites/sites.hpp>
 #include <viper/targets/drone.hpp>
 #include <viper/terrain/service.hpp>
 #include <viper/terrain/theatre.hpp>
@@ -229,6 +231,7 @@ namespace flt = viper::flight;
 namespace ter = viper::terrain;
 namespace scen = viper::scenario;
 namespace tr = viper::trace;
+namespace st = viper::sites;
 
 // The runner's tick cap: an engagement ends when every munition is dead, but
 // a round that never ends (and a shot whose edge range is never reached) must
@@ -466,21 +469,49 @@ struct Directive {
     std::uint8_t value = 0;
 };
 
+// A ground site (W15): it fires itself; the runner tracks the
+// munitions it launches and evaluates the defender's fate. No
+// shooter / shoot lines in a site scenario.
+struct SiteSpec {
+    int line = 0;
+    std::string type;  // site definition name (data/sites/<name>)
+    double lat_deg = 0.0;
+    double lon_deg = 0.0;
+    double alt_m = 0.0;  // parsed, unused: spawn_site puts it on the ground
+    std::uint8_t side = 0;
+    bool silent = false;  // emission silent at spawn
+};
+
+// Script hooks on the first site (W15): kill sets Health to 0 and
+// dead, silent/normal set emission_order, deplete empties ready
+// rounds (stored rounds stay for the reload).
+struct SiteHook {
+    int line = 0;
+    double t_s = 0.0;
+    enum class Kind : std::uint8_t { Silent, Normal, Kill, Deplete };
+    Kind kind = Kind::Silent;
+};
+
 struct Scenario {
     std::filesystem::path path;
     std::uint64_t seed = 1;
     std::uint32_t seeds = 1;  // run seeds 1..seeds
     bool seeds_set = false;   // a "seeds" statement was present (it supersedes "seed")
     bool flat = true;
+    bool ridge = false;  // synthetic ridge ground (W15 descend row)
     double ground_m = 0.0;
-    std::string theatre;  // when !flat: data/terrain/<theatre>
+    std::string theatre;  // when !flat && !ridge: data/terrain/<theatre>
     std::optional<double> epoch_days;
     ShooterSpec shooter;
     bool have_shooter = false;
+    std::vector<SiteSpec> sites;
+    std::vector<SiteHook> site_hooks;
+    double duration_s = 0.0;  // site scenarios only; 0: default bound
     std::vector<TargetSpec> targets;
     std::vector<ShotSpec> shots;
     std::vector<ExpectSpec> expects;
     std::vector<Directive> directives;
+    [[nodiscard]] bool is_site_scenario() const { return !sites.empty(); }
 };
 
 // A parse failure: the message names the scenario line.
@@ -529,6 +560,7 @@ std::string_view trim(std::string_view s) {
 //   straight [for Ns | Ns] [at idle|mil|ab]
 //   turn <n>g <left|right> [until bearing <deg> | until range <dist>] [for Ns | Ns | <deg>]
 //                            [at idle|mil|ab]
+//   descend <alt> [for Ns | Ns] [at idle|mil|ab]
 //   on range<<dist> <leg>        the kOnRangeBelow trigger, then a leg
 //
 // A bare number after a turn command is the until-bearing angle in degrees —
@@ -574,13 +606,21 @@ std::optional<tg::Leg> parse_leg(std::string_view text, ScenarioError& err) {
         i += 3;
     }
     if (i >= tok.size()) {
-        err.message = "leg: expected straight or turn";
+        err.message = "leg: expected straight, turn or descend";
         return std::nullopt;
     }
     if (tok[i] == "straight") {
         leg.n = 1.0F;
         leg.bank = 0.0F;
         ++i;
+    } else if (tok[i] == "descend") {
+        double altitude = 0.0;
+        if (i + 1 >= tok.size() || !parse_length(tok[i + 1], altitude) || altitude < 0.0) {
+            err.message = "leg: descend needs an altitude";
+            return std::nullopt;
+        }
+        leg.target_altitude = static_cast<float>(altitude);
+        i += 2;
     } else if (tok[i] == "turn") {
         ++i;
         if (i >= tok.size() || !tok[i].ends_with('g')) {
@@ -603,7 +643,8 @@ std::optional<tg::Leg> parse_leg(std::string_view text, ScenarioError& err) {
         // The coordinated bank for the load factor: acos(1/n), negative left.
         leg.bank = static_cast<float>(left ? -dm::acos(1.0 / n) : dm::acos(1.0 / n));
     } else {
-        err.message = "leg: expected straight or turn, got \"" + std::string(tok[i]) + "\"";
+        err.message =
+            "leg: expected straight, turn or descend, got \"" + std::string(tok[i]) + "\"";
         return std::nullopt;
     }
     // The clauses, in any order: "for Ns" (a duration), "until bearing" /
@@ -832,11 +873,22 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                         sc.ground_m = m;
                     }
                 }
+            } else if (tok.size() == 3 && tok[1] == "ridge") {
+                double m = 0.0;
+                if (!parse_length(tok[2], m) || m < 0.0) {
+                    err.message = "bad height \"" + std::string(tok[2]) + "\"";
+                    ok = false;
+                } else {
+                    sc.flat = false;
+                    sc.ridge = true;
+                    sc.ground_m = m;
+                }
             } else if (tok.size() == 3 && tok[1] == "theatre") {
                 sc.flat = false;
                 sc.theatre = tok[2];
             } else {
-                err.message = "ground is \"flat <height>\" or \"theatre <name>\"";
+                err.message =
+                    "ground is \"flat <height>\", \"ridge <height>\" or \"theatre <name>\"";
                 ok = false;
             }
         } else if (head == "date") {
@@ -855,6 +907,74 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                 } else {
                     sc.epoch_days = days;
                 }
+            }
+        } else if (head == "duration") {
+            // Site scenarios: run this long (the quiet break can end
+            // it sooner); 0/unset means the default bound.
+            double v = 0.0;
+            ok = tok.size() == 2 && parse_seconds(tok[1], v) && v > 0.0;
+            if (!ok) {
+                err.message = "duration needs a positive time";
+            } else {
+                sc.duration_s = v;
+            }
+        } else if (head == "site_hook") {
+            // site_hook at t=<s> <silent|normal|kill|deplete>
+            SiteHook h;
+            h.line = no;
+            ok = tok.size() == 4 && tok[1] == "at" && tok[2].starts_with("t=");
+            if (!ok) {
+                err.message = "site_hook at t=<s> <silent|normal|kill|deplete>";
+            } else {
+                ok = parse_double(tok[2].substr(2), h.t_s) && h.t_s >= 0.0;
+                if (!ok) {
+                    err.message = "site_hook: bad time";
+                } else if (tok[3] == "silent") {
+                    h.kind = SiteHook::Kind::Silent;
+                } else if (tok[3] == "normal") {
+                    h.kind = SiteHook::Kind::Normal;
+                } else if (tok[3] == "kill") {
+                    h.kind = SiteHook::Kind::Kill;
+                } else if (tok[3] == "deplete") {
+                    h.kind = SiteHook::Kind::Deplete;
+                } else {
+                    err.message = "site_hook: silent, normal, kill or deplete";
+                    ok = false;
+                }
+            }
+            if (ok) {
+                sc.site_hooks.push_back(h);
+            }
+        } else if (head == "site") {
+            // site <type> at <lat> <lon> <alt> side <blue|red>
+            //     [emission <normal|silent>]
+            SiteSpec s;
+            s.line = no;
+            const bool with_emission = tok.size() == 10 && tok[8] == "emission";
+            ok = (tok.size() == 8 || with_emission) && tok[2] == "at" && tok[6] == "side";
+            if (ok) {
+                ok = parse_double(tok[3], s.lat_deg) && parse_double(tok[4], s.lon_deg) &&
+                     parse_length(tok[5], s.alt_m) && parse_side(tok[7], s.side);
+                if (ok && with_emission) {
+                    if (tok[9] == "silent") {
+                        s.silent = true;
+                    } else if (tok[9] == "normal") {
+                        s.silent = false;
+                    } else {
+                        err.message = "site emission is normal or silent";
+                        ok = false;
+                    }
+                }
+            }
+            if (!ok || s.lat_deg < -90.0 || s.lat_deg > 90.0 || s.lon_deg < -180.0 ||
+                s.lon_deg > 180.0) {
+                err.message =
+                    "site <type> at <lat> <lon> <alt> side <blue|red> "
+                    "[emission <normal|silent>]";
+                ok = false;
+            } else {
+                s.type = tok[1];
+                sc.sites.push_back(s);
             }
         } else if (head == "shooter" && tok.size() >= 2 && tok[1] == "script") {
             if (!sc.have_shooter || sc.shooter.kind != ShooterKind::Drone) {
@@ -1103,10 +1223,13 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                 }
             }
         } else if (head == "expect") {
-            if (sc.shots.empty()) {
+            if (sc.shots.empty() && !sc.is_site_scenario()) {
                 err.message = "expect before any shoot";
                 ok = false;
-            } else if (sc.expects.size() >= sc.shots.size()) {
+            } else if (sc.is_site_scenario() && !sc.expects.empty()) {
+                err.message = "a site scenario has one aggregate expect";
+                ok = false;
+            } else if (!sc.is_site_scenario() && sc.expects.size() >= sc.shots.size()) {
                 err.message = "more expects than shoots (they pair in order)";
                 ok = false;
             } else if (tok.size() < 2 || (tok[1] != "hit" && tok[1] != "miss")) {
@@ -1308,13 +1431,29 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
             return std::nullopt;
         }
     }
-    if (!sc.have_shooter) {
-        std::fprintf(stderr, "%s: no shooter line\n", path.string().c_str());
-        return std::nullopt;
-    }
-    if (sc.shots.empty()) {
-        std::fprintf(stderr, "%s: no shoot line\n", path.string().c_str());
-        return std::nullopt;
+    if (sc.is_site_scenario()) {
+        if (sc.have_shooter || !sc.shots.empty()) {
+            std::fprintf(stderr, "%s: a site scenario has no shooter or shoot lines\n",
+                         path.string().c_str());
+            return std::nullopt;
+        }
+        if (!sc.site_hooks.empty() && sc.sites.empty()) {
+            std::fprintf(stderr, "%s: site_hook without a site\n", path.string().c_str());
+            return std::nullopt;
+        }
+    } else {
+        if (!sc.have_shooter) {
+            std::fprintf(stderr, "%s: no shooter line\n", path.string().c_str());
+            return std::nullopt;
+        }
+        if (sc.shots.empty()) {
+            std::fprintf(stderr, "%s: no shoot line\n", path.string().c_str());
+            return std::nullopt;
+        }
+        if (!sc.site_hooks.empty()) {
+            std::fprintf(stderr, "%s: site_hook without a site\n", path.string().c_str());
+            return std::nullopt;
+        }
     }
     if (sc.expects.empty()) {
         std::fprintf(stderr, "%s: no expect line\n", path.string().c_str());
@@ -1434,7 +1573,9 @@ bool derivable_reason(std::string_view word) {
            word == "notch" || word == "support_lost" || word == "range" ||
            // W08 final review: the engine derives the raw end names too; an
            // expect naming one was getting a false "cannot derive" note.
-           word == "lost_target" || word == "dud" || word == "steps" || word == "unfinished";
+           word == "lost_target" || word == "dud" || word == "steps" || word == "unfinished" ||
+           // A site engagement with no round fired (W15).
+           word == "unfired";
 }
 
 // The miss reason, from state the sim already logs (the engine header's
@@ -1523,6 +1664,54 @@ std::vector<sim::EntityPose> acmi_poses(session::Session& session, sim::Vehicles
 // published entity, removals for the objects gone since the previous sample.
 // The ACMI covers this one run — the caller passes the writer for the first
 // seed only, like the trace.
+// Synthetic ridge ground (W15 descend row, matching the unit-test
+// pattern): flat at the scenario height except an east-west ridge
+// 1200 m high on north offsets [3000, 7000] m from the first site
+// (1000 m ramps). The site sits at offset 0, on flat ground.
+class RidgeGround final : public sim::Ground {
+public:
+    void place(double lat_deg, double lon_deg, double base_m) {
+        const sim::geo::Geodetic g{sim::degrees(lat_deg), sim::degrees(lon_deg),
+                                   sim::metres(base_m)};
+        site_ecef_ = sim::geo::to_ecef(g);
+        ned_ = sim::geo::ned_frame(g.latitude, g.longitude);
+        base_m_ = base_m;
+    }
+    [[nodiscard]] double height_above(const sim::Vec3& ecef, sim::Vec3& up) const override {
+        up = -ned_.down;
+        const double north = sim::dot(ecef - site_ecef_, ned_.north);
+        double elev = base_m_;
+        if (north > 2000.0 && north < 8000.0) {
+            const double rise = (north - 2000.0) / 1000.0;
+            const double fall = (8000.0 - north) / 1000.0;
+            elev += 1200.0 * std::min({1.0, rise, fall});
+        }
+        const sim::geo::Geodetic g = sim::geo::to_geodetic(ecef);
+        return g.height.si() - elev;
+    }
+    [[nodiscard]] bool line_of_sight(const sim::Vec3& a, const sim::Vec3& b) const override {
+        sim::Vec3 up;
+        if (height_above(a, up) < 0.0 || height_above(b, up) < 0.0) {
+            return false;
+        }
+        constexpr int kSamples = 32;
+        for (int i = 1; i <= kSamples; ++i) {
+            if (height_above(a + (b - a) * (static_cast<double>(i) / (kSamples + 1)), up) < 0.0) {
+                return false;
+            }
+        }
+        return true;
+    }
+    [[nodiscard]] sim::SurfaceKind surface_kind(const sim::Vec3& /*ecef*/) const override {
+        return sim::SurfaceKind::Bare;
+    }
+
+private:
+    sim::Vec3 site_ecef_{};
+    sim::geo::NedFrame ned_{};
+    double base_m_ = 0.0;
+};
+
 RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& drone_data,
                    const flt::BanditData& bandit_data, bool verbose, tr::Writer* trace,
                    flt::AcmiWriter* acmi) {
@@ -1534,7 +1723,14 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
     std::unique_ptr<ter::Theatre> theatre;
     std::unique_ptr<ter::EnvironmentService> env_service;
     const sim::Ground* ground = nullptr;
-    if (!sc.flat) {
+    RidgeGround ridge;
+    if (sc.ridge) {
+        if (sc.sites.empty()) {
+            throw SetupError{"ground ridge needs a site to place the ridge on"};
+        }
+        ridge.place(sc.sites.front().lat_deg, sc.sites.front().lon_deg, sc.ground_m);
+        ground = &ridge;
+    } else if (!sc.flat) {
         theatre = std::make_unique<ter::Theatre>();
         std::string error;
         if (!theatre->open(std::filesystem::path{VIPER_DATA_DIR} / "terrain" / sc.theatre, error)) {
@@ -1568,10 +1764,45 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         }
     }
 
+    const bool site_mode = sc.is_site_scenario();
+    // The sites (W15): spawned through the session's SitesSystem; they
+    // fire themselves, so the runner only tracks their munitions.
+    std::vector<sim::Entity> site_ents;
+    std::vector<sim::SimId> site_ids;
+    if (site_mode) {
+        if (sc.flat) {
+            session.environment.set_flat_elevation(sc.ground_m);
+        }
+        if (sc.epoch_days.has_value()) {
+            (void)wd::ensure_clock(ecs, *sc.epoch_days);
+        }
+        for (const SiteSpec& s : sc.sites) {
+            const auto type = session.sites.definitions().find(s.type);
+            if (!type.has_value()) {
+                throw SetupError{
+                    std::format("site line {}: type \"{}\" is not in data/sites", s.line, s.type)};
+            }
+            st::SiteSpawn spawn;
+            spawn.lat_deg = s.lat_deg;
+            spawn.lon_deg = s.lon_deg;
+            spawn.side = s.side;
+            spawn.site_type = *type;
+            const sim::Entity e = session.sites.spawn(world, spawn);
+            if (e.is_null()) {
+                throw SetupError{std::format("site line {}: spawn refused", s.line)};
+            }
+            if (s.silent) {
+                ecs.get<st::Site>(e).emission_order = 1;
+            }
+            site_ents.push_back(e);
+            site_ids.push_back(ecs.sim_id(e));
+        }
+    }
+
     // The shooter.
     sim::Entity shooter{};
     sim::SimId shooter_id{};
-    if (sc.shooter.kind == ShooterKind::Jet) {
+    if (!site_mode && sc.shooter.kind == ShooterKind::Jet) {
         flt::Spawn sp;
         sp.lat_deg = sc.shooter.lat_deg;
         sp.lon_deg = sc.shooter.lon_deg;
@@ -1607,7 +1838,7 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
                             "scenario says side {}",
                             jet_side == 0 ? "blue" : "red", sc.shooter.side == 0 ? "blue" : "red")};
         }
-    } else {
+    } else if (!site_mode) {
         if (sc.flat) {
             // No jet to set the flat plane through populate(): the drones'
             // ground test reads the environment directly.
@@ -1632,7 +1863,15 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
     }
 
     // The targets.
-    const sim::Vec3 shooter_ecef = ecs.get<wd::Kinematics>(shooter).ecef;
+    if (site_mode) {
+        for (const TargetSpec& t : sc.targets) {
+            if (t.by_bearing || t.is_emitter || t.is_bandit) {
+                throw SetupError{"site scenarios place drone targets by absolute coordinates"};
+            }
+        }
+    }
+    const sim::Vec3 shooter_ecef = site_mode ? ecs.get<wd::Kinematics>(site_ents.front()).ecef
+                                             : ecs.get<wd::Kinematics>(shooter).ecef;
     std::vector<sim::Entity> target_ents;
     std::vector<sim::SimId> target_ids;
     std::vector<double> target_spawn_speed;
@@ -1683,71 +1922,80 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
 
     // The weapon types, and the edge shots' r_max (the launch zone of the
     // geometry at tick 0 — the envelope, not a prediction for this target).
-    std::vector<std::uint16_t> shot_types(sc.shots.size(), 0);
-    std::vector<double> edge_ranges(sc.shots.size(), 0.0);
-    for (std::size_t i = 0; i < sc.shots.size(); ++i) {
-        const ShotSpec& s = sc.shots[i];
-        const std::optional<std::uint16_t> type = session.library.find(s.weapon);
-        if (!type.has_value()) {
-            throw SetupError{std::format("shoot line {}: weapon \"{}\" is not in the library",
-                                         s.line, s.weapon)};
-        }
-        shot_types[i] = *type;
-        if (s.by_edge) {
-            const wp::LaunchZone zone = wp::launch_zone(
-                session.library[*type], session.environment, ecs.get<wd::Kinematics>(shooter),
-                ecs.get<wd::Kinematics>(target_ents[s.target]));
-            if (!std::isfinite(zone.r_max)) {
-                throw SetupError{
-                    std::format("shoot line {}: \"at edge\" needs a finite r_max; \"{}\" has none "
-                                "(an unguided weapon has no launch zone)",
-                                s.line, s.weapon)};
-            }
-            edge_ranges[i] = s.edge_frac * zone.r_max;
-        }
-    }
-
-    // The FCR (P8): a shot whose weapon carries an active radar seeker needs
-    // the launcher's real radar to hold a lock — the midcourse fix rides the
-    // radar's designation (weapons/support.cpp) and the seeker stays dark
-    // until the support gate opens. The jet's pose comes from its
-    // world::Kinematics (the flight system publishes it every tick) and the
-    // radar reads the platform from the ECS (avionics/radar.cpp), so the jet
-    // does not have to be in the runner's vehicles roster; the targets stay
-    // roster-sourced.
-    std::vector<bool> radar_shot(sc.shots.size(), false);
-    bool any_radar_shot = false;
+    // Site scenarios have no shoot lines: the site picks its own weapon.
+    std::vector<std::uint16_t> shot_types;
+    std::vector<double> edge_ranges;
+    std::vector<bool> radar_shot;
     std::size_t radar_shot_index = 0;
-    for (std::size_t i = 0; i < sc.shots.size(); ++i) {
-        if (session.library[shot_types[i]].seeker.kind == wp::SeekerKind::RadarActive) {
-            radar_shot[i] = true;
-            if (!any_radar_shot) {
-                radar_shot_index = i;
+    if (!site_mode) {
+        shot_types.assign(sc.shots.size(), 0);
+        edge_ranges.assign(sc.shots.size(), 0.0);
+        radar_shot.assign(sc.shots.size(), false);
+        for (std::size_t i = 0; i < sc.shots.size(); ++i) {
+            const ShotSpec& s = sc.shots[i];
+            const std::optional<std::uint16_t> type = session.library.find(s.weapon);
+            if (!type.has_value()) {
+                throw SetupError{std::format("shoot line {}: weapon \"{}\" is not in the library",
+                                             s.line, s.weapon)};
             }
-            any_radar_shot = true;
+            shot_types[i] = *type;
+            if (s.by_edge) {
+                const wp::LaunchZone zone = wp::launch_zone(
+                    session.library[*type], session.environment, ecs.get<wd::Kinematics>(shooter),
+                    ecs.get<wd::Kinematics>(target_ents[s.target]));
+                if (!std::isfinite(zone.r_max)) {
+                    throw SetupError{std::format(
+                        "shoot line {}: \"at edge\" needs a finite r_max; \"{}\" has none "
+                        "(an unguided weapon has no launch zone)",
+                        s.line, s.weapon)};
+                }
+                edge_ranges[i] = s.edge_frac * zone.r_max;
+            }
         }
-    }
-    // Only a jet carries the FCR (a drone shooter has no radar to drive).
-    const bool need_radar = any_radar_shot && sc.shooter.kind == ShooterKind::Jet;
-    // A scripted designation writes the shooter's Emitter/Designation
-    // directly; the real radar's write_lock writes the same components and
-    // would overwrite a scripted illuminate. Reject the combination rather
-    // than silently losing the script.
-    if (need_radar && std::any_of(sc.directives.begin(), sc.directives.end(),
-                                  [](const Directive& d) { return d.is_designate; })) {
-        throw SetupError{
-            "designate directives conflict with a jet radar shot: the real "
-            "radar overwrites the scripted designation"};
-    }
 
-    // The jet's radar, when a shot needs it: created after the world and the
-    // vehicles roster (it reads the targets from the roster) and declared
-    // here so it outlives the run loop; the destruction order then tears it
-    // down before the world — safe, its scan lambda only runs inside
-    // world.step() in the loop below. Power on: Search, the scan starts.
+    }  // !site_mode weapon types
+    bool need_radar = false;
+    if (!site_mode) {
+        // The FCR (P8): a shot whose weapon carries an active radar seeker needs
+        // the launcher's real radar to hold a lock — the midcourse fix rides the
+        // radar's designation (weapons/support.cpp) and the seeker stays dark
+        // until the support gate opens. The jet's pose comes from its
+        // world::Kinematics (the flight system publishes it every tick) and the
+        // radar reads the platform from the ECS (avionics/radar.cpp), so the jet
+        // does not have to be in the runner's vehicles roster; the targets stay
+        // roster-sourced.
+        bool any_radar_shot = false;
+        for (std::size_t i = 0; i < sc.shots.size(); ++i) {
+            if (session.library[shot_types[i]].seeker.kind == wp::SeekerKind::RadarActive) {
+                radar_shot[i] = true;
+                if (!any_radar_shot) {
+                    radar_shot_index = i;
+                }
+                any_radar_shot = true;
+            }
+        }
+        // Only a jet carries the FCR (a drone shooter has no radar to drive).
+        need_radar = any_radar_shot && sc.shooter.kind == ShooterKind::Jet;
+        // A scripted designation writes the shooter's Emitter/Designation
+        // directly; the real radar's write_lock writes the same components and
+        // would overwrite a scripted illuminate. Reject the combination rather
+        // than silently losing the script.
+        if (need_radar && std::any_of(sc.directives.begin(), sc.directives.end(),
+                                      [](const Directive& d) { return d.is_designate; })) {
+            throw SetupError{
+                "designate directives conflict with a jet radar shot: the real "
+                "radar overwrites the scripted designation"};
+        }
+
+        // The jet's radar, when a shot needs it: created after the world and the
+        // vehicles roster (it reads the targets from the roster) and declared
+        // here so it outlives the run loop; the destruction order then tears it
+        // down before the world — safe, its scan lambda only runs inside
+        // world.step() in the loop below. Power on: Search, the scan starts.
+    }  // !site_mode FCR
     std::unique_ptr<av::Radar> radar;
     sim::Entity radar_e{};
-    if (need_radar) {
+    if (!site_mode && need_radar) {
         radar = std::make_unique<av::Radar>(world, vehicles);
         radar_e = radar->install(world, shooter_id);
         if (!world.submit({world.tick(), av::command::kRadar, av::radar_setting::kPower, 1.0})) {
@@ -1862,12 +2110,45 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         }
     };
 
+    // Site hooks (W15): applied before the step that processes their
+    // tick, on the first site.
+    std::vector<sim::Tick> site_hook_ticks(sc.site_hooks.size(), 0);
+    for (std::size_t i = 0; i < sc.site_hooks.size(); ++i) {
+        site_hook_ticks[i] = static_cast<sim::Tick>(
+            std::llround(sc.site_hooks[i].t_s * static_cast<double>(sim::kBaseRateHz)));
+    }
+    std::vector<bool> site_hook_applied(sc.site_hooks.size(), false);
+    std::set<std::uint64_t> seen_site_muns;  // SimIds already tracked
+    sim::Tick site_quiet_since = 0;          // last tick a site munition was live
+    const sim::Tick site_end_tick =
+        site_mode
+            ? static_cast<sim::Tick>(std::llround((sc.duration_s > 0.0 ? sc.duration_s : 120.0) *
+                                                  static_cast<double>(sim::kBaseRateHz)))
+            : kTickCap;
+
     bool cap_reached = true;
     std::set<std::uint64_t> acmi_seen;  // the ACMI objects of the last sample
     sim::Tick acmi_last_tick = 0;       // the last tick the loop processed
-    while (world.tick() < kTickCap) {
+    while (world.tick() < (site_mode ? site_end_tick : kTickCap)) {
         const sim::Tick tick = world.tick();
         acmi_last_tick = tick;
+        // Site hooks due this tick.
+        for (std::size_t i = 0; i < sc.site_hooks.size(); ++i) {
+            if (!site_hook_applied[i] && tick >= site_hook_ticks[i]) {
+                site_hook_applied[i] = true;
+                const SiteHook& h = sc.site_hooks[i];
+                st::Site& s = ecs.get<st::Site>(site_ents.front());
+                switch (h.kind) {
+                    case SiteHook::Kind::Silent: s.emission_order = 1; break;
+                    case SiteHook::Kind::Normal: s.emission_order = 0; break;
+                    case SiteHook::Kind::Kill:
+                        ecs.get<wd::Health>(site_ents.front()).value = 0.0;
+                        ecs.get<wd::Health>(site_ents.front()).dead = 1;
+                        break;
+                    case SiteHook::Kind::Deplete: s.rounds_ready = 0; break;
+                }
+            }
+        }
         // The FCR's TMS up (P8): while the radar is searching, point it at
         // the target the radar shot rides — the cursor is the target's range
         // and its bearing from the jet's nose, positive right (the convention
@@ -1931,6 +2212,45 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
             }
         }
         world.step();
+        if (site_mode) {
+            // Discover munitions the site just launched and start
+            // tracking them (target from the seeker's intended, else
+            // the first target).
+            std::vector<sim::Entity> fresh;
+            ecs.each<wp::MunitionBody>([&](sim::Entity e, const wp::MunitionBody& b) {
+                if (std::find(site_ids.begin(), site_ids.end(), b.launcher) != site_ids.end() &&
+                    !seen_site_muns.contains(ecs.sim_id(e).value)) {
+                    seen_site_muns.insert(ecs.sim_id(e).value);
+                    fresh.push_back(e);
+                }
+            });
+            for (const sim::Entity e : fresh) {
+                Track t;
+                t.shot = 0;
+                t.mun = e;
+                t.mun_id = ecs.sim_id(e);
+                t.target = 0;
+                if (ecs.has<wp::MunitionSeeker>(e)) {
+                    const sim::SimId intended = ecs.get<wp::MunitionSeeker>(e).intended;
+                    for (std::size_t k = 0; k < target_ids.size(); ++k) {
+                        if (target_ids[k] == intended) {
+                            t.target = k;
+                        }
+                    }
+                }
+                t.target_id = target_ids[t.target];
+                const wd::Kinematics& tk = ecs.get<wd::Kinematics>(target_ents[t.target]);
+                t.have_prev = true;
+                t.mun_prev = ecs.get<wp::MunitionBody>(e).s.ecef;
+                t.tgt_prev = tk.ecef;
+                t.launch_range = sim::norm(tk.ecef - t.mun_prev);
+                t.min_ca = t.launch_range;
+                t.has_guidance = ecs.has<wp::MunitionGuidance>(e);
+                t.has_seeker = ecs.has<wp::MunitionSeeker>(e);
+                tracks.push_back(t);
+                site_quiet_since = tick;
+            }
+        }
         session.drain_events(world, events);
         if (verbose) {
             for (const sim::PresentationEvent& e : events) {
@@ -1994,7 +2314,8 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
             }
             const sim::Vec3 mpos = b.s.ecef;
             const wd::Kinematics& tk = ecs.get<wd::Kinematics>(target_ents[t.target]);
-            const wd::Kinematics& sk = ecs.get<wd::Kinematics>(shooter);
+            const wd::Kinematics& sk =
+                ecs.get<wd::Kinematics>(site_mode ? site_ents.front() : shooter);
             const sim::Vec3 line = tk.ecef - sk.ecef;
             const double denom = sim::norm(line) * sim::norm(sk.velocity);
             if (denom > 0.0) {
@@ -2115,17 +2436,98 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         for (std::size_t i = 0; i < sc.shots.size(); ++i) {
             pending = pending || !fired[i];
         }
-        if (!pending && all_done) {
+        // Site scenarios have no shoot lines, so `pending` is always
+        // false: the quiet-period rule below is the only early end.
+        if (!site_mode && !pending && all_done) {
+            cap_reached = false;
+            break;
+        }
+        if (site_mode && !tracks.empty() && all_done &&
+            tick - site_quiet_since >= static_cast<sim::Tick>(10.0 * sim::kBaseRateHz)) {
+            // Every site round is done and none has appeared for 10 s:
+            // the site has spent its shots at this track (or its track
+            // dropped) and the engagement is over.
+            cap_reached = false;
+            break;
+        }
+        if (site_mode && tracks.empty() && tick >= site_end_tick) {
             cap_reached = false;
             break;
         }
     }
 
+    if (site_mode && world.tick() >= site_end_tick) {
+        cap_reached = false;  // ran to the scenario's duration, not the tick cap
+    }
     // The per-shot results.
     out.cap_reached = cap_reached;
     out.hash = world.state_hash();
-    out.shots.resize(sc.shots.size());
     const wp::DamageLog* dmg = wp::damage_log(world);
+    if (site_mode) {
+        // One aggregate result for the engagement: a hit if any site
+        // round killed its target; the reason (for a miss) from the
+        // first finished round, so a single-round miss reports its
+        // own reason. No round at all is a miss with reason unfired.
+        out.shots.resize(1);
+        ShotResult& r = out.shots[0];
+        const Track* first_done = nullptr;
+        for (const Track& c : tracks) {
+            if (c.done && first_done == nullptr) {
+                first_done = &c;
+            }
+            if (!c.done) {
+                continue;
+            }
+            bool damaged = false;
+            if (dmg != nullptr) {
+                for (std::size_t k = 0; k < dmg->size(); ++k) {
+                    const wp::DamageRecord rec = dmg->at(k);
+                    if (rec.event.target == c.target_id && rec.event.munition == c.mun_id) {
+                        damaged = true;
+                    }
+                }
+            }
+            if (damaged && ecs.get<wd::Health>(target_ents[c.target]).dead != 0) {
+                r.outcome_hit = true;
+                r.fired = true;
+                r.miss_distance_m = c.min_ca;
+                r.lock_time_s =
+                    static_cast<double>(c.lock_ticks) / static_cast<double>(sim::kBaseRateHz);
+                r.target_speed_loss_ms = target_spawn_speed[c.target] - sim::norm(c.tgt_vel_end);
+            }
+        }
+        if (r.outcome_hit) {
+            r.done = true;
+            r.outcome = "hit";
+            r.reason = "none";
+        } else if (first_done != nullptr) {
+            r.done = true;
+            r.fired = true;
+            r.miss_distance_m = first_done->min_ca;
+            r.lock_time_s =
+                static_cast<double>(first_done->lock_ticks) / static_cast<double>(sim::kBaseRateHz);
+            r.target_speed_loss_ms =
+                target_spawn_speed[first_done->target] - sim::norm(first_done->tgt_vel_end);
+            r.support_silence_s = first_done->max_support_silence_s;
+            ShotResult probe;
+            probe.outcome_hit = false;
+            r.reason = derive_reason(probe, *first_done);
+            r.outcome = "miss";
+        } else if (tracks.empty()) {
+            r.outcome = "miss";
+            r.reason = "unfired";
+            r.miss_distance_m = -1.0;
+            r.done = true;
+        } else {
+            // A round was launched but is still flying: fired, not done.
+            r.fired = true;
+            r.outcome = "unfinished";
+            r.reason = "unfinished";
+            r.miss_distance_m = -1.0;
+        }
+        return out;
+    }
+    out.shots.resize(sc.shots.size());
     for (std::size_t i = 0; i < sc.shots.size(); ++i) {
         ShotResult& r = out.shots[i];
         const Track* t = nullptr;
@@ -2261,12 +2663,30 @@ Verdict evaluate(const Scenario& sc, const std::vector<ShotResult>& results) {
                                 line, word, r.reason));
             }
         }
-        if (!r.fired || !r.done) {
+        if ((!r.fired || !r.done) && !(sc.is_site_scenario() && r.done)) {
             v.failures.push_back(
                 std::format("{}: shot {} was {} — no verdict possible (a shot that does not fly "
                             "is a scenario error)",
                             line, i + 1, r.outcome));
             v.ok = false;
+            continue;
+        }
+        // A site engagement with no round fired is a miss (the site
+        // stayed silent, had no rounds or never saw the target); a
+        // reason check on it has nothing to derive from beyond "unfired".
+        if (sc.is_site_scenario() && !r.fired) {
+            if (r.outcome_hit != e.outcome_hit) {
+                v.failures.push_back(std::format("{}: expected {}, shot {} was {} (no round fired)",
+                                                 line, e.outcome_hit ? "hit" : "miss", i + 1,
+                                                 r.outcome));
+                v.ok = false;
+            }
+            // "unfired" is the one reason a no-shot run can carry.
+            if (!e.reasons.empty() && !(e.reasons.size() == 1 && e.reasons[0] == "unfired")) {
+                v.failures.push_back(std::format("{}: expected reason {}, shot {} was \"unfired\"",
+                                                 line, join(e.reasons, "|"), i + 1));
+                v.ok = false;
+            }
             continue;
         }
         if (r.outcome_hit != e.outcome_hit) {
@@ -2316,10 +2736,10 @@ Verdict evaluate(const Scenario& sc, const std::vector<ShotResult>& results) {
 // it, are evaluated per seed. A disagreement message reports the spread. The
 // messages name the seeds as they ran (seeds_to_run's list, not 1..N
 // positions), each result with its own seed.
-void check_seed_agreement(const Scenario& sc, const std::vector<std::uint64_t>& seeds,
+void check_seed_agreement(const Scenario& /*sc*/, const std::vector<std::uint64_t>& seeds,
                           std::vector<RunResult>& runs, std::vector<Verdict>& verdicts) {
     for (std::size_t s = 1; s < runs.size(); ++s) {
-        for (std::size_t i = 0; i < sc.shots.size(); ++i) {
+        for (std::size_t i = 0; i < runs[0].shots.size(); ++i) {
             const ShotResult& a = runs[0].shots[i];
             const ShotResult& b = runs[s].shots[i];
             if (a.outcome != b.outcome || a.reason != b.reason) {
@@ -2423,7 +2843,14 @@ Verdict run_scenario(const Scenario& sc, const tg::DroneData& drone_data,
                 std::printf("--- seed %llu ---\n", static_cast<unsigned long long>(seeds[seed]));
             }
             for (std::size_t i = 0; i < runs[seed].shots.size(); ++i) {
-                print_shot(runs[seed].shots[i], sc.shots[i], i);
+                if (sc.is_site_scenario()) {
+                    const ShotResult& r = runs[seed].shots[i];
+                    std::printf(
+                        "site engagement: %s (reason %s, miss_distance %.3f m, lock_time %.3f s)\n",
+                        r.outcome.c_str(), r.reason.c_str(), r.miss_distance_m, r.lock_time_s);
+                } else {
+                    print_shot(runs[seed].shots[i], sc.shots[i], i);
+                }
             }
             if (runs[seed].cap_reached) {
                 std::printf("note: the tick cap (%.0f s) was reached with flights open\n",

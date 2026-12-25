@@ -1,0 +1,10 @@
+# W15: control for w15_mamba_descend.scn: the same dive with no ridge
+# to hide behind: hit.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+site mamba_battery at 36.6 -115.5 600 side blue
+target drone at 36.70 -115.5 4000 hdg 180 180 side red health 0.5
+target script straight ; on range<8000m descend 2200 for 60s ; straight
+duration 90s
+expect hit

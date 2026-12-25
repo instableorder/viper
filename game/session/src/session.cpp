@@ -7,6 +7,7 @@
 #include <charconv>
 #include <exception>
 #include <format>
+#include <optional>
 #include <string_view>
 
 namespace viper::session {
@@ -39,7 +40,13 @@ Session::Session(sim::World& world, const std::filesystem::path& data, const sim
       decoys(world, environment, data / "world"),
       seekers(world, environment, library),
       sites(world, environment, data / "sites", library),
-      support(world, environment, library),
+      support(world, environment, library, weapons::kJetLauncherRadar,
+              [this](const sim::Ecs& ecs, sim::Entity e) -> std::optional<sensors::RadarParams> {
+                  if (!ecs.has<sites::Site>(e)) {
+                      return std::nullopt;
+                  }
+                  return sites.definitions()[ecs.get<sites::Site>(e).site_type].track;
+              }),
       guidance(world, environment, library),
       munitions(world, environment, library),
       fuze(world, environment, library, munitions) {

@@ -1,0 +1,8 @@
+# W15: WASP team vs low slow drone receding (north, away from the site): hit.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+site wasp_team at 36.6 -115.5 600 side blue
+target drone at 36.61 -115.5 1000 hdg 0 60 side red health 0.5
+duration 40s
+expect hit

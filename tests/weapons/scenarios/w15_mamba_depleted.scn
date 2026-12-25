@@ -1,0 +1,9 @@
+# W15: site out of ready rounds: no shot until reload time has passed.
+seed 1
+ground flat 600
+date 2026-10-15T18:30Z
+site mamba_battery at 36.6 -115.5 600 side blue
+target drone at 36.605 -115.5 1000 hdg 180 180 side red health 0.5
+site_hook at t=0 deplete
+duration 5s
+expect miss reason unfired

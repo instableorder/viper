@@ -33,6 +33,11 @@
 // trim throttle at spawn — instead of a fixed one. Existing legs never carry
 // a negative throttle, so this is additive.
 //
+// A leg with a target_altitude flies there: wings level, its flight path
+// pitched by at most a fixed dive angle, levelling off at the altitude. It
+// overrides n and bank. The leg after it keeps whatever path angle is left,
+// so give it time enough to level off.
+//
 // OnLaunchDetected and OnSeekerActive read the threat feed (W17); until that
 // exists they never fire. OnRangeBelow uses the nearest munition (Signature
 // category Munition) whose side differs from the drone's.
@@ -102,6 +107,8 @@ struct Leg {
     // The throttle sentinel: fly at the hold throttle instead of `throttle`.
     // Negative values never occur in a fixed throttle, so the check is exact.
     static constexpr float kThrottleHold = -1.0F;
+    // The target_altitude sentinel: the leg flies n and bank.
+    static constexpr float kNoTargetAltitude = -1.0e9F;
 
     std::uint32_t until_tick = 0;  // leg ends at this tick (from spawn, or from the trigger)
     float n = 1.0F;                // load factor, g
@@ -109,9 +116,10 @@ struct Leg {
     float throttle = 1.0F;         // 0 idle, 1 military, 2 afterburner, or kThrottleHold
     std::uint8_t trigger = trigger::kNone;
     float trigger_value = 0.0F;
-    std::uint8_t dispense = dispense::kNone;  // cleared once acted on
-    std::uint8_t until_kind = until::kNone;   // 0: end at until_tick (W08)
-    float until_value = 0.0F;                 // deg (kThreatBearing) or m (kThreatRange) (W08)
+    std::uint8_t dispense = dispense::kNone;    // cleared once acted on
+    std::uint8_t until_kind = until::kNone;     // 0: end at until_tick (W08)
+    float until_value = 0.0F;                   // deg (kThreatBearing) or m (kThreatRange) (W08)
+    float target_altitude = kNoTargetAltitude;  // m above the ellipsoid (W15)
 };
 
 // The tunable numbers (data/world/drone*.csv), SI units.
@@ -159,7 +167,8 @@ struct Drone {
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
     // 2 (W08): until_kind/until_value joined the leg. Deliberate break: the
     // header comment above explains why no shipped snapshot can hold a drone.
-    static constexpr std::uint32_t kVersion = 2;
+    // 3 (W15): target_altitude joined the leg, the same kind of break.
+    static constexpr std::uint32_t kVersion = 3;
 
     std::array<Leg, kMaxLegs> legs{};
     std::uint8_t leg = 0;
@@ -190,6 +199,7 @@ struct Drone {
             v("dispense", l.dispense);
             v("until_kind", l.until_kind);
             v("until_value", l.until_value);
+            v("target_altitude", l.target_altitude);
         }
         v("leg", s.leg);
         v("leg_count", s.leg_count);

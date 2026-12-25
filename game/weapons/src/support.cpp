@@ -74,8 +74,9 @@ std::optional<Fix> support_fix(const world::Environment& env, const sensors::Rad
 
 LauncherSupportSystem::LauncherSupportSystem(sim::World& world, const world::Environment& env,
                                              const WeaponLibrary& library,
-                                             const sensors::RadarParams& radar)
-    : env_(env), library_(library), radar_(radar) {
+                                             const sensors::RadarParams& radar,
+                                             SiteRadarLookup site_radar)
+    : env_(env), library_(library), radar_(radar), site_radar_(std::move(site_radar)) {
     register_components(world.ecs());
     world.add_system(sim::RateGroup::Systems, "weapons.support", [this](sim::World& w) {
         VIPER_PROFILE_ZONE("weapons.support");
@@ -100,7 +101,15 @@ void LauncherSupportSystem::step(sim::World& world) {
             if (has_aim && since < ticks_for(interval)) {
                 return;
             }
-            const std::optional<Fix> fix = support_fix(env_, radar_, ecs, b.launcher, sk.intended);
+            std::optional<sensors::RadarParams> site_radar;
+            if (site_radar_) {
+                const sim::Entity launcher = ecs.find(b.launcher);
+                if (!launcher.is_null()) {
+                    site_radar = site_radar_(ecs, launcher);
+                }
+            }
+            const sensors::RadarParams& radar = site_radar.value_or(radar_);
+            const std::optional<Fix> fix = support_fix(env_, radar, ecs, b.launcher, sk.intended);
             if (!fix) {
                 return;
             }

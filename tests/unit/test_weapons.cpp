@@ -836,7 +836,7 @@ VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash 
 // snapshot refusal.
 VIPER_TEST("weapons: the shipped library fingerprint is the pinned cross-platform value") {
     const wp::WeaponLibrary lib(data_weapons());
-    CHECK(lib.fingerprint() == 0xc51dfe54f0bea88eULL);
+    CHECK(lib.fingerprint() == 0x0ecfa07df5804d3dULL);
 }
 
 VIPER_TEST("weapons: changing any single value changes the fingerprint") {

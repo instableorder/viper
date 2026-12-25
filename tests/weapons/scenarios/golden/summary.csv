@@ -73,3 +73,15 @@ w13_past_gimbal_straight.scn,1,1,hit,none,8.348,30.025,0.161,pass
 w13_past_gimbal_turn.scn,1,1,miss,range,10881.225,0.000,27.101,pass
 w13_semi_active_off.scn,1,1,miss,support_lost,2241.609,8.690,0.038,pass
 w13_short_shot.scn,1,1,hit,none,9.784,8.637,0.029,pass
+w15_mamba_beam_chaff.scn,1,1,miss,fov,15.833,13.730,64.820,pass
+w15_mamba_beam_control.scn,1,1,hit,none,9.062,10.252,0.027,pass
+w15_mamba_depleted.scn,1,1,miss,unfired,-1.000,0.000,0.000,pass
+w15_mamba_depleted_control.scn,1,1,hit,none,9.386,4.700,0.027,pass
+w15_mamba_descend.scn,1,1,miss,support_lost,66.815,9.820,-58.305,pass
+w15_mamba_descend_control.scn,1,1,hit,none,8.888,13.510,-52.071,pass
+w15_mamba_reload.scn,1,1,hit,none,9.160,5.800,0.046,pass
+w15_mamba_silent.scn,1,1,miss,unfired,-1.000,0.000,0.000,pass
+w15_mamba_straight.scn,1,1,hit,none,8.354,12.387,0.137,pass
+w15_mamba_track_killed.scn,1,1,miss,support_lost,4145.937,0.490,0.091,pass
+w15_wasp_flares.scn,1,1,miss,decoy,25.666,2.360,-13.161,pass
+w15_wasp_low_slow.scn,1,1,hit,none,8.534,5.647,-13.584,pass

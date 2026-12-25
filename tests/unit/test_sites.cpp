@@ -237,6 +237,23 @@ VIPER_TEST("sites: engage fires one round per interval with muzzle velocity, the
     CHECK(w.site_state().rounds_ready == 4 && w.site_state().rounds_stored == 0);
 }
 
+VIPER_TEST("sites: designation illuminates while a round is in flight, then reverts") {
+    SitesWorld w(library());
+    (void)w.add_target(w.site.ned.north * 5000.0 + w.site.ned.down * -3000.0, {});
+    w.run(4.0);
+    CHECK(w.munition_count() >= 1);
+    w.run(0.5);  // a Systems tick after the launch
+    CHECK(w.site_of<wd::Designation>().kind == wd::designation::kIlluminate);
+    std::vector<sim::Entity> flying;
+    w.world->ecs().each<wp::MunitionBody>(
+        [&](sim::Entity e, const wp::MunitionBody&) { flying.push_back(e); });
+    for (const sim::Entity e : flying) {
+        w.world->ecs().destroy(e);
+    }
+    w.run(0.5);
+    CHECK(w.site_of<wd::Designation>().kind == wd::designation::kTrack);
+}
+
 VIPER_TEST("sites: no shot with rounds_ready == 0 and no store") {
     SitesWorld w(library());
     (void)w.add_target(w.site.ned.north * 8000.0 + w.site.ned.down * -3000.0, {});
@@ -673,9 +690,8 @@ VIPER_TEST("sites: a NaN r_max for an out-of-reach target gets no shot") {
     // r_max is NaN, yet the round cannot reach it at this range.
     // The gate must verify reachability instead of treating NaN
     // as unlimited range.
-    const sim::Entity target =
-        w.add_target(w.site.ned.east * 12000.0 + w.site.ned.down * -3000.0,
-                      w.site.ned.north * 700.0);
+    const sim::Entity target = w.add_target(w.site.ned.east * 12000.0 + w.site.ned.down * -3000.0,
+                                            w.site.ned.north * 700.0);
     w.run(3.0);
     CHECK(w.site_state().track.valid());
     CHECK(w.site_state().state == st::state::kTracking);
@@ -685,7 +701,8 @@ VIPER_TEST("sites: a NaN r_max for an out-of-reach target gets no shot") {
     wd::Kinematics shooter = w.site_of<wd::Kinematics>();
     const wd::Kinematics tk = w.world->ecs().get<wd::Kinematics>(target);
     shooter.velocity = sim::normalized(tk.ecef - shooter.ecef) * def.muzzle_speed;
-    const wp::LaunchZone zone = wp::launch_zone(w.lib[type_index(w.lib, "mamba")], w.env, shooter, tk);
+    const wp::LaunchZone zone =
+        wp::launch_zone(w.lib[type_index(w.lib, "mamba")], w.env, shooter, tk);
     CHECK(!std::isfinite(zone.r_max));
     w.run(6.0);
     CHECK(w.munition_count() == 0);

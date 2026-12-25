@@ -41,6 +41,7 @@
 #include "test_harness.hpp"
 
 #include <viper/flight/acmi.hpp>
+#include <viper/sites/sites.hpp>
 #include <viper/session/session.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/ids.hpp>
@@ -67,6 +68,7 @@ using namespace viper;
 namespace wp = viper::weapons;
 namespace wd = viper::world;
 namespace tg = viper::targets;
+namespace st = viper::sites;
 namespace fl = viper::flight;
 namespace fs = std::filesystem;
 
@@ -429,4 +431,41 @@ VIPER_TEST("acmi: a pose whose entity the ECS cannot find is written neutral") {
 
     std::error_code ec;
     fs::remove_all(path.parent_path(), ec);
+}
+VIPER_TEST("acmi: a ground site is written with state and emission properties") {
+    const fs::path path = scratch_acmi("site");
+    sim::World world(1);
+    sim::Ecs& ecs = world.ecs();
+    sim::register_engine_components(ecs);
+    wd::register_components(ecs);
+    ecs.register_component<st::Site>();
+    wd::Environment env;
+    const sim::Entity e = ecs.create<wd::Kinematics, wd::Signature, wd::Emitter, st::Site>();
+    wd::Kinematics& kin = ecs.get<wd::Kinematics>(e);
+    kin.ecef = sim::Vec3{1.0, 0.0, 0.0};
+    kin.attitude = sim::Quat{1, 0, 0, 0};
+    wd::Signature& sig = ecs.get<wd::Signature>(e);
+    sig.category = wd::category::kGround;
+    sig.side = 1;  // red
+    wd::Emitter& em = ecs.get<wd::Emitter>(e);
+    em.kind = wd::emitter::kTrackRadar;
+    em.on = 1;
+    st::Site& site = ecs.get<st::Site>(e);
+    site.state = st::state::kTracking;
+    const std::vector<sim::EntityPose> poses{
+        {ecs.sim_id(e).value, wd::kind::kSite, kin.ecef, sim::Vec3{}, kin.attitude}};
+    {
+        fl::AcmiWriter w{path, "site", "2026-10-15T18:30:00Z"};
+        CHECK(w.ok());
+        w.sample(1.0);
+        fl::acmi_entities(w, world, env, poses, 0.0);
+    }
+    const std::string contents = read_file(path);
+    const std::string line = object_line(contents, fl::AcmiWriter::object_id(ecs.sim_id(e).value));
+    CHECK(!line.empty());
+    CHECK(line.find(",Type=Ground+SAM+Site,Name=GroundSite,Coalition=Enemies,Color=Red") !=
+          std::string::npos);
+    CHECK(line.find("SiteState=2") != std::string::npos);
+    CHECK(line.find("Emitting=1") != std::string::npos);
+    CHECK(line.find("EmitterKind=2") != std::string::npos);
 }

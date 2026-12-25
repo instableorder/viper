@@ -88,6 +88,18 @@ double clamp(double x, double lo, double hi) {
 // reachable from below, and a tick-exact comparison would never fire there.
 constexpr double kUntilBearingTolDeg = 1.0;
 
+// How a leg with a target_altitude flies there.
+constexpr double kDiveAngle = 45.0 * kDeg;  // the steepest path
+constexpr double kCaptureHeight = 500.0;    // m: inside this the path flattens
+constexpr double kPathTau = 1.0;            // s, path angle response
+
+// The load factor that steers the path angle toward the target altitude.
+double altitude_load_factor(const sim::Vec3& v, const Local& l, double speed, double target) {
+    const double path = dm::asin(clamp(sim::dot(v, l.up), -1.0, 1.0));
+    const double wanted = kDiveAngle * clamp((target - l.height) / kCaptureHeight, -1.0, 1.0);
+    return dm::cos(path) + speed * (wanted - path) / (kPathTau * kG0);
+}
+
 }  // namespace
 
 // --- data ---------------------------------------------------------------------
@@ -427,8 +439,13 @@ void DroneType::step(sim::World& world) {
                         // runs to the end of the scenario.
                     }
                     if (!ended) {
-                        n_cmd = static_cast<double>(leg.n);
-                        bank = static_cast<double>(leg.bank);
+                        if (leg.target_altitude == Leg::kNoTargetAltitude) {
+                            n_cmd = static_cast<double>(leg.n);
+                            bank = static_cast<double>(leg.bank);
+                        } else {
+                            n_cmd = altitude_load_factor(v, l, speed,
+                                                         static_cast<double>(leg.target_altitude));
+                        }
                         throttle = leg_throttle;
                         if (fixed_throttle) {
                             drone.hold_throttle = leg.throttle;  // what a hold flies at

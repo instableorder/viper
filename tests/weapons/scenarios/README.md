@@ -108,6 +108,10 @@ wide, so it cannot turn a drone back towards the threat:
 
     straight                  fly the leg's heading
     turn <n>g left|right      a coordinated bank of n g
+    descend <alt>             wings level, dive (at most 45 degrees) to <alt>
+                              above the ellipsoid and level off there; a
+                              higher <alt> climbs. Needs a `for` long enough
+                              to level off
     for <Ns>                  ... for that long (else until its end condition)
     until bearing <deg>       ... until the threat bears that wide (a munition
     until range <dist>        ... is within that range of the drone)
@@ -130,6 +134,29 @@ scenario puts the target at idle or in afterburner (W12).
 opposite clauses — a trigger and an end condition — not the same thing.
 These are the runtime leg-end conditions the W08 drone extension added
 (`Drone::kVersion` 2); the physics is unchanged.
+
+## Site scenarios (W15)
+
+`ground ridge <height>` (site scenarios) is flat at `<height>` except an
+east-west ridge 1200 m higher, north of the first site: ramps from 2 to
+3 km and from 7 to 8 km.
+
+A site fires itself: no `shooter` or `shoot` lines. Declare the site
+and the drone targets by absolute coordinates, then one aggregate
+`expect` for the engagement (a hit if any site round kills a target;
+the reason of a miss from the first finished round):
+
+    site <type> at <lat> <lon> <alt> side <blue|red> [emission <normal|silent>]
+    duration <s>            run this long (default 120 s); the run also
+                            ends 10 s after every site round is done
+    site_hook at t=<s> <silent|normal|kill|deplete>
+                            first site: order silent/normal, kill
+                            (Health to 0 and dead), or deplete ready
+                            rounds (stored rounds stay for the reload)
+
+A site engagement with no round fired is a miss with reason
+`unfired` (silent, depleted or never engaged). `duration` and
+`site_hook` apply to site scenarios only.
 
 ## The verdict
 

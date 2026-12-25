@@ -620,7 +620,11 @@ void SitesSystem::step_track(sim::World& world) {
                 }
                 if (!is_visual(def)) {
                     des.target = site.track;
-                    des.kind = world::designation::kTrack;
+                    // Illuminate while a semi-active round launched by
+                    // this site is in flight; Track otherwise.
+                    des.kind = any_munition_in_flight(ecs, site_id)
+                                   ? world::designation::kIlluminate
+                                   : world::designation::kTrack;
                     des.point_ecef = tk.ecef;
                     track_actions.push_back(
                         {site_id, site.track, false, tk.ecef, tk.velocity, now});
@@ -659,7 +663,10 @@ void SitesSystem::step_track(sim::World& world) {
         if (!is_visual(def)) {
             des.target = site.track;
             des.point_ecef = tk.ecef;
-            des.kind = world::designation::kTrack;
+            // Illuminate while a semi-active round launched by this
+            // site is in flight; revert to Track when none is live.
+            des.kind = any_munition_in_flight(ecs, site_id) ? world::designation::kIlluminate
+                                                            : world::designation::kTrack;
         }
     });
     apply_track_actions(ecs, track_actions);

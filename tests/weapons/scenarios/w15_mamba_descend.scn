@@ -1,0 +1,13 @@
+# W15: drone descends behind terrain after launch: miss, support_lost.
+# Inbound over the far side of the ridge at 4000 m. With the round on
+# its way the drone dives to 2200 m, under the site's sight line over
+# the plateau edge but above the plateau itself. The same script on
+# flat ground is w15_mamba_descend_control.scn, which hits.
+seed 1
+ground ridge 600
+date 2026-10-15T18:30Z
+site mamba_battery at 36.6 -115.5 600 side blue
+target drone at 36.70 -115.5 4000 hdg 180 180 side red health 0.5
+target script straight ; on range<8000m descend 2200 for 60s ; straight
+duration 90s
+expect miss reason support_lost|masked
