@@ -120,8 +120,15 @@ jobs:
             -DFETCHCONTENT_BASE_DIR:PATH=${deps:-$PWD/build/_fetchcontent}/${{ matrix.preset }}
       - name: Build
         run: |
-          cmake --build --preset ${{ matrix.preset }}
+          # Errors as annotations too, as in the Windows job: they can be read without the log.
+          set -o pipefail
+          rc=0
+          cmake --build --preset ${{ matrix.preset }} 2>&1 | tee build.log || rc=$?
+          if [ $rc -ne 0 ]; then
+            grep -E 'error:|undefined reference|FAILED:' build.log | head -n 8 | sed 's/^/::error title=build::/'
+          fi
           ccache -s
+          exit $rc
       - name: Test (incl. determinism)
         # The tests are independent (each writes its own files) and none times itself.
         run: ctest --preset ${{ matrix.preset }} -j $(nproc)
