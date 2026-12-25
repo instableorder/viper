@@ -176,13 +176,14 @@ build/linux-clang/apps/viper --theatre ~/.cache/viper/out/nevada --clouds --clou
 
 A clouds row's **Mode** says the quality, the kind of clouds, march scale, the most samples a ray may
 take, coverage and the size marched
-(`flat, clouds target, small (scale 0.55, at most 1024 samples, coverage 0.1, march 675x537)`), so
+(`flat, clouds target, small (scale 0.55, at most 128 samples, coverage 0.11, march 675x537)`), so
 each setting is its own line and none replaces the baseline. Rows without a kind of clouds (up to
 1b1eda02b3) are of an older layer, one noise all over with other qualities, seen by the cameras
 `clouds-2600` to `clouds-15000`, which are gone. A row has the settings in use when the run
 ended, as with MSAA, render scale and exposure; with `render clouds off` by then the row names no
 clouds. The target is 0.8 ms for all cloud passes and both eyes at 2 x 3560 x 3560 on the 5090, in the
-quality of that name; it is recorded, not gated.
+quality of that name; it is recorded, not gated. Up to 31e6f2e649 a ray could take 1024 samples in every
+quality: those rows are of the march before the limit, of softer heads and of bases without haze.
 
 In the headset, add `--vr --bench-hz 75` to the same command. There the march scale is a resolution by angle, not a fraction of
 the eye image: a march pixel covers what it covers at that scale on a 1080p, 60 degree screen. The

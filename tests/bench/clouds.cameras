@@ -9,16 +9,17 @@
 # coverage; the cockpit is not counted.
 confirmed: no
 
-# Below the clouds, 600 ft above the Strip: 21 % of the view is cloud, the nearest 1.8 km away.
+# Below the clouds, 600 ft above the Strip: 22 % of the view is cloud, the nearest 1.7 km away.
 cumulus-below    36.1200,-115.1800,2600,0,250
-# Between them, two thirds up: a large cloud 1.5 km ahead, others up to the horizon, blue sky and
-# ground beside them (22 % cloud, 40 % of what is within 12 degrees of level).
+# Between them, two thirds up: a large cloud 1.4 km ahead, others up to the horizon, blue sky and
+# ground beside them (27 % cloud, 41 % of what is within 12 degrees of level). It has the rays that
+# look most often.
 cumulus-between  36.1200,-115.1800,9000,0,300
 # Just above the tops, 450 ft over the highest: the large cloud below the nose, the whole field to
 # the horizon.
 cumulus-tops     36.1200,-115.1800,10700,0,300
-# Inside that large cloud, 45 m from its edge: 93 % of the view is cloud.
+# Inside that large cloud, 45 m from its edge: cloud everywhere.
 cumulus-inside   36.1340,-115.1800,9000,0,300
-# Inside a small dissolving cloud near the base, 90 m from its edge: thin cloud over two thirds of the
-# view, which rays cross in many short steps. Expected to be the dearest place.
-cumulus-wisp     36.1056,-115.2460,7100,0,300
+# Inside a small dissolving cloud near the base, 90 m from its edge: thin cloud all around, which rays
+# cross in many short steps. The rays look most often here on average.
+cumulus-wisp     36.1794,-115.1668,7100,0,300

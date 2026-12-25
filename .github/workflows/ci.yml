@@ -221,7 +221,7 @@ jobs:
           # and the march samples it; --msaa 1 has no resolve pass at all. A coverage other
           # than the field's own makes the pass that uploads a new map run too.
           export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
-          for run in "reference 1 small 0.15" "high 4 small 0.1" "target 4 small 0.1" "low 1 towers 0.4"; do
+          for run in "reference 1 small 0.15" "high 4 small 0.1" "target 4 small 0.11" "low 1 towers 0.4"; do
             read -r quality msaa field coverage <<< "$run"
             rows=build/${{ matrix.preset }}/clouds-smoke-$quality.jsonl
             rm -f $rows
