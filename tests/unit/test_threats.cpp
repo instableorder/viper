@@ -84,23 +84,24 @@ struct FeedWorld {
     sim::World world{21};
     wd::Environment env;
     Site site;
-    std::optional<th::ThreatFeed> feed;
+    th::ThreatFeed feed;
     sim::Entity me;
     sim::SimId my_id;
 
-    FeedWorld() {
+    FeedWorld() : feed(world, env, library(), data_dir() / "world") {
         sim::register_engine_components(world.ecs());
         wd::register_components(world.ecs());
         wp::register_components(world.ecs());
         env.set_ground(&ground);
-        feed.emplace(world, env, library(), data_dir() / "world");
         me = make_aircraft(world.ecs(), site, site.at(8000.0));
         my_id = world.ecs().sim_id(me);
     }
 
     // One Systems period.
     void run() { world.run_until(world.tick() + 4); }
-    [[nodiscard]] std::span<const th::Threat> threats() const { return feed.value().threats(my_id); }
+    [[nodiscard]] std::span<const th::Threat> threats() const {
+        return feed.threats(my_id);
+    }
 };
 
 const th::Threat* find(std::span<const th::Threat> list, ThreatKind kind) {
