@@ -64,51 +64,6 @@ private:
     double rise_ = 0.0;
 };
 
-// A narrow ridge east of the site origin: ground rises `height` over
-// `windward` metres, then drops back to flat over `lee` metres. A target
-// just past the crest is masked: releases that hit the windward face land
-// short of it and releases that clear the crest land well past it.
-class RidgeGround final : public sim::Ground {
-public:
-    RidgeGround(const Site& site, double crest_east, double height, double windward, double lee)
-        : site_(site), crest_(crest_east), height_(height), windward_(windward), lee_(lee) {}
-    double height_above(const sim::Vec3& ecef, sim::Vec3& up_ecef) const override {
-        const sim::geo::Geodetic g = sim::geo::to_geodetic(ecef);
-        up_ecef = -sim::geo::ned_frame(g.latitude, g.longitude).down;
-        const double east_m = sim::dot(ecef - origin_, site_.ned.east);
-        double elevation = 0.0;
-        if (east_m > crest_ - windward_ && east_m < crest_) {
-            elevation = height_ * (east_m - (crest_ - windward_)) / windward_;
-        } else if (east_m >= crest_ && east_m < crest_ + lee_) {
-            elevation = height_ * (1.0 - (east_m - crest_) / lee_);
-        }
-        return g.height.si() - elevation;
-    }
-    bool line_of_sight(const sim::Vec3& a, const sim::Vec3& b) const override {
-        sim::Vec3 up;
-        if (height_above(a, up) < 0.0 || height_above(b, up) < 0.0) {
-            return false;
-        }
-        for (int i = 1; i <= 16; ++i) {
-            if (height_above(a + (b - a) * (static_cast<double>(i) / 17.0), up) < 0.0) {
-                return false;
-            }
-        }
-        return true;
-    }
-    sim::SurfaceKind surface_kind(const sim::Vec3& /*ecef*/) const override {
-        return sim::SurfaceKind::Bare;
-    }
-
-private:
-    Site site_;
-    sim::Vec3 origin_ = site_.at(0.0);
-    double crest_ = 0.0;
-    double height_ = 0.0;
-    double windward_ = 0.0;
-    double lee_ = 0.0;
-};
-
 // A world with only the munition dynamics, over an arbitrary ground.
 struct BombWorld {
     std::unique_ptr<sim::World> world;
@@ -472,7 +427,7 @@ VIPER_TEST("bombs: time_to_release is NaN for a target masked by a ridge") {
     // past the crest sits in the gap between releases hitting the ridge and
     // releases clearing it, so no release lands within 10 m of it. A sign
     // change across the jump must not be accepted as a root.
-    BombWorld w(std::make_unique<RidgeGround>(Site{}, 3000.0, 100.0, 200.0, 20.0));
+    BombWorld w(std::make_unique<CrestGround>(Site{}, 3000.0, 100.0, 200.0, 20.0));
     const auto& lib = library();
     const wp::LaunchState ls = bomb_launch(w.site, 300.0, w.site.ned.east, 250.0);
     const double t = wp::time_to_release(lib[type_of(lib, "gravel_medium")], w.env, jet_of(ls),
@@ -729,7 +684,7 @@ VIPER_TEST("bombs: BEAM ridge between designator and spot never tracks") {
     // designator (200 m, east -1000) to spot segment is at ~116 m at the
     // crest, blocked; an overhead designator on the same ridge sees it, and
     // the bomb (1500 m) sees the spot over the 300 m crest from release.
-    BeamWorld control(std::make_unique<RidgeGround>(Site{}, 1000.0, 300.0, 1000.0, 500.0));
+    BeamWorld control(std::make_unique<CrestGround>(Site{}, 1000.0, 300.0, 1000.0, 500.0));
     const sim::Vec3 spot = control.surface(3800.0);
     CHECK(std::abs(control.env.height_above_ground(spot)) <= 1.0);
     control.designator(control.site.at(2000.0) + control.site.ned.east * 3800.0, spot);
@@ -747,7 +702,7 @@ VIPER_TEST("bombs: BEAM ridge between designator and spot never tracks") {
     CHECK(control_tracked);
     CHECK(sim::norm(control_impact - spot) <= 3.0);
 
-    BeamWorld w(std::make_unique<RidgeGround>(Site{}, 1000.0, 300.0, 1000.0, 500.0));
+    BeamWorld w(std::make_unique<CrestGround>(Site{}, 1000.0, 300.0, 1000.0, 500.0));
     const sim::Vec3 ridge_spot = w.surface(3800.0);
     CHECK(std::abs(w.env.height_above_ground(ridge_spot)) <= 1.0);
     w.designator(w.site.at(200.0) - w.site.ned.east * 1000.0, ridge_spot);

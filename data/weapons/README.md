@@ -121,7 +121,10 @@ point), `imaging_parked_speed` (m/s, Air admitted only below it). Non-imaging
 weapons carry 0/neutral values. A missing `imaging_sun.csv` means a sun
 factor of 1. `lock_before_launch` (flag, no default: the strict loader
 requires the key in every file) is whether a lock is required before launch;
-existing weapons carry 1, TALON is 0.
+existing weapons carry 1, TALON is 0. Before launch the imaging head looks
+within `max_off_boresight` of the nose and takes the lockable candidate
+nearest the designated point; with the flag off a designation alone releases,
+and the round still inherits the lock when the head has one.
 
 `lock_time` (W10b P5) is the in-flight Search dwell: in `Search` the
 strongest candidate above threshold must stay strongest for `lock_time`

@@ -133,6 +133,7 @@
 #include <viper/world/environment.hpp>
 
 #include <cstdint>
+#include <optional>
 
 namespace viper::weapons {
 
@@ -145,6 +146,15 @@ namespace viper::weapons {
 [[nodiscard]] constexpr bool category_admitted(std::uint8_t category, std::uint8_t mask) noexcept {
     return category < 8 && (mask & static_cast<std::uint8_t>(1u << category)) != 0;
 }
+
+// The imaging seeker's aim-point gate and pick order, the one definition both
+// the in-flight Search and the pre-launch rail seeker run: nothing for a
+// candidate further than search_radius from the aim point, else the value to
+// minimise (distance to the aim point; without one, range from the sensor).
+[[nodiscard]] std::optional<double> imaging_rank(const sensors::ImagingParams& p,
+                                                 const std::optional<sim::Vec3>& aim,
+                                                 const sim::Vec3& sensor,
+                                                 const sim::Vec3& candidate) noexcept;
 
 // The seeker system. One object per world, created in setup code before the
 // GuidanceSystem (the Session declares it before guidance: member order is

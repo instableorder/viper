@@ -1452,11 +1452,12 @@ void step_imaging(sim::World& world, const world::Environment& env, sim::Entity 
     const world::Kinematics sensor = sensor_kinematics(b);
     const sim::Entity launcher = b.launcher.valid() ? ecs.find(b.launcher) : sim::Entity{};
     const double seeker_height = env.height_above_ground(sensor.ecef);
-    bool has_aim = false;
-    sim::Vec3 aim{};
+    std::optional<sim::Vec3> aim;
     if (ecs.has<MunitionGuidance>(e)) {
-        aim = ecs.get<MunitionGuidance>(e).aim_point;
-        has_aim = sim::norm_squared(aim) > 0.0;
+        const sim::Vec3 point = ecs.get<MunitionGuidance>(e).aim_point;
+        if (sim::norm_squared(point) > 0.0) {
+            aim = point;
+        }
     }
     const auto held_candidate = [&]() -> const Candidate* {
         for (const Candidate& c : candidates) {
@@ -1541,19 +1542,16 @@ void step_imaging(sim::World& world, const world::Environment& env, sim::Entity 
     }
     // Search: nearest to the aim point among lockable candidates.
     bool found = false;
-    double best_dist = 0.0;
+    double best_rank = 0.0;
     sensors::ImagingEvaluation best_ev{};
     const Candidate* best = nullptr;
     for (const Candidate& c : candidates) {
         if (!is_candidate(c, e, launcher, seeker.target_categories)) {
             continue;
         }
-        const double aim_dist = has_aim ? sim::norm(c.kin.ecef - aim) : 0.0;
-        if (has_aim && seeker.imaging.search_radius > 0.0 &&
-            aim_dist > seeker.imaging.search_radius) {
-            continue;
-        }
-        if (!in_view(c, seeker.field_of_view)) {
+        const std::optional<double> rank =
+            imaging_rank(seeker.imaging, aim, sensor.ecef, c.kin.ecef);
+        if (!rank || !in_view(c, seeker.field_of_view)) {
             continue;
         }
         const sensors::ImagingEvaluation ev =
@@ -1561,10 +1559,9 @@ void step_imaging(sim::World& world, const world::Environment& env, sim::Entity 
         if (!ev.lockable) {
             continue;
         }
-        const double dist = has_aim ? aim_dist : ev.range;
-        if (!found || dist < best_dist) {
+        if (!found || *rank < best_rank) {
             found = true;
-            best_dist = dist;
+            best_rank = *rank;
             best_ev = ev;
             best = &c;
         }
@@ -1891,6 +1888,19 @@ SeekerSystem::SeekerSystem(sim::World& world, const world::Environment& env,
         VIPER_PROFILE_ZONE("weapons.seekers");
         step(w);
     });
+}
+
+std::optional<double> imaging_rank(const sensors::ImagingParams& p,
+                                   const std::optional<sim::Vec3>& aim, const sim::Vec3& sensor,
+                                   const sim::Vec3& candidate) noexcept {
+    if (!aim) {
+        return sim::norm(candidate - sensor);
+    }
+    const double distance = sim::norm(candidate - *aim);
+    if (p.search_radius > 0.0 && distance > p.search_radius) {
+        return std::nullopt;
+    }
+    return distance;
 }
 
 void SeekerSystem::step(sim::World& world) {
