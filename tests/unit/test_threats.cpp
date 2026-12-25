@@ -99,9 +99,7 @@ struct FeedWorld {
 
     // One Systems period.
     void run() { world.run_until(world.tick() + 4); }
-    [[nodiscard]] std::span<const th::Threat> threats() const {
-        return feed.threats(my_id);
-    }
+    [[nodiscard]] std::span<const th::Threat> threats() const { return feed.threats(my_id); }
 };
 
 const th::Threat* find(std::span<const th::Threat> list, ThreatKind kind) {
