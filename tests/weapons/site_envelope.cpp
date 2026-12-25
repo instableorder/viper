@@ -206,7 +206,7 @@ Cell run_cell(const std::string& mode, const std::string& ground_name, sim::Grou
     cell.offset = offset;
     cell.speed = speed;
     std::set<std::uint64_t> seen_muns;
-    for (int step = 0; step < max_steps; ++step) {
+    for (sim::Tick step = 0; step < max_steps; ++step) {
         world.step();
         sim::Ecs& ecs = world.ecs();
         const st::Site& s = ecs.get<st::Site>(site);
