@@ -28,9 +28,11 @@
 
 namespace viper::render::stress {
 
+// Faces are flat, and a triangle is lit with the normal of its first vertex, so
+// triangles share vertices across an edge: a box needs its 8 corners only.
 struct Vertex {
     float3 position;
-    float3 normal;
+    float3 normal;  // of the triangles that start here; zero if none does
 };
 static_assert(sizeof(Vertex) == 24);
 

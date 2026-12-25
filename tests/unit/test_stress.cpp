@@ -56,6 +56,15 @@ double area(const Tri& t) {
     return 0.5 * std::sqrt(static_cast<double>(dot(t.n, t.n)));
 }
 
+bool first_vertices_carry_the_face_normals(const MeshData& m) {
+    bool all = !m.indices.empty();
+    for (std::size_t t = 0; t < m.indices.size() / 3; ++t) {
+        all =
+            all && dot(m.vertices[m.indices[3 * t]].normal, normalize(triangle(m, t).n)) > 0.99999F;
+    }
+    return all;
+}
+
 bool inside_polygon(const std::vector<float2>& ring, float x, float y) {
     bool in = false;
     for (std::size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
@@ -294,8 +303,8 @@ VIPER_TEST("stress mesh: a ribbon faces up, covers length x width, and mitres a 
     float xmax = -1e9F;
     for (const Vertex& v : b.vertices) {
         xmax = std::max(xmax, v.position.x);
-        CHECK(near(v.normal.z, 1.0, 1e-3));
     }
+    CHECK(first_vertices_carry_the_face_normals(b));
     CHECK(near(xmax, 55.0, 1e-3));
     CHECK(ribbon_strip(std::vector<float3>{{0, 0, 0}, {0, 0, 1}}, 4.0F)
               .indices.empty());  // no length
@@ -321,6 +330,25 @@ VIPER_TEST("stress mesh: the tree crown is a closed convex shape, one metre tall
         outward = outward && dot(normalize(tri.n), centroid(tri) - s.centre) > 0.0F;
     }
     CHECK(outward);
+}
+
+VIPER_TEST("stress mesh: triangles share vertices and still have a flat normal each") {
+    const std::vector<float2> box{{-5, -5}, {5, -5}, {5, 5}, {-5, 5}};
+    const MeshData house = extrude_footprint(box, -3.0F, 6.0F);
+    CHECK(house.vertices.size() == 8 && house.indices.size() == std::size_t{3} * 10);
+    CHECK(first_vertices_carry_the_face_normals(house));
+    const std::vector<float2> ell{{0, 0}, {20, 0}, {20, 10}, {10, 10}, {10, 20}, {0, 20}};
+    const MeshData block = extrude_footprint(ell, -3.0F, 6.0F);
+    CHECK(block.vertices.size() == 12);
+    CHECK(first_vertices_carry_the_face_normals(block));
+    // A road over a crest: the two triangles of a piece need not lie in one plane.
+    const MeshData road =
+        ribbon_strip(std::vector<float3>{{0, 0, 0}, {20, 0, 2}, {40, 15, 3}, {60, 15, 0}}, 8.0F);
+    CHECK(road.vertices.size() == 8);
+    CHECK(first_vertices_carry_the_face_normals(road));
+    // The crown has 18 flat faces, each with a vertex that starts it (72 unshared).
+    CHECK(tree_crown().vertices.size() == 19);
+    CHECK(first_vertices_carry_the_face_normals(tree_crown()));
 }
 
 // --- content ----------------------------------------------------------------------------
