@@ -479,7 +479,7 @@ step_bench-shadows-vr() {
 
 step_bench-clouds-vr() {
     local scene rc=0 rows="$out/bench-clouds-vr-rows.jsonl" frames="${VIPER_CHECK_BENCH_FRAMES:-900}"
-    local vr=(--vr --bench-hz 75) target=(--clouds --clouds-quality target)
+    local vr=(--vr --bench-hz 75) quality
     las_vegas_theatre
     VIPER_CHECK_BENCH_CAMERAS="$root/tests/bench/clouds.cameras" bench_prepare || return
     : > "$rows"
@@ -488,15 +488,21 @@ step_bench-clouds-vr() {
     echo "falls asleep: cover its proximity sensor, or turn off SteamVR's pause when idle. A run that"
     echo "takes minutes has stalled: wake the headset and it goes on."
     confirm "SteamVR running at 75 Hz, headset awake?" || { skip "not confirmed"; return; }
-    bench_cameras_run clouds-vr-crude "$frames" "$rows" "${vr[@]}" --clouds --clouds-coverage 0.4 || rc=1
-    bench_cameras_run clouds-vr-target "$frames" "$rows" "${vr[@]}" "${target[@]}" --clouds-coverage 0.4 || rc=1
-    bench_names=(clouds-9000)
-    bench_cameras_run clouds-vr-closed "$frames" "$rows" "${vr[@]}" "${target[@]}" --clouds-coverage 1 || rc=1
-    bench_names=(clouds-2600)
+    bench_names=(cumulus-between cumulus-tops)
+    for quality in reference high target low; do
+        bench_cameras_run "clouds-vr-$quality" "$frames" "$rows" "${vr[@]}" --clouds --clouds-quality "$quality" || rc=1
+    done
+    bench_names=(cumulus-below)
+    for quality in reference target; do
+        bench_cameras_run "clouds-vr-below-$quality" "$frames" "$rows" "${vr[@]}" --clouds --clouds-quality "$quality" || rc=1
+    done
+    bench_names=(cumulus-inside)
+    bench_cameras_run clouds-vr-inside "$frames" "$rows" "${vr[@]}" --clouds --clouds-quality target || rc=1
+    bench_names=(cumulus-between)
     bench_cameras_run clouds-vr-off "$frames" "$rows" "${vr[@]}" || rc=1
-    bench_cameras_run clouds-vr-clear "$frames" "$rows" "${vr[@]}" "${target[@]}" --clouds-coverage 0 || rc=1
     if stress_prepare; then
-        bench_cameras_run clouds-vr-city "$frames" "$rows" "${vr[@]}" "${target[@]}" --clouds-coverage 0.4 \
+        bench_names=(cumulus-below)
+        bench_cameras_run clouds-vr-city "$frames" "$rows" "${vr[@]}" --clouds --clouds-quality target \
             --stress "$scene" --stress-shadows || rc=1
     else
         echo "left out: the run over the city with live shadows"

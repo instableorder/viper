@@ -1,23 +1,21 @@
-# Bench cameras for the cloud layer (viper --clouds; 2,000 m to 3,500 m above the ellipsoid, about
-# 6,650 to 11,570 ft MSL here), over the Strip in the `nevada` theatre. One per line:
+# Bench cameras for the cloud layer (viper --clouds, the field `small`: base at 2,000 m above the
+# ellipsoid, tops up to 3,100 m, about 6,650 to 10,260 ft MSL here), over the Strip in the `nevada`
+# theatre. One per line:
 #   NAME LAT,LON,FT,HDG,KT      the form of viper's --air flag
 # Static: the sim is paused for a bench run. Run with
 #   tools/local/check.sh bench-clouds-vr
-# Altitudes are feet MSL. One place and heading for all five, chosen for --clouds-coverage 0.4 by
-# running the layer's density on the CPU: in both qualities it is a gap at every height, with
-# cloud ahead and to the right, and open sky (from above: ground) between the clouds.
+# Altitudes are feet MSL. The cloud field is anchored here, and the same every time. What each view
+# holds was checked by running the shipped march on the CPU over 100 x 100 degrees, at the default
+# coverage; the cockpit is not counted.
 confirmed: no
 
-# Below the clouds, 600 ft above the Strip.
-clouds-2600   36.1200,-115.1800,2600,90,250
-# Just under the base (about 650 ft).
-clouds-6000   36.1200,-115.1800,6000,90,300
-# In the gap, half way up the layer, the nearest cloud about 600 m away: the most texture reads per
-# ray of the five under a broken sky, so it may cost the most.
-clouds-9000   36.1200,-115.1800,9000,90,300
-# Just above the tops (about 200 ft over the layer's upper limit), where they are near and still in
-# view above the glareshield: half of the view from level to 11 degrees down holds cloud, the nearest
-# about 5 km away.
-clouds-12500  36.1200,-115.1800,12500,90,300
-# Well above. In the headset the cockpit hides most of the nearer cloud.
-clouds-15000  36.1200,-115.1800,15000,90,300
+# Below the clouds, 600 ft above the Strip: 21 % of the view is cloud, the nearest 1.8 km away.
+cumulus-below    36.1200,-115.1800,2600,0,250
+# Between them, two thirds up: a large cloud 1.5 km ahead, others up to the horizon, blue sky and
+# ground beside them (22 % cloud, 40 % of what is within 12 degrees of level).
+cumulus-between  36.1200,-115.1800,9000,0,300
+# Just above the tops, 450 ft over the highest: the large cloud below the nose, the whole field to
+# the horizon.
+cumulus-tops     36.1200,-115.1800,10700,0,300
+# Inside that large cloud, 45 m from its edge: 93 % of the view is cloud.
+cumulus-inside   36.1340,-115.1800,9000,0,300
