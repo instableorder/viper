@@ -72,10 +72,12 @@ def table_line(row: dict) -> str:
         # the world's offset: one from before the offset could be switched has no field.
         samples = (f"at most {clouds['max_samples']} samples" if "max_samples" in clouds
                    else f"{clouds['steps']} steps")
+        # Rows without a field are of the older clouds, one noise all over.
+        field = f", {clouds['field']}" if clouds.get("field") else ""
         offset = clouds.get("offset", "world")
         if offset != "world":
             march = f", offset {offset}{march}"
-        mode += (f", clouds {clouds['quality']} (scale {clouds['march_scale']:g}, "
+        mode += (f", clouds {clouds['quality']}{field} (scale {clouds['march_scale']:g}, "
                  f"{samples}, coverage {clouds['coverage']:g}{march})")
     # Part of the key only when not the default, so earlier lines keep matching.
     # A row without terrain records 0.

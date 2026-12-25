@@ -6,36 +6,103 @@
 #include <viper/render/clouds.hpp>
 
 #include <algorithm>
+#include <array>
+#include <clouds_light.h>
 #include <cstring>
 #include <format>
+#include <span>
 #include <utility>
 
 namespace viper::render {
 
 namespace {
 
-static_assert(static_cast<int>(clouds::StepOffset::World) == VIPER_CLOUDS_OFFSET_WORLD &&
-              static_cast<int>(clouds::StepOffset::Fixed) == VIPER_CLOUDS_OFFSET_FIXED &&
-              static_cast<int>(clouds::StepOffset::Off) == VIPER_CLOUDS_OFFSET_OFF);
-
 constexpr VkFormat kMarchFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-constexpr VkFormat kDistanceFormat = VK_FORMAT_R32_SFLOAT;
+constexpr VkFormat kDistanceFormat = VK_FORMAT_R32G32_SFLOAT;
 constexpr VkColorComponentFlags kRgb =
     VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
 
-VkSampler make_sampler(VkDevice device, VkFilter filter, VkSamplerAddressMode mode,
-                       const char* what) {
+constexpr std::uint32_t kSunLayers = VIPER_CLOUDS_SUN_LAYERS;
+constexpr std::uint32_t kOpenLayers = VIPER_CLOUDS_OPEN_LAYERS;
+// The sun crosses this in a fiftieth of a second. Less is a clock that stands still.
+constexpr double kSunStill = 1e-12;
+// One minus the cosine of half a degree. A sun that jumps further lights everything at once.
+constexpr double kSunJump = 3.8e-5;
+
+double apart(const sim::Vec3& a, const sim::Vec3& b) {
+    const sim::Vec3 d = a - b;
+    return 0.5 * sim::dot(d, d);  // one minus the cosine, without its rounding
+}
+
+VkSampler make_sampler(VkDevice device, VkFilter filter, VkSamplerAddressMode across,
+                       VkSamplerAddressMode up, const char* what) {
     VkSamplerCreateInfo sci{};
     sci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     sci.magFilter = filter;
     sci.minFilter = filter;
-    sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    sci.addressModeU = mode;
-    sci.addressModeV = mode;
-    sci.addressModeW = mode;
-    sci.maxLod = 0.0F;
+    sci.mipmapMode =
+        filter == VK_FILTER_LINEAR ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    sci.addressModeU = across;
+    sci.addressModeV = across;
+    sci.addressModeW = up;
+    sci.maxLod = VK_LOD_CLAMP_NONE;
     VkSampler s = VK_NULL_HANDLE;
     return vk_ok(vkCreateSampler(device, &sci, nullptr, &s), what) ? s : VK_NULL_HANDLE;
+}
+
+// Fills an image that shaders read, all mips packed one after the other, before the first frame.
+bool upload(Gpu& g, Image& image, const ImageDesc& desc, std::uint32_t texel_bytes,
+            std::span<const std::uint8_t> bytes, std::string_view name) {
+    image = g.create_image(desc, name);
+    Buffer staging =
+        g.create_buffer(bytes.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, "clouds staging");
+    if (image.image == VK_NULL_HANDLE || staging.mapped == nullptr) {
+        g.destroy(staging);
+        VIPER_LOG_ERROR("render", "clouds: cannot create the image {}", name);
+        return false;
+    }
+    std::memcpy(staging.mapped, bytes.data(), bytes.size());
+    constexpr VkImageLayout kDst = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    constexpr VkImageLayout kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    constexpr VkPipelineStageFlags2 kStage =
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    g.submit_now([&](VkCommandBuffer cmd) {
+        image_barrier(cmd, image.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, kDst,
+                      VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COPY_BIT,
+                      VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        VkDeviceSize offset = 0;
+        for (std::uint32_t mip = 0; mip < desc.mips; ++mip) {
+            VkBufferImageCopy r{};
+            r.bufferOffset = offset;
+            r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, 1};
+            r.imageExtent = {std::max(desc.extent.width >> mip, 1U),
+                             std::max(desc.extent.height >> mip, 1U),
+                             std::max(desc.extent.depth >> mip, 1U)};
+            vkCmdCopyBufferToImage(cmd, staging.buffer, image.image, kDst, 1, &r);
+            offset += VkDeviceSize{r.imageExtent.width} * r.imageExtent.height *
+                      r.imageExtent.depth * texel_bytes;
+        }
+        image_barrier(cmd, image.image, VK_IMAGE_ASPECT_COLOR_BIT, kDst, kRead,
+                      VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, kStage,
+                      VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    });
+    g.destroy(staging);
+    // submit_now waited: the graph finds the image readable as it is.
+    image.layout = kRead;
+    image.stage = kStage;
+    image.access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    return true;
+}
+
+ImageDesc volume(VkFormat format, std::uint32_t size, std::uint32_t layers,
+                 VkImageUsageFlags usage) {
+    ImageDesc d;
+    d.format = format;
+    d.extent = {size, size, layers};
+    d.type = VK_IMAGE_TYPE_3D;
+    d.view_type = VK_IMAGE_VIEW_TYPE_3D;
+    d.usage = VK_IMAGE_USAGE_SAMPLED_BIT | usage;
+    return d;
 }
 
 void set_viewport(VkCommandBuffer cmd, VkExtent2D extent) {
@@ -49,24 +116,44 @@ void set_viewport(VkCommandBuffer cmd, VkExtent2D extent) {
 
 }  // namespace
 
-CloudsPass::CloudsPass(RenderContext& ctx, Atmosphere& atmosphere)
-    : ctx_(ctx), atmosphere_(atmosphere) {
-    // One set for both passes: the depth, the noise, the march image and its distances. A
-    // pass reads only the bindings its shader uses.
-    const BindingDesc bindings[] = {
-        {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
-        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
-        {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
-        {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT},
-    };
+// Set 1. 0 shape, 1 map, 2 detail; 3 and 4 the light volumes as the shaders that fill them write
+// them; read by the march (4, 5) they are plain textures. 6 depth, 7 march image (linear), 8 its
+// distances, 9 the smoothed image, 10 the lanes.
+CloudsPass::CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds::FieldStyle& style)
+    : ctx_(ctx), atmosphere_(atmosphere), field_(style) {
+    if (!ctx_.gpu().storage_image_extended()) {
+        VIPER_LOG_ERROR("render",
+                        "clouds: the GPU cannot write the light volumes "
+                        "(shaderStorageImageExtendedFormats)");
+        return;
+    }
+    constexpr VkDescriptorType kTexture = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    std::vector<BindingDesc> bindings;
+    for (const std::uint32_t b : {0U, 1U, 2U, 4U, 5U, 6U, 7U, 8U, 9U, 10U}) {
+        bindings.push_back({b, kTexture, VK_SHADER_STAGE_FRAGMENT_BIT});
+    }
     set_layout_ = create_set_layout(ctx_.gpu(), bindings);
     layout_ = ctx_.pipeline_layout(set_layout_);
-    repeat_ = make_sampler(ctx_.device(), VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT,
-                           "vkCreateSampler (clouds noise)");
-    nearest_ = make_sampler(ctx_.device(), VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                            "vkCreateSampler (clouds)");
-    ok_ = set_layout_ != VK_NULL_HANDLE && layout_ != VK_NULL_HANDLE && repeat_ != VK_NULL_HANDLE &&
-          nearest_ != VK_NULL_HANDLE && upload_noise();
+    constexpr VkShaderStageFlags kCompute = VK_SHADER_STAGE_COMPUTE_BIT;
+    const BindingDesc light[] = {{0, kTexture, kCompute},
+                                 {1, kTexture, kCompute},
+                                 {2, kTexture, kCompute},
+                                 {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kCompute},
+                                 {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kCompute},
+                                 {5, kTexture, kCompute}};
+    light_set_layout_ = create_set_layout(ctx_.gpu(), light);
+    light_layout_ = ctx_.pipeline_layout(light_set_layout_);
+    constexpr VkSamplerAddressMode kRepeat = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    constexpr VkSamplerAddressMode kEdge = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    const VkDevice d = ctx_.device();
+    field_sampler_ = make_sampler(d, VK_FILTER_LINEAR, kRepeat, kEdge, "vkCreateSampler (clouds)");
+    detail_sampler_ =
+        make_sampler(d, VK_FILTER_LINEAR, kRepeat, kRepeat, "vkCreateSampler (cloud detail)");
+    nearest_ = make_sampler(d, VK_FILTER_NEAREST, kEdge, kEdge, "vkCreateSampler (clouds march)");
+    ok_ = set_layout_ != VK_NULL_HANDLE && layout_ != VK_NULL_HANDLE &&
+          light_set_layout_ != VK_NULL_HANDLE && light_layout_ != VK_NULL_HANDLE &&
+          field_sampler_ != VK_NULL_HANDLE && detail_sampler_ != VK_NULL_HANDLE &&
+          nearest_ != VK_NULL_HANDLE && create_field() && create_light();
 }
 
 CloudsPass::~CloudsPass() {
@@ -75,56 +162,76 @@ CloudsPass::~CloudsPass() {
     for (auto& v : views_) {
         release(*v);
     }
-    g.destroy_later(noise_);
+    for (Image* i : {&shape_, &map_, &lanes_, &detail_, &sun_depth_, &openness_}) {
+        g.destroy_later(*i);
+    }
+    g.destroy_later(sun_pipe_);
+    g.destroy_later(open_pipe_);
     const VkDevice d = ctx_.device();
     destroy_layout(d, layout_);
     destroy_layout(d, set_layout_);
-    for (VkSampler* s : {&repeat_, &nearest_}) {
+    destroy_layout(d, light_layout_);
+    destroy_layout(d, light_set_layout_);
+    for (VkSampler* s : {&field_sampler_, &detail_sampler_, &nearest_}) {
         if (*s != VK_NULL_HANDLE) {
             vkDestroySampler(d, *s, nullptr);
         }
     }
 }
 
-bool CloudsPass::upload_noise() {
+bool CloudsPass::create_field() {
     Gpu& g = ctx_.gpu();
-    const std::vector<std::uint8_t> bytes =
-        clouds::bake_noise(clouds::kNoiseSize, clouds::kNoiseSeed);
-    ImageDesc desc;
-    desc.format = VK_FORMAT_R8G8B8A8_UNORM;
-    desc.extent = {clouds::kNoiseSize, clouds::kNoiseSize, clouds::kNoiseSize};
-    desc.type = VK_IMAGE_TYPE_3D;
-    desc.view_type = VK_IMAGE_VIEW_TYPE_3D;
-    desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    noise_ = g.create_image(desc, "cloud noise");
-    Buffer staging = g.create_buffer(bytes.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true,
-                                     "cloud noise staging");
-    if (noise_.image == VK_NULL_HANDLE || staging.mapped == nullptr) {
-        g.destroy(staging);
-        VIPER_LOG_ERROR("render", "clouds: cannot create the noise volume");
+    coverage_ = field_.style().coverage;
+    ImageDesc map;
+    map.format = VK_FORMAT_R8G8_UNORM;
+    map.extent = {VIPER_CLOUDS_MAP_SIZE, VIPER_CLOUDS_MAP_SIZE, 1};
+    map.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    constexpr VkImageUsageFlags kCopied = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    ImageDesc detail =
+        volume(VK_FORMAT_R8G8_UNORM, VIPER_CLOUDS_DETAIL_SIZE, VIPER_CLOUDS_DETAIL_SIZE, kCopied);
+    detail.mips = VIPER_CLOUDS_DETAIL_LEVELS;
+    const clouds::CloudField::Map there = field_.map(coverage_);
+    return upload(
+               g, shape_,
+               volume(VK_FORMAT_R8_UNORM, VIPER_CLOUDS_SHAPE_SIZE, field_.shape_layers(), kCopied),
+               1, field_.shape(), "cloud shape") &&
+           upload(g, map_, map, 2, there.clouds, "cloud map") &&
+           upload(g, lanes_,
+                  volume(VK_FORMAT_R8_UNORM, VIPER_CLOUDS_LANE_SIZE,
+                         VIPER_CLOUDS_LANE_LAYERS * VIPER_CLOUDS_LANE_EIGHTHS, kCopied),
+                  1, there.lanes, "cloud lanes") &&
+           upload(g, detail_, detail, 2, clouds::bake_detail(), "cloud detail");
+}
+
+bool CloudsPass::create_light() {
+    Gpu& g = ctx_.gpu();
+    constexpr VkImageUsageFlags kWritten = VK_IMAGE_USAGE_STORAGE_BIT;
+    sun_depth_ =
+        g.create_image(volume(VK_FORMAT_R16_SFLOAT, VIPER_CLOUDS_SUN_SIZE, kSunLayers, kWritten),
+                       "cloud sun depth");
+    openness_ =
+        g.create_image(volume(VK_FORMAT_R8G8_UNORM, VIPER_CLOUDS_OPEN_SIZE, kOpenLayers, kWritten),
+                       "cloud openness");
+    light_set_ = ctx_.allocate(light_set_layout_);
+    if (sun_depth_.image == VK_NULL_HANDLE || openness_.image == VK_NULL_HANDLE ||
+        light_set_ == VK_NULL_HANDLE) {
+        VIPER_LOG_ERROR("render", "clouds: cannot create the light volumes");
         return false;
     }
-    std::memcpy(staging.mapped, bytes.data(), bytes.size());
-    constexpr VkImageLayout kDst = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    constexpr VkDescriptorType kTexture = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    constexpr VkDescriptorType kStorage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     constexpr VkImageLayout kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    g.submit_now([&](VkCommandBuffer cmd) {
-        image_barrier(cmd, noise_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, kDst,
-                      VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COPY_BIT,
-                      VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        VkBufferImageCopy r{};
-        r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        r.imageExtent = desc.extent;
-        vkCmdCopyBufferToImage(cmd, staging.buffer, noise_.image, kDst, 1, &r);
-        image_barrier(cmd, noise_.image, VK_IMAGE_ASPECT_COLOR_BIT, kDst, kRead,
-                      VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    });
-    g.destroy(staging);
-    // submit_now waited: the graph finds the volume readable as it is.
-    noise_.layout = kRead;
-    noise_.stage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-    noise_.access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
-    return true;
+    DescriptorWriter()
+        .image(0, kTexture, shape_.view, kRead, field_sampler_)
+        .image(1, kTexture, map_.view, kRead, field_sampler_)
+        .image(2, kTexture, detail_.view, kRead, detail_sampler_)
+        .image(3, kStorage, sun_depth_.view, VK_IMAGE_LAYOUT_GENERAL)
+        .image(4, kStorage, openness_.view, VK_IMAGE_LAYOUT_GENERAL)
+        .image(5, kTexture, sun_depth_.view, kRead, field_sampler_)
+        .write(ctx_.device(), light_set_);
+    sun_pipe_ = create_compute_pipeline(g, "clouds_sun.comp", light_layout_);
+    open_pipe_ = create_compute_pipeline(g, "clouds_open.comp", light_layout_);
+    return sun_pipe_ != VK_NULL_HANDLE && open_pipe_ != VK_NULL_HANDLE;
 }
 
 bool CloudsPass::create_pipelines(const TargetFormat& format) {
@@ -141,9 +248,10 @@ bool CloudsPass::create_pipelines(const TargetFormat& format) {
     d.view_mask = format.view_mask();
     d.color_formats = {kMarchFormat, kDistanceFormat};
     d.fragment = "clouds_march.frag";
-    p.march_crude = create_graphics_pipeline(ctx_.gpu(), d);
-    d.fragment = "clouds_march_target.frag";
-    p.march_target = create_graphics_pipeline(ctx_.gpu(), d);
+    p.march = create_graphics_pipeline(ctx_.gpu(), d);
+    d.color_formats = {kMarchFormat};
+    d.fragment = "clouds_smooth.frag";
+    p.smooth = create_graphics_pipeline(ctx_.gpu(), d);
     // Over the scene colour: radiance + scene * transmittance (the shader writes 1 - transmittance
     // as alpha, premultiplied blend), colour channels only so the scene's alpha, the HUD mask,
     // stays.
@@ -152,8 +260,8 @@ bool CloudsPass::create_pipelines(const TargetFormat& format) {
     d.blend = GraphicsPipelineDesc::Blend::Premultiplied;
     d.write_masks = {kRgb};
     p.upsample = create_graphics_pipeline(ctx_.gpu(), d);
-    const bool built = p.march_crude != VK_NULL_HANDLE && p.march_target != VK_NULL_HANDLE &&
-                       p.upsample != VK_NULL_HANDLE;
+    const bool built =
+        p.march != VK_NULL_HANDLE && p.smooth != VK_NULL_HANDLE && p.upsample != VK_NULL_HANDLE;
     pipes_.add(format, p);
     return built;
 }
@@ -165,11 +273,128 @@ void CloudsPass::retain_pipelines(std::span<const TargetFormat> used) {
 void CloudsPass::extract(const Scene& scene, std::span<const CullView> /*cull*/,
                          std::uint32_t /*slot*/) {
     settings_ = scene.settings;
+    sun_ = sim::normalized(scene.sun_dir);
+}
+
+std::array<float, 4> CloudsPass::layer() const {
+    constexpr float kCellM = VIPER_CLOUDS_TILE_M / static_cast<float>(VIPER_CLOUDS_SHAPE_SIZE);
+    const clouds::FieldStyle& style = field_.style();
+    return {style.base, style.thickness, static_cast<float>(field_.shape_layers()) * kCellM, 0.0F};
+}
+
+void CloudsPass::add_map_pass(PrepareContext& ctx) {
+    Gpu& g = ctx_.gpu();
+    const clouds::CloudField::Map there = field_.map(settings_.clouds_coverage);
+    Buffer staging = g.create_buffer(there.clouds.size() + there.lanes.size(),
+                                     VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, "cloud map staging");
+    if (staging.mapped == nullptr) {
+        g.destroy(staging);
+        VIPER_LOG_ERROR("render", "clouds: no memory for a new map, the coverage stays");
+        return;
+    }
+    auto* bytes = static_cast<std::uint8_t*>(staging.mapped);
+    std::copy(there.clouds.begin(), there.clouds.end(), bytes);
+    std::copy(there.lanes.begin(), there.lanes.end(), bytes + there.clouds.size());
+    ctx.graph.add_pass(
+        "clouds map", {{&map_, Use::TransferDst}, {&lanes_, Use::TransferDst}},
+        [this, buffer = staging.buffer, lanes_at = there.clouds.size()](PassContext& c) {
+            const auto copy = [&](const Image& image, VkDeviceSize offset) {
+                VkBufferImageCopy r{};
+                r.bufferOffset = offset;
+                r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                r.imageExtent = image.extent;
+                vkCmdCopyBufferToImage(c.cmd, buffer, image.image,
+                                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+            };
+            copy(map_, 0);
+            copy(lanes_, lanes_at);
+        });
+    g.destroy_later(staging);
+}
+
+void CloudsPass::add_sun_pass(PrepareContext& ctx, std::uint32_t layer_index) {
+    gpu::CloudLightPush push{};
+    const std::array<float, 4> l = layer();
+    push.layer = {l[0], l[1], l[2], l[3]};
+    push.first = static_cast<int>(layer_index);
+    ctx.graph.add_pass("clouds light",
+                       {{&shape_, Use::SampledCompute},
+                        {&map_, Use::SampledCompute},
+                        {&sun_depth_, Use::StorageReadWrite}},
+                       [this, push, frame_set = ctx.frame_set](PassContext& c) {
+                           const VkDescriptorSet sets[] = {frame_set, light_set_};
+                           vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sun_pipe_);
+                           vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                                   light_layout_, 0, 2, sets, 0, nullptr);
+                           vkCmdPushConstants(c.cmd, light_layout_, VK_SHADER_STAGE_ALL, 0,
+                                              sizeof(push), &push);
+                           constexpr std::uint32_t kGroups = VIPER_CLOUDS_SUN_SIZE / 8;
+                           vkCmdDispatch(c.cmd, kGroups, kGroups, 1);
+                           c.dispatch_groups += std::uint64_t{kGroups} * kGroups;
+                       });
+}
+
+void CloudsPass::add_open_pass(PrepareContext& ctx, std::uint32_t first, std::uint32_t count) {
+    gpu::CloudLightPush push{};
+    const std::array<float, 4> l = layer();
+    push.layer = {l[0], l[1], l[2], l[3]};
+    push.first = static_cast<int>(first);
+    ctx.graph.add_pass("clouds light",
+                       {{&shape_, Use::SampledCompute},
+                        {&map_, Use::SampledCompute},
+                        {&sun_depth_, Use::SampledCompute},
+                        {&openness_, Use::StorageWrite}},
+                       [this, push, count, frame_set = ctx.frame_set](PassContext& c) {
+                           const VkDescriptorSet sets[] = {frame_set, light_set_};
+                           vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, open_pipe_);
+                           vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                                   light_layout_, 0, 2, sets, 0, nullptr);
+                           vkCmdPushConstants(c.cmd, light_layout_, VK_SHADER_STAGE_ALL, 0,
+                                              sizeof(push), &push);
+                           constexpr std::uint32_t kGroups = VIPER_CLOUDS_OPEN_SIZE / 8;
+                           vkCmdDispatch(c.cmd, kGroups, kGroups, count);
+                           c.dispatch_groups += std::uint64_t{kGroups} * kGroups * count;
+                       });
+}
+
+void CloudsPass::prepare(PrepareContext& ctx) {
+    if (!ok_ || !settings_.clouds_on) {
+        return;
+    }
+    if (settings_.clouds_coverage != coverage_) {
+        coverage_ = settings_.clouds_coverage;
+        add_map_pass(ctx);
+        lit_ = false;
+    }
+    if (!lit_ || apart(sun_, lit_by_) > kSunJump) {
+        for (std::uint32_t l = kSunLayers; l-- > 0;) {
+            add_sun_pass(ctx, l);
+        }
+        add_open_pass(ctx, 0, kOpenLayers);
+        lit_ = true;
+        lit_by_ = sun_;
+        next_layer_ = 0;
+        return;
+    }
+    // In one round, 48 frames, the sun moves by so little that no pixel changes by a visible step.
+    if (next_layer_ == 0) {
+        if (apart(sun_, lit_by_) < kSunStill) {
+            return;
+        }
+        lit_by_ = sun_;
+    }
+    if (next_layer_ < kSunLayers) {
+        add_sun_pass(ctx, kSunLayers - 1 - next_layer_);
+    } else {
+        add_open_pass(ctx, next_layer_ - kSunLayers, 1);
+    }
+    next_layer_ = (next_layer_ + 1) % (kSunLayers + kOpenLayers);
 }
 
 void CloudsPass::release(ViewImages& v) {
     ctx_.gpu().destroy_later(v.march);
     ctx_.gpu().destroy_later(v.distance);
+    ctx_.gpu().destroy_later(v.smooth);
     ctx_.free_later(v.set);
 }
 
@@ -209,11 +434,12 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
     desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     desc.format = kMarchFormat;
     found->march = g.create_image(desc, std::format("clouds march ({})", name));
+    found->smooth = g.create_image(desc, std::format("clouds smooth ({})", name));
     desc.format = kDistanceFormat;
     found->distance = g.create_image(desc, std::format("clouds distance ({})", name));
     found->set = ctx_.allocate(set_layout_);
     if (found->march.image == VK_NULL_HANDLE || found->distance.image == VK_NULL_HANDLE ||
-        found->set == VK_NULL_HANDLE) {
+        found->smooth.image == VK_NULL_HANDLE || found->set == VK_NULL_HANDLE) {
         VIPER_LOG_ERROR("render", "clouds: cannot create the march images of view {}", name);
         release(*found);
         found->views = 0;
@@ -223,11 +449,18 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
     VIPER_LOG_INFO("render", "clouds: march image {}x{} for view {} ({} eyes)", march_extent.width,
                    march_extent.height, name, target.format.views);
     constexpr VkImageLayout kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    constexpr VkDescriptorType kTexture = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     DescriptorWriter()
-        .image(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, depth_view, kRead, nearest_)
-        .image(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, noise_.view, kRead, repeat_)
-        .image(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, found->march.view, kRead, nearest_)
-        .image(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, found->distance.view, kRead, nearest_)
+        .image(0, kTexture, shape_.view, kRead, field_sampler_)
+        .image(1, kTexture, map_.view, kRead, field_sampler_)
+        .image(2, kTexture, detail_.view, kRead, detail_sampler_)
+        .image(4, kTexture, openness_.view, kRead, field_sampler_)
+        .image(5, kTexture, sun_depth_.view, kRead, field_sampler_)
+        .image(6, kTexture, depth_view, kRead, nearest_)
+        .image(7, kTexture, found->march.view, kRead, ctx_.linear_clamp())
+        .image(8, kTexture, found->distance.view, kRead, nearest_)
+        .image(9, kTexture, found->smooth.view, kRead, nearest_)
+        .image(10, kTexture, lanes_.view, kRead, nearest_)
         .write(ctx_.device(), found->set);
     return found;
 }
@@ -241,114 +474,109 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     if (pipes == nullptr) {
         return;
     }
-    const clouds::Quality quality = settings_.clouds_quality;
-    const VkPipeline march_pipe =
-        quality == clouds::Quality::Target ? pipes->march_target : pipes->march_crude;
-    const VkPipeline upsample_pipe = pipes->upsample;
-    if (march_pipe == VK_NULL_HANDLE || upsample_pipe == VK_NULL_HANDLE) {
+    if (pipes->march == VK_NULL_HANDLE || pipes->smooth == VK_NULL_HANDLE ||
+        pipes->upsample == VK_NULL_HANDLE) {
         return;
     }
+    const clouds::QualityNumbers quality = clouds::quality_numbers(settings_.clouds_quality);
+    const double scale =
+        clouds::effective_scale(settings_.clouds_march_scale, settings_.clouds_quality);
     const clouds::Extent2 target{t.extent.width, t.extent.height};
-    clouds::Extent2 size = clouds::march_extent(target, settings_.clouds_march_scale);
+    clouds::Extent2 size = clouds::march_extent(target, scale);
     if (t.format.views > 1) {
         std::array<Fov, kMaxViews> fovs{};
         for (std::size_t i = 0; i < rc.cameras.size(); ++i) {
             fovs[i] = rc.cameras[i].fov;
         }
-        size = clouds::march_extent_by_angle(target, std::span{fovs}.first(rc.cameras.size()),
-                                             settings_.clouds_march_scale);
+        size =
+            clouds::march_extent_by_angle(target, std::span{fovs}.first(rc.cameras.size()), scale);
     }
     ViewImages* v = images_for(rc.name, t, {size.width, size.height});
     if (v == nullptr) {
         return;
     }
 
+    const std::array<float, 4> l = layer();
     gpu::CloudsPush push{};
+    push.layer = {l[0], l[1], l[2], l[3]};
     push.near_plane = static_cast<float>(settings_.near_plane);
     push.march_width = static_cast<float>(size.width);
-    push.samples = static_cast<int>(clouds::effective_steps(settings_.clouds_steps));
-    push.step_offset = static_cast<int>(settings_.clouds_offset);
-    push.layer = {static_cast<float>(clouds::kBaseHeightM), static_cast<float>(clouds::kThicknessM),
-                  static_cast<float>(clouds::cover_offset(quality, settings_.clouds_coverage)),
-                  0.0F};
+    push.samples =
+        static_cast<int>(clouds::effective_steps(settings_.clouds_steps, settings_.clouds_quality));
+    push.sun_samples = quality.sun_samples;
+    push.step = quality.step;
+    push.growth = quality.growth;
+    push.sun_reach = quality.sun_reach;
+    push.detail = quality.detail;
+    push.sun_detail = quality.sun_detail;
 
     const std::string suffix = rc.name == "main" ? "" : std::format(" ({})", rc.name);
-    const VkDescriptorSet frame_set = rc.frame_set;
-    const VkDescriptorSet set = v->set;
-    const VkPipelineLayout layout = layout_;
-    const VkExtent2D march_extent = v->march_extent;
-    const std::uint32_t view_mask = t.format.view_mask();
-    Image* depth = &t.resolved_depth();
+    // One fullscreen triangle into `images`, for every eye.
+    const auto draw = [set = v->set, frame_set = rc.frame_set, layout = layout_,
+                       view_mask = t.format.view_mask(),
+                       push](PassContext& c, VkPipeline pipe, VkExtent2D extent,
+                             std::span<Image* const> images, VkAttachmentLoadOp load) {
+        std::array<VkRenderingAttachmentInfo, 2> colors{};
+        for (std::size_t i = 0; i < images.size(); ++i) {
+            colors[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            colors[i].imageView = images[i]->view;
+            colors[i].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            colors[i].loadOp = load;
+            colors[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        }
+        VkRenderingInfo ri{};
+        ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        ri.renderArea = {{0, 0}, extent};
+        ri.layerCount = 1;
+        ri.viewMask = view_mask;
+        ri.colorAttachmentCount = static_cast<std::uint32_t>(images.size());
+        ri.pColorAttachments = colors.data();
+        vkCmdBeginRendering(c.cmd, &ri);
+        set_viewport(c.cmd, extent);
+        const VkDescriptorSet sets[] = {frame_set, set};
+        vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+        vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 0,
+                                nullptr);
+        vkCmdPushConstants(c.cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+        vkCmdDraw(c.cmd, 3, 1, 0, 0);
+        ++c.draws;
+        vkCmdEndRendering(c.cmd);
+    };
 
-    std::vector<ImageUse> uses{{depth, Use::SampledGraphics},
-                               {&noise_, Use::SampledGraphics},
-                               {&v->march, Use::ColorWrite},
-                               {&v->distance, Use::ColorWrite}};
+    Image* depth = &t.resolved_depth();
+    std::vector<ImageUse> uses{
+        {depth, Use::SampledGraphics},      {&shape_, Use::SampledGraphics},
+        {&map_, Use::SampledGraphics},      {&lanes_, Use::SampledGraphics},
+        {&detail_, Use::SampledGraphics},   {&sun_depth_, Use::SampledGraphics},
+        {&openness_, Use::SampledGraphics}, {&v->march, Use::ColorWrite},
+        {&v->distance, Use::ColorWrite}};
     std::vector<BufferAccess> buffers;
     atmosphere_.table_uses(uses, buffers);  // haze, transmittance and sky irradiance
-    rc.graph.add_pass(
-        "clouds march" + suffix, std::move(uses), std::move(buffers),
-        [v, frame_set, set, layout, march_pipe, march_extent, view_mask, push](PassContext& c) {
-            std::array<VkRenderingAttachmentInfo, 2> colors{};
-            for (std::size_t i = 0; i < colors.size(); ++i) {
-                colors[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-                colors[i].imageView = i == 0 ? v->march.view : v->distance.view;
-                colors[i].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-                colors[i].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;  // every pixel is written
-                colors[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            }
-            VkRenderingInfo ri{};
-            ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-            ri.renderArea = {{0, 0}, march_extent};
-            ri.layerCount = 1;
-            ri.viewMask = view_mask;
-            ri.colorAttachmentCount = 2;
-            ri.pColorAttachments = colors.data();
-            vkCmdBeginRendering(c.cmd, &ri);
-            set_viewport(c.cmd, march_extent);
-            const VkDescriptorSet sets[] = {frame_set, set};
-            vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, march_pipe);
-            vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 0,
-                                    nullptr);
-            vkCmdPushConstants(c.cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-            vkCmdDraw(c.cmd, 3, 1, 0, 0);
-            ++c.draws;
-            vkCmdEndRendering(c.cmd);
-        });
-
+    rc.graph.add_pass("clouds march" + suffix, std::move(uses), std::move(buffers),
+                      [v, draw, pipe = pipes->march](PassContext& c) {
+                          Image* const images[] = {&v->march, &v->distance};
+                          // Every pixel is written.
+                          draw(c, pipe, v->march_extent, images, VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+                      });
+    rc.graph.add_pass("clouds smooth" + suffix,
+                      {{&v->march, Use::SampledGraphics},
+                       {&v->distance, Use::SampledGraphics},
+                       {&v->smooth, Use::ColorWrite}},
+                      [v, draw, pipe = pipes->smooth](PassContext& c) {
+                          Image* const images[] = {&v->smooth};
+                          draw(c, pipe, v->march_extent, images, VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+                      });
     Image* color = &t.color;
-    const VkExtent2D extent = t.extent;
-    rc.graph.add_pass(
-        "clouds upsample" + suffix,
-        {{depth, Use::SampledGraphics},
-         {&v->march, Use::SampledGraphics},
-         {&v->distance, Use::SampledGraphics},
-         {color, Use::ColorWrite}},
-        [color, frame_set, set, layout, upsample_pipe, extent, view_mask, push](PassContext& c) {
-            VkRenderingAttachmentInfo att{};
-            att.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-            att.imageView = color->view;
-            att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;  // the scene is under the clouds
-            att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            VkRenderingInfo ri{};
-            ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-            ri.renderArea = {{0, 0}, extent};
-            ri.layerCount = 1;
-            ri.viewMask = view_mask;
-            ri.colorAttachmentCount = 1;
-            ri.pColorAttachments = &att;
-            vkCmdBeginRendering(c.cmd, &ri);
-            set_viewport(c.cmd, extent);
-            const VkDescriptorSet sets[] = {frame_set, set};
-            vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, upsample_pipe);
-            vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 0,
-                                    nullptr);
-            vkCmdPushConstants(c.cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-            vkCmdDraw(c.cmd, 3, 1, 0, 0);
-            ++c.draws;
-            vkCmdEndRendering(c.cmd);
-        });
+    rc.graph.add_pass("clouds upsample" + suffix,
+                      {{depth, Use::SampledGraphics},
+                       {&v->smooth, Use::SampledGraphics},
+                       {&v->distance, Use::SampledGraphics},
+                       {color, Use::ColorWrite}},
+                      [color, draw, pipe = pipes->upsample, extent = t.extent](PassContext& c) {
+                          Image* const images[] = {color};
+                          // The scene is under the clouds.
+                          draw(c, pipe, extent, images, VK_ATTACHMENT_LOAD_OP_LOAD);
+                      });
 }
 
 }  // namespace viper::render

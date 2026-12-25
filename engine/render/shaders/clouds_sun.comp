@@ -1,0 +1,48 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The depth of cloud towards the sun at every point of the field (clouds_light.h), one layer of the
+// volume at a time and from the top down: a cell's depth is the cloud on the way to the layer above
+// and the depth that is there. So one layer costs a few reads a cell however low the sun is, and the
+// volume can be renewed a layer a frame.
+#include "common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform PushBlock {
+    CloudLightPush pc;
+};
+#define CLOUDS_BASE_M pc.layer.x
+#define CLOUDS_SHAPE_M pc.layer.z
+#include "clouds_field.glsl"
+
+layout(set = 1, binding = 3, r16f) uniform image3D sun_volume;
+
+// The layer above, linear between cells and repeating: this image cannot be sampled while it is
+// written.
+float depth_above(vec2 cell, int layer) {
+    vec2 at = cell - 0.5;
+    ivec2 i = ivec2(floor(at));
+    vec2 f = at - vec2(i);
+    const int last = VIPER_CLOUDS_SUN_SIZE - 1;  // a power of two less one: the mask that wraps
+    float d00 = imageLoad(sun_volume, ivec3(i & last, layer)).r;
+    float d10 = imageLoad(sun_volume, ivec3((i + ivec2(1, 0)) & last, layer)).r;
+    float d01 = imageLoad(sun_volume, ivec3((i + ivec2(0, 1)) & last, layer)).r;
+    float d11 = imageLoad(sun_volume, ivec3((i + ivec2(1, 1)) & last, layer)).r;
+    return mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID.xy, pc.first);
+    const float cell_m = VIPER_CLOUDS_MAP_M / float(VIPER_CLOUDS_SUN_SIZE);
+    const float layers = float(VIPER_CLOUDS_SUN_LAYERS);
+    float height = cloud_light_height(float(id.z), layers, pc.layer.x, pc.layer.y);
+    float above = cloud_light_height(float(id.z + 1), layers, pc.layer.x, pc.layer.y);
+    vec3 at = vec3((vec2(id.xy) + 0.5) * cell_m, height);
+    vec3 to_sun = frame.cloud_sun.xyz;
+    float rise = (above - height) / to_sun.z;
+    float tau = cloud_sun_part(at, to_sun, rise, pc.layer.x);
+    if (id.z + 1 < VIPER_CLOUDS_SUN_LAYERS) {
+        tau += depth_above((at.xy + to_sun.xy * rise) / cell_m, id.z + 1);
+    }
+    imageStore(sun_volume, id, vec4(tau));
+}

@@ -1,0 +1,47 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// How open every point of the cloud field is to the sky and to the sunlit ground (clouds_light.h):
+// nine ways up and nine down through the clouds. The ground counts by how much sun gets there past
+// the clouds. Only that part follows the sun.
+#include "common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform PushBlock {
+    CloudLightPush pc;
+};
+#define CLOUDS_BASE_M pc.layer.x
+#define CLOUDS_SHAPE_M pc.layer.z
+#include "clouds_field.glsl"
+
+layout(set = 1, binding = 4, rg8) uniform writeonly image3D open_volume;
+layout(set = 1, binding = 5) uniform sampler3D sun_depth;
+
+// Mean height of the ground under the clouds, m above the ellipsoid.
+const float GROUND_M = 600.0;
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID) + ivec3(0, 0, pc.first);
+    float base = pc.layer.x;
+    float top = base + pc.layer.y;
+    const float cell_m = VIPER_CLOUDS_MAP_M / float(VIPER_CLOUDS_OPEN_SIZE);
+    float height = cloud_light_height(float(id.z), float(VIPER_CLOUDS_OPEN_LAYERS), base, pc.layer.y);
+    vec3 at = vec3((vec2(id.xy) + 0.5) * cell_m, height);
+    vec3 to_sun = frame.cloud_sun.xyz;
+    vec2 open = vec2(0.0);
+    float all = 0.0;
+    for (int i = 0; i < CLOUD_WAYS; ++i) {
+        vec3 way = cloud_way(i);
+        open.x += way.z * cloud_way_out(at, way, base, top);
+        vec3 down = vec3(way.xy, -way.z);
+        // Where that way meets the ground, and from there up to just under the clouds.
+        vec3 lit = at + down * ((height - GROUND_M) / way.z) +
+                   to_sun * ((base - 40.0 - GROUND_M) / to_sun.z);
+        float tau = textureLod(sun_depth,
+                               vec3(lit.xy / VIPER_CLOUDS_MAP_M,
+                                    cloud_light_level(lit.z, base, pc.layer.y)), 0.0).r;
+        open.y += way.z * cloud_way_out(at, down, base, top) * cloud_ground_lit(tau);
+        all += way.z;
+    }
+    imageStore(open_volume, id, vec4(open / all, 0.0, 0.0));
+}

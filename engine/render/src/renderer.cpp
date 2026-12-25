@@ -379,15 +379,20 @@ bool Renderer::add_stress_scene(const stress::StressContent& content, bool verif
     return true;
 }
 
-bool Renderer::add_clouds() {
+bool Renderer::add_clouds(const clouds::FieldStyle& style) {
     if (!ok_ || m_->clouds) {
         VIPER_LOG_ERROR("render", "clouds: already set up, or the renderer is not running");
         return false;
     }
-    auto pass = std::make_unique<CloudsPass>(m_->ctx, m_->atmosphere);
+    const std::uint64_t start_ns = platform::monotonic_ns();
+    auto pass = std::make_unique<CloudsPass>(m_->ctx, m_->atmosphere, style);
     if (!pass->ok()) {
         return false;  // logged
     }
+    VIPER_LOG_INFO("render",
+                   "clouds: field ({}) made in {:.2f} s, covers up to {:.0f} % of the sky",
+                   style.name, static_cast<double>(platform::monotonic_ns() - start_ns) * 1e-9,
+                   100.0 * pass->greatest_coverage());
     for (const TargetFormat& f : m_->formats) {
         if (!pass->create_pipelines(f)) {
             return false;
@@ -396,6 +401,14 @@ bool Renderer::add_clouds() {
     m_->clouds = std::move(pass);
     m_->list_features();
     return true;
+}
+
+const clouds::FieldStyle* Renderer::cloud_style() const noexcept {
+    return m_ && m_->clouds ? &m_->clouds->style() : nullptr;
+}
+
+double Renderer::greatest_cloud_coverage() const noexcept {
+    return m_ && m_->clouds ? m_->clouds->greatest_coverage() : 0.0;
 }
 
 const StressStats* Renderer::stress_stats() const noexcept {
@@ -795,11 +808,10 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
             u.views[i].viewport = {static_cast<float>(ext.width), static_cast<float>(ext.height),
                                    1.0F / static_cast<float>(ext.width),
                                    1.0F / static_cast<float>(ext.height)};
-            const clouds::EyeCell cell = clouds::eye_cell(c.eye);
-            u.views[i].eye_rem = {cell.remainder[0], cell.remainder[1], cell.remainder[2], 0.0F};
-            u.views[i].eye_x = cell.metre[0];
-            u.views[i].eye_y = cell.metre[1];
-            u.views[i].eye_z = cell.metre[2];
+            const clouds::FieldEye field = clouds::field_eye(c.eye, -ned.down, geo.height.si(),
+                                                             Atmosphere::kBottomRadiusKm * 1e3);
+            u.views[i].cloud_eye = {field.place[0], field.place[1], field.offset[0],
+                                    field.offset[1]};
             cull.push_back({c.eye, c.ecef_to_cam, c.fov,
                             static_cast<double>(ext.height) / (c.fov.up + c.fov.down)});
         }
@@ -812,7 +824,12 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
                   static_cast<float>(Atmosphere::kTopRadiusKm),
                   static_cast<float>(Atmosphere::kBottomRadiusKm + eye_h * 1e-3),
                   static_cast<float>(Atmosphere::aerial_range_km(eye_h))};
-        u.sky_frame = to_float4x4(sky_frame(shared_ref, scene.sun_dir));
+        const Mat3d sky = sky_frame(shared_ref, scene.sun_dir);
+        u.sky_frame = to_float4x4(sky);
+        u.cloud_east = to_float4(clouds::field_frame().east, 0.0F);
+        u.cloud_north = to_float4(clouds::field_frame().north, 0.0F);
+        const float3 cloud_sun = clouds::field_sun(sim::normalized(scene.sun_dir), sky.r[2]);
+        u.cloud_sun = {cloud_sun.x, cloud_sun.y, cloud_sun.z, 0.0F};
         u.hud_rect = {static_cast<float>(scene.hud_field[0] * kD2R),
                       static_cast<float>(scene.hud_field[1] * kD2R),
                       static_cast<float>(scene.hud_field[2] * kD2R),
