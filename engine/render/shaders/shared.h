@@ -326,6 +326,24 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
                                                  // map, z texel (m), w width (m)
 };
 
+// The cloud field (clouds_field.hpp), and the two volumes of light the GPU computes for it
+// (clouds_light.h). The shape repeats every VIPER_CLOUDS_TILE_M, all else every VIPER_CLOUDS_MAP_M.
+#define VIPER_CLOUDS_TILE_M 20480.0f
+#define VIPER_CLOUDS_SHAPE_SIZE 512
+#define VIPER_CLOUDS_SHAPE_SPAN_M 256.0f  // largest distance stored, inside and outside
+#define VIPER_CLOUDS_SHAPE_FLOOR_M 80.0f  // how far the volume reaches below the base
+#define VIPER_CLOUDS_SHAPE_ROOM_M 200.0f  // its height less the layer's
+#define VIPER_CLOUDS_MAP_M 81920.0f
+#define VIPER_CLOUDS_MAP_SIZE 1024
+#define VIPER_CLOUDS_REACH_M 5100.0f
+#define VIPER_CLOUDS_DETAIL_SIZE 128
+#define VIPER_CLOUDS_DETAIL_LEVELS 6
+#define VIPER_CLOUDS_SWING_M 137.4f  // the most the detail moves the surface
+#define VIPER_CLOUDS_SUN_SIZE 512
+#define VIPER_CLOUDS_SUN_LAYERS 32
+#define VIPER_CLOUDS_OPEN_SIZE 256
+#define VIPER_CLOUDS_OPEN_LAYERS 16
+
 // clouds::StepOffset
 #define VIPER_CLOUDS_OFFSET_WORLD 0
 #define VIPER_CLOUDS_OFFSET_FIXED 1
