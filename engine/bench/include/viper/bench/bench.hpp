@@ -256,7 +256,10 @@ struct TerrainCounts {
     std::uint32_t pending = 0;
     double lod_pixels = 0.0;  // the density knob (viper --terrain-lod-pixels)
     double range_cells =
-        0.0;  // effective mesh cells drawn (kMinCells clamp makes the knob saturate)
+        0.0;           // effective mesh cells drawn (kMinCells clamp makes the knob saturate)
+    std::string mesh;  // how the grids are chosen (viper --terrain-mesh)
+    double mesh_pixels = 0.0;  // the error a coarser grid may have (--terrain-mesh-pixels)
+    std::uint64_t triangles = 0;
 };
 
 // The stress scene's sun shadows (--stress-shadows): the switches the cost depends on, the
@@ -285,8 +288,10 @@ struct StressInfo {
     std::uint32_t trees = 0;
     double tree_distance_m = 0.0;      // the knob: instanced meshes beyond it are culled (0: none)
     double min_pixels = 0.0;           // the knob: smaller instances are not drawn (0: all are)
+    double tree_far_pixels = 0.0;      // the knob: smaller trees take the simple crown (0: none)
     std::uint32_t unique_visible = 0;  // kept by the cull at the end of the run
     std::uint32_t instanced_visible = 0;
+    std::uint32_t instanced_far = 0;  // of those, with the simple crown
     bool indirect_count = false;
     std::optional<ShadowInfo> shadows;  // only with sun shadows on
 };

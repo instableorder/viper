@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <numeric>
+#include <optional>
 
 namespace viper::render::stress {
 
@@ -119,14 +120,55 @@ bool triangulate(std::span<const P2> p, std::vector<std::uint32_t>& out) {
     return true;
 }
 
-// A triangle with its own three vertices and the face normal from its winding.
+// The latest vertex at `p` that `accept` takes.
+template <typename Accept>
+std::optional<std::uint32_t> find_vertex(const MeshData& m, const float3& p, Accept accept) {
+    for (std::size_t i = m.vertices.size(); i-- > 0;) {
+        const Vertex& v = m.vertices[i];
+        if (v.position.x == p.x && v.position.y == p.y && v.position.z == p.z && accept(v)) {
+            return static_cast<std::uint32_t>(i);
+        }
+    }
+    return std::nullopt;
+}
+
+std::uint32_t add_vertex(MeshData& m, const Vertex& v) {
+    m.vertices.push_back(v);
+    return static_cast<std::uint32_t>(m.vertices.size() - 1);
+}
+
+// A triangle with the face normal from its winding, sharing the mesh's vertices. It
+// starts at a corner that carries its normal or can take it, else at a new vertex.
 void add_triangle(MeshData& m, float3 a, float3 b, float3 c) {
+    constexpr float kSameFace = 1.0F - 1e-6F;  // cosine: under 0.1 degrees apart
     const float3 n = normalize(cross(b - a, c - a));
-    const auto base = static_cast<std::uint32_t>(m.vertices.size());
-    m.vertices.push_back({a, n});
-    m.vertices.push_back({b, n});
-    m.vertices.push_back({c, n});
-    m.indices.insert(m.indices.end(), {base, base + 1, base + 2});
+    const std::array<float3, 3> corners{a, b, c};
+    const auto same_face = [&n](const Vertex& v) { return dot(v.normal, n) > kSameFace; };
+    const auto faceless = [](const Vertex& v) { return dot(v.normal, v.normal) == 0.0F; };
+
+    std::size_t start = 0;
+    std::optional<std::uint32_t> first;
+    for (std::size_t k = 0; k < 3 && !first; ++k) {
+        start = k;
+        first = find_vertex(m, corners[k], same_face);
+    }
+    for (std::size_t k = 0; k < 3 && !first; ++k) {
+        start = k;
+        first = find_vertex(m, corners[k], faceless);
+        if (first) {
+            m.vertices[*first].normal = n;
+        }
+    }
+    if (!first) {
+        start = 0;
+        first = add_vertex(m, {corners[0], n});
+    }
+    m.indices.push_back(*first);
+    for (std::size_t k = 1; k < 3; ++k) {
+        const float3& p = corners[(start + k) % 3];
+        const auto shared = find_vertex(m, p, [](const Vertex&) { return true; });
+        m.indices.push_back(shared ? *shared : add_vertex(m, {p, {}}));
+    }
 }
 
 // Rotation about up (z) by yaw.
@@ -265,6 +307,27 @@ MeshData tree_crown() {
     return m;
 }
 
+MeshData tree_far_crown() {
+    constexpr std::size_t kSides = 3;
+    constexpr float kRadius = 0.45F;
+    constexpr float kWidestZ = 0.6F;
+    const float3 apex{0.0F, 0.0F, 1.0F};
+    const float3 foot{0.0F, 0.0F, 0.0F};
+    std::array<float3, kSides> ring{};
+    for (std::size_t k = 0; k < kSides; ++k) {
+        const double a = core::dm::kTwoPi * static_cast<double>(k) / static_cast<double>(kSides);
+        ring[k] = {kRadius * static_cast<float>(core::dm::cos(a)),
+                   kRadius * static_cast<float>(core::dm::sin(a)), kWidestZ};
+    }
+    MeshData m;
+    for (std::size_t k = 0; k < kSides; ++k) {
+        const std::size_t n = (k + 1) % kSides;
+        add_triangle(m, apex, ring[k], ring[n]);
+        add_triangle(m, foot, ring[n], ring[k]);
+    }
+    return m;
+}
+
 SceneFrame make_frame(const Anchor& anchor) {
     const sim::geo::Geodetic g{sim::degrees(anchor.latitude_deg),
                                sim::degrees(anchor.longitude_deg), sim::metres(anchor.height_m)};
@@ -288,11 +351,12 @@ float3 scene_position(const SceneFrame& frame, double latitude_deg, double longi
     return to_float(frame.to_ecef.transposed() * (p - frame.origin_ecef));
 }
 
-std::int32_t StressContent::add_mesh(MeshData data, MeshMode mode) {
+std::int32_t StressContent::add_mesh(MeshData data, MeshMode mode, std::int32_t far_mesh) {
     Mesh m;
     m.bounds = bounding_sphere(data);
     m.data = std::move(data);
     m.mode = mode;
+    m.far_mesh = far_mesh;
     meshes_.push_back(std::move(m));
     return static_cast<std::int32_t>(meshes_.size() - 1);
 }
@@ -447,7 +511,8 @@ StressContent build_content(const SceneFile& scene, const HeightFn& ground,
     }
 
     if (!scene.trees.empty()) {
-        const std::int32_t crown = content.add_mesh(tree_crown(), MeshMode::Instanced);
+        const std::int32_t far_crown = content.add_mesh(tree_far_crown(), MeshMode::Instanced);
+        const std::int32_t crown = content.add_mesh(tree_crown(), MeshMode::Instanced, far_crown);
         for (const TreeRecord& t : scene.trees) {
             const double lat = lat_of(dbl(t.north));
             const double lon = lon_of(dbl(t.east));

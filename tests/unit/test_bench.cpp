@@ -249,7 +249,14 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
     info.utc_days = 9784.270833;
     info.warmup_frames = 120;
     info.settle_frames = 45;
-    info.terrain = {12, 40, 0, 6.0};
+    info.terrain = {.drawn = 12,
+                    .resident = 40,
+                    .pending = 0,
+                    .lod_pixels = 6.0,
+                    .range_cells = 0.0,
+                    .mesh = "fixed",
+                    .mesh_pixels = 2.0,
+                    .triangles = 104448};
     const std::string row = format_row(info, s);
     CHECK(row.front() == '{' && row.back() == '}');
     CHECK(row.find('\n') == std::string::npos);
@@ -284,7 +291,8 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
                    "\"triangles\":500,\"dispatch_groups\":0}"));
     CHECK(contains(row,
                    "\"terrain\":{\"drawn\":12,\"resident\":40,\"pending\":0,"
-                   "\"lod_pixels\":6.0000,\"range_cells\":0.0000}"));
+                   "\"lod_pixels\":6.0000,\"range_cells\":0.0000,\"mesh\":\"fixed\","
+                   "\"mesh_pixels\":2.0000,\"triangles\":104448}"));
     CHECK(!contains(row, "\"vr\""));
     CHECK(!contains(row, "\"stress\""));  // only a --stress run states one
     // The row states the run as it ended, not as it asked to be.
@@ -346,6 +354,8 @@ VIPER_TEST(
     st.trees = 1000000;
     st.tree_distance_m = 5000.0;
     st.min_pixels = 2.5;
+    st.tree_far_pixels = 8.0;
+    st.instanced_far = 200000;
     st.unique_visible = 1500;
     st.instanced_visible = 250000;
     st.indirect_count = true;
@@ -354,8 +364,10 @@ VIPER_TEST(
     CHECK(contains(row,
                    "\"stress\":{\"scene\":\"vegas\",\"scene_hash\":\"00ff00ff00ff00ff\","
                    "\"buildings\":98765,\"ribbon_chunks\":4321,\"trees\":1000000,"
-                   "\"tree_distance_m\":5000.0000,\"min_pixels\":2.5000,\"unique_visible\":1500,"
-                   "\"instanced_visible\":250000,\"indirect_count\":true}"));
+                   "\"tree_distance_m\":5000.0000,\"min_pixels\":2.5000,"
+                   "\"tree_far_pixels\":8.0000,\"unique_visible\":1500,"
+                   "\"instanced_visible\":250000,\"instanced_far\":200000,"
+                   "\"indirect_count\":true}"));
     CHECK(!contains(row, "\"shadows\""));
     info.stress->shadows = ShadowInfo{.trees = true,
                                       .freeze = false,

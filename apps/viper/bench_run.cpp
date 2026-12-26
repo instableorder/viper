@@ -72,7 +72,14 @@ bool BenchRun::write(const render::Renderer& renderer, const render::RenderSetti
     info_.render_scale = settings.render_scale;
     info_.exposure_ev100 = settings.fixed_ev100;
     if (const render::TerrainStats* ts = renderer.terrain_stats()) {
-        info_.terrain = {ts->drawn, ts->resident, ts->pending, ts->lod_pixels, ts->range_cells};
+        info_.terrain = {.drawn = ts->drawn,
+                         .resident = ts->resident,
+                         .pending = ts->pending,
+                         .lod_pixels = ts->lod_pixels,
+                         .range_cells = ts->range_cells,
+                         .mesh = std::string(render::terrain_mesh_name(ts->mesh)),
+                         .mesh_pixels = ts->mesh_pixels,
+                         .triangles = ts->triangles};
     }
     // Empty without --clouds: then there is no layer, whatever the settings say.
     const std::optional<VkExtent2D> march = renderer.clouds_march_extent();
@@ -95,6 +102,8 @@ bool BenchRun::write(const render::Renderer& renderer, const render::RenderSetti
             info_.stress->instanced_visible = st->instanced_visible;
             info_.stress->tree_distance_m = st->tree_distance_m;
             info_.stress->min_pixels = st->min_pixels;
+            info_.stress->tree_far_pixels = st->tree_far_pixels;
+            info_.stress->instanced_far = st->instanced_far;
             info_.stress->indirect_count = st->indirect_count;
             if (const render::StressShadowStats& sh = st->shadows; sh.enabled) {
                 const auto per_level = [&sh](const auto& counts) {

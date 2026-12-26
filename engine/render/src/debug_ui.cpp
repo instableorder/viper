@@ -47,7 +47,8 @@ void DebugUi::draw(const std::vector<std::pair<std::string, std::string>>& overl
             }
             ImGui::EndTable();
         }
-        ImGui::TextDisabled("` or F1: console   F3: this overlay   F11 or Alt+Enter: fullscreen");
+        ImGui::TextDisabled(
+            "` or F1: console   F3: this overlay   F5: performance   F11 or Alt+Enter: fullscreen");
         ImGui::End();
     } else {
         ImGui::End();

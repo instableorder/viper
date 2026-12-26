@@ -1,0 +1,147 @@
+#include "performance_panel.hpp"
+
+#include <array>
+#include <cstdint>
+#include <format>
+#include <imgui.h>
+#include <string>
+
+namespace viper::app {
+
+namespace {
+
+bool slider(const char* label, double& value, double lo, double hi, const char* format) {
+    return ImGui::SliderScalar(label, ImGuiDataType_Double, &value, &lo, &hi, format,
+                               ImGuiSliderFlags_AlwaysClamp);
+}
+
+// A slider whose value reaches `applied` when it is let go.
+void slider_on_release(const char* label, double& dragged, double& applied, double lo, double hi) {
+    slider(label, dragged, lo, hi, "%.2f");
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        applied = dragged;
+    } else if (!ImGui::IsItemActive()) {
+        dragged = applied;  // the console may have changed it
+    }
+}
+
+void line(const std::string& text) {
+    ImGui::TextUnformatted(text.c_str());
+}
+
+bool section(const char* label) {
+    return ImGui::CollapsingHeader(label, ImGuiTreeNodeFlags_DefaultOpen);
+}
+
+}  // namespace
+
+PerformancePanel::PerformancePanel(render::RenderSettings& settings)
+    : settings_(settings),
+      start_(settings),
+      render_scale_(settings.render_scale),
+      clouds_march_scale_(settings.clouds_march_scale) {}
+
+void PerformancePanel::draw(const render::Renderer& renderer) {
+    if (!open_) {
+        return;
+    }
+    ImGui::SetNextWindowSize(ImVec2{520.0F, 560.0F}, ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Performance (F5)", &open_)) {
+        line(std::format("GPU time {:.2f} ms", renderer.gpu_ms()));
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Reset")) {
+            reset();
+        }
+        ImGui::PushItemWidth(220.0F);
+        draw_picture();
+        if (const render::TerrainStats* ts = renderer.terrain_stats()) {
+            draw_terrain(*ts);
+        }
+        if (const render::StressStats* ss = renderer.stress_stats()) {
+            draw_city(*ss);
+        }
+        if (renderer.clouds_march_extent()) {
+            draw_clouds();
+        }
+        ImGui::PopItemWidth();
+    }
+    ImGui::End();
+}
+
+void PerformancePanel::draw_picture() {
+    if (!section("Picture")) {
+        return;
+    }
+    slider_on_release("render scale", render_scale_, settings_.render_scale, 0.25, 2.0);
+    ImGui::TextUnformatted("anti-aliasing");
+    for (const std::uint32_t samples : {1U, 2U, 4U, 8U}) {
+        ImGui::SameLine();
+        const std::string label = samples == 1 ? "off" : std::format("{}x", samples);
+        if (ImGui::RadioButton(label.c_str(), settings_.msaa == samples)) {
+            settings_.msaa = samples;
+        }
+    }
+}
+
+void PerformancePanel::draw_terrain(const render::TerrainStats& stats) {
+    if (!section("Terrain")) {
+        return;
+    }
+    line(std::format("{} k triangles", stats.triangles / 1000));
+    slider("detail distance: pixels per mesh cell", settings_.terrain_lod_pixels, 1.0, 16.0,
+           "%.1f px");
+    ImGui::TextUnformatted("mesh");
+    for (const render::TerrainMesh mesh :
+         {render::TerrainMesh::Fixed, render::TerrainMesh::Adaptive, render::TerrainMesh::Fine}) {
+        ImGui::SameLine();
+        const std::string label{render::terrain_mesh_name(mesh)};
+        if (ImGui::RadioButton(label.c_str(), settings_.terrain_mesh == mesh)) {
+            settings_.terrain_mesh = mesh;
+        }
+    }
+    ImGui::BeginDisabled(settings_.terrain_mesh == render::TerrainMesh::Fixed);
+    slider("height error of flat ground", settings_.terrain_mesh_pixels, 0.25, 8.0, "%.2f px");
+    ImGui::EndDisabled();
+}
+
+void PerformancePanel::draw_city(const render::StressStats& stats) {
+    if (!section("City and trees")) {
+        return;
+    }
+    line(std::format("{} houses and roads, {} trees ({} simple)", stats.unique_visible,
+                     stats.instanced_visible, stats.instanced_far));
+    slider("smallest house or road", settings_.stress_min_pixels, 0.0, 10.0, "%.1f px");
+    slider("simple trees below", settings_.stress_tree_far_pixels, 0.0, 60.0, "%.0f px");
+    slider("tree distance (0: no limit)", settings_.stress_tree_distance_m, 0.0, 20000.0, "%.0f m");
+    ImGui::Checkbox("sun shadows", &settings_.stress_shadows);
+    ImGui::BeginDisabled(!settings_.stress_shadows);
+    ImGui::SameLine();
+    ImGui::Checkbox("of trees too", &settings_.stress_shadow_trees);
+    slider("shortest far shadow", settings_.stress_shadow_far_texels, 1.0, 8.0, "%.1f texels");
+    ImGui::EndDisabled();
+}
+
+void PerformancePanel::draw_clouds() {
+    if (!section("Clouds")) {
+        return;
+    }
+    slider_on_release("cloud resolution", clouds_march_scale_, settings_.clouds_march_scale, 0.25,
+                      1.0);
+}
+
+void PerformancePanel::reset() {
+    settings_.render_scale = start_.render_scale;
+    settings_.msaa = start_.msaa;
+    settings_.terrain_lod_pixels = start_.terrain_lod_pixels;
+    settings_.terrain_mesh = start_.terrain_mesh;
+    settings_.terrain_mesh_pixels = start_.terrain_mesh_pixels;
+    settings_.stress_min_pixels = start_.stress_min_pixels;
+    settings_.stress_tree_far_pixels = start_.stress_tree_far_pixels;
+    settings_.stress_tree_distance_m = start_.stress_tree_distance_m;
+    settings_.stress_shadows = start_.stress_shadows;
+    settings_.stress_shadow_trees = start_.stress_shadow_trees;
+    settings_.stress_shadow_far_texels = start_.stress_shadow_far_texels;
+    settings_.clouds_march_scale = start_.clouds_march_scale;
+}
+
+}  // namespace viper::app

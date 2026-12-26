@@ -81,6 +81,7 @@ private:
     struct Expected {  // what the CPU cull kept for a frame, by slot
         std::uint32_t unique = 0;
         std::uint32_t instanced = 0;
+        std::uint32_t far_count = 0;
         bool valid = false;
     };
 
@@ -101,6 +102,7 @@ private:
     std::uint32_t instanced_slots_ = 0;              // instanced meshes
     std::vector<std::int32_t> instanced_list_base_;  // per instanced slot: where its kept instances
                                                      // start in the visible list
+    std::uint32_t far_slots_ = 0;                    // bit per instanced slot: a far mesh's draw
     stress::SceneFrame frame_;
     Buffer vertices_, indices_, instances_, meshes_, materials_;
     Buffer commands_, counters_, visible_;
@@ -116,7 +118,7 @@ private:
     std::uint32_t cull_groups_ = 0;
     // For verify mode.
     std::vector<stress::Instance> ref_instances_;
-    std::vector<stress::MeshMode> ref_modes_;
+    std::vector<stress::MeshTraits> ref_meshes_;
     stress::CullParams last_params_;
     StressStats stats_;
 

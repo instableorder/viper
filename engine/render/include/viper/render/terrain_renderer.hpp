@@ -139,6 +139,8 @@ struct TerrainStats {
     // Drawn nodes per mesh density (terrain_lod::kDensities).
     std::array<std::uint32_t, terrain_lod::kDensityCount> drawn_by_density{};
     std::uint64_t triangles = 0;  // of the drawn nodes, skirts included, once
+    TerrainMesh mesh = TerrainMesh::Adaptive;
+    double mesh_pixels = 0.0;  // the error on screen a coarser grid may have
 };
 
 // The mesh part of the stats as one line.

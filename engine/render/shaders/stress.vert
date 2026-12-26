@@ -26,7 +26,7 @@ layout(location = 0) in vec3 in_pos;
 layout(location = 1) in vec3 in_normal;
 
 layout(location = 0) out vec3 out_rel;  // ECEF metres from the view's reference eye
-layout(location = 1) out vec3 out_normal;
+layout(location = 1) flat out vec3 out_normal;  // the face's, from its first vertex
 layout(location = 2) flat out int out_material;
 
 void main() {

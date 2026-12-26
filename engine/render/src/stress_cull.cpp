@@ -15,7 +15,7 @@ float4 plane(const float3& normal, const float3& eye) {
 
 CullParams make_cull_params(std::span<const CullView> eyes, const SceneFrame& frame,
                             std::array<float, 2> max_distance, float fade_fraction,
-                            float min_pixels) {
+                            float min_pixels, float far_mesh_pixels) {
     CullParams p;
     p.max_distance = max_distance;
     p.fade_fraction = fade_fraction;
@@ -49,6 +49,10 @@ CullParams make_cull_params(std::span<const CullView> eyes, const SceneFrame& fr
     }
     if (min_pixels > 0.0F) {
         p.size_reach = static_cast<float>(pixels_per_tangent / static_cast<double>(min_pixels));
+    }
+    if (far_mesh_pixels > 0.0F) {
+        p.full_mesh_reach =
+            static_cast<float>(pixels_per_tangent / static_cast<double>(far_mesh_pixels));
     }
     return p;
 }
@@ -85,6 +89,15 @@ bool too_small(const CullParams& params, const Sphere& s, float size) noexcept {
     return dot(d, d) >= limit * limit;
 }
 
+bool takes_far_mesh(const CullParams& params, const Sphere& s) noexcept {
+    const float limit = 2.0F * s.radius * params.full_mesh_reach;
+    if (!(limit > 0.0F)) {
+        return false;
+    }
+    const float3 d = s.centre - params.eye;
+    return dot(d, d) >= limit * limit;
+}
+
 bool visible(const CullParams& params, MeshMode mode, const Sphere& s, float size) noexcept {
     return !too_far(params, mode, s) && !too_small(params, s, size) && in_frusta(params, s);
 }
@@ -109,26 +122,32 @@ float size_fade(const CullParams& params, const Sphere& s, float size) noexcept 
     return std::clamp((limit - dist) / (kSizeFadeFraction * limit), 0.0F, 1.0F);
 }
 
-CullResult cull_reference(std::span<const Instance> instances, std::span<const MeshMode> mesh_modes,
+std::vector<MeshTraits> mesh_traits(const StressContent& content) {
+    std::vector<MeshTraits> traits;
+    traits.reserve(content.meshes().size());
+    for (const StressContent::Mesh& m : content.meshes()) {
+        traits.push_back({m.mode, m.far_mesh >= 0});
+    }
+    return traits;
+}
+
+CullResult cull_reference(std::span<const Instance> instances, std::span<const MeshTraits> meshes,
                           const CullParams& params) {
     CullResult r;
     for (std::size_t i = 0; i < instances.size(); ++i) {
-        const MeshMode mode = mesh_modes[static_cast<std::size_t>(instances[i].mesh)];
-        if (visible(params, mode, instances[i].sphere, instances[i].size)) {
-            (mode == MeshMode::Unique ? r.unique : r.instanced)
+        const MeshTraits& mesh = meshes[static_cast<std::size_t>(instances[i].mesh)];
+        if (visible(params, mesh.mode, instances[i].sphere, instances[i].size)) {
+            (mesh.mode == MeshMode::Unique ? r.unique : r.instanced)
                 .push_back(static_cast<std::uint32_t>(i));
+            r.far_count +=
+                mesh.has_far_mesh && takes_far_mesh(params, instances[i].sphere) ? 1U : 0U;
         }
     }
     return r;
 }
 
 CullResult cull_reference(const StressContent& content, const CullParams& params) {
-    std::vector<MeshMode> modes;
-    modes.reserve(content.meshes().size());
-    for (const StressContent::Mesh& m : content.meshes()) {
-        modes.push_back(m.mode);
-    }
-    return cull_reference(content.instances(), modes, params);
+    return cull_reference(content.instances(), mesh_traits(content), params);
 }
 
 }  // namespace viper::render::stress
