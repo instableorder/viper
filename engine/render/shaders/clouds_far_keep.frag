@@ -75,9 +75,13 @@ void main() {
     }
 
     // Where this pixel was in the last frame, by how far away the cloud around it is.
-    vec3 dir = far_ray((vec2(pixel) + 0.5) / size);
+    vec2 place = (vec2(pixel) + 0.5) / size;
+    vec3 dir = far_ray(place);
     vec3 before = far_place((far.to_last * vec4(dir * nearest, 1.0)).xyz, far.shape.w);
-    vec2 was = before.xy * size - 0.5;
+    // A GPU's atan is some hundredths of a pixel off. Added up from frame to frame that shifts the
+    // pixels the more the older they are, which shows as stripes: less what it is off right here.
+    vec2 off = far_place(dir * mat3(far.axes), far.shape.x).xy - place;
+    vec2 was = (before.xy - off) * size - 0.5;
     bool known = far.shape.z > 0.0 && before.z > 0.0 && all(greaterThan(was, vec2(1.0))) &&
                  all(lessThan(was, size - 2.0));
     vec2 kept_distance = vec2(-1.0, 0.0);
