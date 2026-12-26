@@ -127,6 +127,7 @@
 //                          samples towards the sun
 //     --clouds-coverage F  the share of the sky with cloud overhead, from 0 (clear). small:
 //                          default 0.11, at most 0.22; towers: default 0.3, at most 0.49
+//     --clouds-size F      how large the large cumulus are (0.3..1, default 0.7)
 //     --clouds-cover F     the low clouds from clear (0) to overcast (1): sets --clouds-coverage
 //                          and the stratocumulus of --clouds-sheets (console: render cloud-cover)
 //     --clouds-keep F      share of far clouds kept from the last frames, 0..0.98, against shimmer
@@ -360,6 +361,7 @@ struct Options {
     std::uint32_t clouds_steps = 0;         // 0: the quality's
     std::optional<double> clouds_coverage;  // the field's own if not given
     const render::clouds::FieldStyle* clouds_field = &render::clouds::kSmallCumulus;
+    double clouds_size = 0.7;
     render::clouds::Quality clouds_quality = render::clouds::Quality::Target;
     render::clouds::SheetAmounts clouds_sheets{};
     double clouds_keep = render::RenderSettings{}.clouds_keep;
@@ -549,6 +551,9 @@ std::optional<Options> parse_args(int argc, char** argv) {
             double coverage = 0.0;
             ok = parse_number(value(), coverage) && coverage >= 0.0 && coverage <= 1.0;
             o.clouds_coverage = coverage;
+        } else if (a == "--clouds-size") {
+            ok = parse_number(value(), o.clouds_size) && o.clouds_size >= 0.3 &&
+                 o.clouds_size <= 1.0;
         } else if (a == "--clouds-cover") {
             double cover = 0.0;
             ok = parse_number(value(), cover) && cover >= 0.0 && cover <= 1.0;
@@ -1674,7 +1679,7 @@ int main(int argc, char** argv) {
 
     // --clouds: the cloud field, before the first frame.
     if (o.clouds) {
-        if (!renderer->add_clouds(*o.clouds_field)) {
+        if (!renderer->add_clouds(render::clouds::sized(*o.clouds_field, o.clouds_size))) {
             VIPER_LOG_ERROR("render", "clouds: cannot set up the cloud layer");
             return 5;
         }

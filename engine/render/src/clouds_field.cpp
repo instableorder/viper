@@ -174,6 +174,14 @@ float skirt_share(float above) noexcept {
 
 }  // namespace
 
+FieldStyle sized(FieldStyle style, double size) noexcept {
+    const auto s = static_cast<float>(size);
+    style.radius_max = std::max(style.radius_max * s, 1.2F * style.radius_min);
+    style.thickness *= s;
+    style.carpet *= s;
+    return style;
+}
+
 const FieldStyle* find_field_style(std::string_view name) noexcept {
     for (const FieldStyle* s : {&kSmallCumulus, &kTowers}) {
         if (name == s->name) {

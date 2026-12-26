@@ -83,6 +83,9 @@ inline constexpr FieldStyle kTowers{.name = "towers",
                                     .gap = 0.95F,
                                     .decaying = 0.15F,
                                     .absent = 0.25F};
+// The same sky with all but its smallest clouds `size` times as large, and more of them: as wide and
+// as tall, the heads on them as they are.
+[[nodiscard]] FieldStyle sized(FieldStyle style, double size) noexcept;
 // Null for a name that is none of the two.
 [[nodiscard]] const FieldStyle* find_field_style(std::string_view name) noexcept;
 
