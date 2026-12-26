@@ -1,6 +1,7 @@
 #include "clouds_weather_pass.hpp"
 
 #include "clouds_lab.hpp"
+#include "dev_dial.hpp"
 #include "shader_types.hpp"
 
 #include <viper/core/log.hpp>
@@ -408,18 +409,22 @@ bool CloudsWeather::grow(WeatherKit& kit, const clouds::Weather& weather, Image&
         return false;
     }
     gpu::WeatherPush push{};
-    push.stir = 0.05F + 0.3F * weather.growth;
-    push.gusts = 0.5F;
+    const float g_ = weather.growth;
+    push.stir = dial("stir", 0.03F + 0.3F * g_ * g_);
+    push.bulge = dial("bulge", 0.3F);
+    push.gusts = dial("gusts", 0.4F);
+    push.mixing = dial("mix", 0.05F);
+    push.held = dial("held", 0.5F);
     push.shear = weather.wind * 1e-3F;
     push.bank_m = std::max(1.35F * weather.depth, 1000.0F);
-    push.heat = 0.04F;
-    push.vapour = 0.03F;
+    push.heat = dial("heat", 0.05F * g_);
+    push.vapour = dial("vapour", 0.04F * g_);
     push.seed = static_cast<int>(weather.seed);
 
     // Most of the time in coarse cells: large shapes take long to form but not many cells. Then the
     // heads get theirs in finer ones.
-    constexpr double kCoarseS = 1200.0;
-    constexpr double kFineS = 300.0;
+    const auto kCoarseS = static_cast<double>(dial("coarse", 300.0F + 1200.0F * g_));
+    const auto kFineS = static_cast<double>(dial("fine", 240.0F));
     auto coarse =
         std::make_unique<Air>(g, kit, VIPER_WEATHER_CELLS / 2, VIPER_WEATHER_LAYERS / 2, weather);
     if (coarse->ok()) {
@@ -546,7 +551,7 @@ bool CloudsWeather::store(WeatherKit& kit, const Image& distances) {
         const VkDescriptorSet open_set = kit.set({{0, field.view}, {6, open.view}});
         gpu::WeatherPush push{};
         push.cell_m = VIPER_WEATHER_TILE_M / static_cast<float>(VIPER_WEATHER_CELLS);
-        push.knobs = 1.0F;
+        push.knobs = dial("knobs", 1.0F);
         g.submit_now([&](VkCommandBuffer cmd) {
             for (Image* i : {&field, &noise, &clear, &open, &sun, &ways[0], &ways[1]}) {
                 transition(cmd, *i, kGeneral, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,

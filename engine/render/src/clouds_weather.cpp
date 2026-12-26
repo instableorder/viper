@@ -1,6 +1,7 @@
 #include <viper/render/clouds_weather.hpp>
 #include <viper/sim/console.hpp>
 
+#include "dev_dial.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -184,7 +185,12 @@ std::vector<float4> weather_map(const Weather& weather) {
         const float good = weather.cover > 0.0F ? low[i] - rim : -1.0F;
         const float bank = weather.banks > 0.0F ? high[i] - bank_rim : -1.0F;
         // Taller in the middle of a mass than near its rim, and not the same everywhere.
-        const float tall = std::clamp(0.30F + 1.5F * good + 0.55F * map[i].y, 0.15F, 1.25F);
+        // In shelves here and there, as heads stop at the same height.
+        const float shelf = dial("shelf", 0.5F);
+        const float raw = std::clamp(dial("t0", 0.30F) + dial("t1", 1.5F) * good + dial("t2", 0.55F) * map[i].y, dial("tl", 0.15F), dial("th", 1.25F));
+        const float level = std::floor(raw / 0.33F);
+        const float step = 0.33F * (level + smoothstep(0.25F, 0.75F, raw / 0.33F - level));
+        const float tall = std::lerp(raw, step, shelf);
         const float thick = 220.0F + 380.0F * std::max(bank, 0.0F) + 120.0F * map[i].w;
         map[i] = {good, weather.depth * tall, bank, std::clamp(thick, 120.0F, 520.0F)};
     }
@@ -201,11 +207,11 @@ std::vector<float4> resting_air(const Weather& weather, float cell_m, int layers
     constexpr float kGround = 300.0F;  // potential temperature of the air under the clouds (K)
     constexpr float kGravityOverHeat = 9.81F / 1005.0F;
     // Just stable enough that cloud in it neither shoots up nor sinks (K per m).
-    constexpr float kLapse = 5.4e-3F;
+    const float kLapse = dial("lapse", 5.6F) * 1e-3F;
     // A lid over the tallest masses keeps their tops level; above it the banks lie.
-    const float lid = VIPER_WEATHER_GROUND_M + 1.05F * weather.depth + 60.0F;
-    constexpr float kLidK = 6.0F;
-    constexpr float kLidM = 200.0F;
+    const float lid = VIPER_WEATHER_GROUND_M + dial("lid", 1.05F) * weather.depth + 60.0F;
+    const float kLidK = dial("lidk", 6.0F);
+    const float kLidM = dial("lidm", 200.0F);
     const auto air_at = [&](float z) {
         float4 a;
         a.z = 1.0F - kGravityOverHeat * z / kGround;
@@ -222,8 +228,8 @@ std::vector<float4> resting_air(const Weather& weather, float cell_m, int layers
         const float z = (static_cast<float>(i) + 0.5F) * cell_m;
         float4 a = air_at(z);
         const float up = (z - VIPER_WEATHER_GROUND_M) / (lid - VIPER_WEATHER_GROUND_M);
-        float humid = std::lerp(0.92F, 0.85F, std::clamp(up, 0.0F, 1.0F));
-        humid = std::lerp(humid, 0.55F, smoothstep(lid - 0.5F * kLidM, lid + 0.5F * kLidM, z));
+        float humid = std::lerp(dial("rh", std::lerp(0.98F, 0.90F, weather.growth)), dial("rt", std::lerp(0.95F, 0.82F, weather.growth)), std::clamp(up, 0.0F, 1.0F));
+        humid = std::lerp(humid, dial("ra", 0.75F), smoothstep(lid - 0.5F * kLidM, lid + 0.5F * kLidM, z));
         const float holds = std::min(humid * most_vapour(a.x, a.z, a.w), mixed);
         a.y = std::lerp(
             mixed, holds,

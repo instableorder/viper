@@ -396,6 +396,10 @@ struct WeatherPush {
     int axis;   // clouds_weather_clear.comp
     int first;  // the first layer to light
     int jump;   // clouds_weather_surface.comp, cells
+    float mixing;  // how strongly small eddies mix sheared air
+    float held;    // share of the water it would have condensed that a painted cloud holds
+    float bulge;   // how far the sides of the painted clouds bulge out and in, in the map's measure
+    int pad0;
     int pad1;
     int pad2;
 };
