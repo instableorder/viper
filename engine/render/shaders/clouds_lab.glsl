@@ -5,7 +5,8 @@
 #ifndef VIPER_CLOUDS_LAB_GLSL
 #define VIPER_CLOUDS_LAB_GLSL
 
-const float LAB_UNIT_M = 400.0;   // metres in one of its kilometres: its clouds are giants
+// Metres in one of its kilometres, 400 at the full size (its clouds are giants): the layer is six high.
+#define LAB_UNIT_M (pc.layer.y / 6.0)
 const float LAB_TILE = 102.4;     // the field repeats, units
 const float LAB_HIGH = 6.4;       // height of the volumes, units
 const float LAB_LOW = -0.5;       // where they begin

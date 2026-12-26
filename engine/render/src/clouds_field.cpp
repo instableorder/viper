@@ -175,10 +175,12 @@ float skirt_share(float above) noexcept {
 }  // namespace
 
 FieldStyle sized(FieldStyle style, double size) noexcept {
+    const auto s = static_cast<float>(size);
     if (style.name == kLab.name) {
+        // Its field has to repeat a whole number of times over the map: twice at the full size.
+        style.thickness *= 2.0F / std::round(2.0F / std::clamp(s, 0.3F, 1.0F));
         return style;
     }
-    const auto s = static_cast<float>(size);
     style.radius_max = std::max(style.radius_max * s, 1.2F * style.radius_min);
     style.thickness *= s;
     style.carpet *= s;
