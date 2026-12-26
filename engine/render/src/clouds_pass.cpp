@@ -4,6 +4,7 @@
 
 #include <viper/core/log.hpp>
 #include <viper/render/clouds.hpp>
+#include <viper/sim/geo.hpp>
 
 #include <algorithm>
 #include <array>
@@ -179,10 +180,27 @@ CloudsPass::CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds:
         lab_ = std::make_unique<CloudsLab>(ctx_, field_sampler_, detail_sampler_, sun_depth_);
         ok_ = lab_->ok();
     }
+    if (ok_ && style.name == clouds::kWeather.name) {
+        weather_ = std::make_unique<CloudsWeather>(ctx_, style.weather, field_sampler_);
+        ok_ = weather_->ok();
+    }
+}
+
+CloudsPass::Volumes CloudsPass::volumes() noexcept {
+    if (lab_) {
+        return {&lab_->field, &lab_->cells, &lab_->lighting,
+                &sun_depth_,  &lab_->clear, "+CLOUD_LAB"};
+    }
+    if (weather_) {
+        return {&weather_->field, &weather_->noise, &weather_->open,
+                &weather_->sun,   &weather_->clear, "+CLOUD_WEATHER"};
+    }
+    return {&shape_, &detail_, &openness_, &sun_depth_, &lanes_, ""};
 }
 
 CloudsPass::~CloudsPass() {
     lab_.reset();
+    weather_.reset();
     Gpu& g = ctx_.gpu();
     pipes_.destroy_all(g);
     for (auto& v : views_) {
@@ -299,24 +317,31 @@ bool CloudsPass::create_pipelines(const TargetFormat& format) {
     d.depth_write = false;
     d.view_mask = format.view_mask();
     d.color_formats = {kMarchFormat, kDistanceFormat};
-    d.fragment = lab_ ? "clouds_march.frag+CLOUD_LAB" : "clouds_march.frag";
+    const std::string variant{volumes().variant};
+    const std::string march = "clouds_march.frag" + variant;
+    const std::string march_after = "clouds_march_after_sheets.frag" + variant;
+    // Cloud Lab's have no far view, so its parts are never drawn.
+    const std::string parts = lab_ ? "" : variant;
+    const std::string near = "clouds_near.frag" + parts;
+    const std::string near_after = "clouds_near_after_sheets.frag" + parts;
+    const std::string far = "clouds_far.frag" + parts;
+    d.fragment = march;
     p.march = create_graphics_pipeline(ctx_.gpu(), d);
-    d.fragment = "clouds_near.frag";
+    d.fragment = near;
     p.near = create_graphics_pipeline(ctx_.gpu(), d);
-    d.fragment = "clouds_near_after_sheets.frag";
+    d.fragment = near_after;
     p.near_after = create_graphics_pipeline(ctx_.gpu(), d);
     d.fragment = "clouds_far_behind.frag";
     p.far_behind = create_graphics_pipeline(ctx_.gpu(), d);
     d.fragment = "clouds_far_and_sheets_behind.frag";
     p.far_and_behind = create_graphics_pipeline(ctx_.gpu(), d);
     d.view_mask = 0;
-    d.fragment = "clouds_far.frag";
+    d.fragment = far;
     p.far = create_graphics_pipeline(ctx_.gpu(), d);
     d.view_mask = format.view_mask();
     d.fragment = "clouds_sheets_before.frag";
     p.before = create_graphics_pipeline(ctx_.gpu(), d);
-    d.fragment =
-        lab_ ? "clouds_march_after_sheets.frag+CLOUD_LAB" : "clouds_march_after_sheets.frag";
+    d.fragment = march_after;
     p.march_after = create_graphics_pipeline(ctx_.gpu(), d);
     d.fragment = "clouds_sheets_behind.frag";
     p.behind = create_graphics_pipeline(ctx_.gpu(), d);
@@ -355,12 +380,18 @@ void CloudsPass::extract(const Scene& scene, std::span<const CullView> /*cull*/,
                          std::uint32_t /*slot*/) {
     settings_ = scene.settings;
     sun_ = sim::normalized(scene.sun_dir);
+    if (!scene.views.empty()) {
+        const sim::geo::Geodetic at = sim::geo::to_geodetic(scene.views[0].eye);
+        const sim::geo::NedFrame ned = sim::geo::ned_frame(at.latitude, at.longitude);
+        field_sun_ = clouds::field_sun(sun_, -ned.down);
+    }
 }
 
 std::array<float, 4> CloudsPass::layer() const {
     constexpr float kCellM = VIPER_CLOUDS_TILE_M / static_cast<float>(VIPER_CLOUDS_SHAPE_SIZE);
     const clouds::FieldStyle& style = field_.style();
-    return {style.base, style.thickness, static_cast<float>(field_.shape_layers()) * kCellM, 0.0F};
+    return {style.base, weather_ ? weather_->height() : style.thickness,
+            static_cast<float>(field_.shape_layers()) * kCellM, 0.0F};
 }
 
 void CloudsPass::add_map_pass(PrepareContext& ctx) {
@@ -491,6 +522,32 @@ void CloudsPass::prepare(PrepareContext& ctx) {
             // A part of it in each frame, or every such round would show as a jerk.
             lab_->add_light_pass(ctx, sun_depth_, layer(), static_cast<int>(next_layer_), 1);
             lit_by_ = sun_;
+            next_layer_ = (next_layer_ + 1) % kParts;
+            if (next_layer_ == 0) {
+                add_shade_pass(ctx);
+            }
+        } else if (settings_.clouds_sheets != shaded_by_) {
+            add_shade_pass(ctx);
+        }
+        return;
+    }
+    if (weather_) {
+        constexpr int kParts = CloudsWeather::kLightParts;
+        const auto light = [&](int first, int parts) {
+            weather_->add_light_pass(ctx, field_sun_, sun_depth_, first, parts);
+        };
+        const double moved = lit_ ? apart(sun_, lit_by_) : 1.0;
+        constexpr double kFar = 1.4e-3;  // one minus the cosine of three degrees
+        if (moved > kFar) {
+            light(0, kParts);
+            add_shade_pass(ctx);
+            lit_ = true;
+            lit_by_ = sun_;
+            next_layer_ = 0;
+        } else if (next_layer_ > 0 || moved > kSunJump) {
+            // A part in each frame, or every such round would show as a jerk.
+            light(static_cast<int>(next_layer_), 1);
+            lit_by_ = next_layer_ == 0 ? sun_ : lit_by_;
             next_layer_ = (next_layer_ + 1) % kParts;
             if (next_layer_ == 0) {
                 add_shade_pass(ctx);
@@ -655,6 +712,7 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
                    march_extent.height, name, target.format.views);
     constexpr VkImageLayout kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     constexpr VkDescriptorType kTexture = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    const Volumes read = volumes();
     for (std::size_t slot = 0; slot < found->sets.size(); ++slot) {
         for (std::size_t turn = 0; turn < 2; ++turn) {
             // Without a far view any image will do in its place: nothing reads it.
@@ -665,19 +723,16 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
             const auto write_march = [&](VkDescriptorSet set, const Image& before,
                                          const Image& far) {
                 DescriptorWriter()
-                    .image(0, kTexture, lab_ ? lab_->field.view : shape_.view, kRead,
-                           field_sampler_)
+                    .image(0, kTexture, read.shape->view, kRead, field_sampler_)
                     .image(1, kTexture, map_.view, kRead, field_sampler_)
-                    .image(2, kTexture, lab_ ? lab_->cells.view : detail_.view, kRead,
-                           detail_sampler_)
-                    .image(4, kTexture, lab_ ? lab_->lighting.view : openness_.view, kRead,
-                           field_sampler_)
-                    .image(5, kTexture, sun_depth_.view, kRead, field_sampler_)
+                    .image(2, kTexture, read.detail->view, kRead, detail_sampler_)
+                    .image(4, kTexture, read.open->view, kRead, field_sampler_)
+                    .image(5, kTexture, read.sun->view, kRead, field_sampler_)
                     .image(6, kTexture, depth_view, kRead, nearest_)
                     .image(7, kTexture, before.view, kRead, nearest_)
                     .image(8, kTexture, far.view, kRead, nearest_)
                     .image(9, kTexture, far_image.view, kRead, nearest_)
-                    .image(10, kTexture, lab_ ? lab_->clear.view : lanes_.view, kRead, nearest_)
+                    .image(10, kTexture, read.lanes->view, kRead, nearest_)
                     .buffer(11, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, found->far_block[slot])
                     .image(13, kTexture, far_distance.view, kRead, nearest_)
                     .write(ctx_.device(), set);
@@ -894,19 +949,16 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     const auto march = [&](std::string_view step, VkPipeline pipe, std::vector<Image*> before,
                            Image* image, Image* far, VkDescriptorSet with,
                            const gpu::CloudsPush& numbers, std::uint32_t mask) {
-        std::vector<ImageUse> uses;
-        if (lab_) {
-            uses.push_back({&lab_->lighting, Use::SampledGraphics});
-        }
-        uses.insert(uses.end(), {{depth, Use::SampledGraphics},
-                                 {&shape_, Use::SampledGraphics},
-                                 {&map_, Use::SampledGraphics},
-                                 {&lanes_, Use::SampledGraphics},
-                                 {&detail_, Use::SampledGraphics},
-                                 {&sun_depth_, Use::SampledGraphics},
-                                 {&openness_, Use::SampledGraphics},
-                                 {image, Use::ColorWrite},
-                                 {far, Use::ColorWrite}});
+        const Volumes read = volumes();
+        std::vector<ImageUse> uses{{depth, Use::SampledGraphics},
+                                   {read.shape, Use::SampledGraphics},
+                                   {&map_, Use::SampledGraphics},
+                                   {read.lanes, Use::SampledGraphics},
+                                   {read.detail, Use::SampledGraphics},
+                                   {read.sun, Use::SampledGraphics},
+                                   {read.open, Use::SampledGraphics},
+                                   {image, Use::ColorWrite},
+                                   {far, Use::ColorWrite}};
         for (Image* b : before) {
             uses.push_back({b, Use::SampledGraphics});
         }

@@ -175,6 +175,9 @@ float skirt_share(float above) noexcept {
 }  // namespace
 
 FieldStyle sized(FieldStyle style, double size) noexcept {
+    if (style.name == kWeather.name) {
+        return style;  // its weather says how large they are
+    }
     const auto s = static_cast<float>(size);
     if (style.name == kLab.name) {
         // Its field has to repeat a whole number of times over the map: once at the full size.
@@ -188,7 +191,7 @@ FieldStyle sized(FieldStyle style, double size) noexcept {
 }
 
 const FieldStyle* find_field_style(std::string_view name) noexcept {
-    for (const FieldStyle* s : {&kSmallCumulus, &kTowers, &kLab}) {
+    for (const FieldStyle* s : {&kSmallCumulus, &kTowers, &kLab, &kWeather}) {
         if (name == s->name) {
             return s;
         }

@@ -1,0 +1,28 @@
+// The clouds of --clouds-field weather (src/clouds_weather_pass.hpp): what the shaders that simulate
+// them, those that store and light them, and the march share. x east, y north, z up, in metres from
+// the corner of the square that repeats; z 0 is the clouds' base.
+#ifndef VIPER_CLOUDS_WEATHER_GLSL
+#define VIPER_CLOUDS_WEATHER_GLSL
+
+#include "shared.h"
+
+const float WEATHER_VOXEL_M = VIPER_WEATHER_TILE_M / float(VIPER_WEATHER_FIELD_SIZE);
+const float WEATHER_LAYER_M = VIPER_WEATHER_FIELD_HIGH_M / float(VIPER_WEATHER_FIELD_LAYERS);
+
+const float WEATHER_EXTINCTION = 0.055;  // of firm cloud, per metre
+
+// Where a place is in the volumes that hold what was simulated, 0..1.
+vec3 weather_place(vec3 at) {
+    return vec3(at.xy / VIPER_WEATHER_TILE_M,
+                (at.z + VIPER_WEATHER_FIELD_FLOOR_M) / VIPER_WEATHER_FIELD_HIGH_M);
+}
+
+vec3 weather_at(vec3 place) {
+    return vec3(place.xy * VIPER_WEATHER_TILE_M,
+                place.z * VIPER_WEATHER_FIELD_HIGH_M - VIPER_WEATHER_FIELD_FLOOR_M);
+}
+
+// The field stores metres inside the cloud, about: 0.5 on its surface.
+float weather_inside(float stored) { return (stored * 2.0 - 1.0) * VIPER_WEATHER_REACH_M; }
+
+#endif

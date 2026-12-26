@@ -1,0 +1,38 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The depth of cloud on the way to the sun from every place in the weather's clouds. With GROUND the
+// same under them, over the wider square of the map of shade (clouds_shade.comp reads its lowest
+// layer).
+#include "clouds_weather.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(push_constant) uniform PushBlock {
+    WeatherPush pc;
+};
+layout(set = 0, binding = 0) uniform sampler3D field;
+layout(set = 0, binding = 6, r16f) uniform writeonly image3D sun_depth;
+
+void main() {
+    ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(0, 0, pc.first);
+#ifdef GROUND
+    vec3 at = vec3((vec2(c.xy) + 0.5) * (VIPER_CLOUDS_MAP_M / float(VIPER_CLOUDS_SUN_SIZE)), -100.0);
+#else
+    vec3 at = weather_at((vec3(c) + 0.5) / vec3(imageSize(sun_depth)));
+#endif
+    vec3 to_sun = pc.to_sun.xyz;
+    float tau = 0.0;
+    float gone = 0.0;
+    float part = 40.0;
+    for (int i = 0; i < 26; ++i) {
+        vec3 place = weather_place(at + to_sun * (gone + 0.5 * part));
+        if (place.z >= 1.0) {
+            break;
+        }
+        float lod = log2(max(0.5 * part / WEATHER_VOXEL_M, 1.0));
+        vec2 f = textureLod(field, place, lod).xy;
+        tau += part * WEATHER_EXTINCTION * smoothstep(-20.0, 40.0, weather_inside(f.x)) * mix(0.5, 1.0, f.y);
+        gone += part;
+        part *= 1.17;
+    }
+    imageStore(sun_depth, c, vec4(tau));
+}

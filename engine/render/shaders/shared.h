@@ -359,6 +359,47 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 #define VIPER_CLOUDS_OPEN_LAYERS 16
 #define VIPER_CLOUDS_SHADE_SIZE 1024  // the map of the clouds' shade on the ground
 
+// The clouds of --clouds-field weather (src/clouds_weather_pass.hpp). Air is simulated over a square
+// that repeats, in cells as high as wide, and what comes out is stored finer.
+#define VIPER_WEATHER_TILE_M 40960.0f  // the square: half of VIPER_CLOUDS_MAP_M
+#define VIPER_WEATHER_MAP_SIZE 512     // texels a side of the map it starts with
+#define VIPER_WEATHER_CELLS 1024       // along a side
+#define VIPER_WEATHER_LAYERS 80
+#define VIPER_WEATHER_GROUND_M 640.0f  // the simulated air begins this far below the clouds' base
+#define VIPER_WEATHER_FIELD_SIZE 2048
+#define VIPER_WEATHER_FIELD_LAYERS 96
+#define VIPER_WEATHER_FIELD_HIGH_M 2560.0f
+#define VIPER_WEATHER_FIELD_FLOOR_M 100.0f  // how far the field reaches below the base
+#define VIPER_WEATHER_REACH_M 160.0f        // largest distance stored, inside and outside
+#define VIPER_WEATHER_CLEAR_SIZE 256        // the map of clear air, in cells
+#define VIPER_WEATHER_CLEAR_LAYERS 12
+#define VIPER_WEATHER_LIGHT_SIZE 512
+#define VIPER_WEATHER_LIGHT_LAYERS 48
+#define VIPER_WEATHER_NOISE_SIZE 128
+#define VIPER_WEATHER_NOISE_LEVELS 6
+#define VIPER_WEATHER_CLEAR_M 4000.0f  // the map of clear air looks no farther
+
+// For all shaders that make the weather's clouds; each reads what it needs.
+struct WeatherPush {
+    vec4 to_sun;    // xyz unit vector in the field
+    float cell_m;   // of the simulated air
+    float step_s;   // simulated in one go
+    float stir;     // how much warmer and cooler the painted clouds are here and there (K)
+    float gusts;    // how fast the air tumbles at first (m/s)
+    float shear;    // m/s more wind for each metre up
+    float bank_m;   // base of the high banks above that of the low clouds
+    float heat;     // from the ground (K m/s)
+    float vapour;   // from the ground (g/kg m/s)
+    float knobs;    // how far the lumps at growing rims stand out, 1: as in photographs
+    int seed;
+    int odd;    // clouds_weather_press.comp
+    int axis;   // clouds_weather_clear.comp
+    int first;  // the first layer to light
+    int pad0;
+    int pad1;
+    int pad2;
+};
+
 // The clouds passes (src/clouds_pass.hpp): what every eye shares. Each eye's
 // own place in the field is in its ViewData.
 struct CloudsPush {

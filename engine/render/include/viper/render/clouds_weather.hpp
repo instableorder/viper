@@ -1,0 +1,76 @@
+// The weather that the clouds of --clouds-field weather grow in: what kind of sky is wanted, and
+// from that the two things their simulation starts with (src/clouds_weather_pass.hpp).
+//
+//   map   where there are masses of cloud, how far inside one a place is, and how tall they stand;
+//   air   how warm and how moist the air between them is at each height.
+//
+// Everything follows from the weather's numbers and its seed, the same on every platform. The map
+// repeats every VIPER_WEATHER_TILE_M without a seam.
+#pragma once
+
+#include <viper/render/math.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+namespace viper::render::clouds {
+
+struct Weather {
+    std::string_view name;
+    float cover = 0.3F;     // share of the sky with low cloud, 0..1
+    float size = 9000.0F;   // how wide the largest masses are, about (m)
+    float depth = 1400.0F;  // how tall the tallest are (m)
+    float broken = 0.5F;    // 0: closed masses with even rims .. 1: torn into many pieces
+    float growth = 0.5F;    // 0: calm level tops .. 1: heads that push up out of them
+    float wind = 0.0F;      // how much faster it blows each km higher up (m/s): draws clouds out
+    float banks = 0.0F;     // share of the sky with flat banks of cloud above the low ones, 0..1
+    std::uint32_t seed = 1;
+};
+
+// Large cumulus with level bases, crowds of small ones beside them, wide gaps.
+inline constexpr Weather kScattered{.name = "scattered"};
+// A deck of wide masses of every size with deep gaps between them.
+inline constexpr Weather kBroken{.name = "broken",
+                                 .cover = 0.66F,
+                                 .size = 7000.0F,
+                                 .depth = 1000.0F,
+                                 .broken = 0.6F,
+                                 .growth = 0.3F,
+                                 .wind = 4.0F};
+// Closed fields of low heads that end at open sky, and long flat banks above them.
+inline constexpr Weather kBanks{.name = "banks",
+                                .cover = 0.5F,
+                                .size = 16000.0F,
+                                .depth = 520.0F,
+                                .broken = 0.25F,
+                                .growth = 0.2F,
+                                .wind = 2.0F,
+                                .banks = 0.22F};
+
+// "broken", "broken,cover=0.5,seed=3" or "cover=0.2": a weather by its name, or the first one, with
+// some of its numbers changed. Nothing if it is not of that form.
+[[nodiscard]] std::optional<Weather> parse_weather(std::string_view text) noexcept;
+
+// A square of VIPER_WEATHER_MAP_SIZE texels a side over one repeat, east fastest:
+//   x  how far inside a mass of low cloud, 0 at its rim, about 1 in the middle of a large one,
+//   below 0
+//      outside
+//   y  how tall it is there (m)
+//   z  as x, for the banks above
+//   w  how thick a bank is there (m)
+[[nodiscard]] std::vector<float4> weather_map(const Weather& weather);
+
+// The air between the clouds, for each of `layers` cells of `cell_m` metres, the lowest
+// VIPER_WEATHER_GROUND_M below the clouds' base:
+//   x  potential temperature (K)
+//   y  water in it (g/kg)
+//   z  temperature over potential temperature
+//   w  pressure (Pa)
+[[nodiscard]] std::vector<float4> resting_air(const Weather& weather, float cell_m, int layers);
+
+// The most water air of this potential temperature can hold without making cloud (g/kg).
+[[nodiscard]] float most_vapour(float theta, float exner, float pressure) noexcept;
+
+}  // namespace viper::render::clouds

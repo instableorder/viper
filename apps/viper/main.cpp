@@ -120,7 +120,13 @@
 //                          Off by default; with it off nothing changes. Exit 5 if the GPU cannot
 //                          take them.
 //     --clouds-field F     small (default): separate heaps up to 1,100 m tall; towers: up to
-//                          3,200 m tall, dearer
+//                          3,200 m tall, dearer; weather: grown by simulating the air for some
+//                          minutes of its time while viper starts
+//     --clouds-weather W   what grows there (sets --clouds-field weather): scattered (default),
+//                          broken or banks, then numbers to change, with commas: cover=0..1,
+//                          size=M (the largest masses' width), depth=M (their height),
+//                          broken=0..1, growth=0..1, wind=M/S (more per km of height),
+//                          banks=0..1 (flat ones higher up), seed=N. As in broken,cover=0.5,seed=3
 //     --clouds-quality Q   reference (the best there is, up to about 4 ms in a headset), high,
 //                          target (default, the one to fly with) or low (for the heaviest city
 //                          view): resolution, how often a ray looks at most, step lengths and
@@ -362,7 +368,8 @@ struct Options {
     double clouds_scale = 0.0;              // 0: the quality's
     std::uint32_t clouds_steps = 0;         // 0: the quality's
     std::optional<double> clouds_coverage;  // the field's own if not given
-    const render::clouds::FieldStyle* clouds_field = &render::clouds::kSmallCumulus;
+    render::clouds::FieldStyle clouds_field = render::clouds::kSmallCumulus;
+    std::optional<render::clouds::Weather> clouds_weather;
     double clouds_size = 0.7;
     render::clouds::Quality clouds_quality = render::clouds::Quality::Target;
     render::clouds::SheetAmounts clouds_sheets{};
@@ -572,8 +579,14 @@ std::optional<Options> parse_args(int argc, char** argv) {
         } else if (a == "--clouds-sheets") {
             ok = render::clouds::parse_sheets(value(), o.clouds_sheets);
         } else if (a == "--clouds-field") {
-            o.clouds_field = render::clouds::find_field_style(value());
-            ok = o.clouds_field != nullptr;
+            const render::clouds::FieldStyle* style = render::clouds::find_field_style(value());
+            ok = style != nullptr;
+            o.clouds_field = ok ? *style : o.clouds_field;
+        } else if (a == "--clouds-weather") {
+            const auto weather = render::clouds::parse_weather(value());
+            ok = weather.has_value();
+            o.clouds_weather = weather;
+            o.clouds_field = render::clouds::kWeather;
         } else if (a == "--bench") {
             ok = parse_number(value(), o.bench_frames) && o.bench_frames > 0;
         } else if (a == "--bench-cameras") {
@@ -1412,7 +1425,7 @@ int main(int argc, char** argv) {
     settings.clouds_on = o.clouds;
     settings.clouds_march_scale = o.clouds_scale;
     settings.clouds_steps = o.clouds_steps;
-    settings.clouds_coverage = o.clouds_coverage.value_or(o.clouds_field->coverage);
+    settings.clouds_coverage = o.clouds_coverage.value_or(o.clouds_field.coverage);
     settings.clouds_quality = o.clouds_quality;
     settings.clouds_sheets = o.clouds_sheets;
     settings.clouds_keep = o.clouds_keep;
@@ -1687,7 +1700,9 @@ int main(int argc, char** argv) {
 
     // --clouds: the cloud field, before the first frame.
     if (o.clouds) {
-        if (!renderer->add_clouds(render::clouds::sized(*o.clouds_field, o.clouds_size))) {
+        render::clouds::FieldStyle style = render::clouds::sized(o.clouds_field, o.clouds_size);
+        style.weather = o.clouds_weather.value_or(render::clouds::kScattered);
+        if (!renderer->add_clouds(style)) {
             VIPER_LOG_ERROR("render", "clouds: cannot set up the cloud layer");
             return 5;
         }

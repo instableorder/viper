@@ -26,6 +26,7 @@
 
 #include "atmosphere.hpp"
 #include "clouds_lab.hpp"
+#include "clouds_weather_pass.hpp"
 #include "context.hpp"
 #include "feature.hpp"
 
@@ -64,7 +65,9 @@ public:
     [[nodiscard]] VkExtent2D march_extent() const noexcept { return last_march_extent_; }
 
     [[nodiscard]] const clouds::FieldStyle& style() const noexcept { return field_.style(); }
-    [[nodiscard]] double greatest_coverage() const noexcept { return field_.greatest_coverage(); }
+    [[nodiscard]] double greatest_coverage() const noexcept {
+        return weather_ ? 1.0 : field_.greatest_coverage();
+    }
 
 private:
     struct Pipes {
@@ -135,6 +138,16 @@ private:
         std::uint64_t last_frame = 0;
     };
 
+    // What the march reads: the field's own volumes, or those that stand in for them.
+    struct Volumes {
+        Image* shape;
+        Image* detail;
+        Image* open;
+        Image* sun;
+        Image* lanes;
+        std::string_view variant;  // of the march's shaders
+    };
+    [[nodiscard]] Volumes volumes() noexcept;
     [[nodiscard]] bool create_field();
     [[nodiscard]] bool create_light();
     // The view's images, made again if its target or the march scale changed; null (logged) on
@@ -168,11 +181,13 @@ private:
     Image sun_depth_;
     Image openness_;
     Image shade_;
-    std::unique_ptr<CloudsLab> lab_;  // EXPERIMENT: in place of the field, if asked for
-    clouds::SheetAmounts shaded_by_{};  // the sheets in it
+    std::unique_ptr<CloudsLab> lab_;          // EXPERIMENT: in place of the field, if asked for
+    std::unique_ptr<CloudsWeather> weather_;  // in place of the field, if asked for
+    clouds::SheetAmounts shaded_by_{};        // the sheets in it
     // The light volumes: the sun they were last lit by, and the next layer to renew, first the
     // sun's from the top down, then the openness.
     sim::Vec3 sun_;
+    float3 field_sun_;  // clouds::field_sun
     sim::Vec3 lit_by_;
     bool lit_ = false;
     std::uint32_t next_layer_ = 0;

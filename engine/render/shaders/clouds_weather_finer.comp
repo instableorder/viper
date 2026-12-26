@@ -1,0 +1,37 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Goes on with simulated air in cells half as wide.
+#include "clouds_weather.glsl"
+#include "clouds_weather_air.glsl"
+#include "clouds_weather_noise.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+layout(set = 0, binding = 0) uniform sampler3D coarse_speed;
+layout(set = 0, binding = 1) uniform sampler3D coarse_air;
+layout(set = 0, binding = 6, rgba16f) uniform writeonly image3D speed;
+layout(set = 0, binding = 7, rg16f) uniform writeonly image3D air;
+
+void main() {
+    ivec3 cell = ivec3(gl_GlobalInvocationID);
+    vec3 half_way = 0.5 / vec3(textureSize(coarse_speed, 0));
+    vec3 place = (vec3(cell) + 0.5) / vec3(imageSize(air));
+    vec3 face = vec3(cell) / vec3(imageSize(air));
+    // The coarse faces are half a coarse cell before the middles its texels stand for.
+    vec3 v = vec3(textureLod(coarse_speed, vec3(face.x, place.yz) + vec3(half_way.x, 0, 0), 0.0).x,
+                  textureLod(coarse_speed, vec3(place.x, face.y, place.z) + vec3(0, half_way.y, 0), 0.0).y,
+                  textureLod(coarse_speed, vec3(place.xy, face.z) + vec3(0, 0, half_way.z), 0.0).z);
+    v *= 2.0;  // cells per second
+    vec2 a = textureLod(coarse_air, place, 0.0).xy;
+    // Eddies that the coarse cells could not hold, where there is cloud.
+    vec4 r = rest_at(float(cell.z) + 0.5);
+    float cloud = smoothstep(-0.4, 0.2, cloud_water(a, r));
+    if (cloud > 0.0) {
+        const int cells = int(VIPER_WEATHER_TILE_M / 160.0);
+        vec3 p = place * vec3(cells, cells, float(cells) * float(imageSize(air).z) / float(imageSize(air).x));
+        v += cloud * pc.gusts / pc.cell_m *
+             vec3(smooth_noise(p, ivec3(cells), 5), smooth_noise(p, ivec3(cells), 6), smooth_noise(p, ivec3(cells), 7));
+    }
+    v.z *= cell.z == 0 ? 0.0 : 1.0;
+    imageStore(speed, cell, vec4(v, 0.0));
+    imageStore(air, cell, vec4(a, 0.0, 0.0));
+}

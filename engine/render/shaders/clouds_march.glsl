@@ -95,8 +95,10 @@ vec3 cloud_sunlight(float t) {
     return sun_share * open_sunlight(t);
 }
 
-#ifdef CLOUD_LAB
+#if defined(CLOUD_LAB)
 #include "clouds_lab_march.glsl"
+#elif defined(CLOUD_WEATHER)
+#include "clouds_weather_march.glsl"
 #endif
 
 // Radiance rgb and transmittance of what is in front, over which each cloud farther on is laid.
@@ -367,8 +369,10 @@ void main() {
     light.from_sky =
         shaded_sky(from_sky, open_sunlight(piece.x), frame.cloud_light_under[LAYER_CUMULUS].xy);
 #endif
-#ifdef CLOUD_LAB
+#if defined(CLOUD_LAB)
     CloudMarch cloud = lab_march(ray, light, piece.x, end);
+#elif defined(CLOUD_WEATHER)
+    CloudMarch cloud = weather_march(ray, light, piece.x, end, pc.samples);
 #else
     CloudMarch cloud = march_clouds(ray, light, quality, base, pc.layer.y, piece.x, end, pc.samples);
 #endif

@@ -1,0 +1,43 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// How open every place in the weather's clouds is to the sky (x) and to the ground (y), 0..1: looked
+// up along ways that see ever more coarsely the farther they get. It does not change with the sun.
+#include "clouds_weather.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+layout(set = 0, binding = 0) uniform sampler3D field;
+layout(set = 0, binding = 6, rg8) uniform writeonly image3D open;
+
+float cloud_way_out(vec3 at, vec3 dir) {
+    float tau = 0.0;
+    float gone = 30.0;
+    float part = 50.0;
+    for (int i = 0; i < 12; ++i) {
+        vec3 place = weather_place(at + dir * (gone + 0.5 * part));
+        if (place.z <= 0.0 || place.z >= 1.0) {
+            break;
+        }
+        float lod = log2(max(0.5 * part / WEATHER_VOXEL_M, 1.0));
+        vec2 f = textureLod(field, place, lod).xy;
+        tau += part * WEATHER_EXTINCTION * smoothstep(-20.0, 40.0, weather_inside(f.x));
+        gone += part;
+        part *= 1.32;
+    }
+    return 1.0 / (1.0 + 0.11 * tau);  // light leaks through cloud
+}
+
+void main() {
+    ivec3 c = ivec3(gl_GlobalInvocationID);
+    vec3 at = weather_at((vec3(c) + 0.5) / vec3(imageSize(open)));
+    vec2 sum = vec2(0.0);
+    float all = 0.0;
+    for (int i = 0; i < 9; ++i) {
+        // Three steep ways and six flatter ones.
+        float up = i < 6 ? 0.5 : 0.917;
+        float turn = float(i) * (i < 6 ? 1.04719755 : 2.0943951);
+        vec3 dir = vec3(sqrt(1.0 - up * up) * vec2(cos(turn), sin(turn)), up);
+        sum += up * vec2(cloud_way_out(at, dir), cloud_way_out(at, vec3(dir.xy, -up)));
+        all += up;
+    }
+    imageStore(open, c, vec4(sum / all, 0.0, 0.0));
+}

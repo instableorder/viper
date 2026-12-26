@@ -11,6 +11,8 @@
 // How the three make a density is in shaders/clouds_shape.h.
 #pragma once
 
+#include <viper/render/clouds_weather.hpp>
+
 #include <cstdint>
 #include <string_view>
 #include <vector>
@@ -50,6 +52,7 @@ struct FieldStyle {
     float torn = 0.0F;            // how far the air bends the heaps and cuts into them (m)
     float absent = 0.35F;         // share left out of each copy but the first
     std::uint32_t seed = 1;
+    Weather weather{};  // of kWeather
 };
 
 // Separate fair-weather heaps with blue gaps.
@@ -101,10 +104,19 @@ inline constexpr FieldStyle kLab{.name = "lab",
                                  .spare_cover = 0.1F,
                                  .radius_min = 400.0F,
                                  .radius_max = 900.0F};
+// Clouds that a short simulation of the air grows (clouds_weather.hpp). Of the rest only the name
+// and the base count; the field it makes is not looked at.
+inline constexpr FieldStyle kWeather{.name = "weather",
+                                     .coverage = 0.30,
+                                     .thickness = 2400.0F,
+                                     .cover = 0.1F,
+                                     .spare_cover = 0.1F,
+                                     .radius_min = 400.0F,
+                                     .radius_max = 900.0F};
 // The same sky with all but its smallest clouds `size` times as large, and more of them: as wide
 // and as tall, the heads on them as they are.
 [[nodiscard]] FieldStyle sized(FieldStyle style, double size) noexcept;
-// Null for a name that is none of the two.
+// Null for a name that is none of them.
 [[nodiscard]] const FieldStyle* find_field_style(std::string_view name) noexcept;
 
 class CloudField {
