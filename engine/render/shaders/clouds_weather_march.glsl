@@ -78,7 +78,9 @@ vec3 weather_lit(vec3 at, float foot, vec3 sunlight, CloudLight light) {
     vec2 far = textureLod(sun_depth, weather_place(at + 92.0 * to_sun), 0.0).rg;
     tau += far.r;
     vec2 open = textureLod(open_volume, weather_place(at), 0.0).xy;
-    float glow = CLOUD_GLOW * exp(-light.glow_fade * tau);
+    // Less than for the cumulus of balls: with all of it a sunlit face would send back more light than
+    // falls on it.
+    float glow = 0.35 * CLOUD_GLOW * exp(-light.glow_fade * tau);
     return sunlight * (cloud_scattered(light.phase, tau) + glow) +
            (light.from_sky * open.x + light.from_ground * (0.5 * open.y * (0.18 + 0.82 * far.g))) * WEATHER_ALL_ROUND;
 }

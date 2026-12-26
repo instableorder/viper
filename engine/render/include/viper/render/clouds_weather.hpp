@@ -33,19 +33,19 @@ struct Weather {
 inline constexpr Weather kScattered{.name = "scattered"};
 // A deck of wide masses of every size with deep gaps between them.
 inline constexpr Weather kBroken{.name = "broken",
-                                 .cover = 0.66F,
+                                 .cover = 0.72F,
                                  .size = 7000.0F,
                                  .depth = 1000.0F,
                                  .broken = 0.6F,
-                                 .growth = 0.3F,
+                                 .growth = 0.15F,
                                  .wind = 4.0F};
 // Closed fields of low heads that end at open sky, and long flat banks above them.
 inline constexpr Weather kBanks{.name = "banks",
-                                .cover = 0.5F,
+                                .cover = 0.58F,
                                 .size = 16000.0F,
                                 .depth = 520.0F,
                                 .broken = 0.25F,
-                                .growth = 0.2F,
+                                .growth = 0.05F,
                                 .wind = 2.0F,
                                 .banks = 0.22F};
 
