@@ -135,7 +135,7 @@ const std::array<Volume, VIPER_CLOUDS_DETAIL_LEVELS>& detail_volumes() {
 struct Sky {
     explicit Sky(double coverage = kSmallCumulus.coverage) {
         CloudField::Map m = field().map(coverage);
-        map = {std::move(m.clouds), {VIPER_CLOUDS_MAP_SIZE, VIPER_CLOUDS_MAP_SIZE, 1}, 2};
+        map = {std::move(m.clouds), {VIPER_CLOUDS_MAP_SIZE, VIPER_CLOUDS_MAP_SIZE, 1}, 4};
         lanes = std::move(m.lanes);
     }
     Volume map;
@@ -216,6 +216,12 @@ float gpu::cloud_shape(vec3 at) {
                                  (at.z - kBase + VIPER_CLOUDS_SHAPE_FLOOR_M) / height},
                                 0);
     return (stored * 2.0F - 1.0F) * VIPER_CLOUDS_SHAPE_SPAN_M;
+}
+
+float gpu::cloud_near(vec3 at) {
+    return sky().made_up
+               ? 0.0F
+               : sky().map.read({at.x / VIPER_CLOUDS_MAP_M, at.y / VIPER_CLOUDS_MAP_M, 0.0F}, 2);
 }
 
 gpu::vec2 gpu::cloud_map(vec3 at) {

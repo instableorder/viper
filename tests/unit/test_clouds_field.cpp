@@ -81,7 +81,7 @@ VIPER_TEST("cloud field: a larger coverage only adds clouds") {
     CHECK(field().greatest_coverage() > 0.2 && field().greatest_coverage() < 0.26);
     CloudField::Map last = field().map(0.0);
     std::size_t left = 0;
-    for (std::size_t i = 0; i < last.clouds.size(); i += 2) {
+    for (std::size_t i = 0; i < last.clouds.size(); i += 4) {
         left += last.clouds[i] == 255 ? 0U : 1U;
     }
     CHECK(left == 0);
@@ -90,11 +90,11 @@ VIPER_TEST("cloud field: a larger coverage only adds clouds") {
     double drawn_in = 0.0;
     for (const double coverage : {0.05, 0.1, 0.14, 1.0}) {
         CloudField::Map map = field().map(coverage);
-        CHECK(map.clouds.size() == kMap * kMap * 2);
+        CHECK(map.clouds.size() == kMap * kMap * 4);
         CHECK(map.lanes.size() == kLane * kLane * kSlices);
         std::size_t less = 0;
         double cut = 0.0;
-        for (std::size_t i = 0; i < map.clouds.size(); i += 2) {
+        for (std::size_t i = 0; i < map.clouds.size(); i += 4) {
             less += map.clouds[i] > last.clouds[i] ? 1U : 0U;
             cut += map.clouds[i];
         }
@@ -131,7 +131,7 @@ VIPER_TEST("cloud field: no cloud is sliced where a neighbour is left out") {
                 return highest[y % kCopy * kCopy + x % kCopy] > 128;
             };
             const auto drawn_in = [&](std::size_t x, std::size_t y) {
-                return static_cast<int>(map[(y % kMap * kMap + x % kMap) * 2]);
+                return static_cast<int>(map[(y % kMap * kMap + x % kMap) * 4]);
             };
             for (std::size_t i = 0; i < 2 * kMap * kMap; ++i) {
                 const std::size_t x = i / 2 % kMap;

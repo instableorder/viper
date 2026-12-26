@@ -707,6 +707,32 @@ void CloudField::order_places(std::size_t first_spare) {
     greatest_ = sum;
 }
 
+namespace {
+
+// The mean over 11 map texels in a row, for every texel. `step`: from one to the next in the row;
+// `line`: from one row to the next.
+std::vector<float> spread(const std::vector<float>& from, int step, int line) {
+    constexpr int kReach = 5;
+    std::vector<float> to(from.size());
+    parallel_for(kMap, [&](int j) {
+        const auto at = [&](int i) {
+            return static_cast<std::size_t>(j) * static_cast<std::size_t>(line) +
+                   static_cast<std::size_t>(wrap(i, kMap)) * static_cast<std::size_t>(step);
+        };
+        float sum = 0.0F;
+        for (int i = -kReach; i <= kReach; ++i) {
+            sum += from[at(i)];
+        }
+        for (int i = 0; i < kMap; ++i) {
+            to[at(i)] = std::max(sum, 0.0F) / static_cast<float>(2 * kReach + 1);
+            sum += from[at(i + kReach + 1)] - from[at(i - kReach)];
+        }
+    });
+    return to;
+}
+
+}  // namespace
+
 CloudField::Map CloudField::map(double coverage) const {
     const auto n = static_cast<std::size_t>(kMap);
     const std::size_t clouds = clouds_.size();
@@ -738,7 +764,19 @@ CloudField::Map CloudField::map(double coverage) const {
         }
     });
 
-    std::vector<std::uint8_t> out(n * n * 2);
+    // How near a growing cloud is, 1 under it to 0 about 1 km beside it, for the thin layer around
+    // the bases.
+    std::vector<float> near(n * n);
+    for (std::size_t i = 0; i < near.size(); ++i) {
+        const std::size_t t = i / n % kOwners * kOwners + i % n % kOwners;
+        near[i] = raw[i].present && raw[i].solid > 0.5F && owners_[t].reach > 0.0F ? 1.0F : 0.0F;
+    }
+    for (int pass = 0; pass < 3; ++pass) {
+        near = spread(near, 1, static_cast<int>(n));
+        near = spread(near, static_cast<int>(n), 1);
+    }
+
+    std::vector<std::uint8_t> out(n * n * 4);
     std::vector<float> metres(n * n);  // how far the surface is drawn in
     parallel_for(kMap, [&](int j) {
         for (int i = 0; i < kMap; ++i) {
@@ -755,8 +793,9 @@ CloudField::Map CloudField::map(double coverage) const {
             // The step from a cloud that is there to one that is not lies on the empty side, or a
             // neighbour left out would take a bite from it.
             sum.cut = raw[at].present ? raw[at].cut : sum.cut;
-            out[at * 2] = quantise(sum.cut);
-            out[at * 2 + 1] = quantise(sum.solid);
+            out[at * 4] = quantise(sum.cut);
+            out[at * 4 + 1] = quantise(sum.solid);
+            out[at * 4 + 2] = quantise(2.0F * near[at]);
             metres[at] = 2.0F * kSpanM * sum.cut;
         }
     });

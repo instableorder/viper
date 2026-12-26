@@ -42,6 +42,8 @@ inline float smoothstep(float edge0, float edge1, float x) {
 float cloud_shape(vec3 at);
 // The map (clouds_field.hpp): x how far the surface is drawn in, y growing (1) or dissolving (0).
 vec2 cloud_map(vec3 at);
+// How near a growing cloud is: 1 under it .. 0 about 1 km beside it.
+float cloud_near(vec3 at);
 // How far it is to the next cloud: one slice of clouds_field.hpp's Map::lanes, 0..1.
 float cloud_lane_read(vec3 at, float slice);
 // The detail noise at `at` in repeats: x billows, y wisps.

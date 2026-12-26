@@ -183,7 +183,7 @@ bool CloudsPass::create_field() {
     Gpu& g = ctx_.gpu();
     coverage_ = field_.style().coverage;
     ImageDesc map;
-    map.format = VK_FORMAT_R8G8_UNORM;
+    map.format = VK_FORMAT_R8G8B8A8_UNORM;
     map.extent = {VIPER_CLOUDS_MAP_SIZE, VIPER_CLOUDS_MAP_SIZE, 1};
     map.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     constexpr VkImageUsageFlags kCopied = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -195,7 +195,7 @@ bool CloudsPass::create_field() {
                g, shape_,
                volume(VK_FORMAT_R8_UNORM, VIPER_CLOUDS_SHAPE_SIZE, field_.shape_layers(), kCopied),
                1, field_.shape(), "cloud shape") &&
-           upload(g, map_, map, 2, there.clouds, "cloud map") &&
+           upload(g, map_, map, 4, there.clouds, "cloud map") &&
            upload(g, lanes_,
                   volume(VK_FORMAT_R8_UNORM, VIPER_CLOUDS_LANE_SIZE,
                          VIPER_CLOUDS_LANE_LAYERS * VIPER_CLOUDS_LANE_EIGHTHS, kCopied),

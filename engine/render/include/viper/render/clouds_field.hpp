@@ -93,9 +93,10 @@ public:
     [[nodiscard]] std::uint32_t shape_layers() const noexcept { return layers_; }
 
     struct Map {
-        // RG8, VIPER_CLOUDS_MAP_SIZE texels a side, east fastest:
+        // RGBA8, VIPER_CLOUDS_MAP_SIZE texels a side, east fastest:
         //   r  how far the surface is drawn in, in 2 VIPER_CLOUDS_SHAPE_SPAN_M: 1 leaves nothing
         //   g  1 growing .. 0 dissolving
+        //   b  how near a growing one is: 1 under it .. 0 about 1 km beside it
         std::vector<std::uint8_t> clouds;
         // R8, VIPER_CLOUDS_LANE_SIZE cells a side, east fastest, then north, then the eight
         // directions, then VIPER_CLOUDS_LANE_LAYERS heights: from anywhere in the cell, how far any
