@@ -223,7 +223,7 @@ VIPER_INLINE float cloud_rim(float side, float above) {
 // What the clouds stand in: it leans on their sides, sinks away from them, and ends about 1 km out
 // as a thin ragged layer at the height of their bases.
 VIPER_CONST float FOOT_HIGH_M = 480.0f;  // at the side of a cloud, above the base
-VIPER_CONST float FOOT_FLAT_M = 45.0f;   // far from it
+VIPER_CONST float FOOT_FLAT_M = 120.0f;  // far from it: rays step over anything much thinner
 VIPER_CONST float FOOT_DENSITY = 0.12f;
 VIPER_CONST float FOOT_BEGINS = 0.08f;                  // of its nearness to a cloud, 0..1
 VIPER_CONST float FOOT_M = VIPER_CLOUDS_MAP_M / 30.0f;  // its rags repeat
@@ -265,10 +265,11 @@ VIPER_INLINE CloudFoot cloud_foot(vec3 at, float above, float footprint) {
                    0.5f * (fine.x - CLOUD_DETAIL_MEAN.x) + 0.6f * (fine.y - CLOUD_DETAIL_MEAN.y);
     float thick = smoothstep(FOOT_BEGINS, 1.0f, beside + ragged - 0.12f) *
                   smoothstep(FOOT_BEGINS, 0.25f, beside);
-    top *= clamp(0.35f + 0.65f * thick + 0.6f * ragged, 0.1f, 1.3f);
+    // It ends by growing thin like smoke, not flat like paper.
+    top *= clamp(0.85f + 0.5f * ragged, 0.65f, 1.3f);
     foot.clear = 0.0f;
     foot.inside = min(0.6f * (top - above), above + 20.0f);
-    float edge = max(0.35f * top, max(footprint, 12.0f));
+    float edge = max(0.4f * top, max(footprint, 12.0f));
     foot.density = FOOT_DENSITY * thick * smoothstep(0.0f, edge, foot.inside);
     if (foot.density <= 0.0f) {
         foot.inside = min(foot.inside, -1.0f);
