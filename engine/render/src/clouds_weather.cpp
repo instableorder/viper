@@ -203,8 +203,8 @@ std::vector<float4> resting_air(const Weather& weather, float cell_m, int layers
     // Just stable enough that cloud in it neither shoots up nor sinks (K per m).
     constexpr float kLapse = 5.4e-3F;
     // A lid over the tallest masses keeps their tops level; above it the banks lie.
-    const float lid = VIPER_WEATHER_GROUND_M + 1.12F * weather.depth + 60.0F;
-    constexpr float kLidK = 3.0F;
+    const float lid = VIPER_WEATHER_GROUND_M + 1.05F * weather.depth + 60.0F;
+    constexpr float kLidK = 6.0F;
     constexpr float kLidM = 200.0F;
     const auto air_at = [&](float z) {
         float4 a;

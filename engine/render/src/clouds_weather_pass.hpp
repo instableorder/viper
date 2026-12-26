@@ -35,8 +35,8 @@ public:
     [[nodiscard]] bool ok() const noexcept { return ok_; }
     // Of the highest cloud above the base (m).
     [[nodiscard]] float height() const noexcept { return height_; }
-    // Lights the clouds: `parts` of kLightParts, from `first` on. With the last one goes the depth
-    // of cloud over the ground, into the lowest layer of `ground`.
+    // Lights the clouds: `parts` of kLightParts, from `first` on. Before the first goes the depth of
+    // cloud over the ground, into the lowest layer of `ground`.
     static constexpr int kLightParts = 8;
     void add_light_pass(PrepareContext& ctx, float3 to_sun, Image& ground, int first, int parts);
 

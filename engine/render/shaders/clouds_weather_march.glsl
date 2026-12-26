@@ -6,8 +6,11 @@
 
 // The finest detail: how far it moves the surface at most (m), and what the three sizes of its lumps
 // add. They are 48, 19 and 9.5 m wide.
-const float WEATHER_FINEST_M = 24.0;
-const vec3 WEATHER_LUMPS_M = vec3(12.0, 5.0, 2.2);
+const float WEATHER_FINEST_M = 28.0;
+const vec3 WEATHER_LUMPS_M = vec3(20.0, 8.0, 3.6);
+
+// Of light that falls on a cloud from all around, what goes to the eye: nearly all, evenly spread.
+const float WEATHER_ALL_ROUND = 0.9 / 6.2831853;
 
 struct WeatherPoint {
     float inside;  // metres in the cloud, about, below 0 outside
@@ -57,9 +60,9 @@ WeatherPoint weather_point(vec3 at, float foot) {
 
 // Of firm cloud, 0..1. Where it dissolves the edge is wide and thin.
 float weather_density(WeatherPoint p, float foot) {
-    float soft = 1.0 - smoothstep(0.15, 0.7, p.firm);
-    float edge = max(mix(26.0, 85.0, soft), 1.2 * foot);
-    return smoothstep(0.0, edge, p.inside) * mix(1.0, 0.45, soft);
+    float soft = 1.0 - smoothstep(0.1, 0.7, p.firm);
+    float edge = max(mix(16.0, 90.0, soft), 1.2 * foot);
+    return smoothstep(0.0, edge, p.inside) * mix(1.0, 0.4, soft);
 }
 
 vec3 weather_lit(vec3 at, float foot, vec3 sunlight, CloudLight light) {
@@ -71,12 +74,13 @@ vec3 weather_lit(vec3 at, float foot, vec3 sunlight, CloudLight light) {
     tau += 32.0 * weather_density(weather_point(to, foot), foot);
     to = at + 62.0 * to_sun;
     tau += 60.0 * weather_density(weather_body(to, max(foot, 15.0)), foot);
-    tau *= 0.6 * WEATHER_EXTINCTION;
-    tau += textureLod(sun_depth, weather_place(at + 92.0 * to_sun), 0.0).r;
+    tau *= WEATHER_EXTINCTION;
+    vec2 far = textureLod(sun_depth, weather_place(at + 92.0 * to_sun), 0.0).rg;
+    tau += far.r;
     vec2 open = textureLod(open_volume, weather_place(at), 0.0).xy;
     float glow = CLOUD_GLOW * exp(-light.glow_fade * tau);
     return sunlight * (cloud_scattered(light.phase, tau) + glow) +
-           (light.from_sky * (1.8 * open.x) + light.from_ground * (0.5 * open.y)) * (2.6 * 0.0795774715);
+           (light.from_sky * open.x + light.from_ground * (0.5 * open.y * (0.18 + 0.82 * far.g))) * WEATHER_ALL_ROUND;
 }
 
 // How far it is from here to the next cloud, whatever the direction.

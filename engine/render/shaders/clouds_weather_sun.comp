@@ -1,8 +1,9 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// The depth of cloud on the way to the sun from every place in the weather's clouds. With GROUND the
-// same under them, over the wider square of the map of shade (clouds_shade.comp reads its lowest
-// layer).
+// The depth of cloud on the way to the sun (x) from every place in the weather's clouds, and how much
+// of the ground below is in the sun (y): the shade of a wide cloud makes its own base dark. With
+// GROUND, before that, the depth over the ground, for the wider square of the map of shade
+// (clouds_shade.comp reads its lowest layer).
 #include "clouds_weather.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -10,7 +11,12 @@ layout(push_constant) uniform PushBlock {
     WeatherPush pc;
 };
 layout(set = 0, binding = 0) uniform sampler3D field;
+#ifdef GROUND
 layout(set = 0, binding = 6, r16f) uniform writeonly image3D sun_depth;
+#else
+layout(set = 0, binding = 1) uniform sampler3D over_ground;
+layout(set = 0, binding = 6, rg16f) uniform writeonly image3D sun_depth;
+#endif
 
 void main() {
     ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(0, 0, pc.first);
@@ -34,5 +40,18 @@ void main() {
         gone += part;
         part *= 1.17;
     }
+#ifdef GROUND
     imageStore(sun_depth, c, vec4(tau));
+#else
+    float lit = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        float turn = float(i) * 2.3999632;
+        float away = 350.0 + 260.0 * float(i);
+        vec2 there = at.xy + away * vec2(cos(turn), sin(turn));
+        // Where the sun that reaches the ground there came past the clouds' base.
+        there += to_sun.xy / to_sun.z * 1300.0;
+        lit += 1.0 / (1.0 + 0.5 * textureLod(over_ground, vec3(there / VIPER_CLOUDS_MAP_M, 0.5 / float(VIPER_CLOUDS_SUN_LAYERS)), 0.0).r);
+    }
+    imageStore(sun_depth, c, vec4(tau, lit / 8.0, 0.0, 0.0));
+#endif
 }

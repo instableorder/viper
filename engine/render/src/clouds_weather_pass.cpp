@@ -408,7 +408,7 @@ bool CloudsWeather::grow(WeatherKit& kit, const clouds::Weather& weather, Image&
         return false;
     }
     gpu::WeatherPush push{};
-    push.stir = 0.1F + 0.4F * weather.growth;
+    push.stir = 0.05F + 0.3F * weather.growth;
     push.gusts = 0.5F;
     push.shear = weather.wind * 1e-3F;
     push.bank_m = std::max(1.35F * weather.depth, 1000.0F);
@@ -479,7 +479,7 @@ bool CloudsWeather::store(WeatherKit& kit, const Image& water) {
         volume(VK_FORMAT_R8G8_UNORM, VIPER_WEATHER_LIGHT_SIZE, VIPER_WEATHER_LIGHT_LAYERS),
         "weather openness");
     sun = kit.image(
-        volume(VK_FORMAT_R16_SFLOAT, VIPER_WEATHER_LIGHT_SIZE, VIPER_WEATHER_LIGHT_LAYERS),
+        volume(VK_FORMAT_R16G16_SFLOAT, VIPER_WEATHER_LIGHT_SIZE, VIPER_WEATHER_LIGHT_LAYERS),
         "weather sun");
     std::array<Image, 2> ways;
     for (Image& w : ways) {
@@ -595,25 +595,29 @@ void CloudsWeather::add_light_pass(PrepareContext& ctx, float3 to_sun, Image& gr
                                    int parts) {
     if (ground_ != ground.image) {
         light_->write(ground_set_, {{6, ground.view}});
+        light_->write(light_set_, {{1, ground.view, kRead}});
         ground_ = ground.image;
+    }
+    gpu::WeatherPush push{};
+    push.to_sun = {to_sun.x, to_sun.y, to_sun.z, 0.0F};
+    if (first == 0) {
+        ctx.graph.add_pass("clouds light",
+                           {{&field, Use::SampledCompute}, {&ground, Use::StorageWrite}},
+                           [this, push](PassContext& c) {
+                               constexpr std::uint32_t kGround = VIPER_CLOUDS_SUN_SIZE / 8;
+                               light_->run(c.cmd, "clouds_weather_sun.comp+GROUND", ground_set_,
+                                           push, {kGround, kGround, 1});
+                           });
     }
     ctx.graph.add_pass(
         "clouds light",
-        {{&field, Use::SampledCompute}, {&sun, Use::StorageWrite}, {&ground, Use::StorageWrite}},
-        [this, to_sun, first, parts](PassContext& c) {
-            gpu::WeatherPush push{};
-            push.to_sun = {to_sun.x, to_sun.y, to_sun.z, 0.0F};
+        {{&field, Use::SampledCompute}, {&ground, Use::SampledCompute}, {&sun, Use::StorageWrite}},
+        [this, push, first, parts](PassContext& c) mutable {
             constexpr int kPart = VIPER_WEATHER_LIGHT_LAYERS / kLightParts;
             constexpr std::uint32_t kAcross = VIPER_WEATHER_LIGHT_SIZE / 8;
             push.first = first * kPart;
             light_->run(c.cmd, "clouds_weather_sun.comp", light_set_, push,
                         {kAcross, kAcross, static_cast<std::uint32_t>(parts * kPart)});
-            if (first + parts == kLightParts) {
-                push.first = 0;
-                constexpr std::uint32_t kGround = VIPER_CLOUDS_SUN_SIZE / 8;
-                light_->run(c.cmd, "clouds_weather_sun.comp+GROUND", ground_set_, push,
-                            {kGround, kGround, 1});
-            }
         });
 }
 

@@ -52,9 +52,11 @@ void main() {
     }
     vec2 differs = cloud * vec2(warm - LATENT_OVER_HEAT / r.z * water - r.x, holds + water - r.y);
     if (up < 0.0) {
-        // Under the clear air it is a little too dry for clouds, or small ones would pop up all over.
+        // The farther from the masses the drier the air is down here: small clouds crowd around them,
+        // and wide regions have none.
         float grain = float(cell_hash(cell, pc.seed) & 0xffffu) / 65535.0 - 0.5;
-        differs += vec2(0.25 * grain + 0.15 * side, 0.3 * (side - 1.0));
+        float dry = 0.15 * (1.0 - side) + 1.1 * smoothstep(0.02, 0.5, -map.x);
+        differs += vec2(0.25 * grain + 0.15 * side, -dry);
     }
     imageStore(air, cell, vec4(differs, 0.0, 0.0));
 
