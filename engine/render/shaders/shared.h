@@ -395,7 +395,7 @@ struct WeatherPush {
     int odd;    // clouds_weather_press.comp
     int axis;   // clouds_weather_clear.comp
     int first;  // the first layer to light
-    int pad0;
+    int jump;   // clouds_weather_surface.comp, cells
     int pad1;
     int pad2;
 };

@@ -1,0 +1,77 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// How far every place is from the surface of the clouds that were simulated, where their water begins.
+// SEED finds the surface in the cells it runs through. Then each cell asks others, first some way off
+// and then ever nearer ones (pc.jump), whether the piece of surface nearest to them is also nearer to
+// itself than the one it knows (jump flooding). With the last question (pc.jump 1) comes the answer:
+// x metres inside, y how firm the cloud is at that piece of surface.
+#include "clouds_weather.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+layout(push_constant) uniform PushBlock {
+    WeatherPush pc;
+};
+layout(set = 0, binding = 0) uniform sampler3D water;  // clouds_weather_water.comp
+#ifndef SEED
+layout(set = 0, binding = 1) uniform sampler3D known;
+#endif
+layout(set = 0, binding = 6, rgba16f) uniform writeonly image3D nearest;  // xyz the way there in cells, w firm
+layout(set = 0, binding = 7, rg16f) uniform writeonly image3D distances;
+
+const float NONE = 100.0;
+
+ivec3 neighbour(ivec3 c) {
+    ivec3 last = textureSize(water, 0) - 1;
+    return ivec3(c.xy & last.xy, clamp(c.z, 0, last.z));
+}
+
+void main() {
+    ivec3 c = ivec3(gl_GlobalInvocationID);
+#ifdef SEED
+    vec2 here = texelFetch(water, c, 0).xy;
+    vec3 slope;
+    bool through = false;
+    for (int k = 0; k < 3; ++k) {
+        ivec3 o = ivec3(k == 0, k == 1, k == 2);
+        float after = texelFetch(water, neighbour(c + o), 0).x;
+        float before = texelFetch(water, neighbour(c - o), 0).x;
+        slope[k] = 0.5 * (after - before);
+        through = through || after * here.x <= 0.0 || before * here.x <= 0.0;
+    }
+    vec4 found = vec4(NONE, NONE, NONE, 0.0);
+    if (through) {
+        float steep = length(slope);
+        vec3 way = -here.x * slope / max(steep * steep, 1e-6);
+        // Where the water ends abruptly a cloud grows, or stands still; where it runs out slowly it is
+        // mixing with dry air. Air that rises tips the balance.
+        float firm = smoothstep(0.28, 0.9, steep + 0.15 * clamp(here.y, -1.5, 1.5));
+        found = vec4(way * min(1.0, 1.2 / max(length(way), 1e-6)), firm);
+    }
+    imageStore(nearest, c, found);
+#else
+    vec4 best = vec4(NONE, NONE, NONE, 0.0);
+    float shortest = 3.0 * NONE * NONE;
+    for (int k = 0; k < 27; ++k) {
+        ivec3 o = (ivec3(k % 3, k / 3 % 3, k / 9) - 1) * pc.jump;
+        ivec3 there = c + o;
+        if (there.z < 0 || there.z >= textureSize(water, 0).z) {
+            continue;
+        }
+        vec4 theirs = texelFetch(known, neighbour(there), 0);
+        if (theirs.x >= NONE) {
+            continue;
+        }
+        vec3 way = vec3(o) + theirs.xyz;
+        float far = dot(way, way);
+        if (far < shortest) {
+            shortest = far;
+            best = vec4(way, theirs.w);
+        }
+    }
+    imageStore(nearest, c, best);
+    if (pc.jump == 1) {
+        float metres = min(sqrt(shortest) * pc.cell_m, 4.0 * VIPER_WEATHER_REACH_M);
+        imageStore(distances, c, vec4(texelFetch(water, c, 0).x > 0.0 ? metres : -metres, best.w, 0.0, 0.0));
+    }
+#endif
+}

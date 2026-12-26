@@ -94,6 +94,8 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   clouds_weather_press.comp+PUSH
   clouds_weather_sun.comp
   clouds_weather_sun.comp+GROUND
+  clouds_weather_surface.comp
+  clouds_weather_surface.comp+SEED
   clouds_weather_water.comp
   clouds_weather_wind.comp
   cockpit.frag

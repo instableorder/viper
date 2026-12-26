@@ -7,7 +7,7 @@
 // The finest detail: how far it moves the surface at most (m), and what the three sizes of its lumps
 // add. They are 48, 19 and 9.5 m wide.
 const float WEATHER_FINEST_M = 28.0;
-const vec3 WEATHER_LUMPS_M = vec3(20.0, 8.0, 3.6);
+const vec3 WEATHER_LUMPS_M = vec3(24.0, 10.0, 4.5);
 
 // Of light that falls on a cloud from all around, what goes to the eye: nearly all, evenly spread.
 const float WEATHER_ALL_ROUND = 0.9 / 6.2831853;

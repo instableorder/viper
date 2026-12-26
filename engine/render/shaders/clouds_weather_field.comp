@@ -1,9 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// The field the clouds are drawn from, finer than what was simulated: metres inside a cloud, about,
-// and how firm it is there. Where a cloud grows, its water ends abruptly: it is firm and has knobs at
-// its rim, lumps upon larger lumps. Where it mixes with the dry air around it, the water runs out over
-// a hundred metres: its edges are soft and torn. Its base has no knobs.
+// The field the clouds are drawn from, finer than what was simulated: metres inside a cloud, and how
+// firm it is there. A firm cloud has knobs at its rim, lumps upon larger lumps, and none at its base.
 #include "clouds_weather.glsl"
 #include "clouds_weather_noise.glsl"
 
@@ -11,7 +9,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 layout(push_constant) uniform PushBlock {
     WeatherPush pc;
 };
-layout(set = 0, binding = 0) uniform sampler3D water;  // clouds_weather_water.comp
+layout(set = 0, binding = 0) uniform sampler3D distances;  // clouds_weather_surface.comp
 layout(set = 0, binding = 6, rg8) uniform writeonly image3D field;
 layout(set = 0, binding = 8, r32f) uniform writeonly image3D occupied;
 layout(set = 0, binding = 11, std430) buffer TopBlock {
@@ -19,8 +17,8 @@ layout(set = 0, binding = 11, std430) buffer TopBlock {
 };
 
 // A smooth read (cubic B-spline) out of eight linear ones: linear ones would show the cells.
-vec2 smooth_water(vec3 at) {
-    vec3 n = vec3(textureSize(water, 0));
+vec2 smooth_distance(vec3 at) {
+    vec3 n = vec3(textureSize(distances, 0));
     vec3 p = vec3(at.xy, at.z + VIPER_WEATHER_GROUND_M) / pc.cell_m - 0.5;
     vec3 i = floor(p);
     vec3 t = p - i;
@@ -37,7 +35,7 @@ vec2 smooth_water(vec3 at) {
     for (int k = 0; k < 8; ++k) {
         bvec3 far_side = bvec3((k & 1) != 0, (k & 2) != 0, (k & 4) != 0);
         vec3 w = mix(low, high, far_side);
-        sum += w.x * w.y * w.z * textureLod(water, mix(a, b, far_side), 0.0).xy;
+        sum += w.x * w.y * w.z * textureLod(distances, mix(a, b, far_side), 0.0).xy;
     }
     return sum;
 }
@@ -57,35 +55,22 @@ float lumps(vec3 at, float width, int seed) {
 void main() {
     ivec3 voxel = ivec3(gl_GlobalInvocationID);
     vec3 at = weather_at((vec3(voxel) + 0.5) / vec3(imageSize(field)));
-    vec3 place = vec3(at.xy, at.z + VIPER_WEATHER_GROUND_M) / pc.cell_m / vec3(textureSize(water, 0));
-    if (textureLod(water, place, 0.0).x < -1.6) {
-        imageStore(field, voxel, vec4(0.0));
+    vec3 place = vec3(at.xy, at.z + VIPER_WEATHER_GROUND_M) / pc.cell_m / vec3(textureSize(distances, 0));
+    if (abs(textureLod(distances, place, 0.0).x) > VIPER_WEATHER_REACH_M + 150.0) {
+        float all = textureLod(distances, place, 0.0).x > 0.0 ? 1.0 : 0.0;
+        imageStore(field, voxel, vec4(all));
         return;
     }
     vec3 off = 55.0 * swirl(at, 420.0, 31) + 30.0 * swirl(at, 170.0, 34);
-    vec3 torn = at + 0.7 * off;
-
-    // Water over its slope is a distance, near the surface. Where it hardly changes with place, as in
-    // a base or a thin veil, it stays small: such cloud is thin.
-    vec2 w = smooth_water(torn);
-    float reach = 0.75 * pc.cell_m;
-    vec3 slope;
-    for (int k = 0; k < 3; ++k) {
-        vec3 o = vec3(k == 0, k == 1, k == 2) * reach;
-        slope[k] = (smooth_water(torn + o).x - smooth_water(torn - o).x) / (2.0 * reach);
-    }
-    float steep = length(slope);
-    float inside = w.x / max(steep, 0.006);
-    float firm = max(smoothstep(0.007, 0.022, steep + 0.004 * clamp(w.y, -1.5, 1.5)), smoothstep(0.3, 1.0, w.x));
-
-    if (inside > -130.0 && inside < 200.0) {
-        float up = smoothstep(40.0, 400.0, at.z);
-        vec3 moved = at + 0.8 * off;
-        // The small ones sit on the large ones: more on their crests, less in the creases between.
-        float large = lumps(moved, 260.0, 41);
-        float small = lumps(moved + 60.0, 112.0, 42) * clamp(0.8 + 1.1 * large, 0.3, 1.3);
-        inside += up * mix(0.25, 1.1, firm) * pc.knobs * (100.0 * large + 45.0 * small);
-    }
+    vec2 d = smooth_distance(at + 0.7 * off);
+    float inside = d.x;
+    float firm = d.y;
+    float up = smoothstep(40.0, 400.0, at.z);
+    vec3 moved = at + 0.8 * off;
+    // The small ones sit on the large ones: more on their crests, less in the creases between.
+    float large = lumps(moved, 260.0, 41);
+    float small = lumps(moved + 60.0, 112.0, 42) * clamp(0.8 + 1.1 * large, 0.3, 1.3);
+    inside += up * mix(0.25, 1.0, firm) * pc.knobs * (100.0 * large + 45.0 * small);
     imageStore(field, voxel, vec4(0.5 + 0.5 * inside / VIPER_WEATHER_REACH_M, firm, 0.0, 0.0));
     // The finest detail, drawn later, reaches a little farther out.
     if (inside > -40.0) {

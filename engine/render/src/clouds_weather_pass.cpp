@@ -464,7 +464,50 @@ bool CloudsWeather::grow(WeatherKit& kit, const clouds::Weather& weather, Image&
     return kit.ok();
 }
 
-bool CloudsWeather::store(WeatherKit& kit, const Image& water) {
+bool CloudsWeather::measure(WeatherKit& kit, const Image& water, Image& distances) {
+    Gpu& g = ctx_.gpu();
+    std::array<Image, 2> nearest;
+    for (Image& n : nearest) {
+        n = kit.image(
+            volume(VK_FORMAT_R16G16B16A16_SFLOAT, VIPER_WEATHER_CELLS, VIPER_WEATHER_LAYERS),
+            "weather nearest surface");
+    }
+    distances =
+        kit.image(volume(VK_FORMAT_R16G16_SFLOAT, VIPER_WEATHER_CELLS, VIPER_WEATHER_LAYERS),
+                  "weather distances");
+    if (kit.ok()) {
+        const std::array<VkDescriptorSet, 2> sets{
+            kit.set(
+                {{0, water.view}, {1, nearest[1].view}, {6, nearest[0].view}, {7, distances.view}}),
+            kit.set({{0, water.view},
+                     {1, nearest[0].view},
+                     {6, nearest[1].view},
+                     {7, distances.view}})};
+        g.submit_now([&](VkCommandBuffer cmd) {
+            for (Image* i : {&nearest[0], &nearest[1], &distances}) {
+                transition(cmd, *i, kGeneral, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            }
+            gpu::WeatherPush push{};
+            push.cell_m = VIPER_WEATHER_TILE_M / static_cast<float>(VIPER_WEATHER_CELLS);
+            const std::array<std::uint32_t, 3> all{VIPER_WEATHER_CELLS / 8, VIPER_WEATHER_CELLS / 8,
+                                                   VIPER_WEATHER_LAYERS / 8};
+            kit.run(cmd, "clouds_weather_surface.comp+SEED", sets[0], push, all);
+            std::size_t to = 1;
+            // As far as distances are stored: 8 cells.
+            for (push.jump = 4; push.jump > 0; push.jump /= 2) {
+                kit.run(cmd, "clouds_weather_surface.comp", sets[to], push, all);
+                to = 1 - to;
+            }
+        });
+    }
+    for (Image& n : nearest) {
+        g.destroy(n);
+    }
+    return kit.ok();
+}
+
+bool CloudsWeather::store(WeatherKit& kit, const Image& distances) {
     Gpu& g = ctx_.gpu();
     field = kit.image(volume(VK_FORMAT_R8G8_UNORM, VIPER_WEATHER_FIELD_SIZE,
                              VIPER_WEATHER_FIELD_LAYERS, kFieldMips),
@@ -496,7 +539,7 @@ bool CloudsWeather::store(WeatherKit& kit, const Image& water) {
         noise_top = g.create_view(noise, VK_IMAGE_VIEW_TYPE_3D, 0, 1);
         const VkDescriptorSet noise_set = kit.set({{6, noise_top}});
         const VkDescriptorSet field_set =
-            kit.set({{0, water.view}, {6, field_top}, {8, ways[0].view}}, {{11, &highest}});
+            kit.set({{0, distances.view}, {6, field_top}, {8, ways[0].view}}, {{11, &highest}});
         const std::array<VkDescriptorSet, 2> clear_sets{
             kit.set({{0, ways[0].view}, {8, ways[1].view}, {9, clear.view}}),
             kit.set({{0, ways[1].view}, {8, ways[0].view}, {9, clear.view}})};
@@ -560,15 +603,18 @@ CloudsWeather::CloudsWeather(RenderContext& ctx, const clouds::Weather& weather,
     Gpu& g = ctx_.gpu();
     const double begun = seconds();
     Image water;
+    Image distances;
     double grown = begun;
     bool made = false;
     {
         WeatherKit kit(g, across_, 64);
         made = grow(kit, weather, water);
         grown = seconds();
-        made = made && store(kit, water);
+        made = made && measure(kit, water, distances);
+        g.destroy(water);
+        made = made && store(kit, distances);
     }
-    g.destroy(water);
+    g.destroy(distances);
     if (!made) {
         VIPER_LOG_ERROR("render", "clouds: the weather could not be simulated, or left no cloud");
         return;
