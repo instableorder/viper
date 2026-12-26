@@ -61,11 +61,11 @@ WeatherPoint weather_point(vec3 at, float foot) {
 // Of firm cloud, 0..1. Where it dissolves the edge is wide and thin.
 float weather_density(WeatherPoint p, float foot) {
     float soft = 1.0 - smoothstep(0.1, 0.7, p.firm);
-    float edge = max(mix(16.0, 90.0, soft), 1.2 * foot);
-    return smoothstep(0.0, edge, p.inside) * mix(1.0, 0.4, soft);
+    float edge = max(mix(14.0, 50.0, soft), 1.2 * foot);
+    return smoothstep(0.0, edge, p.inside) * mix(1.0, 0.5, soft);
 }
 
-vec3 weather_lit(vec3 at, float foot, vec3 sunlight, CloudLight light) {
+vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight light) {
     vec3 to_sun = light.to_sun;
     // What the finest detail hides from the sun is only looked up near by; light wanders in a cloud
     // and washes out small shadows.
@@ -74,14 +74,18 @@ vec3 weather_lit(vec3 at, float foot, vec3 sunlight, CloudLight light) {
     tau += 32.0 * weather_density(weather_point(to, foot), foot);
     to = at + 62.0 * to_sun;
     tau += 60.0 * weather_density(weather_body(to, max(foot, 15.0)), foot);
-    tau *= WEATHER_EXTINCTION;
+    tau *= WEATHER_LIGHT_EXTINCTION;
     vec2 far = textureLod(sun_depth, weather_place(at + 92.0 * to_sun), 0.0).rg;
     tau += far.r;
     vec2 open = textureLod(open_volume, weather_place(at), 0.0).xy;
     // Less than for the cumulus of balls: with all of it a sunlit face would send back more light than
     // falls on it.
     float glow = 0.35 * CLOUD_GLOW * exp(-light.glow_fade * tau);
-    return sunlight * (cloud_scattered(light.phase, tau) + glow) +
+    // On a crest more of what is around is clear air, in a crease more of it is cloud.
+    float around = weather_body(at, 8.0 * WEATHER_VOXEL_M).inside;
+    float crest = smoothstep(-45.0, 45.0, clamp(p.inside, 0.0, 40.0) - around - 20.0);
+    open.x *= mix(0.65, 1.1, crest);
+    return sunlight * ((cloud_scattered(light.phase, tau) + glow) * mix(0.82, 1.06, crest)) +
            (light.from_sky * open.x + light.from_ground * (0.5 * open.y * (0.18 + 0.82 * far.g))) * WEATHER_ALL_ROUND;
 }
 
@@ -170,7 +174,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         float sigma = WEATHER_EXTINCTION * weather_density(p, next_foot);
         vec3 next_light = here_light;
         if (unlit || (sigma > 0.0 && shown > CLOUD_SHOWN)) {
-            next_light = weather_lit(there, next_foot, sunlight, light);
+            next_light = weather_lit(there, p, next_foot, sunlight, light);
             shown = 0.0;
         }
         if (unlit) {

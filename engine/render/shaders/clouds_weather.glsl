@@ -9,7 +9,10 @@
 const float WEATHER_VOXEL_M = VIPER_WEATHER_TILE_M / float(VIPER_WEATHER_FIELD_SIZE);
 const float WEATHER_LAYER_M = VIPER_WEATHER_FIELD_HIGH_M / float(VIPER_WEATHER_FIELD_LAYERS);
 
-const float WEATHER_EXTINCTION = 0.055;  // of firm cloud, per metre
+// Of firm cloud, per metre: for a view, and for light. Droplets scatter light mostly forwards, so it gets
+// deeper into a cloud than a view does.
+const float WEATHER_EXTINCTION = 0.12;
+const float WEATHER_LIGHT_EXTINCTION = 0.055;
 
 // Where a place is in the volumes that hold what was simulated, 0..1.
 vec3 weather_place(vec3 at) {

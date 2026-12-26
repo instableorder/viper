@@ -19,7 +19,7 @@ float cloud_way_out(vec3 at, vec3 dir) {
         }
         float lod = log2(max(0.5 * part / WEATHER_VOXEL_M, 1.0));
         vec2 f = textureLod(field, place, lod).xy;
-        tau += part * WEATHER_EXTINCTION * smoothstep(-20.0, 40.0, weather_inside(f.x));
+        tau += part * WEATHER_LIGHT_EXTINCTION * smoothstep(-20.0, 40.0, weather_inside(f.x));
         gone += part;
         part *= 1.32;
     }

@@ -36,7 +36,7 @@ void main() {
         }
         float lod = log2(max(0.5 * part / WEATHER_VOXEL_M, 1.0));
         vec2 f = textureLod(field, place, lod).xy;
-        tau += part * WEATHER_EXTINCTION * smoothstep(-20.0, 40.0, weather_inside(f.x)) * mix(0.5, 1.0, f.y);
+        tau += part * WEATHER_LIGHT_EXTINCTION * smoothstep(-20.0, 40.0, weather_inside(f.x)) * mix(0.5, 1.0, f.y);
         gone += part;
         part *= 1.17;
     }
