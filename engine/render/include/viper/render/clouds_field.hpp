@@ -31,6 +31,7 @@ struct FieldStyle {
     float radius_max = 0.0F;
     float size_power = 1.5F;      // the larger, the more small ones
     float aspect = 0.8F;          // height over radius
+    float stretch = 1.0F;         // how much longer than wide, about its root
     float height_spread = 0.35F;  // of the height, up and down
     float turret = 0.45F;         // radius of a rising column over the cloud's
     float crowd = 1.6F;           // how many columns a cloud has
@@ -46,15 +47,20 @@ struct FieldStyle {
 
 // Separate fair-weather heaps with blue gaps.
 inline constexpr FieldStyle kSmallCumulus{.name = "small",
-                                          .coverage = 0.11,
-                                          .thickness = 1100.0F,
-                                          .cover = 0.22F,
-                                          .radius_min = 150.0F,
-                                          .radius_max = 1150.0F,
-                                          .size_power = 2.4F,
+                                          .coverage = 0.18,
+                                          .thickness = 2700.0F,
+                                          .cover = 0.34F,
+                                          .radius_min = 380.0F,
+                                          .radius_max = 3100.0F,
+                                          .size_power = 2.2F,
+                                          .aspect = 0.72F,
+                                          .stretch = 1.9F,
+                                          .crowd = 3.2F,
+                                          .ball_min = 160.0F,
+                                          .skirt = 60.0F,
                                           .clump = 0.8F,
-                                          .gap = 1.08F,
-                                          .decaying = 0.3F,
+                                          .gap = 1.0F,
+                                          .decaying = 0.25F,
                                           .absent = 0.15F};
 // Big cumulus up to 3 km tall over wide bases.
 inline constexpr FieldStyle kTowers{.name = "towers",

@@ -340,10 +340,11 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 #define VIPER_CLOUDS_LANE_REACH_M 10200.0f
 #define VIPER_CLOUDS_DETAIL_SIZE 128
 #define VIPER_CLOUDS_DETAIL_LEVELS 6
-#define VIPER_CLOUDS_SWING_M 125.0f  // the most the detail moves the surface, and 10 m
+#define VIPER_CLOUDS_DETAIL_HEADS 8  // round heads along its side
+#define VIPER_CLOUDS_SWING_M 200.0f  // the most the detail moves the surface, and 10 m
 // Farther out there are only the tips of a few threads of dissolving cloud: rays may step over
 // them.
-#define VIPER_CLOUDS_CLEAR_M 100.0f
+#define VIPER_CLOUDS_CLEAR_M 140.0f
 #define VIPER_CLOUDS_SUN_SIZE 512
 #define VIPER_CLOUDS_SUN_LAYERS 32
 #define VIPER_CLOUDS_OPEN_SIZE 256
@@ -363,9 +364,9 @@ struct CloudsPush {
     float sun_reach;
     int detail;
     int sun_detail;
-    int pad0;
+    float calm;
+    float glow_fade;  // CloudLight
     int pad1;
-    int pad2;
 };
 
 // One layer of a light volume, or all (clouds_sun.comp, clouds_open.comp).

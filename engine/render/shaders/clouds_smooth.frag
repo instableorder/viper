@@ -28,6 +28,10 @@ void main() {
         return;
     }
     ivec2 at = ivec2(gl_FragCoord.xy);
+    if (pc.calm == 0.0) {
+        out_march = texelFetch(march_image, ivec3(at, gl_ViewIndex), 0);
+        return;
+    }
     ivec2 last = size - 1;
     // How far away the cloud around here is, more of it counting more.
     float cloud = 0.0;

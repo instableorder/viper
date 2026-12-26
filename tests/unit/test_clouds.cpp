@@ -123,8 +123,8 @@ const std::array<Volume, VIPER_CLOUDS_DETAIL_LEVELS>& detail_volumes() {
         std::size_t offset = 0;
         for (std::size_t l = 0; l < v.size(); ++l) {
             const int n = VIPER_CLOUDS_DETAIL_SIZE >> l;
-            v[l] = {all, {n, n, n}, 2, true, offset};
-            offset += static_cast<std::size_t>(n * n * n * 2);
+            v[l] = {all, {n, n, n}, 4, true, offset};
+            offset += static_cast<std::size_t>(n * n * n * 4);
         }
         return v;
     }();
@@ -252,6 +252,17 @@ gpu::vec2 gpu::cloud_detail(vec3 at, float lod) {
     const auto& v = detail_volumes();
     return {mix(v[fine].read(at, 0), v[coarse].read(at, 0), part),
             mix(v[fine].read(at, 1), v[coarse].read(at, 1), part)};
+}
+
+float gpu::cloud_heads(vec3 at, float lod) {
+    if (sky().made_up) {
+        return CLOUD_HEADS_MEAN;
+    }
+    const float level = std::clamp(lod, 0.0F, static_cast<float>(VIPER_CLOUDS_DETAIL_LEVELS - 1));
+    const auto fine = static_cast<std::size_t>(level);
+    const std::size_t coarse = std::min<std::size_t>(fine + 1, VIPER_CLOUDS_DETAIL_LEVELS - 1);
+    const auto& v = detail_volumes();
+    return mix(v[fine].read(at, 2), v[coarse].read(at, 2), level - static_cast<float>(fine));
 }
 
 // The light volumes hold these at their cells; here they are worked out where they are asked for.

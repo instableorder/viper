@@ -24,4 +24,8 @@ vec2 cloud_detail(vec3 at, float lod) {
     return textureLod(detail_volume, at, lod).rg;
 }
 
+float cloud_heads(vec3 at, float lod) {
+    return textureLod(detail_volume, at, lod).b;
+}
+
 #endif

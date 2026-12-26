@@ -49,7 +49,7 @@ struct FieldEye {
 // --- Settings -------------------------------------------------------------------------------
 // From as good as the renderer can draw them to what the heaviest view has room for. All are the
 // same shader with other numbers.
-enum class Quality : std::uint8_t { Reference, High, Target, Low };
+enum class Quality : std::uint8_t { Film, Reference, High, Target, Low };
 [[nodiscard]] std::string_view quality_name(Quality q) noexcept;
 [[nodiscard]] std::optional<Quality> parse_quality(std::string_view name) noexcept;
 
@@ -61,9 +61,12 @@ struct QualityNumbers {
     float sun_reach;
     int detail;
     int sun_detail;
+    float calm;
     std::uint32_t steps;  // the most places a ray looks at (effective_steps)
 };
 [[nodiscard]] QualityNumbers quality_numbers(Quality q) noexcept;
+// CloudLight::glow_fade for how deep light soaks into the clouds, 0..1.
+[[nodiscard]] float glow_fade(double scatter) noexcept;
 
 // The march scale asked for, or the quality's own for 0.
 [[nodiscard]] double effective_scale(double requested, Quality q) noexcept;

@@ -116,8 +116,10 @@ void main() {
     light.from_sky = 2.0 * sky_irradiance_at(v.eye_up.xyz);
     light.from_ground = 1.5 * sky_irradiance_at(-v.eye_up.xyz);
 
+    light.glow_fade = pc.glow_fade;
+
     CloudQuality quality =
-        CloudQuality(pc.step, pc.growth, pc.sun_samples, pc.sun_reach, pc.detail, pc.sun_detail);
+        CloudQuality(pc.step, pc.growth, pc.sun_samples, pc.sun_reach, pc.detail, pc.sun_detail, pc.calm);
     CloudMarch cloud =
         march_clouds(ray, light, quality, base, pc.layer.y, piece.x, end, pc.samples);
     if (cloud.transmittance >= 1.0) {

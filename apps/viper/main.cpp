@@ -1407,7 +1407,7 @@ int main(int argc, char** argv) {
                 double lo, hi;
             };
             const double most_cloud = renderer->greatest_cloud_coverage();
-            const std::array<Knob, 14> knobs{
+            const std::array<Knob, 15> knobs{
                 {{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                  {"ev", &settings.exposure_compensation, -6.0, 6.0},
                  {"relief", &settings.relief, 0.0, 1.0},
@@ -1417,6 +1417,7 @@ int main(int argc, char** argv) {
                  {"fov", &view.vfov_deg, 10.0, 120.0},
                  {"scale", &settings.render_scale, 0.25, 2.0},
                  {"cloud-coverage", &settings.clouds_coverage, 0.0, most_cloud},
+                 {"cloud-scatter", &settings.clouds_scatter, 0.0, 1.0},
                  {"terrain-lod-pixels", &settings.terrain_lod_pixels, 1.0, 16.0},
                  {"stress-min-pixels", &settings.stress_min_pixels, 0.0, 50.0},
                  {"stress-shadow-strength", &settings.stress_shadow_strength, 0.0, 1.0},
@@ -1539,10 +1540,10 @@ int main(int argc, char** argv) {
             }
             out.emplace_back(
                 "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels|"
-                "cloud-coverage|cloud-scale|cloud-steps|"
+                "cloud-coverage|cloud-scatter|cloud-scale|cloud-steps|"
                 "stress-min-pixels|stress-shadow-strength|stress-shadow-far-texels|"
                 "terrain-mesh-pixels VALUE, "
-                "render cloud-quality reference|high|target|low, "
+                "render cloud-quality film|reference|high|target|low, "
                 "render clouds|stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
                 "stress-shadow-view-cull on|off, "
                 "render terrain-mesh fixed|adaptive|fine, "

@@ -30,11 +30,15 @@ struct CloudLight {
     vec3 phase;     // cloud_phase of its angle to the sun
     vec3 from_sky;  // light from the whole sky, and from the whole ground
     vec3 from_ground;
+    float glow_fade;  // how fast light astray in a cloud fades with the depth above it: 0.01 to 0.1
 };
 
 // Sunlight in a cloud, as three kinds: scattered once or twice, a few times, and many times. The
 // more often, the less it knows where it came from and the deeper it gets.
-VIPER_CONST vec3 CLOUD_FADE = {1.5f, 0.85f, 0.18f};
+VIPER_CONST vec3 CLOUD_FADE = {1.5f, 0.85f, 0.24f};
+
+// Sunlight that shines out of the inside of a cloud, over that on its surface.
+VIPER_CONST float CLOUD_GLOW = 0.085f;
 
 VIPER_INLINE vec3 cloud_phase(float c) {
     vec3 phase = {1.1f * mix(henyey_greenstein(0.80f, c), henyey_greenstein(-0.25f, c), 0.35f),
@@ -45,7 +49,7 @@ VIPER_INLINE vec3 cloud_phase(float c) {
 
 VIPER_INLINE float cloud_scattered(vec3 phase, float tau) {
     return phase.x * exp(-CLOUD_FADE.x * tau) + phase.y * exp(-CLOUD_FADE.y * tau) +
-           phase.z * exp(-CLOUD_FADE.z * tau) + 0.0191f * exp(-0.035f * tau);
+           phase.z * exp(-CLOUD_FADE.z * tau) + 0.015f * exp(-0.035f * tau);
 }
 
 // Share of cloud_scattered that wide flat cloud keeps, for the sine of the sun's height: without it
@@ -62,6 +66,8 @@ struct CloudQuality {
     float sun_reach;  // how far they reach (m)
     int detail;       // CLOUD_DETAIL_*
     int sun_detail;   // the same on the way to the sun
+    float calm;  // 1: edges and light no finer than the march pixels, so that a frame on its own is
+                 // calm. 0: as they are
 };
 
 struct CloudMarch {
@@ -92,9 +98,14 @@ VIPER_INLINE vec3 cloud_lit(vec3 at, vec2 map, float base, float footprint, floa
     float spread =
         mix(1.0f, cloud_low_sun(light.to_sun.z), clamp(1.0f - 5.0f * open.y, 0.0f, 1.0f));
     // Between two lobes less of the sky is in view.
-    float nook = mix(0.55f, 1.12f, crease) * 2.6f * 0.0795774715f;
-    return sunlight * (cloud_scattered(light.phase, tau) * spread) +
-           (light.from_sky * open.x + light.from_ground * open.y) * nook;
+    float nook = mix(0.7f, 1.2f, sqrt(crease)) * 2.6f * 0.0795774715f;
+    // Light that has gone astray inside comes out again everywhere around, between the lobes too:
+    // it knows only the depth of the whole cloud above, not that of the lobes.
+    float glow =
+        CLOUD_GLOW * exp(-light.glow_fade * cloud_sun_depth(at)) * mix(1.25f, 0.8f, crease);
+    return sunlight *
+               ((cloud_scattered(light.phase, tau) * mix(0.78f, 1.08f, crease) + glow) * spread) +
+           (light.from_sky * (1.8f * open.x) + light.from_ground * (0.5f * open.y)) * nook;
 }
 
 // Width of the edges of cloud `t` metres away, where a march pixel covers `footprint` (m). The
@@ -162,8 +173,8 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
         if (!in_cloud) {
             vec3 at = cloud_ray_at(ray, t);
             float footprint = ray.spread * t;
-            float soft = cloud_soft(footprint, t);
-            float edge = cloud_edge(footprint, t);
+            float soft = mix(footprint, cloud_soft(footprint, t), q.calm);
+            float edge = mix(footprint, cloud_edge(footprint, t), q.calm);
             float lane = 0.0f;  // not asked for between two points around an edge
             if (after < 0.0f) {
                 lane = cloud_lane(at, base, thickness, eighth, ray.climb, level) -
@@ -224,12 +235,12 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
         vec2 map = cloud_map(at);
         ease = cloud_ease(map.y);
         float footprint = ray.spread * next_t;
-        float edge = cloud_edge(footprint, next_t);
+        float edge = mix(footprint, cloud_edge(footprint, next_t), q.calm);
         CloudPoint c = cloud_point(at, map, base, max(footprint, 0.35f * stride), edge, q.detail);
         // Light has to get about two march pixels into a cloud, or the edges of far ones are finer
         // than the pixels and shimmer when the head turns.
         float sigma = CLOUD_EXTINCTION * c.density;
-        sigma = sigma / (1.0f + 2.0f * sigma * footprint);
+        sigma = sigma / (1.0f + 2.0f * q.calm * sigma * footprint);
         vec3 next_light = here_light;
         float share = 1.0f;
         if (c.density > 0.0f || unlit) {

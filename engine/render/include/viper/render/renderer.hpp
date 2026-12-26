@@ -151,6 +151,9 @@ struct RenderSettings {
     double clouds_march_scale = 0.0;
     std::uint32_t clouds_steps = 0;
     double clouds_coverage = clouds::kSmallCumulus.coverage;
+    // How deep sunlight soaks into the clouds, 0..1: dark and blue in the shade .. light
+    // throughout.
+    double clouds_scatter = 0.22;
 };
 
 // The sun maps of the stress scene as the last frame used them (StressStats::shadows).

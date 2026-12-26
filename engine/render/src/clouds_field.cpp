@@ -163,6 +163,9 @@ std::uint8_t quantise(float v) noexcept {
     return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0F, 1.0F) * 255.0F));
 }
 
+// Where the clouds are drawn out to, from east towards north.
+constexpr float kWind = 0.6F;
+
 // Share of its skirt that a ball has at a height above the base.
 float skirt_share(float above) noexcept {
     return 1.0F - smooth(40.0F, 260.0F, above);
@@ -362,22 +365,23 @@ private:
         const auto cloud = static_cast<std::uint32_t>(clouds.size() - 1);
         const float columns =
             rnd(1.0F, 2.2F) * std::sqrt(radius / (style_.turret * 450.0F)) * style_.crowd;
-        const float stretch = rnd(0.65F, 1.0F);
-        const float heading = rnd(0.0F, kPi);
+        // Drawn out along the wind, more or less.
+        const float length = style_.stretch * rnd(0.85F, 1.15F);
+        const float stretch = rnd(0.7F, 1.1F) / style_.stretch;
+        const float heading = kWind + rnd(-0.5F, 0.5F);
         const float ca = std::cos(heading);
         const float sa = std::sin(heading);
         const float lean = rnd(0.02F, 0.16F);
         for (int t = 0; t < 1 + static_cast<int>(columns); ++t) {
             const bool main = t == 0;
-            const float rho = main ? rnd(0.0F, 0.25F)
-                                   : std::sqrt(rnd(0.1F, 1.0F)) * (1.0F - 0.6F * style_.turret);
+            const float rho =
+                main ? rnd(0.0F, 0.5F) : std::sqrt(rnd(0.1F, 1.0F)) * (1.0F - 0.6F * style_.turret);
             const float a = rnd(0.0F, 2.0F * kPi);
-            const float u = rho * std::cos(a) * radius;
+            const float u = rho * std::cos(a) * radius * length;
             const float v = rho * std::sin(a) * radius * stretch;
             const float tx = x + ca * u - sa * v;
             const float ty = y + sa * u + ca * v;
-            const float top =
-                height * (main ? 1.0F : (1.0F - 0.65F * rho * rho) * rnd(0.35F, 0.95F));
+            const float top = height * (main ? 1.0F : (1.0F - 0.45F * rho * rho) * rnd(0.3F, 1.0F));
             float foot = radius * style_.turret * (main ? 1.0F : rnd(0.55F, 1.0F));
             foot = std::min(foot, std::max(top * 0.75F, 0.35F * foot));
             // A rising column: a wide foot, a waist, a bulging head.
@@ -396,12 +400,12 @@ private:
             }
         }
         // Low heaps around them, so that the base is the widest part.
-        const int low = 5 + static_cast<int>(radius / 220.0F);
+        const int low = 5 + static_cast<int>(radius * style_.stretch / 220.0F);
         for (int i = 0; i < low; ++i) {
             const float a = 2.0F * kPi * (static_cast<float>(i) + rnd()) / static_cast<float>(low);
             const float rho = rnd(0.55F, 0.95F);
-            const float r = radius * rnd(0.16F, 0.30F);
-            const float u = rho * std::cos(a) * radius;
+            const float r = radius * rnd(0.14F, 0.36F);
+            const float u = rho * std::cos(a) * radius * length;
             const float v = rho * std::sin(a) * radius * stretch;
             const float z = rnd(0.0F, 0.35F) * r;
             (void)rnd();
@@ -796,6 +800,7 @@ std::vector<std::uint8_t> bake_detail() {
     const std::array<Lattice, 3> bulge{Lattice{4, 1}, Lattice{9, 2}, Lattice{19, 3}};
     const std::array<Lattice, 4> curl{Lattice{4, 70}, Lattice{8, 71}, Lattice{16, 72},
                                       Lattice{31, 73}};
+    const Lattice heads{VIPER_CLOUDS_DETAIL_HEADS, 5};
     using Shift = std::array<Lattice, 3>;
     const auto shift = [](int freq, std::uint32_t seed) {
         return Shift{Lattice{freq, seed}, Lattice{freq, seed + 1U}, Lattice{freq, seed + 2U}};
@@ -809,9 +814,9 @@ std::vector<std::uint8_t> bake_detail() {
                   q.z + (value_noise(p, by[2]) - 0.5F) * amount};
     };
 
-    std::vector<std::uint8_t> out(static_cast<std::size_t>(kSize) * kSize * kSize * 2);
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(kSize) * kSize * kSize * 4);
     parallel_for(kSize, [&](int z) {
-        std::size_t at = static_cast<std::size_t>(z) * kSize * kSize * 2;
+        std::size_t at = static_cast<std::size_t>(z) * kSize * kSize * 4;
         for (int y = 0; y < kSize; ++y) {
             for (int x = 0; x < kSize; ++x) {
                 const F3 p{(static_cast<float>(x) + 0.5F) / kSize,
@@ -828,6 +833,8 @@ std::vector<std::uint8_t> bake_detail() {
                 out[at++] = quantise(0.52F * domes(q, bulge[0]) + 0.30F * domes(q, bulge[1]) +
                                      0.18F * domes(q, bulge[2]));
                 out[at++] = quantise(threads / 1.05F);
+                out[at++] = quantise(domes(q, heads));
+                out[at++] = 0;
             }
         }
     });
@@ -839,14 +846,14 @@ std::vector<std::uint8_t> bake_detail() {
         for (int z = 0; z < size; ++z) {
             for (int y = 0; y < size; ++y) {
                 for (int x = 0; x < size; ++x) {
-                    for (std::size_t c = 0; c < 2; ++c) {
+                    for (std::size_t c = 0; c < 4; ++c) {
                         unsigned sum = 4;
                         for (std::size_t k = 0; k < 8; ++k) {
                             const std::size_t i = static_cast<std::size_t>(x) * 2 + (k & 1U);
                             const std::size_t j =
                                 static_cast<std::size_t>(y) * 2 + ((k >> 1U) & 1U);
                             const std::size_t l = static_cast<std::size_t>(z) * 2 + (k >> 2U);
-                            sum += out[from + ((l * twice + j) * twice + i) * 2 + c];
+                            sum += out[from + ((l * twice + j) * twice + i) * 4 + c];
                         }
                         out.push_back(static_cast<std::uint8_t>(sum / 8U));
                     }

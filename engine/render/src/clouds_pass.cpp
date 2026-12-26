@@ -187,8 +187,8 @@ bool CloudsPass::create_field() {
     map.extent = {VIPER_CLOUDS_MAP_SIZE, VIPER_CLOUDS_MAP_SIZE, 1};
     map.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     constexpr VkImageUsageFlags kCopied = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    ImageDesc detail =
-        volume(VK_FORMAT_R8G8_UNORM, VIPER_CLOUDS_DETAIL_SIZE, VIPER_CLOUDS_DETAIL_SIZE, kCopied);
+    ImageDesc detail = volume(VK_FORMAT_R8G8B8A8_UNORM, VIPER_CLOUDS_DETAIL_SIZE,
+                              VIPER_CLOUDS_DETAIL_SIZE, kCopied);
     detail.mips = VIPER_CLOUDS_DETAIL_LEVELS;
     const clouds::CloudField::Map there = field_.map(coverage_);
     return upload(
@@ -200,7 +200,7 @@ bool CloudsPass::create_field() {
                   volume(VK_FORMAT_R8_UNORM, VIPER_CLOUDS_LANE_SIZE,
                          VIPER_CLOUDS_LANE_LAYERS * VIPER_CLOUDS_LANE_EIGHTHS, kCopied),
                   1, there.lanes, "cloud lanes") &&
-           upload(g, detail_, detail, 2, clouds::bake_detail(), "cloud detail");
+           upload(g, detail_, detail, 4, clouds::bake_detail(), "cloud detail");
 }
 
 bool CloudsPass::create_light() {
@@ -509,6 +509,8 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     push.sun_reach = quality.sun_reach;
     push.detail = quality.detail;
     push.sun_detail = quality.sun_detail;
+    push.calm = quality.calm;
+    push.glow_fade = clouds::glow_fade(settings_.clouds_scatter);
 
     const std::string suffix = rc.name == "main" ? "" : std::format(" ({})", rc.name);
     // One fullscreen triangle into `images`, for every eye.

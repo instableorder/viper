@@ -56,6 +56,7 @@ float3 field_sun(const sim::Vec3& to_sun, const sim::Vec3& up) noexcept {
 
 std::string_view quality_name(Quality q) noexcept {
     switch (q) {
+        case Quality::Film: return "film";
         case Quality::Reference: return "reference";
         case Quality::High: return "high";
         case Quality::Target: return "target";
@@ -65,7 +66,8 @@ std::string_view quality_name(Quality q) noexcept {
 }
 
 std::optional<Quality> parse_quality(std::string_view name) noexcept {
-    for (const Quality q : {Quality::Reference, Quality::High, Quality::Target, Quality::Low}) {
+    for (const Quality q :
+         {Quality::Film, Quality::Reference, Quality::High, Quality::Target, Quality::Low}) {
         if (name == quality_name(q)) {
             return q;
         }
@@ -75,12 +77,17 @@ std::optional<Quality> parse_quality(std::string_view name) noexcept {
 
 QualityNumbers quality_numbers(Quality q) noexcept {
     switch (q) {
-        case Quality::Reference: return {0.9, 2.0F, 0.0F, 6, 240.0F, 3, 2, 256};
-        case Quality::High: return {0.75, 2.5F, 0.005F, 3, 220.0F, 3, 1, 160};
+        case Quality::Film: return {1.0, 0.5F, 0.0F, 6, 240.0F, 4, 4, 0.0F, 1024};
+        case Quality::Reference: return {0.9, 2.0F, 0.0F, 6, 240.0F, 3, 2, 1.0F, 256};
+        case Quality::High: return {0.75, 2.5F, 0.005F, 3, 220.0F, 3, 1, 1.0F, 160};
         case Quality::Target: break;
-        case Quality::Low: return {0.4, 4.0F, 0.02F, 2, 200.0F, 2, 1, 112};
+        case Quality::Low: return {0.4, 4.0F, 0.02F, 2, 200.0F, 2, 1, 1.0F, 112};
     }
-    return {0.65, 3.0F, 0.01F, 2, 200.0F, 3, 1, 120};
+    return {0.65, 3.0F, 0.01F, 2, 200.0F, 3, 1, 1.0F, 120};
+}
+
+float glow_fade(double scatter) noexcept {
+    return static_cast<float>(0.1 * std::pow(0.1, std::clamp(scatter, 0.0, 1.0)));
 }
 
 std::uint32_t effective_steps(std::uint32_t requested, Quality q) noexcept {
