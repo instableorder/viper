@@ -15,6 +15,10 @@
 // with little code, or the sheets would slow the cumulus down by half: the sheets in front of the
 // cumulus on each ray (SHEETS_BEFORE), the cumulus (CUMULUS, AFTER_SHEETS), the sheets behind it
 // (SHEETS_BEHIND). Each reads what the one before it wrote and lays its clouds behind that.
+//
+// With the far view (clouds_far.glsl) the eyes march the cumulus only as far as it begins (NEAR).
+// Then comes the far view itself (FAR_VIEW), where they leave something to see of it, and a last
+// step lays it behind (FAR_BEHIND), with the sheets behind that if there are any.
 #include "clouds.glsl"
 #define CLOUDS_BASE_M pc.layer.x
 #define CLOUDS_SHAPE_M pc.layer.z
@@ -23,7 +27,8 @@
 #if defined(SHEETS_BEFORE) || defined(SHEETS_BEHIND)
 #define SHEETS 1
 #endif
-#if defined(SHEETS) || defined(AFTER_SHEETS)
+#if defined(SHEETS) || defined(AFTER_SHEETS) || defined(FAR_VIEW)
+#define SHADED 1  // in the shade of layered clouds, if there are any
 #include "clouds_sheets.h"
 #endif
 #include "clouds_upsample.h"
@@ -33,9 +38,17 @@ layout(set = 1, binding = 5) uniform sampler3D sun_depth;
 layout(set = 1, binding = 6) uniform sampler2DArray scene_depth;  // resolved, full size
 
 layout(set = 1, binding = 10) uniform sampler3D lanes;
-#if defined(AFTER_SHEETS) || defined(SHEETS_BEHIND)
+#if defined(AFTER_SHEETS) || defined(SHEETS_BEHIND) || defined(FAR_VIEW) || defined(FAR_BEHIND)
 layout(set = 1, binding = 7) uniform sampler2DArray before_image;
 layout(set = 1, binding = 8) uniform sampler2DArray before_distance;
+#endif
+
+#if defined(FAR_VIEW) || defined(FAR_BEHIND)
+#include "clouds_far.glsl"
+#endif
+#ifdef FAR_BEHIND
+layout(set = 1, binding = 9) uniform sampler2DArray far_image;
+layout(set = 1, binding = 13) uniform sampler2DArray far_distance;
 #endif
 
 layout(location = 0) in vec2 in_ndc;
@@ -66,7 +79,7 @@ float cloud_lane_read(vec3 at, float slice) {
 // The ray being marched, set before march_clouds.
 vec3 ray_dir;
 vec3 ray_eye;  // the eye from the planet's centre, m
-#ifdef AFTER_SHEETS
+#ifdef SHADED
 #define sun_share frame.cloud_light_under[LAYER_CUMULUS].x  // what sheets above leave of it
 #else
 const float sun_share = 1.0;
@@ -98,7 +111,7 @@ void lay(vec3 light, float transmittance, float distance, float last, float rang
     farthest = max(farthest, last);
 }
 
-#if defined(SHEETS) || defined(AFTER_SHEETS)
+#ifdef SHADED
 float sheet_amount(int kind) {
     return frame.cloud_sheets[kind / 4][kind % 4];
 }
@@ -137,8 +150,96 @@ void lay_sheet(int kind, CloudRay ray, vec3 from_sky, vec3 from_ground, float su
 }
 #endif
 
+#ifdef FAR_BEHIND
+// Lays the far view behind what is in front, for a pixel whose surface is `surface` metres away. Its
+// four pixels around count by how well theirs fits that, as in the upsample.
+void lay_far(vec3 dir, float surface) {
+    if (surface <= VIPER_CLOUDS_FAR_M || front.a <= 0.01) {
+        return;
+    }
+    vec3 place = far_place(dir * mat3(far.axes), far.shape.x);
+    vec2 at = place.xy * far.shape.y - 0.5;
+    ivec2 corner = ivec2(floor(at));
+    vec2 part = at - vec2(corner);
+    ivec2 last = ivec2(far.shape.y) - 1;
+    vec4 sum = vec4(0.0);
+    float weights = 0.0;
+    float reach = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        ivec2 o = ivec2(k & 1, k >> 1);
+        ivec3 p = ivec3(clamp(corner + o, ivec2(0), last), 0);
+        vec2 d = texelFetch(far_distance, p, 0).rg;
+        float cloud = abs(d.g);
+        if (d.r < 0.0 || cloud > surface) {
+            continue;  // nothing there, or behind this pixel's surface
+        }
+        vec2 b = mix(1.0 - part, part, vec2(o));
+        float w = b.x * b.y * (0.001 + smooth_fit(d.r, cloud, surface, cloud));
+        sum += w * texelFetch(far_image, p, 0);
+        weights += w;
+        reach = max(reach, cloud);
+    }
+    if (weights <= 0.0) {
+        return;
+    }
+    sum /= weights;
+    if (sum.a > 0.998) {
+        return;  // all but clear: the upsample is quicker without cloud
+    }
+    front.rgb += front.a * sum.rgb / exposure.pre_exposure;
+    front.a *= sum.a;
+    farthest = max(farthest, reach);
+}
+#endif
+
+#ifdef FAR_VIEW
+// What the eyes see in a direction beyond where the far view begins: the nearest surface there.
+// Below 0 if there is nothing to see: outside their images, behind the cockpit or a near ridge, or
+// behind near clouds.
+float far_surface(vec3 dir) {
+    float nearest = -1.0;
+    int eyes = int(frame.params.y);
+    ivec2 size = textureSize(before_image, 0).xy;
+    for (int eye = 0; eye < eyes; ++eye) {
+        ViewData v = frame.views[eye];
+        vec3 d = dir * mat3(v.cam_to_ecef);
+        if (d.z <= 0.0) {
+            continue;
+        }
+        vec4 f = v.fov;
+        vec2 ndc = (d.xy / d.z - 0.5 * vec2(f.y - f.x, f.w - f.z)) / (0.5 * vec2(f.x + f.y, f.z + f.w));
+        if (any(greaterThan(abs(ndc), vec2(1.01)))) {
+            continue;
+        }
+        if (pc.layer.w > 0.0) {
+            ndc.x = ndc_to_march(ndc.x, -f.x, f.y);
+            ndc.y = ndc_to_march(ndc.y, -f.z, f.w);
+        }
+        ivec2 corner = ivec2(floor((ndc * 0.5 + 0.5) * vec2(size) - 0.5));
+        for (int k = 0; k < 4; ++k) {
+            ivec3 p = ivec3(clamp(corner + ivec2(k & 1, k >> 1), ivec2(0), size - 1), eye);
+            float surface = texelFetch(before_distance, p, 0).r;
+            if (surface > VIPER_CLOUDS_FAR_M && texelFetch(before_image, p, 0).a > 0.01) {
+                nearest = nearest < 0.0 ? surface : min(nearest, surface);
+            }
+        }
+    }
+    return nearest;
+}
+#endif
+
 void main() {
     ViewData v = frame.views[gl_ViewIndex];
+#ifdef FAR_VIEW
+    // From the first eye: the others are too close by to matter so far out.
+    vec3 dir = far_ray((floor(gl_FragCoord.xy) * 2.0 + far.turn.xy + 0.5) / far.shape.y);
+    float surface = far_surface(dir);
+    out_march = vec4(0.0, 0.0, 0.0, 1.0);
+    out_distance = vec2(surface, 0.0);
+    if (surface < 0.0) {
+        return;
+    }
+#else
     vec2 ndc = in_ndc;
     if (pc.layer.w > 0.0) {
         ndc.x = march_to_ndc(in_ndc.x, -v.fov.x, v.fov.y);
@@ -147,7 +248,7 @@ void main() {
     vec3 dir = view_ray(v, ndc);
     float scale = ray_scale(v, ndc);
 
-#if defined(AFTER_SHEETS) || defined(SHEETS_BEHIND)
+#if defined(AFTER_SHEETS) || defined(SHEETS_BEHIND) || defined(FAR_BEHIND)
     ivec3 here = ivec3(gl_FragCoord.xy, gl_ViewIndex);
     out_march = texelFetch(before_image, here, 0);
     out_distance = texelFetch(before_distance, here, 0).rg;
@@ -155,9 +256,12 @@ void main() {
         return;  // it hides all that is behind
     }
     float surface = out_distance.r;
-#ifdef SHEETS
+#if defined(SHEETS) || defined(FAR_BEHIND)
     front = vec4(out_march.rgb / exposure.pre_exposure, out_march.a);
     farthest = out_distance.g;
+#endif
+#ifdef FAR_BEHIND
+    lay_far(dir, surface);
 #endif
 #else
     // Nearest depth under the pixel: the march stops at the closest surface in
@@ -190,13 +294,20 @@ void main() {
         return;  // nobody sees it
     }
 #endif
+#endif
 
+#if !defined(FAR_BEHIND) || defined(SHEETS)
     float base = pc.layer.x;
     float climb = dot(dir, v.eye_up.xyz);
     float planet = bottom_radius() * 1000.0;
     vec2 piece = shell_first_piece(planet, v.eye_up.w, climb, base - CLOUD_BELOW_M,
                                    base + pc.layer.y + CLOUD_ABOVE_M);
     float end = min(min(piece.y, surface), MAX_RANGE_M);
+#if defined(FAR_VIEW)
+    piece.x = max(piece.x, VIPER_CLOUDS_FAR_M);
+#elif defined(NEAR)
+    end = min(end, VIPER_CLOUDS_FAR_M);
+#endif
 #ifndef SHEETS
     if (end <= piece.x) {
         return;
@@ -209,8 +320,12 @@ void main() {
     ray.along = vec2(dot(dir, frame.cloud_east.xyz), dot(dir, frame.cloud_north.xyz));
     ray.climb = climb;
     ray.centre = planet + v.eye_up.w;
+#ifdef FAR_VIEW
+    ray.spread = 2.0 * far.shape.x / far.shape.y;
+#else
     ray.spread =
         (pc.layer.w > 0.0 ? atan(v.fov.x) + atan(v.fov.y) : v.fov.x + v.fov.y) / pc.march_width;
+#endif
     ray_dir = dir;
     ray_eye = v.eye_up.xyz * ray.centre;
 
@@ -244,7 +359,7 @@ void main() {
     light.from_sky = from_sky;
     light.from_ground = from_ground;
     light.glow_fade = pc.glow_fade;
-#ifdef AFTER_SHEETS
+#ifdef SHADED
     light.from_sky =
         shaded_sky(from_sky, open_sunlight(piece.x), frame.cloud_light_under[LAYER_CUMULUS].xy);
 #endif
@@ -256,9 +371,13 @@ void main() {
     farthest = texelFetch(before_distance, here, 0).g;
 #endif
     if (cloud.transmittance < 1.0) {
+#ifdef FAR_VIEW
+        cloud.farthest = cloud.distance;  // where it is found again in the next frame
+#endif
         lay(cloud.light, cloud.transmittance, cloud.distance, cloud.farthest, MAX_RANGE_M);
     }
 #endif
+#endif  // !FAR_BEHIND || SHEETS
     if (front.a >= 1.0) {
         return;
     }

@@ -105,6 +105,8 @@ struct QualityNumbers {
     float calm;
     float sharpen;  // of the upsample (cubic_weights, shaders/clouds_upsample.h), 0: a plain blend
     std::uint32_t steps;  // the most places a ray looks at (effective_steps)
+    // The same up to where the far view begins (RenderSettings::clouds_far_view), 0: without one.
+    std::uint32_t near_steps;
 };
 [[nodiscard]] QualityNumbers quality_numbers(Quality q) noexcept;
 // CloudLight::glow_fade for how deep light soaks into the clouds, 0..1.

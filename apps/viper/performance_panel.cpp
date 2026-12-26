@@ -160,6 +160,7 @@ void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
     if (changed) {
         settings_.clouds_tuned = n;
     }
+    ImGui::Checkbox("far clouds once for both eyes", &settings_.clouds_far_view);
     slider("far clouds: kept from last frames", settings_.clouds_keep, 0.0, 0.98, "%.2f");
     slider("light soaking in", settings_.clouds_scatter, 0.0, 1.0, "%.2f");
     double& stratocumulus =
@@ -199,6 +200,7 @@ void PerformancePanel::reset() {
     settings_.clouds_tuned = start_.clouds_tuned;
     settings_.clouds_scatter = start_.clouds_scatter;
     settings_.clouds_keep = start_.clouds_keep;
+    settings_.clouds_far_view = start_.clouds_far_view;
     settings_.clouds_coverage = start_.clouds_coverage;
     settings_.clouds_sheets = start_.clouds_sheets;
 }

@@ -176,13 +176,13 @@ bool parse_sheets(std::string_view text, SheetAmounts& amounts) noexcept {
 
 QualityNumbers quality_numbers(Quality q) noexcept {
     switch (q) {
-        case Quality::Film: return {1.0, 0.5F, 0.0F, 6, 240.0F, 4, 4, 0.0F, 0.0F, 1024};
-        case Quality::Reference: return {1.0, 1.0F, 0.0F, 6, 240.0F, 4, 3, 0.0F, 0.5F, 256};
-        case Quality::High: return {1.0, 1.5F, 0.003F, 3, 220.0F, 4, 2, 0.0F, 0.8F, 160};
+        case Quality::Film: return {1.0, 0.5F, 0.0F, 6, 240.0F, 4, 4, 0.0F, 0.0F, 1024, 0};
+        case Quality::Reference: return {1.0, 1.0F, 0.0F, 6, 240.0F, 4, 3, 0.0F, 0.5F, 256, 0};
+        case Quality::High: return {1.0, 1.5F, 0.003F, 3, 220.0F, 4, 2, 0.0F, 0.8F, 160, 64};
         case Quality::Target: break;
-        case Quality::Low: return {0.65, 2.0F, 0.005F, 2, 220.0F, 4, 2, 0.0F, 0.8F, 128};
+        case Quality::Low: return {0.65, 2.0F, 0.005F, 2, 220.0F, 4, 2, 0.0F, 0.8F, 128, 48};
     }
-    return {0.82, 2.0F, 0.005F, 2, 220.0F, 4, 2, 0.0F, 0.8F, 128};
+    return {0.82, 2.0F, 0.005F, 2, 220.0F, 4, 2, 0.0F, 0.8F, 128, 48};
 }
 
 float glow_fade(double scatter) noexcept {

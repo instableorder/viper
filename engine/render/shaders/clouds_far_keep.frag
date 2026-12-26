@@ -1,0 +1,122 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The far view (clouds_far.glsl) out of the quarter of it that was marched in this frame and of what
+// it was in the last. Where nothing is known from before, the quarter alone, a little softer until
+// the other three have had their turn.
+//
+// Distances as in the march: r the surface the ray stopped at, below 0 where nobody saw the pixel;
+// g how far away the cloud is, below 0 while it is only filled in from its neighbours.
+#include "clouds.glsl"
+#include "clouds_far.glsl"
+#include "clouds_upsample.h"
+
+layout(set = 1, binding = 7) uniform sampler2DArray new_image;
+layout(set = 1, binding = 8) uniform sampler2DArray new_distance;
+layout(set = 1, binding = 12) uniform sampler2DArray last_image;  // linear
+layout(set = 1, binding = 13) uniform sampler2DArray last_distance;
+
+layout(location = 0) in vec2 in_ndc;
+layout(location = 0) out vec4 out_image;
+layout(location = 1) out vec2 out_distance;
+
+vec4 last_at(vec2 at, vec2 size) {
+    vec2 i = floor(at);
+    vec4 wx = cubic_weights(at.x - i.x, 0.5);
+    vec4 wy = cubic_weights(at.y - i.y, 0.5);
+    vec3 x_weight = vec3(wx.x, wx.y + wx.z, wx.w);
+    vec3 y_weight = vec3(wy.x, wy.y + wy.z, wy.w);
+    vec3 x = vec3(i.x - 1.0, i.x + wx.z / x_weight.y, i.x + 2.0) + 0.5;
+    vec3 y = vec3(i.y - 1.0, i.y + wy.z / y_weight.y, i.y + 2.0) + 0.5;
+    vec4 sum = vec4(0.0);
+    for (int k = 0; k < 9; ++k) {
+        sum += x_weight[k % 3] * y_weight[k / 3] *
+               textureLod(last_image, vec3(vec2(x[k % 3], y[k / 3]) / size, 0.0), 0.0);
+    }
+    return sum;
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    vec2 size = vec2(far.shape.y);
+    ivec2 mine = ivec2(far.turn.xy);
+    // The marched pixels around: those of this frame's turn lie two apart.
+    vec2 at = 0.5 * vec2(pixel - mine);
+    ivec2 corner = ivec2(floor(at));
+    vec2 part = at - vec2(corner);
+    ivec2 last_cell = textureSize(new_image, 0).xy - 1;
+    vec4 filled = vec4(0.0);
+    vec2 filled_distance = vec2(-1.0, 0.0);
+    float weights = 0.0;
+    float best = 0.0;
+    float nearest = 1.0e5;
+    vec4 least = vec4(1.0e30);
+    vec4 most = vec4(-1.0e30);
+    for (int k = 0; k < 4; ++k) {
+        ivec2 o = ivec2(k & 1, k >> 1);
+        ivec3 cell = ivec3(clamp(corner + o, ivec2(0), last_cell), 0);
+        vec2 d = texelFetch(new_distance, cell, 0).rg;
+        if (d.r < 0.0) {
+            continue;
+        }
+        vec4 c = texelFetch(new_image, cell, 0);
+        vec2 b = mix(1.0 - part, part, vec2(o));
+        float w = b.x * b.y + 1.0e-4;
+        filled += w * c;
+        weights += w;
+        least = min(least, c);
+        most = max(most, c);
+        if (d.g > 0.0) {
+            nearest = min(nearest, d.g);
+        }
+        if (w > best) {
+            best = w;
+            filled_distance = vec2(d.r, -d.g);
+        }
+    }
+
+    // Where this pixel was in the last frame, by how far away the cloud around it is.
+    vec3 dir = far_ray((vec2(pixel) + 0.5) / size);
+    vec3 before = far_place((far.to_last * vec4(dir * nearest, 1.0)).xyz, far.shape.w);
+    vec2 was = before.xy * size - 0.5;
+    bool known = far.shape.z > 0.0 && before.z > 0.0 && all(greaterThan(was, vec2(1.0))) &&
+                 all(lessThan(was, size - 2.0));
+    vec2 kept_distance = vec2(-1.0, 0.0);
+    vec4 kept = vec4(0.0, 0.0, 0.0, 1.0);
+    if (known) {
+        kept_distance = texelFetch(last_distance, ivec3(ivec2(was + 0.5), 0), 0).rg;
+        known = kept_distance.r >= 0.0;
+    }
+    if (known) {
+        kept = last_at(was, size);
+    }
+    if (weights <= 0.0) {
+        // Nobody sees it now: it stays for when they do again.
+        out_image = kept;
+        out_distance = known ? kept_distance : vec2(-1.0, 0.0);
+        return;
+    }
+    if (known) {
+        // Not far from what is there now, or a cloud that has moved on would leave a trail.
+        vec4 room = 0.5 * (most - least) + vec4(0.03 * most.rgb, 0.03);
+        kept = clamp(kept, least - room, most + room);
+        kept.a = clamp(kept.a, 0.0, 1.0);
+        kept.rgb = max(kept.rgb, vec3(0.0));
+    }
+    if ((pixel & 1) == mine) {
+        ivec3 cell = ivec3(clamp(pixel / 2, ivec2(0), last_cell), 0);
+        vec2 d = texelFetch(new_distance, cell, 0).rg;
+        if (d.r >= 0.0) {
+            vec4 c = texelFetch(new_image, cell, 0);
+            out_image = known && kept_distance.g >= 0.0 ? mix(c, kept, far.turn.z) : c;
+            out_distance = d;
+            return;
+        }
+    }
+    if (known) {
+        out_image = kept;
+        out_distance = kept_distance;
+        return;
+    }
+    out_image = filled / weights;
+    out_distance = filled_distance;
+}

@@ -72,6 +72,14 @@ private:
         VkPipeline before = VK_NULL_HANDLE;
         VkPipeline march_after = VK_NULL_HANDLE;
         VkPipeline behind = VK_NULL_HANDLE;
+        // With the far view: it, what is kept of it, and the eyes' own cumulus in front of it,
+        // alone and with layered clouds.
+        VkPipeline far = VK_NULL_HANDLE;
+        VkPipeline far_keep = VK_NULL_HANDLE;
+        VkPipeline near = VK_NULL_HANDLE;
+        VkPipeline near_after = VK_NULL_HANDLE;
+        VkPipeline far_behind = VK_NULL_HANDLE;      // lays the far view behind it
+        VkPipeline far_and_behind = VK_NULL_HANDLE;  // and the sheets behind that
         VkPipeline smooth = VK_NULL_HANDLE;
         VkPipeline upsample = VK_NULL_HANDLE;
         void destroy(Gpu& gpu) {
@@ -79,6 +87,12 @@ private:
             gpu.destroy_later(before);
             gpu.destroy_later(march_after);
             gpu.destroy_later(behind);
+            gpu.destroy_later(far);
+            gpu.destroy_later(far_keep);
+            gpu.destroy_later(near);
+            gpu.destroy_later(near_after);
+            gpu.destroy_later(far_behind);
+            gpu.destroy_later(far_and_behind);
             gpu.destroy_later(smooth);
             gpu.destroy_later(upsample);
         }
@@ -102,6 +116,20 @@ private:
         // the cumulus wrote.
         std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> march_sets{};
         std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> behind_sets{};
+        // The far view (shaders/clouds_far.glsl): what is marched in a frame, a quarter of the
+        // whole, and the whole of this frame and the last, by turns.
+        std::uint32_t far_size = 0;  // pixels along each side, 0: none
+        Image far_new;
+        Image far_new_distance;
+        std::array<Image, 2> far;
+        std::array<Image, 2> far_distance;
+        std::array<Buffer, kFramesInFlight> far_block{};  // gpu::CloudsFar
+        std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> far_sets{};
+        Mat3d far_axes;  // ECEF -> its axes
+        double far_half_angle = 0.0;
+        sim::Vec3 far_eye;
+        std::uint64_t far_frame = 0;  // the last with a far view, 0: none
+        std::uint64_t far_turns = 0;
         std::vector<SceneView> last_cameras;  // of the last frame, empty before the first
         std::uint64_t last_frame = 0;
     };
@@ -111,10 +139,12 @@ private:
     // The view's images, made again if its target or the march scale changed; null (logged) on
     // failure.
     [[nodiscard]] ViewImages* images_for(std::string_view name, ViewTarget& target,
-                                         VkExtent2D march_extent);
+                                         VkExtent2D march_extent, std::uint32_t far_size);
     // Where this view looked from last, for clouds_smooth.frag, and from where it looks now for the
     // next time.
     void write_history(ViewImages& v, std::span<const SceneView> cameras, std::uint32_t slot);
+    // Where the far view looks in this frame, for its shaders.
+    void write_far(ViewImages& v, std::span<const SceneView> cameras, std::uint32_t slot);
     void release(ViewImages& v);
     [[nodiscard]] std::array<float, 4> layer() const;
     void add_map_pass(PrepareContext& ctx);

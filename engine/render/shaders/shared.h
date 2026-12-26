@@ -386,6 +386,17 @@ struct CloudsHistory {
     vec4 keep;  // x how much of far clouds is kept from it, 0..1; the rest unused
 };
 
+// The far view of the clouds (clouds_far.glsl).
+#define VIPER_CLOUDS_FAR_M 5000.0f  // where it begins
+struct CloudsFar {
+    mat4 axes;     // rotation: its axes (x right, y down, z forward) -> ECEF
+    mat4 to_last;  // camera-relative ECEF -> its axes in the last frame, from where the eye was then
+    vec4 shape;    // x half its angle, y its pixels along each side, z 1: there is a last frame,
+                   // w half the angle in that
+    vec4 turn;     // xy which of four pixels is marched in this frame, z how much of the last
+                   // frames is kept, w unused
+};
+
 // One layer of a light volume, or all (clouds_sun.comp, clouds_open.comp).
 struct CloudLightPush {
     vec4 layer;  // as in CloudsPush

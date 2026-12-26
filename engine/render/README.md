@@ -40,6 +40,8 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | scene | the stress scene (`--stress`), terrain, backdrop, models, sky, cockpit into an HDR target (RGBA16F, D32), 4x MSAA; then a blended phase: model blend parts, then cockpit glass last |
 | resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014); velocity takes sample 0 |
 | clouds march, clouds smooth, clouds upsample | with `--clouds`, on the main view after its resolve: the cloud layer ray marched at a fraction of the target's size, smoothed, then upsampled against the resolved depth into the scene colour (below) |
+| clouds sheets before, clouds sheets behind | with layered clouds: those each ray meets before and behind the cumulus, laid over and under it |
+| clouds far, clouds far keep, clouds behind | cumulus beyond 5 km (`clouds_far.glsl`): one image for all eyes that keeps its direction in the world, a quarter of it marched in each frame where near clouds leave it visible, the rest found again from the last; then laid behind the near ones |
 | tonemap | ACES fit and dither to the swapchain |
 | hud | HUD lines on the swapchain at full resolution, where the combiner glass is seen |
 | (per extra view) scene, resolve, tonemap | the same passes into the view's target and output |

@@ -131,6 +131,8 @@
 //     --clouds-cover F     the low clouds from clear (0) to overcast (1): sets --clouds-coverage
 //                          and the stratocumulus of --clouds-sheets (console: render cloud-cover)
 //     --clouds-keep F      share of far clouds kept from the last frames, 0..0.98, against shimmer
+//     --no-clouds-far-view  march far cumulus for each eye and in every frame, dearer (to compare;
+//                          console: render cloud-far-view on|off; F5)
 //     --clouds-sheets LIST  layered clouds at their heights, NAME=AMOUNT (0..1) with commas:
 //                          stratus, stratocumulus, altocumulus, altostratus, cirrocumulus,
 //                          cirrostratus, cirrus (console: render cloud-sheet NAME AMOUNT; F5)
@@ -365,6 +367,7 @@ struct Options {
     render::clouds::Quality clouds_quality = render::clouds::Quality::Target;
     render::clouds::SheetAmounts clouds_sheets{};
     double clouds_keep = render::RenderSettings{}.clouds_keep;
+    bool clouds_far_view = true;
 };
 
 // "a,b,c,..." into exactly N numbers.
@@ -564,6 +567,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
         } else if (a == "--clouds-keep") {
             ok = parse_number(value(), o.clouds_keep) && o.clouds_keep >= 0.0 &&
                  o.clouds_keep <= 0.98;
+        } else if (a == "--no-clouds-far-view") {
+            o.clouds_far_view = false;
         } else if (a == "--clouds-sheets") {
             ok = render::clouds::parse_sheets(value(), o.clouds_sheets);
         } else if (a == "--clouds-field") {
@@ -1411,6 +1416,7 @@ int main(int argc, char** argv) {
     settings.clouds_quality = o.clouds_quality;
     settings.clouds_sheets = o.clouds_sheets;
     settings.clouds_keep = o.clouds_keep;
+    settings.clouds_far_view = o.clouds_far_view;
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;
     if (cockpit_eye) {
@@ -1475,8 +1481,9 @@ int main(int argc, char** argv) {
                 std::string_view name;
                 bool* value;
             };
-            const std::array<Switch, 5> switches{
+            const std::array<Switch, 6> switches{
                 {{"clouds", &settings.clouds_on},
+                 {"cloud-far-view", &settings.clouds_far_view},
                  {"stress-shadows", &settings.stress_shadows},
                  {"stress-shadow-trees", &settings.stress_shadow_trees},
                  {"stress-shadow-freeze", &settings.stress_shadow_freeze},
@@ -1614,7 +1621,8 @@ int main(int argc, char** argv) {
                 "stress-shadow-far-texels|"
                 "terrain-mesh-pixels VALUE, "
                 "render cloud-quality film|reference|high|target|low, "
-                "render clouds|stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
+                "render "
+                "clouds|cloud-far-view|stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
                 "stress-shadow-view-cull on|off, "
                 "render terrain-mesh fixed|adaptive|fine, "
                 "render msaa 1|2|4|8, "
