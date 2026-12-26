@@ -26,8 +26,10 @@ public:
     CloudsLab& operator=(const CloudsLab&) = delete;
 
     [[nodiscard]] bool ok() const noexcept { return ok_; }
-    // Lights all of it, for the sun of this frame.
-    void add_light_pass(PrepareContext& ctx, Image& sun_depth, const std::array<float, 4>& layer);
+    // Lights the field for the sun of this frame: `parts` of kLightParts, from `first` on.
+    static constexpr int kLightParts = 8;
+    void add_light_pass(PrepareContext& ctx, Image& sun_depth, const std::array<float, 4>& layer,
+                        int first, int parts);
 
     Image cells;     // the noise
     Image field;     // distance to the surface, density
@@ -35,8 +37,6 @@ public:
     Image clear;     // how far it is to the next cloud
 
 private:
-    [[nodiscard]] bool bake(const std::vector<std::uint8_t>& form);
-
     RenderContext& ctx_;
     bool ok_ = false;
     VkSampler sampler_;

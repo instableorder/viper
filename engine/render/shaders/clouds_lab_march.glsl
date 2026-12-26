@@ -112,8 +112,8 @@ CloudMarch lab_march(CloudRay ray, CloudLight light, float start, float end) {
         float ds = .045 * (.55 + .45 * smoothstep(.0, .72, t) + .04 * t) + max(.0, t - 6.) * .004;
         vec3 p = lab_at(ray, t);
         if (!inside) {
-            ivec3 c = ivec3(floor(lab_coord(p) * vec3(256.0, 256.0, 16.0)));
-            c = ivec3(c.xy & 255, clamp(c.z, 0, 15));
+            ivec3 c = ivec3(floor(lab_coord(p) * vec3(512.0, 512.0, 16.0)));
+            c = ivec3(c.xy & 511, clamp(c.z, 0, 15));
             float clear = texelFetch(lanes, c, 0).r * 255.0 * 0.1 * LAB_CLEAR_CELL;
             if (clear > ds) {
                 before = t;

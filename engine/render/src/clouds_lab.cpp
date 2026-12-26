@@ -19,14 +19,13 @@ namespace viper::render {
 namespace {
 
 // As in clouds_lab.glsl.
-constexpr float kTile = 102.4F;
+constexpr float kTile = 204.8F;
 constexpr float kLow = -0.5F;
-constexpr int kField = 1024;
+constexpr int kField = 2048;
 constexpr int kLayers = 64;
-constexpr float kCell = kTile / static_cast<float>(kField);
-constexpr int kLight = 512;
+constexpr int kLight = 1024;
 constexpr int kLightLayers = 32;
-constexpr int kClear = 256;
+constexpr int kClear = 512;
 constexpr int kClearLayers = 16;
 constexpr int kNoise = 96;
 
@@ -63,15 +62,20 @@ public:
     std::vector<Lobe> lobes;
 
     Layout() {
-        for (int i = 0; i < 30; ++i) {
-            patch(at(), at(), 3.0F + 6.0F * std::pow(rnd(), 1.5F));
-        }
-        for (int i = 0; i < 90; ++i) {
-            cumulus(at(), at(), 0.34F + 0.6F * std::pow(rnd(), 2.2F), 0.45F + 0.5F * rnd());
-        }
-        for (int i = 0; i < 60; ++i) {
-            shred(at(), at());
-        }
+        const auto many = [&](int n, const auto& make) {
+            for (int i = 0; i < n; ++i) {
+                float x = at();
+                float z = at();
+                for (int tries = 0; tries < 20 && rnd() > gathering(x, z); ++tries) {
+                    x = at();
+                    z = at();
+                }
+                make(x, z);
+            }
+        };
+        many(105, [&](float x, float z) { patch(x, z, 2.5F + 6.5F * std::pow(rnd(), 1.8F)); });
+        many(420, [&](float x, float z) { cumulus(x, z, 0.34F + 0.7F * std::pow(rnd(), 2.2F)); });
+        many(260, [&](float x, float z) { shred(x, z); });
     }
 
 private:
@@ -79,8 +83,26 @@ private:
     float jitter(float a) { return (2.0F * rnd() - 1.0F) * a; }
     float at() { return kTile * rnd(); }
 
-    // cumulus() of Cloud Lab's forms.mjs, `s` times as large, `tall` times as high, and turned.
-    void cumulus(float cx, float cz, float s, float tall) {
+    // How gladly clouds form at a place, 0..1: crowded regions and nearly empty ones.
+    static float gathering(float x, float z) {
+        const auto wave = [&](float u, float v, float from) {
+            return std::sin(6.2831853F * (u * x + v * z) / kTile + from);
+        };
+        const float sum = wave(1, 2, 0.3F) + wave(-3, 1, 1.7F) + wave(2, -4, 4.1F) +
+                          wave(5, 3, 2.6F) + wave(-4, -6, 5.2F);
+        return std::clamp(0.5F + 0.28F * sum, 0.06F, 1.0F);
+    }
+
+    // After cumulus() of Cloud Lab's forms.mjs, `s` times as large, and turned. There the heads are
+    // always in the same places; here every cloud is built anew: most are low and drawn out, some
+    // heaped up, and few grow into towers.
+    void cumulus(float cx, float cz, float s) {
+        const float kind = rnd();
+        const float high = kind < 0.6F    ? 0.9F + 0.8F * rnd()
+                           : kind < 0.92F ? 1.7F + 1.1F * rnd()
+                                          : 2.8F + 1.2F * rnd();
+        const float drawn = kind < 0.6F ? 0.8F + 1.0F * rnd() : 0.6F + 0.5F * rnd();
+        const float broad = 0.7F + 0.6F * rnd();
         const float turn = 6.2831853F * rnd();
         const float ca = std::cos(turn);
         const float sa = std::sin(turn);
@@ -88,8 +110,8 @@ private:
                               float k = 0.095F) {
             const float a = std::sqrt(ca * ca * rx * rx + sa * sa * rz * rz);
             const float b = std::sqrt(sa * sa * rx * rx + ca * ca * rz * rz);
-            lobes.push_back({cx + s * (ca * x - sa * z), s * tall * y, cz + s * (sa * x + ca * z),
-                             s * a, s * std::max(tall, 0.6F) * ry, s * b, k * s});
+            lobes.push_back({cx + s * (ca * x - sa * z), s * y, cz + s * (sa * x + ca * z), s * a,
+                             s * ry, s * b, k * s});
         };
         const auto head = [&](float x, float y, float z, float r, float h, float d, int n) {
             puff(x, y, z, r, h, d);
@@ -108,38 +130,44 @@ private:
         const float tilt = jitter(0.17F);
         const float crown = jitter(0.42F);
         // Low horizontal shelf, then a series of updrafts of unequal age.
-        puff(0.0F, 0.48F, 0.05F, 2.9F, 0.63F, 1.63F);
-        for (int i = 0; i < 23; ++i) {
-            const float x = jitter(3.12F);
-            const float r = 0.38F + rnd() * 0.65F;
-            const float z = jitter(1.35F) * std::sqrt(1.0F - (x / 3.5F) * (x / 3.5F));
-            puff(x, 0.32F + rnd() * 0.28F, z, r * 1.33F, 0.36F + r * 0.25F, r * 0.96F);
+        puff(0.0F, 0.48F, 0.05F, 2.7F * drawn, 0.6F, 1.5F * broad);
+        const int low = static_cast<int>(20.0F * drawn);
+        for (int i = 0; i < low; ++i) {
+            const float x = jitter(1.0F);
+            const float r = 0.38F + rnd() * 0.6F;
+            const float z = jitter(1.35F * broad) * std::sqrt(1.0F - 0.8F * x * x);
+            puff(3.1F * drawn * x, 0.32F + rnd() * 0.28F, z, r * 1.33F, 0.36F + r * 0.25F,
+                 r * 0.96F);
         }
-        constexpr float kHeads[][7] = {{-2.47F, .84F, .07F, .83F, .68F, .83F, 13},
-                                       {-1.84F, 1.27F, .35F, .85F, .84F, .89F, 12},
-                                       {-1.25F, 1.18F, -.61F, .77F, .90F, .83F, 13},
-                                       {-.72F, 1.87F, .11F, 1.16F, 1.46F, 1.15F, 19},
-                                       {-.58F, 3.F, .22F, 1.02F, 1.12F, .97F, 18},
-                                       {.47F, 1.85F, .43F, 1.27F, 1.54F, 1.34F, 18},
-                                       {.75F, 2.78F, .53F, .86F, .91F, .98F, 15},
-                                       {.17F, 1.21F, -1.03F, 1.03F, 1.14F, .89F, 17},
-                                       {1.51F, 1.5F, -.44F, 1.06F, 1.11F, .96F, 17},
-                                       {2.3F, 1.F, .3F, .88F, .89F, .72F, 14},
-                                       {3.1F, .6F, .25F, .62F, .48F, .57F, 8}};
-        for (const auto& [x, y, z, r, h, d, n] : kHeads) {
-            const float size = 1.0F + jitter(0.135F);
-            if (rnd() < 0.2F) {
-                continue;  // no two alike
+        const float peak = jitter(0.65F);
+        const float narrow = 0.35F + 0.5F * rnd();
+        const int columns = 3 + static_cast<int>((3.0F + 6.0F * rnd()) * drawn);
+        for (int i = 0; i < columns; ++i) {
+            const float x = i == 0 ? peak : jitter(0.85F);
+            const float z = jitter(0.9F * broad) * std::sqrt(1.0F - x * x);
+            const float away = (x - peak) / narrow;
+            const float top =
+                i == 0 ? high
+                       : high * (0.35F + 0.65F * std::exp(-away * away)) * (0.6F + 0.4F * rnd());
+            float r = std::min(0.65F + 0.55F * rnd(), 0.3F + 0.6F * top);
+            for (float y = std::min(0.8F, 0.6F * top);;) {
+                const float bent = tilt * y + crown * std::max(0.0F, y - 1.0F) * 0.5F;
+                head(2.7F * drawn * x + jitter(0.25F) + bent, y, z + jitter(0.25F), r,
+                     r * (0.8F + 0.45F * rnd()), r * (0.85F + 0.25F * rnd()),
+                     10 + static_cast<int>(8.0F * rnd()));
+                if (y >= top) {
+                    break;
+                }
+                y = std::min(y + r, top + 0.01F);
+                r *= 0.8F + 0.2F * rnd();
             }
-            head(x + jitter(0.23F) + tilt * y,
-                 y + jitter(0.15F) + crown * std::max(0.0F, y - 1.0F) * 0.5F, z + jitter(0.26F),
-                 r * size, h * size, d * size, static_cast<int>(n));
         }
-        for (int i = 0; i < 26; ++i) {
+        const int around = static_cast<int>(24.0F * drawn);
+        for (int i = 0; i < around; ++i) {
             const float a = rnd() * 6.2831853F;
             const float b = 0.16F + 0.43F * rnd();
-            puff(3.57F * std::cos(a) + jitter(0.46F), rnd() * 0.76F,
-                 1.92F * std::sin(a) + jitter(0.32F), b, 0.47F * b, b * 0.7F);
+            puff(3.4F * drawn * std::cos(a) + jitter(0.46F), rnd() * 0.76F,
+                 1.8F * broad * std::sin(a) + jitter(0.32F), b, 0.47F * b, b * 0.7F);
         }
     }
 
@@ -168,8 +196,7 @@ private:
             const float rho = 0.7F * std::sqrt(rnd());
             const float a = rnd() * 6.2831853F;
             const auto [x, z] = place(rho * std::cos(a), rho * std::sin(a));
-            cumulus(x, z, (0.3F + 0.75F * rnd() * rnd()) * std::min(1.0F, radius / 5.0F),
-                    0.6F + 0.5F * rnd());
+            cumulus(x, z, (0.3F + 0.75F * rnd() * rnd()) * std::min(1.0F, radius / 5.0F));
         }
     }
 
@@ -185,48 +212,62 @@ private:
     std::mt19937 rng_{18};
 };
 
-// scaffold() of forms.mjs over a volume that repeats: the smooth union of all lobes.
+// scaffold() of forms.mjs over a volume that repeats: the smooth union of all lobes. In cells twice
+// as large as the field's: distances are smooth, and the noise makes everything smaller.
+constexpr int kForm = kField / 2;
+constexpr int kFormLayers = kLayers / 2;
+
 std::vector<std::uint8_t> scaffold(const std::vector<Lobe>& lobes) {
-    std::vector<std::uint8_t> data(std::size_t{kField} * kField * kLayers, 0);
-    constexpr int kBands = 64;
+    std::vector<std::uint8_t> data(std::size_t{kForm} * kForm * kFormLayers, 0);
+    constexpr float kSide = kTile / static_cast<float>(kForm);
+    constexpr int kBands = 128;
+    constexpr int kRows = kForm / kBands;
     constexpr float kGain = 127.5F / 0.84F;
+    const auto reach = [](const Lobe& l) {
+        return 1.0F + std::min(0.86F, 0.49F / std::min({l.rx, l.ry, l.rz}));
+    };
+    const auto first = [](float at) { return static_cast<int>(std::floor(at / kSide)); };
+    // Which lobes each band of rows has to look at.
+    std::vector<std::vector<std::uint32_t>> of_band(kBands);
+    for (std::size_t i = 0; i < lobes.size(); ++i) {
+        const Lobe& l = lobes[i];
+        const float far = l.rz * reach(l);
+        const int last = first(l.z + far) + 1;
+        const int from = static_cast<int>(
+            std::floor(static_cast<float>(first(l.z - far)) / static_cast<float>(kRows)));
+        for (int b = from; b * kRows <= last; ++b) {
+            of_band[static_cast<std::size_t>(wrap(b, kBands))].push_back(
+                static_cast<std::uint32_t>(i));
+        }
+    }
     parallel(kBands, [&](int band) {
-        const int row0 = band * kField / kBands;
-        const int row1 = (band + 1) * kField / kBands;
-        for (const Lobe& l : lobes) {
+        const int row0 = band * kRows;
+        for (const std::uint32_t i : of_band[static_cast<std::size_t>(band)]) {
+            const Lobe& l = lobes[i];
             const float r = std::min({l.rx, l.ry, l.rz});
-            const float rel = 1.0F + std::min(0.86F, 0.49F / r);
-            const auto range = [&](float middle, float reach) {
-                return std::array{static_cast<int>(std::floor((middle - reach) / kCell)),
-                                  static_cast<int>(std::ceil((middle + reach) / kCell))};
-            };
-            const auto [y0, y1] = range(l.z, l.rz * rel);
-            const auto [x0, x1] = range(l.x, l.rx * rel);
-            const auto [z0, z1] = range(l.y - kLow, l.ry * rel);
+            const float rel = reach(l);
             const float width = l.k * kGain;
-            for (int j = y0; j <= y1; ++j) {
-                const int y = wrap(j, kField);
-                if (y < row0 || y >= row1) {
-                    continue;
-                }
-                const float dy = ((static_cast<float>(j) + 0.5F) * kCell - l.z) / l.rz;
-                for (int k = std::max(z0, 0); k <= std::min(z1, kLayers - 1); ++k) {
-                    const float dz = ((static_cast<float>(k) + 0.5F) * kCell + kLow - l.y) / l.ry;
+            const int z0 = std::max(first(l.y - kLow - l.ry * rel), 0);
+            const int z1 = std::min(first(l.y - kLow + l.ry * rel) + 1, kFormLayers - 1);
+            for (int y = row0; y < row0 + kRows; ++y) {
+                float off = (static_cast<float>(y) + 0.5F) * kSide - l.z;
+                off -= kTile * std::round(off / kTile);
+                const float dy = off / l.rz;
+                for (int k = z0; k <= z1; ++k) {
+                    const float dz = ((static_cast<float>(k) + 0.5F) * kSide + kLow - l.y) / l.ry;
                     const float part = dy * dy + dz * dz;
-                    if (part > rel * rel) {
+                    const float rest = rel * rel - part;
+                    if (rest <= 0.0F) {
                         continue;
                     }
+                    const float half = l.rx * std::sqrt(rest);
                     std::uint8_t* line =
-                        &data[(static_cast<std::size_t>(k) * kField + static_cast<std::size_t>(y)) *
-                              kField];
-                    for (int i = x0; i <= x1; ++i) {
-                        const float dx = ((static_cast<float>(i) + 0.5F) * kCell - l.x) / l.rx;
-                        const float dist = part + dx * dx;
-                        if (dist > rel * rel) {
-                            continue;
-                        }
-                        const float v = 127.5F + kGain * r * (1.0F - std::sqrt(dist));
-                        std::uint8_t& to = line[wrap(i, kField)];
+                        &data[(static_cast<std::size_t>(k) * kForm + static_cast<std::size_t>(y)) *
+                              kForm];
+                    for (int x = first(l.x - half); x <= first(l.x + half) + 1; ++x) {
+                        const float dx = ((static_cast<float>(x) + 0.5F) * kSide - l.x) / l.rx;
+                        const float v = 127.5F + kGain * r * (1.0F - std::sqrt(part + dx * dx));
+                        std::uint8_t& to = line[x & (kForm - 1)];
                         const auto b = static_cast<float>(to);
                         const float t = std::max(0.0F, width - std::abs(b - v));
                         to = static_cast<std::uint8_t>(std::clamp(
@@ -374,7 +415,7 @@ CloudsLab::CloudsLab(RenderContext& ctx, VkSampler sampler, VkSampler everywhere
         !upload_cloud_image(g, cells,
                             volume(VK_FORMAT_R8G8B8A8_UNORM, kNoise, kNoise, mips, kCopied), 4,
                             noise, "lab noise") ||
-        !upload_cloud_image(g, form_, volume(VK_FORMAT_R8_UNORM, kField, kLayers, 1, kCopied), 1,
+        !upload_cloud_image(g, form_, volume(VK_FORMAT_R8_UNORM, kForm, kFormLayers, 1, kCopied), 1,
                             form, "lab form")) {
         return;
     }
@@ -431,6 +472,7 @@ CloudsLab::CloudsLab(RenderContext& ctx, VkSampler sampler, VkSampler everywhere
                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                    VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     });
+    g.destroy_later(form_);  // only the bake reads it, and it is large
     const auto cloud =
         std::count_if(all.begin(), all.end(), [](std::uint32_t o) { return o != 0; });
     ok_ = upload_cloud_image(g, clear, volume(VK_FORMAT_R8_UNORM, kClear, kClearLayers, 1, kCopied),
@@ -442,7 +484,7 @@ CloudsLab::CloudsLab(RenderContext& ctx, VkSampler sampler, VkSampler everywhere
 
 CloudsLab::~CloudsLab() {
     Gpu& g = ctx_.gpu();
-    for (Image* i : {&cells, &field, &lighting, &clear, &form_}) {
+    for (Image* i : {&cells, &field, &lighting, &clear}) {
         g.destroy_later(*i);
     }
     g.destroy_later(occupied_);
@@ -460,27 +502,32 @@ CloudsLab::~CloudsLab() {
 }
 
 void CloudsLab::add_light_pass(PrepareContext& ctx, Image& sun_depth,
-                               const std::array<float, 4>& layer) {
+                               const std::array<float, 4>& layer, int first, int parts) {
     ctx.graph.add_pass(
         "clouds light",
         {{&field, Use::SampledCompute},
          {&lighting, Use::StorageWrite},
          {&sun_depth, Use::StorageWrite}},
-        [this, layer, frame_set = ctx.frame_set](PassContext& c) {
+        [this, layer, first, parts, frame_set = ctx.frame_set](PassContext& c) {
             const VkDescriptorSet sets[] = {frame_set, set_};
-            vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, light_pipe_);
             vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 2, sets, 0,
                                     nullptr);
-            vkCmdDispatch(c.cmd, kLight / 8, kLight / 8, kLightLayers / 4);
-            vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sun_pipe_);
-            for (int l = 0; l < VIPER_CLOUDS_SUN_LAYERS; ++l) {
-                gpu::CloudLightPush push{};
-                push.layer = {layer[0], layer[1], layer[2], layer[3]};
-                push.first = l;
-                vkCmdPushConstants(c.cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-                vkCmdDispatch(c.cmd, VIPER_CLOUDS_SUN_SIZE / 8, VIPER_CLOUDS_SUN_SIZE / 8, 1);
+            gpu::CloudLightPush push{};
+            push.layer = {layer[0], layer[1], layer[2], layer[3]};
+            const auto dispatch = [&](VkPipeline pipe, int layers, int each, std::uint32_t size) {
+                vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
+                const int part = layers / kLightParts;
+                for (int l = first * part; l < (first + parts) * part; l += each) {
+                    push.first = l;
+                    vkCmdPushConstants(c.cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+                    vkCmdDispatch(c.cmd, size / 8, size / 8, 1);
+                }
+            };
+            dispatch(light_pipe_, kLightLayers, 4, kLight);
+            dispatch(sun_pipe_, VIPER_CLOUDS_SUN_LAYERS, 1, VIPER_CLOUDS_SUN_SIZE);
+            if (first + parts == kLightParts) {
+                fill_mips(c.cmd, lighting);
             }
-            fill_mips(c.cmd, lighting);
         });
 }
 

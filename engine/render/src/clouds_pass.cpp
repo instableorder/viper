@@ -479,11 +479,22 @@ void CloudsPass::prepare(PrepareContext& ctx) {
         return;
     }
     if (lab_) {
-        if (!lit_ || apart(sun_, lit_by_) > kSunJump) {
-            lab_->add_light_pass(ctx, sun_depth_, layer());
+        constexpr int kParts = CloudsLab::kLightParts;
+        constexpr double kFar = 1.4e-3;  // one minus the cosine of three degrees
+        if (!lit_ || apart(sun_, lit_by_) > kFar) {
+            lab_->add_light_pass(ctx, sun_depth_, layer(), 0, kParts);
             add_shade_pass(ctx);
             lit_ = true;
             lit_by_ = sun_;
+            next_layer_ = 0;
+        } else if (next_layer_ > 0 || apart(sun_, lit_by_) > kSunJump) {
+            // A part of it in each frame, or every such round would show as a jerk.
+            lab_->add_light_pass(ctx, sun_depth_, layer(), static_cast<int>(next_layer_), 1);
+            lit_by_ = sun_;
+            next_layer_ = (next_layer_ + 1) % kParts;
+            if (next_layer_ == 0) {
+                add_shade_pass(ctx);
+            }
         } else if (settings_.clouds_sheets != shaded_by_) {
             add_shade_pass(ctx);
         }

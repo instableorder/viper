@@ -13,6 +13,12 @@ layout(set = 1, binding = 5, std430) buffer Occupied { uint occupied[]; };  // c
 vec4 noise3(vec3 p) { return textureLod(cells, p + LAB_OFFSET, 0.); }
 float macro(vec3 p) { return (textureLod(form, lab_coord(p), 0.).x - .5) * 1.68; }
 
+vec3 hash(vec2 q) {
+    vec3 v = fract(q.xyx * vec3(.1031, .1030, .0973));
+    v += dot(v, v.yxz + 33.33);
+    return fract((v.xxy + v.yzz) * v.zyx);
+}
+
 float structure(vec3 p) {
     float base = macro(p);
     if (base < -.81) return -.5;
@@ -26,13 +32,19 @@ float structure(vec3 p) {
     d += LAB_EROSION * (.43 * cell(b) + .275 * cell(c) + .24 * (b.r - .5) - .045);
     // Dry air entrained between rising columns leaves irregular, connected
     // low-density pockets. They admit sunlight well inside the formation.
-    vec3 l = vec3(mod(p.x + 6.4, 12.8) - 6.4, p.y, mod(p.z + 6.4, 12.8) - 6.4);
-    vec3 axis = vec3(.48 + .27 * sin(1.8 * l.z + LAB_OFFSET.y * 5.),
-                     1.99 + .24 * sin(1.47 * l.z + .3) + .15 * l.x, 0.);
+    // One in each square of the field, somewhere else in every one, and none in some.
+    vec2 square = floor(p.xz / 12.8);
+    vec3 h = hash(mod(square, 16.));
+    vec3 l = vec3(p.x - (square.x + .5) * 12.8, p.y, p.z - (square.y + .5) * 12.8);
+    float rim = 2. * smoothstep(4., 6.2, max(abs(l.x), abs(l.z))) + 2. * step(.6, h.z);
+    if (h.y > .5) l.xz = l.zx;
+    l.xz += 5. * (h.xy - .5);
+    vec3 axis = vec3(.48 + .27 * sin(1.8 * l.z + LAB_OFFSET.y * 5. + 6. * h.x),
+                     1. + 1.4 * h.z + .24 * sin(1.47 * l.z + .3) + .15 * l.x, 0.);
     vec2 gap = (l.xy - axis.xy) + .57 * (m.br - .5) + .33 * (a.rb - .5);
     float ch = length(gap * vec2(.91, 1.24)) - .54 - .18 * sin(l.z * 2.1 + LAB_OFFSET.x * 6.);
     float cleft = length(vec2(l.y - axis.y + .26 * (a.g - .5), l.z - .6 * l.x + .34 * (m.r - .5))) - .48;
-    d = min(d, min(ch, cleft) + .56 * (a.r - .5) + .31 * cell(b) + .17 * cell(c));
+    d = min(d, min(ch, cleft) + rim + .56 * (a.r - .5) + .31 * cell(b) + .17 * cell(c));
     // The condensation level flattens only the underside.
     d = min(d, p.y + .095 + .18 * (m.g - .5) + .11 * cell(b));
     return d;
@@ -47,6 +59,6 @@ void main() {
     imageStore(field, id, vec4(sat(f + .5), mask(f), 0., 1.));
     if (f > -.2) {
         ivec3 c = id / 4;
-        atomicOr(occupied[(c.z * 256 + c.y) * 256 + c.x], 1u);
+        atomicOr(occupied[(c.z * 512 + c.y) * 512 + c.x], 1u);
     }
 }
