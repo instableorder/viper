@@ -154,7 +154,8 @@ struct ViewState {
     std::uint64_t ui_texture = 0;
     std::uint64_t last_drawn_ns = 0;
     bool drawn_once = false;
-    std::array<bool, kFramesInFlight> sun_bound{};  // main view: the sun maps are in its sets
+    std::array<bool, kFramesInFlight> sun_bound{};    // main view: the sun maps are in its sets
+    std::array<bool, kFramesInFlight> shade_bound{};  // the clouds' shade is in its sets
     sim::Vec3 ref_eye{};  // its first camera: positions on the GPU are relative to it
 };
 
@@ -559,6 +560,8 @@ bool Renderer::create_view_sets(ViewState& v) {
             .image(kMultiscatterLut, kSampled, a.multiscatter().view, kRead, s)
             .image(kSkyviewLut, kSampled, a.skyview().view, kRead, s)
             .image(kAerialLut, kSampled, a.aerial().view, kRead, s)
+            // Any image will do until there are clouds: cloud_shade() does not read it.
+            .image(kCloudShade, kSampled, a.transmittance().view, kRead, s)
             .buffer(kExposureBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_->exposure.buffer())
             .buffer(kSkyIrradianceBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, a.sky_irradiance())
             .write(dev_.device(), v.sets[i]);
@@ -788,6 +791,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     const sim::Vec3 shared_ref = scene.views[0].eye;
     const double eye_h = std::max(sim::geo::to_geodetic(shared_ref).height.si(), 1.0);
     std::vector<CullView> cull;
+    const bool cloud_shade = m.clouds && scene.settings.clouds_on;
     for (const Drawn& d : drawn) {
         ViewState& v = *d.state;
         const VkExtent2D ext = d.extent;
@@ -826,7 +830,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
                   static_cast<float>(Atmosphere::aerial_range_km(eye_h))};
         const Mat3d sky = sky_frame(shared_ref, scene.sun_dir);
         u.sky_frame = to_float4x4(sky);
-        u.cloud_east = to_float4(clouds::field_frame().east, 0.0F);
+        u.cloud_east = to_float4(clouds::field_frame().east, cloud_shade ? 1.0F : 0.0F);
         u.cloud_north = to_float4(clouds::field_frame().north, 0.0F);
         const float3 cloud_sun = clouds::field_sun(sim::normalized(scene.sun_dir), sky.r[2]);
         for (std::size_t i = 0; i < clouds::kSheets; ++i) {
@@ -834,7 +838,13 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
             float4& four = u.cloud_sheets[i / 4];
             *std::array{&four.x, &four.y, &four.z, &four.w}[i % 4] = amount;
         }
-        u.cloud_sun = {cloud_sun.x, cloud_sun.y, cloud_sun.z, 0.0F};
+        u.cloud_sun = {cloud_sun.x, cloud_sun.y, cloud_sun.z,
+                       m.clouds ? m.clouds->style().base : 0.0F};
+        // This slot's set is not in use.
+        if (cloud_shade && !v.shade_bound[frame_index_]) {
+            m.clouds->write_frame_set(v.sets[frame_index_]);
+            v.shade_bound[frame_index_] = true;
+        }
         u.hud_rect = {static_cast<float>(scene.hud_field[0] * kD2R),
                       static_cast<float>(scene.hud_field[1] * kD2R),
                       static_cast<float>(scene.hud_field[2] * kD2R),

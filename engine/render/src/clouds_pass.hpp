@@ -55,7 +55,10 @@ public:
     void retain_pipelines(std::span<const TargetFormat> used) override;
     void extract(const Scene& scene, std::span<const CullView> cull, std::uint32_t slot) override;
     void prepare(PrepareContext& ctx) override;
+    void scene_uses(std::vector<ImageUse>& images, std::vector<BufferAccess>& buffers) override;
     void add_resolved_passes(ResolvedContext& resolved) override;
+    // The shade on the ground into a frame set that is not in use (cloud_shade.glsl).
+    void write_frame_set(VkDescriptorSet set) const;
     // The march image size of the last view whose images were made (0 when none).
     [[nodiscard]] VkExtent2D march_extent() const noexcept { return last_march_extent_; }
 
@@ -107,6 +110,7 @@ private:
     void add_map_pass(PrepareContext& ctx);
     void add_sun_pass(PrepareContext& ctx, std::uint32_t layer_index);
     void add_open_pass(PrepareContext& ctx, std::uint32_t first, std::uint32_t count);
+    void add_shade_pass(PrepareContext& ctx);
 
     RenderContext& ctx_;
     Atmosphere& atmosphere_;
@@ -122,6 +126,8 @@ private:
     Image detail_;
     Image sun_depth_;
     Image openness_;
+    Image shade_;
+    clouds::SheetAmounts shaded_by_{};  // the sheets in it
     // The light volumes: the sun they were last lit by, and the next layer to renew, first the
     // sun's from the top down, then the openness.
     sim::Vec3 sun_;
@@ -138,6 +144,7 @@ private:
     VkDescriptorSet light_set_ = VK_NULL_HANDLE;
     VkPipeline sun_pipe_ = VK_NULL_HANDLE;
     VkPipeline open_pipe_ = VK_NULL_HANDLE;
+    VkPipeline shade_pipe_ = VK_NULL_HANDLE;
     FormatCache<Pipes> pipes_;
     std::vector<std::unique_ptr<ViewImages>> views_;
 };

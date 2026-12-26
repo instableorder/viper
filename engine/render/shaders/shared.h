@@ -56,9 +56,10 @@ struct FrameUniforms {
     vec4 ground_albedo;  // rgb albedo of the backdrop and the sphere beyond, w unused
     mat4 sky_frame;      // rotation ECEF -> sky frame at the reference eye (x towards the
                          // sun's azimuth, z geodetic up): mat3(sky_frame) * d
-    vec4 cloud_east;     // xyz the cloud field's axes in ECEF (clouds::FieldFrame), w unused
+    vec4 cloud_east;     // xyz the cloud field's axes in ECEF (clouds::FieldFrame), w 1: clouds
+                         // shade the scene (cloud_shade.glsl)
     vec4 cloud_north;
-    vec4 cloud_sun;  // xyz unit vector to the sun in the field, w unused
+    vec4 cloud_sun;  // xyz unit vector to the sun in the field, w the cumulus' base (m)
     VIPER_ARRAY(vec4, cloud_sheets, 2);  // how much there is of each, 0..1 (clouds_sheets.h)
 };
 
@@ -352,6 +353,7 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 #define VIPER_CLOUDS_SUN_LAYERS 32
 #define VIPER_CLOUDS_OPEN_SIZE 256
 #define VIPER_CLOUDS_OPEN_LAYERS 16
+#define VIPER_CLOUDS_SHADE_SIZE 1024  // the map of the clouds' shade on the ground
 
 // The clouds passes (src/clouds_pass.hpp): what every eye shares. Each eye's
 // own place in the field is in its ViewData.

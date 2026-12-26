@@ -42,6 +42,7 @@ inline constexpr std::uint32_t kSkyIrradianceBuffer = 6;
 // shader variants that receive them use these two.
 inline constexpr std::uint32_t kSunMaps = 7;
 inline constexpr std::uint32_t kSunShadowBuffer = 8;
+inline constexpr std::uint32_t kCloudShade = 9;
 
 // The scene target's formats: pipelines are built for these and rebuilt
 // only when they change (never on a plain resize).

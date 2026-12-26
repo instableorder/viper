@@ -3,6 +3,7 @@
 // The backdrop beyond the theatre: ground of one material, lit by the sun
 // through the atmosphere and by the sky, then hazed like the terrain.
 #include "atmosphere.glsl"
+#include "cloud_shade.glsl"
 #include "materials.glsl"
 
 layout(location = 0) in vec3 in_rel;
@@ -19,9 +20,12 @@ void main() {
     vec3 p = v.eye_up.xyz * r_eye + in_rel * 1e-3;
     float r = length(p);
     vec3 sun_t = sun_transmittance(r, dot(p / r, sun));
-    vec3 e = frame.sun_illum.rgb * sun_t * max(dot(n, sun), 0.0) + sky_irradiance_at(n);
+    CloudShade cloud = cloud_shade(in_rel);
+    vec3 e = frame.sun_illum.rgb * sun_t * (max(dot(n, sun), 0.0) * (cloud.sun + cloud.spread)) +
+             sky_irradiance_at(n) * cloud.sky;
     vec3 lit = material_albedo(uint(in_layer), in_uv) / PI * e;
     vec4 ap = aerial_perspective(in_rel);
-    vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb;
+    // Under a closed sky the haze lies in the shade, too.
+    vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb * cloud.sky;
     out_color = vec4(min(L * exposure.pre_exposure, vec3(HDR_MAX)), 0.0);
 }

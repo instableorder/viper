@@ -33,7 +33,7 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | stress clear, stress cull, stress readback | with `--stress`: the commands and counts of the stress scene's GPU cull, one cull against the union of the main view's eye frusta (`stress_cull.comp`), and its counts copied back for the overlay and the bench |
 | shadow clear, shadow cull N, shadow draw N, shadow readback | with `--stress-shadows`: per level of the sun maps a cull of the casters and a depth-only draw; no pass in a frozen frame, below 3 degrees of sun or above the maps' reach |
 | transmittance + multiple scattering | atmosphere tables, only when the haze setting changes |
-| clouds map, clouds light | with `--clouds`: the map of a new coverage; a layer of the clouds' light volumes, while the sun moves (below) |
+| clouds map, clouds light | with `--clouds`: the map of a new coverage; a layer of the clouds' light volumes, while the sun moves (below); the clouds' shade on the ground (`clouds_shade.comp`), read by every lit surface of the scene (`cloud_shade.glsl`) |
 | sky view | sky radiance by direction for the eye (256 x 192, rows concentrated at the horizon) |
 | sky irradiance | ambient light from the sky and ground, as spherical harmonics (9 coefficients) |
 | aerial perspective | the haze volume: in-scattering and transmittance by direction and distance from the eye, 64 x 64 x 32, aligned with the sky (azimuth from the sun, elevation from the horizon) and shared by all views |

@@ -142,7 +142,8 @@ CloudsPass::CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds:
                                  {2, kTexture, kCompute},
                                  {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kCompute},
                                  {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kCompute},
-                                 {5, kTexture, kCompute}};
+                                 {5, kTexture, kCompute},
+                                 {6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kCompute}};
     light_set_layout_ = create_set_layout(ctx_.gpu(), light);
     light_layout_ = ctx_.pipeline_layout(light_set_layout_);
     constexpr VkSamplerAddressMode kRepeat = VK_SAMPLER_ADDRESS_MODE_REPEAT;
@@ -164,11 +165,12 @@ CloudsPass::~CloudsPass() {
     for (auto& v : views_) {
         release(*v);
     }
-    for (Image* i : {&shape_, &map_, &lanes_, &detail_, &sun_depth_, &openness_}) {
+    for (Image* i : {&shape_, &map_, &lanes_, &detail_, &sun_depth_, &openness_, &shade_}) {
         g.destroy_later(*i);
     }
     g.destroy_later(sun_pipe_);
     g.destroy_later(open_pipe_);
+    g.destroy_later(shade_pipe_);
     const VkDevice d = ctx_.device();
     destroy_layout(d, layout_);
     destroy_layout(d, set_layout_);
@@ -214,11 +216,31 @@ bool CloudsPass::create_light() {
     openness_ =
         g.create_image(volume(VK_FORMAT_R8G8_UNORM, VIPER_CLOUDS_OPEN_SIZE, kOpenLayers, kWritten),
                        "cloud openness");
+    ImageDesc shade;
+    shade.format = VK_FORMAT_R8G8B8A8_UNORM;
+    shade.extent = {VIPER_CLOUDS_SHADE_SIZE, VIPER_CLOUDS_SHADE_SIZE, 1};
+    shade.usage = VK_IMAGE_USAGE_SAMPLED_BIT | kWritten;
+    shade_ = g.create_image(shade, "cloud shade");
     light_set_ = ctx_.allocate(light_set_layout_);
     if (sun_depth_.image == VK_NULL_HANDLE || openness_.image == VK_NULL_HANDLE ||
-        light_set_ == VK_NULL_HANDLE) {
+        shade_.image == VK_NULL_HANDLE || light_set_ == VK_NULL_HANDLE) {
         VIPER_LOG_ERROR("render", "clouds: cannot create the light volumes");
         return false;
+    }
+    // Ready before the first frame: filled in the same submission as their first transition, the
+    // lower layers of the sun's depth stayed empty (RTX 5090, driver 620.85).
+    g.submit_now([&](VkCommandBuffer cmd) {
+        for (const Image* i : {&sun_depth_, &openness_, &shade_}) {
+            image_barrier(cmd, i->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                          VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                          VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        }
+    });
+    for (Image* i : {&sun_depth_, &openness_, &shade_}) {
+        i->layout = VK_IMAGE_LAYOUT_GENERAL;
+        i->stage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        i->access = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
     }
     constexpr VkDescriptorType kTexture = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     constexpr VkDescriptorType kStorage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
@@ -230,10 +252,13 @@ bool CloudsPass::create_light() {
         .image(3, kStorage, sun_depth_.view, VK_IMAGE_LAYOUT_GENERAL)
         .image(4, kStorage, openness_.view, VK_IMAGE_LAYOUT_GENERAL)
         .image(5, kTexture, sun_depth_.view, kRead, field_sampler_)
+        .image(6, kStorage, shade_.view, VK_IMAGE_LAYOUT_GENERAL)
         .write(ctx_.device(), light_set_);
     sun_pipe_ = create_compute_pipeline(g, "clouds_sun.comp", light_layout_);
     open_pipe_ = create_compute_pipeline(g, "clouds_open.comp", light_layout_);
-    return sun_pipe_ != VK_NULL_HANDLE && open_pipe_ != VK_NULL_HANDLE;
+    shade_pipe_ = create_compute_pipeline(g, "clouds_shade.comp", light_layout_);
+    return sun_pipe_ != VK_NULL_HANDLE && open_pipe_ != VK_NULL_HANDLE &&
+           shade_pipe_ != VK_NULL_HANDLE;
 }
 
 bool CloudsPass::create_pipelines(const TargetFormat& format) {
@@ -361,6 +386,41 @@ void CloudsPass::add_open_pass(PrepareContext& ctx, std::uint32_t first, std::ui
                        });
 }
 
+void CloudsPass::add_shade_pass(PrepareContext& ctx) {
+    gpu::CloudLightPush push{};
+    const std::array<float, 4> l = layer();
+    push.layer = {l[0], l[1], l[2], l[3]};
+    ctx.graph.add_pass("clouds light",
+                       {{&detail_, Use::SampledCompute},
+                        {&sun_depth_, Use::SampledCompute},
+                        {&shade_, Use::StorageWrite}},
+                       [this, push, frame_set = ctx.frame_set](PassContext& c) {
+                           const VkDescriptorSet sets[] = {frame_set, light_set_};
+                           vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shade_pipe_);
+                           vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                                   light_layout_, 0, 2, sets, 0, nullptr);
+                           vkCmdPushConstants(c.cmd, light_layout_, VK_SHADER_STAGE_ALL, 0,
+                                              sizeof(push), &push);
+                           constexpr std::uint32_t kGroups = VIPER_CLOUDS_SHADE_SIZE / 8;
+                           vkCmdDispatch(c.cmd, kGroups, kGroups, 1);
+                           c.dispatch_groups += std::uint64_t{kGroups} * kGroups;
+                       });
+    shaded_by_ = settings_.clouds_sheets;
+}
+
+void CloudsPass::write_frame_set(VkDescriptorSet set) const {
+    DescriptorWriter()
+        .image(kCloudShade, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, shade_.view,
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, field_sampler_)
+        .write(ctx_.device(), set);
+}
+
+void CloudsPass::scene_uses(std::vector<ImageUse>& images, std::vector<BufferAccess>& /*buffers*/) {
+    if (ok_ && settings_.clouds_on) {
+        images.push_back({&shade_, Use::SampledGraphics});
+    }
+}
+
 void CloudsPass::prepare(PrepareContext& ctx) {
     ++frame_;
     if (!ok_ || !settings_.clouds_on) {
@@ -376,10 +436,14 @@ void CloudsPass::prepare(PrepareContext& ctx) {
             add_sun_pass(ctx, l);
         }
         add_open_pass(ctx, 0, kOpenLayers);
+        add_shade_pass(ctx);
         lit_ = true;
         lit_by_ = sun_;
         next_layer_ = 0;
         return;
+    }
+    if (settings_.clouds_sheets != shaded_by_) {
+        add_shade_pass(ctx);
     }
     // In one round, 48 frames, the sun moves by so little that no pixel changes by a visible step.
     if (next_layer_ == 0) {
@@ -392,6 +456,9 @@ void CloudsPass::prepare(PrepareContext& ctx) {
         add_sun_pass(ctx, kSunLayers - 1 - next_layer_);
     } else {
         add_open_pass(ctx, next_layer_ - kSunLayers, 1);
+        if (next_layer_ == kSunLayers) {
+            add_shade_pass(ctx);
+        }
     }
     next_layer_ = (next_layer_ + 1) % (kSunLayers + kOpenLayers);
 }

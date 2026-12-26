@@ -5,6 +5,7 @@
 // (model.glsl is the pattern). No textures, no cast shadows: the measurement
 // is the draw path.
 #include "atmosphere.glsl"
+#include "cloud_shade.glsl"
 #ifdef SUN_SHADOWS
 #include "sun_visibility.glsl"
 #endif
@@ -38,9 +39,15 @@ void main() {
 #ifdef SUN_SHADOWS
     sun_e *= sun_visibility(in_rel, drx, dry, n);
 #endif
-    vec3 lit = base / PI * (max(dot(n, sun), 0.0) * sun_e + sky_irradiance_at(n));
+    CloudShade cloud = cloud_shade(in_rel);
+    // What cloud scatters comes from above.
+    float open = 0.5 + 0.5 * dot(n, v.eye_up.xyz);
+    vec3 spread = frame.sun_illum.rgb * sun_t * (max(dot(p / r, sun), 0.0) * cloud.spread * open);
+    vec3 lit = base / PI * (max(dot(n, sun), 0.0) * cloud.sun * sun_e + spread +
+                            sky_irradiance_at(n) * cloud.sky);
 
     vec4 ap = aerial_perspective(in_rel);
-    vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb;
+    // Under a closed sky the haze lies in the shade, too.
+    vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb * cloud.sky;
     out_color = vec4(min(L * exposure.pre_exposure, vec3(HDR_MAX)), 0.0);
 }
