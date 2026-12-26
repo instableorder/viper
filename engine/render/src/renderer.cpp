@@ -829,7 +829,14 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         u.cloud_east = to_float4(clouds::field_frame().east, 0.0F);
         u.cloud_north = to_float4(clouds::field_frame().north, 0.0F);
         const float3 cloud_sun = clouds::field_sun(sim::normalized(scene.sun_dir), sky.r[2]);
-        u.cloud_sun = {cloud_sun.x, cloud_sun.y, cloud_sun.z, 0.0F};
+        float sheets = 0.0F;
+        for (std::size_t i = 0; i < clouds::kSheets; ++i) {
+            const auto amount = static_cast<float>(scene.settings.clouds_sheets[i]);
+            float4& four = u.cloud_sheets[i / 4];
+            *std::array{&four.x, &four.y, &four.z, &four.w}[i % 4] = amount;
+            sheets += amount > 0.0F ? 1.0F : 0.0F;
+        }
+        u.cloud_sun = {cloud_sun.x, cloud_sun.y, cloud_sun.z, sheets};
         u.hud_rect = {static_cast<float>(scene.hud_field[0] * kD2R),
                       static_cast<float>(scene.hud_field[1] * kD2R),
                       static_cast<float>(scene.hud_field[2] * kD2R),

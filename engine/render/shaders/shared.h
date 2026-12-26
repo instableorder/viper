@@ -30,6 +30,7 @@ struct alignas(8) vec2 {
 #endif
 
 #define VIPER_MAX_VIEWS 2
+#define VIPER_CLOUDS_SHEETS 7
 
 struct ViewData {
     mat4 view_proj;    // camera-relative ECEF metres -> clip (reverse-Z, infinite far)
@@ -57,7 +58,8 @@ struct FrameUniforms {
                          // sun's azimuth, z geodetic up): mat3(sky_frame) * d
     vec4 cloud_east;     // xyz the cloud field's axes in ECEF (clouds::FieldFrame), w unused
     vec4 cloud_north;
-    vec4 cloud_sun;  // xyz unit vector to the sun in the field, w unused
+    vec4 cloud_sun;  // xyz unit vector to the sun in the field, w how many cloud sheets there are
+    VIPER_ARRAY(vec4, cloud_sheets, 2);  // how much there is of each, 0..1 (clouds_sheets.h)
 };
 
 // Set 0 binding 5 (std430): written by exposure.comp at the end of a frame.

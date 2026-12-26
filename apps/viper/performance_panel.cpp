@@ -1,6 +1,8 @@
 #include "performance_panel.hpp"
 
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <imgui.h>
@@ -159,6 +161,15 @@ void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
         settings_.clouds_tuned = n;
     }
     slider("light soaking in", settings_.clouds_scatter, 0.0, 1.0, "%.2f");
+    slider("cumulus: share of the sky", settings_.clouds_coverage, 0.0,
+           renderer.greatest_cloud_coverage(), "%.2f");
+    for (std::size_t i = render::clouds::kSheets; i-- > 0;) {
+        const auto sheet = static_cast<render::clouds::Sheet>(i);
+        const std::string label =
+            std::format("{} (from {:.0f} ft)", render::clouds::sheet_name(sheet),
+                        std::round(render::clouds::sheet_base(sheet) / 0.3048 / 100.0) * 100.0);
+        slider(label.c_str(), settings_.clouds_sheets[i], 0.0, 1.0, "%.2f");
+    }
 }
 
 void PerformancePanel::reset() {
@@ -177,6 +188,8 @@ void PerformancePanel::reset() {
     settings_.clouds_quality = start_.clouds_quality;
     settings_.clouds_tuned = start_.clouds_tuned;
     settings_.clouds_scatter = start_.clouds_scatter;
+    settings_.clouds_coverage = start_.clouds_coverage;
+    settings_.clouds_sheets = start_.clouds_sheets;
 }
 
 }  // namespace viper::app

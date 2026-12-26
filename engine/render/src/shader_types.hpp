@@ -26,7 +26,7 @@ static_assert(offsetof(FrameUniforms, hud_color) == 576);
 static_assert(offsetof(FrameUniforms, ground_albedo) == 608);
 static_assert(offsetof(FrameUniforms, sky_frame) == 624 &&
               offsetof(FrameUniforms, cloud_east) == 688);
-static_assert(sizeof(FrameUniforms) == 736);
+static_assert(sizeof(FrameUniforms) == 768);
 static_assert(sizeof(ExposureData) == 16);
 static_assert(sizeof(gpu::HudSegment) == 32);
 static_assert(sizeof(gpu::HudPush) == 16 && offsetof(gpu::HudPush, size) == 8);

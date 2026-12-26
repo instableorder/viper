@@ -154,6 +154,7 @@ struct RenderSettings {
     double clouds_march_scale = 0.0;
     std::uint32_t clouds_steps = 0;
     double clouds_coverage = clouds::kSmallCumulus.coverage;
+    clouds::SheetAmounts clouds_sheets{};
     // In place of the quality's numbers, to try others.
     std::optional<clouds::QualityNumbers> clouds_tuned;
     // How deep sunlight soaks into the clouds, 0..1: dark and blue in the shade .. light

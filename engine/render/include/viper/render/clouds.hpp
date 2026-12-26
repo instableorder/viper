@@ -53,6 +53,27 @@ enum class Quality : std::uint8_t { Film, Reference, High, Target, Low };
 [[nodiscard]] std::string_view quality_name(Quality q) noexcept;
 [[nodiscard]] std::optional<Quality> parse_quality(std::string_view name) noexcept;
 
+// The layered clouds beside the cumulus, from the lowest up (shaders/clouds_sheets.h).
+enum class Sheet : std::uint8_t {
+    Stratus,
+    Stratocumulus,
+    Altocumulus,
+    Altostratus,
+    Cirrocumulus,
+    Cirrostratus,
+    Cirrus
+};
+inline constexpr std::size_t kSheets = 7;
+// How much there is of each, 0 (none) to 1.
+using SheetAmounts = std::array<double, kSheets>;
+[[nodiscard]] std::string_view sheet_name(Sheet s) noexcept;
+[[nodiscard]] std::optional<Sheet> parse_sheet(std::string_view name) noexcept;
+// Height of its base above the ellipsoid, m.
+[[nodiscard]] double sheet_base(Sheet s) noexcept;
+// "cirrus=0.5,stratus=1": sets those in `amounts`. False, and nothing set, if it is not of that
+// form.
+[[nodiscard]] bool parse_sheets(std::string_view text, SheetAmounts& amounts) noexcept;
+
 struct QualityNumbers {
     double march_scale;  // march_extent, march_extent_by_angle
     float step;          // the rest: CloudQuality (shaders/clouds_ray.h)

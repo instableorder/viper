@@ -1,7 +1,9 @@
 #include <viper/render/clouds.hpp>
+#include <viper/sim/console.hpp>
 #include <viper/sim/geo.hpp>
 
 #include <algorithm>
+#include <clouds_sheets.h>
 #include <cmath>
 #include <shared.h>
 
@@ -73,6 +75,51 @@ std::optional<Quality> parse_quality(std::string_view name) noexcept {
         }
     }
     return std::nullopt;
+}
+
+std::string_view sheet_name(Sheet s) noexcept {
+    switch (s) {
+        case Sheet::Stratus: return "stratus";
+        case Sheet::Stratocumulus: return "stratocumulus";
+        case Sheet::Altocumulus: return "altocumulus";
+        case Sheet::Altostratus: return "altostratus";
+        case Sheet::Cirrocumulus: return "cirrocumulus";
+        case Sheet::Cirrostratus: return "cirrostratus";
+        case Sheet::Cirrus: return "cirrus";
+    }
+    return "cirrus";
+}
+
+std::optional<Sheet> parse_sheet(std::string_view name) noexcept {
+    for (std::size_t i = 0; i < kSheets; ++i) {
+        if (name == sheet_name(static_cast<Sheet>(i))) {
+            return static_cast<Sheet>(i);
+        }
+    }
+    return std::nullopt;
+}
+
+double sheet_base(Sheet s) noexcept {
+    return static_cast<double>(gpu::SHEET_BASE_M[static_cast<std::size_t>(s)]);
+}
+
+bool parse_sheets(std::string_view text, SheetAmounts& amounts) noexcept {
+    SheetAmounts parsed = amounts;
+    while (!text.empty()) {
+        const std::string_view item = text.substr(0, text.find(','));
+        text.remove_prefix(std::min(item.size() + 1, text.size()));
+        const std::size_t equals = item.find('=');
+        const std::optional<Sheet> sheet = parse_sheet(item.substr(0, equals));
+        double amount = 0.0;
+        if (!sheet || equals == std::string_view::npos ||
+            !sim::parse_double(item.substr(equals + 1), amount) || !(amount >= 0.0) ||
+            amount > 1.0) {
+            return false;
+        }
+        parsed[static_cast<std::size_t>(*sheet)] = amount;
+    }
+    amounts = parsed;
+    return true;
 }
 
 QualityNumbers quality_numbers(Quality q) noexcept {

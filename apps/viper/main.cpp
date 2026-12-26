@@ -355,6 +355,7 @@ struct Options {
     std::optional<double> clouds_coverage;  // the field's own if not given
     const render::clouds::FieldStyle* clouds_field = &render::clouds::kSmallCumulus;
     render::clouds::Quality clouds_quality = render::clouds::Quality::Target;
+    render::clouds::SheetAmounts clouds_sheets{};
 };
 
 // "a,b,c,..." into exactly N numbers.
@@ -541,6 +542,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             double coverage = 0.0;
             ok = parse_number(value(), coverage) && coverage >= 0.0 && coverage <= 1.0;
             o.clouds_coverage = coverage;
+        } else if (a == "--clouds-sheets") {
+            ok = render::clouds::parse_sheets(value(), o.clouds_sheets);
         } else if (a == "--clouds-field") {
             o.clouds_field = render::clouds::find_field_style(value());
             ok = o.clouds_field != nullptr;
@@ -1384,6 +1387,7 @@ int main(int argc, char** argv) {
     settings.clouds_steps = o.clouds_steps;
     settings.clouds_coverage = o.clouds_coverage.value_or(o.clouds_field->coverage);
     settings.clouds_quality = o.clouds_quality;
+    settings.clouds_sheets = o.clouds_sheets;
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;
     if (cockpit_eye) {
@@ -1526,6 +1530,16 @@ int main(int argc, char** argv) {
                 (n == 0 || (n >= 4 && n <= render::clouds::kMostSteps))) {
                 settings.clouds_steps = n;
                 out.push_back(cloud_steps());
+                return;
+            }
+            if (args.size() == 3 && args[0] == "cloud-sheet") {
+                const std::string sheet = std::format("{}={}", args[1], args[2]);
+                out.push_back(
+                    render::clouds::parse_sheets(sheet, settings.clouds_sheets)
+                        ? std::format("cloud-sheet {}", sheet)
+                        : std::string{
+                              "cloud-sheet NAME AMOUNT: stratus, stratocumulus, altocumulus, "
+                              "altostratus, cirrocumulus, cirrostratus or cirrus, 0 to 1"});
                 return;
             }
             if (args.size() == 2 && args[0] == "cloud-quality") {
