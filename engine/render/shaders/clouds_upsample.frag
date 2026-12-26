@@ -24,7 +24,7 @@ void main() {
     ivec2 low = textureSize(march_image, 0).xy;
     ViewData v = frame.views[gl_ViewIndex];
     vec2 march_ndc = in_ndc;
-    if (pc.even > 0.0) {
+    if (pc.layer.w > 0.0) {
         march_ndc.x = ndc_to_march(in_ndc.x, -v.fov.x, v.fov.y);
         march_ndc.y = ndc_to_march(in_ndc.y, -v.fov.z, v.fov.w);
     }

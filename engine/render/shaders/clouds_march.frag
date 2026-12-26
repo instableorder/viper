@@ -59,7 +59,7 @@ vec3 cloud_sunlight(float t) {
 void main() {
     ViewData v = frame.views[gl_ViewIndex];
     vec2 ndc = in_ndc;
-    if (pc.even > 0.0) {
+    if (pc.layer.w > 0.0) {
         ndc.x = march_to_ndc(in_ndc.x, -v.fov.x, v.fov.y);
         ndc.y = march_to_ndc(in_ndc.y, -v.fov.z, v.fov.w);
     }
@@ -112,7 +112,7 @@ void main() {
     ray.along = vec2(dot(dir, frame.cloud_east.xyz), dot(dir, frame.cloud_north.xyz));
     ray.climb = climb;
     ray.centre = planet + v.eye_up.w;
-    ray.spread = (pc.even > 0.0 ? atan(v.fov.x) + atan(v.fov.y) : v.fov.x + v.fov.y) / pc.march_width;
+    ray.spread = (pc.layer.w > 0.0 ? atan(v.fov.x) + atan(v.fov.y) : v.fov.x + v.fov.y) / pc.march_width;
     ray_dir = dir;
     ray_eye = v.eye_up.xyz * ray.centre;
 

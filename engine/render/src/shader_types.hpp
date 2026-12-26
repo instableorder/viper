@@ -42,7 +42,7 @@ static_assert(sizeof(gpu::Material) == 32 && offsetof(gpu::Material, albedo) == 
 static_assert(sizeof(gpu::ModelMaterial) == 80 && offsetof(gpu::ModelMaterial, base_tex) == 48);
 static_assert(sizeof(gpu::ModelPush) == 64 && offsetof(gpu::ModelPush, material) == 48);
 
-static_assert(sizeof(gpu::CloudsPush) == 80 && offsetof(gpu::CloudsPush, near_plane) == 16);
+static_assert(sizeof(gpu::CloudsPush) == 64 && offsetof(gpu::CloudsPush, near_plane) == 16);
 static_assert(sizeof(gpu::CloudLightPush) == 32);
 
 static_assert(sizeof(gpu::StressInstance) == 64 && offsetof(gpu::StressInstance, mesh) == 48);

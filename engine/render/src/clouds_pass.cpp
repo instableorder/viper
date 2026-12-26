@@ -499,7 +499,7 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
 
     const std::array<float, 4> l = layer();
     gpu::CloudsPush push{};
-    push.layer = {l[0], l[1], l[2], l[3]};
+    push.layer = {l[0], l[1], l[2], t.format.views > 1 ? 1.0F : 0.0F};
     push.near_plane = static_cast<float>(settings_.near_plane);
     push.march_width = static_cast<float>(size.width);
     push.samples =
@@ -512,7 +512,6 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     push.sun_detail = quality.sun_detail;
     push.calm = quality.calm;
     push.sharpen = quality.sharpen;
-    push.even = t.format.views > 1 ? 1.0F : 0.0F;
     push.glow_fade = clouds::glow_fade(settings_.clouds_scatter);
 
     const std::string suffix = rc.name == "main" ? "" : std::format(" ({})", rc.name);

@@ -355,7 +355,8 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 // own place in the field is in its ViewData.
 struct CloudsPush {
     vec4 layer;         // x base height above the ellipsoid (m), y thickness (m), z height of the
-                        // shape volume (m), w unused
+                        // shape volume (m), w 1: march pixels even in angle (march_to_ndc), 0: in
+                        // the image
     float near_plane;   // m
     float march_width;  // march image width, pixels
     int samples;        // the most densities a ray may read along its way
@@ -368,10 +369,6 @@ struct CloudsPush {
     float calm;
     float glow_fade;  // CloudLight
     float sharpen;    // the upsample: cubic_weights
-    float even;       // 1: march pixels even in angle (march_to_ndc), 0: in the image
-    int pad0;
-    int pad1;
-    int pad2;
 };
 
 // One layer of a light volume, or all (clouds_sun.comp, clouds_open.comp).
