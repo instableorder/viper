@@ -106,7 +106,7 @@ vec2 sheets_shade(float height) {
 // Light from the sky under sheets that leave `shade` of the `sun`: less from beyond them, and what
 // they scatter.
 vec3 shaded_sky(vec3 from_sky, vec3 sun, vec2 shade) {
-    return from_sky * (0.3 + 0.7 * (shade.x + shade.y)) + sun * (2.0 * frame.cloud_sun.z * shade.y);
+    return from_sky * (0.3 + 0.7 * (shade.x + shade.y)) + sun * (2.0 * max(frame.cloud_sun.z, 0.0) * shade.y);
 }
 
 void lay_sheet(int kind, CloudRay ray, vec3 from_sky, vec3 from_ground, float surface) {

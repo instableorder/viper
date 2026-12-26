@@ -63,7 +63,8 @@ VIPER_TEST("cloud sheets: no layer reaches into the next, the cumulus of any fie
     }
     CHECK(top(0) <= gpu::SHEET_BASE_M[1]);
     for (std::size_t i = kLow; i + 1 < kSheets; ++i) {
-        CHECK(gpu::SHEET_BASE_M[i] < gpu::SHEET_BASE_M[i + 1]);
+        // Drawn one after the other: a ray must be out of one before it is in the next.
+        CHECK(top(i) <= gpu::SHEET_BASE_M[i + 1]);
     }
 }
 
@@ -88,7 +89,7 @@ VIPER_TEST("cloud sheets: they join up where the field repeats") {
 VIPER_TEST("cloud sheets: more of a kind covers more of the sky, none at all is clear") {
     for (int kind = 0; kind < VIPER_CLOUDS_SHEETS; ++kind) {
         double last = -1.0;
-        for (const float amount : {0.25F, 0.5F, 1.0F}) {
+        for (const float amount : {0.0F, 0.02F, 0.25F, 0.5F, 1.0F}) {
             double hidden = 0.0;
             constexpr int kRays = 400;
             for (int i = 0; i < kRays; ++i) {
@@ -104,21 +105,27 @@ VIPER_TEST("cloud sheets: more of a kind covers more of the sky, none at all is 
                 hidden += static_cast<double>(1.0F - seen.transmittance) / kRays;
             }
             CHECK(hidden > last);
+            CHECK(amount > 0.0F || hidden <= 0.0);
+            CHECK(amount > 0.02F || hidden < 0.05);
             last = hidden;
         }
         CHECK(last > (kind >= gpu::SHEET_CIRROSTRATUS ? 0.1 : 0.4));
     }
 }
 
-VIPER_TEST("cloud sheets: one enters and leaves a blanket without a step") {
-    for (const int kind : {gpu::SHEET_STRATUS, gpu::SHEET_ALTOSTRATUS}) {
+VIPER_TEST("cloud sheets: a thick one is thin where one enters and leaves it") {
+    for (const int kind : {gpu::SHEET_STRATUS, gpu::SHEET_STRATOCUMULUS, gpu::SHEET_ALTOCUMULUS,
+                           gpu::SHEET_ALTOSTRATUS}) {
         for (int i = 0; i < 300; ++i) {
             const auto n = static_cast<float>(i);
             const gpu::vec3 at{n * 263.0F, n * 91.0F, gpu::SHEET_BASE_M[kind]};
             const float patches = gpu::sheet_patches(kind, at, 5.0F);
-            for (const float face : {0.0F, 1.0F}) {
-                CHECK(gpu::sheet_density(kind, at, face, patches, 1.0F, 5.0F, 5.0F).x <= 0.0F);
+            // 1 m inside either face: next to nothing against the middle.
+            const float edge = 1.0F / gpu::SHEET_THICK_M[kind];
+            for (const float up : {edge, 1.0F - edge}) {
+                CHECK(gpu::sheet_density(kind, at, up, patches, 1.0F, 5.0F, 5.0F).x < 0.75F);
             }
+            CHECK(gpu::sheet_density(kind, at, 1.0F, patches, 1.0F, 5.0F, 5.0F).x <= 0.0F);
         }
     }
 }

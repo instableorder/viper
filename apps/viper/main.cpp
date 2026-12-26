@@ -127,6 +127,9 @@
 //                          samples towards the sun
 //     --clouds-coverage F  the share of the sky with cloud overhead, from 0 (clear). small:
 //                          default 0.11, at most 0.22; towers: default 0.3, at most 0.49
+//     --clouds-sheets LIST  layered clouds at their heights, NAME=AMOUNT (0..1) with commas:
+//                          stratus, stratocumulus, altocumulus, altostratus, cirrocumulus,
+//                          cirrostratus, cirrus (console: render cloud-sheet NAME AMOUNT; F5)
 //     --clouds-scale F     march resolution relative to the scene target (0.25..1; default the
 //                          quality's); in a headset by angle: as fine as that scale on a 1080p
 //                          screen
@@ -1411,7 +1414,8 @@ int main(int argc, char** argv) {
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
         "mie, hud, displays (cockpit display brightness), fov, scale, clouds on|off, "
         "cloud-quality film|reference|high|target|low, cloud-coverage (the share of the sky with "
-        "cloud), cloud-scale (0: the quality's) and cloud-steps (how often a ray looks at most, "
+        "cloud), cloud-scale (0: the quality's), cloud-sheet NAME AMOUNT and cloud-steps (how "
+        "often a ray looks at most, "
         "0: the quality's) (with --clouds), "
         "stress-min-pixels, stress-tree-far-pixels, stress-shadow-strength, "
         "stress-shadow-far-texels and "
