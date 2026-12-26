@@ -62,6 +62,7 @@ struct QualityNumbers {
     int detail;
     int sun_detail;
     float calm;
+    float sharpen;  // of the upsample (cubic_weights, shaders/clouds_upsample.h), 0: a plain blend
     std::uint32_t steps;  // the most places a ray looks at (effective_steps)
 };
 [[nodiscard]] QualityNumbers quality_numbers(Quality q) noexcept;

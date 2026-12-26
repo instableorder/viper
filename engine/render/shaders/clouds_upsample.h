@@ -63,6 +63,19 @@ VIPER_INLINE float wide_march_weight(float x, float y, float stopped, float here
     return fit / (0.1f + x * x + y * y);
 }
 
+// Weights of the four samples along an axis at -1, 0, 1 and 2 for a place `f` between the middle
+// two: a cubic (Mitchell and Netravali 1988, B = 0). `sharp`: C, 0.5 is Catmull-Rom.
+VIPER_INLINE vec4 cubic_weights(float f, float sharp) {
+    float f2 = f * f;
+    float f3 = f2 * f;
+    vec4 w;
+    w.x = sharp * (-f3 + 2.0f * f2 - f);
+    w.y = (2.0f - sharp) * f3 + (sharp - 3.0f) * f2 + 1.0f;
+    w.z = (sharp - 2.0f) * f3 + (3.0f - 2.0f * sharp) * f2 + sharp * f;
+    w.w = sharp * (f3 - f2);
+    return w;
+}
+
 #ifdef __cplusplus
 }  // namespace viper::render::gpu
 #endif

@@ -1531,6 +1531,7 @@ int main(int argc, char** argv) {
             if (args.size() == 2 && args[0] == "cloud-quality") {
                 if (const auto quality = render::clouds::parse_quality(args[1])) {
                     settings.clouds_quality = *quality;
+                    settings.clouds_tuned.reset();
                     out.push_back(std::format("cloud-quality {}", args[1]));
                     return;
                 }

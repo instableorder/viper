@@ -367,7 +367,7 @@ struct CloudsPush {
     int sun_detail;
     float calm;
     float glow_fade;  // CloudLight
-    int pad1;
+    float sharpen;    // the upsample: cubic_weights
 };
 
 // One layer of a light volume, or all (clouds_sun.comp, clouds_open.comp).

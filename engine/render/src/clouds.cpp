@@ -77,13 +77,13 @@ std::optional<Quality> parse_quality(std::string_view name) noexcept {
 
 QualityNumbers quality_numbers(Quality q) noexcept {
     switch (q) {
-        case Quality::Film: return {1.0, 0.5F, 0.0F, 6, 240.0F, 4, 4, 0.0F, 1024};
-        case Quality::Reference: return {0.9, 2.0F, 0.0F, 6, 240.0F, 3, 2, 1.0F, 256};
-        case Quality::High: return {0.75, 2.5F, 0.005F, 3, 220.0F, 3, 1, 1.0F, 160};
+        case Quality::Film: return {1.0, 0.5F, 0.0F, 6, 240.0F, 4, 4, 0.0F, 0.0F, 1024};
+        case Quality::Reference: return {1.0, 1.0F, 0.0F, 6, 240.0F, 4, 3, 0.0F, 0.5F, 256};
+        case Quality::High: return {1.0, 1.5F, 0.003F, 3, 220.0F, 4, 2, 0.0F, 0.8F, 160};
         case Quality::Target: break;
-        case Quality::Low: return {0.4, 4.0F, 0.02F, 2, 200.0F, 2, 1, 1.0F, 112};
+        case Quality::Low: return {0.65, 2.0F, 0.005F, 2, 220.0F, 4, 2, 0.0F, 0.8F, 128};
     }
-    return {0.65, 3.0F, 0.01F, 2, 200.0F, 3, 1, 1.0F, 120};
+    return {0.82, 1.5F, 0.003F, 3, 220.0F, 4, 2, 0.0F, 0.8F, 160};
 }
 
 float glow_fade(double scatter) noexcept {

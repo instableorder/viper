@@ -61,7 +61,7 @@ void PerformancePanel::draw(const render::Renderer& renderer) {
             draw_city(*ss);
         }
         if (renderer.clouds_march_extent()) {
-            draw_clouds();
+            draw_clouds(renderer);
         }
         ImGui::PopItemWidth();
     }
@@ -121,12 +121,44 @@ void PerformancePanel::draw_city(const render::StressStats& stats) {
     ImGui::EndDisabled();
 }
 
-void PerformancePanel::draw_clouds() {
+void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
+    using render::clouds::Quality;
     if (!section("Clouds")) {
         return;
     }
-    slider_on_release("cloud resolution", clouds_march_scale_, settings_.clouds_march_scale, 0.25,
-                      1.0);
+    for (const Quality q :
+         {Quality::Film, Quality::Reference, Quality::High, Quality::Target, Quality::Low}) {
+        const std::string label{render::clouds::quality_name(q)};
+        if (ImGui::RadioButton(label.c_str(), settings_.clouds_quality == q)) {
+            settings_.clouds_quality = q;
+            settings_.clouds_tuned.reset();
+            settings_.clouds_march_scale = 0.0;
+        }
+        ImGui::SameLine();
+    }
+    ImGui::NewLine();
+    const auto extent = renderer.clouds_march_extent();
+    line(std::format("{} x {} rays{}", extent->width, extent->height,
+                     settings_.clouds_tuned ? ", own numbers" : ""));
+    double shown = render::clouds::effective_scale(clouds_march_scale_, settings_.clouds_quality);
+    slider("cloud resolution", shown, 0.25, 1.0, "%.2f");
+    if (ImGui::IsItemActive()) {
+        clouds_march_scale_ = shown;
+    } else if (ImGui::IsItemDeactivatedAfterEdit()) {
+        settings_.clouds_march_scale = clouds_march_scale_;
+    } else {
+        clouds_march_scale_ = settings_.clouds_march_scale;  // the console may have changed it
+    }
+    render::clouds::QualityNumbers n =
+        settings_.clouds_tuned.value_or(render::clouds::quality_numbers(settings_.clouds_quality));
+    bool changed = ImGui::SliderFloat("sharpening", &n.sharpen, 0.0F, 1.5F, "%.2f");
+    changed |= ImGui::SliderFloat("softening (calm)", &n.calm, 0.0F, 1.0F, "%.2f");
+    changed |= ImGui::SliderFloat("step length", &n.step, 0.5F, 4.0F, "%.1f");
+    changed |= ImGui::SliderInt("looks towards the sun", &n.sun_samples, 1, 6);
+    if (changed) {
+        settings_.clouds_tuned = n;
+    }
+    slider("light soaking in", settings_.clouds_scatter, 0.0, 1.0, "%.2f");
 }
 
 void PerformancePanel::reset() {
@@ -142,6 +174,9 @@ void PerformancePanel::reset() {
     settings_.stress_shadow_trees = start_.stress_shadow_trees;
     settings_.stress_shadow_far_texels = start_.stress_shadow_far_texels;
     settings_.clouds_march_scale = start_.clouds_march_scale;
+    settings_.clouds_quality = start_.clouds_quality;
+    settings_.clouds_tuned = start_.clouds_tuned;
+    settings_.clouds_scatter = start_.clouds_scatter;
 }
 
 }  // namespace viper::app

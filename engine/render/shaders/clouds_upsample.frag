@@ -81,6 +81,25 @@ void main() {
         }
     }
     vec4 m = sum / weights;
+    if (pc.sharpen > 0.0 && best >= MARCH_NONE_FITS) {
+        // A blend of four is soft. A cubic through sixteen is not, and kept within the four nearest
+        // it neither rings nor takes anything from beyond an edge.
+        vec4 least = min(min(march[0], march[1]), min(march[2], march[3]));
+        vec4 most = max(max(march[0], march[1]), max(march[2], march[3]));
+        vec4 cubic = vec4(0.0);
+        vec4 wx = cubic_weights(f.x, pc.sharpen);
+        vec4 wy = cubic_weights(f.y, pc.sharpen);
+        for (int y = 0; y < 4; ++y) {
+            for (int x = 0; x < 4; ++x) {
+                ivec2 p = clamp(i0 + ivec2(x, y) - 1, ivec2(0), low - 1);
+                cubic += wx[x] * wy[y] * texelFetch(march_image, ivec3(p, gl_ViewIndex), 0);
+            }
+        }
+        cubic = clamp(cubic, least, most);
+        // Only where all four fit: at an edge of the scene the blend above knows better.
+        vec4 fits = vec4(distance_fit(distances.x, distance_here), distance_fit(distances.y, distance_here), distance_fit(distances.z, distance_here), distance_fit(distances.w, distance_here));
+        m = mix(m, cubic, smoothstep(0.3, 0.9, min(min(fits.x, fits.y), min(fits.z, fits.w))));
+    }
     // Premultiplied blend over the scene: radiance + scene * (1 - (1 - transmittance)).
     out_color = vec4(m.rgb, 1.0 - m.a);
 }

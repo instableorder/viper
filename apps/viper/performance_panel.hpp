@@ -20,7 +20,7 @@ private:
     void draw_picture();
     void draw_terrain(const render::TerrainStats& stats);
     void draw_city(const render::StressStats& stats);
-    void draw_clouds();
+    void draw_clouds(const render::Renderer& renderer);
     void reset();
 
     render::RenderSettings& settings_;

@@ -478,7 +478,8 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
         pipes->upsample == VK_NULL_HANDLE) {
         return;
     }
-    const clouds::QualityNumbers quality = clouds::quality_numbers(settings_.clouds_quality);
+    const clouds::QualityNumbers quality =
+        settings_.clouds_tuned.value_or(clouds::quality_numbers(settings_.clouds_quality));
     const double scale =
         clouds::effective_scale(settings_.clouds_march_scale, settings_.clouds_quality);
     const clouds::Extent2 target{t.extent.width, t.extent.height};
@@ -510,6 +511,7 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     push.detail = quality.detail;
     push.sun_detail = quality.sun_detail;
     push.calm = quality.calm;
+    push.sharpen = quality.sharpen;
     push.glow_fade = clouds::glow_fade(settings_.clouds_scatter);
 
     const std::string suffix = rc.name == "main" ? "" : std::format(" ({})", rc.name);
