@@ -173,6 +173,7 @@ std::vector<float4> weather_map(const Weather& weather) {
     std::vector<float4> map(std::size_t{kMap} * kMap);
     std::vector<float> low(map.size());
     std::vector<float> high(map.size());
+    constexpr float kEvenedOut = 1.0F / 2.7F;  // the three together again about -1..1
     parallel(kMap, [&](int j) {
         for (int i = 0; i < kMap; ++i) {
             const float x = (static_cast<float>(i) + 0.5F) * (kTile / kMap);
@@ -186,10 +187,11 @@ std::vector<float4> weather_map(const Weather& weather) {
             // and pieces that break off the masses.
             const float s = weather.stretch;
             low[at] =
-                2.5F * bumps(bx, by, {2.2F * size, 2, 0.5F}, std::sqrt(s), seed + 7000U) +
-                0.7F * bumps(bx, by, {size, 3, 0.6F}, s, seed) +
-                1.2F * weather.broken * bumps(bx, by, {0.2F * size, 5, 0.75F}, s, seed + 3000U);
-            high[at] = bumps(bx, by, {0.7F * size, 4, 0.6F}, 1.5F * s, seed + 4000U);
+                kEvenedOut *
+                (2.5F * bumps(bx, by, {2.2F * size, 2, 0.5F}, std::sqrt(s), seed + 7000U) +
+                 0.7F * bumps(bx, by, {size, 3, 0.6F}, s, seed) +
+                 1.2F * weather.broken * bumps(bx, by, {0.2F * size, 5, 0.75F}, s, seed + 3000U));
+            high[at] = bumps(bx, by, {0.6F * size, 3, 0.45F}, 1.3F * s, seed + 4000U);
             map[at].y = bumps(bx, by, {0.5F * size, 3, 0.6F}, s, seed + 5000U);
             map[at].w = bumps(bx, by, {0.3F * size, 3, 0.6F}, s, seed + 6000U);
         }
@@ -208,8 +210,8 @@ std::vector<float4> weather_map(const Weather& weather) {
         const float level = std::floor(raw / 0.33F);
         const float step = 0.33F * (level + smoothstep(0.25F, 0.75F, raw / 0.33F - level));
         const float tall = std::lerp(raw, step, shelf);
-        const float thick = 220.0F + 380.0F * std::max(bank, 0.0F) + 120.0F * map[i].w;
-        map[i] = {good, weather.depth * tall, bank, std::clamp(thick, 120.0F, 520.0F)};
+        const float thick = 260.0F + 500.0F * std::max(bank, 0.0F) + 80.0F * map[i].w;
+        map[i] = {good, weather.depth * tall, bank, std::clamp(thick, 200.0F, 600.0F)};
     }
     return map;
 }
