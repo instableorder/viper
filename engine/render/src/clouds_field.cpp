@@ -428,13 +428,18 @@ private:
         const std::size_t first_ball = balls.size();
         const float radius = 0.5F * width + kFairRim;
         // Small ones are flat, only larger ones grow tall.
-        const float depth = (210.0F + width * (0.12F + 0.1375e-3F * width)) * rnd(0.85F, 1.15F);
+        // But for some that are just rising, as tall as wide.
+        const bool rising = rnd() < 0.33F;
+        const float depth = std::max(210.0F + width * (0.12F + 0.1375e-3F * width),
+                                     rising ? std::min(0.75F * width, 750.0F) : 0.0F) *
+                            rnd(0.85F, 1.15F);
         const float drawn = rnd(1.0F, 1.35F);
         const float heading = kWind + rnd(-0.6F, 0.6F);
         const float ca = std::cos(heading);
         const float sa = std::sin(heading);
         const float skirt = style_.skirt * std::min(1.0F, width / 1200.0F);
-        const float solid = rnd() < 0.15F ? rnd(0.2F, 0.5F) : rnd(0.85F, 1.0F);
+        const float solid =
+            !rising && rnd() < 1.6F * style_.decaying ? rnd(0.15F, 0.5F) : rnd(0.85F, 1.0F);
         clouds.push_back({x, y, radius, solid, skirt, index});
         const auto add = [&](float u, float v, float z, float r) {
             const Ball lobe{x + ca * u - sa * v, y + sa * u + ca * v, z, r, index, skirt};
@@ -673,7 +678,6 @@ CloudField::CloudField(const FieldStyle& style)
         g.carpet(style.carpet);
     }
     g.fill(style.cover, false);
-    const std::size_t first_fair = g.clouds.size();
     g.fair_weather(style.fair);
     const std::size_t first_spare = g.clouds.size();
     g.fill(style.spare_cover, true);
@@ -681,7 +685,7 @@ CloudField::CloudField(const FieldStyle& style)
     owners_ = std::move(g.owners);
     bake_shape(g.balls);
     complete_owners();
-    order_places(first_fair, first_spare);
+    order_places(first_spare);
 }
 
 namespace {
@@ -858,8 +862,20 @@ float drawn_in(std::uint32_t cluster, std::uint32_t copy, float radius) noexcept
 }  // namespace
 
 // The order in which clusters appear as the coverage grows, and the share of the sky each adds.
-void CloudField::order_places(std::size_t first_fair, std::size_t first_spare) {
+void CloudField::order_places(std::size_t first_spare) {
+    constexpr float kByChance = 0.3F;
     constexpr std::uint32_t kAll = kCopies * kCopies;
+    // The sky each covers.
+    std::vector<std::vector<float>> above(clouds_.size());
+    for (std::size_t t = 0; t < owners_.size(); ++t) {
+        if (highest_[t] > kCoveredM) {
+            above[clouds_[owners_[t].cloud].cluster].push_back(highest_[t]);
+        }
+    }
+    std::size_t widest = 1;
+    for (const std::vector<float>& a : above) {
+        widest = std::max(widest, a.size());
+    }
     std::vector<double> rank;
     for (std::uint32_t copy = 0; copy < kAll; ++copy) {
         for (std::uint32_t c = 0; c < clouds_.size(); ++c) {
@@ -870,19 +886,14 @@ void CloudField::order_places(std::size_t first_fair, std::size_t first_spare) {
                 hash3(static_cast<int>(copy) % kCopies, static_cast<int>(copy) / kCopies,
                       static_cast<int>(c), 1234);
             const bool absent = copy != 0 && unit(h) < style_.absent;
-            const bool fair = c >= first_fair && c < first_spare;
             const bool spare = c >= first_spare || absent;
-            // A sky with little cloud is mostly fair-weather cloud.
-            rank.push_back((fair ? 0.8 : 1.0) * static_cast<double>(unit(h * 77U + 5U)) +
+            // A sky with little cloud has small ones, and the largest come last. Not strictly, or
+            // every copy would have the same.
+            const float wide =
+                std::sqrt(static_cast<float>(above[c].size()) / static_cast<float>(widest));
+            rank.push_back(static_cast<double>(mix(wide, unit(h * 77U + 5U), kByChance)) +
                            (spare ? 1.0 : 0.0));
             places_.push_back({c, copy, 0.0});
-        }
-    }
-    // The sky each covers.
-    std::vector<std::vector<float>> above(clouds_.size());
-    for (std::size_t t = 0; t < owners_.size(); ++t) {
-        if (highest_[t] > kCoveredM) {
-            above[clouds_[owners_[t].cloud].cluster].push_back(highest_[t]);
         }
     }
     for (Place& p : places_) {

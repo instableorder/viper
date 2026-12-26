@@ -52,7 +52,7 @@ struct FieldStyle {
 inline constexpr FieldStyle kSmallCumulus{.name = "small",
                                           .coverage = 0.255,
                                           .thickness = 2700.0F,
-                                          .cover = 0.38F,
+                                          .cover = 0.32F,
                                           .radius_min = 380.0F,
                                           .radius_max = 3100.0F,
                                           .size_power = 2.2F,
@@ -65,9 +65,10 @@ inline constexpr FieldStyle kSmallCumulus{.name = "small",
                                           .gap = 1.1F,
                                           .carpet = 14000.0F,
                                           .joined = 0.35F,
-                                          .fair = 32,
-                                          .decaying = 0.25F,
-                                          .absent = 0.15F};
+                                          .fair = 48,
+                                          .decaying = 0.45F,
+                                          .absent = 0.15F,
+                                          .seed = 79};
 // Big cumulus up to 3 km tall over wide bases.
 inline constexpr FieldStyle kTowers{.name = "towers",
                                     .coverage = 0.30,
@@ -83,8 +84,8 @@ inline constexpr FieldStyle kTowers{.name = "towers",
                                     .gap = 0.95F,
                                     .decaying = 0.15F,
                                     .absent = 0.25F};
-// The same sky with all but its smallest clouds `size` times as large, and more of them: as wide and
-// as tall, the heads on them as they are.
+// The same sky with all but its smallest clouds `size` times as large, and more of them: as wide
+// and as tall, the heads on them as they are.
 [[nodiscard]] FieldStyle sized(FieldStyle style, double size) noexcept;
 // Null for a name that is none of the two.
 [[nodiscard]] const FieldStyle* find_field_style(std::string_view name) noexcept;
@@ -151,9 +152,8 @@ private:
 
     void bake_shape(const std::vector<Ball>& balls);
     void complete_owners();
-    // The clouds from `first_fair` on appear early, those from `first_spare` on only when a larger
-    // coverage is asked for.
-    void order_places(std::size_t first_fair, std::size_t first_spare);
+    // Those from `first_spare` on appear only when a larger coverage is asked for.
+    void order_places(std::size_t first_spare);
     [[nodiscard]] std::vector<std::uint8_t> lanes(const std::vector<float>& drawn_in,
                                                   const std::vector<float>& near) const;
 
