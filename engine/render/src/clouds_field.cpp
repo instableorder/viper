@@ -419,8 +419,8 @@ private:
         const auto index = static_cast<std::uint32_t>(clouds.size());
         const std::size_t first_ball = balls.size();
         const float radius = 0.5F * width + kFairRim;
-        const float depth =
-            std::min(470.0F + 0.3F * width, 180.0F + 0.6F * width) * rnd(0.8F, 1.15F);
+        // Small ones are flat, only larger ones grow tall.
+        const float depth = (210.0F + width * (0.12F + 0.1375e-3F * width)) * rnd(0.85F, 1.15F);
         const float drawn = rnd(1.0F, 1.35F);
         const float heading = kWind + rnd(-0.6F, 0.6F);
         const float ca = std::cos(heading);
@@ -454,7 +454,7 @@ private:
             add(reach * drawn * std::cos(a), reach / drawn * std::sin(a),
                 std::max(top - r, 0.15F * r), r);
         }
-        if (width > 900.0F && rnd() < 0.4F) {
+        if (rnd() < 0.7F * smooth(900.0F, 1800.0F, width)) {
             const float foot = std::clamp(0.33F * width, 300.0F, 480.0F);
             const float high = depth * rnd(1.25F, 1.6F);
             const float from = rnd(-0.15F, 0.15F) * width;
