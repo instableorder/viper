@@ -93,6 +93,14 @@ VIPER_INLINE vec4 cubic_weights(float f, float sharp) {
     return w;
 }
 
+// Share of what clouds_smooth.frag keeps of the last frames for cloud `distance` metres away. Near
+// clouds are always this frame's: they pass by too fast to be found again.
+VIPER_CONST float KEEP_FROM_M = 4500.0f;
+VIPER_CONST float KEEP_ALL_M = 9000.0f;
+VIPER_INLINE float keep_share(float distance) {
+    return smoothstep(KEEP_FROM_M, KEEP_ALL_M, distance);
+}
+
 #ifdef __cplusplus
 }  // namespace viper::render::gpu
 #endif

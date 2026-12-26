@@ -157,6 +157,8 @@ struct RenderSettings {
     clouds::SheetAmounts clouds_sheets{};
     // In place of the quality's numbers, to try others.
     std::optional<clouds::QualityNumbers> clouds_tuned;
+    // Share of far clouds taken from the last frames, 0 (none) to 0.98: against shimmer.
+    double clouds_keep = 0.9;
     // How deep sunlight soaks into the clouds, 0..1: dark and blue in the shade .. light
     // throughout.
     double clouds_scatter = 0.22;

@@ -373,6 +373,13 @@ struct CloudsPush {
     float sharpen;    // the upsample: cubic_weights
 };
 
+// The last frame of a view, for each eye (clouds_smooth.frag).
+struct CloudsHistory {
+    VIPER_ARRAY(mat4, to_last, VIPER_MAX_VIEWS);  // camera-relative ECEF -> the last camera's axes
+    VIPER_ARRAY(vec4, fov, VIPER_MAX_VIEWS);      // the last camera's, as in ViewData
+    vec4 keep;  // x how much of far clouds is kept from it, 0..1; the rest unused
+};
+
 // One layer of a light volume, or all (clouds_sun.comp, clouds_open.comp).
 struct CloudLightPush {
     vec4 layer;  // as in CloudsPush

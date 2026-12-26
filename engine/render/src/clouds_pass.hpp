@@ -82,10 +82,15 @@ private:
         VkExtent2D march_extent{};
         std::uint32_t views = 0;
         VkImageView depth_view = VK_NULL_HANDLE;
-        Image march;     // RGBA16F: radiance rgb (exposed), transmittance
-        Image distance;  // RG32F: where each ray stopped, and how far away its cloud is
-        Image smooth;    // the march image, smoothed
-        VkDescriptorSet set = VK_NULL_HANDLE;
+        Image march;  // RGBA16F: radiance rgb (exposed), transmittance
+        // Of this frame and the last, by turns (`turn`: this one's).
+        std::array<Image, 2> distance;  // RG32F: where each ray stopped, how far away its cloud is
+        std::array<Image, 2> smooth;    // the march image, collected and smoothed
+        std::size_t turn = 0;
+        std::array<Buffer, kFramesInFlight> history{};  // gpu::CloudsHistory
+        std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> sets{};
+        std::vector<SceneView> last_cameras;  // of the last frame, empty before the first
+        std::uint64_t last_frame = 0;
     };
 
     [[nodiscard]] bool create_field();
@@ -94,6 +99,9 @@ private:
     // failure.
     [[nodiscard]] ViewImages* images_for(std::string_view name, ViewTarget& target,
                                          VkExtent2D march_extent);
+    // Where this view looked from last, for clouds_smooth.frag, and from where it looks now for the
+    // next time.
+    void write_history(ViewImages& v, std::span<const SceneView> cameras, std::uint32_t slot);
     void release(ViewImages& v);
     [[nodiscard]] std::array<float, 4> layer() const;
     void add_map_pass(PrepareContext& ctx);
@@ -104,6 +112,7 @@ private:
     Atmosphere& atmosphere_;
     bool ok_ = false;
     VkExtent2D last_march_extent_{};
+    std::uint64_t frame_ = 0;
     RenderSettings settings_;
     clouds::CloudField field_;
     double coverage_ = 0.0;  // the map's

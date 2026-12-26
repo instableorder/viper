@@ -160,6 +160,7 @@ void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
     if (changed) {
         settings_.clouds_tuned = n;
     }
+    slider("far clouds: kept from last frames", settings_.clouds_keep, 0.0, 0.98, "%.2f");
     slider("light soaking in", settings_.clouds_scatter, 0.0, 1.0, "%.2f");
     slider("cumulus: share of the sky", settings_.clouds_coverage, 0.0,
            renderer.greatest_cloud_coverage(), "%.2f");
@@ -188,6 +189,7 @@ void PerformancePanel::reset() {
     settings_.clouds_quality = start_.clouds_quality;
     settings_.clouds_tuned = start_.clouds_tuned;
     settings_.clouds_scatter = start_.clouds_scatter;
+    settings_.clouds_keep = start_.clouds_keep;
     settings_.clouds_coverage = start_.clouds_coverage;
     settings_.clouds_sheets = start_.clouds_sheets;
 }

@@ -127,6 +127,7 @@
 //                          samples towards the sun
 //     --clouds-coverage F  the share of the sky with cloud overhead, from 0 (clear). small:
 //                          default 0.11, at most 0.22; towers: default 0.3, at most 0.49
+//     --clouds-keep F      share of far clouds kept from the last frames, 0..0.98, against shimmer
 //     --clouds-sheets LIST  layered clouds at their heights, NAME=AMOUNT (0..1) with commas:
 //                          stratus, stratocumulus, altocumulus, altostratus, cirrocumulus,
 //                          cirrostratus, cirrus (console: render cloud-sheet NAME AMOUNT; F5)
@@ -359,6 +360,7 @@ struct Options {
     const render::clouds::FieldStyle* clouds_field = &render::clouds::kSmallCumulus;
     render::clouds::Quality clouds_quality = render::clouds::Quality::Target;
     render::clouds::SheetAmounts clouds_sheets{};
+    double clouds_keep = render::RenderSettings{}.clouds_keep;
 };
 
 // "a,b,c,..." into exactly N numbers.
@@ -545,6 +547,9 @@ std::optional<Options> parse_args(int argc, char** argv) {
             double coverage = 0.0;
             ok = parse_number(value(), coverage) && coverage >= 0.0 && coverage <= 1.0;
             o.clouds_coverage = coverage;
+        } else if (a == "--clouds-keep") {
+            ok = parse_number(value(), o.clouds_keep) && o.clouds_keep >= 0.0 &&
+                 o.clouds_keep <= 0.98;
         } else if (a == "--clouds-sheets") {
             ok = render::clouds::parse_sheets(value(), o.clouds_sheets);
         } else if (a == "--clouds-field") {
@@ -1391,6 +1396,7 @@ int main(int argc, char** argv) {
     settings.clouds_coverage = o.clouds_coverage.value_or(o.clouds_field->coverage);
     settings.clouds_quality = o.clouds_quality;
     settings.clouds_sheets = o.clouds_sheets;
+    settings.clouds_keep = o.clouds_keep;
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;
     if (cockpit_eye) {
@@ -1432,7 +1438,7 @@ int main(int argc, char** argv) {
                 double lo, hi;
             };
             const double most_cloud = renderer->greatest_cloud_coverage();
-            const std::array<Knob, 16> knobs{
+            const std::array<Knob, 17> knobs{
                 {{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                  {"ev", &settings.exposure_compensation, -6.0, 6.0},
                  {"relief", &settings.relief, 0.0, 1.0},
@@ -1443,6 +1449,7 @@ int main(int argc, char** argv) {
                  {"scale", &settings.render_scale, 0.25, 2.0},
                  {"cloud-coverage", &settings.clouds_coverage, 0.0, most_cloud},
                  {"cloud-scatter", &settings.clouds_scatter, 0.0, 1.0},
+                 {"cloud-keep", &settings.clouds_keep, 0.0, 0.98},
                  {"terrain-lod-pixels", &settings.terrain_lod_pixels, 1.0, 16.0},
                  {"stress-min-pixels", &settings.stress_min_pixels, 0.0, 50.0},
                  {"stress-tree-far-pixels", &settings.stress_tree_far_pixels, 0.0, 200.0},
@@ -1577,7 +1584,7 @@ int main(int argc, char** argv) {
             }
             out.emplace_back(
                 "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels|"
-                "cloud-coverage|cloud-scatter|cloud-scale|cloud-steps|"
+                "cloud-coverage|cloud-scatter|cloud-keep|cloud-scale|cloud-steps|"
                 "stress-min-pixels|stress-tree-far-pixels|stress-shadow-strength|"
                 "stress-shadow-far-texels|"
                 "terrain-mesh-pixels VALUE, "
