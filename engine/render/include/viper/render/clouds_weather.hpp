@@ -50,7 +50,7 @@ inline constexpr Weather kBanks{.name = "banks",
                                 .growth = 0.05F,
                                 .stretch = 3.5F,
                                 .wind = 2.0F,
-                                .banks = 0.22F};
+                                .banks = 0.35F};
 
 // "broken", "broken,cover=0.5,seed=3" or "cover=0.2": a weather by its name, or the first one, with
 // some of its numbers changed. Nothing if it is not of that form.

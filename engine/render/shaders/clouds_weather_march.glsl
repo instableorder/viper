@@ -85,7 +85,7 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
     float around = weather_body(at, 8.0 * WEATHER_VOXEL_M).inside;
     float crest = smoothstep(-45.0, 45.0, clamp(p.inside, 0.0, 40.0) - around - 20.0);
     open.x *= mix(0.65, 1.1, crest);
-    return sunlight * ((cloud_scattered(light.phase, tau) + glow) * mix(0.82, 1.06, crest)) +
+    return sunlight * ((cloud_scattered(light.phase, tau) + glow) * mix(0.70, 0.90, crest)) +
            (light.from_sky * open.x + light.from_ground * (0.5 * open.y * (0.18 + 0.82 * far.g))) * WEATHER_ALL_ROUND;
 }
 
