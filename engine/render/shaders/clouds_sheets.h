@@ -253,7 +253,7 @@ VIPER_INLINE vec3 sheet_lit(int kind, float above, float depth, float crest, She
     // once.
     float share_down = above / max(depth, 1e-3f);
     float many = (1.0f - exp(-0.7f * depth / slant)) *
-                 (mix(0.5f, 1.0f, share_down) + 0.11f * max(depth - above, 0.0f)) *
+                 (mix(0.3f, 0.8f, share_down) + 0.11f * max(depth - above, 0.0f)) *
                  sheet_diffuse(depth);
     vec3 spread = light.sun * (slant * many * mix(0.55f, 1.0f, crest) * 0.3183099f);
     // The shares of sky and ground are those of the cumulus (cloud_lit).
