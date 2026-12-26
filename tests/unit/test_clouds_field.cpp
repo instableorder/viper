@@ -77,6 +77,29 @@ VIPER_TEST("cloud field: the shape repeats without a seam, is wide below and ope
     CHECK(highest < 128);
 }
 
+VIPER_TEST("cloud field: fair-weather clouds stand alone in the gaps and leave the others be") {
+    FieldStyle with = kSmallCumulus;
+    with.spare_cover = 0.0F;
+    FieldStyle without = with;
+    without.fair = 0;
+    const std::vector<std::uint8_t> before = CloudField{without}.shape();
+    const std::vector<std::uint8_t> after = CloudField{with}.shape();
+    CHECK(before.size() == after.size());
+    int changed = 0;
+    std::vector<std::uint8_t> gained(kShape * kShape, 0);
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        // In a cloud and up to 100 m beside it nothing is different.
+        changed += before[i] > 78 && before[i] != after[i] ? 1 : 0;
+        if (before[i] <= 78 && after[i] > 128) {
+            gained[i % (kShape * kShape)] = 1;
+        }
+    }
+    CHECK(changed == 0);
+    const auto more = static_cast<double>(std::count(gained.begin(), gained.end(), 1)) /
+                      static_cast<double>(gained.size());
+    CHECK(more > 0.03 && more < 0.10);
+}
+
 VIPER_TEST("cloud field: a larger coverage only adds clouds") {
     CHECK(field().greatest_coverage() > 0.2 && field().greatest_coverage() < 0.26);
     CloudField::Map last = field().map(0.0);

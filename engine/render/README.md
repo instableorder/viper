@@ -127,19 +127,23 @@ second, the same every time (`clouds_field.hpp`); `--clouds-field` chooses betwe
 
 | | `small` | `towers` |
 | --- | --- | --- |
-| Layer thickness | 1,100 m | 3,200 m |
-| Share of the sky with cloud: usual, most | 0.11, 0.22 | 0.30, 0.49 |
+| Layer thickness | 2,700 m | 3,200 m |
+| Share of the sky with cloud: usual, most | 0.26, 0.56 | 0.30, 0.49 |
 
 | Texture | Size | Repeats every | What |
 | --- | --- | --- | --- |
-| shape | 512 x 512 x 33 (towers 85), R8 | 20 km | distance to the surface of heaps of balls, up to 110 m wider near the base, 256 m either way |
+| shape | 512 x 512 x 73 (towers 85), R8 | 20 km | distance to the surface of heaps of balls, up to 110 m wider near the base, 256 m either way |
 | map | 1024 x 1024, RG8 | 82 km | which clouds of each copy are left out, shrunk or dissolving |
 | lanes | 512 x 512 x 64, R8 | 82 km | how far it is to the next cloud, up to 10 km, for each eighth of the compass and above each of eight heights |
 | detail | 128^3 and five smaller copies, RG8 | 1,489, 328 and 45 m | round billows and curled wisps that move the surface |
 | sun depth | 512 x 512 x 32, R16F | 82 km | optical depth towards the sun |
 | openness | 256 x 256 x 16, RG8 | 82 km | how open a place is to the sky and to the sunlit ground |
 
-About 51 MB in all (towers 64). Coverage is the share of the sky with cloud overhead; more of it adds
+In `small`, single fair-weather clouds about 0.5 to 2 km wide stand in the gaps between the large groups
+(`FieldStyle::fair`, `Generator::fair_weather`): many small ones and few large, the small ones close to larger
+clouds. They touch no other cloud, so each copy of the shape shows others of them.
+
+About 61 MB in all (towers 64). Coverage is the share of the sky with cloud overhead; more of it adds
 clouds one by one until there is no room, which the console and the command line say. A new coverage
 means a new map and new lanes, made on the CPU in 20 to 100 ms: a short hitch.
 

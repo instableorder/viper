@@ -42,6 +42,7 @@ struct FieldStyle {
     float gap = 1.0F;             // least distance between two over the sum of their radii
     float carpet = 0.0F;          // length of one wide closed area in each copy (m), 0: none
     float joined = 0.0F;          // share of large clouds that others grow into
+    int fair = 0;                 // single fair-weather clouds in the gaps of each copy, at most
     float decaying = 0.2F;        // share of small clouds that dissolve
     float absent = 0.35F;         // share left out of each copy but the first
     std::uint32_t seed = 1;
@@ -49,7 +50,7 @@ struct FieldStyle {
 
 // Separate fair-weather heaps with blue gaps.
 inline constexpr FieldStyle kSmallCumulus{.name = "small",
-                                          .coverage = 0.25,
+                                          .coverage = 0.255,
                                           .thickness = 2700.0F,
                                           .cover = 0.38F,
                                           .radius_min = 380.0F,
@@ -64,6 +65,7 @@ inline constexpr FieldStyle kSmallCumulus{.name = "small",
                                           .gap = 1.1F,
                                           .carpet = 14000.0F,
                                           .joined = 0.35F,
+                                          .fair = 32,
                                           .decaying = 0.25F,
                                           .absent = 0.15F};
 // Big cumulus up to 3 km tall over wide bases.
@@ -146,7 +148,9 @@ private:
 
     void bake_shape(const std::vector<Ball>& balls);
     void complete_owners();
-    void order_places(std::size_t first_spare);
+    // The clouds from `first_fair` on appear early, those from `first_spare` on only when a larger
+    // coverage is asked for.
+    void order_places(std::size_t first_fair, std::size_t first_spare);
     [[nodiscard]] std::vector<std::uint8_t> lanes(const std::vector<float>& drawn_in,
                                                   const std::vector<float>& near) const;
 

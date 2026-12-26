@@ -470,6 +470,26 @@ VIPER_TEST("clouds: the march starts where the ray enters the layer and stays in
     CHECK(marched > 500);
 }
 
+VIPER_TEST("clouds: the air over the anchor is clear") {
+    const sim::geo::Geodetic at{sim::degrees(36.12), sim::degrees(-115.18), sim::metres(0.0)};
+    const sim::Vec3 up = -sim::geo::ned_frame(at.latitude, at.longitude).down;
+    const FieldEye eye = field_eye(sim::geo::to_ecef(at), up, 0.0, kPlanet);
+    int cloudy = 0;
+    for (int i = 0; i < 9000; ++i) {
+        const double azimuth = 137.5 * i;
+        const float away = 600.0F * std::sqrt(static_cast<float>(i) / 9000.0F);
+        const gpu::vec3 way = direction(azimuth, 0.0);
+        const gpu::vec3 place{eye.place[0] + away * way.x, eye.place[1] + away * way.y,
+                              kBase - 50.0F + 100.0F * static_cast<float>(i % 28)};
+        cloudy += gpu::cloud_point(place, gpu::cloud_map(place), kBase, 12.0F, 0.0F,
+                                   gpu::CLOUD_DETAIL_FINE)
+                              .density > 0.0F
+                      ? 1
+                      : 0;
+    }
+    CHECK(cloudy == 0);
+}
+
 // --- Shape and density ----------------------------------------------------------------------
 
 VIPER_TEST(

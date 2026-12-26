@@ -264,8 +264,35 @@ public:
         taken_ += 0.5F * kCircle * length * width / 2.0F;
     }
 
+    // Up to `count` single fair-weather clouds in the gaps, the widest first. The small ones crowd
+    // around larger ones and leave the rest of the sky clear.
+    void fair_weather(int count) {
+        std::vector<float> widths;
+        for (int i = 0; i < count; ++i) {
+            // The number of clouds falls as their width to the power of -1.7.
+            const float narrow = std::pow(kFairNarrowest, -0.7F);
+            const float wide = std::pow(kFairWidest, -0.7F);
+            widths.push_back(std::pow(mix(narrow, wide, rnd()), -1.0F / 0.7F));
+        }
+        std::sort(widths.rbegin(), widths.rend());
+        for (const float width : widths) {
+            for (int attempt = 0; attempt < 200; ++attempt) {
+                const float x = rnd() * kTileM;
+                const float y = rnd() * kTileM;
+                if (rnd() < fair_place(x, y, width) && fair_cloud(x, y, width)) {
+                    break;
+                }
+            }
+        }
+    }
+
 private:
     static constexpr float kCircle = kPi * 0.8F;
+    // How wide fair-weather clouds are (m), and how much wider their balls: the underside frays the
+    // rim away.
+    static constexpr float kFairNarrowest = 550.0F;
+    static constexpr float kFairWidest = 2000.0F;
+    static constexpr float kFairRim = 180.0F;
 
     // The standard distributions differ between libraries, and the clouds would with them.
     float rnd() { return std::min(static_cast<float>(rng_()) / 4294967296.0F, 0x1.fffffep-1F); }
@@ -365,6 +392,85 @@ private:
             }
             claim(first_ball, false);
         }
+    }
+
+    // How good a place is for a fair-weather cloud, 0..1.
+    float fair_place(float x, float y, float width) const {
+        const float small = smooth(1100.0F, 700.0F, width);
+        float beside = kTileM;  // m from the side of the nearest larger cloud
+        for (const Cloud& c : clouds) {
+            if (2.0F * c.r < 1.3F * width) {
+                continue;
+            }
+            float dx = std::abs(c.x - x);
+            float dy = std::abs(c.y - y);
+            dx = std::min(dx, kTileM - dx);
+            dy = std::min(dy, kTileM - dy);
+            beside = std::min(beside, std::hypot(dx, dy) - c.r - 0.5F * width);
+        }
+        const float crowded = mix(0.1F, 1.0F, smooth(3000.0F, 1200.0F, beside));
+        const float apart = smooth(300.0F, 1800.0F, beside);
+        return mix(apart, crowded, small);
+    }
+
+    // One of them, alone: a low heap, a little longer along the wind, and over some one modest
+    // tower. If it would touch another cloud, false.
+    bool fair_cloud(float x, float y, float width) {
+        const auto index = static_cast<std::uint32_t>(clouds.size());
+        const std::size_t first_ball = balls.size();
+        const float radius = 0.5F * width + kFairRim;
+        const float depth =
+            std::min(470.0F + 0.3F * width, 180.0F + 0.6F * width) * rnd(0.8F, 1.15F);
+        const float drawn = rnd(1.0F, 1.35F);
+        const float heading = kWind + rnd(-0.6F, 0.6F);
+        const float ca = std::cos(heading);
+        const float sa = std::sin(heading);
+        const float skirt = style_.skirt * std::min(1.0F, width / 1200.0F);
+        const float solid = rnd() < 0.15F ? rnd(0.2F, 0.5F) : rnd(0.85F, 1.0F);
+        clouds.push_back({x, y, radius, solid, skirt, index});
+        const auto add = [&](float u, float v, float z, float r) {
+            const Ball lobe{x + ca * u - sa * v, y + sa * u + ca * v, z, r, index, skirt};
+            balls.push_back(lobe);
+            // Buds on its upper half.
+            constexpr int kBuds = 4;
+            const float phase = rnd();
+            for (int i = 0; i < kBuds; ++i) {
+                const float a = 2.0F * kPi * (static_cast<float>(i) / kBuds + phase);
+                const float up = rnd(0.1F, 0.8F);
+                const float out = 0.85F * r * std::sqrt(1.0F - up * up);
+                balls.push_back({lobe.x + out * std::cos(a), lobe.y + out * std::sin(a),
+                                 z + 0.85F * r * up, r * rnd(0.35F, 0.6F), index, skirt});
+            }
+        };
+        const int lobes = 5 + static_cast<int>(width / 130.0F);
+        const float phase = rnd();
+        for (int i = 0; i < lobes; ++i) {
+            const float rho = std::sqrt((static_cast<float>(i) + 0.3F) / static_cast<float>(lobes));
+            const float a = 2.0F * kPi * (0.618034F * static_cast<float>(i) + phase);
+            const float r =
+                std::min(0.5F * depth, 0.5F * radius) * mix(1.0F, 0.65F, rho) * rnd(0.8F, 1.1F);
+            const float reach = std::max(radius - r, 0.0F) * rho;
+            const float top = depth * (1.0F - 0.5F * rho * rho) * rnd(0.75F, 1.0F);
+            add(reach * drawn * std::cos(a), reach / drawn * std::sin(a),
+                std::max(top - r, 0.15F * r), r);
+        }
+        if (width > 900.0F && rnd() < 0.4F) {
+            const float foot = std::clamp(0.33F * width, 300.0F, 480.0F);
+            const float high = depth * rnd(1.25F, 1.6F);
+            const float from = rnd(-0.15F, 0.15F) * width;
+            const float lean = rnd(0.05F, 0.2F);
+            for (float z = 0.3F * depth; z < high - 0.5F * foot;) {
+                const float r = foot * mix(1.0F, 0.7F, z / high) * rnd(0.9F, 1.1F);
+                add(from + lean * z, rnd(-0.25F, 0.25F) * r, z, r);
+                z += 0.6F * r;
+            }
+        }
+        if (!claim(first_ball, true)) {
+            clouds.pop_back();
+            balls.resize(first_ball);
+            return false;
+        }
+        return true;
     }
 
     // Calls f(texel, copy the texel is in, how far the ball reaches over it) for every map texel
@@ -559,13 +665,15 @@ CloudField::CloudField(const FieldStyle& style)
         g.carpet(style.carpet);
     }
     g.fill(style.cover, false);
+    const std::size_t first_fair = g.clouds.size();
+    g.fair_weather(style.fair);
     const std::size_t first_spare = g.clouds.size();
     g.fill(style.spare_cover, true);
     clouds_ = std::move(g.clouds);
     owners_ = std::move(g.owners);
     bake_shape(g.balls);
     complete_owners();
-    order_places(first_spare);
+    order_places(first_fair, first_spare);
 }
 
 namespace {
@@ -742,7 +850,7 @@ float drawn_in(std::uint32_t cluster, std::uint32_t copy, float radius) noexcept
 }  // namespace
 
 // The order in which clusters appear as the coverage grows, and the share of the sky each adds.
-void CloudField::order_places(std::size_t first_spare) {
+void CloudField::order_places(std::size_t first_fair, std::size_t first_spare) {
     constexpr std::uint32_t kAll = kCopies * kCopies;
     std::vector<double> rank;
     for (std::uint32_t copy = 0; copy < kAll; ++copy) {
@@ -754,8 +862,11 @@ void CloudField::order_places(std::size_t first_spare) {
                 hash3(static_cast<int>(copy) % kCopies, static_cast<int>(copy) / kCopies,
                       static_cast<int>(c), 1234);
             const bool absent = copy != 0 && unit(h) < style_.absent;
+            const bool fair = c >= first_fair && c < first_spare;
             const bool spare = c >= first_spare || absent;
-            rank.push_back(static_cast<double>(unit(h * 77U + 5U)) + (spare ? 1.0 : 0.0));
+            // A sky with little cloud is mostly fair-weather cloud.
+            rank.push_back((fair ? 0.8 : 1.0) * static_cast<double>(unit(h * 77U + 5U)) +
+                           (spare ? 1.0 : 0.0));
             places_.push_back({c, copy, 0.0});
         }
     }
