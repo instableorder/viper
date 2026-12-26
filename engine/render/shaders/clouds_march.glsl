@@ -233,21 +233,7 @@ void main() {
 #else
     {
 #endif
-        vec2 skirt_piece = shell_first_piece(planet, v.eye_up.w, climb, base - SKIRT_BELOW_M,
-                                             base - SKIRT_BELOW_M + SKIRT_THICK_M);
-        float skirt_end = min(min(skirt_piece.y, surface), MAX_RANGE_M);
-        // From below it lies in front of the clouds, from above behind their heads.
-        bool skirt_first = v.eye_up.w < base - SKIRT_BELOW_M + SKIRT_THICK_M;
-        for (int turn = 0; turn < 2; ++turn) {
-            if ((turn == 0) == skirt_first && skirt_end > skirt_piece.x && front.a > 0.02) {
-                CloudMarch skirt = march_skirt(ray, light, quality, base, skirt_piece.x, skirt_end);
-                if (skirt.transmittance < 1.0) {
-                    lay(skirt.light, skirt.transmittance, skirt.distance, skirt.farthest, MAX_RANGE_M);
-                }
-            }
-            if (turn == 1 || end <= piece.x) {
-                continue;
-            }
+        if (end > piece.x) {
             CloudMarch cloud =
                 march_clouds(ray, light, quality, base, pc.layer.y, piece.x, end, pc.samples);
             if (cloud.transmittance < 1.0) {

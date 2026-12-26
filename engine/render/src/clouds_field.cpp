@@ -848,8 +848,8 @@ CloudField::Map CloudField::map(double coverage) const {
         }
     });
 
-    // How near a growing cloud is, 1 under it to 0 about 1 km beside it, for the thin layer around
-    // the bases.
+    // How near a growing cloud is, 1 well inside, a half at its edge, 0 about 1 km beside it, for
+    // the thin layer around the bases.
     std::vector<float> near(n * n);
     for (std::size_t i = 0; i < near.size(); ++i) {
         const std::size_t t = i / n % kOwners * kOwners + i % n % kOwners;
@@ -879,18 +879,19 @@ CloudField::Map CloudField::map(double coverage) const {
             sum.cut = raw[at].present ? raw[at].cut : sum.cut;
             out[at * 4] = quantise(sum.cut);
             out[at * 4 + 1] = quantise(sum.solid);
-            out[at * 4 + 2] = quantise(2.0F * near[at]);
+            out[at * 4 + 2] = quantise(near[at]);
             metres[at] = 2.0F * kSpanM * sum.cut;
         }
     });
-    return {std::move(out), lanes(metres)};
+    return {std::move(out), lanes(metres, near)};
 }
 
 // A lane is taken for free by the cells its rays may be in. With steps to the side and to the
 // corner of a cell, from any cell's middle to middles in its eighth, no ray is farther from one of
 // them than half a cell, and it may start half a cell from the first: a middle counts as cloudy
 // with cloud less than a cell away along both axes.
-std::vector<std::uint8_t> CloudField::lanes(const std::vector<float>& drawn_in) const {
+std::vector<std::uint8_t> CloudField::lanes(const std::vector<float>& drawn_in,
+                                            const std::vector<float>& near) const {
     constexpr std::size_t kSlice = kLaneSide * kLaneSide;
     constexpr std::size_t kTexels = static_cast<std::size_t>(kOwners) * kOwners;
     // The cells whose middle is that near to a map texel, before and after its own.
@@ -905,7 +906,12 @@ std::vector<std::uint8_t> CloudField::lanes(const std::vector<float>& drawn_in) 
                     highest[static_cast<std::size_t>(j % kOwners) * kOwners +
                             static_cast<std::size_t>(i % kOwners)] -
                     drawn_in[static_cast<std::size_t>(j) * kMap + static_cast<std::size_t>(i)];
-                if (d <= -VIPER_CLOUDS_CLEAR_M) {
+                // The foot of the clouds is not in the shape; it stays under the second height.
+                const bool foot =
+                    layer == 0 &&
+                    2.0F * near[static_cast<std::size_t>(j) * kMap + static_cast<std::size_t>(i)] >
+                        gpu::FOOT_BEGINS;
+                if (d <= -VIPER_CLOUDS_CLEAR_M && !foot) {
                     continue;
                 }
                 for (const int y : {(j - kNear), (j + kNear)}) {

@@ -42,7 +42,7 @@ inline float smoothstep(float edge0, float edge1, float x) {
 float cloud_shape(vec3 at);
 // The map (clouds_field.hpp): x how far the surface is drawn in, y growing (1) or dissolving (0).
 vec2 cloud_map(vec3 at);
-// How near a growing cloud is: 1 under it .. 0 about 1 km beside it.
+// How near a growing cloud is: 1 well inside, 0.5 at its edge, 0 about 1 km beside it.
 float cloud_near(vec3 at);
 // How far it is to the next cloud: one slice of clouds_field.hpp's Map::lanes, 0..1.
 float cloud_lane_read(vec3 at, float slice);
@@ -219,8 +219,66 @@ VIPER_INLINE float cloud_rim(float side, float above) {
 
 // At `at`, where the map says `map`. `footprint`: how many metres the sample stands for, across the
 // ray or along it. `soft`: the edge is at least this wide (m). `base`: height of the layer's base.
-VIPER_INLINE CloudPoint cloud_point(vec3 at, vec2 map, float base, float footprint, float soft,
-                                    int detail) {
+// --- The foot -------------------------------------------------------------------------------
+// What the clouds stand in: it leans on their sides, sinks away from them, and ends about 1 km out
+// as a thin ragged layer at the height of their bases.
+VIPER_CONST float FOOT_HIGH_M = 480.0f;  // at the side of a cloud, above the base
+VIPER_CONST float FOOT_FLAT_M = 45.0f;   // far from it
+VIPER_CONST float FOOT_DENSITY = 0.12f;
+VIPER_CONST float FOOT_BEGINS = 0.08f;                  // of its nearness to a cloud, 0..1
+VIPER_CONST float FOOT_M = VIPER_CLOUDS_MAP_M / 30.0f;  // its rags repeat
+
+struct CloudFoot {
+    float density;
+    float inside;  // as CloudPoint
+    float clear;
+};
+
+VIPER_INLINE CloudFoot cloud_foot(vec3 at, float above, float footprint) {
+    CloudFoot foot = {0.0f, -1000.0f, 1000.0f};
+    if (above > 1.4f * FOOT_HIGH_M + 1000.0f || above < -CLOUD_BELOW_M) {
+        return foot;
+    }
+    float near = cloud_near(at);
+    float beside = clamp(2.0f * near, 0.0f, 1.0f);
+    if (beside <= FOOT_BEGINS) {
+        return foot;
+    }
+    // Up the side of the cloud, flat far from it, and under the cloud only what softens its base.
+    float slope = beside * beside * beside * (1.0f - 0.85f * smoothstep(0.55f, 0.85f, near));
+    float top = mix(FOOT_FLAT_M, FOOT_HIGH_M, slope);
+    // Its top is up to this steep.
+    float over = 0.45f * (above - 1.3f * top - 20.0f);
+    if (over > 0.0f) {
+        foot.clear = over;
+        foot.inside = -over;
+        return foot;
+    }
+    float per_m = 1.0f / FOOT_M;
+    vec3 q = {(0.8f * at.x + 0.6f * at.y) * per_m, (0.8f * at.y - 0.6f * at.x) * per_m,
+              at.z * per_m};
+    vec2 broad = cloud_detail(q, max(cloud_lod(footprint, FOOT_M), 0.5f));
+    q = q * 4.0f;
+    q.z += 0.37f;
+    vec2 fine = cloud_detail(q, cloud_lod(footprint, 0.25f * FOOT_M));
+    float ragged = 1.3f * (broad.x - CLOUD_DETAIL_MEAN.x) + 1.0f * (broad.y - CLOUD_DETAIL_MEAN.y) +
+                   0.5f * (fine.x - CLOUD_DETAIL_MEAN.x) + 0.6f * (fine.y - CLOUD_DETAIL_MEAN.y);
+    float thick = smoothstep(FOOT_BEGINS, 1.0f, beside + ragged - 0.12f) *
+                  smoothstep(FOOT_BEGINS, 0.25f, beside);
+    top *= clamp(0.35f + 0.65f * thick + 0.6f * ragged, 0.1f, 1.3f);
+    foot.clear = 0.0f;
+    foot.inside = min(0.6f * (top - above), above + 20.0f);
+    float edge = max(0.35f * top, max(footprint, 12.0f));
+    foot.density = FOOT_DENSITY * thick * smoothstep(0.0f, edge, foot.inside);
+    if (foot.density <= 0.0f) {
+        foot.inside = min(foot.inside, -1.0f);
+    }
+    return foot;
+}
+
+// The cloud itself, without its foot.
+VIPER_INLINE CloudPoint cloud_body(vec3 at, vec2 map, float base, float footprint, float soft,
+                                   int detail) {
     float above = at.z - base;
     float side = cloud_shape(at);
     float begins = cloud_edge_begins(soft);
@@ -355,6 +413,19 @@ VIPER_INLINE CloudPoint cloud_point(vec3 at, vec2 map, float base, float footpri
         cloud.crease =
             clamp(mix(0.75f, crest, smoothstep(0.3f, 0.8f, solid)) + 0.35f * lobes, 0.0f, 1.0f);
     }
+    return cloud;
+}
+
+VIPER_INLINE CloudPoint cloud_point(vec3 at, vec2 map, float base, float footprint, float soft,
+                                    int detail) {
+    CloudPoint cloud = cloud_body(at, map, base, footprint, soft, detail);
+    CloudFoot foot = cloud_foot(at, at.z - base, footprint);
+    cloud.clear = min(cloud.clear, foot.clear);
+    if (foot.density > cloud.density) {
+        cloud.crease = 0.55f;
+    }
+    cloud.density = max(cloud.density, foot.density);
+    cloud.inside = max(cloud.inside, foot.inside);
     return cloud;
 }
 

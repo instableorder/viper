@@ -137,7 +137,7 @@ VIPER_INLINE float cloud_pace(float t, float end, float left, float samples) {
 // The light along a ray is looked at again after this share of the picture; it changes slowly.
 VIPER_CONST float CLOUD_SHOWN = 0.07f;
 // Cloud of less density than this hardly shades itself.
-VIPER_CONST float CLOUD_THIN = 0.08f;
+VIPER_CONST float CLOUD_THIN = 0.13f;
 VIPER_CONST float CLOUD_HIDDEN = 0.03f;
 
 // How much longer steps may be in and near cloud with soft edges: one that dissolves, and the haze
@@ -241,6 +241,8 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
                                // Behind what already hides most of it less is seen.
                                mix(2.0f, 1.0f, smoothstep(0.1f, 0.5f, seen.transmittance)),
                            0.5f * pace);
+        // Thin cloud hides little and changes slowly.
+        stride *= mix(2.2f, 1.0f, smoothstep(0.003f, 0.014f, here_sigma));
         float next_t = min(t + stride, end);
         vec3 at = cloud_ray_at(ray, next_t);
         vec2 map = cloud_map(at);
@@ -301,77 +303,6 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
             t += max(max(c.clear, -c.inside),
                      cloud_least(t, ease * finest, cloud_soft(footprint, t), footprint, pace));
         }
-    }
-    if (opacity > 0.0f) {
-        seen.distance = seen.distance / opacity;
-    }
-    return seen;
-}
-
-// --- The skirt ------------------------------------------------------------------------------
-// The thin ragged layer that the clouds stand in, at the height of their bases: air that is moist
-// enough around them, and nothing far from them.
-VIPER_CONST float SKIRT_BELOW_M = 30.0f;  // below the base
-VIPER_CONST float SKIRT_THICK_M = 210.0f;
-VIPER_CONST float SKIRT_EXTINCTION = 0.0085f;
-VIPER_CONST int SKIRT_LOOKS = 6;
-
-// Density 0..1, `up` (0..1) of the way through it. `footprint` (m): what the look stands for.
-VIPER_INLINE float skirt_density(vec3 at, float up, float near, float footprint) {
-    float times = VIPER_CLOUDS_MAP_M / 2700.0f;
-    times = 5.0f * floor(times / 5.0f + 0.5f);
-    float per_m = times / VIPER_CLOUDS_MAP_M;
-    vec3 q = {(0.8f * at.x + 0.6f * at.y) * per_m, (0.8f * at.y - 0.6f * at.x) * 1.4f * per_m,
-              at.z * per_m};
-    vec2 broad = cloud_detail(q, max(cloud_lod(footprint, 0.5f / per_m), 1.0f));
-    q = q * 4.0f;
-    q.z += 0.37f;
-    vec2 fine = cloud_detail(q, max(cloud_lod(footprint, 0.125f / per_m), 0.5f));
-    float ragged = 1.5f * (broad.x - CLOUD_DETAIL_MEAN.x) + 0.9f * (broad.y - CLOUD_DETAIL_MEAN.y) +
-                   0.6f * (fine.x - CLOUD_DETAIL_MEAN.x) + 0.5f * (fine.y - CLOUD_DETAIL_MEAN.y);
-    float thick = smoothstep(0.35f, 1.15f, near + ragged);
-    // The thinner, the flatter.
-    return thick * smoothstep(0.0f, 0.3f, up + 0.3f * ragged) *
-           (1.0f - smoothstep(0.35f * thick, 0.35f + 0.65f * thick, up));
-}
-
-// From `start` to `end` metres along the ray, both in its shell.
-VIPER_INLINE CloudMarch march_skirt(CloudRay ray, CloudLight light, CloudQuality q, float base,
-                                    float start, float end) {
-    vec3 dark = {0.0f, 0.0f, 0.0f};
-    CloudMarch seen = {dark, 1.0f, 0.0f, 0.0f};
-    q.sun_samples = 0;
-    float way = end - start;
-    float power = 1.0f + min(way / (12.0f * SKIRT_THICK_M), 1.5f);
-    float opacity = 0.0f;
-    float gone = 0.0f;
-    for (int i = 0; i < SKIRT_LOOKS; ++i) {
-        float next = way * pow((float(i) + 1.0f) / float(SKIRT_LOOKS), power);
-        float part = next - gone;
-        float t = start + 0.5f * (gone + next);
-        gone = next;
-        // Looks further apart than the clouds are wide would be a matter of luck.
-        float share = 1.0f - smoothstep(600.0f, 1900.0f, part);
-        vec3 at = cloud_ray_at(ray, t);
-        float near = cloud_near(at);
-        if (share <= 0.0f || near <= 0.0f) {
-            continue;
-        }
-        float up = clamp((at.z - base + SKIRT_BELOW_M) / SKIRT_THICK_M, 0.0f, 1.0f);
-        float footprint = max(ray.spread * t, 0.2f * part);
-        float density = share * skirt_density(at, up, near, footprint);
-        if (density <= 0.0f) {
-            continue;
-        }
-        vec2 map = {0.0f, 0.0f};
-        vec3 lit =
-            cloud_lit(at, map, base, footprint, footprint, 0.5f, cloud_sunlight(t), light, q);
-        float weight = seen.transmittance * (1.0f - exp(-SKIRT_EXTINCTION * density * part));
-        seen.light = seen.light + lit * weight;
-        seen.distance += weight * t;
-        opacity += weight;
-        seen.transmittance -= weight;
-        seen.farthest = t;
     }
     if (opacity > 0.0f) {
         seen.distance = seen.distance / opacity;
