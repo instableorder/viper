@@ -20,10 +20,11 @@ namespace viper::render::clouds {
 struct Weather {
     std::string_view name;
     float cover = 0.3F;     // share of the sky with low cloud, 0..1
-    float size = 9000.0F;   // how wide the largest masses are, about (m)
+    float size = 12000.0F;  // how wide the largest masses are, about (m)
     float depth = 1400.0F;  // how tall the tallest are (m)
     float broken = 0.5F;    // 0: closed masses with even rims .. 1: torn into many pieces
     float growth = 0.3F;    // 0: calm level tops .. 1: heads that push up out of them
+    float stretch = 1.8F;   // how much longer than wide the masses are, along the wind
     float wind = 0.0F;      // how much faster it blows each km higher up (m/s): draws clouds out
     float banks = 0.0F;     // share of the sky with flat banks of cloud above the low ones, 0..1
     std::uint32_t seed = 1;
@@ -37,7 +38,8 @@ inline constexpr Weather kBroken{.name = "broken",
                                  .size = 7000.0F,
                                  .depth = 1000.0F,
                                  .broken = 0.6F,
-                                 .growth = 0.15F,
+                                 .growth = 0.1F,
+                                 .stretch = 3.0F,
                                  .wind = 4.0F};
 // Closed fields of low heads that end at open sky, and long flat banks above them.
 inline constexpr Weather kBanks{.name = "banks",
@@ -46,6 +48,7 @@ inline constexpr Weather kBanks{.name = "banks",
                                 .depth = 520.0F,
                                 .broken = 0.25F,
                                 .growth = 0.05F,
+                                .stretch = 3.5F,
                                 .wind = 2.0F,
                                 .banks = 0.22F};
 

@@ -399,8 +399,8 @@ struct WeatherPush {
     float mixing;  // how strongly small eddies mix sheared air
     float held;    // share of the water it would have condensed that a painted cloud holds
     float bulge;   // how far the sides of the painted clouds bulge out and in, in the map's measure
-    int pad0;
-    int pad1;
+    float around_m;     // clouds_weather_field.comp: how far off it looks for how the surface bends
+    float least_lumps;  // and what is left of the lumps on broad faces
     int pad2;
 };
 

@@ -1,7 +1,8 @@
+#include "dev_dial.hpp"
+
 #include <viper/render/clouds_weather.hpp>
 #include <viper/sim/console.hpp>
 
-#include "dev_dial.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -47,18 +48,19 @@ std::uint32_t mixed(std::uint32_t x) {
     return x ^ (x >> 16U);
 }
 
-// Smooth noise about -1..1 with one bump to a cell, that repeats after `cells` cells.
-float noise(float x, float y, int cells, std::uint32_t seed) {
+// Smooth noise about -1..1 with one bump to a cell, that repeats after `across` and `up` cells.
+float noise(float x, float y, int across, int up, std::uint32_t seed) {
     const float fx = std::floor(x);
     const float fy = std::floor(y);
     const float u = x - fx;
     const float v = y - fy;
     const auto corner = [&](int dx, int dy) {
-        const auto wrapped = [cells](float f, int d) {
+        const auto wrapped = [](float f, int d, int cells) {
             const int i = (static_cast<int>(f) + d) % cells;
             return static_cast<std::uint32_t>(i < 0 ? i + cells : i);
         };
-        const std::uint32_t h = mixed(wrapped(fx, dx) + mixed(wrapped(fy, dy) + mixed(seed)));
+        const std::uint32_t h =
+            mixed(wrapped(fx, dx, across) + mixed(wrapped(fy, dy, up) + mixed(seed)));
         const float turn =
             static_cast<float>(h >> 8U) * (2.0F * std::numbers::pi_v<float> / 0x1p24F);
         return std::cos(turn) * (u - static_cast<float>(dx)) +
@@ -75,19 +77,25 @@ struct Layers {
     float keep;   // and this much of its height
 };
 
-// Bumps upon bumps at a place in metres, about -1..1 whatever their number.
-float bumps(float x, float y, const Layers& l, std::uint32_t seed) {
-    int cells = std::max(static_cast<int>(std::lround(kTile / l.width)), 1);
+// Bumps upon bumps at a place in metres, about -1..1 whatever their number, `stretch` times as long
+// as wide along x.
+float bumps(float x, float y, const Layers& l, float stretch, std::uint32_t seed) {
+    const auto fitting = [](float width) {
+        return std::max(static_cast<int>(std::lround(kTile / width)), 1);
+    };
+    int across = fitting(l.width * stretch);
+    int up = fitting(l.width);
     float sum = 0.0F;
     float all = 0.0F;
     float high = 1.0F;
     for (int i = 0; i < l.count; ++i) {
-        const float per_m = static_cast<float>(cells) / kTile;
         sum +=
-            high * noise(x * per_m, y * per_m, cells, seed + static_cast<std::uint32_t>(i) * 101U);
+            high * noise(x * static_cast<float>(across) / kTile, y * static_cast<float>(up) / kTile,
+                         across, up, seed + static_cast<std::uint32_t>(i) * 101U);
         all += high * high;
         high *= l.keep;
-        cells *= 2;
+        across *= 2;
+        up *= 2;
     }
     return sum / std::sqrt(all);
 }
@@ -142,6 +150,8 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
             ok = set(w.broken, 0.0, 1.0);
         } else if (key == "growth") {
             ok = set(w.growth, 0.0, 1.0);
+        } else if (key == "stretch") {
+            ok = set(w.stretch, 1.0, 6.0);
         } else if (key == "wind") {
             ok = set(w.wind, 0.0, 15.0);
         } else if (key == "banks") {
@@ -168,15 +178,20 @@ std::vector<float4> weather_map(const Weather& weather) {
             const float x = (static_cast<float>(i) + 0.5F) * (kTile / kMap);
             const float y = (static_cast<float>(j) + 0.5F) * (kTile / kMap);
             const auto at = static_cast<std::size_t>(j * kMap + i);
-            // Bent, or the masses would be as round as the noise.
+            // Bent, or the masses would be as even as the noise.
             const Layers bend{0.8F * size, 3, 0.55F};
-            const float bx = x + 0.22F * size * bumps(x, y, bend, seed + 1000U);
-            const float by = y + 0.22F * size * bumps(x, y, bend, seed + 2000U);
-            low[at] = bumps(bx, by, {size, 3, 0.6F}, seed) +
-                      weather.broken * bumps(bx, by, {0.3F * size, 4, 0.7F}, seed + 3000U);
-            high[at] = bumps(bx, by, {0.7F * size, 4, 0.6F}, seed + 4000U);
-            map[at].y = bumps(x, y, {0.5F * size, 3, 0.6F}, seed + 5000U);
-            map[at].w = bumps(x, y, {0.3F * size, 3, 0.6F}, seed + 6000U);
+            const float bx = x + 0.22F * size * bumps(x, y, bend, 1.0F, seed + 1000U);
+            const float by = y + 0.22F * size * bumps(x, y, bend, 1.0F, seed + 2000U);
+            // Regions where the air is good for clouds and others where it is not, masses in them,
+            // and pieces that break off the masses.
+            const float s = weather.stretch;
+            low[at] =
+                2.5F * bumps(bx, by, {2.2F * size, 2, 0.5F}, std::sqrt(s), seed + 7000U) +
+                0.7F * bumps(bx, by, {size, 3, 0.6F}, s, seed) +
+                1.2F * weather.broken * bumps(bx, by, {0.2F * size, 5, 0.75F}, s, seed + 3000U);
+            high[at] = bumps(bx, by, {0.7F * size, 4, 0.6F}, 1.5F * s, seed + 4000U);
+            map[at].y = bumps(bx, by, {0.5F * size, 3, 0.6F}, s, seed + 5000U);
+            map[at].w = bumps(bx, by, {0.3F * size, 3, 0.6F}, s, seed + 6000U);
         }
     });
     const float rim = above(low, weather.cover);
@@ -187,7 +202,9 @@ std::vector<float4> weather_map(const Weather& weather) {
         // Taller in the middle of a mass than near its rim, and not the same everywhere.
         // In shelves here and there, as heads stop at the same height.
         const float shelf = dial("shelf", 0.5F);
-        const float raw = std::clamp(dial("t0", 0.30F) + dial("t1", 1.5F) * good + dial("t2", 0.55F) * map[i].y, dial("tl", 0.15F), dial("th", 1.25F));
+        const float raw =
+            std::clamp(dial("t0", 0.30F) + dial("t1", 1.5F) * good + dial("t2", 0.55F) * map[i].y,
+                       dial("tl", 0.15F), dial("th", 1.25F));
         const float level = std::floor(raw / 0.33F);
         const float step = 0.33F * (level + smoothstep(0.25F, 0.75F, raw / 0.33F - level));
         const float tall = std::lerp(raw, step, shelf);
@@ -228,8 +245,11 @@ std::vector<float4> resting_air(const Weather& weather, float cell_m, int layers
         const float z = (static_cast<float>(i) + 0.5F) * cell_m;
         float4 a = air_at(z);
         const float up = (z - VIPER_WEATHER_GROUND_M) / (lid - VIPER_WEATHER_GROUND_M);
-        float humid = std::lerp(dial("rh", std::lerp(0.98F, 0.90F, weather.growth)), dial("rt", std::lerp(0.95F, 0.82F, weather.growth)), std::clamp(up, 0.0F, 1.0F));
-        humid = std::lerp(humid, dial("ra", 0.75F), smoothstep(lid - 0.5F * kLidM, lid + 0.5F * kLidM, z));
+        float humid = std::lerp(dial("rh", std::lerp(0.98F, 0.90F, weather.growth)),
+                                dial("rt", std::lerp(0.95F, 0.82F, weather.growth)),
+                                std::clamp(up, 0.0F, 1.0F));
+        humid = std::lerp(humid, dial("ra", 0.75F),
+                          smoothstep(lid - 0.5F * kLidM, lid + 0.5F * kLidM, z));
         const float holds = std::min(humid * most_vapour(a.x, a.z, a.w), mixed);
         a.y = std::lerp(
             mixed, holds,

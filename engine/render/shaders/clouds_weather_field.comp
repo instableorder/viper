@@ -52,6 +52,22 @@ float lumps(vec3 at, float width, int seed) {
     return caps(at * (float(cells) / VIPER_WEATHER_TILE_M), ivec3(cells), seed) - 0.62;
 }
 
+// How much the cloud's surface bends outwards around here: 0 on a broad face, 1 at a rim and on a small
+// head. Of what is some way off all around, half lies in the cloud where it is flat, less where it
+// bends outwards. Lumps belong there; all over the faces they would leave no calm place.
+float bent_outwards(vec3 at) {
+    vec3 n = vec3(textureSize(distances, 0));
+    float in_cloud = 0.0;
+    for (int k = 0; k < 14; ++k) {
+        vec3 way = k < 8 ? (vec3(k & 1, k >> 1 & 1, k >> 2) * 2.0 - 1.0) * 0.57735
+                         : vec3(k / 2 == 4, k / 2 == 5, k / 2 == 6) * (float(k & 1) * 2.0 - 1.0);
+        vec3 there = at + pc.around_m * way;
+        vec3 place = vec3(there.xy, there.z + VIPER_WEATHER_GROUND_M) / pc.cell_m / n;
+        in_cloud += smoothstep(-60.0, 60.0, textureLod(distances, place, 0.0).x) / 14.0;
+    }
+    return mix(pc.least_lumps, 1.0, 1.0 - smoothstep(0.26, 0.44, in_cloud));
+}
+
 void main() {
     ivec3 voxel = ivec3(gl_GlobalInvocationID);
     vec3 at = weather_at((vec3(voxel) + 0.5) / vec3(imageSize(field)));
@@ -65,7 +81,7 @@ void main() {
     vec2 d = smooth_distance(at + 0.7 * off);
     float inside = d.x;
     float firm = d.y;
-    float up = smoothstep(40.0, 400.0, at.z);
+    float up = smoothstep(40.0, 400.0, at.z) * bent_outwards(at);
     vec3 moved = at + 0.8 * off;
     // The small ones sit on the large ones: more on their crests, less in the creases between.
     float large = lumps(moved, 260.0, 41);

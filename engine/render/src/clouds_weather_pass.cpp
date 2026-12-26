@@ -552,6 +552,8 @@ bool CloudsWeather::store(WeatherKit& kit, const Image& distances) {
         gpu::WeatherPush push{};
         push.cell_m = VIPER_WEATHER_TILE_M / static_cast<float>(VIPER_WEATHER_CELLS);
         push.knobs = dial("knobs", 1.0F);
+        push.around_m = dial("around", 350.0F);
+        push.least_lumps = dial("least", 0.12F);
         g.submit_now([&](VkCommandBuffer cmd) {
             for (Image* i : {&field, &noise, &clear, &open, &sun, &ways[0], &ways[1]}) {
                 transition(cmd, *i, kGeneral, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
