@@ -347,7 +347,7 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 #define VIPER_CLOUDS_SWING_M 200.0f  // the most the detail moves the surface, and 10 m
 // Farther out there are only the tips of a few threads of dissolving cloud: rays may step over
 // them.
-#define VIPER_CLOUDS_CLEAR_M 140.0f
+#define VIPER_CLOUDS_CLEAR_M 185.0f
 #define VIPER_CLOUDS_SUN_SIZE 512
 #define VIPER_CLOUDS_SUN_LAYERS 32
 #define VIPER_CLOUDS_OPEN_SIZE 256

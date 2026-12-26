@@ -109,7 +109,7 @@ VIPER_TEST("cloud sheets: more of a kind covers more of the sky, none at all is 
             CHECK(amount > 0.02F || hidden < 0.05);
             last = hidden;
         }
-        CHECK(last > (kind >= gpu::SHEET_CIRROSTRATUS ? 0.1 : 0.4));
+        CHECK(last > (gpu::sheet_is_flat(kind) ? 0.1 : 0.4));
     }
 }
 
