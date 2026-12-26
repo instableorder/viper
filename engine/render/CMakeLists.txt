@@ -4,6 +4,7 @@ add_library(viper_render STATIC
   src/atmosphere.cpp
   src/clouds.cpp
   src/clouds_field.cpp
+  src/clouds_lab.cpp
   src/clouds_pass.cpp
   src/cockpit.cpp
   src/cockpit_pass.cpp
@@ -54,9 +55,14 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   clouds_far_and_sheets_behind.frag
   clouds_far_behind.frag
   clouds_far_keep.frag
+  clouds_lab_field.comp
+  clouds_lab_light.comp
+  clouds_lab_sun.comp
   clouds_march.frag
+  clouds_march.frag+CLOUD_LAB
   clouds_march.vert
   clouds_march_after_sheets.frag
+  clouds_march_after_sheets.frag+CLOUD_LAB
   clouds_near.frag
   clouds_near_after_sheets.frag
   clouds_open.comp

@@ -92,6 +92,15 @@ inline constexpr FieldStyle kTowers{.name = "towers",
                                     .gap = 0.95F,
                                     .decaying = 0.15F,
                                     .absent = 0.25F};
+// EXPERIMENT: the clouds of Cloud Lab (src/clouds_lab.hpp). Of this only the name and the heights
+// count; the field it makes is not looked at.
+inline constexpr FieldStyle kLab{.name = "lab",
+                                 .coverage = 0.30,
+                                 .thickness = 2400.0F,
+                                 .cover = 0.1F,
+                                 .spare_cover = 0.1F,
+                                 .radius_min = 400.0F,
+                                 .radius_max = 900.0F};
 // The same sky with all but its smallest clouds `size` times as large, and more of them: as wide
 // and as tall, the heads on them as they are.
 [[nodiscard]] FieldStyle sized(FieldStyle style, double size) noexcept;

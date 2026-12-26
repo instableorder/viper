@@ -95,6 +95,10 @@ vec3 cloud_sunlight(float t) {
     return sun_share * open_sunlight(t);
 }
 
+#ifdef CLOUD_LAB
+#include "clouds_lab_march.glsl"
+#endif
+
 // Radiance rgb and transmittance of what is in front, over which each cloud farther on is laid.
 vec4 front = vec4(0.0, 0.0, 0.0, 1.0);
 float farthest = 0.0;
@@ -363,7 +367,11 @@ void main() {
     light.from_sky =
         shaded_sky(from_sky, open_sunlight(piece.x), frame.cloud_light_under[LAYER_CUMULUS].xy);
 #endif
+#ifdef CLOUD_LAB
+    CloudMarch cloud = lab_march(ray, light, piece.x, end);
+#else
     CloudMarch cloud = march_clouds(ray, light, quality, base, pc.layer.y, piece.x, end, pc.samples);
+#endif
 #ifdef AFTER_SHEETS
     // Read again, not kept: what a ray holds on to while it marches costs time at every step.
     front = texelFetch(before_image, here, 0);

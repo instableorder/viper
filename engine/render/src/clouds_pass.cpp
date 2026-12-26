@@ -116,6 +116,11 @@ void set_viewport(VkCommandBuffer cmd, VkExtent2D extent) {
 
 }  // namespace
 
+bool upload_cloud_image(Gpu& g, Image& image, const ImageDesc& desc, std::uint32_t texel_bytes,
+                        std::span<const std::uint8_t> bytes, std::string_view name) {
+    return upload(g, image, desc, texel_bytes, bytes, name);
+}
+
 // Set 1. 0 shape, 1 map, 2 detail; 3 and 4 the light volumes as the shaders that fill them write
 // them; read by the march (4, 5) they are plain textures. 6 depth, 7 the image and 8 the distances
 // of the step before, 9 the far view, 10 the lanes, 11 where the far view looks, 13 its distances.
@@ -170,9 +175,14 @@ CloudsPass::CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds:
           light_set_layout_ != VK_NULL_HANDLE && light_layout_ != VK_NULL_HANDLE &&
           field_sampler_ != VK_NULL_HANDLE && detail_sampler_ != VK_NULL_HANDLE &&
           nearest_ != VK_NULL_HANDLE && create_field() && create_light();
+    if (ok_ && style.name == "lab") {
+        lab_ = std::make_unique<CloudsLab>(ctx_, field_sampler_, detail_sampler_, sun_depth_);
+        ok_ = lab_->ok();
+    }
 }
 
 CloudsPass::~CloudsPass() {
+    lab_.reset();
     Gpu& g = ctx_.gpu();
     pipes_.destroy_all(g);
     for (auto& v : views_) {
@@ -289,7 +299,7 @@ bool CloudsPass::create_pipelines(const TargetFormat& format) {
     d.depth_write = false;
     d.view_mask = format.view_mask();
     d.color_formats = {kMarchFormat, kDistanceFormat};
-    d.fragment = "clouds_march.frag";
+    d.fragment = lab_ ? "clouds_march.frag+CLOUD_LAB" : "clouds_march.frag";
     p.march = create_graphics_pipeline(ctx_.gpu(), d);
     d.fragment = "clouds_near.frag";
     p.near = create_graphics_pipeline(ctx_.gpu(), d);
@@ -305,7 +315,8 @@ bool CloudsPass::create_pipelines(const TargetFormat& format) {
     d.view_mask = format.view_mask();
     d.fragment = "clouds_sheets_before.frag";
     p.before = create_graphics_pipeline(ctx_.gpu(), d);
-    d.fragment = "clouds_march_after_sheets.frag";
+    d.fragment =
+        lab_ ? "clouds_march_after_sheets.frag+CLOUD_LAB" : "clouds_march_after_sheets.frag";
     p.march_after = create_graphics_pipeline(ctx_.gpu(), d);
     d.fragment = "clouds_sheets_behind.frag";
     p.behind = create_graphics_pipeline(ctx_.gpu(), d);
@@ -465,6 +476,17 @@ void CloudsPass::scene_uses(std::vector<ImageUse>& images, std::vector<BufferAcc
 void CloudsPass::prepare(PrepareContext& ctx) {
     ++frame_;
     if (!ok_ || !settings_.clouds_on) {
+        return;
+    }
+    if (lab_) {
+        if (!lit_ || apart(sun_, lit_by_) > kSunJump) {
+            lab_->add_light_pass(ctx, sun_depth_, layer());
+            add_shade_pass(ctx);
+            lit_ = true;
+            lit_by_ = sun_;
+        } else if (settings_.clouds_sheets != shaded_by_) {
+            add_shade_pass(ctx);
+        }
         return;
     }
     if (settings_.clouds_coverage != coverage_) {
@@ -632,16 +654,19 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
             const auto write_march = [&](VkDescriptorSet set, const Image& before,
                                          const Image& far) {
                 DescriptorWriter()
-                    .image(0, kTexture, shape_.view, kRead, field_sampler_)
+                    .image(0, kTexture, lab_ ? lab_->field.view : shape_.view, kRead,
+                           field_sampler_)
                     .image(1, kTexture, map_.view, kRead, field_sampler_)
-                    .image(2, kTexture, detail_.view, kRead, detail_sampler_)
-                    .image(4, kTexture, openness_.view, kRead, field_sampler_)
+                    .image(2, kTexture, lab_ ? lab_->cells.view : detail_.view, kRead,
+                           detail_sampler_)
+                    .image(4, kTexture, lab_ ? lab_->lighting.view : openness_.view, kRead,
+                           field_sampler_)
                     .image(5, kTexture, sun_depth_.view, kRead, field_sampler_)
                     .image(6, kTexture, depth_view, kRead, nearest_)
                     .image(7, kTexture, before.view, kRead, nearest_)
                     .image(8, kTexture, far.view, kRead, nearest_)
                     .image(9, kTexture, far_image.view, kRead, nearest_)
-                    .image(10, kTexture, lanes_.view, kRead, nearest_)
+                    .image(10, kTexture, lab_ ? lab_->clear.view : lanes_.view, kRead, nearest_)
                     .buffer(11, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, found->far_block[slot])
                     .image(13, kTexture, far_distance.view, kRead, nearest_)
                     .write(ctx_.device(), set);
@@ -780,7 +805,8 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     }
     // Half as wide again as an eye's image: that much more is seen across its corners, and the
     // room.
-    const bool with_far = settings_.clouds_far_view && quality.near_steps > 0 && rc.name == "main";
+    const bool with_far =
+        !lab_ && settings_.clouds_far_view && quality.near_steps > 0 && rc.name == "main";
     const std::uint32_t far_size = with_far ? size.width * 3 / 4 * 2 : 0;
     ViewImages* v = images_for(rc.name, t, {size.width, size.height}, far_size);
     if (v == nullptr) {
@@ -857,15 +883,19 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     const auto march = [&](std::string_view step, VkPipeline pipe, std::vector<Image*> before,
                            Image* image, Image* far, VkDescriptorSet with,
                            const gpu::CloudsPush& numbers, std::uint32_t mask) {
-        std::vector<ImageUse> uses{{depth, Use::SampledGraphics},
-                                   {&shape_, Use::SampledGraphics},
-                                   {&map_, Use::SampledGraphics},
-                                   {&lanes_, Use::SampledGraphics},
-                                   {&detail_, Use::SampledGraphics},
-                                   {&sun_depth_, Use::SampledGraphics},
-                                   {&openness_, Use::SampledGraphics},
-                                   {image, Use::ColorWrite},
-                                   {far, Use::ColorWrite}};
+        std::vector<ImageUse> uses;
+        if (lab_) {
+            uses.push_back({&lab_->lighting, Use::SampledGraphics});
+        }
+        uses.insert(uses.end(), {{depth, Use::SampledGraphics},
+                                 {&shape_, Use::SampledGraphics},
+                                 {&map_, Use::SampledGraphics},
+                                 {&lanes_, Use::SampledGraphics},
+                                 {&detail_, Use::SampledGraphics},
+                                 {&sun_depth_, Use::SampledGraphics},
+                                 {&openness_, Use::SampledGraphics},
+                                 {image, Use::ColorWrite},
+                                 {far, Use::ColorWrite}});
         for (Image* b : before) {
             uses.push_back({b, Use::SampledGraphics});
         }

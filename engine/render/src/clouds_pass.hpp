@@ -25,6 +25,7 @@
 #pragma once
 
 #include "atmosphere.hpp"
+#include "clouds_lab.hpp"
 #include "context.hpp"
 #include "feature.hpp"
 
@@ -167,6 +168,7 @@ private:
     Image sun_depth_;
     Image openness_;
     Image shade_;
+    std::unique_ptr<CloudsLab> lab_;  // EXPERIMENT: in place of the field, if asked for
     clouds::SheetAmounts shaded_by_{};  // the sheets in it
     // The light volumes: the sun they were last lit by, and the next layer to renew, first the
     // sun's from the top down, then the openness.

@@ -175,6 +175,9 @@ float skirt_share(float above) noexcept {
 }  // namespace
 
 FieldStyle sized(FieldStyle style, double size) noexcept {
+    if (style.name == kLab.name) {
+        return style;
+    }
     const auto s = static_cast<float>(size);
     style.radius_max = std::max(style.radius_max * s, 1.2F * style.radius_min);
     style.thickness *= s;
@@ -183,7 +186,7 @@ FieldStyle sized(FieldStyle style, double size) noexcept {
 }
 
 const FieldStyle* find_field_style(std::string_view name) noexcept {
-    for (const FieldStyle* s : {&kSmallCumulus, &kTowers}) {
+    for (const FieldStyle* s : {&kSmallCumulus, &kTowers, &kLab}) {
         if (name == s->name) {
             return s;
         }
