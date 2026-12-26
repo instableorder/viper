@@ -68,12 +68,17 @@ public:
 private:
     struct Pipes {
         VkPipeline march = VK_NULL_HANDLE;
-        VkPipeline march_sheets = VK_NULL_HANDLE;  // with the layered clouds
+        // With layered clouds: those in front of the cumulus, it, and those behind.
+        VkPipeline before = VK_NULL_HANDLE;
+        VkPipeline march_after = VK_NULL_HANDLE;
+        VkPipeline behind = VK_NULL_HANDLE;
         VkPipeline smooth = VK_NULL_HANDLE;
         VkPipeline upsample = VK_NULL_HANDLE;
         void destroy(Gpu& gpu) {
             gpu.destroy_later(march);
-            gpu.destroy_later(march_sheets);
+            gpu.destroy_later(before);
+            gpu.destroy_later(march_after);
+            gpu.destroy_later(behind);
             gpu.destroy_later(smooth);
             gpu.destroy_later(upsample);
         }
@@ -89,9 +94,14 @@ private:
         // Of this frame and the last, by turns (`turn`: this one's).
         std::array<Image, 2> distance;  // RG32F: where each ray stopped, how far away its cloud is
         std::array<Image, 2> smooth;    // the march image, collected and smoothed
+        Image between;                  // as distance, from the cumulus to the sheets behind it
         std::size_t turn = 0;
         std::array<Buffer, kFramesInFlight> history{};  // gpu::CloudsHistory
         std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> sets{};
+        // For the march (march_set_layout_), and for the sheets behind the cumulus, which read what
+        // the cumulus wrote.
+        std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> march_sets{};
+        std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> behind_sets{};
         std::vector<SceneView> last_cameras;  // of the last frame, empty before the first
         std::uint64_t last_frame = 0;
     };
@@ -137,6 +147,8 @@ private:
     VkSampler field_sampler_ = VK_NULL_HANDLE;  // repeats across the ground, not in height
     VkSampler detail_sampler_ = VK_NULL_HANDLE;
     VkSampler nearest_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout march_set_layout_ = VK_NULL_HANDLE;
+    VkPipelineLayout march_layout_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout light_set_layout_ = VK_NULL_HANDLE;

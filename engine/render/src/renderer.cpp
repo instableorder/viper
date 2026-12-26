@@ -831,7 +831,6 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         const Mat3d sky = sky_frame(shared_ref, scene.sun_dir);
         u.sky_frame = to_float4x4(sky);
         u.cloud_east = to_float4(clouds::field_frame().east, cloud_shade ? 1.0F : 0.0F);
-        u.cloud_north = to_float4(clouds::field_frame().north, 0.0F);
         const float3 cloud_sun = clouds::field_sun(sim::normalized(scene.sun_dir), sky.r[2]);
         for (std::size_t i = 0; i < clouds::kSheets; ++i) {
             const auto amount = static_cast<float>(scene.settings.clouds_sheets[i]);
@@ -840,6 +839,14 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         }
         u.cloud_sun = {cloud_sun.x, cloud_sun.y, cloud_sun.z,
                        m.clouds ? m.clouds->style().base : 0.0F};
+        u.cloud_north = to_float4(clouds::field_frame().north, 0.0F);
+        constexpr std::size_t kLayers = clouds::kSheets + 1;
+        for (std::size_t i = 0; i <= kLayers; ++i) {
+            const float2 left = clouds::light_under(scene.settings.clouds_sheets,
+                                                    i < kLayers ? clouds::layer_base(i) : 0.0,
+                                                    static_cast<double>(cloud_sun.z));
+            u.cloud_light_under[i] = {left.x, left.y, 0.0F, 0.0F};
+        }
         // This slot's set is not in use.
         if (cloud_shade && !v.shade_bound[frame_index_]) {
             m.clouds->write_frame_set(v.sets[frame_index_]);

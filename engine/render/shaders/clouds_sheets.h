@@ -276,6 +276,17 @@ VIPER_INLINE float sheet_diffuse(float depth) {
     return 1.0f / (1.0f + 0.11f * depth);
 }
 
+// What is left under one more sheet, on the whole, not at a place: x sunlight straight on, y
+// scattered about, both over that on a level surface above all sheets.
+VIPER_INLINE vec2 sheet_shade(vec2 left, int kind, float amount, float sun_height) {
+    float cover = smoothstep(0.1f, 0.9f, amount);
+    float depth = 0.6f * SHEET_DEPTH[kind];
+    float straight = mix(1.0f, exp(-0.35f * depth / max(sun_height, 0.1f)), cover);
+    float all = mix(1.0f, sheet_diffuse(depth), cover);
+    vec2 under = {left.x * straight, left.x * max(all - straight, 0.0f) + left.y * all};
+    return under;
+}
+
 // Light scattered towards the eye at a point with `above` of the sheet's `depth` over it. `crest`:
 // 1 on its bulges .. 0 in its hollows, which light leaves last.
 VIPER_INLINE vec3 sheet_lit(int kind, float above, float depth, float crest, SheetLight light) {

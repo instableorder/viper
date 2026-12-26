@@ -61,6 +61,10 @@ struct FrameUniforms {
     vec4 cloud_north;
     vec4 cloud_sun;  // xyz unit vector to the sun in the field, w the cumulus' base (m)
     VIPER_ARRAY(vec4, cloud_sheets, 2);  // how much there is of each, 0..1 (clouds_sheets.h)
+    // What the sheets above leave of the light (clouds::light_under), by layer from the lowest up,
+    // the cumulus one of them (clouds_sheets.h): x sunlight straight on, y scattered about. The last
+    // for the ground.
+    VIPER_ARRAY(vec4, cloud_light_under, VIPER_CLOUDS_SHEETS + 2);
 };
 
 // Set 0 binding 5 (std430): written by exposure.comp at the end of a frame.

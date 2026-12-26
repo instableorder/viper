@@ -1,4 +1,5 @@
 #include <viper/render/clouds.hpp>
+#include <viper/render/clouds_field.hpp>
 #include <viper/sim/console.hpp>
 #include <viper/sim/geo.hpp>
 
@@ -129,6 +130,25 @@ LowClouds low_clouds(double cover) noexcept {
 double cover_of(const LowClouds& low) noexcept {
     return low.stratocumulus > 0.0 ? kCumulusCover + low.stratocumulus * (1.0 - kCumulusCover)
                                    : std::min(low.coverage / kMostCumulus, 1.0) * kCumulusCover;
+}
+
+double layer_base(std::size_t layer) noexcept {
+    constexpr auto kCumulus = static_cast<std::size_t>(gpu::LAYER_CUMULUS);
+    if (layer == kCumulus) {
+        return static_cast<double>(kSmallCumulus.base);
+    }
+    return sheet_base(static_cast<Sheet>(layer < kCumulus ? layer : layer - 1));
+}
+
+float2 light_under(const SheetAmounts& amounts, double height, double sun_height) noexcept {
+    gpu::vec2 left{1.0F, 0.0F};
+    for (std::size_t i = 0; i < kSheets; ++i) {
+        if (amounts[i] > 0.0 && sheet_base(static_cast<Sheet>(i)) > height) {
+            left = gpu::sheet_shade(left, static_cast<int>(i), static_cast<float>(amounts[i]),
+                                    static_cast<float>(sun_height));
+        }
+    }
+    return {left.x, left.y};
 }
 
 double sheet_base(Sheet s) noexcept {
