@@ -5,7 +5,8 @@
 // any eye's frustum sees its bounding sphere (the CPU reference is stress_cull.cpp: keep the two
 // the same). A kept unique instance appends one indexed draw to the
 // commands, firstInstance naming it; a kept instance of an instanced mesh
-// raises that draw's instance count and joins its visible list.
+// raises that draw's instance count and joins its visible list; one that is small
+// on screen does so for the mesh's simpler far mesh instead.
 #include "shared.h"
 
 layout(local_size_x = 64) in;
@@ -92,7 +93,16 @@ void main() {
         commands[VIPER_STRESS_INSTANCED_SLOTS + k] =
             DrawCommand(uint(m.index_count), 1u, uint(m.first_index), m.vertex_offset, i);
     } else {
-        uint k = atomicAdd(commands[m.slot].instance_count, 1u);
-        visible[m.list_base + k] = i;
+        int slot = m.slot;
+        int list_base = m.list_base;
+#ifndef SUN_CASTERS
+        float full_reach = 2.0 * r * cull.eye.w;
+        if (m.far_slot >= 0 && full_reach > 0.0 && dot(d, d) >= full_reach * full_reach) {
+            slot = m.far_slot;
+            list_base = m.far_list_base;
+        }
+#endif
+        uint k = atomicAdd(commands[slot].instance_count, 1u);
+        visible[list_base + k] = i;
     }
 }

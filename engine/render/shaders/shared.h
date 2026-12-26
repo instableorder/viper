@@ -269,14 +269,15 @@ struct StressMesh {  // set 1 binding 1 (std430)
     int vertex_offset;
     int slot;       // -1: unique (one draw per visible instance); else its instanced draw
     int list_base;  // instanced: where its visible instances start in the visible list
+    int far_slot;   // the draw of its simpler mesh for small instances; -1: none
+    int far_list_base;
     int pad0;
-    int pad1;
-    int pad2;
 };
 
 struct StressCull {                 // set 1 binding 2 (std430), one per frame in flight
     VIPER_ARRAY(vec4, planes, 12);  // eye e, plane k at 6 e + k: xyz inward unit normal, w offset
-    vec4 eye;                       // xyz the middle of the eyes (scene frame)
+    vec4 eye;     // xyz the middle of the eyes (scene frame), w metres of distance per metre of
+                  // an instance's size beyond which it takes its far mesh (0: never)
     vec4 limits;  // x distance limit of unique meshes, y of instanced ones (m, 0: none), z the
                   // fraction of the instanced limit over which an instance shrinks to nothing,
                   // w the size limit: metres of distance per metre of size (0: none)

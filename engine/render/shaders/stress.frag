@@ -14,7 +14,7 @@ layout(set = 1, binding = 6, std430) readonly buffer Materials {
 };
 
 layout(location = 0) in vec3 in_rel;
-layout(location = 1) in vec3 in_normal;
+layout(location = 1) flat in vec3 in_normal;
 layout(location = 2) flat in int in_material;
 layout(location = 0) out vec4 out_color;
 

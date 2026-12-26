@@ -106,7 +106,7 @@ keypad 4/6/8/2 and 5 to centre, or OpenTrack (`--opentrack`, its "UDP over
 network" output on port 4242). `--utc 2026-10-15T18:30` sets the sun.
 
 Keys: <kbd>`</kbd> or <kbd>F1</kbd> console, <kbd>F3</kbd> overlay (frame and
-per-pass GPU times, terrain streaming), <kbd>F4</kbd> sound panel, <kbd>F12</kbd> screenshot (next to the
+per-pass GPU times, terrain streaming), <kbd>F4</kbd> sound panel, <kbd>F5</kbd> performance panel (render settings as sliders), <kbd>F12</kbd> screenshot (next to the
 log), <kbd>F11</kbd> or
 <kbd>Alt</kbd>+<kbd>Enter</kbd> fullscreen, <kbd>Pause</kbd> pause (testbed). In the
 console, `help` lists commands and `list` the tunables, `render` shows and sets

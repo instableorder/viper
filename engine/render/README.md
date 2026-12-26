@@ -89,7 +89,11 @@ vertex shader reads). One cull per frame against the union of the main view's ey
 distance limit and fade for instanced meshes (`RenderSettings::stress_tree_distance_m`, reported
 in `StressStats` and the bench row), and a size limit for buildings and ribbons
 (`RenderSettings::stress_min_pixels`): one that would cover fewer pixels than that is dropped,
-since the aerial photo under it shows it already; buildings sink into the ground just before. Extra views (`--mirror`) do not
+since the aerial photo under it shows it already; buildings sink into the ground just before. An instanced mesh may name a *far mesh*: the cull
+sends instances shorter than `RenderSettings::stress_tree_far_pixels` on screen to that mesh's
+draw instead (a 6-triangle crown for the 24-triangle one). Faces are flat and take the normal of
+their triangles' first vertex (`flat` in the shaders), so triangles share vertices: a box has 8.
+Extra views (`--mirror`) do not
 select the feature. Instances
 are in the scene anchor's tangent frame (east, north, up, floats, DR-03) and reach the GPU with
 the frame's rotation and its offset from the view's reference eye in the push constants.
@@ -218,7 +222,7 @@ atmosphere shaders are km.
   (`terrain.vert`): no vertex buffer, the vertex shader places each post from
   the frame and the heights. A node takes the coarsest grid (16, 32 or 64
   cells) whose vertical error, computed by the worker that builds it, is at
-  most `terrain-mesh-pixels` (default 1) at its nearest point, so flat ground
+  most `--terrain-mesh-pixels` (default 1) at its nearest point, so flat ground
   costs few triangles. `--terrain-mesh fixed` draws every node with 64
   cells; `fine` also gives the nearest ridges 128, as long as a view stays
   within 1.5 times the triangles of `fixed`. Level of detail is by distance from the middle

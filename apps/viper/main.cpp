@@ -65,7 +65,9 @@
 //     --terrain-mesh fixed|adaptive|fine  the same grid for every terrain node, coarser
 //                          where the ground is flat (the default), or also finer on the
 //                          nearest ridges (more triangles there); console: render
-//                          terrain-mesh, render terrain-mesh-pixels F
+//                          terrain-mesh
+//     --terrain-mesh-pixels F  pixels of height error a coarser grid may have, 0.25..8
+//                          (default 1; console: render terrain-mesh-pixels F)
 //     --terrain-sharp-photos on|off  each terrain node carries the next finer level's
 //                          photos too: they reach twice as far with the same mesh, for more
 //                          GPU memory (default: on in the headset, else off)
@@ -92,7 +94,10 @@
 //     --stress-tree-distance M  trees beyond M metres are culled and shrink away over the
 //                          last fifth of it (default 5000; 0: no limit, the worst case)
 //     --stress-min-pixels P  buildings and roads smaller than P pixels on screen are
-//                          not drawn (0..50, default 1; 0: draw all)
+//                          not drawn (0..50, default 0.5; 0: draw all)
+//     --stress-tree-far-pixels P  trees shorter than P pixels on screen are drawn with a
+//                          simpler shape (0..200, default 8; 0: none; console: render
+//                          stress-tree-far-pixels P)
 //     --stress-verify      compare the GPU cull's counts with a CPU cull every frame; exit 8
 //                          if they differ (or were never compared)
 //     --stress-shadows     sun shadows of the buildings on the terrain and on each other
@@ -161,13 +166,14 @@
 //                          --screenshot-after S, default 4 s, at the latest
 //                          three times that), then quit
 //
-// Keys: ` or F1 console, F11 or Alt+Enter fullscreen, F3 overlay, F4 sound panel, F10
-// a mark in the log (press it when something looks wrong; bindable as mark_log), F12 screenshot (to
-// the log directory), right mouse drag to look around, wheel to zoom, keypad 4/6/8/2 to slew the
-// head, keypad 5 to centre (bindable as view_centre). Flight world: the bindings (defaults: arrows
-// stick, Z/X rudder, Page Up/Down throttle, G gear, B speed brake, W wheel brakes, P pause, F2
-// binding screen). Testbed: Page Up/Down throttle, arrows pitch and roll, Pause pause. Console:
-// help, set/get/reset tunables, save FILE, load FILE, pause, resume, timescale X, fullscreen, quit.
+// Keys: ` or F1 console, F11 or Alt+Enter fullscreen, F3 overlay, F4 sound panel, F5
+// performance panel, F10 a mark in the log (press it when something looks wrong; bindable as
+// mark_log), F12 screenshot (to the log directory), right mouse drag to look around, wheel to zoom,
+// keypad 4/6/8/2 to slew the head, keypad 5 to centre (bindable as view_centre). Flight world: the
+// bindings (defaults: arrows stick, Z/X rudder, Page Up/Down throttle, G gear, B speed brake, W
+// wheel brakes, P pause, F2 binding screen). Testbed: Page Up/Down throttle, arrows pitch and roll,
+// Pause pause. Console: help, set/get/reset tunables, save FILE, load FILE, pause, resume,
+// timescale X, fullscreen, quit.
 //
 // Recordings of the flight world replay with
 //   viper_headless --world flight --replay FILE
@@ -176,6 +182,7 @@
 #include "frame_record.hpp"
 #include "model_viewer.hpp"
 #include "opentrack.hpp"
+#include "performance_panel.hpp"
 #include "sound_panel.hpp"
 #include "stress_load.hpp"
 #include "view.hpp"
@@ -284,6 +291,7 @@ struct Options {
     std::optional<double> terrain_lod_pixels;  // empty: 3, in the headset 4
     std::optional<bool> terrain_sharp_photos;  // empty: on in the headset
     render::TerrainMesh terrain_mesh = render::TerrainMesh::Adaptive;
+    double terrain_mesh_pixels = 1.0;
     std::string terrain_materials;
     std::optional<std::uint16_t> opentrack;
     bool vr = false;
@@ -320,7 +328,8 @@ struct Options {
     // Stress scene.
     std::string stress;
     double stress_tree_distance = 5000.0;
-    double stress_min_pixels = 1.0;
+    double stress_min_pixels = 0.5;
+    double stress_tree_far_pixels = 8.0;
     bool stress_verify = false;
     bool stress_shadows = false;
     bool stress_shadow_trees = false;
@@ -477,6 +486,9 @@ std::optional<Options> parse_args(int argc, char** argv) {
         } else if (a == "--stress-min-pixels") {
             ok = parse_number(value(), o.stress_min_pixels) && o.stress_min_pixels >= 0.0 &&
                  o.stress_min_pixels <= 50.0;
+        } else if (a == "--stress-tree-far-pixels") {
+            ok = parse_number(value(), o.stress_tree_far_pixels) &&
+                 o.stress_tree_far_pixels >= 0.0 && o.stress_tree_far_pixels <= 200.0;
         } else if (a == "--stress-verify") {
             o.stress_verify = true;
         } else if (a == "--stress-shadows") {
@@ -558,6 +570,9 @@ std::optional<Options> parse_args(int argc, char** argv) {
             const auto mesh = render::parse_terrain_mesh(value());
             ok = mesh.has_value();
             o.terrain_mesh = mesh.value_or(o.terrain_mesh);
+        } else if (a == "--terrain-mesh-pixels") {
+            ok = parse_number(value(), o.terrain_mesh_pixels) && o.terrain_mesh_pixels >= 0.25 &&
+                 o.terrain_mesh_pixels <= 8.0;
         } else if (a == "--terrain-sharp-photos") {
             const std::string_view v = value();
             ok = v == "on" || v == "off";
@@ -1339,8 +1354,10 @@ int main(int argc, char** argv) {
     settings.debug_view = o.debug_view;
     settings.terrain_lod_pixels = terrain_lod_pixels;
     settings.terrain_mesh = o.terrain_mesh;
+    settings.terrain_mesh_pixels = o.terrain_mesh_pixels;
     settings.stress_tree_distance_m = o.stress_tree_distance;
     settings.stress_min_pixels = o.stress_min_pixels;
+    settings.stress_tree_far_pixels = o.stress_tree_far_pixels;
     settings.stress_shadows = o.stress_shadows;
     settings.stress_shadow_trees = o.stress_shadow_trees;
     settings.stress_shadow_freeze = o.stress_shadow_freeze;
@@ -1375,7 +1392,8 @@ int main(int argc, char** argv) {
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
         "mie, hud, displays (cockpit display brightness), fov, scale, cloud-coverage and "
-        "cloud-scale (with --clouds), stress-min-pixels, stress-shadow-strength, "
+        "cloud-scale (with --clouds), stress-min-pixels, stress-tree-far-pixels, "
+        "stress-shadow-strength, "
         "stress-shadow-far-texels and "
         "stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
         "stress-shadow-view-cull on|off (with --stress), "
@@ -1389,7 +1407,7 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 15> knobs{
+            const std::array<Knob, 16> knobs{
                 {{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                  {"ev", &settings.exposure_compensation, -6.0, 6.0},
                  {"relief", &settings.relief, 0.0, 1.0},
@@ -1402,6 +1420,7 @@ int main(int argc, char** argv) {
                  {"cloud-scale", &settings.clouds_march_scale, 0.25, 1.0},
                  {"terrain-lod-pixels", &settings.terrain_lod_pixels, 1.0, 16.0},
                  {"stress-min-pixels", &settings.stress_min_pixels, 0.0, 50.0},
+                 {"stress-tree-far-pixels", &settings.stress_tree_far_pixels, 0.0, 200.0},
                  {"stress-shadow-strength", &settings.stress_shadow_strength, 0.0, 1.0},
                  {"stress-shadow-far-texels", &settings.stress_shadow_far_texels, 1.0, 8.0},
                  {"terrain-mesh-pixels", &settings.terrain_mesh_pixels, 0.25, 8.0}}};
@@ -1478,7 +1497,8 @@ int main(int argc, char** argv) {
             }
             out.emplace_back(
                 "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels|"
-                "stress-min-pixels|stress-shadow-strength|stress-shadow-far-texels|"
+                "stress-min-pixels|stress-tree-far-pixels|"
+                "stress-shadow-strength|stress-shadow-far-texels|"
                 "terrain-mesh-pixels VALUE, "
                 "render stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
                 "stress-shadow-view-cull on|off, "
@@ -1523,6 +1543,7 @@ int main(int argc, char** argv) {
         });
 
     render::DebugUi ui{console, session.ring()};
+    viper::app::PerformancePanel performance_panel{settings};
     platform::RunProfiler profiler{5.0};
     OverlayStats stats;
     LatencyStats latency;
@@ -1804,6 +1825,8 @@ int main(int argc, char** argv) {
                         if (sound_panel) {
                             sound_panel->toggle();
                         }
+                    } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F5) {
+                        performance_panel.toggle();
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F10) {
                         mark_log();
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F12) {
@@ -2260,9 +2283,10 @@ int main(int argc, char** argv) {
             if (const render::StressStats* ss = renderer->stress_stats()) {
                 overlay.emplace_back(
                     "stress",
-                    std::format("{}/{} buildings and ribbons, {}/{} trees kept; trees to {} m; {}",
+                    std::format("{}/{} buildings and ribbons, {}/{} trees kept ({} simple); "
+                                "trees to {} m; {}",
                                 ss->unique_visible, ss->unique_total, ss->instanced_visible,
-                                ss->instanced_total, ss->tree_distance_m,
+                                ss->instanced_total, ss->instanced_far, ss->tree_distance_m,
                                 ss->indirect_count ? "indirect count" : "no drawIndirectCount"));
             }
             if (view.free) {
@@ -2302,6 +2326,7 @@ int main(int argc, char** argv) {
             if (sound_panel) {
                 sound_panel->draw();
             }
+            performance_panel.draw(*renderer);
             lock.unlock();
             if (menu) {
                 const auto h = static_cast<float>(renderer->height());

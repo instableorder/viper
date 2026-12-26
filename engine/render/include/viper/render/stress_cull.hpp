@@ -43,15 +43,18 @@ struct CullParams {
     // Metres of distance up to which each metre of an instance's size still
     // covers enough pixels; 0: no size limit.
     float size_reach = 0.0F;
+    // The same for the full mesh of an instance that has a far mesh; 0: always the full one.
+    float full_mesh_reach = 0.0F;
 };
 
 // Planes for the main view's cameras (one, or both eyes), in the scene frame.
 // `max_distance` by MeshMode, metres, 0 for none. `min_pixels` is the size on
 // screen under which an instance is dropped, 0 for none; the pixels are those of
-// the sharpest view, so render scale and headset count.
+// the sharpest view, so render scale and headset count. Instances under `far_mesh_pixels`
+// take their mesh's far mesh, 0 for never.
 [[nodiscard]] CullParams make_cull_params(std::span<const CullView> eyes, const SceneFrame& frame,
                                           std::array<float, 2> max_distance, float fade_fraction,
-                                          float min_pixels = 0.0F);
+                                          float min_pixels = 0.0F, float far_mesh_pixels = 0.0F);
 
 // Inside or touching any eye's frustum.
 [[nodiscard]] bool in_frusta(const CullParams& params, const Sphere& s) noexcept;
@@ -59,6 +62,8 @@ struct CullParams {
 [[nodiscard]] bool too_far(const CullParams& params, MeshMode mode, const Sphere& s) noexcept;
 // Under the size limit (by the sphere's centre).
 [[nodiscard]] bool too_small(const CullParams& params, const Sphere& s, float size) noexcept;
+// Small enough on screen for the far mesh, by the sphere's diameter.
+[[nodiscard]] bool takes_far_mesh(const CullParams& params, const Sphere& s) noexcept;
 // What the cull keeps.
 [[nodiscard]] bool visible(const CullParams& params, MeshMode mode, const Sphere& s,
                            float size) noexcept;
@@ -73,11 +78,18 @@ struct CullParams {
 struct CullResult {
     std::vector<std::uint32_t> unique;     // instance indices, in instance order
     std::vector<std::uint32_t> instanced;  // the same, for Instanced meshes
+    std::uint32_t far_count = 0;           // how many of `instanced` take their far mesh
 };
+// What the cull needs to know of a mesh.
+struct MeshTraits {
+    MeshMode mode = MeshMode::Unique;
+    bool has_far_mesh = false;
+};
+[[nodiscard]] std::vector<MeshTraits> mesh_traits(const StressContent& content);
 [[nodiscard]] CullResult cull_reference(const StressContent& content, const CullParams& params);
-// The same over instances and the mode of each mesh (by Instance::mesh).
+// The same over instances and the traits of each mesh (by Instance::mesh).
 [[nodiscard]] CullResult cull_reference(std::span<const Instance> instances,
-                                        std::span<const MeshMode> mesh_modes,
+                                        std::span<const MeshTraits> meshes,
                                         const CullParams& params);
 
 }  // namespace viper::render::stress
