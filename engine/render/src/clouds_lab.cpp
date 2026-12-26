@@ -61,21 +61,42 @@ class Layout {
 public:
     std::vector<Lobe> lobes;
 
+    // Seen from far above, clouds are not strewn evenly: small ones stand in chains around wide
+    // open cells, and in streets along the wind, others crowd around closed patches, and between
+    // all that the sky is empty over many kilometres.
     Layout() {
-        const auto many = [&](int n, const auto& make) {
-            for (int i = 0; i < n; ++i) {
-                float x = at();
-                float z = at();
-                for (int tries = 0; tries < 20 && rnd() > gathering(x, z); ++tries) {
-                    x = at();
-                    z = at();
-                }
-                make(x, z);
+        for (std::array<float, 2>& c : cells_) {
+            c = {at(), at()};
+        }
+        std::vector<std::array<float, 3>> patches;
+        for (int i = 0; i < 46; ++i) {
+            const auto [x, z] = find([&](float u, float v) { return crowded(u, v); });
+            const float radius = 2.5F + 7.5F * std::pow(rnd(), 2.0F);
+            patch(x, z, radius);
+            patches.push_back({x, z, radius});
+        }
+        // Crumbs beside the patches, more on one side.
+        for (int i = 0; i < 330; ++i) {
+            const auto& [x, z, radius] = patches[static_cast<std::size_t>(i) % patches.size()];
+            const float a = kWind + 0.8F + 2.0F * (rnd() + rnd() - 1.0F);
+            const float away = radius * (1.1F + 1.3F * rnd());
+            small(x + away * std::cos(a), z + away * std::sin(a));
+        }
+        for (int i = 0; i < 430; ++i) {
+            const auto [x, z] = find([&](float u, float v) { return chain(u, v); });
+            if (rnd() < 0.3F) {
+                cumulus(x, z, 0.4F + 0.6F * std::pow(rnd(), 2.0F));
+            } else {
+                small(x, z);
             }
-        };
-        many(105, [&](float x, float z) { patch(x, z, 2.5F + 6.5F * std::pow(rnd(), 1.8F)); });
-        many(420, [&](float x, float z) { cumulus(x, z, 0.34F + 0.7F * std::pow(rnd(), 2.2F)); });
-        many(260, [&](float x, float z) { shred(x, z); });
+        }
+        for (int i = 0; i < 520; ++i) {
+            const auto [x, z] = find([&](float u, float v) { return street(u, v); });
+            small(x, z);
+        }
+        for (int i = 0; i < 60; ++i) {
+            cumulus(at(), at(), 0.34F + 0.6F * std::pow(rnd(), 2.5F));
+        }
     }
 
 private:
@@ -83,14 +104,86 @@ private:
     float jitter(float a) { return (2.0F * rnd() - 1.0F) * a; }
     float at() { return kTile * rnd(); }
 
-    // How gladly clouds form at a place, 0..1: crowded regions and nearly empty ones.
-    static float gathering(float x, float z) {
-        const auto wave = [&](float u, float v, float from) {
-            return std::sin(6.2831853F * (u * x + v * z) / kTile + from);
-        };
-        const float sum = wave(1, 2, 0.3F) + wave(-3, 1, 1.7F) + wave(2, -4, 4.1F) +
-                          wave(5, 3, 2.6F) + wave(-4, -6, 5.2F);
-        return std::clamp(0.5F + 0.28F * sum, 0.06F, 1.0F);
+    static constexpr float kWind = 0.5F;  // rad
+
+    // A place that `likes`, 0..1, says yes to.
+    template <typename F>
+    std::array<float, 2> find(const F& likes) {
+        std::array<float, 2> p{at(), at()};
+        for (int tries = 0; tries < 60 && rnd() > likes(p[0], p[1]); ++tries) {
+            p = {at(), at()};
+        }
+        return p;
+    }
+
+    // Repeats over the field: `u` and `v` waves along its sides.
+    static float wave(float x, float z, float u, float v, float from) {
+        return std::sin(6.2831853F * (u * x + v * z) / kTile + from);
+    }
+    static float bent_x(float x, float z) {
+        return x + 5.0F * wave(x, z, 2, 3, 0.4F) + 3.0F * wave(x, z, -5, 4, 2.1F) +
+               1.5F * wave(x, z, 9, 7, 3.3F);
+    }
+    static float bent_z(float x, float z) {
+        return z + 5.0F * wave(x, z, 3, -2, 1.9F) + 3.0F * wave(x, z, 4, 6, 0.2F) +
+               1.5F * wave(x, z, -8, 9, 5.0F);
+    }
+    // What kind of sky there is in a region, about -1..1: closed patches high up, streets low.
+    static float region(float x, float z) {
+        return 0.45F * (wave(x, z, 1, 1, 0.3F) + wave(x, z, -2, 1, 1.7F) + wave(x, z, 1, -3, 4.1F));
+    }
+
+    static float crowded(float x, float z) {
+        const float r = region(x, z);
+        return std::clamp(1.6F * r + 0.15F, 0.02F, 1.0F);
+    }
+
+    // Near the borders between the open cells, though not all along them.
+    float chain(float x, float z) const {
+        const float bx = bent_x(x, z);
+        const float bz = bent_z(x, z);
+        float nearest = 1.0e6F;
+        float second = 1.0e6F;
+        for (const auto& [cx, cz] : cells_) {
+            const float dx = std::remainder(bx - cx, kTile);
+            const float dz = std::remainder(bz - cz, kTile);
+            const float d = std::sqrt(dx * dx + dz * dz);
+            second = std::min(second, std::max(nearest, d));
+            nearest = std::min(nearest, d);
+        }
+        const float off = (second - nearest) / 2.6F;
+        const float there = std::clamp(
+            0.55F + 0.7F * wave(x, z, 4, -3, 2.2F) * wave(x, z, 3, 5, 0.9F) + 0.6F * region(x, z),
+            0.0F, 1.0F);
+        return std::exp(-off * off) * there;
+    }
+
+    static float street(float x, float z) {
+        // Whole waves over the field, about across the wind, 9 units apart.
+        const float bx = x + 0.5F * (bent_x(x, z) - x);
+        const float bz = z + 0.5F * (bent_z(x, z) - z);
+        const float row = 0.5F + 0.5F * wave(bx, bz, -11, 20, 0.0F);
+        const float along = 0.5F + 0.5F * wave(x, z, 13, 7, 6.0F * wave(x, z, 2, 1, 0.0F));
+        return std::pow(row, 7.0F) * (0.35F + 0.65F * along) *
+               std::clamp(0.35F - 1.4F * region(x, z), 0.0F, 1.0F);
+    }
+
+    // A little heap, drawn out along the wind: most clouds there are.
+    void small(float cx, float cz) {
+        const float s = 0.2F + 0.45F * std::pow(rnd(), 2.5F);
+        const float length = s * (1.6F + 2.2F * rnd());
+        const float high = s * (0.9F + 1.2F * rnd());
+        const float turn = kWind + 1.2F * (rnd() + rnd() - 1.0F);
+        const int parts = 6 + static_cast<int>(16.0F * s);
+        for (int i = 0; i < parts; ++i) {
+            const float u = 2.0F * rnd() - 1.0F;
+            const float v = (2.0F * rnd() - 1.0F) * s * 0.9F * std::sqrt(1.0F - u * u);
+            const float r = s * (0.45F + 0.5F * rnd()) * (1.1F - 0.45F * u * u) + 0.08F;
+            lobes.push_back({cx + u * length * std::cos(turn) - v * std::sin(turn),
+                             0.3F + 0.4F * r + (1.0F - u * u) * high * rnd(),
+                             cz + u * length * std::sin(turn) + v * std::cos(turn), 1.2F * r,
+                             0.8F * r, r, 0.08F});
+        }
     }
 
     // After cumulus() of Cloud Lab's forms.mjs, `s` times as large, and turned. There the heads are
@@ -173,8 +266,8 @@ private:
 
     // Shallow cells side by side (stratocumulus() there), and cumulus out of the middle of it.
     void patch(float cx, float cz, float radius) {
-        const float turn = 6.2831853F * rnd();
-        const float drawn = 1.0F + 0.8F * rnd();
+        const float turn = kWind + 0.9F * (rnd() + rnd() - 1.0F);
+        const float drawn = 1.1F + 1.2F * rnd();
         const auto place = [&](float u, float v) {
             const float a = u * radius * std::sqrt(drawn);
             const float b = v * radius / std::sqrt(drawn);
@@ -200,16 +293,8 @@ private:
         }
     }
 
-    void shred(float cx, float cz) {
-        const int parts = 3 + static_cast<int>(4.0F * rnd());
-        for (int i = 0; i < parts; ++i) {
-            const float r = 0.2F + 0.3F * rnd();
-            lobes.push_back({cx + jitter(0.9F), 0.4F + 0.5F * rnd(), cz + jitter(0.5F), 1.4F * r,
-                             0.7F * r, r, 0.06F});
-        }
-    }
-
     std::mt19937 rng_{18};
+    std::array<std::array<float, 2>, 26> cells_{};  // middles of the open ones
 };
 
 // scaffold() of forms.mjs over a volume that repeats: the smooth union of all lobes. In cells twice
