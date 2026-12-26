@@ -44,6 +44,10 @@ struct FieldStyle {
     float joined = 0.0F;          // share of large clouds that others grow into
     int fair = 0;                 // single fair-weather clouds in the gaps of each copy, at most
     float decaying = 0.2F;        // share of small clouds that dissolve
+    float towering = 1.0F;        // share of the largest that grow into towers
+    float pressed = 1.0F;         // share of the largest that spread a foot around their base
+    float lift = 0.0F;            // how much higher the highest bases are than the lowest (m)
+    float torn = 0.0F;            // how far the air bends the heaps and cuts into them (m)
     float absent = 0.35F;         // share left out of each copy but the first
     std::uint32_t seed = 1;
 };
@@ -52,7 +56,7 @@ struct FieldStyle {
 inline constexpr FieldStyle kSmallCumulus{.name = "small",
                                           .coverage = 0.255,
                                           .thickness = 2700.0F,
-                                          .cover = 0.32F,
+                                          .cover = 0.46F,
                                           .radius_min = 380.0F,
                                           .radius_max = 3100.0F,
                                           .size_power = 2.2F,
@@ -63,12 +67,16 @@ inline constexpr FieldStyle kSmallCumulus{.name = "small",
                                           .skirt = 60.0F,
                                           .clump = 0.5F,
                                           .gap = 1.1F,
-                                          .carpet = 14000.0F,
-                                          .joined = 0.35F,
+                                          .carpet = 0.0F,
+                                          .joined = 0.6F,
                                           .fair = 48,
-                                          .decaying = 0.45F,
+                                          .decaying = 0.3F,
+                                          .towering = 0.35F,
+                                          .pressed = 0.4F,
+                                          .lift = 380.0F,
+                                          .torn = 110.0F,
                                           .absent = 0.15F,
-                                          .seed = 79};
+                                          .seed = 28};
 // Big cumulus up to 3 km tall over wide bases.
 inline constexpr FieldStyle kTowers{.name = "towers",
                                     .coverage = 0.30,
@@ -131,6 +139,8 @@ private:
         // The first of the clouds that touch it, and those they touch: they come and go together,
         // or one left out would take a flat slice off its neighbour.
         std::uint32_t cluster;
+        bool foot;   // it leans on a thin layer around its base
+        float lift;  // of its base above the lowest (m)
         // The copy its cluster counts in, from the copy its own middle is in: a cluster may reach
         // over the edge of a copy, and has to come and go there too.
         int dx = 0;

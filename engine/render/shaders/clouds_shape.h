@@ -41,9 +41,7 @@ inline float smoothstep(float edge0, float edge1, float x) {
 // heaps go on.
 float cloud_shape(vec3 at);
 // The map (clouds_field.hpp): x how far the surface is drawn in, y growing (1) or dissolving (0).
-vec2 cloud_map(vec3 at);
-// How near a growing cloud is: 1 well inside, 0.5 at its edge, 0 about 1 km beside it.
-float cloud_near(vec3 at);
+vec4 cloud_map(vec3 at);
 // How far it is to the next cloud: one slice of clouds_field.hpp's Map::lanes, 0..1.
 float cloud_lane_read(vec3 at, float slice);
 // The detail noise at `at` in repeats: x billows, y wisps.
@@ -179,6 +177,7 @@ VIPER_CONST float CLOUD_BELLY_HIGHEST_M = 620.0f;  // above this none of it matt
 // Up to this height above the base the air is on its way to being cloud.
 VIPER_CONST float CLOUD_FUZZ_M = 170.0f;
 VIPER_CONST float CLOUD_FOOT_M = 85.0f;
+VIPER_CONST float CLOUD_LIFT_M = 600.0f;  // the most a base is above that of the layer
 // How far in from the side the base frays, up to which heights whole and at all, and how much.
 VIPER_CONST float CLOUD_FRAY_M = 420.0f;
 VIPER_CONST float CLOUD_FRAY_LOW_M = 50.0f;
@@ -234,12 +233,11 @@ struct CloudFoot {
     float clear;
 };
 
-VIPER_INLINE CloudFoot cloud_foot(vec3 at, float above, float footprint) {
+VIPER_INLINE CloudFoot cloud_foot(vec3 at, float near, float above, float footprint) {
     CloudFoot foot = {0.0f, -1000.0f, 1000.0f};
     if (above > 1.4f * FOOT_HIGH_M + 1000.0f || above < -CLOUD_BELOW_M) {
         return foot;
     }
-    float near = cloud_near(at);
     float beside = clamp(2.0f * near, 0.0f, 1.0f);
     if (beside <= FOOT_BEGINS) {
         return foot;
@@ -278,9 +276,10 @@ VIPER_INLINE CloudFoot cloud_foot(vec3 at, float above, float footprint) {
 }
 
 // The cloud itself, without its foot.
-VIPER_INLINE CloudPoint cloud_body(vec3 at, vec2 map, float base, float footprint, float soft,
+VIPER_INLINE CloudPoint cloud_body(vec3 at, vec4 map, float base, float footprint, float soft,
                                    int detail) {
-    float above = at.z - base;
+    // Each cloud has a base of its own, up to CLOUD_LIFT_M above that of the layer.
+    float above = at.z - base - CLOUD_LIFT_M * map.w;
     float side = cloud_shape(at);
     float begins = cloud_edge_begins(soft);
     float clear = max(-min(side, above) - VIPER_CLOUDS_CLEAR_M - begins, 0.0f);
@@ -309,7 +308,8 @@ VIPER_INLINE CloudPoint cloud_body(vec3 at, vec2 map, float base, float footprin
     float head =
         smoothstep(CLOUD_HEAD_FROM_M, CLOUD_HEAD_FULL_M, up) * smoothstep(0.35f, 0.8f, solid);
     // Air that sinks beside a cloud spreads at its base, as on a plate of glass: a thin foot...
-    side += CLOUD_FOOT_M * solid * (1.0f - smoothstep(20.0f, CLOUD_FRAY_HIGH_M, up));
+    side += CLOUD_FOOT_M * solid * clamp(2.0f * map.z, 0.0f, 1.0f) *
+            (1.0f - smoothstep(20.0f, CLOUD_FRAY_HIGH_M, up));
     // ...that frays to the sides as if it dissolved there.
     float fray = (1.0f - smoothstep(CLOUD_FRAY_LOW_M, CLOUD_FRAY_HIGH_M, up)) *
                  (1.0f - smoothstep(-0.2f * CLOUD_FRAY_M, CLOUD_FRAY_M, side));
@@ -417,10 +417,10 @@ VIPER_INLINE CloudPoint cloud_body(vec3 at, vec2 map, float base, float footprin
     return cloud;
 }
 
-VIPER_INLINE CloudPoint cloud_point(vec3 at, vec2 map, float base, float footprint, float soft,
+VIPER_INLINE CloudPoint cloud_point(vec3 at, vec4 map, float base, float footprint, float soft,
                                     int detail) {
     CloudPoint cloud = cloud_body(at, map, base, footprint, soft, detail);
-    CloudFoot foot = cloud_foot(at, at.z - base, footprint);
+    CloudFoot foot = cloud_foot(at, map.z, at.z - base, footprint);
     cloud.clear = min(cloud.clear, foot.clear);
     if (foot.density > cloud.density) {
         cloud.crease = 0.55f;
@@ -432,11 +432,14 @@ VIPER_INLINE CloudPoint cloud_point(vec3 at, vec2 map, float base, float footpri
 
 // Extinction per metre for light that crosses whole clouds: the shape without its detail.
 VIPER_INLINE float cloud_smooth_extinction(vec3 at, float base) {
-    float above = at.z - base;
+    if (at.z < base) {
+        return 0.0f;
+    }
+    vec4 map = cloud_map(at);
+    float above = at.z - base - CLOUD_LIFT_M * map.w;
     if (above < 0.0f) {
         return 0.0f;
     }
-    vec2 map = cloud_map(at);
     float side = cloud_shape(at) - 2.0f * VIPER_CLOUDS_SHAPE_SPAN_M * map.x;
     return CLOUD_EXTINCTION * 0.9f * smoothstep(-30.0f, 50.0f, min(side, above)) *
            mix(0.25f, 1.0f, map.y) * cloud_rim(side, above);

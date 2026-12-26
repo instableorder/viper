@@ -77,7 +77,7 @@ struct CloudMarch {
     float farthest;       // m, where the last of it ends that shows
 };
 
-VIPER_INLINE vec3 cloud_lit(vec3 at, vec2 map, float base, float footprint, float soft,
+VIPER_INLINE vec3 cloud_lit(vec3 at, vec4 map, float base, float footprint, float soft,
                             float crease, vec3 sunlight, CloudLight light, CloudQuality q) {
     float tau = 0.0f;
     float gone = 0.0f;
@@ -195,7 +195,7 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
                     continue;
                 }
             }
-            vec2 map = cloud_map(at);
+            vec4 map = cloud_map(at);
             CloudPoint c = cloud_point(at, map, base, max(footprint, finest), edge, q.detail);
             ease = cloud_ease(map.y, at.z - base);
             float least = cloud_least(t, ease * finest, soft, footprint, pace);
@@ -245,7 +245,7 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
         stride *= mix(2.2f, 1.0f, smoothstep(0.003f, 0.014f, here_sigma));
         float next_t = min(t + stride, end);
         vec3 at = cloud_ray_at(ray, next_t);
-        vec2 map = cloud_map(at);
+        vec4 map = cloud_map(at);
         ease = cloud_ease(map.y, at.z - base);
         float footprint = ray.spread * next_t;
         float edge = mix(footprint, cloud_edge(footprint, next_t), q.calm);

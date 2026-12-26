@@ -218,19 +218,13 @@ float gpu::cloud_shape(vec3 at) {
     return (stored * 2.0F - 1.0F) * VIPER_CLOUDS_SHAPE_SPAN_M;
 }
 
-float gpu::cloud_near(vec3 at) {
-    return sky().made_up
-               ? 0.0F
-               : sky().map.read({at.x / VIPER_CLOUDS_MAP_M, at.y / VIPER_CLOUDS_MAP_M, 0.0F}, 2);
-}
-
-gpu::vec2 gpu::cloud_map(vec3 at) {
+gpu::vec4 gpu::cloud_map(vec3 at) {
     if (sky().made_up) {
-        return {0.0F, 1.0F};
+        return {0.0F, 1.0F, 0.0F, 0.0F};
     }
     const vec3 uvw{at.x / VIPER_CLOUDS_MAP_M, at.y / VIPER_CLOUDS_MAP_M, 0.5F};
     const Volume& v = sky().map;
-    return {v.read(uvw, 0), v.read(uvw, 1)};
+    return {v.read(uvw, 0), v.read(uvw, 1), v.read(uvw, 2), v.read(uvw, 3)};
 }
 
 float gpu::cloud_lane_read(vec3 at, float slice) {
@@ -637,7 +631,7 @@ VIPER_TEST("clouds: a base is solid in its middle and thins out to its sides") {
         const auto n = static_cast<double>(i);
         const float x = static_cast<float>(std::fmod(n * 7919.31, 81920.0));
         const float y = static_cast<float>(std::fmod(n * 1237.17, 81920.0));
-        const gpu::vec2 map = gpu::cloud_map({x, y, kBase});
+        const gpu::vec4 map = gpu::cloud_map({x, y, kBase});
         const float side =
             gpu::cloud_shape({x, y, kBase + 60.0F}) - 2.0F * VIPER_CLOUDS_SHAPE_SPAN_M * map.x;
         if (map.y < 0.8F || side < 10.0F || (side > 70.0F && side < 220.0F)) {
