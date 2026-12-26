@@ -176,7 +176,7 @@ VIPER_CONST float CLOUD_BELLY_LUMP_M = 150.0f;
 VIPER_CONST float CLOUD_BELLY_HIGHEST_M = 620.0f;  // above this none of it matters
 // Up to this height above the base the air is on its way to being cloud.
 VIPER_CONST float CLOUD_FUZZ_M = 170.0f;
-VIPER_CONST float CLOUD_FOOT_M = 95.0f;
+VIPER_CONST float CLOUD_FOOT_M = 85.0f;
 // How far in from the side the base frays, up to which heights whole and at all, and how much.
 VIPER_CONST float CLOUD_FRAY_M = 420.0f;
 VIPER_CONST float CLOUD_FRAY_LOW_M = 50.0f;
