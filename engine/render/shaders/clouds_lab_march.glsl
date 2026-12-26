@@ -65,10 +65,11 @@ vec3 scatter(vec3 p, vec3 sun, float mu, float k, float phase) {
     vec3 fill = lab_sky * (.038 + .095 * h + (.16 + .34 * h) * openSky) + lab_bounce * (.245 + .19 * (1. - h));
     fill += aperture.a * .24 * (lab_bounce * .76 + lab_direct * .041 + lab_sky * .092);
     vec3 reflected = lab_direct * (multiple + indirect) + fill;
-    // In frontal light, leave headroom for surface relief.
+    // In frontal light, a little headroom for surface relief. The original takes half of the light
+    // away there; but with the sun behind the eye real clouds are at their brightest.
     float back = smoothstep(.03, .91, -mu);
     float relief = mix(.42, 1., openSky);
-    float shoulder = mix(1., .49 * relief + .06, back);
+    float shoulder = mix(1., .75 + .3 * relief, back);
     return (lab_direct * beam + reflected) * shoulder;
 }
 

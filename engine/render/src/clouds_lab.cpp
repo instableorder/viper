@@ -61,41 +61,46 @@ class Layout {
 public:
     std::vector<Lobe> lobes;
 
-    // Seen from far above, clouds are not strewn evenly: small ones stand in chains around wide
-    // open cells, and in streets along the wind, others crowd around closed patches, and between
-    // all that the sky is empty over many kilometres.
+    // Seen from far above, clouds are one ragged pattern on every scale: where the air is good for
+    // them small heads stand side by side in wide masses with bays and holes, which fall apart into
+    // crumbs at their edges, in some regions drawn out along the wind. Around that small ones stand
+    // in chains and streets, and over many kilometres there is nothing.
     Layout() {
         for (std::array<float, 2>& c : cells_) {
             c = {at(), at()};
         }
-        std::vector<std::array<float, 3>> patches;
-        for (int i = 0; i < 46; ++i) {
-            const auto [x, z] = find([&](float u, float v) { return crowded(u, v); });
-            const float radius = 2.5F + 7.5F * std::pow(rnd(), 2.0F);
-            patch(x, z, radius);
-            patches.push_back({x, z, radius});
+        for (float& v : lattice_) {
+            v = rnd();
         }
-        // Crumbs beside the patches, more on one side.
-        for (int i = 0; i < 330; ++i) {
-            const auto& [x, z, radius] = patches[static_cast<std::size_t>(i) % patches.size()];
-            const float a = kWind + 0.8F + 2.0F * (rnd() + rnd() - 1.0F);
-            const float away = radius * (1.1F + 1.3F * rnd());
-            small(x + away * std::cos(a), z + away * std::sin(a));
+        cover(0.27F);
+        constexpr float kApart = 0.8F;
+        constexpr int kPlaces = static_cast<int>(kTile / kApart);
+        for (int j = 0; j < kPlaces; ++j) {
+            for (int i = 0; i < kPlaces; ++i) {
+                const float x = (static_cast<float>(i) + rnd()) * kApart;
+                const float z = (static_cast<float>(j) + rnd()) * kApart;
+                const float good = mass(x, z);
+                if (good > 0.0F) {
+                    cell(x, z, good);
+                }
+            }
         }
-        for (int i = 0; i < 430; ++i) {
+        // Where it is best some grow on.
+        for (int i = 0; i < 85; ++i) {
+            const auto [x, z] = find([&](float u, float v) { return 7.0F * mass(u, v); });
+            cumulus(x, z, 0.35F + 0.65F * std::pow(rnd(), 1.8F));
+        }
+        for (int i = 0; i < 260; ++i) {
             const auto [x, z] = find([&](float u, float v) { return chain(u, v); });
-            if (rnd() < 0.3F) {
-                cumulus(x, z, 0.4F + 0.6F * std::pow(rnd(), 2.0F));
+            if (rnd() < 0.25F) {
+                cumulus(x, z, 0.4F + 0.5F * std::pow(rnd(), 2.0F));
             } else {
                 small(x, z);
             }
         }
-        for (int i = 0; i < 520; ++i) {
+        for (int i = 0; i < 330; ++i) {
             const auto [x, z] = find([&](float u, float v) { return street(u, v); });
             small(x, z);
-        }
-        for (int i = 0; i < 60; ++i) {
-            cumulus(at(), at(), 0.34F + 0.6F * std::pow(rnd(), 2.5F));
         }
     }
 
@@ -133,9 +138,66 @@ private:
         return 0.45F * (wave(x, z, 1, 1, 0.3F) + wave(x, z, -2, 1, 1.7F) + wave(x, z, 1, -3, 4.1F));
     }
 
-    static float crowded(float x, float z) {
-        const float r = region(x, z);
-        return std::clamp(1.6F * r + 0.15F, 0.02F, 1.0F);
+    // Smooth noise, 0..1, that repeats over the field after `n` steps, a divisor of kLattice.
+    float noise(float u, float v, int n) const {
+        const float fu = std::floor(u);
+        const float fv = std::floor(v);
+        const auto corner = [&](int du, int dv) {
+            const int a = wrap(static_cast<int>(fu) + du, n) * (kLattice / n);
+            const int b = wrap(static_cast<int>(fv) + dv, n) * (kLattice / n);
+            return lattice_[static_cast<std::size_t>((b + n) % kLattice * kLattice + a)];
+        };
+        const auto ease = [](float t) { return t * t * (3.0F - 2.0F * t); };
+        const float a = ease(u - fu);
+        const float b = ease(v - fv);
+        return std::lerp(std::lerp(corner(0, 0), corner(1, 0), a),
+                         std::lerp(corner(0, 1), corner(1, 1), a), b);
+    }
+
+    // How good the air is for clouds: above 0 there are some, 0.3 is the middle of a wide mass.
+    float mass(float x, float z) const {
+        const float bx = bent_x(x, z);
+        const float bz = bent_z(x, z);
+        constexpr std::array<float, 6> kShares{0.26F, 0.42F, 0.4F, 0.34F, 0.26F, 0.2F};
+        float sum = 0.0F;
+        int n = 4;
+        for (const float share : kShares) {
+            const float per = static_cast<float>(n) / kTile;
+            sum += share * (noise(bx * per, bz * per, n) - 0.5F);
+            n *= 2;
+        }
+        // Rolls along the wind, in some regions.
+        const float rolls = std::clamp(-1.8F * region(z, x), 0.0F, 1.0F);
+        const float row = wave(bx, bz, -15, 27, 0.0F) + 0.6F * wave(bx, bz, -26, 47, 1.0F);
+        return sum + 0.07F * rolls * row + 0.05F * region(x, z) - needed_;
+    }
+
+    // Sets how good the air has to be so that masses take this share of the sky.
+    void cover(float share) {
+        constexpr int kSide = 200;
+        std::vector<float> all;
+        for (int i = 0; i < kSide * kSide; ++i) {
+            all.push_back(mass(static_cast<float>(i % kSide) * kTile / kSide,
+                               static_cast<float>(i / kSide) * kTile / kSide));
+        }
+        const auto at = all.begin() + static_cast<std::ptrdiff_t>((1.0F - share) * kSide * kSide);
+        std::nth_element(all.begin(), at, all.end());
+        needed_ += *at;
+    }
+
+    // One head of a mass and what it stands on.
+    void cell(float x, float z, float good) {
+        const float g = std::min(good / 0.22F, 1.0F);
+        const float r = 0.3F + (0.3F + 0.35F * rnd()) * g;
+        const float up = 0.35F + g * (0.25F + 0.75F * rnd() * rnd());
+        lobes.push_back(
+            {x, 0.35F + 0.15F * rnd(), z, 1.25F * r, 0.3F + 0.35F * r, 1.05F * r, 0.12F});
+        lobes.push_back(
+            {x + jitter(0.35F), up, z + jitter(0.35F), 0.85F * r, 0.7F * r, 0.8F * r, 0.08F});
+        if (g > 0.5F && rnd() < 0.4F) {
+            const float b = r * (0.4F + 0.3F * rnd());
+            lobes.push_back({x + jitter(0.6F), up + 0.35F * r, z + jitter(0.6F), b, b, b, 0.06F});
+        }
     }
 
     // Near the borders between the open cells, though not all along them.
@@ -264,36 +326,10 @@ private:
         }
     }
 
-    // Shallow cells side by side (stratocumulus() there), and cumulus out of the middle of it.
-    void patch(float cx, float cz, float radius) {
-        const float turn = kWind + 0.9F * (rnd() + rnd() - 1.0F);
-        const float drawn = 1.1F + 1.2F * rnd();
-        const auto place = [&](float u, float v) {
-            const float a = u * radius * std::sqrt(drawn);
-            const float b = v * radius / std::sqrt(drawn);
-            return std::array{cx + a * std::cos(turn) - b * std::sin(turn),
-                              cz + a * std::sin(turn) + b * std::cos(turn)};
-        };
-        const int cells = static_cast<int>(2.3F * radius * radius);
-        for (int i = 0; i < cells; ++i) {
-            const float rho = std::sqrt(rnd());
-            const float a = rnd() * 6.2831853F;
-            const auto [x, z] = place(rho * std::cos(a), rho * std::sin(a));
-            const float r = (0.55F + 0.8F * rnd()) * (1.15F - 0.5F * rho);
-            lobes.push_back({x, 0.45F + jitter(0.13F), z, 1.3F * r, 0.55F * r, 0.95F * r, 0.14F});
-            lobes.push_back({x - 0.6F * r, 0.6F + jitter(0.24F), z + jitter(0.5F), 0.8F * r,
-                             0.5F * r, 0.7F * r, 0.095F});
-        }
-        const int growing = 1 + static_cast<int>(radius * rnd() * 0.9F);
-        for (int i = 0; i < growing; ++i) {
-            const float rho = 0.7F * std::sqrt(rnd());
-            const float a = rnd() * 6.2831853F;
-            const auto [x, z] = place(rho * std::cos(a), rho * std::sin(a));
-            cumulus(x, z, (0.3F + 0.75F * rnd() * rnd()) * std::min(1.0F, radius / 5.0F));
-        }
-    }
-
+    static constexpr int kLattice = 128;
+    float needed_ = 0.0F;
     std::mt19937 rng_{18};
+    std::array<float, std::size_t{kLattice} * kLattice> lattice_{};
     std::array<std::array<float, 2>, 26> cells_{};  // middles of the open ones
 };
 
