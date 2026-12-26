@@ -22,6 +22,9 @@ VIPER_CONST int SHEET_CIRROCUMULUS = 4;
 VIPER_CONST int SHEET_CIRROSTRATUS = 5;
 VIPER_CONST int SHEET_CIRRUS = 6;
 VIPER_CONST int SHEETS_BELOW_CUMULUS = 2;
+// All layers with the cumulus as one of them: its place in the row, and how many there are.
+VIPER_CONST int LAYER_CUMULUS = SHEETS_BELOW_CUMULUS;
+VIPER_CONST int LAYERS = VIPER_CLOUDS_SHEETS + 1;
 
 // Base above the ellipsoid and thickness (m).
 VIPER_CONST float SHEET_BASE_M[VIPER_CLOUDS_SHEETS] = {1130.0f, 1500.0f, 5490.0f, 6070.0f,
@@ -29,7 +32,8 @@ VIPER_CONST float SHEET_BASE_M[VIPER_CLOUDS_SHEETS] = {1130.0f, 1500.0f, 5490.0f
 VIPER_CONST float SHEET_THICK_M[VIPER_CLOUDS_SHEETS] = {330.0f, 400.0f, 320.0f, 800.0f,
                                                         160.0f, 500.0f, 700.0f};
 // Optical depth straight through where it is densest.
-VIPER_CONST float SHEET_DEPTH[VIPER_CLOUDS_SHEETS] = {16.0f, 22.0f, 11.0f, 7.0f, 1.3f, 0.40f, 0.8f};
+VIPER_CONST float SHEET_DEPTH[VIPER_CLOUDS_SHEETS] = {16.0f, 22.0f, 11.0f, 13.0f,
+                                                      1.3f,  0.40f, 0.55f};
 VIPER_CONST int SHEET_LOOKS[VIPER_CLOUDS_SHEETS] = {8, 14, 12, 5, 6, 3, 4};
 // How far away it is drawn (m): high ones stand above the horizon for longer.
 VIPER_CONST float SHEET_RANGE_M[VIPER_CLOUDS_SHEETS] = {220000.0f, 220000.0f, 230000.0f, 230000.0f,
@@ -48,6 +52,15 @@ VIPER_INLINE float sheet_lod(float footprint, float times) {
     return cloud_lod(footprint, VIPER_CLOUDS_MAP_M / times);
 }
 
+// Share of a noise that is left at a mip level: the coarsest still holds lumps, not the mean.
+VIPER_INLINE float sheet_fade(float lod) {
+    return 1.0f - smoothstep(3.5f, 5.0f, lod);
+}
+
+VIPER_INLINE bool sheet_is_ice(int kind) {
+    return kind == SHEET_CIRROSTRATUS || kind == SHEET_CIRRUS;
+}
+
 // How much of a sheet there is in this part of the sky, about -0.6..0.6: patches of 4 to 40 km. Two
 // grids turned against each other, so that nothing seems to come twice.
 VIPER_INLINE float sheet_patches(int kind, vec3 at, float footprint) {
@@ -58,6 +71,51 @@ VIPER_INLINE float sheet_patches(int kind, vec3 at, float footprint) {
                              max(sheet_lod(footprint, 5.0f), 1.0f));
     return 1.5f * (wide.x - CLOUD_DETAIL_MEAN.x) + 0.9f * (wide.y - CLOUD_DETAIL_MEAN.y) +
            0.5f * (near.x - CLOUD_DETAIL_MEAN.x) + 0.5f * (near.y - CLOUD_DETAIL_MEAN.y);
+}
+
+// Fleece and rolls: heads side by side in rows, blue between them unless there is much.
+struct SheetPuff {
+    float top;    // how far up through the sheet the cloud reaches here, 0..1 and beyond
+    float rough;  // small unevenness
+    float per_m;  // heads repeat this often
+};
+
+VIPER_INLINE SheetPuff sheet_puff(int kind, vec3 at, float patches, float amount, float footprint,
+                                  float apart) {
+    float times = 100.0f;
+    float along = 1.5f;
+    if (kind == SHEET_STRATOCUMULUS) {
+        times = 10.0f;
+    } else if (kind == SHEET_ALTOCUMULUS) {
+        times = 25.0f;
+        along = 1.4f;
+    }
+    float per_m = times * along / VIPER_CLOUDS_MAP_M;
+    vec2 bend =
+        cloud_detail(sheet_place(at, times, 1.0f, 0.83f), max(sheet_lod(footprint, times), 2.5f));
+    vec3 moved = at;
+    moved.x += 0.25f / per_m * (bend.x - CLOUD_DETAIL_MEAN.x);
+    moved.y += 0.25f / per_m * (bend.y - CLOUD_DETAIL_MEAN.y);
+    float lod = sheet_lod(footprint, times * along);
+    float head = sheet_fade(lod) *
+                 (cloud_heads(sheet_place(moved, times, along, 0.31f), lod) - CLOUD_HEADS_MEAN);
+    float small = 0.0f;
+    float frizz = 0.0f;
+    lod = sheet_lod(footprint, 3.0f * times * along);
+    if (sheet_fade(lod) > 0.0f) {
+        small =
+            sheet_fade(lod) *
+            (cloud_heads(sheet_place(moved, 3.0f * times, along, 0.57f), lod) - CLOUD_HEADS_MEAN);
+    }
+    lod = cloud_lod(max(footprint, 0.5f * apart), CLOUD_FINE_M);
+    if (sheet_fade(lod) > 0.0f) {
+        frizz = sheet_fade(lod) *
+                (cloud_detail(at * (1.0f / CLOUD_FINE_M), lod).x - CLOUD_DETAIL_MEAN.x);
+    }
+    float tall =
+        0.8f * head + 0.35f * small + 1.1f * patches + 1.0f * amount - 0.42f + 0.4f * frizz;
+    SheetPuff puff = {0.2f + 1.67f * tall, frizz + 0.5f * small, per_m};
+    return puff;
 }
 
 // Density at a point (x) and of the thickest part of the column it is in (y), 0..1, `up` (0..1) of
@@ -79,11 +137,14 @@ VIPER_INLINE vec2 sheet_density(int kind, vec3 at, float up, float patches, floa
                                   max(cloud_lod(footprint, 0.5f * CLOUD_COARSE_M), 1.0f))
                          .x -
                      CLOUD_DETAIL_MEAN.x;
-        float cover = smoothstep(-0.12f, 0.22f,
-                                 patches + 0.5f * folds + 0.35f * rags + 1.3f * amount - 0.60f);
+        float ragged = mix(0.0f, 0.35f, low) * rags;
+        float cover = smoothstep(mix(-0.30f, -0.12f, low), mix(0.45f, 0.22f, low),
+                                 patches + 0.5f * folds + ragged + 1.3f * amount - 0.55f);
         float uneven = 0.7f * folds + 0.25f * rags;
-        float rim = smoothstep(0.0f, mix(0.5f, 0.3f, low), up + uneven) *
-                    smoothstep(0.0f, 0.3f, 1.0f - up + 0.7f * uneven);
+        // Nothing at its two faces: from below one enters it slowly.
+        float rim =
+            smoothstep(0.0f, mix(0.5f, 0.35f, low), up * clamp(1.0f + 2.5f * uneven, 0.3f, 2.0f)) *
+            smoothstep(0.0f, 0.3f, (1.0f - up) * clamp(1.0f + 2.0f * uneven, 0.3f, 2.0f));
         float column = cover * clamp(0.8f + 1.1f * uneven, 0.2f, 1.0f);
         vec2 blanket = {column * rim, column};
         return blanket;
@@ -96,8 +157,8 @@ VIPER_INLINE vec2 sheet_density(int kind, vec3 at, float up, float patches, floa
         vec3 turn_at = {2.0f * at.x / VIPER_CLOUDS_MAP_M, 2.0f * at.y / VIPER_CLOUDS_MAP_M, 0.61f};
         vec2 bend = cloud_detail(turn_at, max(sheet_lod(footprint, 2.0f), 3.0f));
         vec3 moved = at;
-        moved.x += 16000.0f * (bend.x - CLOUD_DETAIL_MEAN.x) + 1500.0f * up;
-        moved.y += 16000.0f * (bend.y - CLOUD_DETAIL_MEAN.y) - 900.0f * up;
+        moved.x += 11000.0f * (bend.x - CLOUD_DETAIL_MEAN.x) + 1500.0f * up;
+        moved.y += 11000.0f * (bend.y - CLOUD_DETAIL_MEAN.y) - 900.0f * up;
         float broad = cloud_detail(sheet_place(moved, 5.0f, 3.0f, 0.27f + 0.03f * up),
                                    max(sheet_lod(footprint, 15.0f), 1.0f))
                           .x -
@@ -106,57 +167,45 @@ VIPER_INLINE vec2 sheet_density(int kind, vec3 at, float up, float patches, floa
                                     sheet_lod(footprint, 45.0f))
                            .x -
                        CLOUD_DETAIL_MEAN.x;
-        float fine = cloud_detail(sheet_place(moved, 20.0f, 7.0f, 0.71f + 0.05f * up),
-                                  sheet_lod(footprint, 140.0f))
-                         .x -
-                     CLOUD_DETAIL_MEAN.x;
+        float fine_lod = sheet_lod(footprint, 140.0f);
+        float fine =
+            sheet_fade(fine_lod) *
+            (cloud_detail(sheet_place(moved, 20.0f, 7.0f, 0.71f + 0.05f * up), fine_lod).x -
+             CLOUD_DETAIL_MEAN.x);
         float ice;
         if (kind == SHEET_CIRROSTRATUS) {
             float veil = smoothstep(-0.30f, 0.30f, patches + 1.4f * amount - 0.50f);
             ice = veil * clamp(0.75f + 0.8f * broad + 0.6f * coarse + 0.2f * fine, 0.0f, 1.0f);
         } else {
-            // Tufts, and threads that grow out of them and thin away.
-            float tufts = 0.9f * patches + 1.5f * broad + 1.0f * coarse + 0.8f * amount - 0.52f;
-            ice = smoothstep(-0.12f, 0.75f, tufts + 0.5f * fine * smoothstep(-0.2f, 0.3f, tufts));
+            // Tufts, dense at the head, and threads that trail from them down the wind and thin
+            // away.
+            vec3 upwind = moved;
+            upwind.x -= 2400.0f;
+            upwind.y -= 1800.0f;
+            float head = cloud_detail(sheet_place(upwind, 5.0f, 3.0f, 0.27f + 0.03f * up),
+                                      max(sheet_lod(footprint, 15.0f), 1.0f))
+                             .x -
+                         CLOUD_DETAIL_MEAN.x;
+            float tufts = 0.9f * patches + 1.4f * broad + 0.7f * coarse + 0.8f * amount - 0.52f +
+                          0.7f * max(head - broad, 0.0f);
+            ice = smoothstep(-0.12f, 0.80f, tufts + 0.6f * fine * smoothstep(-0.2f, 0.3f, tufts));
+            ice = pow(ice, 1.3f);
         }
         vec2 threads = {ice, ice};
         return threads;
     }
 
-    // Fleece and rolls: heads side by side in rows, blue between them unless there is much.
-    float times = 50.0f;
-    float along = 1.5f;
-    if (kind == SHEET_STRATOCUMULUS) {
-        times = 10.0f;
-    } else if (kind == SHEET_ALTOCUMULUS) {
-        times = 25.0f;
-        along = 1.4f;
+    SheetPuff puff = sheet_puff(kind, at, patches, amount, footprint, apart);
+    float soft = 0.26f + min(8.0f * apart * puff.per_m, 0.8f);
+    float raised = up;
+    float base_soft = smoothstep(-0.05f, 0.25f, up + 0.4f * puff.rough);
+    if (kind == SHEET_CIRROCUMULUS) {
+        raised = 0.2f + 1.6f * abs(up - 0.5f);  // grains of ice have no flat base
+        base_soft = 1.0f;
     }
-    float per_m = times * along / VIPER_CLOUDS_MAP_M;
-    vec2 bend =
-        cloud_detail(sheet_place(at, times, 1.0f, 0.83f), max(sheet_lod(footprint, times), 2.5f));
-    vec3 moved = at;
-    moved.x += 0.25f / per_m * (bend.x - CLOUD_DETAIL_MEAN.x);
-    moved.y += 0.25f / per_m * (bend.y - CLOUD_DETAIL_MEAN.y);
-    float head =
-        cloud_heads(sheet_place(moved, times, along, 0.31f), sheet_lod(footprint, times * along)) -
-        CLOUD_HEADS_MEAN;
-    float small = cloud_heads(sheet_place(moved, 3.0f * times, along, 0.57f),
-                              sheet_lod(footprint, 3.0f * times * along)) -
-                  CLOUD_HEADS_MEAN;
-    float frizz = cloud_detail(at * (1.0f / CLOUD_FINE_M),
-                               cloud_lod(max(footprint, 0.5f * apart), CLOUD_FINE_M))
-                      .x -
-                  CLOUD_DETAIL_MEAN.x;
-    // How much of the height the cloud fills here, above a flat base.
-    float tall =
-        0.8f * head + 0.35f * small + 1.1f * patches + 1.0f * amount - 0.42f + 0.4f * frizz;
-    float soft = 0.22f + min(8.0f * apart * per_m, 0.8f);
-    // Low where it is thin: the heads stand up from it.
-    vec2 puff = {smoothstep(0.0f, soft, 1.5f * tall - 0.9f * max(up - 0.2f, 0.0f)) *
-                     smoothstep(-0.05f, 0.25f, up + 0.4f * frizz + 0.2f * small),
-                 clamp(1.5f * tall, 0.0f, 1.0f)};
-    return puff;
+    vec2 both = {smoothstep(0.0f, soft, 0.9f * (puff.top - raised)) * base_soft,
+                 clamp(0.25f + 0.6f * (puff.top - 0.2f), 0.0f, 1.0f)};
+    return both;
 }
 
 struct SheetLight {
@@ -187,20 +236,24 @@ VIPER_INLINE float sheet_diffuse(float depth) {
 // Light scattered towards the eye at a point with `above` of the sheet's `depth` over it. `crest`:
 // 1 on its bulges .. 0 in its hollows, which light leaves last.
 VIPER_INLINE vec3 sheet_lit(int kind, float above, float depth, float crest, SheetLight light) {
-    float slant = max(light.sun_height, 0.06f);
+    // Sheets of ice are mostly holes: a low sun shines in from the side.
+    float slant = max(light.sun_height, sheet_is_ice(kind) ? 0.25f : 0.06f);
     float once = 0.75f * henyey_greenstein(0.82f, light.towards) +
                  0.25f * henyey_greenstein(-0.1f, light.towards);
     vec3 direct = light.sun * (once * exp(-above / slant));
-    if (kind == SHEET_CIRROSTRATUS || kind == SHEET_CIRRUS) {
+    if (sheet_is_ice(kind)) {
         float share = kind == SHEET_CIRROSTRATUS ? 0.10f : 0.03f;
         vec3 halo = sheet_halo(light.towards);
         direct.x += share * light.sun.x * halo.x;
         direct.y += share * light.sun.y * halo.y;
         direct.z += share * light.sun.z * halo.z;
     }
-    // Many times: the flux through a deck that swallows nothing is the same at every depth, so the
-    // light falls evenly from its top to its base.
-    float many = (1.0f - exp(-0.7f * depth / slant)) * (1.0f + 0.11f * max(depth - above, 0.0f)) *
+    // Many times. What the deck does not let through leaves by the top; the flux is the same at
+    // every depth, so the light falls evenly from there to the base. Without what was scattered
+    // once.
+    float share_down = above / max(depth, 1e-3f);
+    float many = (1.0f - exp(-0.7f * depth / slant)) *
+                 (mix(0.5f, 1.0f, share_down) + 0.11f * max(depth - above, 0.0f)) *
                  sheet_diffuse(depth);
     vec3 spread = light.sun * (slant * many * mix(0.55f, 1.0f, crest) * 0.3183099f);
     // The shares of sky and ground are those of the cumulus (cloud_lit).
@@ -213,16 +266,23 @@ struct SheetMarch {
     vec3 light;
     float transmittance;
     float distance;  // of its middle, by what is seen (m)
+    float farthest;  // where the last of it shows (m)
 };
 
 // From `start` to `end` metres along the ray, both inside the sheet's shell.
 VIPER_INLINE SheetMarch march_sheet(int kind, CloudRay ray, SheetLight light, float amount,
                                     float start, float end) {
     vec3 dark = {0.0f, 0.0f, 0.0f};
-    SheetMarch seen = {dark, 1.0f, start};
+    SheetMarch seen = {dark, 1.0f, start, start};
     float thick = SHEET_THICK_M[kind];
     float sigma = SHEET_DEPTH[kind] / thick;
     int looks = SHEET_LOOKS[kind];
+    // From afar the few looks through threads would beat against them: one in the middle stands for
+    // all. Coming nearer they move apart.
+    float together = sheet_is_ice(kind) ? smoothstep(2.0f * thick, 6.0f * thick, start) : 0.0f;
+    if (together >= 1.0f) {
+        looks = 1;
+    }
     bool puffs =
         kind == SHEET_STRATOCUMULUS || kind == SHEET_ALTOCUMULUS || kind == SHEET_CIRROCUMULUS;
     float way = end - start;
@@ -243,7 +303,7 @@ VIPER_INLINE SheetMarch march_sheet(int kind, CloudRay ray, SheetLight light, fl
         float ahead = way * pow(min(float(i) + 1.0f, float(looks)) / float(looks), power) - next;
         float t = start + next;
         gone = next;
-        vec3 at = cloud_ray_at(ray, t);
+        vec3 at = cloud_ray_at(ray, mix(t, start + 0.5f * way, together));
         float up = clamp((at.z - SHEET_BASE_M[kind]) / thick, 0.0f, 1.0f);
         float reach = max(part, ahead);
         float footprint = max(ray.spread * t, 0.25f * reach);
@@ -256,16 +316,15 @@ VIPER_INLINE SheetMarch march_sheet(int kind, CloudRay ray, SheetLight light, fl
             float above = depth * (1.0f - up);
             float crest = smoothstep(0.1f, 1.0f, both.y);
             if (puffs) {
-                // What stands between here and the sun, in place of what is straight above.
+                // What stands between here and the sun, by how high the cloud is there.
                 vec3 there = at + light.to_sun * to_sun;
                 float up_there = (there.z - SHEET_BASE_M[kind]) / thick;
-                float shade = 0.0f;
-                if (up_there < 1.0f) {
-                    shade = sheet_density(kind, there, up_there, patches, amount,
-                                          max(footprint, 0.3f * to_sun), level * reach)
-                                .x;
-                }
-                above = SHEET_DEPTH[kind] * (0.33f * density + shade * max(1.0f - up_there, 0.2f));
+                float top = sheet_puff(kind, at, patches, amount, footprint, level * reach).top;
+                float top_there = sheet_puff(kind, there, patches, amount,
+                                             max(footprint, 0.3f * to_sun), level * reach)
+                                      .top;
+                above = SHEET_DEPTH[kind] * (0.45f * clamp(top - up, 0.0f, 1.0f) +
+                                             0.75f * clamp(top_there - up_there, 0.0f, 1.0f));
                 depth = max(depth, above);
                 crest = exp(-0.12f * above);
             }
@@ -279,10 +338,16 @@ VIPER_INLINE SheetMarch march_sheet(int kind, CloudRay ray, SheetLight light, fl
         seen.light = seen.light + (last_light + lit) * (0.5f * weight);
         middle += weight * (t - 0.5f * part);
         opacity += weight;
+        if (weight > 0.002f) {
+            seen.farthest = t;
+        }
         seen.transmittance *= through;
         last = density;
         last_light = lit;
         if (seen.transmittance < 0.01f) {
+            // What is left would look about the same.
+            seen.light = seen.light + lit * seen.transmittance;
+            seen.transmittance = 0.0f;
             break;
         }
     }

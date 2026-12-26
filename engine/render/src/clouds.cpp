@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <clouds_sheets.h>
 #include <cmath>
+#include <format>
 #include <shared.h>
 
 namespace viper::render::clouds {
@@ -97,6 +98,20 @@ std::optional<Sheet> parse_sheet(std::string_view name) noexcept {
         }
     }
     return std::nullopt;
+}
+
+std::string sheets_text(const SheetAmounts& amounts) {
+    std::string text;
+    for (std::size_t i = 0; i < kSheets; ++i) {
+        if (amounts[i] > 0.0) {
+            text += std::format(", {} {:.2f}", sheet_name(static_cast<Sheet>(i)), amounts[i]);
+        }
+    }
+    return text;
+}
+
+bool any_sheet(const SheetAmounts& amounts) noexcept {
+    return std::any_of(amounts.begin(), amounts.end(), [](double a) { return a > 0.0; });
 }
 
 double sheet_base(Sheet s) noexcept {

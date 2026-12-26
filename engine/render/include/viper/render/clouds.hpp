@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace viper::render::clouds {
@@ -68,6 +69,9 @@ inline constexpr std::size_t kSheets = 7;
 using SheetAmounts = std::array<double, kSheets>;
 [[nodiscard]] std::string_view sheet_name(Sheet s) noexcept;
 [[nodiscard]] std::optional<Sheet> parse_sheet(std::string_view name) noexcept;
+// ", cirrus 0.5" for each there is.
+[[nodiscard]] std::string sheets_text(const SheetAmounts& amounts);
+[[nodiscard]] bool any_sheet(const SheetAmounts& amounts) noexcept;
 // Height of its base above the ellipsoid, m.
 [[nodiscard]] double sheet_base(Sheet s) noexcept;
 // "cirrus=0.5,stratus=1": sets those in `amounts`. False, and nothing set, if it is not of that

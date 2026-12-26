@@ -249,6 +249,8 @@ bool CloudsPass::create_pipelines(const TargetFormat& format) {
     d.color_formats = {kMarchFormat, kDistanceFormat};
     d.fragment = "clouds_march.frag";
     p.march = create_graphics_pipeline(ctx_.gpu(), d);
+    d.fragment = "clouds_march_sheets.frag";
+    p.march_sheets = create_graphics_pipeline(ctx_.gpu(), d);
     d.color_formats = {kMarchFormat};
     d.fragment = "clouds_smooth.frag";
     p.smooth = create_graphics_pipeline(ctx_.gpu(), d);
@@ -260,8 +262,8 @@ bool CloudsPass::create_pipelines(const TargetFormat& format) {
     d.blend = GraphicsPipelineDesc::Blend::Premultiplied;
     d.write_masks = {kRgb};
     p.upsample = create_graphics_pipeline(ctx_.gpu(), d);
-    const bool built =
-        p.march != VK_NULL_HANDLE && p.smooth != VK_NULL_HANDLE && p.upsample != VK_NULL_HANDLE;
+    const bool built = p.march != VK_NULL_HANDLE && p.march_sheets != VK_NULL_HANDLE &&
+                       p.smooth != VK_NULL_HANDLE && p.upsample != VK_NULL_HANDLE;
     pipes_.add(format, p);
     return built;
 }
@@ -474,7 +476,9 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     if (pipes == nullptr) {
         return;
     }
-    if (pipes->march == VK_NULL_HANDLE || pipes->smooth == VK_NULL_HANDLE ||
+    const VkPipeline march =
+        clouds::any_sheet(settings_.clouds_sheets) ? pipes->march_sheets : pipes->march;
+    if (march == VK_NULL_HANDLE || pipes->smooth == VK_NULL_HANDLE ||
         pipes->upsample == VK_NULL_HANDLE) {
         return;
     }
@@ -557,7 +561,7 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     std::vector<BufferAccess> buffers;
     atmosphere_.table_uses(uses, buffers);  // haze, transmittance and sky irradiance
     rc.graph.add_pass("clouds march" + suffix, std::move(uses), std::move(buffers),
-                      [v, draw, pipe = pipes->march](PassContext& c) {
+                      [v, draw, pipe = march](PassContext& c) {
                           Image* const images[] = {&v->march, &v->distance};
                           // Every pixel is written.
                           draw(c, pipe, v->march_extent, images, VK_ATTACHMENT_LOAD_OP_DONT_CARE);

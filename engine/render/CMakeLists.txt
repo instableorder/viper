@@ -51,6 +51,7 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   backdrop.frag
   backdrop.vert
   clouds_march.frag
+  clouds_march_sheets.frag
   clouds_open.comp
   clouds_smooth.frag
   clouds_sun.comp

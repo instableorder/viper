@@ -65,10 +65,12 @@ public:
 private:
     struct Pipes {
         VkPipeline march = VK_NULL_HANDLE;
+        VkPipeline march_sheets = VK_NULL_HANDLE;  // with the layered clouds
         VkPipeline smooth = VK_NULL_HANDLE;
         VkPipeline upsample = VK_NULL_HANDLE;
         void destroy(Gpu& gpu) {
             gpu.destroy_later(march);
+            gpu.destroy_later(march_sheets);
             gpu.destroy_later(smooth);
             gpu.destroy_later(upsample);
         }

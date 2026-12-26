@@ -92,7 +92,7 @@ bool BenchRun::write(const render::Renderer& renderer, const render::RenderSetti
             .max_samples =
                 render::clouds::effective_steps(settings.clouds_steps, settings.clouds_quality),
             .coverage = settings.clouds_coverage,
-            .field = std::string{style->name},
+            .field = std::string{style->name} + render::clouds::sheets_text(settings.clouds_sheets),
             .march_width = march->width,
             .march_height = march->height};
     }
