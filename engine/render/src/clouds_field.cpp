@@ -11,6 +11,7 @@
 #include <shared.h>
 #include <span>
 #include <thread>
+#include <utility>
 
 namespace viper::render::clouds {
 
@@ -250,10 +251,38 @@ private:
             clouds.push_back({x, y, r, solid, skirt, index});
             heap(x, y, r, dying ? height * 0.6F : height, skirt);
             if (claim(first_ball, alone)) {
+                if (!alone && !dying) {
+                    scraps(x, y, r);
+                }
                 return;
             }
             clouds.pop_back();
             balls.resize(first_ball);
+        }
+    }
+
+    // Shreds beside a cloud, that have come loose or are only beginning: thin, each a cloud of its
+    // own.
+    void scraps(float x, float y, float radius) {
+        const int count = static_cast<int>(rnd() * (1.5F + radius / 350.0F));
+        for (int i = 0; i < count; ++i) {
+            const float a = rnd(0.0F, 2.0F * kPi);
+            const float away = radius * rnd(1.0F, 1.6F) + 150.0F;
+            const float r = rnd(130.0F, 330.0F);
+            const float at_x = std::fmod(x + away * std::cos(a) + kTileM, kTileM);
+            const float at_y = std::fmod(y + away * std::sin(a) + kTileM, kTileM);
+            const auto index = static_cast<std::uint32_t>(clouds.size());
+            const std::size_t first_ball = balls.size();
+            clouds.push_back({at_x, at_y, r, rnd(0.0F, 0.35F), 0.0F, index});
+            const float low = rnd(0.2F, 3.0F) * r;
+            for (int k = 0; k < 4; ++k) {
+                const float along = rnd(-1.3F, 1.3F) * r;
+                const float across = rnd(-0.4F, 0.4F) * r;
+                balls.push_back({at_x + std::cos(kWind) * along - std::sin(kWind) * across,
+                                 at_y + std::sin(kWind) * along + std::cos(kWind) * across,
+                                 low + rnd(-0.2F, 0.4F) * r, r * rnd(0.3F, 0.6F), index, 0.0F});
+            }
+            claim(first_ball, false);
         }
     }
 
@@ -361,38 +390,61 @@ private:
         }
     }
 
+    // One tower stands out, off the middle. The others are the lower the further they are from it,
+    // and gather around it, so that the cloud is bulky there and falls away to its ends.
     void heap(float x, float y, float radius, float height, float skirt) {
         const auto cloud = static_cast<std::uint32_t>(clouds.size() - 1);
-        const float columns =
-            rnd(1.0F, 2.2F) * std::sqrt(radius / (style_.turret * 450.0F)) * style_.crowd;
+        const int columns =
+            1 + static_cast<int>(rnd(1.0F, 2.2F) * std::sqrt(radius / (style_.turret * 450.0F)) *
+                                 style_.crowd);
         // Drawn out along the wind, more or less.
-        const float length = style_.stretch * rnd(0.85F, 1.15F);
-        const float stretch = rnd(0.7F, 1.1F) / style_.stretch;
-        const float heading = kWind + rnd(-0.5F, 0.5F);
+        const float drawn = mix(1.0F, style_.stretch, rnd(0.35F, 1.2F));
+        const float length = std::sqrt(drawn) * 1.1F;
+        const float width = 1.0F / std::sqrt(drawn);
+        const float heading = kWind + rnd(-0.7F, 0.7F);
         const float ca = std::cos(heading);
         const float sa = std::sin(heading);
-        const float lean = rnd(0.02F, 0.16F);
-        for (int t = 0; t < 1 + static_cast<int>(columns); ++t) {
+        const float lean = rnd(0.04F, 0.22F);
+        const float main_u = rnd(-0.5F, 0.5F);
+        const float main_v = rnd(-0.25F, 0.25F);
+        const auto place_at = [&](float u, float v) {
+            const float du = u * radius * length;
+            const float dv = v * radius * width;
+            return std::pair{x + ca * du - sa * dv, y + sa * du + ca * dv};
+        };
+        for (int t = 0; t < columns; ++t) {
             const bool main = t == 0;
-            const float rho =
-                main ? rnd(0.0F, 0.5F) : std::sqrt(rnd(0.1F, 1.0F)) * (1.0F - 0.6F * style_.turret);
-            const float a = rnd(0.0F, 2.0F * kPi);
-            const float u = rho * std::cos(a) * radius * length;
-            const float v = rho * std::sin(a) * radius * stretch;
-            const float tx = x + ca * u - sa * v;
-            const float ty = y + sa * u + ca * v;
-            const float top = height * (main ? 1.0F : (1.0F - 0.45F * rho * rho) * rnd(0.3F, 1.0F));
-            float foot = radius * style_.turret * (main ? 1.0F : rnd(0.55F, 1.0F));
-            foot = std::min(foot, std::max(top * 0.75F, 0.35F * foot));
+            float u = main_u;
+            float v = main_v;
+            if (!main) {
+                const float a = rnd(0.0F, 2.0F * kPi);
+                const float away = std::pow(rnd(), 0.8F);
+                u = std::clamp(main_u + away * 1.25F * std::cos(a), -0.95F, 0.95F);
+                v = std::clamp(main_v + away * 0.9F * std::sin(a), -0.7F, 0.7F);
+            }
+            const float far = std::hypot(u - main_u, v - main_v);
+            const auto [tx, ty] = place_at(u, v);
+            const float top = height * (main ? 1.0F
+                                             : std::max(1.0F - 0.75F * far, 0.2F) *
+                                                   (t < 3 ? rnd(0.7F, 1.0F) : rnd(0.35F, 0.95F)));
+            float foot = radius * style_.turret *
+                         (main ? 1.0F : rnd(0.45F, 1.0F) * (1.0F - 0.35F * std::min(far, 1.0F)));
+            foot = std::min(foot, std::max(top * 0.48F, 0.3F * foot));
             // A rising column: a wide foot, a waist, a bulging head.
             const float head = top - foot * 0.8F;
             for (float z = std::min(top - foot, 0.25F * foot);;) {
                 const float f = std::clamp(z / std::max(head, 1.0F), 0.0F, 1.0F);
-                float r = foot * (1.0F - style_.taper * f) * rnd(0.8F, 1.12F);
+                float r = foot * (1.0F - style_.taper * f) * rnd(0.68F, 1.12F);
                 r = std::min(r, std::max(top - z, 0.5F * foot) * 1.05F);
-                const float bx = tx + lean * z + rnd(-0.2F, 0.2F) * r;
-                const float by = ty + rnd(-0.2F, 0.2F) * r;
+                const float bx = tx + lean * z + rnd(-0.45F, 0.45F) * r;
+                const float by = ty + rnd(-0.45F, 0.45F) * r;
                 grow({bx, by, z, r, cloud, skirt}, 2, f > 0.6F ? 0.6F : 1.0F);
+                // A smaller one bulges out beside it, or the column would look turned on a lathe.
+                const float side = rnd(0.0F, 2.0F * kPi);
+                const float bud = r * rnd(0.45F, 0.75F);
+                grow({bx + 0.8F * r * std::cos(side), by + 0.8F * r * std::sin(side),
+                      std::max(z - rnd(0.0F, 0.6F) * r, 0.2F * bud), bud, cloud, skirt},
+                     1, 1.0F);
                 if (z >= head) {
                     break;
                 }
@@ -400,16 +452,14 @@ private:
             }
         }
         // Low heaps around them, so that the base is the widest part.
-        const int low = 5 + static_cast<int>(radius * style_.stretch / 220.0F);
+        const int low = 5 + static_cast<int>(radius * style_.stretch / 260.0F);
         for (int i = 0; i < low; ++i) {
             const float a = 2.0F * kPi * (static_cast<float>(i) + rnd()) / static_cast<float>(low);
-            const float rho = rnd(0.55F, 0.95F);
-            const float r = radius * rnd(0.14F, 0.36F);
-            const float u = rho * std::cos(a) * radius * length;
-            const float v = rho * std::sin(a) * radius * stretch;
-            const float z = rnd(0.0F, 0.35F) * r;
-            (void)rnd();
-            grow({x + ca * u - sa * v, y + sa * u + ca * v, z, r, cloud, skirt}, 1, 1.0F);
+            const float rho = std::sqrt(rnd(0.02F, 0.9F));
+            const float r = radius * rnd(0.10F, 0.34F);
+            const auto [bx, by] =
+                place_at(mix(main_u, 0.0F, rho) + rho * std::cos(a), rho * std::sin(a));
+            grow({bx, by, rnd(0.0F, 0.5F) * r, r, cloud, skirt}, 1, 1.0F);
         }
     }
 

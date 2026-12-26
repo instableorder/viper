@@ -167,6 +167,13 @@ VIPER_CONST float CLOUD_HEAD_FULL_M = 380.0f;
 // The rim: the lowest part of a cloud is thin at its sides and solid this deep. How ragged it is.
 VIPER_CONST float CLOUD_THREAD_M = VIPER_CLOUDS_MAP_M / 400.0f;
 VIPER_CONST float CLOUD_THREAD_SWING = 90.0f;
+// The underside: how often its lumps repeat, how high it rises at the sides, over what depth into
+// the cloud, and between its lumps.
+VIPER_CONST float CLOUD_BELLY_M = VIPER_CLOUDS_MAP_M / 28.0f;
+VIPER_CONST float CLOUD_BELLY_RISE_M = 190.0f;
+VIPER_CONST float CLOUD_BELLY_RIM_M = 240.0f;
+VIPER_CONST float CLOUD_BELLY_LUMP_M = 150.0f;
+VIPER_CONST float CLOUD_BELLY_HIGHEST_M = 620.0f;  // above this none of it matters
 // Up to this height above the base the air is on its way to being cloud.
 VIPER_CONST float CLOUD_FUZZ_M = 170.0f;
 VIPER_CONST float CLOUD_FOOT_M = 150.0f;
@@ -225,23 +232,36 @@ VIPER_INLINE CloudPoint cloud_point(vec3 at, vec2 map, float base, float footpri
         return none;
     }
     float solid = map.y;
+    // The underside is no plate: it rises towards the sides and hangs in broad lumps. `up`: above
+    // it.
+    float up = above;
+    float lump = 0.5f;
+    if (above < CLOUD_BELLY_HIGHEST_M) {
+        vec3 under = {at.x * (1.0f / CLOUD_BELLY_M), at.y * (1.0f / CLOUD_BELLY_M), 0.37f};
+        lump = clamp(
+            0.5f + 1.7f * (cloud_detail(under, max(cloud_lod(footprint, CLOUD_BELLY_M), 1.0f)).x -
+                           CLOUD_DETAIL_MEAN.x),
+            0.0f, 1.0f);
+        up -= CLOUD_BELLY_RISE_M * (1.0f - smoothstep(-60.0f, CLOUD_BELLY_RIM_M, rough)) +
+              CLOUD_BELLY_LUMP_M * (1.0f - lump);
+    }
     float head =
-        smoothstep(CLOUD_HEAD_FROM_M, CLOUD_HEAD_FULL_M, above) * smoothstep(0.35f, 0.8f, solid);
+        smoothstep(CLOUD_HEAD_FROM_M, CLOUD_HEAD_FULL_M, up) * smoothstep(0.35f, 0.8f, solid);
     // Air that sinks beside a cloud spreads at its base, as on a plate of glass: a thin foot...
-    side += CLOUD_FOOT_M * solid * (1.0f - smoothstep(20.0f, CLOUD_FRAY_HIGH_M, above));
+    side += CLOUD_FOOT_M * solid * (1.0f - smoothstep(20.0f, CLOUD_FRAY_HIGH_M, up));
     // ...that frays to the sides as if it dissolved there.
-    float fray = (1.0f - smoothstep(CLOUD_FRAY_LOW_M, CLOUD_FRAY_HIGH_M, above)) *
+    float fray = (1.0f - smoothstep(CLOUD_FRAY_LOW_M, CLOUD_FRAY_HIGH_M, up)) *
                  (1.0f - smoothstep(-0.2f * CLOUD_FRAY_M, CLOUD_FRAY_M, side));
     solid *= 1.0f - CLOUD_FRAY * fray;
     // The base is smoother than the heads.
-    float calm = mix(0.75f, 1.0f, smoothstep(0.0f, 260.0f, above));
+    float calm = mix(0.75f, 1.0f, smoothstep(0.0f, 260.0f, up));
     vec3 q = at * (1.0f / CLOUD_COARSE_M) + CLOUD_COARSE_SHIFT;
     vec2 a = cloud_detail(q, cloud_lod(footprint, CLOUD_COARSE_M));
     a.x -= CLOUD_DETAIL_MEAN.x;
     a.y -= CLOUD_DETAIL_MEAN.y;
     float d = side + calm * CLOUD_COARSE_SWING * mix(2.6f * a.y - 0.16f, 0.6f * a.x, solid);
     // Growing heads get domes; thin, low and dissolving edges get threads.
-    float wisp = clamp(1.0f - solid + 0.75f * (1.0f - smoothstep(0.0f, 220.0f, above)) +
+    float wisp = clamp(1.0f - solid + 0.75f * (1.0f - smoothstep(0.0f, 220.0f, up)) +
                            0.5f * (1.0f - smoothstep(-0.17f, 0.08f, a.y)),
                        0.0f, 1.0f);
     float fine = 0.0f;
@@ -264,7 +284,7 @@ VIPER_INLINE CloudPoint cloud_point(vec3 at, vec2 map, float base, float footpri
              mix(1.8f, 1.0f, solid);
     }
     float torn = max(fray, 1.0f - map.y);  // the heads get none
-    float low = 1.0f - smoothstep(0.5f * CLOUD_FUZZ_M, 1.5f * CLOUD_FUZZ_M, above);
+    float low = 1.0f - smoothstep(0.5f * CLOUD_FUZZ_M, 1.5f * CLOUD_FUZZ_M, up);
     float thread = 0.0f;
     if (detail >= CLOUD_DETAIL_FINE && max(torn, low) > 0.0f && d > -CLOUD_THREAD_SWING) {
         // Finer threads, lying flat.
@@ -311,7 +331,7 @@ VIPER_INLINE CloudPoint cloud_point(vec3 at, vec2 map, float base, float footpri
     // Never out of what the map and the shape call empty, where the cloud would end in a wall.
     side = min(d, rough + VIPER_CLOUDS_SWING_M - 10.0f);
     // One height at which the air begins to condense: nothing hangs below the base.
-    float over_base = above + CLOUD_BASE_ROUGH_M * a.y + CLOUD_FUZZ_M * low * thread;
+    float over_base = up + CLOUD_BASE_ROUGH_M * a.y + CLOUD_FUZZ_M * low * thread;
     d = min(side, over_base + 10.0f);
     // No edge sharper than what the sample stands for.
     float edge = max(CLOUD_EDGE_M * mix(1.0f, 10.0f, wisp), max(footprint, soft));
@@ -319,14 +339,14 @@ VIPER_INLINE CloudPoint cloud_point(vec3 at, vec2 map, float base, float footpri
     CloudPoint cloud = {0.0f, begun * edge, clear, 1.0f};
     if (begun > 0.0f) {
         // Low down the skin is at the sides only, or the middle of the base would be thin.
-        float deep = mix(side, d, smoothstep(0.0f, 250.0f, above));
+        float deep = mix(side, d, smoothstep(0.0f, 250.0f, up));
         cloud.density = smoothstep(0.0f, 1.0f, begun) * mix(0.10f, 1.0f, solid * solid) *
-                        mix(0.55f, 1.0f, smoothstep(0.0f, 500.0f, above)) *
+                        mix(0.55f, 1.0f, smoothstep(0.0f, 500.0f, up)) *
                         mix(0.004f, 1.0f, pow(smoothstep(-40.0f, CLOUD_FUZZ_M, over_base), 2.0f)) *
                         mix(mix(CLOUD_SKIN, CLOUD_HEAD_SKIN, head), 1.0f,
                             smoothstep(0.0f, mix(CLOUD_SKIN_M, CLOUD_HEAD_SKIN_M, head), deep)) *
-                        cloud_rim(side + CLOUD_RIM_RAGGED_M * (a.y + 0.4f * fine), above);
-        float lobes = 1.1f * a.x + 0.6f * fine + 2.2f * seams;
+                        cloud_rim(side + CLOUD_RIM_RAGGED_M * (a.y + 0.4f * fine), up);
+        float lobes = 1.1f * a.x + 0.6f * fine + 2.2f * seams + 1.6f * low * (lump - 0.5f);
         float crest = 1.0f - smoothstep(-CLOUD_HOLLOW_M, CLOUD_HOLLOW_M,
                                         min(rough, 12.0f + 0.5f * over_base));
         // Light gets through a cloud that dissolves: it has no dark hollows.
