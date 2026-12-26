@@ -93,9 +93,10 @@ struct Extent2 {
 // vertical field of view (about 9 per degree at 0.5). This is that screen's pixel
 // (tangent units, 2 tan 30 / 1080).
 inline constexpr double kReferencePixelTan = 1.069167e-3;
-// March image size for eyes of these fields of view (one image holds them all, so the
-// coarsest axis of any eye sets it). Kept between a quarter of the target (below that the
-// depth footprint scan misses pixels) and the target's own size.
+// March image size for eyes of these fields of view, even in angle (march_to_ndc,
+// shaders/clouds_upsample.h). One image holds them all, so the widest eye sets each axis. Kept
+// between a quarter of the target (below that the depth footprint scan misses pixels) and the
+// target's own size.
 [[nodiscard]] Extent2 march_extent_by_angle(Extent2 target, std::span<const Fov> eyes,
                                             double scale) noexcept;
 

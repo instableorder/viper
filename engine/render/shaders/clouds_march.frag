@@ -15,6 +15,7 @@
 #define CLOUDS_SHAPE_M pc.layer.z
 #include "clouds_field.glsl"
 #include "clouds_ray.h"
+#include "clouds_upsample.h"
 
 layout(set = 1, binding = 4) uniform sampler3D open_volume;
 layout(set = 1, binding = 5) uniform sampler3D sun_depth;
@@ -57,20 +58,26 @@ vec3 cloud_sunlight(float t) {
 
 void main() {
     ViewData v = frame.views[gl_ViewIndex];
-    vec3 dir = view_ray(v, in_ndc);
-    float scale = ray_scale(v, in_ndc);
+    vec2 ndc = in_ndc;
+    if (pc.even > 0.0) {
+        ndc.x = march_to_ndc(in_ndc.x, -v.fov.x, v.fov.y);
+        ndc.y = march_to_ndc(in_ndc.y, -v.fov.z, v.fov.w);
+    }
+    vec3 dir = view_ray(v, ndc);
+    float scale = ray_scale(v, ndc);
 
     // Nearest depth under the pixel: the march stops at the closest surface in
     // its footprint, and the upsample takes the pixel only where that fits.
     ivec2 full = textureSize(scene_depth, 0).xy;
-    ivec2 centre_px = ivec2((in_ndc * 0.5 + 0.5) * vec2(full));
-    int span = clamp(int(ceil(float(full.x) / pc.march_width)), 1, 4);  // full-size pixels per march pixel
+    ivec2 centre_px = ivec2((ndc * 0.5 + 0.5) * vec2(full));
+    // Full-size pixels per march pixel, along each axis.
+    ivec2 span = clamp(ivec2(ceil(fwidth(ndc) * 0.5 * vec2(full))), ivec2(1), ivec2(5));
     // Depth 1 is the hidden-area mask (eye_mask.vert), no surface: it must not
     // cut the march short for the visible pixels beside it.
     float depth = 0.0;
     bool visible = false;
-    for (int y = 0; y < span; ++y) {
-        for (int x = 0; x < span; ++x) {
+    for (int y = 0; y < span.y; ++y) {
+        for (int x = 0; x < span.x; ++x) {
             ivec2 p = clamp(centre_px + ivec2(x, y) - span / 2, ivec2(0), full - 1);
             float d = texelFetch(scene_depth, ivec3(p, gl_ViewIndex), 0).r;
             if (d < 1.0) {
@@ -105,7 +112,7 @@ void main() {
     ray.along = vec2(dot(dir, frame.cloud_east.xyz), dot(dir, frame.cloud_north.xyz));
     ray.climb = climb;
     ray.centre = planet + v.eye_up.w;
-    ray.spread = (v.fov.x + v.fov.y) / pc.march_width;
+    ray.spread = (pc.even > 0.0 ? atan(v.fov.x) + atan(v.fov.y) : v.fov.x + v.fov.y) / pc.march_width;
     ray_dir = dir;
     ray_eye = v.eye_up.xyz * ray.centre;
 

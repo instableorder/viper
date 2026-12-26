@@ -368,6 +368,10 @@ struct CloudsPush {
     float calm;
     float glow_fade;  // CloudLight
     float sharpen;    // the upsample: cubic_weights
+    float even;       // 1: march pixels even in angle (march_to_ndc), 0: in the image
+    int pad0;
+    int pad1;
+    int pad2;
 };
 
 // One layer of a light volume, or all (clouds_sun.comp, clouds_open.comp).

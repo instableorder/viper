@@ -9,8 +9,25 @@
 
 #ifdef __cplusplus
 namespace viper::render::gpu {
+using std::atan;
 using std::exp;
+using std::tan;
 #endif
+
+// An image that is even in tangents spends more than twice as many pixels on a degree at the rim of
+// a headset's wide view as in its middle, and the lenses show less there. The march image is even
+// in angle instead, along each axis. `low` and `high`: the axis' ends as tangents, -left and right.
+// Place on the axis, -1..1, of the march image to that of the eye's image.
+VIPER_INLINE float march_to_ndc(float at, float low, float high) {
+    float angle = mix(atan(low), atan(high), 0.5f * at + 0.5f);
+    return 2.0f * (tan(angle) - low) / (high - low) - 1.0f;
+}
+
+// The inverse.
+VIPER_INLINE float ndc_to_march(float at, float low, float high) {
+    float angle = atan(mix(low, high, 0.5f * at + 0.5f));
+    return 2.0f * (angle - atan(low)) / (atan(high) - atan(low)) - 1.0f;
+}
 
 // How well a march pixel that stopped at `stopped` metres fits a pixel whose surface is `here`
 // metres away: 1 the same distance, 0 not at all.

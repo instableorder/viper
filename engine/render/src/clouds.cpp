@@ -83,7 +83,7 @@ QualityNumbers quality_numbers(Quality q) noexcept {
         case Quality::Target: break;
         case Quality::Low: return {0.65, 2.0F, 0.005F, 2, 220.0F, 4, 2, 0.0F, 0.8F, 128};
     }
-    return {0.82, 1.5F, 0.003F, 3, 220.0F, 4, 2, 0.0F, 0.8F, 160};
+    return {0.82, 2.0F, 0.005F, 2, 220.0F, 4, 2, 0.0F, 0.8F, 128};
 }
 
 float glow_fade(double scatter) noexcept {
@@ -108,13 +108,18 @@ Extent2 march_extent(Extent2 target, double scale) noexcept {
 }
 
 Extent2 march_extent_by_angle(Extent2 target, std::span<const Fov> eyes, double scale) noexcept {
-    double of_target = 0.0;
+    double across = 0.0;
+    double down = 0.0;
     for (const Fov& f : eyes) {
-        of_target = std::max(
-            {of_target, (f.left + f.right) / target.width, (f.up + f.down) / target.height});
+        across = std::max(across, std::atan(f.left) + std::atan(f.right));
+        down = std::max(down, std::atan(f.up) + std::atan(f.down));
     }
-    of_target *= scale / kReferencePixelTan;
-    return march_extent(target, std::clamp(of_target, 0.25, 1.0));
+    const auto pixels = [scale](double angle, std::uint32_t most) {
+        const double full = most;
+        return static_cast<std::uint32_t>(
+            std::lround(std::clamp(angle * scale / kReferencePixelTan, 0.25 * full, full)));
+    };
+    return {pixels(across, target.width), pixels(down, target.height)};
 }
 
 }  // namespace viper::render::clouds

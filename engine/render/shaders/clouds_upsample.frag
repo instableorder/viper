@@ -22,7 +22,13 @@ void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     ivec2 full = textureSize(scene_depth, 0).xy;
     ivec2 low = textureSize(march_image, 0).xy;
-    vec2 at = (vec2(pixel) + 0.5) * vec2(low) / vec2(full) - 0.5;
+    ViewData v = frame.views[gl_ViewIndex];
+    vec2 march_ndc = in_ndc;
+    if (pc.even > 0.0) {
+        march_ndc.x = ndc_to_march(in_ndc.x, -v.fov.x, v.fov.y);
+        march_ndc.y = ndc_to_march(in_ndc.y, -v.fov.z, v.fov.w);
+    }
+    vec2 at = (march_ndc * 0.5 + 0.5) * vec2(low) - 0.5;
     ivec2 i0 = ivec2(floor(at));
     vec2 f = at - vec2(i0);
 
@@ -44,7 +50,6 @@ void main() {
     if (empty && farthest >= NO_SURFACE) {
         discard;
     }
-    ViewData v = frame.views[gl_ViewIndex];
     float depth = texelFetch(scene_depth, ivec3(pixel, gl_ViewIndex), 0).r;
     float distance_here = surface_distance(depth, ray_scale(v, in_ndc));
     if (empty && (distance_here <= farthest || distance_fit(farthest, distance_here) > 0.5)) {
