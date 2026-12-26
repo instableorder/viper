@@ -159,3 +159,17 @@ VIPER_TEST("cloud sheets: a deck sends back and lets through no more light than 
         }
     }
 }
+
+VIPER_TEST("cloud sheets: one number leads the low clouds from clear to overcast") {
+    CHECK(low_clouds(0.0).coverage == 0.0 && low_clouds(0.0).stratocumulus == 0.0);
+    CHECK(low_clouds(1.0).stratocumulus == 1.0);
+    LowClouds last = low_clouds(0.0);
+    for (int i = 1; i <= 100; ++i) {
+        const double cover = 0.01 * i;
+        const LowClouds low = low_clouds(cover);
+        CHECK(low.coverage >= last.coverage && low.stratocumulus >= last.stratocumulus);
+        CHECK(low.coverage + low.stratocumulus > last.coverage + last.stratocumulus);
+        CHECK(std::abs(cover_of(low) - cover) < 1e-9);
+        last = low;
+    }
+}

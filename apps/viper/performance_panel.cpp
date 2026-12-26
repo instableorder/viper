@@ -162,6 +162,15 @@ void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
     }
     slider("far clouds: kept from last frames", settings_.clouds_keep, 0.0, 0.98, "%.2f");
     slider("light soaking in", settings_.clouds_scatter, 0.0, 1.0, "%.2f");
+    double& stratocumulus =
+        settings_.clouds_sheets[static_cast<std::size_t>(render::clouds::Sheet::Stratocumulus)];
+    double cover = render::clouds::cover_of({settings_.clouds_coverage, stratocumulus});
+    slider("low clouds: clear to overcast", cover, 0.0, 1.0, "%.2f");
+    if (ImGui::IsItemEdited()) {
+        const render::clouds::LowClouds low = render::clouds::low_clouds(cover);
+        settings_.clouds_coverage = std::min(low.coverage, renderer.greatest_cloud_coverage());
+        stratocumulus = low.stratocumulus;
+    }
     slider("cumulus: share of the sky", settings_.clouds_coverage, 0.0,
            renderer.greatest_cloud_coverage(), "%.2f");
     for (std::size_t i = render::clouds::kSheets; i-- > 0;) {

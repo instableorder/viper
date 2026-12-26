@@ -136,6 +136,9 @@ VIPER_INLINE SheetPuff sheet_puff(int kind, vec3 at, float patches, float amount
     }
     float tall = 0.8f * head + 0.35f * small + (kind == SHEET_ALTOCUMULUS ? 0.8f : 1.1f) * patches +
                  1.0f * amount - 0.42f + 0.4f * frizz;
+    if (kind == SHEET_STRATOCUMULUS) {
+        tall += 0.32f * smoothstep(0.7f, 1.0f, amount);  // all of it is an overcast without a hole
+    }
     SheetPuff puff = {0.2f + 1.67f * tall, frizz + 0.5f * small, per_m};
     return puff;
 }
@@ -365,8 +368,10 @@ VIPER_INLINE SheetMarch march_sheet(int kind, CloudRay ray, SheetLight light, fl
                 float top_there = sheet_puff(kind, there, patches, amount,
                                              max(footprint, 0.3f * to_sun), level * reach)
                                       .top;
-                above = SHEET_DEPTH[kind] * (0.45f * clamp(top - up, 0.0f, 1.0f) +
-                                             0.75f * clamp(top_there - up_there, 0.0f, 1.0f));
+                // No higher than the sheet goes, however much cloud there is.
+                above = SHEET_DEPTH[kind] *
+                        (0.45f * clamp(min(top, 1.0f) - up, 0.0f, 1.0f) +
+                         0.75f * clamp(min(top_there, 1.0f) - up_there, 0.0f, 1.0f));
                 depth = max(depth, above);
                 crest = exp(-0.12f * above);
             } else if (!is_flat) {

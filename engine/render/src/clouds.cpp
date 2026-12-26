@@ -114,6 +114,23 @@ bool any_sheet(const SheetAmounts& amounts) noexcept {
     return std::any_of(amounts.begin(), amounts.end(), [](double a) { return a > 0.0; });
 }
 
+namespace {
+// Up to this cover there is cumulus only. More of it would show that the field repeats.
+constexpr double kCumulusCover = 0.35;
+constexpr double kMostCumulus = 0.30;
+}  // namespace
+
+LowClouds low_clouds(double cover) noexcept {
+    const double c = std::clamp(cover, 0.0, 1.0);
+    return {std::min(c / kCumulusCover, 1.0) * kMostCumulus,
+            std::max((c - kCumulusCover) / (1.0 - kCumulusCover), 0.0)};
+}
+
+double cover_of(const LowClouds& low) noexcept {
+    return low.stratocumulus > 0.0 ? kCumulusCover + low.stratocumulus * (1.0 - kCumulusCover)
+                                   : std::min(low.coverage / kMostCumulus, 1.0) * kCumulusCover;
+}
+
 double sheet_base(Sheet s) noexcept {
     return static_cast<double>(gpu::SHEET_BASE_M[static_cast<std::size_t>(s)]);
 }

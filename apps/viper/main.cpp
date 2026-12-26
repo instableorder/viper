@@ -127,6 +127,8 @@
 //                          samples towards the sun
 //     --clouds-coverage F  the share of the sky with cloud overhead, from 0 (clear). small:
 //                          default 0.11, at most 0.22; towers: default 0.3, at most 0.49
+//     --clouds-cover F     the low clouds from clear (0) to overcast (1): sets --clouds-coverage
+//                          and the stratocumulus of --clouds-sheets (console: render cloud-cover)
 //     --clouds-keep F      share of far clouds kept from the last frames, 0..0.98, against shimmer
 //     --clouds-sheets LIST  layered clouds at their heights, NAME=AMOUNT (0..1) with commas:
 //                          stratus, stratocumulus, altocumulus, altostratus, cirrocumulus,
@@ -547,6 +549,13 @@ std::optional<Options> parse_args(int argc, char** argv) {
             double coverage = 0.0;
             ok = parse_number(value(), coverage) && coverage >= 0.0 && coverage <= 1.0;
             o.clouds_coverage = coverage;
+        } else if (a == "--clouds-cover") {
+            double cover = 0.0;
+            ok = parse_number(value(), cover) && cover >= 0.0 && cover <= 1.0;
+            const render::clouds::LowClouds low = render::clouds::low_clouds(cover);
+            o.clouds_coverage = low.coverage;
+            o.clouds_sheets[static_cast<std::size_t>(render::clouds::Sheet::Stratocumulus)] =
+                low.stratocumulus;
         } else if (a == "--clouds-keep") {
             ok = parse_number(value(), o.clouds_keep) && o.clouds_keep >= 0.0 &&
                  o.clouds_keep <= 0.98;
@@ -1419,8 +1428,9 @@ int main(int argc, char** argv) {
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
         "mie, hud, displays (cockpit display brightness), fov, scale, clouds on|off, "
-        "cloud-quality film|reference|high|target|low, cloud-coverage (the share of the sky with "
-        "cloud), cloud-scale (0: the quality's), cloud-sheet NAME AMOUNT and cloud-steps (how "
+        "cloud-quality film|reference|high|target|low, cloud-cover (low clouds from clear, 0, to "
+        "overcast, 1), cloud-coverage (the share of the sky with cumulus), cloud-scale (0: the "
+        "quality's), cloud-sheet NAME AMOUNT and cloud-steps (how "
         "often a ray looks at most, "
         "0: the quality's) (with --clouds), "
         "stress-min-pixels, stress-tree-far-pixels, stress-shadow-strength, "
@@ -1568,6 +1578,16 @@ int main(int argc, char** argv) {
                 out.push_back(cloud_scale());
                 return;
             }
+            if (args.size() == 2 && args[0] == "cloud-cover" && sim::parse_double(args[1], x) &&
+                x >= 0.0 && x <= 1.0) {
+                const render::clouds::LowClouds low = render::clouds::low_clouds(x);
+                settings.clouds_coverage = std::min(low.coverage, most_cloud);
+                settings
+                    .clouds_sheets[static_cast<std::size_t>(render::clouds::Sheet::Stratocumulus)] =
+                    low.stratocumulus;
+                out.push_back(std::format("cloud-cover {}", x));
+                return;
+            }
             if (args.size() == 2 && args[0] == "cloud-coverage" && sim::parse_double(args[1], x) &&
                 x > most_cloud) {
                 out.push_back(
@@ -1584,7 +1604,7 @@ int main(int argc, char** argv) {
             }
             out.emplace_back(
                 "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels|"
-                "cloud-coverage|cloud-scatter|cloud-keep|cloud-scale|cloud-steps|"
+                "cloud-cover|cloud-coverage|cloud-scatter|cloud-keep|cloud-scale|cloud-steps|"
                 "stress-min-pixels|stress-tree-far-pixels|stress-shadow-strength|"
                 "stress-shadow-far-texels|"
                 "terrain-mesh-pixels VALUE, "

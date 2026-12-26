@@ -72,6 +72,16 @@ using SheetAmounts = std::array<double, kSheets>;
 // ", cirrus 0.5" for each there is.
 [[nodiscard]] std::string sheets_text(const SheetAmounts& amounts);
 [[nodiscard]] bool any_sheet(const SheetAmounts& amounts) noexcept;
+
+// The low clouds of a sky from clear (0) to overcast (1), in one number: first the cumulus become
+// more, then stratocumulus at their base closes the gaps.
+struct LowClouds {
+    double coverage;  // RenderSettings::clouds_coverage
+    double stratocumulus;
+};
+[[nodiscard]] LowClouds low_clouds(double cover) noexcept;
+// The number that comes closest to what there is.
+[[nodiscard]] double cover_of(const LowClouds& low) noexcept;
 // Height of its base above the ellipsoid, m.
 [[nodiscard]] double sheet_base(Sheet s) noexcept;
 // "cirrus=0.5,stratus=1": sets those in `amounts`. False, and nothing set, if it is not of that
