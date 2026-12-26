@@ -313,7 +313,7 @@ VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQualit
 // enough around them, and nothing far from them.
 VIPER_CONST float SKIRT_BELOW_M = 30.0f;  // below the base
 VIPER_CONST float SKIRT_THICK_M = 210.0f;
-VIPER_CONST float SKIRT_EXTINCTION = 0.012f;
+VIPER_CONST float SKIRT_EXTINCTION = 0.0085f;
 VIPER_CONST int SKIRT_LOOKS = 6;
 
 // Density 0..1, `up` (0..1) of the way through it. `footprint` (m): what the look stands for.
@@ -321,7 +321,7 @@ VIPER_INLINE float skirt_density(vec3 at, float up, float near, float footprint)
     float times = VIPER_CLOUDS_MAP_M / 2700.0f;
     times = 5.0f * floor(times / 5.0f + 0.5f);
     float per_m = times / VIPER_CLOUDS_MAP_M;
-    vec3 q = {(0.8f * at.x + 0.6f * at.y) * per_m, (0.8f * at.y - 0.6f * at.x) * 2.0f * per_m,
+    vec3 q = {(0.8f * at.x + 0.6f * at.y) * per_m, (0.8f * at.y - 0.6f * at.x) * 1.4f * per_m,
               at.z * per_m};
     vec2 broad = cloud_detail(q, max(cloud_lod(footprint, 0.5f / per_m), 1.0f));
     q = q * 4.0f;
@@ -351,7 +351,7 @@ VIPER_INLINE CloudMarch march_skirt(CloudRay ray, CloudLight light, CloudQuality
         float t = start + 0.5f * (gone + next);
         gone = next;
         // Looks further apart than the clouds are wide would be a matter of luck.
-        float share = 1.0f - smoothstep(900.0f, 2600.0f, part);
+        float share = 1.0f - smoothstep(600.0f, 1900.0f, part);
         vec3 at = cloud_ray_at(ray, t);
         float near = cloud_near(at);
         if (share <= 0.0f || near <= 0.0f) {

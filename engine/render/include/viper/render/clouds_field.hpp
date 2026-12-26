@@ -40,6 +40,8 @@ struct FieldStyle {
     float skirt = 110.0F;         // how much wider a large growing cloud is at its base
     float clump = 0.6F;           // how much clouds gather
     float gap = 1.0F;             // least distance between two over the sum of their radii
+    float carpet = 0.0F;          // length of one wide closed area in each copy (m), 0: none
+    float joined = 0.0F;          // share of large clouds that others grow into
     float decaying = 0.2F;        // share of small clouds that dissolve
     float absent = 0.35F;         // share left out of each copy but the first
     std::uint32_t seed = 1;
@@ -47,9 +49,9 @@ struct FieldStyle {
 
 // Separate fair-weather heaps with blue gaps.
 inline constexpr FieldStyle kSmallCumulus{.name = "small",
-                                          .coverage = 0.18,
+                                          .coverage = 0.25,
                                           .thickness = 2700.0F,
-                                          .cover = 0.34F,
+                                          .cover = 0.38F,
                                           .radius_min = 380.0F,
                                           .radius_max = 3100.0F,
                                           .size_power = 2.2F,
@@ -60,6 +62,8 @@ inline constexpr FieldStyle kSmallCumulus{.name = "small",
                                           .skirt = 60.0F,
                                           .clump = 0.5F,
                                           .gap = 1.1F,
+                                          .carpet = 14000.0F,
+                                          .joined = 0.35F,
                                           .decaying = 0.25F,
                                           .absent = 0.15F};
 // Big cumulus up to 3 km tall over wide bases.

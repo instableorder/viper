@@ -207,8 +207,61 @@ public:
         taken_ = std::max(taken_, target);
         std::sort(radii.rbegin(), radii.rend());
         for (const float r : radii) {
+            const std::size_t first = clouds.size();
             place(r, alone);
+            if (!alone && clouds.size() > first && r > 0.35F * style_.radius_max &&
+                rnd() < style_.joined) {
+                neighbours(clouds[first]);
+            }
         }
+    }
+
+    // A wide closed area of low heads, `length` metres along the wind's side of east, with a row of
+    // towers along its southern edge. It lies north of the place the anchor is at.
+    void carpet(float length) {
+        const float middle_x = 9600.0F;
+        const float middle_y = 11800.0F;
+        const float width = 0.62F * length;
+        const auto index = static_cast<std::uint32_t>(clouds.size());
+        const std::size_t first_ball = balls.size();
+        clouds.push_back({middle_x, middle_y, 0.5F * width, 0.95F, 0.0F, index});
+        constexpr float kApart = 450.0F;
+        const auto across = static_cast<int>(length / kApart);
+        const auto along = static_cast<int>(width / kApart);
+        for (int j = -along; j <= along; ++j) {
+            for (int i = -across; i <= across; ++i) {
+                const float u = (static_cast<float>(i) + rnd(-0.45F, 0.45F)) * kApart;
+                const float v = (static_cast<float>(j) + rnd(-0.45F, 0.45F)) * kApart;
+                const float x = middle_x + u;
+                const float y = middle_y + v;
+                // Bays and tongues at its edge, broad swells on top.
+                const float edge = value_noise({x / kTileM, y / kTileM, 0.3F}, gathering_) - 0.5F;
+                const float far = std::hypot(2.0F * u / length, 2.0F * v / width) + 0.9F * edge;
+                if (far > 1.0F) {
+                    continue;
+                }
+                const float swell = value_noise({x / kTileM, y / kTileM, 0.7F}, gathering_);
+                const float r = rnd(240.0F, 320.0F) + 130.0F * swell;
+                // Almost flat in the north, from where it climbs to the towers.
+                const float climb = smooth(0.35F * width, -0.4F * width, v);
+                const float high =
+                    (mix(40.0F, 260.0F, swell) + 650.0F * climb * climb * mix(0.6F, 1.2F, swell)) *
+                    smooth(1.05F, 0.75F, far);
+                grow({x, y, high, r, index, 0.0F}, 1, 1.0F);
+                balls.push_back({x, y, 0.3F * r, 1.15F * r, index, 0.0F});
+            }
+        }
+        claim(first_ball, false);
+        const int towers = 4 + static_cast<int>(length / 1700.0F);
+        for (int t = 0; t < towers; ++t) {
+            const float u = (static_cast<float>(t) + rnd(0.2F, 0.8F)) / static_cast<float>(towers);
+            // More of them, and closer, at one end: a wall.
+            const float a = kPi * (1.1F + 0.75F * u * std::sqrt(u));
+            const float x = middle_x + 0.46F * length * std::cos(a);
+            const float y = middle_y + 0.46F * width * std::sin(a);
+            grow_cloud(x, y, style_.radius_max * rnd(0.3F, 0.7F), false);
+        }
+        taken_ += 0.5F * kCircle * length * width / 2.0F;
     }
 
 private:
@@ -217,6 +270,25 @@ private:
     // The standard distributions differ between libraries, and the clouds would with them.
     float rnd() { return std::min(static_cast<float>(rng_()) / 4294967296.0F, 0x1.fffffep-1F); }
     float rnd(float a, float b) { return a + (b - a) * rnd(); }
+
+    // Grows more clouds into the side of one, each into that of the last or the first: an area
+    // under one roof, with towers of its own here and there.
+    void neighbours(const Cloud first) {
+        Cloud last = first;
+        const int count = 2 + static_cast<int>(rnd(0.0F, 3.0F));
+        for (int i = 0; i < count; ++i) {
+            const Cloud& from = rnd() < 0.6F ? last : first;
+            const float r = std::max(first.r * rnd(0.4F, 0.85F), style_.radius_min);
+            // Along the wind rather than across it.
+            const float a = kWind + rnd(-1.0F, 1.0F) + (rnd() < 0.5F ? kPi : 0.0F);
+            const float away = (from.r + r) * rnd(0.6F, 0.85F);
+            const float x = std::fmod(from.x + away * std::cos(a) + kTileM, kTileM);
+            const float y = std::fmod(from.y + away * std::sin(a) + kTileM, kTileM);
+            const std::size_t index = clouds.size();
+            grow_cloud(x, y, r, false);
+            last = clouds[index];
+        }
+    }
 
     void place(float r, bool alone) {
         for (int attempt = 0; attempt < 60; ++attempt) {
@@ -237,28 +309,37 @@ private:
             if (!free) {
                 continue;
             }
-            const float big = std::clamp(
-                (r - style_.radius_min) / (style_.radius_max - style_.radius_min), 0.0F, 1.0F);
-            float height =
-                r * style_.aspect * rnd(1.0F - style_.height_spread, 1.0F + style_.height_spread);
-            height = std::min(height, style_.thickness * rnd(0.80F, 0.97F));
-            const bool dying = rnd() < style_.decaying * (1.3F - big);
-            const float solid = dying ? rnd(0.0F, 0.4F) : rnd(0.8F, 1.0F);
-            const auto index = static_cast<std::uint32_t>(clouds.size());
-            const std::size_t first_ball = balls.size();
-            // Small and dissolving clouds have little: they would become flat cakes.
-            const float skirt = style_.skirt * std::min(1.0F, r / 450.0F) * (dying ? 0.4F : 1.0F);
-            clouds.push_back({x, y, r, solid, skirt, index});
-            heap(x, y, r, dying ? height * 0.6F : height, skirt);
-            if (claim(first_ball, alone)) {
-                if (!alone && !dying) {
-                    scraps(x, y, r);
-                }
+            if (grow_cloud(x, y, r, alone)) {
                 return;
             }
+        }
+    }
+
+    // One cloud with its shreds, joined with what it touches; if it has to be alone and is not,
+    // false.
+    bool grow_cloud(float x, float y, float r, bool alone) {
+        const float big = std::clamp(
+            (r - style_.radius_min) / (style_.radius_max - style_.radius_min), 0.0F, 1.0F);
+        float height =
+            r * style_.aspect * rnd(1.0F - style_.height_spread, 1.0F + style_.height_spread);
+        height = std::min(height, style_.thickness * rnd(0.80F, 0.97F));
+        const bool dying = rnd() < style_.decaying * (1.3F - big);
+        const float solid = dying ? rnd(0.0F, 0.4F) : rnd(0.8F, 1.0F);
+        const auto index = static_cast<std::uint32_t>(clouds.size());
+        const std::size_t first_ball = balls.size();
+        // Small and dissolving clouds have little: they would become flat cakes.
+        const float skirt = style_.skirt * std::min(1.0F, r / 450.0F) * (dying ? 0.4F : 1.0F);
+        clouds.push_back({x, y, r, solid, skirt, index});
+        heap(x, y, r, dying ? height * 0.6F : height, skirt);
+        if (!claim(first_ball, alone)) {
             clouds.pop_back();
             balls.resize(first_ball);
+            return false;
         }
+        if (!alone && !dying) {
+            scraps(x, y, r);
+        }
+        return true;
     }
 
     // Shreds beside a cloud, that have come loose or are only beginning: thin, each a cloud of its
@@ -474,6 +555,9 @@ CloudField::CloudField(const FieldStyle& style)
       layers_(static_cast<std::uint32_t>(
           std::ceil((style.thickness + VIPER_CLOUDS_SHAPE_ROOM_M) / kCellM))) {
     Generator g{style};
+    if (style.carpet > 0.0F) {
+        g.carpet(style.carpet);
+    }
     g.fill(style.cover, false);
     const std::size_t first_spare = g.clouds.size();
     g.fill(style.spare_cover, true);
