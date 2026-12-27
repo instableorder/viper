@@ -48,7 +48,7 @@ struct FrameUniforms {
     mat4 cockpit;  // cockpit model (body axes, metres from the design eye) -> camera-relative ECEF
     mat4 body_to_ecef;   // rotation, aircraft body axes (x fwd, y right, z down) -> ECEF
     vec4 sun_dir;        // ECEF unit vector to the sun, w = cos of the sun's angular radius
-    vec4 sun_illum;      // rgb solar illuminance at the top of the atmosphere (lux), w unused
+    vec4 sun_illum;      // rgb solar illuminance at the top of the atmosphere (lux), w how deep the low clouds are (m)
     vec4 atmo;           // x bottom radius km, y top radius km, z camera radius km, w haze range km
     vec4 hud_rect;       // HUD field: az min, az max, el min, el max (radians, body)
     vec4 hud_color;      // rgb, already exposed (does not follow the scene), w unused

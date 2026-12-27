@@ -823,21 +823,25 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         u.body_to_ecef = to_float4x4(scene.body_to_ecef);
         u.sun_dir = to_float4(sim::normalized(scene.sun_dir),
                               static_cast<float>(std::cos(kSunAngularRadius)));
-        u.sun_illum = {kSunIlluminance, kSunIlluminance, kSunIlluminance, 0.0F};
+        constexpr float kLowClouds = 900.0F;  // m deep, where nobody says otherwise
+        u.sun_illum = {kSunIlluminance, kSunIlluminance, kSunIlluminance,
+                       m.clouds && m.clouds->style().name == clouds::kWeather.name
+                           ? m.clouds->style().weather.depth
+                           : kLowClouds};
         u.atmo = {static_cast<float>(Atmosphere::kBottomRadiusKm),
                   static_cast<float>(Atmosphere::kTopRadiusKm),
                   static_cast<float>(Atmosphere::kBottomRadiusKm + eye_h * 1e-3),
                   static_cast<float>(Atmosphere::aerial_range_km(eye_h))};
         const Mat3d sky = sky_frame(shared_ref, scene.sun_dir);
         u.sky_frame = to_float4x4(sky);
+        const float3 cloud_sun = clouds::field_sun(sim::normalized(scene.sun_dir), sky.r[2]);
         // Of the light on the air only the weather's clouds take any away.
         const clouds::LightLeft left_on_air =
             cloud_shade && m.clouds->style().name == clouds::kWeather.name
-                ? clouds::light_left(m.clouds->style().weather)
+                ? clouds::light_left(m.clouds->style().weather, cloud_sun.z)
                 : clouds::LightLeft{1.0F, 1.0F};
         u.cloud_east =
             to_float4(clouds::field_frame().east, cloud_shade ? left_on_air.under_high : 0.0F);
-        const float3 cloud_sun = clouds::field_sun(sim::normalized(scene.sun_dir), sky.r[2]);
         for (std::size_t i = 0; i < clouds::kSheets; ++i) {
             const auto amount = static_cast<float>(scene.settings.clouds_sheets[i]);
             float4& four = u.cloud_sheets[i / 4];
@@ -973,7 +977,8 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     ec.fixed_ev100 = rs.fixed_ev100;
     ec.compensation = rs.exposure_compensation;
     last_frame_ns_ = now_ns;
-    m.exposure.add_pass(*graph_, main_set, m.views[0].target, ec);
+    m.exposure.add_pass(*graph_, main_set, m.views[0].target,
+                        m.atmosphere.sky_irradiance_in_compute(), ec);
 }
 
 // One view's scene pass (its features' draws, in the fixed order) and,

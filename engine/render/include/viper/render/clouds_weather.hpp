@@ -325,7 +325,8 @@ struct LightLeft {
     float under_low;
     float under_high;
 };
-[[nodiscard]] LightLeft light_left(const Weather& weather) noexcept;
+// `sun_height`: its sine.
+[[nodiscard]] LightLeft light_left(const Weather& weather, float sun_height) noexcept;
 
 // A veil of ice and the numbers its map is made from (shaders/clouds_veil.comp).
 struct Veil {

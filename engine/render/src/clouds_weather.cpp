@@ -295,10 +295,13 @@ std::vector<float4> eddy_air(const Weather& weather, const Eddies& eddies) {
     return air;
 }
 
-LightLeft light_left(const Weather& weather) noexcept {
-    // Light scattered about gets through a depth of tau as 1 / (1 + 0.11 tau).
-    const auto left = [](float cover, float deep) {
-        return 1.0F - cover * (1.0F - 1.0F / (1.0F + 0.11F * deep));
+LightLeft light_left(const Weather& weather, float sun_height) noexcept {
+    // What droplets have scattered many times gets through as 1 / (1 + 0.24 tau) of light that
+    // comes aslant, for which cloud is about half as deep as for a view
+    // (shaders/clouds_weather_march.glsl).
+    const auto left = [sun_height](float cover, float deep) {
+        const float tau = 0.475F * deep / std::max(sun_height, 0.25F);
+        return 1.0F - cover * (1.0F - 1.0F / (1.0F + 0.24F * tau));
     };
     // 1.8 g/kg more water for each km up, 0.2 of extinction for a g/kg, and clouds are not that
     // deep everywhere.

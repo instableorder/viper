@@ -29,7 +29,28 @@ const float EV_MIN = -1.0;
 const float EV_MAX = 17.0;
 const float SPEED = 1.5;  // 1/s, towards the metered value
 
+// Where white under the open sky ends up before the film curve: about 80 % of the way from black to white.
+// Under cloud that leaves a share of the light it is this power of that share darker: the eye gets used to
+// most of it, not to all.
+const float WHITE = 0.42;
+const float DARKER = 0.37;
+const float MOST_BRIGHTER = 2.2;  // EV
+
 shared uint histogram[BINS];
+
+// The least exposure value there is any need for with clouds: what the histogram gives makes everything mid
+// grey on average, and wide cloud, too, as a camera does with snow. So the light that falls on a white
+// surface at the eye counts as well: white must not look darker than white.
+float ev_for_white() {
+    float height = frame.views[0].eye_up.w;
+    float left = 1.0 - frame.cloud_north.w * (1.0 - smoothstep(0.0, frame.sun_illum.w, height - frame.cloud_sun.w));
+    left *= mix(frame.cloud_east.w, 1.0, smoothstep(3800.0, 5600.0, height));
+    // Under cloud the sun counts by its height. In the open clouds are lit from the side almost as brightly
+    // by a low sun as by a high one.
+    float sun = frame.cloud_sun.z;
+    float white = (sky_irradiance.sh[0].w * mix(sun, max(sun, 0.75), left * left) + sky_irradiance.sh[1].w) * left;
+    return log2(max(white, 1.0e-6) / (1.2 * WHITE * pow(max(left, 1.0e-3), DARKER)));
+}
 
 // Whether a texel the linear fetch at uv blends is under the hidden-area mask
 // (depth 1, the near plane; eye_mask.vert): black there, but not dark scenery.
@@ -98,6 +119,11 @@ void main() {
     // Nothing metered (all of it masked): the exposure stays.
     float target =
         weight > 0.0 ? clamp(avg_log2 + log2(100.0 / 12.5), EV_MIN, EV_MAX) : ev;
+    if (frame.cloud_east.w > 0.0) {
+        // Not at dusk: there the brightest is the sky, and it would burn out.
+        float day = smoothstep(0.03, 0.12, frame.cloud_sun.z);
+        target = mix(target, clamp(ev_for_white(), target - MOST_BRIGHTER, target), day);
+    }
     if (pc.fixed_ev100 != 0.0) {
         ev = pc.fixed_ev100;
     } else if (state.initialised == 0.0) {

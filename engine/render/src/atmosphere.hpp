@@ -40,6 +40,10 @@ public:
     [[nodiscard]] const Image& aerial() const noexcept { return aerial_; }
     // Sky irradiance at the eye, second-order spherical harmonics (9 x vec4).
     [[nodiscard]] const Buffer& sky_irradiance() const noexcept { return irradiance_; }
+    // For a compute pass that reads it.
+    [[nodiscard]] BufferAccess sky_irradiance_in_compute() noexcept {
+        return {&irradiance_, BufferUse::StorageReadCompute};
+    }
 
     [[nodiscard]] std::string_view name() const override { return "sky"; }
     [[nodiscard]] FeatureMask bit() const override { return features::kSky; }

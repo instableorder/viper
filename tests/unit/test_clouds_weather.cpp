@@ -166,12 +166,12 @@ VIPER_TEST("cloud weather: less light is left on the air the more cloud there is
     float last = 1.0F;
     for (const float cover : {0.0F, 0.3F, 0.7F, 1.0F}) {
         w.cover = cover;
-        const float left = light_left(w).under_low;
+        const float left = light_left(w, 0.5F).under_low;
         CHECK(left > 0.0F && left <= last);
         last = left;
     }
-    CHECK(light_left(kScattered).under_high == 1.0F);
-    CHECK(light_left(kDecks).under_high < 0.6F);
+    CHECK(light_left(kScattered, 0.5F).under_high == 1.0F);
+    CHECK(light_left(kDecks, 0.5F).under_high < 0.6F);
 }
 
 VIPER_TEST("cloud weather: veils are there if asked for, one above the other") {
