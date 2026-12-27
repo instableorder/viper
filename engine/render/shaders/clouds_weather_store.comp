@@ -473,7 +473,7 @@ void main() {
         float water_there = most_there * clamp(in_heap / 90.0, -3.0, 1.0);
         storm_fray = water_there > excess ? min(0.12 * most_there, 0.09) * smoothstep(30.0, 300.0, up) : 0.0;
         excess = max(excess, water_there);
-        float left = pc.heaps.y > 1.0 ? remains(at, up, 1.1 * (pc.lid_m - 200.0), 0.5) : -9.0;
+        float left = pc.heaps.y > 1.0 ? remains(at, up, 1.1 * (pc.lid_m - 200.0), pc.to_sun.y > 0.0 ? 0.3 : 0.5) : -9.0;
         if (left > excess) {
             excess = left;
             storm_fray = 0.0;
@@ -484,23 +484,30 @@ void main() {
         vec3 s = storm(at);
         float lumps = 700.0 * billows(at, 4100.0, pc.seed + 611) + 330.0 * billows(at + 900.0, 1900.0, pc.seed + 612) +
                       150.0 * billows(at + 300.0, 850.0, pc.seed + 613);
+        // Heads upon those, over all of it.
+        float heads = 190.0 * billows(at + 100.0, 900.0, pc.seed + 616) + 105.0 * billows(at + 500.0, 430.0, pc.seed + 617) +
+                      55.0 * billows(at + 200.0, 215.0, pc.seed + 618);
         // The ice of the anvil is combed out along the wind.
         ivec3 fibres = ivec3(5, 60, 60);
         float combed = smooth_noise(vec3(place, at.z / VIPER_WEATHER_TILE_M) * vec3(fibres), fibres, pc.seed + 614) +
                        0.6 * smooth_noise(vec3(place, at.z / VIPER_WEATHER_TILE_M) * vec3(12.0, 150.0, 150.0), ivec3(12, 150, 150), pc.seed + 615);
-        float in_storm = s.x + s.y * 130.0 * smoothstep(-150.0, 250.0, s.x) * combed + (1.0 - s.y) * smoothstep(0.0, 700.0, at.z) * min(lumps, 0.0) + mix(130.0, 70.0, s.y) * torn;
+        float in_storm = s.x + s.y * 130.0 * smoothstep(-150.0, 250.0, s.x) * combed + (1.0 - s.y) * smoothstep(0.0, 700.0, at.z) * (min(lumps, 0.0) + heads + 60.0) + mix(60.0, 0.0, s.y) * torn;
         // The anvil is ice: thin, and soft at its rim.
         float water_there = mix(1.6, 0.14, s.y) * clamp(in_storm / mix(130.0, 520.0, s.y), -2.0, 1.0);
         // No shreds beside it, but round the anvil the ice gets thinner and thinner.
         if (in_storm < -120.0) {
             water_there = min(water_there, mix(-9.0, -0.3 - 0.7 * smoothstep(120.0, 600.0, -in_storm), smoothstep(0.3, 0.8, s.y)));
         }
-        storm_fray = water_there > excess ? mix(0.16, 0.03, s.y) : storm_fray;
-        excess = max(excess, water_there);
+        if (water_there > excess) {
+            excess = water_there;
+            storm_fray = mix(0.16, 0.003, s.y);
+            most_fray = 1.0 - s.y;  // ice has soft rims
+        }
         float left = remains(at, up, 0.85 * pc.to_sun.z, s.z);
         if (left > excess) {
             excess = left;
-            storm_fray = 0.025;
+            storm_fray = 0.0;
+            most_fray = 0.0;
         }
     }
     // All sizes so far were made this strong on average; the next one is weaker.
