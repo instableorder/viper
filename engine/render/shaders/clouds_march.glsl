@@ -372,7 +372,8 @@ void main() {
 #if defined(CLOUD_LAB)
     CloudMarch cloud = lab_march(ray, light, piece.x, end);
 #elif defined(CLOUD_WEATHER)
-    CloudMarch cloud = weather_march(ray, light, piece.x, end, pc.samples);
+    // Its shreds take more looks than round heads.
+    CloudMarch cloud = weather_march(ray, light, piece.x, end, 2 * pc.samples);
 #else
     CloudMarch cloud = march_clouds(ray, light, quality, base, pc.layer.y, piece.x, end, pc.samples);
 #endif
