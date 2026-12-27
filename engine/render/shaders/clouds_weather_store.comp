@@ -102,14 +102,14 @@ float heaps(vec3 at, float up) {
             float q = clamp(up / tall, 0.0, 1.0);
             // A dome, or a column if it is higher than wide.
             float slim = clamp(tall / radius - 0.8, 0.0, 1.0);
-            float here = radius * sqrt(max(1.0 - pow(q, mix(2.0, 5.0, slim)), 0.0)) * mix(1.0, 0.78, slim * smoothstep(0.1, 0.6, q));
+            float here = radius * sqrt(max(1.0 - pow(q, mix(2.0, 2.7, slim)), 0.0)) * mix(1.0, 0.78, slim * smoothstep(0.1, 0.6, q));
             vec2 off = at.xy - middle * VIPER_WEATHER_TILE_M;
             off -= VIPER_WEATHER_TILE_M * round(off / VIPER_WEATHER_TILE_M);
             float turn = atan(off.y, off.x);
             here *= 1.0 + 0.22 * sin(2.0 * turn + 6.0 * r.x) + 0.15 * sin(3.0 * turn + 9.0 * r.y + 2.0 * q);
             float d = min(here - length(off), 0.8 * (tall - up));
             vec4 fits = smoothstep(vec4(0.45), vec4(1.1), radius / widths);
-            float lumps = dot(fits * widths, 0.17 * heads + 0.09);
+            float lumps = dot(fits * widths, 0.21 * heads + 0.12);
             d += lumps * mix(0.5, 1.0, smoothstep(0.0, 0.3 * tall, up));
             // Neighbours grow together.
             float soft = 0.25 * radius;
@@ -238,7 +238,9 @@ void main() {
     if (pc.heaps.x > 0.0 && up < pc.lid_m + pc.lid_m) {
         float heap = heaps(at, up);
         // Where clouds grow heaps stand in place of flat cloud, with small pieces close by.
-        excess -= 4.0 * growing(at, pc.growth, pc.seed) * (1.0 - smoothstep(-1100.0, -150.0, heap));
+        // They lie low: higher up they would hang beside the towers like plates.
+        float close_by = smoothstep(-1100.0, -150.0, heap) * (1.0 - smoothstep(250.0, 600.0, up));
+        excess -= 4.0 * growing(at, pc.growth, pc.seed) * (1.0 - close_by);
         // Only by eddies smaller than a heap: the wide ones are flat and would make it a pile of plates.
         float around = 0.0;
         for (int i = 0; i < 8; ++i) {
@@ -246,10 +248,10 @@ void main() {
             around += 0.125 * stirred_at(at.xy + 330.0 * way.xy, up + 170.0 * way.z);
         }
         float small = clamp((stirred_at(at.xy, up) - around) / max(pc.to_sun.w * air[c.z].x, 1.0e-4), -1.5, 1.5);
-        float in_heap = min(heap + 380.0 * small, up + 25.0 + 40.0 * small);
+        float in_heap = min(heap + 300.0 * small, up + 25.0 + 40.0 * small);
         float most_there = 0.18 + 1.8e-3 * max(up, 0.0);
         float water_there = most_there * clamp(in_heap / 90.0, -3.0, 1.0);
-        storm_fray = water_there > excess ? min(0.18 * most_there, 0.13) * smoothstep(30.0, 300.0, up) : 0.0;
+        storm_fray = water_there > excess ? min(0.12 * most_there, 0.09) * smoothstep(30.0, 300.0, up) : 0.0;
         excess = max(excess, water_there);
     }
     if (pc.to_sun.y > 0.0) {
