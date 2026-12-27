@@ -56,7 +56,8 @@ float growing(vec3 at, float growth, int seed) {
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
     float n = smooth_noise(vec3(place * vec2(cells.xy), 0.4), ivec3(cells.xy, 64), seed + 300) +
               0.5 * smooth_noise(vec3(place * vec2(2 * cells.xy), 0.7), ivec3(2 * cells.xy, 64), seed + 301);
-    float edge = mix(0.75, -0.75, growth);
+    // What this share of the noise lies above: it is spread about like a bell curve.
+    float edge = 2.06 * (pow(1.0 - growth, 0.14) - pow(growth, 0.14));
     return smoothstep(edge - 0.18, edge + 0.18, n);
 }
 
