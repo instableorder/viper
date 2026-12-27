@@ -41,17 +41,20 @@ float weather_detailed(vec3 at, WeatherPoint p, float foot) {
 }
 
 // The droplets there, g/kg.
-float weather_droplets(vec3 at, float foot) {
-    WeatherPoint p = weather_body(at, foot);
+float weather_droplets(vec3 at, WeatherPoint p, float foot) {
     return weather_water(weather_detailed(at, p, foot), weather_unseen(p.fray, foot));
 }
 
-vec3 weather_lit(vec3 at, float foot, vec3 sunlight, CloudLight light) {
+// Around here, over some 160 m.
+float weather_wide(vec3 at) { return weather_excess(textureLod(shape_volume, weather_place(at), 3.0).x); }
+
+vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight light) {
     vec3 to_sun = light.to_sun;
     // What the smallest eddies hide from the sun is only looked up near by; light wanders in a cloud
     // and washes out small shadows.
     WeatherPoint far_off = weather_body(at + 62.0 * to_sun, max(foot, 15.0));
-    float tau = 32.0 * weather_droplets(at + 16.0 * to_sun, foot) +
+    vec3 next = at + 16.0 * to_sun;
+    float tau = 32.0 * weather_droplets(next, weather_body(next, foot), foot) +
                 60.0 * weather_water(far_off.excess, weather_unseen(far_off.fray, max(foot, 30.0)));
     tau *= WEATHER_LIGHT_EXTINCTION;
     vec2 far = textureLod(sun_depth, weather_place(at + 92.0 * to_sun), 0.0).rg;
@@ -61,10 +64,13 @@ vec3 weather_lit(vec3 at, float foot, vec3 sunlight, CloudLight light) {
     // falls on it.
     float glow = 0.35 * CLOUD_GLOW * exp(-light.glow_fade * tau);
     // On a crest more of what is around is clear air, in a crease more of it is cloud.
-    float around = weather_excess(textureLod(shape_volume, weather_place(at), 3.0).x);
-    float crest = 1.0 - smoothstep(-0.6, 0.6, around);
-    open.x *= mix(0.65, 1.1, crest);
-    return sunlight * ((cloud_scattered(light.phase, tau) + glow) * mix(0.70, 0.90, crest)) +
+    float around = weather_wide(at);
+    open.x *= mix(1.1, 0.65, smoothstep(-0.6, 0.6, around));
+    // Where the water gets less towards the sun, the cloud faces it. A face that is turned away gets
+    // its light at a flat angle, small ones and, more so, whole flanks.
+    float faces = clamp(0.8 * (p.excess - far_off.excess) + 0.8 * (around - weather_wide(at + 260.0 * to_sun)), -1.0, 1.0);
+    float turned = faces > 0.0 ? mix(0.8, 1.0, faces) : mix(0.8, 0.35, -faces);
+    return sunlight * ((cloud_scattered(light.phase, tau) + glow) * turned) +
            (light.from_sky * open.x + light.from_ground * (0.5 * open.y * (0.18 + 0.82 * far.g))) * WEATHER_ALL_ROUND;
 }
 
@@ -150,10 +156,11 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         float next_t = min(t + stride, end);
         vec3 there = weather_ray_at(ray, next_t);
         float next_foot = max(ray.spread * next_t, 0.3 * stride);
-        float sigma = WEATHER_EXTINCTION * weather_droplets(there, next_foot);
+        WeatherPoint p = weather_body(there, next_foot);
+        float sigma = WEATHER_EXTINCTION * weather_droplets(there, p, next_foot);
         vec3 next_light = here_light;
         if (unlit || (sigma > 0.0 && shown > CLOUD_SHOWN)) {
-            next_light = weather_lit(there, next_foot, sunlight, light);
+            next_light = weather_lit(there, p, next_foot, sunlight, light);
             shown = 0.0;
         }
         if (unlit) {
