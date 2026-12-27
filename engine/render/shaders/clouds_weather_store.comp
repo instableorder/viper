@@ -275,12 +275,12 @@ float remains(vec3 at, float up, float high, float near) {
 
 // Lens clouds: air that flows over a ridge swings up and down behind it, and where it is up there is cloud,
 // smooth, in the same place all the time: in rows along the ridge, one behind the other. Moist and dry layers
-// make plates of it, one above the other. They are blunt against the wind and stream out behind. Metres inside,
-// about, below 0 outside.
-float lenses(vec3 at, float over) {
+// make plates of it, one above the other. They are blunt against the wind and stream out behind. x metres
+// inside, about, below 0 outside, y how much of their water there is, 0..1: less and less towards the rim.
+vec2 lenses(vec3 at, float over) {
     const vec2 cells = vec2(4.0, 3.0);
     vec2 place = at.xy / VIPER_WEATHER_TILE_M * cells;
-    float inside = -3000.0;
+    vec2 inside = vec2(-3000.0, 1.0);
     for (int k = 0; k < 9; ++k) {
         ivec2 c = ivec2(floor(place)) + ivec2(k % 3, k / 3) - 1;
         uint h = cell_hash(wrapped(ivec3(c, 0), ivec3(cells, 1)), pc.seed + 501);
@@ -304,12 +304,14 @@ float lenses(vec3 at, float over) {
             float smaller = 1.0 - 0.13 * float(i) - 0.12 * r5;
             vec2 q = (off - vec2(330.0 * float(i) * (r.x - 0.3), 500.0 * (r5 - 0.5))) / (size * smaller);
             float lee = max(q.x, 0.0);
-            float room = 1.0 + 0.28 * uneven - dot(q, q) * (q.x < 0.0 ? 1.0 : 0.8) - 0.22 * lee * torn;
+            float room = 1.0 + 0.4 * uneven - dot(q, q) * (q.x < 0.0 ? 1.0 : 0.8) - 0.22 * lee * torn;
             float up_there = over - (70.0 + 200.0 * r.x + 310.0 * float(i));
-            float thick = 300.0 * smaller * pow(max(room, 0.0), 0.6) * (1.0 - 0.45 * smoothstep(0.0, 1.0, lee)) * (1.0 + 0.22 * streaks + 0.25 * uneven);
+            float thick = 300.0 * smaller * pow(max(room, 0.0), 0.85) * (1.0 - 0.45 * smoothstep(0.0, 1.0, lee)) * (1.0 + 0.3 * streaks * smoothstep(-0.3, 0.7, q.x) + 0.25 * uneven);
             // Level below, domed above.
             float d = room > 0.0 ? min(thick - up_there, up_there + 0.12 * thick) : 900.0 * room - abs(up_there);
-            inside = max(inside, d);
+            if (d > inside.x) {
+                inside = vec2(d, mix(0.12, 1.0, smoothstep(0.0, 0.6, room)) * (1.0 - 0.45 * smoothstep(0.1, 1.0, lee)));
+            }
         }
     }
     return inside;
@@ -534,6 +536,7 @@ void main() {
     float storm_fray = 0.0;
     if (pc.upper_kind != UPPER_SHEETS && up > pc.air.z) {
         float over = up - pc.upper.x;
+        float water_there = pc.most_high;
         float inside;
         if (pc.upper_kind == UPPER_HEADS) {
             // Thinner and thinner towards the rims: full of water up to there they look cut out with scissors.
@@ -549,9 +552,11 @@ void main() {
             inside = castles(at, over);
             storm_fray = 0.16 * pc.most_high;
         } else {
-            inside = lenses(at, over);
+            vec2 plate = lenses(at, over);
+            inside = plate.x;
+            water_there *= plate.y;
         }
-        excess = shaped(inside, pc.upper_kind == UPPER_LENSES ? 50.0 : 40.0, pc.most_high);
+        excess = shaped(inside, pc.upper_kind == UPPER_LENSES ? 50.0 : 40.0, water_there);
         most_fray = 0.0;
     }
     if (pc.crowded > 0.0) {
