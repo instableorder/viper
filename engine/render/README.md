@@ -179,7 +179,7 @@ kind of cloud has its own way on top of that, all in `clouds_weather_store.comp`
 
 | Clouds | How |
 | --- | --- |
-| banks, broken cloud | the eddies alone; where the air lies still small ones are held down, so banks stay smooth |
+| banks, layers, broken cloud | the eddies alone; where the air lies still small ones are held down, so banks stay smooth; in the moist air round them hangs thin cloud, torn to wisps (`smoke`, `Weather::wisps`) |
 | closed stratus, stratocumulus | a top and a base: rolls with heads on them, thin seams between them that are bright from below, broad swells; the eddies only roughen it |
 | cumulus, congestus, streets | shapes, see below: clusters of turrets on one base, as many and as high as the eddies wider than 500 m have made the air wet there |
 | a closed field of congestus | shapes: ranges some kilometres wide with deep valleys that end in cloud, the same turrets on them, mist in the valleys |

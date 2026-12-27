@@ -132,9 +132,10 @@
 //                          growth=0..1 (heaps, not banks), heap=M (width of cumulus), storms=N,
 //                          banks=0..1 with high=M (a sheet at that height), cirrus=0..1,
 //                          cirrostratus=0..1, cirrocumulus=0..1, sight=KM (how far one sees in
-//                          the mist under the clouds, 0: there is none), soft=0..10 (thin soft
-//                          cloud round the others), reach=KM (none is drawn farther away). All
-//                          of them: Weather in render/clouds_weather.hpp
+//                          the mist under the clouds, 0: there is none), soft=0..10 (an even thin
+//                          haze round the others), wisps=0..1 (thin torn cloud round sheets),
+//                          reach=KM (none is drawn farther away). All of them: Weather in
+//                          render/clouds_weather.hpp
 //     --clouds-quality Q   reference (the best there is, up to about 4 ms in a headset), high,
 //                          target (default, the one to fly with) or low (for the heaviest city
 //                          view): resolution, how often a ray looks at most, step lengths and
