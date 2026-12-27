@@ -90,11 +90,9 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
         text.remove_prefix(std::min(item.size() + 1, text.size()));
         const std::size_t equals = item.find('=');
         if (equals == std::string_view::npos) {
-            const std::array<const Weather*, 5> known{&kScattered, &kBroken, &kBanks, &kLayers,
-                                                      &kOvercast};
-            const auto* const it = std::find_if(known.begin(), known.end(),
+            const auto* const it = std::find_if(kWeathers.begin(), kWeathers.end(),
                                                 [&](const Weather* k) { return k->name == item; });
-            if (!first || it == known.end()) {
+            if (!first || it == kWeathers.end()) {
                 return std::nullopt;
             }
             w = **it;

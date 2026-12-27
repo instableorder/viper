@@ -80,6 +80,7 @@ inline constexpr Weather kLayers{.name = "layers",
                                  .banks = 0.35F,
                                  .levels = 3};
 
+// Whole skies, each a weather that comes with these layers one above the other.
 // Winter high pressure: a closed deck of rolls, cirrus far above it.
 inline constexpr Weather kOvercast{.name = "overcast",
                                    .base = 1150.0F,
@@ -90,6 +91,145 @@ inline constexpr Weather kOvercast{.name = "overcast",
                                    .stretch = 2.0F,
                                    .cells = 1.0F,
                                    .cirrus = 0.4F};
+// Between two closed decks, in the warm air behind a front.
+inline constexpr Weather kDecks{.name = "decks",
+                                .base = 1250.0F,
+                                .cover = 1.0F,
+                                .depth = 750.0F,
+                                .broken = 0.3F,
+                                .growth = 0.7F,
+                                .stretch = 1.5F,
+                                .cells = 0.5F,
+                                .cell = 1300.0F,
+                                .banks = 1.0F,
+                                .high = 4100.0F,
+                                .bank_depth = 1100.0F,
+                                .bank_deep = 12.0F};
+// A warm front comes: hooks of cirrus, then a veil that closes from one side, flat cumulus under
+// it.
+inline constexpr Weather kFrontFar{.name = "front-far",
+                                   .base = 1550.0F,
+                                   .cover = 0.14F,
+                                   .size = 5000.0F,
+                                   .depth = 260.0F,
+                                   .growth = 0.6F,
+                                   .cirrus = 0.45F,
+                                   .cirrostratus = 0.45F};
+// Its middle: the sun as through ground glass, dark flat patches low down.
+inline constexpr Weather kFrontNear{.name = "front-near",
+                                    .base = 1450.0F,
+                                    .cover = 0.3F,
+                                    .size = 6000.0F,
+                                    .depth = 280.0F,
+                                    .broken = 0.6F,
+                                    .growth = 0.5F,
+                                    .stretch = 2.0F,
+                                    .banks = 1.0F,
+                                    .high = 4000.0F,
+                                    .bank_depth = 1700.0F,
+                                    .bank_deep = 9.0F,
+                                    .cirrostratus = 1.0F};
+// And the rain: one deep grey mass.
+inline constexpr Weather kRain{.name = "rain",
+                               .base = 1300.0F,
+                               .cover = 1.0F,
+                               .size = 16000.0F,
+                               .depth = 2700.0F,
+                               .broken = 0.25F,
+                               .growth = 0.1F,
+                               .stretch = 2.0F,
+                               .deep = 45.0F};
+// A cold front: storms side by side, congestus before them.
+inline constexpr Weather kStormLine{.name = "storm-line",
+                                    .base = 1500.0F,
+                                    .cover = 0.35F,
+                                    .depth = 2600.0F,
+                                    .growth = 0.9F,
+                                    .storms = 4,
+                                    .cirrus = 0.3F};
+// A summer afternoon with one storm.
+inline constexpr Weather kStorm{.name = "storm",
+                                .base = 2000.0F,
+                                .cover = 0.25F,
+                                .depth = 2300.0F,
+                                .growth = 0.9F,
+                                .storms = 1,
+                                .cirrus = 0.15F};
+// Cold air behind a front: towers of every height with wide gaps.
+inline constexpr Weather kCongestus{.name = "congestus",
+                                    .base = 1500.0F,
+                                    .cover = 0.32F,
+                                    .depth = 2500.0F,
+                                    .broken = 0.45F,
+                                    .growth = 1.0F};
+// Dry wind after a front: rows of small cumulus along it.
+inline constexpr Weather kStreets{.name = "streets",
+                                  .base = 1700.0F,
+                                  .cover = 0.16F,
+                                  .size = 5000.0F,
+                                  .depth = 650.0F,
+                                  .growth = 1.0F,
+                                  .stretch = 6.0F,
+                                  .cells = 0.75F,
+                                  .cell = 4500.0F,
+                                  .cirrus = 0.1F};
+// The morning before thunder: turrets in rows on one level base.
+inline constexpr Weather kTurrets{.name = "turrets",
+                                  .base = 1400.0F,
+                                  .cover = 0.0F,
+                                  .depth = 300.0F,
+                                  .growth = 0.9F,
+                                  .stretch = 4.0F,
+                                  .banks = 0.32F,
+                                  .high = 4100.0F,
+                                  .bank_depth = 850.0F,
+                                  .bank_deep = 14.0F,
+                                  .bank_cells = 0.6F,
+                                  .bank_cell = 800.0F,
+                                  .cirrus = 0.3F};
+// A mackerel sky: small heads in rows, ripples and threads far above.
+inline constexpr Weather kMackerel{.name = "mackerel",
+                                   .base = 1400.0F,
+                                   .cover = 0.0F,
+                                   .depth = 300.0F,
+                                   .broken = 0.4F,
+                                   .growth = 0.6F,
+                                   .stretch = 2.5F,
+                                   .banks = 0.82F,
+                                   .high = 4400.0F,
+                                   .bank_depth = 320.0F,
+                                   .bank_deep = 6.0F,
+                                   .bank_cells = 1.0F,
+                                   .bank_cell = 420.0F,
+                                   .cirrus = 0.2F,
+                                   .cirrocumulus = 0.25F};
+// Wind over mountains: smooth lenses one above the other, in the same place all day.
+inline constexpr Weather kWaves{.name = "waves",
+                                .base = 2300.0F,
+                                .cover = 0.05F,
+                                .depth = 400.0F,
+                                .growth = 0.8F,
+                                .banks = 0.5F,
+                                .high = 5200.0F,
+                                .bank_depth = 1300.0F,
+                                .bank_deep = 9.0F,
+                                .lenses = true,
+                                .cirrus = 0.3F};
+// High fog under a winter high: a low flat lid, clear above.
+inline constexpr Weather kHighFog{.name = "high-fog",
+                                  .base = 780.0F,
+                                  .cover = 1.0F,
+                                  .depth = 260.0F,
+                                  .broken = 0.2F,
+                                  .growth = 0.0F,
+                                  .stretch = 2.0F,
+                                  .cells = 0.35F,
+                                  .cell = 1600.0F};
+// All that have a name.
+inline constexpr std::array<const Weather*, 17> kWeathers{
+    &kScattered, &kBroken,    &kBanks,    &kLayers,    &kOvercast, &kDecks,
+    &kFrontFar,  &kFrontNear, &kRain,     &kStormLine, &kStorm,    &kCongestus,
+    &kStreets,   &kTurrets,   &kMackerel, &kWaves,     &kHighFog};
 
 // "broken", "broken,cover=0.5,seed=3" or "cover=0.2": a weather by its name, or the first one, with
 // some of its numbers changed. Nothing if it is not of that form.
