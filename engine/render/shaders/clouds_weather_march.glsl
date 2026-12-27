@@ -38,14 +38,14 @@ float weather_finest(vec3 at, WeatherPoint p, float foot) {
     vec3 q = at * (106.0 / VIPER_WEATHER_TILE_M);
     vec4 wide = textureLod(detail_volume, q, log2(max(foot * (106.0 * float(VIPER_WEATHER_NOISE_SIZE) / VIPER_WEATHER_TILE_M), 1.0)));
     float lumps = WEATHER_LUMPS_M.x * (wide.x - 0.62) * smoothstep(20.0, 8.0, foot);
-    float threads = 44.0 * (wide.w - 0.5) * smoothstep(20.0, 8.0, foot);
+    float threads = 26.0 * (wide.w - 0.5) * smoothstep(20.0, 8.0, foot);
     if (foot < 8.0) {
         q = at.yxz * (270.0 / VIPER_WEATHER_TILE_M) + 0.31;
         vec4 narrow = textureLod(detail_volume, q, log2(max(foot * (270.0 * float(VIPER_WEATHER_NOISE_SIZE) / VIPER_WEATHER_TILE_M), 1.0)));
         // Small ones sit on the crests of larger ones, not in the creases.
         lumps += WEATHER_LUMPS_M.y * (narrow.x - 0.62) * smoothstep(8.0, 3.0, foot) * clamp(0.8 + 1.1 * (wide.x - 0.62), 0.3, 1.3) +
                  WEATHER_LUMPS_M.z * (narrow.y - 0.62) * smoothstep(4.0, 1.5, foot);
-        threads += 14.0 * (narrow.w - 0.5) * smoothstep(5.0, 2.0, foot);
+        threads += 10.0 * (narrow.w - 0.5) * smoothstep(5.0, 2.0, foot);
     }
     return mix(threads, lumps, p.firm);
 }
@@ -103,6 +103,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
     bool in_cloud = false;
     float before = start;  // the last place known to be outside, and how far
     float before_inside = -1.0;
+    float here_inside = 0.0;
     float here_sigma = 0.0;
     vec3 here_light = vec3(0.0);
     vec3 sunlight = vec3(0.0);
@@ -159,13 +160,13 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             }
             t = mix(low, high, clamp(-low_inside / (high_inside - low_inside), 0.0, 1.0));
             in_cloud = true;
+            here_inside = 0.0;
             here_sigma = 0.0;
             unlit = true;
             sunlight = cloud_sunlight(t);
             continue;
         }
-        WeatherPoint now = weather_body(at, foot);
-        float stride = max(finest * (1.0 + 0.02 * clamp(now.inside, 0.0, 150.0)), max(foot, 0.5 * pace));
+        float stride = max(finest * (1.0 + 0.02 * clamp(here_inside, 0.0, 150.0)), max(foot, 0.5 * pace));
         stride *= mix(2.0, 1.0, smoothstep(0.1, 0.5, seen.transmittance));
         float next_t = min(t + stride, end);
         vec3 there = weather_ray_at(ray, next_t);
@@ -197,6 +198,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             break;
         }
         t = next_t;
+        here_inside = p.inside;
         here_sigma = sigma;
         here_light = next_light;
         if (p.inside <= 0.0) {

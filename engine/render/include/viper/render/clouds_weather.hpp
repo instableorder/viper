@@ -38,7 +38,7 @@ inline constexpr Weather kBroken{.name = "broken",
                                  .size = 7000.0F,
                                  .depth = 1000.0F,
                                  .broken = 0.6F,
-                                 .growth = 0.25F,
+                                 .growth = 0.35F,
                                  .stretch = 3.0F,
                                  .wind = 4.0F};
 // Closed fields of low heads that end at open sky, and long flat banks above them.
@@ -47,7 +47,7 @@ inline constexpr Weather kBanks{.name = "banks",
                                 .size = 16000.0F,
                                 .depth = 520.0F,
                                 .broken = 0.25F,
-                                .growth = 0.12F,
+                                .growth = 0.2F,
                                 .stretch = 3.5F,
                                 .wind = 2.0F,
                                 .banks = 0.35F};

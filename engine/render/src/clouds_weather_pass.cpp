@@ -532,7 +532,7 @@ bool CloudsWeather::comb(WeatherKit& kit, const clouds::Weather& weather, Image&
         push.cell_m = VIPER_WEATHER_TILE_M / static_cast<float>(VIPER_WEATHER_CELLS);
         push.growth = weather.growth;
         push.seed = static_cast<int>(weather.seed);
-        push.comb_m = dial("comb", 260.0F);
+        push.comb_m = dial("comb", 190.0F);
         g.submit_now([&](VkCommandBuffer cmd) {
             transition(cmd, between, kGeneral, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
