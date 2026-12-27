@@ -91,6 +91,7 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   clouds_weather_eddies.comp+SLOPE
   clouds_weather_noise.comp
   clouds_weather_open.comp
+  clouds_weather_soft.comp
   clouds_weather_store.comp
   clouds_weather_sun.comp
   clouds_weather_sun.comp+GROUND

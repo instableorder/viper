@@ -437,10 +437,14 @@ void main() {
     // Air that rises gives up some 1.8 g of water for each km, so the higher above its base, the more a
     // cloud can hold. What is over that has rained or mixed away.
     float most = up < pc.lid_m ? min(0.15 + 1.8e-3 * max(up, 0.0), pc.eddy_m) : pc.most_high;
-    excess = excess > 0.0 ? most * (1.0 - exp(-excess / most)) : excess;
-    float most_fray = 1.0;
+    // Clouds with little water, the heads of a middle sheet and the rags under rain, get thinner towards their
+    // rims. Full of water up to there they look cut out with scissors.
+    bool thin = up > pc.air.z ? pc.deck.w > 1.5 : pc.eddy_m < 1.0;
+    float rim = thin ? max(0.55, most) : most;
+    excess = excess > 0.0 ? most * (1.0 - exp(-excess / rim)) : excess;
+    float most_fray = thin ? 0.35 : 1.0;
     float storm_fray = 0.0;
-    if (pc.deck.w > 0.0 && up > pc.air.z) {
+    if (pc.deck.w == 1.0 && up > pc.air.z) {
         // A rain cloud: whole inside, whatever the eddies do, and above a calm blanket, not a field of heads.
         float over = pc.before.z - 450.0 + 260.0 * swell + 55.0 * billows_flat(place, 31, pc.seed + 441) +
                      25.0 * billows_flat(place, 83, pc.seed + 442) - up;
@@ -540,8 +544,5 @@ void main() {
     if (excess + 5.0 * fray > 0.0) {
         imageStore(occupied, cell, vec4(1.0));
         atomicMax(highest, uint(voxel.z) + 1u);
-    }
-    if (excess > -WEATHER_MOIST) {
-        imageStore(occupied, cell + ivec3(0, 0, VIPER_WEATHER_CLEAR_LAYERS), vec4(1.0));
     }
 }

@@ -378,6 +378,8 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 #define VIPER_WEATHER_COLUMNS 256           // a side: where it is looked how wet the air is
 #define VIPER_WEATHER_CLEAR_SIZE 512        // the map of clear air, in cells
 #define VIPER_WEATHER_CLEAR_LAYERS 32
+#define VIPER_WEATHER_SOFT_SIZE 512  // of the volume of thin soft cloud
+#define VIPER_WEATHER_SOFT_LAYERS 128
 #define VIPER_WEATHER_CLEAR_KINDS 2  // the way to cloud, and to moist air: one map over the other
 #define VIPER_WEATHER_CLEAR_M 4000.0f  // it looks no farther
 #define VIPER_WEATHER_LIGHT_SIZE 512
@@ -417,7 +419,7 @@ struct WeatherPush {
                   // y how high over half of that, z how many there are, w how far apart their rows (m)
     vec4 deck;    // clouds_weather_store.comp: x how far apart the rolls of a deck are (m), y how many
                   // times as long, z how far they stand out (m), 0: there are none; w 1: the upper storey is
-                  // one closed deep mass
+                  // one closed deep mass, 2: it is small heads
     float eddy_m;       // how wide the eddies are. In clouds_weather_store.comp instead: the most droplets
                         // there are in the lower storey (g/kg)
     float drawn;        // and how many times as long along the wind

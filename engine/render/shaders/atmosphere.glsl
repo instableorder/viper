@@ -27,6 +27,7 @@ struct Medium {
     vec3 extinction;
     vec3 rayleigh;     // scattering parts, for the phase functions
     float mie;
+    float mist;
 };
 
 Medium medium_at(float r) {
@@ -37,6 +38,7 @@ Medium medium_at(float r) {
     Medium m;
     m.rayleigh = RAYLEIGH_SCATTERING * dr;
     m.mie = MIE_SCATTERING * dm;
+    m.mist = 0.0;
     m.scattering = m.rayleigh + vec3(m.mie);
     m.extinction = m.rayleigh + vec3(MIE_EXTINCTION * dm) + OZONE_ABSORPTION * doz;
     return m;
@@ -58,7 +60,7 @@ Medium medium_on_step(float r, float r0, float r1) {
     Medium m = medium_at(r);
     if (frame.mist.x > 0.0) {
         float mist = frame.mist.x * mist_between(r0, r1);
-        m.mie += MIST_SCATTERS * mist;
+        m.mist = MIST_SCATTERS * mist;
         m.scattering += MIST_SCATTERS * mist;
         m.extinction += mist;
     }
@@ -73,6 +75,13 @@ float mie_phase(float c) {
     float k = 3.0 / (8.0 * PI) * (1.0 - g2) / (2.0 + g2);
     return k * (1.0 + c * c) / pow(max(1.0 + g2 - 2.0 * g * c, 1e-4), 1.5);
 }
+
+// Light goes to and fro in mist, and much of it is no longer on its way ahead: with all of that the sun's
+// side of the sky would burn out.
+float mist_phase(float c) { return mix(mie_phase(c), 0.25 / PI, 0.6); }
+
+// Of air, mie and mist.
+vec3 air_phases(float c) { return vec3(rayleigh_phase(c), mie_phase(c), mist_phase(c)); }
 
 // Distance along a ray from origin o (|o| = r) in direction d to a sphere
 // of radius R: nearest positive hit, or -1.
@@ -142,11 +151,11 @@ vec3 multiscatter(float r, float mu_s) {
     return texture(multiscatter_lut, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
 }
 
-// What a km of air sends along a ray, for a sun of illuminance 1. `pr`, `pm`: the phase functions for it.
-vec3 air_lit(Medium m, float r, float mu_s, float pr, float pm) {
+// What a km of air sends along a ray, for a sun of illuminance 1. `phases`: air_phases for it.
+vec3 air_lit(Medium m, float r, float mu_s, vec3 phases) {
     vec3 sun_t = sun_transmittance(r, mu_s);
     vec3 ms = multiscatter(r, mu_s);
-    vec3 straight = m.rayleigh * pr + vec3(m.mie * pm);
+    vec3 straight = m.rayleigh * phases.x + vec3(m.mie * phases.y + m.mist * phases.z);
     // Under wide cloud the air is not in the sun: without this it would be a blue glow there.
     float height = (r - bottom_radius()) * 1e3;
     float low = frame.air_shade.x * (1.0 - smoothstep(frame.air_shade.y, frame.air_shade.z, height));
@@ -172,8 +181,7 @@ Scatter integrate(vec3 o, vec3 d, float t_max, vec3 sun, int steps) {
     s.radiance = vec3(0.0);
     s.transmittance = vec3(1.0);
     float c = dot(d, sun);
-    float pr = rayleigh_phase(c);
-    float pm = mie_phase(c);
+    vec3 phases = air_phases(c);
     float dt = t_max / float(steps);
     float before = length(o);
     for (int i = 0; i < steps; ++i) {
@@ -193,7 +201,7 @@ Scatter integrate(vec3 o, vec3 d, float t_max, vec3 sun, int steps) {
         float mu_s = dot(up, sun);
         Medium m = medium_on_step(r, before, next);
         before = next;
-        vec3 S = air_lit(m, r, mu_s, pr, pm);
+        vec3 S = air_lit(m, r, mu_s, phases);
         vec3 step_t = exp(-m.extinction * dt);
         vec3 ext = max(m.extinction, vec3(1e-7));
         s.radiance += s.transmittance * (S - S * step_t) / ext;

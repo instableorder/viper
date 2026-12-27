@@ -4,7 +4,8 @@
 //
 //   field   that excess of water, and how strong the eddies are that are too small for it
 //   noise   those eddies, added near the eye
-//   clear   how far it is to the next cloud
+//   clear   how far it is to the next cloud, and to the next thin one
+//   soft    thin soft cloud, in air that is nearly wet enough to be cloud
 //   open    how open each place is to the sky and to the ground
 //   sun     how much cloud there is towards the sun; it follows the sun, a part in each frame
 //   veils   maps of the veils of ice high above (shaders/clouds_veils.glsl), a layer for each kind
@@ -44,6 +45,7 @@ public:
     Image field;
     Image noise;
     Image clear;
+    Image soft;
     Image open;
     Image sun;
     Image veils;

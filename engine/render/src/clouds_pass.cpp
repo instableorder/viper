@@ -748,7 +748,8 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
                                          const Image& far) {
                 DescriptorWriter()
                     .image(0, kTexture, read.shape->view, kRead, field_sampler_)
-                    .image(1, kTexture, map_.view, kRead, field_sampler_)
+                    .image(1, kTexture, weather_ ? weather_->soft.view : map_.view, kRead,
+                           field_sampler_)
                     .image(2, kTexture, read.detail->view, kRead, detail_sampler_)
                     .image(4, kTexture, read.open->view, kRead, field_sampler_)
                     .image(5, kTexture, read.sun->view, kRead, field_sampler_)
@@ -998,7 +999,7 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
         const Volumes read = volumes();
         std::vector<ImageUse> uses{{depth, Use::SampledGraphics},
                                    {read.shape, Use::SampledGraphics},
-                                   {&map_, Use::SampledGraphics},
+                                   {weather_ ? &weather_->soft : &map_, Use::SampledGraphics},
                                    {read.lanes, Use::SampledGraphics},
                                    {read.detail, Use::SampledGraphics},
                                    {read.sun, Use::SampledGraphics},

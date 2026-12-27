@@ -4,6 +4,7 @@
 #define VIPER_CLOUDS_WEATHER_MARCH_GLSL
 #include "clouds_weather.glsl"
 
+layout(set = 1, binding = 1) uniform sampler3D soft_volume;  // in place of the other fields' map
 layout(set = 1, binding = 12) uniform sampler2DArray veil_map;
 layout(set = 1, binding = 11, std140) uniform WeatherFarBlock {
     CloudsFar veiled;
@@ -107,7 +108,7 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
     vec3 long_way = mix(sunlight * vec3(0.82, 0.97, 1.12), vec3(dot(sunlight, vec3(0.3, 0.5, 0.2))) * vec3(0.97, 1.0, 1.03), 0.6);
     // Low clouds under a closed sheet get light only from its base, and send back or let through half of it:
     // rags under rain are darker than the rain cloud.
-    float hung = at.z < veiled.air.z ? 1.0 - 0.55 * (1.0 - frame.cloud_east.w) : 1.0;
+    float hung = at.z < veiled.air.z ? 1.0 - 0.72 * (1.0 - frame.cloud_east.w) : 1.0;
     // The ground under closed cloud is lit by what gets through that.
     float ground_lit = mix((1.0 - frame.cloud_north.w) * frame.cloud_east.w, 1.0, far.g);
     return sunlight * (vec3((cloud_scattered(light.phase, tau) + glow) * turned + ahead * exp(-0.55 * tau))) + long_way * (diffused * hung) +
@@ -126,17 +127,18 @@ vec2 weather_clear(vec3 at) {
 
 // Air that holds nearly as much water as it can is not clear: very thin cloud lies round the others and
 // in the gaps of their layer, soft and without a rim. Of light, the share it takes over a metre.
-float weather_soft(float excess) {
-    float near = clamp(1.0 + excess / WEATHER_MOIST, 0.0, 1.0);
-    return veiled.turn.w * near * near;
+float weather_soft(vec3 at, float lod) {
+    float there = textureLod(soft_volume, weather_place(veiled.air, at), lod).r;
+    return veiled.turn.w * there * clamp(1.0 - weather_no_storm(veiled.air, at) / WEATHER_MOIST, 0.0, 1.0);
 }
 
-// Light out of that. It hardly shades itself, but lies in the shade of clouds.
+// Light out of that. It hardly shades itself, but lies in the shade of clouds, and white ones all around
+// light it from the side.
 vec3 weather_soft_lit(vec3 at, vec3 sunlight, CloudLight light, float phase) {
     vec3 place = weather_light_place(veiled.air, at);
     float tau = textureLod(sun_depth, place, 0.0).r;
     vec2 open = textureLod(open_volume, place, 0.0).xy;
-    float many = 0.07 * light.to_sun.z / (1.0 + 0.24 * tau);
+    float many = 0.14 * (0.4 + 0.6 * light.to_sun.z) / (1.0 + 0.24 * tau);
     return sunlight * (phase * exp(-0.6 * tau) + many) + (light.from_sky * open.x + light.from_ground * (0.5 * open.y)) * WEATHER_ALL_ROUND;
 }
 
@@ -159,10 +161,8 @@ void weather_lay_soft(inout CloudMarch seen, inout float opacity, CloudRay ray, 
     vec3 at = weather_ray_at(ray, middle);
     vec3 first = weather_ray_at(ray, mix(from, to, 0.25));
     vec3 last = weather_ray_at(ray, mix(from, to, 0.75));
-    float lod = log2(max(90.0, middle / 40.0) / veiled.air.y);
-    float deep = 0.5 * (to - from) *
-                 (weather_soft(weather_excess(textureLod(shape_volume, weather_place(veiled.air, first), lod).x) - weather_no_storm(veiled.air, first)) +
-                  weather_soft(weather_excess(textureLod(shape_volume, weather_place(veiled.air, last), lod).x) - weather_no_storm(veiled.air, last)));
+    float lod = max(log2(middle / 40.0 * (float(VIPER_WEATHER_SOFT_SIZE) / VIPER_WEATHER_TILE_M)), 0.0);
+    float deep = 0.5 * (to - from) * (weather_soft(first, lod) + weather_soft(last, lod));
     if (deep < 5.0e-4) {
         return;
     }
