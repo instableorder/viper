@@ -145,8 +145,9 @@ vec3 weather_soft_lit(vec3 at, vec3 sunlight, CloudLight light, float phase) {
     vec3 place = weather_light_place(veiled.air, at);
     float tau = textureLod(sun_depth, place, 0.0).r;
     vec2 open = textureLod(open_volume, place, 0.0).xy;
-    float many = 0.14 * (0.4 + 0.6 * light.to_sun.z) / (1.0 + 0.24 * tau) * weather_hung(at);
-    return sunlight * (phase * exp(-0.6 * tau) + many) + (light.from_sky * open.x + light.from_ground * (0.5 * open.y)) * WEATHER_ALL_ROUND;
+    float many = 0.14 * (0.4 + 0.6 * light.to_sun.z) / (1.0 + 0.24 * tau);
+    float ground_lit = (1.0 - frame.cloud_north.w) * frame.cloud_east.w;
+    return (sunlight * (phase * exp(-0.6 * tau) + many) + (light.from_sky * open.x + light.from_ground * (0.5 * open.y * ground_lit)) * WEATHER_ALL_ROUND) * weather_hung(at);
 }
 
 // Thin cloud is laid down in pieces of a ray whose ends lie at the same distances for the rays beside it,

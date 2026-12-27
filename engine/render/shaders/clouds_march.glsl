@@ -112,7 +112,7 @@ void lay(vec3 light, float transmittance, float distance, float last, float rang
     vec4 ap = aerial_perspective(ray_dir * distance);
     vec3 haze = ap.rgb * frame.sun_illum.rgb;
 #ifdef CLOUD_WEATHER
-    const float whole = 0.9;  // sky would show between two decks where they fade
+    const float whole = 0.92;  // sky would show between two decks where they fade
 #else
     const float whole = 0.6;
 #endif

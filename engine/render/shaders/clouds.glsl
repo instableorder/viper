@@ -13,7 +13,7 @@ layout(push_constant) uniform PushBlock {
 };
 
 #ifdef CLOUD_WEATHER
-const float MAX_RANGE_M = 420000.0;  // a closed deck, seen from high above, ends at the horizon
+const float MAX_RANGE_M = 500000.0;  // two closed decks, seen from between them, meet at the horizon
 #else
 const float MAX_RANGE_M = 100000.0;  // clouds::kMaxRangeM
 #endif

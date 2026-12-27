@@ -565,9 +565,9 @@ void main() {
     if (pc.upper_kind == UPPER_SHEETS && pc.upper.z >= 1.0 && up > pc.air.z) {
         // A closed sheet is whole inside, whatever the eddies do: the sun would spot what lies below it.
         float over = up - pc.upper.x + 0.10 * pc.upper.y * swell;
-        float inside = min(over - 0.2 * pc.upper.y, 0.8 * pc.upper.y - over);
+        float inside = min(over - 0.08 * pc.upper.y, 0.85 * pc.upper.y - over);
         // Only inside: with a rim it would make the air for a km around it moist.
-        excess = inside > 0.0 ? max(excess, 0.8 * pc.most_high * min(inside / 250.0, 1.0)) : excess;
+        excess = inside > 0.0 ? max(excess, 0.9 * pc.most_high * min(inside / 250.0, 1.0)) : excess;
     }
     if (pc.crowded > 0.0) {
         vec2 field_here = crowd(at, up);
@@ -596,7 +596,7 @@ void main() {
         // They shape what is there, and make no crumbs beside it.
         float in_heap = min(heap + 300.0 * small * smoothstep(-430.0, -80.0, heap), up + 25.0 + 40.0 * small);
         // Not steeper than small eddies can tear, or the sides show the grid as steps.
-        float most_there = min(0.18 + 1.8e-3 * max(up, 0.0), 1.0);
+        float most_there = min(0.30 + 1.8e-3 * max(up, 0.0), 1.0);
         float water_there = shaped(in_heap, max(90.0, 3.5 * pc.air.y), most_there);
         // Nothing else is there: flat cloud beside the heaps would be shelves round them.
         excess = water_there;

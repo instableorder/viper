@@ -35,6 +35,10 @@ const float SPEED = 1.5;  // 1/s, towards the metered value
 const float WHITE = 0.50;
 const float DARKER = 0.50;
 const float MOST_BRIGHTER = 2.2;  // EV
+// But not so bright that the sky around the sun burns out: no more than this share of the picture may come
+// out brighter than this, before the film curve.
+const float BURNT = 0.15;
+const float BRIGHTEST = 0.8;
 
 shared uint histogram[BINS];
 
@@ -104,8 +108,13 @@ void main() {
     float seen = 0.0;
     float sum = 0.0;
     float weight = 0.0;
+    float bright = LOG_MIN;  // log2 of the luminance that share lies over
     for (int i = 0; i < BINS; ++i) {
         float n = float(histogram[i]);
+        float below = total * (1.0 - BURNT);
+        if (seen < below && seen + n >= below) {
+            bright = LOG_MIN + (float(i) + (below - seen) / n) * (LOG_MAX - LOG_MIN) / float(BINS);
+        }
         // The part of this bin inside [lo, hi].
         float take = clamp(seen + n, lo, hi) - clamp(seen, lo, hi);
         float centre = LOG_MIN + (float(i) + 0.5) * (LOG_MAX - LOG_MIN) / float(BINS);
@@ -122,7 +131,7 @@ void main() {
     if (frame.cloud_east.w > 0.0) {
         // Not at dusk: there the brightest is the sky, and it would burn out.
         float day = smoothstep(0.03, 0.12, frame.cloud_sun.z);
-        target = mix(target, clamp(ev_for_white(), target - MOST_BRIGHTER, target), day);
+        target = mix(target, clamp(max(ev_for_white(), bright - log2(1.2 * BRIGHTEST)), target - MOST_BRIGHTER, target), day);
     }
     if (pc.fixed_ev100 != 0.0) {
         ev = pc.fixed_ev100;
