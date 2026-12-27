@@ -202,8 +202,8 @@ std::array<Veil, 3> veils(const Weather& weather) noexcept {
              {.cover = weather.cirrostratus,
               .height = 8200.0F,
               .thick = 1400.0F,
-              .deep = 2.2F,
-              .halo = 0.10F,
+              .deep = 1.3F,
+              .halo = 0.30F,
               .bend = 0.7F,
               .trail_m = 22000.0F,
               .hook = 0.15F,
@@ -212,13 +212,13 @@ std::array<Veil, 3> veils(const Weather& weather) noexcept {
              {.cover = weather.cirrocumulus,
               .height = 7400.0F,
               .thick = 250.0F,
-              .deep = 0.7F,
+              .deep = 0.8F,
               .halo = 0.0F,
               .bend = 0.6F,
               .trail_m = 0.0F,
               .hook = 0.0F,
               .head = 0.0F,
-              .gain = 0.7F}}};
+              .gain = 1.0F}}};
 }
 
 float eddy_middle(float layer_m, float high) noexcept {

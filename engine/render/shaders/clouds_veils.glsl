@@ -47,7 +47,9 @@ vec3 veil_lit(float deep, bool from_below, float halo, VeilLight light) {
     float slant = max(light.sun_height, 0.12);
     float once = 0.55 * veil_phase(0.78, light.towards) + 0.45 * veil_phase(0.05, light.towards);
     float ahead = 0.35 * veil_phase(0.95, light.towards);
-    vec3 direct = light.sun * exp(-0.5 * deep / slant) * (vec3(once + ahead) + halo * veil_ring(light.towards));
+    // Within its ring the sky is darker: no light is turned aside by less than those 22 degrees.
+    float within = 1.0 - 0.6 * min(3.0 * halo, 1.0) * smoothstep(0.9285, 0.9345, light.towards) * (1.0 - smoothstep(0.96, 0.995, light.towards));
+    vec3 direct = light.sun * exp(-0.5 * deep / slant) * (vec3(once * within + ahead) + halo * veil_ring(light.towards));
     // Many times: what does not get through goes back up.
     float through = 1.0 / (1.0 + 0.13 * deep / slant);
     float many = (1.0 - exp(-deep / slant)) * (from_below ? through : 1.3 - through);
