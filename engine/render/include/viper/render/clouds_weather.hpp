@@ -27,6 +27,7 @@ struct Weather {
     float stretch = 1.8F;   // how much longer than wide the masses are, along the wind
     float wind = 0.0F;      // how much faster it blows each km higher up (m/s): draws clouds out
     float banks = 0.0F;     // share of the sky with flat banks of cloud above the low ones, 0..1
+    int levels = 1;         // at how many heights they lie, 1..4: each has a share of its own
     std::uint32_t seed = 1;
 };
 
@@ -51,6 +52,17 @@ inline constexpr Weather kBanks{.name = "banks",
                                 .stretch = 3.5F,
                                 .wind = 2.0F,
                                 .banks = 0.35F};
+
+// Flat ragged sheets at several heights, one above the other.
+inline constexpr Weather kLayers{.name = "layers",
+                                 .cover = 0.22F,
+                                 .size = 12000.0F,
+                                 .depth = 280.0F,
+                                 .broken = 0.45F,
+                                 .growth = 0.25F,
+                                 .stretch = 1.6F,
+                                 .banks = 0.32F,
+                                 .levels = 3};
 
 // "broken", "broken,cover=0.5,seed=3" or "cover=0.2": a weather by its name, or the first one, with
 // some of its numbers changed. Nothing if it is not of that form.

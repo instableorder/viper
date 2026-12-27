@@ -42,11 +42,17 @@ void main() {
                                             (map.y - up) / 1800.0 + 0.6 * bulge)) *
                 smoothstep(-50.0, 50.0, up);
     low *= 1.0 - smoothstep(2000.0, 2200.0, up);  // the field ends there
-    float over = up - pc.bank_m;
+    // Each height has a pattern of its own: that of the first, looked up elsewhere.
+    float bank_m = weather_bank(up, pc.bank_m, pc.gap_m, pc.levels);
+    float level = floor((bank_m - pc.bank_m) / pc.gap_m + 0.5);
+    vec2 elsewhere = level * vec2(0.37, 0.61);
+    vec4 high = textureLod(weather_map, vec3(at.xy / VIPER_WEATHER_TILE_M + elsewhere, 0.5), 0.0);
+    float over = up - bank_m;
     float swell = 90.0 * bumps(at * vec3(0.5, 1.0, 1.0), 2400.0, 2, 0.5, 30);
-    float thick = (map.w + swell) * smoothstep(0.0, 0.35, map.z + 0.05);
-    float bank = smoothstep(-0.03, 0.05, map.z) * (1.0 - smoothstep(thick - 40.0, thick + 40.0, over)) *
+    float thick = min(high.w + swell, pc.gap_m - 160.0) * smoothstep(0.0, 0.35, high.z + 0.05);
+    float bank = smoothstep(-0.03, 0.05, high.z) * (1.0 - smoothstep(thick - 40.0, thick + 40.0, over)) *
                  smoothstep(-40.0, 40.0, over);
+    bank *= bank_m > 0.0 ? 1.0 : 0.0;
     float cloud = max(low, bank);
 
     // Half of the water it would have condensed on the way up here, and as light as the clear air.

@@ -92,10 +92,11 @@ void main() {
     vec2 d = smooth_distance(at + 0.7 * off);
     float inside = d.x;
     float firm = d.y;
-    // Banks are layers that lie still: hardly any lumps.
-    bool bank = pc.bank_m > 0.0 && at.z > pc.bank_m - 120.0;
-    float over_base = bank ? at.z - pc.bank_m : at.z;
-    float grows = bank ? 0.0 : growing(at, pc.growth, pc.seed);
+    float bank_m = weather_bank(at.z, pc.bank_m, pc.gap_m, pc.levels);
+    firm *= bank_m > 0.0 ? 0.5 : 1.0;  // thin layers fray at their rims
+    float over_base = at.z - bank_m;
+    // Banks are layers that lie still, more or less: few lumps.
+    float grows = growing(at, pc.growth, pc.seed) * (bank_m > 0.0 ? 0.5 : 1.0);
     float up = smoothstep(40.0, 400.0, over_base) * bent_outwards(at) * mix(0.3, 1.0, grows);
     vec3 moved = at + 0.8 * off;
     // The small ones sit on the large ones: more on their crests, less in the creases between.

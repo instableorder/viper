@@ -118,7 +118,7 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
         text.remove_prefix(std::min(item.size() + 1, text.size()));
         const std::size_t equals = item.find('=');
         if (equals == std::string_view::npos) {
-            const std::array<const Weather*, 3> known{&kScattered, &kBroken, &kBanks};
+            const std::array<const Weather*, 4> known{&kScattered, &kBroken, &kBanks, &kLayers};
             const auto* const it = std::find_if(known.begin(), known.end(),
                                                 [&](const Weather* k) { return k->name == item; });
             if (!first || it == known.end()) {
@@ -155,6 +155,9 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
             ok = set(w.wind, 0.0, 15.0);
         } else if (key == "banks") {
             ok = set(w.banks, 0.0, 1.0);
+        } else if (key == "levels") {
+            ok = value >= 1.0 && value <= 4.0 && value == std::floor(value);
+            w.levels = ok ? static_cast<int>(value) : w.levels;
         } else if (key == "seed") {
             ok = value >= 0.0 && value <= 1.0e6 && value == std::floor(value);
             w.seed = ok ? static_cast<std::uint32_t>(value) : w.seed;
@@ -190,7 +193,9 @@ std::vector<float4> weather_map(const Weather& weather) {
                 (2.5F * bumps(bx, by, {2.2F * size, 2, 0.5F}, std::sqrt(s), seed + 7000U) +
                  0.7F * bumps(bx, by, {size, 3, 0.6F}, s, seed) +
                  1.2F * weather.broken * bumps(bx, by, {0.2F * size, 5, 0.75F}, s, seed + 3000U));
-            high[at] = bumps(bx, by, {0.6F * size, 3, 0.45F}, 1.3F * s, seed + 4000U);
+            high[at] =
+                bumps(bx, by, {0.6F * size, 3, 0.45F}, 1.3F * s, seed + 4000U) +
+                0.5F * weather.broken * bumps(bx, by, {0.15F * size, 4, 0.7F}, s, seed + 8000U);
             map[at].y = bumps(bx, by, {0.5F * size, 3, 0.6F}, s, seed + 5000U);
             map[at].w = bumps(bx, by, {0.3F * size, 3, 0.6F}, s, seed + 6000U);
         }
@@ -207,8 +212,8 @@ std::vector<float4> weather_map(const Weather& weather) {
         const float level = std::floor(even / kStep);
         const float stepped = kStep * (level + smoothstep(0.25F, 0.75F, even / kStep - level));
         const float tall = 0.5F * (even + stepped);
-        const float thick = 260.0F + 500.0F * std::max(bank, 0.0F) + 80.0F * map[i].w;
-        map[i] = {good, weather.depth * tall, bank, std::clamp(thick, 200.0F, 600.0F)};
+        const float thick = weather.depth * (0.5F + std::max(bank, 0.0F) + 0.15F * map[i].w);
+        map[i] = {good, weather.depth * tall, bank, std::clamp(thick, 120.0F, 600.0F)};
     }
     return map;
 }

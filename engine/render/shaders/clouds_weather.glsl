@@ -25,6 +25,15 @@ vec3 weather_at(vec3 place) {
                 place.z * VIPER_WEATHER_FIELD_HIGH_M - VIPER_WEATHER_FIELD_FLOOR_M);
 }
 
+// Height of the high bank that belongs to `up` metres above the clouds' base: the one that begins
+// there or somewhat below. Below all of them 0, the base itself.
+float weather_bank(float up, float lowest_m, float gap_m, int levels) {
+    if (lowest_m <= 0.0 || up < lowest_m - 120.0) {
+        return 0.0;
+    }
+    return lowest_m + gap_m * clamp(floor((up - lowest_m + 120.0) / gap_m), 0.0, float(levels - 1));
+}
+
 // The field stores metres inside the cloud, about: 0.5 on its surface.
 float weather_inside(float stored) { return (stored * 2.0 - 1.0) * VIPER_WEATHER_REACH_M; }
 

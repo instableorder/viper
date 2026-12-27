@@ -33,13 +33,13 @@ VIPER_TEST("cloud weather: a name, and numbers to change") {
     const auto first = parse_weather("growth=0");
     CHECK(first.has_value() && first->growth == 0.0F && first->name == kScattered.name);
     for (const char* wrong : {"storm", "broken,banks", "cover=0.5,broken", "cover=1.1",
-                              "cover=", "size=10", "seed=1.5", "seed=-1", "colour=1"}) {
+                              "cover=", "size=10", "seed=1.5", "seed=-1", "levels=5", "colour=1"}) {
         CHECK(!parse_weather(wrong).has_value());
     }
 }
 
 VIPER_TEST("cloud weather: as much of the map is in a mass as asked for") {
-    for (const Weather& named : {kScattered, kBroken, kBanks}) {
+    for (const Weather& named : {kScattered, kBroken, kBanks, kLayers}) {
         for (const float cover : {0.0F, 0.1F, 0.5F, 0.9F}) {
             Weather w = named;
             w.cover = cover;
@@ -83,7 +83,7 @@ VIPER_TEST("cloud weather: the map repeats without a seam") {
 }
 
 VIPER_TEST("cloud weather: air at rest lies in layers and makes no cloud by itself") {
-    for (const Weather& w : {kScattered, kBroken, kBanks}) {
+    for (const Weather& w : {kScattered, kBroken, kBanks, kLayers}) {
         const float cell_m = VIPER_WEATHER_TILE_M / static_cast<float>(VIPER_WEATHER_CELLS);
         const std::vector<float4> air = resting_air(w, cell_m, VIPER_WEATHER_LAYERS);
         for (std::size_t i = 0; i < air.size(); ++i) {

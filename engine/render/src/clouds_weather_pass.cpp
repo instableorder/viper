@@ -391,8 +391,10 @@ private:
 
 // Of the high banks, above that of the low clouds (m).
 float bank_base(const clouds::Weather& weather) {
-    return std::max(1.35F * weather.depth, 1000.0F);
+    // Several of them have to find room under the top of the field.
+    return std::max(1.35F * weather.depth, weather.levels > 1 ? 650.0F : 1000.0F);
 }
+constexpr float kBankGapM = 560.0F;
 
 double seconds() {
     return static_cast<double>(platform::monotonic_ns()) * 1e-9;
@@ -421,6 +423,8 @@ bool CloudsWeather::grow(WeatherKit& kit, const clouds::Weather& weather, Image&
     push.held = 0.5F;
     push.shear = weather.wind * 1e-3F;
     push.bank_m = bank_base(weather);
+    push.gap_m = kBankGapM;
+    push.levels = weather.levels;
     push.heat = 0.03F * weather.growth;
     push.vapour = 0.02F * weather.growth;
     push.seed = static_cast<int>(weather.seed);
@@ -530,7 +534,7 @@ bool CloudsWeather::comb(WeatherKit& kit, const clouds::Weather& weather, Image&
         push.cell_m = VIPER_WEATHER_TILE_M / static_cast<float>(VIPER_WEATHER_CELLS);
         push.growth = weather.growth;
         push.seed = static_cast<int>(weather.seed);
-        push.comb_m = 190.0F;
+        push.comb_m = 220.0F;
         g.submit_now([&](VkCommandBuffer cmd) {
             transition(cmd, between, kGeneral, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
@@ -587,6 +591,8 @@ bool CloudsWeather::store(WeatherKit& kit, const clouds::Weather& weather, const
         push.cell_m = VIPER_WEATHER_TILE_M / static_cast<float>(VIPER_WEATHER_CELLS);
         push.knobs = 0.65F;
         push.bank_m = weather.banks > 0.0F ? bank_base(weather) : 0.0F;
+        push.gap_m = kBankGapM;
+        push.levels = weather.levels;
         push.around_m = 350.0F;
         push.growth = weather.growth;
         push.seed = static_cast<int>(weather.seed);

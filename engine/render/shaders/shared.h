@@ -403,9 +403,9 @@ struct WeatherPush {
     float least_lumps;  // and what is left of the lumps on broad faces
     float growth;       // share of the sky where heads grow (clouds_weather_noise.glsl)
     float comb_m;       // clouds_weather_comb.comp: how far along the wind, standard deviation
+    float gap_m;        // between the heights the high banks lie at
+    int levels;         // and how many heights there are
     int pad0;
-    int pad1;
-    int pad2;
 };
 
 // The clouds passes (src/clouds_pass.hpp): what every eye shares. Each eye's
