@@ -74,7 +74,7 @@ AirBox air_box(const Weather& weather) noexcept {
     }
     if (weather.storms == 1) {
         box.split = 2.0e6F;  // WEATHER_LONE
-        box.gap = weather.depth + 200.0F;
+        box.gap = 1.75F * weather.depth;
     } else if (storeys) {
         box.split = weather.depth + 150.0F + kEdge;
         box.gap = std::max(weather.high - weather.base - box.split - kEdge, 0.0F);
@@ -281,9 +281,9 @@ LightLeft light_left(const Weather& weather) noexcept {
     const auto left = [](float cover, float deep) {
         return 1.0F - cover * (1.0F - 1.0F / (1.0F + 0.11F * deep));
     };
-    // 1.8 g/kg more water for each km up, 0.15 of extinction for a g/kg, and clouds are not that
+    // 1.8 g/kg more water for each km up, 0.2 of extinction for a g/kg, and clouds are not that
     // deep everywhere.
-    const float natural = 0.5F * 0.15F * 0.9e-3F * weather.depth * weather.depth;
+    const float natural = 0.5F * 0.20F * 0.9e-3F * weather.depth * weather.depth;
     const float low = left(weather.cover, weather.deep > 0.0F ? weather.deep : natural);
     const bool storeys = weather.high > 0.0F && weather.banks > 0.0F;
     const float high =
@@ -306,7 +306,7 @@ std::array<Veil, 3> veils(const Weather& weather) noexcept {
               .height = 8200.0F,
               .thick = 1400.0F,
               .deep = 1.3F,
-              .halo = 0.30F,
+              .halo = 0.14F,
               .bend = 0.7F,
               .trail_m = 22000.0F,
               .hook = 0.15F,

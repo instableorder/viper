@@ -229,13 +229,16 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
     // The banks' optical depth over their thickness (WEATHER_EXTINCTION), as they are not full of
     // cloud.
     push.most_high =
-        weather.bank_deep > 0.0F ? weather.bank_deep / (0.15F * 0.7F * weather.bank_depth) : 0.45F;
+        weather.bank_deep > 0.0F ? weather.bank_deep / (0.20F * 0.7F * weather.bank_depth) : 0.45F;
     push.growth = weather.growth;
     push.fray =
         2.9F * clouds::eddy_falloff(weather);  // what one eddy's shape spreads by on average
     push.seed = static_cast<int>(weather.seed) * 1000;
     push.lid_m = weather.depth + 200.0F;
-    push.swell_m = 0.25F * weather.cells * weather.depth;
+    // Swells of a deck, or below 0 how much higher (powers of two) some heaps are than others.
+    push.swell_m = weather.cells > 0.0F || weather.growth <= 0.0F || weather.cover >= 1.0F
+                       ? 0.25F * weather.cells * weather.depth
+                       : -1.0F;
     const std::vector<clouds::Eddies> sizes = clouds::eddy_sizes(weather);
     Image before;
     for (std::size_t i = 0; ok && i < sizes.size(); ++i) {
@@ -334,7 +337,7 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                     all += s.strength[0] * s.strength[0];
                 }
                 push.eddy_m =
-                    weather.deep > 0.0F ? weather.deep / (0.15F * 0.7F * weather.depth) : 100.0F;
+                    weather.deep > 0.0F ? weather.deep / (0.20F * 0.7F * weather.depth) : 100.0F;
                 push.to_sun = {weather.lenses ? 1.0F : 0.0F, static_cast<float>(weather.storms),
                                weather.storm_top, 2.9F * std::sqrt(all) / e.strength[0]};
                 std::memset(highest.mapped, 0, 16);

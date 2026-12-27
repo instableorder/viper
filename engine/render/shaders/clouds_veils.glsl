@@ -35,7 +35,8 @@ float veils_leave(vec3 at, vec3 to_sun, float lod) {
 vec3 veil_ring(float towards) {
     float away = degrees(acos(clamp(towards, -1.0, 1.0)));
     vec3 off = away - vec3(21.7, 22.1, 22.6);
-    return exp(-off * off * mix(vec3(0.25), vec3(5.0), lessThan(off, vec3(0.0))));
+    vec3 ring = exp(-off * off * mix(vec3(0.25), vec3(5.0), lessThan(off, vec3(0.0))));
+    return mix(ring, vec3(dot(ring, vec3(0.3333))), 0.45);  // the crystals are not all alike
 }
 
 struct VeilLight {

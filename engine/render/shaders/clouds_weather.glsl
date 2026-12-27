@@ -16,8 +16,8 @@ const vec2 WEATHER_LONE_AT = vec2(0.36, 0.5) * VIPER_WEATHER_TILE_M;
 
 // Of a gram of droplets in a kilogram of air, per metre: for a view, and for light. Droplets scatter
 // light mostly forwards, so it gets deeper into a cloud than a view does.
-const float WEATHER_EXTINCTION = 0.15;
-const float WEATHER_LIGHT_EXTINCTION = 0.07;
+const float WEATHER_EXTINCTION = 0.20;
+const float WEATHER_LIGHT_EXTINCTION = 0.095;
 
 const float WEATHER_NOISE_MOST = 5.0;  // of the tile of small eddies
 
