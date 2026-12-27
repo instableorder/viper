@@ -57,7 +57,7 @@ public:
 
 private:
     [[nodiscard]] bool stir(WeatherKit& kit, const clouds::Weather& weather);
-    [[nodiscard]] bool look_around(WeatherKit& kit, const Image& occupied);
+    [[nodiscard]] bool look_around(WeatherKit& kit, const Image& occupied, bool heads);
     [[nodiscard]] bool veil(WeatherKit& kit, const clouds::Weather& weather);
 
     RenderContext& ctx_;

@@ -94,9 +94,11 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
     // What gets through a wide cloud has been scattered so often that it comes from everywhere: it gets
     // less far more slowly than a beam does (two-stream; after cloudyview, see clouds_veils.glsl).
     float diffused = to_sun.z * (1.0 - exp(-0.35 * tau)) / (1.0 + 0.24 * tau) * 0.3183099;
-    return sunlight * ((cloud_scattered(light.phase, tau) + glow) * turned + diffused + ahead * exp(-0.55 * tau)) +
+    // On that long way water takes a little of the red.
+    const vec3 long_way = vec3(0.82, 0.97, 1.12);
+    return sunlight * (vec3((cloud_scattered(light.phase, tau) + glow) * turned + ahead * exp(-0.55 * tau)) + diffused * long_way) +
            // Between clouds light goes to and fro: what comes from around is less blue than the sky.
-           (mix(light.from_sky, vec3(dot(light.from_sky, vec3(0.3, 0.5, 0.2))), 0.65) * (1.25 * max(open.x, 0.16)) + light.from_ground * (0.5 * open.y * (0.18 + 0.82 * far.g))) * WEATHER_ALL_ROUND;
+           (mix(light.from_sky, vec3(dot(light.from_sky, vec3(0.3, 0.5, 0.2))), 0.35) * (1.45 * max(open.x, 0.26)) + light.from_ground * (0.5 * open.y * (0.18 + 0.82 * far.g))) * WEATHER_ALL_ROUND;
 }
 
 // How far it is from here to the next cloud, whatever the direction.

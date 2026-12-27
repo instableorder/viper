@@ -389,7 +389,7 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
         std::memcpy(&top, highest.mapped, sizeof top);
         height_ = static_cast<float>(top) * box.layer_m() - VIPER_WEATHER_FIELD_FLOOR_M;
         height_ += height_ > box.split ? box.gap : 0.0F;
-        ok = height_ > 0.0F && look_around(kit, occupied);
+        ok = height_ > 0.0F && look_around(kit, occupied, weather.crowded || weather.heap > 0.0F);
     }
     g.destroy_later(field_top);
     g.destroy(occupied);
@@ -398,7 +398,7 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
     return ok;
 }
 
-bool CloudsWeather::look_around(WeatherKit& kit, const Image& occupied) {
+bool CloudsWeather::look_around(WeatherKit& kit, const Image& occupied, bool heads) {
     Gpu& g = ctx_.gpu();
     noise = kit.image(volume(VK_FORMAT_R8_UNORM, VIPER_WEATHER_NOISE_SIZE, VIPER_WEATHER_NOISE_SIZE,
                              VIPER_WEATHER_NOISE_LEVELS),
@@ -424,6 +424,7 @@ bool CloudsWeather::look_around(WeatherKit& kit, const Image& occupied) {
             kit.set({{0, way.view}, {8, occupied.view}, {9, clear.view}})};
         const VkDescriptorSet open_set = kit.set({{0, field.view}, {6, open.view}});
         gpu::WeatherPush push{};
+        push.crowded = heads ? 1.0F : 0.0F;
         push.air = {air_[0], air_[1], air_[2], air_[3]};
         g.submit_now([&](VkCommandBuffer cmd) {
             for (Image* i : {&noise, &clear, &open, &sun, &way}) {

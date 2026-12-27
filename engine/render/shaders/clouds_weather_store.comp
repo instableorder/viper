@@ -134,48 +134,96 @@ float mass_top(vec2 place) {
            170.0 * smooth_noise(vec3(place * 6.0, 0.6), ivec3(6, 6, 64), pc.seed + 803);
 }
 
-// The field: turrets stand on the masses, the more the higher these are, and here and there a tower far over
-// all. x metres inside, about, below 0 outside, y how much heads there are, 0 in the valleys .. 1 on top.
+// One of what stands in the field: in a cell of its own, somewhere in it.
+struct Turret {
+    vec2 middle;  // over the square
+    float radius;
+    float top;    // m over the base
+    vec4 r;       // four numbers by chance, 0..1
+};
+
+// The towers far over all others; a radius of 0 where there is none.
+Turret tower_in(ivec2 c, int cells) {
+    uint h = cell_hash(wrapped(ivec3(c, 0), ivec3(cells, cells, 64)), pc.seed + 811);
+    vec4 r = vec4(h & 255u, h >> 8 & 255u, h >> 16 & 255u, h >> 24) / 255.0;
+    Turret t;
+    t.r = r;
+    t.middle = (vec2(c) + 0.5 + 0.5 * (r.xy - 0.5)) / float(cells);
+    t.radius = r.z < 0.3 ? mix(950.0, 1350.0, r.w) : 0.0;
+    t.top = mix(2300.0, 2850.0, fract(13.0 * r.x + 7.0 * r.y));
+    return t;
+}
+
+vec2 way_from(vec2 place, vec2 middle) {
+    vec2 off = place - middle;
+    return (off - round(off)) * VIPER_WEATHER_TILE_M;
+}
+
+const int TOWER_CELLS = 5;
+
+// How high the field reaches at a place, without its turrets.
+float field_top(vec2 place) {
+    float top = mass_top(place);
+    ivec2 corner = ivec2(floor(place * float(TOWER_CELLS) - 0.5));
+    for (int k = 0; k < 4; ++k) {
+        Turret t = tower_in(corner + ivec2(k & 1, k >> 1), TOWER_CELLS);
+        if (t.radius > 0.0) {
+            float off = length(way_from(place, t.middle)) / t.radius;
+            top = max(top, t.top - t.radius * (off < 1.0 ? 1.0 - sqrt(max(1.0 - off * off, 0.0)) : 1.0 + 3.2 * (off - 1.0)));
+        }
+    }
+    return top;
+}
+
+// The field: turrets stand on the masses and on the flanks of the towers, the more the higher these are.
+// x metres inside, about, below 0 outside, y how much heads there are, 0 in the valleys .. 1 on top.
 vec2 crowd(vec3 at, float up) {
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
-    float mass = mass_top(place);
-    float inside = 0.75 * (mass - up);
-    float crisp = smoothstep(500.0, 1150.0, up);
-    float spacing = 1250.0;
+    float inside = 0.75 * (mass_top(place) - up);
+    ivec2 corner = ivec2(floor(place * float(TOWER_CELLS) - 0.5));
+    for (int k = 0; k < 4; ++k) {
+        Turret t = tower_in(corner + ivec2(k & 1, k >> 1), TOWER_CELLS);
+        if (t.radius <= 0.0) {
+            continue;
+        }
+        vec2 off = way_from(place, t.middle);
+        float turn = atan(off.y, off.x);
+        float neck = t.top - t.radius;
+        float wide = t.radius * (1.0 + 0.16 * sin(2.0 * turn + 6.0 * t.r.x) + 0.12 * sin(3.0 * turn + 9.0 * t.r.y + up / t.radius)) *
+                     (0.92 + 0.5 * smoothstep(0.0, 1.6 * t.radius, neck - up));
+        float d = wide - length(vec3(off, max(up - neck, 0.0) * wide / t.radius));
+        float mine = clamp(0.5 + 0.5 * (d - inside) / 400.0, 0.0, 1.0);
+        inside = mix(inside, d, mine) + 400.0 * mine * (1.0 - mine);
+    }
     for (int size = 0; size < 3; ++size) {
-        bool tower = size == 0;
-        float apart = tower ? 8200.0 : spacing;
+        float apart = size == 0 ? 1450.0 : size == 1 ? 760.0 : 400.0;
         int cells = int(round(VIPER_WEATHER_TILE_M / apart));
-        vec2 p = place * float(cells) - 0.5;
+        corner = ivec2(floor(place * float(cells) - 0.5));
         for (int k = 0; k < 4; ++k) {
-            ivec2 c = ivec2(floor(p)) + ivec2(k & 1, k >> 1);
-            uint h = cell_hash(wrapped(ivec3(c, size), ivec3(cells, cells, 64)), pc.seed + 811);
+            ivec2 c = corner + ivec2(k & 1, k >> 1);
+            uint h = cell_hash(wrapped(ivec3(c, size + 1), ivec3(cells, cells, 64)), pc.seed + 811);
             vec4 r = vec4(h & 255u, h >> 8 & 255u, h >> 16 & 255u, h >> 24) / 255.0;
             vec2 middle = (vec2(c) + 0.5 + 0.55 * (r.xy - 0.5)) / float(cells);
-            float foot = mass_top(middle);
-            float chance = tower ? 0.22 : 0.15 + 0.8 * smoothstep(750.0, 1250.0, foot);
-            if (r.z > chance) {
+            float foot = field_top(middle);
+            if (r.z > 0.12 + 0.83 * smoothstep(750.0, 1300.0, foot)) {
                 continue;
             }
             float r5 = fract(13.0 * r.x + 7.0 * r.y);
-            float radius = tower ? mix(950.0, 1300.0, r.w) : apart * mix(0.20, 0.34, r.w);
-            float top = tower ? mix(2250.0, 2800.0, r5) : foot + radius * (0.35 + 1.7 * r5 * r5);
-            vec2 off = at.xy - middle * VIPER_WEATHER_TILE_M;
-            off -= VIPER_WEATHER_TILE_M * round(off / VIPER_WEATHER_TILE_M);
+            float radius = apart * mix(0.20, 0.34, r.w);
+            float top = foot + radius * (0.4 + 1.7 * r5 * r5);
+            vec2 off = way_from(place, middle);
             off.x -= 0.18 * max(up - foot, 0.0);  // they lean down the wind
             float turn = atan(off.y, off.x);
-            float uneven = 1.0 + 0.16 * sin(2.0 * turn + 6.0 * r.x) + 0.11 * sin(3.0 * turn + 9.0 * r.y + up / radius);
-            // A round top on a column that widens downwards.
             float neck = top - radius;
-            float wide = radius * uneven * (1.0 + 0.45 * smoothstep(0.0, 2.5 * radius, neck - up));
+            float wide = radius * (1.0 + 0.16 * sin(2.0 * turn + 6.0 * r.x) + 0.11 * sin(3.0 * turn + 9.0 * r.y + up / radius)) *
+                         (1.0 + 0.45 * smoothstep(0.0, 2.5 * radius, neck - up));
             float d = wide - length(vec3(off, max(up - neck, 0.0) * wide / radius));
-            float soft = 0.45 * radius;
+            float soft = 0.4 * radius;
             float mine = clamp(0.5 + 0.5 * (d - inside) / soft, 0.0, 1.0);
             inside = mix(inside, d, mine) + soft * mine * (1.0 - mine);
         }
-        spacing *= tower ? 1.0 : 0.5;
     }
-    return vec2(inside, crisp);
+    return vec2(inside, smoothstep(600.0, 1200.0, up));
 }
 
 // Storms: a column of heads that rises until the lid of the stratosphere stops it; there it flares out
@@ -307,11 +355,11 @@ void main() {
         // Heads on heads near the tops; the flanks and what lies in the valleys are smooth, soft and thin.
         vec4 heads = vec4(billows(at, 900.0, pc.seed + 821), billows(at + 700.0, 430.0, pc.seed + 822),
                           billows(at + 300.0, 210.0, pc.seed + 823), billows(at + 100.0, 110.0, pc.seed + 824));
-        float lumps = dot(heads + 0.55, vec4(110.0, 70.0, 42.0, 22.0) * mix(vec4(0.8, 0.45, 0.3, 0.2), vec4(1.0), field_here.y));
+        float lumps = dot(heads + 0.55, vec4(120.0, 85.0, 56.0, 32.0) * mix(vec4(0.8, 0.45, 0.3, 0.2), vec4(1.0), field_here.y));
         float in_field = min(field_here.x + lumps + mix(210.0, 130.0, field_here.y) * small, up + 25.0 + 40.0 * small);
         float most_there = min(0.18 + 1.2e-3 * max(up, 0.0), 1.0);
         excess = most_there * clamp(in_field / mix(230.0, 85.0, field_here.y), -3.0, 1.0);
-        storm_fray = 0.07 * most_there * smoothstep(30.0, 300.0, up);
+        storm_fray = mix(0.03, 0.10, field_here.y) * most_there;
         most_fray = 0.0;
     } else if (pc.heaps.x > 0.0 && up < pc.lid_m + pc.lid_m) {
         float heap = heaps(at, up);
