@@ -419,9 +419,8 @@ struct WeatherPush {
                   // y how high over half of that, z how many there are, w how far apart their rows (m)
     vec4 deck;    // clouds_weather_store.comp: x how far apart the rolls of a deck are (m), y how many
                   // times as long, z how far they stand out (m), 0: there are none; w 1: the upper storey is
-                  // one closed deep mass, 2: it is small heads
-    float eddy_m;       // how wide the eddies are. In clouds_weather_store.comp instead: the most droplets
-                        // there are in the lower storey (g/kg)
+                  // small heads
+    float eddy_m;       // how wide the eddies are
     float drawn;        // and how many times as long along the wind
     float flat_m;       // how high they are where the air lies still
     float tall_m;       // and where clouds grow

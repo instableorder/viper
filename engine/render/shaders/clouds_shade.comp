@@ -66,6 +66,12 @@ void main() {
 #ifdef VEILED
     straight *= veils_leave(at, to_sun, 1.0);
 #endif
-    vec2 left = vec2(straight, max(sheet_diffuse(tau * to_sun.z) - straight, 0.0));
+#ifdef VEILED
+    // As the light in the weather's clouds (weather_lit), or the ground would be brighter than their base.
+    float all = 1.0 / (1.0 + 0.24 * tau);
+#else
+    float all = sheet_diffuse(tau * to_sun.z);
+#endif
+    vec2 left = vec2(straight, max(all - straight, 0.0));
     imageStore(shade_map, ivec2(gl_GlobalInvocationID.xy), vec4(left, sky, 1.0));
 }

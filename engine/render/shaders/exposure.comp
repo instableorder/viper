@@ -33,7 +33,7 @@ const float SPEED = 1.5;  // 1/s, towards the metered value
 // Under cloud that leaves a share of the light it is this power of that share darker: the eye gets used to
 // most of it, not to all.
 const float WHITE = 0.50;
-const float DARKER = 0.37;
+const float DARKER = 0.50;
 const float MOST_BRIGHTER = 2.2;  // EV
 
 shared uint histogram[BINS];

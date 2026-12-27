@@ -167,8 +167,6 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
         } else if (key == "crowded") {
             ok = value == 0.0 || value == 1.0;
             w.crowded = value == 1.0;
-        } else if (key == "deep") {
-            ok = set(w.deep, 0.0, 300.0);
         } else if (key == "broken") {
             ok = set(w.broken, 0.0, 1.0);
         } else if (key == "growth") {
@@ -314,10 +312,14 @@ LightLeft light_left(const Weather& weather, float sun_height) noexcept {
         const float tau = 0.475F * deep / std::max(sun_height, 0.25F);
         return 1.0F - cover * (1.0F - 1.0F / (1.0F + 0.24F * tau));
     };
-    // 1.8 g/kg more water for each km up, 0.2 of extinction for a g/kg, and clouds are not that
-    // deep everywhere.
-    const float natural = 0.5F * 0.20F * 0.9e-3F * weather.depth * weather.depth;
-    const float low = left(weather.cover, weather.deep > 0.0F ? weather.deep : natural);
+    // Water as in shaders/clouds_weather_store.comp: 0.15 g/kg and 1.8 more for each km up, in a
+    // deck only in its last 420 m, and in one that rains 0.25 below that. 0.2 of extinction for a
+    // g/kg, and clouds are not that deep everywhere.
+    const bool deck = weather.rolls > 0.0F;
+    const float wet = deck ? std::min(weather.depth, 420.0F) : weather.depth;
+    const float least = deck && weather.depth > 1500.0F ? 0.25F : 0.15F;
+    const float deep = 0.5F * 0.20F * (least * weather.depth + 0.9e-3F * wet * wet);
+    const float low = left(weather.cover, deep);
     const bool storeys = weather.high > 0.0F && weather.banks > 0.0F;
     const float high =
         storeys ? left(weather.banks, weather.bank_deep > 0.0F ? weather.bank_deep : 20.0F) : 1.0F;
@@ -330,17 +332,15 @@ Air air_around(const Weather& weather, const LightLeft& left, float eye) noexcep
     const bool storeys = weather.high > 0.0F && weather.banks > 0.0F;
     const float low_top = weather.base + weather.depth;
     // Mist fills the air that is stirred from the ground: up to the clouds, thinner and thinner up
-    // to their tops. Under a storey close above them it goes on: that is where rain falls.
-    float ends = weather.base + std::min(weather.depth, 2000.0F);
-    if (storeys && weather.high < low_top + 1000.0F) {
-        ends = weather.high + 0.25F * weather.bank_depth;
-    }
+    // to their tops, or a little way into a closed deck.
+    const bool closed = weather.cover >= 1.0F && !weather.crowded;
+    const float ends = weather.base + std::min(weather.depth, closed ? 500.0F : 2000.0F);
     float mist = weather.sight > 0.0F ? kLost / weather.sight : 0.0F;
     float low = 1.0F - left.under_low;
     float high = 1.0F - left.under_high;
     // From above closed cloud nothing is seen of what lies under it. The haze volume is too coarse
     // to know that, and would lay some of it before the cloud's top.
-    if (weather.cover >= 1.0F) {
+    if (closed) {
         const float under =
             1.0F - smoothstep(weather.base + 0.4F * weather.depth, low_top + 50.0F, eye);
         low *= under;

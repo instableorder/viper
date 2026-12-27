@@ -238,7 +238,8 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
     push.seed = static_cast<int>(weather.seed) * 1000;
     push.lid_m = weather.depth + 200.0F;
     // Swells of a deck, or below 0 how much higher (powers of two) some heaps are than others.
-    push.swell_m = weather.heap > 0.0F ? -1.0F : 0.45F * weather.cells * weather.depth;
+    push.swell_m =
+        weather.heap > 0.0F ? -1.0F : 0.45F * weather.cells * std::min(weather.depth, 700.0F);
     const std::vector<clouds::Eddies> sizes = clouds::eddy_sizes(weather);
     Image before;
     for (std::size_t i = 0; ok && i < sizes.size(); ++i) {
@@ -350,14 +351,8 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                     -0.7F * std::log(1.0F - std::min(weather.cover, 0.95F)) / (0.23F * 2.47F),
                     weather.rows};
                 push.crowded = weather.crowded ? 1.0F : 0.0F;
-                const bool mass =
-                    weather.high > 0.0F && weather.banks >= 1.0F && weather.bank_depth > 2500.0F;
                 push.deck = {weather.cell, weather.roll_long, weather.rolls,
-                             mass                        ? 1.0F
-                             : weather.bank_cells > 0.0F ? 2.0F
-                                                         : 0.0F};
-                push.eddy_m =
-                    weather.deep > 0.0F ? weather.deep / (0.20F * 0.7F * weather.depth) : 100.0F;
+                             weather.bank_cells > 0.0F ? 1.0F : 0.0F};
                 push.to_sun = {weather.lenses ? 1.0F : 0.0F, static_cast<float>(weather.storms),
                                weather.storm_top, 2.9F * std::sqrt(together) / e.strength[0]};
                 std::memset(highest.mapped, 0, 16);

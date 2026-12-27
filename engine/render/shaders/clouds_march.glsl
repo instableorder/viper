@@ -111,7 +111,12 @@ float farthest = 0.0;
 void lay(vec3 light, float transmittance, float distance, float last, float range) {
     vec4 ap = aerial_perspective(ray_dir * distance);
     vec3 haze = ap.rgb * frame.sun_illum.rgb;
-    float fade = 1.0 - smoothstep(0.6, 1.0, distance / range);
+#ifdef CLOUD_WEATHER
+    const float whole = 0.9;  // sky would show between two decks where they fade
+#else
+    const float whole = 0.6;
+#endif
+    float fade = 1.0 - smoothstep(whole, 1.0, distance / range);
     front.rgb += front.a * fade * (light * ap.a + haze * (1.0 - transmittance));
     front.a *= mix(1.0, transmittance, fade);
     farthest = max(farthest, last);
@@ -319,8 +324,9 @@ void main() {
         return;
     }
     if (frame.mist.x > 0.0) {
-        // No farther than one sees through the mist.
-        const float hidden = 0.015;
+        // No farther than one sees through the mist: under dark cloud the bright sky behind shows through more
+        // of it.
+        float hidden = 0.015 * (1.0 - frame.cloud_north.w) * frame.cloud_east.w;
         float seen = piece.x;
         if (aerial_perspective(dir * seen).a < hidden) {
             return;

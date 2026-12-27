@@ -100,16 +100,22 @@ float billows(vec3 at, float wide, int seed) {
     return 3.4 * abs(smooth_noise(at * (float(cells) / VIPER_WEATHER_TILE_M), ivec3(cells), seed)) - 1.7;
 }
 
-// A closed deck under dry air: x metres inside, about, below 0 outside, y how much of its water it has
-// there, 0..1: little in the seams between its rolls, which are thin and bright from below.
+// A closed deck under dry air: x metres inside, about, below 0 outside, y how much water it has there (g/kg):
+// little in the seams between its rolls, which are thin and bright from below.
 // `swell` and `small`: how far broad swells and small eddies lift it, about -1..1.
 vec2 deck(vec3 at, float up, float swell, float small) {
     vec2 roll = rolls(at.xy / VIPER_WEATHER_TILE_M);
     float heads = 0.62 * billows(at, 310.0, pc.seed + 431) + 0.38 * billows(at + 100.0, 150.0, pc.seed + 432);
     float lift = min(12.0 + 0.25 * pc.deck.z, 46.0) * (0.35 + 0.65 * roll.y);
     float top = pc.lid_m - 200.0 + pc.swell_m * swell + pc.deck.z * (roll.x - 0.62) + lift * (heads + 0.3 + 0.8 * small);
-    float base = 0.45 * pc.deck.z * (1.0 - roll.y) - 0.35 * lift * (heads + small);
-    return vec2(min(top - up, up - base), mix(0.22, 1.0, roll.y));
+    // One as deep as a rain cloud has a more even base, and from below its seams are faint.
+    float depth = pc.lid_m - 200.0;
+    float deep = smoothstep(700.0, 1500.0, depth);
+    float base = mix(1.0, 0.8, deep) * (0.45 * pc.deck.z * (1.0 - roll.y) - 0.35 * lift * (heads + small));
+    // Most of its water is in the last 420 m. What there is below that over 0.15 g/kg rains out, in a rain cloud
+    // more is on its way down.
+    float water = mix(0.15, 0.25, deep) + 1.8e-3 * max(up - max(depth - 420.0, 0.0), 0.0);
+    return vec2(min(top - up, up - base), water * mix(mix(0.22, 0.4, deep), 1.0, roll.y));
 }
 
 // Cumulus: heaps on one level base, of round heads upon larger ones, some far higher than the others.
@@ -373,9 +379,16 @@ float stirred_mostly() {
 // every tower off at that height.
 float off_lid(float up) { return smoothstep(150.0, 400.0, abs(up - (pc.lid_m - 200.0))); }
 
-// What eddies narrower than some 350 m have made of the water at a place, over that.
+// What eddies narrower than some 350 m have made of the water at a place, over that. A mean over half a voxel
+// all around: eddies only two voxels wide would show the grid, as steps in the side of a tower.
 float small_stir(vec2 at, float up) {
-    return off_lid(up) * clamp((stirred_at(at, up) - stirred_around(at, up)) / stirred_mostly(), -1.5, 1.5);
+    vec2 half_voxel = 0.5 * vec2(pc.air.y, pc.air.x / float(imageSize(field).z));
+    float here = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        vec3 way = vec3(i & 1, i >> 1 & 1, i >> 2) * 2.0 - 1.0;
+        here += 0.125 * stirred_at(at + half_voxel.x * way.xy, up + half_voxel.y * way.z);
+    }
+    return off_lid(up) * clamp((here - stirred_around(at, up)) / stirred_mostly(), -1.5, 1.5);
 }
 
 // How much more water there is than the air can hold: what the eddies have made of it at that height, over
@@ -423,6 +436,16 @@ void main() {
     dry += mix(pc.dry, pc.dry_high, smoothstep(0.0, 200.0, (up > pc.air.z ? up : from_up) - pc.lid_m));
     float turned = pc.swell_m >= 0.0 && up <= pc.air.z ? from_up : up;  // the eddies themselves are lifted only in a deck
     float excess = excess_at(at.xy, turned, from_up) - dry;
+    bool small_heads = pc.deck.w > 0.0 && up > pc.air.z;
+    if (small_heads) {
+        // Small heads, whose rims thin out over some 100 m.
+        float around = 0.0;
+        for (int i = 0; i < 8; ++i) {
+            vec3 way = vec3(i & 1, i >> 1 & 1, i >> 2) * 2.0 - 1.0;
+            around += 0.125 * (excess_at(at.xy + 38.0 * way.xy, up + 22.0 * way.z, up + 22.0 * way.z) - dry);
+        }
+        excess = mix(excess, around, 0.5);
+    }
     // Shreds that have come off heaps dry out, those that hang on do not: what counts is how much water
     // there is around. Banks keep theirs, or they would look poured.
     if (pc.heaps.x > 0.0 && excess > -0.4) {
@@ -436,29 +459,17 @@ void main() {
     }
     // Air that rises gives up some 1.8 g of water for each km, so the higher above its base, the more a
     // cloud can hold. What is over that has rained or mixed away.
-    float most = up < pc.lid_m ? min(0.15 + 1.8e-3 * max(up, 0.0), pc.eddy_m) : pc.most_high;
-    // Clouds with little water, the heads of a middle sheet and the rags under rain, get thinner towards their
-    // rims. Full of water up to there they look cut out with scissors.
-    bool thin = up > pc.air.z ? pc.deck.w > 1.5 : pc.eddy_m < 1.0;
-    float rim = thin ? max(0.55, most) : most;
+    float most = up < pc.lid_m ? 0.15 + 1.8e-3 * max(up, 0.0) : pc.most_high;
+    // Small heads have little water, and get thinner towards their rims: full of it up to there they look cut
+    // out with scissors.
+    float rim = small_heads ? max(0.55, most) : most;
     excess = excess > 0.0 ? most * (1.0 - exp(-excess / rim)) : excess;
-    float most_fray = thin ? 0.35 : 1.0;
+    float most_fray = small_heads ? 0.35 : 1.0;
     float storm_fray = 0.0;
-    if (pc.deck.w == 1.0 && up > pc.air.z) {
-        // A rain cloud: whole inside, whatever the eddies do, and above a calm blanket, not a field of heads.
-        float over = pc.before.z - 450.0 + 260.0 * swell + 55.0 * billows_flat(place, 31, pc.seed + 441) +
-                     25.0 * billows_flat(place, 83, pc.seed + 442) - up;
-        float above_base = up - pc.air.z - 750.0;
-        excess = max(excess, shaped(min(over / 160.0, above_base / 70.0), 1.0, pc.most_high));
-        excess = min(excess, over > 0.0 ? pc.most_high * min(over / 160.0, 1.0) : over / 130.0);
-        most_fray = smoothstep(350.0, 1200.0, over);
-    }
     if (pc.to_sun.x > 0.0 && up > pc.air.z) {
         excess = shaped(lens(at, up), 90.0, pc.most_high);
         most_fray = 0.0;
     }
-    // What the eddies have made of the water here, over what it was: that tears the sides of heaps.
-    float torn = off_lid(up) * clamp((texelFetch(water, c, 0).r - air[c.z].y) / stirred_mostly(), -2.5, 2.5);
     if (pc.crowded > 0.0) {
         vec2 field_here = crowd(at, up);
         float small = small_stir(at.xy, up);
@@ -476,9 +487,8 @@ void main() {
     } else if (pc.deck.z > 0.0 && up <= pc.air.z) {
         float small = small_stir(at.xy, up);
         vec2 in_deck = deck(at, up, swell, small);
-        float most_there = min(0.15 + 1.8e-3 * max(up, 0.0), pc.eddy_m) * in_deck.y;
-        excess = shaped(in_deck.x, 60.0, most_there);
-        storm_fray = 0.07 * most_there;
+        excess = shaped(in_deck.x, 60.0, in_deck.y);
+        storm_fray = 0.07 * in_deck.y;
         most_fray = 0.0;
     } else if (pc.heaps.x > 0.0 && up < pc.lid_m + pc.lid_m) {
         float heap = heaps(at, up);
@@ -512,7 +522,7 @@ void main() {
         ivec3 fibres = ivec3(5, 60, 60);
         float combed = smooth_noise(vec3(place, at.z / VIPER_WEATHER_TILE_M) * vec3(fibres), fibres, pc.seed + 614) +
                        0.6 * smooth_noise(vec3(place, at.z / VIPER_WEATHER_TILE_M) * vec3(12.0, 150.0, 150.0), ivec3(12, 150, 150), pc.seed + 615);
-        float in_storm = s.x + s.y * 130.0 * smoothstep(-150.0, 250.0, s.x) * combed + (1.0 - s.y) * smoothstep(0.0, 700.0, at.z) * (min(lumps, 0.0) + heads + 60.0) + mix(60.0, 0.0, s.y) * torn;
+        float in_storm = s.x + s.y * 130.0 * smoothstep(-150.0, 250.0, s.x) * combed + (1.0 - s.y) * smoothstep(0.0, 700.0, at.z) * (min(lumps, 0.0) + heads + 60.0) + (1.0 - s.y) * 60.0 * small_stir(at.xy, up);
         // The anvil is ice: thin, and soft at its rim.
         float water_there = mix(1.6, 0.14, s.y) * clamp(in_storm / mix(130.0, 520.0, s.y), -2.0, 1.0);
         // No shreds beside it, but round the anvil the ice gets thinner and thinner.

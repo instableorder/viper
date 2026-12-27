@@ -64,6 +64,13 @@ float weather_droplets(vec3 at, WeatherPoint p, float foot) {
 // Around here, over some 160 m.
 float weather_wide(vec3 at) { return weather_excess(textureLod(shape_volume, weather_place(veiled.air, at), 3.0).x); }
 
+// Patches of low cloud under a closed sheet get light only from its base, and send back or let through half of
+// it: they are darker than the sheet. A closed deck is not, it sends nearly all back.
+float weather_hung(vec3 at) {
+    float sheet = smoothstep(0.0, 0.5, 1.0 - frame.cloud_east.w) * (1.0 - smoothstep(0.4, 0.8, frame.cloud_north.w));
+    return at.z < veiled.air.z ? mix(1.0, 0.42, sheet) : 1.0;
+}
+
 // `ahead`: of light that droplets hardly turn aside, what goes to the eye. It makes the sun a bright patch
 // in a thin sheet.
 // `many`: 1 where a pixel holds many heads of a thin sheet, one behind the other: it shows their mean, not
@@ -106,9 +113,7 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
     float grey = mix(0.95, 0.45, smoothstep(0.08, 0.30, open.x));
     // On that long way it mixes with that from the sky, and water takes a little of the red.
     vec3 long_way = mix(sunlight * vec3(0.82, 0.97, 1.12), vec3(dot(sunlight, vec3(0.3, 0.5, 0.2))) * vec3(0.97, 1.0, 1.03), 0.6);
-    // Low clouds under a closed sheet get light only from its base, and send back or let through half of it:
-    // rags under rain are darker than the rain cloud.
-    float hung = at.z < veiled.air.z ? 1.0 - 0.72 * (1.0 - frame.cloud_east.w) : 1.0;
+    float hung = weather_hung(at);
     // The ground under closed cloud is lit by what gets through that.
     float ground_lit = mix((1.0 - frame.cloud_north.w) * frame.cloud_east.w, 1.0, far.g);
     return sunlight * (vec3((cloud_scattered(light.phase, tau) + glow) * turned + ahead * exp(-0.55 * tau))) + long_way * (diffused * hung) +
@@ -138,7 +143,7 @@ vec3 weather_soft_lit(vec3 at, vec3 sunlight, CloudLight light, float phase) {
     vec3 place = weather_light_place(veiled.air, at);
     float tau = textureLod(sun_depth, place, 0.0).r;
     vec2 open = textureLod(open_volume, place, 0.0).xy;
-    float many = 0.14 * (0.4 + 0.6 * light.to_sun.z) / (1.0 + 0.24 * tau);
+    float many = 0.14 * (0.4 + 0.6 * light.to_sun.z) / (1.0 + 0.24 * tau) * weather_hung(at);
     return sunlight * (phase * exp(-0.6 * tau) + many) + (light.from_sky * open.x + light.from_ground * (0.5 * open.y)) * WEATHER_ALL_ROUND;
 }
 
