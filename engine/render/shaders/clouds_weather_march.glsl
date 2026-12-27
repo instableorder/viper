@@ -25,7 +25,8 @@ vec3 weather_ray_at(CloudRay ray, float t) {
 
 // Without the finest detail. `foot`: the metres a sample stands for.
 WeatherPoint weather_body(vec3 at, float foot) {
-    float lod = log2(max(foot / WEATHER_VOXEL_M, 1.0));
+    // No coarser than this: a level further on, long flat banks are thinner than a voxel is high.
+    float lod = min(log2(max(foot / WEATHER_VOXEL_M, 1.0)), 1.0);
     vec2 f = textureLod(shape_volume, weather_place(at), lod).xy;
     return WeatherPoint(weather_inside(f.x), f.y);
 }

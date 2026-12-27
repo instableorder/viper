@@ -47,6 +47,19 @@ std::uint32_t mixed(std::uint32_t x) {
     return x ^ (x >> 16U);
 }
 
+// One of 256 directions, all around.
+float2 direction(std::uint32_t h) {
+    static const std::array<float2, 256> all = [] {
+        std::array<float2, 256> d{};
+        for (std::size_t i = 0; i < d.size(); ++i) {
+            const float turn = static_cast<float>(i) * (2.0F * std::numbers::pi_v<float> / 256.0F);
+            d[i] = {std::cos(turn), std::sin(turn)};
+        }
+        return d;
+    }();
+    return all[h >> 24U];
+}
+
 // Smooth noise about -1..1 with one bump to a cell, that repeats after `across` and `up` cells.
 float noise(float x, float y, int across, int up, std::uint32_t seed) {
     const float fx = std::floor(x);
@@ -60,10 +73,8 @@ float noise(float x, float y, int across, int up, std::uint32_t seed) {
         };
         const std::uint32_t h =
             mixed(wrapped(fx, dx, across) + mixed(wrapped(fy, dy, up) + mixed(seed)));
-        const float turn =
-            static_cast<float>(h >> 8U) * (2.0F * std::numbers::pi_v<float> / 0x1p24F);
-        return std::cos(turn) * (u - static_cast<float>(dx)) +
-               std::sin(turn) * (v - static_cast<float>(dy));
+        const float2 d = direction(h);
+        return d.x * (u - static_cast<float>(dx)) + d.y * (v - static_cast<float>(dy));
     };
     const auto ease = [](float t) { return t * t * t * (t * (t * 6.0F - 15.0F) + 10.0F); };
     return 1.5F * std::lerp(std::lerp(corner(0, 0), corner(1, 0), ease(u)),
@@ -114,10 +125,8 @@ float leaning_noise(float x, float y, int along, int up, int lean, std::uint32_t
         const auto a = static_cast<std::uint32_t>(i - rounds * along);
         const auto b = static_cast<std::uint32_t>(((j % up) + up) % up);
         const std::uint32_t h = mixed(a + mixed(b + mixed(seed)));
-        const float turn =
-            static_cast<float>(h >> 8U) * (2.0F * std::numbers::pi_v<float> / 0x1p24F);
-        return std::cos(turn) * (u - fu - static_cast<float>(du)) +
-               std::sin(turn) * (v - fv - static_cast<float>(dv));
+        const float2 d = direction(h);
+        return d.x * (u - fu - static_cast<float>(du)) + d.y * (v - fv - static_cast<float>(dv));
     };
     const auto ease = [](float t) { return t * t * t * (t * (t * 6.0F - 15.0F) + 10.0F); };
     const float a = ease(u - fu);
@@ -270,7 +279,7 @@ std::vector<float4> layer_maps(const Weather& weather) {
         const float thick = low ? weather.depth : 0.75F * weather.depth;
         // The high ones share the room up to the top of the field.
         const float height = low ? 0.0F
-                                 : 700.0F + 1450.0F * static_cast<float>(layer - 1) /
+                                 : 650.0F + 1300.0F * static_cast<float>(layer - 1) /
                                                 static_cast<float>(std::max(weather.levels - 1, 1));
         float4* const map = &maps[kAll * static_cast<std::size_t>(layer)];
         parallel(kSide, [&](int j) {
@@ -306,10 +315,11 @@ std::vector<float4> layer_maps(const Weather& weather) {
         });
         const float rim = above(good, share);
         for (std::size_t at = 0; at < kAll; ++at) {
+            // Level inside. Towards the edge it runs out ever more slowly: the last few hundred
+            // metres are a veil.
             const float in = (good[at] - rim) / 0.45F;
-            // Level inside, and thinner and thinner over a kilometre or so towards the edge.
             const float full = thick * (1.0F + 0.45F * map[at].w);
-            map[at].x = in > 0.0F ? full * (1.0F - std::exp(-1.6F * in)) : 1.6F * thick * in;
+            map[at].x = in > 0.0F ? full * in * in / (0.55F + in * in) : 1.2F * thick * in;
         }
     }
     return maps;

@@ -406,7 +406,7 @@ struct WeatherPush {
     float comb_m;       // clouds_weather_comb.comp: how far along the wind, standard deviation
     float gap_m;        // between the heights the high banks lie at
     int levels;         // and how many heights there are
-    int pad0;
+    float depth_m;      // how thick the low clouds are
 };
 
 // The clouds passes (src/clouds_pass.hpp): what every eye shares. Each eye's

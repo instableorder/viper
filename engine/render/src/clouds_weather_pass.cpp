@@ -601,6 +601,7 @@ bool CloudsWeather::store(WeatherKit& kit, const clouds::Weather& weather, const
         gpu::WeatherPush push{};
         push.cell_m = VIPER_WEATHER_TILE_M / static_cast<float>(VIPER_WEATHER_CELLS);
         push.knobs = 0.65F;
+        push.depth_m = weather.depth;
         push.bank_m = weather.banks > 0.0F ? bank_base(weather) : 0.0F;
         push.gap_m = kBankGapM;
         push.levels = weather.levels;

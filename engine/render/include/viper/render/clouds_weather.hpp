@@ -37,35 +37,35 @@ inline constexpr Weather kScattered{.name = "scattered"};
 // A deck of wide masses of every size with deep gaps between them.
 inline constexpr Weather kBroken{.name = "broken",
                                  .cover = 0.66F,
-                                 .size = 6000.0F,
+                                 .size = 6500.0F,
                                  .depth = 620.0F,
                                  .broken = 0.6F,
-                                 .growth = 0.4F,
+                                 .growth = 0.35F,
                                  .stretch = 3.0F,
-                                 .banks = 0.12F,
-                                 .levels = 2,
+                                 .banks = 0.16F,
+                                 .levels = 3,
                                  .still = true};
 // Closed fields of low heads that end at open sky, and long flat banks above them.
 inline constexpr Weather kBanks{.name = "banks",
-                                .cover = 0.5F,
+                                .cover = 0.42F,
                                 .size = 9000.0F,
                                 .depth = 380.0F,
                                 .broken = 0.5F,
                                 .growth = 0.4F,
                                 .stretch = 3.0F,
-                                .banks = 0.34F,
+                                .banks = 0.3F,
                                 .levels = 4,
                                 .still = true};
 
 // Flat ragged sheets at several heights, one above the other.
 inline constexpr Weather kLayers{.name = "layers",
-                                 .cover = 0.35F,
-                                 .size = 7000.0F,
+                                 .cover = 0.25F,
+                                 .size = 5000.0F,
                                  .depth = 300.0F,
-                                 .broken = 0.8F,
+                                 .broken = 1.0F,
                                  .growth = 0.25F,
                                  .stretch = 3.0F,
-                                 .banks = 0.3F,
+                                 .banks = 0.15F,
                                  .levels = 4,
                                  .still = true};
 
