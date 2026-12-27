@@ -11,6 +11,10 @@ const float WEATHER_ALL_ROUND = 0.9 / 6.2831853;
 // is follows how far it is to the next cloud at least.
 const float WEATHER_STEEPEST = 0.03;
 
+// March pixels to a sample: what is smaller is drawn as a soft rim, or it would shimmer when the head
+// turns.
+const float WEATHER_CALM = 1.6;
+
 struct WeatherPoint {
     float excess;  // water beyond what the air can hold (g/kg), without the smallest eddies
     float fray;    // how much those change it
@@ -95,7 +99,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
     float shown = 0.0;  // since the light was last looked at
     float opacity = 0.0;
     for (int left = samples; left > 0 && t < end; --left) {
-        float foot = ray.spread * t;
+        float foot = WEATHER_CALM * ray.spread * t;
         float pace = cloud_pace(t, end, float(left), float(samples));
         float finest = clamp(0.0016 * t, 5.0, 40.0);
         if (!in_cloud) {
@@ -155,7 +159,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         stride *= mix(1.8, 1.0, smoothstep(0.003, 0.02, here_sigma));
         float next_t = min(t + stride, end);
         vec3 there = weather_ray_at(ray, next_t);
-        float next_foot = max(ray.spread * next_t, 0.3 * stride);
+        float next_foot = max(WEATHER_CALM * ray.spread * next_t, 0.3 * stride);
         WeatherPoint p = weather_body(there, next_foot);
         float sigma = WEATHER_EXTINCTION * weather_droplets(there, p, next_foot);
         vec3 next_light = here_light;
