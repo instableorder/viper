@@ -850,6 +850,15 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         u.cloud_sun = {cloud_sun.x, cloud_sun.y, cloud_sun.z,
                        m.clouds ? m.clouds->style().base : 0.0F};
         u.cloud_north = to_float4(clouds::field_frame().north, 1.0F - left_on_air.under_low);
+        if (cloud_shade && m.clouds->style().name == clouds::kWeather.name) {
+            const clouds::Air air = clouds::air_around(m.clouds->style().weather, left_on_air,
+                                                       static_cast<float>(eye_h));
+            u.mist = air.mist;
+            u.air_shade = air.shade;
+        }
+        if (d.spec == nullptr) {
+            m.atmosphere.set_mist(u.mist);
+        }
         constexpr std::size_t kLayers = clouds::kSheets + 1;
         for (std::size_t i = 0; i <= kLayers; ++i) {
             const float2 left = clouds::light_under(scene.settings.clouds_sheets,

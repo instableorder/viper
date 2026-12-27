@@ -66,6 +66,13 @@ struct FrameUniforms {
     // the cumulus one of them (clouds_sheets.h): x sunlight straight on, y scattered about. The last
     // for the ground.
     VIPER_ARRAY(vec4, cloud_light_under, VIPER_CLOUDS_SHEETS + 2);
+    // Mist (atmosphere.glsl): x of light, the share it takes over a km, for a short way, 0: there is none,
+    // y up to which height it is that thick, z above which there is none (km above the ellipsoid), w 1: the
+    // haze volume knows how much light the clouds leave the air.
+    vec4 mist;
+    // Of the light on the air (atmosphere.glsl): x what wide low clouds take away under them, y and z the
+    // heights between which that ends (m), w what wide high ones take. None for an eye over closed cloud.
+    vec4 air_shade;
 };
 
 // Set 0 binding 5 (std430): written by exposure.comp at the end of a frame.

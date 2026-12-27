@@ -180,6 +180,9 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
         } else if (key == "levels") {
             ok = value >= 1.0 && value <= 4.0 && value == std::floor(value);
             w.levels = ok ? static_cast<int>(value) : w.levels;
+        } else if (key == "sight") {
+            ok = value == 0.0 || (value >= 1.0 && value <= 300.0);
+            w.sight = static_cast<float>(value);
         } else if (key == "seed") {
             ok = value >= 0.0 && value <= 1.0e6 && value == std::floor(value);
             w.seed = ok ? static_cast<std::uint32_t>(value) : w.seed;
@@ -317,6 +320,41 @@ LightLeft light_left(const Weather& weather, float sun_height) noexcept {
     const float high =
         storeys ? left(weather.banks, weather.bank_deep > 0.0F ? weather.bank_deep : 20.0F) : 1.0F;
     return {low, high};
+}
+
+Air air_around(const Weather& weather, const LightLeft& left, float eye) noexcept {
+    // Something dark is lost against the horizon where 2 % of the contrast is left.
+    constexpr float kLost = 3.912F;
+    const bool storeys = weather.high > 0.0F && weather.banks > 0.0F;
+    const float low_top = weather.base + weather.depth;
+    // Mist fills the air that is stirred from the ground: up to the clouds, thinner and thinner up
+    // to their tops. Under a storey close above them it goes on: that is where rain falls.
+    float ends = weather.base + std::min(weather.depth, 2000.0F);
+    if (storeys && weather.high < low_top + 1000.0F) {
+        ends = weather.high + 0.25F * weather.bank_depth;
+    } else if (weather.banks > 0.0F && !storeys) {
+        ends = weather.base + 2500.0F;
+    }
+    float mist = weather.sight > 0.0F ? kLost / weather.sight : 0.0F;
+    float low = 1.0F - left.under_low;
+    float high = 1.0F - left.under_high;
+    // From above closed cloud nothing is seen of what lies under it. The haze volume is too coarse
+    // to know that, and would lay some of it before the cloud's top.
+    if (weather.cover >= 1.0F) {
+        const float under =
+            1.0F - smoothstep(weather.base + 0.4F * weather.depth, low_top + 50.0F, eye);
+        low *= under;
+        mist *= under;
+    }
+    if (storeys && weather.banks >= 1.0F) {
+        const float under = 1.0F - smoothstep(weather.high + 0.4F * weather.bank_depth,
+                                              weather.high + weather.bank_depth, eye);
+        low *= under;
+        high *= under;
+        mist *= under;
+    }
+    return {{mist, 0.8e-3F * weather.base, 1.0e-3F * ends, 1.0F},
+            {low, weather.base, low_top, high}};
 }
 
 std::array<Veil, 3> veils(const Weather& weather) noexcept {

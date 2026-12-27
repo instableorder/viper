@@ -48,6 +48,6 @@ void main() {
 
     vec4 ap = aerial_perspective(in_rel);
     // Under a closed sky the haze lies in the shade, too.
-    vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb * cloud.sky;
+    vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb * cloud.haze;
     out_color = vec4(min(L * exposure.pre_exposure, vec3(HDR_MAX)), 0.0);
 }

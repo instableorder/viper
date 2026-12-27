@@ -85,7 +85,11 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
     float glow = 0.35 * CLOUD_GLOW * exp(-light.glow_fade * tau);
     // On a crest more of what is around is clear air, in a crease more of it is cloud.
     float around = weather_wide(at);
-    open.x *= mix(mix(1.1, 0.65, smoothstep(-0.6, 0.6, around)), 0.88, many);
+    // Where light only comes through a lid of cloud it is the other way round: that is even, and what is small
+    // hides some of it from itself.
+    float lid = 1.0 - smoothstep(0.15, 0.40, open.x);
+    float crest = mix(mix(1.1, 0.65, smoothstep(-0.6, 0.6, around)), mix(0.6, 0.8, smoothstep(-0.5, 0.3, around)), lid);
+    open.x *= mix(crest, 0.88, many);
     // Where the water gets less towards the sun, the cloud faces it. A face that is turned away gets
     // its light at a flat angle, small ones and, more so, whole flanks.
     float faces = clamp(0.8 * (p.excess - far_off.excess) + 0.8 * (around - weather_wide(at + 260.0 * to_sun)), -1.0, 1.0) * (1.0 - many);
@@ -99,10 +103,15 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
     // there is not.
     float from_around = max(open.x, min(0.26, 1.5 * open.x));
     float grey = mix(0.95, 0.45, smoothstep(0.08, 0.30, open.x));
-    // On that long way water takes a little of the red.
-    const vec3 long_way = vec3(0.82, 0.97, 1.12);
-    return sunlight * (vec3((cloud_scattered(light.phase, tau) + glow) * turned + ahead * exp(-0.55 * tau)) + diffused * long_way) +
-           (mix(light.from_sky, vec3(dot(light.from_sky, vec3(0.3, 0.5, 0.2))), grey) * (2.2 * from_around) + light.from_ground * (0.5 * open.y * (0.18 + 0.82 * far.g))) * WEATHER_ALL_ROUND;
+    // On that long way it mixes with that from the sky, and water takes a little of the red.
+    vec3 long_way = mix(sunlight * vec3(0.82, 0.97, 1.12), vec3(dot(sunlight, vec3(0.3, 0.5, 0.2))) * vec3(0.97, 1.0, 1.03), 0.6);
+    // Low clouds under a closed sheet get light only from its base, and send back or let through half of it:
+    // rags under rain are darker than the rain cloud.
+    float hung = at.z < veiled.air.z ? 1.0 - 0.55 * (1.0 - frame.cloud_east.w) : 1.0;
+    // The ground under closed cloud is lit by what gets through that.
+    float ground_lit = mix((1.0 - frame.cloud_north.w) * frame.cloud_east.w, 1.0, far.g);
+    return sunlight * (vec3((cloud_scattered(light.phase, tau) + glow) * turned + ahead * exp(-0.55 * tau))) + long_way * (diffused * hung) +
+           (mix(light.from_sky, vec3(dot(light.from_sky, vec3(0.3, 0.5, 0.2))), grey) * (2.2 * from_around * hung) + light.from_ground * (0.5 * open.y * ground_lit)) * WEATHER_ALL_ROUND;
 }
 
 // How far it is from here to the next cloud, whatever the direction.

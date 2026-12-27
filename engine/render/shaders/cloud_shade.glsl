@@ -11,12 +11,13 @@ struct CloudShade {
     float sun;     // of the sunlight, straight on
     float spread;  // of the sunlight on level ground, scattered about by the cloud
     float sky;     // of the light from the sky
+    float haze;    // of the light on the air in front of it, beyond what the haze volume knows
 };
 
 // rel: ECEF metres from the first view's eye.
 CloudShade cloud_shade(vec3 rel) {
     if (frame.cloud_east.w <= 0.0) {
-        return CloudShade(1.0, 0.0, 1.0);
+        return CloudShade(1.0, 0.0, 1.0, 1.0);
     }
     ViewData v = frame.views[0];
     // As cloud_ray_at.
@@ -32,7 +33,7 @@ CloudShade cloud_shade(vec3 rel) {
     vec3 left = textureLod(cloud_shade_map, at / VIPER_CLOUDS_MAP_M, 0.0).rgb;
     // The map holds for what is below the clouds. Higher up less and less of them is above.
     left = mix(left, vec3(1.0, 0.0, 1.0), smoothstep(0.0, 600.0, -below));
-    return CloudShade(left.r, left.g, left.b);
+    return CloudShade(left.r, left.g, left.b, max(left.b, frame.mist.w));
 }
 
 #endif
