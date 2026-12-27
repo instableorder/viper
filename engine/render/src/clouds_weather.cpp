@@ -81,7 +81,9 @@ AirBox air_box(const Weather& weather) noexcept {
         box.split = 2.0e6F;  // WEATHER_LONE
         box.gap = 1.75F * weather.depth;
     } else if (storeys) {
-        box.split = weather.depth + 150.0F + kEdge;
+        // Room for what the rolls and swells of the lower deck reach over its lid.
+        box.split = weather.depth + 150.0F + kEdge + 1.2F * weather.rolls +
+                    0.7F * weather.cells * weather.depth;
         box.gap = std::max(weather.high - weather.base - box.split - under_storey(weather), 0.0F);
         box.ends = box.split + under_storey(weather) + 1.15F * weather.bank_depth;
     }
@@ -138,6 +140,10 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
             ok = set(w.storm_top, 4000.0, 10600.0);
         } else if (key == "cells") {
             ok = set(w.cells, 0.0, 1.0);
+        } else if (key == "rolls") {
+            ok = set(w.rolls, 0.0, 600.0);
+        } else if (key == "roll-long") {
+            ok = set(w.roll_long, 1.0, 8.0);
         } else if (key == "cell") {
             ok = set(w.cell, 300.0, 5000.0);
         } else if (key == "cirrus") {

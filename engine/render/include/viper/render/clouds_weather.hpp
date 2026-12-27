@@ -39,6 +39,8 @@ struct Weather {
     float deep = 0.0F;       // their optical depth, 0: as much water as their height gives
     float cells = 0.0F;      // how much a deck is turned over into rolls and heads, 0..1,
     float cell = 750.0F;     // and how far apart these are (m)
+    float rolls = 0.0F;      // how far the rolls of a deck stand out (m), that far apart, too,
+    float roll_long = 3.2F;  // and how much longer than wide they are
     float banks = 0.0F;      // share of the sky with flat banks of cloud above the low ones, 0..1
     float high = 0.0F;       // height of the banks' base above the ellipsoid (m); 0: right above
     float bank_depth = 460.0F;  // how thick they are (m),
@@ -98,21 +100,24 @@ inline constexpr Weather kOvercast{.name = "overcast",
                                    .broken = 0.05F,
                                    .growth = 0.0F,
                                    .stretch = 3.0F,
-                                   .cells = 0.8F,
+                                   .cells = 0.25F,
+                                   .rolls = 130.0F,
                                    .cirrus = 0.4F};
 // Between two closed decks, in the warm air behind a front.
 inline constexpr Weather kDecks{.name = "decks",
                                 .base = 1250.0F,
                                 .cover = 1.0F,
-                                .depth = 750.0F,
+                                .depth = 620.0F,
                                 .broken = 0.3F,
                                 .growth = 1.0F,
                                 .stretch = 1.5F,
-                                .cells = 0.5F,
-                                .cell = 1300.0F,
+                                .cells = 0.15F,
+                                .cell = 950.0F,
+                                .rolls = 240.0F,
+                                .roll_long = 1.5F,
                                 .banks = 1.0F,
                                 .high = 4100.0F,
-                                .bank_depth = 1100.0F,
+                                .bank_depth = 1000.0F,
                                 .bank_deep = 12.0F};
 // A warm front comes: hooks of cirrus, then a veil that closes from one side, flat cumulus under
 // it.
@@ -255,8 +260,10 @@ inline constexpr Weather kHighFog{.name = "high-fog",
                                   .broken = 0.2F,
                                   .growth = 0.0F,
                                   .stretch = 2.0F,
-                                  .cells = 0.35F,
-                                  .cell = 1600.0F};
+                                  .cells = 0.2F,
+                                  .cell = 480.0F,
+                                  .rolls = 70.0F,
+                                  .roll_long = 1.4F};
 // All that have a name.
 inline constexpr std::array<const Weather*, 18> kWeathers{
     &kScattered,         &kBroken,    &kBanks,   &kLayers,    &kOvercast, &kDecks,

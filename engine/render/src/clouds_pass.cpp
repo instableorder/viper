@@ -917,7 +917,8 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     constexpr double kFarWide = 1.15;
     const bool with_far =
         !lab_ && settings_.clouds_far_view && quality.near_steps > 0 && rc.name == "main";
-    const auto far_pixels = static_cast<std::uint32_t>(kFarWide * quality.far_scale * target.width);
+    const auto far_pixels = static_cast<std::uint32_t>(
+        kFarWide * static_cast<double>(quality.far_scale) * target.width);
     const std::uint32_t far_size =
         with_far ? far_pixels / VIPER_CLOUDS_FAR_APART * VIPER_CLOUDS_FAR_APART : 0;
     ViewImages* v = images_for(rc.name, t, {size.width, size.height}, far_size);
