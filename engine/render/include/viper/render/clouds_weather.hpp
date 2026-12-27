@@ -78,7 +78,7 @@ inline constexpr Weather kBroken{.name = "broken",
                                  .growth = 0.8F,
                                  .stretch = 2.0F,
                                  .banks = 0.15F,
-                                 .fumes = 2.0F,
+                                 .fumes = 3.0F,
                                  .sight = 60.0F};
 // Closed fields of low heads that end at open sky, and long flat banks above them.
 inline constexpr Weather kBanks{.name = "banks",
@@ -89,7 +89,7 @@ inline constexpr Weather kBanks{.name = "banks",
                                 .stretch = 4.0F,
                                 .banks = 0.45F,
                                 .levels = 2,
-                                .fumes = 2.5F,
+                                .fumes = 3.0F,
                                 .sight = 60.0F};
 // Flat ragged sheets at several heights, one above the other.
 inline constexpr Weather kLayers{.name = "layers",
@@ -99,7 +99,7 @@ inline constexpr Weather kLayers{.name = "layers",
                                  .stretch = 2.0F,
                                  .banks = 0.35F,
                                  .levels = 3,
-                                 .fumes = 2.5F,
+                                 .fumes = 3.0F,
                                  .sight = 60.0F};
 
 // Whole skies, each a weather that comes with these layers one above the other.

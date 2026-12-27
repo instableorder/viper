@@ -140,6 +140,39 @@ vec3 weather_fumes_lit(vec3 at, vec3 sunlight, CloudLight light, float phase) {
     return sunlight * (phase * exp(-0.6 * tau) + many) + (light.from_sky * open.x + light.from_ground * (0.5 * open.y)) * WEATHER_ALL_ROUND;
 }
 
+// Thin cloud is laid down in pieces of a ray whose ends lie at the same distances for the rays beside it,
+// whatever steps these take between clouds: or one would find what the next one misses. It lies in sheets
+// some 200 m high, so no piece may be much higher (`most`, m, for rays that climb).
+const float WEATHER_FUMES_PIECE_M = 250.0;
+const float WEATHER_FUMES_EVEN_M = 3000.0;  // farther away the pieces get longer, each by a twelfth
+float weather_fumes_end(float t, float most) {
+    float even = min(t < WEATHER_FUMES_EVEN_M ? WEATHER_FUMES_PIECE_M : t / 12.0, most);
+    if (t < WEATHER_FUMES_EVEN_M || even >= most) {
+        return even * (floor(t / even + 0.001) + 1.0);
+    }
+    const float longer = 0.1155;  // log2(13 / 12)
+    return WEATHER_FUMES_EVEN_M * exp2(longer * (floor(log2(t / WEATHER_FUMES_EVEN_M) / longer + 0.001) + 1.0));
+}
+
+void weather_lay_fumes(inout CloudMarch seen, inout float opacity, CloudRay ray, CloudLight light, vec3 sunlight, float phase, float from, float to) {
+    float middle = 0.5 * (from + to);
+    vec3 at = weather_ray_at(ray, middle);
+    vec3 first = weather_ray_at(ray, mix(from, to, 0.25));
+    vec3 last = weather_ray_at(ray, mix(from, to, 0.75));
+    float lod = log2(max(90.0, middle / 40.0) / veiled.air.y);
+    float deep = 0.5 * (to - from) *
+                 (weather_fumes(weather_excess(textureLod(shape_volume, weather_place(veiled.air, first), lod).x) - weather_no_storm(veiled.air, first)) +
+                  weather_fumes(weather_excess(textureLod(shape_volume, weather_place(veiled.air, last), lod).x) - weather_no_storm(veiled.air, last)));
+    if (deep < 5.0e-4) {
+        return;
+    }
+    float weight = seen.transmittance * (1.0 - exp(-deep));
+    seen.light += weight * weather_fumes_lit(at, sunlight, light, phase);
+    seen.distance += weight * middle;
+    opacity += weight;
+    seen.transmittance -= weight;
+}
+
 CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end, int samples) {
     CloudMarch seen = CloudMarch(vec3(0.0), 1.0, 0.0, 0.0);
     float t = start;
@@ -156,27 +189,21 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
     float opacity = 0.0;
     float towards = dot(ray_dir, frame.sun_dir.xyz);
     float fumes_phase = 0.6 * henyey_greenstein(0.75, towards) + 0.4 * henyey_greenstein(0.05, towards);
-    float fumes_deep = 0.0;  // not yet laid down, and since where
-    float fumes_from = start;
-    vec3 fumes_sun = cloud_sunlight(start);
+    bool fumes = veiled.turn.w > 0.0;
+    vec3 fumes_sun = fumes ? cloud_sunlight(start) : vec3(0.0);
+    float fumes_from = start;  // up to there it is laid down
+    float fumes_most = 130.0 / max(abs(ray.climb), 0.02);
+    float fumes_end = weather_fumes_end(start, fumes_most);
     for (int left = samples; left > 0 && t < end; --left) {
         float foot = WEATHER_CALM * ray.spread * t;
         float pace = cloud_pace(t, end, float(left), float(samples));
         float finest = clamp(0.0016 * t, 5.0, 40.0);
         if (!in_cloud) {
             vec3 at = weather_ray_at(ray, t);
-            // Its light changes slowly: it is looked up for a good deal of it at once.
-            if (fumes_deep > 0.02 || t - fumes_from > max(500.0, 0.1 * t)) {
-                if (fumes_deep > 1.0e-3) {
-                    float middle = 0.5 * (fumes_from + t);
-                    float weight = seen.transmittance * (1.0 - exp(-fumes_deep));
-                    seen.light += weight * weather_fumes_lit(weather_ray_at(ray, middle), fumes_sun, light, fumes_phase);
-                    seen.distance += weight * middle;
-                    opacity += weight;
-                    seen.transmittance -= weight;
-                }
-                fumes_deep = 0.0;
-                fumes_from = t;
+            if (fumes && t >= fumes_end) {
+                weather_lay_fumes(seen, opacity, ray, light, fumes_sun, fumes_phase, fumes_from, fumes_end);
+                fumes_from = fumes_end;
+                fumes_end = weather_fumes_end(fumes_end, fumes_most);
             }
             float least = max(max(1.5 * finest, foot), pace);
             // Far clouds are read more coarsely, which makes them wider than the map knows.
@@ -185,14 +212,16 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             if (clear > least) {
                 before = t;
                 before_over = -1.0;
-                if (min(clear, free.y) > max(least, 0.25 * clear)) {
+                if (fumes && free.y > max(least, 0.25 * clear)) {
+                    // Dry up to there.
+                    if (t > fumes_from) {
+                        weather_lay_fumes(seen, opacity, ray, light, fumes_sun, fumes_phase, fumes_from, t);
+                    }
                     clear = min(clear, free.y);
-                } else if (veiled.turn.w > 0.0) {
-                    clear = min(clear, max(400.0, 0.12 * t));
-                    vec3 middle = weather_ray_at(ray, t + 0.5 * clear);
-                    float lod = clamp(log2(0.4 * clear / veiled.air.y), 1.0, 5.0);
-                    float excess = weather_excess(textureLod(shape_volume, weather_place(veiled.air, middle), lod).x) - weather_no_storm(veiled.air, middle);
-                    fumes_deep += weather_fumes(excess) * clear;
+                    fumes_from = t + clear;
+                    fumes_end = weather_fumes_end(fumes_from, fumes_most);
+                } else if (fumes) {
+                    clear = min(clear, max(fumes_end - t, 1.0));
                 }
                 t += clear;
                 continue;
@@ -200,7 +229,6 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             WeatherPoint p = weather_body(at, foot);
             float unseen = weather_unseen(veiled.air, p.fray, foot);
             float room = (-p.excess - unseen - (foot > veiled.air.y ? 0.0 : WEATHER_NOISE_MOST * p.fray)) / WEATHER_STEEPEST;
-            fumes_deep += weather_fumes(p.excess) * max(room, least);
             if (room > least) {
                 before = t;
                 before_over = p.excess;
@@ -235,6 +263,9 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             }
             t = mix(low, high, clamp(-low_over / (high_over - low_over), 0.0, 1.0));
             in_cloud = true;
+            if (fumes && t > fumes_from) {
+                weather_lay_fumes(seen, opacity, ray, light, fumes_sun, fumes_phase, fumes_from, t);
+            }
             here_sigma = 0.0;
             here_fray = 1.0;
             unlit = true;
@@ -285,8 +316,13 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             in_cloud = false;
             before = t;
             before_over = -0.01;
+            fumes_from = t;
+            fumes_end = weather_fumes_end(t, fumes_most);
             t += finest;
         }
+    }
+    if (fumes && !in_cloud && min(t, end) > fumes_from) {
+        weather_lay_fumes(seen, opacity, ray, light, fumes_sun, fumes_phase, fumes_from, min(t, end));
     }
     if (opacity > 0.0) {
         seen.distance /= opacity;

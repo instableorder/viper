@@ -66,7 +66,7 @@ vec2 rolls(vec2 place) {
 float lens(vec3 at, float up) {
     const vec2 cells = vec2(3.0, 3.0);
     vec2 place = at.xy / VIPER_WEATHER_TILE_M * cells;
-    float inside = -300.0;
+    float inside = -3000.0;
     for (int k = 0; k < 9; ++k) {
         ivec2 c = ivec2(floor(place)) + ivec2(k % 3, k / 3) - 1;
         uint h = cell_hash(wrapped(ivec3(c, 0), ivec3(cells, 1)), pc.seed + 501);
@@ -86,7 +86,7 @@ float lens(vec3 at, float up) {
             // Level below, domed above.
             float over = up - (pc.air.z + 500.0 + 300.0 * r.x + 230.0 * float(i));
             float thick = 210.0 * smaller * max(room, 0.0) * (1.5 - 0.5 * room);
-            float d = room > 0.0 ? min(thick - over, over + 0.22 * thick) : 400.0 * room - 5.0;
+            float d = room > 0.0 ? min(thick - over, over + 0.22 * thick) : 900.0 * room - abs(over);
             inside = max(inside, d);
         }
     }
