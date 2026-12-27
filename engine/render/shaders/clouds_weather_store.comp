@@ -130,8 +130,10 @@ float billows_flat(vec2 place, int cells, int seed) {
 // A closed field of congestus. How high over the base the masses reach that it is made of: some kilometres
 // wide, round above, with narrow valleys between them that have no ground.
 float mass_top(vec2 place) {
-    return 1080.0 + 330.0 * billows_flat(place, 9, pc.seed + 801) + 230.0 * billows_flat(place, 21, pc.seed + 802) +
-           170.0 * smooth_noise(vec3(place * 6.0, 0.6), ivec3(6, 6, 64), pc.seed + 803);
+    float top = 1080.0 + 330.0 * billows_flat(place, 9, pc.seed + 801) + 230.0 * billows_flat(place, 21, pc.seed + 802) +
+                170.0 * smooth_noise(vec3(place * 6.0, 0.6), ivec3(6, 6, 64), pc.seed + 803);
+    // The valleys end in cloud too: never lower than some 550 m.
+    return 550.0 + 0.5 * (top - 550.0 + sqrt((top - 550.0) * (top - 550.0) + 240.0 * 240.0));
 }
 
 // One of what stands in the field: in a cell of its own, somewhere in it.
@@ -205,20 +207,21 @@ vec2 crowd(vec3 at, float up) {
             vec4 r = vec4(h & 255u, h >> 8 & 255u, h >> 16 & 255u, h >> 24) / 255.0;
             vec2 middle = (vec2(c) + 0.5 + 0.55 * (r.xy - 0.5)) / float(cells);
             float foot = field_top(middle);
-            if (r.z > 0.12 + 0.83 * smoothstep(550.0, 1100.0, foot)) {
+            float most_of_them = size == 0 ? 0.85 : size == 1 ? 0.6 : 0.35;
+            if (r.z > most_of_them * (0.12 + 0.88 * smoothstep(550.0, 1200.0, foot))) {
                 continue;
             }
             float r5 = fract(13.0 * r.x + 7.0 * r.y);
-            float radius = apart * mix(0.20, 0.34, r.w);
-            float top = foot + radius * (0.4 + 1.7 * r5 * r5);
+            float radius = apart * mix(0.24, 0.42, r.w);
+            float top = foot + radius * (0.25 + 1.5 * r5 * r5);
             vec2 off = way_from(place, middle);
             off.x -= 0.18 * max(up - foot, 0.0);  // they lean down the wind
             float turn = atan(off.y, off.x);
             float neck = top - radius;
             float wide = radius * (1.0 + 0.16 * sin(2.0 * turn + 6.0 * r.x) + 0.11 * sin(3.0 * turn + 9.0 * r.y + up / radius)) *
-                         (1.0 + 0.45 * smoothstep(0.0, 2.5 * radius, neck - up));
+                         (1.0 + 0.8 * smoothstep(0.0, 2.0 * radius, neck - up));
             float d = wide - length(vec3(off, max(up - neck, 0.0) * wide / radius));
-            float soft = 0.4 * radius;
+            float soft = 0.6 * radius;
             float mine = clamp(0.5 + 0.5 * (d - inside) / soft, 0.0, 1.0);
             inside = mix(inside, d, mine) + soft * mine * (1.0 - mine);
         }
