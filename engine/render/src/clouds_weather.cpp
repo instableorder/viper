@@ -100,7 +100,7 @@ StillAir still_air(const Weather& weather, float up) noexcept {
         8.0F - 5.3e-3F * std::min(up, 0.0F) - 2.8e-3F * std::max(up, 0.0F) + 3.0F * over_lid;
     // Moist layers in which the banks lie, between the lid and the top of the field.
     if (weather.banks > 0.0F) {
-        constexpr float kTop = VIPER_WEATHER_FIELD_HIGH_M - VIPER_WEATHER_FIELD_FLOOR_M - 300.0F;
+        constexpr float kTop = VIPER_WEATHER_FIELD_HIGH_M - VIPER_WEATHER_FIELD_FLOOR_M - 600.0F;
         const float lowest = std::min(weather.depth + 500.0F, kTop);
         for (int i = 0; i < weather.levels; ++i) {
             const float share = weather.levels > 1

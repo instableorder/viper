@@ -27,6 +27,9 @@ void main() {
     ivec3 c = voxel + ivec3(0, 0, VIPER_WEATHER_MARGIN);
     float up = weather_at((vec3(voxel) + 0.5) / vec3(imageSize(field))).z;
     float dry = mix(pc.dry, pc.dry_high, smoothstep(0.0, 200.0, up - pc.lid_m));
+    // None reaches the top: beyond it the last layer would go on for ever.
+    const float top = VIPER_WEATHER_FIELD_HIGH_M - VIPER_WEATHER_FIELD_FLOOR_M;
+    dry += 9.0 * smoothstep(top - 350.0, top - 50.0, up);
     float excess = texelFetch(water, c, 0).r - air[c.z].z - dry;
     // All sizes so far were made this strong on average; the next one is weaker.
     float fray = pc.fray * air[c.z].x * texelFetch(slope, c, 0).r / max(mean[c.z], 1.0e-6);
