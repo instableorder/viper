@@ -65,7 +65,7 @@ float billows(vec3 at, float wide, int seed) {
 }
 
 // Cumulus: heaps on one level base, of round heads upon larger ones, some far higher than the others.
-// Metres inside, about, below 0 outside. Only wide ones: the small ones that crowd round them are left to
+// Metres inside, about, below 0 outside, without the cut at the base. Only wide ones: the small ones that crowd round them are left to
 // the eddies, which make ragged pieces, where a shape would make balls.
 float heaps(vec3 at, float up) {
     // The heads, of four widths; a heap has those that are narrower than itself.
@@ -110,7 +110,7 @@ float heaps(vec3 at, float up) {
             float d = min(here - length(off), 0.8 * (tall - up));
             vec4 fits = smoothstep(vec4(0.45), vec4(1.1), radius / widths);
             float lumps = dot(fits * widths, 0.17 * heads + 0.09);
-            d += lumps * smoothstep(0.0, 0.3 * tall, up);
+            d += lumps * mix(0.5, 1.0, smoothstep(0.0, 0.3 * tall, up));
             // Neighbours grow together.
             float soft = 0.25 * radius;
             float mine = clamp(0.5 + 0.5 * (d - inside) / soft, 0.0, 1.0);
@@ -119,7 +119,7 @@ float heaps(vec3 at, float up) {
         wide *= 0.5;
         share *= 0.81;
     }
-    return min(inside, up + 25.0);
+    return inside;
 }
 
 // Storms: a column of heads that rises until the lid of the stratosphere stops it; there it flares out
@@ -170,15 +170,19 @@ float layer_of(float up) {
     return clamp((up - pc.cells.w) / pc.cells.z - 0.5, 0.0, float(textureSize(water, 0).z) - 1.001);
 }
 
+// How far the eddies have changed the water there.
+float stirred_at(vec2 at, float up) {
+    float layer = layer_of(up);
+    float still = mix(air[int(layer)].y, air[int(layer) + 1].y, fract(layer));
+    return textureLod(water, vec3(at / VIPER_WEATHER_TILE_M, (layer + 0.5) / float(textureSize(water, 0).z)), 0.0).r - still;
+}
+
 // How much more water there is than the air can hold: what the eddies have made of it at that height, over
 // air as it is at rest at the height `rest`.
 float excess_at(vec2 at, float up, float rest) {
-    float layer = layer_of(up);
-    float still = mix(air[int(layer)].y, air[int(layer) + 1].y, fract(layer));
-    float there = textureLod(water, vec3(at / VIPER_WEATHER_TILE_M, (layer + 0.5) / float(textureSize(water, 0).z)), 0.0).r;
-    layer = layer_of(rest);
+    float layer = layer_of(rest);
     vec2 here = mix(air[int(layer)].yz, air[int(layer) + 1].yz, fract(layer));
-    return there - still + here.x - here.y;
+    return stirred_at(at, up) + here.x - here.y;
 }
 
 void main() {
@@ -235,10 +239,17 @@ void main() {
         float heap = heaps(at, up);
         // Where clouds grow heaps stand in place of flat cloud, with small pieces close by.
         excess -= 4.0 * growing(at, pc.growth, pc.seed) * (1.0 - smoothstep(-1100.0, -150.0, heap));
-        float in_heap = heap + 210.0 * torn * smoothstep(-20.0, 150.0, up);
+        // Only by eddies smaller than a heap: the wide ones are flat and would make it a pile of plates.
+        float around = 0.0;
+        for (int i = 0; i < 8; ++i) {
+            vec3 way = vec3(i & 1, i >> 1 & 1, i >> 2) * 2.0 - 1.0;
+            around += 0.125 * stirred_at(at.xy + 330.0 * way.xy, up + 170.0 * way.z);
+        }
+        float small = clamp((stirred_at(at.xy, up) - around) / max(pc.to_sun.w * air[c.z].x, 1.0e-4), -1.5, 1.5);
+        float in_heap = min(heap + 380.0 * small, up + 25.0 + 40.0 * small);
         float most_there = 0.18 + 1.8e-3 * max(up, 0.0);
         float water_there = most_there * clamp(in_heap / 90.0, -3.0, 1.0);
-        storm_fray = water_there > excess ? min(0.18 * most_there, 0.13) : 0.0;
+        storm_fray = water_there > excess ? min(0.18 * most_there, 0.13) * smoothstep(30.0, 300.0, up) : 0.0;
         excess = max(excess, water_there);
     }
     if (pc.to_sun.y > 0.0) {
