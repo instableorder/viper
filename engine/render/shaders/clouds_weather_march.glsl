@@ -98,7 +98,7 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
     const vec3 long_way = vec3(0.82, 0.97, 1.12);
     return sunlight * (vec3((cloud_scattered(light.phase, tau) + glow) * turned + ahead * exp(-0.55 * tau)) + diffused * long_way) +
            // Between clouds light goes to and fro: what comes from around is less blue than the sky.
-           (mix(light.from_sky, vec3(dot(light.from_sky, vec3(0.3, 0.5, 0.2))), 0.35) * (1.45 * max(open.x, 0.26)) + light.from_ground * (0.5 * open.y * (0.18 + 0.82 * far.g))) * WEATHER_ALL_ROUND;
+           (mix(light.from_sky, vec3(dot(light.from_sky, vec3(0.3, 0.5, 0.2))), 0.45) * (2.2 * max(open.x, 0.26)) + light.from_ground * (0.5 * open.y * (0.18 + 0.82 * far.g))) * WEATHER_ALL_ROUND;
 }
 
 // How far it is from here to the next cloud, whatever the direction.
