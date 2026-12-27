@@ -60,8 +60,8 @@ void fill_mips(VkCommandBuffer cmd, const Image& image) {
     };
     for (std::uint32_t mip = 1; mip < image.mips; ++mip) {
         VkImageBlit r{};
-        r.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip - 1, 0, 1};
-        r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, 1};
+        r.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip - 1, 0, image.layers};
+        r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, image.layers};
         r.srcOffsets[1] = {side(image.extent.width, mip - 1), side(image.extent.height, mip - 1),
                            side(image.extent.depth, mip - 1)};
         r.dstOffsets[1] = {side(image.extent.width, mip), side(image.extent.height, mip),
@@ -169,8 +169,10 @@ public:
         return image;
     }
 
-    void run(VkCommandBuffer cmd, const std::string& shader, VkDescriptorSet set,
-             const gpu::WeatherPush& push, std::array<std::uint32_t, 3> size) {
+    template <typename Push>
+    void run(VkCommandBuffer cmd, const std::string& shader, VkDescriptorSet set, const Push& push,
+             std::array<std::uint32_t, 3> size) {
+        static_assert(sizeof(Push) <= sizeof(gpu::WeatherPush));
         auto it = pipes_.find(shader);
         if (it == pipes_.end()) {
             it = pipes_.emplace(shader, create_compute_pipeline(gpu_, shader, layout_)).first;
@@ -417,6 +419,88 @@ bool CloudsWeather::look_around(WeatherKit& kit, const Image& occupied) {
     return kit.ok();
 }
 
+bool CloudsWeather::veil(WeatherKit& kit, const clouds::Weather& weather) {
+    Gpu& g = ctx_.gpu();
+    const std::array<clouds::Veil, VIPER_VEILS> all = clouds::veils(weather);
+    const bool any =
+        std::any_of(all.begin(), all.end(), [](const auto& v) { return v.cover > 0.0F; });
+    ImageDesc desc;
+    desc.format = VK_FORMAT_R16_SFLOAT;
+    // Without any there is nothing to read, only something to bind.
+    const std::uint32_t side = any ? VIPER_VEIL_SIZE : 8;
+    desc.extent = {side, side, 1};
+    desc.usage = VK_IMAGE_USAGE_STORAGE_BIT;
+    Image heads;
+    if (any) {
+        desc.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+        desc.mips = 3;
+        desc.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        heads = kit.image(desc, "weather veil heads");
+    }
+    desc.mips = any ? 10 : 1;
+    desc.layers = VIPER_VEILS;
+    desc.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
+                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    veils = kit.image(desc, "weather veils");
+    if (!kit.ok()) {
+        g.destroy(heads);
+        return false;
+    }
+    std::vector<VkImageView> views;
+    const auto view = [&](const Image& image, std::uint32_t layer) {
+        views.push_back(g.create_view(image, VK_IMAGE_VIEW_TYPE_2D, layer, 1));
+        return views.back();
+    };
+    g.submit_now([&](VkCommandBuffer cmd) {
+        transition(cmd, veils, kGeneral, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                   VK_ACCESS_2_MEMORY_WRITE_BIT);
+        if (any) {
+            transition(cmd, heads, kGeneral, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                       VK_ACCESS_2_MEMORY_WRITE_BIT);
+        }
+    });
+    constexpr std::uint32_t kGroups = VIPER_VEIL_SIZE / 8;
+    for (std::uint32_t i = 0; i < VIPER_VEILS; ++i) {
+        const clouds::Veil& v = all[i];
+        veil_numbers_[i] = {v.height, v.thick, v.cover > 0.0F ? v.deep : 0.0F, v.halo};
+        if (v.cover <= 0.0F) {
+            continue;
+        }
+        gpu::VeilPush push{};
+        push.kind = static_cast<int>(i);
+        push.seed = static_cast<int>(weather.seed * 1000U + 100U * i);
+        push.cover = v.cover;
+        push.bend = v.bend;
+        push.trail = v.trail_m / VIPER_CLOUDS_MAP_M;
+        push.hook = v.hook;
+        push.head = v.head;
+        push.gain = v.gain;
+        const VkDescriptorSet form = kit.set({{7, view(heads, 0)}});
+        const VkDescriptorSet trail = kit.set({{0, heads.view}, {7, view(veils, i)}});
+        g.submit_now([&](VkCommandBuffer cmd) {
+            kit.run(cmd, "clouds_veil.comp+HEADS", form, push, {kGroups, kGroups, 1});
+            fill_mips(cmd, heads);
+        });
+        g.submit_now([&](VkCommandBuffer cmd) {
+            kit.run(cmd, "clouds_veil.comp", trail, push, {kGroups, kGroups, 1});
+        });
+    }
+    g.submit_now([&](VkCommandBuffer cmd) {
+        if (any) {
+            fill_mips(cmd, veils);
+        }
+        transition(cmd, veils, kRead,
+                   VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                   VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    });
+    for (VkImageView& v : views) {
+        g.destroy_later(v);
+    }
+    g.destroy(heads);
+    return kit.ok();
+}
+
 CloudsWeather::CloudsWeather(RenderContext& ctx, const clouds::Weather& weather, VkSampler across)
     : ctx_(ctx), across_(across) {
     Gpu& g = ctx_.gpu();
@@ -424,7 +508,7 @@ CloudsWeather::CloudsWeather(RenderContext& ctx, const clouds::Weather& weather,
     bool made = false;
     {
         WeatherKit kit(g, across_, 32);
-        made = stir(kit, weather);
+        made = stir(kit, weather) && veil(kit, weather);
     }
     if (!made) {
         VIPER_LOG_ERROR("render", "clouds: the weather could not be made, or has no cloud");
@@ -441,7 +525,7 @@ CloudsWeather::CloudsWeather(RenderContext& ctx, const clouds::Weather& weather,
 }
 
 CloudsWeather::~CloudsWeather() {
-    for (Image* i : {&field, &noise, &clear, &open, &sun}) {
+    for (Image* i : {&field, &noise, &clear, &open, &sun, &veils}) {
         ctx_.gpu().destroy_later(*i);
     }
 }

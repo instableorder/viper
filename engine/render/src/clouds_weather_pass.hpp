@@ -7,6 +7,7 @@
 //   clear   how far it is to the next cloud
 //   open    how open each place is to the sky and to the ground
 //   sun     how much cloud there is towards the sun; it follows the sun, a part in each frame
+//   veils   maps of the veils of ice high above (shaders/clouds_veils.glsl), a layer for each kind
 #pragma once
 
 #include "context.hpp"
@@ -14,7 +15,9 @@
 
 #include <viper/render/clouds_weather.hpp>
 
+#include <array>
 #include <memory>
+#include <shared.h>
 
 namespace viper::render {
 
@@ -43,14 +46,22 @@ public:
     Image clear;
     Image open;
     Image sun;
+    Image veils;
+    // clouds_veils.glsl: the height, thickness, depth and halo of each.
+    [[nodiscard]] const std::array<std::array<float, 4>, VIPER_VEILS>& veil_numbers()
+        const noexcept {
+        return veil_numbers_;
+    }
 
 private:
     [[nodiscard]] bool stir(WeatherKit& kit, const clouds::Weather& weather);
     [[nodiscard]] bool look_around(WeatherKit& kit, const Image& occupied);
+    [[nodiscard]] bool veil(WeatherKit& kit, const clouds::Weather& weather);
 
     RenderContext& ctx_;
     bool ok_ = false;
     float height_ = 0.0F;
+    std::array<std::array<float, 4>, VIPER_VEILS> veil_numbers_{};
     VkSampler across_ = VK_NULL_HANDLE;
     std::unique_ptr<WeatherKit> light_;
     VkDescriptorSet light_set_ = VK_NULL_HANDLE;

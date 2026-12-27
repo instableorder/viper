@@ -15,6 +15,7 @@
 
 #include <viper/render/math.hpp>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -24,6 +25,7 @@ namespace viper::render::clouds {
 
 struct Weather {
     std::string_view name;
+    float base = 2000.0F;   // height of the low clouds' base above the ellipsoid (m)
     float cover = 0.35F;    // share of the sky with low cloud, 0..1
     float size = 10000.0F;  // how wide the largest masses are, about (m)
     float depth = 1400.0F;  // how far low clouds reach up at most (m)
@@ -32,6 +34,10 @@ struct Weather {
     float stretch = 1.5F;   // how much longer than wide the masses are, along the wind
     float banks = 0.0F;     // share of the sky with flat banks of cloud above the low ones, 0..1
     int levels = 1;         // at how many heights they lie, 1..4
+    // Share of the sky with each kind of veil high above all that (clouds_veils.glsl), 0..1.
+    float cirrus = 0.0F;
+    float cirrostratus = 0.0F;
+    float cirrocumulus = 0.0F;
     std::uint32_t seed = 1;
 };
 
@@ -103,6 +109,22 @@ struct Eddies {
 // An eddy `high` metres high changes the water by (middle - s) exp(-s / 2), s the square of the way
 // from its middle over its size. The `middle` with which that adds up to nothing on its grid.
 [[nodiscard]] float eddy_middle(float layer_m, float high) noexcept;
+
+// A veil of ice and the numbers its map is made from (shaders/clouds_veil.comp).
+struct Veil {
+    float cover;   // share of the sky, 0: there is none
+    float height;  // of its middle, above the ellipsoid (m)
+    float thick;   // m
+    float deep;    // optical depth where the map is 1
+    float halo;    // how bright its ring around the sun is
+    float bend;
+    float trail_m;
+    float hook;
+    float head;
+    float gain;
+};
+// The weather's, by VIPER_VEIL_*.
+[[nodiscard]] std::array<Veil, 3> veils(const Weather& weather) noexcept;
 
 // How wet the wettest place in each of many columns is, over what the air holds: how much drier it
 // has to be for only this share of them to hold cloud (g/kg).

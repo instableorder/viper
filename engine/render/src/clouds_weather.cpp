@@ -66,7 +66,15 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
             return value >= least && value <= most;
         };
         bool ok = false;
-        if (key == "cover") {
+        if (key == "base") {
+            ok = set(w.base, 600.0, 6000.0);
+        } else if (key == "cirrus") {
+            ok = set(w.cirrus, 0.0, 1.0);
+        } else if (key == "cirrostratus") {
+            ok = set(w.cirrostratus, 0.0, 1.0);
+        } else if (key == "cirrocumulus") {
+            ok = set(w.cirrocumulus, 0.0, 1.0);
+        } else if (key == "cover") {
             ok = set(w.cover, 0.0, 1.0);
         } else if (key == "size") {
             ok = set(w.size, 1000.0, 20000.0);
@@ -178,6 +186,39 @@ std::vector<float4> eddy_air(const Weather& weather, const Eddies& eddies) {
         air[i] = {kStirred * std::abs(differs) * eddies.strength, here.water, here.holds, 0.0F};
     }
     return air;
+}
+
+std::array<Veil, 3> veils(const Weather& weather) noexcept {
+    return {{{.cover = weather.cirrus,
+              .height = 9600.0F,
+              .thick = 900.0F,
+              .deep = 0.9F,
+              .halo = 0.02F,
+              .bend = 1.0F,
+              .trail_m = 11000.0F,
+              .hook = 0.8F,
+              .head = 0.10F,
+              .gain = 2.6F},
+             {.cover = weather.cirrostratus,
+              .height = 8200.0F,
+              .thick = 1400.0F,
+              .deep = 2.2F,
+              .halo = 0.10F,
+              .bend = 0.7F,
+              .trail_m = 22000.0F,
+              .hook = 0.15F,
+              .head = 0.0F,
+              .gain = 0.9F},
+             {.cover = weather.cirrocumulus,
+              .height = 7400.0F,
+              .thick = 250.0F,
+              .deep = 0.7F,
+              .halo = 0.0F,
+              .bend = 0.6F,
+              .trail_m = 0.0F,
+              .hook = 0.0F,
+              .head = 0.0F,
+              .gain = 0.7F}}};
 }
 
 float eddy_middle(float layer_m, float high) noexcept {

@@ -36,7 +36,7 @@ double apart(const sim::Vec3& a, const sim::Vec3& b) {
 }
 
 VkSampler make_sampler(VkDevice device, VkFilter filter, VkSamplerAddressMode across,
-                       VkSamplerAddressMode up, const char* what) {
+                       VkSamplerAddressMode up, const char* what, float aslant = 1.0F) {
     VkSamplerCreateInfo sci{};
     sci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     sci.magFilter = filter;
@@ -47,6 +47,8 @@ VkSampler make_sampler(VkDevice device, VkFilter filter, VkSamplerAddressMode ac
     sci.addressModeV = across;
     sci.addressModeW = up;
     sci.maxLod = VK_LOD_CLAMP_NONE;
+    sci.anisotropyEnable = aslant > 1.0F ? VK_TRUE : VK_FALSE;
+    sci.maxAnisotropy = std::min(aslant, 16.0F);
     VkSampler s = VK_NULL_HANDLE;
     return vk_ok(vkCreateSampler(device, &sci, nullptr, &s), what) ? s : VK_NULL_HANDLE;
 }
@@ -146,7 +148,7 @@ CloudsPass::CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds:
     };
     // Sets of their own for the march and for what comes after it: with 14 bindings in one, used or
     // not, the march took 8 % longer (RTX 5090, driver 620.85).
-    std::vector<BindingDesc> march = textures({0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 13});
+    std::vector<BindingDesc> march = textures({0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 12, 13});
     march.push_back({11, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_SHADER_STAGE_FRAGMENT_BIT});
     march_set_layout_ = create_set_layout(ctx_.gpu(), march);
     march_layout_ = ctx_.pipeline_layout(march_set_layout_);
@@ -161,7 +163,8 @@ CloudsPass::CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds:
                                  {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kCompute},
                                  {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kCompute},
                                  {5, kTexture, kCompute},
-                                 {6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kCompute}};
+                                 {6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kCompute},
+                                 {7, kTexture, kCompute}};
     light_set_layout_ = create_set_layout(ctx_.gpu(), light);
     light_layout_ = ctx_.pipeline_layout(light_set_layout_);
     constexpr VkSamplerAddressMode kRepeat = VK_SAMPLER_ADDRESS_MODE_REPEAT;
@@ -182,7 +185,16 @@ CloudsPass::CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds:
     }
     if (ok_ && style.name == clouds::kWeather.name) {
         weather_ = std::make_unique<CloudsWeather>(ctx_, style.weather, field_sampler_);
-        ok_ = weather_->ok();
+        veil_sampler_ =
+            make_sampler(d, VK_FILTER_LINEAR, kRepeat, kEdge, "vkCreateSampler (cloud veils)",
+                         ctx_.gpu().limits().maxSamplerAnisotropy);
+        ok_ = weather_->ok() && veil_sampler_ != VK_NULL_HANDLE;
+        if (ok_) {
+            DescriptorWriter()
+                .image(7, kTexture, weather_->veils.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                       veil_sampler_)
+                .write(d, light_set_);
+        }
     }
 }
 
@@ -219,7 +231,7 @@ CloudsPass::~CloudsPass() {
     destroy_layout(d, set_layout_);
     destroy_layout(d, light_layout_);
     destroy_layout(d, light_set_layout_);
-    for (VkSampler* s : {&field_sampler_, &detail_sampler_, &nearest_}) {
+    for (VkSampler* s : {&field_sampler_, &detail_sampler_, &nearest_, &veil_sampler_}) {
         if (*s != VK_NULL_HANDLE) {
             vkDestroySampler(d, *s, nullptr);
         }
@@ -299,7 +311,9 @@ bool CloudsPass::create_light() {
         .write(ctx_.device(), light_set_);
     sun_pipe_ = create_compute_pipeline(g, "clouds_sun.comp", light_layout_);
     open_pipe_ = create_compute_pipeline(g, "clouds_open.comp", light_layout_);
-    shade_pipe_ = create_compute_pipeline(g, "clouds_shade.comp", light_layout_);
+    const bool veiled = field_.style().name == clouds::kWeather.name;
+    shade_pipe_ = create_compute_pipeline(
+        g, veiled ? "clouds_shade.comp+VEILED" : "clouds_shade.comp", light_layout_);
     return sun_pipe_ != VK_NULL_HANDLE && open_pipe_ != VK_NULL_HANDLE &&
            shade_pipe_ != VK_NULL_HANDLE;
 }
@@ -360,7 +374,7 @@ bool CloudsPass::create_pipelines(const TargetFormat& format) {
     d.blend = GraphicsPipelineDesc::Blend::Premultiplied;
     d.write_masks = {kRgb};
     p.upsample = create_graphics_pipeline(ctx_.gpu(), d);
-    d.fragment = "clouds_upsample.frag+FAR";
+    d.fragment = weather_ ? "clouds_upsample.frag+VEILS" : "clouds_upsample.frag+FAR";
     p.upsample_far = create_graphics_pipeline(ctx_.gpu(), d);
     const bool built = p.march != VK_NULL_HANDLE && p.before != VK_NULL_HANDLE &&
                        p.march_after != VK_NULL_HANDLE && p.behind != VK_NULL_HANDLE &&
@@ -473,6 +487,7 @@ void CloudsPass::add_shade_pass(PrepareContext& ctx) {
     gpu::CloudLightPush push{};
     const std::array<float, 4> l = layer();
     push.layer = {l[0], l[1], l[2], l[3]};
+    write_veils(push.veils);
     ctx.graph.add_pass("clouds light",
                        {{&detail_, Use::SampledCompute},
                         {&sun_depth_, Use::SampledCompute},
@@ -489,6 +504,13 @@ void CloudsPass::add_shade_pass(PrepareContext& ctx) {
                            c.dispatch_groups += std::uint64_t{kGroups} * kGroups;
                        });
     shaded_by_ = settings_.clouds_sheets;
+}
+
+void CloudsPass::write_veils(std::span<gpu::vec4> veils) const {
+    for (std::size_t i = 0; weather_ && i < veils.size(); ++i) {
+        const std::array<float, 4>& v = weather_->veil_numbers()[i];
+        veils[i] = {v[0], v[1], v[2], v[3]};
+    }
 }
 
 void CloudsPass::write_frame_set(VkDescriptorSet set) const {
@@ -736,6 +758,8 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
                     .image(9, kTexture, far_image.view, kRead, nearest_)
                     .image(10, kTexture, read.lanes->view, kRead, nearest_)
                     .buffer(11, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, found->far_block[slot])
+                    .image(12, kTexture, weather_ ? weather_->veils.view : before.view, kRead,
+                           weather_ ? veil_sampler_ : nearest_)
                     .image(13, kTexture, far_distance.view, kRead, nearest_)
                     .write(ctx_.device(), set);
             };
@@ -766,6 +790,8 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
                     .image(8, kTexture, found->between.view, kRead, nearest_)
                     .image(9, kTexture, found->smooth[turn].view, kRead, nearest_)
                     .buffer(11, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, found->far_block[slot])
+                    .image(12, kTexture, weather_ ? weather_->veils.view : found->far[turn].view,
+                           kRead, weather_ ? veil_sampler_ : ctx_.linear_clamp())
                     .image(13, kTexture, found->far_distance[turn].view, kRead, nearest_)
                     .write(ctx_.device(), found->final_sets[slot][turn]);
             }
@@ -847,6 +873,7 @@ void CloudsPass::write_far(ViewImages& v, std::span<const SceneView> cameras, st
     // As much until a pixel's next turn as is kept elsewhere in as many frames.
     const double keep = std::pow(std::clamp(settings_.clouds_keep, 0.0, 0.98), kTurns);
     b.turn = {static_cast<float>(column), static_cast<float>(row), static_cast<float>(keep), 0.0F};
+    write_veils(b.veils);
     std::memcpy(v.far_block[slot].mapped, &b, sizeof b);
 }
 
@@ -896,9 +923,7 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
 
     v->turn = 1 - v->turn;
     write_history(*v, rc.cameras, rc.slot);
-    if (with_far) {
-        write_far(*v, rc.cameras, rc.slot);
-    }
+    write_far(*v, rc.cameras, rc.slot);
     Image* const distance = &v->distance[v->turn];
     Image* const smooth = &v->smooth[v->turn];
 

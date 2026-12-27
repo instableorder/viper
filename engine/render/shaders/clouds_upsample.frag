@@ -11,12 +11,23 @@
 //
 // With FAR the far view (clouds_far.glsl) comes behind that here, not in the march image: it is as
 // fine as the eye's own pixels, and stays so.
+//
+// With VEILS also the veils of ice high over all other clouds, each one look at a map.
+#ifdef VEILS
+#define FAR 1
+#endif
 #include "clouds.glsl"
 #include "clouds_upsample.h"
 #ifdef FAR
 #include "clouds_far.glsl"
 layout(set = 1, binding = 7) uniform sampler2DArray far_image;  // linear
 layout(set = 1, binding = 13) uniform sampler2DArray far_distance;
+#endif
+#ifdef VEILS
+layout(set = 1, binding = 12) uniform sampler2DArray veil_map;
+#define VEIL_MAP veil_map
+#define VEIL_LIST far.veils
+#include "clouds_veils.glsl"
 #endif
 
 layout(set = 1, binding = 6) uniform sampler2DArray scene_depth;     // resolved, full size
@@ -169,6 +180,73 @@ vec4 near_here(ivec2 pixel, ViewData v, out float distance_here) {
     return m;
 }
 
+#ifdef VEILS
+// Lays the veils of one side, under or over the eye, over `m` or behind it.
+vec4 lay_veils(vec4 m, ViewData v, vec3 dir, float surface) {
+    CloudRay ray;
+    ray.eye = vec3(v.cloud_eye.xy, v.eye_up.w);
+    ray.offset = v.cloud_eye.zw;
+    ray.along = vec2(dot(dir, frame.cloud_east.xyz), dot(dir, frame.cloud_north.xyz));
+    ray.climb = dot(dir, v.eye_up.xyz);
+    ray.centre = bottom_radius() * 1000.0 + v.eye_up.w;
+    float pixel = (v.fov.x + v.fov.y) / float(textureSize(scene_depth, 0).x);
+    for (int k = 0; k < VIPER_VEILS; ++k) {
+        int i = VIPER_VEILS - 1 - k;  // the lowest first
+        vec4 veil = far.veils[i];
+        if (veil.z <= 0.0) {
+            continue;
+        }
+        // The part of it that lies ahead, and the height of that part's middle: from inside a veil it
+        // is what is left of it on the way out.
+        float low = veil.x - 0.5 * veil.y;
+        float high = veil.x + 0.5 * veil.y;
+        float from_low = ray.climb > 0.0 ? max(low, ray.eye.z) : low;
+        float to_high = ray.climb > 0.0 ? high : min(high, ray.eye.z);
+        float part = (to_high - from_low) / veil.y;
+        float up = 0.5 * (from_low + to_high) - ray.eye.z;
+        // Where the ray gets there, without small differences of large numbers.
+        float a = ray.centre * ray.climb;
+        float b = up * (2.0 * ray.centre + up);
+        float root = a * a + b;
+        bool over = up > 0.0;
+        if (part <= 0.0 || root <= 0.0 || (!over && a >= 0.0)) {
+            continue;
+        }
+        float t = over ? (a > 0.0 ? b / (a + sqrt(root)) : sqrt(root) - a) : -b / (sqrt(root) - a);
+        const float range = 420000.0;
+        if (t >= min(surface, range)) {
+            continue;
+        }
+        vec3 at = cloud_ray_at(ray, t);
+        vec2 place = at.xy / VIPER_CLOUDS_MAP_M;
+        float level = abs(ray.climb * ray.centre + t) / (ray.centre + up);
+        // A pixel on the veil: as wide as it is there, and longer the flatter one looks along it.
+        float wide = t * pixel / VIPER_CLOUDS_MAP_M;
+        vec2 ahead = ray.along / max(length(ray.along), 1.0e-4);
+        float deep = veil.z * textureGrad(veil_map, vec3(place, float(i)), wide * vec2(-ahead.y, ahead.x),
+                                          wide / max(level, 0.05) * ahead).r;
+        if (deep <= 0.0) {
+            continue;
+        }
+        float hidden = (1.0 - exp(-deep * part / max(level, 0.03))) * (1.0 - smoothstep(0.75, 1.0, t / range));
+        VeilLight light;
+        vec3 p = v.eye_up.xyz * ray.centre + dir * t;
+        float r = length(p);
+        light.sun = frame.sun_illum.rgb * sun_transmittance(r * 1e-3, dot(p, frame.sun_dir.xyz) / r);
+        light.from_sky = 2.0 * sky_irradiance_at(v.eye_up.xyz);
+        light.from_ground = 1.5 * sky_irradiance_at(-v.eye_up.xyz);
+        light.sun_height = frame.cloud_sun.z;
+        light.towards = dot(dir, frame.sun_dir.xyz);
+        vec4 haze = aerial_perspective(dir * t);
+        vec3 lit = veil_lit(deep, over, veil.w, light) * haze.a + haze.rgb * frame.sun_illum.rgb;
+        vec4 c = vec4(hidden * lit * exposure.pre_exposure, 1.0 - hidden);
+        // What is under the eye's height lies in front of all clouds, what is over it behind them.
+        m = over ? vec4(m.rgb + m.a * c.rgb, m.a * c.a) : vec4(c.rgb + c.a * m.rgb, c.a * m.a);
+    }
+    return m;
+}
+#endif
+
 void main() {
     ViewData v = frame.views[gl_ViewIndex];
     float surface;
@@ -178,6 +256,9 @@ void main() {
         vec4 behind = far_here(view_ray(v, in_ndc), surface);
         m = vec4(m.rgb + m.a * behind.rgb, m.a * behind.a);
     }
+#endif
+#ifdef VEILS
+    m = lay_veils(m, v, view_ray(v, in_ndc), surface);
 #endif
     if (m.a > 0.998) {
         discard;

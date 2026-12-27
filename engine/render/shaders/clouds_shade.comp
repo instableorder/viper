@@ -16,6 +16,12 @@ layout(push_constant) uniform PushBlock {
 #include "clouds_sheets.h"
 
 layout(set = 1, binding = 5) uniform sampler3D sun_depth;
+#ifdef VEILED
+layout(set = 1, binding = 7) uniform sampler2DArray veil_map;
+#define VEIL_MAP veil_map
+#define VEIL_LIST pc.veils
+#include "clouds_veils.glsl"
+#endif
 layout(set = 1, binding = 6, rgba8) uniform writeonly image2D shade_map;
 
 // clouds_ray.h asks for these; nothing here marches the cumulus.
@@ -56,6 +62,9 @@ void main() {
         sky *= mix(1.0, sheet_diffuse(0.6 * SHEET_DEPTH[kind]), smoothstep(0.1, 0.9, amount));
     }
     float straight = exp(-SCATTERED_ASIDE * tau);
+#ifdef VEILED
+    straight *= veils_leave(at, to_sun, 1.0);
+#endif
     vec2 left = vec2(straight, max(sheet_diffuse(tau * to_sun.z) - straight, 0.0));
     imageStore(shade_map, ivec2(gl_GlobalInvocationID.xy), vec4(left, sky, 1.0));
 }

@@ -159,6 +159,7 @@ private:
     // next time.
     void write_history(ViewImages& v, std::span<const SceneView> cameras, std::uint32_t slot);
     // Where the far view looks in this frame, for its shaders.
+    void write_veils(std::span<gpu::vec4> veils) const;
     void write_far(ViewImages& v, std::span<const SceneView> cameras, std::uint32_t slot);
     void release(ViewImages& v);
     [[nodiscard]] std::array<float, 4> layer() const;
@@ -205,6 +206,8 @@ private:
     VkPipeline sun_pipe_ = VK_NULL_HANDLE;
     VkPipeline open_pipe_ = VK_NULL_HANDLE;
     VkPipeline shade_pipe_ = VK_NULL_HANDLE;
+    VkSampler veil_sampler_ =
+        VK_NULL_HANDLE;  // for the weather's veils, sharp however flat one looks
     FormatCache<Pipes> pipes_;
     std::vector<std::unique_ptr<ViewImages>> views_;
 };

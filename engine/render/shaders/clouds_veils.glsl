@@ -1,0 +1,58 @@
+// Veils of ice high over the weather's clouds: cirrus, cirrostratus, cirrocumulus. They are thin and
+// far away, so each is one look at a map of how deep it is (clouds_veil.comp), taken for every pixel
+// of the eye in the last step (clouds_upsample.frag), and one where it shades what lies below.
+//
+// Before this is included VEIL_MAP is the map, a sampler2DArray, and VEIL_LIST the vec4 array that says
+// for each: x the height of its middle above the ellipsoid (m), y how thick it is (m), z its optical
+// depth where the map is 1, 0 if there is none, w how bright its halo is.
+#ifndef VIPER_CLOUDS_VEILS_GLSL
+#define VIPER_CLOUDS_VEILS_GLSL
+
+float veil_phase(float g, float c) {
+    float g2 = g * g;
+    return (1.0 - g2) / (12.5663706 * pow(max(1.0 + g2 - 2.0 * g * c, 1.0e-4), 1.5));
+}
+
+// What the veils leave of the sunlight on a place in the field, `at.z` above the ellipsoid. Most of
+// what ice scatters goes almost straight on. `lod`: how coarse the map is read.
+float veils_leave(vec3 at, vec3 to_sun, float lod) {
+    float deep = 0.0;
+    for (int i = 0; i < VIPER_VEILS; ++i) {
+        float up = VEIL_LIST[i].x - at.z;
+        if (VEIL_LIST[i].z > 0.0 && up > 0.0) {
+            vec2 there = at.xy + to_sun.xy * (up / to_sun.z);
+            deep += VEIL_LIST[i].z * textureLod(VEIL_MAP, vec3(there / VIPER_CLOUDS_MAP_M, float(i)), lod).r;
+        }
+    }
+    return exp(-0.45 * deep / max(to_sun.z, 0.12));
+}
+
+// The ring of 22 degrees that ice crystals make around the sun, red inside; per steradian.
+vec3 veil_ring(float towards) {
+    float away = degrees(acos(clamp(towards, -1.0, 1.0)));
+    vec3 off = away - vec3(21.7, 22.1, 22.6);
+    return exp(-off * off * mix(vec3(0.25), vec3(5.0), lessThan(off, vec3(0.0))));
+}
+
+struct VeilLight {
+    vec3 sun;       // sunlight on a surface that faces the sun, up there
+    vec3 from_sky;  // from a whole half of the view
+    vec3 from_ground;
+    float sun_height;  // sine
+    float towards;     // cosine of the angle between the ray and the sun
+};
+
+// Light out of a veil `deep` straight through, for the share of the view it hides, over that share.
+vec3 veil_lit(float deep, bool from_below, float halo, VeilLight light) {
+    float slant = max(light.sun_height, 0.12);
+    float once = 0.55 * veil_phase(0.78, light.towards) + 0.45 * veil_phase(0.05, light.towards);
+    float ahead = 0.35 * veil_phase(0.95, light.towards);
+    vec3 direct = light.sun * exp(-0.5 * deep / slant) * (vec3(once + ahead) + halo * veil_ring(light.towards));
+    // Many times: what does not get through goes back up.
+    float through = 1.0 / (1.0 + 0.13 * deep / slant);
+    float many = (1.0 - exp(-deep / slant)) * (from_below ? through : 1.3 - through);
+    vec3 spread = light.sun * (slant * many * 0.3183099);
+    return direct + spread + (light.from_sky + light.from_ground) * 0.09;
+}
+
+#endif

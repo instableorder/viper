@@ -380,6 +380,23 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 #define VIPER_WEATHER_NOISE_SIZE 128
 #define VIPER_WEATHER_NOISE_LEVELS 6
 
+// The veils of ice over them (clouds_veils.glsl), a map for each over VIPER_CLOUDS_MAP_M.
+#define VIPER_VEIL_CIRRUS 0
+#define VIPER_VEIL_CIRROSTRATUS 1
+#define VIPER_VEIL_CIRROCUMULUS 2
+#define VIPER_VEILS 3
+#define VIPER_VEIL_SIZE 4096
+struct VeilPush {  // clouds_veil.comp; lengths over the map's
+    int kind;
+    int seed;
+    float cover;  // share of the sky
+    float bend;   // how much the wind meanders
+    float trail;  // how far threads trail behind their heads
+    float hook;   // and how far they turn aside on that way
+    float head;   // how much denser than a thread its head is
+    float gain;
+};
+
 // For all shaders that make the weather's clouds; each reads what it needs.
 struct WeatherPush {
     vec4 to_sun;  // xyz unit vector in the field
@@ -439,13 +456,15 @@ struct CloudsFar {
     mat4 to_last;  // camera-relative ECEF -> its axes in the last frame, from where the eye was then
     vec4 shape;    // x half its angle, y its pixels along each side, z 1: there is a last frame,
                    // w half the angle in that
-    vec4 turn;     // xy which of four pixels is marched in this frame, z how much of the last
-                   // frames is kept, w unused
+    vec4 turn;     // xy which of the pixels is marched in this frame, z how much of the last frames is
+                   // kept, w unused
+    VIPER_ARRAY(vec4, veils, VIPER_VEILS);  // clouds_veils.glsl
 };
 
 // One layer of a light volume, or all (clouds_sun.comp, clouds_open.comp).
 struct CloudLightPush {
     vec4 layer;  // as in CloudsPush
+    VIPER_ARRAY(vec4, veils, VIPER_VEILS);  // clouds_veils.glsl
     int first;   // the first layer to compute (0: the lowest)
     int pad0;
     int pad1;

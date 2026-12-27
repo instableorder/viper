@@ -4,6 +4,14 @@
 #define VIPER_CLOUDS_WEATHER_MARCH_GLSL
 #include "clouds_weather.glsl"
 
+layout(set = 1, binding = 12) uniform sampler2DArray veil_map;
+layout(set = 1, binding = 11, std140) uniform WeatherFarBlock {
+    CloudsFar veiled;
+};
+#define VEIL_MAP veil_map
+#define VEIL_LIST veiled.veils
+#include "clouds_veils.glsl"
+
 // Of light that falls on a cloud from all around, what goes to the eye: nearly all, evenly spread.
 const float WEATHER_ALL_ROUND = 0.9 / 6.2831853;
 
@@ -76,6 +84,7 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
     // its light at a flat angle, small ones and, more so, whole flanks.
     float faces = clamp(0.8 * (p.excess - far_off.excess) + 0.8 * (around - weather_wide(at + 260.0 * to_sun)), -1.0, 1.0);
     float turned = faces > 0.0 ? mix(0.8, 1.0, faces) : mix(0.8, 0.35, -faces);
+    sunlight *= veils_leave(vec3(at.xy, at.z + CLOUDS_BASE_M), to_sun, 2.0);
     return sunlight * ((cloud_scattered(light.phase, tau) + glow) * turned) +
            (light.from_sky * open.x + light.from_ground * (0.5 * open.y * (0.18 + 0.82 * far.g))) * WEATHER_ALL_ROUND;
 }
