@@ -18,7 +18,8 @@ void main() {
         for (int y = 0; y < each.y; ++y) {
             for (int x = 0; x < each.x; ++x) {
                 float excess = weather_excess(texelFetch(field, c * each + ivec3(x, y, z), 0).x);
-                float near = excess < 0.0 ? max(1.0 + excess / WEATHER_MOIST, 0.0) : max(1.0 - excess / 0.1, 0.0);
+                // None in cloud, however thin that is: it would lie over a whole sheet.
+                float near = excess < 0.0 ? max(1.0 + excess / WEATHER_MOIST, 0.0) : max(1.0 - excess / 0.01, 0.0);
                 sum += near * near;
             }
         }

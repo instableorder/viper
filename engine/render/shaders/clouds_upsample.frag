@@ -39,6 +39,7 @@ layout(location = 0) out vec4 out_color;
 
 #ifdef FAR
 // The far view in a direction, for a pixel whose surface is `surface` metres away.
+const vec4 FAR_HIDDEN = vec4(0.0, 0.0, 0.0, -1.0);  // nobody looked there: near clouds are in front of it
 vec4 far_here(vec3 dir, float surface) {
     const vec4 none = vec4(0.0, 0.0, 0.0, 1.0);
     if (surface <= VIPER_CLOUDS_FAR_M) {
@@ -71,7 +72,7 @@ vec4 far_here(vec3 dir, float surface) {
         most = max(most, c);
     }
     if (weights <= 0.0) {
-        return none;
+        return all(lessThan(seen, vec4(0.0))) ? FAR_HIDDEN : none;
     }
     if (!all_fit || least == most) {
         return sum / weights;
@@ -209,6 +210,9 @@ vec4 lay_veils(vec4 m, ViewData v, vec3 dir, float surface) {
         float b = up * (2.0 * ray.centre + up);
         float root = a * a + b;
         bool over = up > 0.0;
+        if (over && m.a < 0.004) {
+            continue;  // all that is behind it is hidden
+        }
         if (part <= 0.0 || root <= 0.0 || (!over && a >= 0.0)) {
             continue;
         }
@@ -254,7 +258,13 @@ void main() {
 #ifdef FAR
     if (m.a > 0.01) {
         vec4 behind = far_here(view_ray(v, in_ndc), surface);
-        m = vec4(m.rgb + m.a * behind.rgb, m.a * behind.a);
+        if (behind.a >= 0.0) {
+            m = vec4(m.rgb + m.a * behind.rgb, m.a * behind.a);
+        } else if (m.a < 0.9) {
+            // At the edge of cloud that hides all there is a pixel that lets some of it through, and what is
+            // far brighter behind would shine there in a dotted line.
+            m = vec4(m.rgb / (1.0 - m.a), 0.0);
+        }
     }
 #endif
 #ifdef VEILS
