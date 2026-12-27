@@ -228,6 +228,7 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
         2.9F * clouds::eddy_falloff(weather);  // what one eddy's shape spreads by on average
     push.seed = static_cast<int>(weather.seed) * 1000;
     push.lid_m = weather.depth + 200.0F;
+    push.swell_m = 0.25F * weather.cells * weather.depth;
     const std::vector<clouds::Eddies> sizes = clouds::eddy_sizes(weather);
     Image before;
     for (std::size_t i = 0; ok && i < sizes.size(); ++i) {

@@ -45,7 +45,8 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
         text.remove_prefix(std::min(item.size() + 1, text.size()));
         const std::size_t equals = item.find('=');
         if (equals == std::string_view::npos) {
-            const std::array<const Weather*, 4> known{&kScattered, &kBroken, &kBanks, &kLayers};
+            const std::array<const Weather*, 5> known{&kScattered, &kBroken, &kBanks, &kLayers,
+                                                      &kOvercast};
             const auto* const it = std::find_if(known.begin(), known.end(),
                                                 [&](const Weather* k) { return k->name == item; });
             if (!first || it == known.end()) {
@@ -68,6 +69,10 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
         bool ok = false;
         if (key == "base") {
             ok = set(w.base, 600.0, 6000.0);
+        } else if (key == "cells") {
+            ok = set(w.cells, 0.0, 1.0);
+        } else if (key == "cell") {
+            ok = set(w.cell, 300.0, 5000.0);
         } else if (key == "cirrus") {
             ok = set(w.cirrus, 0.0, 1.0);
         } else if (key == "cirrostratus") {
@@ -137,9 +142,12 @@ std::vector<Eddies> eddy_sizes(const Weather& weather) {
         Eddies e{};
         e.wide = wide;
         e.across = static_cast<int>(std::lround(VIPER_WEATHER_TILE_M / (0.5F * wide)));
-        // The larger, the longer along the wind; small ones not at all.
-        const float drawn =
-            std::pow(weather.stretch, std::clamp(std::log2(wide / 400.0F) / 4.0F, 0.0F, 1.0F));
+        // The larger, the longer along the wind; small ones not at all. The rolls of a deck are as
+        // long as its largest masses.
+        const float from = std::lerp(400.0F, 0.4F * weather.cell, weather.cells);
+        const float over_doublings = std::lerp(4.0F, 1.0F, weather.cells);
+        const float drawn = std::pow(
+            weather.stretch, std::clamp(std::log2(wide / from) / over_doublings, 0.0F, 1.0F));
         e.along = std::max(static_cast<int>(std::lround(static_cast<float>(e.across) / drawn)), 2);
         e.drawn = static_cast<float>(e.across) / static_cast<float>(e.along);
         e.flat = eddy_height(wide, kRoundStill);
@@ -150,6 +158,9 @@ std::vector<Eddies> eddy_sizes(const Weather& weather) {
         // The strongest make the largest masses; still larger ones get weaker again.
         const float over = wide / weather.size;
         e.strength = over < 1.0F ? std::pow(over, eddy_power(weather)) : 1.0F / over;
+        // A closed deck cools at its top and turns over: eddies as wide as that takes are stronger.
+        const float off = std::log2(wide / weather.cell);
+        e.strength *= 1.0F + 2.5F * weather.cells * std::exp(-1.5F * off * off);
         // Still air lies in layers, which hold small eddies down: flat cloud stays smooth, and only
         // where clouds grow are their rims torn.
         e.still = std::lerp(std::lerp(0.3F, 0.9F, weather.broken), 1.0F,

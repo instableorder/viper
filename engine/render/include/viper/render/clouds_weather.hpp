@@ -32,6 +32,8 @@ struct Weather {
     float broken = 0.5F;    // 0: calm masses with even rims .. 1: torn into many pieces
     float growth = 0.4F;    // share of the sky where clouds heap up; elsewhere they lie flat
     float stretch = 1.5F;   // how much longer than wide the masses are, along the wind
+    float cells = 0.0F;     // how much a deck is turned over into rolls and heads, 0..1,
+    float cell = 750.0F;    // and how far apart these are (m)
     float banks = 0.0F;     // share of the sky with flat banks of cloud above the low ones, 0..1
     int levels = 1;         // at how many heights they lie, 1..4
     // Share of the sky with each kind of veil high above all that (clouds_veils.glsl), 0..1.
@@ -68,6 +70,17 @@ inline constexpr Weather kLayers{.name = "layers",
                                  .stretch = 2.0F,
                                  .banks = 0.35F,
                                  .levels = 3};
+
+// Winter high pressure: a closed deck of rolls, cirrus far above it.
+inline constexpr Weather kOvercast{.name = "overcast",
+                                   .base = 1150.0F,
+                                   .cover = 1.0F,
+                                   .depth = 380.0F,
+                                   .broken = 0.35F,
+                                   .growth = 0.15F,
+                                   .stretch = 2.0F,
+                                   .cells = 1.0F,
+                                   .cirrus = 0.4F};
 
 // "broken", "broken,cover=0.5,seed=3" or "cover=0.2": a weather by its name, or the first one, with
 // some of its numbers changed. Nothing if it is not of that form.

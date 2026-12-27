@@ -416,6 +416,7 @@ struct WeatherPush {
     float dry;       // how much water the air could take up beyond what it holds at rest (g/kg)
     float dry_high;  // the same above lid_m, where the banks lie
     float lid_m;
+    float swell_m;  // clouds_weather_store.comp: how high the swells of a deck are (m)
     int seed;
     int axis;   // clouds_weather_clear.comp; clouds_weather_eddies.comp: which size this is
     int first;  // the first layer to work on

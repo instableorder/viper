@@ -12,7 +12,11 @@ layout(push_constant) uniform PushBlock {
     CloudsPush pc;
 };
 
+#ifdef CLOUD_WEATHER
+const float MAX_RANGE_M = 300000.0;  // a closed deck, seen from high above, ends at the horizon
+#else
 const float MAX_RANGE_M = 100000.0;  // clouds::kMaxRangeM
+#endif
 const float NO_SURFACE = 1.0e7;      // distance stored where the scene target has no depth
 
 // Ray length per unit of view-axis distance for a pixel, so a depth (distance
