@@ -71,11 +71,11 @@ float AirBox::voxel_m() const noexcept {
 
 AirBox air_box(const Weather& weather) noexcept {
     constexpr float kEdge = 200.0F;  // clear air on both sides of the split
-    AirBox box{2048, 128, 3200.0F, 1.0e6F, 0.0F};
+    AirBox box{2048, 128, 3200.0F, 1.0e6F, 0.0F, 1.0e6F};
     const bool storeys = weather.high > 0.0F && weather.banks > 0.0F;
     if (weather.storms > 0 ||
         weather.depth + (storeys ? weather.bank_depth : 0.0F) > (storeys ? 2150.0F : 2800.0F)) {
-        box = {1024, 256, 11520.0F, 1.0e6F, 0.0F};  // as many voxels, twice as wide
+        box = {1024, 256, 11520.0F, 1.0e6F, 0.0F, 1.0e6F};  // as many voxels, twice as wide
     }
     if (weather.storms == 1) {
         box.split = 2.0e6F;  // WEATHER_LONE
@@ -83,6 +83,7 @@ AirBox air_box(const Weather& weather) noexcept {
     } else if (storeys) {
         box.split = weather.depth + 150.0F + kEdge;
         box.gap = std::max(weather.high - weather.base - box.split - under_storey(weather), 0.0F);
+        box.ends = box.split + under_storey(weather) + 1.15F * weather.bank_depth;
     }
     return box;
 }
@@ -218,9 +219,12 @@ StillAir still_air(const Weather& weather, float up) noexcept {
         }
     }
     if (box.high > 4000.0F) {
-        // High up there is hardly any, but only how much is missing counts: never less than none.
-        air.water += 20.0F;
-        air.holds += 20.0F;
+        // High up the air can hold less than nothing by the line above, and is taken to have at
+        // least a little: that would be cloud. Only the difference counts, so both are kept well
+        // above that.
+        constexpr float kEnough = 60.0F;
+        air.water += kEnough;
+        air.holds += kEnough;
     }
     air.water = std::max(air.water, 0.3F);
     return air;

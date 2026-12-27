@@ -281,6 +281,7 @@ struct AirBox {
     float high;   // from VIPER_WEATHER_FIELD_FLOOR_M below the clouds' base up (m)
     float split;  // above this height over the base lies the upper storey (m),
     float gap;    // and this much clear air under it is left out
+    float ends;   // no cloud of the upper storey over this height, without the gap (m)
     [[nodiscard]] float voxel_m() const noexcept;
     [[nodiscard]] float layer_m() const noexcept { return high / static_cast<float>(layers); }
 };

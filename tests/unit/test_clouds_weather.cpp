@@ -206,3 +206,18 @@ VIPER_TEST("cloud weather: a deck turns over at the width of its cells, and only
     // The largest masses do not get any.
     CHECK(turned.front().strength[0] <= without.front().strength[0]);
 }
+
+VIPER_TEST(
+    "cloud weather: the upper storey ends over its cloud, and air there makes none by itself") {
+    for (const Weather* w : kWeathers) {
+        const AirBox box = air_box(*w);
+        if (w->high <= 0.0F || w->banks <= 0.0F) {
+            continue;
+        }
+        CHECK(box.ends > box.split + w->bank_depth);
+        for (float up = box.ends + 600.0F; up < box.high; up += 100.0F) {
+            const StillAir air = still_air(*w, up);
+            CHECK(air.water < air.holds - 1.0F);
+        }
+    }
+}

@@ -302,7 +302,7 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
             in_pieces("clouds_weather_eddies.comp+FORCE", set);
             at_each_height();
             in_pieces("clouds_weather_eddies.comp", set);
-            push.before = {e.low, e.high - e.low, 0.0F, 0.0F};
+            push.before = {e.low, e.high - e.low, box.ends, 0.0F};
             if (last) {
                 const VkDescriptorSet done = kit.set(
                     {{0, water.view}, {1, force.view}, {7, force.view}}, {{10, &air}, {11, &mean}});

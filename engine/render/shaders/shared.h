@@ -403,7 +403,7 @@ struct WeatherPush {
     vec4 cells;   // of the grid these eddies are laid on (m): x along the wind, y across, z high,
                   // w where it begins above the clouds' base
     vec4 before;  // of the grid of the next larger ones: x where it begins, y how high it is (m),
-                  // 0 if there are none
+                  // 0 if there are none. In clouds_weather_store.comp z: where the upper storey ends
     vec4 air;     // clouds_weather.glsl
     vec4 heaps;   // clouds_weather_store.comp: x how wide the widest cumulus are (m), 0: there are none,
                   // y how high over half of that, z how many there are, w how far apart their rows (m)

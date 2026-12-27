@@ -299,7 +299,13 @@ float stirred_around(vec2 at, float up) {
 float excess_at(vec2 at, float up, float rest) {
     float layer = layer_of(rest);
     vec2 here = mix(air[int(layer)].yz, air[int(layer) + 1].yz, fract(layer));
-    return stirred_at(at, up) + here.x - here.y;
+    float stirred = stirred_at(at, up);
+    if (pc.air.x > 4000.0 && up > pc.air.z) {
+        // In a deep storey what eddies of ten sizes do adds up, in a few places to many times what there is
+        // to stir, and would throw cloud up to the top of the field (STEAM keeps it in bounds, too).
+        stirred /= 1.0 + abs(stirred) / 3.0;
+    }
+    return stirred + here.x - here.y;
 }
 
 void main() {
@@ -311,6 +317,8 @@ void main() {
     // None reaches the top: beyond it the last layer would go on for ever.
     float top = pc.air.x - VIPER_WEATHER_FIELD_FLOOR_M;
     dry += 9.0 * smoothstep(top - 350.0, top - 50.0, up);
+    // Eddies would tear shreds out of a deep storey far over its top.
+    dry += 9.0 * smoothstep(0.0, 600.0, up - pc.before.z);
     // Nor any the place where clear air is left out: it would be drawn out over all of that.
     dry += 30.0 * (1.0 - smoothstep(50.0, 190.0, abs(up - pc.air.z)));
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
@@ -399,6 +407,9 @@ void main() {
     float fray = pc.fray * air[c.z].x * texelFetch(slope, c, 0).r / max(mean[c.z], 1.0e-6);
     fray *= mix(air[c.z].w, 1.0, growing(at, pc.growth, pc.seed));
     fray = max(fray * most_fray, storm_fray);
+    // The smallest eddies tear the rim of a cloud, they make none out of dry air: a few are many times as
+    // strong as the rest, and would leave specks far from any cloud.
+    fray *= smoothstep(-2.4, -0.8, excess);
     imageStore(field, voxel, vec4(weather_stored(excess), sqrt(clamp(fray, 0.0, 1.0)), 0.0, 0.0));
     if (excess + 5.0 * fray > 0.0) {
         imageStore(occupied, voxel * imageSize(occupied) / imageSize(field), vec4(1.0));
