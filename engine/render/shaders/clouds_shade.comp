@@ -67,11 +67,21 @@ void main() {
     straight *= veils_leave(at, to_sun, 1.0);
 #endif
 #ifdef VEILED
-    // As the light in the weather's clouds (weather_lit), or the ground would be brighter than their base.
-    float all = 1.0 / (1.0 + 0.24 * tau);
+    // As the light in the weather's clouds (weather_lit). It comes from all of the cloud around, so it has no
+    // edges of its own.
+    float spread = 0.0;
+    for (int i = 0; i < 9; ++i) {
+        float turn = 2.3999632 * float(i);
+        vec2 way = 430.0 * sqrt(float(i)) * vec2(cos(turn), sin(turn));
+        float deep = tau;
+        if (i > 0) {
+            deep = textureLod(sun_depth, vec3((from.xy + way) / VIPER_CLOUDS_MAP_M, 0.5 / float(VIPER_CLOUDS_SUN_LAYERS)), 0.0).r;
+        }
+        spread += max(1.0 / (1.0 + 0.24 * deep) - exp(-SCATTERED_ASIDE * deep), 0.0) / 9.0;
+    }
+    vec2 left = vec2(straight, spread);
 #else
-    float all = sheet_diffuse(tau * to_sun.z);
+    vec2 left = vec2(straight, max(sheet_diffuse(tau * to_sun.z) - straight, 0.0));
 #endif
-    vec2 left = vec2(straight, max(all - straight, 0.0));
     imageStore(shade_map, ivec2(gl_GlobalInvocationID.xy), vec4(left, sky, 1.0));
 }

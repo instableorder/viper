@@ -74,7 +74,6 @@ inline constexpr Weather kScattered{.name = "scattered",
                                     .growth = 1.0F,
                                     .heap = 3200.0F,
                                     .heap_tall = 1.3F,
-                                    .soft = 0.4F,
                                     .sight = 80.0F};
 // A deck of wide masses of every size with deep gaps between them.
 inline constexpr Weather kBroken{.name = "broken",
@@ -152,7 +151,6 @@ inline constexpr Weather kFrontFar{.name = "front-far",
                                    .heap_tall = 0.5F,
                                    .cirrus = 0.45F,
                                    .cirrostratus = 0.7F,
-                                   .soft = 0.3F,
                                    .sight = 70.0F};
 // Its middle: the sun as through ground glass, dark flat patches low down.
 inline constexpr Weather kFrontNear{.name = "front-near",
@@ -217,7 +215,6 @@ inline constexpr Weather kCongestus{.name = "congestus",
                                     .growth = 1.0F,
                                     .heap = 4000.0F,
                                     .heap_tall = 1.7F,
-                                    .soft = 0.35F,
                                     .sight = 80.0F};
 // Moist air over warm sea or before thunder: congestus shoulder to shoulder, turrets on masses,
 // here and there a tower far over all, and the ice of others high above.
@@ -242,7 +239,6 @@ inline constexpr Weather kStreets{.name = "streets",
                                   .heap_tall = 1.4F,
                                   .rows = 4500.0F,
                                   .cirrus = 0.1F,
-                                  .soft = 0.2F,
                                   .sight = 100.0F};
 // The morning before thunder: turrets in rows on one level base.
 inline constexpr Weather kTurrets{.name = "turrets",
@@ -285,7 +281,7 @@ inline constexpr Weather kWaves{.name = "waves",
                                 .bank_deep = 40.0F,
                                 .upper = Upper::Lenses,
                                 .cirrus = 0.3F,
-                                .soft = 0.3F};
+                                .sight = 90.0F};
 // High fog under a winter high: a low flat lid, clear above.
 inline constexpr Weather kHighFog{.name = "high-fog",
                                   .base = 780.0F,

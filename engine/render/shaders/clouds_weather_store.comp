@@ -90,8 +90,8 @@ vec2 deck(vec3 at, float up, float swell, float small) {
 }
 
 // Cumulus: heaps on one level base, of round heads upon larger ones, some far higher than the others.
-// Metres inside, about, below 0 outside, without the cut at the base. Only wide ones: the small ones that crowd round them are left to
-// the eddies, which make ragged pieces, where a shape would make balls.
+// Metres inside, about, below 0 outside, without the cut at the base. The small ones that crowd round the
+// wide ones would be balls, but for the eddies that tear them.
 float heaps(vec3 at, float up) {
     // The heads, of four widths; a heap has those that are narrower than itself.
     vec4 heads = vec4(billows(at, 1500.0, pc.seed + 711), billows(at + 700.0, 700.0, pc.seed + 712),
@@ -100,7 +100,7 @@ float heaps(vec3 at, float up) {
     float inside = -1.0e4;
     float wide = pc.heaps.x;
     float share = 1.0;
-    for (int size = 0; size < 3; ++size) {
+    for (int size = 0; size < 4; ++size) {
         int cells = int(round(VIPER_WEATHER_TILE_M / (1.5 * wide)));
         vec2 p = at.xy / VIPER_WEATHER_TILE_M * float(cells) - 0.5;
         for (int k = 0; k < 4; ++k) {
@@ -279,10 +279,13 @@ float remains(vec3 at, float up, float high, float near) {
 // inside, about, below 0 outside, y how much of their water there is, 0..1: less and less towards the rim.
 vec2 lenses(vec3 at, float over) {
     const vec2 cells = vec2(4.0, 3.0);
-    vec2 place = at.xy / VIPER_WEATHER_TILE_M * cells;
+    vec2 square = at.xy / VIPER_WEATHER_TILE_M * cells;
     vec2 inside = vec2(-3000.0, 1.0);
     for (int k = 0; k < 9; ++k) {
-        ivec2 c = ivec2(floor(place)) + ivec2(k % 3, k / 3) - 1;
+        // Each row is shifted by some way of its own, or there would be a lane between them to the horizon.
+        int row = int(floor(square.y)) + k / 3 - 1;
+        vec2 place = square + vec2(float(cell_hash(wrapped(ivec3(7, row, 0), ivec3(64, int(cells.y), 1)), pc.seed + 507) & 255u) / 64.0, 0.0);
+        ivec2 c = ivec2(int(floor(place.x)) + k % 3 - 1, row);
         uint h = cell_hash(wrapped(ivec3(c, 0), ivec3(cells, 1)), pc.seed + 501);
         vec4 r = vec4(h & 255u, h >> 8 & 255u, h >> 16 & 255u, h >> 24) / 255.0;
         if (r.w > 1.4 * pc.upper.z) {
@@ -351,7 +354,7 @@ float castles(vec3 at, float over) {
                       billows(at + 300.0, widths.z, pc.seed + 455), billows(at + 100.0, widths.w, pc.seed + 456));
     float ragged = dot(heads, vec4(0.3, 0.3, 0.25, 0.15)) + 0.3;
     // What they stand on: thin, ragged at its sides, level below.
-    float inside = min(900.0 * band_at(place) + 170.0 * ragged, min(over + 15.0, 130.0 + 110.0 * ragged - over));
+    float inside = min(900.0 * band_at(place) + 90.0 * ragged, min(over + 15.0, 130.0 + 110.0 * ragged - over));
     for (int size = 0; size < 3; ++size) {
         float apart = size == 0 ? 780.0 : size == 1 ? 450.0 : 260.0;
         int cells = int(round(VIPER_WEATHER_TILE_M / apart));
@@ -361,7 +364,7 @@ float castles(vec3 at, float over) {
             uint h = cell_hash(wrapped(ivec3(c, size + 5), ivec3(cells, cells, 64)), pc.seed + 457);
             vec4 r = vec4(h & 255u, h >> 8 & 255u, h >> 16 & 255u, h >> 24) / 255.0;
             vec2 middle = (vec2(c) + 0.5 + 0.6 * (r.xy - 0.5)) / float(cells);
-            if (r.z > clamp(0.10 + 2.6 * band_at(middle), 0.0, 0.92)) {
+            if (r.z > clamp(3.2 * (band_at(middle) - 0.02 - 0.03 * float(size)), 0.0, 0.92)) {
                 continue;
             }
             float r5 = fract(13.0 * r.x + 7.0 * r.y);
@@ -559,6 +562,13 @@ void main() {
         excess = shaped(inside, pc.upper_kind == UPPER_LENSES ? 50.0 : 40.0, water_there);
         most_fray = 0.0;
     }
+    if (pc.upper_kind == UPPER_SHEETS && pc.upper.z >= 1.0 && up > pc.air.z) {
+        // A closed sheet is whole inside, whatever the eddies do: the sun would spot what lies below it.
+        float over = up - pc.upper.x + 0.10 * pc.upper.y * swell;
+        float inside = min(over - 0.2 * pc.upper.y, 0.8 * pc.upper.y - over);
+        // Only inside: with a rim it would make the air for a km around it moist.
+        excess = inside > 0.0 ? max(excess, 0.8 * pc.most_high * min(inside / 250.0, 1.0)) : excess;
+    }
     if (pc.crowded > 0.0) {
         vec2 field_here = crowd(at, up);
         float small = small_stir(at.xy, up);
@@ -581,10 +591,6 @@ void main() {
         most_fray = 0.0;
     } else if (pc.heaps.x > 0.0 && up < pc.lid_m + pc.lid_m) {
         float heap = heaps(at, up);
-        // Where clouds grow heaps stand in place of flat cloud, with small pieces close by.
-        // They lie low: higher up they would hang beside the towers like plates.
-        float close_by = smoothstep(-1100.0, -150.0, heap) * (1.0 - smoothstep(250.0, 600.0, up));
-        excess -= 4.0 * growing(at, pc.growth, pc.seed) * (1.0 - close_by);
         // Only by eddies smaller than a heap: the wide ones are flat and would make it a pile of plates.
         float small = small_stir(at.xy, up);
         // They shape what is there, and make no crumbs beside it.
@@ -592,9 +598,11 @@ void main() {
         // Not steeper than small eddies can tear, or the sides show the grid as steps.
         float most_there = min(0.18 + 1.8e-3 * max(up, 0.0), 1.0);
         float water_there = shaped(in_heap, max(90.0, 3.5 * pc.air.y), most_there);
-        storm_fray = water_there > excess ? min(0.12 * most_there, 0.09) * smoothstep(30.0, 300.0, up) : 0.0;
-        excess = max(excess, water_there);
-        float left = pc.heaps.y > 1.0 ? remains(at, up, 1.1 * (pc.lid_m - 200.0), pc.to_sun.y > 0.0 ? 0.3 : 0.5) : -9.0;
+        // Nothing else is there: flat cloud beside the heaps would be shelves round them.
+        excess = water_there;
+        storm_fray = min(0.12 * most_there, 0.09) * smoothstep(30.0, 300.0, up);
+        // Where there are storms, what older towers have left behind.
+        float left = pc.to_sun.y > 0.0 ? remains(at, up, 1.1 * (pc.lid_m - 200.0), 0.3) : -9.0;
         if (left > excess) {
             excess = left;
             storm_fray = 0.0;

@@ -68,7 +68,7 @@ float weather_wide(vec3 at) { return weather_excess(textureLod(shape_volume, wea
 // it: they are darker than the sheet. A closed deck is not, it sends nearly all back.
 float weather_hung(vec3 at) {
     float sheet = smoothstep(0.0, 0.5, 1.0 - frame.cloud_east.w) * (1.0 - smoothstep(0.4, 0.8, frame.cloud_north.w));
-    return at.z < veiled.air.z ? mix(1.0, 0.42, sheet) : 1.0;
+    return at.z < veiled.air.z ? mix(1.0, 0.36, sheet) : 1.0;
 }
 
 // `ahead`: of light that droplets hardly turn aside, what goes to the eye. It makes the sun a bright patch
@@ -116,7 +116,7 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
     float hung = weather_hung(at);
     // The ground under closed cloud is lit by what gets through that.
     float ground_lit = mix((1.0 - frame.cloud_north.w) * frame.cloud_east.w, 1.0, far.g);
-    return sunlight * (vec3((cloud_scattered(light.phase, tau) + glow) * turned + ahead * exp(-0.55 * tau))) + long_way * (diffused * hung) +
+    return sunlight * (vec3((cloud_scattered(light.phase, tau) + glow) * turned * hung + ahead * exp(-0.55 * tau))) + long_way * (diffused * hung) +
            (mix(light.from_sky, vec3(dot(light.from_sky, vec3(0.3, 0.5, 0.2))), grey) * (2.2 * from_around * hung) + light.from_ground * (0.5 * open.y * ground_lit)) * WEATHER_ALL_ROUND;
 }
 
