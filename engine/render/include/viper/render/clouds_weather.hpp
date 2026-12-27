@@ -280,8 +280,7 @@ inline constexpr Weather kWaves{.name = "waves",
                                 .bank_depth = 1300.0F,
                                 .bank_deep = 40.0F,
                                 .upper = Upper::Lenses,
-                                .cirrus = 0.3F,
-                                .sight = 90.0F};
+                                .cirrus = 0.3F};
 // High fog under a winter high: a low flat lid, clear above.
 inline constexpr Weather kHighFog{.name = "high-fog",
                                   .base = 780.0F,
