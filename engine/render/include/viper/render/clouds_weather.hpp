@@ -23,7 +23,7 @@ struct Weather {
     float size = 12000.0F;  // how wide the largest masses are, about (m)
     float depth = 1400.0F;  // how tall the tallest are (m)
     float broken = 0.5F;    // 0: closed masses with even rims .. 1: torn into many pieces
-    float growth = 0.45F;   // share of the sky where heads grow; elsewhere lie long calm banks
+    float growth = 0.3F;    // share of the sky where heads grow; elsewhere lie long calm banks
     float stretch = 1.8F;   // how much longer than wide the masses are, along the wind
     float wind = 0.0F;      // how much faster it blows each km higher up (m/s): draws clouds out
     float banks = 0.0F;     // share of the sky with flat banks of cloud above the low ones, 0..1

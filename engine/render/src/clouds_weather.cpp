@@ -1,4 +1,3 @@
-#include "dev_dial.hpp"
 
 #include <viper/render/clouds_weather.hpp>
 #include <viper/sim/console.hpp>
@@ -201,15 +200,13 @@ std::vector<float4> weather_map(const Weather& weather) {
     for (std::size_t i = 0; i < map.size(); ++i) {
         const float good = weather.cover > 0.0F ? low[i] - rim : -1.0F;
         const float bank = weather.banks > 0.0F ? high[i] - bank_rim : -1.0F;
-        // Taller in the middle of a mass than near its rim, and not the same everywhere.
-        // In shelves here and there, as heads stop at the same height.
-        const float shelf = dial("shelf", 0.5F);
-        const float raw =
-            std::clamp(dial("t0", 0.30F) + dial("t1", 1.5F) * good + dial("t2", 0.55F) * map[i].y,
-                       dial("tl", 0.15F), dial("th", 1.25F));
-        const float level = std::floor(raw / 0.33F);
-        const float step = 0.33F * (level + smoothstep(0.25F, 0.75F, raw / 0.33F - level));
-        const float tall = std::lerp(raw, step, shelf);
+        // Taller in the middle of a mass than near its rim, and not the same everywhere. Half of it
+        // goes up in steps: heads beside each other stop at the same height.
+        constexpr float kStep = 0.33F;
+        const float even = std::clamp(0.30F + 1.5F * good + 0.55F * map[i].y, 0.15F, 1.25F);
+        const float level = std::floor(even / kStep);
+        const float stepped = kStep * (level + smoothstep(0.25F, 0.75F, even / kStep - level));
+        const float tall = 0.5F * (even + stepped);
         const float thick = 260.0F + 500.0F * std::max(bank, 0.0F) + 80.0F * map[i].w;
         map[i] = {good, weather.depth * tall, bank, std::clamp(thick, 200.0F, 600.0F)};
     }
@@ -226,11 +223,11 @@ std::vector<float4> resting_air(const Weather& weather, float cell_m, int layers
     constexpr float kGround = 300.0F;  // potential temperature of the air under the clouds (K)
     constexpr float kGravityOverHeat = 9.81F / 1005.0F;
     // Just stable enough that cloud in it neither shoots up nor sinks (K per m).
-    const float kLapse = dial("lapse", 5.6F) * 1e-3F;
+    constexpr float kLapse = 5.6e-3F;
     // A lid over the tallest masses keeps their tops level; above it the banks lie.
-    const float lid = VIPER_WEATHER_GROUND_M + dial("lid", 1.05F) * weather.depth + 60.0F;
-    const float kLidK = dial("lidk", 6.0F);
-    const float kLidM = dial("lidm", 200.0F);
+    const float lid = VIPER_WEATHER_GROUND_M + 1.05F * weather.depth + 60.0F;
+    constexpr float kLidK = 6.0F;
+    constexpr float kLidM = 200.0F;
     const auto air_at = [&](float z) {
         float4 a;
         a.z = 1.0F - kGravityOverHeat * z / kGround;
@@ -247,11 +244,10 @@ std::vector<float4> resting_air(const Weather& weather, float cell_m, int layers
         const float z = (static_cast<float>(i) + 0.5F) * cell_m;
         float4 a = air_at(z);
         const float up = (z - VIPER_WEATHER_GROUND_M) / (lid - VIPER_WEATHER_GROUND_M);
-        float humid = std::lerp(dial("rh", std::lerp(0.98F, 0.90F, weather.growth)),
-                                dial("rt", std::lerp(0.95F, 0.82F, weather.growth)),
-                                std::clamp(up, 0.0F, 1.0F));
-        humid = std::lerp(humid, dial("ra", 0.75F),
-                          smoothstep(lid - 0.5F * kLidM, lid + 0.5F * kLidM, z));
+        // The more moist it is, the fewer pieces the clouds break into as they mix with it.
+        float humid = std::lerp(0.98F, 0.95F, std::clamp(up, 0.0F, 1.0F)) -
+                      weather.growth * std::lerp(0.08F, 0.13F, std::clamp(up, 0.0F, 1.0F));
+        humid = std::lerp(humid, 0.75F, smoothstep(lid - 0.5F * kLidM, lid + 0.5F * kLidM, z));
         const float holds = std::min(humid * most_vapour(a.x, a.z, a.w), mixed);
         a.y = std::lerp(
             mixed, holds,

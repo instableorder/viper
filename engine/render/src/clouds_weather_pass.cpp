@@ -1,7 +1,6 @@
 #include "clouds_weather_pass.hpp"
 
 #include "clouds_lab.hpp"
-#include "dev_dial.hpp"
 #include "shader_types.hpp"
 
 #include <viper/core/log.hpp>
@@ -390,16 +389,16 @@ private:
     std::array<VkDescriptorSet, 2> push_{};
 };
 
+// Of the high banks, above that of the low clouds (m).
+float bank_base(const clouds::Weather& weather) {
+    return std::max(1.35F * weather.depth, 1000.0F);
+}
+
 double seconds() {
     return static_cast<double>(platform::monotonic_ns()) * 1e-9;
 }
 
 }  // namespace
-
-// Of the high banks, above that of the low clouds (m).
-static float bank_base(const clouds::Weather& weather) {
-    return std::max(1.35F * weather.depth, 1000.0F);
-}
 
 bool CloudsWeather::grow(WeatherKit& kit, const clouds::Weather& weather, Image& water) {
     Gpu& g = ctx_.gpu();
@@ -414,23 +413,22 @@ bool CloudsWeather::grow(WeatherKit& kit, const clouds::Weather& weather, Image&
         return false;
     }
     gpu::WeatherPush push{};
-    const float g_ = weather.growth;
-    push.stir = dial("stir", 0.25F);
-    push.growth = g_;
-    push.bulge = dial("bulge", 0.3F);
-    push.gusts = dial("gusts", 0.4F);
-    push.mixing = dial("mix", 0.07F);
-    push.held = dial("held", 0.5F);
+    push.stir = 0.25F;
+    push.growth = weather.growth;
+    push.bulge = 0.3F;
+    push.gusts = 0.4F;
+    push.mixing = 0.07F;
+    push.held = 0.5F;
     push.shear = weather.wind * 1e-3F;
     push.bank_m = bank_base(weather);
-    push.heat = dial("heat", 0.03F * g_);
-    push.vapour = dial("vapour", 0.02F * g_);
+    push.heat = 0.03F * weather.growth;
+    push.vapour = 0.02F * weather.growth;
     push.seed = static_cast<int>(weather.seed);
 
     // Most of the time in coarse cells: large shapes take long to form but not many cells. Then the
     // heads get theirs in finer ones.
-    const auto kCoarseS = static_cast<double>(dial("coarse", 420.0F + 600.0F * g_));
-    const auto kFineS = static_cast<double>(dial("fine", 240.0F));
+    const float coarse_s = 420.0F + 600.0F * weather.growth;
+    constexpr float kFineS = 240.0F;
     auto coarse =
         std::make_unique<Air>(g, kit, VIPER_WEATHER_CELLS / 2, VIPER_WEATHER_LAYERS / 2, weather);
     if (coarse->ok()) {
@@ -442,7 +440,7 @@ bool CloudsWeather::grow(WeatherKit& kit, const clouds::Weather& weather, Image&
             kit.run(cmd, "clouds_weather_paint.comp", paint, push, coarse->all());
         });
         push.step_s = 12.0F;
-        coarse->run(push, static_cast<int>(kCoarseS / static_cast<double>(push.step_s)));
+        coarse->run(push, static_cast<int>(coarse_s / push.step_s));
     }
     Air fine(g, kit, VIPER_WEATHER_CELLS, VIPER_WEATHER_LAYERS, weather);
     if (fine.ok()) {
@@ -457,7 +455,7 @@ bool CloudsWeather::grow(WeatherKit& kit, const clouds::Weather& weather, Image&
         });
         coarse.reset();
         push.step_s = 6.0F;
-        fine.run(push, static_cast<int>(kFineS / static_cast<double>(push.step_s)));
+        fine.run(push, static_cast<int>(kFineS / push.step_s));
         water =
             kit.image(volume(VK_FORMAT_R16G16_SFLOAT, VIPER_WEATHER_CELLS, VIPER_WEATHER_LAYERS),
                       "weather water");
@@ -532,7 +530,7 @@ bool CloudsWeather::comb(WeatherKit& kit, const clouds::Weather& weather, Image&
         push.cell_m = VIPER_WEATHER_TILE_M / static_cast<float>(VIPER_WEATHER_CELLS);
         push.growth = weather.growth;
         push.seed = static_cast<int>(weather.seed);
-        push.comb_m = dial("comb", 190.0F);
+        push.comb_m = 190.0F;
         g.submit_now([&](VkCommandBuffer cmd) {
             transition(cmd, between, kGeneral, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
@@ -587,12 +585,12 @@ bool CloudsWeather::store(WeatherKit& kit, const clouds::Weather& weather, const
         const VkDescriptorSet open_set = kit.set({{0, field.view}, {6, open.view}});
         gpu::WeatherPush push{};
         push.cell_m = VIPER_WEATHER_TILE_M / static_cast<float>(VIPER_WEATHER_CELLS);
-        push.knobs = dial("knobs", 1.0F);
+        push.knobs = 0.65F;
         push.bank_m = weather.banks > 0.0F ? bank_base(weather) : 0.0F;
-        push.around_m = dial("around", 350.0F);
+        push.around_m = 350.0F;
         push.growth = weather.growth;
         push.seed = static_cast<int>(weather.seed);
-        push.least_lumps = dial("least", 0.12F);
+        push.least_lumps = 0.12F;
         g.submit_now([&](VkCommandBuffer cmd) {
             for (Image* i : {&field, &noise, &clear, &open, &sun, &ways[0], &ways[1]}) {
                 transition(cmd, *i, kGeneral, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
