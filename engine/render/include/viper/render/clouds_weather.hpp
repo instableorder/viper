@@ -65,10 +65,10 @@ struct Weather {
 inline constexpr Weather kScattered{.name = "scattered",
                                     .cover = 0.3F,
                                     .depth = 1400.0F,
-                                    .growth = 0.75F,
+                                    .growth = 1.0F,
                                     .heap = 3200.0F,
                                     .heap_tall = 1.3F,
-                                    .fumes = 0.5F,
+                                    .fumes = 1.0F,
                                     .sight = 70.0F};
 // A deck of wide masses of every size with deep gaps between them.
 inline constexpr Weather kBroken{.name = "broken",
@@ -214,7 +214,7 @@ inline constexpr Weather kCongestus{.name = "congestus",
                                     .growth = 1.0F,
                                     .heap = 4000.0F,
                                     .heap_tall = 1.7F,
-                                    .fumes = 0.6F,
+                                    .fumes = 1.5F,
                                     .sight = 70.0F};
 // Moist air over warm sea or before thunder: congestus shoulder to shoulder, turrets on masses,
 // here and there a tower far over all, and the ice of others high above.

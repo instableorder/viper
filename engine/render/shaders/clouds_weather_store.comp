@@ -148,13 +148,16 @@ float heaps(vec3 at, float up) {
             float turn = atan(off.y, off.x);
             here *= 1.0 + 0.22 * sin(2.0 * turn + 6.0 * r.x) + 0.15 * sin(3.0 * turn + 9.0 * r.y + 2.0 * q);
             float d = min(here - length(off), 0.8 * (tall - up));
-            vec4 fits = smoothstep(vec4(0.45), vec4(1.1), radius / widths);
+            // The narrower it gets towards its top the smaller are its heads: larger ones would eat up its
+            // neck, and leave a hat that floats.
+            vec4 fits = smoothstep(vec4(0.45), vec4(1.1), max(here, 0.35 * radius) / widths);
             float lumps = dot(fits * widths, 0.21 * heads + 0.12);
-            d += lumps * mix(0.5, 1.0, smoothstep(0.0, 0.3 * tall, up));
-            // Neighbours grow together.
+            d += lumps * mix(0.5, 1.0, smoothstep(0.0, 0.3 * tall, up)) * (1.0 - smoothstep(1.0, 1.25, up / tall));
+            // Neighbours grow together, where there is any of them: high over both it would be a hat that floats.
             float soft = 0.25 * radius;
             float mine = clamp(0.5 + 0.5 * (d - inside) / soft, 0.0, 1.0);
-            inside = mix(inside, d, mine) + soft * mine * (1.0 - mine);
+            float there = smoothstep(-0.4 * soft, 0.0, max(d, inside));
+            inside = mix(inside, d, mine) + soft * mine * (1.0 - mine) * there;
         }
         wide *= 0.5;
         share *= 0.81;
@@ -352,6 +355,21 @@ float stirred_around(vec2 at, float up) {
     return sum;
 }
 
+// How much all eddies change the water in the middle of the low clouds, about. Not what they do at the same
+// height: over the lid, where there is nothing to stir, that is next to nothing.
+float stirred_mostly() {
+    return max(pc.to_sun.w * air[int(layer_of(0.5 * (pc.lid_m - 200.0)))].x, 1.0e-4);
+}
+
+// 0 at the lid: there all of a layer is drier than what is around it, not some places of it, and would cut
+// every tower off at that height.
+float off_lid(float up) { return smoothstep(150.0, 400.0, abs(up - (pc.lid_m - 200.0))); }
+
+// What eddies narrower than some 350 m have made of the water at a place, over that.
+float small_stir(vec2 at, float up) {
+    return off_lid(up) * clamp((stirred_at(at, up) - stirred_around(at, up)) / stirred_mostly(), -1.5, 1.5);
+}
+
 // How much more water there is than the air can hold: what the eddies have made of it at that height, over
 // air as it is at rest at the height `rest`.
 float excess_at(vec2 at, float up, float rest) {
@@ -419,10 +437,10 @@ void main() {
         most_fray = 0.0;
     }
     // What the eddies have made of the water here, over what it was: that tears the sides of heaps.
-    float torn = clamp((texelFetch(water, c, 0).r - air[c.z].y) / max(pc.to_sun.w * air[c.z].x, 1.0e-4), -2.5, 2.5);
+    float torn = off_lid(up) * clamp((texelFetch(water, c, 0).r - air[c.z].y) / stirred_mostly(), -2.5, 2.5);
     if (pc.crowded > 0.0) {
         vec2 field_here = crowd(at, up);
-        float small = clamp((stirred_at(at.xy, up) - stirred_around(at.xy, up)) / max(pc.to_sun.w * air[c.z].x, 1.0e-4), -1.5, 1.5);
+        float small = small_stir(at.xy, up);
         // Heads on heads near the tops; the flanks and what lies in the valleys are smooth, soft and thin.
         vec4 heads = vec4(billows(at, 900.0, pc.seed + 821), billows(at + 700.0, 430.0, pc.seed + 822),
                           billows(at + 300.0, 210.0, pc.seed + 823), billows(at + 100.0, 110.0, pc.seed + 824));
@@ -435,7 +453,7 @@ void main() {
         storm_fray = mix(0.03, 0.10, field_here.y) * most_there;
         most_fray = 0.0;
     } else if (pc.deck.z > 0.0 && up <= pc.air.z) {
-        float small = clamp((stirred_at(at.xy, up) - stirred_around(at.xy, up)) / max(pc.to_sun.w * air[c.z].x, 1.0e-4), -1.5, 1.5);
+        float small = small_stir(at.xy, up);
         vec2 in_deck = deck(at, up, swell, small);
         float most_there = min(0.15 + 1.8e-3 * max(up, 0.0), pc.eddy_m) * in_deck.y;
         excess = most_there * clamp(in_deck.x / 60.0, -3.0, 1.0);
@@ -448,12 +466,19 @@ void main() {
         float close_by = smoothstep(-1100.0, -150.0, heap) * (1.0 - smoothstep(250.0, 600.0, up));
         excess -= 4.0 * growing(at, pc.growth, pc.seed) * (1.0 - close_by);
         // Only by eddies smaller than a heap: the wide ones are flat and would make it a pile of plates.
-        float small = clamp((stirred_at(at.xy, up) - stirred_around(at.xy, up)) / max(pc.to_sun.w * air[c.z].x, 1.0e-4), -1.5, 1.5);
-        float in_heap = min(heap + 300.0 * small, up + 25.0 + 40.0 * small);
+        float small = small_stir(at.xy, up);
+        // They shape what is there, and make no crumbs beside it.
+        float in_heap = min(heap + 300.0 * small * smoothstep(-430.0, -80.0, heap), up + 25.0 + 40.0 * small);
         float most_there = 0.18 + 1.8e-3 * max(up, 0.0);
         float water_there = most_there * clamp(in_heap / 90.0, -3.0, 1.0);
         storm_fray = water_there > excess ? min(0.12 * most_there, 0.09) * smoothstep(30.0, 300.0, up) : 0.0;
         excess = max(excess, water_there);
+        float left = pc.heaps.y > 1.0 ? remains(at, up, 1.1 * (pc.lid_m - 200.0), 0.5) : -9.0;
+        if (left > excess) {
+            excess = left;
+            storm_fray = 0.0;
+            most_fray = 0.0;
+        }
     }
     if (pc.to_sun.y > 0.0) {
         vec3 s = storm(at);
@@ -483,8 +508,9 @@ void main() {
     fray *= mix(air[c.z].w, 1.0, growing(at, pc.growth, pc.seed));
     fray = max(fray * most_fray, storm_fray);
     // The smallest eddies tear the rim of a cloud, they make none out of dry air: a few are many times as
-    // strong as the rest, and would leave specks far from any cloud.
-    fray *= smoothstep(-2.4, -0.8, excess);
+    // strong as the rest, and would leave specks far from any cloud. Beside cumulus these would be crumbs.
+    bool cumulus = pc.heaps.x > 0.0 && up <= pc.air.z;
+    fray *= cumulus ? smoothstep(-0.8, -0.1, excess) : smoothstep(-2.4, -0.8, excess);
     imageStore(field, voxel, vec4(weather_stored(excess), sqrt(clamp(fray, 0.0, 1.0)), 0.0, 0.0));
     ivec3 cell = voxel * ivec3(imageSize(occupied).xy, VIPER_WEATHER_CLEAR_LAYERS) / imageSize(field);
     if (excess + 5.0 * fray > 0.0) {
