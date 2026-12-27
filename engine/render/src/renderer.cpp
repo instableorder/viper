@@ -830,7 +830,13 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
                   static_cast<float>(Atmosphere::aerial_range_km(eye_h))};
         const Mat3d sky = sky_frame(shared_ref, scene.sun_dir);
         u.sky_frame = to_float4x4(sky);
-        u.cloud_east = to_float4(clouds::field_frame().east, cloud_shade ? 1.0F : 0.0F);
+        // Of the light on the air only the weather's clouds take any away.
+        const clouds::LightLeft left_on_air =
+            cloud_shade && m.clouds->style().name == clouds::kWeather.name
+                ? clouds::light_left(m.clouds->style().weather)
+                : clouds::LightLeft{1.0F, 1.0F};
+        u.cloud_east =
+            to_float4(clouds::field_frame().east, cloud_shade ? left_on_air.under_high : 0.0F);
         const float3 cloud_sun = clouds::field_sun(sim::normalized(scene.sun_dir), sky.r[2]);
         for (std::size_t i = 0; i < clouds::kSheets; ++i) {
             const auto amount = static_cast<float>(scene.settings.clouds_sheets[i]);
@@ -839,7 +845,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         }
         u.cloud_sun = {cloud_sun.x, cloud_sun.y, cloud_sun.z,
                        m.clouds ? m.clouds->style().base : 0.0F};
-        u.cloud_north = to_float4(clouds::field_frame().north, 0.0F);
+        u.cloud_north = to_float4(clouds::field_frame().north, 1.0F - left_on_air.under_low);
         constexpr std::size_t kLayers = clouds::kSheets + 1;
         for (std::size_t i = 0; i <= kLayers; ++i) {
             const float2 left = clouds::light_under(scene.settings.clouds_sheets,

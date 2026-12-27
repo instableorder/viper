@@ -56,9 +56,10 @@ struct FrameUniforms {
     vec4 ground_albedo;  // rgb albedo of the backdrop and the sphere beyond, w unused
     mat4 sky_frame;      // rotation ECEF -> sky frame at the reference eye (x towards the
                          // sun's azimuth, z geodetic up): mat3(sky_frame) * d
-    vec4 cloud_east;     // xyz the cloud field's axes in ECEF (clouds::FieldFrame), w 1: clouds
-                         // shade the scene (cloud_shade.glsl)
-    vec4 cloud_north;
+    vec4 cloud_east;     // xyz the cloud field's axes in ECEF (clouds::FieldFrame), w above 0: clouds
+                         // shade the scene (cloud_shade.glsl); 1 less what those above 4 km take
+                         // away of the light on the air
+    vec4 cloud_north;    // w share of the light on the air that clouds up to 4 km take away
     vec4 cloud_sun;  // xyz unit vector to the sun in the field, w the cumulus' base (m)
     VIPER_ARRAY(vec4, cloud_sheets, 2);  // how much there is of each, 0..1 (clouds_sheets.h)
     // What the sheets above leave of the light (clouds::light_under), by layer from the lowest up,

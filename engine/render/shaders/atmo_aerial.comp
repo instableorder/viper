@@ -40,6 +40,10 @@ void main() {
             Medium m = medium_at(rx);
             vec3 S = (m.rayleigh * pr + vec3(m.mie * pm)) * sun_transmittance(rx, mu_s) +
                      m.scattering * multiscatter(rx, mu_s);
+            // Under wide cloud the air is not in the sun: without this it would be a blue glow there.
+            float height = (rx - bottom_radius()) * 1e3;
+            S *= 1.0 - frame.cloud_north.w * (1.0 - smoothstep(0.0, 900.0, height - frame.cloud_sun.w));
+            S *= mix(max(frame.cloud_east.w, 1.0e-3), 1.0, frame.cloud_east.w > 0.0 ? smoothstep(3800.0, 5600.0, height) : 1.0);
             vec3 step_t = exp(-m.extinction * dt);
             vec3 ext = max(m.extinction, vec3(1e-7));
             L += T * (S - S * step_t) / ext;

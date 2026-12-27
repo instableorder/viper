@@ -276,6 +276,21 @@ std::vector<float4> eddy_air(const Weather& weather, const Eddies& eddies) {
     return air;
 }
 
+LightLeft light_left(const Weather& weather) noexcept {
+    // Light scattered about gets through a depth of tau as 1 / (1 + 0.11 tau).
+    const auto left = [](float cover, float deep) {
+        return 1.0F - cover * (1.0F - 1.0F / (1.0F + 0.11F * deep));
+    };
+    // 1.8 g/kg more water for each km up, 0.15 of extinction for a g/kg, and clouds are not that
+    // deep everywhere.
+    const float natural = 0.5F * 0.15F * 0.9e-3F * weather.depth * weather.depth;
+    const float low = left(weather.cover, weather.deep > 0.0F ? weather.deep : natural);
+    const bool storeys = weather.high > 0.0F && weather.banks > 0.0F;
+    const float high =
+        storeys ? left(weather.banks, weather.bank_deep > 0.0F ? weather.bank_deep : 20.0F) : 1.0F;
+    return {low, high};
+}
+
 std::array<Veil, 3> veils(const Weather& weather) noexcept {
     return {{{.cover = weather.cirrus,
               .height = 9600.0F,

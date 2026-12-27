@@ -158,19 +158,20 @@ inline constexpr Weather kStorm{.name = "storm",
 // Cold air behind a front: towers of every height with wide gaps.
 inline constexpr Weather kCongestus{.name = "congestus",
                                     .base = 1500.0F,
-                                    .cover = 0.32F,
+                                    .cover = 0.42F,
                                     .depth = 2500.0F,
                                     .broken = 0.45F,
                                     .growth = 1.0F};
 // Dry wind after a front: rows of small cumulus along it.
 inline constexpr Weather kStreets{.name = "streets",
                                   .base = 1700.0F,
-                                  .cover = 0.16F,
-                                  .size = 5000.0F,
+                                  .cover = 0.13F,
+                                  .size = 2500.0F,
                                   .depth = 650.0F,
+                                  .broken = 1.0F,
                                   .growth = 1.0F,
                                   .stretch = 6.0F,
-                                  .cells = 0.75F,
+                                  .cells = 0.3F,
                                   .cell = 4500.0F,
                                   .cirrus = 0.1F};
 // The morning before thunder: turrets in rows on one level base.
@@ -193,16 +194,16 @@ inline constexpr Weather kMackerel{.name = "mackerel",
                                    .cover = 0.0F,
                                    .depth = 300.0F,
                                    .broken = 0.4F,
-                                   .growth = 0.6F,
+                                   .growth = 1.0F,
                                    .stretch = 2.5F,
-                                   .banks = 0.82F,
+                                   .banks = 0.88F,
                                    .high = 4400.0F,
                                    .bank_depth = 320.0F,
                                    .bank_deep = 6.0F,
                                    .bank_cells = 1.0F,
                                    .bank_cell = 420.0F,
                                    .cirrus = 0.2F,
-                                   .cirrocumulus = 0.25F};
+                                   .cirrocumulus = 0.0F};
 // Wind over mountains: smooth lenses one above the other, in the same place all day.
 inline constexpr Weather kWaves{.name = "waves",
                                 .base = 2300.0F,
@@ -285,6 +286,14 @@ struct Eddies {
 // An eddy `high` metres high changes the water by (middle - s) exp(-s / 2), s the square of the way
 // from its middle over its size. The `middle` with which that adds up to nothing on its grid.
 [[nodiscard]] float eddy_middle(float layer_m, float high) noexcept;
+
+// What is left on average of the light on the air under the low clouds, and under the banks if
+// those are a storey of their own: 1 all of it.
+struct LightLeft {
+    float under_low;
+    float under_high;
+};
+[[nodiscard]] LightLeft light_left(const Weather& weather) noexcept;
 
 // A veil of ice and the numbers its map is made from (shaders/clouds_veil.comp).
 struct Veil {

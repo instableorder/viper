@@ -27,7 +27,7 @@ float cloud_way_out(vec3 at, vec3 dir) {
         gone += part;
         part *= 1.32;
     }
-    return 1.0 / (1.0 + 0.11 * tau);  // light leaks through cloud
+    return 1.0 / (1.0 + 0.24 * tau);  // light leaks through cloud
 }
 
 void main() {

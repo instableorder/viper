@@ -39,7 +39,7 @@ float lens(vec3 at, float up) {
     float plate = clamp(floor(over / apart + 0.5), 0.0, 3.0);
     // Each a little smaller than the one below, and not all of them everywhere.
     float room = swing - 0.13 * plate - 0.10 * abs(smooth_noise(vec3(place * 5.0, plate), ivec3(5, 5, 64), pc.seed + 505));
-    float thick = 120.0 * sqrt(max(room, 0.0));
+    float thick = 100.0 * sqrt(max(room, 0.0));
     return room > 0.0 ? thick - abs(over - plate * apart + 0.35 * thick) : 200.0 * room - 10.0;
 }
 
@@ -134,6 +134,7 @@ void main() {
         float in_storm = s.x + (1.0 - s.y) * smoothstep(0.0, 700.0, at.z) * min(lumps, 0.0) + mix(130.0, 70.0, s.y) * clamp(torn, -2.5, 2.5);
         // The anvil is ice: thin, and soft at its rim.
         float water_there = mix(1.6, 0.14, s.y) * clamp(in_storm / mix(130.0, 520.0, s.y), -2.0, 1.0);
+        water_there = in_storm < -120.0 ? min(water_there, -0.9) : water_there;  // no shreds beside it
         storm_fray = water_there > excess ? mix(0.16, 0.03, s.y) : 0.0;
         excess = max(excess, water_there);
     }
