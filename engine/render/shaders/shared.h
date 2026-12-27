@@ -420,6 +420,7 @@ struct WeatherPush {
     float dry;       // how much water the air could take up beyond what it holds at rest (g/kg)
     float dry_high;  // the same above lid_m, where the banks lie
     float lid_m;
+    float crowded;  // clouds_weather_store.comp: 1: the low clouds are a closed field of congestus
     float swell_m;  // clouds_weather_store.comp: how high the swells of a deck are (m), or below 0: by how
                     // many powers of two some heaps are higher than others
     int seed;

@@ -157,6 +157,9 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
             ok = set(w.heap_tall, 0.3, 4.0);
         } else if (key == "rows") {
             ok = set(w.rows, 0.0, 10000.0);
+        } else if (key == "crowded") {
+            ok = value == 0.0 || value == 1.0;
+            w.crowded = value == 1.0;
         } else if (key == "deep") {
             ok = set(w.deep, 0.0, 300.0);
         } else if (key == "broken") {
@@ -214,7 +217,7 @@ StillAir still_air(const Weather& weather, float up) noexcept {
             air.water += 3.5F * std::exp(-off * off);
         }
     }
-    if (weather.storms > 0) {
+    if (box.high > 4000.0F) {
         // High up there is hardly any, but only how much is missing counts: never less than none.
         air.water += 20.0F;
         air.holds += 20.0F;

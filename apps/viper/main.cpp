@@ -122,8 +122,8 @@
 //     --clouds-field F     small (default): separate heaps up to 1,100 m tall; towers: up to
 //                          3,200 m tall, dearer; weather: whole skies, see --clouds-weather
 //     --clouds-weather W   a whole sky with all its layers (sets --clouds-field weather):
-//                          scattered (default), congestus, streets, storm, storm-line (cumulus);
-//                          overcast (cirrus above it), high-fog, broken, banks, layers, decks
+//                          scattered (default), congestus, congestus-overcast (a closed field
+//                          of them), streets, storm, storm-line (cumulus); overcast (cirrus above it), high-fog, broken, banks, layers, decks
 //                          (two, one over the other); front-far, front-near, rain (a warm front);
 //                          mackerel, turrets, waves (middle heights). Then numbers to change, with
 //                          commas, as in broken,cover=0.5,seed=3. The most useful: seed=N,

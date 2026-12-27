@@ -35,6 +35,7 @@ struct Weather {
     float heap = 0.0F;       // how wide the widest cumulus are where clouds grow (m), 0: none,
     float heap_tall = 1.5F;  // how high over half of that,
     float rows = 0.0F;       // and how far apart rows of them are along the wind (m), 0: in groups
+    bool crowded = false;    // they stand so close that they make one field without ground
     float deep = 0.0F;       // their optical depth, 0: as much water as their height gives
     float cells = 0.0F;      // how much a deck is turned over into rolls and heads, 0..1,
     float cell = 750.0F;     // and how far apart these are (m)
@@ -183,6 +184,17 @@ inline constexpr Weather kCongestus{.name = "congestus",
                                     .growth = 1.0F,
                                     .heap = 4000.0F,
                                     .heap_tall = 1.7F};
+// Moist air over warm sea or before thunder: congestus shoulder to shoulder, turrets on masses,
+// here and there a tower far over all, and the ice of others high above.
+inline constexpr Weather kCongestusOvercast{.name = "congestus-overcast",
+                                            .base = 1000.0F,
+                                            .cover = 1.0F,
+                                            .depth = 2400.0F,
+                                            .broken = 0.6F,
+                                            .growth = 1.0F,
+                                            .crowded = true,
+                                            .cirrus = 0.3F,
+                                            .cirrostratus = 0.45F};
 // Dry wind after a front: rows of small cumulus along it.
 inline constexpr Weather kStreets{.name = "streets",
                                   .base = 1700.0F,
@@ -246,10 +258,10 @@ inline constexpr Weather kHighFog{.name = "high-fog",
                                   .cells = 0.35F,
                                   .cell = 1600.0F};
 // All that have a name.
-inline constexpr std::array<const Weather*, 17> kWeathers{
-    &kScattered, &kBroken,    &kBanks,    &kLayers,    &kOvercast, &kDecks,
-    &kFrontFar,  &kFrontNear, &kRain,     &kStormLine, &kStorm,    &kCongestus,
-    &kStreets,   &kTurrets,   &kMackerel, &kWaves,     &kHighFog};
+inline constexpr std::array<const Weather*, 18> kWeathers{
+    &kScattered,         &kBroken,    &kBanks,   &kLayers,    &kOvercast, &kDecks,
+    &kFrontFar,          &kFrontNear, &kRain,    &kStormLine, &kStorm,    &kCongestus,
+    &kCongestusOvercast, &kStreets,   &kTurrets, &kMackerel,  &kWaves,    &kHighFog};
 
 // "broken", "broken,cover=0.5,seed=3" or "cover=0.2": a weather by its name, or the first one, with
 // some of its numbers changed. Nothing if it is not of that form.

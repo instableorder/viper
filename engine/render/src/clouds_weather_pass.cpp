@@ -347,6 +347,7 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                     weather.heap, weather.heap_tall,
                     -0.7F * std::log(1.0F - std::min(weather.cover, 0.95F)) / (0.23F * 2.47F),
                     weather.rows};
+                push.crowded = weather.crowded ? 1.0F : 0.0F;
                 push.eddy_m =
                     weather.deep > 0.0F ? weather.deep / (0.20F * 0.7F * weather.depth) : 100.0F;
                 push.to_sun = {weather.lenses ? 1.0F : 0.0F, static_cast<float>(weather.storms),
