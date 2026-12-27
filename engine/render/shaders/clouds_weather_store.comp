@@ -1,0 +1,38 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The field the clouds are drawn from: how much more water there is than the air can hold, and how
+// strong the eddies are there that are too small for the field (clouds_weather.glsl reads both).
+#include "clouds_weather.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+layout(push_constant) uniform PushBlock {
+    WeatherPush pc;
+};
+layout(set = 0, binding = 0) uniform sampler3D water;
+layout(set = 0, binding = 1) uniform sampler3D slope;
+layout(set = 0, binding = 6, rg8) uniform writeonly image3D field;
+layout(set = 0, binding = 8, r32f) uniform writeonly image3D occupied;
+layout(set = 0, binding = 10, std430) readonly buffer AirBlock {
+    vec4 air[];
+};
+layout(set = 0, binding = 11, std430) readonly buffer MeanBlock {
+    float mean[];
+};
+layout(set = 0, binding = 12, std430) buffer TopBlock {
+    uint highest;  // layer of the field with cloud in it, and 1
+};
+
+void main() {
+    ivec3 voxel = ivec3(gl_GlobalInvocationID);
+    ivec3 c = voxel + ivec3(0, 0, VIPER_WEATHER_MARGIN);
+    float up = weather_at((vec3(voxel) + 0.5) / vec3(imageSize(field))).z;
+    float dry = mix(pc.dry, pc.dry_high, smoothstep(0.0, 200.0, up - pc.lid_m));
+    float excess = texelFetch(water, c, 0).r - air[c.z].z - dry;
+    // All sizes so far were made this strong on average; the next one is weaker.
+    float fray = pc.fray * air[c.z].x * texelFetch(slope, c, 0).r / max(mean[c.z], 1.0e-6);
+    imageStore(field, voxel, vec4(weather_stored(excess), sqrt(clamp(fray, 0.0, 1.0)), 0.0, 0.0));
+    if (excess + 5.0 * fray > 0.0) {
+        imageStore(occupied, voxel * imageSize(occupied) / imageSize(field), vec4(1.0));
+        atomicMax(highest, uint(voxel.z) + 1u);
+    }
+}

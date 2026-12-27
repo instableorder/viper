@@ -1,11 +1,16 @@
-// The weather that the clouds of --clouds-field weather grow in: what kind of sky is wanted, and
-// from that the two things their simulation starts with (src/clouds_weather_pass.hpp).
+// The weather that the clouds of --clouds-field weather come from: what kind of sky is wanted, and
+// from that how water is spread in the air. After STEAM (https://github.com/thomasdewitt/STEAM):
+// eddies of every size, each half as wide as the last, stir air that at rest holds a little less
+// water than it could. Wherever there is more than it can hold is cloud
+// (src/clouds_weather_pass.hpp).
 //
-//   map   where there are masses of cloud, how far inside one a place is, and how tall they stand;
-//   air   how warm and how moist the air between them is at each height.
+// What makes that look like a sky:
+//   - the largest eddies are 20 km wide, and smaller ones are weaker;
+//   - large ones are flat and small ones round, for the air lies in layers and resists being
+//   lifted.
 //
-// Everything follows from the weather's numbers and its seed, the same on every platform. The map
-// repeats every VIPER_WEATHER_TILE_M without a seam.
+// Everything follows from the weather's numbers and its seed. It repeats every VIPER_WEATHER_TILE_M
+// without a seam.
 #pragma once
 
 #include <viper/render/math.hpp>
@@ -19,87 +24,86 @@ namespace viper::render::clouds {
 
 struct Weather {
     std::string_view name;
-    float cover = 0.3F;     // share of the sky with low cloud, 0..1
-    float size = 12000.0F;  // how wide the largest masses are, about (m)
-    float depth = 1400.0F;  // how tall the tallest are (m)
-    float broken = 0.5F;    // 0: closed masses with even rims .. 1: torn into many pieces
-    float growth = 0.3F;    // share of the sky where heads grow; elsewhere lie long calm banks
-    float stretch = 1.8F;   // how much longer than wide the masses are, along the wind
-    float wind = 0.0F;      // how much faster it blows each km higher up (m/s): draws clouds out
+    float cover = 0.35F;    // share of the sky with low cloud, 0..1
+    float size = 10000.0F;  // how wide the largest masses are, about (m)
+    float depth = 1400.0F;  // how far low clouds reach up at most (m)
+    float broken = 0.5F;    // 0: calm masses with even rims .. 1: torn into many pieces
+    float growth = 0.4F;    // share of the sky where clouds heap up; elsewhere they lie flat
+    float stretch = 1.5F;   // how much longer than wide the masses are, along the wind
     float banks = 0.0F;     // share of the sky with flat banks of cloud above the low ones, 0..1
-    int levels = 1;         // at how many heights they lie, 1..4: each has a share of its own
-    bool still = false;     // lies in layers (layer_maps) instead of being simulated
+    int levels = 1;         // at how many heights they lie, 1..4
     std::uint32_t seed = 1;
 };
 
-// Large cumulus with level bases, crowds of small ones beside them, wide gaps.
+// Cumulus of many sizes with level bases, and wide gaps.
 inline constexpr Weather kScattered{.name = "scattered"};
 // A deck of wide masses of every size with deep gaps between them.
 inline constexpr Weather kBroken{.name = "broken",
-                                 .cover = 0.66F,
-                                 .size = 6500.0F,
-                                 .depth = 620.0F,
-                                 .broken = 0.6F,
-                                 .growth = 0.35F,
-                                 .stretch = 3.0F,
-                                 .banks = 0.16F,
-                                 .levels = 3,
-                                 .still = true};
+                                 .cover = 0.72F,
+                                 .depth = 1100.0F,
+                                 .broken = 0.35F,
+                                 .stretch = 2.0F,
+                                 .banks = 0.15F};
 // Closed fields of low heads that end at open sky, and long flat banks above them.
 inline constexpr Weather kBanks{.name = "banks",
-                                .cover = 0.42F,
-                                .size = 9000.0F,
-                                .depth = 380.0F,
-                                .broken = 0.5F,
-                                .growth = 0.4F,
+                                .cover = 0.5F,
+                                .depth = 600.0F,
+                                .broken = 0.35F,
+                                .growth = 0.3F,
                                 .stretch = 3.0F,
-                                .banks = 0.3F,
-                                .levels = 4,
-                                .still = true};
-
+                                .banks = 0.35F,
+                                .levels = 2};
 // Flat ragged sheets at several heights, one above the other.
 inline constexpr Weather kLayers{.name = "layers",
-                                 .cover = 0.25F,
-                                 .size = 5000.0F,
-                                 .depth = 300.0F,
-                                 .broken = 1.0F,
-                                 .growth = 0.25F,
-                                 .stretch = 3.0F,
-                                 .banks = 0.15F,
-                                 .levels = 4,
-                                 .still = true};
+                                 .cover = 0.4F,
+                                 .depth = 900.0F,
+                                 .growth = 0.3F,
+                                 .stretch = 2.0F,
+                                 .banks = 0.35F,
+                                 .levels = 3};
 
 // "broken", "broken,cover=0.5,seed=3" or "cover=0.2": a weather by its name, or the first one, with
 // some of its numbers changed. Nothing if it is not of that form.
 [[nodiscard]] std::optional<Weather> parse_weather(std::string_view text) noexcept;
 
-// A square of VIPER_WEATHER_MAP_SIZE texels a side over one repeat, east fastest:
-//   x  how far inside a mass of low cloud, 0 at its rim, about 1 in the middle of a large one,
-//   below 0
-//      outside
-//   y  how tall it is there (m)
-//   z  as x, for the banks above
-//   w  how thick a bank is there (m)
-[[nodiscard]] std::vector<float4> weather_map(const Weather& weather);
+// Air at rest, `up` metres above the clouds' base, in g of water for each kg.
+struct StillAir {
+    float water;  // in it
+    float holds;  // what it can hold, without cloud
+};
+[[nodiscard]] StillAir still_air(const Weather& weather, float up) noexcept;
 
-// Clouds that lie in layers: long continuous banks, thin towards their edges. For each layer, the
-// low clouds first and then the high banks, a square of VIPER_WEATHER_LAYER_MAP_SIZE texels a side
-// over one repeat, east fastest:
-//   x  how thick it is (m), below 0 beside it, falling off slowly on both sides of its edge
-//   y  how much cumulus grows out of it, 0..1
-//   z  its underside above the clouds' base (m)
-[[nodiscard]] std::vector<float4> layer_maps(const Weather& weather);
-[[nodiscard]] int layer_count(const Weather& weather) noexcept;
+// Eddies of one size, and the grid they are laid on: two cells to an eddy.
+struct Eddies {
+    float wide;      // m
+    float drawn;     // how many times as long along the wind
+    float flat;      // how high they are where the air lies still (m),
+    float tall;      // and where clouds grow
+    float strength;  // over that of the largest that the air could have
+    int along;       // cells of the grid along the wind,
+    int across;      // across it,
+    int layers;      // and in height
+    float low;       // where it begins above the clouds' base (m),
+    float high;      // and ends
+    [[nodiscard]] float layer_m() const noexcept {
+        return (high - low) / static_cast<float>(layers);
+    }
+};
+// All sizes, the largest first. The grid of the last one is the field's, with a margin.
+[[nodiscard]] std::vector<Eddies> eddy_sizes(const Weather& weather);
+// How much weaker each size is than the one before.
+[[nodiscard]] float eddy_falloff(const Weather& weather) noexcept;
 
-// The air between the clouds, for each of `layers` cells of `cell_m` metres, the lowest
-// VIPER_WEATHER_GROUND_M below the clouds' base:
-//   x  potential temperature (K)
-//   y  water in it (g/kg)
-//   z  temperature over potential temperature
-//   w  pressure (Pa)
-[[nodiscard]] std::vector<float4> resting_air(const Weather& weather, float cell_m, int layers);
+// For each layer of their grid: x how strong the eddies are there on average (g/kg), y water in the
+// air at rest, z what it can hold.
+[[nodiscard]] std::vector<float4> eddy_air(const Weather& weather, const Eddies& eddies);
 
-// The most water air of this potential temperature can hold without making cloud (g/kg).
-[[nodiscard]] float most_vapour(float theta, float exner, float pressure) noexcept;
+// An eddy `high` metres high changes the water by (middle - s) exp(-s / 2), s the square of the way
+// from its middle over its size. The `middle` with which that adds up to nothing on its grid.
+[[nodiscard]] float eddy_middle(float layer_m, float high) noexcept;
+
+// How wet the wettest place in each of many columns is, over what the air holds: how much drier it
+// has to be for only this share of them to hold cloud (g/kg).
+[[nodiscard]] float dryness(std::vector<float> wettest, float share);
 
 }  // namespace viper::render::clouds

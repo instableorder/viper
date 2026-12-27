@@ -35,21 +35,7 @@ float smooth_noise(vec3 p, ivec3 cells, int seed) {
     return 1.5 * mix(y.x, y.y, e.z);
 }
 
-// Round caps side by side, one to a cell, with creases between them: 1 on top of one.
-float caps(vec3 p, ivec3 cells, int seed) {
-    ivec3 c = ivec3(floor(p));
-    vec3 f = p - vec3(c);
-    float nearest = 9.0;
-    for (int k = 0; k < 27; ++k) {
-        ivec3 o = ivec3(k % 3, k / 3 % 3, k / 9) - 1;
-        uint h = cell_hash(wrapped(c + o, cells), seed);
-        vec3 r = vec3(o) + vec3(h & 1023u, h >> 10 & 1023u, h >> 20 & 1023u) / 1023.0 - f;
-        nearest = min(nearest, dot(r, r));
-    }
-    return 1.0 - nearest;
-}
-
-// Where heads grow, 1, and where the air lies still, 0: regions of some kilometres, longer along the
+// Where clouds grow, 1, and where the air lies still, 0: regions of some kilometres, longer along the
 // wind. `growth`: the share of the sky they take.
 float growing(vec3 at, float growth, int seed) {
     const ivec3 cells = ivec3(4, 9, 1);

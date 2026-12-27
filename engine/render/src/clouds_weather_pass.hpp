@@ -1,11 +1,9 @@
-// The clouds of --clouds-field weather: grown, not modelled. At start a map says where masses of
-// cloud are (clouds_weather.hpp); they are put there as air that floats at rest, and then the GPU
-// simulates that air for some minutes of its time: water condenses and warms it, it rises, folds
-// and mixes with the dry air around it. What has become of the masses then is stored finer than it
-// was simulated, with knobs and threads at the rims, and stays as it is.
+// The clouds of --clouds-field weather. At start the GPU lays eddies of every size over the water
+// in the air (clouds_weather.hpp, shaders/clouds_weather_eddies.comp); where there is more water
+// than the air can hold is cloud. The field stays as it is.
 //
-//   field   metres inside a cloud, about, and how firm it is (shaders/clouds_weather_field.comp)
-//   noise   the finest detail, added near the eye
+//   field   that excess of water, and how strong the eddies are that are too small for it
+//   noise   those eddies, added near the eye
 //   clear   how far it is to the next cloud
 //   open    how open each place is to the sky and to the ground
 //   sun     how much cloud there is towards the sun; it follows the sun, a part in each frame
@@ -24,7 +22,7 @@ class WeatherKit;  // the shaders and what they read and write
 
 class CloudsWeather {
 public:
-    // Grows and stores the clouds. `across`: linear, repeats over the ground only.
+    // Makes the clouds. `across`: linear, repeats over the ground only.
     CloudsWeather(RenderContext& ctx, const clouds::Weather& weather, VkSampler across);
     ~CloudsWeather();
     CloudsWeather(const CloudsWeather&) = delete;
@@ -47,12 +45,8 @@ public:
     Image sun;
 
 private:
-    [[nodiscard]] bool grow(WeatherKit& kit, const clouds::Weather& weather, Image& water);
-    [[nodiscard]] bool lay(const clouds::Weather& weather, Image& maps);
-    [[nodiscard]] bool measure(WeatherKit& kit, const clouds::Weather& weather, const Image& water,
-                               Image& distances);
-    [[nodiscard]] bool comb(WeatherKit& kit, const clouds::Weather& weather, Image& distances);
-    [[nodiscard]] bool store(WeatherKit& kit, const clouds::Weather& weather, const Image& from);
+    [[nodiscard]] bool stir(WeatherKit& kit, const clouds::Weather& weather);
+    [[nodiscard]] bool look_around(WeatherKit& kit, const Image& occupied);
 
     RenderContext& ctx_;
     bool ok_ = false;

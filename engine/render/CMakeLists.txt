@@ -79,27 +79,17 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   clouds_smooth.frag
   clouds_sun.comp
   clouds_upsample.frag
-  clouds_weather_carry.comp
-  clouds_weather_carry.comp+BACK
   clouds_weather_clear.comp
-  clouds_weather_comb.comp
-  clouds_weather_field.comp
-  clouds_weather_finer.comp
-  clouds_weather_layers.comp
+  clouds_weather_columns.comp
+  clouds_weather_eddies.comp
+  clouds_weather_eddies.comp+FORCE
+  clouds_weather_eddies.comp+MEAN
+  clouds_weather_eddies.comp+SLOPE
   clouds_weather_noise.comp
   clouds_weather_open.comp
-  clouds_weather_paint.comp
-  clouds_weather_press.comp+COARSEN
-  clouds_weather_press.comp+CORRECT
-  clouds_weather_press.comp+EASE
-  clouds_weather_press.comp+GATHER
-  clouds_weather_press.comp+PUSH
+  clouds_weather_store.comp
   clouds_weather_sun.comp
   clouds_weather_sun.comp+GROUND
-  clouds_weather_surface.comp
-  clouds_weather_surface.comp+SEED
-  clouds_weather_water.comp
-  clouds_weather_wind.comp
   cockpit.frag
   cockpit.vert
   cockpit_velocity.frag

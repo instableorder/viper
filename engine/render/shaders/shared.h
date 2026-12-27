@@ -359,54 +359,48 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 #define VIPER_CLOUDS_OPEN_LAYERS 16
 #define VIPER_CLOUDS_SHADE_SIZE 1024  // the map of the clouds' shade on the ground
 
-// The clouds of --clouds-field weather (src/clouds_weather_pass.hpp). Air is simulated over a square
-// that repeats, in cells as high as wide, and what comes out is stored finer.
+// The clouds of --clouds-field weather (src/clouds_weather_pass.hpp). The water in the air over a
+// square that repeats is made of eddies, and stored where there may be cloud.
 #define VIPER_WEATHER_TILE_M 40960.0f  // the square: half of VIPER_CLOUDS_MAP_M
-#define VIPER_WEATHER_MAP_SIZE 512     // texels a side of the map it starts with
-#define VIPER_WEATHER_LAYER_MAP_SIZE 1024  // texels a side of the maps of layers
-#define VIPER_WEATHER_CELLS 1024       // along a side
-#define VIPER_WEATHER_LAYERS 80
-#define VIPER_WEATHER_GROUND_M 640.0f  // the simulated air begins this far below the clouds' base
+#define VIPER_WEATHER_AIR_LOW_M 1000.0f   // the air reaches this far below the clouds' base
+#define VIPER_WEATHER_AIR_HIGH_M 3600.0f  // and this far above
 #define VIPER_WEATHER_FIELD_SIZE 2048
-#define VIPER_WEATHER_FIELD_LAYERS 96
-#define VIPER_WEATHER_FIELD_HIGH_M 2560.0f
+#define VIPER_WEATHER_FIELD_LAYERS 128
+#define VIPER_WEATHER_FIELD_HIGH_M 3200.0f
 #define VIPER_WEATHER_FIELD_FLOOR_M 100.0f  // how far the field reaches below the base
-#define VIPER_WEATHER_REACH_M 160.0f        // largest distance stored, inside and outside
+#define VIPER_WEATHER_MARGIN 2              // layers more of the finest air than the field, on each side
+#define VIPER_WEATHER_WATER_MOST 3.0f       // the most it holds (g/kg)
+#define VIPER_WEATHER_COLUMNS 256           // a side: where it is looked how wet the air is
 #define VIPER_WEATHER_CLEAR_SIZE 256        // the map of clear air, in cells
-#define VIPER_WEATHER_CLEAR_LAYERS 12
+#define VIPER_WEATHER_CLEAR_LAYERS 16
+#define VIPER_WEATHER_CLEAR_M 4000.0f  // it looks no farther
 #define VIPER_WEATHER_LIGHT_SIZE 512
-#define VIPER_WEATHER_LIGHT_LAYERS 48
+#define VIPER_WEATHER_LIGHT_LAYERS 64
+#define VIPER_WEATHER_NOISE_M 320.0f  // the tile of the smallest eddies
 #define VIPER_WEATHER_NOISE_SIZE 128
 #define VIPER_WEATHER_NOISE_LEVELS 6
-#define VIPER_WEATHER_CLEAR_M 4000.0f  // the map of clear air looks no farther
 
 // For all shaders that make the weather's clouds; each reads what it needs.
 struct WeatherPush {
-    vec4 to_sun;    // xyz unit vector in the field
-    float cell_m;   // of the simulated air
-    float step_s;   // simulated in one go
-    float stir;     // how much warmer and cooler the painted clouds are here and there (K)
-    float gusts;    // how fast the air tumbles at first (m/s)
-    float shear;    // m/s more wind for each metre up
-    float bank_m;   // base of the high banks above that of the low clouds
-    float heat;     // from the ground (K m/s)
-    float vapour;   // from the ground (g/kg m/s)
-    float knobs;    // how far the lumps at growing rims stand out, 1: as in photographs
+    vec4 to_sun;  // xyz unit vector in the field
+    vec4 cells;   // of the grid these eddies are laid on (m): x along the wind, y across, z high,
+                  // w where it begins above the clouds' base
+    vec4 before;  // of the grid of the next larger ones: x where it begins, y how high it is (m),
+                  // 0 if there are none
+    float eddy_m;       // how wide the eddies are
+    float drawn;        // and how many times as long along the wind
+    float flat_m;       // how high they are where the air lies still
+    float tall_m;       // and where clouds grow
+    float flat_middle;  // eddy() in clouds_weather_eddies.comp, for each
+    float tall_middle;
+    float growth;    // share of the sky where clouds grow (clouds_weather_noise.glsl)
+    float fray;      // how strong the next smaller eddies are, over these
+    float dry;       // how much water the air could take up beyond what it holds at rest (g/kg)
+    float dry_high;  // the same above lid_m, where the banks lie
+    float lid_m;
     int seed;
-    int odd;    // clouds_weather_press.comp
-    int axis;   // clouds_weather_clear.comp
-    int first;  // the first layer to light
-    int jump;   // clouds_weather_surface.comp, cells
-    float mixing;  // how strongly small eddies mix sheared air
-    float held;    // share of the water it would have condensed that a painted cloud holds
-    float bulge;   // how far the sides of the painted clouds bulge out and in, in the map's measure
-    float around_m;     // clouds_weather_field.comp: how far off it looks for how the surface bends
-    float least_lumps;  // and what is left of the lumps on broad faces
-    float growth;       // share of the sky where heads grow (clouds_weather_noise.glsl)
-    float comb_m;       // clouds_weather_comb.comp: how far along the wind, standard deviation
-    float gap_m;        // between the heights the high banks lie at
-    int levels;         // and how many heights there are
-    float depth_m;      // how thick the low clouds are
+    int axis;   // clouds_weather_clear.comp; clouds_weather_eddies.comp: which size this is
+    int first;  // the first layer to work on
 };
 
 // The clouds passes (src/clouds_pass.hpp): what every eye shares. Each eye's

@@ -104,7 +104,7 @@ inline constexpr FieldStyle kLab{.name = "lab",
                                  .spare_cover = 0.1F,
                                  .radius_min = 400.0F,
                                  .radius_max = 900.0F};
-// Clouds that a short simulation of the air grows (clouds_weather.hpp). Of the rest only the name
+// Clouds out of eddies in moist air (clouds_weather.hpp). Of the rest only the name
 // and the base count; the field it makes is not looked at.
 inline constexpr FieldStyle kWeather{.name = "weather",
                                      .coverage = 0.30,
