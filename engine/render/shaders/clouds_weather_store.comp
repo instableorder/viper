@@ -214,7 +214,8 @@ void main() {
             vec3 way = vec3(i & 1, i >> 1 & 1, i >> 2) * 2.0 - 1.0;
             around += 0.125 * (excess_at(at.xy + 115.0 * way.xy, turned + 65.0 * way.z, from_up + 65.0 * way.z) - dry);
         }
-        excess -= 0.9 * clamp(-around - 0.05, 0.0, 1.0);
+        // The heads of a thin high sheet are no shreds, though they are as small.
+        excess -= (up > pc.air.z ? 0.12 : 0.9) * clamp(-around - 0.05, 0.0, 1.0);
     }
     // Air that rises gives up some 1.8 g of water for each km, so the higher above its base, the more a
     // cloud can hold. What is over that has rained or mixed away.
