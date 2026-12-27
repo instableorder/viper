@@ -232,9 +232,10 @@ void main() {
         float heap = heaps(at, up);
         // Where clouds grow heaps stand in place of flat cloud, with small pieces close by.
         excess -= 4.0 * growing(at, pc.growth, pc.seed) * (1.0 - smoothstep(-1100.0, -150.0, heap));
-        float in_heap = heap + 120.0 * torn * smoothstep(-20.0, 150.0, up);
-        float water_there = (0.18 + 1.8e-3 * max(up, 0.0)) * clamp(in_heap / 80.0, -3.0, 1.0);
-        storm_fray = water_there > excess ? 0.10 : 0.0;
+        float in_heap = heap + 210.0 * torn * smoothstep(-20.0, 150.0, up);
+        float most_there = 0.18 + 1.8e-3 * max(up, 0.0);
+        float water_there = most_there * clamp(in_heap / 90.0, -3.0, 1.0);
+        storm_fray = water_there > excess ? min(0.18 * most_there, 0.13) : 0.0;
         excess = max(excess, water_there);
     }
     if (pc.to_sun.y > 0.0) {

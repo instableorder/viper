@@ -237,7 +237,7 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
     push.lid_m = weather.depth + 200.0F;
     // Swells of a deck, or below 0 how much higher (powers of two) some heaps are than others.
     push.swell_m = weather.cells > 0.0F || weather.growth <= 0.0F || weather.cover >= 1.0F
-                       ? 0.25F * weather.cells * weather.depth
+                       ? 0.45F * weather.cells * weather.depth
                        : -1.0F;
     const std::vector<clouds::Eddies> sizes = clouds::eddy_sizes(weather);
     Image before;
@@ -332,6 +332,12 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                 push.dry_high = weather.banks > 0.0F ? clouds::dryness(high, weather.banks) -
                                                            2.0F * closed(weather.banks)
                                                      : kNone;
+                if (weather.banks >= 1.0F) {
+                    // The wettest place of a deep layer says little about the rest of it.
+                    push.dry_high =
+                        std::min(push.dry_high,
+                                 -1.5F * std::clamp(weather.bank_depth / 2500.0F, 0.0F, 1.0F));
+                }
                 float all = 0.0F;
                 for (const clouds::Eddies& s : sizes) {
                     all += s.strength[0] * s.strength[0];
