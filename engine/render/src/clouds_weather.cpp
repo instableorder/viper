@@ -185,7 +185,7 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
             ok = value == 0.0 || (value >= 1.0 && value <= 300.0);
             w.sight = static_cast<float>(value);
         } else if (key == "reach") {
-            ok = set(w.reach, 20.0, kFarthestReach);
+            ok = set(w.reach, 20.0, static_cast<double>(kFarthestReach));
         } else if (key == "seed") {
             ok = value >= 0.0 && value <= 1.0e6 && value == std::floor(value);
             w.seed = ok ? static_cast<std::uint32_t>(value) : w.seed;
