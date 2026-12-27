@@ -351,10 +351,12 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                     -0.7F * std::log(1.0F - std::min(weather.cover, 0.95F)) / (0.23F * 2.47F),
                     weather.rows};
                 push.crowded = weather.crowded ? 1.0F : 0.0F;
-                push.deck = {weather.cell, weather.roll_long, weather.rolls,
-                             weather.bank_cells > 0.0F ? 1.0F : 0.0F};
-                push.to_sun = {weather.lenses ? 1.0F : 0.0F, static_cast<float>(weather.storms),
-                               weather.storm_top, 2.9F * std::sqrt(together) / e.strength[0]};
+                push.deck = {weather.cell, weather.roll_long, weather.rolls, 0.0F};
+                push.upper = {clouds::upper_base(weather), weather.bank_depth, weather.banks,
+                              weather.bank_cell};
+                push.upper_kind = static_cast<int>(weather.upper);
+                push.to_sun = {0.0F, static_cast<float>(weather.storms), weather.storm_top,
+                               2.9F * std::sqrt(together) / e.strength[0]};
                 std::memset(highest.mapped, 0, 16);
                 field_top = g.create_view(field, VK_IMAGE_VIEW_TYPE_3D, 0, 1);
                 const VkDescriptorSet store =

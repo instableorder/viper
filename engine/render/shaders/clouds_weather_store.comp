@@ -9,6 +9,11 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 layout(push_constant) uniform PushBlock {
     WeatherPush pc;
 };
+const int UPPER_SHEETS = 0;  // clouds::Upper
+const int UPPER_HEADS = 1;
+const int UPPER_TURRETS = 2;
+const int UPPER_LENSES = 3;
+
 layout(set = 0, binding = 0) uniform sampler3D water;
 layout(set = 0, binding = 1) uniform sampler3D slope;
 layout(set = 0, binding = 6, rg8) uniform writeonly image3D field;
@@ -57,40 +62,6 @@ vec2 rolls(vec2 place) {
     // The seams of smooth patches are faint, but not gone.
     float top = roll + (0.34 * head + 0.13 * wrinkle) * (0.35 + 0.65 * min(roll, 1.0));
     return vec2(0.62 + rough * (top - 0.62), mix(1.0, smoothstep(-0.05, 0.42, roll + 0.12 * head), rough));
-}
-
-// Lens clouds: air that flows over a ridge swings up and down behind it, and where it is up there is
-// cloud, smooth, in the same place all the time: in rows along the ridge, some kilometres wide and
-// longer than that. Where the air has moist and dry layers the lenses lie one above the other like
-// plates. Metres inside, about, below 0 outside.
-float lens(vec3 at, float up) {
-    const vec2 cells = vec2(3.0, 3.0);
-    vec2 place = at.xy / VIPER_WEATHER_TILE_M * cells;
-    float inside = -3000.0;
-    for (int k = 0; k < 9; ++k) {
-        ivec2 c = ivec2(floor(place)) + ivec2(k % 3, k / 3) - 1;
-        uint h = cell_hash(wrapped(ivec3(c, 0), ivec3(cells, 1)), pc.seed + 501);
-        vec4 r = vec4(h & 255u, h >> 8 & 255u, h >> 16 & 255u, h >> 24) / 255.0;
-        if (r.w < 0.5) {
-            continue;  // not everywhere
-        }
-        vec2 off = (place - vec2(c) - vec2(0.38, 0.3) - vec2(0.24, 0.4) * r.xy) * VIPER_WEATHER_TILE_M / cells;
-        vec2 size = vec2(mix(1700.0, 2900.0, r.z), mix(3600.0, 6300.0, fract(7.0 * r.x + r.z)));
-        // Bent like a bow, its rounder side against the wind.
-        off.x -= 0.10 * off.y * off.y / size.y;
-        int plates = 1 + int(3.0 * r.y);
-        for (int i = 0; i < plates; ++i) {
-            float smaller = 1.0 - 0.17 * float(i);
-            vec2 q = (off - vec2(260.0 * float(i) * (r.x - 0.5), 0.0)) / (size * smaller);
-            float room = 1.0 - dot(q, q);
-            // Level below, domed above.
-            float over = up - (pc.air.z + 500.0 + 300.0 * r.x + 230.0 * float(i));
-            float thick = 210.0 * smaller * max(room, 0.0) * (1.5 - 0.5 * room);
-            float d = room > 0.0 ? min(thick - over, over + 0.22 * thick) : 900.0 * room - abs(over);
-            inside = max(inside, d);
-        }
-    }
-    return inside;
 }
 
 // Round heads side by side with creases between them, `wide` metres each: 0 on top, down to -1 and less in
@@ -302,6 +273,115 @@ float remains(vec3 at, float up, float high, float near) {
     return min(most, -0.06);
 }
 
+// Lens clouds: air that flows over a ridge swings up and down behind it, and where it is up there is cloud,
+// smooth, in the same place all the time: in rows along the ridge, one behind the other. Moist and dry layers
+// make plates of it, one above the other. They are blunt against the wind and stream out behind. Metres inside,
+// about, below 0 outside.
+float lenses(vec3 at, float over) {
+    const vec2 cells = vec2(4.0, 3.0);
+    vec2 place = at.xy / VIPER_WEATHER_TILE_M * cells;
+    float inside = -3000.0;
+    for (int k = 0; k < 9; ++k) {
+        ivec2 c = ivec2(floor(place)) + ivec2(k % 3, k / 3) - 1;
+        uint h = cell_hash(wrapped(ivec3(c, 0), ivec3(cells, 1)), pc.seed + 501);
+        vec4 r = vec4(h & 255u, h >> 8 & 255u, h >> 16 & 255u, h >> 24) / 255.0;
+        if (r.w > 1.4 * pc.upper.z) {
+            continue;  // not everywhere
+        }
+        vec2 off = (place - vec2(c) - vec2(0.45, 0.4) - vec2(0.1, 0.2) * r.xy) * VIPER_WEATHER_TILE_M / cells;
+        vec2 size = vec2(mix(1700.0, 2700.0, r.z), mix(4300.0, 7000.0, fract(7.0 * r.x + r.z)));
+        off.x -= 0.16 * off.y * off.y / size.y;  // bent like a bow, its round side against the wind
+        // They are combed along the wind, the more so what streams out behind, and no two are alike.
+        vec2 comb = at.xy / VIPER_WEATHER_TILE_M;
+        float torn = smooth_noise(vec3(comb * vec2(9.0, 41.0), 0.4), ivec3(9, 41, 64), pc.seed + 502) +
+                     0.6 * smooth_noise(vec3(comb * vec2(23.0, 97.0), 0.4), ivec3(23, 97, 64), pc.seed + 503);
+        float streaks = smooth_noise(vec3(comb * vec2(17.0, 151.0), 0.7), ivec3(17, 151, 64), pc.seed + 504) +
+                        0.6 * smooth_noise(vec3(comb * vec2(41.0, 331.0), 0.7), ivec3(41, 331, 64), pc.seed + 505);
+        float uneven = smooth_noise(vec3(comb * vec2(17.0, 11.0), 0.2), ivec3(17, 11, 64), pc.seed + 506);
+        int plates = 2 + int(2.6 * r.y);
+        for (int i = 0; i < plates; ++i) {
+            float r5 = fract(5.0 * r.x + 0.37 * float(i));
+            float smaller = 1.0 - 0.13 * float(i) - 0.12 * r5;
+            vec2 q = (off - vec2(330.0 * float(i) * (r.x - 0.3), 500.0 * (r5 - 0.5))) / (size * smaller);
+            float lee = max(q.x, 0.0);
+            float room = 1.0 + 0.28 * uneven - dot(q, q) * (q.x < 0.0 ? 1.0 : 0.8) - 0.22 * lee * torn;
+            float up_there = over - (70.0 + 200.0 * r.x + 310.0 * float(i));
+            float thick = 300.0 * smaller * pow(max(room, 0.0), 0.6) * (1.0 - 0.45 * smoothstep(0.0, 1.0, lee)) * (1.0 + 0.22 * streaks + 0.25 * uneven);
+            // Level below, domed above.
+            float d = room > 0.0 ? min(thick - up_there, up_there + 0.12 * thick) : 900.0 * room - abs(up_there);
+            inside = max(inside, d);
+        }
+    }
+    return inside;
+}
+
+// Small heads side by side in a thin sheet: how thick that is, 0 .. about 1, below 0 in the gaps between them.
+// They lie in waves across the wind, close together in some parts, far apart in others.
+float small_heads(vec2 place) {
+    float across = round(VIPER_WEATHER_TILE_M / pc.upper.w);
+    vec2 bent = place + 0.0045 * vec2(smooth_noise(vec3(place * 7.0, 0.3), ivec3(7, 7, 64), pc.seed + 431),
+                                      smooth_noise(vec3(place * 7.0, 0.3), ivec3(7, 7, 64), pc.seed + 432)) +
+                0.0012 * vec2(smooth_noise(vec3(place * 47.0, 0.3), ivec3(47, 47, 64), pc.seed + 433),
+                              smooth_noise(vec3(place * 47.0, 0.3), ivec3(47, 47, 64), pc.seed + 434));
+    float head = bulge(bent, across * vec2(0.9, 1.0), pc.seed + 435);
+    float finer = bulge(bent, across * vec2(2.1, 2.3), pc.seed + 436);
+    float way = round(0.5 * across) * bent.x + 5.0 * bent.y + 0.35 * smooth_noise(vec3(place * 5.0, 0.6), ivec3(5, 5, 64), pc.seed + 437);
+    float wave = 0.5 + 0.5 * cos(6.2831853 * way);
+    float patches = smooth_noise(vec3(place * vec2(5.0, 8.0), 0.5), ivec3(5, 8, 64), pc.seed + 438) +
+                    0.6 * smooth_noise(vec3(place * vec2(13.0, 19.0), 0.5), ivec3(13, 19, 64), pc.seed + 439);
+    float ragged = smooth_noise(vec3(place * 251.0, 0.5), ivec3(251, 251, 64), pc.seed + 440) +
+                   0.7 * smooth_noise(vec3(place * 509.0, 0.5), ivec3(509, 509, 64), pc.seed + 441) +
+                   0.5 * smooth_noise(vec3(place * 1021.0, 0.5), ivec3(1021, 1021, 64), pc.seed + 444);
+    return 0.80 * head + 0.24 * finer + 0.28 * wave + 0.5 * patches + 0.34 * ragged - mix(1.38, 0.18, pc.upper.z);
+}
+
+// Where turrets stand, above 0: level bands along the wind, some tens of km long.
+float band_at(vec2 place) {
+    return smooth_noise(vec3(place * vec2(2.0, 13.0), 0.5), ivec3(2, 13, 64), pc.seed + 451) +
+           0.5 * smooth_noise(vec3(place * vec2(7.0, 29.0), 0.5), ivec3(7, 29, 64), pc.seed + 452) - mix(0.62, -0.62, pc.upper.z);
+}
+
+// Turrets of unequal height in rows on one level base. Metres inside, about, below 0 outside.
+float castles(vec3 at, float over) {
+    vec2 place = at.xy / VIPER_WEATHER_TILE_M;
+    const vec4 widths = vec4(620.0, 330.0, 170.0, 90.0);
+    vec4 heads = vec4(billows(at, widths.x, pc.seed + 453), billows(at + 700.0, widths.y, pc.seed + 454),
+                      billows(at + 300.0, widths.z, pc.seed + 455), billows(at + 100.0, widths.w, pc.seed + 456));
+    float ragged = dot(heads, vec4(0.3, 0.3, 0.25, 0.15)) + 0.3;
+    // What they stand on: thin, ragged at its sides, level below.
+    float inside = min(900.0 * band_at(place) + 170.0 * ragged, min(over + 15.0, 130.0 + 110.0 * ragged - over));
+    for (int size = 0; size < 3; ++size) {
+        float apart = size == 0 ? 780.0 : size == 1 ? 450.0 : 260.0;
+        int cells = int(round(VIPER_WEATHER_TILE_M / apart));
+        ivec2 corner = ivec2(floor(place * float(cells) - 0.5));
+        for (int k = 0; k < 4; ++k) {
+            ivec2 c = corner + ivec2(k & 1, k >> 1);
+            uint h = cell_hash(wrapped(ivec3(c, size + 5), ivec3(cells, cells, 64)), pc.seed + 457);
+            vec4 r = vec4(h & 255u, h >> 8 & 255u, h >> 16 & 255u, h >> 24) / 255.0;
+            vec2 middle = (vec2(c) + 0.5 + 0.6 * (r.xy - 0.5)) / float(cells);
+            if (r.z > clamp(0.10 + 2.6 * band_at(middle), 0.0, 0.92)) {
+                continue;
+            }
+            float r5 = fract(13.0 * r.x + 7.0 * r.y);
+            float radius = apart * mix(0.24, 0.42, r.w);
+            float tall = min(radius * (1.0 + 2.9 * r5 * r5 * r5) + 60.0, pc.upper.y);  // few rise far
+            vec2 off = way_from(place, middle);
+            off.x -= 0.2 * max(over, 0.0);  // they lean down the wind
+            float turn = atan(off.y, off.x);
+            float neck = max(tall - radius, 0.0);
+            float wide = radius * (1.0 + 0.18 * sin(2.0 * turn + 6.0 * r.x) + 0.11 * sin(3.0 * turn + 9.0 * r.y + over / radius)) *
+                         mix(1.15, 0.82, clamp(over / tall, 0.0, 1.0));
+            float d = wide - length(vec3(off, max(over - neck, 0.0) * wide / radius));
+            vec4 fits = smoothstep(vec4(0.45), vec4(1.1), radius / widths);
+            d = min(d + dot(fits * widths, 0.30 * heads + 0.17), over + 15.0 + 12.0 * heads.z);
+            float soft = 0.4 * radius;
+            float mine = clamp(0.5 + 0.5 * (d - inside) / soft, 0.0, 1.0);
+            inside = mix(inside, d, mine) + soft * mine * (1.0 - mine);
+        }
+    }
+    return inside;
+}
+
 // Storms: a column of heads that rises until the lid of the stratosphere stops it; there it flares out
 // and spreads into an anvil, far down the wind and a little against it. x metres inside, about, y how
 // much it is anvil, 0..1, z how near a storm is, 0..1.
@@ -436,38 +516,42 @@ void main() {
     dry += mix(pc.dry, pc.dry_high, smoothstep(0.0, 200.0, (up > pc.air.z ? up : from_up) - pc.lid_m));
     float turned = pc.swell_m >= 0.0 && up <= pc.air.z ? from_up : up;  // the eddies themselves are lifted only in a deck
     float excess = excess_at(at.xy, turned, from_up) - dry;
-    bool small_heads = pc.deck.w > 0.0 && up > pc.air.z;
-    if (small_heads) {
-        // Small heads, whose rims thin out over some 100 m.
-        float around = 0.0;
-        for (int i = 0; i < 8; ++i) {
-            vec3 way = vec3(i & 1, i >> 1 & 1, i >> 2) * 2.0 - 1.0;
-            around += 0.125 * (excess_at(at.xy + 38.0 * way.xy, up + 22.0 * way.z, up + 22.0 * way.z) - dry);
-        }
-        excess = mix(excess, around, 0.5);
-    }
     // Shreds that have come off heaps dry out, those that hang on do not: what counts is how much water
     // there is around. Banks keep theirs, or they would look poured.
-    if (pc.heaps.x > 0.0 && excess > -0.4) {
+    if (pc.heaps.x > 0.0 && up <= pc.air.z && excess > -0.4) {
         float around = 0.0;
         for (int i = 0; i < 8; ++i) {
             vec3 way = vec3(i & 1, i >> 1 & 1, i >> 2) * 2.0 - 1.0;
             around += 0.125 * (excess_at(at.xy + 115.0 * way.xy, turned + 65.0 * way.z, from_up + 65.0 * way.z) - dry);
         }
-        // The heads of a thin high sheet are no shreds, though they are as small.
-        excess -= (up > pc.air.z ? 0.12 : 0.9) * clamp(-around - 0.05, 0.0, 1.0);
+        excess -= 0.9 * clamp(-around - 0.05, 0.0, 1.0);
     }
     // Air that rises gives up some 1.8 g of water for each km, so the higher above its base, the more a
     // cloud can hold. What is over that has rained or mixed away.
     float most = up < pc.lid_m ? 0.15 + 1.8e-3 * max(up, 0.0) : pc.most_high;
-    // Small heads have little water, and get thinner towards their rims: full of it up to there they look cut
-    // out with scissors.
-    float rim = small_heads ? max(0.55, most) : most;
-    excess = excess > 0.0 ? most * (1.0 - exp(-excess / rim)) : excess;
-    float most_fray = small_heads ? 0.35 : 1.0;
+    excess = excess > 0.0 ? most * (1.0 - exp(-excess / most)) : excess;
+    float most_fray = 1.0;
     float storm_fray = 0.0;
-    if (pc.to_sun.x > 0.0 && up > pc.air.z) {
-        excess = shaped(lens(at, up), 90.0, pc.most_high);
+    if (pc.upper_kind != UPPER_SHEETS && up > pc.air.z) {
+        float over = up - pc.upper.x;
+        float inside;
+        if (pc.upper_kind == UPPER_HEADS) {
+            // Thinner and thinner towards the rims: full of water up to there they look cut out with scissors.
+            float head = small_heads(place);
+            float thick = pc.upper.y * (1.0 - exp(-1.1 * max(head, 0.0)));
+            // Nearly level below. Above each is a head of its own, with smaller ones on it.
+            float below = 0.12 * (pc.upper.y - thick);
+            float lumps = 46.0 * billows(at, 250.0, pc.seed + 442) + 24.0 * billows(at + 100.0, 125.0, pc.seed + 443);
+            inside = head > 0.0 ? min(below + 1.25 * thick + lumps * min(thick / 120.0, 1.0) - over, over - below)
+                                : 500.0 * head - abs(over - 0.3 * pc.upper.y);
+            storm_fray = 0.17 * pc.most_high;
+        } else if (pc.upper_kind == UPPER_TURRETS) {
+            inside = castles(at, over);
+            storm_fray = 0.16 * pc.most_high;
+        } else {
+            inside = lenses(at, over);
+        }
+        excess = shaped(inside, pc.upper_kind == UPPER_LENSES ? 50.0 : 40.0, pc.most_high);
         most_fray = 0.0;
     }
     if (pc.crowded > 0.0) {
@@ -550,6 +634,10 @@ void main() {
     // strong as the rest, and would leave specks far from any cloud. Beside cumulus these would be crumbs.
     bool cumulus = pc.heaps.x > 0.0 && up <= pc.air.z;
     fray *= cumulus ? smoothstep(-0.8, -0.1, excess) : smoothstep(-2.4, -0.8, excess);
+    if (pc.upper_kind != UPPER_SHEETS && up > pc.air.z) {
+        // Only right at the rims: a ray has to go carefully wherever there is any.
+        fray *= smoothstep(-0.6 * pc.most_high, 0.0, excess);
+    }
     imageStore(field, voxel, vec4(weather_stored(excess), sqrt(clamp(fray, 0.0, 1.0)), 0.0, 0.0));
     ivec3 cell = voxel * ivec3(imageSize(occupied).xy, VIPER_WEATHER_CLEAR_LAYERS) / imageSize(field);
     if (excess + 5.0 * fray > 0.0) {

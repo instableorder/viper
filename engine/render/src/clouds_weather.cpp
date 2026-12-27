@@ -15,10 +15,9 @@ constexpr float kLargest = VIPER_WEATHER_TILE_M / 2.0F;
 // Eddies are as high as wide up to this width (m): where the air lies still, and where clouds grow.
 constexpr float kRoundStill = 30.0F;
 constexpr float kRoundGrowing = 350.0F;
-// Air under the upper storey, in which its lowest parts hang (m). Those of a sheet of small heads
-// are cut off: that is its level base.
+// Air under the upper storey, in which the lowest parts of its sheets hang (m).
 float under_storey(const Weather& weather) {
-    return weather.bank_cells > 0.0F ? 200.0F : 450.0F;
+    return weather.upper == Upper::Sheets ? 450.0F : 200.0F;
 }
 // Half the depth of the lid over the low clouds, where warm dry air begins (m).
 constexpr float kLidM = 125.0F;
@@ -90,6 +89,10 @@ AirBox air_box(const Weather& weather) noexcept {
     return box;
 }
 
+float upper_base(const Weather& weather) noexcept {
+    return air_box(weather).split + under_storey(weather);
+}
+
 std::optional<Weather> parse_weather(std::string_view text) noexcept {
     Weather w = kScattered;
     bool first = true;
@@ -126,13 +129,11 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
             ok = set(w.bank_depth, 100.0, 6000.0);
         } else if (key == "bank-deep") {
             ok = set(w.bank_deep, 0.0, 100.0);
-        } else if (key == "bank-cells") {
-            ok = set(w.bank_cells, 0.0, 1.0);
         } else if (key == "bank-cell") {
             ok = set(w.bank_cell, 100.0, 5000.0);
-        } else if (key == "lenses") {
-            ok = value == 0.0 || value == 1.0;
-            w.lenses = value == 1.0;
+        } else if (key == "upper") {
+            ok = value >= 0.0 && value <= 3.0 && value == std::floor(value);
+            w.upper = ok ? static_cast<Upper>(static_cast<int>(value)) : w.upper;
         } else if (key == "storms") {
             ok = value >= 0.0 && value <= 8.0 && value == std::floor(value);
             w.storms = ok ? static_cast<int>(value) : w.storms;
@@ -252,11 +253,8 @@ std::vector<Eddies> eddy_sizes(const Weather& weather) {
         e.across = static_cast<int>(std::lround(VIPER_WEATHER_TILE_M / (0.5F * wide)));
         // The larger, the longer along the wind; small ones not at all. The rolls of a deck are as
         // long as its largest masses.
-        const bool above = weather.bank_cells > weather.cells;
-        const float cells = above ? weather.bank_cells : weather.cells;
-        const float from =
-            std::lerp(400.0F, 0.4F * (above ? weather.bank_cell : weather.cell), cells);
-        const float over_doublings = std::lerp(4.0F, 1.0F, cells);
+        const float from = std::lerp(400.0F, 0.4F * weather.cell, weather.cells);
+        const float over_doublings = std::lerp(4.0F, 1.0F, weather.cells);
         const float drawn = std::pow(
             weather.stretch, std::clamp(std::log2(wide / from) / over_doublings, 0.0F, 1.0F));
         e.along = std::max(static_cast<int>(std::lround(static_cast<float>(e.across) / drawn)), 2);
@@ -267,7 +265,7 @@ std::vector<Eddies> eddy_sizes(const Weather& weather) {
         e.high = box.high - VIPER_WEATHER_FIELD_FLOOR_M + VIPER_WEATHER_AIR_OVER_M;
         e.layers = static_cast<int>(std::lround((e.high - e.low) / (0.5F * e.flat)));
         const Stir low = stir(weather, wide, weather.cells, weather.cell);
-        const Stir high = stir(weather, wide, weather.bank_cells, weather.bank_cell);
+        const Stir high = stir(weather, wide, 0.0F, weather.cell);
         e.strength = {low.strength, high.strength};
         e.still = {low.still, high.still};
         sizes.push_back(e);

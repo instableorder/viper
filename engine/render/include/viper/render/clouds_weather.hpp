@@ -23,6 +23,14 @@
 
 namespace viper::render::clouds {
 
+// What the storey of cloud above the low ones is made of.
+enum class Upper {
+    Sheets,   // flat, torn or closed as eddies make them
+    Heads,    // small heads in rows, thin at their rims (altocumulus)
+    Turrets,  // on level bands along the wind (altocumulus castellanus)
+    Lenses,   // smooth plates one above the other in the waves behind mountains
+};
+
 struct Weather {
     std::string_view name;
     float base = 2000.0F;    // height of the low clouds' base above the ellipsoid (m)
@@ -44,9 +52,8 @@ struct Weather {
     float high = 0.0F;       // height of the banks' base above the ellipsoid (m); 0: right above
     float bank_depth = 460.0F;  // how thick they are (m),
     float bank_deep = 0.0F;     // their optical depth, 0: thick cloud
-    float bank_cells = 0.0F;    // as cells and cell, for the banks
-    float bank_cell = 350.0F;
-    bool lenses = false;  // the banks are smooth lenses that stand in the waves behind mountains
+    Upper upper = Upper::Sheets;
+    float bank_cell = 350.0F;  // how far apart small heads are (m)
     int storms = 0;  // in the square that repeats: one is alone, more than three stand in a line
     float storm_top = 10000.0F;  // how far over the base they reach (m)
     int levels = 1;              // at how many heights they lie, 1..4
@@ -242,48 +249,43 @@ inline constexpr Weather kTurrets{.name = "turrets",
                                   .base = 1400.0F,
                                   .cover = 0.0F,
                                   .depth = 300.0F,
-                                  .growth = 0.9F,
-                                  .stretch = 4.0F,
                                   .banks = 0.32F,
                                   .high = 4100.0F,
-                                  .bank_depth = 850.0F,
-                                  .bank_deep = 14.0F,
-                                  .bank_cells = 0.6F,
-                                  .bank_cell = 800.0F,
+                                  .bank_depth = 1100.0F,
+                                  .bank_deep = 36.0F,
+                                  .upper = Upper::Turrets,
                                   .cirrus = 0.3F,
-                                  .soft = 0.4F,
+                                  .soft = 0.2F,
                                   .sight = 60.0F};
 // A mackerel sky: small heads in rows, ripples and threads far above.
 inline constexpr Weather kMackerel{.name = "mackerel",
                                    .base = 1400.0F,
                                    .cover = 0.0F,
                                    .depth = 300.0F,
-                                   .broken = 0.4F,
-                                   .growth = 1.0F,
-                                   .stretch = 2.5F,
-                                   .banks = 0.88F,
+                                   .banks = 0.8F,
                                    .high = 4400.0F,
-                                   .bank_depth = 320.0F,
-                                   .bank_deep = 6.0F,
-                                   .bank_cells = 1.0F,
-                                   .bank_cell = 420.0F,
+                                   .bank_depth = 300.0F,
+                                   .bank_deep = 9.0F,
+                                   .upper = Upper::Heads,
+                                   .bank_cell = 430.0F,
                                    .cirrus = 0.2F,
-                                   .cirrocumulus = 0.0F,
                                    .soft = 0.35F,
                                    .sight = 70.0F};
 // Wind over mountains: smooth lenses one above the other, in the same place all day.
 inline constexpr Weather kWaves{.name = "waves",
                                 .base = 2300.0F,
-                                .cover = 0.05F,
+                                .cover = 0.04F,
                                 .depth = 400.0F,
-                                .growth = 0.8F,
-                                .banks = 0.5F,
+                                .growth = 1.0F,
+                                .heap = 1500.0F,
+                                .heap_tall = 0.6F,
+                                .banks = 0.6F,
                                 .high = 5200.0F,
                                 .bank_depth = 1300.0F,
-                                .bank_deep = 9.0F,
-                                .lenses = true,
+                                .bank_deep = 32.0F,
+                                .upper = Upper::Lenses,
                                 .cirrus = 0.3F,
-                                .soft = 0.6F};
+                                .soft = 0.3F};
 // High fog under a winter high: a low flat lid, clear above.
 inline constexpr Weather kHighFog{.name = "high-fog",
                                   .base = 780.0F,
@@ -327,6 +329,8 @@ struct AirBox {
     [[nodiscard]] float layer_m() const noexcept { return high / static_cast<float>(layers); }
 };
 [[nodiscard]] AirBox air_box(const Weather& weather) noexcept;
+// Height of the upper storey's base over that of the low clouds, without what is left out (m).
+[[nodiscard]] float upper_base(const Weather& weather) noexcept;
 
 // Eddies of one size, and the grid they are laid on: two cells to an eddy.
 struct Eddies {
