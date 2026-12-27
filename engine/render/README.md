@@ -179,16 +179,28 @@ kind of cloud has its own way on top of that, all in `clouds_weather_store.comp`
 
 | Clouds | How |
 | --- | --- |
-| stratus, stratocumulus, banks | the eddies alone; where the air lies still small ones are held down, so banks stay smooth; a deck that cools at its top has stronger eddies at the width of its rolls, and swells |
+| banks, broken cloud | the eddies alone; where the air lies still small ones are held down, so banks stay smooth |
+| closed stratus, stratocumulus | a top and a base: rolls with heads on them, thin seams between them that are bright from below, broad swells; the eddies only roughen it |
 | cumulus, congestus, streets | heaps with heads on one level base, only the wide ones; the eddies tear their sides and make the small pieces |
 | a closed field of congestus | masses some kilometres wide with valleys that end in cloud, turrets on them, a few towers far over all; heads near the tops only |
-| cumulonimbus | a column of heads and an anvil that runs into it; a lone storm stands in every other repeat of the field only |
+| cumulonimbus | a column of heads and an anvil that runs into it, silky and without small eddies; sheets of what is left of dried-out towers round it; a lone storm stands in every other repeat of the field only |
 | altocumulus, altostratus, nimbostratus | a second storey of the same field; the clear air under it is not stored (`air` in `clouds_weather.glsl`) |
 | lenticularis | plates in rows, in the second storey |
 | cirrus, cirrostratus, cirrocumulus | no volume: maps of how deep the ice is (`clouds_veil.comp`: threads that trail from heads), one look for each pixel of the eye in the last step, and a shade on all below (`clouds_veils.glsl`) |
 
 The field is 2048 x 2048 x 128 voxels of 20 x 20 x 25 m, or 1024 x 1024 x 256 of 40 x 40 x 45 m for deep skies,
 and repeats every 41 km. Eddies too small for it are added near the eye from a small tile.
+
+*Thin soft cloud* (`Weather::soft`) is air that lacks less than 0.9 g/kg to be cloud: it takes a little light, the
+less the drier it is. So it lies round banks and storms and in the gaps of a layer without being stored. A ray lays
+it down in pieces whose ends are the same for the rays beside it (`weather_lay_soft`); a second map of clear air says
+where there is none.
+
+*Mist* (`Weather::sight`, how far one sees) is part of the air (`atmosphere.glsl`, `FrameUniforms::mist`), not of the
+clouds: it is as thick everywhere up to the clouds' base and ends at their tops, in all tables, so sky, ground, sun
+and clouds agree. Under closed cloud the light on the air is what gets through, and comes from all sides
+(`FrameUniforms::air_shade`). The automatic exposure goes by how bright white is under what the clouds leave of
+the light (`exposure.comp`): by the picture alone a closed deck comes out grey, as snow does in a camera.
 
 *Far clouds* (beyond 5 km) are marched into one image for both eyes that is as fine as the middle of a headset's
 image and stays where it is while the head turns; one in nine of its pixels is marched in each frame, the others

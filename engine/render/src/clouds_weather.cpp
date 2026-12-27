@@ -180,8 +180,8 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
         } else if (key == "levels") {
             ok = value >= 1.0 && value <= 4.0 && value == std::floor(value);
             w.levels = ok ? static_cast<int>(value) : w.levels;
-        } else if (key == "fumes") {
-            ok = set(w.fumes, 0.0, 10.0);
+        } else if (key == "soft") {
+            ok = set(w.soft, 0.0, 10.0);
         } else if (key == "sight") {
             ok = value == 0.0 || (value >= 1.0 && value <= 300.0);
             w.sight = static_cast<float>(value);

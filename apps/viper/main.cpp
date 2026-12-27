@@ -123,14 +123,17 @@
 //                          3,200 m tall, dearer; weather: whole skies, see --clouds-weather
 //     --clouds-weather W   a whole sky with all its layers (sets --clouds-field weather):
 //                          scattered (default), congestus, congestus-overcast (a closed field
-//                          of them), streets, storm, storm-line (cumulus); overcast (cirrus above it), high-fog, broken, banks, layers, decks
-//                          (two, one over the other); front-far, front-near, rain (a warm front);
+//                          of them), streets, storm, storm-line (cumulus); overcast (cirrus
+//                          above it), high-fog, broken, banks, layers, decks (two, one over the
+//                          other); front-far, front-near, rain (a warm front);
 //                          mackerel, turrets, waves (middle heights). Then numbers to change, with
 //                          commas, as in broken,cover=0.5,seed=3. The most useful: seed=N,
 //                          cover=0..1, base=M and depth=M (of the low clouds), broken=0..1,
 //                          growth=0..1 (heaps, not banks), heap=M (width of cumulus), storms=N,
 //                          banks=0..1 with high=M (a sheet at that height), cirrus=0..1,
-//                          cirrostratus=0..1, cirrocumulus=0..1. All of them: Weather in
+//                          cirrostratus=0..1, cirrocumulus=0..1, sight=KM (how far one sees in
+//                          the mist under the clouds, 0: there is none), soft=0..10 (thin soft
+//                          cloud round the others). All of them: Weather in
 //                          render/clouds_weather.hpp
 //     --clouds-quality Q   reference (the best there is, up to about 4 ms in a headset), high,
 //                          target (default, the one to fly with) or low (for the heaviest city

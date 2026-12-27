@@ -22,7 +22,8 @@ VIPER_TEST("cloud weather: a name, and numbers to change") {
     const auto first = parse_weather("growth=0");
     CHECK(first.has_value() && first->growth == 0.0F && first->name == kScattered.name);
     for (const char* wrong : {"tornado", "broken,banks", "cover=0.5,broken", "cover=1.1",
-                              "cover=", "size=10", "seed=1.5", "seed=-1", "levels=5", "colour=1"}) {
+                              "cover=", "size=10", "seed=1.5", "seed=-1", "levels=5", "colour=1",
+                              "sight=0.5", "soft=-1", "rolls=700", "roll-long=0"}) {
         CHECK(!parse_weather(wrong).has_value());
     }
 }
@@ -174,6 +175,38 @@ VIPER_TEST("cloud weather: less light is left on the air the more cloud there is
     CHECK(light_left(kDecks, 0.5F).under_high < 0.6F);
 }
 
+VIPER_TEST("cloud weather: mist lies under the clouds and gets thinner in them") {
+    for (const Weather* w : kWeathers) {
+        const LightLeft left = light_left(*w, 0.5F);
+        const Air air = air_around(*w, left, w->base - 200.0F);
+        if (w->sight <= 0.0F) {
+            CHECK(air.mist.x == 0.0F);
+            continue;
+        }
+        // Of something dark 2 % of the contrast is left at that distance.
+        CHECK(std::abs(std::exp(-air.mist.x * w->sight) - 0.02F) < 0.0005F);
+        CHECK(1000.0F * air.mist.y < w->base && 1000.0F * air.mist.z > w->base);
+        CHECK(air.shade.x > 0.0F || w->cover == 0.0F);
+        CHECK(air.shade.y < air.shade.z);
+    }
+}
+
+VIPER_TEST("cloud weather: over closed cloud nothing is seen of the air under it") {
+    const LightLeft left = light_left(kOvercast, 0.5F);
+    const float top = kOvercast.base + kOvercast.depth;
+    const Air under = air_around(kOvercast, left, kOvercast.base - 300.0F);
+    const Air over = air_around(kOvercast, left, top + 300.0F);
+    CHECK(under.mist.x > 0.0F && under.shade.x > 0.5F);
+    CHECK(over.mist.x == 0.0F && over.shade.x == 0.0F);
+    // Between two decks the upper one still takes its light away.
+    const LightLeft both = light_left(kDecks, 0.5F);
+    const Air between = air_around(kDecks, both, kDecks.base + kDecks.depth + 800.0F);
+    CHECK(between.shade.x == 0.0F && between.shade.w > 0.4F);
+    // Through gaps it is seen from any height.
+    const LightLeft gaps = light_left(kScattered, 0.5F);
+    CHECK(air_around(kScattered, gaps, 500.0F).mist == air_around(kScattered, gaps, 9000.0F).mist);
+}
+
 VIPER_TEST("cloud weather: veils are there if asked for, one above the other") {
     for (const Weather* w : kWeathers) {
         const auto all = veils(*w);
@@ -187,9 +220,11 @@ VIPER_TEST("cloud weather: veils are there if asked for, one above the other") {
 }
 
 VIPER_TEST("cloud weather: a deck turns over at the width of its cells, and only there more") {
+    Weather cells = kOvercast;
+    cells.cells = 0.9F;
     Weather plain = kOvercast;
     plain.cells = 0.0F;
-    const std::vector<Eddies> turned = eddy_sizes(kOvercast);
+    const std::vector<Eddies> turned = eddy_sizes(cells);
     const std::vector<Eddies> without = eddy_sizes(plain);
     CHECK(turned.size() == without.size());
     float most = 0.0F;

@@ -25,7 +25,7 @@ layout(set = 0, binding = 12, std430) buffer TopBlock {
 
 // How much more water than the air can hold there is `inside` metres within a shape, or below 0 outside: all
 // of it, `most`, from `soft` metres on. Outside it gets drier and drier, or there would be thin soft cloud
-// all over where `most` is little (weather_fumes()).
+// all over where `most` is little (weather_soft()).
 float shaped(float inside, float soft, float most) {
     float x = inside / soft;
     return x > -3.0 ? most * min(x, 1.0) : 0.5 * (x + 3.0) - 3.0 * most;
