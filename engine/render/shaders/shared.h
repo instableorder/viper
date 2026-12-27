@@ -440,6 +440,7 @@ struct WeatherPush {
     float crowded;  // clouds_weather_store.comp: 1: the low clouds are a closed field of congestus.
                     // clouds_weather_open.comp, clouds_weather_sun.comp: 1: they are stored as shapes
     float swell_m;  // clouds_weather_store.comp: how high the swells of a deck are (m)
+    float wisps;  // clouds_weather_store.comp: how much of the moist air round sheets is thin torn cloud, 0..1
     int seed;
     int axis;   // clouds_weather_clear.comp; clouds_weather_eddies.comp: which size this is
     int first;  // the first layer to work on

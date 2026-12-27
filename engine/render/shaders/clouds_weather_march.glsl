@@ -57,7 +57,7 @@ WeatherPoint weather_body(vec3 at, float foot) {
 // How much what is too small for the field changes it at most, and how much a sample `foot` metres wide adds to
 // where there may be cloud.
 float weather_most(WeatherPoint p) {
-    return p.shape ? 2.2 * dot(weather_shape_relief(veiled.air, p.fray), vec2(1.0)) / WEATHER_SHAPE_M : WEATHER_NOISE_MOST * p.fray;
+    return p.shape ? 1.5 * dot(weather_shape_relief(veiled.air, p.fray), vec2(1.0)) / WEATHER_SHAPE_M : WEATHER_NOISE_MOST * p.fray;
 }
 float weather_beyond(WeatherPoint p, float foot) {
     return p.shape ? 0.5 * foot / WEATHER_SHAPE_M : weather_unseen(veiled.air, p.fray, foot);
@@ -76,7 +76,7 @@ float weather_detailed(vec3 at, inout WeatherPoint p, float foot) {
     vec3 small = WEATHER_NOISE_MOST * (2.0 * textureLod(detail_volume, at / tile_m, lod).rgb - 1.0);
     if (p.shape) {
         p.head = small.g;
-        float close = 1.0 - smoothstep(0.6, 1.6, foot);
+        float close = 1.0 - smoothstep(0.35, 0.9, foot);
         if (close > 0.0) {
             vec3 finer = WEATHER_NOISE_MOST * (2.0 * textureLod(detail_volume, at * (3.7 / tile_m) + 0.37, lod + 1.9).rgb - 1.0);
             small += close * 0.34 * finer;
@@ -185,6 +185,8 @@ vec3 weather_shape_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, Cloud
     // A crest that faces the sun is the brightest there is, a wall that the light only grazes far less so.
     float faces = clamp(dot(vec2(here - far_off.excess, around - weather_wide(at + 260.0 * to_sun)), 0.32 * WEATHER_SHAPE_M / vec2(62.0, 260.0)), -1.0, 1.0);
     float turned = faces > 0.0 ? mix(0.55, 1.36, faces * (2.0 - faces)) : mix(0.55, 0.2, -faces);
+    // In a crease light is lost between its sides, crests throw all of it back.
+    turned *= mix(1.10, 0.70, smoothstep(-0.7, 0.8, hollow));
     // Light goes right through what dissolves.
     turned = mix(0.85, turned, smoothstep(0.1, 0.6, p.fray));
     sunlight *= veils_leave(vec3(at.xy, at.z + CLOUDS_BASE_M), to_sun, 2.0);
@@ -327,7 +329,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             }
             WeatherPoint p = weather_body(at, foot);
             float unseen = weather_beyond(p, foot);
-            float room = (-p.excess - unseen - (foot > veiled.air.y ? 0.0 : weather_most(p))) * (p.shape ? 0.3 * WEATHER_SHAPE_M : 1.0 / WEATHER_STEEPEST);
+            float room = (-p.excess - unseen - (foot > veiled.air.y ? 0.0 : weather_most(p))) * (p.shape ? 0.5 * WEATHER_SHAPE_M : 1.0 / WEATHER_STEEPEST);
             if (room > least) {
                 before = t;
                 before_over = p.excess;

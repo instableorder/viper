@@ -329,9 +329,11 @@ Shape turret(vec2 off, float up, float radius, float tall, float young, vec4 r, 
         crest = mix(crest, smoothstep(-0.55, 0.35, from.z / head + 0.35 * heads.z), mine);
     }
     float large = 0.24 * radius * smoothstep(300.0, 700.0, radius) * 1.0 * rags.x;
-    float grown = min(radius / 420.0, 1.0) * mix(0.35, 1.0, crest) * (38.0 * heads.y + 60.0 * heads.z + 40.0 * heads.w + 75.0) + 0.06 * min(radius, 900.0) * eddies.x;
+    // The smaller they are the closer to the cloud: farther out they would be chips that float beside it.
+    vec3 close = smoothstep(vec3(-190.0, -80.0, -38.0), vec3(-40.0, 0.0, 6.0), vec3(d));
+    float grown = min(radius / 420.0, 1.0) * mix(0.35, 1.0, crest) * dot(vec4(38.0 * heads.y, 60.0 * heads.z, 40.0 * heads.w, 75.0), vec4(close, close.x)) + 0.06 * min(radius, 900.0) * eddies.x * close.x;
     float torn = large + 0.26 * min(radius, 900.0) * eddies.x + 0.36 * min(radius, 420.0) * eddies.y + min(radius / 230.0, 1.0) * 95.0 * rags.y;
-    d = mix(core + torn * smoothstep(-0.7 * radius, -0.1 * radius, core), d + grown * smoothstep(-0.5 * radius, -0.05 * radius, d), grows);
+    d = mix(core + torn * smoothstep(-0.7 * radius, -0.1 * radius, core), d + grown, grows);
     return Shape(d, mix(WEATHER_TORN, mix(0.45, 1.0, crest), grows));
 }
 
@@ -373,7 +375,7 @@ Shape crowd(vec3 at, float up, vec2 eddies, vec4 heads, vec2 rags) {
     float high = smoothstep(500.0, 1500.0, up + 180.0 * eddies.x);
     float mass = 0.7 * (mass_top(place) - up);
     // On the floor of a valley there are broad soft swells only.
-    mass += (mix(0.0, 1.0, high) * (70.0 * heads.y + 62.0 * heads.z + 34.0 * heads.w + 70.0) + (1.0 - high) * (110.0 * rags.x + 26.0 * rags.y) + 45.0 * eddies.x) * smoothstep(-260.0, -20.0, mass);
+    mass += (high * dot(vec4(70.0 * heads.y, 62.0 * heads.z, 34.0 * heads.w, 70.0), smoothstep(vec4(-220.0, -85.0, -40.0, -220.0), vec4(-40.0, 0.0, 6.0, -40.0), vec4(mass))) + (1.0 - high) * (110.0 * rags.x + 26.0 * rags.y) + 45.0 * eddies.x) * smoothstep(-260.0, -20.0, mass);
     Shape all = Shape(mass, mix(0.36, 0.85, high));
     for (int size = 0; size < 3; ++size) {
         float apart = size == 0 ? 1900.0 : size == 1 ? 980.0 : 520.0;
@@ -538,6 +540,24 @@ Shape on_base(vec3 at, float up) {
     return cloud;
 }
 
+// Smoke: thin folds that lie in banks some kilometres wide, drawn out along the wind. About -1 .. 1, the more the
+// thicker.
+float smoke(vec3 there) {
+    vec3 way = 0.022 * vec3(smooth_noise(there * vec3(9.0, 13.0, 50.0), ivec3(9, 13, 50), pc.seed + 911), smooth_noise(there * vec3(9.0, 13.0, 50.0), ivec3(9, 13, 50), pc.seed + 912), 0.0) +
+               0.0065 * vec3(smooth_noise(there * vec3(37.0, 47.0, 120.0), ivec3(37, 47, 120), pc.seed + 913), smooth_noise(there * vec3(37.0, 47.0, 120.0), ivec3(37, 47, 120), pc.seed + 914), 0.0) +
+               0.0020 * vec3(smooth_noise(there * 151.0, ivec3(151), pc.seed + 919), smooth_noise(there * 151.0, ivec3(151), pc.seed + 920), 0.3 * smooth_noise(there * 151.0, ivec3(151), pc.seed + 921));
+    vec3 p = there + way;
+    float banks = smooth_noise(p * vec3(8.0, 17.0, 70.0), ivec3(8, 17, 70), pc.seed + 915) + 0.5 * smooth_noise(p * vec3(21.0, 43.0, 140.0), ivec3(21, 43, 140), pc.seed + 916);
+    float folds = 0.0;
+    float strong = 1.0;
+    for (int size = 0; size < 4; ++size) {
+        ivec3 cells = ivec3(23, 61, 110) << size;
+        folds += strong * (0.6 - 2.4 * abs(smooth_noise(p * vec3(cells), cells, pc.seed + 922 + size)));
+        strong *= 0.62;
+    }
+    return 0.75 * banks + 0.42 * folds;
+}
+
 // Storms, and thin sheets of what older towers have left behind, which are never quite cloud (weather_soft).
 Shape with_storms(Shape cloud, vec3 at, float up) {
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
@@ -655,6 +675,18 @@ void main() {
         storm_fray = 0.07 * in_deck.y;
         most_fray = 0.0;
     }
+    bool smoky = false;
+    if (pc.wisps > 0.0 && excess > -1.1 && excess < 0.0) {
+        // Round sheets the air is all but wet enough, and thin cloud hangs there, torn to wisps.
+        float near = clamp(1.0 + excess / 1.1, 0.0, 1.0);
+        float thin = 0.10 * (smoke(at / VIPER_WEATHER_TILE_M) - mix(1.3, 0.50, near) / max(pc.wisps, 0.1));
+        if (thin > excess) {
+            excess = min(thin, 0.045);
+            storm_fray = 0.003;  // more would tear it to dust
+            most_fray = 0.0;
+            smoky = true;
+        }
+    }
     // All sizes so far were made this strong on average; the next one is weaker.
     float fray = pc.fray * air[c.z].x * texelFetch(slope, c, 0).r / max(mean[c.z], 1.0e-6);
     fray *= mix(air[c.z].w, 1.0, growing(at, pc.growth, pc.seed));
@@ -667,7 +699,7 @@ void main() {
         fray *= smoothstep(-0.6 * pc.most_high, 0.0, excess);
     }
     float stored = weather_stored(excess);
-    if (pc.upper_kind == UPPER_LENSES && excess > 0.0) {
+    if ((pc.upper_kind == UPPER_LENSES || smoky) && excess > -0.05) {
         // Their rims are so thin that the steps in which the field holds water would show as contour lines.
         stored += (float(cell_hash(voxel, 509) & 255u) / 255.0 - 0.5) / 255.0;
     }

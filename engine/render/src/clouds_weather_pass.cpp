@@ -352,6 +352,7 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                 const float edge = 4.91F * (std::pow(1.0F - share, 0.14F) - std::pow(share, 0.14F));
                 push.heaps = {weather.heap, weather.heap_tall, edge, weather.rows};
                 push.crowded = weather.crowded ? 1.0F : 0.0F;
+                push.wisps = weather.wisps;
                 push.deck = {weather.cell, weather.roll_long, weather.rolls, 0.0F};
                 push.upper = {clouds::upper_base(weather), weather.bank_depth, weather.banks,
                               weather.bank_cell};
