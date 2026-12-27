@@ -208,9 +208,9 @@ void main() {
     }
     float turned = pc.swell_m >= 0.0 && up <= pc.air.z ? from_up : up;  // the eddies themselves are lifted only in a deck
     float excess = excess_at(at.xy, turned, from_up) - dry;
-    // Shreds that have come off dry out, those that hang on to a cloud do not: what counts is how much
-    // water there is around.
-    if (excess > -0.4) {
+    // Shreds that have come off heaps dry out, those that hang on do not: what counts is how much water
+    // there is around. Banks keep theirs, or they would look poured.
+    if (pc.heaps.x > 0.0 && excess > -0.4) {
         float around = 0.0;
         for (int i = 0; i < 8; ++i) {
             vec3 way = vec3(i & 1, i >> 1 & 1, i >> 2) * 2.0 - 1.0;

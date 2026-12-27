@@ -236,9 +236,7 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
     push.seed = static_cast<int>(weather.seed) * 1000;
     push.lid_m = weather.depth + 200.0F;
     // Swells of a deck, or below 0 how much higher (powers of two) some heaps are than others.
-    push.swell_m = weather.cells > 0.0F || weather.growth <= 0.0F || weather.cover >= 1.0F
-                       ? 0.45F * weather.cells * weather.depth
-                       : -1.0F;
+    push.swell_m = weather.heap > 0.0F ? -1.0F : 0.45F * weather.cells * weather.depth;
     const std::vector<clouds::Eddies> sizes = clouds::eddy_sizes(weather);
     Image before;
     for (std::size_t i = 0; ok && i < sizes.size(); ++i) {
