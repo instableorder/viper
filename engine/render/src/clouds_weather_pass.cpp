@@ -415,20 +415,21 @@ bool CloudsWeather::grow(WeatherKit& kit, const clouds::Weather& weather, Image&
     }
     gpu::WeatherPush push{};
     const float g_ = weather.growth;
-    push.stir = dial("stir", 0.03F + 0.3F * g_ * g_);
+    push.stir = dial("stir", 0.25F);
+    push.growth = g_;
     push.bulge = dial("bulge", 0.3F);
     push.gusts = dial("gusts", 0.4F);
-    push.mixing = dial("mix", 0.05F);
+    push.mixing = dial("mix", 0.07F);
     push.held = dial("held", 0.5F);
     push.shear = weather.wind * 1e-3F;
     push.bank_m = bank_base(weather);
-    push.heat = dial("heat", 0.05F * g_);
-    push.vapour = dial("vapour", 0.04F * g_);
+    push.heat = dial("heat", 0.03F * g_);
+    push.vapour = dial("vapour", 0.02F * g_);
     push.seed = static_cast<int>(weather.seed);
 
     // Most of the time in coarse cells: large shapes take long to form but not many cells. Then the
     // heads get theirs in finer ones.
-    const auto kCoarseS = static_cast<double>(dial("coarse", 300.0F + 1200.0F * g_));
+    const auto kCoarseS = static_cast<double>(dial("coarse", 420.0F + 600.0F * g_));
     const auto kFineS = static_cast<double>(dial("fine", 240.0F));
     auto coarse =
         std::make_unique<Air>(g, kit, VIPER_WEATHER_CELLS / 2, VIPER_WEATHER_LAYERS / 2, weather);
@@ -474,7 +475,8 @@ bool CloudsWeather::grow(WeatherKit& kit, const clouds::Weather& weather, Image&
     return kit.ok();
 }
 
-bool CloudsWeather::measure(WeatherKit& kit, const Image& water, Image& distances) {
+bool CloudsWeather::measure(WeatherKit& kit, const clouds::Weather& weather, const Image& water,
+                            Image& distances) {
     Gpu& g = ctx_.gpu();
     std::array<Image, 2> nearest;
     for (Image& n : nearest) {
@@ -504,8 +506,8 @@ bool CloudsWeather::measure(WeatherKit& kit, const Image& water, Image& distance
                                                    VIPER_WEATHER_LAYERS / 8};
             kit.run(cmd, "clouds_weather_surface.comp+SEED", sets[0], push, all);
             std::size_t to = 1;
-            // As far as distances are stored: 8 cells.
-            for (push.jump = 4; push.jump > 0; push.jump /= 2) {
+            // As far as distances are stored, and combed: 15 cells.
+            for (push.jump = 8; push.jump > 0; push.jump /= 2) {
                 kit.run(cmd, "clouds_weather_surface.comp", sets[to], push, all);
                 to = 1 - to;
             }
@@ -514,6 +516,35 @@ bool CloudsWeather::measure(WeatherKit& kit, const Image& water, Image& distance
     for (Image& n : nearest) {
         g.destroy(n);
     }
+    return kit.ok() && comb(kit, weather, distances);
+}
+
+bool CloudsWeather::comb(WeatherKit& kit, const clouds::Weather& weather, Image& distances) {
+    Gpu& g = ctx_.gpu();
+    Image between =
+        kit.image(volume(VK_FORMAT_R16G16_SFLOAT, VIPER_WEATHER_CELLS, VIPER_WEATHER_LAYERS),
+                  "weather combed");
+    if (kit.ok()) {
+        const std::array<VkDescriptorSet, 2> sets{
+            kit.set({{0, distances.view}, {7, between.view}}),
+            kit.set({{0, between.view}, {7, distances.view}})};
+        gpu::WeatherPush push{};
+        push.cell_m = VIPER_WEATHER_TILE_M / static_cast<float>(VIPER_WEATHER_CELLS);
+        push.growth = weather.growth;
+        push.seed = static_cast<int>(weather.seed);
+        push.comb_m = dial("comb", 260.0F);
+        g.submit_now([&](VkCommandBuffer cmd) {
+            transition(cmd, between, kGeneral, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                       VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            for (push.axis = 0; push.axis < 2; ++push.axis) {
+                kit.run(
+                    cmd, "clouds_weather_comb.comp", sets[static_cast<std::size_t>(push.axis)],
+                    push,
+                    {VIPER_WEATHER_CELLS / 8, VIPER_WEATHER_CELLS / 8, VIPER_WEATHER_LAYERS / 8});
+            }
+        });
+    }
+    g.destroy(between);
     return kit.ok();
 }
 
@@ -559,6 +590,8 @@ bool CloudsWeather::store(WeatherKit& kit, const clouds::Weather& weather, const
         push.knobs = dial("knobs", 1.0F);
         push.bank_m = weather.banks > 0.0F ? bank_base(weather) : 0.0F;
         push.around_m = dial("around", 350.0F);
+        push.growth = weather.growth;
+        push.seed = static_cast<int>(weather.seed);
         push.least_lumps = dial("least", 0.12F);
         g.submit_now([&](VkCommandBuffer cmd) {
             for (Image* i : {&field, &noise, &clear, &open, &sun, &ways[0], &ways[1]}) {
@@ -623,7 +656,7 @@ CloudsWeather::CloudsWeather(RenderContext& ctx, const clouds::Weather& weather,
         WeatherKit kit(g, across_, 64);
         made = grow(kit, weather, water);
         grown = seconds();
-        made = made && measure(kit, water, distances);
+        made = made && measure(kit, weather, water, distances);
         g.destroy(water);
         made = made && store(kit, weather, distances);
     }

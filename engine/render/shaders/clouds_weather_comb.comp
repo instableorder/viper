@@ -1,0 +1,42 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Combs the simulated clouds where the air lies still: their surface becomes the mean of what is some
+// way up and down the wind (pc.axis 0) and then a little across it (1). Single small balls are gone
+// after that, gaps between them closed, and what is left are long smooth banks. Never up or down:
+// their bases stay level. Where heads grow nothing changes.
+#include "clouds_weather.glsl"
+#include "clouds_weather_noise.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+layout(push_constant) uniform PushBlock {
+    WeatherPush pc;
+};
+layout(set = 0, binding = 0) uniform sampler3D from;  // clouds_weather_surface.comp
+layout(set = 0, binding = 7, rg16f) uniform writeonly image3D to;
+
+void main() {
+    ivec3 c = ivec3(gl_GlobalInvocationID);
+    ivec3 last = textureSize(from, 0) - 1;
+    vec3 at = vec3((vec2(c.xy) + 0.5) * pc.cell_m, 0.0);
+    float still = 1.0 - growing(at, pc.growth, pc.seed);
+    vec2 here = texelFetch(from, c, 0).xy;
+    // Standard deviation in cells.
+    float wide = still * (pc.axis == 0 ? pc.comb_m : 0.3 * pc.comb_m) / pc.cell_m;
+    if (wide < 0.4) {
+        imageStore(to, c, vec4(here, 0.0, 0.0));
+        return;
+    }
+    int reach = int(ceil(2.2 * wide));
+    vec2 sum = vec2(0.0);
+    float all = 0.0;
+    for (int k = -reach; k <= reach; ++k) {
+        ivec3 o = c;
+        o[pc.axis] = (o[pc.axis] + k) & last[pc.axis];
+        vec2 there = texelFetch(from, o, 0).xy;
+        float w = exp(-0.5 * float(k * k) / (wide * wide));
+        // What is far inside or outside counts no more than what is well inside or outside.
+        sum += w * vec2(clamp(there.x, -260.0, 260.0), there.y);
+        all += w;
+    }
+    imageStore(to, c, vec4(sum / all, 0.0, 0.0));
+}

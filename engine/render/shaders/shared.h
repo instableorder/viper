@@ -401,6 +401,10 @@ struct WeatherPush {
     float bulge;   // how far the sides of the painted clouds bulge out and in, in the map's measure
     float around_m;     // clouds_weather_field.comp: how far off it looks for how the surface bends
     float least_lumps;  // and what is left of the lumps on broad faces
+    float growth;       // share of the sky where heads grow (clouds_weather_noise.glsl)
+    float comb_m;       // clouds_weather_comb.comp: how far along the wind, standard deviation
+    int pad0;
+    int pad1;
     int pad2;
 };
 

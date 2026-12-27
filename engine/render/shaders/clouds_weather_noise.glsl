@@ -49,4 +49,15 @@ float caps(vec3 p, ivec3 cells, int seed) {
     return 1.0 - nearest;
 }
 
+// Where heads grow, 1, and where the air lies still, 0: regions of some kilometres, longer along the
+// wind. `growth`: the share of the sky they take.
+float growing(vec3 at, float growth, int seed) {
+    const ivec3 cells = ivec3(4, 9, 1);
+    vec2 place = at.xy / VIPER_WEATHER_TILE_M;
+    float n = smooth_noise(vec3(place * vec2(cells.xy), 0.4), ivec3(cells.xy, 64), seed + 300) +
+              0.5 * smooth_noise(vec3(place * vec2(2 * cells.xy), 0.7), ivec3(2 * cells.xy, 64), seed + 301);
+    float edge = mix(0.75, -0.75, growth);
+    return smoothstep(edge - 0.18, edge + 0.18, n);
+}
+
 #endif

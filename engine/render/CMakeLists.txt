@@ -82,6 +82,7 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   clouds_weather_carry.comp
   clouds_weather_carry.comp+BACK
   clouds_weather_clear.comp
+  clouds_weather_comb.comp
   clouds_weather_field.comp
   clouds_weather_finer.comp
   clouds_weather_noise.comp
