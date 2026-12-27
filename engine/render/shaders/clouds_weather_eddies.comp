@@ -121,7 +121,7 @@ void main() {
         all += layer * air[c.z + k].x / max(mean[c.z + k], 1.0e-6);
     }
     // More of them reach any place if they stand up.
-    float laid = mix(all.x, all.y * sqrt(pc.flat_m / pc.tall_m), grows);
+    float laid = mix(all.x, all.y * sqrt(pc.flat_m / pc.tall_m), grows) * mix(pc.still, 1.0, grows);
     imageStore(water, c, vec4(max(water_at(at) + laid, 0.05)));
 #endif
 }

@@ -39,9 +39,10 @@ struct Weather {
 inline constexpr Weather kScattered{.name = "scattered"};
 // A deck of wide masses of every size with deep gaps between them.
 inline constexpr Weather kBroken{.name = "broken",
-                                 .cover = 0.72F,
-                                 .depth = 1100.0F,
-                                 .broken = 0.2F,
+                                 .cover = 0.8F,
+                                 .depth = 1800.0F,
+                                 .broken = 0.1F,
+                                 .growth = 0.8F,
                                  .stretch = 2.0F,
                                  .banks = 0.15F};
 // Closed fields of low heads that end at open sky, and long flat banks above them.
@@ -49,9 +50,9 @@ inline constexpr Weather kBanks{.name = "banks",
                                 .cover = 0.5F,
                                 .depth = 500.0F,
                                 .broken = 0.15F,
-                                .growth = 0.15F,
-                                .stretch = 3.0F,
-                                .banks = 0.35F,
+                                .growth = 0.35F,
+                                .stretch = 4.0F,
+                                .banks = 0.45F,
                                 .levels = 2};
 // Flat ragged sheets at several heights, one above the other.
 inline constexpr Weather kLayers{.name = "layers",
@@ -80,6 +81,7 @@ struct Eddies {
     float flat;      // how high they are where the air lies still (m),
     float tall;      // and where clouds grow
     float strength;  // over that of eddies as wide as the largest masses
+    float still;     // and how much of that is left where the air lies still
     int along;       // cells of the grid along the wind,
     int across;      // across it,
     int layers;      // and in height

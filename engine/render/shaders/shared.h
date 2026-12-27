@@ -394,6 +394,7 @@ struct WeatherPush {
     float flat_middle;  // eddy() in clouds_weather_eddies.comp, for each
     float tall_middle;
     float growth;    // share of the sky where clouds grow (clouds_weather_noise.glsl)
+    float still;     // how strong these eddies are where the air lies still, over where they grow
     float fray;      // how strong the next smaller eddies are, over these
     float dry;       // how much water the air could take up beyond what it holds at rest (g/kg)
     float dry_high;  // the same above lid_m, where the banks lie

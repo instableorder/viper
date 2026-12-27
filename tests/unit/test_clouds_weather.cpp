@@ -55,12 +55,15 @@ VIPER_TEST(
     }
 }
 
-VIPER_TEST("cloud weather: small eddies are weaker in calm weather than in broken weather") {
+VIPER_TEST("cloud weather: small eddies are weaker in calm weather and where the air lies still") {
     Weather calm = kScattered;
     Weather torn = kScattered;
     calm.broken = 0.0F;
     torn.broken = 1.0F;
     CHECK(eddy_sizes(calm).back().strength < 0.5F * eddy_sizes(torn).back().strength);
+    CHECK(eddy_sizes(calm).back().still < 0.5F * eddy_sizes(torn).back().still);
+    // Large ones make the banks themselves.
+    CHECK(eddy_sizes(calm).front().still == 1.0F);
 }
 
 VIPER_TEST("cloud weather: low air at rest is all but cloud at the base and nowhere more") {

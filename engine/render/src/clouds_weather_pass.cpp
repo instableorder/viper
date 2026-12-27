@@ -237,6 +237,7 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
         push.drawn = e.drawn;
         push.flat_m = e.flat;
         push.tall_m = e.tall;
+        push.still = e.still;
         push.flat_middle = clouds::eddy_middle(e.layer_m(), e.flat);
         push.tall_middle = clouds::eddy_middle(e.layer_m(), e.tall);
         push.axis = static_cast<int>(i);

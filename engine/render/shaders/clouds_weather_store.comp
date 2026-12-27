@@ -3,6 +3,7 @@
 // The field the clouds are drawn from: how much more water there is than the air can hold, and how
 // strong the eddies are there that are too small for the field (clouds_weather.glsl reads both).
 #include "clouds_weather.glsl"
+#include "clouds_weather_noise.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 layout(push_constant) uniform PushBlock {
@@ -25,7 +26,8 @@ layout(set = 0, binding = 12, std430) buffer TopBlock {
 void main() {
     ivec3 voxel = ivec3(gl_GlobalInvocationID);
     ivec3 c = voxel + ivec3(0, 0, VIPER_WEATHER_MARGIN);
-    float up = weather_at((vec3(voxel) + 0.5) / vec3(imageSize(field))).z;
+    vec3 at = weather_at((vec3(voxel) + 0.5) / vec3(imageSize(field)));
+    float up = at.z;
     float dry = mix(pc.dry, pc.dry_high, smoothstep(0.0, 200.0, up - pc.lid_m));
     // None reaches the top: beyond it the last layer would go on for ever.
     const float top = VIPER_WEATHER_FIELD_HIGH_M - VIPER_WEATHER_FIELD_FLOOR_M;
@@ -33,6 +35,7 @@ void main() {
     float excess = texelFetch(water, c, 0).r - air[c.z].z - dry;
     // All sizes so far were made this strong on average; the next one is weaker.
     float fray = pc.fray * air[c.z].x * texelFetch(slope, c, 0).r / max(mean[c.z], 1.0e-6);
+    fray *= mix(pc.still, 1.0, growing(at, pc.growth, pc.seed));
     imageStore(field, voxel, vec4(weather_stored(excess), sqrt(clamp(fray, 0.0, 1.0)), 0.0, 0.0));
     if (excess + 5.0 * fray > 0.0) {
         imageStore(occupied, voxel * imageSize(occupied) / imageSize(field), vec4(1.0));

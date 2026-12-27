@@ -142,6 +142,10 @@ std::vector<Eddies> eddy_sizes(const Weather& weather) {
         // The strongest make the largest masses; still larger ones get weaker again.
         const float over = wide / weather.size;
         e.strength = over < 1.0F ? std::pow(over, eddy_power(weather)) : 1.0F / over;
+        // Still air lies in layers, which hold small eddies down: flat cloud stays smooth, and only
+        // where clouds grow are their rims torn.
+        e.still = std::lerp(std::lerp(0.3F, 0.9F, weather.broken), 1.0F,
+                            smoothstep(300.0F, 2500.0F, wide));
         sizes.push_back(e);
     }
     Eddies& last = sizes.back();
