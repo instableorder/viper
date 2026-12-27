@@ -45,7 +45,7 @@ VIPER_TEST(
             if (i + 1 < sizes.size()) {
                 const Eddies& next = sizes[i + 1];
                 CHECK(next.wide == 0.5F * e.wide);
-                CHECK(w.cells > 0.0F || next.wide > w.size || next.strength[0] < e.strength[0]);
+                CHECK(w.cells > 0.0F || e.wide > w.size || next.strength[0] < e.strength[0]);
                 CHECK(next.wide / next.flat <= e.wide / e.flat);
             }
         }
@@ -71,6 +71,9 @@ VIPER_TEST("cloud weather: small eddies are weaker in calm weather and where the
 VIPER_TEST("cloud weather: low air at rest is all but cloud at the base and nowhere more") {
     for (const Weather* named : kWeathers) {
         const Weather& w = *named;
+        if (w.heap > 0.0F || w.crowded) {
+            continue;  // these are shapes
+        }
         const StillAir base = still_air(w, 0.0F);
         CHECK(std::abs(base.water - base.holds) < 1e-3F);
         for (float up = -VIPER_WEATHER_AIR_LOW_M; up <= w.depth; up += 50.0F) {
@@ -81,16 +84,28 @@ VIPER_TEST("cloud weather: low air at rest is all but cloud at the base and nowh
 }
 
 VIPER_TEST("cloud weather: eddies are strongest where water changes most with height") {
-    const std::vector<Eddies> sizes = eddy_sizes(kScattered);
-    const std::vector<float4> air = eddy_air(kScattered, sizes[3]);
+    const std::vector<Eddies> sizes = eddy_sizes(kBroken);
+    const std::vector<float4> air = eddy_air(kBroken, sizes[3]);
     CHECK(air.size() == static_cast<std::size_t>(sizes[3].layers));
     const auto at = [&](float up) {
         const float layer = (up - sizes[3].low) / sizes[3].layer_m();
         return air[static_cast<std::size_t>(layer)].x;
     };
-    CHECK(at(kScattered.depth) > at(0.5F * kScattered.depth));
-    CHECK(at(0.5F * kScattered.depth) > at(-VIPER_WEATHER_AIR_LOW_M + 50.0F));
+    CHECK(at(kBroken.depth) > at(0.5F * kBroken.depth));
+    CHECK(at(0.5F * kBroken.depth) > at(-VIPER_WEATHER_AIR_LOW_M + 50.0F));
     CHECK(std::all_of(air.begin(), air.end(), [](const float4& a) { return a.x >= 0.0F; }));
+}
+
+VIPER_TEST(
+    "cloud weather: eddies shape cumulus at every height alike and make no cloud themselves") {
+    for (const Weather* w : {&kScattered, &kCongestus, &kStreets, &kStorm, &kCongestusOvercast}) {
+        const std::vector<Eddies> sizes = eddy_sizes(*w);
+        const std::vector<float4> air = eddy_air(*w, sizes[4]);
+        CHECK(air.front().x > 0.0F);
+        CHECK(std::all_of(air.begin(), air.end(), [&](const float4& a) {
+            return std::abs(a.x - air.front().x) < 0.01F * air.front().x && a.y < a.z - 1.0F;
+        }));
+    }
 }
 
 VIPER_TEST("cloud weather: an eddy takes from its rim what it gives its middle") {
@@ -198,7 +213,9 @@ VIPER_TEST("cloud weather: mist lies under the clouds and gets thinner in them")
         }
         // Of something dark 2 % of the contrast is left at that distance.
         CHECK(std::abs(std::exp(-air.mist.x * w->sight) - 0.02F) < 0.0005F);
-        CHECK(1000.0F * air.mist.y < w->base && 1000.0F * air.mist.z > w->base);
+        // In a closed field of congestus it fills the valleys.
+        CHECK((1000.0F * air.mist.y > w->base) == w->crowded);
+        CHECK(1000.0F * air.mist.z > w->base);
         CHECK(air.shade.x > 0.0F || w->cover == 0.0F);
         CHECK(air.shade.y < air.shade.z);
     }

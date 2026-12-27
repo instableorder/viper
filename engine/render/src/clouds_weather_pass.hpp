@@ -56,16 +56,19 @@ public:
     }
     // `air` in clouds_weather.glsl.
     [[nodiscard]] const std::array<float, 4>& air() const noexcept { return air_; }
+    // Whether the low clouds are stored as shapes (clouds_weather.glsl).
+    [[nodiscard]] bool shapes() const noexcept { return shapes_; }
 
 private:
     [[nodiscard]] bool stir(WeatherKit& kit, const clouds::Weather& weather);
-    [[nodiscard]] bool look_around(WeatherKit& kit, const Image& occupied, bool heads);
+    [[nodiscard]] bool look_around(WeatherKit& kit, const Image& occupied);
     [[nodiscard]] bool veil(WeatherKit& kit, const clouds::Weather& weather);
 
     RenderContext& ctx_;
     bool ok_ = false;
     float height_ = 0.0F;
     std::array<float, 4> air_{};
+    bool shapes_ = false;
     std::array<std::array<float, 4>, VIPER_VEILS> veil_numbers_{};
     VkSampler across_ = VK_NULL_HANDLE;
     std::unique_ptr<WeatherKit> light_;

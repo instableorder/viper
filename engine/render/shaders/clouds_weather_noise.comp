@@ -1,8 +1,10 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// The weather's smallest eddies (clouds_weather_eddies.comp), 20, 10 and 5 m wide, all as strong as
-// the next: a tile that repeats, drawn near the eye only. The widest alone spread by 1 on average.
-// Heaps of cumulus have round heads there instead, 60, 30 and 15 m wide, with creases between them.
+// What is too small for the weather's field, in a tile that repeats, drawn near the eye only. Each spreads by about
+// 1. r: the smallest eddies (clouds_weather_eddies.comp), 20, 10 and 5 m wide, all as strong as the next.
+// Only with SHAPES:
+// g: the heads on cumulus that grows, 64, 32 and 16 m wide, round outside with creases between them.
+// b: the fibres of cumulus that dissolves: thin folded sheets.
 #include "clouds_weather.glsl"
 #include "clouds_weather_noise.glsl"
 
@@ -10,23 +12,37 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 layout(push_constant) uniform PushBlock {
     WeatherPush pc;
 };
+#ifdef SHAPES
+layout(set = 0, binding = 6, rgba8) uniform writeonly image3D tile;
+#else
 layout(set = 0, binding = 6, r8) uniform writeonly image3D tile;
+#endif
+
+vec3 folded(vec3 at, int cells, int seed) {
+    vec3 p = at * float(cells);
+    return vec3(smooth_noise(p, ivec3(cells), seed), smooth_noise(p, ivec3(cells), seed + 1), smooth_noise(p, ivec3(cells), seed + 2));
+}
 
 void main() {
     ivec3 texel = ivec3(gl_GlobalInvocationID);
-    float sum = 0.0;
-    if (pc.crowded > 0.0) {
-        for (int size = 0; size < 3; ++size) {
-            int cells = 5 << size;
-            vec3 at = (vec3(texel) + 0.5) * (float(cells) / float(VIPER_WEATHER_NOISE_SIZE));
-            sum += (4.2 * abs(smooth_noise(at, ivec3(cells), 720 + size)) - 1.0) * exp2(-0.75 * float(size));
-        }
-        imageStore(tile, texel, vec4(0.5 + sum / (2.0 * WEATHER_NOISE_MOST)));
-        return;
+    vec3 tile_at = (vec3(texel) + 0.5) / float(VIPER_WEATHER_NOISE_SIZE);
+    float heads = 0.0;
+    float fibres = 0.0;
+#ifdef SHAPES
+    vec3 bent = tile_at + 0.16 * folded(tile_at, 4, 740) + 0.06 * folded(tile_at, 9, 743);
+    for (int size = 0; size < 3; ++size) {
+        int cells = 5 << size;
+        vec3 rounded = (tile_at + 0.35 * (bent - tile_at)) * float(cells);
+        heads += ((size < 2 ? 0.45 * domes(rounded, ivec3(cells), 720 + size) : 0.0) + (size < 2 ? 0.7 : 1.0) * (4.2 * abs(smooth_noise(rounded, ivec3(cells), 725 + size)) - 1.0)) * (size == 0 ? 1.0 : size == 1 ? 0.55 : 0.2);
+        // The widest only bend it: between folds that wide there would be pits.
+        float n = smooth_noise(bent * float(cells), ivec3(cells), 750 + size);
+        fibres += size == 0 ? 1.5 * n : (0.75 - 3.4 * abs(n)) * (size == 1 ? 0.8 : 0.55);
     }
+#endif
+    float sum = 0.0;
     for (int size = 0; size < 3; ++size) {
         int cells = 32 << size;
-        vec3 at = (vec3(texel) + 0.5) * (float(cells) / float(VIPER_WEATHER_NOISE_SIZE));
+        vec3 at = tile_at * float(cells);
         ivec3 c = ivec3(floor(at));
         float laid = 0.0;
         for (int i = 0; i < 125; ++i) {
@@ -39,5 +55,5 @@ void main() {
         }
         sum += laid / 2.32 * exp2(-0.5 * float(size));
     }
-    imageStore(tile, texel, vec4(0.5 + sum / (2.0 * WEATHER_NOISE_MOST)));
+    imageStore(tile, texel, vec4(0.5 + vec3(sum, heads, fibres) / (2.0 * WEATHER_NOISE_MOST), 1.0));
 }

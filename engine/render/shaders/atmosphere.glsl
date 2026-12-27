@@ -155,7 +155,7 @@ vec3 multiscatter(float r, float mu_s) {
 vec3 air_lit(Medium m, float r, float mu_s, vec3 phases) {
     vec3 sun_t = sun_transmittance(r, mu_s);
     vec3 ms = multiscatter(r, mu_s);
-    vec3 straight = m.rayleigh * phases.x + vec3(m.mie * phases.y + m.mist * phases.z);
+    vec3 straight = m.rayleigh * phases.x + vec3(m.mie * phases.y + 0.35 * m.mist * phases.z);
     // Under wide cloud the air is not in the sun: without this it would be a blue glow there.
     float height = (r - bottom_radius()) * 1e3;
     float low = frame.air_shade.x * (1.0 - smoothstep(frame.air_shade.y, frame.air_shade.z, height));

@@ -84,4 +84,31 @@ float weather_water(float excess, float unseen) {
     return over * over / (4.0 * max(unseen, 1.0e-6));
 }
 
+// Cumulus are stored as shapes, not as water: how far a place lies inside (m) over this, and how crisp the cloud
+// is there: 0 smooth ice, WEATHER_TORN remains that dissolve, a half calm walls, 1 heads that still grow.
+const float WEATHER_SHAPE_M = 120.0;
+const float WEATHER_TORN = 0.09;
+
+// How far the smallest heads (x) and wisps (y) move the rim of a shape, m; about twice that at most.
+vec2 weather_shape_relief(vec4 air, float crisp) {
+    return air.y * vec2(mix(0.45, 0.95, smoothstep(0.45, 0.9, crisp)) * smoothstep(0.0, 0.35, crisp), min(2.4, 48.0 / air.y) * smoothstep(0.03, 0.08, crisp) * (1.0 - smoothstep(0.10, 0.42, crisp)));
+}
+
+// The droplets (g/kg) `inside` metres within a shape, on average over `foot` metres. Growing cloud is full of
+// them right behind its rim, one that dissolves is thin all through, and one sees far into its rim.
+float weather_shape_water(float inside, float crisp, float up, float foot) {
+    float firm = smoothstep(0.0, 0.85, crisp);
+    float x = clamp((inside + 0.5 * foot) / (mix(120.0, 30.0, firm) + foot), 0.0, 1.0);
+    return mix(0.12, 0.55, smoothstep(0.0, 0.6, crisp)) * mix(0.65, 1.0, smoothstep(0.0, 500.0, up)) * mix(x * x, x, firm);
+}
+
+// The droplets (g/kg) in a place that the field holds `f` for, on average over `foot` metres.
+float weather_stored_water(vec4 air, float shapes, vec3 at, vec2 f, float foot) {
+    float excess = weather_excess(f.x) - weather_no_storm(air, at);
+    if (shapes > 0.0 && at.z <= air.z) {
+        return weather_shape_water(excess * WEATHER_SHAPE_M, f.y, at.z, foot);
+    }
+    return weather_water(excess, weather_unseen(air, weather_fray(f.y), foot));
+}
+
 #endif

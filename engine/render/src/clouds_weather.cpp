@@ -202,6 +202,12 @@ StillAir still_air(const Weather& weather, float up) noexcept {
     // no more than it has. Above it gets drier, and much drier over the lid.
     const float over_lid = smoothstep(weather.depth - kLidM, weather.depth + kLidM, up);
     StillAir air;
+    if (weather.heap > 0.0F || weather.crowded) {
+        // Heaps bring their own water. The eddies only make their surface, at every height alike.
+        air.water = 20.0F - 2.0e-3F * up;
+        air.holds = air.water + 9.0F;
+        return air;
+    }
     air.water = 8.0F - 3.3e-3F * std::clamp(up, 0.0F, weather.depth) - 3.0F * over_lid -
                 0.8e-3F * std::max(up - weather.depth, 0.0F);
     air.holds =
@@ -262,7 +268,8 @@ std::vector<Eddies> eddy_sizes(const Weather& weather) {
         e.along = std::max(static_cast<int>(std::lround(static_cast<float>(e.across) / drawn)), 2);
         e.drawn = static_cast<float>(e.across) / static_cast<float>(e.along);
         e.flat = eddy_height(wide, kRoundStill);
-        e.tall = eddy_height(wide, kRoundGrowing);
+        e.tall =
+            eddy_height(wide, weather.heap > 0.0F || weather.crowded ? 1300.0F : kRoundGrowing);
         e.low = -VIPER_WEATHER_AIR_LOW_M;
         e.high = box.high - VIPER_WEATHER_FIELD_FLOOR_M + VIPER_WEATHER_AIR_OVER_M;
         e.layers = static_cast<int>(std::lround((e.high - e.low) / (0.5F * e.flat)));
@@ -353,8 +360,10 @@ Air air_around(const Weather& weather, const LightLeft& left, float eye) noexcep
         high *= under;
         mist *= under;
     }
-    return {{mist, 0.8e-3F * weather.base, 1.0e-3F * ends, 1.0F},
-            {low, weather.base, low_top, high}};
+    // In a field of congestus it fills the valleys.
+    const float full = weather.crowded ? weather.base + 0.30F * weather.depth : 0.8F * weather.base;
+    const float gone = weather.crowded ? weather.base + 0.90F * weather.depth : ends;
+    return {{mist, 1.0e-3F * full, 1.0e-3F * gone, 1.0F}, {low, weather.base, low_top, high}};
 }
 
 std::array<Veil, 3> veils(const Weather& weather) noexcept {

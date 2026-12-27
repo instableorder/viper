@@ -204,8 +204,12 @@ CloudsPass::Volumes CloudsPass::volumes() noexcept {
                 &sun_depth_,  &lab_->clear, "+CLOUD_LAB"};
     }
     if (weather_) {
-        return {&weather_->field, &weather_->noise, &weather_->open,
-                &weather_->sun,   &weather_->clear, "+CLOUD_WEATHER"};
+        return {&weather_->field,
+                &weather_->noise,
+                &weather_->open,
+                &weather_->sun,
+                &weather_->clear,
+                weather_->shapes() ? "+CLOUD_WEATHER+CLOUD_SHAPES" : "+CLOUD_WEATHER"};
     }
     return {&shape_, &detail_, &openness_, &sun_depth_, &lanes_, ""};
 }

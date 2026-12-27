@@ -415,10 +415,13 @@ struct WeatherPush {
     vec4 before;  // of the grid of the next larger ones: x where it begins, y how high it is (m),
                   // 0 if there are none. In clouds_weather_store.comp z: where the upper storey ends
     vec4 air;     // clouds_weather.glsl
-    vec4 heaps;   // clouds_weather_store.comp: x how wide the widest cumulus are (m), 0: there are none,
-                  // y how high over half of that, z how many there are, w how far apart their rows (m)
+    vec4 heaps;   // clouds_weather_store.comp: x how far apart the widest turrets of cumulus are, about (m), 0:
+                  // there are none, y how high they grow over their radius, z how wet a place has to be for
+                  // them, in spreads, w how far apart rows of them are (m)
     vec4 deck;    // clouds_weather_store.comp: x how far apart the rolls of a deck are (m), y how many
                   // times as long, z how far they stand out (m), 0: there are none
+    vec4 surface;  // clouds_weather_store.comp, how far eddies change the water, over the narrowest: x those from
+                   // 500 m up, y from 500 m to 2 km, z from 130 to 500 m
     vec4 upper;   // clouds_weather_store.comp, the upper storey: x its base above that of the low clouds,
                   // without what is left out, y how deep it is (m), z its share of the sky, w how far apart
                   // small heads are (m)
@@ -434,9 +437,9 @@ struct WeatherPush {
     float dry;       // how much water the air could take up beyond what it holds at rest (g/kg)
     float dry_high;  // the same above lid_m, where the banks lie
     float lid_m;
-    float crowded;  // clouds_weather_store.comp: 1: the low clouds are a closed field of congestus
-    float swell_m;  // clouds_weather_store.comp: how high the swells of a deck are (m), or below 0: by how
-                    // many powers of two some heaps are higher than others
+    float crowded;  // clouds_weather_store.comp: 1: the low clouds are a closed field of congestus.
+                    // clouds_weather_open.comp, clouds_weather_sun.comp: 1: they are stored as shapes
+    float swell_m;  // clouds_weather_store.comp: how high the swells of a deck are (m)
     int seed;
     int axis;   // clouds_weather_clear.comp; clouds_weather_eddies.comp: which size this is
     int first;  // the first layer to work on

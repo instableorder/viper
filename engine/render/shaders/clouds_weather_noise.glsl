@@ -35,6 +35,23 @@ float smooth_noise(vec3 p, ivec3 cells, int seed) {
     return 1.5 * mix(y.x, y.y, e.z);
 }
 
+// Domes side by side, about one to a cell, with narrow creases where they meet: 1 on top, some -1.2 in the
+// creases.
+float domes(vec3 p, ivec3 cells, int seed) {
+    ivec3 c = ivec3(floor(p));
+    vec3 f = p - vec3(c);
+    float least = 9.0;
+    for (int k = 0; k < 27; ++k) {
+        ivec3 o = ivec3(k % 3, k / 3 % 3, k / 9) - 1;
+        uint h = cell_hash(wrapped(c + o, cells), seed);
+        vec3 r = vec3(h & 1023u, h >> 10 & 1023u, h >> 20 & 1023u) / 1023.0;
+        vec3 way = vec3(o) + 0.15 + 0.7 * r - f;
+        // Not all as wide.
+        least = min(least, dot(way, way) * mix(0.75, 1.5, fract(7.0 * r.x + 3.0 * r.y)));
+    }
+    return max(1.0 - 3.0 * least, -1.2);
+}
+
 // Where clouds grow, 1, and where the air lies still, 0: regions of some kilometres, longer along the
 // wind. `growth`: the share of the sky they take.
 float growing(vec3 at, float growth, int seed) {

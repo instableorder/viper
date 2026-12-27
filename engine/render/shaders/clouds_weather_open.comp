@@ -24,7 +24,7 @@ float cloud_way_out(vec3 at, vec3 dir) {
         }
         float lod = log2(max(0.5 * part / pc.air.y, 1.0));
         vec2 f = textureLod(field, place, lod).xy;
-        tau += part * WEATHER_LIGHT_EXTINCTION * weather_water(weather_excess(f.x) - weather_no_storm(pc.air, there), weather_unseen(pc.air, weather_fray(f.y), 0.5 * part));
+        tau += part * WEATHER_LIGHT_EXTINCTION * weather_stored_water(pc.air, pc.crowded, there, f, 0.5 * part);
         gone += part;
         part *= 1.36;
     }

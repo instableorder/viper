@@ -181,9 +181,9 @@ kind of cloud has its own way on top of that, all in `clouds_weather_store.comp`
 | --- | --- |
 | banks, broken cloud | the eddies alone; where the air lies still small ones are held down, so banks stay smooth |
 | closed stratus, stratocumulus | a top and a base: rolls with heads on them, thin seams between them that are bright from below, broad swells; the eddies only roughen it |
-| cumulus, congestus, streets | heaps of four widths with heads on one level base, the smallest only close to larger ones; the eddies tear their sides |
-| a closed field of congestus | masses some kilometres wide with valleys that end in cloud, turrets on them, a few towers far over all; heads near the tops only |
-| cumulonimbus | a column of heads and an anvil that runs into it, silky and without small eddies; sheets of what is left of dried-out towers round it; a lone storm stands in every other repeat of the field only |
+| cumulus, congestus, streets | shapes, see below: clusters of turrets on one base, as many and as high as the eddies wider than 500 m have made the air wet there |
+| a closed field of congestus | shapes: ranges some kilometres wide with deep valleys that end in cloud, the same turrets on them, mist in the valleys |
+| cumulonimbus | shapes: a column of heads and an anvil that runs into it, silky and without small eddies; sheets of what is left of dried-out towers round it; a lone storm stands in every other repeat of the field only |
 | nimbostratus | as closed stratus, 2.3 km deep and so dark from below, over mist |
 | altostratus | a second storey of the same field, whole inside whatever the eddies do; the clear air under it is not stored (`air` in `clouds_weather.glsl`) |
 | altocumulus | in the second storey: small heads in waves across the wind, thinner towards their rims (`small_heads`) |
@@ -193,6 +193,14 @@ kind of cloud has its own way on top of that, all in `clouds_weather_store.comp`
 
 The field is 2048 x 2048 x 128 voxels of 20 x 20 x 25 m, or 1024 x 1024 x 256 of 40 x 40 x 45 m for deep skies,
 and repeats every 41 km. Eddies too small for it are added near the eye from a small tile.
+
+*Cumulus as shapes* (`Shape` in `clouds_weather_store.comp`, `CLOUD_SHAPES` in the march). Water that thins out over a
+hundred metres makes dough of a cumulus, and torn by eddies, crumbs. So for these skies the field holds how far inside
+a place lies, and how crisp the cloud is there: 1 heads that still grow, dense right behind their rim; a half calm walls;
+0.09 remains that dissolve, thin and in fibres. A turret is a core with some ten round heads on it, knobbly above and calm
+below. What is too small for the field, heads and fibres, comes out of the small tile, twice as fine again right before the
+eye. Light (`weather_shape_lit`) goes by the shape without its smallest bumps, as it wanders some 50 m in a cloud before it
+comes out again. The skies without cumulus are drawn by a shader without any of this.
 
 *Thin soft cloud* (`Weather::soft`) is air that lacks less than 0.9 g/kg to be cloud: it takes a little light, the
 less the drier it is. So it lies round banks and storms and in the gaps of a layer. How much there is stands in a
