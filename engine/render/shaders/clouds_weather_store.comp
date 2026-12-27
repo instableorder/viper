@@ -23,6 +23,14 @@ layout(set = 0, binding = 12, std430) buffer TopBlock {
     uint highest;  // layer of the field with cloud in it, and 1
 };
 
+// How much more water than the air can hold there is `inside` metres within a shape, or below 0 outside: all
+// of it, `most`, from `soft` metres on. Outside it gets drier and drier, or there would be thin soft cloud
+// all over where `most` is little (weather_fumes()).
+float shaped(float inside, float soft, float most) {
+    float x = inside / soft;
+    return x > -3.0 ? most * min(x, 1.0) : 0.5 * (x + 3.0) - 3.0 * most;
+}
+
 // How far away from a crease a place is, 0 in it .. about 1, on a pattern of cells over the square.
 float bulge(vec2 place, vec2 cells, int seed) {
     ivec3 n = ivec3(ivec2(max(round(cells), 1.0)), 64);
@@ -432,8 +440,17 @@ void main() {
     excess = excess > 0.0 ? most * (1.0 - exp(-excess / most)) : excess;
     float most_fray = 1.0;
     float storm_fray = 0.0;
+    if (pc.deck.w > 0.0 && up > pc.air.z) {
+        // A rain cloud: whole inside, whatever the eddies do, and above a calm blanket, not a field of heads.
+        float over = pc.before.z - 450.0 + 260.0 * swell + 55.0 * billows_flat(place, 31, pc.seed + 441) +
+                     25.0 * billows_flat(place, 83, pc.seed + 442) - up;
+        float above_base = up - pc.air.z - 750.0;
+        excess = max(excess, shaped(min(over / 160.0, above_base / 70.0), 1.0, pc.most_high));
+        excess = min(excess, over > 0.0 ? pc.most_high * min(over / 160.0, 1.0) : over / 130.0);
+        most_fray = smoothstep(350.0, 1200.0, over);
+    }
     if (pc.to_sun.x > 0.0 && up > pc.air.z) {
-        excess = pc.most_high * clamp(lens(at, up) / 90.0, -4.0, 1.0);
+        excess = shaped(lens(at, up), 90.0, pc.most_high);
         most_fray = 0.0;
     }
     // What the eddies have made of the water here, over what it was: that tears the sides of heaps.
@@ -449,14 +466,14 @@ void main() {
         float shapes = smoothstep(-170.0, 0.0, field_here.x);
         float in_field = min(field_here.x + shapes * (lumps + mix(210.0, 130.0, field_here.y) * small), up + 25.0 + 40.0 * small);
         float most_there = min(0.18 + 1.2e-3 * max(up, 0.0), 1.0);
-        excess = most_there * clamp(in_field / mix(230.0, 85.0, field_here.y), -3.0, 1.0);
+        excess = shaped(in_field, mix(230.0, 85.0, field_here.y), most_there);
         storm_fray = mix(0.03, 0.10, field_here.y) * most_there;
         most_fray = 0.0;
     } else if (pc.deck.z > 0.0 && up <= pc.air.z) {
         float small = small_stir(at.xy, up);
         vec2 in_deck = deck(at, up, swell, small);
         float most_there = min(0.15 + 1.8e-3 * max(up, 0.0), pc.eddy_m) * in_deck.y;
-        excess = most_there * clamp(in_deck.x / 60.0, -3.0, 1.0);
+        excess = shaped(in_deck.x, 60.0, most_there);
         storm_fray = 0.07 * most_there;
         most_fray = 0.0;
     } else if (pc.heaps.x > 0.0 && up < pc.lid_m + pc.lid_m) {
@@ -470,7 +487,7 @@ void main() {
         // They shape what is there, and make no crumbs beside it.
         float in_heap = min(heap + 300.0 * small * smoothstep(-430.0, -80.0, heap), up + 25.0 + 40.0 * small);
         float most_there = 0.18 + 1.8e-3 * max(up, 0.0);
-        float water_there = most_there * clamp(in_heap / 90.0, -3.0, 1.0);
+        float water_there = shaped(in_heap, 90.0, most_there);
         storm_fray = water_there > excess ? min(0.12 * most_there, 0.09) * smoothstep(30.0, 300.0, up) : 0.0;
         excess = max(excess, water_there);
         float left = pc.heaps.y > 1.0 ? remains(at, up, 1.1 * (pc.lid_m - 200.0), pc.to_sun.y > 0.0 ? 0.3 : 0.5) : -9.0;

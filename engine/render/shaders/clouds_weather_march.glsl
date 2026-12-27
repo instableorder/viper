@@ -147,6 +147,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
     float before = start;  // the last place known to be outside, and how dry it is
     float before_over = -1.0;
     float here_sigma = 0.0;
+    float here_fray = 0.0;
     vec3 here_light = vec3(0.0);
     vec3 sunlight = vec3(0.0);
     bool unlit = true;
@@ -235,13 +236,16 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             t = mix(low, high, clamp(-low_over / (high_over - low_over), 0.0, 1.0));
             in_cloud = true;
             here_sigma = 0.0;
+            here_fray = 1.0;
             unlit = true;
             sunlight = cloud_sunlight(t);
             continue;
         }
         float stride = max(finest, max(foot, 0.5 * pace)) * mix(2.0, 1.0, smoothstep(0.1, 0.5, seen.transmittance));
-        // Thin cloud hides little and changes slowly.
+        // Thin cloud hides little and changes slowly, the more so where no small eddies tear it.
         stride *= mix(1.8, 1.0, smoothstep(0.003, 0.02, here_sigma));
+        float calm = 1.0 - smoothstep(0.01, 0.04, here_fray);
+        stride = max(stride, calm * min(0.15 / max(here_sigma, 0.005), 15.0 + 0.02 * t));
         float next_t = min(t + stride, end);
         vec3 there = weather_ray_at(ray, next_t);
         float next_foot = max(WEATHER_CALM * ray.spread * next_t, 0.3 * stride);
@@ -275,6 +279,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         }
         t = next_t;
         here_sigma = sigma;
+        here_fray = p.fray;
         here_light = next_light;
         if (sigma <= 0.0) {
             in_cloud = false;
