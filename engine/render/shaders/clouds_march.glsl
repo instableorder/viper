@@ -372,8 +372,13 @@ void main() {
 #if defined(CLOUD_LAB)
     CloudMarch cloud = lab_march(ray, light, piece.x, end);
 #elif defined(CLOUD_WEATHER)
-    // Its shreds take more looks than round heads.
+    // Its shreds take more looks than round heads, and far sheets seen from the side the most: with too few
+    // they flicker.
+#ifdef FAR_VIEW
+    CloudMarch cloud = weather_march(ray, light, piece.x, end, 4 * pc.samples);
+#else
     CloudMarch cloud = weather_march(ray, light, piece.x, end, 2 * pc.samples);
+#endif
 #else
     CloudMarch cloud = march_clouds(ray, light, quality, base, pc.layer.y, piece.x, end, pc.samples);
 #endif

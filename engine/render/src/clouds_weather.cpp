@@ -15,6 +15,11 @@ constexpr float kLargest = VIPER_WEATHER_TILE_M / 2.0F;
 // Eddies are as high as wide up to this width (m): where the air lies still, and where clouds grow.
 constexpr float kRoundStill = 30.0F;
 constexpr float kRoundGrowing = 350.0F;
+// Air under the upper storey, in which its lowest parts hang (m). Those of a sheet of small heads
+// are cut off: that is its level base.
+float under_storey(const Weather& weather) {
+    return weather.bank_cells > 0.0F ? 200.0F : 450.0F;
+}
 // Half the depth of the lid over the low clouds, where warm dry air begins (m).
 constexpr float kLidM = 125.0F;
 
@@ -77,7 +82,7 @@ AirBox air_box(const Weather& weather) noexcept {
         box.gap = 1.75F * weather.depth;
     } else if (storeys) {
         box.split = weather.depth + 150.0F + kEdge;
-        box.gap = std::max(weather.high - weather.base - box.split - kEdge, 0.0F);
+        box.gap = std::max(weather.high - weather.base - box.split - under_storey(weather), 0.0F);
     }
     return box;
 }
@@ -193,7 +198,8 @@ StillAir still_air(const Weather& weather, float up) noexcept {
         const auto levels = static_cast<float>(weather.levels);
         const float each = weather.bank_depth / (levels + 0.6F * (levels - 1.0F));
         for (int i = 0; i < weather.levels; ++i) {
-            const float middle = box.split + 200.0F + each * (0.5F + 1.6F * static_cast<float>(i));
+            const float middle =
+                box.split + under_storey(weather) + each * (0.5F + 1.6F * static_cast<float>(i));
             const float off = (up - middle) / (0.62F * each);
             air.water += 3.5F * std::exp(-off * off * off * off);
         }

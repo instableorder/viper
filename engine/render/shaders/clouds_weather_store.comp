@@ -48,7 +48,7 @@ float lens(vec3 at, float up) {
             vec2 q = (off - vec2(260.0 * float(i) * (r.x - 0.5), 0.0)) / (size * smaller);
             float room = 1.0 - dot(q, q);
             // Level below, domed above.
-            float over = up - (pc.air.z + 260.0 + 300.0 * r.x + 230.0 * float(i));
+            float over = up - (pc.air.z + 500.0 + 300.0 * r.x + 230.0 * float(i));
             float thick = 210.0 * smaller * max(room, 0.0) * (1.5 - 0.5 * room);
             float d = room > 0.0 ? min(thick - over, over + 0.22 * thick) : 400.0 * room - 5.0;
             inside = max(inside, d);
@@ -196,7 +196,9 @@ void main() {
     float swell = smooth_noise(vec3(place * vec2(7.0, 12.0), 0.2), ivec3(7, 12, 64), pc.seed + 406) +
                   0.5 * smooth_noise(vec3(place * vec2(17.0, 29.0), 0.2), ivec3(17, 29, 64), pc.seed + 407);
     float from_up = up;
-    if (pc.swell_m >= 0.0) {
+    if (up > pc.air.z) {
+        // The upper storey lies as the eddies have made it.
+    } else if (pc.swell_m >= 0.0) {
         // Broad swells run through the lid over a deck; its base stays level.
         from_up -= pc.swell_m * swell * smoothstep(0.0, 0.8 * (pc.lid_m - 200.0), up);
     } else if (up > 0.0 && up < pc.lid_m + 1200.0) {
@@ -204,7 +206,7 @@ void main() {
         float strong = swell + 0.6 * smooth_noise(vec3(place * 23.0, 0.2), ivec3(23, 23, 64), pc.seed + 408);
         from_up = up / exp2(-pc.swell_m * clamp(1.5 * strong - 0.35, -0.8, 0.8));
     }
-    float turned = pc.swell_m >= 0.0 ? from_up : up;  // the eddies themselves are lifted only in a deck
+    float turned = pc.swell_m >= 0.0 && up <= pc.air.z ? from_up : up;  // the eddies themselves are lifted only in a deck
     float excess = excess_at(at.xy, turned, from_up) - dry;
     // Shreds that have come off dry out, those that hang on to a cloud do not: what counts is how much
     // water there is around.

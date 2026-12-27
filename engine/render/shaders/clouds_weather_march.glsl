@@ -65,7 +65,9 @@ float weather_wide(vec3 at) { return weather_excess(textureLod(shape_volume, wea
 
 // `ahead`: of light that droplets hardly turn aside, what goes to the eye. It makes the sun a bright patch
 // in a thin sheet.
-vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight light, float ahead) {
+// `many`: 1 where a pixel holds many heads of a thin sheet, one behind the other: it shows their mean, not
+// whichever is hit, or far sheets are full of specks.
+vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight light, float ahead, float many) {
     vec3 to_sun = light.to_sun;
     // What the smallest eddies hide from the sun is only looked up near by; light wanders in a cloud
     // and washes out small shadows.
@@ -74,6 +76,7 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
     float tau = 32.0 * weather_droplets(next, weather_body(next, foot), foot) +
                 60.0 * weather_water(far_off.excess, weather_unseen(veiled.air, far_off.fray, max(foot, 30.0)));
     tau *= WEATHER_LIGHT_EXTINCTION;
+    tau = mix(tau, 1.5, many);
     vec2 far = textureLod(sun_depth, weather_light_place(veiled.air, at + 92.0 * to_sun), 0.0).rg;
     tau += far.r;
     vec2 open = textureLod(open_volume, weather_light_place(veiled.air, at), 0.0).xy;
@@ -82,10 +85,10 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
     float glow = 0.35 * CLOUD_GLOW * exp(-light.glow_fade * tau);
     // On a crest more of what is around is clear air, in a crease more of it is cloud.
     float around = weather_wide(at);
-    open.x *= mix(1.1, 0.65, smoothstep(-0.6, 0.6, around));
+    open.x *= mix(mix(1.1, 0.65, smoothstep(-0.6, 0.6, around)), 0.88, many);
     // Where the water gets less towards the sun, the cloud faces it. A face that is turned away gets
     // its light at a flat angle, small ones and, more so, whole flanks.
-    float faces = clamp(0.8 * (p.excess - far_off.excess) + 0.8 * (around - weather_wide(at + 260.0 * to_sun)), -1.0, 1.0);
+    float faces = clamp(0.8 * (p.excess - far_off.excess) + 0.8 * (around - weather_wide(at + 260.0 * to_sun)), -1.0, 1.0) * (1.0 - many);
     float turned = faces > 0.0 ? mix(0.8, 1.0, faces) : mix(0.8, 0.35, -faces);
     sunlight *= veils_leave(vec3(at.xy, at.z + CLOUDS_BASE_M), to_sun, 2.0);
     // What gets through a wide cloud has been scattered so often that it comes from everywhere: it gets
@@ -183,7 +186,9 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         float sigma = WEATHER_EXTINCTION * weather_droplets(there, p, next_foot);
         vec3 next_light = here_light;
         if (unlit || (sigma > 0.0 && shown > CLOUD_SHOWN)) {
-            next_light = weather_lit(there, p, next_foot, sunlight, light, ahead);
+            float slope = abs(ray.climb * ray.centre + next_t) / ray.centre;
+            float many = there.z > veiled.air.z ? smoothstep(120.0, 900.0, ray.spread * next_t / max(slope, 0.01)) : 0.0;
+            next_light = weather_lit(there, p, next_foot, sunlight, light, ahead, many);
             shown = 0.0;
         }
         if (unlit) {
