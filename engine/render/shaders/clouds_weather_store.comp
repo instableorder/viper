@@ -500,8 +500,9 @@ void main() {
         float small = small_stir(at.xy, up);
         // They shape what is there, and make no crumbs beside it.
         float in_heap = min(heap + 300.0 * small * smoothstep(-430.0, -80.0, heap), up + 25.0 + 40.0 * small);
-        float most_there = 0.18 + 1.8e-3 * max(up, 0.0);
-        float water_there = shaped(in_heap, 90.0, most_there);
+        // Not steeper than small eddies can tear, or the sides show the grid as steps.
+        float most_there = min(0.18 + 1.8e-3 * max(up, 0.0), 1.0);
+        float water_there = shaped(in_heap, max(90.0, 3.5 * pc.air.y), most_there);
         storm_fray = water_there > excess ? min(0.12 * most_there, 0.09) * smoothstep(30.0, 300.0, up) : 0.0;
         excess = max(excess, water_there);
         float left = pc.heaps.y > 1.0 ? remains(at, up, 1.1 * (pc.lid_m - 200.0), pc.to_sun.y > 0.0 ? 0.3 : 0.5) : -9.0;
@@ -524,7 +525,7 @@ void main() {
                        0.6 * smooth_noise(vec3(place, at.z / VIPER_WEATHER_TILE_M) * vec3(12.0, 150.0, 150.0), ivec3(12, 150, 150), pc.seed + 615);
         float in_storm = s.x + s.y * 130.0 * smoothstep(-150.0, 250.0, s.x) * combed + (1.0 - s.y) * smoothstep(0.0, 700.0, at.z) * (min(lumps, 0.0) + heads + 60.0) + (1.0 - s.y) * 60.0 * small_stir(at.xy, up);
         // The anvil is ice: thin, and soft at its rim.
-        float water_there = mix(1.6, 0.14, s.y) * clamp(in_storm / mix(130.0, 520.0, s.y), -2.0, 1.0);
+        float water_there = mix(0.8, 0.14, s.y) * clamp(in_storm / mix(200.0, 520.0, s.y), -2.0, 1.0);
         // No shreds beside it, but round the anvil the ice gets thinner and thinner.
         if (in_storm < -120.0) {
             water_there = min(water_there, mix(-9.0, -0.3 - 0.7 * smoothstep(120.0, 600.0, -in_storm), smoothstep(0.3, 0.8, s.y)));
