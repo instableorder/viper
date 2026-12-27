@@ -21,7 +21,7 @@ VIPER_TEST("cloud weather: a name, and numbers to change") {
     CHECK(changed.has_value() && changed->depth == kBanks.depth);
     const auto first = parse_weather("growth=0");
     CHECK(first.has_value() && first->growth == 0.0F && first->name == kScattered.name);
-    for (const char* wrong : {"storm", "broken,banks", "cover=0.5,broken", "cover=1.1",
+    for (const char* wrong : {"tornado", "broken,banks", "cover=0.5,broken", "cover=1.1",
                               "cover=", "size=10", "seed=1.5", "seed=-1", "levels=5", "colour=1"}) {
         CHECK(!parse_weather(wrong).has_value());
     }
