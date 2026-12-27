@@ -377,7 +377,7 @@ void main() {
 #ifdef FAR_VIEW
     CloudMarch cloud = weather_march(ray, light, piece.x, end, 4 * pc.samples);
 #else
-    CloudMarch cloud = weather_march(ray, light, piece.x, end, 2 * pc.samples);
+    CloudMarch cloud = weather_march(ray, light, piece.x, end, 7 * pc.samples / 4);
 #endif
 #else
     CloudMarch cloud = march_clouds(ray, light, quality, base, pc.layer.y, piece.x, end, pc.samples);

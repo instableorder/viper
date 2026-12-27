@@ -120,15 +120,18 @@
 //                          Off by default; with it off nothing changes. Exit 5 if the GPU cannot
 //                          take them.
 //     --clouds-field F     small (default): separate heaps up to 1,100 m tall; towers: up to
-//                          3,200 m tall, dearer; weather: grown by simulating the air for some
-//                          minutes of its time while viper starts
-//     --clouds-weather W   what grows there (sets --clouds-field weather): scattered (default),
-//                          broken, banks or layers, then numbers to change, with commas:
-//                          cover=0..1, size=M (the largest masses' width), depth=M (their height),
-//                          broken=0..1, growth=0..1, stretch=1..6 (long masses along the
-//                          wind), wind=M/S (more per km of height),
-//                          banks=0..1 (flat ones higher up), levels=1..4 (at so many heights),
-//                          seed=N. As in broken,cover=0.5,seed=3
+//                          3,200 m tall, dearer; weather: whole skies, see --clouds-weather
+//     --clouds-weather W   a whole sky with all its layers (sets --clouds-field weather):
+//                          scattered (default), congestus, streets, storm, storm-line (cumulus);
+//                          overcast (cirrus above it), high-fog, broken, banks, layers, decks
+//                          (two, one over the other); front-far, front-near, rain (a warm front);
+//                          mackerel, turrets, waves (middle heights). Then numbers to change, with
+//                          commas, as in broken,cover=0.5,seed=3. The most useful: seed=N,
+//                          cover=0..1, base=M and depth=M (of the low clouds), broken=0..1,
+//                          growth=0..1 (heaps, not banks), heap=M (width of cumulus), storms=N,
+//                          banks=0..1 with high=M (a sheet at that height), cirrus=0..1,
+//                          cirrostratus=0..1, cirrocumulus=0..1. All of them: Weather in
+//                          render/clouds_weather.hpp
 //     --clouds-quality Q   reference (the best there is, up to about 4 ms in a headset), high,
 //                          target (default, the one to fly with) or low (for the heaviest city
 //                          view): resolution, how often a ray looks at most, step lengths and

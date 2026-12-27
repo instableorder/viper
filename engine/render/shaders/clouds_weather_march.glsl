@@ -127,7 +127,8 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         if (!in_cloud) {
             vec3 at = weather_ray_at(ray, t);
             float least = max(max(1.5 * finest, foot), pace);
-            float clear = weather_clear(at);
+            // Far clouds are read more coarsely, which makes them wider than the map knows.
+            float clear = weather_clear(at) - 2.0 * foot;
             if (clear > least) {
                 before = t;
                 before_over = -1.0;

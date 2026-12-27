@@ -369,8 +369,8 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 #define VIPER_WEATHER_MARGIN 2              // layers more of the finest air than the field, on each side
 #define VIPER_WEATHER_WATER_MOST 3.0f       // the most it holds (g/kg)
 #define VIPER_WEATHER_COLUMNS 256           // a side: where it is looked how wet the air is
-#define VIPER_WEATHER_CLEAR_SIZE 256        // the map of clear air, in cells
-#define VIPER_WEATHER_CLEAR_LAYERS 16
+#define VIPER_WEATHER_CLEAR_SIZE 512        // the map of clear air, in cells
+#define VIPER_WEATHER_CLEAR_LAYERS 32
 #define VIPER_WEATHER_CLEAR_M 4000.0f  // it looks no farther
 #define VIPER_WEATHER_LIGHT_SIZE 512
 #define VIPER_WEATHER_LIGHT_LAYERS 64

@@ -171,6 +171,29 @@ the sun as three kinds of scattered light, the first with a strong forward lobe 
 against a low sun), through one to six samples towards the sun and the stored depth beyond them, and by
 sky and ground through the openness. A closed deck never sends back more than falls on it.
 
+*Whole skies* (`--clouds-weather NAME`, `clouds_weather.hpp`, `clouds_weather_pass`). Not distances to a surface
+but water: the GPU spreads water in the air by eddies of every size, 20 km to 40 m, and cloud is where there is
+more than the air can hold. That is the turbulon cascade of STEAM (MIT, `licenses/STEAM.txt`), on the GPU in about
+0.3 s (`clouds_weather_eddies.comp`): large eddies are flat, small ones round, each weaker than the last. Every
+kind of cloud has its own way on top of that, all in `clouds_weather_store.comp` unless said otherwise:
+
+| Clouds | How |
+| --- | --- |
+| stratus, stratocumulus, banks | the eddies alone; where the air lies still small ones are held down, so banks stay smooth; a deck that cools at its top has stronger eddies at the width of its rolls, and swells |
+| cumulus, congestus, streets | heaps with heads on one level base, only the wide ones; the eddies tear their sides and make the small pieces |
+| cumulonimbus | a column of heads and an anvil that runs into it; a lone storm stands in every other repeat of the field only |
+| altocumulus, altostratus, nimbostratus | a second storey of the same field; the clear air under it is not stored (`air` in `clouds_weather.glsl`) |
+| lenticularis | plates in rows, in the second storey |
+| cirrus, cirrostratus, cirrocumulus | no volume: maps of how deep the ice is (`clouds_veil.comp`: threads that trail from heads), one look for each pixel of the eye in the last step, and a shade on all below (`clouds_veils.glsl`) |
+
+The field is 2048 x 2048 x 128 voxels of 20 x 20 x 25 m, or 1024 x 1024 x 256 of 40 x 40 x 45 m for deep skies,
+and repeats every 41 km. Eddies too small for it are added near the eye from a small tile.
+
+*Far clouds* (beyond 5 km) are marched into one image for both eyes that is as fine as the middle of a headset's
+image and stays where it is while the head turns; one in nine of its pixels is marched in each frame, the others
+are found again by their distance. The last step lays it behind the near clouds at full size
+(`clouds_upsample.frag+FAR`).
+
 *The march.* `clouds march` is a fullscreen fragment pass in the multiview path, smaller than the target
 (in a view with several cameras by angle: as fine as that scale on a 1080p, 60 degree screen,
 `march_extent_by_angle`), from the shell's entry to the resolved depth, the shell's exit or 100 km. The

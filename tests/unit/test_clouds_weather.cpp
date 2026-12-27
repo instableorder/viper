@@ -29,7 +29,8 @@ VIPER_TEST("cloud weather: a name, and numbers to change") {
 
 VIPER_TEST(
     "cloud weather: eddies get smaller by half, rounder and weaker, down to the field's cells") {
-    for (const Weather& w : {kScattered, kBroken, kBanks, kLayers}) {
+    for (const Weather* named : kWeathers) {
+        const Weather& w = *named;
         const std::vector<Eddies> sizes = eddy_sizes(w);
         CHECK(sizes.size() > 5);
         for (std::size_t i = 0; i < sizes.size(); ++i) {
@@ -43,7 +44,7 @@ VIPER_TEST(
             if (i + 1 < sizes.size()) {
                 const Eddies& next = sizes[i + 1];
                 CHECK(next.wide == 0.5F * e.wide);
-                CHECK(next.wide > w.size || next.strength[0] < e.strength[0]);
+                CHECK(w.cells > 0.0F || next.wide > w.size || next.strength[0] < e.strength[0]);
                 CHECK(next.wide / next.flat <= e.wide / e.flat);
             }
         }
@@ -67,7 +68,8 @@ VIPER_TEST("cloud weather: small eddies are weaker in calm weather and where the
 }
 
 VIPER_TEST("cloud weather: low air at rest is all but cloud at the base and nowhere more") {
-    for (const Weather& w : {kScattered, kBroken, kBanks, kLayers}) {
+    for (const Weather* named : kWeathers) {
+        const Weather& w = *named;
         const StillAir base = still_air(w, 0.0F);
         CHECK(std::abs(base.water - base.holds) < 1e-3F);
         for (float up = -VIPER_WEATHER_AIR_LOW_M; up <= w.depth; up += 50.0F) {
@@ -126,4 +128,81 @@ VIPER_TEST("cloud weather: as dry as it takes for the share of columns asked for
             std::count_if(wettest.begin(), wettest.end(), [&](float w) { return w > dry; });
         CHECK(std::abs(static_cast<float>(cloudy) / 1000.0F - share) < 0.005F);
     }
+}
+
+VIPER_TEST("cloud weather: every sky has a name of its own that gives it back") {
+    for (const Weather* w : kWeathers) {
+        const auto found = parse_weather(w->name);
+        CHECK(found.has_value() && found->name == w->name && found->base == w->base);
+        CHECK(std::count_if(kWeathers.begin(), kWeathers.end(),
+                            [&](const Weather* other) { return other->name == w->name; }) == 1);
+    }
+}
+
+VIPER_TEST("cloud weather: all of a sky fits into the space it is stored in") {
+    for (const Weather* w : kWeathers) {
+        const AirBox box = air_box(*w);
+        const bool storeys = w->high > 0.0F && w->banks > 0.0F;
+        const float top = box.high - VIPER_WEATHER_FIELD_FLOOR_M;
+        CHECK(box.gap >= 0.0F);
+        if (w->storms > 0) {
+            CHECK(w->storm_top < top);
+        }
+        if (storeys) {
+            // The clear air that is left out lies between the two.
+            CHECK(box.split > w->depth && box.split + w->bank_depth < top);
+            CHECK(w->base + box.split + box.gap < w->high);
+        } else {
+            CHECK(w->depth < top);
+        }
+        // The smallest eddies are two voxels wide.
+        const float smallest = eddy_sizes(*w).back().wide;
+        CHECK(std::abs(smallest - 2.0F * box.voxel_m()) < 0.01F * smallest);
+    }
+}
+
+VIPER_TEST("cloud weather: less light is left on the air the more cloud there is over it") {
+    Weather w = kScattered;
+    float last = 1.0F;
+    for (const float cover : {0.0F, 0.3F, 0.7F, 1.0F}) {
+        w.cover = cover;
+        const float left = light_left(w).under_low;
+        CHECK(left > 0.0F && left <= last);
+        last = left;
+    }
+    CHECK(light_left(kScattered).under_high == 1.0F);
+    CHECK(light_left(kDecks).under_high < 0.6F);
+}
+
+VIPER_TEST("cloud weather: veils are there if asked for, one above the other") {
+    for (const Weather* w : kWeathers) {
+        const auto all = veils(*w);
+        CHECK(all[VIPER_VEIL_CIRRUS].cover == w->cirrus);
+        CHECK(all[VIPER_VEIL_CIRROSTRATUS].cover == w->cirrostratus);
+        CHECK(all[VIPER_VEIL_CIRROCUMULUS].cover == w->cirrocumulus);
+    }
+    const auto all = veils(kOvercast);
+    CHECK(all[VIPER_VEIL_CIRRUS].height > all[VIPER_VEIL_CIRROSTRATUS].height);
+    CHECK(all[VIPER_VEIL_CIRROSTRATUS].height > all[VIPER_VEIL_CIRROCUMULUS].height);
+}
+
+VIPER_TEST("cloud weather: a deck turns over at the width of its cells, and only there more") {
+    Weather plain = kOvercast;
+    plain.cells = 0.0F;
+    const std::vector<Eddies> turned = eddy_sizes(kOvercast);
+    const std::vector<Eddies> without = eddy_sizes(plain);
+    CHECK(turned.size() == without.size());
+    float most = 0.0F;
+    float at = 0.0F;
+    for (std::size_t i = 0; i < turned.size(); ++i) {
+        const float more = turned[i].strength[0] / without[i].strength[0];
+        if (more > most) {
+            most = more;
+            at = turned[i].wide;
+        }
+    }
+    CHECK(most > 1.5F);
+    CHECK(at > 0.4F * kOvercast.cell && at < 2.0F * kOvercast.cell);
+    // The largest masses do not get any.
+    CHECK(turned.front().strength[0] <= without.front().strength[0]);
 }
