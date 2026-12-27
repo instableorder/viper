@@ -181,6 +181,7 @@ kind of cloud has its own way on top of that, all in `clouds_weather_store.comp`
 | --- | --- |
 | stratus, stratocumulus, banks | the eddies alone; where the air lies still small ones are held down, so banks stay smooth; a deck that cools at its top has stronger eddies at the width of its rolls, and swells |
 | cumulus, congestus, streets | heaps with heads on one level base, only the wide ones; the eddies tear their sides and make the small pieces |
+| a closed field of congestus | masses some kilometres wide with valleys that end in cloud, turrets on them, a few towers far over all; heads near the tops only |
 | cumulonimbus | a column of heads and an anvil that runs into it; a lone storm stands in every other repeat of the field only |
 | altocumulus, altostratus, nimbostratus | a second storey of the same field; the clear air under it is not stored (`air` in `clouds_weather.glsl`) |
 | lenticularis | plates in rows, in the second storey |
