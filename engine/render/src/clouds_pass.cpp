@@ -879,6 +879,11 @@ void CloudsPass::write_far(ViewImages& v, std::span<const SceneView> cameras, st
     if (weather_) {
         const std::array<float, 4>& air = weather_->air();
         b.air = {air[0], air[1], air[2], air[3]};
+        // Two closed decks, seen from between them, meet at the horizon: sky would show there if
+        // they faded before.
+        const float reach = 1.0e3F * style().weather.reach;
+        b.reach = {reach, (reach < 1.0e3F * clouds::kFarthestReach ? 0.35F : 0.92F) * reach, 0.0F,
+                   0.0F};
     }
     std::memcpy(v.far_block[slot].mapped, &b, sizeof b);
 }

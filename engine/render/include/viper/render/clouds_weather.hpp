@@ -31,6 +31,8 @@ enum class Upper {
     Lenses,   // smooth plates one above the other in the waves behind mountains
 };
 
+inline constexpr float kFarthestReach = 500.0F;  // km
+
 struct Weather {
     std::string_view name;
     float base = 2000.0F;    // height of the low clouds' base above the ellipsoid (m)
@@ -64,6 +66,9 @@ struct Weather {
     float soft =
         0.0F;  // thin soft cloud in moist air: the share of light it takes over a km, at most
     float sight = 0.0F;  // how far one sees in the mist under the clouds (km), 0: there is none
+    // No cloud is drawn farther away than this (km), and they fade out up to there: very thin ones
+    // that stand alone are only met by chance so far away, and would break up into pieces.
+    float reach = kFarthestReach;
     std::uint32_t seed = 1;
 };
 
@@ -245,7 +250,7 @@ inline constexpr Weather kTurrets{.name = "turrets",
                                   .base = 1400.0F,
                                   .cover = 0.0F,
                                   .depth = 300.0F,
-                                  .banks = 0.32F,
+                                  .banks = 0.36F,
                                   .high = 4100.0F,
                                   .bank_depth = 1100.0F,
                                   .bank_deep = 36.0F,
@@ -270,17 +275,15 @@ inline constexpr Weather kMackerel{.name = "mackerel",
 // Wind over mountains: smooth lenses one above the other, in the same place all day.
 inline constexpr Weather kWaves{.name = "waves",
                                 .base = 2300.0F,
-                                .cover = 0.015F,
+                                .cover = 0.0F,
                                 .depth = 400.0F,
-                                .growth = 1.0F,
-                                .heap = 1500.0F,
-                                .heap_tall = 0.6F,
                                 .banks = 0.6F,
                                 .high = 5200.0F,
                                 .bank_depth = 1300.0F,
                                 .bank_deep = 40.0F,
                                 .upper = Upper::Lenses,
-                                .cirrus = 0.3F};
+                                .cirrus = 0.3F,
+                                .reach = 170.0F};
 // High fog under a winter high: a low flat lid, clear above.
 inline constexpr Weather kHighFog{.name = "high-fog",
                                   .base = 780.0F,

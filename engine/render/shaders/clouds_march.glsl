@@ -112,7 +112,7 @@ void lay(vec3 light, float transmittance, float distance, float last, float rang
     vec4 ap = aerial_perspective(ray_dir * distance);
     vec3 haze = ap.rgb * frame.sun_illum.rgb;
 #ifdef CLOUD_WEATHER
-    const float whole = 0.92;  // sky would show between two decks where they fade
+    float whole = veiled.reach.y / veiled.reach.x;
 #else
     const float whole = 0.6;
 #endif
@@ -313,7 +313,12 @@ void main() {
     float planet = bottom_radius() * 1000.0;
     vec2 piece = shell_first_piece(planet, v.eye_up.w, climb, base - CLOUD_BELOW_M,
                                    base + pc.layer.y + CLOUD_ABOVE_M);
-    float end = min(min(piece.y, surface), MAX_RANGE_M);
+    #ifdef CLOUD_WEATHER
+    float range = veiled.reach.x;
+#else
+    const float range = MAX_RANGE_M;
+#endif
+    float end = min(min(piece.y, surface), range);
 #if defined(FAR_VIEW)
     piece.x = max(piece.x, VIPER_CLOUDS_FAR_M);
 #elif defined(NEAR)
@@ -414,7 +419,7 @@ void main() {
 #ifdef FAR_VIEW
         cloud.farthest = cloud.distance;  // where it is found again in the next frame
 #endif
-        lay(cloud.light, cloud.transmittance, cloud.distance, cloud.farthest, MAX_RANGE_M);
+        lay(cloud.light, cloud.transmittance, cloud.distance, cloud.farthest, range);
     }
 #endif
 #endif  // !FAR_BEHIND || SHEETS

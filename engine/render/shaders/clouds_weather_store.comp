@@ -122,7 +122,7 @@ float heaps(vec3 at, float up) {
                 float bend = 0.35 * smooth_noise(vec3(middle * 3.0, 0.1), ivec3(3, 3, 64), pc.seed + 704);
                 chance *= 2.6 * smoothstep(0.1, 0.9, cos(6.2831853 * (middle.y * rows + bend)));
             }
-            if (r.z > chance || growing(vec3(middle * VIPER_WEATHER_TILE_M, 0.0), pc.growth, pc.seed) < 0.5) {
+            if (r.z >= chance || growing(vec3(middle * VIPER_WEATHER_TILE_M, 0.0), pc.growth, pc.seed) < 0.5) {
                 continue;
             }
             float r5 = fract(13.0 * r.x + 7.0 * r.y);
@@ -142,7 +142,7 @@ float heaps(vec3 at, float up) {
             // neck, and leave a hat that floats.
             vec4 fits = smoothstep(vec4(0.45), vec4(1.1), max(here, 0.35 * radius) / widths);
             float lumps = dot(fits * widths, 0.21 * heads + 0.12);
-            d += lumps * mix(0.5, 1.0, smoothstep(0.0, 0.3 * tall, up)) * (1.0 - smoothstep(1.0, 1.25, up / tall));
+            d += lumps * (1.0 - smoothstep(1.0, 1.25, up / tall));  // as much at the base: less there is a lip over it
             // Neighbours grow together, where there is any of them: high over both it would be a hat that floats.
             float soft = 0.25 * radius;
             float mine = clamp(0.5 + 0.5 * (d - inside) / soft, 0.0, 1.0);
@@ -302,7 +302,7 @@ vec2 lenses(vec3 at, float over) {
         // They are combed along the wind, the more so what streams out behind, and no two are alike.
         vec2 comb = at.xy / VIPER_WEATHER_TILE_M;
         float torn = smooth_noise(vec3(comb * vec2(9.0, 41.0), 0.4), ivec3(9, 41, 64), pc.seed + 502) +
-                     0.6 * smooth_noise(vec3(comb * vec2(23.0, 97.0), 0.4), ivec3(23, 97, 64), pc.seed + 503);
+                     0.35 * smooth_noise(vec3(comb * vec2(23.0, 97.0), 0.4), ivec3(23, 97, 64), pc.seed + 503);
         float streaks = smooth_noise(vec3(comb * vec2(17.0, 151.0), 0.7), ivec3(17, 151, 64), pc.seed + 504) +
                         0.6 * smooth_noise(vec3(comb * vec2(41.0, 331.0), 0.7), ivec3(41, 331, 64), pc.seed + 505);
         float uneven = smooth_noise(vec3(comb * vec2(17.0, 11.0), 0.2), ivec3(17, 11, 64), pc.seed + 506);
@@ -312,13 +312,15 @@ vec2 lenses(vec3 at, float over) {
             float smaller = 1.0 - 0.13 * float(i) - 0.12 * r5;
             vec2 q = (off - vec2(330.0 * float(i) * (r.x - 0.3), 500.0 * (r5 - 0.5))) / (size * smaller);
             float lee = max(q.x, 0.0);
-            float room = 1.0 + 0.4 * uneven - dot(q, q) * (q.x < 0.0 ? 1.0 : 0.8) - 0.22 * lee * torn;
+            float room = 1.0 + 0.4 * uneven - dot(q, q) * (q.x < 0.0 ? 1.0 : 0.8) - 0.16 * lee * torn;
             float up_there = over - (70.0 + 200.0 * r.x + 310.0 * float(i));
             float thick = 300.0 * smaller * pow(max(room, 0.0), 0.85) * (1.0 - 0.45 * smoothstep(0.0, 1.0, lee)) * (1.0 + 0.3 * streaks * smoothstep(-0.3, 0.7, q.x) + 0.25 * uneven);
-            // Level below, domed above.
-            float d = room > 0.0 ? min(thick - up_there, up_there + 0.12 * thick) : 900.0 * room - abs(up_there);
+            // Level below, domed above. Where it is thinner than the grid can hold it has less water instead, or
+            // its rim would be a staircase.
+            float body = max(thick, 110.0);
+            float d = room > 0.0 ? min(body - up_there, up_there + 0.12 * body) : 900.0 * room - abs(up_there);
             if (d > inside.x) {
-                inside = vec2(d, mix(0.12, 1.0, smoothstep(0.0, 0.6, room)) * (1.0 - 0.45 * smoothstep(0.1, 1.0, lee)));
+                inside = vec2(d, thick / body * mix(0.3, 1.0, smoothstep(0.0, 0.6, room)) * (1.0 - 0.45 * smoothstep(0.1, 1.0, lee)));
             }
         }
     }
@@ -347,8 +349,9 @@ float small_heads(vec2 place) {
 
 // Where turrets stand, above 0: level bands along the wind, some tens of km long.
 float band_at(vec2 place) {
-    return smooth_noise(vec3(place * vec2(2.0, 13.0), 0.5), ivec3(2, 13, 64), pc.seed + 451) +
-           0.5 * smooth_noise(vec3(place * vec2(7.0, 29.0), 0.5), ivec3(7, 29, 64), pc.seed + 452) - mix(0.62, -0.62, pc.upper.z);
+    float band = smooth_noise(vec3(place * vec2(2.0, 13.0), 0.5), ivec3(2, 13, 64), pc.seed + 451) - mix(0.62, -0.62, pc.upper.z);
+    float ragged = smooth_noise(vec3(place * vec2(7.0, 29.0), 0.5), ivec3(7, 29, 64), pc.seed + 452);
+    return band + 0.5 * ragged * smoothstep(-0.22, 0.12, band);  // no islands beside them
 }
 
 // Turrets of unequal height in rows on one level base. Metres inside, about, below 0 outside.
@@ -369,7 +372,7 @@ float castles(vec3 at, float over) {
             uint h = cell_hash(wrapped(ivec3(c, size + 5), ivec3(cells, cells, 64)), pc.seed + 457);
             vec4 r = vec4(h & 255u, h >> 8 & 255u, h >> 16 & 255u, h >> 24) / 255.0;
             vec2 middle = (vec2(c) + 0.5 + 0.6 * (r.xy - 0.5)) / float(cells);
-            if (r.z > clamp(3.2 * (band_at(middle) - 0.02 - 0.03 * float(size)), 0.0, 0.92)) {
+            if (r.z >= clamp(3.6 * (band_at(middle) - 0.04 - 0.02 * float(size)), 0.0, 0.92)) {
                 continue;
             }
             float r5 = fract(13.0 * r.x + 7.0 * r.y);
@@ -599,7 +602,12 @@ void main() {
         // Only by eddies smaller than a heap: the wide ones are flat and would make it a pile of plates.
         float small = small_stir(at.xy, up);
         // They shape what is there, and make no crumbs beside it.
-        float in_heap = min(heap + 300.0 * small * smoothstep(-430.0, -80.0, heap), up + 25.0 + 40.0 * small);
+        float side = heap + 300.0 * small * smoothstep(-430.0, -80.0, heap);
+        float below = up + 40.0 + 70.0 * small;
+        // Level below, but round at its edge: cut off sharp it is a plate from below, and many are a pile of them.
+        const float round_m = 260.0;
+        float mine = clamp(0.5 + 0.5 * (below - side) / round_m, 0.0, 1.0);
+        float in_heap = mix(below, side, mine) - round_m * mine * (1.0 - mine);
         // Not steeper than small eddies can tear, or the sides show the grid as steps.
         float most_there = min(0.30 + 1.8e-3 * max(up, 0.0), 1.0);
         float water_there = shaped(in_heap, max(90.0, 3.5 * pc.air.y), most_there);
@@ -656,7 +664,12 @@ void main() {
         // Only right at the rims: a ray has to go carefully wherever there is any.
         fray *= smoothstep(-0.6 * pc.most_high, 0.0, excess);
     }
-    imageStore(field, voxel, vec4(weather_stored(excess), sqrt(clamp(fray, 0.0, 1.0)), 0.0, 0.0));
+    float stored = weather_stored(excess);
+    if (pc.upper_kind == UPPER_LENSES && excess > 0.0) {
+        // Their rims are so thin that the steps in which the field holds water would show as contour lines.
+        stored += (float(cell_hash(voxel, 509) & 255u) / 255.0 - 0.5) / 255.0;
+    }
+    imageStore(field, voxel, vec4(stored, sqrt(clamp(fray, 0.0, 1.0)), 0.0, 0.0));
     ivec3 cell = voxel * ivec3(imageSize(occupied).xy, VIPER_WEATHER_CLEAR_LAYERS) / imageSize(field);
     if (excess + 5.0 * fray > 0.0) {
         imageStore(occupied, cell, vec4(1.0));

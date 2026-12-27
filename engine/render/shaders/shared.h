@@ -482,6 +482,8 @@ struct CloudsFar {
                    // kept, w of light, the share that air takes over a metre that is about to be cloud
     VIPER_ARRAY(vec4, veils, VIPER_VEILS);  // clouds_veils.glsl
     vec4 air;                               // clouds_weather.glsl
+    vec4 reach;  // of the weather's clouds: x none is drawn farther away than this (m), y from here on they
+                 // fade
 };
 
 // One layer of a light volume, or all (clouds_sun.comp, clouds_open.comp).
