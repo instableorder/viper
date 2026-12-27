@@ -1,8 +1,8 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// The far view (clouds_far.glsl) out of the quarter of it that was marched in this frame and of what
-// it was in the last. Where nothing is known from before, the quarter alone, a little softer until
-// the other three have had their turn.
+// The far view (clouds_far.glsl) out of the share of it that was marched in this frame and of what
+// it was in the last. Where nothing is known from before, that share alone, softer until the others
+// have had their turn.
 //
 // Distances as in the march: r the surface the ray stopped at, below 0 where nobody saw the pixel;
 // g how far away the cloud is, below 0 while it is only filled in from its neighbours.
@@ -39,8 +39,9 @@ void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec2 size = vec2(far.shape.y);
     ivec2 mine = ivec2(far.turn.xy);
-    // The marched pixels around: those of this frame's turn lie two apart.
-    vec2 at = 0.5 * vec2(pixel - mine);
+    // The marched pixels around: those of this frame's turn.
+    const int apart = VIPER_CLOUDS_FAR_APART;
+    vec2 at = vec2(pixel - mine) / float(apart);
     ivec2 corner = ivec2(floor(at));
     vec2 part = at - vec2(corner);
     ivec2 last_cell = textureSize(new_image, 0).xy - 1;
@@ -74,21 +75,30 @@ void main() {
         }
     }
 
-    // Where this pixel was in the last frame, by how far away the cloud around it is.
+    // Where this pixel was in the last frame, by how far away the cloud around it is, and then by how
+    // far away the one is that is found there.
     vec2 place = (vec2(pixel) + 0.5) / size;
     vec3 dir = far_ray(place);
-    vec3 before = far_place((far.to_last * vec4(dir * nearest, 1.0)).xyz, far.shape.w);
     // A GPU's atan is some hundredths of a pixel off. Added up from frame to frame that shifts the
     // pixels the more the older they are, which shows as stripes: less what it is off right here.
     vec2 off = far_place(dir * mat3(far.axes), far.shape.x).xy - place;
-    vec2 was = (before.xy - off) * size - 0.5;
-    bool known = far.shape.z > 0.0 && before.z > 0.0 && all(greaterThan(was, vec2(1.0))) &&
-                 all(lessThan(was, size - 2.0));
+    bool known = far.shape.z > 0.0;
     vec2 kept_distance = vec2(-1.0, 0.0);
     vec4 kept = vec4(0.0, 0.0, 0.0, 1.0);
-    if (known) {
-        kept_distance = texelFetch(last_distance, ivec3(ivec2(was + 0.5), 0), 0).rg;
-        known = kept_distance.r >= 0.0;
+    vec2 was = vec2(0.0);
+    float away = nearest;
+    for (int k = 0; known && k < 2; ++k) {
+        vec3 before = far_place((far.to_last * vec4(dir * away, 1.0)).xyz, far.shape.w);
+        was = (before.xy - off) * size - 0.5;
+        known = before.z > 0.0 && all(greaterThan(was, vec2(1.0))) && all(lessThan(was, size - 2.0));
+        if (known) {
+            kept_distance = texelFetch(last_distance, ivec3(ivec2(was + 0.5), 0), 0).rg;
+            known = kept_distance.r >= 0.0;
+            if (abs(kept_distance.g) == 0.0 || abs(abs(kept_distance.g) - away) < 0.05 * away) {
+                break;
+            }
+            away = abs(kept_distance.g);
+        }
     }
     if (known) {
         kept = last_at(was, size);
@@ -100,14 +110,19 @@ void main() {
         return;
     }
     if (known) {
-        // Not far from what is there now, or a cloud that has moved on would leave a trail.
-        vec4 room = 0.5 * (most - least) + vec4(0.03 * most.rgb, 0.03);
+        // Not far from what is there now, or a cloud that has moved on would leave a trail. But the
+        // pixels marched now lie apart, and between them there may be a thin line of cloud: that stays
+        // until its own turn.
+        vec4 room = (pixel % apart == mine ? 0.5 : 1.5) * (most - least) + vec4(0.03 * most.rgb, 0.03);
+        if (pixel % apart != mine) {
+            room = max(room, vec4(0.5 * kept.rgb, 0.4));
+        }
         kept = clamp(kept, least - room, most + room);
         kept.a = clamp(kept.a, 0.0, 1.0);
         kept.rgb = max(kept.rgb, vec3(0.0));
     }
-    if ((pixel & 1) == mine) {
-        ivec3 cell = ivec3(clamp(pixel / 2, ivec2(0), last_cell), 0);
+    if (pixel % apart == mine) {
+        ivec3 cell = ivec3(clamp(pixel / apart, ivec2(0), last_cell), 0);
         vec2 d = texelFetch(new_distance, cell, 0).rg;
         if (d.r >= 0.0) {
             vec4 c = texelFetch(new_image, cell, 0);

@@ -238,7 +238,7 @@ void main() {
     ViewData v = frame.views[gl_ViewIndex];
 #ifdef FAR_VIEW
     // From the first eye: the others are too close by to matter so far out.
-    vec3 dir = far_ray((floor(gl_FragCoord.xy) * 2.0 + far.turn.xy + 0.5) / far.shape.y);
+    vec3 dir = far_ray((floor(gl_FragCoord.xy) * float(VIPER_CLOUDS_FAR_APART) + far.turn.xy + 0.5) / far.shape.y);
     float surface = far_surface(dir);
     out_march = vec4(0.0, 0.0, 0.0, 1.0);
     out_distance = vec2(surface, 0.0);

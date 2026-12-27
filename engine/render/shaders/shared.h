@@ -433,6 +433,7 @@ struct CloudsHistory {
 
 // The far view of the clouds (clouds_far.glsl).
 #define VIPER_CLOUDS_FAR_M 5000.0f  // where it begins
+#define VIPER_CLOUDS_FAR_APART 3     // the pixels marched in one frame lie this far apart, each way
 struct CloudsFar {
     mat4 axes;     // rotation: its axes (x right, y down, z forward) -> ECEF
     mat4 to_last;  // camera-relative ECEF -> its axes in the last frame, from where the eye was then

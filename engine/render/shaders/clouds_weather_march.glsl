@@ -36,12 +36,14 @@ WeatherPoint weather_body(vec3 at, float foot) {
 
 // With the smallest eddies, as far as they are not smaller than a sample.
 float weather_detailed(vec3 at, WeatherPoint p, float foot) {
-    if (foot > 20.0 || abs(p.excess) > WEATHER_NOISE_MOST * p.fray) {
+    // Deep in a cloud and far from one they change nothing that shows.
+    float shows = 1.0 - smoothstep(0.5, 1.0, abs(p.excess) / (WEATHER_NOISE_MOST * p.fray + 1.0e-6));
+    if (foot > 20.0 || shows <= 0.0) {
         return p.excess;
     }
     float lod = log2(max(foot * (float(VIPER_WEATHER_NOISE_SIZE) / VIPER_WEATHER_NOISE_M), 1.0));
     float eddies = 2.0 * textureLod(detail_volume, at / VIPER_WEATHER_NOISE_M, lod).r - 1.0;
-    return p.excess + p.fray * WEATHER_NOISE_MOST * eddies;
+    return p.excess + shows * p.fray * WEATHER_NOISE_MOST * eddies;
 }
 
 // The droplets there, g/kg.

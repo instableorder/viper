@@ -82,10 +82,10 @@ private:
         VkPipeline far_keep = VK_NULL_HANDLE;
         VkPipeline near = VK_NULL_HANDLE;
         VkPipeline near_after = VK_NULL_HANDLE;
-        VkPipeline far_behind = VK_NULL_HANDLE;      // lays the far view behind it
-        VkPipeline far_and_behind = VK_NULL_HANDLE;  // and the sheets behind that
+        VkPipeline far_and_behind = VK_NULL_HANDLE;  // lays it and the sheets behind them
         VkPipeline smooth = VK_NULL_HANDLE;
         VkPipeline upsample = VK_NULL_HANDLE;
+        VkPipeline upsample_far = VK_NULL_HANDLE;  // and the far view behind
         void destroy(Gpu& gpu) {
             gpu.destroy_later(march);
             gpu.destroy_later(before);
@@ -95,10 +95,10 @@ private:
             gpu.destroy_later(far_keep);
             gpu.destroy_later(near);
             gpu.destroy_later(near_after);
-            gpu.destroy_later(far_behind);
             gpu.destroy_later(far_and_behind);
             gpu.destroy_later(smooth);
             gpu.destroy_later(upsample);
+            gpu.destroy_later(upsample_far);
         }
     };
     // What a view keeps between frames: the march image and the set that reads it.
@@ -120,8 +120,8 @@ private:
         // the cumulus wrote.
         std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> march_sets{};
         std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> behind_sets{};
-        // The far view (shaders/clouds_far.glsl): what is marched in a frame, a quarter of the
-        // whole, and the whole of this frame and the last, by turns.
+        // The far view (shaders/clouds_far.glsl): the share of it that is marched in a frame, and
+        // the whole of this frame and the last, by turns.
         std::uint32_t far_size = 0;  // pixels along each side, 0: none
         Image far_new;
         Image far_new_distance;
@@ -129,6 +129,7 @@ private:
         std::array<Image, 2> far_distance;
         std::array<Buffer, kFramesInFlight> far_block{};  // gpu::CloudsFar
         std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> far_sets{};
+        std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> final_sets{};  // upsample_far
         Mat3d far_axes;  // ECEF -> its axes
         double far_half_angle = 0.0;
         sim::Vec3 far_eye;

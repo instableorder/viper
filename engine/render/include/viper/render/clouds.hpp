@@ -107,6 +107,8 @@ struct QualityNumbers {
     std::uint32_t steps;  // the most places a ray looks at (effective_steps)
     // The same up to where the far view begins (RenderSettings::clouds_far_view), 0: without one.
     std::uint32_t near_steps;
+    // How fine the far view is, over the pixels in the middle of the eye's image, along each axis.
+    float far_scale = 1.0F;
 };
 [[nodiscard]] QualityNumbers quality_numbers(Quality q) noexcept;
 // CloudLight::glow_fade for how deep light soaks into the clouds, 0..1.

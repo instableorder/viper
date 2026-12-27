@@ -331,8 +331,6 @@ bool CloudsPass::create_pipelines(const TargetFormat& format) {
     p.near = create_graphics_pipeline(ctx_.gpu(), d);
     d.fragment = near_after;
     p.near_after = create_graphics_pipeline(ctx_.gpu(), d);
-    d.fragment = "clouds_far_behind.frag";
-    p.far_behind = create_graphics_pipeline(ctx_.gpu(), d);
     d.fragment = "clouds_far_and_sheets_behind.frag";
     p.far_and_behind = create_graphics_pipeline(ctx_.gpu(), d);
     d.view_mask = 0;
@@ -362,12 +360,14 @@ bool CloudsPass::create_pipelines(const TargetFormat& format) {
     d.blend = GraphicsPipelineDesc::Blend::Premultiplied;
     d.write_masks = {kRgb};
     p.upsample = create_graphics_pipeline(ctx_.gpu(), d);
+    d.fragment = "clouds_upsample.frag+FAR";
+    p.upsample_far = create_graphics_pipeline(ctx_.gpu(), d);
     const bool built = p.march != VK_NULL_HANDLE && p.before != VK_NULL_HANDLE &&
                        p.march_after != VK_NULL_HANDLE && p.behind != VK_NULL_HANDLE &&
                        p.far != VK_NULL_HANDLE && p.far_keep != VK_NULL_HANDLE &&
                        p.near != VK_NULL_HANDLE && p.near_after != VK_NULL_HANDLE &&
-                       p.far_behind != VK_NULL_HANDLE && p.far_and_behind != VK_NULL_HANDLE &&
-                       p.smooth != VK_NULL_HANDLE && p.upsample != VK_NULL_HANDLE;
+                       p.far_and_behind != VK_NULL_HANDLE && p.smooth != VK_NULL_HANDLE &&
+                       p.upsample != VK_NULL_HANDLE && p.upsample_far != VK_NULL_HANDLE;
     pipes_.add(format, p);
     return built;
 }
@@ -609,8 +609,8 @@ void CloudsPass::release(ViewImages& v) {
     for (std::size_t slot = 0; slot < v.sets.size(); ++slot) {
         ctx_.gpu().destroy_later(v.history[slot]);
         ctx_.gpu().destroy_later(v.far_block[slot]);
-        for (auto* sets :
-             {&v.march_sets[slot], &v.behind_sets[slot], &v.sets[slot], &v.far_sets[slot]}) {
+        for (auto* sets : {&v.march_sets[slot], &v.behind_sets[slot], &v.sets[slot],
+                           &v.far_sets[slot], &v.final_sets[slot]}) {
             for (VkDescriptorSet& set : *sets) {
                 ctx_.free_later(set);
             }
@@ -676,8 +676,8 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
             to = g.create_image(d, std::format("clouds far view ({})", name));
             made = made && to.image != VK_NULL_HANDLE;
         };
-        image(found->far_new, kMarchFormat, far_size / 2);
-        image(found->far_new_distance, kDistanceFormat, far_size / 2);
+        image(found->far_new, kMarchFormat, far_size / VIPER_CLOUDS_FAR_APART);
+        image(found->far_new_distance, kDistanceFormat, far_size / VIPER_CLOUDS_FAR_APART);
         for (std::size_t i = 0; i < 2; ++i) {
             image(found->far[i], kMarchFormat, far_size);
             image(found->far_distance[i], kDistanceFormat, far_size);
@@ -695,10 +695,12 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
             found->behind_sets[slot][turn] = ctx_.allocate(march_set_layout_);
             found->sets[slot][turn] = ctx_.allocate(set_layout_);
             found->far_sets[slot][turn] = ctx_.allocate(set_layout_);
+            found->final_sets[slot][turn] = ctx_.allocate(set_layout_);
             made = made && found->march_sets[slot][turn] != VK_NULL_HANDLE &&
                    found->behind_sets[slot][turn] != VK_NULL_HANDLE &&
                    found->sets[slot][turn] != VK_NULL_HANDLE &&
-                   found->far_sets[slot][turn] != VK_NULL_HANDLE;
+                   found->far_sets[slot][turn] != VK_NULL_HANDLE &&
+                   found->final_sets[slot][turn] != VK_NULL_HANDLE;
         }
     }
     if (!made) {
@@ -758,6 +760,14 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
                     .image(12, kTexture, found->far[1 - turn].view, kRead, ctx_.linear_clamp())
                     .image(13, kTexture, found->far_distance[1 - turn].view, kRead, nearest_)
                     .write(ctx_.device(), found->far_sets[slot][turn]);
+                DescriptorWriter()
+                    .image(6, kTexture, depth_view, kRead, nearest_)
+                    .image(7, kTexture, found->far[turn].view, kRead, ctx_.linear_clamp())
+                    .image(8, kTexture, found->between.view, kRead, nearest_)
+                    .image(9, kTexture, found->smooth[turn].view, kRead, nearest_)
+                    .buffer(11, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, found->far_block[slot])
+                    .image(13, kTexture, found->far_distance[turn].view, kRead, nearest_)
+                    .write(ctx_.device(), found->final_sets[slot][turn]);
             }
         }
     }
@@ -828,13 +838,15 @@ void CloudsPass::write_far(ViewImages& v, std::span<const SceneView> cameras, st
     b.to_last = to_float4x4(last_axes, to_float(last_axes * moved));
     b.shape = {static_cast<float>(v.far_half_angle), static_cast<float>(v.far_size),
                known ? 1.0F : 0.0F, static_cast<float>(last_half_angle)};
-    // The four pixels in an order that leaves no lines.
-    constexpr std::array<std::array<float, 2>, 4> kTurns{
-        {{0.0F, 0.0F}, {1.0F, 1.0F}, {1.0F, 0.0F}, {0.0F, 1.0F}}};
-    const std::array<float, 2>& turn = kTurns[v.far_turns++ % kTurns.size()];
-    // As much over the four frames until a pixel's next turn as is kept elsewhere in four.
-    const double keep = std::pow(std::clamp(settings_.clouds_keep, 0.0, 0.98), 4.0);
-    b.turn = {turn[0], turn[1], static_cast<float>(keep), 0.0F};
+    // Each step goes to another row and another column: no lines run through the picture.
+    constexpr int kApart = VIPER_CLOUDS_FAR_APART;
+    constexpr int kTurns = kApart * kApart;
+    const int turn = static_cast<int>(v.far_turns++ % kTurns);
+    const int row = turn % kApart;
+    const int column = (turn / kApart + 2 * row) % kApart;
+    // As much until a pixel's next turn as is kept elsewhere in as many frames.
+    const double keep = std::pow(std::clamp(settings_.clouds_keep, 0.0, 0.98), kTurns);
+    b.turn = {static_cast<float>(column), static_cast<float>(row), static_cast<float>(keep), 0.0F};
     std::memcpy(v.far_block[slot].mapped, &b, sizeof b);
 }
 
@@ -851,8 +863,8 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
         pipes->march_after == VK_NULL_HANDLE || pipes->behind == VK_NULL_HANDLE ||
         pipes->far == VK_NULL_HANDLE || pipes->far_keep == VK_NULL_HANDLE ||
         pipes->near == VK_NULL_HANDLE || pipes->near_after == VK_NULL_HANDLE ||
-        pipes->far_behind == VK_NULL_HANDLE || pipes->far_and_behind == VK_NULL_HANDLE ||
-        pipes->smooth == VK_NULL_HANDLE || pipes->upsample == VK_NULL_HANDLE) {
+        pipes->far_and_behind == VK_NULL_HANDLE || pipes->smooth == VK_NULL_HANDLE ||
+        pipes->upsample == VK_NULL_HANDLE || pipes->upsample_far == VK_NULL_HANDLE) {
         return;
     }
     const clouds::QualityNumbers quality =
@@ -869,11 +881,14 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
         size =
             clouds::march_extent_by_angle(target, std::span{fovs}.first(rc.cameras.size()), scale);
     }
-    // Half as wide again as an eye's image: that much more is seen across its corners, and the
-    // room.
+    // As many pixels as this over the eye's, and it is as fine as the middle of the eye's image: it
+    // is even in angle and holds what is seen across the corners and the room.
+    constexpr double kFarWide = 1.15;
     const bool with_far =
         !lab_ && settings_.clouds_far_view && quality.near_steps > 0 && rc.name == "main";
-    const std::uint32_t far_size = with_far ? size.width * 3 / 4 * 2 : 0;
+    const auto far_pixels = static_cast<std::uint32_t>(kFarWide * quality.far_scale * target.width);
+    const std::uint32_t far_size =
+        with_far ? far_pixels / VIPER_CLOUDS_FAR_APART * VIPER_CLOUDS_FAR_APART : 0;
     ViewImages* v = images_for(rc.name, t, {size.width, size.height}, far_size);
     if (v == nullptr) {
         return;
@@ -974,6 +989,21 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
                      numbers);
             });
     };
+    // Lays the clouds over the scene.
+    Image* const color = &t.color;
+    const auto last_step = [&](VkPipeline pipe, VkDescriptorSet with, std::vector<Image*> read) {
+        std::vector<ImageUse> uses{{depth, Use::SampledGraphics}, {color, Use::ColorWrite}};
+        for (Image* r : read) {
+            uses.push_back({r, Use::SampledGraphics});
+        }
+        rc.graph.add_pass("clouds upsample" + suffix, std::move(uses),
+                          [color, draw, with, eyes = t.format.view_mask(), push, pipe,
+                           layout = layout_, extent = t.extent](PassContext& c) {
+                              Image* const images[] = {color};
+                              draw(c, layout, with, pipe, extent, images,
+                                   VK_ATTACHMENT_LOAD_OP_LOAD, eyes, push);
+                          });
+    };
     const VkDescriptorSet first = v->march_sets[rc.slot][v->turn];
     const std::uint32_t eyes = t.format.view_mask();
     const bool sheets = clouds::any_sheet(settings_.clouds_sheets);
@@ -1007,9 +1037,13 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
                 draw(c, layout, with, pipe, {size, size}, images, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                      0, push);
             });
-        march(sheets ? "sheets behind" : "behind",
-              sheets ? pipes->far_and_behind : pipes->far_behind,
-              {smooth, &v->between, far, far_distance}, &v->march, distance, second, push, eyes);
+        if (!sheets) {
+            last_step(pipes->upsample_far, v->final_sets[rc.slot][v->turn],
+                      {smooth, &v->between, far, far_distance});
+            return;
+        }
+        march("sheets behind", pipes->far_and_behind, {smooth, &v->between, far, far_distance},
+              &v->march, distance, second, push, eyes);
     } else if (sheets) {
         march("march", pipes->march_after, before, smooth, &v->between, first, push, eyes);
         march("sheets behind", pipes->behind, middle, &v->march, distance, second, push, eyes);
@@ -1028,19 +1062,7 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
             draw(c, layout, set, pipe, v->march_extent, images, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                  eyes, push);
         });
-    Image* color = &t.color;
-    rc.graph.add_pass("clouds upsample" + suffix,
-                      {{depth, Use::SampledGraphics},
-                       {smooth, Use::SampledGraphics},
-                       {distance, Use::SampledGraphics},
-                       {color, Use::ColorWrite}},
-                      [color, draw, set, eyes, push, layout = layout_, pipe = pipes->upsample,
-                       extent = t.extent](PassContext& c) {
-                          Image* const images[] = {color};
-                          // The scene is under the clouds.
-                          draw(c, layout, set, pipe, extent, images, VK_ATTACHMENT_LOAD_OP_LOAD,
-                               eyes, push);
-                      });
+    last_step(pipes->upsample, set, {smooth, distance});
 }
 
 }  // namespace viper::render
