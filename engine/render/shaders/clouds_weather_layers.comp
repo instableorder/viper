@@ -38,7 +38,7 @@ void main() {
         // Broad swells, a few sizes, each a good deal lower than the last.
         float swell = 0.50 * bumps(flat_at, 1900.0, 2.6, 11) + 0.26 * bumps(flat_at, 900.0, 2.2, 12) +
                       0.13 * bumps(flat_at, 430.0, 1.8, 13);
-        float top = m.x * (1.0 + 0.6 * swell);
+        float top = m.x * (1.0 + 1.0 * swell);
         // Cumulus: round tops with creases between them, higher in the middle of where they grow.
         if (m.y > 0.0) {
             float heads = abs(bumps(at, 1300.0, 1.0, 21)) + 0.5 * abs(bumps(at, 620.0, 1.0, 22)) +

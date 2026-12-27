@@ -292,7 +292,7 @@ std::vector<float4> layer_maps(const Weather& weather) {
                             leaning_noise(x, y, along, up, lean, seed + 4U) +
                             0.45F * leaning_noise(x, y, 2 * along, 2 * up, 2 * lean, seed + 5U);
                 // What frays the edges: the smaller, the less stretched.
-                float high = 0.30F * weather.broken;
+                float high = 0.45F * weather.broken;
                 float drawn = std::max(0.7F * stretch, 2.0F);
                 for (int k = 2, rows = 4 * up; k < 7; ++k, rows *= 2) {
                     const int cells = std::max(
@@ -308,7 +308,7 @@ std::vector<float4> layer_maps(const Weather& weather) {
                                     0.5F * leaning_noise(x, y, 8, 18, 0, seed + 21U);
                 const float edge = 2.06F * (std::pow(1.0F - weather.growth, 0.14F) -
                                             std::pow(weather.growth, 0.14F));
-                map[at].y = (low ? 1.0F : 0.35F) * smoothstep(edge - 0.18F, edge + 0.18F, grows);
+                map[at].y = (low ? 1.0F : 0.6F) * smoothstep(edge - 0.18F, edge + 0.18F, grows);
                 map[at].z = height + 50.0F * leaning_noise(x0, y0, 3, 5, 0, seed + 22U);
                 map[at].w = leaning_noise(x, y, 2, 5, 0, seed + 23U);
             }
