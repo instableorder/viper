@@ -61,8 +61,8 @@ WeatherPoint weather_point(vec3 at, float foot) {
 // Of firm cloud, 0..1. Where it dissolves the edge is wide and thin.
 float weather_density(WeatherPoint p, float foot) {
     float soft = 1.0 - smoothstep(0.1, 0.7, p.firm);
-    float edge = max(mix(14.0, 50.0, soft), 1.2 * foot);
-    return smoothstep(0.0, edge, p.inside) * mix(1.0, 0.5, soft);
+    float edge = max(mix(14.0, 90.0, soft), 1.2 * foot);
+    return smoothstep(0.0, edge, p.inside) * mix(1.0, 0.18, soft);
 }
 
 vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight light) {

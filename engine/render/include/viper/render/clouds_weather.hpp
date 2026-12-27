@@ -28,6 +28,7 @@ struct Weather {
     float wind = 0.0F;      // how much faster it blows each km higher up (m/s): draws clouds out
     float banks = 0.0F;     // share of the sky with flat banks of cloud above the low ones, 0..1
     int levels = 1;         // at how many heights they lie, 1..4: each has a share of its own
+    bool still = false;     // lies in layers (layer_maps) instead of being simulated
     std::uint32_t seed = 1;
 };
 
@@ -35,34 +36,38 @@ struct Weather {
 inline constexpr Weather kScattered{.name = "scattered"};
 // A deck of wide masses of every size with deep gaps between them.
 inline constexpr Weather kBroken{.name = "broken",
-                                 .cover = 0.72F,
-                                 .size = 7000.0F,
-                                 .depth = 1000.0F,
+                                 .cover = 0.66F,
+                                 .size = 6000.0F,
+                                 .depth = 620.0F,
                                  .broken = 0.6F,
-                                 .growth = 0.35F,
+                                 .growth = 0.4F,
                                  .stretch = 3.0F,
-                                 .wind = 4.0F};
+                                 .banks = 0.12F,
+                                 .levels = 2,
+                                 .still = true};
 // Closed fields of low heads that end at open sky, and long flat banks above them.
 inline constexpr Weather kBanks{.name = "banks",
-                                .cover = 0.58F,
-                                .size = 16000.0F,
-                                .depth = 520.0F,
-                                .broken = 0.25F,
-                                .growth = 0.2F,
-                                .stretch = 3.5F,
-                                .wind = 2.0F,
-                                .banks = 0.35F};
+                                .cover = 0.5F,
+                                .size = 9000.0F,
+                                .depth = 380.0F,
+                                .broken = 0.5F,
+                                .growth = 0.4F,
+                                .stretch = 3.0F,
+                                .banks = 0.34F,
+                                .levels = 4,
+                                .still = true};
 
 // Flat ragged sheets at several heights, one above the other.
 inline constexpr Weather kLayers{.name = "layers",
-                                 .cover = 0.22F,
-                                 .size = 12000.0F,
-                                 .depth = 280.0F,
-                                 .broken = 0.45F,
+                                 .cover = 0.35F,
+                                 .size = 7000.0F,
+                                 .depth = 300.0F,
+                                 .broken = 0.8F,
                                  .growth = 0.25F,
-                                 .stretch = 1.6F,
-                                 .banks = 0.32F,
-                                 .levels = 3};
+                                 .stretch = 3.0F,
+                                 .banks = 0.3F,
+                                 .levels = 4,
+                                 .still = true};
 
 // "broken", "broken,cover=0.5,seed=3" or "cover=0.2": a weather by its name, or the first one, with
 // some of its numbers changed. Nothing if it is not of that form.
@@ -76,6 +81,15 @@ inline constexpr Weather kLayers{.name = "layers",
 //   z  as x, for the banks above
 //   w  how thick a bank is there (m)
 [[nodiscard]] std::vector<float4> weather_map(const Weather& weather);
+
+// Clouds that lie in layers: long continuous banks, thin towards their edges. For each layer, the
+// low clouds first and then the high banks, a square of VIPER_WEATHER_LAYER_MAP_SIZE texels a side
+// over one repeat, east fastest:
+//   x  how thick it is (m), below 0 beside it, falling off slowly on both sides of its edge
+//   y  how much cumulus grows out of it, 0..1
+//   z  its underside above the clouds' base (m)
+[[nodiscard]] std::vector<float4> layer_maps(const Weather& weather);
+[[nodiscard]] int layer_count(const Weather& weather) noexcept;
 
 // The air between the clouds, for each of `layers` cells of `cell_m` metres, the lowest
 // VIPER_WEATHER_GROUND_M below the clouds' base:

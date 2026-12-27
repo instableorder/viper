@@ -363,6 +363,7 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 // that repeats, in cells as high as wide, and what comes out is stored finer.
 #define VIPER_WEATHER_TILE_M 40960.0f  // the square: half of VIPER_CLOUDS_MAP_M
 #define VIPER_WEATHER_MAP_SIZE 512     // texels a side of the map it starts with
+#define VIPER_WEATHER_LAYER_MAP_SIZE 1024  // texels a side of the maps of layers
 #define VIPER_WEATHER_CELLS 1024       // along a side
 #define VIPER_WEATHER_LAYERS 80
 #define VIPER_WEATHER_GROUND_M 640.0f  // the simulated air begins this far below the clouds' base

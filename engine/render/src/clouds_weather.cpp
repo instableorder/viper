@@ -99,6 +99,33 @@ float bumps(float x, float y, const Layers& l, float stretch, std::uint32_t seed
     return sum / std::sqrt(all);
 }
 
+// As noise(), over the whole repeat (`x`, `y` 0..1), with bumps that lean: over its length a row of
+// them climbs by `lean` rows. The corners it is made of repeat with that lean, so there is no seam.
+float leaning_noise(float x, float y, int along, int up, int lean, std::uint32_t seed) {
+    const float u = x * static_cast<float>(along);
+    const float v = y * static_cast<float>(up) + x * static_cast<float>(lean);
+    const float fu = std::floor(u);
+    const float fv = std::floor(v);
+    const auto corner = [&](int du, int dv) {
+        const int i = static_cast<int>(fu) + du;
+        const int rounds =
+            static_cast<int>(std::floor(static_cast<float>(i) / static_cast<float>(along)));
+        const int j = static_cast<int>(fv) + dv - rounds * lean;
+        const auto a = static_cast<std::uint32_t>(i - rounds * along);
+        const auto b = static_cast<std::uint32_t>(((j % up) + up) % up);
+        const std::uint32_t h = mixed(a + mixed(b + mixed(seed)));
+        const float turn =
+            static_cast<float>(h >> 8U) * (2.0F * std::numbers::pi_v<float> / 0x1p24F);
+        return std::cos(turn) * (u - fu - static_cast<float>(du)) +
+               std::sin(turn) * (v - fv - static_cast<float>(dv));
+    };
+    const auto ease = [](float t) { return t * t * t * (t * (t * 6.0F - 15.0F) + 10.0F); };
+    const float a = ease(u - fu);
+    const float b = ease(v - fv);
+    return 1.5F * std::lerp(std::lerp(corner(0, 0), corner(1, 0), a),
+                            std::lerp(corner(0, 1), corner(1, 1), a), b);
+}
+
 // The value that this share of `values` lies above.
 float above(std::vector<float> values, float share) {
     const auto n = static_cast<std::ptrdiff_t>(values.size());
@@ -216,6 +243,76 @@ std::vector<float4> weather_map(const Weather& weather) {
         map[i] = {good, weather.depth * tall, bank, std::clamp(thick, 120.0F, 600.0F)};
     }
     return map;
+}
+
+int layer_count(const Weather& weather) noexcept {
+    return 1 + (weather.banks > 0.0F ? weather.levels : 0);
+}
+
+std::vector<float4> layer_maps(const Weather& weather) {
+    constexpr int kSide = VIPER_WEATHER_LAYER_MAP_SIZE;
+    constexpr std::size_t kAll = std::size_t{kSide} * kSide;
+    const std::uint32_t first_seed = mixed(weather.seed) & 0xffffffU;
+    const int layers = layer_count(weather);
+    std::vector<float4> maps(kAll * static_cast<std::size_t>(layers));
+    std::vector<float> good(kAll);
+    for (int layer = 0; layer < layers; ++layer) {
+        const bool low = layer == 0;
+        const std::uint32_t seed = first_seed + static_cast<std::uint32_t>(layer) * 10007U;
+        // Across the wind and along it. The wind turns a little with height.
+        const int up = std::max(static_cast<int>(std::lround(kTile / weather.size)), 2);
+        const float stretch = weather.stretch * (low ? 1.0F : 2.0F);
+        const int along =
+            std::max(static_cast<int>(std::lround(static_cast<float>(up) / stretch)), 1);
+        constexpr std::array<int, 5> kLeans{1, -1, 2, 0, -2};
+        const int lean = kLeans[static_cast<std::size_t>(layer) % kLeans.size()];
+        const float share = low ? weather.cover : weather.banks;
+        const float thick = low ? weather.depth : 0.75F * weather.depth;
+        // The high ones share the room up to the top of the field.
+        const float height = low ? 0.0F
+                                 : 700.0F + 1450.0F * static_cast<float>(layer - 1) /
+                                                static_cast<float>(std::max(weather.levels - 1, 1));
+        float4* const map = &maps[kAll * static_cast<std::size_t>(layer)];
+        parallel(kSide, [&](int j) {
+            for (int i = 0; i < kSide; ++i) {
+                const float x0 = (static_cast<float>(i) + 0.5F) / static_cast<float>(kSide);
+                const float y0 = (static_cast<float>(j) + 0.5F) / static_cast<float>(kSide);
+                const float x = x0 + 0.03F * leaning_noise(x0, y0, 2, 3, 0, seed + 1U);
+                const float y = y0 + 0.02F * leaning_noise(x0, y0, 2, 3, 0, seed + 2U);
+                float sum = 0.45F * leaning_noise(x, y, 1, 2, 0, seed + 3U) +
+                            leaning_noise(x, y, along, up, lean, seed + 4U) +
+                            0.45F * leaning_noise(x, y, 2 * along, 2 * up, 2 * lean, seed + 5U);
+                // What frays the edges: the smaller, the less stretched.
+                float high = 0.30F * weather.broken;
+                float drawn = std::max(0.7F * stretch, 2.0F);
+                for (int k = 2, rows = 4 * up; k < 7; ++k, rows *= 2) {
+                    const int cells = std::max(
+                        static_cast<int>(std::lround(static_cast<float>(rows) / drawn)), 1);
+                    sum += high * leaning_noise(x, y, cells, rows, 0,
+                                                seed + 4U + static_cast<std::uint32_t>(k));
+                    high *= 0.62F;
+                    drawn = std::max(0.75F * drawn, 1.6F);
+                }
+                const auto at = static_cast<std::size_t>(j) * kSide + static_cast<std::size_t>(i);
+                good[at] = sum;
+                const float grows = leaning_noise(x, y, 4, 9, 0, seed + 20U) +
+                                    0.5F * leaning_noise(x, y, 8, 18, 0, seed + 21U);
+                const float edge = 2.06F * (std::pow(1.0F - weather.growth, 0.14F) -
+                                            std::pow(weather.growth, 0.14F));
+                map[at].y = (low ? 1.0F : 0.35F) * smoothstep(edge - 0.18F, edge + 0.18F, grows);
+                map[at].z = height + 50.0F * leaning_noise(x0, y0, 3, 5, 0, seed + 22U);
+                map[at].w = leaning_noise(x, y, 2, 5, 0, seed + 23U);
+            }
+        });
+        const float rim = above(good, share);
+        for (std::size_t at = 0; at < kAll; ++at) {
+            const float in = (good[at] - rim) / 0.45F;
+            // Level inside, and thinner and thinner over a kilometre or so towards the edge.
+            const float full = thick * (1.0F + 0.45F * map[at].w);
+            map[at].x = in > 0.0F ? full * (1.0F - std::exp(-1.6F * in)) : 1.6F * thick * in;
+        }
+    }
+    return maps;
 }
 
 float most_vapour(float theta, float exner, float pressure) noexcept {
