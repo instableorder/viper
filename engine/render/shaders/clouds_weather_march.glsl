@@ -39,7 +39,7 @@ WeatherPoint weather_body(vec3 at, float foot) {
     // No coarser than this, or flat banks are thinner than a voxel is high.
     float lod = min(log2(max(foot / veiled.air.y, 1.0)), 2.0);
     vec2 f = textureLod(shape_volume, weather_place(veiled.air, at), lod).xy;
-    return WeatherPoint(weather_excess(f.x), weather_fray(f.y));
+    return WeatherPoint(weather_excess(f.x) - weather_no_storm(veiled.air, at), weather_fray(f.y));
 }
 
 // With the smallest eddies, as far as they are not smaller than a sample.
@@ -74,9 +74,9 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
     float tau = 32.0 * weather_droplets(next, weather_body(next, foot), foot) +
                 60.0 * weather_water(far_off.excess, weather_unseen(veiled.air, far_off.fray, max(foot, 30.0)));
     tau *= WEATHER_LIGHT_EXTINCTION;
-    vec2 far = textureLod(sun_depth, weather_place(veiled.air, at + 92.0 * to_sun), 0.0).rg;
+    vec2 far = textureLod(sun_depth, weather_light_place(veiled.air, at + 92.0 * to_sun), 0.0).rg;
     tau += far.r;
-    vec2 open = textureLod(open_volume, weather_place(veiled.air, at), 0.0).xy;
+    vec2 open = textureLod(open_volume, weather_light_place(veiled.air, at), 0.0).xy;
     // Less than for the cumulus of balls: with all of it a sunlit face would send back more light than
     // falls on it.
     float glow = 0.35 * CLOUD_GLOW * exp(-light.glow_fade * tau);

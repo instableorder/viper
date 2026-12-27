@@ -396,13 +396,16 @@ struct VeilPush {  // clouds_veil.comp; lengths over the map's
 
 // For all shaders that make the weather's clouds; each reads what it needs.
 struct WeatherPush {
-    vec4 to_sun;  // xyz unit vector in the field
+    vec4 to_sun;  // xyz unit vector in the field. In clouds_weather_store.comp instead: x 1 if the upper
+                  // storey is lens clouds, y how many storms there are, z how high they are (m), w how
+                  // far all eddies together change the water, over the smallest ones
     vec4 cells;   // of the grid these eddies are laid on (m): x along the wind, y across, z high,
                   // w where it begins above the clouds' base
     vec4 before;  // of the grid of the next larger ones: x where it begins, y how high it is (m),
                   // 0 if there are none
     vec4 air;     // clouds_weather.glsl
-    float eddy_m;       // how wide the eddies are
+    float eddy_m;       // how wide the eddies are. In clouds_weather_store.comp instead: the most droplets
+                        // there are in the lower storey (g/kg)
     float drawn;        // and how many times as long along the wind
     float flat_m;       // how high they are where the air lies still
     float tall_m;       // and where clouds grow

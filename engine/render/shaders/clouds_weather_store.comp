@@ -23,6 +23,77 @@ layout(set = 0, binding = 12, std430) buffer TopBlock {
     uint highest;  // layer of the field with cloud in it, and 1
 };
 
+// Lens clouds: air that flows over a ridge swings up and down behind it, and where it is up there is
+// cloud, smooth, in the same place all the time. Where the air has moist and dry layers the lenses lie
+// one above the other like plates. Metres inside, about, below 0 outside.
+float lens(vec3 at, float up) {
+    vec2 place = at.xy / VIPER_WEATHER_TILE_M;
+    float bend = smooth_noise(vec3(place * vec2(3.0, 5.0), 0.4), ivec3(3, 5, 64), pc.seed + 501) +
+                 0.35 * smooth_noise(vec3(place * vec2(9.0, 13.0), 0.4), ivec3(9, 13, 64), pc.seed + 502);
+    float wave = cos(6.2831853 * (place.x * 3.0 + 0.35 * bend));  // three rows over the square
+    float along = smooth_noise(vec3(place * vec2(3.0, 7.0), 0.8), ivec3(3, 7, 64), pc.seed + 503) +
+                  0.3 * smooth_noise(vec3(place * vec2(6.0, 17.0), 0.8), ivec3(6, 17, 64), pc.seed + 504);
+    float swing = 0.75 * wave + 1.1 * along - 0.62;  // above 0 where the air is up far enough
+    const float apart = 260.0;
+    float over = up - (pc.air.z + 330.0) - 150.0 * wave;
+    float plate = clamp(floor(over / apart + 0.5), 0.0, 3.0);
+    // Each a little smaller than the one below, and not all of them everywhere.
+    float room = swing - 0.13 * plate - 0.10 * abs(smooth_noise(vec3(place * 5.0, plate), ivec3(5, 5, 64), pc.seed + 505));
+    float thick = 120.0 * sqrt(max(room, 0.0));
+    return room > 0.0 ? thick - abs(over - plate * apart + 0.35 * thick) : 200.0 * room - 10.0;
+}
+
+// Round heads side by side with creases between them, `wide` metres each: 0 on top, down to -1 and less in
+// the creases.
+float billows(vec3 at, float wide, int seed) {
+    int cells = int(round(VIPER_WEATHER_TILE_M / wide));
+    return 3.4 * abs(smooth_noise(at * (float(cells) / VIPER_WEATHER_TILE_M), ivec3(cells), seed)) - 1.7;
+}
+
+// Storms: a column of heads that rises until the lid of the stratosphere stops it; there it flares out
+// and spreads into an anvil, far down the wind and a little against it. x metres inside, about, y how
+// much it is anvil, 0..1.
+vec2 storm(vec3 at) {
+    float inside = -1.0e4;
+    float anvil = 0.0;
+    int most = int(pc.to_sun.y);
+    for (int i = 0; i < most; ++i) {
+        uint h = cell_hash(ivec3(i, 3, 1), pc.seed + 601);
+        vec3 r = vec3(h & 1023u, h >> 10 & 1023u, h >> 20 & 1023u) / 1023.0;
+        // One alone stands so that all of it lies within the square, several in a line across the wind.
+        vec2 middle = most == 1 ? WEATHER_LONE_AT / VIPER_WEATHER_TILE_M
+                                : vec2(0.30 + 0.12 * r.x + 0.05 * sin(6.0 * r.y), (float(i) + 0.3 + 0.4 * r.y) / float(most));
+        vec2 way = at.xy - middle * VIPER_WEATHER_TILE_M;
+        way -= VIPER_WEATHER_TILE_M * round(way / VIPER_WEATHER_TILE_M);
+        float size = most == 1 ? 1.0 : mix(0.6, 0.95, r.z);
+        float top = pc.to_sun.z * (most == 1 ? 1.0 : mix(0.78, 1.0, r.z));
+        float up = at.z / top;
+        vec2 off = way - vec2(1800.0 * up * up, 0.0);
+        float turn = atan(off.y, off.x);
+        float uneven = 1.0 + 0.15 * sin(2.0 * turn + 6.0 * r.x + 2.0 * up) + 0.10 * sin(5.0 * turn + 9.0 * r.y - 4.0 * up);
+        // Wide at its foot, where new towers grow beside it, then narrower, then flaring into the anvil.
+        float wide = size * uneven * (5100.0 + 2000.0 * (1.0 - smoothstep(0.0, 0.42, up)) + 3800.0 * smoothstep(0.62, 0.93, up));
+        float column = min(wide - length(off), min(at.z + 60.0, 0.8 * (1.02 - up) * top));
+        // Level above, thinner and thinner outwards, its underside rising.
+        vec2 spread = vec2(way.x > 0.0 ? way.x / 20000.0 : way.x / 9000.0, way.y / 13000.0) / size;
+        float ragged = 0.07 * sin(4.0 * turn + 8.0 * r.y) + 0.05 * sin(9.0 * turn + 5.0 * r.x) + 0.03 * sin(17.0 * turn);
+        float room = 1.0 - length(spread) - ragged;
+        float upper = top * (0.965 + 0.045 * exp(-dot(off, off) / 1.2e7));
+        float thick = top * 0.21 * (0.35 + 0.65 * room) * smoothstep(0.0, 0.28, room);
+        float sheet = room > 0.0 ? 0.5 * thick - abs(at.z - upper + 0.5 * thick) - 120.0 * (1.0 - smoothstep(0.0, 0.2, room))
+                                 : 14000.0 * room - 120.0;
+        // The two run into each other.
+        const float soft = 900.0;
+        float share = clamp(0.5 + 0.5 * (sheet - column) / soft, 0.0, 1.0);
+        float both = mix(column, sheet, share) + soft * share * (1.0 - share);
+        if (both > inside) {
+            inside = both;
+            anvil = share * smoothstep(0.55, 0.8, up);
+        }
+    }
+    return vec2(inside, anvil);
+}
+
 void main() {
     ivec3 voxel = ivec3(gl_GlobalInvocationID);
     ivec3 c = voxel + ivec3(0, 0, VIPER_WEATHER_MARGIN);
@@ -33,7 +104,7 @@ void main() {
     float top = pc.air.x - VIPER_WEATHER_FIELD_FLOOR_M;
     dry += 9.0 * smoothstep(top - 350.0, top - 50.0, up);
     // Nor any the place where clear air is left out: it would be drawn out over all of that.
-    dry += 9.0 * (1.0 - smoothstep(50.0, 190.0, abs(up - pc.air.z)));
+    dry += 30.0 * (1.0 - smoothstep(50.0, 190.0, abs(up - pc.air.z)));
     // Broad swells run through the lid over a deck; its base stays level.
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
     float swell = smooth_noise(vec3(place * vec2(7.0, 12.0), 0.2), ivec3(7, 12, 64), pc.seed + 406) +
@@ -45,11 +116,30 @@ void main() {
     float excess = textureLod(water, from, 0.0).r - holds - dry;
     // Air that rises gives up some 1.8 g of water for each km, so the higher above its base, the more a
     // cloud can hold. What is over that has rained or mixed away.
-    float most = up < pc.lid_m ? 0.15 + 1.8e-3 * max(up, 0.0) : pc.most_high;
+    float most = up < pc.lid_m ? min(0.15 + 1.8e-3 * max(up, 0.0), pc.eddy_m) : pc.most_high;
     excess = excess > 0.0 ? most * (1.0 - exp(-excess / most)) : excess;
+    float most_fray = 1.0;
+    if (pc.to_sun.x > 0.0 && up > pc.air.z) {
+        excess = pc.most_high * clamp(lens(at, up) / 45.0, -4.0, 1.0);
+        most_fray = 0.0;
+    }
+    if (pc.to_sun.y > 0.0) {
+        // What the eddies have made of the water here, over what it was: that tears the storm's sides.
+        float torn = (textureLod(water, from, 0.0).r - mix(air[int(layer)].y, air[int(layer) + 1].y, fract(layer))) /
+                     max(pc.to_sun.w * air[c.z].x, 1.0e-4);
+        vec2 s = storm(at);
+        float lumps = 700.0 * billows(at, 4100.0, pc.seed + 611) + 330.0 * billows(at + 900.0, 1900.0, pc.seed + 612) +
+                      150.0 * billows(at + 300.0, 850.0, pc.seed + 613);
+        float in_storm = s.x + (1.0 - s.y) * smoothstep(0.0, 700.0, at.z) * min(lumps, 0.0) + mix(130.0, 70.0, s.y) * clamp(torn, -2.5, 2.5);
+        // The anvil is ice: thin, and soft at its rim.
+        float water_there = mix(1.6, 0.14, s.y) * clamp(in_storm / mix(130.0, 520.0, s.y), -2.0, 1.0);
+        most_fray = water_there > excess ? mix(1.0, 0.25, s.y) : most_fray;
+        excess = max(excess, water_there);
+    }
     // All sizes so far were made this strong on average; the next one is weaker.
     float fray = pc.fray * air[c.z].x * texelFetch(slope, c, 0).r / max(mean[c.z], 1.0e-6);
     fray *= mix(air[c.z].w, 1.0, growing(at, pc.growth, pc.seed));
+    fray *= most_fray;
     imageStore(field, voxel, vec4(weather_stored(excess), sqrt(clamp(fray, 0.0, 1.0)), 0.0, 0.0));
     if (excess + 5.0 * fray > 0.0) {
         imageStore(occupied, voxel * imageSize(occupied) / imageSize(field), vec4(1.0));

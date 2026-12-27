@@ -48,7 +48,7 @@ Stir stir(const Weather& weather, float wide, float cells, float cell) {
     const float off = std::log2(wide / cell);
     const float turned =
         cells * (off > 0.0F ? std::exp(-0.9F * off * off) : std::exp2(0.75F * off));
-    s.strength *= std::lerp(1.0F, 0.55F, cells);
+    s.strength *= std::lerp(1.0F, 0.32F, cells);
     s.strength += 1.7F * std::pow(cell / weather.size, eddy_power(weather)) * turned;
     // Still air lies in layers, which hold small eddies down: flat cloud stays smooth, and only
     // where clouds grow are their rims torn.
@@ -68,10 +68,14 @@ AirBox air_box(const Weather& weather) noexcept {
     constexpr float kEdge = 200.0F;  // clear air on both sides of the split
     AirBox box{2048, 128, 3200.0F, 1.0e6F, 0.0F};
     const bool storeys = weather.high > 0.0F && weather.banks > 0.0F;
-    if (weather.depth + (storeys ? weather.bank_depth : 0.0F) > (storeys ? 2150.0F : 2800.0F)) {
+    if (weather.storms > 0 ||
+        weather.depth + (storeys ? weather.bank_depth : 0.0F) > (storeys ? 2150.0F : 2800.0F)) {
         box = {1024, 256, 11520.0F, 1.0e6F, 0.0F};  // as many voxels, twice as wide
     }
-    if (storeys) {
+    if (weather.storms == 1) {
+        box.split = 2.0e6F;  // WEATHER_LONE
+        box.gap = weather.depth + 200.0F;
+    } else if (storeys) {
         box.split = weather.depth + 150.0F + kEdge;
         box.gap = std::max(weather.high - weather.base - box.split - kEdge, 0.0F);
     }
@@ -120,6 +124,14 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
             ok = set(w.bank_cells, 0.0, 1.0);
         } else if (key == "bank-cell") {
             ok = set(w.bank_cell, 100.0, 5000.0);
+        } else if (key == "lenses") {
+            ok = value == 0.0 || value == 1.0;
+            w.lenses = value == 1.0;
+        } else if (key == "storms") {
+            ok = value >= 0.0 && value <= 8.0 && value == std::floor(value);
+            w.storms = ok ? static_cast<int>(value) : w.storms;
+        } else if (key == "storm-top") {
+            ok = set(w.storm_top, 4000.0, 10600.0);
         } else if (key == "cells") {
             ok = set(w.cells, 0.0, 1.0);
         } else if (key == "cell") {
@@ -136,6 +148,8 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
             ok = set(w.size, 1000.0, 20000.0);
         } else if (key == "depth") {
             ok = set(w.depth, 200.0, 9000.0);
+        } else if (key == "deep") {
+            ok = set(w.deep, 0.0, 300.0);
         } else if (key == "broken") {
             ok = set(w.broken, 0.0, 1.0);
         } else if (key == "growth") {
@@ -190,6 +204,11 @@ StillAir still_air(const Weather& weather, float up) noexcept {
             air.water += 3.5F * std::exp(-off * off);
         }
     }
+    if (weather.storms > 0) {
+        // High up there is hardly any, but only how much is missing counts: never less than none.
+        air.water += 20.0F;
+        air.holds += 20.0F;
+    }
     air.water = std::max(air.water, 0.3F);
     return air;
 }
@@ -207,8 +226,11 @@ std::vector<Eddies> eddy_sizes(const Weather& weather) {
         e.across = static_cast<int>(std::lround(VIPER_WEATHER_TILE_M / (0.5F * wide)));
         // The larger, the longer along the wind; small ones not at all. The rolls of a deck are as
         // long as its largest masses.
-        const float from = std::lerp(400.0F, 0.4F * weather.cell, weather.cells);
-        const float over_doublings = std::lerp(4.0F, 1.0F, weather.cells);
+        const bool above = weather.bank_cells > weather.cells;
+        const float cells = above ? weather.bank_cells : weather.cells;
+        const float from =
+            std::lerp(400.0F, 0.4F * (above ? weather.bank_cell : weather.cell), cells);
+        const float over_doublings = std::lerp(4.0F, 1.0F, cells);
         const float drawn = std::pow(
             weather.stretch, std::clamp(std::log2(wide / from) / over_doublings, 0.0F, 1.0F));
         e.along = std::max(static_cast<int>(std::lround(static_cast<float>(e.across) / drawn)), 2);

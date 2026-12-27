@@ -8,7 +8,11 @@
 
 // `air`, for all below (clouds::AirBox): x how high the volumes reach (m), y how wide a voxel of the field
 // is (m), z above which height over the clouds' base the upper storey begins, w how much clear air under
-// it is left out (m).
+// it is left out (m). A lone storm would stand in every repeat of the square: with WEATHER_LONE as z
+// there is one in every other along each axis, and in the rest the clouds end at the height w and leave
+// its place open.
+const float WEATHER_LONE = 2.0e6;
+const vec2 WEATHER_LONE_AT = vec2(0.36, 0.5) * VIPER_WEATHER_TILE_M;
 
 // Of a gram of droplets in a kilogram of air, per metre: for a view, and for light. Droplets scatter
 // light mostly forwards, so it gets deeper into a cloud than a view does.
@@ -28,6 +32,29 @@ vec3 weather_at(vec4 air, vec3 place) {
     float up = place.z * air.x - VIPER_WEATHER_FIELD_FLOOR_M;
     return vec3(place.xy * VIPER_WEATHER_TILE_M, up > air.z ? up + air.w : up);
 }
+
+// How much drier it is there than the field says (g/kg).
+float weather_no_storm(vec4 air, vec3 at) {
+    if (air.z < WEATHER_LONE) {
+        return 0.0;
+    }
+    vec2 square = floor(at.xy / VIPER_WEATHER_TILE_M);
+    if ((ivec2(square) & 1) == ivec2(0)) {
+        return 0.0;
+    }
+    float off = distance(at.xy - square * VIPER_WEATHER_TILE_M, WEATHER_LONE_AT);
+    return 9.0 * smoothstep(0.0, 500.0, at.z - air.w) + 5.0 * smoothstep(9500.0, 6500.0, off);
+}
+
+// The same for the volumes of light: these repeat with every second square if there is a lone storm.
+float weather_light_tile(vec4 air) { return air.z < WEATHER_LONE ? 1.0 : 2.0; }
+vec3 weather_light_place(vec4 air, vec3 at) {
+    return weather_place(air, at) / vec3(vec2(weather_light_tile(air)), 1.0);
+}
+vec3 weather_light_at(vec4 air, vec3 place) {
+    return weather_at(air, place * vec3(vec2(weather_light_tile(air)), 1.0));
+}
+
 
 // The field holds how much more water there is than the air can hold (g/kg), in finer steps the closer
 // it is to none, and how strong eddies as wide as a voxel are there, on average, that it does not hold.

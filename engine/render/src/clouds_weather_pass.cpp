@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -320,8 +321,22 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                     high[c] = wettest[c].y;
                 }
                 constexpr float kNone = 1.0e3F;
-                push.dry = weather.cover > 0.0F ? clouds::dryness(low, weather.cover) : kNone;
-                push.dry_high = weather.banks > 0.0F ? clouds::dryness(high, weather.banks) : kNone;
+                // All of it is a deck without a hole, not one that is about to have some.
+                const auto closed = [](float share) { return share >= 1.0F ? 0.6F : 0.0F; };
+                push.dry = weather.cover > 0.0F
+                               ? clouds::dryness(low, weather.cover) - closed(weather.cover)
+                               : kNone;
+                push.dry_high = weather.banks > 0.0F ? clouds::dryness(high, weather.banks) -
+                                                           2.0F * closed(weather.banks)
+                                                     : kNone;
+                float all = 0.0F;
+                for (const clouds::Eddies& s : sizes) {
+                    all += s.strength[0] * s.strength[0];
+                }
+                push.eddy_m =
+                    weather.deep > 0.0F ? weather.deep / (0.15F * 0.7F * weather.depth) : 100.0F;
+                push.to_sun = {weather.lenses ? 1.0F : 0.0F, static_cast<float>(weather.storms),
+                               weather.storm_top, 2.9F * std::sqrt(all) / e.strength[0]};
                 std::memset(highest.mapped, 0, 16);
                 field_top = g.create_view(field, VK_IMAGE_VIEW_TYPE_3D, 0, 1);
                 const VkDescriptorSet store =

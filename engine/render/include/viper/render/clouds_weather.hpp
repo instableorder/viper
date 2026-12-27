@@ -32,6 +32,7 @@ struct Weather {
     float broken = 0.5F;    // 0: calm masses with even rims .. 1: torn into many pieces
     float growth = 0.4F;    // share of the sky where clouds heap up; elsewhere they lie flat
     float stretch = 1.5F;   // how much longer than wide the masses are, along the wind
+    float deep = 0.0F;      // their optical depth, 0: as much water as their height gives
     float cells = 0.0F;     // how much a deck is turned over into rolls and heads, 0..1,
     float cell = 750.0F;    // and how far apart these are (m)
     float banks = 0.0F;     // share of the sky with flat banks of cloud above the low ones, 0..1
@@ -40,7 +41,10 @@ struct Weather {
     float bank_deep = 0.0F;     // their optical depth, 0: thick cloud
     float bank_cells = 0.0F;    // as cells and cell, for the banks
     float bank_cell = 350.0F;
-    int levels = 1;  // at how many heights they lie, 1..4
+    bool lenses = false;  // the banks are smooth lenses that stand in the waves behind mountains
+    int storms = 0;  // in the square that repeats: one is alone, more than three stand in a line
+    float storm_top = 10000.0F;  // how far over the base they reach (m)
+    int levels = 1;              // at how many heights they lie, 1..4
     // Share of the sky with each kind of veil high above all that (clouds_veils.glsl), 0..1.
     float cirrus = 0.0F;
     float cirrostratus = 0.0F;
