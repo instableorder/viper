@@ -872,7 +872,8 @@ void CloudsPass::write_far(ViewImages& v, std::span<const SceneView> cameras, st
     const int column = (turn / kApart + 2 * row) % kApart;
     // As much until a pixel's next turn as is kept elsewhere in as many frames.
     const double keep = std::pow(std::clamp(settings_.clouds_keep, 0.0, 0.98), kTurns);
-    b.turn = {static_cast<float>(column), static_cast<float>(row), static_cast<float>(keep), 0.0F};
+    b.turn = {static_cast<float>(column), static_cast<float>(row), static_cast<float>(keep),
+              style().name == clouds::kWeather.name ? 1.0e-3F * style().weather.fumes : 0.0F};
     write_veils(b.veils);
     if (weather_) {
         const std::array<float, 4>& air = weather_->air();

@@ -180,6 +180,8 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
         } else if (key == "levels") {
             ok = value >= 1.0 && value <= 4.0 && value == std::floor(value);
             w.levels = ok ? static_cast<int>(value) : w.levels;
+        } else if (key == "fumes") {
+            ok = set(w.fumes, 0.0, 10.0);
         } else if (key == "sight") {
             ok = value == 0.0 || (value >= 1.0 && value <= 300.0);
             w.sight = static_cast<float>(value);
@@ -332,8 +334,6 @@ Air air_around(const Weather& weather, const LightLeft& left, float eye) noexcep
     float ends = weather.base + std::min(weather.depth, 2000.0F);
     if (storeys && weather.high < low_top + 1000.0F) {
         ends = weather.high + 0.25F * weather.bank_depth;
-    } else if (weather.banks > 0.0F && !storeys) {
-        ends = weather.base + 2500.0F;
     }
     float mist = weather.sight > 0.0F ? kLost / weather.sight : 0.0F;
     float low = 1.0F - left.under_low;

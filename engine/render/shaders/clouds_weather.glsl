@@ -21,6 +21,8 @@ const float WEATHER_LIGHT_EXTINCTION = 0.095;
 
 const float WEATHER_NOISE_MOST = 5.0;  // of the tile of small eddies
 
+const float WEATHER_MOIST = 0.9;  // air that lacks less water than this is about to be cloud (g/kg)
+
 // Where a place is in the volumes, 0..1.
 vec3 weather_place(vec4 air, vec3 at) {
     at.z = at.z > air.z ? max(at.z - air.w, air.z) : at.z;

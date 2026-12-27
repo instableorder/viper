@@ -378,6 +378,7 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 #define VIPER_WEATHER_COLUMNS 256           // a side: where it is looked how wet the air is
 #define VIPER_WEATHER_CLEAR_SIZE 512        // the map of clear air, in cells
 #define VIPER_WEATHER_CLEAR_LAYERS 32
+#define VIPER_WEATHER_CLEAR_KINDS 2  // the way to cloud, and to moist air: one map over the other
 #define VIPER_WEATHER_CLEAR_M 4000.0f  // it looks no farther
 #define VIPER_WEATHER_LIGHT_SIZE 512
 #define VIPER_WEATHER_LIGHT_LAYERS 64
@@ -473,7 +474,7 @@ struct CloudsFar {
     vec4 shape;    // x half its angle, y its pixels along each side, z 1: there is a last frame,
                    // w half the angle in that
     vec4 turn;     // xy which of the pixels is marched in this frame, z how much of the last frames is
-                   // kept, w unused
+                   // kept, w of light, the share that air takes over a metre that is about to be cloud
     VIPER_ARRAY(vec4, veils, VIPER_VEILS);  // clouds_veils.glsl
     vec4 air;                               // clouds_weather.glsl
 };

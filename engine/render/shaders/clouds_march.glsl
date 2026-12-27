@@ -318,6 +318,22 @@ void main() {
     if (end <= piece.x) {
         return;
     }
+    if (frame.mist.x > 0.0) {
+        // No farther than one sees through the mist.
+        const float hidden = 0.015;
+        float seen = piece.x;
+        if (aerial_perspective(dir * seen).a < hidden) {
+            return;
+        }
+        for (int i = 0; i < 4 && aerial_perspective(dir * end).a < hidden; ++i) {
+            float middle = 0.5 * (seen + end);
+            if (aerial_perspective(dir * middle).a < hidden) {
+                end = middle;
+            } else {
+                seen = middle;
+            }
+        }
+    }
 #endif
 
     CloudRay ray;

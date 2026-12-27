@@ -19,6 +19,8 @@ namespace viper::render {
 
 namespace {
 
+constexpr std::uint32_t kClearLayers = VIPER_WEATHER_CLEAR_LAYERS * VIPER_WEATHER_CLEAR_KINDS;
+
 constexpr VkImageLayout kGeneral = VK_IMAGE_LAYOUT_GENERAL;
 constexpr VkImageLayout kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 constexpr std::uint32_t kStorage = 6;  // the bindings from here on are storage images
@@ -214,9 +216,8 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
     air_ = {box.high, box.voxel_m(), box.split, box.gap};
     field = kit.image(volume(VK_FORMAT_R8G8_UNORM, box.across, box.layers, kFieldMips),
                       "weather field");
-    Image occupied = kit.image(
-        volume(VK_FORMAT_R32_SFLOAT, VIPER_WEATHER_CLEAR_SIZE, VIPER_WEATHER_CLEAR_LAYERS),
-        "weather occupied");
+    Image occupied = kit.image(volume(VK_FORMAT_R32_SFLOAT, VIPER_WEATHER_CLEAR_SIZE, kClearLayers),
+                               "weather occupied");
     Buffer highest = g.create_buffer(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, "weather top");
     constexpr std::size_t kColumns = std::size_t{VIPER_WEATHER_COLUMNS} * VIPER_WEATHER_COLUMNS;
     Buffer columns = g.create_buffer(kColumns * sizeof(float2), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -336,9 +337,9 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                         std::min(push.dry_high,
                                  -1.5F * std::clamp(weather.bank_depth / 2500.0F, 0.0F, 1.0F));
                 }
-                float all = 0.0F;
+                float together = 0.0F;
                 for (const clouds::Eddies& other : sizes) {
-                    all += other.strength[0] * other.strength[0];
+                    together += other.strength[0] * other.strength[0];
                 }
                 // A heap of any width takes 0.23 of its cell, and the three widths come to 2.5 as
                 // many as the widest: from the share of the sky they cover follows how many there
@@ -352,7 +353,7 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                 push.eddy_m =
                     weather.deep > 0.0F ? weather.deep / (0.20F * 0.7F * weather.depth) : 100.0F;
                 push.to_sun = {weather.lenses ? 1.0F : 0.0F, static_cast<float>(weather.storms),
-                               weather.storm_top, 2.9F * std::sqrt(all) / e.strength[0]};
+                               weather.storm_top, 2.9F * std::sqrt(together) / e.strength[0]};
                 std::memset(highest.mapped, 0, 16);
                 field_top = g.create_view(field, VK_IMAGE_VIEW_TYPE_3D, 0, 1);
                 const VkDescriptorSet store =
@@ -404,18 +405,16 @@ bool CloudsWeather::look_around(WeatherKit& kit, const Image& occupied, bool hea
     noise = kit.image(volume(VK_FORMAT_R8_UNORM, VIPER_WEATHER_NOISE_SIZE, VIPER_WEATHER_NOISE_SIZE,
                              VIPER_WEATHER_NOISE_LEVELS),
                       "weather noise");
-    clear =
-        kit.image(volume(VK_FORMAT_R8_UNORM, VIPER_WEATHER_CLEAR_SIZE, VIPER_WEATHER_CLEAR_LAYERS),
-                  "weather clear air");
+    clear = kit.image(volume(VK_FORMAT_R8_UNORM, VIPER_WEATHER_CLEAR_SIZE, kClearLayers),
+                      "weather clear air");
     open = kit.image(
         volume(VK_FORMAT_R8G8_UNORM, VIPER_WEATHER_LIGHT_SIZE, VIPER_WEATHER_LIGHT_LAYERS),
         "weather openness");
     sun = kit.image(
         volume(VK_FORMAT_R16G16_SFLOAT, VIPER_WEATHER_LIGHT_SIZE, VIPER_WEATHER_LIGHT_LAYERS),
         "weather sun");
-    Image way = kit.image(
-        volume(VK_FORMAT_R32_SFLOAT, VIPER_WEATHER_CLEAR_SIZE, VIPER_WEATHER_CLEAR_LAYERS),
-        "weather ways");
+    Image way = kit.image(volume(VK_FORMAT_R32_SFLOAT, VIPER_WEATHER_CLEAR_SIZE, kClearLayers),
+                          "weather ways");
     VkImageView noise_top = VK_NULL_HANDLE;
     if (kit.ok()) {
         noise_top = g.create_view(noise, VK_IMAGE_VIEW_TYPE_3D, 0, 1);
@@ -436,10 +435,10 @@ bool CloudsWeather::look_around(WeatherKit& kit, const Image& occupied, bool hea
             kit.run(cmd, "clouds_weather_noise.comp", noise_set, push, {kNoise, kNoise, kNoise});
             fill_mips(cmd, noise);
             for (push.axis = 0; push.axis < 3; ++push.axis) {
-                kit.run(cmd, "clouds_weather_clear.comp",
-                        clear_sets[static_cast<std::size_t>(push.axis % 2)], push,
-                        {VIPER_WEATHER_CLEAR_SIZE / 8, VIPER_WEATHER_CLEAR_SIZE / 8,
-                         VIPER_WEATHER_CLEAR_LAYERS / 4});
+                kit.run(
+                    cmd, "clouds_weather_clear.comp",
+                    clear_sets[static_cast<std::size_t>(push.axis % 2)], push,
+                    {VIPER_WEATHER_CLEAR_SIZE / 8, VIPER_WEATHER_CLEAR_SIZE / 8, kClearLayers / 4});
             }
             kit.run(cmd, "clouds_weather_open.comp", open_set, push,
                     {VIPER_WEATHER_LIGHT_SIZE / 8, VIPER_WEATHER_LIGHT_SIZE / 8,

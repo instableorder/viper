@@ -114,12 +114,30 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
            (mix(light.from_sky, vec3(dot(light.from_sky, vec3(0.3, 0.5, 0.2))), grey) * (2.2 * from_around * hung) + light.from_ground * (0.5 * open.y * ground_lit)) * WEATHER_ALL_ROUND;
 }
 
-// How far it is from here to the next cloud, whatever the direction.
-float weather_clear(vec3 at) {
+// How far it is from here to the next cloud (x) and to the next moist air (y), whatever the direction.
+vec2 weather_clear(vec3 at) {
     vec3 cells = vec3(VIPER_WEATHER_CLEAR_SIZE, VIPER_WEATHER_CLEAR_SIZE, VIPER_WEATHER_CLEAR_LAYERS);
     ivec3 c = ivec3(floor(weather_place(veiled.air, at) * cells));
     c.xy &= VIPER_WEATHER_CLEAR_SIZE - 1;
-    return texelFetch(lanes, ivec3(c.xy, clamp(c.z, 0, VIPER_WEATHER_CLEAR_LAYERS - 1)), 0).r * VIPER_WEATHER_CLEAR_M;
+    c.z = clamp(c.z, 0, VIPER_WEATHER_CLEAR_LAYERS - 1);
+    float moist = veiled.turn.w > 0.0 ? texelFetch(lanes, c + ivec3(0, 0, VIPER_WEATHER_CLEAR_LAYERS), 0).r : 1.0;
+    return vec2(texelFetch(lanes, c, 0).r, moist) * VIPER_WEATHER_CLEAR_M;
+}
+
+// Air that holds nearly as much water as it can is not clear: very thin cloud lies round the others and
+// in the gaps of their layer, soft and without a rim. Of light, the share it takes over a metre.
+float weather_fumes(float excess) {
+    float near = clamp(1.0 + excess / WEATHER_MOIST, 0.0, 1.0);
+    return veiled.turn.w * near * near;
+}
+
+// Light out of that. It hardly shades itself, but lies in the shade of clouds.
+vec3 weather_fumes_lit(vec3 at, vec3 sunlight, CloudLight light, float phase) {
+    vec3 place = weather_light_place(veiled.air, at);
+    float tau = textureLod(sun_depth, place, 0.0).r;
+    vec2 open = textureLod(open_volume, place, 0.0).xy;
+    float many = 0.07 * light.to_sun.z / (1.0 + 0.24 * tau);
+    return sunlight * (phase * exp(-0.6 * tau) + many) + (light.from_sky * open.x + light.from_ground * (0.5 * open.y)) * WEATHER_ALL_ROUND;
 }
 
 CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end, int samples) {
@@ -135,24 +153,53 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
     float shown = 0.0;  // since the light was last looked at
     float ahead = 0.10 * henyey_greenstein(0.96, dot(ray_dir, frame.sun_dir.xyz));
     float opacity = 0.0;
+    float towards = dot(ray_dir, frame.sun_dir.xyz);
+    float fumes_phase = 0.6 * henyey_greenstein(0.75, towards) + 0.4 * henyey_greenstein(0.05, towards);
+    float fumes_deep = 0.0;  // not yet laid down, and since where
+    float fumes_from = start;
+    vec3 fumes_sun = cloud_sunlight(start);
     for (int left = samples; left > 0 && t < end; --left) {
         float foot = WEATHER_CALM * ray.spread * t;
         float pace = cloud_pace(t, end, float(left), float(samples));
         float finest = clamp(0.0016 * t, 5.0, 40.0);
         if (!in_cloud) {
             vec3 at = weather_ray_at(ray, t);
+            // Its light changes slowly: it is looked up for a good deal of it at once.
+            if (fumes_deep > 0.02 || t - fumes_from > max(500.0, 0.1 * t)) {
+                if (fumes_deep > 1.0e-3) {
+                    float middle = 0.5 * (fumes_from + t);
+                    float weight = seen.transmittance * (1.0 - exp(-fumes_deep));
+                    seen.light += weight * weather_fumes_lit(weather_ray_at(ray, middle), fumes_sun, light, fumes_phase);
+                    seen.distance += weight * middle;
+                    opacity += weight;
+                    seen.transmittance -= weight;
+                }
+                fumes_deep = 0.0;
+                fumes_from = t;
+            }
             float least = max(max(1.5 * finest, foot), pace);
             // Far clouds are read more coarsely, which makes them wider than the map knows.
-            float clear = weather_clear(at) - 2.0 * foot;
+            vec2 free = weather_clear(at) - 2.0 * foot;
+            float clear = free.x;
             if (clear > least) {
                 before = t;
                 before_over = -1.0;
+                if (min(clear, free.y) > max(least, 0.25 * clear)) {
+                    clear = min(clear, free.y);
+                } else if (veiled.turn.w > 0.0) {
+                    clear = min(clear, max(400.0, 0.12 * t));
+                    vec3 middle = weather_ray_at(ray, t + 0.5 * clear);
+                    float lod = clamp(log2(0.4 * clear / veiled.air.y), 1.0, 5.0);
+                    float excess = weather_excess(textureLod(shape_volume, weather_place(veiled.air, middle), lod).x) - weather_no_storm(veiled.air, middle);
+                    fumes_deep += weather_fumes(excess) * clear;
+                }
                 t += clear;
                 continue;
             }
             WeatherPoint p = weather_body(at, foot);
             float unseen = weather_unseen(veiled.air, p.fray, foot);
             float room = (-p.excess - unseen - (foot > veiled.air.y ? 0.0 : WEATHER_NOISE_MOST * p.fray)) / WEATHER_STEEPEST;
+            fumes_deep += weather_fumes(p.excess) * max(room, least);
             if (room > least) {
                 before = t;
                 before_over = p.excess;

@@ -1,7 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// The map of clear air: how far it is from anywhere in a cell to the nearest cell with cloud, along
-// one axis after the other (pc.axis): the squares of the ways add up. The last one stores the way
+// The maps of clear air: how far it is from anywhere in a cell to the nearest cell with cloud, and over
+// that map how far to the nearest with moist air, along one axis after the other (pc.axis): the squares of the ways add up. The last one stores the way
 // itself, over how far this looks.
 #include "clouds_weather.glsl"
 
@@ -24,7 +24,7 @@ void main() {
     for (int k = -reach; k <= reach; ++k) {
         ivec3 o = c;
         o[pc.axis] += k;
-        if (o.z < 0 || o.z >= size.z) {
+        if (o.z < 0 || o.z >= size.z || o.z / VIPER_WEATHER_CLEAR_LAYERS != c.z / VIPER_WEATHER_CLEAR_LAYERS) {
             continue;
         }
         o.xy &= size.xy - 1;
