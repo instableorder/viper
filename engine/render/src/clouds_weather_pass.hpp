@@ -49,7 +49,8 @@ public:
 private:
     [[nodiscard]] bool grow(WeatherKit& kit, const clouds::Weather& weather, Image& water);
     [[nodiscard]] bool measure(WeatherKit& kit, const Image& water, Image& distances);
-    [[nodiscard]] bool store(WeatherKit& kit, const Image& distances);
+    [[nodiscard]] bool store(WeatherKit& kit, const clouds::Weather& weather,
+                             const Image& distances);
 
     RenderContext& ctx_;
     bool ok_ = false;

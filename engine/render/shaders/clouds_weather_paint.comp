@@ -42,7 +42,9 @@ void main() {
                 smoothstep(-50.0, 50.0, up);
     low *= 1.0 - smoothstep(2000.0, 2200.0, up);  // the field ends there
     float over = up - pc.bank_m;
-    float bank = smoothstep(-0.03, 0.05, map.z) * (1.0 - smoothstep(map.w - 40.0, map.w + 40.0, over)) *
+    float swell = 90.0 * bumps(at * vec3(0.5, 1.0, 1.0), 2400.0, 2, 0.5, 30);
+    float thick = (map.w + swell) * smoothstep(0.0, 0.35, map.z + 0.05);
+    float bank = smoothstep(-0.03, 0.05, map.z) * (1.0 - smoothstep(thick - 40.0, thick + 40.0, over)) *
                  smoothstep(-40.0, 40.0, over);
     float cloud = max(low, bank);
 

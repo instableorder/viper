@@ -396,6 +396,11 @@ double seconds() {
 
 }  // namespace
 
+// Of the high banks, above that of the low clouds (m).
+static float bank_base(const clouds::Weather& weather) {
+    return std::max(1.35F * weather.depth, 1000.0F);
+}
+
 bool CloudsWeather::grow(WeatherKit& kit, const clouds::Weather& weather, Image& water) {
     Gpu& g = ctx_.gpu();
     const std::vector<float4> map = clouds::weather_map(weather);
@@ -416,7 +421,7 @@ bool CloudsWeather::grow(WeatherKit& kit, const clouds::Weather& weather, Image&
     push.mixing = dial("mix", 0.05F);
     push.held = dial("held", 0.5F);
     push.shear = weather.wind * 1e-3F;
-    push.bank_m = std::max(1.35F * weather.depth, 1000.0F);
+    push.bank_m = bank_base(weather);
     push.heat = dial("heat", 0.05F * g_);
     push.vapour = dial("vapour", 0.04F * g_);
     push.seed = static_cast<int>(weather.seed);
@@ -512,7 +517,7 @@ bool CloudsWeather::measure(WeatherKit& kit, const Image& water, Image& distance
     return kit.ok();
 }
 
-bool CloudsWeather::store(WeatherKit& kit, const Image& distances) {
+bool CloudsWeather::store(WeatherKit& kit, const clouds::Weather& weather, const Image& distances) {
     Gpu& g = ctx_.gpu();
     field = kit.image(volume(VK_FORMAT_R8G8_UNORM, VIPER_WEATHER_FIELD_SIZE,
                              VIPER_WEATHER_FIELD_LAYERS, kFieldMips),
@@ -552,6 +557,7 @@ bool CloudsWeather::store(WeatherKit& kit, const Image& distances) {
         gpu::WeatherPush push{};
         push.cell_m = VIPER_WEATHER_TILE_M / static_cast<float>(VIPER_WEATHER_CELLS);
         push.knobs = dial("knobs", 1.0F);
+        push.bank_m = weather.banks > 0.0F ? bank_base(weather) : 0.0F;
         push.around_m = dial("around", 350.0F);
         push.least_lumps = dial("least", 0.12F);
         g.submit_now([&](VkCommandBuffer cmd) {
@@ -619,7 +625,7 @@ CloudsWeather::CloudsWeather(RenderContext& ctx, const clouds::Weather& weather,
         grown = seconds();
         made = made && measure(kit, water, distances);
         g.destroy(water);
-        made = made && store(kit, distances);
+        made = made && store(kit, weather, distances);
     }
     g.destroy(distances);
     if (!made) {
