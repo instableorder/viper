@@ -36,9 +36,9 @@ const float WHITE = 0.50;
 const float DARKER = 0.50;
 const float MOST_BRIGHTER = 2.2;  // EV
 // But not so bright that the sky around the sun burns out: no more than this share of the picture may come
-// out brighter than this, before the film curve.
-const float BURNT = 0.15;
-const float BRIGHTEST = 0.8;
+// out brighter than this, before the film curve. Sunlit cloud stays below it.
+const float BURNT = 0.06;
+const float BRIGHTEST = 1.6;
 
 shared uint histogram[BINS];
 
