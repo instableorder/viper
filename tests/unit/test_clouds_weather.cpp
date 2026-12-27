@@ -1,4 +1,4 @@
-// What the weather's clouds start with (clouds_weather.hpp). The simulation itself runs on the GPU.
+// The air the weather's clouds come from (clouds_weather.hpp). The eddies are laid on the GPU.
 #include "test_harness.hpp"
 
 #include <viper/render/clouds_weather.hpp>
@@ -6,30 +6,19 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
 #include <shared.h>
 #include <vector>
 
 using namespace viper::render;
 using namespace viper::render::clouds;
 
-namespace {
-
-constexpr std::size_t kSide = VIPER_WEATHER_MAP_SIZE;
-
-bool same(const std::vector<float4>& a, const std::vector<float4>& b) {
-    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const float4& p, const float4& q) {
-        return p.x == q.x && p.y == q.y && p.z == q.z && p.w == q.w;
-    });
-}
-
-}  // namespace
-
 VIPER_TEST("cloud weather: a name, and numbers to change") {
     const auto broken = parse_weather("broken");
     CHECK(broken.has_value() && broken->cover == kBroken.cover);
     const auto changed = parse_weather("banks,cover=0.25,seed=7");
     CHECK(changed.has_value() && changed->cover == 0.25F && changed->seed == 7);
-    CHECK(changed.has_value() && changed->size == kBanks.size);
+    CHECK(changed.has_value() && changed->depth == kBanks.depth);
     const auto first = parse_weather("growth=0");
     CHECK(first.has_value() && first->growth == 0.0F && first->name == kScattered.name);
     for (const char* wrong : {"storm", "broken,banks", "cover=0.5,broken", "cover=1.1",
@@ -38,61 +27,100 @@ VIPER_TEST("cloud weather: a name, and numbers to change") {
     }
 }
 
-VIPER_TEST("cloud weather: as much of the map is in a mass as asked for") {
-    for (const Weather& named : {kScattered, kBroken, kBanks, kLayers}) {
-        for (const float cover : {0.0F, 0.1F, 0.5F, 0.9F}) {
-            Weather w = named;
-            w.cover = cover;
-            const std::vector<float4> map = weather_map(w);
-            const auto in = [&](float float4::* part) {
-                const auto n = std::count_if(map.begin(), map.end(),
-                                             [&](const float4& m) { return m.*part > 0.0F; });
-                return static_cast<float>(n) / static_cast<float>(map.size());
-            };
-            CHECK(std::abs(in(&float4::x) - cover) < 0.002F);
-            CHECK(std::abs(in(&float4::z) - w.banks) < 0.002F);
-            CHECK(std::all_of(map.begin(), map.end(), [&](const float4& m) {
-                return m.y > 0.0F && m.y <= 1.3F * w.depth && m.w > 0.0F;
-            }));
-        }
-    }
-}
-
-VIPER_TEST("cloud weather: the same map every time, another for another seed") {
-    const std::vector<float4> map = weather_map(kBroken);
-    CHECK(same(map, weather_map(kBroken)));
-    Weather other = kBroken;
-    other.seed = 2;
-    CHECK(!same(map, weather_map(other)));
-}
-
-VIPER_TEST("cloud weather: the map repeats without a seam") {
-    const std::vector<float4> map = weather_map(kBanks);
-    const auto at = [&](std::size_t x, std::size_t y) { return map[y * kSide + x].x; };
-    float inside = 0.0F;
-    float seam = 0.0F;
-    for (std::size_t i = 0; i < kSide; ++i) {
-        for (std::size_t k = 0; k + 1 < kSide; ++k) {
-            inside = std::max(
-                {inside, std::abs(at(k + 1, i) - at(k, i)), std::abs(at(i, k + 1) - at(i, k))});
-        }
-        seam = std::max(
-            {seam, std::abs(at(0, i) - at(kSide - 1, i)), std::abs(at(i, 0) - at(i, kSide - 1))});
-    }
-    CHECK(seam <= inside);
-}
-
-VIPER_TEST("cloud weather: air at rest lies in layers and makes no cloud by itself") {
+VIPER_TEST(
+    "cloud weather: eddies get smaller by half, rounder and weaker, down to the field's cells") {
     for (const Weather& w : {kScattered, kBroken, kBanks, kLayers}) {
-        const float cell_m = VIPER_WEATHER_TILE_M / static_cast<float>(VIPER_WEATHER_CELLS);
-        const std::vector<float4> air = resting_air(w, cell_m, VIPER_WEATHER_LAYERS);
-        for (std::size_t i = 0; i < air.size(); ++i) {
-            CHECK(i == 0 || air[i].x >= air[i - 1].x);
-            CHECK(air[i].y > 0.0F);
-            // The air right under the base is just about to.
-            const float up = (static_cast<float>(i) + 0.5F) * cell_m - VIPER_WEATHER_GROUND_M;
-            const float most = most_vapour(air[i].x, air[i].z, air[i].w);
-            CHECK(air[i].y <= most * (up < 150.0F ? 1.02F : 0.99F));
+        const std::vector<Eddies> sizes = eddy_sizes(w);
+        CHECK(sizes.size() > 5);
+        for (std::size_t i = 0; i < sizes.size(); ++i) {
+            const Eddies& e = sizes[i];
+            // Two cells to an eddy, and the whole square covered.
+            const float cell_m = VIPER_WEATHER_TILE_M / static_cast<float>(e.across);
+            CHECK(std::abs(2.0F * cell_m - e.wide) < 1e-3F * e.wide);
+            CHECK(e.drawn >= 1.0F && e.drawn <= 1.2F * w.stretch);
+            CHECK(e.tall >= e.flat);
+            CHECK(e.layers >= 2);
+            if (i + 1 < sizes.size()) {
+                const Eddies& next = sizes[i + 1];
+                CHECK(next.wide == 0.5F * e.wide);
+                CHECK(next.wide > w.size || next.strength < e.strength);
+                CHECK(next.wide / next.flat <= e.wide / e.flat);
+            }
         }
+        CHECK(sizes.front().wide > 10.0F * sizes.front().flat);
+        const Eddies& last = sizes.back();
+        CHECK(last.across == VIPER_WEATHER_FIELD_SIZE && last.along == last.across);
+        CHECK(last.layers == VIPER_WEATHER_FIELD_LAYERS + 2 * VIPER_WEATHER_MARGIN);
+        CHECK(last.low < -VIPER_WEATHER_FIELD_FLOOR_M);
+    }
+}
+
+VIPER_TEST("cloud weather: small eddies are weaker in calm weather than in broken weather") {
+    Weather calm = kScattered;
+    Weather torn = kScattered;
+    calm.broken = 0.0F;
+    torn.broken = 1.0F;
+    CHECK(eddy_sizes(calm).back().strength < 0.5F * eddy_sizes(torn).back().strength);
+}
+
+VIPER_TEST("cloud weather: low air at rest is all but cloud at the base and nowhere more") {
+    for (const Weather& w : {kScattered, kBroken, kBanks, kLayers}) {
+        const StillAir base = still_air(w, 0.0F);
+        CHECK(std::abs(base.water - base.holds) < 1e-3F);
+        for (float up = -VIPER_WEATHER_AIR_LOW_M; up <= w.depth; up += 50.0F) {
+            const StillAir air = still_air(w, up);
+            CHECK(air.water > 0.0F && air.water <= air.holds + 1e-3F);
+        }
+    }
+}
+
+VIPER_TEST("cloud weather: eddies are strongest where water changes most with height") {
+    const std::vector<Eddies> sizes = eddy_sizes(kScattered);
+    const std::vector<float4> air = eddy_air(kScattered, sizes[3]);
+    CHECK(air.size() == static_cast<std::size_t>(sizes[3].layers));
+    const auto at = [&](float up) {
+        const float layer = (up - sizes[3].low) / sizes[3].layer_m();
+        return air[static_cast<std::size_t>(layer)].x;
+    };
+    CHECK(at(kScattered.depth) > at(0.5F * kScattered.depth));
+    CHECK(at(0.5F * kScattered.depth) > at(-VIPER_WEATHER_AIR_LOW_M + 50.0F));
+    CHECK(std::all_of(air.begin(), air.end(), [](const float4& a) { return a.x >= 0.0F; }));
+}
+
+VIPER_TEST("cloud weather: an eddy takes from its rim what it gives its middle") {
+    constexpr float kPi = std::numbers::pi_v<float>;
+    for (const float layers : {2.0F, 3.7F, 6.4F}) {
+        constexpr float kLayerM = 25.0F;
+        const float high = layers * kLayerM;
+        const float middle = eddy_middle(kLayerM, high);
+        const int reach = static_cast<int>(std::ceil(high / kLayerM));
+        float sum = 0.0F;
+        float most = 0.0F;
+        for (int k = -reach; k <= reach; ++k) {
+            for (int j = -2; j <= 2; ++j) {
+                for (int i = -2; i <= 2; ++i) {
+                    const float up = kPi * static_cast<float>(k) * kLayerM / high;
+                    const float s = up * up + 0.25F * kPi * kPi * static_cast<float>(i * i + j * j);
+                    const float change = (middle - s) * std::exp(-0.5F * s);
+                    sum += change;
+                    most = std::max(most, change);
+                }
+            }
+        }
+        CHECK(most > 2.0F);
+        CHECK(std::abs(sum) < 1e-3F * most);
+    }
+}
+
+VIPER_TEST("cloud weather: as dry as it takes for the share of columns asked for") {
+    std::vector<float> wettest(1000);
+    for (std::size_t i = 0; i < wettest.size(); ++i) {
+        wettest[i] = std::sin(static_cast<float>(i) * 12.9898F) * 3.0F;
+    }
+    for (const float share : {0.1F, 0.35F, 0.8F}) {
+        const float dry = dryness(wettest, share);
+        const auto cloudy =
+            std::count_if(wettest.begin(), wettest.end(), [&](float w) { return w > dry; });
+        CHECK(std::abs(static_cast<float>(cloudy) / 1000.0F - share) < 0.005F);
     }
 }

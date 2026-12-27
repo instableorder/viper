@@ -79,7 +79,7 @@ struct Eddies {
     float drawn;     // how many times as long along the wind
     float flat;      // how high they are where the air lies still (m),
     float tall;      // and where clouds grow
-    float strength;  // over that of the largest that the air could have
+    float strength;  // over that of eddies as wide as the largest masses
     int along;       // cells of the grid along the wind,
     int across;      // across it,
     int layers;      // and in height

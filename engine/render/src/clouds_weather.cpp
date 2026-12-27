@@ -30,6 +30,11 @@ float eddy_height(float wide, float round) {
     return wide > round ? round * std::pow(wide / round, 5.0F / 9.0F) : wide;
 }
 
+// How strong eddies are goes with this power of their width.
+float eddy_power(const Weather& weather) {
+    return std::lerp(0.65F, 0.42F, weather.broken);
+}
+
 }  // namespace
 
 std::optional<Weather> parse_weather(std::string_view text) noexcept {
@@ -106,8 +111,8 @@ StillAir still_air(const Weather& weather, float up) noexcept {
             const float share = weather.levels > 1
                                     ? static_cast<float>(i) / static_cast<float>(weather.levels - 1)
                                     : 0.35F;
-            const float off = (up - std::lerp(lowest, kTop, share)) / 180.0F;
-            air.water += 1.5F * std::exp(-off * off);
+            const float off = (up - std::lerp(lowest, kTop, share)) / 230.0F;
+            air.water += 3.5F * std::exp(-off * off);
         }
     }
     air.water = std::max(air.water, 0.3F);
@@ -115,13 +120,11 @@ StillAir still_air(const Weather& weather, float up) noexcept {
 }
 
 float eddy_falloff(const Weather& weather) noexcept {
-    return std::exp2(-std::lerp(0.65F, 0.42F, weather.broken));
+    return std::exp2(-eddy_power(weather));
 }
 
 std::vector<Eddies> eddy_sizes(const Weather& weather) {
     std::vector<Eddies> sizes;
-    const float falloff = eddy_falloff(weather);
-    float strength = 1.0F;
     for (float wide = kLargest; wide > 0.99F * kSmallest; wide *= 0.5F) {
         Eddies e{};
         e.wide = wide;
@@ -136,9 +139,9 @@ std::vector<Eddies> eddy_sizes(const Weather& weather) {
         e.low = -VIPER_WEATHER_AIR_LOW_M;
         e.high = VIPER_WEATHER_AIR_HIGH_M;
         e.layers = static_cast<int>(std::lround((e.high - e.low) / (0.5F * e.flat)));
-        // Beyond the size of the largest masses they get weaker again.
-        e.strength = strength * std::min(weather.size / wide, 1.0F);
-        strength *= wide > weather.size ? 1.0F : falloff;
+        // The strongest make the largest masses; still larger ones get weaker again.
+        const float over = wide / weather.size;
+        e.strength = over < 1.0F ? std::pow(over, eddy_power(weather)) : 1.0F / over;
         sizes.push_back(e);
     }
     Eddies& last = sizes.back();
