@@ -146,6 +146,12 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
             ok = set(w.size, 1000.0, 20000.0);
         } else if (key == "depth") {
             ok = set(w.depth, 200.0, 9000.0);
+        } else if (key == "heap") {
+            ok = set(w.heap, 0.0, 8000.0);
+        } else if (key == "heap-tall") {
+            ok = set(w.heap_tall, 0.3, 4.0);
+        } else if (key == "rows") {
+            ok = set(w.rows, 0.0, 10000.0);
         } else if (key == "deep") {
             ok = set(w.deep, 0.0, 300.0);
         } else if (key == "broken") {

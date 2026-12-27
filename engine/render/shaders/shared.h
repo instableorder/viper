@@ -405,6 +405,8 @@ struct WeatherPush {
     vec4 before;  // of the grid of the next larger ones: x where it begins, y how high it is (m),
                   // 0 if there are none
     vec4 air;     // clouds_weather.glsl
+    vec4 heaps;   // clouds_weather_store.comp: x how wide the widest cumulus are (m), 0: there are none,
+                  // y how high over half of that, z how many there are, w how far apart their rows (m)
     float eddy_m;       // how wide the eddies are. In clouds_weather_store.comp instead: the most droplets
                         // there are in the lower storey (g/kg)
     float drawn;        // and how many times as long along the wind

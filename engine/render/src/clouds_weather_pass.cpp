@@ -336,6 +336,13 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                 for (const clouds::Eddies& s : sizes) {
                     all += s.strength[0] * s.strength[0];
                 }
+                // A heap of any width takes 0.23 of its cell, and the three widths come to 2.5 as
+                // many as the widest: from the share of the sky they cover follows how many there
+                // are. The small pieces round them take some of it.
+                push.heaps = {
+                    weather.heap, weather.heap_tall,
+                    -0.7F * std::log(1.0F - std::min(weather.cover, 0.95F)) / (0.23F * 2.47F),
+                    weather.rows};
                 push.eddy_m =
                     weather.deep > 0.0F ? weather.deep / (0.20F * 0.7F * weather.depth) : 100.0F;
                 push.to_sun = {weather.lenses ? 1.0F : 0.0F, static_cast<float>(weather.storms),

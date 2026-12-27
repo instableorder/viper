@@ -25,18 +25,21 @@ namespace viper::render::clouds {
 
 struct Weather {
     std::string_view name;
-    float base = 2000.0F;   // height of the low clouds' base above the ellipsoid (m)
-    float cover = 0.35F;    // share of the sky with low cloud, 0..1
-    float size = 10000.0F;  // how wide the largest masses are, about (m)
-    float depth = 1400.0F;  // how far low clouds reach up at most (m)
-    float broken = 0.5F;    // 0: calm masses with even rims .. 1: torn into many pieces
-    float growth = 0.4F;    // share of the sky where clouds heap up; elsewhere they lie flat
-    float stretch = 1.5F;   // how much longer than wide the masses are, along the wind
-    float deep = 0.0F;      // their optical depth, 0: as much water as their height gives
-    float cells = 0.0F;     // how much a deck is turned over into rolls and heads, 0..1,
-    float cell = 750.0F;    // and how far apart these are (m)
-    float banks = 0.0F;     // share of the sky with flat banks of cloud above the low ones, 0..1
-    float high = 0.0F;      // height of the banks' base above the ellipsoid (m); 0: right above
+    float base = 2000.0F;    // height of the low clouds' base above the ellipsoid (m)
+    float cover = 0.35F;     // share of the sky with low cloud, 0..1
+    float size = 10000.0F;   // how wide the largest masses are, about (m)
+    float depth = 1400.0F;   // how far low clouds reach up at most (m)
+    float broken = 0.5F;     // 0: calm masses with even rims .. 1: torn into many pieces
+    float growth = 0.4F;     // share of the sky where clouds heap up; elsewhere they lie flat
+    float stretch = 1.5F;    // how much longer than wide the masses are, along the wind
+    float heap = 0.0F;       // how wide the widest cumulus are where clouds grow (m), 0: none,
+    float heap_tall = 1.5F;  // how high over half of that,
+    float rows = 0.0F;       // and how far apart rows of them are along the wind (m), 0: in groups
+    float deep = 0.0F;       // their optical depth, 0: as much water as their height gives
+    float cells = 0.0F;      // how much a deck is turned over into rolls and heads, 0..1,
+    float cell = 750.0F;     // and how far apart these are (m)
+    float banks = 0.0F;      // share of the sky with flat banks of cloud above the low ones, 0..1
+    float high = 0.0F;       // height of the banks' base above the ellipsoid (m); 0: right above
     float bank_depth = 460.0F;  // how thick they are (m),
     float bank_deep = 0.0F;     // their optical depth, 0: thick cloud
     float bank_cells = 0.0F;    // as cells and cell, for the banks
@@ -53,7 +56,12 @@ struct Weather {
 };
 
 // Cumulus of many sizes with level bases, and wide gaps.
-inline constexpr Weather kScattered{.name = "scattered"};
+inline constexpr Weather kScattered{.name = "scattered",
+                                    .cover = 0.3F,
+                                    .depth = 1400.0F,
+                                    .growth = 0.75F,
+                                    .heap = 3200.0F,
+                                    .heap_tall = 1.3F};
 // A deck of wide masses of every size with deep gaps between them.
 inline constexpr Weather kBroken{.name = "broken",
                                  .cover = 0.8F,
@@ -112,9 +120,11 @@ inline constexpr Weather kFrontFar{.name = "front-far",
                                    .cover = 0.14F,
                                    .size = 5000.0F,
                                    .depth = 260.0F,
-                                   .growth = 0.6F,
+                                   .growth = 1.0F,
+                                   .heap = 1500.0F,
+                                   .heap_tall = 0.5F,
                                    .cirrus = 0.45F,
-                                   .cirrostratus = 0.45F};
+                                   .cirrostratus = 0.7F};
 // Its middle: the sun as through ground glass, dark flat patches low down.
 inline constexpr Weather kFrontNear{.name = "front-near",
                                     .base = 1450.0F,
@@ -143,36 +153,39 @@ inline constexpr Weather kRain{.name = "rain",
 inline constexpr Weather kStormLine{.name = "storm-line",
                                     .base = 1500.0F,
                                     .cover = 0.35F,
-                                    .depth = 2600.0F,
-                                    .growth = 0.9F,
+                                    .depth = 2400.0F,
+                                    .growth = 1.0F,
+                                    .heap = 4200.0F,
+                                    .heap_tall = 1.9F,
                                     .storms = 4,
                                     .cirrus = 0.3F};
 // A summer afternoon with one storm.
 inline constexpr Weather kStorm{.name = "storm",
                                 .base = 2000.0F,
-                                .cover = 0.25F,
-                                .depth = 2300.0F,
+                                .cover = 0.28F,
+                                .depth = 2000.0F,
                                 .growth = 0.9F,
+                                .heap = 3800.0F,
+                                .heap_tall = 1.6F,
                                 .storms = 1,
                                 .cirrus = 0.15F};
 // Cold air behind a front: towers of every height with wide gaps.
 inline constexpr Weather kCongestus{.name = "congestus",
                                     .base = 1500.0F,
-                                    .cover = 0.42F,
-                                    .depth = 2500.0F,
-                                    .broken = 0.45F,
-                                    .growth = 1.0F};
+                                    .cover = 0.45F,
+                                    .depth = 2000.0F,
+                                    .growth = 1.0F,
+                                    .heap = 4000.0F,
+                                    .heap_tall = 1.7F};
 // Dry wind after a front: rows of small cumulus along it.
 inline constexpr Weather kStreets{.name = "streets",
                                   .base = 1700.0F,
-                                  .cover = 0.13F,
-                                  .size = 2500.0F,
-                                  .depth = 650.0F,
-                                  .broken = 1.0F,
+                                  .cover = 0.18F,
+                                  .depth = 700.0F,
                                   .growth = 1.0F,
-                                  .stretch = 6.0F,
-                                  .cells = 0.3F,
-                                  .cell = 4500.0F,
+                                  .heap = 1700.0F,
+                                  .heap_tall = 0.9F,
+                                  .rows = 4500.0F,
                                   .cirrus = 0.1F};
 // The morning before thunder: turrets in rows on one level base.
 inline constexpr Weather kTurrets{.name = "turrets",

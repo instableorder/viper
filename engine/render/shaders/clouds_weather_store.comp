@@ -35,7 +35,7 @@ float lens(vec3 at, float up) {
         ivec2 c = ivec2(floor(place)) + ivec2(k % 3, k / 3) - 1;
         uint h = cell_hash(wrapped(ivec3(c, 0), ivec3(cells, 1)), pc.seed + 501);
         vec4 r = vec4(h & 255u, h >> 8 & 255u, h >> 16 & 255u, h >> 24) / 255.0;
-        if (r.w < 0.25) {
+        if (r.w < 0.5) {
             continue;  // not everywhere
         }
         vec2 off = (place - vec2(c) - vec2(0.38, 0.3) - vec2(0.24, 0.4) * r.xy) * VIPER_WEATHER_TILE_M / cells;
@@ -49,7 +49,7 @@ float lens(vec3 at, float up) {
             float room = 1.0 - dot(q, q);
             // Level below, domed above.
             float over = up - (pc.air.z + 260.0 + 300.0 * r.x + 230.0 * float(i));
-            float thick = 210.0 * smaller * sqrt(max(room, 0.0)) * (0.55 + 0.45 * max(room, 0.0));
+            float thick = 210.0 * smaller * max(room, 0.0) * (1.5 - 0.5 * room);
             float d = room > 0.0 ? min(thick - over, over + 0.22 * thick) : 400.0 * room - 5.0;
             inside = max(inside, d);
         }
@@ -62,6 +62,64 @@ float lens(vec3 at, float up) {
 float billows(vec3 at, float wide, int seed) {
     int cells = int(round(VIPER_WEATHER_TILE_M / wide));
     return 3.4 * abs(smooth_noise(at * (float(cells) / VIPER_WEATHER_TILE_M), ivec3(cells), seed)) - 1.7;
+}
+
+// Cumulus: heaps on one level base, of round heads upon larger ones, some far higher than the others.
+// Metres inside, about, below 0 outside. Only wide ones: the small ones that crowd round them are left to
+// the eddies, which make ragged pieces, where a shape would make balls.
+float heaps(vec3 at, float up) {
+    // The heads, of four widths; a heap has those that are narrower than itself.
+    vec4 heads = vec4(billows(at, 1500.0, pc.seed + 711), billows(at + 700.0, 700.0, pc.seed + 712),
+                      billows(at + 300.0, 330.0, pc.seed + 713), billows(at + 100.0, 170.0, pc.seed + 714));
+    const vec4 widths = vec4(1500.0, 700.0, 330.0, 170.0);
+    float inside = -1.0e4;
+    float wide = pc.heaps.x;
+    float share = 1.0;
+    for (int size = 0; size < 3; ++size) {
+        int cells = int(round(VIPER_WEATHER_TILE_M / (1.5 * wide)));
+        vec2 p = at.xy / VIPER_WEATHER_TILE_M * float(cells) - 0.5;
+        for (int k = 0; k < 4; ++k) {
+            ivec2 c = ivec2(floor(p)) + ivec2(k & 1, k >> 1);
+            uint h = cell_hash(wrapped(ivec3(c, size), ivec3(cells, cells, 64)), pc.seed + 701);
+            vec4 r = vec4(h & 255u, h >> 8 & 255u, h >> 16 & 255u, h >> 24) / 255.0;
+            vec2 middle = (vec2(c) + 0.5 + 0.6 * (r.xy - 0.5)) / float(cells);
+            // Where they crowd: groups some km wide, or rows along the wind.
+            float crowd = smooth_noise(vec3(middle * 5.0, 0.7), ivec3(5, 5, 64), pc.seed + 702) +
+                          0.7 * smooth_noise(vec3(middle * 11.0, 0.7), ivec3(11, 11, 64), pc.seed + 703);
+            float chance = pc.heaps.z * share * exp(2.2 * crowd - 0.55);
+            if (pc.heaps.w > 0.0) {
+                float rows = round(VIPER_WEATHER_TILE_M / pc.heaps.w);
+                float bend = 0.35 * smooth_noise(vec3(middle * 3.0, 0.1), ivec3(3, 3, 64), pc.seed + 704);
+                chance *= 2.6 * smoothstep(0.1, 0.9, cos(6.2831853 * (middle.y * rows + bend)));
+            }
+            if (r.z > chance || growing(vec3(middle * VIPER_WEATHER_TILE_M, 0.0), pc.growth, pc.seed) < 0.5) {
+                continue;
+            }
+            float r5 = fract(13.0 * r.x + 7.0 * r.y);
+            float radius = 0.5 * wide * mix(0.6, 1.0, r.w);
+            float tall = radius * mix(0.7, pc.heaps.y, sqrt(wide / pc.heaps.x)) * (0.65 + 0.95 * r5 * r5 * r5);
+            tall = min(tall, 1.5 * (pc.lid_m - 200.0));
+            float q = clamp(up / tall, 0.0, 1.0);
+            // A dome, or a column if it is higher than wide.
+            float slim = clamp(tall / radius - 0.8, 0.0, 1.0);
+            float here = radius * sqrt(max(1.0 - pow(q, mix(2.0, 5.0, slim)), 0.0)) * mix(1.0, 0.78, slim * smoothstep(0.1, 0.6, q));
+            vec2 off = at.xy - middle * VIPER_WEATHER_TILE_M;
+            off -= VIPER_WEATHER_TILE_M * round(off / VIPER_WEATHER_TILE_M);
+            float turn = atan(off.y, off.x);
+            here *= 1.0 + 0.22 * sin(2.0 * turn + 6.0 * r.x) + 0.15 * sin(3.0 * turn + 9.0 * r.y + 2.0 * q);
+            float d = min(here - length(off), 0.8 * (tall - up));
+            vec4 fits = smoothstep(vec4(0.45), vec4(1.1), radius / widths);
+            float lumps = dot(fits * widths, 0.17 * heads + 0.09);
+            d += lumps * smoothstep(0.0, 0.3 * tall, up);
+            // Neighbours grow together.
+            float soft = 0.25 * radius;
+            float mine = clamp(0.5 + 0.5 * (d - inside) / soft, 0.0, 1.0);
+            inside = mix(inside, d, mine) + soft * mine * (1.0 - mine);
+        }
+        wide *= 0.5;
+        share *= 0.81;
+    }
+    return min(inside, up + 25.0);
 }
 
 // Storms: a column of heads that rises until the lid of the stratosphere stops it; there it flares out
@@ -165,13 +223,21 @@ void main() {
     float most_fray = 1.0;
     float storm_fray = 0.0;
     if (pc.to_sun.x > 0.0 && up > pc.air.z) {
-        excess = pc.most_high * clamp(lens(at, up) / 45.0, -4.0, 1.0);
+        excess = pc.most_high * clamp(lens(at, up) / 90.0, -4.0, 1.0);
         most_fray = 0.0;
     }
+    // What the eddies have made of the water here, over what it was: that tears the sides of heaps.
+    float torn = clamp((texelFetch(water, c, 0).r - air[c.z].y) / max(pc.to_sun.w * air[c.z].x, 1.0e-4), -2.5, 2.5);
+    if (pc.heaps.x > 0.0 && up < pc.lid_m + pc.lid_m) {
+        float heap = heaps(at, up);
+        // Where clouds grow heaps stand in place of flat cloud, with small pieces close by.
+        excess -= 4.0 * growing(at, pc.growth, pc.seed) * (1.0 - smoothstep(-1100.0, -150.0, heap));
+        float in_heap = heap + 120.0 * torn * smoothstep(-20.0, 150.0, up);
+        float water_there = (0.18 + 1.8e-3 * max(up, 0.0)) * clamp(in_heap / 80.0, -3.0, 1.0);
+        storm_fray = water_there > excess ? 0.10 : 0.0;
+        excess = max(excess, water_there);
+    }
     if (pc.to_sun.y > 0.0) {
-        // What the eddies have made of the water here, over what it was: that tears the storm's sides.
-        float torn = (texelFetch(water, c, 0).r - air[c.z].y) /
-                     max(pc.to_sun.w * air[c.z].x, 1.0e-4);
         vec2 s = storm(at);
         float lumps = 700.0 * billows(at, 4100.0, pc.seed + 611) + 330.0 * billows(at + 900.0, 1900.0, pc.seed + 612) +
                       150.0 * billows(at + 300.0, 850.0, pc.seed + 613);
@@ -179,11 +245,11 @@ void main() {
         ivec3 fibres = ivec3(5, 60, 60);
         float combed = smooth_noise(vec3(place, at.z / VIPER_WEATHER_TILE_M) * vec3(fibres), fibres, pc.seed + 614) +
                        0.6 * smooth_noise(vec3(place, at.z / VIPER_WEATHER_TILE_M) * vec3(12.0, 150.0, 150.0), ivec3(12, 150, 150), pc.seed + 615);
-        float in_storm = s.x + s.y * 130.0 * smoothstep(-150.0, 250.0, s.x) * combed + (1.0 - s.y) * smoothstep(0.0, 700.0, at.z) * min(lumps, 0.0) + mix(130.0, 70.0, s.y) * clamp(torn, -2.5, 2.5);
+        float in_storm = s.x + s.y * 130.0 * smoothstep(-150.0, 250.0, s.x) * combed + (1.0 - s.y) * smoothstep(0.0, 700.0, at.z) * min(lumps, 0.0) + mix(130.0, 70.0, s.y) * torn;
         // The anvil is ice: thin, and soft at its rim.
         float water_there = mix(1.6, 0.14, s.y) * clamp(in_storm / mix(130.0, 520.0, s.y), -2.0, 1.0);
         water_there = in_storm < -120.0 ? min(water_there, -0.9) : water_there;  // no shreds beside it
-        storm_fray = water_there > excess ? mix(0.16, 0.03, s.y) : 0.0;
+        storm_fray = water_there > excess ? mix(0.16, 0.03, s.y) : storm_fray;
         excess = max(excess, water_there);
     }
     // All sizes so far were made this strong on average; the next one is weaker.
