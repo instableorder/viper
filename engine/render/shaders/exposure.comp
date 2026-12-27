@@ -29,10 +29,10 @@ const float EV_MIN = -1.0;
 const float EV_MAX = 17.0;
 const float SPEED = 1.5;  // 1/s, towards the metered value
 
-// Where white under the open sky ends up before the film curve: about 80 % of the way from black to white.
+// Where white under the open sky ends up before the film curve: about 84 % of the way from black to white.
 // Under cloud that leaves a share of the light it is this power of that share darker: the eye gets used to
 // most of it, not to all.
-const float WHITE = 0.42;
+const float WHITE = 0.50;
 const float DARKER = 0.37;
 const float MOST_BRIGHTER = 2.2;  // EV
 
@@ -48,7 +48,7 @@ float ev_for_white() {
     // Under cloud the sun counts by its height. In the open clouds are lit from the side almost as brightly
     // by a low sun as by a high one.
     float sun = frame.cloud_sun.z;
-    float white = (sky_irradiance.sh[0].w * mix(sun, max(sun, 0.75), left * left) + sky_irradiance.sh[1].w) * left;
+    float white = (sky_irradiance.sh[0].w * mix(sun, max(sun, 0.55), left * left) + sky_irradiance.sh[1].w) * left;
     return log2(max(white, 1.0e-6) / (1.2 * WHITE * pow(max(left, 1.0e-3), DARKER)));
 }
 
