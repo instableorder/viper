@@ -363,10 +363,7 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 // square that repeats is made of eddies, and stored where there may be cloud.
 #define VIPER_WEATHER_TILE_M 40960.0f  // the square: half of VIPER_CLOUDS_MAP_M
 #define VIPER_WEATHER_AIR_LOW_M 1000.0f   // the air reaches this far below the clouds' base
-#define VIPER_WEATHER_AIR_HIGH_M 3600.0f  // and this far above
-#define VIPER_WEATHER_FIELD_SIZE 2048
-#define VIPER_WEATHER_FIELD_LAYERS 128
-#define VIPER_WEATHER_FIELD_HIGH_M 3200.0f
+#define VIPER_WEATHER_AIR_OVER_M 500.0f   // and this far above the field
 #define VIPER_WEATHER_FIELD_FLOOR_M 100.0f  // how far the field reaches below the base
 #define VIPER_WEATHER_MARGIN 2              // layers more of the finest air than the field, on each side
 #define VIPER_WEATHER_WATER_MOST 3.0f       // the most it holds (g/kg)
@@ -376,7 +373,7 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 #define VIPER_WEATHER_CLEAR_M 4000.0f  // it looks no farther
 #define VIPER_WEATHER_LIGHT_SIZE 512
 #define VIPER_WEATHER_LIGHT_LAYERS 64
-#define VIPER_WEATHER_NOISE_M 320.0f  // the tile of the smallest eddies
+#define VIPER_WEATHER_NOISE_VOXELS 16.0f  // the tile of the smallest eddies, in voxels of the field
 #define VIPER_WEATHER_NOISE_SIZE 128
 #define VIPER_WEATHER_NOISE_LEVELS 6
 
@@ -404,6 +401,7 @@ struct WeatherPush {
                   // w where it begins above the clouds' base
     vec4 before;  // of the grid of the next larger ones: x where it begins, y how high it is (m),
                   // 0 if there are none
+    vec4 air;     // clouds_weather.glsl
     float eddy_m;       // how wide the eddies are
     float drawn;        // and how many times as long along the wind
     float flat_m;       // how high they are where the air lies still
@@ -411,7 +409,7 @@ struct WeatherPush {
     float flat_middle;  // eddy() in clouds_weather_eddies.comp, for each
     float tall_middle;
     float growth;    // share of the sky where clouds grow (clouds_weather_noise.glsl)
-    float still;     // how strong these eddies are where the air lies still, over where they grow
+    float most_high;  // the most droplets there are in the upper storey (g/kg)
     float fray;      // how strong the next smaller eddies are, over these
     float dry;       // how much water the air could take up beyond what it holds at rest (g/kg)
     float dry_high;  // the same above lid_m, where the banks lie
@@ -460,6 +458,7 @@ struct CloudsFar {
     vec4 turn;     // xy which of the pixels is marched in this frame, z how much of the last frames is
                    // kept, w unused
     VIPER_ARRAY(vec4, veils, VIPER_VEILS);  // clouds_veils.glsl
+    vec4 air;                               // clouds_weather.glsl
 };
 
 // One layer of a light volume, or all (clouds_sun.comp, clouds_open.comp).

@@ -12,8 +12,6 @@ namespace viper::render::clouds {
 namespace {
 
 constexpr float kLargest = VIPER_WEATHER_TILE_M / 2.0F;
-constexpr float kSmallest =
-    2.0F * VIPER_WEATHER_TILE_M / static_cast<float>(VIPER_WEATHER_FIELD_SIZE);
 // Eddies are as high as wide up to this width (m): where the air lies still, and where clouds grow.
 constexpr float kRoundStill = 30.0F;
 constexpr float kRoundGrowing = 350.0F;
@@ -35,7 +33,50 @@ float eddy_power(const Weather& weather) {
     return std::lerp(0.65F, 0.42F, weather.broken);
 }
 
+// How strong eddies of a width are, and how much of that is left in still air, in one storey.
+struct Stir {
+    float strength;
+    float still;
+};
+Stir stir(const Weather& weather, float wide, float cells, float cell) {
+    // The strongest make the largest masses; still larger ones get weaker again.
+    const float over = wide / weather.size;
+    Stir s{};
+    s.strength = over < 1.0F ? std::pow(over, eddy_power(weather)) : 1.0F / over;
+    // A closed deck cools at its top and turns over: eddies as wide as that takes are stronger, and
+    // the smaller ones that they break up into with them.
+    const float off = std::log2(wide / cell);
+    const float turned =
+        cells * (off > 0.0F ? std::exp(-0.9F * off * off) : std::exp2(0.75F * off));
+    s.strength *= std::lerp(1.0F, 0.55F, cells);
+    s.strength += 1.7F * std::pow(cell / weather.size, eddy_power(weather)) * turned;
+    // Still air lies in layers, which hold small eddies down: flat cloud stays smooth, and only
+    // where clouds grow are their rims torn.
+    s.still =
+        std::lerp(std::lerp(0.3F, 0.9F, weather.broken), 1.0F, smoothstep(300.0F, 2500.0F, wide));
+    s.still = std::lerp(s.still, 1.0F, off > 0.0F ? turned : 0.8F * cells);
+    return s;
+}
+
 }  // namespace
+
+float AirBox::voxel_m() const noexcept {
+    return VIPER_WEATHER_TILE_M / static_cast<float>(across);
+}
+
+AirBox air_box(const Weather& weather) noexcept {
+    constexpr float kEdge = 200.0F;  // clear air on both sides of the split
+    AirBox box{2048, 128, 3200.0F, 1.0e6F, 0.0F};
+    const bool storeys = weather.high > 0.0F && weather.banks > 0.0F;
+    if (weather.depth + (storeys ? weather.bank_depth : 0.0F) > (storeys ? 2150.0F : 2800.0F)) {
+        box = {1024, 256, 11520.0F, 1.0e6F, 0.0F};  // as many voxels, twice as wide
+    }
+    if (storeys) {
+        box.split = weather.depth + 150.0F + kEdge;
+        box.gap = std::max(weather.high - weather.base - box.split - kEdge, 0.0F);
+    }
+    return box;
+}
 
 std::optional<Weather> parse_weather(std::string_view text) noexcept {
     Weather w = kScattered;
@@ -69,6 +110,16 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
         bool ok = false;
         if (key == "base") {
             ok = set(w.base, 600.0, 6000.0);
+        } else if (key == "high") {
+            ok = set(w.high, 0.0, 9000.0);
+        } else if (key == "bank-depth") {
+            ok = set(w.bank_depth, 100.0, 6000.0);
+        } else if (key == "bank-deep") {
+            ok = set(w.bank_deep, 0.0, 100.0);
+        } else if (key == "bank-cells") {
+            ok = set(w.bank_cells, 0.0, 1.0);
+        } else if (key == "bank-cell") {
+            ok = set(w.bank_cell, 100.0, 5000.0);
         } else if (key == "cells") {
             ok = set(w.cells, 0.0, 1.0);
         } else if (key == "cell") {
@@ -84,7 +135,7 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
         } else if (key == "size") {
             ok = set(w.size, 1000.0, 20000.0);
         } else if (key == "depth") {
-            ok = set(w.depth, 200.0, 2800.0);
+            ok = set(w.depth, 200.0, 9000.0);
         } else if (key == "broken") {
             ok = set(w.broken, 0.0, 1.0);
         } else if (key == "growth") {
@@ -117,8 +168,19 @@ StillAir still_air(const Weather& weather, float up) noexcept {
     air.holds =
         8.0F - 5.3e-3F * std::min(up, 0.0F) - 2.8e-3F * std::max(up, 0.0F) + 3.0F * over_lid;
     // Moist layers in which the banks lie, between the lid and the top of the field.
-    if (weather.banks > 0.0F) {
-        constexpr float kTop = VIPER_WEATHER_FIELD_HIGH_M - VIPER_WEATHER_FIELD_FLOOR_M - 600.0F;
+    const AirBox box = air_box(weather);
+    if (box.split < box.high && up > box.split - 100.0F) {
+        // The upper storey: as deep as asked for, or that in thinner layers one above the other.
+        air.water = air.holds - 3.0F;
+        const auto levels = static_cast<float>(weather.levels);
+        const float each = weather.bank_depth / (levels + 0.6F * (levels - 1.0F));
+        for (int i = 0; i < weather.levels; ++i) {
+            const float middle = box.split + 200.0F + each * (0.5F + 1.6F * static_cast<float>(i));
+            const float off = (up - middle) / (0.62F * each);
+            air.water += 3.5F * std::exp(-off * off * off * off);
+        }
+    } else if (weather.banks > 0.0F && weather.high <= 0.0F) {
+        constexpr float kTop = 2500.0F;
         const float lowest = std::min(weather.depth + 500.0F, kTop);
         for (int i = 0; i < weather.levels; ++i) {
             const float share = weather.levels > 1
@@ -138,7 +200,8 @@ float eddy_falloff(const Weather& weather) noexcept {
 
 std::vector<Eddies> eddy_sizes(const Weather& weather) {
     std::vector<Eddies> sizes;
-    for (float wide = kLargest; wide > 0.99F * kSmallest; wide *= 0.5F) {
+    const AirBox box = air_box(weather);
+    for (float wide = kLargest; wide > 1.98F * box.voxel_m(); wide *= 0.5F) {
         Eddies e{};
         e.wide = wide;
         e.across = static_cast<int>(std::lround(VIPER_WEATHER_TILE_M / (0.5F * wide)));
@@ -153,33 +216,20 @@ std::vector<Eddies> eddy_sizes(const Weather& weather) {
         e.flat = eddy_height(wide, kRoundStill);
         e.tall = eddy_height(wide, kRoundGrowing);
         e.low = -VIPER_WEATHER_AIR_LOW_M;
-        e.high = VIPER_WEATHER_AIR_HIGH_M;
+        e.high = box.high - VIPER_WEATHER_FIELD_FLOOR_M + VIPER_WEATHER_AIR_OVER_M;
         e.layers = static_cast<int>(std::lround((e.high - e.low) / (0.5F * e.flat)));
-        // The strongest make the largest masses; still larger ones get weaker again.
-        const float over = wide / weather.size;
-        e.strength = over < 1.0F ? std::pow(over, eddy_power(weather)) : 1.0F / over;
-        // A closed deck cools at its top and turns over: eddies as wide as that takes are stronger,
-        // and the smaller ones that they break up into with them.
-        const float off = std::log2(wide / weather.cell);
-        const float turned =
-            weather.cells * (off > 0.0F ? std::exp(-0.9F * off * off) : std::exp2(0.75F * off));
-        e.strength *= std::lerp(1.0F, 0.55F, weather.cells);
-        e.strength += 1.7F * std::pow(weather.cell / weather.size, eddy_power(weather)) * turned;
-        // Still air lies in layers, which hold small eddies down: flat cloud stays smooth, and only
-        // where clouds grow are their rims torn.
-        e.still = std::lerp(std::lerp(0.3F, 0.9F, weather.broken), 1.0F,
-                            smoothstep(300.0F, 2500.0F, wide));
-        e.still = std::lerp(e.still, 1.0F, off > 0.0F ? turned : 0.8F * weather.cells);
+        const Stir low = stir(weather, wide, weather.cells, weather.cell);
+        const Stir high = stir(weather, wide, weather.bank_cells, weather.bank_cell);
+        e.strength = {low.strength, high.strength};
+        e.still = {low.still, high.still};
         sizes.push_back(e);
     }
     Eddies& last = sizes.back();
-    constexpr float kLayerM =
-        VIPER_WEATHER_FIELD_HIGH_M / static_cast<float>(VIPER_WEATHER_FIELD_LAYERS);
-    last.layers = VIPER_WEATHER_FIELD_LAYERS + 2 * VIPER_WEATHER_MARGIN;
-    last.low = -VIPER_WEATHER_FIELD_FLOOR_M - VIPER_WEATHER_MARGIN * kLayerM;
-    last.high = last.low + static_cast<float>(last.layers) * kLayerM;
-    last.flat = std::max(last.flat, 2.0F * kLayerM);
-    last.tall = std::max(last.tall, 2.0F * kLayerM);
+    last.layers = box.layers + 2 * VIPER_WEATHER_MARGIN;
+    last.low = -VIPER_WEATHER_FIELD_FLOOR_M - VIPER_WEATHER_MARGIN * box.layer_m();
+    last.high = last.low + static_cast<float>(last.layers) * box.layer_m();
+    last.flat = std::max(last.flat, 2.0F * box.layer_m());
+    last.tall = std::max(last.tall, 2.0F * box.layer_m());
     return sizes;
 }
 
@@ -199,7 +249,9 @@ std::vector<float4> eddy_air(const Weather& weather, const Eddies& eddies) {
                 (still_air(weather, up + way).water - still_air(weather, up - way).water) / kLooks;
         }
         const StillAir here = still_air(weather, up);
-        air[i] = {kStirred * std::abs(differs) * eddies.strength, here.water, here.holds, 0.0F};
+        const bool upper = up > weather.depth + 200.0F;
+        air[i] = {kStirred * std::abs(differs) * eddies.strength.at(upper ? 1 : 0), here.water,
+                  here.holds, eddies.still.at(upper ? 1 : 0)};
     }
     return air;
 }

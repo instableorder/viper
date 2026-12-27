@@ -43,14 +43,14 @@ VIPER_TEST(
             if (i + 1 < sizes.size()) {
                 const Eddies& next = sizes[i + 1];
                 CHECK(next.wide == 0.5F * e.wide);
-                CHECK(next.wide > w.size || next.strength < e.strength);
+                CHECK(next.wide > w.size || next.strength[0] < e.strength[0]);
                 CHECK(next.wide / next.flat <= e.wide / e.flat);
             }
         }
         CHECK(sizes.front().wide > 10.0F * sizes.front().flat);
         const Eddies& last = sizes.back();
-        CHECK(last.across == VIPER_WEATHER_FIELD_SIZE && last.along == last.across);
-        CHECK(last.layers == VIPER_WEATHER_FIELD_LAYERS + 2 * VIPER_WEATHER_MARGIN);
+        CHECK(last.across == air_box(w).across && last.along == last.across);
+        CHECK(last.layers == air_box(w).layers + 2 * VIPER_WEATHER_MARGIN);
         CHECK(last.low < -VIPER_WEATHER_FIELD_FLOOR_M);
     }
 }
@@ -60,10 +60,10 @@ VIPER_TEST("cloud weather: small eddies are weaker in calm weather and where the
     Weather torn = kScattered;
     calm.broken = 0.0F;
     torn.broken = 1.0F;
-    CHECK(eddy_sizes(calm).back().strength < 0.5F * eddy_sizes(torn).back().strength);
-    CHECK(eddy_sizes(calm).back().still < 0.5F * eddy_sizes(torn).back().still);
+    CHECK(eddy_sizes(calm).back().strength[0] < 0.5F * eddy_sizes(torn).back().strength[0]);
+    CHECK(eddy_sizes(calm).back().still[0] < 0.5F * eddy_sizes(torn).back().still[0]);
     // Large ones make the banks themselves.
-    CHECK(eddy_sizes(calm).front().still == 1.0F);
+    CHECK(eddy_sizes(calm).front().still[0] == 1.0F);
 }
 
 VIPER_TEST("cloud weather: low air at rest is all but cloud at the base and nowhere more") {

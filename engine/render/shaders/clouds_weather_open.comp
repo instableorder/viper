@@ -5,6 +5,9 @@
 #include "clouds_weather.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+layout(push_constant) uniform PushBlock {
+    WeatherPush pc;
+};
 layout(set = 0, binding = 0) uniform sampler3D field;
 layout(set = 0, binding = 6, rg8) uniform writeonly image3D open;
 
@@ -13,13 +16,13 @@ float cloud_way_out(vec3 at, vec3 dir) {
     float gone = 30.0;
     float part = 50.0;
     for (int i = 0; i < 12; ++i) {
-        vec3 place = weather_place(at + dir * (gone + 0.5 * part));
+        vec3 place = weather_place(pc.air, at + dir * (gone + 0.5 * part));
         if (place.z <= 0.0 || place.z >= 1.0) {
             break;
         }
-        float lod = log2(max(0.5 * part / WEATHER_VOXEL_M, 1.0));
+        float lod = log2(max(0.5 * part / pc.air.y, 1.0));
         vec2 f = textureLod(field, place, lod).xy;
-        tau += part * WEATHER_LIGHT_EXTINCTION * weather_water(weather_excess(f.x), weather_unseen(weather_fray(f.y), 0.5 * part));
+        tau += part * WEATHER_LIGHT_EXTINCTION * weather_water(weather_excess(f.x), weather_unseen(pc.air, weather_fray(f.y), 0.5 * part));
         gone += part;
         part *= 1.32;
     }
@@ -28,7 +31,7 @@ float cloud_way_out(vec3 at, vec3 dir) {
 
 void main() {
     ivec3 c = ivec3(gl_GlobalInvocationID);
-    vec3 at = weather_at((vec3(c) + 0.5) / vec3(imageSize(open)));
+    vec3 at = weather_at(pc.air, (vec3(c) + 0.5) / vec3(imageSize(open)));
     vec2 sum = vec2(0.0);
     float all = 0.0;
     for (int i = 0; i < 9; ++i) {

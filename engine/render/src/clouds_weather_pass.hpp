@@ -52,6 +52,8 @@ public:
         const noexcept {
         return veil_numbers_;
     }
+    // `air` in clouds_weather.glsl.
+    [[nodiscard]] const std::array<float, 4>& air() const noexcept { return air_; }
 
 private:
     [[nodiscard]] bool stir(WeatherKit& kit, const clouds::Weather& weather);
@@ -61,6 +63,7 @@ private:
     RenderContext& ctx_;
     bool ok_ = false;
     float height_ = 0.0F;
+    std::array<float, 4> air_{};
     std::array<std::array<float, 4>, VIPER_VEILS> veil_numbers_{};
     VkSampler across_ = VK_NULL_HANDLE;
     std::unique_ptr<WeatherKit> light_;

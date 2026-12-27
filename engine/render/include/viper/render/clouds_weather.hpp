@@ -35,7 +35,12 @@ struct Weather {
     float cells = 0.0F;     // how much a deck is turned over into rolls and heads, 0..1,
     float cell = 750.0F;    // and how far apart these are (m)
     float banks = 0.0F;     // share of the sky with flat banks of cloud above the low ones, 0..1
-    int levels = 1;         // at how many heights they lie, 1..4
+    float high = 0.0F;      // height of the banks' base above the ellipsoid (m); 0: right above
+    float bank_depth = 460.0F;  // how thick they are (m),
+    float bank_deep = 0.0F;     // their optical depth, 0: thick cloud
+    float bank_cells = 0.0F;    // as cells and cell, for the banks
+    float bank_cell = 350.0F;
+    int levels = 1;  // at how many heights they lie, 1..4
     // Share of the sky with each kind of veil high above all that (clouds_veils.glsl), 0..1.
     float cirrus = 0.0F;
     float cirrostratus = 0.0F;
@@ -93,19 +98,33 @@ struct StillAir {
 };
 [[nodiscard]] StillAir still_air(const Weather& weather, float up) noexcept;
 
+// The space the clouds are stored in, over the square that repeats.
+struct AirBox {
+    int across;  // voxels
+    int layers;
+    float high;   // from VIPER_WEATHER_FIELD_FLOOR_M below the clouds' base up (m)
+    float split;  // above this height over the base lies the upper storey (m),
+    float gap;    // and this much clear air under it is left out
+    [[nodiscard]] float voxel_m() const noexcept;
+    [[nodiscard]] float layer_m() const noexcept { return high / static_cast<float>(layers); }
+};
+[[nodiscard]] AirBox air_box(const Weather& weather) noexcept;
+
 // Eddies of one size, and the grid they are laid on: two cells to an eddy.
 struct Eddies {
-    float wide;      // m
-    float drawn;     // how many times as long along the wind
-    float flat;      // how high they are where the air lies still (m),
-    float tall;      // and where clouds grow
-    float strength;  // over that of eddies as wide as the largest masses
-    float still;     // and how much of that is left where the air lies still
-    int along;       // cells of the grid along the wind,
-    int across;      // across it,
-    int layers;      // and in height
-    float low;       // where it begins above the clouds' base (m),
-    float high;      // and ends
+    float wide;   // m
+    float drawn;  // how many times as long along the wind
+    float flat;   // how high they are where the air lies still (m),
+    float tall;   // and where clouds grow
+    // Over that of eddies as wide as the largest masses, and how much of it is left where the air
+    // lies still: in the lower storey, in the upper.
+    std::array<float, 2> strength;
+    std::array<float, 2> still;
+    int along;   // cells of the grid along the wind,
+    int across;  // across it,
+    int layers;  // and in height
+    float low;   // where it begins above the clouds' base (m),
+    float high;  // and ends
     [[nodiscard]] float layer_m() const noexcept {
         return (high - low) / static_cast<float>(layers);
     }
@@ -116,7 +135,7 @@ struct Eddies {
 [[nodiscard]] float eddy_falloff(const Weather& weather) noexcept;
 
 // For each layer of their grid: x how strong the eddies are there on average (g/kg), y water in the
-// air at rest, z what it can hold.
+// air at rest, z what it can hold, w how much of x is left where the air lies still.
 [[nodiscard]] std::vector<float4> eddy_air(const Weather& weather, const Eddies& eddies);
 
 // An eddy `high` metres high changes the water by (middle - s) exp(-s / 2), s the square of the way

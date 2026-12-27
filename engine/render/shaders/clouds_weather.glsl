@@ -6,8 +6,9 @@
 
 #include "shared.h"
 
-const float WEATHER_VOXEL_M = VIPER_WEATHER_TILE_M / float(VIPER_WEATHER_FIELD_SIZE);
-const float WEATHER_LAYER_M = VIPER_WEATHER_FIELD_HIGH_M / float(VIPER_WEATHER_FIELD_LAYERS);
+// `air`, for all below (clouds::AirBox): x how high the volumes reach (m), y how wide a voxel of the field
+// is (m), z above which height over the clouds' base the upper storey begins, w how much clear air under
+// it is left out (m).
 
 // Of a gram of droplets in a kilogram of air, per metre: for a view, and for light. Droplets scatter
 // light mostly forwards, so it gets deeper into a cloud than a view does.
@@ -17,18 +18,19 @@ const float WEATHER_LIGHT_EXTINCTION = 0.07;
 const float WEATHER_NOISE_MOST = 5.0;  // of the tile of small eddies
 
 // Where a place is in the volumes, 0..1.
-vec3 weather_place(vec3 at) {
+vec3 weather_place(vec4 air, vec3 at) {
+    at.z = at.z > air.z ? max(at.z - air.w, air.z) : at.z;
     return vec3(at.xy / VIPER_WEATHER_TILE_M,
-                (at.z + VIPER_WEATHER_FIELD_FLOOR_M) / VIPER_WEATHER_FIELD_HIGH_M);
+                (at.z + VIPER_WEATHER_FIELD_FLOOR_M) / air.x);
 }
 
-vec3 weather_at(vec3 place) {
-    return vec3(place.xy * VIPER_WEATHER_TILE_M,
-                place.z * VIPER_WEATHER_FIELD_HIGH_M - VIPER_WEATHER_FIELD_FLOOR_M);
+vec3 weather_at(vec4 air, vec3 place) {
+    float up = place.z * air.x - VIPER_WEATHER_FIELD_FLOOR_M;
+    return vec3(place.xy * VIPER_WEATHER_TILE_M, up > air.z ? up + air.w : up);
 }
 
 // The field holds how much more water there is than the air can hold (g/kg), in finer steps the closer
-// it is to none, and how strong eddies 20 m wide are there, on average, that it does not hold.
+// it is to none, and how strong eddies as wide as a voxel are there, on average, that it does not hold.
 float weather_excess(float stored) {
     float x = 2.0 * stored - 1.0;
     return VIPER_WEATHER_WATER_MOST * x * (0.25 + 0.75 * abs(x));
@@ -39,9 +41,9 @@ float weather_stored(float excess) {
 }
 float weather_fray(float stored) { return stored * stored; }
 
-// How far eddies smaller than `foot` metres change the water here and there: half as many times
-// narrower, 0.7 times as strong.
-float weather_unseen(float fray, float foot) { return fray * sqrt(0.255 * max(foot, 2.5)); }
+// How far eddies smaller than `foot` metres change the water here and there: half as wide, 0.7 times as
+// strong.
+float weather_unseen(vec4 air, float fray, float foot) { return fray * sqrt(5.1 * max(foot / air.y, 0.125)); }
 
 // The droplets (g/kg) in a place where the water beyond what the air holds is `excess` on average and
 // changes by `unseen` here and there: some of it may be cloud where the average is none.

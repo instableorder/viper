@@ -209,8 +209,9 @@ double seconds() {
 
 bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
     Gpu& g = ctx_.gpu();
-    field = kit.image(volume(VK_FORMAT_R8G8_UNORM, VIPER_WEATHER_FIELD_SIZE,
-                             VIPER_WEATHER_FIELD_LAYERS, kFieldMips),
+    const clouds::AirBox box = clouds::air_box(weather);
+    air_ = {box.high, box.voxel_m(), box.split, box.gap};
+    field = kit.image(volume(VK_FORMAT_R8G8_UNORM, box.across, box.layers, kFieldMips),
                       "weather field");
     Image occupied = kit.image(
         volume(VK_FORMAT_R32_SFLOAT, VIPER_WEATHER_CLEAR_SIZE, VIPER_WEATHER_CLEAR_LAYERS),
@@ -223,6 +224,11 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
     bool ok = kit.ok() && highest.mapped != nullptr && columns.mapped != nullptr;
 
     gpu::WeatherPush push{};
+    push.air = {air_[0], air_[1], air_[2], air_[3]};
+    // The banks' optical depth over their thickness (WEATHER_EXTINCTION), as they are not full of
+    // cloud.
+    push.most_high =
+        weather.bank_deep > 0.0F ? weather.bank_deep / (0.15F * 0.7F * weather.bank_depth) : 0.45F;
     push.growth = weather.growth;
     push.fray =
         2.9F * clouds::eddy_falloff(weather);  // what one eddy's shape spreads by on average
@@ -240,7 +246,6 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
         push.drawn = e.drawn;
         push.flat_m = e.flat;
         push.tall_m = e.tall;
-        push.still = e.still;
         push.flat_middle = clouds::eddy_middle(e.layer_m(), e.flat);
         push.tall_middle = clouds::eddy_middle(e.layer_m(), e.tall);
         push.axis = static_cast<int>(i);
@@ -335,8 +340,8 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                    VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
                     kit.run(cmd, "clouds_weather_store.comp", store, push,
-                            {VIPER_WEATHER_FIELD_SIZE / 8, VIPER_WEATHER_FIELD_SIZE / 8,
-                             VIPER_WEATHER_FIELD_LAYERS / 8});
+                            {groups(field.extent.width), groups(field.extent.height),
+                             groups(field.extent.depth)});
                     fill_mips(cmd, field);
                 });
             }
@@ -352,9 +357,8 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
     if (ok) {
         std::uint32_t top = 0;
         std::memcpy(&top, highest.mapped, sizeof top);
-        height_ = static_cast<float>(top) * (VIPER_WEATHER_FIELD_HIGH_M /
-                                             static_cast<float>(VIPER_WEATHER_FIELD_LAYERS)) -
-                  VIPER_WEATHER_FIELD_FLOOR_M;
+        height_ = static_cast<float>(top) * box.layer_m() - VIPER_WEATHER_FIELD_FLOOR_M;
+        height_ += height_ > box.split ? box.gap : 0.0F;
         ok = height_ > 0.0F && look_around(kit, occupied);
     }
     g.destroy_later(field_top);
@@ -390,6 +394,7 @@ bool CloudsWeather::look_around(WeatherKit& kit, const Image& occupied) {
             kit.set({{0, way.view}, {8, occupied.view}, {9, clear.view}})};
         const VkDescriptorSet open_set = kit.set({{0, field.view}, {6, open.view}});
         gpu::WeatherPush push{};
+        push.air = {air_[0], air_[1], air_[2], air_[3]};
         g.submit_now([&](VkCommandBuffer cmd) {
             for (Image* i : {&noise, &clear, &open, &sun, &way}) {
                 transition(cmd, *i, kGeneral, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
@@ -540,6 +545,7 @@ void CloudsWeather::add_light_pass(PrepareContext& ctx, float3 to_sun, Image& gr
     }
     gpu::WeatherPush push{};
     push.to_sun = {to_sun.x, to_sun.y, to_sun.z, 0.0F};
+    push.air = {air_[0], air_[1], air_[2], air_[3]};
     if (first == 0) {
         ctx.graph.add_pass("clouds light",
                            {{&field, Use::SampledCompute}, {&ground, Use::StorageWrite}},

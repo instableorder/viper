@@ -37,8 +37,8 @@ vec3 weather_ray_at(CloudRay ray, float t) {
 // `foot`: the metres a sample stands for.
 WeatherPoint weather_body(vec3 at, float foot) {
     // No coarser than this, or flat banks are thinner than a voxel is high.
-    float lod = min(log2(max(foot / WEATHER_VOXEL_M, 1.0)), 2.0);
-    vec2 f = textureLod(shape_volume, weather_place(at), lod).xy;
+    float lod = min(log2(max(foot / veiled.air.y, 1.0)), 2.0);
+    vec2 f = textureLod(shape_volume, weather_place(veiled.air, at), lod).xy;
     return WeatherPoint(weather_excess(f.x), weather_fray(f.y));
 }
 
@@ -46,34 +46,37 @@ WeatherPoint weather_body(vec3 at, float foot) {
 float weather_detailed(vec3 at, WeatherPoint p, float foot) {
     // Deep in a cloud and far from one they change nothing that shows.
     float shows = 1.0 - smoothstep(0.5, 1.0, abs(p.excess) / (WEATHER_NOISE_MOST * p.fray + 1.0e-6));
-    if (foot > 20.0 || shows <= 0.0) {
+    if (foot > veiled.air.y || shows <= 0.0) {
         return p.excess;
     }
-    float lod = log2(max(foot * (float(VIPER_WEATHER_NOISE_SIZE) / VIPER_WEATHER_NOISE_M), 1.0));
-    float eddies = 2.0 * textureLod(detail_volume, at / VIPER_WEATHER_NOISE_M, lod).r - 1.0;
+    float tile_m = VIPER_WEATHER_NOISE_VOXELS * veiled.air.y;
+    float lod = log2(max(foot * (float(VIPER_WEATHER_NOISE_SIZE) / tile_m), 1.0));
+    float eddies = 2.0 * textureLod(detail_volume, at / tile_m, lod).r - 1.0;
     return p.excess + shows * p.fray * WEATHER_NOISE_MOST * eddies;
 }
 
 // The droplets there, g/kg.
 float weather_droplets(vec3 at, WeatherPoint p, float foot) {
-    return weather_water(weather_detailed(at, p, foot), weather_unseen(p.fray, foot));
+    return weather_water(weather_detailed(at, p, foot), weather_unseen(veiled.air, p.fray, foot));
 }
 
 // Around here, over some 160 m.
-float weather_wide(vec3 at) { return weather_excess(textureLod(shape_volume, weather_place(at), 3.0).x); }
+float weather_wide(vec3 at) { return weather_excess(textureLod(shape_volume, weather_place(veiled.air, at), 3.0).x); }
 
-vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight light) {
+// `ahead`: of light that droplets hardly turn aside, what goes to the eye. It makes the sun a bright patch
+// in a thin sheet.
+vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight light, float ahead) {
     vec3 to_sun = light.to_sun;
     // What the smallest eddies hide from the sun is only looked up near by; light wanders in a cloud
     // and washes out small shadows.
     WeatherPoint far_off = weather_body(at + 62.0 * to_sun, max(foot, 15.0));
     vec3 next = at + 16.0 * to_sun;
     float tau = 32.0 * weather_droplets(next, weather_body(next, foot), foot) +
-                60.0 * weather_water(far_off.excess, weather_unseen(far_off.fray, max(foot, 30.0)));
+                60.0 * weather_water(far_off.excess, weather_unseen(veiled.air, far_off.fray, max(foot, 30.0)));
     tau *= WEATHER_LIGHT_EXTINCTION;
-    vec2 far = textureLod(sun_depth, weather_place(at + 92.0 * to_sun), 0.0).rg;
+    vec2 far = textureLod(sun_depth, weather_place(veiled.air, at + 92.0 * to_sun), 0.0).rg;
     tau += far.r;
-    vec2 open = textureLod(open_volume, weather_place(at), 0.0).xy;
+    vec2 open = textureLod(open_volume, weather_place(veiled.air, at), 0.0).xy;
     // Less than for the cumulus of balls: with all of it a sunlit face would send back more light than
     // falls on it.
     float glow = 0.35 * CLOUD_GLOW * exp(-light.glow_fade * tau);
@@ -88,14 +91,14 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
     // What gets through a wide cloud has been scattered so often that it comes from everywhere: it gets
     // less far more slowly than a beam does (two-stream; after cloudyview, see clouds_veils.glsl).
     float diffused = to_sun.z * (1.0 - exp(-0.35 * tau)) / (1.0 + 0.24 * tau) * 0.3183099;
-    return sunlight * ((cloud_scattered(light.phase, tau) + glow) * turned + 0.75 * diffused) +
+    return sunlight * ((cloud_scattered(light.phase, tau) + glow) * turned + 0.75 * diffused + ahead * exp(-0.55 * tau)) +
            (light.from_sky * open.x + light.from_ground * (0.5 * open.y * (0.18 + 0.82 * far.g))) * WEATHER_ALL_ROUND;
 }
 
 // How far it is from here to the next cloud, whatever the direction.
 float weather_clear(vec3 at) {
     vec3 cells = vec3(VIPER_WEATHER_CLEAR_SIZE, VIPER_WEATHER_CLEAR_SIZE, VIPER_WEATHER_CLEAR_LAYERS);
-    ivec3 c = ivec3(floor(weather_place(at) * cells));
+    ivec3 c = ivec3(floor(weather_place(veiled.air, at) * cells));
     c.xy &= VIPER_WEATHER_CLEAR_SIZE - 1;
     return texelFetch(lanes, ivec3(c.xy, clamp(c.z, 0, VIPER_WEATHER_CLEAR_LAYERS - 1)), 0).r * VIPER_WEATHER_CLEAR_M;
 }
@@ -111,6 +114,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
     vec3 sunlight = vec3(0.0);
     bool unlit = true;
     float shown = 0.0;  // since the light was last looked at
+    float ahead = 0.10 * henyey_greenstein(0.96, dot(ray_dir, frame.sun_dir.xyz));
     float opacity = 0.0;
     for (int left = samples; left > 0 && t < end; --left) {
         float foot = WEATHER_CALM * ray.spread * t;
@@ -127,8 +131,8 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
                 continue;
             }
             WeatherPoint p = weather_body(at, foot);
-            float unseen = weather_unseen(p.fray, foot);
-            float room = (-p.excess - unseen - (foot > 20.0 ? 0.0 : WEATHER_NOISE_MOST * p.fray)) / WEATHER_STEEPEST;
+            float unseen = weather_unseen(veiled.air, p.fray, foot);
+            float room = (-p.excess - unseen - (foot > veiled.air.y ? 0.0 : WEATHER_NOISE_MOST * p.fray)) / WEATHER_STEEPEST;
             if (room > least) {
                 before = t;
                 before_over = p.excess;
@@ -152,7 +156,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
                 float middle = mix(low, high, share);
                 vec3 there = weather_ray_at(ray, middle);
                 WeatherPoint m = weather_body(there, foot);
-                float middle_over = weather_detailed(there, m, foot) + weather_unseen(m.fray, foot);
+                float middle_over = weather_detailed(there, m, foot) + weather_unseen(veiled.air, m.fray, foot);
                 if (middle_over > 0.0) {
                     high = middle;
                     high_over = middle_over;
@@ -178,7 +182,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         float sigma = WEATHER_EXTINCTION * weather_droplets(there, p, next_foot);
         vec3 next_light = here_light;
         if (unlit || (sigma > 0.0 && shown > CLOUD_SHOWN)) {
-            next_light = weather_lit(there, p, next_foot, sunlight, light);
+            next_light = weather_lit(there, p, next_foot, sunlight, light, ahead);
             shown = 0.0;
         }
         if (unlit) {

@@ -874,6 +874,10 @@ void CloudsPass::write_far(ViewImages& v, std::span<const SceneView> cameras, st
     const double keep = std::pow(std::clamp(settings_.clouds_keep, 0.0, 0.98), kTurns);
     b.turn = {static_cast<float>(column), static_cast<float>(row), static_cast<float>(keep), 0.0F};
     write_veils(b.veils);
+    if (weather_) {
+        const std::array<float, 4>& air = weather_->air();
+        b.air = {air[0], air[1], air[2], air[3]};
+    }
     std::memcpy(v.far_block[slot].mapped, &b, sizeof b);
 }
 

@@ -13,13 +13,12 @@ layout(set = 0, binding = 0) uniform sampler3D from;
 layout(set = 0, binding = 8, r32f) uniform writeonly image3D to;
 layout(set = 0, binding = 9, r8) uniform writeonly image3D clear;
 
-const vec3 CELL_M = vec3(vec2(VIPER_WEATHER_TILE_M / float(VIPER_WEATHER_CLEAR_SIZE)),
-                         VIPER_WEATHER_FIELD_HIGH_M / float(VIPER_WEATHER_CLEAR_LAYERS));
 
 void main() {
     ivec3 c = ivec3(gl_GlobalInvocationID);
     ivec3 size = textureSize(from, 0);
-    float cell_m = CELL_M[pc.axis];
+    float cell_m = pc.axis < 2 ? VIPER_WEATHER_TILE_M / float(VIPER_WEATHER_CLEAR_SIZE)
+                               : pc.air.x / float(VIPER_WEATHER_CLEAR_LAYERS);
     int reach = int(ceil(VIPER_WEATHER_CLEAR_M / cell_m)) + 1;
     float best = VIPER_WEATHER_CLEAR_M * VIPER_WEATHER_CLEAR_M;
     for (int k = -reach; k <= reach; ++k) {
