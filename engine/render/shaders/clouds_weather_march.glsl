@@ -85,7 +85,10 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
     float faces = clamp(0.8 * (p.excess - far_off.excess) + 0.8 * (around - weather_wide(at + 260.0 * to_sun)), -1.0, 1.0);
     float turned = faces > 0.0 ? mix(0.8, 1.0, faces) : mix(0.8, 0.35, -faces);
     sunlight *= veils_leave(vec3(at.xy, at.z + CLOUDS_BASE_M), to_sun, 2.0);
-    return sunlight * ((cloud_scattered(light.phase, tau) + glow) * turned) +
+    // What gets through a wide cloud has been scattered so often that it comes from everywhere: it gets
+    // less far more slowly than a beam does (two-stream; after cloudyview, see clouds_veils.glsl).
+    float diffused = to_sun.z * (1.0 - exp(-0.35 * tau)) / (1.0 + 0.24 * tau) * 0.3183099;
+    return sunlight * ((cloud_scattered(light.phase, tau) + glow) * turned + 0.75 * diffused) +
            (light.from_sky * open.x + light.from_ground * (0.5 * open.y * (0.18 + 0.82 * far.g))) * WEATHER_ALL_ROUND;
 }
 

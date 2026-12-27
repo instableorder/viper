@@ -41,6 +41,10 @@ void main() {
     float layer = clamp(from.z * float(air.length()) - 0.5, 0.0, float(air.length()) - 1.001);
     float holds = mix(air[int(layer)].z, air[int(layer) + 1].z, fract(layer));
     float excess = textureLod(water, from, 0.0).r - holds - dry;
+    // Air that rises gives up some 1.8 g of water for each km, so the higher above its base, the more a
+    // cloud can hold. What is over that has rained or mixed away.
+    float most = up < pc.lid_m ? 0.15 + 1.8e-3 * max(up, 0.0) : 0.45;
+    excess = excess > 0.0 ? most * (1.0 - exp(-excess / most)) : excess;
     // All sizes so far were made this strong on average; the next one is weaker.
     float fray = pc.fray * air[c.z].x * texelFetch(slope, c, 0).r / max(mean[c.z], 1.0e-6);
     fray *= mix(pc.still, 1.0, growing(at, pc.growth, pc.seed));

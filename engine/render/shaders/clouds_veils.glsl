@@ -5,6 +5,10 @@
 // Before this is included VEIL_MAP is the map, a sampler2DArray, and VEIL_LIST the vec4 array that says
 // for each: x the height of its middle above the ellipsoid (m), y how thick it is (m), z its optical
 // depth where the map is 1, 0 if there is none, w how bright its halo is.
+//
+// The share of light that gets through by being scattered many times follows cloudyview
+// (https://github.com/thomasdewitt/cloudyview, clouds.wgsl), Copyright (c) 2026 Thomas D. DeWitt, MIT
+// License (engine/render/licenses/STEAM.txt).
 #ifndef VIPER_CLOUDS_VEILS_GLSL
 #define VIPER_CLOUDS_VEILS_GLSL
 
