@@ -372,11 +372,15 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                                2.9F * std::sqrt(together) / e.strength[0]};
                 std::memset(highest.mapped, 0, 16);
                 field_top = g.create_view(field, VK_IMAGE_VIEW_TYPE_3D, 0, 1);
+                // The eddies of a deep field are not as narrow as that: then it holds all there
+                // are.
+                const VkImageView from_130m =
+                    without[2].view != VK_NULL_HANDLE ? without[2].view : water.view;
                 const VkDescriptorSet store = kit.set({{0, water.view},
                                                        {1, force.view},
                                                        {2, without[0].view},
                                                        {3, without[1].view},
-                                                       {4, without[2].view},
+                                                       {4, from_130m},
                                                        {6, field_top},
                                                        {8, occupied.view}},
                                                       {{10, &air}, {11, &mean}, {12, &highest}});
@@ -444,9 +448,9 @@ bool CloudsWeather::look_around(WeatherKit& kit, const Image& occupied) {
     soft = kit.image(
         volume(VK_FORMAT_R8_UNORM, VIPER_WEATHER_SOFT_SIZE, VIPER_WEATHER_SOFT_LAYERS, kSoftMips),
         "weather soft cloud");
-    open = kit.image(
-        volume(VK_FORMAT_R8G8_UNORM, VIPER_WEATHER_LIGHT_SIZE, VIPER_WEATHER_LIGHT_LAYERS),
-        "weather openness");
+    open = kit.image(volume(shapes_ ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8_UNORM,
+                            VIPER_WEATHER_LIGHT_SIZE, VIPER_WEATHER_LIGHT_LAYERS),
+                     "weather openness");
     sun = kit.image(
         volume(VK_FORMAT_R16G16_SFLOAT, VIPER_WEATHER_LIGHT_SIZE, VIPER_WEATHER_LIGHT_LAYERS),
         "weather sun");
@@ -486,9 +490,11 @@ bool CloudsWeather::look_around(WeatherKit& kit, const Image& occupied) {
                     clear_sets[static_cast<std::size_t>(push.axis % 2)], push,
                     {VIPER_WEATHER_CLEAR_SIZE / 8, VIPER_WEATHER_CLEAR_SIZE / 8, kClearLayers / 4});
             }
-            kit.run(cmd, "clouds_weather_open.comp", open_set, push,
-                    {VIPER_WEATHER_LIGHT_SIZE / 8, VIPER_WEATHER_LIGHT_SIZE / 8,
-                     VIPER_WEATHER_LIGHT_LAYERS / 8});
+            if (!shapes_) {
+                kit.run(cmd, "clouds_weather_open.comp", open_set, push,
+                        {VIPER_WEATHER_LIGHT_SIZE / 8, VIPER_WEATHER_LIGHT_SIZE / 8,
+                         VIPER_WEATHER_LIGHT_LAYERS / 8});
+            }
             for (Image* i : {&field, &noise, &clear, &soft, &open}) {
                 transition(cmd, *i, kRead,
                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
@@ -598,9 +604,14 @@ CloudsWeather::CloudsWeather(RenderContext& ctx, const clouds::Weather& weather,
         VIPER_LOG_ERROR("render", "clouds: the weather could not be made, or has no cloud");
         return;
     }
-    light_ = std::make_unique<WeatherKit>(g, across_, 2);
+    light_ = std::make_unique<WeatherKit>(g, across_, 3);
     light_set_ = light_->set({{0, field.view, kRead}, {6, sun.view}});
     ground_set_ = light_->set({{0, field.view, kRead}});
+    thrown_set_ = light_->set({{0, field.view, kRead},
+                               {1, sun.view, kRead},
+                               {2, clear.view, kRead},
+                               {3, open.view},
+                               {6, open.view}});
     ok_ = light_->ok();
     VIPER_LOG_INFO("render",
                    "clouds: weather {} (cover {:.2f}, depth {:.0f} m) made in {:.2f} s, tops up to "
@@ -644,6 +655,65 @@ void CloudsWeather::add_light_pass(PrepareContext& ctx, float3 to_sun, Image& gr
             light_->run(c.cmd, "clouds_weather_sun.comp", light_set_, push,
                         {kAcross, kAcross, static_cast<std::uint32_t>(parts * kPart)});
         });
+    if (shapes_ && parts == kLightParts) {
+        throw_left_ = kThrownTurns * kThrownSlabs;
+        add_thrown_pass(ctx, to_sun, 0);
+    }
+}
+
+void CloudsWeather::add_thrown_pass(PrepareContext& ctx, float3 to_sun, int slice) {
+    // Numbers of clouds_weather_thrown.comp.
+    constexpr int kGuess = -1;
+    constexpr int kEven = -2;
+    constexpr std::uint32_t kAcross = VIPER_WEATHER_LIGHT_SIZE / 8;
+    constexpr int kLayers = VIPER_WEATHER_LIGHT_LAYERS / kThrownSlabs;
+    struct Piece {
+        int turn;
+        int first_layer;
+        int first_row;
+        std::array<std::uint32_t, 3> size;
+    };
+    std::vector<Piece> pieces;
+    if (throw_left_ > 0) {
+        const int all = kThrownTurns * kThrownSlabs;
+        if (throw_left_ == all) {
+            pieces.push_back({kGuess, 0, 0, {kAcross, kAcross, VIPER_WEATHER_LIGHT_LAYERS}});
+        }
+        constexpr int kAtOnce = 4;
+        for (int i = 0; i < kAtOnce && throw_left_ > 0; ++i, --throw_left_) {
+            const int piece = all - throw_left_;
+            const int turn = piece / kThrownSlabs;
+            // At random first, as light gets far that way, then evenly, which takes the noise out.
+            pieces.push_back({turn < kThrownTurns - 2 ? turn : kEven,
+                              piece % kThrownSlabs * kLayers,
+                              0,
+                              {kAcross, kAcross, static_cast<std::uint32_t>(kLayers)}});
+        }
+    } else {
+        const int rows = static_cast<int>(kAcross);
+        pieces.push_back({kEven,
+                          slice / rows * kLayers,
+                          8 * (slice % rows),
+                          {kAcross, 1, static_cast<std::uint32_t>(kLayers)}});
+    }
+    gpu::WeatherPush push{};
+    push.to_sun = {to_sun.x, to_sun.y, to_sun.z, 0.0F};
+    push.crowded = 1.0F;
+    push.air = {air_[0], air_[1], air_[2], air_[3]};
+    ctx.graph.add_pass("clouds light",
+                       {{&field, Use::SampledCompute},
+                        {&sun, Use::SampledCompute},
+                        {&clear, Use::SampledCompute},
+                        {&open, Use::StorageReadWrite}},
+                       [this, push, pieces = std::move(pieces)](PassContext& c) mutable {
+                           for (const Piece& piece : pieces) {
+                               push.axis = piece.turn;
+                               push.first = piece.first_layer;
+                               push.before.y = static_cast<float>(piece.first_row);
+                               light_->run(c.cmd, "clouds_weather_thrown.comp", thrown_set_, push,
+                                           piece.size);
+                           }
+                       });
 }
 
 }  // namespace viper::render

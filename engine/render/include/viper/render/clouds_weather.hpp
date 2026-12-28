@@ -226,7 +226,7 @@ inline constexpr Weather kCongestus{.name = "congestus",
                                     .depth = 2000.0F,
                                     .growth = 1.0F,
                                     .heap = 4000.0F,
-                                    .heap_tall = 1.35F,
+                                    .heap_tall = 1.8F,
                                     .sight = 200.0F};
 // Moist air over warm sea or before thunder: congestus shoulder to shoulder, turrets on masses,
 // here and there a tower far over all, and the ice of others high above.

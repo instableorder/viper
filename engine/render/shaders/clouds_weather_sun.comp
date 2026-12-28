@@ -29,7 +29,10 @@ void main() {
     float tau = 0.0;
     float gone = 0.0;
     float part = 40.0;
-    for (int i = 0; i < 34; ++i) {
+    // A low sun throws the shade of each cloud on the next ones, some km away: shapes have rims that show it.
+    int looks = pc.crowded > 0.0 ? 76 : 34;
+    float longer = pc.crowded > 0.0 ? 1.06 : 1.17;
+    for (int i = 0; i < looks; ++i) {
         vec3 there = at + to_sun * (gone + 0.5 * part);
         vec3 place = weather_place(pc.air, there);
         if (place.z >= 1.0) {
@@ -37,9 +40,17 @@ void main() {
         }
         float lod = log2(max(0.5 * part / pc.air.y, 1.0));
         vec2 f = textureLod(field, place, lod).xy;
-        tau += part * WEATHER_LIGHT_EXTINCTION * weather_stored_water(pc.air, pc.crowded, there, f, 0.5 * part);
+        float water = weather_stored_water(pc.air, pc.crowded, there, f, 0.5 * part);
+        if (pc.crowded > 0.0) {
+            // Far off it is a mean over clouds and the gaps between them, and light goes through the gaps: so many clouds
+            // stand in the way, each some km wide, as there is water, and hardly any lets light through.
+            float covered = min(water / 0.6, 0.98);
+            tau -= log(1.0 - covered * (1.0 - exp(-part * WEATHER_LIGHT_EXTINCTION * 0.6))) * max(part / 800.0, 1.0);
+        } else {
+            tau += part * WEATHER_LIGHT_EXTINCTION * water;
+        }
         gone += part;
-        part *= 1.17;
+        part *= longer;
     }
 #ifdef GROUND
     imageStore(sun_depth, c, vec4(tau));

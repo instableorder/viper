@@ -41,6 +41,15 @@ public:
     // of cloud over the ground, into the lowest layer of `ground`.
     static constexpr int kLightParts = 8;
     void add_light_pass(PrepareContext& ctx, float3 to_sun, Image& ground, int first, int parts);
+    // Of clouds stored as shapes, the light that goes every way (clouds_weather_thrown.comp). After
+    // all of add_light_pass it has to be made anew, which takes some tenths of a second: `throwing`
+    // until some calls later that is done. After that each call brings one of kThrownSlices up to
+    // where the sun is.
+    static constexpr int kThrownTurns = 7;
+    static constexpr int kThrownSlabs = 8;
+    static constexpr int kThrownSlices = VIPER_WEATHER_LIGHT_SIZE / 8 * kThrownSlabs;
+    [[nodiscard]] bool throwing() const noexcept { return throw_left_ > 0; }
+    void add_thrown_pass(PrepareContext& ctx, float3 to_sun, int slice);
 
     Image field;
     Image noise;
@@ -69,11 +78,13 @@ private:
     float height_ = 0.0F;
     std::array<float, 4> air_{};
     bool shapes_ = false;
+    int throw_left_ = 0;  // pieces of kThrownTurns times kThrownSlabs
     std::array<std::array<float, 4>, VIPER_VEILS> veil_numbers_{};
     VkSampler across_ = VK_NULL_HANDLE;
     std::unique_ptr<WeatherKit> light_;
     VkDescriptorSet light_set_ = VK_NULL_HANDLE;
     VkDescriptorSet ground_set_ = VK_NULL_HANDLE;
+    VkDescriptorSet thrown_set_ = VK_NULL_HANDLE;
     VkImage ground_ = VK_NULL_HANDLE;  // what ground_set_ writes
 };
 

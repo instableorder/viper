@@ -33,7 +33,10 @@ void main() {
     for (int size = 0; size < 3; ++size) {
         int cells = 5 << size;
         vec3 rounded = (tile_at + 0.35 * (bent - tile_at)) * float(cells);
-        heads += ((size < 2 ? 0.45 * domes(rounded, ivec3(cells), 720 + size) : 0.0) + (size < 2 ? 0.7 : 1.0) * (4.2 * abs(smooth_noise(rounded, ivec3(cells), 725 + size)) - 1.0)) * (size == 0 ? 1.0 : size == 1 ? 0.55 : 0.2);
+        // Smaller ones sit on the wider, and are lost in the creases between them.
+        // Shallow creases: out of deep ones they would stand like fingers.
+        float ball = max(domes(rounded, ivec3(cells), 720 + size), -0.35);
+        heads += size == 0 ? ball : (0.35 + 0.65 * smoothstep(-0.8, 0.6, heads)) * (size == 1 ? 0.55 : 0.28) * ball;
         // The widest only bend it: between folds that wide there would be pits.
         float n = smooth_noise(bent * float(cells), ivec3(cells), 750 + size);
         fibres += size == 0 ? 1.5 * n : (0.75 - 3.4 * abs(n)) * (size == 1 ? 0.8 : 0.55);

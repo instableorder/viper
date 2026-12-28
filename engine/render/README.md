@@ -181,7 +181,7 @@ kind of cloud has its own way on top of that, all in `clouds_weather_store.comp`
 | --- | --- |
 | banks, layers, broken cloud | the eddies alone; where the air lies still small ones are held down, so banks stay smooth; in the moist air round them hangs thin cloud, torn to wisps (`smoke`, `Weather::wisps`) |
 | closed stratus, stratocumulus | a top and a base: rolls with heads on them, thin seams between them that are bright from below, broad swells; the eddies only roughen it |
-| cumulus, congestus, streets | shapes, see below: clusters of turrets on one base, as many and as high as the eddies wider than 500 m have made the air wet there |
+| cumulus, congestus, streets | shapes, see below: clusters of turrets on one base, as many and as high as the eddies wider than 500 m have made the air wet there; most stay flat, few grow into towers |
 | a closed field of congestus | shapes: ranges some kilometres wide with deep valleys that end in cloud, the same turrets on them, mist in the valleys |
 | cumulonimbus | shapes: a column of heads and an anvil that runs into it, silky and without small eddies; sheets of what is left of dried-out towers round it; a lone storm stands in every other repeat of the field only |
 | nimbostratus | as closed stratus, 2.3 km deep and so dark from below, over mist |
@@ -195,12 +195,22 @@ The field is 2048 x 2048 x 128 voxels of 20 x 20 x 25 m, or 1024 x 1024 x 256 of
 and repeats every 41 km. Eddies too small for it are added near the eye from a small tile.
 
 *Cumulus as shapes* (`Shape` in `clouds_weather_store.comp`, `CLOUD_SHAPES` in the march). Water that thins out over a
-hundred metres makes dough of a cumulus, and torn by eddies, crumbs. So for these skies the field holds how far inside
+voxel or two cannot make a hard rim, so of these clouds the field holds a shape instead of water: how far inside a cloud
 a place lies, and how crisp the cloud is there: 1 heads that still grow, dense right behind their rim; a half calm walls;
-0.09 remains that dissolve, thin and in fibres. A turret is a core with some ten round heads on it, knobbly above and calm
-below. What is too small for the field, heads and fibres, comes out of the small tile, twice as fine again right before the
-eye. Light (`weather_shape_lit`) goes by the shape without its smallest bumps, as it wanders some 50 m in a cloud before it
-comes out again. The skies without cumulus are drawn by a shader without any of this.
+0.09 remains that dissolve, thin and in fibres. Each is a pile of balls on balls (after Bouthors and Neyret, 2004): some
+turrets share a base, the highest still grows; a turret is a pile of bubbles, each of them carries heads, and those carry
+knobs. They are not blended into each other: sharp creases between round heads make puffs, soft joints look molten.
+Crowns are fresh and stand far out, flanks and old turrets are flat and soft. Knobs too small for the field come out of
+the small tile, twice as fine again right before the eye.
+
+*Light in shapes* follows what light does in droplets, with every number fitted to pictures of the same clouds made by
+following light from droplet to droplet, thousands of ways to a pixel (they agree to some 5 of 255 levels). It has two
+parts. Sunlight that has met up to four droplets shows what is small (`weather_shape_lit`): each meeting spreads it as
+Draine's phase function says. Light that has met many goes every way alike (`clouds_weather_thrown.comp`): a volume holds
+how much of it there is of the sun, of the sky and of the ground, gathered anew from around each cell until it has got
+everywhere. It reaches the eye from far deeper than one sees, which is what lets a cloud glow, makes creases brighter
+than the rims in front of them, and keeps shade grey instead of blue. At start that takes 14 frames; then, while the sun
+moves, a 512th of it in each frame.
 
 *Thin soft cloud* (`Weather::soft`) is air that lacks less than 0.9 g/kg to be cloud: it takes a little light, the
 less the drier it is. So it lies round banks and storms and in the gaps of a layer. How much there is stands in a

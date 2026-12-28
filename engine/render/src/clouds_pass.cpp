@@ -23,12 +23,16 @@ constexpr VkFormat kDistanceFormat = VK_FORMAT_R32G32_SFLOAT;
 constexpr VkColorComponentFlags kRgb =
     VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
 
+static_assert(sizeof(gpu::CloudsPush) <= kPushBytes && sizeof(gpu::CloudLightPush) <= kPushBytes);
+
 constexpr std::uint32_t kSunLayers = VIPER_CLOUDS_SUN_LAYERS;
 constexpr std::uint32_t kOpenLayers = VIPER_CLOUDS_OPEN_LAYERS;
 // The sun crosses this in a fiftieth of a second. Less is a clock that stands still.
 constexpr double kSunStill = 1e-12;
 // One minus the cosine of half a degree. A sun that jumps further lights everything at once.
 constexpr double kSunJump = 3.8e-5;
+// A tenth of a degree, some 24 s: the light on heaps of cloud changes faster than that on sheets.
+constexpr double kShapesSunJump = 1.5e-6;
 
 double apart(const sim::Vec3& a, const sim::Vec3& b) {
     const sim::Vec3 d = a - b;
@@ -570,12 +574,20 @@ void CloudsPass::prepare(PrepareContext& ctx) {
             lit_ = true;
             lit_by_ = sun_;
             next_layer_ = 0;
-        } else if (next_layer_ > 0 || moved > kSunJump) {
+        } else if (weather_->throwing()) {
+            weather_->add_thrown_pass(ctx, field_sun_, 0);
+        } else if (next_layer_ > 0 || moved > (weather_->shapes() ? kShapesSunJump : kSunJump)) {
             // A part in each frame, or every such round would show as a jerk.
-            light(static_cast<int>(next_layer_), 1);
-            lit_by_ = next_layer_ == 0 ? sun_ : lit_by_;
-            next_layer_ = (next_layer_ + 1) % kParts;
-            if (next_layer_ == 0) {
+            const int part = static_cast<int>(next_layer_);
+            if (part < kParts) {
+                light(part, 1);
+            } else {
+                weather_->add_thrown_pass(ctx, field_sun_, part - kParts);
+            }
+            lit_by_ = part == 0 ? sun_ : lit_by_;
+            const int all = kParts + (weather_->shapes() ? CloudsWeather::kThrownSlices : 0);
+            next_layer_ = static_cast<std::uint32_t>((part + 1) % all);
+            if (part + 1 == kParts) {
                 add_shade_pass(ctx);
             }
         } else if (settings_.clouds_sheets != shaded_by_) {

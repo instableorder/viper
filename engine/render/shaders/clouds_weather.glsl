@@ -18,6 +18,7 @@ const vec2 WEATHER_LONE_AT = vec2(0.36, 0.5) * VIPER_WEATHER_TILE_M;
 // light mostly forwards, so it gets deeper into a cloud than a view does.
 const float WEATHER_EXTINCTION = 0.20;
 const float WEATHER_LIGHT_EXTINCTION = 0.095;
+const float WEATHER_THROWN_EXTINCTION = 0.029;  // for light that goes every way (clouds_weather_thrown.comp)
 
 const float WEATHER_NOISE_MOST = 5.0;  // of the tile of small eddies
 
@@ -87,19 +88,22 @@ float weather_water(float excess, float unseen) {
 // Cumulus are stored as shapes, not as water: how far a place lies inside (m) over this, and how crisp the cloud
 // is there: 0 smooth ice, WEATHER_TORN remains that dissolve, a half calm walls, 1 heads that still grow.
 const float WEATHER_SHAPE_M = 120.0;
+const float WEATHER_SHAPE_WATER = 1.6;  // the most there is of it (g/kg)
 const float WEATHER_TORN = 0.09;
 
 // How far the smallest heads (x) and wisps (y) move the rim of a shape, m; about twice that at most.
 vec2 weather_shape_relief(vec4 air, float crisp) {
-    return air.y * vec2(mix(0.45, 0.95, smoothstep(0.45, 0.9, crisp)) * smoothstep(0.0, 0.35, crisp), min(2.4, 48.0 / air.y) * smoothstep(0.03, 0.08, crisp) * (1.0 - smoothstep(0.10, 0.42, crisp)));
+    return air.y * vec2(mix(0.25, 1.1, smoothstep(0.55, 0.95, crisp)) * smoothstep(0.0, 0.35, crisp), min(2.4, 48.0 / air.y) * smoothstep(0.03, 0.08, crisp) * (1.0 - smoothstep(0.10, 0.42, crisp)));
 }
 
 // The droplets (g/kg) `inside` metres within a shape, on average over `foot` metres. Growing cloud is full of
 // them right behind its rim, one that dissolves is thin all through, and one sees far into its rim.
 float weather_shape_water(float inside, float crisp, float up, float foot) {
-    float firm = smoothstep(0.0, 0.85, crisp);
-    float x = clamp((inside + 0.5 * foot) / (mix(120.0, 30.0, firm) + foot), 0.0, 1.0);
-    return mix(0.12, 0.55, smoothstep(0.0, 0.6, crisp)) * mix(0.65, 1.0, smoothstep(0.0, 500.0, up)) * mix(x * x, x, firm);
+    float firm = smoothstep(0.10, 0.42, crisp);
+    float x = clamp((inside + 0.5 * foot) / (mix(mix(120.0, 28.0, firm), 8.0, smoothstep(0.5, 0.95, crisp)) + foot), 0.0, 1.0);
+    // Air that rises gives up more and more water: the heads of towers are the densest. Also what dissolves is dense in its middle.
+    float risen = mix(0.5, WEATHER_SHAPE_WATER, smoothstep(0.0, 1800.0, up));
+    return mix(0.25 * risen + 0.30 * smoothstep(90.0, 260.0, inside), risen, firm) * mix(x * x, x, firm);
 }
 
 // The droplets (g/kg) in a place that the field holds `f` for, on average over `foot` metres.
