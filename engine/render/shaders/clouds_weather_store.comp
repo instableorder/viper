@@ -314,6 +314,13 @@ void add(float inside, float crown, inout Shape cloud) {
     }
 }
 
+// How far from the middle of a ball `wide` metres in radius that of a knob on it is, `w` in radius: it stands out farther
+// where the cloud is fresh. The narrowest only just: two voxels wide they would not be round.
+float knob_middle(float wide, float w, float top) {
+    return wide - (1.0 - mix(0.30, 0.62, top) * smoothstep(0.7 * KNOB_LEAST_M, 2.0 * KNOB_LEAST_M, w)) * w;
+}
+
+// Wide knobs, as on large clouds, carry narrower ones: else there would be nothing between them and the tile.
 void add_bubble(vec3 at, float radius, float fresh, uint seed, inout Shape cloud) {
     if (2.0 * radius - length(at) <= cloud.inside) {
         return;
@@ -334,10 +341,24 @@ void add_bubble(vec3 at, float radius, float fresh, uint seed, inout Shape cloud
         for (int k = 0; k < KNOBS && wide * BALL_WIDEST > KNOB_LEAST_M; ++k) {
             vec4 knob = ball_on(k, KNOBS, own);
             float w = knob.w * wide;
-            if (w > KNOB_LEAST_M) {
-                float top = crown * mix(0.7, 1.0, smoothstep(-0.6, 0.4, knob.z));
-                // The narrowest only just: two voxels wide they would not be round.
-                add(w - length(from - (wide - (1.0 - mix(0.30, 0.62, top) * smoothstep(0.7 * KNOB_LEAST_M, 2.0 * KNOB_LEAST_M, w)) * w) * knob.xyz), top, cloud);
+            if (w <= KNOB_LEAST_M) {
+                continue;
+            }
+            float top = crown * mix(0.7, 1.0, smoothstep(-0.6, 0.4, knob.z));
+            vec3 there = from - knob_middle(wide, w, top) * knob.xyz;
+            float off = length(there);
+            add(w - off, top, cloud);
+            if (w * BALL_WIDEST <= KNOB_LEAST_M || (1.0 + 0.6 * BALL_WIDEST) * w - off <= cloud.inside) {
+                continue;
+            }
+            uint its = mix_bits(own ^ uint(k + 191));
+            for (int m = 0; m < KNOBS; ++m) {
+                vec4 small = ball_on(m, KNOBS, its);
+                float v = small.w * w;
+                if (v > KNOB_LEAST_M) {
+                    float up = top * mix(0.7, 1.0, smoothstep(-0.6, 0.4, small.z));
+                    add(v - length(there - knob_middle(w, v, up) * small.xyz), up, cloud);
+                }
             }
         }
     }

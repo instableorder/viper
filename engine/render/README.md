@@ -194,12 +194,19 @@ kind of cloud has its own way on top of that, all in `clouds_weather_store.comp`
 The field is 2048 x 2048 x 128 voxels of 20 x 20 x 25 m, or 1024 x 1024 x 256 of 40 x 40 x 45 m for deep skies,
 and repeats every 41 km. Eddies too small for it are added near the eye from a small tile.
 
+*Heights* (`Weather::base`) go by the ground of southern Nevada, where valleys lie at 2,000 ft and the highest peak at 11,800 ft. Cumulus
+begin at 9,000 to 10,500 ft, as over a desert: hardly any mountain reaches them. Closed decks lie at 4,900 to 6,600 ft, so that peaks stand
+out of them and there is room below; `high-fog` fills the lowest valleys only. Clouds do not know of the ground: where it is higher
+it cuts through them.
+
 *Cumulus as shapes* (`Shape` in `clouds_weather_store.comp`, `CLOUD_SHAPES` in the march). Water that thins out over a
 voxel or two cannot make a hard rim, so of these clouds the field holds a shape instead of water: how far inside a cloud
 a place lies, and how crisp the cloud is there: 1 heads that still grow, dense right behind their rim; a half calm walls;
 0.09 remains that dissolve, thin and in fibres. Each is a pile of balls on balls (after Bouthors and Neyret, 2004): six
 turrets some hundred metres wide share a flat base, three stand high and apart, with clefts between their heads, the others
-lean on them; a turret is a pile of a few bubbles, each of them carries lobes, and those carry knobs. They are not blended into each other: sharp creases
+lean on them; a turret is a pile of a few bubbles, each of them carries lobes, and those
+carry knobs, wide ones narrower knobs again. A large cloud is many turrets grown together, not wide ones (`Weather::size`: how wide
+groups are). They are not blended into each other: sharp creases
 between round heads make puffs, soft joints look molten. Crowns are fresh and stand far out, flanks and old turrets are
 flatter and softer. Knobs too small for the field come out of the small tile, twice as fine again right before the eye.
 The skies without cumulus are drawn by a shader without any of this.

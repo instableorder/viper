@@ -101,10 +101,12 @@ float weather_wide(vec3 at) { return weather_excess(textureLod(shape_volume, wea
 
 // Patches of low cloud under a closed sheet get light only from its base, and send back or let through half of
 // it: they are darker than the sheet. A closed deck is not, it sends nearly all back.
-float weather_hung(vec3 at) {
+float weather_hung(vec3 at, float least) {
     float sheet = smoothstep(0.0, 0.5, 1.0 - frame.cloud_east.w) * (1.0 - smoothstep(0.4, 0.8, frame.cloud_north.w));
-    return at.z < veiled.air.z ? mix(1.0, 0.36, sheet) : 1.0;
+    return at.z < veiled.air.z ? mix(1.0, least, sheet) : 1.0;
 }
+const float WEATHER_HUNG = 0.36;
+const float WEATHER_SHAPE_HUNG = 0.5;  // the light of shapes knows of the sheet's shade already, but not of all of it
 
 // `ahead`: of light that droplets hardly turn aside, what goes to the eye. It makes the sun a bright patch
 // in a thin sheet.
@@ -149,7 +151,7 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
     float grey = mix(0.95, 0.45, smoothstep(0.08, 0.30, open.x));
     // On that long way it mixes with that from the sky, and water takes a little of the red.
     vec3 long_way = mix(sunlight * vec3(0.82, 0.97, 1.12), vec3(dot(sunlight, vec3(0.3, 0.5, 0.2))) * vec3(0.97, 1.0, 1.03), 0.6);
-    float hung = weather_hung(at);
+    float hung = weather_hung(at, WEATHER_HUNG);
     // The ground under closed cloud is lit by what gets through that.
     float ground_lit = mix((1.0 - frame.cloud_north.w) * frame.cloud_east.w, 1.0, far.g);
     return sunlight * (vec3((cloud_scattered(light.phase, tau) + glow) * turned * hung + ahead * exp(-0.55 * tau))) + long_way * (diffused * hung) +
@@ -202,13 +204,13 @@ vec3 weather_shape_lit(vec3 at, float foot, vec3 sunlight, vec3 to_sun, vec4 pha
     // some of it is lost at the sides.
     float u = tau + seen_through;
     float kept = min(1.5 * exp(-0.3 * u), 1.0);
-    return WEATHER_SHAPE_BRIGHT * sunlight * (exp(-tau) * dot(phase, vec4(1.0, kept * vec3(u, u * u / 2.0, u * u * u / 6.0))));
+    return WEATHER_SHAPE_BRIGHT * weather_hung(at, WEATHER_SHAPE_HUNG) * sunlight * (exp(-tau) * dot(phase, vec4(1.0, kept * vec3(u, u * u / 2.0, u * u * u / 6.0))));
 }
 
 // Light that goes every way alike.
 vec3 weather_shape_thrown(vec3 at, vec3 sunlight, CloudLight light) {
     vec3 from = textureLod(open_volume, weather_light_place(veiled.air, at), 0.0).xyz;
-    return WEATHER_SHAPE_BRIGHT * (sunlight * (0.92 * from.z) + (light.from_sky * from.x + light.from_ground * from.y) * 0.159154943);
+    return WEATHER_SHAPE_BRIGHT * weather_hung(at, WEATHER_SHAPE_HUNG) * (sunlight * (0.92 * from.z) + (light.from_sky * from.x + light.from_ground * from.y) * 0.159154943);
 }
 
 // Light that has got through a cloud whose rim the ray leaves at `t`, turned aside on its way: it comes from all of what lies
@@ -250,7 +252,7 @@ vec3 weather_soft_lit(vec3 at, vec3 sunlight, CloudLight light, float phase) {
     vec2 open = textureLod(open_volume, place, 0.0).xy;
     float many = 0.14 * (0.4 + 0.6 * light.to_sun.z) / (1.0 + 0.24 * tau);
     float ground_lit = (1.0 - frame.cloud_north.w) * frame.cloud_east.w;
-    return (sunlight * (phase * exp(-0.6 * tau) + many) + (light.from_sky * open.x + light.from_ground * (0.5 * open.y * ground_lit)) * WEATHER_ALL_ROUND) * weather_hung(at);
+    return (sunlight * (phase * exp(-0.6 * tau) + many) + (light.from_sky * open.x + light.from_ground * (0.5 * open.y * ground_lit)) * WEATHER_ALL_ROUND) * weather_hung(at, WEATHER_HUNG);
 }
 
 // Thin cloud is laid down in pieces of a ray whose ends lie at the same distances for the rays beside it,
