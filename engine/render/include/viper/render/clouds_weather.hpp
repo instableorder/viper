@@ -165,7 +165,7 @@ inline constexpr Weather kDecks{.name = "decks",
                                 .bank_deep = 60.0F,
                                 .bank_folds = 0.6F,
                                 .soft = 0.5F,
-                                .sight = 14.0F};
+                                .sight = 22.0F};
 // A warm front comes: hooks of cirrus, then a veil that closes from one side, flat cumulus under
 // it.
 inline constexpr Weather kFrontFar{.name = "front-far",
