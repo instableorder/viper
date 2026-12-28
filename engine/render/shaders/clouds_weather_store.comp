@@ -351,14 +351,17 @@ Shape turret(vec2 off, float up, float radius, float tall, float fresh, uint see
         return Shape(-box, WEATHER_TORN);
     }
     vec4 r = vec4(seed & 255u, seed >> 8 & 255u, seed >> 16 & 255u, seed >> 24) / 255.0;
-    int bubbles = int(clamp(3.5 + 2.4 * tall / radius, 4.0, 10.0));
+    // Few, or they fill up what is hollow between them.
+    int bubbles = int(clamp(2.5 + 1.3 * tall / radius, 3.0, 8.0));
     Shape cloud = Shape(-1.0e4, 0.5);
     for (int i = 0; i < bubbles && cloud.inside < 160.0; ++i) {
         uint h = mix_bits(seed + uint(i) * 0x85ebca6bu);
         vec4 b = vec4(h & 255u, h >> 8 & 255u, h >> 16 & 255u, h >> 24) / 255.0;
         float q = float(i) / float(bubbles - 1);
-        float wide = radius * (1.0 - 0.14 * sin(3.1416 * q));
-        float bubble = wide * mix(0.50, 0.80, max(b.x, smoothstep(0.6, 0.9, q)));
+        // Its head is wider than what carries it and hangs over it.
+        float head = i == bubbles - 1 ? smoothstep(0.9, 1.6, tall / radius) : 0.0;
+        float wide = radius * (1.0 - 0.10 * sin(3.1416 * q));
+        float bubble = wide * mix(mix(0.50, 0.78, b.x), 0.98, head);
         // Those at the foot lie side by side and are cut in half by the base: so it is flat and wide. Higher up each rests
         // on those below. Low clouds are caps of bubbles whose middle lies under the base.
         float top = tall - 1.3 * bubble;
@@ -376,10 +379,10 @@ Shape turret(vec2 off, float up, float radius, float tall, float fresh, uint see
 }
 
 // The turrets of a cloud: how high they reach, over the highest, how far they stand from its middle and how wide they are,
-// over its radius. Three are broad and high and stand apart, with clefts between them, the others lean on those.
-const float TURRET_HIGH[8] = float[8](1.0, 0.80, 0.63, 0.46, 0.36, 0.40, 0.26, 0.30);
-const float TURRET_AWAY[8] = float[8](0.34, 0.40, 0.48, 0.66, 0.70, 0.72, 0.78, 0.76);
-const float TURRET_WIDE[8] = float[8](0.56, 0.52, 0.47, 0.38, 0.36, 0.34, 0.34, 0.32);
+// over its radius. Three are high and stand apart, with deep clefts between their heads, the others lean on those.
+const float TURRET_HIGH[6] = float[6](1.0, 0.82, 0.64, 0.42, 0.33, 0.26);
+const float TURRET_AWAY[6] = float[6](0.44, 0.50, 0.54, 0.74, 0.76, 0.80);
+const float TURRET_WIDE[6] = float[6](0.46, 0.43, 0.40, 0.36, 0.34, 0.32);
 
 // Cumulus: a tower with shoulders and a wide foot. The wetter the place the more of them there are, and the higher they
 // grow; most stay flat. The highest still grows, the lower the older they are; small clouds are mostly old, and some
@@ -419,7 +422,7 @@ Shape cumulus(vec3 at, float up, vec2 rags) {
             }
             // Heads some hundred metres wide, no two at the same height: the highest in the middle, side by side, lower ones
             // farther out all around them. Of a flat cloud they are more alike.
-            int many = size == 0 ? 7 + int(1.99 * r.y) : size == 1 ? 4 : 2;
+            int many = size == 0 ? 6 : size == 1 ? 4 : 2;
             float steep = smoothstep(0.7, 1.6, tall / radius);
             for (int n = 0; n < many; ++n) {
                 uint own = mix_bits(h + uint(n) * 0xc2b2ae35u);
@@ -592,8 +595,8 @@ Shape on_base(vec3 at, float up) {
     vec2 eddies = eddies_at(at.xy / VIPER_WEATHER_TILE_M, up);
     // Bent a little, at two sizes: straight from the noise its heads are as even as dough.
     vec3 there = at / VIPER_WEATHER_TILE_M;
-    vec3 bent = at + (pc.crowded > 0.0 ? 75.0 : 40.0) * folds(there, 83, 731) + (pc.crowded > 0.0 ? 34.0 : 30.0) * folds(there, 227, 734) +
-                (pc.crowded > 0.0 ? 0.0 : 12.0) * folds(there, 401, 737);
+    vec3 bent = at + (pc.crowded > 0.0 ? 75.0 : 40.0) * folds(there, 83, 731) + (pc.crowded > 0.0 ? 34.0 : 42.0) * folds(there, 227, 734) +
+                (pc.crowded > 0.0 ? 10.0 : 24.0) * folds(there, 401, 737);
     // Of the masses in a closed field: round heads side by side, about 1 on top, a little below 0 where they meet.
     vec4 heads = vec4(0.0);
     if (pc.crowded > 0.0) {
