@@ -229,6 +229,10 @@ coarse volume of its own (`clouds_weather_soft.comp`). A ray lays it down after 
 (`weather_add_soft`): with it in the march every step of that took longer. The pieces it is laid down in end at the
 same distances for the rays beside it, and a second map of clear air says where there is none.
 
+*The sky at the horizon* is a little green in clear air: blue has been scattered out of light from far away, and of red hardly any was
+scattered to begin with. The three colours the tables are made with are not to blame, the whole spectrum gives the same. Pictures show less of
+it, so far away air sends less green (`less_green` in `atmosphere.glsl`), for the sky and for the haze before mountains and clouds alike.
+
 *Mist* (`Weather::sight`: how far one sees through it and the air together; clear air alone ends at some 220 km) is part of the air (`atmosphere.glsl`, `FrameUniforms::mist`), not of the
 clouds: it is as thick everywhere up to the clouds' base and ends at their tops, in all tables, so sky, ground, sun
 and clouds agree. Under closed cloud the light on the air is what gets through, and comes from all sides

@@ -151,6 +151,17 @@ vec3 multiscatter(float r, float mu_s) {
     return texture(multiscatter_lut, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
 }
 
+// From far away in clear air a little green is left at the horizon: blue has been scattered out of it on the way, and of red
+// hardly any was scattered to begin with. That is how it is, but pictures show less of it. So air sends the less green the
+// more of its own `passed` lies before the eye (optical depth). Not mist: that would turn pink.
+const float LESS_GREEN = 0.15;
+Medium less_green(Medium m, float passed) {
+    float less = LESS_GREEN * (1.0 - exp(-passed)) * m.rayleigh.g;
+    m.rayleigh.g -= less;
+    m.scattering.g -= less;
+    return m;
+}
+
 // What a km of air sends along a ray, for a sun of illuminance 1. `phases`: air_phases for it.
 vec3 air_lit(Medium m, float r, float mu_s, vec3 phases) {
     vec3 sun_t = sun_transmittance(r, mu_s);
@@ -188,6 +199,7 @@ Scatter integrate(vec3 o, vec3 d, float t_max, vec3 sun, int steps) {
     vec3 phases = air_phases(c);
     float dt = t_max / float(steps);
     float before = length(o);
+    float passed = 0.0;
     for (int i = 0; i < steps; ++i) {
         float t = (float(i) + 0.5) * dt;
         float next = 0.0;
@@ -205,7 +217,8 @@ Scatter integrate(vec3 o, vec3 d, float t_max, vec3 sun, int steps) {
         float mu_s = dot(up, sun);
         Medium m = medium_on_step(r, before, next);
         before = next;
-        vec3 S = air_lit(m, r, mu_s, phases);
+        vec3 S = air_lit(less_green(m, passed), r, mu_s, phases);
+        passed += m.rayleigh.g * dt;
         vec3 step_t = exp(-m.extinction * dt);
         vec3 ext = max(m.extinction, vec3(1e-7));
         s.radiance += s.transmittance * (S - S * step_t) / ext;

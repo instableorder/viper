@@ -28,6 +28,7 @@ void main() {
     vec3 L = vec3(0.0);
     float t = 0.0;
     float before = r0;
+    float passed = 0.0;
     const int sub = 2;
     for (int k = 0; k < AP_SLICES; ++k) {
         float t_end = ap_slice_distance(float(k));
@@ -40,7 +41,8 @@ void main() {
             float next = length(o + dir * (t + float(i + 1) * dt));
             Medium m = medium_on_step(rx, before, next);
             before = next;
-            vec3 S = air_lit(m, rx, mu_s, phases);
+            vec3 S = air_lit(less_green(m, passed), rx, mu_s, phases);
+            passed += m.rayleigh.g * dt;
             vec3 step_t = exp(-m.extinction * dt);
             vec3 ext = max(m.extinction, vec3(1e-7));
             L += T * (S - S * step_t) / ext;
