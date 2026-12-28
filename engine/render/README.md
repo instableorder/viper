@@ -184,12 +184,12 @@ kind of cloud has its own way on top of that, all in `clouds_weather_store.comp`
 | cumulus, congestus, streets | shapes, see below: clusters of turrets on one base, as many and as high as the eddies wider than 500 m have made the air wet there; most stay flat, few grow into towers |
 | a closed field of congestus | shapes: ranges some kilometres wide with deep valleys that end in cloud, the same turrets on them, mist in the valleys |
 | cumulonimbus | shapes: a column of heads and an anvil that runs into it, silky and without small eddies; sheets of what is left of dried-out towers round it; a lone storm stands in every other repeat of the field only |
-| nimbostratus | as `overcast`, 2.3 km deep and so dark from below, over mist |
+| nimbostratus | as `overcast`, but calmer, 2.3 km deep and so dark from below, with a base that dissolves in the mist under it |
 | altostratus | a second storey of the same field, whole inside whatever the eddies do; its base is nearly level, its top goes up and down in folds some kilometres long, so light comes through in soft patches where it is thin (`folded`, `Weather::bank_folds`); the clear air under it is not stored (`air` in `clouds_weather.glsl`) |
 | altocumulus | in the second storey: small heads in waves across the wind, thinner towards their rims (`small_heads`) |
 | altocumulus castellanus | in the second storey: turrets of unequal height on level bands along the wind (`castles`) |
 | lenticularis | in the second storey: plates one above the other, blunt against the wind, streaming out behind (`lenses`); they fade out up to 170 km away (`Weather::reach`) |
-| cirrus, cirrostratus, cirrocumulus | no volume: maps of how deep the ice is (`clouds_veil.comp`: threads that trail from heads), one look for each pixel of the eye in the last step, and a shade on all below (`clouds_veils.glsl`) |
+| cirrus, cirrostratus, cirrocumulus | what they scatter mostly goes on down, so clouds under a closed veil are lit white, not left to the blue sky (`veils_let_through`). No volume: maps of how deep the ice is (`clouds_veil.comp`: threads that trail from heads), one look for each pixel of the eye in the last step, and a shade on all below (`clouds_veils.glsl`) |
 
 The field is 2048 x 2048 x 128 voxels of 20 x 20 x 25 m, or 1024 x 1024 x 256 of 40 x 40 x 45 m for deep skies,
 and repeats every 41 km. Eddies too small for it are added near the eye from a small tile.
@@ -241,7 +241,7 @@ and clouds agree. Under closed cloud the light on the air is what gets through, 
 (`FrameUniforms::air_shade`). The automatic exposure goes by how bright white is under what the clouds leave of
 the light (`exposure.comp`): by the picture alone a closed deck comes out grey, as snow does in a camera. Between two closed decks it is
 brighter than that says, for light goes to and fro (`LightLeft::again`). In thick mist, where all is as bright as the mist, the picture
-alone is right. The haze volume is too coarse to know that a cloud's base hides the bright air over it: for an eye under closed cloud
+alone is right. The air between two decks gets that light, too, or far clouds would vanish in a dark blue band. The haze volume is too coarse to know that a cloud's base hides the bright air over it: for an eye under closed cloud
 that air is as dark in it as under the cloud (`atmo_aerial.comp`).
 
 *Far clouds* (beyond 3.5 km) are marched into one image for both eyes that is as fine as the middle of a headset's

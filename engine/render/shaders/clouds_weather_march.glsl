@@ -346,6 +346,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
     float here_fray = 0.0;
     vec3 here_light = vec3(0.0);
     vec3 sunlight = vec3(0.0);
+    vec3 all_sunlight = vec3(0.0);  // with what veils over the clouds have scattered
     bool unlit = true;
     float shown = 0.0;  // since the light was last looked at
     float ahead = 0.10 * henyey_greenstein(0.96, dot(ray_dir, frame.sun_dir.xyz));
@@ -412,7 +413,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             in_cloud = true;
             float aside = WEATHER_GLOWS ? (deep - seen.transmittance) * weather_glow_gap(t - left_at) : 0.0;
             if (aside > 0.004) {
-                seen.light += aside * weather_glow_through(ray, left_at, deep, sunlight, light);
+                seen.light += aside * weather_glow_through(ray, left_at, deep, all_sunlight, light);
                 deep -= aside;
             }
             // The far view, or an eye in the midst of a cloud, begins inside.
@@ -423,7 +424,9 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             sunlight = cloud_sunlight(t);
             if (WEATHER_GLOWS) {
                 vec3 there = weather_ray_at(ray, t);
-                sunlight *= veils_leave(vec3(there.xy, there.z + CLOUDS_BASE_M), light.to_sun, 2.0);
+                float straight = veils_leave(vec3(there.xy, there.z + CLOUDS_BASE_M), light.to_sun, 2.0);
+                all_sunlight = sunlight * veils_let_through(straight);
+                sunlight *= straight;
             }
             continue;
         }
@@ -449,7 +452,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             float many = there.z > veiled.air.z ? smoothstep(120.0, 900.0, ray.spread * next_t / max(slope, 0.01)) : 0.0;
             next_light = blind ? vec3(0.0) : WEATHER_GLOWS ? weather_glow_lit(there, next_foot, sunlight, light.to_sun, glow_phase, -log(max(seen.transmittance * weather_left_before, 0.01)), many)
                                  : weather_lit(there, p, next_foot, sunlight, light, ahead, many);
-            next_thrown = WEATHER_GLOWS ? weather_glow_thrown(there, sunlight, light) : vec3(0.0);
+            next_thrown = WEATHER_GLOWS ? weather_glow_thrown(there, all_sunlight, light) : vec3(0.0);
             shown = 0.0;
         }
         if (unlit) {
@@ -512,8 +515,8 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         }
 #endif
         float open = next < 0.0 ? 1.0 : in_cloud ? 0.0 : weather_glow_gap(next - left_at);
-        vec3 cloud = next < 0.0 ? vec3(0.0) : weather_glow_thrown(weather_ray_at(ray, next + 40.0), sunlight, light);
-        vec3 behind = (1.0 - open) * cloud + (open > 0.0 ? open * weather_glow_through(ray, left_at, deep, sunlight, light) : vec3(0.0));
+        vec3 cloud = next < 0.0 ? vec3(0.0) : weather_glow_thrown(weather_ray_at(ray, next + 40.0), all_sunlight, light);
+        vec3 behind = (1.0 - open) * cloud + (open > 0.0 ? open * weather_glow_through(ray, left_at, deep, all_sunlight, light) : vec3(0.0));
         seen.light += (deep - seen.transmittance) * behind;
         // The half of the light that goes on within a few degrees shows what lies behind, but blurred: clear is only what has met no
         // droplet at all. The sky looks the same either way, the ground does not. Not where the cloud goes on.

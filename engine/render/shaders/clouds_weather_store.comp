@@ -82,10 +82,10 @@ float swells(vec2 place) {
 // How thick a closed upper sheet is from place to place: folds some km long along the wind, 0..1.
 float folded(vec2 place) {
     vec2 bent = place + 0.006 * vec2(smooth_noise(vec3(place * 13.0, 0.4), ivec3(13, 13, 64), pc.seed + 455), smooth_noise(vec3(place * 13.0, 0.4), ivec3(13, 13, 64), pc.seed + 456));
-    float n = smooth_noise(vec3(bent * vec2(7.0, 15.0), 0.4), ivec3(7, 15, 64), pc.seed + 451) +
-              0.50 * smooth_noise(vec3(bent * vec2(17.0, 37.0), 0.4), ivec3(17, 37, 64), pc.seed + 452) +
-              0.20 * smooth_noise(vec3(bent * vec2(37.0, 83.0), 0.4), ivec3(37, 83, 64), pc.seed + 453) +
-              0.08 * smooth_noise(vec3(bent * vec2(83.0, 181.0), 0.4), ivec3(83, 181, 64), pc.seed + 454);
+    float n = smooth_noise(vec3(bent * vec2(8.0, 14.0), 0.4), ivec3(8, 14, 64), pc.seed + 451) +
+              0.45 * smooth_noise(vec3(bent * vec2(19.0, 33.0), 0.4), ivec3(19, 33, 64), pc.seed + 452) +
+              0.12 * smooth_noise(vec3(bent * vec2(43.0, 73.0), 0.4), ivec3(43, 73, 64), pc.seed + 453) +
+              0.05 * smooth_noise(vec3(bent * vec2(97.0, 163.0), 0.4), ivec3(97, 163, 64), pc.seed + 454);
     return smoothstep(-0.9, 0.9, n);
 }
 
@@ -630,13 +630,15 @@ Shape rolled(vec3 at, float up) {
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
     vec2 roll = rolls(place);
     vec4 heads = max(vec4(domes_m(at + 500.0, 900.0, 710), domes_m(at, 420.0, 714), domes_m(at + 700.0, 215.0, 715), domes_m(at + 300.0, 110.0, 716)), vec4(-0.3)) - 0.3;
-    // Where clouds grow heads stand out farther.
-    float lift = (1.0 + pc.growth) * dot(heads, vec4(50.0, 48.0, 32.0, 17.0)) * mix(0.35, 1.0, roll.y);
+    // Where clouds grow heads stand out farther, on a calm deck less far.
+    float lift = (1.0 + pc.growth) * min(pc.deck.z / 175.0, 1.0) * dot(heads, vec4(50.0, 48.0, 32.0, 17.0)) * mix(0.35, 1.0, roll.y);
     float top = pc.lid_m - 200.0 + pc.swell_m * swells(place) + pc.deck.z * (roll.x - 0.62) + lift;
     float base = 0.45 * pc.deck.z * (1.0 - roll.y) - 0.25 * lift;
     float crest = smoothstep(-0.4, 0.5, heads.y + 0.5 * heads.z);
     // Its underside is calm.
-    float crisp = mix(0.45, mix(0.5, 1.0, crest), smoothstep(40.0, 200.0, up - base));
+    // That of a rain cloud dissolves: there is no edge to it.
+    float rains = smoothstep(700.0, 1500.0, pc.lid_m - 200.0);
+    float crisp = mix(mix(0.45, 0.14, rains), mix(0.5, 1.0, crest), smoothstep(40.0, mix(200.0, 500.0, rains), up - base));
     return Shape(min(0.85 * (top - up), up - base), mix(0.2, crisp, roll.y));
 }
 
@@ -796,7 +798,7 @@ void main() {
         float under = over - 0.08 * pc.upper.y + 40.0 * rough;
         float below_top = (0.85 - pc.deck.w * (1.0 - folded(place))) * pc.upper.y + lumps - over;
         excess = min(under, below_top) > 0.0 ? pc.most_high * min(under / 220.0, 1.0) * min(below_top / 110.0, 1.0) : 0.004 * min(under, below_top);
-        storm_fray = under > below_top ? 0.05 * pc.most_high : 0.0;
+        storm_fray = under > below_top ? 0.09 * pc.most_high : 0.0;
         most_fray = 0.0;  // eddies of the air around would tear its thin places to dust
     }
     if (pc.deck.z > 0.0 && up <= pc.air.z) {
@@ -830,7 +832,8 @@ void main() {
         fray *= smoothstep(-0.6 * pc.most_high, 0.0, excess);
     }
     float stored = weather_stored(excess);
-    if ((pc.upper_kind == UPPER_LENSES || smoky) && excess > -0.05) {
+    bool closed_sheet = pc.upper_kind == UPPER_SHEETS && pc.upper.z >= 1.0 && up > pc.air.z;
+    if ((pc.upper_kind == UPPER_LENSES || closed_sheet || smoky) && excess > -0.05) {
         // Their rims are so thin that the steps in which the field holds water would show as contour lines.
         stored += (float(cell_hash(voxel, 509) & 255u) / 255.0 - 0.5) / 255.0;
     }

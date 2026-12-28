@@ -30,6 +30,9 @@ float veils_leave(vec3 at, vec3 to_sun, float lod) {
     }
     return exp(-0.45 * deep / max(to_sun.z, 0.12));
 }
+// And of all that light, for what they scatter mostly goes on down, too, only not straight: under a closed veil it is bright and
+// white, not in the shade. `straight`: what veils_leave says.
+float veils_let_through(float straight) { return 1.0 / (1.0 - 0.222 * log(max(straight, 1.0e-6))); }
 
 // The ring of 22 degrees that ice crystals make around the sun, red inside; per steradian.
 vec3 veil_ring(float towards) {

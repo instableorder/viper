@@ -175,13 +175,15 @@ vec3 air_lit(Medium m, float r, float mu_s, vec3 phases, float height) {
         return straight * sun_t + m.scattering * ms;
     }
     float left = (1.0 - low) * (1.0 - high);
+    // Between two closed decks light goes to and fro.
+    float again = mix(1.0, frame.cloud_look.y, min(5.0 * high, 1.0));
     ms = mix(vec3(dot(ms, vec3(0.3, 0.5, 0.2))), ms, left);  // what comes through cloud is grey
     // Closed cloud leaves about a fifth, and that comes from all of its base, over a deck from below as well.
     // It is grey: air takes the blue out of sunlight, but the sky has put it back before.
     float around = height > frame.air_shade.z ? mix(0.2, 1.0 / PI, frame.cloud_north.w) : 0.2;
     float through = dot(sun_t, vec3(0.3, 0.5, 0.2)) * max(mu_s, 0.0) * around;
     float direct = max(1.0 - 1.25 * low, 0.0) * max(1.0 - 1.25 * high, 0.0);
-    return straight * sun_t * direct + m.scattering * (ms * left + through * max(left - direct, 0.0));
+    return straight * sun_t * direct + m.scattering * (again * ms * left + through * max(again * left - direct, 0.0));
 }
 
 // In-scattered radiance and transmittance along a ray segment, raymarched.
