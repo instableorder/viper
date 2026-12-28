@@ -856,6 +856,9 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
             u.mist = air.mist;
             u.air_shade = air.shade;
         }
+        const bool heaps = m.clouds && m.clouds->style().name == clouds::kWeather.name &&
+                           m.clouds->style().weather.heap > 0.0F;
+        u.cloud_look = {heaps ? 0.62F : 1.0F, 0.0F, 0.0F, 0.0F};
         if (d.spec == nullptr) {
             m.atmosphere.set_mist(u.mist);
         }

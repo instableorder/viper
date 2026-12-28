@@ -636,15 +636,15 @@ void CloudsWeather::add_light_pass(PrepareContext& ctx, float3 to_sun, Image& gr
     push.to_sun = {to_sun.x, to_sun.y, to_sun.z, 0.0F};
     push.crowded = shapes_ ? 1.0F : 0.0F;
     push.air = {air_[0], air_[1], air_[2], air_[3]};
-    if (first == 0) {
-        ctx.graph.add_pass("clouds light",
-                           {{&field, Use::SampledCompute}, {&ground, Use::StorageWrite}},
-                           [this, push](PassContext& c) {
-                               constexpr std::uint32_t kGround = VIPER_CLOUDS_SUN_SIZE / 8;
-                               light_->run(c.cmd, "clouds_weather_sun.comp+GROUND", ground_set_,
-                                           push, {kGround, kGround, 1});
-                           });
-    }
+    ctx.graph.add_pass(
+        "clouds light", {{&field, Use::SampledCompute}, {&ground, Use::StorageReadWrite}},
+        [this, push, first, parts](PassContext& c) mutable {
+            constexpr int kRows = VIPER_WEATHER_GROUND_SIZE / kLightParts;
+            push.first = first * kRows;
+            light_->run(
+                c.cmd, "clouds_weather_sun.comp+GROUND", ground_set_, push,
+                {VIPER_WEATHER_GROUND_SIZE / 8, static_cast<std::uint32_t>(parts * kRows / 8), 1});
+        });
     ctx.graph.add_pass(
         "clouds light",
         {{&field, Use::SampledCompute}, {&ground, Use::SampledCompute}, {&sun, Use::StorageWrite}},

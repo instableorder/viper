@@ -203,14 +203,22 @@ vec3 weather_shape_lit(vec3 at, float foot, vec3 sunlight, vec3 to_sun, vec4 pha
     return WEATHER_SHAPE_BRIGHT * sunlight * (exp(-tau) * dot(phase, vec4(1.0, kept * vec3(u, u * u / 2.0, u * u * u / 6.0))));
 }
 
-// Light that goes every way alike. Near the rim of a cloud there is less of it than deeper inside, as it escapes there:
-// that makes rims grey, and is too fine for the cells it is stored in.
+// Light that goes every way alike.
 vec3 weather_shape_thrown(vec3 at, vec3 sunlight, CloudLight light) {
     vec3 from = textureLod(open_volume, weather_light_place(veiled.air, at), 0.0).xyz;
-    float inside = WEATHER_SHAPE_M * weather_excess(textureLod(shape_volume, weather_place(veiled.air, at), 2.0).x);
-    float kept = mix(0.74, 0.98, smoothstep(-10.0, 70.0, inside));
-    return WEATHER_SHAPE_BRIGHT * (sunlight * (kept * from.z) + (light.from_sky * from.x + light.from_ground * from.y) * 0.159154943);
+    return WEATHER_SHAPE_BRIGHT * (sunlight * (0.92 * from.z) + (light.from_sky * from.x + light.from_ground * from.y) * 0.159154943);
 }
+
+// Light that has got through a cloud whose rim the ray leaves at `t`, turned aside on its way: it comes from all of what lies
+// ahead there, a third of it the rest of that cloud, the rest the sky or the ground.
+vec3 weather_shape_through(CloudRay ray, float t, vec3 sunlight, CloudLight light) {
+    vec3 at = weather_ray_at(ray, t);
+    float ground = textureLod(sun_depth, weather_light_place(veiled.air, at), 0.0).g;
+    vec3 open = 0.159154943 * mix(light.from_sky, light.from_ground * ground, 1.0 - smoothstep(-0.05, 0.05, ray.climb));
+    return mix(open, weather_shape_thrown(at, sunlight, light), 0.3);
+}
+// How little of that comes from the next cloud on the ray, `gap` metres on.
+float weather_shape_open(float gap) { return gap / (gap + 150.0); }
 
 // How far it is from here to the next cloud, or to the next moist air (VIPER_WEATHER_CLEAR_KINDS), whatever
 // the direction.
@@ -323,6 +331,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
     // sees.
     float deep = 1.0;
     vec3 here_thrown = vec3(0.0);
+    float left_at = start;  // where the ray has left the last cloud
     vec4 shape_phase = weather_shape_phase(dot(ray_dir, frame.sun_dir.xyz));
     for (int left = samples; left > 0 && t < end; --left) {
         float foot = WEATHER_CALM * ray.spread * t;
@@ -376,6 +385,11 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             }
             t = mix(low, high, clamp(-low_over / (high_over - low_over), 0.0, 1.0));
             in_cloud = true;
+            float aside = WEATHER_SHAPES ? (deep - seen.transmittance) * weather_shape_open(t - left_at) : 0.0;
+            if (aside > 0.004) {
+                seen.light += aside * weather_shape_through(ray, left_at, sunlight, light);
+                deep -= aside;
+            }
             here_sigma = 0.0;
             here_fray = 1.0;
             here_shape = p.shape;
@@ -450,6 +464,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         here_thrown = next_thrown;
         if (sigma <= 0.0) {
             in_cloud = false;
+            left_at = t;
             before = t;
             before_over = -0.01;
             t += finest;
@@ -458,31 +473,24 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
     if (opacity > 0.0) {
         seen.distance /= opacity;
     }
-    if (WEATHER_SHAPES && deep < 1.0) {
-        vec3 behind;
-        vec3 on = weather_ray_at(ray, min(t, end) + 40.0);
-        bool goes_on = in_cloud || (end - t < 60.0 && weather_body(on, 35.0).excess > 0.0);
+    if (WEATHER_SHAPES && deep - seen.transmittance > 0.004) {
+        float next = in_cloud ? t : -1.0;  // where the ray goes on in cloud that only the far view shows
+        if (!in_cloud && end - t < 60.0 && weather_body(weather_ray_at(ray, end + 20.0), 35.0).excess > 0.0) {
+            next = end;
+        }
 #ifdef NEAR
-        // Or there is another cloud behind this one, which only the far view shows.
-        float next = VIPER_CLOUDS_FAR_M;
-        for (int k = 0; k < 10 && !goes_on && end >= VIPER_CLOUDS_FAR_M - 1.0 && deep - seen.transmittance > 0.02; ++k) {
-            on = weather_ray_at(ray, next);
+        float ahead_at = VIPER_CLOUDS_FAR_M;
+        for (int k = 0; k < 10 && next < 0.0 && end >= VIPER_CLOUDS_FAR_M - 1.0; ++k) {
+            vec3 on = weather_ray_at(ray, ahead_at);
             float clear = weather_clear(on, WEATHER_CLOUD);
-            goes_on = clear <= 0.0 && weather_body(on, 60.0).excess > 0.0;
-            next += max(clear, 90.0);
+            next = clear <= 0.0 && weather_body(on, 60.0).excess > 0.0 ? ahead_at : -1.0;
+            ahead_at += max(clear, 90.0);
         }
 #endif
-        if (goes_on) {
-            // The ray ends here because the far view takes over.
-            behind = weather_shape_thrown(on, sunlight, light);
-        } else {
-            // What light goes right through from behind, turned aside a little: of the sky, or of the ground.
-            float ground = textureLod(sun_depth, weather_light_place(veiled.air, weather_ray_at(ray, seen.distance)), 0.0).g;
-            behind = 0.159154943 * mix(light.from_sky, light.from_ground * ground, 1.0 - smoothstep(-0.05, 0.05, ray.climb));
-            // On one side of a rim there is the rest of the cloud.
-            behind = mix(behind, weather_shape_thrown(weather_ray_at(ray, seen.distance), sunlight, light), 0.5);
-        }
-        seen.light += max(deep - seen.transmittance, 0.0) * behind;
+        float open = next < 0.0 ? 1.0 : in_cloud ? 0.0 : weather_shape_open(next - left_at);
+        vec3 behind = open > 0.0 ? open * weather_shape_through(ray, left_at, sunlight, light) : vec3(0.0);
+        behind += open < 1.0 ? (1.0 - open) * weather_shape_thrown(weather_ray_at(ray, next + 40.0), sunlight, light) : vec3(0.0);
+        seen.light += (deep - seen.transmittance) * behind;
         seen.transmittance = seen.transmittance < CLOUD_HIDDEN ? 0.0 : seen.transmittance;
     }
     if (veiled.turn.w > 0.0) {

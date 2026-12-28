@@ -273,15 +273,19 @@ bool CloudsPass::create_field() {
 bool CloudsPass::create_light() {
     Gpu& g = ctx_.gpu();
     constexpr VkImageUsageFlags kWritten = VK_IMAGE_USAGE_STORAGE_BIT;
-    sun_depth_ =
-        g.create_image(volume(VK_FORMAT_R16_SFLOAT, VIPER_CLOUDS_SUN_SIZE, kSunLayers, kWritten),
-                       "cloud sun depth");
+    // The weather has a volume of its own for that: here is only the depth over the ground.
+    const bool weather = field_.style().name == clouds::kWeather.name;
+    sun_depth_ = g.create_image(
+        weather ? volume(VK_FORMAT_R16_SFLOAT, VIPER_WEATHER_GROUND_SIZE, 1, kWritten)
+                : volume(VK_FORMAT_R16_SFLOAT, VIPER_CLOUDS_SUN_SIZE, kSunLayers, kWritten),
+        "cloud sun depth");
     openness_ =
         g.create_image(volume(VK_FORMAT_R8G8_UNORM, VIPER_CLOUDS_OPEN_SIZE, kOpenLayers, kWritten),
                        "cloud openness");
     ImageDesc shade;
     shade.format = VK_FORMAT_R8G8B8A8_UNORM;
-    shade.extent = {VIPER_CLOUDS_SHADE_SIZE, VIPER_CLOUDS_SHADE_SIZE, 1};
+    const std::uint32_t shade_size = weather ? VIPER_WEATHER_GROUND_SIZE : VIPER_CLOUDS_SHADE_SIZE;
+    shade.extent = {shade_size, shade_size, 1};
     shade.usage = VK_IMAGE_USAGE_SAMPLED_BIT | kWritten;
     shade_ = g.create_image(shade, "cloud shade");
     light_set_ = ctx_.allocate(light_set_layout_);
@@ -507,9 +511,9 @@ void CloudsPass::add_shade_pass(PrepareContext& ctx) {
                                                    light_layout_, 0, 2, sets, 0, nullptr);
                            vkCmdPushConstants(c.cmd, light_layout_, VK_SHADER_STAGE_ALL, 0,
                                               sizeof(push), &push);
-                           constexpr std::uint32_t kGroups = VIPER_CLOUDS_SHADE_SIZE / 8;
-                           vkCmdDispatch(c.cmd, kGroups, kGroups, 1);
-                           c.dispatch_groups += std::uint64_t{kGroups} * kGroups;
+                           const std::uint32_t groups = shade_.extent.width / 8;
+                           vkCmdDispatch(c.cmd, groups, groups, 1);
+                           c.dispatch_groups += std::uint64_t{groups} * groups;
                        });
     shaded_by_ = settings_.clouds_sheets;
 }

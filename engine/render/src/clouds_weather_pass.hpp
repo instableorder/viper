@@ -37,8 +37,8 @@ public:
     [[nodiscard]] bool ok() const noexcept { return ok_; }
     // Of the highest cloud above the base (m).
     [[nodiscard]] float height() const noexcept { return height_; }
-    // Lights the clouds: `parts` of kLightParts, from `first` on. Before the first goes the depth
-    // of cloud over the ground, into the lowest layer of `ground`.
+    // Lights the clouds: `parts` of kLightParts, from `first` on, and the same parts of the depth
+    // of cloud over the ground, `ground`, VIPER_WEATHER_GROUND_SIZE wide.
     static constexpr int kLightParts = 8;
     void add_light_pass(PrepareContext& ctx, float3 to_sun, Image& ground, int first, int parts);
     // Of clouds stored as shapes, the light that goes every way (clouds_weather_thrown.comp). After

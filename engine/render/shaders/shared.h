@@ -73,6 +73,9 @@ struct FrameUniforms {
     // Of the light on the air (atmosphere.glsl): x what wide low clouds take away under them, y and z the
     // heights between which that ends (m), w what wide high ones take. None for an eye over closed cloud.
     vec4 air_shade;
+    // x how high the sun counts for the exposure at most, as the sine of its height. Heaps of cloud show their sides, which
+    // a high sun lights no better than one half way up. The rest unused.
+    vec4 cloud_look;
 };
 
 // Set 0 binding 5 (std430): written by exposure.comp at the end of a frame.
@@ -369,6 +372,7 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 
 // The clouds of --clouds-field weather (src/clouds_weather_pass.hpp). The water in the air over a
 // square that repeats is made of eddies, and stored where there may be cloud.
+#define VIPER_WEATHER_GROUND_SIZE 2048  // the maps of depth over the ground and of shade, over VIPER_CLOUDS_MAP_M
 #define VIPER_WEATHER_TILE_M 40960.0f  // the square: half of VIPER_CLOUDS_MAP_M
 #define VIPER_WEATHER_AIR_LOW_M 1000.0f   // the air reaches this far below the clouds' base
 #define VIPER_WEATHER_AIR_OVER_M 500.0f   // and this far above the field

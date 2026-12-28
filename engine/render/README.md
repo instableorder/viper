@@ -198,8 +198,8 @@ and repeats every 41 km. Eddies too small for it are added near the eye from a s
 voxel or two cannot make a hard rim, so of these clouds the field holds a shape instead of water: how far inside a cloud
 a place lies, and how crisp the cloud is there: 1 heads that still grow, dense right behind their rim; a half calm walls;
 0.09 remains that dissolve, thin and in fibres. Each is a pile of balls on balls (after Bouthors and Neyret, 2004): seven
-or eight turrets some hundred metres wide share a flat base, two or three of them stand far above the rest; a turret is a
-pile of bubbles, each of them carries lobes, and those carry knobs. They are not blended into each other: sharp creases
+or eight turrets some hundred metres wide share a flat base, three broad ones stand high and apart, the others lean on
+them; a turret is a pile of bubbles, each of them carries lobes, and those carry knobs. They are not blended into each other: sharp creases
 between round heads make puffs, soft joints look molten. Crowns are fresh and stand far out, flanks and old turrets are
 flatter and softer. Knobs too small for the field come out of the small tile, twice as fine again right before the eye.
 The skies without cumulus are drawn by a shader without any of this.
@@ -209,8 +209,9 @@ following light from droplet to droplet, thousands of ways to a pixel (they agre
 parts. Sunlight that has met up to four droplets shows what is small (`weather_shape_lit`): each meeting spreads it as
 Draine's phase function says. Light that has met many goes every way alike (`clouds_weather_thrown.comp`): a volume holds
 how much of it there is of the sun, of the sky and of the ground, gathered anew from around each cell until it has got
-everywhere. It reaches the eye from far deeper than one sees, which is what lets a cloud glow, makes creases brighter
-than the rims in front of them, and keeps shade grey instead of blue. At start that takes 14 frames; then, while the sun
+everywhere. It reaches the eye from far deeper than one sees, which is what lets a cloud glow and keeps shade grey
+instead of blue. Through a thin rim it comes from all sides, most of them open sky or ground: so a head is greyer at its
+rim than the cloud behind it (`weather_shape_through`). At start that takes 14 frames; then, while the sun
 moves, a 512th of it in each frame.
 
 *Thin soft cloud* (`Weather::soft`) is air that lacks less than 0.9 g/kg to be cloud: it takes a little light, the

@@ -34,7 +34,7 @@ vec3 cloud_sunlight(float t) { return vec3(0.0); }
 const float SCATTERED_ASIDE = 0.35;
 
 void main() {
-    const float texel_m = VIPER_CLOUDS_MAP_M / float(VIPER_CLOUDS_SHADE_SIZE);
+    const float texel_m = VIPER_CLOUDS_MAP_M / float(imageSize(shade_map).x);
     vec3 at = vec3((vec2(gl_GlobalInvocationID.xy) + 0.5) * texel_m, pc.layer.x);
     vec3 to_sun = frame.cloud_sun.xyz;
     vec3 per_m = to_sun / to_sun.z;

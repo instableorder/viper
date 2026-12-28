@@ -52,7 +52,7 @@ float ev_for_white() {
     // Under cloud the sun counts by its height. In the open clouds are lit from the side almost as brightly
     // by a low sun as by a high one.
     float sun = frame.cloud_sun.z;
-    float white = (sky_irradiance.sh[0].w * mix(sun, max(sun, 0.55), left * left) + sky_irradiance.sh[1].w) * left;
+    float white = (sky_irradiance.sh[0].w * mix(sun, max(min(sun, frame.cloud_look.x), 0.55), left * left) + sky_irradiance.sh[1].w) * left;
     return log2(max(white, 1.0e-6) / (1.2 * WHITE * pow(max(left, 1.0e-3), DARKER)));
 }
 
