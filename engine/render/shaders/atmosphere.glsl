@@ -162,13 +162,13 @@ Medium less_green(Medium m, float passed) {
     return m;
 }
 
-// What a km of air sends along a ray, for a sun of illuminance 1. `phases`: air_phases for it.
-vec3 air_lit(Medium m, float r, float mu_s, vec3 phases) {
+// What a km of air sends along a ray, for a sun of illuminance 1. `phases`: air_phases for it. `height`: where it is for the
+// shade of clouds (m).
+vec3 air_lit(Medium m, float r, float mu_s, vec3 phases, float height) {
     vec3 sun_t = sun_transmittance(r, mu_s);
     vec3 ms = multiscatter(r, mu_s);
     vec3 straight = m.rayleigh * phases.x + vec3(m.mie * phases.y + 0.35 * m.mist * phases.z);
     // Under wide cloud the air is not in the sun: without this it would be a blue glow there.
-    float height = (r - bottom_radius()) * 1e3;
     float low = frame.air_shade.x * (1.0 - smoothstep(frame.air_shade.y, frame.air_shade.z, height));
     float high = frame.air_shade.w * (1.0 - smoothstep(3800.0, 5600.0, height));
     if (low + high <= 0.0) {
@@ -217,7 +217,7 @@ Scatter integrate(vec3 o, vec3 d, float t_max, vec3 sun, int steps) {
         float mu_s = dot(up, sun);
         Medium m = medium_on_step(r, before, next);
         before = next;
-        vec3 S = air_lit(less_green(m, passed), r, mu_s, phases);
+        vec3 S = air_lit(less_green(m, passed), r, mu_s, phases, (r - bottom_radius()) * 1e3);
         passed += m.rayleigh.g * dt;
         vec3 step_t = exp(-m.extinction * dt);
         vec3 ext = max(m.extinction, vec3(1e-7));

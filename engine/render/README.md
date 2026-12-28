@@ -180,12 +180,12 @@ kind of cloud has its own way on top of that, all in `clouds_weather_store.comp`
 | Clouds | How |
 | --- | --- |
 | banks, layers, broken cloud | the eddies alone; where the air lies still small ones are held down, so banks stay smooth; in the moist air round them hangs thin cloud, torn to wisps (`smoke`, `Weather::wisps`) |
-| closed stratus, stratocumulus | rolls with thin seams between them that are bright from below, and broad swells. `overcast`: shapes, the rolls are made of low round heads side by side, as on cumulus but pressed flat (`rolled`); the others: a top and a base with heads on them, which the eddies roughen (`deck`) |
+| closed stratus, stratocumulus | rolls with thin seams between them that are bright from below, and broad swells. `overcast`, `decks`: shapes, the rolls are made of low round heads side by side, as on cumulus but pressed flat (`rolled`), and stand out twice as far where clouds grow (`Weather::growth`); `high-fog`: a top and a base with heads on them, which the eddies roughen (`deck`) |
 | cumulus, congestus, streets | shapes, see below: clusters of turrets on one base, as many and as high as the eddies wider than 500 m have made the air wet there; most stay flat, few grow into towers |
 | a closed field of congestus | shapes: ranges some kilometres wide with deep valleys that end in cloud, the same turrets on them, mist in the valleys |
 | cumulonimbus | shapes: a column of heads and an anvil that runs into it, silky and without small eddies; sheets of what is left of dried-out towers round it; a lone storm stands in every other repeat of the field only |
-| nimbostratus | as closed stratus, 2.3 km deep and so dark from below, over mist |
-| altostratus | a second storey of the same field, whole inside whatever the eddies do; the clear air under it is not stored (`air` in `clouds_weather.glsl`) |
+| nimbostratus | as `overcast`, 2.3 km deep and so dark from below, over mist |
+| altostratus | a second storey of the same field, whole inside whatever the eddies do; its base is nearly level, its top goes up and down in folds some kilometres long, so light comes through in soft patches where it is thin (`folded`, `Weather::bank_folds`); the clear air under it is not stored (`air` in `clouds_weather.glsl`) |
 | altocumulus | in the second storey: small heads in waves across the wind, thinner towards their rims (`small_heads`) |
 | altocumulus castellanus | in the second storey: turrets of unequal height on level bands along the wind (`castles`) |
 | lenticularis | in the second storey: plates one above the other, blunt against the wind, streaming out behind (`lenses`); they fade out up to 170 km away (`Weather::reach`) |
@@ -211,12 +211,14 @@ between round heads make puffs, soft joints look molten. Crowns are fresh and st
 flatter and softer. Knobs too small for the field come out of the small tile, twice as fine again right before the eye.
 The skies without cumulus are drawn by a shader without any of this.
 
-*Light that glows* (`Weather::glows`, `CLOUD_GLOWS` in the march; cumulus always have it, and broken cloud, banks, layers and
-`overcast`) follows what light does in droplets. Its numbers are fitted to pictures of the same clouds made by following light from
+*Light that glows* (`Weather::glows`, `CLOUD_GLOWS` in the march; cumulus always have it, and broken cloud, banks, layers,
+`overcast`, `decks`, `rain` and the sheet of `front-near`) follows what light does in droplets. Its numbers are fitted to pictures of the same clouds made by following light from
 droplet to droplet, thousands of ways to a pixel: cumulus agree to 3 to 8 of 255 levels, sheets to 4 to 12 (with `weather_lit`, which the
 other skies have, 9 to 28). It has two parts. Sunlight that has met up to four droplets shows what is small (`weather_glow_lit`): each
 meeting spreads it as Draine's phase function says. Light that has met many goes every way alike (`clouds_weather_thrown.comp`): a volume
 holds how much of it there is of the sun, of the sky and of the ground, gathered anew from around each cell until it has got everywhere.
+It begins with a guess. Flat closed layers begin with the light in sheets as wide as the sky (`in_layers`): between two decks light goes to
+and fro so often that it would take hundreds of rounds to find out how bright it is there. Not so towers, whose sides let light out.
 It reaches the eye from far deeper than one sees, which is what lets a cloud glow and keeps shade grey instead of blue. Through a thin rim
 it comes from all sides, most of them open sky or ground: so a head is greyer at its rim than the cloud behind it
 (`weather_glow_through`). Half of the light that meets a droplet goes on within a few degrees: it shows what lies behind a thin cloud,
@@ -237,12 +239,16 @@ it, so far away air sends less green (`less_green` in `atmosphere.glsl`), for th
 clouds: it is as thick everywhere up to the clouds' base and ends at their tops, in all tables, so sky, ground, sun
 and clouds agree. Under closed cloud the light on the air is what gets through, and comes from all sides
 (`FrameUniforms::air_shade`). The automatic exposure goes by how bright white is under what the clouds leave of
-the light (`exposure.comp`): by the picture alone a closed deck comes out grey, as snow does in a camera.
+the light (`exposure.comp`): by the picture alone a closed deck comes out grey, as snow does in a camera. Between two closed decks it is
+brighter than that says, for light goes to and fro (`LightLeft::again`). In thick mist, where all is as bright as the mist, the picture
+alone is right. The haze volume is too coarse to know that a cloud's base hides the bright air over it: for an eye under closed cloud
+that air is as dark in it as under the cloud (`atmo_aerial.comp`).
 
 *Far clouds* (beyond 3.5 km) are marched into one image for both eyes that is as fine as the middle of a headset's
 image and stays where it is while the head turns; one in nine of its pixels is marched in each frame, the others
 are found again by their distance. The last step lays it behind the near clouds at full size
-(`clouds_upsample.frag+FAR`).
+(`clouds_upsample.frag+FAR`). A ray may be in the midst of a cloud there: it goes on with what the near clouds have left of the light
+(`weather_left_before`), or a line would show at that distance.
 
 *The march.* `clouds march` is a fullscreen fragment pass in the multiview path, smaller than the target
 (in a view with several cameras by angle: as fine as that scale on a 1080p, 60 degree screen,

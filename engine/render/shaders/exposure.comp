@@ -35,6 +35,8 @@ const float SPEED = 1.5;  // 1/s, towards the metered value
 const float WHITE = 0.50;
 const float DARKER = 0.50;
 const float MOST_BRIGHTER = 2.2;  // EV
+// In thick mist all is as bright as the mist, and there is nothing dark that the histogram would make too much of.
+const float MOST_BRIGHTER_IN_MIST = 0.6;
 // But not so bright that the sky around the sun burns out: no more than this share of the picture may come
 // out brighter than this, before the film curve. Sunlit cloud stays below it.
 const float BURNT = 0.06;
@@ -47,12 +49,17 @@ shared uint histogram[BINS];
 // surface at the eye counts as well: white must not look darker than white.
 float ev_for_white() {
     float height = frame.views[0].eye_up.w;
-    float left = 1.0 - frame.cloud_north.w * (1.0 - smoothstep(0.0, frame.sun_illum.w, height - frame.cloud_sun.w));
-    left *= mix(frame.cloud_east.w, 1.0, smoothstep(3800.0, 5600.0, height));
+    float over_low = smoothstep(0.0, frame.sun_illum.w, height - frame.cloud_sun.w);
+    float over_banks = smoothstep(3800.0, 5600.0, height);
+    float left = (1.0 - frame.cloud_north.w * (1.0 - over_low)) * mix(frame.cloud_east.w, 1.0, over_banks);
+    // Light that goes to and fro between two storeys makes it brighter there, but only a little less gloomy.
+    float again = mix(frame.cloud_look.y, 1.0, over_banks);
+    float less_gloomy = mix(1.0, 0.35, over_low);
+    left *= pow(again, less_gloomy);
     // Under cloud the sun counts by its height. In the open clouds are lit from the side almost as brightly
     // by a low sun as by a high one.
     float sun = frame.cloud_sun.z;
-    float white = (sky_irradiance.sh[0].w * mix(sun, max(min(sun, frame.cloud_look.x), 0.55), left * left) + sky_irradiance.sh[1].w) * left;
+    float white = (sky_irradiance.sh[0].w * mix(sun, max(min(sun, frame.cloud_look.x), 0.55), left * left) + sky_irradiance.sh[1].w) * left * pow(again, 1.0 - less_gloomy);
     return log2(max(white, 1.0e-6) / (1.2 * WHITE * pow(max(left, 1.0e-3), DARKER)));
 }
 
@@ -131,7 +138,8 @@ void main() {
     if (frame.cloud_east.w > 0.0) {
         // Not at dusk: there the brightest is the sky, and it would burn out.
         float day = smoothstep(0.03, 0.12, frame.cloud_sun.z);
-        target = mix(target, clamp(max(ev_for_white(), bright - log2(1.2 * BRIGHTEST)), target - MOST_BRIGHTER, target), day);
+        float most = mix(MOST_BRIGHTER, MOST_BRIGHTER_IN_MIST, smoothstep(0.5, 0.9, frame.mist.x));
+        target = mix(target, clamp(max(ev_for_white(), bright - log2(1.2 * BRIGHTEST)), target - most, target), day);
     }
     if (pc.fixed_ev100 != 0.0) {
         ev = pc.fixed_ev100;

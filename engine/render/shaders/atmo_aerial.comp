@@ -41,7 +41,10 @@ void main() {
             float next = length(o + dir * (t + float(i + 1) * dt));
             Medium m = medium_on_step(rx, before, next);
             before = next;
-            vec3 S = air_lit(less_green(m, passed), rx, mu_s, phases);
+            // Under closed cloud its base hides the bright air over it. The volume is too coarse to know that, and would lay
+            // some of it before the horizon.
+            float height = min((rx - bottom_radius()) * 1e3, frame.mist.w > 1.5 ? frame.air_shade.y : 1e6);
+            vec3 S = air_lit(less_green(m, passed), rx, mu_s, phases, height);
             passed += m.rayleigh.g * dt;
             vec3 step_t = exp(-m.extinction * dt);
             vec3 ext = max(m.extinction, vec3(1e-7));

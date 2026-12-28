@@ -839,7 +839,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         const clouds::LightLeft left_on_air =
             cloud_shade && m.clouds->style().name == clouds::kWeather.name
                 ? clouds::light_left(m.clouds->style().weather, cloud_sun.z)
-                : clouds::LightLeft{1.0F, 1.0F};
+                : clouds::LightLeft{1.0F, 1.0F, 1.0F};
         u.cloud_east =
             to_float4(clouds::field_frame().east, cloud_shade ? left_on_air.under_high : 0.0F);
         for (std::size_t i = 0; i < clouds::kSheets; ++i) {
@@ -858,7 +858,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         }
         const bool heaps = m.clouds && m.clouds->style().name == clouds::kWeather.name &&
                            m.clouds->style().weather.heap > 0.0F;
-        u.cloud_look = {heaps ? 0.62F : 1.0F, 0.0F, 0.0F, 0.0F};
+        u.cloud_look = {heaps ? 0.62F : 1.0F, left_on_air.again, 0.0F, 0.0F};
         if (d.spec == nullptr) {
             m.atmosphere.set_mist(u.mist);
         }

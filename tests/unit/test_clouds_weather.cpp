@@ -24,7 +24,7 @@ VIPER_TEST("cloud weather: a name, and numbers to change") {
     for (const char* wrong :
          {"tornado", "broken,banks", "cover=0.5,broken", "cover=1.1", "cover=", "size=10",
           "seed=1.5", "seed=-1", "levels=5", "colour=1", "wisps=2", "glows=2", "upper=4",
-          "reach=900", "sight=0.5", "soft=-1", "rolls=700", "roll-long=0"}) {
+          "reach=900", "sight=0.5", "soft=-1", "rolls=700", "roll-long=0", "bank-folds=0.9"}) {
         CHECK(!parse_weather(wrong).has_value());
     }
 }
@@ -189,6 +189,31 @@ VIPER_TEST("cloud weather: less light is left on the air the more cloud there is
     }
     CHECK(light_left(kScattered, 0.5F).under_high == 1.0F);
     CHECK(light_left(kDecks, 0.5F).under_high < 0.6F);
+    // More comes through a sheet with thin places.
+    Weather even = kDecks;
+    even.bank_folds = 0.0F;
+    CHECK(light_left(even, 0.5F).under_high < light_left(kDecks, 0.5F).under_high);
+}
+
+VIPER_TEST(
+    "cloud weather: between two closed decks light goes to and fro, but never adds up to more") {
+    for (const Weather* w : kWeathers) {
+        const LightLeft left = light_left(*w, 0.5F);
+        const bool two = w->high > 0.0F && w->banks >= 1.0F && w->cover >= 1.0F;
+        CHECK(two ? left.again > 1.2F : left.again == 1.0F);
+        CHECK(left.under_high * left.again <= 1.0F);
+    }
+    CHECK(light_left(kDecks, 0.5F).again > 1.2F);
+}
+
+VIPER_TEST("cloud weather: under a closed upper storey no sky is seen above") {
+    for (const Weather* w : {&kDecks, &kFrontNear}) {
+        const float lid = lid_over(*w);
+        CHECK(w->base + lid > w->high && w->base + lid < w->high + w->bank_depth);
+    }
+    for (const Weather* w : {&kOvercast, &kBroken, &kMackerel}) {
+        CHECK(lid_over(*w) == 0.0F);
+    }
 }
 
 VIPER_TEST("cloud weather: the upper storey's base is where it was asked for") {
@@ -230,6 +255,9 @@ VIPER_TEST("cloud weather: over closed cloud nothing is seen of the air under it
     const Air over = air_around(kOvercast, left, top + 300.0F);
     CHECK(under.mist.x > 0.0F && under.shade.x > 0.5F);
     CHECK(over.mist.x == 0.0F && over.shade.x == 0.0F);
+    // The base hides the air over it from an eye below, and from no other.
+    CHECK(under.mist.w == 2.0F && over.mist.w == 1.0F);
+    CHECK(air_around(kBroken, left, 500.0F).mist.w == 1.0F);
     // Between two decks the upper one still takes its light away.
     const LightLeft both = light_left(kDecks, 0.5F);
     const Air between = air_around(kDecks, both, kDecks.base + kDecks.depth + 800.0F);

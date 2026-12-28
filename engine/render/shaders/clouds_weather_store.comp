@@ -79,6 +79,16 @@ float swells(vec2 place) {
            0.5 * smooth_noise(vec3(place * vec2(17.0, 29.0), 0.2), ivec3(17, 29, 64), pc.seed + 407);
 }
 
+// How thick a closed upper sheet is from place to place: folds some km long along the wind, 0..1.
+float folded(vec2 place) {
+    vec2 bent = place + 0.006 * vec2(smooth_noise(vec3(place * 13.0, 0.4), ivec3(13, 13, 64), pc.seed + 455), smooth_noise(vec3(place * 13.0, 0.4), ivec3(13, 13, 64), pc.seed + 456));
+    float n = smooth_noise(vec3(bent * vec2(7.0, 15.0), 0.4), ivec3(7, 15, 64), pc.seed + 451) +
+              0.50 * smooth_noise(vec3(bent * vec2(17.0, 37.0), 0.4), ivec3(17, 37, 64), pc.seed + 452) +
+              0.20 * smooth_noise(vec3(bent * vec2(37.0, 83.0), 0.4), ivec3(37, 83, 64), pc.seed + 453) +
+              0.08 * smooth_noise(vec3(bent * vec2(83.0, 181.0), 0.4), ivec3(83, 181, 64), pc.seed + 454);
+    return smoothstep(-0.9, 0.9, n);
+}
+
 // Round heads side by side with creases between them, `wide` metres each: 0 on top, down to -1 and less in
 // the creases.
 float billows(vec3 at, float wide, int seed) {
@@ -94,14 +104,10 @@ vec2 deck(vec3 at, float up, float swell, float small) {
     float heads = 0.62 * billows(at, 310.0, pc.seed + 431) + 0.38 * billows(at + 100.0, 150.0, pc.seed + 432);
     float lift = min(12.0 + 0.25 * pc.deck.z, 46.0) * (0.35 + 0.65 * roll.y);
     float top = pc.lid_m - 200.0 + pc.swell_m * swell + pc.deck.z * (roll.x - 0.62) + lift * (heads + 0.3 + 0.8 * small);
-    // One as deep as a rain cloud has a more even base, and from below its seams are faint.
-    float depth = pc.lid_m - 200.0;
-    float deep = smoothstep(700.0, 1500.0, depth);
-    float base = mix(1.0, 0.8, deep) * (0.45 * pc.deck.z * (1.0 - roll.y) - 0.35 * lift * (heads + small));
-    // Most of its water is in the last 420 m. What there is below that over 0.15 g/kg rains out, in a rain cloud
-    // more is on its way down.
-    float water = mix(0.15, 0.25, deep) + 1.8e-3 * max(up - max(depth - 420.0, 0.0), 0.0);
-    return vec2(min(top - up, up - base), water * mix(mix(0.22, 0.4, deep), 1.0, roll.y));
+    float base = 0.45 * pc.deck.z * (1.0 - roll.y) - 0.35 * lift * (heads + small);
+    // Most of its water is in the last 420 m. What there is below that over 0.15 g/kg rains out.
+    float water = 0.15 + 1.8e-3 * max(up - max(pc.lid_m - 200.0 - 420.0, 0.0), 0.0);
+    return vec2(min(top - up, up - base), water * mix(0.22, 1.0, roll.y));
 }
 
 // As billows, over the ground only, `cells` of them along the square.
@@ -624,7 +630,8 @@ Shape rolled(vec3 at, float up) {
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
     vec2 roll = rolls(place);
     vec4 heads = max(vec4(domes_m(at + 500.0, 900.0, 710), domes_m(at, 420.0, 714), domes_m(at + 700.0, 215.0, 715), domes_m(at + 300.0, 110.0, 716)), vec4(-0.3)) - 0.3;
-    float lift = dot(heads, vec4(50.0, 48.0, 32.0, 17.0)) * mix(0.35, 1.0, roll.y);
+    // Where clouds grow heads stand out farther.
+    float lift = (1.0 + pc.growth) * dot(heads, vec4(50.0, 48.0, 32.0, 17.0)) * mix(0.35, 1.0, roll.y);
     float top = pc.lid_m - 200.0 + pc.swell_m * swells(place) + pc.deck.z * (roll.x - 0.62) + lift;
     float base = 0.45 * pc.deck.z * (1.0 - roll.y) - 0.25 * lift;
     float crest = smoothstep(-0.4, 0.5, heads.y + 0.5 * heads.z);
@@ -781,11 +788,16 @@ void main() {
         most_fray = 0.0;
     }
     if (pc.upper_kind == UPPER_SHEETS && pc.upper.z >= 1.0 && up > pc.air.z) {
-        // A closed sheet is whole inside, whatever the eddies do: the sun would spot what lies below it.
+        // A closed sheet is whole inside, whatever the eddies do. Its base is nearly level, its top goes up and down: light
+        // comes through in soft patches where it is thin.
+        float rough = small_stir(at.xy, up);
+        float lumps = 24.0 * billows(at, 520.0, pc.seed + 457) + 14.0 * billows(at + 100.0, 230.0, pc.seed + 458) + 30.0 * rough;
         float over = up - pc.upper.x + 0.10 * pc.upper.y * swell;
-        float inside = min(over - 0.08 * pc.upper.y, 0.85 * pc.upper.y - over);
-        // Only inside: with a rim it would make the air for a km around it moist.
-        excess = inside > 0.0 ? max(excess, 0.9 * pc.most_high * min(inside / 250.0, 1.0)) : excess;
+        float under = over - 0.08 * pc.upper.y + 40.0 * rough;
+        float below_top = (0.85 - pc.deck.w * (1.0 - folded(place))) * pc.upper.y + lumps - over;
+        excess = min(under, below_top) > 0.0 ? pc.most_high * min(under / 220.0, 1.0) * min(below_top / 110.0, 1.0) : 0.004 * min(under, below_top);
+        storm_fray = under > below_top ? 0.05 * pc.most_high : 0.0;
+        most_fray = 0.0;  // eddies of the air around would tear its thin places to dust
     }
     if (pc.deck.z > 0.0 && up <= pc.air.z) {
         float small = small_stir(at.xy, up);

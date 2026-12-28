@@ -209,6 +209,7 @@ void lay_far(vec3 dir, float surface) {
 // behind near clouds.
 float far_surface(vec3 dir) {
     float nearest = -1.0;
+    vec2 left_before = vec2(0.0);
     int eyes = int(frame.params.y);
     ivec2 size = textureSize(before_image, 0).xy;
     for (int eye = 0; eye < eyes; ++eye) {
@@ -231,16 +232,25 @@ float far_surface(vec3 dir) {
             ndc.x = ndc_to_march(ndc.x, -f.x, f.y);
             ndc.y = ndc_to_march(ndc.y, -f.z, f.w);
         }
-        ivec2 corner = ivec2(floor((ndc * 0.5 + 0.5) * vec2(size) - 0.5));
+        vec2 at = (ndc * 0.5 + 0.5) * vec2(size) - 0.5;
+        ivec2 corner = ivec2(floor(at));
+        vec2 part = at - vec2(corner);
         for (int k = 0; k < 4; ++k) {
-            ivec3 p = ivec3(clamp(corner + ivec2(k & 1, k >> 1), ivec2(0), size - 1), eye);
+            ivec2 o = ivec2(k & 1, k >> 1);
+            ivec3 p = ivec3(clamp(corner + o, ivec2(0), size - 1), eye);
             float surface = texelFetch(before_distance, p, 0).r;
-            if (surface > VIPER_CLOUDS_FAR_M && texelFetch(before_image, p, 0).a > 0.01) {
+            float left = texelFetch(before_image, p, 0).a;
+            if (surface > VIPER_CLOUDS_FAR_M && left > 0.01) {
+                vec2 b = mix(1.0 - part, part, vec2(o));
+                left_before += (b.x * b.y + 1.0e-4) * vec2(left, 1.0);
                 surface = here > VIPER_CLOUDS_FAR_M ? here : surface;
                 nearest = nearest < 0.0 ? surface : min(nearest, surface);
             }
         }
     }
+#ifdef CLOUD_WEATHER
+    weather_left_before = left_before.y > 0.0 ? left_before.x / left_before.y : 1.0;
+#endif
     return nearest;
 }
 #endif

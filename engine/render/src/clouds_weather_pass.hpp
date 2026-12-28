@@ -81,8 +81,10 @@ private:
     std::array<float, 4> air_{};
     bool shapes_ = false;
     bool glows_ = false;
+    bool layered_ = false;      // flat closed layers, no towers
     float over_ground_ = 0.0F;  // how high their base is over it, about (m)
     float most_water_ = 0.0F;   // g/kg
+    float most_high_ = 0.0F;    // the same in the upper storey
     int throw_left_ = 0;        // pieces of kThrownTurns times kThrownSlabs
     std::array<std::array<float, 4>, VIPER_VEILS> veil_numbers_{};
     VkSampler across_ = VK_NULL_HANDLE;

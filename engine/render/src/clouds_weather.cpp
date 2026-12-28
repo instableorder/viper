@@ -93,6 +93,12 @@ float upper_base(const Weather& weather) noexcept {
     return air_box(weather).split + under_storey(weather);
 }
 
+float lid_over(const Weather& weather) noexcept {
+    return weather.high > 0.0F && weather.banks >= 1.0F
+               ? weather.high - weather.base + 0.5F * weather.bank_depth
+               : 0.0F;
+}
+
 std::optional<Weather> parse_weather(std::string_view text) noexcept {
     Weather w = kScattered;
     bool first = true;
@@ -128,7 +134,9 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
         } else if (key == "bank-depth") {
             ok = set(w.bank_depth, 100.0, 6000.0);
         } else if (key == "bank-deep") {
-            ok = set(w.bank_deep, 0.0, 100.0);
+            ok = set(w.bank_deep, 0.0, 400.0);
+        } else if (key == "bank-folds") {
+            ok = set(w.bank_folds, 0.0, 0.65);
         } else if (key == "bank-cell") {
             ok = set(w.bank_cell, 100.0, 5000.0);
         } else if (key == "upper") {
@@ -325,17 +333,21 @@ LightLeft light_left(const Weather& weather, float sun_height) noexcept {
         return 1.0F - cover * (1.0F - 1.0F / (1.0F + 0.24F * tau));
     };
     // Water as in shaders/clouds_weather_store.comp: 0.15 g/kg and 1.8 more for each km up, in a
-    // deck only in its last 420 m, and in one that rains 0.25 below that. 0.2 of extinction for a
+    // deck only in its last 420 m, and in one that rains 1.4 all through. 0.2 of extinction for a
     // g/kg, and clouds are not that deep everywhere.
     const bool deck = weather.rolls > 0.0F;
     const float wet = deck ? std::min(weather.depth, 420.0F) : weather.depth;
-    const float least = deck && weather.depth > 1500.0F ? 0.25F : 0.15F;
+    const float least = deck && weather.depth > 1500.0F ? 1.4F : 0.15F;
     const float deep = 0.5F * 0.20F * (least * weather.depth + 0.9e-3F * wet * wet);
     const float low = left(weather.cover, deep);
     const bool storeys = weather.high > 0.0F && weather.banks > 0.0F;
-    const float high =
-        storeys ? left(weather.banks, weather.bank_deep > 0.0F ? weather.bank_deep : 20.0F) : 1.0F;
-    return {low, high};
+    // Most of the light comes through where a sheet is thin.
+    const float sheet = weather.bank_deep * (1.0F - 1.44F * weather.bank_folds);
+    const float high = storeys ? left(weather.banks, sheet > 0.0F ? sheet : 20.0F) : 1.0F;
+    // Between two closed decks light goes to and fro: each sends back what it does not let through.
+    const bool closed = storeys && weather.banks >= 1.0F && weather.cover >= 1.0F;
+    const float again = closed ? 1.0F / (1.0F - (1.0F - high) * (1.0F - low)) : 1.0F;
+    return {low, high, again};
 }
 
 Air air_around(const Weather& weather, const LightLeft& left, float eye) noexcept {
@@ -371,7 +383,8 @@ Air air_around(const Weather& weather, const LightLeft& left, float eye) noexcep
     // In a field of congestus it fills the valleys.
     const float full = valleys ? weather.base + 0.30F * weather.depth : 0.8F * weather.base;
     const float gone = valleys ? weather.base + 0.90F * weather.depth : ends;
-    return {{mist, 1.0e-3F * full, 1.0e-3F * gone, 1.0F}, {low, weather.base, low_top, high}};
+    const float below = closed && eye < weather.base ? 2.0F : 1.0F;
+    return {{mist, 1.0e-3F * full, 1.0e-3F * gone, below}, {low, weather.base, low_top, high}};
 }
 
 std::array<Veil, 3> veils(const Weather& weather) noexcept {

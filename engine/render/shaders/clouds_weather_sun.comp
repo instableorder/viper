@@ -34,17 +34,25 @@ void main() {
     int looks = 76;
     float longer = 1.06;
     for (int i = 0; i < looks; ++i) {
+        float steep = 1.0;
+        if (pc.crowded > 0.0 && at.z + to_sun.z * gone > pc.air.z) {
+            // An upper storey is thin: aslant one is in it for a long way, and has to look as finely as it is high.
+            gone = max(gone, (pc.air.z + pc.air.w - at.z) / to_sun.z);
+            steep = to_sun.z;
+            part = min(part, 120.0 / max(steep, 0.05));
+        }
         vec3 there = at + to_sun * (gone + 0.5 * part);
         vec3 place = weather_place(pc.air, there);
         if (place.z >= 1.0) {
             break;
         }
-        float lod = log2(max(0.5 * part / pc.air.y, 1.0));
+        float foot = 0.5 * part * steep;
+        float lod = log2(max(foot / pc.air.y, 1.0));
         vec2 f = textureLod(field, place, lod).xy;
-        float water = weather_stored_water(pc.air, pc.crowded, there, f, 0.5 * part);
+        float water = weather_stored_water(pc.air, pc.crowded, there, f, foot);
         float through = part * WEATHER_LIGHT_EXTINCTION * water;
-        if (pc.crowded > 0.0) {
-            // Far off it is a mean over clouds and the gaps between them, and light goes through the gaps: so many clouds
+        if (pc.crowded > 0.0 && there.z <= pc.air.z) {
+            // Far off it is a mean over cumulus and the gaps between them, and light goes through the gaps: so many clouds
             // stand in the way, each some km wide, as there is water, and hardly any lets light through.
             float covered = min(water / 0.6, 0.98);
             float gaps = -log(1.0 - covered * (1.0 - exp(-part * WEATHER_LIGHT_EXTINCTION * 0.6))) * max(part / 800.0, 1.0);

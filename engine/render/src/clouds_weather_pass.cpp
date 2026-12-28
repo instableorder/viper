@@ -217,10 +217,10 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
     air_ = {box.high, box.voxel_m(), box.split, box.gap};
     shapes_ = weather.heap > 0.0F || weather.crowded;
     glows_ = shapes_ || weather.glows;
+    layered_ = weather.rolls > 0.0F || clouds::lid_over(weather) > 0.0F;
     constexpr float kValleys = 600.0F;  // where most of the ground lies that they stand over
     over_ground_ = std::max(weather.base - kValleys, 300.0F);
-    most_water_ =
-        shapes_ && weather.banks <= 0.0F ? VIPER_WEATHER_SHAPE_WATER : VIPER_WEATHER_WATER_MOST;
+    most_water_ = shapes_ ? VIPER_WEATHER_SHAPE_WATER : VIPER_WEATHER_WATER_MOST;
     field = kit.image(volume(VK_FORMAT_R8G8_UNORM, box.across, box.layers, kFieldMips),
                       "weather field");
     Image occupied = kit.image(volume(VK_FORMAT_R32_SFLOAT, VIPER_WEATHER_CLEAR_SIZE, kClearLayers),
@@ -238,6 +238,8 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
     // cloud.
     push.most_high =
         weather.bank_deep > 0.0F ? weather.bank_deep / (0.20F * 0.7F * weather.bank_depth) : 0.45F;
+    // Here and there small eddies add as much again.
+    most_high_ = 2.0F * push.most_high;
     push.growth = weather.growth;
     push.fray =
         2.9F * clouds::eddy_falloff(weather);  // what one eddy's shape spreads by on average
@@ -358,7 +360,7 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                 push.heaps = {weather.heap, weather.heap_tall, edge, weather.rows};
                 push.crowded = weather.crowded ? 1.0F : 0.0F;
                 push.wisps = weather.wisps;
-                push.deck = {weather.cell, weather.roll_long, weather.rolls, 0.0F};
+                push.deck = {weather.cell, weather.roll_long, weather.rolls, weather.bank_folds};
                 push.upper = {clouds::upper_base(weather), weather.bank_depth, weather.banks,
                               weather.bank_cell};
                 // How far eddies change the water, over the narrowest.
@@ -371,7 +373,8 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                 }
                 push.surface = {2.9F * std::sqrt(by[0]) / e.strength[0],
                                 2.9F * std::sqrt(by[1]) / e.strength[0],
-                                2.9F * std::sqrt(by[2]) / e.strength[0], weather.glows ? 4.0F : 1.0F};
+                                2.9F * std::sqrt(by[2]) / e.strength[0],
+                                weather.glows ? 4.0F : 1.0F};
                 push.upper_kind = static_cast<int>(weather.upper);
                 push.to_sun = {0.0F, static_cast<float>(weather.storms), weather.storm_top,
                                2.9F * std::sqrt(together) / e.strength[0]};
@@ -671,6 +674,7 @@ void CloudsWeather::add_thrown_pass(PrepareContext& ctx, float3 to_sun, int slic
     // Numbers of clouds_weather_thrown.comp.
     constexpr int kGuess = -1;
     constexpr int kEven = -2;
+    constexpr int kLayered = -3;
     constexpr std::uint32_t kAcross = VIPER_WEATHER_LIGHT_SIZE / 8;
     constexpr int kLayers = VIPER_WEATHER_LIGHT_LAYERS / kThrownSlabs;
     struct Piece {
@@ -683,7 +687,10 @@ void CloudsWeather::add_thrown_pass(PrepareContext& ctx, float3 to_sun, int slic
     if (throw_left_ > 0) {
         const int all = kThrownTurns * kThrownSlabs;
         if (throw_left_ == all) {
-            pieces.push_back({kGuess, 0, 0, {kAcross, kAcross, VIPER_WEATHER_LIGHT_LAYERS}});
+            // Layers are done by columns.
+            pieces.push_back(
+                layered_ ? Piece{kLayered, 0, 0, {kAcross, kAcross, 1}}
+                         : Piece{kGuess, 0, 0, {kAcross, kAcross, VIPER_WEATHER_LIGHT_LAYERS}});
         }
         constexpr int kAtOnce = 4;
         for (int i = 0; i < kAtOnce && throw_left_ > 0; ++i, --throw_left_) {
@@ -706,6 +713,7 @@ void CloudsWeather::add_thrown_pass(PrepareContext& ctx, float3 to_sun, int slic
     push.to_sun = {to_sun.x, to_sun.y, to_sun.z, 0.0F};
     push.crowded = shapes_ ? 1.0F : 0.0F;
     push.before.x = most_water_;
+    push.most_high = most_high_;
     push.before.z = over_ground_;
     push.air = {air_[0], air_[1], air_[2], air_[3]};
     ctx.graph.add_pass("clouds light",

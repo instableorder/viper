@@ -61,6 +61,7 @@ struct Weather {
     float high = 0.0F;       // height of the banks' base above the ellipsoid (m); 0: right above
     float bank_depth = 460.0F;  // how thick they are (m),
     float bank_deep = 0.0F;     // their optical depth, 0: thick cloud
+    float bank_folds = 0.0F;    // and by how much of that a closed sheet is thinner in places
     Upper upper = Upper::Sheets;
     float bank_cell = 350.0F;  // how far apart small heads are (m)
     int storms = 0;  // in the square that repeats: one is alone, more than three stand in a line
@@ -149,18 +150,20 @@ inline constexpr Weather kOvercast{.name = "overcast",
 inline constexpr Weather kDecks{.name = "decks",
                                 .base = 2000.0F,
                                 .cover = 1.0F,
-                                .depth = 620.0F,
+                                .depth = 480.0F,
                                 .broken = 0.3F,
                                 .growth = 1.0F,
                                 .stretch = 1.5F,
+                                .crowded = true,
                                 .cells = 0.15F,
-                                .cell = 950.0F,
-                                .rolls = 240.0F,
+                                .cell = 850.0F,
+                                .rolls = 185.0F,
                                 .roll_long = 1.5F,
                                 .banks = 1.0F,
                                 .high = 4100.0F,
                                 .bank_depth = 1000.0F,
-                                .bank_deep = 12.0F,
+                                .bank_deep = 60.0F,
+                                .bank_folds = 0.6F,
                                 .soft = 0.5F,
                                 .sight = 14.0F};
 // A warm front comes: hooks of cirrus, then a veil that closes from one side, flat cumulus under
@@ -192,7 +195,8 @@ inline constexpr Weather kFrontNear{.name = "front-near",
                                     .banks = 1.0F,
                                     .high = 4000.0F,
                                     .bank_depth = 1500.0F,
-                                    .bank_deep = 9.0F,
+                                    .bank_deep = 30.0F,
+                                    .bank_folds = 0.55F,
                                     .cirrostratus = 1.0F,
                                     .soft = 0.6F,
                                     .sight = 25.0F};
@@ -204,6 +208,7 @@ inline constexpr Weather kRain{.name = "rain",
                                .broken = 0.05F,
                                .growth = 0.0F,
                                .stretch = 3.0F,
+                               .crowded = true,
                                .cells = 0.25F,
                                .rolls = 175.0F,
                                .cirrus = 0.4F,
@@ -354,6 +359,9 @@ struct AirBox {
 [[nodiscard]] AirBox air_box(const Weather& weather) noexcept;
 // Height of the upper storey's base over that of the low clouds, without what is left out (m).
 [[nodiscard]] float upper_base(const Weather& weather) noexcept;
+// Up to this height over the low clouds' base no sky is seen above, for a closed upper storey hides
+// it (m); 0 if there is none.
+[[nodiscard]] float lid_over(const Weather& weather) noexcept;
 
 // Eddies of one size, and the grid they are laid on: two cells to an eddy.
 struct Eddies {
@@ -392,6 +400,7 @@ struct Eddies {
 struct LightLeft {
     float under_low;
     float under_high;
+    float again;  // how many times as bright it is between two closed decks: light goes to and fro
 };
 // `sun_height`: its sine.
 // Whether they are a closed field of cumulus, with valleys that end in cloud, and not a deck.

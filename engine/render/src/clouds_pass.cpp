@@ -907,8 +907,8 @@ void CloudsPass::write_far(ViewImages& v, std::span<const SceneView> cameras, st
         // Two closed decks, seen from between them, meet at the horizon: sky would show there if
         // they faded before.
         const float reach = 1.0e3F * style().weather.reach;
-        b.reach = {reach, (reach < 1.0e3F * clouds::kFarthestReach ? 0.35F : 0.92F) * reach, 0.0F,
-                   0.0F};
+        b.reach = {reach, (reach < 1.0e3F * clouds::kFarthestReach ? 0.35F : 0.92F) * reach,
+                   clouds::lid_over(style().weather), 0.0F};
     }
     std::memcpy(v.far_block[slot].mapped, &b, sizeof b);
 }

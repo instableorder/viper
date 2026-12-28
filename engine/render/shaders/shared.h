@@ -68,13 +68,14 @@ struct FrameUniforms {
     VIPER_ARRAY(vec4, cloud_light_under, VIPER_CLOUDS_SHEETS + 2);
     // Mist (atmosphere.glsl): x of light, the share it takes over a km, for a short way, 0: there is none,
     // y up to which height it is that thick, z above which there is none (km above the ellipsoid), w 1: the
-    // haze volume knows how much light the clouds leave the air.
+    // haze volume knows how much light the clouds leave the air, 2: and the eye is under closed cloud.
     vec4 mist;
     // Of the light on the air (atmosphere.glsl): x what wide low clouds take away under them, y and z the
     // heights between which that ends (m), w what wide high ones take. None for an eye over closed cloud.
     vec4 air_shade;
     // x how high the sun counts for the exposure at most, as the sine of its height. Heaps of cloud show their sides, which
-    // a high sun lights no better than one half way up. The rest unused.
+    // a high sun lights no better than one half way up. y how many times as bright it is between two closed decks
+    // (clouds::LightLeft). The rest unused.
     vec4 cloud_look;
 };
 
@@ -492,7 +493,7 @@ struct CloudsFar {
     VIPER_ARRAY(vec4, veils, VIPER_VEILS);  // clouds_veils.glsl
     vec4 air;                               // clouds_weather.glsl
     vec4 reach;  // of the weather's clouds: x none is drawn farther away than this (m), y from here on they
-                 // fade
+                 // fade, z clouds::lid_over
 };
 
 // One layer of a light volume, or all (clouds_sun.comp, clouds_open.comp).

@@ -33,7 +33,7 @@ CloudShade cloud_shade(vec3 rel) {
     vec3 left = textureLod(cloud_shade_map, at / VIPER_CLOUDS_MAP_M, 0.0).rgb;
     // The map holds for what is below the clouds. Higher up less and less of them is above.
     left = mix(left, vec3(1.0, 0.0, 1.0), smoothstep(0.0, 600.0, -below));
-    return CloudShade(left.r, left.g, left.b, max(left.b, frame.mist.w));
+    return CloudShade(left.r, left.g, left.b, max(left.b, min(frame.mist.w, 1.0)));
 }
 
 #endif

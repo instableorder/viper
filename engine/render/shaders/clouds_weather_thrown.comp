@@ -5,8 +5,8 @@
 // every way they count as fewer (similarity), WEATHER_THROWN_EXTINCTION.
 //
 // Each cell gathers what comes to it: along some ways back to the next droplet, or two, and from there on what this volume
-// holds already. Done over and over, light gets as deep into a cloud as it does. pc.axis: THROWN_GUESS, what to begin
-// with; THROWN_EVEN; or a number from 0 on, for ways at random. pc.before: x the most droplets there are (g/kg), y the first row to work on, z how high
+// holds already. Done over and over, light gets as deep into a cloud as it does. pc.axis: what to begin with, THROWN_GUESS
+// or, for flat layers, THROWN_LAYERS (by columns); THROWN_EVEN; or a number from 0 on, for ways at random. pc.before: x the most droplets there are (g/kg), y the first row to work on, z how high
 // the clouds are over the ground (m).
 #include "clouds_weather.glsl"
 #include "clouds_weather_noise.glsl"
@@ -23,6 +23,7 @@ layout(set = 0, binding = 6, rgba16f) uniform writeonly image3D thrown;
 
 const int THROWN_GUESS = -1;
 const int THROWN_EVEN = -2;
+const int THROWN_LAYERS = -3;
 
 const int WAYS = 32;
 const int THROWS = 10;
@@ -34,6 +35,9 @@ float random() {
     return (float(((w >> 22) ^ w) >> 8) + 0.5) / 16777216.0;
 }
 
+// Hardly anywhere are there more, g/kg. An upper storey holds far less than cumulus do: with one number for both light would
+// feel its way through that in thousands of steps.
+float most_droplets(vec3 at) { return at.z > pc.air.z ? pc.most_high : pc.before.x; }
 float droplets(vec3 at) {
     return weather_stored_water(pc.air, pc.crowded, at, textureLod(field, weather_place(pc.air, at), 1.0).xy, 30.0);
 }
@@ -102,11 +106,35 @@ vec3 gathered(vec3 at, float top) {
     return sum / float(EVEN_WAYS);
 }
 
+// The light in sheets as wide as the sky and as deep as the cloud over and under each place (Eddington's approximation).
+// Between two decks it goes to and fro so often that it would take hundreds of throws to find that out. Not for towers:
+// their sides let light out, and get some of their own.
+void in_layers(ivec2 column, vec3 cells, float cell_m) {
+    float over[VIPER_WEATHER_LIGHT_LAYERS];
+    float all = 0.0;
+    for (int k = VIPER_WEATHER_LIGHT_LAYERS - 1; k >= 0; --k) {
+        float here = WEATHER_THROWN_EXTINCTION * cell_m * droplets(weather_light_at(pc.air, (vec3(column, k) + 0.5) / cells));
+        over[k] = all + 0.5 * here;
+        all += here;
+    }
+    float h = max(pc.to_sun.z, 0.02);
+    for (int k = 0; k < VIPER_WEATHER_LIGHT_LAYERS; ++k) {
+        float down = (over[k] + 0.667) / (all + 1.333);
+        float sun = (3.0 * h + 2.0) * (1.0 - down) + (3.0 * h - 2.0) * exp(-all / h) * down - 3.0 * h * exp(-over[k] / h);
+        float ground = textureLod(sun_depth, (vec3(column, k) + 0.5) / cells, 0.0).g;
+        imageStore(thrown, ivec3(column, k), vec4(1.0 - down, down * ground, 0.0795774715 * h * max(sun, 0.0), 1.0));
+    }
+}
+
 void main() {
     ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(0, int(pc.before.y), pc.first);
     vec3 cells = vec3(imageSize(thrown));
     vec3 at = weather_light_at(pc.air, (vec3(c) + 0.5) / cells);
     vec3 cell = vec3(vec2(weather_light_tile(pc.air) * VIPER_WEATHER_TILE_M / cells.x), pc.air.x / cells.z);
+    if (pc.axis == THROWN_LAYERS) {
+        in_layers(c.xy, cells, cell.z);
+        return;
+    }
     if (clear_air(at) > 2.0 * cell.x) {
         imageStore(thrown, c, vec4(1.0, 1.0, 0.0, 1.0));  // nobody looks
         return;
@@ -143,7 +171,8 @@ void main() {
         for (int n = 0; n < THROWS && inside; ++n) {
             vec3 dir = vec3(sqrt(max(1.0 - z * z, 0.0)) * vec2(cos(turn), sin(turn)), z);
             for (int k = 0; k < 60; ++k) {
-                from -= log(max(far, 1.0e-6)) / (WEATHER_THROWN_EXTINCTION * pc.before.x) * dir;
+                float most = most_droplets(from);
+                from -= log(max(far, 1.0e-6)) / (WEATHER_THROWN_EXTINCTION * most) * dir;
                 far = random();
                 if (from.z > top) {
                     sum.x += 1.0;
@@ -156,7 +185,7 @@ void main() {
                     break;
                 }
                 float there = droplets(from);
-                if (random() * pc.before.x < there) {
+                if (random() * most < there) {
                     sum.z += 0.0795774715 * in_the_sun(from);
                     break;
                 }
