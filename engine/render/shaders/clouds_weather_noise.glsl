@@ -12,7 +12,9 @@ uint mix_bits(uint x) {
 uint cell_hash(ivec3 c, int seed) {
     return mix_bits(uint(c.x) + mix_bits(uint(c.y) + mix_bits(uint(c.z) + mix_bits(uint(seed)))));
 }
-ivec3 wrapped(ivec3 c, ivec3 cells) { return ivec3(mod(vec3(c), vec3(cells))); }
+// In whole numbers: a GPU's division of a number by itself may come out a hair under 1, and then the last cell would not be the
+// first again: a straight cut through the clouds where the field repeats. `c` may be a little below 0.
+ivec3 wrapped(ivec3 c, ivec3 cells) { return (c + 4 * cells) % cells; }
 
 vec3 direction_of(uint h) {
     float z = float(h & 0xffffu) / 32767.5 - 1.0;
