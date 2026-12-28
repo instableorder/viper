@@ -93,14 +93,14 @@ const float WEATHER_TORN = 0.09;
 
 // How far the smallest heads (x) and wisps (y) move the rim of a shape, m; about twice that at most.
 vec2 weather_shape_relief(vec4 air, float crisp) {
-    return air.y * vec2(mix(0.25, 1.1, smoothstep(0.55, 0.95, crisp)) * smoothstep(0.0, 0.35, crisp), min(2.4, 48.0 / air.y) * smoothstep(0.03, 0.08, crisp) * (1.0 - smoothstep(0.10, 0.42, crisp)));
+    return air.y * vec2(mix(0.55, 1.25, smoothstep(0.5, 0.95, crisp)) * smoothstep(0.0, 0.35, crisp), min(2.4, 48.0 / air.y) * smoothstep(0.03, 0.08, crisp) * (1.0 - smoothstep(0.10, 0.42, crisp)));
 }
 
 // The droplets (g/kg) `inside` metres within a shape, on average over `foot` metres. Growing cloud is full of
 // them right behind its rim, one that dissolves is thin all through, and one sees far into its rim.
 float weather_shape_water(float inside, float crisp, float up, float foot) {
     float firm = smoothstep(0.10, 0.42, crisp);
-    float x = clamp((inside + 0.5 * foot) / (mix(mix(120.0, 28.0, firm), 8.0, smoothstep(0.5, 0.95, crisp)) + foot), 0.0, 1.0);
+    float x = clamp((inside + 0.5 * foot) / (mix(mix(120.0, 34.0, firm), 8.0, smoothstep(0.42, 0.75, crisp)) + foot), 0.0, 1.0);
     // Air that rises gives up more and more water: the heads of towers are the densest. Also what dissolves is dense in its middle.
     float risen = mix(0.5, WEATHER_SHAPE_WATER, smoothstep(0.0, 1800.0, up));
     return mix(0.25 * risen + 0.30 * smoothstep(90.0, 260.0, inside), risen, firm) * mix(x * x, x, firm);

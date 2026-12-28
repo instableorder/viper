@@ -36,7 +36,7 @@ void main() {
         // Smaller ones sit on the wider, and are lost in the creases between them.
         // Shallow creases: out of deep ones they would stand like fingers.
         float ball = max(domes(rounded, ivec3(cells), 720 + size), -0.35);
-        heads += size == 0 ? ball : (0.35 + 0.65 * smoothstep(-0.8, 0.6, heads)) * (size == 1 ? 0.55 : 0.28) * ball;
+        heads += size == 0 ? ball : (0.35 + 0.65 * smoothstep(-0.8, 0.6, heads)) * (size == 1 ? 0.35 : 0.30) * ball;
         // The widest only bend it: between folds that wide there would be pits.
         float n = smooth_noise(bent * float(cells), ivec3(cells), 750 + size);
         fibres += size == 0 ? 1.5 * n : (0.75 - 3.4 * abs(n)) * (size == 1 ? 0.8 : 0.55);

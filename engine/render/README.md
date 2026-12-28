@@ -197,11 +197,12 @@ and repeats every 41 km. Eddies too small for it are added near the eye from a s
 *Cumulus as shapes* (`Shape` in `clouds_weather_store.comp`, `CLOUD_SHAPES` in the march). Water that thins out over a
 voxel or two cannot make a hard rim, so of these clouds the field holds a shape instead of water: how far inside a cloud
 a place lies, and how crisp the cloud is there: 1 heads that still grow, dense right behind their rim; a half calm walls;
-0.09 remains that dissolve, thin and in fibres. Each is a pile of balls on balls (after Bouthors and Neyret, 2004): some
-turrets share a base, the highest still grows; a turret is a pile of bubbles, each of them carries heads, and those carry
-knobs. They are not blended into each other: sharp creases between round heads make puffs, soft joints look molten.
-Crowns are fresh and stand far out, flanks and old turrets are flat and soft. Knobs too small for the field come out of
-the small tile, twice as fine again right before the eye.
+0.09 remains that dissolve, thin and in fibres. Each is a pile of balls on balls (after Bouthors and Neyret, 2004): seven
+or eight turrets some hundred metres wide share a flat base, two or three of them stand far above the rest; a turret is a
+pile of bubbles, each of them carries lobes, and those carry knobs. They are not blended into each other: sharp creases
+between round heads make puffs, soft joints look molten. Crowns are fresh and stand far out, flanks and old turrets are
+flatter and softer. Knobs too small for the field come out of the small tile, twice as fine again right before the eye.
+The skies without cumulus are drawn by a shader without any of this.
 
 *Light in shapes* follows what light does in droplets, with every number fitted to pictures of the same clouds made by
 following light from droplet to droplet, thousands of ways to a pixel (they agree to some 5 of 255 levels). It has two
