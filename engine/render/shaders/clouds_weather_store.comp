@@ -73,6 +73,12 @@ vec2 rolls(vec2 place) {
     return vec2(0.62 + rough * (top - 0.62), mix(1.0, smoothstep(-0.05, 0.42, roll + 0.12 * head), rough));
 }
 
+// Broad swells that run through the lid over a deck, about -1 .. 1.
+float swells(vec2 place) {
+    return smooth_noise(vec3(place * vec2(7.0, 12.0), 0.2), ivec3(7, 12, 64), pc.seed + 406) +
+           0.5 * smooth_noise(vec3(place * vec2(17.0, 29.0), 0.2), ivec3(17, 29, 64), pc.seed + 407);
+}
+
 // Round heads side by side with creases between them, `wide` metres each: 0 on top, down to -1 and less in
 // the creases.
 float billows(vec3 at, float wide, int seed) {
@@ -612,6 +618,21 @@ vec3 folds(vec3 there, int cells, int seed) {
     return vec3(smooth_noise(p, ivec3(cells), pc.seed + seed), smooth_noise(p, ivec3(cells), pc.seed + seed + 1), smooth_noise(p, ivec3(cells), pc.seed + seed + 2));
 }
 
+// A closed deck as shapes: its rolls are made of low round heads side by side, with creases between them, as on cumulus but
+// pressed flat by the dry air over them. In the seams between rolls the cloud is thin and soft: bright lines from below.
+Shape rolled(vec3 at, float up) {
+    vec2 place = at.xy / VIPER_WEATHER_TILE_M;
+    vec2 roll = rolls(place);
+    vec4 heads = max(vec4(domes_m(at + 500.0, 900.0, 710), domes_m(at, 420.0, 714), domes_m(at + 700.0, 215.0, 715), domes_m(at + 300.0, 110.0, 716)), vec4(-0.3)) - 0.3;
+    float lift = dot(heads, vec4(50.0, 48.0, 32.0, 17.0)) * mix(0.35, 1.0, roll.y);
+    float top = pc.lid_m - 200.0 + pc.swell_m * swells(place) + pc.deck.z * (roll.x - 0.62) + lift;
+    float base = 0.45 * pc.deck.z * (1.0 - roll.y) - 0.25 * lift;
+    float crest = smoothstep(-0.4, 0.5, heads.y + 0.5 * heads.z);
+    // Its underside is calm.
+    float crisp = mix(0.45, mix(0.5, 1.0, crest), smoothstep(40.0, 200.0, up - base));
+    return Shape(min(0.85 * (top - up), up - base), mix(0.2, crisp, roll.y));
+}
+
 Shape on_base(vec3 at, float up) {
     vec2 eddies = eddies_at(at.xy / VIPER_WEATHER_TILE_M, up);
     // Bent a little, at two sizes: straight from the noise its heads are as even as dough.
@@ -626,6 +647,9 @@ Shape on_base(vec3 at, float up) {
     // What dissolves has no heads and no creases between them.
     vec2 rags = vec2(smooth_noise(there * 47.0, ivec3(47), pc.seed + 743),
                      smooth_noise(there * 173.0, ivec3(173), pc.seed + 741) + 0.6 * smooth_noise(there * 347.0, ivec3(347), pc.seed + 742));
+    if (pc.crowded > 0.0 && pc.deck.z > 0.0) {
+        return rolled(bent, bent.z);
+    }
     Shape cloud = pc.crowded > 0.0 ? crowd(bent, bent.z, eddies, heads, rags) : cumulus(bent, bent.z, rags);
     // Level below, but round at its edge: cut off sharp it is a plate from below, and many are a pile of them.
     float below = up + 15.0 + 14.0 * eddies.y;
@@ -713,8 +737,7 @@ void main() {
         store_shape(voxel, cloud, up);
         return;
     }
-    float swell = smooth_noise(vec3(place * vec2(7.0, 12.0), 0.2), ivec3(7, 12, 64), pc.seed + 406) +
-                  0.5 * smooth_noise(vec3(place * vec2(17.0, 29.0), 0.2), ivec3(17, 29, 64), pc.seed + 407);
+    float swell = swells(place);
     float from_up = up;
     if (up > pc.air.z) {
         // The upper storey lies as the eddies have made it.

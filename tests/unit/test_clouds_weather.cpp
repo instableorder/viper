@@ -215,7 +215,7 @@ VIPER_TEST("cloud weather: mist lies under the clouds and gets thinner in them")
         // Of something dark 2 % of the contrast is left at that distance.
         CHECK(std::abs(std::exp(-air.mist.x * w->sight) - 0.02F) < 0.0005F);
         // In a closed field of congestus it fills the valleys.
-        CHECK((1000.0F * air.mist.y > w->base) == w->crowded);
+        CHECK((1000.0F * air.mist.y > w->base) == field_with_valleys(*w));
         CHECK(1000.0F * air.mist.z > w->base);
         CHECK(air.shade.x > 0.0F || w->cover == 0.0F);
         CHECK(air.shade.y < air.shade.z);

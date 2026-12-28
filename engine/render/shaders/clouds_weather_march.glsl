@@ -209,17 +209,15 @@ vec3 weather_glow_lit(vec3 at, float foot, vec3 sunlight, vec3 to_sun, vec4 phas
     tau = mix(tau, 1.5, many);  // as in weather_lit
     tau += (WEATHER_GLOW_EXTINCTION / WEATHER_LIGHT_EXTINCTION) *
            textureLod(sun_depth, weather_light_place(veiled.air, at + 112.0 * to_sun), 0.0).r;
-    // Over a depth u light meets n droplets as often as exp(-u) u^n / n! says. Out of a heap some
-    // of what is turned aside is lost at the sides; a sheet has none.
+    // Over a depth u light meets n droplets as often as exp(-u) u^n / n! says.
     float u = tau + seen_through;
-    float kept = WEATHER_SHAPES ? min(1.5 * exp(-0.3 * u), 1.0) : 1.0;
-    return WEATHER_GLOW_BRIGHT * weather_hung(at, WEATHER_GLOW_HUNG) * sunlight * (exp(-tau) * dot(phase, vec4(1.0, kept * vec3(u, u * u / 2.0, u * u * u / 6.0))));
+    return WEATHER_GLOW_BRIGHT * weather_hung(at, WEATHER_GLOW_HUNG) * sunlight * (exp(-tau) * dot(phase, vec4(1.0, u, u * u / 2.0, u * u * u / 6.0)));
 }
 
 // Light that goes every way alike.
 vec3 weather_glow_thrown(vec3 at, vec3 sunlight, CloudLight light) {
     vec3 from = textureLod(open_volume, weather_light_place(veiled.air, at), 0.0).xyz;
-    return WEATHER_GLOW_BRIGHT * weather_hung(at, WEATHER_GLOW_HUNG) * (sunlight * (0.92 * from.z) + (light.from_sky * from.x + light.from_ground * from.y) * 0.159154943);
+    return WEATHER_GLOW_BRIGHT * weather_hung(at, WEATHER_GLOW_HUNG) * (sunlight * (1.12 * from.z) + (light.from_sky * from.x + light.from_ground * from.y) * 0.159154943);
 }
 
 // How bright the ground around under a place is, on average.
@@ -233,8 +231,11 @@ vec3 weather_ground_light(vec3 at, CloudLight light) {
 // little that a ray may as well end in the cloud, both look alike, or rims would be speckled.
 vec3 weather_glow_through(CloudRay ray, float t, float deep, vec3 sunlight, CloudLight light) {
     vec3 at = weather_ray_at(ray, t);
-    vec3 open = mix(0.159154943 * light.from_sky, weather_ground_light(at, light), 1.0 - smoothstep(-0.05, 0.05, ray.climb));
-    return mix(open, weather_glow_thrown(at, sunlight, light), WEATHER_SHAPES ? mix(1.0, 0.3, smoothstep(WEATHER_GLOW_ENDS, 0.55, deep)) : 1.0);
+    vec3 own = weather_glow_thrown(at, sunlight, light);
+    // Where clouds shade the ground, cloud is what one sees below.
+    vec3 below = weather_ground_light(at, light) + own * (1.0 - textureLod(sun_depth, weather_light_place(veiled.air, at), 0.0).g);
+    vec3 open = mix(0.159154943 * light.from_sky, below, 1.0 - smoothstep(-0.05, 0.05, ray.climb));
+    return mix(open, own, WEATHER_SHAPES ? mix(1.0, 0.3, smoothstep(WEATHER_GLOW_ENDS, 0.55, deep)) : 1.0);
 }
 // How little of that comes from the next cloud on the ray, `gap` metres on.
 float weather_glow_gap(float gap) { return gap / (gap + 150.0); }
@@ -424,7 +425,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         bool blind = WEATHER_GLOWS && seen.transmittance < CLOUD_HIDDEN;
         float stride = max(finest, max(foot, 0.5 * pace)) * mix(3.5, 1.0, smoothstep(0.1, 0.6, seen.transmittance));
         // Thin cloud hides little and changes slowly, the more so where no small eddies tear it.
-        stride *= here_shape ? mix(1.0, 0.7, smoothstep(0.5, 0.95, seen.transmittance)) : mix(1.8, 1.0, smoothstep(0.015, 0.1, here_sigma / WEATHER_VIEW_EXTINCTION));
+        stride *= here_shape ? mix(1.0, 0.7, smoothstep(0.5, 0.95, seen.transmittance)) * mix(2.2, 1.0, smoothstep(0.42, 0.75, here_fray)) : mix(1.8, 1.0, smoothstep(0.015, 0.1, here_sigma / WEATHER_VIEW_EXTINCTION));
         float calm = here_shape ? 0.0 : 1.0 - smoothstep(0.01, 0.04, here_fray);
         stride = max(stride, calm * min(0.15 / max(here_sigma, 0.005), 15.0 + 0.02 * t));
         stride = blind ? max(stride, 45.0) : stride;

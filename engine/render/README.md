@@ -180,7 +180,7 @@ kind of cloud has its own way on top of that, all in `clouds_weather_store.comp`
 | Clouds | How |
 | --- | --- |
 | banks, layers, broken cloud | the eddies alone; where the air lies still small ones are held down, so banks stay smooth; in the moist air round them hangs thin cloud, torn to wisps (`smoke`, `Weather::wisps`) |
-| closed stratus, stratocumulus | a top and a base: rolls with heads on them, thin seams between them that are bright from below, broad swells; the eddies only roughen it |
+| closed stratus, stratocumulus | rolls with thin seams between them that are bright from below, and broad swells. `overcast`: shapes, the rolls are made of low round heads side by side, as on cumulus but pressed flat (`rolled`); the others: a top and a base with heads on them, which the eddies roughen (`deck`) |
 | cumulus, congestus, streets | shapes, see below: clusters of turrets on one base, as many and as high as the eddies wider than 500 m have made the air wet there; most stay flat, few grow into towers |
 | a closed field of congestus | shapes: ranges some kilometres wide with deep valleys that end in cloud, the same turrets on them, mist in the valleys |
 | cumulonimbus | shapes: a column of heads and an anvil that runs into it, silky and without small eddies; sheets of what is left of dried-out towers round it; a lone storm stands in every other repeat of the field only |
@@ -211,9 +211,9 @@ between round heads make puffs, soft joints look molten. Crowns are fresh and st
 flatter and softer. Knobs too small for the field come out of the small tile, twice as fine again right before the eye.
 The skies without cumulus are drawn by a shader without any of this.
 
-*Light that glows* (`Weather::glows`, `CLOUD_GLOWS` in the march; cumulus always have it, and broken cloud, banks, layers and the
-closed deck) follows what light does in droplets. Its numbers are fitted to pictures of the same clouds made by following light from
-droplet to droplet, thousands of ways to a pixel: cumulus agree to some 5 of 255 levels, sheets to 3 to 14 (with `weather_lit`, which the
+*Light that glows* (`Weather::glows`, `CLOUD_GLOWS` in the march; cumulus always have it, and broken cloud, banks, layers and
+`overcast`) follows what light does in droplets. Its numbers are fitted to pictures of the same clouds made by following light from
+droplet to droplet, thousands of ways to a pixel: cumulus agree to 3 to 8 of 255 levels, sheets to 4 to 12 (with `weather_lit`, which the
 other skies have, 9 to 28). It has two parts. Sunlight that has met up to four droplets shows what is small (`weather_glow_lit`): each
 meeting spreads it as Draine's phase function says. Light that has met many goes every way alike (`clouds_weather_thrown.comp`): a volume
 holds how much of it there is of the sun, of the sky and of the ground, gathered anew from around each cell until it has got everywhere.

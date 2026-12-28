@@ -345,7 +345,8 @@ Air air_around(const Weather& weather, const LightLeft& left, float eye) noexcep
     const float low_top = weather.base + weather.depth;
     // Mist fills the air that is stirred from the ground: up to the clouds, thinner and thinner up
     // to their tops, or a little way into a closed deck.
-    const bool closed = weather.cover >= 1.0F && !weather.crowded;
+    const bool valleys = field_with_valleys(weather);
+    const bool closed = weather.cover >= 1.0F && !valleys;
     const float ends = weather.base + std::min(weather.depth, closed ? 500.0F : 2000.0F);
     float mist = weather.sight > 0.0F ? kLost / weather.sight : 0.0F;
     float low = 1.0F - left.under_low;
@@ -366,8 +367,8 @@ Air air_around(const Weather& weather, const LightLeft& left, float eye) noexcep
         mist *= under;
     }
     // In a field of congestus it fills the valleys.
-    const float full = weather.crowded ? weather.base + 0.30F * weather.depth : 0.8F * weather.base;
-    const float gone = weather.crowded ? weather.base + 0.90F * weather.depth : ends;
+    const float full = valleys ? weather.base + 0.30F * weather.depth : 0.8F * weather.base;
+    const float gone = valleys ? weather.base + 0.90F * weather.depth : ends;
     return {{mist, 1.0e-3F * full, 1.0e-3F * gone, 1.0F}, {low, weather.base, low_top, high}};
 }
 

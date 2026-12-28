@@ -50,7 +50,9 @@ struct Weather {
     float heap = 0.0F;
     float heap_tall = 1.5F;  // how high the best of them grow over their radius,
     float rows = 0.0F;       // and how far apart rows of them are along the wind (m), 0: in groups
-    bool crowded = false;    // they stand so close that they make one field without ground
+    // They stand so close that they make one field without ground; with `rolls` they are low heads,
+    // side by side along these.
+    bool crowded = false;
     float cells = 0.0F;      // how much a deck is turned over into rolls and heads, 0..1,
     float cell = 750.0F;     // and how far apart these are (m)
     float rolls = 0.0F;      // how far the rolls of a deck stand out (m), that far apart, too,
@@ -135,11 +137,11 @@ inline constexpr Weather kOvercast{.name = "overcast",
                                    .broken = 0.05F,
                                    .growth = 0.0F,
                                    .stretch = 3.0F,
+                                   .crowded = true,
                                    .cells = 0.25F,
                                    .rolls = 175.0F,
                                    .cirrus = 0.4F,
                                    .soft = 0.4F,
-                                   .glows = true,
                                    .sight = 18.0F};
 // Between two closed decks, in the warm air behind a front.
 inline constexpr Weather kDecks{.name = "decks",
@@ -390,6 +392,10 @@ struct LightLeft {
     float under_high;
 };
 // `sun_height`: its sine.
+// Whether they are a closed field of cumulus, with valleys that end in cloud, and not a deck.
+[[nodiscard]] constexpr bool field_with_valleys(const Weather& weather) noexcept {
+    return weather.crowded && weather.rolls <= 0.0F;
+}
 [[nodiscard]] LightLeft light_left(const Weather& weather, float sun_height) noexcept;
 
 // What the air is like for an eye at a height above the ellipsoid (m): for the frame uniforms of
