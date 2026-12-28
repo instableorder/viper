@@ -630,13 +630,14 @@ Shape rolled(vec3 at, float up) {
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
     vec2 roll = rolls(place);
     vec4 heads = max(vec4(domes_m(at + 500.0, 900.0, 710), domes_m(at, 420.0, 714), domes_m(at + 700.0, 215.0, 715), domes_m(at + 300.0, 110.0, 716)), vec4(-0.3)) - 0.3;
-    // Where clouds grow heads stand out farther, on a calm deck less far.
-    float lift = (1.0 + pc.growth) * min(pc.deck.z / 175.0, 1.0) * dot(heads, vec4(50.0, 48.0, 32.0, 17.0)) * mix(0.35, 1.0, roll.y);
+    // Where clouds grow heads stand out farther. On a calm deck they are low, and soft.
+    float lively = min(pc.deck.z / 175.0, 1.0);
+    float lift = (1.0 + pc.growth) * lively * dot(heads, vec4(50.0, 48.0, 32.0, 17.0)) * mix(0.35, 1.0, roll.y);
     float top = pc.lid_m - 200.0 + pc.swell_m * swells(place) + pc.deck.z * (roll.x - 0.62) + lift;
     float base = 0.45 * pc.deck.z * (1.0 - roll.y) - 0.25 * lift;
     float crest = smoothstep(-0.4, 0.5, heads.y + 0.5 * heads.z);
     // Its underside is calm.
-    float crisp = mix(0.45, mix(0.5, 1.0, crest), smoothstep(40.0, 200.0, up - base));
+    float crisp = mix(0.45, mix(0.5, mix(0.52, 1.0, smoothstep(0.5, 1.0, lively)), crest), smoothstep(40.0, 200.0, up - base));
     return Shape(min(0.85 * (top - up), up - base), mix(0.2, crisp, roll.y));
 }
 
