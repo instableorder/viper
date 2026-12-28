@@ -184,7 +184,7 @@ kind of cloud has its own way on top of that, all in `clouds_weather_store.comp`
 | cumulus, congestus, streets | shapes, see below: clusters of turrets on one base, as many and as high as the eddies wider than 500 m have made the air wet there; most stay flat, few grow into towers |
 | a closed field of congestus | shapes: ranges some kilometres wide with deep valleys that end in cloud, the same turrets on them, mist in the valleys |
 | cumulonimbus | shapes: a column of heads and an anvil that runs into it, silky and without small eddies; sheets of what is left of dried-out towers round it; a lone storm stands in every other repeat of the field only |
-| nimbostratus | as `overcast`, but calmer, 2.3 km deep and so dark from below, with a base that dissolves in the mist under it |
+| nimbostratus | as `overcast`, but calmer, 2.3 km deep and so dark from below, over mist |
 | altostratus | a second storey of the same field, whole inside whatever the eddies do; its base is nearly level, its top goes up and down in folds some kilometres long, so light comes through in soft patches where it is thin (`folded`, `Weather::bank_folds`); the clear air under it is not stored (`air` in `clouds_weather.glsl`) |
 | altocumulus | in the second storey: small heads in waves across the wind, thinner towards their rims (`small_heads`) |
 | altocumulus castellanus | in the second storey: turrets of unequal height on level bands along the wind (`castles`) |
