@@ -38,6 +38,9 @@ layout(location = 0) in vec2 in_ndc;
 layout(location = 0) out vec4 out_color;
 
 #ifdef FAR
+// Rays that end at the same ground beside each other differ by less than this.
+const float FAR_ENOUGH = 0.85;
+
 // The far view in a direction, for a pixel whose surface is `surface` metres away.
 vec4 far_here(vec3 dir, float surface) {
     const vec4 none = vec4(0.0, 0.0, 0.0, 1.0);
@@ -65,10 +68,30 @@ vec4 far_here(vec3 dir, float surface) {
         vec4 c = texelFetch(far_image, ivec3(clamp(ivec2(corner) + o, ivec2(0), ivec2(size) - 1), 0), 0);
         vec2 b = mix(1.0 - part, part, vec2(o));
         float w = b.x * b.y + 1.0e-4;
+        if (seen[k] < FAR_ENOUGH * surface) {
+            all_fit = false;  // it ended at a ridge before that: what is behind it does not know
+            w *= 1.0e-5;
+        }
         sum += w * c;
         weights += w;
         least = min(least, c);
         most = max(most, c);
+    }
+    if (weights < 1.0e-4) {
+        // None fits: beside a ridge that has moved since they were marched. A little farther away some do.
+        for (int y = -2; y <= 3; ++y) {
+            for (int x = -2; x <= 3; ++x) {
+                ivec3 p = ivec3(clamp(ivec2(corner) + ivec2(x, y), ivec2(0), ivec2(size) - 1), 0);
+                vec2 there = texelFetch(far_distance, p, 0).rg;
+                if (there.r < FAR_ENOUGH * surface || abs(there.g) > surface) {
+                    continue;
+                }
+                vec2 off = vec2(x, y) - part;
+                float w = 1.0 / (0.1 + dot(off, off));
+                sum += w * texelFetch(far_image, p, 0);
+                weights += w;
+            }
+        }
     }
     if (weights <= 0.0) {
         return none;

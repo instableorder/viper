@@ -222,6 +222,11 @@ float far_surface(vec3 dir) {
         if (any(greaterThan(abs(ndc), vec2(1.01)))) {
             continue;
         }
+        // What lies in this very direction: the march pixels around it may all have stopped at a ridge beside it.
+        ivec2 full = textureSize(scene_depth, 0).xy;
+        ivec3 pixel = ivec3(clamp(ivec2((ndc * 0.5 + 0.5) * vec2(full)), ivec2(0), full - 1), eye);
+        float depth = texelFetch(scene_depth, pixel, 0).r;
+        float here = depth < 1.0 ? surface_distance(depth, ray_scale(v, ndc)) : 0.0;
         if (pc.layer.w > 0.0) {
             ndc.x = ndc_to_march(ndc.x, -f.x, f.y);
             ndc.y = ndc_to_march(ndc.y, -f.z, f.w);
@@ -231,6 +236,7 @@ float far_surface(vec3 dir) {
             ivec3 p = ivec3(clamp(corner + ivec2(k & 1, k >> 1), ivec2(0), size - 1), eye);
             float surface = texelFetch(before_distance, p, 0).r;
             if (surface > VIPER_CLOUDS_FAR_M && texelFetch(before_image, p, 0).a > 0.01) {
+                surface = here > VIPER_CLOUDS_FAR_M ? here : surface;
                 nearest = nearest < 0.0 ? surface : min(nearest, surface);
             }
         }
