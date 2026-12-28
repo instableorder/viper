@@ -76,7 +76,9 @@ struct Weather {
     // Lit by light that is followed from droplet to droplet, as cumulus always are: brighter inside
     // than at their rims, and grey in the shade.
     bool glows = false;
-    float sight = 0.0F;  // how far one sees in the mist under the clouds (km), 0: there is none
+    // How far one sees under the clouds, through air and mist (km), 0: there is no mist, some 220.
+    // In the desert that is not much less in fair weather.
+    float sight = 0.0F;
     // No cloud is drawn farther away than this (km), and they fade out up to there: very thin ones
     // that stand alone are only met by chance so far away, and would break up into pieces.
     float reach = kFarthestReach;
@@ -92,7 +94,7 @@ inline constexpr Weather kScattered{.name = "scattered",
                                     .growth = 1.0F,
                                     .heap = 3600.0F,
                                     .heap_tall = 0.75F,
-                                    .sight = 150.0F};
+                                    .sight = 200.0F};
 // A deck of wide masses of every size with deep gaps between them.
 inline constexpr Weather kBroken{.name = "broken",
                                  .cover = 0.8F,
@@ -103,7 +105,7 @@ inline constexpr Weather kBroken{.name = "broken",
                                  .banks = 0.15F,
                                  .wisps = 1.0F,
                                  .glows = true,
-                                 .sight = 60.0F};
+                                 .sight = 120.0F};
 // Closed fields of low heads that end at open sky, and long flat banks above them.
 inline constexpr Weather kBanks{.name = "banks",
                                 .cover = 0.5F,
@@ -115,7 +117,7 @@ inline constexpr Weather kBanks{.name = "banks",
                                 .levels = 2,
                                 .wisps = 1.0F,
                                 .glows = true,
-                                .sight = 70.0F};
+                                .sight = 130.0F};
 // Flat ragged sheets at several heights, one above the other.
 inline constexpr Weather kLayers{.name = "layers",
                                  .cover = 0.4F,
@@ -126,7 +128,7 @@ inline constexpr Weather kLayers{.name = "layers",
                                  .levels = 3,
                                  .wisps = 1.0F,
                                  .glows = true,
-                                 .sight = 80.0F};
+                                 .sight = 140.0F};
 
 // Whole skies, each a weather that comes with these layers one above the other.
 // Winter high pressure: a closed deck of rolls, cirrus far above it.
@@ -173,7 +175,7 @@ inline constexpr Weather kFrontFar{.name = "front-far",
                                    .heap_tall = 0.35F,
                                    .cirrus = 0.45F,
                                    .cirrostratus = 0.7F,
-                                   .sight = 120.0F};
+                                   .sight = 150.0F};
 // Its middle: the sun as through ground glass, dark flat patches low down.
 inline constexpr Weather kFrontNear{.name = "front-near",
                                     .base = 2000.0F,
@@ -214,7 +216,7 @@ inline constexpr Weather kStormLine{.name = "storm-line",
                                     .size = 3000.0F,
                                     .depth = 2400.0F,
                                     .growth = 1.0F,
-                                    .heap = 4800.0F,
+                                    .heap = 3600.0F,
                                     .heap_tall = 1.3F,
                                     .storms = 4,
                                     .cirrus = 0.3F,
@@ -227,7 +229,7 @@ inline constexpr Weather kStorm{.name = "storm",
                                 .size = 7000.0F,
                                 .depth = 2000.0F,
                                 .growth = 1.0F,
-                                .heap = 4800.0F,
+                                .heap = 3600.0F,
                                 .heap_tall = 1.2F,
                                 .storms = 1,
                                 .cirrus = 0.15F,
@@ -240,8 +242,8 @@ inline constexpr Weather kCongestus{.name = "congestus",
                                     .size = 8000.0F,
                                     .depth = 2000.0F,
                                     .growth = 1.0F,
-                                    .heap = 5000.0F,
-                                    .heap_tall = 1.8F,
+                                    .heap = 3600.0F,
+                                    .heap_tall = 2.5F,
                                     .sight = 200.0F};
 // Moist air over warm sea or before thunder: congestus shoulder to shoulder, turrets on masses,
 // here and there a tower far over all, and the ice of others high above.
@@ -267,7 +269,7 @@ inline constexpr Weather kStreets{.name = "streets",
                                   .heap_tall = 0.7F,
                                   .rows = 6000.0F,
                                   .cirrus = 0.1F,
-                                  .sight = 150.0F};
+                                  .sight = 200.0F};
 // The morning before thunder: turrets in rows on one level base.
 inline constexpr Weather kTurrets{.name = "turrets",
                                   .base = 1400.0F,
@@ -280,7 +282,7 @@ inline constexpr Weather kTurrets{.name = "turrets",
                                   .upper = Upper::Turrets,
                                   .cirrus = 0.3F,
                                   .soft = 0.2F,
-                                  .sight = 60.0F};
+                                  .sight = 140.0F};
 // A mackerel sky: small heads in rows, ripples and threads far above.
 inline constexpr Weather kMackerel{.name = "mackerel",
                                    .base = 1400.0F,
@@ -294,7 +296,7 @@ inline constexpr Weather kMackerel{.name = "mackerel",
                                    .bank_cell = 430.0F,
                                    .cirrus = 0.2F,
                                    .soft = 0.35F,
-                                   .sight = 70.0F};
+                                   .sight = 150.0F};
 // Wind over mountains: smooth lenses one above the other, in the same place all day.
 inline constexpr Weather kWaves{.name = "waves",
                                 .base = 2300.0F,

@@ -348,7 +348,9 @@ Air air_around(const Weather& weather, const LightLeft& left, float eye) noexcep
     const bool valleys = field_with_valleys(weather);
     const bool closed = weather.cover >= 1.0F && !valleys;
     const float ends = weather.base + std::min(weather.depth, closed ? 500.0F : 2000.0F);
-    float mist = weather.sight > 0.0F ? kLost / weather.sight : 0.0F;
+    // Clear air takes light from what is far away, too, on average so much of it over a km.
+    constexpr float kClearAir = 0.018F;
+    float mist = weather.sight > 0.0F ? std::max(kLost / weather.sight - kClearAir, 0.0F) : 0.0F;
     float low = 1.0F - left.under_low;
     float high = 1.0F - left.under_high;
     // From above closed cloud nothing is seen of what lies under it. The haze volume is too coarse

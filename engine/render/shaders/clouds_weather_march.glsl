@@ -215,10 +215,11 @@ vec3 weather_glow_lit(vec3 at, float foot, vec3 sunlight, vec3 to_sun, vec4 phas
 }
 
 // Light that goes every way alike.
-vec3 weather_glow_thrown(vec3 at, vec3 sunlight, CloudLight light) {
-    vec3 from = textureLod(open_volume, weather_light_place(veiled.air, at), 0.0).xyz;
+vec3 weather_glow_from(vec3 at) { return textureLod(open_volume, weather_light_place(veiled.air, at), 0.0).xyz; }
+vec3 weather_glow_sum(vec3 at, vec3 from, vec3 sunlight, CloudLight light) {
     return WEATHER_GLOW_BRIGHT * weather_hung(at, WEATHER_GLOW_HUNG) * (sunlight * (1.12 * from.z) + (light.from_sky * from.x + light.from_ground * from.y) * 0.159154943);
 }
+vec3 weather_glow_thrown(vec3 at, vec3 sunlight, CloudLight light) { return weather_glow_sum(at, weather_glow_from(at), sunlight, light); }
 
 // How bright the ground around under a place is, on average.
 vec3 weather_ground_light(vec3 at, CloudLight light) {
@@ -231,10 +232,12 @@ vec3 weather_ground_light(vec3 at, CloudLight light) {
 // little that a ray may as well end in the cloud, both look alike, or rims would be speckled.
 vec3 weather_glow_through(CloudRay ray, float t, float deep, vec3 sunlight, CloudLight light) {
     vec3 at = weather_ray_at(ray, t);
-    vec3 own = weather_glow_thrown(at, sunlight, light);
-    // Where clouds shade the ground, cloud is what one sees below.
+    vec3 from = weather_glow_from(at);
+    vec3 own = weather_glow_sum(at, from, sunlight, light);
+    // Where hardly any light comes from the sky, cloud is what one sees above, and where clouds shade the ground, below.
+    vec3 above = mix(own, 0.159154943 * light.from_sky, smoothstep(0.1, 0.35, from.x));
     vec3 below = weather_ground_light(at, light) + own * (1.0 - textureLod(sun_depth, weather_light_place(veiled.air, at), 0.0).g);
-    vec3 open = mix(0.159154943 * light.from_sky, below, 1.0 - smoothstep(-0.05, 0.05, ray.climb));
+    vec3 open = mix(above, below, 1.0 - smoothstep(-0.05, 0.05, ray.climb));
     return mix(open, own, WEATHER_SHAPES ? mix(1.0, 0.3, smoothstep(WEATHER_GLOW_ENDS, 0.55, deep)) : 1.0);
 }
 // How little of that comes from the next cloud on the ray, `gap` metres on.

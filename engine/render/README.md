@@ -229,7 +229,7 @@ coarse volume of its own (`clouds_weather_soft.comp`). A ray lays it down after 
 (`weather_add_soft`): with it in the march every step of that took longer. The pieces it is laid down in end at the
 same distances for the rays beside it, and a second map of clear air says where there is none.
 
-*Mist* (`Weather::sight`, how far one sees) is part of the air (`atmosphere.glsl`, `FrameUniforms::mist`), not of the
+*Mist* (`Weather::sight`: how far one sees through it and the air together; clear air alone ends at some 220 km) is part of the air (`atmosphere.glsl`, `FrameUniforms::mist`), not of the
 clouds: it is as thick everywhere up to the clouds' base and ends at their tops, in all tables, so sky, ground, sun
 and clouds agree. Under closed cloud the light on the air is what gets through, and comes from all sides
 (`FrameUniforms::air_shade`). The automatic exposure goes by how bright white is under what the clouds leave of
