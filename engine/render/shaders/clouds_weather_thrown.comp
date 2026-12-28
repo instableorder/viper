@@ -1,13 +1,13 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// Light that has been thrown from droplet to droplet so often that it goes every way alike, in clouds that are stored
-// as shapes: what comes to a place of the sky (x) and of the ground (y), over what each sends out, and of the sun (z, 1/sr).
+// Light that has been thrown from droplet to droplet so often that it goes every way alike: what comes to a place of the sky (x) and of the ground (y), over what each sends out, and of the sun (z, 1/sr).
 // It is even over some 50 m, so coarse cells do. Droplets throw most light on almost the way it came: for light that goes
 // every way they count as fewer (similarity), WEATHER_THROWN_EXTINCTION.
 //
 // Each cell gathers what comes to it: along some ways back to the next droplet, or two, and from there on what this volume
 // holds already. Done over and over, light gets as deep into a cloud as it does. pc.axis: THROWN_GUESS, what to begin
-// with; THROWN_EVEN; or a number from 0 on, for ways at random. pc.before.y: the first row to work on.
+// with; THROWN_EVEN; or a number from 0 on, for ways at random. pc.before: x the most droplets there are (g/kg), y the first row to work on, z how high
+// the clouds are over the ground (m).
 #include "clouds_weather.glsl"
 #include "clouds_weather_noise.glsl"
 
@@ -26,7 +26,6 @@ const int THROWN_EVEN = -2;
 
 const int WAYS = 32;
 const int THROWS = 10;
-const float MOST_DROPLETS = WEATHER_SHAPE_WATER;
 
 uint state;
 float random() {
@@ -36,7 +35,7 @@ float random() {
 }
 
 float droplets(vec3 at) {
-    return weather_stored_water(pc.air, 1.0, at, textureLod(field, weather_place(pc.air, at), 1.0).xy, 30.0);
+    return weather_stored_water(pc.air, pc.crowded, at, textureLod(field, weather_place(pc.air, at), 1.0).xy, 30.0);
 }
 // To the next cloud, m.
 float clear_air(vec3 at) {
@@ -46,6 +45,13 @@ float clear_air(vec3 at) {
     return texelFetch(clear, c, 0).r * VIPER_WEATHER_CLEAR_M;
 }
 
+// How much of the ground is in the sun where a way that leaves the clouds downwards gets to it: from under a wide cloud one sees
+// land in the sun kilometres away.
+float ground_in_sun(vec3 from, vec3 dir) {
+    from.xy += dir.xy * min(pc.before.z / max(-dir.z, 0.05), 15000.0);
+    // Also in the shade of cloud it gets some light, from the sky beside it.
+    return mix(0.12, 1.0, textureLod(sun_depth, weather_light_place(pc.air, from), 0.0).g);
+}
 // Sunlight that comes straight to a place, over all of it.
 float in_the_sun(vec3 at) {
     return exp(-WEATHER_THROWN_EXTINCTION / WEATHER_LIGHT_EXTINCTION * textureLod(sun_depth, weather_light_place(pc.air, at), 0.0).r);
@@ -72,7 +78,7 @@ vec3 gathered(vec3 at, float top) {
                 break;
             }
             if (there.z < -80.0) {
-                sum.y += left * textureLod(sun_depth, weather_light_place(pc.air, there), 0.0).g;
+                sum.y += left * ground_in_sun(there, dir);
                 left = 0.0;
                 break;
             }
@@ -137,7 +143,7 @@ void main() {
         for (int n = 0; n < THROWS && inside; ++n) {
             vec3 dir = vec3(sqrt(max(1.0 - z * z, 0.0)) * vec2(cos(turn), sin(turn)), z);
             for (int k = 0; k < 60; ++k) {
-                from -= log(max(far, 1.0e-6)) / (WEATHER_THROWN_EXTINCTION * MOST_DROPLETS) * dir;
+                from -= log(max(far, 1.0e-6)) / (WEATHER_THROWN_EXTINCTION * pc.before.x) * dir;
                 far = random();
                 if (from.z > top) {
                     sum.x += 1.0;
@@ -145,12 +151,12 @@ void main() {
                     break;
                 }
                 if (from.z < -80.0) {
-                    sum.y += textureLod(sun_depth, weather_light_place(pc.air, from), 0.0).g;
+                    sum.y += ground_in_sun(from, dir);
                     inside = false;
                     break;
                 }
                 float there = droplets(from);
-                if (random() * MOST_DROPLETS < there) {
+                if (random() * pc.before.x < there) {
                     sum.z += 0.0795774715 * in_the_sun(from);
                     break;
                 }

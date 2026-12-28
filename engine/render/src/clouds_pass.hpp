@@ -192,6 +192,9 @@ private:
     float3 field_sun_;  // clouds::field_sun
     sim::Vec3 lit_by_;
     bool lit_ = false;
+    // Frames until the far view may keep what it has: while light is made anew that would be from
+    // before, for each pixel from another time, which shows as a grid.
+    int unsettled_ = 0;
     std::uint32_t next_layer_ = 0;
     VkSampler field_sampler_ = VK_NULL_HANDLE;  // repeats across the ground, not in height
     VkSampler detail_sampler_ = VK_NULL_HANDLE;

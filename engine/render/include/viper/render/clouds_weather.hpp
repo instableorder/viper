@@ -71,6 +71,9 @@ struct Weather {
     float soft =
         0.0F;  // thin soft cloud in moist air: the share of light it takes over a km, at most
     float wisps = 0.0F;  // how much of the moist air round sheets is thin torn cloud, 0..1
+    // Lit by light that is followed from droplet to droplet, as cumulus always are: brighter inside
+    // than at their rims, and grey in the shade.
+    bool glows = false;
     float sight = 0.0F;  // how far one sees in the mist under the clouds (km), 0: there is none
     // No cloud is drawn farther away than this (km), and they fade out up to there: very thin ones
     // that stand alone are only met by chance so far away, and would break up into pieces.
@@ -97,6 +100,7 @@ inline constexpr Weather kBroken{.name = "broken",
                                  .stretch = 2.0F,
                                  .banks = 0.15F,
                                  .wisps = 1.0F,
+                                 .glows = true,
                                  .sight = 60.0F};
 // Closed fields of low heads that end at open sky, and long flat banks above them.
 inline constexpr Weather kBanks{.name = "banks",
@@ -108,6 +112,7 @@ inline constexpr Weather kBanks{.name = "banks",
                                 .banks = 0.45F,
                                 .levels = 2,
                                 .wisps = 1.0F,
+                                .glows = true,
                                 .sight = 70.0F};
 // Flat ragged sheets at several heights, one above the other.
 inline constexpr Weather kLayers{.name = "layers",
@@ -118,6 +123,7 @@ inline constexpr Weather kLayers{.name = "layers",
                                  .banks = 0.35F,
                                  .levels = 3,
                                  .wisps = 1.0F,
+                                 .glows = true,
                                  .sight = 80.0F};
 
 // Whole skies, each a weather that comes with these layers one above the other.
@@ -133,6 +139,7 @@ inline constexpr Weather kOvercast{.name = "overcast",
                                    .rolls = 175.0F,
                                    .cirrus = 0.4F,
                                    .soft = 0.4F,
+                                   .glows = true,
                                    .sight = 18.0F};
 // Between two closed decks, in the warm air behind a front.
 inline constexpr Weather kDecks{.name = "decks",

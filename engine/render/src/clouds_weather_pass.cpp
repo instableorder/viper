@@ -216,6 +216,11 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
     const clouds::AirBox box = clouds::air_box(weather);
     air_ = {box.high, box.voxel_m(), box.split, box.gap};
     shapes_ = weather.heap > 0.0F || weather.crowded;
+    glows_ = shapes_ || weather.glows;
+    constexpr float kValleys = 600.0F;  // where most of the ground lies that they stand over
+    over_ground_ = std::max(weather.base - kValleys, 300.0F);
+    most_water_ =
+        shapes_ && weather.banks <= 0.0F ? VIPER_WEATHER_SHAPE_WATER : VIPER_WEATHER_WATER_MOST;
     field = kit.image(volume(VK_FORMAT_R8G8_UNORM, box.across, box.layers, kFieldMips),
                       "weather field");
     Image occupied = kit.image(volume(VK_FORMAT_R32_SFLOAT, VIPER_WEATHER_CLEAR_SIZE, kClearLayers),
@@ -366,7 +371,7 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                 }
                 push.surface = {2.9F * std::sqrt(by[0]) / e.strength[0],
                                 2.9F * std::sqrt(by[1]) / e.strength[0],
-                                2.9F * std::sqrt(by[2]) / e.strength[0], 0.0F};
+                                2.9F * std::sqrt(by[2]) / e.strength[0], weather.glows ? 4.0F : 1.0F};
                 push.upper_kind = static_cast<int>(weather.upper);
                 push.to_sun = {0.0F, static_cast<float>(weather.storms), weather.storm_top,
                                2.9F * std::sqrt(together) / e.strength[0]};
@@ -448,7 +453,7 @@ bool CloudsWeather::look_around(WeatherKit& kit, const Image& occupied) {
     soft = kit.image(
         volume(VK_FORMAT_R8_UNORM, VIPER_WEATHER_SOFT_SIZE, VIPER_WEATHER_SOFT_LAYERS, kSoftMips),
         "weather soft cloud");
-    open = kit.image(volume(shapes_ ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8_UNORM,
+    open = kit.image(volume(glows_ ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8_UNORM,
                             VIPER_WEATHER_LIGHT_SIZE, VIPER_WEATHER_LIGHT_LAYERS),
                      "weather openness");
     sun = kit.image(
@@ -490,7 +495,7 @@ bool CloudsWeather::look_around(WeatherKit& kit, const Image& occupied) {
                     clear_sets[static_cast<std::size_t>(push.axis % 2)], push,
                     {VIPER_WEATHER_CLEAR_SIZE / 8, VIPER_WEATHER_CLEAR_SIZE / 8, kClearLayers / 4});
             }
-            if (!shapes_) {
+            if (!glows_) {
                 kit.run(cmd, "clouds_weather_open.comp", open_set, push,
                         {VIPER_WEATHER_LIGHT_SIZE / 8, VIPER_WEATHER_LIGHT_SIZE / 8,
                          VIPER_WEATHER_LIGHT_LAYERS / 8});
@@ -634,6 +639,7 @@ void CloudsWeather::add_light_pass(PrepareContext& ctx, float3 to_sun, Image& gr
     }
     gpu::WeatherPush push{};
     push.to_sun = {to_sun.x, to_sun.y, to_sun.z, 0.0F};
+    push.before.z = over_ground_;
     push.crowded = shapes_ ? 1.0F : 0.0F;
     push.air = {air_[0], air_[1], air_[2], air_[3]};
     ctx.graph.add_pass(
@@ -655,7 +661,7 @@ void CloudsWeather::add_light_pass(PrepareContext& ctx, float3 to_sun, Image& gr
             light_->run(c.cmd, "clouds_weather_sun.comp", light_set_, push,
                         {kAcross, kAcross, static_cast<std::uint32_t>(parts * kPart)});
         });
-    if (shapes_ && parts == kLightParts) {
+    if (glows_ && parts == kLightParts) {
         throw_left_ = kThrownTurns * kThrownSlabs;
         add_thrown_pass(ctx, to_sun, 0);
     }
@@ -698,7 +704,9 @@ void CloudsWeather::add_thrown_pass(PrepareContext& ctx, float3 to_sun, int slic
     }
     gpu::WeatherPush push{};
     push.to_sun = {to_sun.x, to_sun.y, to_sun.z, 0.0F};
-    push.crowded = 1.0F;
+    push.crowded = shapes_ ? 1.0F : 0.0F;
+    push.before.x = most_water_;
+    push.before.z = over_ground_;
     push.air = {air_[0], air_[1], air_[2], air_[3]};
     ctx.graph.add_pass("clouds light",
                        {{&field, Use::SampledCompute},

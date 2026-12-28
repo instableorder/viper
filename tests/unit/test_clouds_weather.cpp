@@ -23,8 +23,8 @@ VIPER_TEST("cloud weather: a name, and numbers to change") {
     CHECK(first.has_value() && first->growth == 0.0F && first->name == kScattered.name);
     for (const char* wrong :
          {"tornado", "broken,banks", "cover=0.5,broken", "cover=1.1", "cover=", "size=10",
-          "seed=1.5", "seed=-1", "levels=5", "colour=1", "wisps=2", "upper=4", "reach=900",
-          "sight=0.5", "soft=-1", "rolls=700", "roll-long=0"}) {
+          "seed=1.5", "seed=-1", "levels=5", "colour=1", "wisps=2", "glows=2", "upper=4",
+          "reach=900", "sight=0.5", "soft=-1", "rolls=700", "roll-long=0"}) {
         CHECK(!parse_weather(wrong).has_value());
     }
 }

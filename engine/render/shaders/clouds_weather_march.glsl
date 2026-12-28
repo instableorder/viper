@@ -27,6 +27,12 @@ const bool WEATHER_SHAPES = true;
 #else
 const bool WEATHER_SHAPES = false;
 #endif
+// Whether they are lit by light that is followed from droplet to droplet (weather_glow_lit); else by weather_lit.
+#if defined(CLOUD_SHAPES) || defined(CLOUD_GLOWS)
+const bool WEATHER_GLOWS = true;
+#else
+const bool WEATHER_GLOWS = false;
+#endif
 
 // March pixels to a sample: what is smaller is drawn as a soft rim, or it would shimmer when the head
 // turns.
@@ -106,7 +112,7 @@ float weather_hung(vec3 at, float least) {
     return at.z < veiled.air.z ? mix(1.0, least, sheet) : 1.0;
 }
 const float WEATHER_HUNG = 0.36;
-const float WEATHER_SHAPE_HUNG = 0.5;  // the light of shapes knows of the sheet's shade already, but not of all of it
+const float WEATHER_GLOW_HUNG = 0.5;  // the light of shapes knows of the sheet's shade already, but not of all of it
 
 // `ahead`: of light that droplets hardly turn aside, what goes to the eye. It makes the sun a bright patch
 // in a thin sheet.
@@ -158,23 +164,25 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
            (mix(light.from_sky, vec3(dot(light.from_sky, vec3(0.3, 0.5, 0.2))), grey) * (2.2 * from_around * hung) + light.from_ground * (0.5 * open.y * ground_lit)) * WEATHER_ALL_ROUND;
 }
 
-// The same for shapes, in two parts: light that has met a few droplets still knows where it came from and shows what is
+// The same in two parts: light that has met a few droplets still knows where it came from and shows what is
 // small, light that has met many goes every way alike (clouds_weather_thrown.comp). All numbers were fitted to pictures of
 // the same clouds for which light had been followed from droplet to droplet.
 //
 // Half of the light that meets a droplet goes on within a few degrees and counts as not scattered at all: so a view gets
 // twice as deep as the droplets alone would let it.
-const float WEATHER_SHAPE_EXTINCTION = 0.5 * WEATHER_EXTINCTION;
+const float WEATHER_GLOW_EXTINCTION = 0.5 * WEATHER_EXTINCTION;
 // A camera is set for clouds to come out white: so much brighter than they are.
-const float WEATHER_SHAPE_BRIGHT = 1.2;
+const float WEATHER_GLOW_BRIGHT = 1.2;
 // Where so little of the light that goes every way gets out to the eye the march ends.
-const float WEATHER_SHAPE_ENDS = 0.2;
+const float WEATHER_GLOW_ENDS = 0.2;
+
+const float WEATHER_VIEW_EXTINCTION = WEATHER_GLOWS ? WEATHER_GLOW_EXTINCTION : WEATHER_EXTINCTION;
 
 // How sunlight goes on from a droplet of 20 um, 1/sr, without what goes straight on (Draine's phase function, after
 // Jendersie and d'Eon, "An Approximate Mie Scattering Function for Fog and Cloud Rendering", 2023), and after two, three
 // and four of them: a sum of Legendre polynomials, of each of which one droplet leaves so much.
 const float WEATHER_LEAVES[8] = float[8](1.0, 0.763, 0.617, 0.397, 0.245, 0.149, 0.090, 0.054);
-vec4 weather_shape_phase(float c) {
+vec4 weather_glow_phase(float c) {
     vec3 more = vec3(0.0);
     float last = 0.0;
     float here = 1.0;
@@ -189,41 +197,47 @@ vec4 weather_shape_phase(float c) {
 }
 
 // Sunlight that has met up to four droplets. `seen_through`: how deep it is from the eye to here.
-vec3 weather_shape_lit(vec3 at, float foot, vec3 sunlight, vec3 to_sun, vec4 phase, float seen_through) {
+vec3 weather_glow_lit(vec3 at, float foot, vec3 sunlight, vec3 to_sun, vec4 phase, float seen_through, float many) {
     vec3 next = at + 8.0 * to_sun;
     vec3 near_by = at + 32.0 * to_sun;
     vec3 far_by = at + 80.0 * to_sun;
     WeatherPoint fine = weather_body(next, foot);
-    float tau = WEATHER_SHAPE_EXTINCTION *
+    float tau = WEATHER_GLOW_EXTINCTION *
                 (16.0 * weather_droplets(next, fine, foot) +
                  32.0 * weather_coarse(near_by, weather_body(near_by, foot), max(foot, 5.0)) +
                  64.0 * weather_coarse(far_by, weather_body(far_by, max(foot, 40.0)), max(foot, 40.0)));
-    tau += (WEATHER_SHAPE_EXTINCTION / WEATHER_LIGHT_EXTINCTION) *
+    tau = mix(tau, 1.5, many);  // as in weather_lit
+    tau += (WEATHER_GLOW_EXTINCTION / WEATHER_LIGHT_EXTINCTION) *
            textureLod(sun_depth, weather_light_place(veiled.air, at + 112.0 * to_sun), 0.0).r;
-    // Over a depth u light meets n droplets as often as exp(-u) u^n / n! says. What is turned aside has a longer way, and
-    // some of it is lost at the sides.
+    // Over a depth u light meets n droplets as often as exp(-u) u^n / n! says. Out of a heap some
+    // of what is turned aside is lost at the sides; a sheet has none.
     float u = tau + seen_through;
-    float kept = min(1.5 * exp(-0.3 * u), 1.0);
-    return WEATHER_SHAPE_BRIGHT * weather_hung(at, WEATHER_SHAPE_HUNG) * sunlight * (exp(-tau) * dot(phase, vec4(1.0, kept * vec3(u, u * u / 2.0, u * u * u / 6.0))));
+    float kept = WEATHER_SHAPES ? min(1.5 * exp(-0.3 * u), 1.0) : 1.0;
+    return WEATHER_GLOW_BRIGHT * weather_hung(at, WEATHER_GLOW_HUNG) * sunlight * (exp(-tau) * dot(phase, vec4(1.0, kept * vec3(u, u * u / 2.0, u * u * u / 6.0))));
 }
 
 // Light that goes every way alike.
-vec3 weather_shape_thrown(vec3 at, vec3 sunlight, CloudLight light) {
+vec3 weather_glow_thrown(vec3 at, vec3 sunlight, CloudLight light) {
     vec3 from = textureLod(open_volume, weather_light_place(veiled.air, at), 0.0).xyz;
-    return WEATHER_SHAPE_BRIGHT * weather_hung(at, WEATHER_SHAPE_HUNG) * (sunlight * (0.92 * from.z) + (light.from_sky * from.x + light.from_ground * from.y) * 0.159154943);
+    return WEATHER_GLOW_BRIGHT * weather_hung(at, WEATHER_GLOW_HUNG) * (sunlight * (0.92 * from.z) + (light.from_sky * from.x + light.from_ground * from.y) * 0.159154943);
+}
+
+// How bright the ground around under a place is, on average.
+vec3 weather_ground_light(vec3 at, CloudLight light) {
+    return light.from_ground * (0.159154943 * textureLod(sun_depth, weather_light_place(veiled.air, at), 0.0).g);
 }
 
 // Light that has got through a cloud whose rim the ray leaves at `t`, turned aside on its way: it comes from all of what lies
-// ahead there, a third of it the rest of that cloud, the rest the sky or the ground. `deep`: as in weather_march. Where that is so
+// ahead there. Behind the head of a cumulus that is a third the rest of the cloud, the rest the sky or the ground; behind a sheet
+// all of it, or its thin places would show as blue lines. `deep`: as in weather_march. Where that is so
 // little that a ray may as well end in the cloud, both look alike, or rims would be speckled.
-vec3 weather_shape_through(CloudRay ray, float t, float deep, vec3 sunlight, CloudLight light) {
+vec3 weather_glow_through(CloudRay ray, float t, float deep, vec3 sunlight, CloudLight light) {
     vec3 at = weather_ray_at(ray, t);
-    float ground = textureLod(sun_depth, weather_light_place(veiled.air, at), 0.0).g;
-    vec3 open = 0.159154943 * mix(light.from_sky, light.from_ground * ground, 1.0 - smoothstep(-0.05, 0.05, ray.climb));
-    return mix(open, weather_shape_thrown(at, sunlight, light), mix(1.0, 0.3, smoothstep(WEATHER_SHAPE_ENDS, 0.55, deep)));
+    vec3 open = mix(0.159154943 * light.from_sky, weather_ground_light(at, light), 1.0 - smoothstep(-0.05, 0.05, ray.climb));
+    return mix(open, weather_glow_thrown(at, sunlight, light), WEATHER_SHAPES ? mix(1.0, 0.3, smoothstep(WEATHER_GLOW_ENDS, 0.55, deep)) : 1.0);
 }
 // How little of that comes from the next cloud on the ray, `gap` metres on.
-float weather_shape_open(float gap) { return gap / (gap + 150.0); }
+float weather_glow_gap(float gap) { return gap / (gap + 150.0); }
 
 // How far it is from here to the next cloud, or to the next moist air (VIPER_WEATHER_CLEAR_KINDS), whatever
 // the direction.
@@ -332,12 +346,12 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
     float opacity = 0.0;
     float squares = 0.0;  // of the distance, by weight
     bool here_shape = false;
-    // How much of the light that goes every way in shapes gets out to the eye from here: it comes from far deeper than one
+    // How much of the light that goes every way gets out to the eye from here: it comes from far deeper than one
     // sees.
     float deep = 1.0;
     vec3 here_thrown = vec3(0.0);
     float left_at = start;  // where the ray has left the last cloud
-    vec4 shape_phase = weather_shape_phase(dot(ray_dir, frame.sun_dir.xyz));
+    vec4 glow_phase = weather_glow_phase(dot(ray_dir, frame.sun_dir.xyz));
     for (int left = samples; left > 0 && t < end; --left) {
         float foot = WEATHER_CALM * ray.spread * t;
         float pace = cloud_pace(t, end, float(left), float(samples));
@@ -390,9 +404,9 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             }
             t = mix(low, high, clamp(-low_over / (high_over - low_over), 0.0, 1.0));
             in_cloud = true;
-            float aside = WEATHER_SHAPES ? (deep - seen.transmittance) * weather_shape_open(t - left_at) : 0.0;
+            float aside = WEATHER_GLOWS ? (deep - seen.transmittance) * weather_glow_gap(t - left_at) : 0.0;
             if (aside > 0.004) {
-                seen.light += aside * weather_shape_through(ray, left_at, deep, sunlight, light);
+                seen.light += aside * weather_glow_through(ray, left_at, deep, sunlight, light);
                 deep -= aside;
             }
             here_sigma = 0.0;
@@ -400,17 +414,17 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             here_shape = p.shape;
             unlit = true;
             sunlight = cloud_sunlight(t);
-            if (p.shape) {
+            if (WEATHER_GLOWS) {
                 vec3 there = weather_ray_at(ray, t);
                 sunlight *= veils_leave(vec3(there.xy, there.z + CLOUDS_BASE_M), light.to_sun, 2.0);
             }
             continue;
         }
-        // Of a shape nothing shows here any more but how bright it is deeper in.
-        bool blind = here_shape && seen.transmittance < CLOUD_HIDDEN;
+        // Nothing shows here any more but how bright it is deeper in.
+        bool blind = WEATHER_GLOWS && seen.transmittance < CLOUD_HIDDEN;
         float stride = max(finest, max(foot, 0.5 * pace)) * mix(3.5, 1.0, smoothstep(0.1, 0.6, seen.transmittance));
         // Thin cloud hides little and changes slowly, the more so where no small eddies tear it.
-        stride *= here_shape ? mix(1.0, 0.7, smoothstep(0.5, 0.95, seen.transmittance)) : mix(1.8, 1.0, smoothstep(0.003, 0.02, here_sigma));
+        stride *= here_shape ? mix(1.0, 0.7, smoothstep(0.5, 0.95, seen.transmittance)) : mix(1.8, 1.0, smoothstep(0.015, 0.1, here_sigma / WEATHER_VIEW_EXTINCTION));
         float calm = here_shape ? 0.0 : 1.0 - smoothstep(0.01, 0.04, here_fray);
         stride = max(stride, calm * min(0.15 / max(here_sigma, 0.005), 15.0 + 0.02 * t));
         stride = blind ? max(stride, 45.0) : stride;
@@ -420,15 +434,15 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         WeatherPoint p = weather_body(there, next_foot);
         // The smallest eddies only while there is something to see of them.
         float droplets = seen.transmittance > (p.shape ? 0.12 : 0.4) ? weather_droplets(there, p, next_foot) : weather_coarse(there, p, next_foot);
-        float sigma = (p.shape ? WEATHER_SHAPE_EXTINCTION : WEATHER_EXTINCTION) * droplets;
+        float sigma = WEATHER_VIEW_EXTINCTION * droplets;
         vec3 next_light = here_light;
         vec3 next_thrown = here_thrown;
         if (unlit || blind || (sigma > 0.0 && shown > CLOUD_SHOWN)) {
             float slope = abs(ray.climb * ray.centre + next_t) / ray.centre;
             float many = there.z > veiled.air.z ? smoothstep(120.0, 900.0, ray.spread * next_t / max(slope, 0.01)) : 0.0;
-            next_light = blind ? vec3(0.0) : p.shape ? weather_shape_lit(there, next_foot, sunlight, light.to_sun, shape_phase, -log(max(seen.transmittance, 0.01)))
+            next_light = blind ? vec3(0.0) : WEATHER_GLOWS ? weather_glow_lit(there, next_foot, sunlight, light.to_sun, glow_phase, -log(max(seen.transmittance, 0.01)), many)
                                  : weather_lit(there, p, next_foot, sunlight, light, ahead, many);
-            next_thrown = p.shape ? weather_shape_thrown(there, sunlight, light) : vec3(0.0);
+            next_thrown = WEATHER_GLOWS ? weather_glow_thrown(there, sunlight, light) : vec3(0.0);
             shown = 0.0;
         }
         if (unlit) {
@@ -439,12 +453,10 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         float through = exp(-0.5 * (here_sigma + sigma) * (next_t - t));
         float weight = seen.transmittance * (1.0 - through);
         seen.light += 0.5 * weight * (here_light + next_light);
-        if (p.shape) {
-            float left_over = exp(-(WEATHER_THROWN_EXTINCTION / WEATHER_SHAPE_EXTINCTION) * 0.5 * (here_sigma + sigma) * (next_t - t));
+        if (WEATHER_GLOWS) {
+            float left_over = exp(-(WEATHER_THROWN_EXTINCTION / WEATHER_GLOW_EXTINCTION) * 0.5 * (here_sigma + sigma) * (next_t - t));
             seen.light += 0.5 * deep * (1.0 - left_over) * (here_thrown + next_thrown);
             deep *= left_over;
-        } else {
-            deep *= through;
         }
         float middle = 0.5 * (t + next_t);
         seen.distance += weight * middle;
@@ -455,8 +467,8 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             seen.farthest = next_t;
         }
         seen.transmittance *= through;
-        if (p.shape ? deep < WEATHER_SHAPE_ENDS : seen.transmittance < CLOUD_HIDDEN) {
-            seen.light += p.shape ? deep * next_thrown : next_light * seen.transmittance;
+        if (WEATHER_GLOWS ? deep < WEATHER_GLOW_ENDS : seen.transmittance < CLOUD_HIDDEN) {
+            seen.light += WEATHER_GLOWS ? deep * next_thrown : next_light * seen.transmittance;
             seen.transmittance = 0.0;
             deep = 0.0;
             break;
@@ -478,7 +490,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
     if (opacity > 0.0) {
         seen.distance /= opacity;
     }
-    if (WEATHER_SHAPES && deep - seen.transmittance > 0.004) {
+    if (WEATHER_GLOWS && deep < 0.996) {
         float next = in_cloud ? t : -1.0;  // where the ray goes on in cloud that only the far view shows
         if (!in_cloud && end - t < 60.0 && weather_body(weather_ray_at(ray, end + 20.0), 35.0).excess > 0.0) {
             next = end;
@@ -492,10 +504,15 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             ahead_at += max(clear, 90.0);
         }
 #endif
-        float open = next < 0.0 ? 1.0 : in_cloud ? 0.0 : weather_shape_open(next - left_at);
-        vec3 behind = open > 0.0 ? open * weather_shape_through(ray, left_at, deep, sunlight, light) : vec3(0.0);
-        behind += open < 1.0 ? (1.0 - open) * weather_shape_thrown(weather_ray_at(ray, next + 40.0), sunlight, light) : vec3(0.0);
+        float open = next < 0.0 ? 1.0 : in_cloud ? 0.0 : weather_glow_gap(next - left_at);
+        vec3 cloud = next < 0.0 ? vec3(0.0) : weather_glow_thrown(weather_ray_at(ray, next + 40.0), sunlight, light);
+        vec3 behind = (1.0 - open) * cloud + (open > 0.0 ? open * weather_glow_through(ray, left_at, deep, sunlight, light) : vec3(0.0));
         seen.light += (deep - seen.transmittance) * behind;
+        // The half of the light that goes on within a few degrees shows what lies behind, but blurred: clear is only what has met no
+        // droplet at all. The sky looks the same either way, the ground does not.
+        float blurred = (seen.transmittance - seen.transmittance * seen.transmittance) * (1.0 - smoothstep(-0.05, 0.05, ray.climb));
+        seen.light += blurred * (next < 0.0 ? weather_ground_light(weather_ray_at(ray, left_at), light) : cloud);
+        seen.transmittance -= blurred;
         seen.transmittance = seen.transmittance < CLOUD_HIDDEN ? 0.0 : seen.transmittance;
     }
     if (veiled.turn.w > 0.0) {

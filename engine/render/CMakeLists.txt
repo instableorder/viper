@@ -55,6 +55,7 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   backdrop.vert
   clouds_far.frag
   clouds_far.frag+CLOUD_WEATHER
+  clouds_far.frag+CLOUD_WEATHER+CLOUD_GLOWS
   clouds_far.frag+CLOUD_WEATHER+CLOUD_SHAPES
   clouds_far_and_sheets_behind.frag
   clouds_far_keep.frag
@@ -64,17 +65,21 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   clouds_march.frag
   clouds_march.frag+CLOUD_LAB
   clouds_march.frag+CLOUD_WEATHER
+  clouds_march.frag+CLOUD_WEATHER+CLOUD_GLOWS
   clouds_march.frag+CLOUD_WEATHER+CLOUD_SHAPES
   clouds_march.vert
   clouds_march_after_sheets.frag
   clouds_march_after_sheets.frag+CLOUD_LAB
   clouds_march_after_sheets.frag+CLOUD_WEATHER
+  clouds_march_after_sheets.frag+CLOUD_WEATHER+CLOUD_GLOWS
   clouds_march_after_sheets.frag+CLOUD_WEATHER+CLOUD_SHAPES
   clouds_near.frag
   clouds_near.frag+CLOUD_WEATHER
+  clouds_near.frag+CLOUD_WEATHER+CLOUD_GLOWS
   clouds_near.frag+CLOUD_WEATHER+CLOUD_SHAPES
   clouds_near_after_sheets.frag
   clouds_near_after_sheets.frag+CLOUD_WEATHER
+  clouds_near_after_sheets.frag+CLOUD_WEATHER+CLOUD_GLOWS
   clouds_near_after_sheets.frag+CLOUD_WEATHER+CLOUD_SHAPES
   clouds_open.comp
   clouds_shade.comp

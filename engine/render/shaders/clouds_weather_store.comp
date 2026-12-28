@@ -729,7 +729,7 @@ void main() {
     // Air that rises gives up some 1.8 g of water for each km, so the higher above its base, the more a
     // cloud can hold. What is over that has rained or mixed away.
     float most = up < pc.lid_m ? 0.15 + 1.8e-3 * max(up, 0.0) : pc.most_high;
-    excess = excess > 0.0 ? most * (1.0 - exp(-excess / most)) : excess;
+    excess = excess > 0.0 ? most * (1.0 - exp(-excess * pc.surface.w / most)) : excess;
     float most_fray = 1.0;
     float storm_fray = 0.0;
     if (pc.upper_kind != UPPER_SHEETS && up > pc.air.z) {

@@ -26,13 +26,15 @@ constexpr VkColorComponentFlags kRgb =
 static_assert(sizeof(gpu::CloudsPush) <= kPushBytes && sizeof(gpu::CloudLightPush) <= kPushBytes);
 
 constexpr std::uint32_t kSunLayers = VIPER_CLOUDS_SUN_LAYERS;
+// In so many frames each pixel of the far view is marched once.
+constexpr int kFarTurns = VIPER_CLOUDS_FAR_APART * VIPER_CLOUDS_FAR_APART;
 constexpr std::uint32_t kOpenLayers = VIPER_CLOUDS_OPEN_LAYERS;
 // The sun crosses this in a fiftieth of a second. Less is a clock that stands still.
 constexpr double kSunStill = 1e-12;
 // One minus the cosine of half a degree. A sun that jumps further lights everything at once.
 constexpr double kSunJump = 3.8e-5;
 // A tenth of a degree, some 24 s: the light on heaps of cloud changes faster than that on sheets.
-constexpr double kShapesSunJump = 1.5e-6;
+constexpr double kGlowSunJump = 1.5e-6;
 
 double apart(const sim::Vec3& a, const sim::Vec3& b) {
     const sim::Vec3 d = a - b;
@@ -213,7 +215,9 @@ CloudsPass::Volumes CloudsPass::volumes() noexcept {
                 &weather_->open,
                 &weather_->sun,
                 &weather_->clear,
-                weather_->shapes() ? "+CLOUD_WEATHER+CLOUD_SHAPES" : "+CLOUD_WEATHER"};
+                weather_->shapes()  ? "+CLOUD_WEATHER+CLOUD_SHAPES"
+                : weather_->glows() ? "+CLOUD_WEATHER+CLOUD_GLOWS"
+                                    : "+CLOUD_WEATHER"};
     }
     return {&shape_, &detail_, &openness_, &sun_depth_, &lanes_, ""};
 }
@@ -566,6 +570,7 @@ void CloudsPass::prepare(PrepareContext& ctx) {
         return;
     }
     if (weather_) {
+        unsettled_ = weather_->throwing() ? kFarTurns + 1 : std::max(unsettled_ - 1, 0);
         constexpr int kParts = CloudsWeather::kLightParts;
         const auto light = [&](int first, int parts) {
             weather_->add_light_pass(ctx, field_sun_, sun_depth_, first, parts);
@@ -580,7 +585,7 @@ void CloudsPass::prepare(PrepareContext& ctx) {
             next_layer_ = 0;
         } else if (weather_->throwing()) {
             weather_->add_thrown_pass(ctx, field_sun_, 0);
-        } else if (next_layer_ > 0 || moved > (weather_->shapes() ? kShapesSunJump : kSunJump)) {
+        } else if (next_layer_ > 0 || moved > (weather_->glows() ? kGlowSunJump : kSunJump)) {
             // A part in each frame, or every such round would show as a jerk.
             const int part = static_cast<int>(next_layer_);
             if (part < kParts) {
@@ -589,7 +594,7 @@ void CloudsPass::prepare(PrepareContext& ctx) {
                 weather_->add_thrown_pass(ctx, field_sun_, part - kParts);
             }
             lit_by_ = part == 0 ? sun_ : lit_by_;
-            const int all = kParts + (weather_->shapes() ? CloudsWeather::kThrownSlices : 0);
+            const int all = kParts + (weather_->glows() ? CloudsWeather::kThrownSlices : 0);
             next_layer_ = static_cast<std::uint32_t>((part + 1) % all);
             if (part + 1 == kParts) {
                 add_shade_pass(ctx);
@@ -887,12 +892,12 @@ void CloudsPass::write_far(ViewImages& v, std::span<const SceneView> cameras, st
                known ? 1.0F : 0.0F, static_cast<float>(last_half_angle)};
     // Each step goes to another row and another column: no lines run through the picture.
     constexpr int kApart = VIPER_CLOUDS_FAR_APART;
-    constexpr int kTurns = kApart * kApart;
-    const int turn = static_cast<int>(v.far_turns++ % kTurns);
+    const int turn = static_cast<int>(v.far_turns++ % kFarTurns);
     const int row = turn % kApart;
     const int column = (turn / kApart + 2 * row) % kApart;
     // As much until a pixel's next turn as is kept elsewhere in as many frames.
-    const double keep = std::pow(std::clamp(settings_.clouds_keep, 0.0, 0.98), kTurns);
+    const double keep =
+        unsettled_ > 0 ? 0.0 : std::pow(std::clamp(settings_.clouds_keep, 0.0, 0.98), kFarTurns);
     b.turn = {static_cast<float>(column), static_cast<float>(row), static_cast<float>(keep),
               style().name == clouds::kWeather.name ? 1.0e-3F * style().weather.soft : 0.0F};
     write_veils(b.veils);

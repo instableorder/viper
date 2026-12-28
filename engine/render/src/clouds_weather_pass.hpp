@@ -67,6 +67,8 @@ public:
     [[nodiscard]] const std::array<float, 4>& air() const noexcept { return air_; }
     // Whether the low clouds are stored as shapes (clouds_weather.glsl).
     [[nodiscard]] bool shapes() const noexcept { return shapes_; }
+    // Whether they are lit by light followed from droplet to droplet (clouds_weather_thrown.comp).
+    [[nodiscard]] bool glows() const noexcept { return glows_; }
 
 private:
     [[nodiscard]] bool stir(WeatherKit& kit, const clouds::Weather& weather);
@@ -78,7 +80,10 @@ private:
     float height_ = 0.0F;
     std::array<float, 4> air_{};
     bool shapes_ = false;
-    int throw_left_ = 0;  // pieces of kThrownTurns times kThrownSlabs
+    bool glows_ = false;
+    float over_ground_ = 0.0F;  // how high their base is over it, about (m)
+    float most_water_ = 0.0F;   // g/kg
+    int throw_left_ = 0;        // pieces of kThrownTurns times kThrownSlabs
     std::array<std::array<float, 4>, VIPER_VEILS> veil_numbers_{};
     VkSampler across_ = VK_NULL_HANDLE;
     std::unique_ptr<WeatherKit> light_;

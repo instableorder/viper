@@ -134,6 +134,7 @@
 //                          cirrostratus=0..1, cirrocumulus=0..1, sight=KM (how far one sees in
 //                          the mist under the clouds, 0: there is none), soft=0..10 (an even thin
 //                          haze round the others), wisps=0..1 (thin torn cloud round sheets),
+//                          glows=0|1 (light followed from droplet to droplet; cumulus always have it),
 //                          reach=KM (none is drawn farther away). All of them: Weather in
 //                          render/clouds_weather.hpp
 //     --clouds-quality Q   reference (the best there is, up to about 4 ms in a headset), high,

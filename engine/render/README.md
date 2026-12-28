@@ -211,15 +211,17 @@ between round heads make puffs, soft joints look molten. Crowns are fresh and st
 flatter and softer. Knobs too small for the field come out of the small tile, twice as fine again right before the eye.
 The skies without cumulus are drawn by a shader without any of this.
 
-*Light in shapes* follows what light does in droplets, with every number fitted to pictures of the same clouds made by
-following light from droplet to droplet, thousands of ways to a pixel (they agree to some 5 of 255 levels). It has two
-parts. Sunlight that has met up to four droplets shows what is small (`weather_shape_lit`): each meeting spreads it as
-Draine's phase function says. Light that has met many goes every way alike (`clouds_weather_thrown.comp`): a volume holds
-how much of it there is of the sun, of the sky and of the ground, gathered anew from around each cell until it has got
-everywhere. It reaches the eye from far deeper than one sees, which is what lets a cloud glow and keeps shade grey
-instead of blue. Through a thin rim it comes from all sides, most of them open sky or ground: so a head is greyer at its
-rim than the cloud behind it (`weather_shape_through`). At start that takes 14 frames; then, while the sun
-moves, a 512th of it in each frame.
+*Light that glows* (`Weather::glows`, `CLOUD_GLOWS` in the march; cumulus always have it, and broken cloud, banks, layers and the
+closed deck) follows what light does in droplets. Its numbers are fitted to pictures of the same clouds made by following light from
+droplet to droplet, thousands of ways to a pixel: cumulus agree to some 5 of 255 levels, sheets to 3 to 14 (with `weather_lit`, which the
+other skies have, 9 to 28). It has two parts. Sunlight that has met up to four droplets shows what is small (`weather_glow_lit`): each
+meeting spreads it as Draine's phase function says. Light that has met many goes every way alike (`clouds_weather_thrown.comp`): a volume
+holds how much of it there is of the sun, of the sky and of the ground, gathered anew from around each cell until it has got everywhere.
+It reaches the eye from far deeper than one sees, which is what lets a cloud glow and keeps shade grey instead of blue. Through a thin rim
+it comes from all sides, most of them open sky or ground: so a head is greyer at its rim than the cloud behind it
+(`weather_glow_through`). Half of the light that meets a droplet goes on within a few degrees: it shows what lies behind a thin cloud,
+but blurred. At start that takes 14 frames; then, while the sun moves, a 512th of it in each frame. Sheets lit like this hold four times as
+much water, up to what rising air can give, or thin ones would be grey and see-through.
 
 *Thin soft cloud* (`Weather::soft`) is air that lacks less than 0.9 g/kg to be cloud: it takes a little light, the
 less the drier it is. So it lies round banks and storms and in the gaps of a layer. How much there is stands in a

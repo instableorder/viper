@@ -88,7 +88,6 @@ float weather_water(float excess, float unseen) {
 // Cumulus are stored as shapes, not as water: how far a place lies inside (m) over this, and how crisp the cloud
 // is there: 0 smooth ice, WEATHER_TORN remains that dissolve, a half calm walls, 1 heads that still grow.
 const float WEATHER_SHAPE_M = 120.0;
-const float WEATHER_SHAPE_WATER = 1.6;  // the most there is of it (g/kg)
 const float WEATHER_TORN = 0.09;
 
 // How far the smallest heads (x) and wisps (y) move the rim of a shape, m; about twice that at most.
@@ -102,7 +101,7 @@ float weather_shape_water(float inside, float crisp, float up, float foot) {
     float firm = smoothstep(0.10, 0.42, crisp);
     float x = clamp((inside + 0.5 * foot) / (mix(mix(120.0, 34.0, firm), 8.0, smoothstep(0.42, 0.75, crisp)) + foot), 0.0, 1.0);
     // Air that rises gives up more and more water: the heads of towers are the densest. Also what dissolves is dense in its middle.
-    float risen = mix(0.5, WEATHER_SHAPE_WATER, smoothstep(0.0, 1800.0, up));
+    float risen = mix(0.5, VIPER_WEATHER_SHAPE_WATER, smoothstep(0.0, 1800.0, up));
     return mix(0.25 * risen + 0.30 * smoothstep(90.0, 260.0, inside), risen, firm) * mix(x * x, x, firm);
 }
 
