@@ -156,7 +156,7 @@ bool WeatherSky::update(render::Renderer& renderer, const sim::Vec3& eye, double
     constexpr double kMinute = 1.0 / 1440.0;
     constexpr double kAhead = 1.5 * kMinute;  // so long the clouds are on their way to the next map
     constexpr double kJump = 15.0 * kMinute;
-    constexpr double kFar = 120.0e3;   // m
+    constexpr double kFar = 60.0e3;   // m
     constexpr double kMoved = 25.0e3;  // m
     const sim::geo::Geodetic at = sim::geo::to_geodetic(eye);
     const std::array<double, 2> place =

@@ -13,16 +13,17 @@
 #define VIPER_CLOUDS_VEILS_GLSL
 #include "air_places.glsl"
 
-// How deep a veil is at a place in the field where its map holds `map`. Around the aircraft that hangs on the weather there,
-// and before a front a grey sheet comes in with the cirrostratus.
-float veil_deep(int kind, vec2 at, float map) {
-    float deep = VEIL_LIST[kind].z * map;
+// What the weather at a place in the field makes of a veil: x how much there is of it, over what the sky says, y how deep a grey
+// sheet is that comes in with the cirrostratus before a front.
+vec2 veil_here(int kind, vec2 at) {
     if (!air_in_boxes()) {
-        return deep;
+        return vec2(1.0, 0.0);
     }
-    vec2 there = air_here(at).veils;
-    return deep * there.x + (kind == VIPER_VEIL_CIRROSTRATUS ? there.y * (0.55 + 0.9 * min(map, 1.0)) : 0.0);
+    vec2 much = textureLod(air_places, vec3(at / VIPER_AROUND_M, 2.0), 0.0).yz;
+    return vec2(much.x, kind == VIPER_VEIL_CIRROSTRATUS ? much.y : 0.0);
 }
+// How deep it is there where its map holds `map`.
+float veil_deep(int kind, vec2 here, float map) { return VEIL_LIST[kind].z * here.x * map + here.y * (0.55 + 0.9 * min(map, 1.0)); }
 
 float veil_phase(float g, float c) {
     float g2 = g * g;
@@ -37,7 +38,10 @@ float veils_leave(vec3 at, vec3 to_sun, float lod) {
         float up = VEIL_LIST[i].x - at.z;
         if (VEIL_LIST[i].z > 0.0 && up > 0.0) {
             vec2 there = at.xy + to_sun.xy * (up / to_sun.z);
-            deep += veil_deep(i, there, textureLod(VEIL_MAP, vec3(there / VIPER_CLOUDS_MAP_M, float(i)), lod).r);
+            vec2 here = veil_here(i, there);
+            if (here.x + here.y > 0.002) {
+                deep += veil_deep(i, here, textureLod(VEIL_MAP, vec3(there / VIPER_CLOUDS_MAP_M, float(i)), lod).r);
+            }
         }
     }
     return exp(-0.45 * deep / max(to_sun.z, 0.12));

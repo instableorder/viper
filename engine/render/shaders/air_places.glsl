@@ -11,10 +11,10 @@ struct AirHere {
     vec4 shade;   // FrameUniforms::air_shade
     vec4 mist;    // FrameUniforms::mist
     float taken;  // of the light, what low clouds take away, whatever height it is seen from
-    vec2 veils;   // x how much there is of the veils high above, over what the sky says, y how deep a grey sheet is up there
+    
 };
 
-AirHere air_at_eye() { return AirHere(frame.air_shade, frame.mist, frame.cloud_north.w, vec2(1.0, 0.0)); }
+AirHere air_at_eye() { return AirHere(frame.air_shade, frame.mist, frame.cloud_north.w); }
 bool air_by_place() { return frame.cloud_look.z > 0.0; }
 
 // Whether the clouds lie in boxes around the aircraft (clouds_boxes.h).
@@ -26,8 +26,9 @@ AirHere air_here(vec2 at) {
         return air_at_eye();
     }
     vec2 place = at / (air_in_boxes() ? VIPER_AROUND_M : VIPER_WEATHER_TILE_M);
-    vec4 rest = textureLod(air_places, vec3(place, 2.0), 0.0);
-    return AirHere(textureLod(air_places, vec3(place, 0.0), 0.0), textureLod(air_places, vec3(place, 1.0), 0.0), rest.x, rest.yz);
+    
+    return AirHere(textureLod(air_places, vec3(place, 0.0), 0.0), textureLod(air_places, vec3(place, 1.0), 0.0),
+                   textureLod(air_places, vec3(place, 2.0), 0.0).x);
 }
 
 #endif

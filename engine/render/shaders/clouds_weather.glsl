@@ -40,7 +40,17 @@ float weather_far(vec3 at) {
 #endif
     return max(off.x, off.y);
 }
+#ifdef NEAR
+bool weather_close = true;  // as far as the eyes march there is only the first box: they need not choose
+#endif
 void weather_enter(vec3 at, float foot) {
+#ifdef NEAR
+    if (weather_close) {
+        weather_box = foot < 1.5 * VIPER_BOX_WIDE_M / float(VIPER_BOX_SIZE) ? 0 : 1;
+        weather_next = 0.0;
+        return;
+    }
+#endif
     float far = weather_far(at);
     weather_box = max(box_of(far), min(int(log2(max(foot / (VIPER_BOX_WIDE_M / float(VIPER_BOX_SIZE)), 1.0)) + 0.5), VIPER_BOXES - 1));
     weather_next = box_next(weather_box, far);

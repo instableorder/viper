@@ -314,6 +314,11 @@ const int WEATHER_CLOUD = 0;
 const int WEATHER_MOIST_AIR = 1;
 float weather_clear(vec3 at, int kind) {
 #ifdef CLOUD_BOXES
+    #ifdef NEAR
+    if (weather_close) {
+        return box_clear(lanes, 0, at);
+    }
+#endif
     float far = weather_far(at);
     int box = box_of(far);
     float clear = box_clear(lanes, box, at);
@@ -441,7 +446,11 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
     for (int left = samples; left > 0 && t < end; --left) {
         float foot = WEATHER_CALM * ray.spread * t;
         float pace = cloud_pace(t, end, float(left), float(samples));
+#ifdef CLOUD_BOXES
+        float finest = clamp(0.0016 * t, 5.0, 400.0);  // the farther the coarser are the boxes, too
+#else
         float finest = clamp(0.0016 * t, 5.0, 40.0);
+#endif
         if (!in_cloud) {
             vec3 at = weather_ray_at(ray, t);
             float least = max(max(1.5 * finest, foot), pace);
@@ -590,6 +599,9 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             next = end;
         }
 #ifdef NEAR
+#ifdef CLOUD_BOXES
+        weather_close = false;
+#endif
         float ahead_at = VIPER_CLOUDS_FAR_M;
         for (int k = 0; k < 10 && next < 0.0 && end >= VIPER_CLOUDS_FAR_M - 1.0; ++k) {
             vec3 on = weather_ray_at(ray, ahead_at);
