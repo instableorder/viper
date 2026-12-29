@@ -558,6 +558,12 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         seen.light += 0.5 * weight * (here_light + next_light);
         if (WEATHER_GLOWS) {
             float left_over = exp(-(WEATHER_THROWN_EXTINCTION / WEATHER_GLOW_EXTINCTION) * 0.5 * (here_sigma + sigma) * (next_t - t));
+            if (deep * left_over < WEATHER_GLOW_ENDS) {
+                // It ends right where so much is left, not with the step: or where steps end would show as contour lines.
+                float part = clamp(log(deep / WEATHER_GLOW_ENDS) / max(-log(left_over), 1.0e-4), 0.0, 1.0);
+                next_thrown = mix(here_thrown, next_thrown, part);
+                left_over = min(WEATHER_GLOW_ENDS / deep, 1.0);
+            }
             seen.light += 0.5 * deep * (1.0 - left_over) * (here_thrown + next_thrown);
             deep *= left_over;
         }
@@ -570,7 +576,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             seen.farthest = next_t;
         }
         seen.transmittance *= through;
-        if (WEATHER_GLOWS ? deep < WEATHER_GLOW_ENDS : seen.transmittance < CLOUD_HIDDEN) {
+        if (WEATHER_GLOWS ? deep <= WEATHER_GLOW_ENDS * 1.0001 : seen.transmittance < CLOUD_HIDDEN) {
             seen.light += WEATHER_GLOWS ? deep * next_thrown : next_light * seen.transmittance;
             seen.transmittance = 0.0;
             deep = 0.0;

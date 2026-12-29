@@ -161,6 +161,7 @@ bool WeatherSky::update(render::Renderer& renderer, const sim::Vec3& eye, double
     constexpr double kJump = 15.0 * kMinute;
     constexpr double kFar = 60.0e3;    // m
     constexpr double kMoved = 25.0e3;  // m
+    constexpr double kLeap = 3.0e3;    // m from one frame to the next
     const sim::geo::Geodetic at = sim::geo::to_geodetic(eye);
     const std::array<double, 2> place =
         clouds::plane_at(sim::to_degrees(at.latitude), sim::to_degrees(at.longitude));
@@ -172,13 +173,16 @@ bool WeatherSky::update(render::Renderer& renderer, const sim::Vec3& eye, double
     };
     const double base = static_cast<double>(sky_.base) - lower_;
     if (!made_ || renderer.sky() == nullptr || renderer.sky()->name != sky_.name ||
-        std::abs(days - made_->days) > kJump || apart(now, *made_) > kFar) {
+        std::abs(days - made_->days) > kJump || apart(now, *made_) > kFar ||
+        apart(now, last_) > kLeap) {
         coming_ = {};
         made_ = now;
-        last_days_ = days;
+        last_ = now;
         return renderer.set_sky(sky_,
                                 places_around(model_, now.x, now.y, now.days, base, gone, away_));
     }
+    const bool goes_on = days > last_.days;
+    last_ = now;
     if (coming_.valid()) {
         if (coming_.wait_for(std::chrono::seconds{0}) == std::future_status::ready) {
             renderer.set_places(coming_.get());
@@ -186,8 +190,7 @@ bool WeatherSky::update(render::Renderer& renderer, const sim::Vec3& eye, double
         }
         return true;
     }
-    const bool goes_on = days > last_days_;
-    last_days_ = days;
+
     if ((goes_on && days + 0.5 * kMinute > made_->days) || apart(now, *made_) > kMoved) {
         next_ = {now.x, now.y, days + kAhead};
         coming_ = std::async(std::launch::async, [this, map = next_, base] {

@@ -71,7 +71,7 @@ private:
     render::clouds::Weather sky_;
     std::optional<Map> made_;  // what the sky shows, or is on its way to
     Map next_;
-    double last_days_ = 0.0;
+    Map last_;  // where and when the eye was in the last frame
     std::future<std::vector<render::clouds::Place>> coming_;
 };
 
