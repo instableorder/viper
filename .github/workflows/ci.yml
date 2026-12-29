@@ -325,7 +325,14 @@ jobs:
           [ -n "$files" ] || { echo "no files in this shard"; exit 0; }
           echo "$files" | wc -l
           re=$(echo "$files" | sed 's/[.]/\\./g' | paste -sd'|')
-          run-clang-tidy-18 -p build/ci-linux-clang -quiet -j $(nproc) "^${PWD}/(${re})$"
+          # Findings as annotations too, as in the build jobs: they can be read without the log.
+          set -o pipefail
+          rc=0
+          run-clang-tidy-18 -p build/ci-linux-clang -quiet -j $(nproc) "^${PWD}/(${re})$" 2>&1 | tee tidy.log || rc=$?
+          if [ $rc -ne 0 ]; then
+            grep -E 'error:' tidy.log | sort -u | head -n 8 | sed 's/^/::error title=clang-tidy::/'
+          fi
+          exit $rc
 
   # One check under the old name, whatever the shard count.
   clang-tidy:

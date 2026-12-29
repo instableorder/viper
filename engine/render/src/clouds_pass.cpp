@@ -647,6 +647,7 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
 
     if (rc.name == "main") {
         std::vector<Fov> seen;
+        seen.reserve(rc.cameras.size());
         for (const SceneView& c : rc.cameras) {
             seen.push_back(c.fov);
         }
