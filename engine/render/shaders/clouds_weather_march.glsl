@@ -418,6 +418,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
     CloudMarch seen = CloudMarch(vec3(0.0), 1.0, 0.0, 0.0);
     float t = start;
     bool in_cloud = false;
+    CloudLight whole = light;
     float before = start;  // the last place known to be outside, and how dry it is
     float before_over = -1.0;
     float here_sigma = 0.0;
@@ -505,6 +506,11 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
                 float straight = veils_leave(vec3(there.xy, there.z + CLOUDS_BASE_M), light.to_sun, 2.0);
                 all_sunlight = sunlight * veils_let_through(straight);
                 sunlight *= straight;
+#ifdef CLOUD_BOXES
+                // Under a grey sheet there is as little of the blue sky as of the sun.
+                light.from_sky = whole.from_sky * veils_let_through(straight);
+                light.from_ground = whole.from_ground * veils_let_through(straight);
+#endif
             }
             continue;
         }

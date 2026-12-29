@@ -126,8 +126,10 @@ std::vector<Place> before_a_front(const Weather& weather) {
                  .base =
                      std::lerp(2300.0F, 900.0F, smoothstep(0.05F, 0.95F, closed)) - 250.0F * wet,
                  .deep = std::lerp(420.0F, 2800.0F, wet),
-                 .sight = std::lerp(weather.sight, 9.0F, wet),
-                 .veil = smoothstep(0.05F, 0.5F, closed)});
+                 .sight = std::lerp(std::lerp(weather.sight, 22.0F, smoothstep(0.5F, 1.0F, closed)),
+                                    9.0F, wet),
+                 .veil = smoothstep(0.02F, 0.3F, closed),
+                 .lid = 9.0F * smoothstep(0.45F, 1.0F, closed)});
         }
     }
     return all;
@@ -538,6 +540,13 @@ float dryness(std::vector<float> wettest, float share) {
     return wettest[static_cast<std::size_t>(at)];
 }
 
+Place between(const Place& a, const Place& b, float part) noexcept {
+    const auto mix = [part](float u, float v) { return u + (v - u) * part; };
+    return {mix(a.heaps, b.heaps), mix(a.tall, b.tall), mix(a.closed, b.closed),
+            mix(a.base, b.base),   mix(a.deep, b.deep), mix(a.sight, b.sight),
+            mix(a.veil, b.veil),   mix(a.lid, b.lid)};
+}
+
 Place place_at(std::span<const Place> places, float wide, float x, float y) noexcept {
     const auto cell = [wide](float metres, float& part) {
         const float at = metres * (static_cast<float>(kPlaces) / wide) - 0.5F;
@@ -552,12 +561,7 @@ Place place_at(std::span<const Place> places, float wide, float x, float y) noex
         const auto wrapped = [](int v) { return static_cast<std::size_t>(v & (kPlaces - 1)); };
         return places[wrapped(j + dj) * kPlaces + wrapped(i + di)];
     };
-    const auto between = [](const Place& a, const Place& b, float t) {
-        return Place{std::lerp(a.heaps, b.heaps, t),   std::lerp(a.tall, b.tall, t),
-                     std::lerp(a.closed, b.closed, t), std::lerp(a.base, b.base, t),
-                     std::lerp(a.deep, b.deep, t),     std::lerp(a.sight, b.sight, t),
-                     std::lerp(a.veil, b.veil, t)};
-    };
+
     return between(between(look(0, 0), look(1, 0), fx), between(look(0, 1), look(1, 1), fx), fy);
 }
 
@@ -572,7 +576,7 @@ std::array<float, 2> cloudy(const Weather& weather, const Place& place) noexcept
 
 AirOver air_over(const Weather& weather, const Place& place, float sun_height, float eye) noexcept {
     // As it is under cumulus, and under a closed deck; between the two as the deck opens
-    // (clouds_weather_store.comp, opened()).
+    // (clouds_low_shapes.glsl, opened()).
     Weather open = weather;
     open.base += place.base;
     open.cover = place.heaps;
@@ -581,18 +585,37 @@ AirOver air_over(const Weather& weather, const Place& place, float sun_height, f
     open.cells = 0.0F;
     Weather closed = kOvercast;
     closed.base = open.base;
+    if (place.sight > 0.0F) {
+        open.sight = place.sight;
+        closed.sight = place.sight;
+    }
     const float share = smoothstep(0.30F, 0.75F, place.closed);
     const LightLeft a = light_left(open, sun_height);
-    const LightLeft b = light_left(closed, sun_height);
+    // One that rains is full of water all through.
+    const float rains = smoothstep(700.0F, 1600.0F, place.deep);
+    closed.depth = std::min(place.deep, 1500.0F);
+    LightLeft b = light_left(closed, sun_height);
+    if (rains > 0.0F) {
+        closed.depth = std::max(place.deep, 1501.0F);
+        b.under_low = std::lerp(b.under_low, light_left(closed, sun_height).under_low, rains);
+    }
+    closed.depth = place.deep;
     const Air in_open = air_around(open, a, eye);
     const Air in_closed = air_around(closed, b, eye);
+    // The grey sheet high above lets so much through (veils_let_through in clouds_veils.glsl).
+    constexpr float kLid = 8200.0F;  // the height of cirrostratus
+    const float lid = place.lid * (1.0F - smoothstep(kLid - 500.0F, kLid + 500.0F, eye));
+    const float through = 1.0F / (1.0F + 0.222F * 0.45F * lid / std::max(sun_height, 0.12F));
     const auto mix = [share](const float4& u, const float4& v) {
         return float4{std::lerp(u.x, v.x, share), std::lerp(u.y, v.y, share),
                       std::lerp(u.z, v.z, share), std::lerp(u.w, v.w, share)};
     };
-    return {{std::lerp(a.under_low, b.under_low, share),
-             std::lerp(a.under_high, b.under_high, share), std::lerp(a.again, b.again, share)},
-            {mix(in_open.mist, in_closed.mist), mix(in_open.shade, in_closed.shade)}};
+    AirOver over{{std::lerp(a.under_low, b.under_low, share),
+                  std::lerp(a.under_high, b.under_high, share) * through,
+                  std::lerp(a.again, b.again, share)},
+                 {mix(in_open.mist, in_closed.mist), mix(in_open.shade, in_closed.shade)}};
+    over.air.shade.w = 1.0F - (1.0F - over.air.shade.w) * through;
+    return over;
 }
 
 }  // namespace viper::render::clouds

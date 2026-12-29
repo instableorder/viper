@@ -427,6 +427,12 @@ void Renderer::bind_cloud_shade(std::span<const VkDescriptorSet> sets) const {
     }
 }
 
+void Renderer::set_places(std::vector<clouds::Place> places) {
+    if (ok_ && m_->clouds) {
+        m_->clouds->set_places(std::move(places));
+    }
+}
+
 const clouds::Weather* Renderer::sky() const noexcept {
     return m_ && m_->clouds ? &m_->clouds->sky() : nullptr;
 }
@@ -889,7 +895,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
                 const clouds::AirOver there = clouds::air_over(sky_now, p, cloud_sun.z, eye);
                 air.push_back({there.air.shade,
                                there.air.mist,
-                               {1.0F - there.left.under_low, 0.0F, 0.0F, 0.0F}});
+                               {1.0F - there.left.under_low, p.veil, p.lid, 0.0F}});
             }
             m.atmosphere.set_air_places(air, frame_index_);
         }

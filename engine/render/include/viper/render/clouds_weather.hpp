@@ -368,17 +368,25 @@ inline constexpr Weather kAround{.name = "around",
                                  .heap_tall = 0.9F,
                                  .cells = 0.25F,
                                  .rolls = 175.0F,
-                                 .cirrus = 0.2F,
+                                 .cirrus = 0.35F,
+                                 .cirrostratus = 0.35F,
                                  .sight = 90.0F,
                                  .reach = 255.0F,
                                  .closing = 0.5F,
                                  .around = true};
+// The weather of the theatre: places that are not from places() but from Renderer::set_places.
+inline constexpr Weather kOfTheTheatre = [] {
+    Weather w = kAround;
+    w.name = "weather";
+    w.closing = -1.0F;
+    return w;
+}();
 // All that have a name.
-inline constexpr std::array<const Weather*, 20> kWeathers{
-    &kScattered,         &kBroken,    &kBanks,   &kLayers,    &kOvercast, &kDecks,
-    &kFrontFar,          &kFrontNear, &kRain,    &kStormLine, &kStorm,    &kCongestus,
-    &kCongestusOvercast, &kStreets,   &kTurrets, &kMackerel,  &kWaves,    &kHighFog,
-    &kChanging,          &kAround};
+inline constexpr std::array<const Weather*, 21> kWeathers{
+    &kScattered,         &kBroken,    &kBanks,       &kLayers,    &kOvercast, &kDecks,
+    &kFrontFar,          &kFrontNear, &kRain,        &kStormLine, &kStorm,    &kCongestus,
+    &kCongestusOvercast, &kStreets,   &kTurrets,     &kMackerel,  &kWaves,    &kHighFog,
+    &kChanging,          &kAround,    &kOfTheTheatre};
 
 // "broken", "broken,cover=0.5,seed=3" or "cover=0.2": a weather by its name, or the first one, with
 // some of its numbers changed. Nothing if it is not of that form.
@@ -402,7 +410,7 @@ struct Place {
     float deep = 420.0F;  // how deep the sheet is (m); more than a km brings rain
     float sight = 0.0F;   // Weather::sight, 0: the sky's own
     float veil = 1.0F;    // how much there is of the veils high above, over what the sky says
-    float spare = 0.0F;
+    float lid = 0.0F;     // optical depth of a grey sheet up there
 };
 // On a grid over places_wide() metres, kPlaces along each side, which repeats after that.
 inline constexpr int kPlaces = 64;
@@ -499,8 +507,9 @@ struct Veil {
 
 // How wet the wettest place in each of many columns is, over what the air holds: how much drier it
 // has to be for only this share of them to hold cloud (g/kg).
-[[nodiscard]] float dryness(std::vector<float> wettest, float share);
-
+[[nodiscard]] float dryness(std::vector<float> wettest,
+                            float share);  // Part of the way from one to the other, 0..1.
+[[nodiscard]] Place between(const Place& a, const Place& b, float part) noexcept;
 // A place between those of places(), `x` and `y` in the field (m), `wide`: places_wide().
 [[nodiscard]] Place place_at(std::span<const Place> places, float wide, float x, float y) noexcept;
 // Between which heights over the sky's base there may be any cloud at a place (m), for

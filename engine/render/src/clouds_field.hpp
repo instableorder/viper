@@ -5,11 +5,13 @@
 #include "context.hpp"
 #include "feature.hpp"
 
+#include <viper/render/clouds_weather.hpp>
 #include <viper/render/math.hpp>
 #include <viper/sim/vec.hpp>
 
 #include <array>
 #include <shared.h>
+#include <vector>
 
 namespace viper::render {
 
@@ -37,6 +39,8 @@ public:
     // Renews what has to follow the sun and the aircraft, a part of it in each frame. `ground`: the
     // maps of the depth of cloud over the ground, of the size ground_size().
     virtual Changed prepare(PrepareContext& ctx, const Now& now, Image& ground) = 0;
+    // The weather has gone on (clouds::Weather::around): the same map with other numbers.
+    virtual void set_places(const std::vector<clouds::Place>& /*places*/) {}
     // Nothing is left to be renewed as long as nothing moves.
     [[nodiscard]] virtual bool settled() const noexcept = 0;
     // Texels along each side of a map over the ground, and how many maps there are.

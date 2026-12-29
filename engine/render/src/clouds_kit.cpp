@@ -141,37 +141,40 @@ Image CloudsKit::map(const std::vector<clouds::Place>& places) {
     desc.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
     desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     Image made = image(desc, "weather places");
-    set_map(made, places);
-    return made;
-}
-
-void CloudsKit::set_map(Image& to, const std::vector<clouds::Place>& places) {
-    static_assert(sizeof(clouds::Place) == 8 * sizeof(float) && clouds::kPlaces == VIPER_PLACES);
-    const std::size_t half = places.size() * 4;
-    std::vector<float> texels(2 * half);
-    for (std::size_t i = 0; i < places.size(); ++i) {
-        std::memcpy(&texels[4 * i], &places[i], 4 * sizeof(float));
-        std::memcpy(&texels[half + 4 * i], &places[i].deep, 4 * sizeof(float));
-    }
-    const VkDeviceSize bytes = texels.size() * sizeof(float);
     Buffer staging =
-        gpu_.create_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, "weather places");
+        gpu_.create_buffer(kMapBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, "weather places");
     ok_ = ok_ && staging.mapped != nullptr;
     if (ok_) {
-        std::memcpy(staging.mapped, texels.data(), bytes);
+        map_texels(places, staging.mapped);
         gpu_.submit_now([&](VkCommandBuffer cmd) {
-            transition(cmd, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
-                       VK_ACCESS_2_TRANSFER_WRITE_BIT);
-            VkBufferImageCopy copy{};
-            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 2};
-            copy.imageExtent = to.extent;
-            vkCmdCopyBufferToImage(cmd, staging.buffer, to.image,
-                                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-            transition(cmd, to, kRead, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            transition(cmd, made, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            copy_map(cmd, staging, made);
+            transition(cmd, made, kRead, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         });
     }
     gpu_.destroy(staging);
+    return made;
+}
+
+void CloudsKit::map_texels(const std::vector<clouds::Place>& places, void* to) {
+    static_assert(sizeof(clouds::Place) == 8 * sizeof(float) && clouds::kPlaces == VIPER_PLACES);
+    // Two layers, of four numbers each.
+    const std::size_t half = places.size() * 4;
+    auto* const texels = static_cast<float*>(to);
+    for (std::size_t i = 0; i < places.size(); ++i) {
+        std::memcpy(texels + 4 * i, &places[i].heaps, 4 * sizeof(float));
+        std::memcpy(texels + half + 4 * i, &places[i].deep, 4 * sizeof(float));
+    }
+}
+
+void CloudsKit::copy_map(VkCommandBuffer cmd, const Buffer& from, const Image& to) {
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 2};
+    copy.imageExtent = to.extent;
+    vkCmdCopyBufferToImage(cmd, from.buffer, to.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+                           &copy);
 }
 
 Image CloudsKit::small_eddies(bool shapes) {

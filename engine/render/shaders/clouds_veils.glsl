@@ -11,6 +11,18 @@
 // License (engine/render/licenses/STEAM.txt).
 #ifndef VIPER_CLOUDS_VEILS_GLSL
 #define VIPER_CLOUDS_VEILS_GLSL
+#include "air_places.glsl"
+
+// How deep a veil is at a place in the field where its map holds `map`. Around the aircraft that hangs on the weather there,
+// and before a front a grey sheet comes in with the cirrostratus.
+float veil_deep(int kind, vec2 at, float map) {
+    float deep = VEIL_LIST[kind].z * map;
+    if (!air_in_boxes()) {
+        return deep;
+    }
+    vec2 there = air_here(at).veils;
+    return deep * there.x + (kind == VIPER_VEIL_CIRROSTRATUS ? there.y * (0.55 + 0.9 * min(map, 1.0)) : 0.0);
+}
 
 float veil_phase(float g, float c) {
     float g2 = g * g;
@@ -25,7 +37,7 @@ float veils_leave(vec3 at, vec3 to_sun, float lod) {
         float up = VEIL_LIST[i].x - at.z;
         if (VEIL_LIST[i].z > 0.0 && up > 0.0) {
             vec2 there = at.xy + to_sun.xy * (up / to_sun.z);
-            deep += VEIL_LIST[i].z * textureLod(VEIL_MAP, vec3(there / VIPER_CLOUDS_MAP_M, float(i)), lod).r;
+            deep += veil_deep(i, there, textureLod(VEIL_MAP, vec3(there / VIPER_CLOUDS_MAP_M, float(i)), lod).r);
         }
     }
     return exp(-0.45 * deep / max(to_sun.z, 0.12));

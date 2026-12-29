@@ -327,8 +327,22 @@ void CloudsPass::scene_uses(std::vector<ImageUse>& images, std::vector<BufferAcc
     }
 }
 
+void CloudsPass::set_places(std::vector<clouds::Place> places) {
+    if (!sky_.around || places.size() != places_.size()) {
+        return;
+    }
+    field_->set_places(places);
+    next_places_ = std::move(places);
+}
+
 void CloudsPass::prepare(PrepareContext& ctx) {
     ++frame_;
+    if (!next_places_.empty()) {
+        constexpr float kEach = 1.0F / 512.0F;  // of the way in each frame
+        for (std::size_t i = 0; i < places_.size(); ++i) {
+            places_[i] = clouds::between(places_[i], next_places_[i], kEach);
+        }
+    }
     if (!ok_ || !settings_.clouds_on) {
         return;
     }

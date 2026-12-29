@@ -1,0 +1,183 @@
+#include "weather_sky.hpp"
+
+#include <viper/core/log.hpp>
+#include <viper/render/clouds.hpp>
+#include <viper/render/renderer.hpp>
+#include <viper/sim/geo.hpp>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <span>
+#include <stdexcept>
+#include <utility>
+
+namespace viper::app {
+
+namespace clouds = render::clouds;
+
+namespace {
+
+double ramp(double x, double from, double to) {
+    const double t = std::clamp((x - from) / (to - from), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+using Points = std::span<const std::pair<double, double>>;
+double between(Points points, double x) {
+    if (x <= points.front().first) {
+        return points.front().second;
+    }
+    for (std::size_t i = 1; i < points.size(); ++i) {
+        const auto& [x1, y1] = points[i];
+        if (x <= x1) {
+            const auto& [x0, y0] = points[i - 1];
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+        }
+    }
+    return points.back().second;
+}
+
+// How much of the sky such clouds cover, seen from straight above, was measured in pictures of
+// places that are all alike (0.8 for Place::tall): share of the sky, and Place::heaps or
+// Place::closed for it.
+constexpr std::array<std::pair<double, double>, 6> kHeaps{
+    {{0.0, 0.0}, {0.027, 0.1}, {0.083, 0.3}, {0.147, 0.5}, {0.234, 0.7}, {0.394, 0.95}}};
+constexpr std::array<std::pair<double, double>, 11> kClosed{{{0.0, 0.0},
+                                                             {0.006, 0.30},
+                                                             {0.076, 0.45},
+                                                             {0.212, 0.50},
+                                                             {0.334, 0.53},
+                                                             {0.474, 0.56},
+                                                             {0.659, 0.60},
+                                                             {0.830, 0.65},
+                                                             {0.914, 0.70},
+                                                             {0.956, 0.80},
+                                                             {1.0, 1.0}}};
+
+}  // namespace
+
+clouds::Weather sky_of(const world::Climate& climate) noexcept {
+    clouds::Weather sky = clouds::kOfTheTheatre;
+    // Under the lowest clouds there may be: fog on the airfield.
+    sky.base = static_cast<float>(climate.elevation);
+    return sky;
+}
+
+clouds::Place place_of(const world::Weather& w, double base_m) noexcept {
+    clouds::Place p;
+    const double heaped = std::clamp(w.low.heaped, 0.0, 1.0);
+    const double deep = std::max(w.low.top - w.low.base, 0.0);
+    // From the ground one sees the sides of cumulus, too: half as much again as they cover. Where
+    // more of the sky is full of them they grow together into a sheet.
+    const double heaps = w.low.cover * heaped / 1.5;
+    constexpr double kMostHeaps = 0.25;
+    const double alone = std::min(heaps, kMostHeaps);
+    // A shower is one dark mass with rain under it, some 10 km wide.
+    const double shower = heaped * ramp(w.rain, 0.15, 1.2);
+    const double sheet = std::max({w.low.cover * (1.0 - heaped), 2.0 * (heaps - alone), shower});
+    p.heaps = static_cast<float>(between(kHeaps, alone));
+    p.closed = static_cast<float>(between(kClosed, std::min(sheet, 1.0)));
+    // The largest of them are some 640 m in radius, and as high as clouds_low_shapes.glsl,
+    // cumulus(), makes them.
+    p.tall = static_cast<float>(std::clamp((deep / 640.0 - 0.8) / 1.9, 0.15, 1.6));
+    p.base = static_cast<float>(std::max(w.low.base - base_m, 60.0));
+    // Of heaps that have grown together only the lower part is one mass, unless it rains out of
+    // them.
+    const double massive = (1.0 - heaped) * deep + heaped * std::min(deep, 420.0 + 2600.0 * shower);
+    p.deep = static_cast<float>(std::clamp(massive, 260.0, 3300.0));
+    p.sight = static_cast<float>(std::clamp(w.sight, 0.4, 200.0));
+    p.veil = static_cast<float>(1.6 * std::clamp(w.high.cover, 0.0, 1.0));
+    // Middle clouds are drawn as one grey sheet with the cirrostratus: thin at first, then it hides
+    // the sun.
+    p.lid = static_cast<float>(12.0 * ramp(w.middle.cover, 0.25, 1.0));
+    return p;
+}
+
+std::vector<clouds::Place> places_around(const world::WeatherModel& model, double x, double y,
+                                         double days, double base_m) {
+    std::vector<clouds::Place> all;
+    all.reserve(static_cast<std::size_t>(clouds::kPlaces) * clouds::kPlaces);
+    const auto wide = static_cast<double>(clouds::places_wide(clouds::kAround));
+    const double cell = wide / clouds::kPlaces;
+    // Each stands for all places that lie a whole number of repeats from it: the one next to the
+    // aircraft counts.
+    const auto next_to = [&](int i, double middle) {
+        const double at = (i + 0.5) * cell;
+        return at + wide * std::round((middle - at) / wide);
+    };
+    for (int j = 0; j < clouds::kPlaces; ++j) {
+        for (int i = 0; i < clouds::kPlaces; ++i) {
+            const std::array<double, 2> at = clouds::degrees_at(next_to(i, x), next_to(j, y));
+            all.push_back(place_of(model.at(at[0], at[1], days), base_m));
+        }
+    }
+    return all;
+}
+
+world::Climate climate_near(const std::filesystem::path& folder, double latitude,
+                            double longitude) {
+    std::optional<world::Climate> best;
+    double least = std::numeric_limits<double>::max();
+    for (const auto& file : std::filesystem::directory_iterator{folder}) {
+        if (file.path().extension() != ".csv") {
+            continue;
+        }
+        const world::Climate c = world::Climate::load(file.path());
+        const std::array<double, 2> a = clouds::plane_at(c.latitude, c.longitude);
+        const std::array<double, 2> b = clouds::plane_at(latitude, longitude);
+        const double way = std::hypot(a[0] - b[0], a[1] - b[1]);
+        if (way < least) {
+            least = way;
+            best = c;
+        }
+    }
+    if (!best) {
+        throw std::runtime_error(folder.string() + ": no climate");
+    }
+    return *best;
+}
+
+WeatherSky::WeatherSky(world::WeatherModel model)
+    : model_(std::move(model)), sky_(sky_of(model_.climate())) {}
+
+bool WeatherSky::update(render::Renderer& renderer, const sim::Vec3& eye, double days) {
+    constexpr double kMinute = 1.0 / 1440.0;
+    constexpr double kAhead = 1.5 * kMinute;  // so long the clouds are on their way to the next map
+    constexpr double kJump = 15.0 * kMinute;
+    constexpr double kFar = 120.0e3;   // m
+    constexpr double kMoved = 25.0e3;  // m
+    const sim::geo::Geodetic at = sim::geo::to_geodetic(eye);
+    const std::array<double, 2> place =
+        clouds::plane_at(sim::to_degrees(at.latitude), sim::to_degrees(at.longitude));
+    const Map now{place[0], place[1], days};
+    const auto apart = [](const Map& a, const Map& b) { return std::hypot(a.x - b.x, a.y - b.y); };
+    const double base = static_cast<double>(sky_.base);
+    if (!made_ || renderer.sky() == nullptr || renderer.sky()->name != sky_.name ||
+        std::abs(days - made_->days) > kJump || apart(now, *made_) > kFar) {
+        coming_ = {};
+        made_ = now;
+        last_days_ = days;
+        return renderer.set_sky(sky_, places_around(model_, now.x, now.y, now.days, base));
+    }
+    if (coming_.valid()) {
+        if (coming_.wait_for(std::chrono::seconds{0}) == std::future_status::ready) {
+            renderer.set_places(coming_.get());
+            made_ = next_;
+        }
+        return true;
+    }
+    const bool goes_on = days > last_days_;
+    last_days_ = days;
+    if ((goes_on && days + 0.5 * kMinute > made_->days) || apart(now, *made_) > kMoved) {
+        next_ = {now.x, now.y, days + kAhead};
+        coming_ = std::async(std::launch::async, [this, map = next_, base] {
+            return places_around(model_, map.x, map.y, map.days, base);
+        });
+    }
+    return true;
+}
+
+}  // namespace viper::app

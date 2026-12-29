@@ -243,8 +243,8 @@ vec4 lay_veils(vec4 m, ViewData v, vec3 dir, float surface) {
         // A pixel on the veil: as wide as it is there, and longer the flatter one looks along it.
         float wide = t * pixel / VIPER_CLOUDS_MAP_M;
         vec2 ahead = ray.along / max(length(ray.along), 1.0e-4);
-        float deep = veil.z * textureGrad(veil_map, vec3(place, float(i)), wide * vec2(-ahead.y, ahead.x),
-                                          wide / max(level, 0.05) * ahead).r;
+        float deep = veil_deep(i, at.xy, textureGrad(veil_map, vec3(place, float(i)), wide * vec2(-ahead.y, ahead.x),
+                                                     wide / max(level, 0.05) * ahead).r);
         if (deep <= 0.0) {
             continue;
         }

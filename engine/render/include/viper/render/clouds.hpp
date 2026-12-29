@@ -40,6 +40,12 @@ struct FieldEye {
 [[nodiscard]] FieldEye field_eye(const sim::Vec3& eye_ecef, const sim::Vec3& up, double height_m,
                                  double planet_m, double repeat) noexcept;
 
+// Where a place on the plane is (m, as FieldEye::place, but not less any repeats): latitude and
+// longitude in degrees.
+[[nodiscard]] std::array<double, 2> degrees_at(double x, double y) noexcept;
+// And the other way round.
+[[nodiscard]] std::array<double, 2> plane_at(double latitude, double longitude) noexcept;
+
 // Unit vector to the sun in the field, for a place where `up` is up. A sun lower than about 2
 // degrees counts as that high: the light volumes are swept along it from the top.
 [[nodiscard]] float3 field_sun(const sim::Vec3& to_sun, const sim::Vec3& up) noexcept;

@@ -243,6 +243,11 @@ Shape on_own(Shape cloud, float over) { return cloud; }
 // dissolve.
 Shape cumulus(vec3 at, float up, vec2 rags) {
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
+#ifdef CLOUD_BOXES
+    // The grid they stand on is bent, or a sky full of them shows it as rows.
+    place += (vec2(smooth_noise(vec3(place * 10.0, 0.3), ivec3(10, 10, 64), pc.seed + 721), smooth_noise(vec3(place * 10.0, 0.3), ivec3(10, 10, 64), pc.seed + 722)) * 480.0 +
+              vec2(smooth_noise(vec3(place * 21.0, 0.3), ivec3(21, 21, 64), pc.seed + 723), smooth_noise(vec3(place * 21.0, 0.3), ivec3(21, 21, 64), pc.seed + 724)) * 220.0) / VIPER_WEATHER_TILE_M;
+#endif
     Shape all = Shape(-1.0e4, 0.5);
     for (int size = 0; size < 3; ++size) {
         float apart = pc.heaps.x * (size == 0 ? 0.46 : size == 1 ? 0.25 : 0.135);

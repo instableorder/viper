@@ -6,6 +6,10 @@
 //   viper_weather CLIMATE.csv --map OUT.json --from YYYY-MM-DDTHH:MM --hours N [--seed S] [--lively
 //   X]
 //       fields for a map that can be moved through time (tools/weather/map.py)
+//   viper_weather CLIMATE.csv --at LAT,LON --from YYYY-MM-DDTHH:MM --hours N [--every H]
+//   [--forecast] [--seed S] [--lively X]
+//       reports from a place, in the form airfields use; --forecast: as they are expected at the
+//       first hour
 #include "statistics.hpp"
 
 #include <viper/sim/console.hpp>
@@ -146,6 +150,46 @@ bool write_map(const WeatherModel& model, double from, int hours, const std::str
     return file.good();
 }
 
+// As an airfield reports it: wind from where and how fast (kt), visibility (statute miles), layers
+// of cloud and their height over the ground in hundreds of feet, temperature and dew point,
+// pressure (inHg), and what falls.
+void print_report(const Weather& w, double ground, double days) {
+    constexpr double kFeet = 3.28084;
+    constexpr double kKnots = 1.94384;
+    const double speed = std::hypot(w.wind[0], w.wind[1]) * kKnots;
+    double from = std::atan2(-w.wind[0], -w.wind[1]) * 57.29577951308232;
+    from += from < 0.0 ? 360.0 : 0.0;
+    const double hour = (days - std::floor(days - 0.5) - 0.5) * 24.0;
+    std::printf("%05.2fZ  %03.0f%02.0f", hour, from, speed);
+    std::printf(w.gusts * kKnots > speed + 9.0 ? "G%02.0fKT" : "KT   ", w.gusts * kKnots);
+    const double miles = w.sight / 1.609344;
+    std::printf(miles >= 10.0 ? "  10SM" : miles >= 3.0 ? "  %2.0fSM" : "%4.1fSM", miles);
+    const auto layer = [&](const world::CloudLayer& c) {
+        if (c.cover < 0.06) {
+            std::printf("%10s", "");
+            return;
+        }
+        const char* much = c.cover < 0.3    ? "FEW"
+                           : c.cover < 0.56 ? "SCT"
+                           : c.cover < 0.93 ? "BKN"
+                                            : "OVC";
+        std::printf("  %s%03.0f%s", much, std::max(c.base - ground, 0.0) * kFeet / 100.0,
+                    c.heaped > 0.6 && c.top - c.base > 4000.0 ? "CB" : "  ");
+    };
+    layer(w.low);
+    layer(w.middle);
+    layer(w.high);
+    std::printf("  %3.0f/%-3.0f A%5.2f  %s%s\n", w.temperature, w.dew_point, w.pressure * 0.02953,
+                w.storm > 0.3  ? "TS "
+                : w.rain > 0.1 ? (w.rain > 4.0   ? "+"
+                                  : w.rain < 0.8 ? "-"
+                                                 : "")
+                               : "",
+                w.rain <= 0.1         ? ""
+                : w.temperature < 0.8 ? "SN"
+                                      : "RA");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -157,6 +201,11 @@ int main(int argc, char** argv) {
     double lively = 1.0;
     double years = 0.0;
     double hours = 168.0;
+    double every = 1.0;
+    double latitude = 0.0;
+    double longitude = 0.0;
+    bool report = false;
+    bool forecast = false;
     bool ok = !args.empty();
     for (std::size_t i = 0; ok && i < args.size(); ++i) {
         const std::string_view a = args[i];
@@ -167,6 +216,16 @@ int main(int argc, char** argv) {
             const auto d = sim::parse_utc_days(v);
             ok = d.has_value();
             from = d.value_or(from);
+        } else if (a == "--at") {
+            const std::size_t comma = v.find(',');
+            report = ok = comma != std::string_view::npos &&
+                          sim::parse_double(v.substr(0, comma), latitude) &&
+                          sim::parse_double(v.substr(comma + 1), longitude);
+        } else if (a == "--every") {
+            ok = sim::parse_double(v, every) && every > 0.0;
+        } else if (a == "--forecast") {
+            forecast = true;
+            continue;
         } else if (a == "--seed" || a == "--lively" || a == "--years" || a == "--hours") {
             ok = sim::parse_double(v, a == "--seed"     ? seed
                                       : a == "--lively" ? lively
@@ -179,10 +238,10 @@ int main(int argc, char** argv) {
         }
         ++i;
     }
-    if (!ok || climate.empty() || (years <= 0.0 && map.empty())) {
-        std::fprintf(
-            stderr,
-            "usage: viper_weather CLIMATE.csv --years N | --map OUT.json --from UTC --hours N\n");
+    if (!ok || climate.empty() || (years <= 0.0 && map.empty() && !report)) {
+        std::fprintf(stderr,
+                     "usage: viper_weather CLIMATE.csv --years N | --map OUT.json --from UTC "
+                     "--hours N | --at LAT,LON --from UTC --hours N\n");
         return 2;
     }
     try {
@@ -190,6 +249,12 @@ int main(int argc, char** argv) {
                                  lively};
         if (years > 0.0) {
             print_years(model, static_cast<int>(years));
+        }
+        for (double h = 0.0; report && h <= hours; h += every) {
+            const double days = from + h / 24.0;
+            print_report(forecast ? model.expected(from, latitude, longitude, days)
+                                  : model.at(latitude, longitude, days),
+                         model.climate().elevation, days);
         }
         return map.empty() || write_map(model, from, static_cast<int>(hours), map) ? 0 : 1;
     } catch (const std::exception& e) {

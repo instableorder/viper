@@ -39,7 +39,8 @@ void main() {
     float sky = (1.0 - air_here(at.xy).taken) * frame.cloud_east.w;
 
     float straight = exp(-SCATTERED_ASIDE * tau);
-    straight *= veils_leave(at, to_sun, 1.0);
+    float veiled = veils_leave(at, to_sun, 1.0);
+    straight *= veiled;
     // As the light in the clouds (weather_lit). It comes from all of the cloud around, so it has no
     // edges of its own.
     float spread = 0.0;
@@ -51,6 +52,11 @@ void main() {
             deep = textureLod(sun_depth, vec3((from + way) / wide, map), 0.0).r;
         }
         spread += max(1.0 / (1.0 + 0.24 * deep) - exp(-SCATTERED_ASIDE * deep), 0.0) / 9.0;
+    }
+    if (air_in_boxes()) {
+        // What veils and a grey sheet high above scatter goes on down, too. It comes from everywhere: under it low clouds throw no
+        // shadows, they only take their share.
+        spread = spread * veiled + (veils_let_through(veiled) - veiled) * (1.0 - air_here(at.xy).taken);
     }
     vec2 left = vec2(straight, spread);
     imageStore(shade_map, texel, vec4(left, sky, 1.0));

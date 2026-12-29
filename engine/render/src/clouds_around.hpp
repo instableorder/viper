@@ -6,7 +6,8 @@
 // As the aircraft goes on the boxes go with it, a tile at a time. What a box leaves behind on one
 // side is overwritten with what comes on the other: a strip of it, one tile wide, in many small
 // pieces of work over some seconds. It is ready before it is seen: a box is only used up to
-// VIPER_BOX_USED.
+// VIPER_BOX_USED. When the weather goes on, strips where it has changed are made anew in the same
+// way, in their place.
 //
 //   field, clear, sun, open   of all boxes, one over the other
 //   ground                    the depth of cloud over the ground (the caller's), a map for each box
@@ -39,6 +40,7 @@ public:
     CloudsAround& operator=(CloudsAround&&) = delete;
 
     Changed prepare(PrepareContext& ctx, const Now& now, Image& ground) override;
+    void set_places(const std::vector<clouds::Place>& places) override;
     [[nodiscard]] bool settled() const noexcept override {
         return lit_ && next_part_ == 0 && strips_.empty();
     }
@@ -78,6 +80,7 @@ private:
         int box = 0;
         int axis = 0;
         int tile = 0;               // in the volume
+        bool in_place = false;      // the weather there has changed, not the place
         std::vector<Piece> pieces;  // all that has to be done for it, in this order,
         std::size_t done = 0;       // and so many of them are
     };
@@ -85,6 +88,8 @@ private:
     [[nodiscard]] static Part slab(int i);
     // Between which layers there may be any cloud in a tile of the volume, as the weather is now.
     [[nodiscard]] std::array<int, 2> cloudy_layers(int box, std::array<int, 2> tile) const;
+    // Between which heights over the base there is any cloud anywhere (m).
+    [[nodiscard]] std::array<float, 2> all_cloudy() const;
     [[nodiscard]] std::vector<Piece> pieces_of(const Strip& strip);
     [[nodiscard]] gpu::WeatherPush push_for(const Part& part) const;
     void run(VkCommandBuffer cmd, const Piece& piece);
@@ -114,6 +119,11 @@ private:
         had_{};
     bool made_ = false;
     std::vector<Strip> strips_;
+    // The map on its way to the GPU, one buffer for each frame in flight; and how much it has
+    // changed over each strip (axis 0) since that was made, over what one sees.
+    std::array<Buffer, kFramesInFlight> staging_{};
+    bool new_map_ = false;
+    std::array<std::array<float, kTiles>, VIPER_BOXES> stale_{};
     float3 to_sun_;
     sim::Vec3 lit_by_;
     bool lit_ = false;
