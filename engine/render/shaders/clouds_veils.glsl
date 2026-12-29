@@ -49,6 +49,16 @@ float veils_leave(vec3 at, vec3 to_sun, float lod) {
 // And of all that light, for what they scatter mostly goes on down, too, only not straight: under a closed veil it is bright and
 // white, not in the shade. `straight`: what veils_leave says.
 float veils_let_through(float straight) { return 1.0 / (1.0 - 0.222 * log(max(straight, 1.0e-6))); }
+// The same over a place in the field. Between a grey sheet and closed low cloud light goes to and fro, each sends back what it does not let
+// through: it is far brighter there than under the sheet alone (as clouds::LightLeft::again).
+float veils_let_through(float straight, vec2 at) {
+    float through = veils_let_through(straight);
+    if (!air_in_boxes()) {
+        return through;
+    }
+    float below = 0.15 + 0.7 * textureLod(air_places, vec3(at / VIPER_AROUND_M, 2.0), 0.0).x;
+    return through / (1.0 - (1.0 - through) * below);
+}
 
 // The ring of 22 degrees that ice crystals make around the sun, red inside; per steradian.
 vec3 veil_ring(float towards) {
@@ -77,7 +87,9 @@ vec3 veil_lit(float deep, bool from_below, float halo, VeilLight light) {
     // Many times: what does not get through goes back up.
     float through = 1.0 / (1.0 + 0.13 * deep / slant);
     float many = (1.0 - exp(-deep / slant)) * (from_below ? through : 1.3 - through);
-    vec3 spread = light.sun * (slant * many * 0.3183099);
+    // What gets through a grey sheet still comes more from where the sun is: a bright patch without an edge, the fainter the deeper it is.
+    float grey = smoothstep(1.8, 3.5, deep) * exp(-0.12 * deep / slant);
+    vec3 spread = light.sun * (slant * many * 0.3183099) * mix(1.0, 12.5663706 * veil_phase(0.65, light.towards), from_below ? grey : 0.0);
     return direct + spread + (light.from_sky + light.from_ground) * 0.09;
 }
 

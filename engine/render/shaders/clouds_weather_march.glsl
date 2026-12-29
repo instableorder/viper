@@ -518,12 +518,13 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             if (WEATHER_GLOWS) {
                 vec3 there = weather_ray_at(ray, t);
                 float straight = veils_leave(vec3(there.xy, there.z + CLOUDS_BASE_M), light.to_sun, 2.0);
-                all_sunlight = sunlight * veils_let_through(straight);
+                float let_through = veils_let_through(straight, there.xy);
+                all_sunlight = sunlight * let_through;
                 sunlight *= straight;
 #ifdef CLOUD_BOXES
                 // Under a grey sheet there is as little of the blue sky as of the sun.
-                light.from_sky = whole.from_sky * veils_let_through(straight);
-                light.from_ground = whole.from_ground * veils_let_through(straight);
+                light.from_sky = whole.from_sky * let_through;
+                light.from_ground = whole.from_ground * let_through;
 #endif
             }
             continue;

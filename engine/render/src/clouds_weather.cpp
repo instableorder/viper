@@ -605,7 +605,9 @@ AirOver air_over(const Weather& weather, const Place& place, float sun_height, f
     // The grey sheet high above lets so much through (veils_let_through in clouds_veils.glsl).
     constexpr float kLid = 8200.0F;  // the height of cirrostratus
     const float lid = place.lid * (1.0F - smoothstep(kLid - 500.0F, kLid + 500.0F, eye));
-    const float through = 1.0F / (1.0F + 0.222F * 0.45F * lid / std::max(sun_height, 0.12F));
+    const float alone = 1.0F / (1.0F + 0.222F * 0.45F * lid / std::max(sun_height, 0.12F));
+    const float below = 0.15F + 0.7F * (1.0F - std::lerp(a.under_low, b.under_low, share));
+    const float through = alone / (1.0F - (1.0F - alone) * below);
     const auto mix = [share](const float4& u, const float4& v) {
         return float4{std::lerp(u.x, v.x, share), std::lerp(u.y, v.y, share),
                       std::lerp(u.z, v.z, share), std::lerp(u.w, v.w, share)};

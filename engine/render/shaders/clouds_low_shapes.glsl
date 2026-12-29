@@ -36,6 +36,11 @@ vec2 rolls(vec2 place) {
                                       smooth_noise(vec3(place * 11.0, 0.3), ivec3(11, 11, 64), pc.seed + 422)) +
                 0.0022 * vec2(smooth_noise(vec3(place * 37.0, 0.3), ivec3(37, 37, 64), pc.seed + 423),
                               smooth_noise(vec3(place * 37.0, 0.3), ivec3(37, 37, 64), pc.seed + 424));
+#ifdef CLOUD_BOXES
+    // The wind that combs them does not blow the same way everywhere.
+    bent += 0.16 * vec2(smooth_noise(vec3(place, 0.3), ivec3(1, 1, 64), pc.seed + 429), smooth_noise(vec3(place, 0.3), ivec3(1, 1, 64), pc.seed + 430)) +
+            0.035 * vec2(smooth_noise(vec3(place * 3.0, 0.3), ivec3(3, 3, 64), pc.seed + 419), smooth_noise(vec3(place * 3.0, 0.3), ivec3(3, 3, 64), pc.seed + 420));
+#endif
     float across = VIPER_WEATHER_TILE_M / pc.deck.x;
     float roll = mix(BULGE_MEAN, bulge(bent, across * vec2(1.0 / pc.deck.y, 1.0), pc.seed + 425), held(pc.deck.x));
     float head = mix(BULGE_MEAN, bulge(bent, across * vec2(2.1, 2.7), pc.seed + 426), held(0.42 * pc.deck.x));
@@ -360,7 +365,9 @@ Shape opened(vec3 at, float up_field) {
     float body = roll.x + 0.10 * heads.y + 0.06 * heads.z - max(gap, -0.2);
     float left = smoothstep(-0.05, 0.75, body);  // of its depth
     float top = (here.deep + pc.swell_m * swells(place) + pc.deck.z * (roll.x - 0.62)) * mix(0.30, 1.0, left) + lift * mix(0.5, 1.0, left);
-    float base = 0.45 * pc.deck.z * (1.0 - roll.y) * step(gap, 0.0) - 0.25 * lift + 60.0 * (1.0 - left);
+    // From one that rains hangs a curtain: its underside is all but even.
+    float calm = 1.0 - 0.75 * smoothstep(700.0, 1600.0, here.deep);
+    float base = (0.45 * pc.deck.z * (1.0 - roll.y) * step(gap, 0.0) - 0.25 * lift) * calm + 60.0 * (1.0 - left);
     float aside = body * 0.42 * pc.deck.x;
     float crest = smoothstep(-0.4, 0.5, heads.y + 0.5 * heads.z);
     float crisp = mix(0.45, mix(0.5, 1.0, crest), smoothstep(40.0, 200.0, up - base));

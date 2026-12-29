@@ -56,7 +56,7 @@ void main() {
     if (air_in_boxes()) {
         // What veils and a grey sheet high above scatter goes on down, too. It comes from everywhere: under it low clouds throw no
         // shadows, they only take their share.
-        spread = spread * veiled + (veils_let_through(veiled) - veiled) * (1.0 - air_here(at.xy).taken);
+        spread = spread * veiled + (veils_let_through(veiled, at.xy) - veiled) * (1.0 - air_here(at.xy).taken);
     }
     vec2 left = vec2(straight, spread);
     imageStore(shade_map, texel, vec4(left, sky, 1.0));

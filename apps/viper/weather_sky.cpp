@@ -70,14 +70,14 @@ clouds::Place place_of(const world::Weather& w, double base_m) noexcept {
     clouds::Place p;
     const double heaped = std::clamp(w.low.heaped, 0.0, 1.0);
     const double deep = std::max(w.low.top - w.low.base, 0.0);
-    // From the ground one sees the sides of cumulus, too: half as much again as they cover. Where
-    // more of the sky is full of them they grow together into a sheet.
-    const double heaps = w.low.cover * heaped / 1.5;
+    // From the ground one sees the sides of cumulus, too: about twice what they cover. Where more
+    // of the sky is full of them they grow together into a sheet.
+    const double heaps = w.low.cover * heaped / 1.9;
     constexpr double kMostHeaps = 0.25;
     const double alone = std::min(heaps, kMostHeaps);
     // A shower is one dark mass with rain under it, some 10 km wide.
     const double shower = heaped * ramp(w.rain, 0.15, 1.2);
-    const double sheet = std::max({w.low.cover * (1.0 - heaped), 2.0 * (heaps - alone), shower});
+    const double sheet = std::max({w.low.cover * (1.0 - heaped), 1.9 * (heaps - alone), shower});
     p.heaps = static_cast<float>(between(kHeaps, alone));
     p.closed = static_cast<float>(between(kClosed, std::min(sheet, 1.0)));
     // The largest of them are some 640 m in radius, and as high as clouds_low_shapes.glsl,
