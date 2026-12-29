@@ -486,7 +486,7 @@ std::array<Veil, 3> veils(const Weather& weather) noexcept {
               .height = 9600.0F,
               .thick = 900.0F,
               .deep = 0.9F,
-              .halo = 0.02F,
+
               .bend = 1.0F,
               .trail_m = 11000.0F,
               .hook = 0.8F,
@@ -496,7 +496,7 @@ std::array<Veil, 3> veils(const Weather& weather) noexcept {
               .height = 8200.0F,
               .thick = 1400.0F,
               .deep = 1.3F,
-              .halo = 0.14F,
+
               .bend = 0.7F,
               .trail_m = 22000.0F,
               .hook = 0.15F,
@@ -506,7 +506,7 @@ std::array<Veil, 3> veils(const Weather& weather) noexcept {
               .height = 7400.0F,
               .thick = 250.0F,
               .deep = 0.8F,
-              .halo = 0.0F,
+
               .bend = 0.6F,
               .trail_m = 0.0F,
               .hook = 0.0F,

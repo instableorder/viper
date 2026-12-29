@@ -4,7 +4,7 @@
 //
 // Before this is included VEIL_MAP is the map, a sampler2DArray, and VEIL_LIST the vec4 array that says
 // for each: x the height of its middle above the ellipsoid (m), y how thick it is (m), z its optical
-// depth where the map is 1, 0 if there is none, w how bright its halo is.
+// depth where the map is 1, 0 if there is none, w unused.
 //
 // The share of light that gets through by being scattered many times follows cloudyview
 // (https://github.com/thomasdewitt/cloudyview, clouds.wgsl), Copyright (c) 2026 Thomas D. DeWitt, MIT
@@ -60,13 +60,7 @@ float veils_let_through(float straight, vec2 at) {
     return through / (1.0 - (1.0 - through) * below);
 }
 
-// The ring of 22 degrees that ice crystals make around the sun, red inside; per steradian.
-vec3 veil_ring(float towards) {
-    float away = degrees(acos(clamp(towards, -1.0, 1.0)));
-    vec3 off = away - vec3(21.7, 22.1, 22.6);
-    vec3 ring = exp(-off * off * mix(vec3(0.25), vec3(5.0), lessThan(off, vec3(0.0))));
-    return mix(ring, vec3(dot(ring, vec3(0.3333))), 0.45);  // the crystals are not all alike
-}
+
 
 struct VeilLight {
     vec3 sun;       // sunlight on a surface that faces the sun, up there
@@ -77,19 +71,20 @@ struct VeilLight {
 };
 
 // Light out of a veil `deep` straight through, for the share of the view it hides, over that share.
-vec3 veil_lit(float deep, bool from_below, float halo, VeilLight light) {
+vec3 veil_lit(float deep, bool from_below, VeilLight light) {
     float slant = max(light.sun_height, 0.12);
-    float once = 0.55 * veil_phase(0.78, light.towards) + 0.45 * veil_phase(0.05, light.towards);
-    float ahead = 0.35 * veil_phase(0.95, light.towards);
-    // Within its ring the sky is darker: no light is turned aside by less than those 22 degrees.
-    float within = 1.0 - 0.6 * min(3.0 * halo, 1.0) * smoothstep(0.9285, 0.9345, light.towards) * (1.0 - smoothstep(0.96, 0.995, light.towards));
-    vec3 direct = light.sun * exp(-0.5 * deep / slant) * (vec3(once * within + ahead) + halo * veil_ring(light.towards));
+    // Of what meets ice once half goes on within a degree or two and counts as not scattered (veils_leave). The rest is spread as by rough
+    // crystals of all kinds: so the sun is a small bright disc behind a veil, in a sky that is about as bright all around it. The
+    // ring of 22 degrees that smooth crystals add is mostly faint, and left out.
+    float once = 0.07 * veil_phase(0.97, light.towards) + 0.12 * veil_phase(0.80, light.towards) + 0.28 * veil_phase(0.45, light.towards);
+    vec3 direct = light.sun * (exp(-0.5 * deep / slant) * once);
     // Many times: what does not get through goes back up.
     float through = 1.0 / (1.0 + 0.13 * deep / slant);
     float many = (1.0 - exp(-deep / slant)) * (from_below ? through : 1.3 - through);
-    // What gets through a grey sheet still comes more from where the sun is: a bright patch without an edge, the fainter the deeper it is.
-    float grey = smoothstep(1.8, 3.5, deep) * exp(-0.12 * deep / slant);
-    vec3 spread = light.sun * (slant * many * 0.3183099) * mix(1.0, 12.5663706 * veil_phase(0.65, light.towards), from_below ? grey : 0.0);
+    // Behind a grey sheet the sun is a pale disc without an edge, the fainter the deeper it is. The sheet itself is as grey there as elsewhere.
+    float off = degrees(acos(min(light.towards, 1.0)));
+    float disc = from_below ? smoothstep(1.2, 2.5, deep) * 14.0 * exp(-0.22 * deep / slant - off * off / 0.9) : 0.0;
+    vec3 spread = light.sun * (slant * many * 0.3183099 * (1.0 + disc));
     return direct + spread + (light.from_sky + light.from_ground) * 0.09;
 }
 
