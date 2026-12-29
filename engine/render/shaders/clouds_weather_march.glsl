@@ -304,9 +304,12 @@ void weather_look_up(vec3 at, vec3 sunlight, float straight, float let_through, 
     const float even = 0.3183099 * whole.to_sun.z;
     // What veils have scattered comes from them.
     weather_open_sky = 0.159154943 * whole.from_sky * let_through + sunlight * (even * max(let_through - straight, 0.0));
-    float taken = textureLod(air_places, vec3(at.xy / VIPER_AROUND_M, 2.0), 0.0).w;
+    vec4 by = textureLod(air_places, vec3(at.xy / VIPER_AROUND_M, 2.0), 0.0);
+    float taken = by.w;
     float low_top = textureLod(air_places, vec3(at.xy / VIPER_AROUND_M, 0.0), 0.0).z;
     float much = clamp(taken / 0.7, 0.0, 1.0) * (1.0 - smoothstep(200.0, 700.0, at.z + CLOUDS_BASE_M - low_top));
+    // Not from under low cloud that is all but closed: that hides it.
+    much *= 1.0 - smoothstep(0.35, 0.70, by.x);
     weather_mid_sky = vec4((sunlight * even + 0.159154943 * whole.from_sky) * (let_through * (1.0 - min(taken / max(much, 0.05), 0.75))), much);
 }
 #endif
