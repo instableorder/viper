@@ -167,11 +167,11 @@ CloudsPass::~CloudsPass() {
 bool CloudsPass::create_ground() {
     Gpu& g = ctx_.gpu();
     constexpr VkImageUsageFlags kWritten = VK_IMAGE_USAGE_STORAGE_BIT;
-    const auto [size, maps] = field_->ground_size();
-    const auto map = [&](VkFormat format, std::string_view name) {
-        return g.create_image(volume(format, static_cast<std::uint32_t>(size),
-                                     static_cast<std::uint32_t>(maps), kWritten),
-                              name);
+    const std::array<int, 2> ground = field_->ground_size();
+    const auto size = static_cast<std::uint32_t>(ground[0]);
+    const auto maps = static_cast<std::uint32_t>(ground[1]);
+    const auto map = [&g, size, maps](VkFormat format, std::string_view name) {
+        return g.create_image(volume(format, size, maps, kWritten), name);
     };
     sun_depth_ = map(VK_FORMAT_R16_SFLOAT, "cloud sun depth");
     shade_ = map(VK_FORMAT_R8G8B8A8_UNORM, "cloud shade");
