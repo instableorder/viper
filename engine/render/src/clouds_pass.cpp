@@ -1,5 +1,6 @@
 #include "clouds_pass.hpp"
 
+#include "clouds_weather_pass.hpp"
 #include "shader_types.hpp"
 
 #include <viper/core/log.hpp>
@@ -28,17 +29,6 @@ static_assert(sizeof(gpu::CloudsPush) <= kPushBytes && sizeof(gpu::CloudLightPus
 
 // In so many frames each pixel of the far view is marched once.
 constexpr int kFarTurns = VIPER_CLOUDS_FAR_APART * VIPER_CLOUDS_FAR_APART;
-// One minus the cosine of half a degree. The light on clouds is made again when the sun has gone so
-// far.
-constexpr double kSunJump = 3.8e-5;
-// A tenth of a degree, some 24 s: the light on heaps of cloud changes faster than that on sheets.
-constexpr double kGlowSunJump = 1.5e-6;
-
-double apart(const sim::Vec3& a, const sim::Vec3& b) {
-    const sim::Vec3 d = a - b;
-    return 0.5 * sim::dot(d, d);  // one minus the cosine, without its rounding
-}
-
 VkSampler make_sampler(VkDevice device, VkFilter filter, VkSamplerAddressMode across,
                        VkSamplerAddressMode up, const char* what, float aslant = 1.0F) {
     VkSamplerCreateInfo sci{};
@@ -136,12 +126,12 @@ CloudsPass::CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds:
         nearest_ == VK_NULL_HANDLE || veil_sampler_ == VK_NULL_HANDLE) {
         return;
     }
-    weather_ = std::make_unique<CloudsWeather>(ctx_, sky_, field_sampler_);
-    ok_ = weather_->ok() && create_ground();
+    field_ = std::make_unique<CloudsWeather>(ctx_, sky_, field_sampler_);
+    ok_ = field_->ok() && create_ground();
 }
 
 CloudsPass::~CloudsPass() {
-    weather_.reset();
+    field_.reset();
     Gpu& g = ctx_.gpu();
     pipes_.destroy_all(g);
     for (auto& v : views_) {
@@ -201,7 +191,7 @@ bool CloudsPass::create_ground() {
     DescriptorWriter()
         .image(5, kTexture, sun_depth_.view, kRead, field_sampler_)
         .image(6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, shade_.view, VK_IMAGE_LAYOUT_GENERAL)
-        .image(7, kTexture, weather_->veils.view, kRead, veil_sampler_)
+        .image(7, kTexture, field_->veils.view, kRead, veil_sampler_)
         .write(ctx_.device(), light_set_);
     return true;
 }
@@ -221,9 +211,9 @@ bool CloudsPass::create_pipelines(const TargetFormat& format) {
     d.color_formats = {kMarchFormat, kDistanceFormat};
     // Known when they are built: with all ways in one shader the skies without shapes took a tenth
     // longer.
-    const std::string_view kind = weather_->shapes()  ? "+CLOUD_SHAPES"
-                                  : weather_->glows() ? "+CLOUD_GLOWS"
-                                                      : "";
+    const std::string_view kind = field_->shapes()  ? "+CLOUD_SHAPES"
+                                  : field_->glows() ? "+CLOUD_GLOWS"
+                                                    : "";
     const auto of_this_kind = [&](std::string_view fragment) {
         const std::string name = std::format("{}{}", fragment, kind);
         d.fragment = name;
@@ -265,16 +255,16 @@ void CloudsPass::retain_pipelines(std::span<const TargetFormat> used) {
 void CloudsPass::extract(const Scene& scene, std::span<const CullView> /*cull*/,
                          std::uint32_t /*slot*/) {
     settings_ = scene.settings;
-    sun_ = sim::normalized(scene.sun_dir);
+    now_.sun = sim::normalized(scene.sun_dir);
     if (!scene.views.empty()) {
         const sim::geo::Geodetic at = sim::geo::to_geodetic(scene.views[0].eye);
         const sim::geo::NedFrame ned = sim::geo::ned_frame(at.latitude, at.longitude);
-        field_sun_ = clouds::field_sun(sun_, -ned.down);
+        now_.field_sun = clouds::field_sun(now_.sun, -ned.down);
     }
 }
 
 std::array<float, 4> CloudsPass::layer() const {
-    return {sky_.base, weather_->height(), 0.0F, 0.0F};
+    return {sky_.base, field_->high(), field_->low(), 0.0F};
 }
 
 void CloudsPass::add_shade_pass(PrepareContext& ctx) {
@@ -301,7 +291,7 @@ void CloudsPass::add_shade_pass(PrepareContext& ctx) {
 
 void CloudsPass::write_veils(std::span<gpu::vec4> veils) const {
     for (std::size_t i = 0; i < veils.size(); ++i) {
-        const std::array<float, 4>& v = weather_->veil_numbers()[i];
+        const std::array<float, 4>& v = field_->veil_numbers[i];
         veils[i] = {v[0], v[1], v[2], v[3]};
     }
 }
@@ -324,32 +314,10 @@ void CloudsPass::prepare(PrepareContext& ctx) {
     if (!ok_ || !settings_.clouds_on) {
         return;
     }
-    unsettled_ = weather_->throwing() ? kFarTurns + 1 : std::max(unsettled_ - 1, 0);
-    constexpr int kParts = CloudsWeather::kLightParts;
-    constexpr double kFar = 1.4e-3;  // one minus the cosine of three degrees
-    const double moved = lit_ ? apart(sun_, lit_by_) : 1.0;
-    if (moved > kFar) {
-        weather_->add_light_pass(ctx, field_sun_, sun_depth_, 0, kParts);
+    const CloudsField::Changed changed = field_->prepare(ctx, now_, sun_depth_);
+    unsettled_ = changed.all ? kFarTurns + 1 : std::max(unsettled_ - 1, 0);
+    if (changed.ground) {
         add_shade_pass(ctx);
-        lit_ = true;
-        lit_by_ = sun_;
-        next_part_ = 0;
-        unsettled_ = kFarTurns + 1;
-    } else if (weather_->throwing()) {
-        weather_->add_thrown_pass(ctx, field_sun_, 0);
-    } else if (next_part_ > 0 || moved > (weather_->glows() ? kGlowSunJump : kSunJump)) {
-        // A part in each frame, or every such round would show as a jerk.
-        const int part = next_part_;
-        if (part < kParts) {
-            weather_->add_light_pass(ctx, field_sun_, sun_depth_, part, 1);
-        } else {
-            weather_->add_thrown_pass(ctx, field_sun_, part - kParts);
-        }
-        lit_by_ = part == 0 ? sun_ : lit_by_;
-        next_part_ = (part + 1) % (kParts + (weather_->glows() ? CloudsWeather::kThrownSlices : 0));
-        if (part + 1 == kParts) {
-            add_shade_pass(ctx);
-        }
     }
 }
 
@@ -472,7 +440,7 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
                    march_extent.height, name, target.format.views);
     constexpr VkImageLayout kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     constexpr VkDescriptorType kTexture = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    const CloudsWeather& w = *weather_;
+    const CloudsField& w = *field_;
     for (std::size_t slot = 0; slot < found->sets.size(); ++slot) {
         for (std::size_t turn = 0; turn < 2; ++turn) {
             const VkImageView distance = found->distance[with_far ? 0 : turn].view;
@@ -597,7 +565,7 @@ void CloudsPass::write_far(ViewImages& v, std::span<const SceneView> cameras, st
     b.turn = {static_cast<float>(column), static_cast<float>(row), static_cast<float>(keep),
               1.0e-3F * sky_.soft};
     write_veils(b.veils);
-    const std::array<float, 4>& air = weather_->air();
+    const std::array<float, 4>& air = field_->air();
     b.air = {air[0], air[1], air[2], air[3]};
     // Two closed decks, seen from between them, meet at the horizon: sky would show there if they
     // faded before.
@@ -712,7 +680,7 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     const auto march = [&](std::string_view step, VkPipeline pipe,
                            const std::vector<Image*>& before, Image* to, Image* far,
                            const gpu::CloudsPush& numbers, std::uint32_t mask, const void* rate) {
-        CloudsWeather& w = *weather_;
+        CloudsField& w = *field_;
         std::vector<ImageUse> uses{{depth, Use::SampledGraphics},
                                    {&w.field, Use::SampledGraphics},
                                    {&w.soft, Use::SampledGraphics},

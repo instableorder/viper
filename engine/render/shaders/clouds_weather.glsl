@@ -24,6 +24,55 @@ const float WEATHER_NOISE_MOST = 5.0;  // of the tile of small eddies
 
 const float WEATHER_MOIST = 0.9;  // air that lacks less water than this is about to be cloud (g/kg)
 
+#ifdef CLOUD_BOXES
+#include "clouds_boxes.h"
+// Before this is included BOXES_MIDDLE is the middle of all boxes in the field (m).
+//
+// The box that a place lies in, and how much of the next one there is already. Coarser boxes also stand in for what is
+// read coarsely, `foot` metres at once: there are no mips.
+int weather_box = 0;
+float weather_next = 0.0;
+float weather_far(vec3 at) {
+    vec2 off = abs(at.xy - BOXES_MIDDLE);
+    return max(off.x, off.y);
+}
+void weather_enter(vec3 at, float foot) {
+    float far = weather_far(at);
+    weather_box = max(box_of(far), min(int(log2(max(foot / (VIPER_BOX_WIDE_M / float(VIPER_BOX_SIZE)), 1.0)) + 0.5), VIPER_BOXES - 1));
+    weather_next = box_next(weather_box, far);
+}
+vec4 weather_air(vec4 air) { return vec4(VIPER_BOX_HIGH_M, box_voxel(weather_box), 1.0e6, 0.0); }
+
+// Where a place is in a box's part of a volume, 0..1. Not so close to its first and last layer that there would be some of the
+// box beside it.
+vec3 box_place(vec3 at, float wide, int first, int layers, int all) {
+    float up = (at.z + VIPER_WEATHER_FIELD_FLOOR_M) * (float(layers) / VIPER_BOX_HIGH_M);
+    return vec3(at.xy / wide, (float(first) + clamp(up, 0.5, float(layers) - 0.5)) / float(all));
+}
+vec3 box_field_place(int box, vec3 at) { return box_place(at, box_wide(box), box_first(box), box_layers(box), VIPER_BOX_LAYERS); }
+vec3 box_light_place(int box, vec3 at) { return box_place(at, box_wide(box), box_light_first(box), box_light_layers(box), VIPER_BOX_LIGHT_LAYERS); }
+// The middle of a cell of a box, of all those that repeat the one that is closest to the middle.
+vec2 box_at(int box, ivec2 cell, int size) {
+    vec2 at = (vec2(cell) + 0.5) * (box_wide(box) / float(size));
+    return at + box_wide(box) * round((BOXES_MIDDLE - at) / box_wide(box));
+}
+
+// What the field holds at a place, on average over some `foot` metres.
+vec2 weather_field(sampler3D field, vec4 air, vec3 at, float foot) {
+    weather_enter(at, foot);
+    vec2 f = textureLod(field, box_field_place(weather_box, at), 0.0).xy;
+    return weather_next > 0.0 ? mix(f, textureLod(field, box_field_place(weather_box + 1, at), 0.0).xy, weather_next) : f;
+}
+// And the volumes of light.
+vec4 weather_light(sampler3D light, vec4 air, vec3 at) {
+    weather_enter(at, 0.0);
+    vec4 l = textureLod(light, box_light_place(weather_box, at), 0.0);
+    return weather_next > 0.0 ? mix(l, textureLod(light, box_light_place(weather_box + 1, at), 0.0), weather_next) : l;
+}
+float weather_no_storm(vec4 air, vec3 at) { return 0.0; }
+#else
+vec4 weather_air(vec4 air) { return air; }
+
 // Where a place is in the volumes, 0..1.
 vec3 weather_place(vec4 air, vec3 at) {
     at.z = at.z > air.z ? max(at.z - air.w, air.z) : at.z;
@@ -58,6 +107,13 @@ vec3 weather_light_at(vec4 air, vec3 place) {
     return weather_at(air, place * vec3(vec2(weather_light_tile(air)), 1.0));
 }
 
+// What the field holds at a place, on average over some `foot` metres. No coarser than this, or flat banks are thinner than a
+// voxel is high.
+vec2 weather_field(sampler3D field, vec4 air, vec3 at, float foot) {
+    return textureLod(field, weather_place(air, at), min(log2(max(foot / air.y, 1.0)), 2.0)).xy;
+}
+vec4 weather_light(sampler3D light, vec4 air, vec3 at) { return textureLod(light, weather_light_place(air, at), 0.0); }
+#endif
 
 // The field holds how much more water there is than the air can hold (g/kg), in finer steps the closer
 // it is to none, and how strong eddies as wide as a voxel are there, on average, that it does not hold.
@@ -73,7 +129,7 @@ float weather_fray(float stored) { return stored * stored; }
 
 // How far eddies smaller than `foot` metres change the water here and there: half as wide, 0.7 times as
 // strong.
-float weather_unseen(vec4 air, float fray, float foot) { return fray * sqrt(5.1 * max(foot / air.y, 0.125)); }
+float weather_unseen(float voxel, float fray, float foot) { return fray * sqrt(5.1 * max(foot / voxel, 0.125)); }
 
 // The droplets (g/kg) in a place where the water beyond what the air holds is `excess` on average and
 // changes by `unseen` here and there: some of it may be cloud where the average is none.
@@ -91,8 +147,8 @@ const float WEATHER_SHAPE_M = 120.0;
 const float WEATHER_TORN = 0.09;
 
 // How far the smallest heads (x) and wisps (y) move the rim of a shape, m; about twice that at most.
-vec2 weather_shape_relief(vec4 air, float crisp) {
-    return air.y * vec2(mix(0.55, 1.25, smoothstep(0.5, 0.95, crisp)) * smoothstep(0.0, 0.35, crisp), min(2.4, 48.0 / air.y) * smoothstep(0.03, 0.08, crisp) * (1.0 - smoothstep(0.10, 0.42, crisp)));
+vec2 weather_shape_relief(float voxel, float crisp) {
+    return voxel * vec2(mix(0.55, 1.25, smoothstep(0.5, 0.95, crisp)) * smoothstep(0.0, 0.35, crisp), min(2.4, 48.0 / voxel) * smoothstep(0.03, 0.08, crisp) * (1.0 - smoothstep(0.10, 0.42, crisp)));
 }
 
 // The droplets (g/kg) `inside` metres within a shape, on average over `foot` metres. Growing cloud is full of
@@ -111,7 +167,7 @@ float weather_stored_water(vec4 air, float shapes, vec3 at, vec2 f, float foot) 
     if (shapes > 0.0 && at.z <= air.z) {
         return weather_shape_water(excess * WEATHER_SHAPE_M, f.y, at.z, foot);
     }
-    return weather_water(excess, weather_unseen(air, weather_fray(f.y), foot));
+    return weather_water(excess, weather_unseen(air.y, weather_fray(f.y), foot));
 }
 
 #endif

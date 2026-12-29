@@ -28,7 +28,7 @@
 #pragma once
 
 #include "atmosphere.hpp"
-#include "clouds_weather_pass.hpp"
+#include "clouds_field.hpp"
 #include "context.hpp"
 #include "edge_rate.hpp"
 #include "feature.hpp"
@@ -70,9 +70,7 @@ public:
     // What low clouds are like from place to place; empty if it is the same everywhere.
     [[nodiscard]] std::span<const clouds::Place> places() const noexcept { return places_; }
     // The light and the far view show this sky as it stays, as long as nothing moves.
-    [[nodiscard]] bool settled() const noexcept {
-        return lit_ && next_part_ == 0 && unsettled_ == 0;
-    }
+    [[nodiscard]] bool settled() const noexcept { return field_->settled() && unsettled_ == 0; }
 
 private:
     struct Pipes {
@@ -150,18 +148,13 @@ private:
     RenderSettings settings_;
     clouds::Weather sky_;
     std::vector<clouds::Place> places_;
-    std::unique_ptr<CloudsWeather> weather_;
+    std::unique_ptr<CloudsField> field_;
     Image sun_depth_;  // of cloud over the ground
     Image shade_;      // what that leaves of the light
-    // The light volumes: the sun they were last lit by, and the next part to renew.
-    sim::Vec3 sun_;
-    float3 field_sun_;  // clouds::field_sun
-    sim::Vec3 lit_by_;
-    bool lit_ = false;
+    CloudsField::Now now_{};
     // Frames until the far view may keep what it has: while light is made anew that would be from
     // before, for each pixel from another time, which shows as a grid.
     int unsettled_ = 0;
-    int next_part_ = 0;
     VkSampler field_sampler_ = VK_NULL_HANDLE;  // repeats across the ground, not in height
     VkSampler detail_sampler_ = VK_NULL_HANDLE;
     VkSampler nearest_ = VK_NULL_HANDLE;

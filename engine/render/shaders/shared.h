@@ -374,6 +374,22 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 #define VIPER_WEATHER_NOISE_SIZE 128
 #define VIPER_WEATHER_NOISE_LEVELS 6
 
+// The clouds around the aircraft, in boxes one in the other (clouds_boxes.h).
+#define VIPER_BOXES 6
+#define VIPER_BOX_SIZE 1024        // voxels along each side of a box
+#define VIPER_BOX_WIDE_M 20480.0f  // the first; each other one is twice as wide as that before
+#define VIPER_BOX_HIGH_M 5120.0f   // all are as high
+#define VIPER_BOX_LAYERS 520       // of all of them (box_first)
+#define VIPER_BOX_LIGHT_SIZE 256   // the volumes of light
+#define VIPER_BOX_LIGHT_LAYERS 320
+#define VIPER_BOX_CLEAR_SIZE 256  // the maps of clear air
+#define VIPER_BOX_CLEAR_LAYERS 40  // of each box
+#define VIPER_BOX_GROUND_SIZE 1024  // the maps of depth over the ground and of shade
+// How far from the middle a box is used, over its width: what lies beyond is being made anew.
+#define VIPER_BOX_USED 0.40f
+#define VIPER_AROUND_M 655360.0f  // the widest: all noise repeats after that, and the map of the weather
+#define VIPER_AROUND_SQUARES 16   // over VIPER_WEATHER_TILE_M
+
 // The veils of ice over them (clouds_veils.glsl), a map for each over VIPER_CLOUDS_MAP_M.
 #define VIPER_VEIL_CIRRUS 0
 #define VIPER_VEIL_CIRROSTRATUS 1
@@ -434,6 +450,11 @@ struct WeatherPush {
     int axis;        // clouds_weather_clear.comp; clouds_weather_eddies.comp: which size this is
     int first;       // the first layer to work on
     int upper_kind;  // clouds::Upper
+    // Of the clouds around the aircraft only (clouds_boxes.h):
+    int box;      // which one
+    vec2 middle;  // of all of them, in the field (m)
+    int from_x;   // the first cell to work on along the ground
+    int from_y;
 };
 
 // The clouds passes (src/clouds_pass.hpp): what every eye shares. Each eye's

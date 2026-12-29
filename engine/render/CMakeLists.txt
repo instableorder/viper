@@ -3,6 +3,7 @@
 add_library(viper_render STATIC
   src/atmosphere.cpp
   src/clouds.cpp
+  src/clouds_kit.cpp
   src/clouds_pass.cpp
   src/clouds_weather.cpp
   src/clouds_weather_pass.cpp
