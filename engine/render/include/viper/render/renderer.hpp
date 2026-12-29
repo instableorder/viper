@@ -116,6 +116,9 @@ struct RenderSettings {
     double near_plane = 0.05;         // m
     double render_scale = 1.0;        // scene target size / window size (0.25..2)
     std::uint32_t msaa = 4;           // samples per pixel in the scene pass (1 = off; 2, 4, 8)
+    // Both eyes only: how far from the middle of the view to its edge, by angle, all is as fine as
+    // it can be; beyond that blocks of pixels are shaded at once (EdgeRate). 1: nowhere.
+    double sharp_to = 1.0;
     DebugView debug_view = DebugView::Final;
     bool velocity = false;            // keep a velocity target (on by itself for the velocity view)
     bool exposure_at_once = false;    // the automatic exposure does not take its time: for pictures

@@ -11,6 +11,7 @@ add_library(viper_render STATIC
   src/context.cpp
   src/debug_ui.cpp
   src/display_pass.cpp
+  src/edge_rate.cpp
   src/exposure.cpp
   src/eye_mask_pass.cpp
   src/gpu.cpp

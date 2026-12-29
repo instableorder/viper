@@ -580,9 +580,21 @@ VkPipeline create_graphics_pipeline(Gpu& gpu, const GraphicsPipelineDesc& d) {
     rci.pColorAttachmentFormats = d.color_formats.data();
     rci.depthAttachmentFormat = d.depth_format;
 
+    // For both eyes at once: may be drawn with an image of rates (EdgeRate), which replaces 1 x 1.
+    VkPipelineFragmentShadingRateStateCreateInfoKHR rate{};
+    rate.sType = VK_STRUCTURE_TYPE_PIPELINE_FRAGMENT_SHADING_RATE_STATE_CREATE_INFO_KHR;
+    rate.fragmentSize = {1, 1};
+    rate.combinerOps[0] = VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
+    rate.combinerOps[1] = VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR;
+    const bool rated = gpu.shading_rate_texel() > 0 && d.view_mask != 0;
+
     VkGraphicsPipelineCreateInfo ci{};
     ci.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-    ci.pNext = &rci;
+    if (rated) {
+        rate.pNext = &rci;
+        ci.flags = VK_PIPELINE_CREATE_RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR;
+    }
+    ci.pNext = rated ? static_cast<const void*>(&rate) : static_cast<const void*>(&rci);
     ci.stageCount = shaded ? 2 : 1;
     ci.pStages = stages;
     ci.pVertexInputState = &vin;

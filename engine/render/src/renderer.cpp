@@ -7,6 +7,7 @@
 #include "cockpit_pass.hpp"
 #include "context.hpp"
 #include "display_pass.hpp"
+#include "edge_rate.hpp"
 #include "exposure.hpp"
 #include "eye_mask_pass.hpp"
 #include "feature.hpp"
@@ -172,7 +173,8 @@ struct Renderer::Modules {
           resolve(ctx),
           tonemap(ctx),
           screenshot(gpu),
-          view_shot(gpu) {}
+          view_shot(gpu),
+          edge_rate(gpu) {}
 
     RenderContext ctx;
     Atmosphere atmosphere;
@@ -187,6 +189,7 @@ struct Renderer::Modules {
     Screenshot screenshot;
     Screenshot view_shot;  // an extra view's picture
     std::string view_shot_name;
+    EdgeRate edge_rate;                    // of the main view
     std::unique_ptr<TerrainPass> terrain;  // null without a theatre
     std::unique_ptr<StressPass> stress;    // null unless a stress scene was added
     std::unique_ptr<CloudsPass> clouds;    // null until set_sky()
@@ -934,10 +937,22 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         ViewState& v = *d.state;
         const std::string_view view_name =
             d.spec != nullptr ? std::string_view{d.spec->name} : "main";
+        if (d.spec == nullptr) {
+            std::vector<Fov> eyes;
+            for (const SceneView& c : d.cameras) {
+                eyes.push_back(c.fov);
+            }
+            m.edge_rate.update(v.target.extent, eyes, rs.sharp_to, false);
+        }
         add_view_passes(v, d.features, view_name);
         {
-            ResolvedContext rc{*graph_,   view_name, v.sets[frame_index_],
-                               d.cameras, v.target,  frame_index_};
+            ResolvedContext rc{*graph_,
+                               view_name,
+                               v.sets[frame_index_],
+                               d.cameras,
+                               v.target,
+                               frame_index_,
+                               d.spec == nullptr ? m.edge_rate.next() : nullptr};
             for (Feature* f : m.features) {
                 if ((d.features & f->bit()) != 0) {
                     f->add_resolved_passes(rc);
@@ -1047,7 +1062,8 @@ void Renderer::add_view_passes(ViewState& v, FeatureMask mask, std::string_view 
     graph_->add_pass(
         pass_name, std::move(uses), std::move(buffers),
         [this, &t, set, msaa, velocity, depth_resolve, active = std::move(active), slot,
-         sun_shadows, ref = v.ref_eye, name = std::string{name}](PassContext& c) {
+         sun_shadows, ref = v.ref_eye, name = std::string{name},
+         rate = name == "main" ? m.edge_rate.next() : nullptr](PassContext& c) {
             // With MSAA the scene goes into the multisampled images; the
             // resolve pass averages the colour into the target's after, and
             // depth is resolved here, at the end of the pass.
@@ -1077,6 +1093,7 @@ void Renderer::add_view_passes(ViewState& v, FeatureMask mask, std::string_view 
             }
             VkRenderingInfo ri{};
             ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+            ri.pNext = rate;
             ri.renderArea = {{0, 0}, ext};
             ri.layerCount = 1;
             ri.viewMask = t.format.view_mask();

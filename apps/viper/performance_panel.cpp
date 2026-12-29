@@ -41,6 +41,7 @@ PerformancePanel::PerformancePanel(render::RenderSettings& settings, render::clo
       sky_(sky),
       start_sky_(sky),
       render_scale_(settings.render_scale),
+      sharp_to_(settings.sharp_to),
       clouds_march_scale_(settings.clouds_march_scale) {}
 
 void PerformancePanel::draw(const render::Renderer& renderer) {
@@ -73,6 +74,7 @@ void PerformancePanel::draw_picture() {
         return;
     }
     slider_on_release("render scale", render_scale_, settings_.render_scale, 0.25, 2.0);
+    slider_on_release("headset: sharp to (1: its edge)", sharp_to_, settings_.sharp_to, 0.3, 1.0);
     ImGui::TextUnformatted("anti-aliasing");
     for (const std::uint32_t samples : {1U, 2U, 4U, 8U}) {
         ImGui::SameLine();
@@ -172,6 +174,7 @@ void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
 
 void PerformancePanel::reset() {
     settings_.render_scale = start_.render_scale;
+    settings_.sharp_to = start_.sharp_to;
     settings_.msaa = start_.msaa;
     settings_.terrain_lod_pixels = start_.terrain_lod_pixels;
     settings_.terrain_mesh = start_.terrain_mesh;

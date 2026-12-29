@@ -78,6 +78,10 @@
 //                          cockpit, the window mirrors the left eye; keypad 5 recentres
 //     --no-eye-mask        VR only: also shade what the headset's lenses never show (to
 //                          compare; by default the runtime's hidden-area mask is drawn first)
+//     --vr-sharp F         how far from the middle of the view to its edge, by angle, all is as
+//     fine as
+//                          it can be, 0.3..1; beyond that the GPU shades blocks of pixels at once,
+//                          which is quicker (default 1: nowhere; console: render vr-sharp F; F5)
 //     --menu               show the main menu (RmlUi product UI spike; Esc toggles it)
 //     --cockpit FILE       a cockpit model (.glb) in place of the code placeholder:
 //                          the head starts at its pt_eye_design (tools/art/
@@ -339,6 +343,7 @@ struct Options {
     std::optional<std::uint16_t> opentrack;
     bool vr = false;
     bool no_eye_mask = false;  // VR only: ignore the runtime's hidden-area mask
+    double vr_sharp = 1.0;     // RenderSettings::sharp_to
     bool menu = false;
     std::string screenshot;
     double screenshot_after = 4.0;
@@ -444,6 +449,7 @@ bool of_a_view(std::string_view option) {
                                        "--debug-view"sv,
                                        "--msaa"sv,
                                        "--render-scale"sv,
+                                       "--vr-sharp"sv,
                                        "--terrain-mesh"sv,
                                        "--terrain-mesh-pixels"sv,
                                        "--terrain-lod-pixels"sv};
@@ -680,6 +686,8 @@ bool parse_options(std::span<const std::string> args, bool view_only, Options& o
             o.vr = true;
         } else if (a == "--no-eye-mask") {
             o.no_eye_mask = true;
+        } else if (a == "--vr-sharp") {
+            ok = parse_number(value(), o.vr_sharp) && o.vr_sharp >= 0.3 && o.vr_sharp <= 1.0;
         } else if (a == "--menu") {
             o.menu = true;
         } else if (a == "--fight") {
@@ -897,6 +905,7 @@ render::RenderSettings render_settings(const Options& o, bool headset) {
     render::RenderSettings settings;
     settings.fixed_ev100 = o.exposure;
     settings.render_scale = o.render_scale;
+    settings.sharp_to = o.vr_sharp;
     settings.msaa = o.msaa;
     settings.debug_view = o.debug_view;
     // A headset eye has several times a monitor's pixels, so a finer mesh can want
@@ -1612,7 +1621,8 @@ int main(int argc, char** argv) {
     console.add_command(
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
-        "mie, hud, displays (cockpit display brightness), fov, scale, clouds on|off, "
+        "mie, hud, displays (cockpit display brightness), fov, scale, vr-sharp (how far out the "
+        "headset's picture is as fine as it can be, 0.3 to 1), clouds on|off, "
         "sky NAME[,NUMBER=VALUE...] (as --clouds-weather; takes a second or two), "
         "cloud-quality film|reference|high|target|low, cloud-scale (0: the "
         "quality's) and cloud-steps (how often a ray looks at most, 0: the quality's), "
@@ -1630,7 +1640,7 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 15> knobs{
+            const std::array<Knob, 16> knobs{
                 {{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                  {"ev", &settings.exposure_compensation, -6.0, 6.0},
                  {"relief", &settings.relief, 0.0, 1.0},
@@ -1639,6 +1649,7 @@ int main(int argc, char** argv) {
                  {"displays", &settings.display_brightness, 0.0, 8.0},
                  {"fov", &view.vfov_deg, 10.0, 120.0},
                  {"scale", &settings.render_scale, 0.25, 2.0},
+                 {"vr-sharp", &settings.sharp_to, 0.3, 1.0},
                  {"cloud-keep", &settings.clouds_keep, 0.0, 0.98},
                  {"terrain-lod-pixels", &settings.terrain_lod_pixels, 1.0, 16.0},
                  {"stress-min-pixels", &settings.stress_min_pixels, 0.0, 50.0},
@@ -1763,7 +1774,8 @@ int main(int argc, char** argv) {
                 }
             }
             out.emplace_back(
-                "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels|"
+                "usage: render "
+                "ev100|ev|relief|mie|hud|displays|fov|scale|vr-sharp|terrain-lod-pixels|"
                 "cloud-keep|cloud-scale|cloud-steps|"
                 "stress-min-pixels|stress-tree-far-pixels|stress-shadow-strength|"
                 "stress-shadow-far-texels|"

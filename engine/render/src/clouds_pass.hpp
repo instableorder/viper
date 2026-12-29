@@ -30,6 +30,7 @@
 #include "atmosphere.hpp"
 #include "clouds_weather_pass.hpp"
 #include "context.hpp"
+#include "edge_rate.hpp"
 #include "feature.hpp"
 
 #include <viper/sim/vec.hpp>
@@ -174,6 +175,7 @@ private:
     VkPipeline shade_pipe_ = VK_NULL_HANDLE;
     VkSampler veil_sampler_ = VK_NULL_HANDLE;  // sharp however flat one looks
     FormatCache<Pipes> pipes_;
+    EdgeRate march_rate_;  // of the near march, whose image is even in angle
     std::vector<std::unique_ptr<ViewImages>> views_;
 };
 

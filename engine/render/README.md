@@ -72,6 +72,7 @@ descriptor sets:
 | `terrain_pass` | the terrain streamer (`terrain_renderer`), its upload pass and pipeline |
 | `hud_pass` | HUD segment buffers and the line pipeline (drawn on the output) |
 | `stress_pass` | the stress scene (`features::kStress`, `--stress`): one vertex and index buffer of meshes, an instance table, one GPU cull per frame and indirect draws (below) |
+| `edge_rate` | coarser shading towards the edge of a headset's view (below) |
 | `clouds_pass`, `clouds_weather_pass` | the clouds of one sky (`features::kClouds`, `Renderer::set_sky`): the field and its light volumes; the march, the far view and the depth-aware upsample (below) |
 | `display_pass` | cockpit display images (`Scene::displays`: MFDs, DED): 2D lines drawn into mipmapped images in the material table, before the views |
 | `cockpit_pass` | the placeholder cockpit mesh, opaque and glass pipelines; its screens show the display images |
@@ -240,6 +241,10 @@ the cockpit itself is nearer than the layer and stays clear. `render clouds off`
 
 The layer, the pace of a ray and the upsample's weights are in headers that C++ can include too (`clouds_ray.h`,
 `clouds_upsample.h`): `test_clouds` runs the shader's own code.
+
+*Towards the edge of a headset's view* (`edge_rate`, `RenderSettings::sharp_to`, `--vr-sharp`, F5; off by default) the GPU can shade blocks of
+2 x 2 pixels at once, in the scene pass, the march of near clouds and their last step (`VK_KHR_fragment_shading_rate`; without it nothing
+changes). Edges of triangles stay as fine as they are. At 0.75 a frame over Red Rock takes a sixth less, at 0.6 a quarter.
 
 Light is in physical units: the sun is 128,000 lux at the top of the
 atmosphere, surfaces are Lambertian (luminance in cd/m2). Every shader that

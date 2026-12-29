@@ -64,6 +64,7 @@ struct ResolvedContext {
     std::span<const SceneView> cameras;  // one per layer of the target
     ViewTarget& target;
     std::uint32_t slot;
+    const void* edge_rate;  // EdgeRate::next(), for passes into the target
 };
 
 // A view's output image, for features drawn after tonemapping.

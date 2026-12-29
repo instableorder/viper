@@ -2,6 +2,7 @@
 // the share of an eye's image the triangles hide. No GPU.
 #include "test_harness.hpp"
 
+#include <viper/render/edge_rate.hpp>
 #include <viper/render/eye_mask.hpp>
 
 #include <array>
@@ -57,4 +58,24 @@ VIPER_TEST("eye mask: the hidden share of the image") {
     CHECK(near_share(eye_mask_hidden_share(all, kFov), 1.0));
     const std::array<float2, 3> outside{float2{2.0F, 0.0F}, float2{3.0F, 0.0F}, float2{2.0F, 1.0F}};
     CHECK(eye_mask_hidden_share(outside, kFov) == 0.0);
+}
+
+VIPER_TEST("edge rate: the middle of a headset's view is as fine as it can be, its edge is not") {
+    constexpr double kEdge = 0.91;  // 52 degrees
+    CHECK(edge_rate_at(0.0, 0.0, kEdge, 0.3) == 0);
+    int last = 0;
+    for (int i = 0; i <= 100; ++i) {
+        const double angle = kEdge * i / 100.0;
+        const int rate = edge_rate_at(std::tan(angle), 0.0, kEdge, 0.7);
+        CHECK(rate == 0 || angle > 0.7 * kEdge - 1e-9);
+        CHECK(rate >= last);
+        last = rate;
+        // Nowhere, if all of it is to be sharp.
+        CHECK(edge_rate_at(0.0, -std::tan(angle), kEdge, 1.0) == 0);
+    }
+    CHECK(last == 5);
+    // Blocks lie along the way outwards.
+    const double between = std::tan(0.76 * kEdge);
+    CHECK(edge_rate_at(between, 0.0, kEdge, 0.7) == 4);
+    CHECK(edge_rate_at(0.0, between, kEdge, 0.7) == 1);
 }
