@@ -71,7 +71,8 @@ VIPER_TEST("weather: nothing jumps from one minute to the next, or a few hundred
                 const double t = january() + season + minute / 1440.0;
                 const Weather w = at_home(m, t);
                 CHECK(std::abs(w.pressure - last.pressure) < 0.15);
-                CHECK(std::abs(w.temperature - last.temperature) < 0.8);
+                // In the first drops of a shower it gets cooler quickly.
+                CHECK(std::abs(w.temperature - last.temperature) < 1.2);
                 CHECK(std::abs(w.wind[0] - last.wind[0]) < 0.5 &&
                       std::abs(w.wind[1] - last.wind[1]) < 0.5);
                 CHECK(std::abs(w.low.cover - last.low.cover) < 0.15);

@@ -612,10 +612,17 @@ Weather WeatherModel::weather_at(double latitude, double longitude, double days,
     }
     const double dry = season(c.dew_spread, days) * (0.55 + 0.45 * noon) *
                        (1.0 + 0.22 * noise(x, y, days, 700.0, 2.2, kDry, doubt)) *
-                       (1.0 - 0.55 * a.deck) * (1.0 - 0.45 * (a.showers > 0.0 ? a.thunder : 0.0)) *
+                       (1.0 - 0.55 * a.deck) * (1.0 - 0.22 * (a.showers > 0.0 ? a.thunder : 0.0)) *
                        (1.0 + 0.4 * (1.0 - c.sea) * a.cold);
-    w.dew_point =
-        w.temperature - std::max({dry * (1.0 - 0.85 * clamp01(0.8 * w.rain)) * (1.0 - fog), 0.2});
+    // Air holds no more than comes with it: over a desert that is little even on days with storms.
+    const double most = season(c.temperature, days) - season(c.dew_spread, days) + 15.0 +
+                        15.0 * std::max(a.deck, a.sector);
+    const double spread = std::max({dry * (1.0 - fog), w.temperature - most, 0.2});
+    w.dew_point = w.temperature - spread;
+    // Rain that dries up on its way cools the air and makes it moister, until the two nearly meet.
+    const double wet = 1.0 - dm::exp(-0.10 * w.rain);
+    w.temperature -= 0.53 * spread * wet;
+    w.dew_point += 0.27 * spread * wet;
 
     // Clouds. Heaps begin where air from the ground has cooled to its dew point.
     const double lifted =
