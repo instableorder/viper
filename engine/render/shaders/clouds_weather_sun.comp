@@ -6,6 +6,7 @@
 // (clouds_shade.comp reads its lowest layer).
 // CLOUD_BOXES: of one of the boxes around the aircraft (clouds_boxes.h), pc.box.
 #define BOXES_MIDDLE pc.middle
+#define BOXES_WHOLE 1
 #include "shared.h"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -37,9 +38,11 @@ void main() {
     float coarse = float(1 << pc.box);
     c.xy += ivec2(pc.from_x, pc.from_y);
 #ifdef GROUND
+    c.xy &= VIPER_BOX_GROUND_SIZE - 1;
     vec3 at = vec3(box_at(pc.box, c.xy, VIPER_BOX_GROUND_SIZE), -100.0);
     c.z = pc.box;
 #else
+    c.xy &= VIPER_BOX_LIGHT_SIZE - 1;
     c.z += pc.first;
     vec3 at = vec3(box_at(pc.box, c.xy, VIPER_BOX_LIGHT_SIZE), box_light_up(pc.box, c.z));
     c.z += box_light_first(pc.box);

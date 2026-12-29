@@ -10,6 +10,7 @@
 // the clouds are over the ground (m).
 // CLOUD_BOXES: of one of the boxes around the aircraft (clouds_boxes.h), pc.box.
 #define BOXES_MIDDLE pc.middle
+#define BOXES_WHOLE 1
 #include "shared.h"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -154,6 +155,9 @@ void in_layers(ivec2 column, int layers, int first, float cell_m) {
 
 void main() {
     ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(pc.from_x, pc.from_y, pc.first);
+#ifdef CLOUD_BOXES
+    c.xy &= VIPER_BOX_LIGHT_SIZE - 1;
+#endif
     vec3 at = cell_at(c);
 #ifdef CLOUD_BOXES
     int layers = box_light_layers(pc.box);

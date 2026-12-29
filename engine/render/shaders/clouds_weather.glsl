@@ -26,7 +26,8 @@ const float WEATHER_MOIST = 0.9;  // air that lacks less water than this is abou
 
 #ifdef CLOUD_BOXES
 #include "clouds_boxes.h"
-// Before this is included BOXES_MIDDLE is the middle of all boxes in the field (m).
+// Before this is included BOXES_MIDDLE is the middle of all boxes in the field (m), and BOXES_WHOLE is defined if a box is used
+// up to its edge: for light in it, which has to be right when it gets to where it is seen.
 //
 // The box that a place lies in, and how much of the next one there is already. Coarser boxes also stand in for what is
 // read coarsely, `foot` metres at once: there are no mips.
@@ -34,6 +35,9 @@ int weather_box = 0;
 float weather_next = 0.0;
 float weather_far(vec3 at) {
     vec2 off = abs(at.xy - BOXES_MIDDLE);
+#ifdef BOXES_WHOLE
+    off *= VIPER_BOX_USED / 0.49;
+#endif
     return max(off.x, off.y);
 }
 void weather_enter(vec3 at, float foot) {

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <clouds_boxes.h>
+#include <cmath>
 #include <utility>
 
 namespace viper::render {
@@ -31,6 +32,20 @@ std::array<std::uint32_t, 3> groups(const std::array<int, 2>& size, int layers, 
         CloudsKit::groups(static_cast<std::uint32_t>(size[0])),
         CloudsKit::groups(static_cast<std::uint32_t>(size[1])),
         CloudsKit::groups(static_cast<std::uint32_t>(layers), static_cast<std::uint32_t>(each))};
+}
+
+// How wide a tile of a box is (m), and after how many of them everything repeats.
+constexpr int kTilesAcross = 16;
+float tile_m(int box) {
+    return gpu::box_wide(box) / static_cast<float>(kTilesAcross);
+}
+int tiles_around(int box) {
+    return kTilesAcross << (VIPER_BOXES - 1 - box);
+}
+// The way from one tile to another, the shorter one round.
+int tiles_from(int a, int b, int around) {
+    const int way = ((b - a) % around + around) % around;
+    return way > around / 2 ? way - around : way;
 }
 
 // How high over its base a cumulus gets at most (m): clouds_low_shapes.glsl, cumulus().
@@ -134,6 +149,66 @@ CloudsAround::Part CloudsAround::slab(int i) {
             .layers = kSlab};
 }
 
+std::vector<CloudsAround::Piece> CloudsAround::pieces_of(const Strip& strip) {
+    std::vector<Piece> all;
+    const int box = strip.box;
+    const auto thin = static_cast<std::size_t>(strip.axis);
+    const std::size_t length = 1 - thin;
+    // A part `wide` cells wide around the strip and as long as the box, of volumes with `size`
+    // cells along a side.
+    const auto part = [&](int size, int wide, int first, int layers) {
+        const int tile = size / kTiles;
+        Part p{.box = box, .from = {}, .size = {size, size}, .first = first, .layers = layers};
+        p.from[thin] = strip.tile * tile - (wide - tile) / 2;
+        p.size[thin] = wide;
+        return p;
+    };
+    // So many layers of a tile take some 0.1 ms.
+    constexpr int kLayers = 16;
+    for (int first = 0; first < gpu::box_layers(box); first += kLayers) {
+        for (int along = 0; along < kTiles; ++along) {
+            Part p =
+                part(VIPER_BOX_SIZE, kTile, first, std::min(kLayers, gpu::box_layers(box) - first));
+            p.from[length] = along * kTile;
+            p.size[length] = kTile;
+            all.push_back({Step::Field, 0, p});
+        }
+    }
+    // As far as a cell of the map of clear air looks.
+    constexpr int kReach = 56;
+    constexpr int kCells = VIPER_BOX_CLEAR_SIZE / kTiles + 2 * kReach;
+    for (int axis = 0; axis < 2; ++axis) {
+        constexpr int kEach = 8;
+        for (int first = 0; first < VIPER_BOX_CLEAR_LAYERS; first += kEach) {
+            all.push_back({Step::Clear, axis, part(VIPER_BOX_CLEAR_SIZE, kCells, first, kEach)});
+        }
+    }
+    // Upwards all layers are needed at once: it goes by quarters of the strip instead.
+    constexpr int kQuarter = VIPER_BOX_CLEAR_SIZE / 4;
+    for (int from = 0; from < VIPER_BOX_CLEAR_SIZE; from += kQuarter) {
+        Part p = part(VIPER_BOX_CLEAR_SIZE, kCells, 0, VIPER_BOX_CLEAR_LAYERS);
+        p.from[length] = from;
+        p.size[length] = kQuarter;
+        all.push_back({Step::Clear, 2, p});
+    }
+    all.push_back(
+        {Step::Ground, 0, part(VIPER_BOX_GROUND_SIZE, VIPER_BOX_GROUND_SIZE / kTiles, 0, 1)});
+    // It also changes the light of the cells beside it.
+    constexpr int kLit = 2 * VIPER_BOX_LIGHT_SIZE / kTiles;
+    for (int first = 0; first < gpu::box_light_layers(box); first += kSlab) {
+        all.push_back({Step::Sun, 0, part(VIPER_BOX_LIGHT_SIZE, kLit, first, kSlab)});
+    }
+    all.push_back(
+        {Step::Thrown, kLayered, part(VIPER_BOX_LIGHT_SIZE, VIPER_BOX_LIGHT_SIZE / kTiles, 0, 1)});
+    for (int turn = 0; turn < kThrownTurns; ++turn) {
+        for (int first = 0; first < gpu::box_light_layers(box); first += kSlab) {
+            all.push_back({Step::Thrown, turn < kThrownTurns - 2 ? turn : kEven,
+                           part(VIPER_BOX_LIGHT_SIZE, kLit, first, kSlab)});
+        }
+    }
+    return all;
+}
+
 gpu::WeatherPush CloudsAround::push_for(const Part& part) const {
     gpu::WeatherPush push{};
     push.to_sun = {to_sun_.x, to_sun_.y, to_sun_.z, 0.0F};
@@ -147,16 +222,73 @@ gpu::WeatherPush CloudsAround::push_for(const Part& part) const {
     push.before.x = VIPER_WEATHER_SHAPE_WATER;
     push.most_high = VIPER_WEATHER_SHAPE_WATER;
     push.box = part.box;
-    push.middle = {middle_.x, middle_.y};
+    const std::array<int, 2>& middle = middle_[static_cast<std::size_t>(part.box)];
+    push.middle = {static_cast<float>(middle[0]) * tile_m(part.box),
+                   static_cast<float>(middle[1]) * tile_m(part.box)};
     push.from_x = part.from[0];
     push.from_y = part.from[1];
     push.first = part.first;
     return push;
 }
 
+void CloudsAround::run(VkCommandBuffer cmd, const Piece& piece) {
+    gpu::WeatherPush push = push_for(piece.part);
+    push.axis = piece.axis;
+    const auto run = [&](const char* shader, VkDescriptorSet set, int each = 1) {
+        kit_->run(cmd, shader, set, push, groups(piece.part.size, piece.part.layers, each));
+    };
+    switch (piece.step) {
+        case Step::Field: run("clouds_boxes_store.comp", store_set_, 8); break;
+        case Step::Clear:
+            run("clouds_boxes_clear.comp", clear_sets_[static_cast<std::size_t>(piece.axis)], 4);
+            break;
+        case Step::Ground: run("clouds_weather_sun.comp+GROUND+CLOUD_BOXES", ground_set_); break;
+        case Step::Sun: run("clouds_weather_sun.comp+CLOUD_BOXES", sun_set_); break;
+        case Step::Thrown: run("clouds_weather_thrown.comp+CLOUD_BOXES", thrown_set_); break;
+    }
+}
+
+void CloudsAround::add_pass(PrepareContext& ctx, Image& ground, std::vector<Piece> pieces) {
+    if (pieces.empty()) {
+        return;
+    }
+    if (ground_ != ground.image) {
+        kit_->write(ground_set_, {{6, ground.view}});
+        kit_->write(sun_set_, {{1, ground.view, kRead}});
+        ground_ = ground.image;
+    }
+    // Each step reads what those before it have written.
+    const Step step = pieces.front().step;
+    std::vector<ImageUse> uses;
+    switch (step) {
+        case Step::Field: uses = {{&field, Use::StorageWrite}}; break;
+        case Step::Clear: uses = {{&clear, Use::StorageWrite}}; break;
+        case Step::Ground:
+            uses = {{&field, Use::SampledCompute}, {&ground, Use::StorageReadWrite}};
+            break;
+        case Step::Sun:
+            uses = {{&field, Use::SampledCompute},
+                    {&ground, Use::SampledCompute},
+                    {&sun, Use::StorageWrite}};
+            break;
+        case Step::Thrown:
+            uses = {{&field, Use::SampledCompute},
+                    {&sun, Use::SampledCompute},
+                    {&clear, Use::SampledCompute},
+                    {&open, Use::StorageReadWrite}};
+            break;
+    }
+    const bool made = step == Step::Field || step == Step::Clear;
+    ctx.graph.add_pass(made ? "clouds made" : "clouds light", std::move(uses),
+                       [this, pieces = std::move(pieces)](PassContext& c) {
+                           for (const Piece& piece : pieces) {
+                               run(c.cmd, piece);
+                           }
+                       });
+}
+
 bool CloudsAround::make_all() {
     Gpu& g = ctx_.gpu();
-    CloudsKit& kit = *kit_;
     constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     g.submit_now([&](VkCommandBuffer cmd) {
         for (Image* i : {&field, &occupied_, &ways_[0], &ways_[1], &clear, &sun, &open}) {
@@ -171,17 +303,13 @@ bool CloudsAround::make_all() {
     for (int box = 0; box < VIPER_BOXES; ++box) {
         for (int first = 0; first < gpu::box_layers(box); first += kAtOnce) {
             const Part part{.box = box, .size = kAll, .first = first, .layers = kAtOnce};
-            g.submit_now([&](VkCommandBuffer cmd) {
-                kit.run(cmd, "clouds_boxes_store.comp", store_set_, push_for(part),
-                        groups(part.size, part.layers, 8));
-            });
+            g.submit_now([&](VkCommandBuffer cmd) { run(cmd, {Step::Field, 0, part}); });
         }
         g.submit_now([&](VkCommandBuffer cmd) {
-            gpu::WeatherPush push = push_for({.box = box});
-            for (push.axis = 0; push.axis < 3; ++push.axis) {
-                kit.run(cmd, "clouds_boxes_clear.comp",
-                        clear_sets_[static_cast<std::size_t>(push.axis)], push,
-                        groups(kCells, VIPER_BOX_CLEAR_LAYERS, 4));
+            for (int axis = 0; axis < 3; ++axis) {
+                run(cmd, {Step::Clear,
+                          axis,
+                          {.box = box, .size = kCells, .layers = VIPER_BOX_CLEAR_LAYERS}});
             }
         });
     }
@@ -191,56 +319,152 @@ bool CloudsAround::make_all() {
                        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
     });
-    return kit.ok();
+    strips_.clear();
+    return kit_->ok();
+}
+
+bool CloudsAround::follow(float2 eye) {
+    // Not back and forth with an aircraft that circles over the edge of a tile.
+    constexpr float kSlack = 0.6F;
+    constexpr int kJump = 4;  // tiles
+    const std::array<float, 2> at{eye.x, eye.y};
+    std::array<std::array<int, 2>, VIPER_BOXES> to = middle_;
+    for (int box = 0; box < VIPER_BOXES - 1; ++box) {  // the last holds all there is
+        const auto b = static_cast<std::size_t>(box);
+        for (std::size_t axis = 0; axis < 2; ++axis) {
+            const float tile = at[axis] / tile_m(box);
+            const auto nearest = static_cast<int>(std::lround(tile));
+            const int way = tiles_from(middle_[b][axis], nearest, tiles_around(box));
+            const float off = tile - static_cast<float>(nearest) + static_cast<float>(way);
+            if (std::abs(off) <= kSlack) {
+                continue;
+            }
+            if (std::abs(way) >= kJump) {
+                return false;
+            }
+            to[b][axis] = nearest;
+            for (int k = 1; k <= std::abs(way); ++k) {
+                const int there =
+                    middle_[b][axis] + (way > 0 ? k + kTiles / 2 - 1 : -k - kTiles / 2);
+                const Strip strip{.box = box,
+                                  .axis = static_cast<int>(axis),
+                                  .tile = (there % kTiles + kTiles) % kTiles};
+                std::erase_if(strips_, [&](const Strip& s) {
+                    return s.box == strip.box && s.axis == strip.axis && s.tile == strip.tile;
+                });
+                strips_.push_back(strip);
+            }
+        }
+    }
+    middle_ = to;
+    return true;
+}
+
+bool CloudsAround::work(PrepareContext& ctx, Image& ground) {
+    if (strips_.empty()) {
+        return false;
+    }
+    int left = 0;
+    std::array<int, VIPER_BOXES> behind{};
+    for (const Strip& s : strips_) {
+        left += static_cast<int>(pieces_of(s).size()) - s.done;
+        ++behind[static_cast<std::size_t>(s.box)];
+    }
+    // As many pieces as it takes to be done within some seconds, or all at once if it goes too fast
+    // for that.
+    constexpr int kFrames = 120;
+    constexpr int kMostBehind = 4;
+    const bool late =
+        std::any_of(behind.begin(), behind.end(), [](int strips) { return strips > kMostBehind; });
+    int now = late ? left : (left + kFrames - 1) / kFrames;
+    bool on_ground = false;
+    std::vector<Piece> pieces;
+    // All clouds before any light on them, or that would be from what was there before; and the
+    // finest box first, which is the first to be needed.
+    const auto lit = [](const Piece& p) { return p.step != Step::Field && p.step != Step::Clear; };
+    const auto before = [&](const Strip& a, const Strip& b) {
+        const auto rank = [&](const Strip& s) {
+            const std::vector<Piece> all = pieces_of(s);
+            return std::pair{lit(all[static_cast<std::size_t>(s.done)]), s.box};
+        };
+        return rank(a) < rank(b);
+    };
+    while (now > 0 && !strips_.empty()) {
+        const auto strip = std::min_element(strips_.begin(), strips_.end(), before);
+        const std::vector<Piece> all = pieces_of(*strip);
+        const bool light = lit(all[static_cast<std::size_t>(strip->done)]);
+        for (; now > 0 && strip->done < static_cast<int>(all.size()); ++strip->done, --now) {
+            const Piece& next = all[static_cast<std::size_t>(strip->done)];
+            if (lit(next) != light) {
+                break;
+            }
+            if (!pieces.empty() && pieces.back().step != next.step) {
+                add_pass(ctx, ground, std::exchange(pieces, {}));
+            }
+            on_ground = on_ground || next.step == Step::Ground;
+            pieces.push_back(next);
+        }
+        if (strip->done == static_cast<int>(all.size())) {
+            strips_.erase(strip);
+        }
+    }
+    add_pass(ctx, ground, std::move(pieces));
+    return on_ground;
 }
 
 CloudsField::Changed CloudsAround::prepare(PrepareContext& ctx, const Now& now, Image& ground) {
-    if (!made_) {
-        middle_ = now.eye;
+    if (!made_ || !follow(now.eye)) {
+        for (int box = 0; box < VIPER_BOXES; ++box) {
+            middle_[static_cast<std::size_t>(box)] = {
+                static_cast<int>(std::lround(now.eye.x / tile_m(box))),
+                static_cast<int>(std::lround(now.eye.y / tile_m(box)))};
+        }
         made_ = make_all();
+        lit_ = false;
         VIPER_LOG_INFO("render",
                        "clouds: around {:.0f}, {:.0f} m, from {:.0f} to {:.0f} m over {:.0f} m",
-                       middle_.x, middle_.y, low_, high_, weather_.base);
+                       now.eye.x, now.eye.y, low_, high_, weather_.base);
     }
+    constexpr std::array<int, 2> kCells{VIPER_BOX_LIGHT_SIZE, VIPER_BOX_LIGHT_SIZE};
+    constexpr std::array<int, 2> kGround{VIPER_BOX_GROUND_SIZE, VIPER_BOX_GROUND_SIZE};
     const double moved = lit_ ? apart(now.sun, lit_by_) : 1.0;
     if (moved > kSunFar) {
         to_sun_ = now.field_sun;
-        std::vector<int> grounds;
+        std::vector<Piece> grounds;
+        std::vector<Piece> suns;
+        std::vector<Piece> guess;
         for (int box = 0; box < VIPER_BOXES; ++box) {
-            grounds.push_back(box);
+            grounds.push_back({Step::Ground, 0, {.box = box, .size = kGround, .layers = 1}});
+            guess.push_back({Step::Thrown, kLayered, {.box = box, .size = kCells, .layers = 1}});
         }
-        std::vector<int> slabs;
         for (int i = 0; i < kSlabs; ++i) {
-            slabs.push_back(i);
+            suns.push_back({Step::Sun, 0, slab(i)});
         }
-        light(ctx, ground, grounds, slabs);
+        add_pass(ctx, ground, std::move(grounds));
+        add_pass(ctx, ground, std::move(suns));
+        add_pass(ctx, ground, std::move(guess));
         lit_ = true;
         lit_by_ = now.sun;
         next_part_ = 0;
         throw_left_ = kThrownTurns * kSlabs;
-        std::vector<Throw> guess;
-        for (int box = 0; box < VIPER_BOXES; ++box) {
-            guess.push_back(
-                {kLayered,
-                 {.box = box, .size = {VIPER_BOX_LIGHT_SIZE, VIPER_BOX_LIGHT_SIZE}, .layers = 1}});
-        }
-        throw_light(ctx, std::move(guess));
         return {.ground = true, .all = true};
     }
     if (throw_left_ > 0) {
         // At random first, as light gets far that way, then evenly, which takes the noise out.
         constexpr int kAtOnce = 16;
-        std::vector<Throw> throws;
+        std::vector<Piece> throws;
         for (int i = 0; i < kAtOnce && throw_left_ > 0; ++i, --throw_left_) {
             const int done = kThrownTurns * kSlabs - throw_left_;
             const int turn = done / kSlabs;
-            throws.push_back({turn < kThrownTurns - 2 ? turn : kEven, slab(done % kSlabs)});
+            throws.push_back(
+                {Step::Thrown, turn < kThrownTurns - 2 ? turn : kEven, slab(done % kSlabs)});
         }
-        throw_light(ctx, std::move(throws));
+        add_pass(ctx, ground, std::move(throws));
         return {.all = true};
     }
+    const bool on_ground = work(ctx, ground);
     if (next_part_ == 0 && moved <= kSunJump) {
-        return {};
+        return {.ground = on_ground};
     }
     // A part in each frame, or every such round would show as a jerk: first the way to the sun,
     // then the light that goes every way.
@@ -252,62 +476,19 @@ CloudsField::Changed CloudsAround::prepare(PrepareContext& ctx, const Now& now, 
     next_part_ = (part + 1) % (kSlabs + kThrownParts);
     if (part < kSlabs) {
         const Part these = slab(part);
-        light(ctx, ground, these.first == 0 ? std::vector<int>{these.box} : std::vector<int>{},
-              {part});
-        return {.ground = part + 1 == kSlabs};
+        if (these.first == 0) {
+            add_pass(ctx, ground,
+                     {{Step::Ground, 0, {.box = these.box, .size = kGround, .layers = 1}}});
+        }
+        add_pass(ctx, ground, {{Step::Sun, 0, these}});
+        return {.ground = on_ground || part + 1 == kSlabs};
     }
     constexpr int kEach = VIPER_BOX_LIGHT_SIZE / kRows;
     Part rows = slab((part - kSlabs) / kEach);
     rows.from[1] = (part - kSlabs) % kEach * kRows;
     rows.size[1] = kRows;
-    throw_light(ctx, {{kEven, rows}});
-    return {};
-}
-
-void CloudsAround::light(PrepareContext& ctx, Image& ground, std::vector<int> grounds,
-                         std::vector<int> slabs) {
-    if (ground_ != ground.image) {
-        kit_->write(ground_set_, {{6, ground.view}});
-        kit_->write(sun_set_, {{1, ground.view, kRead}});
-        ground_ = ground.image;
-    }
-    if (!grounds.empty()) {
-        ctx.graph.add_pass(
-            "clouds light", {{&field, Use::SampledCompute}, {&ground, Use::StorageReadWrite}},
-            [this, grounds = std::move(grounds)](PassContext& c) {
-                constexpr std::array<int, 2> kAll{VIPER_BOX_GROUND_SIZE, VIPER_BOX_GROUND_SIZE};
-                for (const int box : grounds) {
-                    kit_->run(c.cmd, "clouds_weather_sun.comp+GROUND+CLOUD_BOXES", ground_set_,
-                              push_for({.box = box}), groups(kAll, 1));
-                }
-            });
-    }
-    ctx.graph.add_pass(
-        "clouds light",
-        {{&field, Use::SampledCompute}, {&ground, Use::SampledCompute}, {&sun, Use::StorageWrite}},
-        [this, slabs = std::move(slabs)](PassContext& c) {
-            for (const int i : slabs) {
-                const Part part = slab(i);
-                kit_->run(c.cmd, "clouds_weather_sun.comp+CLOUD_BOXES", sun_set_, push_for(part),
-                          groups(part.size, part.layers));
-            }
-        });
-}
-
-void CloudsAround::throw_light(PrepareContext& ctx, std::vector<Throw> throws) {
-    ctx.graph.add_pass("clouds light",
-                       {{&field, Use::SampledCompute},
-                        {&sun, Use::SampledCompute},
-                        {&clear, Use::SampledCompute},
-                        {&open, Use::StorageReadWrite}},
-                       [this, throws = std::move(throws)](PassContext& c) {
-                           for (const Throw& t : throws) {
-                               gpu::WeatherPush push = push_for(t.part);
-                               push.axis = t.turn;
-                               kit_->run(c.cmd, "clouds_weather_thrown.comp+CLOUD_BOXES",
-                                         thrown_set_, push, groups(t.part.size, t.part.layers));
-                           }
-                       });
+    add_pass(ctx, ground, {{Step::Thrown, kEven, rows}});
+    return {.ground = on_ground};
 }
 
 }  // namespace viper::render

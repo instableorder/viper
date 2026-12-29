@@ -3,6 +3,11 @@
 // that need nothing but the numbers of their place (shaders/clouds_low_shapes.glsl), so any part of
 // a box can be made at any time.
 //
+// As the aircraft goes on the boxes go with it, a tile at a time. What a box leaves behind on one
+// side is overwritten with what comes on the other: a strip of it, one tile wide, in many small
+// pieces of work over some seconds. It is ready before it is seen: a box is only used up to
+// VIPER_BOX_USED.
+//
 //   field, clear, sun, open   of all boxes, one over the other
 //   ground                    the depth of cloud over the ground (the caller's), a map for each box
 //
@@ -16,6 +21,7 @@
 #include <viper/render/clouds_weather.hpp>
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -33,7 +39,9 @@ public:
     CloudsAround& operator=(CloudsAround&&) = delete;
 
     Changed prepare(PrepareContext& ctx, const Now& now, Image& ground) override;
-    [[nodiscard]] bool settled() const noexcept override { return lit_ && next_part_ == 0; }
+    [[nodiscard]] bool settled() const noexcept override {
+        return lit_ && next_part_ == 0 && strips_.empty();
+    }
     [[nodiscard]] std::array<int, 2> ground_size() const noexcept override {
         return {VIPER_BOX_GROUND_SIZE, VIPER_BOXES};
     }
@@ -56,17 +64,36 @@ private:
     static constexpr int kRows = 16;
     static constexpr int kThrownParts = kSlabs * VIPER_BOX_LIGHT_SIZE / kRows;
 
-    [[nodiscard]] static Part slab(int i);
-    [[nodiscard]] gpu::WeatherPush push_for(const Part& part) const;
-    // Makes all boxes around middle_, at once.
-    [[nodiscard]] bool make_all();
-    void light(PrepareContext& ctx, Image& ground, std::vector<int> grounds,
-               std::vector<int> slabs);
-    struct Throw {
-        int turn = 0;  // clouds_weather_thrown.comp, pc.axis
+    static constexpr int kTile = 64;  // voxels of the field
+    static constexpr int kTiles = VIPER_BOX_SIZE / kTile;
+    // One of the kTiles strips of a box across an axis (0: at the same x), to be made again.
+    struct Strip {
+        int box = 0;
+        int axis = 0;
+        int tile = 0;  // in the volume
+        int done = 0;  // of its pieces
+    };
+    enum class Step : std::uint8_t { Field, Clear, Ground, Sun, Thrown };
+    struct Piece {
+        Step step = Step::Field;
+        int axis = 0;  // pc.axis in clouds_boxes_clear.comp and clouds_weather_thrown.comp
         Part part;
     };
-    void throw_light(PrepareContext& ctx, std::vector<Throw> throws);
+
+    [[nodiscard]] static Part slab(int i);
+    // All that has to be done for a strip, in this order.
+    [[nodiscard]] static std::vector<Piece> pieces_of(const Strip& strip);
+    [[nodiscard]] gpu::WeatherPush push_for(const Part& part) const;
+    void run(VkCommandBuffer cmd, const Piece& piece);
+    // `pieces`: all of the same step.
+    void add_pass(PrepareContext& ctx, Image& ground, std::vector<Piece> pieces);
+    // Makes all boxes, at once.
+    [[nodiscard]] bool make_all();
+    // Moves the boxes to where the eye is, and says which strips are to be made for that. False: it
+    // has jumped.
+    [[nodiscard]] bool follow(float2 eye);
+    // The next pieces of work on the strips. True if the depth over the ground has changed.
+    [[nodiscard]] bool work(PrepareContext& ctx, Image& ground);
 
     RenderContext& ctx_;
     clouds::Weather weather_;
@@ -75,8 +102,10 @@ private:
     Image wet_;
     Image occupied_;
     std::array<Image, 2> ways_;
-    float2 middle_;  // of all boxes in the field (m)
+    std::array<std::array<int, 2>, VIPER_BOXES>
+        middle_{};  // of each box in the field, in its tiles
     bool made_ = false;
+    std::vector<Strip> strips_;
     float3 to_sun_;
     sim::Vec3 lit_by_;
     bool lit_ = false;

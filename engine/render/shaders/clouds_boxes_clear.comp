@@ -14,7 +14,8 @@ layout(set = 0, binding = 8, r16f) uniform writeonly image3D to;
 layout(set = 0, binding = 9, r8) uniform writeonly image3D clear;
 
 void main() {
-    ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(pc.from_x, pc.from_y, pc.box * VIPER_BOX_CLEAR_LAYERS);
+    ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(pc.from_x, pc.from_y, pc.box * VIPER_BOX_CLEAR_LAYERS + pc.first);
+    c.xy &= VIPER_BOX_CLEAR_SIZE - 1;
     const float across_m = VIPER_BOX_WIDE_M / float(VIPER_BOX_CLEAR_SIZE);  // over that of the first box, as all here
     float high_m = VIPER_BOX_HIGH_M / float(VIPER_BOX_CLEAR_LAYERS) / float(1 << pc.box);
     const float most = VIPER_WEATHER_CLEAR_M / across_m;
