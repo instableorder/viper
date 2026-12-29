@@ -151,8 +151,8 @@ kind of cloud has its own way on top of that, all in `clouds_weather_store.comp`
 | lenticularis | in the second storey: plates one above the other, blunt against the wind, streaming out behind (`lenses`); they fade out up to 170 km away (`Weather::reach`) |
 | cirrus, cirrostratus, cirrocumulus | what they scatter mostly goes on down, so clouds under a closed veil are lit white, not left to the blue sky (`veils_let_through`). No volume: maps of how deep the ice is (`clouds_veil.comp`: threads that trail from heads), one look for each pixel of the eye in the last step, and a shade on all below (`clouds_veils.glsl`) |
 
-The field is 2048 x 2048 x 128 voxels of 20 x 20 x 25 m, or 1024 x 1024 x 256 of 40 x 40 x 45 m for deep skies,
-and repeats every 41 km. Eddies too small for it are added near the eye from a small tile. Beside it there are maps of how far it is to
+The field is 2048 x 2048 x 128 voxels of 20 x 20 x 25 m, or 1024 x 1024 x 256 of 40 x 40 x 45 m for deep skies
+(`coarse=4`: a 64th of that, made in a fifth of the time, for tests without a graphics card), and repeats every 41 km. Eddies too small for it are added near the eye from a small tile. Beside it there are maps of how far it is to
 the next cloud (`clouds_weather_clear.comp`), and volumes of the light, which repeat with it, so nothing scrolls with the aircraft: how much
 cloud there is towards the sun, how open each place is to the sky and the ground (`clouds_weather_sun.comp`, `clouds_weather_open.comp`), and
 light that has met many droplets (below). While the sun moves a part of them is renewed in each frame; when it jumps, all.

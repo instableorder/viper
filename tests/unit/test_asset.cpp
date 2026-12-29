@@ -4,6 +4,7 @@
 
 #include <viper/asset/ktx2.hpp>
 #include <viper/asset/model.hpp>
+#include <viper/asset/png_text.hpp>
 
 #include <cmath>
 #include <cstdint>
@@ -201,4 +202,30 @@ VIPER_TEST("asset: KTX2 containers") {
     cut.resize(150);
     CHECK(!asset::parse_ktx2(cut, info, error));
     CHECK(!asset::parse_ktx2(std::vector<std::uint8_t>(100, 0), info, error));
+}
+
+VIPER_TEST("asset: text in a PNG file is found again, and a broken file harms nobody") {
+    // Signature and header of a 1 x 1 picture.
+    std::vector<std::uint8_t> file{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0,    0,    0,
+                                   13,   'I', 'H', 'D', 'R',  0,    0,    0,    1,    0,    0,
+                                   0,    1,   8,   2,   0,    0,    0,    0x90, 0x77, 0x53, 0xDE};
+    CHECK(file.size() == asset::kPngHeaderBytes);
+    CHECK(!asset::png_text(file, "viper").has_value());
+    const std::string text = "--view 36.1,-115.2,9800,20,-3 --clouds-weather decks";
+    for (const auto& [keyword, words] :
+         {std::pair<std::string, std::string>{"viper too", "another"}, {"viper", text}}) {
+        const std::vector<std::uint8_t> chunk = asset::png_text_chunk(keyword, words);
+        file.insert(file.end(), chunk.begin(), chunk.end());
+    }
+    const std::vector<std::uint8_t> end{0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82};
+    file.insert(file.end(), end.begin(), end.end());
+    CHECK(asset::png_text(file, "viper") == text);
+    CHECK(asset::png_text(file, "viper too") == "another");
+    CHECK(!asset::png_text(file, "vip").has_value());
+    for (std::size_t cut = 0; cut + end.size() < file.size(); ++cut) {
+        const auto found = asset::png_text(std::span{file}.first(cut), "viper");
+        CHECK(!found.has_value() || found == text);
+    }
+    file[33] = 0xFF;  // a length far beyond the file
+    CHECK(!asset::png_text(file, "viper").has_value());
 }

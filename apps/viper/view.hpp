@@ -31,6 +31,9 @@ struct FreeCamera {
     double roll_deg = 0.0;  // right side down +
 };
 
+// Where a view's camera is and looks.
+[[nodiscard]] FreeCamera free_camera(const render::SceneView& v);
+
 struct Head {
     double yaw_deg = 0.0;    // right +
     double pitch_deg = 0.0;  // up +
@@ -73,6 +76,10 @@ public:
     // VR: set the seated origin from the two eyes' poses (between them, yaw only).
     void set_vr_origin(const std::array<xr::EyeView, 2>& eyes);
 };
+
+// The eyes of a headset nobody wears (--two-eyes): each sees 94 degrees across and 96 down, as in
+// the one Viper is flown with.
+[[nodiscard]] std::array<xr::EyeView, 2> headset_eyes(double pitch_deg, double roll_deg);
 
 // The eyes with the head's pitch and roll taken out, turned about the point between them.
 [[nodiscard]] std::array<xr::EyeView, 2> level_eyes(std::array<xr::EyeView, 2> eyes);

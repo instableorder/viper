@@ -85,6 +85,9 @@ struct Weather {
     // that stand alone are only met by chance so far away, and would break up into pieces.
     float reach = kFarthestReach;
     std::uint32_t seed = 1;
+    // Voxels so many times as wide and high: quick to make and small, for tests without a graphics
+    // card.
+    std::uint32_t coarse = 1;
     friend bool operator==(const Weather&, const Weather&) = default;
 };
 

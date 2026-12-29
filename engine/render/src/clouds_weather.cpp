@@ -89,6 +89,8 @@ AirBox air_box(const Weather& weather) noexcept {
         box.gap = std::max(weather.high - weather.base - box.split - under_storey(weather), 0.0F);
         box.ends = box.split + under_storey(weather) + 1.15F * weather.bank_depth;
     }
+    box.across /= static_cast<int>(weather.coarse);
+    box.layers /= static_cast<int>(weather.coarse);
     return box;
 }
 
@@ -147,7 +149,8 @@ constexpr std::array kKeys{Key{"base", 600.0, 6000.0, &Weather::base},
                            Key{"glows", 0.0, 1.0, &Weather::glows},
                            Key{"sight", 1.0, 300.0, &Weather::sight, true},
                            Key{"reach", 20.0, static_cast<double>(kFarthestReach), &Weather::reach},
-                           Key{"seed", 0.0, 1.0e6, &Weather::seed}};
+                           Key{"seed", 0.0, 1.0e6, &Weather::seed},
+    Key{"coarse", 1.0, 4.0, &Weather::coarse}};
 
 template <typename T>
 bool set_number(Weather& w, T Weather::* member, double value) noexcept {

@@ -67,7 +67,9 @@ public:
 
     [[nodiscard]] const clouds::Weather& sky() const noexcept { return sky_; }
     // The light and the far view show this sky as it stays, as long as nothing moves.
-    [[nodiscard]] bool settled() const noexcept { return lit_ && unsettled_ == 0; }
+    [[nodiscard]] bool settled() const noexcept {
+        return lit_ && next_part_ == 0 && unsettled_ == 0;
+    }
 
 private:
     struct Pipes {

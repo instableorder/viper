@@ -444,10 +444,14 @@ std::optional<VkExtent2D> Renderer::clouds_march_extent() const noexcept {
     return e.width == 0 ? std::nullopt : std::optional<VkExtent2D>{e};
 }
 
-void Renderer::request_screenshot(const std::filesystem::path& png) {
+void Renderer::request_screenshot(const std::filesystem::path& png, std::string_view about) {
     if (m_) {
-        m_->screenshot.request(png);
+        m_->screenshot.request(png, about);
     }
+}
+
+bool Renderer::screenshot_due() const noexcept {
+    return m_ && m_->screenshot.due();
 }
 
 bool Renderer::screenshot_pending() const noexcept {
@@ -978,7 +982,10 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
 
     // Meter the main view for the next frame.
     ExposureControl ec;
-    ec.dt = last_frame_ns_ != 0 ? static_cast<double>(now_ns - last_frame_ns_) * 1e-9 : 1.0 / 60.0;
+    constexpr double kLongAgo = 1.0e6;  // s
+    ec.dt = rs.exposure_at_once   ? kLongAgo
+            : last_frame_ns_ != 0 ? static_cast<double>(now_ns - last_frame_ns_) * 1e-9
+                                  : 1.0 / 60.0;
     ec.fixed_ev100 = rs.fixed_ev100;
     ec.compensation = rs.exposure_compensation;
     last_frame_ns_ = now_ns;
