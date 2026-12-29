@@ -369,11 +369,9 @@ add_custom_target(viper_generated)
 
 # viper_add_shaders(<target> <dir> <files...>): compile each GLSL file in
 # <dir> (stage from its extension) to SPIR-V and link the words into
-# <target>; viper::render::shader("<file>") returns them. Every *.glsl and
-# *.h file in <dir> is a dependency (shared includes). "<file>+<NAME>" is a
+# <target>; viper::render::shader("<file>") returns them. "<file>+<NAME>" is a
 # second build of <file> with NAME defined, returned under that whole name.
 function(viper_add_shaders target dir)
-  file(GLOB _includes CONFIGURE_DEPENDS "${dir}/*.glsl" "${dir}/*.h")
   set(_out_dir "${CMAKE_CURRENT_BINARY_DIR}/shaders")
   set(_headers)
   set(_table "")
@@ -387,8 +385,10 @@ function(viper_add_shaders target dir)
     add_custom_command(OUTPUT "${_h}"
       COMMAND ${CMAKE_COMMAND} -E make_directory "${_out_dir}"
       COMMAND ${VIPER_GLSLANG_COMMAND} -V --target-env vulkan1.3 --quiet
-              "-I${dir}" ${_parts} --vn "kSpv_${_ident}" -o "${_h}" "${dir}/${_file}"
-      DEPENDS "${dir}/${_file}" ${_includes} ${VIPER_GLSLANG_DEPENDS}
+              "-I${dir}" ${_parts} --vn "kSpv_${_ident}" --depfile "${_h}.d"
+              -o "${_h}" "${dir}/${_file}"
+      DEPENDS "${dir}/${_file}" ${VIPER_GLSLANG_DEPENDS}
+      DEPFILE "${_h}.d"
       COMMENT "glslang ${_src}"
       VERBATIM)
     list(APPEND _headers "${_h}")
