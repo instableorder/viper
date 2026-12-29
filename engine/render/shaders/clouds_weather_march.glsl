@@ -94,7 +94,7 @@ float weather_detailed(vec3 at, inout WeatherPoint p, float foot) {
     // Deep in a cloud and far from one they change nothing that shows.
     float most = weather_most(p);
     float shows = p.shape ? 1.0 - smoothstep(1.0, 1.5, (abs(p.excess) - 0.25) / (most + 1.0e-6)) : 1.0 - smoothstep(0.5, 1.0, abs(p.excess) / (most + 1.0e-6));
-    if (foot > p.voxel || shows <= 0.0) {
+    if (foot > p.voxel || shows <= 0.0 || most < 1.0e-3) {
         return p.excess;
     }
     vec3 small = weather_small(at, p.voxel, foot);
@@ -477,7 +477,12 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
 #endif
         if (!in_cloud) {
             vec3 at = weather_ray_at(ray, t);
+#ifdef CLOUD_BOXES
+            // Coarser than in the skies that are not shapes alone: where one begins is looked for between two steps anyway.
+            float least = max(max(3.0 * finest, foot), pace);
+#else
             float least = max(max(1.5 * finest, foot), pace);
+#endif
             // Far clouds are read more coarsely, which makes them wider than the map knows.
             float clear = weather_clear(at, WEATHER_CLOUD) - 2.0 * foot;
             if (clear > least) {
@@ -572,7 +577,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         float sigma = WEATHER_VIEW_EXTINCTION * droplets;
         vec3 next_light = here_light;
         vec3 next_thrown = here_thrown;
-        if (unlit || blind || (sigma > 0.0 && shown > CLOUD_SHOWN)) {
+        if (unlit || blind || (sigma > 0.0 && shown > (here_fray < 0.1 ? 0.2 : CLOUD_SHOWN))) {
             float slope = abs(ray.climb * ray.centre + next_t) / ray.centre;
             float many = there.z > veiled.air.z ? smoothstep(120.0, 900.0, ray.spread * next_t / max(slope, 0.01)) : 0.0;
             next_light = blind ? vec3(0.0) : WEATHER_GLOWS ? weather_glow_lit(there, p, next_foot, sunlight, light.to_sun, glow_phase, -log(max(seen.transmittance * weather_left_before, 0.01)), many)
