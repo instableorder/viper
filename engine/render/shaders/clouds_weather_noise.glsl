@@ -13,8 +13,15 @@ uint cell_hash(ivec3 c, int seed) {
     return mix_bits(uint(c.x) + mix_bits(uint(c.y) + mix_bits(uint(c.z) + mix_bits(uint(seed)))));
 }
 // In whole numbers: a GPU's division of a number by itself may come out a hair under 1, and then the last cell would not be the
-// first again: a straight cut through the clouds where the field repeats. `c` may be a little below 0.
-ivec3 wrapped(ivec3 c, ivec3 cells) { return (c + 4 * cells) % cells; }
+// first again: a straight cut through the clouds where the field repeats. `c` may be a little below 0. `cells`: in one
+// square of VIPER_WEATHER_TILE_M; after SQUARES of those along the ground all of it repeats.
+#ifndef SQUARES
+#define SQUARES 1
+#endif
+ivec3 wrapped(ivec3 c, ivec3 cells) {
+    cells.xy *= SQUARES;
+    return (c + 4 * cells) % cells;
+}
 
 vec3 direction_of(uint h) {
     float z = float(h & 0xffffu) / 32767.5 - 1.0;

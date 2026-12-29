@@ -128,7 +128,7 @@ float mass_top(vec2 place) {
 
 vec2 way_from(vec2 place, vec2 middle) {
     vec2 off = place - middle;
-    return (off - round(off)) * VIPER_WEATHER_TILE_M;
+    return (off - float(SQUARES) * round(off / float(SQUARES))) * VIPER_WEATHER_TILE_M;
 }
 
 // What towers leave behind when they dry out: thin soft sheets at some heights, kilometres wide. How much
@@ -264,14 +264,23 @@ float castles(vec3 at, float over) {
     return inside;
 }
 
-// How much wetter it is there near the ground than at the rim of a cloud, in spreads: what all eddies from
+// What low clouds are like at a place.
+struct Low {
+    float base;   // over that of the field (m)
+    float depth;  // how far they reach up over that at most (m)
+    float edge;   // how wet it has to be for a cumulus, in spreads: wetter()
+    float tall;   // how high they grow over their radius
+};
+Low low_at(vec2 place) { return Low(0.0, pc.lid_m - 200.0, pc.heaps.z, pc.heaps.y); }
+
+// How much wetter it is there near the ground than on average, in spreads: what all eddies from
 // 500 m up have made of it. So clouds come in all sizes, and in groups.
 float wetter(vec2 place) {
     float up = 0.3 * (pc.lid_m - 200.0);
     float over = (up + VIPER_WEATHER_AIR_LOW_M) / (pc.air.x - VIPER_WEATHER_FIELD_FLOOR_M + VIPER_WEATHER_AIR_OVER_M + VIPER_WEATHER_AIR_LOW_M);
     float layer = layer_of(up);
     float still = mix(air[int(layer)].y, air[int(layer) + 1].y, fract(layer));
-    float wet = (textureLod(from_500m, vec3(place, over), 0.0).r - still) / max(pc.surface.x * air[int(layer)].x, 1.0e-4) - pc.heaps.z;
+    float wet = (textureLod(from_500m, vec3(place, over), 0.0).r - still) / max(pc.surface.x * air[int(layer)].x, 1.0e-4);
     if (pc.heaps.w > 0.0) {
         float rows = round(VIPER_WEATHER_TILE_M / pc.heaps.w);
         float bend = 0.35 * smooth_noise(vec3(place * 3.0, 0.1), ivec3(3, 3, 64), pc.seed + 704);
@@ -434,7 +443,9 @@ Shape cumulus(vec3 at, float up, vec2 rags) {
             uint h = cell_hash(wrapped(ivec3(c, size + 9), ivec3(cells, cells, 64)), pc.seed + 701);
             vec4 r = vec4(h & 255u, h >> 8 & 255u, h >> 16 & 255u, h >> 24) / 255.0;
             vec2 middle = (vec2(c) + 0.5 + 0.44 * (r.xy - 0.5)) / float(cells);
-            float here_wet = wetter(middle) - (size == 0 ? 0.0 : size == 1 ? 0.12 : 0.2);
+            Low here = low_at(middle);
+            float over = up - here.base;
+            float here_wet = wetter(middle) - here.edge - (size == 0 ? 0.0 : size == 1 ? 0.12 : 0.2);
             if (here_wet <= 0.0 || r.z >= (size == 0 ? 0.85 : 0.35) + here_wet) {
                 continue;
             }
@@ -442,7 +453,7 @@ Shape cumulus(vec3 at, float up, vec2 rags) {
             float radius = apart * mix(0.30, 0.48, r.w);
             float grown = growth_at(middle) * smoothstep(0.0, 0.7, here_wet);
             float vigour = fract(11.0 * r.y + 5.0 * r.w);
-            float tall = min(radius * (0.45 + 0.35 * r5 + pc.heaps.y * grown * (0.2 + 1.7 * vigour * vigour)), min(1.5 * (pc.lid_m - 200.0), 0.85 * (pc.air.x - 500.0)));
+            float tall = min(radius * (0.45 + 0.35 * r5 + here.tall * grown * (0.2 + 1.7 * vigour * vigour)), min(1.5 * here.depth, 0.85 * (pc.air.x - 500.0)));
             // What grows high grows wide.
             radius = max(radius, min(tall / 2.3, 0.50 * apart));
             tall = min(tall, 2.6 * radius);
@@ -450,7 +461,7 @@ Shape cumulus(vec3 at, float up, vec2 rags) {
             vec2 off = way_from(foot, middle);
             if (size < 2) {
                 // The foot of all of it.
-                Shape one = turret(off, up, radius, min(0.24 * radius, 0.5 * tall), 0.8 * fresh, mix_bits(h ^ 0x5bd1e995u), rags);
+                Shape one = turret(off, over, radius, min(0.24 * radius, 0.5 * tall), 0.8 * fresh, mix_bits(h ^ 0x5bd1e995u), rags);
                 all = one.inside > all.inside ? one : all;
             }
             // Heads some hundred metres wide, no two at the same height: the highest in the middle, side by side, lower ones
@@ -465,7 +476,7 @@ Shape cumulus(vec3 at, float up, vec2 rags) {
                 float share = (many == 2 ? 0.62 : mix(mix(0.46, 0.36, low), TURRET_WIDE[n], steep)) * mix(0.88, 1.12, o.y);
                 vec2 beside = mix(n == 0 ? 0.0 : TURRET_AWAY[n], TURRET_AWAY[n], steep) * mix(0.88, 1.12, o.z) * radius * vec2(cos(turn), sin(turn));
                 float lower = mix(1.0 - 0.62 * low, TURRET_HIGH[n], steep) * mix(0.88, 1.0, o.x);
-                Shape one = turret(off - beside, up, share * radius, lower * tall, fresh * (low < 0.6 ? 1.0 : 0.8), own, rags);
+                Shape one = turret(off - beside, over, share * radius, lower * tall, fresh * (low < 0.6 ? 1.0 : 0.8), own, rags);
                 all = one.inside > all.inside ? one : all;
             }
         }
