@@ -61,6 +61,30 @@ VIPER_TEST("weather sky: a shower is a dark mass, and middle cloud a sheet of it
     CHECK(app::place_of(w, 570.0).lid == 0.0F && app::place_of(w, 570.0).mid_closed == 0.0F);
 }
 
+VIPER_TEST("weather sky: clouds do not sink to the ground at the edge of a field") {
+    using render::clouds::kPlaces;
+    // Cumulus on one side at 3,400 m, a closed deck on the other at 900, nothing between them.
+    std::vector<Place> map(static_cast<std::size_t>(kPlaces) * kPlaces);
+    for (std::size_t i = 0; i < map.size(); ++i) {
+        const auto column = static_cast<int>(i) % kPlaces;
+        const bool heaps = column < 20;
+        const bool deck = column >= 40 && column < 50;
+        map[i] = app::place_of(heaps  ? low_cloud(0.3, 1.0, 3400.0, 1500.0)
+                               : deck ? low_cloud(1.0, 0.0, 900.0, 600.0)
+                                      : world::Weather{},
+                               0.0);
+        CHECK(heaps || deck || (map[i].base < 100.0F && map[i].heaps == 0.0F));
+    }
+    const std::vector<Place> all = app::with_heights(map);
+    const float wide = render::clouds::places_wide(render::clouds::kAround);
+    for (int k = 0; k < 1000; ++k) {
+        const float x = wide * static_cast<float>(k) / 1000.0F;
+        const Place p = render::clouds::place_at(all, wide, x, 0.31F * wide);
+        CHECK(p.heaps <= 0.0F || std::abs(p.base - 3400.0F) < 1.0F);
+        CHECK(p.closed <= 0.0F || std::abs(p.base - 900.0F) < 1.0F);
+    }
+}
+
 VIPER_TEST("weather sky: a place on the clouds' plane is found again") {
     for (const double latitude : {34.0, 36.2, 39.0}) {
         for (const double longitude : {-119.0, -115.0, -112.5}) {

@@ -25,6 +25,12 @@ namespace viper::app {
 // What clouds are like where the weather is like that. `base_m`: that of the sky.
 [[nodiscard]] render::clouds::Place place_of(const world::Weather& weather, double base_m) noexcept;
 
+// Where there are no clouds they have no height, and from a place with some to one without they
+// would sink to the ground. So a place without gets the height of those next to it. `places`: the
+// map of a sky, as render::clouds::places.
+[[nodiscard]] std::vector<render::clouds::Place> with_heights(
+    std::vector<render::clouds::Place> places);
+
 // For the map of the sky (render::clouds::places) around the place `x`, `y` in the field (m), which
 // the wind has carried by `drift`; `away`: WeatherSky. Takes some tenths of a second.
 [[nodiscard]] std::vector<render::clouds::Place> places_around(const world::WeatherModel& model,
