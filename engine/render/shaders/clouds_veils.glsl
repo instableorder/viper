@@ -74,8 +74,8 @@ struct VeilLight {
 vec3 veil_lit(float deep, bool from_below, VeilLight light) {
     float slant = max(light.sun_height, 0.12);
     // Of what meets ice once half goes on within a degree or two and counts as not scattered (veils_leave). The rest is spread as by rough
-    // crystals of all kinds: so the sun is a small bright disc behind a veil, in a sky that is about as bright all around it. Smooth
-    // crystals would make a ring of 22 degrees, which is a rare sight.
+    // crystals of all kinds: so the sun is a small bright disc behind a veil, in a sky that is about as bright all around it. The
+    // ring of 22 degrees that smooth crystals add is mostly faint, and left out.
     float once = 0.07 * veil_phase(0.97, light.towards) + 0.12 * veil_phase(0.80, light.towards) + 0.28 * veil_phase(0.45, light.towards);
     vec3 direct = light.sun * (exp(-0.5 * deep / slant) * once);
     // Many times: what does not get through goes back up.
