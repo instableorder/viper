@@ -32,7 +32,15 @@ vec4 last_at(vec2 at, vec2 size) {
         sum += x_weight[k % 3] * y_weight[k / 3] *
                textureLod(last_image, vec3(vec2(x[k % 3], y[k / 3]) / size, 0.0), 0.0);
     }
-    return sum;
+    // A cubic overshoots at an edge, a little more in each frame: white dots along the rims of far clouds.
+    vec4 least = vec4(1.0e30);
+    vec4 most = vec4(-1.0e30);
+    for (int k = 0; k < 4; ++k) {
+        vec4 c = texelFetch(last_image, ivec3(ivec2(i) + ivec2(k & 1, k >> 1), 0), 0);
+        least = min(least, c);
+        most = max(most, c);
+    }
+    return clamp(sum, least, most);
 }
 
 void main() {

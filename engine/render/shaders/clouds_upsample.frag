@@ -28,6 +28,7 @@ layout(set = 1, binding = 12) uniform sampler2DArray veil_map;
 #endif
 
 layout(set = 1, binding = 6) uniform sampler2DArray scene_depth;  // resolved, full size
+layout(set = 1, binding = 10) uniform sampler2DArray behind_image;  // clouds_behind.frag
 layout(set = 1,
        binding = 8) uniform sampler2DArray march_distance;        // distance the march stopped at
 layout(set = 1, binding = 9) uniform sampler2DArray march_image;  // radiance rgb, transmittance
@@ -293,6 +294,21 @@ vec4 lay_veils(vec4 m, ViewData v, vec3 dir, float surface) {
 }
 #endif
 
+// Of the ground behind thin cloud only what has met no droplet is sharp. The rest has gone a few degrees aside. The sky
+// looks the same either way.
+vec4 blur_behind(vec4 m, float climb) {
+    float down = 1.0 - smoothstep(-0.12, -0.03, climb);
+    if (pc.blurs * down <= 0.0 || m.a < 0.01 || m.a > 0.99) {
+        return m;
+    }
+    vec4 behind = textureLod(behind_image, vec3(in_ndc * 0.5 + 0.5, gl_ViewIndex), 0.0);
+    if (behind.a < 0.01) {
+        return m;
+    }
+    float sharp = pow(m.a, 1.0 + pc.blurs * down);
+    return vec4(m.rgb + (m.a - sharp) / behind.a * behind.rgb, sharp);
+}
+
 void main() {
     ViewData v = frame.views[gl_ViewIndex];
     float surface;
@@ -305,6 +321,9 @@ void main() {
         m.a = 0.0;  // to the veils as well: near the sun they are so bright that a hundredth of
                     // them is white
     }
+#endif
+    m = blur_behind(m, dot(view_ray(v, in_ndc), v.eye_up.xyz));
+#ifdef FAR
     m = lay_veils(m, v, view_ray(v, in_ndc), surface);
 #endif
     if (m.a > 0.998) {

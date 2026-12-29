@@ -85,11 +85,15 @@ float far_surface(vec3 dir) {
         for (int k = 0; k < 4; ++k) {
             ivec2 o = ivec2(k & 1, k >> 1);
             ivec3 p = ivec3(clamp(corner + o, ivec2(0), size - 1), eye);
-            float surface = texelFetch(before_distance, p, 0).r;
+            vec2 before = texelFetch(before_distance, p, 0).rg;
+            float surface = before.r;
             float left = texelFetch(before_image, p, 0).a;
             if (surface > VIPER_CLOUDS_FAR_M && left > 0.01) {
                 vec2 b = mix(1.0 - part, part, vec2(o));
-                left_before += (b.x * b.y + 1.0e-4) * vec2(left, 1.0);
+                // Only in a cloud that goes on from there. Behind the rim of one that has ended another
+                // cloud would shine in a bright line along it.
+                bool goes_on = before.g > VIPER_CLOUDS_FAR_M - 1.0;
+                left_before += (b.x * b.y + 1.0e-4) * vec2(goes_on ? left : 1.0, 1.0);
                 surface = here > VIPER_CLOUDS_FAR_M ? here : surface;
                 nearest = nearest < 0.0 ? surface : min(nearest, surface);
             }

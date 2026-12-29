@@ -81,6 +81,7 @@ private:
         VkPipeline march = VK_NULL_HANDLE;  // without a far view
         VkPipeline smooth = VK_NULL_HANDLE;
         VkPipeline upsample = VK_NULL_HANDLE;
+        VkPipeline behind = VK_NULL_HANDLE;
         VkPipeline near = VK_NULL_HANDLE;  // with it
         VkPipeline far = VK_NULL_HANDLE;
         VkPipeline far_keep = VK_NULL_HANDLE;
@@ -88,9 +89,9 @@ private:
         // The same for samples that show the sky, only with MSAA.
         VkPipeline sky_upsample = VK_NULL_HANDLE;
         VkPipeline sky_upsample_far = VK_NULL_HANDLE;
-        [[nodiscard]] std::array<VkPipeline*, 9> all() {
-            return {&march,        &smooth,       &upsample,        &near, &far, &far_keep,
-                    &upsample_far, &sky_upsample, &sky_upsample_far};
+        [[nodiscard]] std::array<VkPipeline*, 10> all() {
+            return {&march, &smooth,   &upsample,     &behind,       &near,
+                    &far,   &far_keep, &upsample_far, &sky_upsample, &sky_upsample_far};
         }
         void destroy(Gpu& gpu) {
             for (VkPipeline* p : all()) {
@@ -105,7 +106,9 @@ private:
         VkExtent2D march_extent{};
         std::uint32_t views = 0;
         VkImageView depth_view = VK_NULL_HANDLE;
-        Image march;  // RGBA16F: radiance rgb (exposed), transmittance
+        Image march;   // RGBA16F: radiance rgb (exposed), transmittance
+        Image behind;  // the scene without clouds, small and blurred
+        VkDescriptorSet behind_set = VK_NULL_HANDLE;
         // Of this frame and the last, by turns (`turn`: this one's).
         std::array<Image, 2> distance;  // RG32F: where each ray stopped, how far away its cloud is
         std::array<Image, 2> smooth;    // the march image, collected and smoothed

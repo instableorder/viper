@@ -291,11 +291,6 @@ vec3 weather_glow_thrown(vec3 at, WeatherPoint p, vec3 sunlight, CloudLight ligh
 vec3 weather_glow_thrown(vec3 at, WeatherPoint p, vec3 sunlight, CloudLight light) { return weather_glow_thrown(at, sunlight, light); }
 #endif
 
-// How bright the ground around under a place is, on average.
-vec3 weather_ground_light(vec3 at, CloudLight light) {
-    return light.from_ground * (0.159154943 * weather_light(sun_depth, veiled.air, at).g);
-}
-
 #ifdef CLOUD_BOXES
 // What one sees over the cloud the ray is in: the open sky with its veils, and middle cloud, from below; w how much of the sky that takes.
 vec3 weather_open_sky = vec3(0.0);
@@ -319,7 +314,8 @@ void weather_look_up(vec3 at, vec3 sunlight, float straight, float let_through, 
 // ahead there. Behind the head of a cumulus that is a third the rest of the cloud, the rest the sky or the ground; behind a sheet
 // all of it, or its thin places would show as blue lines. `deep`: as in weather_march. Where that is so
 // little that a ray may as well end in the cloud, both look alike, or rims would be speckled.
-vec3 weather_glow_through(CloudRay ray, float t, float deep, vec3 sunlight, CloudLight light) {
+// The ground is not known here: `shown` is the share of that light that comes from what lies behind all clouds.
+vec3 weather_glow_through(CloudRay ray, float t, float deep, vec3 sunlight, CloudLight light, out float shown) {
     vec3 at = weather_ray_at(ray, t);
     vec3 from = weather_glow_from(at);
     vec3 own = weather_glow_sum(at, from, sunlight, light);
@@ -329,9 +325,11 @@ vec3 weather_glow_through(CloudRay ray, float t, float deep, vec3 sunlight, Clou
 #else
     vec3 above = mix(own, 0.159154943 * light.from_sky, at.z < veiled.reach.z ? 0.0 : smoothstep(0.1, 0.35, from.x));
 #endif
-    vec3 below = weather_ground_light(at, light) + own * (1.0 - weather_light(sun_depth, veiled.air, at).g);
-    vec3 open = mix(above, below, 1.0 - smoothstep(-0.05, 0.05, ray.climb));
-    return mix(open, own, WEATHER_SHAPES ? mix(1.0, 0.3, smoothstep(WEATHER_GLOW_ENDS, 0.55, deep)) : 1.0);
+    float lit = weather_light(sun_depth, veiled.air, at).g;
+    float down = 1.0 - smoothstep(-0.05, 0.05, ray.climb);
+    float aside = WEATHER_SHAPES ? 1.0 - mix(1.0, 0.3, smoothstep(WEATHER_GLOW_ENDS, 0.55, deep)) : 0.0;
+    shown = aside * down * lit;
+    return own * (1.0 - aside + aside * down * (1.0 - lit)) + above * (aside * (1.0 - down));
 }
 // How little of that comes from the next cloud on the ray, `gap` metres on.
 float weather_glow_gap(float gap) { return gap / (gap + 150.0); }
@@ -470,6 +468,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
     float deep = 1.0;
     vec3 here_thrown = vec3(0.0);
     float left_at = start;  // where the ray has left the last cloud
+    float behind_shown = 0.0;
     vec4 glow_phase = weather_glow_phase(dot(ray_dir, frame.sun_dir.xyz));
     for (int left = samples; left > 0 && t < end; --left) {
         float foot = WEATHER_CALM * ray.spread * t;
@@ -508,7 +507,12 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             if (over <= 0.0) {
                 before = t;
                 before_over = over;
+#ifdef NEAR
                 t += least;
+#else
+                // Far off a small cloud fits between two steps: one ray would find it and the next one not.
+                t += p.shape ? max(-over * WEATHER_SHAPE_M, 0.6 * least) : least;
+#endif
                 continue;
             }
             // Just crossed: where does it begin?
@@ -538,8 +542,8 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
                 // How bright a sheet above is one need not guess: the ray has just got there.
                 weather_mid_sky.rgb = weather_glow_thrown(weather_ray_at(ray, t + 40.0), all_sunlight, light);
 #endif
-                seen.light += aside * weather_glow_through(ray, left_at, deep, all_sunlight, light);
-                deep -= aside;
+                seen.light += aside * weather_glow_through(ray, left_at, deep, all_sunlight, light, behind_shown);
+                deep -= aside * (1.0 - behind_shown);  // what comes from behind comes from this cloud now
             }
             // The far view, or an eye in the midst of a cloud, begins inside.
             here_sigma = t > start ? 0.0 : WEATHER_VIEW_EXTINCTION * weather_coarse(at, p, foot);
@@ -667,14 +671,13 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
 #ifdef CLOUD_BOXES
         weather_mid_sky.rgb = next < 0.0 ? weather_mid_sky.rgb : cloud;
 #endif
-        vec3 behind = (1.0 - open) * cloud + (open > 0.0 ? open * weather_glow_through(ray, left_at, deep, all_sunlight, light) : vec3(0.0));
-        seen.light += (deep - seen.transmittance) * behind;
-        // The half of the light that goes on within a few degrees shows what lies behind, but blurred: clear is only what has met no
-        // droplet at all. The sky looks the same either way, the ground does not. Not where the cloud goes on, nor far away, where all one
-        // sees behind it is haze.
-        float blurred = open * (seen.transmittance - seen.transmittance * seen.transmittance) * (1.0 - smoothstep(-0.05, 0.05, ray.climb)) * (1.0 - smoothstep(2.0e4, 7.0e4, seen.distance));
-        seen.light += blurred * (next < 0.0 ? weather_ground_light(weather_ray_at(ray, left_at), light) : cloud);
-        seen.transmittance -= blurred;
+        float aside = deep - seen.transmittance;
+        seen.light += aside * (1.0 - open) * cloud;
+        if (open > 0.0) {
+            seen.light += aside * open * weather_glow_through(ray, left_at, deep, all_sunlight, light, behind_shown);
+            // How much of what shows through is sharp is worked out where it is known (clouds_upsample.frag).
+            seen.transmittance += aside * open * behind_shown;
+        }
         seen.transmittance = seen.transmittance < CLOUD_HIDDEN ? 0.0 : seen.transmittance;
     }
 #ifndef CLOUD_BOXES

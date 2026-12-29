@@ -30,6 +30,12 @@ static_assert(sizeof(gpu::CloudsPush) <= kPushBytes && sizeof(gpu::CloudLightPus
 
 // In so many frames each pixel of the far view is marched once.
 constexpr int kFarTurns = VIPER_CLOUDS_FAR_APART * VIPER_CLOUDS_FAR_APART;
+
+// What clouds are laid over: with MSAA its samples, which are averaged after that.
+Image& scene_of(ViewTarget& target) {
+    return target.multisampled() ? target.msaa : target.color;
+}
+
 VkSampler make_sampler(VkDevice device, VkFilter filter, VkSamplerAddressMode across,
                        VkSamplerAddressMode up, const char* what, float aslant = 1.0F) {
     VkSamplerCreateInfo sci{};
@@ -106,7 +112,7 @@ CloudsPass::CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds:
     march.push_back({11, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_SHADER_STAGE_FRAGMENT_BIT});
     march_set_layout_ = create_set_layout(ctx_.gpu(), march);
     march_layout_ = ctx_.pipeline_layout(march_set_layout_);
-    std::vector<BindingDesc> bindings = textures({6, 7, 8, 9, 12, 13});
+    std::vector<BindingDesc> bindings = textures({6, 7, 8, 9, 10, 12, 13});
     bindings.push_back({11, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_SHADER_STAGE_FRAGMENT_BIT});
     set_layout_ = create_set_layout(ctx_.gpu(), bindings);
     layout_ = ctx_.pipeline_layout(set_layout_);
@@ -243,6 +249,9 @@ bool CloudsPass::create_pipelines(const TargetFormat& format) {
     d.color_formats = {kMarchFormat};
     d.fragment = "clouds_smooth.frag";
     p.smooth = create_graphics_pipeline(ctx_.gpu(), d);
+    d.fragment = format.samples != VK_SAMPLE_COUNT_1_BIT ? "clouds_behind.frag+SAMPLES"
+                                                         : "clouds_behind.frag";
+    p.behind = create_graphics_pipeline(ctx_.gpu(), d);
     // Over the scene colour: radiance + scene * transmittance (the shader writes 1 - transmittance
     // as alpha, premultiplied blend), colour channels only so the scene's alpha, the HUD mask,
     // stays.
@@ -373,6 +382,8 @@ void CloudsPass::prepare(PrepareContext& ctx) {
 
 void CloudsPass::release(ViewImages& v) {
     ctx_.gpu().destroy_later(v.march);
+    ctx_.gpu().destroy_later(v.behind);
+    ctx_.free_later(v.behind_set);
     ctx_.gpu().destroy_later(v.far_new);
     ctx_.gpu().destroy_later(v.far_new_distance);
     v.far_frame = 0;
@@ -432,7 +443,14 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
     desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     desc.format = kMarchFormat;
     found->march = g.create_image(desc, std::format("clouds march ({})", name));
-    bool made = found->march.image != VK_NULL_HANDLE;
+    ImageDesc small = desc;
+    small.extent = {
+        (target.extent.width + VIPER_CLOUDS_BEHIND_APART - 1) / VIPER_CLOUDS_BEHIND_APART,
+        (target.extent.height + VIPER_CLOUDS_BEHIND_APART - 1) / VIPER_CLOUDS_BEHIND_APART, 1};
+    found->behind = g.create_image(small, std::format("clouds behind ({})", name));
+    found->behind_set = ctx_.allocate(set_layout_);
+    bool made = found->march.image != VK_NULL_HANDLE && found->behind.image != VK_NULL_HANDLE &&
+                found->behind_set != VK_NULL_HANDLE;
     const bool with_far = far_size > 0;
     // Without a far view far clouds are collected over the last frames, which takes these by turns.
     for (std::size_t i = 0; i < (with_far ? 1U : 2U); ++i) {
@@ -491,6 +509,10 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
     constexpr VkImageLayout kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     constexpr VkDescriptorType kTexture = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     const CloudsField& w = *field_;
+    DescriptorWriter()
+        .image(6, kTexture, depth_view, kRead, nearest_)
+        .image(7, kTexture, scene_of(target).view, kRead, nearest_)
+        .write(ctx_.device(), found->behind_set);
     for (std::size_t slot = 0; slot < found->sets.size(); ++slot) {
         for (std::size_t turn = 0; turn < 2; ++turn) {
             const VkImageView distance = found->distance[with_far ? 0 : turn].view;
@@ -515,6 +537,7 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
                     .image(7, kTexture, found->march.view, kRead, ctx_.linear_clamp())
                     .image(8, kTexture, distance, kRead, nearest_)
                     .image(9, kTexture, found->smooth[turn].view, kRead, nearest_)
+                    .image(10, kTexture, found->behind.view, kRead, ctx_.linear_clamp())
                     .buffer(11, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, found->history[slot])
                     .image(12, kTexture, found->smooth[1 - turn].view, kRead, ctx_.linear_clamp())
                     .image(13, kTexture, found->distance[1 - turn].view, kRead, nearest_)
@@ -535,6 +558,7 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
                 .image(7, kTexture, found->far[turn].view, kRead, ctx_.linear_clamp())
                 .image(8, kTexture, distance, kRead, nearest_)
                 .image(9, kTexture, found->march.view, kRead, nearest_)
+                .image(10, kTexture, found->behind.view, kRead, ctx_.linear_clamp())
                 .buffer(11, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, found->far_block[slot])
                 .image(12, kTexture, w.veils.view, kRead, veil_sampler_)
                 .image(13, kTexture, found->far_distance[turn].view, kRead, nearest_)
@@ -687,6 +711,7 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
     push.samples =
         static_cast<int>(clouds::effective_steps(settings_.clouds_steps, settings_.clouds_quality));
     push.sharpen = quality.sharpen;
+    push.blurs = field_->shapes() ? 3.0F : field_->glows() ? 1.0F : 0.0F;
 
     gpu::CloudsPush near_push = push;
     if (settings_.clouds_steps == 0) {
@@ -777,11 +802,24 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
     };
     // Lays the clouds over the scene. With MSAA over each of its samples: a pixel that the rim of a
     // ridge or of the cockpit covers in part shows cloud in the rest of it, not the clear sky.
-    Image* const color = t.multisampled() ? &t.msaa : &t.color;
+    Image* const color = &scene_of(t);
     Image* const tested = t.multisampled() ? &t.depth : nullptr;
     const auto last_step = [&](VkPipeline pipe, VkPipeline for_sky, VkDescriptorSet with,
                                const std::vector<Image*>& read) {
-        std::vector<ImageUse> uses{{depth, Use::SampledGraphics}, {color, Use::ColorWrite}};
+        rc.graph.add_pass("clouds behind" + suffix,
+                          {{depth, Use::SampledGraphics},
+                           {color, Use::SampledGraphics},
+                           {&v->behind, Use::ColorWrite}},
+                          [v, draw, push, eyes = t.format.view_mask(), layout = layout_,
+                           pipe = pipes->behind](PassContext& c) {
+                              Image* const images[] = {&v->behind};
+                              draw(c, layout, v->behind_set, pipe,
+                                   {v->behind.extent.width, v->behind.extent.height}, images,
+                                   VK_ATTACHMENT_LOAD_OP_DONT_CARE, eyes, push, nullptr);
+                          });
+        std::vector<ImageUse> uses{{depth, Use::SampledGraphics},
+                                   {&v->behind, Use::SampledGraphics},
+                                   {color, Use::ColorWrite}};
         if (tested != nullptr) {
             uses.push_back({tested, Use::DepthTest});
         }

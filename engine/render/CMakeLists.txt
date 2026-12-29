@@ -54,6 +54,8 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   atmo_transmittance.comp
   backdrop.frag
   backdrop.vert
+  clouds_behind.frag
+  clouds_behind.frag+SAMPLES
   clouds_boxes_clear.comp
   clouds_boxes_store.comp
   clouds_boxes_wet.comp
