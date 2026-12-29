@@ -1,0 +1,29 @@
+# iceland: what weather is usual at Keflavik in the middle of each season (viper::world::Climate, game/world/include/viper/world/weather.hpp). One low after the other, wind, low cloud, showers in the cold air behind each front; fog from the sea in summer. Project: https://github.com/instableorder/viper
+# Provisional: from general knowledge of the place, not taken from any table. tests/unit/test_weather.cpp says what must come out of it. An empty column is as the one before it.
+key,winter,spring,summer,autumn,unit,status,basis
+latitude,63.985,,,,deg,estimated,Keflavik
+longitude,-22.605,,,,deg,estimated,Keflavik
+elevation,52,,,,m,estimated,Keflavik
+drift_east,7,,,,m/s,estimated,-
+drift_north,6,,,,m/s,estimated,-
+sea,1,,,,-,estimated,on the coast
+temperature,1.5,4.5,12.5,6.5,degC,estimated,mean of the day in January April July October
+day_swing,0.6,2,2.8,1.4,degC,estimated,-
+dew_spread,4,5.5,5,4,degC,estimated,-
+sight,70,80,75,70,km,estimated,clean air
+pressure,1012,1016,1013,1012,hPa,estimated,without the lows; with them some 1002 in winter
+unrest,10,8.5,5.5,8.5,hPa,estimated,-
+jet,38,28,20,30,m/s,estimated,-
+lows,11.5,9,7.5,10.5,per month,estimated,one every three days
+low_depth,34,24,15,30,hPa,estimated,-
+low_track,180,150,120,180,km,estimated,most pass between Iceland and Greenland or over it
+low_spread,420,,,,km,estimated,-
+low_heading,45,50,55,48,deg,estimated,to the north-east
+low_speed,48,40,34,45,km/h,estimated,-
+low_moist,0.85,0.78,0.72,0.85,-,estimated,-
+heaps,0.10,0.35,0.40,0.20,-,estimated,-
+thunder,0.01,0,0.005,0.01,share of days,estimated,very rare
+showers,0.90,0.70,0.45,0.85,-,estimated,cold air over a warmer sea; also at night
+stratus,0.40,0.45,0.55,0.45,share of time,estimated,-
+veils,0.30,0.35,0.35,0.30,share of time,estimated,-
+fog,0.03,0.06,0.13,0.05,share of time,estimated,from the sea

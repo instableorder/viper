@@ -41,6 +41,7 @@ add_executable(viper_unit_tests
   unit/test_tick.cpp
   unit/test_vehicle.cpp
   unit/test_weapons.cpp
+  unit/test_weather.cpp
   unit/test_bombs.cpp
   unit/test_world.cpp)
 target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::asset viper::input
@@ -60,6 +61,11 @@ if(TARGET viper::render)
   target_link_libraries(viper_unit_tests PRIVATE viper::render)
 endif()
 add_test(NAME unit COMMAND viper_unit_tests)
+
+# Looks at the weather model without the game: statistics of years, fields for a map (tools/weather/map.py).
+add_executable(viper_weather weather/main.cpp)
+target_link_libraries(viper_weather PRIVATE viper::world viper::sim)
+viper_target(viper_weather)
 
 # Ecs::register_component must abort on a duplicate id in every build type (not
 # an assert). The helper registers two components on one id; the test passes

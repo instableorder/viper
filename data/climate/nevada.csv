@@ -1,0 +1,29 @@
+# nevada: what weather is usual at Nellis AFB in the middle of each season (viper::world::Climate, game/world/include/viper/world/weather.hpp). Desert: clear most of the year, fronts in winter and spring that bring more wind than rain, storms on summer afternoons. Project: https://github.com/instableorder/viper
+# Provisional: from general knowledge of the place, not taken from any table. tests/unit/test_weather.cpp says what must come out of it. An empty column is as the one before it.
+key,winter,spring,summer,autumn,unit,status,basis
+latitude,36.236,,,,deg,estimated,Nellis AFB
+longitude,-115.034,,,,deg,estimated,Nellis AFB
+elevation,570,,,,m,estimated,Nellis AFB
+drift_east,6,,,,m/s,estimated,showers move from the south-west
+drift_north,4,,,,m/s,estimated,showers move from the south-west
+sea,0,,,,-,estimated,inland
+temperature,10.5,20.5,35.5,22.5,degC,estimated,mean of the day in January April July October
+day_swing,6,7.5,7,7,degC,estimated,clear days
+dew_spread,18,29,32,26,degC,estimated,afternoons; cumulus begin 125 m higher for each degree
+sight,160,150,120,150,km,estimated,desert air; dust and moisture in summer
+pressure,1021,1014,1010,1017,hPa,estimated,winter highs and the summer heat low
+unrest,4.5,4,1.8,3.5,hPa,estimated,-
+jet,30,26,9,20,m/s,estimated,-
+lows,5.5,5,0.6,3,per month,estimated,fronts that pass
+low_depth,14,13,6,12,hPa,estimated,-
+low_track,480,480,800,520,km,estimated,most lows pass far to the north
+low_spread,360,360,250,360,km,estimated,some pass right over
+low_heading,95,92,80,92,deg,estimated,from the Pacific to the east
+low_speed,42,38,30,38,km/h,estimated,-
+low_moist,0.40,0.30,0.12,0.30,-,estimated,the mountains of California take most of the rain
+heaps,0.15,0.40,0.40,0.20,-,estimated,-
+thunder,0.005,0.04,0.36,0.09,share of days,estimated,the monsoon: July to September
+showers,0.12,0.15,0.05,0.10,-,estimated,-
+stratus,0.07,0.03,0,0.03,share of time,estimated,-
+veils,0.30,0.30,0.12,0.20,share of time,estimated,-
+fog,0.02,0,0,0.004,share of calm nights,estimated,very rare
