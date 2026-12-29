@@ -2391,7 +2391,7 @@ int main(int argc, char** argv) {
                 const double lead_ns =
                     display_lead.update(static_cast<double>(xr_frame->display_monotonic_ns) -
                                             static_cast<double>(now_ns),
-                                        static_cast<double>(xr_frame->period_ns));
+                                        static_cast<double>(vr_late.late().period_ns()));
                 if (vr_samples++ % 1000 == 0) {
                     VIPER_LOG_INFO("xr", "display {:.2f} ms ahead (smoothed) at frame {}",
                                    lead_ns * 1e-6, frames);
@@ -2700,9 +2700,11 @@ int main(int argc, char** argv) {
                         xr_session->focused()   ? "focused"
                         : xr_session->running() ? "running"
                                                 : "waiting for the headset",
-                        xr_frame && xr_frame->period_ns > 0
-                            ? std::format(", runtime period {:.2f} ms, display {:.1f} ms ahead",
-                                          static_cast<double>(xr_frame->period_ns) * 1e-6,
+                        vr_late.late().period_ns() > 0
+                            ? std::format(", {}, {:.1f} % missed in the last 10 s, display {:.1f} "
+                                          "ms ahead",
+                                          vr_late.late().rate_text(),
+                                          100.0 * vr_late.late().missed_lately(),
                                           display_lead.value() * 1e-6)
                             : std::string{}));
             }
@@ -2812,6 +2814,17 @@ int main(int argc, char** argv) {
                 }
                 line += std::format("; memory {} MB used, {} MB left", gpu_memory.used >> 20,
                                     gpu_memory.left() >> 20);
+                line += std::format(
+                    "; settings: render scale {:.2f}, headset sharp to {:.2f}, msaa {}, terrain "
+                    "{:.1f} px, houses from {:.1f} px, clouds {}",
+                    settings.render_scale, settings.sharp_to, settings.msaa,
+                    settings.terrain_lod_pixels, settings.stress_min_pixels,
+                    settings.clouds_on
+                        ? std::format("{} at {:.2f}",
+                                      render::clouds::quality_name(settings.clouds_quality),
+                                      render::clouds::effective_scale(settings.clouds_march_scale,
+                                                                      settings.clouds_quality))
+                        : "off");
                 line += "; peak since last line:";
                 for (const auto& [name, ms] : pass_peak_ms) {
                     line += std::format(" {} {:.3f}", name, ms);
@@ -2860,8 +2873,10 @@ int main(int argc, char** argv) {
                    frames, world.tick(), renderer->swapchain_rebuilds(),
                    renderer->pipeline_builds(), warnings, errors, world.state_hash());
     if (xr_session) {
-        VIPER_LOG_INFO("xr", "{} of {} frames late, {} periods missed", vr_late.late().late(),
-                       vr_late.late().frames(), vr_late.late().missed_periods());
+        const viper::bench::LateFrames& late = vr_late.late();
+        VIPER_LOG_INFO("xr", "{} of {} frames late, {} periods missed ({:.1f} %) at {}",
+                       late.late(), late.frames(), late.missed_periods(),
+                       100.0 * late.missed_share(), late.rate_text());
     }
     binding_screen.reset();
     if (audio_device && audio_device->ok()) {
