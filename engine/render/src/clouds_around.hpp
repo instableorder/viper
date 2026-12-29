@@ -88,6 +88,11 @@ private:
     [[nodiscard]] static Part slab(int i);
     // Between which layers there may be any cloud in a tile of the volume, as the weather is now.
     [[nodiscard]] std::array<int, 2> cloudy_layers(int box, std::array<int, 2> tile) const;
+    // Air that eddies have stirred, for flat banks (shaders/clouds_boxes_stirred.comp); and how dry
+    // it has to be for a share of the sky to be cloud.
+    [[nodiscard]] Image stirred_air(VkSampler across);
+    // The map as the shaders read it: that dryness as Place::banks.
+    [[nodiscard]] std::vector<clouds::Place> as_stored(std::vector<clouds::Place> places) const;
     // Between which heights over the base there is any cloud anywhere (m).
     [[nodiscard]] std::array<float, 2> all_cloudy() const;
     [[nodiscard]] std::vector<Piece> pieces_of(const Strip& strip);
@@ -107,6 +112,9 @@ private:
     clouds::Weather weather_;
     std::vector<clouds::Place> map_;
     std::unique_ptr<CloudsKit> kit_;
+    Image stirred_;
+    bool stirred_ok_ = false;
+    std::array<float, 33> dry_{};  // g/kg, for shares of the sky from 0 to 1
     Image places_;
     Image wet_;
     Image occupied_;

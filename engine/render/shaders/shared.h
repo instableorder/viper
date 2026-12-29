@@ -377,7 +377,15 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 
 // The clouds around the aircraft, in boxes one in the other (clouds_boxes.h).
 #define VIPER_BOXES 6
-#define VIPER_BOX_SIZE 1024        // voxels along each side of a box
+#define VIPER_BOX_SIZE 1024  // voxels along each side of a box
+// Air that eddies have stirred, over one square: flat banks are cut out of it
+// (clouds_boxes_stirred.comp). It was stirred for banks this deep (m), begins so far above their
+// base and is so high.
+#define VIPER_STIRRED_SIZE 1024
+#define VIPER_STIRRED_LAYERS 48
+#define VIPER_STIRRED_DEEP_M 500.0f
+#define VIPER_STIRRED_LOW_M (-250.0f)
+#define VIPER_STIRRED_HIGH_M 1250.0f
 #define VIPER_BOX_WIDE_M 20480.0f  // the first; each other one is twice as wide as that before
 #define VIPER_BOX_HIGH_M 5120.0f   // all are as high
 #define VIPER_BOX_LAYERS 520       // of all of them (box_first)

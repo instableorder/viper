@@ -1,0 +1,42 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Air that eddies have stirred (clouds_weather_eddies.comp), over one square that repeats, for the clouds around the aircraft
+// (clouds_boxes_store.comp): how much that has changed the water in it (g/kg). And how wet the wettest place in columns of it is, over
+// what the air can hold: from many of them follows how dry it has to be for a share of the sky to be cloud (clouds::dryness).
+#include "clouds_banks.glsl"
+#include "clouds_weather.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+layout(push_constant) uniform PushBlock {
+    WeatherPush pc;  // cells: the grid of the narrowest eddies
+};
+layout(set = 0, binding = 0) uniform sampler3D water;
+layout(set = 0, binding = 7, r16f) uniform writeonly image3D stirred;
+layout(set = 0, binding = 10, std430) readonly buffer AirBlock {
+    vec4 air[];  // clouds::eddy_air
+};
+layout(set = 0, binding = 11, std430) writeonly buffer ColumnBlock {
+    float wettest[];
+};
+
+float layers = float(textureSize(water, 0).z);
+float stirred_at(vec2 place, float up) {
+    float layer = clamp((up - pc.cells.w) / pc.cells.z - 0.5, 0.0, layers - 1.001);
+    float still = mix(air[int(layer)].y, air[int(layer) + 1].y, fract(layer));
+    return textureLod(water, vec3(place, (layer + 0.5) / layers), 0.0).r - still;
+}
+
+void main() {
+    ivec3 c = ivec3(gl_GlobalInvocationID);
+    vec3 place = (vec3(c) + 0.5) / vec3(imageSize(stirred));
+    imageStore(stirred, c, vec4(stirred_at(place.xy, VIPER_STIRRED_LOW_M + place.z * VIPER_STIRRED_HIGH_M)));
+
+    const int each = VIPER_STIRRED_SIZE / VIPER_WEATHER_COLUMNS;
+    if (c.z == 0 && c.xy % each == ivec2(0)) {
+        float most = -1.0e3;
+        for (float up = -100.0; up < VIPER_STIRRED_DEEP_M + BANKS_OVER_M; up += 20.0) {
+            most = max(most, stirred_at(place.xy, up) + banks_at_rest(up, VIPER_STIRRED_DEEP_M));
+        }
+        wettest[c.y / each * VIPER_WEATHER_COLUMNS + c.x / each] = most;
+    }
+}

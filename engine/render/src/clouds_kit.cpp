@@ -181,6 +181,80 @@ void CloudsKit::copy_map(VkCommandBuffer cmd, const Buffer& from, const Image& t
                            &copy);
 }
 
+CloudsKit::Stirred CloudsKit::stir(const clouds::Weather& weather, const clouds::Eddies& eddies,
+                                   int size, const Image& before, gpu::WeatherPush& push) {
+    push.cells = {VIPER_WEATHER_TILE_M / static_cast<float>(eddies.along),
+                  VIPER_WEATHER_TILE_M / static_cast<float>(eddies.across), eddies.layer_m(),
+                  eddies.low};
+    push.eddy_m = eddies.wide;
+    push.drawn = eddies.drawn;
+    push.flat_m = eddies.flat;
+    push.tall_m = eddies.tall;
+    push.flat_middle = clouds::eddy_middle(eddies.layer_m(), eddies.flat);
+    push.tall_middle = clouds::eddy_middle(eddies.layer_m(), eddies.tall);
+    push.axis = size;
+    const auto grid = [&](VkFormat format, std::string_view name) {
+        ImageDesc d = volume(format, eddies.across, eddies.layers);
+        d.extent.width = static_cast<std::uint32_t>(eddies.along);
+        return image(d, name);
+    };
+    Stirred s;
+    s.force = grid(VK_FORMAT_R16_SFLOAT, "weather force");
+    s.water = grid(VK_FORMAT_R32_SFLOAT, "weather water");
+    const std::vector<float4> still = clouds::eddy_air(weather, eddies);
+    s.air = gpu_.create_buffer(still.size() * sizeof(float4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                               true, "weather air");
+    s.mean = gpu_.create_buffer(still.size() * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                false, "weather mean");
+    ok_ = ok_ && s.air.mapped != nullptr && s.mean.buffer != VK_NULL_HANDLE;
+    if (!ok_) {
+        return s;
+    }
+    std::memcpy(s.air.mapped, still.data(), still.size() * sizeof(float4));
+    const VkDescriptorSet with = set({{0, size == 0 ? s.water.view : before.view},
+                                      {1, s.force.view},
+                                      {6, s.water.view},
+                                      {7, s.force.view}},
+                                     {{10, &s.air}, {11, &s.mean}});
+    s.groups = {groups(static_cast<std::uint32_t>(eddies.along)),
+                groups(static_cast<std::uint32_t>(eddies.across)),
+                groups(static_cast<std::uint32_t>(eddies.layers))};
+    gpu_.submit_now([&](VkCommandBuffer cmd) {
+        for (Image* made : {&s.force, &s.water}) {
+            transition(cmd, *made, kGeneral, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                       VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        }
+    });
+    run_in_pieces("clouds_weather_eddies.comp+FORCE", with, push, s.groups);
+    gpu_.submit_now([&](VkCommandBuffer cmd) {
+        run(cmd, "clouds_weather_eddies.comp+MEAN", with, push,
+            {1, 1, static_cast<std::uint32_t>(eddies.layers)});
+    });
+    run_in_pieces("clouds_weather_eddies.comp", with, push, s.groups);
+    push.before = {eddies.low, eddies.high - eddies.low, clouds::air_box(weather).ends, 0.0F};
+    return s;
+}
+
+void CloudsKit::run_in_pieces(const std::string& shader, VkDescriptorSet set,
+                              gpu::WeatherPush& push, const std::array<std::uint32_t, 3>& groups) {
+    constexpr std::uint32_t kAtOnce = 4;
+    for (std::uint32_t from = 0; from < groups[2]; from += kAtOnce) {
+        push.first = static_cast<int>(from * 8);
+        gpu_.submit_now([&](VkCommandBuffer cmd) {
+            run(cmd, shader, set, push,
+                {groups[0], groups[1], std::min(kAtOnce, groups[2] - from)});
+        });
+    }
+    push.first = 0;
+}
+
+void CloudsKit::destroy(Stirred& stirred) {
+    gpu_.destroy(stirred.water);
+    gpu_.destroy(stirred.force);
+    gpu_.destroy(stirred.air);
+    gpu_.destroy(stirred.mean);
+}
+
 Image CloudsKit::small_eddies(bool shapes) {
     constexpr std::uint32_t kGroups = VIPER_WEATHER_NOISE_SIZE / 8;
     Image made = image(

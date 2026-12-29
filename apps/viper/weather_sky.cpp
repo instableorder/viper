@@ -44,8 +44,14 @@ clouds::Place place_of(const world::Weather& w, double base_m) noexcept {
     const double alone = std::min(heaps, kMostHeaps);
     // A shower is one dark mass with rain under it, some 10 km wide.
     const double shower = heaped * ramp(w.rain, 0.15, 1.2);
-    const double sheet = std::max({w.low.cover * (1.0 - heaped), 1.9 * (heaps - alone), shower});
-    p.heaps = clouds::heaps_that_cover(static_cast<float>(alone));
+    // Calm sheets that are not deep and do not rain lie in flat banks.
+    const double flat = w.low.cover * (1.0 - heaped);
+    const double calm = (1.0 - ramp(deep, 700.0, 1200.0)) * (1.0 - ramp(w.rain, 0.02, 0.3));
+    p.banks = static_cast<float>(flat * calm);
+    const double sheet = std::max({flat * (1.0 - calm), 1.9 * (heaps - alone), shower});
+    // A few of them would only be spots on flat banks.
+    const double spots = 0.04 * ramp(static_cast<double>(p.banks), 0.0, 0.2);
+    p.heaps = clouds::heaps_that_cover(static_cast<float>(std::max(alone - spots, 0.0)));
     p.closed = clouds::sheet_that_covers(static_cast<float>(std::min(sheet, 1.0)));
     // The largest of them are some 640 m in radius, and as high as clouds_low_shapes.glsl,
     // cumulus(), makes them.
@@ -96,8 +102,9 @@ std::vector<clouds::Place> with_heights(std::vector<clouds::Place> places) {
             }
         }
     };
-    lend(&clouds::Place::base,
-         [](const clouds::Place& p) { return p.heaps > 0.0F || p.closed > 0.0F; });
+    lend(&clouds::Place::base, [](const clouds::Place& p) {
+        return p.heaps > 0.0F || p.closed > 0.0F || p.banks > 0.0F;
+    });
     lend(&clouds::Place::mid_base, [](const clouds::Place& p) { return p.mid_closed > 0.0F; });
     return places;
 }

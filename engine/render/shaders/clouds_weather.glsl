@@ -173,7 +173,18 @@ const float WEATHER_TORN = 0.09;
 // How far the smallest heads (x) and wisps (y) move the rim of a shape, m; about twice that at most. The coarser a field the
 // wider those are that it does not hold, but none stands out farther than that.
 const float WEATHER_RELIEF_MOST = 80.0;
+// Around the aircraft there is also cloud with a firm rim that is all but smooth, sheets that lie still: that crisp.
+const float WEATHER_CALM_SHEET = 0.45;
+// How much a cloud is one, going over into the torn rims of such sheets, but not into the walls of cumulus.
+float weather_calm(float crisp) {
+    float off = crisp - WEATHER_CALM_SHEET;
+    return 1.0 - (off < 0.0 ? smoothstep(0.02, 0.14, -off) : smoothstep(0.015, 0.05, off));
+}
 vec2 weather_shape_relief(float voxel, float crisp) {
+#ifdef CLOUD_BOXES
+    float heads = mix(0.55, 1.25, smoothstep(0.5, 0.95, crisp)) * smoothstep(0.0, 0.35, crisp) * mix(0.2, 1.0, smoothstep(0.015, 0.05, abs(crisp - WEATHER_CALM_SHEET)));
+    return min(voxel, WEATHER_RELIEF_MOST) * vec2(heads, min(2.4, 48.0 / voxel) * smoothstep(0.03, 0.08, crisp) * (1.0 - smoothstep(0.10, 0.42, crisp)));
+#endif
     return min(voxel, WEATHER_RELIEF_MOST) * vec2(mix(0.55, 1.25, smoothstep(0.5, 0.95, crisp)) * smoothstep(0.0, 0.35, crisp), min(2.4, 48.0 / voxel) * smoothstep(0.03, 0.08, crisp) * (1.0 - smoothstep(0.10, 0.42, crisp)));
 }
 

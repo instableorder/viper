@@ -79,6 +79,8 @@ void main() {
         float foot = 0.5 * part * steep;
 #ifdef CLOUD_BOXES
         vec2 f = weather_field(field, pc.air, there, max(foot, pc.air.y));
+        // A low sun shines for km right over the top of a calm sheet: there only counts how high a part of the way is, not how long.
+        foot *= mix(1.0, max(to_sun.z, 0.05), weather_calm(f.y));
 #else
         float lod = log2(max(foot / pc.air.y, 1.0));
         vec2 f = textureLod(field, weather_place(pc.air, there), lod).xy;
