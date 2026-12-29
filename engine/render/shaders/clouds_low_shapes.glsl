@@ -365,7 +365,14 @@ Shape opened(vec3 at, float up_field) {
     float crest = smoothstep(-0.4, 0.5, heads.y + 0.5 * heads.z);
     float crisp = mix(0.45, mix(0.5, 1.0, crest), smoothstep(40.0, 200.0, up - base));
     float inside = min(0.85 * (top - up), up - base);
+    #ifdef CLOUD_BOXES
+    // Where it opens there is more going on in it: patches that stand alone bulge like cumulus, and have firmer rims.
+    float open = smoothstep(-0.10, 0.35, gap);
+    float bulging = mix(crisp, max(crisp, 0.68), open);
+    return Shape(gap > -0.2 ? min(inside, aside) : inside, mix(0.22, bulging, min(roll.y, mix(0.35, 0.46, open) + left)));
+#else
     return Shape(gap > -0.2 ? min(inside, aside) : inside, mix(0.22, crisp, min(roll.y, 0.35 + left)));
+#endif
 }
 #endif
 
