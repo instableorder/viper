@@ -1,0 +1,33 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Where cumulus stand in the clouds around the aircraft: x how much wetter a place is near the ground than on average, in
+// spreads, so clouds come in all sizes and in groups; y how well they grow there, 0 flat ones only .. 1 towers. A map that
+// repeats with the weather (VIPER_AROUND_M): each of the many cumulus around a voxel looks here instead of adding up noise.
+#define SQUARES VIPER_AROUND_SQUARES
+#include "shared.h"
+#include "clouds_weather_noise.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform PushBlock {
+    WeatherPush pc;
+};
+layout(set = 0, binding = 7, rg16f) uniform writeonly image2D wet;
+
+const float SPREAD = 0.296;  // of smooth_noise on a plane
+
+void main() {
+    vec2 place = (vec2(gl_GlobalInvocationID.xy) + 0.5) / vec2(imageSize(wet)) * float(SQUARES);
+    // As strong as eddies of these sizes are (clouds::eddy_falloff), the widest a little less: the weather itself says what
+    // it is like over more than that.
+    const int cells[7] = int[](1, 2, 4, 7, 14, 28, 56);
+    const float strong[7] = float[](0.45, 0.65, 0.9, 1.0, 0.8, 0.64, 0.5);
+    float sum = 0.0;
+    float squares = 0.0;
+    for (int i = 0; i < 7; ++i) {
+        sum += strong[i] * smooth_noise(vec3(place * float(cells[i]), 0.37), ivec3(cells[i], cells[i], 64), pc.seed + 471 + i);
+        squares += strong[i] * strong[i];
+    }
+    float n = smooth_noise(vec3(place * 7.0, 0.35), ivec3(7, 7, 64), pc.seed + 705) +
+              0.6 * smooth_noise(vec3(place * 17.0, 0.35), ivec3(17, 17, 64), pc.seed + 706);
+    imageStore(wet, ivec2(gl_GlobalInvocationID.xy), vec4(sum / (SPREAD * sqrt(squares)), smoothstep(-0.55, 0.75, n), 0.0, 0.0));
+}

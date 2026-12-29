@@ -28,15 +28,14 @@ const FieldFrame& field_frame() noexcept {
     return frame;
 }
 
-FieldEye field_eye(const sim::Vec3& eye_ecef, const sim::Vec3& up, double height_m,
-                   double planet_m) noexcept {
-    constexpr auto kRepeat = static_cast<double>(VIPER_CLOUDS_MAP_M);
+FieldEye field_eye(const sim::Vec3& eye_ecef, const sim::Vec3& up, double height_m, double planet_m,
+                   double repeat) noexcept {
     const FieldFrame& f = field_frame();
     const std::array<const sim::Vec3*, 2> axes{&f.east, &f.north};
     FieldEye e;
     for (std::size_t i = 0; i < 2; ++i) {
         const double at = sim::dot(eye_ecef - f.anchor, *axes[i]) + kAnchorPlace[i];
-        e.place[i] = static_cast<float>(at - kRepeat * std::round(at / kRepeat));
+        e.place[i] = static_cast<float>(at - repeat * std::round(at / repeat));
         e.offset[i] = static_cast<float>(sim::dot(up, *axes[i]) * (planet_m + height_m));
     }
     return e;

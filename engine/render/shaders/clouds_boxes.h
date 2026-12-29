@@ -1,7 +1,8 @@
-// The clouds around the aircraft (src/clouds_around.hpp) lie in boxes, one in the other. Each is twice as wide as the one in
-// it and its voxels are, too: what is farther away is stored more coarsely, and looks equally fine. One volume holds them
-// all, one over the other. Along the ground each repeats after its own width: what is left behind is overwritten by what
-// comes. For the shaders and the CPU alike.
+// The clouds around the aircraft (src/clouds_around.hpp) lie in boxes, one in the other. Each is
+// twice as wide as the one in it and its voxels are, too: what is farther away is stored more
+// coarsely, and looks equally fine. One volume holds them all, one over the other. Along the ground
+// each repeats after its own width: what is left behind is overwritten by what comes. For the
+// shaders and the CPU alike.
 #ifndef VIPER_CLOUDS_BOXES_H
 #define VIPER_CLOUDS_BOXES_H
 
@@ -30,7 +31,8 @@ VIPER_BOX_INLINE float box_voxel(int box) {
     return box_wide(box) / float(VIPER_BOX_SIZE);
 }
 
-// Its layers in the volume of the field, and which is the first. Far clouds are seen so flat that a few do.
+// Its layers in the volume of the field, and which is the first. Far clouds are seen so flat that a
+// few do.
 VIPER_BOX_INLINE int box_layers(int box) {
     return box < 2 ? 160 : box < 3 ? 80 : 40;
 }
@@ -45,13 +47,14 @@ VIPER_BOX_INLINE int box_light_first(int box) {
     return box < 2 ? 80 * box : 80 + 40 * box;
 }
 
-// The finest box that is used `far` metres from the middle, along the axis along which it is farther.
+// The finest box that is used `far` metres from the middle, along the axis along which it is
+// farther.
 VIPER_BOX_INLINE int box_of(float far) {
     float over = max(far / (VIPER_BOX_USED * VIPER_BOX_WIDE_M), 1.0f);
     return clamp(int(ceil(log2(over))), 0, VIPER_BOXES - 1);
 }
-// Up to here (m) there is nothing in it of the next one. From there on the two are blended, or what a cloud looks
-// like would jump at a line.
+// Up to here (m) there is nothing in it of the next one. From there on the two are blended, or what
+// a cloud looks like would jump at a line.
 VIPER_BOX_INLINE float box_alone(int box) {
     return 0.86f * VIPER_BOX_USED * box_wide(box);
 }

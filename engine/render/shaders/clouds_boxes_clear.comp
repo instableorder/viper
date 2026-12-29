@@ -1,0 +1,42 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// How far it is from anywhere in a cell of a box to the nearest cell with cloud (clouds_boxes.h), along one axis after the
+// other (pc.axis): the squares of the ways add up, in cells. The last one stores the way itself, over how far this looks:
+// VIPER_WEATHER_CLEAR_M, twice as far in each next box.
+#include "clouds_boxes.h"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
+layout(push_constant) uniform PushBlock {
+    WeatherPush pc;
+};
+layout(set = 0, binding = 0) uniform sampler3D from;
+layout(set = 0, binding = 8, r16f) uniform writeonly image3D to;
+layout(set = 0, binding = 9, r8) uniform writeonly image3D clear;
+
+void main() {
+    ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(pc.from_x, pc.from_y, pc.box * VIPER_BOX_CLEAR_LAYERS);
+    const float across_m = VIPER_BOX_WIDE_M / float(VIPER_BOX_CLEAR_SIZE);  // over that of the first box, as all here
+    float high_m = VIPER_BOX_HIGH_M / float(VIPER_BOX_CLEAR_LAYERS) / float(1 << pc.box);
+    const float most = VIPER_WEATHER_CLEAR_M / across_m;
+    float cell = pc.axis < 2 ? 1.0 : high_m / across_m;
+    int reach = min(int(ceil(most / cell)) + 1, pc.axis < 2 ? 1000 : VIPER_BOX_CLEAR_LAYERS);
+    float best = most * most;
+    for (int k = -reach; k <= reach; ++k) {
+        ivec3 o = c;
+        o[pc.axis] += k;
+        if (o.z < 0 || o.z / VIPER_BOX_CLEAR_LAYERS != pc.box) {
+            continue;
+        }
+        o.xy &= VIPER_BOX_CLEAR_SIZE - 1;
+        float there = texelFetch(from, o, 0).r;
+        // At first: cloud or none.
+        float way = pc.axis == 0 ? (there > 0.0 ? 0.0 : 1.0e9) : there;
+        float gap = float(max(abs(k) - 1, 0)) * cell;
+        best = min(best, way + gap * gap);
+    }
+    if (pc.axis < 2) {
+        imageStore(to, c, vec4(best));
+    } else {
+        imageStore(clear, c, vec4(floor(sqrt(best) / most * 255.0) / 255.0));
+    }
+}

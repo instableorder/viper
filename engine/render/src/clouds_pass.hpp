@@ -47,7 +47,9 @@ namespace viper::render {
 
 class CloudsPass final : public Feature {
 public:
-    CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds::Weather& sky);
+    // `places`: clouds::places() if there are none.
+    CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds::Weather& sky,
+               std::vector<clouds::Place> places);
     ~CloudsPass() override;
 
     // The field is made and uploaded; false (logged) if not.

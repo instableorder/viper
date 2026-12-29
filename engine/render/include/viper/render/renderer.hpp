@@ -337,7 +337,7 @@ public:
     // and drops that of the last one. Takes up to a second and waits for the GPU: a hitch in
     // flight. False (logged) if the GPU cannot take it. Between frames only. Settings:
     // RenderSettings::clouds_*.
-    [[nodiscard]] bool set_sky(const clouds::Weather& sky);
+    [[nodiscard]] bool set_sky(const clouds::Weather& sky, std::vector<clouds::Place> places = {});
     // Null before the first.
     [[nodiscard]] const clouds::Weather* sky() const noexcept;
     // Its light and the far view are made: it stays as it is while nothing moves.

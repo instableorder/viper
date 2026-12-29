@@ -501,7 +501,7 @@ void CloudsWeather::add_thrown_pass(PrepareContext& ctx, float3 to_sun, int slic
                            for (const Piece& piece : pieces) {
                                push.axis = piece.turn;
                                push.first = piece.first_layer;
-                               push.before.y = static_cast<float>(piece.first_row);
+                               push.from_y = piece.first_row;
                                light_->run(c.cmd, "clouds_weather_thrown.comp", thrown_set_, push,
                                            piece.size);
                            }

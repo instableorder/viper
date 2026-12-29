@@ -32,12 +32,13 @@ struct FieldFrame {
 [[nodiscard]] const FieldFrame& field_frame() noexcept;
 
 struct FieldEye {
-    std::array<float, 2> place{};   // on the plane (m), within half a repeat of 0
+    std::array<float, 2> place{};   // on the plane (m), within half of `repeat` of 0
     std::array<float, 2> offset{};  // from the axis through the anchor (CloudRay::offset)
 };
-// `up`: geodetic up at the eye, `planet_m`: the planet's radius.
+// `up`: geodetic up at the eye, `planet_m`: the planet's radius, `repeat`: after how many metres
+// all there is on the plane repeats.
 [[nodiscard]] FieldEye field_eye(const sim::Vec3& eye_ecef, const sim::Vec3& up, double height_m,
-                                 double planet_m) noexcept;
+                                 double planet_m, double repeat) noexcept;
 
 // Unit vector to the sun in the field, for a place where `up` is up. A sun lower than about 2
 // degrees counts as that high: the light volumes are swept along it from the top.

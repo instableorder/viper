@@ -94,7 +94,51 @@ AirBox air_box(const Weather& weather) noexcept {
     return box;
 }
 
+float places_wide(const Weather& weather) noexcept {
+    return weather.around ? VIPER_AROUND_M : VIPER_WEATHER_TILE_M;
+}
+
+namespace {
+
+// Before a front, from west to east: cumulus of fair weather, more and more of them, a sheet that
+// closes, and rain. `share`: how far it has come, over all of the map.
+std::vector<Place> before_a_front(const Weather& weather) {
+    std::vector<Place> all;
+    all.reserve(static_cast<std::size_t>(kPlaces) * kPlaces);
+    constexpr float kTurn = 2.0F * std::numbers::pi_v<float>;
+    for (int j = 0; j < kPlaces; ++j) {
+        for (int i = 0; i < kPlaces; ++i) {
+            const float x = (static_cast<float>(i) + 0.5F) / static_cast<float>(kPlaces);
+            const float y = (static_cast<float>(j) + 0.5F) / static_cast<float>(kPlaces);
+            const float bend = 0.02F * std::sin(kTurn * (2.0F * y + 0.1F)) +
+                               0.01F * std::sin(kTurn * (5.0F * y + 0.4F));
+            // It ends some 160 km behind its middle.
+            const float m = std::clamp(
+                0.5F - 0.95F * std::cos(kTurn * (x + bend)) + 2.9F * (weather.closing - 0.5F), 0.0F,
+                1.6F);
+            const float closed = std::min(m, 1.0F);
+            const float wet = smoothstep(1.05F, 1.45F, m);
+            all.push_back(
+                {.heaps = std::lerp(0.18F, 0.55F, smoothstep(0.0F, 0.5F, closed)) *
+                          (1.0F - smoothstep(0.62F, 0.88F, closed)),
+                 .tall = std::lerp(weather.heap_tall, 0.5F, smoothstep(0.1F, 0.7F, closed)),
+                 .closed = closed,
+                 .base =
+                     std::lerp(2300.0F, 900.0F, smoothstep(0.05F, 0.95F, closed)) - 250.0F * wet,
+                 .deep = std::lerp(420.0F, 2800.0F, wet),
+                 .sight = std::lerp(weather.sight, 9.0F, wet),
+                 .veil = smoothstep(0.05F, 0.5F, closed)});
+        }
+    }
+    return all;
+}
+
+}  // namespace
+
 std::vector<Place> places(const Weather& weather) {
+    if (weather.around) {
+        return before_a_front(weather);
+    }
     std::vector<Place> all;
     all.reserve(static_cast<std::size_t>(kPlaces) * kPlaces);
     constexpr float kTurn = 2.0F * std::numbers::pi_v<float>;
@@ -113,7 +157,10 @@ std::vector<Place> places(const Weather& weather) {
             const float heaps = std::lerp(0.30F, 0.60F, smoothstep(0.05F, 0.55F, m)) *
                                 (1.0F - smoothstep(0.62F, 0.88F, m));
             const float tall = std::lerp(weather.heap_tall, 0.4F, smoothstep(0.1F, 0.7F, m));
-            all.push_back({heaps, tall, m, 600.0F * (1.0F - smoothstep(0.05F, 0.85F, m))});
+            all.push_back({.heaps = heaps,
+                           .tall = tall,
+                           .closed = m,
+                           .base = 600.0F * (1.0F - smoothstep(0.05F, 0.85F, m))});
         }
     }
     return all;
@@ -176,6 +223,7 @@ constexpr std::array kKeys{Key{"base", 600.0, 6000.0, &Weather::base},
                            Key{"reach", 20.0, static_cast<double>(kFarthestReach), &Weather::reach},
                            Key{"seed", 0.0, 1.0e6, &Weather::seed},
                            Key{"closing", 0.0, 1.0, &Weather::closing},
+                           Key{"around", 0.0, 1.0, &Weather::around},
                            Key{"coarse", 1.0, 4.0, &Weather::coarse}};
 
 template <typename T>
@@ -490,9 +538,9 @@ float dryness(std::vector<float> wettest, float share) {
     return wettest[static_cast<std::size_t>(at)];
 }
 
-Place place_at(std::span<const Place> places, float x, float y) noexcept {
-    const auto cell = [](float metres, float& part) {
-        const float at = metres * (static_cast<float>(kPlaces) / VIPER_WEATHER_TILE_M) - 0.5F;
+Place place_at(std::span<const Place> places, float wide, float x, float y) noexcept {
+    const auto cell = [wide](float metres, float& part) {
+        const float at = metres * (static_cast<float>(kPlaces) / wide) - 0.5F;
         part = at - std::floor(at);
         return static_cast<int>(std::floor(at));
     };
@@ -505,8 +553,10 @@ Place place_at(std::span<const Place> places, float x, float y) noexcept {
         return places[wrapped(j + dj) * kPlaces + wrapped(i + di)];
     };
     const auto between = [](const Place& a, const Place& b, float t) {
-        return Place{std::lerp(a.heaps, b.heaps, t), std::lerp(a.tall, b.tall, t),
-                     std::lerp(a.closed, b.closed, t), std::lerp(a.base, b.base, t)};
+        return Place{std::lerp(a.heaps, b.heaps, t),   std::lerp(a.tall, b.tall, t),
+                     std::lerp(a.closed, b.closed, t), std::lerp(a.base, b.base, t),
+                     std::lerp(a.deep, b.deep, t),     std::lerp(a.sight, b.sight, t),
+                     std::lerp(a.veil, b.veil, t)};
     };
     return between(between(look(0, 0), look(1, 0), fx), between(look(0, 1), look(1, 1), fx), fy);
 }

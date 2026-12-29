@@ -3,6 +3,7 @@
 // What all clouds together leave of the light below them (cloud_shade.glsl): r sunlight straight on, g sunlight
 // scattered about, b light from the sky. A texel stands for the way to the sun through its place at the clouds' base.
 #include "air_places.glsl"
+#include "clouds_boxes.h"
 #include "common.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -15,19 +16,25 @@ layout(set = 1, binding = 7) uniform sampler2DArray veil_map;
 #define VEIL_MAP veil_map
 #define VEIL_LIST pc.veils
 #include "clouds_veils.glsl"
-layout(set = 1, binding = 6, rgba8) uniform writeonly image2D shade_map;
+layout(set = 1, binding = 6, rgba8) uniform writeonly image3D shade_map;
 
 // Light that is scattered only a little out of its way still comes from the sun.
 const float SCATTERED_ASIDE = 0.35;
 
 void main() {
-    const float texel_m = VIPER_CLOUDS_MAP_M / float(imageSize(shade_map).x);
-    vec3 at = vec3((vec2(gl_GlobalInvocationID.xy) + 0.5) * texel_m, pc.layer.x);
+    ivec3 texel = ivec3(gl_GlobalInvocationID);
+    // One map that repeats, or one for each box around the aircraft.
+    float wide = air_in_boxes() ? box_wide(texel.z) : VIPER_CLOUDS_MAP_M;
+    float map = (float(texel.z) + 0.5) / float(imageSize(shade_map).z);
+    vec3 at = vec3((vec2(texel.xy) + 0.5) * (wide / float(imageSize(shade_map).x)), pc.layer.x);
+    if (air_in_boxes()) {
+        at.xy += wide * round((frame.views[0].cloud_eye.xy - at.xy) / wide);
+    }
     vec3 to_sun = frame.cloud_sun.xyz;
     vec3 per_m = to_sun / to_sun.z;
 
     vec2 from = at.xy + per_m.xy * ((pc.layer.y + 300.0) * 0.5 / 32.0 - 100.0);
-    float tau = textureLod(sun_depth, vec3(from / VIPER_CLOUDS_MAP_M, 0.5), 0.0).r;
+    float tau = textureLod(sun_depth, vec3(from / wide, map), 0.0).r;
     // Light from the sky comes from all sides: under clouds what is left of it on average.
     float sky = (1.0 - air_here(at.xy).taken) * frame.cloud_east.w;
 
@@ -41,10 +48,10 @@ void main() {
         vec2 way = 430.0 * sqrt(float(i)) * vec2(cos(turn), sin(turn));
         float deep = tau;
         if (i > 0) {
-            deep = textureLod(sun_depth, vec3((from + way) / VIPER_CLOUDS_MAP_M, 0.5), 0.0).r;
+            deep = textureLod(sun_depth, vec3((from + way) / wide, map), 0.0).r;
         }
         spread += max(1.0 / (1.0 + 0.24 * deep) - exp(-SCATTERED_ASIDE * deep), 0.0) / 9.0;
     }
     vec2 left = vec2(straight, spread);
-    imageStore(shade_map, ivec2(gl_GlobalInvocationID.xy), vec4(left, sky, 1.0));
+    imageStore(shade_map, texel, vec4(left, sky, 1.0));
 }

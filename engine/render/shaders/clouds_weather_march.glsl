@@ -51,6 +51,7 @@ struct WeatherPoint {
     float head;    // set by weather_detailed: 1 on a small head, -1 in a crease
     float voxel;   // how wide a voxel of the field is there (m)
     float next;    // how much of a field twice as coarse there is in it, 0..1 (clouds_boxes.h)
+    float whole;   // set by weather_droplets: `excess` with the smallest eddies
 };
 
 // `ray.eye` counts heights from the ellipsoid, the field from the clouds' base.
@@ -69,7 +70,7 @@ WeatherPoint weather_body(vec3 at, float foot) {
 #else
     const float next = 0.0;
 #endif
-    return WeatherPoint(weather_excess(f.x) - weather_no_storm(air, at), shape ? f.y : weather_fray(f.y), shape, 0.0, air.y, next);
+    return WeatherPoint(weather_excess(f.x) - weather_no_storm(air, at), shape ? f.y : weather_fray(f.y), shape, 0.0, air.y, next, weather_excess(f.x));
 }
 
 // How much what is too small for the field changes it at most, and how much a sample `foot` metres wide adds to
@@ -97,6 +98,9 @@ float weather_detailed(vec3 at, inout WeatherPoint p, float foot) {
         return p.excess;
     }
     vec3 small = weather_small(at, p.voxel, foot);
+#ifdef CLOUD_BOXES
+    small.g -= 0.26;  // their mean: or the coarser the box the larger its clouds
+#endif
     if (p.shape) {
         p.head = small.g;
         float close = 1.0 - smoothstep(0.2, 0.55, foot);
@@ -109,7 +113,7 @@ float weather_detailed(vec3 at, inout WeatherPoint p, float foot) {
         float moved = dot(weather_shape_relief(p.voxel, p.fray), small.gb);
 #ifdef CLOUD_BOXES
         if (p.next > 0.0) {
-            moved = mix(moved, dot(weather_shape_relief(2.0 * p.voxel, p.fray), weather_small(at, 2.0 * p.voxel, foot).gb), p.next);
+            moved = mix(moved, dot(weather_shape_relief(2.0 * p.voxel, p.fray), weather_small(at, 2.0 * p.voxel, foot).gb - vec2(0.26, 0.0)), p.next);
         }
 #endif
         return p.excess + shows * moved / WEATHER_SHAPE_M;
@@ -120,6 +124,7 @@ float weather_detailed(vec3 at, inout WeatherPoint p, float foot) {
 // The droplets there, g/kg.
 float weather_droplets(vec3 at, inout WeatherPoint p, float foot) {
     float here = weather_detailed(at, p, foot);
+    p.whole = here;
     return p.shape ? weather_shape_water(here * WEATHER_SHAPE_M, p.fray, at.z, foot) : weather_water(here, weather_unseen(p.voxel, p.fray, foot));
 }
 // Without the smallest eddies.
@@ -227,18 +232,24 @@ vec4 weather_glow_phase(float c) {
 }
 
 // Sunlight that has met up to four droplets. `seen_through`: how deep it is from the eye to here.
-vec3 weather_glow_lit(vec3 at, float foot, vec3 sunlight, vec3 to_sun, vec4 phase, float seen_through, float many) {
-    vec3 next = at + 8.0 * to_sun;
-    vec3 near_by = at + 32.0 * to_sun;
-    vec3 far_by = at + 80.0 * to_sun;
+vec3 weather_glow_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, vec3 to_sun, vec4 phase, float seen_through, float many) {
+    // In a coarser field what shades it is coarser, too, and so are the volumes of light.
+#ifdef CLOUD_BOXES
+    float coarse = p.voxel * (1.0 + p.next) / box_voxel(0);
+#else
+    const float coarse = 1.0;
+#endif
+    vec3 next = at + 8.0 * coarse * to_sun;
+    vec3 near_by = at + 32.0 * coarse * to_sun;
+    vec3 far_by = at + 80.0 * coarse * to_sun;
     WeatherPoint fine = weather_body(next, foot);
-    float tau = WEATHER_GLOW_EXTINCTION *
+    float tau = WEATHER_GLOW_EXTINCTION * coarse *
                 (16.0 * weather_droplets(next, fine, foot) +
-                 32.0 * weather_coarse(near_by, weather_body(near_by, foot), max(foot, 5.0)) +
-                 64.0 * weather_coarse(far_by, weather_body(far_by, max(foot, 40.0)), max(foot, 40.0)));
+                 32.0 * weather_coarse(near_by, weather_body(near_by, foot), max(foot, 5.0 * coarse)) +
+                 64.0 * weather_coarse(far_by, weather_body(far_by, max(foot, 40.0)), max(foot, 40.0 * coarse)));
     tau = mix(tau, 1.5, many);  // as in weather_lit
     tau += (WEATHER_GLOW_EXTINCTION / WEATHER_LIGHT_EXTINCTION) *
-           weather_light(sun_depth, veiled.air, at + 112.0 * to_sun).r;
+           weather_light(sun_depth, veiled.air, at + 112.0 * coarse * to_sun).r;
     // Over a depth u light meets n droplets as often as exp(-u) u^n / n! says.
     float u = tau + seen_through;
     return WEATHER_GLOW_BRIGHT * sunlight * (exp(-tau) * dot(phase, vec4(1.0, u, u * u / 2.0, u * u * u / 6.0)));
@@ -250,6 +261,30 @@ vec3 weather_glow_sum(vec3 at, vec3 from, vec3 sunlight, CloudLight light) {
     return WEATHER_GLOW_BRIGHT * (sunlight * (1.12 * from.z) + (light.from_sky * from.x + light.from_ground * from.y) * 0.159154943);
 }
 vec3 weather_glow_thrown(vec3 at, vec3 sunlight, CloudLight light) { return weather_glow_sum(at, weather_glow_from(at), sunlight, light); }
+
+#ifdef CLOUD_BOXES
+// Light from the sun that goes every way, right behind the rim of a cloud that is lit by it: twice as much some 50 m deep as at
+// the rim itself (in_layers in clouds_weather_thrown.comp), and less and less outside.
+float weather_behind_rim(float inside, float sun_height) {
+    float h = max(sun_height, 0.1);
+    return inside > 0.0 ? 3.0 * h + 2.0 - 3.0 * h * exp(-WEATHER_THROWN_EXTINCTION * inside / h) : 1.0 + exp(inside / 60.0);
+}
+// The same in a coarse box, where the cells of light are wider than the rolls and heads of a cloud: they hold what is right for a rim
+// at a mean height, and crests would be dark and valleys bright. How far the place is behind the true rim is known, and also how far it
+// is behind the mean one, from a box as coarse as the cells.
+vec3 weather_glow_thrown(vec3 at, WeatherPoint p, vec3 sunlight, CloudLight light) {
+    vec3 from = weather_glow_from(at);
+    float coarse = smoothstep(1.0, 3.0, p.voxel * (1.0 + p.next) / box_voxel(0));
+    if (coarse > 0.0) {
+        float mean = WEATHER_SHAPE_M * weather_excess(weather_field(shape_volume, veiled.air, at, 4.0 * p.voxel).x);
+        float sunny = exp(-0.3 * weather_light(sun_depth, veiled.air, at).r);
+        from.z *= mix(1.0, weather_behind_rim(WEATHER_SHAPE_M * p.whole, light.to_sun.z) / weather_behind_rim(mean, light.to_sun.z), coarse * sunny);
+    }
+    return weather_glow_sum(at, from, sunlight, light);
+}
+#else
+vec3 weather_glow_thrown(vec3 at, WeatherPoint p, vec3 sunlight, CloudLight light) { return weather_glow_thrown(at, sunlight, light); }
+#endif
 
 // How bright the ground around under a place is, on average.
 vec3 weather_ground_light(vec3 at, CloudLight light) {
@@ -279,20 +314,15 @@ const int WEATHER_CLOUD = 0;
 const int WEATHER_MOIST_AIR = 1;
 float weather_clear(vec3 at, int kind) {
 #ifdef CLOUD_BOXES
-    // A box knows of no cloud in the next one, and where they are blended there may be some of either.
     float far = weather_far(at);
     int box = box_of(far);
-    vec3 cells = vec3(VIPER_BOX_CLEAR_SIZE, VIPER_BOX_CLEAR_SIZE, VIPER_BOX_CLEAR_LAYERS);
-    ivec3 c = ivec3(floor(vec3(at.xy / box_wide(box), (at.z + VIPER_WEATHER_FIELD_FLOOR_M) / VIPER_BOX_HIGH_M) * cells));
-    c = ivec3(c.xy & (VIPER_BOX_CLEAR_SIZE - 1), clamp(c.z, 0, VIPER_BOX_CLEAR_LAYERS - 1) + box * VIPER_BOX_CLEAR_LAYERS);
-    float clear = texelFetch(lanes, c, 0).r * (VIPER_WEATHER_CLEAR_M * float(1 << box));
-    float alone = box_alone(box) - far;
-    if (alone > 0.0 || box == VIPER_BOXES - 1) {
-        return box == VIPER_BOXES - 1 ? clear : min(clear, max(alone, 0.5 * box_voxel(box)));
+    float clear = box_clear(lanes, box, at);
+    if (box == VIPER_BOXES - 1) {
+        return clear;
     }
-    c = ivec3(floor(vec3(at.xy / box_wide(box + 1), (at.z + VIPER_WEATHER_FIELD_FLOOR_M) / VIPER_BOX_HIGH_M) * cells));
-    c = ivec3(c.xy & (VIPER_BOX_CLEAR_SIZE - 1), clamp(c.z, 0, VIPER_BOX_CLEAR_LAYERS - 1) + (box + 1) * VIPER_BOX_CLEAR_LAYERS);
-    return min(clear, texelFetch(lanes, c, 0).r * (VIPER_WEATHER_CLEAR_M * float(2 << box)));
+    // It knows of no cloud that is only in the next one, and where the two are blended there may be some of either.
+    float alone = box_alone(box) - far;
+    return min(clear, alone > 0.0 ? max(alone, 0.5 * box_voxel(box)) : box_clear(lanes, box + 1, at));
 #else
     vec3 cells = vec3(VIPER_WEATHER_CLEAR_SIZE, VIPER_WEATHER_CLEAR_SIZE, VIPER_WEATHER_CLEAR_LAYERS);
     ivec3 c = ivec3(floor(weather_place(veiled.air, at) * cells));
@@ -498,9 +528,9 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         if (unlit || blind || (sigma > 0.0 && shown > CLOUD_SHOWN)) {
             float slope = abs(ray.climb * ray.centre + next_t) / ray.centre;
             float many = there.z > veiled.air.z ? smoothstep(120.0, 900.0, ray.spread * next_t / max(slope, 0.01)) : 0.0;
-            next_light = blind ? vec3(0.0) : WEATHER_GLOWS ? weather_glow_lit(there, next_foot, sunlight, light.to_sun, glow_phase, -log(max(seen.transmittance * weather_left_before, 0.01)), many)
+            next_light = blind ? vec3(0.0) : WEATHER_GLOWS ? weather_glow_lit(there, p, next_foot, sunlight, light.to_sun, glow_phase, -log(max(seen.transmittance * weather_left_before, 0.01)), many)
                                  : weather_lit(there, p, next_foot, sunlight, light, ahead, many);
-            next_thrown = WEATHER_GLOWS ? weather_glow_thrown(there, all_sunlight, light) : vec3(0.0);
+            next_thrown = WEATHER_GLOWS ? weather_glow_thrown(there, p, all_sunlight, light) : vec3(0.0);
             shown = 0.0;
         }
         if (unlit) {

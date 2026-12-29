@@ -382,13 +382,14 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 #define VIPER_BOX_LAYERS 520       // of all of them (box_first)
 #define VIPER_BOX_LIGHT_SIZE 256   // the volumes of light
 #define VIPER_BOX_LIGHT_LAYERS 320
-#define VIPER_BOX_CLEAR_SIZE 256  // the maps of clear air
-#define VIPER_BOX_CLEAR_LAYERS 40  // of each box
+#define VIPER_BOX_CLEAR_SIZE 256    // the maps of clear air
+#define VIPER_BOX_CLEAR_LAYERS 40   // of each box
 #define VIPER_BOX_GROUND_SIZE 1024  // the maps of depth over the ground and of shade
 // How far from the middle a box is used, over its width: what lies beyond is being made anew.
 #define VIPER_BOX_USED 0.40f
-#define VIPER_AROUND_M 655360.0f  // the widest: all noise repeats after that, and the map of the weather
-#define VIPER_AROUND_SQUARES 16   // over VIPER_WEATHER_TILE_M
+#define VIPER_AROUND_M \
+    655360.0f  // the widest: all noise repeats after that, and the map of the weather
+#define VIPER_AROUND_SQUARES 16  // over VIPER_WEATHER_TILE_M
 
 // The veils of ice over them (clouds_veils.glsl), a map for each over VIPER_CLOUDS_MAP_M.
 #define VIPER_VEIL_CIRRUS 0
@@ -461,7 +462,8 @@ struct WeatherPush {
 // own place in the field is in its ViewData.
 struct CloudsPush {
     vec4 layer;  // x base height above the ellipsoid (m), y how high clouds reach over it (m), z
-                 // unused, w 1: march pixels even in angle (march_to_ndc), 0: in the image
+                 // how high over it the lowest begin (m), w 1: march pixels even in angle
+                 // (march_to_ndc), 0: in the image
     float near_plane;   // m
     float march_width;  // march image width, pixels
     int samples;        // the most looks of a ray along its way

@@ -39,3 +39,7 @@ waves-low               --clouds-weather waves --view 36.12,-115.18,3600,250,10 
 waves-high              --clouds-weather waves --view 36.12,-115.18,11000,300,-6 --exposure 14.8
 changing-low            --clouds-weather changing --view 36.12,-115.06,3400,262,7 --exposure 13.5
 changing-high           --clouds-weather changing --view 35.93,-115.12,25000,0,-17 --exposure 14.8
+around-fair             --clouds-weather around,closing=0.7 --view 36.12,-115.18,20000,90,-6 --exposure 14.8
+around-closing          --clouds-weather around,closing=0.85 --view 36.12,-115.18,13000,90,-6 --exposure 14.8
+around-under            --clouds-weather around,closing=0.85 --view 36.12,-115.18,4000,90,6 --exposure 13
+around-closed           --clouds-weather around,closing=1 --view 36.12,-115.18,25000,90,-6 --exposure 14.8

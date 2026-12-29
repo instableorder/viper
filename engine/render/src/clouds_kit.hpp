@@ -54,6 +54,7 @@ public:
     static void fill_mips(VkCommandBuffer cmd, const Image& image);
     // What clouds are like from place to place, for clouds_low_shapes.glsl.
     [[nodiscard]] Image map(const std::vector<clouds::Place>& places);
+    void set_map(Image& to, const std::vector<clouds::Place>& places);
     // The tile of eddies that are too small for the field (clouds_weather_noise.comp).
     [[nodiscard]] Image small_eddies(bool shapes);
     // The maps of the veils of ice, and `numbers`: CloudsField::veil_numbers.

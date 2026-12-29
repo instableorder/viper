@@ -23,7 +23,7 @@ layout(set = 0, binding = 2) uniform sampler3D from_2km;    // the water of the 
 layout(set = 0, binding = 3) uniform sampler3D from_500m;
 layout(set = 0, binding = 4) uniform sampler3D from_130m;
 #ifdef PLACES
-layout(set = 0, binding = 5) uniform sampler2D places;  // clouds::Place
+layout(set = 0, binding = 5) uniform sampler2DArray places;  // clouds::Place
 #endif
 layout(set = 0, binding = 6, rg8) uniform writeonly image3D field;
 layout(set = 0, binding = 8, r32f) uniform writeonly image3D occupied;

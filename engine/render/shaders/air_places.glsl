@@ -16,12 +16,15 @@ struct AirHere {
 AirHere air_at_eye() { return AirHere(frame.air_shade, frame.mist, frame.cloud_north.w); }
 bool air_by_place() { return frame.cloud_look.z > 0.0; }
 
+// Whether the clouds lie in boxes around the aircraft (clouds_boxes.h).
+bool air_in_boxes() { return frame.cloud_look.w > 0.0; }
+
 // `at`: metres in the field (clouds::field_eye).
 AirHere air_here(vec2 at) {
     if (!air_by_place()) {
         return air_at_eye();
     }
-    vec2 place = at / VIPER_WEATHER_TILE_M;
+    vec2 place = at / (air_in_boxes() ? VIPER_AROUND_M : VIPER_WEATHER_TILE_M);
     return AirHere(textureLod(air_places, vec3(place, 0.0), 0.0), textureLod(air_places, vec3(place, 1.0), 0.0),
                    textureLod(air_places, vec3(place, 2.0), 0.0).x);
 }

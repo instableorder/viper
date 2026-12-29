@@ -382,7 +382,7 @@ bool Renderer::add_stress_scene(const stress::StressContent& content, bool verif
     return true;
 }
 
-bool Renderer::set_sky(const clouds::Weather& sky) {
+bool Renderer::set_sky(const clouds::Weather& sky, std::vector<clouds::Place> places) {
     if (!ok_) {
         VIPER_LOG_ERROR("render", "clouds: the renderer is not running");
         return false;
@@ -395,7 +395,7 @@ bool Renderer::set_sky(const clouds::Weather& sky) {
         m_->list_features();
         gpu_->flush_deferred();
     }
-    auto pass = std::make_unique<CloudsPass>(m_->ctx, m_->atmosphere, sky);
+    auto pass = std::make_unique<CloudsPass>(m_->ctx, m_->atmosphere, sky, std::move(places));
     bool built = pass->ok();  // logged
     for (const TargetFormat& f : m_->formats) {
         built = built && pass->create_pipelines(f);
@@ -418,10 +418,10 @@ void Renderer::bind_cloud_shade(std::span<const VkDescriptorSet> sets) const {
             m_->clouds->write_frame_set(set);
             continue;
         }
-        // Any image will do: without clouds cloud_shade() does not read it.
+        // Any volume will do: without clouds cloud_shade() does not read it.
         DescriptorWriter()
             .image(kCloudShade, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                   m_->atmosphere.transmittance().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                   m_->atmosphere.aerial().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                    m_->ctx.linear_clamp())
             .write(dev_.device(), set);
     }
@@ -840,8 +840,9 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
             u.views[i].viewport = {static_cast<float>(ext.width), static_cast<float>(ext.height),
                                    1.0F / static_cast<float>(ext.width),
                                    1.0F / static_cast<float>(ext.height)};
-            const clouds::FieldEye field = clouds::field_eye(c.eye, -ned.down, geo.height.si(),
-                                                             Atmosphere::kBottomRadiusKm * 1e3);
+            const clouds::FieldEye field = clouds::field_eye(
+                c.eye, -ned.down, geo.height.si(), Atmosphere::kBottomRadiusKm * 1e3,
+                sky_now.around ? VIPER_AROUND_M : VIPER_CLOUDS_MAP_M);
             u.views[i].cloud_eye = {field.place[0], field.place[1], field.offset[0],
                                     field.offset[1]};
             cull.push_back({c.eye, c.ecef_to_cam, c.fov,
@@ -866,8 +867,9 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         clouds::AirOver over{{1.0F, 1.0F, 1.0F}, {}};
         if (!places.empty()) {
             const gpu::vec4& at = u.views[0].cloud_eye;
-            over =
-                clouds::air_over(sky_now, clouds::place_at(places, at.x, at.y), cloud_sun.z, eye);
+            over = clouds::air_over(
+                sky_now, clouds::place_at(places, clouds::places_wide(sky_now), at.x, at.y),
+                cloud_sun.z, eye);
         } else if (cloud_shade) {
             over.left = clouds::light_left(sky_now, cloud_sun.z);
             over.air = clouds::air_around(sky_now, over.left, eye);
@@ -879,7 +881,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         u.mist = over.air.mist;
         u.air_shade = over.air.shade;
         u.cloud_look = {sky_now.heap > 0.0F ? 0.62F : 1.0F, over.left.again,
-                        places.empty() ? 0.0F : 1.0F, 0.0F};
+                        places.empty() ? 0.0F : 1.0F, sky_now.around ? 1.0F : 0.0F};
         if (d.spec == nullptr && !places.empty()) {
             std::vector<gpu::AirPlace> air;
             air.reserve(places.size());

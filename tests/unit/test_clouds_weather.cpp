@@ -347,14 +347,15 @@ VIPER_TEST("cloud weather: the light on the air is that of the clouds over a pla
     float last = -1.0F;
     for (int i = 0; i <= 4 * kPlaces; ++i) {
         const float x = 0.25F * cell * static_cast<float>(i) - 7000.0F;
-        const float left = air_over(w, place_at(all, x, 12000.0F), 0.7F, kLow).left.under_low;
+        const float left = air_over(w, place_at(all, VIPER_WEATHER_TILE_M, x, 12000.0F), 0.7F, kLow)
+                               .left.under_low;
         CHECK(last < 0.0F || std::abs(left - last) < 0.05F);
         last = left;
     }
     // It repeats with the field.
-    const Place here = place_at(all, 1234.0F, 777.0F);
-    const Place there =
-        place_at(all, 1234.0F - 2.0F * VIPER_WEATHER_TILE_M, 777.0F + VIPER_WEATHER_TILE_M);
+    const Place here = place_at(all, VIPER_WEATHER_TILE_M, 1234.0F, 777.0F);
+    const Place there = place_at(all, VIPER_WEATHER_TILE_M, 1234.0F - 2.0F * VIPER_WEATHER_TILE_M,
+                                 777.0F + VIPER_WEATHER_TILE_M);
     CHECK(std::abs(here.closed - there.closed) < 1e-3F && std::abs(here.base - there.base) < 1.0F);
 }
 

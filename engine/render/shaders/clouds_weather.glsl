@@ -57,6 +57,16 @@ vec2 box_at(int box, ivec2 cell, int size) {
     return at + box_wide(box) * round((BOXES_MIDDLE - at) / box_wide(box));
 }
 
+// How high above the clouds' base the middle of such a layer of the volumes of light is.
+float box_light_up(int box, int layer) { return (float(layer) + 0.5) * (VIPER_BOX_HIGH_M / float(box_light_layers(box))) - VIPER_WEATHER_FIELD_FLOOR_M; }
+// How far it is from there to the next cloud (clouds_boxes_clear.comp), as box `box` knows it.
+float box_clear(sampler3D clear, int box, vec3 at) {
+    const vec3 cells = vec3(VIPER_BOX_CLEAR_SIZE, VIPER_BOX_CLEAR_SIZE, VIPER_BOX_CLEAR_LAYERS);
+    ivec3 c = ivec3(floor(vec3(at.xy / box_wide(box), (at.z + VIPER_WEATHER_FIELD_FLOOR_M) / VIPER_BOX_HIGH_M) * cells));
+    c = ivec3(c.xy & (VIPER_BOX_CLEAR_SIZE - 1), clamp(c.z, 0, VIPER_BOX_CLEAR_LAYERS - 1) + box * VIPER_BOX_CLEAR_LAYERS);
+    return texelFetch(clear, c, 0).r * (VIPER_WEATHER_CLEAR_M * float(1 << box));
+}
+
 // What the field holds at a place, on average over some `foot` metres.
 vec2 weather_field(sampler3D field, vec4 air, vec3 at, float foot) {
     weather_enter(at, foot);
@@ -146,9 +156,11 @@ float weather_water(float excess, float unseen) {
 const float WEATHER_SHAPE_M = 120.0;
 const float WEATHER_TORN = 0.09;
 
-// How far the smallest heads (x) and wisps (y) move the rim of a shape, m; about twice that at most.
+// How far the smallest heads (x) and wisps (y) move the rim of a shape, m; about twice that at most. The coarser a field the
+// wider those are that it does not hold, but none stands out farther than that.
+const float WEATHER_RELIEF_MOST = 80.0;
 vec2 weather_shape_relief(float voxel, float crisp) {
-    return voxel * vec2(mix(0.55, 1.25, smoothstep(0.5, 0.95, crisp)) * smoothstep(0.0, 0.35, crisp), min(2.4, 48.0 / voxel) * smoothstep(0.03, 0.08, crisp) * (1.0 - smoothstep(0.10, 0.42, crisp)));
+    return min(voxel, WEATHER_RELIEF_MOST) * vec2(mix(0.55, 1.25, smoothstep(0.5, 0.95, crisp)) * smoothstep(0.0, 0.35, crisp), min(2.4, 48.0 / voxel) * smoothstep(0.03, 0.08, crisp) * (1.0 - smoothstep(0.10, 0.42, crisp)));
 }
 
 // The droplets (g/kg) `inside` metres within a shape, on average over `foot` metres. Growing cloud is full of
