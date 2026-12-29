@@ -10,8 +10,9 @@ confirmed: no
 clouds-below   36.1200,-115.1800,3500,0,300
 # Beside cumulus, over closed low cloud: level rays along it to the horizon, which look most often.
 clouds-beside  36.1200,-115.1800,11500,0,300
-# From outside of the city into its centre, below the clouds and among them (as in vegas.cameras).
+# From outside of the city into its centre: under broken cloud (as in vegas.cameras), and between two
+# storeys of it with the city in the gaps, the dearest of all for the clouds.
 city-in        36.1330,-115.3850,5000,96,300
-city-in-high   36.1330,-115.3850,9000,96,300
+city-in-high   36.1330,-115.3850,12500,96,300
 # At the mountains: ground, clouds and their shade all close by, the dearest of the three.
 clouds-rock    36.0600,-115.3600,8500,285,300
