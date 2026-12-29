@@ -272,6 +272,18 @@ VIPER_TEST("sun: elevation at Nellis on the June solstice and the equinox") {
     CHECK(std::abs(sim::dot(s, ned.east)) < 0.05);
 }
 
+VIPER_TEST("sun: a date and time as text, to the minute or the second") {
+    const double noon = sim::days_since_j2000(2026, 6, 21, 12.0);
+    CHECK(sim::parse_utc_days("2026-06-21T12:00") == noon);
+    CHECK(sim::parse_utc_days("2026-06-21 12:00:00") == noon);
+    const auto later = sim::parse_utc_days("2026-06-21T12:00:36");
+    CHECK(later && std::abs(*later - noon - 0.01 / 24.0) < 1e-9);
+    for (const char* wrong : {"2026-06-21T12:00:60", "2026-06-21T12:00:", "2026-06-21T12:00Z",
+                              "2026-06-21T12:00-07", "2026-06-21T12:00:-1", ""}) {
+        CHECK(!sim::parse_utc_days(wrong).has_value());
+    }
+}
+
 VIPER_TEST("hud: a crosswind moves the flight path marker sideways, not the airspeed") {
     const auto fly = [](double wind_kt) {
         sim::World world{1};

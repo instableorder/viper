@@ -29,13 +29,18 @@ namespace viper::sim {
     return static_cast<double>(jdn - 2451545) + (hours - 12.0) / 24.0;
 }
 
-// Days since J2000.0 parsed from "YYYY-MM-DDTHH:MM" (UTC; a space may stand
+// Days since J2000.0 parsed from "YYYY-MM-DDTHH:MM" or "...:SS" (UTC; a space may stand
 // for the T); nullopt if malformed.
 [[nodiscard]] inline std::optional<double> parse_utc_days(std::string_view t) noexcept {
     const auto number = [](std::string_view s, int& out) {
         const auto r = std::from_chars(s.data(), s.data() + s.size(), out);
         return r.ec == std::errc{} && r.ptr == s.data() + s.size();
     };
+    int seconds = 0;
+    if (t.size() == 19 && t[16] == ':' && number(t.substr(17), seconds) && seconds >= 0 &&
+        seconds < 60) {
+        t = t.substr(0, 16);
+    }
     if (t.size() != 16 || t[4] != '-' || t[7] != '-' || (t[10] != 'T' && t[10] != ' ') ||
         t[13] != ':') {
         return std::nullopt;
@@ -46,7 +51,7 @@ namespace viper::sim {
         d > 31 || h < 0 || h > 23 || mi < 0 || mi > 59) {
         return std::nullopt;
     }
-    return days_since_j2000(y, mo, d, h + mi / 60.0);
+    return days_since_j2000(y, mo, d, h + mi / 60.0 + seconds / 3600.0);
 }
 
 // Unit vector from the Earth's centre to the sun, in ECEF axes.
