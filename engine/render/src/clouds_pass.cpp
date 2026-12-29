@@ -274,7 +274,7 @@ void CloudsPass::extract(const Scene& scene, std::span<const CullView> /*cull*/,
         now_.field_sun = clouds::field_sun(now_.sun, -ned.down);
         const clouds::FieldEye eye = clouds::field_eye(
             scene.views[0].eye, -ned.down, at.height.si(), Atmosphere::kBottomRadiusKm * 1e3,
-            double{VIPER_AROUND_M}, scene.cloud_drift);
+            static_cast<double>(VIPER_AROUND_M), scene.cloud_drift);
         now_.eye = {eye.place[0], eye.place[1]};
     }
 }
