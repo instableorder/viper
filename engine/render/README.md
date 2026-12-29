@@ -40,6 +40,7 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | aerial perspective | the haze volume: in-scattering and transmittance by direction and distance from the eye, 128 x 64 x 32, aligned with the sky (azimuth from the sun, elevation from the horizon) and shared by all views |
 | scene | the stress scene (`--stress`), terrain, backdrop, models, sky, cockpit into an HDR target (RGBA16F, D32), 4x MSAA; then a blended phase: model blend parts, then cockpit glass last |
 | clouds march, clouds far, clouds far keep, clouds behind, clouds upsample | with clouds, on the main view: near clouds ray marched at a fraction of the target's size; a ninth of the far ones, once for all eyes, and the rest found again from the last frame; the scene behind them, small and blurred; then all laid over the scene colour by its resolved depth (below) |
+| clouds shared | in a headset, after `clouds march`, which then ends 400 m from each eye: near clouds from there to the far view, once for both eyes (`clouds_shared.frag`). They see them a quarter of a pixel apart there, and less beyond |
 | clouds march, clouds smooth, clouds behind, clouds upsample | the same without a far view (`--no-clouds-far-view`, and the qualities `film` and `reference`): one march sees all clouds, far ones are collected over the last frames |
 | resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014); velocity takes sample 0. After the clouds, so that edges in front of them are smooth, too |
 | tonemap | ACES fit and dither to the swapchain |

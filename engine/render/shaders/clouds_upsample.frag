@@ -13,6 +13,8 @@
 // fine as the eye's own pixels, and stays so. And the veils of ice high over all other clouds, each
 // one look at a map.
 //
+// With SHARED what both eyes share of near clouds (clouds_shared.frag) comes between the two.
+//
 // With MSAA it is drawn twice, before the samples are averaged: for those that show something, at
 // the nearest one's distance, and with SKY for those that show the sky.
 #include "clouds.glsl"
@@ -32,6 +34,10 @@ layout(set = 1, binding = 10) uniform sampler2DArray behind_image;  // clouds_be
 layout(set = 1,
        binding = 8) uniform sampler2DArray march_distance;        // distance the march stopped at
 layout(set = 1, binding = 9) uniform sampler2DArray march_image;  // radiance rgb, transmittance
+#ifdef SHARED
+layout(set = 1, binding = 14) uniform sampler2DArray shared_image;
+layout(set = 1, binding = 15) uniform sampler2DArray shared_distance;
+#endif
 
 layout(location = 0) in vec2 in_ndc;
 layout(location = 0) out vec4 out_color;
@@ -116,45 +122,30 @@ vec4 far_here(vec3 dir, float surface) {
 }
 #endif
 
-// Of the clouds near by: a in what they leave of all that is behind.
-vec4 near_here(ivec2 pixel, ViewData v, out float distance_here) {
-    ivec2 full = textureSize(scene_depth, 0).xy;
-    ivec2 low = textureSize(march_image, 0).xy;
-    vec2 march_ndc = in_ndc;
-    if (pc.layer.w > 0.0) {
-        march_ndc.x = ndc_to_march(in_ndc.x, -v.fov.x, v.fov.y);
-        march_ndc.y = ndc_to_march(in_ndc.y, -v.fov.z, v.fov.w);
-    }
-    vec2 at = (march_ndc * 0.5 + 0.5) * vec2(low) - 0.5;
+// The clouds of a march image at a place in it (0..1), a in what they leave of all that is behind, for a pixel whose surface is
+// `distance_here` away. `stopped`: how far each of its pixels was marched, below 0 where no eye can see.
+vec4 clouds_at(sampler2DArray image, sampler2DArray stopped, int layer, vec2 place, float distance_here) {
+    ivec2 low = textureSize(image, 0).xy;
+    vec2 at = place * vec2(low) - 0.5;
     ivec2 i0 = ivec2(floor(at));
     vec2 f = at - vec2(i0);
 
-    // The four march pixels around this one: k is offset (k & 1, k >> 1).
-    vec4 march[4];
-    bool empty = true;
-    for (int k = 0; k < 4; ++k) {
-        ivec2 d = ivec2(k & 1, k >> 1);
-        march[k] =
-            texelFetch(march_image, ivec3(clamp(i0 + d, ivec2(0), low - 1), gl_ViewIndex), 0);
-        empty = empty && march[k] == vec4(0.0, 0.0, 0.0, 1.0);
-    }
-    // Gathered at the corner the four share (the sampler clamps at the edges,
-    // as above), reordered from the gather's order to k.
+    // The four march pixels around this one: k is offset (k & 1, k >> 1). Gathered at the corner they
+    // share (the sampler clamps at the edges, as below), reordered from the gather's order to k.
     vec2 corner = vec2(i0 + 1) / vec2(low);
-    vec4 distances = textureGather(march_distance, vec3(corner, gl_ViewIndex), 0).wzxy;
+    vec4 distances = textureGather(stopped, vec3(corner, layer), 0).wzxy;
     // No cloud as far as the four saw: the blend would leave the scene as it is. A pixel beyond
     // that may still have some, behind the edge that stopped them.
     const vec4 none = vec4(0.0, 0.0, 0.0, 1.0);
+    bool empty = textureGather(image, vec3(corner, layer), 3) == vec4(1.0);
     float farthest = max(max(distances.x, distances.y), max(distances.z, distances.w));
-#ifdef SKY
-    distance_here = NO_SURFACE;
-#else
-    float depth = texelFetch(scene_depth, ivec3(pixel, gl_ViewIndex), 0).r;
-    distance_here = surface_distance(depth, ray_scale(v, in_ndc));
-#endif
     if (empty && (farthest >= NO_SURFACE || distance_here <= farthest ||
                   distance_fit(farthest, distance_here) > 0.5)) {
         return none;
+    }
+    vec4 march[4];
+    for (int k = 0; k < 4; ++k) {
+        march[k] = texelFetch(image, ivec3(clamp(i0 + ivec2(k & 1, k >> 1), ivec2(0), low - 1), layer), 0);
     }
 
     vec4 sum = vec4(0.0);
@@ -163,7 +154,7 @@ vec4 near_here(ivec2 pixel, ViewData v, out float distance_here) {
     for (int k = 0; k < 4; ++k) {
         ivec2 d = ivec2(k & 1, k >> 1);
         float bilinear = (d.x == 1 ? f.x : 1.0 - f.x) * (d.y == 1 ? f.y : 1.0 - f.y);
-        float w = near_march_weight(bilinear, distances[k], distance_here);
+        float w = distances[k] < 0.0 ? 0.0 : near_march_weight(bilinear, distances[k], distance_here);
         sum += w * march[k];
         weights += w;
         best = max(best, w);
@@ -175,11 +166,10 @@ vec4 near_here(ivec2 pixel, ViewData v, out float distance_here) {
         weights = 0.0;
         for (int y = -1; y <= 2; ++y) {
             for (int x = -1; x <= 2; ++x) {
-                ivec3 at_march = ivec3(clamp(i0 + ivec2(x, y), ivec2(0), low - 1), gl_ViewIndex);
-                float w =
-                    wide_march_weight(float(x) - f.x, float(y) - f.y,
-                                      texelFetch(march_distance, at_march, 0).r, distance_here);
-                sum += w * texelFetch(march_image, at_march, 0);
+                ivec3 at_march = ivec3(clamp(i0 + ivec2(x, y), ivec2(0), low - 1), layer);
+                float there = texelFetch(stopped, at_march, 0).r;
+                float w = there < 0.0 ? 0.0 : wide_march_weight(float(x) - f.x, float(y) - f.y, there, distance_here);
+                sum += w * texelFetch(image, at_march, 0);
                 weights += w;
             }
         }
@@ -199,7 +189,7 @@ vec4 near_here(ivec2 pixel, ViewData v, out float distance_here) {
         for (int y = 0; y < 4; ++y) {
             for (int x = 0; x < 4; ++x) {
                 ivec2 p = clamp(i0 + ivec2(x, y) - 1, ivec2(0), low - 1);
-                cubic += wx[x] * wy[y] * texelFetch(march_image, ivec3(p, gl_ViewIndex), 0);
+                cubic += wx[x] * wy[y] * texelFetch(image, ivec3(p, layer), 0);
             }
         }
         cubic = clamp(cubic, least, most);
@@ -309,22 +299,40 @@ vec4 blur_behind(vec4 m, float climb) {
     return vec4(m.rgb + (m.a - sharp) / behind.a * behind.rgb, sharp);
 }
 
+// What lies behind `m`, a in what that leaves of it.
+vec4 before(vec4 m, vec4 behind) { return vec4(m.rgb + m.a * behind.rgb, m.a * behind.a); }
+
 void main() {
     ViewData v = frame.views[gl_ViewIndex];
-    float surface;
-    vec4 m = near_here(ivec2(gl_FragCoord.xy), v, surface);
+    vec3 dir = view_ray(v, in_ndc);
+#ifdef SKY
+    float surface = NO_SURFACE;
+#else
+    float depth = texelFetch(scene_depth, ivec3(gl_FragCoord.xy, gl_ViewIndex), 0).r;
+    float surface = surface_distance(depth, ray_scale(v, in_ndc));
+#endif
+    vec2 march_ndc = in_ndc;
+    if (pc.layer.w > 0.0) {
+        march_ndc.x = ndc_to_march(in_ndc.x, -v.fov.x, v.fov.y);
+        march_ndc.y = ndc_to_march(in_ndc.y, -v.fov.z, v.fov.w);
+    }
+    vec4 m = clouds_at(march_image, march_distance, gl_ViewIndex, march_ndc * 0.5 + 0.5, surface);
+#ifdef SHARED
+    if (m.a > 0.01 && surface > VIPER_CLOUDS_SHARED_M) {
+        m = before(m, clouds_at(shared_image, shared_distance, 0, shared_place(dir), surface));
+    }
+#endif
 #ifdef FAR
     if (m.a > 0.01) {
-        vec4 behind = far_here(view_ray(v, in_ndc), surface);
-        m = vec4(m.rgb + m.a * behind.rgb, m.a * behind.a);
+        m = before(m, far_here(dir, surface));
     } else {
         m.a = 0.0;  // to the veils as well: near the sun they are so bright that a hundredth of
                     // them is white
     }
 #endif
-    m = blur_behind(m, dot(view_ray(v, in_ndc), v.eye_up.xyz));
+    m = blur_behind(m, dot(dir, v.eye_up.xyz));
 #ifdef FAR
-    m = lay_veils(m, v, view_ray(v, in_ndc), surface);
+    m = lay_veils(m, v, dir, surface);
 #endif
     if (m.a > 0.998) {
         discard;

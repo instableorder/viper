@@ -13,6 +13,9 @@
 //
 // With the far view (clouds_far.glsl) the eyes march only as far as it begins (NEAR). Then comes the
 // far view itself (FAR_VIEW), where they leave something to see of it.
+//
+// In a headset (SHARED) each eye marches only up to VIPER_CLOUDS_SHARED_M. From there to the far view
+// one march does for both (SHARED_VIEW).
 #include "clouds.glsl"
 #define CLOUDS_BASE_M pc.layer.x
 #include "clouds_upsample.h"
@@ -25,7 +28,7 @@ layout(set = 1, binding = 5) uniform sampler3D sun_depth;
 layout(set = 1, binding = 6) uniform sampler2DArray scene_depth;  // resolved, full size
 
 layout(set = 1, binding = 10) uniform sampler3D lanes;
-#ifdef FAR_VIEW
+#if defined(FAR_VIEW) || defined(SHARED_VIEW)
 layout(set = 1, binding = 7) uniform sampler2DArray before_image;
 layout(set = 1, binding = 8) uniform sampler2DArray before_distance;
 #include "clouds_far.glsl"
@@ -36,6 +39,19 @@ layout(location = 1) flat in vec3 from_sky;     // light from the open sky
 layout(location = 2) flat in vec3 from_ground;  // and from the ground
 layout(location = 0) out vec4 out_march;
 layout(location = 1) out vec2 out_distance;
+
+// The stretch of a ray that is marched here, from the eye (m).
+#if defined(FAR_VIEW)
+const vec2 STRETCH = vec2(VIPER_CLOUDS_FAR_M, 1.0e9);
+#elif defined(SHARED_VIEW)
+const vec2 STRETCH = vec2(VIPER_CLOUDS_SHARED_M, VIPER_CLOUDS_FAR_M);
+#elif defined(NEAR) && defined(SHARED)
+const vec2 STRETCH = vec2(0.0, VIPER_CLOUDS_SHARED_M);
+#elif defined(NEAR)
+const vec2 STRETCH = vec2(0.0, VIPER_CLOUDS_FAR_M);
+#else
+const vec2 STRETCH = vec2(0.0, 1.0e9);
+#endif
 
 // The ray being marched.
 vec3 ray_dir;
@@ -50,11 +66,11 @@ vec3 cloud_sunlight(float t) {
 
 #include "clouds_weather_march.glsl"
 
-#ifdef FAR_VIEW
-// What the eyes see in a direction beyond where the far view begins: the nearest surface there.
+#if defined(FAR_VIEW) || defined(SHARED_VIEW)
+// What the eyes see in a direction beyond where this stretch begins: the nearest surface there.
 // Below 0 if there is nothing to see: outside their images, behind the cockpit or a near ridge, or
-// behind near clouds.
-float far_surface(vec3 dir) {
+// behind the clouds before that.
+float surface_beyond(vec3 dir) {
     float nearest = -1.0;
     vec2 left_before = vec2(0.0);
     int eyes = int(frame.params.y);
@@ -80,21 +96,26 @@ float far_surface(vec3 dir) {
             ndc.y = ndc_to_march(ndc.y, -f.z, f.w);
         }
         vec2 at = (ndc * 0.5 + 0.5) * vec2(size) - 0.5;
+        int layer = eye;
+#ifdef SHARED
+        at = shared_place(dir) * vec2(size) - 0.5;
+        layer = 0;
+#endif
         ivec2 corner = ivec2(floor(at));
         vec2 part = at - vec2(corner);
         for (int k = 0; k < 4; ++k) {
             ivec2 o = ivec2(k & 1, k >> 1);
-            ivec3 p = ivec3(clamp(corner + o, ivec2(0), size - 1), eye);
+            ivec3 p = ivec3(clamp(corner + o, ivec2(0), size - 1), layer);
             vec2 before = texelFetch(before_distance, p, 0).rg;
             float surface = before.r;
             float left = texelFetch(before_image, p, 0).a;
-            if (surface > VIPER_CLOUDS_FAR_M && left > 0.01) {
+            if (surface > STRETCH.x && left > 0.01) {
                 vec2 b = mix(1.0 - part, part, vec2(o));
-                // Only in a cloud that goes on from there. Behind the rim of one that has ended another
+                // Only in a cloud that goes on from there. Behind the rim of one that has ended long before another
                 // cloud would shine in a bright line along it.
-                bool goes_on = before.g > VIPER_CLOUDS_FAR_M - 1.0;
-                left_before += (b.x * b.y + 1.0e-4) * vec2(goes_on ? left : 1.0, 1.0);
-                surface = here > VIPER_CLOUDS_FAR_M ? here : surface;
+                float ended = weather_glow_gap(max(STRETCH.x - before.g, 0.0));
+                left_before += (b.x * b.y + 1.0e-4) * vec2(pow(left, 1.0 - ended), 1.0);
+                surface = here > STRETCH.x ? here : surface;
                 nearest = nearest < 0.0 ? surface : min(nearest, surface);
             }
         }
@@ -106,10 +127,14 @@ float far_surface(vec3 dir) {
 
 void main() {
     ViewData v = frame.views[gl_ViewIndex];
-#ifdef FAR_VIEW
+#if defined(FAR_VIEW) || defined(SHARED_VIEW)
     // From the first eye: the others are too close by to matter so far out.
+#ifdef FAR_VIEW
     vec3 dir = far_ray((floor(gl_FragCoord.xy) * float(VIPER_CLOUDS_FAR_APART) + far.turn.xy + 0.5) / far.shape.y);
-    float surface = far_surface(dir);
+#else
+    vec3 dir = shared_ray(in_ndc * 0.5 + 0.5);
+#endif
+    float surface = surface_beyond(dir);
     out_march = vec4(0.0, 0.0, 0.0, 1.0);
     out_distance = vec2(surface, 0.0);
     if (surface < 0.0) {
@@ -161,12 +186,8 @@ void main() {
     vec2 piece = shell_first_piece(planet, v.eye_up.w, climb, base + pc.layer.z - CLOUD_BELOW_M,
                                    base + pc.layer.y + CLOUD_ABOVE_M);
     float range = veiled.reach.x;
-    float end = min(min(piece.y, surface), range);
-#if defined(FAR_VIEW)
-    piece.x = max(piece.x, VIPER_CLOUDS_FAR_M);
-#elif defined(NEAR)
-    end = min(end, VIPER_CLOUDS_FAR_M);
-#endif
+    float end = min(min(min(piece.y, surface), range), STRETCH.y);
+    piece.x = max(piece.x, STRETCH.x);
     if (end <= piece.x) {
         return;
     }
@@ -194,8 +215,10 @@ void main() {
     ray.along = vec2(dot(dir, frame.cloud_east.xyz), dot(dir, frame.cloud_north.xyz));
     ray.climb = climb;
     ray.centre = planet + v.eye_up.w;
-#ifdef FAR_VIEW
+#if defined(FAR_VIEW)
     ray.spread = 2.0 * far.shape.x / far.shape.y;
+#elif defined(SHARED_VIEW)
+    ray.spread = (far.shared_edges.z - far.shared_edges.x) / pc.march_width;
 #else
     ray.spread =
         (pc.layer.w > 0.0 ? atan(v.fov.x) + atan(v.fov.y) : v.fov.x + v.fov.y) / pc.march_width;

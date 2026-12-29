@@ -63,6 +63,10 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   clouds_far.frag+CLOUD_GLOWS
   clouds_far.frag+CLOUD_SHAPES
   clouds_far.frag+CLOUD_SHAPES+CLOUD_BOXES
+  clouds_far.frag+SHARED
+  clouds_far.frag+SHARED+CLOUD_GLOWS
+  clouds_far.frag+SHARED+CLOUD_SHAPES
+  clouds_far.frag+SHARED+CLOUD_SHAPES+CLOUD_BOXES
   clouds_far_keep.frag
   clouds_march.frag
   clouds_march.frag+CLOUD_GLOWS
@@ -73,12 +77,22 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   clouds_near.frag+CLOUD_GLOWS
   clouds_near.frag+CLOUD_SHAPES
   clouds_near.frag+CLOUD_SHAPES+CLOUD_BOXES
+  clouds_near.frag+SHARED
+  clouds_near.frag+SHARED+CLOUD_GLOWS
+  clouds_near.frag+SHARED+CLOUD_SHAPES
+  clouds_near.frag+SHARED+CLOUD_SHAPES+CLOUD_BOXES
   clouds_shade.comp
+  clouds_shared.frag
+  clouds_shared.frag+CLOUD_GLOWS
+  clouds_shared.frag+CLOUD_SHAPES
+  clouds_shared.frag+CLOUD_SHAPES+CLOUD_BOXES
   clouds_smooth.frag
   clouds_upsample.frag
   clouds_upsample.frag+FAR
   clouds_upsample.frag+SKY
   clouds_upsample.frag+FAR+SKY
+  clouds_upsample.frag+FAR+SHARED
+  clouds_upsample.frag+FAR+SHARED+SKY
   clouds_veil.comp
   clouds_veil.comp+HEADS
   clouds_weather_clear.comp

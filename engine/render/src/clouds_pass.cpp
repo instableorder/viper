@@ -88,7 +88,8 @@ CloudsPass::CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds:
       atmosphere_(atmosphere),
       sky_(sky),
       places_(std::move(places)),
-      march_rate_(ctx.gpu()) {
+      march_rate_(ctx.gpu()),
+      shared_rate_(ctx.gpu()) {
     if (places_.empty() && (sky_.around || sky_.closing >= 0.0F)) {
         places_ = clouds::places(sky_);
     }
@@ -112,7 +113,7 @@ CloudsPass::CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds:
     march.push_back({11, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_SHADER_STAGE_FRAGMENT_BIT});
     march_set_layout_ = create_set_layout(ctx_.gpu(), march);
     march_layout_ = ctx_.pipeline_layout(march_set_layout_);
-    std::vector<BindingDesc> bindings = textures({6, 7, 8, 9, 10, 12, 13});
+    std::vector<BindingDesc> bindings = textures({6, 7, 8, 9, 10, 12, 13, 14, 15});
     bindings.push_back({11, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_SHADER_STAGE_FRAGMENT_BIT});
     set_layout_ = create_set_layout(ctx_.gpu(), bindings);
     layout_ = ctx_.pipeline_layout(set_layout_);
@@ -238,9 +239,14 @@ bool CloudsPass::create_pipelines(const TargetFormat& format) {
         return create_graphics_pipeline(ctx_.gpu(), d);
     };
     p.march = of_this_kind("clouds_march.frag");
-    p.near = of_this_kind("clouds_near.frag");
+    const bool headset = format.views > 1;
+    p.near = of_this_kind(headset ? "clouds_near.frag+SHARED" : "clouds_near.frag");
+    if (headset) {
+        d.view_mask = 1;  // one picture, shaded as coarsely at its edge as those of the eyes
+        p.shared = of_this_kind("clouds_shared.frag");
+    }
     d.view_mask = 0;
-    p.far = of_this_kind("clouds_far.frag");
+    p.far = of_this_kind(headset ? "clouds_far.frag+SHARED" : "clouds_far.frag");
     d.vertex = "fullscreen.vert";
     d.layout = layout_;
     d.fragment = "clouds_far_keep.frag";
@@ -269,19 +275,20 @@ bool CloudsPass::create_pipelines(const TargetFormat& format) {
         d.depth_compare = VK_COMPARE_OP_LESS;
     }
     p.upsample = create_graphics_pipeline(ctx_.gpu(), d);
-    d.fragment = "clouds_upsample.frag+FAR";
+    d.fragment = headset ? "clouds_upsample.frag+FAR+SHARED" : "clouds_upsample.frag+FAR";
     p.upsample_far = create_graphics_pipeline(ctx_.gpu(), d);
     if (samples) {
         d.depth_compare = VK_COMPARE_OP_EQUAL;
         d.fragment = "clouds_upsample.frag+SKY";
         p.sky_upsample = create_graphics_pipeline(ctx_.gpu(), d);
-        d.fragment = "clouds_upsample.frag+FAR+SKY";
+        d.fragment =
+            headset ? "clouds_upsample.frag+FAR+SHARED+SKY" : "clouds_upsample.frag+FAR+SKY";
         p.sky_upsample_far = create_graphics_pipeline(ctx_.gpu(), d);
     }
     const auto all = p.all();
     const bool built = std::all_of(all.begin(), all.end(), [&](const VkPipeline* q) {
         const bool for_sky = q == &p.sky_upsample || q == &p.sky_upsample_far;
-        return *q != VK_NULL_HANDLE || (for_sky && !samples);
+        return *q != VK_NULL_HANDLE || (for_sky && !samples) || (q == &p.shared && !headset);
     });
     pipes_.add(format, p);
     return built;
@@ -384,6 +391,8 @@ void CloudsPass::release(ViewImages& v) {
     ctx_.gpu().destroy_later(v.march);
     ctx_.gpu().destroy_later(v.behind);
     ctx_.free_later(v.behind_set);
+    ctx_.gpu().destroy_later(v.shared);
+    ctx_.gpu().destroy_later(v.shared_distance);
     ctx_.gpu().destroy_later(v.far_new);
     ctx_.gpu().destroy_later(v.far_new_distance);
     v.far_frame = 0;
@@ -396,8 +405,8 @@ void CloudsPass::release(ViewImages& v) {
     for (std::size_t slot = 0; slot < v.sets.size(); ++slot) {
         ctx_.gpu().destroy_later(v.history[slot]);
         ctx_.gpu().destroy_later(v.far_block[slot]);
-        for (auto* sets :
-             {&v.march_sets[slot], &v.sets[slot], &v.far_sets[slot], &v.final_sets[slot]}) {
+        for (auto* sets : {&v.march_sets[slot], &v.sets[slot], &v.far_sets[slot],
+                           &v.final_sets[slot], &v.far_march_sets[slot]}) {
             for (VkDescriptorSet& set : *sets) {
                 ctx_.free_later(set);
             }
@@ -407,7 +416,12 @@ void CloudsPass::release(ViewImages& v) {
 }
 
 CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget& target,
-                                               VkExtent2D march_extent, std::uint32_t far_size) {
+                                               VkExtent2D march_extent, VkExtent2D shared_extent,
+                                               std::uint32_t far_size) {
+    // Where the eyes look is measured anew in each frame: a pixel more or less is no other size.
+    const auto about = [](std::uint32_t a, std::uint32_t b) {
+        return a > b ? a - b < 8 : b - a < 8;
+    };
     const VkImageView depth_view = target.resolved_depth().view;
     ViewImages* found = nullptr;
     for (auto& v : views_) {
@@ -423,6 +437,8 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
                found->target_extent.height == target.extent.height &&
                found->march_extent.width == march_extent.width &&
                found->march_extent.height == march_extent.height &&
+               about(found->shared_extent.width, shared_extent.width) &&
+               about(found->shared_extent.height, shared_extent.height) &&
                found->views == target.format.views && found->depth_view == depth_view &&
                found->far_size == far_size && found->sets[0][0] != VK_NULL_HANDLE) {
         last_march_extent_ = march_extent;
@@ -433,6 +449,7 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
     Gpu& g = ctx_.gpu();
     found->target_extent = target.extent;
     found->march_extent = march_extent;
+    found->shared_extent = shared_extent;
     found->views = target.format.views;
     found->depth_view = depth_view;
     found->far_size = far_size;
@@ -464,19 +481,26 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
         }
     }
     if (with_far) {
-        const auto image = [&](Image& to, VkFormat format, std::uint32_t side) {
+        const auto image = [&](Image& to, VkFormat format, VkExtent2D size) {
             ImageDesc d = desc;
             d.layers = 1;
             d.format = format;
-            d.extent = {side, side, 1};
-            to = g.create_image(d, std::format("clouds far view ({})", name));
+            d.extent = {size.width, size.height, 1};
+            to = g.create_image(d, std::format("clouds for all eyes ({})", name));
             made = made && to.image != VK_NULL_HANDLE;
         };
-        image(found->far_new, kMarchFormat, far_size / VIPER_CLOUDS_FAR_APART);
-        image(found->far_new_distance, kDistanceFormat, far_size / VIPER_CLOUDS_FAR_APART);
+        const VkExtent2D all{far_size, far_size};
+        const VkExtent2D share{far_size / VIPER_CLOUDS_FAR_APART,
+                               far_size / VIPER_CLOUDS_FAR_APART};
+        image(found->far_new, kMarchFormat, share);
+        image(found->far_new_distance, kDistanceFormat, share);
         for (std::size_t i = 0; i < 2; ++i) {
-            image(found->far[i], kMarchFormat, far_size);
-            image(found->far_distance[i], kDistanceFormat, far_size);
+            image(found->far[i], kMarchFormat, all);
+            image(found->far_distance[i], kDistanceFormat, all);
+        }
+        if (shared_extent.width > 0) {
+            image(found->shared, kMarchFormat, shared_extent);
+            image(found->shared_distance, kDistanceFormat, shared_extent);
         }
     }
     for (std::size_t slot = 0; slot < found->sets.size(); ++slot) {
@@ -488,10 +512,12 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
         made = made && found->history[slot].mapped != nullptr;
         for (std::size_t turn = 0; turn < 2; ++turn) {
             found->march_sets[slot][turn] = ctx_.allocate(march_set_layout_);
+            found->far_march_sets[slot][turn] = ctx_.allocate(march_set_layout_);
             found->sets[slot][turn] = ctx_.allocate(set_layout_);
             found->far_sets[slot][turn] = ctx_.allocate(set_layout_);
             found->final_sets[slot][turn] = ctx_.allocate(set_layout_);
             made = made && found->march_sets[slot][turn] != VK_NULL_HANDLE &&
+                   found->far_march_sets[slot][turn] != VK_NULL_HANDLE &&
                    found->sets[slot][turn] != VK_NULL_HANDLE &&
                    found->far_sets[slot][turn] != VK_NULL_HANDLE &&
                    found->final_sets[slot][turn] != VK_NULL_HANDLE;
@@ -516,21 +542,32 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
     for (std::size_t slot = 0; slot < found->sets.size(); ++slot) {
         for (std::size_t turn = 0; turn < 2; ++turn) {
             const VkImageView distance = found->distance[with_far ? 0 : turn].view;
-            DescriptorWriter()
-                .image(0, kTexture, w.field.view, kRead, field_sampler_)
-                // The clouds around the aircraft have no soft ones, and their shaders do not look.
-                .image(1, kTexture, (w.soft.view != VK_NULL_HANDLE ? w.soft : w.field).view, kRead,
-                       field_sampler_)
-                .image(2, kTexture, w.noise.view, kRead, detail_sampler_)
-                .image(4, kTexture, w.open.view, kRead, field_sampler_)
-                .image(5, kTexture, w.sun.view, kRead, field_sampler_)
-                .image(6, kTexture, depth_view, kRead, nearest_)
-                .image(7, kTexture, found->march.view, kRead, nearest_)
-                .image(8, kTexture, distance, kRead, nearest_)
-                .image(10, kTexture, w.clear.view, kRead, nearest_)
-                .buffer(11, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, found->far_block[slot])
-                .image(12, kTexture, w.veils.view, kRead, veil_sampler_)
-                .write(ctx_.device(), found->march_sets[slot][turn]);
+            // For a march that goes on from another one.
+            const auto march_set = [&](VkDescriptorSet to, VkImageView before,
+                                       VkImageView before_distance) {
+                DescriptorWriter()
+                    .image(0, kTexture, w.field.view, kRead, field_sampler_)
+                    // The clouds around the aircraft have no soft ones, and their shaders do not
+                    // look.
+                    .image(1, kTexture, (w.soft.view != VK_NULL_HANDLE ? w.soft : w.field).view,
+                           kRead, field_sampler_)
+                    .image(2, kTexture, w.noise.view, kRead, detail_sampler_)
+                    .image(4, kTexture, w.open.view, kRead, field_sampler_)
+                    .image(5, kTexture, w.sun.view, kRead, field_sampler_)
+                    .image(6, kTexture, depth_view, kRead, nearest_)
+                    .image(7, kTexture, before, kRead, nearest_)
+                    .image(8, kTexture, before_distance, kRead, nearest_)
+                    .image(10, kTexture, w.clear.view, kRead, nearest_)
+                    .buffer(11, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, found->far_block[slot])
+                    .image(12, kTexture, w.veils.view, kRead, veil_sampler_)
+                    .write(ctx_.device(), to);
+            };
+            const bool with_shared = found->shared.view != VK_NULL_HANDLE;
+            march_set(found->march_sets[slot][turn], found->march.view, distance);
+            if (with_shared) {
+                march_set(found->far_march_sets[slot][turn], found->shared.view,
+                          found->shared_distance.view);
+            }
             if (!with_far) {
                 DescriptorWriter()
                     .image(6, kTexture, depth_view, kRead, nearest_)
@@ -553,16 +590,20 @@ CloudsPass::ViewImages* CloudsPass::images_for(std::string_view name, ViewTarget
                 .image(12, kTexture, found->far[1 - turn].view, kRead, ctx_.linear_clamp())
                 .image(13, kTexture, found->far_distance[1 - turn].view, kRead, nearest_)
                 .write(ctx_.device(), found->far_sets[slot][turn]);
-            DescriptorWriter()
-                .image(6, kTexture, depth_view, kRead, nearest_)
+            DescriptorWriter last;
+            last.image(6, kTexture, depth_view, kRead, nearest_)
                 .image(7, kTexture, found->far[turn].view, kRead, ctx_.linear_clamp())
                 .image(8, kTexture, distance, kRead, nearest_)
                 .image(9, kTexture, found->march.view, kRead, nearest_)
                 .image(10, kTexture, found->behind.view, kRead, ctx_.linear_clamp())
                 .buffer(11, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, found->far_block[slot])
                 .image(12, kTexture, w.veils.view, kRead, veil_sampler_)
-                .image(13, kTexture, found->far_distance[turn].view, kRead, nearest_)
-                .write(ctx_.device(), found->final_sets[slot][turn]);
+                .image(13, kTexture, found->far_distance[turn].view, kRead, nearest_);
+            if (with_shared) {
+                last.image(14, kTexture, found->shared.view, kRead, nearest_)
+                    .image(15, kTexture, found->shared_distance.view, kRead, nearest_);
+            }
+            last.write(ctx_.device(), found->final_sets[slot][turn]);
         }
     }
     return found;
@@ -589,7 +630,8 @@ void CloudsPass::write_history(ViewImages& v, std::span<const SceneView> cameras
     v.last_frame = frame_;
 }
 
-void CloudsPass::write_far(ViewImages& v, std::span<const SceneView> cameras, std::uint32_t slot) {
+void CloudsPass::write_far(ViewImages& v, std::span<const SceneView> cameras,
+                           const clouds::SharedView& shared, std::uint32_t slot) {
     // Room around what the eyes see, for the head to turn in before the view has to follow. Turning
     // it means looking up all of the image between its pixels once, which blurs it a little.
     constexpr double kRoom = 0.21;  // rad
@@ -648,6 +690,11 @@ void CloudsPass::write_far(ViewImages& v, std::span<const SceneView> cameras, st
     const float reach = 1.0e3F * sky_.reach;
     b.reach = {reach, (reach < 1.0e3F * clouds::kFarthestReach ? 0.35F : 0.92F) * reach,
                clouds::lid_over(sky_), 0.0F};
+    b.shared_axes = to_float4x4(shared.axes.transposed());
+    b.shared_edges = {static_cast<float>(-std::atan(shared.fov.left)),
+                      static_cast<float>(-std::atan(shared.fov.up)),
+                      static_cast<float>(std::atan(shared.fov.right)),
+                      static_cast<float>(std::atan(shared.fov.down))};
     std::memcpy(v.far_block[slot].mapped, &b, sizeof b);
 }
 
@@ -666,13 +713,18 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
         clouds::effective_scale(settings_.clouds_march_scale, settings_.clouds_quality);
     const clouds::Extent2 target{t.extent.width, t.extent.height};
     clouds::Extent2 size = clouds::march_extent(target, scale);
-    if (t.format.views > 1) {
-        std::array<Fov, kMaxViews> fovs{};
-        for (std::size_t i = 0; i < rc.cameras.size(); ++i) {
-            fovs[i] = rc.cameras[i].fov;
-        }
-        size =
-            clouds::march_extent_by_angle(target, std::span{fovs}.first(rc.cameras.size()), scale);
+    std::vector<Fov> fovs;
+    std::vector<Mat3d> to_eyes;
+    fovs.reserve(rc.cameras.size());
+    to_eyes.reserve(rc.cameras.size());
+    for (const SceneView& eye : rc.cameras) {
+        fovs.push_back(eye.fov);
+        to_eyes.push_back(eye.ecef_to_cam);
+    }
+    const bool headset = t.format.views > 1;
+    const clouds::SharedView all = clouds::shared_view(to_eyes, fovs);
+    if (headset) {
+        size = clouds::march_extent_by_angle(target, fovs, scale);
     }
     // As many pixels as this over the eye's, and it is as fine as the middle of the eye's image: it
     // is even in angle and holds what is seen across the corners and the room.
@@ -682,30 +734,31 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
         kFarWide * static_cast<double>(quality.far_scale) * target.width);
     const std::uint32_t far_size =
         with_far ? far_pixels / VIPER_CLOUDS_FAR_APART * VIPER_CLOUDS_FAR_APART : 0;
-    ViewImages* v = images_for(rc.name, t, {size.width, size.height}, far_size);
+    // As many clouds as both eyes can share are marched once for both of them.
+    const clouds::Extent2 shared_size =
+        headset && with_far ? clouds::shared_extent(size, fovs, all.fov) : clouds::Extent2{0, 0};
+    ViewImages* v = images_for(rc.name, t, {size.width, size.height},
+                               {shared_size.width, shared_size.height}, far_size);
     if (v == nullptr) {
         return;
     }
 
     if (rc.name == "main") {
-        std::vector<Fov> seen;
-        seen.reserve(rc.cameras.size());
-        for (const SceneView& c : rc.cameras) {
-            seen.push_back(c.fov);
-        }
-        march_rate_.update({size.width, size.height}, seen, settings_.sharp_to, true);
+        const double sharp_to = headset ? settings_.sharp_to : 1.0;
+        march_rate_.update({size.width, size.height}, fovs, sharp_to, true);
+        shared_rate_.update(v->shared_extent, {&all.fov, 1}, sharp_to, true);
     }
     v->turn = 1 - v->turn;
     if (!with_far) {
         write_history(*v, rc.cameras, rc.slot);
     }
-    write_far(*v, rc.cameras, rc.slot);
+    write_far(*v, rc.cameras, all, rc.slot);
     Image* const image = &v->march;
     Image* const distance = &v->distance[with_far ? 0 : v->turn];
 
     const std::array<float, 4> l = layer();
     gpu::CloudsPush push{};
-    push.layer = {l[0], l[1], l[2], t.format.views > 1 ? 1.0F : 0.0F};
+    push.layer = {l[0], l[1], l[2], headset ? 1.0F : 0.0F};
     push.near_plane = static_cast<float>(settings_.near_plane);
     push.march_width = static_cast<float>(size.width);
     push.samples =
@@ -768,8 +821,8 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
     };
 
     Image* depth = &t.resolved_depth();
-    // One step of the march: `pipe` writes `to` and `far`, and reads `before`.
-    const auto march = [&](std::string_view step, VkPipeline pipe,
+    // One step of the march: `pipe` writes `to` and `far`, and reads `before` as `with` says.
+    const auto march = [&](std::string_view step, VkPipeline pipe, VkDescriptorSet with,
                            const std::vector<Image*>& before, Image* to, Image* far,
                            const gpu::CloudsPush& numbers, std::uint32_t mask, const void* rate) {
         CloudsField& w = *field_;
@@ -791,8 +844,7 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
         atmosphere_.table_uses(uses, buffers);  // haze, transmittance and sky irradiance
         rc.graph.add_pass(
             std::format("clouds {}{}", step, suffix), std::move(uses), std::move(buffers),
-            [to, far, draw, pipe, with = v->march_sets[rc.slot][v->turn], numbers, mask, rate,
-             layout = march_layout_,
+            [to, far, draw, pipe, with, numbers, mask, rate, layout = march_layout_,
              extent = VkExtent2D{to->extent.width, to->extent.height}](PassContext& c) {
                 Image* const images[] = {to, far};
                 // Every pixel is written.
@@ -836,9 +888,10 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
             });
     };
     const std::uint32_t eyes = t.format.view_mask();
+    const VkDescriptorSet march_set = v->march_sets[rc.slot][v->turn];
     if (!with_far) {
         Image* const smooth = &v->smooth[v->turn];
-        march("march", pipes->march, {}, image, distance, push, eyes, nullptr);
+        march("march", pipes->march, march_set, {}, image, distance, push, eyes, nullptr);
         rc.graph.add_pass("clouds smooth" + suffix,
                           {{image, Use::SampledGraphics},
                            {distance, Use::SampledGraphics},
@@ -856,9 +909,22 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
     }
     Image* const far = &v->far[v->turn];
     Image* const far_distance = &v->far_distance[v->turn];
-    march("march", pipes->near, {}, image, distance, near_push, eyes, march_rate_.next());
-    march("far", pipes->far, {image, distance}, &v->far_new, &v->far_new_distance, push, 0,
-          nullptr);
+    march("march", pipes->near, march_set, {}, image, distance, near_push, eyes,
+          march_rate_.next());
+    std::vector<Image*> seen{image, distance};
+    if (headset) {
+        near_push.march_width = static_cast<float>(v->shared_extent.width);
+        march("shared", pipes->shared, march_set, {image, distance}, &v->shared,
+              &v->shared_distance, near_push, 1, shared_rate_.next());
+        march("far", pipes->far, v->far_march_sets[rc.slot][v->turn],
+              {&v->shared, &v->shared_distance}, &v->far_new, &v->far_new_distance, push, 0,
+              nullptr);
+        seen.insert(seen.end(), {&v->shared, &v->shared_distance});
+    } else {
+        march("far", pipes->far, march_set, seen, &v->far_new, &v->far_new_distance, push, 0,
+              nullptr);
+    }
+    seen.insert(seen.end(), {far, far_distance});
     rc.graph.add_pass("clouds far keep" + suffix,
                       {{&v->far_new, Use::SampledGraphics},
                        {&v->far_new_distance, Use::SampledGraphics},
@@ -872,8 +938,7 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
                           draw(c, layout, with, pipe, {size, size}, images,
                                VK_ATTACHMENT_LOAD_OP_DONT_CARE, 0, push, nullptr);
                       });
-    last_step(pipes->upsample_far, pipes->sky_upsample_far, v->final_sets[rc.slot][v->turn],
-              {image, distance, far, far_distance});
+    last_step(pipes->upsample_far, pipes->sky_upsample_far, v->final_sets[rc.slot][v->turn], seen);
 }
 
 }  // namespace viper::render
