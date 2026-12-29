@@ -241,6 +241,9 @@ struct DisplayPicture {
 struct Scene {
     std::vector<SceneView> views;      // one for the flat screen
     sim::Vec3 sun_dir{0.0, 0.0, 1.0};  // ECEF unit vector
+    // How far the wind has carried the clouds over the ground, east and north (m;
+    // clouds::field_eye).
+    std::array<double, 2> cloud_drift{};
     // Of the middle of the main view's eyes above the ground, m, for the stress
     // scene's sun maps; unknown: its height above the scene's anchor plane.
     std::optional<double> height_agl_m;

@@ -97,7 +97,8 @@ clouds::Place place_of(const world::Weather& w, double base_m) noexcept {
 }
 
 std::vector<clouds::Place> places_around(const world::WeatherModel& model, double x, double y,
-                                         double days, double base_m) {
+                                         double days, double base_m,
+                                         const std::array<double, 2>& drift) {
     std::vector<clouds::Place> all;
     all.reserve(static_cast<std::size_t>(clouds::kPlaces) * clouds::kPlaces);
     const auto wide = static_cast<double>(clouds::places_wide(clouds::kAround));
@@ -110,7 +111,8 @@ std::vector<clouds::Place> places_around(const world::WeatherModel& model, doubl
     };
     for (int j = 0; j < clouds::kPlaces; ++j) {
         for (int i = 0; i < clouds::kPlaces; ++i) {
-            const std::array<double, 2> at = clouds::degrees_at(next_to(i, x), next_to(j, y));
+            const std::array<double, 2> at =
+                clouds::degrees_at(next_to(i, x) + drift[0], next_to(j, y) + drift[1]);
             all.push_back(place_of(model.at(at[0], at[1], days), base_m));
         }
     }
@@ -143,6 +145,13 @@ world::Climate climate_near(const std::filesystem::path& folder, double latitude
 WeatherSky::WeatherSky(world::WeatherModel model)
     : model_(std::move(model)), sky_(sky_of(model_.climate())) {}
 
+std::array<double, 2> WeatherSky::drift(double days) const noexcept {
+    const world::Climate& c = model_.climate();
+    const auto wide = static_cast<double>(clouds::places_wide(sky_));
+    return {std::remainder(c.drift_east * 86400.0 * days, wide),
+            std::remainder(c.drift_north * 86400.0 * days, wide)};
+}
+
 bool WeatherSky::update(render::Renderer& renderer, const sim::Vec3& eye, double days) {
     constexpr double kMinute = 1.0 / 1440.0;
     constexpr double kAhead = 1.5 * kMinute;  // so long the clouds are on their way to the next map
@@ -152,15 +161,19 @@ bool WeatherSky::update(render::Renderer& renderer, const sim::Vec3& eye, double
     const sim::geo::Geodetic at = sim::geo::to_geodetic(eye);
     const std::array<double, 2> place =
         clouds::plane_at(sim::to_degrees(at.latitude), sim::to_degrees(at.longitude));
-    const Map now{place[0], place[1], days};
-    const auto apart = [](const Map& a, const Map& b) { return std::hypot(a.x - b.x, a.y - b.y); };
+    const std::array<double, 2> gone = drift(days);
+    const Map now{place[0] - gone[0], place[1] - gone[1], days};
+    const auto wide = static_cast<double>(clouds::places_wide(sky_));
+    const auto apart = [wide](const Map& a, const Map& b) {
+        return std::hypot(std::remainder(a.x - b.x, wide), std::remainder(a.y - b.y, wide));
+    };
     const double base = static_cast<double>(sky_.base);
     if (!made_ || renderer.sky() == nullptr || renderer.sky()->name != sky_.name ||
         std::abs(days - made_->days) > kJump || apart(now, *made_) > kFar) {
         coming_ = {};
         made_ = now;
         last_days_ = days;
-        return renderer.set_sky(sky_, places_around(model_, now.x, now.y, now.days, base));
+        return renderer.set_sky(sky_, places_around(model_, now.x, now.y, now.days, base, gone));
     }
     if (coming_.valid()) {
         if (coming_.wait_for(std::chrono::seconds{0}) == std::future_status::ready) {
@@ -174,7 +187,7 @@ bool WeatherSky::update(render::Renderer& renderer, const sim::Vec3& eye, double
     if ((goes_on && days + 0.5 * kMinute > made_->days) || apart(now, *made_) > kMoved) {
         next_ = {now.x, now.y, days + kAhead};
         coming_ = std::async(std::launch::async, [this, map = next_, base] {
-            return places_around(model_, map.x, map.y, map.days, base);
+            return places_around(model_, map.x, map.y, map.days, base, drift(map.days));
         });
     }
     return true;

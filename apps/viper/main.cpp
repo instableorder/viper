@@ -2493,6 +2493,9 @@ int main(int argc, char** argv) {
                 if (!scene.views.empty()) {
                     last_seen = {scene.views[0].eye, days};
                 }
+                scene.cloud_drift = weather_sky && sky.name == render::clouds::kOfTheTheatre.name
+                                        ? weather_sky->drift(days)
+                                        : std::array<double, 2>{};
                 // The displays' clock: the world's date, or --utc plus the
                 // elapsed time in the testbed. In game: the FCR page, search
                 // state included (review 189 m1).

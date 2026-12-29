@@ -30,12 +30,12 @@ const FieldFrame& field_frame() noexcept {
 }
 
 FieldEye field_eye(const sim::Vec3& eye_ecef, const sim::Vec3& up, double height_m, double planet_m,
-                   double repeat) noexcept {
+                   double repeat, const std::array<double, 2>& drift) noexcept {
     const FieldFrame& f = field_frame();
     const std::array<const sim::Vec3*, 2> axes{&f.east, &f.north};
     FieldEye e;
     for (std::size_t i = 0; i < 2; ++i) {
-        const double at = sim::dot(eye_ecef - f.anchor, *axes[i]) + kAnchorPlace[i];
+        const double at = sim::dot(eye_ecef - f.anchor, *axes[i]) + kAnchorPlace[i] - drift[i];
         e.place[i] = static_cast<float>(at - repeat * std::round(at / repeat));
         e.offset[i] = static_cast<float>(sim::dot(up, *axes[i]) * (planet_m + height_m));
     }

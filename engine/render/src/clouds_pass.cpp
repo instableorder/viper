@@ -272,9 +272,9 @@ void CloudsPass::extract(const Scene& scene, std::span<const CullView> /*cull*/,
         const sim::geo::Geodetic at = sim::geo::to_geodetic(scene.views[0].eye);
         const sim::geo::NedFrame ned = sim::geo::ned_frame(at.latitude, at.longitude);
         now_.field_sun = clouds::field_sun(now_.sun, -ned.down);
-        const clouds::FieldEye eye =
-            clouds::field_eye(scene.views[0].eye, -ned.down, at.height.si(),
-                              Atmosphere::kBottomRadiusKm * 1e3, double{VIPER_AROUND_M});
+        const clouds::FieldEye eye = clouds::field_eye(
+            scene.views[0].eye, -ned.down, at.height.si(), Atmosphere::kBottomRadiusKm * 1e3,
+            double{VIPER_AROUND_M}, scene.cloud_drift);
         now_.eye = {eye.place[0], eye.place[1]};
     }
 }

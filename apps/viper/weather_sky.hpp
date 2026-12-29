@@ -25,11 +25,12 @@ namespace viper::app {
 // What clouds are like where the weather is like that. `base_m`: that of the sky.
 [[nodiscard]] render::clouds::Place place_of(const world::Weather& weather, double base_m) noexcept;
 
-// For the map of the sky (render::clouds::places) around the place `x`, `y` in the field (m). Takes
-// some tenths of a second.
+// For the map of the sky (render::clouds::places) around the place `x`, `y` in the field (m), which
+// the wind has carried by `drift`. Takes some tenths of a second.
 [[nodiscard]] std::vector<render::clouds::Place> places_around(const world::WeatherModel& model,
                                                                double x, double y, double days,
-                                                               double base_m);
+                                                               double base_m,
+                                                               const std::array<double, 2>& drift);
 
 // Of the climates in a folder that of the airfield closest to a place (degrees). Throws
 // std::runtime_error if there is none.
@@ -45,6 +46,11 @@ public:
     // place all clouds are made anew, which is a hitch; else the weather to come is worked out
     // beside the game. False (logged) if the GPU cannot take the sky.
     [[nodiscard]] bool update(render::Renderer& renderer, const sim::Vec3& eye, double days);
+
+    // How far the wind has carried the clouds over the ground (render::Scene::cloud_drift): always
+    // the same way in a theatre, as the
+    // showers of the weather model go, so that it only hangs on the time.
+    [[nodiscard]] std::array<double, 2> drift(double days) const noexcept;
 
     [[nodiscard]] const world::WeatherModel& model() const noexcept { return model_; }
 

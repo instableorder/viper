@@ -36,9 +36,11 @@ struct FieldEye {
     std::array<float, 2> offset{};  // from the axis through the anchor (CloudRay::offset)
 };
 // `up`: geodetic up at the eye, `planet_m`: the planet's radius, `repeat`: after how many metres
-// all there is on the plane repeats.
+// all there is on the plane repeats, `drift`: how far the wind has carried the clouds over it, east
+// and north (m).
 [[nodiscard]] FieldEye field_eye(const sim::Vec3& eye_ecef, const sim::Vec3& up, double height_m,
-                                 double planet_m, double repeat) noexcept;
+                                 double planet_m, double repeat,
+                                 const std::array<double, 2>& drift = {}) noexcept;
 
 // Where a place on the plane is (m, as FieldEye::place, but not less any repeats): latitude and
 // longitude in degrees.
