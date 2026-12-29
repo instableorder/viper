@@ -7,6 +7,7 @@
 #ifndef VIPER_ATMOSPHERE_GLSL
 #define VIPER_ATMOSPHERE_GLSL
 
+#include "air_places.glsl"
 #include "common.glsl"
 
 // Earth's clear-sky constituents (per km), the usual reference values.
@@ -45,10 +46,10 @@ Medium medium_at(float r) {
 }
 
 // As much mist as there is on average between two radii, 0..1: a step may be longer than the mist is high.
-float mist_between(float r0, float r1) {
+float mist_between(float r0, float r1, vec4 mist) {
     vec2 h = vec2(r0, r1) - bottom_radius();
-    float full = frame.mist.y;
-    float ends = max(frame.mist.z - full, 1e-3);
+    float full = mist.y;
+    float ends = max(mist.z - full, 1e-3);
     vec2 over = clamp(h - full, 0.0, ends);
     vec2 below = min(h, vec2(full)) + over - over * over / (2.0 * ends);
     float way = h.y - h.x;
@@ -56,10 +57,10 @@ float mist_between(float r0, float r1) {
 }
 
 // The air at a radius, with the mist of a step of a ray from one radius to another.
-Medium medium_on_step(float r, float r0, float r1) {
+Medium medium_on_step(float r, float r0, float r1, AirHere here) {
     Medium m = medium_at(r);
-    if (frame.mist.x > 0.0) {
-        float mist = frame.mist.x * mist_between(r0, r1);
+    if (here.mist.x > 0.0) {
+        float mist = here.mist.x * mist_between(r0, r1, here.mist);
         m.mist = MIST_SCATTERS * mist;
         m.scattering += MIST_SCATTERS * mist;
         m.extinction += mist;
@@ -164,13 +165,13 @@ Medium less_green(Medium m, float passed) {
 
 // What a km of air sends along a ray, for a sun of illuminance 1. `phases`: air_phases for it. `height`: where it is for the
 // shade of clouds (m).
-vec3 air_lit(Medium m, float r, float mu_s, vec3 phases, float height) {
+vec3 air_lit(Medium m, float r, float mu_s, vec3 phases, float height, AirHere here) {
     vec3 sun_t = sun_transmittance(r, mu_s);
     vec3 ms = multiscatter(r, mu_s);
     vec3 straight = m.rayleigh * phases.x + vec3(m.mie * phases.y + 0.35 * m.mist * phases.z);
     // Under wide cloud the air is not in the sun: without this it would be a blue glow there.
-    float low = frame.air_shade.x * (1.0 - smoothstep(frame.air_shade.y, frame.air_shade.z, height));
-    float high = frame.air_shade.w * (1.0 - smoothstep(3800.0, 5600.0, height));
+    float low = here.shade.x * (1.0 - smoothstep(here.shade.y, here.shade.z, height));
+    float high = here.shade.w * (1.0 - smoothstep(3800.0, 5600.0, height));
     if (low + high <= 0.0) {
         return straight * sun_t + m.scattering * ms;
     }
@@ -180,7 +181,7 @@ vec3 air_lit(Medium m, float r, float mu_s, vec3 phases, float height) {
     ms = mix(vec3(dot(ms, vec3(0.3, 0.5, 0.2))), ms, left);  // what comes through cloud is grey
     // Closed cloud leaves about a fifth, and that comes from all of its base, over a deck from below as well.
     // It is grey: air takes the blue out of sunlight, but the sky has put it back before.
-    float around = height > frame.air_shade.z ? mix(0.2, 1.0 / PI, frame.cloud_north.w) : 0.2;
+    float around = height > here.shade.z ? mix(0.2, 1.0 / PI, here.taken) : 0.2;
     float through = dot(sun_t, vec3(0.3, 0.5, 0.2)) * max(mu_s, 0.0) * around;
     float direct = max(1.0 - 1.25 * low, 0.0) * max(1.0 - 1.25 * high, 0.0);
     return straight * sun_t * direct + m.scattering * (again * ms * left + through * max(again * left - direct, 0.0));
@@ -193,7 +194,16 @@ struct Scatter {
     vec3 transmittance;
 };
 
+// How far a km along a direction of the sky frame goes in the field, east and north (m).
+vec2 field_way(vec3 d) {
+    vec3 ecef = d * mat3(frame.sky_frame);
+    return 1e3 * vec2(dot(ecef, frame.cloud_east.xyz), dot(ecef, frame.cloud_north.xyz));
+}
+
+// `o`: at the reference eye.
 Scatter integrate(vec3 o, vec3 d, float t_max, vec3 sun, int steps) {
+    bool misty = frame.mist.x > 0.0 || air_by_place();
+    vec2 way = field_way(d);
     Scatter s;
     s.radiance = vec3(0.0);
     s.transmittance = vec3(1.0);
@@ -205,7 +215,7 @@ Scatter integrate(vec3 o, vec3 d, float t_max, vec3 sun, int steps) {
     for (int i = 0; i < steps; ++i) {
         float t = (float(i) + 0.5) * dt;
         float next = 0.0;
-        if (frame.mist.x > 0.0) {
+        if (misty) {
             // Mist lies low and near: short steps first.
             vec2 share = vec2(i, i + 1) / float(steps);
             vec2 ends = t_max * share * share;
@@ -217,9 +227,10 @@ Scatter integrate(vec3 o, vec3 d, float t_max, vec3 sun, int steps) {
         float r = max(length(p), bottom_radius() + 1e-3);
         vec3 up = p / length(p);
         float mu_s = dot(up, sun);
-        Medium m = medium_on_step(r, before, next);
+        AirHere here = air_here(frame.views[0].cloud_eye.xy + way * t);
+        Medium m = medium_on_step(r, before, next, here);
         before = next;
-        vec3 S = air_lit(less_green(m, passed), r, mu_s, phases, (r - bottom_radius()) * 1e3);
+        vec3 S = air_lit(less_green(m, passed), r, mu_s, phases, (r - bottom_radius()) * 1e3, here);
         passed += m.rayleigh.g * dt;
         vec3 step_t = exp(-m.extinction * dt);
         vec3 ext = max(m.extinction, vec3(1e-7));
@@ -235,9 +246,11 @@ vec3 sky_local(vec3 d) {
     return mat3(frame.sky_frame) * d;
 }
 
-// Sky-view table mapping: (azimuth from the sun 0..pi, elevation relative
-// to the ground horizon) <-> uv, with more texels near the horizon and the sun.
-vec2 skyview_uv(vec3 local_dir, float r) {
+// Sky-view table mapping: (azimuth from the sun, all round, elevation relative
+// to the ground horizon) <-> uv, with more texels near the horizon and the sun,
+// which is in the middle of the `wide` texels. The first and the last look away
+// from it, both the same way.
+vec2 skyview_uv(vec3 local_dir, float r, float wide) {
     float Rb = bottom_radius();
     float beta = acos(clamp(sqrt(max(r * r - Rb * Rb, 0.0)) / r, -1.0, 1.0));
     float el = asin(clamp(local_dir.z, -1.0, 1.0)) + beta;
@@ -248,10 +261,13 @@ vec2 skyview_uv(vec3 local_dir, float r) {
         v = 0.5 - 0.5 * sqrt(-el / max(0.5 * PI - beta, 1e-4));
     }
     float az = atan(abs(local_dir.y), local_dir.x);  // 0 .. pi
-    return vec2(sqrt(az / PI), v);
+    float across = 0.5 + 0.5 * (local_dir.y < 0.0 ? -1.0 : 1.0) * sqrt(az / PI);
+    return vec2((0.5 + across * (wide - 1.0)) / wide, v);
 }
 
-vec3 skyview_dir(vec2 uv, float r) {
+// The direction of a texel of a table of this size.
+vec3 skyview_dir(ivec2 p, vec2 size, float r) {
+    vec2 uv = vec2(float(p.x) / (size.x - 1.0), (float(p.y) + 0.5) / size.y);
     float Rb = bottom_radius();
     float beta = acos(clamp(sqrt(max(r * r - Rb * Rb, 0.0)) / r, -1.0, 1.0));
     float el;
@@ -263,7 +279,8 @@ vec3 skyview_dir(vec2 uv, float r) {
         el = -k * k * (0.5 * PI - beta);
     }
     el -= beta;
-    float az = uv.x * uv.x * PI;
+    float from_sun = 2.0 * uv.x - 1.0;
+    float az = sign(from_sun) * from_sun * from_sun * PI;
     return vec3(cos(el) * cos(az), cos(el) * sin(az), sin(el));
 }
 
@@ -286,7 +303,7 @@ vec4 aerial_perspective(vec3 rel) {
     if (dist < 1e-3) {
         return vec4(0.0, 0.0, 0.0, 1.0);
     }
-    vec2 uv = skyview_uv(sky_local(rel / dist), frame.atmo.z);
+    vec2 uv = skyview_uv(sky_local(rel / dist), frame.atmo.z, float(textureSize(aerial_lut, 0).x));
     float w = sqrt(dist * 1e-3 / frame.atmo.w);
     vec4 ap = texture(aerial_lut, vec3(uv, w));
     // Inside the first slice: fade to no haze at the eye.

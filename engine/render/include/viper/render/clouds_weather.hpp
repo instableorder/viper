@@ -18,6 +18,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -85,6 +86,12 @@ struct Weather {
     // that stand alone are only met by chance so far away, and would break up into pieces.
     float reach = kFarthestReach;
     std::uint32_t seed = 1;
+    // Fair weather that closes from one side, as before a front (places()): 0 it begins .. 1 all is
+    // closed. Below 0 the sky is the same everywhere.
+    float closing = -1.0F;
+    // They lie in boxes around the aircraft and go on for hundreds of km, each place with its own
+    // numbers (src/clouds_around.hpp), instead of in one square that repeats.
+    bool around = false;
     // Voxels so many times as wide and high: quick to make and small, for tests without a graphics
     // card.
     std::uint32_t coarse = 1;
@@ -333,11 +340,53 @@ inline constexpr Weather kHighFog{.name = "high-fog",
                                   .roll_long = 1.4F,
                                   .soft = 0.5F,
                                   .sight = 8.0F};
+// Fair weather on one side, a closed deck on the other: heads stand closer and closer, and their
+// bases come down.
+inline constexpr Weather kChanging{.name = "changing",
+                                   .base = 1600.0F,
+                                   .cover = 0.45F,
+                                   .size = 5000.0F,
+                                   .depth = 1400.0F,
+                                   .growth = 1.0F,
+                                   .stretch = 2.0F,
+                                   .heap = 3600.0F,
+                                   .heap_tall = 0.9F,
+                                   .cells = 0.25F,
+                                   .rolls = 175.0F,
+                                   .cirrus = 0.2F,
+                                   .sight = 90.0F,
+                                   .closing = 0.5F};
+// The same over hundreds of km: `closing` says how far the deck has come. What the weather of a
+// theatre looks like is made of this, too, with other places().
+inline constexpr Weather kAround{.name = "around",
+                                 .base = 700.0F,
+                                 .cover = 0.45F,
+                                 .depth = 1400.0F,
+                                 .growth = 1.0F,
+                                 .stretch = 2.0F,
+                                 .heap = 3600.0F,
+                                 .heap_tall = 0.9F,
+                                 .cells = 0.25F,
+                                 .rolls = 175.0F,
+                                 .cirrus = 0.35F,
+                                 .cirrostratus = 0.35F,
+                                 .sight = 90.0F,
+                                 .reach = 255.0F,
+                                 .closing = 0.5F,
+                                 .around = true};
+// The weather of the theatre: places that are not from places() but from Renderer::set_places.
+inline constexpr Weather kOfTheTheatre = [] {
+    Weather w = kAround;
+    w.name = "weather";
+    w.closing = -1.0F;
+    return w;
+}();
 // All that have a name.
-inline constexpr std::array<const Weather*, 18> kWeathers{
-    &kScattered,         &kBroken,    &kBanks,   &kLayers,    &kOvercast, &kDecks,
-    &kFrontFar,          &kFrontNear, &kRain,    &kStormLine, &kStorm,    &kCongestus,
-    &kCongestusOvercast, &kStreets,   &kTurrets, &kMackerel,  &kWaves,    &kHighFog};
+inline constexpr std::array<const Weather*, 21> kWeathers{
+    &kScattered,         &kBroken,    &kBanks,       &kLayers,    &kOvercast, &kDecks,
+    &kFrontFar,          &kFrontNear, &kRain,        &kStormLine, &kStorm,    &kCongestus,
+    &kCongestusOvercast, &kStreets,   &kTurrets,     &kMackerel,  &kWaves,    &kHighFog,
+    &kChanging,          &kAround,    &kOfTheTheatre};
 
 // "broken", "broken,cover=0.5,seed=3" or "cover=0.2": a weather by its name, or the first one, with
 // some of its numbers changed. Nothing if it is not of that form.
@@ -351,6 +400,33 @@ struct StillAir {
     float holds;  // what it can hold, without cloud
 };
 [[nodiscard]] StillAir still_air(const Weather& weather, float up) noexcept;
+
+// What clouds are like at a place (clouds_low_shapes.glsl).
+struct Place {
+    float heaps = 0.0F;   // share of the sky with cumulus, 0..1
+    float tall = 0.75F;   // how high they grow over their radius
+    float closed = 0.0F;  // 0: there is no sheet of low heads, 1: one without a hole
+    float base = 0.0F;    // over that of the sky (m)
+    float deep = 420.0F;  // how deep the sheet is (m); more than a km brings rain
+    float sight = 0.0F;   // Weather::sight, 0: the sky's own
+    float veil = 1.0F;    // how much there is of the veils high above, over what the sky says
+    float lid = 0.0F;     // optical depth of a grey sheet up there
+    // Middle cloud, a sheet of its own: as `closed`, `base` and `deep`. Only around the aircraft.
+    float mid_closed = 0.0F;
+    float mid_base = 3500.0F;
+    float mid_deep = 300.0F;
+    float spare = 0.0F;
+};
+// How much of the sky such clouds cover, seen from straight above, and the number for a share of
+// it.
+[[nodiscard]] float covered_by_heaps(float heaps) noexcept;
+[[nodiscard]] float covered_by_sheet(float closed) noexcept;
+[[nodiscard]] float heaps_that_cover(float share) noexcept;
+[[nodiscard]] float sheet_that_covers(float share) noexcept;
+// On a grid over places_wide() metres, kPlaces along each side, which repeats after that.
+inline constexpr int kPlaces = 64;
+[[nodiscard]] float places_wide(const Weather& weather) noexcept;
+[[nodiscard]] std::vector<Place> places(const Weather& weather);
 
 // The space the clouds are stored in, over the square that repeats.
 struct AirBox {
@@ -442,6 +518,21 @@ struct Veil {
 
 // How wet the wettest place in each of many columns is, over what the air holds: how much drier it
 // has to be for only this share of them to hold cloud (g/kg).
-[[nodiscard]] float dryness(std::vector<float> wettest, float share);
+[[nodiscard]] float dryness(std::vector<float> wettest,
+                            float share);  // Part of the way from one to the other, 0..1.
+[[nodiscard]] Place between(const Place& a, const Place& b, float part) noexcept;
+// A place between those of places(), `x` and `y` in the field (m), `wide`: places_wide().
+[[nodiscard]] Place place_at(std::span<const Place> places, float wide, float x, float y) noexcept;
+// Between which heights over the sky's base there may be any cloud at a place (m), for
+// Weather::around.
+[[nodiscard]] std::array<float, 2> cloudy(const Weather& weather, const Place& place) noexcept;
+// Both at once, for a place: what the clouds over it leave of the light, and the air there.
+struct AirOver {
+    LightLeft left;
+    Air air;
+    float mid_takes = 0.0F;  // of the light, what middle clouds take from what lies under them
+};
+[[nodiscard]] AirOver air_over(const Weather& weather, const Place& place, float sun_height,
+                               float eye) noexcept;
 
 }  // namespace viper::render::clouds

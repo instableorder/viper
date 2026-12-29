@@ -122,6 +122,11 @@ public:
     }
     [[nodiscard]] bool draw_indirect_count() const noexcept { return draw_indirect_count_; }
 
+    // VK_KHR_fragment_shading_rate with an image that says for each eye where to shade blocks of
+    // pixels at once: the pixels along a side of its texels, 0 if the GPU does not have all of
+    // that.
+    [[nodiscard]] std::uint32_t shading_rate_texel() const noexcept { return shading_rate_texel_; }
+
     // Validation messages of warning or error severity seen so far.
     [[nodiscard]] static std::uint64_t validation_warnings() noexcept;
     [[nodiscard]] static std::uint64_t validation_errors() noexcept;
@@ -153,6 +158,7 @@ private:
     bool multi_draw_indirect_ = false;
     bool draw_indirect_first_instance_ = false;
     bool draw_indirect_count_ = false;
+    std::uint32_t shading_rate_texel_ = 0;
 };
 
 class Swapchain {

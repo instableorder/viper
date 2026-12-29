@@ -75,8 +75,8 @@ void main() {
         }
     }
 
-    // Where this pixel was in the last frame, by how far away the cloud around it is, and then by how
-    // far away the one is that is found there.
+    // Where this pixel was in the last frame, by how far away the cloud around it is, and then by
+    // how far away the one is that is found there.
     vec2 place = (vec2(pixel) + 0.5) / size;
     vec3 dir = far_ray(place);
     // A GPU's atan is some hundredths of a pixel off. Added up from frame to frame that shifts the
@@ -90,7 +90,8 @@ void main() {
     for (int k = 0; known && k < 2; ++k) {
         vec3 before = far_place((far.to_last * vec4(dir * away, 1.0)).xyz, far.shape.w);
         was = (before.xy - off) * size - 0.5;
-        known = before.z > 0.0 && all(greaterThan(was, vec2(1.0))) && all(lessThan(was, size - 2.0));
+        known =
+            before.z > 0.0 && all(greaterThan(was, vec2(1.0))) && all(lessThan(was, size - 2.0));
         if (known) {
             kept_distance = texelFetch(last_distance, ivec3(ivec2(was + 0.5), 0), 0).rg;
             known = kept_distance.r >= 0.0;
@@ -109,19 +110,28 @@ void main() {
         out_distance = known ? kept_distance : vec2(-1.0, 0.0);
         return;
     }
-    if (known) {
-        // Not far from what is there now, or a cloud that has moved on would leave a trail. But the
-        // pixels marched now lie apart, and between them there may be a thin line of cloud: that stays
-        // until its own turn.
-        vec4 room = (pixel % apart == mine ? 0.5 : 1.5) * (most - least) + vec4(0.03 * most.rgb, 0.03);
-        if (pixel % apart != mine) {
-            room = max(room, vec4(0.5 * kept.rgb, 0.4));
-        }
+    bool my_turn = pixel % apart == mine;
+    if (known && my_turn) {
+        // Not far from what is there now, or a cloud that has moved on would leave a trail.
+        vec4 room = 0.5 * (most - least) + vec4(0.03 * most.rgb, 0.03);
         kept = clamp(kept, least - room, most + room);
-        kept.a = clamp(kept.a, 0.0, 1.0);
-        kept.rgb = max(kept.rgb, vec3(0.0));
+    } else if (known) {
+        // The pixels marched now lie apart, and between them there may be a small cloud or a gap:
+        // that stays until its own turn. Only where clouds pass by quickly it gives way a little.
+        vec3 turned = far_place((far.to_last * vec4(dir, 0.0)).xyz, far.shape.w);
+        float trail = float(apart * apart) * length(was + 0.5 - (turned.xy - off) * size);
+        float room = mix(1.0, 0.4, smoothstep(2.0, 6.0, trail));
+        float covers = 1.0 - kept.a;
+        float fits = clamp(covers, 1.0 - most.a - room, 1.0 - least.a + room);
+        // With less of it there is less light, too, and never less light alone: that would be a
+        // dark dot.
+        vec4 around = filled / weights;
+        kept.rgb = kept.rgb * min(fits / max(covers, 1.0e-3), 1.0) +
+                   around.rgb * (max(fits - covers, 0.0) / max(1.0 - around.a, 1.0e-3));
+        kept.a = 1.0 - fits;
     }
-    if (pixel % apart == mine) {
+    kept = vec4(max(kept.rgb, vec3(0.0)), clamp(kept.a, 0.0, 1.0));
+    if (my_turn) {
         ivec3 cell = ivec3(clamp(pixel / apart, ivec2(0), last_cell), 0);
         vec2 d = texelFetch(new_distance, cell, 0).rg;
         if (d.r >= 0.0) {

@@ -78,6 +78,10 @@
 //                          cockpit, the window mirrors the left eye; keypad 5 recentres
 //     --no-eye-mask        VR only: also shade what the headset's lenses never show (to
 //                          compare; by default the runtime's hidden-area mask is drawn first)
+//     --vr-sharp F         how far from the middle of the view to its edge, by angle, all is as
+//     fine as
+//                          it can be, 0.3..1; beyond that the GPU shades blocks of pixels at once,
+//                          which is quicker (default 1: nowhere; console: render vr-sharp F; F5)
 //     --menu               show the main menu (RmlUi product UI spike; Esc toggles it)
 //     --cockpit FILE       a cockpit model (.glb) in place of the code placeholder:
 //                          the head starts at its pt_eye_design (tools/art/
@@ -134,6 +138,15 @@
 //                          glows=0|1 (light followed from droplet to droplet; cumulus always have
 //                          it), reach=KM (none is drawn farther away). All of them: Weather in
 //                          render/clouds_weather.hpp. Console, while flying: render sky W; F5
+//     --weather SEED       the weather of the theatre (world/weather.hpp) at the time of the
+//     flight: it is not the same
+//                          everywhere, and goes on. Another number is another history of highs,
+//                          lows and fronts. As
+//                          --clouds-weather weather, which takes 1
+//     --weather-climate N  that of data/climate/N.csv, wherever one flies (default: the one of the
+//     airfield closest by)
+//     --weather-lively F   how much weather there is in it, 0.25..3 (default 1: as the climate is,
+//     data/climate)
 //     --clouds-quality Q   reference (the best there is, up to about 4 ms in a headset), high,
 //                          target (default, the one to fly with) or low (for the heaviest city
 //                          view): resolution and how often a ray looks at most
@@ -226,6 +239,7 @@
 #include "sound_panel.hpp"
 #include "stress_load.hpp"
 #include "view.hpp"
+#include "weather_sky.hpp"
 
 #include <viper/asset/model.hpp>
 #include <viper/asset/png_text.hpp>
@@ -339,6 +353,7 @@ struct Options {
     std::optional<std::uint16_t> opentrack;
     bool vr = false;
     bool no_eye_mask = false;  // VR only: ignore the runtime's hidden-area mask
+    double vr_sharp = 1.0;     // RenderSettings::sharp_to
     bool menu = false;
     std::string screenshot;
     double screenshot_after = 4.0;
@@ -391,6 +406,9 @@ struct Options {
     double clouds_scale = 0.0;       // 0: the quality's
     std::uint32_t clouds_steps = 0;  // 0: the quality's
     render::clouds::Weather sky = render::clouds::kScattered;
+    std::uint32_t weather_seed = 1;
+    double weather_lively = 1.0;
+    std::string weather_climate;  // empty: the closest
     render::clouds::Quality clouds_quality = render::clouds::Quality::Target;
     double clouds_keep = render::RenderSettings{}.clouds_keep;
     bool clouds_far_view = true;
@@ -444,6 +462,7 @@ bool of_a_view(std::string_view option) {
                                        "--debug-view"sv,
                                        "--msaa"sv,
                                        "--render-scale"sv,
+                                       "--vr-sharp"sv,
                                        "--terrain-mesh"sv,
                                        "--terrain-mesh-pixels"sv,
                                        "--terrain-lod-pixels"sv};
@@ -622,6 +641,15 @@ bool parse_options(std::span<const std::string> args, bool view_only, Options& o
             ok = sky.has_value();
             o.sky = sky.value_or(o.sky);
             o.clouds = true;
+        } else if (a == "--weather") {
+            ok = parse_number(value(), o.weather_seed);
+            o.sky = render::clouds::kOfTheTheatre;
+            o.clouds = true;
+        } else if (a == "--weather-climate") {
+            o.weather_climate = value();
+        } else if (a == "--weather-lively") {
+            ok = parse_number(value(), o.weather_lively) && o.weather_lively >= 0.25 &&
+                 o.weather_lively <= 3.0;
         } else if (a == "--bench") {
             ok = parse_number(value(), o.bench_frames) && o.bench_frames > 0;
         } else if (a == "--bench-cameras") {
@@ -680,6 +708,8 @@ bool parse_options(std::span<const std::string> args, bool view_only, Options& o
             o.vr = true;
         } else if (a == "--no-eye-mask") {
             o.no_eye_mask = true;
+        } else if (a == "--vr-sharp") {
+            ok = parse_number(value(), o.vr_sharp) && o.vr_sharp >= 0.3 && o.vr_sharp <= 1.0;
         } else if (a == "--menu") {
             o.menu = true;
         } else if (a == "--fight") {
@@ -897,6 +927,7 @@ render::RenderSettings render_settings(const Options& o, bool headset) {
     render::RenderSettings settings;
     settings.fixed_ev100 = o.exposure;
     settings.render_scale = o.render_scale;
+    settings.sharp_to = o.vr_sharp;
     settings.msaa = o.msaa;
     settings.debug_view = o.debug_view;
     // A headset eye has several times a monitor's pixels, so a finer mesh can want
@@ -1612,7 +1643,8 @@ int main(int argc, char** argv) {
     console.add_command(
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
-        "mie, hud, displays (cockpit display brightness), fov, scale, clouds on|off, "
+        "mie, hud, displays (cockpit display brightness), fov, scale, vr-sharp (how far out the "
+        "headset's picture is as fine as it can be, 0.3 to 1), clouds on|off, "
         "sky NAME[,NUMBER=VALUE...] (as --clouds-weather; takes a second or two), "
         "cloud-quality film|reference|high|target|low, cloud-scale (0: the "
         "quality's) and cloud-steps (how often a ray looks at most, 0: the quality's), "
@@ -1630,7 +1662,7 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 15> knobs{
+            const std::array<Knob, 16> knobs{
                 {{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                  {"ev", &settings.exposure_compensation, -6.0, 6.0},
                  {"relief", &settings.relief, 0.0, 1.0},
@@ -1639,6 +1671,7 @@ int main(int argc, char** argv) {
                  {"displays", &settings.display_brightness, 0.0, 8.0},
                  {"fov", &view.vfov_deg, 10.0, 120.0},
                  {"scale", &settings.render_scale, 0.25, 2.0},
+                 {"vr-sharp", &settings.sharp_to, 0.3, 1.0},
                  {"cloud-keep", &settings.clouds_keep, 0.0, 0.98},
                  {"terrain-lod-pixels", &settings.terrain_lod_pixels, 1.0, 16.0},
                  {"stress-min-pixels", &settings.stress_min_pixels, 0.0, 50.0},
@@ -1763,7 +1796,8 @@ int main(int argc, char** argv) {
                 }
             }
             out.emplace_back(
-                "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels|"
+                "usage: render "
+                "ev100|ev|relief|mie|hud|displays|fov|scale|vr-sharp|terrain-lod-pixels|"
                 "cloud-keep|cloud-scale|cloud-steps|"
                 "stress-min-pixels|stress-tree-far-pixels|stress-shadow-strength|"
                 "stress-shadow-far-texels|"
@@ -1834,8 +1868,15 @@ int main(int argc, char** argv) {
         stress_info = std::move(loaded.info);
     }
 
+    // The weather's sky is made once it is known where and when the eye is.
+    std::optional<viper::app::WeatherSky> weather_sky;
+    struct Seen {
+        sim::Vec3 eye;
+        double days = 0.0;
+    };
+    std::optional<Seen> last_seen;
     // --clouds: before the first frame.
-    if (o.clouds && !renderer->set_sky(sky)) {
+    if (o.clouds && sky.name != render::clouds::kOfTheTheatre.name && !renderer->set_sky(sky)) {
         VIPER_LOG_ERROR("render", "clouds: cannot set up the sky");
         return 5;
     }
@@ -2298,9 +2339,38 @@ int main(int argc, char** argv) {
                 quit = true;
             }
         }
-        // Another sky, or the first.
-        if (settings.clouds_on && (renderer->sky() == nullptr || *renderer->sky() != sky) &&
-            !renderer->set_sky(sky)) {
+        // Another sky, or the first; or that of the weather, which goes on.
+        if (settings.clouds_on && sky.name == render::clouds::kOfTheTheatre.name) {
+            if (last_seen && !weather_sky) {
+                const sim::geo::Geodetic at = sim::geo::to_geodetic(last_seen->eye);
+                try {
+                    const std::filesystem::path folder =
+                        std::filesystem::path{o.data_dir} / "climate";
+                    const double latitude = sim::to_degrees(at.latitude);
+                    const double longitude = sim::to_degrees(at.longitude);
+                    const bool other = !o.weather_climate.empty();
+                    const viper::world::Climate here =
+                        viper::app::climate_near(folder, latitude, longitude);
+                    const viper::world::Climate climate =
+                        other ? viper::world::Climate::load(folder / (o.weather_climate + ".csv"))
+                              : here;
+                    std::array<double, 2> away{};
+                    if (other) {
+                        away = {climate.latitude - latitude, climate.longitude - longitude};
+                    }
+                    weather_sky.emplace(
+                        viper::world::WeatherModel{climate, o.weather_seed, o.weather_lively}, away,
+                        here.elevation - climate.elevation);
+                } catch (const std::exception& e) {
+                    VIPER_LOG_ERROR("app", "no weather: {}", e.what());
+                    settings.clouds_on = false;
+                }
+            }
+            if (weather_sky && !weather_sky->update(*renderer, last_seen->eye, last_seen->days)) {
+                settings.clouds_on = false;  // logged
+            }
+        } else if (settings.clouds_on && (renderer->sky() == nullptr || *renderer->sky() != sky) &&
+                   !renderer->set_sky(sky)) {
             settings.clouds_on = false;  // logged
         }
 
@@ -2437,6 +2507,12 @@ int main(int argc, char** argv) {
                 const bool of_the_sim = game != nullptr && views->empty();
                 const double days = of_the_sim ? jet_now.player.sim_days : utc_days;
                 scene.sun_dir = sim::sun_direction_ecef(days);
+                if (!scene.views.empty()) {
+                    last_seen = {scene.views[0].eye, days};
+                }
+                scene.cloud_drift = weather_sky && sky.name == render::clouds::kOfTheTheatre.name
+                                        ? weather_sky->drift(days)
+                                        : std::array<double, 2>{};
                 // The displays' clock: the world's date, or --utc plus the
                 // elapsed time in the testbed. In game: the FCR page, search
                 // state included (review 189 m1).

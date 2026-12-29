@@ -34,13 +34,14 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | shadow clear, shadow cull N, shadow draw N, shadow readback | with `--stress-shadows`: per level of the sun maps a cull of the casters and a depth-only draw; no pass in a frozen frame, below 3 degrees of sun or above the maps' reach |
 | transmittance + multiple scattering | atmosphere tables, only when the haze setting changes |
 | clouds light | with clouds: a part of their light volumes, while the sun moves (below); their shade on the ground (`clouds_shade.comp`), read by every lit surface of the scene (`cloud_shade.glsl`) |
-| sky view | sky radiance by direction for the eye (256 x 192, rows concentrated at the horizon) |
+| clouds made | with the clouds around the aircraft: a piece of what comes into one of their boxes, or of what the weather has changed (below) |
+| sky view | sky radiance by direction for the eye (512 x 192, all round, rows concentrated at the horizon) |
 | sky irradiance | ambient light from the sky and ground, as spherical harmonics (9 coefficients) |
-| aerial perspective | the haze volume: in-scattering and transmittance by direction and distance from the eye, 64 x 64 x 32, aligned with the sky (azimuth from the sun, elevation from the horizon) and shared by all views |
+| aerial perspective | the haze volume: in-scattering and transmittance by direction and distance from the eye, 128 x 64 x 32, aligned with the sky (azimuth from the sun, elevation from the horizon) and shared by all views |
 | scene | the stress scene (`--stress`), terrain, backdrop, models, sky, cockpit into an HDR target (RGBA16F, D32), 4x MSAA; then a blended phase: model blend parts, then cockpit glass last |
-| resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014); velocity takes sample 0 |
-| clouds march, clouds far, clouds far keep, clouds upsample | with clouds, on the main view after its resolve: near clouds ray marched at a fraction of the target's size; a ninth of the far ones, once for all eyes, and the rest found again from the last frame; then all laid over the scene colour by its resolved depth (below) |
+| clouds march, clouds far, clouds far keep, clouds upsample | with clouds, on the main view: near clouds ray marched at a fraction of the target's size; a ninth of the far ones, once for all eyes, and the rest found again from the last frame; then all laid over the scene colour by its resolved depth (below) |
 | clouds march, clouds smooth, clouds upsample | the same without a far view (`--no-clouds-far-view`, and the qualities `film` and `reference`): one march sees all clouds, far ones are collected over the last frames |
+| resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014); velocity takes sample 0. After the clouds, so that edges in front of them are smooth, too |
 | tonemap | ACES fit and dither to the swapchain |
 | hud | HUD lines on the swapchain at full resolution, where the combiner glass is seen |
 | (per extra view) scene, resolve, tonemap | the same passes into the view's target and output |
@@ -54,8 +55,8 @@ cockpit and HUD implement one interface (`src/feature.hpp`, R2): `extract`
 (copy what they need from the scene, cull per view), `prepare` (once per
 frame, within a CPU time and upload budget), `scene_uses`, `draw_scene` and
 `draw_blended` (inside each view's scene pass; every feature's blended draws
-come after all opaque ones), `add_resolved_passes` (after the resolve,
-before tonemapping, on the scene colour and the resolved depth) and
+come after all opaque ones), `add_overlay_passes` (over the scene colour, whose depth is resolved by then,
+before the colour is) and
 `add_output_passes` (after tonemapping, on the window or an eye). Each feature has a bit (`features::kTerrain`, ...)
 that views select. Modules in `src/` own their GPU resources, pipelines and
 descriptor sets:
@@ -72,6 +73,9 @@ descriptor sets:
 | `terrain_pass` | the terrain streamer (`terrain_renderer`), its upload pass and pipeline |
 | `hud_pass` | HUD segment buffers and the line pipeline (drawn on the output) |
 | `stress_pass` | the stress scene (`features::kStress`, `--stress`): one vertex and index buffer of meshes, an instance table, one GPU cull per frame and indirect draws (below) |
+| `edge_rate` | coarser shading towards the edge of a headset's view (below) |
+| `clouds_around` | the clouds of a weather that is not the same everywhere, in boxes around the aircraft (below) |
+| `clouds_field`, `clouds_kit` | what the march reads, whoever has made it; what makes it: the compute shaders and their sets |
 | `clouds_pass`, `clouds_weather_pass` | the clouds of one sky (`features::kClouds`, `Renderer::set_sky`): the field and its light volumes; the march, the far view and the depth-aware upsample (below) |
 | `display_pass` | cockpit display images (`Scene::displays`: MFDs, DED): 2D lines drawn into mipmapped images in the material table, before the views |
 | `cockpit_pass` | the placeholder cockpit mesh, opaque and glass pipelines; its screens show the display images |
@@ -121,7 +125,7 @@ The terrain and the scene's surfaces receive them through variants of their frag
 only while there is a map to read; the default shaders are unchanged. Trees receive nothing: they are
 drawn with the default shader.
 
-The clouds (`clouds_pass`, DR-56) are a client of the post-resolve hook. `Renderer::set_sky` makes the field of one
+The clouds (`clouds_pass`, DR-56) are laid over the scene (`add_overlay_passes`). `Renderer::set_sky` makes the field of one
 sky (`clouds::Weather`, `clouds_weather.hpp`) on the GPU, which takes 0.3 to 0.7 seconds: at start (`--clouds`,
 `--clouds-weather`) or in flight (console `render sky NAME`, F5), where the frame stands still that long and the old
 field goes first. The same sky is the same every time.
@@ -140,6 +144,7 @@ kind of cloud has its own way on top of that, all in `clouds_weather_store.comp`
 | Clouds | How |
 | --- | --- |
 | banks, layers, broken cloud | the eddies alone; where the air lies still small ones are held down, so banks stay smooth; in the moist air round them hangs thin cloud, torn to wisps (`smoke`, `Weather::wisps`) |
+| a sky that closes (`changing`) | shapes, by place: a map (`clouds::places`) says how many cumulus there are, how high they grow and begin, and how far a sheet of low heads has closed (`Low`, `opened`; `PLACES` in the shader). Cumulus begin small, the sheet opens along its seams |
 | closed stratus, stratocumulus | rolls with thin seams between them that are bright from below, and broad swells. `overcast`, `decks`: shapes, the rolls are made of low round heads side by side, as on cumulus but pressed flat (`rolled`), and stand out twice as far where clouds grow (`Weather::growth`); `high-fog`: a top and a base with heads on them, which the eddies roughen (`deck`) |
 | cumulus, congestus, streets | shapes, see below: clusters of turrets on one base, as many and as high as the eddies wider than 500 m have made the air wet there; most stay flat, few grow into towers |
 | a closed field of congestus | shapes: ranges some kilometres wide with deep valleys that end in cloud, the same turrets on them, mist in the valleys |
@@ -207,6 +212,31 @@ brighter than that says, for light goes to and fro (`LightLeft::again`). In thic
 alone is right. The air between two decks gets that light, too, or far clouds would vanish in a dark blue band. The haze volume is too coarse to know that a cloud's base hides the bright air over it: for an eye under closed cloud
 that air is as dark in it as under the cloud (`atmo_aerial.comp`).
 
+*By place.* Where the sky is not the same everywhere, neither is the light on the air: `clouds::air_over` says for each place of the map what the
+clouds over it leave and how much mist there is, and the haze volume and the sky-view table look it up along their way
+(`air_places.glsl`). The frame's own numbers are those over the eye: the exposure goes by them. All other skies use only these.
+
+*Around the aircraft* (`Weather::around`, `clouds_around`, `CLOUD_BOXES`). A square that repeats after 41 km cannot hold fair weather here and rain
+there. These skies lie in six boxes, one in the other, all around the first eye (`shaders/clouds_boxes.h`). Each is twice as wide as the one in it and its
+voxels are, too, from 20 m within 8 km to 640 m at 260 km: what is farther away is stored more coarsely and looks equally fine, no voxel wider than some
+9 pixels of a headset. One volume holds all of them, one over the other, 1.1 GB, as much as one of the other skies takes. At its rim each is blended with the next.
+
+- *What stands where* comes from a map of 64 x 64 places over 655 km (`clouds::Place`: how many cumulus, how closed a sheet, how high and deep, how far one
+  sees, the same for middle cloud, how much veil above). It is the app that fills it from the weather model (`apps/viper/weather_sky.*`). All clouds are shapes that need no more
+  than the numbers of their place (`clouds_low_shapes.glsl`), so any part of any box can be made at any time, and always comes out the same.
+- *They move with the aircraft* a tile at a time. Along the ground each box repeats after its own width, so what comes in on one side overwrites what is left
+  behind on the other. A strip is made in small pieces over some seconds, clouds first, then their light, before it is used (`VIPER_BOX_USED`). That takes
+  0.16 ms a frame on average at 500 kt. After a jump all of it is made at once, about a second.
+- *The weather goes on* (`Renderer::set_places`): strips in which the map has changed by what one could see are made anew in their place, one after the other.
+  Cumulus begin small, so nothing pops up. The wind carries all of them over the ground (`Scene::cloud_drift`).
+- *Light.* A box begins with what the next wider one holds and refines that, which takes a tenth of the work. Its cells are four voxels wide: in the wide boxes
+  crests of cloud lie between them and would be dark, so there the light is corrected by how far a place lies behind the true rim, and
+  behind the one the cells know (`weather_glow_thrown`).
+- *Middle cloud* is a second sheet at a height of its own (`middle_sheet`): flocks of small heads at first, one smooth grey layer where it covers the sky. Before rain the
+  cirrostratus over it gets so thick (`Place::lid`) that the sun is a pale patch. What several sheets hold back of the light adds up as resistances do, as light goes
+  to and fro between them (`clouds::air_over`).
+- *Missing:* storms with anvils, fog on the ground, rain one can see falling.
+
 *Far clouds* (beyond 3.5 km) are marched into one image for both eyes that is as fine as the middle of a headset's
 image and stays where it is while the head turns; one in nine of its pixels is marched in each frame, the others
 are found again by their distance. The last step lays it behind the near clouds at full size
@@ -235,6 +265,10 @@ the cockpit itself is nearer than the layer and stays clear. `render clouds off`
 
 The layer, the pace of a ray and the upsample's weights are in headers that C++ can include too (`clouds_ray.h`,
 `clouds_upsample.h`): `test_clouds` runs the shader's own code.
+
+*Towards the edge of a headset's view* (`edge_rate`, `RenderSettings::sharp_to`, `--vr-sharp`, F5; off by default) the GPU can shade blocks of
+2 x 2 pixels at once, in the scene pass, the march of near clouds and their last step (`VK_KHR_fragment_shading_rate`; without it nothing
+changes). Edges of triangles stay as fine as they are. At 0.75 a frame over Red Rock takes a sixth less, at 0.6 a quarter.
 
 Light is in physical units: the sun is 128,000 lux at the top of the
 atmosphere, surfaces are Lambertian (luminance in cd/m2). Every shader that

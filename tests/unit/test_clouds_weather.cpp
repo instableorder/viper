@@ -294,6 +294,82 @@ VIPER_TEST("cloud weather: veils are there if asked for, one above the other") {
     CHECK(all[VIPER_VEIL_CIRROSTRATUS].height > all[VIPER_VEIL_CIRROCUMULUS].height);
 }
 
+VIPER_TEST("cloud weather: a sky that closes does so from one side, and nowhere at once") {
+    CHECK(kScattered.closing < 0.0F && kChanging.closing >= 0.0F);
+    const auto share_closed = [](const std::vector<Place>& all) {
+        return static_cast<double>(std::count_if(all.begin(), all.end(),
+                                                 [](const Place& p) { return p.closed > 0.8F; })) /
+               static_cast<double>(all.size());
+    };
+    Weather w = kChanging;
+    double last = -1.0;
+    for (const float closing : {0.0F, 0.3F, 0.5F, 0.7F, 1.0F}) {
+        w.closing = closing;
+        const std::vector<Place> all = places(w);
+        CHECK(all.size() == static_cast<std::size_t>(kPlaces) * kPlaces);
+        const double closed = share_closed(all);
+        CHECK(closed >= last);
+        last = closed;
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            const Place& p = all[i];
+            CHECK(p.heaps >= 0.0F && p.heaps <= 1.0F && p.closed >= 0.0F && p.closed <= 1.0F);
+            // Under a closed sheet stand no cumulus of their own.
+            CHECK(p.closed < 0.9F || p.heaps < 0.02F);
+            // The next place, also where the square begins again, is much the same.
+            const std::size_t row = i / kPlaces;
+            const Place& next = all[row * kPlaces + (i + 1) % kPlaces];
+            CHECK(std::abs(p.closed - next.closed) < 0.08F && std::abs(p.base - next.base) < 70.0F);
+        }
+    }
+    w.closing = 0.0F;
+    CHECK(share_closed(places(w)) < 0.01);
+    w.closing = 1.0F;
+    CHECK(share_closed(places(w)) > 0.99);
+}
+
+VIPER_TEST("cloud weather: cumulus shade the air by what they cover") {
+    for (const float share : {0.0F, 0.05F, 0.2F, 0.39F}) {
+        CHECK(std::abs(covered_by_heaps(heaps_that_cover(share)) - share) < 1e-4F);
+        CHECK(std::abs(covered_by_sheet(sheet_that_covers(share)) - share) < 1e-4F);
+    }
+    Place field;
+    field.heaps = heaps_that_cover(0.15F);
+    const float left = air_over(kAround, field, 0.8F, 3000.0F).left.under_low;
+    CHECK(left > 0.8F && left < 0.95F);
+}
+
+VIPER_TEST("cloud weather: the light on the air is that of the clouds over a place") {
+    Weather w = kChanging;
+    w.closing = 0.5F;
+    const std::vector<Place> all = places(w);
+    const auto [open, closed] = std::minmax_element(
+        all.begin(), all.end(), [](const Place& a, const Place& b) { return a.closed < b.closed; });
+    constexpr float kLow = 300.0F;
+    const AirOver under_open = air_over(w, *open, 0.7F, kLow);
+    const AirOver under_closed = air_over(w, *closed, 0.7F, kLow);
+    CHECK(under_open.left.under_low > under_closed.left.under_low + 0.15F);
+    // It is hazier there, and all of that is gone for an eye over the deck.
+    CHECK(under_closed.air.mist.x > 2.0F * under_open.air.mist.x);
+    CHECK(under_closed.air.shade.x > 0.5F);
+    const AirOver over_closed = air_over(w, *closed, 0.7F, 9000.0F);
+    CHECK(over_closed.air.mist.x == 0.0F && over_closed.air.shade.x == 0.0F);
+    // On the way from one to the other nothing jumps.
+    const float cell = VIPER_WEATHER_TILE_M / static_cast<float>(kPlaces);
+    float last = -1.0F;
+    for (int i = 0; i <= 4 * kPlaces; ++i) {
+        const float x = 0.25F * cell * static_cast<float>(i) - 7000.0F;
+        const float left = air_over(w, place_at(all, VIPER_WEATHER_TILE_M, x, 12000.0F), 0.7F, kLow)
+                               .left.under_low;
+        CHECK(last < 0.0F || std::abs(left - last) < 0.05F);
+        last = left;
+    }
+    // It repeats with the field.
+    const Place here = place_at(all, VIPER_WEATHER_TILE_M, 1234.0F, 777.0F);
+    const Place there = place_at(all, VIPER_WEATHER_TILE_M, 1234.0F - 2.0F * VIPER_WEATHER_TILE_M,
+                                 777.0F + VIPER_WEATHER_TILE_M);
+    CHECK(std::abs(here.closed - there.closed) < 1e-3F && std::abs(here.base - there.base) < 1.0F);
+}
+
 VIPER_TEST("cloud weather: a deck turns over at the width of its cells, and only there more") {
     Weather cells = kOvercast;
     cells.cells = 0.9F;

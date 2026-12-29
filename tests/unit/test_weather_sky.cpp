@@ -1,0 +1,104 @@
+// What the weather model says, as the renderer's clouds (apps/viper/weather_sky.hpp).
+#include "test_harness.hpp"
+
+#include <viper/render/clouds.hpp>
+#include <viper/sim/sun.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <weather_sky.hpp>
+
+using namespace viper;
+using render::clouds::Place;
+
+namespace {
+
+world::Weather low_cloud(double cover, double heaped, double base, double deep) {
+    world::Weather w;
+    w.low = {cover, base, base + deep, heaped};
+    w.sight = 60.0;
+    return w;
+}
+
+std::filesystem::path climates() {
+    return std::filesystem::path{VIPER_SOURCE_DIR} / "data" / "climate";
+}
+
+}  // namespace
+
+VIPER_TEST("weather sky: more cloud in the weather is more cloud in the sky") {
+    for (const double heaped : {0.0, 0.5, 1.0}) {
+        float last = -1.0F;
+        for (int i = 0; i <= 20; ++i) {
+            const double cover = 0.05 * i;
+            const Place p = app::place_of(low_cloud(cover, heaped, 2000.0, 900.0), 570.0);
+            const float much = p.heaps + 2.0F * p.closed;
+            CHECK(much >= last - 1e-4F);
+            last = much;
+        }
+    }
+    const Place none = app::place_of(low_cloud(0.0, 0.0, 2000.0, 900.0), 570.0);
+    CHECK(none.heaps == 0.0F && none.closed == 0.0F && none.lid == 0.0F && none.veil == 0.0F);
+    const Place closed = app::place_of(low_cloud(1.0, 0.0, 2000.0, 900.0), 570.0);
+    CHECK(closed.closed == 1.0F && closed.heaps == 0.0F);
+    CHECK(std::abs(closed.base - 1430.0F) < 1.0F && std::abs(closed.deep - 900.0F) < 1.0F);
+}
+
+VIPER_TEST("weather sky: a shower is a dark mass, and middle cloud a sheet of its own") {
+    world::Weather w = low_cloud(0.5, 1.0, 2500.0, 5000.0);
+    const Place dry = app::place_of(w, 570.0);
+    CHECK(dry.closed < 0.5F && dry.heaps > 0.0F && dry.deep < 700.0F);
+    w.rain = 5.0;
+    const Place wet = app::place_of(w, 570.0);
+    CHECK(wet.closed == 1.0F && wet.deep > 2500.0F);
+    w.middle = {1.0, 4000.0, 6500.0, 0.0};
+    const Place grey = app::place_of(w, 570.0);
+    CHECK(grey.mid_closed == 1.0F && std::abs(grey.mid_base - 3430.0F) < 1.0F && grey.lid == 0.0F);
+    w.high = {1.0, 8200.0, 9400.0, 0.0};
+    CHECK(app::place_of(w, 570.0).lid > 3.0F);
+    w.middle.cover = 0.0;
+    CHECK(app::place_of(w, 570.0).lid == 0.0F && app::place_of(w, 570.0).mid_closed == 0.0F);
+}
+
+VIPER_TEST("weather sky: a place on the clouds' plane is found again") {
+    for (const double latitude : {34.0, 36.2, 39.0}) {
+        for (const double longitude : {-119.0, -115.0, -112.5}) {
+            const auto at = render::clouds::plane_at(latitude, longitude);
+            const auto again = render::clouds::degrees_at(at[0], at[1]);
+            // Some 10 m.
+            CHECK(std::abs(again[0] - latitude) < 1e-4 && std::abs(again[1] - longitude) < 1e-4);
+        }
+    }
+}
+
+VIPER_TEST("weather sky: the climate closest by, and a map that is the weather of its places") {
+    const world::Climate home = app::climate_near(climates(), 36.24, -115.03);
+    CHECK(std::abs(home.latitude - 36.0) < 1.0);
+    CHECK(app::climate_near(climates(), 65.0, -20.0).latitude > 60.0);
+
+    const world::WeatherModel model{home, 1};
+    const render::clouds::Weather sky = app::sky_of(home);
+    const double days = sim::days_since_j2000(2026, 2, 9, 21.0);
+    const auto here = render::clouds::plane_at(36.24, -115.03);
+    // The wind has carried the clouds a long way: the map says for them what the weather is where
+    // they are now.
+    const std::array<double, 2> drift{41000.0, -83000.0};
+    const auto base = static_cast<double>(sky.base);
+    const std::vector<Place> all =
+        app::places_around(model, here[0] - drift[0], here[1] - drift[1], days, base, drift, {});
+    CHECK(all.size() ==
+          static_cast<std::size_t>(render::clouds::kPlaces) * render::clouds::kPlaces);
+    for (const auto& way : {std::array{0.0, 0.0}, std::array{-120000.0, 40000.0}}) {
+        const double x = here[0] + way[0];
+        const double y = here[1] + way[1];
+        const auto at = render::clouds::degrees_at(x, y);
+        const Place is = app::place_of(model.at(at[0], at[1], days), base);
+        const Place map = render::clouds::place_at(all, render::clouds::places_wide(sky),
+                                                   static_cast<float>(x - drift[0]),
+                                                   static_cast<float>(y - drift[1]));
+        CHECK(std::abs(is.closed - map.closed) < 0.08F);
+        CHECK(std::abs(is.base - map.base) < 150.0F);
+        CHECK(std::abs(is.lid - map.lid) < 1.0F);
+    }
+}

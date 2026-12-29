@@ -7,6 +7,7 @@
 #include "cockpit_pass.hpp"
 #include "context.hpp"
 #include "display_pass.hpp"
+#include "edge_rate.hpp"
 #include "exposure.hpp"
 #include "eye_mask_pass.hpp"
 #include "feature.hpp"
@@ -172,7 +173,8 @@ struct Renderer::Modules {
           resolve(ctx),
           tonemap(ctx),
           screenshot(gpu),
-          view_shot(gpu) {}
+          view_shot(gpu),
+          edge_rate(gpu) {}
 
     RenderContext ctx;
     Atmosphere atmosphere;
@@ -187,6 +189,7 @@ struct Renderer::Modules {
     Screenshot screenshot;
     Screenshot view_shot;  // an extra view's picture
     std::string view_shot_name;
+    EdgeRate edge_rate;                    // of the main view
     std::unique_ptr<TerrainPass> terrain;  // null without a theatre
     std::unique_ptr<StressPass> stress;    // null unless a stress scene was added
     std::unique_ptr<CloudsPass> clouds;    // null until set_sky()
@@ -379,7 +382,7 @@ bool Renderer::add_stress_scene(const stress::StressContent& content, bool verif
     return true;
 }
 
-bool Renderer::set_sky(const clouds::Weather& sky) {
+bool Renderer::set_sky(const clouds::Weather& sky, std::vector<clouds::Place> places) {
     if (!ok_) {
         VIPER_LOG_ERROR("render", "clouds: the renderer is not running");
         return false;
@@ -392,7 +395,7 @@ bool Renderer::set_sky(const clouds::Weather& sky) {
         m_->list_features();
         gpu_->flush_deferred();
     }
-    auto pass = std::make_unique<CloudsPass>(m_->ctx, m_->atmosphere, sky);
+    auto pass = std::make_unique<CloudsPass>(m_->ctx, m_->atmosphere, sky, std::move(places));
     bool built = pass->ok();  // logged
     for (const TargetFormat& f : m_->formats) {
         built = built && pass->create_pipelines(f);
@@ -415,12 +418,18 @@ void Renderer::bind_cloud_shade(std::span<const VkDescriptorSet> sets) const {
             m_->clouds->write_frame_set(set);
             continue;
         }
-        // Any image will do: without clouds cloud_shade() does not read it.
+        // Any volume will do: without clouds cloud_shade() does not read it.
         DescriptorWriter()
             .image(kCloudShade, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                   m_->atmosphere.transmittance().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                   m_->atmosphere.aerial().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                    m_->ctx.linear_clamp())
             .write(dev_.device(), set);
+    }
+}
+
+void Renderer::set_places(std::vector<clouds::Place> places) {
+    if (ok_ && m_->clouds) {
+        m_->clouds->set_places(std::move(places));
     }
 }
 
@@ -586,6 +595,7 @@ bool Renderer::create_view_sets(ViewState& v) {
             .image(kAerialLut, kSampled, a.aerial().view, kRead, s)
             .buffer(kExposureBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_->exposure.buffer())
             .buffer(kSkyIrradianceBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, a.sky_irradiance())
+            .image(kAirPlaces, kSampled, m_->atmosphere.air_places().view, kRead, a.repeating())
             .write(dev_.device(), v.sets[i]);
     }
     bind_cloud_shade(v.sets);
@@ -836,8 +846,10 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
             u.views[i].viewport = {static_cast<float>(ext.width), static_cast<float>(ext.height),
                                    1.0F / static_cast<float>(ext.width),
                                    1.0F / static_cast<float>(ext.height)};
-            const clouds::FieldEye field = clouds::field_eye(c.eye, -ned.down, geo.height.si(),
-                                                             Atmosphere::kBottomRadiusKm * 1e3);
+            const clouds::FieldEye field = clouds::field_eye(
+                c.eye, -ned.down, geo.height.si(), Atmosphere::kBottomRadiusKm * 1e3,
+                static_cast<double>(sky_now.around ? VIPER_AROUND_M : VIPER_CLOUDS_MAP_M),
+                scene.cloud_drift);
             u.views[i].cloud_eye = {field.place[0], field.place[1], field.offset[0],
                                     field.offset[1]};
             cull.push_back({c.eye, c.ecef_to_cam, c.fov,
@@ -855,19 +867,39 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         const Mat3d sky = sky_frame(shared_ref, scene.sun_dir);
         u.sky_frame = to_float4x4(sky);
         const float3 cloud_sun = clouds::field_sun(sim::normalized(scene.sun_dir), sky.r[2]);
-        const clouds::LightLeft left_on_air = cloud_shade ? clouds::light_left(sky_now, cloud_sun.z)
-                                                          : clouds::LightLeft{1.0F, 1.0F, 1.0F};
-        u.cloud_east =
-            to_float4(clouds::field_frame().east, cloud_shade ? left_on_air.under_high : 0.0F);
-        u.cloud_sun = {cloud_sun.x, cloud_sun.y, cloud_sun.z, sky_now.base};
-        u.cloud_north = to_float4(clouds::field_frame().north, 1.0F - left_on_air.under_low);
-        if (cloud_shade) {
-            const clouds::Air air =
-                clouds::air_around(sky_now, left_on_air, static_cast<float>(eye_h));
-            u.mist = air.mist;
-            u.air_shade = air.shade;
+        const std::span<const clouds::Place> places =
+            cloud_shade ? m.clouds->places() : std::span<const clouds::Place>{};
+        // What the clouds leave of the light where the eye is.
+        const auto eye = static_cast<float>(eye_h);
+        clouds::AirOver over{{1.0F, 1.0F, 1.0F}, {}};
+        if (!places.empty()) {
+            const gpu::vec4& at = u.views[0].cloud_eye;
+            over = clouds::air_over(
+                sky_now, clouds::place_at(places, clouds::places_wide(sky_now), at.x, at.y),
+                cloud_sun.z, eye);
+        } else if (cloud_shade) {
+            over.left = clouds::light_left(sky_now, cloud_sun.z);
+            over.air = clouds::air_around(sky_now, over.left, eye);
         }
-        u.cloud_look = {sky_now.heap > 0.0F ? 0.62F : 1.0F, left_on_air.again, 0.0F, 0.0F};
+        u.cloud_east =
+            to_float4(clouds::field_frame().east, cloud_shade ? over.left.under_high : 0.0F);
+        u.cloud_sun = {cloud_sun.x, cloud_sun.y, cloud_sun.z, sky_now.base};
+        u.cloud_north = to_float4(clouds::field_frame().north, 1.0F - over.left.under_low);
+        u.mist = over.air.mist;
+        u.air_shade = over.air.shade;
+        u.cloud_look = {sky_now.heap > 0.0F ? 0.62F : 1.0F, over.left.again,
+                        places.empty() ? 0.0F : 1.0F, sky_now.around ? 1.0F : 0.0F};
+        if (d.spec == nullptr && !places.empty()) {
+            std::vector<gpu::AirPlace> air;
+            air.reserve(places.size());
+            for (const clouds::Place& p : places) {
+                const clouds::AirOver there = clouds::air_over(sky_now, p, cloud_sun.z, eye);
+                air.push_back({there.air.shade,
+                               there.air.mist,
+                               {1.0F - there.left.under_low, p.veil, p.lid, there.mid_takes}});
+            }
+            m.atmosphere.set_air_places(air, frame_index_);
+        }
         if (d.spec == nullptr) {
             m.atmosphere.set_mist(u.mist);
         }
@@ -914,19 +946,35 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         ViewState& v = *d.state;
         const std::string_view view_name =
             d.spec != nullptr ? std::string_view{d.spec->name} : "main";
+        if (d.spec == nullptr) {
+            std::vector<Fov> seen;
+            seen.reserve(d.cameras.size());
+            for (const SceneView& c : d.cameras) {
+                seen.push_back(c.fov);
+            }
+            m.edge_rate.update(v.target.extent, seen, rs.sharp_to, false);
+        }
         add_view_passes(v, d.features, view_name);
         {
-            ResolvedContext rc{*graph_,   view_name, v.sets[frame_index_],
-                               d.cameras, v.target,  frame_index_};
+            OverlayContext rc{*graph_,
+                              view_name,
+                              v.sets[frame_index_],
+                              d.cameras,
+                              v.target,
+                              frame_index_,
+                              d.spec == nullptr ? m.edge_rate.next() : nullptr};
             for (Feature* f : m.features) {
                 if ((d.features & f->bit()) != 0) {
-                    f->add_resolved_passes(rc);
+                    f->add_overlay_passes(rc);
                 }
             }
         }
         v.last_drawn_ns = now_ns;
         v.drawn_once = true;
         const VkDescriptorSet set = v.sets[frame_index_];
+        if (v.target.multisampled()) {
+            m.resolve.add_pass(*graph_, set, v.resolve_source, v.target);
+        }
         if (d.spec != nullptr) {
             const VkExtent2D out{v.output.extent.width, v.output.extent.height};
             m.tonemap.add_pass(*graph_, set, v.tonemap_source, v.target, 0, v.output, out,
@@ -993,8 +1041,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
                         m.atmosphere.sky_irradiance_in_compute(), ec);
 }
 
-// One view's scene pass (its features' draws, in the fixed order) and,
-// with MSAA, its resolve.
+// One view's scene pass: its features' draws, in the fixed order.
 void Renderer::add_view_passes(ViewState& v, FeatureMask mask, std::string_view name) {
     Modules& m = *m_;
     ViewTarget& t = v.target;
@@ -1024,59 +1071,58 @@ void Renderer::add_view_passes(ViewState& v, FeatureMask mask, std::string_view 
     const std::uint32_t slot = frame_index_;
     const bool sun_shadows = name == "main" && m.stress && (mask & m.stress->bit()) != 0 &&
                              m.stress->sun_shadows_active();
-    graph_->add_pass(
-        pass_name, std::move(uses), std::move(buffers),
-        [this, &t, set, msaa, velocity, depth_resolve, active = std::move(active), slot,
-         sun_shadows, ref = v.ref_eye, name = std::string{name}](PassContext& c) {
-            // With MSAA the scene goes into the multisampled images; the
-            // resolve pass averages the colour into the target's after, and
-            // depth is resolved here, at the end of the pass.
-            const VkExtent2D ext = t.extent;
-            std::array<VkRenderingAttachmentInfo, 2> colors{};
-            VkRenderingAttachmentInfo& color = colors[0];
-            color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-            color.imageView = msaa ? t.msaa.view : t.color.view;
-            color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            VkRenderingAttachmentInfo& vel = colors[1];
-            vel = color;
-            vel.imageView = msaa ? t.velocity_msaa.view : t.velocity.view;
-            vel.clearValue.color = {{kVelocityNone, kVelocityNone, 0.0F, 0.0F}};
-            VkRenderingAttachmentInfo depth{};
-            depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-            depth.imageView = t.depth.view;
-            depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-            depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            depth.storeOp = msaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
-            depth.clearValue.depthStencil = {0.0F, 0};  // reverse-Z: 0 is infinitely far
-            if (msaa) {
-                depth.resolveMode = depth_resolve;
-                depth.resolveImageView = t.depth_resolved.view;
-                depth.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-            }
-            VkRenderingInfo ri{};
-            ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-            ri.renderArea = {{0, 0}, ext};
-            ri.layerCount = 1;
-            ri.viewMask = t.format.view_mask();
-            ri.colorAttachmentCount = velocity ? 2 : 1;
-            ri.pColorAttachments = colors.data();
-            ri.pDepthAttachment = &depth;
-            vkCmdBeginRendering(c.cmd, &ri);
-            viewport_scissor(c.cmd, ext);
-            const ViewContext vc{*graph_, name, set, ref, t, slot, sun_shadows};
-            for (const Feature* f : active) {
-                f->draw_scene(c, vc);
-            }
-            for (const Feature* f : active) {
-                f->draw_blended(c, vc);
-            }
-            vkCmdEndRendering(c.cmd);
-        });
-    if (msaa) {
-        m.resolve.add_pass(*graph_, set, v.resolve_source, t);
-    }
+    graph_->add_pass(pass_name, std::move(uses), std::move(buffers),
+                     [this, &t, set, msaa, velocity, depth_resolve, active = std::move(active),
+                      slot, sun_shadows, ref = v.ref_eye, name = std::string{name},
+                      rate = name == "main" ? m.edge_rate.next() : nullptr](PassContext& c) {
+                         // With MSAA the scene goes into the multisampled images; the
+                         // resolve pass averages the colour into the target's once all is
+                         // laid over it, and depth is resolved here, at the end of the pass.
+                         const VkExtent2D ext = t.extent;
+                         std::array<VkRenderingAttachmentInfo, 2> colors{};
+                         VkRenderingAttachmentInfo& color = colors[0];
+                         color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+                         color.imageView = msaa ? t.msaa.view : t.color.view;
+                         color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                         color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                         color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                         VkRenderingAttachmentInfo& vel = colors[1];
+                         vel = color;
+                         vel.imageView = msaa ? t.velocity_msaa.view : t.velocity.view;
+                         vel.clearValue.color = {{kVelocityNone, kVelocityNone, 0.0F, 0.0F}};
+                         VkRenderingAttachmentInfo depth{};
+                         depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+                         depth.imageView = t.depth.view;
+                         depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+                         depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                         depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                         depth.clearValue.depthStencil = {0.0F,
+                                                          0};  // reverse-Z: 0 is infinitely far
+                         if (msaa) {
+                             depth.resolveMode = depth_resolve;
+                             depth.resolveImageView = t.depth_resolved.view;
+                             depth.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+                         }
+                         VkRenderingInfo ri{};
+                         ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+                         ri.pNext = rate;
+                         ri.renderArea = {{0, 0}, ext};
+                         ri.layerCount = 1;
+                         ri.viewMask = t.format.view_mask();
+                         ri.colorAttachmentCount = velocity ? 2 : 1;
+                         ri.pColorAttachments = colors.data();
+                         ri.pDepthAttachment = &depth;
+                         vkCmdBeginRendering(c.cmd, &ri);
+                         viewport_scissor(c.cmd, ext);
+                         const ViewContext vc{*graph_, name, set, ref, t, slot, sun_shadows};
+                         for (const Feature* f : active) {
+                             f->draw_scene(c, vc);
+                         }
+                         for (const Feature* f : active) {
+                             f->draw_blended(c, vc);
+                         }
+                         vkCmdEndRendering(c.cmd);
+                     });
 }
 
 void Renderer::end_frame(const Scene* scene, const std::array<float, 4>& clear_rgba,

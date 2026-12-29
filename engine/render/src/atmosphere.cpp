@@ -1,5 +1,7 @@
 #include "atmosphere.hpp"
 
+#include "shader_types.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -11,10 +13,10 @@ constexpr VkExtent3D kTransmittanceSize{256, 64, 1};
 constexpr VkExtent3D kMultiscatterSize{32, 32, 1};
 // More rows than Hillaire's 192 x 108: the rows near the horizon carry the
 // distant ground and haze at altitude, where too few showed as stripes.
-constexpr VkExtent3D kSkyviewSize{256, 192, 1};
+constexpr VkExtent3D kSkyviewSize{512, 192, 1};
 // Haze volume: azimuth from the sun, elevation, distance (AP_SLICES in
 // common.glsl). One for all views: it is aligned with the sky, not a screen.
-constexpr VkExtent3D kAerialSize{64, 64, 32};
+constexpr VkExtent3D kAerialSize{128, 64, 32};
 
 // Set 1 bindings: storage views of the tables, for the compute passes.
 constexpr std::uint32_t kTransmittance = 0;
@@ -22,6 +24,10 @@ constexpr std::uint32_t kMultiscatter = 1;
 constexpr std::uint32_t kSkyview = 2;
 constexpr std::uint32_t kAerial = 3;
 constexpr std::uint32_t kIrradiance = 4;
+
+// The vectors of a gpu::AirPlace.
+constexpr std::uint32_t kAirLayers = 3;
+static_assert(sizeof(gpu::AirPlace) == kAirLayers * sizeof(gpu::vec4));
 
 std::uint32_t groups(std::uint32_t n, std::uint32_t size) {
     return (n + size - 1) / size;
@@ -46,6 +52,32 @@ Atmosphere::Atmosphere(RenderContext& ctx) : ctx_(ctx) {
     aerial_ = g.create_image(lut, "aerial perspective");
     irradiance_ = g.create_buffer(VkDeviceSize{9} * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false,
                                   "sky irradiance");
+    ImageDesc air;
+    air.format = VK_FORMAT_R32G32B32A32_SFLOAT;
+    air.extent = {VIPER_PLACES, VIPER_PLACES, 1};
+    air.layers = kAirLayers;
+    air.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    air.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    air_places_ = g.create_image(air, "air by place");
+    for (Buffer& b : air_staging_) {
+        b = g.create_buffer(VkDeviceSize{VIPER_PLACES} * VIPER_PLACES * sizeof(gpu::AirPlace),
+                            VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, "air by place");
+        if (b.mapped == nullptr || air_places_.image == VK_NULL_HANDLE) {
+            return;
+        }
+    }
+    VkSamplerCreateInfo repeats{};
+    repeats.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    repeats.magFilter = VK_FILTER_LINEAR;
+    repeats.minFilter = VK_FILTER_LINEAR;
+    if (!vk_ok(vkCreateSampler(ctx_.device(), &repeats, nullptr, &repeating_), "vkCreateSampler")) {
+        return;
+    }
+    // Bound from the first frame on, whether there is anything in it or not.
+    g.submit_now([&](VkCommandBuffer cmd) {
+        transition(cmd, air_places_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    });
 
     const BindingDesc bindings[] = {
         {kTransmittance, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_SHADER_STAGE_COMPUTE_BIT},
@@ -95,6 +127,24 @@ Atmosphere::~Atmosphere() {
         ctx_.gpu().destroy(*i);
     }
     ctx_.gpu().destroy(irradiance_);
+    ctx_.gpu().destroy(air_places_);
+    for (Buffer& b : air_staging_) {
+        ctx_.gpu().destroy(b);
+    }
+    if (repeating_ != VK_NULL_HANDLE) {
+        vkDestroySampler(d, repeating_, nullptr);
+    }
+}
+
+void Atmosphere::set_air_places(std::span<const gpu::AirPlace> places, std::uint32_t slot) {
+    // Layer by layer, as the image takes them.
+    auto* const to = static_cast<gpu::vec4*>(air_staging_[slot].mapped);
+    for (std::size_t i = 0; i < places.size(); ++i) {
+        to[i] = places[i].shade;
+        to[places.size() + i] = places[i].mist;
+        to[2 * places.size() + i] = places[i].taken;
+    }
+    new_air_ = slot;
 }
 
 void Atmosphere::extract(const Scene& scene, std::span<const CullView> /*cull*/,
@@ -116,6 +166,18 @@ void Atmosphere::prepare(PrepareContext& ctx) {
         vkCmdDispatch(c.cmd, gx, gy, 1);
         c.dispatch_groups += std::uint64_t{gx} * gy;
     };
+    if (new_air_) {
+        graph.add_pass("air by place", {{&air_places_, Use::TransferDst}},
+                       [this, slot = *new_air_](PassContext& c) {
+                           VkBufferImageCopy copy{};
+                           copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, kAirLayers};
+                           copy.imageExtent = {VIPER_PLACES, VIPER_PLACES, 1};
+                           vkCmdCopyBufferToImage(c.cmd, air_staging_[slot].buffer,
+                                                  air_places_.image,
+                                                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+                       });
+        new_air_.reset();
+    }
     if (tables_mie_ != mie || tables_mist_ != mist_) {
         tables_mie_ = mie;
         tables_mist_ = mist_;
@@ -135,6 +197,7 @@ void Atmosphere::prepare(PrepareContext& ctx) {
     graph.add_pass("sky view",
                    {{&transmittance_, Use::SampledCompute},
                     {&multiscatter_, Use::SampledCompute},
+                    {&air_places_, Use::SampledCompute},
                     {&skyview_, Use::StorageWrite}},
                    [this, dispatch](PassContext& c) {
                        dispatch(c, skyview_pipe_, groups(kSkyviewSize.width, 8),
@@ -147,6 +210,7 @@ void Atmosphere::prepare(PrepareContext& ctx) {
     graph.add_pass("aerial perspective",
                    {{&transmittance_, Use::SampledCompute},
                     {&multiscatter_, Use::SampledCompute},
+                    {&air_places_, Use::SampledCompute},
                     {&aerial_, Use::StorageWrite}},
                    [this, dispatch](PassContext& c) {
                        dispatch(c, aerial_pipe_, groups(kAerialSize.width, 8),

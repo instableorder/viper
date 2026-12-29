@@ -115,7 +115,10 @@ struct RenderSettings {
     double display_brightness = 1.0;  // scales every DisplayPicture::luminance
     double near_plane = 0.05;         // m
     double render_scale = 1.0;        // scene target size / window size (0.25..2)
-    std::uint32_t msaa = 4;           // samples per pixel in the scene pass (1 = off; 2, 4, 8)
+    // Both eyes only: how far from the middle of the view to its edge, by angle, all is as fine as
+    // it can be; beyond that blocks of pixels are shaded at once (EdgeRate). 1: nowhere.
+    double sharp_to = 1.0;
+    std::uint32_t msaa = 4;  // samples per pixel in the scene pass (1 = off; 2, 4, 8)
     DebugView debug_view = DebugView::Final;
     bool velocity = false;            // keep a velocity target (on by itself for the velocity view)
     bool exposure_at_once = false;    // the automatic exposure does not take its time: for pictures
@@ -238,6 +241,9 @@ struct DisplayPicture {
 struct Scene {
     std::vector<SceneView> views;      // one for the flat screen
     sim::Vec3 sun_dir{0.0, 0.0, 1.0};  // ECEF unit vector
+    // How far the wind has carried the clouds over the ground, east and north (m;
+    // clouds::field_eye).
+    std::array<double, 2> cloud_drift{};
     // Of the middle of the main view's eyes above the ground, m, for the stress
     // scene's sun maps; unknown: its height above the scene's anchor plane.
     std::optional<double> height_agl_m;
@@ -334,7 +340,12 @@ public:
     // and drops that of the last one. Takes up to a second and waits for the GPU: a hitch in
     // flight. False (logged) if the GPU cannot take it. Between frames only. Settings:
     // RenderSettings::clouds_*.
-    [[nodiscard]] bool set_sky(const clouds::Weather& sky);
+    [[nodiscard]] bool set_sky(const clouds::Weather& sky,
+                               std::vector<clouds::Place> places =
+                                   {});  // The weather has gone on: other numbers for the same
+                                         // places of a sky that lies around the aircraft
+    // (clouds::Weather::around). Clouds and air follow within a minute or two, without a hitch.
+    void set_places(std::vector<clouds::Place> places);
     // Null before the first.
     [[nodiscard]] const clouds::Weather* sky() const noexcept;
     // Its light and the far view are made: it stays as it is while nothing moves.

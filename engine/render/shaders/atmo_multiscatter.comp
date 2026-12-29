@@ -47,7 +47,7 @@ void main() {
             vec3 x = o + d * ((float(k) + 0.5) * dt);
             float rx = length(x);
             float next = length(o + d * (float(k + 1) * dt));
-            Medium m = medium_on_step(rx, before, next);
+            Medium m = medium_on_step(rx, before, next, air_at_eye());
             before = next;
             vec3 step_t = exp(-m.extinction * dt);
             vec3 ext = max(m.extinction, vec3(1e-7));

@@ -13,9 +13,14 @@
 
 #include "context.hpp"
 #include "feature.hpp"
+#include "shader_types.hpp"
 
 #include <viper/render/graph.hpp>
 
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <span>
 #include <vector>
 
 namespace viper::render {
@@ -39,6 +44,11 @@ public:
     [[nodiscard]] const Image& skyview() const noexcept { return skyview_; }
     [[nodiscard]] const Image& aerial() const noexcept { return aerial_; }
     // Sky irradiance at the eye, second-order spherical harmonics (9 x vec4).
+    // What clouds leave the air from place to place (shaders/air_places.glsl), read if
+    // FrameUniforms::cloud_look says so. For the frame of a slot: VIPER_PLACES squared of them.
+    void set_air_places(std::span<const gpu::AirPlace> places, std::uint32_t slot);
+    [[nodiscard]] Image& air_places() noexcept { return air_places_; }
+    [[nodiscard]] VkSampler repeating() const noexcept { return repeating_; }
     [[nodiscard]] const Buffer& sky_irradiance() const noexcept { return irradiance_; }
     // For a compute pass that reads it.
     [[nodiscard]] BufferAccess sky_irradiance_in_compute() noexcept {
@@ -77,6 +87,10 @@ private:
     VkPipeline skyview_pipe_ = VK_NULL_HANDLE;
     VkPipeline aerial_pipe_ = VK_NULL_HANDLE;
     VkPipeline irradiance_pipe_ = VK_NULL_HANDLE;
+    Image air_places_;
+    std::array<Buffer, kFramesInFlight> air_staging_{};
+    std::optional<std::uint32_t> new_air_;  // the slot whose places are to be taken over
+    VkSampler repeating_ = VK_NULL_HANDLE;
     Buffer irradiance_;
     struct Pipes {
         VkPipeline sky = VK_NULL_HANDLE;

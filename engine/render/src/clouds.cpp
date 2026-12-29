@@ -15,6 +15,7 @@ constexpr double kAnchorLon = -115.18;
 constexpr std::array<double, 2> kAnchorPlace{9169.0, 2641.0};
 
 constexpr double kLowestSun = 0.035;  // sine of the height
+constexpr double kDegrees = 57.29577951308232;
 
 }  // namespace
 
@@ -28,18 +29,40 @@ const FieldFrame& field_frame() noexcept {
     return frame;
 }
 
-FieldEye field_eye(const sim::Vec3& eye_ecef, const sim::Vec3& up, double height_m,
-                   double planet_m) noexcept {
-    constexpr auto kRepeat = static_cast<double>(VIPER_CLOUDS_MAP_M);
+FieldEye field_eye(const sim::Vec3& eye_ecef, const sim::Vec3& up, double height_m, double planet_m,
+                   double repeat, const std::array<double, 2>& drift) noexcept {
     const FieldFrame& f = field_frame();
     const std::array<const sim::Vec3*, 2> axes{&f.east, &f.north};
     FieldEye e;
     for (std::size_t i = 0; i < 2; ++i) {
-        const double at = sim::dot(eye_ecef - f.anchor, *axes[i]) + kAnchorPlace[i];
-        e.place[i] = static_cast<float>(at - kRepeat * std::round(at / kRepeat));
+        const double at = sim::dot(eye_ecef - f.anchor, *axes[i]) + kAnchorPlace[i] - drift[i];
+        e.place[i] = static_cast<float>(at - repeat * std::round(at / repeat));
         e.offset[i] = static_cast<float>(sim::dot(up, *axes[i]) * (planet_m + height_m));
     }
     return e;
+}
+
+std::array<double, 2> degrees_at(double x, double y) noexcept {
+    // Down from the plane onto the ellipsoid, which is a sphere so near by. Twice, as "down" is not
+    // the same there.
+    constexpr double kRadius = 6.371e6;
+    const FieldFrame& f = field_frame();
+    const sim::Vec3 up = sim::cross(f.east, f.north);
+    const double east = x - kAnchorPlace[0];
+    const double north = y - kAnchorPlace[1];
+    const double down =
+        kRadius - std::sqrt(std::max(kRadius * kRadius - east * east - north * north, 0.0));
+    const sim::geo::Geodetic at =
+        sim::geo::to_geodetic(f.anchor + f.east * east + f.north * north - up * down);
+    return {at.latitude.si() * kDegrees, at.longitude.si() * kDegrees};
+}
+
+std::array<double, 2> plane_at(double latitude, double longitude) noexcept {
+    const FieldFrame& f = field_frame();
+    const sim::Vec3 at =
+        sim::geo::to_ecef({sim::degrees(latitude), sim::degrees(longitude), sim::metres(0.0)});
+    return {sim::dot(at - f.anchor, f.east) + kAnchorPlace[0],
+            sim::dot(at - f.anchor, f.north) + kAnchorPlace[1]};
 }
 
 float3 field_sun(const sim::Vec3& to_sun, const sim::Vec3& up) noexcept {

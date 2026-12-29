@@ -12,6 +12,9 @@
 // With FAR the far view (clouds_far.glsl) comes behind that here, not in the march image: it is as
 // fine as the eye's own pixels, and stays so. And the veils of ice high over all other clouds, each
 // one look at a map.
+//
+// With MSAA it is drawn twice, before the samples are averaged: for those that show something, at
+// the nearest one's distance, and with SKY for those that show the sky.
 #include "clouds.glsl"
 #include "clouds_upsample.h"
 #ifdef FAR
@@ -24,9 +27,10 @@ layout(set = 1, binding = 12) uniform sampler2DArray veil_map;
 #include "clouds_veils.glsl"
 #endif
 
-layout(set = 1, binding = 6) uniform sampler2DArray scene_depth;     // resolved, full size
-layout(set = 1, binding = 8) uniform sampler2DArray march_distance;  // distance the march stopped at
-layout(set = 1, binding = 9) uniform sampler2DArray march_image;     // radiance rgb, transmittance
+layout(set = 1, binding = 6) uniform sampler2DArray scene_depth;  // resolved, full size
+layout(set = 1,
+       binding = 8) uniform sampler2DArray march_distance;        // distance the march stopped at
+layout(set = 1, binding = 9) uniform sampler2DArray march_image;  // radiance rgb, transmittance
 
 layout(location = 0) in vec2 in_ndc;
 layout(location = 0) out vec4 out_color;
@@ -59,7 +63,8 @@ vec4 far_here(vec3 dir, float surface) {
             all_fit = false;  // nothing is known there, or it lies behind this pixel's surface
             continue;
         }
-        vec4 c = texelFetch(far_image, ivec3(clamp(ivec2(corner) + o, ivec2(0), ivec2(size) - 1), 0), 0);
+        vec4 c =
+            texelFetch(far_image, ivec3(clamp(ivec2(corner) + o, ivec2(0), ivec2(size) - 1), 0), 0);
         vec2 b = mix(1.0 - part, part, vec2(o));
         float w = b.x * b.y + 1.0e-4;
         if (seen[k] < FAR_ENOUGH * surface) {
@@ -72,7 +77,8 @@ vec4 far_here(vec3 dir, float surface) {
         most = max(most, c);
     }
     if (weights < 1.0e-4) {
-        // None fits: beside a ridge that has moved since they were marched. A little farther away some do.
+        // None fits: beside a ridge that has moved since they were marched. A little farther away
+        // some do.
         for (int y = -2; y <= 3; ++y) {
             for (int x = -2; x <= 3; ++x) {
                 ivec3 p = ivec3(clamp(ivec2(corner) + ivec2(x, y), ivec2(0), ivec2(size) - 1), 0);
@@ -127,7 +133,8 @@ vec4 near_here(ivec2 pixel, ViewData v, out float distance_here) {
     bool empty = true;
     for (int k = 0; k < 4; ++k) {
         ivec2 d = ivec2(k & 1, k >> 1);
-        march[k] = texelFetch(march_image, ivec3(clamp(i0 + d, ivec2(0), low - 1), gl_ViewIndex), 0);
+        march[k] =
+            texelFetch(march_image, ivec3(clamp(i0 + d, ivec2(0), low - 1), gl_ViewIndex), 0);
         empty = empty && march[k] == vec4(0.0, 0.0, 0.0, 1.0);
     }
     // Gathered at the corner the four share (the sampler clamps at the edges,
@@ -138,8 +145,12 @@ vec4 near_here(ivec2 pixel, ViewData v, out float distance_here) {
     // that may still have some, behind the edge that stopped them.
     const vec4 none = vec4(0.0, 0.0, 0.0, 1.0);
     float farthest = max(max(distances.x, distances.y), max(distances.z, distances.w));
+#ifdef SKY
+    distance_here = NO_SURFACE;
+#else
     float depth = texelFetch(scene_depth, ivec3(pixel, gl_ViewIndex), 0).r;
     distance_here = surface_distance(depth, ray_scale(v, in_ndc));
+#endif
     if (empty && (farthest >= NO_SURFACE || distance_here <= farthest ||
                   distance_fit(farthest, distance_here) > 0.5)) {
         return none;
@@ -164,8 +175,9 @@ vec4 near_here(ivec2 pixel, ViewData v, out float distance_here) {
         for (int y = -1; y <= 2; ++y) {
             for (int x = -1; x <= 2; ++x) {
                 ivec3 at_march = ivec3(clamp(i0 + ivec2(x, y), ivec2(0), low - 1), gl_ViewIndex);
-                float w = wide_march_weight(float(x) - f.x, float(y) - f.y,
-                                            texelFetch(march_distance, at_march, 0).r, distance_here);
+                float w =
+                    wide_march_weight(float(x) - f.x, float(y) - f.y,
+                                      texelFetch(march_distance, at_march, 0).r, distance_here);
                 sum += w * texelFetch(march_image, at_march, 0);
                 weights += w;
             }
@@ -191,7 +203,9 @@ vec4 near_here(ivec2 pixel, ViewData v, out float distance_here) {
         }
         cubic = clamp(cubic, least, most);
         // Only where all four fit: at an edge of the scene the blend above knows better.
-        vec4 fits = vec4(distance_fit(distances.x, distance_here), distance_fit(distances.y, distance_here), distance_fit(distances.z, distance_here), distance_fit(distances.w, distance_here));
+        vec4 fits = vec4(
+            distance_fit(distances.x, distance_here), distance_fit(distances.y, distance_here),
+            distance_fit(distances.z, distance_here), distance_fit(distances.w, distance_here));
         m = mix(m, cubic, smoothstep(0.3, 0.9, min(min(fits.x, fits.y), min(fits.z, fits.w))));
     }
     return m;
@@ -213,12 +227,15 @@ vec4 lay_veils(vec4 m, ViewData v, vec3 dir, float surface) {
         if (veil.z <= 0.0) {
             continue;
         }
-        // The part of it that lies ahead, and the height of that part's middle: from inside a veil it
-        // is what is left of it on the way out.
+        // The part of it that lies ahead, and the height of that part's middle: from inside a veil
+        // it is what is left of it on the way out.
         float low = veil.x - 0.5 * veil.y;
         float high = veil.x + 0.5 * veil.y;
+        // Seen from below there is all of it, also for a ray that goes down at first: that gets
+        // there beyond the horizon.
+        bool from_below = ray.eye.z < low;
         float from_low = ray.climb > 0.0 ? max(low, ray.eye.z) : low;
-        float to_high = ray.climb > 0.0 ? high : min(high, ray.eye.z);
+        float to_high = ray.climb > 0.0 || from_below ? high : min(high, ray.eye.z);
         float part = (to_high - from_low) / veil.y;
         float up = 0.5 * (from_low + to_high) - ray.eye.z;
         // Where the ray gets there, without small differences of large numbers.
@@ -233,26 +250,35 @@ vec4 lay_veils(vec4 m, ViewData v, vec3 dir, float surface) {
             continue;
         }
         float t = over ? (a > 0.0 ? b / (a + sqrt(root)) : sqrt(root) - a) : -b / (sqrt(root) - a);
-        const float range = 420000.0;
+        const float range = 700000.0;  // as far as it can be from under it
         if (t >= min(surface, range)) {
             continue;
         }
         vec3 at = cloud_ray_at(ray, t);
+        vec2 here = veil_here(i, at.xy);
+        if (here.x + here.y <= 0.002) {
+            continue;
+        }
         vec2 place = at.xy / VIPER_CLOUDS_MAP_M;
         float level = abs(ray.climb * ray.centre + t) / (ray.centre + up);
         // A pixel on the veil: as wide as it is there, and longer the flatter one looks along it.
         float wide = t * pixel / VIPER_CLOUDS_MAP_M;
         vec2 ahead = ray.along / max(length(ray.along), 1.0e-4);
-        float deep = veil.z * textureGrad(veil_map, vec3(place, float(i)), wide * vec2(-ahead.y, ahead.x),
-                                          wide / max(level, 0.05) * ahead).r;
+        float deep =
+            veil_deep(i, here,
+                      textureGrad(veil_map, vec3(place, float(i)), wide * vec2(-ahead.y, ahead.x),
+                                  wide / max(level, 0.05) * ahead)
+                          .r);
         if (deep <= 0.0) {
             continue;
         }
-        float hidden = (1.0 - exp(-deep * part / max(level, 0.03))) * (1.0 - smoothstep(0.75, 1.0, t / range));
+        float hidden =
+            (1.0 - exp(-deep * part / max(level, 0.03))) * (1.0 - smoothstep(0.75, 1.0, t / range));
         VeilLight light;
         vec3 p = v.eye_up.xyz * ray.centre + dir * t;
         float r = length(p);
-        light.sun = frame.sun_illum.rgb * sun_transmittance(r * 1e-3, dot(p, frame.sun_dir.xyz) / r);
+        light.sun =
+            frame.sun_illum.rgb * sun_transmittance(r * 1e-3, dot(p, frame.sun_dir.xyz) / r);
         light.from_sky = 2.0 * sky_irradiance_at(v.eye_up.xyz);
         light.from_ground = 1.5 * sky_irradiance_at(-v.eye_up.xyz);
         light.sun_height = frame.cloud_sun.z;
@@ -276,7 +302,8 @@ void main() {
         vec4 behind = far_here(view_ray(v, in_ndc), surface);
         m = vec4(m.rgb + m.a * behind.rgb, m.a * behind.a);
     } else {
-        m.a = 0.0;  // to the veils as well: near the sun they are so bright that a hundredth of them is white
+        m.a = 0.0;  // to the veils as well: near the sun they are so bright that a hundredth of
+                    // them is white
     }
     m = lay_veils(m, v, view_ray(v, in_ndc), surface);
 #endif

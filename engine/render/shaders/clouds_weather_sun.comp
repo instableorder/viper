@@ -4,12 +4,16 @@
 // of the ground below is in the sun (y): the shade of a wide cloud makes its own base dark. With
 // GROUND, before that, the depth over the ground, for the wider square of the map of shade
 // (clouds_shade.comp reads its lowest layer).
-#include "clouds_weather.glsl"
+// CLOUD_BOXES: of one of the boxes around the aircraft (clouds_boxes.h), pc.box.
+#define BOXES_MIDDLE pc.middle
+#define BOXES_WHOLE 1
+#include "shared.h"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(push_constant) uniform PushBlock {
     WeatherPush pc;
 };
+#include "clouds_weather.glsl"
 layout(set = 0, binding = 0) uniform sampler3D field;
 #ifdef GROUND
 layout(set = 0, binding = 6, r16f) uniform writeonly image3D sun_depth;
@@ -18,13 +22,40 @@ layout(set = 0, binding = 1) uniform sampler3D over_ground;
 layout(set = 0, binding = 6, rg16f) uniform writeonly image3D sun_depth;
 #endif
 
+// Where a place is on the maps over the ground, those of the same box or a coarser one.
+vec3 ground_place(vec2 at) {
+#ifdef CLOUD_BOXES
+    int box = max(box_of(weather_far(vec3(at, 0.0))), pc.box);
+    return vec3(at / box_wide(box), (float(box) + 0.5) / float(VIPER_BOXES));
+#else
+    return vec3(at / VIPER_CLOUDS_MAP_M, 0.5);
+#endif
+}
+
 void main() {
+    ivec3 c = ivec3(gl_GlobalInvocationID);
+#ifdef CLOUD_BOXES
+    float coarse = float(1 << pc.box);
+    c.xy += ivec2(pc.from_x, pc.from_y);
 #ifdef GROUND
-    ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(0, pc.first, 0);
+    c.xy &= VIPER_BOX_GROUND_SIZE - 1;
+    vec3 at = vec3(box_at(pc.box, c.xy, VIPER_BOX_GROUND_SIZE), -100.0);
+    c.z = pc.box;
+#else
+    c.xy &= VIPER_BOX_LIGHT_SIZE - 1;
+    c.z += pc.first;
+    vec3 at = vec3(box_at(pc.box, c.xy, VIPER_BOX_LIGHT_SIZE), box_light_up(pc.box, c.z));
+    c.z += box_light_first(pc.box);
+#endif
+#else
+    const float coarse = 1.0;
+#ifdef GROUND
+    c.y += pc.first;
     vec3 at = vec3((vec2(c.xy) + 0.5) * (VIPER_CLOUDS_MAP_M / float(imageSize(sun_depth).x)), -100.0);
 #else
-    ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(0, 0, pc.first);
+    c.z += pc.first;
     vec3 at = weather_light_at(pc.air, (vec3(c) + 0.5) / vec3(imageSize(sun_depth)));
+#endif
 #endif
     vec3 to_sun = pc.to_sun.xyz;
     float tau = 0.0;
@@ -42,13 +73,16 @@ void main() {
             part = min(part, 120.0 / max(steep, 0.05));
         }
         vec3 there = at + to_sun * (gone + 0.5 * part);
-        vec3 place = weather_place(pc.air, there);
-        if (place.z >= 1.0) {
+        if (there.z >= pc.air.x - VIPER_WEATHER_FIELD_FLOOR_M + (there.z > pc.air.z ? pc.air.w : 0.0)) {
             break;
         }
         float foot = 0.5 * part * steep;
+#ifdef CLOUD_BOXES
+        vec2 f = weather_field(field, pc.air, there, max(foot, pc.air.y));
+#else
         float lod = log2(max(foot / pc.air.y, 1.0));
-        vec2 f = textureLod(field, place, lod).xy;
+        vec2 f = textureLod(field, weather_place(pc.air, there), lod).xy;
+#endif
         float water = weather_stored_water(pc.air, pc.crowded, there, f, foot);
         float through = part * WEATHER_LIGHT_EXTINCTION * water;
         if (pc.crowded > 0.0 && there.z <= pc.air.z) {
@@ -68,11 +102,11 @@ void main() {
     float lit = 0.0;
     for (int i = 0; i < 8; ++i) {
         float turn = float(i) * 2.3999632;
-        float away = 350.0 + 260.0 * float(i);
+        float away = (350.0 + 260.0 * float(i)) * min(coarse, 4.0);
         vec2 there = at.xy + away * vec2(cos(turn), sin(turn));
         // Where the sun that reaches the ground there came past the clouds' base.
         there += to_sun.xy / to_sun.z * pc.before.z;
-        lit += 1.0 / (1.0 + 0.5 * textureLod(over_ground, vec3(there / VIPER_CLOUDS_MAP_M, 0.5), 0.0).r);
+        lit += 1.0 / (1.0 + 0.5 * textureLod(over_ground, ground_place(there), 0.0).r);
     }
     imageStore(sun_depth, c, vec4(tau, lit / 8.0, 0.0, 0.0));
 #endif

@@ -31,6 +31,7 @@ private:
     bool open_ = false;
     // Dragged values that take effect on release: each new one remakes images.
     double render_scale_;
+    double sharp_to_;
     double clouds_march_scale_;
 };
 

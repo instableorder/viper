@@ -63,7 +63,7 @@ gpu::CloudRay ray_from(const sim::Vec3& eye, const sim::Vec3& dir) {
     const sim::geo::Geodetic geo = sim::geo::to_geodetic(eye);
     const sim::Vec3 up = -sim::geo::ned_frame(geo.latitude, geo.longitude).down;
     const double height = geo.height.si();
-    const FieldEye e = field_eye(eye, up, height, kPlanet);
+    const FieldEye e = field_eye(eye, up, height, kPlanet, static_cast<double>(VIPER_CLOUDS_MAP_M));
     gpu::CloudRay ray{};
     ray.eye = {e.place[0], e.place[1], static_cast<float>(height)};
     ray.offset = {e.offset[0], e.offset[1]};

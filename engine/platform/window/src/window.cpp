@@ -384,9 +384,28 @@ bool VulkanDevice::create_device() {
     f11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
     f11.pNext = bindless_ ? static_cast<void*>(&fdi) : static_cast<void*>(&f13);
     f11.multiview = VK_TRUE;
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR rate{};
+    rate.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR;
+    if (has_device_extension(physical_, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME)) {
+        have2.pNext = &rate;
+        vkGetPhysicalDeviceFeatures2(physical_, &have2);
+        VkPhysicalDeviceFragmentShadingRatePropertiesKHR limits{};
+        limits.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_PROPERTIES_KHR;
+        VkPhysicalDeviceProperties2 all{};
+        all.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        all.pNext = &limits;
+        vkGetPhysicalDeviceProperties2(physical_, &all);
+        const VkExtent2D least = limits.minFragmentShadingRateAttachmentTexelSize;
+        if (rate.attachmentFragmentShadingRate == VK_TRUE &&
+            limits.layeredShadingRateAttachments == VK_TRUE && least.width == least.height) {
+            shading_rate_texel_ = least.width;
+        }
+        rate.primitiveFragmentShadingRate = VK_FALSE;
+        rate.pNext = &f11;
+    }
     VkPhysicalDeviceFeatures2 f2{};
     f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    f2.pNext = &f11;
+    f2.pNext = shading_rate_texel_ > 0 ? static_cast<void*>(&rate) : static_cast<void*>(&f11);
     f2.features.samplerAnisotropy = anisotropy_ ? VK_TRUE : VK_FALSE;
     f2.features.independentBlend = independent_blend_ ? VK_TRUE : VK_FALSE;
     // Terrain shadow cache (r8 storage image), when the GPU has it.
@@ -398,6 +417,9 @@ bool VulkanDevice::create_device() {
     std::vector<const char*> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     if (draw_indirect_count_) {
         extensions.push_back(VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME);
+    }
+    if (shading_rate_texel_ > 0) {
+        extensions.push_back(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
     }
     memory_budget_ = has_device_extension(physical_, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     if (memory_budget_) {

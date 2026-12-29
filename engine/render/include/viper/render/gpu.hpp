@@ -133,6 +133,9 @@ public:
         return dev_.draw_indirect_first_instance();
     }
     [[nodiscard]] bool draw_indirect_count() const noexcept { return dev_.draw_indirect_count(); }
+    [[nodiscard]] std::uint32_t shading_rate_texel() const noexcept {
+        return dev_.shading_rate_texel();
+    }
     // Device-local bytes allocated through this object.
     [[nodiscard]] std::uint64_t allocated_bytes() const noexcept;
     // As of a second or so ago: begin_frame() asks the driver now and then.

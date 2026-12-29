@@ -154,7 +154,7 @@ void main() {
     float base = pc.layer.x;
     float climb = dot(dir, v.eye_up.xyz);
     float planet = bottom_radius() * 1000.0;
-    vec2 piece = shell_first_piece(planet, v.eye_up.w, climb, base - CLOUD_BELOW_M,
+    vec2 piece = shell_first_piece(planet, v.eye_up.w, climb, base + pc.layer.z - CLOUD_BELOW_M,
                                    base + pc.layer.y + CLOUD_ABOVE_M);
     float range = veiled.reach.x;
     float end = min(min(piece.y, surface), range);

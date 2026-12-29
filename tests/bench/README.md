@@ -157,10 +157,11 @@ The clouds (`viper --clouds-weather NAME`) have their own cameras, `clouds.camer
 tools/local/check.sh bench-clouds-vr    # nevada theatre; headset awake, on the desk
 ```
 
-Its 12 runs of 900 frames are: four skies (`congestus`, `decks`, `layers`, `storm-line`) from below and at the
+Its 13 runs of 900 frames are: four skies (`congestus`, `decks`, `layers`, `storm-line`) from below and at the
 mountains; there also `congestus` in the qualities `high` and `low`, and no clouds at all, the baseline for the totals;
-and `congestus` over the stress scene with live shadows, which is left out if the scene file is missing. What the
-clouds cost is the sum of the passes whose names begin with `clouds`. A bench run has the sim paused, so the sun stands
+and two from outside of Las Vegas into its centre over the stress scene, below broken cloud and between two storeys of it (`--weather 1`, 9 February
+2026, 16:30 UTC), which are left out if the scene file is missing. That is the view that counts for the whole frame: most houses, clouds
+and far ground at once. What the clouds cost is the sum of the passes whose names begin with `clouds`. A bench run has the sim paused, so the sun stands
 still and `clouds light`, which renews a part of their light in each frame, does not run; in flight it adds its time.
 
 Single settings can be run by hand, for example:

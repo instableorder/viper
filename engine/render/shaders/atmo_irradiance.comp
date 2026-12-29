@@ -39,7 +39,7 @@ void main() {
         float phi = golden * float(i);
         vec3 ld = vec3(s * cos(phi), s * sin(phi), z);  // local: z up
         vec3 d = transpose(to_local) * ld;              // ECEF
-        vec3 L = texture(skyview_lut, skyview_uv(ld, r)).rgb * frame.sun_illum.rgb;
+        vec3 L = texture(skyview_lut, skyview_uv(ld, r, float(textureSize(skyview_lut, 0).x))).rgb * frame.sun_illum.rgb;
         acc[0] += L * 0.282095;
         acc[1] += L * 0.488603 * d.y;
         acc[2] += L * 0.488603 * d.z;
