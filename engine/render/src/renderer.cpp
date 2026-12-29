@@ -956,22 +956,25 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         }
         add_view_passes(v, d.features, view_name);
         {
-            ResolvedContext rc{*graph_,
-                               view_name,
-                               v.sets[frame_index_],
-                               d.cameras,
-                               v.target,
-                               frame_index_,
-                               d.spec == nullptr ? m.edge_rate.next() : nullptr};
+            OverlayContext rc{*graph_,
+                              view_name,
+                              v.sets[frame_index_],
+                              d.cameras,
+                              v.target,
+                              frame_index_,
+                              d.spec == nullptr ? m.edge_rate.next() : nullptr};
             for (Feature* f : m.features) {
                 if ((d.features & f->bit()) != 0) {
-                    f->add_resolved_passes(rc);
+                    f->add_overlay_passes(rc);
                 }
             }
         }
         v.last_drawn_ns = now_ns;
         v.drawn_once = true;
         const VkDescriptorSet set = v.sets[frame_index_];
+        if (v.target.multisampled()) {
+            m.resolve.add_pass(*graph_, set, v.resolve_source, v.target);
+        }
         if (d.spec != nullptr) {
             const VkExtent2D out{v.output.extent.width, v.output.extent.height};
             m.tonemap.add_pass(*graph_, set, v.tonemap_source, v.target, 0, v.output, out,
@@ -1038,8 +1041,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
                         m.atmosphere.sky_irradiance_in_compute(), ec);
 }
 
-// One view's scene pass (its features' draws, in the fixed order) and,
-// with MSAA, its resolve.
+// One view's scene pass: its features' draws, in the fixed order.
 void Renderer::add_view_passes(ViewState& v, FeatureMask mask, std::string_view name) {
     Modules& m = *m_;
     ViewTarget& t = v.target;
@@ -1069,61 +1071,58 @@ void Renderer::add_view_passes(ViewState& v, FeatureMask mask, std::string_view 
     const std::uint32_t slot = frame_index_;
     const bool sun_shadows = name == "main" && m.stress && (mask & m.stress->bit()) != 0 &&
                              m.stress->sun_shadows_active();
-    graph_->add_pass(
-        pass_name, std::move(uses), std::move(buffers),
-        [this, &t, set, msaa, velocity, depth_resolve, active = std::move(active), slot,
-         sun_shadows, ref = v.ref_eye, name = std::string{name},
-         rate = name == "main" ? m.edge_rate.next() : nullptr](PassContext& c) {
-            // With MSAA the scene goes into the multisampled images; the
-            // resolve pass averages the colour into the target's after, and
-            // depth is resolved here, at the end of the pass.
-            const VkExtent2D ext = t.extent;
-            std::array<VkRenderingAttachmentInfo, 2> colors{};
-            VkRenderingAttachmentInfo& color = colors[0];
-            color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-            color.imageView = msaa ? t.msaa.view : t.color.view;
-            color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            VkRenderingAttachmentInfo& vel = colors[1];
-            vel = color;
-            vel.imageView = msaa ? t.velocity_msaa.view : t.velocity.view;
-            vel.clearValue.color = {{kVelocityNone, kVelocityNone, 0.0F, 0.0F}};
-            VkRenderingAttachmentInfo depth{};
-            depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-            depth.imageView = t.depth.view;
-            depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-            depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            depth.storeOp = msaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
-            depth.clearValue.depthStencil = {0.0F, 0};  // reverse-Z: 0 is infinitely far
-            if (msaa) {
-                depth.resolveMode = depth_resolve;
-                depth.resolveImageView = t.depth_resolved.view;
-                depth.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-            }
-            VkRenderingInfo ri{};
-            ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-            ri.pNext = rate;
-            ri.renderArea = {{0, 0}, ext};
-            ri.layerCount = 1;
-            ri.viewMask = t.format.view_mask();
-            ri.colorAttachmentCount = velocity ? 2 : 1;
-            ri.pColorAttachments = colors.data();
-            ri.pDepthAttachment = &depth;
-            vkCmdBeginRendering(c.cmd, &ri);
-            viewport_scissor(c.cmd, ext);
-            const ViewContext vc{*graph_, name, set, ref, t, slot, sun_shadows};
-            for (const Feature* f : active) {
-                f->draw_scene(c, vc);
-            }
-            for (const Feature* f : active) {
-                f->draw_blended(c, vc);
-            }
-            vkCmdEndRendering(c.cmd);
-        });
-    if (msaa) {
-        m.resolve.add_pass(*graph_, set, v.resolve_source, t);
-    }
+    graph_->add_pass(pass_name, std::move(uses), std::move(buffers),
+                     [this, &t, set, msaa, velocity, depth_resolve, active = std::move(active),
+                      slot, sun_shadows, ref = v.ref_eye, name = std::string{name},
+                      rate = name == "main" ? m.edge_rate.next() : nullptr](PassContext& c) {
+                         // With MSAA the scene goes into the multisampled images; the
+                         // resolve pass averages the colour into the target's once all is
+                         // laid over it, and depth is resolved here, at the end of the pass.
+                         const VkExtent2D ext = t.extent;
+                         std::array<VkRenderingAttachmentInfo, 2> colors{};
+                         VkRenderingAttachmentInfo& color = colors[0];
+                         color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+                         color.imageView = msaa ? t.msaa.view : t.color.view;
+                         color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                         color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                         color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                         VkRenderingAttachmentInfo& vel = colors[1];
+                         vel = color;
+                         vel.imageView = msaa ? t.velocity_msaa.view : t.velocity.view;
+                         vel.clearValue.color = {{kVelocityNone, kVelocityNone, 0.0F, 0.0F}};
+                         VkRenderingAttachmentInfo depth{};
+                         depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+                         depth.imageView = t.depth.view;
+                         depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+                         depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                         depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                         depth.clearValue.depthStencil = {0.0F,
+                                                          0};  // reverse-Z: 0 is infinitely far
+                         if (msaa) {
+                             depth.resolveMode = depth_resolve;
+                             depth.resolveImageView = t.depth_resolved.view;
+                             depth.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+                         }
+                         VkRenderingInfo ri{};
+                         ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+                         ri.pNext = rate;
+                         ri.renderArea = {{0, 0}, ext};
+                         ri.layerCount = 1;
+                         ri.viewMask = t.format.view_mask();
+                         ri.colorAttachmentCount = velocity ? 2 : 1;
+                         ri.pColorAttachments = colors.data();
+                         ri.pDepthAttachment = &depth;
+                         vkCmdBeginRendering(c.cmd, &ri);
+                         viewport_scissor(c.cmd, ext);
+                         const ViewContext vc{*graph_, name, set, ref, t, slot, sun_shadows};
+                         for (const Feature* f : active) {
+                             f->draw_scene(c, vc);
+                         }
+                         for (const Feature* f : active) {
+                             f->draw_blended(c, vc);
+                         }
+                         vkCmdEndRendering(c.cmd);
+                     });
 }
 
 void Renderer::end_frame(const Scene* scene, const std::array<float, 4>& clear_rgba,

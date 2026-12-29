@@ -39,9 +39,9 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | sky irradiance | ambient light from the sky and ground, as spherical harmonics (9 coefficients) |
 | aerial perspective | the haze volume: in-scattering and transmittance by direction and distance from the eye, 128 x 64 x 32, aligned with the sky (azimuth from the sun, elevation from the horizon) and shared by all views |
 | scene | the stress scene (`--stress`), terrain, backdrop, models, sky, cockpit into an HDR target (RGBA16F, D32), 4x MSAA; then a blended phase: model blend parts, then cockpit glass last |
-| resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014); velocity takes sample 0 |
-| clouds march, clouds far, clouds far keep, clouds upsample | with clouds, on the main view after its resolve: near clouds ray marched at a fraction of the target's size; a ninth of the far ones, once for all eyes, and the rest found again from the last frame; then all laid over the scene colour by its resolved depth (below) |
+| clouds march, clouds far, clouds far keep, clouds upsample | with clouds, on the main view: near clouds ray marched at a fraction of the target's size; a ninth of the far ones, once for all eyes, and the rest found again from the last frame; then all laid over the scene colour by its resolved depth (below) |
 | clouds march, clouds smooth, clouds upsample | the same without a far view (`--no-clouds-far-view`, and the qualities `film` and `reference`): one march sees all clouds, far ones are collected over the last frames |
+| resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014); velocity takes sample 0. After the clouds, so that edges in front of them are smooth, too |
 | tonemap | ACES fit and dither to the swapchain |
 | hud | HUD lines on the swapchain at full resolution, where the combiner glass is seen |
 | (per extra view) scene, resolve, tonemap | the same passes into the view's target and output |
@@ -55,8 +55,8 @@ cockpit and HUD implement one interface (`src/feature.hpp`, R2): `extract`
 (copy what they need from the scene, cull per view), `prepare` (once per
 frame, within a CPU time and upload budget), `scene_uses`, `draw_scene` and
 `draw_blended` (inside each view's scene pass; every feature's blended draws
-come after all opaque ones), `add_resolved_passes` (after the resolve,
-before tonemapping, on the scene colour and the resolved depth) and
+come after all opaque ones), `add_overlay_passes` (over the scene colour, whose depth is resolved by then,
+before the colour is) and
 `add_output_passes` (after tonemapping, on the window or an eye). Each feature has a bit (`features::kTerrain`, ...)
 that views select. Modules in `src/` own their GPU resources, pipelines and
 descriptor sets:
@@ -125,7 +125,7 @@ The terrain and the scene's surfaces receive them through variants of their frag
 only while there is a map to read; the default shaders are unchanged. Trees receive nothing: they are
 drawn with the default shader.
 
-The clouds (`clouds_pass`, DR-56) are a client of the post-resolve hook. `Renderer::set_sky` makes the field of one
+The clouds (`clouds_pass`, DR-56) are laid over the scene (`add_overlay_passes`). `Renderer::set_sky` makes the field of one
 sky (`clouds::Weather`, `clouds_weather.hpp`) on the GPU, which takes 0.3 to 0.7 seconds: at start (`--clouds`,
 `--clouds-weather`) or in flight (console `render sky NAME`, F5), where the frame stands still that long and the old
 field goes first. The same sky is the same every time.

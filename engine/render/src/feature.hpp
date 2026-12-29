@@ -7,7 +7,7 @@
 //   2. prepare: GPU work shared by all views, once per frame (uploads,
 //      tables), within the frame's budget;
 //   3. per view: say what it reads in the view's scene pass, draw into that
-//      pass, add passes on the resolved scene target (before tonemapping) and
+//      pass, add passes over the scene (before its resolve and tonemapping) and
 //      on the view's output (after tonemapping).
 //
 // A view (renderer.hpp, ViewSpec) names the features it draws with a
@@ -54,10 +54,9 @@ struct ViewContext {
     bool sun_shadows = false;  // the frame set has the sun maps: draw with them
 };
 
-// A view's resolved scene target, for features that draw after the scene
-// pass and its resolve and before tonemapping (the exposure pass still meters
-// after them). Colour and depth in `target` are the resolved ones.
-struct ResolvedContext {
+// A view's scene target, for features that lay something over the scene: its depth is resolved,
+// its colour is not (Feature::add_overlay_passes).
+struct OverlayContext {
     RenderGraph& graph;
     std::string_view name;
     VkDescriptorSet frame_set;           // this view's frame set (its cameras)
@@ -114,8 +113,10 @@ public:
     // writes are off for these, so anything drawn after them (sky, a far-plane scene) would
     // overwrite them wherever the depth test passes. Features draw in list order here too.
     virtual void draw_blended(PassContext& /*pass*/, const ViewContext& /*view*/) const {}
-    // 3c. Passes on the view's resolved scene target, before tonemapping.
-    virtual void add_resolved_passes(ResolvedContext& /*resolved*/) {}
+    // 3c. Passes that lay something over the view's scene. Its depth is resolved by then, its
+    // colour is not: with MSAA they draw into target.msaa, or the edges of what is before it would
+    // hold what was there before.
+    virtual void add_overlay_passes(OverlayContext& /*overlay*/) {}
     // 3d. Passes on the view's output, after tonemapping.
     virtual void add_output_passes(OutputContext& /*out*/) {}
 };

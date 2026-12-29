@@ -25,10 +25,10 @@ ViewTarget create_view_target(Gpu& gpu, VkExtent2D extent, const TargetFormat& f
     d.format = format.depth;
     d.samples = format.samples;
     d.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
-    // Multisampled depth lives only during the scene pass; single-sampled
-    // depth is kept for the passes after it.
+    // What is laid over the scene is tested against the multisampled depth; passes after that read
+    // the single-sampled one.
     d.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-              (msaa ? VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT : VK_IMAGE_USAGE_SAMPLED_BIT);
+              (msaa ? VkImageUsageFlags{0} : VK_IMAGE_USAGE_SAMPLED_BIT);
     t.depth = gpu.create_image(d, msaa ? "depth (msaa)" : "depth");
     ok = ok && t.depth.image != VK_NULL_HANDLE;
     if (msaa) {

@@ -250,12 +250,30 @@ bool CloudsPass::create_pipelines(const TargetFormat& format) {
     d.color_formats = {format.color};
     d.blend = GraphicsPipelineDesc::Blend::Premultiplied;
     d.write_masks = {kRgb};
+    d.samples = format.samples;
+    const bool samples = format.samples != VK_SAMPLE_COUNT_1_BIT;
+    if (samples) {
+        // The triangle lies infinitely far away, as the sky does: this draws where anything is
+        // nearer.
+        d.depth_test = true;
+        d.depth_format = format.depth;
+        d.depth_compare = VK_COMPARE_OP_LESS;
+    }
     p.upsample = create_graphics_pipeline(ctx_.gpu(), d);
     d.fragment = "clouds_upsample.frag+FAR";
     p.upsample_far = create_graphics_pipeline(ctx_.gpu(), d);
+    if (samples) {
+        d.depth_compare = VK_COMPARE_OP_EQUAL;
+        d.fragment = "clouds_upsample.frag+SKY";
+        p.sky_upsample = create_graphics_pipeline(ctx_.gpu(), d);
+        d.fragment = "clouds_upsample.frag+FAR+SKY";
+        p.sky_upsample_far = create_graphics_pipeline(ctx_.gpu(), d);
+    }
     const auto all = p.all();
-    const bool built = std::all_of(all.begin(), all.end(),
-                                   [](const VkPipeline* q) { return *q != VK_NULL_HANDLE; });
+    const bool built = std::all_of(all.begin(), all.end(), [&](const VkPipeline* q) {
+        const bool for_sky = q == &p.sky_upsample || q == &p.sky_upsample_far;
+        return *q != VK_NULL_HANDLE || (for_sky && !samples);
+    });
     pipes_.add(format, p);
     return built;
 }
@@ -609,7 +627,7 @@ void CloudsPass::write_far(ViewImages& v, std::span<const SceneView> cameras, st
     std::memcpy(v.far_block[slot].mapped, &b, sizeof b);
 }
 
-void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
+void CloudsPass::add_overlay_passes(OverlayContext& rc) {
     ViewTarget& t = rc.target;
     if (!ok_ || !settings_.clouds_on || !t.valid()) {
         return;
@@ -677,11 +695,12 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     const VkDescriptorSet set = v->sets[rc.slot][v->turn];
     const std::string suffix = rc.name == "main" ? "" : std::format(" ({})", rc.name);
     // One fullscreen triangle into `images`, for every eye in `view_mask`.
-    const auto draw = [frame_set = rc.frame_set](PassContext& c, VkPipelineLayout layout,
-                                                 VkDescriptorSet with, VkPipeline pipe,
-                                                 VkExtent2D extent, std::span<Image* const> images,
-                                                 VkAttachmentLoadOp load, std::uint32_t view_mask,
-                                                 const gpu::CloudsPush& numbers, const void* rate) {
+    const auto draw = [frame_set = rc.frame_set](
+                          PassContext& c, VkPipelineLayout layout, VkDescriptorSet with,
+                          VkPipeline pipe, VkExtent2D extent, std::span<Image* const> images,
+                          VkAttachmentLoadOp load, std::uint32_t view_mask,
+                          const gpu::CloudsPush& numbers, const void* rate,
+                          const Image* tested = nullptr, VkPipeline for_sky = VK_NULL_HANDLE) {
         std::array<VkRenderingAttachmentInfo, 2> colors{};
         for (std::size_t i = 0; i < images.size(); ++i) {
             colors[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -698,15 +717,28 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
         ri.viewMask = view_mask;
         ri.colorAttachmentCount = static_cast<std::uint32_t>(images.size());
         ri.pColorAttachments = colors.data();
+        VkRenderingAttachmentInfo test{};
+        if (tested != nullptr) {
+            test.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            test.imageView = tested->view;
+            test.imageLayout = VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL;
+            test.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            test.storeOp = VK_ATTACHMENT_STORE_OP_NONE;
+            ri.pDepthAttachment = &test;
+        }
         vkCmdBeginRendering(c.cmd, &ri);
         set_viewport(c.cmd, extent);
         const VkDescriptorSet sets[] = {frame_set, with};
-        vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
         vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 0,
                                 nullptr);
         vkCmdPushConstants(c.cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(numbers), &numbers);
-        vkCmdDraw(c.cmd, 3, 1, 0, 0);
-        ++c.draws;
+        for (const VkPipeline p : {pipe, for_sky}) {
+            if (p != VK_NULL_HANDLE) {
+                vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+                vkCmdDraw(c.cmd, 3, 1, 0, 0);
+                ++c.draws;
+            }
+        }
         vkCmdEndRendering(c.cmd);
     };
 
@@ -743,21 +775,26 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
                      numbers, rate);
             });
     };
-    // Lays the clouds over the scene.
-    Image* const color = &t.color;
-    const auto last_step = [&](VkPipeline pipe, VkDescriptorSet with,
+    // Lays the clouds over the scene. With MSAA over each of its samples: a pixel that the rim of a
+    // ridge or of the cockpit covers in part shows cloud in the rest of it, not the clear sky.
+    Image* const color = t.multisampled() ? &t.msaa : &t.color;
+    Image* const tested = t.multisampled() ? &t.depth : nullptr;
+    const auto last_step = [&](VkPipeline pipe, VkPipeline for_sky, VkDescriptorSet with,
                                const std::vector<Image*>& read) {
         std::vector<ImageUse> uses{{depth, Use::SampledGraphics}, {color, Use::ColorWrite}};
+        if (tested != nullptr) {
+            uses.push_back({tested, Use::DepthTest});
+        }
         for (Image* r : read) {
             uses.push_back({r, Use::SampledGraphics});
         }
         rc.graph.add_pass(
             "clouds upsample" + suffix, std::move(uses),
-            [color, draw, with, eyes = t.format.view_mask(), push, pipe, rate = rc.edge_rate,
-             layout = layout_, extent = t.extent](PassContext& c) {
+            [color, tested, draw, with, eyes = t.format.view_mask(), push, pipe, for_sky,
+             rate = rc.edge_rate, layout = layout_, extent = t.extent](PassContext& c) {
                 Image* const images[] = {color};
                 draw(c, layout, with, pipe, extent, images, VK_ATTACHMENT_LOAD_OP_LOAD, eyes, push,
-                     rate);
+                     rate, tested, for_sky);
             });
     };
     const std::uint32_t eyes = t.format.view_mask();
@@ -776,7 +813,7 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
                               draw(c, layout, set, pipe, v->march_extent, images,
                                    VK_ATTACHMENT_LOAD_OP_DONT_CARE, eyes, push, nullptr);
                           });
-        last_step(pipes->upsample, set, {smooth, distance});
+        last_step(pipes->upsample, pipes->sky_upsample, set, {smooth, distance});
         return;
     }
     Image* const far = &v->far[v->turn];
@@ -797,7 +834,7 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
                           draw(c, layout, with, pipe, {size, size}, images,
                                VK_ATTACHMENT_LOAD_OP_DONT_CARE, 0, push, nullptr);
                       });
-    last_step(pipes->upsample_far, v->final_sets[rc.slot][v->turn],
+    last_step(pipes->upsample_far, pipes->sky_upsample_far, v->final_sets[rc.slot][v->turn],
               {image, distance, far, far_distance});
 }
 

@@ -6,10 +6,9 @@
 // nothing of the aircraft. "clouds light" renews a part of them as long as the sun moves, and all
 // of them when it jumps.
 //
-// Then a client of the post-resolve hook (Feature::add_resolved_passes): the scene
-// pass and its resolve are done, so the resolved depth exists and the colour
-// is the scene's. Per view, in the multiview path (one pass covers
-// every eye, each ray starting at its own eye, ViewData):
+// Then over the scene (Feature::add_overlay_passes): its depth is resolved by then, its colour is
+// not. Per view, in the multiview path (one pass covers every eye, each ray starting at its own
+// eye, ViewData):
 //
 //   clouds march     clouds near by, ray marched at a fraction of the target's size
 //                    (clouds::QualityNumbers::march_scale), early-out at the
@@ -21,7 +20,8 @@
 //                    well each march pixel's distance fits the pixel's own
 //                    depth, and the veils of ice high above, composited into the scene
 //                    colour with the alpha (the HUD mask) left alone
-//                    (shaders/clouds_upsample.frag+FAR).
+//                    (shaders/clouds_upsample.frag+FAR). With MSAA over each sample, or a pixel
+//                    that an edge covers in part would show clear sky beside it.
 //
 // Without a far view (RenderSettings::clouds_far_view, and the best qualities) one march sees all
 // clouds, and "clouds smooth" collects far ones over the last frames. There are no veils then.
@@ -62,7 +62,7 @@ public:
     void extract(const Scene& scene, std::span<const CullView> cull, std::uint32_t slot) override;
     void prepare(PrepareContext& ctx) override;
     void scene_uses(std::vector<ImageUse>& images, std::vector<BufferAccess>& buffers) override;
-    void add_resolved_passes(ResolvedContext& resolved) override;
+    void add_overlay_passes(OverlayContext& rc) override;
     // The shade on the ground into a frame set that is not in use (cloud_shade.glsl).
     void write_frame_set(VkDescriptorSet set) const;
     // The march image size of the last view whose images were made (0 when none).
@@ -85,8 +85,12 @@ private:
         VkPipeline far = VK_NULL_HANDLE;
         VkPipeline far_keep = VK_NULL_HANDLE;
         VkPipeline upsample_far = VK_NULL_HANDLE;
-        [[nodiscard]] std::array<VkPipeline*, 7> all() {
-            return {&march, &smooth, &upsample, &near, &far, &far_keep, &upsample_far};
+        // The same for samples that show the sky, only with MSAA.
+        VkPipeline sky_upsample = VK_NULL_HANDLE;
+        VkPipeline sky_upsample_far = VK_NULL_HANDLE;
+        [[nodiscard]] std::array<VkPipeline*, 9> all() {
+            return {&march,        &smooth,       &upsample,        &near, &far, &far_keep,
+                    &upsample_far, &sky_upsample, &sky_upsample_far};
         }
         void destroy(Gpu& gpu) {
             for (VkPipeline* p : all()) {

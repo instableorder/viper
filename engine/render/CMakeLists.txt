@@ -75,6 +75,8 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   clouds_smooth.frag
   clouds_upsample.frag
   clouds_upsample.frag+FAR
+  clouds_upsample.frag+SKY
+  clouds_upsample.frag+FAR+SKY
   clouds_veil.comp
   clouds_veil.comp+HEADS
   clouds_weather_clear.comp
