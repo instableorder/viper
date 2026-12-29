@@ -506,7 +506,7 @@ struct Veil {
     float height;  // of its middle, above the ellipsoid (m)
     float thick;   // m
     float deep;    // optical depth where the map is 1
-    float halo;    // how bright its ring around the sun is
+
     float bend;
     float trail_m;
     float hook;

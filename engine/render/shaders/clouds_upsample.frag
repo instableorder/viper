@@ -285,7 +285,7 @@ vec4 lay_veils(vec4 m, ViewData v, vec3 dir, float surface) {
         light.sun_height = frame.cloud_sun.z;
         light.towards = dot(dir, frame.sun_dir.xyz);
         vec4 haze = aerial_perspective(dir * t);
-        vec3 lit = veil_lit(deep, over, veil.w, light) * haze.a + haze.rgb * frame.sun_illum.rgb;
+        vec3 lit = veil_lit(deep, over, light) * haze.a + haze.rgb * frame.sun_illum.rgb;
         vec4 c = vec4(hidden * lit * exposure.pre_exposure, 1.0 - hidden);
         // What is under the eye's height lies in front of all clouds, what is over it behind them.
         m = over ? vec4(m.rgb + m.a * c.rgb, m.a * c.a) : vec4(c.rgb + c.a * m.rgb, c.a * m.a);

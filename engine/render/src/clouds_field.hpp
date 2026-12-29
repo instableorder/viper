@@ -57,7 +57,7 @@ public:
     Image sun;    // how much cloud there is towards the sun
     Image veils;  // maps of the veils of ice high above (shaders/clouds_veils.glsl), a layer for
                   // each kind
-    // clouds_veils.glsl: the height, thickness, depth and halo of each.
+    // clouds_veils.glsl: the height, thickness and depth of each.
     std::array<std::array<float, 4>, VIPER_VEILS> veil_numbers{};
 
     // Between which heights over the base there is any cloud (m).

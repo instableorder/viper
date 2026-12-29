@@ -251,7 +251,7 @@ Image CloudsKit::veils(const clouds::Weather& weather,
     constexpr std::uint32_t kGroups = VIPER_VEIL_SIZE / 8;
     for (std::uint32_t i = 0; i < VIPER_VEILS; ++i) {
         const clouds::Veil& v = all[i];
-        numbers[i] = {v.height, v.thick, v.cover > 0.0F ? v.deep : 0.0F, v.halo};
+        numbers[i] = {v.height, v.thick, v.cover > 0.0F ? v.deep : 0.0F, 0.0F};
         if (v.cover <= 0.0F) {
             continue;
         }
