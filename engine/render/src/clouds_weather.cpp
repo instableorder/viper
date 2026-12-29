@@ -614,8 +614,7 @@ AirOver air_over(const Weather& weather, const Place& place, float sun_height, f
     constexpr float kLid = 8200.0F;  // the height of cirrostratus
     const float lid = place.lid * (1.0F - smoothstep(kLid - 500.0F, kLid + 500.0F, eye));
     const float alone = 1.0F / (1.0F + 0.222F * 0.45F * lid / std::max(sun_height, 0.12F));
-    const float below = 0.15F + 0.7F * (1.0F - std::lerp(a.under_low, b.under_low, share));
-    const float through = alone / (1.0F - (1.0F - alone) * below);
+
     // And middle cloud, if the eye is under it. There is some 0.45 g/kg of water in it.
     const float tau = 0.475F * 0.045F * place.mid_deep / std::max(sun_height, 0.25F);
     const float mid_takes =
@@ -623,15 +622,19 @@ AirOver air_over(const Weather& weather, const Place& place, float sun_height, f
     const float mid_top = weather.base + place.mid_base + place.mid_deep;
     const float under_mid = 1.0F - mid_takes * (1.0F - smoothstep(mid_top - 0.6F * place.mid_deep,
                                                                   mid_top + 50.0F, eye));
+    // Light goes to and fro between sheets: what they hold back adds up as resistances do, instead
+    // of each taking its share of what the last one has left.
+    const auto both = [](float u, float v) { return 1.0F / (1.0F / u + 1.0F / v - 1.0F); };
+    const float under_low = std::lerp(a.under_low, b.under_low, share);
+    const float under_high = both(alone, under_mid);
     const auto mix = [share](const float4& u, const float4& v) {
         return float4{std::lerp(u.x, v.x, share), std::lerp(u.y, v.y, share),
                       std::lerp(u.z, v.z, share), std::lerp(u.w, v.w, share)};
     };
-    AirOver over{{std::lerp(a.under_low, b.under_low, share),
-                  std::lerp(a.under_high, b.under_high, share) * through * under_mid,
-                  std::lerp(a.again, b.again, share)},
+    AirOver over{{under_low, under_high, both(under_low, under_high) / (under_low * under_high)},
                  {mix(in_open.mist, in_closed.mist), mix(in_open.shade, in_closed.shade)}};
-    over.air.shade.w = 1.0F - (1.0F - over.air.shade.w) * through * under_mid;
+    over.air.shade.w = 1.0F - under_high;
+
     over.mid_takes = mid_takes;
     return over;
 }
