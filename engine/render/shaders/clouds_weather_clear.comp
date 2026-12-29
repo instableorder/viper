@@ -1,0 +1,42 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The maps of clear air: how far it is from anywhere in a cell to the nearest cell with cloud, and over
+// that map how far to the nearest with moist air, along one axis after the other (pc.axis): the squares of the ways add up. The last one stores the way
+// itself, over how far this looks.
+#include "clouds_weather.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
+layout(push_constant) uniform PushBlock {
+    WeatherPush pc;
+};
+layout(set = 0, binding = 0) uniform sampler3D from;
+layout(set = 0, binding = 8, r32f) uniform writeonly image3D to;
+layout(set = 0, binding = 9, r8) uniform writeonly image3D clear;
+
+
+void main() {
+    ivec3 c = ivec3(gl_GlobalInvocationID);
+    ivec3 size = textureSize(from, 0);
+    float cell_m = pc.axis < 2 ? VIPER_WEATHER_TILE_M / float(VIPER_WEATHER_CLEAR_SIZE)
+                               : pc.air.x / float(VIPER_WEATHER_CLEAR_LAYERS);
+    int reach = int(ceil(VIPER_WEATHER_CLEAR_M / cell_m)) + 1;
+    float best = VIPER_WEATHER_CLEAR_M * VIPER_WEATHER_CLEAR_M;
+    for (int k = -reach; k <= reach; ++k) {
+        ivec3 o = c;
+        o[pc.axis] += k;
+        if (o.z < 0 || o.z >= size.z || o.z / VIPER_WEATHER_CLEAR_LAYERS != c.z / VIPER_WEATHER_CLEAR_LAYERS) {
+            continue;
+        }
+        o.xy &= size.xy - 1;
+        float there = texelFetch(from, o, 0).r;
+        // At first: cloud or none.
+        float way = pc.axis == 0 ? (there > 0.0 ? 0.0 : 1.0e12) : there;
+        float gap = float(max(abs(k) - 1, 0)) * cell_m;
+        best = min(best, way + gap * gap);
+    }
+    if (pc.axis < 2) {
+        imageStore(to, c, vec4(best));
+    } else {
+        imageStore(clear, c, vec4(floor(sqrt(best) / VIPER_WEATHER_CLEAR_M * 255.0) / 255.0));
+    }
+}

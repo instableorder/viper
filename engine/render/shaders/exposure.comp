@@ -29,7 +29,39 @@ const float EV_MIN = -1.0;
 const float EV_MAX = 17.0;
 const float SPEED = 1.5;  // 1/s, towards the metered value
 
+// Where white under the open sky ends up before the film curve: about 84 % of the way from black to white.
+// Under cloud that leaves a share of the light it is this power of that share darker: the eye gets used to
+// most of it, not to all.
+const float WHITE = 0.50;
+const float DARKER = 0.50;
+const float MOST_BRIGHTER = 2.2;  // EV
+// In thick mist all is as bright as the mist, and nothing dark leads the histogram astray: so much brighter than mid grey it is.
+const float MIST_BRIGHTER = 0.7;
+// But not so bright that the sky around the sun burns out: no more than this share of the picture may come
+// out brighter than this, before the film curve. Sunlit cloud stays below it.
+const float BURNT = 0.06;
+const float BRIGHTEST = 1.6;
+
 shared uint histogram[BINS];
+
+// The least exposure value there is any need for with clouds: what the histogram gives makes everything mid
+// grey on average, and wide cloud, too, as a camera does with snow. So the light that falls on a white
+// surface at the eye counts as well: white must not look darker than white.
+float ev_for_white() {
+    float height = frame.views[0].eye_up.w;
+    float over_low = smoothstep(0.0, frame.sun_illum.w, height - frame.cloud_sun.w);
+    float over_banks = smoothstep(3800.0, 5600.0, height);
+    float left = (1.0 - frame.cloud_north.w * (1.0 - over_low)) * mix(frame.cloud_east.w, 1.0, over_banks);
+    // Light that goes to and fro between two storeys makes it brighter there, but only a little less gloomy.
+    float again = mix(frame.cloud_look.y, 1.0, over_banks);
+    float less_gloomy = mix(1.0, 0.35, over_low);
+    left *= pow(again, less_gloomy);
+    // Under cloud the sun counts by its height. In the open clouds are lit from the side almost as brightly
+    // by a low sun as by a high one.
+    float sun = frame.cloud_sun.z;
+    float white = (sky_irradiance.sh[0].w * mix(sun, max(min(sun, frame.cloud_look.x), 0.55), left * left) + sky_irradiance.sh[1].w) * left * pow(again, 1.0 - less_gloomy);
+    return log2(max(white, 1.0e-6) / (1.2 * WHITE * pow(max(left, 1.0e-3), DARKER)));
+}
 
 // Whether a texel the linear fetch at uv blends is under the hidden-area mask
 // (depth 1, the near plane; eye_mask.vert): black there, but not dark scenery.
@@ -83,8 +115,13 @@ void main() {
     float seen = 0.0;
     float sum = 0.0;
     float weight = 0.0;
+    float bright = LOG_MIN;  // log2 of the luminance that share lies over
     for (int i = 0; i < BINS; ++i) {
         float n = float(histogram[i]);
+        float below = total * (1.0 - BURNT);
+        if (seen < below && seen + n >= below) {
+            bright = LOG_MIN + (float(i) + (below - seen) / n) * (LOG_MAX - LOG_MIN) / float(BINS);
+        }
         // The part of this bin inside [lo, hi].
         float take = clamp(seen + n, lo, hi) - clamp(seen, lo, hi);
         float centre = LOG_MIN + (float(i) + 0.5) * (LOG_MAX - LOG_MIN) / float(BINS);
@@ -98,6 +135,12 @@ void main() {
     // Nothing metered (all of it masked): the exposure stays.
     float target =
         weight > 0.0 ? clamp(avg_log2 + log2(100.0 / 12.5), EV_MIN, EV_MAX) : ev;
+    if (frame.cloud_east.w > 0.0) {
+        // Not at dusk: there the brightest is the sky, and it would burn out.
+        float day = smoothstep(0.03, 0.12, frame.cloud_sun.z);
+        float for_clouds = clamp(max(ev_for_white(), bright - log2(1.2 * BRIGHTEST)), target - MOST_BRIGHTER, target);
+        target = mix(target, mix(for_clouds, target - MIST_BRIGHTER, smoothstep(0.5, 0.9, frame.mist.x)), day);
+    }
     if (pc.fixed_ev100 != 0.0) {
         ev = pc.fixed_ev100;
     } else if (state.initialised == 0.0) {

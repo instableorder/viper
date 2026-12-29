@@ -40,9 +40,10 @@ public:
     // Read from this target from now on (only when no frame in flight
     // still reads the old one).
     void set_source(const ViewTarget& target);
-    // Meter the scene target (view 0) and update the exposure for the next frame.
+    // Meter the scene target (view 0) and update the exposure for the next frame. `sky`: the light
+    // from the sky, which it reads out of the frame set.
     void add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTarget& source,
-                  const ExposureControl& control);
+                  BufferAccess sky, const ExposureControl& control);
 
 private:
     RenderContext& ctx_;

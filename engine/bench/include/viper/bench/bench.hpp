@@ -64,6 +64,20 @@ struct CameraSet {
 [[nodiscard]] Camera sweep_camera(const Camera& from, const Camera& to, std::uint32_t frame,
                                   std::uint32_t frames);
 
+// ---- views --------------------------------------------------------------------
+
+// The words of a line, up to a '#'.
+[[nodiscard]] std::vector<std::string> split_words(std::string_view line);
+
+// A view of viper --views: a name, and the options that show it.
+struct View {
+    std::string name;
+    std::vector<std::string> options;
+};
+// Text format: '#' comments and blank lines are skipped, every other line is a name and options.
+// Nullopt if there is a name twice, or one that cannot be a file's.
+[[nodiscard]] std::optional<std::vector<View>> parse_views(std::string_view text);
+
 // ---- run steps ----------------------------------------------------------------
 
 struct RunPlan {
@@ -296,13 +310,13 @@ struct StressInfo {
     std::optional<ShadowInfo> shadows;  // only with sun shadows on
 };
 
-// The cloud layer of a run (viper --clouds): the knobs the cost depends on, so a row of the
-// scale x steps grid and of each quality setting says which it is.
+// The clouds of a run (viper --clouds): the knobs the cost depends on, so a row says which
+// setting it is.
 struct CloudsInfo {
-    std::string quality;  // "crude" or "target"
+    std::string quality;  // clouds::quality_name
     double march_scale = 0.0;
-    std::uint32_t steps = 0;  // in use (the quality's own if none was asked for)
-    double coverage = 0.0;
+    std::uint32_t max_samples = 0;  // the most a ray may take (clouds::effective_steps)
+    std::string sky;                // clouds::weather_text
     std::uint32_t march_width = 0;  // march image as drawn (0: not yet known)
     std::uint32_t march_height = 0;
 };
@@ -343,7 +357,7 @@ struct RunInfo {
     TerrainCounts terrain;
     std::optional<VrInfo> vr;
     std::optional<StressInfo> stress;  // only with --stress
-    std::optional<CloudsInfo> clouds;  // only with --clouds
+    std::optional<CloudsInfo> clouds;  // only with clouds drawn when the run ended
     std::optional<MemoryInfo> memory;
 };
 

@@ -320,19 +320,37 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
                    "\"late_frames\":2,\"missed_periods\":3,\"frame_interval_ms\":13.4000}"));
 }
 
-VIPER_TEST(
-    "bench: a clouds run's row states the quality, the march scale, the steps and coverage") {
+VIPER_TEST("bench: a list of views has a name and options on every line") {
+    const auto views = parse_views(
+        "# all skies\n\n decks-low  --view 36.1,-115.2,3600,250,10 --fov 60 # from below\r\n"
+        "\t#decks-old --fov 5\nplain\n");
+    CHECK(views.has_value() && views->size() == 2);
+    if (views && views->size() == 2) {
+        CHECK((*views)[0].name == "decks-low" && (*views)[1].name == "plain");
+        CHECK(((*views)[0].options ==
+               std::vector<std::string>{"--view", "36.1,-115.2,3600,250,10", "--fov", "60"}));
+        CHECK((*views)[1].options.empty());
+    }
+    const auto none = parse_views("");
+    CHECK(none && none->empty());
+    // The name becomes that of a file in the output directory.
+    for (const char* wrong : {"a --fov 60\na", "--fov 60", "../up", "a/b", "C:x", "."}) {
+        CHECK(!parse_views(wrong).has_value());
+    }
+}
+
+VIPER_TEST("bench: a clouds run's row states the settings its cost depends on") {
     FrameSamples s;
     const std::array<PassSample, 2> passes{PassSample{"clouds march", 0.4, 0, 1, 0},
                                            PassSample{"clouds upsample", 0.1, 0, 1, 0}};
     s.add_frame(passes, 0.5);
     RunInfo info;
     CHECK(!contains(format_row(info, s), "\"clouds\":"));
-    info.clouds = CloudsInfo{"target", 0.5, 64, 0.5};
+    info.clouds = CloudsInfo{"target", 0.5, 64, "decks,seed=3"};
     const std::string row = format_row(info, s);
     CHECK(contains(row,
-                   "\"clouds\":{\"quality\":\"target\",\"march_scale\":0.5000,\"steps\":64,"
-                   "\"coverage\":0.5000,\"march_width\":0,\"march_height\":0}"));
+                   "\"clouds\":{\"quality\":\"target\",\"march_scale\":0.5000,\"max_samples\":64,"
+                   "\"sky\":\"decks,seed=3\",\"march_width\":0,\"march_height\":0}"));
     // The pass names are the ones the graph reports: the clouds passes are in the row.
     CHECK(contains(row, "\"name\":\"clouds march\""));
     CHECK(contains(row, "\"name\":\"clouds upsample\""));

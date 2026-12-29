@@ -42,10 +42,13 @@ void main() {
         vec3 T = vec3(1.0);
         vec3 L = vec3(0.0);
         vec3 F = vec3(0.0);
+        float before = r;
         for (int k = 0; k < steps; ++k) {
             vec3 x = o + d * ((float(k) + 0.5) * dt);
             float rx = length(x);
-            Medium m = medium_at(rx);
+            float next = length(o + d * (float(k + 1) * dt));
+            Medium m = medium_on_step(rx, before, next);
+            before = next;
             vec3 step_t = exp(-m.extinction * dt);
             vec3 ext = max(m.extinction, vec3(1e-7));
             vec3 sun_t = sun_transmittance(rx, dot(x / rx, sun));

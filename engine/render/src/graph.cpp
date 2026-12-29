@@ -58,6 +58,9 @@ State required(Use use, VkImageAspectFlags aspect) {
         case Use::StorageWrite:
             return {VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT};
+        case Use::StorageReadWrite:
+            return {VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT};
         case Use::TransferSrc:
             // All transfer commands: copies (screenshots) and blits (the VR mirror).
             return {VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
@@ -415,6 +418,7 @@ std::string_view use_name(Use use) noexcept {
         case Use::SampledGraphics: return "sampled";
         case Use::SampledCompute: return "sampled, compute";
         case Use::StorageWrite: return "storage write";
+        case Use::StorageReadWrite: return "storage read/write";
         case Use::TransferSrc: return "copy from";
         case Use::TransferDst: return "copy to";
         case Use::Present: return "present";

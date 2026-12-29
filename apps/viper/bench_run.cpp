@@ -45,7 +45,7 @@ void BenchRun::after_frame(const render::Renderer& renderer, const bench::FrameR
     if (info_.vr && xr_frame == nullptr) {
         return;
     }
-    const bench::Phase was = steps_.finish_frame(renderer.terrain_idle());
+    const bench::Phase was = steps_.finish_frame(renderer.terrain_idle() && renderer.sky_settled());
     if (was != bench::Phase::Sampling) {
         info_.settle_frames = steps_.settle_frames();
         return;
@@ -65,8 +65,12 @@ void BenchRun::after_frame(const render::Renderer& renderer, const bench::FrameR
     }
 }
 
-bool BenchRun::write(const render::Renderer& renderer, std::uint32_t validation_warnings,
-                     std::uint32_t validation_errors, bool sim_paused) {
+bool BenchRun::write(const render::Renderer& renderer, const render::RenderSettings& settings,
+                     std::uint32_t validation_warnings, std::uint32_t validation_errors,
+                     bool sim_paused) {
+    info_.msaa = settings.msaa;
+    info_.render_scale = settings.render_scale;
+    info_.exposure_ev100 = settings.fixed_ev100;
     if (const render::TerrainStats* ts = renderer.terrain_stats()) {
         info_.terrain = {.drawn = ts->drawn,
                          .resident = ts->resident,
@@ -77,11 +81,18 @@ bool BenchRun::write(const render::Renderer& renderer, std::uint32_t validation_
                          .mesh_pixels = ts->mesh_pixels,
                          .triangles = ts->triangles};
     }
-    if (info_.clouds) {
-        if (const std::optional<VkExtent2D> e = renderer.clouds_march_extent()) {
-            info_.clouds->march_width = e->width;
-            info_.clouds->march_height = e->height;
-        }
+    const std::optional<VkExtent2D> march = renderer.clouds_march_extent();
+    const render::clouds::Weather* sky = renderer.sky();
+    if (march && sky != nullptr && settings.clouds_on) {
+        info_.clouds = bench::CloudsInfo{
+            .quality = std::string{render::clouds::quality_name(settings.clouds_quality)},
+            .march_scale = render::clouds::effective_scale(settings.clouds_march_scale,
+                                                           settings.clouds_quality),
+            .max_samples =
+                render::clouds::effective_steps(settings.clouds_steps, settings.clouds_quality),
+            .sky = render::clouds::weather_text(*sky),
+            .march_width = march->width,
+            .march_height = march->height};
     }
     if (info_.stress) {
         if (const render::StressStats* st = renderer.stress_stats()) {

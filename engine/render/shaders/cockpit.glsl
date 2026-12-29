@@ -6,6 +6,7 @@
 #ifndef VIPER_COCKPIT_GLSL
 #define VIPER_COCKPIT_GLSL
 #include "atmosphere.glsl"
+#include "cloud_shade.glsl"
 #include "materials.glsl"
 
 layout(push_constant) uniform PushBlock {
@@ -36,7 +37,10 @@ void main() {
     vec3 albedo = in_color.rgb;
     // Sun plus sky irradiance; the cockpit shades itself, which the placeholder
     // approximates by letting in 60% of the open sky's light (no shadows yet).
-    vec3 e = frame.sun_illum.rgb * sun_t * max(dot(n, sun), 0.0) + 0.6 * sky_irradiance_at(n);
+    CloudShade cloud = cloud_shade(vec3(0.0));
+    vec3 spread = sun_t * (max(dot(up, sun), 0.0) * cloud.spread * (0.5 + 0.5 * dot(n, up)));
+    vec3 e = frame.sun_illum.rgb * (sun_t * (max(dot(n, sun), 0.0) * cloud.sun) + 0.6 * spread) +
+             0.6 * cloud.sky * sky_irradiance_at(n);
     vec3 lit = albedo / PI * e;
     if (pc.display >= 0) {
         lit += pc.display_luminance *

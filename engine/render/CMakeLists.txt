@@ -4,6 +4,8 @@ add_library(viper_render STATIC
   src/atmosphere.cpp
   src/clouds.cpp
   src/clouds_pass.cpp
+  src/clouds_weather.cpp
+  src/clouds_weather_pass.cpp
   src/cockpit.cpp
   src/cockpit_pass.cpp
   src/context.cpp
@@ -49,9 +51,37 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   atmo_transmittance.comp
   backdrop.frag
   backdrop.vert
+  clouds_far.frag
+  clouds_far.frag+CLOUD_GLOWS
+  clouds_far.frag+CLOUD_SHAPES
+  clouds_far_keep.frag
   clouds_march.frag
-  clouds_march_target.frag
+  clouds_march.frag+CLOUD_GLOWS
+  clouds_march.frag+CLOUD_SHAPES
+  clouds_march.vert
+  clouds_near.frag
+  clouds_near.frag+CLOUD_GLOWS
+  clouds_near.frag+CLOUD_SHAPES
+  clouds_shade.comp
+  clouds_smooth.frag
   clouds_upsample.frag
+  clouds_upsample.frag+FAR
+  clouds_veil.comp
+  clouds_veil.comp+HEADS
+  clouds_weather_clear.comp
+  clouds_weather_columns.comp
+  clouds_weather_eddies.comp
+  clouds_weather_eddies.comp+FORCE
+  clouds_weather_eddies.comp+MEAN
+  clouds_weather_eddies.comp+SLOPE
+  clouds_weather_noise.comp
+  clouds_weather_noise.comp+SHAPES
+  clouds_weather_open.comp
+  clouds_weather_soft.comp
+  clouds_weather_store.comp
+  clouds_weather_sun.comp
+  clouds_weather_sun.comp+GROUND
+  clouds_weather_thrown.comp
   cockpit.frag
   cockpit.vert
   cockpit_velocity.frag

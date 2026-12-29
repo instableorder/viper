@@ -1,0 +1,14 @@
+# Bench cameras for the clouds (viper --clouds-weather NAME), over the Strip and at the Spring
+# Mountains west of it in the `nevada` theatre. One per line:
+#   NAME LAT,LON,FT,HDG,KT      the form of viper's --air flag
+# Static: the sim is paused for a bench run. Run with
+#   tools/local/check.sh bench-clouds-vr
+# Altitudes are feet MSL. The clouds are anchored here, and the same every time.
+confirmed: no
+
+# Below all clouds, 1,500 ft above the Strip.
+clouds-below   36.1200,-115.1800,3500,0,300
+# Beside cumulus, over closed low cloud: level rays along it to the horizon, which look most often.
+clouds-beside  36.1200,-115.1800,11500,0,300
+# At the mountains: ground, clouds and their shade all close by, the dearest of the three.
+clouds-rock    36.0600,-115.3600,8500,285,300

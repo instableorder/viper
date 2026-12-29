@@ -15,17 +15,18 @@ using gpu::FrameUniforms;
 using gpu::ViewData;
 
 static_assert(VIPER_MAX_VIEWS == kMaxViews);
-static_assert(sizeof(ViewData) == 208);
+static_assert(sizeof(ViewData) == 192);
 static_assert(offsetof(ViewData, fov) == 128);
 static_assert(offsetof(ViewData, viewport) == 160);
-static_assert(offsetof(ViewData, eye_rem) == 176 && offsetof(ViewData, eye_x) == 192);
-static_assert(offsetof(FrameUniforms, cockpit) == 416);
-static_assert(offsetof(FrameUniforms, body_to_ecef) == 480);
-static_assert(offsetof(FrameUniforms, sun_dir) == 544);
-static_assert(offsetof(FrameUniforms, hud_color) == 608);
-static_assert(offsetof(FrameUniforms, ground_albedo) == 640);
-static_assert(offsetof(FrameUniforms, sky_frame) == 656);
-static_assert(sizeof(FrameUniforms) == 720);
+static_assert(offsetof(ViewData, cloud_eye) == 176);
+static_assert(offsetof(FrameUniforms, cockpit) == 384);
+static_assert(offsetof(FrameUniforms, body_to_ecef) == 448);
+static_assert(offsetof(FrameUniforms, sun_dir) == 512);
+static_assert(offsetof(FrameUniforms, hud_color) == 576);
+static_assert(offsetof(FrameUniforms, ground_albedo) == 608);
+static_assert(offsetof(FrameUniforms, sky_frame) == 624 &&
+              offsetof(FrameUniforms, cloud_east) == 688);
+static_assert(offsetof(FrameUniforms, mist) == 736 && sizeof(FrameUniforms) == 784);
 static_assert(sizeof(ExposureData) == 16);
 static_assert(sizeof(gpu::HudSegment) == 32);
 static_assert(sizeof(gpu::HudPush) == 16 && offsetof(gpu::HudPush, size) == 8);
@@ -42,6 +43,7 @@ static_assert(sizeof(gpu::ModelMaterial) == 80 && offsetof(gpu::ModelMaterial, b
 static_assert(sizeof(gpu::ModelPush) == 64 && offsetof(gpu::ModelPush, material) == 48);
 
 static_assert(sizeof(gpu::CloudsPush) == 32 && offsetof(gpu::CloudsPush, near_plane) == 16);
+static_assert(sizeof(gpu::CloudLightPush) == 64);
 
 static_assert(sizeof(gpu::StressInstance) == 64 && offsetof(gpu::StressInstance, mesh) == 48);
 static_assert(sizeof(gpu::StressMesh) == 32);

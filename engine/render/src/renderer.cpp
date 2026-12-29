@@ -189,7 +189,7 @@ struct Renderer::Modules {
     std::string view_shot_name;
     std::unique_ptr<TerrainPass> terrain;  // null without a theatre
     std::unique_ptr<StressPass> stress;    // null unless a stress scene was added
-    std::unique_ptr<CloudsPass> clouds;    // null unless add_clouds() was called
+    std::unique_ptr<CloudsPass> clouds;    // null until set_sky()
     std::unique_ptr<UiLayer> ui;
     std::unique_ptr<RmlPass> rml;  // product UI (RmlUi); null if it could not start
     // The features in the order they draw (R2): adding one is one line here.
@@ -379,23 +379,57 @@ bool Renderer::add_stress_scene(const stress::StressContent& content, bool verif
     return true;
 }
 
-bool Renderer::add_clouds() {
-    if (!ok_ || m_->clouds) {
-        VIPER_LOG_ERROR("render", "clouds: already set up, or the renderer is not running");
+bool Renderer::set_sky(const clouds::Weather& sky) {
+    if (!ok_) {
+        VIPER_LOG_ERROR("render", "clouds: the renderer is not running");
         return false;
     }
-    auto pass = std::make_unique<CloudsPass>(m_->ctx, m_->atmosphere);
-    if (!pass->ok()) {
-        return false;  // logged
+    const std::uint64_t start_ns = platform::monotonic_ns();
+    vkDeviceWaitIdle(dev_.device());
+    if (m_->clouds) {
+        // Two of them would take too much memory: the old one goes first.
+        m_->clouds.reset();
+        m_->list_features();
+        gpu_->flush_deferred();
     }
+    auto pass = std::make_unique<CloudsPass>(m_->ctx, m_->atmosphere, sky);
+    bool built = pass->ok();  // logged
     for (const TargetFormat& f : m_->formats) {
-        if (!pass->create_pipelines(f)) {
-            return false;
-        }
+        built = built && pass->create_pipelines(f);
     }
-    m_->clouds = std::move(pass);
-    m_->list_features();
-    return true;
+    if (built) {
+        VIPER_LOG_INFO("render", "clouds: {} in {:.2f} s", clouds::weather_text(sky),
+                       static_cast<double>(platform::monotonic_ns() - start_ns) * 1e-9);
+        m_->clouds = std::move(pass);
+        m_->list_features();
+    }
+    for (const ViewState& v : m_->views) {
+        bind_cloud_shade(v.sets);
+    }
+    return built;
+}
+
+void Renderer::bind_cloud_shade(std::span<const VkDescriptorSet> sets) const {
+    for (const VkDescriptorSet set : sets) {
+        if (m_->clouds) {
+            m_->clouds->write_frame_set(set);
+            continue;
+        }
+        // Any image will do: without clouds cloud_shade() does not read it.
+        DescriptorWriter()
+            .image(kCloudShade, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                   m_->atmosphere.transmittance().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                   m_->ctx.linear_clamp())
+            .write(dev_.device(), set);
+    }
+}
+
+const clouds::Weather* Renderer::sky() const noexcept {
+    return m_ && m_->clouds ? &m_->clouds->sky() : nullptr;
+}
+
+bool Renderer::sky_settled() const noexcept {
+    return m_ && (!m_->clouds || m_->clouds->settled());
 }
 
 const StressStats* Renderer::stress_stats() const noexcept {
@@ -410,10 +444,14 @@ std::optional<VkExtent2D> Renderer::clouds_march_extent() const noexcept {
     return e.width == 0 ? std::nullopt : std::optional<VkExtent2D>{e};
 }
 
-void Renderer::request_screenshot(const std::filesystem::path& png) {
+void Renderer::request_screenshot(const std::filesystem::path& png, std::string_view about) {
     if (m_) {
-        m_->screenshot.request(png);
+        m_->screenshot.request(png, about);
     }
+}
+
+bool Renderer::screenshot_due() const noexcept {
+    return m_ && m_->screenshot.due();
 }
 
 bool Renderer::screenshot_pending() const noexcept {
@@ -550,6 +588,7 @@ bool Renderer::create_view_sets(ViewState& v) {
             .buffer(kSkyIrradianceBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, a.sky_irradiance())
             .write(dev_.device(), v.sets[i]);
     }
+    bind_cloud_shade(v.sets);
     return true;
 }
 
@@ -775,6 +814,8 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     const sim::Vec3 shared_ref = scene.views[0].eye;
     const double eye_h = std::max(sim::geo::to_geodetic(shared_ref).height.si(), 1.0);
     std::vector<CullView> cull;
+    const bool cloud_shade = m.clouds && scene.settings.clouds_on;
+    const clouds::Weather sky_now = m.clouds ? m.clouds->sky() : clouds::Weather{};
     for (const Drawn& d : drawn) {
         ViewState& v = *d.state;
         const VkExtent2D ext = d.extent;
@@ -795,11 +836,10 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
             u.views[i].viewport = {static_cast<float>(ext.width), static_cast<float>(ext.height),
                                    1.0F / static_cast<float>(ext.width),
                                    1.0F / static_cast<float>(ext.height)};
-            const clouds::EyeCell cell = clouds::eye_cell(c.eye);
-            u.views[i].eye_rem = {cell.remainder[0], cell.remainder[1], cell.remainder[2], 0.0F};
-            u.views[i].eye_x = cell.metre[0];
-            u.views[i].eye_y = cell.metre[1];
-            u.views[i].eye_z = cell.metre[2];
+            const clouds::FieldEye field = clouds::field_eye(c.eye, -ned.down, geo.height.si(),
+                                                             Atmosphere::kBottomRadiusKm * 1e3);
+            u.views[i].cloud_eye = {field.place[0], field.place[1], field.offset[0],
+                                    field.offset[1]};
             cull.push_back({c.eye, c.ecef_to_cam, c.fov,
                             static_cast<double>(ext.height) / (c.fov.up + c.fov.down)});
         }
@@ -807,12 +847,30 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         u.body_to_ecef = to_float4x4(scene.body_to_ecef);
         u.sun_dir = to_float4(sim::normalized(scene.sun_dir),
                               static_cast<float>(std::cos(kSunAngularRadius)));
-        u.sun_illum = {kSunIlluminance, kSunIlluminance, kSunIlluminance, 0.0F};
+        u.sun_illum = {kSunIlluminance, kSunIlluminance, kSunIlluminance, sky_now.depth};
         u.atmo = {static_cast<float>(Atmosphere::kBottomRadiusKm),
                   static_cast<float>(Atmosphere::kTopRadiusKm),
                   static_cast<float>(Atmosphere::kBottomRadiusKm + eye_h * 1e-3),
                   static_cast<float>(Atmosphere::aerial_range_km(eye_h))};
-        u.sky_frame = to_float4x4(sky_frame(shared_ref, scene.sun_dir));
+        const Mat3d sky = sky_frame(shared_ref, scene.sun_dir);
+        u.sky_frame = to_float4x4(sky);
+        const float3 cloud_sun = clouds::field_sun(sim::normalized(scene.sun_dir), sky.r[2]);
+        const clouds::LightLeft left_on_air = cloud_shade ? clouds::light_left(sky_now, cloud_sun.z)
+                                                          : clouds::LightLeft{1.0F, 1.0F, 1.0F};
+        u.cloud_east =
+            to_float4(clouds::field_frame().east, cloud_shade ? left_on_air.under_high : 0.0F);
+        u.cloud_sun = {cloud_sun.x, cloud_sun.y, cloud_sun.z, sky_now.base};
+        u.cloud_north = to_float4(clouds::field_frame().north, 1.0F - left_on_air.under_low);
+        if (cloud_shade) {
+            const clouds::Air air =
+                clouds::air_around(sky_now, left_on_air, static_cast<float>(eye_h));
+            u.mist = air.mist;
+            u.air_shade = air.shade;
+        }
+        u.cloud_look = {sky_now.heap > 0.0F ? 0.62F : 1.0F, left_on_air.again, 0.0F, 0.0F};
+        if (d.spec == nullptr) {
+            m.atmosphere.set_mist(u.mist);
+        }
         u.hud_rect = {static_cast<float>(scene.hud_field[0] * kD2R),
                       static_cast<float>(scene.hud_field[1] * kD2R),
                       static_cast<float>(scene.hud_field[2] * kD2R),
@@ -924,11 +982,15 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
 
     // Meter the main view for the next frame.
     ExposureControl ec;
-    ec.dt = last_frame_ns_ != 0 ? static_cast<double>(now_ns - last_frame_ns_) * 1e-9 : 1.0 / 60.0;
+    constexpr double kLongAgo = 1.0e6;  // s
+    ec.dt = rs.exposure_at_once   ? kLongAgo
+            : last_frame_ns_ != 0 ? static_cast<double>(now_ns - last_frame_ns_) * 1e-9
+                                  : 1.0 / 60.0;
     ec.fixed_ev100 = rs.fixed_ev100;
     ec.compensation = rs.exposure_compensation;
     last_frame_ns_ = now_ns;
-    m.exposure.add_pass(*graph_, main_set, m.views[0].target, ec);
+    m.exposure.add_pass(*graph_, main_set, m.views[0].target,
+                        m.atmosphere.sky_irradiance_in_compute(), ec);
 }
 
 // One view's scene pass (its features' draws, in the fixed order) and,

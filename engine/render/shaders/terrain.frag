@@ -7,6 +7,7 @@
 // pixel from the height texture; across the morph band albedo and normal
 // fade to the parent's, so a node turns into its parent without a seam.
 #include "atmosphere.glsl"
+#include "cloud_shade.glsl"
 #include "terrain.glsl"
 #include "terrain_detail.glsl"
 #include "terrain_markings.glsl"
@@ -160,11 +161,14 @@ void main() {
     // Light the shadowed ground bounces back from the sunlit ground around.
     const float k_bounce = 0.12;
     float sun_flat = max(dot(pu, sun), 0.0);
+    CloudShade cloud = cloud_shade(in_rel);
 
     // Illuminance (lux) from the sun through the atmosphere and from the sky.
     vec3 e = frame.sun_illum.rgb * sun_t *
-                 (ndl * detail_shade * vis + k_bounce * sun_flat * (1.0 - vis)) +
-             sky_irradiance_at(n);
+                 (ndl * detail_shade * vis * cloud.sun +
+                  k_bounce * sun_flat * (1.0 - vis) * (cloud.sun + cloud.spread) +
+                  sun_flat * cloud.spread) +
+             sky_irradiance_at(n) * cloud.sky;
     vec3 lit = albedo / PI * e;  // Lambertian: luminance, cd/m2
 
     // Sun glint off glossy ground (asphalt, snow, playa): GGX with the
@@ -186,11 +190,12 @@ void main() {
                          1e-5);
         float F = 0.04 + 0.96 * pow(1.0 - max(dot(vdir, h), 0.0), 5.0);
         // Fades in over the first tenth of gloss so matte ground is unchanged.
-        float spec = D * V * F * nl * vis * smoothstep(0.0, 0.1, gloss);
+        float spec = D * V * F * nl * vis * cloud.sun * smoothstep(0.0, 0.1, gloss);
         lit += frame.sun_illum.rgb * sun_t * spec;
     }
     vec4 ap = aerial_perspective(in_rel);
-    vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb;
+    // Under a closed sky the haze lies in the shade, too.
+    vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb * cloud.haze;
     out_color = vec4(min(L * exposure.pre_exposure, vec3(HDR_MAX)), 0.0);
     if (frame.params.x > 0.0) {
         vec3 tint = photo_tint(inst.albedo, uv);

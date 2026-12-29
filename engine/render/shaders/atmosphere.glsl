@@ -17,6 +17,7 @@ const float MIE_EXTINCTION = 4.40e-3;
 const float MIE_SCALE_HEIGHT = 1.2;
 const float MIE_G = 0.8;
 const vec3 OZONE_ABSORPTION = vec3(0.650e-3, 1.881e-3, 0.085e-3);
+const float MIST_SCATTERS = 0.97;  // of the light it takes
 
 float bottom_radius() { return frame.atmo.x; }
 float top_radius() { return frame.atmo.y; }
@@ -26,6 +27,7 @@ struct Medium {
     vec3 extinction;
     vec3 rayleigh;     // scattering parts, for the phase functions
     float mie;
+    float mist;
 };
 
 Medium medium_at(float r) {
@@ -36,8 +38,32 @@ Medium medium_at(float r) {
     Medium m;
     m.rayleigh = RAYLEIGH_SCATTERING * dr;
     m.mie = MIE_SCATTERING * dm;
+    m.mist = 0.0;
     m.scattering = m.rayleigh + vec3(m.mie);
     m.extinction = m.rayleigh + vec3(MIE_EXTINCTION * dm) + OZONE_ABSORPTION * doz;
+    return m;
+}
+
+// As much mist as there is on average between two radii, 0..1: a step may be longer than the mist is high.
+float mist_between(float r0, float r1) {
+    vec2 h = vec2(r0, r1) - bottom_radius();
+    float full = frame.mist.y;
+    float ends = max(frame.mist.z - full, 1e-3);
+    vec2 over = clamp(h - full, 0.0, ends);
+    vec2 below = min(h, vec2(full)) + over - over * over / (2.0 * ends);
+    float way = h.y - h.x;
+    return abs(way) > 2e-3 ? clamp((below.y - below.x) / way, 0.0, 1.0) : 1.0 - over.x / ends;
+}
+
+// The air at a radius, with the mist of a step of a ray from one radius to another.
+Medium medium_on_step(float r, float r0, float r1) {
+    Medium m = medium_at(r);
+    if (frame.mist.x > 0.0) {
+        float mist = frame.mist.x * mist_between(r0, r1);
+        m.mist = MIST_SCATTERS * mist;
+        m.scattering += MIST_SCATTERS * mist;
+        m.extinction += mist;
+    }
     return m;
 }
 
@@ -49,6 +75,13 @@ float mie_phase(float c) {
     float k = 3.0 / (8.0 * PI) * (1.0 - g2) / (2.0 + g2);
     return k * (1.0 + c * c) / pow(max(1.0 + g2 - 2.0 * g * c, 1e-4), 1.5);
 }
+
+// Light goes to and fro in mist, and much of it is no longer on its way ahead: with all of that the sun's
+// side of the sky would burn out.
+float mist_phase(float c) { return mix(mie_phase(c), 0.25 / PI, 0.6); }
+
+// Of air, mie and mist.
+vec3 air_phases(float c) { return vec3(rayleigh_phase(c), mie_phase(c), mist_phase(c)); }
 
 // Distance along a ray from origin o (|o| = r) in direction d to a sphere
 // of radius R: nearest positive hit, or -1.
@@ -118,6 +151,41 @@ vec3 multiscatter(float r, float mu_s) {
     return texture(multiscatter_lut, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
 }
 
+// From far away in clear air a little green is left at the horizon: blue has been scattered out of it on the way, and of red
+// hardly any was scattered to begin with. That is how it is, but pictures show less of it. So air sends the less green the
+// more of its own `passed` lies before the eye (optical depth). Not mist: that would turn pink.
+const float LESS_GREEN = 0.15;
+Medium less_green(Medium m, float passed) {
+    float less = LESS_GREEN * (1.0 - exp(-passed)) * m.rayleigh.g;
+    m.rayleigh.g -= less;
+    m.scattering.g -= less;
+    return m;
+}
+
+// What a km of air sends along a ray, for a sun of illuminance 1. `phases`: air_phases for it. `height`: where it is for the
+// shade of clouds (m).
+vec3 air_lit(Medium m, float r, float mu_s, vec3 phases, float height) {
+    vec3 sun_t = sun_transmittance(r, mu_s);
+    vec3 ms = multiscatter(r, mu_s);
+    vec3 straight = m.rayleigh * phases.x + vec3(m.mie * phases.y + 0.35 * m.mist * phases.z);
+    // Under wide cloud the air is not in the sun: without this it would be a blue glow there.
+    float low = frame.air_shade.x * (1.0 - smoothstep(frame.air_shade.y, frame.air_shade.z, height));
+    float high = frame.air_shade.w * (1.0 - smoothstep(3800.0, 5600.0, height));
+    if (low + high <= 0.0) {
+        return straight * sun_t + m.scattering * ms;
+    }
+    float left = (1.0 - low) * (1.0 - high);
+    // Between two closed decks light goes to and fro.
+    float again = mix(1.0, frame.cloud_look.y, min(5.0 * high, 1.0));
+    ms = mix(vec3(dot(ms, vec3(0.3, 0.5, 0.2))), ms, left);  // what comes through cloud is grey
+    // Closed cloud leaves about a fifth, and that comes from all of its base, over a deck from below as well.
+    // It is grey: air takes the blue out of sunlight, but the sky has put it back before.
+    float around = height > frame.air_shade.z ? mix(0.2, 1.0 / PI, frame.cloud_north.w) : 0.2;
+    float through = dot(sun_t, vec3(0.3, 0.5, 0.2)) * max(mu_s, 0.0) * around;
+    float direct = max(1.0 - 1.25 * low, 0.0) * max(1.0 - 1.25 * high, 0.0);
+    return straight * sun_t * direct + m.scattering * (again * ms * left + through * max(again * left - direct, 0.0));
+}
+
 // In-scattered radiance and transmittance along a ray segment, raymarched.
 // Sun illuminance 1; multiply by frame.sun_illum.rgb.
 struct Scatter {
@@ -130,19 +198,29 @@ Scatter integrate(vec3 o, vec3 d, float t_max, vec3 sun, int steps) {
     s.radiance = vec3(0.0);
     s.transmittance = vec3(1.0);
     float c = dot(d, sun);
-    float pr = rayleigh_phase(c);
-    float pm = mie_phase(c);
+    vec3 phases = air_phases(c);
     float dt = t_max / float(steps);
+    float before = length(o);
+    float passed = 0.0;
     for (int i = 0; i < steps; ++i) {
         float t = (float(i) + 0.5) * dt;
+        float next = 0.0;
+        if (frame.mist.x > 0.0) {
+            // Mist lies low and near: short steps first.
+            vec2 share = vec2(i, i + 1) / float(steps);
+            vec2 ends = t_max * share * share;
+            dt = ends.y - ends.x;
+            t = 0.5 * (ends.x + ends.y);
+            next = length(o + d * ends.y);
+        }
         vec3 p = o + d * t;
         float r = max(length(p), bottom_radius() + 1e-3);
         vec3 up = p / length(p);
         float mu_s = dot(up, sun);
-        Medium m = medium_at(r);
-        vec3 sun_t = sun_transmittance(r, mu_s);
-        vec3 ms = multiscatter(r, mu_s);
-        vec3 S = (m.rayleigh * pr + vec3(m.mie * pm)) * sun_t + m.scattering * ms;
+        Medium m = medium_on_step(r, before, next);
+        before = next;
+        vec3 S = air_lit(less_green(m, passed), r, mu_s, phases, (r - bottom_radius()) * 1e3);
+        passed += m.rayleigh.g * dt;
         vec3 step_t = exp(-m.extinction * dt);
         vec3 ext = max(m.extinction, vec3(1e-7));
         s.radiance += s.transmittance * (S - S * step_t) / ext;

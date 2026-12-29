@@ -1,20 +1,36 @@
-// The clouds feature's pure parts (PR 2): the noise bake, the world-anchored
-// dither, the layer shell and the noise coordinates. No GPU.
+// The clouds feature: where the field lies on the earth and what the settings mean (clouds.hpp),
+// and what the shaders compute themselves: the layer and the pace of a ray (clouds_ray.h) and the
+// upsample's weights (clouds_upsample.h). No GPU.
 #include "test_harness.hpp"
 
 #include <viper/render/clouds.hpp>
+#include <viper/sim/geo.hpp>
 
 #include <algorithm>
 #include <array>
+#include <clouds_ray.h>
+#include <clouds_upsample.h>
 #include <cmath>
 #include <cstdint>
+#include <tuple>
+#include <utility>
 
 using namespace viper;
 using namespace viper::render::clouds;
+namespace gpu = viper::render::gpu;
 
 namespace {
 
 constexpr double kPlanet = 6360000.0;
+constexpr double kPi = 3.14159265358979;
+constexpr double kRad = kPi / 180.0;
+// A layer of clouds (m).
+constexpr double kBaseM = 2000.0;
+constexpr double kTopM = 3100.0;
+
+struct Interval {
+    double enter, exit;
+};
 
 bool near(double a, double b, double eps) {
     return std::abs(a - b) <= eps;
@@ -28,233 +44,255 @@ double far_root(double eye_h, double mu, double height) {
     return -c * mu + std::sqrt(c * c * mu * mu - c * c + r * r);
 }
 
+// The shader's shell for the layer, in its floats.
+Interval shell(double eye_h, double mu) {
+    const gpu::vec2 piece = gpu::shell_first_piece(
+        static_cast<float>(kPlanet), static_cast<float>(eye_h), static_cast<float>(mu),
+        static_cast<float>(kBaseM), static_cast<float>(kTopM));
+    return {static_cast<double>(piece.x), static_cast<double>(piece.y)};
+}
+
+// Height above the planet at distance t along the ray.
+double height_along(double eye_h, double mu, double t) {
+    const double c = kPlanet + eye_h;
+    return std::sqrt(c * c + 2.0 * c * mu * t + t * t) - kPlanet;
+}
+
+// A ray as the march shader sets it up, for an eye anywhere.
+gpu::CloudRay ray_from(const sim::Vec3& eye, const sim::Vec3& dir) {
+    const sim::geo::Geodetic geo = sim::geo::to_geodetic(eye);
+    const sim::Vec3 up = -sim::geo::ned_frame(geo.latitude, geo.longitude).down;
+    const double height = geo.height.si();
+    const FieldEye e = field_eye(eye, up, height, kPlanet);
+    gpu::CloudRay ray{};
+    ray.eye = {e.place[0], e.place[1], static_cast<float>(height)};
+    ray.offset = {e.offset[0], e.offset[1]};
+    ray.along = {static_cast<float>(sim::dot(dir, field_frame().east)),
+                 static_cast<float>(sim::dot(dir, field_frame().north))};
+    ray.climb = static_cast<float>(sim::dot(dir, up));
+    ray.centre = static_cast<float>(kPlanet + height);
+    ray.spread = 0.002F;
+    return ray;
+}
+
+constexpr std::array<Quality, 5> kQualities{Quality::Film, Quality::Reference, Quality::High,
+                                            Quality::Target, Quality::Low};
+
 }  // namespace
 
-VIPER_TEST("clouds: the noise bake is deterministic and depends on its seed") {
-    const std::vector<std::uint8_t> a = bake_noise(16, kNoiseSeed);
-    const std::vector<std::uint8_t> b = bake_noise(16, kNoiseSeed);
-    CHECK(a.size() == std::size_t{16} * 16 * 16 * 4);
-    CHECK(a == b);
-    CHECK(a != bake_noise(16, kNoiseSeed + 1));
-    // Every channel uses a good part of its range (a flat volume would be a bug).
-    for (std::size_t c = 0; c < 4; ++c) {
-        std::uint8_t lo = 255;
-        std::uint8_t hi = 0;
-        for (std::size_t i = c; i < a.size(); i += 4) {
-            lo = std::min(lo, a[i]);
-            hi = std::max(hi, a[i]);
-        }
-        CHECK(hi - lo > 80);
-    }
-}
+// --- Where the field lies -------------------------------------------------------------------
 
-VIPER_TEST("clouds: the noise volume tiles: no seam across the wrap") {
-    constexpr std::uint32_t n = 32;
-    const std::vector<std::uint8_t> v = bake_noise(n, kNoiseSeed);
-    const auto at = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z, std::size_t c) {
-        return static_cast<double>(v[((static_cast<std::size_t>(z) * n + y) * n + x) * 4 + c]);
+VIPER_TEST("clouds: a place in the world has one place in the field, whatever eye looks at it") {
+    constexpr auto repeat = static_cast<double>(VIPER_CLOUDS_MAP_M);
+    const auto apart = [](float a, float b) {
+        const double d = static_cast<double>(a) - static_cast<double>(b);
+        return std::abs(d - repeat * std::round(d / repeat));
     };
-    for (std::size_t c = 0; c < 4; ++c) {
-        double seam = 0.0;
-        double inner = 0.0;
-        for (std::uint32_t z = 0; z < n; ++z) {
-            for (std::uint32_t y = 0; y < n; ++y) {
-                seam += std::abs(at(n - 1, y, z, c) - at(0, y, z, c));
-                inner += std::abs(at(15, y, z, c) - at(16, y, z, c));
-            }
-        }
-        // The wrap neighbours differ no more than ordinary neighbours do (with slack).
-        CHECK(seam <= inner * 1.5 + 64.0);
-    }
-}
-
-VIPER_TEST("clouds: the dither is a pure function of the world cell, whatever the camera") {
-    const sim::Vec3 eye_a{6.0e6 + 0.25, -2.0e6 + 0.5, 1.5e6 + 0.75};
-    const sim::Vec3 eye_b{eye_a.x + 13.0, eye_a.y - 7.0, eye_a.z + 5.0};
-    const EyeCell ca = eye_cell(eye_a);
-    const EyeCell cb = eye_cell(eye_b);
-    CHECK(ca.metre[0] == 6000000 && ca.remainder[0] == 0.25F);
-    for (std::uint32_t shift = 0; shift < 5; ++shift) {
-        for (int i = -20; i <= 20; ++i) {
-            const std::array<float, 3> rel_a{static_cast<float>(i) * 3.5F,
-                                             11.0F - static_cast<float>(i),
-                                             -4.25F * static_cast<float>(i)};
-            // The same world point as seen from the other eye.
-            const std::array<float, 3> rel_b{rel_a[0] - 13.0F, rel_a[1] + 7.0F, rel_a[2] - 5.0F};
-            const float da = dither_for_sample(ca, rel_a, shift);
-            CHECK(da == dither_for_sample(cb, rel_b, shift));
-            CHECK(da >= 0.0F && da < 1.0F);
-        }
-    }
-    // Eyes whose fractional parts differ: the world point is the same, so
-    // the dither is. (Whole-metre offsets alone cannot catch a remainder bug.)
-    const sim::Vec3 eye_c{eye_a.x + 0.375, eye_a.y - 0.625, eye_a.z + 2.25};
-    const EyeCell cc = eye_cell(eye_c);
-    for (uint32_t shift = 0; shift < 5; ++shift) {
-        for (int i = -20; i <= 20; i += 7) {
-            const std::array<float, 3> rel_a{static_cast<float>(i) * 3.5F,
-                                             11.0F - static_cast<float>(i),
-                                             -4.25F * static_cast<float>(i)};
-            const std::array<float, 3> rel_c{rel_a[0] - 0.375F, rel_a[1] + 0.625F,
-                                             rel_a[2] - 2.25F};
-            CHECK(dither_for_sample(ca, rel_a, shift) == dither_for_sample(cc, rel_c, shift));
-        }
-    }
-    // The same cell is the same value; the cells spread over 0..1 evenly enough.
-    CHECK(dither_at({100, 200, 300}, 0) == dither_at({100, 200, 300}, 0));
-    CHECK(dither_at({100, 200, 300}, 3) == dither_at({103, 207, 301}, 3));  // one 8 m cell
-    CHECK(dither_at({-1, -1, -1}, 2) == dither_at({-4, -2, -3}, 2));        // floor, not truncation
-    double sum = 0.0;
-    int below = 0;
-    constexpr int kCells = 16 * 16 * 16;
-    for (int z = 0; z < 16; ++z) {
-        for (int y = 0; y < 16; ++y) {
-            for (int x = 0; x < 16; ++x) {
-                const float d = dither_at({x - 8, y - 8, z - 8}, 0);
-                sum += static_cast<double>(d);
-                below += d < 0.5F ? 1 : 0;
-            }
-        }
-    }
-    CHECK(near(sum / kCells, 0.5, 0.03));
-    CHECK(near(static_cast<double>(below) / kCells, 0.5, 0.05));
-}
-
-VIPER_TEST("clouds: the dither cell is about one march pixel wide, 1 m to 256 m") {
-    CHECK(dither_shift(1000.0, 0.001) == 0);   // under a metre: the finest
-    CHECK(dither_shift(20000.0, 0.001) == 4);  // 20 m: a 16 m cell
-    CHECK(dither_shift(1.0e7, 0.01) == 8);     // capped at 256 m
-}
-
-VIPER_TEST("clouds: each eye's split position gives the eye back") {
-    // Two eyes an interpupillary distance apart, at ECEF magnitudes: the metre
-    // is exact, the float remainder good to its own rounding (under 0.1 um).
-    for (const sim::Vec3 eye : {sim::Vec3{-1916234.4567, -4742512.8912, 3781004.0009},
-                                sim::Vec3{-1916234.3927, -4742512.8912, 3781003.9999}}) {
-        const EyeCell c = eye_cell(eye);
-        const std::array<double, 3> e{eye.x, eye.y, eye.z};
-        for (std::size_t i = 0; i < 3; ++i) {
-            CHECK(c.remainder[i] >= 0.0F && c.remainder[i] <= 1.0F);
-            CHECK(near(static_cast<double>(c.metre[i]) + static_cast<double>(c.remainder[i]), e[i],
-                       1e-7));
-        }
-    }
-}
-
-VIPER_TEST("clouds: both eyes read the same dither at the same world point") {
-    const sim::Vec3 left{-1916234.4567, -4742512.8912, 3781004.0009};
-    for (const double apart : {0.064, 3.0}) {
-        const sim::Vec3 right{left.x + apart, left.y - apart * 0.5, left.z + apart * 0.25};
-        for (int i = 1; i <= 50; ++i) {
-            // World points in the middle of their metre cell, out to 2.5 km.
-            const sim::Vec3 at{-1916234.5 + 37.0 * i, -4742512.5 - 11.0 * i, 3781004.5 + 29.0 * i};
-            const auto rel = [&at](const sim::Vec3& eye) {
-                return std::array<float, 3>{static_cast<float>(at.x - eye.x),
-                                            static_cast<float>(at.y - eye.y),
-                                            static_cast<float>(at.z - eye.z)};
-            };
-            for (std::uint32_t shift = 0; shift < 5; ++shift) {
-                CHECK(dither_for_sample(eye_cell(left), rel(left), shift) ==
-                      dither_for_sample(eye_cell(right), rel(right), shift));
+    // Over the anchor, where the field repeats (72,750 m east of it the eye's place jumps), and
+    // 700 km away.
+    for (const auto& [lat, lon] :
+         {std::pair{36.12, -115.18}, std::pair{36.12, -114.8277}, std::pair{41.0, -121.0}}) {
+        const sim::geo::Geodetic at{sim::degrees(lat), sim::degrees(lon), sim::metres(2600.0)};
+        const sim::Vec3 eye = sim::geo::to_ecef(at);
+        const sim::geo::NedFrame ned = sim::geo::ned_frame(at.latitude, at.longitude);
+        // The other eye, the next frame, and a kilometre on.
+        for (const double moved : {0.064, 2.67, 1000.0}) {
+            const sim::Vec3 other = eye + ned.east * moved + ned.north * (0.3 * moved);
+            for (int i = 0; i < 200; ++i) {
+                const double azimuth = 0.7 * i;
+                const double away = 50.0 + 200.0 * i;
+                const sim::Vec3 world = eye + ned.north * (std::cos(azimuth) * away) +
+                                        ned.east * (std::sin(azimuth) * away) +
+                                        ned.down * (away * away / (2.0 * kPlanet) - 3.0 * i);
+                const auto seen_from = [&world](const sim::Vec3& from) {
+                    const double t = std::sqrt(sim::dot(world - from, world - from));
+                    return gpu::cloud_ray_at(ray_from(from, sim::normalized(world - from)),
+                                             static_cast<float>(t));
+                };
+                const gpu::vec3 a = seen_from(eye);
+                const gpu::vec3 b = seen_from(other);
+                // The planet's sphere is laid under each eye, so the height of a far place differs
+                // a little: by 0.03 mm for each metre the eye moves, at 40 km.
+                const double most = 0.03 + moved * 6e-5 * (away / 40000.0);
+                CHECK(apart(a.x, b.x) < most);
+                CHECK(apart(a.y, b.y) < most);
+                CHECK(near(static_cast<double>(a.z), static_cast<double>(b.z), most));
             }
         }
     }
 }
 
-VIPER_TEST("clouds: the noise origin is the eye's position in tiles, modulo eight tiles") {
-    const sim::Vec3 eye{6.1e6, -2.3e6, 1.7e6};
-    const std::array<float, 3> a = noise_origin(eye_cell(eye));
-    const std::array<float, 3> b = noise_origin(eye_cell(
-        {eye.x + 8.0 * kNoiseTileM, eye.y - 16.0 * kNoiseTileM, eye.z + 24.0 * kNoiseTileM}));
-    for (std::size_t i = 0; i < 3; ++i) {
-        CHECK(a[i] >= 0.0F && a[i] < 8.0F);
-        CHECK(a[i] == b[i]);
+VIPER_TEST("clouds: clouds stand upright and keep their size far from the anchor") {
+    for (const auto& [lat, lon, squeezed] :
+         {std::tuple{36.12, -115.18, 1e-5}, std::tuple{37.5, -113.0, 2e-3},
+          std::tuple{41.0, -121.0, 8e-3}}) {
+        const auto place = [](double latitude, double longitude, double height) {
+            const sim::Vec3 eye = sim::geo::to_ecef(
+                {sim::degrees(latitude), sim::degrees(longitude), sim::metres(height)});
+            return gpu::cloud_ray_at(ray_from(eye, {0.0, 0.0, 1.0}), 0.0F);
+        };
+        const gpu::vec3 base = place(lat, lon, kBaseM);
+        const gpu::vec3 top = place(lat, lon, kTopM);
+        CHECK(near(static_cast<double>(base.x), static_cast<double>(top.x), 0.5));
+        CHECK(near(static_cast<double>(base.y), static_cast<double>(top.y), 0.5));
+        CHECK(near(static_cast<double>(top.z - base.z), kTopM - kBaseM, 0.01));
+        // About 100 m north, on the ground: 111.0 km a degree here.
+        const gpu::vec3 north = place(lat + 0.0009, lon, 0.0);
+        const gpu::vec3 here = place(lat, lon, 0.0);
+        const sim::Vec3 a = sim::geo::to_ecef({sim::degrees(lat), sim::degrees(lon), {}});
+        const sim::Vec3 b = sim::geo::to_ecef({sim::degrees(lat + 0.0009), sim::degrees(lon), {}});
+        const double real = std::sqrt(sim::dot(b - a, b - a));
+        const double drawn = std::hypot(static_cast<double>(north.x - here.x),
+                                        static_cast<double>(north.y - here.y));
+        CHECK(near(drawn / real, 1.0, squeezed + 5e-4));
     }
 }
 
-VIPER_TEST("clouds: the noise origin keeps every shader lookup anchored across a tile wrap") {
-    // The shader reads the weather field at q * 0.125, so crossing a tile
-    // boundary must not move q by a non-integer amount: with a modulo-one
-    // origin the coverage field jumped by 1/8 of its period every 12 km.
-    constexpr double tile = kNoiseTileM;
-    const sim::Vec3 world{6.1e6, -2.3e6, 1.7e6};
-    const auto fract = [](double v) { return v - std::floor(v); };
-    const auto q_for = [&](const sim::Vec3& eye) {
-        const std::array<float, 3> o = noise_origin(eye_cell(eye));
-        return std::array<double, 3>{static_cast<double>(o[0]) + (world.x - eye.x) / tile,
-                                     static_cast<double>(o[1]) + (world.y - eye.y) / tile,
-                                     static_cast<double>(o[2]) + (world.z - eye.z) / tile};
-    };
-    // Straddling the eight-tile wrap and a one-tile boundary alike.
-    for (const std::array<double, 2> pair :
-         {std::array<double, 2>{7.9, 8.9}, std::array<double, 2>{0.9, 1.9}}) {
-        const std::array<double, 3> qa = q_for({pair[0] * tile, 0.0, 0.0});
-        const std::array<double, 3> qb = q_for({pair[1] * tile, 0.0, 0.0});
-        for (std::size_t i = 0; i < 3; ++i) {
-            CHECK(near(fract(qa[i]), fract(qb[i]), 2e-6));
-            CHECK(near(fract(qa[i] * 0.125), fract(qb[i] * 0.125), 2e-6));
-        }
+VIPER_TEST("clouds: the sun in the field is where it is over the eye, never on the horizon") {
+    const sim::geo::Geodetic at{sim::degrees(37.0), sim::degrees(-114.0), sim::metres(0.0)};
+    const sim::geo::NedFrame ned = sim::geo::ned_frame(at.latitude, at.longitude);
+    for (const double height : {60.0, 10.0, 3.0, 0.0, -5.0}) {
+        const sim::Vec3 sun = ned.north * (std::cos(1.0) * std::cos(height * kRad)) +
+                              ned.east * (std::sin(1.0) * std::cos(height * kRad)) -
+                              ned.down * std::sin(height * kRad);
+        const render::float3 f = field_sun(sun, -ned.down);
+        CHECK(near(static_cast<double>(dot(f, f)), 1.0, 1e-5));
+        CHECK(near(static_cast<double>(f.z), std::max(std::sin(height * kRad), 0.035), 1e-6));
+        CHECK(near(std::atan2(static_cast<double>(f.x), static_cast<double>(f.y)), 1.0, 0.03));
     }
+    const render::float3 overhead = field_sun(-ned.down, -ned.down);
+    CHECK(near(static_cast<double>(overhead.z), 1.0, 1e-6));
 }
+
+// --- A ray in the layer ---------------------------------------------------------------------
 
 VIPER_TEST("clouds: the shell is a height band around the planet, not a plane") {
-    constexpr double base = 2000.0;
-    constexpr double top = 3500.0;
+    constexpr double top = kTopM;
     // Under the deck, straight up: in at the base, out at the top.
-    ShellHits h = intersect_shell(600.0, 1.0, kPlanet, base, top);
-    CHECK(h.count == 1);
-    CHECK(near(h.pieces[0].enter, 1400.0, 1e-3) && near(h.pieces[0].exit, 2900.0, 1e-3));
+    Interval h = shell(600.0, 1.0);
+    CHECK(near(h.enter, 1400.0, 0.5) && near(h.exit, 2500.0, 0.5));
     // Inside it, straight up and straight down.
-    h = intersect_shell(2500.0, 1.0, kPlanet, base, top);
-    CHECK(h.count == 1 && near(h.pieces[0].enter, 0.0, 0.0) &&
-          near(h.pieces[0].exit, 1000.0, 1e-3));
-    h = intersect_shell(2500.0, -1.0, kPlanet, base, top);
-    CHECK(h.count == 2);  // out at the base, then the far side of the planet
-    CHECK(near(h.pieces[0].enter, 0.0, 0.0) && near(h.pieces[0].exit, 500.0, 1e-3));
-    CHECK(h.pieces[1].enter > 1.0e7);
+    h = shell(2500.0, 1.0);
+    CHECK(near(h.enter, 0.0, 0.0) && near(h.exit, 600.0, 0.5));
+    h = shell(2500.0, -1.0);
+    CHECK(near(h.enter, 0.0, 0.0) && near(h.exit, 500.0, 0.5));
     // Above it, looking down: in at the top, out at the base.
-    h = intersect_shell(5000.0, -1.0, kPlanet, base, top);
-    CHECK(h.count == 2 && near(h.pieces[0].enter, 1500.0, 1e-3) &&
-          near(h.pieces[0].exit, 3000.0, 1e-3));
-    // Never enters: above and looking up or level; below the deck's own horizon cone...
-    CHECK(intersect_shell(5000.0, 1.0, kPlanet, base, top).count == 0);
-    CHECK(intersect_shell(5000.0, 0.0, kPlanet, base, top).count == 0);
-    // ...and the horizon matters: from inside, a level ray leaves through the top
-    // at the distance the curvature gives, not never.
-    h = intersect_shell(2500.0, 0.0, kPlanet, base, top);
-    CHECK(h.count == 1);
-    CHECK(near(h.pieces[0].exit, far_root(2500.0, 0.0, top), 1e-2));
-    CHECK(h.pieces[0].exit > 100000.0 && h.pieces[0].exit < 120000.0);
-    // A ray from just above the base that dips just under it re-enters the
-    // shell well inside kMaxRangeM (the second piece is not the far side of
-    // the planet): the GLSL march covers it by marching through the hole.
-    {
-        const double dip = 1990.0;
-        // A ray from 2200 m dipping to 1990 m: mu is negative (initially
-        // downward), so the closest approach to the planet is ahead of the eye.
-        const double mu = -std::sqrt(1.0 - ((kPlanet + dip) / (kPlanet + 2200.0)) *
-                                               ((kPlanet + dip) / (kPlanet + 2200.0)));
-        h = intersect_shell(2200.0, mu, kPlanet, base, top);
-        CHECK(h.count == 2);
-        CHECK(h.pieces[1].enter > 0.0 && h.pieces[1].enter < kMaxRangeM);
+    h = shell(5000.0, -1.0);
+    CHECK(near(h.enter, 1900.0, 0.5) && near(h.exit, 3000.0, 0.5));
+    // Never inside: above it and looking up or level.
+    CHECK(!(shell(5000.0, 1.0).exit > shell(5000.0, 1.0).enter));
+    CHECK(!(shell(5000.0, 0.0).exit > shell(5000.0, 0.0).enter));
+    // From inside, a level ray leaves through the top at the distance the curvature
+    // gives, not never; from under the deck it reaches the base the same way.
+    h = shell(2500.0, 0.0);
+    CHECK(near(h.exit, far_root(2500.0, 0.0, top), 1.0));
+    CHECK(h.exit > 80000.0 && h.exit < 95000.0);
+    CHECK(near(shell(600.0, 0.0).enter, far_root(600.0, 0.0, kBaseM), 1.0));
+}
+
+VIPER_TEST("clouds: the march starts where the ray enters the layer and stays in it") {
+    constexpr double top = kTopM;
+    constexpr double kMaxRangeM = 100000.0;
+    constexpr double tolerance = 2.0;  // m, the shader's floats
+    const auto inside = [&](double height, double slack) {
+        return height > kBaseM - slack && height < top + slack;
+    };
+    int marched = 0;
+    for (const double eye :
+         {100.0, 760.0, 1830.0, 1990.0, 2010.0, 2750.0, 3490.0, 3510.0, 9000.0}) {
+        for (int half_degrees = -120; half_degrees <= 120; ++half_degrees) {
+            const double mu = std::sin(half_degrees * 3.14159265358979 / 360.0);
+            const Interval h = shell(eye, mu);
+            if (h.exit <= h.enter || h.enter > kMaxRangeM) {
+                // Nothing to march: right only if the ray meets no layer within range.
+                for (int i = 0; i < 200; ++i) {
+                    CHECK(!inside(height_along(eye, mu, kMaxRangeM * i / 200.0), -tolerance));
+                }
+                continue;
+            }
+            ++marched;
+            for (int i = 0; i <= 24; ++i) {
+                const double t = h.enter + (h.exit - h.enter) * i / 24.0;
+                CHECK(inside(height_along(eye, mu, t), tolerance));
+            }
+            // It ends where the ray leaves the layer, and starts there or at the eye.
+            CHECK(!inside(height_along(eye, mu, h.exit + 200.0), -tolerance) ||
+                  h.exit > kMaxRangeM);
+            CHECK(near(h.enter, 0.0, 0.0) ||
+                  !inside(height_along(eye, mu, h.enter - 1.0), -tolerance));
+        }
     }
-    // From under the deck a level ray reaches it at the curvature distance too.
-    h = intersect_shell(600.0, 0.0, kPlanet, base, top);
-    CHECK(h.count == 1);
-    CHECK(near(h.pieces[0].enter, far_root(600.0, 0.0, base), 1e-2));
-    // Pieces are ordered and positive.
-    for (double eye : {100.0, 1900.0, 2000.0, 2750.0, 3500.0, 9000.0}) {
-        for (double mu : {-1.0, -0.2, -0.01, 0.0, 0.01, 0.2, 1.0}) {
-            const ShellHits s = intersect_shell(eye, mu, kPlanet, base, top);
-            double last = 0.0;
-            for (int i = 0; i < s.count; ++i) {
-                CHECK(s.pieces[static_cast<std::size_t>(i)].enter >= last);
-                CHECK(s.pieces[static_cast<std::size_t>(i)].exit >=
-                      s.pieces[static_cast<std::size_t>(i)].enter);
-                last = s.pieces[static_cast<std::size_t>(i)].exit;
+    CHECK(marched > 500);
+}
+
+VIPER_TEST("clouds: a ray gets to its end however few looks it has") {
+    for (const int samples : {8, 64, 96, 128, 256}) {
+        for (const float start : {0.0F, 300.0F, 20000.0F}) {
+            for (const float end : {start + 50.0F, start + 4000.0F, 100000.0F}) {
+                // Every third look is one that brings it no further.
+                float t = start;
+                for (int left = samples; left > 0; --left) {
+                    t += left % 3 == 2 ? 0.0F
+                                       : gpu::cloud_pace(t, end, static_cast<float>(left),
+                                                         static_cast<float>(samples));
+                }
+                CHECK(t > end - 0.01F * end);
             }
         }
     }
+    // With looks to spare it does not hurry: near clouds are looked at closely.
+    CHECK(gpu::cloud_pace(1500.0F, 100000.0F, 120.0F, 128.0F) < 25.0F);
+}
+
+// --- The upsample and the settings ----------------------------------------------------------
+
+VIPER_TEST("clouds: a pixel beside a ridge or the cockpit takes the cloud its own depth sees") {
+    using gpu::near_march_weight;
+    using gpu::wide_march_weight;
+    constexpr float sky = 1.0e7F;
+    constexpr float ridge = 6000.0F;
+    constexpr float cockpit = 0.8F;
+    const auto none_of_four_fits = [](float stopped, float here) {
+        return near_march_weight(1.0F, stopped, here) < gpu::MARCH_NONE_FITS;
+    };
+    // The march pixel holding a pixel has a bilinear weight of at least a quarter.
+    for (const float here : {cockpit, 300.0F, ridge, 40000.0F, sky}) {
+        CHECK(near_march_weight(0.25F, here, here) > gpu::MARCH_NONE_FITS);
+    }
+    for (const auto& [here, edge] : {std::pair{sky, ridge}, std::pair{sky, cockpit},
+                                     std::pair{ridge, cockpit}, std::pair{40000.0F, ridge}}) {
+        CHECK(none_of_four_fits(edge, here));
+        // One further out that fits outweighs all fifteen others together.
+        CHECK(wide_march_weight(2.0F, 2.0F, here, here) >
+              3.0F * 15.0F * wide_march_weight(0.5F, 0.5F, edge, here));
+        // Without one, what is in front of the edge is in front of the pixel too.
+        CHECK(wide_march_weight(0.5F, 0.5F, edge, here) > 0.0F);
+        // The other way round the march saw past the pixel: never.
+        CHECK(none_of_four_fits(here, edge));
+        CHECK(near(static_cast<double>(wide_march_weight(0.0F, 0.0F, here, edge)), 0.0, 0.0));
+    }
+}
+
+VIPER_TEST("clouds: the settings go from dear to cheap, and their names give them back") {
+    double rays = 1.0;
+    std::uint32_t steps = kMostSteps + 1;
+    for (const Quality q : kQualities) {
+        CHECK(parse_quality(quality_name(q)) == q);
+        const QualityNumbers n = quality_numbers(q);
+        CHECK(n.march_scale <= rays && n.march_scale >= 0.25);
+        rays = n.march_scale;
+        // The GPU's time hangs on the longest rays: none of the settings to fly with has more.
+        const bool to_fly_with = q != Quality::Film && q != Quality::Reference;
+        CHECK(n.steps <= steps && (n.steps <= 200 || !to_fly_with));
+        CHECK(n.near_steps <= n.steps);
+        steps = n.steps;
+        CHECK(effective_steps(0, q) == n.steps && effective_steps(300, q) == 300);
+        CHECK(near(effective_scale(0.0, q), n.march_scale, 0.0));
+        CHECK(near(effective_scale(0.3, q), 0.3, 0.0));
+    }
+    CHECK(!parse_quality("crude") && !parse_quality(""));
+    CHECK(effective_steps(1, Quality::Low) == 4);
+    CHECK(effective_steps(5000, Quality::Low) == kMostSteps);
 }
 
 VIPER_TEST("clouds: the march image is the target scaled, never empty") {
@@ -265,19 +303,18 @@ VIPER_TEST("clouds: the march image is the target scaled, never empty") {
 }
 
 VIPER_TEST("clouds: in a headset the march is sized by angle, not by the eye image") {
-    // A square eye of 100 degrees: 2 tan 50 of tangent across.
+    // A square eye of 100 degrees across, 1.744 radians.
     const std::array<render::Fov, 2> eyes{render::Fov{1.19, 1.19, 1.19, 1.19},
                                           render::Fov{1.19, 1.19, 1.19, 1.19}};
-    // 2.38 / (2 * 1.069167e-3) = 1113 march pixels at scale 0.5, whatever the eye image is.
-    CHECK((march_extent_by_angle({2560, 2560}, eyes, 0.5) == Extent2{1113, 1113}));
-    CHECK((march_extent_by_angle({3600, 3600}, eyes, 0.5) == Extent2{1113, 1113}));
-    CHECK((march_extent_by_angle({3600, 3600}, eyes, 1.0) == Extent2{2226, 2226}));
+    // 1.744 * 0.5 / 1.069167e-3 = 816 march pixels at scale 0.5, whatever the eye image is.
+    CHECK((march_extent_by_angle({2560, 2560}, eyes, 0.5) == Extent2{816, 816}));
+    CHECK((march_extent_by_angle({3200, 3200}, eyes, 0.5) == Extent2{816, 816}));
+    CHECK((march_extent_by_angle({3200, 3200}, eyes, 1.0) == Extent2{1631, 1631}));
     // Never finer than the eye image, never coarser than a quarter of it.
     CHECK((march_extent_by_angle({800, 800}, eyes, 0.5) == Extent2{800, 800}));
     CHECK((march_extent_by_angle({8000, 8000}, eyes, 0.5) == Extent2{2000, 2000}));
-    // The finest axis of any eye sets the one image; the target's shape is kept.
+    // The widest eye along each axis sets the one image: atan 1 + atan 1.4 across.
     const std::array<render::Fov, 2> uneven{render::Fov{1.0, 1.0, 1.0, 1.0},
                                             render::Fov{1.0, 1.4, 1.0, 1.0}};
-    const Extent2 e = march_extent_by_angle({2400, 2400}, uneven, 0.5);
-    CHECK((e == Extent2{1122, 1122}));
+    CHECK((march_extent_by_angle({2400, 2400}, uneven, 0.5) == Extent2{812, 735}));
 }

@@ -12,6 +12,8 @@
 #   gpu      the real GPU: viper --self-test with validation layers, then
 #            runway and air screenshots to look at (not compared: the
 #            reference pictures are lavapipe's)
+#   skies    every sky (tests/render/skies.views), pictures and GPU times, with validation layers; with an
+#            earlier run also what has changed since: run it before and after a change
 #   vr       headset smoke test: SteamVR running and headset on; asks first
 #   bake     small Nellis dev bake with a worker and memory cap, then
 #            check_theatre.py on the result; asks first
@@ -37,6 +39,9 @@
 #            shadowed runs in VIPER_CHECK_SHADOW_ARGS (e.g. --stress-shadow-trees)
 #   bench-shadows-vr  the same off, frozen and live in the headset, 500 ft over the Strip; live
 #            with casters all around, then near the view with --stress-shadow-far-texels 1, 2, 3
+#   bench-clouds-vr  the clouds in the headset, 12 runs of 900 frames: four skies from below and
+#            at the mountains, another two qualities at the mountains, once over the city, and once
+#            without clouds. Needs the nevada bake; merges the rows into tests/bench/README.md
 #   bench-scene-vr  what the ground, houses and trees cost in the headset: 500 ft over the Strip
 #            and over the Spring Mountains' pines, with --stress-min-pixels 0.5, 1, 2 (Strip),
 #            --stress-tree-far-pixels 0, 8, 16 (pines) and --terrain-mesh fixed and
@@ -93,7 +98,7 @@ expanded=()
 for s in "${steps[@]}"; do
     case "$s" in
         all) expanded+=(build test lint models gpu) ;;
-        build | test | lint | models | gpu | vr | bench | bench-vr | stress | bench-stress | bench-shadows | bench-shadows-vr | bench-scene-vr | bake) expanded+=("$s") ;;
+        build | test | lint | models | gpu | skies | vr | bench | bench-vr | stress | bench-stress | bench-shadows | bench-shadows-vr | bench-clouds-vr | bench-scene-vr | bake) expanded+=("$s") ;;
         *) echo "unknown step $s (see --help)" >&2; exit 2 ;;
     esac
 done
@@ -234,6 +239,23 @@ step_gpu() {
             echo "-- informational diff against the committed $s.png (not a failure)"
             "$diff" "$out/$s.png" "tests/render/golden/$s.png" || true
         done
+    fi
+}
+
+step_skies() {
+    need_app || return 1
+    local dir="$root/build/local-check/skies"
+    if [ -d "$dir/now" ]; then
+        rm -rf "$dir/before"
+        mv "$dir/now" "$dir/before"
+    fi
+    "$app" --validation "${driver_args[@]}" --log-dir "$out/logs" --theatre data/terrain/nellis-test \
+        --fov 60 --utc 2026-10-15T20:30 --views tests/render/skies.views --views-out "$dir/now" || return 1
+    echo "pictures: $dir/now"
+    if [ -d "$dir/before" ]; then
+        # Changed skies may well be what was wanted: to look at, not a failure.
+        python3 -I tests/render/compare_views.py "$dir/before" "$dir/now" --sheet "$dir/changes.jpg" || true
+        echo "side by side: $dir/changes.jpg"
     fi
 }
 
@@ -389,14 +411,19 @@ step_stress() {
     grep -o '"stress":{[^}]*}' "$rows"
 }
 
+# las_vegas_theatre: the nevada bake unless --theatre named another; the default theatre (a few
+# km around the runways) has no Las Vegas.
+las_vegas_theatre() {
+    [ "$theatre" != "$root/data/terrain/nellis-test" ] ||
+        theatre="${XDG_CACHE_HOME:-$HOME/.cache}/viper/out/nevada"
+}
+
 # stress_prepare: sets scene to the stress scene's id and theatre to the one that holds
 # it; returns 77 (skip) without the scene file.
 stress_prepare() {
     scene="${VIPER_CHECK_STRESS_SCENE:-vegas}"
     local file="${XDG_CACHE_HOME:-$HOME/.cache}/viper/stress/$scene.vscene"
-    # The default theatre (a few km around the runways) has no Las Vegas.
-    [ "$theatre" = "$root/data/terrain/nellis-test" ] &&
-        theatre="${XDG_CACHE_HOME:-$HOME/.cache}/viper/out/nevada"
+    las_vegas_theatre
     [ -f "$file" ] || { skip "no stress scene at $file (tools/stress/README.md)"; return; }
     echo "scene: $scene, $(sha256sum "$file" | cut -c1-16) (sha256 of the file; the rows carry its own hash)"
 }
@@ -468,6 +495,43 @@ step_bench-shadows-vr() {
         return 1
     fi
     bench_merge "$rows" || rc=1
+    return $rc
+}
+
+step_bench-clouds-vr() {
+    local scene rc=0 rows="$out/bench-clouds-vr-rows.jsonl" frames="${VIPER_CHECK_BENCH_FRAMES:-900}"
+    local vr=(--vr --bench-hz 75) quality sky
+    las_vegas_theatre
+    VIPER_CHECK_BENCH_CAMERAS="$root/tests/bench/clouds.cameras" bench_prepare || return
+    : > "$rows"
+    echo "Put the headset down, awake. How it lies does not matter: every run looks level along the"
+    echo "camera's heading. A run only counts frames the headset takes, so it stalls if the headset"
+    echo "falls asleep: cover its proximity sensor, or turn off SteamVR's pause when idle. A run that"
+    echo "takes minutes has stalled: wake the headset and it goes on."
+    confirm "SteamVR running at 75 Hz, headset awake?" || { skip "not confirmed"; return; }
+    bench_names=(clouds-below clouds-rock)
+    for sky in congestus decks layers storm-line; do
+        bench_cameras_run "clouds-vr-$sky" "$frames" "$rows" "${vr[@]}" --clouds-weather "$sky" || rc=1
+    done
+    bench_names=(clouds-rock)
+    for quality in high low; do
+        bench_cameras_run "clouds-vr-congestus-$quality" "$frames" "$rows" "${vr[@]}" --clouds-weather congestus \
+            --clouds-quality "$quality" || rc=1
+    done
+    bench_cameras_run clouds-vr-off "$frames" "$rows" "${vr[@]}" || rc=1
+    if stress_prepare; then
+        bench_names=(clouds-below)
+        bench_cameras_run clouds-vr-city "$frames" "$rows" "${vr[@]}" --clouds-weather congestus \
+            --stress "$scene" --stress-shadows || rc=1
+    else
+        echo "left out: the run over the city with live shadows"
+    fi
+    if grep -q "flat screen only" "$out"/clouds-vr-*.log 2> /dev/null; then
+        echo "fell back to the flat screen: no OpenXR runtime or headset"
+        return 1
+    fi
+    bench_merge "$rows" || rc=1
+    echo "rows: $rows; table: tests/bench/README.md (commit the change first, then the table)"
     return $rc
 }
 

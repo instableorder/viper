@@ -25,7 +25,7 @@ namespace viper::render {
 // Cameras drawn together into one target with multiview (a VR view's two
 // eyes). A frame may have any number of views (Renderer, ViewSpec).
 inline constexpr std::uint32_t kMaxViews = 2;
-inline constexpr std::uint32_t kPushBytes = 64;
+inline constexpr std::uint32_t kPushBytes = 128;  // every GPU has at least that
 // Velocity target value where nothing moving was drawn (pixels; far
 // beyond any real motion, and exact in half floats).
 inline constexpr float kVelocityNone = 32768.0F;
@@ -42,6 +42,7 @@ inline constexpr std::uint32_t kSkyIrradianceBuffer = 6;
 // shader variants that receive them use these two.
 inline constexpr std::uint32_t kSunMaps = 7;
 inline constexpr std::uint32_t kSunShadowBuffer = 8;
+inline constexpr std::uint32_t kCloudShade = 9;
 
 // The scene target's formats: pipelines are built for these and rebuilt
 // only when they change (never on a plain resize).

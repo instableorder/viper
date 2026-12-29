@@ -37,30 +37,43 @@ struct ViewData {
     vec4 fov;          // tangents: left, right, up, down
     vec4 eye_up;       // xyz geodetic up at the eye (ECEF), w eye height above ellipsoid (m)
     vec4 viewport;     // width, height, 1/width, 1/height (pixels of the scene target)
-    // The eye's ECEF position in two pieces (clouds::EyeCell): the integer metre
-    // is exact, the float remainder is rounded (under 1e-7 m). For patterns
-    // anchored to the world.
-    vec4 eye_rem;  // xyz remainder within the integer metre (m), w unused
-    int eye_x;     // integer metre
-    int eye_y;
-    int eye_z;
-    int eye_pad;
+    // The eye in the cloud field (clouds::FieldEye): xy its place, zw from the anchor's axis.
+    vec4 cloud_eye;
 };
 
 // Set 0 binding 0, every pipeline (std140).
 struct FrameUniforms {
     VIPER_ARRAY(ViewData, views, VIPER_MAX_VIEWS);
     mat4 cockpit;  // cockpit model (body axes, metres from the design eye) -> camera-relative ECEF
-    mat4 body_to_ecef;   // rotation, aircraft body axes (x fwd, y right, z down) -> ECEF
-    vec4 sun_dir;        // ECEF unit vector to the sun, w = cos of the sun's angular radius
-    vec4 sun_illum;      // rgb solar illuminance at the top of the atmosphere (lux), w unused
-    vec4 atmo;           // x bottom radius km, y top radius km, z camera radius km, w haze range km
-    vec4 hud_rect;       // HUD field: az min, az max, el min, el max (radians, body)
-    vec4 hud_color;      // rgb, already exposed (does not follow the scene), w unused
-    vec4 params;         // x 1: "photos" view, y view count, z terrain relief lighting, w mie scale
+    mat4 body_to_ecef;  // rotation, aircraft body axes (x fwd, y right, z down) -> ECEF
+    vec4 sun_dir;       // ECEF unit vector to the sun, w = cos of the sun's angular radius
+    vec4 sun_illum;  // rgb solar illuminance at the top of the atmosphere (lux), w how deep the low
+                     // clouds are (m)
+    vec4 atmo;       // x bottom radius km, y top radius km, z camera radius km, w haze range km
+    vec4 hud_rect;   // HUD field: az min, az max, el min, el max (radians, body)
+    vec4 hud_color;  // rgb, already exposed (does not follow the scene), w unused
+    vec4 params;     // x 1: "photos" view, y view count, z terrain relief lighting, w mie scale
     vec4 ground_albedo;  // rgb albedo of the backdrop and the sphere beyond, w unused
     mat4 sky_frame;      // rotation ECEF -> sky frame at the reference eye (x towards the
                          // sun's azimuth, z geodetic up): mat3(sky_frame) * d
+    vec4 cloud_east;   // xyz the cloud field's axes in ECEF (clouds::FieldFrame), w above 0: clouds
+                       // shade the scene (cloud_shade.glsl); 1 less what those above 4 km take
+                       // away of the light on the air
+    vec4 cloud_north;  // w share of the light on the air that clouds up to 4 km take away
+    vec4 cloud_sun;    // xyz unit vector to the sun in the field, w the clouds' base (m)
+    // Mist (atmosphere.glsl): x of light, the share it takes over a km, for a short way, 0: there
+    // is none, y up to which height it is that thick, z above which there is none (km above the
+    // ellipsoid), w 1: the haze volume knows how much light the clouds leave the air, 2: and the
+    // eye is under closed cloud.
+    vec4 mist;
+    // Of the light on the air (atmosphere.glsl): x what wide low clouds take away under them, y and
+    // z the heights between which that ends (m), w what wide high ones take. None for an eye over
+    // closed cloud.
+    vec4 air_shade;
+    // x how high the sun counts for the exposure at most, as the sine of its height. Heaps of cloud
+    // show their sides, which a high sun lights no better than one half way up. y how many times as
+    // bright it is between two closed decks (clouds::LightLeft). The rest unused.
+    vec4 cloud_look;
 };
 
 // Set 0 binding 5 (std430): written by exposure.comp at the end of a frame.
@@ -327,15 +340,132 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
                                                  // map, z texel (m), w width (m)
 };
 
+// The clouds (src/clouds_weather_pass.hpp). The water in the air over a square that repeats is made
+// of eddies, and stored where there may be cloud.
+#define VIPER_CLOUDS_MAP_M 81920.0f  // the maps over the ground and of the veils repeat after this
+#define VIPER_WEATHER_GROUND_SIZE \
+    2048  // the maps of depth over the ground and of shade, over VIPER_CLOUDS_MAP_M
+#define VIPER_WEATHER_TILE_M 40960.0f       // the square: half of VIPER_CLOUDS_MAP_M
+#define VIPER_WEATHER_AIR_LOW_M 1000.0f     // the air reaches this far below the clouds' base
+#define VIPER_WEATHER_AIR_OVER_M 500.0f     // and this far above the field
+#define VIPER_WEATHER_FIELD_FLOOR_M 100.0f  // how far the field reaches below the base
+#define VIPER_WEATHER_MARGIN 2         // layers more of the finest air than the field, on each side
+#define VIPER_WEATHER_WATER_MOST 3.0f  // the most it holds (g/kg)
+#define VIPER_WEATHER_SHAPE_WATER 1.6f  // and the most there is in a shape
+#define VIPER_WEATHER_COLUMNS 256       // a side: where it is looked how wet the air is
+#define VIPER_WEATHER_CLEAR_SIZE 512    // the map of clear air, in cells
+#define VIPER_WEATHER_CLEAR_LAYERS 32
+#define VIPER_WEATHER_SOFT_SIZE 512  // of the volume of thin soft cloud
+#define VIPER_WEATHER_SOFT_LAYERS 128
+#define VIPER_WEATHER_CLEAR_KINDS 2    // the way to cloud, and to moist air: one map over the other
+#define VIPER_WEATHER_CLEAR_M 4000.0f  // it looks no farther
+#define VIPER_WEATHER_LIGHT_SIZE 512
+#define VIPER_WEATHER_LIGHT_LAYERS 64
+#define VIPER_WEATHER_NOISE_VOXELS 16.0f  // the tile of the smallest eddies, in voxels of the field
+#define VIPER_WEATHER_NOISE_SIZE 128
+#define VIPER_WEATHER_NOISE_LEVELS 6
+
+// The veils of ice over them (clouds_veils.glsl), a map for each over VIPER_CLOUDS_MAP_M.
+#define VIPER_VEIL_CIRRUS 0
+#define VIPER_VEIL_CIRROSTRATUS 1
+#define VIPER_VEIL_CIRROCUMULUS 2
+#define VIPER_VEILS 3
+#define VIPER_VEIL_SIZE 4096
+struct VeilPush {  // clouds_veil.comp; lengths over the map's
+    int kind;
+    int seed;
+    float cover;  // share of the sky
+    float bend;   // how much the wind meanders
+    float trail;  // how far threads trail behind their heads
+    float hook;   // and how far they turn aside on that way
+    float head;   // how much denser than a thread its head is
+    float gain;
+};
+
+// For all shaders that make the weather's clouds; each reads what it needs.
+struct WeatherPush {
+    vec4 to_sun;  // xyz unit vector in the field. In clouds_weather_store.comp instead: y how many
+                  // storms there are, z how high they are (m), w how far all eddies together change
+                  // the water, over the smallest ones
+    vec4 cells;   // of the grid these eddies are laid on (m): x along the wind, y across, z high,
+                  // w where it begins above the clouds' base
+    vec4
+        before;  // of the grid of the next larger ones: x where it begins, y how high it is (m),
+                 // 0 if there are none. In clouds_weather_store.comp z: where the upper storey ends
+    vec4 air;    // clouds_weather.glsl
+    vec4 heaps;  // clouds_weather_store.comp: x how far apart the widest turrets of cumulus are,
+                 // about (m), 0: there are none, y how high they grow over their radius, z how wet
+                 // a place has to be for them, in spreads, w how far apart rows of them are (m)
+    vec4 deck;   // clouds_weather_store.comp: x how far apart the rolls of a deck are (m), y how
+                 // many times as long, z how far they stand out (m), 0: there are none
+    vec4 surface;  // clouds_weather_store.comp, how far eddies change the water, over the
+                   // narrowest: x those from 500 m up, y from 500 m to 2 km, z from 130 to 500 m
+    vec4 upper;    // clouds_weather_store.comp, the upper storey: x its base above that of the low
+                 // clouds, without what is left out, y how deep it is (m), z its share of the sky,
+                 // w how far apart small heads are (m)
+    float eddy_m;       // how wide the eddies are
+    float drawn;        // and how many times as long along the wind
+    float flat_m;       // how high they are where the air lies still
+    float tall_m;       // and where clouds grow
+    float flat_middle;  // eddy() in clouds_weather_eddies.comp, for each
+    float tall_middle;
+    float growth;     // share of the sky where clouds grow (clouds_weather_noise.glsl)
+    float most_high;  // the most droplets there are in the upper storey (g/kg)
+    float fray;       // how strong the next smaller eddies are, over these
+    float dry;        // how much water the air could take up beyond what it holds at rest (g/kg)
+    float dry_high;   // the same above lid_m, where the banks lie
+    float lid_m;
+    float
+        crowded;  // clouds_weather_store.comp: 1: the low clouds are a closed field of congestus.
+                  // clouds_weather_open.comp, clouds_weather_sun.comp: 1: they are stored as shapes
+    float swell_m;  // clouds_weather_store.comp: how high the swells of a deck are (m)
+    float wisps;  // clouds_weather_store.comp: how much of the moist air round sheets is thin torn
+                  // cloud, 0..1
+    int seed;
+    int axis;        // clouds_weather_clear.comp; clouds_weather_eddies.comp: which size this is
+    int first;       // the first layer to work on
+    int upper_kind;  // clouds::Upper
+};
+
 // The clouds passes (src/clouds_pass.hpp): what every eye shares. Each eye's
-// own position is in its ViewData.
+// own place in the field is in its ViewData.
 struct CloudsPush {
-    vec4 layer;         // x base height above the ellipsoid (m), y thickness (m), z coverage 0..1,
-                        // w density scale
+    vec4 layer;  // x base height above the ellipsoid (m), y how high clouds reach over it (m), z
+                 // unused, w 1: march pixels even in angle (march_to_ndc), 0: in the image
     float near_plane;   // m
     float march_width;  // march image width, pixels
-    int steps;          // march steps
-    int pad;
+    int samples;        // the most looks of a ray along its way
+    float sharpen;      // the upsample: cubic_weights
+};
+
+// The last frame of a view, for each eye (clouds_smooth.frag).
+struct CloudsHistory {
+    VIPER_ARRAY(mat4, to_last, VIPER_MAX_VIEWS);  // camera-relative ECEF -> the last camera's axes
+    VIPER_ARRAY(vec4, fov, VIPER_MAX_VIEWS);      // the last camera's, as in ViewData
+    vec4 keep;  // x how much of far clouds is kept from it, 0..1; the rest unused
+};
+
+// The far view of the clouds (clouds_far.glsl).
+#define VIPER_CLOUDS_FAR_M 3500.0f  // where it begins
+#define VIPER_CLOUDS_FAR_APART 3    // the pixels marched in one frame lie this far apart, each way
+struct CloudsFar {
+    mat4 axes;  // rotation: its axes (x right, y down, z forward) -> ECEF
+    mat4
+        to_last;  // camera-relative ECEF -> its axes in the last frame, from where the eye was then
+    vec4 shape;   // x half its angle, y its pixels along each side, z 1: there is a last frame,
+                  // w half the angle in that
+    vec4 turn;  // xy which of the pixels is marched in this frame, z how much of the last frames is
+                // kept, w of light, the share that air takes over a metre that is about to be cloud
+    VIPER_ARRAY(vec4, veils, VIPER_VEILS);  // clouds_veils.glsl
+    vec4 air;                               // clouds_weather.glsl
+    vec4 reach;  // of the weather's clouds: x none is drawn farther away than this (m), y from here
+                 // on they fade, z clouds::lid_over
+};
+
+// What clouds leave of the light on the ground (clouds_shade.comp).
+struct CloudLightPush {
+    vec4 layer;                             // as in CloudsPush
+    VIPER_ARRAY(vec4, veils, VIPER_VEILS);  // clouds_veils.glsl
 };
 
 struct ExposurePush {

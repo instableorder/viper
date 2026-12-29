@@ -9,6 +9,8 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <string>
+#include <string_view>
 #include <thread>
 
 namespace viper::render {
@@ -22,9 +24,15 @@ public:
     Screenshot& operator=(Screenshot&&) = delete;
     ~Screenshot();  // waits for a file being written
 
-    void request(const std::filesystem::path& png) { request_ = png; }
+    // `about`: text for the file (asset::png_text, "viper"), none if empty.
+    void request(const std::filesystem::path& png, std::string_view about = {}) {
+        request_ = png;
+        request_about_ = about;
+    }
+    // Until the picture is copied: it shows a frame that is still to come.
+    [[nodiscard]] bool due() const noexcept { return !request_.empty(); }
     // Until the file is complete.
-    [[nodiscard]] bool pending() const noexcept { return !request_.empty() || busy(); }
+    [[nodiscard]] bool pending() const noexcept { return due() || busy(); }
 
     // If a shot was requested, add the copy pass for this frame slot.
     // `copyable`: the image was created with TRANSFER_SRC usage.
@@ -41,13 +49,15 @@ private:
 
     Gpu& gpu_;
     std::filesystem::path request_;
+    std::string request_about_;
     std::filesystem::path path_;
+    std::string about_;
     std::uint32_t slot_ = UINT32_MAX;
     Buffer buffer_;
     VkExtent2D extent_{};
     VkFormat format_ = VK_FORMAT_UNDEFINED;
     std::thread writer_;
-    std::atomic<bool> writing_ = false;  // the writer has buffer_, path_, extent_ and format_
+    std::atomic<bool> writing_ = false;  // the writer has all but request_ and slot_
 };
 
 }  // namespace viper::render
