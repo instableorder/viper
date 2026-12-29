@@ -31,7 +31,8 @@ float off_cloudy(vec3 at) {
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
     Low here = low_at(place);
     float highest = min(0.2208 * pc.heaps.x * (0.8 + 1.9 * here.tall), 1.5 * here.depth);
-    vec2 low = here.base + vec2(-250.0, max(highest, here.closed > 0.2 ? here.deep + 200.0 : 0.0) + 300.0);
+    vec2 low = here.base + vec2(-250.0, max(highest, here.closed > 0.2 ? here.deep + 200.0 : 0.0) + 300.0) +
+               box_uneven(here.base) * vec2(-VIPER_BOX_UNEVEN_DOWN, VIPER_BOX_UNEVEN_UP);
     float off = max(low.x - at.z, at.z - low.y);
     vec4 middle = textureLod(places, vec3(place / float(SQUARES), 2.0), 0.0);
     return middle.x > 0.2 ? min(off, max(middle.y - 250.0 - at.z, at.z - middle.y - middle.z - 350.0)) : off;

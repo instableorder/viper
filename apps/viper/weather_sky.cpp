@@ -11,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace viper::app {
 
@@ -67,6 +68,40 @@ clouds::Place place_of(const world::Weather& w, double base_m) noexcept {
     return p;
 }
 
+std::vector<clouds::Place> with_heights(std::vector<clouds::Place> places) {
+    const std::vector<clouds::Place> was = places;
+    const auto lend = [&](float clouds::Place::* base, const auto& cloudy) {
+        for (int j = 0; j < clouds::kPlaces; ++j) {
+            for (int i = 0; i < clouds::kPlaces; ++i) {
+                const auto at = [](int x, int y) {
+                    constexpr int kAll = clouds::kPlaces - 1;  // the map repeats
+                    return static_cast<std::size_t>(y & kAll) * clouds::kPlaces +
+                           static_cast<std::size_t>(x & kAll);
+                };
+                if (cloudy(was[at(i, j)])) {
+                    continue;
+                }
+                float sum = 0.0F;
+                float many = 0.0F;
+                for (int k = 0; k < 9; ++k) {
+                    const clouds::Place& next = was[at(i + k % 3 - 1, j + k / 3 - 1)];
+                    if (cloudy(next)) {
+                        sum += next.*base;
+                        many += 1.0F;
+                    }
+                }
+                if (many > 0.0F) {
+                    places[at(i, j)].*base = sum / many;
+                }
+            }
+        }
+    };
+    lend(&clouds::Place::base,
+         [](const clouds::Place& p) { return p.heaps > 0.0F || p.closed > 0.0F; });
+    lend(&clouds::Place::mid_base, [](const clouds::Place& p) { return p.mid_closed > 0.0F; });
+    return places;
+}
+
 std::vector<clouds::Place> places_around(const world::WeatherModel& model, double x, double y,
                                          double days, double base_m,
                                          const std::array<double, 2>& drift,
@@ -88,7 +123,7 @@ std::vector<clouds::Place> places_around(const world::WeatherModel& model, doubl
             all.push_back(place_of(model.at(at[0] + away[0], at[1] + away[1], days), base_m));
         }
     }
-    return all;
+    return with_heights(std::move(all));
 }
 
 world::Climate climate_near(const std::filesystem::path& folder, double latitude,
