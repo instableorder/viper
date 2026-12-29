@@ -12,18 +12,19 @@ day_swing,6,7.5,7,7,degC,estimated,clear days
 dew_spread,18,29,32,26,degC,estimated,afternoons; cumulus begin 125 m higher for each degree
 sight,160,150,120,150,km,estimated,desert air; dust and moisture in summer
 pressure,1021,1014,1010,1017,hPa,estimated,winter highs and the summer heat low
-unrest,4.5,4,1.8,3.5,hPa,estimated,-
+unrest,4,4.8,2,3.5,hPa,estimated,-
 jet,30,26,9,20,m/s,estimated,-
-lows,5.5,5,0.6,3,per month,estimated,fronts that pass
-low_depth,14,13,6,12,hPa,estimated,-
+lows,5.5,5.5,0.6,3,per month,estimated,fronts that pass
+low_depth,14,16,6,13,hPa,estimated,-
 low_track,480,480,800,520,km,estimated,most lows pass far to the north
 low_spread,360,360,250,360,km,estimated,some pass right over
 low_heading,95,92,80,92,deg,estimated,from the Pacific to the east
 low_speed,42,38,30,38,km/h,estimated,-
-low_moist,0.40,0.30,0.12,0.30,-,estimated,the mountains of California take most of the rain
+low_moist,0.50,0.36,0.10,0.32,-,estimated,the mountains of California take most of the rain
 heaps,0.15,0.40,0.40,0.20,-,estimated,-
-thunder,0.005,0.04,0.36,0.09,share of days,estimated,the monsoon: July to September
+thunder,0.005,0.04,0.27,0.07,share of days,estimated,the monsoon: July to September
 showers,0.12,0.15,0.05,0.10,-,estimated,-
 stratus,0.07,0.03,0,0.03,share of time,estimated,-
 veils,0.30,0.30,0.12,0.20,share of time,estimated,-
 fog,0.02,0,0,0.004,share of calm nights,estimated,very rare
+sheet_base,1900,2200,2600,2100,m,estimated,frontal cloud lies at 5000 to 8000 ft

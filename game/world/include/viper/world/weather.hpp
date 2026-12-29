@@ -50,12 +50,13 @@ struct Climate {
     Seasons low_speed{};    // km/h
     Seasons low_moist{};    // 0: their fronts bring cloud at most .. 1: rain for hours
 
-    Seasons heaps{};    // how easily the sun makes cumulus, 0..1
-    Seasons thunder{};  // share of days with air that is moist and unstable enough for storms
-    Seasons showers{};  // how showery cold air is behind a front, 0..1
-    Seasons stratus{};  // share of the time between lows under low sheets of cloud
-    Seasons veils{};    // share of the time with cirrus that belongs to no front
-    Seasons fog{};      // share of calm nights (inland) or of the time (sea) with fog
+    Seasons heaps{};       // how easily the sun makes cumulus, 0..1
+    Seasons thunder{};     // share of days with air that is moist and unstable enough for storms
+    Seasons showers{};     // how showery cold air is behind a front, 0..1
+    Seasons stratus{};     // share of the time between lows under low sheets of cloud
+    Seasons veils{};       // share of the time with cirrus that belongs to no front
+    Seasons fog{};         // share of calm nights (inland) or of the time (sea) with fog
+    Seasons sheet_base{};  // of low sheets of cloud over the ground, m
 
     // Throws std::runtime_error (path and reason) if the file is missing, or a row.
     [[nodiscard]] static Climate load(const std::filesystem::path& csv);

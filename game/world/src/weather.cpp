@@ -121,7 +121,7 @@ enum Purpose : std::uint8_t {
     kJet,
     kDry,
     kClear,
-    kRainy,
+    kMoist,
     kBase
 };
 
@@ -191,6 +191,7 @@ Climate Climate::load(const std::filesystem::path& path) {
     c.stratus = get("stratus");
     c.veils = get("veils");
     c.fog = get("fog");
+    c.sheet_base = get("sheet_base");
     return c;
 }
 
@@ -233,6 +234,7 @@ struct WeatherModel::Low {
     double occluded;  // how far out from its middle the cold front has caught up with the warm one
                       // (km)
     double moist;     // 0..1
+    double there;     // 0..1: how much of it there is; in a forecast some are missed, some made up
 };
 
 // Where a place is in a low.
@@ -257,6 +259,7 @@ struct WeatherModel::Air {
     double heaps_deep = 0.0;
     double rain = 0.0;     // of fronts, mm/h
     double sector = 0.0;   // 0..1: in the warm air between the fronts,
+    double damp = 0.0;     // the same times how moist it is,
     double cold = 0.0;     // in the cold air behind them,
     double line = 0.0;     // right on a cold front
     double showers = 0.0;  // how likely there is one at any place around
@@ -284,22 +287,33 @@ double WeatherModel::noise(double x, double y, double days, double wide_km, doub
                            std::uint32_t purpose, const Doubt& doubt) const noexcept {
     const double gone_east = x - 86.4 * climate_.drift_east * days;
     const double gone_north = y - 86.4 * climate_.drift_north * days;
-    // Two sizes, each turned by some angle of its own: else one sees the squares it is made of.
+    // Three sizes, each turned by some angle of its own: else one sees the squares it is made of.
+    const double drift = std::sqrt(climate_.drift_east * climate_.drift_east +
+                                   climate_.drift_north * climate_.drift_north);
+    const double way_east = drift > 0.0 ? climate_.drift_east / drift : 1.0;
+    const double way_north = drift > 0.0 ? climate_.drift_north / drift : 0.0;
     const auto field = [&](std::uint64_t seed) {
-        const double e = (0.87 * gone_east + 0.49 * gone_north) / wide_km;
-        const double n = (0.87 * gone_north - 0.49 * gone_east) / wide_km;
-        const double large = lattice(seed, e, n, days / long_days);
-        const double small = lattice(seed + 500U, 2.3 * (0.6 * e - 0.8 * n),
-                                     2.3 * (0.8 * e + 0.6 * n), 1.6 * days / long_days);
-        return 0.86 * large + 0.51 * small;
+        // Longer than wide, as the wind draws it out.
+        const double e = (way_east * gone_east + way_north * gone_north) / (1.3 * wide_km);
+        const double n = (way_east * gone_north - way_north * gone_east) / (0.8 * wide_km);
+        const double t = days / long_days;
+        return 0.80 * lattice(seed, 0.87 * e + 0.49 * n, 0.87 * n - 0.49 * e, t) +
+               0.50 * lattice(seed + 500U, 2.3 * (0.6 * e - 0.8 * n), 2.3 * (0.8 * e + 0.6 * n),
+                              1.6 * t) +
+               0.33 * lattice(seed + 700U, 5.1 * (0.95 * e + 0.31 * n), 5.1 * (0.95 * n - 0.31 * e),
+                              2.5 * t);
     };
-    const double real = field(seed_ + purpose * 10000ULL);
+    const std::uint64_t own = seed_ + purpose * 10000ULL;
+    const double real = field(own);
     if (!doubt.any()) {
         return real;
     }
-    // Less and less of it is known: as much of something else takes its place.
-    const double turn = dm::kHalfPi * (1.0 - dm::exp(-doubt.ahead(days) / (1.0 + 1.5 * long_days)));
-    return real * dm::cos(turn) + field(seed_ + purpose * 10000ULL + 1000U) * dm::sin(turn);
+    // Less and less of it is known. Something else takes its place, but far ahead one only knows
+    // what is usual.
+    const double ahead = doubt.ahead(days);
+    const double turn = dm::kHalfPi * (1.0 - dm::exp(-ahead / (1.0 + 1.5 * long_days)));
+    return real * dm::cos(turn) +
+           field(own + 1000U) * dm::sin(turn) * (1.0 - 0.7 * ramp(ahead, 2.0, 8.0));
 }
 
 std::vector<WeatherModel::Low> WeatherModel::lows_around(double days, const Doubt& doubt) const {
@@ -313,7 +327,10 @@ std::vector<WeatherModel::Low> WeatherModel::lows_around(double days, const Doub
         const double middle = (static_cast<double>(slot) + 0.5) * kSlot;
         const double chance =
             std::min(season(climate_.lows, middle) * lively_ * kSlot / 30.4, 0.95);
-        if (r.next_double(0.0, 1.0) >= chance) {
+        const double dice = r.next_double(0.0, 1.0);
+        const bool real = dice < chance;
+        const bool made_up = doubt.any() && !real && dice < 1.35 * chance;
+        if (!real && !made_up) {
             continue;
         }
         Low l{};
@@ -324,12 +341,17 @@ std::vector<WeatherModel::Low> WeatherModel::lows_around(double days, const Doub
         l.speed =
             24.0 * std::max(season(climate_.low_speed, middle) * (1.0 + 0.22 * on_bell(r)), 12.0);
         l.depth = std::max(season(climate_.low_depth, middle) * (1.0 + 0.38 * on_bell(r)), 3.0);
-        l.radius = 780.0 * (1.0 + 0.15 * on_bell(r));
+        l.radius = std::clamp(430.0 + 13.0 * l.depth, 480.0, 900.0) * (1.0 + 0.12 * on_bell(r));
         l.occluded = r.next_double(0.0, 650.0);
         const double moist = season(climate_.low_moist, middle) + 0.20 * on_bell(r);
         l.moist = 1.0 - dm::pow(1.0 - std::clamp(moist, 0.02, 0.98), lively_);
+        l.there = 1.0;
         if (doubt.any()) {
-            const double ahead = std::min(doubt.ahead(days), 6.0);
+            // So many days ahead this one is seen coming, a deep one sooner; or is still made up.
+            const double seen = r.next_double(2.0, 9.0) + 0.12 * l.depth;
+            l.there = made_up ? ramp(doubt.ahead(days), 0.7 * seen, seen + 1.0)
+                              : 1.0 - ramp(doubt.ahead(days), seen, 1.4 * seen + 1.0);
+            const double ahead = std::min(doubt.ahead(days), 10.0);
             l.passes += 0.10 * dm::pow(ahead, 0.8) * on_bell(r);  // some 2.4 h a day ahead
             l.track += 60.0 * ahead * on_bell(r);
             l.depth *= std::max(1.0 + 0.07 * ahead * on_bell(r), 0.3);
@@ -358,7 +380,7 @@ WeatherModel::InLow WeatherModel::place_in(const Low& l, double x, double y,
     in.cold = kSlant * (cold_at - ahead);
     const double along = right > 0.0 ? std::max(right - 700.0, 0.0) / 600.0 : right / 380.0;
     const double age = (days - l.passes) / 2.7;
-    in.alive = dm::exp(-age * age * age * age);
+    in.alive = l.there * dm::exp(-age * age * age * age);
     in.front = bell(along) * in.alive;
     return in;
 }
@@ -420,7 +442,8 @@ WeatherModel::Air WeatherModel::air_at(const std::vector<Low>& lows, double x, d
                     band * ramp(l.moist, 0.0, 0.4) + core * ramp(l.moist, 0.1, 0.6) +
                     sector * (0.15 + 0.85 * ramp(l.moist, 0.25, 0.85)));
         a.deck = both(a.deck, sheet);
-        a.sector = both(a.sector, sector * l.moist);
+        a.sector = both(a.sector, sector);
+        a.damp = both(a.damp, sector * l.moist);
         a.cold = both(a.cold, cold_air);
         a.line = both(a.line, band * (0.3 + 0.7 * l.moist));
         quiet *= 1.0 - clamp01(std::max({middle, sheet, cold_air}));
@@ -437,26 +460,28 @@ WeatherModel::Air WeatherModel::air_at(const std::vector<Low>& lows, double x, d
     // The sun over land makes holes in them.
     a.deck =
         both(a.deck, quiet * ramp(sheets, -0.30, 0.45) * (1.0 - 0.45 * a.heat * (1.0 - c.sea)));
-    a.deck_base =
-        c.sea * 470.0 + (1.0 - c.sea) * 900.0 + 140.0 * noise(x, y, days, 240.0, 0.7, kAir, doubt) -
-        (c.sea * 160.0 + (1.0 - c.sea) * 250.0) * clamp01(a.rain) - c.sea * 110.0 * a.sector;
+    a.deck_base = season(c.sheet_base, days) + 140.0 * noise(x, y, days, 240.0, 0.7, kAir, doubt) -
+                  0.4 * season(c.sheet_base, days) * clamp01(a.rain) - c.sea * 110.0 * a.damp;
     a.deck_base = std::max(a.deck_base, 60.0);
     a.deck_deep = 350.0 + 2600.0 * clamp01(0.5 * a.rain);
 
     // Heaps: the sun makes them over land, and air that is colder than the sea all day long.
-    const double shade = 1.0 - 0.75 * both(a.middle, 0.5 * a.veil);
-    const double uneven = 1.0 + 0.45 * noise(x, y, days, 260.0, 0.9, kHeaps, doubt);
-    const double day = c.sea * (0.75 + 0.25 * a.heat) + (1.0 - c.sea) * (0.12 + 0.88 * a.heat);
-    const double by_sun = std::min(season(c.heaps, days) * more, 1.0) * a.heat * shade *
-                          std::max(uneven, 0.0) * (1.0 - 0.7 * a.deck);
-    const double by_cold =
-        std::min(season(c.showers, days) * more, 1.0) * a.cold * day * std::max(uneven, 0.2);
-    // Warm moist air comes in surges of some days; its storms need the afternoon and last into the
-    // evening.
-    const double late = clamp01(1.35 * sun_height(latitude, longitude, days, 4.0));
+    // Over land that takes air that is moist enough: patches some hundred km wide, or a surge of
+    // warm moist air, which comes for some days.
     const double surge = ramp(noise(x, y, days, 520.0, 2.6, kThunder, doubt) -
                                   edge_of(std::min(season(c.thunder, days) * lively_, 0.9)),
                               -0.25, 0.55);
+    const double patches = noise(x, y, days, 380.0, 1.5, kMoist, doubt) - edge_of(0.42 * more);
+    const double moist = c.sea + (1.0 - c.sea) * std::max(ramp(patches, -0.35, 0.65), surge);
+    const double shade = 1.0 - 0.75 * both(a.middle, 0.5 * a.veil);
+    const double uneven = 1.0 + 0.45 * noise(x, y, days, 260.0, 0.9, kHeaps, doubt);
+    const double day = c.sea * (0.75 + 0.25 * a.heat) + (1.0 - c.sea) * (0.12 + 0.88 * a.heat);
+    const double by_sun = std::min(season(c.heaps, days) * more, 1.0) * a.heat * shade * moist *
+                          std::max(uneven, 0.0) * (1.0 - 0.7 * a.deck);
+    const double by_cold =
+        std::min(season(c.showers, days) * more, 1.0) * a.cold * day * std::max(uneven, 0.2);
+    // Storms need the afternoon and last into the evening.
+    const double late = clamp01(1.35 * sun_height(latitude, longitude, days, 4.0));
     const double storms = surge * (0.06 + 0.94 * late * late) * (1.0 - 0.5 * a.deck);
     const double tall = std::max(by_cold, storms);
     a.heaps =
@@ -492,16 +517,19 @@ Weather WeatherModel::weather_at(double latitude, double longitude, double days,
     for (double& v : free) {
         v /= 1.0 + 0.012 * fast;  // round a low it is slower than along straight lines
     }
-    const double brake = 0.45 + 0.20 * c.sea;
+    const double brake = 0.38 + 0.13 * c.sea;
     const double inward = (28.0 - 12.0 * c.sea) * kRad;
     const double breeze = 3.8 * a.heat * (1.0 - c.sea) * (1.0 - 0.6 * a.deck);
     w.wind = {brake * (free[0] * dm::cos(inward) - free[1] * dm::sin(inward)) + 0.45 * breeze +
                   1.4 * noise(x, y, days, 90.0, 0.25, kGust, doubt),
               brake * (free[1] * dm::cos(inward) + free[0] * dm::sin(inward)) + 0.75 * breeze +
                   1.4 * noise(x, y, days, 90.0, 0.25, kGustNorth, doubt)};
-    w.aloft = {season(c.jet, days) * (1.0 + 0.25 * noise(x, y, days, 1500.0, 3.0, kJet, doubt)) +
-                   0.9 * free[0],
-               0.9 * free[1]};
+    // High up it blows the way the lows go, hardest over their fronts.
+    const double jet = season(c.jet, days) *
+                       (1.0 + 0.25 * noise(x, y, days, 1500.0, 3.0, kJet, doubt)) *
+                       (1.0 + 0.45 * std::max(a.sector, a.line));
+    const double to = season(c.low_heading, days) * kRad;
+    w.aloft = {jet * dm::sin(to) + 0.9 * free[0], jet * dm::cos(to) + 0.9 * free[1]};
 
     // Showers and storms: each is born somewhere, drifts, and is gone after some two hours.
     double here = 0.0;     // how much of one is right over this place, 0..1,
@@ -565,8 +593,8 @@ Weather WeatherModel::weather_at(double latitude, double longitude, double days,
     w.temperature = season(c.temperature, days) +
                     (2.6 - 0.8 * c.sea) * noise(x, y, days, 1100.0, 3.5, kWarmth, doubt) +
                     1.9 * season(c.day_swing, days) * (noon - mean) * (1.0 - 0.6 * cloudy) +
-                    4.0 * a.sector - (5.0 - 1.5 * c.sea) * a.cold - 1.5 * clamp01(w.rain) * a.heat -
-                    5.0 * thunder;
+                    (5.5 - 1.5 * c.sea) * a.sector - (5.0 - 1.5 * c.sea) * a.cold -
+                    1.5 * clamp01(w.rain) * a.heat - 5.0 * thunder;
     // In rain and cloud on the ground the air is as moist as it can be.
     double fog = 0.0;
     {
@@ -584,7 +612,8 @@ Weather WeatherModel::weather_at(double latitude, double longitude, double days,
     }
     const double dry = season(c.dew_spread, days) * (0.55 + 0.45 * noon) *
                        (1.0 + 0.22 * noise(x, y, days, 700.0, 2.2, kDry, doubt)) *
-                       (1.0 - 0.55 * a.deck) * (1.0 - 0.45 * (a.showers > 0.0 ? a.thunder : 0.0));
+                       (1.0 - 0.55 * a.deck) * (1.0 - 0.45 * (a.showers > 0.0 ? a.thunder : 0.0)) *
+                       (1.0 + 0.4 * (1.0 - c.sea) * a.cold);
     w.dew_point =
         w.temperature - std::max({dry * (1.0 - 0.85 * clamp01(0.8 * w.rain)) * (1.0 - fog), 0.2});
 
@@ -619,20 +648,20 @@ Weather WeatherModel::weather_at(double latitude, double longitude, double days,
     // How far one sees: air, moisture, rain and fog each take their share.
     const double far = season(c.sight, days) *
                        dm::exp(0.30 * noise(x, y, days, 380.0, 1.4, kClear, doubt)) *
-                       (1.0 + 0.35 * a.cold) * (1.0 - 0.55 * a.sector);
+                       (1.0 + 0.35 * a.cold) * (1.0 - 0.55 * a.damp);
     double hidden = 1.0 / std::max(far, 3.0);
     if (w.rain > 0.02) {
         const double falls = dm::pow(w.rain, 0.65);
         hidden += falls / (w.temperature < 0.8 ? 3.5 : 15.0);
     }
-    hidden += a.sector * a.deck * c.sea / 14.0;
+    hidden += a.damp * a.deck * c.sea / 14.0;
     hidden += fog * fog / 0.25;
     w.sight = 1.0 / hidden;
 
     const double speed = std::sqrt(w.wind[0] * w.wind[0] + w.wind[1] * w.wind[1]);
     const double rough =
-        1.18 + 0.12 * a.heat + 0.25 * std::max(a.cold * 0.8, a.line) + 0.08 * (1.0 - c.sea);
-    w.gusts = speed * rough + 15.0 * std::max(here * 0.4, thunder);
+        1.18 + 0.12 * a.heat + std::max(0.20 * a.cold, 0.45 * a.line) + 0.08 * (1.0 - c.sea);
+    w.gusts = speed * rough + 24.0 * std::max(here * 0.25, thunder);
     return w;
 }
 
