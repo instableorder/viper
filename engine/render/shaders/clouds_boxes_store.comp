@@ -17,6 +17,8 @@ layout(set = 0, binding = 5) uniform sampler2DArray places;  // clouds::Place
 layout(set = 0, binding = 6, rg8) uniform writeonly image3D field;
 layout(set = 0, binding = 8, r8) uniform writeonly image3D occupied;
 #define HELD(WIDE) smoothstep(1.0, 2.5, (WIDE) / pc.air.y)
+// So far from a cloud nothing has to know exactly how far it is: the smallest eddies do not get there.
+#define FAR_OFF_M (90.0 + 2.2 * 1.25 * min(pc.air.y, 80.0))
 // Narrower than that they are lost between the voxels.
 #define KNOB_LEAST_M max(34.0, 1.6 * pc.air.y)
 #include "clouds_low_shapes.glsl"
@@ -24,7 +26,19 @@ layout(set = 0, binding = 8, r8) uniform writeonly image3D occupied;
 float wetter(vec2 place) { return textureLod(wet, place / float(SQUARES), 0.0).x; }
 float growth_at(vec2 place) { return textureLod(wet, place / float(SQUARES), 0.0).y; }
 
+// Between which heights there may be any cloud around a place (clouds::cloudy).
+vec2 cloudy(vec2 place) {
+    Low here = low_at(place);
+    float highest = min(0.2208 * pc.heaps.x * (0.8 + 1.9 * here.tall), 1.5 * here.depth);
+    return here.base + vec2(-250.0, max(highest, here.closed > 0.2 ? here.deep + 200.0 : 0.0) + 300.0);
+}
+
 Shape cloud_at(vec3 at) {
+    vec2 heights = cloudy(at.xy / VIPER_WEATHER_TILE_M);
+    float off = max(heights.x - at.z, at.z - heights.y);
+    if (off > 0.0) {
+        return Shape(-off - 50.0, 0.2);
+    }
     // Bent a little, at two sizes: straight from the noise its heads are as even as dough.
     vec3 there = at / VIPER_WEATHER_TILE_M;
     vec3 bent = at + 40.0 * folds(there, 83, 731);

@@ -59,20 +59,13 @@ private:
     // The layers of light that are worked on at once.
     static constexpr int kSlab = 8;
     static constexpr int kSlabs = VIPER_BOX_LIGHT_LAYERS / kSlab;
-    static constexpr int kThrownTurns = 7;
     // The rows of a slab that are brought up to where the sun is in one frame, and how many slabs.
     static constexpr int kRows = 16;
     static constexpr int kThrownParts = kSlabs * VIPER_BOX_LIGHT_SIZE / kRows;
 
     static constexpr int kTile = 64;  // voxels of the field
     static constexpr int kTiles = VIPER_BOX_SIZE / kTile;
-    // One of the kTiles strips of a box across an axis (0: at the same x), to be made again.
-    struct Strip {
-        int box = 0;
-        int axis = 0;
-        int tile = 0;  // in the volume
-        int done = 0;  // of its pieces
-    };
+    static constexpr int kLayers = 8;  // of the field in one piece
     enum class Step : std::uint8_t { Field, Clear, Ground, Sun, Thrown };
     struct Piece {
         Step step = Step::Field;
@@ -80,9 +73,19 @@ private:
         Part part;
     };
 
+    // One of the kTiles strips of a box across an axis (0: at the same x), to be made again.
+    struct Strip {
+        int box = 0;
+        int axis = 0;
+        int tile = 0;               // in the volume
+        std::vector<Piece> pieces;  // all that has to be done for it, in this order,
+        std::size_t done = 0;       // and so many of them are
+    };
+
     [[nodiscard]] static Part slab(int i);
-    // All that has to be done for a strip, in this order.
-    [[nodiscard]] static std::vector<Piece> pieces_of(const Strip& strip);
+    // Between which layers there may be any cloud in a tile of the volume, as the weather is now.
+    [[nodiscard]] std::array<int, 2> cloudy_layers(int box, std::array<int, 2> tile) const;
+    [[nodiscard]] std::vector<Piece> pieces_of(const Strip& strip);
     [[nodiscard]] gpu::WeatherPush push_for(const Part& part) const;
     void run(VkCommandBuffer cmd, const Piece& piece);
     // `pieces`: all of the same step.
@@ -97,6 +100,7 @@ private:
 
     RenderContext& ctx_;
     clouds::Weather weather_;
+    std::vector<clouds::Place> map_;
     std::unique_ptr<CloudsKit> kit_;
     Image places_;
     Image wet_;
@@ -104,13 +108,17 @@ private:
     std::array<Image, 2> ways_;
     std::array<std::array<int, 2>, VIPER_BOXES>
         middle_{};  // of each box in the field, in its tiles
+    // cloudy_layers() of what each tile holds.
+    std::array<std::array<std::array<int, 2>, static_cast<std::size_t>(kTiles) * kTiles>,
+               VIPER_BOXES>
+        had_{};
     bool made_ = false;
     std::vector<Strip> strips_;
     float3 to_sun_;
     sim::Vec3 lit_by_;
     bool lit_ = false;
     int next_part_ = 0;
-    int throw_left_ = 0;  // slabs times kThrownTurns
+    std::vector<Piece> throws_;  // what is left to be done after the sun has jumped
     VkDescriptorSet store_set_ = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, 3> clear_sets_{};  // one for each axis
     VkDescriptorSet sun_set_ = VK_NULL_HANDLE;

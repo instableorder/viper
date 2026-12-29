@@ -561,6 +561,15 @@ Place place_at(std::span<const Place> places, float wide, float x, float y) noex
     return between(between(look(0, 0), look(1, 0), fx), between(look(0, 1), look(1, 1), fx), fy);
 }
 
+std::array<float, 2> cloudy(const Weather& weather, const Place& place) noexcept {
+    // As in clouds_boxes_store.comp. A cumulus of the largest size is 0.48 times 0.46 of `heap`
+    // wide at most.
+    const float cumulus =
+        std::min(0.2208F * weather.heap * (0.8F + 1.9F * place.tall), 1.5F * weather.depth);
+    const float sheet = place.closed > 0.2F ? place.deep + 200.0F : 0.0F;
+    return {place.base - 250.0F, place.base + std::max(cumulus, sheet) + 300.0F};
+}
+
 AirOver air_over(const Weather& weather, const Place& place, float sun_height, float eye) noexcept {
     // As it is under cumulus, and under a closed deck; between the two as the deck opens
     // (clouds_weather_store.comp, opened()).

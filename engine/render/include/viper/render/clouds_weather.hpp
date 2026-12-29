@@ -503,6 +503,9 @@ struct Veil {
 
 // A place between those of places(), `x` and `y` in the field (m), `wide`: places_wide().
 [[nodiscard]] Place place_at(std::span<const Place> places, float wide, float x, float y) noexcept;
+// Between which heights over the sky's base there may be any cloud at a place (m), for
+// Weather::around.
+[[nodiscard]] std::array<float, 2> cloudy(const Weather& weather, const Place& place) noexcept;
 // Both at once, for a place: what the clouds over it leave of the light, and the air there.
 struct AirOver {
     LightLeft left;

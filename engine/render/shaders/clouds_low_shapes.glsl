@@ -131,6 +131,13 @@ void add_bubble(vec3 at, float radius, float fresh, uint seed, inout Shape cloud
         return;
     }
     add(radius - length(at), 0.6 * fresh, cloud);
+#ifdef FAR_OFF_M
+    // Its widest lobe with what that carries reaches some 0.75 times its radius over it.
+    if (1.75 * radius - length(at) < -FAR_OFF_M) {
+        add(1.75 * radius - length(at), 0.6 * fresh, cloud);
+        return;
+    }
+#endif
     if (held(BALL_WIDEST * radius) <= 0.0) {
         // They would be lost between the voxels: as wide as with them it is all the same.
         add(1.12 * radius - length(at), 0.8 * fresh, cloud);
@@ -175,8 +182,9 @@ void add_bubble(vec3 at, float radius, float fresh, uint seed, inout Shape cloud
 }
 
 // A turret on the base, `off` metres from its middle there: a pile of bubbles, widest at its foot, that bends down the
-// wind. `fresh`: 1 it still grows, 0 it dissolves. `rags`: bumps without creases, 900 m and 240 m wide.
-Shape turret(vec2 off, float up, float radius, float tall, float fresh, uint seed, vec2 rags) {
+// wind. `fresh`: 1 it still grows, 0 it dissolves. `rags`: bumps without creases, 900 m and 240 m wide. `inside`: how far
+// inside others the place lies already: what is hidden in those need not be looked at.
+Shape turret(vec2 off, float up, float radius, float tall, float fresh, uint seed, vec2 rags, float inside) {
     float box = max(length(off) - 1.6 * radius - 0.2 * max(up, 0.0), up - 1.15 * tall);
     if (box > 250.0) {
         return Shape(-box, WEATHER_TORN);
@@ -184,7 +192,9 @@ Shape turret(vec2 off, float up, float radius, float tall, float fresh, uint see
     vec4 r = vec4(seed & 255u, seed >> 8 & 255u, seed >> 16 & 255u, seed >> 24) / 255.0;
     // Few, or they fill up what is hollow between them.
     int bubbles = int(clamp(2.5 + 1.3 * tall / radius, 3.0, 8.0));
-    Shape cloud = Shape(-1.0e4, 0.5);
+    float torn = 1.0 - smoothstep(0.0, 0.25, fresh);
+    float rough = torn * 0.3 * min(radius, 420.0) * (rags.y - 0.5);
+    Shape cloud = Shape(inside - max(rough, 0.0) - 1.0, 0.5);
     for (int i = 0; i < bubbles && cloud.inside < 160.0; ++i) {
         uint h = mix_bits(seed + uint(i) * 0x85ebca6bu);
         vec4 b = vec4(h & 255u, h >> 8 & 255u, h >> 16 & 255u, h >> 24) / 255.0;
@@ -205,8 +215,7 @@ Shape turret(vec2 off, float up, float radius, float tall, float fresh, uint see
         float age = q > 0.6 ? 1.0 : b.w < 0.35 ? 0.95 : 0.30 + 0.45 * b.w;
         add_bubble(vec3(off - aside, up - high), bubble, age * fresh, h, cloud);
     }
-    float torn = 1.0 - smoothstep(0.0, 0.25, fresh);
-    return Shape(cloud.inside + torn * 0.3 * min(radius, 420.0) * (rags.y - 0.5), mix(cloud.crisp, WEATHER_TORN, torn));
+    return Shape(cloud.inside + rough, mix(cloud.crisp, WEATHER_TORN, torn));
 }
 
 // The turrets of a cloud: how high they reach, over the highest, how far they stand from its middle and how wide they are,
@@ -273,7 +282,7 @@ Shape cumulus(vec3 at, float up, vec2 rags) {
             vec2 off = way_from(foot, middle);
             if (size < 2) {
                 // The foot of all of it.
-                Shape one = turret(off, over, radius, min(0.24 * radius, 0.5 * tall), 0.8 * fresh, mix_bits(h ^ 0x5bd1e995u), rags);
+                Shape one = turret(off, over, radius, min(0.24 * radius, 0.5 * tall), 0.8 * fresh, mix_bits(h ^ 0x5bd1e995u), rags, all.inside);
                 all = one.inside > all.inside ? on_own(one, over) : all;
             }
             // Heads some hundred metres wide, no two at the same height: the highest in the middle, side by side, lower ones
@@ -288,7 +297,7 @@ Shape cumulus(vec3 at, float up, vec2 rags) {
                 float share = (many == 2 ? 0.62 : mix(mix(0.46, 0.36, low), TURRET_WIDE[n], steep)) * mix(0.88, 1.12, o.y);
                 vec2 beside = mix(n == 0 ? 0.0 : TURRET_AWAY[n], TURRET_AWAY[n], steep) * mix(0.88, 1.12, o.z) * radius * vec2(cos(turn), sin(turn));
                 float lower = mix(1.0 - 0.62 * low, TURRET_HIGH[n], steep) * mix(0.88, 1.0, o.x);
-                Shape one = turret(off - beside, over, share * radius, lower * tall, fresh * (low < 0.6 ? 1.0 : 0.8), own, rags);
+                Shape one = turret(off - beside, over, share * radius, lower * tall, fresh * (low < 0.6 ? 1.0 : 0.8), own, rags, all.inside);
                 all = one.inside > all.inside ? on_own(one, over) : all;
             }
         }
@@ -332,6 +341,14 @@ Shape opened(vec3 at, float up_field) {
         return Shape(-1.0e4, 0.2);
     }
     float up = up_field - here.base;
+#ifdef FAR_OFF_M
+    // What it reaches at most: its swells, rolls and heads all at their highest.
+    float above = up - here.deep - 1.5 * pc.swell_m - 0.7 * pc.deck.z - 105.0;
+    float off = max(0.85 * above, -40.0 - up);
+    if (off > FAR_OFF_M) {
+        return Shape(-off, 0.4);
+    }
+#endif
     vec2 roll = rolls(place);
     vec4 heads = low_heads(at) - 0.3;
     float lift = dot(heads, vec4(50.0, 48.0, 32.0, 17.0)) * mix(0.35, 1.0, roll.y);

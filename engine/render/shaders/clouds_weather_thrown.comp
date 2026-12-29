@@ -8,7 +8,8 @@
 // holds already. Done over and over, light gets as deep into a cloud as it does. pc.axis: what to begin with, THROWN_GUESS
 // or, for flat layers, THROWN_LAYERS (by columns); THROWN_EVEN; or a number from 0 on, for ways at random. pc.before: x the most droplets there are (g/kg), z how high
 // the clouds are over the ground (m).
-// CLOUD_BOXES: of one of the boxes around the aircraft (clouds_boxes.h), pc.box.
+// CLOUD_BOXES: of one of the boxes around the aircraft (clouds_boxes.h), pc.box. To begin with there is THROWN_WIDER, too: what the
+// next wider box holds.
 #define BOXES_MIDDLE pc.middle
 #define BOXES_WHOLE 1
 #include "shared.h"
@@ -28,8 +29,13 @@ layout(set = 0, binding = 6, rgba16f) uniform writeonly image3D thrown;
 const int THROWN_GUESS = -1;
 const int THROWN_EVEN = -2;
 const int THROWN_LAYERS = -3;
+const int THROWN_WIDER = -4;
 
+#ifdef CLOUD_BOXES
+const int WAYS = 16;  // it begins with a good guess, and one even turn takes out the noise
+#else
 const int WAYS = 32;
+#endif
 const int THROWS = 10;
 
 uint state;
@@ -175,6 +181,12 @@ void main() {
         return;
     }
     c.z += first;
+#ifdef CLOUD_BOXES
+    if (pc.axis == THROWN_WIDER) {
+        imageStore(thrown, c, textureLod(before, box_light_place(pc.box + 1, at), 0.0));
+        return;
+    }
+#endif
     if (clear_air(at) > 2.0 * cell.x) {
         imageStore(thrown, c, vec4(1.0, 1.0, 0.0, 1.0));  // nobody looks
         return;

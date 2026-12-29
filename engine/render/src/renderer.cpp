@@ -842,7 +842,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
                                    1.0F / static_cast<float>(ext.height)};
             const clouds::FieldEye field = clouds::field_eye(
                 c.eye, -ned.down, geo.height.si(), Atmosphere::kBottomRadiusKm * 1e3,
-                sky_now.around ? VIPER_AROUND_M : VIPER_CLOUDS_MAP_M);
+                double{sky_now.around ? VIPER_AROUND_M : VIPER_CLOUDS_MAP_M});
             u.views[i].cloud_eye = {field.place[0], field.place[1], field.offset[0],
                                     field.offset[1]};
             cull.push_back({c.eye, c.ecef_to_cam, c.fov,
