@@ -54,10 +54,12 @@ if(TARGET viper::render)
   # build with VIPER_WITH_WINDOW=OFF (no SDL or Vulkan) does not have.
   target_sources(viper_unit_tests PRIVATE unit/test_render_graph.cpp unit/test_terrain_lod.cpp
     unit/test_terrain_materials.cpp unit/test_stress.cpp unit/test_stress_shadow.cpp
-    unit/test_clouds.cpp unit/test_clouds_boxes.cpp unit/test_clouds_weather.cpp
+    unit/test_clouds.cpp unit/test_clouds_boxes.cpp unit/test_clouds_weather.cpp unit/test_weather_sky.cpp
+    "${PROJECT_SOURCE_DIR}/apps/viper/weather_sky.cpp"
     unit/test_eye_mask.cpp)
   # test_clouds runs the shaders' own functions.
-  target_include_directories(viper_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/render/shaders")
+  target_include_directories(viper_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/render/shaders"
+    "${PROJECT_SOURCE_DIR}/apps/viper")
   target_link_libraries(viper_unit_tests PRIVATE viper::render)
 endif()
 add_test(NAME unit COMMAND viper_unit_tests)

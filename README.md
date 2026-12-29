@@ -52,6 +52,7 @@ client (connect with the Tracy GUI v0.15).
 build/linux-clang/apps/viper                 # the F-16 on the Nellis runway, engine running
 build/linux-clang/apps/viper --air 36.2,-115.08,6000,30,350   # in the air: lat,lon,ft,hdg,kt
 build/linux-clang/apps/viper --wind 300,15                      # steady wind: from 300 true at 15 kt
+build/linux-clang/apps/viper --weather 1 --utc 2026-02-09T18:00 # clouds, rain and haze of a weather that goes on
 build/linux-clang/apps/viper --view 36.0,-115.3,9000,60,-8    # free camera, no cockpit
 build/linux-clang/apps/viper --screenshot shot.png            # PNG once the terrain has loaded, then quit
 build/linux-clang/apps/viper --record flight.vrec
@@ -65,6 +66,15 @@ build/linux-clang/apps/viper_input_probe     # list joysticks, print what they s
 build/linux-clang/apps/viper --sound-bench   # cockpit sound driven by sliders (F4 panel)
 build/linux-clang/apps/viper_headless --sound-demo demo.wav    # 60 s scripted flight, as sound
 build/linux-clang/apps/viper_headless --world flight --replay flight.vrec --sound-out flight.wav
+```
+
+Weather: `--weather SEED` puts the weather of the theatre into the sky, at the time of the flight. Highs, lows and their fronts cross the map, the sun makes
+cumulus and showers of the afternoon air, and it is another weather 100 miles on, or three hours later. The same seed always gives the same weather.
+What is usual where is a table for each theatre (`data/climate`); `--weather-lively F` makes more or less of it, `--weather-climate iceland` puts
+another one over any terrain. For now it is in the sky only: wind, visibility for sensors and wet runways are as before. To find a day, ask for reports:
+
+```sh
+build/linux-clang/tests/viper_weather data/climate/nevada.csv --at 36.24,-115.03 --from 2026-02-09T15:00 --hours 24 --every 3 --seed 1
 ```
 
 Sound: the cockpit sound is synthesised from the flight model's state (no
