@@ -938,11 +938,11 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         const std::string_view view_name =
             d.spec != nullptr ? std::string_view{d.spec->name} : "main";
         if (d.spec == nullptr) {
-            std::vector<Fov> eyes;
+            std::vector<Fov> seen;
             for (const SceneView& c : d.cameras) {
-                eyes.push_back(c.fov);
+                seen.push_back(c.fov);
             }
-            m.edge_rate.update(v.target.extent, eyes, rs.sharp_to, false);
+            m.edge_rate.update(v.target.extent, seen, rs.sharp_to, false);
         }
         add_view_passes(v, d.features, view_name);
         {
