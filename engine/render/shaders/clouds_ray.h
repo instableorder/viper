@@ -1,6 +1,6 @@
-// What the cloud shaders and the unit tests share, which run these functions on the CPU: where a ray is
-// inside the clouds' layer, where that is in the field, light in a cloud, and how a ray paces itself.
-// No textures or uniforms here.
+// What the cloud shaders and the unit tests share, which run these functions on the CPU: where a
+// ray is inside the clouds' layer, where that is in the field, light in a cloud, and how a ray
+// paces itself. No textures or uniforms here.
 #ifndef VIPER_CLOUDS_RAY_H
 #define VIPER_CLOUDS_RAY_H
 
