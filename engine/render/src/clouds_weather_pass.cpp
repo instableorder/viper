@@ -90,6 +90,7 @@ public:
 
     WeatherKit(Gpu& gpu, VkSampler sampler, std::uint32_t sets) : gpu_(gpu), sampler_(sampler) {
         std::vector<BindingDesc> bindings;
+        bindings.reserve(kBindings);
         for (std::uint32_t b = 0; b < kBindings; ++b) {
             bindings.push_back({b,
                                 b < kStorage   ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER

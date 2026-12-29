@@ -695,9 +695,9 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
 
     Image* depth = &t.resolved_depth();
     // One step of the march: `pipe` writes `to` and `far`, and reads `before`.
-    const auto march = [&](std::string_view step, VkPipeline pipe, std::vector<Image*> before,
-                           Image* to, Image* far, const gpu::CloudsPush& numbers,
-                           std::uint32_t mask) {
+    const auto march = [&](std::string_view step, VkPipeline pipe,
+                           const std::vector<Image*>& before, Image* to, Image* far,
+                           const gpu::CloudsPush& numbers, std::uint32_t mask) {
         CloudsWeather& w = *weather_;
         std::vector<ImageUse> uses{{depth, Use::SampledGraphics},
                                    {&w.field, Use::SampledGraphics},
@@ -726,7 +726,8 @@ void CloudsPass::add_resolved_passes(ResolvedContext& rc) {
     };
     // Lays the clouds over the scene.
     Image* const color = &t.color;
-    const auto last_step = [&](VkPipeline pipe, VkDescriptorSet with, std::vector<Image*> read) {
+    const auto last_step = [&](VkPipeline pipe, VkDescriptorSet with,
+                               const std::vector<Image*>& read) {
         std::vector<ImageUse> uses{{depth, Use::SampledGraphics}, {color, Use::ColorWrite}};
         for (Image* r : read) {
             uses.push_back({r, Use::SampledGraphics});

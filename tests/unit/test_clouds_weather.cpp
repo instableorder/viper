@@ -90,8 +90,10 @@ VIPER_TEST("cloud weather: low air at rest is all but cloud at the base and nowh
         }
         const StillAir base = still_air(w, 0.0F);
         CHECK(std::abs(base.water - base.holds) < 1e-3F);
-        for (float up = -VIPER_WEATHER_AIR_LOW_M; up <= w.depth; up += 50.0F) {
-            const StillAir air = still_air(w, up);
+        const int steps = static_cast<int>((w.depth + VIPER_WEATHER_AIR_LOW_M) / 50.0F);
+        for (int i = 0; i <= steps; ++i) {
+            const StillAir air =
+                still_air(w, 50.0F * static_cast<float>(i) - VIPER_WEATHER_AIR_LOW_M);
             CHECK(air.water > 0.0F && air.water <= air.holds + 1e-3F);
         }
     }
@@ -237,9 +239,9 @@ VIPER_TEST("cloud weather: the upper storey's base is where it was asked for") {
         }
         CHECK(std::abs(w->base + upper_base(*w) + air_box(*w).gap - w->high) < 1.0F);
     }
-    CHECK(parse_weather("mackerel")->upper == Upper::Heads);
-    CHECK(parse_weather("turrets")->upper == Upper::Turrets);
-    CHECK(parse_weather("waves")->upper == Upper::Lenses);
+    CHECK(kMackerel.upper == Upper::Heads);
+    CHECK(kTurrets.upper == Upper::Turrets);
+    CHECK(kWaves.upper == Upper::Lenses);
 }
 
 VIPER_TEST("cloud weather: mist lies under the clouds and gets thinner in them") {
@@ -323,8 +325,9 @@ VIPER_TEST(
             continue;
         }
         CHECK(box.ends > box.split + w->bank_depth);
-        for (float up = box.ends + 600.0F; up < box.high; up += 100.0F) {
-            const StillAir air = still_air(*w, up);
+        const int steps = static_cast<int>((box.high - box.ends - 600.0F) / 100.0F);
+        for (int i = 0; i <= steps; ++i) {
+            const StillAir air = still_air(*w, box.ends + 600.0F + 100.0F * static_cast<float>(i));
             CHECK(air.water < air.holds - 1.0F);
         }
     }

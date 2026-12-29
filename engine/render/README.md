@@ -361,7 +361,7 @@ atmosphere shaders are km.
   blurs them; the scene target's alpha marks where the combiner glass is
   seen (the glass is drawn last and writes it), and symbols show only
   there, so the canopy frame and glareshield hide them in every view.
-* Screenshots: `request_screenshot(png)` copies the next swapchain image
+* Screenshots: `request_screenshot(png, about)` copies the next swapchain image
   (without the debug UI) and writes it once the GPU is done.
 
 Shaders are GLSL in `shaders/`, compiled to SPIR-V at build time

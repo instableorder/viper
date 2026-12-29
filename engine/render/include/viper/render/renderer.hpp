@@ -109,7 +109,6 @@ struct ViewSpec {
 struct RenderSettings {
     double fixed_ev100 = 0.0;            // exposure value; 0: automatic exposure
     double exposure_compensation = 0.0;  // EV added to the automatic exposure; + is brighter
-    bool exposure_at_once = false;  // the automatic exposure does not take its time: for pictures
     double relief = 0.6;  // share of terrain relief lighting (imagery has its own shading)
     double mie = 1.0;     // aerosol (haze) density scale
     double hud_brightness = 1.0;
@@ -119,6 +118,7 @@ struct RenderSettings {
     std::uint32_t msaa = 4;           // samples per pixel in the scene pass (1 = off; 2, 4, 8)
     DebugView debug_view = DebugView::Final;
     bool velocity = false;            // keep a velocity target (on by itself for the velocity view)
+    bool exposure_at_once = false;    // the automatic exposure does not take its time: for pictures
     double terrain_lod_pixels = 3.0;  // TerrainOptions::lod_pixels for this frame
     TerrainMesh terrain_mesh = TerrainMesh::Adaptive;
     double terrain_mesh_pixels = 1.0;  // the error on screen a coarser mesh may have

@@ -25,7 +25,7 @@
 namespace viper::render::clouds {
 
 // What the storey of cloud above the low ones is made of.
-enum class Upper {
+enum class Upper : std::uint8_t {
     Sheets,   // flat, torn or closed as eddies make them
     Heads,    // small heads in rows, thin at their rims (altocumulus)
     Turrets,  // on level bands along the wind (altocumulus castellanus)
@@ -341,7 +341,7 @@ inline constexpr std::array<const Weather*, 18> kWeathers{
 
 // "broken", "broken,cover=0.5,seed=3" or "cover=0.2": a weather by its name, or the first one, with
 // some of its numbers changed. Nothing if it is not of that form.
-[[nodiscard]] std::optional<Weather> parse_weather(std::string_view text) noexcept;
+[[nodiscard]] std::optional<Weather> parse_weather(std::string_view text);
 // The text that parse_weather makes it from again.
 [[nodiscard]] std::string weather_text(const Weather& weather);
 

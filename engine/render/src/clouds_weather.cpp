@@ -150,7 +150,7 @@ constexpr std::array kKeys{Key{"base", 600.0, 6000.0, &Weather::base},
                            Key{"sight", 1.0, 300.0, &Weather::sight, true},
                            Key{"reach", 20.0, static_cast<double>(kFarthestReach), &Weather::reach},
                            Key{"seed", 0.0, 1.0e6, &Weather::seed},
-    Key{"coarse", 1.0, 4.0, &Weather::coarse}};
+                           Key{"coarse", 1.0, 4.0, &Weather::coarse}};
 
 template <typename T>
 bool set_number(Weather& w, T Weather::* member, double value) noexcept {
@@ -170,7 +170,7 @@ const Weather* find_weather(std::string_view name) noexcept {
 
 }  // namespace
 
-std::optional<Weather> parse_weather(std::string_view text) noexcept {
+std::optional<Weather> parse_weather(std::string_view text) {
     Weather w = kScattered;
     bool first = true;
     while (!text.empty()) {
@@ -283,7 +283,8 @@ float eddy_falloff(const Weather& weather) noexcept {
 std::vector<Eddies> eddy_sizes(const Weather& weather) {
     std::vector<Eddies> sizes;
     const AirBox box = air_box(weather);
-    for (float wide = kLargest; wide > 1.98F * box.voxel_m(); wide *= 0.5F) {
+    float wide = kLargest;
+    while (wide > 1.98F * box.voxel_m()) {
         Eddies e{};
         e.wide = wide;
         e.across = static_cast<int>(std::lround(VIPER_WEATHER_TILE_M / (0.5F * wide)));
@@ -306,6 +307,7 @@ std::vector<Eddies> eddy_sizes(const Weather& weather) {
         e.strength = {low.strength, high.strength};
         e.still = {low.still, high.still};
         sizes.push_back(e);
+        wide *= 0.5F;
     }
     Eddies& last = sizes.back();
     last.layers = box.layers + 2 * VIPER_WEATHER_MARGIN;

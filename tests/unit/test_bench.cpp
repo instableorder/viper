@@ -331,7 +331,8 @@ VIPER_TEST("bench: a list of views has a name and options on every line") {
                std::vector<std::string>{"--view", "36.1,-115.2,3600,250,10", "--fov", "60"}));
         CHECK((*views)[1].options.empty());
     }
-    CHECK(parse_views("")->empty());
+    const auto none = parse_views("");
+    CHECK(none && none->empty());
     // The name becomes that of a file in the output directory.
     for (const char* wrong : {"a --fov 60\na", "--fov 60", "../up", "a/b", "C:x", "."}) {
         CHECK(!parse_views(wrong).has_value());

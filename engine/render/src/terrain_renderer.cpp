@@ -896,6 +896,7 @@ bool TerrainRenderer::build_shadow_field(const terrain::Theatre& th) {
         // More get in each other's way: 16 took twice as long.
         const std::uint32_t threads = std::clamp(std::thread::hardware_concurrency(), 1U, 4U);
         std::vector<std::thread> pool;
+        pool.reserve(threads);
         // The finest level has 16 times as many posts to read, and gives the same shadows.
         int level = th.sim_level();
         while (!th.height_rects(level - 1).empty() &&
