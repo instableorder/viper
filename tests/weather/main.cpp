@@ -250,7 +250,9 @@ int main(int argc, char** argv) {
         if (years > 0.0) {
             print_years(model, static_cast<int>(years));
         }
-        for (double h = 0.0; report && h <= hours; h += every) {
+        const int reports = report ? static_cast<int>(hours / every) + 1 : 0;
+        for (int i = 0; i < reports; ++i) {
+            const double h = every * i;
             const double days = from + h / 24.0;
             print_report(forecast ? model.expected(from, latitude, longitude, days)
                                   : model.at(latitude, longitude, days),

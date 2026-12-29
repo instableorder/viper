@@ -159,7 +159,7 @@ Image CloudsKit::map(const std::vector<clouds::Place>& places) {
 }
 
 void CloudsKit::map_texels(const std::vector<clouds::Place>& places, void* to) {
-    static_assert(sizeof(clouds::Place) == 4 * kMapLayers * sizeof(float) &&
+    static_assert(sizeof(clouds::Place) == std::size_t{4} * kMapLayers * sizeof(float) &&
                   clouds::kPlaces == VIPER_PLACES);
     // Four numbers in each layer.
     auto* const texels = static_cast<float*>(to);
