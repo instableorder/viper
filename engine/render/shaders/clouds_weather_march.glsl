@@ -1,10 +1,9 @@
-// The march through the weather's clouds (clouds_weather.glsl), in place of march_clouds
-// (clouds_ray.h) and with its light.
+// The march through the weather's clouds (clouds_weather.glsl) along one ray, and the light in them.
 #ifndef VIPER_CLOUDS_WEATHER_MARCH_GLSL
 #define VIPER_CLOUDS_WEATHER_MARCH_GLSL
 #include "clouds_weather.glsl"
 
-layout(set = 1, binding = 1) uniform sampler3D soft_volume;  // in place of the other fields' map
+layout(set = 1, binding = 1) uniform sampler3D soft_volume;
 layout(set = 1, binding = 12) uniform sampler2DArray veil_map;
 layout(set = 1, binding = 11, std140) uniform WeatherFarBlock {
     CloudsFar veiled;
@@ -136,7 +135,7 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
     vec2 open = textureLod(open_volume, weather_light_place(veiled.air, at), 0.0).xy;
     // Less than for the cumulus of balls: with all of it a sunlit face would send back more light than
     // falls on it.
-    float glow = 0.35 * CLOUD_GLOW * exp(-light.glow_fade * tau);
+    float glow = 0.35 * CLOUD_GLOW * exp(-0.060256 * tau);
     // On a crest more of what is around is clear air, in a crease more of it is cloud.
     float around = weather_wide(at);
     // Where light only comes through a lid of cloud it is the other way round: that is even, and what is small

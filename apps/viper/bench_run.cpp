@@ -81,18 +81,16 @@ bool BenchRun::write(const render::Renderer& renderer, const render::RenderSetti
                          .mesh_pixels = ts->mesh_pixels,
                          .triangles = ts->triangles};
     }
-    // Empty without --clouds: then there is no layer, whatever the settings say.
     const std::optional<VkExtent2D> march = renderer.clouds_march_extent();
-    const render::clouds::FieldStyle* style = renderer.cloud_style();
-    if (march && style != nullptr && settings.clouds_on) {
+    const render::clouds::Weather* sky = renderer.sky();
+    if (march && sky != nullptr && settings.clouds_on) {
         info_.clouds = bench::CloudsInfo{
             .quality = std::string{render::clouds::quality_name(settings.clouds_quality)},
             .march_scale = render::clouds::effective_scale(settings.clouds_march_scale,
                                                            settings.clouds_quality),
             .max_samples =
                 render::clouds::effective_steps(settings.clouds_steps, settings.clouds_quality),
-            .coverage = settings.clouds_coverage,
-            .field = std::string{style->name} + render::clouds::sheets_text(settings.clouds_sheets),
+            .sky = render::clouds::weather_text(*sky),
             .march_width = march->width,
             .march_height = march->height};
     }

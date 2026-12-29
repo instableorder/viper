@@ -1,20 +1,15 @@
 #include <viper/render/clouds.hpp>
-#include <viper/render/clouds_field.hpp>
-#include <viper/sim/console.hpp>
 #include <viper/sim/geo.hpp>
 
 #include <algorithm>
-#include <clouds_sheets.h>
 #include <cmath>
-#include <format>
 #include <shared.h>
 
 namespace viper::render::clouds {
 
 namespace {
 
-// Where the anchor is, and what lies there in the field: a clear place with a large cloud 1.4 km
-// north of it.
+// Where the anchor is, and what place of the field lies there.
 constexpr double kAnchorLat = 36.12;
 constexpr double kAnchorLon = -115.18;
 constexpr std::array<double, 2> kAnchorPlace{9169.0, 2641.0};
@@ -79,114 +74,15 @@ std::optional<Quality> parse_quality(std::string_view name) noexcept {
     return std::nullopt;
 }
 
-std::string_view sheet_name(Sheet s) noexcept {
-    switch (s) {
-        case Sheet::Stratus: return "stratus";
-        case Sheet::Stratocumulus: return "stratocumulus";
-        case Sheet::Altocumulus: return "altocumulus";
-        case Sheet::Altostratus: return "altostratus";
-        case Sheet::Cirrocumulus: return "cirrocumulus";
-        case Sheet::Cirrostratus: return "cirrostratus";
-        case Sheet::Cirrus: return "cirrus";
-    }
-    return "cirrus";
-}
-
-std::optional<Sheet> parse_sheet(std::string_view name) noexcept {
-    for (std::size_t i = 0; i < kSheets; ++i) {
-        if (name == sheet_name(static_cast<Sheet>(i))) {
-            return static_cast<Sheet>(i);
-        }
-    }
-    return std::nullopt;
-}
-
-std::string sheets_text(const SheetAmounts& amounts) {
-    std::string text;
-    for (std::size_t i = 0; i < kSheets; ++i) {
-        if (amounts[i] > 0.0) {
-            text += std::format(", {} {:.2f}", sheet_name(static_cast<Sheet>(i)), amounts[i]);
-        }
-    }
-    return text;
-}
-
-bool any_sheet(const SheetAmounts& amounts) noexcept {
-    return std::any_of(amounts.begin(), amounts.end(), [](double a) { return a > 0.0; });
-}
-
-namespace {
-// Up to this cover there is cumulus only. More of it would show that the field repeats.
-constexpr double kCumulusCover = 0.35;
-constexpr double kMostCumulus = 0.30;
-}  // namespace
-
-LowClouds low_clouds(double cover) noexcept {
-    const double c = std::clamp(cover, 0.0, 1.0);
-    return {std::min(c / kCumulusCover, 1.0) * kMostCumulus,
-            std::max((c - kCumulusCover) / (1.0 - kCumulusCover), 0.0)};
-}
-
-double cover_of(const LowClouds& low) noexcept {
-    return low.stratocumulus > 0.0 ? kCumulusCover + low.stratocumulus * (1.0 - kCumulusCover)
-                                   : std::min(low.coverage / kMostCumulus, 1.0) * kCumulusCover;
-}
-
-double layer_base(std::size_t layer) noexcept {
-    constexpr auto kCumulus = static_cast<std::size_t>(gpu::LAYER_CUMULUS);
-    if (layer == kCumulus) {
-        return static_cast<double>(kSmallCumulus.base);
-    }
-    return sheet_base(static_cast<Sheet>(layer < kCumulus ? layer : layer - 1));
-}
-
-float2 light_under(const SheetAmounts& amounts, double height, double sun_height) noexcept {
-    gpu::vec2 left{1.0F, 0.0F};
-    for (std::size_t i = 0; i < kSheets; ++i) {
-        if (amounts[i] > 0.0 && sheet_base(static_cast<Sheet>(i)) > height) {
-            left = gpu::sheet_shade(left, static_cast<int>(i), static_cast<float>(amounts[i]),
-                                    static_cast<float>(sun_height));
-        }
-    }
-    return {left.x, left.y};
-}
-
-double sheet_base(Sheet s) noexcept {
-    return static_cast<double>(gpu::SHEET_BASE_M[static_cast<std::size_t>(s)]);
-}
-
-bool parse_sheets(std::string_view text, SheetAmounts& amounts) noexcept {
-    SheetAmounts parsed = amounts;
-    while (!text.empty()) {
-        const std::string_view item = text.substr(0, text.find(','));
-        text.remove_prefix(std::min(item.size() + 1, text.size()));
-        const std::size_t equals = item.find('=');
-        const std::optional<Sheet> sheet = parse_sheet(item.substr(0, equals));
-        double amount = 0.0;
-        if (!sheet || equals == std::string_view::npos ||
-            !sim::parse_double(item.substr(equals + 1), amount) || !(amount >= 0.0) ||
-            amount > 1.0) {
-            return false;
-        }
-        parsed[static_cast<std::size_t>(*sheet)] = amount;
-    }
-    amounts = parsed;
-    return true;
-}
-
 QualityNumbers quality_numbers(Quality q) noexcept {
     switch (q) {
-        case Quality::Film: return {1.0, 0.5F, 0.0F, 6, 240.0F, 4, 4, 0.0F, 0.0F, 1024, 0};
-        case Quality::Reference: return {1.0, 1.0F, 0.0F, 6, 240.0F, 4, 3, 0.0F, 0.5F, 256, 0};
-        case Quality::High: return {1.0, 1.5F, 0.003F, 3, 220.0F, 4, 2, 0.0F, 0.8F, 160, 160};
+        case Quality::Film: return {1.0, 0.0F, 1024, 0};
+        case Quality::Reference: return {1.0, 0.5F, 256, 0};
+        case Quality::High: return {1.0, 0.8F, 160, 160};
         case Quality::Target: break;
-        case Quality::Low: return {0.65, 2.0F, 0.005F, 2, 220.0F, 4, 2, 0.0F, 0.8F, 128, 96, 0.7F};
+        case Quality::Low: return {0.65, 0.8F, 128, 96, 0.7F};
     }
-    return {0.82, 2.0F, 0.005F, 2, 220.0F, 4, 2, 0.0F, 0.8F, 128, 128};
-}
-
-float glow_fade(double scatter) noexcept {
-    return static_cast<float>(0.1 * std::pow(0.1, std::clamp(scatter, 0.0, 1.0)));
+    return {0.82, 0.8F, 128, 128};
 }
 
 std::uint32_t effective_steps(std::uint32_t requested, Quality q) noexcept {

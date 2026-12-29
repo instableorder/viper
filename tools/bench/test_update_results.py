@@ -198,6 +198,12 @@ class UpdateResults(unittest.TestCase):
         self.assertIn("flat, clouds target, small (scale 0.55, at most 1024 samples, "
                       "coverage 0.1, march 1195x1195)", ur.table_line(row(clouds=clouds)))
 
+    def test_clouds_row_states_its_sky(self):
+        clouds = {"quality": "target", "march_scale": 0.82, "max_samples": 128,
+                  "sky": "decks,seed=3", "march_width": 1312, "march_height": 738}
+        self.assertIn("flat, clouds target, decks,seed=3 (scale 0.82, at most 128 samples, "
+                      "march 1312x738)", ur.table_line(row(clouds=clouds)))
+
     def test_clouds_step_offset_is_in_the_key_only_when_not_the_worlds(self):
         clouds = {"quality": "crude", "march_scale": 0.5, "steps": 24, "coverage": 0.5,
                   "march_width": 1280, "march_height": 720}

@@ -3,7 +3,6 @@
 #include "shader_types.hpp"
 
 #include <viper/core/log.hpp>
-#include <viper/platform/platform.hpp>
 
 #include <algorithm>
 #include <array>
@@ -202,14 +201,6 @@ private:
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     std::map<std::string, VkPipeline> pipes_;
 };
-
-namespace {
-
-double seconds() {
-    return static_cast<double>(platform::monotonic_ns()) * 1e-9;
-}
-
-}  // namespace
 
 bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
     Gpu& g = ctx_.gpu();
@@ -602,7 +593,6 @@ bool CloudsWeather::veil(WeatherKit& kit, const clouds::Weather& weather) {
 CloudsWeather::CloudsWeather(RenderContext& ctx, const clouds::Weather& weather, VkSampler across)
     : ctx_(ctx), across_(across) {
     Gpu& g = ctx_.gpu();
-    const double begun = seconds();
     bool made = false;
     {
         WeatherKit kit(g, across_, 32);
@@ -622,9 +612,8 @@ CloudsWeather::CloudsWeather(RenderContext& ctx, const clouds::Weather& weather,
                                {6, open.view}});
     ok_ = light_->ok();
     VIPER_LOG_INFO("render",
-                   "clouds: weather {} (cover {:.2f}, depth {:.0f} m) made in {:.2f} s, tops up to "
-                   "{:.0f} m above the base",
-                   weather.name, weather.cover, weather.depth, seconds() - begun, height_);
+                   "clouds: {} (cover {:.2f}, depth {:.0f} m), tops up to {:.0f} m above the base",
+                   weather.name, weather.cover, weather.depth, height_);
 }
 
 CloudsWeather::~CloudsWeather() {

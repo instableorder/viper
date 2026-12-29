@@ -76,13 +76,16 @@ def table_line(row: dict) -> str:
         # the world's offset: one from before the offset could be switched has no field.
         samples = (f"at most {clouds['max_samples']} samples" if "max_samples" in clouds
                    else f"{clouds['steps']} steps")
-        # Rows without a field are of the older clouds, one noise all over.
-        field = f", {clouds['field']}" if clouds.get("field") else ""
+        # Rows with a coverage are of the older clouds: of one of two fields, before that of one
+        # noise all over.
+        sky = clouds.get("sky") or clouds.get("field")
+        kind = f", {sky}" if sky else ""
+        coverage = f", coverage {clouds['coverage']:g}" if "coverage" in clouds else ""
         offset = clouds.get("offset", "world")
         if offset != "world":
             march = f", offset {offset}{march}"
-        mode += (f", clouds {clouds['quality']}{field} (scale {clouds['march_scale']:g}, "
-                 f"{samples}, coverage {clouds['coverage']:g}{march})")
+        mode += (f", clouds {clouds['quality']}{kind} (scale {clouds['march_scale']:g}, "
+                 f"{samples}{coverage}{march})")
     # Part of the key only when not the default, so earlier lines keep matching.
     # A row without terrain records 0.
     lod = row["terrain"].get("lod_pixels", 3.0)

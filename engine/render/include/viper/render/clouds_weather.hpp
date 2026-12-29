@@ -1,4 +1,4 @@
-// The weather that the clouds of --clouds-field weather come from: what kind of sky is wanted, and
+// The weather that the clouds come from: what kind of sky is wanted, and
 // from that how water is spread in the air. After STEAM (https://github.com/thomasdewitt/STEAM):
 // eddies of every size, each half as wide as the last, stir air that at rest holds a little less
 // water than it could. Wherever there is more than it can hold is cloud
@@ -18,6 +18,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -84,6 +85,7 @@ struct Weather {
     // that stand alone are only met by chance so far away, and would break up into pieces.
     float reach = kFarthestReach;
     std::uint32_t seed = 1;
+    friend bool operator==(const Weather&, const Weather&) = default;
 };
 
 // Cumulus of many sizes with level bases, and wide gaps.
@@ -337,6 +339,8 @@ inline constexpr std::array<const Weather*, 18> kWeathers{
 // "broken", "broken,cover=0.5,seed=3" or "cover=0.2": a weather by its name, or the first one, with
 // some of its numbers changed. Nothing if it is not of that form.
 [[nodiscard]] std::optional<Weather> parse_weather(std::string_view text) noexcept;
+// The text that parse_weather makes it from again.
+[[nodiscard]] std::string weather_text(const Weather& weather);
 
 // Air at rest, `up` metres above the clouds' base, in g of water for each kg.
 struct StillAir {

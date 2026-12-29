@@ -15,7 +15,5 @@ void main() {
     vec3 up = frame.views[gl_ViewIndex].eye_up.xyz;
     // From a whole half of the view, where the irradiance weighs it by the angle.
     out_from_sky = 2.0 * sky_irradiance_at(up);
-    // The ground lies in the shade of the layered clouds.
-    vec2 on_ground = frame.cloud_light_under[VIPER_CLOUDS_SHEETS + 1].xy;
-    out_from_ground = 1.5 * (on_ground.x + on_ground.y) * sky_irradiance_at(-up);
+    out_from_ground = 1.5 * sky_irradiance_at(-up);
 }

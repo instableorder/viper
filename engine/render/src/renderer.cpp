@@ -154,8 +154,7 @@ struct ViewState {
     std::uint64_t ui_texture = 0;
     std::uint64_t last_drawn_ns = 0;
     bool drawn_once = false;
-    std::array<bool, kFramesInFlight> sun_bound{};    // main view: the sun maps are in its sets
-    std::array<bool, kFramesInFlight> shade_bound{};  // the clouds' shade is in its sets
+    std::array<bool, kFramesInFlight> sun_bound{};  // main view: the sun maps are in its sets
     sim::Vec3 ref_eye{};  // its first camera: positions on the GPU are relative to it
 };
 
@@ -190,7 +189,7 @@ struct Renderer::Modules {
     std::string view_shot_name;
     std::unique_ptr<TerrainPass> terrain;  // null without a theatre
     std::unique_ptr<StressPass> stress;    // null unless a stress scene was added
-    std::unique_ptr<CloudsPass> clouds;    // null unless add_clouds() was called
+    std::unique_ptr<CloudsPass> clouds;    // null until set_sky()
     std::unique_ptr<UiLayer> ui;
     std::unique_ptr<RmlPass> rml;  // product UI (RmlUi); null if it could not start
     // The features in the order they draw (R2): adding one is one line here.
@@ -380,36 +379,57 @@ bool Renderer::add_stress_scene(const stress::StressContent& content, bool verif
     return true;
 }
 
-bool Renderer::add_clouds(const clouds::FieldStyle& style) {
-    if (!ok_ || m_->clouds) {
-        VIPER_LOG_ERROR("render", "clouds: already set up, or the renderer is not running");
+bool Renderer::set_sky(const clouds::Weather& sky) {
+    if (!ok_) {
+        VIPER_LOG_ERROR("render", "clouds: the renderer is not running");
         return false;
     }
     const std::uint64_t start_ns = platform::monotonic_ns();
-    auto pass = std::make_unique<CloudsPass>(m_->ctx, m_->atmosphere, style);
-    if (!pass->ok()) {
-        return false;  // logged
+    vkDeviceWaitIdle(dev_.device());
+    if (m_->clouds) {
+        // Two of them would take too much memory: the old one goes first.
+        m_->clouds.reset();
+        m_->list_features();
+        gpu_->flush_deferred();
     }
-    VIPER_LOG_INFO("render",
-                   "clouds: field ({}) made in {:.2f} s, covers up to {:.0f} % of the sky",
-                   style.name, static_cast<double>(platform::monotonic_ns() - start_ns) * 1e-9,
-                   100.0 * pass->greatest_coverage());
+    auto pass = std::make_unique<CloudsPass>(m_->ctx, m_->atmosphere, sky);
+    bool built = pass->ok();  // logged
     for (const TargetFormat& f : m_->formats) {
-        if (!pass->create_pipelines(f)) {
-            return false;
-        }
+        built = built && pass->create_pipelines(f);
     }
-    m_->clouds = std::move(pass);
-    m_->list_features();
-    return true;
+    if (built) {
+        VIPER_LOG_INFO("render", "clouds: {} in {:.2f} s", clouds::weather_text(sky),
+                       static_cast<double>(platform::monotonic_ns() - start_ns) * 1e-9);
+        m_->clouds = std::move(pass);
+        m_->list_features();
+    }
+    for (const ViewState& v : m_->views) {
+        bind_cloud_shade(v.sets);
+    }
+    return built;
 }
 
-const clouds::FieldStyle* Renderer::cloud_style() const noexcept {
-    return m_ && m_->clouds ? &m_->clouds->style() : nullptr;
+void Renderer::bind_cloud_shade(std::span<const VkDescriptorSet> sets) const {
+    for (const VkDescriptorSet set : sets) {
+        if (m_->clouds) {
+            m_->clouds->write_frame_set(set);
+            continue;
+        }
+        // Any image will do: without clouds cloud_shade() does not read it.
+        DescriptorWriter()
+            .image(kCloudShade, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                   m_->atmosphere.transmittance().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                   m_->ctx.linear_clamp())
+            .write(dev_.device(), set);
+    }
 }
 
-double Renderer::greatest_cloud_coverage() const noexcept {
-    return m_ && m_->clouds ? m_->clouds->greatest_coverage() : 0.0;
+const clouds::Weather* Renderer::sky() const noexcept {
+    return m_ && m_->clouds ? &m_->clouds->sky() : nullptr;
+}
+
+bool Renderer::sky_settled() const noexcept {
+    return m_ && (!m_->clouds || m_->clouds->settled());
 }
 
 const StressStats* Renderer::stress_stats() const noexcept {
@@ -560,12 +580,11 @@ bool Renderer::create_view_sets(ViewState& v) {
             .image(kMultiscatterLut, kSampled, a.multiscatter().view, kRead, s)
             .image(kSkyviewLut, kSampled, a.skyview().view, kRead, s)
             .image(kAerialLut, kSampled, a.aerial().view, kRead, s)
-            // Any image will do until there are clouds: cloud_shade() does not read it.
-            .image(kCloudShade, kSampled, a.transmittance().view, kRead, s)
             .buffer(kExposureBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_->exposure.buffer())
             .buffer(kSkyIrradianceBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, a.sky_irradiance())
             .write(dev_.device(), v.sets[i]);
     }
+    bind_cloud_shade(v.sets);
     return true;
 }
 
@@ -792,6 +811,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     const double eye_h = std::max(sim::geo::to_geodetic(shared_ref).height.si(), 1.0);
     std::vector<CullView> cull;
     const bool cloud_shade = m.clouds && scene.settings.clouds_on;
+    const clouds::Weather sky_now = m.clouds ? m.clouds->sky() : clouds::Weather{};
     for (const Drawn& d : drawn) {
         ViewState& v = *d.state;
         const VkExtent2D ext = d.extent;
@@ -823,11 +843,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         u.body_to_ecef = to_float4x4(scene.body_to_ecef);
         u.sun_dir = to_float4(sim::normalized(scene.sun_dir),
                               static_cast<float>(std::cos(kSunAngularRadius)));
-        constexpr float kLowClouds = 900.0F;  // m deep, where nobody says otherwise
-        u.sun_illum = {kSunIlluminance, kSunIlluminance, kSunIlluminance,
-                       m.clouds && m.clouds->style().name == clouds::kWeather.name
-                           ? m.clouds->style().weather.depth
-                           : kLowClouds};
+        u.sun_illum = {kSunIlluminance, kSunIlluminance, kSunIlluminance, sky_now.depth};
         u.atmo = {static_cast<float>(Atmosphere::kBottomRadiusKm),
                   static_cast<float>(Atmosphere::kTopRadiusKm),
                   static_cast<float>(Atmosphere::kBottomRadiusKm + eye_h * 1e-3),
@@ -835,44 +851,21 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         const Mat3d sky = sky_frame(shared_ref, scene.sun_dir);
         u.sky_frame = to_float4x4(sky);
         const float3 cloud_sun = clouds::field_sun(sim::normalized(scene.sun_dir), sky.r[2]);
-        // Of the light on the air only the weather's clouds take any away.
-        const clouds::LightLeft left_on_air =
-            cloud_shade && m.clouds->style().name == clouds::kWeather.name
-                ? clouds::light_left(m.clouds->style().weather, cloud_sun.z)
-                : clouds::LightLeft{1.0F, 1.0F, 1.0F};
+        const clouds::LightLeft left_on_air = cloud_shade ? clouds::light_left(sky_now, cloud_sun.z)
+                                                          : clouds::LightLeft{1.0F, 1.0F, 1.0F};
         u.cloud_east =
             to_float4(clouds::field_frame().east, cloud_shade ? left_on_air.under_high : 0.0F);
-        for (std::size_t i = 0; i < clouds::kSheets; ++i) {
-            const auto amount = static_cast<float>(scene.settings.clouds_sheets[i]);
-            float4& four = u.cloud_sheets[i / 4];
-            *std::array{&four.x, &four.y, &four.z, &four.w}[i % 4] = amount;
-        }
-        u.cloud_sun = {cloud_sun.x, cloud_sun.y, cloud_sun.z,
-                       m.clouds ? m.clouds->style().base : 0.0F};
+        u.cloud_sun = {cloud_sun.x, cloud_sun.y, cloud_sun.z, sky_now.base};
         u.cloud_north = to_float4(clouds::field_frame().north, 1.0F - left_on_air.under_low);
-        if (cloud_shade && m.clouds->style().name == clouds::kWeather.name) {
-            const clouds::Air air = clouds::air_around(m.clouds->style().weather, left_on_air,
-                                                       static_cast<float>(eye_h));
+        if (cloud_shade) {
+            const clouds::Air air =
+                clouds::air_around(sky_now, left_on_air, static_cast<float>(eye_h));
             u.mist = air.mist;
             u.air_shade = air.shade;
         }
-        const bool heaps = m.clouds && m.clouds->style().name == clouds::kWeather.name &&
-                           m.clouds->style().weather.heap > 0.0F;
-        u.cloud_look = {heaps ? 0.62F : 1.0F, left_on_air.again, 0.0F, 0.0F};
+        u.cloud_look = {sky_now.heap > 0.0F ? 0.62F : 1.0F, left_on_air.again, 0.0F, 0.0F};
         if (d.spec == nullptr) {
             m.atmosphere.set_mist(u.mist);
-        }
-        constexpr std::size_t kLayers = clouds::kSheets + 1;
-        for (std::size_t i = 0; i <= kLayers; ++i) {
-            const float2 left = clouds::light_under(scene.settings.clouds_sheets,
-                                                    i < kLayers ? clouds::layer_base(i) : 0.0,
-                                                    static_cast<double>(cloud_sun.z));
-            u.cloud_light_under[i] = {left.x, left.y, 0.0F, 0.0F};
-        }
-        // This slot's set is not in use.
-        if (cloud_shade && !v.shade_bound[frame_index_]) {
-            m.clouds->write_frame_set(v.sets[frame_index_]);
-            v.shade_bound[frame_index_] = true;
         }
         u.hud_rect = {static_cast<float>(scene.hud_field[0] * kD2R),
                       static_cast<float>(scene.hud_field[1] * kD2R),

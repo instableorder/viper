@@ -29,6 +29,18 @@ VIPER_TEST("cloud weather: a name, and numbers to change") {
     }
 }
 
+VIPER_TEST("cloud weather: its text gives the same sky back") {
+    for (const Weather* w : kWeathers) {
+        CHECK(weather_text(*w) == w->name);
+    }
+    const auto changed = parse_weather("mackerel,cover=0.1,seed=70000,sight=0,upper=2");
+    CHECK(changed.has_value());
+    if (changed) {
+        CHECK(weather_text(*changed) == "mackerel,cover=0.1,upper=2,sight=0,seed=70000");
+        CHECK(parse_weather(weather_text(*changed)) == changed);
+    }
+}
+
 VIPER_TEST(
     "cloud weather: eddies get smaller by half, rounder and weaker, down to the field's cells") {
     for (const Weather* named : kWeathers) {

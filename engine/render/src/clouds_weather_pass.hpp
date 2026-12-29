@@ -1,4 +1,4 @@
-// The clouds of --clouds-field weather. At start the GPU lays eddies of every size over the water
+// The clouds of one sky. When it is made the GPU lays eddies of every size over the water
 // in the air (clouds_weather.hpp, shaders/clouds_weather_eddies.comp); where there is more water
 // than the air can hold is cloud. The field stays as it is.
 //

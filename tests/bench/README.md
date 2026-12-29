@@ -151,40 +151,35 @@ narrow`, `two` and `mixed` are cheaper lookups that were tried and dropped: they
 0.06 ms and looked the same. No `lookup` is the one in use.
 The rows of ef3bc0cc23-dirty measured the commit that added `view cull`, before it was made.
 
-The cloud layer (`viper --clouds`) has its own cameras, `clouds.cameras` (below, between, just above
-and inside the clouds, over the Strip), and its own step in the headset:
+The clouds (`viper --clouds-weather NAME`) have their own cameras, `clouds.cameras`, and their own step in the headset:
 
 ```sh
 tools/local/check.sh bench-clouds-vr    # nevada theatre; headset awake, on the desk
 ```
 
-Its 14 runs of 900 frames are: all four qualities between the clouds and just above them; `reference`
-and `target` from below; `target` inside a cloud and inside a dissolving one, and from below over the stress scene with live
-shadows; and between the clouds without any, the baseline for the totals. The run over the stress scene
-is left out if the scene file is missing. What the clouds cost is the sum of `clouds march`, `clouds
-smooth` and `clouds upsample`. The upsample leaves early where there is no cloud, so its full price is
-that of the run inside. A bench run has the sim paused, so the sun stands still and `clouds light`, which
-renews a layer of the light volumes in each frame, does not run; in flight it adds its time.
+Its 12 runs of 900 frames are: four skies (`congestus`, `decks`, `layers`, `storm-line`) from below and at the
+mountains; there also `congestus` in the qualities `high` and `low`, and no clouds at all, the baseline for the totals;
+and `congestus` over the stress scene with live shadows, which is left out if the scene file is missing. What the
+clouds cost is the sum of the passes whose names begin with `clouds`. A bench run has the sim paused, so the sun stands
+still and `clouds light`, which renews a part of their light in each frame, does not run; in flight it adds its time.
 
 Single settings can be run by hand, for example:
 
 ```sh
-build/linux-clang/apps/viper --theatre ~/.cache/viper/out/nevada --clouds --clouds-quality high \
-  --bench 600 --bench-cameras tests/bench/clouds.cameras --bench-camera cumulus-between \
+build/linux-clang/apps/viper --theatre ~/.cache/viper/out/nevada --clouds-weather decks --clouds-quality high \
+  --bench 600 --bench-cameras tests/bench/clouds.cameras --bench-camera clouds-rock \
   --bench-out rows.jsonl --bench-commit "$(git rev-parse --short HEAD)" --bench-theatre nevada
 ```
 
-A clouds row's **Mode** says the quality, the kind of clouds, march scale, the most samples a ray may
-take, coverage and the size marched
-(`flat, clouds target, small (scale 0.65, at most 120 samples, coverage 0.11, march 798x634)`), so
-each setting is its own line and none replaces the baseline. Rows without a kind of clouds (up to
-1b1eda02b3) are of an older layer, one noise all over with other qualities, seen by the cameras
-`clouds-2600` to `clouds-15000`, which are gone. A row has the settings in use when the run
-ended, as with MSAA, render scale and exposure; with `render clouds off` by then the row names no
-clouds. The target is 0.8 ms for all cloud passes and both eyes at 2 x 3560 x 3560 on the 5090, in the
-quality of that name; it is recorded, not gated. Up to 31e6f2e649 a ray could take 1024 samples in every
-quality: those rows are of the march before the limit, of softer heads and of bases without haze. Rows up to
-0c217e1e9e are of softer heads, and those of `target` at scale 0.55 of 28 % fewer rays than it has now.
+For many views at once, with pictures, see `viper --views` (tests/render/README.md).
+
+A clouds row's **Mode** says the quality, the sky, march scale, the most samples a ray may take and the size marched
+(`flat, clouds target, decks (scale 0.82, at most 128 samples, march 1312x738)`), so
+each setting is its own line and none replaces the baseline. Rows with a `coverage` are of older clouds, which are gone, seen by
+cameras which are gone, too (`cumulus-below` to `cumulus-wisp`, before that `clouds-2600` to `clouds-15000`). A row has the
+settings in use when the run ended, as with MSAA, render scale and exposure; with `render clouds off` by then the row names no
+clouds. The target is 3.5 ms for all cloud passes and both eyes at 2 x 3560 x 3560 on the 5090, in the
+quality of that name; it is recorded, not gated.
 
 In the headset, add `--vr --bench-hz 75` to the same command. There the march scale is a resolution by angle, not a fraction of
 the eye image: a march pixel covers what it covers at that scale on a 1080p, 60 degree screen. The

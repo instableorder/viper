@@ -1,4 +1,4 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// The cumulus alone.
+// All clouds, without a far view.
 #include "clouds_march.glsl"

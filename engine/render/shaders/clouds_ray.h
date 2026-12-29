@@ -1,22 +1,112 @@
-// Light in a cloud and the march along one ray, shared by the cloud shaders and the unit tests,
-// which run these functions on the CPU. No textures or uniforms here: the includer defines what is
-// read (here and in clouds_shape.h).
+// What the cloud shaders and the unit tests share, which run these functions on the CPU: where a ray is
+// inside the clouds' layer, where that is in the field, light in a cloud, and how a ray paces itself.
+// No textures or uniforms here.
 #ifndef VIPER_CLOUDS_RAY_H
 #define VIPER_CLOUDS_RAY_H
 
-#include "clouds_shape.h"
+#include "shared.h"
 
 #ifdef __cplusplus
+#include <algorithm>
+#include <cmath>
+
 namespace viper::render::gpu {
+#define VIPER_INLINE inline
+#define VIPER_CONST inline constexpr
+using vec3 = float3;
+using std::clamp;
+using std::exp;
+using std::exp2;
+using std::floor;
+using std::log2;
+using std::max;
+using std::min;
+using std::pow;
+using std::sqrt;
+inline float mix(float a, float b, float t) {
+    return a + (b - a) * t;
+}
+inline float smoothstep(float edge0, float edge1, float x) {
+    const float t = clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+#else
+#define VIPER_INLINE
+#define VIPER_CONST const
 #endif
 
-// --- The includer's reads -------------------------------------------------------------------
-// The volumes of light (clouds_light.h): optical depth towards the sun, and how open a point is to
-// the sky (x) and to the lit ground (y), 0..1.
-float cloud_sun_depth(vec3 at);
-vec2 cloud_openness(vec3 at);
-// Sunlight on a surface facing the sun `t` metres along the ray, without clouds.
-vec3 cloud_sunlight(float t);
+// --- The layer ------------------------------------------------------------------------------
+// Roots of t^2 + 2 b t + c = 0 without cancelling: x = near, y = far.
+VIPER_INLINE vec2 stable_roots(float b, float c, float s) {
+    float q = -(b + (b >= 0.0f ? s : -s));  // the larger root in magnitude
+    float r = q != 0.0f ? c / q : q;
+    vec2 roots = {min(q, r), max(q, r)};
+    return roots;
+}
+
+// Where a ray from the eye (height h_eye, up-cosine mu) is first inside the shell between the
+// heights base and top around a planet of radius planet_m: x = in, y = out, metres along the ray.
+// Never inside: y <= x.
+// Only the first piece. A ray from inside or above that leaves through the base and rises into
+// the shell again beyond the horizon has a second one, which is not marched: its far clouds are
+// missing. From just above the base that piece can start within the march's range.
+VIPER_INLINE vec2 shell_first_piece(float planet_m, float h_eye, float mu, float base, float top) {
+    vec2 none = {0.0f, 0.0f};
+    float centre = planet_m + h_eye;
+    float b = centre * mu;
+    // |eye|^2 - (planet + height)^2 as a product: no cancellation between two numbers of 4e13.
+    float c_top = (h_eye - top) * (centre + planet_m + top);
+    float disc_top = b * b - c_top;
+    if (disc_top < 0.0f) {
+        return none;
+    }
+    vec2 at_top = stable_roots(b, c_top, sqrt(disc_top));
+    vec2 piece = {max(at_top.x, 0.0f), at_top.y};
+    if (piece.y <= 0.0f) {
+        return none;
+    }
+    float c_base = (h_eye - base) * (centre + planet_m + base);
+    float disc_base = b * b - c_base;
+    if (disc_base >= 0.0f) {
+        vec2 at_base = stable_roots(b, c_base, sqrt(disc_base));
+        if (at_base.x > piece.x) {
+            piece.y = min(at_base.x, piece.y);  // down to the base
+        } else {
+            piece.x = max(at_base.y, piece.x);  // from under the base: in where the ray leaves it
+        }
+    }
+    return piece;
+}
+
+// The density may reach this far below the base, and above the layer's thickness.
+VIPER_CONST float CLOUD_BELOW_M = 60.0f;
+VIPER_CONST float CLOUD_ABOVE_M = 120.0f;
+
+// --- A ray in the field ---------------------------------------------------------------------
+// The field is flat and the earth is not. A point of the world is brought straight down to the
+// ellipsoid and from there onto the plane that touches it at the field's anchor (clouds.hpp): x
+// east and y north on that plane, and its height stays its height. So every point of the world has
+// one place in the field, whatever eye looks at it, clouds stand upright everywhere, and they are
+// only squeezed, by 0.3 % at 500 km from the anchor.
+struct CloudRay {
+    vec3 eye;      // the eye in the field, x and y less a whole number of repeats
+    vec2 offset;   // the eye from the axis through the anchor, east and north (m)
+    vec2 along;    // how far a metre along the ray goes east and north on the plane
+    float climb;   // the ray's up-cosine at the eye
+    float centre;  // the eye from the planet's middle (m)
+    float spread;  // width of a march pixel at 1 m
+};
+
+VIPER_INLINE vec3 cloud_ray_at(CloudRay ray, float t) {
+    float more = t * (2.0f * ray.centre * ray.climb + t);
+    float radius = sqrt(ray.centre * ray.centre + more);
+    float height = ray.eye.z + more / (radius + ray.centre);
+    float down = height / radius;
+    vec2 gone = {t * ray.along.x, t * ray.along.y};
+    vec3 at = {ray.eye.x + gone.x - down * (ray.offset.x + gone.x),
+               ray.eye.y + gone.y - down * (ray.offset.y + gone.y), height};
+    return at;
+}
 
 // --- Light ----------------------------------------------------------------------------------
 VIPER_INLINE float henyey_greenstein(float g, float c) {
@@ -30,7 +120,6 @@ struct CloudLight {
     vec3 phase;     // cloud_phase of its angle to the sun
     vec3 from_sky;  // light from the whole sky, and from the whole ground
     vec3 from_ground;
-    float glow_fade;  // how fast light astray in a cloud fades with the depth above it: 0.01 to 0.1
 };
 
 // Sunlight in a cloud, as three kinds: scattered once or twice, a few times, and many times. The
@@ -52,77 +141,13 @@ VIPER_INLINE float cloud_scattered(vec3 phase, float tau) {
            phase.z * exp(-CLOUD_FADE.z * tau) + 0.015f * exp(-0.035f * tau);
 }
 
-// Share of cloud_scattered that wide flat cloud keeps, for the sine of the sun's height: without it
-// the cloud would send back more light than falls on it when the sun is under 30 degrees.
-VIPER_INLINE float cloud_low_sun(float height) {
-    return mix(0.3f, 1.0f, smoothstep(0.1f, 0.75f, height));
-}
-
 // --- The march ------------------------------------------------------------------------------
-struct CloudQuality {
-    float step;       // length of the steps in cloud, over the finest
-    float growth;     // how much longer they get per metre of depth
-    int sun_samples;  // on the way to the sun, before the stored depth takes over
-    float sun_reach;  // how far they reach (m)
-    int detail;       // CLOUD_DETAIL_*
-    int sun_detail;   // the same on the way to the sun
-    float calm;  // 1: edges and light no finer than the march pixels, so that a frame on its own is
-                 // calm. 0: as they are
-};
-
 struct CloudMarch {
     vec3 light;           // scattered to the eye
     float transmittance;  // of what lies behind
     float distance;       // m, the middle of what is seen of the cloud; 0 without cloud
     float farthest;       // m, where the last of it ends that shows
 };
-
-VIPER_INLINE vec3 cloud_lit(vec3 at, vec4 map, float base, float footprint, float soft,
-                            float crease, vec3 sunlight, CloudLight light, CloudQuality q) {
-    float tau = 0.0f;
-    float gone = 0.0f;
-    // Each step to the sun is longer than the last by this factor.
-    float grow = 3.0f;
-    float part = q.sun_reach * (grow - 1.0f) / (pow(grow, float(q.sun_samples)) - 1.0f + 1e-6f);
-    for (int i = 0; i < q.sun_samples; ++i) {
-        vec3 to = at + light.to_sun * (gone + 0.5f * part);
-        tau += cloud_point(to, map, base, max(footprint, 0.5f * part), soft, q.sun_detail).density *
-               part;
-        gone += part;
-        part *= grow;
-    }
-    tau = tau * CLOUD_EXTINCTION + cloud_sun_depth(at + light.to_sun * gone);
-    vec2 open = cloud_openness(at);
-    // A low sun spreads its light thinly over the flat top of wide cloud, though not over a side
-    // that faces it. Such a top sees no ground.
-    float spread =
-        mix(1.0f, cloud_low_sun(light.to_sun.z), clamp(1.0f - 5.0f * open.y, 0.0f, 1.0f));
-    // Between two lobes less of the sky is in view.
-    float nook = mix(0.7f, 1.2f, sqrt(crease)) * 2.6f * 0.0795774715f;
-    // Light that has gone astray inside comes out again everywhere around, between the lobes too:
-    // it knows only the depth of the whole cloud above, not that of the lobes.
-    float glow =
-        CLOUD_GLOW * exp(-light.glow_fade * cloud_sun_depth(at)) * mix(1.25f, 0.8f, crease);
-    return sunlight *
-               ((cloud_scattered(light.phase, tau) * mix(0.78f, 1.08f, crease) + glow) * spread) +
-           (light.from_sky * (1.8f * open.x) + light.from_ground * (0.5f * open.y)) * nook;
-}
-
-// Width of the edges of cloud `t` metres away, where a march pixel covers `footprint` (m). The
-// heads are so dense that narrower edges would leave outlines finer than the pixels, which shimmer
-// when the head turns. Far clouds, only a few pixels high, would lose their shape in edges as wide.
-VIPER_CONST float CLOUD_EDGE_PIXELS = 4.0f;
-VIPER_CONST float CLOUD_FAR_EDGE_PIXELS = 3.0f;
-VIPER_INLINE float cloud_edge(float footprint, float t) {
-    return footprint *
-           mix(CLOUD_EDGE_PIXELS, CLOUD_FAR_EDGE_PIXELS, smoothstep(10000.0f, 30000.0f, t));
-}
-
-// How much of an edge a ray may step over (m). Far away all of it: that lets a ray pass far clouds
-// in long steps. Near the eye that would show as shimmer.
-VIPER_INLINE float cloud_soft(float footprint, float t) {
-    return footprint * mix(1.0f, 3.0f, smoothstep(20000.0f, 60000.0f, t));
-}
 
 // The step that brings a ray from `t` to `end` in `left` more looks, if each is longer than the
 // last by the same factor (from 1 km on: near the eye they are about equal). As long as there are
@@ -136,179 +161,7 @@ VIPER_INLINE float cloud_pace(float t, float end, float left, float samples) {
 
 // The light along a ray is looked at again after this share of the picture; it changes slowly.
 VIPER_CONST float CLOUD_SHOWN = 0.07f;
-// Cloud of less density than this hardly shades itself.
-VIPER_CONST float CLOUD_THIN = 0.13f;
 VIPER_CONST float CLOUD_HIDDEN = 0.03f;
-
-// How much longer steps may be in and near cloud with soft edges: one that dissolves, and the haze
-// a base begins with.
-VIPER_INLINE float cloud_ease(float solid, float above) {
-    return mix(2.0f, 1.0f, smoothstep(0.3f, 0.8f, solid)) +
-           2.0f * (1.0f - smoothstep(0.6f * CLOUD_FUZZ_M, 1.4f * CLOUD_FUZZ_M, above));
-}
-
-// The least step outside of cloud, `t` metres away. It may step over something: a thin tip where
-// edges are sharp, more where they are wide.
-VIPER_INLINE float cloud_least(float t, float finest, float soft, float footprint, float pace) {
-    return max(4.0f * finest + 0.002f * t + soft - footprint, pace);
-}
-
-// From `start` to `end` metres along the ray, looking at most `samples` times. The time the GPU
-// takes hangs on the ray that looks most often, not on the mean.
-VIPER_INLINE CloudMarch march_clouds(CloudRay ray, CloudLight light, CloudQuality q, float base,
-                                     float thickness, float start, float end, int samples) {
-    vec3 dark = {0.0f, 0.0f, 0.0f};
-    CloudMarch seen = {dark, 1.0f, 0.0f, 0.0f};
-    float level = max(sqrt(max(1.0f - ray.climb * ray.climb, 0.0f)), 0.05f);
-    float eighth = cloud_eighth(ray.along);
-    float t = start;
-    bool in_cloud = false;
-    float ease = 1.0f;  // cloud_ease at the last look
-    // Outside: the last point known to be, and how far inside a cloud the nearest found point is.
-    float before = start;
-    float before_inside = -1.0f;
-    float after = -1.0f;
-    // Inside: the last sample.
-    float here_inside = 0.0f;
-    float here_sigma = 0.0f;
-    vec3 here_light = dark;
-    bool unlit = true;   // here_light is not known
-    float shown = 0.0f;  // how much of the picture was added since the light was last looked at
-    vec3 sunlight = dark;
-    float opacity = 0.0f;
-    for (int left = samples; left > 0 && t < end; --left) {
-        float pace = cloud_pace(t, end, float(left), float(samples));
-        float finest = clamp(0.0016f * t, 4.0f, 12.0f);
-        if (!in_cloud) {
-            vec3 at = cloud_ray_at(ray, t);
-            float footprint = ray.spread * t;
-            float soft = mix(footprint, cloud_soft(footprint, t), q.calm);
-            float edge = mix(footprint, cloud_edge(footprint, t), q.calm);
-            float lane = 0.0f;  // not asked for between two points around an edge
-            if (after < 0.0f) {
-                lane = cloud_lane(at, base, thickness, eighth, ray.climb, level) -
-                       cloud_edge_begins(edge) / level;
-                if (lane > max(100.0f, cloud_least(t, finest, soft, footprint, pace))) {
-                    before = t;
-                    before_inside = -lane;
-                    t += lane;
-                    continue;
-                }
-            }
-            vec4 map = cloud_map(at);
-            CloudPoint c = cloud_point(at, map, base, max(footprint, finest), edge, q.detail);
-            ease = cloud_ease(map.y, at.z - base);
-            float least = cloud_least(t, ease * finest, soft, footprint, pace);
-            if (c.inside <= 0.0f) {
-                before = t;
-                before_inside = c.inside;
-                if (after < 0.0f) {
-                    t += max(max(max(c.clear, lane), -c.inside) +
-                                 max(smoothstep(5000.0f, 25000.0f, t), ease - 1.0f) * least,
-                             least);
-                    continue;
-                }
-            } else if (t <= start) {
-                in_cloud = true;
-                here_inside = c.inside;
-                here_sigma = CLOUD_EXTINCTION * c.density;
-                sunlight = cloud_sunlight(t);
-                continue;
-            } else {
-                after = t;
-                here_inside = c.inside;
-            }
-            // Between a point outside and one inside: on a straight line it begins `back` before
-            // the one inside.
-            float gap = after - before;
-            float back = gap * here_inside / (here_inside - before_inside);
-            float close = 1.0f + max(max(0.5f * finest, 0.25f * soft), 0.1f * pace);
-            if (gap < close || max(here_inside, back) < close) {
-                in_cloud = true;
-                t = after - back;
-                after = -1.0f;
-                here_inside = 0.0f;
-                here_sigma = 0.0f;
-                sunlight = cloud_sunlight(t);
-                unlit = true;
-            } else {
-                t = after - clamp(back, 0.1f * gap, 0.9f * gap);
-            }
-            continue;
-        }
-        float stride = max(max(ease * q.step * finest, ray.spread * t) *
-                               (1.0f + q.growth * max(here_inside, 0.0f)) *
-                               // Behind what already hides most of it less is seen.
-                               mix(2.0f, 1.0f, smoothstep(0.1f, 0.5f, seen.transmittance)),
-                           0.5f * pace);
-        // Thin cloud hides little and changes slowly.
-        stride *= mix(2.2f, 1.0f, smoothstep(0.003f, 0.014f, here_sigma));
-        float next_t = min(t + stride, end);
-        vec3 at = cloud_ray_at(ray, next_t);
-        vec4 map = cloud_map(at);
-        ease = cloud_ease(map.y, at.z - base);
-        float footprint = ray.spread * next_t;
-        float edge = mix(footprint, cloud_edge(footprint, next_t), q.calm);
-        int detail = seen.transmittance < 0.3f ? min(q.detail, CLOUD_DETAIL_FINE) : q.detail;
-        CloudPoint c = cloud_point(at, map, base, max(footprint, 0.35f * stride), edge, detail);
-        // Light has to get about two march pixels into a cloud, or the edges of far ones are finer
-        // than the pixels and shimmer when the head turns.
-        float sigma = CLOUD_EXTINCTION * c.density;
-        sigma = sigma / (1.0f + 2.0f * q.calm * sigma * footprint);
-        vec3 next_light = here_light;
-        float share = 1.0f;
-        if (unlit || (c.density > 0.0f && shown > CLOUD_SHOWN)) {
-            CloudQuality seen_through = q;
-            if (c.density < CLOUD_THIN) {
-                seen_through.sun_samples = 0;  // the depth further up is all that counts
-            }
-            next_light =
-                cloud_lit(at, map, base, footprint, edge, c.crease, sunlight, light, seen_through);
-            shown = 0.0f;
-        }
-        if (unlit) {
-            here_light = next_light;  // the edge itself is too thin for its light to matter
-            unlit = false;
-        }
-        if (c.density <= 0.0f) {
-            // Both can be exactly 0: a step from the edge that ends on it.
-            share = clamp(here_inside / max(here_inside - c.inside, 1e-6f), 0.0f, 1.0f);
-        }
-        float tau = 0.5f * (here_sigma + sigma) * share * (next_t - t);
-        float through = exp(-tau);
-        float weight = seen.transmittance * (1.0f - through);
-        seen.light = seen.light + (here_light + next_light) * (0.5f * weight);
-        seen.distance += weight * 0.5f * (t + next_t);
-        opacity += weight;
-        shown += weight;
-        if (weight > 0.002f) {
-            seen.farthest = next_t;
-        }
-        seen.transmittance *= through;
-        if (seen.transmittance < CLOUD_HIDDEN) {
-            // What is left would look about the same.
-            seen.light = seen.light + next_light * seen.transmittance;
-            seen.transmittance = 0.0f;
-            break;
-        }
-        t = next_t;
-        here_inside = c.inside;
-        here_sigma = sigma;
-        here_light = next_light;
-        if (c.density <= 0.0f) {
-            in_cloud = false;
-            before = t;
-            before_inside = min(c.inside, -1.0f);
-            // On from here at once: another look at the same place would say no more.
-            t += max(max(c.clear, -c.inside),
-                     cloud_least(t, ease * finest, cloud_soft(footprint, t), footprint, pace));
-        }
-    }
-    if (opacity > 0.0f) {
-        seen.distance = seen.distance / opacity;
-    }
-    return seen;
-}
 
 #ifdef __cplusplus
 }  // namespace viper::render::gpu

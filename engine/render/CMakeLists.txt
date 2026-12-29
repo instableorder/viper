@@ -3,8 +3,6 @@
 add_library(viper_render STATIC
   src/atmosphere.cpp
   src/clouds.cpp
-  src/clouds_field.cpp
-  src/clouds_lab.cpp
   src/clouds_pass.cpp
   src/clouds_weather.cpp
   src/clouds_weather_pass.cpp
@@ -54,43 +52,20 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   backdrop.frag
   backdrop.vert
   clouds_far.frag
-  clouds_far.frag+CLOUD_WEATHER
-  clouds_far.frag+CLOUD_WEATHER+CLOUD_GLOWS
-  clouds_far.frag+CLOUD_WEATHER+CLOUD_SHAPES
-  clouds_far_and_sheets_behind.frag
+  clouds_far.frag+CLOUD_GLOWS
+  clouds_far.frag+CLOUD_SHAPES
   clouds_far_keep.frag
-  clouds_lab_field.comp
-  clouds_lab_light.comp
-  clouds_lab_sun.comp
   clouds_march.frag
-  clouds_march.frag+CLOUD_LAB
-  clouds_march.frag+CLOUD_WEATHER
-  clouds_march.frag+CLOUD_WEATHER+CLOUD_GLOWS
-  clouds_march.frag+CLOUD_WEATHER+CLOUD_SHAPES
+  clouds_march.frag+CLOUD_GLOWS
+  clouds_march.frag+CLOUD_SHAPES
   clouds_march.vert
-  clouds_march_after_sheets.frag
-  clouds_march_after_sheets.frag+CLOUD_LAB
-  clouds_march_after_sheets.frag+CLOUD_WEATHER
-  clouds_march_after_sheets.frag+CLOUD_WEATHER+CLOUD_GLOWS
-  clouds_march_after_sheets.frag+CLOUD_WEATHER+CLOUD_SHAPES
   clouds_near.frag
-  clouds_near.frag+CLOUD_WEATHER
-  clouds_near.frag+CLOUD_WEATHER+CLOUD_GLOWS
-  clouds_near.frag+CLOUD_WEATHER+CLOUD_SHAPES
-  clouds_near_after_sheets.frag
-  clouds_near_after_sheets.frag+CLOUD_WEATHER
-  clouds_near_after_sheets.frag+CLOUD_WEATHER+CLOUD_GLOWS
-  clouds_near_after_sheets.frag+CLOUD_WEATHER+CLOUD_SHAPES
-  clouds_open.comp
+  clouds_near.frag+CLOUD_GLOWS
+  clouds_near.frag+CLOUD_SHAPES
   clouds_shade.comp
-  clouds_shade.comp+VEILED
-  clouds_sheets_before.frag
-  clouds_sheets_behind.frag
   clouds_smooth.frag
-  clouds_sun.comp
   clouds_upsample.frag
   clouds_upsample.frag+FAR
-  clouds_upsample.frag+VEILS
   clouds_veil.comp
   clouds_veil.comp+HEADS
   clouds_weather_clear.comp

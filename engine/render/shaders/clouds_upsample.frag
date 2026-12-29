@@ -10,20 +10,14 @@
 // untouched (colour write mask, set by the pipeline).
 //
 // With FAR the far view (clouds_far.glsl) comes behind that here, not in the march image: it is as
-// fine as the eye's own pixels, and stays so.
-//
-// With VEILS also the veils of ice high over all other clouds, each one look at a map.
-#ifdef VEILS
-#define FAR 1
-#endif
+// fine as the eye's own pixels, and stays so. And the veils of ice high over all other clouds, each
+// one look at a map.
 #include "clouds.glsl"
 #include "clouds_upsample.h"
 #ifdef FAR
 #include "clouds_far.glsl"
 layout(set = 1, binding = 7) uniform sampler2DArray far_image;  // linear
 layout(set = 1, binding = 13) uniform sampler2DArray far_distance;
-#endif
-#ifdef VEILS
 layout(set = 1, binding = 12) uniform sampler2DArray veil_map;
 #define VEIL_MAP veil_map
 #define VEIL_LIST far.veils
@@ -203,7 +197,7 @@ vec4 near_here(ivec2 pixel, ViewData v, out float distance_here) {
     return m;
 }
 
-#ifdef VEILS
+#ifdef FAR
 // Lays the veils of one side, under or over the eye, over `m` or behind it.
 vec4 lay_veils(vec4 m, ViewData v, vec3 dir, float surface) {
     CloudRay ray;
@@ -284,8 +278,6 @@ void main() {
     } else {
         m.a = 0.0;  // to the veils as well: near the sun they are so bright that a hundredth of them is white
     }
-#endif
-#ifdef VEILS
     m = lay_veils(m, v, view_ray(v, in_ndc), surface);
 #endif
     if (m.a > 0.998) {

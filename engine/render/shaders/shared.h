@@ -30,7 +30,6 @@ struct alignas(8) vec2 {
 #endif
 
 #define VIPER_MAX_VIEWS 2
-#define VIPER_CLOUDS_SHEETS 7
 
 struct ViewData {
     mat4 view_proj;    // camera-relative ECEF metres -> clip (reverse-Z, infinite far)
@@ -60,12 +59,7 @@ struct FrameUniforms {
                          // shade the scene (cloud_shade.glsl); 1 less what those above 4 km take
                          // away of the light on the air
     vec4 cloud_north;    // w share of the light on the air that clouds up to 4 km take away
-    vec4 cloud_sun;  // xyz unit vector to the sun in the field, w the cumulus' base (m)
-    VIPER_ARRAY(vec4, cloud_sheets, 2);  // how much there is of each, 0..1 (clouds_sheets.h)
-    // What the sheets above leave of the light (clouds::light_under), by layer from the lowest up,
-    // the cumulus one of them (clouds_sheets.h): x sunlight straight on, y scattered about. The last
-    // for the ground.
-    VIPER_ARRAY(vec4, cloud_light_under, VIPER_CLOUDS_SHEETS + 2);
+    vec4 cloud_sun;  // xyz unit vector to the sun in the field, w the clouds' base (m)
     // Mist (atmosphere.glsl): x of light, the share it takes over a km, for a short way, 0: there is none,
     // y up to which height it is that thick, z above which there is none (km above the ellipsoid), w 1: the
     // haze volume knows how much light the clouds leave the air, 2: and the eye is under closed cloud.
@@ -343,36 +337,9 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
                                                  // map, z texel (m), w width (m)
 };
 
-// The cloud field (clouds_field.hpp), and the two volumes of light the GPU computes for it
-// (clouds_light.h). The shape repeats every VIPER_CLOUDS_TILE_M, all else every VIPER_CLOUDS_MAP_M.
-#define VIPER_CLOUDS_TILE_M 20480.0f
-#define VIPER_CLOUDS_SHAPE_SIZE 512
-#define VIPER_CLOUDS_SHAPE_SPAN_M 256.0f  // largest distance stored, inside and outside
-#define VIPER_CLOUDS_SHAPE_FLOOR_M 80.0f  // how far the volume reaches below the base
-#define VIPER_CLOUDS_SHAPE_ROOM_M 200.0f  // its height less the layer's
-#define VIPER_CLOUDS_MAP_M 81920.0f
-#define VIPER_CLOUDS_MAP_SIZE 1024
-// The lanes: a volume of VIPER_CLOUDS_LANE_LAYERS heights times eight directions, one after the
-// other.
-#define VIPER_CLOUDS_LANE_SIZE 512
-#define VIPER_CLOUDS_LANE_LAYERS 8
-#define VIPER_CLOUDS_LANE_EIGHTHS 8
-#define VIPER_CLOUDS_LANE_REACH_M 10200.0f
-#define VIPER_CLOUDS_DETAIL_SIZE 128
-#define VIPER_CLOUDS_DETAIL_LEVELS 6
-#define VIPER_CLOUDS_DETAIL_HEADS 8  // round heads along its side
-#define VIPER_CLOUDS_SWING_M 200.0f  // the most the detail moves the surface, and 10 m
-// Farther out there are only the tips of a few threads of dissolving cloud: rays may step over
-// them.
-#define VIPER_CLOUDS_CLEAR_M 185.0f
-#define VIPER_CLOUDS_SUN_SIZE 512
-#define VIPER_CLOUDS_SUN_LAYERS 32
-#define VIPER_CLOUDS_OPEN_SIZE 256
-#define VIPER_CLOUDS_OPEN_LAYERS 16
-#define VIPER_CLOUDS_SHADE_SIZE 1024  // the map of the clouds' shade on the ground
-
-// The clouds of --clouds-field weather (src/clouds_weather_pass.hpp). The water in the air over a
-// square that repeats is made of eddies, and stored where there may be cloud.
+// The clouds (src/clouds_weather_pass.hpp). The water in the air over a square that repeats is made of
+// eddies, and stored where there may be cloud.
+#define VIPER_CLOUDS_MAP_M 81920.0f  // the maps over the ground and of the veils repeat after this
 #define VIPER_WEATHER_GROUND_SIZE 2048  // the maps of depth over the ground and of shade, over VIPER_CLOUDS_MAP_M
 #define VIPER_WEATHER_TILE_M 40960.0f  // the square: half of VIPER_CLOUDS_MAP_M
 #define VIPER_WEATHER_AIR_LOW_M 1000.0f   // the air reaches this far below the clouds' base
@@ -456,21 +423,12 @@ struct WeatherPush {
 // The clouds passes (src/clouds_pass.hpp): what every eye shares. Each eye's
 // own place in the field is in its ViewData.
 struct CloudsPush {
-    vec4 layer;         // x base height above the ellipsoid (m), y thickness (m), z height of the
-                        // shape volume (m), w 1: march pixels even in angle (march_to_ndc), 0: in
-                        // the image
+    vec4 layer;         // x base height above the ellipsoid (m), y how high clouds reach over it (m), z unused,
+                        // w 1: march pixels even in angle (march_to_ndc), 0: in the image
     float near_plane;   // m
     float march_width;  // march image width, pixels
-    int samples;        // the most densities a ray may read along its way
-    int sun_samples;    // from here on CloudQuality (clouds_ray.h)
-    float step;
-    float growth;
-    float sun_reach;
-    int detail;
-    int sun_detail;
-    float calm;
-    float glow_fade;  // CloudLight
-    float sharpen;    // the upsample: cubic_weights
+    int samples;        // the most looks of a ray along its way
+    float sharpen;      // the upsample: cubic_weights
 };
 
 // The last frame of a view, for each eye (clouds_smooth.frag).
@@ -496,14 +454,10 @@ struct CloudsFar {
                  // fade, z clouds::lid_over
 };
 
-// One layer of a light volume, or all (clouds_sun.comp, clouds_open.comp).
+// What clouds leave of the light on the ground (clouds_shade.comp).
 struct CloudLightPush {
     vec4 layer;  // as in CloudsPush
     VIPER_ARRAY(vec4, veils, VIPER_VEILS);  // clouds_veils.glsl
-    int first;   // the first layer to compute (0: the lowest)
-    int pad0;
-    int pad1;
-    int pad2;
 };
 
 struct ExposurePush {

@@ -12,8 +12,7 @@ layout(push_constant) uniform PushBlock {
     CloudsPush pc;
 };
 
-const float MAX_RANGE_M = 100000.0;  // clouds::kMaxRangeM, but for the weather's clouds (CloudsFar::reach)
-const float NO_SURFACE = 1.0e7;      // distance stored where the scene target has no depth
+const float NO_SURFACE = 1.0e7;  // distance stored where the scene target has no depth
 
 // Ray length per unit of view-axis distance for a pixel, so a depth (distance
 // along the view axis) becomes a distance along the ray.

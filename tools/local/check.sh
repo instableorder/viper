@@ -37,9 +37,8 @@
 #            shadowed runs in VIPER_CHECK_SHADOW_ARGS (e.g. --stress-shadow-trees)
 #   bench-shadows-vr  the same off, frozen and live in the headset, 500 ft over the Strip; live
 #            with casters all around, then near the view with --stress-shadow-far-texels 1, 2, 3
-#   bench-clouds-vr  the cloud layer in the headset, 14 runs of 900 frames: all four qualities
-#            between the clouds and just above them, two from below, inside a dense and a dissolving
-#            cloud, over the stress scene with live shadows (left out without the scene file), and
+#   bench-clouds-vr  the clouds in the headset, 12 runs of 900 frames: four skies from below and
+#            at the mountains, another two qualities at the mountains, once over the city, and once
 #            without clouds. Needs the nevada bake; merges the rows into tests/bench/README.md
 #   bench-scene-vr  what the ground, houses and trees cost in the headset: 500 ft over the Strip
 #            and over the Spring Mountains' pines, with --stress-min-pixels 0.5, 1, 2 (Strip),
@@ -482,7 +481,7 @@ step_bench-shadows-vr() {
 
 step_bench-clouds-vr() {
     local scene rc=0 rows="$out/bench-clouds-vr-rows.jsonl" frames="${VIPER_CHECK_BENCH_FRAMES:-900}"
-    local vr=(--vr --bench-hz 75) quality
+    local vr=(--vr --bench-hz 75) quality sky
     las_vegas_theatre
     VIPER_CHECK_BENCH_CAMERAS="$root/tests/bench/clouds.cameras" bench_prepare || return
     : > "$rows"
@@ -491,21 +490,19 @@ step_bench-clouds-vr() {
     echo "falls asleep: cover its proximity sensor, or turn off SteamVR's pause when idle. A run that"
     echo "takes minutes has stalled: wake the headset and it goes on."
     confirm "SteamVR running at 75 Hz, headset awake?" || { skip "not confirmed"; return; }
-    bench_names=(cumulus-between cumulus-tops)
-    for quality in reference high target low; do
-        bench_cameras_run "clouds-vr-$quality" "$frames" "$rows" "${vr[@]}" --clouds --clouds-quality "$quality" || rc=1
+    bench_names=(clouds-below clouds-rock)
+    for sky in congestus decks layers storm-line; do
+        bench_cameras_run "clouds-vr-$sky" "$frames" "$rows" "${vr[@]}" --clouds-weather "$sky" || rc=1
     done
-    bench_names=(cumulus-below)
-    for quality in reference target; do
-        bench_cameras_run "clouds-vr-below-$quality" "$frames" "$rows" "${vr[@]}" --clouds --clouds-quality "$quality" || rc=1
+    bench_names=(clouds-rock)
+    for quality in high low; do
+        bench_cameras_run "clouds-vr-congestus-$quality" "$frames" "$rows" "${vr[@]}" --clouds-weather congestus \
+            --clouds-quality "$quality" || rc=1
     done
-    bench_names=(cumulus-inside cumulus-wisp)
-    bench_cameras_run clouds-vr-inside "$frames" "$rows" "${vr[@]}" --clouds --clouds-quality target || rc=1
-    bench_names=(cumulus-between)
     bench_cameras_run clouds-vr-off "$frames" "$rows" "${vr[@]}" || rc=1
     if stress_prepare; then
-        bench_names=(cumulus-below)
-        bench_cameras_run clouds-vr-city "$frames" "$rows" "${vr[@]}" --clouds --clouds-quality target \
+        bench_names=(clouds-below)
+        bench_cameras_run clouds-vr-city "$frames" "$rows" "${vr[@]}" --clouds-weather congestus \
             --stress "$scene" --stress-shadows || rc=1
     else
         echo "left out: the run over the city with live shadows"

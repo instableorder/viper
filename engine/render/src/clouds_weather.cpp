@@ -4,8 +4,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
 #include <numbers>
 #include <shared.h>
+#include <type_traits>
+#include <variant>
 
 namespace viper::render::clouds {
 
@@ -99,6 +102,71 @@ float lid_over(const Weather& weather) noexcept {
                : 0.0F;
 }
 
+namespace {
+
+// What can be changed by name, and from where to where.
+struct Key {
+    std::string_view name;
+    double least;
+    double most;
+    std::variant<float Weather::*, int Weather::*, std::uint32_t Weather::*, bool Weather::*,
+                 Upper Weather::*>
+        member;
+    bool or_none = false;  // 0 as well
+};
+constexpr std::array kKeys{Key{"base", 600.0, 6000.0, &Weather::base},
+                           Key{"cover", 0.0, 1.0, &Weather::cover},
+                           Key{"size", 1000.0, 20000.0, &Weather::size},
+                           Key{"depth", 200.0, 9000.0, &Weather::depth},
+                           Key{"broken", 0.0, 1.0, &Weather::broken},
+                           Key{"growth", 0.0, 1.0, &Weather::growth},
+                           Key{"stretch", 1.0, 6.0, &Weather::stretch},
+                           Key{"heap", 0.0, 8000.0, &Weather::heap},
+                           Key{"heap-tall", 0.3, 4.0, &Weather::heap_tall},
+                           Key{"rows", 0.0, 10000.0, &Weather::rows},
+                           Key{"crowded", 0.0, 1.0, &Weather::crowded},
+                           Key{"cells", 0.0, 1.0, &Weather::cells},
+                           Key{"cell", 300.0, 5000.0, &Weather::cell},
+                           Key{"rolls", 0.0, 600.0, &Weather::rolls},
+                           Key{"roll-long", 1.0, 8.0, &Weather::roll_long},
+                           Key{"banks", 0.0, 1.0, &Weather::banks},
+                           Key{"high", 0.0, 9000.0, &Weather::high},
+                           Key{"bank-depth", 100.0, 6000.0, &Weather::bank_depth},
+                           Key{"bank-deep", 0.0, 400.0, &Weather::bank_deep},
+                           Key{"bank-folds", 0.0, 0.65, &Weather::bank_folds},
+                           Key{"upper", 0.0, 3.0, &Weather::upper},
+                           Key{"bank-cell", 100.0, 5000.0, &Weather::bank_cell},
+                           Key{"storms", 0.0, 8.0, &Weather::storms},
+                           Key{"storm-top", 4000.0, 10600.0, &Weather::storm_top},
+                           Key{"levels", 1.0, 4.0, &Weather::levels},
+                           Key{"cirrus", 0.0, 1.0, &Weather::cirrus},
+                           Key{"cirrostratus", 0.0, 1.0, &Weather::cirrostratus},
+                           Key{"cirrocumulus", 0.0, 1.0, &Weather::cirrocumulus},
+                           Key{"soft", 0.0, 10.0, &Weather::soft},
+                           Key{"wisps", 0.0, 1.0, &Weather::wisps},
+                           Key{"glows", 0.0, 1.0, &Weather::glows},
+                           Key{"sight", 1.0, 300.0, &Weather::sight, true},
+                           Key{"reach", 20.0, static_cast<double>(kFarthestReach), &Weather::reach},
+                           Key{"seed", 0.0, 1.0e6, &Weather::seed}};
+
+template <typename T>
+bool set_number(Weather& w, T Weather::* member, double value) noexcept {
+    w.*member = static_cast<T>(value);
+    if constexpr (std::is_same_v<T, float>) {
+        return true;
+    } else {
+        return value == std::floor(value);
+    }
+}
+
+const Weather* find_weather(std::string_view name) noexcept {
+    const auto* const it = std::find_if(kWeathers.begin(), kWeathers.end(),
+                                        [&](const Weather* k) { return k->name == name; });
+    return it != kWeathers.end() ? *it : nullptr;
+}
+
+}  // namespace
+
 std::optional<Weather> parse_weather(std::string_view text) noexcept {
     Weather w = kScattered;
     bool first = true;
@@ -107,107 +175,51 @@ std::optional<Weather> parse_weather(std::string_view text) noexcept {
         text.remove_prefix(std::min(item.size() + 1, text.size()));
         const std::size_t equals = item.find('=');
         if (equals == std::string_view::npos) {
-            const auto* const it = std::find_if(kWeathers.begin(), kWeathers.end(),
-                                                [&](const Weather* k) { return k->name == item; });
-            if (!first || it == kWeathers.end()) {
+            const Weather* const named = first ? find_weather(item) : nullptr;
+            if (named == nullptr) {
                 return std::nullopt;
             }
-            w = **it;
+            w = *named;
             first = false;
             continue;
         }
         first = false;
-        const std::string_view key = item.substr(0, equals);
+        const auto* const key = std::find_if(kKeys.begin(), kKeys.end(), [&](const Key& k) {
+            return k.name == item.substr(0, equals);
+        });
         double value = 0.0;
-        if (!sim::parse_double(item.substr(equals + 1), value)) {
+        if (key == kKeys.end() || !sim::parse_double(item.substr(equals + 1), value)) {
             return std::nullopt;
         }
-        const auto set = [&](float& to, double least, double most) {
-            to = static_cast<float>(value);
-            return value >= least && value <= most;
-        };
-        bool ok = false;
-        if (key == "base") {
-            ok = set(w.base, 600.0, 6000.0);
-        } else if (key == "high") {
-            ok = set(w.high, 0.0, 9000.0);
-        } else if (key == "bank-depth") {
-            ok = set(w.bank_depth, 100.0, 6000.0);
-        } else if (key == "bank-deep") {
-            ok = set(w.bank_deep, 0.0, 400.0);
-        } else if (key == "bank-folds") {
-            ok = set(w.bank_folds, 0.0, 0.65);
-        } else if (key == "bank-cell") {
-            ok = set(w.bank_cell, 100.0, 5000.0);
-        } else if (key == "upper") {
-            ok = value >= 0.0 && value <= 3.0 && value == std::floor(value);
-            w.upper = ok ? static_cast<Upper>(static_cast<int>(value)) : w.upper;
-        } else if (key == "storms") {
-            ok = value >= 0.0 && value <= 8.0 && value == std::floor(value);
-            w.storms = ok ? static_cast<int>(value) : w.storms;
-        } else if (key == "storm-top") {
-            ok = set(w.storm_top, 4000.0, 10600.0);
-        } else if (key == "cells") {
-            ok = set(w.cells, 0.0, 1.0);
-        } else if (key == "rolls") {
-            ok = set(w.rolls, 0.0, 600.0);
-        } else if (key == "roll-long") {
-            ok = set(w.roll_long, 1.0, 8.0);
-        } else if (key == "cell") {
-            ok = set(w.cell, 300.0, 5000.0);
-        } else if (key == "cirrus") {
-            ok = set(w.cirrus, 0.0, 1.0);
-        } else if (key == "cirrostratus") {
-            ok = set(w.cirrostratus, 0.0, 1.0);
-        } else if (key == "cirrocumulus") {
-            ok = set(w.cirrocumulus, 0.0, 1.0);
-        } else if (key == "cover") {
-            ok = set(w.cover, 0.0, 1.0);
-        } else if (key == "size") {
-            ok = set(w.size, 1000.0, 20000.0);
-        } else if (key == "depth") {
-            ok = set(w.depth, 200.0, 9000.0);
-        } else if (key == "heap") {
-            ok = set(w.heap, 0.0, 8000.0);
-        } else if (key == "heap-tall") {
-            ok = set(w.heap_tall, 0.3, 4.0);
-        } else if (key == "rows") {
-            ok = set(w.rows, 0.0, 10000.0);
-        } else if (key == "crowded") {
-            ok = value == 0.0 || value == 1.0;
-            w.crowded = value == 1.0;
-        } else if (key == "broken") {
-            ok = set(w.broken, 0.0, 1.0);
-        } else if (key == "growth") {
-            ok = set(w.growth, 0.0, 1.0);
-        } else if (key == "stretch") {
-            ok = set(w.stretch, 1.0, 6.0);
-        } else if (key == "banks") {
-            ok = set(w.banks, 0.0, 1.0);
-        } else if (key == "levels") {
-            ok = value >= 1.0 && value <= 4.0 && value == std::floor(value);
-            w.levels = ok ? static_cast<int>(value) : w.levels;
-        } else if (key == "soft") {
-            ok = set(w.soft, 0.0, 10.0);
-        } else if (key == "wisps") {
-            ok = set(w.wisps, 0.0, 1.0);
-        } else if (key == "glows") {
-            ok = value == 0.0 || value == 1.0;
-            w.glows = value == 1.0;
-        } else if (key == "sight") {
-            ok = value == 0.0 || (value >= 1.0 && value <= 300.0);
-            w.sight = static_cast<float>(value);
-        } else if (key == "reach") {
-            ok = set(w.reach, 20.0, static_cast<double>(kFarthestReach));
-        } else if (key == "seed") {
-            ok = value >= 0.0 && value <= 1.0e6 && value == std::floor(value);
-            w.seed = ok ? static_cast<std::uint32_t>(value) : w.seed;
-        }
-        if (!ok) {
+        const bool within =
+            (value >= key->least && value <= key->most) || (key->or_none && value == 0.0);
+        if (!within ||
+            !std::visit([&](auto member) { return set_number(w, member, value); }, key->member)) {
             return std::nullopt;
         }
     }
     return w;
+}
+
+std::string weather_text(const Weather& weather) {
+    const Weather* const named = find_weather(weather.name);
+    const Weather& like = named != nullptr ? *named : kScattered;
+    std::string text{like.name};
+    for (const Key& key : kKeys) {
+        std::visit(
+            [&](auto member) {
+                if (weather.*member == like.*member) {
+                    return;
+                }
+                if constexpr (std::is_same_v<decltype(member), float Weather::*>) {
+                    text += std::format(",{}={}", key.name, weather.*member);
+                } else {
+                    text += std::format(",{}={}", key.name, static_cast<int>(weather.*member));
+                }
+            },
+            key.member);
+    }
+    return text;
 }
 
 StillAir still_air(const Weather& weather, float up) noexcept {

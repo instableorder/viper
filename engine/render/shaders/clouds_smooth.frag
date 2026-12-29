@@ -1,12 +1,8 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// Two ways to calm the march image. Far clouds are collected over the last frames: each pixel is
+// Calms far clouds where there is no far view: they are collected over the last frames. Each pixel is
 // looked up where its cloud was in the last one, by its distance, and mixed with this frame's. That
-// takes the shimmer out of detail as fine as the pixels, and no sharpness. And, for `calm` above 0,
-// the march image, each pixel mixed with those around it, far clouds more than near ones
-// (clouds_upsample.h). It takes the detail out of far clouds that is as fine as the pixels, for the
-// price of a little sharpness. A neighbour counts by how well its surface fits, so clouds stay on
-// their side of a ridge or the cockpit's edge.
+// takes the shimmer out of detail as fine as the pixels, and no sharpness.
 #include "clouds.glsl"
 #include "clouds_upsample.h"
 
@@ -99,22 +95,6 @@ void main() {
     cloud /= max(seen, 1e-6);
     vec2 here = texelFetch(march_distance, ivec3(at, gl_ViewIndex), 0).rg;
     out_march = texelFetch(march_image, ivec3(at, gl_ViewIndex), 0);
-    if (pc.calm > 0.0) {
-    vec4 sum = vec4(0.0);
-    float weights = 0.0;
-    int reach = cloud > SMOOTH_FAR_FROM_M ? 2 : 1;
-    for (int y = -reach; y <= reach; ++y) {
-        for (int x = -reach; x <= reach; ++x) {
-            ivec3 p = ivec3(clamp(at + ivec2(x, y), ivec2(0), last), gl_ViewIndex);
-            vec2 there = texelFetch(march_distance, p, 0).rg;
-            float w = smooth_weight(float(x), float(y), cloud) *
-                      smooth_fit(there.r, there.g, here.r, here.g);
-            sum += w * texelFetch(march_image, p, 0);
-            weights += w;
-        }
-    }
-        out_march = sum / weights;
-    }
     float keep = history.keep.x * keep_share(cloud);
     if (keep <= 0.0) {
         return;

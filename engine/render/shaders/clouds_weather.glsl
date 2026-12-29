@@ -1,4 +1,4 @@
-// The clouds of --clouds-field weather (src/clouds_weather_pass.hpp): what the shaders that make them,
+// The clouds (src/clouds_weather_pass.hpp): what the shaders that make them,
 // those that light them, and the march share. x east, y north, z up, in metres from
 // the corner of the square that repeats; z 0 is the clouds' base.
 #ifndef VIPER_CLOUDS_WEATHER_GLSL

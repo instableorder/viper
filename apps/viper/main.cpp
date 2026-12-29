@@ -116,13 +116,10 @@
 //     --stress-shadow-size N  texels of a map's side: 1024, 2048 (default) or 4096
 //     --stress-shadow-levels N  map levels, 1..6 (default 6: out to about 7 km)
 //   Clouds (visual-fidelity slice):
-//     --clouds             draw cumulus clouds with their base at 2,000 m, over the whole scene.
-//                          Off by default; with it off nothing changes. Exit 5 if the GPU cannot
-//                          take them.
-//     --clouds-field F     small (default): separate heaps up to 1,100 m tall; towers: up to
-//                          3,200 m tall, dearer; weather: whole skies, see --clouds-weather
-//     --clouds-weather W   a whole sky with all its layers (sets --clouds-field weather):
-//                          scattered (default), congestus, congestus-overcast (a closed field
+//     --clouds             clouds over the whole scene, of the sky `scattered`. Off by default;
+//                          with them off nothing changes. Exit 5 if the GPU cannot take them.
+//     --clouds-weather W   clouds of another sky:
+//                          scattered, congestus, congestus-overcast (a closed field
 //                          of them), streets, storm, storm-line (cumulus); overcast (cirrus
 //                          above it), high-fog, broken, banks, layers, decks (two, one over the
 //                          other); front-far, front-near, rain (a warm front);
@@ -134,31 +131,22 @@
 //                          cirrostratus=0..1, cirrocumulus=0..1, sight=KM (how far one sees
 //                          under the clouds, 0: there is no mist), soft=0..10 (an even thin
 //                          haze round the others), wisps=0..1 (thin torn cloud round sheets),
-//                          glows=0|1 (light followed from droplet to droplet; cumulus always have it),
-//                          reach=KM (none is drawn farther away). All of them: Weather in
-//                          render/clouds_weather.hpp
+//                          glows=0|1 (light followed from droplet to droplet; cumulus always have
+//                          it), reach=KM (none is drawn farther away). All of them: Weather in
+//                          render/clouds_weather.hpp. Console, while flying: render sky W; F5
 //     --clouds-quality Q   reference (the best there is, up to about 4 ms in a headset), high,
 //                          target (default, the one to fly with) or low (for the heaviest city
-//                          view): resolution, how often a ray looks at most, step lengths and
-//                          samples towards the sun
-//     --clouds-coverage F  the share of the sky with cloud overhead, from 0 (clear). small:
-//                          default 0.11, at most 0.22; towers: default 0.3, at most 0.49
-//     --clouds-size F      how large the large cumulus are (0.3..1, default 0.7)
-//     --clouds-cover F     the low clouds from clear (0) to overcast (1): sets --clouds-coverage
-//                          and the stratocumulus of --clouds-sheets (console: render cloud-cover)
+//                          view): resolution and how often a ray looks at most
 //     --clouds-keep F      share of far clouds kept from the last frames, 0..0.98, against shimmer
-//     --no-clouds-far-view  march far cumulus for each eye and in every frame, dearer (to compare;
+//     --no-clouds-far-view  march far clouds for each eye and in every frame, dearer (to compare;
 //                          console: render cloud-far-view on|off; F5)
-//     --clouds-sheets LIST  layered clouds at their heights, NAME=AMOUNT (0..1) with commas:
-//                          stratus, stratocumulus, altocumulus, altostratus, cirrocumulus,
-//                          cirrostratus, cirrus (console: render cloud-sheet NAME AMOUNT; F5)
 //     --clouds-scale F     march resolution relative to the scene target (0.25..1; default the
 //                          quality's); in a headset by angle: as fine as that scale on a 1080p
 //                          screen
 //     --clouds-steps N     how often a ray looks at most on its way (4..1024; default the
 //                          quality's). With fewer it takes longer steps to the same end
 //                          Console, while flying: render clouds on|off, cloud-quality,
-//                          cloud-coverage, cloud-scale, cloud-steps
+//                          cloud-scale, cloud-steps
 //   Fight (crude-fight slice):
 //     --fight              the fight scenario: radar on, an AI bandit ahead; starts
 //                          in the air north of Nellis unless --air is given
@@ -375,14 +363,10 @@ struct Options {
     std::uint32_t stress_shadow_levels = 6;
     // Clouds.
     bool clouds = false;
-    double clouds_scale = 0.0;              // 0: the quality's
-    std::uint32_t clouds_steps = 0;         // 0: the quality's
-    std::optional<double> clouds_coverage;  // the field's own if not given
-    render::clouds::FieldStyle clouds_field = render::clouds::kSmallCumulus;
-    std::optional<render::clouds::Weather> clouds_weather;
-    double clouds_size = 0.7;
+    double clouds_scale = 0.0;       // 0: the quality's
+    std::uint32_t clouds_steps = 0;  // 0: the quality's
+    render::clouds::Weather sky = render::clouds::kScattered;
     render::clouds::Quality clouds_quality = render::clouds::Quality::Target;
-    render::clouds::SheetAmounts clouds_sheets{};
     double clouds_keep = render::RenderSettings{}.clouds_keep;
     bool clouds_far_view = true;
 };
@@ -567,36 +551,16 @@ std::optional<Options> parse_args(int argc, char** argv) {
             const auto quality = render::clouds::parse_quality(value());
             ok = quality.has_value();
             o.clouds_quality = quality.value_or(o.clouds_quality);
-        } else if (a == "--clouds-coverage") {
-            double coverage = 0.0;
-            ok = parse_number(value(), coverage) && coverage >= 0.0 && coverage <= 1.0;
-            o.clouds_coverage = coverage;
-        } else if (a == "--clouds-size") {
-            ok = parse_number(value(), o.clouds_size) && o.clouds_size >= 0.3 &&
-                 o.clouds_size <= 1.0;
-        } else if (a == "--clouds-cover") {
-            double cover = 0.0;
-            ok = parse_number(value(), cover) && cover >= 0.0 && cover <= 1.0;
-            const render::clouds::LowClouds low = render::clouds::low_clouds(cover);
-            o.clouds_coverage = low.coverage;
-            o.clouds_sheets[static_cast<std::size_t>(render::clouds::Sheet::Stratocumulus)] =
-                low.stratocumulus;
         } else if (a == "--clouds-keep") {
             ok = parse_number(value(), o.clouds_keep) && o.clouds_keep >= 0.0 &&
                  o.clouds_keep <= 0.98;
         } else if (a == "--no-clouds-far-view") {
             o.clouds_far_view = false;
-        } else if (a == "--clouds-sheets") {
-            ok = render::clouds::parse_sheets(value(), o.clouds_sheets);
-        } else if (a == "--clouds-field") {
-            const render::clouds::FieldStyle* style = render::clouds::find_field_style(value());
-            ok = style != nullptr;
-            o.clouds_field = ok ? *style : o.clouds_field;
         } else if (a == "--clouds-weather") {
-            const auto weather = render::clouds::parse_weather(value());
-            ok = weather.has_value();
-            o.clouds_weather = weather;
-            o.clouds_field = render::clouds::kWeather;
+            const auto sky = render::clouds::parse_weather(value());
+            ok = sky.has_value();
+            o.sky = sky.value_or(o.sky);
+            o.clouds = true;
         } else if (a == "--bench") {
             ok = parse_number(value(), o.bench_frames) && o.bench_frames > 0;
         } else if (a == "--bench-cameras") {
@@ -1435,11 +1399,10 @@ int main(int argc, char** argv) {
     settings.clouds_on = o.clouds;
     settings.clouds_march_scale = o.clouds_scale;
     settings.clouds_steps = o.clouds_steps;
-    settings.clouds_coverage = o.clouds_coverage.value_or(o.clouds_field.coverage);
     settings.clouds_quality = o.clouds_quality;
-    settings.clouds_sheets = o.clouds_sheets;
     settings.clouds_keep = o.clouds_keep;
     settings.clouds_far_view = o.clouds_far_view;
+    render::clouds::Weather sky = o.sky;  // the one wanted; changed from the console and F5
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;
     if (cockpit_eye) {
@@ -1462,11 +1425,9 @@ int main(int argc, char** argv) {
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
         "mie, hud, displays (cockpit display brightness), fov, scale, clouds on|off, "
-        "cloud-quality film|reference|high|target|low, cloud-cover (low clouds from clear, 0, to "
-        "overcast, 1), cloud-coverage (the share of the sky with cumulus), cloud-scale (0: the "
-        "quality's), cloud-sheet NAME AMOUNT and cloud-steps (how "
-        "often a ray looks at most, "
-        "0: the quality's) (with --clouds), "
+        "sky NAME[,NUMBER=VALUE...] (as --clouds-weather; takes a second or two), "
+        "cloud-quality film|reference|high|target|low, cloud-scale (0: the "
+        "quality's) and cloud-steps (how often a ray looks at most, 0: the quality's), "
         "stress-min-pixels, stress-tree-far-pixels, stress-shadow-strength, "
         "stress-shadow-far-texels and "
         "stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
@@ -1481,8 +1442,7 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const double most_cloud = renderer->greatest_cloud_coverage();
-            const std::array<Knob, 17> knobs{
+            const std::array<Knob, 15> knobs{
                 {{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                  {"ev", &settings.exposure_compensation, -6.0, 6.0},
                  {"relief", &settings.relief, 0.0, 1.0},
@@ -1491,8 +1451,6 @@ int main(int argc, char** argv) {
                  {"displays", &settings.display_brightness, 0.0, 8.0},
                  {"fov", &view.vfov_deg, 10.0, 120.0},
                  {"scale", &settings.render_scale, 0.25, 2.0},
-                 {"cloud-coverage", &settings.clouds_coverage, 0.0, most_cloud},
-                 {"cloud-scatter", &settings.clouds_scatter, 0.0, 1.0},
                  {"cloud-keep", &settings.clouds_keep, 0.0, 0.98},
                  {"terrain-lod-pixels", &settings.terrain_lod_pixels, 1.0, 16.0},
                  {"stress-min-pixels", &settings.stress_min_pixels, 0.0, 50.0},
@@ -1528,6 +1486,7 @@ int main(int argc, char** argv) {
                 for (const Switch& s : switches) {
                     out.push_back(std::format("{} {}", s.name, *s.value ? "on" : "off"));
                 }
+                out.push_back(std::format("sky {}", render::clouds::weather_text(sky)));
                 out.push_back(cloud_scale());
                 out.push_back(cloud_steps());
                 out.push_back(std::format("cloud-quality {}",
@@ -1536,10 +1495,6 @@ int main(int argc, char** argv) {
                 out.push_back(std::format("terrain-mesh {}",
                                           render::terrain_mesh_name(settings.terrain_mesh)));
                 out.push_back(std::format("view {}", render::debug_view_name(settings.debug_view)));
-                return;
-            }
-            if (!o.clouds && args[0].starts_with("cloud")) {
-                out.emplace_back("no cloud layer: start viper with --clouds");
                 return;
             }
             if (args.size() == 2 && args[0] == "view") {
@@ -1588,15 +1543,13 @@ int main(int argc, char** argv) {
                 out.push_back(cloud_steps());
                 return;
             }
-            if (args.size() == 3 && args[0] == "cloud-sheet") {
-                const std::string sheet = std::format("{}={}", args[1], args[2]);
-                out.push_back(
-                    render::clouds::parse_sheets(sheet, settings.clouds_sheets)
-                        ? std::format("cloud-sheet {}", sheet)
-                        : std::string{
-                              "cloud-sheet NAME AMOUNT: stratus, stratocumulus, altocumulus, "
-                              "altostratus, cirrocumulus, cirrostratus or cirrus, 0 to 1"});
-                return;
+            if (args.size() == 2 && args[0] == "sky") {
+                if (const auto wanted = render::clouds::parse_weather(args[1])) {
+                    sky = *wanted;
+                    settings.clouds_on = true;
+                    out.push_back(std::format("sky {}", render::clouds::weather_text(sky)));
+                    return;
+                }
             }
             if (args.size() == 2 && args[0] == "cloud-quality") {
                 if (const auto quality = render::clouds::parse_quality(args[1])) {
@@ -1613,22 +1566,6 @@ int main(int argc, char** argv) {
                 out.push_back(cloud_scale());
                 return;
             }
-            if (args.size() == 2 && args[0] == "cloud-cover" && sim::parse_double(args[1], x) &&
-                x >= 0.0 && x <= 1.0) {
-                const render::clouds::LowClouds low = render::clouds::low_clouds(x);
-                settings.clouds_coverage = std::min(low.coverage, most_cloud);
-                settings
-                    .clouds_sheets[static_cast<std::size_t>(render::clouds::Sheet::Stratocumulus)] =
-                    low.stratocumulus;
-                out.push_back(std::format("cloud-cover {}", x));
-                return;
-            }
-            if (args.size() == 2 && args[0] == "cloud-coverage" && sim::parse_double(args[1], x) &&
-                x > most_cloud) {
-                out.push_back(
-                    std::format("cloud-coverage: these clouds cover at most {:.2f}", most_cloud));
-                return;
-            }
             for (const Knob& k : knobs) {
                 if (args.size() == 2 && args[0] == k.name && sim::parse_double(args[1], x) &&
                     x >= k.lo && x <= k.hi) {
@@ -1639,10 +1576,11 @@ int main(int argc, char** argv) {
             }
             out.emplace_back(
                 "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels|"
-                "cloud-cover|cloud-coverage|cloud-scatter|cloud-keep|cloud-scale|cloud-steps|"
+                "cloud-keep|cloud-scale|cloud-steps|"
                 "stress-min-pixels|stress-tree-far-pixels|stress-shadow-strength|"
                 "stress-shadow-far-texels|"
                 "terrain-mesh-pixels VALUE, "
+                "render sky NAME[,NUMBER=VALUE...], "
                 "render cloud-quality film|reference|high|target|low, "
                 "render "
                 "clouds|cloud-far-view|stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
@@ -1688,7 +1626,7 @@ int main(int argc, char** argv) {
         });
 
     render::DebugUi ui{console, session.ring()};
-    viper::app::PerformancePanel performance_panel{settings};
+    viper::app::PerformancePanel performance_panel{settings, sky};
     platform::RunProfiler profiler{5.0};
     OverlayStats stats;
     LatencyStats latency;
@@ -1708,25 +1646,10 @@ int main(int argc, char** argv) {
         stress_info = std::move(loaded.info);
     }
 
-    // --clouds: the cloud field, before the first frame.
-    if (o.clouds) {
-        render::clouds::FieldStyle style = render::clouds::sized(o.clouds_field, o.clouds_size);
-        style.weather = o.clouds_weather.value_or(render::clouds::kScattered);
-        if (style.name == render::clouds::kWeather.name) {
-            style.base = style.weather.base;
-        }
-        if (!renderer->add_clouds(style)) {
-            VIPER_LOG_ERROR("render", "clouds: cannot set up the cloud layer");
-            return 5;
-        }
-        const double most = renderer->greatest_cloud_coverage();
-        if (settings.clouds_coverage > most) {
-            VIPER_LOG_WARN("render",
-                           "clouds: --clouds-coverage {} is more than these clouds can "
-                           "cover: {:.2f}",
-                           settings.clouds_coverage, most);
-            settings.clouds_coverage = most;
-        }
+    // --clouds: before the first frame.
+    if (o.clouds && !renderer->set_sky(sky)) {
+        VIPER_LOG_ERROR("render", "clouds: cannot set up the sky");
+        return 5;
     }
 
     std::optional<viper::app::BenchRun> bench;
@@ -2149,6 +2072,12 @@ int main(int argc, char** argv) {
         }
         const bool vr_draw =
             xr_frame && xr_frame->began && xr_frame->should_render && xr_frame->poses_valid;
+
+        // Another sky, or the first.
+        if (settings.clouds_on && (renderer->sky() == nullptr || *renderer->sky() != sky) &&
+            !renderer->set_sky(sky)) {
+            settings.clouds_on = false;  // logged
+        }
 
         // Render. Under the lock only the published sim state is sampled
         // and the overlay's numbers copied; the scene and the overlay are

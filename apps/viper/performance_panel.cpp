@@ -1,8 +1,6 @@
 #include "performance_panel.hpp"
 
 #include <array>
-#include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <imgui.h>
@@ -37,9 +35,11 @@ bool section(const char* label) {
 
 }  // namespace
 
-PerformancePanel::PerformancePanel(render::RenderSettings& settings)
+PerformancePanel::PerformancePanel(render::RenderSettings& settings, render::clouds::Weather& sky)
     : settings_(settings),
       start_(settings),
+      sky_(sky),
+      start_sky_(sky),
       render_scale_(settings.render_scale),
       clouds_march_scale_(settings.clouds_march_scale) {}
 
@@ -62,9 +62,7 @@ void PerformancePanel::draw(const render::Renderer& renderer) {
         if (const render::StressStats* ss = renderer.stress_stats()) {
             draw_city(*ss);
         }
-        if (renderer.clouds_march_extent()) {
-            draw_clouds(renderer);
-        }
+        draw_clouds(renderer);
         ImGui::PopItemWidth();
     }
     ImGui::End();
@@ -128,6 +126,16 @@ void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
     if (!section("Clouds")) {
         return;
     }
+    ImGui::Checkbox("clouds", &settings_.clouds_on);
+    ImGui::BeginDisabled(!settings_.clouds_on);
+    if (ImGui::BeginCombo("sky", std::string{sky_.name}.c_str())) {
+        for (const render::clouds::Weather* w : render::clouds::kWeathers) {
+            if (ImGui::Selectable(std::string{w->name}.c_str(), w->name == sky_.name)) {
+                sky_ = *w;
+            }
+        }
+        ImGui::EndCombo();
+    }
     for (const Quality q :
          {Quality::Film, Quality::Reference, Quality::High, Quality::Target, Quality::Low}) {
         const std::string label{render::clouds::quality_name(q)};
@@ -139,9 +147,10 @@ void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
         ImGui::SameLine();
     }
     ImGui::NewLine();
-    const auto extent = renderer.clouds_march_extent();
-    line(std::format("{} x {} rays{}", extent->width, extent->height,
-                     settings_.clouds_tuned ? ", own numbers" : ""));
+    if (const auto extent = renderer.clouds_march_extent()) {
+        line(std::format("{} x {} rays{}", extent->width, extent->height,
+                         settings_.clouds_tuned ? ", own numbers" : ""));
+    }
     double shown = render::clouds::effective_scale(clouds_march_scale_, settings_.clouds_quality);
     slider("cloud resolution", shown, 0.25, 1.0, "%.2f");
     if (ImGui::IsItemActive()) {
@@ -153,34 +162,12 @@ void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
     }
     render::clouds::QualityNumbers n =
         settings_.clouds_tuned.value_or(render::clouds::quality_numbers(settings_.clouds_quality));
-    bool changed = ImGui::SliderFloat("sharpening", &n.sharpen, 0.0F, 1.5F, "%.2f");
-    changed |= ImGui::SliderFloat("softening (calm)", &n.calm, 0.0F, 1.0F, "%.2f");
-    changed |= ImGui::SliderFloat("step length", &n.step, 0.5F, 4.0F, "%.1f");
-    changed |= ImGui::SliderInt("looks towards the sun", &n.sun_samples, 1, 6);
-    if (changed) {
+    if (ImGui::SliderFloat("sharpening", &n.sharpen, 0.0F, 1.5F, "%.2f")) {
         settings_.clouds_tuned = n;
     }
     ImGui::Checkbox("far clouds once for both eyes", &settings_.clouds_far_view);
     slider("far clouds: kept from last frames", settings_.clouds_keep, 0.0, 0.98, "%.2f");
-    slider("light soaking in", settings_.clouds_scatter, 0.0, 1.0, "%.2f");
-    double& stratocumulus =
-        settings_.clouds_sheets[static_cast<std::size_t>(render::clouds::Sheet::Stratocumulus)];
-    double cover = render::clouds::cover_of({settings_.clouds_coverage, stratocumulus});
-    slider("low clouds: clear to overcast", cover, 0.0, 1.0, "%.2f");
-    if (ImGui::IsItemEdited()) {
-        const render::clouds::LowClouds low = render::clouds::low_clouds(cover);
-        settings_.clouds_coverage = std::min(low.coverage, renderer.greatest_cloud_coverage());
-        stratocumulus = low.stratocumulus;
-    }
-    slider("cumulus: share of the sky", settings_.clouds_coverage, 0.0,
-           renderer.greatest_cloud_coverage(), "%.2f");
-    for (std::size_t i = render::clouds::kSheets; i-- > 0;) {
-        const auto sheet = static_cast<render::clouds::Sheet>(i);
-        const std::string label =
-            std::format("{} (from {:.0f} ft)", render::clouds::sheet_name(sheet),
-                        std::round(render::clouds::sheet_base(sheet) / 0.3048 / 100.0) * 100.0);
-        slider(label.c_str(), settings_.clouds_sheets[i], 0.0, 1.0, "%.2f");
-    }
+    ImGui::EndDisabled();
 }
 
 void PerformancePanel::reset() {
@@ -198,11 +185,10 @@ void PerformancePanel::reset() {
     settings_.clouds_march_scale = start_.clouds_march_scale;
     settings_.clouds_quality = start_.clouds_quality;
     settings_.clouds_tuned = start_.clouds_tuned;
-    settings_.clouds_scatter = start_.clouds_scatter;
     settings_.clouds_keep = start_.clouds_keep;
     settings_.clouds_far_view = start_.clouds_far_view;
-    settings_.clouds_coverage = start_.clouds_coverage;
-    settings_.clouds_sheets = start_.clouds_sheets;
+    settings_.clouds_on = start_.clouds_on;
+    sky_ = start_sky_;
 }
 
 }  // namespace viper::app

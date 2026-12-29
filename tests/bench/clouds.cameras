@@ -1,25 +1,14 @@
-# Bench cameras for the cloud layer (viper --clouds, the field `small`: base at 2,000 m above the
-# ellipsoid, tops up to 3,100 m, about 6,650 to 10,260 ft MSL here), over the Strip in the `nevada`
-# theatre. One per line:
+# Bench cameras for the clouds (viper --clouds-weather NAME), over the Strip and at the Spring
+# Mountains west of it in the `nevada` theatre. One per line:
 #   NAME LAT,LON,FT,HDG,KT      the form of viper's --air flag
 # Static: the sim is paused for a bench run. Run with
 #   tools/local/check.sh bench-clouds-vr
-# Altitudes are feet MSL. The cloud field is anchored here, and the same every time. What each view
-# holds was checked by running the shipped march on the CPU over 100 x 100 degrees, at the default
-# coverage; the cockpit is not counted.
+# Altitudes are feet MSL. The clouds are anchored here, and the same every time.
 confirmed: no
 
-# Below the clouds, 600 ft above the Strip: 22 % of the view is cloud, the nearest 1.7 km away.
-cumulus-below    36.1200,-115.1800,2600,0,250
-# Between them, two thirds up: a large cloud 1.4 km ahead, others up to the horizon, blue sky and
-# ground beside them (27 % cloud, 41 % of what is within 12 degrees of level). It has the rays that
-# look most often.
-cumulus-between  36.1200,-115.1800,9000,0,300
-# Just above the tops, 450 ft over the highest: the large cloud below the nose, the whole field to
-# the horizon.
-cumulus-tops     36.1200,-115.1800,10700,0,300
-# Inside that large cloud, 45 m from its edge: cloud everywhere.
-cumulus-inside   36.1340,-115.1800,9000,0,300
-# Inside a small dissolving cloud near the base, 90 m from its edge: thin cloud all around, which rays
-# cross in many short steps. The rays look most often here on average.
-cumulus-wisp     36.1794,-115.1668,7100,0,300
+# Below all clouds, 1,500 ft above the Strip.
+clouds-below   36.1200,-115.1800,3500,0,300
+# Beside cumulus, over closed low cloud: level rays along it to the horizon, which look most often.
+clouds-beside  36.1200,-115.1800,11500,0,300
+# At the mountains: ground, clouds and their shade all close by, the dearest of the three.
+clouds-rock    36.0600,-115.3600,8500,285,300

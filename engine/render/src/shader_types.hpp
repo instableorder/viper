@@ -26,7 +26,7 @@ static_assert(offsetof(FrameUniforms, hud_color) == 576);
 static_assert(offsetof(FrameUniforms, ground_albedo) == 608);
 static_assert(offsetof(FrameUniforms, sky_frame) == 624 &&
               offsetof(FrameUniforms, cloud_east) == 688);
-static_assert(offsetof(FrameUniforms, mist) == 912 && sizeof(FrameUniforms) == 960);
+static_assert(offsetof(FrameUniforms, mist) == 736 && sizeof(FrameUniforms) == 784);
 static_assert(sizeof(ExposureData) == 16);
 static_assert(sizeof(gpu::HudSegment) == 32);
 static_assert(sizeof(gpu::HudPush) == 16 && offsetof(gpu::HudPush, size) == 8);
@@ -42,8 +42,8 @@ static_assert(sizeof(gpu::Material) == 32 && offsetof(gpu::Material, albedo) == 
 static_assert(sizeof(gpu::ModelMaterial) == 80 && offsetof(gpu::ModelMaterial, base_tex) == 48);
 static_assert(sizeof(gpu::ModelPush) == 64 && offsetof(gpu::ModelPush, material) == 48);
 
-static_assert(sizeof(gpu::CloudsPush) == 64 && offsetof(gpu::CloudsPush, near_plane) == 16);
-static_assert(sizeof(gpu::CloudLightPush) == 80);
+static_assert(sizeof(gpu::CloudsPush) == 32 && offsetof(gpu::CloudsPush, near_plane) == 16);
+static_assert(sizeof(gpu::CloudLightPush) == 64);
 
 static_assert(sizeof(gpu::StressInstance) == 64 && offsetof(gpu::StressInstance, mesh) == 48);
 static_assert(sizeof(gpu::StressMesh) == 32);
