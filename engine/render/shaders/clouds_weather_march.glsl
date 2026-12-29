@@ -302,8 +302,9 @@ vec3 weather_open_sky = vec3(0.0);
 vec4 weather_mid_sky = vec4(0.0);
 void weather_look_up(vec3 at, vec3 sunlight, float straight, float let_through, CloudLight whole) {
     const float even = 0.3183099 * whole.to_sun.z;
-    // What veils have scattered comes from them.
-    weather_open_sky = 0.159154943 * whole.from_sky * let_through + sunlight * (even * max(let_through - straight, 0.0));
+    // What veils have scattered comes from them (veil_lit in clouds_veils.glsl).
+    float deep = -log(max(straight, 1.0e-6)) / 0.45;
+    weather_open_sky = 0.159154943 * whole.from_sky * let_through + sunlight * (0.3183099 * max(whole.to_sun.z, 0.12) * (1.0 - exp(-deep)) / (1.0 + 0.13 * deep));
     vec4 by = textureLod(air_places, vec3(at.xy / VIPER_AROUND_M, 2.0), 0.0);
     float taken = by.w;
     float low_top = textureLod(air_places, vec3(at.xy / VIPER_AROUND_M, 0.0), 0.0).z;
@@ -533,6 +534,10 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             in_cloud = true;
             float aside = WEATHER_GLOWS ? (deep - seen.transmittance) * weather_glow_gap(t - left_at) : 0.0;
             if (aside > 0.004) {
+#ifdef CLOUD_BOXES
+                // How bright a sheet above is one need not guess: the ray has just got there.
+                weather_mid_sky.rgb = weather_glow_thrown(weather_ray_at(ray, t + 40.0), all_sunlight, light);
+#endif
                 seen.light += aside * weather_glow_through(ray, left_at, deep, all_sunlight, light);
                 deep -= aside;
             }
@@ -659,6 +664,9 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
 #endif
         float open = next < 0.0 ? 1.0 : in_cloud ? 0.0 : weather_glow_gap(next - left_at);
         vec3 cloud = next < 0.0 ? vec3(0.0) : weather_glow_thrown(weather_ray_at(ray, next + 40.0), all_sunlight, light);
+#ifdef CLOUD_BOXES
+        weather_mid_sky.rgb = next < 0.0 ? weather_mid_sky.rgb : cloud;
+#endif
         vec3 behind = (1.0 - open) * cloud + (open > 0.0 ? open * weather_glow_through(ray, left_at, deep, all_sunlight, light) : vec3(0.0));
         seen.light += (deep - seen.transmittance) * behind;
         // The half of the light that goes on within a few degrees shows what lies behind, but blurred: clear is only what has met no
