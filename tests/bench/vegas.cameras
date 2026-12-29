@@ -13,6 +13,9 @@ confirmed: yes
 strip-low      36.0700,-115.1790,2900,5,180
 # High and oblique from the south-west, the whole valley and the mountains behind it in view.
 strip-oblique  36.0500,-115.2400,6000,35,300
+# From outside of the city into its centre, 17 km away, the owner's wish of 29 Dec: from Red Rock, where
+# most houses are in view at once. The dearest of all directions for them.
+city-in        36.1330,-115.3850,5000,96,300
 # Over the east of the valley looking west into the Spring Mountains: the city in front of the forest.
 valley-west    36.1500,-115.0800,5500,270,300
 # 5,000 ft above the east slope of the Spring Mountains, looking up it into the pines: the tree path.

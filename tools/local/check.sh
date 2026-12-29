@@ -39,9 +39,9 @@
 #            shadowed runs in VIPER_CHECK_SHADOW_ARGS (e.g. --stress-shadow-trees)
 #   bench-shadows-vr  the same off, frozen and live in the headset, 500 ft over the Strip; live
 #            with casters all around, then near the view with --stress-shadow-far-texels 1, 2, 3
-#   bench-clouds-vr  the clouds in the headset, 12 runs of 900 frames: four skies from below and
-#            at the mountains, another two qualities at the mountains, once over the city, and once
-#            without clouds. Needs the nevada bake; merges the rows into tests/bench/README.md
+#   bench-clouds-vr  the clouds in the headset, 13 runs of 900 frames: four skies from below and
+#            at the mountains, another two qualities at the mountains, twice from outside of the city into
+#            its centre with a weather of broken cloud, and once without clouds. Needs the nevada bake; merges the rows into tests/bench/README.md
 #   bench-scene-vr  what the ground, houses and trees cost in the headset: 500 ft over the Strip
 #            and over the Spring Mountains' pines, with --stress-min-pixels 0.5, 1, 2 (Strip),
 #            --stress-tree-far-pixels 0, 8, 16 (pines) and --terrain-mesh fixed and
@@ -520,11 +520,11 @@ step_bench-clouds-vr() {
     done
     bench_cameras_run clouds-vr-off "$frames" "$rows" "${vr[@]}" || rc=1
     if stress_prepare; then
-        bench_names=(clouds-below)
-        bench_cameras_run clouds-vr-city "$frames" "$rows" "${vr[@]}" --clouds-weather congestus \
-            --stress "$scene" --stress-shadows || rc=1
+        bench_names=(city-in city-in-high)
+        bench_cameras_run clouds-vr-city "$frames" "$rows" "${vr[@]}" --stress "$scene" \
+            --weather 1 --utc 2026-02-09T16:30 || rc=1
     else
-        echo "left out: the run over the city with live shadows"
+        echo "left out: the runs over the city"
     fi
     if grep -q "flat screen only" "$out"/clouds-vr-*.log 2> /dev/null; then
         echo "fell back to the flat screen: no OpenXR runtime or headset"
