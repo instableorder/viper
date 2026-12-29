@@ -16,6 +16,8 @@ namespace viper::app {
 namespace {
 
 constexpr double kD2R = 0.017453292519943295;
+// Of a height over the ellipsoid, what is below sea level (m; Nevada).
+constexpr double kSeaLevel = -30.0;
 
 // Camera axes (right, down, forward) for a look direction given by yaw
 // (right +), pitch (up +) and roll about the line of sight, in a frame with
@@ -132,6 +134,25 @@ void build_displays(double utc_days, const flight::JetView& jet, bool in_game,
         picture("ded", displays::ded(displays::cni_page(cni)), {512, 180}, 2.0F, kDedLuminance));
 }
 
+FreeCamera free_camera(const render::SceneView& v) {
+    const sim::geo::Geodetic g = sim::geo::to_geodetic(v.eye);
+    const sim::geo::NedFrame ned = sim::geo::ned_frame(g.latitude, g.longitude);
+    const sim::Vec3& right = v.ecef_to_cam.r[0];
+    const sim::Vec3& forward = v.ecef_to_cam.r[2];
+    const double heading = std::atan2(sim::dot(forward, ned.east), sim::dot(forward, ned.north));
+    // look_axes backwards: what `right` and `down` are without any roll.
+    const sim::Vec3 level_right = ned.east * std::cos(heading) - ned.north * std::sin(heading);
+    const sim::Vec3 level_down = sim::cross(forward, level_right);
+    const double degrees = std::fmod(heading / kD2R + 360.0, 360.0);
+    return {
+        .lat_deg = sim::to_degrees(g.latitude),
+        .lon_deg = sim::to_degrees(g.longitude),
+        .alt_ft = (g.height.si() - kSeaLevel) / 0.3048,
+        .heading_deg = degrees,
+        .pitch_deg = std::asin(std::clamp(-sim::dot(forward, ned.down), -1.0, 1.0)) / kD2R,
+        .roll_deg = std::atan2(sim::dot(right, level_down), sim::dot(right, level_right)) / kD2R};
+}
+
 void ViewControl::look(double dx_px, double dy_px) {
     const double k = 0.12 * vfov_deg / 70.0;  // deg per pixel, slower when zoomed in
     head.yaw_deg = std::clamp(head.yaw_deg + dx_px * k, -170.0, 170.0);
@@ -155,6 +176,24 @@ void ViewControl::centre() {
 
 void ViewControl::set_vr_origin(const std::array<xr::EyeView, 2>& eyes) {
     vr_origin = level_head(eyes);
+}
+
+std::array<xr::EyeView, 2> headset_eyes(double pitch_deg, double roll_deg) {
+    constexpr double kApart = 0.064;                           // m
+    constexpr double kOut = 1.28, kIn = 0.90, kUpDown = 1.11;  // tangents
+    const double p = 0.5 * pitch_deg * kD2R;
+    const double r = 0.5 * roll_deg * kD2R;
+    // OpenXR's axes: up about x, then to the right about the line of sight, -z.
+    const sim::Quat q = sim::Quat{.w = std::cos(p), .x = std::sin(p), .y = 0.0, .z = 0.0} *
+                        sim::Quat{.w = std::cos(r), .x = 0.0, .y = 0.0, .z = -std::sin(r)};
+    std::array<xr::EyeView, 2> eyes;
+    for (std::size_t i = 0; i < 2; ++i) {
+        const bool left = i == 0;
+        const sim::Vec3 at = sim::rotate(q, {(left ? -0.5 : 0.5) * kApart, 0.0, 0.0});
+        eyes[i].pose = {{q.x, q.y, q.z, q.w}, {at.x, at.y, at.z}};
+        eyes[i].fov = {left ? kOut : kIn, left ? kIn : kOut, kUpDown, kUpDown};
+    }
+    return eyes;
 }
 
 std::array<xr::EyeView, 2> level_eyes(std::array<xr::EyeView, 2> eyes) {
@@ -202,7 +241,7 @@ void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene
 
     if (free) {
         const sim::geo::Geodetic g{sim::degrees(free->lat_deg), sim::degrees(free->lon_deg),
-                                   sim::metres(free->alt_ft * 0.3048 - 30.0)};
+                                   sim::metres(free->alt_ft * 0.3048 + kSeaLevel)};
         v.eye = sim::geo::to_ecef(g);
         const sim::geo::NedFrame ned = sim::geo::ned_frame(g.latitude, g.longitude);
         // Look axes in NED (x north, y east, z down) with heading as yaw.

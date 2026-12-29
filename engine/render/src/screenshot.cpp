@@ -1,7 +1,9 @@
 #include "screenshot.hpp"
 
+#include <viper/asset/png_text.hpp>
 #include <viper/core/log.hpp>
 
+#include <cstdint>
 #include <fstream>
 #include <stb_image_write.h>
 #include <vector>
@@ -32,6 +34,7 @@ void Screenshot::add_pass(RenderGraph& graph, Image& image, VkExtent2D extent, b
         return;
     }
     path_ = request_;
+    about_ = request_about_;
     request_.clear();
     slot_ = slot;
     extent_ = extent;
@@ -72,14 +75,20 @@ void Screenshot::write() const {
         rgb[i * 3 + 1] = src[i * 4 + 1];
         rgb[i * 3 + 2] = src[i * 4 + (bgra ? 0 : 2)];
     }
-    std::ofstream out(path_, std::ios::binary);
+    std::vector<std::uint8_t> file;
     const auto sink = [](void* ctx, void* data, int size) {
-        static_cast<std::ofstream*>(ctx)->write(static_cast<const char*>(data), size);
+        const auto* bytes = static_cast<const std::uint8_t*>(data);
+        static_cast<std::vector<std::uint8_t>*>(ctx)->assign(bytes, bytes + size);
     };
-    const int ok =
-        out ? stbi_write_png_to_func(sink, &out, static_cast<int>(w), static_cast<int>(h), 3,
-                                     rgb.data(), static_cast<int>(w * 3))
-            : 0;
+    const int ok = stbi_write_png_to_func(sink, &file, static_cast<int>(w), static_cast<int>(h), 3,
+                                          rgb.data(), static_cast<int>(w * 3));
+    if (ok != 0 && !about_.empty()) {
+        const std::vector<std::uint8_t> about = asset::png_text_chunk("viper", about_);
+        file.insert(file.begin() + asset::kPngHeaderBytes, about.begin(), about.end());
+    }
+    std::ofstream out(path_, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(file.data()),
+              static_cast<std::streamsize>(file.size()));
     if (ok != 0 && out) {
         VIPER_LOG_INFO("render", "screenshot {} ({}x{})", path_.string(), w, h);
     } else {

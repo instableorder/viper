@@ -184,9 +184,27 @@
 //                          written by the F4 panel's Save)
 //     --sound-bench        open the sound panel with the bench on: sliders drive
 //                          the cockpit sound instead of the jet
+//   Pictures. Every one has the view, time and sky it was taken of in the file:
 //     --screenshot FILE    write a PNG once the terrain has loaded (or after
 //                          --screenshot-after S, default 4 s, at the latest
 //                          three times that), then quit
+//     --like PICTURE       the view (as --view), time, sky and exposure of a picture that F12,
+//                          --screenshot or --views took; options behind it change them
+//     --views FILE         pictures and GPU times of many views in one run
+//     (tests/render/README.md).
+//                          Each line of FILE is a name and what is different from this command
+//                          line, of --view, --like, --fov, --look, --utc, --exposure, --debug-view,
+//                          --msaa,
+//                          --render-scale, --terrain-lod-pixels, --terrain-mesh,
+//                          --terrain-mesh-pixels and all --clouds options. Writes NAME.png and a
+//                          row of GPU times (as --bench) to --views-out, then quits. Implies
+//                          --paused and --no-vsync. Exit 7 if the terrain of a view never settled
+//     --views-out DIR      where to; its rows.jsonl is begun anew
+//     --views-only TEXT    only views whose names contain TEXT (or one of several, with commas)
+//     --size WxH           size of the window, pixels (default 1600x900)
+//     --two-eyes           both eyes of a headset without one, 3560 x 3560 each, the left one
+//     shown:
+//                          pictures and GPU times as in VR (all but its hidden-area mask)
 //
 // Keys: ` or F1 console, F11 or Alt+Enter fullscreen, F3 overlay, F4 sound panel, F5
 // performance panel, F10 a mark in the log (press it when something looks wrong; bindable as
@@ -210,6 +228,7 @@
 #include "view.hpp"
 
 #include <viper/asset/model.hpp>
+#include <viper/asset/png_text.hpp>
 #include <viper/audio/device.hpp>
 #include <viper/audio/mixer.hpp>
 #include <viper/bench/bench.hpp>
@@ -259,6 +278,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -275,6 +295,7 @@ namespace flight = viper::flight;
 namespace session = viper::session;
 namespace input = viper::input;
 using viper::core::LogLevel;
+using namespace std::string_view_literals;
 
 struct Options {
     bool testbed = false;
@@ -321,6 +342,10 @@ struct Options {
     bool menu = false;
     std::string screenshot;
     double screenshot_after = 4.0;
+    std::string views;  // a file; empty: none
+    std::string views_out;
+    std::string views_only;
+    bool two_eyes = false;
     std::string place_model;
     std::string cockpit;  // cockpit model (.glb)
     bool fight = false;
@@ -396,16 +421,52 @@ bool parse_number(std::string_view s, T& out) {
     return ec == std::errc{} && ptr == s.data() + s.size();
 }
 
-std::optional<Options> parse_args(int argc, char** argv) {
-    Options o;
-    for (int i = 1; i < argc; ++i) {
-        const std::string_view a = argv[i];
+std::optional<std::string> read_file(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        std::fprintf(stderr, "cannot open %s\n", path.string().c_str());
+        return std::nullopt;
+    }
+    std::ostringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+// What can change while the app runs, and so be different from view to view.
+bool of_a_view(std::string_view option) {
+    static constexpr std::array kThese{"--view"sv,
+                                       "--like"sv,
+                                       "--fov"sv,
+                                       "--look"sv,
+                                       "--utc"sv,
+                                       "--date"sv,
+                                       "--exposure"sv,
+                                       "--debug-view"sv,
+                                       "--msaa"sv,
+                                       "--render-scale"sv,
+                                       "--terrain-mesh"sv,
+                                       "--terrain-mesh-pixels"sv,
+                                       "--terrain-lod-pixels"sv};
+    return option.starts_with("--clouds") || option.starts_with("--no-clouds") ||
+           std::find(kThese.begin(), kThese.end(), option) != kThese.end();
+}
+
+// Reads options into `o`; false (printed) if there is anything wrong. `view_only`: none but those
+// of_a_view.
+bool parse_options(std::span<const std::string> args, bool view_only, Options& o) {
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const std::string& name = args[i];
+        const std::string_view a = name;
+        if (view_only && !of_a_view(a)) {
+            std::fprintf(stderr, "%s is not an option of a view\n", name.c_str());
+            return false;
+        }
         const auto value = [&]() -> std::string_view {
-            if (i + 1 >= argc) {
-                std::fprintf(stderr, "%s needs a value\n", argv[i]);
+            if (i + 1 >= args.size()) {
+                std::fprintf(stderr, "%s needs a value\n", name.c_str());
                 return {};
             }
-            return argv[++i];
+            return args[++i];
         };
         bool ok = true;
         if (a == "--testbed") {
@@ -611,8 +672,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             ok = parse_number(value(), o.terrain_slots) && o.terrain_slots >= 64;
         } else if (a == "--opentrack") {
             std::uint16_t port = 4242;
-            if (i + 1 < argc && argv[i + 1][0] != '-') {
-                ok = parse_number(std::string_view{argv[++i]}, port);
+            if (i + 1 < args.size() && !args[i + 1].starts_with('-')) {
+                ok = parse_number(std::string_view{args[++i]}, port);
             }
             o.opentrack = port;
         } else if (a == "--vr") {
@@ -649,17 +710,55 @@ std::optional<Options> parse_args(int argc, char** argv) {
             o.screenshot = value();
         } else if (a == "--screenshot-after") {
             ok = parse_number(value(), o.screenshot_after) && o.screenshot_after >= 0.0;
+        } else if (a == "--like") {
+            const std::optional<std::string> picture = read_file(value());
+            const std::optional<std::string> about =
+                picture
+                    ? viper::asset::png_text(
+                          {reinterpret_cast<const std::uint8_t*>(picture->data()), picture->size()},
+                          "viper")
+                    : std::nullopt;
+            if (picture && !about) {
+                std::fprintf(stderr, "that picture does not say what it shows\n");
+            }
+            ok = about && parse_options(viper::bench::split_words(*about), true, o);
+        } else if (a == "--views") {
+            o.views = value();
+            ok = !o.views.empty();
+        } else if (a == "--views-out") {
+            o.views_out = value();
+        } else if (a == "--views-only") {
+            o.views_only = value();
+        } else if (a == "--size") {
+            const std::string_view v = value();
+            const std::size_t x = v.find('x');
+            ok = x != std::string_view::npos && parse_number(v.substr(0, x), o.window.width) &&
+                 parse_number(v.substr(x + 1), o.window.height) && o.window.width >= 64 &&
+                 o.window.height >= 64 && o.window.width <= 8192 && o.window.height <= 8192;
+        } else if (a == "--two-eyes") {
+            o.two_eyes = true;
+            o.window.width = o.window.height = 3560;
         } else if (a == "--help" || a == "-h") {
             std::fprintf(stderr, "see apps/viper/main.cpp for options\n");
-            return std::nullopt;
+            return false;
         } else {
-            std::fprintf(stderr, "unknown option %s\n", argv[i]);
-            ok = false;
+            std::fprintf(stderr, "unknown option %s\n", name.c_str());
+            return false;
         }
         if (!ok) {
-            std::fprintf(stderr, "bad value for %s\n", argv[i]);
-            return std::nullopt;
+            std::fprintf(stderr, "bad value for %s\n", name.c_str());
+            return false;
         }
+    }
+    return true;
+}
+
+// The command line.
+std::optional<Options> parse_args(int argc, char** argv) {
+    Options o;
+    const std::vector<std::string> args(argv + 1, argv + argc);
+    if (!parse_options(args, false, o)) {
+        return std::nullopt;
     }
     if (o.stress_shadows && o.stress.empty()) {
         std::fprintf(stderr, "--stress-shadows needs --stress ID\n");
@@ -679,14 +778,11 @@ std::optional<Options> parse_args(int argc, char** argv) {
             std::fprintf(stderr, "--bench needs --bench-out FILE\n");
             return std::nullopt;
         }
-        std::ifstream file(o.bench_cameras);
-        if (!file) {
-            std::fprintf(stderr, "cannot open --bench-cameras %s\n", o.bench_cameras.c_str());
+        const std::optional<std::string> text = read_file(o.bench_cameras);
+        if (!text) {
             return std::nullopt;
         }
-        std::ostringstream text;
-        text << file.rdbuf();
-        const auto set = viper::bench::parse_cameras(text.str());
+        const auto set = viper::bench::parse_cameras(*text);
         if (!set) {
             std::fprintf(stderr, "--bench-cameras %s could not be parsed\n",
                          o.bench_cameras.c_str());
@@ -722,6 +818,16 @@ std::optional<Options> parse_args(int argc, char** argv) {
                 14.0;  // a fixed value: automatic exposure adapts, and so would the pass costs
         }
     }
+    if (!o.views.empty()) {
+        if (o.views_out.empty() || o.bench_frames > 0 || !o.screenshot.empty() || o.vr) {
+            std::fprintf(stderr,
+                         "--views needs --views-out DIR, and goes without --bench, "
+                         "--screenshot and --vr\n");
+            return std::nullopt;
+        }
+        o.paused = true;
+        o.vulkan.vsync = false;
+    }
     if (o.fight && !o.air && !o.testbed) {
         // North of Nellis over the ranges, 20,000 ft, 400 kt, heading north.
         o.air = std::array<double, 5>{36.75, -115.45, 20000.0, 0.0, 400.0};
@@ -735,6 +841,89 @@ std::optional<Options> parse_args(int argc, char** argv) {
         o.place_model = o.model;
     }
     return o;
+}
+
+// One line of --views: the command line's options, and its own on top.
+struct NamedView {
+    std::string name;
+    Options options;
+};
+
+// None without --views. Nullopt (printed) if there is anything wrong with the file.
+std::optional<std::vector<NamedView>> read_views(const Options& o) {
+    std::vector<NamedView> views;
+    if (o.views.empty()) {
+        return views;
+    }
+    const std::optional<std::string> text = read_file(o.views);
+    if (!text) {
+        return std::nullopt;
+    }
+    const auto lines = viper::bench::parse_views(*text);
+    if (!lines) {
+        std::fprintf(stderr, "--views %s: a name twice, or one that no file can have\n",
+                     o.views.c_str());
+        return std::nullopt;
+    }
+    const auto wanted = [&](std::string_view name) {
+        std::string_view only = o.views_only;
+        bool found = only.empty();
+        while (!found && !only.empty()) {
+            const std::string_view part = only.substr(0, only.find(','));
+            only.remove_prefix(std::min(part.size() + 1, only.size()));
+            found = name.find(part) != std::string_view::npos;
+        }
+        return found;
+    };
+    for (const viper::bench::View& line : *lines) {
+        NamedView v{line.name, o};
+        if (!parse_options(line.options, true, v.options)) {
+            std::fprintf(stderr, "in view %s of %s\n", line.name.c_str(), o.views.c_str());
+            return std::nullopt;
+        }
+        if (wanted(v.name)) {
+            views.push_back(std::move(v));
+        }
+    }
+    if (views.empty()) {
+        std::fprintf(stderr, "--views %s: no view\n", o.views.c_str());
+        return std::nullopt;
+    }
+    return views;
+}
+
+// `headset`: it is drawn for one.
+render::RenderSettings render_settings(const Options& o, bool headset) {
+    render::RenderSettings settings;
+    settings.fixed_ev100 = o.exposure;
+    settings.render_scale = o.render_scale;
+    settings.msaa = o.msaa;
+    settings.debug_view = o.debug_view;
+    // A headset eye has several times a monitor's pixels, so a finer mesh can want
+    // more nodes than there are slots, and then the finest ones never load. At 4
+    // with sharp photos (8 photo pixels a cell, 4 at a level's near end) no photo
+    // pixel is wider than a screen pixel, unless the imagery itself ends there.
+    settings.terrain_lod_pixels = o.terrain_lod_pixels.value_or(headset ? 4.0 : 3.0);
+    settings.terrain_mesh = o.terrain_mesh;
+    settings.terrain_mesh_pixels = o.terrain_mesh_pixels;
+    settings.stress_tree_distance_m = o.stress_tree_distance;
+    settings.stress_min_pixels = o.stress_min_pixels;
+    settings.stress_tree_far_pixels = o.stress_tree_far_pixels;
+    settings.stress_shadows = o.stress_shadows;
+    settings.stress_shadow_trees = o.stress_shadow_trees;
+    settings.stress_shadow_freeze = o.stress_shadow_freeze;
+    settings.stress_shadow_strength = o.stress_shadow_strength;
+    settings.stress_shadow_view_cull = o.stress_shadow_view_cull;
+    settings.stress_shadow_far_texels = o.stress_shadow_far_texels;
+    settings.stress_shadow_size = o.stress_shadow_size;
+    settings.stress_shadow_levels = o.stress_shadow_levels;
+    settings.clouds_on = o.clouds;
+    settings.clouds_march_scale = o.clouds_scale;
+    settings.clouds_steps = o.clouds_steps;
+    settings.clouds_quality = o.clouds_quality;
+    settings.clouds_keep = o.clouds_keep;
+    settings.clouds_far_view = o.clouds_far_view;
+    return settings;
 }
 
 // Rolling numbers for the overlay, refreshed twice a second.
@@ -879,6 +1068,25 @@ std::string iso_utc(double j2000_days) {
                        sod % 60);
 }
 
+// The options that show this scene again (--like, --views). `days`: its date.
+std::string view_text(const render::Scene& scene, double days, double ev100,
+                      const render::clouds::Weather& sky) {
+    const viper::app::FreeCamera c = viper::app::free_camera(scene.views[0]);
+    const render::Fov& fov = scene.views[0].fov;
+    const render::RenderSettings& s = scene.settings;
+    std::string text = std::format(
+        "--view {:.7f},{:.7f},{:.2f},{:.3f},{:.3f},{:.3f} --fov {:.3f} --utc {} --exposure {:.3f}",
+        c.lat_deg, c.lon_deg, c.alt_ft, c.heading_deg, c.pitch_deg, c.roll_deg,
+        (std::atan(fov.up) + std::atan(fov.down)) * 57.29577951308232, iso_utc(days).substr(0, 19),
+        ev100 - s.exposure_compensation);
+    if (s.clouds_on) {
+        text += std::format(" --clouds-weather {} --clouds-quality {}",
+                            render::clouds::weather_text(sky),
+                            render::clouds::quality_name(s.clouds_quality));
+    }
+    return text;
+}
+
 // Every vehicle but the player's jet as an ACMI object, and the ones gone
 // since the last sample removed.
 void acmi_objects(flight::AcmiWriter& acmi, const flight::Flight& game, const sim::World& world,
@@ -953,6 +1161,10 @@ int main(int argc, char** argv) {
         return 2;
     }
     const Options& o = *parsed;
+    const std::optional<std::vector<NamedView>> views = read_views(o);
+    if (!views) {
+        return 2;
+    }
 
     platform::SessionOptions so;
     so.app_name = "viper";
@@ -1072,13 +1284,9 @@ int main(int argc, char** argv) {
     ropt.mirror = !o.no_mirror;
     ropt.pipeline_cache_dir = platform::cache_dir() / "pipelines";
     ropt.terrain.slots = o.terrain_slots;
-    // A headset eye has several times a monitor's pixels, so a finer mesh can want
-    // more nodes than there are slots, and then the finest ones never load. At 4
-    // with sharp photos (8 photo pixels a cell, 4 at a level's near end) no photo
-    // pixel is wider than a screen pixel, unless the imagery itself ends there.
-    const double terrain_lod_pixels = o.terrain_lod_pixels.value_or(xr_runtime ? 4.0 : 3.0);
-    ropt.terrain.lod_pixels = terrain_lod_pixels;
-    ropt.terrain.sharp_photos = o.terrain_sharp_photos.value_or(xr_runtime != nullptr);
+    const bool headset = xr_runtime != nullptr || o.two_eyes;
+    ropt.terrain.lod_pixels = render_settings(o, headset).terrain_lod_pixels;
+    ropt.terrain.sharp_photos = o.terrain_sharp_photos.value_or(headset);
     if (o.terrain_materials.empty()) {
         std::error_code ec;
         const std::filesystem::path built = platform::cache_dir() / "materials" / "terrain.vmt";
@@ -1294,6 +1502,7 @@ int main(int argc, char** argv) {
     bool memory_low = false;
     std::map<std::string, double> pass_peak_ms;
     std::uint32_t screenshots_taken = 0;
+    std::filesystem::path shot_wanted;  // of the next frame
 
     sim::Console console{world};
 
@@ -1376,41 +1585,20 @@ int main(int argc, char** argv) {
     console.add_command("quit", "quit", [&](auto, sim::Console::Output&) { quit = true; });
 
     // What the renderer shows; changed from the console and the mouse.
-    render::RenderSettings settings;
-    bool mirror = o.mirror;  // console: render mirror on (a second view)
-    settings.fixed_ev100 = o.exposure;
-    settings.render_scale = o.render_scale;
-    settings.msaa = o.msaa;
-    settings.debug_view = o.debug_view;
-    settings.terrain_lod_pixels = terrain_lod_pixels;
-    settings.terrain_mesh = o.terrain_mesh;
-    settings.terrain_mesh_pixels = o.terrain_mesh_pixels;
-    settings.stress_tree_distance_m = o.stress_tree_distance;
-    settings.stress_min_pixels = o.stress_min_pixels;
-    settings.stress_tree_far_pixels = o.stress_tree_far_pixels;
-    settings.stress_shadows = o.stress_shadows;
-    settings.stress_shadow_trees = o.stress_shadow_trees;
-    settings.stress_shadow_freeze = o.stress_shadow_freeze;
-    settings.stress_shadow_strength = o.stress_shadow_strength;
-    settings.stress_shadow_view_cull = o.stress_shadow_view_cull;
-    settings.stress_shadow_far_texels = o.stress_shadow_far_texels;
-    settings.stress_shadow_size = o.stress_shadow_size;
-    settings.stress_shadow_levels = o.stress_shadow_levels;
-    settings.clouds_on = o.clouds;
-    settings.clouds_march_scale = o.clouds_scale;
-    settings.clouds_steps = o.clouds_steps;
-    settings.clouds_quality = o.clouds_quality;
-    settings.clouds_keep = o.clouds_keep;
-    settings.clouds_far_view = o.clouds_far_view;
+    render::RenderSettings settings = render_settings(o, headset);
+    bool mirror = o.mirror;               // console: render mirror on (a second view)
     render::clouds::Weather sky = o.sky;  // the one wanted; changed from the console and F5
     viper::app::ViewControl view;
-    view.vfov_deg = view.default_vfov_deg = o.fov;
     if (cockpit_eye) {
         view.design_eye = *cockpit_eye;
     }
-    view.head.yaw_deg = o.look[0];
-    view.head.pitch_deg = o.look[1];
-    view.free = o.view;
+    const auto look_as = [&view](const Options& v) {
+        view.vfov_deg = view.default_vfov_deg = v.fov;
+        view.head.yaw_deg = v.look[0];
+        view.head.pitch_deg = v.look[1];
+        view.free = v.view;
+    };
+    look_as(o);
     std::unique_ptr<viper::app::OpenTrackReceiver> opentrack;
     if (o.opentrack) {
         opentrack = std::make_unique<viper::app::OpenTrackReceiver>(*o.opentrack);
@@ -1652,8 +1840,8 @@ int main(int argc, char** argv) {
         return 5;
     }
 
-    std::optional<viper::app::BenchRun> bench;
-    if (o.bench_frames > 0) {
+    double utc_days = o.utc_days;  // shown, where the sim has no date of its own
+    const auto bench_info = [&] {
         viper::bench::RunInfo info;
         info.commit = o.bench_commit;
         info.gpu = device.device_name();
@@ -1662,10 +1850,11 @@ int main(int argc, char** argv) {
         info.theatre = o.bench_theatre;
         info.camera = o.bench_cam;
         info.sweep_to = o.bench_sweep_cam;
+        info.views = o.two_eyes ? 2 : 1;
         info.cameras_confirmed = o.bench_cameras_confirmed;
         info.width = renderer->width();
         info.height = renderer->height();
-        info.utc_days = o.utc_days;
+        info.utc_days = utc_days;
         info.validation = o.vulkan.validation;
         info.stress = stress_info;
         if (xr_session) {
@@ -1678,10 +1867,40 @@ int main(int argc, char** argv) {
                 .target_hz = o.bench_hz,
                 .eye_mask = !o.no_eye_mask && !(mesh.eyes[0].empty() && mesh.eyes[1].empty())};
         }
+        return info;
+    };
+    std::optional<viper::app::BenchRun> bench;  // --bench, or one of --views
+    if (o.bench_frames > 0) {
         viper::bench::RunPlan plan;
         plan.sample_frames = o.bench_frames;
-        bench.emplace(std::move(info), plan, o.bench_out, o.bench_series);
+        bench.emplace(bench_info(), plan, o.bench_out, o.bench_series);
     }
+    std::size_t next_view = 0;
+    bool view_shot = false;  // the picture of the present view is asked for
+    bool view_failed = false;
+    const std::filesystem::path views_dir = o.views_out;
+    if (!views->empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(views_dir, ec);
+        std::filesystem::remove(views_dir / "rows.jsonl", ec);
+    }
+    const auto show_view = [&](const NamedView& v) {
+        settings = render_settings(v.options, headset);
+        settings.exposure_at_once = true;
+        sky = v.options.sky;
+        utc_days = v.options.utc_days;
+        look_as(v.options);
+        viper::bench::RunInfo info = bench_info();
+        info.camera = {.name = v.name};
+        if (view.free) {
+            info.camera = {v.name, view.free->lat_deg, view.free->lon_deg, view.free->alt_ft,
+                           view.free->heading_deg};
+        }
+        // Until the pixels of far clouds that are kept from frame to frame are all of this view.
+        constexpr viper::bench::RunPlan kPlan{.warmup_frames = 90, .sample_frames = 60};
+        bench.emplace(std::move(info), kPlan, views_dir / "rows.jsonl", "");
+        view_shot = false;
+    };
 
     const auto submit = [&](sim::CommandType type, double value) {
         (void)world.submit({.tick = world.tick(), .type = type, .target = 0, .value = value});
@@ -1906,8 +2125,7 @@ int main(int argc, char** argv) {
                             session.log_path().parent_path() /
                             std::format("{}-{}.png", session.log_path().stem().string(),
                                         ++screenshots_taken);
-                        renderer->request_screenshot(shot);
-                        VIPER_LOG_INFO("app", "screenshot {}", shot.string());
+                        shot_wanted = shot;
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_KP_5) {
                         view.centre();
                     } else if (ui_wants || game) {
@@ -2033,7 +2251,7 @@ int main(int argc, char** argv) {
             const double t = now_s - start_s;
             if (!shot_requested && t >= o.screenshot_after &&
                 (renderer->terrain_idle() || t >= 3.0 * o.screenshot_after + 2.0)) {
-                renderer->request_screenshot(o.screenshot);
+                shot_wanted = o.screenshot;
                 if (mirror) {
                     std::filesystem::path m = o.screenshot;
                     m.replace_filename(m.stem().string() + "-mirror" + m.extension().string());
@@ -2044,7 +2262,7 @@ int main(int argc, char** argv) {
                                o.screenshot, t,
                                renderer->terrain_idle() ? "loaded" : "still loading",
                                renderer->exposure().ev100);
-            } else if (shot_requested && !renderer->screenshot_pending()) {
+            } else if (shot_requested && shot_wanted.empty() && !renderer->screenshot_pending()) {
                 quit = true;
             }
         }
@@ -2073,6 +2291,13 @@ int main(int argc, char** argv) {
         const bool vr_draw =
             xr_frame && xr_frame->began && xr_frame->should_render && xr_frame->poses_valid;
 
+        if (!bench && !views->empty()) {
+            if (next_view < views->size()) {
+                show_view((*views)[next_view++]);
+            } else if (!renderer->screenshot_pending()) {
+                quit = true;
+            }
+        }
         // Another sky, or the first.
         if (settings.clouds_on && (renderer->sky() == nullptr || *renderer->sky() != sky) &&
             !renderer->set_sky(sky)) {
@@ -2195,19 +2420,39 @@ int main(int argc, char** argv) {
             }
             if (draw_scene) {
                 const flight::JetView jet_view = game ? jet_now.player : flight::JetView{};
+                std::optional<std::array<viper::xr::EyeView, 2>> two_eyes;
+                if (o.two_eyes) {
+                    two_eyes = viper::app::headset_eyes(
+                        view.free ? view.free->pitch_deg : view.head.pitch_deg,
+                        view.free ? view.free->roll_deg : view.head.roll_deg);
+                }
                 view.build(jet_view, aspect, scene,
-                           bench_eyes ? &*bench_eyes : (vr_draw ? &xr_frame->eyes : nullptr));
+                           bench_eyes ? &*bench_eyes
+                           : vr_draw  ? &xr_frame->eyes
+                           : two_eyes ? &*two_eyes
+                                      : nullptr);
                 // One source of time: the sim date published with the jet (the
-                // testbed has no clock: its date is the --utc option).
-                scene.sun_dir =
-                    sim::sun_direction_ecef(game ? jet_now.player.sim_days : o.utc_days);
+                // testbed has no clock: its date is the --utc option). A view of
+                // --views has its own.
+                const bool of_the_sim = game != nullptr && views->empty();
+                const double days = of_the_sim ? jet_now.player.sim_days : utc_days;
+                scene.sun_dir = sim::sun_direction_ecef(days);
                 // The displays' clock: the world's date, or --utc plus the
                 // elapsed time in the testbed. In game: the FCR page, search
                 // state included (review 189 m1).
-                viper::app::build_displays(
-                    game ? jet_now.player.sim_days : o.utc_days + sim::seconds(tick) / 86400.0,
-                    jet_view, game != nullptr, scene);
+                viper::app::build_displays(of_the_sim ? days : days + sim::seconds(tick) / 86400.0,
+                                           jet_view, game != nullptr, scene);
                 scene.settings = settings;
+                if (!shot_wanted.empty() && !scene.views.empty()) {
+                    const std::string about =
+                        view_text(scene, days, renderer->exposure().ev100, sky);
+                    renderer->request_screenshot(
+                        shot_wanted, std::format("{} # theatre {}{}, GPU {:.2f} ms", about,
+                                                 theatre_dir.filename().string(),
+                                                 headset ? ", headset" : "", renderer->gpu_ms()));
+                    VIPER_LOG_INFO("app", "screenshot {}: {}", shot_wanted.string(), about);
+                    shot_wanted.clear();
+                }
                 // The sun maps are centred on the ground below the eyes, and their finest
                 // levels are off high above it.
                 scene.height_agl_m.reset();
@@ -2434,9 +2679,25 @@ int main(int argc, char** argv) {
             }
             if (bench || o.spike_ms > 0.0) {
                 const viper::bench::FrameRecord record = frame_records.next(*renderer);
-                if (bench) {
+                if (bench && !bench->finished()) {
                     bench->after_frame(*renderer, record, vr_draw ? &*xr_frame : nullptr);
+                }
+                if (bench && views->empty()) {
                     quit = quit || bench->finished();
+                } else if (bench && bench->finished() && !view_shot) {
+                    shot_wanted = views_dir / ((*views)[next_view - 1].name + ".png");
+                    view_shot = true;
+                } else if (view_shot && shot_wanted.empty() && !renderer->screenshot_due()) {
+                    const auto messages = [](std::uint64_t n) {
+                        return static_cast<std::uint32_t>(n);
+                    };
+                    const bool written =
+                        !bench->failed() &&
+                        bench->write(*renderer, settings,
+                                     messages(platform::VulkanDevice::validation_warnings()),
+                                     messages(platform::VulkanDevice::validation_errors()), true);
+                    view_failed = view_failed || !written;
+                    bench.reset();
                 }
                 if (o.spike_ms > 0.0 && record.span_ms > o.spike_ms) {
                     // The record is of the frame the GPU times are of, not this one.
@@ -2568,6 +2829,10 @@ int main(int argc, char** argv) {
             return 7;
         }
     }
+    if (view_failed) {
+        VIPER_LOG_ERROR("bench", "a view has no row: its terrain never settled, or see above");
+        return 7;
+    }
     bool stress_mismatch = false;
     if (const render::StressStats* ss = renderer->stress_stats()) {
         VIPER_LOG_INFO("app",
@@ -2583,7 +2848,7 @@ int main(int argc, char** argv) {
         VIPER_LOG_ERROR("stress", "FAILED: the GPU cull disagreed with the CPU reference");
         return 8;
     }
-    if ((o.self_test || !o.screenshot.empty() || bench) &&
+    if ((o.self_test || !o.screenshot.empty() || bench || !views->empty()) &&
         (errors > 0 || warnings > 0 || frames == 0)) {
         VIPER_LOG_ERROR("selftest", "FAILED: {} frames, {} validation warnings, {} errors", frames,
                         warnings, errors);

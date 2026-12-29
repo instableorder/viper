@@ -12,6 +12,8 @@
 #   gpu      the real GPU: viper --self-test with validation layers, then
 #            runway and air screenshots to look at (not compared: the
 #            reference pictures are lavapipe's)
+#   skies    every sky (tests/render/skies.views), pictures and GPU times, with validation layers; with an
+#            earlier run also what has changed since: run it before and after a change
 #   vr       headset smoke test: SteamVR running and headset on; asks first
 #   bake     small Nellis dev bake with a worker and memory cap, then
 #            check_theatre.py on the result; asks first
@@ -96,7 +98,7 @@ expanded=()
 for s in "${steps[@]}"; do
     case "$s" in
         all) expanded+=(build test lint models gpu) ;;
-        build | test | lint | models | gpu | vr | bench | bench-vr | stress | bench-stress | bench-shadows | bench-shadows-vr | bench-clouds-vr | bench-scene-vr | bake) expanded+=("$s") ;;
+        build | test | lint | models | gpu | skies | vr | bench | bench-vr | stress | bench-stress | bench-shadows | bench-shadows-vr | bench-clouds-vr | bench-scene-vr | bake) expanded+=("$s") ;;
         *) echo "unknown step $s (see --help)" >&2; exit 2 ;;
     esac
 done
@@ -237,6 +239,23 @@ step_gpu() {
             echo "-- informational diff against the committed $s.png (not a failure)"
             "$diff" "$out/$s.png" "tests/render/golden/$s.png" || true
         done
+    fi
+}
+
+step_skies() {
+    need_app || return 1
+    local dir="$root/build/local-check/skies"
+    if [ -d "$dir/now" ]; then
+        rm -rf "$dir/before"
+        mv "$dir/now" "$dir/before"
+    fi
+    "$app" --validation "${driver_args[@]}" --log-dir "$out/logs" --theatre data/terrain/nellis-test \
+        --fov 60 --utc 2026-10-15T20:30 --views tests/render/skies.views --views-out "$dir/now" || return 1
+    echo "pictures: $dir/now"
+    if [ -d "$dir/before" ]; then
+        # Changed skies may well be what was wanted: to look at, not a failure.
+        python3 -I tests/render/compare_views.py "$dir/before" "$dir/now" --sheet "$dir/changes.jpg" || true
+        echo "side by side: $dir/changes.jpg"
     fi
 }
 

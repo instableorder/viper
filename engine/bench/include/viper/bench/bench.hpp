@@ -64,6 +64,20 @@ struct CameraSet {
 [[nodiscard]] Camera sweep_camera(const Camera& from, const Camera& to, std::uint32_t frame,
                                   std::uint32_t frames);
 
+// ---- views --------------------------------------------------------------------
+
+// The words of a line, up to a '#'.
+[[nodiscard]] std::vector<std::string> split_words(std::string_view line);
+
+// A view of viper --views: a name, and the options that show it.
+struct View {
+    std::string name;
+    std::vector<std::string> options;
+};
+// Text format: '#' comments and blank lines are skipped, every other line is a name and options.
+// Nullopt if there is a name twice, or one that cannot be a file's.
+[[nodiscard]] std::optional<std::vector<View>> parse_views(std::string_view text);
+
 // ---- run steps ----------------------------------------------------------------
 
 struct RunPlan {

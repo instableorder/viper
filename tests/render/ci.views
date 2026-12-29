@@ -1,0 +1,7 @@
+# The passes of the clouds, for CI's software driver (.github/workflows/ci.yml), which cannot make a
+# sky with cumulus in any useful time. One sky, made once: the far view and the depth-aware upsample
+# with and without MSAA, all light made anew part by part as the sun moves on, and the march without a
+# far view.
+target     --clouds-quality target --msaa 4
+later      --clouds-quality low --msaa 1 --utc 2026-10-15T20:33
+reference  --clouds-quality reference --msaa 1

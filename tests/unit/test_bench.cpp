@@ -320,6 +320,25 @@ VIPER_TEST("bench: result row states commit, GPU, driver, resolution and the per
                    "\"late_frames\":2,\"missed_periods\":3,\"frame_interval_ms\":13.4000}"));
 }
 
+VIPER_TEST("bench: a list of views has a name and options on every line") {
+    const auto views = parse_views(
+        "# all skies\n\n decks-low  --view 36.1,-115.2,3600,250,10 --fov 60 # from below\r\n"
+        "\t#decks-old --fov 5\nplain\n");
+    CHECK(views.has_value() && views->size() == 2);
+    if (views && views->size() == 2) {
+        CHECK((*views)[0].name == "decks-low" && (*views)[1].name == "plain");
+        CHECK(((*views)[0].options ==
+               std::vector<std::string>{"--view", "36.1,-115.2,3600,250,10", "--fov", "60"}));
+        CHECK((*views)[1].options.empty());
+    }
+    const auto none = parse_views("");
+    CHECK(none && none->empty());
+    // The name becomes that of a file in the output directory.
+    for (const char* wrong : {"a --fov 60\na", "--fov 60", "../up", "a/b", "C:x", "."}) {
+        CHECK(!parse_views(wrong).has_value());
+    }
+}
+
 VIPER_TEST("bench: a clouds run's row states the settings its cost depends on") {
     FrameSamples s;
     const std::array<PassSample, 2> passes{PassSample{"clouds march", 0.4, 0, 1, 0},

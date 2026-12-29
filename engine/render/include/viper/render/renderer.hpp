@@ -118,6 +118,7 @@ struct RenderSettings {
     std::uint32_t msaa = 4;           // samples per pixel in the scene pass (1 = off; 2, 4, 8)
     DebugView debug_view = DebugView::Final;
     bool velocity = false;            // keep a velocity target (on by itself for the velocity view)
+    bool exposure_at_once = false;    // the automatic exposure does not take its time: for pictures
     double terrain_lod_pixels = 3.0;  // TerrainOptions::lod_pixels for this frame
     TerrainMesh terrain_mesh = TerrainMesh::Adaptive;
     double terrain_mesh_pixels = 1.0;  // the error on screen a coarser mesh may have
@@ -330,7 +331,7 @@ public:
     [[nodiscard]] const StressStats* stress_stats() const noexcept;
 
     // The clouds over the scene (features::kClouds, the main view): makes the field of this sky,
-    // and drops that of the last one. Takes a second or two and waits for the GPU: a hitch in
+    // and drops that of the last one. Takes up to a second and waits for the GPU: a hitch in
     // flight. False (logged) if the GPU cannot take it. Between frames only. Settings:
     // RenderSettings::clouds_*.
     [[nodiscard]] bool set_sky(const clouds::Weather& sky);
@@ -343,8 +344,11 @@ public:
     [[nodiscard]] std::optional<VkExtent2D> clouds_march_extent() const noexcept;
 
     // Write the next frame (without the debug UI) to a PNG file once the GPU
-    // has finished it.
-    void request_screenshot(const std::filesystem::path& png);
+    // has finished it. `about`: text that goes into the file (asset::png_text, "viper").
+    void request_screenshot(const std::filesystem::path& png, std::string_view about = {});
+    // Until that frame is submitted; it may be a later one, if a file is still being written.
+    [[nodiscard]] bool screenshot_due() const noexcept;
+    // Until the file is complete.
     [[nodiscard]] bool screenshot_pending() const noexcept;
     // The same for an extra view's picture (the next time it is drawn).
     void request_view_screenshot(std::string_view view, const std::filesystem::path& png);

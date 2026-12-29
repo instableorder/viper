@@ -154,6 +154,40 @@ Camera sweep_camera(const Camera& from, const Camera& to, std::uint32_t frame,
     return c;
 }
 
+std::vector<std::string> split_words(std::string_view line) {
+    line = line.substr(0, line.find('#'));
+    std::vector<std::string> words;
+    line = trim(line);
+    while (!line.empty()) {
+        const std::string_view word = line.substr(0, line.find_first_of(" \t"));
+        words.emplace_back(word);
+        line = trim(line.substr(word.size()));
+    }
+    return words;
+}
+
+std::optional<std::vector<View>> parse_views(std::string_view text) {
+    std::vector<View> views;
+    while (!text.empty()) {
+        const std::size_t eol = text.find('\n');
+        std::vector<std::string> words = split_words(text.substr(0, eol));
+        text.remove_prefix(eol == std::string_view::npos ? text.size() : eol + 1);
+        if (words.empty()) {
+            continue;
+        }
+        const std::string& name = words.front();
+        const bool of_a_file = name.front() != '-' && name.front() != '.' &&
+                               name.find_first_of("/\\:") == std::string::npos;
+        const bool twice =
+            std::any_of(views.begin(), views.end(), [&](const View& v) { return v.name == name; });
+        if (!of_a_file || twice) {
+            return std::nullopt;
+        }
+        views.push_back({name, {words.begin() + 1, words.end()}});
+    }
+    return views;
+}
+
 Phase RunSteps::finish_frame(bool terrain_idle) {
     const Phase was = phase_;
     switch (phase_) {

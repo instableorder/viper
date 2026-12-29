@@ -45,7 +45,7 @@ void BenchRun::after_frame(const render::Renderer& renderer, const bench::FrameR
     if (info_.vr && xr_frame == nullptr) {
         return;
     }
-    const bench::Phase was = steps_.finish_frame(renderer.terrain_idle());
+    const bench::Phase was = steps_.finish_frame(renderer.terrain_idle() && renderer.sky_settled());
     if (was != bench::Phase::Sampling) {
         info_.settle_frames = steps_.settle_frames();
         return;
