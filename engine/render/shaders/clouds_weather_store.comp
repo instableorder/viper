@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 // The field the clouds are drawn from: how much more water there is than the air can hold, and how
 // strong the eddies are there that are too small for the field (clouds_weather.glsl reads both).
+// PLACES: low clouds are not the same everywhere, a map says what they are like at a place (clouds::places).
 #include "clouds_weather.glsl"
 #include "clouds_weather_noise.glsl"
 
@@ -15,12 +16,16 @@ const int UPPER_TURRETS = 2;
 const int UPPER_LENSES = 3;
 const float SURF_WIDE = 0.26;
 const float SURF_FINE = 0.30;
+const float SHEET_M = 420.0;  // how deep a closed sheet is
 
 layout(set = 0, binding = 0) uniform sampler3D water;
 layout(set = 0, binding = 1) uniform sampler3D slope;
 layout(set = 0, binding = 2) uniform sampler3D from_2km;    // the water of the eddies wider than that
 layout(set = 0, binding = 3) uniform sampler3D from_500m;
 layout(set = 0, binding = 4) uniform sampler3D from_130m;
+#ifdef PLACES
+layout(set = 0, binding = 5) uniform sampler2D places;  // clouds::Place
+#endif
 layout(set = 0, binding = 6, rg8) uniform writeonly image3D field;
 layout(set = 0, binding = 8, r32f) uniform writeonly image3D occupied;
 layout(set = 0, binding = 10, std430) readonly buffer AirBlock {
@@ -270,8 +275,21 @@ struct Low {
     float depth;  // how far they reach up over that at most (m)
     float edge;   // how wet it has to be for a cumulus, in spreads: wetter()
     float tall;   // how high they grow over their radius
+    float closed; // how much of the sky a sheet of low heads takes, 0: there is none, 1: all of it
 };
-Low low_at(vec2 place) { return Low(0.0, pc.lid_m - 200.0, pc.heaps.z, pc.heaps.y); }
+#ifdef PLACES
+// What this share of a bell curve lies above, in spreads.
+float edge_of(float share) {
+    float s = clamp(share, 0.004, 0.95);
+    return 4.91 * (pow(1.0 - s, 0.14) - pow(s, 0.14));
+}
+Low low_at(vec2 place) {
+    vec4 p = textureLod(places, place / float(SQUARES), 0.0);
+    return Low(p.w, pc.lid_m - 200.0, edge_of(p.x), p.y, p.z);
+}
+#else
+Low low_at(vec2 place) { return Low(0.0, pc.lid_m - 200.0, pc.heaps.z, pc.heaps.y, 0.0); }
+#endif
 
 // How much wetter it is there near the ground than on average, in spreads: what all eddies from
 // 500 m up have made of it. So clouds come in all sizes, and in groups.
@@ -426,6 +444,20 @@ const float TURRET_HIGH[6] = float[6](1.0, 0.82, 0.64, 0.42, 0.33, 0.26);
 const float TURRET_AWAY[6] = float[6](0.44, 0.50, 0.54, 0.74, 0.76, 0.80);
 const float TURRET_WIDE[6] = float[6](0.46, 0.43, 0.40, 0.36, 0.34, 0.32);
 
+// Level below, but round at its edge: cut off sharp it is a plate from below, and many are a pile of them.
+Shape on_level(Shape cloud, float below, float up) {
+    const float round_m = 24.0;
+    float mine = clamp(0.5 + 0.5 * (below - cloud.inside) / round_m, 0.0, 1.0);
+    return Shape(mix(below, cloud.inside, mine) - round_m * mine * (1.0 - mine), min(cloud.crisp, mix(0.36, 1.0, smoothstep(0.0, 130.0, up))));
+}
+
+#ifdef PLACES
+// Their bases lie at many heights: each has a level of its own.
+Shape on_own(Shape cloud, float over) { return on_level(cloud, over + 15.0, over); }
+#else
+Shape on_own(Shape cloud, float over) { return cloud; }
+#endif
+
 // Cumulus: a tower with shoulders and a wide foot. The wetter the place the more of them there are, and the higher they
 // grow; most stay flat. The highest still grows, the lower the older they are; small clouds are mostly old, and some
 // dissolve.
@@ -454,6 +486,12 @@ Shape cumulus(vec3 at, float up, vec2 rags) {
             float grown = growth_at(middle) * smoothstep(0.0, 0.7, here_wet);
             float vigour = fract(11.0 * r.y + 5.0 * r.w);
             float tall = min(radius * (0.45 + 0.35 * r5 + here.tall * grown * (0.2 + 1.7 * vigour * vigour)), min(1.5 * here.depth, 0.85 * (pc.air.x - 500.0)));
+#ifdef PLACES
+            // One that has just come up is small: a sky that changes has no clouds that are suddenly there.
+            float born = smoothstep(0.0, 0.45, min(here_wet, (size == 0 ? 0.85 : 0.35) + here_wet - r.z));
+            radius *= mix(0.22, 1.0, born);
+            tall *= mix(0.12, 1.0, born);
+#endif
             // What grows high grows wide.
             radius = max(radius, min(tall / 2.3, 0.50 * apart));
             tall = min(tall, 2.6 * radius);
@@ -462,7 +500,7 @@ Shape cumulus(vec3 at, float up, vec2 rags) {
             if (size < 2) {
                 // The foot of all of it.
                 Shape one = turret(off, over, radius, min(0.24 * radius, 0.5 * tall), 0.8 * fresh, mix_bits(h ^ 0x5bd1e995u), rags);
-                all = one.inside > all.inside ? one : all;
+                all = one.inside > all.inside ? on_own(one, over) : all;
             }
             // Heads some hundred metres wide, no two at the same height: the highest in the middle, side by side, lower ones
             // farther out all around them. Of a flat cloud they are more alike.
@@ -477,7 +515,7 @@ Shape cumulus(vec3 at, float up, vec2 rags) {
                 vec2 beside = mix(n == 0 ? 0.0 : TURRET_AWAY[n], TURRET_AWAY[n], steep) * mix(0.88, 1.12, o.z) * radius * vec2(cos(turn), sin(turn));
                 float lower = mix(1.0 - 0.62 * low, TURRET_HIGH[n], steep) * mix(0.88, 1.0, o.x);
                 Shape one = turret(off - beside, over, share * radius, lower * tall, fresh * (low < 0.6 ? 1.0 : 0.8), own, rags);
-                all = one.inside > all.inside ? one : all;
+                all = one.inside > all.inside ? on_own(one, over) : all;
             }
         }
     }
@@ -652,6 +690,32 @@ Shape rolled(vec3 at, float up) {
     return Shape(min(0.85 * (top - up), up - base), mix(0.2, crisp, roll.y));
 }
 
+#ifdef PLACES
+// The same where it opens: the seams between its rolls widen until patches of it stand alone, thinner towards their rims.
+Shape opened(vec3 at, float up_field) {
+    vec2 place = at.xy / VIPER_WEATHER_TILE_M;
+    Low here = low_at(place);
+    // Where the air is wetter it opens last.
+    float gap = mix(1.75, -0.35, smoothstep(0.22, 0.80, here.closed)) - 0.30 * clamp(wetter(place), -1.6, 1.6);
+    if (gap > 1.5) {
+        return Shape(-1.0e4, 0.2);
+    }
+    float up = up_field - here.base;
+    vec2 roll = rolls(place);
+    vec4 heads = max(vec4(domes_m(at + 500.0, 900.0, 710), domes_m(at, 420.0, 714), domes_m(at + 700.0, 215.0, 715), domes_m(at + 300.0, 110.0, 716)), vec4(-0.3)) - 0.3;
+    float lift = dot(heads, vec4(50.0, 48.0, 32.0, 17.0)) * mix(0.35, 1.0, roll.y);
+    float body = roll.x + 0.10 * heads.y + 0.06 * heads.z - max(gap, -0.2);
+    float left = smoothstep(-0.05, 0.75, body);  // of its depth
+    float top = (SHEET_M + pc.swell_m * swells(place) + pc.deck.z * (roll.x - 0.62)) * mix(0.30, 1.0, left) + lift * mix(0.5, 1.0, left);
+    float base = 0.45 * pc.deck.z * (1.0 - roll.y) * step(gap, 0.0) - 0.25 * lift + 60.0 * (1.0 - left);
+    float aside = body * 0.42 * pc.deck.x;
+    float crest = smoothstep(-0.4, 0.5, heads.y + 0.5 * heads.z);
+    float crisp = mix(0.45, mix(0.5, 1.0, crest), smoothstep(40.0, 200.0, up - base));
+    float inside = min(0.85 * (top - up), up - base);
+    return Shape(gap > -0.2 ? min(inside, aside) : inside, mix(0.22, crisp, min(roll.y, 0.35 + left)));
+}
+#endif
+
 Shape on_base(vec3 at, float up) {
     vec2 eddies = eddies_at(at.xy / VIPER_WEATHER_TILE_M, up);
     // Bent a little, at two sizes: straight from the noise its heads are as even as dough.
@@ -669,14 +733,16 @@ Shape on_base(vec3 at, float up) {
     if (pc.crowded > 0.0 && pc.deck.z > 0.0) {
         return rolled(bent, bent.z);
     }
-    Shape cloud = pc.crowded > 0.0 ? crowd(bent, bent.z, eddies, heads, rags) : cumulus(bent, bent.z, rags);
-    // Level below, but round at its edge: cut off sharp it is a plate from below, and many are a pile of them.
-    float below = up + 15.0 + 14.0 * eddies.y;
-    const float round_m = 24.0;
-    float mine = clamp(0.5 + 0.5 * (below - cloud.inside) / round_m, 0.0, 1.0);
-    cloud.inside = mix(below, cloud.inside, mine) - round_m * mine * (1.0 - mine);
-    cloud.crisp = min(cloud.crisp, mix(0.36, 1.0, smoothstep(0.0, 130.0, up)));
-    return cloud;
+#ifdef PLACES
+    Shape heaps = cumulus(bent, bent.z, rags);
+    Shape sheet = opened(bent, bent.z);
+    return sheet.inside > heaps.inside ? sheet : heaps;
+#else
+    if (pc.crowded > 0.0) {
+        return on_level(crowd(bent, bent.z, eddies, heads, rags), up + 15.0 + 14.0 * eddies.y, up);
+    }
+    return on_level(cumulus(bent, bent.z, rags), up + 15.0 + 14.0 * eddies.y, up);
+#endif
 }
 
 // Smoke: thin folds that lie in banks some kilometres wide, drawn out along the wind. About -1 .. 1, the more the

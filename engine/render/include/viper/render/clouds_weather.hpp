@@ -85,6 +85,9 @@ struct Weather {
     // that stand alone are only met by chance so far away, and would break up into pieces.
     float reach = kFarthestReach;
     std::uint32_t seed = 1;
+    // Fair weather that closes from one side, as before a front (places()): 0 it begins .. 1 all is
+    // closed. Below 0 the sky is the same everywhere.
+    float closing = -1.0F;
     // Voxels so many times as wide and high: quick to make and small, for tests without a graphics
     // card.
     std::uint32_t coarse = 1;
@@ -333,11 +336,28 @@ inline constexpr Weather kHighFog{.name = "high-fog",
                                   .roll_long = 1.4F,
                                   .soft = 0.5F,
                                   .sight = 8.0F};
+// Fair weather on one side, a closed deck on the other: heads stand closer and closer, and their
+// bases come down.
+inline constexpr Weather kChanging{.name = "changing",
+                                   .base = 1600.0F,
+                                   .cover = 0.45F,
+                                   .size = 5000.0F,
+                                   .depth = 1400.0F,
+                                   .growth = 1.0F,
+                                   .stretch = 2.0F,
+                                   .heap = 3600.0F,
+                                   .heap_tall = 0.9F,
+                                   .cells = 0.25F,
+                                   .rolls = 175.0F,
+                                   .cirrus = 0.2F,
+                                   .sight = 90.0F,
+                                   .closing = 0.5F};
 // All that have a name.
-inline constexpr std::array<const Weather*, 18> kWeathers{
+inline constexpr std::array<const Weather*, 19> kWeathers{
     &kScattered,         &kBroken,    &kBanks,   &kLayers,    &kOvercast, &kDecks,
     &kFrontFar,          &kFrontNear, &kRain,    &kStormLine, &kStorm,    &kCongestus,
-    &kCongestusOvercast, &kStreets,   &kTurrets, &kMackerel,  &kWaves,    &kHighFog};
+    &kCongestusOvercast, &kStreets,   &kTurrets, &kMackerel,  &kWaves,    &kHighFog,
+    &kChanging};
 
 // "broken", "broken,cover=0.5,seed=3" or "cover=0.2": a weather by its name, or the first one, with
 // some of its numbers changed. Nothing if it is not of that form.
@@ -353,6 +373,17 @@ struct StillAir {
 [[nodiscard]] StillAir still_air(const Weather& weather, float up) noexcept;
 
 // The space the clouds are stored in, over the square that repeats.
+// What low clouds are like at a place (clouds_weather_store.comp, PLACES).
+struct Place {
+    float heaps;   // share of the sky with cumulus, 0..1
+    float tall;    // how high they grow over their radius
+    float closed;  // 0: there is no sheet of low heads, 1: one without a hole
+    float base;    // over that of the lowest (m)
+};
+// On a grid over the square, kPlaces along each side, which repeats with it.
+inline constexpr int kPlaces = 64;
+[[nodiscard]] std::vector<Place> places(const Weather& weather);
+
 struct AirBox {
     int across;  // voxels
     int layers;

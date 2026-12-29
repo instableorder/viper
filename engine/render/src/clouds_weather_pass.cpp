@@ -173,6 +173,36 @@ public:
         return image;
     }
 
+    // What clouds are like from place to place, for clouds_weather_store.comp.
+    [[nodiscard]] Image map(const std::vector<clouds::Place>& places) {
+        static_assert(sizeof(clouds::Place) == 4 * sizeof(float));
+        ImageDesc desc;
+        desc.format = VK_FORMAT_R32G32B32A32_SFLOAT;
+        desc.extent = {clouds::kPlaces, clouds::kPlaces, 1};
+        desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        Image made = image(desc, "weather places");
+        const VkDeviceSize bytes = places.size() * sizeof(clouds::Place);
+        Buffer staging =
+            gpu_.create_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, "weather places");
+        ok_ = ok_ && staging.mapped != nullptr;
+        if (ok_) {
+            std::memcpy(staging.mapped, places.data(), bytes);
+            gpu_.submit_now([&](VkCommandBuffer cmd) {
+                transition(cmd, made, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+                VkBufferImageCopy copy{};
+                copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                copy.imageExtent = made.extent;
+                vkCmdCopyBufferToImage(cmd, staging.buffer, made.image,
+                                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+                transition(cmd, made, kRead, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            });
+        }
+        gpu_.destroy(staging);
+        return made;
+    }
+
     template <typename Push>
     void run(VkCommandBuffer cmd, const std::string& shader, VkDescriptorSet set, const Push& push,
              std::array<std::uint32_t, 3> size) {
@@ -222,6 +252,7 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
     Buffer columns = g.create_buffer(kColumns * sizeof(float2), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                      true, "weather columns");
     VkImageView field_top = VK_NULL_HANDLE;
+    Image places;
     bool ok = kit.ok() && highest.mapped != nullptr && columns.mapped != nullptr;
 
     gpu::WeatherPush push{};
@@ -376,6 +407,7 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                 // are.
                 const VkImageView from_130m =
                     without[2].view != VK_NULL_HANDLE ? without[2].view : water.view;
+                const bool by_place = weather.closing >= 0.0F;
                 const VkDescriptorSet store = kit.set({{0, water.view},
                                                        {1, force.view},
                                                        {2, without[0].view},
@@ -384,6 +416,10 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                                                        {6, field_top},
                                                        {8, occupied.view}},
                                                       {{10, &air}, {11, &mean}, {12, &highest}});
+                if (by_place) {
+                    places = kit.map(clouds::places(weather));
+                    kit.write(store, {{5, places.view, kRead}});
+                }
                 g.submit_now([&](VkCommandBuffer cmd) {
                     for (Image* image : {&field, &occupied}) {
                         transition(cmd, *image, kGeneral, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
@@ -396,9 +432,12 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
                                    VK_ACCESS_2_TRANSFER_WRITE_BIT,
                                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                    VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-                    kit.run(cmd, "clouds_weather_store.comp", store, push,
-                            {groups(field.extent.width), groups(field.extent.height),
-                             groups(field.extent.depth)});
+                    kit.run(
+                        cmd,
+                        by_place ? "clouds_weather_store.comp+PLACES" : "clouds_weather_store.comp",
+                        store, push,
+                        {groups(field.extent.width), groups(field.extent.height),
+                         groups(field.extent.depth)});
                     fill_mips(cmd, field);
                 });
             }
@@ -431,6 +470,7 @@ bool CloudsWeather::stir(WeatherKit& kit, const clouds::Weather& weather) {
         ok = height_ > 0.0F && look_around(kit, occupied);
     }
     g.destroy_later(field_top);
+    g.destroy(places);
     g.destroy(occupied);
     g.destroy(columns);
     g.destroy(highest);

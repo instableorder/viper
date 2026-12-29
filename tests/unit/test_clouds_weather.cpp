@@ -294,6 +294,39 @@ VIPER_TEST("cloud weather: veils are there if asked for, one above the other") {
     CHECK(all[VIPER_VEIL_CIRROSTRATUS].height > all[VIPER_VEIL_CIRROCUMULUS].height);
 }
 
+VIPER_TEST("cloud weather: a sky that closes does so from one side, and nowhere at once") {
+    CHECK(kScattered.closing < 0.0F && kChanging.closing >= 0.0F);
+    const auto share_closed = [](const std::vector<Place>& all) {
+        return static_cast<double>(std::count_if(all.begin(), all.end(),
+                                                 [](const Place& p) { return p.closed > 0.8F; })) /
+               static_cast<double>(all.size());
+    };
+    Weather w = kChanging;
+    double last = -1.0;
+    for (const float closing : {0.0F, 0.3F, 0.5F, 0.7F, 1.0F}) {
+        w.closing = closing;
+        const std::vector<Place> all = places(w);
+        CHECK(all.size() == static_cast<std::size_t>(kPlaces) * kPlaces);
+        const double closed = share_closed(all);
+        CHECK(closed >= last);
+        last = closed;
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            const Place& p = all[i];
+            CHECK(p.heaps >= 0.0F && p.heaps <= 1.0F && p.closed >= 0.0F && p.closed <= 1.0F);
+            // Under a closed sheet stand no cumulus of their own.
+            CHECK(p.closed < 0.9F || p.heaps < 0.02F);
+            // The next place, also where the square begins again, is much the same.
+            const std::size_t row = i / kPlaces;
+            const Place& next = all[row * kPlaces + (i + 1) % kPlaces];
+            CHECK(std::abs(p.closed - next.closed) < 0.08F && std::abs(p.base - next.base) < 70.0F);
+        }
+    }
+    w.closing = 0.0F;
+    CHECK(share_closed(places(w)) < 0.01);
+    w.closing = 1.0F;
+    CHECK(share_closed(places(w)) > 0.99);
+}
+
 VIPER_TEST("cloud weather: a deck turns over at the width of its cells, and only there more") {
     Weather cells = kOvercast;
     cells.cells = 0.9F;

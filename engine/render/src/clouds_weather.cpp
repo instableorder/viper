@@ -94,6 +94,31 @@ AirBox air_box(const Weather& weather) noexcept {
     return box;
 }
 
+std::vector<Place> places(const Weather& weather) {
+    std::vector<Place> all;
+    all.reserve(static_cast<std::size_t>(kPlaces) * kPlaces);
+    constexpr float kTurn = 2.0F * std::numbers::pi_v<float>;
+    for (int j = 0; j < kPlaces; ++j) {
+        for (int i = 0; i < kPlaces; ++i) {
+            const float x = (static_cast<float>(i) + 0.5F) / static_cast<float>(kPlaces);
+            const float y = (static_cast<float>(j) + 0.5F) / static_cast<float>(kPlaces);
+            // Its edge is no straight line.
+            const float bend = 0.045F * std::sin(kTurn * (2.0F * y + 0.1F)) +
+                               0.022F * std::sin(kTurn * (5.0F * y + x + 0.4F));
+            const float m = std::clamp(
+                0.5F - 0.5F * std::cos(kTurn * (x + bend)) + 2.2F * (weather.closing - 0.5F), 0.0F,
+                1.0F);
+            // Cumulus come closer together and get flatter; where the sheet has closed there are
+            // none.
+            const float heaps = std::lerp(0.30F, 0.60F, smoothstep(0.05F, 0.55F, m)) *
+                                (1.0F - smoothstep(0.62F, 0.88F, m));
+            const float tall = std::lerp(weather.heap_tall, 0.4F, smoothstep(0.1F, 0.7F, m));
+            all.push_back({heaps, tall, m, 600.0F * (1.0F - smoothstep(0.05F, 0.85F, m))});
+        }
+    }
+    return all;
+}
+
 float upper_base(const Weather& weather) noexcept {
     return air_box(weather).split + under_storey(weather);
 }
@@ -150,6 +175,7 @@ constexpr std::array kKeys{Key{"base", 600.0, 6000.0, &Weather::base},
                            Key{"sight", 1.0, 300.0, &Weather::sight, true},
                            Key{"reach", 20.0, static_cast<double>(kFarthestReach), &Weather::reach},
                            Key{"seed", 0.0, 1.0e6, &Weather::seed},
+                           Key{"closing", 0.0, 1.0, &Weather::closing},
                            Key{"coarse", 1.0, 4.0, &Weather::coarse}};
 
 template <typename T>
