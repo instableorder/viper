@@ -278,7 +278,12 @@ vec3 weather_glow_thrown(vec3 at, WeatherPoint p, vec3 sunlight, CloudLight ligh
     if (coarse > 0.0) {
         float mean = WEATHER_SHAPE_M * weather_excess(weather_field(shape_volume, veiled.air, at, 4.0 * p.voxel).x);
         float sunny = exp(-0.3 * weather_light(sun_depth, veiled.air, at).r);
-        from.z *= mix(1.0, weather_behind_rim(WEATHER_SHAPE_M * p.whole, light.to_sun.z) / weather_behind_rim(mean, light.to_sun.z), coarse * sunny);
+        float rim = weather_behind_rim(WEATHER_SHAPE_M * p.whole, light.to_sun.z);
+        from.z *= mix(1.0, rim / weather_behind_rim(mean, light.to_sun.z), coarse * sunny);
+        // Clouds that are smaller than a cell are not known in there at all, only the air around them: they would be black dots. Their light
+        // is that of a small cloud that stands alone, which lets much of it out at its sides.
+        float alone = coarse * smoothstep(-40.0, -160.0, mean);
+        from = mix(from, vec3(0.6, 0.5, 0.0795774715 * light.to_sun.z * 0.7 * rim), alone);
     }
     return weather_glow_sum(at, from, sunlight, light);
 }
@@ -621,8 +626,9 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         vec3 behind = (1.0 - open) * cloud + (open > 0.0 ? open * weather_glow_through(ray, left_at, deep, all_sunlight, light) : vec3(0.0));
         seen.light += (deep - seen.transmittance) * behind;
         // The half of the light that goes on within a few degrees shows what lies behind, but blurred: clear is only what has met no
-        // droplet at all. The sky looks the same either way, the ground does not. Not where the cloud goes on.
-        float blurred = open * (seen.transmittance - seen.transmittance * seen.transmittance) * (1.0 - smoothstep(-0.05, 0.05, ray.climb));
+        // droplet at all. The sky looks the same either way, the ground does not. Not where the cloud goes on, nor far away, where all one
+        // sees behind it is haze.
+        float blurred = open * (seen.transmittance - seen.transmittance * seen.transmittance) * (1.0 - smoothstep(-0.05, 0.05, ray.climb)) * (1.0 - smoothstep(2.0e4, 7.0e4, seen.distance));
         seen.light += blurred * (next < 0.0 ? weather_ground_light(weather_ray_at(ray, left_at), light) : cloud);
         seen.transmittance -= blurred;
         seen.transmittance = seen.transmittance < CLOUD_HIDDEN ? 0.0 : seen.transmittance;

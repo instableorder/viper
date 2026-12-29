@@ -37,7 +37,9 @@ Shape cloud_at(vec3 at) {
     vec2 heights = cloudy(at.xy / VIPER_WEATHER_TILE_M);
     float off = max(heights.x - at.z, at.z - heights.y);
     if (off > 0.0) {
-        return Shape(-off - 50.0, 0.2);
+        // So far at least it is to the next cloud from there. A pixel is wider the farther away it is: were this less than half of one
+        // there would be a film of cloud where this ends.
+        return Shape(-off - 50.0 - 0.4 * pc.air.y, 0.2);
     }
     // Bent a little, at two sizes: straight from the noise its heads are as even as dough.
     vec3 there = at / VIPER_WEATHER_TILE_M;

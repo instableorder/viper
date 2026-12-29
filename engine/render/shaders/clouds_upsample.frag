@@ -217,8 +217,10 @@ vec4 lay_veils(vec4 m, ViewData v, vec3 dir, float surface) {
         // is what is left of it on the way out.
         float low = veil.x - 0.5 * veil.y;
         float high = veil.x + 0.5 * veil.y;
+        // Seen from below there is all of it, also for a ray that goes down at first: that gets there beyond the horizon.
+        bool from_below = ray.eye.z < low;
         float from_low = ray.climb > 0.0 ? max(low, ray.eye.z) : low;
-        float to_high = ray.climb > 0.0 ? high : min(high, ray.eye.z);
+        float to_high = ray.climb > 0.0 || from_below ? high : min(high, ray.eye.z);
         float part = (to_high - from_low) / veil.y;
         float up = 0.5 * (from_low + to_high) - ray.eye.z;
         // Where the ray gets there, without small differences of large numbers.
@@ -233,7 +235,7 @@ vec4 lay_veils(vec4 m, ViewData v, vec3 dir, float surface) {
             continue;
         }
         float t = over ? (a > 0.0 ? b / (a + sqrt(root)) : sqrt(root) - a) : -b / (sqrt(root) - a);
-        const float range = 420000.0;
+        const float range = 700000.0;  // as far as it can be from under it
         if (t >= min(surface, range)) {
             continue;
         }
