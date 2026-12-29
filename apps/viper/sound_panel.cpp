@@ -64,6 +64,7 @@ void SoundPanel::draw() {
         if (ImGui::SliderFloat("volume", &vol_db, -40.0F, 6.0F, "%.1f dB")) {
             mixer_.set_volume(audio::db_to_gain(vol_db));
         }
+        draw_helmet();
         level_bar("peak", peak_db_);
         if (m.limiting < -0.5F) {
             ImGui::SameLine();
@@ -89,6 +90,28 @@ void SoundPanel::draw() {
         bench_ = false;  // closing the panel hands the sound back to the jet
         cockpit_.set_bench_enabled(false);
     }
+}
+
+// The player's choice between the cockpit as cockpit videos have it and the
+// quiet of a flight helmet. Remembered when the slider is let go, without the
+// tuning values that are only being tried out.
+void SoundPanel::draw_helmet() {
+    float percent = tuning_.helmet * 100.0F;
+    if (ImGui::SliderFloat("helmet", &percent, 0.0F, 100.0F, "%.0f %%",
+                           ImGuiSliderFlags_AlwaysClamp)) {
+        tuning_.helmet = percent / 100.0F;
+        cockpit_.set_tuning(tuning_);
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        sound::CockpitTuning saved;
+        std::error_code ec;
+        if (std::filesystem::exists(file_, ec)) {
+            sound::load_tuning(file_, saved);
+        }
+        saved.helmet = tuning_.helmet;
+        save(saved);
+    }
+    ImGui::TextDisabled("0 %%: open cockpit, as in videos. 100 %%: under a helmet.");
 }
 
 void SoundPanel::draw_bench() {
@@ -123,6 +146,9 @@ void SoundPanel::draw_tuning() {
     }
     bool changed = false;
     sound::CockpitTuning::visit(tuning_, [&](std::string_view name, float& f, float lo, float hi) {
+        if (name == "helmet") {
+            return;  // has its slider at the top
+        }
         const std::string label{name};
         const bool hz = name.ends_with("_hz") || name == "q_ref";
         changed |= ImGui::SliderFloat(label.c_str(), &f, lo, hi, hz ? "%.0f" : "%.3g",
@@ -132,12 +158,7 @@ void SoundPanel::draw_tuning() {
         cockpit_.set_tuning(tuning_);
     }
     if (ImGui::Button("Save")) {
-        std::error_code ec;
-        std::filesystem::create_directories(file_.parent_path(), ec);
-        status_ = sound::save_tuning(file_, tuning_)
-                      ? std::format("saved {}", file_.string())
-                      : std::format("cannot write {}", file_.string());
-        VIPER_LOG_INFO("sound", "{}", status_);
+        save(tuning_);
     }
     ImGui::SameLine();
     if (ImGui::Button("Reload")) {
@@ -154,6 +175,14 @@ void SoundPanel::draw_tuning() {
     if (!status_.empty()) {
         ImGui::TextUnformatted(status_.c_str());
     }
+}
+
+void SoundPanel::save(const sound::CockpitTuning& tuning) {
+    std::error_code ec;
+    std::filesystem::create_directories(file_.parent_path(), ec);
+    status_ = sound::save_tuning(file_, tuning) ? std::format("saved {}", file_.string())
+                                                : std::format("cannot write {}", file_.string());
+    VIPER_LOG_INFO("sound", "{}", status_);
 }
 
 }  // namespace viper::app

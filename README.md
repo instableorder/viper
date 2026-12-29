@@ -78,13 +78,16 @@ build/linux-clang/tests/viper_weather data/climate/nevada.csv --at 36.24,-115.03
 ```
 
 Sound: the cockpit sound is synthesised from the flight model's state (no
-recordings): engine roar and blade tones, afterburner, airflow over the
-canopy, gear and speed-brake drag, buffet, air conditioning, runway joints and
-the gear, all heard through a helmet. It plays on the system's default output
+recordings are played; the engine's tones and the noise are measured from
+cockpit videos): the fan's whine and the core's hum, engine roar and exhaust,
+airflow over the canopy, gear and speed-brake drag, buffet, air conditioning,
+runway joints and the gear. It plays on the system's default output
 (`--audio-device NAME` picks another, `--volume DB`, `--no-sound`) and fades
-out while paused. <kbd>F4</kbd> opens the sound panel: the device, levels per
-layer, a bench that drives the sound from sliders, and every tuning value;
-*Save* writes `~/.config/viper/sound.txt` (`%APPDATA%\Viper\sound.txt` on
+out while paused. <kbd>F4</kbd> opens the sound panel. Its *helmet* slider goes
+from the open cockpit of the videos (0 %) to the quiet under a flight helmet
+(100 %) and is remembered. Below it are the levels per layer, a bench that
+drives the sound from sliders, and every tuning value; *Save* writes
+`~/.config/viper/cockpit_sound.txt` (`%APPDATA%\Viper\cockpit_sound.txt` on
 Windows). See `game/sound/README.md`.
 
 VR: `viper --vr` draws the cockpit in the headset through OpenXR (SteamVR or

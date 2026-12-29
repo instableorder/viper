@@ -193,7 +193,7 @@
 //     --audio-device NAME  play on the device whose name contains NAME (default:
 //                          the system default; the log lists the devices if none match)
 //     --volume DB          master volume in dB (default 0)
-//     --sound-tuning FILE  cockpit sound tuning (default: <config dir>/sound.txt,
+//     --sound-tuning FILE  cockpit sound tuning (default: <config dir>/cockpit_sound.txt,
 //                          written by the F4 panel's Save)
 //     --sound-bench        open the sound panel with the bench on: sliders drive
 //                          the cockpit sound instead of the jet
@@ -1442,7 +1442,7 @@ int main(int argc, char** argv) {
             *mixer, viper::audio::Device::Options{.name = o.audio_device});
         sound_panel = std::make_unique<viper::app::SoundPanel>(
             *cockpit_sound, *mixer, *audio_device,
-            o.sound_tuning.empty() ? platform::config_dir() / "sound.txt"
+            o.sound_tuning.empty() ? platform::config_dir() / "cockpit_sound.txt"
                                    : std::filesystem::path{o.sound_tuning});
         sound_panel->load();
         if (o.sound_bench) {
