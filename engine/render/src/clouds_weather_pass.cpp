@@ -85,74 +85,20 @@ bool CloudsWeather::stir(CloudsKit& kit, const clouds::Weather& weather) {
     for (std::size_t i = 0; ok && i < sizes.size(); ++i) {
         const clouds::Eddies& e = sizes[i];
         const bool last = i + 1 == sizes.size();
-        push.cells = {VIPER_WEATHER_TILE_M / static_cast<float>(e.along),
-                      VIPER_WEATHER_TILE_M / static_cast<float>(e.across), e.layer_m(), e.low};
-        push.eddy_m = e.wide;
-        push.drawn = e.drawn;
-        push.flat_m = e.flat;
-        push.tall_m = e.tall;
-        push.flat_middle = clouds::eddy_middle(e.layer_m(), e.flat);
-        push.tall_middle = clouds::eddy_middle(e.layer_m(), e.tall);
-        push.axis = static_cast<int>(i);
-        const auto grid = [&](VkFormat format, std::string_view name) {
-            ImageDesc d = volume(format, e.across, e.layers);
-            d.extent.width = static_cast<std::uint32_t>(e.along);
-            return kit.image(d, name);
-        };
-        Image force = grid(VK_FORMAT_R16_SFLOAT, "weather force");
-        Image water = grid(VK_FORMAT_R32_SFLOAT, "weather water");
-        const std::vector<float4> still = clouds::eddy_air(weather, e);
-        Buffer air = g.create_buffer(still.size() * sizeof(float4),
-                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, "weather air");
-        Buffer mean = g.create_buffer(still.size() * sizeof(float),
-                                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false, "weather mean");
-        ok = kit.ok() && air.mapped != nullptr && mean.buffer != VK_NULL_HANDLE;
+        CloudsKit::Stirred now = kit.stir(weather, e, static_cast<int>(i), before, push);
+        ok = kit.ok();
         if (ok) {
-            std::memcpy(air.mapped, still.data(), still.size() * sizeof(float4));
-            const VkDescriptorSet set = kit.set({{0, i == 0 ? water.view : before.view},
-                                                 {1, force.view},
-                                                 {6, water.view},
-                                                 {7, force.view}},
-                                                {{10, &air}, {11, &mean}});
-            const std::array<std::uint32_t, 3> all{groups(static_cast<std::uint32_t>(e.along)),
-                                                   groups(static_cast<std::uint32_t>(e.across)),
-                                                   groups(static_cast<std::uint32_t>(e.layers))};
-            // The finest ones in pieces: one long piece of work would hold up all else that is
-            // drawn.
-            constexpr std::uint32_t kAtOnce = 4;
-            const auto in_pieces = [&](const std::string& shader, VkDescriptorSet with) {
-                for (std::uint32_t from = 0; from < all[2]; from += kAtOnce) {
-                    push.first = static_cast<int>(from * 8);
-                    g.submit_now([&](VkCommandBuffer cmd) {
-                        kit.run(cmd, shader, with, push,
-                                {all[0], all[1], std::min(kAtOnce, all[2] - from)});
-                    });
-                }
-                push.first = 0;
-            };
-            const auto at_each_height = [&] {
+            if (last) {
+                const VkDescriptorSet done =
+                    kit.set({{0, now.water.view}, {1, now.force.view}, {7, now.force.view}},
+                            {{10, &now.air}, {11, &now.mean}});
+                kit.run_in_pieces("clouds_weather_eddies.comp+SLOPE", done, push, now.groups);
                 g.submit_now([&](VkCommandBuffer cmd) {
-                    kit.run(cmd, "clouds_weather_eddies.comp+MEAN", set, push,
+                    kit.run(cmd, "clouds_weather_eddies.comp+MEAN", done, push,
                             {1, 1, static_cast<std::uint32_t>(e.layers)});
                 });
-            };
-            g.submit_now([&](VkCommandBuffer cmd) {
-                for (Image* image : {&force, &water}) {
-                    transition(cmd, *image, kGeneral, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                               VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-                }
-            });
-            in_pieces("clouds_weather_eddies.comp+FORCE", set);
-            at_each_height();
-            in_pieces("clouds_weather_eddies.comp", set);
-            push.before = {e.low, e.high - e.low, box.ends, 0.0F};
-            if (last) {
-                const VkDescriptorSet done = kit.set(
-                    {{0, water.view}, {1, force.view}, {7, force.view}}, {{10, &air}, {11, &mean}});
-                in_pieces("clouds_weather_eddies.comp+SLOPE", done);
-                at_each_height();
                 const VkDescriptorSet looks =
-                    kit.set({{0, water.view}}, {{10, &air}, {11, &columns}});
+                    kit.set({{0, now.water.view}}, {{10, &now.air}, {11, &columns}});
                 g.submit_now([&](VkCommandBuffer cmd) {
                     kit.run(cmd, "clouds_weather_columns.comp", looks, push,
                             {VIPER_WEATHER_COLUMNS / 8, VIPER_WEATHER_COLUMNS / 8, 1});
@@ -215,16 +161,17 @@ bool CloudsWeather::stir(CloudsKit& kit, const clouds::Weather& weather) {
                 // The eddies of a deep field are not as narrow as that: then it holds all there
                 // are.
                 const VkImageView from_130m =
-                    without[2].view != VK_NULL_HANDLE ? without[2].view : water.view;
+                    without[2].view != VK_NULL_HANDLE ? without[2].view : now.water.view;
                 const bool by_place = weather.closing >= 0.0F;
-                const VkDescriptorSet store = kit.set({{0, water.view},
-                                                       {1, force.view},
-                                                       {2, without[0].view},
-                                                       {3, without[1].view},
-                                                       {4, from_130m},
-                                                       {6, field_top},
-                                                       {8, occupied.view}},
-                                                      {{10, &air}, {11, &mean}, {12, &highest}});
+                const VkDescriptorSet store =
+                    kit.set({{0, now.water.view},
+                             {1, now.force.view},
+                             {2, without[0].view},
+                             {3, without[1].view},
+                             {4, from_130m},
+                             {6, field_top},
+                             {8, occupied.view}},
+                            {{10, &now.air}, {11, &now.mean}, {12, &highest}});
                 if (by_place) {
                     places = kit.map(clouds::places(weather));
                     kit.write(store, {{5, places.view, kRead}});
@@ -261,10 +208,8 @@ bool CloudsWeather::stir(CloudsKit& kit, const clouds::Weather& weather) {
         } else {
             g.destroy(before);
         }
-        g.destroy(force);
-        g.destroy(air);
-        g.destroy(mean);
-        before = std::move(water);
+        before = std::exchange(now.water, {});
+        kit.destroy(now);
         ok = ok && kit.ok();
     }
     g.destroy(before);

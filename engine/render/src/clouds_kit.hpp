@@ -62,6 +62,23 @@ public:
     static void copy_map(VkCommandBuffer cmd, const Buffer& from, const Image& to);
     // The tile of eddies that are too small for the field (clouds_weather_noise.comp).
     [[nodiscard]] Image small_eddies(bool shapes);
+    // Air with eddies of one size laid over what all larger ones have made of it
+    // (clouds_weather_eddies.comp).
+    struct Stirred {
+        Image water;
+        Image force;  // how strong each of them is
+        Buffer air;   // clouds::eddy_air
+        Buffer mean;  // of the force, at each height
+        std::array<std::uint32_t, 3> groups{};
+    };
+    // `size`: the how manieth of clouds::eddy_sizes, `before` the water of the one before. `push`
+    // says what the weather is like, and in the end what the next size has to know of this one.
+    [[nodiscard]] Stirred stir(const clouds::Weather& weather, const clouds::Eddies& eddies,
+                               int size, const Image& before, gpu::WeatherPush& push);
+    // In pieces: one long piece of work would hold up all else that is drawn.
+    void run_in_pieces(const std::string& shader, VkDescriptorSet set, gpu::WeatherPush& push,
+                       const std::array<std::uint32_t, 3>& groups);
+    void destroy(Stirred& stirred);
     // The maps of the veils of ice, and `numbers`: CloudsField::veil_numbers.
     [[nodiscard]] Image veils(const clouds::Weather& weather,
                               std::array<std::array<float, 4>, VIPER_VEILS>& numbers);
