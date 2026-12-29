@@ -3,6 +3,7 @@
 // (clouds::places).
 #ifndef VIPER_CLOUDS_LOW_SHAPES_GLSL
 #define VIPER_CLOUDS_LOW_SHAPES_GLSL
+#include "clouds_boxes.h"
 #include "clouds_weather.glsl"
 #include "clouds_weather_noise.glsl"
 
@@ -82,6 +83,11 @@ struct Low {
 float edge_of(float share) {
     float s = clamp(share, 0.004, 0.95);
     return 4.91 * (pow(1.0 - s, 0.14) - pow(s, 0.14));
+}
+// Air is not equally moist everywhere: no two groups of clouds begin at quite the same height. By how much (m), up or down: some
+// 100 ft from one to the next, at times 300.
+float uneven_base(vec2 place) {
+    return 130.0 * smooth_noise(vec3(place * 9.0, 0.4), ivec3(9, 9, 64), pc.seed + 745) + 70.0 * smooth_noise(vec3(place * 23.0, 0.4), ivec3(23, 23, 64), pc.seed + 746);
 }
 Low low_at(vec2 place) {
     vec2 there = place / float(SQUARES);
@@ -240,10 +246,10 @@ Shape on_level(Shape cloud, float below, float up) {
 }
 
 #ifdef PLACES
-// Their bases lie at many heights: each has a level of its own.
-Shape on_own(Shape cloud, float over) { return on_level(cloud, over + 15.0, over); }
+// Their bases lie at many heights: each has a level of its own. That of one that dissolves is frayed.
+Shape on_own(Shape cloud, float over, float fresh, vec2 rags) { return on_level(cloud, over + 15.0 + 45.0 * (1.0 - fresh) * rags.y, over); }
 #else
-Shape on_own(Shape cloud, float over) { return cloud; }
+Shape on_own(Shape cloud, float over, float fresh, vec2 rags) { return cloud; }
 #endif
 
 // Cumulus: a tower with shoulders and a wide foot. The wetter the place the more of them there are, and the higher they
@@ -292,11 +298,15 @@ Shape cumulus(vec3 at, float up, vec2 rags) {
             radius = max(radius, min(tall / 2.3, 0.50 * apart));
             tall = min(tall, 2.6 * radius);
             float fresh = smoothstep(0.30, 0.55, fract(5.0 * r.z + 3.0 * r.w) + 0.7 * grown + (size == 0 ? 0.45 : size == 1 ? 0.15 : -0.15));
+#ifdef PLACES
+            // The base of an old one has dried out: it lies higher.
+            over -= box_uneven(here.base) * (uneven_base(middle) + 30.0 * (r5 - 0.5) + 45.0 * (1.0 - fresh));
+#endif
             vec2 off = way_from(foot, middle);
             if (size < 2) {
                 // The foot of all of it.
                 Shape one = turret(off, over, radius, min(0.24 * radius, 0.5 * tall), 0.8 * fresh, mix_bits(h ^ 0x5bd1e995u), rags, all.inside);
-                all = one.inside > all.inside ? on_own(one, over) : all;
+                all = one.inside > all.inside ? on_own(one, over, fresh, rags) : all;
             }
             // Heads some hundred metres wide, no two at the same height: the highest in the middle, side by side, lower ones
             // farther out all around them. Of a flat cloud they are more alike.
@@ -311,7 +321,7 @@ Shape cumulus(vec3 at, float up, vec2 rags) {
                 vec2 beside = mix(n == 0 ? 0.0 : TURRET_AWAY[n], TURRET_AWAY[n], steep) * mix(0.88, 1.12, o.z) * radius * vec2(cos(turn), sin(turn));
                 float lower = mix(1.0 - 0.62 * low, TURRET_HIGH[n], steep) * mix(0.88, 1.0, o.x);
                 Shape one = turret(off - beside, over, share * radius, lower * tall, fresh * (low < 0.6 ? 1.0 : 0.8), own, rags, all.inside);
-                all = one.inside > all.inside ? on_own(one, over) : all;
+                all = one.inside > all.inside ? on_own(one, over, fresh, rags) : all;
             }
         }
     }
@@ -353,7 +363,8 @@ Shape opened(vec3 at, float up_field) {
     if (gap > 1.5) {
         return Shape(-1.0e4, 0.2);
     }
-    float up = up_field - here.base;
+    // Air that lies still under a lid is alike far and wide: one that is closed is nearly level.
+    float up = up_field - here.base - mix(1.0, 0.3, smoothstep(0.50, 0.80, here.closed)) * box_uneven(here.base) * uneven_base(place);
 #ifdef FAR_OFF_M
     // What it reaches at most: its swells, rolls and heads all at their highest.
     float above = up - here.deep - 1.5 * pc.swell_m - 0.7 * pc.deck.z - 105.0;

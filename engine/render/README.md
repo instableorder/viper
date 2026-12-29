@@ -225,6 +225,9 @@ voxels are, too, from 20 m within 8 km to 640 m at 260 km: what is farther away 
 - *What stands where* comes from a map of 64 x 64 places over 655 km (`clouds::Place`: how many cumulus, how closed a sheet, how high and deep, how far one
   sees, the same for middle cloud, how much veil above). It is the app that fills it from the weather model (`apps/viper/weather_sky.*`). All clouds are shapes that need no more
   than the numbers of their place (`clouds_low_shapes.glsl`), so any part of any box can be made at any time, and always comes out the same.
+  No two groups of them begin at quite the same height (`uneven_base`): some 100 ft from one to the next, at times 300, less where clouds are low, and the
+  bases of old ones lie higher and are frayed. A closed sheet is nearly level. In the map a place without clouds has the height of those next to it
+  (`app::with_heights`), or they would sink to the ground at the edge of every field.
 - *They move with the aircraft* a tile at a time. Along the ground each box repeats after its own width, so what comes in on one side overwrites what is left
   behind on the other. A strip is made in small pieces over some seconds, clouds first, then their light, before it is used (`VIPER_BOX_USED`). That takes
   0.16 ms a frame on average at 500 kt. After a jump all of it is made at once, about a second.

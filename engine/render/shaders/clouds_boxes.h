@@ -65,6 +65,15 @@ VIPER_BOX_INLINE float box_next(int box, float far) {
     return box < VIPER_BOXES - 1 ? t * t * (3.0f - 2.0f * t) : 0.0f;
 }
 
+// No two groups of clouds begin at quite the same height (uneven_base in clouds_low_shapes.glsl).
+// The share of that where they begin `base` metres over the ground: low air is alike far and wide.
+VIPER_BOX_INLINE float box_uneven(float base) {
+    return clamp(base / 1500.0f, 0.15f, 1.0f);
+}
+// By how much (m) that brings them down or up at most.
+#define VIPER_BOX_UNEVEN_DOWN 180.0f
+#define VIPER_BOX_UNEVEN_UP 225.0f
+
 #ifdef __cplusplus
 }  // namespace viper::render::gpu
 #endif

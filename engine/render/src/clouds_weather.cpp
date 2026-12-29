@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <clouds_boxes.h>
 #include <cmath>
 #include <format>
 #include <numbers>
@@ -573,7 +574,10 @@ std::array<float, 2> cloudy(const Weather& weather, const Place& place) noexcept
     const float cumulus =
         std::min(0.2208F * weather.heap * (0.8F + 1.9F * place.tall), 1.5F * weather.depth);
     const float sheet = place.closed > 0.2F ? place.deep + 200.0F : 0.0F;
-    std::array<float, 2> range{place.base - 250.0F, place.base + std::max(cumulus, sheet) + 300.0F};
+    const float uneven = gpu::box_uneven(place.base);
+    std::array<float, 2> range{
+        place.base - 250.0F - VIPER_BOX_UNEVEN_DOWN * uneven,
+        place.base + std::max(cumulus, sheet) + 300.0F + VIPER_BOX_UNEVEN_UP * uneven};
     if (place.mid_closed > 0.2F) {
         const bool low = place.heaps > 0.0F || place.closed > 0.2F;
         range[0] = low ? std::min(range[0], place.mid_base - 250.0F) : place.mid_base - 250.0F;
