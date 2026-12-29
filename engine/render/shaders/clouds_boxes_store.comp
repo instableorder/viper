@@ -12,6 +12,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 layout(push_constant) uniform PushBlock {
     WeatherPush pc;
 };
+layout(set = 0, binding = 0) uniform sampler3D stirred;      // clouds_boxes_stirred.comp
 layout(set = 0, binding = 4) uniform sampler2D wet;           // clouds_boxes_wet.comp
 layout(set = 0, binding = 5) uniform sampler2DArray places;  // clouds::Place
 layout(set = 0, binding = 6, rg8) uniform writeonly image3D field;
@@ -21,6 +22,7 @@ layout(set = 0, binding = 8, r8) uniform writeonly image3D occupied;
 #define FAR_OFF_M (90.0 + 2.2 * 1.25 * min(pc.air.y, 80.0))
 // Narrower than that they are lost between the voxels.
 #define KNOB_LEAST_M max(34.0, 1.6 * pc.air.y)
+#include "clouds_banks.glsl"
 #include "clouds_low_shapes.glsl"
 
 float wetter(vec2 place) { return textureLod(wet, place / float(SQUARES), 0.0).x; }
@@ -31,7 +33,8 @@ float off_cloudy(vec3 at) {
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
     Low here = low_at(place);
     float highest = min(0.2208 * pc.heaps.x * (0.8 + 1.9 * here.tall), 1.5 * here.depth);
-    vec2 low = here.base + vec2(-250.0, max(highest, here.closed > 0.2 ? here.deep + 200.0 : 0.0) + 300.0) +
+    bool sheet = here.closed > 0.2 || textureLod(places, vec3(place / float(SQUARES), 2.0), 0.0).w < pc.dry;
+    vec2 low = here.base + vec2(-250.0, max(highest, sheet ? here.deep + 200.0 : 0.0) + 300.0) +
                box_uneven(here.base) * vec2(-VIPER_BOX_UNEVEN_DOWN, VIPER_BOX_UNEVEN_UP);
     float off = max(low.x - at.z, at.z - low.y);
     vec4 middle = textureLod(places, vec3(place / float(SQUARES), 2.0), 0.0);
@@ -65,6 +68,54 @@ Shape middle_sheet(vec3 at) {
     return Shape(gap > -0.2 ? min(inside, body * 0.21 * pc.deck.x) : inside, mix(0.02, 0.52, open * min(1.0, 0.45 + left)));
 }
 
+float stirred_at(vec2 at, float up) {
+    float lod = clamp(log2(pc.air.y / (VIPER_WEATHER_TILE_M / float(VIPER_STIRRED_SIZE))), 0.0, 4.0);
+    return textureLod(stirred, vec3(at / VIPER_WEATHER_TILE_M, (up - VIPER_STIRRED_LOW_M) / VIPER_STIRRED_HIGH_M), lod).r;
+}
+
+Shape flat_banks(vec3 at) {
+    vec2 place = at.xy / VIPER_WEATHER_TILE_M;
+    float dry = textureLod(places, vec3(place / float(SQUARES), 2.0), 0.0).w;  // CloudsAround::as_stored()
+    if (dry >= pc.dry) {
+        return Shape(-1.0e4, 0.2);
+    }
+    Low here = low_at(place);
+    float up = at.z - here.base;
+    float deep = clamp(here.deep, 250.0, 1000.0);
+    float off = max(up - deep - BANKS_OVER_M, -200.0 - up);
+    if (off > 0.0) {
+        return Shape(-off - 40.0, 0.2);
+    }
+    float scale = VIPER_STIRRED_DEEP_M / deep;
+    // The square repeats. Bent another way at every place, no two of them look alike.
+    at.xy += 4600.0 * vec2(smooth_noise(vec3(place * 0.625, 0.3), ivec3(10, 10, 64), pc.seed + 761), smooth_noise(vec3(place * 0.625, 0.3), ivec3(10, 10, 64), pc.seed + 762));
+    const float beside = max(60.0, pc.air.y);
+    const float over = 20.0;
+    float wetness = stirred_at(at.xy, up * scale);
+    float excess = wetness + banks_at_rest(up, deep) - dry;
+    vec3 slope = vec3(stirred_at(at.xy + vec2(beside, 0.0), up * scale) - wetness, stirred_at(at.xy + vec2(0.0, beside), up * scale) - wetness, 0.0) / beside;
+    slope.z = (stirred_at(at.xy, (up + over) * scale) + banks_at_rest(up + over, deep) - stirred_at(at.xy, (up - over) * scale) - banks_at_rest(up - over, deep)) / (2.0 * over);
+    float inside = excess / clamp(length(slope), 0.003, 0.03);
+    // Where there is little to spare in the middle of the layer is its rim, torn to tufts. Farther in the top turns over in shallow cells with
+    // seams between them, and shows a little of that from below.
+    float middle = stirred_at(at.xy, 0.45 * VIPER_STIRRED_DEEP_M) + banks_at_rest(0.45 * deep, deep) - dry;
+    float torn = 1.0 - smoothstep(0.02, 0.25, middle);
+    bool at_rim = abs(inside) < 110.0;
+    if (at_rim && torn < 1.0 && held(pc.deck.x) > 0.0) {
+        inside += (1.0 - torn) * (rolls(place).x - 0.62) * mix(-16.0, 50.0, smoothstep(0.3, 0.8, up / deep));
+    }
+    if (at_rim && torn > 0.0 && held(230.0) > 0.0) {
+        inside += torn * held(230.0) * 44.0 * (domes_m(at, 230.0, 763) - 0.3);
+    }
+    if (at_rim && torn > 0.0 && held(110.0) > 0.0) {
+        inside += torn * held(110.0) * 26.0 * (domes_m(at, 110.0, 764) - 0.3);
+    }
+    torn *= smoothstep(-120.0, -80.0, inside);
+    // Farther off it is only a guess how far it is, and a ray must not step over a bank.
+    inside = inside < 0.0 ? -230.0 * (1.0 - exp(inside / 230.0)) : inside;
+    return Shape(min(inside, 400.0), mix(WEATHER_CALM_SHEET, 0.24, torn));
+}
+
 Shape cloud_at(vec3 at) {
     float off = off_cloudy(at);
     if (off > 0.0) {
@@ -88,7 +139,9 @@ Shape cloud_at(vec3 at) {
     Shape sheet = opened(bent, bent.z);
     Shape both = sheet.inside > heaps.inside ? sheet : heaps;
     Shape middle = middle_sheet(bent);
-    return middle.inside > both.inside ? middle : both;
+    Shape low = middle.inside > both.inside ? middle : both;
+    Shape banks = flat_banks(at);
+    return banks.inside > low.inside ? banks : low;
 }
 
 // The cells of the map of clear air that these voxels lie in, 2 x 2 x 8 at most: whether there is any cloud in them.

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <clouds_boxes.h>
 #include <cmath>
+#include <cstring>
 #include <span>
 #include <utility>
 
@@ -21,6 +22,9 @@ constexpr VkImageLayout kRead = CloudsKit::kRead;
 // is made again, after three at once.
 constexpr double kSunJump = 1.5e-6;
 constexpr double kSunFar = 1.4e-3;
+
+// So much drier than for the last of them it is where there are no flat banks (g/kg).
+constexpr float kNoBanks = 0.4F;
 
 constexpr int kWetSize = 2048;  // two texels to the narrowest of its noise
 
@@ -100,15 +104,19 @@ CloudsAround::CloudsAround(RenderContext& ctx, const clouds::Weather& weather,
     wet.extent = {kWetSize, kWetSize, 1};
     wet.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
     wet_ = kit.image(wet, "clouds wet places");
-    places_ = kit.map(places);
+    stirred_ = stirred_air(across);
+    places_ = kit.map(as_stored(places));
     noise = kit.small_eddies(true);
     veils = kit.veils(weather, veil_numbers);
-    if (!kit.ok()) {
+    if (!kit.ok() || !stirred_ok_) {
         VIPER_LOG_ERROR("render", "clouds: the weather around the aircraft could not be made");
         return;
     }
-    store_set_ = kit.set(
-        {{4, wet_.view, kRead}, {5, places_.view, kRead}, {6, field.view}, {8, occupied_.view}});
+    store_set_ = kit.set({{0, stirred_.view, kRead},
+                          {4, wet_.view, kRead},
+                          {5, places_.view, kRead},
+                          {6, field.view},
+                          {8, occupied_.view}});
     clear_sets_ = {kit.set({{0, occupied_.view}, {8, ways_[0].view}, {9, clear.view}}),
                    kit.set({{0, ways_[0].view}, {8, ways_[1].view}, {9, clear.view}}),
                    kit.set({{0, ways_[1].view}, {8, ways_[0].view}, {9, clear.view}})};
@@ -142,16 +150,90 @@ CloudsAround::~CloudsAround() {
         ctx_.gpu().destroy_later(b);
     }
     for (Image* i : {&field, &noise, &clear, &open, &sun, &veils, &places_, &wet_, &occupied_,
-                     &ways_[0], &ways_[1]}) {
+                     &ways_[0], &ways_[1], &stirred_}) {
         ctx_.gpu().destroy_later(*i);
     }
+}
+
+Image CloudsAround::stirred_air(VkSampler across) {
+    // Winter air under a lid: the lower storey of kBanks.
+    clouds::Weather like = clouds::kBanks;
+    like.banks = 0.0F;
+    like.depth = VIPER_STIRRED_DEEP_M;
+    // What makes it is needed only once.
+    CloudsKit kit(ctx_.gpu(), across, 16);
+    Gpu& g = ctx_.gpu();
+    std::vector<clouds::Eddies> sizes = clouds::eddy_sizes(like);
+    std::erase_if(sizes, [](const clouds::Eddies& e) { return e.across > VIPER_STIRRED_SIZE; });
+    constexpr std::size_t kColumns = std::size_t{VIPER_WEATHER_COLUMNS} * VIPER_WEATHER_COLUMNS;
+    Buffer columns = g.create_buffer(kColumns * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                     true, "clouds columns");
+    ImageDesc desc =
+        CloudsKit::volume(VK_FORMAT_R16_SFLOAT, VIPER_STIRRED_SIZE, VIPER_STIRRED_LAYERS, 5);
+    Image made = kit.image(desc, "clouds stirred air");
+    gpu::WeatherPush push{};
+    push.growth = like.growth;
+    push.seed = static_cast<int>(weather_.seed) * 1000 + 57;
+    push.lid_m = like.depth + 200.0F;
+    Image before;
+    for (std::size_t i = 0; kit.ok() && columns.mapped != nullptr && i < sizes.size(); ++i) {
+        CloudsKit::Stirred now = kit.stir(like, sizes[i], static_cast<int>(i), before, push);
+        g.destroy(before);
+        if (kit.ok() && i + 1 == sizes.size()) {
+            VkImageView top = g.create_view(made, VK_IMAGE_VIEW_TYPE_3D, 0, 1);
+            const VkDescriptorSet looks =
+                kit.set({{0, now.water.view}, {7, top}}, {{10, &now.air}, {11, &columns}});
+            g.submit_now([&](VkCommandBuffer cmd) {
+                transition(cmd, made, kGeneral, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+                kit.run(cmd, "clouds_boxes_stirred.comp", looks, push,
+                        {VIPER_STIRRED_SIZE / 8, VIPER_STIRRED_SIZE / 8, VIPER_STIRRED_LAYERS / 8});
+                CloudsKit::fill_mips(cmd, made);
+                transition(cmd, made, kRead, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            });
+            g.destroy_later(top);
+            std::vector<float> wettest(kColumns);
+            std::memcpy(wettest.data(), columns.mapped, kColumns * sizeof(float));
+            for (std::size_t s = 0; s < dry_.size(); ++s) {
+                // With less to spare than that there is only a film of cloud, which nobody counts.
+                constexpr float kFilm = 0.1F;
+                dry_[s] = clouds::dryness(wettest, static_cast<float>(s) /
+                                                       static_cast<float>(dry_.size() - 1)) -
+                          kFilm;
+            }
+            VIPER_LOG_INFO(
+                "render",
+                "clouds: stirred air, dryness for 0.1 {:.2f}, 0.5 {:.2f}, 0.9 {:.2f} g/kg",
+                dry_[dry_.size() / 10], dry_[dry_.size() / 2], dry_[dry_.size() * 9 / 10]);
+        }
+        before = std::exchange(now.water, {});
+        kit.destroy(now);
+    }
+    g.destroy(before);
+    g.destroy(columns);
+    stirred_ok_ = kit.ok();
+    return made;
+}
+
+std::vector<clouds::Place> CloudsAround::as_stored(std::vector<clouds::Place> places) const {
+    for (clouds::Place& p : places) {
+        // How dry the air has to be for so much of the sky to be cloud. Far above that there is
+        // none.
+        const float at = std::clamp(p.banks, 0.0F, 1.0F) * static_cast<float>(dry_.size() - 1);
+        const auto i = std::min(static_cast<std::size_t>(at), dry_.size() - 2);
+        const float dry = std::lerp(dry_[i], dry_[i + 1], at - static_cast<float>(i));
+        p.banks = p.banks > 0.0F ? dry : dry_[0] + kNoBanks;
+    }
+    return places;
 }
 
 std::array<float, 2> CloudsAround::all_cloudy() const {
     float low = VIPER_BOX_HIGH_M;
     float high = 0.0F;
     for (const clouds::Place& p : map_) {
-        if (p.heaps > 0.0F || p.closed > 0.2F || p.mid_closed > 0.2F) {
+        if (p.heaps > 0.0F || p.closed > 0.2F || p.mid_closed > 0.2F || p.banks > 0.0F) {
             const auto [from, to] = clouds::cloudy(weather_, p);
             low = std::min(low, from);
             high = std::max(high, to);
@@ -166,6 +248,7 @@ void CloudsAround::set_places(const std::vector<clouds::Place>& places) {
     const auto change = [](const clouds::Place& a, const clouds::Place& b) {
         return std::abs(a.heaps - b.heaps) / 0.02F + std::abs(a.tall - b.tall) / 0.1F +
                (std::abs(a.closed - b.closed) + std::abs(a.mid_closed - b.mid_closed)) / 0.01F +
+               std::abs(a.banks - b.banks) / 0.02F +
                (std::abs(a.base - b.base) + std::abs(a.deep - b.deep) +
                 std::abs(a.mid_base - b.mid_base) + std::abs(a.mid_deep - b.mid_deep)) /
                    25.0F;
@@ -353,6 +436,7 @@ gpu::WeatherPush CloudsAround::push_for(const Part& part) const {
     push.swell_m = 0.45F * weather_.cells * std::min(weather_.depth, 700.0F);
     push.seed = static_cast<int>(weather_.seed) * 1000;
     push.crowded = 1.0F;  // these are shapes
+    push.dry = dry_[0] + 0.99F * kNoBanks;
     push.before.x = VIPER_WEATHER_SHAPE_WATER;
     push.most_high = VIPER_WEATHER_SHAPE_WATER;
     push.box = part.box;
@@ -519,7 +603,7 @@ bool CloudsAround::follow(float2 eye) {
 
 bool CloudsAround::work(PrepareContext& ctx, Image& ground) {
     if (new_map_) {
-        CloudsKit::map_texels(map_, staging_[ctx.slot].mapped);
+        CloudsKit::map_texels(as_stored(map_), staging_[ctx.slot].mapped);
         ctx.graph.add_pass("clouds made", {{&places_, Use::TransferDst}},
                            [this, slot = ctx.slot](PassContext& c) {
                                CloudsKit::copy_map(c.cmd, staging_[slot], places_);

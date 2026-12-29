@@ -269,16 +269,33 @@ float weather_behind_rim(float inside, float sun_height) {
     float h = max(sun_height, 0.1);
     return inside > 0.0 ? 3.0 * h + 2.0 - 3.0 * h * exp(-WEATHER_THROWN_EXTINCTION * inside / h) : 1.0 + exp(inside / 60.0);
 }
+// Light in a calm sheet some 400 m deep, `inside` metres under its upper rim (in_layers in clouds_weather_thrown.comp): x from the sky,
+// y from the sun.
+vec2 weather_under_top(float inside, float sun_height) {
+    float left = max(1.0 - 0.0024 * max(inside, 0.0), 0.2);
+    float h = max(sun_height, 0.1);
+    return vec2(left, (3.0 * h + 2.0) * left - 3.0 * h * exp(-WEATHER_THROWN_EXTINCTION * max(inside, 0.0) / h));
+}
 // The same in a coarse box, where the cells of light are wider than the rolls and heads of a cloud: they hold what is right for a rim
 // at a mean height, and crests would be dark and valleys bright. How far the place is behind the true rim is known, and also how far it
 // is behind the mean one, from a box as coarse as the cells.
 vec3 weather_glow_thrown(vec3 at, WeatherPoint p, vec3 sunlight, CloudLight light) {
-    vec3 from = weather_glow_from(at);
+    float inside = WEATHER_SHAPE_M * p.whole;
     float coarse = smoothstep(1.0, 3.0, p.voxel * (1.0 + p.next) / box_voxel(0));
+    // Right under the rim of a calm sheet it changes a lot within a cell, and what the cells make of that depends on where the rim lies
+    // between them: on a smooth surface that climbs slowly there would be ripples. A cell lower all of them are in the cloud.
+    float high = VIPER_BOX_HIGH_M / float(box_light_layers(weather_box));
+    float lower = high * weather_calm(p.fray) * (1.0 - smoothstep(0.5 * high, 1.2 * high, inside));
+    float sunny = coarse + lower > 0.0 ? exp(-0.3 * weather_light(sun_depth, veiled.air, at).r) : 0.0;
+    lower *= sunny;
+    vec3 from = weather_glow_from(vec3(at.xy, at.z - lower));
+    if (lower > 0.0) {
+        from.xz *= weather_under_top(inside, light.to_sun.z) / weather_under_top(inside + lower, light.to_sun.z);
+        coarse *= 1.0 - lower / high;
+    }
     if (coarse > 0.0) {
         float mean = WEATHER_SHAPE_M * weather_excess(weather_field(shape_volume, veiled.air, at, 4.0 * p.voxel).x);
-        float sunny = exp(-0.3 * weather_light(sun_depth, veiled.air, at).r);
-        float rim = weather_behind_rim(WEATHER_SHAPE_M * p.whole, light.to_sun.z);
+        float rim = weather_behind_rim(inside, light.to_sun.z);
         from.z *= mix(1.0, rim / weather_behind_rim(mean, light.to_sun.z), coarse * sunny);
         // Clouds that are smaller than a cell are not known in there at all, only the air around them: they would be black dots. Their light
         // is that of a small cloud that stands alone, which lets much of it out at its sides.

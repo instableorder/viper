@@ -33,16 +33,35 @@ VIPER_TEST("weather sky: more cloud in the weather is more cloud in the sky") {
         for (int i = 0; i <= 20; ++i) {
             const double cover = 0.05 * i;
             const Place p = app::place_of(low_cloud(cover, heaped, 2000.0, 900.0), 570.0);
-            const float much = p.heaps + 2.0F * p.closed;
+            const float much = p.heaps + 2.0F * std::max(p.closed, p.banks);
             CHECK(much >= last - 1e-4F);
             last = much;
         }
     }
     const Place none = app::place_of(low_cloud(0.0, 0.0, 2000.0, 900.0), 570.0);
     CHECK(none.heaps == 0.0F && none.closed == 0.0F && none.lid == 0.0F && none.veil == 0.0F);
-    const Place closed = app::place_of(low_cloud(1.0, 0.0, 2000.0, 900.0), 570.0);
-    CHECK(closed.closed == 1.0F && closed.heaps == 0.0F);
-    CHECK(std::abs(closed.base - 1430.0F) < 1.0F && std::abs(closed.deep - 900.0F) < 1.0F);
+    const Place closed = app::place_of(low_cloud(1.0, 0.0, 2000.0, 1300.0), 570.0);
+    CHECK(closed.closed == 1.0F && closed.heaps == 0.0F && closed.banks == 0.0F);
+    CHECK(std::abs(closed.base - 1430.0F) < 1.0F && std::abs(closed.deep - 1300.0F) < 1.0F);
+}
+
+VIPER_TEST("weather sky: flat cloud that is not deep and brings no rain lies in calm banks") {
+    world::Weather w = low_cloud(0.6, 0.0, 2000.0, 400.0);
+    const Place calm = app::place_of(w, 570.0);
+    CHECK(std::abs(calm.banks - 0.6F) < 1e-4F && calm.closed == 0.0F && calm.heaps == 0.0F);
+    CHECK(std::abs(calm.deep - 400.0F) < 1.0F);
+    // They are all where the boxes look for cloud.
+    const auto [low, high] = render::clouds::cloudy(render::clouds::kAround, calm);
+    CHECK(low < calm.base - 200.0F && high > calm.base + calm.deep + 450.0F);
+    // A few cumulus among them would be spots on them.
+    w.low.heaped = 0.1;
+    CHECK(app::place_of(w, 570.0).heaps == 0.0F);
+    // The deeper it is, or the harder it rains, the less.
+    w = low_cloud(0.6, 0.0, 2000.0, 950.0);
+    CHECK(app::place_of(w, 570.0).banks < 0.4F && app::place_of(w, 570.0).closed > 0.0F);
+    w = low_cloud(0.6, 0.0, 2000.0, 400.0);
+    w.rain = 1.0;
+    CHECK(app::place_of(w, 570.0).banks == 0.0F && app::place_of(w, 570.0).closed > 0.5F);
 }
 
 VIPER_TEST("weather sky: a shower is a dark mass, and middle cloud a sheet of its own") {

@@ -415,7 +415,9 @@ struct Place {
     float mid_closed = 0.0F;
     float mid_base = 3500.0F;
     float mid_deep = 300.0F;
-    float spare = 0.0F;
+    // Share of the sky with flat low banks, calm in the middle and torn at their rims, `deep`
+    // metres deep. Only around the aircraft.
+    float banks = 0.0F;
 };
 // How much of the sky such clouds cover, seen from straight above, and the number for a share of
 // it.

@@ -544,10 +544,10 @@ float dryness(std::vector<float> wettest, float share) {
 Place between(const Place& a, const Place& b, float part) noexcept {
     const auto mix = [part](float u, float v) { return u + (v - u) * part; };
     return {
-        mix(a.heaps, b.heaps),       mix(a.tall, b.tall),        mix(a.closed, b.closed),
-        mix(a.base, b.base),         mix(a.deep, b.deep),        mix(a.sight, b.sight),
-        mix(a.veil, b.veil),         mix(a.lid, b.lid),          mix(a.mid_closed, b.mid_closed),
-        mix(a.mid_base, b.mid_base), mix(a.mid_deep, b.mid_deep)};
+        mix(a.heaps, b.heaps),       mix(a.tall, b.tall),         mix(a.closed, b.closed),
+        mix(a.base, b.base),         mix(a.deep, b.deep),         mix(a.sight, b.sight),
+        mix(a.veil, b.veil),         mix(a.lid, b.lid),           mix(a.mid_closed, b.mid_closed),
+        mix(a.mid_base, b.mid_base), mix(a.mid_deep, b.mid_deep), mix(a.banks, b.banks)};
 }
 
 Place place_at(std::span<const Place> places, float wide, float x, float y) noexcept {
@@ -573,13 +573,13 @@ std::array<float, 2> cloudy(const Weather& weather, const Place& place) noexcept
     // wide at most.
     const float cumulus =
         std::min(0.2208F * weather.heap * (0.8F + 1.9F * place.tall), 1.5F * weather.depth);
-    const float sheet = place.closed > 0.2F ? place.deep + 200.0F : 0.0F;
+    const float sheet = place.closed > 0.2F || place.banks > 0.0F ? place.deep + 200.0F : 0.0F;
     const float uneven = gpu::box_uneven(place.base);
     std::array<float, 2> range{
         place.base - 250.0F - VIPER_BOX_UNEVEN_DOWN * uneven,
         place.base + std::max(cumulus, sheet) + 300.0F + VIPER_BOX_UNEVEN_UP * uneven};
     if (place.mid_closed > 0.2F) {
-        const bool low = place.heaps > 0.0F || place.closed > 0.2F;
+        const bool low = place.heaps > 0.0F || place.closed > 0.2F || place.banks > 0.0F;
         range[0] = low ? std::min(range[0], place.mid_base - 250.0F) : place.mid_base - 250.0F;
         range[1] = std::max(low ? range[1] : 0.0F, place.mid_base + place.mid_deep + 350.0F);
     }
@@ -654,7 +654,8 @@ AirOver air_over(const Weather& weather, const Place& place, float sun_height, f
         closed.sight = place.sight;
     }
     // With a tenth of the sky left open all under it is in the shade.
-    const float share = std::min(covered_by_sheet(place.closed) / 0.9F, 1.0F);
+    const float share =
+        std::min(std::max(covered_by_sheet(place.closed), place.banks) / 0.9F, 1.0F);
     const LightLeft a = light_left(open, sun_height);
     // One that rains is full of water all through.
     const float rains = smoothstep(700.0F, 1600.0F, place.deep);

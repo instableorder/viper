@@ -229,6 +229,10 @@ voxels are, too, from 20 m within 8 km to 640 m at 260 km: what is farther away 
   No two groups of them begin at quite the same height (`uneven_base`): some 100 ft from one to the next, at times 300, less where clouds are low, and the
   bases of old ones lie higher and are frayed. A closed sheet is nearly level. In the map a place without clouds has the height of those next to it
   (`app::with_heights`), or they would sink to the ground at the edge of every field.
+- *Flat banks* (`Place::banks`, `clouds_banks.glsl`) are cut out of air that eddies have stirred, as in the skies `banks` and `broken`: the eddies fray the rims
+  and leave the middle calm. One square of it is made at the start (`clouds_boxes_stirred.comp`) and looked up like noise, bent another way at every place so
+  that nothing repeats. How dry it has to be for a share of the sky to be cloud is known from many columns of it (`CloudsAround::as_stored`). Their tops are
+  so smooth that the cells of light would show as ripples: right under the rim it is taken from a cell lower (`weather_calm`).
 - *They move with the aircraft* a tile at a time. Along the ground each box repeats after its own width, so what comes in on one side overwrites what is left
   behind on the other. A strip is made in small pieces over some seconds, clouds first, then their light, before it is used (`VIPER_BOX_USED`). That takes
   0.16 ms a frame on average at 500 kt. After a jump all of it is made at once, about a second.
