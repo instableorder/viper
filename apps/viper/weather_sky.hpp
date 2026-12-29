@@ -44,7 +44,7 @@ public:
     // `away`: how far north and east (degrees) of the places flown over the weather is taken from,
     // for a climate that belongs elsewhere, and `lower`: by how much its airfield lies lower than
     // the one there (m).
-    explicit WeatherSky(world::WeatherModel model, std::array<double, 2> away = {},
+    explicit WeatherSky(const world::WeatherModel& model, std::array<double, 2> away = {},
                         double lower = 0.0);
 
     // Between two frames. `eye`: ECEF, `days`: UTC days since J2000.0. After a jump in time or

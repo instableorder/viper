@@ -30,7 +30,8 @@ std::filesystem::path climates() {
 VIPER_TEST("weather sky: more cloud in the weather is more cloud in the sky") {
     for (const double heaped : {0.0, 0.5, 1.0}) {
         float last = -1.0F;
-        for (double cover = 0.0; cover <= 1.0; cover += 0.05) {
+        for (int i = 0; i <= 20; ++i) {
+            const double cover = 0.05 * i;
             const Place p = app::place_of(low_cloud(cover, heaped, 2000.0, 900.0), 570.0);
             const float much = p.heaps + 2.0F * p.closed;
             CHECK(much >= last - 1e-4F);

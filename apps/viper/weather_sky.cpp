@@ -143,8 +143,8 @@ world::Climate climate_near(const std::filesystem::path& folder, double latitude
     return *best;
 }
 
-WeatherSky::WeatherSky(world::WeatherModel model, std::array<double, 2> away, double lower)
-    : model_(std::move(model)), away_(away), lower_(lower), sky_(sky_of(model_.climate())) {
+WeatherSky::WeatherSky(const world::WeatherModel& model, std::array<double, 2> away, double lower)
+    : model_(model), away_(away), lower_(lower), sky_(sky_of(model_.climate())) {
     sky_.base += static_cast<float>(lower);
 }
 

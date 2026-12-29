@@ -947,6 +947,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
             d.spec != nullptr ? std::string_view{d.spec->name} : "main";
         if (d.spec == nullptr) {
             std::vector<Fov> seen;
+            seen.reserve(d.cameras.size());
             for (const SceneView& c : d.cameras) {
                 seen.push_back(c.fov);
             }

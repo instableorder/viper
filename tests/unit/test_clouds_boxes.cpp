@@ -30,7 +30,11 @@ VIPER_TEST("cloud boxes: far clouds look as fine as near ones, and nothing jumps
     const float farthest = VIPER_BOX_USED * VIPER_AROUND_M;
     int last = 0;
     float before = 0.0F;
-    for (float far = 100.0F; far < farthest; far *= 1.001F) {
+    constexpr int kSteps = 8000;
+    for (int i = 0; i < kSteps; ++i) {
+        // From 100 m to the farthest, each step a thousandth farther.
+        const float far =
+            100.0F * std::pow(farthest / 100.0F, (static_cast<float>(i) + 0.5F) / kSteps);
         const int box = gpu::box_of(far);
         CHECK(box == last || box == last + 1);
         CHECK(far <= VIPER_BOX_USED * gpu::box_wide(box) * 1.0001F);

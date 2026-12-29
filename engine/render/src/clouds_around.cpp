@@ -47,6 +47,12 @@ std::span<const int> turns(int box) {
 // and what the wider box holds has settled by then.
 constexpr std::array kStripTurns{kWider, kEven, kEven, kEven};
 
+// The place of a cell in a list row by row.
+std::size_t cell_of(int x, int y, int across) {
+    return static_cast<std::size_t>(y) * static_cast<std::size_t>(across) +
+           static_cast<std::size_t>(x);
+}
+
 // How wide a tile of a box is (m), and after how many of them everything repeats.
 constexpr int kTilesAcross = 16;
 float tile_m(int box) {
@@ -230,9 +236,8 @@ std::array<int, 2> CloudsAround::cloudy_layers(int box, std::array<int, 2> tile)
     for (int j = range[1][0]; j <= range[1][1]; ++j) {
         for (int i = range[0][0]; i <= range[0][1]; ++i) {
             constexpr int kAll = clouds::kPlaces - 1;
-            const auto [from, to] = clouds::cloudy(
-                weather_,
-                map_[static_cast<std::size_t>((j & kAll) * clouds::kPlaces + (i & kAll))]);
+            const auto [from, to] =
+                clouds::cloudy(weather_, map_[cell_of(i & kAll, j & kAll, clouds::kPlaces)]);
             low = std::min(low, from);
             high = std::max(high, to);
         }
@@ -269,8 +274,8 @@ std::vector<CloudsAround::Piece> CloudsAround::pieces_of(const Strip& strip) {
         std::array<int, 2> tile{};
         tile[thin] = strip.tile;
         tile[length] = along;
-        std::array<int, 2>& had = had_[static_cast<std::size_t>(box)]
-                                      [static_cast<std::size_t>(tile[1] * kTiles + tile[0])];
+        std::array<int, 2>& had =
+            had_[static_cast<std::size_t>(box)][cell_of(tile[0], tile[1], kTiles)];
         const std::array<int, 2> now = cloudy_layers(box, tile);
         std::array<int, 2>& both = cloudy[static_cast<std::size_t>(along)];
         both = {std::min(now[0], had[0]), std::max(now[1], had[1])};
@@ -457,7 +462,7 @@ bool CloudsAround::make_all() {
     for (int box = 0; box < VIPER_BOXES; ++box) {
         for (int y = 0; y < kTiles; ++y) {
             for (int x = 0; x < kTiles; ++x) {
-                had_[static_cast<std::size_t>(box)][static_cast<std::size_t>(y * kTiles + x)] =
+                had_[static_cast<std::size_t>(box)][cell_of(x, y, kTiles)] =
                     cloudy_layers(box, {x, y});
             }
         }
@@ -593,6 +598,8 @@ CloudsField::Changed CloudsAround::prepare(PrepareContext& ctx, const Now& now, 
         to_sun_ = now.field_sun;
         std::vector<Piece> grounds;
         std::vector<Piece> suns;
+        grounds.reserve(VIPER_BOXES);
+        suns.reserve(kSlabs);
         for (int box = 0; box < VIPER_BOXES; ++box) {
             grounds.push_back({Step::Ground, 0, {.box = box, .size = kGround, .layers = 1}});
         }
