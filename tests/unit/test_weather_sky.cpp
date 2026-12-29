@@ -45,7 +45,7 @@ VIPER_TEST("weather sky: more cloud in the weather is more cloud in the sky") {
     CHECK(std::abs(closed.base - 1430.0F) < 1.0F && std::abs(closed.deep - 900.0F) < 1.0F);
 }
 
-VIPER_TEST("weather sky: a shower is a dark mass, and middle cloud a grey sheet") {
+VIPER_TEST("weather sky: a shower is a dark mass, and middle cloud a sheet of its own") {
     world::Weather w = low_cloud(0.5, 1.0, 2500.0, 5000.0);
     const Place dry = app::place_of(w, 570.0);
     CHECK(dry.closed < 0.5F && dry.heaps > 0.0F && dry.deep < 700.0F);
@@ -53,9 +53,12 @@ VIPER_TEST("weather sky: a shower is a dark mass, and middle cloud a grey sheet"
     const Place wet = app::place_of(w, 570.0);
     CHECK(wet.closed == 1.0F && wet.deep > 2500.0F);
     w.middle = {1.0, 4000.0, 6500.0, 0.0};
-    CHECK(app::place_of(w, 570.0).lid > 8.0F);
-    w.middle.cover = 0.2;
-    CHECK(app::place_of(w, 570.0).lid == 0.0F);
+    const Place grey = app::place_of(w, 570.0);
+    CHECK(grey.mid_closed == 1.0F && std::abs(grey.mid_base - 3430.0F) < 1.0F && grey.lid == 0.0F);
+    w.high = {1.0, 8200.0, 9400.0, 0.0};
+    CHECK(app::place_of(w, 570.0).lid > 3.0F);
+    w.middle.cover = 0.0;
+    CHECK(app::place_of(w, 570.0).lid == 0.0F && app::place_of(w, 570.0).mid_closed == 0.0F);
 }
 
 VIPER_TEST("weather sky: a place on the clouds' plane is found again") {

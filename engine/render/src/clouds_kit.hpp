@@ -55,6 +55,7 @@ public:
     // What clouds are like from place to place, for clouds_low_shapes.glsl.
     [[nodiscard]] Image map(const std::vector<clouds::Place>& places);
     // The same in steps: as the image takes it, and from there into it (in the layout for that).
+    static constexpr std::uint32_t kMapLayers = 3;
     static constexpr VkDeviceSize kMapBytes =
         sizeof(clouds::Place) * clouds::kPlaces * clouds::kPlaces;
     static void map_texels(const std::vector<clouds::Place>& places, void* to);

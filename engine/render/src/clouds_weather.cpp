@@ -542,9 +542,11 @@ float dryness(std::vector<float> wettest, float share) {
 
 Place between(const Place& a, const Place& b, float part) noexcept {
     const auto mix = [part](float u, float v) { return u + (v - u) * part; };
-    return {mix(a.heaps, b.heaps), mix(a.tall, b.tall), mix(a.closed, b.closed),
-            mix(a.base, b.base),   mix(a.deep, b.deep), mix(a.sight, b.sight),
-            mix(a.veil, b.veil),   mix(a.lid, b.lid)};
+    return {
+        mix(a.heaps, b.heaps),       mix(a.tall, b.tall),        mix(a.closed, b.closed),
+        mix(a.base, b.base),         mix(a.deep, b.deep),        mix(a.sight, b.sight),
+        mix(a.veil, b.veil),         mix(a.lid, b.lid),          mix(a.mid_closed, b.mid_closed),
+        mix(a.mid_base, b.mid_base), mix(a.mid_deep, b.mid_deep)};
 }
 
 Place place_at(std::span<const Place> places, float wide, float x, float y) noexcept {
@@ -571,7 +573,13 @@ std::array<float, 2> cloudy(const Weather& weather, const Place& place) noexcept
     const float cumulus =
         std::min(0.2208F * weather.heap * (0.8F + 1.9F * place.tall), 1.5F * weather.depth);
     const float sheet = place.closed > 0.2F ? place.deep + 200.0F : 0.0F;
-    return {place.base - 250.0F, place.base + std::max(cumulus, sheet) + 300.0F};
+    std::array<float, 2> range{place.base - 250.0F, place.base + std::max(cumulus, sheet) + 300.0F};
+    if (place.mid_closed > 0.2F) {
+        const bool low = place.heaps > 0.0F || place.closed > 0.2F;
+        range[0] = low ? std::min(range[0], place.mid_base - 250.0F) : place.mid_base - 250.0F;
+        range[1] = std::max(low ? range[1] : 0.0F, place.mid_base + place.mid_deep + 350.0F);
+    }
+    return range;
 }
 
 AirOver air_over(const Weather& weather, const Place& place, float sun_height, float eye) noexcept {
@@ -608,15 +616,23 @@ AirOver air_over(const Weather& weather, const Place& place, float sun_height, f
     const float alone = 1.0F / (1.0F + 0.222F * 0.45F * lid / std::max(sun_height, 0.12F));
     const float below = 0.15F + 0.7F * (1.0F - std::lerp(a.under_low, b.under_low, share));
     const float through = alone / (1.0F - (1.0F - alone) * below);
+    // And middle cloud, if the eye is under it. There is some 0.45 g/kg of water in it.
+    const float tau = 0.475F * 0.045F * place.mid_deep / std::max(sun_height, 0.25F);
+    const float mid_takes =
+        smoothstep(0.42F, 0.70F, place.mid_closed) * (1.0F - 1.0F / (1.0F + 0.24F * tau));
+    const float mid_top = weather.base + place.mid_base + place.mid_deep;
+    const float under_mid = 1.0F - mid_takes * (1.0F - smoothstep(mid_top - 0.6F * place.mid_deep,
+                                                                  mid_top + 50.0F, eye));
     const auto mix = [share](const float4& u, const float4& v) {
         return float4{std::lerp(u.x, v.x, share), std::lerp(u.y, v.y, share),
                       std::lerp(u.z, v.z, share), std::lerp(u.w, v.w, share)};
     };
     AirOver over{{std::lerp(a.under_low, b.under_low, share),
-                  std::lerp(a.under_high, b.under_high, share) * through,
+                  std::lerp(a.under_high, b.under_high, share) * through * under_mid,
                   std::lerp(a.again, b.again, share)},
                  {mix(in_open.mist, in_closed.mist), mix(in_open.shade, in_closed.shade)}};
-    over.air.shade.w = 1.0F - (1.0F - over.air.shade.w) * through;
+    over.air.shade.w = 1.0F - (1.0F - over.air.shade.w) * through * under_mid;
+    over.mid_takes = mid_takes;
     return over;
 }
 

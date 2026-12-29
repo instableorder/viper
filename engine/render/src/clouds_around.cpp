@@ -151,7 +151,7 @@ std::array<float, 2> CloudsAround::all_cloudy() const {
     float low = VIPER_BOX_HIGH_M;
     float high = 0.0F;
     for (const clouds::Place& p : map_) {
-        if (p.heaps > 0.0F || p.closed > 0.2F) {
+        if (p.heaps > 0.0F || p.closed > 0.2F || p.mid_closed > 0.2F) {
             const auto [from, to] = clouds::cloudy(weather_, p);
             low = std::min(low, from);
             high = std::max(high, to);
@@ -165,8 +165,10 @@ void CloudsAround::set_places(const std::vector<clouds::Place>& places) {
     // How much a place has changed: 1 is what one just sees.
     const auto change = [](const clouds::Place& a, const clouds::Place& b) {
         return std::abs(a.heaps - b.heaps) / 0.02F + std::abs(a.tall - b.tall) / 0.1F +
-               std::abs(a.closed - b.closed) / 0.01F +
-               (std::abs(a.base - b.base) + std::abs(a.deep - b.deep)) / 25.0F;
+               (std::abs(a.closed - b.closed) + std::abs(a.mid_closed - b.mid_closed)) / 0.01F +
+               (std::abs(a.base - b.base) + std::abs(a.deep - b.deep) +
+                std::abs(a.mid_base - b.mid_base) + std::abs(a.mid_deep - b.mid_deep)) /
+                   25.0F;
     };
     std::array<float, clouds::kPlaces> columns{};  // the most in each, from south to north
     for (std::size_t i = 0; i < places.size(); ++i) {

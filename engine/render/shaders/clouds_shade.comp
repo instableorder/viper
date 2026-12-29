@@ -56,7 +56,11 @@ void main() {
     if (air_in_boxes()) {
         // What veils and a grey sheet high above scatter goes on down, too. It comes from everywhere: under it low clouds throw no
         // shadows, they only take their share.
-        spread = spread * veiled + (veils_let_through(veiled, at.xy) - veiled) * (1.0 - air_here(at.xy).taken);
+        float through = veils_let_through(veiled, at.xy);
+        vec4 taken = textureLod(air_places, vec3(at.xy / VIPER_AROUND_M, 2.0), 0.0);  // x by low clouds, w by middle ones
+        float under = (1.0 - taken.x) * (1.0 - taken.w);
+        spread = spread * veiled + (through - veiled) * under;
+        sky = through * under;
     }
     vec2 left = vec2(straight, spread);
     imageStore(shade_map, texel, vec4(left, sky, 1.0));

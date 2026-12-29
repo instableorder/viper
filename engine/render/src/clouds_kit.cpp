@@ -137,7 +137,7 @@ Image CloudsKit::map(const std::vector<clouds::Place>& places) {
     ImageDesc desc;
     desc.format = VK_FORMAT_R32G32B32A32_SFLOAT;
     desc.extent = {clouds::kPlaces, clouds::kPlaces, 1};
-    desc.layers = 2;
+    desc.layers = kMapLayers;
     desc.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
     desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     Image made = image(desc, "weather places");
@@ -159,19 +159,23 @@ Image CloudsKit::map(const std::vector<clouds::Place>& places) {
 }
 
 void CloudsKit::map_texels(const std::vector<clouds::Place>& places, void* to) {
-    static_assert(sizeof(clouds::Place) == 8 * sizeof(float) && clouds::kPlaces == VIPER_PLACES);
-    // Two layers, of four numbers each.
-    const std::size_t half = places.size() * 4;
+    static_assert(sizeof(clouds::Place) == 4 * kMapLayers * sizeof(float) &&
+                  clouds::kPlaces == VIPER_PLACES);
+    // Four numbers in each layer.
     auto* const texels = static_cast<float*>(to);
     for (std::size_t i = 0; i < places.size(); ++i) {
-        std::memcpy(texels + 4 * i, &places[i].heaps, 4 * sizeof(float));
-        std::memcpy(texels + half + 4 * i, &places[i].deep, 4 * sizeof(float));
+        std::array<float, std::size_t{4} * kMapLayers> all{};
+        std::memcpy(all.data(), &places[i], sizeof all);
+        for (std::size_t layer = 0; layer < kMapLayers; ++layer) {
+            std::memcpy(texels + 4 * (layer * places.size() + i), &all[4 * layer],
+                        4 * sizeof(float));
+        }
     }
 }
 
 void CloudsKit::copy_map(VkCommandBuffer cmd, const Buffer& from, const Image& to) {
     VkBufferImageCopy copy{};
-    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 2};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, kMapLayers};
     copy.imageExtent = to.extent;
     vkCmdCopyBufferToImage(cmd, from.buffer, to.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
                            &copy);

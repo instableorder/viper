@@ -10,8 +10,11 @@
 // (HELD) there is its mean instead.
 #ifdef HELD
 float held(float wide) { return HELD(wide); }
+// Rolls of a sheet that are so many times as wide as pc.deck says.
+float roll_wide = 1.0;
 #else
 float held(float wide) { return 1.0; }
+const float roll_wide = 1.0;
 #endif
 
 // How much wetter it is there near the ground than on average, in spreads. So clouds come in all sizes, and in groups.
@@ -42,9 +45,9 @@ vec2 rolls(vec2 place) {
             0.035 * vec2(smooth_noise(vec3(place * 3.0, 0.3), ivec3(3, 3, 64), pc.seed + 419), smooth_noise(vec3(place * 3.0, 0.3), ivec3(3, 3, 64), pc.seed + 420));
 #endif
     float across = VIPER_WEATHER_TILE_M / pc.deck.x;
-    float roll = mix(BULGE_MEAN, bulge(bent, across * vec2(1.0 / pc.deck.y, 1.0), pc.seed + 425), held(pc.deck.x));
-    float head = mix(BULGE_MEAN, bulge(bent, across * vec2(2.1, 2.7), pc.seed + 426), held(0.42 * pc.deck.x));
-    float wrinkle = mix(BULGE_MEAN, bulge(bent, across * vec2(5.3, 6.4), pc.seed + 427), held(0.17 * pc.deck.x));
+    float roll = mix(BULGE_MEAN, bulge(bent, across * vec2(1.0 / pc.deck.y, 1.0), pc.seed + 425), held(roll_wide * pc.deck.x));
+    float head = mix(BULGE_MEAN, bulge(bent, across * vec2(2.1, 2.7), pc.seed + 426), held(roll_wide * 0.42 * pc.deck.x));
+    float wrinkle = mix(BULGE_MEAN, bulge(bent, across * vec2(5.3, 6.4), pc.seed + 427), held(roll_wide * 0.17 * pc.deck.x));
     float calm = smooth_noise(vec3(place * vec2(11.0, 15.0), 0.6), ivec3(11, 15, 64), pc.seed + 428);
     // Where it turns over in heads rather than rolls there is hardly any smooth patch.
     float smooth_ones = mix(0.7, 0.26, smoothstep(1.6, 2.8, pc.deck.y));

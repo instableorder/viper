@@ -82,7 +82,8 @@ struct FrameUniforms {
 struct AirPlace {
     vec4 shade;  // FrameUniforms::air_shade
     vec4 mist;   // FrameUniforms::mist
-    vec4 taken;  // x as FrameUniforms::cloud_north.w, yz veil_here in clouds_veils.glsl; w unused
+    vec4 taken;  // x as FrameUniforms::cloud_north.w, yz veil_here in clouds_veils.glsl, w what
+                 // middle clouds take
 };
 
 // Set 0 binding 5 (std430): written by exposure.comp at the end of a frame.

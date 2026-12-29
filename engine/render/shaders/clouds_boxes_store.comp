@@ -26,16 +26,46 @@ layout(set = 0, binding = 8, r8) uniform writeonly image3D occupied;
 float wetter(vec2 place) { return textureLod(wet, place / float(SQUARES), 0.0).x; }
 float growth_at(vec2 place) { return textureLod(wet, place / float(SQUARES), 0.0).y; }
 
-// Between which heights there may be any cloud around a place (clouds::cloudy).
-vec2 cloudy(vec2 place) {
+// How far it is at least to where there may be any cloud around a place, above it or below; below 0 within (clouds::cloudy).
+float off_cloudy(vec3 at) {
+    vec2 place = at.xy / VIPER_WEATHER_TILE_M;
     Low here = low_at(place);
     float highest = min(0.2208 * pc.heaps.x * (0.8 + 1.9 * here.tall), 1.5 * here.depth);
-    return here.base + vec2(-250.0, max(highest, here.closed > 0.2 ? here.deep + 200.0 : 0.0) + 300.0);
+    vec2 low = here.base + vec2(-250.0, max(highest, here.closed > 0.2 ? here.deep + 200.0 : 0.0) + 300.0);
+    float off = max(low.x - at.z, at.z - low.y);
+    vec4 middle = textureLod(places, vec3(place / float(SQUARES), 2.0), 0.0);
+    return middle.x > 0.2 ? min(off, max(middle.y - 250.0 - at.z, at.z - middle.y - middle.z - 350.0)) : off;
+}
+
+// Middle cloud: small heads side by side in rolls (altocumulus), which grow together into one smooth grey sheet (altostratus) where more of
+// the sky is covered.
+Shape middle_sheet(vec3 at) {
+    vec2 place = at.xy / VIPER_WEATHER_TILE_M;
+    vec4 here = textureLod(places, vec3(place / float(SQUARES), 2.0), 0.0);  // Place::mid_closed, mid_base, mid_deep
+    float gap = mix(1.75, -0.35, smoothstep(0.22, 0.80, here.x)) - 0.30 * clamp(wetter(place + vec2(5.37, 9.11)), -1.6, 1.6);
+    if (here.x < 0.2 || gap > 1.5) {
+        return Shape(-1.0e4, 0.2);
+    }
+    float up = at.z - here.y;
+    float off = max(up - here.z - 60.0, -40.0 - up);
+    if (off > FAR_OFF_M) {
+        return Shape(-off, 0.2);
+    }
+    // Half as wide as those of low sheets.
+    roll_wide = 0.5;
+    vec2 roll = rolls(2.0 * place + vec2(3.0, 5.0));
+    roll_wide = 1.0;
+    float body = roll.x - max(gap, -0.2);
+    float left = smoothstep(-0.05, 0.75, body);
+    float open = smoothstep(-0.25, 0.20, gap);
+    float top = here.z * mix(0.45, 1.0, left) + mix(25.0, 70.0, open) * (roll.x - 0.62);
+    float base = mix(18.0, 45.0, open) * (1.0 - left);
+    float inside = min(0.85 * (top - up), up - base);
+    return Shape(gap > -0.2 ? min(inside, body * 0.21 * pc.deck.x) : inside, mix(0.02, 0.52, open * min(1.0, 0.45 + left)));
 }
 
 Shape cloud_at(vec3 at) {
-    vec2 heights = cloudy(at.xy / VIPER_WEATHER_TILE_M);
-    float off = max(heights.x - at.z, at.z - heights.y);
+    float off = off_cloudy(at);
     if (off > 0.0) {
         // So far at least it is to the next cloud from there. A pixel is wider the farther away it is: were this less than half of one
         // there would be a film of cloud where this ends.
@@ -55,7 +85,9 @@ Shape cloud_at(vec3 at) {
                      held(237.0) * smooth_noise(there * 173.0, ivec3(173), pc.seed + 741) + held(118.0) * 0.6 * smooth_noise(there * 347.0, ivec3(347), pc.seed + 742));
     Shape heaps = cumulus(bent, bent.z, rags);
     Shape sheet = opened(bent, bent.z);
-    return sheet.inside > heaps.inside ? sheet : heaps;
+    Shape both = sheet.inside > heaps.inside ? sheet : heaps;
+    Shape middle = middle_sheet(bent);
+    return middle.inside > both.inside ? middle : both;
 }
 
 // The cells of the map of clear air that these voxels lie in, 2 x 2 x 8 at most: whether there is any cloud in them.

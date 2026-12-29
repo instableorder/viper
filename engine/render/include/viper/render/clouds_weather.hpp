@@ -411,6 +411,11 @@ struct Place {
     float sight = 0.0F;   // Weather::sight, 0: the sky's own
     float veil = 1.0F;    // how much there is of the veils high above, over what the sky says
     float lid = 0.0F;     // optical depth of a grey sheet up there
+    // Middle cloud, a sheet of its own: as `closed`, `base` and `deep`. Only around the aircraft.
+    float mid_closed = 0.0F;
+    float mid_base = 3500.0F;
+    float mid_deep = 300.0F;
+    float spare = 0.0F;
 };
 // On a grid over places_wide() metres, kPlaces along each side, which repeats after that.
 inline constexpr int kPlaces = 64;
@@ -519,6 +524,7 @@ struct Veil {
 struct AirOver {
     LightLeft left;
     Air air;
+    float mid_takes = 0.0F;  // of the light, what middle clouds take from what lies under them
 };
 [[nodiscard]] AirOver air_over(const Weather& weather, const Place& place, float sun_height,
                                float eye) noexcept;

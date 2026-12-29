@@ -90,9 +90,14 @@ clouds::Place place_of(const world::Weather& w, double base_m) noexcept {
     p.deep = static_cast<float>(std::clamp(massive, 260.0, 3300.0));
     p.sight = static_cast<float>(std::clamp(w.sight, 0.4, 200.0));
     p.veil = static_cast<float>(1.6 * std::clamp(w.high.cover, 0.0, 1.0));
-    // Middle clouds are drawn as one grey sheet with the cirrostratus: thin at first, then it hides
-    // the sun.
-    p.lid = static_cast<float>(12.0 * ramp(w.middle.cover, 0.25, 1.0));
+    // Middle cloud: flocks at first, then one sheet, the deeper the less of the sky is left. It has
+    // to fit under the top of the boxes.
+    const double mid = std::clamp(w.middle.cover, 0.0, 1.0);
+    p.mid_closed = static_cast<float>(between(kClosed, mid));
+    p.mid_base = static_cast<float>(std::clamp(w.middle.base - base_m, 400.0, 4000.0));
+    p.mid_deep = static_cast<float>(170.0 + 480.0 * ramp(mid, 0.5, 1.0));
+    // Over that the cirrostratus gets so thick before rain that the sun is a pale patch.
+    p.lid = static_cast<float>(4.5 * ramp(w.high.cover, 0.7, 1.0) * ramp(mid, 0.2, 0.8));
     return p;
 }
 

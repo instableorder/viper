@@ -896,7 +896,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
                 const clouds::AirOver there = clouds::air_over(sky_now, p, cloud_sun.z, eye);
                 air.push_back({there.air.shade,
                                there.air.mist,
-                               {1.0F - there.left.under_low, p.veil, p.lid, 0.0F}});
+                               {1.0F - there.left.under_low, p.veil, p.lid, there.mid_takes}});
             }
             m.atmosphere.set_air_places(air, frame_index_);
         }

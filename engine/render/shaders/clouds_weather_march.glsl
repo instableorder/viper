@@ -296,6 +296,21 @@ vec3 weather_ground_light(vec3 at, CloudLight light) {
     return light.from_ground * (0.159154943 * weather_light(sun_depth, veiled.air, at).g);
 }
 
+#ifdef CLOUD_BOXES
+// What one sees over the cloud the ray is in: the open sky with its veils, and middle cloud, from below; w how much of the sky that takes.
+vec3 weather_open_sky = vec3(0.0);
+vec4 weather_mid_sky = vec4(0.0);
+void weather_look_up(vec3 at, vec3 sunlight, float straight, float let_through, CloudLight whole) {
+    const float even = 0.3183099 * whole.to_sun.z;
+    // What veils have scattered comes from them.
+    weather_open_sky = 0.159154943 * whole.from_sky * let_through + sunlight * (even * max(let_through - straight, 0.0));
+    float taken = textureLod(air_places, vec3(at.xy / VIPER_AROUND_M, 2.0), 0.0).w;
+    float low_top = textureLod(air_places, vec3(at.xy / VIPER_AROUND_M, 0.0), 0.0).z;
+    float much = clamp(taken / 0.7, 0.0, 1.0) * (1.0 - smoothstep(200.0, 700.0, at.z + CLOUDS_BASE_M - low_top));
+    weather_mid_sky = vec4((sunlight * even + 0.159154943 * whole.from_sky) * (let_through * (1.0 - min(taken / max(much, 0.05), 0.75))), much);
+}
+#endif
+
 // Light that has got through a cloud whose rim the ray leaves at `t`, turned aside on its way: it comes from all of what lies
 // ahead there. Behind the head of a cumulus that is a third the rest of the cloud, the rest the sky or the ground; behind a sheet
 // all of it, or its thin places would show as blue lines. `deep`: as in weather_march. Where that is so
@@ -305,7 +320,11 @@ vec3 weather_glow_through(CloudRay ray, float t, float deep, vec3 sunlight, Clou
     vec3 from = weather_glow_from(at);
     vec3 own = weather_glow_sum(at, from, sunlight, light);
     // Where hardly any light comes from the sky, cloud is what one sees above, and where clouds shade the ground, below.
+    #ifdef CLOUD_BOXES
+    vec3 above = mix(mix(own, weather_open_sky, smoothstep(0.1, 0.35, from.x)), weather_mid_sky.rgb, weather_mid_sky.a);
+#else
     vec3 above = mix(own, 0.159154943 * light.from_sky, at.z < veiled.reach.z ? 0.0 : smoothstep(0.1, 0.35, from.x));
+#endif
     vec3 below = weather_ground_light(at, light) + own * (1.0 - weather_light(sun_depth, veiled.air, at).g);
     vec3 open = mix(above, below, 1.0 - smoothstep(-0.05, 0.05, ray.climb));
     return mix(open, own, WEATHER_SHAPES ? mix(1.0, 0.3, smoothstep(WEATHER_GLOW_ENDS, 0.55, deep)) : 1.0);
@@ -520,6 +539,9 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
                 float straight = veils_leave(vec3(there.xy, there.z + CLOUDS_BASE_M), light.to_sun, 2.0);
                 float let_through = veils_let_through(straight, there.xy);
                 all_sunlight = sunlight * let_through;
+#ifdef CLOUD_BOXES
+                weather_look_up(there, sunlight, straight, let_through, whole);
+#endif
                 sunlight *= straight;
 #ifdef CLOUD_BOXES
                 // Under a grey sheet there is as little of the blue sky as of the sun.
