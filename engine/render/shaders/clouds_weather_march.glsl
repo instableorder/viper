@@ -556,6 +556,10 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         float stride = max(finest, max(foot, 0.5 * pace)) * mix(3.5, 1.0, smoothstep(0.1, 0.6, seen.transmittance));
         // Thin cloud hides little and changes slowly, the more so where no small eddies tear it.
         stride *= here_shape ? mix(1.0, 0.7, smoothstep(0.5, 0.95, seen.transmittance)) * mix(2.2, 1.0, smoothstep(0.42, 0.75, here_fray)) : mix(1.8, 1.0, smoothstep(0.015, 0.1, here_sigma / WEATHER_VIEW_EXTINCTION));
+        #ifdef CLOUD_BOXES
+        // A smooth grey sheet has nothing small in it at all: its rim is some 100 m deep.
+        stride *= 1.0 + 2.0 * (1.0 - smoothstep(0.04, 0.12, here_fray));
+#endif
         float calm = here_shape ? 0.0 : 1.0 - smoothstep(0.01, 0.04, here_fray);
         stride = max(stride, calm * min((WEATHER_SHAPES ? 0.3 : 0.15) / max(here_sigma, 0.005), 15.0 + 0.02 * t));
         stride = blind ? max(stride, 45.0) : stride;
