@@ -417,6 +417,12 @@ struct Place {
     float mid_deep = 300.0F;
     float spare = 0.0F;
 };
+// How much of the sky such clouds cover, seen from straight above, and the number for a share of
+// it.
+[[nodiscard]] float covered_by_heaps(float heaps) noexcept;
+[[nodiscard]] float covered_by_sheet(float closed) noexcept;
+[[nodiscard]] float heaps_that_cover(float share) noexcept;
+[[nodiscard]] float sheet_that_covers(float share) noexcept;
 // On a grid over places_wide() metres, kPlaces along each side, which repeats after that.
 inline constexpr int kPlaces = 64;
 [[nodiscard]] float places_wide(const Weather& weather) noexcept;

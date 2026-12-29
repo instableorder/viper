@@ -10,9 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
-#include <span>
 #include <stdexcept>
-#include <utility>
 
 namespace viper::app {
 
@@ -24,38 +22,6 @@ double ramp(double x, double from, double to) {
     const double t = std::clamp((x - from) / (to - from), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
 }
-
-using Points = std::span<const std::pair<double, double>>;
-double between(Points points, double x) {
-    if (x <= points.front().first) {
-        return points.front().second;
-    }
-    for (std::size_t i = 1; i < points.size(); ++i) {
-        const auto& [x1, y1] = points[i];
-        if (x <= x1) {
-            const auto& [x0, y0] = points[i - 1];
-            return y0 + (y1 - y0) * (x - x0) / (x1 - x0);
-        }
-    }
-    return points.back().second;
-}
-
-// How much of the sky such clouds cover, seen from straight above, was measured in pictures of
-// places that are all alike (0.8 for Place::tall): share of the sky, and Place::heaps or
-// Place::closed for it.
-constexpr std::array<std::pair<double, double>, 6> kHeaps{
-    {{0.0, 0.0}, {0.027, 0.1}, {0.083, 0.3}, {0.147, 0.5}, {0.234, 0.7}, {0.394, 0.95}}};
-constexpr std::array<std::pair<double, double>, 11> kClosed{{{0.0, 0.0},
-                                                             {0.006, 0.30},
-                                                             {0.076, 0.45},
-                                                             {0.212, 0.50},
-                                                             {0.334, 0.53},
-                                                             {0.474, 0.56},
-                                                             {0.659, 0.60},
-                                                             {0.830, 0.65},
-                                                             {0.914, 0.70},
-                                                             {0.956, 0.80},
-                                                             {1.0, 1.0}}};
 
 }  // namespace
 
@@ -78,8 +44,8 @@ clouds::Place place_of(const world::Weather& w, double base_m) noexcept {
     // A shower is one dark mass with rain under it, some 10 km wide.
     const double shower = heaped * ramp(w.rain, 0.15, 1.2);
     const double sheet = std::max({w.low.cover * (1.0 - heaped), 1.9 * (heaps - alone), shower});
-    p.heaps = static_cast<float>(between(kHeaps, alone));
-    p.closed = static_cast<float>(between(kClosed, std::min(sheet, 1.0)));
+    p.heaps = clouds::heaps_that_cover(static_cast<float>(alone));
+    p.closed = clouds::sheet_that_covers(static_cast<float>(std::min(sheet, 1.0)));
     // The largest of them are some 640 m in radius, and as high as clouds_low_shapes.glsl,
     // cumulus(), makes them.
     p.tall = static_cast<float>(std::clamp((deep / 640.0 - 0.8) / 1.9, 0.15, 1.6));
@@ -93,7 +59,7 @@ clouds::Place place_of(const world::Weather& w, double base_m) noexcept {
     // Middle cloud: flocks at first, then one sheet, the deeper the less of the sky is left. It has
     // to fit under the top of the boxes.
     const double mid = std::clamp(w.middle.cover, 0.0, 1.0);
-    p.mid_closed = static_cast<float>(between(kClosed, mid));
+    p.mid_closed = clouds::sheet_that_covers(static_cast<float>(mid));
     p.mid_base = static_cast<float>(std::clamp(w.middle.base - base_m, 400.0, 4000.0));
     p.mid_deep = static_cast<float>(170.0 + 480.0 * ramp(mid, 0.5, 1.0));
     // Over that the cirrostratus gets so thick before rain that the sun is a pale patch.

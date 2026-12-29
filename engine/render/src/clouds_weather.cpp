@@ -582,12 +582,64 @@ std::array<float, 2> cloudy(const Weather& weather, const Place& place) noexcept
     return range;
 }
 
+namespace {
+
+// Measured in pictures of places that are all alike (0.8 for Place::tall).
+struct Cover {
+    float number;  // Place::heaps, or Place::closed
+    float share;   // of the sky
+};
+constexpr std::array<Cover, 6> kHeapsCover{{{0.0F, 0.0F},
+                                            {0.1F, 0.027F},
+                                            {0.3F, 0.083F},
+                                            {0.5F, 0.147F},
+                                            {0.7F, 0.234F},
+                                            {0.95F, 0.394F}}};
+constexpr std::array<Cover, 11> kSheetCover{{{0.0F, 0.0F},
+                                             {0.30F, 0.006F},
+                                             {0.45F, 0.076F},
+                                             {0.50F, 0.212F},
+                                             {0.53F, 0.334F},
+                                             {0.56F, 0.474F},
+                                             {0.60F, 0.659F},
+                                             {0.65F, 0.830F},
+                                             {0.70F, 0.914F},
+                                             {0.80F, 0.956F},
+                                             {1.0F, 1.0F}}};
+
+float between(std::span<const Cover> measured, float x, float Cover::* from, float Cover::* to) {
+    for (std::size_t i = 1; i < measured.size(); ++i) {
+        const Cover& a = measured[i - 1];
+        const Cover& b = measured[i];
+        if (x <= b.*from) {
+            const float part = std::max(x - a.*from, 0.0F) / (b.*from - a.*from);
+            return std::lerp(a.*to, b.*to, part);
+        }
+    }
+    return measured.back().*to;
+}
+
+}  // namespace
+
+float covered_by_heaps(float heaps) noexcept {
+    return between(kHeapsCover, heaps, &Cover::number, &Cover::share);
+}
+float covered_by_sheet(float closed) noexcept {
+    return between(kSheetCover, closed, &Cover::number, &Cover::share);
+}
+float heaps_that_cover(float share) noexcept {
+    return between(kHeapsCover, share, &Cover::share, &Cover::number);
+}
+float sheet_that_covers(float share) noexcept {
+    return between(kSheetCover, share, &Cover::share, &Cover::number);
+}
+
 AirOver air_over(const Weather& weather, const Place& place, float sun_height, float eye) noexcept {
     // As it is under cumulus, and under a closed deck; between the two as the deck opens
     // (clouds_low_shapes.glsl, opened()).
     Weather open = weather;
     open.base += place.base;
-    open.cover = place.heaps;
+    open.cover = covered_by_heaps(place.heaps);
     open.depth = 900.0F;
     open.rolls = 0.0F;
     open.cells = 0.0F;
@@ -597,7 +649,8 @@ AirOver air_over(const Weather& weather, const Place& place, float sun_height, f
         open.sight = place.sight;
         closed.sight = place.sight;
     }
-    const float share = smoothstep(0.30F, 0.75F, place.closed);
+    // With a tenth of the sky left open all under it is in the shade.
+    const float share = std::min(covered_by_sheet(place.closed) / 0.9F, 1.0F);
     const LightLeft a = light_left(open, sun_height);
     // One that rains is full of water all through.
     const float rains = smoothstep(700.0F, 1600.0F, place.deep);

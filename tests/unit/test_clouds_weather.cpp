@@ -327,6 +327,17 @@ VIPER_TEST("cloud weather: a sky that closes does so from one side, and nowhere 
     CHECK(share_closed(places(w)) > 0.99);
 }
 
+VIPER_TEST("cloud weather: cumulus shade the air by what they cover") {
+    for (const float share : {0.0F, 0.05F, 0.2F, 0.39F}) {
+        CHECK(std::abs(covered_by_heaps(heaps_that_cover(share)) - share) < 1e-4F);
+        CHECK(std::abs(covered_by_sheet(sheet_that_covers(share)) - share) < 1e-4F);
+    }
+    Place field;
+    field.heaps = heaps_that_cover(0.15F);
+    const float left = air_over(kAround, field, 0.8F, 3000.0F).left.under_low;
+    CHECK(left > 0.8F && left < 0.95F);
+}
+
 VIPER_TEST("cloud weather: the light on the air is that of the clouds over a place") {
     Weather w = kChanging;
     w.closing = 0.5F;
