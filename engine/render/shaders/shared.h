@@ -469,7 +469,10 @@ struct CloudsPush {
     float march_width;  // march image width, pixels
     int samples;        // the most looks of a ray along its way
     float sharpen;      // the upsample: cubic_weights
+    float blurs;  // how much less of the ground is sharp behind thin cloud than there is of it
 };
+// The image of what lies behind the clouds (clouds_behind.frag): pixels of the scene to one of it.
+#define VIPER_CLOUDS_BEHIND_APART 32
 
 // The last frame of a view, for each eye (clouds_smooth.frag).
 struct CloudsHistory {

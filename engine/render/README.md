@@ -39,8 +39,8 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | sky irradiance | ambient light from the sky and ground, as spherical harmonics (9 coefficients) |
 | aerial perspective | the haze volume: in-scattering and transmittance by direction and distance from the eye, 128 x 64 x 32, aligned with the sky (azimuth from the sun, elevation from the horizon) and shared by all views |
 | scene | the stress scene (`--stress`), terrain, backdrop, models, sky, cockpit into an HDR target (RGBA16F, D32), 4x MSAA; then a blended phase: model blend parts, then cockpit glass last |
-| clouds march, clouds far, clouds far keep, clouds upsample | with clouds, on the main view: near clouds ray marched at a fraction of the target's size; a ninth of the far ones, once for all eyes, and the rest found again from the last frame; then all laid over the scene colour by its resolved depth (below) |
-| clouds march, clouds smooth, clouds upsample | the same without a far view (`--no-clouds-far-view`, and the qualities `film` and `reference`): one march sees all clouds, far ones are collected over the last frames |
+| clouds march, clouds far, clouds far keep, clouds behind, clouds upsample | with clouds, on the main view: near clouds ray marched at a fraction of the target's size; a ninth of the far ones, once for all eyes, and the rest found again from the last frame; the scene behind them, small and blurred; then all laid over the scene colour by its resolved depth (below) |
+| clouds march, clouds smooth, clouds behind, clouds upsample | the same without a far view (`--no-clouds-far-view`, and the qualities `film` and `reference`): one march sees all clouds, far ones are collected over the last frames |
 | resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014); velocity takes sample 0. After the clouds, so that edges in front of them are smooth, too |
 | tonemap | ACES fit and dither to the swapchain |
 | hud | HUD lines on the swapchain at full resolution, where the combiner glass is seen |
@@ -190,7 +190,8 @@ and fro so often that it would take hundreds of rounds to find out how bright it
 It reaches the eye from far deeper than one sees, which is what lets a cloud glow and keeps shade grey instead of blue. Through a thin rim
 it comes from all sides, most of them open sky or ground: so a head is greyer at its rim than the cloud behind it
 (`weather_glow_through`). Half of the light that meets a droplet goes on within a few degrees: it shows what lies behind a thin cloud,
-but blurred. At start that takes 14 frames; then, while the sun moves, a 512th of it in each frame. Sheets lit like this hold four times as
+but blurred. The march does not know the ground, so its transmittance holds all that shows through, and the last step takes a part of that
+from a blurred image of the scene (`clouds_behind.frag`). With an average ground instead, thin cloud was a dark stain on light desert. At start that takes 14 frames; then, while the sun moves, a 512th of it in each frame. Sheets lit like this hold four times as
 much water, up to what rising air can give, or thin ones would be grey and see-through.
 
 *Thin soft cloud* (`Weather::soft`) is air that lacks less than 0.9 g/kg to be cloud: it takes a little light, the
@@ -241,7 +242,9 @@ voxels are, too, from 20 m within 8 km to 640 m at 260 km: what is farther away 
 image and stays where it is while the head turns; one in nine of its pixels is marched in each frame, the others
 are found again by their distance. The last step lays it behind the near clouds at full size
 (`clouds_upsample.frag+FAR`). A ray may be in the midst of a cloud there: it goes on with what the near clouds have left of the light
-(`weather_left_before`), or a line would show at that distance.
+(`weather_left_before`), or a line would show at that distance. Only in a cloud that does go on: behind the rim of one that has ended, the
+next would shine in a white line. Pixels that wait for their turn are looked up anew in each frame, by a cubic that is kept within the
+four it lies between: it overshoots, and from frame to frame that adds up to white dots.
 
 *The march* (`clouds_march.glsl`, `weather_march` in `clouds_weather_march.glsl`) is a fullscreen fragment pass in the multiview path, smaller than the target
 (in a view with several cameras by angle: as fine as that scale on a 1080p, 60 degree screen,
