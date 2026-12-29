@@ -483,7 +483,10 @@ struct CloudsHistory {
 
 // The far view of the clouds (clouds_far.glsl).
 #define VIPER_CLOUDS_FAR_M 3500.0f  // where it begins
-#define VIPER_CLOUDS_FAR_APART 3    // the pixels marched in one frame lie this far apart, each way
+// In a headset both eyes share one picture of near clouds, too, from here on (m): 64 mm apart they
+// see them a quarter of a pixel apart there, and less beyond.
+#define VIPER_CLOUDS_SHARED_M 400.0f
+#define VIPER_CLOUDS_FAR_APART 3  // the pixels marched in one frame lie this far apart, each way
 struct CloudsFar {
     mat4 axes;  // rotation: its axes (x right, y down, z forward) -> ECEF
     mat4
@@ -496,6 +499,8 @@ struct CloudsFar {
     vec4 air;                               // clouds_weather.glsl
     vec4 reach;  // of the weather's clouds: x none is drawn farther away than this (m), y from here
                  // on they fade, z clouds::lid_over
+    mat4 shared_axes;   // rotation: the axes of the picture that both eyes share -> ECEF
+    vec4 shared_edges;  // the angles to its left, upper, right and lower edge
 };
 
 // What clouds leave of the light on the ground (clouds_shade.comp).

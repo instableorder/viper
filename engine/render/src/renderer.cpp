@@ -952,7 +952,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
             for (const SceneView& c : d.cameras) {
                 seen.push_back(c.fov);
             }
-            m.edge_rate.update(v.target.extent, seen, rs.sharp_to, false);
+            m.edge_rate.update(v.target.extent, seen, seen.size() > 1 ? rs.sharp_to : 1.0, false);
         }
         add_view_passes(v, d.features, view_name);
         {

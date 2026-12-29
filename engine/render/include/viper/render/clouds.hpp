@@ -100,4 +100,16 @@ inline constexpr double kReferencePixelTan = 1.069167e-3;
 [[nodiscard]] Extent2 march_extent_by_angle(Extent2 target, std::span<const Fov> eyes,
                                             double scale) noexcept;
 
+// One picture for all eyes of a headset (shaders/clouds_shared.frag): axes between theirs, ECEF ->
+// x right, y down, z forward, and all that any of them sees.
+struct SharedView {
+    Mat3d axes;
+    Fov fov;
+};
+[[nodiscard]] SharedView shared_view(std::span<const Mat3d> ecef_to_eyes,
+                                     std::span<const Fov> fovs) noexcept;
+// Its size, even in angle and as fine as march images of `march` pixels for these eyes.
+[[nodiscard]] Extent2 shared_extent(Extent2 march, std::span<const Fov> fovs,
+                                    const Fov& shared) noexcept;
+
 }  // namespace viper::render::clouds

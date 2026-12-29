@@ -140,4 +140,44 @@ Extent2 march_extent_by_angle(Extent2 target, std::span<const Fov> eyes, double 
     return {pixels(across, target.width), pixels(down, target.height)};
 }
 
+SharedView shared_view(std::span<const Mat3d> ecef_to_eyes, std::span<const Fov> fovs) noexcept {
+    sim::Vec3 ahead{};
+    sim::Vec3 down{};
+    for (const Mat3d& m : ecef_to_eyes) {
+        ahead = ahead + m.r[2];
+        down = down + m.r[1];
+    }
+    ahead = sim::normalized(ahead);
+    const sim::Vec3 right = sim::normalized(sim::cross(down, ahead));
+    SharedView all{.axes = {{right, sim::cross(ahead, right), ahead}},
+                   .fov = {-1e9, -1e9, -1e9, -1e9}};
+    // The edges of an eye's image are straight lines in any other, too: its corners say it all.
+    for (std::size_t i = 0; i < fovs.size(); ++i) {
+        for (const double x : {-fovs[i].left, fovs[i].right}) {
+            for (const double y : {-fovs[i].up, fovs[i].down}) {
+                const sim::Vec3 d =
+                    all.axes * (ecef_to_eyes[i].transposed() * sim::Vec3{x, y, 1.0});
+                all.fov.left = std::max(all.fov.left, -d.x / d.z);
+                all.fov.right = std::max(all.fov.right, d.x / d.z);
+                all.fov.up = std::max(all.fov.up, -d.y / d.z);
+                all.fov.down = std::max(all.fov.down, d.y / d.z);
+            }
+        }
+    }
+    return all;
+}
+
+Extent2 shared_extent(Extent2 march, std::span<const Fov> fovs, const Fov& shared) noexcept {
+    const auto across = [](const Fov& f) { return std::atan(f.left) + std::atan(f.right); };
+    const auto down = [](const Fov& f) { return std::atan(f.up) + std::atan(f.down); };
+    double widest = 0.0;
+    double highest = 0.0;
+    for (const Fov& f : fovs) {
+        widest = std::max(widest, across(f));
+        highest = std::max(highest, down(f));
+    }
+    return {static_cast<std::uint32_t>(std::lround(march.width * across(shared) / widest)),
+            static_cast<std::uint32_t>(std::lround(march.height * down(shared) / highest))};
+}
+
 }  // namespace viper::render::clouds

@@ -23,7 +23,7 @@ std::uint8_t edge_rate_at(double x, double y, double edge, double sharp) noexcep
 
 void EdgeRate::update(VkExtent2D target, std::span<const Fov> eyes, double sharp, bool by_angle) {
     const std::uint32_t texel = gpu_.shading_rate_texel();
-    on_ = sharp < 1.0 && texel > 0 && eyes.size() > 1 && target.width > 0;
+    on_ = sharp < 1.0 && texel > 0 && !eyes.empty() && target.width > 0;
     if (!on_) {
         return;
     }

@@ -318,3 +318,48 @@ VIPER_TEST("clouds: in a headset the march is sized by angle, not by the eye ima
                                             render::Fov{1.0, 1.4, 1.0, 1.0}};
     CHECK((march_extent_by_angle({2400, 2400}, uneven, 0.5) == Extent2{812, 735}));
 }
+
+VIPER_TEST("clouds: the picture both eyes share holds all that either sees, and no more") {
+    // Each eye looks 5 degrees outwards and sees farther to its own side, as in a headset.
+    const auto turned = [](double deg) {
+        const double c = std::cos(deg * kRad);
+        const double s = std::sin(deg * kRad);
+        return render::Mat3d{
+            {sim::Vec3{c, 0.0, -s}, sim::Vec3{0.0, 1.0, 0.0}, sim::Vec3{s, 0.0, c}}};
+    };
+    const std::array<render::Mat3d, 2> to_eyes{turned(-5.0), turned(5.0)};
+    const std::array<render::Fov, 2> fovs{render::Fov{1.3, 0.9, 1.1, 1.2},
+                                          render::Fov{0.9, 1.3, 1.1, 1.2}};
+    const SharedView all = shared_view(to_eyes, fovs);
+    // Between the two.
+    CHECK(near(all.axes.r[2].z, 1.0, 1e-9));
+    CHECK(near(all.axes.r[0].x, 1.0, 1e-9));
+    CHECK(near(all.fov.left, all.fov.right, 1e-9));
+    CHECK(near(all.fov.right, std::tan(std::atan(1.3) + 5.0 * kRad), 1e-9));
+    // Every direction an eye sees is in it.
+    double widest = 0.0;
+    double lowest = 0.0;
+    for (std::size_t eye = 0; eye < 2; ++eye) {
+        for (int i = 0; i <= 20; ++i) {
+            for (int j = 0; j <= 20; ++j) {
+                const double x = std::lerp(-fovs[eye].left, fovs[eye].right, i / 20.0);
+                const double y = std::lerp(-fovs[eye].up, fovs[eye].down, j / 20.0);
+                const sim::Vec3 d = all.axes * (to_eyes[eye].transposed() * sim::Vec3{x, y, 1.0});
+                CHECK(d.z > 0.0);
+                widest = std::max(widest, d.x / d.z);
+                lowest = std::max(lowest, d.y / d.z);
+            }
+        }
+    }
+    CHECK(near(widest, all.fov.right, 1e-9));
+    CHECK(near(lowest, all.fov.down, 1e-9));
+    // As fine as the eyes' own images, so wider by as much as it holds more.
+    const Extent2 size = shared_extent({1000, 1000}, fovs, all.fov);
+    const double wider = 2.0 * std::atan(all.fov.right) / (std::atan(1.3) + std::atan(0.9));
+    CHECK(near(size.width, 1000.0 * wider, 1.0));
+    CHECK(size.height >= 1000);
+    // One eye shares with nobody: its own view.
+    const SharedView own = shared_view(std::span{to_eyes}.first(1), std::span{fovs}.first(1));
+    CHECK(near(own.fov.left, 1.3, 1e-9) && near(own.fov.right, 0.9, 1e-9));
+    CHECK((shared_extent({1000, 900}, std::span{fovs}.first(1), own.fov) == Extent2{1000, 900}));
+}

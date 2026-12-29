@@ -82,16 +82,17 @@ private:
         VkPipeline smooth = VK_NULL_HANDLE;
         VkPipeline upsample = VK_NULL_HANDLE;
         VkPipeline behind = VK_NULL_HANDLE;
-        VkPipeline near = VK_NULL_HANDLE;  // with it
+        VkPipeline near = VK_NULL_HANDLE;    // with it
+        VkPipeline shared = VK_NULL_HANDLE;  // only for a headset
         VkPipeline far = VK_NULL_HANDLE;
         VkPipeline far_keep = VK_NULL_HANDLE;
         VkPipeline upsample_far = VK_NULL_HANDLE;
         // The same for samples that show the sky, only with MSAA.
         VkPipeline sky_upsample = VK_NULL_HANDLE;
         VkPipeline sky_upsample_far = VK_NULL_HANDLE;
-        [[nodiscard]] std::array<VkPipeline*, 10> all() {
-            return {&march, &smooth,   &upsample,     &behind,       &near,
-                    &far,   &far_keep, &upsample_far, &sky_upsample, &sky_upsample_far};
+        [[nodiscard]] std::array<VkPipeline*, 11> all() {
+            return {&march,    &smooth,       &upsample,     &behind,          &near, &shared, &far,
+                    &far_keep, &upsample_far, &sky_upsample, &sky_upsample_far};
         }
         void destroy(Gpu& gpu) {
             for (VkPipeline* p : all()) {
@@ -117,6 +118,12 @@ private:
         std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> sets{};
         // For the march (march_set_layout_).
         std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> march_sets{};
+        // In a headset, what both eyes share of near clouds (shaders/clouds_shared.frag): as
+        // `march` and `distance`. And the sets for a far view that reads it.
+        VkExtent2D shared_extent{};
+        Image shared;
+        Image shared_distance;
+        std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> far_march_sets{};
         // The far view (shaders/clouds_far.glsl): the share of it that is marched in a frame, and
         // the whole of this frame and the last, by turns.
         std::uint32_t far_size = 0;  // pixels along each side, 0: none
@@ -140,13 +147,15 @@ private:
     // The view's images, made again if its target or the march scale changed; null (logged) on
     // failure.
     [[nodiscard]] ViewImages* images_for(std::string_view name, ViewTarget& target,
-                                         VkExtent2D march_extent, std::uint32_t far_size);
+                                         VkExtent2D march_extent, VkExtent2D shared_extent,
+                                         std::uint32_t far_size);
     // Where this view looked from last, for clouds_smooth.frag, and from where it looks now for the
     // next time.
     void write_history(ViewImages& v, std::span<const SceneView> cameras, std::uint32_t slot);
     // Where the far view looks in this frame, for its shaders.
     void write_veils(std::span<gpu::vec4> veils) const;
-    void write_far(ViewImages& v, std::span<const SceneView> cameras, std::uint32_t slot);
+    void write_far(ViewImages& v, std::span<const SceneView> cameras,
+                   const clouds::SharedView& shared, std::uint32_t slot);
     void release(ViewImages& v);
     [[nodiscard]] std::array<float, 4> layer() const;
     void add_shade_pass(PrepareContext& ctx);
@@ -181,6 +190,7 @@ private:
     VkSampler veil_sampler_ = VK_NULL_HANDLE;  // sharp however flat one looks
     FormatCache<Pipes> pipes_;
     EdgeRate march_rate_;  // of the near march, whose image is even in angle
+    EdgeRate shared_rate_;
     std::vector<std::unique_ptr<ViewImages>> views_;
 };
 
