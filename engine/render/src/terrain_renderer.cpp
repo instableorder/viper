@@ -873,8 +873,8 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
 }
 
 // The theatre-wide height field the shadow rays march through: about 40 m
-// per texel, the base surface at the sim level, 16-bit over the theatre's
-// height range; built on a few threads at startup.
+// per texel, the base surface at the level that is as fine, 16-bit over the
+// theatre's height range; built on a few threads at startup.
 bool TerrainRenderer::build_shadow_field(const terrain::Theatre& th) {
     std::uint32_t w = 1;
     std::uint32_t h = 1;
@@ -893,9 +893,16 @@ bool TerrainRenderer::build_shadow_field(const terrain::Theatre& th) {
             static_cast<std::uint32_t>((field_north_ - field_south_) * kMetresPerDegree / kTexel),
             2U, max_dim);
         texels.assign(static_cast<std::size_t>(w) * h, 0);
-        const std::uint32_t threads = std::clamp(std::thread::hardware_concurrency(), 1U, 16U);
+        // More get in each other's way: 16 took twice as long.
+        const std::uint32_t threads = std::clamp(std::thread::hardware_concurrency(), 1U, 4U);
         std::vector<std::thread> pool;
-        const int level = th.sim_level();
+        pool.reserve(threads);
+        // The finest level has 16 times as many posts to read, and gives the same shadows.
+        int level = th.sim_level();
+        while (!th.height_rects(level - 1).empty() &&
+               terrain::span_deg(level - 1) / terrain::kCells * kMetresPerDegree <= kTexel) {
+            --level;
+        }
         for (std::uint32_t t = 0; t < threads; ++t) {
             pool.emplace_back([&, t] {
                 terrain::Theatre own;
