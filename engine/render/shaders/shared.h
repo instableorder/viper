@@ -72,8 +72,17 @@ struct FrameUniforms {
     vec4 air_shade;
     // x how high the sun counts for the exposure at most, as the sine of its height. Heaps of cloud
     // show their sides, which a high sun lights no better than one half way up. y how many times as
-    // bright it is between two closed decks (clouds::LightLeft). The rest unused.
+    // bright it is between two closed decks (clouds::LightLeft). z 1: the light on the air
+    // is not the same everywhere (air_places.glsl). The rest unused.
     vec4 cloud_look;
+};
+
+// The light that clouds leave the air at a place, and its mist (air_places.glsl; set 0 binding 10).
+#define VIPER_PLACES 64  // along each side of the square: clouds::kPlaces
+struct AirPlace {
+    vec4 shade;  // FrameUniforms::air_shade
+    vec4 mist;   // FrameUniforms::mist
+    vec4 taken;  // x as FrameUniforms::cloud_north.w; the rest unused
 };
 
 // Set 0 binding 5 (std430): written by exposure.comp at the end of a frame.

@@ -18,6 +18,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -474,5 +475,15 @@ struct Veil {
 // How wet the wettest place in each of many columns is, over what the air holds: how much drier it
 // has to be for only this share of them to hold cloud (g/kg).
 [[nodiscard]] float dryness(std::vector<float> wettest, float share);
+
+// A place between those of places(), `x` and `y` in the field (m).
+[[nodiscard]] Place place_at(std::span<const Place> places, float x, float y) noexcept;
+// Both at once, for a place: what the clouds over it leave of the light, and the air there.
+struct AirOver {
+    LightLeft left;
+    Air air;
+};
+[[nodiscard]] AirOver air_over(const Weather& weather, const Place& place, float sun_height,
+                               float eye) noexcept;
 
 }  // namespace viper::render::clouds

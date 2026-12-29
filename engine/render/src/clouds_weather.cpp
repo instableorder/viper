@@ -490,4 +490,50 @@ float dryness(std::vector<float> wettest, float share) {
     return wettest[static_cast<std::size_t>(at)];
 }
 
+Place place_at(std::span<const Place> places, float x, float y) noexcept {
+    const auto cell = [](float metres, float& part) {
+        const float at = metres * (static_cast<float>(kPlaces) / VIPER_WEATHER_TILE_M) - 0.5F;
+        part = at - std::floor(at);
+        return static_cast<int>(std::floor(at));
+    };
+    float fx = 0.0F;
+    float fy = 0.0F;
+    const int i = cell(x, fx);
+    const int j = cell(y, fy);
+    const auto look = [&](int di, int dj) -> const Place& {
+        const auto wrapped = [](int v) { return static_cast<std::size_t>(v & (kPlaces - 1)); };
+        return places[wrapped(j + dj) * kPlaces + wrapped(i + di)];
+    };
+    const auto between = [](const Place& a, const Place& b, float t) {
+        return Place{std::lerp(a.heaps, b.heaps, t), std::lerp(a.tall, b.tall, t),
+                     std::lerp(a.closed, b.closed, t), std::lerp(a.base, b.base, t)};
+    };
+    return between(between(look(0, 0), look(1, 0), fx), between(look(0, 1), look(1, 1), fx), fy);
+}
+
+AirOver air_over(const Weather& weather, const Place& place, float sun_height, float eye) noexcept {
+    // As it is under cumulus, and under a closed deck; between the two as the deck opens
+    // (clouds_weather_store.comp, opened()).
+    Weather open = weather;
+    open.base += place.base;
+    open.cover = place.heaps;
+    open.depth = 900.0F;
+    open.rolls = 0.0F;
+    open.cells = 0.0F;
+    Weather closed = kOvercast;
+    closed.base = open.base;
+    const float share = smoothstep(0.30F, 0.75F, place.closed);
+    const LightLeft a = light_left(open, sun_height);
+    const LightLeft b = light_left(closed, sun_height);
+    const Air in_open = air_around(open, a, eye);
+    const Air in_closed = air_around(closed, b, eye);
+    const auto mix = [share](const float4& u, const float4& v) {
+        return float4{std::lerp(u.x, v.x, share), std::lerp(u.y, v.y, share),
+                      std::lerp(u.z, v.z, share), std::lerp(u.w, v.w, share)};
+    };
+    return {{std::lerp(a.under_low, b.under_low, share),
+             std::lerp(a.under_high, b.under_high, share), std::lerp(a.again, b.again, share)},
+            {mix(in_open.mist, in_closed.mist), mix(in_open.shade, in_closed.shade)}};
+}
+
 }  // namespace viper::render::clouds

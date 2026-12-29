@@ -13,7 +13,7 @@ void main() {
     float r = frame.atmo.z;
     mat3 to_local = mat3(frame.sky_frame);
     vec3 ld = to_local * dir;
-    vec3 L = texture(skyview_lut, skyview_uv(ld, r)).rgb;
+    vec3 L = texture(skyview_lut, skyview_uv(ld, r, float(textureSize(skyview_lut, 0).x))).rgb;
     float c = dot(dir, sun);
     float cos_radius = frame.sun_dir.w;
     if (c > cos_radius - 2e-5 && ray_sphere(vec3(0.0, 0.0, r), ld, bottom_radius()) < 0.0) {

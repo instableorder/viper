@@ -34,9 +34,9 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | shadow clear, shadow cull N, shadow draw N, shadow readback | with `--stress-shadows`: per level of the sun maps a cull of the casters and a depth-only draw; no pass in a frozen frame, below 3 degrees of sun or above the maps' reach |
 | transmittance + multiple scattering | atmosphere tables, only when the haze setting changes |
 | clouds light | with clouds: a part of their light volumes, while the sun moves (below); their shade on the ground (`clouds_shade.comp`), read by every lit surface of the scene (`cloud_shade.glsl`) |
-| sky view | sky radiance by direction for the eye (256 x 192, rows concentrated at the horizon) |
+| sky view | sky radiance by direction for the eye (512 x 192, all round, rows concentrated at the horizon) |
 | sky irradiance | ambient light from the sky and ground, as spherical harmonics (9 coefficients) |
-| aerial perspective | the haze volume: in-scattering and transmittance by direction and distance from the eye, 64 x 64 x 32, aligned with the sky (azimuth from the sun, elevation from the horizon) and shared by all views |
+| aerial perspective | the haze volume: in-scattering and transmittance by direction and distance from the eye, 128 x 64 x 32, aligned with the sky (azimuth from the sun, elevation from the horizon) and shared by all views |
 | scene | the stress scene (`--stress`), terrain, backdrop, models, sky, cockpit into an HDR target (RGBA16F, D32), 4x MSAA; then a blended phase: model blend parts, then cockpit glass last |
 | resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014); velocity takes sample 0 |
 | clouds march, clouds far, clouds far keep, clouds upsample | with clouds, on the main view after its resolve: near clouds ray marched at a fraction of the target's size; a ninth of the far ones, once for all eyes, and the rest found again from the last frame; then all laid over the scene colour by its resolved depth (below) |
@@ -140,6 +140,7 @@ kind of cloud has its own way on top of that, all in `clouds_weather_store.comp`
 | Clouds | How |
 | --- | --- |
 | banks, layers, broken cloud | the eddies alone; where the air lies still small ones are held down, so banks stay smooth; in the moist air round them hangs thin cloud, torn to wisps (`smoke`, `Weather::wisps`) |
+| a sky that closes (`changing`) | shapes, by place: a map (`clouds::places`) says how many cumulus there are, how high they grow and begin, and how far a sheet of low heads has closed (`Low`, `opened`; `PLACES` in the shader). Cumulus begin small, the sheet opens along its seams |
 | closed stratus, stratocumulus | rolls with thin seams between them that are bright from below, and broad swells. `overcast`, `decks`: shapes, the rolls are made of low round heads side by side, as on cumulus but pressed flat (`rolled`), and stand out twice as far where clouds grow (`Weather::growth`); `high-fog`: a top and a base with heads on them, which the eddies roughen (`deck`) |
 | cumulus, congestus, streets | shapes, see below: clusters of turrets on one base, as many and as high as the eddies wider than 500 m have made the air wet there; most stay flat, few grow into towers |
 | a closed field of congestus | shapes: ranges some kilometres wide with deep valleys that end in cloud, the same turrets on them, mist in the valleys |
@@ -206,6 +207,10 @@ the light (`exposure.comp`): by the picture alone a closed deck comes out grey, 
 brighter than that says, for light goes to and fro (`LightLeft::again`). In thick mist, where all is as bright as the mist, the picture
 alone is right. The air between two decks gets that light, too, or far clouds would vanish in a dark blue band. The haze volume is too coarse to know that a cloud's base hides the bright air over it: for an eye under closed cloud
 that air is as dark in it as under the cloud (`atmo_aerial.comp`).
+
+*By place.* Where the sky is not the same everywhere, neither is the light on the air: `clouds::air_over` says for each place of the map what the
+clouds over it leave and how much mist there is, and the haze volume and the sky-view table look it up along their way
+(`air_places.glsl`). The frame's own numbers are those over the eye: the exposure goes by them. All other skies use only these.
 
 *Far clouds* (beyond 3.5 km) are marched into one image for both eyes that is as fine as the middle of a headset's
 image and stays where it is while the head turns; one in nine of its pixels is marched in each frame, the others

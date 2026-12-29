@@ -327,6 +327,37 @@ VIPER_TEST("cloud weather: a sky that closes does so from one side, and nowhere 
     CHECK(share_closed(places(w)) > 0.99);
 }
 
+VIPER_TEST("cloud weather: the light on the air is that of the clouds over a place") {
+    Weather w = kChanging;
+    w.closing = 0.5F;
+    const std::vector<Place> all = places(w);
+    const auto [open, closed] = std::minmax_element(
+        all.begin(), all.end(), [](const Place& a, const Place& b) { return a.closed < b.closed; });
+    constexpr float kLow = 300.0F;
+    const AirOver under_open = air_over(w, *open, 0.7F, kLow);
+    const AirOver under_closed = air_over(w, *closed, 0.7F, kLow);
+    CHECK(under_open.left.under_low > 0.75F && under_closed.left.under_low < 0.5F);
+    // It is hazier there, and all of that is gone for an eye over the deck.
+    CHECK(under_closed.air.mist.x > 2.0F * under_open.air.mist.x);
+    CHECK(under_closed.air.shade.x > 0.5F);
+    const AirOver over_closed = air_over(w, *closed, 0.7F, 9000.0F);
+    CHECK(over_closed.air.mist.x == 0.0F && over_closed.air.shade.x == 0.0F);
+    // On the way from one to the other nothing jumps.
+    const float cell = VIPER_WEATHER_TILE_M / static_cast<float>(kPlaces);
+    float last = -1.0F;
+    for (int i = 0; i <= 4 * kPlaces; ++i) {
+        const float x = 0.25F * cell * static_cast<float>(i) - 7000.0F;
+        const float left = air_over(w, place_at(all, x, 12000.0F), 0.7F, kLow).left.under_low;
+        CHECK(last < 0.0F || std::abs(left - last) < 0.05F);
+        last = left;
+    }
+    // It repeats with the field.
+    const Place here = place_at(all, 1234.0F, 777.0F);
+    const Place there =
+        place_at(all, 1234.0F - 2.0F * VIPER_WEATHER_TILE_M, 777.0F + VIPER_WEATHER_TILE_M);
+    CHECK(std::abs(here.closed - there.closed) < 1e-3F && std::abs(here.base - there.base) < 1.0F);
+}
+
 VIPER_TEST("cloud weather: a deck turns over at the width of its cells, and only there more") {
     Weather cells = kOvercast;
     cells.cells = 0.9F;

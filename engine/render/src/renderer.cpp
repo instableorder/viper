@@ -586,6 +586,7 @@ bool Renderer::create_view_sets(ViewState& v) {
             .image(kAerialLut, kSampled, a.aerial().view, kRead, s)
             .buffer(kExposureBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_->exposure.buffer())
             .buffer(kSkyIrradianceBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, a.sky_irradiance())
+            .image(kAirPlaces, kSampled, m_->atmosphere.air_places().view, kRead, a.repeating())
             .write(dev_.device(), v.sets[i]);
     }
     bind_cloud_shade(v.sets);
@@ -855,19 +856,38 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         const Mat3d sky = sky_frame(shared_ref, scene.sun_dir);
         u.sky_frame = to_float4x4(sky);
         const float3 cloud_sun = clouds::field_sun(sim::normalized(scene.sun_dir), sky.r[2]);
-        const clouds::LightLeft left_on_air = cloud_shade ? clouds::light_left(sky_now, cloud_sun.z)
-                                                          : clouds::LightLeft{1.0F, 1.0F, 1.0F};
-        u.cloud_east =
-            to_float4(clouds::field_frame().east, cloud_shade ? left_on_air.under_high : 0.0F);
-        u.cloud_sun = {cloud_sun.x, cloud_sun.y, cloud_sun.z, sky_now.base};
-        u.cloud_north = to_float4(clouds::field_frame().north, 1.0F - left_on_air.under_low);
-        if (cloud_shade) {
-            const clouds::Air air =
-                clouds::air_around(sky_now, left_on_air, static_cast<float>(eye_h));
-            u.mist = air.mist;
-            u.air_shade = air.shade;
+        const std::span<const clouds::Place> places =
+            cloud_shade ? m.clouds->places() : std::span<const clouds::Place>{};
+        // What the clouds leave of the light where the eye is.
+        const auto eye = static_cast<float>(eye_h);
+        clouds::AirOver over{{1.0F, 1.0F, 1.0F}, {}};
+        if (!places.empty()) {
+            const gpu::vec4& at = u.views[0].cloud_eye;
+            over =
+                clouds::air_over(sky_now, clouds::place_at(places, at.x, at.y), cloud_sun.z, eye);
+        } else if (cloud_shade) {
+            over.left = clouds::light_left(sky_now, cloud_sun.z);
+            over.air = clouds::air_around(sky_now, over.left, eye);
         }
-        u.cloud_look = {sky_now.heap > 0.0F ? 0.62F : 1.0F, left_on_air.again, 0.0F, 0.0F};
+        u.cloud_east =
+            to_float4(clouds::field_frame().east, cloud_shade ? over.left.under_high : 0.0F);
+        u.cloud_sun = {cloud_sun.x, cloud_sun.y, cloud_sun.z, sky_now.base};
+        u.cloud_north = to_float4(clouds::field_frame().north, 1.0F - over.left.under_low);
+        u.mist = over.air.mist;
+        u.air_shade = over.air.shade;
+        u.cloud_look = {sky_now.heap > 0.0F ? 0.62F : 1.0F, over.left.again,
+                        places.empty() ? 0.0F : 1.0F, 0.0F};
+        if (d.spec == nullptr && !places.empty()) {
+            std::vector<gpu::AirPlace> air;
+            air.reserve(places.size());
+            for (const clouds::Place& p : places) {
+                const clouds::AirOver there = clouds::air_over(sky_now, p, cloud_sun.z, eye);
+                air.push_back({there.air.shade,
+                               there.air.mist,
+                               {1.0F - there.left.under_low, 0.0F, 0.0F, 0.0F}});
+            }
+            m.atmosphere.set_air_places(air, frame_index_);
+        }
         if (d.spec == nullptr) {
             m.atmosphere.set_mist(u.mist);
         }

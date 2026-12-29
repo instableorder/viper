@@ -1,6 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// Sky-view table (256 x 192) for the reference eye (view 0): sky radiance by
+// Sky-view table (512 x 192) for the reference eye (view 0): sky radiance by
 // direction, including the sphere's ground below the horizon.
 #include "atmosphere.glsl"
 
@@ -13,10 +13,9 @@ void main() {
     if (p.x >= size.x || p.y >= size.y) {
         return;
     }
-    vec2 uv = (vec2(p) + 0.5) / vec2(size);
     float r = frame.atmo.z;
     vec3 o = vec3(0.0, 0.0, r);
-    vec3 d = skyview_dir(uv, r);
+    vec3 d = skyview_dir(p, vec2(size), r);
     mat3 to_local = mat3(frame.sky_frame);
     vec3 sun = to_local * frame.sun_dir.xyz;
     float t_ground = ray_sphere(o, d, bottom_radius());
@@ -24,7 +23,7 @@ void main() {
     float t_max = t_ground > 0.0 ? t_ground : t_top;
     vec3 L = vec3(0.0);
     if (t_max > 0.0) {
-        Scatter s = integrate(o, d, t_max, sun, frame.mist.x > 0.0 ? 64 : 32);
+        Scatter s = integrate(o, d, t_max, sun, frame.mist.x > 0.0 || air_by_place() ? 64 : 32);
         L = s.radiance;
         if (t_ground > 0.0) {
             vec3 x = o + d * t_ground;

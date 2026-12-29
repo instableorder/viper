@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 // What all clouds together leave of the light below them (cloud_shade.glsl): r sunlight straight on, g sunlight
 // scattered about, b light from the sky. A texel stands for the way to the sun through its place at the clouds' base.
+#include "air_places.glsl"
 #include "common.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -28,7 +29,7 @@ void main() {
     vec2 from = at.xy + per_m.xy * ((pc.layer.y + 300.0) * 0.5 / 32.0 - 100.0);
     float tau = textureLod(sun_depth, vec3(from / VIPER_CLOUDS_MAP_M, 0.5), 0.0).r;
     // Light from the sky comes from all sides: under clouds what is left of it on average.
-    float sky = (1.0 - frame.cloud_north.w) * frame.cloud_east.w;
+    float sky = (1.0 - air_here(at.xy).taken) * frame.cloud_east.w;
 
     float straight = exp(-SCATTERED_ASIDE * tau);
     straight *= veils_leave(at, to_sun, 1.0);

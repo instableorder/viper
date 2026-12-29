@@ -175,7 +175,8 @@ public:
 
     // What clouds are like from place to place, for clouds_weather_store.comp.
     [[nodiscard]] Image map(const std::vector<clouds::Place>& places) {
-        static_assert(sizeof(clouds::Place) == 4 * sizeof(float));
+        static_assert(sizeof(clouds::Place) == 4 * sizeof(float) &&
+                      clouds::kPlaces == VIPER_PLACES);
         ImageDesc desc;
         desc.format = VK_FORMAT_R32G32B32A32_SFLOAT;
         desc.extent = {clouds::kPlaces, clouds::kPlaces, 1};

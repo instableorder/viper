@@ -87,6 +87,9 @@ void set_viewport(VkCommandBuffer cmd, VkExtent2D extent) {
 // the veils.
 CloudsPass::CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds::Weather& sky)
     : ctx_(ctx), atmosphere_(atmosphere), sky_(sky) {
+    if (sky_.closing >= 0.0F) {
+        places_ = clouds::places(sky_);
+    }
     if (!ctx_.gpu().storage_image_extended()) {
         VIPER_LOG_ERROR("render",
                         "clouds: the GPU cannot write the light volumes "
@@ -279,18 +282,21 @@ void CloudsPass::add_shade_pass(PrepareContext& ctx) {
     const std::array<float, 4> l = layer();
     push.layer = {l[0], l[1], l[2], l[3]};
     write_veils(push.veils);
-    ctx.graph.add_pass(
-        "clouds light", {{&sun_depth_, Use::SampledCompute}, {&shade_, Use::StorageWrite}},
-        [this, push, frame_set = ctx.frame_set](PassContext& c) {
-            const VkDescriptorSet sets[] = {frame_set, light_set_};
-            vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shade_pipe_);
-            vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, light_layout_, 0, 2,
-                                    sets, 0, nullptr);
-            vkCmdPushConstants(c.cmd, light_layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-            const std::uint32_t groups = shade_.extent.width / 8;
-            vkCmdDispatch(c.cmd, groups, groups, 1);
-            c.dispatch_groups += std::uint64_t{groups} * groups;
-        });
+    ctx.graph.add_pass("clouds light",
+                       {{&sun_depth_, Use::SampledCompute},
+                        {&atmosphere_.air_places(), Use::SampledCompute},
+                        {&shade_, Use::StorageWrite}},
+                       [this, push, frame_set = ctx.frame_set](PassContext& c) {
+                           const VkDescriptorSet sets[] = {frame_set, light_set_};
+                           vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shade_pipe_);
+                           vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                                   light_layout_, 0, 2, sets, 0, nullptr);
+                           vkCmdPushConstants(c.cmd, light_layout_, VK_SHADER_STAGE_ALL, 0,
+                                              sizeof(push), &push);
+                           const std::uint32_t groups = shade_.extent.width / 8;
+                           vkCmdDispatch(c.cmd, groups, groups, 1);
+                           c.dispatch_groups += std::uint64_t{groups} * groups;
+                       });
 }
 
 void CloudsPass::write_veils(std::span<gpu::vec4> veils) const {

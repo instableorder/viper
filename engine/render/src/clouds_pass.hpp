@@ -66,6 +66,8 @@ public:
     [[nodiscard]] VkExtent2D march_extent() const noexcept { return last_march_extent_; }
 
     [[nodiscard]] const clouds::Weather& sky() const noexcept { return sky_; }
+    // What low clouds are like from place to place; empty if it is the same everywhere.
+    [[nodiscard]] std::span<const clouds::Place> places() const noexcept { return places_; }
     // The light and the far view show this sky as it stays, as long as nothing moves.
     [[nodiscard]] bool settled() const noexcept {
         return lit_ && next_part_ == 0 && unsettled_ == 0;
@@ -146,6 +148,7 @@ private:
     std::uint64_t frame_ = 0;
     RenderSettings settings_;
     clouds::Weather sky_;
+    std::vector<clouds::Place> places_;
     std::unique_ptr<CloudsWeather> weather_;
     Image sun_depth_;  // of cloud over the ground
     Image shade_;      // what that leaves of the light
