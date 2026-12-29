@@ -222,7 +222,7 @@ voxels are, too, from 20 m within 8 km to 640 m at 260 km: what is farther away 
 9 pixels of a headset. One volume holds all of them, one over the other, 1.1 GB, as much as one of the other skies takes. At its rim each is blended with the next.
 
 - *What stands where* comes from a map of 64 x 64 places over 655 km (`clouds::Place`: how many cumulus, how closed a sheet, how high and deep, how far one
-  sees, how much veil above). It is the app that fills it from the weather model (`apps/viper/weather_sky.*`). All clouds are shapes that need no more
+  sees, the same for middle cloud, how much veil above). It is the app that fills it from the weather model (`apps/viper/weather_sky.*`). All clouds are shapes that need no more
   than the numbers of their place (`clouds_low_shapes.glsl`), so any part of any box can be made at any time, and always comes out the same.
 - *They move with the aircraft* a tile at a time. Along the ground each box repeats after its own width, so what comes in on one side overwrites what is left
   behind on the other. A strip is made in small pieces over some seconds, clouds first, then their light, before it is used (`VIPER_BOX_USED`). That takes
@@ -232,8 +232,10 @@ voxels are, too, from 20 m within 8 km to 640 m at 260 km: what is farther away 
 - *Light.* A box begins with what the next wider one holds and refines that, which takes a tenth of the work. Its cells are four voxels wide: in the wide boxes
   crests of cloud lie between them and would be dark, so there the light is corrected by how far a place lies behind the true rim, and
   behind the one the cells know (`weather_glow_thrown`).
-- *Middle cloud* has no shape of its own yet: with the cirrostratus it is one grey sheet at 8 km (`Place::lid`), through which the sun is a bright patch.
-  Light goes to and fro between it and closed cloud below. Storms with anvils and fog on the ground are missing as well.
+- *Middle cloud* is a second sheet at a height of its own (`middle_sheet`): flocks of small heads at first, one smooth grey layer where it covers the sky. Before rain the
+  cirrostratus over it gets so thick (`Place::lid`) that the sun is a pale patch. What several sheets hold back of the light adds up as resistances do, as light goes
+  to and fro between them (`clouds::air_over`).
+- *Missing:* storms with anvils, fog on the ground, rain one can see falling.
 
 *Far clouds* (beyond 3.5 km) are marched into one image for both eyes that is as fine as the middle of a headset's
 image and stays where it is while the head turns; one in nine of its pixels is marched in each frame, the others

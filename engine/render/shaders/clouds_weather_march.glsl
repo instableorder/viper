@@ -586,6 +586,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             next_light = blind ? vec3(0.0) : WEATHER_GLOWS ? weather_glow_lit(there, p, next_foot, sunlight, light.to_sun, glow_phase, -log(max(seen.transmittance * weather_left_before, 0.01)), many)
                                  : weather_lit(there, p, next_foot, sunlight, light, ahead, many);
             next_thrown = WEATHER_GLOWS ? weather_glow_thrown(there, p, all_sunlight, light) : vec3(0.0);
+
             shown = 0.0;
         }
         if (unlit) {
