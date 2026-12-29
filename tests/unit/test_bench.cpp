@@ -196,9 +196,39 @@ VIPER_TEST("bench: late frames are display-time gaps over one and a half periods
     LateFrames steady;
     CHECK(steady.mean_interval_ms() == 0.0);
     for (std::int64_t f = 0; f < 5; ++f) {
-        steady.on_frame(1'000'000'000 + f * 26'000'000, 22'000'000);  // half rate: none late
+        // Half rate from the first frame on: only the interval shows it.
+        steady.on_frame(1'000'000'000 + f * 26'000'000, 22'000'000);
     }
     CHECK(steady.late() == 0 && near(steady.mean_interval_ms(), 26.0));
+}
+
+VIPER_TEST("bench: the headset's rate is measured, whatever the runtime claims") {
+    constexpr std::int64_t kReal = 13'333'333;
+    constexpr std::int64_t kClaimed = 11'111'111;  // SteamVR's, for a headset at 75 Hz
+    LateFrames lf;
+    std::int64_t t = 1'000'000'000;
+    CHECK(!lf.on_frame(t, kClaimed) && lf.period_ns() == kClaimed);
+    for (int f = 0; f < 200; ++f) {
+        t += kReal + (f % 2 == 0 ? 150'000 : -150'000);
+        CHECK(!lf.on_frame(t, kClaimed));
+    }
+    const auto measured = [&] { return static_cast<double>(lf.period_ns()) * 1e-6; };
+    CHECK(std::abs(measured() - 13.33) < 0.2);
+    CHECK(lf.rate_text().ends_with("(the runtime says 90.0)"));
+    // Now one frame for two of the headset's pictures.
+    for (int f = 0; f < 50; ++f) {
+        t += 2 * kReal;
+        CHECK(lf.on_frame(t, 2 * kClaimed));
+    }
+    CHECK(lf.late() == 50 && lf.missed_periods() == 50 && lf.periods_given() == 2);
+    CHECK(std::abs(measured() - 13.33) < 0.2);
+    CHECK(near(lf.missed_share(), 50.0 / 301.0));
+    CHECK(lf.missed_lately() > lf.missed_share());  // the last 10 s are less than all
+    for (int f = 0; f < 1000; ++f) {
+        t += kReal;
+        lf.on_frame(t, kClaimed);
+    }
+    CHECK(lf.late() == 50 && lf.missed_lately() == 0.0);
 }
 
 VIPER_TEST("bench: json strings are escaped") {
@@ -456,19 +486,23 @@ VIPER_TEST("bench: a lasting change of the runtime's lead is reported once, a sh
     CHECK(contains(log.recent(), "| gpu 5.0 | ahead 2"));
 }
 
-VIPER_TEST("bench: a runtime that halves the frame rate is reported") {
+VIPER_TEST("bench: a runtime that halves the frame rate is reported, once for all its frames") {
     LateFrameLog log{2};
     std::vector<std::string> reports;
     std::int64_t now = 1'000'000'000;
-    for (int f = 0; f < 20; ++f) {
-        const std::int64_t period = f < 10 ? 11'111'111 : 22'222'222;
+    for (int f = 0; f < 28; ++f) {
+        const std::int64_t period = f < 10 || f >= 20 ? 11'111'111 : 22'222'222;
         now += period;
         log.mark(VrStage::Wait, static_cast<std::uint64_t>(now));
         for (std::string& r : log.finish(now + 17'000'000, period + f % 2, 9.0)) {
             reports.push_back(std::move(r));
         }
     }
-    CHECK(reports.size() == 1 && contains(reports[0], "period is now 22.2 ms, was 11.1"));
+    CHECK(reports.size() == 3);
+    CHECK(contains(reports[0], "a frame only every 22.2 ms from here (2 periods); gpu 9.0 ms"));
+    CHECK(contains(reports[1], "late frame 10 "));
+    CHECK(contains(reports[2], "a frame every 11.1 ms again"));
+    CHECK(log.late().late() == 10 && log.late().missed_periods() == 10);
 }
 
 VIPER_TEST("bench: a sweep runs linearly from the first sampled frame to the last") {

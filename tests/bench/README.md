@@ -50,9 +50,12 @@ the same GPU and driver; every row says which.
   on). It skews timings, so it never shares a run with timed rows; those rows
   are not tabled, they only have to be clean.
 - **VR rows** state the refresh rate the run was labelled with (set in the
-  runtime: 75 Hz, the owner's setting) and the runtime's frame period. Late
+  runtime: 75 Hz, the owner's setting) and the runtime's frame period. That is what the
+  runtime claims, and SteamVR on Linux claims 11.11 ms (90 Hz) at 75 Hz, too. Late
   frames are counted from the runtime's predicted display times: a frame is late
-  when the display time moved by more than 1.5 periods since the previous one.
+  when the display time moved by more than 1.5 of the headset's own periods, which are
+  measured, since the previous one. At half rate every frame is late (in rows up to
+  0751490 none was: there only the frame interval shows it).
   The head stays where the run found it, turned level along the camera's heading.
   (Up to 40112a8a51 the headset's pitch and roll stayed in the view.)
 - **Camera:** from `nellis.cameras`, in the form of `viper --air`

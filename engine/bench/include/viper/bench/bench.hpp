@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <span>
 #include <string>
@@ -177,22 +178,48 @@ struct FrameRecord {
 
 // ---- OpenXR frame timing --------------------------------------------------------
 
-// A frame is late when the display time moved by more than 1.5 periods since
-// the previous frame: the runtime reprojected or repeated an earlier picture.
-// The periods missed are counted too.
+// A frame is late when the display time moved by more than 1.5 of the headset's
+// periods since the previous frame: the runtime reprojected or repeated an
+// earlier picture. The periods missed are counted too. When the runtime halves
+// the frame rate, every frame is late.
+//
+// The headset's period is measured. The one the runtime claims can be wrong:
+// SteamVR on Linux claims 90 Hz for a headset that it runs at 75. How many
+// periods it gives a frame is right: the claim doubles at half rate.
 class LateFrames {
 public:
-    void on_frame(std::int64_t display_time_ns, std::int64_t period_ns);
+    // Whether this frame is late. `claimed_ns`: the runtime's period.
+    bool on_frame(std::int64_t display_time_ns, std::int64_t claimed_ns);
+
+    // The headset's; the runtime's claim until enough frames were shown, 0 before the first.
+    [[nodiscard]] std::int64_t period_ns() const noexcept { return period_ns_; }
+    // How many of them the runtime gives a frame.
+    [[nodiscard]] std::int64_t periods_given() const noexcept { return given_; }
+    // Shares of the headset's pictures without a new frame, 0..1: since the start, and in the
+    // last ten seconds.
+    [[nodiscard]] double missed_share() const noexcept;
+    [[nodiscard]] double missed_lately() const noexcept;
+    // "75.0 Hz", and what the runtime claims if that is something else.
+    [[nodiscard]] std::string rate_text() const;
 
     [[nodiscard]] std::uint32_t frames() const noexcept { return frames_; }
     [[nodiscard]] std::uint32_t late() const noexcept { return late_; }
     [[nodiscard]] std::uint32_t missed_periods() const noexcept { return missed_; }
-    // The mean step of the display time, 0 before the second frame. A runtime that
-    // halves the frame rate doubles its period with it: no frame is late then, but
-    // this shows it.
+    // The mean step of the display time, 0 before the second frame.
     [[nodiscard]] double mean_interval_ms() const noexcept;
 
 private:
+    struct Shown {
+        std::int64_t at_ns = 0;
+        std::uint32_t missed = 0;  // periods before it
+    };
+    static constexpr std::size_t kEnough = 32;
+    std::array<std::int64_t, 128> steps_{};  // the latest ones, each for one period
+    std::size_t measured_ = 0;               // steps in all
+    std::int64_t period_ns_ = 0;
+    std::int64_t claimed_ns_ = 0;  // the shortest so far: that for one period
+    std::int64_t given_ = 0;
+    std::deque<Shown> lately_;
     std::int64_t first_ = 0;
     std::optional<std::int64_t> previous_;
     std::uint32_t frames_ = 0;
@@ -211,7 +238,8 @@ inline constexpr std::size_t kVrStages = 7;
 //
 // It also reports when the runtime starts handing out frames earlier or later
 // before their display, for good: SteamVR does so after some late frames; and when
-// it changes its frame period: SteamVR doubles it for an app that is too slow.
+// it gives a frame more periods or fewer: SteamVR halves the rate of an app that is
+// too slow for a frame. Of the late frames in a row only the first is reported.
 class LateFrameLog {
 public:
     explicit LateFrameLog(std::uint32_t gpu_delay) : gpu_delay_(gpu_delay) {}
@@ -239,7 +267,8 @@ private:
     [[nodiscard]] std::string stages(std::uint64_t last) const;  // three frames up to `last`
     [[nodiscard]] std::optional<std::string> follow_lead(double ahead_ms);
     std::uint32_t gpu_delay_;
-    std::int64_t period_ns_ = 0;
+    std::int64_t given_ = 0;  // LateFrames::periods_given
+    bool was_late_ = false;
     std::array<Entry, kKept> entries_{};
     Entry current_{};
     std::uint64_t last_mark_ns_ = 0;

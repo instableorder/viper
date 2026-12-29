@@ -270,19 +270,70 @@ double LateFrames::mean_interval_ms() const noexcept {
                : static_cast<double>(previous_.value_or(first_) - first_) * 1e-6 / (frames_ - 1);
 }
 
-void LateFrames::on_frame(std::int64_t display_time_ns, std::int64_t period_ns) {
+bool LateFrames::on_frame(std::int64_t display_time_ns, std::int64_t claimed_ns) {
+    const std::optional<std::int64_t> previous = std::exchange(previous_, display_time_ns);
     ++frames_;
-    if (!previous_) {
+    if (!previous) {
         first_ = display_time_ns;
     }
-    if (previous_ && period_ns > 0) {
-        const std::int64_t gap = display_time_ns - *previous_;
-        if (gap * 2 > period_ns * 3) {
-            ++late_;
-            missed_ += static_cast<std::uint32_t>((gap + period_ns / 2) / period_ns) - 1;
-        }
+    if (claimed_ns <= 0) {
+        return false;
     }
-    previous_ = display_time_ns;
+    claimed_ns_ = claimed_ns_ == 0 ? claimed_ns : std::min(claimed_ns_, claimed_ns);
+    given_ = std::max<std::int64_t>((claimed_ns + claimed_ns_ / 2) / claimed_ns_, 1);
+    if (measured_ < kEnough) {
+        period_ns_ = claimed_ns_;
+    }
+    if (!previous) {
+        return false;
+    }
+    const std::int64_t gap = display_time_ns - *previous;
+    steps_[measured_++ % steps_.size()] = gap / given_;
+    if (measured_ >= kEnough) {
+        // The median: a frame that is late without the runtime's leave took two periods for one.
+        std::array<std::int64_t, std::tuple_size_v<decltype(steps_)>> sorted = steps_;
+        const auto end =
+            sorted.begin() + static_cast<std::ptrdiff_t>(std::min(measured_, sorted.size()));
+        const auto middle = sorted.begin() + (end - sorted.begin()) / 2;
+        std::nth_element(sorted.begin(), middle, end);
+        period_ns_ = std::max<std::int64_t>(*middle, 1);
+    }
+    const bool late = gap * 2 > period_ns_ * 3;
+    const auto missed =
+        late ? static_cast<std::uint32_t>((gap + period_ns_ / 2) / period_ns_) - 1 : 0U;
+    late_ += late ? 1 : 0;
+    missed_ += missed;
+    constexpr std::int64_t kLately = 10'000'000'000;
+    lately_.push_back({display_time_ns, missed});
+    while (lately_.front().at_ns < display_time_ns - kLately) {
+        lately_.pop_front();
+    }
+    return late;
+}
+
+double LateFrames::missed_share() const noexcept {
+    return frames_ == 0 ? 0.0
+                        : static_cast<double>(missed_) / (static_cast<double>(frames_) + missed_);
+}
+
+double LateFrames::missed_lately() const noexcept {
+    std::uint32_t missed = 0;
+    for (const Shown& s : lately_) {
+        missed += s.missed;
+    }
+    const std::size_t all = lately_.size() + missed;
+    return all == 0 ? 0.0 : static_cast<double>(missed) / static_cast<double>(all);
+}
+
+std::string LateFrames::rate_text() const {
+    if (period_ns_ == 0) {
+        return {};
+    }
+    const double real = 1e9 / static_cast<double>(period_ns_);
+    const double claimed = 1e9 / static_cast<double>(claimed_ns_);
+    return std::abs(claimed - real) < 0.02 * real
+               ? std::format("{:.1f} Hz", real)
+               : std::format("{:.1f} Hz (the runtime says {:.1f})", real, claimed);
 }
 
 void LateFrameLog::mark(VrStage stage, std::uint64_t now_ns) {
@@ -340,26 +391,25 @@ std::vector<std::string> LateFrameLog::finish(std::int64_t display_ns, std::int6
     if (frame_ >= gpu_delay_) {
         entries_[(frame_ - gpu_delay_) % kKept].gpu_ms = gpu_ms;
     }
-    const std::uint32_t before = late_.late();
-    late_.on_frame(display_ns, period_ns);
-    if (late_.late() != before && !reported_ && frame_ >= 2) {
+    const bool late = late_.on_frame(display_ns, period_ns);
+    if (late && !was_late_ && !reported_ && frame_ >= 2) {
         reported_ = frame_;
     }
+    was_late_ = late;
     std::vector<std::string> reports;
     if (reported_ && frame_ == *reported_ + gpu_delay_) {
         reports.push_back(std::format("late frame {} ({} so far); ms, the late one last:{}",
                                       *reported_, late_.late(), stages(*reported_)));
         reported_.reset();
     }
-    if (period_ns > 0 && period_ns != period_ns_) {
-        // Predictions wobble a little; a changed frame rate is a large step.
-        if (period_ns_ > 0 && std::abs(period_ns - period_ns_) > period_ns_ / 4) {
-            reports.push_back(std::format(
-                "the runtime's frame period is now {:.1f} ms, was {:.1f}; gpu {:.1f} ms",
-                static_cast<double>(period_ns) * 1e-6, static_cast<double>(period_ns_) * 1e-6,
-                gpu_ms));
-        }
-        period_ns_ = period_ns;
+    const std::int64_t before = std::exchange(given_, late_.periods_given());
+    if (before != 0 && given_ != before) {
+        const double each = static_cast<double>(given_ * late_.period_ns()) * 1e-6;
+        reports.push_back(
+            given_ > 1 ? std::format("a frame only every {:.1f} ms from here ({} periods); gpu "
+                                     "{:.1f} ms",
+                                     each, given_, gpu_ms)
+                       : std::format("a frame every {:.1f} ms again; gpu {:.1f} ms", each, gpu_ms));
     }
     if (auto lead = follow_lead(current_.ahead_ms)) {
         reports.push_back(std::move(*lead));
