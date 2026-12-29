@@ -143,6 +143,8 @@
 //                          everywhere, and goes on. Another number is another history of highs,
 //                          lows and fronts. As
 //                          --clouds-weather weather, which takes 1
+//     --weather-climate N  that of data/climate/N.csv, wherever one flies (default: the one of the
+//     airfield closest by)
 //     --weather-lively F   how much weather there is in it, 0.25..3 (default 1: as the climate is,
 //     data/climate)
 //     --clouds-quality Q   reference (the best there is, up to about 4 ms in a headset), high,
@@ -406,6 +408,7 @@ struct Options {
     render::clouds::Weather sky = render::clouds::kScattered;
     std::uint32_t weather_seed = 1;
     double weather_lively = 1.0;
+    std::string weather_climate;  // empty: the closest
     render::clouds::Quality clouds_quality = render::clouds::Quality::Target;
     double clouds_keep = render::RenderSettings{}.clouds_keep;
     bool clouds_far_view = true;
@@ -642,6 +645,8 @@ bool parse_options(std::span<const std::string> args, bool view_only, Options& o
             ok = parse_number(value(), o.weather_seed);
             o.sky = render::clouds::kOfTheTheatre;
             o.clouds = true;
+        } else if (a == "--weather-climate") {
+            o.weather_climate = value();
         } else if (a == "--weather-lively") {
             ok = parse_number(value(), o.weather_lively) && o.weather_lively >= 0.25 &&
                  o.weather_lively <= 3.0;
@@ -2339,11 +2344,23 @@ int main(int argc, char** argv) {
             if (last_seen && !weather_sky) {
                 const sim::geo::Geodetic at = sim::geo::to_geodetic(last_seen->eye);
                 try {
-                    const viper::world::Climate climate = viper::app::climate_near(
-                        std::filesystem::path{o.data_dir} / "climate", sim::to_degrees(at.latitude),
-                        sim::to_degrees(at.longitude));
+                    const std::filesystem::path folder =
+                        std::filesystem::path{o.data_dir} / "climate";
+                    const double latitude = sim::to_degrees(at.latitude);
+                    const double longitude = sim::to_degrees(at.longitude);
+                    const bool other = !o.weather_climate.empty();
+                    const viper::world::Climate here =
+                        viper::app::climate_near(folder, latitude, longitude);
+                    const viper::world::Climate climate =
+                        other ? viper::world::Climate::load(folder / (o.weather_climate + ".csv"))
+                              : here;
+                    std::array<double, 2> away{};
+                    if (other) {
+                        away = {climate.latitude - latitude, climate.longitude - longitude};
+                    }
                     weather_sky.emplace(
-                        viper::world::WeatherModel{climate, o.weather_seed, o.weather_lively});
+                        viper::world::WeatherModel{climate, o.weather_seed, o.weather_lively}, away,
+                        here.elevation - climate.elevation);
                 } catch (const std::exception& e) {
                     VIPER_LOG_ERROR("app", "no weather: {}", e.what());
                     settings.clouds_on = false;

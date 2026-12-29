@@ -26,11 +26,12 @@ namespace viper::app {
 [[nodiscard]] render::clouds::Place place_of(const world::Weather& weather, double base_m) noexcept;
 
 // For the map of the sky (render::clouds::places) around the place `x`, `y` in the field (m), which
-// the wind has carried by `drift`. Takes some tenths of a second.
+// the wind has carried by `drift`; `away`: WeatherSky. Takes some tenths of a second.
 [[nodiscard]] std::vector<render::clouds::Place> places_around(const world::WeatherModel& model,
                                                                double x, double y, double days,
                                                                double base_m,
-                                                               const std::array<double, 2>& drift);
+                                                               const std::array<double, 2>& drift,
+                                                               const std::array<double, 2>& away);
 
 // Of the climates in a folder that of the airfield closest to a place (degrees). Throws
 // std::runtime_error if there is none.
@@ -40,7 +41,11 @@ namespace viper::app {
 // Keeps the sky as the weather says while time goes on and the aircraft flies.
 class WeatherSky {
 public:
-    explicit WeatherSky(world::WeatherModel model);
+    // `away`: how far north and east (degrees) of the places flown over the weather is taken from,
+    // for a climate that belongs elsewhere, and `lower`: by how much its airfield lies lower than
+    // the one there (m).
+    explicit WeatherSky(world::WeatherModel model, std::array<double, 2> away = {},
+                        double lower = 0.0);
 
     // Between two frames. `eye`: ECEF, `days`: UTC days since J2000.0. After a jump in time or
     // place all clouds are made anew, which is a hitch; else the weather to come is worked out
@@ -61,6 +66,8 @@ private:
         double days = 0.0;
     };
     world::WeatherModel model_;
+    std::array<double, 2> away_;
+    double lower_;
     render::clouds::Weather sky_;
     std::optional<Map> made_;  // what the sky shows, or is on its way to
     Map next_;
