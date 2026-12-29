@@ -1,37 +1,137 @@
+#ifndef VIPER_CLOUDS_MARCH_GLSL
+#define VIPER_CLOUDS_MARCH_GLSL
 // The cloud march (src/clouds_pass.hpp), at the march resolution: one ray per
-// pixel through the layer shell, from the eye to the scene's surface or the
-// layer's far side, in the multiview path (one pass for every eye).
+// pixel through the clouds' layer, from the eye to the scene's surface or the
+// layer's far side, in the multiview path (one pass for every eye). The steps
+// are weather_march (clouds_weather_march.glsl); here is what they read.
 //
 // Writes the march image, the whole interface to the next stage:
 //   location 0   rgb the clouds' in-scattered radiance along the ray, haze
 //                applied, scaled by the pre-exposure; a the transmittance
-//   location 1   the distance along the ray to the surface the march stopped at
-// A temporal stage would sit between this and the upsample and read both.
+//   location 1   r the distance along the ray to the surface the march stopped at; g where the last
+//                cloud on it ends, 0 without any
+//
+// With the far view (clouds_far.glsl) the eyes march only as far as it begins (NEAR). Then comes the
+// far view itself (FAR_VIEW), where they leave something to see of it.
 #include "clouds.glsl"
+#define CLOUDS_BASE_M pc.layer.x
+#include "clouds_upsample.h"
 
-layout(set = 1, binding = 0) uniform sampler2DArray scene_depth;  // resolved, full size
+// The weather's volumes (src/clouds_weather_pass.hpp).
+layout(set = 1, binding = 0) uniform sampler3D shape_volume;
+layout(set = 1, binding = 2) uniform sampler3D detail_volume;
+layout(set = 1, binding = 4) uniform sampler3D open_volume;
+layout(set = 1, binding = 5) uniform sampler3D sun_depth;
+layout(set = 1, binding = 6) uniform sampler2DArray scene_depth;  // resolved, full size
+
+layout(set = 1, binding = 10) uniform sampler3D lanes;
+#ifdef FAR_VIEW
+layout(set = 1, binding = 7) uniform sampler2DArray before_image;
+layout(set = 1, binding = 8) uniform sampler2DArray before_distance;
+#include "clouds_far.glsl"
+#endif
 
 layout(location = 0) in vec2 in_ndc;
+layout(location = 1) flat in vec3 from_sky;     // light from the open sky
+layout(location = 2) flat in vec3 from_ground;  // and from the ground
 layout(location = 0) out vec4 out_march;
-layout(location = 1) out float out_distance;
+layout(location = 1) out vec2 out_distance;
+
+// The ray being marched.
+vec3 ray_dir;
+vec3 ray_eye;  // the eye from the planet's centre, m
+
+// Sunlight on a surface facing the sun `t` metres along the ray, without clouds.
+vec3 cloud_sunlight(float t) {
+    vec3 p = ray_eye + ray_dir * t;
+    float r = length(p);
+    return frame.sun_illum.rgb * sun_transmittance(r * 1e-3, dot(p, frame.sun_dir.xyz) / r);
+}
+
+#include "clouds_weather_march.glsl"
+
+#ifdef FAR_VIEW
+// What the eyes see in a direction beyond where the far view begins: the nearest surface there.
+// Below 0 if there is nothing to see: outside their images, behind the cockpit or a near ridge, or
+// behind near clouds.
+float far_surface(vec3 dir) {
+    float nearest = -1.0;
+    vec2 left_before = vec2(0.0);
+    int eyes = int(frame.params.y);
+    ivec2 size = textureSize(before_image, 0).xy;
+    for (int eye = 0; eye < eyes; ++eye) {
+        ViewData v = frame.views[eye];
+        vec3 d = dir * mat3(v.cam_to_ecef);
+        if (d.z <= 0.0) {
+            continue;
+        }
+        vec4 f = v.fov;
+        vec2 ndc = (d.xy / d.z - 0.5 * vec2(f.y - f.x, f.w - f.z)) / (0.5 * vec2(f.x + f.y, f.z + f.w));
+        if (any(greaterThan(abs(ndc), vec2(1.01)))) {
+            continue;
+        }
+        // What lies in this very direction: the march pixels around it may all have stopped at a ridge beside it.
+        ivec2 full = textureSize(scene_depth, 0).xy;
+        ivec3 pixel = ivec3(clamp(ivec2((ndc * 0.5 + 0.5) * vec2(full)), ivec2(0), full - 1), eye);
+        float depth = texelFetch(scene_depth, pixel, 0).r;
+        float here = depth < 1.0 ? surface_distance(depth, ray_scale(v, ndc)) : 0.0;
+        if (pc.layer.w > 0.0) {
+            ndc.x = ndc_to_march(ndc.x, -f.x, f.y);
+            ndc.y = ndc_to_march(ndc.y, -f.z, f.w);
+        }
+        vec2 at = (ndc * 0.5 + 0.5) * vec2(size) - 0.5;
+        ivec2 corner = ivec2(floor(at));
+        vec2 part = at - vec2(corner);
+        for (int k = 0; k < 4; ++k) {
+            ivec2 o = ivec2(k & 1, k >> 1);
+            ivec3 p = ivec3(clamp(corner + o, ivec2(0), size - 1), eye);
+            float surface = texelFetch(before_distance, p, 0).r;
+            float left = texelFetch(before_image, p, 0).a;
+            if (surface > VIPER_CLOUDS_FAR_M && left > 0.01) {
+                vec2 b = mix(1.0 - part, part, vec2(o));
+                left_before += (b.x * b.y + 1.0e-4) * vec2(left, 1.0);
+                surface = here > VIPER_CLOUDS_FAR_M ? here : surface;
+                nearest = nearest < 0.0 ? surface : min(nearest, surface);
+            }
+        }
+    }
+    weather_left_before = left_before.y > 0.0 ? left_before.x / left_before.y : 1.0;
+    return nearest;
+}
+#endif
 
 void main() {
     ViewData v = frame.views[gl_ViewIndex];
-    eye_noise = noise_origin(v);
-    vec3 dir = view_ray(v, in_ndc);
-    float scale = ray_scale(v, in_ndc);
+#ifdef FAR_VIEW
+    // From the first eye: the others are too close by to matter so far out.
+    vec3 dir = far_ray((floor(gl_FragCoord.xy) * float(VIPER_CLOUDS_FAR_APART) + far.turn.xy + 0.5) / far.shape.y);
+    float surface = far_surface(dir);
+    out_march = vec4(0.0, 0.0, 0.0, 1.0);
+    out_distance = vec2(surface, 0.0);
+    if (surface < 0.0) {
+        return;
+    }
+#else
+    vec2 ndc = in_ndc;
+    if (pc.layer.w > 0.0) {
+        ndc.x = march_to_ndc(in_ndc.x, -v.fov.x, v.fov.y);
+        ndc.y = march_to_ndc(in_ndc.y, -v.fov.z, v.fov.w);
+    }
+    vec3 dir = view_ray(v, ndc);
+    float scale = ray_scale(v, ndc);
 
     // Nearest depth under the pixel: the march stops at the closest surface in
     // its footprint, and the upsample takes the pixel only where that fits.
     ivec2 full = textureSize(scene_depth, 0).xy;
-    ivec2 centre_px = ivec2((in_ndc * 0.5 + 0.5) * vec2(full));
-    int span = clamp(int(ceil(float(full.x) / pc.march_width)), 1, 4);  // full-size pixels per march pixel
+    ivec2 centre_px = ivec2((ndc * 0.5 + 0.5) * vec2(full));
+    // Full-size pixels per march pixel, along each axis.
+    ivec2 span = clamp(ivec2(ceil(fwidth(ndc) * 0.5 * vec2(full))), ivec2(1), ivec2(5));
     // Depth 1 is the hidden-area mask (eye_mask.vert), no surface: it must not
     // cut the march short for the visible pixels beside it.
     float depth = 0.0;
     bool visible = false;
-    for (int y = 0; y < span; ++y) {
-        for (int x = 0; x < span; ++x) {
+    for (int y = 0; y < span.y; ++y) {
+        for (int x = 0; x < span.x; ++x) {
             ivec2 p = clamp(centre_px + ivec2(x, y) - span / 2, ivec2(0), full - 1);
             float d = texelFetch(scene_depth, ivec3(p, gl_ViewIndex), 0).r;
             if (d < 1.0) {
@@ -45,84 +145,88 @@ void main() {
     }
     float surface = surface_distance(depth, scale);
     out_march = vec4(0.0, 0.0, 0.0, 1.0);
-    out_distance = surface;
+    out_distance = vec2(surface, 0.0);
     if (!visible) {
         return;  // nobody sees it
     }
+#endif
 
     float base = pc.layer.x;
-    float top = base + pc.layer.y;
-    vec2 piece;
-    if (!shell_first_piece(v.eye_up.w, dot(dir, v.eye_up.xyz), base, top, piece)) {
+    float climb = dot(dir, v.eye_up.xyz);
+    float planet = bottom_radius() * 1000.0;
+    vec2 piece = shell_first_piece(planet, v.eye_up.w, climb, base - CLOUD_BELOW_M,
+                                   base + pc.layer.y + CLOUD_ABOVE_M);
+    float range = veiled.reach.x;
+    float end = min(min(piece.y, surface), range);
+#if defined(FAR_VIEW)
+    piece.x = max(piece.x, VIPER_CLOUDS_FAR_M);
+#elif defined(NEAR)
+    end = min(end, VIPER_CLOUDS_FAR_M);
+#endif
+    if (end <= piece.x) {
         return;
     }
-    float t0 = piece.x;
-    float length_m = min(min(piece.y, surface), MAX_RANGE_M) - t0;
-    if (length_m <= 0.0) {
-        return;
-    }
-
-    vec3 sun = frame.sun_dir.xyz;
-    float cos_sun = dot(dir, sun);
-    float pixel_angle = (v.fov.x + v.fov.y) / pc.march_width;
-    vec3 centre = v.eye_up.xyz * (bottom_radius() * 1000.0 + v.eye_up.w);
-    float n = float(pc.steps);
-
-    vec3 radiance = vec3(0.0);
-    float transmittance = 1.0;
-    float weighted_distance = 0.0;
-    float weight_sum = 0.0;
-    for (int i = 0; i < pc.steps; ++i) {
-        // Steps lengthen with distance: u^2 packs them near the eye and the horizon still gets some.
-        float u_mid = (float(i) + 0.5) / n;
-        float t_mid = t0 + length_m * u_mid * u_mid;
-        float jitter = world_dither(v, dir * t_mid, t_mid, pixel_angle);
-        float u = (float(i) + jitter) / n;
-        float t = t0 + length_m * u * u;
-        float dt = length_m * (2.0 * float(i) + 1.0) / (n * n);
-        vec3 rel = dir * t;
-        float h = height_at(v, rel);
-        float density = cloud_density(rel, h);
-        if (density <= 0.002) {
-            continue;
+    if (frame.mist.x > 0.0) {
+        // No farther than one sees through the mist: under dark cloud the bright sky behind shows through more
+        // of it.
+        float hidden = 0.015 * (1.0 - frame.cloud_north.w) * frame.cloud_east.w;
+        float seen = piece.x;
+        if (aerial_perspective(dir * seen).a < hidden) {
+            return;
         }
-        float sigma = SIGMA_E * pc.layer.w * density;
-
-        vec3 p = centre + rel;
-        float r = length(p);
-        vec3 up = p / r;
-        vec3 sun_e = frame.sun_illum.rgb * sun_transmittance(bottom_radius() + h * 1e-3, dot(up, sun));
-        float tau = sun_optical_depth(v, rel, sun);
-        float hf = (h - base) / pc.layer.y;
-        // The sky above and the ground below, brighter at the top; as radiance, not irradiance.
-        vec3 ambient = mix(sky_irradiance_at(-up), sky_irradiance_at(up), 0.5 + 0.5 * hf) / PI;
-        vec3 scattered = sun_e * sun_scatter(tau, cos_sun) + ambient * mix(0.6, 1.0, hf);
-
-        float step_t = exp(-sigma * dt);
-        float w = transmittance * (1.0 - step_t);
-        radiance += w * scattered;
-        weighted_distance += w * t;
-        weight_sum += w;
-        transmittance *= step_t;
-        if (transmittance < 0.01) {
-            transmittance = 0.0;
-            break;
+        for (int i = 0; i < 4 && aerial_perspective(dir * end).a < hidden; ++i) {
+            float middle = 0.5 * (seen + end);
+            if (aerial_perspective(dir * middle).a < hidden) {
+                end = middle;
+            } else {
+                seen = middle;
+            }
         }
     }
-    if (weight_sum <= 0.0) {
+
+    CloudRay ray;
+    ray.eye = vec3(v.cloud_eye.xy, v.eye_up.w);
+    ray.offset = v.cloud_eye.zw;
+    ray.along = vec2(dot(dir, frame.cloud_east.xyz), dot(dir, frame.cloud_north.xyz));
+    ray.climb = climb;
+    ray.centre = planet + v.eye_up.w;
+#ifdef FAR_VIEW
+    ray.spread = 2.0 * far.shape.x / far.shape.y;
+#else
+    ray.spread =
+        (pc.layer.w > 0.0 ? atan(v.fov.x) + atan(v.fov.y) : v.fov.x + v.fov.y) / pc.march_width;
+#endif
+    ray_dir = dir;
+    ray_eye = v.eye_up.xyz * ray.centre;
+
+    CloudLight light;
+    light.to_sun = frame.cloud_sun.xyz;
+    light.phase = cloud_phase(dot(dir, frame.sun_dir.xyz));
+    light.from_sky = from_sky;
+    light.from_ground = from_ground;
+    // Its shreds take more looks than round heads, and far sheets seen from the side the most: with too few
+    // they flicker.
+#ifdef FAR_VIEW
+    CloudMarch cloud = weather_march(ray, light, piece.x, end, 4 * pc.samples);
+#else
+    CloudMarch cloud = weather_march(ray, light, piece.x, end, 7 * pc.samples / 4);
+#endif
+    // It fades out towards the end of its range, so that its edge never pops.
+    float fade = 1.0 - smoothstep(veiled.reach.y, veiled.reach.x, cloud.distance);
+    float through = mix(1.0, cloud.transmittance, fade);
+    if (through >= 1.0) {
         return;
     }
-
-    // Haze up to the cloud's mean distance: the cloud is seen through it, and
-    // what the cloud hides is seen without it (the scene's own haze, in front of the cloud, stays).
-    float cloud_distance = weighted_distance / weight_sum;
-    vec4 ap = aerial_perspective(dir * cloud_distance);
-    vec3 haze = ap.rgb * frame.sun_illum.rgb;
-    float opacity = 1.0 - transmittance;
-    radiance = radiance * ap.a + haze * opacity;
-    // Fade out towards the range limit, so the layer's edge never pops.
-    float fade = 1.0 - smoothstep(0.6, 1.0, cloud_distance / MAX_RANGE_M);
-    radiance *= fade;
-    transmittance = mix(1.0, transmittance, fade);
-    out_march = vec4(min(radiance * exposure.pre_exposure, vec3(HDR_MAX)), transmittance);
+    // Seen through the haze up to its mean distance, while what it hides is seen without that (the scene's own haze, in
+    // front of the cloud, stays).
+    vec4 ap = aerial_perspective(dir * cloud.distance);
+    vec3 seen = fade * (cloud.light * ap.a + ap.rgb * frame.sun_illum.rgb * (1.0 - cloud.transmittance));
+    out_march = vec4(min(seen * exposure.pre_exposure, vec3(HDR_MAX)), through);
+#ifdef FAR_VIEW
+    out_distance.g = cloud.distance;  // where it is found again in the next frame
+#else
+    out_distance.g = cloud.farthest;
+#endif
 }
+
+#endif

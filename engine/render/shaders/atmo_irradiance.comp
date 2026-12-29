@@ -8,9 +8,18 @@
 #include "atmosphere.glsl"
 
 layout(local_size_x = 64) in;
-layout(set = 1, binding = 4, std430) writeonly buffer SkyIrradianceOut {
+layout(set = 1, binding = 4, std430) buffer SkyIrradianceOut {
     vec4 sh[9];
 } result;
+
+// As sky_irradiance_at (common.glsl), out of what was just worked out.
+vec3 from_sky(vec3 n) {
+    return max(result.sh[0].rgb * 0.282095 +
+                   0.488603 * (result.sh[1].rgb * n.y + result.sh[2].rgb * n.z + result.sh[3].rgb * n.x) +
+                   1.092548 * (result.sh[4].rgb * n.x * n.y + result.sh[5].rgb * n.y * n.z + result.sh[7].rgb * n.x * n.z) +
+                   result.sh[6].rgb * 0.315392 * (3.0 * n.z * n.z - 1.0) + result.sh[8].rgb * 0.546274 * (n.x * n.x - n.y * n.y),
+               vec3(0.0));
+}
 
 const uint DIRS = 1024u;
 shared vec3 partial[64][9];
@@ -59,4 +68,11 @@ void main() {
         }
         result.sh[k] = vec4(sum * w * band[k], 0.0);
     }
+    // How bright (cd/m2) a white surface is here that faces the sun, and one that lies level under the open
+    // sky: what the exposure goes by under and over wide cloud (exposure.comp).
+    const vec3 luminance = vec3(0.2126, 0.7152, 0.0722);
+    vec3 up = transpose(to_local) * vec3(0.0, 0.0, 1.0);
+    float mu = (to_local * frame.sun_dir.xyz).z;
+    result.sh[0].w = dot(frame.sun_illum.rgb * sun_transmittance(r, mu), luminance) / PI;
+    result.sh[1].w = dot(from_sky(up), luminance) / PI;
 }

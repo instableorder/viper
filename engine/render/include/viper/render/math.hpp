@@ -37,6 +37,7 @@ struct float3 {
 
 struct alignas(16) float4 {
     float x = 0.0F, y = 0.0F, z = 0.0F, w = 0.0F;
+    friend constexpr bool operator==(const float4&, const float4&) noexcept = default;
 };
 
 [[nodiscard]] constexpr float dot(float3 a, float3 b) noexcept {

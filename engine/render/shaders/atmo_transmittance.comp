@@ -21,9 +21,12 @@ void main() {
     vec3 optical = vec3(0.0);
     const int steps = 40;
     float dt = max(t_max, 0.0) / float(steps);
+    float before = r;
     for (int i = 0; i < steps; ++i) {
         vec3 x = o + d * ((float(i) + 0.5) * dt);
-        optical += medium_at(length(x)).extinction * dt;
+        float next = length(o + d * (float(i + 1) * dt));
+        optical += medium_on_step(length(x), before, next).extinction * dt;
+        before = next;
     }
     imageStore(out_transmittance, p, vec4(exp(-optical), 1.0));
 }

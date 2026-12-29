@@ -40,6 +40,13 @@ public:
     [[nodiscard]] const Image& aerial() const noexcept { return aerial_; }
     // Sky irradiance at the eye, second-order spherical harmonics (9 x vec4).
     [[nodiscard]] const Buffer& sky_irradiance() const noexcept { return irradiance_; }
+    // For a compute pass that reads it.
+    [[nodiscard]] BufferAccess sky_irradiance_in_compute() noexcept {
+        return {&irradiance_, BufferUse::StorageReadCompute};
+    }
+
+    // The mist of the frame uniforms.
+    void set_mist(const float4& mist) noexcept { mist_ = mist; }
 
     [[nodiscard]] std::string_view name() const override { return "sky"; }
     [[nodiscard]] FeatureMask bit() const override { return features::kSky; }
@@ -77,7 +84,9 @@ private:
     };
     FormatCache<Pipes> pipes_;
     double mie_ = 1.0;
-    double tables_mie_ = -1.0;  // haze scale the static tables were built for
+    double tables_mie_ = -1.0;  // haze scale the static tables were built for,
+    float4 mist_{};
+    float4 tables_mist_{};  // and the mist
 };
 
 }  // namespace viper::render

@@ -9,6 +9,7 @@
 #ifndef VIPER_MODEL_GLSL
 #define VIPER_MODEL_GLSL
 #include "atmosphere.glsl"
+#include "cloud_shade.glsl"
 #include "materials.glsl"
 
 layout(set = 1, binding = 0, std430) readonly buffer ModelMaterials {
@@ -84,8 +85,13 @@ void main() {
     // sky's reflection (no environment map yet) from the mirror direction.
     vec3 rdir = reflect(-vdir, n);
     vec3 sky_spec = f0 * sky_irradiance_at(rdir) / PI;
-    vec3 lit = (diffuse * nl + D * V * F * nl) * sun_e +
-               (diffuse * sky_irradiance_at(n) + sky_spec * (1.0 - rough)) * ao;
+    CloudShade cloud = cloud_shade(in_rel);
+    // What cloud scatters comes from above.
+    float open = 0.5 + 0.5 * dot(n, v.eye_up.xyz);
+    vec3 spread = sun_e * (max(dot(p / r, sun), 0.0) * cloud.spread * open);
+    vec3 lit = (diffuse * nl + D * V * F * nl) * sun_e * cloud.sun +
+               (diffuse * (sky_irradiance_at(n) * cloud.sky + spread) +
+                sky_spec * cloud.sky * (1.0 - rough)) * ao;
     if (m.emissive_tex >= 0) {
         lit += m.emissive.rgb *
                material_texture(m.emissive_tex, VIPER_SAMPLER_LINEAR_REPEAT, in_uv).rgb;

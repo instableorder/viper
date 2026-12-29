@@ -21,5 +21,11 @@ void main() {
         float edge = smoothstep(cos_radius - 2e-5, cos_radius + 2e-5, c);
         L += transmittance_to_top(r, ld.z) * (edge / solid_angle);
     }
+    if (c > 0.9) {
+        // What eye and glass spread of it: bright close by, gone after some ten degrees.
+        float off = degrees(acos(min(c, 1.0)));
+        float glare = 2.2 * exp(-off * off * 2.2) + 0.30 * exp(-1.1 * off) + 0.035 * exp(-0.28 * off);
+        L += transmittance_to_top(r, max(ld.z, 0.0)) * glare * smoothstep(-0.02, 0.02, ld.z + 0.01);
+    }
     out_color = vec4(min(L * frame.sun_illum.rgb * exposure.pre_exposure, vec3(HDR_MAX)), 0.0);
 }

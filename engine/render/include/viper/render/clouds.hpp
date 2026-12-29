@@ -1,15 +1,11 @@
-// The clouds feature's pure parts (features::kClouds, DR-56): the layer shell,
-// the world-anchored dither and noise coordinates, and the baked noise volume.
-// Each has a counterpart in shaders/clouds.glsl that does the same arithmetic
-// (the shell root solvers differ in form only: plain -b +/- s here in double,
-// the cancellation-free stable_roots there in float, agreeing where it
-// matters); the unit tests pin this side down, and the GPU side follows it by
-// construction.
+// The clouds feature's pure parts (features::kClouds, DR-56): where the cloud field lies on the
+// earth, what the settings mean and how large the march image is. What a sky is made of is in
+// clouds_weather.hpp. The clouds' layer, the pace of a ray and the upsample's weights are in
+// shaders/clouds_ray.h and clouds_upsample.h, which the unit tests run as they are.
 //
-// One hand-set layer, no weather: a shell around the ellipsoid between two
-// geodetic heights. The planet is the sphere the atmosphere tables use (radius
-// frame.atmo.x, centred below the eye along the geodetic up), which is accurate
-// to metres over the theatre.
+// The clouds lie in a shell around the ellipsoid between two geodetic heights. The planet is the
+// sphere the atmosphere tables use (radius frame.atmo.x, centred below the eye along the geodetic
+// up), which is accurate to metres over the theatre.
 #pragma once
 
 #include <viper/render/math.hpp>
@@ -17,104 +13,62 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
-#include <vector>
+#include <string>
+#include <string_view>
 
 namespace viper::render::clouds {
 
-// The layer (m above the ellipsoid; Las Vegas is near 600 m and the Spring
-// Mountains reach 3,600 m, so the deck cuts terrain on purpose).
-inline constexpr double kBaseHeightM = 2000.0;
-inline constexpr double kThicknessM = 1500.0;
-// Rays are marched no further than this.
-inline constexpr double kMaxRangeM = 100000.0;
-
-// The noise volume: one tile of this many metres across, repeating, anchored
-// to the ECEF axes (never to the camera).
-inline constexpr std::uint32_t kNoiseSize = 64;
-inline constexpr double kNoiseTileM = 12000.0;
-inline constexpr std::uint32_t kNoiseSeed = 0x5eed'c10dU;
-
-// A range along a ray (m from its origin).
-struct Interval {
-    double enter = 0.0;
-    double exit = 0.0;
+// --- Where the field lies -------------------------------------------------------------------
+// The field is flat: its plane touches the ellipsoid at the anchor (over Las Vegas), x east and y
+// north there. shaders/clouds_ray.h (CloudRay) says how a point of the world gets its place on
+// it. All that needs doubles is the eye's own place, less a whole number of repeats.
+struct FieldFrame {
+    sim::Vec3 anchor;  // ECEF, on the ellipsoid
+    sim::Vec3 east;
+    sim::Vec3 north;
 };
+[[nodiscard]] const FieldFrame& field_frame() noexcept;
 
-// Where a ray from the eye lies inside the shell (base to top, heights above
-// the ellipsoid), in order along the ray, from distance 0 on. `mu` is the
-// cosine between the ray and the geodetic up. Two pieces only if the ray dips
-// through the hole under the shell and comes out again; the second piece can
-// start well inside kMaxRangeM (a ray dipping just under the base from just
-// above it re-enters after about 9 km), so the GLSL march covers it by
-// marching through the hole. None if it never meets the shell.
-struct ShellHits {
-    std::array<Interval, 2> pieces{};
-    int count = 0;
+struct FieldEye {
+    std::array<float, 2> place{};   // on the plane (m), within half a repeat of 0
+    std::array<float, 2> offset{};  // from the axis through the anchor (CloudRay::offset)
 };
-[[nodiscard]] ShellHits intersect_shell(double eye_height_m, double mu, double planet_radius_m,
-                                        double base_m, double top_m) noexcept;
+// `up`: geodetic up at the eye, `planet_m`: the planet's radius.
+[[nodiscard]] FieldEye field_eye(const sim::Vec3& eye_ecef, const sim::Vec3& up, double height_m,
+                                 double planet_m) noexcept;
 
-// --- The world-anchored dither ------------------------------------------------------------
-// A fixed pattern in the world, a hash of the integer ECEF metre cell (position
-// shifted right by `shift`, so cells are 2^shift m wide) with no knowledge of the
-// camera or the frame: the same cell is the same value from anywhere, and a moving
-// eye makes the pattern slide with the world rather than swim on the screen.
-// Integer arithmetic only (the shader's pcg3d hash, bit for bit); 24 bits of
-// mantissa, so the value is exact in float.
-[[nodiscard]] std::uint32_t hash_cell(std::int32_t x, std::int32_t y, std::int32_t z) noexcept;
-[[nodiscard]] float dither_at(const std::array<std::int32_t, 3>& world_m,
-                              std::uint32_t shift) noexcept;
-// Cell width for a ray whose first sample is `distance_m` away, from the angle
-// one march pixel covers: about one pixel of the layer, so neighbouring pixels
-// differ. A power of two between 1 m and 256 m, as a shift.
-[[nodiscard]] std::uint32_t dither_shift(double distance_m, double pixel_angle) noexcept;
+// Unit vector to the sun in the field, for a place where `up` is up. A sun lower than about 2
+// degrees counts as that high: the light volumes are swept along it from the top.
+[[nodiscard]] float3 field_sun(const sim::Vec3& to_sun, const sim::Vec3& up) noexcept;
 
-// What the shader gets of the eye: its integer metre and the remainder, so a
-// sample `rel` metres from the eye is in the world cell
-// floor(rel + remainder) + metre. The integer metre is exact; the float
-// remainder is rounded (under 1e-7 m, since ECEF stays under 2^23 m).
-struct EyeCell {
-    std::array<std::int32_t, 3> metre{};
-    std::array<float, 3> remainder{};
+// --- Settings -------------------------------------------------------------------------------
+// From as good as the renderer can draw them to what the heaviest view has room for. All are the
+// same shader with other numbers.
+enum class Quality : std::uint8_t { Film, Reference, High, Target, Low };
+[[nodiscard]] std::string_view quality_name(Quality q) noexcept;
+[[nodiscard]] std::optional<Quality> parse_quality(std::string_view name) noexcept;
+
+struct QualityNumbers {
+    double march_scale;  // march_extent, march_extent_by_angle
+    float sharpen;  // of the upsample (cubic_weights, shaders/clouds_upsample.h), 0: a plain blend
+    std::uint32_t steps;  // the most places a ray looks at (effective_steps)
+    // The same up to where the far view begins (RenderSettings::clouds_far_view), 0: without one.
+    std::uint32_t near_steps;
+    // How fine the far view is, over the pixels in the middle of the eye's image, along each axis.
+    float far_scale = 1.0F;
 };
-[[nodiscard]] EyeCell eye_cell(const sim::Vec3& eye_ecef) noexcept;
-// The dither at a sample `rel` metres (camera-relative, float as on the GPU) from the eye.
-[[nodiscard]] float dither_for_sample(const EyeCell& eye, const std::array<float, 3>& rel,
-                                      std::uint32_t shift) noexcept;
+[[nodiscard]] QualityNumbers quality_numbers(Quality q) noexcept;
+// The march scale asked for, or the quality's own for 0.
+[[nodiscard]] double effective_scale(double requested, Quality q) noexcept;
 
-// --- Noise coordinates --------------------------------------------------------------------
-// The eye's position in noise tiles, modulo eight tiles: a sample `rel` metres
-// away reads the volume at origin + rel / kNoiseTileM (repeat addressing). Eight,
-// not one, because the shader reads the weather field at q * 0.125 — a one-tile
-// wrap would shift it by 1/8 of its period. The integer metre is reduced in
-// integers, so the result is good to a centimetre in float.
-[[nodiscard]] std::array<float, 3> noise_origin(const EyeCell& eye) noexcept;
-
-// --- The noise volume ---------------------------------------------------------------------
-// size^3 RGBA8, x fastest, tiling in all three axes; deterministic for a seed.
-//   r  Perlin-Worley: the cloud's body
-//   g  Worley, 4 / 8 / 16 cells per tile: lumps
-//   b  Worley, 8 / 16 / 32 cells: billows
-//   a  Worley, 16 / 32 cells: wisps (erosion)
-// Worley channels are inverted: 1 at a feature point.
-[[nodiscard]] std::vector<std::uint8_t> bake_noise(std::uint32_t size, std::uint32_t seed);
-
-// How much the march costs per pixel: the crude setting is the cheap core, the target
-// setting adds detail erosion, a multiple-scattering approximation and more steps
-// (DR-56: a cost for a visibly cheaper cloud is not the number asked for, so both
-// are first-class and the benchmark states which one it ran).
-enum class Quality : std::uint8_t { Crude, Target };
-inline constexpr std::uint32_t kCrudeSteps = 24;
-inline constexpr std::uint32_t kTargetSteps = 64;
-// Steps for a setting: `requested` if given (0: the quality's own), kept within what the shader
-// can use.
-[[nodiscard]] constexpr std::uint32_t effective_steps(Quality quality,
-                                                      std::uint32_t requested) noexcept {
-    const std::uint32_t steps =
-        requested != 0 ? requested : (quality == Quality::Target ? kTargetSteps : kCrudeSteps);
-    return steps < 4 ? 4 : (steps > 256 ? 256 : steps);
-}
+// The most places a ray looks at along its way or the quality's own for 0. A ray that runs short
+// takes longer steps, so it always gets to its end (cloud_pace, shaders/clouds_ray.h). A few rays
+// along the horizon need the most, and the GPU's time hangs on them: this limit is the first thing
+// to turn.
+inline constexpr std::uint32_t kMostSteps = 1024;
+[[nodiscard]] std::uint32_t effective_steps(std::uint32_t requested, Quality q) noexcept;
 
 // March image size for a scene target size and a march scale (0..1), at least 1 x 1.
 struct Extent2 {
@@ -130,9 +84,10 @@ struct Extent2 {
 // vertical field of view (about 9 per degree at 0.5). This is that screen's pixel
 // (tangent units, 2 tan 30 / 1080).
 inline constexpr double kReferencePixelTan = 1.069167e-3;
-// March image size for eyes of these fields of view (one image holds them all, so the
-// coarsest axis of any eye sets it). Kept between a quarter of the target (below that the
-// depth footprint scan misses pixels) and the target's own size.
+// March image size for eyes of these fields of view, even in angle (march_to_ndc,
+// shaders/clouds_upsample.h). One image holds them all, so the widest eye sets each axis. Kept
+// between a quarter of the target (below that the depth footprint scan misses pixels) and the
+// target's own size.
 [[nodiscard]] Extent2 march_extent_by_angle(Extent2 target, std::span<const Fov> eyes,
                                             double scale) noexcept;
 

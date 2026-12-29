@@ -1,0 +1,33 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// How much thin soft cloud there is: in air that is nearly wet enough to be cloud, the more the less it lacks.
+// A mean of that, not of the water: a mean over the hard rim of a tower would always find air in between, and
+// lay a veil on every flank. Marks the cells with any for the second map of clear air.
+#include "clouds_weather.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+layout(set = 0, binding = 0) uniform sampler3D field;
+layout(set = 0, binding = 6, r8) uniform writeonly image3D soft;
+layout(set = 0, binding = 8, r32f) uniform writeonly image3D occupied;
+
+void main() {
+    ivec3 c = ivec3(gl_GlobalInvocationID);
+    ivec3 each = textureSize(field, 0) / imageSize(soft);
+    float sum = 0.0;
+    for (int z = 0; z < each.z; ++z) {
+        for (int y = 0; y < each.y; ++y) {
+            for (int x = 0; x < each.x; ++x) {
+                float excess = weather_excess(texelFetch(field, c * each + ivec3(x, y, z), 0).x);
+                // None in cloud, however thin that is: it would lie over a whole sheet.
+                float near = excess < 0.0 ? max(1.0 + excess / WEATHER_MOIST, 0.0) : max(1.0 - excess / 0.01, 0.0);
+                sum += near * near;
+            }
+        }
+    }
+    float there = sum / float(each.x * each.y * each.z);
+    imageStore(soft, c, vec4(there));
+    if (there > 0.01) {
+        ivec3 cell = c * ivec3(imageSize(occupied).xy, VIPER_WEATHER_CLEAR_LAYERS) / imageSize(soft);
+        imageStore(occupied, cell + ivec3(0, 0, VIPER_WEATHER_CLEAR_LAYERS), vec4(1.0));
+    }
+}

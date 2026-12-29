@@ -1,0 +1,127 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The water in the air of the weather's square: eddies of one size after the other, the largest
+// first, each laid over what the larger ones have made of it. An eddy mixes the air above, below and
+// beside it, so it changes the water by as much as that differs across it: it frays the rims of a
+// cloud and leaves its calm middle alone. Large ones are flat, small ones round (clouds_weather.hpp).
+//
+// This is the turbulon cascade of STEAM (https://github.com/thomasdewitt/STEAM, steam/simulate.py),
+// Copyright (c) 2026 Thomas D. DeWitt, MIT License (engine/render/licenses/STEAM.txt). Changed: water
+// only, without the energy of the air; strengths on a bell curve, without a flux of their own; eddies
+// stand up where clouds grow, and large ones are drawn out along the wind.
+//
+// Three steps for each size:
+//   FORCE   how strong the eddy in the middle of each cell is, and which way it turns
+//   MEAN    how strong they are on average at each height
+//           lays them over the water, on average as strong as the air there makes them (air.x)
+// At the end SLOPE, which is FORCE with all of them alike: how strong still smaller ones would be.
+#include "clouds_weather.glsl"
+#include "clouds_weather_noise.glsl"
+
+#ifdef MEAN
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+#else
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+#endif
+layout(push_constant) uniform PushBlock {
+    WeatherPush pc;
+};
+layout(set = 0, binding = 0) uniform sampler3D before;  // the water, of all larger eddies
+layout(set = 0, binding = 1) uniform sampler3D force;
+#if defined(FORCE) || defined(SLOPE)
+layout(set = 0, binding = 7, r16f) uniform writeonly image3D force_out;
+#elif !defined(MEAN)
+layout(set = 0, binding = 6, r32f) uniform writeonly image3D water;
+#endif
+layout(set = 0, binding = 10, std430) readonly buffer AirBlock {
+    vec4 air[];  // clouds::eddy_air, for each layer of cells
+};
+layout(set = 0, binding = 11, std430) buffer MeanBlock {
+    float mean[];
+};
+
+const float PI = 3.14159265;
+
+vec3 cell_at(ivec3 c) { return (vec3(c) + 0.5) * pc.cells.xyz + vec3(0.0, 0.0, pc.cells.w); }
+
+float water_at(vec3 at) {
+    if (pc.before.y <= 0.0) {  // none are larger: the air is at rest
+        float layer = clamp((at.z - pc.cells.w) / pc.cells.z - 0.5, 0.0, float(air.length() - 1));
+        int low = min(int(layer), air.length() - 2);
+        return mix(air[low].y, air[low + 1].y, layer - float(low));
+    }
+    vec3 place = vec3(at.xy / VIPER_WEATHER_TILE_M, (at.z - pc.before.x) / pc.before.y);
+    return textureLod(before, place, 0.0).r;
+}
+
+// Of many numbers most are small, half are below 0, and their squares are 1 on average.
+float on_a_bell_curve(ivec3 c, int seed) {
+    uint h = cell_hash(c, seed);
+    float far = (float(mix_bits(h) >> 8) + 0.5) / 16777216.0;
+    return sqrt(max(-2.0 * log(far), 0.0)) * cos(2.0 * PI * float(h >> 8) / 16777216.0);
+}
+
+// How far an eddy changes the water, by the square of the way from its middle in widths over pi. Its
+// rim takes what its middle gives: `middle` is chosen so that they add up to nothing.
+float eddy(float square, float middle) { return (middle - square) * exp(-0.5 * square); }
+
+void main() {
+#if defined(FORCE) || defined(SLOPE)
+    ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(0, 0, pc.first);
+    if (any(greaterThanEqual(c, imageSize(force_out)))) {
+        return;
+    }
+    vec3 at = cell_at(c);
+    vec3 way = pc.cells.xyz;
+    vec3 slope = vec3(water_at(at + vec3(way.x, 0.0, 0.0)) - water_at(at - vec3(way.x, 0.0, 0.0)),
+                      water_at(at + vec3(0.0, way.y, 0.0)) - water_at(at - vec3(0.0, way.y, 0.0)),
+                      water_at(at + vec3(0.0, 0.0, way.z)) - water_at(at - vec3(0.0, 0.0, way.z))) / (2.0 * way);
+    float high = mix(pc.flat_m, pc.tall_m, growing(at, pc.growth, pc.seed));
+    float brings = length(slope.xy * vec2(pc.drawn, 1.0)) + high / pc.eddy_m * abs(slope.z);
+#ifdef FORCE
+    brings *= on_a_bell_curve(c, pc.seed + pc.axis);
+#endif
+    imageStore(force_out, c, vec4(1000.0 * brings));  // half floats are finest around 1
+#elif defined(MEAN)
+    int layer = int(gl_GlobalInvocationID.z);
+    ivec3 size = textureSize(force, 0);
+    if (layer >= size.z) {
+        return;
+    }
+    ivec2 looks = min(size.xy, ivec2(128));
+    float sum = 0.0;
+    for (int i = 0; i < looks.x * looks.y; ++i) {
+        ivec2 look = ivec2(i % looks.x, i / looks.x);
+        sum += abs(texelFetch(force, ivec3(look * size.xy / looks, layer), 0).r);
+    }
+    mean[layer] = sum / float(looks.x * looks.y);
+#else
+    ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(0, 0, pc.first);
+    ivec3 size = imageSize(water);
+    if (any(greaterThanEqual(c, size))) {
+        return;
+    }
+    vec3 at = cell_at(c);
+    float grows = growing(at, pc.growth, pc.seed);
+    int reach = int(ceil((grows > 0.0 ? pc.tall_m : pc.flat_m) / pc.cells.z));
+    vec2 all = vec2(0.0);  // of flat ones, of ones that stand up
+    for (int k = max(-reach, -c.z); k <= min(reach, size.z - 1 - c.z); ++k) {
+        vec2 up = PI * float(k) * pc.cells.z / vec2(pc.flat_m, pc.tall_m);
+        up *= up;
+        if (min(up.x, up.y) > 14.0) {
+            continue;
+        }
+        vec2 layer = vec2(0.0);
+        for (int i = 0; i < 25; ++i) {
+            ivec2 o = ivec2(i % 5, i / 5) - 2;
+            float beside = float(o.x * o.x + o.y * o.y) * (0.25 * PI * PI);
+            float strong = texelFetch(force, ivec3((c.xy + o + size.xy) % size.xy, c.z + k), 0).r;
+            layer += strong * vec2(eddy(beside + up.x, pc.flat_middle), eddy(beside + up.y, pc.tall_middle));
+        }
+        all += layer * air[c.z + k].x / max(mean[c.z + k], 1.0e-6);
+    }
+    // More of them reach any place if they stand up.
+    float laid = mix(all.x, all.y * sqrt(pc.flat_m / pc.tall_m), grows) * mix(air[c.z].w, 1.0, grows);
+    imageStore(water, c, vec4(max(water_at(at) + laid, 0.05)));
+#endif
+}

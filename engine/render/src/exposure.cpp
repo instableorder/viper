@@ -65,7 +65,7 @@ void AutoExposure::set_source(const ViewTarget& target) {
 }
 
 void AutoExposure::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewTarget& source,
-                            const ExposureControl& control) {
+                            BufferAccess sky, const ExposureControl& control) {
     const gpu::ExposurePush push{static_cast<float>(control.dt),
                                  static_cast<float>(control.fixed_ev100),
                                  static_cast<float>(control.compensation), 0.0F};
@@ -75,7 +75,8 @@ void AutoExposure::add_pass(RenderGraph& graph, VkDescriptorSet frame_set, ViewT
     graph.add_pass(
         "exposure",
         {{&source.color, Use::SampledCompute}, {&source.resolved_depth(), Use::SampledCompute}},
-        {{&buffer_, BufferUse::StorageReadWriteCompute}}, [this, frame_set, push](PassContext& c) {
+        {{&buffer_, BufferUse::StorageReadWriteCompute}, sky},
+        [this, frame_set, push](PassContext& c) {
             const VkDescriptorSet sets[] = {frame_set, set_};
             vkCmdBindPipeline(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_);
             vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 2, sets, 0,

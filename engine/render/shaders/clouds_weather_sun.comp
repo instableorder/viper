@@ -1,0 +1,79 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The depth of cloud on the way to the sun (x) from every place in the weather's clouds, and how much
+// of the ground below is in the sun (y): the shade of a wide cloud makes its own base dark. With
+// GROUND, before that, the depth over the ground, for the wider square of the map of shade
+// (clouds_shade.comp reads its lowest layer).
+#include "clouds_weather.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(push_constant) uniform PushBlock {
+    WeatherPush pc;
+};
+layout(set = 0, binding = 0) uniform sampler3D field;
+#ifdef GROUND
+layout(set = 0, binding = 6, r16f) uniform writeonly image3D sun_depth;
+#else
+layout(set = 0, binding = 1) uniform sampler3D over_ground;
+layout(set = 0, binding = 6, rg16f) uniform writeonly image3D sun_depth;
+#endif
+
+void main() {
+#ifdef GROUND
+    ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(0, pc.first, 0);
+    vec3 at = vec3((vec2(c.xy) + 0.5) * (VIPER_CLOUDS_MAP_M / float(imageSize(sun_depth).x)), -100.0);
+#else
+    ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(0, 0, pc.first);
+    vec3 at = weather_light_at(pc.air, (vec3(c) + 0.5) / vec3(imageSize(sun_depth)));
+#endif
+    vec3 to_sun = pc.to_sun.xyz;
+    float tau = 0.0;
+    float gone = 0.0;
+    float part = 40.0;
+    // A low sun throws the shade of each cloud on the next ones, some km away: shapes have rims that show it.
+    int looks = 76;
+    float longer = 1.06;
+    for (int i = 0; i < looks; ++i) {
+        float steep = 1.0;
+        if (pc.crowded > 0.0 && at.z + to_sun.z * gone > pc.air.z) {
+            // An upper storey is thin: aslant one is in it for a long way, and has to look as finely as it is high.
+            gone = max(gone, (pc.air.z + pc.air.w - at.z) / to_sun.z);
+            steep = to_sun.z;
+            part = min(part, 120.0 / max(steep, 0.05));
+        }
+        vec3 there = at + to_sun * (gone + 0.5 * part);
+        vec3 place = weather_place(pc.air, there);
+        if (place.z >= 1.0) {
+            break;
+        }
+        float foot = 0.5 * part * steep;
+        float lod = log2(max(foot / pc.air.y, 1.0));
+        vec2 f = textureLod(field, place, lod).xy;
+        float water = weather_stored_water(pc.air, pc.crowded, there, f, foot);
+        float through = part * WEATHER_LIGHT_EXTINCTION * water;
+        if (pc.crowded > 0.0 && there.z <= pc.air.z) {
+            // Far off it is a mean over cumulus and the gaps between them, and light goes through the gaps: so many clouds
+            // stand in the way, each some km wide, as there is water, and hardly any lets light through.
+            float covered = min(water / 0.6, 0.98);
+            float gaps = -log(1.0 - covered * (1.0 - exp(-part * WEATHER_LIGHT_EXTINCTION * 0.6))) * max(part / 800.0, 1.0);
+            through = mix(through, gaps, smoothstep(80.0, 240.0, part));
+        }
+        tau += through;
+        gone += part;
+        part *= longer;
+    }
+#ifdef GROUND
+    imageStore(sun_depth, c, vec4(tau));
+#else
+    float lit = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        float turn = float(i) * 2.3999632;
+        float away = 350.0 + 260.0 * float(i);
+        vec2 there = at.xy + away * vec2(cos(turn), sin(turn));
+        // Where the sun that reaches the ground there came past the clouds' base.
+        there += to_sun.xy / to_sun.z * pc.before.z;
+        lit += 1.0 / (1.0 + 0.5 * textureLod(over_ground, vec3(there / VIPER_CLOUDS_MAP_M, 0.5), 0.0).r);
+    }
+    imageStore(sun_depth, c, vec4(tau, lit / 8.0, 0.0, 0.0));
+#endif
+}

@@ -23,7 +23,8 @@ layout(set = 0, binding = 5, std430) readonly buffer ExposureBlock {
 };
 // Written by atmo_irradiance.comp before the scene pass.
 layout(set = 0, binding = 6, std430) readonly buffer SkyIrradiance {
-    vec4 sh[9];  // rgb, ECEF axes, cosine-convolved
+    vec4 sh[9];  // rgb, ECEF axes, cosine-convolved; w of the first two: how bright a white surface
+                 // is at the eye without clouds (cd/m2), by the sun it faces, by the sky it lies under
 } sky_irradiance;
 
 const float PI = 3.14159265358979;

@@ -21,6 +21,7 @@
 #include <viper/core/log.hpp>
 #include <viper/platform/window.hpp>
 #include <viper/render/clouds.hpp>
+#include <viper/render/clouds_weather.hpp>
 #include <viper/render/gpu.hpp>
 #include <viper/render/graph.hpp>
 #include <viper/render/math.hpp>
@@ -85,7 +86,7 @@ inline constexpr FeatureMask kHud = 1U << 3;  // the main view only
 inline constexpr FeatureMask kModels = 1U << 4;
 inline constexpr FeatureMask kDisplays = 1U << 5;  // cockpit display images (Scene::displays)
 inline constexpr FeatureMask kStress = 1U << 6;    // the stress scene (add_stress_scene)
-inline constexpr FeatureMask kClouds = 1U << 7;    // the cloud layer (add_clouds)
+inline constexpr FeatureMask kClouds = 1U << 7;    // the clouds (set_sky)
 inline constexpr FeatureMask kEyeMask = 1U << 8;   // set_eye_mask; the VR main view only
 inline constexpr FeatureMask kAll = ~0U;
 }  // namespace features
@@ -144,14 +145,20 @@ struct RenderSettings {
     // Texels of a map's side and the number of levels: read when the maps are first made.
     std::uint32_t stress_shadow_size = 2048;
     std::uint32_t stress_shadow_levels = 6;
-    // The cloud layer (Renderer::add_clouds): the march image's size relative to the scene
-    // target (0.25..1; in a view with several cameras a resolution by angle,
-    // clouds::march_extent_by_angle), the march steps (0: the quality's own), coverage (0 clear ..
-    // 1 overcast) and the quality setting.
-    double clouds_march_scale = 0.5;
+    // The clouds of a sky (Renderer::set_sky): drawn or not (off: no pass), the quality, the march
+    // image's scale (0: the quality's; in a view with several cameras a resolution by angle,
+    // clouds::march_extent_by_angle) and how often a ray looks at most (0: the quality's).
+    bool clouds_on = true;
+    clouds::Quality clouds_quality = clouds::Quality::Target;
+    double clouds_march_scale = 0.0;
     std::uint32_t clouds_steps = 0;
-    double clouds_coverage = 0.5;
-    clouds::Quality clouds_quality = clouds::Quality::Crude;
+    // In place of the quality's numbers, to try others.
+    std::optional<clouds::QualityNumbers> clouds_tuned;
+    // Share of far clouds taken from the last frames, 0 (none) to 0.98: against shimmer.
+    double clouds_keep = 0.9;
+    // Far clouds marched once for all eyes, a ninth of them in each frame (settings from high
+    // down).
+    bool clouds_far_view = true;
 };
 
 // The sun maps of the stress scene as the last frame used them (StressStats::shadows).
@@ -322,11 +329,17 @@ public:
     [[nodiscard]] bool add_stress_scene(const stress::StressContent& content, bool verify);
     [[nodiscard]] const StressStats* stress_stats() const noexcept;
 
-    // The cloud layer (features::kClouds, the main view): bake and upload the noise volume.
-    // False (logged) if the GPU cannot take it. Settings: RenderSettings::clouds_*.
-    [[nodiscard]] bool add_clouds();
+    // The clouds over the scene (features::kClouds, the main view): makes the field of this sky,
+    // and drops that of the last one. Takes a second or two and waits for the GPU: a hitch in
+    // flight. False (logged) if the GPU cannot take it. Between frames only. Settings:
+    // RenderSettings::clouds_*.
+    [[nodiscard]] bool set_sky(const clouds::Weather& sky);
+    // Null before the first.
+    [[nodiscard]] const clouds::Weather* sky() const noexcept;
+    // Its light and the far view are made: it stays as it is while nothing moves.
+    [[nodiscard]] bool sky_settled() const noexcept;
     // The march image size of the last view whose cloud images were made (empty when
-    // no cloud layer was added).
+    // there are no clouds).
     [[nodiscard]] std::optional<VkExtent2D> clouds_march_extent() const noexcept;
 
     // Write the next frame (without the debug UI) to a PNG file once the GPU
@@ -392,6 +405,8 @@ private:
     void record_scene(const Scene& scene, Image* swap, std::span<const EyeOutput> eyes);
     [[nodiscard]] bool create_output_pipelines(VkFormat format);
     [[nodiscard]] bool create_view_sets(ViewState& v);
+    // The shade of clouds into sets no frame in flight uses.
+    void bind_cloud_shade(std::span<const VkDescriptorSet> sets) const;
     void retire_target(ViewState& v);
     void retire_view(ViewState& v);
     void add_view_passes(ViewState& v, FeatureMask mask, std::string_view name);

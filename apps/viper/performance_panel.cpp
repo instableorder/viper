@@ -35,9 +35,11 @@ bool section(const char* label) {
 
 }  // namespace
 
-PerformancePanel::PerformancePanel(render::RenderSettings& settings)
+PerformancePanel::PerformancePanel(render::RenderSettings& settings, render::clouds::Weather& sky)
     : settings_(settings),
       start_(settings),
+      sky_(sky),
+      start_sky_(sky),
       render_scale_(settings.render_scale),
       clouds_march_scale_(settings.clouds_march_scale) {}
 
@@ -60,9 +62,7 @@ void PerformancePanel::draw(const render::Renderer& renderer) {
         if (const render::StressStats* ss = renderer.stress_stats()) {
             draw_city(*ss);
         }
-        if (renderer.clouds_march_extent()) {
-            draw_clouds();
-        }
+        draw_clouds(renderer);
         ImGui::PopItemWidth();
     }
     ImGui::End();
@@ -121,12 +121,53 @@ void PerformancePanel::draw_city(const render::StressStats& stats) {
     ImGui::EndDisabled();
 }
 
-void PerformancePanel::draw_clouds() {
+void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
+    using render::clouds::Quality;
     if (!section("Clouds")) {
         return;
     }
-    slider_on_release("cloud resolution", clouds_march_scale_, settings_.clouds_march_scale, 0.25,
-                      1.0);
+    ImGui::Checkbox("clouds", &settings_.clouds_on);
+    ImGui::BeginDisabled(!settings_.clouds_on);
+    if (ImGui::BeginCombo("sky", std::string{sky_.name}.c_str())) {
+        for (const render::clouds::Weather* w : render::clouds::kWeathers) {
+            if (ImGui::Selectable(std::string{w->name}.c_str(), w->name == sky_.name)) {
+                sky_ = *w;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    for (const Quality q :
+         {Quality::Film, Quality::Reference, Quality::High, Quality::Target, Quality::Low}) {
+        const std::string label{render::clouds::quality_name(q)};
+        if (ImGui::RadioButton(label.c_str(), settings_.clouds_quality == q)) {
+            settings_.clouds_quality = q;
+            settings_.clouds_tuned.reset();
+            settings_.clouds_march_scale = 0.0;
+        }
+        ImGui::SameLine();
+    }
+    ImGui::NewLine();
+    if (const auto extent = renderer.clouds_march_extent()) {
+        line(std::format("{} x {} rays{}", extent->width, extent->height,
+                         settings_.clouds_tuned ? ", own numbers" : ""));
+    }
+    double shown = render::clouds::effective_scale(clouds_march_scale_, settings_.clouds_quality);
+    slider("cloud resolution", shown, 0.25, 1.0, "%.2f");
+    if (ImGui::IsItemActive()) {
+        clouds_march_scale_ = shown;
+    } else if (ImGui::IsItemDeactivatedAfterEdit()) {
+        settings_.clouds_march_scale = clouds_march_scale_;
+    } else {
+        clouds_march_scale_ = settings_.clouds_march_scale;  // the console may have changed it
+    }
+    render::clouds::QualityNumbers n =
+        settings_.clouds_tuned.value_or(render::clouds::quality_numbers(settings_.clouds_quality));
+    if (ImGui::SliderFloat("sharpening", &n.sharpen, 0.0F, 1.5F, "%.2f")) {
+        settings_.clouds_tuned = n;
+    }
+    ImGui::Checkbox("far clouds once for both eyes", &settings_.clouds_far_view);
+    slider("far clouds: kept from last frames", settings_.clouds_keep, 0.0, 0.98, "%.2f");
+    ImGui::EndDisabled();
 }
 
 void PerformancePanel::reset() {
@@ -142,6 +183,12 @@ void PerformancePanel::reset() {
     settings_.stress_shadow_trees = start_.stress_shadow_trees;
     settings_.stress_shadow_far_texels = start_.stress_shadow_far_texels;
     settings_.clouds_march_scale = start_.clouds_march_scale;
+    settings_.clouds_quality = start_.clouds_quality;
+    settings_.clouds_tuned = start_.clouds_tuned;
+    settings_.clouds_keep = start_.clouds_keep;
+    settings_.clouds_far_view = start_.clouds_far_view;
+    settings_.clouds_on = start_.clouds_on;
+    sky_ = start_sky_;
 }
 
 }  // namespace viper::app

@@ -186,6 +186,32 @@ class UpdateResults(unittest.TestCase):
                                 row(clouds={**clouds, "quality": "target", "steps": 64})])
         self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("| abc1234")]), 4)
 
+    def test_clouds_row_of_the_searching_march_states_its_sample_limit(self):
+        clouds = {"quality": "target", "march_scale": 0.5, "max_samples": 128, "coverage": 0.4,
+                  "offset": "off", "march_width": 1087, "march_height": 1087}
+        self.assertIn("flat, clouds target (scale 0.5, at most 128 samples, coverage 0.4, "
+                      "offset off, march 1087x1087)", ur.table_line(row(clouds=clouds)))
+
+    def test_clouds_row_states_its_field(self):
+        clouds = {"quality": "target", "march_scale": 0.55, "max_samples": 1024, "coverage": 0.1,
+                  "field": "small", "march_width": 1195, "march_height": 1195}
+        self.assertIn("flat, clouds target, small (scale 0.55, at most 1024 samples, "
+                      "coverage 0.1, march 1195x1195)", ur.table_line(row(clouds=clouds)))
+
+    def test_clouds_row_states_its_sky(self):
+        clouds = {"quality": "target", "march_scale": 0.82, "max_samples": 128,
+                  "sky": "decks,seed=3", "march_width": 1312, "march_height": 738}
+        self.assertIn("flat, clouds target, decks,seed=3 (scale 0.82, at most 128 samples, "
+                      "march 1312x738)", ur.table_line(row(clouds=clouds)))
+
+    def test_clouds_step_offset_is_in_the_key_only_when_not_the_worlds(self):
+        clouds = {"quality": "crude", "march_scale": 0.5, "steps": 24, "coverage": 0.5,
+                  "march_width": 1280, "march_height": 720}
+        self.assertEqual(ur.table_line(row(clouds=clouds)),
+                         ur.table_line(row(clouds={**clouds, "offset": "world"})))
+        self.assertIn("coverage 0.5, offset fixed, march 1280x720)",
+                      ur.table_line(row(clouds={**clouds, "offset": "fixed"})))
+
     def test_new_style_row_shows_span_and_unattributed_min(self):
         # Unattributed is <= 0 by construction; its minimum (the largest
         # double-count) is the anomaly tail, not its max.

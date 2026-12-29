@@ -116,8 +116,9 @@ void Atmosphere::prepare(PrepareContext& ctx) {
         vkCmdDispatch(c.cmd, gx, gy, 1);
         c.dispatch_groups += std::uint64_t{gx} * gy;
     };
-    if (tables_mie_ != mie) {
+    if (tables_mie_ != mie || tables_mist_ != mist_) {
         tables_mie_ = mie;
+        tables_mist_ = mist_;
         graph.add_pass("transmittance", {{&transmittance_, Use::StorageWrite}},
                        [this, dispatch](PassContext& c) {
                            dispatch(c, transmittance_pipe_, groups(kTransmittanceSize.width, 8),

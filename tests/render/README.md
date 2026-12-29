@@ -15,7 +15,8 @@ first state so the picture does not depend on how fast the machine renders;
 two runs on the same machine give the same pixels. The comparison still
 allows a mean difference of 0.5/255 and 0.1 % of pixels differing by more
 than 16/255, for small differences between Mesa versions. Both pictures use
-the default 4x MSAA.
+the default 4x MSAA. The present ones were taken on a GeForce RTX 5090, whose
+pictures are 0.34 (runway) and 0.14 (air) away from lavapipe's.
 
 When a change is meant to alter the picture, take the two screenshots the
 same way (see the "Screenshots" step in `.github/workflows/ci.yml`; on a

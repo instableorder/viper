@@ -54,6 +54,22 @@ VIPER_TEST("render graph: first write transitions from undefined, a read then wa
     CHECK(b.images[0].newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
+VIPER_TEST("render graph: a pass that reads and writes a storage image waits for the one before") {
+    Image img = color_image();
+    (void)derive_barriers(std::vector<ImageUse>{{&img, Use::StorageReadWrite}}, {});
+    PassBarriers b = derive_barriers(std::vector<ImageUse>{{&img, Use::StorageReadWrite}}, {});
+    CHECK(b.images.size() == 1);
+    CHECK(b.images[0].oldLayout == VK_IMAGE_LAYOUT_GENERAL);
+    CHECK(b.images[0].newLayout == VK_IMAGE_LAYOUT_GENERAL);
+    CHECK(has(b.images[0].srcAccessMask, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT));
+    CHECK(has(b.images[0].dstAccessMask,
+              VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT));
+
+    b = derive_barriers(std::vector<ImageUse>{{&img, Use::SampledGraphics}}, {});
+    CHECK(b.images.size() == 1);
+    CHECK(has(b.images[0].srcAccessMask, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT));
+}
+
 VIPER_TEST("render graph: the same read twice needs no barrier") {
     Image img = color_image();
     (void)derive_barriers(std::vector<ImageUse>{{&img, Use::ColorWrite}}, {});

@@ -116,15 +116,37 @@
 //     --stress-shadow-size N  texels of a map's side: 1024, 2048 (default) or 4096
 //     --stress-shadow-levels N  map levels, 1..6 (default 6: out to about 7 km)
 //   Clouds (visual-fidelity slice):
-//     --clouds             draw one hand-set cloud layer (2,000 m base, 1,500 m thick, a shell
-//                          around the ellipsoid, over the whole scene). Off by default; with
-//                          it off nothing changes. Exit 5 if the noise volume cannot be made.
-//     --clouds-scale F     march resolution relative to the scene target (0.25..1, default 0.5);
-//                          in a headset by angle: as fine as that scale on a 1080p screen
-//     --clouds-steps N     march steps (4..256; default 24 crude, 64 target)
-//     --clouds-quality Q   crude (default) or target: detail erosion, a multiple-scattering
-//                          approximation and more steps
-//     --clouds-coverage F  0 clear .. 1 overcast (default 0.5)
+//     --clouds             clouds over the whole scene, of the sky `scattered`. Off by default;
+//                          with them off nothing changes. Exit 5 if the GPU cannot take them.
+//     --clouds-weather W   clouds of another sky:
+//                          scattered, congestus, congestus-overcast (a closed field
+//                          of them), streets, storm, storm-line (cumulus); overcast (cirrus
+//                          above it), high-fog, broken, banks, layers, decks (two, one over the
+//                          other); front-far, front-near, rain (a warm front);
+//                          mackerel, turrets, waves (middle heights). Then numbers to change, with
+//                          commas, as in broken,cover=0.5,seed=3. The most useful: seed=N,
+//                          cover=0..1, base=M and depth=M (of the low clouds), broken=0..1,
+//                          growth=0..1 (heaps, not banks), heap=M (width of cumulus), storms=N,
+//                          banks=0..1 with high=M (a sheet at that height), cirrus=0..1,
+//                          cirrostratus=0..1, cirrocumulus=0..1, sight=KM (how far one sees
+//                          under the clouds, 0: there is no mist), soft=0..10 (an even thin
+//                          haze round the others), wisps=0..1 (thin torn cloud round sheets),
+//                          glows=0|1 (light followed from droplet to droplet; cumulus always have
+//                          it), reach=KM (none is drawn farther away). All of them: Weather in
+//                          render/clouds_weather.hpp. Console, while flying: render sky W; F5
+//     --clouds-quality Q   reference (the best there is, up to about 4 ms in a headset), high,
+//                          target (default, the one to fly with) or low (for the heaviest city
+//                          view): resolution and how often a ray looks at most
+//     --clouds-keep F      share of far clouds kept from the last frames, 0..0.98, against shimmer
+//     --no-clouds-far-view  march far clouds for each eye and in every frame, dearer (to compare;
+//                          console: render cloud-far-view on|off; F5)
+//     --clouds-scale F     march resolution relative to the scene target (0.25..1; default the
+//                          quality's); in a headset by angle: as fine as that scale on a 1080p
+//                          screen
+//     --clouds-steps N     how often a ray looks at most on its way (4..1024; default the
+//                          quality's). With fewer it takes longer steps to the same end
+//                          Console, while flying: render clouds on|off, cloud-quality,
+//                          cloud-scale, cloud-steps
 //   Fight (crude-fight slice):
 //     --fight              the fight scenario: radar on, an AI bandit ahead; starts
 //                          in the air north of Nellis unless --air is given
@@ -341,10 +363,12 @@ struct Options {
     std::uint32_t stress_shadow_levels = 6;
     // Clouds.
     bool clouds = false;
-    double clouds_scale = 0.5;
-    std::uint32_t clouds_steps = 0;  // 0: the quality's own
-    double clouds_coverage = 0.5;
-    viper::render::clouds::Quality clouds_quality = viper::render::clouds::Quality::Crude;
+    double clouds_scale = 0.0;       // 0: the quality's
+    std::uint32_t clouds_steps = 0;  // 0: the quality's
+    render::clouds::Weather sky = render::clouds::kScattered;
+    render::clouds::Quality clouds_quality = render::clouds::Quality::Target;
+    double clouds_keep = render::RenderSettings{}.clouds_keep;
+    bool clouds_far_view = true;
 };
 
 // "a,b,c,..." into exactly N numbers.
@@ -522,15 +546,21 @@ std::optional<Options> parse_args(int argc, char** argv) {
                  o.clouds_scale <= 1.0;
         } else if (a == "--clouds-steps") {
             ok = parse_number(value(), o.clouds_steps) && o.clouds_steps >= 4 &&
-                 o.clouds_steps <= 256;
+                 o.clouds_steps <= render::clouds::kMostSteps;
         } else if (a == "--clouds-quality") {
-            const std::string_view q = value();
-            ok = q == "crude" || q == "target";
-            o.clouds_quality = q == "target" ? viper::render::clouds::Quality::Target
-                                             : viper::render::clouds::Quality::Crude;
-        } else if (a == "--clouds-coverage") {
-            ok = parse_number(value(), o.clouds_coverage) && o.clouds_coverage >= 0.0 &&
-                 o.clouds_coverage <= 1.0;
+            const auto quality = render::clouds::parse_quality(value());
+            ok = quality.has_value();
+            o.clouds_quality = quality.value_or(o.clouds_quality);
+        } else if (a == "--clouds-keep") {
+            ok = parse_number(value(), o.clouds_keep) && o.clouds_keep >= 0.0 &&
+                 o.clouds_keep <= 0.98;
+        } else if (a == "--no-clouds-far-view") {
+            o.clouds_far_view = false;
+        } else if (a == "--clouds-weather") {
+            const auto sky = render::clouds::parse_weather(value());
+            ok = sky.has_value();
+            o.sky = sky.value_or(o.sky);
+            o.clouds = true;
         } else if (a == "--bench") {
             ok = parse_number(value(), o.bench_frames) && o.bench_frames > 0;
         } else if (a == "--bench-cameras") {
@@ -1366,10 +1396,13 @@ int main(int argc, char** argv) {
     settings.stress_shadow_far_texels = o.stress_shadow_far_texels;
     settings.stress_shadow_size = o.stress_shadow_size;
     settings.stress_shadow_levels = o.stress_shadow_levels;
+    settings.clouds_on = o.clouds;
     settings.clouds_march_scale = o.clouds_scale;
     settings.clouds_steps = o.clouds_steps;
-    settings.clouds_coverage = o.clouds_coverage;
     settings.clouds_quality = o.clouds_quality;
+    settings.clouds_keep = o.clouds_keep;
+    settings.clouds_far_view = o.clouds_far_view;
+    render::clouds::Weather sky = o.sky;  // the one wanted; changed from the console and F5
     viper::app::ViewControl view;
     view.vfov_deg = view.default_vfov_deg = o.fov;
     if (cockpit_eye) {
@@ -1391,9 +1424,11 @@ int main(int argc, char** argv) {
     console.add_command(
         "render",
         "render NAME VALUE: ev100 (fixed exposure, 0 automatic), ev (compensation), relief, "
-        "mie, hud, displays (cockpit display brightness), fov, scale, cloud-coverage and "
-        "cloud-scale (with --clouds), stress-min-pixels, stress-tree-far-pixels, "
-        "stress-shadow-strength, "
+        "mie, hud, displays (cockpit display brightness), fov, scale, clouds on|off, "
+        "sky NAME[,NUMBER=VALUE...] (as --clouds-weather; takes a second or two), "
+        "cloud-quality film|reference|high|target|low, cloud-scale (0: the "
+        "quality's) and cloud-steps (how often a ray looks at most, 0: the quality's), "
+        "stress-min-pixels, stress-tree-far-pixels, stress-shadow-strength, "
         "stress-shadow-far-texels and "
         "stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
         "stress-shadow-view-cull on|off (with --stress), "
@@ -1407,7 +1442,7 @@ int main(int argc, char** argv) {
                 double* value;
                 double lo, hi;
             };
-            const std::array<Knob, 16> knobs{
+            const std::array<Knob, 15> knobs{
                 {{"ev100", &settings.fixed_ev100, -6.0, 20.0},
                  {"ev", &settings.exposure_compensation, -6.0, 6.0},
                  {"relief", &settings.relief, 0.0, 1.0},
@@ -1416,8 +1451,7 @@ int main(int argc, char** argv) {
                  {"displays", &settings.display_brightness, 0.0, 8.0},
                  {"fov", &view.vfov_deg, 10.0, 120.0},
                  {"scale", &settings.render_scale, 0.25, 2.0},
-                 {"cloud-coverage", &settings.clouds_coverage, 0.0, 1.0},
-                 {"cloud-scale", &settings.clouds_march_scale, 0.25, 1.0},
+                 {"cloud-keep", &settings.clouds_keep, 0.0, 0.98},
                  {"terrain-lod-pixels", &settings.terrain_lod_pixels, 1.0, 16.0},
                  {"stress-min-pixels", &settings.stress_min_pixels, 0.0, 50.0},
                  {"stress-tree-far-pixels", &settings.stress_tree_far_pixels, 0.0, 200.0},
@@ -1428,11 +1462,23 @@ int main(int argc, char** argv) {
                 std::string_view name;
                 bool* value;
             };
-            const std::array<Switch, 4> switches{
-                {{"stress-shadows", &settings.stress_shadows},
+            const std::array<Switch, 6> switches{
+                {{"clouds", &settings.clouds_on},
+                 {"cloud-far-view", &settings.clouds_far_view},
+                 {"stress-shadows", &settings.stress_shadows},
                  {"stress-shadow-trees", &settings.stress_shadow_trees},
                  {"stress-shadow-freeze", &settings.stress_shadow_freeze},
                  {"stress-shadow-view-cull", &settings.stress_shadow_view_cull}}};
+            const auto cloud_steps = [&settings] {
+                return std::format("cloud-steps {}",
+                                   render::clouds::effective_steps(settings.clouds_steps,
+                                                                   settings.clouds_quality));
+            };
+            const auto cloud_scale = [&settings] {
+                return std::format("cloud-scale {}",
+                                   render::clouds::effective_scale(settings.clouds_march_scale,
+                                                                   settings.clouds_quality));
+            };
             if (args.empty()) {
                 for (const Knob& k : knobs) {
                     out.push_back(std::format("{} {}", k.name, *k.value));
@@ -1440,6 +1486,11 @@ int main(int argc, char** argv) {
                 for (const Switch& s : switches) {
                     out.push_back(std::format("{} {}", s.name, *s.value ? "on" : "off"));
                 }
+                out.push_back(std::format("sky {}", render::clouds::weather_text(sky)));
+                out.push_back(cloud_scale());
+                out.push_back(cloud_steps());
+                out.push_back(std::format("cloud-quality {}",
+                                          render::clouds::quality_name(settings.clouds_quality)));
                 out.push_back(std::format("msaa {}", settings.msaa));
                 out.push_back(std::format("terrain-mesh {}",
                                           render::terrain_mesh_name(settings.terrain_mesh)));
@@ -1486,7 +1537,35 @@ int main(int argc, char** argv) {
                 out.push_back(std::format("msaa {}", n));
                 return;
             }
+            if (args.size() == 2 && args[0] == "cloud-steps" && parse_number(args[1], n) &&
+                (n == 0 || (n >= 4 && n <= render::clouds::kMostSteps))) {
+                settings.clouds_steps = n;
+                out.push_back(cloud_steps());
+                return;
+            }
+            if (args.size() == 2 && args[0] == "sky") {
+                if (const auto wanted = render::clouds::parse_weather(args[1])) {
+                    sky = *wanted;
+                    settings.clouds_on = true;
+                    out.push_back(std::format("sky {}", render::clouds::weather_text(sky)));
+                    return;
+                }
+            }
+            if (args.size() == 2 && args[0] == "cloud-quality") {
+                if (const auto quality = render::clouds::parse_quality(args[1])) {
+                    settings.clouds_quality = *quality;
+                    settings.clouds_tuned.reset();
+                    out.push_back(std::format("cloud-quality {}", args[1]));
+                    return;
+                }
+            }
             double x = 0.0;
+            if (args.size() == 2 && args[0] == "cloud-scale" && sim::parse_double(args[1], x) &&
+                (x == 0.0 || (x >= 0.25 && x <= 1.0))) {
+                settings.clouds_march_scale = x;
+                out.push_back(cloud_scale());
+                return;
+            }
             for (const Knob& k : knobs) {
                 if (args.size() == 2 && args[0] == k.name && sim::parse_double(args[1], x) &&
                     x >= k.lo && x <= k.hi) {
@@ -1497,10 +1576,14 @@ int main(int argc, char** argv) {
             }
             out.emplace_back(
                 "usage: render ev100|ev|relief|mie|hud|displays|fov|scale|terrain-lod-pixels|"
-                "stress-min-pixels|stress-tree-far-pixels|"
-                "stress-shadow-strength|stress-shadow-far-texels|"
+                "cloud-keep|cloud-scale|cloud-steps|"
+                "stress-min-pixels|stress-tree-far-pixels|stress-shadow-strength|"
+                "stress-shadow-far-texels|"
                 "terrain-mesh-pixels VALUE, "
-                "render stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
+                "render sky NAME[,NUMBER=VALUE...], "
+                "render cloud-quality film|reference|high|target|low, "
+                "render "
+                "clouds|cloud-far-view|stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
                 "stress-shadow-view-cull on|off, "
                 "render terrain-mesh fixed|adaptive|fine, "
                 "render msaa 1|2|4|8, "
@@ -1543,7 +1626,7 @@ int main(int argc, char** argv) {
         });
 
     render::DebugUi ui{console, session.ring()};
-    viper::app::PerformancePanel performance_panel{settings};
+    viper::app::PerformancePanel performance_panel{settings, sky};
     platform::RunProfiler profiler{5.0};
     OverlayStats stats;
     LatencyStats latency;
@@ -1563,18 +1646,10 @@ int main(int argc, char** argv) {
         stress_info = std::move(loaded.info);
     }
 
-    // --clouds: the layer's noise volume, before the first frame.
-    std::optional<viper::bench::CloudsInfo> clouds_info;
-    if (o.clouds) {
-        if (!renderer->add_clouds()) {
-            VIPER_LOG_ERROR("render", "clouds: cannot set up the cloud layer");
-            return 5;
-        }
-        clouds_info = viper::bench::CloudsInfo{
-            o.clouds_quality == viper::render::clouds::Quality::Target ? "target" : "crude",
-            o.clouds_scale,
-            viper::render::clouds::effective_steps(o.clouds_quality, o.clouds_steps),
-            o.clouds_coverage};
+    // --clouds: before the first frame.
+    if (o.clouds && !renderer->set_sky(sky)) {
+        VIPER_LOG_ERROR("render", "clouds: cannot set up the sky");
+        return 5;
     }
 
     std::optional<viper::app::BenchRun> bench;
@@ -1590,13 +1665,9 @@ int main(int argc, char** argv) {
         info.cameras_confirmed = o.bench_cameras_confirmed;
         info.width = renderer->width();
         info.height = renderer->height();
-        info.msaa = o.msaa;
-        info.render_scale = o.render_scale;
-        info.exposure_ev100 = o.exposure;
         info.utc_days = o.utc_days;
         info.validation = o.vulkan.validation;
         info.stress = stress_info;
-        info.clouds = clouds_info;
         if (xr_session) {
             const VkExtent2D e = xr_session->eye_extent();
             info.width = e.width;
@@ -1745,6 +1816,7 @@ int main(int argc, char** argv) {
     // VR bench runs freeze the head on the first frame's eyes: terrain
     // selection follows the head, so a live head keeps the wanted set
     // changing and the bench never settles (only parent nodes are drawn).
+    // Levelled, so that a row does not depend on how the headset lies.
     std::optional<std::array<viper::xr::EyeView, 2>> bench_eyes;
     std::uint64_t vr_samples = 0;
     sim_thread.start();
@@ -2001,6 +2073,12 @@ int main(int argc, char** argv) {
         const bool vr_draw =
             xr_frame && xr_frame->began && xr_frame->should_render && xr_frame->poses_valid;
 
+        // Another sky, or the first.
+        if (settings.clouds_on && (renderer->sky() == nullptr || *renderer->sky() != sky) &&
+            !renderer->set_sky(sky)) {
+            settings.clouds_on = false;  // logged
+        }
+
         // Render. Under the lock only the published sim state is sampled
         // and the overlay's numbers copied; the scene and the overlay are
         // built after it. On a monitor the state is interpolated between the
@@ -2107,7 +2185,7 @@ int main(int argc, char** argv) {
             }
             const bool draw_scene = game != nullptr || view.free.has_value();
             if (vr_draw && bench && !bench_eyes) {
-                bench_eyes = xr_frame->eyes;
+                bench_eyes = viper::app::level_eyes(xr_frame->eyes);
             }
             if (vr_draw && bench_eyes) {
                 xr_frame->drawn = *bench_eyes;  // submit the frozen poses too
@@ -2485,7 +2563,7 @@ int main(int argc, char** argv) {
         std::unique_lock lock{sim_thread.mutex()};
         const bool sim_paused = clock.paused();
         lock.unlock();
-        if (!bench->write(*renderer, static_cast<std::uint32_t>(warnings),
+        if (!bench->write(*renderer, settings, static_cast<std::uint32_t>(warnings),
                           static_cast<std::uint32_t>(errors), sim_paused)) {
             return 7;
         }
