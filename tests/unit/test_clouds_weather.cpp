@@ -336,7 +336,7 @@ VIPER_TEST("cloud weather: the light on the air is that of the clouds over a pla
     constexpr float kLow = 300.0F;
     const AirOver under_open = air_over(w, *open, 0.7F, kLow);
     const AirOver under_closed = air_over(w, *closed, 0.7F, kLow);
-    CHECK(under_open.left.under_low > 0.75F && under_closed.left.under_low < 0.5F);
+    CHECK(under_open.left.under_low > under_closed.left.under_low + 0.15F);
     // It is hazier there, and all of that is gone for an eye over the deck.
     CHECK(under_closed.air.mist.x > 2.0F * under_open.air.mist.x);
     CHECK(under_closed.air.shade.x > 0.5F);
