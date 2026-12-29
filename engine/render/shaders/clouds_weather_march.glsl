@@ -508,7 +508,12 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             if (over <= 0.0) {
                 before = t;
                 before_over = over;
+#ifdef NEAR
                 t += least;
+#else
+                // Far off a small cloud fits between two steps: one ray would find it and the next one not.
+                t += p.shape ? max(-over * WEATHER_SHAPE_M, 0.6 * least) : least;
+#endif
                 continue;
             }
             // Just crossed: where does it begin?
