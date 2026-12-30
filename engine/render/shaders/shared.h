@@ -483,6 +483,16 @@ struct CloudsPush {
     float sharpen;      // the upsample: cubic_weights
     float blurs;  // how much less of the ground is sharp behind thin cloud than there is of it
 };
+// Where clouds are laid over the picture (clouds_tiles.comp, clouds_tiles.vert).
+#define VIPER_CLOUDS_TILE 32    // pixels along each side of a tile of the picture
+#define VIPER_CLOUDS_CELLS 128  // along each side of an image of clouds
+#define VIPER_CELLS_SHARED \
+    2  // the images: the near clouds of each eye, what both share, the far view
+#define VIPER_CELLS_FAR 3
+#define VIPER_HAS_NEAR 1u  // what a tile shows of them
+#define VIPER_HAS_SHARED 2u
+#define VIPER_HAS_FAR 4u
+
 // The image of what lies behind the clouds (clouds_behind.frag): pixels of the scene to one of it.
 #define VIPER_CLOUDS_BEHIND_APART 32
 

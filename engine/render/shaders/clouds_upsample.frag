@@ -40,6 +40,9 @@ layout(set = 1, binding = 15) uniform sampler2DArray shared_distance;
 #endif
 
 layout(location = 0) in vec2 in_ndc;
+#ifdef FAR
+layout(location = 1) flat in uint in_layers;  // VIPER_HAS_*: the others show nothing here (clouds_tiles.vert)
+#endif
 layout(location = 0) out vec4 out_color;
 
 #ifdef FAR
@@ -250,15 +253,23 @@ void main() {
         march_ndc.x = ndc_to_march(in_ndc.x, -v.fov.x, v.fov.y);
         march_ndc.y = ndc_to_march(in_ndc.y, -v.fov.z, v.fov.w);
     }
-    vec4 m = clouds_at(march_image, march_distance, gl_ViewIndex, march_ndc * 0.5 + 0.5, surface);
+    vec4 m = vec4(0.0, 0.0, 0.0, 1.0);
+#ifdef FAR
+    if ((in_layers & VIPER_HAS_NEAR) != 0u)
+#endif
+    {
+        m = clouds_at(march_image, march_distance, gl_ViewIndex, march_ndc * 0.5 + 0.5, surface);
+    }
 #ifdef SHARED
-    if (m.a > 0.01 && surface > VIPER_CLOUDS_SHARED_M) {
+    if (m.a > 0.01 && surface > VIPER_CLOUDS_SHARED_M && (in_layers & VIPER_HAS_SHARED) != 0u) {
         m = before(m, clouds_at(shared_image, shared_distance, 0, shared_place(dir), surface));
     }
 #endif
 #ifdef FAR
     if (m.a > 0.01) {
-        m = before(m, far_here(dir, surface));
+        if ((in_layers & VIPER_HAS_FAR) != 0u) {
+            m = before(m, far_here(dir, surface));
+        }
     } else {
         m.a = 0.0;  // to the far view as well: near the sun veils are so bright that a hundredth of
                     // them is white

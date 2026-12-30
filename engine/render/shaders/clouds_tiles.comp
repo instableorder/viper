@@ -1,0 +1,72 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Where there is cloud to lay over the picture (clouds_tiles.vert): VIPER_CLOUDS_CELLS squared cells for the near clouds of
+// each eye, for those that both share and for the far view (VIPER_CELLS_*), above 0 if any pixel of the cell shows some.
+//
+// To look through all of the far view took longer than this saves. Only the pixels marched in this frame are new in it: a
+// cell counts down from the last time that one of those met cloud.
+#include "common.glsl"
+#include "clouds_far.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 1, binding = 0) uniform sampler2DArray march_image;
+layout(set = 1, binding = 1) uniform sampler2DArray shared_image;
+layout(set = 1, binding = 2) uniform sampler2DArray far_new;
+layout(set = 1, binding = 3) uniform usampler2DArray last_cells;
+layout(set = 1, binding = 4, r8ui) uniform writeonly uimage2DArray cells;
+
+// Until nothing of a cloud that has gone is left in the far view: each pixel has its turn in one frame of so many, and
+// clouds_far_keep.frag lets 0.03 pass of what is no longer there and keeps less than half of that at each.
+const uint LASTS = 3u * uint(VIPER_CLOUDS_FAR_APART * VIPER_CLOUDS_FAR_APART) + 1u;
+
+bool any_cloud(sampler2DArray image, int layer, ivec2 cell) {
+    ivec2 size = textureSize(image, 0).xy;
+    ivec2 from = cell * size / VIPER_CLOUDS_CELLS;
+    ivec2 to = (cell + 1) * size / VIPER_CLOUDS_CELLS;
+    for (int y = from.y; y <= to.y; y += 2) {
+        for (int x = from.x; x <= to.x; x += 2) {
+            // Four pixels, from their shared corner.
+            if (textureGather(image, vec3(vec2(x + 1, y + 1) / vec2(size), layer), 3) != vec4(1.0)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// What a cell of the far view was in the last frame. That may have looked another way: then the most of those it lay in.
+uint far_before(ivec2 cell) {
+    if (far.shape.z <= 0.0) {
+        return 0u;
+    }
+    vec3 dir = far_ray((vec2(cell) + 0.5) / float(VIPER_CLOUDS_CELLS));
+    vec3 was = far_place((far.to_last * vec4(dir, 0.0)).xyz, far.shape.w);
+    if (was.z <= 0.0) {
+        return 0u;
+    }
+    vec2 at = was.xy * float(VIPER_CLOUDS_CELLS);
+    bool turned = any(greaterThan(abs(at - vec2(cell) - 0.5), vec2(0.02)));
+    float around = turned ? 0.75 : 0.0;
+    uint most = 0u;
+    for (int k = 0; k < 9; ++k) {
+        ivec2 there = ivec2(floor(at + around * vec2(k % 3 - 1, k / 3 - 1)));
+        if (all(greaterThanEqual(there, ivec2(0))) && all(lessThan(there, ivec2(VIPER_CLOUDS_CELLS)))) {
+            most = max(most, texelFetch(last_cells, ivec3(there, VIPER_CELLS_FAR), 0).r);
+        }
+    }
+    return most;
+}
+
+void main() {
+    ivec3 cell = ivec3(gl_GlobalInvocationID);
+    uint cloud;
+    if (cell.z == VIPER_CELLS_FAR) {
+        cloud = any_cloud(far_new, 0, cell.xy) ? LASTS : max(far_before(cell.xy), 1u) - 1u;
+    } else if (cell.z == VIPER_CELLS_SHARED) {
+        cloud = any_cloud(shared_image, 0, cell.xy) ? 1u : 0u;
+    } else {
+        cloud = any_cloud(march_image, cell.z, cell.xy) ? 1u : 0u;
+    }
+    imageStore(cells, cell, uvec4(cloud));
+}

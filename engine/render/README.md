@@ -39,7 +39,7 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | sky irradiance | ambient light from the sky and ground, as spherical harmonics (9 coefficients) |
 | aerial perspective | the haze volume: in-scattering and transmittance by direction and distance from the eye, 128 x 64 x 32, aligned with the sky (azimuth from the sun, elevation from the horizon) and shared by all views |
 | scene | the cockpit, the stress scene (`--stress`), terrain, backdrop, models, sky into an HDR target (RGBA16F, D32), 4x MSAA, what hides much before what it hides; then a blended phase, the nearest last: fires, model blend parts, cockpit glass |
-| clouds march, clouds far, clouds far keep, clouds behind, clouds upsample | with clouds, on the main view: near clouds ray marched at a fraction of the target's size; a ninth of the far ones, once for all eyes, and the rest found again from the last frame; the scene behind them, small and blurred; then all laid over the scene colour by its resolved depth (below) |
+| clouds march, clouds far, clouds far keep, clouds tiles, clouds behind, clouds upsample | with clouds, on the main view: near clouds ray marched at a fraction of the target's size; a ninth of the far ones, once for all eyes, and the rest found again from the last frame; which tiles of the picture show any of that; the scene behind them, small and blurred; then all laid over the scene colour by its resolved depth (below) |
 | clouds shared | in a headset, after `clouds march`, which then ends 400 m from each eye: near clouds from there to the far view, once for both eyes (`clouds_shared.frag`). They see them a quarter of a pixel apart there, and less beyond |
 | clouds march, clouds smooth, clouds behind, clouds upsample | the same without a far view (`--no-clouds-far-view`, and the qualities `film` and `reference`): one march sees all clouds, far ones are collected over the last frames |
 | fires | with `Scene::fires`: the smoke and flames of fires on the ground, laid over the clouds; for an eye higher than where clouds begin they are drawn in the scene pass instead, in its blended phase, under the clouds (below) |
@@ -278,7 +278,10 @@ is missing.
 `clouds upsample` weights the four nearest march pixels by how well
 the distance each ray stopped at fits the pixel's own depth, looks one march pixel further where none of the four fits
 (beside a ridge or the cockpit's edge, where all four stopped at the edge), and blends the result into the scene colour with the alpha
-(the HUD mask) left alone. The clouds are composited after the scene pass, so they lie over the cockpit glass;
+(the HUD mask) left alone. With a far view it is drawn in tiles of 32 x 32 pixels (`clouds_tiles.vert`), and those without cloud are
+left out: that is about two thirds of a picture, and to find nothing in each of their pixels took longer than the clouds. `clouds tiles`
+finds where there is cloud, in cells of each image. The far view is too large for that in every frame: a cell of it counts down from the
+last time that a pixel marched in it met cloud. The clouds are composited after the scene pass, so they lie over the cockpit glass;
 the cockpit itself is nearer than the layer and stays clear. `render clouds off` takes the passes out of the frame.
 
 The layer, the pace of a ray and the upsample's weights are in headers that C++ can include too (`clouds_ray.h`,
