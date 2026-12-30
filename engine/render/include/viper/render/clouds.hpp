@@ -67,6 +67,9 @@ struct QualityNumbers {
     std::uint32_t near_steps;
     // How fine the far view is, over the pixels in the middle of the eye's image, along each axis.
     float far_scale = 1.0F;
+    // How fine a headset's image of the clouds in front of the shared ones is, over the march
+    // scale: the closer a cloud, the more pixels its smallest eddies cover anyway.
+    float close_scale = 1.0F;
 };
 [[nodiscard]] QualityNumbers quality_numbers(Quality q) noexcept;
 // The march scale asked for, or the quality's own for 0.

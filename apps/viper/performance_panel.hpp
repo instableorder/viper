@@ -33,6 +33,7 @@ private:
     double render_scale_;
     double sharp_to_;
     double clouds_march_scale_;
+    double clouds_close_scale_ = 1.0;
 };
 
 }  // namespace viper::app

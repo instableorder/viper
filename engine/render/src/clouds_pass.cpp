@@ -783,6 +783,9 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
     // As many clouds as both eyes can share are marched once for both of them.
     const clouds::Extent2 shared_size =
         headset && with_far ? clouds::shared_extent(size, fovs, all.fov) : clouds::Extent2{0, 0};
+    if (headset && with_far) {
+        size = clouds::march_extent(size, static_cast<double>(quality.close_scale));
+    }
     ViewImages* v = images_for(rc.name, t, {size.width, size.height},
                                {shared_size.width, shared_size.height}, far_size);
     if (v == nullptr) {
