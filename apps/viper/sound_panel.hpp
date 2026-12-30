@@ -1,7 +1,8 @@
-// The sound panel (F4): the audio device, the mix's peak, each cockpit sound
-// layer's level, every tuning value as a slider (saved to a file), and a
-// bench that drives the sound from sliders instead of the jet, so the sound
-// can be judged without flying (`--sound-bench` opens it with the bench on).
+// The sound panel (F4): the audio device, the volume and how much helmet to
+// hear through, the mix's peak, each cockpit sound layer's level, every tuning
+// value as a slider (saved to a file), and a bench that drives the sound from
+// sliders instead of the jet, so the sound can be judged without flying
+// (`--sound-bench` opens it with the bench on).
 #pragma once
 
 #include <viper/audio/device.hpp>
@@ -28,8 +29,10 @@ public:
     void draw();
 
 private:
+    void draw_helmet();
     void draw_bench();
     void draw_tuning();
+    void save(const sound::CockpitTuning& tuning);
 
     sound::CockpitSound& cockpit_;
     audio::Mixer& mixer_;

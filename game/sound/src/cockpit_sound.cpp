@@ -23,25 +23,57 @@ float lerp(float a, float b, float t) noexcept {
 }
 
 // Layer normalisation: each layer's raw signal scaled so that its level in
-// dB (the tuning value) is roughly its RMS in dBFS at full strength. Measured
-// with the offline renderer (tests/unit/test_audio.cpp checks the roar).
-constexpr float kRoarNorm = 5.5F;
-constexpr float kAirNorm = 5.7F;
-constexpr float kAbNorm = 3.6F;
-constexpr float kDragNorm = 1.4F;
-constexpr float kBuffetNorm = 15.0F;
-constexpr float kEcsNorm = 4.0F;
-constexpr float kRunwayNorm = 2.9F;
-constexpr float kMotorNorm = 4.0F;
+// dB (the tuning value) is roughly its RMS in dBFS at full strength, with what
+// the cockpit's resonances add (2 to 4 dB).
+constexpr float kRoarNorm = 2.6F;
+constexpr float kAirNorm = 2.5F;
+constexpr float kExhaustNorm = 5.2F;
+constexpr float kDragNorm = 0.95F;
+constexpr float kBuffetNorm = 10.3F;
+constexpr float kEcsNorm = 4.8F;
+constexpr float kRunwayNorm = 2.15F;
+constexpr float kMotorNorm = 3.1F;
 constexpr float kToneNorm = 1.414F;  // a sine of amplitude sqrt(2) has RMS 1
 
-// The helmet as two high-shelf filters, fitted by least squares to
-// kHelmetAttenuationDb less 10.8 dB (within 1 dB at every band; the unit
-// test checks it).
+// The cockpit's resonances: the peaks the noise has at the same places in every
+// flight phase of five of six cockpit videos, fitted to their spectra.
+struct CockpitMode {
+    double hz, q, db;
+};
+constexpr std::array<CockpitMode, 6> kModes{{{68.0, 8.0, 8.0},
+                                             {111.0, 6.0, 7.0},
+                                             {144.0, 8.0, 6.0},
+                                             {216.0, 9.0, 9.0},
+                                             {258.0, 7.0, 7.5},
+                                             {388.0, 9.0, 5.5}}};
+
+// The two channels of the one real stereo video share the lows and differ in the
+// highs: coherence 0.9 at 250 Hz, 0.7 at 500 Hz, 0.3 at 1 kHz. This crossover
+// gives the same.
+constexpr double kEarCrossoverHz = 1000.0;
+
+// The whine over the fan's speed (a share of full speed): unchanged up to 83 %,
+// half gone at 89 %, nothing left at 95 %. Probably the air in the inlet then
+// flows too fast for the sound to come forward.
+constexpr float kWhineFadeFrom = 0.83F;
+constexpr float kWhineFadeTo = 0.95F;
+// The breathy band around the whine is as strong as the whine at a standstill
+// and gone from this dynamic pressure on (about 110 kt), when the fan breathes
+// clean air.
+constexpr float kCleanInflowPa = 2000.0F;
+
+// The helmet: an even part and two high-shelf filters, fitted by least squares
+// to kHelmetAttenuationDb (within 1 dB at every band; the unit test checks it).
+constexpr float kHelmetEvenDb = -10.8F;
 struct HelmetShelf {
     double hz, q, db;
 };
 constexpr std::array<HelmetShelf, 2> kHelmetShelves{{{490.0, 1.0, -22.9}, {3535.0, 0.88, -18.5}}};
+
+// A slow random walk (RMS about 0.17) as a level that wanders around 1.
+float restless(float walk, float depth) noexcept {
+    return 1.0F + depth * std::clamp(walk * 2.5F, -1.0F, 1.0F);
+}
 
 std::string_view trim(std::string_view s) {
     while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) {
@@ -56,7 +88,7 @@ std::string_view trim(std::string_view s) {
 }  // namespace
 
 double helmet_response_db(double hz, double helmet) noexcept {
-    double db = 0.0;
+    double db = static_cast<double>(kHelmetEvenDb) * helmet;
     for (const HelmetShelf& sh : kHelmetShelves) {
         Biquad b;
         b.set(Biquad::Type::HighShelf, kSampleRate, sh.hz, sh.q, sh.db * helmet);
@@ -125,23 +157,45 @@ bool load_tuning(const std::filesystem::path& path, CockpitTuning& out) {
 
 bool save_tuning(const std::filesystem::path& path, const CockpitTuning& t) {
     std::ofstream f(path);
-    f << "# Viper cockpit sound tuning (levels dB, frequencies Hz). Written by the F4 panel.\n";
+    f << "# Viper cockpit sound tuning (levels dB, frequencies Hz): what differs from the\n"
+         "# defaults. Written by the F4 panel.\n";
+    const CockpitTuning defaults;
     CockpitTuning::visit(t, [&](std::string_view n, const float& field, float, float) {
-        f << n << " = " << field << '\n';
+        CockpitTuning::visit(defaults, [&](std::string_view m, const float& d, float, float) {
+            if (m == n && field != d) {
+                f << n << " = " << field << '\n';
+            }
+        });
     });
     return static_cast<bool>(f);
 }
 
-CockpitSound::CockpitSound(std::uint64_t seed)
-    : rng_(seed), rng_ch_{audio::Rng{seed * 3 + 1}, audio::Rng{seed * 7 + 2}} {
+CockpitSound::EarNoise::EarNoise() noexcept {
+    constexpr double kSeconds = 1.0 / (2.0 * audio::kPi * kEarCrossoverHz);
+    low_both_.set_time(kSeconds, kSampleRate);
+    for (audio::Smoother& s : low_own_) {
+        s.set_time(kSeconds, kSampleRate);
+    }
+}
+
+std::array<float, 2> CockpitSound::EarNoise::next(audio::Rng& rng) noexcept {
+    const float low = low_both_.step(both_.next(rng));
+    std::array<float, 2> ears{};
+    for (std::size_t c = 0; c < 2; ++c) {
+        const float own = own_[c].next(rng);
+        ears[c] = low + own - low_own_[c].step(own);
+    }
+    return ears;
+}
+
+CockpitSound::CockpitSound(std::uint64_t seed) : rng_(seed) {
     for (audio::Smoother& s : sm_) {
         s.set_time(0.015, kSampleRate);
     }
     sm_[gFanHz].set_time(0.03, kSampleRate);
     sm_[gCoreHz].set_time(0.03, kSampleRate);
-    fan_b_.set_phase(0.37F);
     fan_h2_.set_phase(0.71F);
-    core_b_.set_phase(0.13F);
+    core_h2_.set_phase(0.13F);
     for (std::atomic<float>& m : meters_) {
         m.store(0.0F, std::memory_order_relaxed);
     }
@@ -155,15 +209,18 @@ void CockpitSound::control(const CockpitInput& in) noexcept {
     const float p = std::clamp(in.power, 0.0F, 100.0F);
     const float pm = std::min(p, 50.0F) / 50.0F;                   // idle 0 .. MIL 1
     const float ab = std::clamp((p - 50.0F) / 50.0F, 0.0F, 1.0F);  // AB 0 .. max 1
-    const float n = std::pow(pm, t.rpm_curve);                     // engine speed, idle .. MIL
+    ab_ = ab;
+    const float n = std::pow(pm, t.rpm_curve);  // engine speed, idle .. MIL
     const float q = std::max(in.qbar, 0.0F) / t.q_ref;
     const float qa = std::min(q, 4.0F);
 
-    // Slow random drift of the tones, and the afterburner's flicker.
+    // Slow random drift of the tones, the afterburner's flicker, and the
+    // restlessness of the tones and the air noises.
     wander_ = 0.999F * wander_ + 0.0001F * rng_.white();
     flicker_ = 0.93F * flicker_ + 0.12F * rng_.white();
     wobble_fan_ = 0.985F * wobble_fan_ + 0.05F * rng_.white();
     wobble_core_ = 0.985F * wobble_core_ + 0.05F * rng_.white();
+    gust_ = 0.985F * gust_ + 0.05F * rng_.white();
 
     // Speed brakes: about 2 s from closed to open.
     const float sb = in.speed_brake ? 1.0F : 0.0F;
@@ -223,13 +280,22 @@ void CockpitSound::control(const CockpitInput& in) noexcept {
     }
 
     // Gain and frequency targets.
-    target_[gRoar] =
-        db_to_gain(t.roar_db + (1.0F - pm) * t.roar_idle_db) * (1.0F + 0.5F * ab) * kRoarNorm;
-    target_[gFan] = db_to_gain(t.fan_db) * (0.6F + 0.4F * n) * kToneNorm;
+    target_[gRoar] = db_to_gain(t.roar_db + (1.0F - pm) * t.roar_idle_db) * kRoarNorm;
     target_[gFanHz] = lerp(t.fan_idle_hz, t.fan_mil_hz, n);
-    target_[gCore] = db_to_gain(t.core_db) * (0.5F + 0.5F * n) * kToneNorm;
+    const float fade = std::clamp(
+        (target_[gFanHz] / t.fan_mil_hz - kWhineFadeFrom) / (kWhineFadeTo - kWhineFadeFrom), 0.0F,
+        1.0F);
+    target_[gFan] = db_to_gain(t.fan_db) * (1.0F - fade * fade * (3.0F - 2.0F * fade)) * kToneNorm;
+    target_[gBreath] = std::max(1.0F - std::max(in.qbar, 0.0F) / kCleanInflowPa, 0.0F);
+    target_[gCore] = db_to_gain(t.core_db) * kToneNorm;
     target_[gCoreHz] = lerp(t.core_idle_hz, t.core_mil_hz, n);
-    target_[gAb] = ab > 0.0F ? db_to_gain(t.ab_db) * (0.4F + 0.6F * ab) * kAbNorm : 0.0F;
+    // The afterburner adds exhaust noise only, about 2 dB in all: the pilot sits
+    // ahead of the jet's roar. An estimate, the videos hide loudness.
+    // Exhaust noise follows the exhaust's speed relative to the air around it
+    // (third power of it; the exhaust at about three times the speed of sound).
+    const float left_behind = std::pow(std::max(1.0F - in.mach / 3.0F, 0.0F), 3.0F);
+    target_[gExhaust] =
+        db_to_gain(t.exhaust_db) * (0.6F * pm * pm + 0.4F * ab) * left_behind * kExhaustNorm;
     target_[gAir] = db_to_gain(t.airflow_db) * qa * kAirNorm;
     target_[gDrag] =
         (in.gear * db_to_gain(t.drag_gear_db) + brake_pos_ * db_to_gain(t.drag_brake_db)) * qa *
@@ -242,35 +308,25 @@ void CockpitSound::control(const CockpitInput& in) noexcept {
     target_[gMotor] = gear_moving_ * db_to_gain(t.gear_motor_db) * kMotorNorm;
     // The lock tone's level is its tuning; the gating (the lock edge) is the
     // SeekerTone's envelope, not this target.
-    target_[gSeeker] = db_to_gain(t.seeker_lock_db) * kToneNorm;
+    target_[gSeeker] = db_to_gain(t.master_db + t.seeker_lock_db) * kToneNorm;
+    target_[gHelmet] = db_to_gain(t.master_db + kHelmetEvenDb * t.helmet);
 
-    // Filters whose corners follow the state.
-    const double roar_hz = static_cast<double>(lerp(t.roar_idle_hz, t.roar_mil_hz, n)) *
-                           (1.0 + 0.3 * static_cast<double>(ab));
-    const double air_hz = static_cast<double>(
-        lerp(t.airflow_low_hz, t.airflow_high_hz, std::min(std::sqrt(q) / 2.0F, 1.0F)));
-    const double ab_hz = static_cast<double>(t.ab_hz) * (1.0 + 0.5 * static_cast<double>(ab));
-    // Narrow noise bands around the tones, scaled to a unit sine's RMS: white
+    // Filters whose corners follow the state. The airflow's follows the
+    // airspeed, the square root of q.
+    const double roar_hz = static_cast<double>(lerp(t.roar_idle_hz, t.roar_mil_hz, n));
+    const double air_hz = static_cast<double>(t.airflow_hz * std::sqrt(qa));
+    // The narrow noise band around the whine, scaled to a unit sine's RMS: white
     // noise (RMS 1/sqrt(3)) through a band-pass of quality Q keeps about
-    // (pi/2)(f/Q)/(fs/2) of its power.
+    // (pi/2)(f/Q)/(fs/2) of its power; two cascaded sections narrow the band.
     constexpr double kFanQ = 14.0;
-    constexpr double kCoreQ = 9.0;
     const double fan_hz = static_cast<double>(target_[gFanHz] * (1.0F + wander_));
-    const double core_hz = static_cast<double>(target_[gCoreHz] * (1.0F + 0.7F * wander_));
     fan_bp_.set(Biquad::Type::BandPass, kSampleRate, fan_hz, kFanQ);
     fan_bp2_.set(Biquad::Type::BandPass, kSampleRate, fan_hz, kFanQ);
-    core_bp_.set(Biquad::Type::BandPass, kSampleRate, core_hz, kCoreQ);
-    const auto norm = [](double f, double bq) {
-        const double share = (audio::kPi / 2.0) * (f / bq) / (kSampleRate / 2.0);
-        return static_cast<float>(std::sqrt(0.5) / (std::sqrt(1.0 / 3.0) * std::sqrt(share)));
-    };
-    fan_noise_norm_ = norm(fan_hz, kFanQ) * 1.4F;  // two cascaded sections narrow the band
-    core_noise_norm_ = norm(core_hz, kCoreQ);
+    const double share = (audio::kPi / 2.0) * (fan_hz / kFanQ) / (kSampleRate / 2.0);
+    fan_noise_norm_ = static_cast<float>(1.4 * std::sqrt(1.5 / share));
     for (std::size_t c = 0; c < 2; ++c) {
         roar_lp_[c].set(Biquad::Type::LowPass, kSampleRate, roar_hz, 0.707);
-        roar_hp_[c].set(Biquad::Type::HighPass, kSampleRate, 70.0, 0.6);
-        air_bp_[c].set(Biquad::Type::BandPass, kSampleRate, air_hz, 0.55);
-        ab_lp_[c].set(Biquad::Type::LowPass, kSampleRate, ab_hz, 0.8);
+        air_lp_[c].set(Biquad::Type::LowPass, kSampleRate, air_hz, 0.7);
     }
 }
 
@@ -278,11 +334,18 @@ void CockpitSound::render(float* out, std::size_t frames) noexcept {
     // New tuning: set the filters that only it moves.
     if (tuning_.read(t_) || first_) {
         for (std::size_t c = 0; c < 2; ++c) {
+            exhaust_bp_[c].set(Biquad::Type::BandPass, kSampleRate,
+                               static_cast<double>(t_.exhaust_hz), 1.2);
             drag_lp_[c].set(Biquad::Type::LowPass, kSampleRate, 260.0, 0.7);
             buffet_lp_[c].set(Biquad::Type::LowPass, kSampleRate, 75.0, 1.0);
-            ecs_hp_[c].set(Biquad::Type::HighPass, kSampleRate, 1200.0, 0.6);
+            ecs_bp_[c].set(Biquad::Type::BandPass, kSampleRate, 1200.0, 0.6);
             runway_lp_[c].set(Biquad::Type::LowPass, kSampleRate, 95.0, 0.8);
-            const double depth = static_cast<double>(std::clamp(t_.helmet, 0.0F, 1.5F));
+            static_assert(kModes.size() == kCockpitModes);
+            for (std::size_t m = 0; m < kCockpitModes; ++m) {
+                cockpit_[c][m].set(Biquad::Type::Peak, kSampleRate, kModes[m].hz, kModes[m].q,
+                                   kModes[m].db * static_cast<double>(t_.resonance));
+            }
+            const double depth = static_cast<double>(t_.helmet);
             helmet_mid_[c].set(Biquad::Type::HighShelf, kSampleRate, kHelmetShelves[0].hz,
                                kHelmetShelves[0].q, kHelmetShelves[0].db * depth);
             helmet_high_[c].set(Biquad::Type::HighShelf, kSampleRate, kHelmetShelves[1].hz,
@@ -308,7 +371,8 @@ void CockpitSound::render(float* out, std::size_t frames) noexcept {
                 sm_[g].reset(target_[g]);
             }
         }
-        const float beat = 1.0F + t_.fan_beat;
+        const float wob = std::clamp(t_.tone_wobble, 0.0F, 1.0F);
+        const float gust = restless(gust_, 0.25F);
         for (std::size_t i = 0; i < n; ++i) {
             std::array<float, gCount> g{};
             for (std::size_t k = 0; k < gCount; ++k) {
@@ -316,21 +380,14 @@ void CockpitSound::render(float* out, std::size_t frames) noexcept {
             }
             const float fan_hz = g[gFanHz] * (1.0F + wander_);
             const float core_hz = g[gCoreHz] * (1.0F + 0.7F * wander_);
-            const float pure = std::clamp(t_.tone_purity, 0.0F, 1.0F);
-            const float wob = std::clamp(t_.tone_wobble, 0.0F, 1.0F);
-            const float fan_sine = 0.75F * fan_a_.next(fan_hz, kSampleRate) +
-                                   0.25F * fan_b_.next(fan_hz * beat, kSampleRate) +
-                                   0.15F * fan_h2_.next(2.0F * fan_hz, kSampleRate);
-            const float fan_band =
-                fan_noise_norm_ * fan_bp2_.process(fan_bp_.process(rng_.white()));
-            const float fan = g[gFan] * (1.0F + wob * std::clamp(wobble_fan_ * 2.5F, -1.0F, 1.0F)) *
-                              (pure * fan_sine + (1.0F - pure) * fan_band);
-            const float core_sine = 0.8F * core_a_.next(core_hz, kSampleRate) +
-                                    0.3F * core_b_.next(core_hz * 1.0031F, kSampleRate);
-            const float core_band = core_noise_norm_ * core_bp_.process(rng_.white());
-            const float core = g[gCore] *
-                               (1.0F + wob * std::clamp(wobble_core_ * 2.5F, -1.0F, 1.0F)) *
-                               (pure * core_sine + (1.0F - pure) * core_band);
+            const float breath = fan_noise_norm_ * fan_bp2_.process(fan_bp_.process(rng_.white()));
+            const float fan =
+                g[gFan] * restless(wobble_fan_, wob) *
+                (fan_.next(fan_hz, kSampleRate) + 0.16F * fan_h2_.next(2.0F * fan_hz, kSampleRate) +
+                 g[gBreath] * breath);
+            const float core = g[gCore] * restless(wobble_core_, wob) *
+                               (core_.next(core_hz, kSampleRate) +
+                                0.18F * core_h2_.next(2.0F * core_hz, kSampleRate));
             const float mech = lightoff_.next(kSampleRate) + nose_thump_.next(kSampleRate) +
                                main_thump_.next(kSampleRate) + clunk_.next(kSampleRate);
             const float motor = g[gMotor] * gear_motor_bp_.process(rng_.white());
@@ -341,21 +398,22 @@ void CockpitSound::render(float* out, std::size_t frames) noexcept {
             const float seeker = g[gSeeker] * seeker_tone_.next(active.seeker_locked,
                                                                 t_.seeker_lock_hz, kSampleRate);
             const float buff_noise = rng_.white();
-            const float flick = 1.0F + t_.ab_flicker * std::clamp(flicker_ * 3.0F, -1.0F, 1.0F);
+            const float flick = t_.ab_flicker * std::clamp(flicker_ * 3.0F, -1.0F, 1.0F);
+            const float brown = brown_.next(rng_);
+            const std::array<float, 2> engine_noise = engine_noise_.next(rng_);
+            const std::array<float, 2> air_noise = air_noise_.next(rng_);
 
             for (std::size_t c = 0; c < 2; ++c) {
-                audio::Rng& r = rng_ch_[c];
-                const float pink = pink_[c].next(r);
-                const float brown = brown_[c].next(r);
                 std::array<float, kLayerCount> l{};
-                l[kRoar] = g[gRoar] * roar_hp_[c].process(roar_lp_[c].process(pink));
+                l[kRoar] = g[gRoar] * roar_lp_[c].process(engine_noise[c]);
                 l[kFan] = fan;
                 l[kCore] = core;
-                l[kAfterburner] = g[gAb] * flick * ab_lp_[c].process(pink);
-                l[kAirflow] = g[gAir] * air_bp_[c].process(pink);
+                l[kExhaust] =
+                    g[gExhaust] * (1.0F + ab_ * flick) * exhaust_bp_[c].process(engine_noise[c]);
+                l[kAirflow] = g[gAir] * gust * air_lp_[c].process(air_noise[c]);
                 l[kDrag] = g[gDrag] * drag_lp_[c].process(brown);
-                l[kBuffet] = g[gBuffet] * flick * buffet_lp_[c].process(buff_noise);
-                l[kEcs] = g[gEcs] * ecs_hp_[c].process(pink);
+                l[kBuffet] = g[gBuffet] * (1.0F + flick) * buffet_lp_[c].process(buff_noise);
+                l[kEcs] = g[gEcs] * gust * ecs_bp_[c].process(air_noise[c]);
                 l[kRunway] = g[gRunway] * runway_lp_[c].process(brown);
                 l[kGear] = mech + motor;
                 l[kSeeker] = seeker;
@@ -374,8 +432,11 @@ void CockpitSound::render(float* out, std::size_t frames) noexcept {
                     }
                 }
                 x = sub_hp_[c].process(x);
+                for (Biquad& mode : cockpit_[c]) {
+                    x = mode.process(x);
+                }
                 out[(done + i) * 2 + c] +=
-                    helmet_high_[c].process(helmet_mid_[c].process(x)) + seeker;
+                    g[gHelmet] * helmet_high_[c].process(helmet_mid_[c].process(x)) + seeker;
             }
             if (++meter_count_ == 2400) {  // 50 ms windows
                 for (std::size_t k = 0; k < kLayerCount; ++k) {

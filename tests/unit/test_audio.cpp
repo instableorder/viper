@@ -13,7 +13,9 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <initializer_list>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -212,7 +214,7 @@ VIPER_TEST("audio: WAV files round-trip") {
     std::filesystem::remove(path);
 }
 
-VIPER_TEST("sound: cockpit sound follows engine power, airspeed and the helmet") {
+VIPER_TEST("sound: cockpit sound follows engine power and airspeed") {
     sound::CockpitInput idle;
     idle.on_ground = true;
     sound::CockpitInput mil = idle;
@@ -223,18 +225,19 @@ VIPER_TEST("sound: cockpit sound follows engine power, airspeed and the helmet")
     const auto s_idle = render_steady(idle, 1.0);
     const auto s_mil = render_steady(mil, 1.0);
     const auto s_ab = render_steady(ab, 1.0);
-    CHECK(db(rms(s_mil)) > db(rms(s_idle)) + 6.0);            // MIL clearly louder than idle
-    CHECK(db(rms(s_ab, 80.0)) > db(rms(s_mil, 80.0)) + 3.0);  // AB adds low rumble
+    CHECK(db(rms(s_mil)) > db(rms(s_idle)) + 6.0);  // MIL clearly louder than idle
+    // The afterburner is noticed, but is no jump in loudness.
+    const double step = db(rms(render_steady(ab, 8.0))) - db(rms(render_steady(mil, 8.0)));
+    CHECK(step > 1.2 && step < 2.8);
     CHECK(rms(s_ab) < 0.5);
 
-    // The fan's blade tone moves up with engine speed.
-    const sound::CockpitTuning fan = only({"fan_db"});
-    const auto f_idle = render_steady(idle, 1.0, fan);
-    const auto f_mil = render_steady(mil, 1.0, fan);
-    const auto idle_hz = static_cast<double>(fan.fan_idle_hz);
-    const auto mil_hz = static_cast<double>(fan.fan_mil_hz);
-    CHECK(rms(f_mil, mil_hz, 8.0) > 4.0 * rms(f_idle, mil_hz, 8.0));
-    CHECK(rms(f_idle, idle_hz, 8.0) > 4.0 * rms(f_mil, idle_hz, 8.0));
+    // Exhaust noise is left behind with speed.
+    const sound::CockpitTuning exhaust = only({"exhaust_db"});
+    sound::CockpitInput ab_fast = ab;
+    ab_fast.mach = 0.8F;
+    const double hz = static_cast<double>(exhaust.exhaust_hz);
+    CHECK(db(rms(render_steady(ab, 1.0, exhaust), hz)) >
+          db(rms(render_steady(ab_fast, 1.0, exhaust), hz)) + 6.0);
 
     // Airflow noise grows with dynamic pressure (about 20 dB per tenfold q).
     sound::CockpitInput slow = mil, fast = mil;
@@ -246,29 +249,122 @@ VIPER_TEST("sound: cockpit sound follows engine power, airspeed and the helmet")
     const double air_slow = rms(render_steady(slow, 1.0, air));
     const double air_fast = rms(render_steady(fast, 1.0, air));
     CHECK(db(air_fast) > db(air_slow) + 15.0);
+}
 
-    // The helmet filter follows the published HGU-55/P attenuation, less the
-    // even 10.8 dB at the bottom, within 1.5 dB at every octave band.
-    for (std::size_t i = 0; i < sound::kHelmetBandHz.size(); ++i) {
-        const double want = 10.8 - static_cast<double>(sound::kHelmetAttenuationDb[i]);
-        const double got = sound::helmet_response_db(static_cast<double>(sound::kHelmetBandHz[i]));
-        CHECK(std::abs(got - want) < 1.5);
+VIPER_TEST("sound: the fan's whine slides with power and is gone at full power") {
+    const sound::CockpitTuning fan = only({"fan_db"});
+    const auto pitch = [&](float power) {
+        const float n = std::pow(std::min(power, 50.0F) / 50.0F, fan.rpm_curve);
+        return static_cast<double>(fan.fan_idle_hz + n * (fan.fan_mil_hz - fan.fan_idle_hz));
+    };
+    // In flight: the clean tone alone.
+    const auto whine = [&](float power) {
+        sound::CockpitInput in;
+        in.power = power;
+        in.qbar = 10000.0F;
+        return render_steady(in, 1.0, fan);
+    };
+    const double level = static_cast<double>(fan.fan_db);
+    for (const float power : {0.0F, 5.0F, 15.0F}) {
+        CHECK(std::abs(db(rms(whine(power), pitch(power), 8.0)) - level) < 1.5);
     }
-    CHECK(std::abs(sound::helmet_response_db(1000.0, 0.0)) < 0.01);
+    for (const float power : {45.0F, 50.0F, 100.0F}) {
+        CHECK(db(rms(whine(power), pitch(power), 8.0)) < level - 30.0);
+    }
 
-    // In the rendered sound it takes out highs, not lows.
-    sound::CockpitTuning bare;
-    bare.helmet = 0.0F;
-    const auto s_bare = render_steady(fast, 1.0, bare);
-    const auto s_helm = render_steady(fast, 1.0);
+    // Standing still, a breathy band around the tone adds as much again.
+    const double flying = rms(whine(0.0F));
+    const double standing = rms(render_steady(sound::CockpitInput{}, 4.0, fan));
+    CHECK(std::abs(db(standing) - db(flying) - 3.0) < 1.0);
+}
+
+VIPER_TEST("sound: the core's hum follows engine speed") {
+    const sound::CockpitTuning core = only({"core_db"});
+    sound::CockpitInput idle;
+    sound::CockpitInput mil;
+    mil.power = 50.0F;
+    const auto s_idle = render_steady(idle, 1.0, core);
+    const auto s_mil = render_steady(mil, 1.0, core);
+    const auto idle_hz = static_cast<double>(core.core_idle_hz);
+    const auto mil_hz = static_cast<double>(core.core_mil_hz);
+    CHECK(rms(s_mil, mil_hz, 12.0) > 3.0 * rms(s_idle, mil_hz, 12.0));
+    CHECK(rms(s_idle, idle_hz, 12.0) > 3.0 * rms(s_mil, idle_hz, 12.0));
+}
+
+VIPER_TEST("sound: the noise rings in the cockpit and reaches both ears alike only in the lows") {
+    sound::CockpitInput mil;
+    mil.power = 50.0F;
+    const sound::CockpitTuning rings = only({"roar_db"});
+    sound::CockpitTuning flat = rings;
+    flat.resonance = 0.0F;
+    const auto s_rings = render_steady(mil, 4.0, rings);
+    const auto s_flat = render_steady(mil, 4.0, flat);
+    const auto gain = [&](double hz) {
+        return db(rms(s_rings, hz, 12.0)) - db(rms(s_flat, hz, 12.0));
+    };
+    CHECK(gain(216.0) > gain(175.0) + 4.0);
+    CHECK(gain(216.0) > gain(320.0) + 4.0);
+    CHECK(std::abs(gain(1500.0)) < 1.0);
+
+    // Correlation of the two channels in a band: 1 the same, 0 independent.
+    // (The highs of the ECS hiss alone, away from the strong lows.)
+    const auto alike = [](const std::vector<float>& s, double hz) {
+        audio::Biquad l, r;
+        l.set(audio::Biquad::Type::BandPass, audio::kSampleRate, hz, 2.0);
+        r.set(audio::Biquad::Type::BandPass, audio::kSampleRate, hz, 2.0);
+        double ll = 0.0, rr = 0.0, lr = 0.0;
+        for (std::size_t i = 0; i < s.size(); i += 2) {
+            const auto a = static_cast<double>(l.process(s[i]));
+            const auto b = static_cast<double>(r.process(s[i + 1]));
+            ll += a * a;
+            rr += b * b;
+            lr += a * b;
+        }
+        return lr / std::sqrt(ll * rr);
+    };
+    CHECK(alike(s_flat, 100.0) > 0.9);
+    CHECK(std::abs(alike(render_steady(mil, 4.0, only({"ecs_db"})), 4000.0)) < 0.25);
+}
+
+VIPER_TEST("sound: the helmet slider goes from the open cockpit to the measured helmet") {
+    // At 1 the published HGU-55/P attenuation within 1.5 dB at every octave
+    // band, at 0 nothing.
+    for (std::size_t i = 0; i < sound::kHelmetBandHz.size(); ++i) {
+        const auto hz = static_cast<double>(sound::kHelmetBandHz[i]);
+        const double want = -static_cast<double>(sound::kHelmetAttenuationDb[i]);
+        CHECK(std::abs(sound::helmet_response_db(hz) - want) < 1.5);
+        CHECK(std::abs(sound::helmet_response_db(hz, 0.0)) < 0.01);
+    }
+
+    // The rendered sound follows it: quieter in the lows, far more in the highs.
+    sound::CockpitInput fast;
+    fast.power = 50.0F;
+    fast.qbar = 20000.0F;
+    sound::CockpitTuning t;
+    const auto open = render_steady(fast, 1.0, t);
+    t.helmet = 1.0F;
+    const auto helmet = render_steady(fast, 1.0, t);
+    CHECK(std::abs(db(rms(open, 100.0)) - db(rms(helmet, 100.0)) - 10.8) < 2.0);
     // (The highs are measured on the ECS hiss alone: in the full mix the lows
     // leak through the measuring band-pass.)
     sound::CockpitTuning hiss = only({"ecs_db"});
-    const auto h_helm = render_steady(fast, 1.0, hiss);
-    hiss.helmet = 0.0F;
-    const auto h_bare = render_steady(fast, 1.0, hiss);
-    CHECK(db(rms(h_bare, 4000.0, 8.0)) > db(rms(h_helm, 4000.0, 8.0)) + 25.0);
-    CHECK(std::abs(db(rms(s_bare, 100.0)) - db(rms(s_helm, 100.0))) < 2.0);
+    const auto h_open = render_steady(fast, 1.0, hiss);
+    hiss.helmet = 1.0F;
+    const auto h_helmet = render_steady(fast, 1.0, hiss);
+    CHECK(db(rms(h_open, 4000.0, 8.0)) > db(rms(h_helmet, 4000.0, 8.0)) + 35.0);
+}
+
+VIPER_TEST("sound: the master level moves everything, the lock tone too") {
+    sound::CockpitInput in;
+    in.power = 50.0F;
+    in.seeker_locked = true;
+    for (const sound::CockpitTuning& base : {only({"roar_db"}), only({"seeker_lock_db"})}) {
+        sound::CockpitTuning lower = base;
+        lower.master_db = -10.0F;
+        const double by =
+            db(rms(render_steady(in, 1.0, base))) - db(rms(render_steady(in, 1.0, lower)));
+        CHECK(std::abs(by - 10.0) < 0.1);
+    }
 }
 
 // W10b P4b: the seeker lock tone. The SeekerTone piece is self-contained —
@@ -356,7 +452,7 @@ VIPER_TEST("sound: the cockpit sound carries the seeker lock tone from the input
     // the knob). The same level at bare head and at the deepest helmet.
     tone_only.helmet = 0.0F;
     const auto bare = render_steady(locked, 1.0, tone_only);
-    tone_only.helmet = 1.5F;
+    tone_only.helmet = 1.0F;
     const auto sealed = render_steady(locked, 1.0, tone_only);
     CHECK(std::abs(db(rms(bare, hz, 8.0)) - db(want)) < 1.0);
     CHECK(std::abs(db(rms(sealed, hz, 8.0)) - db(want)) < 1.0);
@@ -433,12 +529,24 @@ VIPER_TEST("sound: the demo flight renders the same twice, finite and within ful
 VIPER_TEST("sound: tuning files round-trip and clamp") {
     sound::CockpitTuning t;
     t.fan_db = -31.5F;
-    t.helmet = 0.0F;
+    t.helmet = 0.4F;
     const auto path = std::filesystem::temp_directory_path() / "viper_test_sound.txt";
     CHECK(sound::save_tuning(path, t));
     sound::CockpitTuning u;
     CHECK(sound::load_tuning(path, u));
-    CHECK(u.fan_db == -31.5F && u.helmet == 0.0F && u.roar_db == t.roar_db);
+    CHECK(u.fan_db == -31.5F && u.helmet == 0.4F && u.roar_db == t.roar_db);
+    {
+        // Only what was changed is in the file: the rest follows the defaults of
+        // the version that reads it.
+        std::ifstream f(path);
+        std::vector<std::string> values;
+        for (std::string line; std::getline(f, line);) {
+            if (!line.starts_with('#')) {
+                values.push_back(line);
+            }
+        }
+        CHECK(values == std::vector<std::string>({"fan_db = -31.5", "helmet = 0.4"}));
+    }
     {
         std::FILE* f = std::fopen(path.string().c_str(), "w");
         std::fputs("# comment\nfan_db = 99\nnot_a_setting = 1\n  ecs_db=-50 \n", f);
