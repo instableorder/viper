@@ -14,11 +14,13 @@
 //                    (clouds::QualityNumbers::march_scale), early-out at the
 //                    resolved depth: radiance and transmittance, and the
 //                    distance each ray stopped at (shaders/clouds_near.frag);
-//   clouds far       a ninth of the far view, once for all eyes (shaders/clouds_far.glsl);
+//   clouds far       a ninth of the far view, once for all eyes (shaders/clouds_far.glsl),
+//                    with the veils of ice over the eye behind its clouds;
 //   clouds far keep  and the rest of it from the last frame;
-//   clouds upsample  both up to the target's size, weighted by how
+//   clouds tiles     which parts of the picture show any of that (shaders/clouds_tiles.comp);
+//   clouds upsample  only there, both up to the target's size, weighted by how
 //                    well each march pixel's distance fits the pixel's own
-//                    depth, and the veils of ice high above, composited into the scene
+//                    depth, and the veils of ice under the eye, composited into the scene
 //                    colour with the alpha (the HUD mask) left alone
 //                    (shaders/clouds_upsample.frag+FAR). With MSAA over each sample, or a pixel
 //                    that an edge covers in part would show clear sky beside it.
@@ -134,6 +136,10 @@ private:
         std::array<Buffer, kFramesInFlight> far_block{};  // gpu::CloudsFar
         std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> far_sets{};
         std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> final_sets{};  // upsample_far
+        // R8UI: where there is cloud in all these images (shaders/clouds_tiles.comp), of this frame
+        // and the last.
+        std::array<Image, 2> cells;
+        std::array<std::array<VkDescriptorSet, 2>, kFramesInFlight> cell_sets{};
         Mat3d far_axes;  // ECEF -> its axes
         double far_half_angle = 0.0;
         sim::Vec3 far_eye;
@@ -187,6 +193,9 @@ private:
     VkPipelineLayout light_layout_ = VK_NULL_HANDLE;
     VkDescriptorSet light_set_ = VK_NULL_HANDLE;
     VkPipeline shade_pipe_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout cell_set_layout_ = VK_NULL_HANDLE;
+    VkPipelineLayout cell_layout_ = VK_NULL_HANDLE;
+    VkPipeline cell_pipe_ = VK_NULL_HANDLE;
     VkSampler veil_sampler_ = VK_NULL_HANDLE;  // sharp however flat one looks
     FormatCache<Pipes> pipes_;
     EdgeRate march_rate_;  // of the near march, whose image is even in angle
