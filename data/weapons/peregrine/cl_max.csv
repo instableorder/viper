@@ -1,0 +1,6 @@
+# cl_max.csv: usable lift coefficient of peregrine. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+mach,value,unit,page,status,basis
+0,2,,,tuning,invented for Viper: carried over from merlin
+1.2,1.6,,,tuning,invented for Viper: carried over from merlin
+4,1,,,tuning,invented for Viper: carried over from merlin

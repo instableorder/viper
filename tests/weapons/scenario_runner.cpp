@@ -3,6 +3,13 @@
 //
 //   viper_wpn_scenario <file.scn> [--verbose] [--trace <file>] [--acmi <file>]
 //   viper_wpn_scenario --summary <out.csv> --dir <dir> [--verbose]
+//   viper_wpn_scenario --perturb <file.scn> [--perturb-out <out.csv>]
+//                      [--axis all|timing|range|speed|altitude]
+//
+// --perturb runs the 16 copies of kPerturbations (range, target speed,
+// altitude and timing each shifted up or down), one seed per copy, and exits 0
+// only if every copy passes its expects. A single --axis runs two copies, that
+// axis down and up.
 //
 // --trace <file> (W08 P3a, the plan's Telemetry bullet: "CSV of every
 // munition every 10 ticks") writes the flyout dump: one CSV row per (tick,
@@ -80,7 +87,7 @@
 //   shoot <weapon> at t=<s> from shooter at target
 //   shoot <weapon> at edge <frac> from shooter at target
 //   expect <hit|miss> [memory] [reason <a>|<b>] [margin
-//   miss><N>|closure<<N>|drift><N>|silence><N>[,...]]
+//   miss><N>|closure<<N>|drift><N>|silence><N>|lock_time<<N>s[,...]]
 //
 // SI units unless a suffix says otherwise: lengths bare = m (m, km, ft, nm),
 // speeds bare = m/s (kt), durations bare = s ("30s" or "for 30s"). Angles are
@@ -142,7 +149,9 @@
 // one. A munition without the debug component (an older save) derives
 // exactly as it did before the component existed.
 //
-// lock_time counts the ticks the munition's MunitionSeeker sat in Track
+// The `lock_time` margin is the time from launch to the seeker's first Track;
+// a shot that never gets there fails it. The reported lock_time differs: it
+// counts the ticks the munition's MunitionSeeker sat in Track
 // (the component holds no accumulated track time, and state_since_tick
 // resets on every change, so the runner counts; a round with no seeker
 // reports 0). target_speed_loss is the target's spawn speed minus its speed
@@ -201,6 +210,7 @@
 #include <viper/world/environment.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -437,11 +447,28 @@ struct ShotSpec {
     std::size_t target = 0;  // the most recently declared target
 };
 
+enum class MarginKind : std::uint8_t {
+    Miss,
+    Closure,     // the launcher's closure fraction (midcourse window)
+    DriftRatio,  // miss / projected inertial-drift miss (EEL Memory)
+    Silence,     // longest support silence before the seeker leaves Search
+    LockTime,    // launch to the seeker's first Track
+};
+
+struct MarginKeyword {
+    std::string_view word;
+    MarginKind kind;
+};
+
+constexpr std::array<MarginKeyword, 5> kMarginKeywords{{{"miss", MarginKind::Miss},
+                                                        {"closure", MarginKind::Closure},
+                                                        {"drift", MarginKind::DriftRatio},
+                                                        {"silence", MarginKind::Silence},
+                                                        {"lock_time", MarginKind::LockTime}}};
+
 struct MarginSpec {
-    bool closure = false;      // the launcher's closure fraction (midcourse window)
-    bool drift_ratio = false;  // miss / projected inertial-drift miss (EEL Memory)
-    bool silence = false;      // longest support silence before the seeker leaves Search
-    bool greater = true;       // '>' (bigger than the bound) vs '<'
+    MarginKind kind = MarginKind::Miss;
+    bool greater = true;  // '>' (bigger than the bound) vs '<'
     double value = 0.0;
 };
 
@@ -481,6 +508,10 @@ struct Scenario {
     std::vector<ShotSpec> shots;
     std::vector<ExpectSpec> expects;
     std::vector<Directive> directives;
+    // Perturbation sweeps only: added to the altitude of every shooter and
+    // target whose height above ground exceeds its size; lower ones keep their
+    // height, so none ends up underground and ground-hugging stays so.
+    double altitude_offset_m = 0.0;
 };
 
 // A parse failure: the message names the scenario line.
@@ -1182,19 +1213,19 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                                     std::string_view body = piece.substr(
                                         p, sep == std::string_view::npos ? std::string_view::npos
                                                                          : sep - p);
-                                    m.closure = body.starts_with("closure");
-                                    m.drift_ratio = body.starts_with("drift");
-                                    m.silence = body.starts_with("silence");
-                                    if (!m.closure && !m.drift_ratio && !m.silence &&
-                                        !body.starts_with("miss")) {
+                                    const auto keyword = std::ranges::find_if(
+                                        kMarginKeywords, [&](const MarginKeyword& k) {
+                                            return body.starts_with(k.word);
+                                        });
+                                    if (keyword == kMarginKeywords.end()) {
                                         err.message =
-                                            "expect: margin clauses are miss<...>, closure<...>, "
-                                            "drift<...> or silence<...> or silence>...";
+                                            "expect: margin clauses are miss, closure, drift, "
+                                            "silence or lock_time with < or >";
                                         ok = false;
                                         break;
                                     }
-                                    body.remove_prefix(
-                                        m.silence ? 7 : (m.drift_ratio ? 5 : (m.closure ? 7 : 4)));
+                                    m.kind = keyword->kind;
+                                    body.remove_prefix(keyword->word.size());
                                     if (body.starts_with(">=")) {
                                         m.greater = true;
                                         body.remove_prefix(2);
@@ -1213,10 +1244,11 @@ std::optional<Scenario> parse_scenario(const std::filesystem::path& path) {
                                         break;
                                     }
                                     double v = 0.0;
-                                    if (!((m.closure || m.drift_ratio || m.silence)
-                                              ? parse_double(body, v)
-                                              : parse_length(body, v)) ||
-                                        v < 0.0) {
+                                    const bool parsed =
+                                        m.kind == MarginKind::Miss       ? parse_length(body, v)
+                                        : m.kind == MarginKind::LockTime ? parse_seconds(body, v)
+                                                                         : parse_double(body, v);
+                                    if (!parsed || v < 0.0) {
                                         err.message = "expect: bad margin value";
                                         ok = false;
                                         break;
@@ -1359,6 +1391,8 @@ struct Track {
     sim::Vec3 ca_drift_direction{};
     sim::Vec3 tgt_vel_end{};
     std::uint32_t lock_ticks = 0;  // ticks the seeker sat in Track
+    sim::Tick fire_tick = 0;
+    std::optional<sim::Tick> first_track_tick;
     std::uint32_t saturated_g_ticks = 0;
     bool have_prev = false;
     bool window_closed = false;  // seeker first left Search: the window closes
@@ -1389,6 +1423,7 @@ struct ShotResult {
     double speed_at_ca = 0.0;
     double g_at_ca = 0.0;
     double lock_time_s = 0.0;
+    std::optional<double> time_to_lock_s;  // empty: the seeker never reached Track
     double target_speed_loss_ms = 0.0;
     // The launcher's lowest closure while the seeker was in Search: its
     // velocity along its line to the target over its speed.
@@ -1568,6 +1603,25 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         }
     }
 
+    if (sc.flat) {
+        // Also what populate() sets for a jet; the drones' ground test and the
+        // altitude offset read the environment directly.
+        session.environment.set_flat_elevation(sc.ground_m);
+    }
+    // The altitude axis moves height above ground, but never drops a
+    // shooter or target below 500 m above ground: a 600 m target would
+    // otherwise end up at 100 m and change the scenario's geometry.
+    const auto altitude_offset = [&](const sim::Vec3& pos) {
+        const double height = session.environment.height_above_ground(pos);
+        return (sc.altitude_offset_m >= 0.0 || height + sc.altitude_offset_m >= 500.0)
+                   ? sc.altitude_offset_m
+                   : 0.0;
+    };
+    const double shooter_alt_m =
+        sc.shooter.alt_m + altitude_offset(sim::geo::to_ecef({sim::degrees(sc.shooter.lat_deg),
+                                                              sim::degrees(sc.shooter.lon_deg),
+                                                              sim::metres(sc.shooter.alt_m)}));
+
     // The shooter.
     sim::Entity shooter{};
     sim::SimId shooter_id{};
@@ -1577,7 +1631,7 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         sp.lon_deg = sc.shooter.lon_deg;
         sp.heading_deg = sc.shooter.hdg_deg;
         sp.elevation = sc.ground_m;
-        sp.altitude = sc.shooter.alt_m;
+        sp.altitude = shooter_alt_m;
         sp.tas = sc.shooter.speed_ms;
         if (sc.epoch_days.has_value()) {
             sp.epoch_days = *sc.epoch_days;
@@ -1608,18 +1662,13 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
                             jet_side == 0 ? "blue" : "red", sc.shooter.side == 0 ? "blue" : "red")};
         }
     } else {
-        if (sc.flat) {
-            // No jet to set the flat plane through populate(): the drones'
-            // ground test reads the environment directly.
-            session.environment.set_flat_elevation(sc.ground_m);
-        }
         if (sc.epoch_days.has_value()) {
             (void)wd::ensure_clock(ecs, *sc.epoch_days);
         }
         tg::DroneSpawn ds;
         ds.lat_deg = sc.shooter.lat_deg;
         ds.lon_deg = sc.shooter.lon_deg;
-        ds.altitude = sc.shooter.alt_m;
+        ds.altitude = shooter_alt_m;
         ds.heading_deg = sc.shooter.hdg_deg;
         ds.speed = sc.shooter.speed_ms;
         ds.side = sc.shooter.side;
@@ -1637,7 +1686,9 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
     std::vector<sim::SimId> target_ids;
     std::vector<double> target_spawn_speed;
     for (const TargetSpec& t : sc.targets) {
-        const sim::Vec3 pos = target_position(t, shooter_ecef);
+        TargetSpec placed = t;
+        placed.alt_m += altitude_offset(target_position(t, shooter_ecef));
+        const sim::Vec3 pos = target_position(placed, shooter_ecef);
         const sim::geo::Geodetic g = sim::geo::to_geodetic(pos);
         sim::Entity e;
         if (t.is_emitter) {
@@ -1792,6 +1843,7 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         }
         Track t;
         t.shot = i;
+        t.fire_tick = world.tick();
         t.mun = m;
         t.mun_id = ecs.sim_id(m);
         t.target = s.target;
@@ -2064,6 +2116,9 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
             if (t.has_seeker &&
                 ecs.get<wp::MunitionSeeker>(t.mun).state == wp::seeker_state::kTrack) {
                 ++t.lock_ticks;
+                if (!t.first_track_tick.has_value()) {
+                    t.first_track_tick = tick;
+                }
             }
         }
         if (trace != nullptr && !trace_rows.empty()) {
@@ -2164,6 +2219,11 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         r.speed_at_ca = t->ca_speed;
         r.g_at_ca = t->ca_g;
         r.lock_time_s = static_cast<double>(t->lock_ticks) / static_cast<double>(sim::kBaseRateHz);
+        if (t->first_track_tick.has_value()) {
+            // The state seen at a tick is the one after its step.
+            r.time_to_lock_s = static_cast<double>(*t->first_track_tick + 1 - t->fire_tick) /
+                               static_cast<double>(sim::kBaseRateHz);
+        }
         r.target_speed_loss_ms = target_spawn_speed[t->target] - sim::norm(t->tgt_vel_end);
         r.launcher_closure = t->min_closure_window;
         r.memory_seen = t->saw_memory;
@@ -2239,10 +2299,23 @@ std::string join(const std::vector<std::string>& parts, std::string_view sep) {
 }
 
 std::string margin_text(const MarginSpec& m) {
-    return std::format(
-        "{}{}{:.3f}{}",
-        m.silence ? "silence" : (m.drift_ratio ? "drift" : (m.closure ? "closure" : "miss")),
-        m.greater ? ">" : "<", m.value, (m.closure || m.drift_ratio || m.silence) ? "" : " m");
+    const auto keyword = std::ranges::find(kMarginKeywords, m.kind, &MarginKeyword::kind);
+    const std::string_view unit = m.kind == MarginKind::Miss       ? " m"
+                                  : m.kind == MarginKind::LockTime ? " s"
+                                                                   : "";
+    return std::format("{}{}{:.3f}{}", keyword->word, m.greater ? ">" : "<", m.value, unit);
+}
+
+// The run's value for a margin; empty when the run has none.
+std::optional<double> margin_value(MarginKind kind, const ShotResult& r) {
+    switch (kind) {
+        case MarginKind::Miss: return r.miss_distance_m;
+        case MarginKind::Closure: return r.launcher_closure;
+        case MarginKind::DriftRatio: return r.drift_ratio;
+        case MarginKind::Silence: return r.support_silence_s;
+        case MarginKind::LockTime: return r.time_to_lock_s;
+    }
+    return std::nullopt;
 }
 
 // The expect lines against the run's results. Every failure names the
@@ -2294,14 +2367,14 @@ Verdict evaluate(const Scenario& sc, const std::vector<ShotResult>& results) {
             v.ok = false;
         }
         for (const MarginSpec& m : e.margins) {
-            const double got =
-                m.silence ? r.support_silence_s
-                          : (m.drift_ratio ? r.drift_ratio
-                                           : (m.closure ? r.launcher_closure : r.miss_distance_m));
-            const bool met = m.greater ? got > m.value : got < m.value;
-            if (!met) {
+            const std::optional<double> got = margin_value(m.kind, r);
+            if (!got.has_value()) {
                 v.failures.push_back(
-                    std::format("{}: margin {} not met (got {:.3f})", line, margin_text(m), got));
+                    std::format("{}: margin {} not met (never locked)", line, margin_text(m)));
+                v.ok = false;
+            } else if (!(m.greater ? *got > m.value : *got < m.value)) {
+                v.failures.push_back(
+                    std::format("{}: margin {} not met (got {:.3f})", line, margin_text(m), *got));
                 v.ok = false;
             }
         }
@@ -2351,6 +2424,9 @@ void print_shot(const ShotResult& r, const ShotSpec& s, std::size_t index) {
         std::printf("  speed_at_end:      %.3f m/s (at the closest approach)\n", r.speed_at_ca);
         std::printf("  g_available_at_end %.3f g (at the closest approach)\n", r.g_at_ca);
         std::printf("  lock_time:         %.3f s\n", r.lock_time_s);
+        if (r.time_to_lock_s.has_value()) {
+            std::printf("  time_to_lock:      %.3f s\n", *r.time_to_lock_s);
+        }
         std::printf("  target_speed_loss: %.3f m/s\n", r.target_speed_loss_ms);
         std::printf("  launcher_closure:  %.3f (midcourse window)\n", r.launcher_closure);
         std::printf("  support_silence:   %.3f s (Search max)\n", r.support_silence_s);
@@ -2470,6 +2546,182 @@ Verdict run_scenario(const Scenario& sc, const tg::DroneData& drone_data,
     return overall;
 }
 
+// --- the perturbation sweep -----------------------------------------------------
+
+// The direction of each axis in one copy: every combination of the four.
+struct Perturbation {
+    int range;
+    int target_speed;
+    int altitude;
+    int timing;  // every scripted time and `on range` thresholds together
+};
+
+constexpr std::array<Perturbation, 16> kPerturbations{{
+    {-1, -1, -1, -1},
+    {-1, -1, -1, +1},
+    {-1, -1, +1, -1},
+    {-1, -1, +1, +1},
+    {-1, +1, -1, -1},
+    {-1, +1, -1, +1},
+    {-1, +1, +1, -1},
+    {-1, +1, +1, +1},
+    {+1, -1, -1, -1},
+    {+1, -1, -1, +1},
+    {+1, -1, +1, -1},
+    {+1, -1, +1, +1},
+    {+1, +1, -1, -1},
+    {+1, +1, -1, +1},
+    {+1, +1, +1, -1},
+    {+1, +1, +1, +1},
+}};
+
+struct PerturbAxis {
+    std::string_view name;
+    int Perturbation::* direction;
+};
+
+constexpr std::array<PerturbAxis, 4> kPerturbAxes{{{"range", &Perturbation::range},
+                                                   {"speed", &Perturbation::target_speed},
+                                                   {"altitude", &Perturbation::altitude},
+                                                   {"timing", &Perturbation::timing}}};
+
+// The copies of one --axis value; empty for an unknown one.
+std::vector<Perturbation> perturbation_copies(std::string_view axis) {
+    if (axis == "all") {
+        return {kPerturbations.begin(), kPerturbations.end()};
+    }
+    for (const PerturbAxis& a : kPerturbAxes) {
+        if (a.name == axis) {
+            Perturbation down{};
+            Perturbation up{};
+            down.*a.direction = -1;
+            up.*a.direction = +1;
+            return {down, up};
+        }
+    }
+    return {};
+}
+
+constexpr double kPerturbRange = 0.05;
+constexpr double kPerturbTargetSpeed = 0.05;
+constexpr double kPerturbAltitudeM = 500.0;
+constexpr double kPerturbTimeS = 0.3;
+constexpr double kPerturbTrigger = 0.05;
+
+double shifted_time(double t_s, const Perturbation& p) {
+    return std::max(0.0, t_s + p.timing * kPerturbTimeS);
+}
+
+// A leg's tick-based end moves by the timing offset, which also moves what the
+// next leg does when it starts (its manoeuvre, its dispense). A last leg
+// without a duration has no end to move.
+void shift_leg_times(std::vector<tg::Leg>& legs, const Perturbation& p) {
+    const auto offset =
+        static_cast<std::int64_t>(std::llround(p.timing * kPerturbTimeS * sim::kBaseRateHz));
+    for (std::size_t i = 0; i < legs.size(); ++i) {
+        tg::Leg& leg = legs[i];
+        const bool has_end = leg.until_tick > 0 || i + 1 < legs.size();
+        if (leg.until_kind == tg::until::kNone && has_end) {
+            leg.until_tick = static_cast<std::uint32_t>(
+                std::max<std::int64_t>(0, static_cast<std::int64_t>(leg.until_tick) + offset));
+        }
+    }
+    // A dispense on the first leg happens at spawn: only a lead-in leg can
+    // delay it.
+    if (offset > 0 && !legs.empty() && legs.front().dispense != tg::dispense::kNone &&
+        legs.front().trigger == tg::trigger::kNone) {
+        tg::Leg lead_in = legs.front();
+        lead_in.dispense = tg::dispense::kNone;
+        lead_in.until_kind = tg::until::kNone;
+        lead_in.until_tick = static_cast<std::uint32_t>(offset);
+        legs.insert(legs.begin(), lead_in);
+    }
+}
+
+Scenario perturbed(Scenario sc, const Perturbation& p) {
+    const double range = 1.0 + p.range * kPerturbRange;
+    const double trigger = 1.0 + p.timing * kPerturbTrigger;
+    const auto perturb_legs = [&](std::vector<tg::Leg>& legs) {
+        for (tg::Leg& leg : legs) {
+            if (leg.trigger == tg::trigger::kOnRangeBelow) {
+                leg.trigger_value =
+                    static_cast<float>(static_cast<double>(leg.trigger_value) * trigger);
+            }
+        }
+        shift_leg_times(legs, p);
+    };
+    for (TargetSpec& t : sc.targets) {
+        if (t.by_bearing) {
+            t.dist_m *= range;
+        } else {
+            t.lat_deg = sc.shooter.lat_deg + (t.lat_deg - sc.shooter.lat_deg) * range;
+            t.lon_deg = sc.shooter.lon_deg + (t.lon_deg - sc.shooter.lon_deg) * range;
+        }
+        t.speed_ms *= 1.0 + p.target_speed * kPerturbTargetSpeed;
+        perturb_legs(t.legs);
+    }
+    sc.altitude_offset_m = p.altitude * kPerturbAltitudeM;
+    perturb_legs(sc.shooter.legs);
+    for (ShotSpec& s : sc.shots) {
+        if (!s.by_edge) {
+            s.t_s = shifted_time(s.t_s, p);
+        }
+    }
+    for (Directive& d : sc.directives) {
+        d.t_s = shifted_time(d.t_s, p);
+    }
+    return sc;
+}
+
+// Runs every copy (seed = copy number), reports the failing ones and, with
+// `csv`, writes one row per (copy, shot). True when every copy passes.
+bool run_perturbed(const Scenario& sc, const tg::DroneData& drone_data,
+                   const flt::BanditData& bandit_data, const std::vector<Perturbation>& copies,
+                   std::FILE* csv) {
+    if (csv != nullptr) {
+        std::fprintf(csv,
+                     "copy,seed,shot,range_pct,target_speed_pct,altitude_m,timing_s,trigger_pct,"
+                     "outcome,reason,miss_distance_m,lock_time_s,time_to_lock_s,verdict\n");
+    }
+    std::size_t passed = 0;
+    for (std::size_t c = 0; c < copies.size(); ++c) {
+        const Perturbation& p = copies[c];
+        const std::size_t copy = c + 1;
+        const Scenario variant = perturbed(sc, p);
+        const RunResult run =
+            run_once(variant, copy, drone_data, bandit_data, false, nullptr, nullptr);
+        const Verdict verdict = evaluate(variant, run.shots);
+        passed += verdict.ok ? 1 : 0;
+        const std::string offsets = std::format(
+            "range {:+.0f} %, target speed {:+.0f} %, altitude {:+.0f} m, timing {:+.1f} s / "
+            "{:+.0f} %",
+            p.range * kPerturbRange * 100.0, p.target_speed * kPerturbTargetSpeed * 100.0,
+            p.altitude * kPerturbAltitudeM, p.timing * kPerturbTimeS,
+            p.timing * kPerturbTrigger * 100.0);
+        for (const std::string& failure : verdict.failures) {
+            std::printf("FAIL: copy %zu (%s): %s\n", copy, offsets.c_str(), failure.c_str());
+        }
+        if (csv == nullptr) {
+            continue;
+        }
+        for (std::size_t i = 0; i < run.shots.size(); ++i) {
+            const ShotResult& r = run.shots[i];
+            const std::string time_to_lock =
+                r.time_to_lock_s.has_value() ? std::format("{:.3f}", *r.time_to_lock_s) : "";
+            std::fprintf(csv, "%zu,%zu,%zu,%.0f,%.0f,%.0f,%.1f,%.0f,%s,%s,%.3f,%.3f,%s,%s\n", copy,
+                         copy, i + 1, p.range * kPerturbRange * 100.0,
+                         p.target_speed * kPerturbTargetSpeed * 100.0,
+                         p.altitude * kPerturbAltitudeM, p.timing * kPerturbTimeS,
+                         p.timing * kPerturbTrigger * 100.0, r.outcome.c_str(), r.reason.c_str(),
+                         r.miss_distance_m, r.lock_time_s, time_to_lock.c_str(),
+                         verdict.ok ? "pass" : "fail");
+        }
+    }
+    std::printf("robustness: %zu/%zu copies pass (%s)\n", passed, copies.size(),
+                sc.path.string().c_str());
+    return passed == copies.size();
+}
+
 }  // namespace
 
 // --- main ------------------------------------------------------------------------
@@ -2480,6 +2732,9 @@ int main(int argc, char** argv) {
     std::string summary_dir;
     std::string trace_path;
     std::string acmi_path;
+    std::string perturb_out;
+    std::string axis;
+    bool perturb = false;
     bool verbose = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -2492,6 +2747,12 @@ int main(int argc, char** argv) {
         };
         if (a == "--verbose") {
             verbose = true;
+        } else if (a == "--perturb") {
+            perturb = true;
+        } else if (a == "--perturb-out") {
+            perturb_out = value();
+        } else if (a == "--axis") {
+            axis = value();
         } else if (a == "--summary") {
             summary_out = value();
         } else if (a == "--dir") {
@@ -2506,6 +2767,16 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "unknown argument %s\n", argv[i]);
             return 2;
         }
+    }
+
+    if (!perturb && (!perturb_out.empty() || !axis.empty())) {
+        std::fprintf(stderr, "--perturb-out and --axis go with --perturb\n");
+        return 2;
+    }
+    if (perturb && (!summary_out.empty() || !summary_dir.empty() || !trace_path.empty() ||
+                    !acmi_path.empty() || verbose)) {
+        std::fprintf(stderr, "--perturb takes a scenario, --perturb-out and --axis only\n");
+        return 2;
     }
 
     if (!summary_out.empty() || !summary_dir.empty()) {
@@ -2590,7 +2861,9 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,
                      "usage: viper_wpn_scenario <file.scn> [--verbose] [--trace <file>] "
                      "[--acmi <file>]\n"
-                     "       viper_wpn_scenario --summary <out.csv> --dir <dir> [--verbose]\n");
+                     "       viper_wpn_scenario --summary <out.csv> --dir <dir> [--verbose]\n"
+                     "       viper_wpn_scenario --perturb <file.scn> [--perturb-out <out.csv>] "
+                     "[--axis all|timing|range|speed|altitude]\n");
         return 2;
     }
     std::optional<Scenario> sc = parse_scenario(file);
@@ -2606,6 +2879,36 @@ int main(int argc, char** argv) {
     } catch (const std::exception& e) {
         std::fprintf(stderr, "cannot load the target data: %s\n", e.what());
         return 2;
+    }
+    if (perturb) {
+        const std::vector<Perturbation> copies = perturbation_copies(axis.empty() ? "all" : axis);
+        if (copies.empty()) {
+            std::fprintf(stderr, "unknown --axis %s\n", axis.c_str());
+            return 2;
+        }
+        std::FILE* csv = nullptr;
+        if (!perturb_out.empty()) {
+            csv = std::fopen(perturb_out.c_str(), "wb");
+            if (csv == nullptr) {
+                std::fprintf(stderr, "cannot write %s\n", perturb_out.c_str());
+                return 2;
+            }
+        }
+        bool all_pass = false;
+        try {
+            all_pass = run_perturbed(*sc, drone_data, bandit_data, copies, csv);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "%s: %s\n", sc->path.string().c_str(), e.what());
+            return 2;
+        } catch (const SetupError& e) {
+            std::fprintf(stderr, "%s: %s\n", sc->path.string().c_str(), e.message.c_str());
+            return 2;
+        }
+        if (csv != nullptr && std::fclose(csv) != 0) {
+            std::fprintf(stderr, "cannot finish %s\n", perturb_out.c_str());
+            return 2;
+        }
+        return all_pass ? 0 : 1;
     }
     if (verbose) {
         viper::core::Logger::instance().add_sink(std::make_shared<viper::core::ConsoleSink>());

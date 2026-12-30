@@ -247,6 +247,8 @@ VIPER_TEST("bombs: high-drag lands shorter with a larger jet-to-burst distance")
 
 namespace {
 
+constexpr std::uint32_t kRippleTicks = sim::kBaseRateHz / 4;  // every ripple_interval: 0.25 s
+
 using fm::Store;
 using Loadout = std::array<Store, fm::kStations>;
 constexpr Loadout four(Store s) {
@@ -312,7 +314,7 @@ VIPER_TEST("bombs: ripple of four through kRelease spaced by ground speed x 0.25
     const sim::Vec3 forward = ground_velocity * (1.0 / speed);
     CHECK(speed > 0.0);
     r.send(flight::command::kRelease, 4, 1.0);  // four stores in this press
-    for (std::uint32_t i = 0; i < 5 * flight::kRippleTicks && r.munition_count() < 4; ++i) {
+    for (std::uint32_t i = 0; i < 5 * kRippleTicks && r.munition_count() < 4; ++i) {
         r.run(1);
     }
     CHECK(r.munition_count() == 4);

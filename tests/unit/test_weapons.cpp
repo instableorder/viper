@@ -228,6 +228,10 @@ const Field kFields[] = {
     {"self_destruct_after_loss", [](const wp::WeaponParams& w) { return w.limits.self_destruct_after_loss; }},
     {"max_off_boresight", [](const wp::WeaponParams& w) { return w.limits.max_off_boresight; }},
     {"eject_speed", [](const wp::WeaponParams& w) { return w.limits.eject_speed; }},
+    {"launch_min_nz", [](const wp::WeaponParams& w) { return w.limits.launch_min_nz; }},
+    {"launch_max_nz", [](const wp::WeaponParams& w) { return w.limits.launch_max_nz; }},
+    {"min_release_interval", [](const wp::WeaponParams& w) { return w.limits.min_release_interval; }},
+    {"ripple_interval", [](const wp::WeaponParams& w) { return w.limits.ripple_interval; }},
 };
 // clang-format on
 
@@ -304,6 +308,8 @@ VIPER_TEST("weapons: every scalar key of each shipped weapon.csv equals its load
     check_scalars(data_weapons() / "eel");
     check_scalars(data_weapons() / "adder");
     check_scalars(data_weapons() / "mamba");
+    check_scalars(data_weapons() / "peregrine");
+    check_scalars(data_weapons() / "cobra");
 }
 
 VIPER_TEST("weapons: every scalar key lands in its own field (all values distinct)") {
@@ -778,10 +784,11 @@ VIPER_TEST("weapons: a failed reload throws naming the path and leaves no stale 
     kept.emplace(data_weapons());
     CHECK(kept.has_value());
     const std::uint64_t good = kept->fingerprint();
-    // adder, beam_heavy, beam_light, drift, eel, gravel_high_drag, gravel_heavy,
-    // gravel_light, gravel_medium, kestrel, mamba, merlin, test_missile, test_round,
+    // adder, beam_heavy, beam_light, cobra, drift, eel, gravel_high_drag, gravel_heavy,
+    // gravel_light, gravel_medium, kestrel, mamba, merlin, peregrine, test_missile,
+    // test_round,
     // test_z_kestrel_high/low, wasp
-    CHECK(kept->size() == 17);
+    CHECK(kept->size() == 19);
 
     const fs::path bad = fs::temp_directory_path() / "viper_weapons_reload_no_such_dir";
     fs::remove_all(bad);
@@ -836,7 +843,7 @@ VIPER_TEST("weapons: fingerprint is stable across loads and is the library hash 
 // snapshot refusal.
 VIPER_TEST("weapons: the shipped library fingerprint is the pinned cross-platform value") {
     const wp::WeaponLibrary lib(data_weapons());
-    CHECK(lib.fingerprint() == 0xc51dfe54f0bea88eULL);
+    CHECK(lib.fingerprint() == 0xe9e927df68c86630ULL);
 }
 
 VIPER_TEST("weapons: changing any single value changes the fingerprint") {
@@ -888,7 +895,9 @@ VIPER_TEST("weapons: changing any single value changes the fingerprint") {
                         const double nv = flag                         ? 1.0 - v
                                           : key == "target_categories" ? v + 2.0
                                           : key == "track_fov_factor"  ? v - 0.125
-                                                                       : v + 0.125;
+                                          // may not exceed ripple_interval
+                                          : key == "min_release_interval" ? v - 0.125
+                                                                          : v + 0.125;
                         changes.emplace_back(1, number_text(nv));
                     }
                 } else {

@@ -1,0 +1,98 @@
+# weapon.csv: scalars and kind selectors of cobra. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+# cobra is a semi-active radar missile (W13): midcourse-then-ProNav guidance riding
+# the launcher's fix, finished by a passive receiver homing on energy an illuminator
+# bounces off the target. The seeker parameters (activation_range, the Search cone,
+# the bistatic detection model) are the W13 P2 model.
+key,value,unit,page,status,basis
+mass_launch,300,kg,,tuning,invented for Viper: scaled up from mamba for the long-range area SAM
+mass_burnout,210,kg,,tuning,invented for Viper: scaled up from mamba for the long-range area SAM
+reference_area,0.04,m2,,tuning,invented for Viper: scaled up from mamba for the long-range area SAM
+n_max,30,g,,tuning,invented for Viper: carried over from mamba
+alpha_max,0.4,rad,,tuning,invented for Viper: carried over from mamba
+alpha_max_burning,0.3,rad,,tuning,invented for Viper: carried over from mamba
+cl_alpha,7,1/rad,,tuning,invented for Viper: carried over from mamba
+autopilot_tau,0.15,s,,tuning,invented for Viper: carried over from mamba
+accel_rate_limit,600,m/s3,,tuning,invented for Viper: carried over from mamba
+exit_area,0.008,m2,,tuning,invented for Viper: scaled up from mamba for the long-range area SAM
+recovery_drag_gain,0.8,,,tuning,invented for Viper: carried over from mamba
+recovery_drag_time,1,s,,tuning,invented for Viper: carried over from mamba
+propulsion,0,rocket,,tuning,invented for Viper: carried over from mamba
+burn_time,10,s,,tuning,invented for Viper: a longer boost than mamba
+thrust_vectoring,0,,,tuning,invented for Viper: carried over from mamba
+guidance,0,midcourse_pronav,,tuning,invented for Viper: carried over from mamba
+nav_gain,4,,,tuning,invented for Viper: carried over from mamba
+unlock_time,0.3,s,,tuning,invented for Viper: carried over from mamba
+g_ramp_time,0.4,s,,tuning,invented for Viper: carried over from mamba
+gravity_compensation,1,,,tuning,invented for Viper: carried over from mamba
+target_accel_term,0,,,tuning,invented for Viper: carried over from mamba
+support_interval,0.5,s,,tuning,invented for Viper: carried over from mamba
+inertial_drift,0,m/s,,tuning,invented for Viper: carried over from mamba
+track_noise,0.002,rad,,tuning,invented for Viper: carried over from mamba
+track_noise_range,0,m,,tuning,invented for Viper: carried over from mamba
+bang_bang,0,,,tuning,invented for Viper: carried over from mamba
+laser_dead_band,0,rad,,tuning,invented for Viper: carried over from mamba
+impact_angle_bias,0,rad,,tuning,invented for Viper: carried over from mamba
+seeker,0,radar_active,,tuning,invented for Viper: an active radar seeker as merlin
+field_of_view,0.1,rad,,tuning,invented for Viper: carried over from mamba
+gimbal_limit,0.5,rad,,tuning,invented for Viper: carried over from mamba
+track_rate_limit,0.3,rad/s,,tuning,invented for Viper: carried over from mamba
+track_tau,0.1,s,,tuning,invented for Viper: carried over from mamba
+memory_time,4,s,,tuning,invented for Viper: as merlin; the active seeker coasts through a short beam
+reacquire_time,0.5,s,,tuning,invented for Viper: carried over from mamba
+lock_time,0.3,s,,tuning,invented for Viper: carried over from mamba
+activation_range,25000,m,,tuning,invented for Viper: the active seeker radiates from farther out than merlin
+search_half_angle,0.4,rad,,tuning,invented for Viper: carried over from mamba
+search_time,10,s,,tuning,invented for Viper: carried over from mamba
+run_time,90,s,,tuning,invented for Viper: the head is spent after the longer flight
+ir_sensitivity,0,,,tuning,invented for Viper: carried over from mamba
+ir_atmosphere_loss,0,1/km,,tuning,invented for Viper: carried over from mamba
+ir_ground_clutter_unknown,1,,,tuning,invented for Viper: carried over from mamba
+ir_ground_clutter_water,1,,,tuning,invented for Viper: carried over from mamba
+ir_ground_clutter_bare,1,,,tuning,invented for Viper: carried over from mamba
+ir_ground_clutter_vegetation,1,,,tuning,invented for Viper: carried over from mamba
+ir_ground_clutter_urban,1,,,tuning,invented for Viper: carried over from mamba
+ir_ground_clutter_paved,1,,,tuning,invented for Viper: carried over from mamba
+ir_ground_clutter_snow,1,,,tuning,invented for Viper: carried over from mamba
+ir_sun_strength,0,,,tuning,invented for Viper: carried over from mamba
+ir_sun_half_angle,0,rad,,tuning,invented for Viper: carried over from mamba
+radar_reference_range,45000,m,,tuning,invented for Viper: a larger antenna than merlin
+radar_reference_rcs,5,m2,,tuning,invented for Viper: carried over from mamba
+radar_notch_speed,30,m/s,,tuning,invented for Viper: carried over from mamba
+radar_gimbal_limit,0,rad,,tuning,invented for Viper: carried over from mamba
+radar_filter_without_clutter,0,,,tuning,invented for Viper: carried over from mamba
+radar_multipath_height,500,m,,tuning,invented for Viper: carried over from mamba
+decoy_resistance,0.3,,,tuning,invented for Viper: carried over from mamba
+rise_gate,0.5,,,tuning,invented for Viper: carried over from mamba
+separation_gate,0.5,,,tuning,invented for Viper: carried over from mamba
+track_fov_factor,1.0,,,tuning,invented for Viper: carried over from mamba
+target_categories,5,,,tuning,invented for Viper: carried over from mamba
+fuze,0,proximity,,tuning,invented for Viper: carried over from mamba
+arm_time,1,s,,tuning,invented for Viper: carried over from mamba
+arm_distance,100,m,,tuning,invented for Viper: carried over from mamba
+trigger_radius,8,m,,tuning,invented for Viper: carried over from mamba
+delay_gain,0,,,tuning,invented for Viper: carried over from mamba
+damage_radius,22,m,,tuning,invented for Viper: carried over from mamba
+damage_at_centre,1,,,tuning,invented for Viper: carried over from mamba
+falloff_shape,1,,,tuning,invented for Viper: carried over from mamba
+damage_scatter,0,,,tuning,invented for Viper: carried over from mamba
+hardness_factor_0,1,,,tuning,invented for Viper: carried over from mamba
+hardness_factor_1,0.8,,,tuning,invented for Viper: carried over from mamba
+hardness_factor_2,0.6,,,tuning,invented for Viper: carried over from mamba
+hardness_factor_3,0.4,,,tuning,invented for Viper: carried over from mamba
+category_factor_0,1,,,tuning,invented for Viper: carried over from mamba
+category_factor_1,0.5,,,tuning,invented for Viper: carried over from mamba
+category_factor_2,0.2,,,tuning,invented for Viper: carried over from mamba
+category_factor_3,1,,,tuning,invented for Viper: carried over from mamba
+launch,0,ground_tube,,tuning,invented for Viper: launched from the ground site with no eject kick
+max_flight_time,120,s,,tuning,invented for Viper: the longer flight
+min_speed,200,m/s,,tuning,invented for Viper: carried over from mamba
+no_escape_g,9,g,,tuning,invented for Viper: carried over from mamba
+min_g_available,2,g,,tuning,invented for Viper: carried over from mamba
+self_destruct_after_loss,5,s,,tuning,invented for Viper: carried over from mamba
+max_off_boresight,0.3,rad,,tuning,invented for Viper: carried over from mamba
+eject_speed,0,m/s,,tuning,invented for Viper: carried over from mamba
+launch_min_nz,0.5,g,,tuning,invented for Viper: the guided missile release window
+launch_max_nz,4.0,g,,tuning,invented for Viper: the guided missile release window
+min_release_interval,0.2,s,,tuning,invented for Viper: the pause between two releases
+ripple_interval,0.25,s,,tuning,invented for Viper: the spacing of the stores of one ripple press

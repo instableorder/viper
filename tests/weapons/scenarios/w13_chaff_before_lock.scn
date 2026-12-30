@@ -14,4 +14,4 @@ target drone at bearing 090 from shooter 10km 6096m hdg 270 180 side red health 
 target script straight dispense chaff ; straight
 designate at t=0 shooter target track
 shoot   merlin at t=1.0 from shooter at target
-expect  miss reason decoy
+expect  miss reason decoy margin miss>35m,miss<140m

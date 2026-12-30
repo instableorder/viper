@@ -327,6 +327,19 @@ WeaponParams load_weapon_params(const fs::path& dir) {
     l.self_destruct_after_loss = s.num("self_destruct_after_loss");
     l.max_off_boresight = s.num("max_off_boresight");
     l.eject_speed = s.num("eject_speed");
+    l.launch_min_nz = s.num("launch_min_nz");
+    l.launch_max_nz = s.num("launch_max_nz");
+    if (!(l.launch_max_nz > l.launch_min_nz)) {
+        fail(dir / "weapon.csv", "launch_max_nz", "must be above launch_min_nz");
+    }
+    l.min_release_interval = s.num("min_release_interval");
+    if (!(l.min_release_interval >= 0.0)) {
+        fail(dir / "weapon.csv", "min_release_interval", "must be 0 or more");
+    }
+    l.ripple_interval = s.num("ripple_interval");
+    if (!(l.ripple_interval >= l.min_release_interval)) {
+        fail(dir / "weapon.csv", "ripple_interval", "must be min_release_interval or more");
+    }
 
     s.finish();
     return w;

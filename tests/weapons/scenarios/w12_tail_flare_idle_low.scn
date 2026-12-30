@@ -16,4 +16,4 @@ shooter jet at 36.5 -115.5 20000ft hdg 090 450kt side blue
 target drone at bearing 090 from shooter 1.0nm 20000ft hdg 090 450kt side red
 target script straight for 4s at idle ; straight for 20s dispense flare
 shoot test_z_kestrel_low at t=2.0 from shooter at target
-expect miss reason decoy
+expect miss reason decoy margin miss>40m,miss<160m

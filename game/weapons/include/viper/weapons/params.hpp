@@ -146,6 +146,13 @@ struct Limits {
     double max_off_boresight = 0.0;         // rad
     double eject_speed = 0.0;               // m/s
     LaunchKind launch = LaunchKind::Rail;
+    // The carrier's release interlocks: the load factor window, the pause since
+    // the last release and the spacing of a ripple's stores (never below that
+    // pause, or the ripple would refuse itself).
+    double launch_min_nz = 0.0;         // g
+    double launch_max_nz = 0.0;         // g
+    double min_release_interval = 0.0;  // s
+    double ripple_interval = 0.0;       // s
 };
 
 struct WeaponParams {

@@ -18,7 +18,7 @@ exit_area,0.005,m2,,tuning,invented for Viper
 recovery_drag_gain,0.8,,,tuning,invented for Viper
 recovery_drag_time,1,s,,tuning,invented for Viper
 propulsion,0,rocket,,tuning,invented for Viper
-burn_time,6,s,,tuning,invented for Viper: a longer boost than kestrel 5 s for the midcourse reach
+burn_time,7,s,,tuning,invented for Viper: a longer and stronger motor than adder so the area SAM out-reaches the point defence
 thrust_vectoring,0,,,tuning,invented for Viper
 guidance,0,midcourse_pronav,,tuning,invented for Viper: rides the launcher radar midcourse fix then ProNav on the seeker terminal track
 nav_gain,4,,,tuning,invented for Viper: as kestrel; proven against the weaving bandit
@@ -92,3 +92,7 @@ min_g_available,2,g,,tuning,invented for Viper: as kestrel; the reaches g_availa
 self_destruct_after_loss,5,s,,tuning,invented for Viper: as kestrel
 max_off_boresight,0.3,rad,,tuning,invented for Viper: as kestrel; the rail acquisition cone inside the tracking envelope
 eject_speed,0,m/s,,tuning,invented for Viper
+launch_min_nz,0.5,g,,tuning,invented for Viper: the guided missile release window
+launch_max_nz,4.0,g,,tuning,invented for Viper: the guided missile release window
+min_release_interval,0.2,s,,tuning,invented for Viper: the pause between two releases
+ripple_interval,0.25,s,,tuning,invented for Viper: the spacing of the stores of one ripple press

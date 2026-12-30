@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <map>
 #include <optional>
 #include <span>
@@ -59,6 +60,11 @@ std::uint8_t byte_constant(const std::map<std::string, double>& c, const std::st
         throw std::runtime_error("data/world: " + key + " must be 0 to 255");
     }
     return static_cast<std::uint8_t>(v);
+}
+
+// A weapon's release interval (s) in ticks.
+std::uint32_t interval_ticks(double seconds) noexcept {
+    return static_cast<std::uint32_t>(std::lround(seconds * sim::kBaseRateHz));
 }
 
 constexpr std::array<sim::CommandType, 6> kCommandTypes{
@@ -257,8 +263,9 @@ sim::Entity F16Vehicle::spawn(sim::World& world, const Spawn& spawn) {
     ecs.get<PilotControls>(e) = PilotControls{};  // create() zero-fills
     StoresControl& sc = ecs.get<StoresControl>(e);
     sc = StoresControl{};
-    // The last release lies one minimum interval back: the first may go at once.
-    sc.last_release_tick = static_cast<std::uint32_t>(world.tick()) - kMinReleaseTicks;
+    // The last release lies far back: the first may go at once, whatever the
+    // weapon's minimum interval.
+    sc.last_release_tick = static_cast<std::uint32_t>(world.tick()) - 0x80000000U;
     if (airborne) {
         PilotControls& pc = ecs.get<PilotControls>(e);
         pc.gear_down = false;
@@ -732,7 +739,7 @@ bool F16Vehicle::shot_ready(const sim::World& world) const {
     // are release()'s own, with the same primitives and thresholds: master
     // arm, a valid station holding a weapon, off the ground, inside the
     // launch load factor window, and the weapon's own lock. The timing gate
-    // (kMinReleaseTicks) is left out on purpose: it rate-limits releases
+    // (min_release_interval) is left out on purpose: it rate-limits releases
     // rather than gating a shot's validity, and the cue must not blink off
     // for 0.2 s after every one.
     //
@@ -758,7 +765,8 @@ bool F16Vehicle::shot_ready(const sim::World& world) const {
             return;
         }
         const fm::FlightData fd = jet_->flight_data(env_.atmosphere());
-        if (fd.weight_on_wheels || fd.nz < kReleaseNzMin || fd.nz > kReleaseNzMax) {
+        const weapons::Limits& limits = (*library_)[*weapon].limits;
+        if (fd.weight_on_wheels || fd.nz < limits.launch_min_nz || fd.nz > limits.launch_max_nz) {
             return;
         }
         const weapons::SeekerKind seeker = (*library_)[*weapon].seeker.kind;
@@ -802,16 +810,18 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
             if (fd.weight_on_wheels) {
                 return refuse(refusal::kOnGround);
             }
-            if (static_cast<std::uint32_t>(now - sc.last_release_tick) < kMinReleaseTicks) {
-                return refuse(refusal::kTooSoon);
-            }
-            // 2. The weapon's launch limits.
             const std::optional<std::uint16_t>& weapon =
                 weapon_of_store_[static_cast<std::size_t>(kind)];
             if (library_ == nullptr || !weapon) {
                 return refuse(refusal::kNoWeapon);
             }
-            if (fd.nz < kReleaseNzMin || fd.nz > kReleaseNzMax) {
+            // 2. The weapon's launch limits.
+            const weapons::Limits& limits = (*library_)[*weapon].limits;
+            if (static_cast<std::uint32_t>(now - sc.last_release_tick) <
+                interval_ticks(limits.min_release_interval)) {
+                return refuse(refusal::kTooSoon);
+            }
+            if (fd.nz < limits.launch_min_nz || fd.nz > limits.launch_max_nz) {
                 return refuse(refusal::kLoadFactor);
             }
             // A seeker that must see its target before it leaves needs the
@@ -893,8 +903,8 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
                 }
             } else if (next != kNoStation && total > 1) {  // a press: the rest of the ripple
                 sc.ripple_count = static_cast<std::uint8_t>(total - 1);
-                sc.ripple_interval = kRippleTicks;
-                sc.ripple_next_tick = now + kRippleTicks;
+                sc.ripple_interval = interval_ticks((*library_)[type].limits.ripple_interval);
+                sc.ripple_next_tick = now + sc.ripple_interval;
             } else {
                 sc.ripple_count = 0;
             }

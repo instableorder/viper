@@ -14,4 +14,4 @@ target drone at bearing 090 from shooter 25km 20000ft hdg 270 180 side red healt
 target script straight for 18s ; turn 2g left for 45s ; straight
 designate at t=0 shooter target track
 shoot   merlin at t=1.0 from shooter at target
-expect  miss reason slow
+expect  miss reason slow margin miss>830m,miss<3300m

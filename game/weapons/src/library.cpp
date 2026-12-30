@@ -138,8 +138,10 @@ std::uint64_t fingerprint_of(const WeaponParams& w) noexcept {
     // W07 launch zone / reaches: no_escape_g and min_g_available join the hash
     // in the same change that loads them (the W09 P3 pattern above), so the
     // pinned library fingerprint moves once, here.
-    for (const double v : {l.max_flight_time, l.min_speed, l.no_escape_g, l.min_g_available,
-                           l.self_destruct_after_loss, l.max_off_boresight, l.eject_speed}) {
+    for (const double v :
+         {l.max_flight_time, l.min_speed, l.no_escape_g, l.min_g_available,
+          l.self_destruct_after_loss, l.max_off_boresight, l.eject_speed, l.launch_min_nz,
+          l.launch_max_nz, l.min_release_interval, l.ripple_interval}) {
         h.add(v);
     }
     h.add(static_cast<std::uint8_t>(l.launch));

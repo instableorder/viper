@@ -92,3 +92,7 @@ cd0_on_from,0,gravel_medium,,tuning,invented for Viper
 cd0_off_from,0,gravel_medium,,tuning,invented for Viper
 induced_k_from,0,gravel_medium,,tuning,invented for Viper
 cl_max_from,0,gravel_medium,,tuning,invented for Viper
+launch_min_nz,0.3,g,,tuning,invented for Viper: a gravity store leaves the rack in a wider load factor window
+launch_max_nz,5.0,g,,tuning,invented for Viper: a gravity store leaves the rack in a wider load factor window
+min_release_interval,0.2,s,,tuning,invented for Viper: the pause between two releases
+ripple_interval,0.25,s,,tuning,invented for Viper: the spacing of the stores of one ripple press

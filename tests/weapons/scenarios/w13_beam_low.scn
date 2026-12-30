@@ -10,4 +10,4 @@ target drone at bearing 090 from shooter 14km 1500m hdg 270 150 side red health 
 target script straight for 4s ; turn 6g left until bearing 90 ; straight
 designate at t=0 shooter target track
 shoot   merlin at t=1.0 from shooter at target
-expect  miss reason notch
+expect  miss reason notch margin miss>950m,miss<3800m

@@ -19,4 +19,4 @@ shooter drone at 36.5 -115.5 20000ft hdg 090 450kt side blue
 target  drone at bearing 090 from shooter 1.5nm 20000ft hdg 090 450kt side red
 target  script straight ; on range<1500m turn 7g left for 8s
 shoot   kestrel at t=2.0 from shooter at target
-expect  miss reason fov
+expect  miss reason fov margin miss>50m,miss<200m
