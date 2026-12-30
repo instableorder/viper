@@ -11,11 +11,15 @@ float4 plane(const float3& normal, const float3& eye) {
     return {normal.x, normal.y, normal.z, -dot(normal, eye)};
 }
 
+float distance_limit(const CullParams& params, MeshMode mode) {
+    return mode == MeshMode::Instanced ? params.max_distance : 0.0F;
+}
+
 }  // namespace
 
 CullParams make_cull_params(std::span<const CullView> eyes, const SceneFrame& frame,
-                            std::array<float, 2> max_distance, float fade_fraction,
-                            float min_pixels, float far_mesh_pixels) {
+                            float max_distance, float fade_fraction, float min_pixels,
+                            float far_mesh_pixels) {
     CullParams p;
     p.max_distance = max_distance;
     p.fade_fraction = fade_fraction;
@@ -72,7 +76,7 @@ bool in_frusta(const CullParams& params, const Sphere& s) noexcept {
 }
 
 bool too_far(const CullParams& params, MeshMode mode, const Sphere& s) noexcept {
-    const float limit = params.max_distance[static_cast<std::size_t>(mode)];
+    const float limit = distance_limit(params, mode);
     if (!(limit > 0.0F)) {
         return false;
     }
@@ -103,7 +107,7 @@ bool visible(const CullParams& params, MeshMode mode, const Sphere& s, float siz
 }
 
 float distance_fade(const CullParams& params, MeshMode mode, const Sphere& s) noexcept {
-    const float limit = params.max_distance[static_cast<std::size_t>(mode)];
+    const float limit = distance_limit(params, mode);
     if (!(limit > 0.0F) || !(params.fade_fraction > 0.0F)) {
         return 1.0F;
     }

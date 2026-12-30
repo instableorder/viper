@@ -520,7 +520,7 @@ VIPER_TEST("stress cull: a point is kept exactly when it projects into the view"
     const Fov fov{0.8, 1.2, 0.5, 0.7};
     const float3 eye{10.0F, -40.0F, 30.0F};
     const CullView view = camera(f, eye, fov);
-    const CullParams p = make_cull_params(std::span{&view, 1}, f, {0.0F, 0.0F}, 0.2F);
+    const CullParams p = make_cull_params(std::span{&view, 1}, f, 0.0F, 0.2F);
     CHECK(p.eyes == 1);
     core::Pcg32 rng{5, 5};
     int kept = 0;
@@ -550,7 +550,7 @@ VIPER_TEST("stress cull: a point is kept exactly when it projects into the view"
 VIPER_TEST("stress cull: a sphere is kept if any part reaches into the view") {
     const SceneFrame f = make_frame(test_scene_anchor());
     const CullView view = camera(f, {0, 0, 0}, {1.0, 1.0, 1.0, 1.0});  // 90 degrees both ways
-    const CullParams p = make_cull_params(std::span{&view, 1}, f, {0.0F, 0.0F}, 0.2F);
+    const CullParams p = make_cull_params(std::span{&view, 1}, f, 0.0F, 0.2F);
     // Straight ahead, behind, and to the side: 45 degrees is the edge, so a
     // sphere at (100, 100) (due north-east) touches it only with a radius of 0.
     CHECK(in_frusta(p, Sphere{{0, 100, 0}, 1.0F}));
@@ -566,8 +566,8 @@ VIPER_TEST("stress cull: both eyes' frusta are united, one cull for the main vie
     // Two eyes 1 km apart, narrow views: what only one sees is kept.
     const std::array<CullView, 2> eyes{camera(f, {-500, 0, 0}, {0.2, 0.2, 0.2, 0.2}),
                                        camera(f, {500, 0, 0}, {0.2, 0.2, 0.2, 0.2})};
-    const CullParams both = make_cull_params(eyes, f, {0.0F, 0.0F}, 0.2F);
-    const CullParams left = make_cull_params(std::span{eyes.data(), 1}, f, {0.0F, 0.0F}, 0.2F);
+    const CullParams both = make_cull_params(eyes, f, 0.0F, 0.2F);
+    const CullParams left = make_cull_params(std::span{eyes.data(), 1}, f, 0.0F, 0.2F);
     CHECK(both.eyes == 2 && left.eyes == 1);
     const Sphere only_left{{-500, 300, 0}, 5.0F};
     const Sphere only_right{{500, 300, 0}, 5.0F};
@@ -583,7 +583,7 @@ VIPER_TEST(
     const SceneFrame f = make_frame(test_scene_anchor());
     const CullView view =
         camera(f, {0, 0, 0}, {5.0, 5.0, 5.0, 5.0});  // sees almost everything ahead
-    const CullParams p = make_cull_params(std::span{&view, 1}, f, {0.0F, 1000.0F}, 0.2F);
+    const CullParams p = make_cull_params(std::span{&view, 1}, f, 1000.0F, 0.2F);
     const Sphere near_s{{0, 500, 0}, 3.0F};
     const Sphere far_s{{0, 1200, 0}, 3.0F};
     CHECK(visible(p, MeshMode::Instanced, near_s, 7.0F));
@@ -603,7 +603,7 @@ VIPER_TEST("stress cull: an instance too small on screen is dropped, a tall one 
     CullView view = camera(f, {0, 0, 0}, {5.0, 5.0, 5.0, 5.0});
     view.pixels_per_tangent = 1000.0;
     // 2 pixels at 1000 pixels per tangent: 500 m of distance per metre of size.
-    const CullParams p = make_cull_params(std::span{&view, 1}, f, {0.0F, 0.0F}, 0.2F, 2.0F);
+    const CullParams p = make_cull_params(std::span{&view, 1}, f, 0.0F, 0.2F, 2.0F);
     const auto at = [](float north) { return Sphere{{0, north, 0}, 3.0F}; };
     const auto kept = [&](float north, float size) {
         return visible(p, MeshMode::Unique, at(north), size);
@@ -623,7 +623,7 @@ VIPER_TEST("stress cull: an instance too small on screen is dropped, a tall one 
     CHECK(near(size_fade(p, at(4375.0F), 10.0F), 0.5));
     CHECK(near(size_fade(p, at(5000.0F), 10.0F), 0.0));
 
-    const CullParams off = make_cull_params(std::span{&view, 1}, f, {0.0F, 0.0F}, 0.2F, 0.0F);
+    const CullParams off = make_cull_params(std::span{&view, 1}, f, 0.0F, 0.2F, 0.0F);
     CHECK(visible(off, MeshMode::Unique, at(1e6F), 0.1F));
     CHECK(near(size_fade(off, at(1e6F), 0.1F), 1.0));
     // Without a size (trees) there is no size limit.
@@ -636,7 +636,7 @@ VIPER_TEST("stress cull: the size limit counts the sharpest eye, from the middle
                                  camera(f, {500, 0, 0}, {5.0, 5.0, 5.0, 5.0})};
     eyes[0].pixels_per_tangent = 700.0;
     eyes[1].pixels_per_tangent = 2000.0;
-    const CullParams p = make_cull_params(eyes, f, {0.0F, 0.0F}, 0.2F, 2.0F);
+    const CullParams p = make_cull_params(eyes, f, 0.0F, 0.2F, 2.0F);
     CHECK(near(p.size_reach, 1000.0));
     CHECK(visible(p, MeshMode::Unique, {{0, 9990, 0}, 3.0F}, 10.0F));
     CHECK(!visible(p, MeshMode::Unique, {{0, 10010, 0}, 3.0F}, 10.0F));
@@ -647,13 +647,13 @@ VIPER_TEST("stress cull: a tree short on screen takes the far mesh, a tall one f
     CullView view = camera(f, {0, 0, 0}, {5.0, 5.0, 5.0, 5.0});
     view.pixels_per_tangent = 1600.0;
     // 8 pixels at 1600 pixels per tangent: 200 m of distance per metre of height.
-    const CullParams p = make_cull_params(std::span{&view, 1}, f, {0.0F, 0.0F}, 0.2F, 0.0F, 8.0F);
+    const CullParams p = make_cull_params(std::span{&view, 1}, f, 0.0F, 0.2F, 0.0F, 8.0F);
     const auto tree = [](float north, float height) {
         return Sphere{{0, north, 0}, 0.5F * height};
     };
     CHECK(!takes_far_mesh(p, tree(1390.0F, 7.0F)) && takes_far_mesh(p, tree(1410.0F, 7.0F)));
     CHECK(!takes_far_mesh(p, tree(1410.0F, 10.0F)) && takes_far_mesh(p, tree(2010.0F, 10.0F)));
-    const CullParams never = make_cull_params(std::span{&view, 1}, f, {0.0F, 0.0F}, 0.2F);
+    const CullParams never = make_cull_params(std::span{&view, 1}, f, 0.0F, 0.2F);
     CHECK(!takes_far_mesh(never, tree(1e6F, 7.0F)));
 
     // The reference counts them among the kept trees; what has no far mesh never counts.
@@ -664,7 +664,7 @@ VIPER_TEST("stress cull: a tree short on screen takes the far mesh, a tall one f
     over.pixels_per_tangent = 1000.0;
     const auto far_count = [&](float pixels) {
         return cull_reference(
-            c, make_cull_params(std::span{&over, 1}, c.frame(), {0.0F, 0.0F}, 0.2F, 0.0F, pixels));
+            c, make_cull_params(std::span{&over, 1}, c.frame(), 0.0F, 0.2F, 0.0F, pixels));
     };
     const CullResult some = far_count(8.0F);
     CHECK(some.far_count > 0 && some.far_count < some.instanced.size());
@@ -678,7 +678,7 @@ VIPER_TEST("stress cull: the reference splits a scene's instances, in order, wit
     const StressContent c = build_content(s, flat_ground(), {}, st);
     // Looking north over the middle of the scene from the south edge.
     const CullView view = camera(c.frame(), {0, -700, 60}, {0.5, 0.5, 0.4, 0.4});
-    const CullParams p = make_cull_params(std::span{&view, 1}, c.frame(), {0.0F, 400.0F}, 0.2F);
+    const CullParams p = make_cull_params(std::span{&view, 1}, c.frame(), 400.0F, 0.2F);
     const CullResult r = cull_reference(c, p);
     CHECK(!r.unique.empty() && !r.instanced.empty());
     CHECK(r.unique.size() < c.instance_count(MeshMode::Unique) + 1);
@@ -693,7 +693,7 @@ VIPER_TEST("stress cull: the reference splits a scene's instances, in order, wit
     const CullResult again = cull_reference(c, p);
     CHECK(again.unique == r.unique && again.instanced == r.instanced);
     // A wider limit keeps at least as many.
-    const CullParams wide = make_cull_params(std::span{&view, 1}, c.frame(), {0.0F, 4000.0F}, 0.2F);
+    const CullParams wide = make_cull_params(std::span{&view, 1}, c.frame(), 4000.0F, 0.2F);
     CHECK(cull_reference(c, wide).instanced.size() >= r.instanced.size());
 }
 
@@ -740,7 +740,7 @@ VIPER_TEST("stress content: the generated scene stands entirely on the test thea
     view.fov = {up * 16.0 / 9.0, up * 16.0 / 9.0, up, up};
     view.pixels_per_tangent = 225.0 / (2.0 * up);
     const CullParams p =
-        make_cull_params(std::span{&view, 1}, c.frame(), {0.0F, 5000.0F}, 0.2F, 0.5F, 8.0F);
+        make_cull_params(std::span{&view, 1}, c.frame(), 5000.0F, 0.2F, 0.5F, 8.0F);
     const CullResult r = cull_reference(c, p);
     std::size_t buildings = 0;
     std::size_t ribbons = 0;

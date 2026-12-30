@@ -1,9 +1,9 @@
 // The stress feature's cull, in C++ (DR-56): the reference of what
 // shaders/stress_cull.comp does on the GPU, and what builds its parameters.
 // One cull per frame, against the union of the main view's eye frusta: a
-// sphere is kept if any eye sees it. A distance limit per mesh mode drops what
-// is too far; for instanced meshes (the trees) the instance shrinks to nothing
-// over the last `fade_fraction` of the limit, so the cull never pops one.
+// sphere is kept if any eye sees it. A distance limit drops instances of instanced
+// meshes (the trees) that are too far; they shrink to nothing over the last
+// `fade_fraction` of it, so the cull never pops one.
 //
 // An instance too small on screen to add anything to the ground's aerial photo
 // is dropped as well (Instance::size, `min_pixels`). Over the last
@@ -38,7 +38,7 @@ struct CullParams {
     std::array<float4, kMaxEyes * kPlanesPerEye> planes{};
     float3 eye;  // the middle of the eyes
     std::uint32_t eyes = 0;
-    std::array<float, 2> max_distance{};  // by MeshMode; 0: no limit
+    float max_distance = 0.0F;  // of instanced meshes; 0: no limit
     float fade_fraction = 0.2F;
     // Metres of distance up to which each metre of an instance's size still
     // covers enough pixels; 0: no size limit.
@@ -48,17 +48,17 @@ struct CullParams {
 };
 
 // Planes for the main view's cameras (one, or both eyes), in the scene frame.
-// `max_distance` by MeshMode, metres, 0 for none. `min_pixels` is the size on
+// `max_distance` of instanced meshes, metres, 0 for none. `min_pixels` is the size on
 // screen under which an instance is dropped, 0 for none; the pixels are those of
 // the sharpest view, so render scale and headset count. Instances under `far_mesh_pixels`
 // take their mesh's far mesh, 0 for never.
 [[nodiscard]] CullParams make_cull_params(std::span<const CullView> eyes, const SceneFrame& frame,
-                                          std::array<float, 2> max_distance, float fade_fraction,
+                                          float max_distance, float fade_fraction,
                                           float min_pixels = 0.0F, float far_mesh_pixels = 0.0F);
 
 // Inside or touching any eye's frustum.
 [[nodiscard]] bool in_frusta(const CullParams& params, const Sphere& s) noexcept;
-// Past the mode's distance limit (by the sphere's centre).
+// Past the distance limit, if the mode has one (by the sphere's centre).
 [[nodiscard]] bool too_far(const CullParams& params, MeshMode mode, const Sphere& s) noexcept;
 // Under the size limit (by the sphere's centre).
 [[nodiscard]] bool too_small(const CullParams& params, const Sphere& s, float size) noexcept;
@@ -70,7 +70,7 @@ struct CullParams {
 // The same kind of factor as distance_fade, near the size limit: 1 up to
 // (1 - kSizeFadeFraction) of its distance, 0 at it. Always 1 without a limit.
 [[nodiscard]] float size_fade(const CullParams& params, const Sphere& s, float size) noexcept;
-// Scale factor of an instance near its mode's distance limit: 1 up to
+// Scale factor of an instance near the distance limit: 1 up to
 // (1 - fade_fraction) of it, falling to 0 at the limit. Always 1 without a limit.
 [[nodiscard]] float distance_fade(const CullParams& params, MeshMode mode,
                                   const Sphere& s) noexcept;

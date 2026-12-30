@@ -418,8 +418,8 @@ void StressPass::extract(const Scene& scene, std::span<const CullView> cull, std
     const auto min_pixels = static_cast<float>(std::max(rs.stress_min_pixels, 0.0));
     const auto far_pixels = static_cast<float>(std::max(rs.stress_tree_far_pixels, 0.0));
     const stress::CullParams params = stress::make_cull_params(
-        cull.first(eyes), frame_, {0.0F, limit}, static_cast<float>(rs.stress_fade_fraction),
-        min_pixels, far_pixels);
+        cull.first(eyes), frame_, limit, static_cast<float>(rs.stress_fade_fraction), min_pixels,
+        far_pixels);
     stats_.tree_distance_m = static_cast<double>(limit);
     stats_.min_pixels = static_cast<double>(min_pixels);
     stats_.tree_far_pixels = static_cast<double>(far_pixels);
@@ -429,8 +429,7 @@ void StressPass::extract(const Scene& scene, std::span<const CullView> cull, std
                   "the CPU and GPU cull plane arrays must match for the copy below");
     std::memcpy(u.planes.data(), params.planes.data(), sizeof(u.planes));
     u.eye = {params.eye.x, params.eye.y, params.eye.z, params.full_mesh_reach};
-    u.limits = {params.max_distance[0], params.max_distance[1], params.fade_fraction,
-                params.size_reach};
+    u.limits = {0.0F, params.max_distance, params.fade_fraction, params.size_reach};
     u.instances = static_cast<int>(unique_total_ + instanced_total_);
     u.eyes = static_cast<int>(params.eyes);
     std::memcpy(cull_params_[slot].mapped, &u, sizeof(u));

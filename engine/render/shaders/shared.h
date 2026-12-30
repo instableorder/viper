@@ -302,9 +302,9 @@ struct StressCull {                 // set 1 binding 2 (std430), one per frame i
     VIPER_ARRAY(vec4, planes, 12);  // eye e, plane k at 6 e + k: xyz inward unit normal, w offset
     vec4 eye;     // xyz the middle of the eyes (scene frame), w metres of distance per metre of
                   // an instance's size beyond which it takes its far mesh (0: never)
-    vec4 limits;  // x distance limit of unique meshes, y of instanced ones (m, 0: none), z the
-                  // fraction of the instanced limit over which an instance shrinks to nothing,
-                  // w the size limit: metres of distance per metre of size (0: none)
+    vec4 limits;  // x unused, y distance limit of instanced meshes (m, 0: none), z the fraction
+                  // of it over which an instance shrinks to nothing, w the size limit: metres of
+                  // distance per metre of size (0: none)
     int instances;
     int eyes;
     int pad0;
