@@ -110,8 +110,9 @@ void PerformancePanel::draw_city(const render::StressStats& stats) {
     if (!section("City and trees")) {
         return;
     }
-    line(std::format("{} houses and roads, {} trees ({} simple)", stats.unique_visible,
-                     stats.instanced_visible, stats.instanced_far));
+    line(std::format("{} of {} blocks of houses and roads, {} trees ({} simple)",
+                     stats.blocks_visible, stats.blocks_total, stats.instanced_visible,
+                     stats.instanced_far));
     slider("smallest house or road", settings_.stress_min_pixels, 0.0, 10.0, "%.1f px");
     slider("simple trees below", settings_.stress_tree_far_pixels, 0.0, 60.0, "%.0f px");
     slider("tree distance (0: no limit)", settings_.stress_tree_distance_m, 0.0, 20000.0, "%.0f m");

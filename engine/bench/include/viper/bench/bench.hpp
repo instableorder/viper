@@ -170,7 +170,7 @@ struct FrameRecord {
     double span_ms = 0.0;
     std::uint32_t uploaded_this_frame = 0;        // terrain nodes
     std::uint32_t shadow_updates = 0;             // terrain shadow caches
-    std::optional<std::uint32_t> unique_visible;  // only with a stress scene
+    std::optional<std::uint32_t> blocks_visible;  // only with a stress scene
 };
 
 // One line of JSON (no trailing newline). `frame` is the caller's index.
@@ -316,8 +316,8 @@ struct ShadowInfo {
     bool view_cull = false;   // low far casters only near the view
     double far_texels = 0.0;  // the shortest building shadow in the farthest level
     double sun_elevation_deg = 0.0;
-    std::string format;                           // "D16" or "D32"
-    std::vector<std::uint32_t> building_casters;  // per level
+    std::string format;                        // "D16" or "D32"
+    std::vector<std::uint32_t> block_casters;  // per level: blocks of buildings
     std::vector<std::uint32_t> tree_casters;
 };
 
@@ -332,7 +332,7 @@ struct StressInfo {
     double tree_distance_m = 0.0;      // the knob: instanced meshes beyond it are culled (0: none)
     double min_pixels = 0.0;           // the knob: smaller instances are not drawn (0: all are)
     double tree_far_pixels = 0.0;      // the knob: smaller trees take the simple crown (0: none)
-    std::uint32_t unique_visible = 0;  // kept by the cull at the end of the run
+    std::uint32_t blocks_visible = 0;  // of buildings and ribbons, kept by the cull at the end
     std::uint32_t instanced_visible = 0;
     std::uint32_t instanced_far = 0;  // of those, with the simple crown
     bool indirect_count = false;

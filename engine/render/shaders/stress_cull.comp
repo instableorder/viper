@@ -1,12 +1,12 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// The stress scene's cull (src/stress_pass.hpp): one thread per instance,
-// kept if it is within its mode's distance limit, large enough on screen and
-// any eye's frustum sees its bounding sphere (the CPU reference is stress_cull.cpp: keep the two
-// the same). A kept unique instance appends one indexed draw to the
-// commands, firstInstance naming it; a kept instance of an instanced mesh
-// raises that draw's instance count and joins its visible list; one that is small
-// on screen does so for the mesh's simpler far mesh instead.
+// The stress scene's cull (src/stress_pass.hpp): one thread for each block of unique
+// instances and for each instance of an instanced mesh. It is kept if it is within the
+// distance limit (of instanced meshes), large enough on screen and any eye's frustum
+// sees its bounding sphere (the CPU reference is stress_cull.cpp: keep the two the same).
+// A kept block appends one indexed draw to the commands. A kept instance raises the
+// instance count of its mesh's draw and joins its visible list; one that is small on
+// screen does so for the mesh's simpler far mesh instead.
 #include "shared.h"
 
 layout(local_size_x = 64) in;
@@ -29,12 +29,12 @@ layout(set = 1, binding = 2, std430) readonly buffer Cull {
     StressCull cull;
 };
 // The first VIPER_STRESS_INSTANCED_SLOTS commands are the instanced meshes'
-// (fixed), the unique draws follow, appended in no particular order.
+// (fixed), the blocks' draws follow, appended in no particular order.
 layout(set = 1, binding = 3, std430) buffer Commands {
     DrawCommand commands[];
 };
 layout(set = 1, binding = 4, std430) buffer Counters {
-    uint unique_count;
+    uint block_count;
 };
 layout(set = 1, binding = 5, std430) writeonly buffer Visible {
     uint visible[];
@@ -62,12 +62,13 @@ void main() {
     }
 #else
     vec3 d = c - cull.eye.xyz;
-    float limit = instanced ? cull.limits.y : cull.limits.x;
-    if (limit > 0.0 && dot(d, d) >= limit * limit) {
+    float limit = cull.limits.y;
+    if (instanced && limit > 0.0 && dot(d, d) >= limit * limit) {
         return;
     }
+    // A block goes when the nearest of it could be too small; instanced meshes have no size.
     float size_limit = s.orient.z * cull.limits.w;
-    if (size_limit > 0.0 && dot(d, d) >= size_limit * size_limit) {
+    if (size_limit > 0.0 && length(d) - r >= size_limit) {
         return;
     }
 #endif
@@ -89,9 +90,9 @@ void main() {
     }
     StressMesh m = meshes[s.mesh];  // only for kept instances
     if (!instanced) {
-        uint k = atomicAdd(unique_count, 1u);
+        uint k = atomicAdd(block_count, 1u);
         commands[VIPER_STRESS_INSTANCED_SLOTS + k] =
-            DrawCommand(uint(m.index_count), 1u, uint(m.first_index), m.vertex_offset, i);
+            DrawCommand(uint(m.index_count), 1u, uint(m.first_index), m.vertex_offset, 0u);
     } else {
         int slot = m.slot;
         int list_base = m.list_base;

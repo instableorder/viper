@@ -20,11 +20,11 @@ static_assert(static_cast<float>(VIPER_STRESS_SIZE_FADE) == stress::kSizeFadeFra
 constexpr std::uint32_t kSlots = VIPER_STRESS_INSTANCED_SLOTS;
 constexpr VkDeviceSize kCommandBytes = sizeof(VkDrawIndexedIndirectCommand);
 static_assert(kCommandBytes == 20);
-// The instanced meshes' draws come first in the commands buffer, the unique ones after.
-constexpr VkDeviceSize kUniqueOffset = kSlots * kCommandBytes;
-// The readback: the unique count, then the instanced draws' commands.
+// The instanced meshes' draws come first in the commands buffer, the blocks' after.
+constexpr VkDeviceSize kBlocksOffset = kSlots * kCommandBytes;
+// The readback: the blocks' count, then the instanced draws' commands.
 constexpr VkDeviceSize kReadbackCommands = 16;
-constexpr VkDeviceSize kReadbackBytes = kReadbackCommands + kUniqueOffset;
+constexpr VkDeviceSize kReadbackBytes = kReadbackCommands + kBlocksOffset;
 
 constexpr VkBufferUsageFlags kStorage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 constexpr VkBufferUsageFlags kUpload = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -53,8 +53,8 @@ StressPass::~StressPass() {
     for (VkDescriptorSet& s : sets_) {
         ctx_.free_later(s);
     }
-    for (Buffer* b : {&vertices_, &indices_, &instances_, &meshes_, &materials_, &commands_,
-                      &counters_, &visible_}) {
+    for (Buffer* b : {&vertices_, &vertex_instances_, &indices_, &instances_, &meshes_, &materials_,
+                      &commands_, &counters_, &visible_}) {
         g.destroy_later(*b);
     }
     for (Buffer& b : cull_params_) {
@@ -75,80 +75,101 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
                         loaded_ ? "already loaded" : "nothing to draw");
         return false;
     }
-    unique_total_ = static_cast<std::uint32_t>(content.instance_count(stress::MeshMode::Unique));
+    std::vector<stress::Block> blocks = stress::make_blocks(content);
+    block_total_ = static_cast<std::uint32_t>(blocks.size());
     instanced_total_ =
         static_cast<std::uint32_t>(content.instance_count(stress::MeshMode::Instanced));
-    // Required where used: unique meshes draw through firstInstance (the instance's
-    // index) and need several draws in one call; the count form is optional.
-    if (unique_total_ > 0 && (!g.multi_draw_indirect() || !g.draw_indirect_first_instance())) {
-        VIPER_LOG_ERROR(
-            "render",
-            "stress scene: this GPU lacks {}: the buildings cannot be drawn "
-            "with indirect draws (not started)",
-            !g.multi_draw_indirect() ? "multiDrawIndirect" : "drawIndirectFirstInstance");
+    cull_total_ = block_total_ + instanced_total_;
+    // Required where used: the blocks need several draws in one call; the count form is optional.
+    if (block_total_ > 0 && !g.multi_draw_indirect()) {
+        VIPER_LOG_ERROR("render",
+                        "stress scene: this GPU lacks multiDrawIndirect: the buildings cannot be "
+                        "drawn with indirect draws (not started)");
         return false;
     }
     count_draw_ = g.draw_indirect_count();
     verify_ = verify;
     frame_ = content.frame();
 
-    // Mesh table: where each mesh sits in the shared buffers, and the draw slot
-    // and visible list of each instanced one.
-    std::vector<gpu::StressMesh> table(meshes.size());
+    // Mesh table: where each instanced mesh sits in the shared buffers, with its draw slot (which
+    // is its row) and visible list, and then each block, its members' meshes one after the other.
+    std::vector<gpu::StressMesh> table;
+    std::vector<int> slot_of(meshes.size(), -1);
     std::vector<std::uint32_t> per_mesh(meshes.size(), 0);
     for (const stress::Instance& i : instances) {
         ++per_mesh[static_cast<std::size_t>(i.mesh)];
     }
+    const auto mesh_of = [&](std::uint32_t instance) -> const stress::MeshData& {
+        return meshes[static_cast<std::size_t>(instances[instance].mesh)].data;
+    };
     std::uint32_t vertex_base = 0;
     std::uint32_t index_base = 0;
     std::uint32_t list_base = 0;
     for (std::size_t m = 0; m < meshes.size(); ++m) {
-        gpu::StressMesh& t = table[m];
+        if (meshes[m].mode != stress::MeshMode::Instanced) {
+            continue;
+        }
+        if (instanced_slots_ >= kSlots) {
+            VIPER_LOG_ERROR("render", "stress scene: more than {} instanced meshes", kSlots);
+            return false;
+        }
+        slot_of[m] = static_cast<int>(instanced_slots_++);
+        gpu::StressMesh& t = table.emplace_back();
         t.first_index = static_cast<int>(index_base);
         t.index_count = static_cast<int>(meshes[m].data.indices.size());
         t.vertex_offset = static_cast<int>(vertex_base);
-        t.slot = -1;
+        t.slot = slot_of[m];
+        t.list_base = static_cast<int>(list_base);
         t.far_slot = -1;
-        if (meshes[m].mode == stress::MeshMode::Instanced) {
-            if (instanced_slots_ >= kSlots) {
-                VIPER_LOG_ERROR("render", "stress scene: more than {} instanced meshes", kSlots);
-                return false;
-            }
-            t.slot = static_cast<int>(instanced_slots_++);
-            t.list_base = static_cast<int>(list_base);
-            instanced_list_base_.push_back(t.list_base);
-            list_base += per_mesh[m];
-        }
+        instanced_list_base_.push_back(t.list_base);
+        list_base += per_mesh[m];
         vertex_base += static_cast<std::uint32_t>(meshes[m].data.vertices.size());
         index_base += static_cast<std::uint32_t>(meshes[m].data.indices.size());
     }
 
     // The far meshes' lists come after all others: the sun maps' lists hold only those.
+    const auto row_of = [&](std::size_t mesh) -> gpu::StressMesh& {
+        return table[static_cast<std::size_t>(slot_of[mesh])];
+    };
     for (std::size_t m = 0; m < meshes.size(); ++m) {
         if (meshes[m].far_mesh < 0) {
             continue;
         }
-        gpu::StressMesh& simple = table[static_cast<std::size_t>(meshes[m].far_mesh)];
+        gpu::StressMesh& simple = row_of(static_cast<std::size_t>(meshes[m].far_mesh));
         simple.list_base = static_cast<int>(list_base);
         instanced_list_base_[static_cast<std::size_t>(simple.slot)] = simple.list_base;
         far_slots_ |= 1U << static_cast<std::uint32_t>(simple.slot);
-        table[m].far_slot = simple.slot;
-        table[m].far_list_base = simple.list_base;
+        row_of(m).far_slot = simple.slot;
+        row_of(m).far_list_base = simple.list_base;
         list_base += per_mesh[m];
     }
 
+    for (const stress::Block& block : blocks) {
+        gpu::StressMesh& t = table.emplace_back();
+        t.first_index = static_cast<int>(index_base);
+        t.vertex_offset = static_cast<int>(vertex_base);
+        t.slot = -1;
+        t.far_slot = -1;
+        for (const std::uint32_t k : block.members) {
+            vertex_base += static_cast<std::uint32_t>(mesh_of(k).vertices.size());
+            index_base += static_cast<std::uint32_t>(mesh_of(k).indices.size());
+        }
+        t.index_count = static_cast<int>(index_base) - t.first_index;
+    }
+
     const VkDeviceSize vbytes = VkDeviceSize{vertex_base} * sizeof(stress::Vertex);
+    const VkDeviceSize whose_bytes = VkDeviceSize{vertex_base} * sizeof(std::uint32_t);
     const VkDeviceSize ibytes = VkDeviceSize{index_base} * sizeof(std::uint32_t);
-    const VkDeviceSize inst_bytes = instances.size() * sizeof(gpu::StressInstance);
+    const VkDeviceSize inst_bytes =
+        (blocks.size() + instances.size()) * sizeof(gpu::StressInstance);
     const VkDeviceSize mesh_bytes = table.size() * sizeof(gpu::StressMesh);
     const VkDeviceSize mat_bytes = materials.size() * sizeof(gpu::vec4);
-    const VkDeviceSize cmd_bytes = kUniqueOffset + std::max(1U, unique_total_) * kCommandBytes;
+    const VkDeviceSize cmd_bytes = kBlocksOffset + std::max(1U, block_total_) * kCommandBytes;
     const VkDeviceSize vis_bytes = std::max(1U, list_base) * sizeof(std::uint32_t);
-    if (unique_total_ > g.limits().maxDrawIndirectCount) {
-        VIPER_LOG_ERROR(
-            "render",
-            "stress scene: {} unique instances are more indirect draws than this GPU takes ({})",
-            unique_total_, g.limits().maxDrawIndirectCount);
+    if (block_total_ > g.limits().maxDrawIndirectCount) {
+        VIPER_LOG_ERROR("render",
+                        "stress scene: {} blocks are more indirect draws than this GPU takes ({})",
+                        block_total_, g.limits().maxDrawIndirectCount);
         return false;
     }
     const VkDeviceSize range = g.limits().maxStorageBufferRange;
@@ -162,6 +183,8 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
 
     vertices_ = g.create_buffer(vbytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | kUpload, false,
                                 "stress vertices");
+    vertex_instances_ = g.create_buffer(whose_bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | kUpload,
+                                        false, "stress vertex instances");
     indices_ = g.create_buffer(ibytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT | kUpload, false,
                                "stress indices");
     instances_ = g.create_buffer(inst_bytes, kStorage | kUpload, false, "stress instances");
@@ -180,8 +203,8 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
         std::memset(cull_params_[s].mapped, 0, sizeof(gpu::StressCull));
         std::memset(readback_[s].mapped, 0, kReadbackBytes);
     }
-    for (const Buffer* b : {&vertices_, &indices_, &instances_, &meshes_, &materials_, &commands_,
-                            &counters_, &visible_}) {
+    for (const Buffer* b : {&vertices_, &vertex_instances_, &indices_, &instances_, &meshes_,
+                            &materials_, &commands_, &counters_, &visible_}) {
         if (b->buffer == VK_NULL_HANDLE) {
             return false;
         }
@@ -189,7 +212,8 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
 
     // One staging buffer for the whole upload, filled in place.
     const VkDeviceSize v_at = 0;
-    const VkDeviceSize i_at = v_at + vbytes;
+    const VkDeviceSize w_at = v_at + vbytes;
+    const VkDeviceSize i_at = w_at + whose_bytes;
     const VkDeviceSize n_at = i_at + ibytes;
     const VkDeviceSize m_at = n_at + inst_bytes;
     const VkDeviceSize c_at = m_at + mesh_bytes;
@@ -201,46 +225,76 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
         return false;
     }
     auto* base = static_cast<std::uint8_t*>(staging.mapped);
-    for (std::size_t m = 0, v = 0, i = 0; m < meshes.size(); ++m) {
-        const stress::MeshData& d = meshes[m].data;
-        std::memcpy(base + v_at + v, d.vertices.data(), d.vertices.size() * sizeof(stress::Vertex));
-        std::memcpy(base + i_at + i, d.indices.data(), d.indices.size() * sizeof(std::uint32_t));
-        v += d.vertices.size() * sizeof(stress::Vertex);
-        i += d.indices.size() * sizeof(std::uint32_t);
-    }
-    for (std::size_t k = 0; k < instances.size(); ++k) {
-        const stress::Instance& s = instances[k];
+    // The geometry in the mesh table's order. The indices of a block's member count from the
+    // block's first vertex: `before` it come those of the members ahead of it.
+    std::uint8_t* vertices = base + v_at;
+    auto* whose = reinterpret_cast<std::uint32_t*>(base + w_at);
+    auto* indices = reinterpret_cast<std::uint32_t*>(base + i_at);
+    const auto put_mesh = [&](const stress::MeshData& d, std::uint32_t before, std::uint32_t row) {
+        const std::size_t bytes = d.vertices.size() * sizeof(stress::Vertex);
+        std::memcpy(vertices, d.vertices.data(), bytes);
+        vertices += bytes;
+        whose = std::fill_n(whose, d.vertices.size(), row);
+        indices = std::transform(d.indices.begin(), d.indices.end(), indices,
+                                 [before](std::uint32_t i) { return before + i; });
+    };
+    std::uint32_t row = 0;
+    const auto put_instance = [&](const stress::Instance& s, int mesh, bool instanced) {
         gpu::StressInstance gi{};
         gi.position = {s.position.x, s.position.y, s.position.z, s.scale};
         gi.sphere = {s.sphere.centre.x, s.sphere.centre.y, s.sphere.centre.z, s.sphere.radius};
         const double yaw = static_cast<double>(s.yaw);
         gi.orient = {static_cast<float>(core::dm::cos(yaw)), static_cast<float>(core::dm::sin(yaw)),
                      s.size, static_cast<float>(s.sinks)};
-        gi.mesh = s.mesh;
+        gi.mesh = mesh;
         gi.material = s.material;
-        gi.instanced = table[static_cast<std::size_t>(s.mesh)].slot >= 0 ? 1 : 0;
+        gi.instanced = instanced ? 1 : 0;
         gi.height = s.height;
-        const double z = static_cast<double>(s.sphere.centre.z);
-        const double r = static_cast<double>(s.sphere.radius);
-        caster_z_min_ = k == 0 ? z - r : std::min(caster_z_min_, z - r);
-        caster_z_max_ = k == 0 ? z + r : std::max(caster_z_max_, z + r);
-        std::memcpy(base + n_at + k * sizeof(gi), &gi, sizeof(gi));
+        std::memcpy(base + n_at + row * sizeof(gi), &gi, sizeof(gi));
+        ++row;
+    };
+    for (const stress::StressContent::Mesh& m : meshes) {
+        if (m.mode == stress::MeshMode::Instanced) {
+            put_mesh(m.data, 0, 0);  // the visible list names its instances
+        }
+    }
+    int block_row = static_cast<int>(instanced_slots_);
+    for (const stress::Block& block : blocks) {
+        stress::Instance whole;
+        whole.size = block.size;
+        whole.height = block.height;
+        whole.sphere = block.sphere;
+        put_instance(whole, block_row++, false);
+    }
+    for (const stress::Instance& i : instances) {
+        const int slot = slot_of[static_cast<std::size_t>(i.mesh)];
+        if (slot >= 0) {
+            put_instance(i, slot, true);
+        }
+        const double z = static_cast<double>(i.sphere.centre.z);
+        const double r = static_cast<double>(i.sphere.radius);
+        caster_z_min_ = &i == instances.data() ? z - r : std::min(caster_z_min_, z - r);
+        caster_z_max_ = &i == instances.data() ? z + r : std::max(caster_z_max_, z + r);
+    }
+    for (const stress::Block& block : blocks) {
+        std::uint32_t before = 0;
+        for (const std::uint32_t k : block.members) {
+            put_mesh(mesh_of(k), before, row);
+            put_instance(instances[k], -1, false);
+            before += static_cast<std::uint32_t>(mesh_of(k).vertices.size());
+        }
     }
     std::memcpy(base + m_at, table.data(), mesh_bytes);
     // The commands: the instanced meshes' draws, fixed but for the instance count
-    // the cull writes; the unique ones are written by the cull each frame.
+    // the cull writes; the blocks' are written by the cull each frame.
     std::memset(base + c_at, 0, cmd_bytes);
-    instanced_commands_.resize(instanced_slots_);
-    for (std::size_t m = 0; m < meshes.size(); ++m) {
-        if (table[m].slot >= 0) {
-            VkDrawIndexedIndirectCommand c{};
-            c.indexCount = static_cast<std::uint32_t>(table[m].index_count);
-            c.firstIndex = static_cast<std::uint32_t>(table[m].first_index);
-            c.vertexOffset = table[m].vertex_offset;
-            std::memcpy(base + c_at + static_cast<VkDeviceSize>(table[m].slot) * kCommandBytes, &c,
-                        sizeof(c));
-            instanced_commands_[static_cast<std::size_t>(table[m].slot)] = c;
-        }
+    for (std::size_t slot = 0; slot < instanced_slots_; ++slot) {
+        VkDrawIndexedIndirectCommand c{};
+        c.indexCount = static_cast<std::uint32_t>(table[slot].index_count);
+        c.firstIndex = static_cast<std::uint32_t>(table[slot].first_index);
+        c.vertexOffset = table[slot].vertex_offset;
+        std::memcpy(base + c_at + slot * kCommandBytes, &c, sizeof(c));
+        instanced_commands_.push_back(c);
     }
     for (std::size_t k = 0; k < materials.size(); ++k) {
         const gpu::vec4 a{materials[k].x, materials[k].y, materials[k].z, 1.0F};
@@ -254,6 +308,7 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
             }
         };
         copy(vertices_, v_at, vbytes);
+        copy(vertex_instances_, w_at, whose_bytes);
         copy(indices_, i_at, ibytes);
         copy(instances_, n_at, inst_bytes);
         copy(meshes_, m_at, mesh_bytes);
@@ -263,7 +318,8 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
     g.destroy(staging);
     // submit_now waited for the copies; the graph's first barrier per buffer
     // starts from them.
-    for (Buffer* b : {&vertices_, &indices_, &instances_, &meshes_, &materials_, &commands_}) {
+    for (Buffer* b : {&vertices_, &vertex_instances_, &indices_, &instances_, &meshes_, &materials_,
+                      &commands_}) {
         b->stage = b->write_stage = VK_PIPELINE_STAGE_2_COPY_BIT;
         b->access = b->write_access = VK_ACCESS_2_TRANSFER_WRITE_BIT;
     }
@@ -303,27 +359,29 @@ bool StressPass::load(const stress::StressContent& content, bool verify) {
     if (cull_pipe_ == VK_NULL_HANDLE) {
         return false;
     }
-    cull_groups_ = static_cast<std::uint32_t>((instances.size() + 63) / 64);
+    cull_groups_ = (cull_total_ + 63) / 64;
     if (cull_groups_ > g.limits().maxComputeWorkGroupCount[0]) {
         VIPER_LOG_ERROR("render",
-                        "stress scene: {} instances need more cull groups than this GPU runs",
-                        instances.size());
+                        "stress scene: {} blocks and instances need more cull groups than this "
+                        "GPU runs",
+                        cull_total_);
         return false;
     }
 
     if (verify_) {
         ref_instances_.assign(instances.begin(), instances.end());
         ref_meshes_ = stress::mesh_traits(content);
+        ref_blocks_ = std::move(blocks);
     }
-    stats_.unique_total = unique_total_;
+    stats_.blocks_total = block_total_;
     stats_.instanced_total = instanced_total_;
     stats_.indirect_count = count_draw_;
     loaded_ = true;
     VIPER_LOG_INFO("render",
-                   "stress scene: {} unique and {} instanced instances, {} meshes, {:.1f} MB "
-                   "geometry, {:.1f} MB instances; {}",
-                   unique_total_, instanced_total_, meshes.size(),
-                   static_cast<double>(vbytes + ibytes) / 1048576.0,
+                   "stress scene: {} buildings and ribbons in {} blocks, {} instances of {} "
+                   "instanced meshes, {:.1f} MB geometry, {:.1f} MB instances; {}",
+                   instances.size() - instanced_total_, block_total_, instanced_total_,
+                   instanced_slots_, static_cast<double>(vbytes + whose_bytes + ibytes) / 1048576.0,
                    static_cast<double>(inst_bytes) / 1048576.0,
                    count_draw_
                        ? "vkCmdDrawIndexedIndirectCount"
@@ -346,8 +404,11 @@ bool StressPass::create_pipelines(const TargetFormat& format) {
     p.depth_format = format.depth;
     p.view_mask = format.view_mask();
     p.samples = format.samples;
-    p.bindings = {{0, sizeof(stress::Vertex), VK_VERTEX_INPUT_RATE_VERTEX}};
-    p.attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12}};
+    p.bindings = {{0, sizeof(stress::Vertex), VK_VERTEX_INPUT_RATE_VERTEX},
+                  {1, sizeof(std::uint32_t), VK_VERTEX_INPUT_RATE_VERTEX}};
+    p.attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
+                    {1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12},
+                    {2, 1, VK_FORMAT_R32_UINT, 0}};
     pipes.draw = create_graphics_pipeline(ctx_.gpu(), p);
     p.fragment = "stress.frag+SUN_SHADOWS";
     pipes.draw_shadowed = create_graphics_pipeline(ctx_.gpu(), p);
@@ -366,7 +427,7 @@ void StressPass::read_back(std::uint32_t slot) {
     }
     readback_pending_[slot] = false;
     const void* mem = readback_[slot].mapped;
-    stats_.unique_visible = read32(mem, 0);
+    stats_.blocks_visible = read32(mem, 0);
     std::uint32_t instanced = 0;
     std::uint32_t far_count = 0;
     for (std::uint32_t s = 0; s < instanced_slots_; ++s) {
@@ -383,15 +444,15 @@ void StressPass::read_back(std::uint32_t slot) {
             return (got > want ? got - want : want - got) > std::max(2U, want / 500U);
         };
         ++stats_.checked_frames;
-        if (differs(stats_.unique_visible, e.unique) ||
+        if (differs(stats_.blocks_visible, e.blocks) ||
             differs(stats_.instanced_visible, e.instanced) ||
             differs(stats_.instanced_far, e.far_count)) {
             if (++stats_.mismatched_frames <= 3) {
                 VIPER_LOG_ERROR("render",
-                                "stress cull: the GPU kept {} unique and {} instanced instances "
+                                "stress cull: the GPU kept {} blocks and {} instanced instances "
                                 "({} far), the CPU reference {} and {} ({} far)",
-                                stats_.unique_visible, stats_.instanced_visible,
-                                stats_.instanced_far, e.unique, e.instanced, e.far_count);
+                                stats_.blocks_visible, stats_.instanced_visible,
+                                stats_.instanced_far, e.blocks, e.instanced, e.far_count);
             }
         }
     }
@@ -418,8 +479,8 @@ void StressPass::extract(const Scene& scene, std::span<const CullView> cull, std
     const auto min_pixels = static_cast<float>(std::max(rs.stress_min_pixels, 0.0));
     const auto far_pixels = static_cast<float>(std::max(rs.stress_tree_far_pixels, 0.0));
     const stress::CullParams params = stress::make_cull_params(
-        cull.first(eyes), frame_, {0.0F, limit}, static_cast<float>(rs.stress_fade_fraction),
-        min_pixels, far_pixels);
+        cull.first(eyes), frame_, limit, static_cast<float>(rs.stress_fade_fraction), min_pixels,
+        far_pixels);
     stats_.tree_distance_m = static_cast<double>(limit);
     stats_.min_pixels = static_cast<double>(min_pixels);
     stats_.tree_far_pixels = static_cast<double>(far_pixels);
@@ -429,15 +490,17 @@ void StressPass::extract(const Scene& scene, std::span<const CullView> cull, std
                   "the CPU and GPU cull plane arrays must match for the copy below");
     std::memcpy(u.planes.data(), params.planes.data(), sizeof(u.planes));
     u.eye = {params.eye.x, params.eye.y, params.eye.z, params.full_mesh_reach};
-    u.limits = {params.max_distance[0], params.max_distance[1], params.fade_fraction,
-                params.size_reach};
-    u.instances = static_cast<int>(unique_total_ + instanced_total_);
+    u.limits = {0.0F, params.max_distance, params.fade_fraction, params.size_reach};
+    u.instances = static_cast<int>(cull_total_);
     u.eyes = static_cast<int>(params.eyes);
     std::memcpy(cull_params_[slot].mapped, &u, sizeof(u));
 
     if (verify_) {
         const stress::CullResult r = stress::cull_reference(ref_instances_, ref_meshes_, params);
-        expected_[slot] = {static_cast<std::uint32_t>(r.unique.size()),
+        const auto blocks =
+            std::count_if(ref_blocks_.begin(), ref_blocks_.end(),
+                          [&](const stress::Block& b) { return stress::keeps(params, b); });
+        expected_[slot] = {static_cast<std::uint32_t>(blocks),
                            static_cast<std::uint32_t>(r.instanced.size()), r.far_count, true};
     }
     slot_ = slot;
@@ -450,7 +513,7 @@ void StressPass::read_back_shadows(std::uint32_t slot) {
     if (!sun_maps_ || !sun_maps_->read_back(slot, c)) {
         return;
     }
-    stats_.shadows.buildings = c.buildings;
+    stats_.shadows.blocks = c.blocks;
     stats_.shadows.trees_drawn = c.trees;
     const std::optional<StressSunMaps::Counts> expected =
         std::exchange(expected_casters_[slot], std::nullopt);
@@ -462,8 +525,8 @@ void StressPass::read_back_shadows(std::uint32_t slot) {
         return (got > want ? got - want : want - got) > std::max(2U, want / 500U);
     };
     bool mismatch = false;
-    for (std::size_t i = 0; i < c.buildings.size(); ++i) {
-        mismatch = mismatch || differs(c.buildings[i], expected->buildings[i]) ||
+    for (std::size_t i = 0; i < c.blocks.size(); ++i) {
+        mismatch = mismatch || differs(c.blocks[i], expected->blocks[i]) ||
                    differs(c.trees[i], expected->trees[i]);
     }
     if (mismatch && ++stats_.mismatched_frames <= 3) {
@@ -483,11 +546,12 @@ void StressPass::extract_shadows(const Scene& scene, std::span<const CullView> e
     if (!sun_maps_) {
         auto maps = std::make_unique<StressSunMaps>(ctx_);
         const StressGeometry geometry{.vertices = &vertices_,
+                                      .vertex_instances = &vertex_instances_,
                                       .indices = &indices_,
                                       .instances = &instances_,
                                       .meshes = &meshes_,
                                       .materials = &materials_,
-                                      .unique_total = unique_total_,
+                                      .block_total = block_total_,
                                       .instanced_total = instanced_total_,
                                       .cull_groups = cull_groups_,
                                       .instanced_commands = instanced_commands_,
@@ -555,13 +619,13 @@ void StressPass::extract_shadows(const Scene& scene, std::span<const CullView> e
     st.sun_elevation_deg = sun_.elevation_deg;
     st.d32 = sun_maps_->d32();
     if (!sun_active_) {
-        st.buildings = {};
+        st.blocks = {};
         st.trees_drawn = {};
         return;
     }
     // The casters of levels that are now off are gone from the counts.
     for (int i = 0; i < sun_.first; ++i) {
-        st.buildings[static_cast<std::size_t>(i)] = 0;
+        st.blocks[static_cast<std::size_t>(i)] = 0;
         st.trees_drawn[static_cast<std::size_t>(i)] = 0;
     }
     sun_maps_->set_receiver(
@@ -575,10 +639,15 @@ void StressPass::extract_shadows(const Scene& scene, std::span<const CullView> e
             const stress::CasterParams p = stress::make_caster_params(
                 sun_, level, sun_trees_, sun_view_ ? &*sun_view_ : nullptr);
             const auto l = static_cast<std::size_t>(level);
+            for (const stress::Block& b : ref_blocks_) {
+                want.blocks[l] +=
+                    stress::casts(p, stress::MeshMode::Unique, b.sphere, b.height) ? 1U : 0U;
+            }
             for (const stress::Instance& i : ref_instances_) {
                 const stress::MeshMode mode = ref_meshes_[static_cast<std::size_t>(i.mesh)].mode;
-                if (stress::casts(p, mode, i.sphere, i.height)) {
-                    ++(mode == stress::MeshMode::Unique ? want.buildings : want.trees)[l];
+                if (mode == stress::MeshMode::Instanced &&
+                    stress::casts(p, mode, i.sphere, i.height)) {
+                    ++want.trees[l];
                 }
             }
         }
@@ -600,11 +669,11 @@ void StressPass::prepare(PrepareContext& ctx) {
                                vkCmdFillBuffer(c.cmd, commands_.buffer, s * kCommandBytes + 4, 4,
                                                0);
                            }
-                           if (!count_draw_ && unique_total_ > 0) {
+                           if (!count_draw_ && block_total_ > 0) {
                                // The draw takes every slot: the ones the cull does not fill
                                // must draw nothing.
-                               vkCmdFillBuffer(c.cmd, commands_.buffer, kUniqueOffset,
-                                               VkDeviceSize{unique_total_} * kCommandBytes, 0);
+                               vkCmdFillBuffer(c.cmd, commands_.buffer, kBlocksOffset,
+                                               VkDeviceSize{block_total_} * kCommandBytes, 0);
                            }
                        });
     ctx.graph.add_pass("stress cull", {},
@@ -630,7 +699,7 @@ void StressPass::prepare(PrepareContext& ctx) {
         [this, slot](PassContext& c) {
             const VkBufferCopy count{0, 0, 4};
             vkCmdCopyBuffer(c.cmd, counters_.buffer, readback_[slot].buffer, 1, &count);
-            const VkBufferCopy slots{0, kReadbackCommands, kUniqueOffset};
+            const VkBufferCopy slots{0, kReadbackCommands, kBlocksOffset};
             vkCmdCopyBuffer(c.cmd, commands_.buffer, readback_[slot].buffer, 1, &slots);
         });
     // The fence covers device access only; this transitions the copy to host-readable
@@ -650,6 +719,7 @@ void StressPass::scene_uses(std::vector<ImageUse>& images, std::vector<BufferAcc
         images.push_back({&sun_maps_->image(), Use::SampledGraphics});
     }
     buffers.push_back({&vertices_, BufferUse::Vertex});
+    buffers.push_back({&vertex_instances_, BufferUse::Vertex});
     buffers.push_back({&indices_, BufferUse::Index});
     buffers.push_back({&instances_, BufferUse::StorageReadGraphics});
     buffers.push_back({&cull_params_[slot_], BufferUse::StorageReadGraphics});
@@ -669,8 +739,9 @@ void StressPass::draw_scene(PassContext& pass, const ViewContext& view) const {
                       view.sun_shadows ? p->draw_shadowed : p->draw);
     const VkDescriptorSet sets[] = {view.frame_set, sets_[slot_]};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
-    const VkDeviceSize zero = 0;
-    vkCmdBindVertexBuffers(cmd, 0, 1, &vertices_.buffer, &zero);
+    const VkBuffer streams[] = {vertices_.buffer, vertex_instances_.buffer};
+    const VkDeviceSize starts[] = {0, 0};
+    vkCmdBindVertexBuffers(cmd, 0, 2, streams, starts);
     vkCmdBindIndexBuffer(cmd, indices_.buffer, 0, VK_INDEX_TYPE_UINT32);
 
     // The scene frame's rotation to ECEF and its place relative to this view's eye.
@@ -685,14 +756,14 @@ void StressPass::draw_scene(PassContext& pass, const ViewContext& view) const {
     push.row1 = row(1, t.y);
     push.row2 = row(2, t.z);
 
-    if (unique_total_ > 0) {
+    if (block_total_ > 0) {
         push.instanced = 0;
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
         if (count_draw_) {
-            vkCmdDrawIndexedIndirectCount(cmd, commands_.buffer, kUniqueOffset, counters_.buffer, 0,
-                                          unique_total_, static_cast<std::uint32_t>(kCommandBytes));
+            vkCmdDrawIndexedIndirectCount(cmd, commands_.buffer, kBlocksOffset, counters_.buffer, 0,
+                                          block_total_, static_cast<std::uint32_t>(kCommandBytes));
         } else {
-            vkCmdDrawIndexedIndirect(cmd, commands_.buffer, kUniqueOffset, unique_total_,
+            vkCmdDrawIndexedIndirect(cmd, commands_.buffer, kBlocksOffset, block_total_,
                                      static_cast<std::uint32_t>(kCommandBytes));
         }
         ++pass.draws;

@@ -348,7 +348,6 @@ bool VulkanDevice::create_device() {
     storage_extended_ = have.shaderStorageImageExtendedFormats == VK_TRUE;
     texture_bc_ = have.textureCompressionBC == VK_TRUE;
     multi_draw_indirect_ = have.multiDrawIndirect == VK_TRUE;
-    draw_indirect_first_instance_ = have.drawIndirectFirstInstance == VK_TRUE;
     draw_indirect_count_ =
         has_device_extension(physical_, VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME);
     VkPhysicalDeviceVulkan13Features f13{};
@@ -412,7 +411,6 @@ bool VulkanDevice::create_device() {
     f2.features.shaderStorageImageExtendedFormats = storage_extended_ ? VK_TRUE : VK_FALSE;
     f2.features.textureCompressionBC = texture_bc_ ? VK_TRUE : VK_FALSE;
     f2.features.multiDrawIndirect = multi_draw_indirect_ ? VK_TRUE : VK_FALSE;
-    f2.features.drawIndirectFirstInstance = draw_indirect_first_instance_ ? VK_TRUE : VK_FALSE;
 
     std::vector<const char*> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     if (draw_indirect_count_) {

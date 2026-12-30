@@ -93,8 +93,8 @@
 //                          in code, no data needed) or <cache dir>/stress/ID.vscene as
 //                          tools/stress/extract_osm.py wrote it. Off by default; with it off
 //                          nothing changes. Exit 2 if the scene cannot be read, 5 if the
-//                          GPU cannot draw it (it needs multiDrawIndirect and
-//                          drawIndirectFirstInstance for the buildings)
+//                          GPU cannot draw it (it needs multiDrawIndirect for the
+//                          buildings)
 //     --stress-tree-distance M  trees beyond M metres are culled and shrink away over the
 //                          last fifth of it (default 5000; 0: no limit, the worst case)
 //     --stress-min-pixels P  buildings and roads smaller than P pixels on screen are
@@ -2718,11 +2718,12 @@ int main(int argc, char** argv) {
             if (const render::StressStats* ss = renderer->stress_stats()) {
                 overlay.emplace_back(
                     "stress",
-                    std::format("{}/{} buildings and ribbons, {}/{} trees kept ({} simple); "
-                                "trees to {} m; {}",
-                                ss->unique_visible, ss->unique_total, ss->instanced_visible,
-                                ss->instanced_total, ss->instanced_far, ss->tree_distance_m,
-                                ss->indirect_count ? "indirect count" : "no drawIndirectCount"));
+                    std::format(
+                        "{}/{} blocks of buildings and ribbons, {}/{} trees kept ({} simple); "
+                        "trees to {} m; {}",
+                        ss->blocks_visible, ss->blocks_total, ss->instanced_visible,
+                        ss->instanced_total, ss->instanced_far, ss->tree_distance_m,
+                        ss->indirect_count ? "indirect count" : "no drawIndirectCount"));
             }
             if (view.free) {
                 overlay.emplace_back("camera", "free (--view)");
@@ -2962,12 +2963,12 @@ int main(int argc, char** argv) {
     }
     bool stress_mismatch = false;
     if (const render::StressStats* ss = renderer->stress_stats()) {
-        VIPER_LOG_INFO("app",
-                       "stress: {}/{} buildings and ribbons and {}/{} trees kept in the last frame "
-                       "(trees to {} m), cull checked against the CPU in {} frames, {} differed",
-                       ss->unique_visible, ss->unique_total, ss->instanced_visible,
-                       ss->instanced_total, ss->tree_distance_m, ss->checked_frames,
-                       ss->mismatched_frames);
+        VIPER_LOG_INFO(
+            "app",
+            "stress: {}/{} blocks of buildings and ribbons and {}/{} trees kept in the last frame "
+            "(trees to {} m), cull checked against the CPU in {} frames, {} differed",
+            ss->blocks_visible, ss->blocks_total, ss->instanced_visible, ss->instanced_total,
+            ss->tree_distance_m, ss->checked_frames, ss->mismatched_frames);
         stress_mismatch = o.stress_verify && (ss->mismatched_frames > 0 || ss->checked_frames == 0);
     }
     renderer.reset();  // the bench row above reads the renderer's counters

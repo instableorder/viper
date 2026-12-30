@@ -257,8 +257,8 @@ std::string format_frame(std::uint64_t frame, const FrameRecord& record) {
     }
     r += std::format("],\"uploaded_this_frame\":{},\"shadow_updates\":{}",
                      record.uploaded_this_frame, record.shadow_updates);
-    if (record.unique_visible) {
-        r += std::format(",\"unique_visible\":{}", *record.unique_visible);
+    if (record.blocks_visible) {
+        r += std::format(",\"blocks_visible\":{}", *record.blocks_visible);
     }
     r += '}';
     return r;
@@ -478,7 +478,7 @@ std::string shadow_object(const ShadowInfo& sh) {
            std::format(",\"view_cull\":{}", sh.view_cull) +
            ",\"sun_elevation_deg\":" + num(sh.sun_elevation_deg) +
            ",\"format\":" + json_string(sh.format) +
-           ",\"building_casters\":" + counts(sh.building_casters) +
+           ",\"block_casters\":" + counts(sh.block_casters) +
            ",\"tree_casters\":" + counts(sh.tree_casters) + "}";
 }
 
@@ -554,9 +554,9 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
              ",\"min_pixels\":" + num(st.min_pixels) +
              ",\"tree_far_pixels\":" + num(st.tree_far_pixels) +
              std::format(
-                 ",\"unique_visible\":{},\"instanced_visible\":{},\"instanced_far\":{},"
+                 ",\"blocks_visible\":{},\"instanced_visible\":{},\"instanced_far\":{},"
                  "\"indirect_count\":{}",
-                 st.unique_visible, st.instanced_visible, st.instanced_far,
+                 st.blocks_visible, st.instanced_visible, st.instanced_far,
                  st.indirect_count ? "true" : "false");
         if (st.shadows) {
             r += shadow_object(*st.shadows);

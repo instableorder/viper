@@ -325,7 +325,7 @@ VIPER_TEST("sun map view cull keeps every low caster whose shadow is in view") {
         eye.ecef_to_cam.r = {right, below, fwd};
         eye.fov = {1.2, 1.2, 1.2, 1.2};
         const std::array eyes{eye};
-        const CullParams view = make_cull_params(eyes, frame, {}, 0.0F);
+        const CullParams view = make_cull_params(eyes, frame, 0.0F, 0.0F);
         const CasterParams near_view = make_caster_params(maps, 5, false, &view);
         const CasterParams around = make_caster_params(maps, 5, false);
         for (int i = 0; i < 4000; ++i) {

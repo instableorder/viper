@@ -23,7 +23,7 @@ bench::FrameRecord FrameRecords::next(const render::Renderer& renderer) {
     r.uploaded_this_frame = then.uploaded;
     r.shadow_updates = then.shadow_updates;
     if (const render::StressStats* ss = renderer.stress_stats()) {
-        r.unique_visible = ss->unique_visible;
+        r.blocks_visible = ss->blocks_visible;
     }
     return r;
 }

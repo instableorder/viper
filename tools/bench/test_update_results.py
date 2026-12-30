@@ -76,11 +76,11 @@ class UpdateResults(unittest.TestCase):
 
     def test_stress_row_states_scene_and_knob_and_never_replaces_the_baseline(self):
         stress = {"scene": "vegas", "scene_hash": "00ff00ff00ff00ff", "buildings": 98765, "ribbon_chunks": 4321,
-                  "trees": 1000000, "tree_distance_m": 5000.0, "unique_visible": 1500,
+                  "trees": 1000000, "tree_distance_m": 5000.0, "blocks_visible": 1500,
                   "instanced_visible": 250000, "indirect_count": True}
         line = ur.table_line(row(stress=stress))
         for part in ("flat, stress vegas (trees to 5000 m)", "98765 buildings", "1000000 trees loaded",
-                     "1500 unique and 250000 instanced kept", "00ff00ff00ff00ff"):
+                     "1500 blocks and 250000 instanced kept", "00ff00ff00ff00ff"):
             self.assertIn(part, line)
         self.assertNotIn("no drawIndirectCount", line)
         self.assertIn("trees unlimited", ur.table_line(row(stress={**stress, "tree_distance_m": 0.0})))
@@ -91,7 +91,7 @@ class UpdateResults(unittest.TestCase):
 
     def test_stress_row_states_the_size_limit_only_when_on(self):
         stress = {"scene": "vegas", "scene_hash": "00ff00ff00ff00ff", "buildings": 1, "ribbon_chunks": 1,
-                  "trees": 1, "tree_distance_m": 5000.0, "unique_visible": 1, "instanced_visible": 1,
+                  "trees": 1, "tree_distance_m": 5000.0, "blocks_visible": 1, "instanced_visible": 1,
                   "indirect_count": True}
         limited = {**stress, "min_pixels": 2.5}
         self.assertIn("stress vegas (trees to 5000 m, min 2.5 px)", ur.table_line(row(stress=limited)))
@@ -102,10 +102,10 @@ class UpdateResults(unittest.TestCase):
 
     def test_shadow_switches_and_the_sun_are_part_of_the_key(self):
         stress = {"scene": "vegas", "scene_hash": "00ff00ff00ff00ff", "buildings": 1, "ribbon_chunks": 1,
-                  "trees": 1, "tree_distance_m": 5000.0, "unique_visible": 1, "instanced_visible": 1,
+                  "trees": 1, "tree_distance_m": 5000.0, "blocks_visible": 1, "instanced_visible": 1,
                   "indirect_count": True}
         shadows = {"trees": False, "freeze": False, "size": 2048, "levels": 6, "strength": 0.75,
-                   "sun_elevation_deg": 43.21, "format": "D16", "building_casters": [1, 2, 3, 4, 5, 6],
+                   "sun_elevation_deg": 43.21, "format": "D16", "block_casters": [1, 2, 3, 4, 5, 6],
                    "tree_casters": [0, 0, 0, 0, 0, 0]}
 
         def shadowed(**changed):
@@ -113,7 +113,7 @@ class UpdateResults(unittest.TestCase):
 
         line = ur.table_line(shadowed())
         for part in ("shadows (2048, 6 levels, strength 0.75)", "sun 43.2 deg, D16",
-                     "1/2/3/4/5/6 buildings"):
+                     "1/2/3/4/5/6 blocks"):
             self.assertIn(part, line)
         self.assertIn("trees, frozen)", ur.table_line(shadowed(trees=True, freeze=True)))
         self.assertIn("strength 0.75, far casters 3 texels, frozen)",
@@ -155,7 +155,7 @@ class UpdateResults(unittest.TestCase):
 
     def test_simple_trees_other_than_the_default_are_their_own_line(self):
         stress = {"scene": "vegas", "scene_hash": "00ff00ff00ff00ff", "buildings": 1, "ribbon_chunks": 1,
-                  "trees": 1, "tree_distance_m": 5000.0, "unique_visible": 1, "instanced_visible": 5,
+                  "trees": 1, "tree_distance_m": 5000.0, "blocks_visible": 1, "instanced_visible": 5,
                   "indirect_count": True}
         default = {**stress, "tree_far_pixels": 8.0, "instanced_far": 4}
         self.assertIn("(trees to 5000 m)", ur.table_line(row(stress=default)))

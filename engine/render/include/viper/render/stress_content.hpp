@@ -4,10 +4,11 @@
 // is meant to move onto it later.
 //
 // Meshes go into one shared vertex buffer and one index buffer. Each is
-// either Unique (one instance, such as a building: one indirect draw each,
-// compacted by the cull pass and drawn with vkCmdDrawIndexedIndirectCount) or
-// Instanced (many instances of one mesh, such as a tree: one indirect draw
-// whose instance count the cull pass writes). Instances stand in the scene
+// either Unique (one instance, such as a building: drawn in blocks,
+// stress_blocks.hpp, which the cull pass compacts for
+// vkCmdDrawIndexedIndirectCount) or Instanced (many instances of one mesh,
+// such as a tree: one indirect draw whose instance count the cull pass
+// writes). Instances stand in the scene
 // frame: the anchor's tangent plane, x east, y north, z up, in metres, so a
 // float is millimetres anywhere in a scene box and nothing is rebased per
 // frame (DR-03).
@@ -66,7 +67,7 @@ struct Sphere {
 [[nodiscard]] MeshData tree_far_crown();
 
 enum class MeshMode : std::uint8_t {
-    Unique = 0,     // one indirect draw per visible instance
+    Unique = 0,     // drawn with its neighbours
     Instanced = 1,  // one indirect draw, instance count from the cull pass
 };
 

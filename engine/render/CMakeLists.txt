@@ -28,6 +28,7 @@ add_library(viper_render STATIC
   src/rml_pass.cpp
   src/screenshot.cpp
   src/stb.cpp
+  src/stress_blocks.cpp
   src/stress_content.cpp
   src/stress_cull.cpp
   src/stress_pass.cpp

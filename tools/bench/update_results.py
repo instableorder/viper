@@ -136,7 +136,7 @@ def table_line(row: dict) -> str:
         far_trees = stress.get("instanced_far", 0)
         counts += (f"; stress scene {stress['scene_hash']}: {stress['buildings']} buildings, "
                    f"{stress['ribbon_chunks']} ribbon pieces, {stress['trees']} trees loaded, "
-                   f"{stress['unique_visible']} unique and {stress['instanced_visible']} instanced kept"
+                   f"{stress['blocks_visible']} blocks and {stress['instanced_visible']} instanced kept"
                    f"{f', {far_trees} of them simple' if far_trees else ''}"
                    f"{'' if stress['indirect_count'] else ' (no drawIndirectCount)'}")
         shadows = stress.get("shadows")
@@ -144,7 +144,7 @@ def table_line(row: dict) -> str:
             def per_level(values: list) -> str:
                 return "/".join(str(v) for v in values)
             counts += (f"; sun {shadows['sun_elevation_deg']:.1f} deg, {shadows['format']}, casters per level: "
-                       f"{per_level(shadows['building_casters'])} buildings, "
+                       f"{per_level(shadows['block_casters'])} blocks, "
                        f"{per_level(shadows['tree_casters'])} trees")
     busy = row["run"].get("busy_frames", 0)
     if busy:

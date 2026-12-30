@@ -19,10 +19,10 @@ static_assert(sizeof(stress::SunReceiver) == sizeof(gpu::SunShadow));
 
 constexpr VkDeviceSize kCommandBytes = sizeof(VkDrawIndexedIndirectCommand);
 // As in the stress pass's commands buffer: the instanced meshes' draws first.
-constexpr VkDeviceSize kUniqueOffset = VIPER_STRESS_INSTANCED_SLOTS * kCommandBytes;
-// A level's part of the readback: the unique count, then the instanced draws' commands.
+constexpr VkDeviceSize kBlocksOffset = VIPER_STRESS_INSTANCED_SLOTS * kCommandBytes;
+// A level's part of the readback: the blocks' count, then the instanced draws' commands.
 constexpr VkDeviceSize kReadbackCommands = 16;
-constexpr VkDeviceSize kReadbackLevel = kReadbackCommands + kUniqueOffset;
+constexpr VkDeviceSize kReadbackLevel = kReadbackCommands + kBlocksOffset;
 
 constexpr VkBufferUsageFlags kStorage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 constexpr VkBufferUsageFlags kRoundTrip =
@@ -106,7 +106,7 @@ bool StressSunMaps::create(const StressGeometry& geometry, std::uint32_t size,
         return false;
     }
 
-    const VkDeviceSize cmd_bytes = kUniqueOffset + std::max(1U, geo_.unique_total) * kCommandBytes;
+    const VkDeviceSize cmd_bytes = kBlocksOffset + std::max(1U, geo_.block_total) * kCommandBytes;
     const VkDeviceSize vis_bytes = std::max(1U, geo_.instanced_total) * sizeof(std::uint32_t);
     for (std::uint32_t i = 0; i < levels_; ++i) {
         Level& l = level_[i];
@@ -152,8 +152,9 @@ bool StressSunMaps::create(const StressGeometry& geometry, std::uint32_t size,
     p.layout = geo_.layout;
     p.cull = VK_CULL_MODE_NONE;
     p.depth_format = d.format;
-    p.bindings = {{0, sizeof(stress::Vertex), VK_VERTEX_INPUT_RATE_VERTEX}};
-    p.attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0}};
+    p.bindings = {{0, sizeof(stress::Vertex), VK_VERTEX_INPUT_RATE_VERTEX},
+                  {1, sizeof(std::uint32_t), VK_VERTEX_INPUT_RATE_VERTEX}};
+    p.attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0}, {2, 1, VK_FORMAT_R32_UINT, 0}};
     draw_pipe_ = create_graphics_pipeline(g, p);
     return cull_pipe_ != VK_NULL_HANDLE && draw_pipe_ != VK_NULL_HANDLE;
 }
@@ -195,18 +196,19 @@ void StressSunMaps::draw_level(PassContext& pass, const Level& level, std::uint3
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, draw_pipe_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, geo_.layout, 1, 1,
                             &level.sets[slot], 0, nullptr);
-    const VkDeviceSize zero = 0;
-    vkCmdBindVertexBuffers(cmd, 0, 1, &geo_.vertices->buffer, &zero);
+    const VkBuffer streams[] = {geo_.vertices->buffer, geo_.vertex_instances->buffer};
+    const VkDeviceSize starts[] = {0, 0};
+    vkCmdBindVertexBuffers(cmd, 0, 2, streams, starts);
     vkCmdBindIndexBuffer(cmd, geo_.indices->buffer, 0, VK_INDEX_TYPE_UINT32);
     gpu::SunMapPush pc = push;
-    if (geo_.unique_total > 0) {
+    if (geo_.block_total > 0) {
         vkCmdPushConstants(cmd, geo_.layout, VK_SHADER_STAGE_ALL, 0, sizeof(pc), &pc);
         if (geo_.count_draw) {
-            vkCmdDrawIndexedIndirectCount(cmd, level.commands.buffer, kUniqueOffset,
-                                          level.counters.buffer, 0, geo_.unique_total,
+            vkCmdDrawIndexedIndirectCount(cmd, level.commands.buffer, kBlocksOffset,
+                                          level.counters.buffer, 0, geo_.block_total,
                                           static_cast<std::uint32_t>(kCommandBytes));
         } else {
-            vkCmdDrawIndexedIndirect(cmd, level.commands.buffer, kUniqueOffset, geo_.unique_total,
+            vkCmdDrawIndexedIndirect(cmd, level.commands.buffer, kBlocksOffset, geo_.block_total,
                                      static_cast<std::uint32_t>(kCommandBytes));
         }
         ++pass.draws;
@@ -241,11 +243,11 @@ void StressSunMaps::add_passes(PrepareContext& ctx, const stress::SunMaps& maps,
                                       instanced_commands_.size() * kCommandBytes,
                                       instanced_commands_.data());
                 }
-                if (!geo_.count_draw && geo_.unique_total > 0) {
+                if (!geo_.count_draw && geo_.block_total > 0) {
                     // The draw takes every slot: the ones the cull does not fill
                     // must draw nothing.
-                    vkCmdFillBuffer(c.cmd, level_[i].commands.buffer, kUniqueOffset,
-                                    VkDeviceSize{geo_.unique_total} * kCommandBytes, 0);
+                    vkCmdFillBuffer(c.cmd, level_[i].commands.buffer, kBlocksOffset,
+                                    VkDeviceSize{geo_.block_total} * kCommandBytes, 0);
                 }
             }
         });
@@ -260,7 +262,7 @@ void StressSunMaps::add_passes(PrepareContext& ctx, const stress::SunMaps& maps,
         std::memcpy(u.planes.data(), params.view.planes.data(), sizeof(u.planes));
         std::memcpy(u.box.data(), params.box.data(), sizeof(u.box));
         u.limits = {params.min_height, params.trees ? 1.0F : 0.0F, stress::kSunLowBuildingM, 0.0F};
-        u.instances = static_cast<int>(geo_.unique_total + geo_.instanced_total);
+        u.instances = static_cast<int>(geo_.block_total + geo_.instanced_total);
         u.eyes = static_cast<int>(params.view.eyes);
         std::memcpy(l.params[slot].mapped, &u, sizeof(u));
 
@@ -283,13 +285,14 @@ void StressSunMaps::add_passes(PrepareContext& ctx, const stress::SunMaps& maps,
         const stress::SunLevel& box = maps.levels[i];
         gpu::SunMapPush push{};
         push.box = {static_cast<float>(box.centre_x), static_cast<float>(box.centre_y),
-                    static_cast<float>(2.0 / box.width), 0.0F};
+                    static_cast<float>(2.0 / box.width), params.min_height};
         push.sun = {static_cast<float>(maps.c_x), static_cast<float>(maps.c_y),
                     static_cast<float>(maps.z_min),
                     static_cast<float>(1.0 / (maps.z_max - maps.z_min))};
         ctx.graph.add_pass(
             std::format("shadow draw {}", i), {{&depth_, Use::DepthWrite}},
             {{geo_.vertices, BufferUse::Vertex},
+             {geo_.vertex_instances, BufferUse::Vertex},
              {geo_.indices, BufferUse::Index},
              {geo_.instances, BufferUse::StorageReadGraphics},
              {&l.visible, BufferUse::StorageReadGraphics},
@@ -307,10 +310,10 @@ void StressSunMaps::add_passes(PrepareContext& ctx, const stress::SunMaps& maps,
         "shadow readback", {}, std::move(copied), [this, slot, first, count](PassContext& c) {
             for (std::uint32_t i = first; i < count; ++i) {
                 const VkDeviceSize at = i * kReadbackLevel;
-                const VkBufferCopy unique{0, at, 4};
+                const VkBufferCopy blocks{0, at, 4};
                 vkCmdCopyBuffer(c.cmd, level_[i].counters.buffer, readback_[slot].buffer, 1,
-                                &unique);
-                const VkBufferCopy instanced{0, at + kReadbackCommands, kUniqueOffset};
+                                &blocks);
+                const VkBufferCopy instanced{0, at + kReadbackCommands, kBlocksOffset};
                 vkCmdCopyBuffer(c.cmd, level_[i].commands.buffer, readback_[slot].buffer, 1,
                                 &instanced);
             }
@@ -340,7 +343,7 @@ bool StressSunMaps::read_back(std::uint32_t slot, Counts& out) {
             continue;
         }
         const VkDeviceSize at = i * kReadbackLevel;
-        out.buildings[i] = read32(at);
+        out.blocks[i] = read32(at);
         for (std::size_t s = 0; s < instanced_commands_.size(); ++s) {
             out.trees[i] += read32(at + kReadbackCommands + s * kCommandBytes + 4);
         }

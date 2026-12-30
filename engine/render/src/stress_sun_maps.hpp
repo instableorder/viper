@@ -21,11 +21,12 @@ namespace viper::render {
 // What StressPass holds that the casters are culled from and drawn with.
 struct StressGeometry {
     Buffer* vertices = nullptr;
+    Buffer* vertex_instances = nullptr;  // of each vertex of a block
     Buffer* indices = nullptr;
     Buffer* instances = nullptr;
     Buffer* meshes = nullptr;
     Buffer* materials = nullptr;
-    std::uint32_t unique_total = 0;
+    std::uint32_t block_total = 0;
     std::uint32_t instanced_total = 0;
     std::uint32_t cull_groups = 0;
     std::span<const VkDrawIndexedIndirectCommand> instanced_commands;  // instance count 0
@@ -63,7 +64,7 @@ public:
 
     // Casters of each level that `slot` culled last; false if it culled none.
     struct Counts {
-        std::array<std::uint32_t, stress::kSunLevels> buildings{};
+        std::array<std::uint32_t, stress::kSunLevels> blocks{};  // of buildings
         std::array<std::uint32_t, stress::kSunLevels> trees{};
     };
     [[nodiscard]] bool read_back(std::uint32_t slot, Counts& out);

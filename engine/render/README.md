@@ -91,14 +91,19 @@ The stress scene (`stress_pass`, PR 1 of the visual-fidelity slice, DR-56) is th
 GPU-driven draw path, built to be what `ModelPass` later moves onto. `StressContent`
 (`stress_content.hpp`) holds meshes and instances with no idea where they came from; the stress
 scene file (`stress_scene.hpp`, written by `tools/stress/extract_osm.py`) is the first thing that
-builds one. Meshes are *unique* (a building: one indirect draw per kept instance, compacted by the
-cull into `vkCmdDrawIndexedIndirectCount`, the instance in `firstInstance`) or *instanced* (a tree
+builds one. Meshes are *unique* (a building, a piece of road) or *instanced* (a tree
 crown: one `vkCmdDrawIndexedIndirect` whose instance count the cull writes, a visible list the
-vertex shader reads). One cull per frame against the union of the main view's eye frusta, with a
+vertex shader reads). The unique ones are culled and drawn in blocks of up to 64 neighbours of like
+size (`stress_blocks.hpp`), one indirect draw for each kept block, compacted by the
+cull into `vkCmdDrawIndexedIndirectCount`; every vertex names its instance. With a draw for each
+building, up to 218,000 in view, a city cost 0.6 to 1.3 ms more, nearly all of it for the draws
+themselves. One cull per frame against the union of the main view's eye frusta, with a
 distance limit and fade for instanced meshes (`RenderSettings::stress_tree_distance_m`, reported
 in `StressStats` and the bench row), and a size limit for buildings and ribbons
-(`RenderSettings::stress_min_pixels`): one that would cover fewer pixels than that is dropped,
-since the aerial photo under it shows it already; buildings sink into the ground just before. An instanced mesh may name a *far mesh*: the cull
+(`RenderSettings::stress_min_pixels`): one that would cover fewer pixels than that is not drawn,
+since the aerial photo under it shows it already; buildings sink into the ground just before. The cull
+drops a block once that holds for all of it, the vertex shader what is too small in a block that stays.
+An instanced mesh may name a *far mesh*: the cull
 sends instances shorter than `RenderSettings::stress_tree_far_pixels` on screen to that mesh's
 draw instead (a 6-triangle crown for the 24-triangle one). Faces are flat and take the normal of
 their triangles' first vertex (`flat` in the shaders), so triangles share vertices: a box has 8.
@@ -107,18 +112,18 @@ select the feature. Instances
 are in the scene anchor's tangent frame (east, north, up, floats, DR-03) and reach the GPU with
 the frame's rotation and its offset from the view's reference eye in the push constants.
 `stress_cull.cpp` is the CPU form of the cull's arithmetic, and `--stress-verify` compares the
-two every frame. The device features: `multiDrawIndirect` and `drawIndirectFirstInstance` (core)
+two every frame. The device features: `multiDrawIndirect` (core)
 and `VK_KHR_draw_indirect_count` are enabled where the GPU has them and required by nothing at
-start; `Renderer::add_stress_scene` fails loudly (exit 5) if unique meshes cannot be drawn
-without the first two, and without the count extension the unique draws are one fixed-size
-indirect draw of every instance's slot, the unused ones empty.
+start; `Renderer::add_stress_scene` fails loudly (exit 5) without the first if there are unique
+meshes, and without the count extension the blocks' draws are one fixed-size
+indirect draw of every block's slot, the unused ones empty.
 
 Sun shadows of the scene (`--stress-shadows`, off by default) are maps looked along the sun over
 the scene's ground plane (`stress_shadow.hpp`, the CPU form of the projection, the cull and the
 lookup): up to six depth levels of 512 m to 16 km around the eye, snapped to their own texels
 (`stress_sun_maps`, D16, D32 where D16 does not filter). All levels in use are drawn every frame
 (`--stress-shadow-freeze` draws them once), each with its own cull (`stress_cull.comp` built with
-`SUN_CASTERS`: buildings whose shadow is at least a texel, in the
+`SUN_CASTERS`: blocks with buildings whose shadow is at least a texel, in the
 farthest level `--stress-shadow-far-texels` (more is cheaper, but distant suburbs get visibly
 brighter); in the two farthest levels buildings under 15 m only within 200 m of the view
 (`--no-stress-shadow-view-cull`: all around); trees only with

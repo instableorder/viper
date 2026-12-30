@@ -112,14 +112,10 @@ public:
     // arrays: runtime size, partially bound, update after bind, non-uniform).
     [[nodiscard]] bool bindless() const noexcept { return bindless_; }
     // Indirect draws (the stress scene's GPU-culled draws): enabled where the GPU has them,
-    // never required at start. multiDrawIndirect and drawIndirectFirstInstance are device
-    // features; drawIndirectCount is VK_KHR_draw_indirect_count (core in 1.2, enabled by the
-    // extension: the device chain cannot carry Vulkan12Features beside an OpenXR runtime's
-    // own 1.2 structures).
+    // never required at start. multiDrawIndirect is a device feature; drawIndirectCount is
+    // VK_KHR_draw_indirect_count (core in 1.2, enabled by the extension: the device chain
+    // cannot carry Vulkan12Features beside an OpenXR runtime's own 1.2 structures).
     [[nodiscard]] bool multi_draw_indirect() const noexcept { return multi_draw_indirect_; }
-    [[nodiscard]] bool draw_indirect_first_instance() const noexcept {
-        return draw_indirect_first_instance_;
-    }
     [[nodiscard]] bool draw_indirect_count() const noexcept { return draw_indirect_count_; }
 
     // VK_KHR_fragment_shading_rate with an image that says for each eye where to shade blocks of
@@ -156,7 +152,6 @@ private:
     bool memory_budget_ = false;
     bool bindless_ = false;
     bool multi_draw_indirect_ = false;
-    bool draw_indirect_first_instance_ = false;
     bool draw_indirect_count_ = false;
     std::uint32_t shading_rate_texel_ = 0;
 };
