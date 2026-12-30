@@ -88,6 +88,7 @@ inline constexpr FeatureMask kDisplays = 1U << 5;  // cockpit display images (Sc
 inline constexpr FeatureMask kStress = 1U << 6;    // the stress scene (add_stress_scene)
 inline constexpr FeatureMask kClouds = 1U << 7;    // the clouds (set_sky)
 inline constexpr FeatureMask kEyeMask = 1U << 8;   // set_eye_mask; the VR main view only
+inline constexpr FeatureMask kFires = 1U << 9;     // fires on the ground (Scene::fires)
 inline constexpr FeatureMask kAll = ~0U;
 }  // namespace features
 
@@ -163,6 +164,7 @@ struct RenderSettings {
     // Far clouds marched once for all eyes, a ninth of them in each frame (settings from high
     // down).
     bool clouds_far_view = true;
+    bool fires_on = true;  // Scene::fires drawn or not (off: no pass)
 };
 
 // The sun maps of the stress scene as the last frame used them (StressStats::shadows).
@@ -217,6 +219,14 @@ struct ModelInstance {
     std::vector<ModelPose> poses;
 };
 
+// Something that burns on the ground, and the smoke that rises from it (src/fire_pass.hpp).
+struct GroundFire {
+    sim::Vec3 position{};  // ECEF, on the ground
+    double width = 20.0;   // m, of what burns; a wide fire's smoke rises higher and more steeply
+    double soot = 1.0;     // 0: pale smoke, as of brush .. 1: black, as of fuel
+    sim::Vec3 wind{};      // at the fire, m/s (ECEF axes)
+};
+
 // One line of a cockpit display's picture, in the picture's own units
 // (DisplayPicture::extent), from the top-left corner: x right, y down.
 struct DisplayLine {
@@ -257,6 +267,8 @@ struct Scene {
     std::vector<std::pair<float3, float3>> hud;  // segments, unit directions in body axes
     std::array<double, 4> hud_field{-15.0, 15.0, -15.0, 5.0};  // az min/max, el min/max (deg)
     std::vector<ModelInstance> models;     // views draw them with features::kModels
+    std::vector<GroundFire> fires;         // and these with features::kFires
+    double seconds = 0.0;                  // of the sim, for what moves by itself (fires)
     std::vector<DisplayPicture> displays;  // drawn once a frame, before the views
     RenderSettings settings;
     std::vector<ViewSpec> extra_views;  // drawn after the main view, each into its own image

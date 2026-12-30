@@ -11,6 +11,7 @@
 #include "exposure.hpp"
 #include "eye_mask_pass.hpp"
 #include "feature.hpp"
+#include "fire_pass.hpp"
 #include "hud_pass.hpp"
 #include "model_pass.hpp"
 #include "resolve_pass.hpp"
@@ -170,6 +171,7 @@ struct Renderer::Modules {
           displays(ctx),
           cockpit(ctx, displays),
           models(ctx, &displays),
+          fires(ctx, atmosphere),
           resolve(ctx),
           tonemap(ctx),
           screenshot(gpu),
@@ -184,6 +186,7 @@ struct Renderer::Modules {
     DisplayPass displays;
     CockpitPass cockpit;
     ModelPass models;
+    FirePass fires;
     ResolvePass resolve;
     TonemapPass tonemap;
     Screenshot screenshot;
@@ -216,6 +219,7 @@ struct Renderer::Modules {
         if (clouds) {
             features.push_back(clouds.get());  // after resolve: no scene-pass draws
         }
+        features.push_back(&fires);    // over the clouds, or under them in the scene pass
         features.push_back(&cockpit);  // then the cockpit, its combiner glass last
         features.push_back(&hud);      // on the output
     }
@@ -923,6 +927,8 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     if (m.stress) {
         m.stress->set_settled(terrain_idle());
     }
+    m.fires.set_sky(cloud_shade ? &sky_now : nullptr,
+                    cloud_shade ? m.clouds->places() : std::span<const clouds::Place>{});
     for (Feature* f : m.features) {
         f->extract(scene, cull, frame_index_);
     }

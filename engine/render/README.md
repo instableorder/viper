@@ -42,6 +42,7 @@ Passes, in order (timed with GPU timestamps, shown with F3):
 | clouds march, clouds far, clouds far keep, clouds behind, clouds upsample | with clouds, on the main view: near clouds ray marched at a fraction of the target's size; a ninth of the far ones, once for all eyes, and the rest found again from the last frame; the scene behind them, small and blurred; then all laid over the scene colour by its resolved depth (below) |
 | clouds shared | in a headset, after `clouds march`, which then ends 400 m from each eye: near clouds from there to the far view, once for both eyes (`clouds_shared.frag`). They see them a quarter of a pixel apart there, and less beyond |
 | clouds march, clouds smooth, clouds behind, clouds upsample | the same without a far view (`--no-clouds-far-view`, and the qualities `film` and `reference`): one march sees all clouds, far ones are collected over the last frames |
+| fires | with `Scene::fires`: the smoke and flames of fires on the ground, laid over the clouds; for an eye higher than where clouds begin they are drawn in the scene pass instead, in its blended phase, under the clouds (below) |
 | resolve | MSAA samples averaged with weights that keep bright edges smooth (Karis 2014); velocity takes sample 0. After the clouds, so that edges in front of them are smooth, too |
 | tonemap | ACES fit and dither to the swapchain |
 | hud | HUD lines on the swapchain at full resolution, where the combiner glass is seen |
@@ -78,6 +79,7 @@ descriptor sets:
 | `clouds_around` | the clouds of a weather that is not the same everywhere, in boxes around the aircraft (below) |
 | `clouds_field`, `clouds_kit` | what the march reads, whoever has made it; what makes it: the compute shaders and their sets |
 | `clouds_pass`, `clouds_weather_pass` | the clouds of one sky (`features::kClouds`, `Renderer::set_sky`): the field and its light volumes; the march, the far view and the depth-aware upsample (below) |
+| `fire_pass` | fires on the ground and their smoke (`features::kFires`, `Scene::fires`): volumes marched ray by ray (below) |
 | `display_pass` | cockpit display images (`Scene::displays`: MFDs, DED): 2D lines drawn into mipmapped images in the material table, before the views |
 | `cockpit_pass` | the placeholder cockpit mesh, opaque and glass pipelines; its screens show the display images |
 | `tonemap_pass` | scene target layer to an output image (the window's swapchain or a VR eye), or a debug view |
@@ -280,6 +282,28 @@ The layer, the pace of a ray and the upsample's weights are in headers that C++ 
 *Towards the edge of a headset's view* (`edge_rate`, `RenderSettings::sharp_to`, `--vr-sharp`, F5; off by default) the GPU can shade blocks of
 2 x 2 pixels at once, in the scene pass, the march of near clouds and their last step (`VK_KHR_fragment_shading_rate`; without it nothing
 changes). Edges of triangles stay as fine as they are. At 0.75 a frame over Red Rock takes a sixth less, at 0.6 a quarter.
+
+Fires on the ground (`fire_pass`, `Scene::fires`; the app's `--fires`) are volumes, not sprites, marched ray by ray (`fire.frag`). The
+smoke's axis is a parabola that leans with the square of the wind (`fires::rise`); around it the smoke widens with the way it has come
+(`shaders/fire_shape.h`, which `test_fires` runs as it is). Its surface is pushed in and out by billows from a small tile of noise, as
+wide as the smoke is there, that move up along the axis with the sim's time, so it stands still with a paused sim. It is lit by the sun
+(three looks towards it), the sky and the clouds' shade, flames are as bright as a black body of 1,500 to 1,600 K, and haze lies over all of
+it. A ray's first smoke is its depth, which is tested against each sample of the scene.
+
+*What it costs.* Eight boxes hold a fire and its smoke (`fires::Boxes`). They only say which pixels to look at: the first one on a pixel's ray
+does all of the ray, which ends where nothing more shows, and the others drop out. The noise has all sizes of billows in it, each bent by
+the last (`fires::bake_noise`): looked up one after the other they took more than twice as long. In a headset, blocks of 2 x 2 pixels are
+shaded at once (`GraphicsPipelineDesc::coarse`, where the GPU can). On an RTX 5090 with two eyes of 3560 x 3560 nine fires, three of
+them close together, take 0.1 to 0.2 ms from 6 km away on, 0.4 ms from 3 km, 0.7 from 1.5 km and 1.4 from 700 m; right beside a fire it is 2.5, inside
+its smoke 1.8.
+
+*Before or behind clouds.* Smoke leaves no depth, and clouds are laid over the scene up to the solid surface on each ray, so they would cover
+smoke in front of them, too. But this smoke thins out to nothing below the height where clouds begin at that place. For an eye under that height all
+clouds are behind it: it is drawn after them. For an eye higher up all are in front: it is drawn in the scene pass, before them. What rises
+to where clouds are (trails of missiles) cannot be sorted like that; it needs to know how much cloud lies before it.
+
+*Not there yet:* smoke casts no shadow on the ground, and flames do not light it. Smoke that begins in front of something also hides it with what lies
+behind it. The mirror (`--mirror`) does not show fires.
 
 Light is in physical units: the sun is 128,000 lux at the top of the
 atmosphere, surfaces are Lambertian (luminance in cd/m2). Every shader that
