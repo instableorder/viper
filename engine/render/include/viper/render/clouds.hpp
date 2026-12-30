@@ -71,6 +71,9 @@ struct QualityNumbers {
     // How fine a headset's image of the clouds in front of the shared ones is, over the march
     // scale: the closer a cloud, the more pixels its smallest eddies cover anyway.
     float close_scale = 1.0F;
+    // The most places a ray of the far view looks at. Its time hangs on the few rays at the horizon
+    // that need them all, one after the other.
+    std::uint32_t far_steps = 512;
 };
 [[nodiscard]] QualityNumbers quality_numbers(Quality q) noexcept;
 // The march scale asked for, or the quality's own for 0.

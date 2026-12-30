@@ -91,7 +91,7 @@ private:
         VkPipeline behind = VK_NULL_HANDLE;
         VkPipeline near = VK_NULL_HANDLE;    // with it
         VkPipeline shared = VK_NULL_HANDLE;  // only for a headset
-        VkPipeline far = VK_NULL_HANDLE;
+        VkPipeline far = VK_NULL_HANDLE;     // a compute job (shaders/clouds_far.comp)
         VkPipeline far_keep = VK_NULL_HANDLE;
         VkPipeline upsample_far = VK_NULL_HANDLE;
         // The same for samples that show the sky, only with MSAA.
@@ -136,6 +136,7 @@ private:
         std::uint32_t far_size = 0;  // pixels along each side, 0: none
         Image far_new;
         Image far_new_distance;
+        VkDescriptorSet far_new_set = VK_NULL_HANDLE;  // to write them
         std::array<Image, 2> far;
         std::array<Image, 2> far_distance;
         std::array<Buffer, kFramesInFlight> far_block{};  // gpu::CloudsFar
@@ -192,6 +193,8 @@ private:
     VkSampler nearest_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout march_set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout march_layout_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout far_set_layout_ = VK_NULL_HANDLE;  // what the far march writes
+    VkPipelineLayout far_layout_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout light_set_layout_ = VK_NULL_HANDLE;

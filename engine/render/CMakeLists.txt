@@ -64,16 +64,16 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   clouds_boxes_stirred.comp
   clouds_boxes_store.comp
   clouds_boxes_wet.comp
-  clouds_far.frag
-  clouds_far.frag+CLOUD_GLOWS
-  clouds_far.frag+CLOUD_SHAPES
-  clouds_far.frag+CLOUD_SHAPES+CLOUD_BOXES
-  clouds_far.frag+SHARED
-  clouds_far.frag+SHARED+CLOUD_GLOWS
-  clouds_far.frag+SHARED+CLOUD_SHAPES
-  clouds_far.frag+SHARED+CLOUD_SHAPES+CLOUD_BOXES
-  clouds_far.frag+SHARED+CLOUD_SHAPES+CLOUD_BOXES+RAYS
-  clouds_far.frag+CLOUD_SHAPES+CLOUD_BOXES+RAYS
+  clouds_far.comp
+  clouds_far.comp+CLOUD_GLOWS
+  clouds_far.comp+CLOUD_SHAPES
+  clouds_far.comp+CLOUD_SHAPES+CLOUD_BOXES
+  clouds_far.comp+SHARED
+  clouds_far.comp+SHARED+CLOUD_GLOWS
+  clouds_far.comp+SHARED+CLOUD_SHAPES
+  clouds_far.comp+SHARED+CLOUD_SHAPES+CLOUD_BOXES
+  clouds_far.comp+SHARED+CLOUD_SHAPES+CLOUD_BOXES+RAYS
+  clouds_far.comp+CLOUD_SHAPES+CLOUD_BOXES+RAYS
   clouds_far_keep.frag
   clouds_march.frag
   clouds_march.frag+CLOUD_GLOWS

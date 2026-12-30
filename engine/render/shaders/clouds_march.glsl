@@ -35,11 +35,20 @@ layout(set = 1, binding = 8) uniform sampler2DArray before_distance;
 #include "clouds_far.glsl"
 #endif
 
+#ifdef FAR_VIEW
+layout(set = 2, binding = 0, rgba16f) uniform writeonly image2DArray to_march;
+layout(set = 2, binding = 1, rg32f) uniform writeonly image2DArray to_distance;
+vec3 from_sky;
+vec3 from_ground;
+vec4 out_march;
+vec2 out_distance;
+#else
 layout(location = 0) in vec2 in_ndc;
 layout(location = 1) flat in vec3 from_sky;     // light from the open sky
 layout(location = 2) flat in vec3 from_ground;  // and from the ground
 layout(location = 0) out vec4 out_march;
 layout(location = 1) out vec2 out_distance;
+#endif
 
 // The stretch of a ray that is marched here, from the eye (m).
 #if defined(FAR_VIEW)
@@ -131,7 +140,7 @@ void march() {
 #if defined(FAR_VIEW) || defined(SHARED_VIEW)
     // From the first eye: the others are too close by to matter so far out.
 #ifdef FAR_VIEW
-    vec3 dir = far_ray((floor(gl_FragCoord.xy) * float(VIPER_CLOUDS_FAR_APART) + far.turn.xy + 0.5) / far.shape.y);
+    vec3 dir = far_ray((vec2(gl_GlobalInvocationID.xy) * float(VIPER_CLOUDS_FAR_APART) + far.turn.xy + 0.5) / far.shape.y);
 #else
     vec3 dir = shared_ray(in_ndc * 0.5 + 0.5);
 #endif
@@ -236,7 +245,7 @@ void march() {
     // Its shreds take more looks than round heads, and far sheets seen from the side the most: with too few
     // they flicker.
 #ifdef FAR_VIEW
-    CloudMarch cloud = weather_march(ray, light, piece.x, end, 4 * pc.samples);
+    CloudMarch cloud = weather_march(ray, light, piece.x, end, pc.samples);
 #else
     CloudMarch cloud = weather_march(ray, light, piece.x, end, 7 * pc.samples / 4);
 #endif
@@ -280,21 +289,35 @@ void lay_veils() {
 }
 #endif
 
+#ifdef FAR_VIEW
+void main() {
+    if (any(greaterThanEqual(gl_GlobalInvocationID.xy, uvec2(imageSize(to_march).xy)))) {
+        return;
+    }
+    vec3 up = frame.views[0].eye_up.xyz;
+    from_sky = 2.0 * sky_irradiance_at(up);  // as in clouds_march.vert
+    from_ground = 1.5 * sky_irradiance_at(-up);
+    march();
+    lay_veils();
+    ivec3 here = ivec3(gl_GlobalInvocationID.xy, 0);
+    imageStore(to_march, here, out_march);
+    imageStore(to_distance, here, vec4(out_distance, 0.0, 0.0));
+#ifdef RAYS
+    rays_store(VIPER_RAYS_FAR, 0, here.xy, ivec2(1));
+#endif
+}
+#else
 void main() {
 #ifdef RAYS
     ivec2 covers = max(ivec2(fwidth(gl_FragCoord.xy) + 0.5), ivec2(1));
 #endif
     march();
-#ifdef FAR_VIEW
-    lay_veils();
-#endif
-#if defined(RAYS) && defined(FAR_VIEW)
-    rays_store(VIPER_RAYS_FAR, 0, covers);
-#elif defined(RAYS) && defined(SHARED_VIEW)
-    rays_store(VIPER_RAYS_SHARED, 0, covers);
+#if defined(RAYS) && defined(SHARED_VIEW)
+    rays_store(VIPER_RAYS_SHARED, 0, ivec2(gl_FragCoord.xy), covers);
 #elif defined(RAYS)
-    rays_store(VIPER_RAYS_NEAR, gl_ViewIndex, covers);
+    rays_store(VIPER_RAYS_NEAR, gl_ViewIndex, ivec2(gl_FragCoord.xy), covers);
 #endif
 }
+#endif
 
 #endif
