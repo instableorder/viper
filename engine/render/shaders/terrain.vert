@@ -7,6 +7,8 @@
 // edge between levels follow the same heights. On the ordinary grid the odd
 // posts also slide to their even neighbour (CDLOD-style), so a fully morphed
 // node has the vertices and triangles of a parent on that grid.
+#include "atmosphere.glsl"
+#include "cloud_shade.glsl"
 #include "terrain.glsl"
 
 layout(location = 0) out vec3 out_rel;  // relative to the view's reference eye
@@ -15,6 +17,11 @@ layout(location = 2) out vec3 out_tu;  // frame tangents per unit u (east), v (s
 layout(location = 3) out vec3 out_tv;
 layout(location = 4) flat out int out_instance;
 layout(location = 5) out float out_skirt;  // 0 on the surface, 1 at a skirt's bottom
+// The air changes so little across a triangle that its corners will do.
+layout(location = 6) out vec3 out_sun;          // what the air leaves of the sun
+layout(location = 7) out vec4 out_haze;         // aerial_perspective
+layout(location = 8) out vec3 out_cloud_place;  // cloud_shade_place
+layout(location = 9) out float out_height;      // m above the ellipsoid
 
 void main() {
     TerrainInstance inst = terrain_instances[gl_InstanceIndex];
@@ -62,5 +69,12 @@ void main() {
     out_tv = tv;
     out_instance = gl_InstanceIndex;
     out_skirt = skirt ? 1.0 : 0.0;
+    vec4 eye = frame.views[0].eye_up;  // the same for both eyes, or all of this is done twice
+    vec3 from_centre = eye.xyz * (bottom_radius() + eye.w * 1e-3) + rel * 1e-3;
+    float r = length(from_centre);
+    out_sun = sun_transmittance(r, dot(from_centre / r, frame.sun_dir.xyz));
+    out_haze = aerial_perspective(rel);
+    out_cloud_place = cloud_shade_place(rel);
+    out_height = h;
     gl_Position = frame.views[gl_ViewIndex].view_proj * vec4(rel, 1.0);
 }

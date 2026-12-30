@@ -32,10 +32,11 @@ struct CloudShade {
     float haze;    // of the light on the air in front of it, beyond what the haze volume knows
 };
 
-// rel: ECEF metres from the first view's eye.
-CloudShade cloud_shade(vec3 rel) {
+// Where in the map the shade on a place is: xy as cloud_shade_at, z how far it is over the clouds' base (m).
+// Even enough to be worked out at the corners of triangles. rel: ECEF metres from the first view's eye.
+vec3 cloud_shade_place(vec3 rel) {
     if (frame.cloud_east.w <= 0.0) {
-        return CloudShade(1.0, 0.0, 1.0, 1.0);
+        return vec3(0.0);
     }
     ViewData v = frame.views[0];
     // As cloud_ray_at.
@@ -49,10 +50,19 @@ CloudShade cloud_shade(vec3 rel) {
     // Around the aircraft the clouds' base is not the same everywhere, and the map is one for the ground.
     float below = (air_in_boxes() ? air_here(at).shade.y : frame.cloud_sun.w) - height;
     at += frame.cloud_sun.xy * ((frame.cloud_sun.w - height) / frame.cloud_sun.z);
-    vec3 left = cloud_shade_at(at);
+    return vec3(at, -below);
+}
+
+CloudShade cloud_shade_in(vec3 place) {
+    if (frame.cloud_east.w <= 0.0) {
+        return CloudShade(1.0, 0.0, 1.0, 1.0);
+    }
+    vec3 left = cloud_shade_at(place.xy);
     // The map holds for what is below the clouds. Higher up less and less of them is above.
-    left = mix(left, vec3(1.0, 0.0, 1.0), smoothstep(0.0, 600.0, -below));
+    left = mix(left, vec3(1.0, 0.0, 1.0), smoothstep(0.0, 600.0, place.z));
     return CloudShade(left.r, left.g, left.b, max(left.b, min(frame.mist.w, 1.0)));
 }
+
+CloudShade cloud_shade(vec3 rel) { return cloud_shade_in(cloud_shade_place(rel)); }
 
 #endif

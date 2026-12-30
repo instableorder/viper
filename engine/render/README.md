@@ -395,7 +395,9 @@ atmosphere shaders are km.
   Neighbours along an edge
   are apart by at most their two errors, about two `terrain-mesh-pixels`,
   which the skirts cover (checked in `test_terrain_lod.cpp`). Normals are per pixel from the height texture
-  (`terrain.frag`). Nodes are built on worker threads from the theatre's
+  (`terrain.frag`); haze, the sunlight the air lets through and the place in the
+  clouds' shade are worked out at the vertices, how much the ground shines per node when it is
+  uploaded, and runways are only looked for in nodes that one may touch. Nodes are built on worker threads from the theatre's
   surface function S (`terrain::Surface`, the sim's own ground) and imagery (JPEG,
   stb_image), with material colours where there is no imagery, refine down
   to four levels below the finest heights (or the finest imagery; level 18

@@ -538,6 +538,22 @@ float4 detail_frame(const terrain::Theatre& th, const TileKey& k) {
             static_cast<float>(span * kx), static_cast<float>(span * kMetresPerDegree)};
 }
 
+// Whether a runway with markings (fill_runways) may touch a sphere (ECEF).
+bool runway_near(const terrain::Theatre& th, const sim::Vec3& center, double radius) {
+    constexpr double kAround = 200.0;  // m: half its width, what is painted before it, the geoid
+    const auto& rws = th.runways();
+    const std::size_t n = std::min<std::size_t>(rws.size(), VIPER_TERRAIN_MAX_RUNWAYS);
+    return std::any_of(
+        rws.begin(), rws.begin() + static_cast<std::ptrdiff_t>(n),
+        [&](const terrain::RunwayInfo& r) {
+            const sim::Vec3 a = ecef(r.lat[0], r.lon[0], r.elev_ft[0] * 0.3048);
+            const sim::Vec3 way = ecef(r.lat[1], r.lon[1], r.elev_ft[1] * 0.3048) - a;
+            const double along =
+                std::clamp(sim::dot(center - a, way) / std::max(sim::dot(way, way), 1.0), 0.0, 1.0);
+            return sim::norm(center - a - way * along) < radius + kAround;
+        });
+}
+
 void build_node(const terrain::Theatre& th, const std::vector<TileRect>& image_rects, bool bc7,
                 bool sharp_photos, std::uint32_t root_level, TerrainRenderer::NodeData& out) {
     const TileKey k = out.key;
@@ -656,6 +672,7 @@ void build_node(const terrain::Theatre& th, const std::vector<TileRect>& image_r
     const double quarter = span * terrain_lod::kMetresPerDegree / 4.0;
     out.center = f.origin + (bl + bh) * 0.5;
     out.radius = sim::norm(bh - bl) * 0.5 + quarter * quarter / (8.0 * 6.3e6);
+    out.slot.up[0].w = runway_near(th, out.center, out.radius) ? 1.0F : 0.0F;
 
     if (bc7) {
         build_albedo_bc7(th, image_rects, hz, root_level, out);
@@ -806,6 +823,8 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
     d.extent = {kClassSize, kClassSize, 1};
     d.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     classes_ = gpu_.create_image(d, "terrain classes");
+    d.format = VK_FORMAT_R8_UNORM;
+    gloss_ = gpu_.create_image(d, "terrain gloss");
     if (!load_materials(th)) {
         error_ = "cannot allocate the terrain detail materials";
         gpu_.destroy(staging);
@@ -815,7 +834,7 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
         instances_.buffer == VK_NULL_HANDLE || albedo_.image == VK_NULL_HANDLE ||
         sharp_albedo_.image == VK_NULL_HANDLE || heights_.image == VK_NULL_HANDLE ||
         horizon_.image == VK_NULL_HANDLE || classes_.image == VK_NULL_HANDLE ||
-        staging.buffer == VK_NULL_HANDLE) {
+        gloss_.image == VK_NULL_HANDLE || staging.buffer == VK_NULL_HANDLE) {
         error_ = "cannot allocate terrain GPU memory";
         gpu_.destroy(staging);
         return;
@@ -824,7 +843,7 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
     gpu_.submit_now([&](VkCommandBuffer cmd) {
         VkBufferCopy c{0, 0, idx.size() * sizeof(std::uint16_t)};
         vkCmdCopyBuffer(cmd, staging.buffer, indices_.buffer, 1, &c);
-        for (Image* img : {&albedo_, &sharp_albedo_, &heights_, &classes_}) {
+        for (Image* img : {&albedo_, &sharp_albedo_, &heights_, &classes_, &gloss_}) {
             transition(
                 cmd, *img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
@@ -844,6 +863,7 @@ TerrainRenderer::TerrainRenderer(Gpu& gpu, const TerrainOptions& options)
     sharp_albedo_.access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
     heights_.access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
     classes_.access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    gloss_.access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
     field_south_ = th.south();
     field_north_ = th.north();
     field_west_ = th.west();
@@ -1062,7 +1082,7 @@ bool TerrainRenderer::load_materials(const terrain::Theatre& th) {
     detail_albedo_ = gpu_.create_image(d, "terrain detail albedo");
     d.format = materials_ ? VK_FORMAT_BC5_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM;
     detail_normal_ = gpu_.create_image(d, "terrain detail normal");
-    detail_ = gpu_.create_buffer(sizeof(gpu::TerrainDetail), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    detail_ = gpu_.create_buffer(sizeof(gpu::TerrainDetail), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                                  true, "terrain detail");
     const VkDeviceSize tex = materials_ ? set.texture_bytes() : VkDeviceSize{64};  // 4 x 4 RGBA8
     Buffer staging = gpu_.create_buffer(VkDeviceSize{2} * n * tex, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -1088,6 +1108,10 @@ bool TerrainRenderer::load_materials(const terrain::Theatre& th) {
             const std::uint8_t m = set.class_material[c];
             float* row = &rec.classes[c / 4].x;
             row[c % 4] = m == TerrainMaterialSet::kNone ? -1.0F : static_cast<float>(m);
+            if (m != TerrainMaterialSet::kNone) {
+                class_gloss_[c] = static_cast<std::uint8_t>(
+                    std::lround(std::clamp(set.entries[m].gloss, 0.0F, 1.0F) * 255.0F));
+            }
         }
         for (std::uint32_t i = 0; i < n; ++i) {
             const TerrainMaterialSet::Entry& e = set.entries[i];
@@ -1159,6 +1183,7 @@ TerrainRenderer::~TerrainRenderer() {
     gpu_.destroy(sharp_albedo_);
     gpu_.destroy(horizon_);
     gpu_.destroy(classes_);
+    gpu_.destroy(gloss_);
     gpu_.destroy(detail_albedo_);
     gpu_.destroy(detail_normal_);
     gpu_.destroy(detail_);
@@ -1789,7 +1814,7 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes, d
         }
         const VkDeviceSize texel_bytes = d->own_albedo ? (bc7_ ? kBc7Bytes : kTexelBytes) : 0;
         const VkDeviceSize need = sizeof(gpu::TerrainSlot) + kHeightBytes + texel_bytes +
-                                  kClassBytes + d->sharp.size() + 80;
+                                  2 * kClassBytes + d->sharp.size() + 96;
         if (offset + need > std::min<VkDeviceSize>(staging.size, max_bytes)) {
             later.push_back(std::move(d));
             continue;
@@ -1806,7 +1831,7 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes, d
             continue;
         }
         auto* base = static_cast<std::uint8_t*>(staging.mapped);
-        Copy c{slot, 0, 0, 0, 0, kNoTexels};
+        Copy c{slot, 0, 0, 0, 0, 0, kNoTexels};
         const auto put = [&](const void* src, VkDeviceSize bytes) {
             offset = (offset + 15) & ~VkDeviceSize{15};
             std::memcpy(base + offset, src, bytes);
@@ -1818,6 +1843,9 @@ bool TerrainRenderer::prepare_upload(Buffer& staging, std::uint64_t max_bytes, d
         c.heights = put(d->heights.data(), kHeightBytes);
         c.texels = texel_bytes > 0 ? put(d->texels.data(), texel_bytes) : kNoTexels;
         c.classes = put(d->classes.data(), kClassBytes);
+        std::transform(d->classes.begin(), d->classes.end(), d->classes.begin(),
+                       [&](std::uint8_t of) { return class_gloss_[of]; });
+        c.gloss = put(d->classes.data(), kClassBytes);
         if (!d->sharp.empty()) {
             c.sharp = put(d->sharp.data(), d->sharp.size());
         }
@@ -1864,7 +1892,7 @@ void TerrainRenderer::record_upload(VkCommandBuffer cmd) {
     std::vector<VkImageMemoryBarrier2> to_dst;
     std::vector<VkImageMemoryBarrier2> to_read;
     for (const Copy& c : copies_) {
-        for (const Image* img : {&albedo_, &heights_, &classes_, &sharp_albedo_}) {
+        for (const Image* img : {&albedo_, &heights_, &classes_, &gloss_, &sharp_albedo_}) {
             if (img == &sharp_albedo_ && c.sharp == kNoTexels) {
                 continue;
             }
@@ -1915,6 +1943,9 @@ void TerrainRenderer::record_upload(VkCommandBuffer cmd) {
         cc.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, c.slot, 1};
         cc.imageExtent = {kClassSize, kClassSize, 1};
         vkCmdCopyBufferToImage(cmd, staging.buffer, classes_.image,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cc);
+        cc.bufferOffset = c.gloss;
+        vkCmdCopyBufferToImage(cmd, staging.buffer, gloss_.image,
                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cc);
         if (c.texels == kNoTexels) {
             continue;  // draws an ancestor's albedo

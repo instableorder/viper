@@ -50,8 +50,10 @@ Atmosphere::Atmosphere(RenderContext& ctx) : ctx_(ctx) {
     lut.type = VK_IMAGE_TYPE_3D;
     lut.view_type = VK_IMAGE_VIEW_TYPE_3D;
     aerial_ = g.create_image(lut, "aerial perspective");
-    irradiance_ = g.create_buffer(VkDeviceSize{9} * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false,
-                                  "sky irradiance");
+    irradiance_ =
+        g.create_buffer(VkDeviceSize{9} * 16,
+                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                        false, "sky irradiance");
     ImageDesc air;
     air.format = VK_FORMAT_R32G32B32A32_SFLOAT;
     air.extent = {VIPER_PLACES, VIPER_PLACES, 1};
@@ -232,7 +234,7 @@ void Atmosphere::table_uses(std::vector<ImageUse>& images, std::vector<BufferAcc
     images.push_back({&multiscatter_, Use::SampledGraphics});
     images.push_back({&skyview_, Use::SampledGraphics});
     images.push_back({&aerial_, Use::SampledGraphics});
-    buffers.push_back({&irradiance_, BufferUse::StorageReadGraphics});
+    buffers.push_back({&irradiance_, BufferUse::Uniform});
 }
 
 bool Atmosphere::create_pipelines(const TargetFormat& format) {

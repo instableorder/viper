@@ -1,7 +1,8 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 // Terrain shading: imagery albedo lit by the sun through the atmosphere and
-// by the sky, then haze from the volume all views share. Cast shadows come
+// by the sky, then haze from the volume all views share (both worked out at
+// the corners of the triangles, terrain.vert). Cast shadows come
 // from the node's horizon cache (terrain_horizon.comp): the sun is hidden
 // where its elevation is below the stored horizon angle, over a soft edge. Normals come per
 // pixel from the height texture; across the morph band albedo and normal
@@ -21,6 +22,10 @@ layout(location = 2) in vec3 in_tu;
 layout(location = 3) in vec3 in_tv;
 layout(location = 4) flat in int in_instance;
 layout(location = 5) in float in_skirt;
+layout(location = 6) in vec3 in_sun;
+layout(location = 7) in vec4 in_haze;
+layout(location = 8) in vec3 in_cloud_place;
+layout(location = 9) in float in_height;
 layout(location = 0) out vec4 out_color;
 
 layout(set = 1, binding = 9) uniform sampler2DArray terrain_sharp_albedo;  // one level finer
@@ -56,15 +61,13 @@ vec3 photo_tint(vec4 where, vec2 uv) {
 }
 
 void main() {
-    int view = gl_ViewIndex;
-    ViewData v = frame.views[view];
     TerrainInstance inst = terrain_instances[in_instance];
     int layer = int(inst.origin.w);
     TerrainSlot s = terrain_slots[layer];
     vec2 uv = clamp(in_uv, 0.0, 1.0);
     // Ground metres for the detail materials, and their screen derivatives
     // (taken here, before any branch).
-    vec3 ground = vec3(s.detail.xy + uv * s.detail.zw, terrain_height(layer, s, uv));
+    vec3 ground = vec3(s.detail.xy + uv * s.detail.zw, in_height);
     vec3 dgx = dFdx(ground);
     vec3 dgy = dFdy(ground);
     vec3 drx = dFdx(in_rel);
@@ -107,7 +110,7 @@ void main() {
     // Runway markings: the imagery's own (blurred, maybe a few metres off)
     // paint is toned down to the pavement's local mean, then the markings
     // are painted in white.
-    if (in_skirt <= 0.0) {
+    if (s.up[0].w > 0.0 && in_skirt <= 0.0) {
         float pavement;
         vec3 prw = in_rel - pc.origin.xyz - pc.anchor.xyz;
         float paint = terrain_runway_paint(prw, drx, dry, pavement);
@@ -132,14 +135,10 @@ void main() {
     }
 
     vec3 sun = frame.sun_dir.xyz;
-    float r_eye = bottom_radius() + v.eye_up.w * 1e-3;
-    vec3 p = v.eye_up.xyz * r_eye + in_rel * 1e-3;
-    float r = length(p);
-    vec3 pu = p / r;
-    vec3 sun_t = sun_transmittance(r, dot(pu, sun));
+    float sun_flat = max(dot(up, sun), 0.0);
     // Imagery already carries the shading of its own sun, so only part of
     // the relief lighting is applied (frame.params.z).
-    float ndl = mix(max(dot(pu, sun), 0.0), max(dot(n, sun), 0.0), frame.params.z);
+    float ndl = mix(sun_flat, max(dot(n, sun), 0.0), frame.params.z);
 
     // Cast shadow: sun elevation against the cached horizon, softened over
     // a little more than the sun's own size (distant ridges blur more in
@@ -160,11 +159,10 @@ void main() {
 #endif
     // Light the shadowed ground bounces back from the sunlit ground around.
     const float k_bounce = 0.12;
-    float sun_flat = max(dot(pu, sun), 0.0);
-    CloudShade cloud = cloud_shade(in_rel);
+    CloudShade cloud = cloud_shade_in(in_cloud_place);
 
     // Illuminance (lux) from the sun through the atmosphere and from the sky.
-    vec3 e = frame.sun_illum.rgb * sun_t *
+    vec3 e = frame.sun_illum.rgb * in_sun *
                  (ndl * detail_shade * vis * cloud.sun +
                   k_bounce * sun_flat * (1.0 - vis) * (cloud.sun + cloud.spread) +
                   sun_flat * cloud.spread) +
@@ -191,11 +189,10 @@ void main() {
         float F = 0.04 + 0.96 * pow(1.0 - max(dot(vdir, h), 0.0), 5.0);
         // Fades in over the first tenth of gloss so matte ground is unchanged.
         float spec = D * V * F * nl * vis * cloud.sun * smoothstep(0.0, 0.1, gloss);
-        lit += frame.sun_illum.rgb * sun_t * spec;
+        lit += frame.sun_illum.rgb * in_sun * spec;
     }
-    vec4 ap = aerial_perspective(in_rel);
     // Under a closed sky the haze lies in the shade, too.
-    vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb * cloud.haze;
+    vec3 L = lit * in_haze.a + in_haze.rgb * frame.sun_illum.rgb * cloud.haze;
     out_color = vec4(min(L * exposure.pre_exposure, vec3(HDR_MAX)), 0.0);
     if (frame.params.x > 0.0) {
         vec3 tint = photo_tint(inst.albedo, uv);

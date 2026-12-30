@@ -178,7 +178,8 @@ struct TerrainPush {
 struct TerrainSlot {
     VIPER_ARRAY(vec4, frame, 9);  // xyz ellipsoid point, m from the node origin; w unused, but
                                   // frame[0].w ground metres per pixel of the imagery (0: none)
-    VIPER_ARRAY(vec4, up, 9);     // xyz geodetic up at the same points; w unused
+    VIPER_ARRAY(vec4, up, 9);     // xyz geodetic up at the same points; w unused, but up[0].w 1: a
+                                  // runway may touch the node
     vec4 height;                  // x height of texel value 0 (m above the ellipsoid), y metres
                                   // per unit of the unorm texel, z skirt depth (m), w level
     vec4 detail;  // ground metres of the detail materials: xy at the node's north-west corner
