@@ -2892,16 +2892,19 @@ int main(int argc, char** argv) {
                 }
                 line += std::format("; memory {} MB used, {} MB left", gpu_memory.used >> 20,
                                     gpu_memory.left() >> 20);
+                const render::clouds::QualityNumbers clouds = settings.clouds_tuned.value_or(
+                    render::clouds::quality_numbers(settings.clouds_quality));
                 line += std::format(
                     "; settings: render scale {:.2f}, headset sharp to {:.2f}, msaa {}, terrain "
                     "{:.1f} px, houses from {:.1f} px, clouds {}",
                     settings.render_scale, settings.sharp_to, settings.msaa,
                     settings.terrain_lod_pixels, settings.stress_min_pixels,
                     settings.clouds_on
-                        ? std::format("{} at {:.2f}",
+                        ? std::format("{} at {:.2f}, close {:.2f}, far {} steps",
                                       render::clouds::quality_name(settings.clouds_quality),
                                       render::clouds::effective_scale(settings.clouds_march_scale,
-                                                                      settings.clouds_quality))
+                                                                      settings.clouds_quality),
+                                      clouds.close_scale, clouds.far_steps)
                         : "off");
                 line += "; peak since last line:";
                 for (const auto& [name, ms] : pass_peak_ms) {
