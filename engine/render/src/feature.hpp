@@ -111,7 +111,8 @@ public:
     virtual void draw_scene(PassContext& /*pass*/, const ViewContext& /*view*/) const {}
     // 3b'. Its blended draws in the same scene pass, after every feature's draw_scene: depth
     // writes are off for these, so anything drawn after them (sky, a far-plane scene) would
-    // overwrite them wherever the depth test passes. Features draw in list order here too.
+    // overwrite them wherever the depth test passes. Features draw in the reverse order here, the
+    // nearest last: the cockpit's glass lies over all else.
     virtual void draw_blended(PassContext& /*pass*/, const ViewContext& /*view*/) const {}
     // 3c. Passes that lay something over the view's scene. Its depth is resolved by then, its
     // colour is not: with MSAA they draw into target.msaa, or the edges of what is before it would
