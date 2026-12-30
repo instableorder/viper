@@ -81,6 +81,10 @@ bool BenchRun::write(const render::Renderer& renderer, const render::RenderSetti
                          .mesh_pixels = ts->mesh_pixels,
                          .triangles = ts->triangles};
     }
+    info_.counts.clear();
+    for (const render::DrawCounts& c : renderer.draw_counts()) {
+        info_.counts.push_back({c.name, c.triangles, c.in_view, c.pixels});
+    }
     const std::optional<VkExtent2D> march = renderer.clouds_march_extent();
     const render::clouds::Weather* sky = renderer.sky();
     std::string rays;

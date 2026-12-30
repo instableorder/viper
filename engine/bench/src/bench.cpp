@@ -601,6 +601,15 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
                         info.clouds->march_height) +
             (info.clouds->rays.empty() ? "}" : ",\"rays\":" + json_string(info.clouds->rays) + "}");
     }
+    if (!info.counts.empty()) {
+        r += ",\"counts\":[";
+        for (const CountInfo& c : info.counts) {
+            r += (r.back() == '[' ? "{\"name\":" : ",{\"name\":") + json_string(c.name) +
+                 std::format(",\"triangles\":{},\"in_view\":{},\"pixels\":{}}}", c.triangles,
+                             c.in_view, c.pixels);
+        }
+        r += ']';
+    }
     if (info.memory) {
         r += std::format(",\"memory\":{{\"used_mb\":{},\"least_left_mb\":{}}}",
                          info.memory->used_mb, info.memory->least_left_mb);

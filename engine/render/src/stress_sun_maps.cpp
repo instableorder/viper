@@ -201,25 +201,29 @@ void StressSunMaps::draw_level(PassContext& pass, const Level& level, std::uint3
     vkCmdBindVertexBuffers(cmd, 0, 2, streams, starts);
     vkCmdBindIndexBuffer(cmd, geo_.indices->buffer, 0, VK_INDEX_TYPE_UINT32);
     gpu::SunMapPush pc = push;
-    if (geo_.block_total > 0) {
-        vkCmdPushConstants(cmd, geo_.layout, VK_SHADER_STAGE_ALL, 0, sizeof(pc), &pc);
-        if (geo_.count_draw) {
-            vkCmdDrawIndexedIndirectCount(cmd, level.commands.buffer, kBlocksOffset,
-                                          level.counters.buffer, 0, geo_.block_total,
-                                          static_cast<std::uint32_t>(kCommandBytes));
-        } else {
-            vkCmdDrawIndexedIndirect(cmd, level.commands.buffer, kBlocksOffset, geo_.block_total,
-                                     static_cast<std::uint32_t>(kCommandBytes));
+    {
+        const DrawCount counted = pass.graph->count(cmd, "city sun maps", 1);
+        if (geo_.block_total > 0) {
+            vkCmdPushConstants(cmd, geo_.layout, VK_SHADER_STAGE_ALL, 0, sizeof(pc), &pc);
+            if (geo_.count_draw) {
+                vkCmdDrawIndexedIndirectCount(cmd, level.commands.buffer, kBlocksOffset,
+                                              level.counters.buffer, 0, geo_.block_total,
+                                              static_cast<std::uint32_t>(kCommandBytes));
+            } else {
+                vkCmdDrawIndexedIndirect(cmd, level.commands.buffer, kBlocksOffset,
+                                         geo_.block_total,
+                                         static_cast<std::uint32_t>(kCommandBytes));
+            }
+            ++pass.draws;
         }
-        ++pass.draws;
-    }
-    pc.instanced = 1;
-    for (std::size_t s = 0; s < instanced_commands_.size(); ++s) {
-        pc.list_base = instanced_list_base_[s];
-        vkCmdPushConstants(cmd, geo_.layout, VK_SHADER_STAGE_ALL, 0, sizeof(pc), &pc);
-        vkCmdDrawIndexedIndirect(cmd, level.commands.buffer, s * kCommandBytes, 1,
-                                 static_cast<std::uint32_t>(kCommandBytes));
-        ++pass.draws;
+        pc.instanced = 1;
+        for (std::size_t s = 0; s < instanced_commands_.size(); ++s) {
+            pc.list_base = instanced_list_base_[s];
+            vkCmdPushConstants(cmd, geo_.layout, VK_SHADER_STAGE_ALL, 0, sizeof(pc), &pc);
+            vkCmdDrawIndexedIndirect(cmd, level.commands.buffer, s * kCommandBytes, 1,
+                                     static_cast<std::uint32_t>(kCommandBytes));
+            ++pass.draws;
+        }
     }
     vkCmdEndRendering(cmd);
 }

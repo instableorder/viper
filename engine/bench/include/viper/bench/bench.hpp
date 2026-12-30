@@ -392,6 +392,14 @@ struct CloudsInfo {
         rays{};  // clouds::ray_text of each march, one after the other; empty if not counted
 };
 
+// What the GPU counted for a part of the scene in one frame, all views together.
+struct CountInfo {
+    std::string name;
+    std::uint64_t triangles = 0;
+    std::uint64_t in_view = 0;  // left after clipping
+    std::uint64_t pixels = 0;   // shaded
+};
+
 // Everything a row states besides the samples.
 // GPU memory while sampling. Other programs take from what is left; near 0 the
 // driver moves images out of the GPU's memory and the times mean nothing.
@@ -430,6 +438,7 @@ struct RunInfo {
     std::optional<StressInfo> stress;  // only with --stress
     std::optional<CloudsInfo> clouds;  // only with clouds drawn when the run ended
     std::optional<MemoryInfo> memory;
+    std::vector<CountInfo> counts;  // only with --count-triangles
 };
 
 // One line of JSON (no trailing newline); the results file is generated from

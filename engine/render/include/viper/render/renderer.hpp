@@ -142,6 +142,8 @@ struct RenderSettings {
     // Trees of the stress scene shorter than this on screen (pixels) are drawn with
     // the simple crown (0: none).
     double stress_tree_far_pixels = 8.0;
+    // The GPU counts triangles and shaded pixels (Renderer::draw_counts).
+    bool count_triangles = false;
     // Sun shadows of the stress scene's buildings (and, with trees, its trees) on the
     // terrain and the scene's own surfaces (stress_shadow.hpp). Off: nothing changes.
     bool stress_shadows = false;
@@ -395,6 +397,9 @@ public:
     // view-count change; a resize builds none).
     [[nodiscard]] std::uint64_t pipeline_builds() const noexcept { return pipeline_builds_; }
     [[nodiscard]] const std::vector<PassStats>& pass_stats() const noexcept;
+    // What the GPU counted in the main view's scene and the city's sun maps; empty unless
+    // RenderSettings::count_triangles.
+    [[nodiscard]] const std::vector<DrawCounts>& draw_counts() const noexcept;
     // Frames whose GPU timestamps were not ready: their pass times are 0, so
     // a benchmark row carrying a non-zero count is skewed.
     [[nodiscard]] std::uint64_t untimed_frames() const noexcept {

@@ -23,6 +23,12 @@ first time. The app's `--mirror` (console `render mirror on|off`) adds a
 rear-view mirror as the test case. The number of passes is not limited (the
 timestamp pool grows).
 
+*Counting triangles* (`--count-triangles`, console `render count-triangles on`, or F5): the GPU counts for the ground, the city
+(`stress`), the cockpit and so on what it was given, how many of these were in view of each eye, and how many pixels it shaded: in F3,
+F5, the log every 5 s and the rows of `--views` (`counts`). What the GPU itself picked to draw is in it, and so is what lies hidden
+behind something nearer: that takes vertices, but no pixels. Few pixels for each triangle in view mean that detail is too fine to be
+seen. A feature is counted by itself through `RenderGraph::count`.
+
 Passes, in order (timed with GPU timestamps, shown with F3):
 
 | Pass | What |

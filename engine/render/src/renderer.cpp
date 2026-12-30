@@ -640,6 +640,7 @@ void Renderer::retire_view(ViewState& v) {
 void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const EyeOutput> eyes) {
     Modules& m = *m_;
     const RenderSettings& rs = scene.settings;
+    graph_->set_counting(rs.count_triangles);
     const bool vr = eyes.size() == 2 && scene.views.size() >= 2;
     const std::uint64_t now_ns = platform::monotonic_ns();
 
@@ -1129,10 +1130,13 @@ void Renderer::add_view_passes(ViewState& v, FeatureMask mask, std::string_view 
                          vkCmdBeginRendering(c.cmd, &ri);
                          viewport_scissor(c.cmd, ext);
                          const ViewContext vc{*graph_, name, set, ref, t, slot, sun_shadows};
+                         const std::uint32_t eyes = name == "main" ? t.format.views : 0;
                          for (const Feature* f : active) {
+                             const DrawCount counted = graph_->count(c.cmd, f->name(), eyes);
                              f->draw_scene(c, vc);
                          }
                          for (const Feature* f : std::views::reverse(active)) {
+                             const DrawCount counted = graph_->count(c.cmd, f->name(), eyes);
                              f->draw_blended(c, vc);
                          }
                          vkCmdEndRendering(c.cmd);
@@ -1253,6 +1257,10 @@ void Renderer::end_frame(const Scene* scene, const std::array<float, 4>& clear_r
     }
     window_image_ = false;
     frame_index_ = (frame_index_ + 1) % kFramesInFlight;
+}
+
+const std::vector<DrawCounts>& Renderer::draw_counts() const noexcept {
+    return graph_->draw_counts();
 }
 
 const std::vector<PassStats>& Renderer::pass_stats() const noexcept {
