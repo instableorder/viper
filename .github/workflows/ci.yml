@@ -53,6 +53,9 @@ jobs:
         run: python3 -I tools/art/test_check_model.py
       - name: Bench results table tests
         run: python3 -I tools/bench/test_update_results.py
+      - name: Bench reading tool tests
+        run: |
+          python3 -I tools/bench/test_viper_log.py
       - name: Stress scene tool tests
         run: python3 -I tools/stress/test_stress_tools.py
       - name: Committed models pass the validator
