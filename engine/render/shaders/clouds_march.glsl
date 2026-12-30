@@ -28,6 +28,7 @@ layout(set = 1, binding = 5) uniform sampler3D sun_depth;
 layout(set = 1, binding = 6) uniform sampler2DArray scene_depth;  // resolved, full size
 
 layout(set = 1, binding = 10) uniform sampler3D lanes;
+#include "clouds_rays.glsl"
 #if defined(FAR_VIEW) || defined(SHARED_VIEW)
 layout(set = 1, binding = 7) uniform sampler2DArray before_image;
 layout(set = 1, binding = 8) uniform sampler2DArray before_distance;
@@ -280,9 +281,19 @@ void lay_veils() {
 #endif
 
 void main() {
+#ifdef RAYS
+    ivec2 covers = max(ivec2(fwidth(gl_FragCoord.xy) + 0.5), ivec2(1));
+#endif
     march();
 #ifdef FAR_VIEW
     lay_veils();
+#endif
+#if defined(RAYS) && defined(FAR_VIEW)
+    rays_store(VIPER_RAYS_FAR, 0, covers);
+#elif defined(RAYS) && defined(SHARED_VIEW)
+    rays_store(VIPER_RAYS_SHARED, 0, covers);
+#elif defined(RAYS)
+    rays_store(VIPER_RAYS_NEAR, gl_ViewIndex, covers);
 #endif
 }
 

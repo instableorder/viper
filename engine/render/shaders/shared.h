@@ -483,6 +483,22 @@ struct CloudsPush {
     float sharpen;      // the upsample: cubic_weights
     float blurs;  // how much less of the ground is sharp behind thin cloud than there is of it
 };
+// The ray inspector (clouds_rays.glsl): what each ray did, in squares of VIPER_RAYS_WIDE rays, one
+// for each image that is marched.
+#define VIPER_RAYS_NEAR 0  // and 1 for the other eye
+#define VIPER_RAYS_SHARED 2
+#define VIPER_RAYS_FAR 3
+#define VIPER_RAYS_IMAGES 4
+#define VIPER_RAYS_WIDE 2048
+#define VIPER_RAYS_BITS 10
+// Totals of the near, the shared and the far march: rays, those that looked for cloud at all, their
+// looks of each kind, how often the card did each (sixteenths), rays in a group; then how many rays
+// took so many looks, in bins of VIPER_RAYS_BIN.
+#define VIPER_RAYS_MARCHES 3
+#define VIPER_RAYS_TOTALS 48
+#define VIPER_RAYS_BINS_AT 16
+#define VIPER_RAYS_BINS 32
+#define VIPER_RAYS_BIN 16
 // Where clouds are laid over the picture (clouds_tiles.comp, clouds_tiles.vert).
 #define VIPER_CLOUDS_TILE 32    // pixels along each side of a tile of the picture
 #define VIPER_CLOUDS_CELLS 128  // along each side of an image of clouds

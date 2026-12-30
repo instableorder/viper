@@ -17,6 +17,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace viper::render::clouds {
 
@@ -102,6 +103,28 @@ inline constexpr double kReferencePixelTan = 1.069167e-3;
 // target's own size.
 [[nodiscard]] Extent2 march_extent_by_angle(Extent2 target, std::span<const Fov> eyes,
                                             double scale) noexcept;
+
+// What the rays of one march did in a frame (src/clouds_rays.hpp).
+struct RayCounts {
+    struct Looks {
+        double each = 0.0;  // of a ray that looks for cloud at all, on average
+        double busy = 0.0;  // the share of the card's work for these that a ray needed, 0..1: rays
+                            // run in groups, and all wait for the one that needs it
+        double runs = 0.0;  // how often a group did it, in millions
+    };
+    std::string_view march;  // "near", "shared" or "far"
+    std::uint32_t rays = 0;
+    std::uint32_t looking = 0;
+    Looks air;    // looks for the next cloud
+    Looks cloud;  // steps through one
+    Looks light;  // looks at the light there
+    std::uint32_t median =
+        0;                   // looks in air and steps in cloud of a ray: half have fewer than this,
+    std::uint32_t most = 0;  // and 99 of 100 than this
+};
+// From what the shaders have counted (VIPER_RAYS_TOTALS). Marches without rays are left out.
+[[nodiscard]] std::vector<RayCounts> ray_counts(std::span<const std::uint32_t> totals);
+[[nodiscard]] std::string ray_text(const RayCounts& c);
 
 // One picture for all eyes of a headset (shaders/clouds_shared.frag): axes between theirs, ECEF ->
 // x right, y down, z forward, and all that any of them sees.

@@ -6,6 +6,7 @@ add_library(viper_render STATIC
   src/clouds_around.cpp
   src/clouds_kit.cpp
   src/clouds_pass.cpp
+  src/clouds_rays.cpp
   src/clouds_weather.cpp
   src/clouds_weather_pass.cpp
   src/cockpit.cpp
@@ -71,6 +72,8 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   clouds_far.frag+SHARED+CLOUD_GLOWS
   clouds_far.frag+SHARED+CLOUD_SHAPES
   clouds_far.frag+SHARED+CLOUD_SHAPES+CLOUD_BOXES
+  clouds_far.frag+SHARED+CLOUD_SHAPES+CLOUD_BOXES+RAYS
+  clouds_far.frag+CLOUD_SHAPES+CLOUD_BOXES+RAYS
   clouds_far_keep.frag
   clouds_march.frag
   clouds_march.frag+CLOUD_GLOWS
@@ -85,11 +88,18 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   clouds_near.frag+SHARED+CLOUD_GLOWS
   clouds_near.frag+SHARED+CLOUD_SHAPES
   clouds_near.frag+SHARED+CLOUD_SHAPES+CLOUD_BOXES
+  clouds_near.frag+SHARED+CLOUD_SHAPES+CLOUD_BOXES+RAYS
+  clouds_near.frag+CLOUD_SHAPES+CLOUD_BOXES+RAYS
+  clouds_rays.frag
+  clouds_rays.frag+SHARED
+  clouds_rays.frag+SHARED+WAITING
+  clouds_rays.frag+WAITING
   clouds_shade.comp
   clouds_shared.frag
   clouds_shared.frag+CLOUD_GLOWS
   clouds_shared.frag+CLOUD_SHAPES
   clouds_shared.frag+CLOUD_SHAPES+CLOUD_BOXES
+  clouds_shared.frag+CLOUD_SHAPES+CLOUD_BOXES+RAYS
   clouds_smooth.frag
   clouds_tiles.comp
   clouds_tiles.vert

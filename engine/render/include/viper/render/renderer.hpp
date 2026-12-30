@@ -65,8 +65,13 @@ struct RendererOptions {
 
 // What the window shows: the picture, or a debug view of the scene target
 // in false colour (console: render view NAME). Photos is the picture with the
-// terrain tinted by the imagery it samples (terrain.frag).
-enum class DebugView : std::uint8_t { Final, Depth, Velocity, Luminance, Photos };
+// terrain tinted by the imagery it samples (terrain.frag). Rays and Waiting show what the clouds'
+// rays do, and what that costs the card (shaders/clouds_rays.frag).
+enum class DebugView : std::uint8_t { Final, Depth, Velocity, Luminance, Photos, Rays, Waiting };
+// Whether it is drawn over the scene and shown like the picture.
+[[nodiscard]] constexpr bool shown_as_picture(DebugView v) noexcept {
+    return v == DebugView::Photos || v == DebugView::Rays || v == DebugView::Waiting;
+}
 [[nodiscard]] std::string_view debug_view_name(DebugView v) noexcept;
 [[nodiscard]] std::optional<DebugView> parse_debug_view(std::string_view name) noexcept;
 
@@ -365,6 +370,8 @@ public:
     // The march image size of the last view whose cloud images were made (empty when
     // there are no clouds).
     [[nodiscard]] std::optional<VkExtent2D> clouds_march_extent() const noexcept;
+    // What the clouds' rays did some frames ago; empty unless a debug view shows them.
+    [[nodiscard]] std::span<const clouds::RayCounts> cloud_rays() const noexcept;
 
     // Write the next frame (without the debug UI) to a PNG file once the GPU
     // has finished it. `about`: text that goes into the file (asset::png_text, "viper").

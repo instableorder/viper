@@ -592,12 +592,14 @@ std::string format_row(const RunInfo& info, const FrameSamples& samples) {
         r += '}';
     }
     if (info.clouds) {
-        r += ",\"clouds\":{\"quality\":" + json_string(info.clouds->quality) +
-             ",\"march_scale\":" + num(info.clouds->march_scale) +
-             std::format(",\"max_samples\":{}", info.clouds->max_samples) +
-             ",\"sky\":" + json_string(info.clouds->sky) +
-             std::format(",\"march_width\":{},\"march_height\":{}}}", info.clouds->march_width,
-                         info.clouds->march_height);
+        r +=
+            ",\"clouds\":{\"quality\":" + json_string(info.clouds->quality) +
+            ",\"march_scale\":" + num(info.clouds->march_scale) +
+            std::format(",\"max_samples\":{}", info.clouds->max_samples) +
+            ",\"sky\":" + json_string(info.clouds->sky) +
+            std::format(",\"march_width\":{},\"march_height\":{}", info.clouds->march_width,
+                        info.clouds->march_height) +
+            (info.clouds->rays.empty() ? "}" : ",\"rays\":" + json_string(info.clouds->rays) + "}");
     }
     if (info.memory) {
         r += std::format(",\"memory\":{{\"used_mb\":{},\"least_left_mb\":{}}}",

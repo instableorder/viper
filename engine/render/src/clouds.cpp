@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <shared.h>
 
 namespace viper::render::clouds {
@@ -138,6 +139,55 @@ Extent2 march_extent_by_angle(Extent2 target, std::span<const Fov> eyes, double 
             std::lround(std::clamp(angle * scale / kReferencePixelTan, 0.25 * full, full)));
     };
     return {pixels(across, target.width), pixels(down, target.height)};
+}
+
+std::vector<RayCounts> ray_counts(std::span<const std::uint32_t> totals) {
+    constexpr std::array<std::string_view, VIPER_RAYS_MARCHES> kMarches{"near", "shared", "far"};
+    std::vector<RayCounts> all;
+    for (std::size_t m = 0; m < kMarches.size(); ++m) {
+        const auto of = totals.subspan(m * VIPER_RAYS_TOTALS, VIPER_RAYS_TOTALS);
+        if (of[0] == 0) {
+            continue;
+        }
+        RayCounts c;
+        c.march = kMarches[m];
+        c.rays = of[0];
+        c.looking = of[1];
+        const std::array<RayCounts::Looks*, 3> kinds{&c.air, &c.cloud, &c.light};
+        for (std::size_t k = 0; k < kinds.size(); ++k) {
+            const double looks = of[2 + k];
+            const double runs = of[5 + k] / 16.0;
+            *kinds[k] = {.each = looks / std::max(of[1], 1U),
+                         .busy = runs > 0.0 ? looks / (runs * of[8]) : 0.0,
+                         .runs = 1.0e-6 * runs};
+        }
+        const auto under = [&](double share) {
+            double left = share * of[1];
+            std::uint32_t bin = 0;
+            for (; bin < VIPER_RAYS_BINS - 1; ++bin) {
+                left -= of[VIPER_RAYS_BINS_AT + bin];
+                if (left <= 0.0) {
+                    break;
+                }
+            }
+            return (bin + 1) * VIPER_RAYS_BIN;
+        };
+        c.median = under(0.5);
+        c.most = under(0.99);
+        all.push_back(c);
+    }
+    return all;
+}
+
+std::string ray_text(const RayCounts& c) {
+    const auto looks = [](const RayCounts::Looks& l) {
+        return std::format("{:.1f} ({:.2f} M runs, {:.0f} % busy)", l.each, l.runs, 100.0 * l.busy);
+    };
+    return std::format(
+        "{} march: {} k rays, {:.0f} % look for cloud; each of those {} in air, {} in cloud, {} at "
+        "light; half under {} looks, 99 % under {}",
+        c.march, c.rays / 1000, 100.0 * c.looking / std::max(c.rays, 1U), looks(c.air),
+        looks(c.cloud), looks(c.light), c.median, c.most);
 }
 
 SharedView shared_view(std::span<const Mat3d> ecef_to_eyes, std::span<const Fov> fovs) noexcept {

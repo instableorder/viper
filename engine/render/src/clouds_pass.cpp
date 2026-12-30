@@ -160,6 +160,7 @@ CloudsPass::CloudsPass(RenderContext& ctx, Atmosphere& atmosphere, const clouds:
 
 CloudsPass::~CloudsPass() {
     field_.reset();
+    rays_.reset();
     Gpu& g = ctx_.gpu();
     pipes_.destroy_all(g);
     for (auto& v : views_) {
@@ -314,6 +315,9 @@ bool CloudsPass::create_pipelines(const TargetFormat& format) {
 
 void CloudsPass::retain_pipelines(std::span<const TargetFormat> used) {
     pipes_.retain(ctx_.gpu(), used);
+    if (rays_) {
+        rays_->retain_pipelines(used);
+    }
 }
 
 void CloudsPass::extract(const Scene& scene, std::span<const CullView> /*cull*/,
@@ -797,6 +801,17 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
         march_rate_.update({size.width, size.height}, fovs, sharp_to, true);
         shared_rate_.update(v->shared_extent, {&all.fov, 1}, sharp_to, true);
     }
+    const bool looked_into =
+        settings_.debug_view == DebugView::Rays || settings_.debug_view == DebugView::Waiting;
+    if (rc.name == "main") {
+        if (!looked_into || !field_->boxes()) {
+            rays_.reset();
+        } else if (!rays_) {
+            rays_ = std::make_unique<CloudsRays>(ctx_, march_set_layout_, set_layout_);
+        }
+    }
+    const CloudsRays::Pipes* const counting =
+        rays_ && with_far ? rays_->pipes(t.format, kMarchFormat, kDistanceFormat) : nullptr;
     v->turn = 1 - v->turn;
     if (!with_far) {
         write_history(*v, rc.cameras, rc.slot);
@@ -829,7 +844,7 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
                           VkAttachmentLoadOp load, std::uint32_t view_mask,
                           const gpu::CloudsPush& numbers, const void* rate,
                           const Image* tested = nullptr, VkPipeline for_sky = VK_NULL_HANDLE,
-                          std::uint32_t vertices = 3) {
+                          std::uint32_t vertices = 3, VkDescriptorSet third = VK_NULL_HANDLE) {
         std::array<VkRenderingAttachmentInfo, 2> colors{};
         for (std::size_t i = 0; i < images.size(); ++i) {
             colors[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -857,9 +872,9 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
         }
         vkCmdBeginRendering(c.cmd, &ri);
         set_viewport(c.cmd, extent);
-        const VkDescriptorSet sets[] = {frame_set, with};
-        vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 0,
-                                nullptr);
+        const VkDescriptorSet sets[] = {frame_set, with, third};
+        vkCmdBindDescriptorSets(c.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0,
+                                third == VK_NULL_HANDLE ? 2 : 3, sets, 0, nullptr);
         vkCmdPushConstants(c.cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(numbers), &numbers);
         for (const VkPipeline p : {pipe, for_sky}) {
             if (p != VK_NULL_HANDLE) {
@@ -893,14 +908,20 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
         }
         std::vector<BufferAccess> buffers;
         atmosphere_.table_uses(uses, buffers);  // haze, transmittance and sky irradiance
+        if (counting != nullptr) {
+            const std::vector<BufferAccess> written = rays_->written();
+            buffers.insert(buffers.end(), written.begin(), written.end());
+        }
         rc.graph.add_pass(
             std::format("clouds {}{}", step, suffix), std::move(uses), std::move(buffers),
-            [to, far, draw, pipe, with, numbers, mask, rate, layout = march_layout_,
+            [to, far, draw, pipe, with, numbers, mask, rate,
+             layout = counting != nullptr ? rays_->march_layout() : march_layout_,
+             third = counting != nullptr ? rays_->set() : VK_NULL_HANDLE,
              extent = VkExtent2D{to->extent.width, to->extent.height}](PassContext& c) {
                 Image* const images[] = {to, far};
                 // Every pixel is written.
                 draw(c, layout, with, pipe, extent, images, VK_ATTACHMENT_LOAD_OP_DONT_CARE, mask,
-                     numbers, rate);
+                     numbers, rate, nullptr, VK_NULL_HANDLE, 3, third);
             });
     };
     // Lays the clouds over the scene. With MSAA over each of its samples: a pixel that the rim of a
@@ -960,20 +981,24 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
     }
     Image* const far = &v->far[v->turn];
     Image* const far_distance = &v->far_distance[v->turn];
-    march("march", pipes->near, march_set, {}, image, distance, near_push, eyes,
-          march_rate_.next());
+    if (counting != nullptr) {
+        rays_->add_clear_pass(rc.graph, rc.slot);
+    }
+    march("march", counting != nullptr ? counting->near : pipes->near, march_set, {}, image,
+          distance, near_push, eyes, march_rate_.next());
     std::vector<Image*> seen{image, distance};
     if (headset) {
         near_push.march_width = static_cast<float>(v->shared_extent.width);
-        march("shared", pipes->shared, march_set, {image, distance}, &v->shared,
-              &v->shared_distance, near_push, 1, shared_rate_.next());
-        march("far", pipes->far, v->far_march_sets[rc.slot][v->turn],
-              {&v->shared, &v->shared_distance}, &v->far_new, &v->far_new_distance, push, 0,
-              nullptr);
+        march("shared", counting != nullptr ? counting->shared : pipes->shared, march_set,
+              {image, distance}, &v->shared, &v->shared_distance, near_push, 1,
+              shared_rate_.next());
+        march("far", counting != nullptr ? counting->far : pipes->far,
+              v->far_march_sets[rc.slot][v->turn], {&v->shared, &v->shared_distance}, &v->far_new,
+              &v->far_new_distance, push, 0, nullptr);
         seen.insert(seen.end(), {&v->shared, &v->shared_distance});
     } else {
-        march("far", pipes->far, march_set, seen, &v->far_new, &v->far_new_distance, push, 0,
-              nullptr);
+        march("far", counting != nullptr ? counting->far : pipes->far, march_set, seen, &v->far_new,
+              &v->far_new_distance, push, 0, nullptr);
     }
     seen.insert(seen.end(), {far, far_distance});
     rc.graph.add_pass("clouds far keep" + suffix,
@@ -1013,6 +1038,25 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
     };
     last_step(pipes->upsample_far, pipes->sky_upsample_far, v->final_sets[rc.slot][v->turn], seen,
               6 * tiles(t.extent.width) * tiles(t.extent.height));
+    if (counting == nullptr) {
+        return;
+    }
+    rays_->add_count_pass(rc.graph, rc.slot);
+    rc.graph.add_pass(
+        "clouds rays",
+        {{image, Use::SampledGraphics},
+         {headset ? &v->shared : image, Use::SampledGraphics},
+         {far, Use::SampledGraphics},
+         {color, Use::ColorWrite}},
+        {rays_->shown()},
+        [color, draw, eyes, push, with = v->final_sets[rc.slot][v->turn],
+         layout = rays_->picture_layout(), third = rays_->set(), extent = t.extent,
+         pipe = settings_.debug_view == DebugView::Rays ? counting->picture
+                                                        : counting->waiting](PassContext& c) {
+            Image* const images[] = {color};
+            draw(c, layout, with, pipe, extent, images, VK_ATTACHMENT_LOAD_OP_LOAD, eyes, push,
+                 nullptr, nullptr, VK_NULL_HANDLE, 3, third);
+        });
 }
 
 }  // namespace viper::render

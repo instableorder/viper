@@ -83,6 +83,10 @@ bool BenchRun::write(const render::Renderer& renderer, const render::RenderSetti
     }
     const std::optional<VkExtent2D> march = renderer.clouds_march_extent();
     const render::clouds::Weather* sky = renderer.sky();
+    std::string rays;
+    for (const render::clouds::RayCounts& c : renderer.cloud_rays()) {
+        rays += (rays.empty() ? "" : "; ") + render::clouds::ray_text(c);
+    }
     if (march && sky != nullptr && settings.clouds_on) {
         info_.clouds = bench::CloudsInfo{
             .quality = std::string{render::clouds::quality_name(settings.clouds_quality)},
@@ -92,7 +96,8 @@ bool BenchRun::write(const render::Renderer& renderer, const render::RenderSetti
                 render::clouds::effective_steps(settings.clouds_steps, settings.clouds_quality),
             .sky = render::clouds::weather_text(*sky),
             .march_width = march->width,
-            .march_height = march->height};
+            .march_height = march->height,
+            .rays = rays};
     }
     if (info_.stress) {
         if (const render::StressStats* st = renderer.stress_stats()) {

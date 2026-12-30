@@ -388,6 +388,8 @@ struct CloudsInfo {
     std::string sky;                // clouds::weather_text
     std::uint32_t march_width = 0;  // march image as drawn (0: not yet known)
     std::uint32_t march_height = 0;
+    std::string
+        rays{};  // clouds::ray_text of each march, one after the other; empty if not counted
 };
 
 // Everything a row states besides the samples.

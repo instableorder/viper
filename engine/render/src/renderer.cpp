@@ -128,13 +128,16 @@ std::string_view debug_view_name(DebugView v) noexcept {
         case DebugView::Velocity: return "velocity";
         case DebugView::Luminance: return "luminance";
         case DebugView::Photos: return "photos";
+        case DebugView::Rays: return "rays";
+        case DebugView::Waiting: return "waiting";
     }
     return "final";
 }
 
 std::optional<DebugView> parse_debug_view(std::string_view name) noexcept {
-    for (const DebugView v : {DebugView::Final, DebugView::Depth, DebugView::Velocity,
-                              DebugView::Luminance, DebugView::Photos}) {
+    for (const DebugView v :
+         {DebugView::Final, DebugView::Depth, DebugView::Velocity, DebugView::Luminance,
+          DebugView::Photos, DebugView::Rays, DebugView::Waiting}) {
         if (name == debug_view_name(v)) {
             return v;
         }
@@ -449,6 +452,10 @@ bool Renderer::sky_settled() const noexcept {
 
 const StressStats* Renderer::stress_stats() const noexcept {
     return m_ && m_->stress ? &m_->stress->stats() : nullptr;
+}
+
+std::span<const clouds::RayCounts> Renderer::cloud_rays() const noexcept {
+    return m_ && m_->clouds ? m_->clouds->ray_counts() : std::span<const clouds::RayCounts>{};
 }
 
 std::optional<VkExtent2D> Renderer::clouds_march_extent() const noexcept {
@@ -946,9 +953,8 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     }
 
     // --- 3. each view's passes -------------------------------------------------------------
-    // Photos is drawn by the terrain shader and tonemapped like the picture.
     const DebugView output_view =
-        rs.debug_view == DebugView::Photos ? DebugView::Final : rs.debug_view;
+        shown_as_picture(rs.debug_view) ? DebugView::Final : rs.debug_view;
     const TonemapPass::DebugView debug{static_cast<int>(output_view), rs.near_plane};
     for (const Drawn& d : drawn) {
         ViewState& v = *d.state;

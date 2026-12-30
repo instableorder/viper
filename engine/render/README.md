@@ -268,6 +268,13 @@ time it takes hangs first on the few rays that look most often, level ones that 
 on their way to the horizon. So there is a hard limit of looks (`QualityNumbers::steps`). In clear air a ray goes on as far as the
 map says that there is no cloud; its steps grow with the distance, as the size of a march pixel does; and one that falls
 behind takes longer steps, just long enough to get to its end (`cloud_pace`).
+
+*The ray inspector* (`clouds_rays.hpp`, `clouds_rays.glsl`) shows what the rays do. Debug view `rays` (`--debug-view`, console
+`render view`, or F5): red for steps in cloud, green for looks for cloud in clear air, blue for looks at the light. `waiting`: green for work the rays
+of a pixel needed, red for what the card did there because others in their group needed it. Every 5 s the log has the counts of each
+march, and with `--views` the row has them (`clouds.rays`): looks of each kind per ray, how often groups did them (`runs`, what the
+time hangs on), and how many of a group needed them (`busy`). The marches are other shaders then, with counters: their times mean
+nothing, the clouds are the same. Only for the weather's clouds with a far view.
 The haze volume is applied at the cloud's mean distance. Only the ray's first piece in the
 layer is marched: seen from inside or above, cloud that a ray would meet again beyond the horizon's dip
 is missing.
