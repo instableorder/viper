@@ -90,8 +90,9 @@
 //                          which is quicker (default 1: nowhere; console: render vr-sharp F; F5)
 //     --menu               show the main menu (RmlUi product UI spike; Esc toggles it)
 //     --cockpit FILE       a cockpit model (.glb) in place of the code placeholder:
-//                          the head starts at its pt_eye_design (tools/art/
-//                          cockpit_blockout.py makes one)
+//                          the head starts at its pt_eye_design (default
+//                          <cache dir>/models/f16c_cockpit.glb if tools/art/import_f16.py
+//                          made it; "none": the placeholder)
 //     --place-model FILE   draw a glTF model (.glb/.gltf) 25 m ahead of the first
 //                          view, seen from its front left (model loader check)
 //   Stress scene (visual-fidelity slice; tools/stress/README.md):
@@ -176,7 +177,8 @@
 //                          in the air north of Nellis unless --air is given
 //     --bandit NM,FT,BEHAVIOUR  bandit range ahead, altitude and behaviour
 //                          (straight, weave or fight; default 25,20000,fight)
-//     --bandit-model FILE  draw bandits with this glTF model
+//     --bandit-model FILE  draw bandits with this glTF model (default
+//                          <cache dir>/models/f16c.glb if built; "none": not drawn)
 //     --model FILE         view a glTF model (.glb/.gltf): it hangs in the sky and the
 //                          camera orbits it (testbed world, no terrain unless --theatre
 //                          is given). Mouse: right drag orbits, wheel zooms. Keys: Tab and
@@ -1383,16 +1385,31 @@ int main(int argc, char** argv) {
     }
     // --cockpit: drawn in the aircraft's frame every frame; the eye moves to
     // its pt_eye_design.
+    // The models tools/art/import_f16.py made, unless others are named; free cameras and
+    // benchmarks do without them.
+    const bool pilot_view = !o.view && o.bench_frames == 0 && o.model.empty();
+    const auto model_file = [&](const std::string& named, const char* built) -> std::string {
+        if (named == "none") {
+            return {};
+        }
+        std::error_code ec;
+        const std::filesystem::path file = platform::cache_dir() / "models" / built;
+        return named.empty() && pilot_view && std::filesystem::exists(file, ec) ? file.string()
+                                                                                : named;
+    };
+    const std::string cockpit_file = model_file(o.cockpit, "f16c_cockpit.glb");
+    const std::string bandit_file =
+        o.fight ? model_file(o.bandit_model, "f16c.glb") : o.bandit_model;
     std::optional<render::ModelId> cockpit_model;
     std::optional<sim::Vec3> cockpit_eye;
-    if (!o.cockpit.empty()) {
+    if (!cockpit_file.empty()) {
         viper::asset::Model model;
         std::string error;
-        if (!viper::asset::load_model(std::filesystem::path(o.cockpit), model, error)) {
+        if (!viper::asset::load_model(cockpit_file, model, error)) {
             VIPER_LOG_ERROR("app", "--cockpit: {}", error);
             return 2;
         }
-        cockpit_model = renderer->add_model(model, o.cockpit);
+        cockpit_model = renderer->add_model(model, cockpit_file);
         if (!cockpit_model) {
             return 5;
         }
@@ -1409,14 +1426,14 @@ int main(int argc, char** argv) {
     }
     // --bandit-model: every bandit drawn with it.
     std::optional<render::ModelId> bandit_model;
-    if (!o.bandit_model.empty()) {
+    if (!bandit_file.empty()) {
         viper::asset::Model model;
         std::string error;
-        if (!viper::asset::load_model(std::filesystem::path(o.bandit_model), model, error)) {
+        if (!viper::asset::load_model(bandit_file, model, error)) {
             VIPER_LOG_ERROR("app", "--bandit-model: {}", error);
             return 2;
         }
-        bandit_model = renderer->add_model(model, o.bandit_model);
+        bandit_model = renderer->add_model(model, bandit_file);
         if (!bandit_model) {
             return 5;
         }
