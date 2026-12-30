@@ -234,7 +234,9 @@ void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene
             ev.ecef_to_cam.r[0] = axis({1.0, 0.0, 0.0});   // right
             ev.ecef_to_cam.r[1] = axis({0.0, -1.0, 0.0});  // down
             ev.ecef_to_cam.r[2] = axis({0.0, 0.0, -1.0});  // forward
-            ev.eye = at + base * xr_to_body(unyaw(vec(e.pose.position) - vec(o.position), yaw));
+            const sim::Vec3 from_seat =
+                (vec(e.pose.position) - vec(o.position)) * (100.0 / seat.vr_world_percent);
+            ev.eye = at + base * xr_to_body(unyaw(from_seat, yaw));
             scene.views.push_back(ev);
         }
     };
@@ -278,10 +280,12 @@ void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene
     }
     const render::Mat3d cam = look_axes(yaw, pitch, roll);  // body axes
     scene.design_eye = jet.ecef + b2e * design_eye;
+    const sim::Vec3 seated =
+        scene.design_eye + b2e * (sim::Vec3{seat.forward_cm, 0.0, -seat.up_cm} * 0.01);
     if (eyes != nullptr) {
-        add_eyes(b2e, scene.design_eye);
+        add_eyes(b2e, seated);
     } else {
-        v.eye = scene.design_eye + b2e * offset;
+        v.eye = seated + b2e * offset;
         for (std::size_t i = 0; i < 3; ++i) {
             v.ecef_to_cam.r[i] = b2e * cam.r[i];
         }

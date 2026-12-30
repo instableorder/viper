@@ -233,13 +233,14 @@
 //                          pictures and GPU times as in VR (all but its hidden-area mask)
 //
 // Keys: ` or F1 console, F11 or Alt+Enter fullscreen, F3 overlay, F4 sound panel, F5
-// performance panel, F10 a mark in the log (press it when something looks wrong; bindable as
-// mark_log), F12 screenshot (to the log directory), right mouse drag to look around, wheel to zoom,
-// keypad 4/6/8/2 to slew the head, keypad 5 to centre (bindable as view_centre). Flight world: the
-// bindings (defaults: arrows stick, Z/X rudder, Page Up/Down throttle, G gear, B speed brake, W
-// wheel brakes, P pause, F2 binding screen). Testbed: Page Up/Down throttle, arrows pitch and roll,
-// Pause pause. Console: help, set/get/reset tunables, save FILE, load FILE, pause, resume,
-// timescale X, fullscreen, quit.
+// performance panel, F6 seat panel (where the pilot sits, how large the world feels in the
+// headset; kept in <config dir>/seat.txt), F10 a mark in the log (press it when something looks
+// wrong; bindable as mark_log), F12 screenshot (to the log directory), right mouse drag to look
+// around, wheel to zoom, keypad 4/6/8/2 to slew the head, keypad 5 to centre (bindable as
+// view_centre). Flight world: the bindings (defaults: arrows stick, Z/X rudder, Page Up/Down
+// throttle, G gear, B speed brake, W wheel brakes, P pause, F2 binding screen). Testbed: Page
+// Up/Down throttle, arrows pitch and roll, Pause pause. Console: help, set/get/reset tunables, save
+// FILE, load FILE, pause, resume, timescale X, fullscreen, quit.
 //
 // Recordings of the flight world replay with
 //   viper_headless --world flight --replay FILE
@@ -250,6 +251,7 @@
 #include "model_viewer.hpp"
 #include "opentrack.hpp"
 #include "performance_panel.hpp"
+#include "seat_panel.hpp"
 #include "sound_panel.hpp"
 #include "stress_load.hpp"
 #include "view.hpp"
@@ -1383,8 +1385,6 @@ int main(int argc, char** argv) {
             VIPER_LOG_INFO("app", "--model {}: {}", o.model, model_viewer->summary());
         }
     }
-    // --cockpit: drawn in the aircraft's frame every frame; the eye moves to
-    // its pt_eye_design.
     // The models tools/art/import_f16.py made, unless others are named; free cameras and
     // benchmarks do without them.
     const bool pilot_view = !o.view && o.bench_frames == 0 && o.model.empty();
@@ -1400,6 +1400,8 @@ int main(int argc, char** argv) {
     const std::string cockpit_file = model_file(o.cockpit, "f16c_cockpit.glb");
     const std::string bandit_file =
         o.fight ? model_file(o.bandit_model, "f16c.glb") : o.bandit_model;
+    // --cockpit: drawn in the aircraft's frame every frame; the eye moves to
+    // its pt_eye_design.
     std::optional<render::ModelId> cockpit_model;
     std::optional<sim::Vec3> cockpit_eye;
     if (!cockpit_file.empty()) {
@@ -1911,6 +1913,7 @@ int main(int argc, char** argv) {
 
     render::DebugUi ui{console, session.ring()};
     viper::app::PerformancePanel performance_panel{settings, sky};
+    viper::app::SeatPanel seat_panel{view.seat, platform::config_dir() / "seat.txt"};
     platform::RunProfiler profiler{5.0};
     OverlayStats stats;
     LatencyStats latency;
@@ -2225,6 +2228,8 @@ int main(int argc, char** argv) {
                         }
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F5) {
                         performance_panel.toggle();
+                    } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F6) {
+                        seat_panel.toggle();
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F10) {
                         mark_log();
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F12) {
@@ -2802,6 +2807,7 @@ int main(int argc, char** argv) {
                 sound_panel->draw();
             }
             performance_panel.draw(*renderer);
+            seat_panel.draw();
             lock.unlock();
             if (menu) {
                 const auto h = static_cast<float>(renderer->height());
