@@ -476,6 +476,20 @@ void weather_add_soft(inout CloudMarch seen, CloudRay ray, CloudLight light, flo
 
 #endif
 
+// The shortest step through a cloud `t` metres away.
+float weather_finest(float t) {
+#ifdef CLOUD_BOXES
+    return clamp(0.0016 * t, 5.0, 400.0);  // the farther the coarser are the boxes, too
+#else
+    return clamp(0.0016 * t, 5.0, 40.0);
+#endif
+}
+
+// The graphics card runs neighbouring rays in step: one that does something else makes all of them wait. Most steps go through air and
+// cost little, so after each step in a cloud the rays that look for one take so many. With more of them those in a cloud wait too long:
+// 2 and 8 were slower, and to look until all have found one was slower than single steps.
+const int WEATHER_LOOKS_AT_ONCE = 4;
+
 CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end, int samples) {
     CloudMarch seen = CloudMarch(vec3(0.0), 1.0, 0.0, 0.0);
     float t = start;
@@ -510,16 +524,19 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
     float left_at = start;  // where the ray has left the last cloud
     float behind_shown = 0.0;
     vec4 glow_phase = weather_glow_phase(dot(ray_dir, frame.sun_dir.xyz));
-    for (int left = samples; left > 0 && t < end; --left) {
-        float foot = WEATHER_CALM * ray.spread * t;
-        float pace = cloud_pace(t, end, float(left), float(samples));
-#ifdef CLOUD_BOXES
-        float finest = clamp(0.0016 * t, 5.0, 400.0);  // the farther the coarser are the boxes, too
-#else
-        float finest = clamp(0.0016 * t, 5.0, 40.0);
-#endif
-        if (!in_cloud) {
-            vec3 at = weather_ray_at(ray, t);
+    int left = samples;
+    while (left > 0 && t < end) {
+        // Of the last step through air. Set to nothing, for else the driver makes a slower loop of it (a tenth of the far view).
+        vec3 at = vec3(0.0);
+        WeatherPoint p = WeatherPoint(0.0, 0.0, false, 0.0, 0.0, 0.0, 0.0);
+        float foot = 0.0;
+        float over = 0.0;
+        bool found = false;
+        for (int k = 0; k < WEATHER_LOOKS_AT_ONCE && left > 0 && t < end && !in_cloud && !found; ++k, --left) {
+            foot = WEATHER_CALM * ray.spread * t;
+            float pace = cloud_pace(t, end, float(left), float(samples));
+            float finest = weather_finest(t);
+            at = weather_ray_at(ray, t);
 #ifdef CLOUD_BOXES
             // Coarser than in the skies that are not shapes alone: where one begins is looked for between two steps anyway.
             float least = max(max(3.0 * finest, foot), pace);
@@ -534,7 +551,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
                 t += clear;
                 continue;
             }
-            WeatherPoint p = weather_body(at, foot);
+            p = weather_body(at, foot);
             float unseen = weather_beyond(p, foot);
             float room = (-p.excess - unseen - (foot > p.voxel ? 0.0 : weather_most(p))) * (p.shape ? 0.8 * WEATHER_SHAPE_M : 1.0 / WEATHER_STEEPEST);
             if (room > least) {
@@ -543,7 +560,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
                 t += room;
                 continue;
             }
-            float over = weather_detailed(at, p, foot) + unseen;
+            over = weather_detailed(at, p, foot) + unseen;
             if (over <= 0.0) {
                 before = t;
                 before_over = over;
@@ -555,6 +572,9 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
 #endif
                 continue;
             }
+            found = true;
+        }
+        if (found) {
             // Just crossed: where does it begin?
             float low = before;
             float high = t;
@@ -606,8 +626,14 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
                 light.from_ground = whole.from_ground * let_through;
 #endif
             }
+        }
+        if (!in_cloud || left <= 0 || t >= end) {
             continue;
         }
+        foot = WEATHER_CALM * ray.spread * t;
+        float pace = cloud_pace(t, end, float(left), float(samples));
+        float finest = weather_finest(t);
+        --left;
         float to_eye = left_before * seen.transmittance;
         // Nothing shows here any more but how bright it is deeper in.
         bool blind = WEATHER_GLOWS && to_eye < CLOUD_HIDDEN;
@@ -624,7 +650,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         float next_t = min(t + stride, end);
         vec3 there = weather_ray_at(ray, next_t);
         float next_foot = max(WEATHER_CALM * ray.spread * next_t, 0.3 * stride);
-        WeatherPoint p = weather_body(there, next_foot);
+        p = weather_body(there, next_foot);
         // The smallest eddies only while there is something to see of them.
         float droplets = to_eye > (p.shape ? 0.12 : 0.4) ? weather_droplets(there, p, next_foot) : weather_coarse(there, p, next_foot);
         float sigma = WEATHER_VIEW_EXTINCTION * droplets;
