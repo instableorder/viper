@@ -83,9 +83,44 @@ struct PassBarriers {
 [[nodiscard]] PassBarriers derive_barriers(std::span<const ImageUse> images,
                                            std::span<const BufferAccess> buffers);
 
+// What the GPU counted while something was drawn, for all views of it together.
+struct DrawCounts {
+    std::string name;
+    std::uint64_t triangles = 0;  // given to it, also by draws it filled in itself
+    std::uint64_t in_view = 0;    // of those left after clipping, seen from behind or not
+    std::uint64_t pixels = 0;     // shaded: with MSAA once for each triangle that touches one
+};
+// Adds up what has the same name and leaves out what drew nothing. Three numbers for each query,
+// in the order of DrawCounts; `names`: one for each query.
+[[nodiscard]] std::vector<DrawCounts> sum_draw_counts(std::span<const std::string> names,
+                                                      std::span<const std::uint64_t> numbers);
+
+// "terrain: 5.10 M triangles, 2.30 M in view of all eyes, 25.1 M pixels, 10.9 each".
+[[nodiscard]] std::string draw_counts_text(const DrawCounts& c);
+
+// Counts what is recorded while it lives.
+class DrawCount {
+public:
+    DrawCount() = default;
+    DrawCount(VkCommandBuffer cmd, VkQueryPool pool, std::uint32_t query);
+    DrawCount(const DrawCount&) = delete;
+    DrawCount& operator=(const DrawCount&) = delete;
+    DrawCount(DrawCount&&) = delete;
+    DrawCount& operator=(DrawCount&&) = delete;
+    ~DrawCount();
+
+private:
+    VkCommandBuffer cmd_ = VK_NULL_HANDLE;
+    VkQueryPool pool_ = VK_NULL_HANDLE;
+    std::uint32_t query_ = 0;
+};
+
+class RenderGraph;
+
 // What a pass records into and reports back.
 struct PassContext {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
+    RenderGraph* graph = nullptr;
     std::uint32_t draws = 0;
     std::uint64_t triangles = 0;
     std::uint64_t dispatch_groups = 0;
@@ -140,6 +175,15 @@ public:
     // Record every declared pass with its barriers and timestamps.
     void execute(VkCommandBuffer cmd);
 
+    // Whether the GPU counts triangles and pixels from the next execute() on.
+    void set_counting(bool on) noexcept { counting_ = on && gpu_.pipeline_statistics(); }
+    // While what this returns lives, what is drawn counts for `name`; does nothing unless counting
+    // is on. Inside or outside of rendering, but not across its begin or end; not one in another.
+    // `views`: of the rendering it is in; 0: not counted.
+    [[nodiscard]] DrawCount count(VkCommandBuffer cmd, std::string_view name, std::uint32_t views);
+    // Two frames ago; empty unless counting is on.
+    [[nodiscard]] const std::vector<DrawCounts>& draw_counts() const noexcept { return counts_; }
+
     // Per pass, in the order of the last executed frame.
     [[nodiscard]] const std::vector<PassStats>& stats() const noexcept { return stats_; }
     // The last executed frame: one line per pass, its images and their use.
@@ -171,6 +215,7 @@ private:
     // Timestamp queries for `passes` per slot (grows with the frame).
     void create_queries(std::uint32_t passes);
     void write_stamp(VkCommandBuffer cmd, std::uint32_t boundary) const;
+    void read_counts();
 
     Gpu& gpu_;
     VkQueryPool queries_ = VK_NULL_HANDLE;
@@ -179,6 +224,11 @@ private:
     std::uint64_t untimed_frames_ = 0;
     double frame_span_ms_ = 0.0;
     std::array<std::vector<std::string>, kSlots> slot_names_{};
+    static constexpr std::uint32_t kMostCounted = 64;  // queries per slot
+    bool counting_ = false;
+    VkQueryPool counters_ = VK_NULL_HANDLE;
+    std::array<std::vector<std::string>, kSlots> counted_{};  // what each query was for
+    std::vector<DrawCounts> counts_;
     std::array<std::vector<PassContext>, kSlots> slot_counts_{};
     std::vector<Pass> passes_;
     std::vector<PassStats> stats_;

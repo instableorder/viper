@@ -227,6 +227,76 @@ RenderGraph::~RenderGraph() {
     if (queries_ != VK_NULL_HANDLE) {
         vkDestroyQueryPool(gpu_.device(), queries_, nullptr);
     }
+    if (counters_ != VK_NULL_HANDLE) {
+        vkDestroyQueryPool(gpu_.device(), counters_, nullptr);
+    }
+}
+
+std::vector<DrawCounts> sum_draw_counts(std::span<const std::string> names,
+                                        std::span<const std::uint64_t> numbers) {
+    std::vector<DrawCounts> all;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        const auto of = numbers.subspan(3 * i, 3);
+        if (of[0] == 0) {
+            continue;
+        }
+        auto at = std::ranges::find(all, names[i], &DrawCounts::name);
+        if (at == all.end()) {
+            at = all.insert(all.end(), DrawCounts{.name = names[i]});
+        }
+        at->triangles += of[0];
+        at->in_view += of[1];
+        at->pixels += of[2];
+    }
+    return all;
+}
+
+std::string draw_counts_text(const DrawCounts& c) {
+    const auto millions = [](std::uint64_t n) { return static_cast<double>(n) * 1.0e-6; };
+    return std::format(
+        "{}: {:.2f} M triangles, {:.2f} M in view of all eyes, {:.1f} M pixels, {:.1f} each",
+        c.name, millions(c.triangles), millions(c.in_view), millions(c.pixels),
+        c.in_view > 0 ? millions(c.pixels) / millions(c.in_view) : 0.0);
+}
+
+DrawCount::DrawCount(VkCommandBuffer cmd, VkQueryPool pool, std::uint32_t query)
+    : cmd_(cmd), pool_(pool), query_(query) {
+    vkCmdBeginQuery(cmd_, pool_, query_, 0);
+}
+
+DrawCount::~DrawCount() {
+    if (pool_ != VK_NULL_HANDLE) {
+        vkCmdEndQuery(cmd_, pool_, query_);
+    }
+}
+
+DrawCount RenderGraph::count(VkCommandBuffer cmd, std::string_view name, std::uint32_t views) {
+    std::vector<std::string>& counted = counted_[slot_];
+    if (!counting_ || views == 0 || counters_ == VK_NULL_HANDLE ||
+        counted.size() + views > kMostCounted) {
+        return {};
+    }
+    const auto query = slot_ * kMostCounted + static_cast<std::uint32_t>(counted.size());
+    // In rendering for several views a query takes as many, and the GPU may put the counts into
+    // any.
+    counted.insert(counted.end(), views, std::string{name});
+    return {cmd, counters_, query};
+}
+
+void RenderGraph::read_counts() {
+    counts_.clear();
+    std::vector<std::string>& names = counted_[slot_];
+    if (names.empty()) {
+        return;
+    }
+    std::vector<std::uint64_t> numbers(3 * names.size());
+    if (vkGetQueryPoolResults(gpu_.device(), counters_, slot_ * kMostCounted,
+                              static_cast<std::uint32_t>(names.size()),
+                              numbers.size() * sizeof(std::uint64_t), numbers.data(),
+                              3 * sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+        counts_ = sum_draw_counts(names, numbers);
+    }
+    names.clear();
 }
 
 void RenderGraph::create_queries(std::uint32_t passes) {
@@ -284,6 +354,7 @@ BoundaryTimes boundary_times(std::span<const std::uint64_t> stamps, double perio
 void RenderGraph::begin(std::uint32_t slot) {
     slot_ = slot % kSlots;
     passes_.clear();
+    read_counts();
     const std::vector<std::string>& names = slot_names_[slot_];
     if (names.empty()) {
         return;
@@ -341,6 +412,21 @@ void RenderGraph::execute(VkCommandBuffer cmd) {
         vkCmdResetQueryPool(cmd, queries_, first_stamp(slot_, capacity_),
                             stamps_per_slot(capacity_));
     }
+    if (counting_ && counters_ == VK_NULL_HANDLE) {
+        VkQueryPoolCreateInfo ci{};
+        ci.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        ci.queryType = VK_QUERY_TYPE_PIPELINE_STATISTICS;
+        ci.queryCount = kSlots * kMostCounted;
+        ci.pipelineStatistics = VK_QUERY_PIPELINE_STATISTIC_INPUT_ASSEMBLY_PRIMITIVES_BIT |
+                                VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT |
+                                VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT;
+        if (vkCreateQueryPool(gpu_.device(), &ci, nullptr, &counters_) != VK_SUCCESS) {
+            counters_ = VK_NULL_HANDLE;
+        }
+    }
+    if (counting_ && counters_ != VK_NULL_HANDLE) {
+        vkCmdResetQueryPool(cmd, counters_, slot_ * kMostCounted, kMostCounted);
+    }
     slot_names_[slot_].clear();
     slot_counts_[slot_].assign(count, PassContext{});
     described_.clear();
@@ -383,6 +469,7 @@ void RenderGraph::execute(VkCommandBuffer cmd) {
         }
         PassContext ctx;
         ctx.cmd = cmd;
+        ctx.graph = this;
         if (pass.record) {
             pass.record(ctx);
         }

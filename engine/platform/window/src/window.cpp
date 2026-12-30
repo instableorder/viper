@@ -345,6 +345,7 @@ bool VulkanDevice::create_device() {
     vkGetPhysicalDeviceFeatures(physical_, &have);
     anisotropy_ = have.samplerAnisotropy == VK_TRUE;
     independent_blend_ = have.independentBlend == VK_TRUE;
+    pipeline_statistics_ = have.pipelineStatisticsQuery == VK_TRUE;
     storage_extended_ = have.shaderStorageImageExtendedFormats == VK_TRUE;
     VkPhysicalDeviceSubgroupProperties groups{};
     groups.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
@@ -418,6 +419,7 @@ bool VulkanDevice::create_device() {
     f2.features.independentBlend = independent_blend_ ? VK_TRUE : VK_FALSE;
     // Terrain shadow cache (r8 storage image), when the GPU has it.
     f2.features.shaderStorageImageExtendedFormats = storage_extended_ ? VK_TRUE : VK_FALSE;
+    f2.features.pipelineStatisticsQuery = pipeline_statistics_ ? VK_TRUE : VK_FALSE;
     f2.features.fragmentStoresAndAtomics = fragment_counts_ ? VK_TRUE : VK_FALSE;
     f2.features.textureCompressionBC = texture_bc_ ? VK_TRUE : VK_FALSE;
     f2.features.multiDrawIndirect = multi_draw_indirect_ ? VK_TRUE : VK_FALSE;

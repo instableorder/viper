@@ -58,6 +58,10 @@ void PerformancePanel::draw(const render::Renderer& renderer) {
         }
         ImGui::PushItemWidth(220.0F);
         draw_picture();
+        ImGui::Checkbox("count triangles", &settings_.count_triangles);
+        for (const render::DrawCounts& c : renderer.draw_counts()) {
+            line(render::draw_counts_text(c));
+        }
         if (const render::TerrainStats* ts = renderer.terrain_stats()) {
             draw_terrain(*ts);
         }

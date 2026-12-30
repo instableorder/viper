@@ -7,6 +7,8 @@
 
 #include <bit>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 using namespace viper::render;
 
@@ -211,4 +213,18 @@ VIPER_TEST("render graph: a stamp that runs backwards costs 0 and shows in the s
     CHECK(t.span_ms == 5.0);
     CHECK(t.pass_ms[0] + t.pass_ms[1] + t.pass_ms[2] == 6.0);
     CHECK(boundary_times(std::vector<std::uint64_t>{7}, 1000.0).pass_ms.empty());
+}
+
+VIPER_TEST("render graph: what the GPU counted is added up by name") {
+    // The ground is drawn for two eyes: two queries, of which the GPU may fill in one or both.
+    const std::vector<std::string> names{"ground", "ground", "sky", "fires", "fires", "ground"};
+    const std::vector<std::uint64_t> numbers{100, 60, 3000, 0, 0, 0, 1, 1, 9000,
+                                             0,   0,  0,    0, 0, 0, 5, 4, 200};
+    const std::vector<DrawCounts> all = sum_draw_counts(names, numbers);
+    CHECK(all.size() == 2);
+    CHECK(all[0].name == "ground" && all[0].triangles == 105);
+    CHECK(all[0].in_view == 64 && all[0].pixels == 3200);
+    CHECK(all[1].name == "sky" && all[1].pixels == 9000);
+    CHECK(draw_counts_text({"ground", 5'100'000, 2'300'000, 25'070'000}) ==
+          "ground: 5.10 M triangles, 2.30 M in view of all eyes, 25.1 M pixels, 10.9 each");
 }

@@ -59,6 +59,9 @@
 //                          smaller mip is read), or rays or waiting: what the rays of the
 //                          weather's clouds do and what that costs the GPU, counts in the log
 //                          (engine/render/README.md) (default: final)
+//     --count-triangles    the GPU counts the triangles and shaded pixels of the ground, the city
+//                          and so on: in F3, F5, the log and the rows of --views (console:
+//                          render count-triangles on|off; F5)
 //     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
 //     --msaa N             anti-aliasing samples per pixel: 1 (off), 2, 4, 8 (default 4)
 //     --terrain-slots N    resident terrain nodes (default 2048, ~300 KB each with BC7)
@@ -421,6 +424,7 @@ struct Options {
     render::clouds::Quality clouds_quality = render::clouds::Quality::Target;
     double clouds_keep = render::RenderSettings{}.clouds_keep;
     bool clouds_far_view = true;
+    bool count_triangles = false;
 };
 
 // "a,b,c,..." into exactly N numbers.
@@ -643,6 +647,8 @@ bool parse_options(std::span<const std::string> args, bool view_only, Options& o
         } else if (a == "--clouds-keep") {
             ok = parse_number(value(), o.clouds_keep) && o.clouds_keep >= 0.0 &&
                  o.clouds_keep <= 0.98;
+        } else if (a == "--count-triangles") {
+            o.count_triangles = true;
         } else if (a == "--no-clouds-far-view") {
             o.clouds_far_view = false;
         } else if (a == "--clouds-weather") {
@@ -973,6 +979,7 @@ render::RenderSettings render_settings(const Options& o, bool headset) {
     settings.clouds_quality = o.clouds_quality;
     settings.clouds_keep = o.clouds_keep;
     settings.clouds_far_view = o.clouds_far_view;
+    settings.count_triangles = o.count_triangles;
     return settings;
 }
 
@@ -1718,10 +1725,11 @@ int main(int argc, char** argv) {
                 std::string_view name;
                 bool* value;
             };
-            const std::array<Switch, 7> switches{
+            const std::array<Switch, 8> switches{
                 {{"clouds", &settings.clouds_on},
                  {"fires", &settings.fires_on},
                  {"cloud-far-view", &settings.clouds_far_view},
+                 {"count-triangles", &settings.count_triangles},
                  {"stress-shadows", &settings.stress_shadows},
                  {"stress-shadow-trees", &settings.stress_shadow_trees},
                  {"stress-shadow-freeze", &settings.stress_shadow_freeze},
@@ -2714,6 +2722,9 @@ int main(int argc, char** argv) {
                                      std::format("{:.3f} ms, {} draws, {} k tris", ps.gpu_ms,
                                                  ps.draws, ps.triangles / 1000));
             }
+            for (const render::DrawCounts& c : renderer->draw_counts()) {
+                overlay.emplace_back("counted", render::draw_counts_text(c));
+            }
             if (const render::TerrainStats* ts = renderer->terrain_stats()) {
                 overlay.emplace_back(
                     "terrain", std::format("{} drawn, {} resident, {} pending, deepest level {}, "
@@ -2898,6 +2909,9 @@ int main(int argc, char** argv) {
                 }
                 pass_peak_ms.clear();
                 VIPER_LOG_INFO("render", "{}", line);
+                for (const render::DrawCounts& c : renderer->draw_counts()) {
+                    VIPER_LOG_INFO("render", "counted {}", render::draw_counts_text(c));
+                }
                 for (const render::clouds::RayCounts& c : renderer->cloud_rays()) {
                     VIPER_LOG_INFO("render", "{}", render::clouds::ray_text(c));
                 }
