@@ -14,11 +14,12 @@
 //                    (clouds::QualityNumbers::march_scale), early-out at the
 //                    resolved depth: radiance and transmittance, and the
 //                    distance each ray stopped at (shaders/clouds_near.frag);
-//   clouds far       a ninth of the far view, once for all eyes (shaders/clouds_far.glsl);
+//   clouds far       a ninth of the far view, once for all eyes (shaders/clouds_far.glsl),
+//                    with the veils of ice over the eye behind its clouds;
 //   clouds far keep  and the rest of it from the last frame;
 //   clouds upsample  both up to the target's size, weighted by how
 //                    well each march pixel's distance fits the pixel's own
-//                    depth, and the veils of ice high above, composited into the scene
+//                    depth, and the veils of ice under the eye, composited into the scene
 //                    colour with the alpha (the HUD mask) left alone
 //                    (shaders/clouds_upsample.frag+FAR). With MSAA over each sample, or a pixel
 //                    that an edge covers in part would show clear sky beside it.

@@ -510,7 +510,7 @@ struct CloudsFar {
     VIPER_ARRAY(vec4, veils, VIPER_VEILS);  // clouds_veils.glsl
     vec4 air;                               // clouds_weather.glsl
     vec4 reach;  // of the weather's clouds: x none is drawn farther away than this (m), y from here
-                 // on they fade, z clouds::lid_over
+                 // on they fade, z clouds::lid_over, w 1: there may be veils under the eye
     mat4 shared_axes;   // rotation: the axes of the picture that both eyes share -> ECEF
     vec4 shared_edges;  // the angles to its left, upper, right and lower edge
 };

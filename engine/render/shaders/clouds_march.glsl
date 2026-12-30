@@ -125,7 +125,7 @@ float surface_beyond(vec3 dir) {
 }
 #endif
 
-void main() {
+void march() {
     ViewData v = frame.views[gl_ViewIndex];
 #if defined(FAR_VIEW) || defined(SHARED_VIEW)
     // From the first eye: the others are too close by to matter so far out.
@@ -134,6 +134,7 @@ void main() {
 #else
     vec3 dir = shared_ray(in_ndc * 0.5 + 0.5);
 #endif
+    ray_dir = dir;
     float surface = surface_beyond(dir);
     out_march = vec4(0.0, 0.0, 0.0, 1.0);
     out_distance = vec2(surface, 0.0);
@@ -253,6 +254,35 @@ void main() {
     out_distance.g = cloud.distance;  // where it is found again in the next frame
 #else
     out_distance.g = cloud.farthest;
+#endif
+}
+
+#ifdef FAR_VIEW
+#include "clouds_veil_ray.glsl"
+
+// The veils of ice over the eye, behind all other clouds. For each pixel of an eye in each frame they took up to half of the
+// last step.
+void lay_veils() {
+    if (out_distance.r < NO_SURFACE || out_march.a < 0.004) {
+        return;  // no sky there, or it is hidden
+    }
+    ViewData v = frame.views[0];
+    CloudRay ray = veil_ray(v, ray_dir);
+    float pixel = 2.0 * far.shape.x / far.shape.y;
+    for (int i = VIPER_VEILS - 1; i >= 0; --i) {  // the lowest first
+        float t;
+        vec4 veil = veil_on_ray(i, true, ray, v, ray_dir, pixel, NO_SURFACE, from_sky, from_ground, t);
+        out_march = vec4(out_march.rgb + out_march.a * veil.rgb, out_march.a * veil.a);
+        out_distance.g = out_distance.g > 0.0 ? out_distance.g : t;
+    }
+    out_march.rgb = min(out_march.rgb, vec3(HDR_MAX));
+}
+#endif
+
+void main() {
+    march();
+#ifdef FAR_VIEW
+    lay_veils();
 #endif
 }
 

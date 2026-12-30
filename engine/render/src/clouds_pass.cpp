@@ -688,8 +688,13 @@ void CloudsPass::write_far(ViewImages& v, std::span<const SceneView> cameras,
     // Two closed decks, seen from between them, meet at the horizon: sky would show there if they
     // faded before.
     const float reach = 1.0e3F * sky_.reach;
+    const auto eye_height = static_cast<float>(sim::geo::to_geodetic(eye).height.si());
+    const auto& veils = field_->veil_numbers;
+    const bool over_a_veil = std::any_of(veils.begin(), veils.end(), [&](const auto& veil) {
+        return veil[2] > 0.0F && eye_height > veil[0] - 0.5F * veil[1];
+    });
     b.reach = {reach, (reach < 1.0e3F * clouds::kFarthestReach ? 0.35F : 0.92F) * reach,
-               clouds::lid_over(sky_), 0.0F};
+               clouds::lid_over(sky_), over_a_veil ? 1.0F : 0.0F};
     b.shared_axes = to_float4x4(shared.axes.transposed());
     b.shared_edges = {static_cast<float>(-std::atan(shared.fov.left)),
                       static_cast<float>(-std::atan(shared.fov.up)),

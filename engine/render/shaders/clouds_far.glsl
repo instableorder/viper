@@ -1,7 +1,8 @@
 // The far view: cumulus beyond VIPER_CLOUDS_FAR_M, marched once for all eyes into an image that keeps
 // its direction in the world while the head turns. One in nine of its pixels is marched in each frame
 // (clouds_far.frag), the others are found where they were in the last one (clouds_far_keep.frag).
-// The eyes lay it behind their own near clouds (clouds_upsample.frag). It is even in angle along each
+// The veils of ice over the eye are in it, behind all clouds. The eyes lay it behind their own near clouds
+// (clouds_upsample.frag). It is even in angle along each
 // axis, like the march image of a headset.
 #ifndef VIPER_CLOUDS_FAR_GLSL
 #define VIPER_CLOUDS_FAR_GLSL
