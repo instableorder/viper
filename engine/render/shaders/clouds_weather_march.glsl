@@ -533,6 +533,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         float over = 0.0;
         bool found = false;
         for (int k = 0; k < WEATHER_LOOKS_AT_ONCE && left > 0 && t < end && !in_cloud && !found; ++k, --left) {
+            ray_does(RAY_IN_AIR);
             foot = WEATHER_CALM * ray.spread * t;
             float pace = cloud_pace(t, end, float(left), float(samples));
             float finest = weather_finest(t);
@@ -581,6 +582,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             float low_over = max(before_over, -1.0);
             float high_over = over;
             for (int k = 0; k < 4 && high - low > max(0.5 * foot, 1.5); ++k) {
+                ray_does(RAY_IN_AIR);
                 float share = clamp(-low_over / (high_over - low_over), 0.12, 0.88);
                 float middle = mix(low, high, share);
                 vec3 there = weather_ray_at(ray, middle);
@@ -634,6 +636,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         float pace = cloud_pace(t, end, float(left), float(samples));
         float finest = weather_finest(t);
         --left;
+        ray_does(RAY_IN_CLOUD);
         float to_eye = left_before * seen.transmittance;
         // Nothing shows here any more but how bright it is deeper in.
         bool blind = WEATHER_GLOWS && to_eye < CLOUD_HIDDEN;
@@ -657,6 +660,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
         vec3 next_light = here_light;
         vec3 next_thrown = here_thrown;
         if (unlit || blind || (sigma > 0.0 && shown > (here_fray < 0.1 ? 0.2 : CLOUD_SHOWN))) {
+            ray_does(RAY_LIGHT);
             float slope = abs(ray.climb * ray.centre + next_t) / ray.centre;
             // The light is looked at again after so much has been seen: of what is less there is only the last look. A march that takes over
             // there must not know better.

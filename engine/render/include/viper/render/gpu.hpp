@@ -127,6 +127,7 @@ public:
         return dev_.storage_image_extended();
     }
     [[nodiscard]] bool texture_bc() const noexcept { return dev_.texture_bc(); }
+    [[nodiscard]] bool fragment_counts() const noexcept { return dev_.fragment_counts(); }
     [[nodiscard]] bool bindless() const noexcept { return dev_.bindless(); }
     [[nodiscard]] bool multi_draw_indirect() const noexcept { return dev_.multi_draw_indirect(); }
     [[nodiscard]] bool draw_indirect_count() const noexcept { return dev_.draw_indirect_count(); }

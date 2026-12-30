@@ -55,14 +55,15 @@ struct ImageUse {
 enum class BufferUse : std::uint8_t {
     TransferSrc,
     TransferDst,
-    Vertex,                   // vertex input
-    Index,                    // index input
-    Indirect,                 // indirect draw arguments and draw counts
-    Uniform,                  // uniform buffer, any shader
-    StorageReadGraphics,      // storage buffer read in vertex or fragment shaders
-    StorageReadCompute,       // storage buffer read in compute shaders
-    StorageWriteCompute,      // storage buffer written by compute
-    StorageReadWriteCompute,  // read and written by compute
+    Vertex,                    // vertex input
+    Index,                     // index input
+    Indirect,                  // indirect draw arguments and draw counts
+    Uniform,                   // uniform buffer, any shader
+    StorageReadGraphics,       // storage buffer read in vertex or fragment shaders
+    StorageReadWriteFragment,  // read and written by fragment shaders
+    StorageReadCompute,        // storage buffer read in compute shaders
+    StorageWriteCompute,       // storage buffer written by compute
+    StorageReadWriteCompute,   // read and written by compute
     StorageReadAll,  // read by any shader from here on (frame-wide data such as the exposure)
     HostRead,        // read back by the CPU after the frame's fence
 };

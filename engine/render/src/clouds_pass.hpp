@@ -31,6 +31,7 @@
 
 #include "atmosphere.hpp"
 #include "clouds_field.hpp"
+#include "clouds_rays.hpp"
 #include "context.hpp"
 #include "edge_rate.hpp"
 #include "feature.hpp"
@@ -69,6 +70,10 @@ public:
     void write_frame_set(VkDescriptorSet set) const;
     // The march image size of the last view whose images were made (0 when none).
     [[nodiscard]] VkExtent2D march_extent() const noexcept { return last_march_extent_; }
+    [[nodiscard]] std::span<const clouds::RayCounts> ray_counts() const noexcept {
+        return rays_ ? std::span<const clouds::RayCounts>{rays_->counts()}
+                     : std::span<const clouds::RayCounts>{};
+    }
 
     [[nodiscard]] const clouds::Weather& sky() const noexcept { return sky_; }
     // What low clouds are like from place to place; empty if it is the same everywhere.
@@ -198,7 +203,8 @@ private:
     VkPipeline cell_pipe_ = VK_NULL_HANDLE;
     VkSampler veil_sampler_ = VK_NULL_HANDLE;  // sharp however flat one looks
     FormatCache<Pipes> pipes_;
-    EdgeRate march_rate_;  // of the near march, whose image is even in angle
+    std::unique_ptr<CloudsRays> rays_;  // only while a debug view shows them
+    EdgeRate march_rate_;               // of the near march, whose image is even in angle
     EdgeRate shared_rate_;
     std::vector<std::unique_ptr<ViewImages>> views_;
 };

@@ -12,8 +12,11 @@
 #include <clouds_upsample.h>
 #include <cmath>
 #include <cstdint>
+#include <shared.h>
+#include <span>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 using namespace viper;
 using namespace viper::render::clouds;
@@ -293,6 +296,31 @@ VIPER_TEST("clouds: the settings go from dear to cheap, and their names give the
     CHECK(!parse_quality("crude") && !parse_quality(""));
     CHECK(effective_steps(1, Quality::Low) == 4);
     CHECK(effective_steps(5000, Quality::Low) == kMostSteps);
+}
+
+VIPER_TEST("clouds: what the shaders count of their rays") {
+    std::array<std::uint32_t, std::size_t{VIPER_RAYS_MARCHES} * VIPER_RAYS_TOTALS> totals{};
+    // The far march: 1,000 rays, 200 look for cloud, in groups of 32.
+    const std::span<std::uint32_t> far =
+        std::span{totals}.subspan(std::size_t{2} * VIPER_RAYS_TOTALS);
+    far[0] = 1000;
+    far[1] = 200;
+    far[2] = 3200;      // looks in air,
+    far[5] = 16 * 200;  // which the groups did 200 times: half of their rays needed them
+    far[3] = 640;
+    far[6] = 16 * 20;  // all did
+    far[8] = 32;
+    far[VIPER_RAYS_BINS_AT] = 150;
+    far[VIPER_RAYS_BINS_AT + 5] = 50;
+    const std::vector<RayCounts> all = ray_counts(totals);
+    CHECK(all.size() == 1);
+    const RayCounts& c = all.front();
+    CHECK(c.march == "far" && c.rays == 1000 && c.looking == 200);
+    CHECK(std::abs(c.air.each - 16.0) < 1e-9);
+    CHECK(std::abs(c.air.busy - 0.5) < 1e-9);
+    CHECK(std::abs(c.cloud.busy - 1.0) < 1e-9);
+    CHECK(c.light.each == 0.0 && c.light.busy == 0.0);
+    CHECK(c.median == VIPER_RAYS_BIN && c.most == 6 * VIPER_RAYS_BIN);
 }
 
 VIPER_TEST("clouds: the march image is the target scaled, never empty") {

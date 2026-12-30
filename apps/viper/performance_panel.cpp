@@ -5,6 +5,7 @@
 #include <format>
 #include <imgui.h>
 #include <string>
+#include <utility>
 
 namespace viper::app {
 
@@ -176,7 +177,29 @@ void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
     }
     ImGui::Checkbox("far clouds once for both eyes", &settings_.clouds_far_view);
     slider("far clouds: kept from last frames", settings_.clouds_keep, 0.0, 0.98, "%.2f");
+    draw_rays(renderer);
     ImGui::EndDisabled();
+}
+
+void PerformancePanel::draw_rays(const render::Renderer& renderer) {
+    using render::DebugView;
+    const std::pair<const char*, DebugView> views[] = {
+        {"picture", DebugView::Final}, {"rays", DebugView::Rays}, {"waiting", DebugView::Waiting}};
+    ImGui::TextUnformatted("show");
+    for (const auto& [label, view] : views) {
+        ImGui::SameLine();
+        if (ImGui::RadioButton(label, settings_.debug_view == view)) {
+            settings_.debug_view = view;
+        }
+    }
+    if (settings_.debug_view == DebugView::Rays) {
+        line("red: steps in cloud, green: in clear air, blue: looks at light");
+    } else if (settings_.debug_view == DebugView::Waiting) {
+        line("green: work for the rays there, red: rays waiting for others");
+    }
+    for (const render::clouds::RayCounts& c : renderer.cloud_rays()) {
+        ImGui::TextWrapped("%s", render::clouds::ray_text(c).c_str());
+    }
 }
 
 void PerformancePanel::reset() {

@@ -56,7 +56,9 @@
 //     --debug-view NAME    depth, velocity or luminance in false colour, or photos: the
 //                          terrain tinted by its imagery's metres per pixel (0.6 blue,
 //                          1.2 green, 2.4 yellow, 4.8 orange, coarser red; darker where a
-//                          smaller mip is read) (default: final)
+//                          smaller mip is read), or rays or waiting: what the rays of the
+//                          weather's clouds do and what that costs the GPU, counts in the log
+//                          (engine/render/README.md) (default: final)
 //     --render-scale X     scene resolution / window resolution, 0.25..2 (default 1)
 //     --msaa N             anti-aliasing samples per pixel: 1 (off), 2, 4, 8 (default 4)
 //     --terrain-slots N    resident terrain nodes (default 2048, ~300 KB each with BC7)
@@ -2896,6 +2898,9 @@ int main(int argc, char** argv) {
                 }
                 pass_peak_ms.clear();
                 VIPER_LOG_INFO("render", "{}", line);
+                for (const render::clouds::RayCounts& c : renderer->cloud_rays()) {
+                    VIPER_LOG_INFO("render", "{}", render::clouds::ray_text(c));
+                }
                 log_view();
             }
             ++frames;

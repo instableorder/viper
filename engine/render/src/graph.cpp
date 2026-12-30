@@ -97,6 +97,9 @@ State required(BufferUse use) {
         case BufferUse::Uniform: return s(kShaders, VK_ACCESS_2_UNIFORM_READ_BIT);
         case BufferUse::StorageReadGraphics:
             return s(kGraphics, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        case BufferUse::StorageReadWriteFragment:
+            return s(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                     VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         case BufferUse::StorageReadCompute:
             return s(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         case BufferUse::StorageWriteCompute:
@@ -435,6 +438,7 @@ std::string_view use_name(BufferUse use) noexcept {
         case BufferUse::Indirect: return "indirect draw arguments";
         case BufferUse::Uniform: return "uniform";
         case BufferUse::StorageReadGraphics: return "storage read";
+        case BufferUse::StorageReadWriteFragment: return "storage read/write";
         case BufferUse::StorageReadCompute: return "storage read, compute";
         case BufferUse::StorageWriteCompute: return "storage write";
         case BufferUse::StorageReadWriteCompute: return "storage read/write";
