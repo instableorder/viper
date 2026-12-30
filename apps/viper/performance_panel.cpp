@@ -180,6 +180,12 @@ void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
         settings_.clouds_tuned = n;
     }
     ImGui::Checkbox("far clouds once for both eyes", &settings_.clouds_far_view);
+    const std::uint32_t fewest = 32;
+    const std::uint32_t most = 1024;
+    if (ImGui::SliderScalar("far clouds: most steps of a ray", ImGuiDataType_U32, &n.far_steps,
+                            &fewest, &most, "%u", ImGuiSliderFlags_AlwaysClamp)) {
+        settings_.clouds_tuned = n;
+    }
     slider("far clouds: kept from last frames", settings_.clouds_keep, 0.0, 0.98, "%.2f");
     draw_rays(renderer);
     ImGui::EndDisabled();

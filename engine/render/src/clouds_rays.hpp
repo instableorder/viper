@@ -29,8 +29,10 @@ public:
         void destroy(Gpu& gpu);
     };
 
-    // `march`, `picture`: the layouts of set 1 for the marches and for the last step.
-    CloudsRays(RenderContext& ctx, VkDescriptorSetLayout march, VkDescriptorSetLayout picture);
+    // `march`, `picture`: the layouts of set 1 for the marches and for the last step; `far`: of
+    // what the far march writes.
+    CloudsRays(RenderContext& ctx, VkDescriptorSetLayout march, VkDescriptorSetLayout far,
+               VkDescriptorSetLayout picture);
     ~CloudsRays();
     CloudsRays(const CloudsRays&) = delete;
     CloudsRays& operator=(const CloudsRays&) = delete;
@@ -44,11 +46,12 @@ public:
     void add_count_pass(RenderGraph& graph, std::uint32_t slot);
 
     [[nodiscard]] VkPipelineLayout march_layout() const noexcept { return march_layout_; }
+    [[nodiscard]] VkPipelineLayout far_layout() const noexcept { return far_layout_; }
     [[nodiscard]] VkPipelineLayout picture_layout() const noexcept { return picture_layout_; }
-    [[nodiscard]] VkDescriptorSet set() const noexcept { return set_; }  // set 2 of both
-    [[nodiscard]] std::vector<BufferAccess> written() {
-        return {{&rays_, BufferUse::StorageReadWriteFragment},
-                {&totals_, BufferUse::StorageReadWriteFragment}};
+    // Set 2 of the march and the picture, 3 of the far march.
+    [[nodiscard]] VkDescriptorSet set() const noexcept { return set_; }
+    [[nodiscard]] std::vector<BufferAccess> written(BufferUse use) {
+        return {{&rays_, use}, {&totals_, use}};
     }
     [[nodiscard]] BufferAccess shown() { return {&rays_, BufferUse::StorageReadGraphics}; }
     // Of the last frame that the card has finished: the near, the shared and the far march.
@@ -63,6 +66,7 @@ private:
     std::array<bool, kFramesInFlight> pending_{};
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout march_layout_ = VK_NULL_HANDLE;
+    VkPipelineLayout far_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout picture_layout_ = VK_NULL_HANDLE;
     VkDescriptorSet set_ = VK_NULL_HANDLE;
     FormatCache<Pipes> pipes_;

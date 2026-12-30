@@ -23,7 +23,7 @@ void CloudsRays::Pipes::destroy(Gpu& gpu) {
     }
 }
 
-CloudsRays::CloudsRays(RenderContext& ctx, VkDescriptorSetLayout march,
+CloudsRays::CloudsRays(RenderContext& ctx, VkDescriptorSetLayout march, VkDescriptorSetLayout far,
                        VkDescriptorSetLayout picture)
     : ctx_(ctx) {
     Gpu& g = ctx_.gpu();
@@ -44,19 +44,22 @@ CloudsRays::CloudsRays(RenderContext& ctx, VkDescriptorSetLayout march,
         made = made && b.mapped != nullptr;
     }
     constexpr VkDescriptorType kBuffer = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    const BindingDesc bindings[] = {{0, kBuffer, VK_SHADER_STAGE_FRAGMENT_BIT},
-                                    {1, kBuffer, VK_SHADER_STAGE_FRAGMENT_BIT}};
+    constexpr VkShaderStageFlags kStages =
+        VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+    const BindingDesc bindings[] = {{0, kBuffer, kStages}, {1, kBuffer, kStages}};
     set_layout_ = create_set_layout(g, bindings);
     if (!made || set_layout_ == VK_NULL_HANDLE) {
         return;
     }
     const VkDescriptorSetLayout for_march[] = {ctx_.frame_layout(), march, set_layout_};
     const VkDescriptorSetLayout for_picture[] = {ctx_.frame_layout(), picture, set_layout_};
+    const VkDescriptorSetLayout for_far[] = {ctx_.frame_layout(), march, far, set_layout_};
     march_layout_ = create_pipeline_layout(g, for_march, kPushBytes);
+    far_layout_ = create_pipeline_layout(g, for_far, kPushBytes);
     picture_layout_ = create_pipeline_layout(g, for_picture, kPushBytes);
     set_ = ctx_.allocate(set_layout_);
-    ok_ = march_layout_ != VK_NULL_HANDLE && picture_layout_ != VK_NULL_HANDLE &&
-          set_ != VK_NULL_HANDLE;
+    ok_ = march_layout_ != VK_NULL_HANDLE && far_layout_ != VK_NULL_HANDLE &&
+          picture_layout_ != VK_NULL_HANDLE && set_ != VK_NULL_HANDLE;
     if (ok_) {
         DescriptorWriter()
             .buffer(0, kBuffer, rays_)
@@ -75,6 +78,7 @@ CloudsRays::~CloudsRays() {
     }
     ctx_.free_later(set_);
     destroy_layout(ctx_.device(), march_layout_);
+    destroy_layout(ctx_.device(), far_layout_);
     destroy_layout(ctx_.device(), picture_layout_);
     destroy_layout(ctx_.device(), set_layout_);
 }
@@ -103,10 +107,11 @@ const CloudsRays::Pipes* CloudsRays::pipes(const TargetFormat& format, VkFormat 
             d.fragment = "clouds_shared.frag+CLOUD_SHAPES+CLOUD_BOXES+RAYS";
             p.shared = create_graphics_pipeline(ctx_.gpu(), d);
         }
-        d.view_mask = 0;
-        d.fragment = headset ? "clouds_far.frag+SHARED+CLOUD_SHAPES+CLOUD_BOXES+RAYS"
-                             : "clouds_far.frag+CLOUD_SHAPES+CLOUD_BOXES+RAYS";
-        p.far = create_graphics_pipeline(ctx_.gpu(), d);
+        p.far =
+            create_compute_pipeline(ctx_.gpu(),
+                                    headset ? "clouds_far.comp+SHARED+CLOUD_SHAPES+CLOUD_BOXES+RAYS"
+                                            : "clouds_far.comp+CLOUD_SHAPES+CLOUD_BOXES+RAYS",
+                                    far_layout_);
         d.vertex = "fullscreen.vert";
         d.layout = picture_layout_;
         d.view_mask = format.view_mask();

@@ -8,10 +8,15 @@ const int RAY_LIGHT = 2;     // a look at the light there
 
 #ifdef RAYS
 #extension GL_KHR_shader_subgroup_ballot : require
-layout(set = 2, binding = 0, std430) writeonly buffer RaysBlock {
+#ifdef FAR_VIEW
+#define RAYS_SET 3  // where it writes its images is in 2
+#else
+#define RAYS_SET 2
+#endif
+layout(set = RAYS_SET, binding = 0, std430) writeonly buffer RaysBlock {
     uvec2 rays[];  // x: VIPER_RAYS_BITS for each kind of look, y: how often the card did them, in sixteenths
 };
-layout(set = 2, binding = 1, std430) buffer RayTotalsBlock {
+layout(set = RAYS_SET, binding = 1, std430) buffer RayTotalsBlock {
     uint totals[];  // VIPER_RAYS_TOTALS for each march
 };
 
@@ -24,13 +29,13 @@ void ray_does(int what) {
     ray_runs[what] += 1.0 / float(max(subgroupBallotBitCount(subgroupBallot(true)), 1u));
 }
 
-// `march`: which one this is (VIPER_RAYS_*); `layer`: the eye. `covers`: pixels that this ray stands for, along each axis.
-void rays_store(int march, int layer, ivec2 covers) {
+// `march`: which one this is (VIPER_RAYS_*); `layer`: the eye; `here`: the pixel. `covers`: those that this ray stands for, along each axis.
+void rays_store(int march, int layer, ivec2 here, ivec2 covers) {
     const uint most = (1u << VIPER_RAYS_BITS) - 1u;
     uvec3 looks = min(ray_looks, uvec3(most));
     float runs = ray_runs.x + ray_runs.y + ray_runs.z;
     uvec2 packed = uvec2(looks.x | looks.y << VIPER_RAYS_BITS | looks.z << (2 * VIPER_RAYS_BITS), uint(16.0 * runs + 0.5));
-    ivec2 from = ivec2(gl_FragCoord.xy) / covers * covers;
+    ivec2 from = here / covers * covers;
     for (int y = 0; y < covers.y; ++y) {
         for (int x = 0; x < covers.x; ++x) {
             ivec2 p = from + ivec2(x, y);

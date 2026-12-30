@@ -102,7 +102,7 @@ QualityNumbers quality_numbers(Quality q) noexcept {
     switch (q) {
         case Quality::Film: return {1.0, 0.0F, 1024, 0};
         case Quality::Reference: return {1.0, 0.5F, 256, 0};
-        case Quality::High: return {1.0, 0.8F, 160, 160};
+        case Quality::High: return {1.0, 0.8F, 160, 160, 1.0F, 1.0F, 640};
         case Quality::Target: break;
         case Quality::Low: return {0.65, 0.8F, 128, 96, 0.7F};
     }
