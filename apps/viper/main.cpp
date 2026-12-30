@@ -160,6 +160,11 @@
 //                          quality's). With fewer it takes longer steps to the same end
 //                          Console, while flying: render clouds on|off, cloud-quality,
 //                          cloud-scale, cloud-steps
+//   Effects:
+//     --fires              fires in the desert all around Las Vegas; their smoke leans with the
+//                          wind (--wind). Off by default. Console: render fires on|off
+//     --fire LAT,LON,WIDTH,SOOT  one more: metres across, and from 0 (pale smoke, as of brush)
+//                          to 1 (black, as of fuel)
 //   Fight (crude-fight slice):
 //     --fight              the fight scenario: radar on, an AI bandit ahead; starts
 //                          in the air north of Nellis unless --air is given
@@ -233,6 +238,7 @@
 #include "bench_run.hpp"
 #include "binding_screen.hpp"
 #include "frame_record.hpp"
+#include "ground_fires.hpp"
 #include "model_viewer.hpp"
 #include "opentrack.hpp"
 #include "performance_panel.hpp"
@@ -401,6 +407,7 @@ struct Options {
     bool stress_shadow_view_cull = true;
     std::uint32_t stress_shadow_size = 2048;
     std::uint32_t stress_shadow_levels = 6;
+    std::vector<viper::app::FirePlace> fires;
     // Clouds.
     bool clouds = false;
     double clouds_scale = 0.0;       // 0: the quality's
@@ -712,6 +719,16 @@ bool parse_options(std::span<const std::string> args, bool view_only, Options& o
             ok = parse_number(value(), o.vr_sharp) && o.vr_sharp >= 0.3 && o.vr_sharp <= 1.0;
         } else if (a == "--menu") {
             o.menu = true;
+        } else if (a == "--fires") {
+            const auto around = viper::app::fires_around_las_vegas();
+            o.fires.insert(o.fires.end(), around.begin(), around.end());
+        } else if (a == "--fire") {
+            const auto v = parse_list<4>(value());
+            ok = v.has_value() && (*v)[2] >= 1.0 && (*v)[2] <= 200.0 && (*v)[3] >= 0.0 &&
+                 (*v)[3] <= 1.0;
+            if (ok) {
+                o.fires.push_back({(*v)[0], (*v)[1], (*v)[2], (*v)[3]});
+            }
         } else if (a == "--fight") {
             o.fight = true;
         } else if (a == "--bandit") {
@@ -1526,6 +1543,22 @@ int main(int argc, char** argv) {
     bool mouse_look = false;
     bool shot_requested = false;
     render::Scene scene;
+    if (game) {
+        scene.fires = viper::app::light_fires(o.fires, game->environment());
+        const auto outside = std::ranges::count_if(o.fires, [&](const viper::app::FirePlace& p) {
+            return environment &&
+                   !environment->ground(sim::degrees(p.latitude), sim::degrees(p.longitude))
+                        .in_theatre();
+        });
+        if (outside > 0) {
+            VIPER_LOG_WARN("app",
+                           "{} of {} fires are outside of the theatre: they burn at sea level, "
+                           "under the ground that is drawn there",
+                           outside, o.fires.size());
+        }
+    } else if (!o.fires.empty()) {
+        VIPER_LOG_WARN("app", "--fires: only in the flight world");
+    }
     double next_pass_log = 5.0;
     // Peak GPU time per pass between log lines: passes that only run on
     // some frames (terrain upload, terrain shadows) are rarely in the
@@ -1651,7 +1684,7 @@ int main(int argc, char** argv) {
         "stress-min-pixels, stress-tree-far-pixels, stress-shadow-strength, "
         "stress-shadow-far-texels and "
         "stress-shadows|stress-shadow-trees|stress-shadow-freeze|"
-        "stress-shadow-view-cull on|off (with --stress), "
+        "stress-shadow-view-cull on|off (with --stress), fires on|off, "
         "terrain-lod-pixels, "
         "terrain-mesh-pixels, terrain-mesh fixed|adaptive|fine, msaa, view (no value: "
         "show all); render passes: the frame's "
@@ -1683,8 +1716,9 @@ int main(int argc, char** argv) {
                 std::string_view name;
                 bool* value;
             };
-            const std::array<Switch, 6> switches{
+            const std::array<Switch, 7> switches{
                 {{"clouds", &settings.clouds_on},
+                 {"fires", &settings.fires_on},
                  {"cloud-far-view", &settings.clouds_far_view},
                  {"stress-shadows", &settings.stress_shadows},
                  {"stress-shadow-trees", &settings.stress_shadow_trees},
@@ -2438,6 +2472,7 @@ int main(int argc, char** argv) {
                     VIPER_LOG_INFO("app", "release refused: {}", flight::refusal_name(refusal));
                 }
                 last_refusal = refusal;
+                viper::app::blow_on(scene.fires, game->environment());
             }
             const sim::Tick tick = world.tick();
             const bool paused = clock.paused();
@@ -2507,6 +2542,7 @@ int main(int argc, char** argv) {
                 const bool of_the_sim = game != nullptr && views->empty();
                 const double days = of_the_sim ? jet_now.player.sim_days : utc_days;
                 scene.sun_dir = sim::sun_direction_ecef(days);
+                scene.seconds = days * 86400.0;
                 if (!scene.views.empty()) {
                     last_seen = {scene.views[0].eye, days};
                 }

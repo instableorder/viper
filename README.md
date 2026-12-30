@@ -53,6 +53,7 @@ build/linux-clang/apps/viper                 # the F-16 on the Nellis runway, en
 build/linux-clang/apps/viper --air 36.2,-115.08,6000,30,350   # in the air: lat,lon,ft,hdg,kt
 build/linux-clang/apps/viper --wind 300,15                      # steady wind: from 300 true at 15 kt
 build/linux-clang/apps/viper --weather 1 --utc 2026-02-09T18:00 # clouds, rain and haze of a weather that goes on
+build/linux-clang/apps/viper --fires --wind 230,8               # smoke of fires in the desert around Las Vegas
 build/linux-clang/apps/viper --view 36.0,-115.3,9000,60,-8    # free camera, no cockpit
 build/linux-clang/apps/viper --screenshot shot.png            # PNG once the terrain has loaded, then quit
 build/linux-clang/apps/viper --record flight.vrec
