@@ -36,6 +36,7 @@
 #include <cstring>
 #include <format>
 #include <optional>
+#include <ranges>
 
 namespace viper::render {
 
@@ -207,7 +208,9 @@ struct Renderer::Modules {
     void list_features() {
         features.clear();
         features.push_back(&displays);  // first: the cockpit and models find its images
-        features.push_back(&eye_mask);  // before every scene draw it should reject
+        // What hides much comes before what it hides.
+        features.push_back(&eye_mask);
+        features.push_back(&cockpit);
         if (stress) {
             features.push_back(stress.get());  // before the terrain its solids hide
         }
@@ -219,9 +222,8 @@ struct Renderer::Modules {
         if (clouds) {
             features.push_back(clouds.get());  // after resolve: no scene-pass draws
         }
-        features.push_back(&fires);    // over the clouds, or under them in the scene pass
-        features.push_back(&cockpit);  // then the cockpit, its combiner glass last
-        features.push_back(&hud);      // on the output
+        features.push_back(&fires);  // over the clouds, or under them in the scene pass
+        features.push_back(&hud);    // on the output
     }
 };
 
@@ -1124,7 +1126,7 @@ void Renderer::add_view_passes(ViewState& v, FeatureMask mask, std::string_view 
                          for (const Feature* f : active) {
                              f->draw_scene(c, vc);
                          }
-                         for (const Feature* f : active) {
+                         for (const Feature* f : std::views::reverse(active)) {
                              f->draw_blended(c, vc);
                          }
                          vkCmdEndRendering(c.cmd);
