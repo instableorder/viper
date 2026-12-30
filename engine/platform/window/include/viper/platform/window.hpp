@@ -106,6 +106,8 @@ public:
     [[nodiscard]] bool storage_image_extended() const noexcept { return storage_extended_; }
     // The GPU can count triangles and shaded pixels.
     [[nodiscard]] bool pipeline_statistics() const noexcept { return pipeline_statistics_; }
+    // Fragment shaders can tell where they are in their triangle.
+    [[nodiscard]] bool barycentrics() const noexcept { return barycentrics_; }
     // Fragment shaders may write buffers and know the group they run in.
     [[nodiscard]] bool fragment_counts() const noexcept { return fragment_counts_; }
     // BC1-7 compressed textures (terrain imagery in BC7).
@@ -154,6 +156,7 @@ private:
     bool storage_extended_ = false;
     bool fragment_counts_ = false;
     bool pipeline_statistics_ = false;
+    bool barycentrics_ = false;
     bool texture_bc_ = false;
     bool memory_budget_ = false;
     bool bindless_ = false;

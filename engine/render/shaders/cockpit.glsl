@@ -7,6 +7,7 @@
 #define VIPER_COCKPIT_GLSL
 #include "atmosphere.glsl"
 #include "cloud_shade.glsl"
+#include "triangles.glsl"
 #include "materials.glsl"
 
 layout(push_constant) uniform PushBlock {
@@ -54,6 +55,7 @@ void main() {
 #ifdef VELOCITY
     out_velocity = vec2(0.0);
 #endif
+    out_color = with_triangles(out_color);
 }
 
 #endif

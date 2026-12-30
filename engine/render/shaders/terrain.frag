@@ -9,6 +9,7 @@
 // fade to the parent's, so a node turns into its parent without a seam.
 #include "atmosphere.glsl"
 #include "cloud_shade.glsl"
+#include "triangles.glsl"
 #include "terrain.glsl"
 #include "terrain_detail.glsl"
 #include "terrain_markings.glsl"
@@ -194,7 +195,7 @@ void main() {
     // Under a closed sky the haze lies in the shade, too.
     vec3 L = lit * in_haze.a + in_haze.rgb * frame.sun_illum.rgb * cloud.haze;
     out_color = vec4(min(L * exposure.pre_exposure, vec3(HDR_MAX)), 0.0);
-    if (frame.params.x > 0.0) {
+    if (frame.params.x == VIPER_VIEW_PHOTOS) {
         vec3 tint = photo_tint(inst.albedo, uv);
         if (k > 0.0) {
             int q = int(inst.morph.w);
@@ -205,4 +206,5 @@ void main() {
         }
         out_color.rgb = dot(out_color.rgb, vec3(0.2126, 0.7152, 0.0722)) * 2.0 * tint;
     }
+    out_color = with_triangles(out_color);
 }

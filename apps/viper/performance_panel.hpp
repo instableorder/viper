@@ -22,6 +22,7 @@ private:
     void draw_terrain(const render::TerrainStats& stats);
     void draw_city(const render::StressStats& stats);
     void draw_clouds(const render::Renderer& renderer);
+    void draw_triangles(const render::Renderer& renderer);
     void draw_rays(const render::Renderer& renderer);
     void reset();
 

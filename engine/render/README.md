@@ -29,6 +29,12 @@ F5, the log every 5 s and the rows of `--views` (`counts`). What the GPU itself 
 behind something nearer: that takes vertices, but no pixels. Few pixels for each triangle in view mean that detail is too fine to be
 seen. A feature is counted by itself through `RenderGraph::count`.
 
+*Seeing triangles:* the debug views `lines` (the mesh over the picture; it fades where triangles get smaller than some 60 pixels) and
+`triangle-size` (red: a pixel or less, yellow: 11, green: 128 and more), with `--debug-view`, the console or F5. The ground, the
+city, the cockpit and models are then drawn by versions of their own fragment shaders (`+TRIANGLES`, `triangles.glsl`), which know where
+in its triangle a pixel lies (`VK_KHR_fragment_shader_barycentric`; without it the picture stays as it is). A new mesh gets
+both by naming its shader through `TargetFormat::mesh_shader` and ending it with `with_triangles`.
+
 Passes, in order (timed with GPU timestamps, shown with F3):
 
 | Pass | What |

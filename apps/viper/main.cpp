@@ -58,7 +58,8 @@
 //                          1.2 green, 2.4 yellow, 4.8 orange, coarser red; darker where a
 //                          smaller mip is read), or rays or waiting: what the rays of the
 //                          weather's clouds do and what that costs the GPU, counts in the log
-//                          (engine/render/README.md) (default: final)
+//                          (engine/render/README.md), or lines or triangle-size: the meshes'
+//                          triangles (red: a pixel or less, green: 128 and more) (default: final)
 //     --count-triangles    the GPU counts the triangles and shaded pixels of the ground, the city
 //                          and so on: in F3, F5, the log and the rows of --views (console:
 //                          render count-triangles on|off; F5)

@@ -412,9 +412,20 @@ bool VulkanDevice::create_device() {
         rate.primitiveFragmentShadingRate = VK_FALSE;
         rate.pNext = &f11;
     }
+    VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR places{};
+    places.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_BARYCENTRIC_FEATURES_KHR;
+    if (has_device_extension(physical_, VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME)) {
+        have2.pNext = &places;
+        vkGetPhysicalDeviceFeatures2(physical_, &have2);
+        barycentrics_ = places.fragmentShaderBarycentric == VK_TRUE;
+    }
     VkPhysicalDeviceFeatures2 f2{};
     f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     f2.pNext = shading_rate_texel_ > 0 ? static_cast<void*>(&rate) : static_cast<void*>(&f11);
+    if (barycentrics_) {
+        places.pNext = f2.pNext;
+        f2.pNext = &places;
+    }
     f2.features.samplerAnisotropy = anisotropy_ ? VK_TRUE : VK_FALSE;
     f2.features.independentBlend = independent_blend_ ? VK_TRUE : VK_FALSE;
     // Terrain shadow cache (r8 storage image), when the GPU has it.
@@ -430,6 +441,9 @@ bool VulkanDevice::create_device() {
     }
     if (shading_rate_texel_ > 0) {
         extensions.push_back(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
+    }
+    if (barycentrics_) {
+        extensions.push_back(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
     }
     memory_budget_ = has_device_extension(physical_, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     if (memory_budget_) {

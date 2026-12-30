@@ -246,7 +246,8 @@ bool TerrainPass::create_pipelines(const TargetFormat& format) {
     Pipes pipes;
     GraphicsPipelineDesc d;
     d.vertex = "terrain.vert";  // no vertex input: the grid is implicit
-    d.fragment = "terrain.frag";
+    const std::string plain = format.mesh_shader("terrain.frag");
+    d.fragment = plain;
     d.layout = layout_;
     d.cull = VK_CULL_MODE_NONE;
     d.color_formats = format.color_formats();
@@ -255,10 +256,12 @@ bool TerrainPass::create_pipelines(const TargetFormat& format) {
     d.view_mask = format.view_mask();
     d.samples = format.samples;
     pipes.nodes = create_graphics_pipeline(ctx_.gpu(), d);
-    d.fragment = "terrain.frag+SUN_SHADOWS";
+    const std::string shadowed = format.mesh_shader("terrain.frag+SUN_SHADOWS");
+    d.fragment = shadowed;
     pipes.nodes_shadowed = create_graphics_pipeline(ctx_.gpu(), d);
     d.vertex = "backdrop.vert";
-    d.fragment = "backdrop.frag";
+    const std::string backdrop = format.mesh_shader("backdrop.frag");
+    d.fragment = backdrop;
     d.bindings = {{0, sizeof(TerrainRenderer::Vertex), VK_VERTEX_INPUT_RATE_VERTEX}};
     d.attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
                     {1, 0, VK_FORMAT_R8G8B8A8_SNORM, 12},

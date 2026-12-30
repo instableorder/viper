@@ -4,6 +4,7 @@
 // through the atmosphere and by the sky, then hazed like the terrain.
 #include "atmosphere.glsl"
 #include "cloud_shade.glsl"
+#include "triangles.glsl"
 #include "materials.glsl"
 
 layout(location = 0) in vec3 in_rel;
@@ -28,4 +29,5 @@ void main() {
     // Under a closed sky the haze lies in the shade, too.
     vec3 L = lit * ap.a + ap.rgb * frame.sun_illum.rgb * cloud.haze;
     out_color = vec4(min(L * exposure.pre_exposure, vec3(HDR_MAX)), 0.0);
+    out_color = with_triangles(out_color);
 }

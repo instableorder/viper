@@ -50,14 +50,13 @@ bool CockpitPass::create_pipelines(const TargetFormat& format) {
     Pipes pipes;
     GraphicsPipelineDesc p;
     p.vertex = "cockpit.vert";
-    p.fragment = "cockpit.frag";
+    const std::string shader =
+        format.mesh_shader(format.has_velocity() ? "cockpit_velocity.frag" : "cockpit.frag");
+    p.fragment = shader;
     p.layout = layout_;
     p.cull = VK_CULL_MODE_NONE;  // placeholder geometry has no consistent winding
     p.color_formats = format.color_formats();
     p.write_masks = format.write_masks(true);
-    if (format.has_velocity()) {
-        p.fragment = "cockpit_velocity.frag";
-    }
     p.depth_format = format.depth;
     p.view_mask = format.view_mask();
     p.samples = format.samples;

@@ -127,6 +127,7 @@ public:
         return dev_.storage_image_extended();
     }
     [[nodiscard]] bool texture_bc() const noexcept { return dev_.texture_bc(); }
+    [[nodiscard]] bool barycentrics() const noexcept { return dev_.barycentrics(); }
     [[nodiscard]] bool pipeline_statistics() const noexcept { return dev_.pipeline_statistics(); }
     [[nodiscard]] bool fragment_counts() const noexcept { return dev_.fragment_counts(); }
     [[nodiscard]] bool bindless() const noexcept { return dev_.bindless(); }
