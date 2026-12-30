@@ -204,9 +204,10 @@ class Folders(unittest.TestCase):
         out = self.dir / "out"
         out.mkdir()
         (out / "something").write_text("kept")
-        code, printed = self.run_ab("run", out, *self.two_programs(), "--views", self.dir / "list.views")
-        self.assertEqual(code, 2)
-        self.assertIn("is not empty", printed)
+        for there in (out, out / "something"):
+            code, printed = self.run_ab("run", there, *self.two_programs(), "--views", self.dir / "list.views")
+            self.assertEqual(code, 2)
+            self.assertIn("is there already", printed)
         self.assertFalse(self.journal.exists())
 
     def test_what_run_needs(self):

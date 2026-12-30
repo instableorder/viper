@@ -81,8 +81,8 @@ def turns(names: list[str], round_index: int) -> list[str]:
 
 def refused(args: argparse.Namespace) -> str:
     """Why this cannot be run, or nothing."""
-    if args.out.exists() and any(args.out.iterdir()):
-        return f"{args.out} is not empty: results are never written over"
+    if args.out.exists() and (not args.out.is_dir() or any(args.out.iterdir())):
+        return f"{args.out} is there already: results are never written over"
     names = [v.split("=", 1)[0] for v in args.variant if "=" in v]
     if len(names) != len(args.variant) or not all(re.fullmatch(r"[\w.+-]+", n) for n in names):
         return "each --variant is NAME=COMMAND, with a name that can be a folder's"
