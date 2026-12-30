@@ -182,6 +182,8 @@ public:
     // albedo and normal arrays, and its gpu::TerrainDetail record. Present
     // (as 1-layer stand-ins) without a set too.
     [[nodiscard]] Image& classes() noexcept { return classes_; }
+    // The gloss of these classes' materials (R8), to be filtered.
+    [[nodiscard]] Image& gloss() noexcept { return gloss_; }
     [[nodiscard]] Image& detail_albedo() noexcept { return detail_albedo_; }
     [[nodiscard]] Image& detail_normal() noexcept { return detail_normal_; }
     [[nodiscard]] Buffer& detail_buffer() noexcept { return detail_; }
@@ -298,6 +300,7 @@ private:
         VkDeviceSize heights;
         VkDeviceSize texels;
         VkDeviceSize classes;
+        VkDeviceSize gloss;
         VkDeviceSize sharp;
     };
     static constexpr VkDeviceSize kNoTexels = ~VkDeviceSize{0};  // Copy::texels, sharp: none
@@ -308,6 +311,8 @@ private:
     Image sharp_albedo_;  // kSharpSize: the children's imagery, then albedo_'s mips
     Image horizon_;       // R8 horizon angle per node (kHorizonSize^2 per layer)
     Image classes_;       // R8_UINT surface classes per node (kClassSize^2 per layer)
+    Image gloss_;         // R8 gloss of these classes (kClassSize^2 per layer)
+    std::array<std::uint8_t, 256> class_gloss_{};  // by surface class
     Image detail_albedo_;
     Image detail_normal_;
     Buffer detail_;  // gpu::TerrainDetail

@@ -6,10 +6,13 @@
 #ifndef VIPER_TERRAIN_DETAIL_GLSL
 #define VIPER_TERRAIN_DETAIL_GLSL
 
-layout(set = 1, binding = 5) uniform usampler2DArray terrain_classes;  // texelFetch only
+#extension GL_EXT_control_flow_attributes : require
+
+layout(set = 1, binding = 5) uniform usampler2DArray terrain_classes;  // unfiltered
 layout(set = 1, binding = 6) uniform sampler2DArray detail_albedo;     // rgb colour, a height
 layout(set = 1, binding = 7) uniform sampler2DArray detail_normal;     // rg: x east, y north
-layout(set = 1, binding = 8, std430) readonly buffer TerrainDetailBlock {
+layout(set = 1, binding = 10) uniform sampler2DArray terrain_glosses;  // of the classes' materials
+layout(set = 1, binding = 8, std140) uniform TerrainDetailBlock {
     TerrainDetail detail;
 };
 
@@ -127,75 +130,71 @@ bool terrain_detail(int layer, TerrainSlot s, vec2 uv, DetailFrame fr, vec3 n, f
                     detail_noise(p * 0.2 + 17.0, VIPER_TERRAIN_DETAIL_PERIOD * 0.2)) -
                0.5;
     vec2 t = (uv + wob * 6.0 / s.detail.zw) * float(VIPER_TERRAIN_CLASS_SIZE) - 0.5;
-    ivec2 i0 = ivec2(floor(t));
-    vec2 f = t - vec2(i0);
-    int mats[5];
-    float w[5];
-    float cw[4] = float[4]((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y,
-                           f.x * f.y);
-    int count = 0;
-    float steep = 1.0 - smoothstep(0.80, 0.90, flatness);  // about 37 to 26 degrees
+    vec2 f = fract(t);
+    uvec4 classes = textureGather(terrain_classes, vec3((floor(t) + 1.0) / float(VIPER_TERRAIN_CLASS_SIZE), float(layer)));
+    ivec4 mats = ivec4(detail_material_of(classes.x), detail_material_of(classes.y), detail_material_of(classes.z),
+                       detail_material_of(classes.w));
     int slope_m = int(detail.info.w);
-    if (slope_m < 0) {
-        steep = 0.0;
+    float steep = slope_m < 0 ? 0.0 : 1.0 - smoothstep(0.80, 0.90, flatness);  // about 37 to 26 degrees
+
+    // Nearly everywhere there is one material, and nothing to blend.
+    bool alone = steep <= 0.0 && all(equal(mats, mats.xxxx));
+    if (alone && mats.x < 0) {
+        return false;
     }
-    for (int q = 0; q < 4; ++q) {
-        ivec2 c = clamp(i0 + ivec2(q & 1, q >> 1), ivec2(0),
-                        ivec2(VIPER_TERRAIN_CLASS_SIZE - 1));
-        int m = detail_material_of(texelFetch(terrain_classes, ivec3(c, layer), 0).r);
-        float wq = cw[q] * (1.0 - steep);
-        bool merged = false;
-        for (int e = 0; e < count; ++e) {
-            if (mats[e] == m) {
-                w[e] += wq;
-                merged = true;
-            }
-        }
-        if (!merged) {
-            mats[count] = m;
-            w[count] = wq;
-            ++count;
-        }
+    if (alone && mats.x != slope_m) {
+        vec4 only;
+        vec2 lean;
+        detail_sample(mats.x, p, fr.dpx.xy, fr.dpy.xy, only, lean);
+        vec3 share = only.rgb / max(detail.mean[mats.x].rgb, vec3(0.01));
+        ratio = mix(vec3(1.0), clamp(share, vec3(0.2), vec3(3.0)), fade);
+        bump = (fr.east * lean.x + fr.north * lean.y) * fade;
+        return true;
     }
-    if (steep > 0.0) {
-        bool merged = false;
-        for (int e = 0; e < count; ++e) {
-            if (mats[e] == slope_m) {
-                w[e] += steep;
-                merged = true;
-            }
-        }
-        if (!merged) {
-            mats[count] = slope_m;
-            w[count] = steep;
-            ++count;
-        }
-    }
+
+    // The weight of each material, at the first corner that has it; the slope's is the last. Positions in
+    // these arrays are known when the loops are unrolled: looked up as they come, they cost more than the
+    // textures.
+    vec4 corners = vec4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y)) * (1.0 - steep);
+    float w[5];
+    w[0] = dot(vec4(equal(mats, mats.xxxx)), corners);
+    w[1] = mats.y == mats.x ? 0.0 : dot(vec4(equal(mats, mats.yyyy)), corners);
+    w[2] = any(equal(mats.xy, mats.zz)) ? 0.0 : dot(vec4(equal(mats, mats.zzzz)), corners);
+    w[3] = any(equal(mats.xyz, mats.www)) ? 0.0 : corners.w;
+    w[4] = steep;
 
     // Each material's texture, then the blend: where two meet, the one
     // whose height stands higher shows (stones through sand, not a fade).
     vec4 a[5];
     vec3 nm[5];
     float top = -1.0;
-    for (int e = 0; e < count; ++e) {
-        if (mats[e] < 0 || w[e] <= 0.0) {
-            a[e] = vec4(1.0, 1.0, 1.0, 0.5);  // no material here: the imagery as it is
-            nm[e] = vec3(0.0);
-        } else if (mats[e] == slope_m) {
-            detail_sample_triplanar(mats[e], fr, n, a[e], nm[e]);
-            a[e].rgb /= max(detail.mean[mats[e]].rgb, vec3(0.01));
-        } else {
+    [[unroll]] for (int e = 0; e < 5; ++e) {
+        a[e] = vec4(1.0, 1.0, 1.0, 0.5);  // no material here: the imagery as it is
+        nm[e] = vec3(0.0);
+        int m = e < 4 ? mats[e] : slope_m;
+        if (e < 4 && m >= 0 && m == slope_m) {
+            w[4] += w[e];
+            w[e] = 0.0;
+        }
+        if (w[e] <= 0.0) {
+            continue;
+        }
+        if (e == 4) {
+            detail_sample_triplanar(m, fr, n, a[e], nm[e]);
+        } else if (m >= 0) {
             vec2 b2;
-            detail_sample(mats[e], p, fr.dpx.xy, fr.dpy.xy, a[e], b2);
+            detail_sample(m, p, fr.dpx.xy, fr.dpy.xy, a[e], b2);
             nm[e] = fr.east * b2.x + fr.north * b2.y;
-            a[e].rgb /= max(detail.mean[mats[e]].rgb, vec3(0.01));
+        }
+        if (m >= 0) {
+            a[e].rgb /= max(detail.mean[m].rgb, vec3(0.01));
         }
         top = max(top, a[e].a + w[e]);
     }
     float sum = 0.0;
     vec3 r = vec3(0.0);
     vec3 b = vec3(0.0);
-    for (int e = 0; e < count; ++e) {
+    [[unroll]] for (int e = 0; e < 5; ++e) {
         float we = w[e] > 0.0 ? max(a[e].a + w[e] - top + 0.25, 0.0) : 0.0;
         r += a[e].rgb * we;
         b += nm[e] * we;
@@ -219,16 +218,7 @@ float terrain_gloss(int layer, vec2 uv, float flatness) {
     if (detail.info.x <= 0.0) {
         return 0.0;
     }
-    vec2 t = uv * float(VIPER_TERRAIN_CLASS_SIZE) - 0.5;
-    ivec2 i0 = ivec2(floor(t));
-    vec2 f = t - vec2(i0);
-    float g[4];
-    for (int q = 0; q < 4; ++q) {
-        ivec2 c = clamp(i0 + ivec2(q & 1, q >> 1), ivec2(0), ivec2(VIPER_TERRAIN_CLASS_SIZE - 1));
-        int m = detail_material_of(texelFetch(terrain_classes, ivec3(c, layer), 0).r);
-        g[q] = m < 0 ? 0.0 : detail.materials[m].z;
-    }
-    float gloss = mix(mix(g[0], g[1], f.x), mix(g[2], g[3], f.x), f.y);
+    float gloss = textureLod(terrain_glosses, vec3(uv, float(layer)), 0.0).r;
     int slope_m = int(detail.info.w);
     if (slope_m >= 0) {
         gloss = mix(gloss, detail.materials[slope_m].z, 1.0 - smoothstep(0.80, 0.90, flatness));

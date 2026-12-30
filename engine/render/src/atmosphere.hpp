@@ -52,7 +52,7 @@ public:
     [[nodiscard]] const Buffer& sky_irradiance() const noexcept { return irradiance_; }
     // For a compute pass that reads it.
     [[nodiscard]] BufferAccess sky_irradiance_in_compute() noexcept {
-        return {&irradiance_, BufferUse::StorageReadCompute};
+        return {&irradiance_, BufferUse::Uniform};
     }
 
     // The mist of the frame uniforms.

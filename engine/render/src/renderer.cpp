@@ -600,7 +600,7 @@ bool Renderer::create_view_sets(ViewState& v) {
             .image(kSkyviewLut, kSampled, a.skyview().view, kRead, s)
             .image(kAerialLut, kSampled, a.aerial().view, kRead, s)
             .buffer(kExposureBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_->exposure.buffer())
-            .buffer(kSkyIrradianceBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, a.sky_irradiance())
+            .buffer(kSkyIrradianceBuffer, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, a.sky_irradiance())
             .image(kAirPlaces, kSampled, m_->atmosphere.air_places().view, kRead, a.repeating())
             .write(dev_.device(), v.sets[i]);
     }
