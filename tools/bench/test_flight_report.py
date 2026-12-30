@@ -188,6 +188,25 @@ class FlightReport(unittest.TestCase):
             self.assertEqual(fr.main(["--list", str(listed)]), 0)
         self.assertEqual(printed.getvalue().splitlines()[1:], table[1:])
 
+    def test_recorded_stretches(self):
+        def frame(i, far, missed=0):
+            return json.dumps({"frame": i, "span_ms": 4 + far, "at_s": i / 75, "missed": missed, "seen": f"--view {i}",
+                               "passes": [{"name": "scene", "ms": 2.0}, {"name": "clouds far", "ms": far}]})
+
+        log = self.dir / "viper-1.log"
+        self.assertEqual(fr.recorded(log), [])
+        frames = [frame(i, 2.0 if i < 1200 else 3.5, int(i == 1225)) for i in range(1000, 1300)]
+        frames += [frame(i, 1.0 if i != 5100 else 9.0) for i in range(5000, 5300)] + ['{"frame": 53']
+        (self.dir / "viper-1-frames.jsonl").write_text("\n".join(frames))
+        self.assertEqual(fr.recorded(log)[1:], [
+            "Recorded frame by frame (viper-1-frames.jsonl)",
+            "  0:13 for 4.0 s: 300 frames, 1 missed; GPU typical 6.00, most 7.50 ms",
+            "    first second 6.00 ms, before the first late frame 7.50: clouds far +1.50",
+            "    heaviest frame, 7.50 ms: --view 1200",
+            "  1:06 for 4.0 s: 300 frames, 0 missed; GPU typical 5.00, most 13.00 ms",
+            "    first second 5.00 ms, heaviest 5.00: nothing grew",
+            "    heaviest frame, 13.00 ms: --view 5100"])
+
     def test_nothing_to_do(self):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(fr.main([]), 2)

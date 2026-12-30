@@ -4,9 +4,12 @@
 
 #include <viper/bench/bench.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
 #include <fstream>
+#include <iterator>
 #include <span>
 #include <sstream>
 #include <string>
@@ -548,6 +551,38 @@ VIPER_TEST("bench: a sweep run's row states both ends and the sampled frames") {
     CHECK(contains(format_row(info, s),
                    "\"sweep\":{\"from\":{\"name\":\"a\",\"air\":\"36,-115,3000,90,200\"},"
                    "\"to\":{\"name\":\"b\",\"air\":\"37,-116,5000,180,400\"},\"frames\":2}"));
+}
+
+VIPER_TEST("bench: the flight recorder writes what was before and after, each frame once") {
+    FlightRecorder recorder{2};
+    std::vector<std::string> lines;
+    const auto fly = [&](std::uint64_t from, std::uint64_t to) {
+        for (std::uint64_t f = from; f < to; ++f) {
+            FrameRecord r;
+            r.span_ms = static_cast<double>(f) - 2.0;  // of the frame two before
+            recorder.add({f, static_cast<double>(f) / 75.0, f == 1000 ? 1U : 0U, "--view"}, r);
+            if (f == 1000 || f == 1020 || f == 1500) {
+                recorder.keep();
+            }
+            std::vector<std::string> due = recorder.due();
+            CHECK(due.size() <= 8);
+            std::ranges::move(due, std::back_inserter(lines));
+        }
+    };
+    fly(0, 1000);
+    CHECK(lines.empty());
+    fly(1000, 1400);
+    // From 3 s before the first moment to 1 s after the second.
+    CHECK(lines.size() == 320);
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        const std::uint64_t f = 776 + i;
+        CHECK(lines[i].starts_with(std::format("{{\"frame\":{},\"span_ms\":{}.0000,", f, f)));
+        CHECK(contains(lines[i], f == 1000 ? "\"missed\":1" : "\"missed\":0"));
+    }
+    CHECK(lines.front().ends_with(",\"at_s\":10.3467,\"missed\":0,\"seen\":\"--view\"}"));
+    fly(1400, 2000);
+    CHECK(lines.size() == 620);
+    CHECK(lines[320].starts_with("{\"frame\":1276,"));
 }
 
 VIPER_TEST("bench: a frame's series line") {

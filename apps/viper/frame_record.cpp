@@ -1,5 +1,6 @@
 #include "frame_record.hpp"
 
+#include <viper/core/log.hpp>
 #include <viper/render/renderer.hpp>
 
 #include <utility>
@@ -26,6 +27,21 @@ bench::FrameRecord FrameRecords::next(const render::Renderer& renderer) {
         r.blocks_visible = ss->blocks_visible;
     }
     return r;
+}
+
+void FlightRecording::after_frame(bench::FlownFrame now, bench::FrameRecord record) {
+    recorder_.add(std::move(now), std::move(record));
+    for (const std::string& line : recorder_.due()) {
+        if (lines_ == kMostLines) {
+            return;
+        }
+        if (lines_++ == 0) {
+            out_.open(file_, std::ios::binary);
+            VIPER_LOG_INFO("app", "frames around late and marked ones: {}", file_.string());
+        }
+        out_ << line << '\n';
+    }
+    out_.flush();
 }
 
 }  // namespace viper::app

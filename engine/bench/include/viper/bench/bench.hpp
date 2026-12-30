@@ -281,6 +281,46 @@ private:
     LateFrames late_;
 };
 
+// ---- flight recorder ------------------------------------------------------------
+
+// What is known about a frame as it is submitted.
+struct FlownFrame {
+    std::uint64_t frame = 0;
+    double at_s = 0.0;         // on the log's clock
+    std::uint32_t missed = 0;  // headset periods without a new picture before it
+    std::string seen;          // the options that show the view again
+};
+
+// Holds the latest seconds of a flight, frame by frame. When something happens keep() has the
+// frames before and after it written down, as lines like those of a series (format_frame).
+class FlightRecorder {
+public:
+    static constexpr std::uint64_t kBefore = 225;  // 3 s at 75 Hz
+    static constexpr std::uint64_t kAfter = 75;
+
+    // A frame's GPU times are known `gpu_delay` frames later.
+    explicit FlightRecorder(std::uint32_t gpu_delay) : gpu_delay_(gpu_delay) {}
+
+    // One frame was submitted. `record`: of the frame `gpu_delay` before.
+    void add(FlownFrame now, FrameRecord record);
+    void keep();
+    // The next lines to write, a few at a time: all at once would hold up the frame.
+    [[nodiscard]] std::vector<std::string> due();
+
+private:
+    struct Entry {
+        FlownFrame flown;
+        FrameRecord record;
+    };
+    static constexpr std::uint64_t kAtOnce = 8;
+    static constexpr std::size_t kKept = kBefore + kAfter;
+    std::uint32_t gpu_delay_;
+    std::array<Entry, kKept> entries_{};
+    std::uint64_t added_ = 0;
+    std::uint64_t next_ = 0;   // the next one to write,
+    std::uint64_t until_ = 0;  // up to this one
+};
+
 // ---- result row -------------------------------------------------------------------
 
 struct VrInfo {

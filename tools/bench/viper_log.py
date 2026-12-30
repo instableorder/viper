@@ -5,6 +5,7 @@
                `--bench-series` file
     snapshots  the `render gpu` line a log gets every 5 s: each pass's smoothed time
                just then, and its peak since the line before
+    recorded   the file a flight leaves beside its log: every frame around late and marked ones
     windows    the `perf` line a log gets every 5 s: frames a second over those 5 s
 
 Medians and percentiles are those of the bench (engine/bench: nearest rank, always one
@@ -80,6 +81,13 @@ class Frame:
     passes: dict[str, float]
 
 
+def frame_of(record: dict) -> Frame:
+    passes: dict[str, float] = {}
+    for p in record["passes"]:
+        passes[p["name"]] = passes.get(p["name"], 0.0) + float(p["ms"])
+    return Frame(float(record["span_ms"]), passes)
+
+
 def read_frames(path: Path, skip_frames: int = START_FRAMES) -> list[Frame]:
     """Every drawn frame but the first ones."""
     frames = []
@@ -90,11 +98,37 @@ def read_frames(path: Path, skip_frames: int = START_FRAMES) -> list[Frame]:
         record = json.loads(line[start:])
         if record["frame"] < skip_frames:
             continue
-        passes: dict[str, float] = {}
-        for p in record["passes"]:
-            passes[p["name"]] = passes.get(p["name"], 0.0) + float(p["ms"])
-        frames.append(Frame(float(record["span_ms"]), passes))
+        frames.append(frame_of(record))
     return frames
+
+
+@dataclass
+class Recorded:
+    index: int
+    at_s: float
+    missed: int  # headset periods without a new picture before it
+    seen: str  # the options of `viper` that show the view again
+    gpu: Frame
+
+
+def recorded_path(log: Path) -> Path:
+    return log.with_name(log.stem + "-frames.jsonl")
+
+
+def read_recorded(path: Path) -> list[list[Recorded]]:
+    """The stretches the flight recorder wrote, each without a gap. A flight that was cut off
+    may have left half a line at the end."""
+    stretches: list[list[Recorded]] = []
+    for line in path.read_text(errors="replace").splitlines():
+        try:
+            r = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        frame = Recorded(r["frame"], float(r["at_s"]), r["missed"], r["seen"], frame_of(r))
+        if not stretches or frame.index != stretches[-1][-1].index + 1:
+            stretches.append([])
+        stretches[-1].append(frame)
+    return stretches
 
 
 def measured_frames(frames: list[Frame]) -> Measured:
