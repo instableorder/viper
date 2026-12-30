@@ -226,7 +226,9 @@ VIPER_TEST("sound: cockpit sound follows engine power and airspeed") {
     const auto s_mil = render_steady(mil, 1.0);
     const auto s_ab = render_steady(ab, 1.0);
     CHECK(db(rms(s_mil)) > db(rms(s_idle)) + 6.0);  // MIL clearly louder than idle
-    CHECK(db(rms(s_ab)) > db(rms(s_mil)) + 2.0);
+    // The afterburner is noticed, but is no jump in loudness.
+    const double step = db(rms(render_steady(ab, 8.0))) - db(rms(render_steady(mil, 8.0)));
+    CHECK(step > 1.2 && step < 2.8);
     CHECK(rms(s_ab) < 0.5);
 
     // Exhaust noise is left behind with speed.

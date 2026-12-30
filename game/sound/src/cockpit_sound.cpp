@@ -280,8 +280,7 @@ void CockpitSound::control(const CockpitInput& in) noexcept {
     }
 
     // Gain and frequency targets.
-    target_[gRoar] =
-        db_to_gain(t.roar_db + (1.0F - pm) * t.roar_idle_db) * (1.0F + 0.5F * ab) * kRoarNorm;
+    target_[gRoar] = db_to_gain(t.roar_db + (1.0F - pm) * t.roar_idle_db) * kRoarNorm;
     target_[gFanHz] = lerp(t.fan_idle_hz, t.fan_mil_hz, n);
     const float fade = std::clamp(
         (target_[gFanHz] / t.fan_mil_hz - kWhineFadeFrom) / (kWhineFadeTo - kWhineFadeFrom), 0.0F,
@@ -290,6 +289,8 @@ void CockpitSound::control(const CockpitInput& in) noexcept {
     target_[gBreath] = std::max(1.0F - std::max(in.qbar, 0.0F) / kCleanInflowPa, 0.0F);
     target_[gCore] = db_to_gain(t.core_db) * kToneNorm;
     target_[gCoreHz] = lerp(t.core_idle_hz, t.core_mil_hz, n);
+    // The afterburner adds exhaust noise only, about 2 dB in all: the pilot sits
+    // ahead of the jet's roar. An estimate, the videos hide loudness.
     // Exhaust noise follows the exhaust's speed relative to the air around it
     // (third power of it; the exhaust at about three times the speed of sound).
     const float left_behind = std::pow(std::max(1.0F - in.mach / 3.0F, 0.0F), 3.0F);

@@ -141,7 +141,7 @@ struct CockpitTuning {
     float master_db = 0.0F;
     // engine speed: n = (min(P3, 50) / 50) ^ rpm_curve, 0 at idle, 1 at MIL
     float rpm_curve = 0.5F;
-    float roar_db = -22.0F;       // at MIL
+    float roar_db = -22.0F;       // at MIL and above
     float roar_idle_db = -10.0F;  // relative to MIL, at idle
     float roar_idle_hz = 650.0F;  // low-pass corner
     float roar_mil_hz = 850.0F;
@@ -164,8 +164,8 @@ struct CockpitTuning {
     float buffet_db = -20.0F;
     float buffet_alpha = 15.0F;  // deg where it starts (estimated)
     float ecs_db = -45.0F;
-    float runway_db = -24.0F;  // at 70 m/s
-    float joint_db = -22.0F;
+    float runway_db = -30.0F;  // at 70 m/s
+    float joint_db = -28.0F;
     float joint_spacing = 7.5F;  // m between slab joints (estimated)
     float wheelbase = 4.0F;      // m nose to main gear (approximate)
     float gear_motor_db = -36.0F;

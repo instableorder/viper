@@ -5,7 +5,7 @@ recording is played). `cockpit_sound.hpp` lists the layers; in short:
 
 | Layer | Driven by | What it is |
 | --- | --- | --- |
-| roar | engine power | broadband noise, low-passed, louder with power |
+| roar | engine power | broadband noise, low-passed, louder with power up to MIL |
 | fan | engine speed (estimated from power) | the whine: 1750 Hz at idle, slides up with the fan, fades out from 83 % fan speed and is gone at full power; a clean tone in flight, with a breathy band around it standing still |
 | core | engine speed | a hum, 610 Hz at idle to 880 Hz at full power |
 | exhaust | engine power, Mach number | noise around 500 Hz, flickering in afterburner, left behind with speed; a thump at light-off |
@@ -45,7 +45,8 @@ Cameras take highs away, never add them, so the highs follow the brighter
 videos. The engine model has one state, power P3 (0 idle, 50 MIL, 100 max AB),
 and no spool speeds: engine speed is `(min(P3, 50) / 50) ^ rpm_curve` between
 idle and MIL. When the model gains spool speeds, the tones should follow them.
-Buffet onset, runway slab spacing and the light-off thump are tuned by ear.
+The afterburner's step (about 2 dB), the runway's level, buffet onset, runway
+slab spacing and the light-off thump are estimates.
 
 **Sources.** Public material only (DR-39 source rules).
 
