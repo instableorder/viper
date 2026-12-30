@@ -168,6 +168,12 @@ void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
     if (ImGui::SliderFloat("sharpening", &n.sharpen, 0.0F, 1.5F, "%.2f")) {
         settings_.clouds_tuned = n;
     }
+    double close = static_cast<double>(n.close_scale);
+    slider_on_release("clouds within 400 m: resolution", clouds_close_scale_, close, 0.3, 1.0);
+    if (static_cast<float>(close) != n.close_scale) {
+        n.close_scale = static_cast<float>(close);
+        settings_.clouds_tuned = n;
+    }
     ImGui::Checkbox("far clouds once for both eyes", &settings_.clouds_far_view);
     slider("far clouds: kept from last frames", settings_.clouds_keep, 0.0, 0.98, "%.2f");
     ImGui::EndDisabled();

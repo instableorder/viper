@@ -263,7 +263,7 @@ four it lies between: it overshoots, and from frame to frame that adds up to whi
 
 *The march* (`clouds_march.glsl`, `weather_march` in `clouds_weather_march.glsl`) is a fullscreen fragment pass in the multiview path, smaller than the target
 (in a view with several cameras by angle: as fine as that scale on a 1080p, 60 degree screen,
-`march_extent_by_angle`), from the layer's entry to the resolved depth, the layer's exit or the end of the clouds' range (`Weather::reach`). The
+`march_extent_by_angle`; the first 400 m in front of the picture both eyes share coarser still, `QualityNumbers::close_scale`), from the layer's entry to the resolved depth, the layer's exit or the end of the clouds' range (`Weather::reach`). The
 time it takes hangs first on the few rays that look most often, level ones that pass close to many clouds
 on their way to the horizon. So there is a hard limit of looks (`QualityNumbers::steps`). In clear air a ray goes on as far as the
 map says that there is no cloud; its steps grow with the distance, as the size of a march pixel does; and one that falls

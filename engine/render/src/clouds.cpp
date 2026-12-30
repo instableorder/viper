@@ -105,7 +105,7 @@ QualityNumbers quality_numbers(Quality q) noexcept {
         case Quality::Target: break;
         case Quality::Low: return {0.65, 0.8F, 128, 96, 0.7F};
     }
-    return {0.82, 0.8F, 128, 128};
+    return {0.82, 0.8F, 128, 128, 1.0F, 0.7F};
 }
 
 std::uint32_t effective_steps(std::uint32_t requested, Quality q) noexcept {

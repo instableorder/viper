@@ -155,7 +155,7 @@ void march() {
     ivec2 full = textureSize(scene_depth, 0).xy;
     ivec2 centre_px = ivec2((ndc * 0.5 + 0.5) * vec2(full));
     // Full-size pixels per march pixel, along each axis.
-    ivec2 span = clamp(ivec2(ceil(fwidth(ndc) * 0.5 * vec2(full))), ivec2(1), ivec2(5));
+    ivec2 span = clamp(ivec2(ceil(fwidth(ndc) * 0.5 * vec2(full))), ivec2(1), ivec2(8));
     // Depth 1 is the hidden-area mask (eye_mask.vert), no surface: it must not
     // cut the march short for the visible pixels beside it.
     float depth = 0.0;
