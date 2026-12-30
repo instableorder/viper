@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import flight_report as fr  # noqa: E402
 
 SETTINGS = ("render scale 1.00, headset sharp to {sharp}, msaa 4, terrain 4.0 px, houses from 0.5 px, "
-            "clouds target at 0.82")
+            "clouds target at 0.82, close 0.50, far 320 steps")
 
 
 def line(at, channel, text, level="INFO"):

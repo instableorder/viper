@@ -12,7 +12,7 @@ SNAPSHOT = ("[   16.210] [t=      5776] INFO  render   gpu 5.88 ms: display (mfd
             "shadow draw 0 0.010 scene 2.170 clouds far keep 0.276 tonemap 0.070 hud 0.007 tonemap 0.070 hud 0.007; "
             "terrain 542 drawn, 1032 resident, 0 pending, level 18, load 4.5 ms, 0 shadow updates (1032 since start), "
             "nodes per grid 16: 127 32: 124, 2899 k tris; memory 3607 MB used, 26157 MB left; settings: render scale "
-            "1.00, headset sharp to 0.70, msaa 4, terrain 4.0 px, houses from 0.5 px, clouds target at 0.82; peak "
+            "1.00, headset sharp to 0.70, msaa 4, terrain 4.0 px, houses from 0.5 px, clouds target at 0.82, close 0.50, far 320 steps; peak "
             "since last line: scene 2.898 shadow cull 0 0.052 tonemap 0.727")
 WINDOW = ("[    7.395] [t=      2274] INFO  perf     454.5 ticks/s, tick mean 0.008 ms p99 0.018 max 0.102 | "
           "41.0 fps, frame mean 27.74 ms p99 341.62 max 681.70 | dropped ticks 0")
@@ -46,7 +46,7 @@ class ViperLog(unittest.TestCase):
         self.assertEqual(shot.passes["clouds far keep"], 0.276)
         self.assertNotIn("terrain", shot.passes)
         self.assertTrue(shot.settings.startswith("render scale 1.00, headset sharp to 0.70"))
-        self.assertTrue(shot.settings.endswith("clouds target at 0.82"))
+        self.assertTrue(shot.settings.endswith("clouds target at 0.82, close 0.50, far 320 steps"))
         self.assertEqual(shot.peaks, {"scene": 2.898, "shadow cull 0": 0.052, "tonemap": 0.727})
 
     def test_snapshot_from_before_settings_and_peaks(self):
