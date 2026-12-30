@@ -41,12 +41,16 @@ decks-dusk  --clouds-weather decks --view 36.12,-115.18,3600,250,10 --utc 2026-0
 `--two-eyes` draws both eyes of a headset, 3560 x 3560 each, without there being one, and shows the left: pictures and
 times as in VR, but without cockpit and hidden-area mask.
 
-Two runs of one build give the same pictures but for single pixels, and the same times to about 0.02 ms. So a change can
-be judged by a run before and one after it:
+Two runs of one build give the same pictures but for single pixels, so the pictures of a change can be judged by a run
+before and one after it:
 
 ```sh
 tests/render/compare_views.py BEFORE AFTER --sheet changes.jpg    # needs numpy and Pillow
 ```
+
+The times of two such runs mostly agree to a few hundredths of a millisecond, but now and then a run comes out a
+millisecond or more slower with nothing in it to show that: for what a change costs, run both programs in turn with
+`tools/bench/ab.py` (tools/bench/README.md).
 
 `skies.views` has every sky, from under or beside its clouds and from above. `tools/local/check.sh skies` runs it, with
 validation layers, and shows what has changed since the last time: once before a change to the renderer, once after it.

@@ -198,6 +198,7 @@ step_lint() {
     py "model validator tests" tools/art/test_check_model.py
     py "bench results table tests" tools/bench/test_update_results.py
     py "bench log reader tests" tools/bench/test_viper_log.py
+    py "A against B tests" tools/bench/test_ab.py
     py "stress tool tests" tools/stress/test_stress_tools.py
     py "terrain test theatre" tools/terrain/check_theatre.py data/terrain/nellis-test
     return $rc
