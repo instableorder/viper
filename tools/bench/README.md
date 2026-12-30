@@ -111,6 +111,10 @@ Three things to know when reading it:
   (`--after`): things load, and the runtime changes its rate. Where a log does not say the
   headset's rate, give `--hz 75`.
 
+The log also has a `seen:` line after each look and each late frame: the options that show what the
+pilot saw just then (place, head, time, sky). Give them to `viper` with the flight's theatre and
+`--weather`, or put them in a `--views` list, to measure that very spot again.
+
 `--list FILE` keeps one line per flight and prints all flights as a table, oldest first: the
 series to see a change in. A log read again replaces its line; `--list FILE` alone prints the
 table. A log does not say which commit its program was built from: note it with the flight.
