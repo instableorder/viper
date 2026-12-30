@@ -90,7 +90,8 @@ public:
 // the left MFD then shows the placeholder; in game it shows the FCR page:
 // the radar's Track as a blip, the search state without one (review 189
 // m1; the slice's radar is always on in game).
-void build_displays(double utc_days, const flight::JetView& jet, bool in_game,
+// `ev100`: the exposure in use, which their brightness follows.
+void build_displays(double utc_days, const flight::JetView& jet, bool in_game, double ev100,
                     render::Scene& scene);
 
 // Days since J2000.0 parsed from "YYYY-MM-DDTHH:MM" (UTC); nullopt if malformed.

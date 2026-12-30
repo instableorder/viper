@@ -88,7 +88,7 @@ render::DisplayPicture picture(std::string name, const displays::Picture& p, VkE
 
 }  // namespace
 
-void build_displays(double utc_days, const flight::JetView& jet, bool in_game,
+void build_displays(double utc_days, const flight::JetView& jet, bool in_game, double ev100,
                     render::Scene& scene) {
     scene.displays.clear();
     if (!scene.cockpit) {
@@ -98,14 +98,14 @@ void build_displays(double utc_days, const flight::JetView& jet, bool in_game,
     // it holds one, the search state while it scans (the slice's radar is
     // always on in game, review 189 m1). The testbed (no game) keeps the
     // placeholder until the real pages come. The right MFD stays a
-    // placeholder until the real pages come. Symbol luminance, as the
-    // renderer sees it: the exposure is metered on the sunlit scene (white
-    // is about 10 times its average, tens of thousands of cd/m2 by day), so
-    // a real panel's few hundred cd/m2 comes out dark. Twice the first guess
-    // (600 and 400), still a tuning value: the "displays" brightness setting
-    // scales it while flying.
-    constexpr float kMfdLuminance = 1200.0F;  // cd/m2
-    constexpr float kDedLuminance = 800.0F;
+    // placeholder until the real pages come.
+    // Brightness as a share of the brightest the picture shows at this exposure
+    // (tonemapping's white): the panel's own dimmer and the pilot's eye keep the
+    // symbols readable in sunlight and at night. The "displays" brightness
+    // setting scales it while flying.
+    const auto white = static_cast<float>(1.2 * std::exp2(ev100));  // cd/m2
+    const float mfd_luminance = 0.5F * white;
+    const float ded_luminance = 0.5F * white;
     displays::Picture mfd_l;
     if (in_game) {
         // The track as the FCR shows it: the relative bearing and the slant
@@ -123,15 +123,15 @@ void build_displays(double utc_days, const flight::JetView& jet, bool in_game,
     } else {
         mfd_l = displays::mfd_placeholder({"FCR", "TEST", "DTE"}, 0, "STBY");
     }
-    scene.displays.push_back(picture("mfd_l", mfd_l, {512, 512}, 1.6F, kMfdLuminance));
+    scene.displays.push_back(picture("mfd_l", mfd_l, {512, 512}, 1.6F, mfd_luminance));
     scene.displays.push_back(picture("mfd_r",
                                      displays::mfd_placeholder({"SMS", "HSD", "TEST"}, 0, "SMS"),
-                                     {512, 512}, 1.6F, kMfdLuminance));
+                                     {512, 512}, 1.6F, mfd_luminance));
     displays::CniInput cni;
     // Days since J2000.0 start at noon.
     cni.seconds_of_day = std::fmod(utc_days + 0.5, 1.0) * 86400.0;
     scene.displays.push_back(
-        picture("ded", displays::ded(displays::cni_page(cni)), {512, 180}, 2.0F, kDedLuminance));
+        picture("ded", displays::ded(displays::cni_page(cni)), {512, 180}, 2.0F, ded_luminance));
 }
 
 FreeCamera free_camera(const render::SceneView& v) {

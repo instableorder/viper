@@ -2569,7 +2569,8 @@ int main(int argc, char** argv) {
                 // elapsed time in the testbed. In game: the FCR page, search
                 // state included (review 189 m1).
                 viper::app::build_displays(of_the_sim ? days : days + sim::seconds(tick) / 86400.0,
-                                           jet_view, game != nullptr, scene);
+                                           jet_view, game != nullptr, renderer->exposure().ev100,
+                                           scene);
                 scene.settings = settings;
                 if (!shot_wanted.empty() && !scene.views.empty()) {
                     const std::string about =
