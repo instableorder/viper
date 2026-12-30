@@ -11,12 +11,16 @@
 // ribbon is flat and just stops. Trees have no size and only the distance limit:
 // a forest is seen as a mass, and they do not stand where the photo has them.
 //
+// Instances of unique meshes are culled by the block (stress_blocks.hpp). One that is too
+// small by itself, in a block that is kept, the vertex shader folds away.
+//
 // Everything is in the scene frame (stress_content.hpp), float, with the
 // same arithmetic as the shader so the two agree on every sphere that is not
 // within rounding of a plane.
 #pragma once
 
 #include <viper/render/math.hpp>
+#include <viper/render/stress_blocks.hpp>
 #include <viper/render/stress_content.hpp>
 #include <viper/render/terrain_renderer.hpp>
 
@@ -64,9 +68,11 @@ struct CullParams {
 [[nodiscard]] bool too_small(const CullParams& params, const Sphere& s, float size) noexcept;
 // Small enough on screen for the far mesh, by the sphere's diameter.
 [[nodiscard]] bool takes_far_mesh(const CullParams& params, const Sphere& s) noexcept;
-// What the cull keeps.
+// Whether an instance is drawn.
 [[nodiscard]] bool visible(const CullParams& params, MeshMode mode, const Sphere& s,
                            float size) noexcept;
+// Whether the cull keeps a block: always if one of its members is visible.
+[[nodiscard]] bool keeps(const CullParams& params, const Block& block) noexcept;
 // The same kind of factor as distance_fade, near the size limit: 1 up to
 // (1 - kSizeFadeFraction) of its distance, 0 at it. Always 1 without a limit.
 [[nodiscard]] float size_fade(const CullParams& params, const Sphere& s, float size) noexcept;

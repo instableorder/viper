@@ -276,22 +276,25 @@ struct ModelPush {
 // The share of the size limit's distance over which a building sinks.
 #define VIPER_STRESS_SIZE_FADE 0.25
 
+// First what the cull looks at, the blocks (stress_blocks.hpp) and the instances of instanced
+// meshes; then the blocks' members, which the vertices of a block name. A block has only what is
+// marked with *.
 struct StressInstance {  // set 1 binding 0 (std430)
     vec4 position;       // xyz scene frame, w uniform scale
-    vec4 sphere;         // xyz bounding sphere centre (scene frame), w radius
-    vec4 orient;         // x cos(yaw), y sin(yaw) about up, z size (m, the size limit's; 0: none),
-                         // w 1: sinks into the ground near the size limit
-    int mesh;
+    vec4 sphere;         // * xyz bounding sphere centre (scene frame), w radius
+    vec4 orient;  // x cos(yaw), y sin(yaw) about up, * z size (m, the size limit's; 0: none),
+                  // w 1: sinks into the ground near the size limit
+    int mesh;     // * its row in the mesh table; none for a member
     int material;
-    int instanced;  // 1: the mesh is instanced (the cull's distance limit, before the mesh table)
-    float height;   // m above the ground, for the sun maps' smallest caster; 0: casts nothing
+    int instanced;  // * 1: the mesh is instanced (the cull's distance limit, before the mesh table)
+    float height;   // * m above the ground, for the sun maps' smallest caster; 0: casts nothing
 };
 
-struct StressMesh {  // set 1 binding 1 (std430)
+struct StressMesh {  // set 1 binding 1 (std430): the instanced meshes, then the blocks
     int first_index;
     int index_count;
     int vertex_offset;
-    int slot;       // -1: unique (one draw per visible instance); else its instanced draw
+    int slot;       // -1: a block (one draw if visible); else its instanced draw
     int list_base;  // instanced: where its visible instances start in the visible list
     int far_slot;   // the draw of its simpler mesh for small instances; -1: none
     int far_list_base;
@@ -332,8 +335,8 @@ struct StressPush {
 #define VIPER_SUN_NORMAL_TEXELS 1.5    // bias along the normal's horizontal part
 
 struct SunMapPush {
-    vec4 box;       // xy the level's centre in the map plane, z 2 / width, w unused
-    vec4 sun;       // xy map shift per metre of height, z height of depth 0, w depth per metre
+    vec4 box;  // xy the level's centre in the map plane, z 2 / width, w the lowest building (m)
+    vec4 sun;  // xy map shift per metre of height, z height of depth 0, w depth per metre
     int instanced;  // as in StressPush
     int list_base;
     int pad1;

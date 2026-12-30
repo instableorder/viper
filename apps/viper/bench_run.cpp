@@ -96,7 +96,7 @@ bool BenchRun::write(const render::Renderer& renderer, const render::RenderSetti
     }
     if (info_.stress) {
         if (const render::StressStats* st = renderer.stress_stats()) {
-            info_.stress->unique_visible = st->unique_visible;
+            info_.stress->blocks_visible = st->blocks_visible;
             info_.stress->instanced_visible = st->instanced_visible;
             info_.stress->tree_distance_m = st->tree_distance_m;
             info_.stress->min_pixels = st->min_pixels;
@@ -117,7 +117,7 @@ bool BenchRun::write(const render::Renderer& renderer, const render::RenderSetti
                                       .far_texels = sh.far_texels,
                                       .sun_elevation_deg = sh.sun_elevation_deg,
                                       .format = sh.d32 ? "D32" : "D16",
-                                      .building_casters = per_level(sh.buildings),
+                                      .block_casters = per_level(sh.blocks),
                                       .tree_casters = per_level(sh.trees_drawn)};
             }
         }

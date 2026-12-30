@@ -6,9 +6,11 @@
 #include <viper/core/binary_io.hpp>
 #include <viper/core/dmath.hpp>
 #include <viper/core/pcg.hpp>
+#include <viper/render/stress_blocks.hpp>
 #include <viper/render/stress_content.hpp>
 #include <viper/render/stress_cull.hpp>
 #include <viper/render/stress_scene.hpp>
+#include <viper/render/stress_shadow.hpp>
 #include <viper/terrain/surface.hpp>
 #include <viper/terrain/theatre.hpp>
 
@@ -695,6 +697,149 @@ VIPER_TEST("stress cull: the reference splits a scene's instances, in order, wit
     // A wider limit keeps at least as many.
     const CullParams wide = make_cull_params(std::span{&view, 1}, c.frame(), 4000.0F, 0.2F);
     CHECK(cull_reference(c, wide).instanced.size() >= r.instanced.size());
+}
+
+// --- blocks -----------------------------------------------------------------------------
+
+namespace {
+
+// 2,000 houses of two sizes and 500 pieces of road, all over 8 x 8 km, and a few trees.
+StressContent town(std::uint64_t seed) {
+    StressContent c{make_frame(test_scene_anchor())};
+    const std::int32_t grey = c.add_material({0.5F, 0.5F, 0.5F});
+    const std::int32_t tree = c.add_mesh(tree_crown(), MeshMode::Instanced);
+    core::Pcg32 rng{seed, 9};
+    const auto anywhere = [&rng] {
+        return float3{static_cast<float>(rng.next_double(-4000, 4000)),
+                      static_cast<float>(rng.next_double(-4000, 4000)),
+                      static_cast<float>(rng.next_double(0, 30))};
+    };
+    const std::vector<float2> box{{-5, -5}, {5, -5}, {5, 5}, {-5, 5}};
+    for (int k = 0; k < 2500; ++k) {
+        const bool road = k % 5 == 0;
+        const float height = k % 5 == 1 ? 40.0F : 6.0F;
+        const std::int32_t mesh =
+            c.add_mesh(road ? ribbon_strip(std::vector<float3>{{0, 0, 0}, {60, 0, 1}}, 6.0F)
+                            : extrude_footprint(box, -3.0F, height),
+                       MeshMode::Unique);
+        c.add_instance(mesh, grey, anywhere(), 1.0F, 0.0F, road ? 6.0F : height, road ? 0 : 1,
+                       road ? 0.0F : height);
+        if (k % 100 == 0) {
+            c.add_instance(tree, grey, anywhere(), 7.0F, 0.0F, 0.0F);
+        }
+    }
+    return c;
+}
+
+}  // namespace
+
+VIPER_TEST("stress blocks: each house and piece of road is in one, beside its neighbours") {
+    const StressContent c = town(1);
+    const std::vector<Block> blocks = make_blocks(c);
+    std::vector<int> times(c.instances().size(), 0);
+    double widest = 0.0;
+    for (const Block& b : blocks) {
+        CHECK(!b.members.empty() && b.members.size() <= kBlockMembers);
+        const Instance& first = c.instances()[b.members.front()];
+        for (const std::uint32_t m : b.members) {
+            const Instance& i = c.instances()[m];
+            ++times[m];
+            const float3 d = i.sphere.centre - b.sphere.centre;
+            CHECK(std::sqrt(dot(d, d)) + i.sphere.radius <= b.sphere.radius + 1e-2F);
+            CHECK(near(i.size, b.size) && near(i.height, b.height));  // houses, towers or road
+            CHECK(i.sinks == first.sinks);
+        }
+        widest = std::max(widest, static_cast<double>(b.sphere.radius));
+    }
+    for (std::size_t k = 0; k < times.size(); ++k) {
+        const MeshMode mode = c.meshes()[static_cast<std::size_t>(c.instances()[k].mesh)].mode;
+        CHECK(times[k] == (mode == MeshMode::Unique ? 1 : 0));
+    }
+    // 1,500 houses, 500 towers and 500 pieces of road, halved until 64 or fewer are left.
+    CHECK(blocks.size() == 32 + 8 + 8);
+    // Of the last two each block has an eighth of 8 x 8 km.
+    CHECK(widest < 2500.0);
+
+    const std::vector<Block> again = make_blocks(town(1));
+    CHECK(again.size() == blocks.size());
+    CHECK(std::equal(blocks.begin(), blocks.end(), again.begin(),
+                     [](const Block& a, const Block& b) { return a.members == b.members; }));
+}
+
+VIPER_TEST("stress blocks: what has no size limit is not in one with what has") {
+    StressContent c{make_frame(test_scene_anchor())};
+    const std::int32_t grey = c.add_material({0.5F, 0.5F, 0.5F});
+    const std::vector<float2> box{{-5, -5}, {5, -5}, {5, 5}, {-5, 5}};
+    for (int k = 0; k < 3; ++k) {
+        c.add_instance(c.add_mesh(extrude_footprint(box, 0.0F, 6.0F), MeshMode::Unique), grey,
+                       {20.0F * static_cast<float>(k), 0, 0}, 1.0F, 0.0F, k == 1 ? 0.0F : 6.0F);
+    }
+    const std::vector<Block> blocks = make_blocks(c);
+    CHECK(blocks.size() == 2);
+    for (const Block& b : blocks) {
+        CHECK(near(b.size, b.members.front() == 1 ? 0.0 : 6.0));
+    }
+    CHECK(make_blocks(StressContent{}).empty());
+}
+
+VIPER_TEST("stress blocks: the cull keeps the block of all that is visible") {
+    const StressContent c = town(2);
+    const std::vector<Block> blocks = make_blocks(c);
+    core::Pcg32 rng{3, 4};
+    std::size_t visible_members = 0;
+    std::size_t kept = 0;
+    for (int look = 0; look < 200; ++look) {
+        const auto side = [&rng] { return rng.next_double(0.2, 1.2); };
+        CullView view = camera(c.frame(),
+                               {static_cast<float>(rng.next_double(-6000, 6000)),
+                                static_cast<float>(rng.next_double(-6000, 6000)),
+                                static_cast<float>(rng.next_double(20, 3000))},
+                               {side(), side(), side(), side()});
+        view.pixels_per_tangent = 1600.0;
+        const CullParams p = make_cull_params(std::span{&view, 1}, c.frame(), 0.0F, 0.2F,
+                                              static_cast<float>(rng.next_double(0.5, 12.0)));
+        for (const Block& b : blocks) {
+            const auto seen = static_cast<std::size_t>(
+                std::count_if(b.members.begin(), b.members.end(), [&](std::uint32_t m) {
+                    const Instance& i = c.instances()[m];
+                    return visible(p, MeshMode::Unique, i.sphere, i.size);
+                }));
+            CHECK(seen == 0 || keeps(p, b));
+            visible_members += seen;
+            kept += keeps(p, b) ? 1U : 0U;
+        }
+    }
+    // It drops most of them, and what it keeps is seldom empty.
+    CHECK(kept < 200 * blocks.size() / 5 && visible_members > 10 * kept);
+}
+
+VIPER_TEST("stress blocks: the sun maps' cull keeps the block of all that casts") {
+    const StressContent c = town(3);
+    const std::vector<Block> blocks = make_blocks(c);
+    const float3 eye{500, -300, 400};
+    SunMapsInput in;
+    in.sun = sim::normalized(sim::Vec3{0.4, -0.5, 0.6});
+    in.eye = {500, -300, 400};
+    in.height_agl = 400.0;
+    in.z_max = 80.0;
+    const SunMaps maps = make_sun_maps(in);
+    const CullView view = camera(c.frame(), eye, {0.6, 0.6, 0.6, 0.6});
+    const CullParams seen = make_cull_params(std::span{&view, 1}, c.frame(), 0.0F, 0.2F);
+    std::size_t casting = 0;
+    for (int level = 0; level < kSunLevels; ++level) {
+        const CasterParams p = make_caster_params(maps, level, false, &seen);
+        for (const Block& b : blocks) {
+            const bool kept = casts(p, MeshMode::Unique, b.sphere, b.height);
+            CHECK(b.height > 0.0F || !kept);  // roads
+            for (const std::uint32_t m : b.members) {
+                const Instance& i = c.instances()[m];
+                const bool one = casts(p, MeshMode::Unique, i.sphere, i.height);
+                CHECK(!one || kept);
+                casting += one ? 1 : 0;
+            }
+        }
+    }
+    CHECK(casting > 1000);
 }
 
 VIPER_TEST("stress content: the generated scene stands entirely on the test theatre's ground") {

@@ -97,7 +97,8 @@ the same GPU and driver; every row says which.
 - **Per-frame series:** `--bench-series FILE` writes one JSON line per sampled
   frame (file replaced on each run): `frame` (index within sampling), `span_ms`,
   `passes` (name and raw ms), `uploaded_this_frame`, `shadow_updates` (terrain)
-  and, with a stress scene, `unique_visible`. All values of a line are of one
+  and, with a stress scene, `blocks_visible` (of buildings and ribbons). All
+  values of a line are of one
   drawn frame, which is two frames older than `frame` says (the GPU times are
   read that late): line `i` of a sweep shows the camera of frame `i - 2`.
   In VR a frame with no eyes is skipped by the bench, so after a skip the
@@ -313,6 +314,9 @@ passes' times cover both eyes.
 | 1956ec6fb6-dirty | NVIDIA GeForce RTX 5090 | 620.85.2.0 | nevada sha256:89c4bf20676caed0 | vr 75 Hz, stress vegas (trees to 5000 m, min 1 px), terrain lod 4 px (389.406 cells), terrain mesh fixed | spring-forest | 3560x3560 x2 eyes | 4x | 1 | 600 | 3.312 / 3.610 / 3.645 / 3.908 | display (mfd_l) 0.034 / 0.035<br>display (mfd_r) 0.028 / 0.028<br>display (ded) 0.028 / 0.028<br>stress clear 0.001 / 0.001<br>stress cull 0.054 / 0.055<br>stress readback 0.005 / 0.006<br>stress readback out 0.001 / 0.002<br>sky view 0.002 / 0.002<br>sky irradiance 0.008 / 0.009<br>aerial perspective 0.001 / 0.001<br>scene 2.754 / 3.048<br>resolve 0.178 / 0.180<br>tonemap 0.052 / 0.053<br>hud 0.006 / 0.011<br>mirror 0.014 / 0.016<br>eyes to runtime 0.000 / 0.000<br>exposure 0.002 / 0.002<br>exposure out 0.076 / 0.078<br>debug ui 0.014 / 0.015<br>present 0.000 / 0.000 | 3.312 / 3.908, -0.000 / 0.000 | 17 draws, 4475k tris, terrain 511 drawn / 916 resident; 0 late of 600 frames, 0 periods missed, runtime period 11.11 ms, a frame every 13.33 ms; stress scene 31afe46fc34ff0c2: 227953 buildings, 125710 ribbon pieces, 937797 trees loaded, 117 unique and 36024 instanced kept, 34888 of them simple; 5868 MB GPU memory, 22788 MB left |
 | 1956ec6fb6-dirty | NVIDIA GeForce RTX 5090 | 620.85.2.0 | nevada sha256:89c4bf20676caed0 | vr 75 Hz, stress vegas (trees to 5000 m, min 1 px), terrain lod 4 px (389.406 cells), terrain mesh error 2 px | spring-forest | 3560x3560 x2 eyes | 4x | 1 | 600 | 2.850 / 3.158 / 3.241 / 3.446 | display (mfd_l) 0.034 / 0.035<br>display (mfd_r) 0.028 / 0.028<br>display (ded) 0.028 / 0.028<br>stress clear 0.001 / 0.001<br>stress cull 0.054 / 0.054<br>stress readback 0.005 / 0.006<br>stress readback out 0.001 / 0.002<br>sky view 0.002 / 0.002<br>sky irradiance 0.008 / 0.009<br>aerial perspective 0.001 / 0.001<br>scene 2.291 / 2.599<br>resolve 0.178 / 0.179<br>tonemap 0.054 / 0.055<br>hud 0.006 / 0.009<br>mirror 0.014 / 0.015<br>eyes to runtime 0.000 / 0.000<br>exposure 0.002 / 0.002<br>exposure out 0.076 / 0.079<br>debug ui 0.014 / 0.016<br>present 0.000 / 0.000 | 2.850 / 3.446, -0.000 / 0.000 | 19 draws, 2742k tris, terrain 511 drawn / 916 resident; 0 late of 600 frames, 0 periods missed, runtime period 11.11 ms, a frame every 13.33 ms; stress scene 31afe46fc34ff0c2: 227953 buildings, 125710 ribbon pieces, 937797 trees loaded, 117 unique and 36041 instanced kept, 34904 of them simple; 5868 MB GPU memory, 22713 MB left |
 <!-- BENCH-TABLE-END -->
+
+Rows up to 1956ec6fb6 count every building and piece of road drawn (`unique`) and every building
+that casts a shadow. They are now drawn in blocks of up to 64, and rows count the blocks.
 
 The rows above use the cameras in `vegas.cameras`, which the owner confirmed. Rows for
 `nellis.cameras` wait for the owner to confirm its coordinates.

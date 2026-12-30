@@ -4,8 +4,10 @@
 // scene file is its first client.
 //
 // Load (once, waited for): every mesh goes into one vertex buffer and one
-// index buffer; every instance (scene frame transform, mesh, material,
-// bounding sphere) into one table. Per frame:
+// index buffer, the unique ones (buildings, ribbons) block by block
+// (stress_blocks.hpp); every instance (scene frame transform, mesh, material,
+// bounding sphere) into one table, and every block. Each vertex of a block names
+// its instance. Per frame:
 //
 //   extract    the cull parameters for the main view's eyes (one cull against
 //              the union of their frusta; other views do not select this
@@ -14,14 +16,14 @@
 //              visible lists for this frame, compacted on the GPU;
 //   stress readback   the counts, for the overlay and the bench;
 //   shadow ...  with sun shadows on, the sun maps (stress_sun_maps.hpp);
-//   draw_scene each view that selects it: unique meshes (buildings, ribbons) with
-//              vkCmdDrawIndexedIndirectCount, one draw per kept instance;
+//   draw_scene each view that selects it: the blocks with
+//              vkCmdDrawIndexedIndirectCount, one draw per kept block;
 //              instanced meshes (trees) with one vkCmdDrawIndexedIndirect each.
 //
-// Device features: multiDrawIndirect and drawIndirectFirstInstance are needed
-// by unique meshes, and load() fails (logged) without them; drawIndirectCount
-// (VK_KHR_draw_indirect_count) is used where the device has it, else the unique
-// draws are one indirect draw of every instance's slot, the unused ones empty.
+// Device features: multiDrawIndirect is needed by the blocks, and load() fails
+// (logged) without it; drawIndirectCount (VK_KHR_draw_indirect_count) is used
+// where the device has it, else the blocks' draws are one indirect draw of
+// every block's slot, the unused ones empty.
 // A scene that is not loaded costs nothing and requires none of them.
 #pragma once
 
@@ -29,6 +31,7 @@
 #include "feature.hpp"
 #include "stress_sun_maps.hpp"
 
+#include <viper/render/stress_blocks.hpp>
 #include <viper/render/stress_content.hpp>
 #include <viper/render/stress_cull.hpp>
 
@@ -79,7 +82,7 @@ private:
         }
     };
     struct Expected {  // what the CPU cull kept for a frame, by slot
-        std::uint32_t unique = 0;
+        std::uint32_t blocks = 0;
         std::uint32_t instanced = 0;
         std::uint32_t far_count = 0;
         bool valid = false;
@@ -97,14 +100,15 @@ private:
     bool verify_ = false;
     bool active_ = false;  // this frame has a main view to cull for
     std::uint32_t slot_ = 0;
-    std::uint32_t unique_total_ = 0;
+    std::uint32_t block_total_ = 0;
     std::uint32_t instanced_total_ = 0;
+    std::uint32_t cull_total_ = 0;                   // both: what the cull looks at
     std::uint32_t instanced_slots_ = 0;              // instanced meshes
     std::vector<std::int32_t> instanced_list_base_;  // per instanced slot: where its kept instances
                                                      // start in the visible list
     std::uint32_t far_slots_ = 0;                    // bit per instanced slot: a far mesh's draw
     stress::SceneFrame frame_;
-    Buffer vertices_, indices_, instances_, meshes_, materials_;
+    Buffer vertices_, vertex_instances_, indices_, instances_, meshes_, materials_;
     Buffer commands_, counters_, visible_;
     std::array<Buffer, kFramesInFlight> cull_params_{};  // host visible, per frame in flight
     std::array<Buffer, kFramesInFlight> readback_{};
@@ -117,6 +121,7 @@ private:
     FormatCache<Pipes> pipes_;
     std::uint32_t cull_groups_ = 0;
     // For verify mode.
+    std::vector<stress::Block> ref_blocks_;
     std::vector<stress::Instance> ref_instances_;
     std::vector<stress::MeshTraits> ref_meshes_;
     stress::CullParams last_params_;

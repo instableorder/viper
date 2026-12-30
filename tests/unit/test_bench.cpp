@@ -404,7 +404,7 @@ VIPER_TEST(
     st.min_pixels = 2.5;
     st.tree_far_pixels = 8.0;
     st.instanced_far = 200000;
-    st.unique_visible = 1500;
+    st.blocks_visible = 1500;
     st.instanced_visible = 250000;
     st.indirect_count = true;
     info.stress = st;
@@ -413,7 +413,7 @@ VIPER_TEST(
                    "\"stress\":{\"scene\":\"vegas\",\"scene_hash\":\"00ff00ff00ff00ff\","
                    "\"buildings\":98765,\"ribbon_chunks\":4321,\"trees\":1000000,"
                    "\"tree_distance_m\":5000.0000,\"min_pixels\":2.5000,"
-                   "\"tree_far_pixels\":8.0000,\"unique_visible\":1500,"
+                   "\"tree_far_pixels\":8.0000,\"blocks_visible\":1500,"
                    "\"instanced_visible\":250000,\"instanced_far\":200000,"
                    "\"indirect_count\":true}"));
     CHECK(!contains(row, "\"shadows\""));
@@ -426,14 +426,14 @@ VIPER_TEST(
                                       .far_texels = 2.0,
                                       .sun_elevation_deg = 10.0,
                                       .format = "D16",
-                                      .building_casters = {12, 34},
+                                      .block_casters = {12, 34},
                                       .tree_casters = {5, 0}};
     CHECK(contains(
         format_row(info, s),
         "\"indirect_count\":true,\"shadows\":{\"trees\":true,\"freeze\":false,"
         "\"size\":2048,\"levels\":2,\"strength\":0.7500,\"far_texels\":2.0000,\"view_cull\":true,"
         "\"sun_elevation_deg\":10.0000,"
-        "\"format\":\"D16\",\"building_casters\":[12,34],\"tree_casters\":[5,0]}}"));
+        "\"format\":\"D16\",\"block_casters\":[12,34],\"tree_casters\":[5,0]}}"));
     CHECK(row.back() == '}' && row.find('\n') == std::string::npos);
 }
 
@@ -560,6 +560,6 @@ VIPER_TEST("bench: a frame's series line") {
         "{\"frame\":7,\"span_ms\":4.5000,\"passes\":[{\"name\":\"terrain upload\",\"ms\":0.2500},"
         "{\"name\":\"scene\",\"ms\":4.0000}],\"uploaded_this_frame\":24,\"shadow_updates\":8";
     CHECK(format_frame(7, r) == line + "}");
-    r.unique_visible = 1500;
-    CHECK(format_frame(7, r) == line + ",\"unique_visible\":1500}");
+    r.blocks_visible = 1500;
+    CHECK(format_frame(7, r) == line + ",\"blocks_visible\":1500}");
 }

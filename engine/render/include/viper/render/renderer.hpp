@@ -180,15 +180,15 @@ struct StressShadowStats {
     double sun_elevation_deg = 0.0;
     bool d32 = false;  // D32 where the GPU cannot filter D16
     // Casters drawn per level, from a frame or two ago (or from when the maps froze).
-    std::array<std::uint32_t, 6> buildings{};
+    std::array<std::uint32_t, 6> blocks{};  // of buildings
     std::array<std::uint32_t, 6> trees_drawn{};
 };
 
 // What the stress scene holds and what its cull kept (Renderer::stress_stats).
 struct StressStats {
-    std::uint32_t unique_total = 0;       // instances loaded: unique meshes (buildings, ribbons)
-    std::uint32_t instanced_total = 0;    //   and instanced ones (trees)
-    std::uint32_t unique_visible = 0;     // kept by the cull, from a frame or two ago
+    std::uint32_t blocks_total = 0;       // loaded: blocks of buildings and ribbons (stress::Block)
+    std::uint32_t instanced_total = 0;    //   and instances of instanced meshes (trees)
+    std::uint32_t blocks_visible = 0;     // kept by the cull, from a frame or two ago
     std::uint32_t instanced_visible = 0;  //   (valid once frames have gone by)
     std::uint32_t instanced_far = 0;      //   of those, drawn with their far mesh
     double tree_distance_m = 0.0;         // the distance limit in use
@@ -343,7 +343,7 @@ public:
 
     // The stress scene (features::kStress, draws in the main view): upload the
     // content, waited for (load time only), once. False (logged) if the GPU
-    // cannot take it, e.g. it lacks the indirect draw features the unique meshes
+    // cannot take it, e.g. it lacks the indirect draws the buildings
     // need. `verify` compares the GPU cull's counts with a CPU cull every frame.
     [[nodiscard]] bool add_stress_scene(const stress::StressContent& content, bool verify);
     [[nodiscard]] const StressStats* stress_stats() const noexcept;

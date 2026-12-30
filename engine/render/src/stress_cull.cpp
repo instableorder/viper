@@ -106,6 +106,13 @@ bool visible(const CullParams& params, MeshMode mode, const Sphere& s, float siz
     return !too_far(params, mode, s) && !too_small(params, s, size) && in_frusta(params, s);
 }
 
+bool keeps(const CullParams& params, const Block& block) noexcept {
+    const float limit = block.size * params.size_reach;
+    const float3 d = block.sphere.centre - params.eye;
+    const float nearest = std::sqrt(dot(d, d)) - block.sphere.radius;
+    return !(limit > 0.0F && nearest >= limit) && in_frusta(params, block.sphere);
+}
+
 float distance_fade(const CullParams& params, MeshMode mode, const Sphere& s) noexcept {
     const float limit = distance_limit(params, mode);
     if (!(limit > 0.0F) || !(params.fade_fraction > 0.0F)) {
