@@ -39,9 +39,10 @@ void SeatPanel::load() {
     std::string key;
     double value = 0.0;
     while (in >> key >> value) {
-        const auto* s = std::ranges::find(kSliders, key, &Slider::key);
-        if (s != kSliders.end()) {
-            seat_.*(s->value) = std::clamp(value, s->lo, s->hi);
+        for (const Slider& s : kSliders) {
+            if (key == s.key) {
+                seat_.*(s.value) = std::clamp(value, s.lo, s.hi);
+            }
         }
     }
 }
