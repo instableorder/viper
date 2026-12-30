@@ -251,6 +251,9 @@ struct GraphicsPipelineDesc {
     VkFormat depth_format = VK_FORMAT_UNDEFINED;
     std::uint32_t view_mask = 0;  // multiview: one bit per view
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+    // Blocks of 2 x 2 pixels are shaded at once, where the GPU can: for what is dear and soft. What
+    // is covered and what is hidden is still worked out for each sample.
+    bool coarse = false;
 };
 
 [[nodiscard]] VkPipeline create_graphics_pipeline(Gpu& gpu, const GraphicsPipelineDesc& d);

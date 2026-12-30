@@ -45,6 +45,7 @@ static_assert(sizeof(gpu::ModelPush) == 64 && offsetof(gpu::ModelPush, material)
 static_assert(sizeof(gpu::CloudsPush) == 48 && offsetof(gpu::CloudsPush, near_plane) == 16);
 static_assert(sizeof(gpu::CloudLightPush) == 64);
 static_assert(sizeof(gpu::AirPlace) == 48);
+static_assert(sizeof(gpu::Fire) == 336 && sizeof(gpu::FirePush) == 32);
 
 static_assert(sizeof(gpu::StressInstance) == 64 && offsetof(gpu::StressInstance, mesh) == 48);
 static_assert(sizeof(gpu::StressMesh) == 32);

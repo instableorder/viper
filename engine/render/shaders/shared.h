@@ -517,6 +517,35 @@ struct CloudLightPush {
     VIPER_ARRAY(vec4, veils, VIPER_VEILS);  // clouds_veils.glsl
 };
 
+// A fire on the ground and its smoke (src/fire_pass.hpp; set 1 binding 1, std430), in the axes of
+// fire_shape.h: where the wind blows to, left of that, and up.
+#define VIPER_FIRE_BOXES 8
+struct Fire {
+    // xyz where the wind blows to (ECEF unit vector, level), w bend of the smoke's axis
+    vec4 along;
+    // xyz up (ECEF unit vector), w up to which height over the fire there is smoke (m)
+    vec4 up;
+    // x how wide it burns (m), y soot (0 pale .. 1 black), z the way after which all smoke has
+    // thinned out (m), w another number for each fire, 0..1
+    vec4 look;
+    // How far billows have come along the axis (m, less whole SMOKE_REPEATS_M): x of smoke, y of
+    // flames. z seconds, less whole SMOKE_SWAY_S, w unused
+    vec4 moved;
+    // The line its boxes lie along (fires::Boxes): x where the wind blows to, y up, zw unused
+    vec4 line;
+    // Two corners of each box: x along that line, y left of the wind, z over the line, w unused
+    VIPER_ARRAY(vec4, low, VIPER_FIRE_BOXES);
+    VIPER_ARRAY(vec4, high, VIPER_FIRE_BOXES);
+};
+
+struct FirePush {
+    vec4 origin;  // xyz the fire, ECEF metres from the view's reference eye, w unused
+    int fire;     // which one
+    int pad0;
+    int pad1;
+    int pad2;
+};
+
 struct ExposurePush {
     float dt;            // s since the last frame
     float fixed_ev100;   // 0: automatic
