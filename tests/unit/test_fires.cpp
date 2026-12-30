@@ -41,8 +41,9 @@ VIPER_TEST("fires: the way along the smoke's axis is as long as the parabola") {
     for (const float bend : kBends) {
         double way = 0.0;
         constexpr double kStep = 0.05;
-        for (double z = 0.0; z < 800.0; z += kStep) {
-            way += kStep * std::hypot(1.0, 2.0 * static_cast<double>(bend) * (z + 0.5 * kStep));
+        for (int i = 0; i < 16000; ++i) {
+            const double z = kStep * (static_cast<double>(i) + 0.5);
+            way += kStep * std::hypot(1.0, 2.0 * static_cast<double>(bend) * z);
         }
         CHECK(std::abs(static_cast<double>(gpu::smoke_way(bend, 800.0F)) / way - 1.0) < 1.0e-3);
     }
@@ -51,8 +52,10 @@ VIPER_TEST("fires: the way along the smoke's axis is as long as the parabola") {
 VIPER_TEST("fires: no step through clear air is so long that it misses smoke") {
     // A ray goes on by 0.85 of what it takes for the way to the smoke's outside (fire.frag).
     for (const float bend : kBends) {
-        for (float z = 0.0F; z <= 1500.0F; z += 50.0F) {
-            for (float x = -400.0F; x <= 1500.0F; x += 50.0F) {
+        for (int up = 0; up <= 1500; up += 50) {
+            for (int along = -400; along <= 1500; along += 50) {
+                const auto x = static_cast<float>(along);
+                const auto z = static_cast<float>(up);
                 const float h = gpu::smoke_nearest(bend, x, z);
                 const float found = distance_to_axis(bend, h, x, z);
                 const float real = true_distance(bend, x, z);
@@ -132,8 +135,10 @@ VIPER_TEST("fires: wind lays smoke over, heat holds it up") {
 VIPER_TEST("fires: billows go on where their way starts over") {
     // After SMOKE_REPEATS_M along the axis every size of noise is back at the same place of its
     // tile: the turn's first column (2, 2, -1) / 3 times that, in tiles, is whole.
-    for (float size = gpu::SMOKE_SMALLEST; size <= gpu::SMOKE_LARGEST; size += 1.0F) {
-        const float tiles = gpu::SMOKE_REPEATS_M / (gpu::SMOKE_TILE * std::exp2(size));
+    for (int size = static_cast<int>(gpu::SMOKE_SMALLEST);
+         size <= static_cast<int>(gpu::SMOKE_LARGEST); ++size) {
+        const float tiles =
+            gpu::SMOKE_REPEATS_M / (gpu::SMOKE_TILE * std::exp2(static_cast<float>(size)));
         CHECK(std::abs(tiles / 3.0F - std::round(tiles / 3.0F)) < 1.0e-4F);
     }
     // And the sways of the wind, once in 160 and once in 64 s.
