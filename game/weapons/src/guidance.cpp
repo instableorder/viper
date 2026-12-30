@@ -370,8 +370,12 @@ void GuidanceSystem::step(sim::World& world) {
             if (sk != nullptr) {
                 // Anti-radiation Memory never goes ballistic: fixed-point
                 // drift continues until run_time spends the head (Off).
+                // Imaging Memory/Off likewise never goes ballistic: the round
+                // falls back to fixed_point_accel on the designated point
+                // and the fuze ends the flight on ground impact.
                 if (sk->state == seeker_state::kMemory &&
-                    def.seeker.kind != SeekerKind::AntiRadiation) {
+                    def.seeker.kind != SeekerKind::AntiRadiation &&
+                    def.seeker.kind != SeekerKind::ImagingInfrared) {
                     const std::uint64_t memory_ticks = ticks_for(def.seeker.memory_time);
                     const std::uint64_t since = static_cast<std::uint64_t>(sk->state_since_tick);
                     // Compare elapsed ticks, not `now >= since + memory_ticks`
@@ -389,6 +393,7 @@ void GuidanceSystem::step(sim::World& world) {
                         loss_tick = since + memory_ticks;
                     }
                 } else if (sk->state == seeker_state::kOff &&
+                           def.seeker.kind != SeekerKind::ImagingInfrared &&
                            (sk->loss_cause != loss_cause::kNone || !has_aim ||
                             def.seeker.kind == SeekerKind::AntiRadiation)) {
                     ballistic = true;
@@ -518,16 +523,23 @@ void GuidanceSystem::step(sim::World& world) {
                         }
                     }
                     break;
-                case GuidanceKind::FixedPoint:
+                case GuidanceKind::FixedPoint: {
                     // Anti-radiation (W13): ProNav on the track while the
                     // emitter radiates; on Memory, fixed point at the last
                     // measured aim point displaced by inertial drift since
-                    // Memory entry. Other kinds: fixed-point law on the
-                    // fixed aim point.
-                    if (def.seeker.kind == SeekerKind::AntiRadiation && sk != nullptr &&
-                        sk->state == seeker_state::kTrack) {
+                    // Memory entry. Imaging (W16) is like anti-radiation
+                    // but ProNav on Memory too (decayed, via *track), and on
+                    // Off it falls back to fixed point on the designated
+                    // point rather than going ballistic. Other kinds:
+                    // fixed-point law on the fixed aim point.
+                    const bool handover = def.seeker.kind == SeekerKind::AntiRadiation ||
+                                          def.seeker.kind == SeekerKind::ImagingInfrared;
+                    if (handover && sk != nullptr &&
+                        (sk->state == seeker_state::kTrack ||
+                         (def.seeker.kind == SeekerKind::ImagingInfrared &&
+                          sk->state == seeker_state::kMemory))) {
                         run = true;
-                        cmd = pronav_accel(gd, *sk, b.s.velocity, down);
+                        cmd = pronav_accel(gd, *track, b.s.velocity, down);
                     } else {
                         run = has_aim;
                         if (run) {
@@ -547,6 +559,7 @@ void GuidanceSystem::step(sim::World& world) {
                         }
                     }
                     break;
+                }
                 case GuidanceKind::LaserHome:
                     // The seeker tracks the spot; without a track there is
                     // nothing to home on. full_command is the airframe's current

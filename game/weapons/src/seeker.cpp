@@ -5,6 +5,7 @@
 
 #include <viper/core/dmath.hpp>
 #include <viper/core/profile.hpp>
+#include <viper/sensors/imaging.hpp>
 #include <viper/sensors/infrared.hpp>
 #include <viper/sensors/laser.hpp>
 #include <viper/sensors/radar.hpp>
@@ -1434,6 +1435,154 @@ void step_anti_radiation(sim::World& world, const world::Environment& env, sim::
     }
 }
 
+// Imaging seeker (W16): ground objects by contrast against the background.
+// Search rides the body axis (the head passed in) and takes the lockable
+// candidate nearest the MunitionGuidance aim point, gated by distance to
+// that point (imaging.search_radius) and by imaging_evaluate; Track writes
+// direction plus the measured range from seeker height and depression
+// angle. Loss on LOS / FOV / gimbal enters Memory (or Off with no memory
+// time); Memory re-acquires only the held target after reacquire_time and
+// expires to Off past memory_time.
+void step_imaging(sim::World& world, const world::Environment& env, sim::Entity e, MunitionBody& b,
+                  MunitionSeeker& sk, const WeaponDefinition& def,
+                  const std::vector<Candidate>& candidates, sim::Tick now, double dt,
+                  const sim::Vec3& head, const sim::Vec3& body, double body_norm) {
+    const sim::Ecs& ecs = world.ecs();
+    const Seeker& seeker = def.seeker;
+    const world::Kinematics sensor = sensor_kinematics(b);
+    const sim::Entity launcher = b.launcher.valid() ? ecs.find(b.launcher) : sim::Entity{};
+    const double seeker_height = env.height_above_ground(sensor.ecef);
+    std::optional<sim::Vec3> aim;
+    if (ecs.has<MunitionGuidance>(e)) {
+        const sim::Vec3 point = ecs.get<MunitionGuidance>(e).aim_point;
+        if (sim::norm_squared(point) > 0.0) {
+            aim = point;
+        }
+    }
+    const auto held_candidate = [&]() -> const Candidate* {
+        for (const Candidate& c : candidates) {
+            if (is_candidate(c, e, launcher, seeker.target_categories) && c.id == sk.target) {
+                return &c;
+            }
+        }
+        return nullptr;
+    };
+    const auto in_view = [&](const Candidate& c, double fov) {
+        const sim::Vec3 rel = c.kin.ecef - sensor.ecef;
+        const double range = sim::norm(rel);
+        if (!(range > kMinRange)) {
+            return false;
+        }
+        const double ccos = std::clamp(sim::dot(head, rel * (1.0 / range)), -1.0, 1.0);
+        if (core::dm::acos(ccos) > fov) {
+            return false;
+        }
+        if (body_norm > kMinLos) {
+            const sensors::Look look = sensors::look(sensor, body, c.kin);
+            if (look.off_boresight > seeker.gimbal_limit) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto loss_cause_for = [&](const Candidate* held) {
+        if (held == nullptr) {
+            return loss_cause::kSignal;
+        }
+        if (!env.line_of_sight(sensor.ecef, held->kin.ecef)) {
+            return loss_cause::kMasked;
+        }
+        if (!in_view(*held, track_fov(seeker))) {
+            return loss_cause::kFov;
+        }
+        return loss_cause::kSignal;
+    };
+    if (sk.state == seeker_state::kMemory) {
+        const std::uint64_t since = static_cast<std::uint64_t>(sk.state_since_tick);
+        const std::uint64_t elapsed = now > since ? now - since : 0;
+        const Candidate* held = held_candidate();
+        if (held != nullptr && elapsed >= ticks_for(seeker.reacquire_time) &&
+            elapsed <= ticks_for(seeker.memory_time) && in_view(*held, track_fov(seeker)) &&
+            imaging_evaluate(env, world, seeker.imaging, sensor, held->kin, held->sig,
+                             seeker_height)
+                .lockable) {
+            sk.state = seeker_state::kTrack;
+            sk.state_since_tick = static_cast<std::uint32_t>(now);
+            sk.loss_cause = loss_cause::kNone;
+            // fall through to Track
+        } else if (elapsed >= ticks_for(seeker.memory_time)) {
+            lose(sk, sk.loss_cause, now);
+            return;
+        } else {
+            sk.axis = head;
+            sk.los = head;
+            return;
+        }
+    }
+    if (sk.state == seeker_state::kTrack) {
+        const Candidate* held = held_candidate();
+        const sensors::ImagingEvaluation ev =
+            held != nullptr ? imaging_evaluate(env, world, seeker.imaging, sensor, held->kin,
+                                               held->sig, seeker_height)
+                            : sensors::ImagingEvaluation{};
+        if (held == nullptr || !in_view(*held, track_fov(seeker)) || !ev.lockable) {
+            const std::uint8_t cause = loss_cause_for(held);
+            if (ticks_for(seeker.memory_time) == 0) {
+                lose(sk, cause, now);
+            } else {
+                enter_memory(sk, cause, now);
+            }
+            return;
+        }
+        const sim::Vec3 dir = (held->kin.ecef - sensor.ecef) * (1.0 / ev.range);
+        const double closing = -sim::dot(held->kin.velocity - b.s.velocity, dir);
+        write_track(def, b, sk, head, dir, body, body_norm, dt, ev.measured_range, closing,
+                    ev.contrast, ev.required);
+        return;
+    }
+    // Search: nearest to the aim point among lockable candidates.
+    bool found = false;
+    double best_rank = 0.0;
+    sensors::ImagingEvaluation best_ev{};
+    const Candidate* best = nullptr;
+    for (const Candidate& c : candidates) {
+        if (!is_candidate(c, e, launcher, seeker.target_categories)) {
+            continue;
+        }
+        const std::optional<double> rank =
+            imaging_rank(seeker.imaging, aim, sensor.ecef, c.kin.ecef);
+        if (!rank || !in_view(c, seeker.field_of_view)) {
+            continue;
+        }
+        const sensors::ImagingEvaluation ev =
+            imaging_evaluate(env, world, seeker.imaging, sensor, c.kin, c.sig, seeker_height);
+        if (!ev.lockable) {
+            continue;
+        }
+        if (!found || *rank < best_rank) {
+            found = true;
+            best_rank = *rank;
+            best_ev = ev;
+            best = &c;
+        }
+    }
+    if (!found) {
+        hold_search(sk, head, seeker.imaging.sensitivity);
+        sk.dwell_target = {};
+        sk.dwell_since_tick = 0;
+        return;
+    }
+    if (!dwell_held(sk, best->id, seeker.lock_time, now)) {
+        hold_search(sk, head, seeker.imaging.sensitivity);
+        return;
+    }
+    sk.target = best->id;
+    const sim::Vec3 dir = (best->kin.ecef - sensor.ecef) * (1.0 / best_ev.range);
+    const double closing = -sim::dot(best->kin.velocity - b.s.velocity, dir);
+    write_track(def, b, sk, head, dir, body, body_norm, dt, best_ev.measured_range, closing,
+                best_ev.contrast, best_ev.required);
+}
+
 // One munition's seeker update: the plan's seven steps. `candidates` is the
 // step's snapshot of every entity with Signature and Kinematics, in the ECS's
 // deterministic storage order.
@@ -1529,6 +1678,10 @@ void step_one(sim::World& world, const world::Environment& env, sim::Entity e, M
     // candidates. Its Memory is handled inside laser_step.
     if (def.seeker.kind == SeekerKind::Laser) {
         laser_step(env, b, sk, def, designators, now, dt, head, body, body_norm);
+        return;
+    }
+    if (def.seeker.kind == SeekerKind::ImagingInfrared) {
+        step_imaging(world, env, e, b, sk, def, candidates, now, dt, head, body, body_norm);
         return;
     }
 
@@ -1737,6 +1890,19 @@ SeekerSystem::SeekerSystem(sim::World& world, const world::Environment& env,
     });
 }
 
+std::optional<double> imaging_rank(const sensors::ImagingParams& p,
+                                   const std::optional<sim::Vec3>& aim, const sim::Vec3& sensor,
+                                   const sim::Vec3& candidate) noexcept {
+    if (!aim) {
+        return sim::norm(candidate - sensor);
+    }
+    const double distance = sim::norm(candidate - *aim);
+    if (p.search_radius > 0.0 && distance > p.search_radius) {
+        return std::nullopt;
+    }
+    return distance;
+}
+
 void SeekerSystem::step(sim::World& world) {
     // The Systems group's period: the seekers update at 100 Hz; guidance
     // holds the values between updates (zero-order hold).
@@ -1766,13 +1932,13 @@ void SeekerSystem::step(sim::World& world) {
         // Throws for a type the library lacks (see the class comment).
         const WeaponDefinition& def = library_[b.type];
         // The infrared (W10), active, semi-active and anti-radiation (W13)
-        // and laser (W14) seekers are implemented; ImagingInfrared is W16
-        // and keeps skipping here (no load-and-never-guide). A definition
-        // with SeekerKind::None keeps its MunitionSeeker for the test-side
-        // truth seeker, which is gated the same way.
+        // and laser (W14) and imaging (W16) seekers are implemented. A
+        // definition with SeekerKind::None keeps its MunitionSeeker for the
+        // test-side truth seeker, which is gated the same way.
         if (def.seeker.kind != SeekerKind::Infrared && def.seeker.kind != SeekerKind::RadarActive &&
             def.seeker.kind != SeekerKind::RadarSemiActive &&
-            def.seeker.kind != SeekerKind::AntiRadiation && def.seeker.kind != SeekerKind::Laser) {
+            def.seeker.kind != SeekerKind::AntiRadiation && def.seeker.kind != SeekerKind::Laser &&
+            def.seeker.kind != SeekerKind::ImagingInfrared) {
             return;
         }
         // Off is terminal (a loss for good, or a spent head — W10b P3):

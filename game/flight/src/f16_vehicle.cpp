@@ -5,6 +5,7 @@
 #include <viper/fm/f16_flcs.hpp>
 #include <viper/fm/table.hpp>
 #include <viper/sensors/geometry.hpp>
+#include <viper/sensors/imaging.hpp>
 #include <viper/sensors/infrared.hpp>
 #include <viper/sim/tick.hpp>
 #include <viper/weapons/munition.hpp>
@@ -136,6 +137,72 @@ RailSourceEval evaluate_rail_source(const world::Environment& env, const sim::Ve
     const sensors::Look l = sensors::look(jet, r.dir, tk);
     r.threshold = sensors::ir_threshold(env, def.seeker.ir, jet.ecef, l);
     return r;
+}
+
+// Can the weapon leave only with the rail seeker in Track?
+bool needs_rail_lock(const weapons::Seeker& seeker) noexcept {
+    return seeker.kind == weapons::SeekerKind::Infrared ||
+           (seeker.kind == weapons::SeekerKind::ImagingInfrared && seeker.lock_before_launch);
+}
+
+// The imaging weapon's pre-launch seeker (W16), from the jet's pose. The gates
+// are the in-flight Search's own (category_admitted, imaging_rank,
+// imaging_evaluate), with max_off_boresight about the nose in place of the
+// field of view. The designation is the aim point; of the lockable candidates
+// the best ranked wins, a tie keeping the first. signal and threshold carry
+// the contrast and the contrast needed.
+RailSeeker imaging_rail_seeker(const world::Environment& env, const sim::World& world,
+                               const weapons::WeaponDefinition& def, sim::Entity jet,
+                               const world::Kinematics& kin, const world::Designation& des) {
+    const sim::Ecs& ecs = world.ecs();
+    const sim::Vec3 boresight = sim::rotate(kin.attitude, {1.0, 0.0, 0.0});
+    RailSeeker rs{};
+    rs.alive = true;
+    rs.axis = boresight;
+    rs.threshold = def.seeker.imaging.sensitivity;
+    std::optional<sim::Vec3> aim;
+    if (des.kind != world::designation::kNone && sim::norm_squared(des.point_ecef) > 0.0) {
+        aim = des.point_ecef;
+    }
+    const double height = env.height_above_ground(kin.ecef);
+    double best_rank = 0.0;
+    ecs.each_chunk<world::Kinematics, world::Signature>([&](std::uint32_t n, const sim::Entity* es,
+                                                            const world::Kinematics* kins,
+                                                            const world::Signature* sigs) {
+        for (std::uint32_t i = 0; i < n; ++i) {
+            if (es[i] == jet ||
+                !weapons::category_admitted(sigs[i].category, def.seeker.target_categories)) {
+                continue;
+            }
+            const sim::Vec3 rel = kins[i].ecef - kin.ecef;
+            const double range = sim::norm(rel);
+            if (!(range > kMinRailRange)) {
+                continue;
+            }
+            const sim::Vec3 dir = rel * (1.0 / range);
+            const double c = std::clamp(sim::dot(boresight, dir), -1.0, 1.0);
+            if (core::dm::acos(c) > def.limits.max_off_boresight) {
+                continue;
+            }
+            const std::optional<double> rank =
+                weapons::imaging_rank(def.seeker.imaging, aim, kin.ecef, kins[i].ecef);
+            if (!rank || (rs.locked && !(*rank < best_rank))) {
+                continue;
+            }
+            const sensors::ImagingEvaluation ev = sensors::imaging_evaluate(
+                env, world, def.seeker.imaging, kin, kins[i], sigs[i], height);
+            if (!ev.lockable) {
+                continue;
+            }
+            best_rank = *rank;
+            rs.locked = true;
+            rs.target = ecs.sim_id(es[i]);
+            rs.axis = dir;
+            rs.signal = ev.contrast;
+            rs.threshold = ev.required;
+        }
+    });
+    return rs;
 }
 
 // The station to fire after `from` released a store of `kind`: another one
@@ -623,11 +690,15 @@ void F16Vehicle::update_rail_seeker(const sim::World& world) {
                 return;  // the station carries nothing launchable
             }
             const weapons::WeaponDefinition& d = (*library_)[*weapon];
+            if (d.seeker.kind == weapons::SeekerKind::ImagingInfrared) {
+                rs = imaging_rail_seeker(env_, world, d, e, kin, des);
+                return;
+            }
             if (d.seeker.kind != weapons::SeekerKind::Infrared) {
-                // Only the infrared seeker has a rail model (W10b P4). None and
-                // RadarActive need no pre-launch lock at all; the other
-                // lock-before-launch kinds (semi-active radar, anti-radiation,
-                // laser, imaging IR — W13/W16) keep the release rule's
+                // Only the infrared and imaging seekers have a rail model.
+                // None and RadarActive need no pre-launch lock at all; the
+                // other lock-before-launch kinds (semi-active radar,
+                // anti-radiation, laser — W13) keep the release rule's
                 // designation gate until they get one of their own (review
                 // 160 m1): running them through this infrared model would give
                 // them an IR lock (sensitivity 0 for a non-IR weapon locks any
@@ -736,36 +807,43 @@ bool F16Vehicle::shot_ready(const sim::World& world) const {
     // rather than gating a shot's validity, and the cue must not blink off
     // for 0.2 s after every one.
     //
-    // The lock gate follows release()'s rule per seeker kind: the infrared
-    // weapon needs the rail seeker in Track — the cache release() refreshes
-    // and this reads, the state the cockpit shows; every other kind needs
-    // the jet's Designation in Track. RadarActive needs no lock to release,
+    // The lock gate follows release()'s rule per seeker kind: a weapon that
+    // needs_rail_lock reads the rail seeker cache release() refreshes, the
+    // state the cockpit shows; an imaging weapon that may launch unlocked
+    // needs any designation; every other kind needs the jet's Designation in
+    // Track. RadarActive needs no lock to release,
     // but the cue still means "radar lock plus this weapon", not just "this
     // weapon on the rail" (review 189 M1).
     bool ready = false;
-    world.ecs().each<StoresControl, world::Designation>([&](sim::Entity, const StoresControl& sc,
-                                                            const world::Designation& des) {
-        if (sc.master_arm == 0 || sc.selected >= fm::kStations) {
-            return;
-        }
-        const fm::Store kind = jet_->stores().store[sc.selected];
-        if (kind == fm::Store::kNone) {
-            return;
-        }
-        const std::optional<std::uint16_t>& weapon =
-            weapon_of_store_[static_cast<std::size_t>(kind)];
-        if (library_ == nullptr || !weapon) {
-            return;
-        }
-        const fm::FlightData fd = jet_->flight_data(env_.atmosphere());
-        if (fd.weight_on_wheels || fd.nz < kReleaseNzMin || fd.nz > kReleaseNzMax) {
-            return;
-        }
-        const weapons::SeekerKind seeker = (*library_)[*weapon].seeker.kind;
-        ready = seeker == weapons::SeekerKind::Infrared ? rail_seeker_.locked
-                : seeker == weapons::SeekerKind::Laser  ? des.kind == world::designation::kLaserSpot
-                                                        : des.kind == world::designation::kTrack;
-    });
+    world.ecs().each<StoresControl, world::Designation>(
+        [&](sim::Entity, const StoresControl& sc, const world::Designation& des) {
+            if (sc.master_arm == 0 || sc.selected >= fm::kStations) {
+                return;
+            }
+            const fm::Store kind = jet_->stores().store[sc.selected];
+            if (kind == fm::Store::kNone) {
+                return;
+            }
+            const std::optional<std::uint16_t>& weapon =
+                weapon_of_store_[static_cast<std::size_t>(kind)];
+            if (library_ == nullptr || !weapon) {
+                return;
+            }
+            const fm::FlightData fd = jet_->flight_data(env_.atmosphere());
+            if (fd.weight_on_wheels || fd.nz < kReleaseNzMin || fd.nz > kReleaseNzMax) {
+                return;
+            }
+            const weapons::Seeker& seeker = (*library_)[*weapon].seeker;
+            if (needs_rail_lock(seeker)) {
+                ready = rail_seeker_.locked;
+            } else if (seeker.kind == weapons::SeekerKind::Laser) {
+                ready = des.kind == world::designation::kLaserSpot;
+            } else if (seeker.kind == weapons::SeekerKind::ImagingInfrared) {
+                ready = des.kind != world::designation::kNone;
+            } else {
+                ready = des.kind == world::designation::kTrack;
+            }
+        });
     return ready;
 }
 
@@ -815,14 +893,14 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
                 return refuse(refusal::kLoadFactor);
             }
             // A seeker that must see its target before it leaves needs the
-            // rail seeker in Track (W10b P4): the designated target lockable
-            // now, not merely designated. Only the infrared seeker has a rail
-            // model; the other lock-before-launch kinds (W13/W16) keep the
+            // rail seeker in Track (W10b P4): the target lockable now, not
+            // merely designated. Only the infrared and imaging seekers have a
+            // rail model; the other lock-before-launch kinds (W13) keep the
             // pre-P4 gate — a designation of any kind — until they get one of
             // their own (review 160 m1). The refresh at the top of release()
             // makes this read the fresh state.
             const weapons::SeekerKind seeker = (*library_)[*weapon].seeker.kind;
-            if (seeker == weapons::SeekerKind::Infrared) {
+            if (needs_rail_lock((*library_)[*weapon].seeker)) {
                 if (!rail_seeker_.locked) {
                     return refuse(refusal::kNoLock);
                 }
@@ -848,16 +926,15 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
             launch.launcher = ecs.sim_id(e);
             launch.side = sig.side;
             launch.target = des.target;
-            // The infrared lock names its own target (W10b P4b): the
-            // designation, or the boresight self-acquisition's pick when
-            // nothing is designated — the gate above admitted the lock, and
+            // A rail lock names its own target (W10b P4b): the designation,
+            // or the pick the rail seeker made itself — the gate above admitted the lock, and
             // the cache is fresh (this function's top refreshes it), so the
             // pick is the target the cockpit just showed as locked. The round
             // inherits Track on it (spawn_munition): the in-flight seeker's
             // field of view is far narrower than the slaving cone, so a round
             // launched without a named target would never see one that far
-            // off the nose. A non-infrared weapon keeps the designation.
-            if (seeker == weapons::SeekerKind::Infrared && rail_seeker_.locked) {
+            // off the nose. Without a rail lock the designation stands.
+            if (rail_seeker_.locked) {
                 launch.target = rail_seeker_.target;
             }
             // The rail seeker's state rides along (W10b P4): the round leaves

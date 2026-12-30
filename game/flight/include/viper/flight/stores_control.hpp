@@ -60,9 +60,18 @@ inline constexpr std::string_view refusal_name(std::uint8_t code) {
 // three display fields into JetView.
 //
 // Alive when its station is selected and armed and the station's weapon
-// carries an infrared seeker — the only kind with a rail model (W10b P4; the
-// other lock-before-launch kinds keep the release rule's designation gate
-// until W13/W16 give them one, review 160 m1). The head's axis (axis) is
+// carries an infrared or imaging infrared seeker — the kinds with a rail model
+// (W10b P4, W16; the other lock-before-launch kinds keep the release rule's
+// designation gate until they get one, review 160 m1).
+//
+// Imaging (W16): the designated point is the aim point and the head takes, of
+// the lockable candidates inside max_off_boresight, the one nearest to it
+// within the seeker's search radius (the nearest to the jet without a
+// designation). signal and threshold are the contrast and the contrast needed.
+// A weapon with lock_before_launch off releases on a designation alone and
+// still inherits the lock when the head has one.
+//
+// Infrared: the head's axis (axis) is
 // slaved to the designated target while it is within the weapon's
 // max_off_boresight of the jet's boresight and its category passes the
 // weapon's target_categories mask (the in-flight candidate filter's own

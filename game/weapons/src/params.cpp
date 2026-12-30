@@ -260,6 +260,15 @@ WeaponParams load_weapon_params(const fs::path& dir) {
     k.radar.gimbal_limit = s.num("radar_gimbal_limit");
     k.radar.filter_without_clutter = s.flag("radar_filter_without_clutter");
     k.radar.multipath_height = s.num("radar_multipath_height");
+    k.imaging.sensitivity = s.num("imaging_sensitivity");
+    k.imaging.min_angle = s.num("imaging_min_angle");
+    for (std::size_t i = 0; i < 7; ++i) {
+        k.imaging.background[i] = s.num(std::string("imaging_background_") + kSurfaces[i]);
+    }
+    k.imaging.sun_factor = table(dir, s, "imaging_sun", true);
+    k.imaging.search_radius = s.num("imaging_search_radius");
+    k.imaging.imaging_parked_speed = s.num("imaging_parked_speed");
+    k.lock_before_launch = s.flag("lock_before_launch");
     k.decoy_resistance = s.num("decoy_resistance");
     if (!(k.decoy_resistance >= 0.0 && k.decoy_resistance <= 1.0)) {
         fail(dir / "weapon.csv", "decoy_resistance", "must be from 0 to 1");

@@ -1,0 +1,8 @@
+# imaging_sun.csv: sun factor over sun elevation (rad) of talon. Fictional: every value is invented for Viper, a tuning value chosen for feel, never taken from any real weapon.
+# status tuning: invented for the game; page is empty by design; basis names the kind of value
+sun_elevation,value,unit,page,status,basis
+-1,1.0,,,tuning,invented for Viper: contrast best away from the horizon crossover
+-0.5,0.6,,,tuning,invented for Viper: contrast best away from the horizon crossover
+0,0,,,tuning,invented for Viper: contrast worst at the horizon crossover
+0.5,0.6,,,tuning,invented for Viper: contrast best away from the horizon crossover
+1,1.0,,,tuning,invented for Viper: contrast best away from the horizon crossover
