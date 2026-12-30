@@ -2783,13 +2783,24 @@ int main(int argc, char** argv) {
             vr_mark(viper::bench::VrStage::Images);
             renderer->end_frame(draw_scene ? &scene : nullptr, {0.05F, 0.09F, 0.16F, 1.0F}, eyes);
             vr_mark(viper::bench::VrStage::Submit);
+            const auto log_view = [&] {
+                if (last_seen && !scene.views.empty()) {
+                    VIPER_LOG_INFO(
+                        "render", "seen: {}",
+                        view_text(scene, last_seen->days, renderer->exposure().ev100, sky));
+                }
+            };
             if (xr_frame) {
                 xr_session->end_frame(*xr_frame);  // the eyes' GPU work is submitted
                 vr_mark(viper::bench::VrStage::HandOver);
-                for (const std::string& report :
-                     vr_late.finish(static_cast<std::int64_t>(xr_frame->display_monotonic_ns),
-                                    xr_frame->period_ns, renderer->gpu_span_ms())) {
+                const std::vector<std::string> reports =
+                    vr_late.finish(static_cast<std::int64_t>(xr_frame->display_monotonic_ns),
+                                   xr_frame->period_ns, renderer->gpu_span_ms());
+                for (const std::string& report : reports) {
                     VIPER_LOG_WARN("xr", "{}", report);
+                }
+                if (!reports.empty()) {
+                    log_view();
                 }
             }
             if (bench || o.spike_ms > 0.0) {
@@ -2868,6 +2879,7 @@ int main(int argc, char** argv) {
                 }
                 pass_peak_ms.clear();
                 VIPER_LOG_INFO("render", "{}", line);
+                log_view();
             }
             ++frames;
         } else {
