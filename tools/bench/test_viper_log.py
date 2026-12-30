@@ -58,6 +58,12 @@ class ViperLog(unittest.TestCase):
         (window,) = vl.read_windows([WINDOW, SNAPSHOT])
         self.assertEqual((window.at_s, window.fps), (7.395, 41.0))
 
+    def test_the_first_frames_of_a_flight_do_not_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "viper.log"
+            log.write_text("\n".join(frame_line(i, 4.0) for i in range(vl.START_FRAMES + 2)))
+            self.assertEqual(len(vl.read_frames(log)), 2)
+
     def test_frames_skip_the_start_and_a_missing_pass_costs_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "viper.log"
@@ -79,10 +85,9 @@ class ViperLog(unittest.TestCase):
     def test_row(self):
         measured = vl.measured_row({"total": {"median_ms": 5.0, "p95_ms": 6.0, "p99_ms": 7.0},
                                     "passes": [{"name": "scene", "median_ms": 2.0},
-                                               {"name": "tonemap", "median_ms": 0.1},
                                                {"name": "tonemap", "median_ms": 0.1}]})
         self.assertEqual(measured.frame, {"median": 5.0, "p99": 7.0})
-        self.assertEqual(measured.passes, {"scene": 2.0, "tonemap": 0.2})
+        self.assertEqual(measured.passes, {"scene": 2.0, "tonemap": 0.1})
 
 
 if __name__ == "__main__":

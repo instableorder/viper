@@ -8,12 +8,13 @@ was held and at which GPU times it was not, each drop to a lower rate that the l
 notes, and the flight minute by minute. A log has a look at the GPU every 5 s (each
 pass's smoothed time just then), not every frame, and the frames a second over the same
 5 s: this reads those. In a headset only the time counts in which the pilot wore it
-(the session was focused).
+(the session was focused). The first `--after` seconds (default 15) of the program, and
+after each time the headset is put on, do not count: things load, and the runtime
+changes its rate.
 
 `--list FILE` keeps one line per flight (JSON lines; a log read again replaces its
 line) and prints all of them as a table: the flights as a series. `--hz` is the
-headset's rate where the log does not say it. The first `--after` seconds (default 15)
-are start-up and do not count.
+headset's rate where the log does not say it.
 """
 from __future__ import annotations
 
@@ -131,6 +132,11 @@ class Flight:
         return wanted, wanted - got, sum(w.fps >= self.hz - FULL_RATE_SLACK_HZ for w in self.windows)
 
 
+def whole_windows(windows: list[Window]) -> list[Window]:
+    """Without the one a program writes as it quits, over what is left of 5 s."""
+    return [w for i, w in enumerate(windows) if i == 0 or w.at_s - windows[i - 1].at_s >= WINDOW_S]
+
+
 def read_flight(path: Path, hz: float | None, after_s: float) -> Flight:
     lines = path.read_text(errors="replace").splitlines()
 
@@ -139,10 +145,11 @@ def read_flight(path: Path, hz: float | None, after_s: float) -> Flight:
 
     end_s = max((s for s in map(viper_log.stamp, lines) if s is not None), default=0.0)
     headset = first(_HEADSET)
-    counted = [(max(start, after_s), end) for start, end in (worn(lines, end_s) if headset else [(0.0, end_s)])
-               if end > after_s]
+    counted = [(start + after_s, end) for start, end in (worn(lines, end_s) if headset else [(0.0, end_s)])
+               if end > start + after_s]
 
     def counts(at: float, lead: float = 0.0) -> bool:
+        """Whether a moment lies in the time that counts, and the `lead` seconds before it too."""
         return any(start + lead <= at <= end for start, end in counted)
 
     def noted(*patterns: re.Pattern) -> list[tuple[float, re.Match]]:
@@ -155,8 +162,7 @@ def read_flight(path: Path, hz: float | None, after_s: float) -> Flight:
         name=path.name, started=first(_STARTED), command=first(_COMMAND), headset=headset, eye=first(_EYE),
         hz=float(rate) if rate else hz, seconds=end_s, counted=counted,
         shots=[s for s in viper_log.read_snapshots(lines) if counts(s.at_s)],
-        # A window counts if all of its 5 s do.
-        windows=[w for w in viper_log.read_windows(lines) if counts(w.at_s, WINDOW_S)],
+        windows=[w for w in whole_windows(viper_log.read_windows(lines)) if counts(w.at_s, WINDOW_S)],
         periods=[(at, float(m.group(1)), float(m.group(2))) for at, m in noted(*_PERIODS)],
         marks=[at for at, _ in noted(_MARK)])
 
@@ -227,13 +233,6 @@ def frame_rate(flight: Flight) -> list[str]:
     wanted, missed, held = flight.missed()
     lines = ["", f"Frame rate: {held} of {len(flight.windows)} windows of 5 s held {flight.hz:g} Hz; "
                  f"{missed:.0f} of {wanted:.0f} frames missed ({100 * missed / wanted:.1f} %)"]
-    held_by_gpu: dict[float, list[bool]] = {}
-    for w in flight.windows:
-        near = min(flight.shots, key=lambda s: abs(s.at_s - w.at_s))
-        held_by_gpu.setdefault(near.total_ms // 0.5 * 0.5, []).append(w.fps >= flight.hz - FULL_RATE_SLACK_HZ)
-    lines.append("  windows that held it, by GPU time: "
-                 + "; ".join(f"{low:.1f} to {low + 0.5:.1f} ms {sum(held_there)} of {len(held_there)}"
-                             for low, held_there in sorted(held_by_gpu.items())))
     drops = flight.drops()
     if drops:
         at_drop = [gpu for _, _, gpu in drops]
@@ -272,7 +271,7 @@ def report(flight: Flight) -> list[str]:
 def table(flights: list[dict]) -> list[str]:
     columns = (("gpu_typical", "typical", 8, 2), ("gpu_most", "most", 6, 2), ("scene", "scene", 6, 2),
                ("clouds", "clouds", 6, 2), ("city", "city", 6, 2), ("missed_percent", "missed %", 8, 1),
-               ("times_down", "drops", 5, 0))
+               ("times_down", "drops", 5, 0), ("seconds_lower", "s lower", 7, 0))
     out = [f"{'started':16} {'min':>5} " + " ".join(f"{title:>{width}}" for _, title, width, _ in columns)
            + f" {'window':>6}  settings"]
     for f in flights:
@@ -289,7 +288,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("logs", type=Path, nargs="*")
     parser.add_argument("--list", type=Path, help="one line per flight is kept here, and all are printed")
     parser.add_argument("--hz", type=float, help="the headset's rate, where the log does not say it")
-    parser.add_argument("--after", type=float, default=15.0, help="seconds of start-up that do not count (default 15)")
+    parser.add_argument("--after", type=float, default=15.0,
+                        help="seconds that do not count: of the program, and each time the headset is put on "
+                             "(default 15)")
     args = parser.parse_args(argv)
     if not args.logs and not args.list:
         parser.print_usage(sys.stderr)

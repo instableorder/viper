@@ -19,6 +19,8 @@ import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
+START_FRAMES = 300  # of a flight: loading, and clouds and their light being made
+
 _STAMP = re.compile(r"^\[\s*([\d.]+)\]")
 # A pass and its ms. Names may end in a number (`shadow cull 0`), times always have decimals.
 _PASS = re.compile(r"([a-z][a-z0-9_() ]*?) (\d+\.\d+)(?= |$)")
@@ -67,13 +69,9 @@ def read_rows(path: Path) -> list[dict]:
 
 
 def measured_row(row: dict) -> Measured:
-    passes: dict[str, float] = {}
-    for p in row["passes"]:
-        passes[p["name"]] = passes.get(p["name"], 0.0) + float(p["median_ms"])
     total = row["total"]
-    # Rows from before the bench wrote the 99th percentile have none.
-    return Measured({"median": float(total["median_ms"]),
-                     "p99": float(total.get("p99_ms", "nan"))}, passes)
+    return Measured({"median": float(total["median_ms"]), "p99": float(total["p99_ms"])},
+                    {p["name"]: float(p["median_ms"]) for p in row["passes"]})
 
 
 @dataclass
@@ -82,8 +80,8 @@ class Frame:
     passes: dict[str, float]
 
 
-def read_frames(path: Path, skip_frames: int) -> list[Frame]:
-    """Every drawn frame but the first `skip_frames`."""
+def read_frames(path: Path, skip_frames: int = START_FRAMES) -> list[Frame]:
+    """Every drawn frame but the first ones."""
     frames = []
     for line in path.read_text(errors="replace").splitlines():
         start = line.find('{"frame":')

@@ -35,7 +35,7 @@ def rate(at, fps):
 
 def headset_log(changes, command="viper --vr --air 1,2,3,4,5", says_rate=True):
     """200 s: worn from 10 to 100 s and from 130 s on. A look every 5 s: 6 ms worn, but 9.5 ms at 60 s; 75 fps but
-    60 in the 5 s up to 62.5 s."""
+    60 in the 5 s up to 62.5 s, and what is left of a window as the program quits."""
     lines = [line(0, "session", "viper 0.1.0 (Release build, Linux-clang-x86_64), started 2026-12-30 02:45:00"),
              line(0, "session", f"command line: {command}"),
              line(0.1, "xr", "runtime SteamVR/OpenXR 2.19.7, headset 'SteamVR/OpenXR : lighthouse'"),
@@ -51,6 +51,7 @@ def headset_log(changes, command="viper --vr --air 1,2,3,4,5", says_rate=True):
                           "0.70" if at >= 150 else "1.00"))
         lines.append(rate(at + 2.5, 60.0 if at == 60 else 75.0))
     lines += [line(at, "xr", text, "WARN") for at, text in changes]
+    lines.append(rate(199.0, 20.0))
     lines.append(line(200, "app", "quit: 15000 frames, tick 80000"))
     if says_rate:
         lines.append(line(200, "xr", "3 of 9000 frames late, 5 periods missed (0.1 %) at 75.0 Hz (the runtime says "
@@ -77,21 +78,21 @@ class FlightReport(unittest.TestCase):
 
     def test_only_the_time_in_the_headset_counts(self):
         flight = self.flight(headset_log(DROP))
-        self.assertEqual(flight.counted, [(15.0, 100.0), (130.0, 200.0)])
-        self.assertAlmostEqual(flight.minutes, 155 / 60)
-        self.assertEqual(len(flight.shots), 18 + 14)
-        self.assertEqual(len(flight.windows), 16 + 13)  # a window counts if all of its 5 s do
+        self.assertEqual(flight.counted, [(25.0, 100.0), (145.0, 200.0)])  # from 15 s after it was put on
+        self.assertAlmostEqual(flight.minutes, 130 / 60)
+        self.assertEqual(len(flight.shots), 16 + 11)
+        self.assertEqual(len(flight.windows), 14 + 10)  # those whose 5 s all count, and are 5 s
         self.assertEqual(min(s.total_ms for s in flight.shots), 6.0)
         self.assertEqual((flight.headset, flight.eye, flight.hz), ("SteamVR/OpenXR : lighthouse", "3560x3560", 75.0))
         self.assertEqual(flight.marks, [150.0])
 
     def test_the_report(self):
         text = "\n".join(fr.report(self.flight(headset_log(DROP))))
-        for part in ("viper-20261230-024500.log: 2026-12-30 02:45:00, 3.3 min, 2.6 of them in the headset "
+        for part in ("viper-20261230-024500.log: 2026-12-30 02:45:00, 3.3 min, 2.2 of them in the headset "
                      "(SteamVR/OpenXR : lighthouse, 75 Hz, 3560x3560 per eye), desktop window on",
                      "settings: render scale 1.00, headset sharp to 1.00,",
                      "settings from 2:30: render scale 1.00, headset sharp to 0.70,",
-                     "GPU time, ms: 32 looks, one every 5 s",
+                     "GPU time, ms: 27 looks, one every 5 s",
                      "whole frame      6.00           6.00    9.50",
                      "scene            2.50           2.50    2.50",
                      "clouds           2.50           2.50    6.00",
@@ -99,8 +100,7 @@ class FlightReport(unittest.TestCase):
                      "rest             0.70           0.70    0.70",
                      "heaviest at 1:00, 9.50: clouds far 5.50, scene 2.50, tonemap 0.60, clouds far keep 0.50",
                      "longest single passes: scene 3.50, clouds far 2.50",
-                     "Frame rate: 28 of 29 windows of 5 s held 75 Hz; 75 of 10875 frames missed (0.7 %)",
-                     "6.0 to 6.5 ms 28 of 28; 9.5 to 10.0 ms 0 of 1",
+                     "Frame rate: 23 of 24 windows of 5 s held 75 Hz; 75 of 9000 frames missed (0.8 %)",
                      "the rate dropped 1 times, 3 s in all; GPU time as it dropped: typical 9.6, least 9.6 ms",
                      "Marked by the pilot at 2:30",
                      "     1     6.00   9.50     2.50   2.50   0.30   0.70         60.0      0",
@@ -113,10 +113,17 @@ class FlightReport(unittest.TestCase):
 
         still_low = self.flight(headset_log(DROP[:1] + [down(90.0, 40.0, 3, 12.0)]))
         self.assertEqual(still_low.drops(), [(58.0, 100.0, 9.6)])
-        twice = self.flight(headset_log(DROP + [down(140.0, 26.7, 2, 10.1)]))
-        self.assertEqual(twice.drops(), [(58.0, 61.0, 9.6), (140.0, 200.0, 10.1)])
+        twice = self.flight(headset_log(DROP + [down(160.0, 26.7, 2, 10.1)]))
+        self.assertEqual(twice.drops(), [(58.0, 61.0, 9.6), (160.0, 200.0, 10.1)])
         unworn = self.flight(headset_log([down(110.0, 26.7, 2, 1.0)]))
         self.assertEqual(unworn.drops(), [])
+
+    def test_the_runtime_changing_its_rate_as_the_headset_is_put_on_is_no_drop(self):
+        put_on = [(130.03, "a frame only every 26.7 ms from here (2 periods); gpu 1.2 ms"),
+                  (130.2, "a frame every 13.3 ms again; gpu 6.1 ms")]
+        flight = self.flight(headset_log(put_on))
+        self.assertEqual(flight.drops(), [])
+        self.assertNotIn("the rate dropped", "\n".join(fr.report(flight)))
 
     def test_the_wording_of_older_logs(self):
         # SteamVR took the headset for one of 90 Hz then: 11.1 ms was its own rate.
@@ -133,7 +140,7 @@ class FlightReport(unittest.TestCase):
         self.assertNotIn("missed_percent", fr.summary(unknown))
         given = self.flight(headset_log(DROP, command="viper --vr --no-mirror", says_rate=False), hz=75.0)
         self.assertIn("desktop window off", fr.report(given)[0])
-        self.assertEqual(fr.summary(given)["missed_percent"], 0.7)
+        self.assertEqual(fr.summary(given)["missed_percent"], 0.8)
 
     def test_a_flat_screen_counts_all_of_it(self):
         lines = [line(0, "session", "viper 0.1.0 (Release build), started 2026-12-30 03:24:48"),
@@ -166,14 +173,16 @@ class FlightReport(unittest.TestCase):
         flights = [json.loads(text) for text in listed.read_text().splitlines()]
         self.assertEqual([f["log"] for f in flights], [second.name, first.name])  # by start, each once
         self.assertEqual(flights[1], {
-            "log": first.name, "started": "2026-12-30 02:45:00", "minutes": 2.6,
+            "log": first.name, "started": "2026-12-30 02:45:00", "minutes": 2.2,
             "headset": "SteamVR/OpenXR : lighthouse", "hz": 75.0, "window": True,
             "settings": SETTINGS.format(sharp="0.70"), "gpu_typical": 6.0, "gpu_most": 9.5, "scene": 2.5,
-            "clouds": 2.5, "city": 0.3, "missed_percent": 0.7, "times_down": 1, "seconds_lower": 3})
+            "clouds": 2.5, "city": 0.3, "missed_percent": 0.8, "times_down": 1, "seconds_lower": 3})
         table = printed.getvalue().split("started ")[-1].splitlines()
-        self.assertEqual(table[1].split()[:11],
-                         ["2026-12-29", "15:47", "2.6", "6.00", "9.50", "2.50", "2.50", "0.30", "0.7", "0", "off"])
-        self.assertEqual(table[2].split()[8:11], ["0.7", "1", "on"])
+        self.assertEqual(table[0].split()[:11], ["min", "typical", "most", "scene", "clouds", "city", "missed", "%",
+                                                 "drops", "s", "lower", "window"][:11])
+        self.assertEqual(table[1].split()[:12], ["2026-12-29", "15:47", "2.2", "6.00", "9.50", "2.50", "2.50", "0.30",
+                                                 "0.8", "0", "0", "off"])
+        self.assertEqual(table[2].split()[8:12], ["0.8", "1", "3", "on"])
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
             self.assertEqual(fr.main(["--list", str(listed)]), 0)
