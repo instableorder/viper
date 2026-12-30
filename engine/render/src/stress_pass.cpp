@@ -396,7 +396,8 @@ bool StressPass::create_pipelines(const TargetFormat& format) {
     Pipes pipes;
     GraphicsPipelineDesc p;
     p.vertex = "stress.vert";
-    p.fragment = "stress.frag";
+    const std::string plain = format.mesh_shader("stress.frag");
+    p.fragment = plain;
     p.layout = layout_;
     p.front = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     p.color_formats = format.color_formats();
@@ -410,7 +411,8 @@ bool StressPass::create_pipelines(const TargetFormat& format) {
                     {1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12},
                     {2, 1, VK_FORMAT_R32_UINT, 0}};
     pipes.draw = create_graphics_pipeline(ctx_.gpu(), p);
-    p.fragment = "stress.frag+SUN_SHADOWS";
+    const std::string shadowed = format.mesh_shader("stress.frag+SUN_SHADOWS");
+    p.fragment = shadowed;
     pipes.draw_shadowed = create_graphics_pipeline(ctx_.gpu(), p);
     const bool ok = pipes.draw != VK_NULL_HANDLE && pipes.draw_shadowed != VK_NULL_HANDLE;
     pipes_.add(format, pipes);

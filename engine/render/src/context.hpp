@@ -57,8 +57,13 @@ struct TargetFormat {
     VkFormat velocity = VK_FORMAT_UNDEFINED;
     std::uint32_t views = 1;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;  // MSAA in the scene pass
+    bool triangles = false;  // meshes show their triangles (shaders/triangles.glsl)
 
     [[nodiscard]] std::uint32_t view_mask() const noexcept { return (1U << views) - 1U; }
+    // The fragment shader of a mesh, in the version for this.
+    [[nodiscard]] std::string mesh_shader(std::string_view name) const {
+        return std::string{name} + (triangles ? "+TRIANGLES" : "");
+    }
     [[nodiscard]] bool has_velocity() const noexcept { return velocity != VK_FORMAT_UNDEFINED; }
     // The scene pass's colour attachments: colour, then velocity if any.
     [[nodiscard]] std::vector<VkFormat> color_formats() const {

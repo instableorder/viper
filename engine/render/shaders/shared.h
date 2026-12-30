@@ -41,6 +41,11 @@ struct ViewData {
     vec4 cloud_eye;
 };
 
+// Debug views that are drawn by the scene's own shaders.
+#define VIPER_VIEW_PHOTOS 1.0f
+#define VIPER_VIEW_LINES 2.0f
+#define VIPER_VIEW_SIZES 3.0f
+
 // Set 0 binding 0, every pipeline (std140).
 struct FrameUniforms {
     VIPER_ARRAY(ViewData, views, VIPER_MAX_VIEWS);
@@ -52,7 +57,8 @@ struct FrameUniforms {
     vec4 atmo;       // x bottom radius km, y top radius km, z camera radius km, w haze range km
     vec4 hud_rect;   // HUD field: az min, az max, el min, el max (radians, body)
     vec4 hud_color;  // rgb, already exposed (does not follow the scene), w unused
-    vec4 params;     // x 1: "photos" view, y view count, z terrain relief lighting, w mie scale
+    vec4 params;  // x a debug view (VIPER_VIEW_*), y view count, z terrain relief lighting, w mie
+                  // scale
     vec4 ground_albedo;  // rgb albedo of the backdrop and the sphere beyond, w unused
     mat4 sky_frame;      // rotation ECEF -> sky frame at the reference eye (x towards the
                          // sun's azimuth, z geodetic up): mat3(sky_frame) * d

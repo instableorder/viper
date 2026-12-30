@@ -420,7 +420,8 @@ bool ModelPass::create_pipelines(const TargetFormat& format) {
     Pipes pipes;
     GraphicsPipelineDesc p;
     p.vertex = "model.vert";
-    p.fragment = "model.frag";
+    const std::string shader = format.mesh_shader("model.frag");
+    p.fragment = shader;
     p.layout = layout_;
     // glTF's counter-clockwise front faces stay counter-clockwise: the
     // body-axis conversion is a rotation, and Viper's projection keeps the

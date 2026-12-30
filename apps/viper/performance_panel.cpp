@@ -58,10 +58,7 @@ void PerformancePanel::draw(const render::Renderer& renderer) {
         }
         ImGui::PushItemWidth(220.0F);
         draw_picture();
-        ImGui::Checkbox("count triangles", &settings_.count_triangles);
-        for (const render::DrawCounts& c : renderer.draw_counts()) {
-            line(render::draw_counts_text(c));
-        }
+        draw_triangles(renderer);
         if (const render::TerrainStats* ts = renderer.terrain_stats()) {
             draw_terrain(*ts);
         }
@@ -87,6 +84,27 @@ void PerformancePanel::draw_picture() {
         if (ImGui::RadioButton(label.c_str(), settings_.msaa == samples)) {
             settings_.msaa = samples;
         }
+    }
+}
+
+void PerformancePanel::draw_triangles(const render::Renderer& renderer) {
+    using render::DebugView;
+    ImGui::TextUnformatted("triangles");
+    for (const auto& [label, view] :
+         {std::pair{"not shown", DebugView::Final}, std::pair{"lines", DebugView::Lines},
+          std::pair{"size", DebugView::TriangleSize}}) {
+        ImGui::SameLine();
+        if (ImGui::RadioButton(label, settings_.debug_view == view)) {
+            settings_.debug_view = view;
+        }
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("count", &settings_.count_triangles);
+    if (settings_.debug_view == DebugView::TriangleSize) {
+        line("red: a pixel or less, yellow: 11, green: 128 and more");
+    }
+    for (const render::DrawCounts& c : renderer.draw_counts()) {
+        line(render::draw_counts_text(c));
     }
 }
 

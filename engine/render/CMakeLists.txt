@@ -57,6 +57,7 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   atmo_skyview.comp
   atmo_transmittance.comp
   backdrop.frag
+  backdrop.frag+TRIANGLES
   backdrop.vert
   clouds_behind.frag
   clouds_behind.frag+SAMPLES
@@ -131,8 +132,10 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   clouds_weather_thrown.comp
   clouds_weather_thrown.comp+CLOUD_BOXES
   cockpit.frag
+  cockpit.frag+TRIANGLES
   cockpit.vert
   cockpit_velocity.frag
+  cockpit_velocity.frag+TRIANGLES
   display.frag
   display.vert
   exposure.comp
@@ -144,6 +147,7 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   hud.frag
   hud.vert
   model.frag
+  model.frag+TRIANGLES
   model_hud_glass.frag
   model.vert
   resolve.frag
@@ -152,13 +156,17 @@ viper_add_shaders(viper_render "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
   rml.vert
   sky.frag
   stress.frag
+  stress.frag+TRIANGLES
   stress.frag+SUN_SHADOWS
+  stress.frag+SUN_SHADOWS+TRIANGLES
   stress.vert
   stress_cull.comp
   stress_cull.comp+SUN_CASTERS
   stress_shadow.vert
   terrain.frag
+  terrain.frag+TRIANGLES
   terrain.frag+SUN_SHADOWS
+  terrain.frag+SUN_SHADOWS+TRIANGLES
   terrain_horizon.comp
   terrain.vert
   tonemap.frag

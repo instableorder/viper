@@ -10,6 +10,7 @@
 #define VIPER_MODEL_GLSL
 #include "atmosphere.glsl"
 #include "cloud_shade.glsl"
+#include "triangles.glsl"
 #include "materials.glsl"
 
 layout(set = 1, binding = 0, std430) readonly buffer ModelMaterials {
@@ -113,6 +114,7 @@ void main() {
     out_color = vec4(min(L * exposure.pre_exposure, vec3(HDR_MAX)),
                      mode == VIPER_ALPHA_BLEND ? base.a : 0.0);
 #endif
+    out_color = with_triangles(out_color);
 }
 
 #endif

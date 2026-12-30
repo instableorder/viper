@@ -67,10 +67,26 @@ struct RendererOptions {
 // in false colour (console: render view NAME). Photos is the picture with the
 // terrain tinted by the imagery it samples (terrain.frag). Rays and Waiting show what the clouds'
 // rays do, and what that costs the card (shaders/clouds_rays.frag).
-enum class DebugView : std::uint8_t { Final, Depth, Velocity, Luminance, Photos, Rays, Waiting };
+// Lines and TriangleSize show the triangles of the meshes (shaders/triangles.glsl): red ones are a
+// pixel or less, green ones 128 and more.
+enum class DebugView : std::uint8_t {
+    Final,
+    Depth,
+    Velocity,
+    Luminance,
+    Photos,
+    Rays,
+    Waiting,
+    Lines,
+    TriangleSize
+};
+[[nodiscard]] constexpr bool shows_triangles(DebugView v) noexcept {
+    return v == DebugView::Lines || v == DebugView::TriangleSize;
+}
 // Whether it is drawn over the scene and shown like the picture.
 [[nodiscard]] constexpr bool shown_as_picture(DebugView v) noexcept {
-    return v == DebugView::Photos || v == DebugView::Rays || v == DebugView::Waiting;
+    return v == DebugView::Photos || v == DebugView::Rays || v == DebugView::Waiting ||
+           shows_triangles(v);
 }
 [[nodiscard]] std::string_view debug_view_name(DebugView v) noexcept;
 [[nodiscard]] std::optional<DebugView> parse_debug_view(std::string_view name) noexcept;

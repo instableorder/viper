@@ -130,14 +130,16 @@ std::string_view debug_view_name(DebugView v) noexcept {
         case DebugView::Photos: return "photos";
         case DebugView::Rays: return "rays";
         case DebugView::Waiting: return "waiting";
+        case DebugView::Lines: return "lines";
+        case DebugView::TriangleSize: return "triangle-size";
     }
     return "final";
 }
 
 std::optional<DebugView> parse_debug_view(std::string_view name) noexcept {
-    for (const DebugView v :
-         {DebugView::Final, DebugView::Depth, DebugView::Velocity, DebugView::Luminance,
-          DebugView::Photos, DebugView::Rays, DebugView::Waiting}) {
+    for (const DebugView v : {DebugView::Final, DebugView::Depth, DebugView::Velocity,
+                              DebugView::Luminance, DebugView::Photos, DebugView::Rays,
+                              DebugView::Waiting, DebugView::Lines, DebugView::TriangleSize}) {
         if (name == debug_view_name(v)) {
             return v;
         }
@@ -663,6 +665,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
     if ((rs.velocity || rs.debug_view == DebugView::Velocity) && gpu_->independent_blend()) {
         main_format.velocity = VK_FORMAT_R16G16_SFLOAT;
     }
+    main_format.triangles = shows_triangles(rs.debug_view) && gpu_->barycentrics();
     if (m.views.empty() || m.views[0].name != "main") {
         m.views.insert(m.views.begin(), ViewState{});
         m.views[0].name = "main";
@@ -720,6 +723,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         TargetFormat f = main_format;
         f.views = 1;
         f.velocity = VK_FORMAT_UNDEFINED;
+        f.triangles = false;
         drawn.push_back({&*it,
                          {spec.camera},
                          spec.features & ~(features::kHud | features::kEyeMask),  // the main view's
@@ -925,7 +929,10 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         // does not follow the scene's (the pilot sets it with the knob).
         const auto hud_k = static_cast<float>(rs.hud_brightness);
         u.hud_color = {0.25F * hud_k, 1.6F * hud_k, 0.45F * hud_k, 0.0F};
-        u.params = {rs.debug_view == DebugView::Photos ? 1.0F : 0.0F,
+        u.params = {rs.debug_view == DebugView::Photos         ? VIPER_VIEW_PHOTOS
+                    : rs.debug_view == DebugView::Lines        ? VIPER_VIEW_LINES
+                    : rs.debug_view == DebugView::TriangleSize ? VIPER_VIEW_SIZES
+                                                               : 0.0F,
                     static_cast<float>(d.format.views), static_cast<float>(rs.relief),
                     static_cast<float>(rs.mie)};
         u.ground_albedo = {kGroundAlbedo[0], kGroundAlbedo[1], kGroundAlbedo[2], 0.0F};
