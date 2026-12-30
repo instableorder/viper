@@ -8,6 +8,7 @@ them, all through `viper_log.py`, so a number means the same wherever it is quot
 | --- | --- |
 | `update_results.py` | the tracked table of bench rows (tests/bench/README.md) |
 | `ab.py` | what a change costs or saves: two or more programs in turn |
+| `flight_report.py` | what a flight cost, and the flights as a series |
 
 ## A against B
 
@@ -76,8 +77,38 @@ tools/bench/ab.py report --runs 'old=results/old-*' --runs 'new=results/new-*'
 
 A path is a folder with a `rows.jsonl`, or the log of one flight. Its last number is its round.
 
+## After a flight
+
+```sh
+tools/bench/flight_report.py ~/.local/state/viper/logs/viper-20261230-024512.log --list flights.jsonl
+```
+
+For each log it prints the header (headset, rate, whether the desktop window was on, the
+settings and when they changed) and then:
+
+- **GPU time** of the whole frame and of the scene, the clouds, the city's own passes and the
+  rest: typical, the value nine looks in ten are under, the most; the heaviest moment and its
+  largest passes; the longest single passes.
+- **Frame rate** in a headset: how many windows of 5 s held its rate and how many frames were
+  missed, the windows that held it by GPU time (where the rate begins to give way), and each
+  drop to a lower rate that the log notes, with the GPU time as it dropped.
+- **Minute by minute**, to find the stretch that was heavy.
+
+Three things to know when reading it:
+
+- A log has a *look* at the GPU every 5 s: each pass's smoothed time just then, not the mean
+  of the 5 s, and not every frame. "Longest single passes" are true maxima of all frames.
+- In a headset only the time counts in which it was worn (the session was focused): with the
+  headset on the desk a frame takes about a millisecond.
+- The first 15 s are start-up (`--after`). Where a log does not say the headset's rate, give
+  `--hz 75`.
+
+`--list FILE` keeps one line per flight and prints all flights as a table, oldest first: the
+series to see a change in. A log read again replaces its line; `--list FILE` alone prints the
+table. A log does not say which commit its program was built from: note it with the flight.
+
 ## Tests
 
-`python3 -I tools/bench/test_viper_log.py`, `test_ab.py`, `test_update_results.py`;
-`tools/local/check.sh lint` and CI run them. `test_ab.py` stands a small script in for `viper`, so
-it needs no graphics card.
+`python3 -I tools/bench/test_viper_log.py`, `test_ab.py`, `test_flight_report.py`,
+`test_update_results.py`; `tools/local/check.sh lint` and CI run them. `test_ab.py` stands a small
+script in for `viper`, so it needs no graphics card.

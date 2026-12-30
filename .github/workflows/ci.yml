@@ -57,6 +57,7 @@ jobs:
         run: |
           python3 -I tools/bench/test_viper_log.py
           python3 -I tools/bench/test_ab.py
+          python3 -I tools/bench/test_flight_report.py
       - name: Stress scene tool tests
         run: python3 -I tools/stress/test_stress_tools.py
       - name: Committed models pass the validator
