@@ -12,6 +12,9 @@ pass's smoothed time just then), not every frame, and the frames a second over t
 after each time the headset is put on, do not count: things load, and the runtime
 changes its rate.
 
+Where the flight recorder left a file beside the log (`-frames.jsonl`: every frame around
+late ones and those the pilot marked), each of its stretches is listed with what grew.
+
 `--list FILE` keeps one line per flight (JSON lines; a log read again replaces its
 line) and prints all of them as a table: the flights as a series. `--hz` is the
 headset's rate where the log does not say it.
@@ -261,6 +264,38 @@ def minute_by_minute(flight: Flight) -> list[str]:
     return lines
 
 
+def stretch(frames: list[viper_log.Recorded]) -> list[str]:
+    """One stretch of the flight recorder: its first second against the last frames before the first late one,
+    or against its heaviest frames if none was late."""
+    spans = [f.gpu.span_ms for f in frames]
+    missed = sum(f.missed for f in frames)
+    lines = [f"  {clock(frames[0].at_s)} for {frames[-1].at_s - frames[0].at_s:.1f} s: {len(frames)} frames, {missed} "
+             f"missed; GPU typical {statistics.median(spans):.2f}, most {max(spans):.2f} ms"]
+    first = frames[:75]
+    late = next((i for i, f in enumerate(frames) if f.missed), None)
+    if late is not None and late < len(first) + 15:
+        return lines + [f"    late from the start; seen at the first: {frames[late].seen}"]
+    then = frames[late - 15:late] if late is not None else sorted(frames, key=lambda f: -f.gpu.span_ms)[:15]
+
+    def typical(some: list[viper_log.Recorded], name: str) -> float:
+        return statistics.median(f.gpu.passes.get(name, 0.0) for f in some)
+
+    grew = sorted(((typical(then, n) - typical(first, n), n) for n in {n for f in frames for n in f.gpu.passes}),
+                  reverse=True)
+    span = [statistics.median(f.gpu.span_ms for f in some) for some in (first, then)]
+    lines.append(f"    first second {span[0]:.2f} ms, {'before the first late frame' if late is not None else 'heaviest'}"
+                 f" {span[1]:.2f}: " + (", ".join(f"{n} +{ms:.2f}" for ms, n in grew[:5] if ms >= 0.05) or "nothing grew"))
+    worst = max(frames, key=lambda f: f.gpu.span_ms)
+    return lines + [f"    heaviest frame, {worst.gpu.span_ms:.2f} ms: {worst.seen}"]
+
+
+def recorded(log: Path) -> list[str]:
+    path = viper_log.recorded_path(log)
+    stretches = viper_log.read_recorded(path) if path.exists() else []
+    return ["", f"Recorded frame by frame ({path.name})"] + [text for s in stretches for text in stretch(s)] \
+        if stretches else []
+
+
 def report(flight: Flight) -> list[str]:
     if not flight.shots:
         return head(flight) + ["  no look at the GPU that counts in this log: too short, or the headset was never worn"]
@@ -300,7 +335,7 @@ def main(argv: list[str]) -> int:
         listed = {f["log"]: f for f in map(json.loads, args.list.read_text().splitlines())}
     for path in args.logs:
         flight = read_flight(path, args.hz, args.after)
-        print("\n".join(report(flight)), end="\n\n")
+        print("\n".join(report(flight) + recorded(path)), end="\n\n")
         listed[flight.name] = summary(flight)
     if args.list:
         flights = sorted(listed.values(), key=lambda f: f["started"])

@@ -2097,11 +2097,15 @@ int main(int argc, char** argv) {
     };
 
     viper::app::FrameRecords frame_records;
+    viper::app::FlightRecording recording{session.log_path().parent_path() /
+                                          (session.log_path().stem().string() + "-frames.jsonl")};
+    std::uint32_t periods_missed = 0;  // LateFrames::missed_periods, up to the last frame
     viper::bench::LateFrameLog vr_late{render::kFramesInFlight};
     int marks = 0;
     const auto mark_log = [&] {
         VIPER_LOG_WARN("app", "MARK {} by the user; ms of the latest frames:{}", ++marks,
                        vr_late.recent());
+        recording.keep();
     };
     const auto vr_mark = [&](viper::bench::VrStage stage) {
         vr_late.mark(stage, platform::monotonic_ns());
@@ -2201,6 +2205,7 @@ int main(int argc, char** argv) {
                             std::format("{}-{}.png", session.log_path().stem().string(),
                                         ++screenshots_taken);
                         shot_wanted = shot;
+                        recording.keep();
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_KP_5) {
                         view.centre();
                     } else if (ui_wants || game) {
@@ -2803,8 +2808,8 @@ int main(int argc, char** argv) {
                     log_view();
                 }
             }
+            viper::bench::FrameRecord record = frame_records.next(*renderer);
             if (bench || o.spike_ms > 0.0) {
-                const viper::bench::FrameRecord record = frame_records.next(*renderer);
                 if (bench && !bench->finished()) {
                     bench->after_frame(*renderer, record, vr_draw ? &*xr_frame : nullptr);
                 }
@@ -2830,6 +2835,18 @@ int main(int argc, char** argv) {
                     VIPER_LOG_WARN(
                         "render", "spike: {}",
                         viper::bench::format_frame(frames - render::kFramesInFlight, record));
+                }
+            }
+            if (!bench && last_seen && !scene.views.empty()) {
+                const std::uint32_t missed =
+                    vr_late.late().missed_periods() -
+                    std::exchange(periods_missed, vr_late.late().missed_periods());
+                recording.after_frame(
+                    {frames, platform::seconds_since_start(), missed,
+                     view_text(scene, last_seen->days, renderer->exposure().ev100, sky)},
+                    std::move(record));
+                if (missed > 0) {
+                    recording.keep();
                 }
             }
             for (const render::PassStats& ps : renderer->pass_stats()) {

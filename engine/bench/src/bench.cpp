@@ -419,6 +419,34 @@ std::vector<std::string> LateFrameLog::finish(std::int64_t display_ns, std::int6
     return reports;
 }
 
+void FlightRecorder::add(FlownFrame now, FrameRecord record) {
+    entries_[added_ % kKept] = {std::move(now), {}};
+    if (added_ >= gpu_delay_) {
+        entries_[(added_ - gpu_delay_) % kKept].record = std::move(record);
+    }
+    ++added_;
+}
+
+void FlightRecorder::keep() {
+    next_ = std::max(next_, added_ > kBefore ? added_ - kBefore : 0);
+    until_ = added_ + kAfter;
+}
+
+std::vector<std::string> FlightRecorder::due() {
+    const std::uint64_t known = added_ > gpu_delay_ ? added_ - gpu_delay_ : 0;
+    std::vector<std::string> lines;
+    for (; next_ < std::min(until_, known) && lines.size() < kAtOnce; ++next_) {
+        const Entry& e = entries_[next_ % kKept];
+        std::string line = format_frame(e.flown.frame, e.record);
+        line.pop_back();
+        line += ",\"at_s\":" + num(e.flown.at_s) +
+                std::format(",\"missed\":{},\"seen\":", e.flown.missed) +
+                json_string(e.flown.seen) + "}";
+        lines.push_back(std::move(line));
+    }
+    return lines;
+}
+
 std::string json_string(std::string_view text) {
     std::string out = "\"";
     for (const char c : text) {

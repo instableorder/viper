@@ -115,6 +115,11 @@ The log also has a `seen:` line after each look and each late frame: the options
 pilot saw just then (place, head, time, sky). Give them to `viper` with the flight's theatre and
 `--weather`, or put them in a `--views` list, to measure that very spot again.
 
+**The flight recorder:** around each late headset frame, each mark (F10 or its button) and each F12
+picture, `viper` writes every frame from 3 s before to 1 s after it into `...-frames.jsonl` beside
+the log: all passes, the periods missed, and the view. The report lists each such stretch with
+what grew before the first late frame, and the heaviest frame's view. It stops after 20,000 frames.
+
 `--list FILE` keeps one line per flight and prints all flights as a table, oldest first: the
 series to see a change in. A log read again replaces its line; `--list FILE` alone prints the
 table. A log does not say which commit its program was built from: note it with the flight.
