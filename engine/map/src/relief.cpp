@@ -12,14 +12,46 @@ namespace viper::map {
 namespace {
 
 constexpr auto kSide = static_cast<std::size_t>(Tile::kPixels);
-constexpr std::size_t kGrid = kSide + 2;  // a post for each pixel, and one more all around
+// Posts beyond the picture's edge on every side, and how far apart, in pixels, two posts are from
+// the one between them to show the shape of whole ranges rather than of single ridges.
+constexpr std::size_t kReach = 4;
+constexpr std::size_t kGrid = kSide + 2 * kReach;
 
 constexpr double kMetresPerDegree = 111'320.0;
-constexpr double kSteeper = 2.6;  // than the ground is, or the hills would hardly show
-constexpr double kLowest = 500.0, kHighest = 2800.0;  // metres: darkest and lightest
+constexpr double kLowest = 350.0, kHighest = 3050.0;  // metres: darkest and lightest
+
+// Steeper than the ground is, or the hills would hardly show.
+constexpr double kRidgesSteeper = 2.4, kRangesSteeper = 5.0;
 
 using Colour = std::array<double, 3>;
-constexpr Colour kLow{62.0, 61.0, 57.0}, kHigh{150.0, 144.0, 131.0};
+struct Shade {
+    double tone;
+    Colour colour;
+};
+// Night, as the window around the map (data/ui/theme.rcss). The lightest stays darker than what is
+// drawn on the map.
+constexpr std::array<Shade, 7> kNight{{
+    {0.00, {11.0, 14.0, 38.0}},
+    {0.10, {17.0, 22.0, 54.0}},
+    {0.22, {28.0, 33.0, 76.0}},
+    {0.42, {55.0, 62.0, 126.0}},
+    {0.66, {98.0, 107.0, 184.0}},
+    {0.86, {130.0, 139.0, 212.0}},
+    {1.00, {146.0, 155.0, 224.0}},
+}};
+
+Colour colour_of(double tone) {
+    const double t = std::clamp(tone, kNight.front().tone, kNight.back().tone);
+    const auto above = std::ranges::find_if(kNight.begin() + 1, kNight.end(),
+                                            [t](const Shade& s) { return s.tone >= t; });
+    const auto below = above - 1;
+    const double part = (t - below->tone) / (above->tone - below->tone);
+    Colour colour{};
+    for (std::size_t c = 0; c < colour.size(); ++c) {
+        colour[c] = std::lerp(below->colour[c], above->colour[c], part);
+    }
+    return colour;
+}
 
 // The thread reads tile after tile of the map, each from few height tiles.
 constexpr std::size_t kHeightTiles = 64;
@@ -34,12 +66,26 @@ int height_level(const terrain::Theatre& theatre, double degrees_per_pixel) {
     return std::max(coarsest, static_cast<int>(level));
 }
 
-// How bright ground is that rises so much, metres per metre, to the east and south. The light
-// comes from the north-west.
-double brightness(double east, double south) {
-    const double light =
-        (0.52 * (east + south) + 0.68) / std::sqrt(east * east + south * south + 1.0);
-    return 0.36 + 0.94 * light;
+// How much more light than level ground gets ground that rises so much, metres per metre, to the
+// east and south. The light comes from the north-west, 38 degrees up.
+double extra_light(double east, double south) {
+    constexpr double kAcross = 0.557, kDown = 0.616;
+    return (kAcross * (east + south) + kDown) / std::sqrt(east * east + south * south + 1.0) -
+           kDown;
+}
+
+// The same for a post in the grid, from its neighbours `reach` pixels away.
+double extra_light(const double* post, std::size_t reach, double steeper, double metres_per_pixel) {
+    const auto across = static_cast<std::ptrdiff_t>(reach);
+    const auto down = static_cast<std::ptrdiff_t>(reach * kGrid);
+    const double slope = steeper / (2.0 * static_cast<double>(reach) * metres_per_pixel);
+    return extra_light((post[across] - post[-across]) * slope, (post[down] - post[-down]) * slope);
+}
+
+double tone_of(double height, double ridges, double ranges) {
+    const double up = std::clamp((height - kLowest) / (kHighest - kLowest), 0.0, 1.0);
+    const double light = 0.45 * ridges + 0.55 * ranges;
+    return 0.09 + 0.27 * std::pow(up, 1.2) + (light > 0.0 ? 1.25 : 0.40) * light;
 }
 
 bool contains(const std::vector<Picture>& pictures, const Tile& tile) {
@@ -56,7 +102,8 @@ Picture paint(const terrain::Theatre& theatre, const Tile& tile) {
     const double step = tile_span(tile.z) / Tile::kPixels;
     // Counted from the edge of the map, so that neighbours get the same posts.
     const auto along = [step](std::int64_t t, std::size_t i) {
-        const std::int64_t n = t * Tile::kPixels + static_cast<std::int64_t>(i) - 1;
+        const std::int64_t n =
+            t * Tile::kPixels + static_cast<std::int64_t>(i) - static_cast<std::int64_t>(kReach);
         return (static_cast<double>(n) + 0.5) * step - 180.0;
     };
     std::vector<double> lats(kGrid);
@@ -71,25 +118,24 @@ Picture paint(const terrain::Theatre& theatre, const Tile& tile) {
 
     const Box box = box_of(theatre);
     Picture picture{tile, std::vector<std::uint8_t>(kSide * kSide * 4)};
-    for (std::size_t row = 1; row <= kSide; ++row) {
-        const double metres =
-            step * kMetresPerDegree * std::cos(lats[row] * std::numbers::pi / 180.0);
-        const double slope = kSteeper / (2.0 * metres);
-        const bool row_inside = lats[row] >= box.south && lats[row] <= box.north;
-        for (std::size_t col = 1; col <= kSide; ++col) {
-            const double* const post = &heights[row * kGrid + col];
-            const double east = (post[1] - post[-1]) * slope;
-            const double south = (post[kGrid] - *(post - kGrid)) * slope;
-            const bool inside = row_inside && lons[col] >= box.west && lons[col] <= box.east;
-            if (!inside || !std::isfinite(*post + east + south)) {
+    for (std::size_t row = 0; row < kSide; ++row) {
+        const double lat = lats[row + kReach];
+        const double metres = step * kMetresPerDegree * std::cos(lat * std::numbers::pi / 180.0);
+        const bool row_inside = lat >= box.south && lat <= box.north;
+        for (std::size_t col = 0; col < kSide; ++col) {
+            const double lon = lons[col + kReach];
+            const double* const post = &heights[(row + kReach) * kGrid + col + kReach];
+            const double ridges = extra_light(post, 1, kRidgesSteeper, metres);
+            const double ranges = extra_light(post, kReach, kRangesSteeper, metres);
+            const bool inside = row_inside && lon >= box.west && lon <= box.east;
+            if (!inside || !std::isfinite(*post + ridges)) {
                 continue;
             }
-            const double up = std::clamp((*post - kLowest) / (kHighest - kLowest), 0.0, 1.0);
-            const double bright = brightness(east, south);
-            std::uint8_t* const pixel = &picture.rgba[((row - 1) * kSide + col - 1) * 4];
-            for (std::size_t c = 0; c < kLow.size(); ++c) {
-                const double colour = std::lerp(kLow[c], kHigh[c], up) * bright;
-                pixel[c] = static_cast<std::uint8_t>(std::clamp(colour, 0.0, 255.0));
+            const Colour colour =
+                colour_of(tone_of(*post, ridges, std::isfinite(ranges) ? ranges : ridges));
+            std::uint8_t* const pixel = &picture.rgba[(row * kSide + col) * 4];
+            for (std::size_t c = 0; c < colour.size(); ++c) {
+                pixel[c] = static_cast<std::uint8_t>(std::lround(colour[c]));
             }
             pixel[3] = 255;
         }

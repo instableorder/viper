@@ -20,8 +20,8 @@ constexpr double kKeyPan = 0.125;    // of the map's size
 
 constexpr float kGridWidth = 1.0F;    // px
 constexpr float kRunwayWidth = 3.0F;  // dp
-const Rml::Colourb kGridColour{230, 226, 216, 40};
-const Rml::Colourb kRunwayColour{233, 229, 218};
+const Rml::Colourb kGridColour{109, 118, 196, 95};
+const Rml::Colourb kRunwayColour{245, 242, 234};
 
 constexpr std::array kEvents{Rml::EventId::Mousemove,   Rml::EventId::Mouseout,
                              Rml::EventId::Dragstart,   Rml::EventId::Drag,

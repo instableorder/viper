@@ -30,25 +30,35 @@ While working on a screen, `ui reload` in the game's console reads the documents
 and style sheets again. `viper --self-test --menu` goes through all menus by
 itself, key by key.
 
-## The look: the jet's panels
+## The look: paper and night
 
-What one operates looks like the panels of the F-16's cockpit. What one reads,
-the briefing and the kneeboard, will look like the paper a pilot flies with.
+A pilot's desk: paper with contour lines and indigo ink, and on it a window into the
+night with the map. On the desk one chooses, in the window one sees what was chosen.
 
-1. Every part has a model in the cockpit or in a pilot's work. No model, no part.
-2. No accent colour. Selected means lit: light plate, dark lettering. Green,
-   amber and red only with the jet's meaning: ready, caution, warning.
-3. Flat and solid: no transparency, shadows, gradients or glow. Corners are
-   square, keys slightly rounded as on the up-front controls.
-4. Lines group, boxes do not nest: a white line, broken by the group's name.
-5. Values sit in windows, their name above.
-6. The jet's words and units: STPT, ALT FT, HDG, NM, TOS, Z.
-7. Yellow and black frames only around what cannot be undone.
+1. Two grounds. Paper (`--paper`) carries menus and lists in ink; night (`--night`)
+   carries the map and the flight that is selected, in periwinkle and white. Nothing
+   else has a ground of its own.
+2. One accent, amber (`--go`): the key that begins the flight, a mark on what is
+   selected, and the enemy on the map. Never for decoration. Red is for warnings.
+3. Selected means inverted: ink with white lettering on paper.
+4. Flat: no shadows, glow, gradients or blur. Paper sheets may let a little of the
+   contour lines through. Corners are square or cut, never round, but for the pill
+   that says what kind of thing is selected.
+5. Contour lines are the desk's ornament, faint enough to read over. On the map
+   there is relief instead.
+6. On the map the route comes first: white, 3dp. The relief stays darker than it, the
+   grid is the faintest line. Labels stand clear of the route.
+7. The jet's words and units: STPT, ALT FT, HDG, NM, Z. A position
+   as on the DED, N 36°14.2'; at a line of the grid 116°00'W.
 8. No text below 16dp: the smallest that stayed readable in a picture shrunk to a
    headset's resolution (20 pixels per degree; not tried in a headset yet).
 
-Names and keys are set in Routed Gothic, in capitals. Values, and anything with
-a 1 in it, are set in B612: the 1 of Routed Gothic reads as an I.
+Names and titles are to be set in Montserrat, longer text in Barlow Semi Condensed,
+values in B612. The first two are not in `data/fonts/` yet.
+
+So far only the map looks like this. The main menu, the pause menu and the cover still
+look like the jet's panels: grey bays with engraved lines, keys, and values in
+windows. New screens follow the rules above, and those three are to be moved over.
 
 ## What to know about RmlUi
 

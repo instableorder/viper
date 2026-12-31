@@ -109,8 +109,8 @@ row { display: flex; padding: 4dp 10dp; text-transform: uppercase; }
 row.selected { background-color: var(--white); color: var(--black); font-weight: bold; }
 
 /* The map of the theatre (viper/ui/map_element.hpp). Around it: nothing. */
-map { display: block; background-color: var(--black); clip: always; overflow: hidden; drag: drag; tab-index: auto; cursor: move; }
-mark { display: block; position: absolute; padding: 1dp 6dp; background-color: var(--black); white-space: nowrap; pointer-events: none; }
+map { display: block; background-color: var(--night); clip: always; overflow: hidden; drag: drag; tab-index: auto; cursor: move; }
+mark { display: block; position: absolute; padding: 1dp 6dp; background-color: var(--night); color: var(--night-text); white-space: nowrap; pointer-events: none; }
 mark.lat { margin-top: -12dp; }
 mark.lon { margin-left: -44dp; width: 76dp; text-align: center; }
-mark.runway { margin: -12dp 0 0 16dp; }
+mark.runway { margin: -14dp 0 0 16dp; border: 1dp var(--night-line); color: var(--paper-high); font-weight: bold; }

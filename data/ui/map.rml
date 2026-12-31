@@ -4,13 +4,18 @@
     <link type="text/rcss" href="theme.rcss"/>
     <link type="text/rcss" href="kit.rcss"/>
     <style>
-        body { background-color: var(--black); }
+        body { background-color: var(--night); }
         #map { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
         #panel { position: absolute; left: 20dp; bottom: 20dp; width: 400dp; }
         #panel .values { display: flex; gap: 12dp; margin-bottom: 12dp; }
         #panel .where { flex: 1; }
         #panel .elevation { width: 100dp; }
-        #panel win { height: 22dp; }
+        #panel win { height: 22dp; background-color: var(--night); border: 1dp var(--night-line); color: var(--paper-high); }
+        #panel { background-color: var(--night); border: 1dp var(--night-line); }
+        #panel .name { color: var(--night-line); }
+        #panel key { border-radius: 0; background-color: var(--ink); border: 1dp var(--night-line); color: var(--paper-high); }
+        #panel key:hover { background-color: var(--night-line); color: var(--night); }
+        #panel key:focus-visible { border-color: var(--paper-high); }
     </style>
 </head>
 <body data-model="menu" data-event-keydown="key(ev.key_identifier)">
