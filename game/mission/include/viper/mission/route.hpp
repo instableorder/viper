@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -47,6 +48,10 @@ struct RouteError {
 
 // Lines with errors are reported and left out. True if there were none.
 [[nodiscard]] bool parse_route(std::string_view text, Route& out, std::vector<RouteError>& errors);
+// The route in a file. Nullopt if there is anything wrong with it or no steerpoint in it;
+// `error` then says what, a line of text for each, with the file and the line in it.
+[[nodiscard]] std::optional<Route> load_route(const std::filesystem::path& file,
+                                              std::string& error);
 // parse_route(format_route(r)) gives r.
 [[nodiscard]] std::string format_route(const Route& route);
 

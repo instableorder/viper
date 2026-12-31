@@ -4,6 +4,8 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <utility>
 
 namespace viper::mission {
@@ -153,6 +155,30 @@ bool parse_route(std::string_view text, Route& out, std::vector<RouteError>& err
         }
     }
     return errors.size() == errors_before;
+}
+
+std::optional<Route> load_route(const std::filesystem::path& file, std::string& error) {
+    std::ifstream in{file, std::ios::binary};
+    if (!in) {
+        error = std::format("cannot open {}", file.string());
+        return std::nullopt;
+    }
+    const std::string text{std::istreambuf_iterator<char>{in}, {}};
+    Route route;
+    std::vector<RouteError> errors;
+    if (!parse_route(text, route, errors)) {
+        error.clear();
+        for (const RouteError& e : errors) {
+            error += std::format("{}{}:{}: {}", error.empty() ? "" : "\n", file.string(), e.line,
+                                 e.message);
+        }
+        return std::nullopt;
+    }
+    if (route.empty()) {
+        error = std::format("{}: no steerpoint in it", file.string());
+        return std::nullopt;
+    }
+    return route;
 }
 
 std::string format_route(const Route& route) {

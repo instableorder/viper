@@ -389,33 +389,25 @@ int run_sound_demo(const Options& o) {
 
 int run_check_route(const Options& o) {
     namespace mission = viper::mission;
-    std::ifstream file{o.check_route, std::ios::binary};
-    if (!file) {
-        VIPER_LOG_ERROR("headless", "cannot open {}", o.check_route);
-        return 1;
-    }
-    const std::string text{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-    mission::Route route;
-    std::vector<mission::RouteError> errors;
-    if (!mission::parse_route(text, route, errors)) {
-        for (const mission::RouteError& e : errors) {
-            VIPER_LOG_ERROR("headless", "{}:{}: {}", o.check_route, e.line, e.message);
-        }
+    std::string error;
+    const std::optional<mission::Route> route = mission::load_route(o.check_route, error);
+    if (!route) {
+        VIPER_LOG_ERROR("headless", "{}", error);
         return 1;
     }
     const flight::Spawn spawn = start_of(o, nullptr).spawn;
     flight::RouteCheck check;
     try {
         check = flight::check_route(
-            route, spawn, viper::fm::F16Data::load(std::filesystem::path{o.data_dir} / "fm"));
+            *route, spawn, viper::fm::F16Data::load(std::filesystem::path{o.data_dir} / "fm"));
     } catch (const std::exception& e) {
         VIPER_LOG_ERROR("headless", "cannot read the flight model: {}", e.what());
         return 1;
     }
     const double begin_s = flight::seconds_of_day(spawn);
     std::printf(" #  %-10s  ALT FT    KT   HDG     NM  TOS\n", "STPT");
-    for (std::size_t i = 0; i < route.size(); ++i) {
-        const mission::Steerpoint& s = route[i];
+    for (std::size_t i = 0; i < route->size(); ++i) {
+        const mission::Steerpoint& s = (*route)[i];
         std::string leg(18, ' ');
         double arrival = begin_s;
         if (i > 0) {
