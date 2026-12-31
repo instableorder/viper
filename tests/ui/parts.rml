@@ -1,0 +1,48 @@
+<rml>
+<head>
+    <title>Every part of the kit</title>
+    <link type="text/rcss" href="../../data/ui/theme.rcss"/>
+    <link type="text/rcss" href="../../data/ui/kit.rcss"/>
+    <style>
+        body { background-color: var(--black); }
+        #bays { position: absolute; left: 60dp; top: 60dp; width: 1000dp; display: flex; gap: 3dp; }
+        #bays console { flex: 1; }
+        #bays console > .gap { height: 14dp; }
+        .counters { display: flex; gap: 12dp; }
+        .counters .counter { flex: 1; }
+        .stpt { width: 34dp; }
+        .name { flex: 1; }
+        .feet { width: 70dp; text-align: right; }
+    </style>
+</head>
+<body>
+    <div id="bays">
+        <console>
+            <legend><div class="left"/><span>Keys</span><div class="right"/></legend>
+            <div class="keys"><key class="lit">Lit</key><key>Dark</key></div>
+            <div class="gap"/>
+            <key>Alone</key>
+            <div class="gap"/>
+            <div class="guard"><key>Guarded</key></div>
+            <div class="gap"/>
+            <plate>Ready</plate>
+            <div class="gap"/>
+            <plate class="caution">Caution</plate>
+        </console>
+        <console>
+            <legend><div class="left"/><span>Windows</span><div class="right"/></legend>
+            <div class="counters">
+                <div class="counter"><span class="name">Time Z</span><win>18:30</win></div>
+                <div class="counter"><span class="name">Wind</span><win>300/15</win></div>
+            </div>
+            <div class="gap"/>
+            <div class="columns"><span class="stpt">Stpt</span><span class="name"/><span class="feet">Alt ft</span></div>
+            <div class="table">
+                <row><span class="stpt">1</span><span class="name">NELLIS</span><span class="feet">1870</span></row>
+                <row class="selected"><span class="stpt">2</span><span class="name">DEPART</span><span class="feet">15000</span></row>
+                <row><span class="stpt">3</span><span class="name">NORTH</span><span class="feet">20000</span></row>
+            </div>
+        </console>
+    </div>
+</body>
+</rml>
