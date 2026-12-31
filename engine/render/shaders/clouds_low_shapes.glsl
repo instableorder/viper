@@ -40,11 +40,9 @@ vec2 rolls(vec2 place) {
                                       smooth_noise(vec3(place * 11.0, 0.3), ivec3(11, 11, 64), pc.seed + 422)) +
                 0.0022 * vec2(smooth_noise(vec3(place * 37.0, 0.3), ivec3(37, 37, 64), pc.seed + 423),
                               smooth_noise(vec3(place * 37.0, 0.3), ivec3(37, 37, 64), pc.seed + 424));
-#ifdef CLOUD_BOXES
     // The wind that combs them does not blow the same way everywhere.
     bent += 0.16 * vec2(smooth_noise(vec3(place, 0.3), ivec3(1, 1, 64), pc.seed + 429), smooth_noise(vec3(place, 0.3), ivec3(1, 1, 64), pc.seed + 430)) +
             0.035 * vec2(smooth_noise(vec3(place * 3.0, 0.3), ivec3(3, 3, 64), pc.seed + 419), smooth_noise(vec3(place * 3.0, 0.3), ivec3(3, 3, 64), pc.seed + 420));
-#endif
     float across = VIPER_WEATHER_TILE_M / pc.deck.x;
     float roll = mix(BULGE_MEAN, bulge(bent, across * vec2(1.0 / pc.deck.y, 1.0), pc.seed + 425), held(roll_wide * pc.deck.x));
     float head = mix(BULGE_MEAN, bulge(bent, across * vec2(2.1, 2.7), pc.seed + 426), held(roll_wide * 0.42 * pc.deck.x));
@@ -78,7 +76,6 @@ struct Low {
     float closed; // how much of the sky a sheet of low heads takes, 0: there is none, 1: all of it
     float deep;   // and how deep it is (m)
 };
-#ifdef PLACES
 // What this share of a bell curve lies above, in spreads.
 float edge_of(float share) {
     float s = clamp(share, 0.004, 0.95);
@@ -92,11 +89,8 @@ float uneven_base(vec2 place) {
 Low low_at(vec2 place) {
     vec2 there = place / float(SQUARES);
     vec4 p = textureLod(places, vec3(there, 0.0), 0.0);
-    return Low(p.w, pc.lid_m - 200.0, edge_of(p.x), p.y, p.z, textureLod(places, vec3(there, 1.0), 0.0).x);
+    return Low(p.w, pc.depth, edge_of(p.x), p.y, p.z, textureLod(places, vec3(there, 1.0), 0.0).x);
 }
-#else
-Low low_at(vec2 place) { return Low(0.0, pc.lid_m - 200.0, pc.heaps.z, pc.heaps.y, 0.0, 0.0); }
-#endif
 
 // What a place is to a cumulus.
 struct Shape {
@@ -245,23 +239,17 @@ Shape on_level(Shape cloud, float below, float up) {
     return Shape(mix(below, cloud.inside, mine) - round_m * mine * (1.0 - mine), min(cloud.crisp, mix(0.36, 1.0, smoothstep(0.0, 130.0, up))));
 }
 
-#ifdef PLACES
 // Their bases lie at many heights: each has a level of its own. That of one that dissolves is frayed.
 Shape on_own(Shape cloud, float over, float fresh, vec2 rags) { return on_level(cloud, over + 15.0 + 45.0 * (1.0 - fresh) * rags.y, over); }
-#else
-Shape on_own(Shape cloud, float over, float fresh, vec2 rags) { return cloud; }
-#endif
 
 // Cumulus: a tower with shoulders and a wide foot. The wetter the place the more of them there are, and the higher they
 // grow; most stay flat. The highest still grows, the lower the older they are; small clouds are mostly old, and some
 // dissolve.
 Shape cumulus(vec3 at, float up, vec2 rags) {
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
-#ifdef CLOUD_BOXES
     // The grid they stand on is bent, or a sky full of them shows it as rows.
     place += (vec2(smooth_noise(vec3(place * 10.0, 0.3), ivec3(10, 10, 64), pc.seed + 721), smooth_noise(vec3(place * 10.0, 0.3), ivec3(10, 10, 64), pc.seed + 722)) * 480.0 +
               vec2(smooth_noise(vec3(place * 21.0, 0.3), ivec3(21, 21, 64), pc.seed + 723), smooth_noise(vec3(place * 21.0, 0.3), ivec3(21, 21, 64), pc.seed + 724)) * 220.0) / VIPER_WEATHER_TILE_M;
-#endif
     Shape all = Shape(-1.0e4, 0.5);
     for (int size = 0; size < 3; ++size) {
         float apart = pc.heaps.x * (size == 0 ? 0.46 : size == 1 ? 0.25 : 0.135);
@@ -287,21 +275,17 @@ Shape cumulus(vec3 at, float up, vec2 rags) {
             float radius = apart * mix(0.30, 0.48, r.w);
             float grown = growth_at(middle) * smoothstep(0.0, 0.7, here_wet);
             float vigour = fract(11.0 * r.y + 5.0 * r.w);
-            float tall = min(radius * (0.45 + 0.35 * r5 + here.tall * grown * (0.2 + 1.7 * vigour * vigour)), min(1.5 * here.depth, 0.85 * (pc.air.x - 500.0)));
-#ifdef PLACES
+            float tall = min(radius * (0.45 + 0.35 * r5 + here.tall * grown * (0.2 + 1.7 * vigour * vigour)), min(1.5 * here.depth, 0.85 * (VIPER_BOX_HIGH_M - 500.0)));
             // One that has just come up is small: a sky that changes has no clouds that are suddenly there.
             float born = smoothstep(0.0, 0.45, min(here_wet, (size == 0 ? 0.85 : 0.35) + here_wet - r.z));
             radius *= mix(0.22, 1.0, born);
             tall *= mix(0.12, 1.0, born);
-#endif
             // What grows high grows wide.
             radius = max(radius, min(tall / 2.3, 0.50 * apart));
             tall = min(tall, 2.6 * radius);
             float fresh = smoothstep(0.30, 0.55, fract(5.0 * r.z + 3.0 * r.w) + 0.7 * grown + (size == 0 ? 0.45 : size == 1 ? 0.15 : -0.15));
-#ifdef PLACES
             // The base of an old one has dried out: it lies higher.
             over -= box_uneven(here.base) * (uneven_base(middle) + 30.0 * (r5 - 0.5) + 45.0 * (1.0 - fresh));
-#endif
             vec2 off = way_from(foot, middle);
             if (size < 2) {
                 // The foot of all of it.
@@ -353,7 +337,6 @@ vec4 low_heads(vec3 at) {
     return heads;
 }
 
-#ifdef PLACES
 // The same where it opens: the seams between its rolls widen until patches of it stand alone, thinner towards their rims.
 Shape opened(vec3 at, float up_field) {
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
@@ -367,7 +350,7 @@ Shape opened(vec3 at, float up_field) {
     float up = up_field - here.base - mix(1.0, 0.3, smoothstep(0.50, 0.80, here.closed)) * box_uneven(here.base) * uneven_base(place);
 #ifdef FAR_OFF_M
     // What it reaches at most: its swells, rolls and heads all at their highest.
-    float above = up - here.deep - 1.5 * pc.swell_m - 0.7 * pc.deck.z - 105.0;
+    float above = up - here.deep - 1.5 * pc.deck.w - 0.7 * pc.deck.z - 105.0;
     float off = max(0.85 * above, -40.0 - up);
     if (off > FAR_OFF_M) {
         return Shape(-off, 0.4);
@@ -378,7 +361,7 @@ Shape opened(vec3 at, float up_field) {
     float lift = dot(heads, vec4(50.0, 48.0, 32.0, 17.0)) * mix(0.35, 1.0, roll.y);
     float body = roll.x + 0.10 * heads.y + 0.06 * heads.z - max(gap, -0.2);
     float left = smoothstep(-0.05, 0.75, body);  // of its depth
-    float top = (here.deep + pc.swell_m * swells(place) + pc.deck.z * (roll.x - 0.62)) * mix(0.30, 1.0, left) + lift * mix(0.5, 1.0, left);
+    float top = (here.deep + pc.deck.w * swells(place) + pc.deck.z * (roll.x - 0.62)) * mix(0.30, 1.0, left) + lift * mix(0.5, 1.0, left);
     // From one that rains hangs a curtain: its underside is all but even.
     float calm = 1.0 - 0.75 * smoothstep(700.0, 1600.0, here.deep);
     float base = (0.45 * pc.deck.z * (1.0 - roll.y) * step(gap, 0.0) - 0.25 * lift) * calm + 60.0 * (1.0 - left);
@@ -386,15 +369,10 @@ Shape opened(vec3 at, float up_field) {
     float crest = smoothstep(-0.4, 0.5, heads.y + 0.5 * heads.z);
     float crisp = mix(0.45, mix(0.5, 1.0, crest), smoothstep(40.0, 200.0, up - base));
     float inside = min(0.85 * (top - up), up - base);
-    #ifdef CLOUD_BOXES
     // Where it opens there is more going on in it: patches that stand alone bulge like cumulus, and have firmer rims.
     float open = smoothstep(-0.10, 0.35, gap);
     float bulging = mix(crisp, max(crisp, 0.68), open);
     return Shape(gap > -0.2 ? min(inside, aside) : inside, mix(0.22, bulging, min(roll.y, mix(0.35, 0.46, open) + left)));
-#else
-    return Shape(gap > -0.2 ? min(inside, aside) : inside, mix(0.22, crisp, min(roll.y, 0.35 + left)));
-#endif
 }
-#endif
 
 #endif

@@ -36,11 +36,9 @@ bool section(const char* label) {
 
 }  // namespace
 
-PerformancePanel::PerformancePanel(render::RenderSettings& settings, render::clouds::Weather& sky)
+PerformancePanel::PerformancePanel(render::RenderSettings& settings)
     : settings_(settings),
       start_(settings),
-      sky_(sky),
-      start_sky_(sky),
       render_scale_(settings.render_scale),
       sharp_to_(settings.sharp_to),
       clouds_march_scale_(settings.clouds_march_scale) {}
@@ -154,14 +152,6 @@ void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
     }
     ImGui::Checkbox("clouds", &settings_.clouds_on);
     ImGui::BeginDisabled(!settings_.clouds_on);
-    if (ImGui::BeginCombo("sky", std::string{sky_.name}.c_str())) {
-        for (const render::clouds::Weather* w : render::clouds::kWeathers) {
-            if (ImGui::Selectable(std::string{w->name}.c_str(), w->name == sky_.name)) {
-                sky_ = *w;
-            }
-        }
-        ImGui::EndCombo();
-    }
     for (const Quality q :
          {Quality::Film, Quality::Reference, Quality::High, Quality::Target, Quality::Low}) {
         const std::string label{render::clouds::quality_name(q)};
@@ -253,7 +243,6 @@ void PerformancePanel::reset() {
     settings_.clouds_look = start_.clouds_look;
     settings_.clouds_far_view = start_.clouds_far_view;
     settings_.clouds_on = start_.clouds_on;
-    sky_ = start_sky_;
 }
 
 }  // namespace viper::app

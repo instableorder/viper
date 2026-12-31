@@ -99,19 +99,16 @@ const CloudsRays::Pipes* CloudsRays::pipes(const TargetFormat& format, VkFormat 
         d.depth_write = false;
         d.color_formats = {image, distance};
         d.view_mask = format.view_mask();
-        d.fragment = headset ? "clouds_near.frag+SHARED+CLOUD_SHAPES+CLOUD_BOXES+RAYS"
-                             : "clouds_near.frag+CLOUD_SHAPES+CLOUD_BOXES+RAYS";
+        d.fragment = headset ? "clouds_near.frag+SHARED+RAYS" : "clouds_near.frag+RAYS";
         p.near = create_graphics_pipeline(ctx_.gpu(), d);
         if (headset) {
             d.view_mask = 1;
-            d.fragment = "clouds_shared.frag+CLOUD_SHAPES+CLOUD_BOXES+RAYS";
+            d.fragment = "clouds_shared.frag+RAYS";
             p.shared = create_graphics_pipeline(ctx_.gpu(), d);
         }
-        p.far =
-            create_compute_pipeline(ctx_.gpu(),
-                                    headset ? "clouds_far.comp+SHARED+CLOUD_SHAPES+CLOUD_BOXES+RAYS"
-                                            : "clouds_far.comp+CLOUD_SHAPES+CLOUD_BOXES+RAYS",
-                                    far_layout_);
+        p.far = create_compute_pipeline(
+            ctx_.gpu(), headset ? "clouds_far.comp+SHARED+RAYS" : "clouds_far.comp+RAYS",
+            far_layout_);
         d.vertex = "fullscreen.vert";
         d.layout = picture_layout_;
         d.view_mask = format.view_mask();

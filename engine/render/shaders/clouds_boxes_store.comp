@@ -2,9 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 // A part of a box of the clouds around the aircraft (clouds_boxes.h): low clouds (clouds_low_shapes.glsl) as the weather is
 // at each place. Any part can be made at any time: a voxel needs nothing of the ones beside it.
-#define CLOUD_BOXES 1
 #define BOXES_MIDDLE pc.middle
-#define PLACES 1
 #define SQUARES VIPER_AROUND_SQUARES
 #include "shared.h"
 
@@ -17,11 +15,11 @@ layout(set = 0, binding = 4) uniform sampler2D wet;           // clouds_boxes_we
 layout(set = 0, binding = 5) uniform sampler2DArray places;  // clouds::Place
 layout(set = 0, binding = 6, rg8) uniform writeonly image3D field;
 layout(set = 0, binding = 8, r8) uniform writeonly image3D occupied;
-#define HELD(WIDE) smoothstep(1.0, 2.5, (WIDE) / pc.air.y)
+#define HELD(WIDE) smoothstep(1.0, 2.5, (WIDE) / pc.voxel)
 // So far from a cloud nothing has to know exactly how far it is: the smallest eddies do not get there.
-#define FAR_OFF_M (90.0 + 2.2 * 1.25 * min(pc.air.y, 80.0))
+#define FAR_OFF_M (90.0 + 2.2 * 1.25 * min(pc.voxel, 80.0))
 // Narrower than that they are lost between the voxels.
-#define KNOB_LEAST_M max(34.0, 1.6 * pc.air.y)
+#define KNOB_LEAST_M max(34.0, 1.6 * pc.voxel)
 #include "clouds_banks.glsl"
 #include "clouds_low_shapes.glsl"
 
@@ -69,7 +67,7 @@ Shape middle_sheet(vec3 at) {
 }
 
 float stirred_at(vec2 at, float up) {
-    float lod = clamp(log2(pc.air.y / (VIPER_WEATHER_TILE_M / float(VIPER_STIRRED_SIZE))), 0.0, 4.0);
+    float lod = clamp(log2(pc.voxel / (VIPER_WEATHER_TILE_M / float(VIPER_STIRRED_SIZE))), 0.0, 4.0);
     return textureLod(stirred, vec3(at / VIPER_WEATHER_TILE_M, (up - VIPER_STIRRED_LOW_M) / VIPER_STIRRED_HIGH_M), lod).r;
 }
 
@@ -89,7 +87,7 @@ Shape flat_banks(vec3 at) {
     float scale = VIPER_STIRRED_DEEP_M / deep;
     // The square repeats. Bent another way at every place, no two of them look alike.
     at.xy += 4600.0 * vec2(smooth_noise(vec3(place * 0.625, 0.3), ivec3(10, 10, 64), pc.seed + 761), smooth_noise(vec3(place * 0.625, 0.3), ivec3(10, 10, 64), pc.seed + 762));
-    const float beside = max(60.0, pc.air.y);
+    const float beside = max(60.0, pc.voxel);
     const float over = 20.0;
     float wetness = stirred_at(at.xy, up * scale);
     float excess = wetness + banks_at_rest(up, deep) - dry;
@@ -121,7 +119,7 @@ Shape cloud_at(vec3 at) {
     if (off > 0.0) {
         // So far at least it is to the next cloud from there. A pixel is wider the farther away it is: were this less than half of one
         // there would be a film of cloud where this ends.
-        return Shape(-off - 50.0 - 0.4 * pc.air.y, 0.2);
+        return Shape(-off - 50.0 - 0.4 * pc.voxel, 0.2);
     }
     // Bent a little, at two sizes: straight from the noise its heads are as even as dough.
     vec3 there = at / VIPER_WEATHER_TILE_M;
@@ -168,7 +166,7 @@ void main() {
     const int each = layers / VIPER_BOX_CLEAR_LAYERS;
     ivec3 cell = ivec3(gl_LocalInvocationID) / ivec3(4, 4, each);
     // What the smallest eddies move its rim by, and how coarse a voxel is: a cloud may lie between two of them.
-    if (cloud.inside + 2.2 * dot(weather_shape_relief(pc.air.y, cloud.crisp), vec2(1.0)) > -15.0 - 0.25 * (pc.air.y - 20.0)) {
+    if (cloud.inside + 2.2 * dot(weather_shape_relief(pc.voxel, cloud.crisp), vec2(1.0)) > -15.0 - 0.25 * (pc.voxel - 20.0)) {
         atomicOr(busy[cell.x + 2 * cell.y + 4 * cell.z], 1u);
     }
     memoryBarrierShared();

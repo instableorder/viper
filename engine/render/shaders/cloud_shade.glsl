@@ -7,13 +7,10 @@
 #include "clouds_boxes.h"
 #include "common.glsl"
 
-layout(set = 0, binding = 9) uniform sampler3D cloud_shade_map;  // a layer for each box (clouds_boxes.h), or one
+layout(set = 0, binding = 9) uniform sampler3D cloud_shade_map;  // a layer for each box (clouds_boxes.h)
 
 // `at`: metres in the field.
 vec3 cloud_shade_at(vec2 at) {
-    if (!air_in_boxes()) {
-        return textureLod(cloud_shade_map, vec3(at / VIPER_CLOUDS_MAP_M, 0.5), 0.0).rgb;
-    }
     vec2 off = abs(at - frame.views[0].cloud_eye.xy);
     float far = max(off.x, off.y);
     int box = box_of(far);
@@ -47,8 +44,8 @@ vec3 cloud_shade_place(vec3 rel) {
     vec2 gone = vec2(dot(rel, frame.cloud_east.xyz), dot(rel, frame.cloud_north.xyz));
     vec2 eye = vec2(dot(v.eye_up.xyz, frame.cloud_east.xyz), dot(v.eye_up.xyz, frame.cloud_north.xyz)) * centre;
     vec2 at = v.cloud_eye.xy + gone - height / radius * (eye + gone);
-    // Around the aircraft the clouds' base is not the same everywhere, and the map is one for the ground.
-    float below = (air_in_boxes() ? air_here(at).shade.y : frame.cloud_sun.w) - height;
+    // The clouds' base is not the same everywhere, and the map is one for the ground.
+    float below = air_here(at).shade.y - height;
     at += frame.cloud_sun.xy * ((frame.cloud_sun.w - height) / frame.cloud_sun.z);
     return vec3(at, -below);
 }

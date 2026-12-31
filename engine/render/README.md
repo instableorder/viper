@@ -88,9 +88,8 @@ descriptor sets:
 | `hud_pass` | HUD segment buffers and the line pipeline (drawn on the output) |
 | `stress_pass` | the stress scene (`features::kStress`, `--stress`): one vertex and index buffer of meshes, an instance table, one GPU cull per frame and indirect draws (below) |
 | `edge_rate` | coarser shading towards the edge of a headset's view (below) |
-| `clouds_around` | the clouds of a weather that is not the same everywhere, in boxes around the aircraft (below) |
-| `clouds_field`, `clouds_kit` | what the march reads, whoever has made it; what makes it: the compute shaders and their sets |
-| `clouds_pass`, `clouds_weather_pass` | the clouds of one sky (`features::kClouds`, `Renderer::set_sky`): the field and its light volumes; the march, the far view and the depth-aware upsample (below) |
+| `clouds_around`, `clouds_kit` | the weather's clouds and their light, in boxes around the aircraft (below); the compute shaders that make them, and their sets |
+| `clouds_pass` | the clouds in the frame (`features::kClouds`, `Renderer::set_sky`): the march, the far view and the depth-aware upsample (below) |
 | `fire_pass` | fires on the ground and their smoke (`features::kFires`, `Scene::fires`): volumes marched ray by ray (below) |
 | `display_pass` | cockpit display images (`Scene::displays`: MFDs, DED): 2D lines drawn into mipmapped images in the material table, before the views |
 | `cockpit_pass` | the placeholder cockpit mesh, opaque and glass pipelines; its screens show the display images |
@@ -145,10 +144,13 @@ The terrain and the scene's surfaces receive them through variants of their frag
 only while there is a map to read; the default shaders are unchanged. Trees receive nothing: they are
 drawn with the default shader.
 
-The clouds (`clouds_pass`, DR-56) are laid over the scene (`add_overlay_passes`). `Renderer::set_sky` makes the field of one
-sky (`clouds::Weather`, `clouds_weather.hpp`) on the GPU, which takes 0.3 to 0.7 seconds: at start (`--clouds`,
-`--clouds-weather`) or in flight (console `render sky NAME`, F5), where the frame stands still that long and the old
-field goes first. The same sky is the same every time.
+The clouds (`clouds_pass`, DR-56) are laid over the scene (`add_overlay_passes`). `Renderer::set_sky` makes the clouds of a
+weather (`clouds::Weather`, `clouds_weather.hpp`) on the GPU, which takes about a second: at start (`--clouds`, `--weather`) or
+after a jump, where the frame stands still that long and the old ones go first. The same weather is the same every time.
+
+Up to e16eb37 (31 December 2026) there were 18 skies by name as well (`scattered`, `congestus`, `storm`, `mackerel`, `turrets`, `waves` ...),
+each alike everywhere and made from eddies in one square: `clouds_weather_pass.*` and `clouds_weather_store.comp`. Check out that commit to
+see them (`--clouds-weather NAME`) or to look up how a form was made that the weather does not have yet.
 
 *Where it lies.* The field is flat. A point of the world is brought straight down to the ellipsoid and
 from there onto the plane that touches it at the anchor over Las Vegas (`CloudRay` in
@@ -156,53 +158,56 @@ from there onto the plane that touches it at the anchor over Las Vegas (`CloudRa
 less whole repeats, and is in the view uniforms, so a cloud has one place whatever eye looks at it. The planet is the
 atmosphere's sphere.
 
-*The field* (`clouds_weather_pass`) holds water. The GPU spreads water in the air by eddies of every size, 20 km to 40 m, and cloud is where there is
-more than the air can hold. That is the turbulon cascade of STEAM (MIT, `licenses/STEAM.txt`), on the GPU in about
-0.3 s (`clouds_weather_eddies.comp`): large eddies are flat, small ones round, each weaker than the last. Every
-kind of cloud has its own way on top of that, all in `clouds_weather_store.comp` unless said otherwise:
+*In boxes.* The clouds lie in six boxes, one in the other, all around the first eye (`clouds_around`, `shaders/clouds_boxes.h`). Each is twice as wide as the
+one in it and its voxels are, too, from 20 m within 8 km to 640 m at 260 km: what is farther away is stored more coarsely and looks equally
+fine, no voxel wider than some 9 pixels of a headset. One volume holds all of them, one over the other, 1.1 GB. At its rim each is blended
+with the next. Beside it there are maps of how far it is to the next cloud (`clouds_boxes_clear.comp`), and volumes of the light: how much
+cloud there is towards the sun (`clouds_weather_sun.comp`), and light that has met many droplets (below). While the sun moves a part of them is
+renewed in each frame; when it jumps, all. With `VIPER_SMALL_CLOUDS` all of it is an eighth as fine along the ground, for CI, which has no graphics card.
 
-| Clouds | How |
-| --- | --- |
-| banks, layers, broken cloud | the eddies alone; where the air lies still small ones are held down, so banks stay smooth; in the moist air round them hangs thin cloud, torn to wisps (`smoke`, `Weather::wisps`) |
-| a sky that closes (`changing`) | shapes, by place: a map (`clouds::places`) says how many cumulus there are, how high they grow and begin, and how far a sheet of low heads has closed (`Low`, `opened`; `PLACES` in the shader). Cumulus begin small, the sheet opens along its seams |
-| closed stratus, stratocumulus | rolls with thin seams between them that are bright from below, and broad swells. `overcast`, `decks`: shapes, the rolls are made of low round heads side by side, as on cumulus but pressed flat (`rolled`), and stand out twice as far where clouds grow (`Weather::growth`); `high-fog`: a top and a base with heads on them, which the eddies roughen (`deck`) |
-| cumulus, congestus, streets | shapes, see below: clusters of turrets on one base, as many and as high as the eddies wider than 500 m have made the air wet there; most stay flat, few grow into towers |
-| a closed field of congestus | shapes: ranges some kilometres wide with deep valleys that end in cloud, the same turrets on them, mist in the valleys |
-| cumulonimbus | shapes: a column of heads and an anvil that runs into it, silky and without small eddies; sheets of what is left of dried-out towers round it; a lone storm stands in every other repeat of the field only |
-| nimbostratus | as `overcast`, but calmer, 2.3 km deep and so dark from below, over mist |
-| altostratus | a second storey of the same field, whole inside whatever the eddies do; its base is nearly level, its top goes up and down in folds some kilometres long, so light comes through in soft patches where it is thin (`folded`, `Weather::bank_folds`); the clear air under it is not stored (`air` in `clouds_weather.glsl`) |
-| altocumulus | in the second storey: small heads in waves across the wind, thinner towards their rims (`small_heads`) |
-| altocumulus castellanus | in the second storey: turrets of unequal height on level bands along the wind (`castles`) |
-| lenticularis | in the second storey: plates one above the other, blunt against the wind, streaming out behind (`lenses`); they fade out up to 170 km away (`Weather::reach`) |
-| cirrus, cirrostratus, cirrocumulus | what they scatter mostly goes on down, so clouds under a closed veil are lit white, not left to the blue sky (`veils_let_through`). No volume: maps of how deep the ice is (`clouds_veil.comp`: threads that trail from heads), one look for each pixel of the far view that is marched, or in the last step for those under the eye (`clouds_veil_ray.glsl`), and a shade on all below (`clouds_veils.glsl`). Half of what meets ice goes on within a degree or two of the sun, the rest is spread wide (`veil_lit`): so the sun is a small bright disc behind a thin veil, and a pale one in an evenly grey sky behind a thick sheet. The ring of 22 degrees that some crystals make is mostly faint, and left out |
+- *What stands where* comes from a map of 64 x 64 places over 655 km (`clouds::Place`: how many cumulus, how closed a sheet, how high and deep, how far one
+  sees, the same for middle cloud, how much veil above). It is the app that fills it from the weather model (`apps/viper/weather_sky.*`). All clouds are shapes that need no more
+  than the numbers of their place (`clouds_low_shapes.glsl`), so any part of any box can be made at any time, and always comes out the same.
+  No two groups of them begin at quite the same height (`uneven_base`): some 100 ft from one to the next, at times 300, less where clouds are low, and the
+  bases of old ones lie higher and are frayed. A closed sheet is nearly level. In the map a place without clouds has the height of those next to it
+  (`app::with_heights`), or they would sink to the ground at the edge of every field.
+- *Flat banks* (`Place::banks`, `clouds_banks.glsl`) are cut out of air that eddies have stirred. That is the turbulon cascade of STEAM (MIT, `licenses/STEAM.txt`) on the GPU
+  (`clouds_weather_eddies.comp`): large eddies are flat, small ones round, each weaker than the last. They fray the rims
+  and leave the middle calm. One square of it is made at the start (`clouds_boxes_stirred.comp`) and looked up like noise, bent another way at every place so
+  that nothing repeats. How dry it has to be for a share of the sky to be cloud is known from many columns of it (`CloudsAround::as_stored`). Their tops are
+  so smooth that the cells of light would show as ripples: right under the rim it is taken from a cell lower (`weather_calm`).
+- *They move with the aircraft* a tile at a time. Along the ground each box repeats after its own width, so what comes in on one side overwrites what is left
+  behind on the other. A strip is made in small pieces over some seconds, clouds first, then their light, before it is used (`VIPER_BOX_USED`). That takes
+  0.16 ms a frame on average at 500 kt. After a jump all of it is made at once, about a second.
+- *The weather goes on* (`Renderer::set_places`): strips in which the map has changed by what one could see are made anew in their place, one after the other.
+  Cumulus begin small, so nothing pops up. The wind carries all of them over the ground (`Scene::cloud_drift`).
+- *Light.* A box begins with what the next wider one holds and refines that, which takes a tenth of the work. Its cells are four voxels wide: in the wide boxes
+  crests of cloud lie between them and would be dark, so there the light is corrected by how far a place lies behind the true rim, and
+  behind the one the cells know (`weather_glow_thrown`).
+- *Middle cloud* is a second sheet at a height of its own (`middle_sheet`): flocks of small heads at first, one smooth grey layer where it covers the sky. Before rain the
+  cirrostratus over it gets so thick (`Place::lid`) that the sun is a pale patch. What several sheets hold back of the light adds up as resistances do, as light goes
+  to and fro between them (`clouds::air_over`).
+- *Missing:* storms with anvils, fog on the ground, rain one can see falling.
 
-The field is 2048 x 2048 x 128 voxels of 20 x 20 x 25 m, or 1024 x 1024 x 256 of 40 x 40 x 45 m for deep skies
-(`coarse=4`: a 64th of that, made in a fifth of the time, for tests without a graphics card), and repeats every 41 km. Eddies too small for it are added near the eye from a small tile. Beside it there are maps of how far it is to
-the next cloud (`clouds_weather_clear.comp`), and volumes of the light, which repeat with it, so nothing scrolls with the aircraft: how much
-cloud there is towards the sun, how open each place is to the sky and the ground (`clouds_weather_sun.comp`, `clouds_weather_open.comp`), and
-light that has met many droplets (below). While the sun moves a part of them is renewed in each frame; when it jumps, all.
+*Veils of ice*: cirrus, cirrostratus, cirrocumulus. No volume: maps of how deep the ice is (`clouds_veil.comp`: threads that trail from heads), one
+look for each pixel of the far view that is marched, or in the last step for those under the eye (`clouds_veil_ray.glsl`), and a shade on all below
+(`clouds_veils.glsl`). What they scatter mostly goes on down, so clouds under a closed veil are lit white, not left to the blue sky
+(`veils_let_through`). Half of what meets ice goes on within a degree or two of the sun, the rest is spread wide (`veil_lit`): so the sun is a small bright disc
+behind a thin veil, and a pale one in an evenly grey sky behind a thick sheet. The ring of 22 degrees that some crystals make is mostly
+faint, and left out.
 
-*Heights* (`Weather::base`) go by the ground of southern Nevada, where valleys lie at 2,000 ft and the highest peak at 11,800 ft. Cumulus
-begin at 9,000 to 10,500 ft, as over a desert: hardly any mountain reaches them. Closed decks lie at 4,900 to 6,600 ft, so that peaks stand
-out of them and there is room below; `high-fog` fills the lowest valleys only. Clouds do not know of the ground: where it is higher
-it cuts through them.
-
-*Cumulus as shapes* (`Shape` in `clouds_weather_store.comp`, `CLOUD_SHAPES` in the march). Water that thins out over a
+*Shapes* (`Shape` in `clouds_low_shapes.glsl`). Water that thins out over a
 voxel or two cannot make a hard rim, so of these clouds the field holds a shape instead of water: how far inside a cloud
 a place lies, and how crisp the cloud is there: 1 heads that still grow, dense right behind their rim; a half calm walls;
 0.09 remains that dissolve, thin and in fibres. Each is a pile of balls on balls (after Bouthors and Neyret, 2004): six
 turrets some hundred metres wide share a flat base, three stand high and apart, with clefts between their heads, the others
 lean on them; a turret is a pile of a few bubbles, each of them carries lobes, and those
-carry knobs, wide ones narrower knobs again. A large cloud is many turrets grown together, not wide ones (`Weather::size`: how wide
-groups are). They are not blended into each other: sharp creases
+carry knobs, wide ones narrower knobs again. A large cloud is many turrets grown together, not wide ones. They are not blended into each other: sharp creases
 between round heads make puffs, soft joints look molten. Crowns are fresh and stand far out, flanks and old turrets are
 flatter and softer. Knobs too small for the field come out of the small tile, twice as fine again right before the eye.
-The skies without cumulus are drawn by a shader without any of this.
 
-*Light that glows* (`Weather::glows`, `CLOUD_GLOWS` in the march; cumulus always have it, and broken cloud, banks, layers,
-`overcast`, `decks`, `rain` and the sheet of `front-near`) follows what light does in droplets. Its numbers are fitted to pictures of the same clouds made by following light from
-droplet to droplet, thousands of ways to a pixel: cumulus agree to 3 to 8 of 255 levels, sheets to 4 to 12 (with `weather_lit`, which the
-other skies have, 9 to 28). It has two parts. Sunlight that has met up to four droplets shows what is small (`weather_glow_lit`): each
+*Light that glows* follows what light does in droplets. Its numbers are fitted to pictures of the same clouds made by following light from
+droplet to droplet, thousands of ways to a pixel: cumulus agree to 3 to 8 of 255 levels, sheets to 4 to 12. It has two parts. Sunlight that has met up to four droplets shows what is small (`weather_glow_lit`): each
 meeting spreads it as Draine's phase function says. Light that has met many goes every way alike (`clouds_weather_thrown.comp`): a volume
 holds how much of it there is of the sun, of the sky and of the ground, gathered anew from around each cell until it has got everywhere.
 It begins with a guess. Flat closed layers begin with the light in sheets as wide as the sky (`in_layers`): between two decks light goes to
@@ -213,12 +218,6 @@ it comes from all sides, most of them open sky or ground: so a head is greyer at
 but blurred. The march does not know the ground, so its transmittance holds all that shows through, and the last step takes a part of that
 from a blurred image of the scene (`clouds_behind.frag`). With an average ground instead, thin cloud was a dark stain on light desert. At start that takes 14 frames; then, while the sun moves, a 512th of it in each frame. Sheets lit like this hold four times as
 much water, up to what rising air can give, or thin ones would be grey and see-through.
-
-*Thin soft cloud* (`Weather::soft`) is air that lacks less than 0.9 g/kg to be cloud: it takes a little light, the
-less the drier it is. So it lies round banks and storms and in the gaps of a layer. How much there is stands in a
-coarse volume of its own (`clouds_weather_soft.comp`). A ray lays it down after the other clouds, in a loop of its own
-(`weather_add_soft`): with it in the march every step of that took longer. The pieces it is laid down in end at the
-same distances for the rays beside it, and a second map of clear air says where there is none.
 
 *The sky at the horizon* is a little green in clear air: blue has been scattered out of light from far away, and of red hardly any was
 scattered to begin with. The three colours the tables are made with are not to blame, the whole spectrum gives the same. Pictures show less of
@@ -235,35 +234,7 @@ that air is as dark in it as under the cloud (`atmo_aerial.comp`).
 
 *By place.* Where the sky is not the same everywhere, neither is the light on the air: `clouds::air_over` says for each place of the map what the
 clouds over it leave and how much mist there is, and the haze volume and the sky-view table look it up along their way
-(`air_places.glsl`). The frame's own numbers are those over the eye: the exposure goes by them. All other skies use only these.
-
-*Around the aircraft* (`Weather::around`, `clouds_around`, `CLOUD_BOXES`). A square that repeats after 41 km cannot hold fair weather here and rain
-there. These skies lie in six boxes, one in the other, all around the first eye (`shaders/clouds_boxes.h`). Each is twice as wide as the one in it and its
-voxels are, too, from 20 m within 8 km to 640 m at 260 km: what is farther away is stored more coarsely and looks equally fine, no voxel wider than some
-9 pixels of a headset. One volume holds all of them, one over the other, 1.1 GB, as much as one of the other skies takes. At its rim each is blended with the next.
-
-- *What stands where* comes from a map of 64 x 64 places over 655 km (`clouds::Place`: how many cumulus, how closed a sheet, how high and deep, how far one
-  sees, the same for middle cloud, how much veil above). It is the app that fills it from the weather model (`apps/viper/weather_sky.*`). All clouds are shapes that need no more
-  than the numbers of their place (`clouds_low_shapes.glsl`), so any part of any box can be made at any time, and always comes out the same.
-  No two groups of them begin at quite the same height (`uneven_base`): some 100 ft from one to the next, at times 300, less where clouds are low, and the
-  bases of old ones lie higher and are frayed. A closed sheet is nearly level. In the map a place without clouds has the height of those next to it
-  (`app::with_heights`), or they would sink to the ground at the edge of every field.
-- *Flat banks* (`Place::banks`, `clouds_banks.glsl`) are cut out of air that eddies have stirred, as in the skies `banks` and `broken`: the eddies fray the rims
-  and leave the middle calm. One square of it is made at the start (`clouds_boxes_stirred.comp`) and looked up like noise, bent another way at every place so
-  that nothing repeats. How dry it has to be for a share of the sky to be cloud is known from many columns of it (`CloudsAround::as_stored`). Their tops are
-  so smooth that the cells of light would show as ripples: right under the rim it is taken from a cell lower (`weather_calm`).
-- *They move with the aircraft* a tile at a time. Along the ground each box repeats after its own width, so what comes in on one side overwrites what is left
-  behind on the other. A strip is made in small pieces over some seconds, clouds first, then their light, before it is used (`VIPER_BOX_USED`). That takes
-  0.16 ms a frame on average at 500 kt. After a jump all of it is made at once, about a second.
-- *The weather goes on* (`Renderer::set_places`): strips in which the map has changed by what one could see are made anew in their place, one after the other.
-  Cumulus begin small, so nothing pops up. The wind carries all of them over the ground (`Scene::cloud_drift`).
-- *Light.* A box begins with what the next wider one holds and refines that, which takes a tenth of the work. Its cells are four voxels wide: in the wide boxes
-  crests of cloud lie between them and would be dark, so there the light is corrected by how far a place lies behind the true rim, and
-  behind the one the cells know (`weather_glow_thrown`).
-- *Middle cloud* is a second sheet at a height of its own (`middle_sheet`): flocks of small heads at first, one smooth grey layer where it covers the sky. Before rain the
-  cirrostratus over it gets so thick (`Place::lid`) that the sun is a pale patch. What several sheets hold back of the light adds up as resistances do, as light goes
-  to and fro between them (`clouds::air_over`).
-- *Missing:* storms with anvils, fog on the ground, rain one can see falling.
+(`air_places.glsl`). The frame's own numbers are those over the eye: the exposure goes by them.
 
 *Far clouds* (beyond 3.5 km) are marched into one image for both eyes that is as fine as the middle of a headset's
 image and stays where it is while the head turns; one in nine of its pixels is marched in each frame, the others

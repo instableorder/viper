@@ -155,14 +155,14 @@ narrow`, `two` and `mixed` are cheaper lookups that were tried and dropped: they
 0.06 ms and looked the same. No `lookup` is the one in use.
 The rows of ef3bc0cc23-dirty measured the commit that added `view cull`, before it was made.
 
-The clouds (`viper --clouds-weather NAME`) have their own cameras, `clouds.cameras`, and their own step in the headset:
+The clouds (`viper --weather 1`) have their own cameras, `clouds.cameras`, and their own step in the headset:
 
 ```sh
 tools/local/check.sh bench-clouds-vr    # nevada theatre; headset awake, on the desk
 ```
 
-Its 13 runs of 900 frames are: four skies (`congestus`, `decks`, `layers`, `storm-line`) from below and at the
-mountains; there also `congestus` in the qualities `high` and `low`, and no clouds at all, the baseline for the totals;
+Its 13 runs of 900 frames are: four days (fair weather, flat banks, middle cloud, a front) from below and at the
+mountains; there also fair weather in the qualities `high` and `low`, and no clouds at all, the baseline for the totals;
 and two from outside of Las Vegas into its centre over the stress scene, below broken cloud and between two storeys of it (`--weather 1`, 9 February
 2026, 16:30 UTC), which are left out if the scene file is missing. That is the view that counts for the whole frame: most houses, clouds
 and far ground at once. What the clouds cost is the sum of the passes whose names begin with `clouds`. A bench run has the sim paused, so the sun stands
@@ -171,7 +171,7 @@ still and `clouds light`, which renews a part of their light in each frame, does
 Single settings can be run by hand, for example:
 
 ```sh
-build/linux-clang/apps/viper --theatre ~/.cache/viper/out/nevada --clouds-weather decks --clouds-quality high \
+build/linux-clang/apps/viper --theatre ~/.cache/viper/out/nevada --weather 1 --clouds-quality high \
   --bench 600 --bench-cameras tests/bench/clouds.cameras --bench-camera clouds-rock \
   --bench-out rows.jsonl --bench-commit "$(git rev-parse --short HEAD)" --bench-theatre nevada
 ```
@@ -180,7 +180,8 @@ For many views at once, with pictures, see `viper --views` (tests/render/README.
 
 A clouds row's **Mode** says the quality, the sky, march scale, the most samples a ray may take and the size marched
 (`flat, clouds target, decks (scale 0.82, at most 128 samples, march 1312x738)`), so
-each setting is its own line and none replaces the baseline. Rows with a `coverage` are of older clouds, which are gone, seen by
+each setting is its own line and none replaces the baseline. Rows with other names than `weather` and
+`around` are of skies which are gone since e16eb37. Rows with a `coverage` are of older clouds, which are gone, seen by
 cameras which are gone, too (`cumulus-below` to `cumulus-wisp`, before that `clouds-2600` to `clouds-15000`). A row has the
 settings in use when the run ended, as with MSAA, render scale and exposure; with `render clouds off` by then the row names no
 clouds. The target is 3.5 ms for all cloud passes and both eyes at 2 x 3560 x 3560 on the 5090, in the

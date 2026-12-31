@@ -42,6 +42,9 @@ const float MIST_BRIGHTER = 0.7;
 const float BURNT = 0.06;
 const float BRIGHTEST = 1.6;
 
+// Heaps of cloud show their sides, which a high sun lights no better than one half way up (the sine of its height).
+const float SIDES_LIT = 0.62;
+
 shared uint histogram[BINS];
 
 // The least exposure value there is any need for with clouds: what the histogram gives makes everything mid
@@ -53,13 +56,13 @@ float ev_for_white() {
     float over_banks = smoothstep(3800.0, 5600.0, height);
     float left = (1.0 - frame.cloud_north.w * (1.0 - over_low)) * mix(frame.cloud_east.w, 1.0, over_banks);
     // Light that goes to and fro between two storeys makes it brighter there, but only a little less gloomy.
-    float again = mix(frame.cloud_look.y, 1.0, over_banks);
+    float again = mix(frame.cloud_look.x, 1.0, over_banks);
     float less_gloomy = mix(1.0, 0.35, over_low);
     left *= pow(again, less_gloomy);
     // Under cloud the sun counts by its height. In the open clouds are lit from the side almost as brightly
     // by a low sun as by a high one.
     float sun = frame.cloud_sun.z;
-    float white = (sky_irradiance.sh[0].w * mix(sun, max(min(sun, frame.cloud_look.x), 0.55), left * left) + sky_irradiance.sh[1].w) * left * pow(again, 1.0 - less_gloomy);
+    float white = (sky_irradiance.sh[0].w * mix(sun, clamp(sun, 0.55, SIDES_LIT), left * left) + sky_irradiance.sh[1].w) * left * pow(again, 1.0 - less_gloomy);
     return log2(max(white, 1.0e-6) / (1.2 * WHITE * pow(max(left, 1.0e-3), DARKER)));
 }
 

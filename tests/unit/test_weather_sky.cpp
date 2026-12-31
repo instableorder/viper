@@ -95,10 +95,10 @@ VIPER_TEST("weather sky: clouds do not sink to the ground at the edge of a field
         CHECK(heaps || deck || (map[i].base < 100.0F && map[i].heaps == 0.0F));
     }
     const std::vector<Place> all = app::with_heights(map);
-    const float wide = render::clouds::places_wide(render::clouds::kAround);
+    const float wide = render::clouds::kPlacesWide;
     for (int k = 0; k < 1000; ++k) {
         const float x = wide * static_cast<float>(k) / 1000.0F;
-        const Place p = render::clouds::place_at(all, wide, x, 0.31F * wide);
+        const Place p = render::clouds::place_at(all, x, 0.31F * wide);
         CHECK(p.heaps <= 0.0F || std::abs(p.base - 3400.0F) < 1.0F);
         CHECK(p.closed <= 0.0F || std::abs(p.base - 900.0F) < 1.0F);
     }
@@ -137,8 +137,7 @@ VIPER_TEST("weather sky: the climate closest by, and a map that is the weather o
         const double y = here[1] + way[1];
         const auto at = render::clouds::degrees_at(x, y);
         const Place is = app::place_of(model.at(at[0], at[1], days), base);
-        const Place map = render::clouds::place_at(all, render::clouds::places_wide(sky),
-                                                   static_cast<float>(x - drift[0]),
+        const Place map = render::clouds::place_at(all, static_cast<float>(x - drift[0]),
                                                    static_cast<float>(y - drift[1]));
         CHECK(std::abs(is.closed - map.closed) < 0.08F);
         CHECK(std::abs(is.base - map.base) < 150.0F);

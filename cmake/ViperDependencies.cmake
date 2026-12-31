@@ -381,6 +381,9 @@ function(viper_add_shaders target dir)
     set(_h "${_out_dir}/${_src}.h")
     string(REPLACE "+" ";" _parts "${_src}")
     list(POP_FRONT _parts _file)
+    if(VIPER_SMALL_CLOUDS)
+      list(APPEND _parts VIPER_SMALL_CLOUDS)
+    endif()
     list(TRANSFORM _parts PREPEND "-D")
     add_custom_command(OUTPUT "${_h}"
       COMMAND ${CMAKE_COMMAND} -E make_directory "${_out_dir}"

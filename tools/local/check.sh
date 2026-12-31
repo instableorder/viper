@@ -12,7 +12,7 @@
 #   gpu      the real GPU: viper --self-test with validation layers, then
 #            runway and air screenshots to look at (not compared: the
 #            reference pictures are lavapipe's)
-#   skies    every sky (tests/render/skies.views), pictures and GPU times, with validation layers; with an
+#   skies    each kind of weather (tests/render/skies.views), pictures and GPU times, with validation layers; with an
 #            earlier run also what has changed since: run it before and after a change
 #   vr       headset smoke test: SteamVR running and headset on; asks first
 #   bake     small Nellis dev bake with a worker and memory cap, then
@@ -39,7 +39,7 @@
 #            shadowed runs in VIPER_CHECK_SHADOW_ARGS (e.g. --stress-shadow-trees)
 #   bench-shadows-vr  the same off, frozen and live in the headset, 500 ft over the Strip; live
 #            with casters all around, then near the view with --stress-shadow-far-texels 1, 2, 3
-#   bench-clouds-vr  the clouds in the headset, 13 runs of 900 frames: four skies from below and
+#   bench-clouds-vr  the clouds in the headset, 13 runs of 900 frames: four days from below and
 #            at the mountains, another two qualities at the mountains, twice from outside of the city into
 #            its centre with a weather of broken cloud, and once without clouds. Needs the nevada bake; merges the rows into tests/bench/README.md
 #   bench-scene-vr  what the ground, houses and trees cost in the headset: 500 ft over the Strip
@@ -253,7 +253,7 @@ step_skies() {
         mv "$dir/now" "$dir/before"
     fi
     "$app" --validation "${driver_args[@]}" --log-dir "$out/logs" --theatre data/terrain/nellis-test \
-        --fov 60 --utc 2026-10-15T20:30 --views tests/render/skies.views --views-out "$dir/now" || return 1
+        --fov 60 --utc 2026-10-15T20:30 --weather 1 --views tests/render/skies.views --views-out "$dir/now" || return 1
     echo "pictures: $dir/now"
     if [ -d "$dir/before" ]; then
         # Changed skies may well be what was wanted: to look at, not a failure.
@@ -503,7 +503,7 @@ step_bench-shadows-vr() {
 
 step_bench-clouds-vr() {
     local scene rc=0 rows="$out/bench-clouds-vr-rows.jsonl" frames="${VIPER_CHECK_BENCH_FRAMES:-900}"
-    local vr=(--vr --bench-hz 75) quality sky
+    local vr=(--vr --bench-hz 75) quality day
     las_vegas_theatre
     VIPER_CHECK_BENCH_CAMERAS="$root/tests/bench/clouds.cameras" bench_prepare || return
     : > "$rows"
@@ -513,12 +513,12 @@ step_bench-clouds-vr() {
     echo "takes minutes has stalled: wake the headset and it goes on."
     confirm "SteamVR running at 75 Hz, headset awake?" || { skip "not confirmed"; return; }
     bench_names=(clouds-below clouds-rock)
-    for sky in congestus decks layers storm-line; do
-        bench_cameras_run "clouds-vr-$sky" "$frames" "$rows" "${vr[@]}" --clouds-weather "$sky" || rc=1
+    for day in 2026-07-14T22:20 2026-12-17T18:30 2026-05-04T21:00 2026-02-09T18:00; do
+        bench_cameras_run "clouds-vr-${day%T*}" "$frames" "$rows" "${vr[@]}" --weather 1 --utc "$day" || rc=1
     done
     bench_names=(clouds-rock)
     for quality in high low; do
-        bench_cameras_run "clouds-vr-congestus-$quality" "$frames" "$rows" "${vr[@]}" --clouds-weather congestus \
+        bench_cameras_run "clouds-vr-fair-$quality" "$frames" "$rows" "${vr[@]}" --weather 1 --utc 2026-07-14T22:20 \
             --clouds-quality "$quality" || rc=1
     done
     bench_cameras_run clouds-vr-off "$frames" "$rows" "${vr[@]}" || rc=1

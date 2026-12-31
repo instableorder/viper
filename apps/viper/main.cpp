@@ -130,33 +130,21 @@
 //     --stress-shadow-size N  texels of a map's side: 1024, 2048 (default) or 4096
 //     --stress-shadow-levels N  map levels, 1..6 (default 6: out to about 7 km)
 //   Clouds (visual-fidelity slice):
-//     --clouds             clouds over the whole scene, of the sky `scattered`. Off by default;
-//                          with them off nothing changes. Exit 5 if the GPU cannot take them.
-//     --clouds-weather W   clouds of another sky:
-//                          scattered, congestus, congestus-overcast (a closed field
-//                          of them), streets, storm, storm-line (cumulus); overcast (cirrus
-//                          above it), high-fog, broken, banks, layers, decks (two, one over the
-//                          other); front-far, front-near, rain (a warm front);
-//                          mackerel, turrets, waves (middle heights). Then numbers to change, with
-//                          commas, as in broken,cover=0.5,seed=3. The most useful: seed=N,
-//                          cover=0..1, base=M and depth=M (of the low clouds), broken=0..1,
-//                          growth=0..1 (heaps, not banks), heap=M (width of cumulus), storms=N,
-//                          banks=0..1 with high=M (a sheet at that height), cirrus=0..1,
-//                          cirrostratus=0..1, cirrocumulus=0..1, sight=KM (how far one sees
-//                          under the clouds, 0: there is no mist), soft=0..10 (an even thin
-//                          haze round the others), wisps=0..1 (thin torn cloud round sheets),
-//                          glows=0|1 (light followed from droplet to droplet; cumulus always have
-//                          it), reach=KM (none is drawn farther away). All of them: Weather in
-//                          render/clouds_weather.hpp. Console, while flying: render sky W; F5
+//     --clouds             clouds over the whole scene: the weather of the theatre, as --weather 1.
+//                          Off by default; with them off nothing changes. Exit 5 if the GPU cannot
+//                          take them.
 //     --weather SEED       the weather of the theatre (world/weather.hpp) at the time of the
-//     flight: it is not the same
-//                          everywhere, and goes on. Another number is another history of highs,
-//                          lows and fronts. As
-//                          --clouds-weather weather, which takes 1
+//                          flight: it is not the same everywhere, and goes on. Another number is
+//                          another history of highs, lows and fronts
 //     --weather-climate N  that of data/climate/N.csv, wherever one flies (default: the one of the
-//     airfield closest by)
+//                          airfield closest by)
 //     --weather-lively F   how much weather there is in it, 0.25..3 (default 1: as the climate is,
-//     data/climate)
+//                          data/climate)
+//     --clouds-weather W   weather (as --clouds), or around: without a weather model, for tests: a
+//                          front from one side, that has come closing=0..1. Then numbers to
+//                          change, with commas, as in around,closing=0.8,seed=3. All of them:
+//                          Weather in render/clouds_weather.hpp. Console, while flying: render
+//                          sky W
 //     --clouds-quality Q   reference (the best there is, up to about 4 ms in a headset), high,
 //                          target (default, the one to fly with) or low (for the heaviest city
 //                          view): resolution and how often a ray looks at most
@@ -425,7 +413,7 @@ struct Options {
     bool clouds = false;
     double clouds_scale = 0.0;       // 0: the quality's
     std::uint32_t clouds_steps = 0;  // 0: the quality's
-    render::clouds::Weather sky = render::clouds::kScattered;
+    render::clouds::Weather sky = render::clouds::kOfTheTheatre;
     std::uint32_t weather_seed = 1;
     double weather_lively = 1.0;
     std::string weather_climate;  // empty: the closest
@@ -1924,7 +1912,7 @@ int main(int argc, char** argv) {
         });
 
     render::DebugUi ui{console, session.ring()};
-    viper::app::PerformancePanel performance_panel{settings, sky};
+    viper::app::PerformancePanel performance_panel{settings};
     viper::app::SeatPanel seat_panel{view.seat, platform::config_dir() / "seat.txt"};
     platform::RunProfiler profiler{5.0};
     OverlayStats stats;

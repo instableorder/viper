@@ -115,7 +115,7 @@ std::vector<clouds::Place> places_around(const world::WeatherModel& model, doubl
                                          const std::array<double, 2>& away) {
     std::vector<clouds::Place> all;
     all.reserve(static_cast<std::size_t>(clouds::kPlaces) * clouds::kPlaces);
-    const auto wide = static_cast<double>(clouds::places_wide(clouds::kAround));
+    const auto wide = static_cast<double>(clouds::kPlacesWide);
     const double cell = wide / clouds::kPlaces;
     // Each stands for all places that lie a whole number of repeats from it: the one next to the
     // aircraft counts.
@@ -163,7 +163,7 @@ WeatherSky::WeatherSky(const world::WeatherModel& model, std::array<double, 2> a
 
 std::array<double, 2> WeatherSky::drift(double days) const noexcept {
     const world::Climate& c = model_.climate();
-    const auto wide = static_cast<double>(clouds::places_wide(sky_));
+    const auto wide = static_cast<double>(clouds::kPlacesWide);
     return {std::remainder(c.drift_east * 86400.0 * days, wide),
             std::remainder(c.drift_north * 86400.0 * days, wide)};
 }
@@ -180,7 +180,7 @@ bool WeatherSky::update(render::Renderer& renderer, const sim::Vec3& eye, double
         clouds::plane_at(sim::to_degrees(at.latitude), sim::to_degrees(at.longitude));
     const std::array<double, 2> gone = drift(days);
     const Map now{place[0] - gone[0], place[1] - gone[1], days};
-    const auto wide = static_cast<double>(clouds::places_wide(sky_));
+    const auto wide = static_cast<double>(clouds::kPlacesWide);
     const auto apart = [wide](const Map& a, const Map& b) {
         return std::hypot(std::remainder(a.x - b.x, wide), std::remainder(a.y - b.y, wide));
     };
