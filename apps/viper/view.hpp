@@ -41,6 +41,15 @@ struct Head {
     sim::Vec3 offset{};      // metres in body axes from the design eye
 };
 
+// How the pilot sits, from the design eye, and how large the world feels in the headset.
+struct Seat {
+    double forward_cm = 0.0;
+    double up_cm = 0.0;
+    // Above 100 the eyes are closer together and the head moves less, so that everything
+    // seems larger and as much farther away; what is far off looks the same.
+    double vr_world_percent = 100.0;
+};
+
 class ViewControl {
 public:
     // Design eye point relative to the flight model's reference point, body
@@ -52,6 +61,7 @@ public:
     static constexpr sim::Vec3 kDesignEye{5.0, 0.0, -1.0};
     // The eye in use: kDesignEye, or a cockpit model's pt_eye_design.
     sim::Vec3 design_eye = kDesignEye;
+    Seat seat;
 
     double vfov_deg = 70.0;
     double default_vfov_deg = 70.0;
@@ -90,7 +100,8 @@ public:
 // the left MFD then shows the placeholder; in game it shows the FCR page:
 // the radar's Track as a blip, the search state without one (review 189
 // m1; the slice's radar is always on in game).
-void build_displays(double utc_days, const flight::JetView& jet, bool in_game,
+// `ev100`: the exposure in use, which their brightness follows.
+void build_displays(double utc_days, const flight::JetView& jet, bool in_game, double ev100,
                     render::Scene& scene);
 
 // Days since J2000.0 parsed from "YYYY-MM-DDTHH:MM" (UTC); nullopt if malformed.

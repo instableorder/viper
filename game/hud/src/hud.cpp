@@ -13,20 +13,29 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kDeg = 180.0 / kPi;
 constexpr double kRad = kPi / 180.0;
-constexpr double kTextHeight = 0.75;  // deg
+constexpr double kTextHeight = 0.5;  // deg
 
-// Layout (deg). See hud.hpp: approximations from public descriptions.
-constexpr double kScaleCentreEl = -6.0;   // airspeed and altitude scales
-constexpr double kScaleHalfHeight = 3.6;  // visible part of each scale
-constexpr double kSpeedLineAz = -9.5;     // airspeed scale (ticks to the left)
-constexpr double kAltLineAz = 9.5;        // altitude scale (ticks to the right)
+// Layout (deg). See hud.hpp: approximations from public descriptions. The
+// fixed symbols stay inside the glass of the F-16C cockpit model as seen from
+// its design eye: at least 6.3 deg to each side, from 8 deg up to 12 deg down.
+constexpr double kScaleCentreEl = -3.5;   // airspeed and altitude scales
+constexpr double kScaleHalfHeight = 2.6;  // visible part of each scale
+constexpr double kSpeedLineAz = -3.2;     // airspeed scale (ticks to the left)
+constexpr double kAltLineAz = 3.2;        // altitude scale (ticks to the right)
 constexpr double kDegPerKnot = 0.04;      // 10 kt per 0.4 deg
 constexpr double kDegPerFoot = 0.004;     // 100 ft per 0.4 deg
-constexpr double kHeadingEl = -14.0;      // heading scale
+constexpr double kValueGap = 0.2;         // from a scale's line to its digital value's box
+constexpr double kBoxPad = 0.1;           // between a box's sides and its text
+constexpr double kBoxHalfHeight = 0.4;
+constexpr double kHeadingEl = -9.2;  // heading scale
 constexpr double kDegPerHeadingDeg = 0.2;
-constexpr double kHeadingHalfWidth = 4.5;
-constexpr double kLadderGap = 1.75;    // from the ladder centre to a rung's inner end
-constexpr double kLadderOuter = 5.25;  // to its outer end
+constexpr double kHeadingHalfWidth = 3.0;
+constexpr double kNumbersAz = -5.8;  // left edge of the g, Mach and AoA numbers
+constexpr double kCueRightAz = 6.2;  // right edge of the LOCK and SHOOT boxes
+constexpr double kLockEl = 0.9;
+constexpr double kShootEl = 2.0;
+constexpr double kLadderGap = 1.1;    // from the ladder centre to a rung's inner end
+constexpr double kLadderOuter = 2.2;  // to its outer end
 constexpr double kHorizonOuter = 14.0;
 constexpr double kBracketTop = 11.0;  // gear-down AoA bracket, deg AoA
 constexpr double kBracketBottom = 15.0;
@@ -118,7 +127,7 @@ Frame build(const Input& in, const Field& field) {
     Point fpm = f.fpm;
     fpm.az = std::clamp(fpm.az, field.az_min + 2.0, field.az_max - 2.0);
     fpm.el = std::clamp(fpm.el, field.el_min + 1.0, field.el_max - 1.0);
-    constexpr double kFpmR = 0.6;
+    constexpr double kFpmR = 0.35;
     circle(L, fpm, kFpmR, 16);
     line(L, fpm.az - kFpmR, fpm.el, fpm.az - 3 * kFpmR, fpm.el);
     line(L, fpm.az + kFpmR, fpm.el, fpm.az + 3 * kFpmR, fpm.el);
@@ -178,7 +187,7 @@ Frame build(const Input& in, const Field& field) {
             }
             world_line(L, rung_point(th, s1), rung_point(th + tip, s1));
             // Number beyond the outer end, upright in the HUD.
-            const Point end = angles(rung_point(th, s1 + side * 0.4));
+            const Point end = angles(rung_point(th, s1 + side * 0.15));
             text(L, {end.az, end.el - kTextHeight * 0.5}, std::to_string(std::abs(th)), kTextHeight,
                  side > 0 ? 0.0 : 1.0);
         }
@@ -197,21 +206,21 @@ Frame build(const Input& in, const Field& field) {
                 continue;
             }
             const bool major = v % 50 == 0;
-            line(L, kSpeedLineAz, el, kSpeedLineAz - (major ? 0.5 : 0.3), el);
-            if (major && std::abs(el - kScaleCentreEl) > 0.9) {
-                text(L, {kSpeedLineAz - 0.7, el - kTextHeight * 0.5}, std::to_string(v / 10),
+            line(L, kSpeedLineAz, el, kSpeedLineAz - (major ? 0.35 : 0.2), el);
+            if (major && std::abs(el - kScaleCentreEl) > 0.7) {
+                text(L, {kSpeedLineAz - 0.5, el - kTextHeight * 0.5}, std::to_string(v / 10),
                      kTextHeight, 1.0);
             }
         }
         line(L, kSpeedLineAz, bottom, kSpeedLineAz, top);
         // Caret and the digital value.
-        line(L, kSpeedLineAz + 0.15, kScaleCentreEl, kSpeedLineAz + 0.6, kScaleCentreEl + 0.3);
-        line(L, kSpeedLineAz + 0.15, kScaleCentreEl, kSpeedLineAz + 0.6, kScaleCentreEl - 0.3);
+        line(L, kSpeedLineAz + 0.1, kScaleCentreEl, kSpeedLineAz + 0.4, kScaleCentreEl + 0.2);
+        line(L, kSpeedLineAz + 0.1, kScaleCentreEl, kSpeedLineAz + 0.4, kScaleCentreEl - 0.2);
         const std::string s = std::to_string(r.airspeed_kt);
-        const double w = text_width("0000", kTextHeight) + 0.4;
-        box(L, kSpeedLineAz - 0.7 - w, kScaleCentreEl - 0.6, kSpeedLineAz - 0.7,
-            kScaleCentreEl + 0.6);
-        text(L, {kSpeedLineAz - 0.9, kScaleCentreEl - kTextHeight * 0.5}, s, kTextHeight, 1.0);
+        const double w = text_width("0000", kTextHeight) + 2.0 * kBoxPad;
+        const double right = kSpeedLineAz - kValueGap;
+        box(L, right - w, kScaleCentreEl - kBoxHalfHeight, right, kScaleCentreEl + kBoxHalfHeight);
+        text(L, {right - kBoxPad, kScaleCentreEl - kTextHeight * 0.5}, s, kTextHeight, 1.0);
     }
 
     // --- altitude scale (right) --------------------------------------------------------
@@ -227,22 +236,22 @@ Frame build(const Input& in, const Field& field) {
                 continue;
             }
             const bool major = v % 500 == 0;
-            line(L, kAltLineAz, el, kAltLineAz + (major ? 0.5 : 0.3), el);
-            if (major && std::abs(el - kScaleCentreEl) > 0.9) {
+            line(L, kAltLineAz, el, kAltLineAz + (major ? 0.35 : 0.2), el);
+            if (major && std::abs(el - kScaleCentreEl) > 0.7) {
                 // Thousands and hundreds, as "1,5" for 1,500 ft.
                 const std::string label = std::format("{},{}", v / 1000, std::abs(v % 1000) / 100);
-                text(L, {kAltLineAz + 0.7, el - kTextHeight * 0.5}, label, kTextHeight, 0.0);
+                text(L, {kAltLineAz + 0.5, el - kTextHeight * 0.5}, label, kTextHeight, 0.0);
             }
         }
         line(L, kAltLineAz, bottom, kAltLineAz, top);
-        line(L, kAltLineAz - 0.15, kScaleCentreEl, kAltLineAz - 0.6, kScaleCentreEl + 0.3);
-        line(L, kAltLineAz - 0.15, kScaleCentreEl, kAltLineAz - 0.6, kScaleCentreEl - 0.3);
+        line(L, kAltLineAz - 0.1, kScaleCentreEl, kAltLineAz - 0.4, kScaleCentreEl + 0.2);
+        line(L, kAltLineAz - 0.1, kScaleCentreEl, kAltLineAz - 0.4, kScaleCentreEl - 0.2);
         const std::string s =
             std::format("{},{:03}", r.altitude_ft / 1000, std::abs(r.altitude_ft % 1000));
-        const double w = text_width("00,000", kTextHeight) + 0.4;
-        box(L, kAltLineAz + 0.7, kScaleCentreEl - 0.6, kAltLineAz + 0.7 + w, kScaleCentreEl + 0.6);
-        text(L, {kAltLineAz + 0.7 + w - 0.2, kScaleCentreEl - kTextHeight * 0.5}, s, kTextHeight,
-             1.0);
+        const double w = text_width("00,000", kTextHeight) + 2.0 * kBoxPad;
+        const double right = kAltLineAz + kValueGap + w;
+        box(L, right - w, kScaleCentreEl - kBoxHalfHeight, right, kScaleCentreEl + kBoxHalfHeight);
+        text(L, {right - kBoxPad, kScaleCentreEl - kTextHeight * 0.5}, s, kTextHeight, 1.0);
     }
 
     // --- heading scale (bottom) --------------------------------------------------------
@@ -252,33 +261,32 @@ Frame build(const Input& in, const Field& field) {
         for (int h = first; h <= hdg + span; h += 5) {
             const double az = (h - hdg) * kDegPerHeadingDeg;
             const bool major = ((h % 10) + 10) % 10 == 0;
-            line(L, az, kHeadingEl, az, kHeadingEl + (major ? 0.5 : 0.3));
+            line(L, az, kHeadingEl, az, kHeadingEl + (major ? 0.35 : 0.2));
             if (major) {
                 const int shown = ((h % 360) + 360) % 360 / 10;
-                text(L, {az, kHeadingEl + 0.7}, std::format("{:02}", shown), kTextHeight * 0.85,
+                text(L, {az, kHeadingEl + 0.5}, std::format("{:02}", shown), kTextHeight * 0.85,
                      0.5);
             }
         }
-        line(L, 0.0, kHeadingEl - 0.1, -0.3, kHeadingEl - 0.6);
-        line(L, 0.0, kHeadingEl - 0.1, 0.3, kHeadingEl - 0.6);
+        line(L, 0.0, kHeadingEl - 0.1, -0.2, kHeadingEl - 0.4);
+        line(L, 0.0, kHeadingEl - 0.1, 0.2, kHeadingEl - 0.4);
     }
 
     // --- numbers: g (upper left), Mach and AoA (lower left) --------------------------------
-    text(L, {field.az_min + 0.8, 2.0}, std::format("{:.1f}", r.g), kTextHeight, 0.0);
-    text(L, {field.az_min + 0.8, -10.4}, std::format("{:.2f}", r.mach), kTextHeight, 0.0);
-    text(L, {field.az_min + 0.8, -11.6}, std::format("AOA {:.1f}", r.alpha), kTextHeight, 0.0);
+    text(L, {kNumbersAz, 2.0}, std::format("{:.1f}", r.g), kTextHeight, 0.0);
+    text(L, {kNumbersAz, -7.1}, std::format("{:.2f}", r.mach), kTextHeight, 0.0);
+    text(L, {kNumbersAz, -7.9}, std::format("A {:.1f}", r.alpha), kTextHeight, 0.0);
 
-    // --- seeker lock cue (W10b P4b): upper right, mirroring the g readout ---
+    // --- seeker lock cue (W10b P4b): upper right, under the SHOOT cue ---
     // A boxed "LOCK" while the rail seeker holds a lock (JetView::
     // seeker_locked, the authority — never signal > threshold). An
     // annunciator, not a target symbol: the HUD carries the lock state,
     // not the head's direction, so there is no target angle to draw at.
     if (in.seeker_locked) {
         const std::string lock{"LOCK"};
-        const double w = text_width(lock, kTextHeight) + 0.4;
-        const double az1 = field.az_max - 0.8;
-        box(L, az1 - w, 2.0 - 0.6, az1, 2.0 + 0.6);
-        text(L, {az1 - 0.2, 2.0 - kTextHeight * 0.5}, lock, kTextHeight, 1.0);
+        const double w = text_width(lock, kTextHeight) + 2.0 * kBoxPad;
+        box(L, kCueRightAz - w, kLockEl - kBoxHalfHeight, kCueRightAz, kLockEl + kBoxHalfHeight);
+        text(L, {kCueRightAz - kBoxPad, kLockEl - kTextHeight * 0.5}, lock, kTextHeight, 1.0);
     }
 
     // --- air-to-air target picture (crude-fight slice, row 21) -------------------------------
@@ -313,18 +321,16 @@ Frame build(const Input& in, const Field& field) {
     // angle, so it shows with an IR lock and no radar target too.
     if (in.shoot_cue) {
         const std::string cue{"SHOOT"};
-        const double w = text_width(cue, kTextHeight) + 0.4;
-        const double az1 = field.az_max - 0.8;
-        const double el = 3.4;
-        box(L, az1 - w, el - 0.6, az1, el + 0.6);
-        text(L, {az1 - 0.2, el - kTextHeight * 0.5}, cue, kTextHeight, 1.0);
+        const double w = text_width(cue, kTextHeight) + 2.0 * kBoxPad;
+        box(L, kCueRightAz - w, kShootEl - kBoxHalfHeight, kCueRightAz, kShootEl + kBoxHalfHeight);
+        text(L, {kCueRightAz - kBoxPad, kShootEl - kTextHeight * 0.5}, cue, kTextHeight, 1.0);
     }
 
     // --- gear down: AoA bracket left of the FPM --------------------------------------------
     // Fixed in body elevation: the FPM sits at -alpha, so it is centred in the
     // bracket at 13 deg AoA, at the top at 11 (fast) and the bottom at 15 (slow).
     if (in.gear_down) {
-        const double az = fpm.az - 2.6;
+        const double az = fpm.az - 1.6;
         line(L, az, -kBracketTop, az, -kBracketBottom);
         line(L, az, -kBracketTop, az + 0.4, -kBracketTop);
         line(L, az, -kBracketBottom, az + 0.4, -kBracketBottom);

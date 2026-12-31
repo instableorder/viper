@@ -90,8 +90,9 @@
 //                          which is quicker (default 1: nowhere; console: render vr-sharp F; F5)
 //     --menu               show the main menu (RmlUi product UI spike; Esc toggles it)
 //     --cockpit FILE       a cockpit model (.glb) in place of the code placeholder:
-//                          the head starts at its pt_eye_design (tools/art/
-//                          cockpit_blockout.py makes one)
+//                          the head starts at its pt_eye_design (default
+//                          <cache dir>/models/f16c_cockpit.glb if tools/art/import_f16.py
+//                          made it; "none": the placeholder)
 //     --place-model FILE   draw a glTF model (.glb/.gltf) 25 m ahead of the first
 //                          view, seen from its front left (model loader check)
 //   Stress scene (visual-fidelity slice; tools/stress/README.md):
@@ -176,7 +177,8 @@
 //                          in the air north of Nellis unless --air is given
 //     --bandit NM,FT,BEHAVIOUR  bandit range ahead, altitude and behaviour
 //                          (straight, weave or fight; default 25,20000,fight)
-//     --bandit-model FILE  draw bandits with this glTF model
+//     --bandit-model FILE  draw bandits with this glTF model (default
+//                          <cache dir>/models/f16c.glb if built; "none": not drawn)
 //     --model FILE         view a glTF model (.glb/.gltf): it hangs in the sky and the
 //                          camera orbits it (testbed world, no terrain unless --theatre
 //                          is given). Mouse: right drag orbits, wheel zooms. Keys: Tab and
@@ -231,13 +233,14 @@
 //                          pictures and GPU times as in VR (all but its hidden-area mask)
 //
 // Keys: ` or F1 console, F11 or Alt+Enter fullscreen, F3 overlay, F4 sound panel, F5
-// performance panel, F10 a mark in the log (press it when something looks wrong; bindable as
-// mark_log), F12 screenshot (to the log directory), right mouse drag to look around, wheel to zoom,
-// keypad 4/6/8/2 to slew the head, keypad 5 to centre (bindable as view_centre). Flight world: the
-// bindings (defaults: arrows stick, Z/X rudder, Page Up/Down throttle, G gear, B speed brake, W
-// wheel brakes, P pause, F2 binding screen). Testbed: Page Up/Down throttle, arrows pitch and roll,
-// Pause pause. Console: help, set/get/reset tunables, save FILE, load FILE, pause, resume,
-// timescale X, fullscreen, quit.
+// performance panel, F6 seat panel (where the pilot sits, how large the world feels in the
+// headset; kept in <config dir>/seat.txt), F10 a mark in the log (press it when something looks
+// wrong; bindable as mark_log), F12 screenshot (to the log directory), right mouse drag to look
+// around, wheel to zoom, keypad 4/6/8/2 to slew the head, keypad 5 to centre (bindable as
+// view_centre). Flight world: the bindings (defaults: arrows stick, Z/X rudder, Page Up/Down
+// throttle, G gear, B speed brake, W wheel brakes, P pause, F2 binding screen). Testbed: Page
+// Up/Down throttle, arrows pitch and roll, Pause pause. Console: help, set/get/reset tunables, save
+// FILE, load FILE, pause, resume, timescale X, fullscreen, quit.
 //
 // Recordings of the flight world replay with
 //   viper_headless --world flight --replay FILE
@@ -248,6 +251,7 @@
 #include "model_viewer.hpp"
 #include "opentrack.hpp"
 #include "performance_panel.hpp"
+#include "seat_panel.hpp"
 #include "sound_panel.hpp"
 #include "stress_load.hpp"
 #include "view.hpp"
@@ -1381,18 +1385,33 @@ int main(int argc, char** argv) {
             VIPER_LOG_INFO("app", "--model {}: {}", o.model, model_viewer->summary());
         }
     }
+    // The models tools/art/import_f16.py made, unless others are named; free cameras and
+    // benchmarks do without them.
+    const bool pilot_view = !o.view && o.bench_frames == 0 && o.model.empty();
+    const auto model_file = [&](const std::string& named, const char* built) -> std::string {
+        if (named == "none") {
+            return {};
+        }
+        std::error_code ec;
+        const std::filesystem::path file = platform::cache_dir() / "models" / built;
+        return named.empty() && pilot_view && std::filesystem::exists(file, ec) ? file.string()
+                                                                                : named;
+    };
+    const std::string cockpit_file = model_file(o.cockpit, "f16c_cockpit.glb");
+    const std::string bandit_file =
+        o.fight ? model_file(o.bandit_model, "f16c.glb") : o.bandit_model;
     // --cockpit: drawn in the aircraft's frame every frame; the eye moves to
     // its pt_eye_design.
     std::optional<render::ModelId> cockpit_model;
     std::optional<sim::Vec3> cockpit_eye;
-    if (!o.cockpit.empty()) {
+    if (!cockpit_file.empty()) {
         viper::asset::Model model;
         std::string error;
-        if (!viper::asset::load_model(std::filesystem::path(o.cockpit), model, error)) {
+        if (!viper::asset::load_model(cockpit_file, model, error)) {
             VIPER_LOG_ERROR("app", "--cockpit: {}", error);
             return 2;
         }
-        cockpit_model = renderer->add_model(model, o.cockpit);
+        cockpit_model = renderer->add_model(model, cockpit_file);
         if (!cockpit_model) {
             return 5;
         }
@@ -1409,14 +1428,14 @@ int main(int argc, char** argv) {
     }
     // --bandit-model: every bandit drawn with it.
     std::optional<render::ModelId> bandit_model;
-    if (!o.bandit_model.empty()) {
+    if (!bandit_file.empty()) {
         viper::asset::Model model;
         std::string error;
-        if (!viper::asset::load_model(std::filesystem::path(o.bandit_model), model, error)) {
+        if (!viper::asset::load_model(bandit_file, model, error)) {
             VIPER_LOG_ERROR("app", "--bandit-model: {}", error);
             return 2;
         }
-        bandit_model = renderer->add_model(model, o.bandit_model);
+        bandit_model = renderer->add_model(model, bandit_file);
         if (!bandit_model) {
             return 5;
         }
@@ -1894,6 +1913,7 @@ int main(int argc, char** argv) {
 
     render::DebugUi ui{console, session.ring()};
     viper::app::PerformancePanel performance_panel{settings, sky};
+    viper::app::SeatPanel seat_panel{view.seat, platform::config_dir() / "seat.txt"};
     platform::RunProfiler profiler{5.0};
     OverlayStats stats;
     LatencyStats latency;
@@ -2208,6 +2228,8 @@ int main(int argc, char** argv) {
                         }
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F5) {
                         performance_panel.toggle();
+                    } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F6) {
+                        seat_panel.toggle();
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F10) {
                         mark_log();
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_F12) {
@@ -2569,7 +2591,8 @@ int main(int argc, char** argv) {
                 // elapsed time in the testbed. In game: the FCR page, search
                 // state included (review 189 m1).
                 viper::app::build_displays(of_the_sim ? days : days + sim::seconds(tick) / 86400.0,
-                                           jet_view, game != nullptr, scene);
+                                           jet_view, game != nullptr, renderer->exposure().ev100,
+                                           scene);
                 scene.settings = settings;
                 if (!shot_wanted.empty() && !scene.views.empty()) {
                     const std::string about =
@@ -2784,6 +2807,7 @@ int main(int argc, char** argv) {
                 sound_panel->draw();
             }
             performance_panel.draw(*renderer);
+            seat_panel.draw();
             lock.unlock();
             if (menu) {
                 const auto h = static_cast<float>(renderer->height());
