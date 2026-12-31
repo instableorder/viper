@@ -91,7 +91,7 @@
 //     fine as
 //                          it can be, 0.3..1; beyond that the GPU shades blocks of pixels at once,
 //                          which is quicker (default 1: nowhere; console: render vr-sharp F; F5)
-//     --menu               show the main menu (RmlUi product UI spike; Esc toggles it)
+//     --menu               show the main menu (Esc toggles it)
 //     --cockpit FILE       a cockpit model (.glb) in place of the code placeholder:
 //                          the head starts at its pt_eye_design (default
 //                          <cache dir>/models/f16c_cockpit.glb if tools/art/import_f16.py
@@ -1496,17 +1496,15 @@ int main(int argc, char** argv) {
         }
     }
 
-    // The product UI (RmlUi, Plan F): the main menu, for now a spike shown
-    // with --menu. Declared after the renderer: it goes first.
+    // The product UI (RmlUi, Plan F): the main menu, for now shown with --menu.
+    // Declared after the renderer: it goes first.
     std::unique_ptr<viper::ui::Ui> menu;
     Rml::ElementDocument* main_menu = nullptr;
     bool quit_from_menu = false;
     if (o.menu && renderer->ui_render_interface() != nullptr) {
         const std::filesystem::path data{o.data_dir};
-        const std::filesystem::path fonts[] = {data / "fonts" / "b612" / "B612-Regular.ttf",
-                                               data / "fonts" / "b612" / "B612-Bold.ttf"};
         menu =
-            std::make_unique<viper::ui::Ui>(window.sdl(), *renderer->ui_render_interface(), fonts);
+            std::make_unique<viper::ui::Ui>(window.sdl(), *renderer->ui_render_interface(), data);
         main_menu = menu->ok() ? menu->show(data / "ui" / "main_menu.rml") : nullptr;
         menu->on_click([&](std::string_view id) {
             VIPER_LOG_INFO("ui", "menu: {}", id);
@@ -2810,9 +2808,8 @@ int main(int argc, char** argv) {
             seat_panel.draw();
             lock.unlock();
             if (menu) {
-                const auto h = static_cast<float>(renderer->height());
                 menu->update(static_cast<int>(renderer->width()),
-                             static_cast<int>(renderer->height()), std::max(0.75F, h / 1080.0F));
+                             static_cast<int>(renderer->height()));
                 menu->render();
                 quit = quit || quit_from_menu;
             }

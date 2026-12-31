@@ -14,7 +14,6 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
-#include <span>
 #include <string>
 #include <string_view>
 
@@ -29,12 +28,13 @@ class RenderInterface;
 
 namespace viper::ui {
 
+// Load the fonts that the kit (data/ui/kit.rcss) names, after Rml::Initialise().
+// `data` is the data directory. RmlUi logs what it cannot load.
+void load_fonts(const std::filesystem::path& data);
+
 class Ui {
 public:
-    // `fonts`: font files (TTF, OTF) to load; the first is also the fallback
-    // for glyphs the others lack.
-    Ui(SDL_Window* window, Rml::RenderInterface& render,
-       std::span<const std::filesystem::path> fonts);
+    Ui(SDL_Window* window, Rml::RenderInterface& render, const std::filesystem::path& data);
     Ui(const Ui&) = delete;
     Ui& operator=(const Ui&) = delete;
     Ui(Ui&&) = delete;
@@ -56,9 +56,10 @@ public:
 
     // Feed an SDL event. True if the UI used it (do not pass it on).
     bool handle_event(SDL_Event& event);
-    // Lay out for the window's size in pixels; `scale` = density-independent
-    // pixels to pixels (1 at 1080 lines is a good start).
-    void update(int width, int height, float scale);
+    // Lay out for a picture of this size in pixels. Screens are made for
+    // 1920 x 1080 and scale with whichever side has less room, but not below
+    // three quarters, where the text would get too small.
+    void update(int width, int height);
     // Hand this frame's geometry to the render interface.
     void render();
 

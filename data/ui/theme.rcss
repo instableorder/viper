@@ -1,0 +1,19 @@
+/* The colours, and nothing else. Neutral, slightly warm greys, as the panels
+   of the cockpit model. There is no accent colour: selected means lit. Green
+   and amber only light up when they mean what they mean in the jet. */
+body {
+    --black: #0b0b0a;        /* windows, and the gaps between bays */
+    --console: #262523;      /* the panels' paint */
+    --edge-light: #42403c;   /* upper and left edge of what stands out */
+    --edge-dark: #131312;    /* lower and right edge */
+    --key: #4a4946;
+    --key-hover: #5b5a56;
+    --key-light: #6b6964;    /* upper and left edge of a key */
+    --white: #e9e5da;        /* lettering, and what is lit */
+    --green: #5fd676;        /* ready */
+    --green-plate: #14301b;
+    --green-edge: #0a1a0e;
+    --amber: #f0b03c;        /* caution */
+    --amber-plate: #3a2a0c;
+    --amber-edge: #1d1505;
+}
