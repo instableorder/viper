@@ -27,7 +27,7 @@ namespace viper::app {
 
 // A flight that the main menu offers.
 struct ScheduledFlight {
-    std::string icon;  // runway, air or intercept (data/ui/paper.rcss)
+    std::string icon;  // runway, air or intercept (data/ui/kit.rcss)
     std::string time;  // Z
     std::string callsign;
     std::string mission;
@@ -61,7 +61,8 @@ public:
     void show_main(std::string problem = {});
     // `time`: of the day, Z. `flown`: since the flight began.
     void show_pause(std::string time, std::string flown);
-    void show_cover();
+    // `flight`: which one begins, null if it is none of the menu's.
+    void show_cover(const ScheduledFlight* flight);
     // Over the screen that is open, and back to it.
     void show_map();
     void leave_map();
@@ -112,6 +113,8 @@ private:
     std::string problem_;
     std::string time_;
     std::string flown_;
+    std::string loading_;
+    std::string loading_about_;
     bool has_map_ = false;
     std::string position_;
     std::string elevation_;

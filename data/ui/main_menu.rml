@@ -3,7 +3,7 @@
     <title>Main menu</title>
     <link type="text/rcss" href="theme.rcss"/>
     <link type="text/rcss" href="shapes.rcss"/>
-    <link type="text/rcss" href="paper.rcss"/>
+    <link type="text/rcss" href="kit.rcss"/>
     <style>
         .middle { position: absolute; left: 424dp; top: 34dp; bottom: 38dp; width: 572dp; display: flex; flex-direction: column; }
         .list { flex: 1; padding: 8dp 12dp 0 0; overflow: hidden auto; }

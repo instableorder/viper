@@ -66,6 +66,8 @@ Menu::Menu(Rml::Context& context, const std::filesystem::path& data,
     model.Bind("problem", &problem_);
     model.Bind("time", &time_);
     model.Bind("flown", &flown_);
+    model.Bind("loading", &loading_);
+    model.Bind("loading_about", &loading_about_);
     model.Bind("has_map", &has_map_);
     model.Bind("position", &position_);
     model.Bind("elevation", &elevation_);
@@ -158,7 +160,11 @@ void Menu::show_pause(std::string time, std::string flown) {
     open(Screen::Pause);
 }
 
-void Menu::show_cover() {
+void Menu::show_cover(const ScheduledFlight* flight) {
+    loading_ = flight != nullptr ? flight->callsign : "";
+    loading_about_ = flight != nullptr ? std::format("{} \u00b7 {}, {}", flight->mission,
+                                                     flight->place, flight->detail)
+                                       : "";
     open(Screen::Cover);
 }
 

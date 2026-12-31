@@ -2,30 +2,24 @@
 <head>
     <title>Map</title>
     <link type="text/rcss" href="theme.rcss"/>
+    <link type="text/rcss" href="shapes.rcss"/>
     <link type="text/rcss" href="kit.rcss"/>
     <style>
         body { background-color: var(--night); }
-        #map { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
-        #panel { position: absolute; left: 20dp; bottom: 20dp; width: 400dp; }
-        #panel .values { display: flex; gap: 12dp; margin-bottom: 12dp; }
-        #panel .where { flex: 1; }
-        #panel .elevation { width: 100dp; }
-        #panel win { height: 22dp; background-color: var(--night); border: 1dp var(--night-line); color: var(--paper-high); }
-        #panel { background-color: var(--night); border: 1dp var(--night-line); }
-        #panel .name { color: var(--night-line); }
-        #panel key { border-radius: 0; background-color: var(--ink); border: 1dp var(--night-line); color: var(--paper-high); }
-        #panel key:hover { background-color: var(--night-line); color: var(--night); }
-        #panel key:focus-visible { border-color: var(--paper-high); }
+        .card { position: absolute; left: 20dp; bottom: 20dp; width: 400dp; }
+        .fields { display: flex; gap: 12dp; margin-bottom: 14dp; }
+        .where { flex: 1; }
+        .elevation { width: 100dp; }
     </style>
 </head>
 <body data-model="menu" data-event-keydown="key(ev.key_identifier)">
     <map id="map" autofocus></map>
-    <console id="panel">
-        <div class="values">
-            <div class="counter where"><span class="name">Position</span><win>{{position}}</win></div>
-            <div class="counter elevation"><span class="name">Elev ft</span><win>{{elevation}}</win></div>
+    <div class="card">
+        <div class="fields">
+            <field class="where"><div class="name">Position</div><div class="value">{{position}}</div></field>
+            <field class="elevation"><div class="name">Elev ft</div><div class="value">{{elevation}}</div></field>
         </div>
         <key data-event-click="choose('back')">Back</key>
-    </console>
+    </div>
 </body>
 </rml>
