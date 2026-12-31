@@ -34,8 +34,8 @@ A line of the file is a name, and what is different from the command line:
 
 ```
 # comments
-decks-low   --clouds-weather decks --view 36.12,-115.18,3600,250,10 --exposure 13.5
-decks-dusk  --clouds-weather decks --view 36.12,-115.18,3600,250,10 --utc 2026-06-22T02:15
+fair   --view 36.12,-115.18,3600,250,10 --utc 2026-07-14T22:20 --exposure 14.6
+banks  --view 36.12,-115.18,13500,300,-2 --utc 2026-12-17T18:30 --exposure 14.6
 ```
 
 `--two-eyes` draws both eyes of a headset, 3560 x 3560 each, without there being one, and shows the left: pictures and
@@ -52,9 +52,9 @@ The times of two such runs mostly agree to a few hundredths of a millisecond, bu
 millisecond or more slower with nothing in it to show that: for what a change costs, run both programs in turn with
 `tools/bench/ab.py` (tools/bench/README.md).
 
-`skies.views` has every sky, from under or beside its clouds and from above. `tools/local/check.sh skies` runs it, with
-validation layers, and shows what has changed since the last time: once before a change to the renderer, once after it.
-CI has no graphics card and cannot make most skies in any useful time: `ci.views` has one small one, for the passes.
+`skies.views` has the weather on days with each kind of cloud. `tools/local/check.sh skies` runs it, with validation
+layers, and shows what has changed since the last time: once before a change to the renderer, once after it. CI has no
+graphics card: `ci.views` has one sky on coarse clouds (`VIPER_SMALL_CLOUDS`), for the passes.
 
 ## A picture knows its view
 

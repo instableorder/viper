@@ -20,7 +20,7 @@
 #define CLOUDS_BASE_M pc.layer.x
 #include "clouds_upsample.h"
 
-// The weather's volumes (src/clouds_weather_pass.hpp).
+// The weather's volumes (src/clouds_around.hpp).
 layout(set = 1, binding = 0) uniform sampler3D shape_volume;
 layout(set = 1, binding = 2) uniform sampler3D detail_volume;
 layout(set = 1, binding = 4) uniform sampler3D open_volume;

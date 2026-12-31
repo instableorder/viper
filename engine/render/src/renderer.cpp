@@ -866,8 +866,7 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
                                    1.0F / static_cast<float>(ext.height)};
             const clouds::FieldEye field = clouds::field_eye(
                 c.eye, -ned.down, geo.height.si(), Atmosphere::kBottomRadiusKm * 1e3,
-                static_cast<double>(sky_now.around ? VIPER_AROUND_M : VIPER_CLOUDS_MAP_M),
-                scene.cloud_drift);
+                static_cast<double>(VIPER_AROUND_M), scene.cloud_drift);
             u.views[i].cloud_eye = {field.place[0], field.place[1], field.offset[0],
                                     field.offset[1]};
             cull.push_back({c.eye, c.ecef_to_cam, c.fov,
@@ -890,14 +889,10 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         // What the clouds leave of the light where the eye is.
         const auto eye = static_cast<float>(eye_h);
         clouds::AirOver over{{1.0F, 1.0F, 1.0F}, {}};
-        if (!places.empty()) {
+        if (cloud_shade) {
             const gpu::vec4& at = u.views[0].cloud_eye;
-            over = clouds::air_over(
-                sky_now, clouds::place_at(places, clouds::places_wide(sky_now), at.x, at.y),
-                cloud_sun.z, eye);
-        } else if (cloud_shade) {
-            over.left = clouds::light_left(sky_now, cloud_sun.z);
-            over.air = clouds::air_around(sky_now, over.left, eye);
+            over =
+                clouds::air_over(sky_now, clouds::place_at(places, at.x, at.y), cloud_sun.z, eye);
         }
         u.cloud_east =
             to_float4(clouds::field_frame().east, cloud_shade ? over.left.under_high : 0.0F);
@@ -905,9 +900,8 @@ void Renderer::record_scene(const Scene& scene, Image* swap, std::span<const Eye
         u.cloud_north = to_float4(clouds::field_frame().north, 1.0F - over.left.under_low);
         u.mist = over.air.mist;
         u.air_shade = over.air.shade;
-        u.cloud_look = {sky_now.heap > 0.0F ? 0.62F : 1.0F, over.left.again,
-                        places.empty() ? 0.0F : 1.0F, sky_now.around ? 1.0F : 0.0F};
-        if (d.spec == nullptr && !places.empty()) {
+        u.cloud_look = {over.left.again, cloud_shade ? 1.0F : 0.0F, 0.0F, 0.0F};
+        if (d.spec == nullptr && cloud_shade) {
             std::vector<gpu::AirPlace> air;
             air.reserve(places.size());
             for (const clouds::Place& p : places) {

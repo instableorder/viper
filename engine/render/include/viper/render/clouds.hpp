@@ -107,6 +107,14 @@ inline constexpr double kReferencePixelTan = 1.069167e-3;
 [[nodiscard]] Extent2 march_extent_by_angle(Extent2 target, std::span<const Fov> eyes,
                                             double scale) noexcept;
 
+// How bright the weather's clouds are drawn, chosen by eye. Closed low or middle cloud stays as it
+// is: rain is dark. 1, 0 and 1: as their light is worked out.
+struct Look {
+    float bright = 1.1F;  // all of a cloud
+    float shade = 0.3F;   // 0..1: how much of its shaded side is lifted towards the sunlit one
+    float relief = 0.5F;  // how much brighter small heads are where they face the sun
+};
+
 // What the rays of one march did in a frame (src/clouds_rays.hpp).
 struct RayCounts {
     struct Looks {

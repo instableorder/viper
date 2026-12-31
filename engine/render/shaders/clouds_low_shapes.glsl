@@ -1,6 +1,6 @@
 // The shapes of low clouds: cumulus, and sheets of low heads. Functions of the place alone, but for what the shader that
-// includes this says in wetter() and growth_at(), which also has the numbers, `pc`, and with PLACES the map `places`
-// (clouds::places).
+// includes this says in wetter() and growth_at(), which also has the numbers, `pc`, and the map `places`
+// (clouds::Place).
 #ifndef VIPER_CLOUDS_LOW_SHAPES_GLSL
 #define VIPER_CLOUDS_LOW_SHAPES_GLSL
 #include "clouds_boxes.h"
@@ -25,9 +25,9 @@ float growth_at(vec2 place);
 
 // How far away from a crease a place is, 0 in it .. about 1, on a pattern of cells over the square.
 float bulge(vec2 place, vec2 cells, int seed) {
-    ivec3 n = ivec3(ivec2(max(round(cells), 1.0)), 64);
+    ivec2 n = ivec2(max(round(cells), 1.0));
     // Round on top: cut off there it would be a floe.
-    return 1.25 * tanh(1.7 * abs(smooth_noise(vec3(place * vec2(n.xy), 0.37), n, seed)));
+    return 1.25 * tanh(1.7 * abs(bumps(place, vec2(n), 0.37, seed)));
 }
 
 const float BULGE_MEAN = 0.44;
@@ -36,20 +36,18 @@ const float BULGE_MEAN = 0.44;
 // and there lie smooth patches some km wide. x how far the top stands out, 0 in the seams .. about 1, y how
 // thick the deck is there, 0..1.
 vec2 rolls(vec2 place) {
-    vec2 bent = place + 0.0075 * vec2(smooth_noise(vec3(place * 11.0, 0.3), ivec3(11, 11, 64), pc.seed + 421),
-                                      smooth_noise(vec3(place * 11.0, 0.3), ivec3(11, 11, 64), pc.seed + 422)) +
-                0.0022 * vec2(smooth_noise(vec3(place * 37.0, 0.3), ivec3(37, 37, 64), pc.seed + 423),
-                              smooth_noise(vec3(place * 37.0, 0.3), ivec3(37, 37, 64), pc.seed + 424));
-#ifdef CLOUD_BOXES
+    vec2 bent = place + 0.0075 * vec2(bumps(place, vec2(11.0), 0.3, pc.seed + 421),
+                                      bumps(place, vec2(11.0), 0.3, pc.seed + 422)) +
+                0.0022 * vec2(bumps(place, vec2(37.0), 0.3, pc.seed + 423),
+                              bumps(place, vec2(37.0), 0.3, pc.seed + 424));
     // The wind that combs them does not blow the same way everywhere.
-    bent += 0.16 * vec2(smooth_noise(vec3(place, 0.3), ivec3(1, 1, 64), pc.seed + 429), smooth_noise(vec3(place, 0.3), ivec3(1, 1, 64), pc.seed + 430)) +
-            0.035 * vec2(smooth_noise(vec3(place * 3.0, 0.3), ivec3(3, 3, 64), pc.seed + 419), smooth_noise(vec3(place * 3.0, 0.3), ivec3(3, 3, 64), pc.seed + 420));
-#endif
+    bent += 0.16 * vec2(bumps(place, vec2(1.0), 0.3, pc.seed + 429), bumps(place, vec2(1.0), 0.3, pc.seed + 430)) +
+            0.035 * vec2(bumps(place, vec2(3.0), 0.3, pc.seed + 419), bumps(place, vec2(3.0), 0.3, pc.seed + 420));
     float across = VIPER_WEATHER_TILE_M / pc.deck.x;
     float roll = mix(BULGE_MEAN, bulge(bent, across * vec2(1.0 / pc.deck.y, 1.0), pc.seed + 425), held(roll_wide * pc.deck.x));
     float head = mix(BULGE_MEAN, bulge(bent, across * vec2(2.1, 2.7), pc.seed + 426), held(roll_wide * 0.42 * pc.deck.x));
     float wrinkle = mix(BULGE_MEAN, bulge(bent, across * vec2(5.3, 6.4), pc.seed + 427), held(roll_wide * 0.17 * pc.deck.x));
-    float calm = smooth_noise(vec3(place * vec2(11.0, 15.0), 0.6), ivec3(11, 15, 64), pc.seed + 428);
+    float calm = bumps(place, vec2(11.0, 15.0), 0.6, pc.seed + 428);
     // Where it turns over in heads rather than rolls there is hardly any smooth patch.
     float smooth_ones = mix(0.7, 0.26, smoothstep(1.6, 2.8, pc.deck.y));
     float rough = mix(smooth_ones, 1.0, smoothstep(-0.45, 0.15, calm));
@@ -60,8 +58,8 @@ vec2 rolls(vec2 place) {
 
 // Broad swells that run through the lid over a deck, about -1 .. 1.
 float swells(vec2 place) {
-    return smooth_noise(vec3(place * vec2(7.0, 12.0), 0.2), ivec3(7, 12, 64), pc.seed + 406) +
-           0.5 * smooth_noise(vec3(place * vec2(17.0, 29.0), 0.2), ivec3(17, 29, 64), pc.seed + 407);
+    return bumps(place, vec2(7.0, 12.0), 0.2, pc.seed + 406) +
+           0.5 * bumps(place, vec2(17.0, 29.0), 0.2, pc.seed + 407);
 }
 
 vec2 way_from(vec2 place, vec2 middle) {
@@ -78,7 +76,6 @@ struct Low {
     float closed; // how much of the sky a sheet of low heads takes, 0: there is none, 1: all of it
     float deep;   // and how deep it is (m)
 };
-#ifdef PLACES
 // What this share of a bell curve lies above, in spreads.
 float edge_of(float share) {
     float s = clamp(share, 0.004, 0.95);
@@ -87,16 +84,18 @@ float edge_of(float share) {
 // Air is not equally moist everywhere: no two groups of clouds begin at quite the same height. By how much (m), up or down: some
 // 100 ft from one to the next, at times 300.
 float uneven_base(vec2 place) {
-    return 130.0 * smooth_noise(vec3(place * 9.0, 0.4), ivec3(9, 9, 64), pc.seed + 745) + 70.0 * smooth_noise(vec3(place * 23.0, 0.4), ivec3(23, 23, 64), pc.seed + 746);
+    return 130.0 * bumps(place, vec2(9.0), 0.4, pc.seed + 745) + 70.0 * bumps(place, vec2(23.0), 0.4, pc.seed + 746);
 }
+// The numbers of clouds::Place, as CloudsKit::map_texels lays them out.
+vec4 place_low(vec2 place) { return textureLod(places, vec3(place / float(SQUARES), 0.0), 0.0); }   // heaps, tall, closed, base
+vec4 place_deep(vec2 place) { return textureLod(places, vec3(place / float(SQUARES), 1.0), 0.0); }  // deep, mid_towers
+vec4 place_mid(vec2 place) { return textureLod(places, vec3(place / float(SQUARES), 2.0), 0.0); }   // mid_closed, mid_base, mid_deep, banks
 Low low_at(vec2 place) {
-    vec2 there = place / float(SQUARES);
-    vec4 p = textureLod(places, vec3(there, 0.0), 0.0);
-    return Low(p.w, pc.lid_m - 200.0, edge_of(p.x), p.y, p.z, textureLod(places, vec3(there, 1.0), 0.0).x);
+    vec4 p = place_low(place);
+    // Where there are to be hardly any the last ones shrink away: edge_of alone leaves a few in any sky.
+    float edge = edge_of(p.x) + 6.0 * (1.0 - smoothstep(0.0, 0.02, p.x));
+    return Low(p.w, pc.depth, edge, p.y, p.z, place_deep(place).x);
 }
-#else
-Low low_at(vec2 place) { return Low(0.0, pc.lid_m - 200.0, pc.heaps.z, pc.heaps.y, 0.0, 0.0); }
-#endif
 
 // What a place is to a cumulus.
 struct Shape {
@@ -245,23 +244,17 @@ Shape on_level(Shape cloud, float below, float up) {
     return Shape(mix(below, cloud.inside, mine) - round_m * mine * (1.0 - mine), min(cloud.crisp, mix(0.36, 1.0, smoothstep(0.0, 130.0, up))));
 }
 
-#ifdef PLACES
 // Their bases lie at many heights: each has a level of its own. That of one that dissolves is frayed.
 Shape on_own(Shape cloud, float over, float fresh, vec2 rags) { return on_level(cloud, over + 15.0 + 45.0 * (1.0 - fresh) * rags.y, over); }
-#else
-Shape on_own(Shape cloud, float over, float fresh, vec2 rags) { return cloud; }
-#endif
 
 // Cumulus: a tower with shoulders and a wide foot. The wetter the place the more of them there are, and the higher they
 // grow; most stay flat. The highest still grows, the lower the older they are; small clouds are mostly old, and some
 // dissolve.
 Shape cumulus(vec3 at, float up, vec2 rags) {
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
-#ifdef CLOUD_BOXES
     // The grid they stand on is bent, or a sky full of them shows it as rows.
-    place += (vec2(smooth_noise(vec3(place * 10.0, 0.3), ivec3(10, 10, 64), pc.seed + 721), smooth_noise(vec3(place * 10.0, 0.3), ivec3(10, 10, 64), pc.seed + 722)) * 480.0 +
-              vec2(smooth_noise(vec3(place * 21.0, 0.3), ivec3(21, 21, 64), pc.seed + 723), smooth_noise(vec3(place * 21.0, 0.3), ivec3(21, 21, 64), pc.seed + 724)) * 220.0) / VIPER_WEATHER_TILE_M;
-#endif
+    place += (vec2(bumps(place, vec2(10.0), 0.3, pc.seed + 721), bumps(place, vec2(10.0), 0.3, pc.seed + 722)) * 480.0 +
+              vec2(bumps(place, vec2(21.0), 0.3, pc.seed + 723), bumps(place, vec2(21.0), 0.3, pc.seed + 724)) * 220.0) / VIPER_WEATHER_TILE_M;
     Shape all = Shape(-1.0e4, 0.5);
     for (int size = 0; size < 3; ++size) {
         float apart = pc.heaps.x * (size == 0 ? 0.46 : size == 1 ? 0.25 : 0.135);
@@ -287,21 +280,19 @@ Shape cumulus(vec3 at, float up, vec2 rags) {
             float radius = apart * mix(0.30, 0.48, r.w);
             float grown = growth_at(middle) * smoothstep(0.0, 0.7, here_wet);
             float vigour = fract(11.0 * r.y + 5.0 * r.w);
-            float tall = min(radius * (0.45 + 0.35 * r5 + here.tall * grown * (0.2 + 1.7 * vigour * vigour)), min(1.5 * here.depth, 0.85 * (pc.air.x - 500.0)));
-#ifdef PLACES
+            float tall = min(radius * (0.45 + 0.35 * r5 + here.tall * grown * (0.2 + 1.7 * vigour * vigour)), 1.5 * here.depth);
             // One that has just come up is small: a sky that changes has no clouds that are suddenly there.
             float born = smoothstep(0.0, 0.45, min(here_wet, (size == 0 ? 0.85 : 0.35) + here_wet - r.z));
             radius *= mix(0.22, 1.0, born);
             tall *= mix(0.12, 1.0, born);
-#endif
+            float fresh = smoothstep(0.30, 0.55, fract(5.0 * r.z + 3.0 * r.w) + 0.7 * grown + (size == 0 ? 0.45 : size == 1 ? 0.15 : -0.15));
+            // The base of an old one has dried out: it lies higher.
+            float raised = box_uneven(here.base) * (uneven_base(middle) + 30.0 * (r5 - 0.5) + 45.0 * (1.0 - fresh));
+            over -= raised;
+            tall = box_fitted_heap(tall, here.base + raised);
             // What grows high grows wide.
             radius = max(radius, min(tall / 2.3, 0.50 * apart));
             tall = min(tall, 2.6 * radius);
-            float fresh = smoothstep(0.30, 0.55, fract(5.0 * r.z + 3.0 * r.w) + 0.7 * grown + (size == 0 ? 0.45 : size == 1 ? 0.15 : -0.15));
-#ifdef PLACES
-            // The base of an old one has dried out: it lies higher.
-            over -= box_uneven(here.base) * (uneven_base(middle) + 30.0 * (r5 - 0.5) + 45.0 * (1.0 - fresh));
-#endif
             vec2 off = way_from(foot, middle);
             if (size < 2) {
                 // The foot of all of it.
@@ -353,21 +344,80 @@ vec4 low_heads(vec3 at) {
     return heads;
 }
 
-#ifdef PLACES
+// Small towers half way up (altocumulus castellanus): bands of thin cloud along the wind, all on one level. Out of parts of them turrets
+// rise in rows, small ones and a few high ones; the rest stays flat. `closed`: Place::mid_closed, `deep`: how high the highest reach (m).
+// How far inside of a band a place is, below 0 outside. The bands bend, and no two are as wide.
+float in_band(vec2 place, float closed) {
+    vec2 bent = place + vec2(0.0, 0.020 * bumps(place, vec2(6.0), 0.4, pc.seed + 775) + 0.006 * bumps(place, vec2(17.0), 0.4, pc.seed + 776));
+    float wavy = 0.95 * bumps(bent, vec2(8.0, 27.0), 0.4, pc.seed + 771) +
+                 0.60 * bumps(bent, vec2(23.0, 71.0), 0.4, pc.seed + 772) +
+                 0.65 * bumps(place, vec2(5.0), 0.4, pc.seed + 773);
+    return wavy - mix(1.24, -0.86, smoothstep(0.22, 0.80, closed));
+}
+Shape small_towers(vec3 at, float up, float closed, float deep, vec2 rags) {
+    vec2 place = at.xy / VIPER_WEATHER_TILE_M;
+    float band = in_band(place, closed);
+    if (band < -0.45) {
+        return Shape(-1.0e4, 0.2);
+    }
+    // What they stand on: thin, with shallow heads.
+    vec4 heads = low_heads(at) - 0.3;
+    float left = smoothstep(-0.05, 0.45, band);
+    float lift = dot(heads, vec4(20.0, 30.0, 26.0, 18.0));
+    float top = 34.0 + 55.0 * left + lift;
+    float level = up + 10.0 + 14.0 * rags.y + 0.45 * lift;
+    float aside = 700.0 * band + 45.0 * heads.y + 40.0 * heads.z + 26.0 * rags.y;
+    Shape all = Shape(min(min(aside, level), 0.85 * (top - up)), mix(0.26, 0.48, left));
+    for (int size = 0; size < 4; ++size) {
+        float apart = size == 0 ? 1250.0 : size == 1 ? 700.0 : size == 2 ? 400.0 : 230.0;
+        if (held(0.7 * apart) <= 0.0) {
+            break;
+        }
+        int cells = int(round(VIPER_WEATHER_TILE_M / apart));
+        vec2 foot = place - vec2(0.18 * max(up, 0.0) / VIPER_WEATHER_TILE_M, 0.0);  // they lean down the wind
+        ivec2 corner = ivec2(floor(foot * float(cells) - 0.5));
+        for (int k = 0; k < 4; ++k) {
+            ivec2 c = corner + ivec2(k & 1, k >> 1);
+            uint h = cell_hash(wrapped(ivec3(c, size + 5), ivec3(cells, cells, 64)), pc.seed + 774);
+            vec4 r = vec4(h & 255u, h >> 8 & 255u, h >> 16 & 255u, h >> 24) / 255.0;
+            vec2 middle = (vec2(c) + 0.5 + 0.60 * (r.xy - 0.5)) / float(cells);
+            // Air rises in some parts of a band only, some km long.
+            float rises = smoothstep(-0.22, 0.22, bumps(middle, vec2(15.0, 24.0), 0.6, pc.seed + 777));
+            float there = in_band(middle, closed);
+            // Small ones stand beside the bands, too.
+            float room = clamp(2.2 * (there + (size < 2 ? 0.03 : 0.14)), 0.0, 0.80) * mix(size < 2 ? 0.0 : 0.10, 1.0, rises);
+            if (r.z >= room) {
+                continue;
+            }
+            float r5 = fract(13.0 * r.x + 7.0 * r.y);
+            float born = smoothstep(0.0, 0.25, room - r.z);
+            float radius = apart * mix(0.16, 0.34, r.w) * mix(0.4, 1.0, born);
+            // Higher than wide, a few by far.
+            float tall = min(radius * (1.3 + 2.6 * r5 * r5) * mix(0.45, 1.0, born * rises) + 40.0, 0.85 * deep);
+            // Many of the small ones dissolve already.
+            float fresh = smoothstep(0.0, 0.7, fract(5.0 * r.z + 3.0 * r.w) + (size == 0 ? 0.4 : size == 1 ? 0.25 : 0.0));
+            Shape one = turret(way_from(foot, middle), up, radius, tall, fresh, h, rags, all.inside);
+            all = one.inside > all.inside ? on_level(one, level, up) : all;
+        }
+    }
+    return all;
+}
+
 // The same where it opens: the seams between its rolls widen until patches of it stand alone, thinner towards their rims.
 Shape opened(vec3 at, float up_field) {
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
     Low here = low_at(place);
     // Where the air is wetter it opens last. One so deep that it rains has no gaps.
     float gap = mix(1.75, -0.35, smoothstep(0.22, 0.80, here.closed)) - 0.30 * clamp(wetter(place), -1.6, 1.6) - 0.4 * smoothstep(700.0, 1600.0, here.deep);
-    if (gap > 1.5) {
+    gap += 0.5 * (1.0 - smoothstep(VIPER_BOX_CLOSED_LEAST, 0.25, here.closed));  // the last of it shrinks away
+    if (here.closed < VIPER_BOX_CLOSED_LEAST || gap > 1.5) {
         return Shape(-1.0e4, 0.2);
     }
     // Air that lies still under a lid is alike far and wide: one that is closed is nearly level.
     float up = up_field - here.base - mix(1.0, 0.3, smoothstep(0.50, 0.80, here.closed)) * box_uneven(here.base) * uneven_base(place);
 #ifdef FAR_OFF_M
     // What it reaches at most: its swells, rolls and heads all at their highest.
-    float above = up - here.deep - 1.5 * pc.swell_m - 0.7 * pc.deck.z - 105.0;
+    float above = up - here.deep - 1.5 * pc.deck.w - 0.7 * pc.deck.z - 105.0;
     float off = max(0.85 * above, -40.0 - up);
     if (off > FAR_OFF_M) {
         return Shape(-off, 0.4);
@@ -378,7 +428,7 @@ Shape opened(vec3 at, float up_field) {
     float lift = dot(heads, vec4(50.0, 48.0, 32.0, 17.0)) * mix(0.35, 1.0, roll.y);
     float body = roll.x + 0.10 * heads.y + 0.06 * heads.z - max(gap, -0.2);
     float left = smoothstep(-0.05, 0.75, body);  // of its depth
-    float top = (here.deep + pc.swell_m * swells(place) + pc.deck.z * (roll.x - 0.62)) * mix(0.30, 1.0, left) + lift * mix(0.5, 1.0, left);
+    float top = (here.deep + pc.deck.w * swells(place) + pc.deck.z * (roll.x - 0.62)) * mix(0.30, 1.0, left) + lift * mix(0.5, 1.0, left);
     // From one that rains hangs a curtain: its underside is all but even.
     float calm = 1.0 - 0.75 * smoothstep(700.0, 1600.0, here.deep);
     float base = (0.45 * pc.deck.z * (1.0 - roll.y) * step(gap, 0.0) - 0.25 * lift) * calm + 60.0 * (1.0 - left);
@@ -386,15 +436,10 @@ Shape opened(vec3 at, float up_field) {
     float crest = smoothstep(-0.4, 0.5, heads.y + 0.5 * heads.z);
     float crisp = mix(0.45, mix(0.5, 1.0, crest), smoothstep(40.0, 200.0, up - base));
     float inside = min(0.85 * (top - up), up - base);
-    #ifdef CLOUD_BOXES
     // Where it opens there is more going on in it: patches that stand alone bulge like cumulus, and have firmer rims.
     float open = smoothstep(-0.10, 0.35, gap);
     float bulging = mix(crisp, max(crisp, 0.68), open);
     return Shape(gap > -0.2 ? min(inside, aside) : inside, mix(0.22, bulging, min(roll.y, mix(0.35, 0.46, open) + left)));
-#else
-    return Shape(gap > -0.2 ? min(inside, aside) : inside, mix(0.22, crisp, min(roll.y, 0.35 + left)));
-#endif
 }
-#endif
 
 #endif

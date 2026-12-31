@@ -9,9 +9,8 @@ namespace viper::app {
 
 class PerformancePanel {
 public:
-    // The settings and the sky (render::Renderer::set_sky) as they are now are what "Reset" goes
-    // back to.
-    PerformancePanel(render::RenderSettings& settings, render::clouds::Weather& sky);
+    // The settings as they are now are what "Reset" goes back to.
+    explicit PerformancePanel(render::RenderSettings& settings);
 
     void toggle() noexcept { open_ = !open_; }
     // Draw (when open), main thread.
@@ -28,8 +27,6 @@ private:
 
     render::RenderSettings& settings_;
     render::RenderSettings start_;
-    render::clouds::Weather& sky_;
-    render::clouds::Weather start_sky_;
     bool open_ = false;
     // Dragged values that take effect on release: each new one remakes images.
     double render_scale_;

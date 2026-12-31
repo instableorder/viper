@@ -235,26 +235,27 @@ jobs:
       - name: Clouds smoke run (lavapipe, validation on)
         if: matrix.preset == 'ci-linux-clang'
         run: |
-          # The compute passes that make a sky and its light, the march, the far view and the
-          # depth-aware upsample (nothing else runs them without a GPU), and the smoke of a fire,
-          # which from over the clouds is drawn before them. The numbers mean nothing here. Every
-          # view must give a picture and a row that names its sky and has the clouds' passes,
-          # without any validation message (exit 3).
+          # On coarse clouds (VIPER_SMALL_CLOUDS): the compute passes that make a sky and its
+          # light, the march, the far view and the depth-aware upsample (nothing else runs them
+          # without a GPU), and the smoke of a fire, which from over the clouds is drawn before
+          # them. The numbers mean nothing here. Every view must give a picture and a row that
+          # names its sky and has the clouds' passes, without any validation message (exit 3).
           export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
           out=build/${{ matrix.preset }}/clouds-smoke
           xvfb-run -a -s "-screen 0 1920x1080x24" build/${{ matrix.preset }}/apps/viper \
             --validation --video-driver x11 --log-dir build/${{ matrix.preset }}/logs \
-            --theatre data/terrain/nellis-test --clouds-weather waves,coarse=4 --clouds-steps 64 --render-scale 0.25 \
+            --theatre data/terrain/nellis-test --clouds-weather around,closing=0.7 --clouds-steps 64 --render-scale 0.25 \
             --view 36.12,-115.18,9000,300,5 --utc 2026-10-15T20:30 --views tests/render/ci.views --views-out $out \
             --fire 36.14,-115.22,40,0.5
           python3 -I - $out/rows.jsonl <<'EOF'
           import json, sys
           rows = [json.loads(line) for line in open(sys.argv[1])]
-          assert [r["camera"]["name"] for r in rows] == ["target", "later", "reference"], rows
+          assert [r["camera"]["name"] for r in rows] == ["target", "later", "reference", "weather"], rows
           for r in rows:
               names = [p["name"] for p in r["passes"]]
               step = "clouds smooth" if r["camera"]["name"] == "reference" else "clouds far"
-              assert r["clouds"]["sky"] == "waves,coarse=4" and r["clouds"]["max_samples"] == 64, r["clouds"]
+              sky = "weather" if r["camera"]["name"] == "weather" else "around,closing=0.7"
+              assert r["clouds"]["sky"].startswith(sky) and r["clouds"]["max_samples"] == 64, r["clouds"]
               assert {"clouds march", step, "clouds upsample"} <= set(names), names
           EOF
       - name: VR smoke test (OpenXR, Monado's simulated headset and null compositor)
@@ -278,7 +279,7 @@ jobs:
           # not compared with a golden. 1024 terrain slots: the sharp photos of 2048 are
           # more than lavapipe allocates at once.
           xvfb-run -a -s "-screen 0 1920x1080x24" build/${{ matrix.preset }}/apps/viper --vr \
-            --validation --paused --video-driver x11 --log-dir $logs --clouds-weather waves,coarse=4 --clouds-steps 64 \
+            --validation --paused --video-driver x11 --log-dir $logs --clouds-weather around,closing=0.7 --clouds-steps 64 \
             --terrain-slots 1024 \
             --fire 36.232,-115.040,20,1 \
             --screenshot build/${{ matrix.preset }}/screenshots/vr-mirror.png | tee $logs/vr.txt

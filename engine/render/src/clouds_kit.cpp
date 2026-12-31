@@ -159,18 +159,16 @@ Image CloudsKit::map(const std::vector<clouds::Place>& places) {
 }
 
 void CloudsKit::map_texels(const std::vector<clouds::Place>& places, void* to) {
-    static_assert(sizeof(clouds::Place) == std::size_t{4} * kMapLayers * sizeof(float) &&
-                  clouds::kPlaces == VIPER_PLACES);
-    // Four numbers in each layer.
-    auto* const texels = static_cast<float*>(to);
+    static_assert(clouds::kPlaces == VIPER_PLACES);
+    std::vector<float4> texels(kMapLayers * places.size());
     for (std::size_t i = 0; i < places.size(); ++i) {
-        std::array<float, std::size_t{4} * kMapLayers> all{};
-        std::memcpy(all.data(), &places[i], sizeof all);
-        for (std::size_t layer = 0; layer < kMapLayers; ++layer) {
-            std::memcpy(texels + 4 * (layer * places.size() + i), &all[4 * layer],
-                        4 * sizeof(float));
-        }
+        const clouds::Place& p = places[i];
+        // As place_low, place_deep and place_mid in clouds_low_shapes.glsl read them.
+        texels[i] = {p.heaps, p.tall, p.closed, p.base};
+        texels[places.size() + i] = {p.deep, p.mid_towers, 0.0F, 0.0F};
+        texels[2 * places.size() + i] = {p.mid_closed, p.mid_base, p.mid_deep, p.banks};
     }
+    std::memcpy(to, texels.data(), texels.size() * sizeof(float4));
 }
 
 void CloudsKit::copy_map(VkCommandBuffer cmd, const Buffer& from, const Image& to) {
@@ -181,8 +179,8 @@ void CloudsKit::copy_map(VkCommandBuffer cmd, const Buffer& from, const Image& t
                            &copy);
 }
 
-CloudsKit::Stirred CloudsKit::stir(const clouds::Weather& weather, const clouds::Eddies& eddies,
-                                   int size, const Image& before, gpu::WeatherPush& push) {
+CloudsKit::Stirred CloudsKit::stir(const clouds::Eddies& eddies, int size, const Image& before,
+                                   gpu::WeatherPush& push) {
     push.cells = {VIPER_WEATHER_TILE_M / static_cast<float>(eddies.along),
                   VIPER_WEATHER_TILE_M / static_cast<float>(eddies.across), eddies.layer_m(),
                   eddies.low};
@@ -201,7 +199,7 @@ CloudsKit::Stirred CloudsKit::stir(const clouds::Weather& weather, const clouds:
     Stirred s;
     s.force = grid(VK_FORMAT_R16_SFLOAT, "weather force");
     s.water = grid(VK_FORMAT_R32_SFLOAT, "weather water");
-    const std::vector<float4> still = clouds::eddy_air(weather, eddies);
+    const std::vector<float4> still = clouds::eddy_air(eddies);
     s.air = gpu_.create_buffer(still.size() * sizeof(float4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                true, "weather air");
     s.mean = gpu_.create_buffer(still.size() * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -231,7 +229,7 @@ CloudsKit::Stirred CloudsKit::stir(const clouds::Weather& weather, const clouds:
             {1, 1, static_cast<std::uint32_t>(eddies.layers)});
     });
     run_in_pieces("clouds_weather_eddies.comp", with, push, s.groups);
-    push.before = {eddies.low, eddies.high - eddies.low, clouds::air_box(weather).ends, 0.0F};
+    push.before = {eddies.low, eddies.high - eddies.low, 0.0F, 0.0F};
     return s;
 }
 
@@ -255,12 +253,11 @@ void CloudsKit::destroy(Stirred& stirred) {
     gpu_.destroy(stirred.mean);
 }
 
-Image CloudsKit::small_eddies(bool shapes) {
+Image CloudsKit::small_eddies() {
     constexpr std::uint32_t kGroups = VIPER_WEATHER_NOISE_SIZE / 8;
-    Image made = image(
-        volume(shapes ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8_UNORM, VIPER_WEATHER_NOISE_SIZE,
-               VIPER_WEATHER_NOISE_SIZE, VIPER_WEATHER_NOISE_LEVELS),
-        "weather noise");
+    Image made = image(volume(VK_FORMAT_R8G8B8A8_UNORM, VIPER_WEATHER_NOISE_SIZE,
+                              VIPER_WEATHER_NOISE_SIZE, VIPER_WEATHER_NOISE_LEVELS),
+                       "weather noise");
     if (!ok_) {
         return made;
     }
@@ -269,8 +266,7 @@ Image CloudsKit::small_eddies(bool shapes) {
     gpu_.submit_now([&](VkCommandBuffer cmd) {
         transition(cmd, made, kGeneral, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                    VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        run(cmd, shapes ? "clouds_weather_noise.comp+SHAPES" : "clouds_weather_noise.comp", to,
-            gpu::WeatherPush{}, {kGroups, kGroups, kGroups});
+        run(cmd, "clouds_weather_noise.comp", to, gpu::WeatherPush{}, {kGroups, kGroups, kGroups});
         fill_mips(cmd, made);
         transition(cmd, made, kRead,
                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,

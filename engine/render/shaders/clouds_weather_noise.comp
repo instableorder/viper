@@ -2,7 +2,6 @@
 #extension GL_GOOGLE_include_directive : require
 // What is too small for the weather's field, in a tile that repeats, drawn near the eye only. Each spreads by about
 // 1. r: the smallest eddies (clouds_weather_eddies.comp), 20, 10 and 5 m wide, all as strong as the next.
-// Only with SHAPES:
 // g: the heads on cumulus that grows, 64, 32 and 16 m wide, round outside with creases between them.
 // b: the fibres of cumulus that dissolves: thin folded sheets.
 #include "clouds_weather.glsl"
@@ -12,11 +11,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 layout(push_constant) uniform PushBlock {
     WeatherPush pc;
 };
-#ifdef SHAPES
 layout(set = 0, binding = 6, rgba8) uniform writeonly image3D tile;
-#else
-layout(set = 0, binding = 6, r8) uniform writeonly image3D tile;
-#endif
 
 vec3 folded(vec3 at, int cells, int seed) {
     vec3 p = at * float(cells);
@@ -28,7 +23,6 @@ void main() {
     vec3 tile_at = (vec3(texel) + 0.5) / float(VIPER_WEATHER_NOISE_SIZE);
     float heads = 0.0;
     float fibres = 0.0;
-#ifdef SHAPES
     vec3 bent = tile_at + 0.16 * folded(tile_at, 4, 740) + 0.06 * folded(tile_at, 9, 743);
     for (int size = 0; size < 3; ++size) {
         int cells = 5 << size;
@@ -41,7 +35,6 @@ void main() {
         float n = smooth_noise(bent * float(cells), ivec3(cells), 750 + size);
         fibres += size == 0 ? 1.5 * n : (0.75 - 3.4 * abs(n)) * (size == 1 ? 0.8 : 0.55);
     }
-#endif
     float sum = 0.0;
     for (int size = 0; size < 3; ++size) {
         int cells = 32 << size;
