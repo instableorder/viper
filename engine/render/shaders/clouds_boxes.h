@@ -16,6 +16,7 @@ namespace viper::render::gpu {
 #define VIPER_BOX_INLINE inline
 using std::ceil;
 using std::clamp;
+using std::exp;
 using std::log2;
 using std::max;
 using std::min;
@@ -73,6 +74,47 @@ VIPER_BOX_INLINE float box_uneven(float base) {
 // By how much (m) that brings them down or up at most.
 #define VIPER_BOX_UNEVEN_DOWN 180.0f
 #define VIPER_BOX_UNEVEN_UP 225.0f
+
+// Where there may be cloud at a place, by the numbers of clouds::Place, in metres over the sky's
+// base. Whoever gives a cloud another shape has to say here how far it reaches: no voxel outside is
+// looked at, and none is made again there when the weather changes.
+struct BoxRange {
+    float low;
+    float high;
+};
+// Of less there is none: Place::heaps and banks,
+#define VIPER_BOX_SHARE_LEAST 0.005f
+// and Place::closed and mid_closed.
+#define VIPER_BOX_CLOSED_LEAST 0.2f
+// Cumulus, a sheet of low heads and flat banks (`sheet`: there is one of these two). `heap` and
+// `depth` are clouds::Weather's.
+VIPER_BOX_INLINE BoxRange box_low_clouds(float base, float tall, float deep, bool sheet, float heap,
+                                         float depth) {
+    // The widest cumulus have a radius of 0.48 times 0.46 of `heap`.
+    float reach = min(0.2208f * heap * (0.8f + 1.9f * tall), 1.5f * depth);
+    if (sheet) {
+        reach = max(reach, deep + 200.0f);
+    }
+    BoxRange range;
+    range.low = base - 250.0f - VIPER_BOX_UNEVEN_DOWN * box_uneven(base);
+    range.high = base + reach + 300.0f + VIPER_BOX_UNEVEN_UP * box_uneven(base);
+    return range;
+}
+// Middle cloud: sheets and small towers.
+VIPER_BOX_INLINE BoxRange box_middle_clouds(float base, float deep) {
+    BoxRange range;
+    range.low = base - 250.0f;
+    range.high = base + deep + 350.0f;
+    return range;
+}
+// So high reach the highest clouds. From here to the top of the boxes all are cut off.
+#define VIPER_BOX_CLOUDS_TOP_M 4850.0f
+// How deep a cloud is that would be `deep` metres deep and has `room` for so many: what comes near
+// that gets lower the higher it is, so that tops do not all end at one height.
+VIPER_BOX_INLINE float box_fitted(float deep, float room) {
+    float free = 0.6f * room;
+    return deep <= free ? deep : room - (room - free) * exp((free - deep) / (room - free));
+}
 
 #ifdef __cplusplus
 }  // namespace viper::render::gpu

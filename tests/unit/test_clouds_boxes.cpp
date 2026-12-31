@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <clouds_boxes.h>
 #include <cmath>
+#include <initializer_list>
+#include <vector>
 
 using namespace viper::render;
 
@@ -67,4 +69,46 @@ VIPER_TEST("cloud boxes: before a front there is fair weather, a closed sheet, a
         const clouds::Place b = clouds::place_at(all, x + cell, 5000.0F);
         CHECK(std::abs(a.closed - b.closed) < 0.2F && std::abs(a.base - b.base) < 300.0F);
     }
+}
+
+VIPER_TEST("cloud boxes: what has no room gets lower, but the higher one stays the higher") {
+    for (const float room : {200.0F, 1000.0F, 3000.0F}) {
+        CHECK(gpu::box_fitted(0.5F * room, room) == 0.5F * room);
+        float last = 0.0F;
+        for (int i = 1; i <= 100; ++i) {
+            const float deep = 0.03F * static_cast<float>(i) * room;
+            const float fits = gpu::box_fitted(deep, room);
+            CHECK(fits > last && fits <= deep && fits < room);
+            CHECK(fits - last <= 0.031F * room);
+            last = fits;
+        }
+    }
+}
+
+VIPER_TEST("cloud boxes: where there may be cloud") {
+    clouds::Place clear;
+    clear.base = 3000.0F;
+    clouds::Place heaps = clear;
+    heaps.base = 1000.0F;
+    heaps.heaps = 0.2F;
+    const auto of = [](std::initializer_list<clouds::Place> places) {
+        return clouds::cloudy(clouds::kAround, std::vector<clouds::Place>{places});
+    };
+    CHECK(!of({clear, clear}));
+    const auto alone = of({heaps});
+    CHECK(alone && (*alone)[0] < 1000.0F && (*alone)[1] > 2000.0F && (*alone)[1] < 3500.0F);
+    // On the way to a clear place their base goes over to that of the other.
+    const auto both = of({clear, heaps});
+    CHECK(both && (*both)[0] == (*alone)[0] && (*both)[1] > 4000.0F);
+    clouds::Place sheet = clear;
+    sheet.closed = 0.6F;
+    sheet.deep = 1500.0F;
+    CHECK((*of({sheet}))[1] > 3000.0F + 1500.0F + 345.0F);
+    // Middle cloud alone says nothing of the heights below it.
+    clouds::Place middle = heaps;
+    middle.heaps = 0.0F;
+    middle.mid_closed = 0.5F;
+    const auto above = of({middle, middle});
+    CHECK(above && (*above)[0] == middle.mid_base - 250.0F);
+    CHECK((*above)[1] >= middle.mid_base + middle.mid_deep + 200.0F);
 }

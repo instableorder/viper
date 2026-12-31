@@ -5,6 +5,7 @@
 #include <viper/sim/sun.hpp>
 
 #include <algorithm>
+#include <clouds_boxes.h>
 #include <cmath>
 #include <filesystem>
 #include <weather_sky.hpp>
@@ -51,8 +52,9 @@ VIPER_TEST("weather sky: flat cloud that is not deep and brings no rain lies in 
     CHECK(std::abs(calm.banks - 0.6F) < 1e-4F && calm.closed == 0.0F && calm.heaps == 0.0F);
     CHECK(std::abs(calm.deep - 400.0F) < 1.0F);
     // They are all where the boxes look for cloud.
-    const auto [low, high] = render::clouds::cloudy(render::clouds::kAround, calm);
-    CHECK(low < calm.base - 200.0F && high > calm.base + calm.deep + 450.0F);
+    const auto range = render::clouds::cloudy(render::clouds::kAround, {&calm, 1});
+    CHECK(range && (*range)[0] < calm.base - 200.0F &&
+          (*range)[1] > calm.base + calm.deep + 450.0F);
     // A few cumulus among them would be spots on them.
     w.low.heaped = 0.1;
     CHECK(app::place_of(w, 570.0).heaps == 0.0F);
@@ -70,7 +72,7 @@ VIPER_TEST("weather sky: a shower is a dark mass, and middle cloud a sheet of it
     CHECK(dry.closed < 0.5F && dry.heaps > 0.0F && dry.deep < 700.0F);
     w.rain = 5.0;
     const Place wet = app::place_of(w, 570.0);
-    CHECK(wet.closed == 1.0F && wet.deep > 2500.0F);
+    CHECK(wet.closed == 1.0F && wet.deep > 2000.0F);
     w.middle = {1.0, 4000.0, 6500.0, 0.0};
     const Place grey = app::place_of(w, 570.0);
     CHECK(grey.mid_closed == 1.0F && std::abs(grey.mid_base - 3430.0F) < 1.0F && grey.lid == 0.0F);
@@ -78,6 +80,43 @@ VIPER_TEST("weather sky: a shower is a dark mass, and middle cloud a sheet of it
     CHECK(app::place_of(w, 570.0).lid > 3.0F);
     w.middle.cover = 0.0;
     CHECK(app::place_of(w, 570.0).lid == 0.0F && app::place_of(w, 570.0).mid_closed == 0.0F);
+}
+
+VIPER_TEST("weather sky: under a clear sky there is no cloud, nor does one begin at the ground") {
+    // Smoke rises up to where clouds begin, and haze lies under that.
+    const world::WeatherModel model{world::Climate::load(climates() / "nevada.csv"), 1};
+    const double base = model.climate().elevation;
+    int clear = 0;
+    for (int hour = 0; hour < 24 * 60; ++hour) {
+        const world::Weather w = model.at(36.2, -115.2, 9677.5 + hour / 24.0);
+        const Place p = app::place_of(w, base);
+        if (w.low.cover > 0.0 || w.middle.cover > 0.0) {
+            continue;
+        }
+        ++clear;
+        CHECK(!render::clouds::cloudy(render::clouds::kOfTheTheatre, {&p, 1}).has_value());
+        CHECK(p.base >= 350.0F);
+    }
+    CHECK(clear > 200);
+}
+
+VIPER_TEST("weather sky: all clouds of a year fit under the top of the boxes") {
+    for (const char* name : {"nevada.csv", "iceland.csv"}) {
+        const world::WeatherModel model{world::Climate::load(climates() / name), 3};
+        const world::Climate& c = model.climate();
+        const double base = static_cast<double>(app::sky_of(c).base);
+        for (int i = 0; i < 365 * 8; ++i) {
+            const world::Weather w = model.at(c.latitude, c.longitude, 9496.5 + 0.125 * i);
+            const Place p = app::place_of(w, base);
+            constexpr float kTop = VIPER_BOX_CLOUDS_TOP_M;
+            // The rest is how far shapes stand out, box_low_clouds and box_middle_clouds.
+            CHECK(p.base + p.deep + 200.0F + VIPER_BOX_UNEVEN_UP <= kTop + 1.0F);
+            CHECK(p.mid_base + p.mid_deep + 200.0F <= kTop + 1.0F);
+            // There is room for cumulus, and one that pours is deep enough to be dark.
+            CHECK(kTop - 280.0F - p.base >= 770.0F);
+            CHECK(w.rain < 1.5 || w.low.heaped < 0.9 || p.closed < 1.0F || p.deep > 1300.0F);
+        }
+    }
 }
 
 VIPER_TEST("weather sky: small towers half way up fit under the top of the boxes") {

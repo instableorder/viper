@@ -71,7 +71,7 @@ float weather_detailed(vec3 at, WeatherPoint p, float foot) {
     if (close > 0.0) {
         float tile_m = VIPER_WEATHER_NOISE_VOXELS * p.voxel;
         float lod = log2(max(foot * (float(VIPER_WEATHER_NOISE_SIZE) / tile_m), 1.0));
-        vec3 finer = WEATHER_NOISE_MOST * (2.0 * textureLod(detail_volume, at * (3.7 / tile_m) + 0.37, lod + 1.9).rgb - 1.0);
+        vec3 finer = WEATHER_NOISE_MOST * (2.0 * textureLod(detail_volume, at * (3.75 / tile_m) + 0.37, lod + 1.9).rgb - 1.0);
         small += close * 0.34 * finer;
     }
     float moved = dot(weather_shape_relief(p.voxel, p.fray), small.gb);

@@ -78,6 +78,16 @@ VIPER_TEST("weather: nothing jumps from one minute to the next, or a few hundred
                 CHECK(std::abs(w.low.cover - last.low.cover) < 0.15);
                 CHECK(std::abs(w.middle.cover - last.middle.cover) < 0.05);
                 CHECK(std::abs(w.high.cover - last.high.cover) < 0.05);
+                // Nor do the heights, where one sees them.
+                for (const auto of : {&Weather::low, &Weather::middle}) {
+                    const CloudLayer& now = w.*of;
+                    const CloudLayer& before = last.*of;
+                    if (std::min(now.cover, before.cover) > 0.02) {
+                        CHECK(std::abs(now.base - before.base) < 150.0);
+                        CHECK(std::abs(now.heaped - before.heaped) < 0.15);
+                        CHECK(now.base < 8000.0 && now.top < 20000.0);
+                    }
+                }
                 CHECK(std::abs(std::sqrt(w.rain) - std::sqrt(last.rain)) < 0.6);
                 if (minute % 60 == 0) {
                     const Weather near = m.at(c.latitude + 0.003, c.longitude, t);

@@ -92,7 +92,9 @@ vec4 place_deep(vec2 place) { return textureLod(places, vec3(place / float(SQUAR
 vec4 place_mid(vec2 place) { return textureLod(places, vec3(place / float(SQUARES), 2.0), 0.0); }   // mid_closed, mid_base, mid_deep, banks
 Low low_at(vec2 place) {
     vec4 p = place_low(place);
-    return Low(p.w, pc.depth, edge_of(p.x), p.y, p.z, place_deep(place).x);
+    // Where there are to be hardly any the last ones shrink away: edge_of alone leaves a few in any sky.
+    float edge = edge_of(p.x) + 6.0 * (1.0 - smoothstep(0.0, 0.02, p.x));
+    return Low(p.w, pc.depth, edge, p.y, p.z, place_deep(place).x);
 }
 
 // What a place is to a cumulus.
@@ -278,17 +280,20 @@ Shape cumulus(vec3 at, float up, vec2 rags) {
             float radius = apart * mix(0.30, 0.48, r.w);
             float grown = growth_at(middle) * smoothstep(0.0, 0.7, here_wet);
             float vigour = fract(11.0 * r.y + 5.0 * r.w);
-            float tall = min(radius * (0.45 + 0.35 * r5 + here.tall * grown * (0.2 + 1.7 * vigour * vigour)), min(1.5 * here.depth, 0.85 * (VIPER_BOX_HIGH_M - 500.0)));
+            float tall = min(radius * (0.45 + 0.35 * r5 + here.tall * grown * (0.2 + 1.7 * vigour * vigour)), 1.5 * here.depth);
             // One that has just come up is small: a sky that changes has no clouds that are suddenly there.
             float born = smoothstep(0.0, 0.45, min(here_wet, (size == 0 ? 0.85 : 0.35) + here_wet - r.z));
             radius *= mix(0.22, 1.0, born);
             tall *= mix(0.12, 1.0, born);
+            float fresh = smoothstep(0.30, 0.55, fract(5.0 * r.z + 3.0 * r.w) + 0.7 * grown + (size == 0 ? 0.45 : size == 1 ? 0.15 : -0.15));
+            // The base of an old one has dried out: it lies higher.
+            float raised = box_uneven(here.base) * (uneven_base(middle) + 30.0 * (r5 - 0.5) + 45.0 * (1.0 - fresh));
+            over -= raised;
+            // Lobes and what bends them stand some 280 m out over that.
+            tall = box_fitted(tall, max(VIPER_BOX_CLOUDS_TOP_M - 280.0 - here.base - raised, 200.0));
             // What grows high grows wide.
             radius = max(radius, min(tall / 2.3, 0.50 * apart));
             tall = min(tall, 2.6 * radius);
-            float fresh = smoothstep(0.30, 0.55, fract(5.0 * r.z + 3.0 * r.w) + 0.7 * grown + (size == 0 ? 0.45 : size == 1 ? 0.15 : -0.15));
-            // The base of an old one has dried out: it lies higher.
-            over -= box_uneven(here.base) * (uneven_base(middle) + 30.0 * (r5 - 0.5) + 45.0 * (1.0 - fresh));
             vec2 off = way_from(foot, middle);
             if (size < 2) {
                 // The foot of all of it.
@@ -405,7 +410,7 @@ Shape opened(vec3 at, float up_field) {
     Low here = low_at(place);
     // Where the air is wetter it opens last. One so deep that it rains has no gaps.
     float gap = mix(1.75, -0.35, smoothstep(0.22, 0.80, here.closed)) - 0.30 * clamp(wetter(place), -1.6, 1.6) - 0.4 * smoothstep(700.0, 1600.0, here.deep);
-    if (gap > 1.5) {
+    if (here.closed < VIPER_BOX_CLOSED_LEAST || gap > 1.5) {
         return Shape(-1.0e4, 0.2);
     }
     // Air that lies still under a lid is alike far and wide: one that is closed is nearly level.

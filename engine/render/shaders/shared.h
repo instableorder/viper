@@ -376,7 +376,7 @@ struct SunShadow {  // set 0 binding 8 (std430), one per frame in flight
 #ifdef VIPER_SMALL_CLOUDS  // for CI's software driver: the same work on far fewer cells
 #define VIPER_BOX_SIZE 128
 #define VIPER_BOX_LIGHT_SIZE 64
-#define VIPER_BOX_CLEAR_SIZE 128
+#define VIPER_BOX_CLEAR_SIZE 32
 #define VIPER_BOX_GROUND_SIZE 128
 #define VIPER_STIRRED_SIZE 128
 #define VIPER_STIRRED_COLUMNS 128

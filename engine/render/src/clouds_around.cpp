@@ -221,23 +221,36 @@ std::vector<clouds::Place> CloudsAround::as_stored(std::vector<clouds::Place> pl
         const float at = std::clamp(p.banks, 0.0F, 1.0F) * static_cast<float>(dry_.size() - 1);
         const auto i = std::min(static_cast<std::size_t>(at), dry_.size() - 2);
         const float dry = std::lerp(dry_[i], dry_[i + 1], at - static_cast<float>(i));
-        p.banks = p.banks > 0.0F ? dry : dry_[0] + kNoBanks;
+        p.banks = p.banks > VIPER_BOX_SHARE_LEAST ? dry : dry_[0] + kNoBanks;
     }
     return places;
 }
 
-std::array<float, 2> CloudsAround::all_cloudy() const {
-    float low = VIPER_BOX_HIGH_M;
-    float high = 0.0F;
-    for (const clouds::Place& p : map_) {
-        if (p.heaps > 0.0F || p.closed > 0.2F || p.mid_closed > 0.2F || p.banks > 0.0F) {
-            const auto [from, to] = clouds::cloudy(weather_, p);
-            low = std::min(low, from);
-            high = std::max(high, to);
+std::optional<std::array<float, 2>> CloudsAround::cloudy_between(std::array<int, 2> from,
+                                                                 std::array<int, 2> to) const {
+    std::optional<std::array<float, 2>> range;
+    for (int j = from[1]; j < to[1]; ++j) {
+        for (int i = from[0]; i < to[0]; ++i) {
+            const auto at = [&](int x, int y) {
+                constexpr int kAll = clouds::kPlaces - 1;  // the map repeats
+                return map_[cell_of(x & kAll, y & kAll, clouds::kPlaces)];
+            };
+            const std::array corners{at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)};
+            const auto here = clouds::cloudy(weather_, corners);
+            if (here) {
+                const std::array<float, 2> so_far = range.value_or(*here);
+                range = {std::min(so_far[0], (*here)[0]), std::max(so_far[1], (*here)[1])};
+            }
         }
     }
-    high = std::min(high, VIPER_BOX_HIGH_M - VIPER_WEATHER_FIELD_FLOOR_M);
-    return {std::clamp(low, 0.0F, high), high};
+    return range;
+}
+
+std::array<float, 2> CloudsAround::all_cloudy() const {
+    const auto [low, high] =
+        cloudy_between({0, 0}, {clouds::kPlaces, clouds::kPlaces}).value_or(std::array{0.0F, 0.0F});
+    const float top = std::min(high, VIPER_BOX_HIGH_M - VIPER_WEATHER_FIELD_FLOOR_M);
+    return {std::clamp(low, 0.0F, top), top};
 }
 
 void CloudsAround::set_places(const std::vector<clouds::Place>& places) {
@@ -259,7 +272,7 @@ void CloudsAround::set_places(const std::vector<clouds::Place>& places) {
     new_map_ = true;
     // What was there before may still stand.
     const auto [low, high] = all_cloudy();
-    low_ = std::min(low_, low);
+    low_ = high_ > low_ ? std::min(low_, low) : low;
     high_ = std::max(high_, high);
     constexpr float kPlace = VIPER_AROUND_M / static_cast<float>(clouds::kPlaces);
     for (int box = 0; box < VIPER_BOXES; ++box) {
@@ -313,19 +326,13 @@ std::array<int, 2> CloudsAround::cloudy_layers(int box, std::array<int, 2> tile)
         range[axis] = {static_cast<int>(std::floor(at / place)) - 1,
                        static_cast<int>(std::floor((at + tile_m(box)) / place)) + 1};
     }
-    float low = VIPER_BOX_HIGH_M;
-    float high = 0.0F;
-    for (int j = range[1][0]; j <= range[1][1]; ++j) {
-        for (int i = range[0][0]; i <= range[0][1]; ++i) {
-            constexpr int kAll = clouds::kPlaces - 1;
-            const auto [from, to] =
-                clouds::cloudy(weather_, map_[cell_of(i & kAll, j & kAll, clouds::kPlaces)]);
-            low = std::min(low, from);
-            high = std::max(high, to);
-        }
-    }
-    // Whole groups of layers.
     const int layers = gpu::box_layers(box);
+    const auto cloudy = cloudy_between({range[0][0], range[1][0]}, {range[0][1], range[1][1]});
+    if (!cloudy) {
+        return {layers, 0};
+    }
+    const auto [low, high] = *cloudy;
+    // Whole groups of layers.
     const float each = VIPER_BOX_HIGH_M / static_cast<float>(layers) * kLayers;
     const auto group = [&](float up) { return (up + VIPER_WEATHER_FIELD_FLOOR_M) / each; };
     const int first = std::clamp(static_cast<int>(std::floor(group(low))) * kLayers, 0, layers);
@@ -338,10 +345,11 @@ std::vector<CloudsAround::Piece> CloudsAround::pieces_of(const Strip& strip) {
     const int box = strip.box;
     const auto thin = static_cast<std::size_t>(strip.axis);
     const std::size_t length = 1 - thin;
-    // A part `wide` cells wide around the strip and as long as the box, of volumes with `size`
+    // A part `at_most` cells wide around the strip and as long as the box, of volumes with `size`
     // cells along a side.
-    const auto part = [&](int size, int wide, int first, int layers) {
+    const auto part = [&](int size, int at_most, int first, int layers) {
         const int tile = size / kTiles;
+        const int wide = std::min(at_most, size);
         Part p{.box = box, .from = {}, .size = {size, size}, .first = first, .layers = layers};
         p.from[thin] = strip.tile * tile - (wide - tile) / 2;
         p.size[thin] = wide;
@@ -507,7 +515,7 @@ void CloudsAround::add_pass(PrepareContext& ctx, Image& ground, std::vector<Piec
                        });
 }
 
-bool CloudsAround::make_all() {
+bool CloudsAround::make_all(std::uint32_t slot) {
     Gpu& g = ctx_.gpu();
     constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     g.submit_now([&](VkCommandBuffer cmd) {
@@ -515,6 +523,14 @@ bool CloudsAround::make_all() {
             transition(cmd, *i, kGeneral, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                        VK_ACCESS_2_MEMORY_WRITE_BIT);
         }
+        if (new_map_) {
+            CloudsKit::map_texels(as_stored(map_), staging_[slot].mapped);
+            transition(cmd, places_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            CloudsKit::copy_map(cmd, staging_[slot], places_);
+            new_map_ = false;
+        }
+        transition(cmd, places_, kRead, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     });
     constexpr std::array<int, 2> kAll{VIPER_BOX_SIZE, VIPER_BOX_SIZE};
     constexpr std::array<int, 2> kCells{VIPER_BOX_CLEAR_SIZE, VIPER_BOX_CLEAR_SIZE};
@@ -548,6 +564,10 @@ bool CloudsAround::make_all() {
         }
     }
     strips_.clear();
+    stale_ = {};
+    const auto [low, high] = all_cloudy();
+    low_ = low;
+    high_ = high;
     return kit_->ok();
 }
 
@@ -665,7 +685,7 @@ CloudsAround::Changed CloudsAround::prepare(PrepareContext& ctx, const Now& now,
                 static_cast<int>(std::lround(now.eye.x / tile_m(box))),
                 static_cast<int>(std::lround(now.eye.y / tile_m(box)))};
         }
-        made_ = make_all();
+        made_ = make_all(ctx.slot);
         lit_ = false;
         VIPER_LOG_INFO("render",
                        "clouds: around {:.0f}, {:.0f} m, from {:.0f} to {:.0f} m over {:.0f} m",

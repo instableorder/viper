@@ -26,17 +26,15 @@ layout(set = 0, binding = 8, r8) uniform writeonly image3D occupied;
 float wetter(vec2 place) { return textureLod(wet, place / float(SQUARES), 0.0).x; }
 float growth_at(vec2 place) { return textureLod(wet, place / float(SQUARES), 0.0).y; }
 
-// How far it is at least to where there may be any cloud around a place, above it or below; below 0 within (clouds::cloudy).
+// How far it is at least to where there may be any cloud around a place, above it or below; below 0 within.
+float off_range(float up, BoxRange range) { return max(range.low - up, up - range.high); }
 float off_cloudy(vec3 at) {
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
     Low here = low_at(place);
-    float highest = min(0.2208 * pc.heaps.x * (0.8 + 1.9 * here.tall), 1.5 * here.depth);
     vec4 middle = place_mid(place);
-    bool sheet = here.closed > 0.2 || middle.w < pc.dry;
-    vec2 low = here.base + vec2(-250.0, max(highest, sheet ? here.deep + 200.0 : 0.0) + 300.0) +
-               box_uneven(here.base) * vec2(-VIPER_BOX_UNEVEN_DOWN, VIPER_BOX_UNEVEN_UP);
-    float off = max(low.x - at.z, at.z - low.y);
-    return middle.x > 0.2 ? min(off, max(middle.y - 250.0 - at.z, at.z - middle.y - middle.z - 350.0)) : off;
+    bool sheet = here.closed > VIPER_BOX_CLOSED_LEAST || middle.w < pc.dry;
+    float off = off_range(at.z, box_low_clouds(here.base, here.tall, here.deep, sheet, pc.heaps.x, here.depth));
+    return middle.x > VIPER_BOX_CLOSED_LEAST ? min(off, off_range(at.z, box_middle_clouds(middle.y, middle.z))) : off;
 }
 
 // Middle cloud: small heads side by side in rolls (altocumulus), which grow together into one smooth grey sheet (altostratus) where more of
@@ -44,7 +42,7 @@ float off_cloudy(vec3 at) {
 Shape middle_sheet(vec3 at, vec4 here) {  // place_mid()
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
     float gap = mix(1.75, -0.35, smoothstep(0.22, 0.80, here.x)) - 0.30 * clamp(wetter(place + vec2(5.37, 9.11)), -1.6, 1.6);
-    if (here.x < 0.2 || gap > 1.5) {
+    if (here.x < VIPER_BOX_CLOSED_LEAST || gap > 1.5) {
         return Shape(-1.0e4, 0.2);
     }
     float up = at.z - here.y;
@@ -73,7 +71,7 @@ Shape middle_cloud(vec3 at, vec2 rags) {
     if (towers < 0.02) {
         return middle_sheet(at, here);
     }
-    if (here.x < 0.2) {
+    if (here.x < VIPER_BOX_CLOSED_LEAST) {
         return Shape(-1.0e4, 0.2);
     }
     Shape some = small_towers(at, at.z - here.y - 0.3 * uneven_base(place), here.x * smoothstep(0.02, 0.5, towers), here.z, rags);
@@ -102,7 +100,7 @@ Shape flat_banks(vec3 at) {
     }
     float scale = VIPER_STIRRED_DEEP_M / deep;
     // The square repeats. Bent another way at every place, no two of them look alike.
-    at.xy += 4600.0 * vec2(smooth_noise(vec3(place * 0.625, 0.3), ivec3(10, 10, 64), pc.seed + 761), smooth_noise(vec3(place * 0.625, 0.3), ivec3(10, 10, 64), pc.seed + 762));
+    at.xy += 2900.0 * vec2(smooth_noise(vec3(place, 0.3), ivec3(1, 1, 64), pc.seed + 761), smooth_noise(vec3(place, 0.3), ivec3(1, 1, 64), pc.seed + 762));
     const float beside = max(60.0, pc.voxel);
     const float over = 20.0;
     float wetness = stirred_at(at.xy, up * scale);
@@ -173,8 +171,7 @@ void main() {
 
     Shape cloud = cloud_at(at);
     // None reaches the top, or the ground: beyond them the last layer would go on for ever.
-    float top = VIPER_BOX_HIGH_M - VIPER_WEATHER_FIELD_FLOOR_M;
-    cloud.inside -= 1500.0 * (smoothstep(top - 350.0, top - 50.0, at.z) + 1.0 - smoothstep(-60.0, 0.0, at.z));
+    cloud.inside -= 1500.0 * (smoothstep(VIPER_BOX_CLOUDS_TOP_M, VIPER_BOX_CLOUDS_TOP_M + 120.0, at.z) + 1.0 - smoothstep(-60.0, 0.0, at.z));
     // Where a cloud is thin and soft the steps in which the field holds its shape would show as contour lines.
     float uneven = (float(cell_hash(voxel, 509) & 255u) / 255.0 - 0.5) / 255.0;
     imageStore(field, voxel + ivec3(0, 0, box_first(pc.box)), vec4(weather_stored(cloud.inside / WEATHER_SHAPE_M) + uneven, cloud.crisp, 0.0, 0.0));
