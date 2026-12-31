@@ -1,0 +1,106 @@
+/* The parts every screen is built from, each with a model in the cockpit.
+   tests/ui/parts.rml shows them all. The rules of the look, and what to know
+   about RmlUi, are in engine/ui/README.md. */
+body, div, p, console, legend, key, plate, win, row { display: block; }
+span { display: inline; }
+
+body {
+    width: 100%;
+    height: 100%;
+    font-family: B612;
+    font-size: 16dp;
+    line-height: 1.3;
+    color: var(--white);
+}
+
+/* A bay: one panel, bolted beside the next. */
+console {
+    padding: 12dp 18dp 16dp 18dp;
+    background-color: var(--console);
+    border-top: 1dp var(--edge-light);
+    border-left: 1dp var(--edge-light);
+    border-right: 1dp var(--edge-dark);
+    border-bottom: 2dp var(--edge-dark);
+}
+
+/* The engraved line that ties controls together, broken by their name:
+   <legend><div class="left"/><span>Route</span><div class="right"/></legend> */
+legend {
+    display: flex;
+    align-items: center;
+    margin-bottom: 10dp;
+    font-family: Routed Gothic;
+    font-size: 17dp;
+    text-transform: uppercase;
+}
+legend .left, legend .right {
+    flex: 1;
+    height: 7dp;
+    margin-top: 8dp;
+    border-top: 2dp var(--white);
+}
+legend .left { margin-right: 10dp; border-left: 2dp var(--white); }
+legend .right { margin-left: 10dp; border-right: 2dp var(--white); }
+
+/* A key, as on the up-front controls. Lit: selected. */
+key {
+    padding: 9dp 10dp 8dp 10dp;
+    border-radius: 4dp;
+    background-color: var(--key);
+    border-top: 1dp var(--key-light);
+    border-left: 1dp var(--key-light);
+    border-right: 1dp var(--edge-dark);
+    border-bottom: 2dp var(--edge-dark);
+    text-align: center;
+    font-family: Routed Gothic;
+    font-size: 17dp;
+    text-transform: uppercase;
+    cursor: pointer;
+}
+key:hover { background-color: var(--key-hover); }
+key.lit { background-color: var(--white); border-color: var(--white); color: var(--black); }
+.keys { display: flex; gap: 8dp; }
+.keys key { flex: 1; }
+
+/* Yellow and black around what cannot be taken back. */
+.guard { padding: 7dp; decorator: image(stripes.png cover); }
+
+/* An indicator plate: green when ready, amber when something needs a look. */
+plate {
+    padding: 12dp 0 10dp 0;
+    border-radius: 3dp;
+    background-color: var(--green-plate);
+    border: 2dp var(--green-edge);
+    color: var(--green);
+    text-align: center;
+    font-family: Routed Gothic Wide;
+    font-size: 30dp;
+    text-transform: uppercase;
+    cursor: pointer;
+}
+plate.caution { background-color: var(--amber-plate); border-color: var(--amber-edge); color: var(--amber); }
+
+/* A counter: its name above, the value in a window. */
+win, .table {
+    background-color: var(--black);
+    border-top: 2dp #000000;
+    border-left: 2dp #000000;
+    border-right: 1dp var(--edge-light);
+    border-bottom: 1dp var(--edge-light);
+}
+win { padding: 6dp 8dp; font-size: 17dp; font-weight: bold; text-align: center; }
+.counter { text-align: center; }
+.counter .name {
+    display: block;
+    margin-bottom: 3dp;
+    font-family: Routed Gothic;
+    text-transform: uppercase;
+}
+
+/* Rows in a window, the names of their columns above. Selected: inverted, as on
+   the multifunction displays. */
+.table { padding: 4dp 0; }
+.columns { display: flex; padding: 0 12dp 4dp 12dp; font-family: Routed Gothic; text-transform: uppercase; }
+row { display: flex; padding: 4dp 10dp; }
+.columns span, row span { display: block; }
+row.selected { background-color: var(--white); color: var(--black); font-weight: bold; }

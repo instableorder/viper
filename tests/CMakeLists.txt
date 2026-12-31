@@ -313,6 +313,22 @@ if(TARGET viper_stb)
   endif()
 endif()
 
+# --- Product UI -------------------------------------------------------------------
+# Every screen and every part of the kit as pictures, drawn in software (CI
+# uploads them with its screenshots). Fails on any complaint of RmlUi's and on
+# anything the game's renderer cannot draw.
+if(TARGET viper::ui)
+  add_executable(viper_ui_shot ui/ui_shot.cpp ui/soft_render.cpp)
+  target_link_libraries(viper_ui_shot PRIVATE viper::ui viper_stb)
+  viper_target(viper_ui_shot)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(viper_ui_shot PRIVATE -Wno-maybe-uninitialized)  # stb, as above
+  endif()
+  add_test(NAME ui_screens
+    COMMAND viper_ui_shot ${PROJECT_SOURCE_DIR}/data ${CMAKE_BINARY_DIR}/screenshots
+            ${CMAKE_CURRENT_SOURCE_DIR}/ui/parts.rml)
+endif()
+
 # --- First-playable flight (M7) -------------------------------------------------
 # A robot pilot takes off from Nellis 03L and lands on it through the same
 # commands the HOTAS sends, over the committed Nellis test theatre.

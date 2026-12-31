@@ -1,27 +1,65 @@
 <rml>
 <head>
-    <title>Viper main menu</title>
-    <link type="text/rcss" href="viper.rcss"/>
+    <title>Main menu</title>
+    <link type="text/rcss" href="theme.rcss"/>
+    <link type="text/rcss" href="kit.rcss"/>
     <style>
-        body { width: 100%; height: 100%; }
+        /* The world above, the instrument panel below. */
+        .dash {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            height: 344dp;
+            padding: 4dp 3dp 3dp 3dp;
+            background-color: var(--black);
+            display: flex;
+            gap: 3dp;
+        }
+        .dash console { display: flex; flex-direction: column; }
+        .fill { flex: 1; }
+
+        .viper { width: 400dp; }
+        .viper .name { margin-top: 14dp; font-family: Routed Gothic Wide; font-size: 74dp; line-height: 1; }
+        .viper .jet { font-size: 18dp; line-height: 1.45; }
+
+        .schedule { flex: 1; }
+        .schedule .table { flex: 1; }
+        .schedule row { padding: 8dp 14dp; }
+        .schedule .columns { padding: 0 16dp 5dp 16dp; }
+        .time { width: 84dp; }
+        .callsign { width: 140dp; }
+        .mission { flex: 1; }
+        .start { width: 200dp; }
+        .stores { width: 150dp; text-align: right; }
+
+        .flight { width: 430dp; }
+        .flight plate { padding: 20dp 0 17dp 0; font-size: 40dp; }
+        .flight key { padding: 12dp 10dp 10dp 10dp; font-size: 19dp; }
     </style>
 </head>
 <body>
-    <div id="panel">
-        <h1>VIPER</h1>
-        <p class="subtitle">F-16C Block 50 · Nellis AFB</p>
-
-        <h2>Start</h2>
-        <button id="start-runway" class="primary">Runway, engine running<span class="hint">RWY 03L</span></button>
-        <button id="start-air-low">Airborne, 6,000 ft<span class="hint">350 kt</span></button>
-        <button id="start-air-high">Airborne, 20,000 ft<span class="hint">450 kt</span></button>
-
-        <h2>Setup</h2>
-        <button id="settings" class="disabled">Settings<span class="hint">coming soon</span></button>
-        <button id="bindings">Controls</button>
-
-        <button id="exit" class="exit">Exit</button>
+    <div class="dash">
+        <console class="viper">
+            <div class="name">VIPER</div>
+            <div class="fill"/>
+            <div class="jet"><p>F-16C BLOCK 50</p><p>NELLIS AFB, NEVADA</p></div>
+        </console>
+        <console class="schedule">
+            <legend><div class="left"/><span>Flying schedule</span><div class="right"/></legend>
+            <div class="columns"><span class="time">Time Z</span><span class="callsign">Callsign</span><span class="mission">Mission</span><span class="start">Start</span><span class="stores">Stores</span></div>
+            <div class="table">
+                <row class="selected"><span class="time">18:30</span><span class="callsign">VIPER 11</span><span class="mission">LOCAL</span><span class="start">RUNWAY 03L</span><span class="stores">CLEAN</span></row>
+                <row><span class="time">18:30</span><span class="callsign">VIPER 21</span><span class="mission">NORTH RANGES</span><span class="start">AIR, 20,000 FT</span><span class="stores">CLEAN</span></row>
+                <row><span class="time">18:30</span><span class="callsign">VIPER 31</span><span class="mission">INTERCEPT, 1 V 1</span><span class="start">AIR, 20,000 FT</span><span class="stores">2 KESTREL</span></row>
+            </div>
+        </console>
+        <console class="flight">
+            <legend><div class="left"/><span>Selected flight</span><div class="right"/></legend>
+            <plate id="start-runway">Fly</plate>
+            <div class="fill"/>
+            <div class="keys"><key id="bindings">Controls</key><key id="exit">Exit</key></div>
+        </console>
     </div>
-    <div id="version">RmlUi spike · Esc hides the menu</div>
 </body>
 </rml>
