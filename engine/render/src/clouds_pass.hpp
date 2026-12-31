@@ -39,6 +39,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <shared.h>
 #include <span>
 #include <string>
 #include <string_view>
@@ -153,12 +154,46 @@ private:
         std::uint64_t last_frame = 0;
     };
 
+    // How large a view's images are in this frame.
+    struct Sizes {
+        VkExtent2D march{};
+        VkExtent2D shared{};         // 0: the eyes share nothing
+        std::uint32_t far_size = 0;  // 0: no far view
+        std::vector<Fov> fovs;
+        clouds::SharedView shared_view;
+    };
+    // One step of the march: `pipe` writes `to` and `distance` (the far one its own images), and
+    // reads the images of the step before it as `set` says.
+    struct March {
+        VkPipeline pipe = VK_NULL_HANDLE;
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        std::vector<Image*> before;
+        Image* to = nullptr;
+        Image* distance = nullptr;
+        std::uint32_t view_mask = 0;
+        const void* rate = nullptr;  // EdgeRate::next
+        bool counted = false;        // `pipe` is one of the ray inspector's
+        gpu::CloudsPush push{};
+    };
+    // What lays the clouds over the scene.
+    struct Last {
+        VkPipeline behind = VK_NULL_HANDLE;  // blurs the scene, before that
+        VkPipeline pipe = VK_NULL_HANDLE;
+        VkPipeline for_sky = VK_NULL_HANDLE;
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        std::vector<Image*> read;
+        std::uint32_t vertices = 3;
+    };
+
     [[nodiscard]] bool create_ground();
     // The view's images, made again if its target or the march scale changed; null (logged) on
     // failure.
     [[nodiscard]] ViewImages* images_for(std::string_view name, ViewTarget& target,
                                          VkExtent2D march_extent, VkExtent2D shared_extent,
                                          std::uint32_t far_size);
+    // Of the sizes in it. False if any could not be made.
+    [[nodiscard]] bool create_images(ViewImages& v);
+    void write_sets(const ViewImages& v, VkImageView scene);
     // Where this view looked from last, for clouds_smooth.frag, and from where it looks now for the
     // next time.
     void write_history(ViewImages& v, std::span<const SceneView> cameras, std::uint32_t slot);
@@ -169,6 +204,28 @@ private:
     void release(ViewImages& v);
     [[nodiscard]] std::array<float, 4> layer() const;
     void add_shade_pass(PrepareContext& ctx);
+    [[nodiscard]] Sizes sizes_for(const OverlayContext& rc,
+                                  const clouds::QualityNumbers& quality) const;
+    [[nodiscard]] gpu::CloudsPush push_for(const OverlayContext& rc,
+                                           const clouds::QualityNumbers& quality,
+                                           std::uint32_t march_width) const;
+    // What every step of the march reads; `before`: the images of the one before it.
+    [[nodiscard]] std::vector<ImageUse> read_by_march(ViewTarget& t, Use use,
+                                                      std::span<Image* const> before);
+    // The passes of add_overlay_passes, named as at the top.
+    void add_march(OverlayContext& rc, std::string_view step, const March& m);
+    void add_far_march(OverlayContext& rc, ViewImages& v, const March& m);
+    void add_far_keep(OverlayContext& rc, ViewImages& v, VkPipeline pipe,
+                      const gpu::CloudsPush& push);
+    void add_smooth(OverlayContext& rc, ViewImages& v, VkPipeline pipe,
+                    const gpu::CloudsPush& push);
+    void add_tiles(OverlayContext& rc, ViewImages& v);
+    // With MSAA over each sample of the scene: a pixel that the rim of a ridge or of the cockpit
+    // covers in part shows cloud in the rest of it, not the clear sky.
+    void add_last_step(OverlayContext& rc, ViewImages& v, const Last& last,
+                       const gpu::CloudsPush& push);
+    void add_rays_picture(OverlayContext& rc, ViewImages& v, VkPipeline pipe,
+                          const gpu::CloudsPush& push);
 
     RenderContext& ctx_;
     Atmosphere& atmosphere_;
