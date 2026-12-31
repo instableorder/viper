@@ -174,7 +174,9 @@ void print_report(const Weather& w, double ground, double days) {
                            : c.cover < 0.93 ? "BKN"
                                             : "OVC";
         std::printf("  %s%03.0f%s", much, std::max(c.base - ground, 0.0) * kFeet / 100.0,
-                    c.heaped > 0.6 && c.top - c.base > 4000.0 ? "CB" : "  ");
+                    c.heaped > 0.6 && c.top - c.base > 4000.0 ? "CB"
+                    : &c == &w.middle && c.heaped > 0.5       ? "TC"  // small towers half way up
+                                                              : "  ");
     };
     layer(w.low);
     layer(w.middle);

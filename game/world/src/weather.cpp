@@ -122,7 +122,9 @@ enum Purpose : std::uint8_t {
     kDry,
     kClear,
     kMoist,
-    kBase
+    kBase,
+    kCastles,
+    kCastlesBase
 };
 
 double day_of_year(double days) {
@@ -252,10 +254,12 @@ struct WeatherModel::Air {
     double veil = 0.0;         // shares of the sky: cirrus and its closed sheets,
     double middle = 0.0;       // sheets half way up,
     double middle_base = 0.0;  // m above the sea
-    double deck = 0.0;         // low sheets
-    double deck_base = 0.0;    // m above the ground
-    double deck_deep = 0.0;    // m
-    double heaps = 0.0;        // and cumulus
+    double castles = 0.0;      // and small towers there,
+    double castles_base = 0.0;
+    double deck = 0.0;       // low sheets
+    double deck_base = 0.0;  // m above the ground
+    double deck_deep = 0.0;  // m
+    double heaps = 0.0;      // and cumulus
     double heaps_deep = 0.0;
     double rain = 0.0;     // of fronts, mm/h
     double sector = 0.0;   // 0..1: in the warm air between the fronts,
@@ -490,6 +494,16 @@ WeatherModel::Air WeatherModel::air_at(const std::vector<Low>& lows, double x, d
         450.0 + 900.0 * by_sun + 4200.0 * by_cold * (1.0 - 0.35 * c.sea) + 8500.0 * storms;
     a.showers = clamp01(0.95 * by_cold * tall * 1.1 + 0.095 * storms);
     a.thunder = storms > 0.02 ? clamp01(storms / (storms + by_cold)) : 0.0;
+    // Where air is moist and unstable half way up, small towers stand there from the night on,
+    // hours before the sun has made storms from the ground: a sign of what is to come. In bands,
+    // and only here and there. The same air lies in the warm sector of lows where storms are usual
+    // at all.
+    const double usual = ramp(season(c.thunder, days) * lively_, 0.01, 0.08);
+    const double unstable = usual * std::max(surge, 0.8 * a.sector);
+    const double here = noise(x, y, days, 150.0, 0.5, kCastles, doubt) - edge_of(0.55);
+    a.castles = 0.45 * unstable * ramp(here, -0.45, 0.6) * (1.0 - ramp(late, 0.35, 0.9)) *
+                (1.0 - ramp(a.middle, 0.1, 0.5)) * (1.0 - 0.8 * a.deck);
+    a.castles_base = 3950.0 + 250.0 * noise(x, y, days, 420.0, 1.2, kCastlesBase, doubt);
     return a;
 }
 
@@ -647,6 +661,11 @@ Weather WeatherModel::weather_at(double latitude, double longitude, double days,
         w.middle = {a.middle, std::max(a.middle_base, w.low.cover > 0.3 ? w.low.base + 900.0 : 0.0),
                     0.0, 0.0};
         w.middle.top = w.middle.base + 500.0 + 2200.0 * a.middle;
+    }
+    if (a.castles > 0.02 && a.castles > a.middle) {
+        // They need the height that cumulus from the ground do not yet reach.
+        const double base = std::max(a.castles_base, w.low.cover > 0.1 ? w.low.base + 600.0 : 0.0);
+        w.middle = {a.castles, base, base + 500.0 + 1100.0 * a.castles, 1.0};
     }
     if (a.veil > 0.02) {
         w.high = {a.veil, 8200.0 - 1200.0 * c.sea, 9400.0 - 1200.0 * c.sea, 0.0};

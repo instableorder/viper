@@ -159,18 +159,16 @@ Image CloudsKit::map(const std::vector<clouds::Place>& places) {
 }
 
 void CloudsKit::map_texels(const std::vector<clouds::Place>& places, void* to) {
-    static_assert(sizeof(clouds::Place) == std::size_t{4} * kMapLayers * sizeof(float) &&
-                  clouds::kPlaces == VIPER_PLACES);
-    // Four numbers in each layer.
-    auto* const texels = static_cast<float*>(to);
+    static_assert(clouds::kPlaces == VIPER_PLACES);
+    std::vector<float4> texels(kMapLayers * places.size());
     for (std::size_t i = 0; i < places.size(); ++i) {
-        std::array<float, std::size_t{4} * kMapLayers> all{};
-        std::memcpy(all.data(), &places[i], sizeof all);
-        for (std::size_t layer = 0; layer < kMapLayers; ++layer) {
-            std::memcpy(texels + 4 * (layer * places.size() + i), &all[4 * layer],
-                        4 * sizeof(float));
-        }
+        const clouds::Place& p = places[i];
+        // As place_low, place_deep and place_mid in clouds_low_shapes.glsl read them.
+        texels[i] = {p.heaps, p.tall, p.closed, p.base};
+        texels[places.size() + i] = {p.deep, p.mid_towers, 0.0F, 0.0F};
+        texels[2 * places.size() + i] = {p.mid_closed, p.mid_base, p.mid_deep, p.banks};
     }
+    std::memcpy(to, texels.data(), texels.size() * sizeof(float4));
 }
 
 void CloudsKit::copy_map(VkCommandBuffer cmd, const Buffer& from, const Image& to) {

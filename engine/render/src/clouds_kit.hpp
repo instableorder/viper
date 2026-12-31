@@ -57,7 +57,7 @@ public:
     // The same in steps: as the image takes it, and from there into it (in the layout for that).
     static constexpr std::uint32_t kMapLayers = 3;
     static constexpr VkDeviceSize kMapBytes =
-        sizeof(clouds::Place) * clouds::kPlaces * clouds::kPlaces;
+        sizeof(float4) * kMapLayers * clouds::kPlaces * clouds::kPlaces;
     static void map_texels(const std::vector<clouds::Place>& places, void* to);
     static void copy_map(VkCommandBuffer cmd, const Buffer& from, const Image& to);
     // The tile of eddies that are too small for the field (clouds_weather_noise.comp).

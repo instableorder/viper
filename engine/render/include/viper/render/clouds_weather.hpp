@@ -79,6 +79,9 @@ struct Place {
     float mid_closed = 0.0F;
     float mid_base = 3500.0F;
     float mid_deep = 300.0F;
+    // How much of it is no sheet but small towers in rows on a common level base; `mid_deep` is
+    // then how high the highest reach.
+    float mid_towers = 0.0F;
     // Share of the sky with flat low banks, calm in the middle and torn at their rims, `deep`
     // metres deep. Only around the aircraft.
     float banks = 0.0F;

@@ -68,7 +68,13 @@ clouds::Place place_of(const world::Weather& w, double base_m) noexcept {
     const double mid = std::clamp(w.middle.cover, 0.0, 1.0);
     p.mid_closed = clouds::sheet_that_covers(static_cast<float>(mid));
     p.mid_base = static_cast<float>(std::clamp(w.middle.base - base_m, 400.0, 4000.0));
-    p.mid_deep = static_cast<float>(170.0 + 480.0 * ramp(mid, 0.5, 1.0));
+    p.mid_towers = static_cast<float>(std::clamp(w.middle.heaped, 0.0, 1.0));
+    const double sheet_deep = 170.0 + 480.0 * ramp(mid, 0.5, 1.0);
+    // The boxes end some 4,600 m over their base.
+    const double towers_deep =
+        std::clamp(w.middle.top - w.middle.base, 300.0, 4500.0 - static_cast<double>(p.mid_base));
+    p.mid_deep = static_cast<float>(
+        std::lerp(sheet_deep, towers_deep, std::clamp(w.middle.heaped, 0.0, 1.0)));
     // Over that the cirrostratus gets so thick before rain that the sun is a pale patch.
     p.lid = static_cast<float>(4.5 * ramp(w.high.cover, 0.7, 1.0) * ramp(mid, 0.2, 0.8));
     return p;
@@ -105,7 +111,11 @@ std::vector<clouds::Place> with_heights(std::vector<clouds::Place> places) {
     lend(&clouds::Place::base, [](const clouds::Place& p) {
         return p.heaps > 0.0F || p.closed > 0.0F || p.banks > 0.0F;
     });
-    lend(&clouds::Place::mid_base, [](const clouds::Place& p) { return p.mid_closed > 0.0F; });
+    // Nor do towers turn into a sheet there.
+    for (float clouds::Place::* of :
+         {&clouds::Place::mid_base, &clouds::Place::mid_deep, &clouds::Place::mid_towers}) {
+        lend(of, [](const clouds::Place& p) { return p.mid_closed > 0.0F; });
+    }
     return places;
 }
 

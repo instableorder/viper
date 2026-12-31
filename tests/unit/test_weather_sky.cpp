@@ -80,6 +80,29 @@ VIPER_TEST("weather sky: a shower is a dark mass, and middle cloud a sheet of it
     CHECK(app::place_of(w, 570.0).lid == 0.0F && app::place_of(w, 570.0).mid_closed == 0.0F);
 }
 
+VIPER_TEST("weather sky: small towers half way up fit under the top of the boxes") {
+    world::Weather w;
+    w.middle = {0.4, 4000.0, 4900.0, 1.0};
+    const Place towers = app::place_of(w, 570.0);
+    CHECK(towers.mid_towers == 1.0F && std::abs(towers.mid_deep - 900.0F) < 1.0F);
+    w.middle.top = 9000.0;
+    const Place high = app::place_of(w, 570.0);
+    CHECK(high.mid_base + high.mid_deep <= 4500.0F);
+    // They let more light through than a sheet as deep.
+    Place sheet = towers;
+    sheet.mid_towers = 0.0F;
+    const auto left = [](const Place& p) {
+        return render::clouds::air_over(render::clouds::kAround, p, 0.8F, 1000.0F).left.under_high;
+    };
+    CHECK(left(towers) > left(sheet));
+    // Beside them they do not turn into a sheet.
+    std::vector<Place> map(static_cast<std::size_t>(render::clouds::kPlaces) *
+                           render::clouds::kPlaces);
+    map[100] = towers;
+    CHECK(app::with_heights(map)[101].mid_towers == 1.0F);
+    CHECK(app::with_heights(map)[103].mid_towers == 0.0F);
+}
+
 VIPER_TEST("weather sky: clouds do not sink to the ground at the edge of a field") {
     using render::clouds::kPlaces;
     // Cumulus on one side at 3,400 m, a closed deck on the other at 900, nothing between them.

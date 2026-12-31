@@ -168,7 +168,8 @@ Place between(const Place& a, const Place& b, float part) noexcept {
         mix(a.heaps, b.heaps),       mix(a.tall, b.tall),         mix(a.closed, b.closed),
         mix(a.base, b.base),         mix(a.deep, b.deep),         mix(a.sight, b.sight),
         mix(a.veil, b.veil),         mix(a.lid, b.lid),           mix(a.mid_closed, b.mid_closed),
-        mix(a.mid_base, b.mid_base), mix(a.mid_deep, b.mid_deep), mix(a.banks, b.banks)};
+        mix(a.mid_base, b.mid_base), mix(a.mid_deep, b.mid_deep), mix(a.mid_towers, b.mid_towers),
+        mix(a.banks, b.banks)};
 }
 
 Place place_at(std::span<const Place> places, float x, float y) noexcept {
@@ -337,7 +338,9 @@ AirOver air_over(const Weather& weather, const Place& place, float sun_height, f
     const float alone = 1.0F / (1.0F + 0.222F * 0.45F * lid / std::max(sun_height, 0.12F));
 
     // And middle cloud, if the eye is under it. There is some 0.45 g/kg of water in it.
-    const float tau = 0.475F * 0.045F * place.mid_deep / std::max(sun_height, 0.25F);
+    // Between small towers it is as thin as their base.
+    const float mid_deep = place.mid_deep * (1.0F - 0.75F * place.mid_towers);
+    const float tau = 0.475F * 0.045F * mid_deep / std::max(sun_height, 0.25F);
     const float mid_takes =
         smoothstep(0.42F, 0.70F, place.mid_closed) * (1.0F - 1.0F / (1.0F + 0.24F * tau));
     const float mid_top = weather.base + place.mid_base + place.mid_deep;
