@@ -65,6 +65,10 @@ if(TARGET viper::render)
   target_include_directories(viper_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/render/shaders")
   target_link_libraries(viper_unit_tests PRIVATE viper::render)
 endif()
+if(TARGET viper::ui)
+  target_sources(viper_unit_tests PRIVATE unit/test_menu.cpp "${PROJECT_SOURCE_DIR}/apps/viper/menu.cpp")
+  target_link_libraries(viper_unit_tests PRIVATE viper::ui)
+endif()
 add_test(NAME unit COMMAND viper_unit_tests)
 
 # Looks at the weather model without the game: statistics of years, fields for a map (tools/weather/map.py).
@@ -318,8 +322,9 @@ endif()
 # uploads them with its screenshots). Fails on any complaint of RmlUi's and on
 # anything the game's renderer cannot draw.
 if(TARGET viper::ui)
-  add_executable(viper_ui_shot ui/ui_shot.cpp ui/soft_render.cpp)
-  target_link_libraries(viper_ui_shot PRIVATE viper::ui viper_stb)
+  add_executable(viper_ui_shot ui/ui_shot.cpp ui/soft_render.cpp "${PROJECT_SOURCE_DIR}/apps/viper/menu.cpp")
+  target_include_directories(viper_ui_shot PRIVATE "${PROJECT_SOURCE_DIR}/apps/viper")
+  target_link_libraries(viper_ui_shot PRIVATE viper::ui viper::core viper_stb)
   viper_target(viper_ui_shot)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(viper_ui_shot PRIVATE -Wno-maybe-uninitialized)  # stb, as above
@@ -360,15 +365,22 @@ add_test(NAME headless_release_record
   COMMAND viper_headless ${RELEASE_WORLD} --altitude 3000 --tas 200
           --loadout merlin,-,-,-,-,-,-,-,merlin --seconds 6
           --console-script ${PROJECT_SOURCE_DIR}/tests/headless/release.script
-          --record ${CMAKE_BINARY_DIR}/release.vrec)
+          --record ${CMAKE_BINARY_DIR}/release.vrec --acmi ${CMAKE_BINARY_DIR}/release.acmi)
 set_tests_properties(headless_release_record PROPERTIES
   FIXTURES_SETUP release_recording
   PASS_REGULAR_EXPRESSION "event Launch at tick 401[^\n]*\n(.|\n)*event Launch at tick 1201(.|\n)*recorded [0-9]+ commands")
 add_test(NAME headless_release_replay
-  COMMAND viper_headless ${RELEASE_WORLD} --replay ${CMAKE_BINARY_DIR}/release.vrec)
+  COMMAND viper_headless ${RELEASE_WORLD} --replay ${CMAKE_BINARY_DIR}/release.vrec
+          --acmi ${CMAKE_BINARY_DIR}/release-replay.acmi)
 set_tests_properties(headless_release_replay PROPERTIES
   FIXTURES_REQUIRED release_recording
+  FIXTURES_SETUP release_replay
   PASS_REGULAR_EXPRESSION "event Launch at tick 1201(.|\n)*OK: ticks 0 to 2400, [0-9]+ hashes checked")
+# The shots look the same in Tacview, whether the flight was flown or replayed.
+add_test(NAME headless_release_acmi
+  COMMAND ${CMAKE_COMMAND} -E compare_files ${CMAKE_BINARY_DIR}/release.acmi ${CMAKE_BINARY_DIR}/release-replay.acmi)
+set_tests_properties(headless_release_acmi PROPERTIES
+  FIXTURES_REQUIRED "release_recording;release_replay")
 # Without the store -> weapon setup the same recording diverges, loudly.
 add_test(NAME headless_release_replay_without_setup
   COMMAND viper_headless --world flight --no-terrain --replay ${CMAKE_BINARY_DIR}/release.vrec)

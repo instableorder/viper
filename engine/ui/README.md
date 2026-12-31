@@ -6,9 +6,12 @@ documents. RML is XML close to HTML, RCSS is close to CSS, so screens are
 laid out and styled like web pages. Dear ImGui stays for developer tools
 (console, overlay, tuning, binding screen for now).
 
-* `viper::ui::Ui` owns RmlUi's lifetime, loads fonts and documents, feeds
-  SDL3 events to the context (RmlUi's own `RmlUi_Platform_SDL.cpp`) and
-  reports clicks by element id.
+* `viper::ui::Ui` owns RmlUi's lifetime and its context, loads the fonts and
+  feeds SDL3 events to it (RmlUi's own `RmlUi_Platform_SDL.cpp`).
+* What the screens show and do is the app's: `apps/viper/menu.*` has the main
+  menu, the pause menu and the cover while a flight loads, each a document bound
+  to the data model `menu`. The class needs only a context, so the game, the tool
+  below and `tests/unit/test_menu.cpp` run the same code.
 * Drawing is the renderer's (`engine/render/src/rml_pass.*`), through
   `Renderer::ui_render_interface()`: one `ui` pass on the window, above the
   HUD, below the debug UI, included in screenshots.
@@ -19,7 +22,9 @@ laid out and styled like web pages. Dear ImGui stays for developer tools
   runs as the test `ui_screens` and fails on any complaint of RmlUi's and on
   anything `rml_pass` cannot draw.
 
-Try it: `viper --menu` (Esc hides and shows the menu, Exit quits).
+While working on a screen, `ui reload` in the game's console reads the documents
+and style sheets again. `viper --self-test --menu` goes through all menus by
+itself, key by key.
 
 ## The look: the jet's panels
 
@@ -52,9 +57,14 @@ a 1 in it, are set in B612: the 1 of Routed Gothic reads as an I.
 * Not in `rml_pass`: clip masks (`overflow: hidden` with rounded corners or under
   a transform), layers and filters (shadows, blur, opacity of groups), shaders
   (gradients), 3D transforms, and images that repeat.
+* The arrows move the focus between elements with `tab-index: auto` and
+  `nav: auto` (`kit.rcss`), and Enter clicks. `:focus-visible` shows where one is.
+* `data-for` makes its elements with the context's next `Update()`: until then
+  there is nothing to focus.
+* A hidden document keeps the focus, and would still get the keys.
+  `Ui::handle_event()` passes none on while nothing is shown.
 * Fonts are loaded by `ui::load_fonts()`. `@font-face` takes paths from the
   working directory, not from the style sheet.
 
-Not done yet: the menu in VR (planned as an OpenXR quad layer that RmlUi draws
-into), gamepad and HOTAS navigation, data bindings, and wiring the start
-presets.
+Not done yet: the menus in VR (planned as an OpenXR quad layer that RmlUi draws
+into), and working them with the HOTAS.

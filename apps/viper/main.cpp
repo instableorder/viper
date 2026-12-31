@@ -2,6 +2,11 @@
 // keyboard (M6), drawn from the cockpit with the HUD over the baked theatre's
 // terrain and a physically based sky (M5). --testbed runs the M2 world.
 //
+// Without options it begins in the main menu (menu.hpp). A flight begins with a
+// state loaded into the world that is there (flights.hpp), behind a cover until
+// the terrain around it has loaded. While a menu is open the sim stands still and
+// no control reaches the jet.
+//
 // Threads: the sim runs on its own thread (platform::SimThread), woken for
 // every 400 Hz tick whatever the frame rate. It reads the joysticks itself
 // (SDL_UpdateJoysticks, then the joystick events) right before each tick, so
@@ -95,7 +100,11 @@
 //     fine as
 //                          it can be, 0.3..1; beyond that the GPU shades blocks of pixels at once,
 //                          which is quicker (default 1: nowhere; console: render vr-sharp F; F5)
-//     --menu               show the main menu (Esc toggles it)
+//     --fly                fly at once, from the runway, without the main menu. So do --air,
+//                          --load, --fight, --record, --acmi, --vr, --paused, and everything
+//                          that is a camera, a viewer or a run with nobody there
+//     --menu               begin in the main menu, also with --record, --acmi, --paused,
+//                          --screenshot or --self-test (which then goes through the menus)
 //     --cockpit FILE       a cockpit model (.glb) in place of the code placeholder:
 //                          the head starts at its pt_eye_design (default
 //                          <cache dir>/models/f16c_cockpit.glb if tools/art/import_f16.py
@@ -232,11 +241,13 @@
 // headset; kept in <config dir>/seat.txt), F10 a mark in the log (press it when something looks
 // wrong; bindable as mark_log), F12 screenshot (to the log directory), right mouse drag to look
 // around, wheel to zoom, keypad 4/6/8/2 to slew the head, keypad 5 to centre (bindable as
-// view_centre). Flight world: the bindings (defaults: arrows stick, Z/X rudder, Page Up/Down
-// throttle, G gear, B speed brake, W wheel brakes, P pause, F2 binding screen). Testbed: Page
+// view_centre). Flight world: Esc the pause menu, and the bindings (defaults: arrows stick, Z/X
+// rudder, Page Up/Down throttle, G gear, B speed brake, W wheel brakes, P pause without a menu, F2
+// binding screen). Testbed: Page
 // Up/Down throttle, arrows pitch and roll, Pause pause. Console: help, set/get/reset tunables, save
 // FILE, pause, resume, timescale X, fullscreen, quit; in the flight world also load FILE (a new
-// flight that begins with a snapshot) and restart (the same flight from its beginning).
+// flight that begins with a snapshot), restart (the last flight from its beginning) and ui reload
+// (read the menus again).
 //
 // Recordings of the flight world replay with
 //   viper_headless --world flight --replay FILE
@@ -245,6 +256,8 @@
 #include "flights.hpp"
 #include "frame_record.hpp"
 #include "ground_fires.hpp"
+#include "menu.hpp"
+#include "menu_tour.hpp"
 #include "model_viewer.hpp"
 #include "opentrack.hpp"
 #include "performance_panel.hpp"
@@ -265,6 +278,7 @@
 #include <viper/fight/fight.hpp>
 #include <viper/fight/flight_world.hpp>
 #include <viper/flight/flight.hpp>
+#include <viper/fm/f16_stores.hpp>
 #include <viper/input/mapper.hpp>
 #include <viper/input/sdl_input.hpp>
 #include <viper/platform/platform.hpp>
@@ -286,7 +300,6 @@
 #include <viper/world/components.hpp>
 #include <viper/xr/xr.hpp>
 
-#include <RmlUi/Core/ElementDocument.h>
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
@@ -321,6 +334,7 @@ namespace flight = viper::flight;
 namespace session = viper::session;
 namespace fight = viper::fight;
 namespace input = viper::input;
+using Screen = viper::app::Menu::Screen;
 using viper::core::LogLevel;
 using namespace std::string_view_literals;
 
@@ -367,7 +381,10 @@ struct Options {
     bool vr = false;
     bool no_eye_mask = false;  // VR only: ignore the runtime's hidden-area mask
     double vr_sharp = 1.0;     // RenderSettings::sharp_to
-    bool menu = false;
+    bool fly = false;          // at once: --fly, and the options that mean the same
+    bool menu = false;         // --menu: the main menu all the same
+    bool has_menus = false;
+    bool main_menu = false;  // begin there
     std::string screenshot;
     double screenshot_after = 4.0;
     std::string views;  // a file; empty: none
@@ -430,6 +447,9 @@ struct Options {
     std::optional<std::array<double, 3>> clouds_look;  // render::clouds::Look
 };
 
+// As --air: over the ranges north of Nellis, heading north.
+constexpr std::array<double, 5> kNorthRanges{36.75, -115.45, 20000.0, 0.0, 400.0};
+
 // "a,b,c,..." into exactly N numbers.
 template <std::size_t N>
 std::optional<std::array<double, N>> parse_list(std::string_view s) {
@@ -486,6 +506,17 @@ bool of_a_view(std::string_view option) {
            std::find(kThese.begin(), kThese.end(), option) != kThese.end();
 }
 
+// What someone wants to see at once, or what runs with nobody there: without the main menu.
+bool flies_at_once(std::string_view option) {
+    static constexpr std::array kThese{
+        "--fly"sv,        "--air"sv,        "--load"sv,      "--fight"sv, "--record"sv,
+        "--acmi"sv,       "--view"sv,       "--like"sv,      "--look"sv,  "--place-model"sv,
+        "--two-eyes"sv,   "--testbed"sv,    "--model"sv,     "--vr"sv,    "--paused"sv,
+        "--seconds"sv,    "--screenshot"sv, "--self-test"sv, "--bench"sv, "--views"sv,
+        "--sound-bench"sv};
+    return std::find(kThese.begin(), kThese.end(), option) != kThese.end();
+}
+
 // Reads options into `o`; false (printed) if there is anything wrong. `view_only`: none but those
 // of_a_view.
 bool parse_options(std::span<const std::string> args, bool view_only, Options& o) {
@@ -504,8 +535,11 @@ bool parse_options(std::span<const std::string> args, bool view_only, Options& o
             return args[++i];
         };
         bool ok = true;
+        o.fly = o.fly || flies_at_once(a);
         if (a == "--testbed") {
             o.testbed = true;
+        } else if (a == "--fly") {
+            // see flies_at_once()
         } else if (a == "--data") {
             o.data_dir = value();
         } else if (a == "--bindings") {
@@ -880,8 +914,7 @@ std::optional<Options> parse_args(int argc, char** argv) {
         o.vulkan.vsync = false;
     }
     if (o.fight && !o.air && !o.testbed) {
-        // North of Nellis over the ranges, 20,000 ft, 400 kt, heading north.
-        o.air = std::array<double, 5>{36.75, -115.45, 20000.0, 0.0, 400.0};
+        o.air = kNorthRanges;
     }
     if (!o.model.empty()) {
         // The viewer: the testbed world (one dummy aircraft), sky only unless
@@ -897,6 +930,18 @@ std::optional<Options> parse_args(int argc, char** argv) {
                      "testbed)\n");
         return std::nullopt;
     }
+    if (o.menu && (o.testbed || o.vr || o.air || !o.load.empty() || !o.views.empty())) {
+        std::fprintf(stderr,
+                     "--menu has flights and a camera of its own: it goes without --air, --fight, "
+                     "--load, --bench, --views, --testbed, --model and --vr\n");
+        return std::nullopt;
+    }
+    // Cameras, viewers and runs with nobody there do without menus, and for now the headset.
+    const bool camera = o.view || o.two_eyes;
+    const bool nobody_there =
+        o.self_test || o.seconds || !o.screenshot.empty() || !o.views.empty() || o.bench_frames > 0;
+    o.has_menus = o.menu || !(o.testbed || o.vr || camera || nobody_there);
+    o.main_menu = o.has_menus && (o.menu || !o.fly);
     return o;
 }
 
@@ -1187,6 +1232,68 @@ fight::Start start_of(const Options& o, const viper::terrain::EnvironmentService
     return start;
 }
 
+// Begin the flight that these options ask for.
+sim::LoadResult begin_flight(viper::app::Flights& flights, const Options& o,
+                             const viper::terrain::EnvironmentService* env) {
+    try {
+        return flights.begin(fight::start_state(start_of(o, env), o.data_dir, env));
+    } catch (const std::exception& e) {
+        return {.ok = false, .error = e.what(), .warnings = {}};
+    }
+}
+
+// "2 kestrel, 2 tank370", or "clean".
+std::string stores_text(const std::array<viper::fm::Store, viper::fm::kStations>& loadout) {
+    std::string text;
+    for (std::size_t k = 1; k < viper::fm::kStoreKinds; ++k) {
+        const auto store = static_cast<viper::fm::Store>(k);
+        const auto count = std::ranges::count(loadout, store);
+        if (count > 0) {
+            text += std::format("{}{} {}", text.empty() ? "" : ", ", count,
+                                viper::fm::store_name(store));
+        }
+    }
+    return text.empty() ? "clean" : text;
+}
+
+// A flight that the main menu offers, and the options that start it.
+struct Departure {
+    viper::app::ScheduledFlight line;
+    Options options;
+};
+
+// The command line holds for all of them.
+std::vector<Departure> departures(const Options& o) {
+    using viper::fm::Store;
+    Options runway = o;
+    runway.air.reset();
+    runway.fight = false;
+    Options air = runway;
+    air.air = kNorthRanges;
+    Options intercept = air;
+    intercept.fight = true;
+    if (std::ranges::count(o.loadout, Store::kNone) == std::ssize(o.loadout)) {
+        intercept.loadout[1] = intercept.loadout[7] = Store::kKestrel;
+    }
+    const std::string time = sim::utc_text(o.utc_days).substr(11, 5);
+    return {
+        {{time, "Viper 11", "Local", "Runway 03L", stores_text(runway.loadout)}, runway},
+        {{time, "Viper 21", "North ranges", "Air, 20,000 ft", stores_text(air.loadout)}, air},
+        {{time, "Viper 31", "Intercept, 1 v 1", "Air, 20,000 ft", stores_text(intercept.loadout)},
+         intercept}};
+}
+
+// Behind the main menu: a jet over Nellis, seen from the south-east, where the sun is most of the
+// day. The runways are below it, Gass Peak and the Sheep Range behind.
+constexpr viper::app::FreeCamera kMenuCamera{.lat_deg = 36.2170,
+                                             .lon_deg = -115.0170,
+                                             .alt_ft = 2900.0,
+                                             .heading_deg = 325.0,
+                                             .pitch_deg = -8.0};
+constexpr double kMenuFovDeg = 40.0;
+constexpr double kMenuJetMetres = 27.0;
+constexpr double kMenuJetUpDeg = 5.0;  // above the middle: the panel covers the lower part
+
 void set_eye_mask(render::Renderer& renderer, const viper::xr::HiddenMesh& mesh) {
     std::array<std::vector<render::float2>, 2> eyes;
     for (std::size_t i = 0; i < 2; ++i) {
@@ -1260,10 +1367,16 @@ int main(int argc, char** argv) {
             flying = std::make_unique<fight::FlightWorld>(world, o.data_dir, environment.get());
             flights = std::make_unique<viper::app::Flights>(
                 world, *flying, viper::app::Flights::Files{o.record, o.acmi});
-            begun = o.load.empty()
-                        ? flights->begin(fight::start_state(start_of(o, environment.get()),
-                                                            o.data_dir, environment.get()))
-                        : load_flight(*flights, o.load);
+            if (!o.load.empty()) {
+                begun = load_flight(*flights, o.load);
+            } else if (o.main_menu) {
+                // The jet waits on the runway. No flight has begun: nothing is recorded.
+                begun = flying->session.load_snapshot(
+                    world, fight::start_state(start_of(o, environment.get()), o.data_dir,
+                                              environment.get()));
+            } else {
+                begun = begin_flight(*flights, o, environment.get());
+            }
         } catch (const std::exception& e) {
             VIPER_LOG_ERROR("app", "cannot set up the flight world: {}", e.what());
             return 2;
@@ -1361,8 +1474,9 @@ int main(int argc, char** argv) {
                                                                                 : named;
     };
     const std::string cockpit_file = model_file(o.cockpit, "f16c_cockpit.glb");
-    const std::string bandit_file =
-        o.fight || !o.load.empty() ? model_file(o.bandit_model, "f16c.glb") : o.bandit_model;
+    const std::string bandit_file = o.fight || !o.load.empty() || o.has_menus
+                                        ? model_file(o.bandit_model, "f16c.glb")
+                                        : o.bandit_model;
     // --cockpit: drawn in the aircraft's frame every frame; the eye moves to
     // its pt_eye_design.
     std::optional<render::ModelId> cockpit_model;
@@ -1389,18 +1503,21 @@ int main(int argc, char** argv) {
             VIPER_LOG_WARN("app", "--cockpit: no pt_eye_design; keeping the engine's eye");
         }
     }
-    // --bandit-model: every bandit drawn with it.
+    // --bandit-model: every bandit drawn with it, and the jet behind the main menu.
     std::optional<render::ModelId> bandit_model;
     if (!bandit_file.empty()) {
         viper::asset::Model model;
         std::string error;
-        if (!viper::asset::load_model(bandit_file, model, error)) {
+        if (viper::asset::load_model(bandit_file, model, error)) {
+            bandit_model = renderer->add_model(model, bandit_file);
+            if (!bandit_model) {
+                return 5;
+            }
+        } else if (o.bandit_model.empty()) {
+            VIPER_LOG_WARN("app", "bandits are not drawn: {}", error);
+        } else {
             VIPER_LOG_ERROR("app", "--bandit-model: {}", error);
             return 2;
-        }
-        bandit_model = renderer->add_model(model, bandit_file);
-        if (!bandit_model) {
-            return 5;
         }
     }
     std::unique_ptr<viper::xr::Session> xr_session;
@@ -1459,28 +1576,29 @@ int main(int argc, char** argv) {
         }
     }
 
-    // The product UI (RmlUi, Plan F): the main menu, for now shown with --menu.
-    // Declared after the renderer: it goes first.
-    std::unique_ptr<viper::ui::Ui> menu;
-    Rml::ElementDocument* main_menu = nullptr;
-    bool quit_from_menu = false;
-    if (o.menu && renderer->ui_render_interface() != nullptr) {
-        const std::filesystem::path data{o.data_dir};
-        menu =
-            std::make_unique<viper::ui::Ui>(window.sdl(), *renderer->ui_render_interface(), data);
-        main_menu = menu->ok() ? menu->show(data / "ui" / "main_menu.rml") : nullptr;
-        menu->on_click([&](std::string_view id) {
-            VIPER_LOG_INFO("ui", "menu: {}", id);
-            if (id == "exit") {
-                quit_from_menu = true;
-            } else if (id == "bindings" && binding_screen) {
-                menu->hide(main_menu);
-                binding_screen->toggle();
-            } else if (id.starts_with("start-")) {
-                // Presets are wired in F2; for now the menu just gets out of the way.
-                menu->hide(main_menu);
-            }
-        });
+    // The product UI (RmlUi, Plan F). Declared after the renderer: it goes first.
+    std::unique_ptr<viper::ui::Ui> screens;
+    std::unique_ptr<viper::app::Menu> menu;  // null: flying without
+    const std::vector<Departure> offered = departures(o);
+    if (o.has_menus && renderer->ui_render_interface() != nullptr) {
+        screens = std::make_unique<viper::ui::Ui>(window.sdl(), *renderer->ui_render_interface(),
+                                                  o.data_dir);
+    }
+    if (screens && screens->ok()) {
+        std::vector<viper::app::ScheduledFlight> schedule;
+        schedule.reserve(offered.size());
+        for (const Departure& d : offered) {
+            schedule.push_back(d.line);
+        }
+        menu = std::make_unique<viper::app::Menu>(*screens->context(), o.data_dir,
+                                                  std::move(schedule));
+    }
+    if (menu && !menu->ok()) {
+        menu.reset();
+    }
+    if (o.main_menu && !menu) {
+        VIPER_LOG_ERROR("ui", "there is no main menu; viper --fly flies without it");
+        return 1;
     }
 
     // The sim thread; its body is set below and it starts right before the
@@ -1505,7 +1623,8 @@ int main(int argc, char** argv) {
             combat->clear_events();
             jet.reset(world.tick(), combat->published(world));
             events_seen = world.tick();
-            emitter->resend_all();  // the new state has its own controls
+            mapper->place_axes(jet.current().player.axes);
+            emitter->resend_all();
         } else {
             player.reset(world.tick(), {testbed::entities(world), testbed::player_view(world), {}});
         }
@@ -1517,6 +1636,9 @@ int main(int argc, char** argv) {
     bool quit = false;
     bool mouse_look = false;
     bool shot_requested = false;
+    // While a menu is open, the sim stands still and no control reaches the jet. With the mutex
+    // held.
+    const auto menu_open = [&] { return menu && menu->screen() != Screen::None; };
     render::Scene scene;
     if (game) {
         scene.fires = viper::app::light_fires(o.fires, game->environment());
@@ -1560,6 +1682,10 @@ int main(int argc, char** argv) {
         out.emplace_back("paused");
     });
     console.add_command("resume", "resume the sim clock", [&](auto, sim::Console::Output& out) {
+        if (menu_open()) {
+            out.emplace_back("a menu is open");
+            return;
+        }
         clock.set_paused(false);
         out.emplace_back("running");
     });
@@ -1586,29 +1712,6 @@ int main(int argc, char** argv) {
                                                             path, world.tick(), world.state_hash())
                                               : std::format("cannot write {}", path));
                         });
-    if (flights) {
-        const auto began = [&](const sim::LoadResult& loaded, sim::Console::Output& out) {
-            if (!loaded.ok) {
-                out.push_back(std::format("cannot load: {}", loaded.error));
-                return;
-            }
-            forget_last_flight();
-            out.push_back(std::format("a new flight at tick {}, hash {:016x}", world.tick(),
-                                      world.state_hash()));
-        };
-        console.add_command(
-            "load", "load FILE: a new flight that begins with a snapshot",
-            [&, began](std::span<const std::string_view> args, sim::Console::Output& out) {
-                if (args.size() != 1) {
-                    out.emplace_back("usage: load FILE");
-                    return;
-                }
-                began(load_flight(*flights, args[0]), out);
-            });
-        console.add_command(
-            "restart", "restart: the same flight from its beginning",
-            [&, began](auto, sim::Console::Output& out) { began(flights->again(), out); });
-    }
     console.add_command("fullscreen", "toggle borderless fullscreen",
                         [&](auto, sim::Console::Output&) { window.toggle_fullscreen(); });
     console.add_command("bindings", "open or close the binding screen",
@@ -1636,6 +1739,117 @@ int main(int argc, char** argv) {
         view.free = v.view;
     };
     look_as(o);
+    viper::app::ViewControl menu_view;  // behind the main menu
+    menu_view.free = kMenuCamera;
+    menu_view.vfov_deg = kMenuFovDeg;
+
+    // Between the menus and flying; all with the sim thread's mutex held.
+    double covered_since = 0.0;
+    int frames_settled = 0;
+    const auto stop_flying = [&] {
+        clock.set_paused(true);
+        mouse_look = false;
+        SDL_SetWindowRelativeMouseMode(window.sdl(), false);
+    };
+    const auto go_on_flying = [&] {
+        menu->close();
+        emitter->resend_all();
+        clock.set_paused(false);
+    };
+    const auto pause_flying = [&] {
+        // Or a trigger that is let go in the menu stays pulled in the jet.
+        std::vector<sim::Command> releases;
+        emitter->release_held(frame, world.tick(), releases);
+        for (const sim::Command& c : releases) {
+            (void)world.submit(c);
+        }
+        stop_flying();
+        const auto flown = static_cast<int>(sim::seconds(world.tick()));
+        menu->show_pause(sim::utc_text(jet.current().player.sim_days).substr(11, 5),
+                         std::format("{}:{:02}", flown / 60, flown % 60));
+    };
+    // After Flights::begin() and again().
+    const auto after_start = [&](const sim::LoadResult& begun_now) {
+        if (begun_now.ok) {
+            forget_last_flight();
+            view.centre();
+        }
+        if (!menu) {
+            return;
+        }
+        stop_flying();
+        if (begun_now.ok) {
+            menu->show_cover();
+            covered_since = platform::seconds_since_start();
+            frames_settled = 0;
+        } else {
+            VIPER_LOG_ERROR("app", "no start: {}", begun_now.error);
+            menu->show_main(begun_now.error);
+        }
+    };
+    const auto choose = [&](viper::app::Menu::Choice choice) {
+        using Choice = viper::app::Menu::Choice;
+        switch (choice) {
+            case Choice::None: break;
+            case Choice::Fly: {
+                const Departure& flight = offered[menu->selected()];
+                VIPER_LOG_INFO("app", "flight of the menu: {}, {}", flight.line.callsign,
+                               flight.line.mission);
+                after_start(begin_flight(*flights, flight.options, environment.get()));
+                break;
+            }
+            case Choice::Resume: go_on_flying(); break;
+            case Choice::Again: after_start(flights->again()); break;
+            case Choice::End:
+                flights->end();
+                menu->show_main();
+                break;
+            case Choice::Controls: binding_screen->toggle(); break;
+            case Choice::Exit: quit = true; break;
+        }
+    };
+    if (o.main_menu) {
+        stop_flying();
+        menu->show_main();
+    }
+
+    if (flights) {
+        const auto report = [&](const sim::LoadResult& begun_now, sim::Console::Output& out) {
+            if (!begun_now.ok) {
+                out.push_back(std::format("cannot load: {}", begun_now.error));
+                return;
+            }
+            after_start(begun_now);
+            out.push_back(std::format("a new flight at tick {}, hash {:016x}", world.tick(),
+                                      world.state_hash()));
+        };
+        console.add_command(
+            "load", "load FILE: a new flight that begins with a snapshot",
+            [&, report](std::span<const std::string_view> args, sim::Console::Output& out) {
+                if (args.size() != 1) {
+                    out.emplace_back("usage: load FILE");
+                    return;
+                }
+                report(load_flight(*flights, args[0]), out);
+            });
+        console.add_command(
+            "restart", "restart: the last flight from its beginning",
+            [&, report](auto, sim::Console::Output& out) { report(flights->again(), out); });
+    }
+    if (menu) {
+        console.add_command(
+            "ui", "ui reload: read the menus (data/ui) again",
+            [&](std::span<const std::string_view> args, sim::Console::Output& out) {
+                if (args.size() != 1 || args[0] != "reload") {
+                    out.emplace_back("usage: ui reload");
+                    return;
+                }
+                menu->reload();
+                out.emplace_back(menu->ok()
+                                     ? "read again"
+                                     : "cannot be read, see the log; mend it and read again");
+            });
+    }
     std::unique_ptr<viper::app::OpenTrackReceiver> opentrack;
     if (o.opentrack) {
         opentrack = std::make_unique<viper::app::OpenTrackReceiver>(*o.opentrack);
@@ -1856,6 +2070,9 @@ int main(int argc, char** argv) {
         });
 
     render::DebugUi ui{console, session.ring()};
+    if (o.main_menu) {
+        ui.toggle_overlay();  // off: numbers for developers, F3 shows them
+    }
     viper::app::PerformancePanel performance_panel{settings};
     viper::app::SeatPanel seat_panel{view.seat, platform::config_dir() / "seat.txt"};
     platform::RunProfiler profiler{5.0};
@@ -1865,7 +2082,12 @@ int main(int argc, char** argv) {
     std::size_t next_test_step = 0;
     const double start_s = platform::seconds_since_start();
     const sim::Tick first_tick = world.tick();
-    bool restart_failed = false;
+    std::string test_failure;  // what the self-test found
+    bool menu_was_in_front = false;
+    std::optional<viper::app::MenuTour> tour;
+    if (o.self_test && menu) {
+        tour.emplace();
+    }
     std::uint64_t frames = 0;
 
     // --stress: after the theatre and the renderer, before the bench states the scene.
@@ -1975,8 +2197,10 @@ int main(int argc, char** argv) {
             }
             switch (e.action) {
                 case flight::action::kPause:
-                    clock.set_paused(!clock.paused());
-                    VIPER_LOG_INFO("app", "{}", clock.paused() ? "paused" : "running");
+                    if (!menu_open()) {
+                        clock.set_paused(!clock.paused());
+                        VIPER_LOG_INFO("app", "{}", clock.paused() ? "paused" : "running");
+                    }
                     break;
                 case flight::action::kConsole:
                 case flight::action::kMarkLog:
@@ -1984,6 +2208,10 @@ int main(int argc, char** argv) {
                 case flight::action::kBindingScreen: local_actions.push_back(e.action); break;
                 default: break;
             }
+        }
+        if (menu_open()) {
+            (void)devices->take_oldest_event_ns();  // nothing waits for it
+            return 0;
         }
         commands.clear();
         emitter->emit(frame, world.tick(), commands);
@@ -2093,23 +2321,31 @@ int main(int argc, char** argv) {
             if (ev.type == SDL_EVENT_TEXT_INPUT && std::string_view{ev.text.text} == "`") {
                 continue;  // the console toggle, not text
             }
-            if (menu && main_menu != nullptr) {
-                if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat && ev.key.key == SDLK_ESCAPE) {
-                    if (menu->visible()) {
-                        menu->hide(main_menu);
-                    } else {
-                        main_menu->Show();
-                    }
-                    continue;
-                }
-                if (!ui.console_open() && menu->handle_event(ev)) {
-                    continue;  // the menu used it
-                }
+            const bool escape = ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
+                                ev.key.key == SDLK_ESCAPE && !ui.console_open();
+            if (escape && binding_screen && binding_screen->open()) {
+                binding_screen->toggle();
+                continue;
             }
+            if (escape && menu && !menu_open()) {
+                pause_flying();
+                continue;
+            }
+            // Dear ImGui is in front of the menus, and the menus in front of the jet.
             const bool ui_wants = renderer->handle_event(ev);
+            const bool in_menu = menu_open();
+            // A key that is held chooses once: it may already be on another screen. Alt+Enter is
+            // for the window. Where the mouse is, the menus always hear, for when one opens.
+            const bool chooses = ev.type != SDL_EVENT_KEY_DOWN ||
+                                 (!ev.key.repeat && (ev.key.mod & SDL_KMOD_ALT) == 0);
+            if (screens && (ev.type == SDL_EVENT_MOUSE_MOTION ||
+                            (in_menu && !ui_wants && !ui.console_open() && chooses))) {
+                screens->handle_event(ev);
+            }
             if (devices) {
-                // Keys go to the UI while it has keyboard focus; joysticks always reach the jet.
-                devices->handle_event(ev, ui_wants || ui.console_open());
+                // Keys go to the UI while it has keyboard focus; the jet's side of the joysticks
+                // is in sample_input().
+                devices->handle_event(ev, ui_wants || ui.console_open() || in_menu);
             }
             switch (ev.type) {
                 case SDL_EVENT_QUIT:
@@ -2121,7 +2357,8 @@ int main(int argc, char** argv) {
                 case SDL_EVENT_MOUSE_BUTTON_DOWN:
                 case SDL_EVENT_MOUSE_BUTTON_UP:
                     if (ev.button.button == SDL_BUTTON_RIGHT) {
-                        mouse_look = ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !ui_wants;
+                        mouse_look =
+                            ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !ui_wants && !in_menu;
                         SDL_SetWindowRelativeMouseMode(window.sdl(), mouse_look);
                     }
                     break;
@@ -2137,7 +2374,7 @@ int main(int argc, char** argv) {
                 case SDL_EVENT_MOUSE_WHEEL:
                     if (!ui_wants && model_viewer) {
                         model_viewer->zoom(static_cast<double>(ev.wheel.y));
-                    } else if (!ui_wants) {
+                    } else if (!ui_wants && !in_menu) {
                         view.zoom(static_cast<double>(ev.wheel.y));
                     }
                     break;
@@ -2227,9 +2464,22 @@ int main(int argc, char** argv) {
             }
             local_actions.clear();
         }
+        if (menu) {
+            choose(menu->take_choice());
+            menu->set_hidden(binding_screen->open());
+            // When a menu comes to the front the keys are its own, not those of an open panel.
+            const bool in_front = menu_open() && !binding_screen->open() && !ui.console_open();
+            if (in_front && !menu_was_in_front) {
+                ImGui::SetWindowFocus(nullptr);
+            }
+            menu_was_in_front = in_front;
+        }
         const double now_s = platform::seconds_since_start();
-        if (o.self_test && next_test_step < std::size(kSelfTest) &&
-            now_s - start_s >= kSelfTest[next_test_step].first) {
+        if (tour) {
+            tour->step(window.sdl(), menu->screen(), now_s, frames);
+            quit = quit || tour->stuck();
+        } else if (o.self_test && next_test_step < std::size(kSelfTest) &&
+                   now_s - start_s >= kSelfTest[next_test_step].first) {
             const TestStep step = kSelfTest[next_test_step++].second;
             VIPER_LOG_INFO("selftest", "step {}", static_cast<int>(step));
             switch (step) {
@@ -2243,7 +2493,9 @@ int main(int argc, char** argv) {
                         for (const std::string& line : console.execute("restart")) {
                             VIPER_LOG_INFO("selftest", "restart: {}", line);
                         }
-                        restart_failed = world.tick() != first_tick;
+                        if (world.tick() != first_tick) {
+                            test_failure = "the flight did not begin again";
+                        }
                     }
                     (void)console.execute(game ? "set flight.pitch_trim_rate 0.6"
                                                : "set testbed.climb_gain 0.03");
@@ -2485,6 +2737,7 @@ int main(int argc, char** argv) {
                 }
             }
             const bool draw_scene = game != nullptr || view.free.has_value();
+            const bool at_main_menu = menu && menu->screen() == Screen::Main;
             if (vr_draw && bench && !bench_eyes) {
                 bench_eyes = viper::app::level_eyes(xr_frame->eyes);
             }
@@ -2502,7 +2755,8 @@ int main(int argc, char** argv) {
                         view.free ? view.free->pitch_deg : view.head.pitch_deg,
                         view.free ? view.free->roll_deg : view.head.roll_deg);
                 }
-                view.build(jet_view, aspect, scene,
+                (at_main_menu ? menu_view : view)
+                    .build(jet_view, aspect, scene,
                            bench_eyes ? &*bench_eyes
                            : vr_draw  ? &xr_frame->eyes
                            : two_eyes ? &*two_eyes
@@ -2527,6 +2781,9 @@ int main(int argc, char** argv) {
                                            jet_view, game != nullptr, renderer->exposure().ev100,
                                            scene);
                 scene.settings = settings;
+                if (menu && menu->screen() == Screen::Cover) {
+                    scene.settings.exposure_at_once = true;  // right when the cover goes
+                }
                 if (!shot_wanted.empty() && !scene.views.empty()) {
                     const std::string about =
                         view_text(scene, days, renderer->exposure().ev100, sky);
@@ -2561,27 +2818,16 @@ int main(int argc, char** argv) {
                     scene.models.push_back(model_viewer->instance());
                 } else if (placed_model && !scene.views.empty()) {
                     if (!model_placed) {
-                        // 25 m ahead on the line of sight, level, its nose
-                        // turned 135 degrees from the line of sight towards
-                        // the viewer's left: a front-left three-quarter view.
-                        const render::SceneView& v0 = scene.views[0];
-                        const sim::Vec3 fwd = v0.ecef_to_cam.r[2];
-                        const sim::Vec3 at = v0.eye + fwd * 25.0;
-                        const sim::geo::Geodetic g = sim::geo::to_geodetic(at);
-                        const sim::geo::NedFrame ned = sim::geo::ned_frame(g.latitude, g.longitude);
-                        const double look =
-                            std::atan2(sim::dot(fwd, ned.east), sim::dot(fwd, ned.north));
-                        const double hdg = look + 2.356194490192345;
-                        const sim::Vec3 nose = ned.north * std::cos(hdg) + ned.east * std::sin(hdg);
-                        const sim::Vec3 right = sim::cross(ned.down, nose);
-                        placed_model->position = at;
-                        placed_model->body_to_ecef =
-                            render::Mat3d{{nose, right, ned.down}}.transposed();
+                        *placed_model =
+                            viper::app::ahead_of(scene.views[0], placed_model->model, 25.0, 0.0);
                         model_placed = true;
                     }
                     scene.models.push_back(*placed_model);
                 }
-                if (bandit_model) {
+                if (bandit_model && at_main_menu) {
+                    scene.models.push_back(viper::app::ahead_of(scene.views[0], *bandit_model,
+                                                                kMenuJetMetres, kMenuJetUpDeg));
+                } else if (bandit_model) {
                     for (const sim::EntityPose& e : jet_now.entities) {
                         if (e.kind == flight::kind::kBandit) {
                             scene.models.push_back(
@@ -2742,11 +2988,10 @@ int main(int argc, char** argv) {
             performance_panel.draw(*renderer);
             seat_panel.draw();
             lock.unlock();
-            if (menu) {
-                menu->update(static_cast<int>(renderer->width()),
-                             static_cast<int>(renderer->height()));
-                menu->render();
-                quit = quit || quit_from_menu;
+            if (screens) {
+                screens->update(static_cast<int>(renderer->width()),
+                                static_cast<int>(renderer->height()));
+                screens->render();
             }
             vr_mark(viper::bench::VrStage::Build);
             std::vector<render::EyeOutput> eyes;
@@ -2887,10 +3132,22 @@ int main(int argc, char** argv) {
                 xr_session->end_frame(*xr_frame);  // nothing drawn: no layer
             }
             platform::sleep_for_ns(5'000'000);  // minimised: don't spin
+            frames_settled = 0;                 // and the cover waits: nothing loads
+            covered_since = now_s;
         }
 
         const std::uint64_t frame_ns = platform::monotonic_ns() - frame_start;
         lock.lock();
+        if (menu && menu->screen() == Screen::Cover) {
+            // One frame without work says nothing: there is one between two levels of detail, too.
+            constexpr int kSettledFrames = 30;
+            constexpr double kLongestCover = 5.0;  // s
+            const bool settled = renderer->terrain_idle() && renderer->sky_settled();
+            frames_settled = settled ? frames_settled + 1 : 0;
+            if (frames_settled >= kSettledFrames || now_s - covered_since >= kLongestCover) {
+                go_on_flying();
+            }
+        }
         profiler.record_frame(frame_ns);
         stats.frame(static_cast<double>(frame_ns) * 1e-6);
         stats.update(now_s);
@@ -2932,7 +3189,8 @@ int main(int argc, char** argv) {
     audio_device.reset();  // stop the audio thread first
     const bool renderer_shot_pending = renderer->screenshot_pending();
     xr_session.reset();  // before the renderer and the device it draws with
-    menu.reset();        // RmlUi releases its textures through the renderer
+    menu.reset();
+    screens.reset();  // RmlUi releases its textures through the renderer
     if (renderer_failed) {
         VIPER_LOG_ERROR("app", "the renderer stopped (see the log above)");
         return 5;
@@ -2984,8 +3242,11 @@ int main(int argc, char** argv) {
                         warnings, errors);
         return 3;
     }
-    if (restart_failed) {
-        VIPER_LOG_ERROR("selftest", "FAILED: the flight did not begin again");
+    if (tour && (tour->stuck() || !tour->finished())) {
+        test_failure = std::format("the menus came to an end after {} keys", tour->keys_pressed());
+    }
+    if (!test_failure.empty()) {
+        VIPER_LOG_ERROR("selftest", "FAILED: {}", test_failure);
         return 9;
     }
     if (o.self_test) {

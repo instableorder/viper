@@ -2,19 +2,23 @@
 //
 //   viper_ui_shot DATA_DIR OUT_DIR [DOCUMENT.rml...]
 //
-// Draws every document in DATA_DIR/ui and the ones named, 1920 x 1080, to
-// OUT_DIR/ui-<name>.png. Fails (exit 1) if RmlUi complains about anything, if a
-// document has text that RmlUi drops without a word, or if one needs what the
-// game's renderer cannot draw (soft_render.hpp).
+// Draws the game's menus with example data, and the documents named, 1920 x
+// 1080, to OUT_DIR/ui-<name>.png. Fails (exit 1) if RmlUi complains about
+// anything, if a document has text that RmlUi drops without a word, if one needs
+// what the game's renderer cannot draw (soft_render.hpp), or if a document in
+// DATA_DIR/ui has no picture.
+#include "menu.hpp"
 #include "soft_render.hpp"
 
 #include <viper/ui/ui.hpp>
 
 #include <RmlUi/Core.h>
-#include <algorithm>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <format>
+#include <set>
+#include <string>
 #include <vector>
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -43,17 +47,6 @@ private:
     int count_ = 0;
 };
 
-std::vector<std::filesystem::path> screens(const std::filesystem::path& folder) {
-    std::vector<std::filesystem::path> found;
-    for (const std::filesystem::directory_entry& f : std::filesystem::directory_iterator(folder)) {
-        if (f.path().extension() == ".rml") {
-            found.push_back(f.path());
-        }
-    }
-    std::sort(found.begin(), found.end());
-    return found;
-}
-
 // RmlUi lays out only the elements in a flex container, and says nothing about
 // text that stands beside them. False (printed) if there is any.
 bool all_text_shows(Rml::ElementDocument& document) {
@@ -76,40 +69,73 @@ bool all_text_shows(Rml::ElementDocument& document) {
     return all;
 }
 
-// False (printed) if there is no picture, or not the one the game would show.
-bool shoot(Rml::Context& context, viper::tests::SoftRender& render,
-           const std::filesystem::path& document, const std::filesystem::path& png) {
-    const Rml::Colourb world{92, 108, 132};  // where a screen lets it show through
-    render.begin(world);
-    Rml::ElementDocument* shown = context.LoadDocument(document.string());
-    if (shown == nullptr) {
-        std::fprintf(stderr, "cannot load %s\n", document.string().c_str());
-        return false;
+// Pictures of what the context shows.
+class Camera {
+public:
+    Camera(Rml::Context& context, viper::tests::SoftRender& render, std::filesystem::path folder)
+        : context_(context), render_(render), folder_(std::move(folder)) {}
+
+    void shoot(const std::string& name) {
+        const Rml::Colourb world{92, 108, 132};  // where a screen lets it show through
+        render_.begin(world);
+        context_.Update();
+        for (int i = 0; i < context_.GetNumDocuments(); ++i) {
+            Rml::ElementDocument* const document = context_.GetDocument(i);
+            if (document->IsVisible()) {
+                ok_ = all_text_shows(*document) && ok_;
+                shown_.insert(std::filesystem::path{document->GetSourceURL()}.filename().string());
+            }
+        }
+        context_.Render();
+        const std::filesystem::path png = folder_ / std::format("ui-{}.png", name);
+        const std::vector<std::uint8_t> picture = render_.picture();
+        if (stbi_write_png(png.string().c_str(), kWidth, kHeight, kChannels, picture.data(),
+                           kRowBytes) == 0) {
+            fail("cannot write " + png.string());
+        }
+        for (const std::string& feature : render_.unsupported()) {
+            fail(std::format("{}: the game cannot draw {}", name, feature));
+        }
+        std::printf("%s\n", png.string().c_str());
     }
-    shown->Show();
-    context.Update();
-    const bool complete = all_text_shows(*shown);
-    context.Render();
-    context.UnloadDocument(shown);
-    context.Update();
-    const std::vector<std::uint8_t> picture = render.picture();
-    if (stbi_write_png(png.string().c_str(), kWidth, kHeight, kChannels, picture.data(),
-                       kRowBytes) == 0) {
-        std::fprintf(stderr, "cannot write %s\n", png.string().c_str());
-        return false;
+
+    void fail(const std::string& why) {
+        std::fprintf(stderr, "%s\n", why.c_str());
+        ok_ = false;
     }
-    for (const std::string& feature : render.unsupported()) {
-        std::fprintf(stderr, "%s: the game cannot draw %s\n", document.string().c_str(),
-                     feature.c_str());
+
+    [[nodiscard]] bool ok() const noexcept { return ok_; }
+    [[nodiscard]] bool has_shown(const std::string& document) const {
+        return shown_.contains(document);
     }
-    std::printf("%s\n", png.string().c_str());
-    return complete && render.unsupported().empty();
+
+private:
+    Rml::Context& context_;
+    viper::tests::SoftRender& render_;
+    std::filesystem::path folder_;
+    std::set<std::string> shown_;  // file names
+    bool ok_ = true;
+};
+
+void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::path& data) {
+    viper::app::Menu menu{
+        context,
+        data,
+        {{"18:30", "VIPER 11", "LOCAL", "RUNWAY 03L", "CLEAN"},
+         {"18:30", "VIPER 21", "NORTH RANGES", "AIR, 20,000 FT", "CLEAN"},
+         {"18:30", "VIPER 31", "INTERCEPT, 1 V 1", "AIR, 20,000 FT", "2 KESTREL"}}};
+    menu.show_main();
+    camera.shoot("main_menu");
+    menu.show_main("data/fm/stores/kestrel.csv cannot be read");
+    camera.shoot("main_menu-problem");
+    menu.show_pause("18:42", "12:27");
+    camera.shoot("pause");
+    menu.show_cover();
+    camera.shoot("cover");
 }
 
 int run(const std::filesystem::path& data, const std::filesystem::path& out,
-        std::vector<std::filesystem::path> documents) {
-    const std::vector<std::filesystem::path> of_the_game = screens(data / "ui");
-    documents.insert(documents.begin(), of_the_game.begin(), of_the_game.end());
+        const std::vector<std::filesystem::path>& documents) {
     std::filesystem::create_directories(out);
 
     // Both outlive RmlUi.
@@ -121,12 +147,29 @@ int run(const std::filesystem::path& data, const std::filesystem::path& out,
         return 1;
     }
     viper::ui::load_fonts(data);
-    Rml::Context* context = Rml::CreateContext("shot", {kWidth, kHeight});
-    bool ok = context != nullptr && !of_the_game.empty();
+    bool ok = false;
+    Rml::Context* const context = Rml::CreateContext("shot", {kWidth, kHeight});
     if (context != nullptr) {
+        Camera camera{*context, render, out};
+        shoot_menus(*context, camera, data);
         for (const std::filesystem::path& d : documents) {
-            ok = shoot(*context, render, d, out / ("ui-" + d.stem().string() + ".png")) && ok;
+            Rml::ElementDocument* const document = context->LoadDocument(d.string());
+            if (document == nullptr) {
+                camera.fail("cannot load " + d.string());
+                continue;
+            }
+            document->Show();
+            camera.shoot(d.stem().string());
+            document->Close();
         }
+        for (const std::filesystem::directory_entry& f :
+             std::filesystem::directory_iterator(data / "ui")) {
+            const std::string name = f.path().filename().string();
+            if (f.path().extension() == ".rml" && !camera.has_shown(name)) {
+                camera.fail("no picture of " + name);
+            }
+        }
+        ok = camera.ok();
     }
     Rml::Shutdown();
     return ok && complaints.count() == 0 ? 0 : 1;

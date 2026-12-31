@@ -49,7 +49,8 @@ client (connect with the Tracy GUI v0.15).
 ## Run
 
 ```sh
-build/linux-clang/apps/viper                 # the F-16 on the Nellis runway, engine running
+build/linux-clang/apps/viper                 # the main menu: pick a flight and fly it
+build/linux-clang/apps/viper --fly           # at once: the F-16 on the Nellis runway, engine running
 build/linux-clang/apps/viper --air 36.2,-115.08,6000,30,350   # in the air: lat,lon,ft,hdg,kt
 build/linux-clang/apps/viper --wind 300,15                      # steady wind: from 300 true at 15 kt
 build/linux-clang/apps/viper --weather 1 --utc 2026-02-09T18:00 # clouds, rain and haze of a weather that goes on
@@ -102,6 +103,11 @@ that is (`--no-eye-mask` turns this off, to compare). Your head sits at the
 F-16's design eye when the app starts; keypad <kbd>5</kbd> recentres. Without
 a runtime or headset it says so and runs on the flat screen.
 
+Menus: without options, the game begins in the main menu. Options such as `--wind`, `--weather`, `--utc` or `--loadout`
+hold for the flights it offers; `--fly`, `--air`, `--fight`, `--load`, `--record` and `--acmi` fly at once. In flight,
+<kbd>Esc</kbd> pauses: resume, controls, start again, or end the flight and go back to the main menu. The mouse works them, and
+so do the arrows, <kbd>Enter</kbd> and <kbd>Esc</kbd>. In the headset there are no menus yet.
+
 Flying (default keyboard bindings): arrows stick, <kbd>Z</kbd>/<kbd>X</kbd>
 rudder, <kbd>Page Up</kbd>/<kbd>Page Down</kbd> throttle (military at 77 %,
 afterburner above), <kbd>G</kbd> gear, <kbd>B</kbd> speed brake, <kbd>W</kbd>
@@ -120,7 +126,7 @@ keypad 4/6/8/2 and 5 to centre, or OpenTrack (`--opentrack`, its "UDP over
 network" output on port 4242). `--utc 2026-10-15T18:30` sets the sun.
 
 Keys: <kbd>`</kbd> or <kbd>F1</kbd> console, <kbd>F3</kbd> overlay (frame and
-per-pass GPU times, terrain streaming), <kbd>F4</kbd> sound panel, <kbd>F5</kbd> performance panel (render settings as sliders), <kbd>F6</kbd> seat panel (seat forward and up, size of the world in the headset; kept in `~/.config/viper/seat.txt`), <kbd>F12</kbd> screenshot (next to the
+per-pass GPU times, terrain streaming; off when the game begins in the main menu), <kbd>F4</kbd> sound panel, <kbd>F5</kbd> performance panel (render settings as sliders), <kbd>F6</kbd> seat panel (seat forward and up, size of the world in the headset; kept in `~/.config/viper/seat.txt`), <kbd>F12</kbd> screenshot (next to the
 log), <kbd>F11</kbd> or
 <kbd>Alt</kbd>+<kbd>Enter</kbd> fullscreen, <kbd>Pause</kbd> pause (testbed). In the
 console, `help` lists commands and `list` the tunables, `render` shows and sets

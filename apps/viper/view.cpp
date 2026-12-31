@@ -153,6 +153,23 @@ FreeCamera free_camera(const render::SceneView& v) {
         .roll_deg = std::atan2(sim::dot(right, level_down), sim::dot(right, level_right)) / kD2R};
 }
 
+render::ModelInstance ahead_of(const render::SceneView& v, render::ModelId model, double metres,
+                               double up_deg) {
+    const sim::Vec3 forward = v.ecef_to_cam.r[2];
+    const sim::Vec3 up = v.ecef_to_cam.r[1] * -1.0;
+    render::ModelInstance placed;
+    placed.model = model;
+    placed.position = v.eye + (forward + up * std::tan(up_deg * kD2R)) * metres;
+    const sim::geo::Geodetic g = sim::geo::to_geodetic(placed.position);
+    const sim::geo::NedFrame ned = sim::geo::ned_frame(g.latitude, g.longitude);
+    const double heading =
+        std::atan2(sim::dot(forward, ned.east), sim::dot(forward, ned.north)) + 135.0 * kD2R;
+    const sim::Vec3 nose = ned.north * std::cos(heading) + ned.east * std::sin(heading);
+    const sim::Vec3 right = sim::cross(ned.down, nose);
+    placed.body_to_ecef = render::Mat3d{{nose, right, ned.down}}.transposed();
+    return placed;
+}
+
 void ViewControl::look(double dx_px, double dy_px) {
     const double k = 0.12 * vfov_deg / 70.0;  // deg per pixel, slower when zoomed in
     head.yaw_deg = std::clamp(head.yaw_deg + dx_px * k, -170.0, 170.0);

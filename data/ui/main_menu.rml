@@ -36,9 +36,10 @@
         .flight { width: 430dp; }
         .flight plate { padding: 20dp 0 17dp 0; font-size: 40dp; }
         .flight key { padding: 12dp 10dp 10dp 10dp; font-size: 19dp; }
+        .problem { margin-top: 10dp; color: var(--amber); }
     </style>
 </head>
-<body>
+<body data-model="menu" data-event-keydown="key(ev.key_identifier)">
     <div class="dash">
         <console class="viper">
             <div class="name">VIPER</div>
@@ -49,16 +50,15 @@
             <legend><div class="left"/><span>Flying schedule</span><div class="right"/></legend>
             <div class="columns"><span class="time">Time Z</span><span class="callsign">Callsign</span><span class="mission">Mission</span><span class="start">Start</span><span class="stores">Stores</span></div>
             <div class="table">
-                <row class="selected"><span class="time">18:30</span><span class="callsign">VIPER 11</span><span class="mission">LOCAL</span><span class="start">RUNWAY 03L</span><span class="stores">CLEAN</span></row>
-                <row><span class="time">18:30</span><span class="callsign">VIPER 21</span><span class="mission">NORTH RANGES</span><span class="start">AIR, 20,000 FT</span><span class="stores">CLEAN</span></row>
-                <row><span class="time">18:30</span><span class="callsign">VIPER 31</span><span class="mission">INTERCEPT, 1 V 1</span><span class="start">AIR, 20,000 FT</span><span class="stores">2 KESTREL</span></row>
+                <row data-for="flight : schedule" data-class-selected="it_index == selected" data-event-focus="select(it_index)" data-event-dblclick="choose('fly')"><span class="time">{{flight.time}}</span><span class="callsign">{{flight.callsign}}</span><span class="mission">{{flight.mission}}</span><span class="start">{{flight.start}}</span><span class="stores">{{flight.stores}}</span></row>
             </div>
         </console>
         <console class="flight">
             <legend><div class="left"/><span>Selected flight</span><div class="right"/></legend>
-            <plate id="start-runway">Fly</plate>
+            <plate data-event-click="choose('fly')">Fly</plate>
+            <p class="problem" data-if="problem != ''">No start: {{problem}}</p>
             <div class="fill"/>
-            <div class="keys"><key id="bindings">Controls</key><key id="exit">Exit</key></div>
+            <div class="keys"><key data-event-click="choose('controls')">Controls</key><key data-event-click="choose('exit')">Exit</key></div>
         </console>
     </div>
 </body>

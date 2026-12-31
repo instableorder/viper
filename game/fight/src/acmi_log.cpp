@@ -1,7 +1,8 @@
 #include <viper/fight/acmi_log.hpp>
+#include <viper/sim/presentation.hpp>
 #include <viper/sim/sun.hpp>
 
-#include <utility>
+#include <vector>
 
 namespace viper::fight {
 
@@ -23,20 +24,10 @@ void AcmiLog::sample(const sim::World& world, const FlightWorld& flying,
     const flight::AcmiRadar radar = flying.fight.acmi_radar(world);
     writer_.frame(static_cast<double>(elapsed) * sim::kTickSeconds, jet, above_ground, &radar);
 
-    std::set<std::uint64_t> now;
-    for (const sim::VehicleState& v : flying.session.flight.vehicles().states(world)) {
-        if (v.kind != flight::kind::kF16) {
-            writer_.object({.id = v.id.value, .ecef = v.ecef, .attitude = v.attitude},
-                           environment.atmosphere().geoid_undulation);
-            now.insert(v.id.value);
-        }
-    }
-    for (const std::uint64_t id : aircraft_) {
-        if (!now.contains(id)) {
-            writer_.remove(id);
-        }
-    }
-    aircraft_ = std::move(now);
+    std::vector<sim::EntityPose> others = flying.session.entities(world);
+    std::erase_if(others, [](const sim::EntityPose& e) { return e.kind == flight::kind::kF16; });
+    flight::acmi_entities(writer_, world, environment, flying.session.library, others,
+                          environment.atmosphere().geoid_undulation);
 }
 
 }  // namespace viper::fight

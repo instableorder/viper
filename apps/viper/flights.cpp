@@ -32,6 +32,9 @@ sim::LoadResult Flights::begin(std::vector<std::uint8_t> state) {
 }
 
 sim::LoadResult Flights::again() {
+    if (state_.empty()) {
+        return {.ok = false, .error = "no flight has begun yet", .warnings = {}};
+    }
     return load(state_);
 }
 

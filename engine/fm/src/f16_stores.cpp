@@ -2,6 +2,7 @@
 #include <viper/fm/table.hpp>
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -11,7 +12,8 @@ namespace viper::fm {
 
 F16StoresData::F16StoresData(const std::filesystem::path& data_fm) {
     const auto dir = data_fm / "stores";
-    const auto read = [&](Store s, const std::string& name) {
+    const auto read = [&](Store s) {
+        const std::string name{store_name(s)};
         const auto k = load_constants(dir / (name + ".csv"));
         StoreData& d = store[static_cast<std::size_t>(s)];
         d.mass = constant(k, "mass");
@@ -28,9 +30,9 @@ F16StoresData::F16StoresData(const std::filesystem::path& data_fm) {
         d.weapon = w->second;
         d.drag = load_table1(data_fm / "estimated" / ("store_drag_" + name + ".csv"));
     };
-    read(Store::kKestrel, "kestrel");
-    read(Store::kMerlin, "merlin");
-    read(Store::kTank370, "tank370");
+    read(Store::kKestrel);
+    read(Store::kMerlin);
+    read(Store::kTank370);
 
     const auto k = load_constants(dir / "stations.csv");
     const double x = constant(k, "x_store");
@@ -45,6 +47,13 @@ F16StoresData::F16StoresData(const std::filesystem::path& data_fm) {
     station[4] = {x, 0.0, constant(k, "z_centre")};
 }
 
+std::string_view store_name(Store store) noexcept {
+    constexpr std::array<std::string_view, kStoreKinds> kNames{"none", "kestrel", "merlin",
+                                                               "tank370"};
+    static_assert(!kNames.back().empty());  // one for each kind
+    return kNames[static_cast<std::size_t>(store)];
+}
+
 std::optional<std::array<Store, kStations>> parse_loadout(std::string_view text) {
     std::array<Store, kStations> out{};
     for (std::size_t i = 0; i < kStations; ++i) {
@@ -56,13 +65,13 @@ std::optional<std::array<Store, kStations>> parse_loadout(std::string_view text)
         text.remove_prefix(comma == std::string_view::npos ? text.size() : comma + 1);
         const bool outer = i <= 2 || i >= 6;
         const bool inboard = i == 3 || i == 5;
-        if (name == "-" || name == "none") {
+        if (name == "-" || name == store_name(Store::kNone)) {
             out[i] = Store::kNone;
-        } else if (name == "kestrel" && outer) {
+        } else if (name == store_name(Store::kKestrel) && outer) {
             out[i] = Store::kKestrel;
-        } else if (name == "merlin" && outer) {
+        } else if (name == store_name(Store::kMerlin) && outer) {
             out[i] = Store::kMerlin;
-        } else if (name == "tank370" && inboard) {
+        } else if (name == store_name(Store::kTank370) && inboard) {
             out[i] = Store::kTank370;
         } else {
             return std::nullopt;

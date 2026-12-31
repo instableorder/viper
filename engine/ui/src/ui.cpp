@@ -45,34 +45,8 @@ public:
     }
 };
 
-class Ui::Clicks final : public Rml::EventListener {
-public:
-    explicit Clicks(Ui& ui) : ui_(ui) {}
-    void ProcessEvent(Rml::Event& event) override {
-        // The clicked element, or the nearest ancestor with an id (a
-        // click on a button's text lands on the button's child).
-        Rml::Element* doc = event.GetTargetElement() != nullptr
-                                ? event.GetTargetElement()->GetOwnerDocument()
-                                : nullptr;
-        for (Rml::Element* e = event.GetTargetElement(); e != nullptr && e != doc;
-             e = e->GetParentNode()) {
-            if (!e->GetId().empty()) {
-                if (ui_.on_click_) {
-                    ui_.on_click_(e->GetId());
-                }
-                return;
-            }
-        }
-    }
-
-private:
-    Ui& ui_;
-};
-
 Ui::Ui(SDL_Window* window, Rml::RenderInterface& render, const std::filesystem::path& data)
-    : window_(window),
-      system_(std::make_unique<System>(window)),
-      clicks_(std::make_unique<Clicks>(*this)) {
+    : window_(window), system_(std::make_unique<System>(window)) {
     Rml::SetSystemInterface(system_.get());
     Rml::SetRenderInterface(&render);
     if (!Rml::Initialise()) {
@@ -93,26 +67,6 @@ Ui::~Ui() {
     Rml::Shutdown();
 }
 
-Rml::ElementDocument* Ui::show(const std::filesystem::path& rml) {
-    if (context_ == nullptr) {
-        return nullptr;
-    }
-    Rml::ElementDocument* doc = context_->LoadDocument(rml.string());
-    if (doc == nullptr) {
-        VIPER_LOG_ERROR("ui", "cannot load {}", rml.string());
-        return nullptr;
-    }
-    doc->AddEventListener(Rml::EventId::Click, clicks_.get());
-    doc->Show();
-    return doc;
-}
-
-void Ui::hide(Rml::ElementDocument* doc) {
-    if (doc != nullptr) {
-        doc->Hide();
-    }
-}
-
 bool Ui::visible() const {
     if (context_ == nullptr) {
         return false;
@@ -125,12 +79,10 @@ bool Ui::visible() const {
     return false;
 }
 
-bool Ui::handle_event(SDL_Event& event) {
-    if (context_ == nullptr || !visible()) {
-        return false;
+void Ui::handle_event(SDL_Event& event) {
+    if (context_ != nullptr && (visible() || event.type == SDL_EVENT_MOUSE_MOTION)) {
+        (void)RmlSDL::InputEventHandler(context_, window_, event);
     }
-    // RmlSDL returns true when the event should keep propagating.
-    return !RmlSDL::InputEventHandler(context_, window_, event);
 }
 
 void Ui::update(int width, int height) {

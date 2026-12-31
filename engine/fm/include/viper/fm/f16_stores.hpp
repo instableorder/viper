@@ -25,6 +25,9 @@ enum class Store : std::uint8_t { kNone, kKestrel, kMerlin, kTank370, kCount };
 inline constexpr std::size_t kStations = 9;
 inline constexpr std::size_t kStoreKinds = static_cast<std::size_t>(Store::kCount);
 
+// "none", "kestrel", "merlin" or "tank370": its name in the data.
+[[nodiscard]] std::string_view store_name(Store store) noexcept;
+
 // A loadout written as nine names for stations 1 to 9, separated by commas:
 // "-" or "none", "kestrel", "merlin", "tank370". Missiles go on the six outer
 // stations and the 370 gallon tank on the inboard wing stations 4 and 6, as

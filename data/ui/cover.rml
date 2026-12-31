@@ -1,0 +1,15 @@
+<rml>
+<head>
+    <title>A flight begins</title>
+    <link type="text/rcss" href="theme.rcss"/>
+    <link type="text/rcss" href="kit.rcss"/>
+    <style>
+        /* Nothing of the world shows until it is there. */
+        body { display: flex; align-items: center; justify-content: center; background-color: var(--black); }
+        console { width: 200dp; }
+    </style>
+</head>
+<body>
+    <console><div class="counter"><span class="name">Flight</span><win>STBY</win></div></console>
+</body>
+</rml>

@@ -31,6 +31,7 @@
 //     SeekerState and TargetId are absent from its line — the honest
 //     not-applicable, pinned against the world (the component really is not
 //     there) and against the file (the properties really are not written).
+//   * a round's name is its weapon's, and it goes with its burst.
 //   * a seeker round (a focused GuideWorld case) carries SeekerState (the state
 //     byte verbatim) and TargetId (the seeker's current target as an ACMI
 //     object id, the encoding the object lines and LockedTarget use).
@@ -286,7 +287,7 @@ VIPER_TEST("acmi: a jet-less sample carries one object per published entity, by 
         fl::AcmiWriter w{path, "two drones one shot", "2026-10-15T18:30:00Z"};
         CHECK(w.ok());
         w.sample(2.0);  // a jet-less sample
-        fl::acmi_entities(w, world, session.environment, poses,
+        fl::acmi_entities(w, world, session.environment, session.library, poses,
                           session.environment.atmosphere().geoid_undulation);
     }
     const std::string contents = read_file(path);
@@ -328,7 +329,7 @@ VIPER_TEST("acmi: a jet-less sample carries one object per published entity, by 
           std::string::npos);
 
     // The round: a missile, its launcher's side, and its speed, Mach and g.
-    CHECK(mun_line.find(",Type=Missile+Air+Air,Name=Munition,Coalition=Allies,Color=Blue") !=
+    CHECK(mun_line.find(",Type=Weapon+Missile,Name=TEST_ROUND,Coalition=Allies,Color=Blue") !=
           std::string::npos);
     // Speed and Mach from the pose's velocity and the atmosphere's sound speed
     // at its position — the same values the writer reads, taken from the world.
@@ -377,7 +378,7 @@ VIPER_TEST("acmi: a munition with a seeker carries its seeker state and target i
         fl::AcmiWriter w{path, "seeker", "2026-10-15T18:30:00Z"};
         CHECK(w.ok());
         w.sample(1.0);
-        fl::acmi_entities(w, *guide.world, guide.env, poses,
+        fl::acmi_entities(w, *guide.world, guide.env, library(), poses,
                           guide.env.atmosphere().geoid_undulation);
     }
     const std::string contents = read_file(path);
@@ -393,6 +394,60 @@ VIPER_TEST("acmi: a munition with a seeker carries its seeker state and target i
     const double mach = speed / guide.env.air(poses.front().ecef).sound_speed;
     CHECK(line.find(std::format(",Speed={:.2f}", speed)) != std::string::npos);
     CHECK(line.find(std::format(",Mach={:.3f}", mach)) != std::string::npos);
+
+    std::error_code ec;
+    fs::remove_all(path.parent_path(), ec);
+}
+
+// The published list keeps a round for a second after its burst. In the file it
+// must go at the burst: Tacview would show it hanging there, and its target
+// long gone from the place.
+VIPER_TEST("acmi: a round goes with its burst, anything else with the list") {
+    const fs::path path = scratch_acmi("burst");
+    GuideWorld guide(library());
+    const sim::SimId round =
+        guide.spawn(type_of(library(), "kestrel"), 6000.0, sim::Vec3{1, 0, 0}, 300.0, sim::SimId{});
+    const auto listed = [&] {
+        std::vector<sim::EntityPose> poses;
+        wp::collect_munitions(*guide.world, poses);
+        return poses;
+    };
+    std::vector<sim::EntityPose> with_decoys = listed();
+    CHECK(with_decoys.size() == 1);
+    for (const std::uint32_t kind : {wd::kind::kFlare, wd::kind::kChaff}) {
+        sim::EntityPose decoy = with_decoys.front();
+        decoy.id = 900 + kind;
+        decoy.kind = kind;
+        with_decoys.push_back(decoy);
+    }
+    {
+        fl::AcmiWriter w{path, "burst", "2026-10-15T18:30:00Z"};
+        const auto sample = [&](double seconds, const std::vector<sim::EntityPose>& poses) {
+            w.sample(seconds);
+            fl::acmi_entities(w, *guide.world, guide.env, library(), poses, 0.0);
+        };
+        sample(1.0, with_decoys);
+        sample(1.1, listed());  // the decoys are gone
+        sim::Ecs& ecs = guide.world->ecs();
+        const sim::Entity e = ecs.find(round);
+        wp::end_flight(ecs.get<wp::MunitionBody>(e), ecs.get<wd::Signature>(e),
+                       wp::end_reason::kFuzed, guide.world->tick());
+        CHECK(listed().size() == 1);
+        sample(1.2, listed());
+        sample(1.3, listed());
+    }
+    const std::string contents = read_file(path);
+    CHECK(contents.find(",Type=Weapon+Missile,Name=KESTREL,") != std::string::npos);
+    CHECK(contents.find(",Type=Misc+Decoy+Flare,Name=Flare,") != std::string::npos);
+    CHECK(contents.find(",Type=Misc+Decoy+Chaff,Name=Chaff,") != std::string::npos);
+    const std::string id = std::format("{:x}", fl::AcmiWriter::object_id(round.value));
+    CHECK(count_lines(contents, "\n" + id + ",T=") == 2);  // at 1.0 and 1.1 s
+    const std::string end = std::format("\n#1.20\n-{}\n#1.30\n", id);
+    CHECK(contents.size() >= end.size() && contents.ends_with(end));
+    for (const std::uint32_t kind : {wd::kind::kFlare, wd::kind::kChaff}) {
+        CHECK(count_lines(contents,
+                          std::format("\n-{:x}\n", fl::AcmiWriter::object_id(900 + kind))) == 1);
+    }
 
     std::error_code ec;
     fs::remove_all(path.parent_path(), ec);
@@ -418,7 +473,7 @@ VIPER_TEST("acmi: a pose whose entity the ECS cannot find is written neutral") {
         fl::AcmiWriter w{path, "neutral", "2026-10-15T18:30:00Z"};
         CHECK(w.ok());
         w.sample(0.0);
-        fl::acmi_entities(w, world, env, poses, env.atmosphere().geoid_undulation);
+        fl::acmi_entities(w, world, env, library(), poses, env.atmosphere().geoid_undulation);
     }
     const std::string contents = read_file(path);
     const std::string line = object_line(contents, fl::AcmiWriter::object_id(999));

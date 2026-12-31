@@ -74,6 +74,10 @@ public:
     // Advance one sim tick of dt seconds.
     void update(double dt, const KeyboardState& keyboard, ControlFrame& out);
 
+    // Move the axes that no device drives to these positions, one per control:
+    // the keyboard goes on from there.
+    void place_axes(std::span<const double> positions);
+
     // Which source drives an axis now: an alias, "keyboard", or "" for none.
     [[nodiscard]] std::string_view axis_source(std::size_t axis) const;
 
@@ -136,6 +140,9 @@ public:
     void emit(const ControlFrame& frame, sim::Tick tick, std::vector<sim::Command>& out);
     // Send every axis again at the next emit (after loading a snapshot).
     void resend_all();
+    // Append the release of every action held (when a menu takes the controls).
+    void release_held(const ControlFrame& frame, sim::Tick tick,
+                      std::vector<sim::Command>& out) const;
 
     [[nodiscard]] static double quantise(double v) noexcept;
 

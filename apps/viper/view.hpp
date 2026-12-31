@@ -87,6 +87,12 @@ public:
     void set_vr_origin(const std::array<xr::EyeView, 2>& eyes);
 };
 
+// A model `metres` ahead, `up_deg` above the middle of the view: level, its nose
+// turned 135 degrees from the line of sight towards the viewer's left, so that
+// it shows its front left.
+[[nodiscard]] render::ModelInstance ahead_of(const render::SceneView& v, render::ModelId model,
+                                             double metres, double up_deg);
+
 // The eyes of a headset nobody wears (--two-eyes): each sees 94 degrees across and 96 down, as in
 // the one Viper is flown with.
 [[nodiscard]] std::array<xr::EyeView, 2> headset_eyes(double pitch_deg, double roll_deg);

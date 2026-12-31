@@ -7,9 +7,9 @@
 // TAS, Mach, AoA, sideslip, AGL, throttle, gear, speed brakes, fuel). A sample
 // can also be opened without a jet (sample()) — a drone-vs-drone engagement
 // has no player aircraft — and acmi_entities() then writes one object per
-// entity of the published list (jet, drones, munitions), with type and colour
-// by side and, for the munitions, speed, Mach, g, seeker state and target id
-// as object properties. Times are sim seconds after ReferenceTime. With a
+// entity of the published list (jets, drones, munitions, decoys), with type and
+// colour by side and, for the munitions, speed, Mach, g, seeker state and target
+// id as object properties. Times are sim seconds after ReferenceTime. With a
 // radar, its scan and lock as Tacview's radar properties (filled by the caller
 // from the radar's presentation, avionics::RadarView).
 #pragma once
@@ -94,6 +94,8 @@ public:
     void object(const AcmiObject& o, double undulation, std::span<const AcmiProperty> extra = {});
     // An object that has gone (destroyed): its last sample is the last one.
     void remove(std::uint64_t id);
+    // The same for every object of earlier samples that is not one of these.
+    void remove_all_but(const std::set<std::uint64_t>& ids);
 
     // The ACMI object id of a SimId (the player's jet is 0x1001).
     [[nodiscard]] static std::uint64_t object_id(std::uint64_t sim_id) noexcept {
@@ -111,18 +113,23 @@ private:
 
 // One ACMI object per entity of the published list — the Session::entities()
 // shape: the jet, the drones, the munitions (sim::EntityPose, kind 100 + the
-// weapon type for a round) — on the writer's current sample (frame() or
-// sample()). Type and name follow the kind, coalition and colour the entity's
-// side (world::Signature::side: 0 blue, 1 red; the sim has no side enum), read
-// from the world's ECS by the pose's id. A munition also carries its speed and
-// Mach (from the pose's velocity and the atmosphere's sound speed at its
-// position), its available g, and — when the round has a seeker — its seeker
-// state and target id, as object properties; an unguided round has no seeker,
-// so those properties are absent, not zero. Reads the world and the
-// environment, never a Session. `poses` is written in the order given (the
-// published list is sorted by id); undulation is the mean sea level above the
-// ellipsoid, as for object().
+// weapon type for a round), the decoys — on the writer's current sample (frame()
+// or sample()). Objects of earlier samples that are no longer in the list are
+// removed, and so is a round when it bursts: the list keeps it for another
+// second, at rest where it burst.
+//
+// Type and name follow the kind (a munition's name is in `library`), coalition
+// and colour the entity's side (world::Signature::side: 0 blue, 1 red; the sim
+// has no side enum), read from the world's ECS by the pose's id. A munition also
+// carries its speed and Mach (from the pose's velocity and the atmosphere's
+// sound speed at its position), its available g, and — when the round has a
+// seeker — its seeker state and target id, as object properties; an unguided
+// round has no seeker, so those properties are absent, not zero. Reads the world
+// and the environment, never a Session. `poses` is written in the order given
+// (the published list is sorted by id); undulation is the mean sea level above
+// the ellipsoid, as for object().
 void acmi_entities(AcmiWriter& writer, const sim::World& world, const world::Environment& env,
-                   std::span<const sim::EntityPose> poses, double undulation);
+                   const weapons::WeaponLibrary& library, std::span<const sim::EntityPose> poses,
+                   double undulation);
 
 }  // namespace viper::flight

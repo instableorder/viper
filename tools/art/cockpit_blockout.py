@@ -29,7 +29,7 @@ Run with Blender 4.2 or later (or the bpy module, 5.x):
 Then check it:
     python3 tools/art/check_model.py build/cockpit/f16c_cockpit_blockout.glb --kind cockpit
 and fly with it:
-    viper --cockpit build/cockpit/f16c_cockpit_blockout.glb
+    viper --fly --cockpit build/cockpit/f16c_cockpit_blockout.glb
 """
 
 from __future__ import annotations

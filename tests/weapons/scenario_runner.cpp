@@ -19,12 +19,8 @@
 // for a round with a seeker — seeker state and target id as object
 // properties). ACMI has no discrete-event format, so the plan's events are
 // implicit in the object lifecycle: a munition's first object line is its
-// launch; its removal line (-id) is its fuzing/destruction (the runner removes
-// an object that was in the previous sample but is gone from the published
-// list now — the seen-set pattern the viper app's acmi_objects uses; a
-// munition that died in the tick the run ended in is still listed for one
-// second — the corpse window — so the runner writes its removal in a final
-// sample when the dump ends); and lock/lock-lost reads off the SeekerState
+// launch; its removal line (-id) is its fuzing/destruction; and lock/lock-lost
+// reads off the SeekerState
 // property changing across samples (an unguided round has no seeker, so it
 // carries neither property — honestly absent). The jet path (frame()) is NOT
 // called from the runner: the runner is not the live app and has no player
@@ -1835,8 +1831,16 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
     };
 
     bool cap_reached = true;
-    std::set<std::uint64_t> acmi_seen;  // the ACMI objects of the last sample
-    sim::Tick acmi_last_tick = 0;       // the last tick the loop processed
+    sim::Tick acmi_last_tick = 0;  // the last tick the loop processed
+    // The state at the end of `tick`: one object per published entity, in id order. The jet path
+    // (frame()) is deliberately NOT used: the runner has no player JetView pipeline; a jet
+    // shooter's jet is written as an ordinary object of the published list, once.
+    const auto sample_acmi = [&](sim::Tick tick) {
+        acmi->sample(static_cast<double>(tick) * sim::kTickSeconds);
+        flt::acmi_entities(*acmi, world, session.environment, session.library,
+                           acmi_poses(session, vehicles, world),
+                           session.environment.atmosphere().geoid_undulation);
+    };
     while (world.tick() < kTickCap) {
         const sim::Tick tick = world.tick();
         acmi_last_tick = tick;
@@ -2051,36 +2055,9 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
             }
             trace_rows.clear();
         }
-        // The ACMI sample (W08 P3c): a jet-less sample every kAcmiEveryTicks
-        // ticks, holding the end-of-tick state of the tick that just ran —
-        // the same tick the trace rows describe. One object per published
-        // entity via acmi_entities (the published list is sorted by id; the
-        // poses are written in that order), then the seen-set removal: an
-        // object of the previous sample that is gone from the published list
-        // now gets its removal line — the pattern the viper app's acmi_objects
-        // uses. ACMI has no discrete event lines, so the plan's events are
-        // implicit: launch is a munition's first object line, fuzed/destroyed
-        // its removal, and lock/lock-lost reads off the SeekerState property
-        // changing across samples (an unguided round has no seeker, so it
-        // carries neither property — honestly absent). The jet path (frame())
-        // is deliberately NOT called here: the runner has no player JetView
-        // pipeline; a jet shooter's jet is written as an ordinary object of
-        // the published list, once.
+        // The same tick the trace rows describe.
         if (acmi != nullptr && tick % kAcmiEveryTicks == 0) {
-            const std::vector<sim::EntityPose> poses = acmi_poses(session, vehicles, world);
-            acmi->sample(static_cast<double>(tick) * sim::kTickSeconds);
-            flt::acmi_entities(*acmi, world, session.environment, poses,
-                               session.environment.atmosphere().geoid_undulation);
-            std::set<std::uint64_t> now;
-            for (const sim::EntityPose& p : poses) {
-                now.insert(p.id);
-            }
-            for (const std::uint64_t id : acmi_seen) {
-                if (!now.contains(id)) {
-                    acmi->remove(id);
-                }
-            }
-            acmi_seen = std::move(now);
+            sample_acmi(tick);
         }
         events.clear();
         bool pending = false;
@@ -2154,39 +2131,9 @@ RunResult run_once(const Scenario& sc, std::uint64_t seed, const tg::DroneData& 
         r.end_tick = t->end_tick;
         r.reason = derive_reason(r, *t);
     }
-    // The ACMI dump ends with the engagement. A munition that died in the
-    // tick the run ended in is still in the published list — the dynamics
-    // keep a dead round for one full second so presentation and the runner
-    // see the end state, then destroy it (munition_system.cpp) — and the run
-    // stops at the death tick, so the in-sample removal that carries the
-    // fuzed/destroyed event when the run outlives the corpse would never be
-    // written. Write it here, in a final sample at the last tick the loop
-    // processed: the object's last sample is its last one, and the removal
-    // line ends it. A munition already removed in-sample (its corpse was
-    // destroyed while the run went on) is no longer in acmi_seen and is
-    // skipped; a round still flying at the tick cap is not done and stays.
-    if (acmi != nullptr) {
-        bool any_left = false;
-        for (const Track& t : tracks) {
-            if (t.done && acmi_seen.contains(t.mun_id.value)) {
-                any_left = true;
-            }
-        }
-        if (any_left) {
-            // W08 final review: if the loop's last processed tick was already
-            // an ACMI sample tick, the in-loop sample above opened it and wrote
-            // the corpse object; skip the extra sample() so the file does not
-            // carry a duplicate #T marker. The removals apply from the current
-            // file position either way.
-            if (acmi_last_tick % kAcmiEveryTicks != 0) {
-                acmi->sample(static_cast<double>(acmi_last_tick) * sim::kTickSeconds);
-            }
-            for (const Track& t : tracks) {
-                if (t.done && acmi_seen.contains(t.mun_id.value)) {
-                    acmi->remove(t.mun_id.value);
-                }
-            }
-        }
+    // The run stops at the tick the last munition dies: one more sample, for its removal.
+    if (acmi != nullptr && acmi_last_tick % kAcmiEveryTicks != 0) {
+        sample_acmi(acmi_last_tick);
     }
     return out;
 }

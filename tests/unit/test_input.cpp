@@ -12,6 +12,7 @@
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -242,6 +243,63 @@ VIPER_TEST("input: mapper, device identity, take-over and hot-plug") {
     CHECK(input::Mapper::match(ref, twins) == 0U);
     ref = *b.device("throttle");
     CHECK(!input::Mapper::match(ref, twins).has_value());
+}
+
+VIPER_TEST("input: the keyboard goes on from where a new flight has the controls") {
+    input::Bindings b;
+    std::vector<input::ParseError> errors;
+    CHECK(input::parse_bindings(kHotasBindings, b, errors));
+    input::Mapper m{flight::control_set()};
+    CHECK(m.set_bindings(b, fake_key).empty());
+    input::KeyboardState kb{};
+    input::ControlFrame f;
+    constexpr double dt = 1.0 / 400.0;
+    std::array<double, flight::axis::kCount> start{};
+    start[flight::axis::kThrottle] = 0.6;
+
+    // Nothing drives the throttle yet, then the keyboard does.
+    m.place_axes(start);
+    m.update(dt, kb, f);
+    CHECK(f.axes[flight::axis::kThrottle] == 0.6);
+    kb.down[75] = 1;  // PageUp
+    m.update(dt, kb, f);
+    CHECK(near(f.axes[flight::axis::kThrottle], 0.6 + 0.5 * dt));
+    kb.down[75] = 0;
+    m.update(dt, kb, f);
+    start[flight::axis::kThrottle] = 0.0;
+    m.place_axes(start);
+    m.update(dt, kb, f);
+    CHECK(f.axes[flight::axis::kThrottle] == 0.0);
+
+    // A throttle on the desk stays where the hand has it.
+    FakeHotas h;
+    h.throttle.axes[0] = 0.6;
+    const auto devices = h.connected();
+    m.attach(devices);
+    m.update(dt, kb, f);
+    h.throttle.axes[0] = 1.0;
+    m.update(dt, kb, f);
+    CHECK(f.axes[flight::axis::kThrottle] == 1.0);
+    m.place_axes(start);
+    m.update(dt, kb, f);
+    CHECK(f.axes[flight::axis::kThrottle] == 1.0);
+}
+
+VIPER_TEST("input: a menu that takes the controls lets go of what is held") {
+    const input::ControlSet& cs = flight::control_set();
+    const input::CommandEmitter em{cs, flight::command::kAxis, flight::command::kAction};
+    input::ControlFrame f;
+    f.axes.assign(cs.axes.size(), 0.0);
+    f.held.assign(cs.actions.size(), 0);
+    std::vector<sim::Command> out;
+    em.release_held(f, 7, out);
+    CHECK(out.empty());
+    f.held[flight::action::kWeaponRelease] = 1;
+    f.held[flight::action::kPause] = 1;  // the app's own
+    em.release_held(f, 7, out);
+    CHECK(out.size() == 1);
+    CHECK(out[0].type == flight::command::kAction && out[0].tick == 7);
+    CHECK(out[0].target == flight::action::kWeaponRelease && out[0].value == 0.0);
 }
 
 VIPER_TEST("input: command emitter sends changes only, quantised") {
