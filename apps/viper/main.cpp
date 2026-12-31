@@ -100,9 +100,8 @@
 //     --fly                fly at once, from the runway, without the main menu. So do --air,
 //                          --load, --fight, --record, --acmi, --vr, --paused, and everything
 //                          that is a camera, a viewer or a run with nobody there
-//     --menu               begin in the main menu, also with --record, --acmi, --paused, a camera
-//     or
-//                          a run with nobody there
+//     --menu               begin in the main menu, also with --record, --acmi, --paused,
+//                          --screenshot or --self-test (which then goes through the menus)
 //     --cockpit FILE       a cockpit model (.glb) in place of the code placeholder:
 //                          the head starts at its pt_eye_design (default
 //                          <cache dir>/models/f16c_cockpit.glb if tools/art/import_f16.py
@@ -936,10 +935,10 @@ std::optional<Options> parse_args(int argc, char** argv) {
                      "testbed)\n");
         return std::nullopt;
     }
-    if (o.menu && (o.testbed || o.vr || o.air || !o.load.empty())) {
+    if (o.menu && (o.testbed || o.vr || o.air || !o.load.empty() || !o.views.empty())) {
         std::fprintf(stderr,
-                     "--menu offers flights of its own: it goes without --air, --fight, --load, "
-                     "--bench, --testbed, --model and --vr\n");
+                     "--menu has flights and a camera of its own: it goes without --air, --fight, "
+                     "--load, --bench, --views, --testbed, --model and --vr\n");
         return std::nullopt;
     }
     // Cameras, viewers and runs with nobody there do without menus, and for now the headset.
@@ -1765,7 +1764,6 @@ int main(int argc, char** argv) {
             (void)world.submit(c);
         }
         stop_flying();
-        ImGui::SetWindowFocus(nullptr);  // the keys are the menu's, not an open panel's
         const auto flown = static_cast<int>(sim::seconds(world.tick()));
         menu->show_pause(sim::utc_text(jet.current().player.sim_days).substr(11, 5),
                          std::format("{}:{:02}", flown / 60, flown % 60));
@@ -2085,6 +2083,7 @@ int main(int argc, char** argv) {
     const double start_s = platform::seconds_since_start();
     const sim::Tick first_tick = world.tick();
     std::string test_failure;  // what the self-test found
+    bool menu_was_in_front = false;
     std::optional<viper::app::MenuTour> tour;
     if (o.self_test && menu) {
         tour.emplace();
@@ -2468,6 +2467,12 @@ int main(int argc, char** argv) {
         if (menu) {
             choose(menu->take_choice());
             menu->set_hidden(binding_screen->open());
+            // When a menu comes to the front the keys are its own, not those of an open panel.
+            const bool in_front = menu_open() && !binding_screen->open() && !ui.console_open();
+            if (in_front && !menu_was_in_front) {
+                ImGui::SetWindowFocus(nullptr);
+            }
+            menu_was_in_front = in_front;
         }
         const double now_s = platform::seconds_since_start();
         if (tour) {
@@ -3237,7 +3242,7 @@ int main(int argc, char** argv) {
                         warnings, errors);
         return 3;
     }
-    if (tour && !tour->finished()) {
+    if (tour && (tour->stuck() || !tour->finished())) {
         test_failure = std::format("the menus came to an end after {} keys", tour->keys_pressed());
     }
     if (!test_failure.empty()) {

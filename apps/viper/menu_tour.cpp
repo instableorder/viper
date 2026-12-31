@@ -39,11 +39,15 @@ constexpr Key kKeys[] = {
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kEnter},
-    // The one in the air. A developer's panel has the keys when the pause menu opens. End it.
+    // The one in the air. A developer's panel has the keys until the pause menu opens, and must not
+    // get them back after the controls. End the flight.
     {Screen::Main, kDown},
     {Screen::Main, kEnter},
     {Screen::None, SDLK_F5},
     {Screen::None, kEsc},
+    {Screen::Pause, kDown},
+    {Screen::Pause, kEnter},
+    {Screen::Pause, kEsc},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},

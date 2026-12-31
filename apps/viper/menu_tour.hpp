@@ -17,9 +17,9 @@ public:
     // Once per frame, with the screen that is open.
     void step(SDL_Window* window, Menu::Screen screen, double now_s, std::uint64_t frame);
 
-    // The screen for the next key does not come.
+    // Nothing has come of the last key for a minute.
     [[nodiscard]] bool stuck() const noexcept { return stuck_; }
-    // The last key, Exit, is pressed.
+    // The last key, Exit, is pressed: the game should end.
     [[nodiscard]] bool finished() const noexcept;
     [[nodiscard]] std::size_t keys_pressed() const noexcept { return next_; }
 
