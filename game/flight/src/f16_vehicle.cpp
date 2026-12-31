@@ -301,7 +301,10 @@ void F16Vehicle::publish(world::Kinematics& k, world::Signature& sig, bool first
 }
 
 void F16Vehicle::restore(sim::World& world) {
+    health_dead_ = false;
     world.ecs().each<FmState>([&](sim::Entity e, const FmState& st) {
+        health_dead_ =
+            world.ecs().has<world::Health>(e) && world.ecs().get<world::Health>(e).dead != 0;
         if (!world.ecs().has<world::Kinematics>(e) || !world.ecs().has<world::Signature>(e)) {
             VIPER_LOG_ERROR("flight",
                             "the jet in this snapshot lacks the shared world components "

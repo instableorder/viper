@@ -13,6 +13,7 @@
 #include <viper/sim/world.hpp>
 #include <viper/terrain/service.hpp>
 #include <viper/terrain/theatre.hpp>
+#include <viper/world/components.hpp>
 #include <viper/world/decoys.hpp>
 #include <viper/world/ids.hpp>
 
@@ -185,6 +186,35 @@ VIPER_TEST("flight world: the same over terrain") {
     CHECK(theatre.open(fs::path{VIPER_DATA_DIR} / "terrain" / "nellis-test", error));
     const viper::terrain::EnvironmentService ground{theatre};
     check_start_over_another_flight(&ground);
+}
+
+// The state hash does not cover what the jet's view shows but nobody saves.
+VIPER_TEST("flight world: after a load the view shows nothing of the last flight") {
+    Game selected;  // a store with a predicted impact, in the intercept's wind
+    CHECK(selected.load(state_of(intercept())));
+    CHECK(selected.world.submit({selected.world.tick(), fl::command::kSelectStation, 1, 1.0}));
+    selected.fly(1);
+    const std::vector<std::uint8_t> state = sim::save_snapshot(selected.world);
+
+    Game fresh;
+    CHECK(fresh.load(state));
+    const fl::JetView want = fresh.flying.session.flight.view(fresh.world);
+    CHECK(want.impact_valid);
+
+    Game used;
+    fi::Start stormy = on_the_runway();
+    stormy.spawn.wind_from_deg = 90.0;
+    stormy.spawn.wind_kt = 60.0;
+    CHECK(used.load(state_of(stormy)));
+    used.world.ecs().each<fl::PilotControls, viper::world::Health>(
+        [](sim::Entity, const fl::PilotControls&, viper::world::Health& h) { h.dead = 1; });
+    used.fly(1);
+    CHECK(used.flying.session.flight.view(used.world).dead);
+    CHECK(used.load(state));
+    const fl::JetView view = used.flying.session.flight.view(used.world);
+    CHECK(!view.dead);
+    CHECK(view.impact_valid);
+    CHECK(view.impact_point == want.impact_point);
 }
 
 VIPER_TEST("flight world: a start brings its seed, air, stores, radar and bandit") {

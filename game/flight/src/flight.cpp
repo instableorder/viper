@@ -193,9 +193,9 @@ Flight::Flight(sim::World& world, const std::filesystem::path& data_dir, world::
     // The air first, then the vehicles flying through it.
     world.add_system(sim::RateGroup::Physics, "flight.environment",
                      [this](sim::World& w) { update_wind(w); });
+    world.on_loaded([this](sim::World& w) { update_wind(w); });
     vehicles_ = std::make_unique<sim::Vehicles>(world);
     f16_ = &vehicles_->add(std::move(f16));
-    world.on_loaded([this](sim::World& w) { update_wind(w); });
 }
 
 Flight::~Flight() = default;
