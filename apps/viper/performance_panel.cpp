@@ -36,11 +36,9 @@ bool section(const char* label) {
 
 }  // namespace
 
-PerformancePanel::PerformancePanel(render::RenderSettings& settings, render::clouds::Weather& sky)
+PerformancePanel::PerformancePanel(render::RenderSettings& settings)
     : settings_(settings),
       start_(settings),
-      sky_(sky),
-      start_sky_(sky),
       render_scale_(settings.render_scale),
       sharp_to_(settings.sharp_to),
       clouds_march_scale_(settings.clouds_march_scale) {}
@@ -154,14 +152,6 @@ void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
     }
     ImGui::Checkbox("clouds", &settings_.clouds_on);
     ImGui::BeginDisabled(!settings_.clouds_on);
-    if (ImGui::BeginCombo("sky", std::string{sky_.name}.c_str())) {
-        for (const render::clouds::Weather* w : render::clouds::kWeathers) {
-            if (ImGui::Selectable(std::string{w->name}.c_str(), w->name == sky_.name)) {
-                sky_ = *w;
-            }
-        }
-        ImGui::EndCombo();
-    }
     for (const Quality q :
          {Quality::Film, Quality::Reference, Quality::High, Quality::Target, Quality::Low}) {
         const std::string label{render::clouds::quality_name(q)};
@@ -205,6 +195,9 @@ void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
         settings_.clouds_tuned = n;
     }
     slider("far clouds: kept from last frames", settings_.clouds_keep, 0.0, 0.98, "%.2f");
+    ImGui::SliderFloat("clouds: brightness", &settings_.clouds_look.bright, 0.7F, 1.6F, "%.2f");
+    ImGui::SliderFloat("clouds: lift the shade", &settings_.clouds_look.shade, 0.0F, 0.9F, "%.2f");
+    ImGui::SliderFloat("clouds: small bumps", &settings_.clouds_look.relief, 0.0F, 1.0F, "%.2f");
     draw_rays(renderer);
     ImGui::EndDisabled();
 }
@@ -247,9 +240,9 @@ void PerformancePanel::reset() {
     settings_.clouds_quality = start_.clouds_quality;
     settings_.clouds_tuned = start_.clouds_tuned;
     settings_.clouds_keep = start_.clouds_keep;
+    settings_.clouds_look = start_.clouds_look;
     settings_.clouds_far_view = start_.clouds_far_view;
     settings_.clouds_on = start_.clouds_on;
-    sky_ = start_sky_;
 }
 
 }  // namespace viper::app

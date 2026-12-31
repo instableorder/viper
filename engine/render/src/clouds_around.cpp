@@ -26,6 +26,12 @@ constexpr double kSunFar = 1.4e-3;
 // So much drier than for the last of them it is where there are no flat banks (g/kg).
 constexpr float kNoBanks = 0.4F;
 
+// One minus the cosine of the angle between two unit vectors, without its rounding.
+double apart(const sim::Vec3& a, const sim::Vec3& b) {
+    const sim::Vec3 d = a - b;
+    return 0.5 * sim::dot(d, d);
+}
+
 constexpr int kWetSize = 2048;  // two texels to the narrowest of its noise
 
 // Of clouds_weather_thrown.comp.
@@ -78,9 +84,6 @@ CloudsAround::CloudsAround(RenderContext& ctx, const clouds::Weather& weather,
     : ctx_(ctx), weather_(weather), map_(places) {
     kit_ = std::make_unique<CloudsKit>(ctx_.gpu(), across, 16);
     CloudsKit& kit = *kit_;
-    shapes_ = true;
-    glows_ = true;
-    air_ = {VIPER_BOX_HIGH_M, gpu::box_voxel(0), 1.0e6F, 0.0F};
     const auto [low, high] = all_cloudy();
     low_ = low;
     high_ = high;
@@ -106,7 +109,7 @@ CloudsAround::CloudsAround(RenderContext& ctx, const clouds::Weather& weather,
     wet_ = kit.image(wet, "clouds wet places");
     stirred_ = stirred_air(across);
     places_ = kit.map(as_stored(places));
-    noise = kit.small_eddies(true);
+    noise = kit.small_eddies();
     veils = kit.veils(weather, veil_numbers);
     if (!kit.ok() || !stirred_ok_) {
         VIPER_LOG_ERROR("render", "clouds: the weather around the aircraft could not be made");
@@ -156,28 +159,22 @@ CloudsAround::~CloudsAround() {
 }
 
 Image CloudsAround::stirred_air(VkSampler across) {
-    // Winter air under a lid: the lower storey of kBanks.
-    clouds::Weather like = clouds::kBanks;
-    like.banks = 0.0F;
-    like.depth = VIPER_STIRRED_DEEP_M;
     // What makes it is needed only once.
     CloudsKit kit(ctx_.gpu(), across, 16);
     Gpu& g = ctx_.gpu();
-    std::vector<clouds::Eddies> sizes = clouds::eddy_sizes(like);
-    std::erase_if(sizes, [](const clouds::Eddies& e) { return e.across > VIPER_STIRRED_SIZE; });
-    constexpr std::size_t kColumns = std::size_t{VIPER_WEATHER_COLUMNS} * VIPER_WEATHER_COLUMNS;
+    const std::vector<clouds::Eddies> sizes = clouds::eddy_sizes();
+    constexpr std::size_t kColumns = std::size_t{VIPER_STIRRED_COLUMNS} * VIPER_STIRRED_COLUMNS;
     Buffer columns = g.create_buffer(kColumns * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                      true, "clouds columns");
     ImageDesc desc =
         CloudsKit::volume(VK_FORMAT_R16_SFLOAT, VIPER_STIRRED_SIZE, VIPER_STIRRED_LAYERS, 5);
     Image made = kit.image(desc, "clouds stirred air");
     gpu::WeatherPush push{};
-    push.growth = like.growth;
+    push.growth = clouds::kStirredGrowth;
     push.seed = static_cast<int>(weather_.seed) * 1000 + 57;
-    push.lid_m = like.depth + 200.0F;
     Image before;
     for (std::size_t i = 0; kit.ok() && columns.mapped != nullptr && i < sizes.size(); ++i) {
-        CloudsKit::Stirred now = kit.stir(like, sizes[i], static_cast<int>(i), before, push);
+        CloudsKit::Stirred now = kit.stir(sizes[i], static_cast<int>(i), before, push);
         g.destroy(before);
         if (kit.ok() && i + 1 == sizes.size()) {
             VkImageView top = g.create_view(made, VK_IMAGE_VIEW_TYPE_3D, 0, 1);
@@ -224,34 +221,56 @@ std::vector<clouds::Place> CloudsAround::as_stored(std::vector<clouds::Place> pl
         const float at = std::clamp(p.banks, 0.0F, 1.0F) * static_cast<float>(dry_.size() - 1);
         const auto i = std::min(static_cast<std::size_t>(at), dry_.size() - 2);
         const float dry = std::lerp(dry_[i], dry_[i + 1], at - static_cast<float>(i));
-        p.banks = p.banks > 0.0F ? dry : dry_[0] + kNoBanks;
+        p.banks = p.banks > VIPER_BOX_SHARE_LEAST ? dry : dry_[0] + kNoBanks;
     }
     return places;
 }
 
-std::array<float, 2> CloudsAround::all_cloudy() const {
-    float low = VIPER_BOX_HIGH_M;
-    float high = 0.0F;
-    for (const clouds::Place& p : map_) {
-        if (p.heaps > 0.0F || p.closed > 0.2F || p.mid_closed > 0.2F || p.banks > 0.0F) {
-            const auto [from, to] = clouds::cloudy(weather_, p);
-            low = std::min(low, from);
-            high = std::max(high, to);
+std::optional<std::array<float, 2>> CloudsAround::cloudy_between(std::array<int, 2> from,
+                                                                 std::array<int, 2> to) const {
+    std::optional<std::array<float, 2>> range;
+    for (int j = from[1]; j < to[1]; ++j) {
+        for (int i = from[0]; i < to[0]; ++i) {
+            const auto at = [&](int x, int y) {
+                constexpr int kAll = clouds::kPlaces - 1;  // the map repeats
+                return map_[cell_of(x & kAll, y & kAll, clouds::kPlaces)];
+            };
+            const std::array corners{at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)};
+            const auto here = clouds::cloudy(weather_, corners);
+            if (here) {
+                const std::array<float, 2> so_far = range.value_or(*here);
+                range = {std::min(so_far[0], (*here)[0]), std::max(so_far[1], (*here)[1])};
+            }
         }
     }
-    high = std::min(high, VIPER_BOX_HIGH_M - VIPER_WEATHER_FIELD_FLOOR_M);
-    return {std::clamp(low, 0.0F, high), high};
+    return range;
+}
+
+std::array<float, 2> CloudsAround::all_cloudy() const {
+    const auto [low, high] =
+        cloudy_between({0, 0}, {clouds::kPlaces, clouds::kPlaces}).value_or(std::array{0.0F, 0.0F});
+    const float top = std::min(high, VIPER_BOX_HIGH_M - VIPER_WEATHER_FIELD_FLOOR_M);
+    return {std::clamp(low, 0.0F, top), top};
 }
 
 void CloudsAround::set_places(const std::vector<clouds::Place>& places) {
-    // How much a place has changed: 1 is what one just sees.
+    // How much a place has changed: 1 is what one just sees. Heights only count where there is
+    // cloud.
     const auto change = [](const clouds::Place& a, const clouds::Place& b) {
-        return std::abs(a.heaps - b.heaps) / 0.02F + std::abs(a.tall - b.tall) / 0.1F +
-               (std::abs(a.closed - b.closed) + std::abs(a.mid_closed - b.mid_closed)) / 0.01F +
-               std::abs(a.banks - b.banks) / 0.02F +
-               (std::abs(a.base - b.base) + std::abs(a.deep - b.deep) +
-                std::abs(a.mid_base - b.mid_base) + std::abs(a.mid_deep - b.mid_deep)) /
-                   25.0F;
+        const auto by = [&](float clouds::Place::* of, float seen) {
+            return std::abs(a.*of - b.*of) / seen;
+        };
+        using clouds::Place;
+        float all = by(&Place::heaps, 0.02F) + by(&Place::closed, 0.01F) +
+                    by(&Place::banks, 0.02F) + by(&Place::mid_closed, 0.01F);
+        if (std::max({a.heaps, a.closed, a.banks, b.heaps, b.closed, b.banks}) > 0.0F) {
+            all += by(&Place::tall, 0.1F) + by(&Place::base, 25.0F) + by(&Place::deep, 25.0F);
+        }
+        if (std::max(a.mid_closed, b.mid_closed) > 0.0F) {
+            all += by(&Place::mid_towers, 0.04F) + by(&Place::mid_base, 25.0F) +
+                   by(&Place::mid_deep, 25.0F);
+        }
+        return all;
     };
     std::array<float, clouds::kPlaces> columns{};  // the most in each, from south to north
     for (std::size_t i = 0; i < places.size(); ++i) {
@@ -262,8 +281,10 @@ void CloudsAround::set_places(const std::vector<clouds::Place>& places) {
     new_map_ = true;
     // What was there before may still stand.
     const auto [low, high] = all_cloudy();
-    low_ = std::min(low_, low);
-    high_ = std::max(high_, high);
+    if (high > low) {
+        low_ = high_ > low_ ? std::min(low_, low) : low;
+        high_ = std::max(high_, high);
+    }
     constexpr float kPlace = VIPER_AROUND_M / static_cast<float>(clouds::kPlaces);
     for (int box = 0; box < VIPER_BOXES; ++box) {
         const auto b = static_cast<std::size_t>(box);
@@ -316,19 +337,13 @@ std::array<int, 2> CloudsAround::cloudy_layers(int box, std::array<int, 2> tile)
         range[axis] = {static_cast<int>(std::floor(at / place)) - 1,
                        static_cast<int>(std::floor((at + tile_m(box)) / place)) + 1};
     }
-    float low = VIPER_BOX_HIGH_M;
-    float high = 0.0F;
-    for (int j = range[1][0]; j <= range[1][1]; ++j) {
-        for (int i = range[0][0]; i <= range[0][1]; ++i) {
-            constexpr int kAll = clouds::kPlaces - 1;
-            const auto [from, to] =
-                clouds::cloudy(weather_, map_[cell_of(i & kAll, j & kAll, clouds::kPlaces)]);
-            low = std::min(low, from);
-            high = std::max(high, to);
-        }
-    }
-    // Whole groups of layers.
     const int layers = gpu::box_layers(box);
+    const auto cloudy = cloudy_between({range[0][0], range[1][0]}, {range[0][1], range[1][1]});
+    if (!cloudy) {
+        return {layers, 0};
+    }
+    const auto [low, high] = *cloudy;
+    // Whole groups of layers.
     const float each = VIPER_BOX_HIGH_M / static_cast<float>(layers) * kLayers;
     const auto group = [&](float up) { return (up + VIPER_WEATHER_FIELD_FLOOR_M) / each; };
     const int first = std::clamp(static_cast<int>(std::floor(group(low))) * kLayers, 0, layers);
@@ -341,10 +356,11 @@ std::vector<CloudsAround::Piece> CloudsAround::pieces_of(const Strip& strip) {
     const int box = strip.box;
     const auto thin = static_cast<std::size_t>(strip.axis);
     const std::size_t length = 1 - thin;
-    // A part `wide` cells wide around the strip and as long as the box, of volumes with `size`
+    // A part `at_most` cells wide around the strip and as long as the box, of volumes with `size`
     // cells along a side.
-    const auto part = [&](int size, int wide, int first, int layers) {
+    const auto part = [&](int size, int at_most, int first, int layers) {
         const int tile = size / kTiles;
+        const int wide = std::min(at_most, size);
         Part p{.box = box, .from = {}, .size = {size, size}, .first = first, .layers = layers};
         p.from[thin] = strip.tile * tile - (wide - tile) / 2;
         p.size[thin] = wide;
@@ -429,16 +445,13 @@ std::vector<CloudsAround::Piece> CloudsAround::pieces_of(const Strip& strip) {
 gpu::WeatherPush CloudsAround::push_for(const Part& part) const {
     gpu::WeatherPush push{};
     push.to_sun = {to_sun_.x, to_sun_.y, to_sun_.z, 0.0F};
-    push.air = {VIPER_BOX_HIGH_M, gpu::box_voxel(part.box), 1.0e6F, 0.0F};
-    push.heaps = {weather_.heap, weather_.heap_tall, 0.0F, 0.0F};
-    push.deck = {weather_.cell, weather_.roll_long, weather_.rolls, 0.0F};
-    push.lid_m = weather_.depth + 200.0F;
-    push.swell_m = 0.45F * weather_.cells * std::min(weather_.depth, 700.0F);
+    push.voxel = gpu::box_voxel(part.box);
+    push.heaps = {weather_.heap, weather_.heap_tall};
+    push.deck = {weather_.cell, weather_.roll_long, weather_.rolls,
+                 0.45F * weather_.cells * std::min(weather_.depth, 700.0F)};
+    push.depth = weather_.depth;
     push.seed = static_cast<int>(weather_.seed) * 1000;
-    push.crowded = 1.0F;  // these are shapes
     push.dry = dry_[0] + 0.99F * kNoBanks;
-    push.before.x = VIPER_WEATHER_SHAPE_WATER;
-    push.most_high = VIPER_WEATHER_SHAPE_WATER;
     push.box = part.box;
     const std::array<int, 2>& middle = middle_[static_cast<std::size_t>(part.box)];
     push.middle = {static_cast<float>(middle[0]) * tile_m(part.box),
@@ -460,9 +473,9 @@ void CloudsAround::run(VkCommandBuffer cmd, const Piece& piece) {
         case Step::Clear:
             run("clouds_boxes_clear.comp", clear_sets_[static_cast<std::size_t>(piece.axis)], 4);
             break;
-        case Step::Ground: run("clouds_weather_sun.comp+GROUND+CLOUD_BOXES", ground_set_); break;
-        case Step::Sun: run("clouds_weather_sun.comp+CLOUD_BOXES", sun_set_); break;
-        case Step::Thrown: run("clouds_weather_thrown.comp+CLOUD_BOXES", thrown_set_); break;
+        case Step::Ground: run("clouds_weather_sun.comp+GROUND", ground_set_); break;
+        case Step::Sun: run("clouds_weather_sun.comp", sun_set_); break;
+        case Step::Thrown: run("clouds_weather_thrown.comp", thrown_set_); break;
     }
 }
 
@@ -513,7 +526,7 @@ void CloudsAround::add_pass(PrepareContext& ctx, Image& ground, std::vector<Piec
                        });
 }
 
-bool CloudsAround::make_all() {
+bool CloudsAround::make_all(std::uint32_t slot) {
     Gpu& g = ctx_.gpu();
     constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     g.submit_now([&](VkCommandBuffer cmd) {
@@ -521,6 +534,14 @@ bool CloudsAround::make_all() {
             transition(cmd, *i, kGeneral, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                        VK_ACCESS_2_MEMORY_WRITE_BIT);
         }
+        if (new_map_) {
+            CloudsKit::map_texels(as_stored(map_), staging_[slot].mapped);
+            transition(cmd, places_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            CloudsKit::copy_map(cmd, staging_[slot], places_);
+            new_map_ = false;
+        }
+        transition(cmd, places_, kRead, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     });
     constexpr std::array<int, 2> kAll{VIPER_BOX_SIZE, VIPER_BOX_SIZE};
     constexpr std::array<int, 2> kCells{VIPER_BOX_CLEAR_SIZE, VIPER_BOX_CLEAR_SIZE};
@@ -554,6 +575,10 @@ bool CloudsAround::make_all() {
         }
     }
     strips_.clear();
+    stale_ = {};
+    const auto [low, high] = all_cloudy();
+    low_ = low;
+    high_ = high;
     return kit_->ok();
 }
 
@@ -664,14 +689,14 @@ bool CloudsAround::work(PrepareContext& ctx, Image& ground) {
     return on_ground;
 }
 
-CloudsField::Changed CloudsAround::prepare(PrepareContext& ctx, const Now& now, Image& ground) {
+CloudsAround::Changed CloudsAround::prepare(PrepareContext& ctx, const Now& now, Image& ground) {
     if (!made_ || !follow(now.eye)) {
         for (int box = 0; box < VIPER_BOXES; ++box) {
             middle_[static_cast<std::size_t>(box)] = {
                 static_cast<int>(std::lround(now.eye.x / tile_m(box))),
                 static_cast<int>(std::lround(now.eye.y / tile_m(box)))};
         }
-        made_ = make_all();
+        made_ = make_all(ctx.slot);
         lit_ = false;
         VIPER_LOG_INFO("render",
                        "clouds: around {:.0f}, {:.0f} m, from {:.0f} to {:.0f} m over {:.0f} m",

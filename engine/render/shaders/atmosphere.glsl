@@ -177,7 +177,7 @@ vec3 air_lit(Medium m, float r, float mu_s, vec3 phases, float height, AirHere h
     }
     float left = (1.0 - low) * (1.0 - high);
     // Between two closed decks light goes to and fro.
-    float again = mix(1.0, frame.cloud_look.y, min(5.0 * high, 1.0));
+    float again = mix(1.0, frame.cloud_look.x, min(5.0 * high, 1.0));
     ms = mix(vec3(dot(ms, vec3(0.3, 0.5, 0.2))), ms, left);  // what comes through cloud is grey
     // Closed cloud leaves about a fifth, and that comes from all of its base, over a deck from below as well.
     // It is grey: air takes the blue out of sunlight, but the sky has put it back before.

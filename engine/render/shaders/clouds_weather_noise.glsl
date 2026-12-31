@@ -43,6 +43,9 @@ float smooth_noise(vec3 p, ivec3 cells, int seed) {
     vec2 y = mix(x.xz, x.yw, e.y);
     return 1.5 * mix(y.x, y.y, e.z);
 }
+// The same over the ground, `place` in squares: `cells` bumps to a square, whole numbers, or it would not repeat after
+// the last. `slice`: which cut through them, for more than one of the same size.
+float bumps(vec2 place, vec2 cells, float slice, int seed) { return smooth_noise(vec3(place * cells, slice), ivec3(ivec2(cells), 64), seed); }
 
 // Domes side by side, about one to a cell, with narrow creases where they meet: 1 on top, some -1.2 in the
 // creases.
@@ -64,10 +67,10 @@ float domes(vec3 p, ivec3 cells, int seed) {
 // Where clouds grow, 1, and where the air lies still, 0: regions of some kilometres, longer along the
 // wind. `growth`: the share of the sky they take.
 float growing(vec3 at, float growth, int seed) {
-    const ivec3 cells = ivec3(4, 9, 1);
+    const ivec2 cells = ivec2(4, 9);
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
-    float n = smooth_noise(vec3(place * vec2(cells.xy), 0.4), ivec3(cells.xy, 64), seed + 300) +
-              0.5 * smooth_noise(vec3(place * vec2(2 * cells.xy), 0.7), ivec3(2 * cells.xy, 64), seed + 301);
+    float n = bumps(place, vec2(cells), 0.4, seed + 300) +
+              0.5 * bumps(place, vec2(2 * cells), 0.7, seed + 301);
     // What this share of the noise lies above: it is spread about like a bell curve.
     float edge = 2.06 * (pow(1.0 - growth, 0.14) - pow(growth, 0.14));
     return smoothstep(edge - 0.18, edge + 0.18, n);

@@ -14,7 +14,6 @@
 //   FORCE   how strong the eddy in the middle of each cell is, and which way it turns
 //   MEAN    how strong they are on average at each height
 //           lays them over the water, on average as strong as the air there makes them (air.x)
-// At the end SLOPE, which is FORCE with all of them alike: how strong still smaller ones would be.
 #include "clouds_weather.glsl"
 #include "clouds_weather_noise.glsl"
 
@@ -28,7 +27,7 @@ layout(push_constant) uniform PushBlock {
 };
 layout(set = 0, binding = 0) uniform sampler3D before;  // the water, of all larger eddies
 layout(set = 0, binding = 1) uniform sampler3D force;
-#if defined(FORCE) || defined(SLOPE)
+#ifdef FORCE
 layout(set = 0, binding = 7, r16f) uniform writeonly image3D force_out;
 #elif !defined(MEAN)
 layout(set = 0, binding = 6, r32f) uniform writeonly image3D water;
@@ -66,7 +65,7 @@ float on_a_bell_curve(ivec3 c, int seed) {
 float eddy(float square, float middle) { return (middle - square) * exp(-0.5 * square); }
 
 void main() {
-#if defined(FORCE) || defined(SLOPE)
+#ifdef FORCE
     ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(0, 0, pc.first);
     if (any(greaterThanEqual(c, imageSize(force_out)))) {
         return;
@@ -78,9 +77,7 @@ void main() {
                       water_at(at + vec3(0.0, 0.0, way.z)) - water_at(at - vec3(0.0, 0.0, way.z))) / (2.0 * way);
     float high = mix(pc.flat_m, pc.tall_m, growing(at, pc.growth, pc.seed));
     float brings = length(slope.xy * vec2(pc.drawn, 1.0)) + high / pc.eddy_m * abs(slope.z);
-#ifdef FORCE
     brings *= on_a_bell_curve(c, pc.seed + pc.axis);
-#endif
     imageStore(force_out, c, vec4(1000.0 * brings));  // half floats are finest around 1
 #elif defined(MEAN)
     int layer = int(gl_GlobalInvocationID.z);

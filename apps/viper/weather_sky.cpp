@@ -56,19 +56,33 @@ clouds::Place place_of(const world::Weather& w, double base_m) noexcept {
     // The largest of them are some 640 m in radius, and as high as clouds_low_shapes.glsl,
     // cumulus(), makes them.
     p.tall = static_cast<float>(std::clamp((deep / 640.0 - 0.8) / 1.9, 0.15, 1.6));
-    p.base = static_cast<float>(std::max(w.low.base - base_m, 60.0));
+    // There has to be room for them under the top of the boxes, and for rain a mass of cloud that
+    // is deep enough to be dark (Place::deep).
+    // It sinks as the rain grows, not at its first drops.
+    const double pours = heaped * ramp(std::sqrt(std::max(w.rain, 0.0)), 0.3, 2.4);
+    const double highest = std::lerp(3800.0, 2700.0, pours);
+    p.base = static_cast<float>(std::clamp(w.low.base - base_m, 60.0, highest));
     // Of heaps that have grown together only the lower part is one mass, unless it rains out of
     // them.
     const double massive = (1.0 - heaped) * deep + heaped * std::min(deep, 420.0 + 2600.0 * shower);
-    p.deep = static_cast<float>(std::clamp(massive, 260.0, 3300.0));
+    p.deep =
+        clouds::sheet_that_fits(p.base, static_cast<float>(std::clamp(massive, 260.0, 3300.0)));
     p.sight = static_cast<float>(std::clamp(w.sight, 0.4, 200.0));
     p.veil = static_cast<float>(1.6 * std::clamp(w.high.cover, 0.0, 1.0));
     // Middle cloud: flocks at first, then one sheet, the deeper the less of the sky is left. It has
     // to fit under the top of the boxes.
     const double mid = std::clamp(w.middle.cover, 0.0, 1.0);
     p.mid_closed = clouds::sheet_that_covers(static_cast<float>(mid));
-    p.mid_base = static_cast<float>(std::clamp(w.middle.base - base_m, 400.0, 4000.0));
-    p.mid_deep = static_cast<float>(170.0 + 480.0 * ramp(mid, 0.5, 1.0));
+    if (mid > 0.0) {
+        p.mid_base = static_cast<float>(std::clamp(w.middle.base - base_m, 400.0, 4000.0));
+    }
+    p.mid_towers = static_cast<float>(std::clamp(w.middle.heaped, 0.0, 1.0));
+    const double sheet_deep = 170.0 + 480.0 * ramp(mid, 0.5, 1.0);
+    // Also with their lobes they have to end under VIPER_BOX_CLOUDS_TOP_M.
+    const double towers_deep =
+        std::clamp(w.middle.top - w.middle.base, 300.0, 4500.0 - static_cast<double>(p.mid_base));
+    p.mid_deep = static_cast<float>(
+        std::lerp(sheet_deep, towers_deep, std::clamp(w.middle.heaped, 0.0, 1.0)));
     // Over that the cirrostratus gets so thick before rain that the sun is a pale patch.
     p.lid = static_cast<float>(4.5 * ramp(w.high.cover, 0.7, 1.0) * ramp(mid, 0.2, 0.8));
     return p;
@@ -105,7 +119,11 @@ std::vector<clouds::Place> with_heights(std::vector<clouds::Place> places) {
     lend(&clouds::Place::base, [](const clouds::Place& p) {
         return p.heaps > 0.0F || p.closed > 0.0F || p.banks > 0.0F;
     });
-    lend(&clouds::Place::mid_base, [](const clouds::Place& p) { return p.mid_closed > 0.0F; });
+    // Nor do towers turn into a sheet there.
+    for (float clouds::Place::* of :
+         {&clouds::Place::mid_base, &clouds::Place::mid_deep, &clouds::Place::mid_towers}) {
+        lend(of, [](const clouds::Place& p) { return p.mid_closed > 0.0F; });
+    }
     return places;
 }
 
@@ -115,7 +133,7 @@ std::vector<clouds::Place> places_around(const world::WeatherModel& model, doubl
                                          const std::array<double, 2>& away) {
     std::vector<clouds::Place> all;
     all.reserve(static_cast<std::size_t>(clouds::kPlaces) * clouds::kPlaces);
-    const auto wide = static_cast<double>(clouds::places_wide(clouds::kAround));
+    const auto wide = static_cast<double>(clouds::kPlacesWide);
     const double cell = wide / clouds::kPlaces;
     // Each stands for all places that lie a whole number of repeats from it: the one next to the
     // aircraft counts.
@@ -163,7 +181,7 @@ WeatherSky::WeatherSky(const world::WeatherModel& model, std::array<double, 2> a
 
 std::array<double, 2> WeatherSky::drift(double days) const noexcept {
     const world::Climate& c = model_.climate();
-    const auto wide = static_cast<double>(clouds::places_wide(sky_));
+    const auto wide = static_cast<double>(clouds::kPlacesWide);
     return {std::remainder(c.drift_east * 86400.0 * days, wide),
             std::remainder(c.drift_north * 86400.0 * days, wide)};
 }
@@ -180,7 +198,7 @@ bool WeatherSky::update(render::Renderer& renderer, const sim::Vec3& eye, double
         clouds::plane_at(sim::to_degrees(at.latitude), sim::to_degrees(at.longitude));
     const std::array<double, 2> gone = drift(days);
     const Map now{place[0] - gone[0], place[1] - gone[1], days};
-    const auto wide = static_cast<double>(clouds::places_wide(sky_));
+    const auto wide = static_cast<double>(clouds::kPlacesWide);
     const auto apart = [wide](const Map& a, const Map& b) {
         return std::hypot(std::remainder(a.x - b.x, wide), std::remainder(a.y - b.y, wide));
     };

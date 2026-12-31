@@ -221,18 +221,21 @@ vec4 lay_veils(vec4 m, ViewData v, vec3 dir, float surface) {
 }
 #endif
 
+// How much less of the ground is sharp behind thin cloud than there is of it.
+const float BLURS = 3.0;
+
 // Of the ground behind thin cloud only what has met no droplet is sharp. The rest has gone a few degrees aside. The sky
 // looks the same either way.
 vec4 blur_behind(vec4 m, float climb) {
     float down = 1.0 - smoothstep(-0.12, -0.03, climb);
-    if (pc.blurs * down <= 0.0 || m.a < 0.01 || m.a > 0.99) {
+    if (down <= 0.0 || m.a < 0.01 || m.a > 0.99) {
         return m;
     }
     vec4 behind = textureLod(behind_image, vec3(in_ndc * 0.5 + 0.5, gl_ViewIndex), 0.0);
     if (behind.a < 0.01) {
         return m;
     }
-    float sharp = pow(m.a, 1.0 + pc.blurs * down);
+    float sharp = pow(m.a, 1.0 + BLURS * down);
     return vec4(m.rgb + (m.a - sharp) / behind.a * behind.rgb, sharp);
 }
 
@@ -277,7 +280,7 @@ void main() {
 #endif
     m = blur_behind(m, dot(dir, v.eye_up.xyz));
 #ifdef FAR
-    if (far.reach.w > 0.0) {
+    if (far.reach.z > 0.0) {
         m = lay_veils(m, v, dir, surface);
     }
 #endif
