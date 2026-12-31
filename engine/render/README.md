@@ -190,6 +190,10 @@ renewed in each frame; when it jumps, all. With `VIPER_SMALL_CLOUDS` all of it i
 - *Small towers half way up* (`small_towers`, `Place::mid_towers`; altocumulus castellanus): bands of thin cloud on one level, out of parts of which turrets rise,
   the same balls on balls as cumulus. The weather model has them (`CloudLayer::heaped` of its middle layer) from the night to noon of days with moist, unstable air: a sign of
   storms to come, over Nevada in summer. They cover some 0.05 to 0.1 less of the sky than the weather says.
+- *Where there may be cloud* at a place is said once, in `box_low_clouds` and `box_middle_clouds` (`shaders/clouds_boxes.h`), for the shader that makes the
+  shapes and for the C++ that says which layers are made anew. A new form has to say there how far it reaches. All ends 4,850 m over the sky's base
+  (`VIPER_BOX_CLOUDS_TOP_M`): what would be higher gets lower, the higher the more (`box_fitted`), so that tops do not end at one height.
+- *Noise over the ground* is `bumps` (`clouds_weather_noise.glsl`), which cannot fail to repeat with the field.
 - *Missing:* storms with anvils, fog on the ground, rain one can see falling.
 
 *Veils of ice*: cirrus, cirrostratus, cirrocumulus. No volume: maps of how deep the ice is (`clouds_veil.comp`: threads that trail from heads), one

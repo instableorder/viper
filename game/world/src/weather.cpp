@@ -409,7 +409,8 @@ WeatherModel::Air WeatherModel::air_at(const std::vector<Low>& lows, double x, d
     const double longitude = c.longitude + x / (kKmPerDegree * dm::cos(c.latitude * kRad));
     Air a;
     a.heat = clamp01(1.25 * sun_height(latitude, longitude, days, 2.0));
-    a.middle_base = kNone;
+    double middle_all = 0.0;  // of all lows, and its height by how much each has of it
+    double middle_heights = 0.0;
     double quiet = 1.0;  // how little of any front there is
     double wet = 0.0;    // rain, before it is ragged
     const double ragged = noise(x, y, days, 170.0, 0.8, kRagged, doubt);
@@ -434,10 +435,9 @@ WeatherModel::Air WeatherModel::air_at(const std::vector<Low>& lows, double x, d
         const double strong = 0.6 + 0.4 * std::min(l.depth / 20.0, 1.5);
         a.veil = both(a.veil, clamp01(1.05 * veil));
         a.middle = both(a.middle, clamp01(1.1 * middle));
-        if (middle > 0.05) {
-            a.middle_base = std::min(
-                a.middle_base, 1500.0 + 3300.0 * ramp(warm, 60.0, 620.0) + 900.0 * (1.0 - l.moist));
-        }
+        middle_all += middle;
+        middle_heights +=
+            middle * (1500.0 + 3300.0 * ramp(warm, 60.0, 620.0) + 900.0 * (1.0 - l.moist));
         // Not much falls out of a dry one: less than half as moist, it hardly rains.
         const double falls = ramp(l.moist, 0.32, 1.0);
         wet += strong * falls * (0.62 * rain_ahead + 0.55 * core + 3.0 * band + 0.25 * behind);
@@ -452,6 +452,7 @@ WeatherModel::Air WeatherModel::air_at(const std::vector<Low>& lows, double x, d
         a.line = both(a.line, band * (0.3 + 0.7 * l.moist));
         quiet *= 1.0 - clamp01(std::max({middle, sheet, cold_air}));
     }
+    a.middle_base = middle_all > 0.0 ? middle_heights / middle_all : 3500.0;
     a.rain = std::max(wet * (1.0 + 0.45 * noise(x, y, days, 60.0, 0.2, kAir, doubt)) - 0.10, 0.0);
 
     // Between the lows.
@@ -626,7 +627,8 @@ Weather WeatherModel::weather_at(double latitude, double longitude, double days,
     }
     const double dry = season(c.dew_spread, days) * (0.55 + 0.45 * noon) *
                        (1.0 + 0.22 * noise(x, y, days, 700.0, 2.2, kDry, doubt)) *
-                       (1.0 - 0.55 * a.deck) * (1.0 - 0.22 * (a.showers > 0.0 ? a.thunder : 0.0)) *
+                       (1.0 - 0.55 * a.deck) *
+                       (1.0 - 0.22 * a.thunder * ramp(a.showers, 0.002, 0.03)) *
                        (1.0 + 0.4 * (1.0 - c.sea) * a.cold);
     // Air holds no more than comes with it: over a desert that is little even on days with storms.
     const double most = season(c.temperature, days) - season(c.dew_spread, days) + 15.0 +
@@ -643,8 +645,10 @@ Weather WeatherModel::weather_at(double latitude, double longitude, double days,
         std::clamp(125.0 * std::max(dry, 0.0) * (1.0 - 0.35 * thunder), 350.0, 4200.0);
     const double heaps = std::max(a.heaps, 0.85 * near);
     const double sheets = std::max(a.deck, fog);
-    if (heaps > 0.01 || sheets > 0.01) {
-        const double flat = sheets / (sheets + heaps * (1.0 - 0.6 * sheets));
+    {
+        // Without any it says where cumulus would begin.
+        const double none = 0.01 * (1.0 - ramp(sheets + heaps, 0.01, 0.1));
+        const double flat = sheets / (sheets + heaps * (1.0 - 0.6 * sheets) + none);
         const double grown = std::max(
             a.heaps_deep,
             900.0 + (4300.0 + 4200.0 * std::max(a.thunder, ramp(thunder, 0.0, 0.2))) * near);
@@ -652,20 +656,29 @@ Weather WeatherModel::weather_at(double latitude, double longitude, double days,
         const double lies = ramp(fog - a.deck, -0.15, 0.15) * ramp(fog, 0.05, 0.4);
         const double base = flat * a.deck_base + (1.0 - flat) * lifted;
         const double deep = flat * a.deck_deep + (1.0 - flat) * grown;
-        w.low.cover = both(sheets, heaps * (1.0 - 0.5 * sheets));
         w.low.base = c.elevation + (1.0 - lies) * base;
         w.low.top = w.low.base + (1.0 - lies) * deep + lies * (60.0 + 220.0 * fog);
         w.low.heaped = (1.0 - flat) * (1.0 - lies);
+        if (heaps > 0.01 || sheets > 0.01) {
+            w.low.cover = both(sheets, heaps * (1.0 - 0.5 * sheets));
+        }
     }
-    if (a.middle > 0.02) {
-        w.middle = {a.middle, std::max(a.middle_base, w.low.cover > 0.3 ? w.low.base + 900.0 : 0.0),
-                    0.0, 0.0};
-        w.middle.top = w.middle.base + 500.0 + 2200.0 * a.middle;
-    }
-    if (a.castles > 0.02 && a.castles > a.middle) {
-        // They need the height that cumulus from the ground do not yet reach.
-        const double base = std::max(a.castles_base, w.low.cover > 0.1 ? w.low.base + 600.0 : 0.0);
-        w.middle = {a.castles, base, base + 500.0 + 1100.0 * a.castles, 1.0};
+    if (a.middle > 0.02 || a.castles > 0.02) {
+        // One of the two, whichever there is more of. Where low cloud covers much of the sky they
+        // lie well over it: small towers need the height that cumulus from the ground do not yet
+        // reach.
+        const double towers = ramp(a.castles / (a.castles + a.middle), 0.4, 0.6);
+        const auto over = [&](double height, double room, double few, double many) {
+            return height +
+                   ramp(w.low.cover, few, many) * std::max(w.low.base + room - height, 0.0);
+        };
+        const double sheet_base = over(a.middle_base, 900.0, 0.2, 0.4);
+        const double towers_base = over(a.castles_base, 600.0, 0.05, 0.2);
+        w.middle.cover = std::max(a.middle, a.castles);
+        w.middle.base = sheet_base + towers * (towers_base - sheet_base);
+        w.middle.top = w.middle.base + 500.0 + (1.0 - towers) * 2200.0 * a.middle +
+                       towers * 1100.0 * a.castles;
+        w.middle.heaped = towers;
     }
     if (a.veil > 0.02) {
         w.high = {a.veil, 8200.0 - 1200.0 * c.sea, 9400.0 - 1200.0 * c.sea, 0.0};

@@ -62,7 +62,8 @@ struct Climate {
     [[nodiscard]] static Climate load(const std::filesystem::path& csv);
 };
 
-// One storey of cloud.
+// One storey of cloud. The low one says where cumulus would begin also if there are none (`cover`
+// 0): haze goes by that.
 struct CloudLayer {
     double cover = 0.0;  // share of the sky, 0..1
     double base = 0.0;   // m above sea level

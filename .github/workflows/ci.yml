@@ -246,11 +246,12 @@ jobs:
           python3 -I - $out/rows.jsonl <<'EOF'
           import json, sys
           rows = [json.loads(line) for line in open(sys.argv[1])]
-          assert [r["camera"]["name"] for r in rows] == ["target", "later", "reference"], rows
+          assert [r["camera"]["name"] for r in rows] == ["target", "later", "reference", "weather"], rows
           for r in rows:
               names = [p["name"] for p in r["passes"]]
               step = "clouds smooth" if r["camera"]["name"] == "reference" else "clouds far"
-              assert r["clouds"]["sky"] == "around,closing=0.7" and r["clouds"]["max_samples"] == 64, r["clouds"]
+              sky = "weather" if r["camera"]["name"] == "weather" else "around,closing=0.7"
+              assert r["clouds"]["sky"].startswith(sky) and r["clouds"]["max_samples"] == 64, r["clouds"]
               assert {"clouds march", step, "clouds upsample"} <= set(names), names
           EOF
       - name: VR smoke test (OpenXR, Monado's simulated headset and null compositor)

@@ -56,21 +56,29 @@ clouds::Place place_of(const world::Weather& w, double base_m) noexcept {
     // The largest of them are some 640 m in radius, and as high as clouds_low_shapes.glsl,
     // cumulus(), makes them.
     p.tall = static_cast<float>(std::clamp((deep / 640.0 - 0.8) / 1.9, 0.15, 1.6));
-    p.base = static_cast<float>(std::max(w.low.base - base_m, 60.0));
+    // There has to be room for them under the top of the boxes, and for rain a mass of cloud that
+    // is deep enough to be dark (Place::deep).
+    // It sinks as the rain grows, not at its first drops.
+    const double pours = heaped * ramp(std::sqrt(std::max(w.rain, 0.0)), 0.3, 2.4);
+    const double highest = std::lerp(3800.0, 2700.0, pours);
+    p.base = static_cast<float>(std::clamp(w.low.base - base_m, 60.0, highest));
     // Of heaps that have grown together only the lower part is one mass, unless it rains out of
     // them.
     const double massive = (1.0 - heaped) * deep + heaped * std::min(deep, 420.0 + 2600.0 * shower);
-    p.deep = static_cast<float>(std::clamp(massive, 260.0, 3300.0));
+    p.deep =
+        clouds::sheet_that_fits(p.base, static_cast<float>(std::clamp(massive, 260.0, 3300.0)));
     p.sight = static_cast<float>(std::clamp(w.sight, 0.4, 200.0));
     p.veil = static_cast<float>(1.6 * std::clamp(w.high.cover, 0.0, 1.0));
     // Middle cloud: flocks at first, then one sheet, the deeper the less of the sky is left. It has
     // to fit under the top of the boxes.
     const double mid = std::clamp(w.middle.cover, 0.0, 1.0);
     p.mid_closed = clouds::sheet_that_covers(static_cast<float>(mid));
-    p.mid_base = static_cast<float>(std::clamp(w.middle.base - base_m, 400.0, 4000.0));
+    if (mid > 0.0) {
+        p.mid_base = static_cast<float>(std::clamp(w.middle.base - base_m, 400.0, 4000.0));
+    }
     p.mid_towers = static_cast<float>(std::clamp(w.middle.heaped, 0.0, 1.0));
     const double sheet_deep = 170.0 + 480.0 * ramp(mid, 0.5, 1.0);
-    // The boxes end some 4,600 m over their base.
+    // Also with their lobes they have to end under VIPER_BOX_CLOUDS_TOP_M.
     const double towers_deep =
         std::clamp(w.middle.top - w.middle.base, 300.0, 4500.0 - static_cast<double>(p.mid_base));
     p.mid_deep = static_cast<float>(

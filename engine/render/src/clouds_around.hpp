@@ -26,6 +26,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <shared.h>
 #include <vector>
 
@@ -96,7 +97,9 @@ private:
 
     static constexpr int kTiles = 16;
     static constexpr int kTile = VIPER_BOX_SIZE / kTiles;  // voxels of the field
-    static constexpr int kLayers = 8;                      // of the field in one piece
+    // clouds_boxes_store.comp says for so many voxels at once whether there is cloud.
+    static_assert(VIPER_BOX_SIZE == 4 * VIPER_BOX_CLEAR_SIZE);
+    static constexpr int kLayers = 8;  // of the field in one piece
     enum class Step : std::uint8_t { Field, Clear, Ground, Sun, Thrown };
     struct Piece {
         Step step = Step::Field;
@@ -122,7 +125,11 @@ private:
     [[nodiscard]] Image stirred_air(VkSampler across);
     // The map as the shaders read it: that dryness as Place::banks.
     [[nodiscard]] std::vector<clouds::Place> as_stored(std::vector<clouds::Place> places) const;
-    // Between which heights over the base there is any cloud anywhere (m).
+    // Between which heights over the base there may be any cloud between these places of the map
+    // (m).
+    [[nodiscard]] std::optional<std::array<float, 2>> cloudy_between(std::array<int, 2> from,
+                                                                     std::array<int, 2> to) const;
+    // The same for all of it, as far as the boxes reach.
     [[nodiscard]] std::array<float, 2> all_cloudy() const;
     [[nodiscard]] std::vector<Piece> pieces_of(const Strip& strip);
     [[nodiscard]] gpu::WeatherPush push_for(const Part& part) const;
@@ -130,7 +137,7 @@ private:
     // `pieces`: all of the same step.
     void add_pass(PrepareContext& ctx, Image& ground, std::vector<Piece> pieces);
     // Makes all boxes, at once.
-    [[nodiscard]] bool make_all();
+    [[nodiscard]] bool make_all(std::uint32_t slot);
     // Moves the boxes to where the eye is, and says which strips are to be made for that. False: it
     // has jumped.
     [[nodiscard]] bool follow(float2 eye);

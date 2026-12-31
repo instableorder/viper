@@ -92,6 +92,9 @@ struct Place {
 [[nodiscard]] float covered_by_sheet(float closed) noexcept;
 [[nodiscard]] float heaps_that_cover(float share) noexcept;
 [[nodiscard]] float sheet_that_covers(float share) noexcept;
+// How deep a sheet can be that begins at Place::base, if it would be `deep`: the boxes end
+// somewhere.
+[[nodiscard]] float sheet_that_fits(float base, float deep) noexcept;
 // On a grid of kPlaces along each side, which repeats after kPlacesWide (m).
 inline constexpr int kPlaces = 64;
 inline constexpr float kPlacesWide = 655360.0F;
@@ -100,8 +103,14 @@ inline constexpr float kPlacesWide = 655360.0F;
 [[nodiscard]] Place between(const Place& a, const Place& b, float part) noexcept;
 // A place between those, `x` and `y` in the field (m).
 [[nodiscard]] Place place_at(std::span<const Place> places, float x, float y) noexcept;
-// Between which heights over the sky's base there may be any cloud at a place (m).
-[[nodiscard]] std::array<float, 2> cloudy(const Weather& weather, const Place& place) noexcept;
+// Between which heights over the sky's base there may be any cloud where the map goes over from one
+// of these places to the next (m); nothing if there is none at any of them.
+[[nodiscard]] std::optional<std::array<float, 2>> cloudy(const Weather& weather,
+                                                         std::span<const Place> places) noexcept;
+
+// Up to which height over the sky's base smoke rises there (m): it is drawn before all clouds or
+// after them, and so may not reach them. Where there are hardly any it goes on between them.
+[[nodiscard]] float smoke_ends(const Weather& weather, const Place& place) noexcept;
 
 // What is left on average of the light on the air under the low clouds, and under what lies above
 // those: 1 all of it.

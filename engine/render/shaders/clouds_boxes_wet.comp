@@ -24,10 +24,10 @@ void main() {
     float sum = 0.0;
     float squares = 0.0;
     for (int i = 0; i < 7; ++i) {
-        sum += strong[i] * smooth_noise(vec3(place * float(cells[i]), 0.37), ivec3(cells[i], cells[i], 64), pc.seed + 471 + i);
+        sum += strong[i] * bumps(place, vec2(cells[i]), 0.37, pc.seed + 471 + i);
         squares += strong[i] * strong[i];
     }
-    float n = smooth_noise(vec3(place * 7.0, 0.35), ivec3(7, 7, 64), pc.seed + 705) +
-              0.6 * smooth_noise(vec3(place * 17.0, 0.35), ivec3(17, 17, 64), pc.seed + 706);
+    float n = bumps(place, vec2(7.0), 0.35, pc.seed + 705) +
+              0.6 * bumps(place, vec2(17.0), 0.35, pc.seed + 706);
     imageStore(wet, ivec2(gl_GlobalInvocationID.xy), vec4(sum / (SPREAD * sqrt(squares)), smoothstep(-0.55, 0.75, n), 0.0, 0.0));
 }

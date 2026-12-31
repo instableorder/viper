@@ -6,6 +6,7 @@
 #include <clouds_boxes.h>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <shared.h>
 #include <type_traits>
@@ -190,20 +191,41 @@ Place place_at(std::span<const Place> places, float x, float y) noexcept {
     return between(between(look(0, 0), look(1, 0), fx), between(look(0, 1), look(1, 1), fx), fy);
 }
 
-std::array<float, 2> cloudy(const Weather& weather, const Place& place) noexcept {
-    // As in clouds_boxes_store.comp. A cumulus of the largest size is 0.48 times 0.46 of `heap`
-    // wide at most.
-    const float cumulus =
-        std::min(0.2208F * weather.heap * (0.8F + 1.9F * place.tall), 1.5F * weather.depth);
-    const float sheet = place.closed > 0.2F || place.banks > 0.0F ? place.deep + 200.0F : 0.0F;
-    const float uneven = gpu::box_uneven(place.base);
-    std::array<float, 2> range{
-        place.base - 250.0F - VIPER_BOX_UNEVEN_DOWN * uneven,
-        place.base + std::max(cumulus, sheet) + 300.0F + VIPER_BOX_UNEVEN_UP * uneven};
-    if (place.mid_closed > 0.2F) {
-        const bool low = place.heaps > 0.0F || place.closed > 0.2F || place.banks > 0.0F;
-        range[0] = low ? std::min(range[0], place.mid_base - 250.0F) : place.mid_base - 250.0F;
-        range[1] = std::max(low ? range[1] : 0.0F, place.mid_base + place.mid_deep + 350.0F);
+std::optional<std::array<float, 2>> cloudy(const Weather& weather,
+                                           std::span<const Place> places) noexcept {
+    const auto sheet = [](const Place& p) {
+        return p.closed > VIPER_BOX_CLOSED_LEAST || p.banks > VIPER_BOX_SHARE_LEAST;
+    };
+    const bool low = std::ranges::any_of(
+        places, [&](const Place& p) { return p.heaps > VIPER_BOX_SHARE_LEAST || sheet(p); });
+    const bool any_sheet = std::ranges::any_of(places, sheet);
+    const bool middle = std::ranges::any_of(
+        places, [](const Place& p) { return p.mid_closed > VIPER_BOX_CLOSED_LEAST; });
+    if (!low && !middle) {
+        return std::nullopt;
+    }
+    // Between a place with cloud and one without its base is somewhere between theirs: so both
+    // count.
+    std::array<float, 2> range{std::numeric_limits<float>::max(),
+                               std::numeric_limits<float>::lowest()};
+    const auto add = [&range](const gpu::BoxRange& more) {
+        range = {std::min(range[0], more.low), std::max(range[1], more.high)};
+    };
+    // How far cumulus reach has a limit. So the highest may stand between a high base and a place
+    // where they are tall, unless each base is taken with the tallest of all.
+    float tall = 0.0F;
+    float deep = 0.0F;
+    for (const Place& p : places) {
+        tall = std::max(tall, p.tall);
+        deep = std::max(deep, p.deep);
+    }
+    for (const Place& p : places) {
+        if (low) {
+            add(gpu::box_low_clouds(p.base, tall, deep, any_sheet, weather.heap, weather.depth));
+        }
+        if (middle) {
+            add(gpu::box_middle_clouds(p.mid_base, p.mid_deep));
+        }
     }
     return range;
 }
@@ -259,6 +281,11 @@ float heaps_that_cover(float share) noexcept {
 float sheet_that_covers(float share) noexcept {
     return between(kSheetCover, share, &Cover::share, &Cover::number);
 }
+float sheet_that_fits(float base, float deep) noexcept {
+    // Its rolls and swells stand out over that, and no base is quite level.
+    constexpr float kOver = 200.0F + VIPER_BOX_UNEVEN_UP;
+    return gpu::box_fitted(deep, VIPER_BOX_CLOUDS_TOP_M - kOver - base);
+}
 
 namespace {
 
@@ -310,6 +337,20 @@ Air air_under(const Layer& layer, float left, float eye) noexcept {
 }
 
 }  // namespace
+
+float smoke_ends(const Weather& weather, const Place& place) noexcept {
+    // Nobody sees between a few clouds that smoke is not hidden by the one or other.
+    constexpr float kFar = 20000.0F;
+    const auto over = [](float begins, float share) {
+        return begins + kFar * (1.0F - smoothstep(0.0F, 0.1F, share));
+    };
+    const float low =
+        std::max({covered_by_heaps(place.heaps), covered_by_sheet(place.closed), place.banks});
+    const gpu::BoxRange clouds =
+        gpu::box_low_clouds(place.base, place.tall, place.deep, true, weather.heap, weather.depth);
+    const gpu::BoxRange middle = gpu::box_middle_clouds(place.mid_base, place.mid_deep);
+    return std::min(over(clouds.low, low), over(middle.low, covered_by_sheet(place.mid_closed)));
+}
 
 AirOver air_over(const Weather& weather, const Place& place, float sun_height, float eye) noexcept {
     // As it is under cumulus, and under a closed deck; between the two as the deck opens
