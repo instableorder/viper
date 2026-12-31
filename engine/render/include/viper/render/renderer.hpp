@@ -182,6 +182,7 @@ struct RenderSettings {
     std::uint32_t clouds_steps = 0;
     // In place of the quality's numbers, to try others.
     std::optional<clouds::QualityNumbers> clouds_tuned;
+    clouds::Look clouds_look;
     // Share of far clouds taken from the last frames, 0 (none) to 0.98: against shimmer.
     double clouds_keep = 0.9;
     // Far clouds marched once for all eyes, a ninth of them in each frame (settings from high

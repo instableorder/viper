@@ -205,6 +205,8 @@ void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
         settings_.clouds_tuned = n;
     }
     slider("far clouds: kept from last frames", settings_.clouds_keep, 0.0, 0.98, "%.2f");
+    ImGui::SliderFloat("clouds: brightness", &settings_.clouds_look.bright, 0.7F, 1.6F, "%.2f");
+    ImGui::SliderFloat("clouds: lift the shade", &settings_.clouds_look.shade, 0.0F, 0.9F, "%.2f");
     draw_rays(renderer);
     ImGui::EndDisabled();
 }
@@ -247,6 +249,7 @@ void PerformancePanel::reset() {
     settings_.clouds_quality = start_.clouds_quality;
     settings_.clouds_tuned = start_.clouds_tuned;
     settings_.clouds_keep = start_.clouds_keep;
+    settings_.clouds_look = start_.clouds_look;
     settings_.clouds_far_view = start_.clouds_far_view;
     settings_.clouds_on = start_.clouds_on;
     sky_ = start_sky_;

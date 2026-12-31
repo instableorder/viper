@@ -208,6 +208,12 @@ vec3 weather_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, CloudLight 
 const float WEATHER_GLOW_EXTINCTION = 0.5 * WEATHER_EXTINCTION;
 // A camera is set for clouds to come out white: so much brighter than they are.
 const float WEATHER_GLOW_BRIGHT = 1.2;
+#ifdef CLOUD_BOXES
+float weather_bright = 1.0;  // clouds::Look::bright, as much of it as holds here
+#define WEATHER_BRIGHT (WEATHER_GLOW_BRIGHT * weather_bright)
+#else
+#define WEATHER_BRIGHT WEATHER_GLOW_BRIGHT
+#endif
 // Where so little of the light that goes every way gets out to the eye the march ends.
 const float WEATHER_GLOW_ENDS = 0.2;
 
@@ -252,13 +258,19 @@ vec3 weather_glow_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, vec3 t
            weather_light(sun_depth, veiled.air, at + 112.0 * coarse * to_sun).r;
     // Over a depth u light meets n droplets as often as exp(-u) u^n / n! says.
     float u = tau + seen_through;
-    return WEATHER_GLOW_BRIGHT * sunlight * (exp(-tau) * dot(phase, vec4(1.0, u, u * u / 2.0, u * u * u / 6.0)));
+    return WEATHER_BRIGHT * sunlight * (exp(-tau) * dot(phase, vec4(1.0, u, u * u / 2.0, u * u * u / 6.0)));
 }
 
 // Light that goes every way alike.
 vec3 weather_glow_from(vec3 at) { return weather_light(open_volume, veiled.air, at).xyz; }
+// How much of the way from the shade of a cloud to its sunlit side is taken back (clouds::Look::shade).
+float weather_lift = 0.0;
 vec3 weather_glow_sum(vec3 at, vec3 from, vec3 sunlight, CloudLight light) {
-    return WEATHER_GLOW_BRIGHT * (sunlight * (1.12 * from.z) + (light.from_sky * from.x + light.from_ground * from.y) * 0.159154943);
+    if (weather_lift > 0.0) {
+        float lit = 0.0795774715 * 2.0 * max(light.to_sun.z, 0.1);  // as right behind a sunlit rim (weather_behind_rim)
+        from.z = from.z < lit ? lit * pow(max(from.z, 1.0e-6) / lit, 1.0 - weather_lift) : from.z;
+    }
+    return WEATHER_BRIGHT * (sunlight * (1.12 * from.z) + (light.from_sky * from.x + light.from_ground * from.y) * 0.159154943);
 }
 vec3 weather_glow_thrown(vec3 at, vec3 sunlight, CloudLight light) { return weather_glow_sum(at, weather_glow_from(at), sunlight, light); }
 
@@ -319,6 +331,10 @@ void weather_look_up(vec3 at, vec3 sunlight, float straight, float let_through, 
     weather_open_sky = 0.159154943 * whole.from_sky * let_through + sunlight * (0.3183099 * max(whole.to_sun.z, 0.12) * (1.0 - exp(-deep)) / (1.0 + 0.13 * deep));
     vec4 by = textureLod(air_places, vec3(at.xy / VIPER_AROUND_M, 2.0), 0.0);
     float taken = by.w;
+    // Not where low or middle cloud is all but closed: rain is dark.
+    float fair = (1.0 - smoothstep(0.65, 0.95, by.x)) * (1.0 - smoothstep(0.4, 0.75, by.w));
+    weather_lift = pc.shade * fair;
+    weather_bright = mix(1.0, pc.bright, fair);
     float low_top = textureLod(air_places, vec3(at.xy / VIPER_AROUND_M, 0.0), 0.0).z;
     float much = clamp(taken / 0.7, 0.0, 1.0) * (1.0 - smoothstep(200.0, 700.0, at.z + CLOUDS_BASE_M - low_top));
     // Not from under low cloud that is all but closed: that hides it.

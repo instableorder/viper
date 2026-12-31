@@ -60,6 +60,8 @@
 //                          weather's clouds do and what that costs the GPU, counts in the log
 //                          (engine/render/README.md), or lines or triangle-size: the meshes'
 //                          triangles (red: a pixel or less, green: 128 and more) (default: final)
+//     --clouds-look B,S    how bright the weather's clouds are (1: as worked out) and how much of
+//                          their shade is lifted, 0..1 (default 1.1,0.3; F5)
 //     --count-triangles    the GPU counts the triangles and shaded pixels of the ground, the city
 //                          and so on: in F3, F5, the log and the rows of --views (console:
 //                          render count-triangles on|off; F5)
@@ -426,6 +428,7 @@ struct Options {
     double clouds_keep = render::RenderSettings{}.clouds_keep;
     bool clouds_far_view = true;
     bool count_triangles = false;
+    std::optional<std::array<double, 2>> clouds_look;  // render::clouds::Look
 };
 
 // "a,b,c,..." into exactly N numbers.
@@ -648,6 +651,9 @@ bool parse_options(std::span<const std::string> args, bool view_only, Options& o
         } else if (a == "--clouds-keep") {
             ok = parse_number(value(), o.clouds_keep) && o.clouds_keep >= 0.0 &&
                  o.clouds_keep <= 0.98;
+        } else if (a == "--clouds-look") {
+            o.clouds_look = parse_list<2>(value());
+            ok = o.clouds_look.has_value();
         } else if (a == "--count-triangles") {
             o.count_triangles = true;
         } else if (a == "--no-clouds-far-view") {
@@ -981,6 +987,10 @@ render::RenderSettings render_settings(const Options& o, bool headset) {
     settings.clouds_keep = o.clouds_keep;
     settings.clouds_far_view = o.clouds_far_view;
     settings.count_triangles = o.count_triangles;
+    if (o.clouds_look) {
+        settings.clouds_look = {static_cast<float>((*o.clouds_look)[0]),
+                                static_cast<float>((*o.clouds_look)[1])};
+    }
     return settings;
 }
 

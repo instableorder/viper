@@ -856,6 +856,9 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
     push.sharpen = quality.sharpen;
     push.blurs = field_->shapes() ? 3.0F : field_->glows() ? 1.0F : 0.0F;
 
+    push.bright = settings_.clouds_look.bright;
+    push.shade = settings_.clouds_look.shade;
+
     gpu::CloudsPush near_push = push;
     if (settings_.clouds_steps == 0) {
         near_push.samples = static_cast<int>(quality.near_steps);
