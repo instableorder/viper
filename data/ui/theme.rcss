@@ -4,14 +4,20 @@ body {
     --paper: #e8e3d7;        /* the desk */
     --paper-high: #f5f2ea;   /* what lies on it; lettering at night */
     --paper-low: #d6d0c1;
+    --sheet: #f5f2eae6;      /* a sheet of paper: some of the contour lines show through */
     --ink: #2b2e83;          /* lettering on paper, and what is selected */
-    --ink-deep: #1b1d57;
+    --ink-soft: #2b2e8366;   /* thin lines on paper */
+    --on-ink: #d5d8f8;       /* longer text on ink */
     --text: #34365a;         /* longer text on paper */
     --muted: #7c7e98;
     --night: #0b0f24;        /* the window with the map */
     --night-line: #8f9bff;   /* its lines and names */
+    --night-soft: #8f9bff66;
     --night-text: #c5caf5;
     --go: #f2a31b;           /* the one thing to do, what is selected, the enemy */
+    --go-bright: #ffc14f;    /* the same with the mouse or the keys on it */
+    --red: #d8452f;          /* what cannot be taken back */
+    --bright: #ffffff;       /* what the mouse or the keys are on */
 
     /* The jet's panels: the screens that are not in the new look yet. */
     --black: #0b0b0a;        /* windows, and the gaps between bays */

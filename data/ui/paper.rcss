@@ -1,0 +1,225 @@
+/* The parts of the screens that look like paper and night. tests/ui/paper_parts.rml
+   shows them all. The rules of the look, and what to know about RmlUi, are in
+   engine/ui/README.md. */
+body, div, p, h1, h2, map, mark, ribbon, entry, row, fact, go { display: block; }
+span, b { display: inline; }
+
+body {
+    width: 100%;
+    height: 100%;
+    font-family: Barlow;
+    font-weight: 500;
+    font-size: 17dp;
+    line-height: 1.3;
+    color: var(--text);
+}
+b { font-weight: 600; }
+
+/* --- Shapes: white in shapes.png, coloured by `image-color`. ------------------------ */
+.icon { width: 28dp; height: 28dp; }
+.icon.missions { decorator: image(icon-missions); }
+.icon.map { decorator: image(icon-map); }
+.icon.controls { decorator: image(icon-controls); }
+.icon.exit { decorator: image(icon-exit); }
+.icon.runway { decorator: image(icon-runway); }
+.icon.air { decorator: image(icon-air); }
+.icon.intercept { decorator: image(icon-intercept); }
+.star { width: 50dp; height: 50dp; decorator: image(star); }
+
+/* --- The desk, and the slab on its left with the way to other screens. --------------- */
+.desk {
+    position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+    background-color: var(--paper);
+    decorator: image(desk.png cover center center);
+}
+.slab { position: absolute; left: 0; top: 0; width: 372dp; height: 81.5%; decorator: image(slab.png fill); }
+
+.logo { position: absolute; left: 36dp; top: 34dp; display: flex; align-items: center; gap: 16dp; color: var(--paper-high); }
+.logo .star { image-color: var(--paper-high); }
+.logo .name { font-family: Montserrat; font-weight: 800; font-size: 46dp; line-height: 1; letter-spacing: 4.6dp; }
+
+/* <ribbon><div class="tile"><div class="icon map"/></div><div class="label">Map</div></ribbon>
+   With the class `here`: the screen one is on. */
+.ribbons { position: absolute; left: 0; top: 150dp; }
+ribbon {
+    position: relative;
+    width: 316dp;
+    height: 62dp;
+    margin-bottom: 16dp;
+    decorator: tiled-horizontal(solid, solid, tip);
+    image-color: var(--paper-high);
+    color: var(--ink);
+    tab-index: auto; nav: auto; cursor: pointer;
+}
+ribbon .tile { position: absolute; left: 39dp; top: 3dp; width: 56dp; height: 56dp; decorator: image(tile); image-color: var(--paper-low); }
+ribbon .icon { position: absolute; left: 14dp; top: 14dp; image-color: var(--muted); }
+ribbon .label {
+    position: absolute; right: 54dp; top: 17dp;
+    font-family: Montserrat; font-weight: 700; font-size: 22dp; line-height: 28dp;
+    letter-spacing: 0.9dp;
+    text-transform: uppercase;
+}
+ribbon:hover { image-color: var(--bright); }
+ribbon:focus-visible { width: 336dp; image-color: var(--bright); }
+ribbon:focus-visible .tile { image-color: var(--go); }
+ribbon:focus-visible .icon { image-color: var(--night); }
+ribbon.here { width: 356dp; tab-index: none; nav: none; cursor: arrow; }
+ribbon.here:hover { image-color: var(--paper-high); }
+ribbon.here .tile { image-color: var(--ink); }
+ribbon.here .icon { image-color: var(--bright); }
+ribbon.here .label { right: 50dp; top: 9dp; padding: 8dp 20dp; background-color: var(--ink); color: var(--bright); }
+
+/* What is seldom needed, at the lower edge. */
+.foot { position: absolute; left: 40dp; bottom: 58dp; width: 300dp; }
+entry {
+    display: flex; align-items: center; gap: 14dp;
+    height: 44dp;
+    background-color: var(--sheet);
+    border-top: 1.5dp var(--ink-soft);
+    border-bottom: 1.5dp var(--ink-soft);
+    font-family: Montserrat; font-weight: 700; font-size: 18dp;
+    letter-spacing: 1dp;
+    text-transform: uppercase;
+    color: var(--ink);
+    tab-index: auto; nav: auto; cursor: pointer;
+}
+entry .box { width: 30dp; height: 30dp; background-color: var(--ink); }
+entry .icon { margin: 1dp; image-color: var(--bright); }
+entry:hover { background-color: var(--bright); }
+entry:focus-visible { background-color: var(--ink); color: var(--bright); }
+
+/* --- The list. ----------------------------------------------------------------------- */
+.tab { display: flex; align-items: center; height: 58dp; border-bottom: 2.5dp var(--ink); }
+.tab .on {
+    display: flex; align-items: center; gap: 18dp;
+    height: 58dp;
+    padding: 0 24dp 0 15dp;
+    background-color: var(--ink);
+    font-family: Montserrat; font-weight: 700; font-size: 19dp;
+    letter-spacing: 1dp;
+    text-transform: uppercase;
+    color: var(--bright);
+}
+.tab .icon { image-color: var(--go); }
+.tab .count { font-family: B612; font-weight: 400; font-size: 16dp; letter-spacing: 0; color: var(--on-ink); }
+
+h2 {
+    display: flex; align-items: center; gap: 14dp;
+    height: 42dp;
+    font-weight: 600; font-size: 16dp;
+    letter-spacing: 3dp;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+h2 .rule { flex: 1; height: 1.5dp; background-color: var(--ink-soft); }
+
+/* <row><div class="sign"><div class="in"><div class="icon air"/></div></div>
+   <div class="who"/><div class="what"/><div class="when"/><div class="with"/></row> */
+row {
+    position: relative;
+    height: 64dp;
+    margin: 0 0 6dp 24dp;
+    background-color: var(--sheet);
+    tab-index: auto; nav: auto; cursor: pointer;
+}
+row .sign { position: absolute; left: -28dp; top: 4dp; width: 56dp; height: 56dp; decorator: image(diamond-edge); image-color: var(--ink-soft); }
+row .in { position: absolute; left: 8dp; top: 8dp; width: 40dp; height: 40dp; decorator: image(diamond); image-color: var(--ink); }
+row .icon { position: absolute; left: 11dp; top: 11dp; width: 18dp; height: 18dp; image-color: var(--bright); }
+row .who { position: absolute; left: 58dp; top: 10dp; font-family: Montserrat; font-weight: 700; font-size: 19dp; line-height: 24dp; color: var(--ink); }
+row .what { position: absolute; left: 58dp; right: 122dp; top: 35dp; line-height: 21dp; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+row .when { position: absolute; right: 16dp; top: 11dp; font-family: B612; font-weight: 400; font-size: 16dp; line-height: 22dp; color: var(--muted); }
+row .with { position: absolute; right: 16dp; top: 35dp; font-weight: 600; font-size: 16dp; line-height: 21dp; letter-spacing: 1.6dp; text-transform: uppercase; color: var(--ink); }
+row:hover { background-color: var(--bright); }
+row.selected { margin-left: 8dp; border-left: 8dp var(--go); background-color: var(--ink); }
+row.selected .sign { left: -20dp; image-color: var(--go); }
+row.selected .in { image-color: var(--go); }
+row.selected .icon { image-color: var(--night); }
+row.selected .who { left: 66dp; color: var(--bright); }
+row.selected .what { left: 66dp; color: var(--on-ink); }
+row.selected .when { color: var(--on-ink); }
+row.selected .with { color: var(--bright); }
+
+scrollbarvertical { width: 8dp; }
+slidertrack { width: 2dp; margin-left: 3dp; background-color: var(--ink-soft); }
+sliderbar { width: 8dp; min-height: 40dp; background-color: var(--ink); }
+sliderarrowdec, sliderarrowinc { width: 0; height: 0; }
+
+/* --- The window into the night. ------------------------------------------------------- */
+.window { display: flex; flex-direction: column; background-color: var(--night); border: 2.5dp var(--ink); color: var(--night-text); }
+.corner { position: absolute; width: 34dp; height: 34dp; border-color: var(--ink-soft); }
+.corner.nw { left: -14dp; top: -14dp; border-left-width: 1.5dp; border-top-width: 1.5dp; }
+.corner.ne { right: -14dp; top: -14dp; border-right-width: 1.5dp; border-top-width: 1.5dp; }
+.corner.sw { left: -14dp; bottom: -14dp; border-left-width: 1.5dp; border-bottom-width: 1.5dp; }
+.corner.se { right: -14dp; bottom: -14dp; border-right-width: 1.5dp; border-bottom-width: 1.5dp; }
+
+.pill {
+    display: inline-block;
+    padding: 4dp 18dp;
+    border: 2dp var(--night-line);
+    border-radius: 18dp;
+    font-family: Montserrat; font-weight: 700; font-size: 16dp; line-height: 22dp;
+    letter-spacing: 1.2dp;
+    text-transform: uppercase;
+    color: var(--paper-high);
+}
+h1 { font-family: Montserrat; font-weight: 800; font-size: 66dp; line-height: 74dp; color: var(--paper-high); }
+
+/* <fact><span class="name">Time</span><span class="value">18:30 Z</span></fact> */
+.facts { display: flex; border-top: 2.5dp var(--night-line); }
+fact { flex: 1 1 auto; padding: 8dp 14dp 6dp 14dp; border-left: 1.5dp var(--night-soft); }
+fact:first-child { padding-left: 0; border-left-width: 0; }
+fact .name { display: block; font-weight: 600; font-size: 16dp; letter-spacing: 1.8dp; text-transform: uppercase; color: var(--night-line); }
+fact .value { display: block; font-family: Montserrat; font-weight: 700; font-size: 19dp; line-height: 26dp; white-space: nowrap; color: var(--paper-high); }
+
+/* The one thing to do: <go><div class="word">Fly</div><div class="from">...</div></go> */
+go {
+    position: relative;
+    width: 396dp;
+    height: 104dp;
+    decorator: tiled-horizontal(cut, solid, solid);
+    image-color: var(--go);
+    color: var(--night);
+    tab-index: auto; nav: auto; cursor: pointer;
+}
+go .word { position: absolute; left: 50dp; top: 22dp; font-family: Montserrat; font-weight: 800; font-size: 54dp; line-height: 60dp; letter-spacing: 6dp; text-transform: uppercase; }
+go .from { position: absolute; right: 24dp; top: 31dp; text-align: right; font-weight: 600; font-size: 16dp; line-height: 21dp; letter-spacing: 1.8dp; text-transform: uppercase; }
+go:hover, go:focus-visible { image-color: var(--go-bright); }
+
+/* --- The map (viper/ui/map_element.hpp), and what clips it. --------------------------- */
+.view { position: relative; overflow: hidden; clip: always; border-top: 1.5dp var(--night-line); border-bottom: 1.5dp var(--night-line); }
+map { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: var(--night); }
+map.still { pointer-events: none; }
+
+mark { position: absolute; white-space: nowrap; font-family: B612; font-weight: 400; font-size: 16dp; line-height: 22dp; color: var(--night-text); pointer-events: none; }
+mark.lat { margin: -26dp 0 0 10dp; font-effect: outline(2dp #0b0f24); }
+mark.lon { margin: 6dp 0 0 8dp; font-effect: outline(2dp #0b0f24); }
+mark.runway { margin: -14dp 0 0 16dp; padding: 1dp 8dp; background-color: var(--night); border: 1.5dp var(--night-line); font-family: Montserrat; font-weight: 700; color: var(--paper-high); }
+
+mark.start, mark.bandit { width: 0; height: 0; }
+mark .sign { position: absolute; }
+mark .side { position: absolute; left: 26dp; top: -16dp; width: 400dp; }
+mark.left .side { left: -426dp; text-align: right; }
+mark .tag { display: inline-block; padding: 3dp 10dp; background-color: var(--night); border: 1.5dp var(--night-line); line-height: 24dp; }
+mark .tag b { margin-right: 14dp; font-family: Montserrat; font-weight: 700; letter-spacing: 0.8dp; text-transform: uppercase; color: var(--paper-high); }
+mark.start .sign { left: -15dp; top: -15dp; width: 30dp; height: 30dp; decorator: image(pointer); image-color: var(--paper-high); }
+mark.bandit .sign { left: -20dp; top: -20dp; width: 40dp; height: 40dp; decorator: image(diamond-edge); image-color: var(--go); }
+mark.bandit .tag { border-color: var(--go); color: var(--go); }
+mark.bandit .tag b { color: var(--go); }
+
+/* --- In narrow windows. --------------------------------------------------------------- */
+@media (max-width: 1599dp) {
+    .slab { width: 300dp; }
+    .logo { left: 24dp; }
+    .logo .name { font-size: 36dp; }
+    ribbon { width: 256dp; }
+    ribbon:focus-visible { width: 270dp; }
+    ribbon.here { width: 284dp; }
+    ribbon.here .label { padding: 8dp 12dp; }
+    ribbon .tile { display: none; }
+    .foot { left: 24dp; bottom: 30dp; width: 230dp; }
+    row .when, row .with { right: 10dp; }
+    .corner { display: none; }
+    h1 { font-size: 48dp; line-height: 52dp; }
+    fact.minor { display: none; }
+    go { width: 100%; }
+}
