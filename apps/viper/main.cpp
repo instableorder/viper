@@ -253,6 +253,7 @@
 //   viper_headless --world flight --replay FILE
 #include "bench_run.hpp"
 #include "binding_screen.hpp"
+#include "departures.hpp"
 #include "flights.hpp"
 #include "frame_record.hpp"
 #include "ground_fires.hpp"
@@ -446,9 +447,6 @@ struct Options {
     bool count_triangles = false;
     std::optional<std::array<double, 3>> clouds_look;  // render::clouds::Look
 };
-
-// As --air: over the ranges north of Nellis, heading north.
-constexpr std::array<double, 5> kNorthRanges{36.75, -115.45, 20000.0, 0.0, 400.0};
 
 // "a,b,c,..." into exactly N numbers.
 template <std::size_t N>
@@ -914,7 +912,7 @@ std::optional<Options> parse_args(int argc, char** argv) {
         o.vulkan.vsync = false;
     }
     if (o.fight && !o.air && !o.testbed) {
-        o.air = kNorthRanges;
+        o.air = viper::app::kNorthRanges;
     }
     if (!o.model.empty()) {
         // The viewer: the testbed world (one dummy aircraft), sky only unless
@@ -1173,41 +1171,6 @@ std::string view_text(const render::Scene& scene, double days, double ev100,
     return text;
 }
 
-// Nellis runway 03L, 100 m in from the threshold (FAA: threshold
-// 36-13.601667N 115-02.808167W, far end 36-14.854833N 115-01.450000W), or
-// in the air with --air.
-flight::Spawn spawn_point(const Options& o, const viper::terrain::EnvironmentService* env) {
-    flight::Spawn s;
-    s.epoch_days = o.utc_days;
-    s.wind_from_deg = o.wind[0];
-    s.wind_kt = o.wind[1];
-    s.loadout = o.loadout;
-    if (o.air) {
-        const auto& a = *o.air;
-        s.lat_deg = a[0];
-        s.lon_deg = a[1];
-        s.heading_deg = a[3];
-        const double undulation =
-            env != nullptr ? env->geoid_undulation(sim::degrees(a[0]), sim::degrees(a[1])) : -30.0;
-        s.altitude = a[2] * 0.3048 + undulation;
-        s.tas = a[4] * 1852.0 / 3600.0;  // knots as true airspeed
-        return s;
-    }
-    constexpr double kLat0 = 36.0 + 13.601667 / 60.0, kLon0 = -(115.0 + 2.808167 / 60.0);
-    constexpr double kLat1 = 36.0 + 14.854833 / 60.0, kLon1 = -(115.0 + 1.450000 / 60.0);
-    constexpr double kD2R = 0.017453292519943295;
-    const double north = (kLat1 - kLat0) * 111'000.0;
-    const double east = (kLon1 - kLon0) * 111'000.0 * std::cos(kLat0 * kD2R);
-    const double len = std::hypot(north, east);
-    s.heading_deg = std::atan2(east, north) / kD2R;
-    s.lat_deg = kLat0 + (kLat1 - kLat0) * 100.0 / len;
-    s.lon_deg = kLon0 + (kLon1 - kLon0) * 100.0 / len;
-    if (env != nullptr) {
-        s.elevation = env->height(sim::degrees(s.lat_deg), sim::degrees(s.lon_deg));
-    }
-    return s;
-}
-
 // Begin a flight with a saved snapshot.
 sim::LoadResult load_flight(viper::app::Flights& flights, const std::filesystem::path& file) {
     std::vector<std::uint8_t> state;
@@ -1221,10 +1184,14 @@ sim::LoadResult load_flight(viper::app::Flights& flights, const std::filesystem:
 fight::Start start_of(const Options& o, const viper::terrain::EnvironmentService* env) {
     fight::Start start;
     start.seed = o.seed;
-    start.spawn = spawn_point(o, env);
-    if (env != nullptr) {
-        start.geoid_undulation = env->geoid_undulation(sim::degrees(start.spawn.lat_deg),
-                                                       sim::degrees(start.spawn.lon_deg));
+    start.spawn.epoch_days = o.utc_days;
+    start.spawn.wind_from_deg = o.wind[0];
+    start.spawn.wind_kt = o.wind[1];
+    start.spawn.loadout = o.loadout;
+    if (o.air) {
+        viper::app::begin_in_the_air(start, *o.air, env);
+    } else {
+        viper::app::begin_on_the_runway(start, env);
     }
     if (o.fight) {
         start.bandit = o.bandit;
@@ -1232,55 +1199,14 @@ fight::Start start_of(const Options& o, const viper::terrain::EnvironmentService
     return start;
 }
 
-// Begin the flight that these options ask for.
-sim::LoadResult begin_flight(viper::app::Flights& flights, const Options& o,
+sim::LoadResult begin_flight(viper::app::Flights& flights, const fight::Start& start,
+                             const std::string& data_dir,
                              const viper::terrain::EnvironmentService* env) {
     try {
-        return flights.begin(fight::start_state(start_of(o, env), o.data_dir, env));
+        return flights.begin(fight::start_state(start, data_dir, env));
     } catch (const std::exception& e) {
         return {.ok = false, .error = e.what(), .warnings = {}};
     }
-}
-
-// "2 kestrel, 2 tank370", or "clean".
-std::string stores_text(const std::array<viper::fm::Store, viper::fm::kStations>& loadout) {
-    std::string text;
-    for (std::size_t k = 1; k < viper::fm::kStoreKinds; ++k) {
-        const auto store = static_cast<viper::fm::Store>(k);
-        const auto count = std::ranges::count(loadout, store);
-        if (count > 0) {
-            text += std::format("{}{} {}", text.empty() ? "" : ", ", count,
-                                viper::fm::store_name(store));
-        }
-    }
-    return text.empty() ? "clean" : text;
-}
-
-// A flight that the main menu offers, and the options that start it.
-struct Departure {
-    viper::app::ScheduledFlight line;
-    Options options;
-};
-
-// The command line holds for all of them.
-std::vector<Departure> departures(const Options& o) {
-    using viper::fm::Store;
-    Options runway = o;
-    runway.air.reset();
-    runway.fight = false;
-    Options air = runway;
-    air.air = kNorthRanges;
-    Options intercept = air;
-    intercept.fight = true;
-    if (std::ranges::count(o.loadout, Store::kNone) == std::ssize(o.loadout)) {
-        intercept.loadout[1] = intercept.loadout[7] = Store::kKestrel;
-    }
-    const std::string time = sim::utc_text(o.utc_days).substr(11, 5);
-    return {
-        {{time, "Viper 11", "Local", "Runway 03L", stores_text(runway.loadout)}, runway},
-        {{time, "Viper 21", "North ranges", "Air, 20,000 ft", stores_text(air.loadout)}, air},
-        {{time, "Viper 31", "Intercept, 1 v 1", "Air, 20,000 ft", stores_text(intercept.loadout)},
-         intercept}};
 }
 
 // Behind the main menu: a jet over Nellis, seen from the south-east, where the sun is most of the
@@ -1375,7 +1301,8 @@ int main(int argc, char** argv) {
                     world, fight::start_state(start_of(o, environment.get()), o.data_dir,
                                               environment.get()));
             } else {
-                begun = begin_flight(*flights, o, environment.get());
+                begun = begin_flight(*flights, start_of(o, environment.get()), o.data_dir,
+                                     environment.get());
             }
         } catch (const std::exception& e) {
             VIPER_LOG_ERROR("app", "cannot set up the flight world: {}", e.what());
@@ -1580,7 +1507,8 @@ int main(int argc, char** argv) {
     std::unique_ptr<viper::map::Relief> relief;  // null: no map
     std::unique_ptr<viper::ui::Ui> screens;
     std::unique_ptr<viper::app::Menu> menu;  // null: flying without
-    const std::vector<Departure> offered = departures(o);
+    const std::vector<viper::app::Departure> offered =
+        viper::app::departures(start_of(o, environment.get()), o.bandit, environment.get());
     if (o.has_menus && renderer->ui_render_interface() != nullptr) {
         screens = std::make_unique<viper::ui::Ui>(window.sdl(), *renderer->ui_render_interface(),
                                                   o.data_dir);
@@ -1588,7 +1516,7 @@ int main(int argc, char** argv) {
     if (screens && screens->ok()) {
         std::vector<viper::app::ScheduledFlight> schedule;
         schedule.reserve(offered.size());
-        for (const Departure& d : offered) {
+        for (const viper::app::Departure& d : offered) {
             schedule.push_back(d.line);
         }
         if (environment) {
@@ -1800,10 +1728,10 @@ int main(int argc, char** argv) {
         switch (choice) {
             case Choice::None: break;
             case Choice::Fly: {
-                const Departure& flight = offered[menu->selected()];
+                const viper::app::Departure& flight = offered[menu->selected()];
                 VIPER_LOG_INFO("app", "flight of the menu: {}, {}", flight.line.callsign,
                                flight.line.mission);
-                after_start(begin_flight(*flights, flight.options, environment.get()));
+                after_start(begin_flight(*flights, flight.start, o.data_dir, environment.get()));
                 break;
             }
             case Choice::Resume: go_on_flying(); break;

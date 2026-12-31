@@ -67,8 +67,8 @@ if(TARGET viper::render)
   target_link_libraries(viper_unit_tests PRIVATE viper::render)
 endif()
 if(TARGET viper::ui)
-  target_sources(viper_unit_tests PRIVATE unit/test_map.cpp unit/test_menu.cpp
-    "${PROJECT_SOURCE_DIR}/apps/viper/menu.cpp")
+  target_sources(viper_unit_tests PRIVATE unit/test_map.cpp unit/test_menu.cpp unit/test_departures.cpp
+    "${PROJECT_SOURCE_DIR}/apps/viper/menu.cpp" "${PROJECT_SOURCE_DIR}/apps/viper/departures.cpp")
   target_link_libraries(viper_unit_tests PRIVATE viper::ui viper::map viper_stb)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set_source_files_properties(unit/test_map.cpp PROPERTIES COMPILE_OPTIONS "-Wno-maybe-uninitialized")  # stb
