@@ -237,6 +237,8 @@ vec4 weather_glow_phase(float c) {
     return vec4(henyey_greenstein(0.594, c) * (1.0 + 27.1 * c * c) / 16.4 + 0.5 * henyey_greenstein(0.985, c), more);
 }
 
+// How much the small heads and creases at a place face the sun, -1..1: only what they add to the shape without them.
+float weather_facing = 0.0;
 // Sunlight that has met up to four droplets. `seen_through`: how deep it is from the eye to here.
 vec3 weather_glow_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, vec3 to_sun, vec4 phase, float seen_through, float many) {
     // In a coarser field what shades it is coarser, too, and so are the volumes of light.
@@ -249,13 +251,18 @@ vec3 weather_glow_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, vec3 t
     vec3 near_by = at + 32.0 * coarse * to_sun;
     vec3 far_by = at + 80.0 * coarse * to_sun;
     WeatherPoint fine = weather_body(next, foot);
+    float fine_water = weather_droplets(next, fine, foot);
+    float slope = p.shape && fine.shape ? ((p.whole - p.excess) - (fine.whole - fine.excess)) * (WEATHER_SHAPE_M / (8.0 * coarse)) : 0.0;
+    weather_facing = slope / (1.0 + abs(slope));
     float tau = WEATHER_GLOW_EXTINCTION * coarse *
-                (16.0 * weather_droplets(next, fine, foot) +
+                (16.0 * fine_water +
                  32.0 * weather_coarse(near_by, weather_body(near_by, foot), max(foot, 5.0 * coarse)) +
                  64.0 * weather_coarse(far_by, weather_body(far_by, max(foot, 40.0)), max(foot, 40.0 * coarse)));
     tau = mix(tau, 1.5, many);  // as in weather_lit
     tau += (WEATHER_GLOW_EXTINCTION / WEATHER_LIGHT_EXTINCTION) *
            weather_light(sun_depth, veiled.air, at + 112.0 * coarse * to_sun).r;
+    // Only where the sun itself gets to: in shade and under rain small bumps look like dirt.
+    weather_facing *= (1.0 - smoothstep(3.0, 14.0, tau)) * (1.0 - smoothstep(4.0, 10.0, foot));
     // Over a depth u light meets n droplets as often as exp(-u) u^n / n! says.
     float u = tau + seen_through;
     return WEATHER_BRIGHT * sunlight * (exp(-tau) * dot(phase, vec4(1.0, u, u * u / 2.0, u * u * u / 6.0)));
@@ -539,6 +546,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
     vec3 here_thrown = vec3(0.0);
     float left_at = start;  // where the ray has left the last cloud
     float behind_shown = 0.0;
+    float facing = 0.0;  // of the surface the ray came in through (weather_facing)
     vec4 glow_phase = weather_glow_phase(dot(ray_dir, frame.sun_dir.xyz));
     int left = samples;
     while (left > 0 && t < end) {
@@ -560,6 +568,7 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
 #else
             float least = max(max(1.5 * finest, foot), pace);
 #endif
+            float shortest = max(max(finest, foot), pace);
             // Far clouds are read more coarsely, which makes them wider than the map knows.
             float clear = weather_clear(at, WEATHER_CLOUD) - 2.0 * foot;
             if (clear > least) {
@@ -582,7 +591,9 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
                 before = t;
                 before_over = over;
 #ifdef NEAR
-                t += least;
+                // As far as the rim is away: a longer step misses where a cloud is thin, and its rim becomes a staircase that runs along it as
+                // the head turns.
+                t += p.shape ? clamp(-0.9 * over * WEATHER_SHAPE_M, shortest, 2.0 * least) : least;
 #else
                 // Far off a small cloud fits between two steps: one ray would find it and the next one not.
                 t += p.shape ? max(-over * WEATHER_SHAPE_M, 0.6 * least) : least;
@@ -685,6 +696,14 @@ CloudMarch weather_march(CloudRay ray, CloudLight light, float start, float end,
             next_light = blind ? vec3(0.0) : WEATHER_GLOWS ? weather_glow_lit(there, p, next_foot, sunlight, light.to_sun, glow_phase, seen_through, many)
                                  : weather_lit(there, p, next_foot, sunlight, light, ahead, many);
             next_thrown = WEATHER_GLOWS ? weather_glow_thrown(there, p, all_sunlight, light) : vec3(0.0);
+#ifdef CLOUD_BOXES
+            // The cells this light is kept in know nothing of small heads and creases: with the same light on all their sides a cloud looks
+            // molten. Most of it comes from where the sun is. Not on a calm sheet.
+            // Light from deep inside comes out through the same head: what the ray has met at the surface counts for all of it.
+            float here_facing = to_eye > 0.12 ? (1.0 - weather_calm(p.fray)) * weather_facing : 0.0;  // else nobody has looked at the small ones here
+            facing = unlit ? here_facing : to_eye > 0.25 ? mix(facing, here_facing, 0.4) : facing;
+            next_thrown *= 1.0 + pc.relief * facing;
+#endif
 
             shown = 0.0;
         }

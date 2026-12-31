@@ -858,6 +858,7 @@ void CloudsPass::add_overlay_passes(OverlayContext& rc) {
 
     push.bright = settings_.clouds_look.bright;
     push.shade = settings_.clouds_look.shade;
+    push.relief = settings_.clouds_look.relief;
 
     gpu::CloudsPush near_push = push;
     if (settings_.clouds_steps == 0) {

@@ -207,6 +207,7 @@ void PerformancePanel::draw_clouds(const render::Renderer& renderer) {
     slider("far clouds: kept from last frames", settings_.clouds_keep, 0.0, 0.98, "%.2f");
     ImGui::SliderFloat("clouds: brightness", &settings_.clouds_look.bright, 0.7F, 1.6F, "%.2f");
     ImGui::SliderFloat("clouds: lift the shade", &settings_.clouds_look.shade, 0.0F, 0.9F, "%.2f");
+    ImGui::SliderFloat("clouds: small bumps", &settings_.clouds_look.relief, 0.0F, 1.0F, "%.2f");
     draw_rays(renderer);
     ImGui::EndDisabled();
 }
