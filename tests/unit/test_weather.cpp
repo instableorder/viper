@@ -227,3 +227,25 @@ VIPER_TEST("weather: wind grows from the ground up, and a missing row is told by
     std::filesystem::remove(broken);
     CHECK(said.find("longitude") != std::string::npos);
 }
+
+VIPER_TEST("weather: small towers half way up are a sign of storms, and gone in the afternoon") {
+    const auto hours = [](const char* climate, int first_day, int days, int from, int to) {
+        const world::WeatherModel model{
+            world::Climate::load(std::string{VIPER_DATA_DIR} + "/climate/" + climate), 1};
+        const world::Climate& c = model.climate();
+        int many = 0;
+        for (int day = first_day; day < first_day + days; ++day) {
+            for (int hour = from; hour < to; ++hour) {
+                const world::Weather w =
+                    model.at(c.latitude, c.longitude, 9496.5 + day + hour / 24.0);
+                many += w.middle.cover > 0.06 && w.middle.heaped > 0.5 ? 1 : 0;
+            }
+        }
+        return many;
+    };
+    // Days from 1 January 2026. Over Nevada 13 UTC is before sunrise, 23 UTC the afternoon.
+    const int mornings = hours("nevada.csv", 181, 60, 11, 15);
+    CHECK(mornings > 10 && mornings < 100);
+    CHECK(hours("nevada.csv", 181, 60, 21, 25) < mornings / 3);
+    CHECK(hours("nevada.csv", 0, 60, 11, 15) == 0);
+}

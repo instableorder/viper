@@ -245,7 +245,7 @@ void CloudsAround::set_places(const std::vector<clouds::Place>& places) {
     const auto change = [](const clouds::Place& a, const clouds::Place& b) {
         return std::abs(a.heaps - b.heaps) / 0.02F + std::abs(a.tall - b.tall) / 0.1F +
                (std::abs(a.closed - b.closed) + std::abs(a.mid_closed - b.mid_closed)) / 0.01F +
-               std::abs(a.banks - b.banks) / 0.02F +
+               std::abs(a.banks - b.banks) / 0.02F + std::abs(a.mid_towers - b.mid_towers) / 0.04F +
                (std::abs(a.base - b.base) + std::abs(a.deep - b.deep) +
                 std::abs(a.mid_base - b.mid_base) + std::abs(a.mid_deep - b.mid_deep)) /
                    25.0F;

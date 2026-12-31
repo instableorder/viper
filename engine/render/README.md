@@ -187,6 +187,9 @@ renewed in each frame; when it jumps, all. With `VIPER_SMALL_CLOUDS` all of it i
 - *Middle cloud* is a second sheet at a height of its own (`middle_sheet`): flocks of small heads at first, one smooth grey layer where it covers the sky. Before rain the
   cirrostratus over it gets so thick (`Place::lid`) that the sun is a pale patch. What several sheets hold back of the light adds up as resistances do, as light goes
   to and fro between them (`clouds::air_over`).
+- *Small towers half way up* (`small_towers`, `Place::mid_towers`; altocumulus castellanus): bands of thin cloud on one level, out of parts of which turrets rise,
+  the same balls on balls as cumulus. The weather model has them (`CloudLayer::heaped` of its middle layer) from the night to noon of days with moist, unstable air: a sign of
+  storms to come, over Nevada in summer. They cover some 0.05 to 0.1 less of the sky than the weather says.
 - *Missing:* storms with anvils, fog on the ground, rain one can see falling.
 
 *Veils of ice*: cirrus, cirrostratus, cirrocumulus. No volume: maps of how deep the ice is (`clouds_veil.comp`: threads that trail from heads), one

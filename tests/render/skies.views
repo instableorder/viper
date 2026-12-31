@@ -10,6 +10,8 @@ banks-beside    --utc 2026-12-17T18:30 --view 36.12,-115.18,13500,300,-2 --expos
 banks-over      --utc 2026-12-16T18:30 --view 36.12,-115.18,25000,300,-15 --exposure 14.8
 middle-under    --utc 2026-05-04T21:00 --view 36.12,-115.18,8000,300,12 --exposure 14
 middle-beside   --utc 2026-05-04T21:00 --view 36.12,-115.18,19000,300,-3 --exposure 14.8
+towers-under    --utc 2026-07-16T15:00 --view 36.2,-115.2,8000,200,12 --exposure 14
+towers-over     --utc 2026-07-03T16:30 --view 36.2,-115.2,21000,300,-14 --exposure 14.8
 front-before    --utc 2026-02-09T18:00 --view 36.2,-115.0,8000,200,15 --exposure 14.6
 rain            --utc 2026-02-09T23:00 --view 36.95,-116.9,6500,290,3 --exposure 13.5
 rain-over       --utc 2026-02-09T23:00 --view 36.95,-116.9,30000,290,-10 --exposure 14.8

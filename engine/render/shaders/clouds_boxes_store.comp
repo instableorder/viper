@@ -31,19 +31,18 @@ float off_cloudy(vec3 at) {
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
     Low here = low_at(place);
     float highest = min(0.2208 * pc.heaps.x * (0.8 + 1.9 * here.tall), 1.5 * here.depth);
-    bool sheet = here.closed > 0.2 || textureLod(places, vec3(place / float(SQUARES), 2.0), 0.0).w < pc.dry;
+    vec4 middle = place_mid(place);
+    bool sheet = here.closed > 0.2 || middle.w < pc.dry;
     vec2 low = here.base + vec2(-250.0, max(highest, sheet ? here.deep + 200.0 : 0.0) + 300.0) +
                box_uneven(here.base) * vec2(-VIPER_BOX_UNEVEN_DOWN, VIPER_BOX_UNEVEN_UP);
     float off = max(low.x - at.z, at.z - low.y);
-    vec4 middle = textureLod(places, vec3(place / float(SQUARES), 2.0), 0.0);
     return middle.x > 0.2 ? min(off, max(middle.y - 250.0 - at.z, at.z - middle.y - middle.z - 350.0)) : off;
 }
 
 // Middle cloud: small heads side by side in rolls (altocumulus), which grow together into one smooth grey sheet (altostratus) where more of
 // the sky is covered.
-Shape middle_sheet(vec3 at) {
+Shape middle_sheet(vec3 at, vec4 here) {  // place_mid()
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
-    vec4 here = textureLod(places, vec3(place / float(SQUARES), 2.0), 0.0);  // Place::mid_closed, mid_base, mid_deep
     float gap = mix(1.75, -0.35, smoothstep(0.22, 0.80, here.x)) - 0.30 * clamp(wetter(place + vec2(5.37, 9.11)), -1.6, 1.6);
     if (here.x < 0.2 || gap > 1.5) {
         return Shape(-1.0e4, 0.2);
@@ -66,6 +65,23 @@ Shape middle_sheet(vec3 at) {
     return Shape(gap > -0.2 ? min(inside, body * 0.21 * pc.deck.x) : inside, mix(0.02, 0.52, open * min(1.0, 0.45 + left)));
 }
 
+// Either of them, or small towers. On the way from one to the other the sheet opens until it is gone.
+Shape middle_cloud(vec3 at, vec2 rags) {
+    vec2 place = at.xy / VIPER_WEATHER_TILE_M;
+    vec4 here = place_mid(place);
+    float towers = place_deep(place).y;
+    if (towers < 0.02) {
+        return middle_sheet(at, here);
+    }
+    if (here.x < 0.2) {
+        return Shape(-1.0e4, 0.2);
+    }
+    Shape some = small_towers(at, at.z - here.y - 0.3 * uneven_base(place), here.x * smoothstep(0.02, 0.5, towers), here.z, rags);
+    here.x *= 1.0 - smoothstep(0.1, 0.6, towers);
+    Shape sheet = middle_sheet(at, here);
+    return sheet.inside > some.inside ? sheet : some;
+}
+
 float stirred_at(vec2 at, float up) {
     float lod = clamp(log2(pc.voxel / (VIPER_WEATHER_TILE_M / float(VIPER_STIRRED_SIZE))), 0.0, 4.0);
     return textureLod(stirred, vec3(at / VIPER_WEATHER_TILE_M, (up - VIPER_STIRRED_LOW_M) / VIPER_STIRRED_HIGH_M), lod).r;
@@ -73,7 +89,7 @@ float stirred_at(vec2 at, float up) {
 
 Shape flat_banks(vec3 at) {
     vec2 place = at.xy / VIPER_WEATHER_TILE_M;
-    float dry = textureLod(places, vec3(place / float(SQUARES), 2.0), 0.0).w;  // CloudsAround::as_stored()
+    float dry = place_mid(place).w;  // CloudsAround::as_stored()
     if (dry >= pc.dry) {
         return Shape(-1.0e4, 0.2);
     }
@@ -136,7 +152,7 @@ Shape cloud_at(vec3 at) {
     Shape heaps = cumulus(bent, bent.z, rags);
     Shape sheet = opened(bent, bent.z);
     Shape both = sheet.inside > heaps.inside ? sheet : heaps;
-    Shape middle = middle_sheet(bent);
+    Shape middle = middle_cloud(bent, rags);
     Shape low = middle.inside > both.inside ? middle : both;
     Shape banks = flat_banks(at);
     return banks.inside > low.inside ? banks : low;
