@@ -98,8 +98,9 @@ public:
         const std::filesystem::path png = folder_ / std::format("ui-{}{}.png", name, suffix_);
         const std::vector<std::uint8_t> picture = render_.picture();
         const Rml::Vector2i size = context_.GetDimensions();
+        const int row_bytes = size.x * kChannels;
         if (stbi_write_png(png.string().c_str(), size.x, size.y, kChannels, picture.data(),
-                           size.x * kChannels) == 0) {
+                           row_bytes) == 0) {
             fail("cannot write " + png.string());
         }
         for (const std::string& feature : render_.unsupported()) {
