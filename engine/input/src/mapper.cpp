@@ -140,6 +140,17 @@ const ConnectedDevice* Mapper::attached(std::string_view alias) const {
     return nullptr;
 }
 
+void Mapper::place_axes(std::span<const double> positions) {
+    for (std::size_t c = 0; c < value_.size() && c < positions.size(); ++c) {
+        if (active_[c] == kNone || active_[c] >= kKeyBase) {
+            value_[c] = positions[c];
+        }
+    }
+    for (KeySource& ks : key_sources_) {
+        ks.value = value_[ks.control];
+    }
+}
+
 std::string_view Mapper::axis_source(std::size_t axis) const {
     const std::size_t s = active_[axis];
     if (s == kNone) {
@@ -267,6 +278,18 @@ double CommandEmitter::quantise(double v) noexcept {
 
 void CommandEmitter::resend_all() {
     std::fill(sent_valid_.begin(), sent_valid_.end(), 0);
+}
+
+void CommandEmitter::release_held(const ControlFrame& frame, sim::Tick tick,
+                                  std::vector<sim::Command>& out) const {
+    for (std::size_t a = 0; a < frame.held.size(); ++a) {
+        if (frame.held[a] != 0 && !local_[a]) {
+            out.push_back({.tick = tick,
+                           .type = action_type_,
+                           .target = static_cast<std::uint32_t>(a),
+                           .value = 0.0});
+        }
+    }
 }
 
 void CommandEmitter::emit(const ControlFrame& frame, sim::Tick tick,
