@@ -145,9 +145,15 @@ jobs:
           echo "Vulkan driver manifest: $VK_ICD_FILENAMES"
           # No sound card: SDL's dummy audio driver still runs the audio
           # thread, so the self-test checks that sound is rendered (exit 6).
+          out=build/${{ matrix.preset }}
           SDL_AUDIO_DRIVER=dummy xvfb-run -a -s "-screen 0 1920x1080x24" \
-            build/${{ matrix.preset }}/apps/viper --self-test --validation --video-driver x11 \
-            --log-dir build/${{ matrix.preset }}/logs
+            $out/apps/viper --self-test --validation --video-driver x11 --log-dir $out/logs \
+            --fight --record $out/self.vrec --acmi $out/self.acmi
+          # The self-test begins its flight a second time. Both must replay, as they were flown.
+          for f in self self-2; do
+            $out/apps/viper_headless --world flight --replay $out/$f.vrec --acmi $out/$f-replay.acmi
+            cmp $out/$f.acmi $out/$f-replay.acmi
+          done
       - name: Screenshots (lavapipe, test theatre)
         if: matrix.preset == 'ci-linux-clang'
         run: |

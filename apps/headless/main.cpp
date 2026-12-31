@@ -397,6 +397,7 @@ const char* event_name(sim::EventKind k) {
 struct FlightRun {
     viper::terrain::Theatre theatre;
     std::unique_ptr<viper::terrain::EnvironmentService> ground;  // null: flat
+    std::vector<flight::StoreWeapon> replace;                    // --store-weapon
     std::unique_ptr<fight::FlightWorld> flying;
     std::unique_ptr<fight::AcmiLog> acmi;
     std::unique_ptr<SoundCapture> sound;
@@ -413,8 +414,6 @@ struct FlightRun {
             ground = std::make_unique<viper::terrain::EnvironmentService>(theatre);
             VIPER_LOG_INFO("headless", "flying over theatre {}", dir.string());
         }
-        std::vector<flight::StoreWeapon> replace;
-        replace.reserve(o.store_weapons.size());
         for (const auto& [store, weapon] : o.store_weapons) {
             replace.push_back({store, weapon});
         }
@@ -574,7 +573,8 @@ int main(int argc, char** argv) {
         return 1;
     } else if (o.load.empty()) {
         begun = run.flying->session.load_snapshot(
-            world, fight::start_state(start_of(o, run.ground.get()), o.data_dir, run.ground.get()));
+            world, fight::start_state(start_of(o, run.ground.get()), o.data_dir, run.ground.get(),
+                                      run.replace));
     } else {
         VIPER_LOG_WARN("headless", "--load: the ground is the theatre given, if any");
         begun = run.flying->session.load_snapshot_file(world, o.load);

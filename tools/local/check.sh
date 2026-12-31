@@ -228,7 +228,7 @@ step_gpu() {
     name="$(gpu_name)"
     echo "GPU: ${name:-unknown (vulkaninfo not installed)}"
     case "$name" in *llvmpipe* | *lavapipe*) echo "this is the software driver, not the real GPU" ;; esac
-    echo "-- self-test with validation layers (exit 3: validation message, 5: renderer stopped, 6: no audio played)"
+    echo "-- self-test with validation layers (exit 3: validation message, 5: renderer stopped, 6: no audio played, 9: the flight did not begin again)"
     "$app" --self-test --validation "${driver_args[@]}" --log-dir "$out/logs" || return 1
     echo "-- screenshots (default theatre; look at them, the goldens are lavapipe's)"
     "$app" --validation --paused "${driver_args[@]}" --log-dir "$out/logs" \

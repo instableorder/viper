@@ -360,17 +360,23 @@ set_tests_properties(headless_release_replay_without_setup PROPERTIES
   FIXTURES_REQUIRED release_recording
   PASS_REGULAR_EXPRESSION "FAILED: diverged")
 
-# A fight, recorded and then replayed in a new process: the recording brings the
-# bandit and the radar, no option asks for them.
+# A fight, recorded and then replayed in a new process, and one that goes on from
+# a snapshot: both files bring the bandit and the radar, no option asks for them.
 add_test(NAME headless_fight_record
   COMMAND viper_headless --world flight --no-terrain --altitude 6096 --tas 206
-          --fight --bandit 10,20000,weave --seconds 6 --record ${CMAKE_BINARY_DIR}/fight.vrec)
+          --fight --bandit 10,20000,weave --seconds 6 --record ${CMAKE_BINARY_DIR}/fight.vrec
+          --save-at 1200 --save ${CMAKE_BINARY_DIR}/fight.snap)
 set_tests_properties(headless_fight_record PROPERTIES FIXTURES_SETUP fight_recording)
 add_test(NAME headless_fight_replay
   COMMAND viper_headless --world flight --no-terrain --replay ${CMAKE_BINARY_DIR}/fight.vrec)
 set_tests_properties(headless_fight_replay PROPERTIES
   FIXTURES_REQUIRED fight_recording
   PASS_REGULAR_EXPRESSION "OK: ticks 0 to 2400, [0-9]+ hashes checked")
+add_test(NAME headless_fight_load
+  COMMAND viper_headless --world flight --no-terrain --load ${CMAKE_BINARY_DIR}/fight.snap --seconds 1)
+set_tests_properties(headless_fight_load PROPERTIES
+  FIXTURES_REQUIRED fight_recording
+  PASS_REGULAR_EXPRESSION "flight world: [^\n]*tick 1200(.|\n)*done: tick 1600")
 
 # weapons.reload through the headless console: both apps call
 # session::weapons_reload (unit-tested in test_session.cpp); this exercises the

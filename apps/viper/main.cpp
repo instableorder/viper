@@ -29,10 +29,12 @@
 //     --spike-ms F         log a warning line for every frame whose GPU span exceeds F ms:
 //                          per-pass times and terrain/stress counters (default 0: off)
 //     --paused             start with the sim clock paused (repeatable screenshots)
-//     --self-test          toggle fullscreen, resize, use the console, then quit;
+//     --self-test          toggle fullscreen, resize, use the console, begin the
+//                          flight again, then quit;
 //                          exit code 3 if any validation message was seen,
 //                          5 if the renderer stopped (a pipeline could not be built),
-//                          6 if an audio device opened but never played
+//                          6 if an audio device opened but never played,
+//                          9 if the flight did not begin again
 //     --log-dir DIR, --log-level LEVEL   as viper_headless
 //   Rendering (M5):
 //     --theatre DIR        baked theatre (default: $VIPER_THEATRE, else
@@ -175,8 +177,8 @@
 //     --fire LAT,LON,WIDTH,SOOT  one more: metres across, and from 0 (pale smoke, as of brush)
 //                          to 1 (black, as of fuel)
 //   Fight (crude-fight slice):
-//     --fight              the fight scenario: radar on, an AI bandit ahead; starts
-//                          in the air north of Nellis unless --air is given
+//     --fight              an AI bandit ahead; starts in the air north of Nellis
+//                          unless --air is given
 //     --bandit NM,FT,BEHAVIOUR  bandit range ahead, altitude and behaviour
 //                          (straight, weave or fight; default 25,20000,fight)
 //     --bandit-model FILE  draw bandits with this glTF model (default
@@ -242,7 +244,8 @@
 // view_centre). Flight world: the bindings (defaults: arrows stick, Z/X rudder, Page Up/Down
 // throttle, G gear, B speed brake, W wheel brakes, P pause, F2 binding screen). Testbed: Page
 // Up/Down throttle, arrows pitch and roll, Pause pause. Console: help, set/get/reset tunables, save
-// FILE, load FILE, pause, resume, timescale X, fullscreen, quit.
+// FILE, pause, resume, timescale X, fullscreen, quit; in the flight world also load FILE (a new
+// flight that begins with a snapshot) and restart (the same flight from its beginning).
 //
 // Recordings of the flight world replay with
 //   viper_headless --world flight --replay FILE
@@ -1359,7 +1362,7 @@ int main(int argc, char** argv) {
     };
     const std::string cockpit_file = model_file(o.cockpit, "f16c_cockpit.glb");
     const std::string bandit_file =
-        o.fight ? model_file(o.bandit_model, "f16c.glb") : o.bandit_model;
+        o.fight || !o.load.empty() ? model_file(o.bandit_model, "f16c.glb") : o.bandit_model;
     // --cockpit: drawn in the aircraft's frame every frame; the eye moves to
     // its pt_eye_design.
     std::optional<render::ModelId> cockpit_model;
@@ -1498,16 +1501,18 @@ int main(int argc, char** argv) {
     // The last refusal the render side logged (render thread only): log the
     // refusal when it changes to non-zero.
     std::uint8_t last_refusal = 0;
-    const auto reset_views = [&] {
+    // After every start: the views and the controls forget the flight before.
+    const auto forget_last_flight = [&] {
         if (game) {
-            combat->clear_events();  // after a load or restart: nothing pending is true any more
+            combat->clear_events();
             jet.reset(world.tick(), combat->published(world));
             events_seen = world.tick();
+            emitter->resend_all();  // the new state has its own controls
         } else {
             player.reset(world.tick(), {testbed::entities(world), testbed::player_view(world), {}});
         }
     };
-    reset_views();
+    forget_last_flight();
     if (o.paused) {
         clock.set_paused(true);  // the sim thread has not started yet
     }
@@ -1584,29 +1589,27 @@ int main(int argc, char** argv) {
                                               : std::format("cannot write {}", path));
                         });
     if (flights) {
-        // What the render side and the controls have to forget with the last flight.
-        const auto report = [&](const sim::LoadResult& loaded, sim::Console::Output& out) {
+        const auto began = [&](const sim::LoadResult& loaded, sim::Console::Output& out) {
             if (!loaded.ok) {
                 out.push_back(std::format("cannot load: {}", loaded.error));
                 return;
             }
-            reset_views();
-            emitter->resend_all();  // the state has its own controls
+            forget_last_flight();
             out.push_back(std::format("a new flight at tick {}, hash {:016x}", world.tick(),
                                       world.state_hash()));
         };
         console.add_command(
             "load", "load FILE: a new flight that begins with a snapshot",
-            [&, report](std::span<const std::string_view> args, sim::Console::Output& out) {
+            [&, began](std::span<const std::string_view> args, sim::Console::Output& out) {
                 if (args.size() != 1) {
                     out.emplace_back("usage: load FILE");
                     return;
                 }
-                report(load_flight(*flights, args[0]), out);
+                began(load_flight(*flights, args[0]), out);
             });
         console.add_command(
             "restart", "restart: the same flight from its beginning",
-            [&, report](auto, sim::Console::Output& out) { report(flights->again(), out); });
+            [&, began](auto, sim::Console::Output& out) { began(flights->again(), out); });
     }
     console.add_command("fullscreen", "toggle borderless fullscreen",
                         [&](auto, sim::Console::Output&) { window.toggle_fullscreen(); });
@@ -1863,6 +1866,8 @@ int main(int argc, char** argv) {
     double throttle = 0.0;  // the testbed player starts at idle
     std::size_t next_test_step = 0;
     const double start_s = platform::seconds_since_start();
+    const sim::Tick first_tick = world.tick();
+    bool restart_failed = false;
     std::uint64_t frames = 0;
 
     // --stress: after the theatre and the renderer, before the bench states the scene.
@@ -2240,6 +2245,7 @@ int main(int argc, char** argv) {
                         for (const std::string& line : console.execute("restart")) {
                             VIPER_LOG_INFO("selftest", "restart: {}", line);
                         }
+                        restart_failed = world.tick() != first_tick;
                     }
                     (void)console.execute(game ? "set flight.pitch_trim_rate 0.6"
                                                : "set testbed.climb_gain 0.03");
@@ -2980,6 +2986,10 @@ int main(int argc, char** argv) {
         VIPER_LOG_ERROR("selftest", "FAILED: {} frames, {} validation warnings, {} errors", frames,
                         warnings, errors);
         return 3;
+    }
+    if (restart_failed) {
+        VIPER_LOG_ERROR("selftest", "FAILED: the flight did not begin again");
+        return 9;
     }
     if (o.self_test) {
         VIPER_LOG_INFO("selftest", "passed");

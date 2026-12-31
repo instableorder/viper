@@ -1,6 +1,6 @@
 // The world one flies in, with every module of the game, whether a flight needs
-// it or not. All programs build this one and nothing else, so what one saves or
-// records, the others can load.
+// it or not. viper and viper_headless both build it, so that each can load what
+// the other saves or records.
 //
 // A flight begins with a state: start_state() makes it in a world of its own,
 // and Session::load_snapshot() loads it into the one that runs.
@@ -40,10 +40,11 @@ struct Start {
     std::optional<Setup> bandit;
 };
 
-// The state a flight begins with, as a snapshot. Throws if the data cannot be
-// read. It asks the ground, so nothing else may do so meanwhile.
-[[nodiscard]] std::vector<std::uint8_t> start_state(const Start& start,
-                                                    const std::filesystem::path& data,
-                                                    const sim::Ground* ground);
+// The state a flight begins with, as a snapshot. The rest as for FlightWorld,
+// which the same arguments set up. It asks the ground, so nothing else may do so
+// meanwhile.
+[[nodiscard]] std::vector<std::uint8_t> start_state(
+    const Start& start, const std::filesystem::path& data, const sim::Ground* ground,
+    std::span<const flight::StoreWeapon> replace = {});
 
 }  // namespace viper::fight
