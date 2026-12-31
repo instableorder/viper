@@ -26,6 +26,7 @@ add_executable(viper_unit_tests
   unit/test_guidance.cpp
   unit/test_guidance_scenarios.cpp
   unit/test_reason.cpp
+  unit/test_route.cpp
   unit/test_seekers.cpp
   unit/test_support.cpp
   unit/test_fuze.cpp
@@ -48,7 +49,7 @@ add_executable(viper_unit_tests
   unit/test_world.cpp
   "${PROJECT_SOURCE_DIR}/apps/viper/flights.cpp")
 target_include_directories(viper_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/viper")
-target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::asset viper::input
+target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::mission viper::asset viper::input
   viper::session viper::sensors viper::weapons viper::targets viper::flight viper::avionics viper::fight viper::hud viper::displays viper::testbed viper::platform viper::audio viper::sound viper::bench)
 target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data"
   VIPER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
