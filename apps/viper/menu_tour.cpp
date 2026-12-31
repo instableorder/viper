@@ -19,6 +19,7 @@ struct Key {
 
 constexpr SDL_Keycode kEsc = SDLK_ESCAPE;
 constexpr SDL_Keycode kEnter = SDLK_RETURN;
+constexpr SDL_Keycode kUp = SDLK_UP;
 constexpr SDL_Keycode kDown = SDLK_DOWN;
 constexpr SDL_Keycode kRight = SDLK_RIGHT;
 
@@ -67,7 +68,10 @@ constexpr Key kKeys[] = {
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kEnter},
-    // The map: closer, to the east, and back.
+    // The map: closer, to the east, and back. From the first flight, because what is to the right
+    // of the others depends on the window's size.
+    {Screen::Main, kUp},
+    {Screen::Main, kUp},
     {Screen::Main, kRight},
     {Screen::Main, kDown},
     {Screen::Main, kEnter},

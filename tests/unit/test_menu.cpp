@@ -296,15 +296,22 @@ VIPER_TEST("menu: the map is moved with the mouse and with keys") {
     CHECK(same(at_mouse(), before));
 }
 
-VIPER_TEST("menu: from every line of the schedule the arrows reach the map and the exit") {
-    for (std::size_t line = 0; line < 3; ++line) {
+VIPER_TEST("menu: from the first flight the same keys reach the map and the exit in any window") {
+    struct Window {
+        Rml::Vector2i size;
+        float scale;
+    };
+    // In the small one, which CI's menu tour has, the lines of the schedule wrap.
+    for (const Window& window : {Window{{1920, 1080}, 1.0F}, Window{{960, 600}, 0.75F}}) {
         Rig rig;
+        rig.ui.context->SetDimensions(window.size);
+        rig.ui.context->SetDensityIndependentPixelRatio(window.scale);
         rig.menu.show_main();
-        for (std::size_t i = 0; i < line; ++i) {
-            CHECK(rig.press({kDown}) == Choice::None);
-        }
-        CHECK(rig.press({kRight, kEnter}) == Choice::Fly);
-        CHECK(rig.press({kDown, kEnter}) == Choice::Map);
-        CHECK(rig.press({kDown, kRight, kEnter}) == Choice::Exit);
+        CHECK(rig.press({kDown, kDown, kUp, kUp}) == Choice::None);
+        CHECK(rig.menu.selected() == 0);
+        CHECK(rig.press({kRight, kDown, kEnter}) == Choice::Map);
+        rig.menu.show_map();
+        rig.menu.leave_map();
+        CHECK(rig.press({kRight, kDown, kDown, kRight, kEnter}) == Choice::Exit);
     }
 }
