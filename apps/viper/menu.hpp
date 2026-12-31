@@ -1,5 +1,5 @@
-// The menus around flying: the main menu with its flying schedule, the pause
-// menu, the map, which both of them open, and a cover while the world around a new
+// The menus around flying: the main menu with its missions, the pause menu,
+// the map, which both of them open, and a cover while the world around a new
 // flight loads. They only show and ask: the main loop takes what the user chose and
 // does it.
 //
@@ -7,7 +7,7 @@
 // work with the mouse, and with the arrows, Enter and Esc.
 #pragma once
 
-#include <viper/map/relief.hpp>
+#include <viper/map/projection.hpp>
 #include <viper/ui/map_element.hpp>
 
 #include <array>
@@ -25,13 +25,18 @@ class ElementDocument;
 
 namespace viper::app {
 
-// A line of the flying schedule: a flight that the main menu offers.
+// A flight that the main menu offers.
 struct ScheduledFlight {
+    std::string icon;  // runway, air or intercept (data/ui/paper.rcss)
     std::string time;  // Z
     std::string callsign;
     std::string mission;
-    std::string start;
+    std::string place;  // where it begins, and something more about that
+    std::string detail;
     std::string stores;
+    std::string wind;
+    std::string brief;
+    ui::MapContent on_the_map;
 };
 
 class Menu {
@@ -40,9 +45,9 @@ public:
     enum class Choice : std::uint8_t { None, Fly, Resume, Again, End, Controls, Exit, Map, Back };
 
     // `data`: the data directory. The context must outlive the menu; it takes
-    // one menu at a time. So must the relief; without one there is no map.
+    // one menu at a time. `theatre`: its directory, empty for menus without a map.
     Menu(Rml::Context& context, const std::filesystem::path& data,
-         std::vector<ScheduledFlight> schedule, viper::map::Relief* relief);
+         std::vector<ScheduledFlight> schedule, const std::filesystem::path& theatre);
     Menu(const Menu&) = delete;
     Menu& operator=(const Menu&) = delete;
     Menu(Menu&&) = delete;
@@ -62,9 +67,10 @@ public:
     void leave_map();
     void close();
     [[nodiscard]] Screen screen() const noexcept { return screen_; }
-    // The same, but for the map the screen it was opened from.
-    [[nodiscard]] Screen screen_below() const noexcept {
-        return screen_ == Screen::Map ? below_map_ : screen_;
+
+    // Nothing of what is behind it shows.
+    [[nodiscard]] bool hides_the_world() const noexcept {
+        return !hidden_ && (screen_ == Screen::Main || screen_ == Screen::Map);
     }
 
     // Where the mouse is on the map, if it is, and the ground there, metres above the sea.
@@ -74,8 +80,7 @@ public:
     // Out of sight, but still open: something else is in front.
     void set_hidden(bool hidden);
 
-    // What the user chose since the last call, and the line of the schedule that
-    // is selected.
+    // What the user chose since the last call, and the flight that is selected.
     [[nodiscard]] Choice take_choice() noexcept;
     [[nodiscard]] std::size_t selected() const noexcept {
         return static_cast<std::size_t>(selected_);
@@ -91,6 +96,7 @@ private:
     void open(Screen screen);
     void show();
     void key(int identifier);
+    void show_selected_on_map();
 
     Rml::Context& context_;
     std::filesystem::path folder_;

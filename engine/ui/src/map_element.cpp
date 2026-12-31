@@ -1,3 +1,4 @@
+#include <viper/core/log.hpp>
 #include <viper/ui/map_element.hpp>
 
 #include <RmlUi/Core.h>
@@ -25,6 +26,14 @@ const Rml::Colourb kGridOnPhotos{245, 242, 234, 72};
 const Rml::Colourb kRunwayColour{245, 242, 234};
 const Rml::Colourb kRunwayEdge{11, 15, 36, 200};  // keeps it apart from bright ground
 constexpr float kRunwayEdgeWidth = 7.0F;          // dp
+
+const Rml::Colourb kCourseColour{242, 163, 27};
+constexpr float kCourseWidth = 2.0F;  // dp, as all of these
+constexpr float kDash = 7.0F;
+constexpr float kDashStep = 13.0F;
+constexpr float kFromMark = 18.0F;  // so far the course stays away from the signs at its ends
+constexpr float kToMark = 22.0F;
+constexpr double kMarkReach = 30.0;
 
 constexpr std::array kEvents{Rml::EventId::Mousemove,   Rml::EventId::Mouseout,
                              Rml::EventId::Dragstart,   Rml::EventId::Drag,
@@ -60,6 +69,24 @@ map::Point point(Rml::Vector2f v) {
     return {static_cast<double>(v.x), static_cast<double>(v.y)};
 }
 
+void add_dashes(Rml::Mesh& mesh, Rml::Vector2f from, Rml::Vector2f to, float dp) {
+    const float end = (to - from).Magnitude() - kToMark * dp;
+    const Rml::Vector2f along = (to - from).Normalise();
+    const auto dashes = static_cast<int>(std::ceil((end - kFromMark * dp) / (kDashStep * dp)));
+    for (int i = 0; i < dashes; ++i) {
+        const float at = (kFromMark + static_cast<float>(i) * kDashStep) * dp;
+        add_line(mesh, from + along * at, from + along * std::min(at + kDash * dp, end),
+                 kCourseWidth * dp, kCourseColour);
+    }
+}
+
+Rml::String mark_rml(const MapMark& mark) {
+    return std::format(R"(<div class="sign" style="transform: rotate({:.1f}deg);"/>)"
+                       R"(<div class="side"><div class="tag"><b>{}</b><span>{}</span></div></div>)",
+                       mark.heading_deg, Rml::StringUtilities::EncodeRml(mark.name),
+                       Rml::StringUtilities::EncodeRml(mark.value));
+}
+
 // 36 deg 30' N.
 Rml::String degrees_text(int minutes, char positive, char negative) {
     const int size = std::abs(minutes);
@@ -92,6 +119,12 @@ MapElement::~MapElement() {
     for (const Rml::EventId event : kEvents) {
         RemoveEventListener(event, this);
     }
+}
+
+void MapElement::show(MapContent content) {
+    content_ = std::move(content);
+    view_.fit(content_.part);
+    built_scale_ = 0.0;  // the courses are other ones, even at the same scale
 }
 
 std::optional<map::Position> MapElement::under_mouse() const {
@@ -270,6 +303,10 @@ void MapElement::draw_lines() {
     for (const int lon : grid_lines(box.west, box.east, grid_minutes())) {
         add_line(mesh, at(box.north, lon / 60.0), at(box.south, lon / 60.0), kGridWidth, grid);
     }
+    for (const MapCourse& c : content_.courses) {
+        add_dashes(mesh, at(c.from.lat_deg, c.from.lon_deg), at(c.to.lat_deg, c.to.lon_deg),
+                   static_cast<float>(dp()));
+    }
     for (const auto& [width, colour] :
          {std::pair{kRunwayEdgeWidth, kRunwayEdge}, std::pair{kRunwayWidth, kRunwayColour}}) {
         for (const terrain::RunwayInfo& r : relief_.runways()) {
@@ -304,12 +341,28 @@ void MapElement::place_labels() {
         if (airport == nullptr || *airport != r.airport) {
             const map::Point at =
                 view_.pixel({(r.lat[0] + r.lat[1]) * 0.5, (r.lon[0] + r.lon[1]) * 0.5});
-            labels.push_back(
-                {"runway", r.airport, {static_cast<float>(at.x), static_cast<float>(at.y)}});
+            if (!marked(at)) {
+                labels.push_back(
+                    {"runway", r.airport, {static_cast<float>(at.x), static_cast<float>(at.y)}});
+            }
         }
         airport = &r.airport;
     }
+    for (const MapMark& m : content_.marks) {
+        const map::Point at = view_.pixel(m.at);
+        labels.push_back({m.kind + (at.x > size.x * 0.5 ? " left" : ""),
+                          mark_rml(m),
+                          {static_cast<float>(at.x), static_cast<float>(at.y)}});
+    }
     show_labels(std::move(labels));
+}
+
+// Whether one of the marks is there already.
+bool MapElement::marked(map::Point pixel) const {
+    return std::ranges::any_of(content_.marks, [&](const MapMark& m) {
+        const map::Point at = view_.pixel(m.at);
+        return std::hypot(at.x - pixel.x, at.y - pixel.y) < kMarkReach * dp();
+    });
 }
 
 void MapElement::show_labels(std::vector<Label> labels) {
@@ -326,10 +379,10 @@ void MapElement::show_labels(std::vector<Label> labels) {
             continue;
         }
         const Label& label = labels[i];
-        if (i >= labels_.size() || labels_[i].text != label.text || labels_[i].kind != label.kind) {
+        if (i >= labels_.size() || labels_[i].rml != label.rml || labels_[i].kind != label.kind) {
             mark.RemoveProperty(Rml::PropertyId::Display);
             mark.SetClassNames(label.kind);
-            mark.SetInnerRML(label.text);
+            mark.SetInnerRML(label.rml);
         }
         mark.SetProperty(Rml::PropertyId::Left, Rml::Property{label.at.x, Rml::Unit::PX});
         mark.SetProperty(Rml::PropertyId::Top, Rml::Property{label.at.y, Rml::Unit::PX});
@@ -357,8 +410,20 @@ void MapElement::OnRender() {
 }
 
 Rml::ElementPtr MapInstancer::InstanceElement(Rml::Element* /*parent*/, const Rml::String& tag,
-                                              const Rml::XMLAttributes& /*attributes*/) {
-    return Rml::ElementPtr{new MapElement{tag, relief_}};
+                                              const Rml::XMLAttributes& attributes) {
+    const map::Look look = Rml::Get<Rml::String>(attributes, "look", "") == "night"
+                               ? map::Look::Night
+                               : map::Look::Photos;
+    std::unique_ptr<map::Relief>& relief = reliefs_[look];
+    if (!relief) {
+        std::string error;
+        relief = map::Relief::open(theatre_, look, error);
+        if (!relief) {
+            VIPER_LOG_WARN("ui", "no map: {}", error);
+            return Rml::ElementPtr{new Rml::Element{tag}};
+        }
+    }
+    return Rml::ElementPtr{new MapElement{tag, *relief}};
 }
 
 void MapInstancer::ReleaseElement(Rml::Element* element) {

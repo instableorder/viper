@@ -1,14 +1,19 @@
 #include "departures.hpp"
 
 #include <viper/fm/f16.hpp>
+#include <viper/map/projection.hpp>
 #include <viper/sim/sun.hpp>
 #include <viper/sim/units.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <numbers>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace viper::app {
 
@@ -17,7 +22,7 @@ namespace {
 constexpr double kFoot = 0.3048;            // m
 constexpr double kKnot = 1852.0 / 3600.0;   // m/s
 constexpr double kUsualUndulation = -30.0;  // m, around Nellis
-constexpr double kDegree = 0.017453292519943295;
+constexpr double kDegree = std::numbers::pi / 180.0;
 
 void set_undulation(fight::Start& start, const terrain::EnvironmentService* ground) {
     if (ground != nullptr) {
@@ -26,18 +31,101 @@ void set_undulation(fight::Start& start, const terrain::EnvironmentService* grou
     }
 }
 
-// "2 kestrel, 2 tank370", or "clean".
+// "2 Kestrel, 2 Tank370", or "Clean".
 std::string stores_text(const std::array<fm::Store, fm::kStations>& loadout) {
     std::string text;
     for (std::size_t k = 1; k < fm::kStoreKinds; ++k) {
         const auto store = static_cast<fm::Store>(k);
         const auto count = std::ranges::count(loadout, store);
         if (count > 0) {
-            text += std::format("{}{} {}", text.empty() ? "" : ", ", count, fm::store_name(store));
+            std::string name{fm::store_name(store)};
+            name.front() =
+                static_cast<char>(std::toupper(static_cast<unsigned char>(name.front())));
+            text += std::format("{}{} {}", text.empty() ? "" : ", ", count, name);
         }
     }
-    return text.empty() ? "clean" : text;
+    return text.empty() ? "Clean" : text;
 }
+
+// "310/20", or "Calm".
+std::string wind_text(const flight::Spawn& spawn) {
+    return spawn.wind_kt > 0.0 ? std::format("{:03.0f}/{:.0f}", spawn.wind_from_deg, spawn.wind_kt)
+                               : "Calm";
+}
+
+// So many nautical miles away in this direction. On a sphere: near enough for the map.
+map::Position away(const map::Position& from, double bearing_deg, double miles) {
+    const double arc = miles / 60.0 * kDegree;
+    const double bearing = bearing_deg * kDegree;
+    const double lat = from.lat_deg * kDegree;
+    const double there = std::asin(std::sin(lat) * std::cos(arc) +
+                                   std::cos(lat) * std::sin(arc) * std::cos(bearing));
+    const double east = std::atan2(std::sin(bearing) * std::sin(arc) * std::cos(lat),
+                                   std::cos(arc) - std::sin(lat) * std::sin(there));
+    return {there / kDegree, from.lon_deg + east / kDegree};
+}
+
+// The part of the map that has all of its marks and Nellis on it, with some room around them,
+// and is no narrower than `kLeast`.
+map::Box part_with(const std::vector<ui::MapMark>& marks) {
+    constexpr double kLeast = 50.0;  // nautical miles
+    constexpr double kRoomBeside = 14.0;
+    constexpr double kRoomAbove = 8.0;
+    constexpr map::Position kNellis{36.236, -115.034};
+    map::Box box{kNellis.lat_deg, kNellis.lat_deg, kNellis.lon_deg, kNellis.lon_deg};
+    for (const ui::MapMark& m : marks) {
+        box.south = std::min(box.south, m.at.lat_deg);
+        box.north = std::max(box.north, m.at.lat_deg);
+        box.west = std::min(box.west, m.at.lon_deg);
+        box.east = std::max(box.east, m.at.lon_deg);
+    }
+    const auto widen = [](double& low, double& high, double miles_per_degree, double room) {
+        const double miles = (high - low) * miles_per_degree;
+        const double more = std::max(room, (kLeast - miles) * 0.5) / miles_per_degree;
+        low -= more;
+        high += more;
+    };
+    widen(box.south, box.north, 60.0, kRoomAbove);
+    widen(box.west, box.east, 60.0 * std::cos(kNellis.lat_deg * kDegree), kRoomBeside);
+    return box;
+}
+
+ui::MapContent on_the_map(const fight::Start& start, const char* where) {
+    const map::Position jet{start.spawn.lat_deg, start.spawn.lon_deg};
+    ui::MapContent content;
+    content.marks.push_back({"start", jet, start.spawn.heading_deg, "Start", where});
+    if (start.bandit) {
+        const double bearing =
+            std::fmod(start.spawn.heading_deg + start.bandit->bearing_deg + 360.0, 360.0);
+        const map::Position bandit = away(jet, bearing, start.bandit->range_nm);
+        content.marks.push_back(
+            {"bandit", bandit, 0.0, "Bandit",
+             std::format("{:03.0f}\u00b0 / {:.0f} NM", bearing, start.bandit->range_nm)});
+        content.courses.push_back({jet, bandit});
+    }
+    content.part = part_with(content.marks);
+    return content;
+}
+
+std::string_view what_it_does(flight::BanditBehaviour behaviour) {
+    switch (behaviour) {
+        case flight::BanditBehaviour::Straight: return "It flies straight on.";
+        case flight::BanditBehaviour::Weave: return "It weaves, but does not fight back.";
+        case flight::BanditBehaviour::Fight: break;
+    }
+    return "It fights back.";
+}
+
+// What the menu says about a flight and cannot be read from its start.
+struct Words {
+    const char* icon;
+    const char* callsign;
+    const char* mission;
+    const char* place;
+    const char* detail;
+    const char* where;  // on the map, beside the jet
+    std::string brief;
+};
 
 }  // namespace
 
@@ -86,11 +174,41 @@ std::vector<Departure> departures(const fight::Start& common, const fight::Setup
         stores[1] = stores[7] = fm::Store::kKestrel;
     }
     const std::string time = sim::utc_text(common.spawn.epoch_days).substr(11, 5);
+    const auto departure = [&time](const fight::Start& start, Words words) -> Departure {
+        return {{words.icon, time, words.callsign, words.mission, words.place, words.detail,
+                 stores_text(start.spawn.loadout), wind_text(start.spawn), std::move(words.brief),
+                 on_the_map(start, words.where)},
+                start};
+    };
     return {
-        {{time, "Viper 11", "Local", "Runway 03L", stores_text(local.spawn.loadout)}, local},
-        {{time, "Viper 21", "North ranges", "Air, 20,000 ft", stores_text(ranges.spawn.loadout)},
-         ranges},
-        {{time, "Viper 31", "Intercept, 1 v 1", "Air, 20,000 ft", stores_text(stores)}, intercept}};
+        departure(local,
+                  {.icon = "runway",
+                   .callsign = "Viper 11",
+                   .mission = "Local",
+                   .place = "Runway 03L",
+                   .detail = "engine running",
+                   .where = "RWY 03L",
+                   .brief = "Take off, look around, come back and land. The field is yours."}),
+        departure(ranges,
+                  {.icon = "air",
+                   .callsign = "Viper 21",
+                   .mission = "North ranges",
+                   .place = "In the air",
+                   .detail = "20,000 ft",
+                   .where = "20,000",
+                   .brief = "High over the ranges with nobody else around. Good for getting "
+                            "to know the jet."}),
+        departure(intercept,
+                  {.icon = "intercept",
+                   .callsign = "Viper 31",
+                   .mission = "Intercept, 1 v 1",
+                   .place = "In the air",
+                   .detail = "20,000 ft",
+                   .where = "20,000",
+                   .brief = std::format("One bandit, {:.0f} miles away. {} Find it on the "
+                                        "radar, close in and shoot.",
+                                        bandit.range_nm, what_it_does(bandit.behaviour))}),
+    };
 }
 
 }  // namespace viper::app

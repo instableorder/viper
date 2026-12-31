@@ -1,5 +1,6 @@
 // The menus as they are used: keys and the mouse go in, choices come out. The
 // screens are the game's own (data/ui).
+#include "departures.hpp"
 #include "menu.hpp"
 #include "test_harness.hpp"
 
@@ -58,24 +59,33 @@ struct RmlUi {
     ~RmlUi() { Rml::Shutdown(); }
 };
 
-std::unique_ptr<viper::map::Relief> open_relief() {
-    std::string error;
-    auto relief =
-        viper::map::Relief::open(std::filesystem::path{VIPER_DATA_DIR} / "terrain" / "nellis-test",
-                                 viper::map::Look::Night, error);
-    CHECK(relief != nullptr);
-    return relief;
-}
+const std::filesystem::path kTheatre =
+    std::filesystem::path{VIPER_DATA_DIR} / "terrain" / "nellis-test";
+
+struct Window {
+    int width;
+    int height;
+};
+constexpr Window kUsual{1920, 1080};
+constexpr Window kSmall{960, 600};  // that of CI's menu tour
 
 struct Rig {
-    std::unique_ptr<viper::map::Relief> relief = open_relief();
     RmlUi ui;
-    Menu menu{*ui.context,
-              VIPER_DATA_DIR,
-              {{"18:30", "VIPER 11", "LOCAL", "RUNWAY 03L", "CLEAN"},
-               {"18:30", "VIPER 21", "NORTH RANGES", "AIR, 20,000 FT", "CLEAN"},
-               {"18:30", "VIPER 31", "INTERCEPT, 1 V 1", "AIR, 20,000 FT", "2 KESTREL"}},
-              relief.get()};
+    Menu menu{*ui.context, VIPER_DATA_DIR, offered(), kTheatre};
+
+    explicit Rig(const Window& window = kUsual) {
+        ui.context->SetDimensions({window.width, window.height});
+        ui.context->SetDensityIndependentPixelRatio(
+            viper::ui::scale_for(window.width, window.height));
+    }
+
+    static std::vector<viper::app::ScheduledFlight> offered() {
+        std::vector<viper::app::ScheduledFlight> schedule;
+        for (viper::app::Departure& d : viper::app::departures({}, {}, nullptr)) {
+            schedule.push_back(std::move(d.line));
+        }
+        return schedule;
+    }
 
     // The choice after these keys, one frame each.
     Choice press(const std::vector<Rml::Input::KeyIdentifier>& keys) {
@@ -103,19 +113,30 @@ struct Rig {
         return false;
     }
 
-    // The middle of the n-th <tag> on the visible screen.
-    [[nodiscard]] Rml::Vector2f middle_of(const char* tag, std::size_t n) const {
+    // On the visible screen, in the order they are written.
+    [[nodiscard]] Rml::ElementList find(const char* selector) const {
+        Rml::ElementList found;
         for (int i = 0; i < ui.context->GetNumDocuments(); ++i) {
-            Rml::ElementDocument* const document = ui.context->GetDocument(i);
-            Rml::ElementList found;
-            document->GetElementsByTagName(found, tag);
-            if (document->IsVisible() && n < found.size()) {
-                return found[n]->GetAbsoluteOffset(Rml::BoxArea::Border) +
-                       found[n]->GetBox().GetSize(Rml::BoxArea::Border) * 0.5F;
+            if (ui.context->GetDocument(i)->IsVisible()) {
+                ui.context->GetDocument(i)->QuerySelectorAll(found, selector);
             }
         }
-        CHECK(false);
-        return {};
+        std::erase_if(found, [](const Rml::Element* e) { return !e->IsVisible(true); });
+        return found;
+    }
+
+    [[nodiscard]] Rml::String text_of(const char* selector) const {
+        const Rml::ElementList found = find(selector);
+        CHECK(found.size() == 1);
+        return found.empty() ? "" : found.front()->GetInnerRML();
+    }
+
+    [[nodiscard]] Rml::Vector2f middle_of(const char* selector, std::size_t n) const {
+        const Rml::ElementList found = find(selector);
+        CHECK(n < found.size());
+        return n < found.size() ? found[n]->GetAbsoluteOffset(Rml::BoxArea::Border) +
+                                      found[n]->GetBox().GetSize(Rml::BoxArea::Border) * 0.5F
+                                : Rml::Vector2f{};
     }
 };
 
@@ -144,21 +165,47 @@ VIPER_TEST("menu: arrows pick a flight, Enter flies it") {
     CHECK(rig.press({kEsc}) == Choice::None);       // nowhere to go back to
 }
 
-VIPER_TEST("menu: the keys beside the schedule keep the flight that is selected") {
+VIPER_TEST("menu: the arrows lead the same way in every window, and keep the flight") {
+    for (const Window& window : {kUsual, kSmall}) {
+        Rig rig{window};
+        rig.menu.show_main();
+        CHECK(rig.press({kDown, kRight, kEnter}) == Choice::Fly);
+        CHECK(rig.press({kLeft, kLeft, kEnter}) == Choice::Controls);
+        CHECK(rig.press({kUp, kEnter}) == Choice::Map);
+        CHECK(rig.press({kDown, kDown, kEnter}) == Choice::Exit);
+        CHECK(rig.press({kRight, kEnter}) == Choice::Fly);
+        CHECK(rig.menu.selected() == 1);
+        // Shown again, the same flight is selected and has the keys.
+        rig.menu.close();
+        rig.menu.show_main("no reason");
+        CHECK(rig.press({kEnter}) == Choice::Fly);
+        CHECK(rig.menu.selected() == 1);
+    }
+}
+
+VIPER_TEST("menu: the window shows the flight that is selected") {
     Rig rig;
     rig.menu.show_main();
-    CHECK(rig.press({kDown, kRight, kEnter}) == Choice::Fly);
-    CHECK(rig.press({kDown, kEnter}) == Choice::Map);
-    CHECK(rig.press({kDown, kEnter}) == Choice::Controls);
-    CHECK(rig.press({kRight, kEnter}) == Choice::Exit);
-    CHECK(rig.menu.selected() == 1);
-    CHECK(rig.press({kLeft, kLeft, kUp}) == Choice::None);
-    // Shown again, the same flight is selected and has the keys.
-    rig.menu.close();
-    rig.menu.show_main("no reason");
-    const std::size_t before = rig.menu.selected();
-    CHECK(rig.press({kEnter}) == Choice::Fly);
-    CHECK(rig.menu.selected() == before);
+    (void)rig.press({kDown});
+    CHECK(rig.text_of("h1") == "Viper 21");
+    CHECK(rig.find("mark.start").size() == 1);
+    CHECK(rig.find("mark.bandit").empty());
+    (void)rig.press({kDown});
+    CHECK(rig.text_of("h1") == "Viper 31");
+    CHECK(rig.text_of("mark.bandit span") == "000\u00b0 / 25 NM");
+    CHECK(rig.find("mark.runway").size() == 1);
+    // On the runway the jet stands where the airfield's own label would be.
+    (void)rig.press({kUp, kUp});
+    CHECK(rig.text_of("mark.start span") == "RWY 03L");
+    CHECK(rig.find("mark.runway").empty());
+}
+
+VIPER_TEST("menu: a flight that could not begin says why") {
+    Rig rig;
+    rig.menu.show_main("no such <file>");
+    (void)rig.ui.context->Update();
+    CHECK(rig.text_of(".problem") == "No start: no such &lt;file&gt;");
+    CHECK(rig.find(".brief").size() == 1);
 }
 
 VIPER_TEST("menu: a click selects, a second one flies") {
@@ -170,16 +217,16 @@ VIPER_TEST("menu: a click selects, a second one flies") {
     CHECK(rig.menu.take_choice() == Choice::None);
     rig.click(third);
     CHECK(rig.menu.take_choice() == Choice::Fly);
-    rig.click(rig.middle_of("plate", 0));
+    rig.click(rig.middle_of("go", 0));
     CHECK(rig.menu.take_choice() == Choice::Fly);
-    rig.click(rig.middle_of("key", 2));
+    rig.click(rig.middle_of("entry", 0));
     CHECK(rig.menu.take_choice() == Choice::Exit);
 }
 
 VIPER_TEST("menu: a click counts where the mouse went before the menu opened") {
     Rig rig;
     rig.menu.show_main();
-    const Rml::Vector2f exit = rig.middle_of("key", 2);
+    const Rml::Vector2f exit = rig.middle_of("entry", 0);
     rig.menu.close();
     (void)rig.ui.context->ProcessMouseMove(static_cast<int>(exit.x), static_cast<int>(exit.y), 0);
     rig.menu.show_main();
@@ -238,10 +285,9 @@ VIPER_TEST("menu: read again, the screens work as before") {
 VIPER_TEST("menu: the map goes back to the screen it was opened from") {
     Rig rig;
     rig.menu.show_main();
-    CHECK(rig.press({kRight, kDown, kEnter}) == Choice::Map);
+    CHECK(rig.press({kLeft, kUp, kEnter}) == Choice::Map);
     rig.menu.show_map();
     CHECK(rig.menu.screen() == Screen::Map);
-    CHECK(rig.menu.screen_below() == Screen::Main);
     CHECK(rig.press({kEsc}) == Choice::Back);
     rig.menu.leave_map();
     CHECK(rig.menu.screen() == Screen::Main);
@@ -295,24 +341,4 @@ VIPER_TEST("menu: the map is moved with the mouse and with keys") {
     const viper::map::Position before = at_mouse();
     CHECK(rig.press({Rml::Input::KI_ADD, Rml::Input::KI_SUBTRACT}) == Choice::None);
     CHECK(same(at_mouse(), before));
-}
-
-VIPER_TEST("menu: from the first flight the same keys reach the map and the exit in any window") {
-    struct Window {
-        Rml::Vector2i size;
-        float scale;
-    };
-    // In the small one, which CI's menu tour has, the lines of the schedule wrap.
-    for (const Window& window : {Window{{1920, 1080}, 1.0F}, Window{{960, 600}, 0.75F}}) {
-        Rig rig;
-        rig.ui.context->SetDimensions(window.size);
-        rig.ui.context->SetDensityIndependentPixelRatio(window.scale);
-        rig.menu.show_main();
-        CHECK(rig.press({kDown, kDown, kUp, kUp}) == Choice::None);
-        CHECK(rig.menu.selected() == 0);
-        CHECK(rig.press({kRight, kDown, kEnter}) == Choice::Map);
-        rig.menu.show_map();
-        rig.menu.leave_map();
-        CHECK(rig.press({kRight, kDown, kDown, kRight, kEnter}) == Choice::Exit);
-    }
 }

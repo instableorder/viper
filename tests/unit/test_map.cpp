@@ -134,6 +134,36 @@ VIPER_TEST("map: a zoom keeps what is under the mouse, a pan takes it along") {
     CHECK(near(view.position({960.0, 540.0}), {kNevada.north, kNevada.west}));
 }
 
+VIPER_TEST("map: a view fits a part, with nothing beyond the box where that can be helped") {
+    const map::Box part{36.1, 37.3, -115.7, -114.8};
+    map::View view{kNevada};
+    view.fit(part);  // before there is a size
+    view.resize(820.0, 540.0);
+    const auto shows = [&view](const map::Box& box) {
+        const map::Point north_west = view.pixel({box.north, box.west});
+        const map::Point south_east = view.pixel({box.south, box.east});
+        return north_west.x > -1e-6 && north_west.y > -1e-6 && south_east.x < 820.0 + 1e-6 &&
+               south_east.y < 540.0 + 1e-6;
+    };
+    CHECK(shows(part));
+    CHECK(std::abs(view.position({820.0, 270.0}).lon_deg - kNevada.east) < 1e-9);
+    // Another size fits it again, until someone moves the map.
+    view.resize(400.0, 300.0);
+    view.resize(820.0, 540.0);
+    CHECK(shows(part));
+    view.pan(300.0, 0.0);
+    view.resize(400.0, 300.0);
+    view.resize(820.0, 540.0);
+    CHECK(!shows(part));
+
+    // Outside of a small theatre it is shown all the same.
+    map::View small{{36.222, 36.25, -115.05, -115.02}};
+    small.resize(820.0, 540.0);
+    small.fit(part);
+    const map::Point middle = small.pixel({36.7, -115.25});
+    CHECK(std::abs(middle.x - 410.0) < 1.0);
+}
+
 VIPER_TEST("map: the tiles of a view cover it") {
     map::View view{kNevada};
     view.resize(1920.0, 1080.0);

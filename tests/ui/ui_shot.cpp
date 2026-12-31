@@ -2,25 +2,30 @@
 //
 //   viper_ui_shot DATA_DIR THEATRE_DIR OUT_DIR [DOCUMENT.rml...]
 //
-// Draws the game's menus with example data, the map of the theatre, and the documents named, 1920 x
-// 1080, to OUT_DIR/ui-<name>.png. Fails (exit 1) if RmlUi complains about
-// anything, if a document has text that RmlUi drops without a word, if one needs
+// Draws the game's menus, the map of the theatre and the documents named to OUT_DIR/ui-<name>.png,
+// 1920 x 1080, and to ui-<name>-small.png as in a window of 960 x 600. Fails (exit 1) if RmlUi
+// complains about anything, if a document has text that RmlUi drops without a word, if one needs
 // what the game's renderer cannot draw (soft_render.hpp), or if a document in
 // DATA_DIR/ui has no picture.
+#include "departures.hpp"
 #include "menu.hpp"
 #include "soft_render.hpp"
 
-#include <viper/map/relief.hpp>
+#include <viper/ui/map_element.hpp>
 #include <viper/ui/ui.hpp>
 
 #include <RmlUi/Core.h>
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
 #include <format>
-#include <memory>
 #include <set>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -28,10 +33,7 @@
 
 namespace {
 
-constexpr int kWidth = 1920;
-constexpr int kHeight = 1080;
 constexpr int kChannels = 3;
-constexpr int kRowBytes = kWidth * kChannels;
 
 class Complaints final : public Rml::SystemInterface {
 public:
@@ -74,13 +76,17 @@ bool all_text_shows(Rml::ElementDocument& document) {
 // Pictures of what the context shows.
 class Camera {
 public:
-    Camera(Rml::Context& context, viper::tests::SoftRender& render, std::filesystem::path folder)
-        : context_(context), render_(render), folder_(std::move(folder)) {}
+    Camera(Rml::Context& context, viper::tests::SoftRender& render, std::filesystem::path folder,
+           std::string suffix)
+        : context_(context),
+          render_(render),
+          folder_(std::move(folder)),
+          suffix_(std::move(suffix)) {}
 
     void shoot(const std::string& name) {
         const Rml::Colourb world{92, 108, 132};  // where a screen lets it show through
         render_.begin(world);
-        context_.Update();
+        paint_maps(name);
         for (int i = 0; i < context_.GetNumDocuments(); ++i) {
             Rml::ElementDocument* const document = context_.GetDocument(i);
             if (document->IsVisible()) {
@@ -89,10 +95,11 @@ public:
             }
         }
         context_.Render();
-        const std::filesystem::path png = folder_ / std::format("ui-{}.png", name);
+        const std::filesystem::path png = folder_ / std::format("ui-{}{}.png", name, suffix_);
         const std::vector<std::uint8_t> picture = render_.picture();
-        if (stbi_write_png(png.string().c_str(), kWidth, kHeight, kChannels, picture.data(),
-                           kRowBytes) == 0) {
+        const Rml::Vector2i size = context_.GetDimensions();
+        if (stbi_write_png(png.string().c_str(), size.x, size.y, kChannels, picture.data(),
+                           size.x * kChannels) == 0) {
             fail("cannot write " + png.string());
         }
         for (const std::string& feature : render_.unsupported()) {
@@ -112,35 +119,61 @@ public:
     }
 
 private:
+    // They are painted in the background, and taken over a few tiles per update.
+    void paint_maps(const std::string& name) {
+        constexpr int kMostUpdates = 20'000;
+        for (int i = 0; i < kMostUpdates; ++i) {
+            context_.Update();
+            if (maps_complete()) {
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        fail(name + ": the map is not painted");
+    }
+
+    [[nodiscard]] bool maps_complete() const {
+        Rml::ElementList maps;
+        for (int i = 0; i < context_.GetNumDocuments(); ++i) {
+            if (context_.GetDocument(i)->IsVisible()) {
+                context_.GetDocument(i)->GetElementsByTagName(maps, "map");
+            }
+        }
+        return std::ranges::all_of(maps, [](Rml::Element* e) {
+            const auto* const map = dynamic_cast<const viper::ui::MapElement*>(e);
+            return map == nullptr || map->complete();
+        });
+    }
+
     Rml::Context& context_;
     viper::tests::SoftRender& render_;
     std::filesystem::path folder_;
+    std::string suffix_;
     std::set<std::string> shown_;  // file names
     bool ok_ = true;
 };
 
-// The map draws what is painted, so wait for it: first for the tiles that are asked for once it
-// has its size, then until all of them are taken over.
-void settle(Rml::Context& context, viper::map::Relief& relief) {
-    constexpr int kUpdates = 40;
-    for (int i = 0; i < kUpdates; ++i) {
-        context.Update();
-        relief.wait();
-    }
+void press(Rml::Context& context, Rml::Input::KeyIdentifier key) {
+    context.ProcessKeyDown(key, 0);
+    context.ProcessKeyUp(key, 0);
+    context.Update();
 }
 
 void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::path& data,
-                 viper::map::Relief& relief) {
-    viper::app::Menu menu{
-        context,
-        data,
-        {{"18:30", "VIPER 11", "LOCAL", "RUNWAY 03L", "CLEAN"},
-         {"18:30", "VIPER 21", "NORTH RANGES", "AIR, 20,000 FT", "CLEAN"},
-         {"18:30", "VIPER 31", "INTERCEPT, 1 V 1", "AIR, 20,000 FT", "2 KESTREL"}},
-        &relief};
+                 const std::filesystem::path& theatre) {
+    std::vector<viper::app::ScheduledFlight> schedule;
+    for (viper::app::Departure& d : viper::app::departures({}, {}, nullptr)) {
+        schedule.push_back(std::move(d.line));
+    }
+    viper::app::Menu menu{context, data, std::move(schedule), theatre};
     menu.show_main();
     camera.shoot("main_menu");
+    press(context, Rml::Input::KI_DOWN);
+    camera.shoot("main_menu-air");
+    press(context, Rml::Input::KI_DOWN);
+    camera.shoot("main_menu-intercept");
     menu.show_main("data/fm/stores/kestrel.csv cannot be read");
+    press(context, Rml::Input::KI_LEFT);
     camera.shoot("main_menu-problem");
     menu.show_pause("18:42", "12:27");
     camera.shoot("pause");
@@ -148,41 +181,40 @@ void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::p
     camera.shoot("cover");
     menu.show_main();
     menu.show_map();
-    context.ProcessMouseMove(kWidth / 3, kHeight / 3, 0);
-    settle(context, relief);
+    const Rml::Vector2i size = context.GetDimensions();
+    context.ProcessMouseMove(size.x / 3, size.y / 3, 0);
+    context.Update();
     menu.show_position(menu.under_mouse(), 1091.0);
     camera.shoot("map");
     context.ProcessMouseWheel(-6.0F, 0);
-    settle(context, relief);
-    menu.show_position(menu.under_mouse(), 1091.0);
     camera.shoot("map-closer");
 }
 
-int run(const std::filesystem::path& data, const std::filesystem::path& theatre,
-        const std::filesystem::path& out, const std::vector<std::filesystem::path>& documents) {
-    std::filesystem::create_directories(out);
+struct Window {
+    int width;
+    int height;
+    const char* suffix;  // of the pictures' names
+};
+constexpr std::array<Window, 2> kWindows{{{1920, 1080, ""}, {960, 600, "-small"}}};
 
-    std::string error;
-    const std::unique_ptr<viper::map::Relief> relief =
-        viper::map::Relief::open(theatre, viper::map::Look::Photos, error);
-    if (relief == nullptr) {
-        std::fprintf(stderr, "%s\n", error.c_str());
-        return 1;
-    }
+bool shoot_all(const Window& window, const std::filesystem::path& data,
+               const std::filesystem::path& theatre, const std::filesystem::path& out,
+               const std::vector<std::filesystem::path>& documents) {
     // Both outlive RmlUi.
     Complaints complaints;
-    viper::tests::SoftRender render{kWidth, kHeight};
+    viper::tests::SoftRender render{window.width, window.height};
     Rml::SetSystemInterface(&complaints);
     Rml::SetRenderInterface(&render);
     if (!Rml::Initialise()) {
-        return 1;
+        return false;
     }
     viper::ui::load_fonts(data);
     bool ok = false;
-    Rml::Context* const context = Rml::CreateContext("shot", {kWidth, kHeight});
+    Rml::Context* const context = Rml::CreateContext("shot", {window.width, window.height});
     if (context != nullptr) {
-        Camera camera{*context, render, out};
-        shoot_menus(*context, camera, data, *relief);
+        context->SetDensityIndependentPixelRatio(viper::ui::scale_for(window.width, window.height));
+        Camera camera{*context, render, out, window.suffix};
+        shoot_menus(*context, camera, data, theatre);
         for (const std::filesystem::path& d : documents) {
             Rml::ElementDocument* const document = context->LoadDocument(d.string());
             if (document == nullptr) {
@@ -203,7 +235,17 @@ int run(const std::filesystem::path& data, const std::filesystem::path& theatre,
         ok = camera.ok();
     }
     Rml::Shutdown();
-    return ok && complaints.count() == 0 ? 0 : 1;
+    return ok && complaints.count() == 0;
+}
+
+int run(const std::filesystem::path& data, const std::filesystem::path& theatre,
+        const std::filesystem::path& out, const std::vector<std::filesystem::path>& documents) {
+    std::filesystem::create_directories(out);
+    bool ok = true;
+    for (const Window& window : kWindows) {
+        ok = shoot_all(window, data, theatre, out, documents) && ok;
+    }
+    return ok ? 0 : 1;
 }
 
 }  // namespace

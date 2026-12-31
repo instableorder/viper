@@ -74,16 +74,41 @@ void View::stay_inside() noexcept {
 void View::resize(double width, double height) {
     width_ = width;
     height_ = height;
-    stay_inside();
+    if (fitted_) {
+        show_all_of(*fitted_);
+    } else {
+        stay_inside();
+    }
+}
+
+void View::fit(const Box& part) {
+    fitted_ = part;
+    if (width_ > 0.0 && height_ > 0.0) {
+        show_all_of(part);
+    }
+}
+
+void View::show_all_of(const Box& part) noexcept {
+    const Point low = project({part.north, part.west});
+    const Point high = project({part.south, part.east});
+    scale_ = std::min(width_ / (high.x - low.x), height_ / (high.y - low.y));
+    // The middle of the picture along one side: as wished, but with no more than the box around it.
+    const auto middle = [](double wished, double half, double first, double last) {
+        return first + half <= last - half ? std::clamp(wished, first + half, last - half) : wished;
+    };
+    centre_ = {middle((low.x + high.x) * 0.5, width_ * 0.5 / scale_, low_.x, high_.x),
+               middle((low.y + high.y) * 0.5, height_ * 0.5 / scale_, low_.y, high_.y)};
 }
 
 void View::pan(double right, double down) {
+    fitted_.reset();
     centre_.x -= right / scale_;
     centre_.y -= down / scale_;
     stay_inside();
 }
 
 void View::zoom(double factor, Point about) {
+    fitted_.reset();
     const double right = about.x - width_ * 0.5;
     const double down = about.y - height_ * 0.5;
     const Point fixed{centre_.x + right / scale_, centre_.y + down / scale_};
