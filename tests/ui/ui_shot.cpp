@@ -94,7 +94,7 @@ public:
             fail("cannot write " + png.string());
         }
         for (const std::string& feature : render_.unsupported()) {
-            fail(name + ": the game cannot draw " + feature);
+            fail(std::format("{}: the game cannot draw {}", name, feature));
         }
         std::printf("%s\n", png.string().c_str());
     }
