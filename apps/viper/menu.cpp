@@ -4,6 +4,8 @@
 
 #include <RmlUi/Core.h>
 #include <algorithm>
+#include <cmath>
+#include <format>
 #include <string_view>
 #include <utility>
 
@@ -13,23 +15,40 @@ namespace {
 
 constexpr char kModel[] = "menu";  // <body data-model="menu">
 
-constexpr std::array<const char*, 4> kDocuments{nullptr, "main_menu.rml", "pause.rml", "cover.rml"};
+constexpr std::array<const char*, 5> kDocuments{nullptr, "main_menu.rml", "pause.rml", "cover.rml",
+                                                "map.rml"};
 
 // choose('fly') in a screen.
-constexpr std::array<std::pair<std::string_view, Menu::Choice>, 6> kChoices{{
+constexpr std::array<std::pair<std::string_view, Menu::Choice>, 8> kChoices{{
     {"fly", Menu::Choice::Fly},
     {"resume", Menu::Choice::Resume},
     {"again", Menu::Choice::Again},
     {"end", Menu::Choice::End},
     {"controls", Menu::Choice::Controls},
     {"exit", Menu::Choice::Exit},
+    {"map", Menu::Choice::Map},
+    {"back", Menu::Choice::Back},
 }};
+
+// N 36 deg 14.2', as on the jet's displays.
+std::string angle_text(double degrees, char positive, char negative) {
+    const auto tenths = std::lround(std::abs(degrees) * 600.0);
+    return std::format("{} {}\u00b0{:02}.{}'", degrees < 0.0 ? negative : positive, tenths / 600,
+                       tenths % 600 / 10, tenths % 10);
+}
 
 }  // namespace
 
 Menu::Menu(Rml::Context& context, const std::filesystem::path& data,
-           std::vector<ScheduledFlight> schedule)
-    : context_(context), folder_(data / "ui"), schedule_(std::move(schedule)) {
+           std::vector<ScheduledFlight> schedule, viper::map::Relief* relief)
+    : context_(context),
+      folder_(data / "ui"),
+      schedule_(std::move(schedule)),
+      has_map_(relief != nullptr) {
+    if (relief != nullptr) {
+        maps_.emplace(*relief);
+        Rml::Factory::RegisterElementInstancer("map", &*maps_);
+    }
     Rml::DataModelConstructor model = context_.CreateDataModel(kModel);
     Rml::StructHandle<ScheduledFlight> flight = model.RegisterStruct<ScheduledFlight>();
     flight.RegisterMember("time", &ScheduledFlight::time);
@@ -43,6 +62,9 @@ Menu::Menu(Rml::Context& context, const std::filesystem::path& data,
     model.Bind("problem", &problem_);
     model.Bind("time", &time_);
     model.Bind("flown", &flown_);
+    model.Bind("has_map", &has_map_);
+    model.Bind("position", &position_);
+    model.Bind("elevation", &elevation_);
     model.BindEventCallback(
         "select", [this](Rml::DataModelHandle handle, Rml::Event&, const Rml::VariantList& line) {
             selected_ = line.at(0).Get<int>();
@@ -72,7 +94,8 @@ Menu::~Menu() {
 
 void Menu::load() {
     for (std::size_t i = 0; i < documents_.size(); ++i) {
-        if (kDocuments[i] != nullptr) {
+        const bool map = static_cast<Screen>(i) == Screen::Map;
+        if (kDocuments[i] != nullptr && (has_map_ || !map)) {
             documents_[i] = context_.LoadDocument((folder_ / kDocuments[i]).string());
         }
     }
@@ -100,7 +123,8 @@ void Menu::reload() {
 }
 
 bool Menu::ok() const noexcept {
-    return std::ranges::count(documents_, nullptr) == 1;  // Screen::None has none
+    const int without = has_map_ ? 1 : 2;  // Screen::None has none
+    return std::ranges::count(documents_, nullptr) == without;
 }
 
 Rml::ElementDocument* Menu::document() const noexcept {
@@ -120,6 +144,45 @@ void Menu::show_pause(std::string time, std::string flown) {
 
 void Menu::show_cover() {
     open(Screen::Cover);
+}
+
+void Menu::show_map() {
+    if (has_map_ && screen_ != Screen::Map) {
+        below_map_ = screen_;
+        open(Screen::Map);
+    }
+}
+
+void Menu::leave_map() {
+    if (screen_ == Screen::Map) {
+        open(below_map_);
+    }
+}
+
+std::optional<viper::map::Position> Menu::under_mouse() const {
+    if (screen_ != Screen::Map) {
+        return std::nullopt;
+    }
+    const auto* const map =
+        dynamic_cast<const viper::ui::MapElement*>(document()->GetElementById("map"));
+    return map != nullptr ? map->under_mouse() : std::nullopt;
+}
+
+void Menu::show_position(std::optional<viper::map::Position> at, double elevation_m) {
+    std::string position;
+    std::string elevation;
+    if (at) {
+        constexpr double kFeet = 1.0 / 0.3048;
+        position = angle_text(at->lat_deg, 'N', 'S') + "  " + angle_text(at->lon_deg, 'E', 'W');
+        elevation = std::format("{}", std::lround(elevation_m * kFeet));
+    }
+    if (position != position_ || elevation != elevation_) {
+        position_ = std::move(position);
+        elevation_ = std::move(elevation);
+        Rml::DataModelHandle model = context_.GetDataModel(kModel).GetModelHandle();
+        model.DirtyVariable("position");
+        model.DirtyVariable("elevation");
+    }
 }
 
 void Menu::close() {
@@ -168,6 +231,10 @@ Menu::Choice Menu::take_choice() noexcept {
 void Menu::key(int identifier) {
     if (identifier == Rml::Input::KI_ESCAPE && screen_ == Screen::Pause) {
         choice_ = Choice::Resume;
+        return;
+    }
+    if (identifier == Rml::Input::KI_ESCAPE && screen_ == Screen::Map) {
+        choice_ = Choice::Back;
         return;
     }
     const bool enter =

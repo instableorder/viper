@@ -331,7 +331,8 @@ if(TARGET viper::ui)
     target_compile_options(viper_ui_shot PRIVATE -Wno-maybe-uninitialized)  # stb, as above
   endif()
   add_test(NAME ui_screens
-    COMMAND viper_ui_shot ${PROJECT_SOURCE_DIR}/data ${CMAKE_BINARY_DIR}/screenshots
+    COMMAND viper_ui_shot ${PROJECT_SOURCE_DIR}/data ${PROJECT_SOURCE_DIR}/data/terrain/nellis-test
+            ${CMAKE_BINARY_DIR}/screenshots
             ${CMAKE_CURRENT_SOURCE_DIR}/ui/parts.rml)
 endif()
 

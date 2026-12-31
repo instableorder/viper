@@ -9,12 +9,16 @@ laid out and styled like web pages. Dear ImGui stays for developer tools
 * `viper::ui::Ui` owns RmlUi's lifetime and its context, loads the fonts and
   feeds SDL3 events to it (RmlUi's own `RmlUi_Platform_SDL.cpp`).
 * What the screens show and do is the app's: `apps/viper/menu.*` has the main
-  menu, the pause menu and the cover while a flight loads, each a document bound
+  menu, the pause menu, the map and the cover while a flight loads, each a document bound
   to the data model `menu`. The class needs only a context, so the game, the tool
   below and `tests/unit/test_menu.cpp` run the same code.
+* `<map>` (`map_element.hpp`) draws the map of the theatre from `engine/map`: relief,
+  grid and runways, with a coarser tile wherever one is not painted yet. It exists
+  once a `MapInstancer` is registered with RmlUi.
 * Drawing is the renderer's (`engine/render/src/rml_pass.*`), through
   `Renderer::ui_render_interface()`: one `ui` pass on the window, above the
-  HUD, below the debug UI, included in screenshots.
+  HUD, below the debug UI, included in screenshots. New textures go up within that
+  pass, so nothing waits for the GPU.
 * Screens live in `data/ui/`: colours in `theme.rcss`, parts in `kit.rcss`,
   and a document for each screen. Fonts are in `data/fonts/`.
 * `viper_ui_shot` (`tests/ui/`) draws every screen, and a page with every part

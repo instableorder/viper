@@ -1577,6 +1577,7 @@ int main(int argc, char** argv) {
     }
 
     // The product UI (RmlUi, Plan F). Declared after the renderer: it goes first.
+    std::unique_ptr<viper::map::Relief> relief;  // null: no map
     std::unique_ptr<viper::ui::Ui> screens;
     std::unique_ptr<viper::app::Menu> menu;  // null: flying without
     const std::vector<Departure> offered = departures(o);
@@ -1590,8 +1591,15 @@ int main(int argc, char** argv) {
         for (const Departure& d : offered) {
             schedule.push_back(d.line);
         }
+        if (environment) {
+            std::string error;
+            relief = viper::map::Relief::open(theatre_dir, error);
+            if (!relief) {
+                VIPER_LOG_WARN("ui", "no map: {}", error);
+            }
+        }
         menu = std::make_unique<viper::app::Menu>(*screens->context(), o.data_dir,
-                                                  std::move(schedule));
+                                                  std::move(schedule), relief.get());
     }
     if (menu && !menu->ok()) {
         menu.reset();
@@ -1806,6 +1814,8 @@ int main(int argc, char** argv) {
                 break;
             case Choice::Controls: binding_screen->toggle(); break;
             case Choice::Exit: quit = true; break;
+            case Choice::Map: menu->show_map(); break;
+            case Choice::Back: menu->leave_map(); break;
         }
     };
     if (o.main_menu) {
@@ -2466,6 +2476,12 @@ int main(int argc, char** argv) {
         }
         if (menu) {
             choose(menu->take_choice());
+            if (menu->screen() == Screen::Map) {
+                const std::optional<viper::map::Position> at = menu->under_mouse();
+                menu->show_position(at, at ? environment->elevation_msl(sim::degrees(at->lat_deg),
+                                                                        sim::degrees(at->lon_deg))
+                                           : 0.0);
+            }
             menu->set_hidden(binding_screen->open());
             // When a menu comes to the front the keys are its own, not those of an open panel.
             const bool in_front = menu_open() && !binding_screen->open() && !ui.console_open();
@@ -2737,7 +2753,7 @@ int main(int argc, char** argv) {
                 }
             }
             const bool draw_scene = game != nullptr || view.free.has_value();
-            const bool at_main_menu = menu && menu->screen() == Screen::Main;
+            const bool at_main_menu = menu && menu->screen_below() == Screen::Main;
             if (vr_draw && bench && !bench_eyes) {
                 bench_eyes = viper::app::level_eyes(xr_frame->eyes);
             }

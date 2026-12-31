@@ -1,0 +1,26 @@
+<rml>
+<head>
+    <title>Map</title>
+    <link type="text/rcss" href="theme.rcss"/>
+    <link type="text/rcss" href="kit.rcss"/>
+    <style>
+        body { background-color: var(--black); }
+        #map { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+        #panel { position: absolute; left: 20dp; bottom: 20dp; width: 400dp; }
+        #panel .values { display: flex; gap: 12dp; margin-bottom: 12dp; }
+        #panel .where { flex: 1; }
+        #panel .elevation { width: 100dp; }
+        #panel win { height: 22dp; }
+    </style>
+</head>
+<body data-model="menu" data-event-keydown="key(ev.key_identifier)">
+    <map id="map" autofocus></map>
+    <console id="panel">
+        <div class="values">
+            <div class="counter where"><span class="name">Position</span><win>{{position}}</win></div>
+            <div class="counter elevation"><span class="name">Elev ft</span><win>{{elevation}}</win></div>
+        </div>
+        <key data-event-click="choose('back')">Back</key>
+    </console>
+</body>
+</rml>

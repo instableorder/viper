@@ -6,7 +6,9 @@
 #include <viper/ui/ui.hpp>
 
 #include <RmlUi/Core.h>
+#include <cmath>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -56,13 +58,23 @@ struct RmlUi {
     ~RmlUi() { Rml::Shutdown(); }
 };
 
+std::unique_ptr<viper::map::Relief> open_relief() {
+    std::string error;
+    auto relief = viper::map::Relief::open(
+        std::filesystem::path{VIPER_DATA_DIR} / "terrain" / "nellis-test", error);
+    CHECK(relief != nullptr);
+    return relief;
+}
+
 struct Rig {
+    std::unique_ptr<viper::map::Relief> relief = open_relief();
     RmlUi ui;
     Menu menu{*ui.context,
               VIPER_DATA_DIR,
               {{"18:30", "VIPER 11", "LOCAL", "RUNWAY 03L", "CLEAN"},
                {"18:30", "VIPER 21", "NORTH RANGES", "AIR, 20,000 FT", "CLEAN"},
-               {"18:30", "VIPER 31", "INTERCEPT, 1 V 1", "AIR, 20,000 FT", "2 KESTREL"}}};
+               {"18:30", "VIPER 31", "INTERCEPT, 1 V 1", "AIR, 20,000 FT", "2 KESTREL"}},
+              relief.get()};
 
     // The choice after these keys, one frame each.
     Choice press(const std::vector<Rml::Input::KeyIdentifier>& keys) {
@@ -135,6 +147,7 @@ VIPER_TEST("menu: the keys beside the schedule keep the flight that is selected"
     Rig rig;
     rig.menu.show_main();
     CHECK(rig.press({kDown, kRight, kEnter}) == Choice::Fly);
+    CHECK(rig.press({kDown, kEnter}) == Choice::Map);
     CHECK(rig.press({kDown, kEnter}) == Choice::Controls);
     CHECK(rig.press({kRight, kEnter}) == Choice::Exit);
     CHECK(rig.menu.selected() == 1);
@@ -158,14 +171,14 @@ VIPER_TEST("menu: a click selects, a second one flies") {
     CHECK(rig.menu.take_choice() == Choice::Fly);
     rig.click(rig.middle_of("plate", 0));
     CHECK(rig.menu.take_choice() == Choice::Fly);
-    rig.click(rig.middle_of("key", 1));
+    rig.click(rig.middle_of("key", 2));
     CHECK(rig.menu.take_choice() == Choice::Exit);
 }
 
 VIPER_TEST("menu: a click counts where the mouse went before the menu opened") {
     Rig rig;
     rig.menu.show_main();
-    const Rml::Vector2f exit = rig.middle_of("key", 1);
+    const Rml::Vector2f exit = rig.middle_of("key", 2);
     rig.menu.close();
     (void)rig.ui.context->ProcessMouseMove(static_cast<int>(exit.x), static_cast<int>(exit.y), 0);
     rig.menu.show_main();
@@ -182,6 +195,7 @@ VIPER_TEST("menu: the pause menu begins at Resume, and Esc is Resume") {
     CHECK(rig.press({kEsc}) == Choice::Resume);
     CHECK(rig.press({kDown, kEnter}) == Choice::Controls);
     CHECK(rig.press({kDown, kEnter}) == Choice::Again);
+    CHECK(rig.press({kDown, kEnter}) == Choice::Map);
     CHECK(rig.press({kDown, kEnter}) == Choice::End);
     rig.menu.close();
     rig.menu.show_pause("18:43", "13:00");
@@ -218,4 +232,79 @@ VIPER_TEST("menu: read again, the screens work as before") {
     CHECK(rig.menu.selected() == 1);
     CHECK(rig.press({kDown, kEnter}) == Choice::Fly);
     CHECK(rig.menu.selected() == 2);
+}
+
+VIPER_TEST("menu: the map goes back to the screen it was opened from") {
+    Rig rig;
+    rig.menu.show_main();
+    CHECK(rig.press({kRight, kDown, kEnter}) == Choice::Map);
+    rig.menu.show_map();
+    CHECK(rig.menu.screen() == Screen::Map);
+    CHECK(rig.menu.screen_below() == Screen::Main);
+    CHECK(rig.press({kEsc}) == Choice::Back);
+    rig.menu.leave_map();
+    CHECK(rig.menu.screen() == Screen::Main);
+
+    rig.menu.show_pause("18:42", "12:27");
+    rig.menu.show_map();
+    rig.menu.show_map();  // is open already
+    rig.click(rig.middle_of("key", 0));
+    CHECK(rig.menu.take_choice() == Choice::Back);
+    rig.menu.leave_map();
+    CHECK(rig.menu.screen() == Screen::Pause);
+}
+
+VIPER_TEST("menu: the map is moved with the mouse and with keys") {
+    Rig rig;
+    rig.menu.show_main();
+    rig.menu.show_map();
+    Rml::Context& context = *rig.ui.context;
+    (void)context.Update();
+    (void)context.Update();
+    CHECK(!rig.menu.under_mouse());
+    const auto at_mouse = [&] {
+        (void)context.Update();
+        const auto at = rig.menu.under_mouse();
+        CHECK(at.has_value());
+        return at.value_or(viper::map::Position{});
+    };
+    const auto same = [](viper::map::Position a, viper::map::Position b) {
+        return std::hypot(a.lat_deg - b.lat_deg, a.lon_deg - b.lon_deg) < 1e-7;
+    };
+    (void)context.ProcessMouseMove(960, 540, 0);
+    const viper::map::Position middle = at_mouse();
+    CHECK(std::abs(middle.lon_deg + 115.035) < 1e-3);
+
+    // The wheel keeps the place under the mouse, and dragging takes it along.
+    (void)context.ProcessMouseMove(1000, 500, 0);
+    const viper::map::Position place = at_mouse();
+    (void)context.ProcessMouseWheel(-2.0F, 0);
+    CHECK(same(at_mouse(), place));
+    (void)context.ProcessMouseButtonDown(0, 0);
+    (void)context.ProcessMouseMove(1100, 450, 0);
+    (void)context.ProcessMouseMove(1150, 420, 0);
+    (void)context.ProcessMouseButtonUp(0, 0);
+    CHECK(same(at_mouse(), place));
+
+    // To the east and back; the map keeps these keys to itself.
+    CHECK(rig.press({kRight}) == Choice::None);
+    CHECK(at_mouse().lon_deg > place.lon_deg);
+    CHECK(rig.press({kLeft}) == Choice::None);
+    CHECK(same(at_mouse(), place));
+    const viper::map::Position before = at_mouse();
+    CHECK(rig.press({Rml::Input::KI_ADD, Rml::Input::KI_SUBTRACT}) == Choice::None);
+    CHECK(same(at_mouse(), before));
+}
+
+VIPER_TEST("menu: from every line of the schedule the arrows reach the map and the exit") {
+    for (std::size_t line = 0; line < 3; ++line) {
+        Rig rig;
+        rig.menu.show_main();
+        for (std::size_t i = 0; i < line; ++i) {
+            CHECK(rig.press({kDown}) == Choice::None);
+        }
+        CHECK(rig.press({kRight, kEnter}) == Choice::Fly);
+        CHECK(rig.press({kDown, kEnter}) == Choice::Map);
+        CHECK(rig.press({kDown, kRight, kEnter}) == Choice::Exit);
+    }
 }

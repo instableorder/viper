@@ -38,6 +38,7 @@ constexpr Key kKeys[] = {
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
+    {Screen::Pause, kDown},
     {Screen::Pause, kEnter},
     // The one in the air. A developer's panel has the keys until the pause menu opens, and must not
     // get them back after the controls. End the flight.
@@ -48,6 +49,7 @@ constexpr Key kKeys[] = {
     {Screen::Pause, kDown},
     {Screen::Pause, kEnter},
     {Screen::Pause, kEsc},
+    {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
@@ -63,9 +65,20 @@ constexpr Key kKeys[] = {
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
+    {Screen::Pause, kDown},
     {Screen::Pause, kEnter},
+    // The map: closer, to the east, and back.
+    {Screen::Main, kRight},
+    {Screen::Main, kDown},
+    {Screen::Main, kEnter},
+    {Screen::Map, SDLK_KP_PLUS},
+    {Screen::Map, SDLK_KP_PLUS},
+    {Screen::Map, kRight},
+    {Screen::Map, SDLK_KP_MINUS},
+    {Screen::Map, kEsc},
     // Exit.
     {Screen::Main, kRight},
+    {Screen::Main, kDown},
     {Screen::Main, kDown},
     {Screen::Main, kRight},
     {Screen::Main, kEnter},
