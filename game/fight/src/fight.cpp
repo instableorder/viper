@@ -2,6 +2,7 @@
 #include <viper/fight/fight.hpp>
 #include <viper/sim/geo.hpp>
 
+#include <charconv>
 #include <cmath>
 #include <vector>
 
@@ -12,7 +13,6 @@ namespace dm = core::dm;
 namespace {
 constexpr double kDeg = 0.017453292519943295;
 constexpr double kRadToDeg = 57.29577951308232;
-}  // namespace
 
 std::optional<flight::BanditBehaviour> parse_behaviour(std::string_view s) {
     if (s == "straight") {
@@ -25,6 +25,36 @@ std::optional<flight::BanditBehaviour> parse_behaviour(std::string_view s) {
         return flight::BanditBehaviour::Fight;
     }
     return std::nullopt;
+}
+
+bool parse_number(std::string_view s, double& out) {
+    const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), out);
+    return error == std::errc{} && end == s.data() + s.size() && std::isfinite(out);
+}
+
+}  // namespace
+
+std::optional<Setup> parse_bandit(std::string_view s) {
+    const std::size_t first = s.find(',');
+    if (first == std::string_view::npos) {
+        return std::nullopt;
+    }
+    const std::size_t second = s.find(',', first + 1);
+    const bool named = second != std::string_view::npos;
+    double range_nm = 0.0;
+    double altitude_ft = 0.0;
+    const std::optional<flight::BanditBehaviour> behaviour =
+        parse_behaviour(named ? s.substr(second + 1) : "fight");
+    if (!parse_number(s.substr(0, first), range_nm) ||
+        !parse_number(s.substr(first + 1, named ? second - first - 1 : second), altitude_ft) ||
+        !behaviour || range_nm <= 0.0) {
+        return std::nullopt;
+    }
+    Setup bandit;
+    bandit.range_nm = range_nm;
+    bandit.altitude = altitude_ft * 0.3048;
+    bandit.behaviour = *behaviour;
+    return bandit;
 }
 
 Fight::Fight(sim::World& world, flight::Flight& flight, const std::filesystem::path& data_dir)
@@ -47,7 +77,7 @@ sim::SimId Fight::player(const sim::World& world) const {
     return {};
 }
 
-bool Fight::populate(sim::World& world, const Setup& setup) {
+bool Fight::populate(sim::World& world, const std::optional<Setup>& bandit) {
     std::optional<sim::VehicleState> jet;
     for (const sim::VehicleState& v : flight_.vehicles().states(world)) {
         if (v.kind == flight::kind::kF16) {
@@ -60,8 +90,9 @@ bool Fight::populate(sim::World& world, const Setup& setup) {
     }
 
     const sim::Entity radar = radar_->install(world, jet->id);
-    if (setup.radar_on) {
-        world.ecs().get<avionics::RadarState>(radar).mode = avionics::RadarMode::Search;
+    world.ecs().get<avionics::RadarState>(radar).mode = avionics::RadarMode::Search;
+    if (!bandit) {
+        return true;
     }
 
     // The bandit: range and bearing from the jet's nose, measured along the
@@ -70,18 +101,18 @@ bool Fight::populate(sim::World& world, const Setup& setup) {
     const sim::geo::NedFrame ned = sim::geo::ned_frame(g.latitude, g.longitude);
     const sim::Vec3 nose = sim::rotate(jet->attitude, {1.0, 0.0, 0.0});
     const double jet_heading = dm::atan2(sim::dot(nose, ned.east), sim::dot(nose, ned.north));
-    const double bearing = jet_heading + setup.bearing_deg * kDeg;
-    const double range = setup.range_nm * avionics::radar::kNmToM;
+    const double bearing = jet_heading + bandit->bearing_deg * kDeg;
+    const double range = bandit->range_nm * avionics::radar::kNmToM;
     const sim::Vec3 out = ned.north * dm::cos(bearing) + ned.east * dm::sin(bearing);
     const sim::geo::Geodetic at = sim::geo::to_geodetic(jet->ecef + out * range);
     const double back = bearing + 3.141592653589793;  // the line from the bandit to the jet
     flight::BanditSpawn spawn;
     spawn.lat_deg = at.latitude.si() * kRadToDeg;
     spawn.lon_deg = at.longitude.si() * kRadToDeg;
-    spawn.altitude = setup.altitude;
-    spawn.heading_deg = back * kRadToDeg + setup.heading_deg;
-    spawn.speed = setup.speed;
-    spawn.behaviour = setup.behaviour;
+    spawn.altitude = bandit->altitude;
+    spawn.heading_deg = back * kRadToDeg + bandit->heading_deg;
+    spawn.speed = bandit->speed;
+    spawn.behaviour = bandit->behaviour;
     spawn.target = jet->id;
     (void)bandits_->spawn(world, spawn);
     return true;

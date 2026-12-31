@@ -14,6 +14,7 @@
 #include <cmath>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <vector>
 
 using namespace viper;
@@ -302,6 +303,10 @@ VIPER_TEST("sun: a date and time as text, to the minute or the second") {
     for (const char* wrong : {"2026-06-21T12:00:60", "2026-06-21T12:00:", "2026-06-21T12:00Z",
                               "2026-06-21T12:00-07", "2026-06-21T12:00:-1", ""}) {
         CHECK(!sim::parse_utc_days(wrong).has_value());
+    }
+    CHECK(sim::utc_text(noon) == "2026-06-21T12:00:00Z");
+    for (const char* text : {"2024-02-29T23:59:59", "2000-01-01T00:00:00", "1999-12-31T06:07:08"}) {
+        CHECK(sim::utc_text(sim::parse_utc_days(text).value_or(0.0)) == std::string{text} + "Z");
     }
 }
 

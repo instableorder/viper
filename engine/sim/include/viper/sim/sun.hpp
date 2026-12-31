@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace viper::sim {
@@ -53,6 +54,9 @@ namespace viper::sim {
     }
     return days_since_j2000(y, mo, d, h + mi / 60.0 + seconds / 3600.0);
 }
+
+// The other way round: "YYYY-MM-DDTHH:MM:SSZ", to the nearest second.
+[[nodiscard]] std::string utc_text(double days);
 
 // Unit vector from the Earth's centre to the sun, in ECEF axes.
 [[nodiscard]] inline Vec3 sun_direction_ecef(double days) noexcept {

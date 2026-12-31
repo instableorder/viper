@@ -31,6 +31,9 @@
 //                           launches the weapon W (a data/weapons codename, e.g.
 //                           test_round) instead of the data's; repeatable. Test setup that
 //                           recordings do not carry: replay with the same options.
+//     --fight               with --world flight: with an AI bandit ahead
+//     --bandit RANGE,ALTITUDE[,BEHAVIOUR]  with --fight: its place and behaviour, as viper
+//                           --bandit
 //     --acmi FILE           with --world flight: write the flight as a Tacview ACMI file
 //     --sound-out FILE      with --world flight: render the cockpit sound to a WAV file
 //                           (48 kHz stereo, offline, no audio device)
@@ -49,7 +52,9 @@
 #include <viper/audio/mixer.hpp>
 #include <viper/audio/wav.hpp>
 #include <viper/core/log.hpp>
-#include <viper/flight/acmi.hpp>
+#include <viper/fight/acmi_log.hpp>
+#include <viper/fight/fight.hpp>
+#include <viper/fight/flight_world.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/fm/f16.hpp>
 #include <viper/platform/platform.hpp>
@@ -85,6 +90,7 @@ namespace platform = viper::platform;
 namespace testbed = viper::testbed;
 namespace flight = viper::flight;
 namespace session = viper::session;
+namespace fight = viper::fight;
 using viper::core::LogLevel;
 
 struct Options {
@@ -109,6 +115,8 @@ struct Options {
     double tas = 0.0;
     std::string loadout;
     std::vector<std::pair<viper::fm::Store, std::string>> store_weapons;
+    bool fight = false;
+    fight::Setup bandit;
     std::string acmi;
     std::string sound_out;
     std::string sound_tuning;
@@ -216,6 +224,12 @@ std::optional<Options> parse_args(int argc, char** argv) {
             if (ok) {
                 o.store_weapons.emplace_back(*store, std::string{v.substr(eq + 1)});
             }
+        } else if (a == "--fight") {
+            o.fight = true;
+        } else if (a == "--bandit") {
+            const std::optional<fight::Setup> bandit = fight::parse_bandit(value());
+            ok = bandit.has_value();
+            o.bandit = bandit.value_or(o.bandit);
         } else if (a == "--acmi") {
             o.acmi = value();
         } else if (a == "--console-script") {
@@ -297,20 +311,27 @@ std::filesystem::path theatre_dir(const Options& o, bool replaying) {
     return std::filesystem::path{o.data_dir} / "terrain" / "nellis-test";
 }
 
-// The session of a flight world, with the options' store -> weapon overrides.
-// A missing weapon library or an unknown weapon is a start-up failure.
-std::unique_ptr<session::Session> make_session(sim::World& world, const Options& o) {
-    std::vector<flight::StoreWeapon> replace;
-    replace.reserve(o.store_weapons.size());
-    for (const auto& [store, weapon] : o.store_weapons) {
-        replace.push_back({store, weapon});
+// How a new flight begins: on the Nellis runway, or above it with --altitude.
+fight::Start start_of(const Options& o, const viper::terrain::EnvironmentService* ground) {
+    fight::Start start;
+    start.seed = o.seed;
+    flight::Spawn& spawn = start.spawn;
+    spawn.epoch_days = o.epoch_days;
+    spawn.altitude = o.altitude;
+    spawn.tas = o.tas;
+    if (!o.loadout.empty()) {
+        spawn.loadout = viper::fm::parse_loadout(o.loadout).value_or(spawn.loadout);
     }
-    try {
-        return std::make_unique<session::Session>(world, o.data_dir, nullptr, replace);
-    } catch (const std::exception& e) {
-        VIPER_LOG_ERROR("headless", "cannot set up the flight world: {}", e.what());
-        return nullptr;
+    if (ground != nullptr) {
+        const sim::Angle latitude = sim::degrees(spawn.lat_deg);
+        const sim::Angle longitude = sim::degrees(spawn.lon_deg);
+        spawn.elevation = ground->height(latitude, longitude);
+        start.geoid_undulation = ground->geoid_undulation(latitude, longitude);
     }
+    if (o.fight) {
+        start.bandit = o.bandit;
+    }
+    return start;
 }
 
 // The cockpit sound rendered offline, one 400 Hz tick (120 frames) at a time.
@@ -359,66 +380,6 @@ int run_sound_demo(const Options& o) {
     return cap.write() ? 0 : 1;
 }
 
-// Terrain, ACMI export and offline sound for a flight world.
-struct FlightExtras {
-    viper::terrain::Theatre theatre;
-    std::unique_ptr<viper::terrain::EnvironmentService> environment;
-    std::unique_ptr<flight::AcmiWriter> acmi;
-    sim::Tick acmi_start = 0;
-    std::unique_ptr<SoundCapture> sound;
-
-    bool open_theatre(const std::filesystem::path& dir) {
-        if (dir.empty()) {
-            return true;
-        }
-        std::string error;
-        if (!theatre.open(dir, error)) {
-            VIPER_LOG_ERROR("headless", "cannot open theatre {}: {}", dir.string(), error);
-            return false;
-        }
-        environment = std::make_unique<viper::terrain::EnvironmentService>(theatre);
-        return true;
-    }
-    // Ground and mean sea level for the jet, as the viper app sets them
-    // (geoid undulation at the start position).
-    void use_ground(flight::Flight& game, double lat_rad, double lon_rad) const {
-        if (environment) {
-            game.use_ground(environment.get(), environment->geoid_undulation(
-                                                   sim::radians(lat_rad), sim::radians(lon_rad)));
-        }
-    }
-    bool open_acmi(const std::string& path, sim::Tick start) {
-        if (path.empty()) {
-            return true;
-        }
-        acmi = std::make_unique<flight::AcmiWriter>(path, "Viper flight", "2026-10-15T18:30:00Z");
-        acmi_start = start;
-        if (!acmi->ok()) {
-            VIPER_LOG_ERROR("headless", "cannot write {}", path);
-            return false;
-        }
-        return true;
-    }
-    void sample(const sim::World& world, const flight::Flight& game) {
-        if (sound) {
-            sound->tick(viper::sound::cockpit_input(game.view(world)));
-        }
-        if (!acmi ||
-            (world.tick() - acmi_start) % (sim::kBaseRateHz / flight::AcmiWriter::kRateHz) != 0) {
-            return;
-        }
-        const flight::JetView v = game.view(world);
-        double agl = -1.0;
-        if (environment) {
-            const auto lat = sim::radians(v.data.latitude);
-            const auto lon = sim::radians(v.data.longitude);
-            agl = v.data.altitude + environment->geoid_undulation(lat, lon) -
-                  environment->height(lat, lon);
-        }
-        acmi->frame(static_cast<double>(world.tick() - acmi_start) * sim::kTickSeconds, v, agl);
-    }
-};
-
 // Launch, burnout, impact, burst and destruction as the presentation sees them.
 const char* event_name(sim::EventKind k) {
     switch (k) {
@@ -432,12 +393,75 @@ const char* event_name(sim::EventKind k) {
     return "event";
 }
 
-void log_events(const std::vector<sim::PresentationEvent>& events) {
-    for (const sim::PresentationEvent& e : events) {
-        VIPER_LOG_INFO("headless", "event {} at tick {}: entity {}", event_name(e.kind), e.tick,
-                       e.entity);
+// --world flight: the world over its theatre, and what the run tells about it.
+struct FlightRun {
+    viper::terrain::Theatre theatre;
+    std::unique_ptr<viper::terrain::EnvironmentService> ground;  // null: flat
+    std::unique_ptr<fight::FlightWorld> flying;
+    std::unique_ptr<fight::AcmiLog> acmi;
+    std::unique_ptr<SoundCapture> sound;
+    std::uint8_t last_refusal = 0;
+
+    // Without a flight yet. `dir`: the theatre, empty for flat ground.
+    bool open(sim::World& world, const Options& o, const std::filesystem::path& dir) {
+        if (!dir.empty()) {
+            std::string error;
+            if (!theatre.open(dir, error)) {
+                VIPER_LOG_ERROR("headless", "cannot open theatre {}: {}", dir.string(), error);
+                return false;
+            }
+            ground = std::make_unique<viper::terrain::EnvironmentService>(theatre);
+            VIPER_LOG_INFO("headless", "flying over theatre {}", dir.string());
+        }
+        std::vector<flight::StoreWeapon> replace;
+        replace.reserve(o.store_weapons.size());
+        for (const auto& [store, weapon] : o.store_weapons) {
+            replace.push_back({store, weapon});
+        }
+        try {
+            flying = std::make_unique<fight::FlightWorld>(world, o.data_dir, ground.get(), replace);
+        } catch (const std::exception& e) {
+            VIPER_LOG_ERROR("headless", "cannot set up the flight world: {}", e.what());
+            return false;
+        }
+        return true;
     }
-}
+
+    // Once the flight is loaded: the files to write about it.
+    bool open_files(const sim::World& world, const Options& o) {
+        if (!o.acmi.empty()) {
+            acmi = std::make_unique<fight::AcmiLog>(o.acmi, world, *flying);
+            if (!acmi->ok()) {
+                VIPER_LOG_ERROR("headless", "cannot write {}", o.acmi);
+                return false;
+            }
+        }
+        if (!o.sound_out.empty()) {
+            sound = std::make_unique<SoundCapture>(o.sound_out, o.sound_tuning);
+        }
+        return true;
+    }
+
+    void after_tick(const sim::World& world) {
+        std::vector<sim::PresentationEvent> events;
+        flying->session.drain_events(world, events);
+        for (const sim::PresentationEvent& e : events) {
+            VIPER_LOG_INFO("headless", "event {} at tick {}: entity {}", event_name(e.kind), e.tick,
+                           e.entity);
+        }
+        const flight::JetView jet = flying->session.flight.view(world);
+        if (jet.refusal != 0 && jet.refusal != last_refusal) {
+            VIPER_LOG_INFO("stores", "release refused: {}", flight::refusal_name(jet.refusal));
+        }
+        last_refusal = jet.refusal;
+        if (sound) {
+            sound->tick(viper::sound::cockpit_input(jet));
+        }
+        if (acmi) {
+            acmi->sample(world, *flying, jet);
+        }
+    }
+};
 
 int run_replay(const Options& o) {
     sim::Recording rec;
@@ -453,71 +477,33 @@ int run_replay(const Options& o) {
                        rec.platform, platform::platform_tag());
     }
     sim::World world{0};
-    std::unique_ptr<session::Session> combat;
-    flight::Flight* game = nullptr;
-    FlightExtras extras;
+    FlightRun run;
     if (o.flight) {
-        combat = make_session(world, o);
-        if (!combat) {
+        if (!run.open(world, o, theatre_dir(o, true))) {
             return 1;
         }
-        game = &combat->flight;
-        const std::filesystem::path dir = theatre_dir(o, true);
-        if (!extras.open_theatre(dir)) {
-            return 1;
-        }
-        if (extras.environment) {
-            // Mean sea level comes back with the jet's saved state.
-            game->use_ground(extras.environment.get());
-            VIPER_LOG_INFO("replay", "flying over theatre {}", dir.string());
-        }
-        if (!extras.open_acmi(o.acmi, 0)) {
-            return 1;
-        }
-        if (!o.sound_out.empty()) {
-            extras.sound = std::make_unique<SoundCapture>(o.sound_out, o.sound_tuning);
-        }
-    } else {
-        testbed::register_types(world);
-    }
-    if (combat) {
         // Refuse a recording of another weapon library, or from a build with
         // other component versions (before the stores' controls, say), with
         // the reason, before the replay runs into a missing weapon type.
         // (sim::replay applies rec.initial again; this first load is the
         // early check.)
-        const sim::LoadResult checked = combat->load_snapshot(world, rec.initial);
+        const sim::LoadResult checked = run.flying->session.load_snapshot(world, rec.initial);
         if (!checked.ok) {
             VIPER_LOG_ERROR("replay", "cannot replay {}: {}", o.replay, checked.error);
             return 1;
         }
+        if (!run.open_files(world, o)) {
+            return 1;
+        }
+    } else {
+        testbed::register_types(world);
     }
     const std::uint64_t t0 = platform::monotonic_ns();
-    bool acmi_started = false;
-    std::vector<sim::PresentationEvent> events;
-    std::uint8_t last_refusal = 0;
     const sim::ReplayResult r = sim::replay(
         world, rec, 0,
         [&](const sim::World& w) {
-            if (combat) {
-                events.clear();
-                combat->drain_events(w, events);
-                log_events(events);
-            }
-            if (game) {
-                const flight::JetView v = game->view(w);
-                if (v.refusal != 0 && v.refusal != last_refusal) {
-                    VIPER_LOG_INFO("stores", "release refused: {}",
-                                   flight::refusal_name(v.refusal));
-                }
-                last_refusal = v.refusal;
-            }
-            if (game && (extras.acmi || extras.sound)) {
-                if (!acmi_started) {
-                    extras.acmi_start = w.tick() - 1;
-                    acmi_started = true;
-                }
-                extras.sample(w, *game);
+            if (run.flying) {
+                run.after_tick(w);
             }
         },
         o.replay_continue);
@@ -525,7 +511,7 @@ int run_replay(const Options& o) {
     if (!r.ok && o.replay_continue && r.end_tick >= rec.end_tick) {
         VIPER_LOG_WARN("replay", "{}; commands replayed to tick {} without checking", r.error,
                        r.end_tick);
-        return extras.sound && !extras.sound->write() ? 1 : 0;
+        return run.sound && !run.sound->write() ? 1 : 0;
     }
     if (!r.ok) {
         VIPER_LOG_ERROR("replay", "FAILED: {}", r.error);
@@ -533,7 +519,7 @@ int run_replay(const Options& o) {
     }
     VIPER_LOG_INFO("replay", "OK: ticks {} to {}, {} hashes checked, final hash {:016x}, {:.2f} s",
                    r.start_tick, r.end_tick, r.hashes_checked, r.final_hash, wall);
-    if (extras.sound && !extras.sound->write()) {
+    if (run.sound && !run.sound->write()) {
         return 1;
     }
     std::printf("final_hash=%016llx\n", static_cast<unsigned long long>(r.final_hash));
@@ -557,9 +543,11 @@ int main(int argc, char** argv) {
     const platform::Session session{so};
 
     if (!o.flight && o.replay.empty() &&
-        (o.altitude != 0.0 || o.tas != 0.0 || !o.loadout.empty() || !o.store_weapons.empty())) {
+        (o.altitude != 0.0 || o.tas != 0.0 || !o.loadout.empty() || !o.store_weapons.empty() ||
+         o.fight)) {
         VIPER_LOG_WARN("headless",
-                       "--altitude/--tas/--loadout/--store-weapon need --world flight; ignored");
+                       "--altitude/--tas/--loadout/--store-weapon/--fight need --world flight; "
+                       "ignored");
     }
 
     if (!o.sound_demo.empty()) {
@@ -574,61 +562,33 @@ int main(int argc, char** argv) {
     }
 
     sim::World world{o.seed};
-    std::unique_ptr<session::Session> combat;
-    flight::Flight* game = nullptr;
-    FlightExtras extras;
-    if (o.flight) {
-        combat = make_session(world, o);
-        if (!combat) {
-            return 1;
-        }
-        game = &combat->flight;
-        if (!extras.open_theatre(theatre_dir(o, false))) {
-            return 1;
-        }
-        if (o.load.empty()) {
-            flight::Spawn spawn;
-            spawn.epoch_days = o.epoch_days;
-            spawn.altitude = o.altitude;
-            spawn.tas = o.tas;
-            if (!o.loadout.empty()) {
-                spawn.loadout = viper::fm::parse_loadout(o.loadout).value_or(spawn.loadout);
-            }
-            if (extras.environment) {
-                spawn.elevation = extras.environment->height(sim::degrees(spawn.lat_deg),
-                                                             sim::degrees(spawn.lon_deg));
-            }
-            extras.use_ground(*game, spawn.lat_deg * 0.017453292519943295,
-                              spawn.lon_deg * 0.017453292519943295);
-            game->populate(world, spawn);
-        } else {
-            VIPER_LOG_WARN("headless", "--load: the ground is the theatre given, if any");
-        }
-        if (!extras.open_acmi(o.acmi, world.tick())) {
-            return 1;
-        }
-        if (!o.sound_out.empty()) {
-            extras.sound = std::make_unique<SoundCapture>(o.sound_out, o.sound_tuning);
-        }
-    }
-    if (o.flight && o.load.empty()) {
-        VIPER_LOG_INFO("headless", "new flight world: one F-16 on the runway");
-    } else if (o.load.empty()) {
+    FlightRun run;
+    sim::LoadResult begun;
+    if (!o.flight && o.load.empty()) {
         testbed::setup(world, {.entities = o.entities});
-        VIPER_LOG_INFO("headless", "new testbed world: seed {}, {} entities, {} registry tables",
-                       o.seed, world.ecs().alive_count(), world.registry().table_count());
+        begun.ok = true;
+    } else if (!o.flight) {
+        testbed::register_types(world);
+        begun = sim::load_snapshot_file(world, o.load);
+    } else if (!run.open(world, o, theatre_dir(o, false))) {
+        return 1;
+    } else if (o.load.empty()) {
+        begun = run.flying->session.load_snapshot(
+            world, fight::start_state(start_of(o, run.ground.get()), o.data_dir, run.ground.get()));
     } else {
-        if (!o.flight) {
-            testbed::register_types(world);
-        }
-        const sim::LoadResult r = combat ? combat->load_snapshot_file(world, o.load)
-                                         : sim::load_snapshot_file(world, o.load);
-        if (!r.ok) {
-            VIPER_LOG_ERROR("headless", "cannot load {}: {}", o.load, r.error);
-            return 1;
-        }
-        VIPER_LOG_INFO("headless", "loaded {} at tick {} ({} entities), hash {:016x}", o.load,
-                       world.tick(), world.ecs().alive_count(), world.state_hash());
+        VIPER_LOG_WARN("headless", "--load: the ground is the theatre given, if any");
+        begun = run.flying->session.load_snapshot_file(world, o.load);
+    }
+    if (!begun.ok) {
+        VIPER_LOG_ERROR("headless", "cannot start {}: {}",
+                        o.load.empty() ? "the flight" : o.load.c_str(), begun.error);
+        return 1;
+    }
+    VIPER_LOG_INFO("headless", "{} world: seed {}, tick {}, {} entities, hash {:016x}",
+                   o.flight ? "flight" : "testbed", world.seed(), world.tick(),
+                   world.ecs().alive_count(), world.state_hash());
+    if (run.flying && !run.open_files(world, o)) {
+        return 1;
     }
 
     sim::Console console{world};
@@ -638,10 +598,11 @@ int main(int argc, char** argv) {
     console.add_command(
         "weapons.reload", "weapons.reload: load data/weapons again and compare it with the world's",
         [&](std::span<const std::string_view>, sim::Console::Output& out) {
-            session::weapons_reload(o.data_dir, combat ? &combat->library : nullptr, out);
+            session::weapons_reload(o.data_dir, run.flying ? &run.flying->session.library : nullptr,
+                                    out);
         });
-    if (combat) {
-        combat->add_console_commands(console, world);
+    if (run.flying) {
+        run.flying->session.add_console_commands(console, world);
     }
     std::vector<ScriptLine> script;
     if (!o.console_script.empty() && !load_console_script(o.console_script, script)) {
@@ -670,8 +631,6 @@ int main(int argc, char** argv) {
                    o.realtime ? "real time" : "as fast as possible",
                    o.time_scale != 1.0 ? std::format(" at {}x", o.time_scale) : std::string{});
 
-    std::vector<sim::PresentationEvent> events;
-    std::uint8_t last_refusal = 0;
     const auto one_tick = [&] {
         while (next_script < script.size() && script[next_script].tick <= world.tick()) {
             (void)console.execute(script[next_script].command);
@@ -680,18 +639,8 @@ int main(int argc, char** argv) {
         const std::uint64_t t0 = platform::monotonic_ns();
         world.step();
         profiler.record_tick(platform::monotonic_ns() - t0);
-        if (combat) {
-            events.clear();
-            combat->drain_events(world, events);
-            log_events(events);
-        }
-        if (game) {
-            const flight::JetView v = game->view(world);
-            if (v.refusal != 0 && v.refusal != last_refusal) {
-                VIPER_LOG_INFO("stores", "release refused: {}", flight::refusal_name(v.refusal));
-            }
-            last_refusal = v.refusal;
-            extras.sample(world, *game);
+        if (run.flying) {
+            run.after_tick(world);
         }
         if (hash_file && world.tick() % sim::kBaseRateHz == 0) {
             *hash_file << std::format("{} {:016x}\n", world.tick(), world.state_hash());
@@ -744,7 +693,7 @@ int main(int argc, char** argv) {
                        rec.hashes.size(), o.record);
     }
 
-    if (extras.sound && !extras.sound->write()) {
+    if (run.sound && !run.sound->write()) {
         return 1;
     }
 

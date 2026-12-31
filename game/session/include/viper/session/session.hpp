@@ -1,6 +1,7 @@
-// The composition root: builds a world from the game modules. Apps and tests
-// construct a Session instead of a bare Flight, for every world, also for one
-// about to load a snapshot or replay a recording.
+// The composition root: builds a world from the game modules. Tests construct
+// a Session instead of a bare Flight, for every world, also for one about to
+// load a snapshot or replay a recording. The apps construct a
+// fight::FlightWorld: a Session with the F-16's radar and the bandits.
 //
 // Components and systems are registered in a fixed order: world first
 // (components, commands), then flight, whose systems run in registration

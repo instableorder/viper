@@ -1,11 +1,8 @@
-// The fight scenario of the crude-fight slice (step S10b): the player's F-16
-// with its radar switched on, and an AI bandit some way ahead. The radar
-// (S11) finds the bandit, the pilot locks it, and later (S13/S14) shoots it.
+// The radar of the player's F-16, and AI bandits for it to find.
 //
-// Like Flight, create it for every world that should have the fight, also
-// for one about to load a snapshot or replay a recording of a fight: it adds
-// the bandit vehicle type and the radar, which register their components,
-// systems and commands. Worlds without it hash as before.
+// Both register components, systems, commands and tunables, so a world has
+// them from the start, also one about to load a snapshot or replay a
+// recording. FlightWorld (flight_world.hpp) creates this for every flight.
 #pragma once
 
 #include <viper/avionics/radar.hpp>
@@ -29,11 +26,11 @@ struct Setup {
     double speed = 230.0;      // m/s true
     double heading_deg = 0.0;  // off the line to the player: 0 = straight at it
     flight::BanditBehaviour behaviour = flight::BanditBehaviour::Fight;
-    bool radar_on = true;
 };
 
-// "straight", "weave" or "fight".
-[[nodiscard]] std::optional<flight::BanditBehaviour> parse_behaviour(std::string_view s);
+// "RANGE,ALTITUDE[,BEHAVIOUR]": nautical miles ahead, feet, and "straight", "weave" or
+// "fight" (the default). Nullopt if malformed.
+[[nodiscard]] std::optional<Setup> parse_bandit(std::string_view s);
 
 class Fight {
 public:
@@ -46,9 +43,10 @@ public:
     Fight& operator=(Fight&&) = delete;
     ~Fight();
 
-    // After Flight::populate() in a new world: fit the player's radar and
-    // spawn the bandit. False if the world has no player F-16.
-    bool populate(sim::World& world, const Setup& setup = {});
+    // After Flight::populate() in a new world: fit the player's radar, switched
+    // on, and spawn a bandit if one is wanted. False if the world has no player
+    // F-16.
+    bool populate(sim::World& world, const std::optional<Setup>& bandit = std::nullopt);
 
     // The player's F-16 (the first vehicle of kind kF16).
     [[nodiscard]] sim::SimId player(const sim::World& world) const;

@@ -6,6 +6,7 @@
 #include "test_harness.hpp"
 
 #include <viper/fight/fight.hpp>
+#include <viper/fight/flight_world.hpp>
 #include <viper/session/session.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
@@ -31,18 +32,20 @@ namespace {
 
 struct FightWorld {
     std::unique_ptr<sim::World> world;
-    std::unique_ptr<viper::session::Session> session;
+    std::unique_ptr<fi::FlightWorld> flying;
+    viper::session::Session* session = nullptr;
     fl::Flight* flight = nullptr;
-    std::unique_ptr<fi::Fight> fight;
+    fi::Fight* fight = nullptr;
 
     explicit FightWorld(bool populate = true, const fi::Setup& setup = {},
                         const std::array<fm::Store, fm::kStations>& loadout = {},
                         std::span<const fl::StoreWeapon> replace = {}) {
         world = std::make_unique<sim::World>(5);
-        session = std::make_unique<viper::session::Session>(
-            *world, std::filesystem::path{VIPER_DATA_DIR}, nullptr, replace);
+        flying = std::make_unique<fi::FlightWorld>(*world, std::filesystem::path{VIPER_DATA_DIR},
+                                                   nullptr, replace);
+        session = &flying->session;
         flight = &session->flight;
-        fight = std::make_unique<fi::Fight>(*world, *flight, std::filesystem::path{VIPER_DATA_DIR});
+        fight = &flying->fight;
         if (populate) {
             fl::Spawn s;
             s.lat_deg = 36.75;
