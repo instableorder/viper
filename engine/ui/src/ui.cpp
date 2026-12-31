@@ -3,8 +3,28 @@
 
 #include <RmlUi/Core.h>
 #include <RmlUi_Platform_SDL.h>
+#include <algorithm>
+#include <array>
+#include <string_view>
 
 namespace viper::ui {
+
+namespace {
+
+constexpr std::array<std::string_view, 4> kFonts{
+    "b612/B612-Regular.ttf",  // also stands in for glyphs the others lack
+    "b612/B612-Bold.ttf",
+    "routed-gothic/routed-gothic.ttf",
+    "routed-gothic/routed-gothic-wide.ttf",
+};
+
+}  // namespace
+
+void load_fonts(const std::filesystem::path& data) {
+    for (const std::string_view font : kFonts) {
+        (void)Rml::LoadFontFace((data / "fonts" / font).string(), font == kFonts.front());
+    }
+}
 
 // RmlUi's SDL system interface (time, cursors, clipboard, text input) with
 // its log going to Viper's.
@@ -49,8 +69,7 @@ private:
     Ui& ui_;
 };
 
-Ui::Ui(SDL_Window* window, Rml::RenderInterface& render,
-       std::span<const std::filesystem::path> fonts)
+Ui::Ui(SDL_Window* window, Rml::RenderInterface& render, const std::filesystem::path& data)
     : window_(window),
       system_(std::make_unique<System>(window)),
       clicks_(std::make_unique<Clicks>(*this)) {
@@ -60,13 +79,7 @@ Ui::Ui(SDL_Window* window, Rml::RenderInterface& render,
         VIPER_LOG_ERROR("ui", "RmlUi failed to initialise");
         return;
     }
-    bool first = true;
-    for (const std::filesystem::path& f : fonts) {
-        if (!Rml::LoadFontFace(f.string(), first)) {
-            VIPER_LOG_ERROR("ui", "cannot load font {}", f.string());
-        }
-        first = false;
-    }
+    load_fonts(data);
     context_ = Rml::CreateContext("main", Rml::Vector2i{1280, 720});
     if (context_ == nullptr) {
         VIPER_LOG_ERROR("ui", "cannot create the RmlUi context");
@@ -120,11 +133,13 @@ bool Ui::handle_event(SDL_Event& event) {
     return !RmlSDL::InputEventHandler(context_, window_, event);
 }
 
-void Ui::update(int width, int height, float scale) {
+void Ui::update(int width, int height) {
     if (context_ == nullptr) {
         return;
     }
     const Rml::Vector2i size{width, height};
+    const float scale = std::max(
+        0.75F, std::min(static_cast<float>(width) / 1920.0F, static_cast<float>(height) / 1080.0F));
     if (context_->GetDimensions() != size) {
         context_->SetDimensions(size);
     }
