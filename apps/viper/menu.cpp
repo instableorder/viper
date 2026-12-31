@@ -51,9 +51,12 @@ Menu::Menu(Rml::Context& context, const std::filesystem::path& data,
     model.BindEventCallback(
         "choose", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& what) {
             const auto name = what.at(0).Get<Rml::String>();
-            const auto* const found =
-                std::ranges::find(kChoices, name, &std::pair<std::string_view, Choice>::first);
-            choice_ = found != kChoices.end() ? found->second : Choice::None;
+            choice_ = Choice::None;
+            for (const auto& [said, choice] : kChoices) {
+                if (said == name) {
+                    choice_ = choice;
+                }
+            }
         });
     model.BindEventCallback(
         "key", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& pressed) {

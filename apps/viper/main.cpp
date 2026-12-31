@@ -100,7 +100,9 @@
 //     --fly                fly at once, from the runway, without the main menu. So do --air,
 //                          --load, --fight, --record, --acmi, --vr, --paused, and everything
 //                          that is a camera, a viewer or a run with nobody there
-//     --menu               begin in the main menu, also with one of these
+//     --menu               begin in the main menu, also with --record, --acmi, --paused, a camera
+//     or
+//                          a run with nobody there
 //     --cockpit FILE       a cockpit model (.glb) in place of the code placeholder:
 //                          the head starts at its pt_eye_design (default
 //                          <cache dir>/models/f16c_cockpit.glb if tools/art/import_f16.py
@@ -265,6 +267,7 @@
 #include "frame_record.hpp"
 #include "ground_fires.hpp"
 #include "menu.hpp"
+#include "menu_tour.hpp"
 #include "model_viewer.hpp"
 #include "opentrack.hpp"
 #include "performance_panel.hpp"
@@ -341,6 +344,7 @@ namespace flight = viper::flight;
 namespace session = viper::session;
 namespace fight = viper::fight;
 namespace input = viper::input;
+using Screen = viper::app::Menu::Screen;
 using viper::core::LogLevel;
 using namespace std::string_view_literals;
 
@@ -932,11 +936,17 @@ std::optional<Options> parse_args(int argc, char** argv) {
                      "testbed)\n");
         return std::nullopt;
     }
+    if (o.menu && (o.testbed || o.vr || o.air || !o.load.empty())) {
+        std::fprintf(stderr,
+                     "--menu offers flights of its own: it goes without --air, --fight, --load, "
+                     "--bench, --testbed, --model and --vr\n");
+        return std::nullopt;
+    }
     // Cameras, viewers and runs with nobody there do without menus, and for now the headset.
     const bool camera = o.view || o.two_eyes;
     const bool nobody_there =
         o.self_test || o.seconds || !o.screenshot.empty() || !o.views.empty() || o.bench_frames > 0;
-    o.has_menus = !o.testbed && !o.vr && (o.menu || !(camera || nobody_there));
+    o.has_menus = o.menu || !(o.testbed || o.vr || camera || nobody_there);
     o.main_menu = o.has_menus && (o.menu || !o.fly);
     return o;
 }
@@ -1144,67 +1154,6 @@ constexpr std::pair<double, TestStep> kSelfTest[] = {
     {3.2, TestStep::Resize2},      {3.8, TestStep::Console},       {4.4, TestStep::Bindings},
     {5.2, TestStep::Quit},
 };
-
-// Steps of --self-test --menu: the keys of someone who tries every flight and every key of the
-// menus, and the screen each is meant for.
-using Screen = viper::app::Menu::Screen;
-constexpr SDL_Keycode kEsc = SDLK_ESCAPE;
-constexpr SDL_Keycode kEnter = SDLK_RETURN;
-constexpr SDL_Keycode kDown = SDLK_DOWN;
-constexpr SDL_Keycode kRight = SDLK_RIGHT;
-constexpr std::pair<Screen, SDL_Keycode> kMenuTour[] = {
-    // Fly from the runway.
-    {Screen::Main, kEnter},
-    // Controls, back, resume.
-    {Screen::None, kEsc},
-    {Screen::Pause, kDown},
-    {Screen::Pause, kEnter},
-    {Screen::Pause, kEsc},
-    {Screen::Pause, kEsc},
-    // End the flight.
-    {Screen::None, kEsc},
-    {Screen::Pause, kDown},
-    {Screen::Pause, kDown},
-    {Screen::Pause, kDown},
-    {Screen::Pause, kEnter},
-    // The one in the air, and its end.
-    {Screen::Main, kDown},
-    {Screen::Main, kEnter},
-    {Screen::None, kEsc},
-    {Screen::Pause, kDown},
-    {Screen::Pause, kDown},
-    {Screen::Pause, kDown},
-    {Screen::Pause, kEnter},
-    // The intercept, once more from its beginning, and its end.
-    {Screen::Main, kDown},
-    {Screen::Main, kEnter},
-    {Screen::None, kEsc},
-    {Screen::Pause, kDown},
-    {Screen::Pause, kDown},
-    {Screen::Pause, kEnter},
-    {Screen::None, kEsc},
-    {Screen::Pause, kDown},
-    {Screen::Pause, kDown},
-    {Screen::Pause, kDown},
-    {Screen::Pause, kEnter},
-    // Exit.
-    {Screen::Main, kRight},
-    {Screen::Main, kDown},
-    {Screen::Main, kRight},
-    {Screen::Main, kEnter},
-};
-
-void press_key(SDL_Window* window, SDL_Keycode key) {
-    SDL_Event ev{};
-    ev.key.windowID = SDL_GetWindowID(window);
-    ev.key.key = key;
-    ev.key.scancode = SDL_GetScancodeFromKey(key, nullptr);
-    for (const bool down : {true, false}) {
-        ev.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
-        ev.key.down = down;
-        (void)SDL_PushEvent(&ev);
-    }
-}
 
 // The options that show this scene again (--like, --views). `days`: its date.
 std::string view_text(const render::Scene& scene, double days, double ev100,
@@ -1560,13 +1509,16 @@ int main(int argc, char** argv) {
     if (!bandit_file.empty()) {
         viper::asset::Model model;
         std::string error;
-        if (!viper::asset::load_model(bandit_file, model, error)) {
+        if (viper::asset::load_model(bandit_file, model, error)) {
+            bandit_model = renderer->add_model(model, bandit_file);
+            if (!bandit_model) {
+                return 5;
+            }
+        } else if (o.bandit_model.empty()) {
+            VIPER_LOG_WARN("app", "bandits are not drawn: {}", error);
+        } else {
             VIPER_LOG_ERROR("app", "--bandit-model: {}", error);
             return 2;
-        }
-        bandit_model = renderer->add_model(model, bandit_file);
-        if (!bandit_model) {
-            return 5;
         }
     }
     std::unique_ptr<viper::xr::Session> xr_session;
@@ -1685,7 +1637,9 @@ int main(int argc, char** argv) {
     bool quit = false;
     bool mouse_look = false;
     bool shot_requested = false;
-    bool controls_off = false;  // a menu is open: no control reaches the jet
+    // While a menu is open, the sim stands still and no control reaches the jet. With the mutex
+    // held.
+    const auto menu_open = [&] { return menu && menu->screen() != Screen::None; };
     render::Scene scene;
     if (game) {
         scene.fires = viper::app::light_fires(o.fires, game->environment());
@@ -1729,7 +1683,7 @@ int main(int argc, char** argv) {
         out.emplace_back("paused");
     });
     console.add_command("resume", "resume the sim clock", [&](auto, sim::Console::Output& out) {
-        if (controls_off) {
+        if (menu_open()) {
             out.emplace_back("a menu is open");
             return;
         }
@@ -1795,14 +1749,12 @@ int main(int argc, char** argv) {
     int frames_settled = 0;
     const auto stop_flying = [&] {
         clock.set_paused(true);
-        controls_off = true;
         mouse_look = false;
         SDL_SetWindowRelativeMouseMode(window.sdl(), false);
     };
     const auto go_on_flying = [&] {
         menu->close();
         emitter->resend_all();
-        controls_off = false;
         clock.set_paused(false);
     };
     const auto pause_flying = [&] {
@@ -1813,6 +1765,7 @@ int main(int argc, char** argv) {
             (void)world.submit(c);
         }
         stop_flying();
+        ImGui::SetWindowFocus(nullptr);  // the keys are the menu's, not an open panel's
         const auto flown = static_cast<int>(sim::seconds(world.tick()));
         menu->show_pause(sim::utc_text(jet.current().player.sim_days).substr(11, 5),
                          std::format("{}:{:02}", flown / 60, flown % 60));
@@ -1864,10 +1817,13 @@ int main(int argc, char** argv) {
 
     if (flights) {
         const auto report = [&](const sim::LoadResult& begun_now, sim::Console::Output& out) {
+            if (!begun_now.ok) {
+                out.push_back(std::format("cannot load: {}", begun_now.error));
+                return;
+            }
             after_start(begun_now);
-            out.push_back(begun_now.ok ? std::format("a new flight at tick {}, hash {:016x}",
-                                                     world.tick(), world.state_hash())
-                                       : std::format("cannot load: {}", begun_now.error));
+            out.push_back(std::format("a new flight at tick {}, hash {:016x}", world.tick(),
+                                      world.state_hash()));
         };
         console.add_command(
             "load", "load FILE: a new flight that begins with a snapshot",
@@ -1891,7 +1847,9 @@ int main(int argc, char** argv) {
                     return;
                 }
                 menu->reload();
-                out.emplace_back(menu->ok() ? "read again" : "cannot be read, see the log");
+                out.emplace_back(menu->ok()
+                                     ? "read again"
+                                     : "cannot be read, see the log; mend it and read again");
             });
     }
     std::unique_ptr<viper::app::OpenTrackReceiver> opentrack;
@@ -2127,10 +2085,10 @@ int main(int argc, char** argv) {
     const double start_s = platform::seconds_since_start();
     const sim::Tick first_tick = world.tick();
     std::string test_failure;  // what the self-test found
-    std::size_t next_key = 0;  // of kMenuTour
-    double on_screen_since = start_s;
-    std::uint64_t on_screen_from = 0;  // frame
-    auto last_screen = Screen::None;
+    std::optional<viper::app::MenuTour> tour;
+    if (o.self_test && menu) {
+        tour.emplace();
+    }
     std::uint64_t frames = 0;
 
     // --stress: after the theatre and the renderer, before the bench states the scene.
@@ -2240,7 +2198,7 @@ int main(int argc, char** argv) {
             }
             switch (e.action) {
                 case flight::action::kPause:
-                    if (!controls_off) {
+                    if (!menu_open()) {
                         clock.set_paused(!clock.paused());
                         VIPER_LOG_INFO("app", "{}", clock.paused() ? "paused" : "running");
                     }
@@ -2252,7 +2210,8 @@ int main(int argc, char** argv) {
                 default: break;
             }
         }
-        if (controls_off) {
+        if (menu_open()) {
+            (void)devices->take_oldest_event_ns();  // nothing waits for it
             return 0;
         }
         commands.clear();
@@ -2369,22 +2328,25 @@ int main(int argc, char** argv) {
                 binding_screen->toggle();
                 continue;
             }
-            if (escape && menu && menu->screen() == Screen::None) {
+            if (escape && menu && !menu_open()) {
                 pause_flying();
                 continue;
             }
             // Dear ImGui is in front of the menus, and the menus in front of the jet.
             const bool ui_wants = renderer->handle_event(ev);
-            const bool menu_open = menu && menu->screen() != Screen::None;
-            // A key that is held chooses once: it may already be on another screen.
-            const bool repeated = ev.type == SDL_EVENT_KEY_DOWN && ev.key.repeat;
-            if (menu_open && !ui_wants && !ui.console_open() && !repeated) {
+            const bool in_menu = menu_open();
+            // A key that is held chooses once: it may already be on another screen. Alt+Enter is
+            // for the window. Where the mouse is, the menus always hear, for when one opens.
+            const bool chooses = ev.type != SDL_EVENT_KEY_DOWN ||
+                                 (!ev.key.repeat && (ev.key.mod & SDL_KMOD_ALT) == 0);
+            if (screens && (ev.type == SDL_EVENT_MOUSE_MOTION ||
+                            (in_menu && !ui_wants && !ui.console_open() && chooses))) {
                 screens->handle_event(ev);
             }
             if (devices) {
                 // Keys go to the UI while it has keyboard focus; the jet's side of the joysticks
                 // is in sample_input().
-                devices->handle_event(ev, ui_wants || ui.console_open() || menu_open);
+                devices->handle_event(ev, ui_wants || ui.console_open() || in_menu);
             }
             switch (ev.type) {
                 case SDL_EVENT_QUIT:
@@ -2397,7 +2359,7 @@ int main(int argc, char** argv) {
                 case SDL_EVENT_MOUSE_BUTTON_UP:
                     if (ev.button.button == SDL_BUTTON_RIGHT) {
                         mouse_look =
-                            ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !ui_wants && !menu_open;
+                            ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !ui_wants && !in_menu;
                         SDL_SetWindowRelativeMouseMode(window.sdl(), mouse_look);
                     }
                     break;
@@ -2413,7 +2375,7 @@ int main(int argc, char** argv) {
                 case SDL_EVENT_MOUSE_WHEEL:
                     if (!ui_wants && model_viewer) {
                         model_viewer->zoom(static_cast<double>(ev.wheel.y));
-                    } else if (!ui_wants && !menu_open) {
+                    } else if (!ui_wants && !in_menu) {
                         view.zoom(static_cast<double>(ev.wheel.y));
                     }
                     break;
@@ -2508,28 +2470,9 @@ int main(int argc, char** argv) {
             menu->set_hidden(binding_screen->open());
         }
         const double now_s = platform::seconds_since_start();
-        if (o.self_test && menu) {
-            if (menu->screen() != last_screen) {
-                last_screen = menu->screen();
-                on_screen_since = now_s;
-                on_screen_from = frames;
-            }
-            // A flight goes on for long enough to have something to replay. Three frames, because
-            // Dear ImGui lets go of the keys a frame after its window has closed.
-            const double wait_s = last_screen == Screen::None ? 1.5 : 0.3;
-            const bool ready = now_s - on_screen_since >= wait_s && frames - on_screen_from >= 3;
-            const bool to_do = next_key < std::size(kMenuTour);
-            if (to_do && ready && last_screen == kMenuTour[next_key].first) {
-                VIPER_LOG_INFO("selftest", "key {}: {}", next_key,
-                               SDL_GetKeyName(kMenuTour[next_key].second));
-                press_key(window.sdl(), kMenuTour[next_key].second);
-                ++next_key;
-                on_screen_since = now_s;
-                on_screen_from = frames;
-            } else if (now_s - on_screen_since >= 60.0) {
-                test_failure = std::format("the menus are stuck before key {}", next_key);
-                quit = true;
-            }
+        if (tour) {
+            tour->step(window.sdl(), menu->screen(), now_s, frames);
+            quit = quit || tour->stuck();
         } else if (o.self_test && next_test_step < std::size(kSelfTest) &&
                    now_s - start_s >= kSelfTest[next_test_step].first) {
             const TestStep step = kSelfTest[next_test_step++].second;
@@ -3184,6 +3127,8 @@ int main(int argc, char** argv) {
                 xr_session->end_frame(*xr_frame);  // nothing drawn: no layer
             }
             platform::sleep_for_ns(5'000'000);  // minimised: don't spin
+            frames_settled = 0;                 // and the cover waits: nothing loads
+            covered_since = now_s;
         }
 
         const std::uint64_t frame_ns = platform::monotonic_ns() - frame_start;
@@ -3292,8 +3237,8 @@ int main(int argc, char** argv) {
                         warnings, errors);
         return 3;
     }
-    if (test_failure.empty() && o.self_test && o.menu && next_key < std::size(kMenuTour)) {
-        test_failure = std::format("the game ended before key {}", next_key);
+    if (tour && !tour->finished()) {
+        test_failure = std::format("the menus came to an end after {} keys", tour->keys_pressed());
     }
     if (!test_failure.empty()) {
         VIPER_LOG_ERROR("selftest", "FAILED: {}", test_failure);

@@ -162,6 +162,19 @@ VIPER_TEST("menu: a click selects, a second one flies") {
     CHECK(rig.menu.take_choice() == Choice::Exit);
 }
 
+VIPER_TEST("menu: a click counts where the mouse went before the menu opened") {
+    Rig rig;
+    rig.menu.show_main();
+    const Rml::Vector2f exit = rig.middle_of("key", 1);
+    rig.menu.close();
+    (void)rig.ui.context->ProcessMouseMove(static_cast<int>(exit.x), static_cast<int>(exit.y), 0);
+    rig.menu.show_main();
+    (void)rig.ui.context->Update();
+    (void)rig.ui.context->ProcessMouseButtonDown(0, 0);
+    (void)rig.ui.context->ProcessMouseButtonUp(0, 0);
+    CHECK(rig.menu.take_choice() == Choice::Exit);
+}
+
 VIPER_TEST("menu: the pause menu begins at Resume, and Esc is Resume") {
     Rig rig;
     rig.menu.show_pause("18:42", "12:27");

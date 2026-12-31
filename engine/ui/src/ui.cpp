@@ -80,7 +80,7 @@ bool Ui::visible() const {
 }
 
 void Ui::handle_event(SDL_Event& event) {
-    if (visible()) {
+    if (context_ != nullptr && (visible() || event.type == SDL_EVENT_MOUSE_MOTION)) {
         (void)RmlSDL::InputEventHandler(context_, window_, event);
     }
 }

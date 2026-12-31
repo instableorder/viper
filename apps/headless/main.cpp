@@ -133,17 +133,13 @@ bool parse_number(std::string_view s, T& out) {
     return ec == std::errc{} && ptr == s.data() + s.size();
 }
 
-// "kestrel", "merlin" or "tank370" (a loadout of one station names it).
+// "kestrel", "merlin" or "tank370".
 std::optional<viper::fm::Store> store_by_name(std::string_view name) {
-    using viper::fm::Store;
-    if (name == "kestrel") {
-        return Store::kKestrel;
-    }
-    if (name == "merlin") {
-        return Store::kMerlin;
-    }
-    if (name == "tank370") {
-        return Store::kTank370;
+    for (std::size_t k = 1; k < viper::fm::kStoreKinds; ++k) {
+        const auto store = static_cast<viper::fm::Store>(k);
+        if (name == viper::fm::store_name(store)) {
+            return store;
+        }
     }
     return std::nullopt;
 }

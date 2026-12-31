@@ -8,8 +8,9 @@
 // create it after the renderer and destroy it before, since shutting RmlUi
 // down releases its textures and geometry through the render interface.
 //
-// Each frame: handle_event() for every SDL event, then update() and
-// render() between the renderer's begin_frame() and end_frame().
+// Each frame: handle_event() for every mouse motion and for the SDL events
+// that nothing in front has taken, then update() and render() between the
+// renderer's begin_frame() and end_frame().
 #pragma once
 
 #include <filesystem>
@@ -43,7 +44,8 @@ public:
     // True while a document is shown.
     [[nodiscard]] bool visible() const;
 
-    // Feed an SDL event; nothing happens while no document is shown.
+    // Feed an SDL event. While no document is shown, only the mouse's position
+    // counts.
     void handle_event(SDL_Event& event);
     // Lay out for a picture of this size in pixels. Screens are made for
     // 1920 x 1080 and scale with whichever side has less room, but not below
