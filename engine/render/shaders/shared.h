@@ -487,7 +487,9 @@ struct CloudsPush {
     float march_width;  // march image width, pixels
     int samples;        // the most looks of a ray along its way
     float sharpen;      // the upsample: cubic_weights
-    float blurs;  // how much less of the ground is sharp behind thin cloud than there is of it
+    float blurs;   // how much less of the ground is sharp behind thin cloud than there is of it
+    float bright;  // the look of the weather's clouds: clouds::Look
+    float shade;
 };
 // The ray inspector (clouds_rays.glsl): what each ray did, in squares of VIPER_RAYS_WIDE rays, one
 // for each image that is marched.
