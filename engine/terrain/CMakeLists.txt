@@ -2,6 +2,7 @@
 # normal, surface and ray queries for the sim.
 add_library(viper_terrain STATIC
   src/backdrop.cpp
+  src/bc7.cpp
   src/pack.cpp
   src/service.cpp
   src/surface.cpp

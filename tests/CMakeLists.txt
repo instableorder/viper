@@ -40,6 +40,7 @@ add_executable(viper_unit_tests
   unit/test_flight_world.cpp
   unit/test_terrain.cpp
   unit/test_terrain_backdrop.cpp
+  unit/test_bc7.cpp
   unit/test_tick.cpp
   unit/test_vehicle.cpp
   unit/test_weapons.cpp
