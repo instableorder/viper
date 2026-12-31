@@ -289,8 +289,7 @@ Shape cumulus(vec3 at, float up, vec2 rags) {
             // The base of an old one has dried out: it lies higher.
             float raised = box_uneven(here.base) * (uneven_base(middle) + 30.0 * (r5 - 0.5) + 45.0 * (1.0 - fresh));
             over -= raised;
-            // Lobes and what bends them stand some 280 m out over that.
-            tall = box_fitted(tall, max(VIPER_BOX_CLOUDS_TOP_M - 280.0 - here.base - raised, 200.0));
+            tall = box_fitted_heap(tall, here.base + raised);
             // What grows high grows wide.
             radius = max(radius, min(tall / 2.3, 0.50 * apart));
             tall = min(tall, 2.6 * radius);
@@ -410,6 +409,7 @@ Shape opened(vec3 at, float up_field) {
     Low here = low_at(place);
     // Where the air is wetter it opens last. One so deep that it rains has no gaps.
     float gap = mix(1.75, -0.35, smoothstep(0.22, 0.80, here.closed)) - 0.30 * clamp(wetter(place), -1.6, 1.6) - 0.4 * smoothstep(700.0, 1600.0, here.deep);
+    gap += 0.5 * (1.0 - smoothstep(VIPER_BOX_CLOSED_LEAST, 0.25, here.closed));  // the last of it shrinks away
     if (here.closed < VIPER_BOX_CLOSED_LEAST || gap > 1.5) {
         return Shape(-1.0e4, 0.2);
     }

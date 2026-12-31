@@ -108,6 +108,10 @@ inline constexpr float kPlacesWide = 655360.0F;
 [[nodiscard]] std::optional<std::array<float, 2>> cloudy(const Weather& weather,
                                                          std::span<const Place> places) noexcept;
 
+// Up to which height over the sky's base smoke rises there (m): it is drawn before all clouds or
+// after them, and so may not reach them. Where there are hardly any it goes on between them.
+[[nodiscard]] float smoke_ends(const Weather& weather, const Place& place) noexcept;
+
 // What is left on average of the light on the air under the low clouds, and under what lies above
 // those: 1 all of it.
 struct LightLeft {

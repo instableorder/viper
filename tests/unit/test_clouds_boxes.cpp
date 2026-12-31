@@ -86,6 +86,32 @@ VIPER_TEST("cloud boxes: what has no room gets lower, but the higher one stays t
     }
 }
 
+VIPER_TEST("cloud boxes: the highest cumulus end under the top, wherever they begin") {
+    for (const float base : {60.0F, 1500.0F, 3000.0F, 3800.0F, 4000.0F}) {
+        for (const float tall : {200.0F, 900.0F, 2100.0F}) {
+            const float fits = gpu::box_fitted_heap(tall, base);
+            CHECK(fits > 0.0F && fits <= tall && base + fits + 280.0F <= VIPER_BOX_CLOUDS_TOP_M);
+        }
+    }
+}
+
+VIPER_TEST("cloud boxes: smoke ends under clouds, and goes on where there are hardly any") {
+    clouds::Place place;
+    place.base = 2000.0F;
+    const auto ends = [&] { return clouds::smoke_ends(clouds::kAround, place); };
+    CHECK(ends() > 15000.0F);
+    float last = ends();
+    for (int i = 1; i <= 100; ++i) {
+        place.heaps = clouds::heaps_that_cover(0.002F * static_cast<float>(i));
+        CHECK(ends() <= last && last - ends() < 1000.0F);
+        last = ends();
+    }
+    CHECK(last < place.base - 200.0F);
+    place.heaps = 0.0F;
+    place.mid_closed = 0.8F;
+    CHECK(ends() < place.mid_base && ends() > place.base);
+}
+
 VIPER_TEST("cloud boxes: where there may be cloud") {
     clouds::Place clear;
     clear.base = 3000.0F;
@@ -108,6 +134,16 @@ VIPER_TEST("cloud boxes: where there may be cloud") {
     sheet.closed = 0.6F;
     sheet.deep = 1500.0F;
     CHECK(of({sheet})[1] > 3000.0F + 1500.0F + 345.0F);
+    // The tallest cumulus may stand on the way to a place with a higher base.
+    clouds::Place low_base = heaps;
+    low_base.tall = 1.6F;
+    clouds::Place high_base = heaps;
+    high_base.base = 1500.0F;
+    high_base.tall = 0.15F;
+    const float highest = of({low_base, high_base})[1];
+    for (const float part : {0.0F, 0.25F, 0.5F, 0.6F, 0.75F, 1.0F}) {
+        CHECK(of({clouds::between(low_base, high_base, part)})[1] <= highest + 1.0F);
+    }
     // Middle cloud alone says nothing of the heights below it.
     clouds::Place middle = heaps;
     middle.heaps = 0.0F;

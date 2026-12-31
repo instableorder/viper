@@ -82,7 +82,7 @@ struct BoxRange {
     float low;
     float high;
 };
-// Of less there is none: Place::heaps and banks,
+// Of less there is none: Place::heaps (low_at in clouds_low_shapes.glsl sees to that) and banks,
 #define VIPER_BOX_SHARE_LEAST 0.005f
 // and Place::closed and mid_closed.
 #define VIPER_BOX_CLOSED_LEAST 0.2f
@@ -114,6 +114,11 @@ VIPER_BOX_INLINE BoxRange box_middle_clouds(float base, float deep) {
 VIPER_BOX_INLINE float box_fitted(float deep, float room) {
     float free = 0.6f * room;
     return deep <= free ? deep : room - (room - free) * exp((free - deep) / (room - free));
+}
+// The same for a cumulus whose base lies at `base`: its lobes, and what bends them, stand out some
+// 280 m over how high it is said to be.
+VIPER_BOX_INLINE float box_fitted_heap(float tall, float base) {
+    return box_fitted(tall, max(VIPER_BOX_CLOUDS_TOP_M - 280.0f - base, 200.0f));
 }
 
 #ifdef __cplusplus

@@ -254,14 +254,23 @@ std::array<float, 2> CloudsAround::all_cloudy() const {
 }
 
 void CloudsAround::set_places(const std::vector<clouds::Place>& places) {
-    // How much a place has changed: 1 is what one just sees.
+    // How much a place has changed: 1 is what one just sees. Heights only count where there is
+    // cloud.
     const auto change = [](const clouds::Place& a, const clouds::Place& b) {
-        return std::abs(a.heaps - b.heaps) / 0.02F + std::abs(a.tall - b.tall) / 0.1F +
-               (std::abs(a.closed - b.closed) + std::abs(a.mid_closed - b.mid_closed)) / 0.01F +
-               std::abs(a.banks - b.banks) / 0.02F + std::abs(a.mid_towers - b.mid_towers) / 0.04F +
-               (std::abs(a.base - b.base) + std::abs(a.deep - b.deep) +
-                std::abs(a.mid_base - b.mid_base) + std::abs(a.mid_deep - b.mid_deep)) /
-                   25.0F;
+        const auto by = [&](float clouds::Place::* of, float seen) {
+            return std::abs(a.*of - b.*of) / seen;
+        };
+        using clouds::Place;
+        float all = by(&Place::heaps, 0.02F) + by(&Place::closed, 0.01F) +
+                    by(&Place::banks, 0.02F) + by(&Place::mid_closed, 0.01F);
+        if (std::max({a.heaps, a.closed, a.banks, b.heaps, b.closed, b.banks}) > 0.0F) {
+            all += by(&Place::tall, 0.1F) + by(&Place::base, 25.0F) + by(&Place::deep, 25.0F);
+        }
+        if (std::max(a.mid_closed, b.mid_closed) > 0.0F) {
+            all += by(&Place::mid_towers, 0.04F) + by(&Place::mid_base, 25.0F) +
+                   by(&Place::mid_deep, 25.0F);
+        }
+        return all;
     };
     std::array<float, clouds::kPlaces> columns{};  // the most in each, from south to north
     for (std::size_t i = 0; i < places.size(); ++i) {
@@ -272,8 +281,10 @@ void CloudsAround::set_places(const std::vector<clouds::Place>& places) {
     new_map_ = true;
     // What was there before may still stand.
     const auto [low, high] = all_cloudy();
-    low_ = high_ > low_ ? std::min(low_, low) : low;
-    high_ = std::max(high_, high);
+    if (high > low) {
+        low_ = high_ > low_ ? std::min(low_, low) : low;
+        high_ = std::max(high_, high);
+    }
     constexpr float kPlace = VIPER_AROUND_M / static_cast<float>(clouds::kPlaces);
     for (int box = 0; box < VIPER_BOXES; ++box) {
         const auto b = static_cast<std::size_t>(box);

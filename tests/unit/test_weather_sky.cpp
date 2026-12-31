@@ -100,6 +100,39 @@ VIPER_TEST("weather sky: under a clear sky there is no cloud, nor does one begin
     CHECK(clear > 200);
 }
 
+VIPER_TEST("weather sky: no cloud jumps up or down from one minute to the next") {
+    for (const char* name : {"nevada.csv", "iceland.csv"}) {
+        const world::WeatherModel model{world::Climate::load(climates() / name), 11};
+        const world::Climate& c = model.climate();
+        const auto base = static_cast<double>(app::sky_of(c).base);
+        Place last;
+        for (int minute = 0; minute < 60 * 24 * 14; ++minute) {
+            const Place p =
+                app::place_of(model.at(c.latitude, c.longitude, 9685.5 + minute / 1440.0), base);
+            const auto still = [&](float Place::* of) {
+                return std::abs(p.*of - last.*of) < 160.0F;
+            };
+            if (minute > 0 && std::min(p.heaps + p.closed + p.banks,
+                                       last.heaps + last.closed + last.banks) > 0.05F) {
+                CHECK(still(&Place::base));
+            }
+            if (std::min(p.mid_closed, last.mid_closed) > 0.35F) {
+                CHECK(still(&Place::mid_base) && still(&Place::mid_deep));
+            }
+            last = p;
+        }
+    }
+}
+
+VIPER_TEST("weather sky: there are small towers in the view that CI draws of them") {
+    // tests/render/ci.views, `weather`, with .github/workflows/ci.yml.
+    const world::WeatherModel model{world::Climate::load(climates() / "nevada.csv"), 1};
+    const auto days = sim::parse_utc_days("2026-07-16T15:00");
+    CHECK(days.has_value());
+    const Place p = app::place_of(model.at(36.12, -115.18, days.value_or(0.0)), 570.0);
+    CHECK(p.mid_towers == 1.0F && p.mid_closed > 0.45F);
+}
+
 VIPER_TEST("weather sky: all clouds of a year fit under the top of the boxes") {
     for (const char* name : {"nevada.csv", "iceland.csv"}) {
         const world::WeatherModel model{world::Climate::load(climates() / name), 3};
@@ -114,7 +147,7 @@ VIPER_TEST("weather sky: all clouds of a year fit under the top of the boxes") {
             CHECK(p.mid_base + p.mid_deep + 200.0F <= kTop + 1.0F);
             // There is room for cumulus, and one that pours is deep enough to be dark.
             CHECK(kTop - 280.0F - p.base >= 770.0F);
-            CHECK(w.rain < 1.5 || w.low.heaped < 0.9 || p.closed < 1.0F || p.deep > 1300.0F);
+            CHECK(w.rain < 5.8 || w.low.heaped < 0.99 || p.deep > 1300.0F);
         }
     }
 }

@@ -211,10 +211,17 @@ std::optional<std::array<float, 2>> cloudy(const Weather& weather,
     const auto add = [&range](const gpu::BoxRange& more) {
         range = {std::min(range[0], more.low), std::max(range[1], more.high)};
     };
+    // How far cumulus reach has a limit. So the highest may stand between a high base and a place
+    // where they are tall, unless each base is taken with the tallest of all.
+    float tall = 0.0F;
+    float deep = 0.0F;
+    for (const Place& p : places) {
+        tall = std::max(tall, p.tall);
+        deep = std::max(deep, p.deep);
+    }
     for (const Place& p : places) {
         if (low) {
-            add(gpu::box_low_clouds(p.base, p.tall, p.deep, any_sheet, weather.heap,
-                                    weather.depth));
+            add(gpu::box_low_clouds(p.base, tall, deep, any_sheet, weather.heap, weather.depth));
         }
         if (middle) {
             add(gpu::box_middle_clouds(p.mid_base, p.mid_deep));
@@ -330,6 +337,20 @@ Air air_under(const Layer& layer, float left, float eye) noexcept {
 }
 
 }  // namespace
+
+float smoke_ends(const Weather& weather, const Place& place) noexcept {
+    // Nobody sees between a few clouds that smoke is not hidden by the one or other.
+    constexpr float kFar = 20000.0F;
+    const auto over = [](float begins, float share) {
+        return begins + kFar * (1.0F - smoothstep(0.0F, 0.1F, share));
+    };
+    const float low =
+        std::max({covered_by_heaps(place.heaps), covered_by_sheet(place.closed), place.banks});
+    const gpu::BoxRange clouds =
+        gpu::box_low_clouds(place.base, place.tall, place.deep, true, weather.heap, weather.depth);
+    const gpu::BoxRange middle = gpu::box_middle_clouds(place.mid_base, place.mid_deep);
+    return std::min(over(clouds.low, low), over(middle.low, covered_by_sheet(place.mid_closed)));
+}
 
 AirOver air_over(const Weather& weather, const Place& place, float sun_height, float eye) noexcept {
     // As it is under cumulus, and under a closed deck; between the two as the deck opens

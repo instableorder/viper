@@ -58,7 +58,9 @@ clouds::Place place_of(const world::Weather& w, double base_m) noexcept {
     p.tall = static_cast<float>(std::clamp((deep / 640.0 - 0.8) / 1.9, 0.15, 1.6));
     // There has to be room for them under the top of the boxes, and for rain a mass of cloud that
     // is deep enough to be dark (Place::deep).
-    const double highest = std::lerp(3800.0, 2700.0, shower);
+    // It sinks as the rain grows, not at its first drops.
+    const double pours = heaped * ramp(std::sqrt(std::max(w.rain, 0.0)), 0.3, 2.4);
+    const double highest = std::lerp(3800.0, 2700.0, pours);
     p.base = static_cast<float>(std::clamp(w.low.base - base_m, 60.0, highest));
     // Of heaps that have grown together only the lower part is one mass, unless it rains out of
     // them.
@@ -76,7 +78,7 @@ clouds::Place place_of(const world::Weather& w, double base_m) noexcept {
     }
     p.mid_towers = static_cast<float>(std::clamp(w.middle.heaped, 0.0, 1.0));
     const double sheet_deep = 170.0 + 480.0 * ramp(mid, 0.5, 1.0);
-    // The boxes end some 4,600 m over their base.
+    // Also with their lobes they have to end under VIPER_BOX_CLOUDS_TOP_M.
     const double towers_deep =
         std::clamp(w.middle.top - w.middle.base, 300.0, 4500.0 - static_cast<double>(p.mid_base));
     p.mid_deep = static_cast<float>(

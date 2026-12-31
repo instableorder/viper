@@ -27,8 +27,8 @@ static_assert(gpu::SMOKE_NOISE == static_cast<float>(fires::kNoiseSize));
 
 // Of the clouds at a place.
 struct Clouds {
-    double begin;  // where they begin or, if there are none, would (m above the ellipsoid)
-    bool any;
+    double begin;       // where they begin or, if there are none, would (m above the ellipsoid)
+    double smoke_ends;  // and up to where there is smoke
 };
 Clouds clouds_at(const clouds::Weather& sky, std::span<const clouds::Place> places,
                  const std::array<double, 2>& drift, const sim::Vec3& at) {
@@ -40,7 +40,9 @@ Clouds clouds_at(const clouds::Weather& sky, std::span<const clouds::Place> plac
     const clouds::Place place = clouds::place_at(places, field.place[0], field.place[1]);
     const auto range = clouds::cloudy(sky, {&place, 1});
     const float begin = range ? (*range)[0] : place.base;
-    return {static_cast<double>(sky.base) + static_cast<double>(begin), range.has_value()};
+    const auto base = static_cast<double>(sky.base);
+    return {base + static_cast<double>(begin),
+            base + static_cast<double>(clouds::smoke_ends(sky, place))};
 }
 
 // 0..1, another one for each fire, whatever others there are.
@@ -224,7 +226,7 @@ void FirePass::extract(const Scene& scene, std::span<const CullView> /*cull*/, s
     constexpr double kNowhere = std::numeric_limits<double>::infinity();
     const auto clouds = [&](const sim::Vec3& at) {
         return sky_ != nullptr ? clouds_at(*sky_, places_, scene.cloud_drift, at)
-                               : Clouds{kNowhere, false};
+                               : Clouds{kNowhere, kNowhere};
     };
     const sim::Vec3 eye = scene.views[0].eye;
     const double eye_height = sim::geo::to_geodetic(eye).height.si();
@@ -246,12 +248,11 @@ void FirePass::extract(const Scene& scene, std::span<const CullView> /*cull*/, s
         const sim::Vec3 along = wind > 0.1 ? level * (1.0 / wind) : ned.east;
         const fires::Rise rise = fires::rise(f.width, wind);
         const Clouds over_fire = clouds(f.position);
-        const double ceiling = over_fire.any ? over_fire.begin - geo.height.si() : kNowhere;
         const sim::Vec3 middle =
             f.position + along * (0.25 * rise.bend * rise.top * rise.top) + up * (0.5 * rise.top);
-        seen.push_back({f.position, sim::norm(middle - eye),
-                        eye_height < std::min(over_eye, over_fire.begin),
-                        described(f, along, up, rise, ceiling, scene.seconds)});
+        seen.push_back(
+            {f.position, sim::norm(middle - eye), eye_height < std::min(over_eye, over_fire.begin),
+             described(f, along, up, rise, over_fire.smoke_ends - geo.height.si(), scene.seconds)});
     }
     std::ranges::sort(seen, std::ranges::greater{}, &Seen::distance);
     const std::size_t left_out = seen.size() - std::min(seen.size(), kMostFires);
