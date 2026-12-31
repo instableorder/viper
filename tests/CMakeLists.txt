@@ -426,6 +426,15 @@ add_test(NAME headless_check_route_too_fast
 set_tests_properties(headless_check_route_too_fast PROPERTIES
   PASS_REGULAR_EXPRESSION "WARNING: 2 to 9: [0-9]+ knots is too fast")
 
+# A flight with a route, and none with a route that has an error.
+add_test(NAME headless_route
+  COMMAND viper_headless --world flight --no-terrain --seconds 1
+          --route ${PROJECT_SOURCE_DIR}/data/routes/ranges.route)
+add_test(NAME headless_route_missing
+  COMMAND viper_headless --world flight --no-terrain --seconds 1 --route none.route)
+set_tests_properties(headless_route_missing PROPERTIES
+  PASS_REGULAR_EXPRESSION "cannot open none.route")
+
 # weapons.reload through the headless console: both apps call
 # session::weapons_reload (unit-tested in test_session.cpp); this exercises the
 # console path end to end. The windowed viper is not run here: it needs a

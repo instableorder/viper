@@ -1,14 +1,16 @@
-// The radar of the player's F-16, and AI bandits for it to find.
+// The radar and the navigation computer of the player's F-16, and AI bandits for it to find.
 //
 // Both register components, systems, commands and tunables, so a world has
 // them from the start, also one about to load a snapshot or replay a
 // recording. FlightWorld (flight_world.hpp) creates this for every flight.
 #pragma once
 
+#include <viper/avionics/navigation.hpp>
 #include <viper/avionics/radar.hpp>
 #include <viper/flight/acmi.hpp>
 #include <viper/flight/bandit.hpp>
 #include <viper/flight/flight.hpp>
+#include <viper/mission/route.hpp>
 #include <viper/sim/ids.hpp>
 #include <viper/sim/world.hpp>
 
@@ -44,12 +46,18 @@ public:
     ~Fight();
 
     // After Flight::populate() in a new world: fit the player's radar, switched
-    // on, and spawn a bandit if one is wanted. False if the world has no player
-    // F-16.
-    bool populate(sim::World& world, const std::optional<Setup>& bandit = std::nullopt);
+    // on, load the route, if any, and spawn a bandit if one is wanted. False if the
+    // world has no player F-16.
+    bool populate(sim::World& world, const std::optional<Setup>& bandit = std::nullopt,
+                  const mission::Route& route = {});
 
     // The player's F-16 (the first vehicle of kind kF16).
     [[nodiscard]] sim::SimId player(const sim::World& world) const;
+
+    // The steerpoint the player is guided to; nullopt without a route.
+    [[nodiscard]] std::optional<avionics::Destination> destination(const sim::World& world) const;
+    // The player's route, without names and speeds; empty without one.
+    [[nodiscard]] mission::Route route(const sim::World& world) const;
 
     // The player's radar for an ACMI sample (presentation).
     [[nodiscard]] flight::AcmiRadar acmi_radar(const sim::World& world) const;
@@ -62,6 +70,7 @@ private:
     flight::Flight& flight_;
     flight::BanditType* bandits_ = nullptr;  // owned by the flight's vehicles
     std::unique_ptr<avionics::Radar> radar_;
+    avionics::Navigation navigation_;
 };
 
 }  // namespace viper::fight

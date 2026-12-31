@@ -103,6 +103,8 @@
 //     --fly                fly at once, from the runway, without the main menu. So do --air,
 //                          --load, --fight, --record, --acmi, --vr, --paused, and everything
 //                          that is a camera, a viewer or a run with nobody there
+//     --route FILE         load a route (viper/mission/route.hpp) into the jet, for every flight
+//                          of the menu, or with --fly for the one that begins at once
 //     --menu               begin in the main menu, also with --record, --acmi, --paused,
 //                          --screenshot or --self-test (which then goes through the menus)
 //     --cockpit FILE       a cockpit model (.glb) in place of the code placeholder:
@@ -282,6 +284,7 @@
 #include <viper/fm/f16_stores.hpp>
 #include <viper/input/mapper.hpp>
 #include <viper/input/sdl_input.hpp>
+#include <viper/mission/route.hpp>
 #include <viper/platform/platform.hpp>
 #include <viper/platform/sim_thread.hpp>
 #include <viper/platform/window.hpp>
@@ -394,6 +397,7 @@ struct Options {
     bool two_eyes = false;
     std::string place_model;
     std::string cockpit;  // cockpit model (.glb)
+    viper::mission::Route route;
     bool fight = false;
     viper::fight::Setup bandit;
     std::string bandit_model;
@@ -775,6 +779,14 @@ bool parse_options(std::span<const std::string> args, bool view_only, Options& o
             if (ok) {
                 o.fires.push_back({(*v)[0], (*v)[1], (*v)[2], (*v)[3]});
             }
+        } else if (a == "--route") {
+            std::string error;
+            const auto route = viper::mission::load_route(value(), error);
+            if (!route) {
+                std::fprintf(stderr, "%s\n", error.c_str());
+                return false;
+            }
+            o.route = *route;
         } else if (a == "--fight") {
             o.fight = true;
         } else if (a == "--bandit") {
@@ -1193,6 +1205,7 @@ fight::Start start_of(const Options& o, const viper::terrain::EnvironmentService
     } else {
         viper::app::begin_on_the_runway(start, env);
     }
+    start.route = o.route;
     if (o.fight) {
         start.bandit = o.bandit;
     }

@@ -34,6 +34,8 @@
 //     --fight               with --world flight: with an AI bandit ahead
 //     --bandit RANGE,ALTITUDE[,BEHAVIOUR]  with --fight: its place and behaviour, as viper
 //                           --bandit
+//     --route FILE          with --world flight: load a route (viper/mission/route.hpp) into
+//                           the jet
 //     --check-route FILE    print the legs of a route (viper/mission/route.hpp) and whether the
 //                           jet can fly them, and quit. --date is the take-off, --loadout the
 //                           stores; without wind. Exit code 1 if it cannot, or if the file has
@@ -124,6 +126,7 @@ struct Options {
     std::vector<std::pair<viper::fm::Store, std::string>> store_weapons;
     bool fight = false;
     fight::Setup bandit;
+    viper::mission::Route route;
     std::string check_route;
     std::string acmi;
     std::string sound_out;
@@ -234,6 +237,14 @@ std::optional<Options> parse_args(int argc, char** argv) {
             const std::optional<fight::Setup> bandit = fight::parse_bandit(value());
             ok = bandit.has_value();
             o.bandit = bandit.value_or(o.bandit);
+        } else if (a == "--route") {
+            std::string error;
+            const auto route = viper::mission::load_route(value(), error);
+            if (!route) {
+                std::fprintf(stderr, "%s\n", error.c_str());
+                return std::nullopt;
+            }
+            o.route = *route;
         } else if (a == "--check-route") {
             o.check_route = value();
             ok = !o.check_route.empty();
@@ -335,6 +346,7 @@ fight::Start start_of(const Options& o, const viper::terrain::EnvironmentService
         spawn.elevation = ground->height(latitude, longitude);
         start.geoid_undulation = ground->geoid_undulation(latitude, longitude);
     }
+    start.route = o.route;
     if (o.fight) {
         start.bandit = o.bandit;
     }
@@ -593,10 +605,11 @@ int main(int argc, char** argv) {
     }
     if (!o.flight && o.replay.empty() &&
         (o.altitude != 0.0 || o.tas != 0.0 || !o.loadout.empty() || !o.store_weapons.empty() ||
-         o.fight)) {
-        VIPER_LOG_WARN("headless",
-                       "--altitude/--tas/--loadout/--store-weapon/--fight need --world flight; "
-                       "ignored");
+         o.fight || !o.route.empty())) {
+        VIPER_LOG_WARN(
+            "headless",
+            "--altitude/--tas/--loadout/--store-weapon/--fight/--route need --world flight; "
+            "ignored");
     }
 
     if (!o.sound_demo.empty()) {
