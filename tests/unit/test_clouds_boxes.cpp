@@ -5,6 +5,7 @@
 #include <viper/render/clouds_weather.hpp>
 
 #include <algorithm>
+#include <array>
 #include <clouds_boxes.h>
 #include <cmath>
 #include <initializer_list>
@@ -91,24 +92,27 @@ VIPER_TEST("cloud boxes: where there may be cloud") {
     clouds::Place heaps = clear;
     heaps.base = 1000.0F;
     heaps.heaps = 0.2F;
+    const std::vector<clouds::Place> none{clear, clear};
+    CHECK(!clouds::cloudy(clouds::kAround, none).has_value());
+    // From where to where, or nowhere at all.
     const auto of = [](std::initializer_list<clouds::Place> places) {
-        return clouds::cloudy(clouds::kAround, std::vector<clouds::Place>{places});
+        return clouds::cloudy(clouds::kAround, std::vector<clouds::Place>{places})
+            .value_or(std::array{0.0F, 0.0F});
     };
-    CHECK(!of({clear, clear}));
-    const auto alone = of({heaps});
-    CHECK(alone && (*alone)[0] < 1000.0F && (*alone)[1] > 2000.0F && (*alone)[1] < 3500.0F);
+    const std::array<float, 2> alone = of({heaps});
+    CHECK(alone[0] < 1000.0F && alone[1] > 2000.0F && alone[1] < 3500.0F);
     // On the way to a clear place their base goes over to that of the other.
-    const auto both = of({clear, heaps});
-    CHECK(both && (*both)[0] == (*alone)[0] && (*both)[1] > 4000.0F);
+    const std::array<float, 2> both = of({clear, heaps});
+    CHECK(both[0] == alone[0] && both[1] > 4000.0F);
     clouds::Place sheet = clear;
     sheet.closed = 0.6F;
     sheet.deep = 1500.0F;
-    CHECK((*of({sheet}))[1] > 3000.0F + 1500.0F + 345.0F);
+    CHECK(of({sheet})[1] > 3000.0F + 1500.0F + 345.0F);
     // Middle cloud alone says nothing of the heights below it.
     clouds::Place middle = heaps;
     middle.heaps = 0.0F;
     middle.mid_closed = 0.5F;
-    const auto above = of({middle, middle});
-    CHECK(above && (*above)[0] == middle.mid_base - 250.0F);
-    CHECK((*above)[1] >= middle.mid_base + middle.mid_deep + 200.0F);
+    const std::array<float, 2> above = of({middle, middle});
+    CHECK(above[0] == middle.mid_base - 250.0F);
+    CHECK(above[1] >= middle.mid_base + middle.mid_deep + 200.0F);
 }

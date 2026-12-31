@@ -100,7 +100,7 @@ Shape flat_banks(vec3 at) {
     }
     float scale = VIPER_STIRRED_DEEP_M / deep;
     // The square repeats. Bent another way at every place, no two of them look alike.
-    at.xy += 2900.0 * vec2(smooth_noise(vec3(place, 0.3), ivec3(1, 1, 64), pc.seed + 761), smooth_noise(vec3(place, 0.3), ivec3(1, 1, 64), pc.seed + 762));
+    at.xy += 2900.0 * vec2(bumps(place, vec2(1.0), 0.3, pc.seed + 761), bumps(place, vec2(1.0), 0.3, pc.seed + 762));
     const float beside = max(60.0, pc.voxel);
     const float over = 20.0;
     float wetness = stirred_at(at.xy, up * scale);

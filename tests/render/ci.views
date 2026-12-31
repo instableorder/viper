@@ -5,3 +5,5 @@
 target     --clouds-quality target --msaa 4
 later      --clouds-quality low --msaa 1 --utc 2026-10-15T20:33
 reference  --clouds-quality reference --msaa 1
+# Banks, middle cloud and small towers, which only the weather model asks for.
+weather    --clouds-weather weather --clouds-quality low --msaa 1 --utc 2026-07-16T15:00
