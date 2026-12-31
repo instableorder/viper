@@ -31,12 +31,12 @@ void main() {
     vec3 place = (vec3(c) + 0.5) / vec3(imageSize(stirred));
     imageStore(stirred, c, vec4(stirred_at(place.xy, VIPER_STIRRED_LOW_M + place.z * VIPER_STIRRED_HIGH_M)));
 
-    const int each = VIPER_STIRRED_SIZE / VIPER_WEATHER_COLUMNS;
+    const int each = VIPER_STIRRED_SIZE / VIPER_STIRRED_COLUMNS;
     if (c.z == 0 && c.xy % each == ivec2(0)) {
         float most = -1.0e3;
         for (float up = -100.0; up < VIPER_STIRRED_DEEP_M + BANKS_OVER_M; up += 20.0) {
             most = max(most, stirred_at(place.xy, up) + banks_at_rest(up, VIPER_STIRRED_DEEP_M));
         }
-        wettest[c.y / each * VIPER_WEATHER_COLUMNS + c.x / each] = most;
+        wettest[c.y / each * VIPER_STIRRED_COLUMNS + c.x / each] = most;
     }
 }

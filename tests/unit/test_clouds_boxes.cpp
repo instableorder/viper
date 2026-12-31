@@ -38,8 +38,8 @@ VIPER_TEST("cloud boxes: far clouds look as fine as near ones, and nothing jumps
         const int box = gpu::box_of(far);
         CHECK(box == last || box == last + 1);
         CHECK(far <= VIPER_BOX_USED * gpu::box_wide(box) * 1.0001F);
-        // No voxel is wider than some 9 pixels of a headset.
-        CHECK(box == 0 || gpu::box_voxel(box) / far < 5.0e-3F);
+        // No voxel is wider than some 9 pixels of a headset (VIPER_SMALL_CLOUDS: coarser).
+        CHECK(box == 0 || gpu::box_voxel(box) / far < 5.0e-3F * 1024.0F / VIPER_BOX_SIZE);
         const float next = gpu::box_next(box, far);
         CHECK(next == 0.0F || far >= gpu::box_alone(box) * 0.999F);
         // How coarse it is, with the next box in it.
@@ -60,11 +60,11 @@ VIPER_TEST("cloud boxes: before a front there is fair weather, a closed sheet, a
     CHECK(any([](const clouds::Place& p) { return p.closed >= 1.0F && p.deep < 500.0F; }));
     CHECK(any([](const clouds::Place& p) { return p.deep > 2500.0F && p.sight < 10.0F; }));
     // From one place to the next, 10 km on, little changes, also where the map repeats.
-    const float cell = clouds::places_wide(sky) / static_cast<float>(clouds::kPlaces);
+    const float cell = clouds::kPlacesWide / static_cast<float>(clouds::kPlaces);
     for (int i = 0; i < clouds::kPlaces; ++i) {
         const float x = (static_cast<float>(i) + 0.5F) * cell;
-        const clouds::Place a = clouds::place_at(all, clouds::places_wide(sky), x, 5000.0F);
-        const clouds::Place b = clouds::place_at(all, clouds::places_wide(sky), x + cell, 5000.0F);
+        const clouds::Place a = clouds::place_at(all, x, 5000.0F);
+        const clouds::Place b = clouds::place_at(all, x + cell, 5000.0F);
         CHECK(std::abs(a.closed - b.closed) < 0.2F && std::abs(a.base - b.base) < 300.0F);
     }
 }

@@ -1,4 +1,4 @@
-# Bench cameras for the clouds (viper --clouds-weather NAME), over the Strip and at the Spring
+# Bench cameras for the clouds (viper --weather 1), over the Strip and at the Spring
 # Mountains west of it in the `nevada` theatre. One per line:
 #   NAME LAT,LON,FT,HDG,KT      the form of viper's --air flag
 # Static: the sim is paused for a bench run. Run with

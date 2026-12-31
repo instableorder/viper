@@ -78,6 +78,6 @@ void main() {
     bool lower = corner == 2 || corner == 3 || corner == 5;
     out_ndc = vec2(right ? high.x : low.x, lower ? high.y : low.y);
     // Veils under the eye are not in any of them.
-    bool shown = out_layers != 0u || far.reach.w > 0.0;
+    bool shown = out_layers != 0u || far.reach.z > 0.0;
     gl_Position = shown ? vec4(out_ndc, 0.0, 1.0) : vec4(2.0, 2.0, 0.0, 1.0);
 }

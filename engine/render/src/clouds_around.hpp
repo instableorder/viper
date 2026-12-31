@@ -12,42 +12,71 @@
 //   field, clear, sun, open   of all boxes, one over the other
 //   ground                    the depth of cloud over the ground (the caller's), a map for each box
 //
-// The rest is as in one sky that repeats (clouds_weather_pass.hpp).
+// The march reads them (shaders/clouds_weather.glsl).
 #pragma once
 
-#include "clouds_field.hpp"
 #include "clouds_kit.hpp"
 #include "context.hpp"
+#include "feature.hpp"
 
 #include <viper/render/clouds_weather.hpp>
+#include <viper/render/math.hpp>
+#include <viper/sim/vec.hpp>
 
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <shared.h>
 #include <vector>
 
 namespace viper::render {
 
-class CloudsAround final : public CloudsField {
+class CloudsAround {
 public:
+    struct Now {
+        sim::Vec3 sun;     // towards it (ECEF)
+        float3 field_sun;  // clouds::field_sun
+        float2 eye;        // its place in the field (m)
+    };
+    struct Changed {
+        bool ground = false;  // the depth of cloud over the ground
+        bool all = false;     // so much that no picture of them from before is of use
+    };
+
     // `places`: over VIPER_AROUND_M. `across`: linear, repeats over the ground only.
     CloudsAround(RenderContext& ctx, const clouds::Weather& weather,
                  const std::vector<clouds::Place>& places, VkSampler across);
-    ~CloudsAround() override;
+    ~CloudsAround();
     CloudsAround(const CloudsAround&) = delete;
     CloudsAround& operator=(const CloudsAround&) = delete;
     CloudsAround(CloudsAround&&) = delete;
     CloudsAround& operator=(CloudsAround&&) = delete;
 
-    Changed prepare(PrepareContext& ctx, const Now& now, Image& ground) override;
-    void set_places(const std::vector<clouds::Place>& places) override;
-    [[nodiscard]] bool settled() const noexcept override {
+    // False (logged) if they could not be made.
+    [[nodiscard]] bool ok() const noexcept { return ok_; }
+
+    // Renews what has to follow the sun and the aircraft, a part of it in each frame. `ground`: the
+    // maps of the depth of cloud over the ground, VIPER_BOX_GROUND_SIZE wide, one for each box.
+    Changed prepare(PrepareContext& ctx, const Now& now, Image& ground);
+    // The weather has gone on: the same map with other numbers.
+    void set_places(const std::vector<clouds::Place>& places);
+    // Nothing is left to be renewed as long as nothing moves.
+    [[nodiscard]] bool settled() const noexcept {
         return lit_ && next_part_ == 0 && strips_.empty();
     }
-    [[nodiscard]] std::array<int, 2> ground_size() const noexcept override {
-        return {VIPER_BOX_GROUND_SIZE, VIPER_BOXES};
-    }
-    [[nodiscard]] bool boxes() const noexcept override { return true; }
+    // Between which heights over the base there is any cloud (m).
+    [[nodiscard]] float low() const noexcept { return low_; }
+    [[nodiscard]] float high() const noexcept { return high_; }
+
+    Image field;  // shapes: how far it is to the cloud's rim, and how torn that is
+    Image noise;  // what is too small for them, added near the eye
+    Image clear;  // how far it is to the next cloud
+    Image open;   // what light goes every way there
+    Image sun;    // how much cloud there is towards the sun
+    Image veils;  // maps of the veils of ice high above (shaders/clouds_veils.glsl), a layer for
+                  // each kind
+    // clouds_veils.glsl: the height, thickness and depth of each.
+    std::array<std::array<float, 4>, VIPER_VEILS> veil_numbers{};
 
 private:
     // A piece of work: cells of a box, `from` and `size` along the ground, some layers of it.
@@ -65,9 +94,9 @@ private:
     static constexpr int kRows = 16;
     static constexpr int kThrownParts = kSlabs * VIPER_BOX_LIGHT_SIZE / kRows;
 
-    static constexpr int kTile = 64;  // voxels of the field
-    static constexpr int kTiles = VIPER_BOX_SIZE / kTile;
-    static constexpr int kLayers = 8;  // of the field in one piece
+    static constexpr int kTiles = 16;
+    static constexpr int kTile = VIPER_BOX_SIZE / kTiles;  // voxels of the field
+    static constexpr int kLayers = 8;                      // of the field in one piece
     enum class Step : std::uint8_t { Field, Clear, Ground, Sun, Thrown };
     struct Piece {
         Step step = Step::Field;
@@ -110,6 +139,9 @@ private:
 
     RenderContext& ctx_;
     clouds::Weather weather_;
+    bool ok_ = false;
+    float low_ = 0.0F;
+    float high_ = 0.0F;
     std::vector<clouds::Place> map_;
     std::unique_ptr<CloudsKit> kit_;
     Image stirred_;

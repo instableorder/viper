@@ -1,10 +1,8 @@
-// The clouds (features::kClouds, DR-56) of one sky (clouds_weather.hpp): a shell between two
-// heights above the ellipsoid, filled with a field that repeats and is made at start
-// (clouds_weather_pass.hpp).
+// The clouds (features::kClouds, DR-56) of a weather (clouds_weather.hpp): a shell between two
+// heights above the ellipsoid, filled with what CloudsAround keeps in boxes around the aircraft.
 //
-// Once a frame, before the views: the light in the field, volumes that repeat with it, so they need
-// nothing of the aircraft. "clouds light" renews a part of them as long as the sun moves, and all
-// of them when it jumps.
+// Once a frame, before the views, that is brought up to where the aircraft, the sun and the weather
+// are, and after it "clouds light": what the clouds leave of the light on the ground.
 //
 // Then over the scene (Feature::add_overlay_passes): its depth is resolved by then, its colour is
 // not. Per view, in the multiview path (one pass covers every eye, each ray starting at its own
@@ -30,7 +28,7 @@
 #pragma once
 
 #include "atmosphere.hpp"
-#include "clouds_field.hpp"
+#include "clouds_around.hpp"
 #include "clouds_rays.hpp"
 #include "context.hpp"
 #include "edge_rate.hpp"
@@ -181,10 +179,10 @@ private:
     clouds::Weather sky_;
     std::vector<clouds::Place> places_;  // for the air: on the way to those below
     std::vector<clouds::Place> next_places_;
-    std::unique_ptr<CloudsField> field_;
+    std::unique_ptr<CloudsAround> field_;
     Image sun_depth_;  // of cloud over the ground
     Image shade_;      // what that leaves of the light
-    CloudsField::Now now_{};
+    CloudsAround::Now now_{};
     // Frames until the far view may keep what it has: while light is made anew that would be from
     // before, for each pixel from another time, which shows as a grid.
     int unsettled_ = 0;

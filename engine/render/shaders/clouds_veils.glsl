@@ -16,9 +16,6 @@
 // What the weather at a place in the field makes of a veil: x how much there is of it, over what the sky says, y how deep a grey
 // sheet is that comes in with the cirrostratus before a front.
 vec2 veil_here(int kind, vec2 at) {
-    if (!air_in_boxes()) {
-        return vec2(1.0, 0.0);
-    }
     vec2 much = textureLod(air_places, vec3(at / VIPER_AROUND_M, 2.0), 0.0).yz;
     return vec2(much.x, kind == VIPER_VEIL_CIRROSTRATUS ? much.y : 0.0);
 }
@@ -53,14 +50,9 @@ float veils_let_through(float straight) { return 1.0 / (1.0 - 0.222 * log(max(st
 // through: it is far brighter there than under the sheet alone (as clouds::LightLeft::again).
 float veils_let_through(float straight, vec2 at) {
     float through = veils_let_through(straight);
-    if (!air_in_boxes()) {
-        return through;
-    }
     float below = 0.15 + 0.7 * textureLod(air_places, vec3(at / VIPER_AROUND_M, 2.0), 0.0).x;
     return through / (1.0 - (1.0 - through) * below);
 }
-
-
 
 struct VeilLight {
     vec3 sun;       // sunlight on a surface that faces the sun, up there

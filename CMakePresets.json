@@ -79,7 +79,8 @@
       "displayName": "CI: linux-clang, warnings as errors",
       "inherits": "linux-clang",
       "cacheVariables": {
-        "VIPER_WARNINGS_AS_ERRORS": "ON"
+        "VIPER_WARNINGS_AS_ERRORS": "ON",
+        "VIPER_SMALL_CLOUDS": "ON"
       }
     },
     {

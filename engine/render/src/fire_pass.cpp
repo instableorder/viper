@@ -28,20 +28,13 @@ static_assert(gpu::SMOKE_NOISE == static_cast<float>(fires::kNoiseSize));
 // Height above the ellipsoid (m) under which there is no cloud at a place.
 double clouds_begin(const clouds::Weather& sky, std::span<const clouds::Place> places,
                     const std::array<double, 2>& drift, const sim::Vec3& at) {
-    constexpr double kUneven = 250.0;  // m: no base is quite level
-    const auto base = static_cast<double>(sky.base);
-    if (places.empty()) {
-        return base - kUneven;
-    }
     const sim::geo::Geodetic geo = sim::geo::to_geodetic(at);
     const sim::Vec3 up = -sim::geo::ned_frame(geo.latitude, geo.longitude).down;
-    const float wide = clouds::places_wide(sky);
     const clouds::FieldEye field =
         clouds::field_eye(at, up, geo.height.si(), Atmosphere::kBottomRadiusKm * 1e3,
-                          static_cast<double>(wide), drift);
-    const clouds::Place place = clouds::place_at(places, wide, field.place[0], field.place[1]);
-    return base + (sky.around ? static_cast<double>(clouds::cloudy(sky, place)[0])
-                              : static_cast<double>(place.base) - kUneven);
+                          static_cast<double>(VIPER_AROUND_M), drift);
+    const clouds::Place place = clouds::place_at(places, field.place[0], field.place[1]);
+    return static_cast<double>(sky.base) + static_cast<double>(clouds::cloudy(sky, place)[0]);
 }
 
 // 0..1, another one for each fire, whatever others there are.
