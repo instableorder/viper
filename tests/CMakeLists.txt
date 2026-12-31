@@ -27,6 +27,7 @@ add_executable(viper_unit_tests
   unit/test_guidance_scenarios.cpp
   unit/test_reason.cpp
   unit/test_route.cpp
+  unit/test_route_check.cpp
   unit/test_seekers.cpp
   unit/test_support.cpp
   unit/test_fuze.cpp
