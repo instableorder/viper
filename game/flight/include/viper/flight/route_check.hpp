@@ -25,6 +25,9 @@ struct RouteCheck {
     std::vector<Remark> remarks;
 };
 
+// When a flight begins, seconds of the day (UTC).
+[[nodiscard]] double seconds_of_day(const Spawn& spawn) noexcept;
+
 // `spawn` gives time, wind and stores of the flight. Not considered: fuel, turns, and the time
 // it takes to change speed.
 [[nodiscard]] RouteCheck check_route(const mission::Route& route, const Spawn& spawn,

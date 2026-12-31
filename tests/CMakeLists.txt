@@ -415,6 +415,16 @@ set_tests_properties(headless_fight_load PROPERTIES
   FIXTURES_REQUIRED fight_recording
   PASS_REGULAR_EXPRESSION "flight world: [^\n]*tick 1200(.|\n)*done: tick 1600")
 
+# The example route can be flown; with an earlier time over the target it cannot.
+add_test(NAME headless_check_route
+  COMMAND viper_headless --check-route ${PROJECT_SOURCE_DIR}/data/routes/ranges.route
+          --loadout -,kestrel,-,-,-,-,-,kestrel,-)
+add_test(NAME headless_check_route_too_fast
+  COMMAND viper_headless --check-route ${PROJECT_SOURCE_DIR}/tests/headless/too_fast.route
+          --loadout -,kestrel,-,-,-,-,-,kestrel,-)
+set_tests_properties(headless_check_route_too_fast PROPERTIES
+  PASS_REGULAR_EXPRESSION "WARNING: 2 to 9: [0-9]+ knots is too fast")
+
 # weapons.reload through the headless console: both apps call
 # session::weapons_reload (unit-tested in test_session.cpp); this exercises the
 # console path end to end. The windowed viper is not run here: it needs a

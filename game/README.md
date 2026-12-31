@@ -12,6 +12,12 @@ keeps the flight model's whole dynamic state in a saved component, so
 snapshots, state hashes and replays cover the jet. The ground is flat at
 field elevation until the M4 terrain service; the HUD arrives in M5.
 
+`mission/` holds routes: up to 25 steerpoints, their text file (`route.hpp`), and the
+course, distance, speed and time of each leg (`timetable.hpp`). A steerpoint may have a
+speed or a time; legs without a speed share the one that meets the next time. It knows
+no jet: `flight::check_route()` asks the flight model whether the speeds can be flown.
+`viper_headless --check-route data/routes/ranges.route` prints it all.
+
 `avionics/` (crude-fight slice) is the fire-control radar: a horizon-stabilised
 search scan that reads other vehicles through `sim::Vehicles::states()` and
 writes search tracks into the platform's track table

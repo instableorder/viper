@@ -100,10 +100,14 @@ std::string_view problem_text(fm::Needs needs) {
 
 }  // namespace
 
+double seconds_of_day(const Spawn& spawn) noexcept {
+    const double days = spawn.epoch_days + 0.5;  // the epoch counts from noon
+    return std::round((days - std::floor(days)) * 86'400.0);
+}
+
 RouteCheck check_route(const mission::Route& route, const Spawn& spawn,
                        std::shared_ptr<const fm::F16Data> jet) {
-    // The epoch counts days from noon.
-    const double begin_s = (spawn.epoch_days + 0.5 - std::floor(spawn.epoch_days + 0.5)) * 86'400.0;
+    const double begin_s = seconds_of_day(spawn);
     RouteCheck check;
     check.table = mission::timetable(route, begin_s);
     const std::vector<mission::Leg>& legs = check.table.legs;
