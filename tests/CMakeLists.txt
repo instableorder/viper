@@ -36,6 +36,7 @@ add_executable(viper_unit_tests
   unit/test_targets.cpp
   unit/test_bandit.cpp
   unit/test_fight.cpp
+  unit/test_flight_world.cpp
   unit/test_terrain.cpp
   unit/test_terrain_backdrop.cpp
   unit/test_tick.cpp
@@ -43,7 +44,9 @@ add_executable(viper_unit_tests
   unit/test_weapons.cpp
   unit/test_weather.cpp
   unit/test_bombs.cpp
-  unit/test_world.cpp)
+  unit/test_world.cpp
+  "${PROJECT_SOURCE_DIR}/apps/viper/flights.cpp")
+target_include_directories(viper_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/viper")
 target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::asset viper::input
   viper::session viper::sensors viper::weapons viper::targets viper::flight viper::avionics viper::fight viper::hud viper::displays viper::testbed viper::platform viper::audio viper::sound viper::bench)
 target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data"
@@ -59,8 +62,7 @@ if(TARGET viper::render)
     "${PROJECT_SOURCE_DIR}/apps/viper/weather_sky.cpp"
     unit/test_eye_mask.cpp)
   # test_clouds and test_fires run the shaders' own functions.
-  target_include_directories(viper_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/render/shaders"
-    "${PROJECT_SOURCE_DIR}/apps/viper")
+  target_include_directories(viper_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/render/shaders")
   target_link_libraries(viper_unit_tests PRIVATE viper::render)
 endif()
 add_test(NAME unit COMMAND viper_unit_tests)
@@ -373,6 +375,24 @@ add_test(NAME headless_release_replay_without_setup
 set_tests_properties(headless_release_replay_without_setup PROPERTIES
   FIXTURES_REQUIRED release_recording
   PASS_REGULAR_EXPRESSION "FAILED: diverged")
+
+# A fight, recorded and then replayed in a new process, and one that goes on from
+# a snapshot: both files bring the bandit and the radar, no option asks for them.
+add_test(NAME headless_fight_record
+  COMMAND viper_headless --world flight --no-terrain --altitude 6096 --tas 206
+          --fight --bandit 10,20000,weave --seconds 6 --record ${CMAKE_BINARY_DIR}/fight.vrec
+          --save-at 1200 --save ${CMAKE_BINARY_DIR}/fight.snap)
+set_tests_properties(headless_fight_record PROPERTIES FIXTURES_SETUP fight_recording)
+add_test(NAME headless_fight_replay
+  COMMAND viper_headless --world flight --no-terrain --replay ${CMAKE_BINARY_DIR}/fight.vrec)
+set_tests_properties(headless_fight_replay PROPERTIES
+  FIXTURES_REQUIRED fight_recording
+  PASS_REGULAR_EXPRESSION "OK: ticks 0 to 2400, [0-9]+ hashes checked")
+add_test(NAME headless_fight_load
+  COMMAND viper_headless --world flight --no-terrain --load ${CMAKE_BINARY_DIR}/fight.snap --seconds 1)
+set_tests_properties(headless_fight_load PROPERTIES
+  FIXTURES_REQUIRED fight_recording
+  PASS_REGULAR_EXPRESSION "flight world: [^\n]*tick 1200(.|\n)*done: tick 1600")
 
 # weapons.reload through the headless console: both apps call
 # session::weapons_reload (unit-tested in test_session.cpp); this exercises the

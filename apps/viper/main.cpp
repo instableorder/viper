@@ -17,8 +17,10 @@
 //     --entities N         testbed aircraft (default 1000)
 //     --seed S             world seed (default 20261215)
 //     --load FILE          start from a snapshot
-//     --record FILE        record the session; written on quit
-//     --acmi FILE          write the flight as a Tacview ACMI file (10 samples/s)
+//     --record FILE        record the flight; written when it ends. The next flight of the same
+//                          run goes to FILE with -2 before the extension, and so on
+//     --acmi FILE          write the flight as a Tacview ACMI file (10 samples/s), and the next
+//                          ones as with --record
 //     --video-driver NAME  wayland, x11 or windows (default: SDL's choice)
 //     --validation         enable Vulkan validation layers (warnings go to the log)
 //     --fullscreen         start in borderless fullscreen
@@ -27,10 +29,12 @@
 //     --spike-ms F         log a warning line for every frame whose GPU span exceeds F ms:
 //                          per-pass times and terrain/stress counters (default 0: off)
 //     --paused             start with the sim clock paused (repeatable screenshots)
-//     --self-test          toggle fullscreen, resize, use the console, then quit;
+//     --self-test          toggle fullscreen, resize, use the console, begin the
+//                          flight again, then quit;
 //                          exit code 3 if any validation message was seen,
 //                          5 if the renderer stopped (a pipeline could not be built),
-//                          6 if an audio device opened but never played
+//                          6 if an audio device opened but never played,
+//                          9 if the flight did not begin again
 //     --log-dir DIR, --log-level LEVEL   as viper_headless
 //   Rendering (M5):
 //     --theatre DIR        baked theatre (default: $VIPER_THEATRE, else
@@ -164,8 +168,8 @@
 //     --fire LAT,LON,WIDTH,SOOT  one more: metres across, and from 0 (pale smoke, as of brush)
 //                          to 1 (black, as of fuel)
 //   Fight (crude-fight slice):
-//     --fight              the fight scenario: radar on, an AI bandit ahead; starts
-//                          in the air north of Nellis unless --air is given
+//     --fight              an AI bandit ahead; starts in the air north of Nellis
+//                          unless --air is given
 //     --bandit NM,FT,BEHAVIOUR  bandit range ahead, altitude and behaviour
 //                          (straight, weave or fight; default 25,20000,fight)
 //     --bandit-model FILE  draw bandits with this glTF model (default
@@ -231,12 +235,14 @@
 // view_centre). Flight world: the bindings (defaults: arrows stick, Z/X rudder, Page Up/Down
 // throttle, G gear, B speed brake, W wheel brakes, P pause, F2 binding screen). Testbed: Page
 // Up/Down throttle, arrows pitch and roll, Pause pause. Console: help, set/get/reset tunables, save
-// FILE, load FILE, pause, resume, timescale X, fullscreen, quit.
+// FILE, pause, resume, timescale X, fullscreen, quit; in the flight world also load FILE (a new
+// flight that begins with a snapshot) and restart (the same flight from its beginning).
 //
 // Recordings of the flight world replay with
 //   viper_headless --world flight --replay FILE
 #include "bench_run.hpp"
 #include "binding_screen.hpp"
+#include "flights.hpp"
 #include "frame_record.hpp"
 #include "ground_fires.hpp"
 #include "model_viewer.hpp"
@@ -253,10 +259,11 @@
 #include <viper/audio/device.hpp>
 #include <viper/audio/mixer.hpp>
 #include <viper/bench/bench.hpp>
+#include <viper/core/binary_io.hpp>
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
 #include <viper/fight/fight.hpp>
-#include <viper/flight/acmi.hpp>
+#include <viper/fight/flight_world.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/input/mapper.hpp>
 #include <viper/input/sdl_input.hpp>
@@ -268,7 +275,6 @@
 #include <viper/sim/console.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/presentation.hpp>
-#include <viper/sim/replay.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/sun.hpp>
 #include <viper/sim/world.hpp>
@@ -298,7 +304,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <set>
 #include <span>
 #include <sstream>
 #include <string>
@@ -314,6 +319,7 @@ namespace render = viper::render;
 namespace testbed = viper::testbed;
 namespace flight = viper::flight;
 namespace session = viper::session;
+namespace fight = viper::fight;
 namespace input = viper::input;
 using viper::core::LogLevel;
 using namespace std::string_view_literals;
@@ -740,19 +746,9 @@ bool parse_options(std::span<const std::string> args, bool view_only, Options& o
         } else if (a == "--fight") {
             o.fight = true;
         } else if (a == "--bandit") {
-            const std::string v{value()};
-            const std::size_t c1 = v.find(',');
-            const std::size_t c2 = c1 == std::string::npos ? c1 : v.find(',', c1 + 1);
-            const auto nums = parse_list<2>(c2 == std::string::npos ? v : v.substr(0, c2));
-            const auto behaviour = c2 == std::string::npos
-                                       ? std::optional{viper::flight::BanditBehaviour::Fight}
-                                       : viper::fight::parse_behaviour(v.substr(c2 + 1));
-            ok = nums.has_value() && behaviour.has_value() && (*nums)[0] > 0.0;
-            if (ok) {
-                o.bandit.range_nm = (*nums)[0];
-                o.bandit.altitude = (*nums)[1] * 0.3048;
-                o.bandit.behaviour = *behaviour;
-            }
+            const std::optional<fight::Setup> bandit = fight::parse_bandit(value());
+            ok = bandit.has_value();
+            o.bandit = bandit.value_or(o.bandit);
         } else if (a == "--bandit-model") {
             o.bandit_model = value();
         } else if (a == "--place-model") {
@@ -894,6 +890,12 @@ std::optional<Options> parse_args(int argc, char** argv) {
         o.entities = 1;
         o.no_terrain = o.theatre.empty();
         o.place_model = o.model;
+    }
+    if (o.testbed && (!o.record.empty() || !o.acmi.empty())) {
+        std::fprintf(stderr,
+                     "--record and --acmi are for flights (viper_headless also records the "
+                     "testbed)\n");
+        return std::nullopt;
     }
     return o;
 }
@@ -1107,29 +1109,6 @@ constexpr std::pair<double, TestStep> kSelfTest[] = {
     {5.2, TestStep::Quit},
 };
 
-// Days since J2000 (2000-01-01 12:00 UTC) as ISO 8601 UTC, to the second.
-std::string iso_utc(double j2000_days) {
-    const auto secs = static_cast<long long>(std::llround(j2000_days * 86400.0)) + 43200;
-    long long days = secs / 86400;
-    long long sod = secs % 86400;
-    if (sod < 0) {
-        sod += 86400;
-        --days;
-    }
-    // civil_from_days (H. Hinnant): z counts days from 0000-03-01.
-    const long long z = days + 730425;
-    const long long era = (z >= 0 ? z : z - 146096) / 146097;
-    const long long doe = z - era * 146097;
-    const long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    const long long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    const long long mp = (5 * doy + 2) / 153;
-    const long long d = doy - (153 * mp + 2) / 5 + 1;
-    const long long m = mp < 10 ? mp + 3 : mp - 9;
-    const long long y = yoe + era * 400 + (m <= 2 ? 1 : 0);
-    return std::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y, m, d, sod / 3600, sod / 60 % 60,
-                       sod % 60);
-}
-
 // The options that show this scene again (--like, --views). `days`: its date.
 std::string view_text(const render::Scene& scene, double days, double ev100,
                       const render::clouds::Weather& sky) {
@@ -1139,35 +1118,14 @@ std::string view_text(const render::Scene& scene, double days, double ev100,
     std::string text = std::format(
         "--view {:.7f},{:.7f},{:.2f},{:.3f},{:.3f},{:.3f} --fov {:.3f} --utc {} --exposure {:.3f}",
         c.lat_deg, c.lon_deg, c.alt_ft, c.heading_deg, c.pitch_deg, c.roll_deg,
-        (std::atan(fov.up) + std::atan(fov.down)) * 57.29577951308232, iso_utc(days).substr(0, 19),
-        ev100 - s.exposure_compensation);
+        (std::atan(fov.up) + std::atan(fov.down)) * 57.29577951308232,
+        sim::utc_text(days).substr(0, 19), ev100 - s.exposure_compensation);
     if (s.clouds_on) {
         text += std::format(" --clouds-weather {} --clouds-quality {}",
                             render::clouds::weather_text(sky),
                             render::clouds::quality_name(s.clouds_quality));
     }
     return text;
-}
-
-// Every vehicle but the player's jet as an ACMI object, and the ones gone
-// since the last sample removed.
-void acmi_objects(flight::AcmiWriter& acmi, const flight::Flight& game, const sim::World& world,
-                  std::set<std::uint64_t>& seen) {
-    std::set<std::uint64_t> now;
-    for (const sim::VehicleState& v : game.vehicles().states(world)) {
-        if (v.kind == flight::kind::kF16) {
-            continue;
-        }
-        acmi.object({.id = v.id.value, .ecef = v.ecef, .attitude = v.attitude},
-                    game.environment().atmosphere().geoid_undulation);
-        now.insert(v.id.value);
-    }
-    for (const std::uint64_t id : seen) {
-        if (!now.contains(id)) {
-            acmi.remove(id);
-        }
-    }
-    seen = std::move(now);
 }
 
 // Nellis runway 03L, 100 m in from the threshold (FAA: threshold
@@ -1203,6 +1161,30 @@ flight::Spawn spawn_point(const Options& o, const viper::terrain::EnvironmentSer
         s.elevation = env->height(sim::degrees(s.lat_deg), sim::degrees(s.lon_deg));
     }
     return s;
+}
+
+// Begin a flight with a saved snapshot.
+sim::LoadResult load_flight(viper::app::Flights& flights, const std::filesystem::path& file) {
+    std::vector<std::uint8_t> state;
+    if (!viper::core::read_file(file, state)) {
+        return {.ok = false, .error = "the file cannot be read", .warnings = {}};
+    }
+    return flights.begin(std::move(state));
+}
+
+// How the flight that the command line asks for begins.
+fight::Start start_of(const Options& o, const viper::terrain::EnvironmentService* env) {
+    fight::Start start;
+    start.seed = o.seed;
+    start.spawn = spawn_point(o, env);
+    if (env != nullptr) {
+        start.geoid_undulation = env->geoid_undulation(sim::degrees(start.spawn.lat_deg),
+                                                       sim::degrees(start.spawn.lon_deg));
+    }
+    if (o.fight) {
+        start.bandit = o.bandit;
+    }
+    return start;
 }
 
 void set_eye_mask(render::Renderer& renderer, const viper::xr::HiddenMesh& mesh) {
@@ -1264,55 +1246,36 @@ int main(int argc, char** argv) {
     }
 
     sim::World world{o.seed};
-    // The jet's ground is set below (use_ground), once the theatre is known.
-    std::unique_ptr<session::Session> combat;
-    flight::Flight* game = nullptr;
-    if (!o.testbed) {
+    std::unique_ptr<fight::FlightWorld> flying;  // null: the testbed
+    std::unique_ptr<viper::app::Flights> flights;
+    sim::LoadResult begun;
+    if (o.testbed && o.load.empty()) {
+        testbed::setup(world, {.entities = o.entities});
+        begun.ok = true;
+    } else if (o.testbed) {
+        testbed::register_types(world);
+        begun = sim::load_snapshot_file(world, o.load);
+    } else {
         try {
-            combat = std::make_unique<session::Session>(world, o.data_dir, nullptr);
+            flying = std::make_unique<fight::FlightWorld>(world, o.data_dir, environment.get());
+            flights = std::make_unique<viper::app::Flights>(
+                world, *flying, viper::app::Flights::Files{o.record, o.acmi});
+            begun = o.load.empty()
+                        ? flights->begin(fight::start_state(start_of(o, environment.get()),
+                                                            o.data_dir, environment.get()))
+                        : load_flight(*flights, o.load);
         } catch (const std::exception& e) {
             VIPER_LOG_ERROR("app", "cannot set up the flight world: {}", e.what());
             return 2;
         }
-        game = &combat->flight;
     }
-    const flight::Spawn spawn = spawn_point(o, environment.get());
-    if (game && environment) {
-        // One undulation for the flight (it changes by a few metres across Nevada).
-        game->use_ground(environment.get(),
-                         environment->geoid_undulation(sim::degrees(spawn.lat_deg),
-                                                       sim::degrees(spawn.lon_deg)));
+    if (!begun.ok) {
+        VIPER_LOG_ERROR("app", "cannot start {}: {}",
+                        o.load.empty() ? "the flight" : o.load.c_str(), begun.error);
+        return 1;
     }
-    std::unique_ptr<viper::fight::Fight> fight;
-    if (game && o.fight) {
-        try {
-            fight = std::make_unique<viper::fight::Fight>(world, *game, o.data_dir);
-        } catch (const std::exception& e) {
-            VIPER_LOG_ERROR("app", "--fight: {}", e.what());
-            return 2;
-        }
-    }
-    if (o.load.empty()) {
-        if (game) {
-            game->populate(world, spawn);
-            if (fight && !fight->populate(world, o.bandit)) {
-                VIPER_LOG_ERROR("app", "--fight: no F-16 to fight with");
-                return 1;
-            }
-        } else {
-            testbed::setup(world, {.entities = o.entities});
-        }
-    } else {
-        if (!game) {
-            testbed::register_types(world);
-        }
-        const sim::LoadResult r = combat ? combat->load_snapshot_file(world, o.load)
-                                         : sim::load_snapshot_file(world, o.load);
-        if (!r.ok) {
-            VIPER_LOG_ERROR("app", "cannot load {}: {}", o.load, r.error);
-            return 1;
-        }
-    }
+    session::Session* const combat = flying ? &flying->session : nullptr;
+    flight::Flight* const game = flying ? &flying->session.flight : nullptr;
     VIPER_LOG_INFO("app", "{} world: seed {}, tick {}, {} entities", game ? "flight" : "testbed",
                    world.seed(), world.tick(), world.ecs().alive_count());
 
@@ -1399,7 +1362,7 @@ int main(int argc, char** argv) {
     };
     const std::string cockpit_file = model_file(o.cockpit, "f16c_cockpit.glb");
     const std::string bandit_file =
-        o.fight ? model_file(o.bandit_model, "f16c.glb") : o.bandit_model;
+        o.fight || !o.load.empty() ? model_file(o.bandit_model, "f16c.glb") : o.bandit_model;
     // --cockpit: drawn in the aircraft's frame every frame; the eye moves to
     // its pt_eye_design.
     std::optional<render::ModelId> cockpit_model;
@@ -1520,23 +1483,6 @@ int main(int argc, char** argv) {
         });
     }
 
-    std::unique_ptr<flight::AcmiWriter> acmi;
-    std::set<std::uint64_t> acmi_seen;  // ACMI objects in the last sample
-    const sim::Tick acmi_start = world.tick();
-    if (game && !o.acmi.empty()) {
-        acmi = std::make_unique<flight::AcmiWriter>(o.acmi, "Viper flight",
-                                                    iso_utc(game->view(world).sim_days));
-        if (!acmi->ok()) {
-            VIPER_LOG_ERROR("app", "cannot write {}", o.acmi);
-            acmi.reset();
-        }
-    }
-
-    std::unique_ptr<sim::Recorder> recorder;
-    if (!o.record.empty()) {
-        recorder = std::make_unique<sim::Recorder>(world, platform::platform_tag());
-    }
-
     // The sim thread; its body is set below and it starts right before the
     // main loop. Everything the body touches is guarded by its mutex.
     std::function<void(const platform::SimThread::Wake&)> sim_body;
@@ -1553,16 +1499,18 @@ int main(int argc, char** argv) {
     // The last refusal the render side logged (render thread only): log the
     // refusal when it changes to non-zero.
     std::uint8_t last_refusal = 0;
-    const auto reset_views = [&] {
+    // After every start: the views and the controls forget the flight before.
+    const auto forget_last_flight = [&] {
         if (game) {
-            combat->clear_events();  // after a load or restart: nothing pending is true any more
+            combat->clear_events();
             jet.reset(world.tick(), combat->published(world));
             events_seen = world.tick();
+            emitter->resend_all();  // the new state has its own controls
         } else {
             player.reset(world.tick(), {testbed::entities(world), testbed::player_view(world), {}});
         }
     };
-    reset_views();
+    forget_last_flight();
     if (o.paused) {
         clock.set_paused(true);  // the sim thread has not started yet
     }
@@ -1638,31 +1586,29 @@ int main(int argc, char** argv) {
                                                             path, world.tick(), world.state_hash())
                                               : std::format("cannot write {}", path));
                         });
-    console.add_command("load", "load FILE: replace the world with a snapshot",
-                        [&](std::span<const std::string_view> args, sim::Console::Output& out) {
-                            if (args.size() != 1) {
-                                out.emplace_back("usage: load FILE");
-                                return;
-                            }
-                            if (recorder) {
-                                out.emplace_back("cannot load while recording");
-                                return;
-                            }
-                            const std::string path{args[0]};
-                            const sim::LoadResult r = combat
-                                                          ? combat->load_snapshot_file(world, path)
-                                                          : sim::load_snapshot_file(world, path);
-                            if (!r.ok) {
-                                out.push_back(std::format("cannot load {}: {}", path, r.error));
-                                return;
-                            }
-                            reset_views();
-                            if (emitter) {
-                                emitter->resend_all();  // the snapshot has its own controls
-                            }
-                            out.push_back(std::format("loaded {} at tick {}, hash {:016x}", path,
-                                                      world.tick(), world.state_hash()));
-                        });
+    if (flights) {
+        const auto began = [&](const sim::LoadResult& loaded, sim::Console::Output& out) {
+            if (!loaded.ok) {
+                out.push_back(std::format("cannot load: {}", loaded.error));
+                return;
+            }
+            forget_last_flight();
+            out.push_back(std::format("a new flight at tick {}, hash {:016x}", world.tick(),
+                                      world.state_hash()));
+        };
+        console.add_command(
+            "load", "load FILE: a new flight that begins with a snapshot",
+            [&, began](std::span<const std::string_view> args, sim::Console::Output& out) {
+                if (args.size() != 1) {
+                    out.emplace_back("usage: load FILE");
+                    return;
+                }
+                began(load_flight(*flights, args[0]), out);
+            });
+        console.add_command(
+            "restart", "restart: the same flight from its beginning",
+            [&, began](auto, sim::Console::Output& out) { began(flights->again(), out); });
+    }
     console.add_command("fullscreen", "toggle borderless fullscreen",
                         [&](auto, sim::Console::Output&) { window.toggle_fullscreen(); });
     console.add_command("bindings", "open or close the binding screen",
@@ -1918,6 +1864,8 @@ int main(int argc, char** argv) {
     double throttle = 0.0;  // the testbed player starts at idle
     std::size_t next_test_step = 0;
     const double start_s = platform::seconds_since_start();
+    const sim::Tick first_tick = world.tick();
+    bool restart_failed = false;
     std::uint64_t frames = 0;
 
     // --stress: after the theatre and the renderer, before the bench states the scene.
@@ -2082,26 +2030,7 @@ int main(int argc, char** argv) {
                 if (cockpit_sound) {
                     cockpit_sound->submit(viper::sound::cockpit_input(v));
                 }
-                if (acmi && (world.tick() - acmi_start) %
-                                    (sim::kBaseRateHz / flight::AcmiWriter::kRateHz) ==
-                                0) {
-                    double agl = -1.0;
-                    if (environment) {
-                        const auto lat = sim::radians(v.data.latitude);
-                        const auto lon = sim::radians(v.data.longitude);
-                        agl = v.data.altitude + environment->geoid_undulation(lat, lon) -
-                              environment->height(lat, lon);
-                    }
-                    const double t =
-                        static_cast<double>(world.tick() - acmi_start) * sim::kTickSeconds;
-                    if (fight) {
-                        const flight::AcmiRadar radar = fight->acmi_radar(world);
-                        acmi->frame(t, v, agl, &radar);
-                        acmi_objects(*acmi, *game, world, acmi_seen);
-                    } else {
-                        acmi->frame(t, v, agl);
-                    }
-                }
+                flights->sample(v);
             } else {
                 player.publish(world.tick(),
                                {testbed::entities(world), testbed::player_view(world), {}});
@@ -2310,6 +2239,12 @@ int main(int argc, char** argv) {
                 case TestStep::Resize2: SDL_SetWindowSize(window.sdl(), 960, 600); break;
                 case TestStep::Console:
                     ui.toggle_console();
+                    if (flights) {
+                        for (const std::string& line : console.execute("restart")) {
+                            VIPER_LOG_INFO("selftest", "restart: {}", line);
+                        }
+                        restart_failed = world.tick() != first_tick;
+                    }
                     (void)console.execute(game ? "set flight.pitch_trim_rate 0.6"
                                                : "set testbed.climb_gain 0.03");
                     // Scene pipelines rebuilt while frames are in flight
@@ -2965,14 +2900,8 @@ int main(int argc, char** argv) {
     sim_thread.stop();
     profiler.report_now(platform::seconds_since_start());
 
-    if (recorder) {
-        const sim::Recording rec = recorder->finish();
-        if (sim::save_recording_file(rec, o.record)) {
-            VIPER_LOG_INFO("app", "recorded {} commands to {}{}", rec.commands.size(), o.record,
-                           game ? " (replay: viper_headless --world flight --replay FILE)" : "");
-        } else {
-            VIPER_LOG_ERROR("app", "cannot write {}", o.record);
-        }
+    if (flights) {
+        flights->end();
     }
 
     const std::uint64_t warnings = platform::VulkanDevice::validation_warnings();
@@ -3054,6 +2983,10 @@ int main(int argc, char** argv) {
         VIPER_LOG_ERROR("selftest", "FAILED: {} frames, {} validation warnings, {} errors", frames,
                         warnings, errors);
         return 3;
+    }
+    if (restart_failed) {
+        VIPER_LOG_ERROR("selftest", "FAILED: the flight did not begin again");
+        return 9;
     }
     if (o.self_test) {
         VIPER_LOG_INFO("selftest", "passed");

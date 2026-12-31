@@ -244,34 +244,6 @@ constexpr double kRadToDeg = 57.29577951308232;
 // main loop samples on the same modulus).
 constexpr std::uint64_t kAcmiEveryTicks = sim::kBaseRateHz / flt::AcmiWriter::kRateHz;
 
-// Days since J2000 (2000-01-01 12:00 UTC) as ISO 8601 UTC, to the second —
-// the same civil_from_days (H. Hinnant) algorithm as the viper app's iso_utc
-// (apps/viper/main.cpp). The apps are not linkable from tests and must not be
-// modified for this, so the algorithm lives here: the ACMI reference time is
-// the scenario's date (or the world's default epoch), and the writer wants an
-// ISO string.
-std::string iso_utc(double j2000_days) {
-    const auto secs = static_cast<long long>(std::llround(j2000_days * 86400.0)) + 43200;
-    long long days = secs / 86400;
-    long long sod = secs % 86400;
-    if (sod < 0) {
-        sod += 86400;
-        --days;
-    }
-    // civil_from_days (H. Hinnant): z counts days from 0000-03-01.
-    const long long z = days + 730425;
-    const long long era = (z >= 0 ? z : z - 146096) / 146097;
-    const long long doe = z - era * 146097;
-    const long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    const long long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    const long long mp = (5 * doy + 2) / 153;
-    const long long d = doy - (153 * mp + 2) / 5 + 1;
-    const long long m = mp < 10 ? mp + 3 : mp - 9;
-    const long long y = yoe + era * 400 + (m <= 2 ? 1 : 0);
-    return std::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y, m, d, sod / 3600, sod / 60 % 60,
-                       sod % 60);
-}
-
 // Rotation with these body axes (ECEF unit vectors) as a quaternion: body x
 // forward, z down, y = cross(z, x) (the weapons_regression convention).
 sim::Quat quat_from_axes(const sim::Vec3& x, const sim::Vec3& y, const sim::Vec3& z) {
@@ -2639,7 +2611,7 @@ int main(int argc, char** argv) {
     if (!acmi_path.empty()) {
         const double epoch_days = sc->epoch_days.value_or(wd::kDefaultEpochDays);
         acmi = std::make_unique<flt::AcmiWriter>(acmi_path, sc->path.stem().string(),
-                                                 iso_utc(epoch_days));
+                                                 sim::utc_text(epoch_days));
         if (!acmi->ok()) {
             std::fprintf(stderr, "cannot write %s\n", acmi_path.c_str());
             return 2;
