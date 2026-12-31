@@ -65,19 +65,25 @@ map::Position away(const map::Position& from, double bearing_deg, double miles) 
     return {there / kDegree, from.lon_deg + east / kDegree};
 }
 
-// The part of the map that has all of its marks and Nellis on it, with some room around them,
-// and is no narrower than `kLeast`.
-map::Box part_with(const std::vector<ui::MapMark>& marks) {
+// The part of the map that has all of its marks, its route and Nellis on it, with some room around
+// them, and is no narrower than `kLeast`.
+map::Box part_with(const ui::MapContent& content) {
     constexpr double kLeast = 50.0;  // nautical miles
     constexpr double kRoomBeside = 14.0;
-    constexpr double kRoomAbove = 8.0;
+    constexpr double kRoomAbove = 13.0;
     constexpr map::Position kNellis{36.236, -115.034};
     map::Box box{kNellis.lat_deg, kNellis.lat_deg, kNellis.lon_deg, kNellis.lon_deg};
-    for (const ui::MapMark& m : marks) {
-        box.south = std::min(box.south, m.at.lat_deg);
-        box.north = std::max(box.north, m.at.lat_deg);
-        box.west = std::min(box.west, m.at.lon_deg);
-        box.east = std::max(box.east, m.at.lon_deg);
+    const auto include = [&box](const map::Position& at) {
+        box.south = std::min(box.south, at.lat_deg);
+        box.north = std::max(box.north, at.lat_deg);
+        box.west = std::min(box.west, at.lon_deg);
+        box.east = std::max(box.east, at.lon_deg);
+    };
+    for (const ui::MapMark& m : content.marks) {
+        include(m.at);
+    }
+    for (const ui::MapWaypoint& w : content.route) {
+        include(w.at);
     }
     const auto widen = [](double& low, double& high, double miles_per_degree, double room) {
         const double miles = (high - low) * miles_per_degree;
@@ -103,7 +109,8 @@ ui::MapContent on_the_map(const fight::Start& start, const char* where) {
              std::format("{:03.0f}\u00b0 / {:.0f} NM", bearing, start.bandit->range_nm)});
         content.courses.push_back({jet, bandit});
     }
-    content.part = part_with(content.marks);
+    content.route = waypoints(start.route);
+    content.part = part_with(content);
     return content;
 }
 
@@ -128,6 +135,24 @@ struct Words {
 };
 
 }  // namespace
+
+std::vector<ui::MapWaypoint> waypoints(const mission::Route& route) {
+    using Kind = mission::Steerpoint::Kind;
+    using Sign = ui::MapWaypoint::Sign;
+    std::vector<ui::MapWaypoint> out;
+    for (const mission::Steerpoint& s : route) {
+        ui::MapWaypoint w{.at = {s.lat_deg, s.lon_deg}, .label = std::to_string(out.size() + 1)};
+        if (s.kind == Kind::Initial) {
+            w.sign = Sign::Square;
+            w.label += " IP";
+        } else if (s.kind == Kind::Target) {
+            w.sign = Sign::Triangle;
+            w.label += " TGT";
+        }
+        out.push_back(std::move(w));
+    }
+    return out;
+}
 
 void begin_in_the_air(fight::Start& start, const AirStart& place,
                       const terrain::EnvironmentService* ground) {

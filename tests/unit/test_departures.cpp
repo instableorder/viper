@@ -4,6 +4,7 @@
 
 #include <viper/fight/flight_world.hpp>
 #include <viper/flight/flight.hpp>
+#include <viper/mission/route.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/units.hpp>
 #include <viper/sim/world.hpp>
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -74,6 +76,7 @@ VIPER_TEST("departures: the map shows the jet and the bandit where they are") {
     const std::vector<sim::EntityPose> there = flying.session.entities(world);
 
     const viper::ui::MapContent& map = d.line.on_the_map;
+    const viper::map::Box part = map.part.value_or(viper::map::Box{});
     CHECK(map.marks.size() == 2);
     CHECK(map.courses.size() == 1);
     CHECK(map.marks[1].value == "325\u00b0 / 40 NM");
@@ -86,7 +89,29 @@ VIPER_TEST("departures: the map shows the jet and the bandit where they are") {
         const double north = (sim::to_degrees(at.latitude) - mark.at.lat_deg) * kMiles;
         const double east = (sim::to_degrees(at.longitude) - mark.at.lon_deg) * kMiles * 0.8;
         CHECK(std::hypot(north, east) < 0.3);
-        CHECK(mark.at.lat_deg > map.part.south && mark.at.lat_deg < map.part.north);
-        CHECK(mark.at.lon_deg > map.part.west && mark.at.lon_deg < map.part.east);
+        CHECK(mark.at.lat_deg > part.south && mark.at.lat_deg < part.north);
+        CHECK(mark.at.lon_deg > part.west && mark.at.lon_deg < part.east);
+    }
+}
+
+VIPER_TEST("departures: the route is on the map of every flight, and all of it in sight") {
+    using Sign = viper::ui::MapWaypoint::Sign;
+    std::string error;
+    fight::Start common;
+    common.route = viper::mission::load_route(
+                       std::filesystem::path{VIPER_DATA_DIR} / "routes" / "ranges.route", error)
+                       .value_or(viper::mission::Route{});
+    for (const Departure& d : viper::app::departures(common, fight::Setup{}, nullptr)) {
+        CHECK(d.start.route == common.route);
+        const viper::ui::MapContent& map = d.line.on_the_map;
+        const viper::map::Box part = map.part.value_or(viper::map::Box{});
+        CHECK(map.route.size() == 14);
+        CHECK(map.route[0].label == "1" && map.route[0].sign == Sign::Circle);
+        CHECK(map.route[7].label == "8 IP" && map.route[7].sign == Sign::Square);
+        CHECK(map.route[8].label == "9 TGT" && map.route[8].sign == Sign::Triangle);
+        for (const viper::ui::MapWaypoint& w : map.route) {
+            CHECK(w.at.lat_deg > part.south && w.at.lat_deg < part.north);
+            CHECK(w.at.lon_deg > part.west && w.at.lon_deg < part.east);
+        }
     }
 }

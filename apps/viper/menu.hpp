@@ -63,8 +63,8 @@ public:
     void show_pause(std::string time, std::string flown);
     // `flight`: which one begins, null if it is none of the menu's.
     void show_cover(const ScheduledFlight* flight);
-    // Over the screen that is open, and back to it.
-    void show_map();
+    // Over the screen that is open, and back to it. `route`: of the flight.
+    void show_map(std::vector<viper::ui::MapWaypoint> route);
     void leave_map();
     void close();
     [[nodiscard]] Screen screen() const noexcept { return screen_; }

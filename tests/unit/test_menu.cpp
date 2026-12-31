@@ -298,15 +298,15 @@ VIPER_TEST("menu: the map goes back to the screen it was opened from") {
     Rig rig;
     rig.menu.show_main();
     CHECK(rig.press({kLeft, kUp, kEnter}) == Choice::Map);
-    rig.menu.show_map();
+    rig.menu.show_map({});
     CHECK(rig.menu.screen() == Screen::Map);
     CHECK(rig.press({kEsc}) == Choice::Back);
     rig.menu.leave_map();
     CHECK(rig.menu.screen() == Screen::Main);
 
     rig.menu.show_pause("18:42", "12:27");
-    rig.menu.show_map();
-    rig.menu.show_map();  // is open already
+    rig.menu.show_map({});
+    rig.menu.show_map({});  // is open already
     rig.click(rig.middle_of("key", 0));
     CHECK(rig.menu.take_choice() == Choice::Back);
     rig.menu.leave_map();
@@ -316,7 +316,7 @@ VIPER_TEST("menu: the map goes back to the screen it was opened from") {
 VIPER_TEST("menu: the map is moved with the mouse and with keys") {
     Rig rig;
     rig.menu.show_main();
-    rig.menu.show_map();
+    rig.menu.show_map({});
     Rml::Context& context = *rig.ui.context;
     (void)context.Update();
     (void)context.Update();

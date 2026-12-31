@@ -168,8 +168,15 @@ void Menu::show_cover(const ScheduledFlight* flight) {
     open(Screen::Cover);
 }
 
-void Menu::show_map() {
+void Menu::show_map(std::vector<viper::ui::MapWaypoint> route) {
     if (has_map_ && screen_ != Screen::Map) {
+        auto* const map = dynamic_cast<viper::ui::MapElement*>(
+            documents_[static_cast<std::size_t>(Screen::Map)]->GetElementById("map"));
+        if (map != nullptr) {
+            viper::ui::MapContent content;
+            content.route = std::move(route);
+            map->show(std::move(content));
+        }
         below_map_ = screen_;
         open(Screen::Map);
     }

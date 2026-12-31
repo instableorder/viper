@@ -1739,7 +1739,9 @@ int main(int argc, char** argv) {
                 break;
             case Choice::Controls: binding_screen->toggle(); break;
             case Choice::Exit: quit = true; break;
-            case Choice::Map: menu->show_map(); break;
+            case Choice::Map:
+                menu->show_map(viper::app::waypoints(flying->fight.route(world)));
+                break;
             case Choice::Back: menu->leave_map(); break;
         }
     };

@@ -5,7 +5,9 @@
 
 #include <viper/fight/fight.hpp>
 #include <viper/fight/flight_world.hpp>
+#include <viper/mission/route.hpp>
 #include <viper/terrain/service.hpp>
+#include <viper/ui/map_element.hpp>
 
 #include <array>
 #include <vector>
@@ -25,14 +27,17 @@ void begin_in_the_air(fight::Start& start, const AirStart& place,
 // Nellis, runway 03L, 100 m in from the threshold.
 void begin_on_the_runway(fight::Start& start, const terrain::EnvironmentService* ground);
 
+// A route as the maps show it: "1", "8 IP", "9 TGT".
+[[nodiscard]] std::vector<ui::MapWaypoint> waypoints(const mission::Route& route);
+
 struct Departure {
     ScheduledFlight line;
     fight::Start start;
 };
 
 // `common` has what holds for all of them: seed, time, wind and stores. Where it
-// begins and whom it meets does not count. Without stores the intercept gets two
-// Kestrels.
+// begins and whom it meets does not count. The route is the same for all. Without stores the
+// intercept gets two Kestrels.
 [[nodiscard]] std::vector<Departure> departures(const fight::Start& common,
                                                 const fight::Setup& bandit,
                                                 const terrain::EnvironmentService* ground);

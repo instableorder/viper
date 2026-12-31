@@ -52,7 +52,8 @@ night with the map. On the desk one chooses, in the window one sees what was cho
 5. Contour lines are the desk's ornament, faint enough to read over. The map has
    relief instead: at night on the start screen, over aerial photographs where one
    plans (`map::Look`).
-6. On the map the route comes first: white, 3dp. The ground stays darker than it, the
+6. On the map the route comes first: white, 1.8dp, with a circle for a steerpoint, a square for the
+   initial point and a triangle for the target. The ground stays darker than it, the
    grid is the faintest line. Labels stand clear of the route.
 7. The jet's words and units: STPT, ALT FT, HDG, NM, Z. A position as on the DED,
    N 36°14.2'; at a line of the grid 116°00'W.
