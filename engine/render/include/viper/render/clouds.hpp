@@ -112,6 +112,7 @@ inline constexpr double kReferencePixelTan = 1.069167e-3;
 struct Look {
     float bright = 1.1F;  // all of a cloud
     float shade = 0.3F;   // 0..1: how much of its shaded side is lifted towards the sunlit one
+    float relief = 0.5F;  // how much brighter small heads are where they face the sun
 };
 
 // What the rays of one march did in a frame (src/clouds_rays.hpp).

@@ -490,6 +490,7 @@ struct CloudsPush {
     float blurs;   // how much less of the ground is sharp behind thin cloud than there is of it
     float bright;  // the look of the weather's clouds: clouds::Look
     float shade;
+    float relief;
 };
 // The ray inspector (clouds_rays.glsl): what each ray did, in squares of VIPER_RAYS_WIDE rays, one
 // for each image that is marched.
