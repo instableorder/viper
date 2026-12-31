@@ -104,6 +104,27 @@ VIPER_TEST("hud: horizon and flight path marker in level flight") {
     CHECK(std::abs(f.fpm.az) < 0.5);
 }
 
+// What the pilot sees of the F-16C cockpit model's combiner at its sides: a
+// fixed symbol outside it is never seen.
+VIPER_TEST("hud: the scales, numbers and cues fit the combiner glass") {
+    hud::Input in = input_from(level_flight());
+    in.altitude = 15000.0;  // five digits
+    in.gear_down = false;
+    in.seeker_locked = true;
+    in.shoot_cue = true;
+    constexpr double kLadderReach = 3.3;
+    int outside = 0;
+    for (const hud::Segment& s : hud::build(in).lines) {
+        for (const hud::Point& p : {s.a, s.b}) {
+            if (std::abs(p.az) > kLadderReach &&
+                (std::abs(p.az) > 6.3 || p.el < -11.0 || p.el > 2.5)) {
+                ++outside;
+            }
+        }
+    }
+    CHECK(outside == 2);  // the horizon line's two ends
+}
+
 VIPER_TEST("hud: directions and angles round-trip") {
     for (const hud::Point p :
          {hud::Point{0.0, 0.0}, hud::Point{-12.5, 3.0}, hud::Point{8.0, -14.0}}) {
@@ -150,7 +171,7 @@ VIPER_TEST("hud: the seeker lock cue appears only when the seeker is locked") {
     CHECK(on.lines.size() > off.lines.size());
     // The cue is new segments and nothing else changes: every segment the
     // locked frame has that the unlocked one lacks sits in the upper-right
-    // annunciator corner (right of az 10, above el 1), clear of the flight
+    // annunciator corner (right of az 3.6, above el 0.4), clear of the flight
     // symbols; the readouts are the same either way.
     for (const hud::Segment& s : on.lines) {
         const bool shared =
@@ -158,8 +179,8 @@ VIPER_TEST("hud: the seeker lock cue appears only when the seeker is locked") {
                 return o.a.az == s.a.az && o.a.el == s.a.el && o.b.az == s.b.az && o.b.el == s.b.el;
             });
         if (!shared) {
-            CHECK(s.a.az > 10.0 && s.b.az > 10.0);
-            CHECK(s.a.el > 1.0 && s.b.el > 1.0);
+            CHECK(s.a.az > 3.6 && s.b.az > 3.6);
+            CHECK(s.a.el > 0.4 && s.b.el > 0.4);
         }
     }
     CHECK(on.readouts.airspeed_kt == off.readouts.airspeed_kt);
@@ -234,10 +255,10 @@ VIPER_TEST("hud: the shoot cue appears only when the shot is valid") {
     const hud::Frame on = hud::build(in);
     CHECK(on.lines.size() > off.lines.size());
     for (const hud::Segment& s : added_segments(off, on)) {
-        // Upper-right annunciator corner, above the LOCK cue's box (el 1.4
-        // to 2.6); clear of the flight symbols.
-        CHECK(s.a.az > 10.0 && s.b.az > 10.0);
-        CHECK(s.a.el > 2.6 && s.b.el > 2.6);
+        // Upper-right annunciator corner, above the LOCK cue's box (el 0.5
+        // to 1.3); clear of the flight symbols.
+        CHECK(s.a.az > 3.6 && s.b.az > 3.6);
+        CHECK(s.a.el > 1.4 && s.b.el > 1.4);
     }
     CHECK(on.readouts.airspeed_kt == off.readouts.airspeed_kt);
     CHECK(on.readouts.altitude_ft == off.readouts.altitude_ft);

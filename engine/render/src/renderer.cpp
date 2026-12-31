@@ -216,13 +216,13 @@ struct Renderer::Modules {
         // What hides much comes before what it hides.
         features.push_back(&eye_mask);
         features.push_back(&cockpit);
+        features.push_back(&models);
         if (stress) {
             features.push_back(stress.get());  // before the terrain its solids hide
         }
         if (terrain) {
             features.push_back(terrain.get());
         }
-        features.push_back(&models);      // before the sky, which then skips them
         features.push_back(&atmosphere);  // the sky, where the terrain left depth cleared
         if (clouds) {
             features.push_back(clouds.get());  // after resolve: no scene-pass draws

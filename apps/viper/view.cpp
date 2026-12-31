@@ -88,7 +88,7 @@ render::DisplayPicture picture(std::string name, const displays::Picture& p, VkE
 
 }  // namespace
 
-void build_displays(double utc_days, const flight::JetView& jet, bool in_game,
+void build_displays(double utc_days, const flight::JetView& jet, bool in_game, double ev100,
                     render::Scene& scene) {
     scene.displays.clear();
     if (!scene.cockpit) {
@@ -98,14 +98,14 @@ void build_displays(double utc_days, const flight::JetView& jet, bool in_game,
     // it holds one, the search state while it scans (the slice's radar is
     // always on in game, review 189 m1). The testbed (no game) keeps the
     // placeholder until the real pages come. The right MFD stays a
-    // placeholder until the real pages come. Symbol luminance, as the
-    // renderer sees it: the exposure is metered on the sunlit scene (white
-    // is about 10 times its average, tens of thousands of cd/m2 by day), so
-    // a real panel's few hundred cd/m2 comes out dark. Twice the first guess
-    // (600 and 400), still a tuning value: the "displays" brightness setting
-    // scales it while flying.
-    constexpr float kMfdLuminance = 1200.0F;  // cd/m2
-    constexpr float kDedLuminance = 800.0F;
+    // placeholder until the real pages come.
+    // Brightness as a share of the brightest the picture shows at this exposure
+    // (tonemapping's white): the panel's own dimmer and the pilot's eye keep the
+    // symbols readable in sunlight and at night. The "displays" brightness
+    // setting scales it while flying.
+    const auto white = static_cast<float>(1.2 * std::exp2(ev100));  // cd/m2
+    const float mfd_luminance = 0.5F * white;
+    const float ded_luminance = 0.5F * white;
     displays::Picture mfd_l;
     if (in_game) {
         // The track as the FCR shows it: the relative bearing and the slant
@@ -123,15 +123,15 @@ void build_displays(double utc_days, const flight::JetView& jet, bool in_game,
     } else {
         mfd_l = displays::mfd_placeholder({"FCR", "TEST", "DTE"}, 0, "STBY");
     }
-    scene.displays.push_back(picture("mfd_l", mfd_l, {512, 512}, 1.6F, kMfdLuminance));
+    scene.displays.push_back(picture("mfd_l", mfd_l, {512, 512}, 1.6F, mfd_luminance));
     scene.displays.push_back(picture("mfd_r",
                                      displays::mfd_placeholder({"SMS", "HSD", "TEST"}, 0, "SMS"),
-                                     {512, 512}, 1.6F, kMfdLuminance));
+                                     {512, 512}, 1.6F, mfd_luminance));
     displays::CniInput cni;
     // Days since J2000.0 start at noon.
     cni.seconds_of_day = std::fmod(utc_days + 0.5, 1.0) * 86400.0;
     scene.displays.push_back(
-        picture("ded", displays::ded(displays::cni_page(cni)), {512, 180}, 2.0F, kDedLuminance));
+        picture("ded", displays::ded(displays::cni_page(cni)), {512, 180}, 2.0F, ded_luminance));
 }
 
 FreeCamera free_camera(const render::SceneView& v) {
@@ -234,7 +234,9 @@ void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene
             ev.ecef_to_cam.r[0] = axis({1.0, 0.0, 0.0});   // right
             ev.ecef_to_cam.r[1] = axis({0.0, -1.0, 0.0});  // down
             ev.ecef_to_cam.r[2] = axis({0.0, 0.0, -1.0});  // forward
-            ev.eye = at + base * xr_to_body(unyaw(vec(e.pose.position) - vec(o.position), yaw));
+            const sim::Vec3 from_seat =
+                (vec(e.pose.position) - vec(o.position)) * (100.0 / seat.vr_world_percent);
+            ev.eye = at + base * xr_to_body(unyaw(from_seat, yaw));
             scene.views.push_back(ev);
         }
     };
@@ -278,10 +280,12 @@ void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene
     }
     const render::Mat3d cam = look_axes(yaw, pitch, roll);  // body axes
     scene.design_eye = jet.ecef + b2e * design_eye;
+    const sim::Vec3 seated =
+        scene.design_eye + b2e * (sim::Vec3{seat.forward_cm, 0.0, -seat.up_cm} * 0.01);
     if (eyes != nullptr) {
-        add_eyes(b2e, scene.design_eye);
+        add_eyes(b2e, seated);
     } else {
-        v.eye = scene.design_eye + b2e * offset;
+        v.eye = seated + b2e * offset;
         for (std::size_t i = 0; i < 3; ++i) {
             v.ecef_to_cam.r[i] = b2e * cam.r[i];
         }

@@ -20,6 +20,24 @@ python3 tools/art/check_model.py cockpit.glb --kind cockpit --complete
 `python3 tools/art/test_check_model.py` runs the tests (models built in
 memory; no binary fixtures in the repository).
 
+## import_f16.py
+
+Makes the two models the game flies with from the modelling agent's
+deliveries (not in the repository) and puts them into `~/.cache/viper/models`,
+where `viper` finds them: the cockpit with the jet around it, and the jet for
+the bandit of `--fight`. Needs numpy, Pillow and etcpak (all three are in
+`tools/terrain/requirements.txt`).
+
+```
+python3 tools/art/import_f16.py \
+    --cockpit F16C_Cockpit_LOD0.glb --airframe F16C_Block50_LOD0.glb
+viper                    # the new cockpit; --cockpit none: the placeholder
+viper --fight            # the bandit is the new jet
+```
+
+Nothing moves yet: the parts are merged by material and the gear is up.
+The pilot's eye is the delivery's `pt_eye_design`; in flight, F6 moves the seat.
+
 ## cockpit_blockout.py
 
 Builds the F-16 cockpit blockout (greybox, crude fight step S8) in Blender

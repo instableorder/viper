@@ -55,7 +55,9 @@ void main() {
     if (m.normal_tex >= 0 && pc.has_tangents != 0) {
         vec3 t = normalize(in_tangent.xyz - n * dot(n, in_tangent.xyz));
         vec3 b = cross(n, t) * in_tangent.w;
-        vec3 tn = material_texture(m.normal_tex, VIPER_SAMPLER_LINEAR_REPEAT, in_uv).xyz * 2.0 - 1.0;
+        vec3 tn;  // z from x and y: BC5 has no more
+        tn.xy = material_texture(m.normal_tex, VIPER_SAMPLER_LINEAR_REPEAT, in_uv).xy * 2.0 - 1.0;
+        tn.z = sqrt(max(1.0 - dot(tn.xy, tn.xy), 0.0));
         tn.xy *= m.emissive.w;
         n = normalize(mat3(t, b, n) * tn);
     }
