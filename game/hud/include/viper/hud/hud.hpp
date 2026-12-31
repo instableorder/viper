@@ -15,9 +15,11 @@
 // flight model.
 #pragma once
 
+#include <viper/mission/steering.hpp>
 #include <viper/sim/vec.hpp>
 
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -49,6 +51,13 @@ struct Input {
     bool has_target = false;
     sim::Vec3 target_ecef{};
     bool shoot_cue = false;
+    // The way to the selected steerpoint and its number; nullopt: no route, no symbols.
+    // A circle with a tail beside the flight path marker says how far to roll: on the
+    // marker, the bank is right, and in level flight one is on course. Its tail points to
+    // the steerpoint, seen from above with the nose up. A diamond marks the steerpoint in
+    // the world; lower right are the time and the distance to it.
+    std::optional<mission::Steering> steering;
+    int steerpoint = 0;
 };
 
 // The combiner's instantaneous field of view.
@@ -70,6 +79,8 @@ struct Readouts {
     // off to the side still reads its range: its symbols fall outside the
     // field and the shader clips them, but the digits stay (review 189 m2).
     double target_range_nm = 0.0;
+    std::string time_to_go;  // "001:43", minutes and seconds; empty without a route
+    std::string distance;    // "012>04", whole miles gone to steerpoint 4
 };
 
 struct Point {
@@ -86,6 +97,7 @@ struct Frame {
     Readouts readouts;
     Point fpm;      // flight path marker centre
     Point horizon;  // where the horizon line crosses the ladder centre
+    Point cue;      // the steering cue's circle, with Input::steering
     std::vector<Segment> lines;
 };
 

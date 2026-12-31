@@ -31,12 +31,28 @@ constexpr double kHeadingEl = -9.2;  // heading scale
 constexpr double kDegPerHeadingDeg = 0.2;
 constexpr double kHeadingHalfWidth = 3.0;
 constexpr double kNumbersAz = -5.8;  // left edge of the g, Mach and AoA numbers
-constexpr double kCueRightAz = 6.2;  // right edge of the LOCK and SHOOT boxes
+constexpr double kCueRightAz =
+    6.2;  // right edge of the LOCK and SHOOT boxes and the steering's numbers
 constexpr double kLockEl = 0.9;
 constexpr double kShootEl = 2.0;
 constexpr double kLadderGap = 1.1;    // from the ladder centre to a rung's inner end
 constexpr double kLadderOuter = 2.2;  // to its outer end
 constexpr double kHorizonOuter = 14.0;
+// Steering, see hud.hpp. As on a public HUD tape of an F-16: the circle and its tail,
+// their size, how far from the marker, along the horizon, and where the tail points. From
+// a public report on the F-16's HUD (ASC-TR-93-5003): that it says how far to roll, the
+// diamond, and what the numbers look like. Ours is kCueFullRoll, and the bank that
+// mission::steer_to() asks for.
+constexpr double kCueReach = 2.7;      // farthest from the marker
+constexpr double kCueFullRoll = 15.0;  // degrees to roll that take it there
+constexpr double kCueRadius = 0.19;
+constexpr double kCueTail = 0.75;
+constexpr double kDiamondHalf = 0.35;
+constexpr double kTimeToGoEl = -7.1;  // baselines
+constexpr double kDistanceEl = -7.9;
+constexpr double kGlassSide = 6.3;  // of the glass, for the cue; see above
+constexpr double kGlassTop = 8.0;
+constexpr double kGlassBottom = -12.0;
 constexpr double kBracketTop = 11.0;  // gear-down AoA bracket, deg AoA
 constexpr double kBracketBottom = 15.0;
 
@@ -66,6 +82,28 @@ void world_line(std::vector<Segment>& out, const sim::Vec3& a, const sim::Vec3& 
         return;  // behind or beside the pilot: never in the HUD field
     }
     out.push_back({angles(a), angles(b)});
+}
+
+// "001:43".
+std::string time_to_go_text(double seconds) {
+    const auto s = static_cast<int>(std::min(seconds, 999.0 * 60.0 + 59.0));
+    return std::format("{:03}:{:02}", s / 60, s % 60);
+}
+
+void steering_cue(std::vector<Segment>& out, Point at, double off_nose_deg) {
+    circle(out, at, kCueRadius, 12);
+    const double right = std::sin(off_nose_deg * kRad);
+    const double up = std::cos(off_nose_deg * kRad);
+    constexpr double kEnd = kCueRadius + kCueTail;
+    line(out, at.az + kCueRadius * right, at.el + kCueRadius * up, at.az + kEnd * right,
+         at.el + kEnd * up);
+}
+
+void diamond(std::vector<Segment>& out, Point at) {
+    line(out, at.az - kDiamondHalf, at.el, at.az, at.el + kDiamondHalf);
+    line(out, at.az, at.el + kDiamondHalf, at.az + kDiamondHalf, at.el);
+    line(out, at.az + kDiamondHalf, at.el, at.az, at.el - kDiamondHalf);
+    line(out, at.az, at.el - kDiamondHalf, at.az - kDiamondHalf, at.el);
 }
 
 int round_to(double v, int step) {
@@ -324,6 +362,31 @@ Frame build(const Input& in, const Field& field) {
         const double w = text_width(cue, kTextHeight) + 2.0 * kBoxPad;
         box(L, kCueRightAz - w, kShootEl - kBoxHalfHeight, kCueRightAz, kShootEl + kBoxHalfHeight);
         text(L, {kCueRightAz - kBoxPad, kShootEl - kTextHeight * 0.5}, cue, kTextHeight, 1.0);
+    }
+
+    // --- steering to the selected steerpoint ----------------------------------------------
+    if (in.steering) {
+        const mission::Steering& s = *in.steering;
+        const double reach = std::clamp(s.roll_deg / kCueFullRoll, -1.0, 1.0) *
+                             kCueReach;  // right along the horizon
+        const sim::Vec3 right = sim::rotate(in.attitude, {0.0, 1.0, 0.0});
+        const sim::Vec3 below = sim::rotate(in.attitude, {0.0, 0.0, 1.0});
+        const double bank = std::atan2(sim::dot(right, ned.down), sim::dot(below, ned.down));
+        constexpr double kRoom = kCueRadius + kCueTail;
+        f.cue = {
+            std::clamp(fpm.az + reach * std::cos(bank), -kGlassSide + kRoom, kGlassSide - kRoom),
+            std::clamp(fpm.el + reach * std::sin(bank), kGlassBottom + kRoom, kGlassTop - kRoom)};
+        steering_cue(L, f.cue, s.off_nose_deg);
+
+        const sim::Vec3 there = sim::rotate(to_body, s.ecef - in.ecef);
+        if (there.x > 0.0) {
+            diamond(L, angles(there));
+        }
+        r.time_to_go = time_to_go_text(s.time_s);
+        r.distance = std::format("{:03}>{:02}", static_cast<int>(std::min(s.distance_nm, 999.0)),
+                                 in.steerpoint);
+        text(L, {kCueRightAz, kTimeToGoEl}, r.time_to_go, kTextHeight, 1.0);
+        text(L, {kCueRightAz, kDistanceEl}, r.distance, kTextHeight, 1.0);
     }
 
     // --- gear down: AoA bracket left of the FPM --------------------------------------------

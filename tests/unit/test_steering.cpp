@@ -4,12 +4,14 @@
 
 #include <viper/fm/f16.hpp>
 #include <viper/fm/f16_data.hpp>
+#include <viper/hud/hud.hpp>
 #include <viper/mission/route.hpp>
 #include <viper/mission/steering.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/units.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <filesystem>
@@ -62,6 +64,38 @@ Steerpoint away(double north_deg, double east_deg) {
     return s;
 }
 
+viper::hud::Input on_the_hud(const Flying& f, const Steering& steering, int number) {
+    const mission::Motion m = motion(f);
+    viper::hud::Input in;
+    in.ecef = m.ecef;
+    in.velocity = m.velocity;
+    in.attitude = m.attitude;
+    in.altitude = m.altitude;
+    in.heading = f.heading_deg * kRadians;
+    in.gear_down = false;
+    in.steering = steering;
+    in.steerpoint = number;
+    return in;
+}
+
+viper::hud::Frame hud_to(const Steerpoint& to, const Flying& f) {
+    return viper::hud::build(on_the_hud(f, mission::steer_to(to, motion(f)), 4));
+}
+
+// The tail of the cue, clockwise from up: the only line that begins on the circle and ends off it.
+double tail_of(const viper::hud::Frame& f) {
+    for (const viper::hud::Segment& s : f.lines) {
+        const auto from_cue = [&](const viper::hud::Point& p) {
+            return std::hypot(p.az - f.cue.az, p.el - f.cue.el);
+        };
+        if (near(from_cue(s.a), 0.19, 1e-6) && from_cue(s.b) > 0.5) {
+            const double deg = std::atan2(s.b.az - f.cue.az, s.b.el - f.cue.el) / kRadians;
+            return deg < 0.0 ? deg + 360.0 : deg;
+        }
+    }
+    return -1.0;
+}
+
 }  // namespace
 
 VIPER_TEST("steering: course, distance, time and place of a steerpoint") {
@@ -109,6 +143,85 @@ VIPER_TEST("steering: behind, over the steerpoint, and at a stand there are numb
     CHECK(near(parked.roll_deg, 0.0, 1e-6));  // by the nose, without a track
     CHECK(parked.time_s > 24.0 * 3600.0);
     CHECK(std::isfinite(parked.time_s));
+}
+
+// Six frames of the HUD tape of a real F-16 (US Air Force, public domain: Wikimedia Commons,
+// "Auto-GCAS Saves Unconscious F-16 Pilot, Declassified USAF Footage"), measured by hand. The
+// bank is that of the pitch bars. The steerpoint is far away in one direction, 62 degrees.
+VIPER_TEST("steering: as on the tape") {
+    struct Moment {
+        double heading, bank;           // as shown
+        double from_marker, direction;  // of the cue, clockwise from up
+        double tail;
+    };
+    constexpr std::array<Moment, 6> kTape{{{262.0, -143.0, 2.69, 229.0, 158.0},
+                                           {247.0, -83.0, 2.76, 175.0, 172.0},
+                                           {250.0, 5.0, 2.69, 86.0, 175.0},
+                                           {264.0, 38.0, 2.71, 51.0, 163.0},
+                                           {280.0, -3.0, 2.73, 94.0, 140.0},
+                                           {279.0, 0.0, 2.73, 91.0, 143.0}}};
+    const Steerpoint far = away(1.0 * std::cos(62.0 * kRadians),
+                                1.0 * std::sin(62.0 * kRadians) / std::cos(kLat * kRadians));
+    for (const Moment& m : kTape) {
+        const viper::hud::Frame f = hud_to(far, {.heading_deg = m.heading, .bank_deg = m.bank});
+        const double right = f.fpm.az + m.from_marker * std::sin(m.direction * kRadians);
+        const double up = f.fpm.el + m.from_marker * std::cos(m.direction * kRadians);
+        CHECK(std::hypot(f.cue.az - right, f.cue.el - up) < 0.3);
+        CHECK(near(tail_of(f), m.tail, 6.0));
+    }
+}
+
+VIPER_TEST("steering: at the right bank the cue is on the marker, and on course in level flight") {
+    const Steerpoint north = away(1.0, 0.0);
+    const auto from_marker = [&north](const Flying& f) {
+        const viper::hud::Frame frame = hud_to(north, f);
+        return std::hypot(frame.cue.az - frame.fpm.az, frame.cue.el - frame.fpm.el);
+    };
+    CHECK(near(from_marker({}), 0.0, 1e-6));
+    CHECK(near(from_marker({.heading_deg = 345.0, .bank_deg = 30.0}), 0.0, 1e-6));
+    CHECK(near(from_marker({.heading_deg = 345.0, .bank_deg = 25.0}), 2.7 / 3.0, 1e-6));
+    CHECK(near(from_marker({.heading_deg = 345.0}), 2.7, 1e-6));
+    const viper::hud::Frame left = hud_to(north, {.heading_deg = 40.0});
+    CHECK(left.cue.az < left.fpm.az - 2.6);
+}
+
+VIPER_TEST("steering: the numbers and the diamond on the HUD") {
+    const auto shown = [](double miles, double seconds, int number) {
+        Steering s;
+        s.distance_nm = miles;
+        s.time_s = seconds;
+        return viper::hud::build(on_the_hud({}, s, number)).readouts;
+    };
+    CHECK(shown(7.7, 56.4, 1).distance == "007>01");  // as in ASC-TR-93-5003, figure 9
+    CHECK(shown(7.7, 56.4, 1).time_to_go == "000:56");
+    CHECK(shown(12.99, 103.0, 4).distance == "012>04");
+    CHECK(shown(12.99, 103.0, 4).time_to_go == "001:43");
+    CHECK(shown(5000.0, 1e7, 25).distance == "999>25");
+    CHECK(shown(5000.0, 1e7, 25).time_to_go == "999:59");
+
+    // The diamond is four lines at the steerpoint; behind the pilot there is none.
+    const viper::hud::Frame ahead = hud_to(away(0.2, 0.0), {});
+    const viper::hud::Frame behind = hud_to(away(-0.2, 0.0), {});
+    CHECK(ahead.lines.size() == behind.lines.size() + 4);
+    CHECK(viper::hud::build(on_the_hud({}, {}, 1)).readouts.distance == "000>01");
+    viper::hud::Input none = on_the_hud({}, {}, 1);
+    none.steering.reset();
+    CHECK(viper::hud::build(none).readouts.distance.empty());
+}
+
+VIPER_TEST("steering: the cue and its numbers stay on the glass at any bank") {
+    for (int bank = -180; bank <= 180; bank += 15) {
+        for (int heading = 0; heading < 360; heading += 45) {
+            const Flying f{.heading_deg = static_cast<double>(heading),
+                           .bank_deg = static_cast<double>(bank)};
+            const viper::hud::Input in =
+                on_the_hud(f, mission::steer_to(away(1.0, 0.0), motion(f)), 4);
+            const viper::hud::Point cue = viper::hud::build(in).cue;
+            constexpr double kTail = 0.94;
+            CHECK(std::abs(cue.az) <= 6.3 - kTail && cue.el >= -12.0 + kTail &&
+                  cue.el <= 8.0 - kTail);
+        }
+    }
 }
 
 // A pilot who holds height and speed, and otherwise only rolls towards the cue.
