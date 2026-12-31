@@ -49,6 +49,14 @@ std::vector<std::uint8_t> decode_bc7(std::span<const std::uint8_t> bytes) {
 
 }  // namespace
 
+Photos::Photos(const terrain::Theatre& theatre) : theatre_(&theatre) {
+    const std::vector<terrain::TileRect>& levels = theatre.image_rects();
+    if (!levels.empty()) {
+        coarsest_ =
+            static_cast<int>(std::ranges::min_element(levels, {}, &terrain::TileRect::z)->z);
+    }
+}
+
 const Photos::Pixels& Photos::tile(const terrain::TileKey& key) {
     const auto found = tiles_.find(key);
     if (found != tiles_.end()) {
@@ -68,9 +76,9 @@ const Photos::Pixels& Photos::tile(const terrain::TileKey& key) {
 }
 
 std::optional<Colour> Photos::at(double lat_deg, double lon_deg, double degrees_per_pixel) {
-    const auto finest =
+    const auto fine_enough =
         static_cast<int>(std::ceil(std::log2(terrain::span_deg(0) / kSide / degrees_per_pixel)));
-    for (int z = finest; z >= 0; --z) {
+    for (int z = std::max(fine_enough, coarsest_); z >= coarsest_; --z) {
         const double span = terrain::span_deg(z);
         const double x = (lon_deg + 180.0) / span;
         const double y = (90.0 - lat_deg) / span;

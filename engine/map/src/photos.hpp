@@ -16,7 +16,7 @@ using Colour = std::array<double, 3>;  // red, green and blue, 0 to 255
 
 class Photos {
 public:
-    explicit Photos(const terrain::Theatre& theatre) : theatre_(&theatre) {}
+    explicit Photos(const terrain::Theatre& theatre);
 
     // From the coarsest photographs that are fine enough for pixels of this size, or the next
     // coarser ones where those are missing. Nothing where there are none at all.
@@ -30,6 +30,7 @@ private:
     static constexpr std::size_t kMostTiles = 128;  // 25 MB
 
     const terrain::Theatre* theatre_;
+    int coarsest_ = 0;  // level of the theatre's photographs
     std::map<terrain::TileKey, Pixels> tiles_;
 };
 
