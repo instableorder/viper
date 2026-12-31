@@ -266,6 +266,19 @@ VIPER_TEST("map: photographs show where a theatre has them") {
         CHECK(red(photo, middle, middle) > channel(photo, middle, middle, 2) + 50);
         CHECK(red(night, middle, middle) < channel(night, middle, middle, 2));
 
+        // The map can be coarser than the coarsest photograph. The theatre is a few pixels there.
+        const map::Picture coarse = paint(*with, middle_tile(7));
+        int painted = 0;
+        for (int row = 0; row < map::Tile::kPixels; ++row) {
+            for (int col = 0; col < map::Tile::kPixels; ++col) {
+                if (alpha(coarse, row, col) == 255) {
+                    ++painted;
+                    CHECK(red(coarse, row, col) > channel(coarse, row, col, 2) + 50);
+                }
+            }
+        }
+        CHECK(painted > 0);
+
         const std::unique_ptr<map::Relief> at_night = open(theatre, map::Look::Night);
         CHECK(paint(*at_night, tile).rgba == night.rgba);
     }
