@@ -3,11 +3,13 @@
 #include <viper/sim/ids.hpp>
 #include <viper/sim/vec.hpp>
 #include <viper/weapons/guidance.hpp>
+#include <viper/weapons/library.hpp>
 #include <viper/weapons/munition.hpp>
 #include <viper/world/components.hpp>
 #include <viper/world/ids.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cinttypes>
 #include <cmath>
 #include <format>
@@ -32,10 +34,10 @@ constexpr std::uint8_t kSideRed = 1;
 constexpr std::uint8_t kSideUnknown = 2;  // not a side the sim defines
 
 // The ACMI type and name for an entity kind, and the coalition and colour for
-// a side. The type strings are Viper's convention (Tacview shows an unknown
-// type with a default icon and the object's name); the colours follow the
-// player jet's own line. Sites are not in the published list yet; they
-// (and any other kind) are written as an unknown object.
+// a side. The types are made of Tacview's own tags, which choose the shape it
+// draws; the colours follow the player jet's own line. Sites are not in the
+// published list yet; they (and any other kind) are written as an unknown
+// object.
 struct AcmiIdentity {
     const char* type;
     const char* name;
@@ -55,9 +57,14 @@ AcmiIdentity acmi_identity(std::uint32_t kind, std::uint8_t side) {
     } else if (kind == world::kind::kBandit) {
         type = "Medium+Air+FixedWing";
         name = "Bandit";
+    } else if (kind == world::kind::kFlare) {
+        type = "Misc+Decoy+Flare";
+        name = "Flare";
+    } else if (kind == world::kind::kChaff) {
+        type = "Misc+Decoy+Chaff";
+        name = "Chaff";
     } else if (kind >= world::kind::kMunitionBase) {
-        type = "Missile+Air+Air";
-        name = "Munition";
+        type = "Weapon+Missile";  // its name comes from the library
     }
     if (side == kSideBlue) {
         return {type, name, "Allies", "Blue"};
@@ -66,6 +73,16 @@ AcmiIdentity acmi_identity(std::uint32_t kind, std::uint8_t side) {
         return {type, name, "Enemies", "Red"};
     }
     return {type, name, "Neutrals", "Yellow"};
+}
+
+// "kestrel" is written KESTREL wherever one reads it.
+std::string weapon_name(const wp::WeaponLibrary& library, std::uint32_t kind) {
+    std::string name =
+        library[static_cast<std::uint16_t>(kind - world::kind::kMunitionBase)].codename;
+    for (char& c : name) {
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    return name;
 }
 
 }  // namespace
@@ -185,8 +202,19 @@ void AcmiWriter::remove(std::uint64_t id) {
     std::fprintf(file_, "-%" PRIx64 "\n", object_id(id));
 }
 
+void AcmiWriter::remove_all_but(const std::set<std::uint64_t>& ids) {
+    const std::set<std::uint64_t> before = seen_;
+    for (const std::uint64_t id : before) {
+        if (!ids.contains(id)) {
+            remove(id);
+        }
+    }
+}
+
 void acmi_entities(AcmiWriter& writer, const sim::World& world, const world::Environment& env,
-                   std::span<const sim::EntityPose> poses, double undulation) {
+                   const wp::WeaponLibrary& library, std::span<const sim::EntityPose> poses,
+                   double undulation) {
+    std::set<std::uint64_t> written;
     std::vector<AcmiProperty> props;
     for (const sim::EntityPose& pose : poses) {
         // The entity behind this pose, for its side and (a munition's) g and
@@ -194,15 +222,22 @@ void acmi_entities(AcmiWriter& writer, const sim::World& world, const world::Env
         // object; its side is then unknown and written neutral, and a
         // munition's g and seeker properties are absent rather than guessed.
         const sim::Entity e = world.ecs().find(sim::SimId{pose.id});
+        const bool burst = !e.is_null() && world.ecs().has<wp::MunitionBody>(e) &&
+                           world.ecs().get<wp::MunitionBody>(e).phase == wp::phase::kDead;
+        if (burst) {
+            continue;
+        }
+        written.insert(pose.id);
         std::uint8_t side = kSideUnknown;
         if (!e.is_null() && world.ecs().has<world::Signature>(e)) {
             side = world.ecs().get<world::Signature>(e).side;
         }
-        const AcmiIdentity id = acmi_identity(pose.kind, side);
-        const AcmiObject o{pose.id, pose.ecef,    pose.attitude, id.type,
-                           id.name, id.coalition, id.color};
+        AcmiIdentity id = acmi_identity(pose.kind, side);
+        std::string weapon;
         props.clear();
         if (pose.kind >= world::kind::kMunitionBase) {
+            weapon = weapon_name(library, pose.kind);
+            id.name = weapon.c_str();
             // Speed and Mach from the pose's velocity and the atmosphere's
             // sound speed at the round's position. (The sim's own air-data
             // speed and Mach — MunitionBody::s.speed and .s.mach, through the
@@ -233,8 +268,11 @@ void acmi_entities(AcmiWriter& writer, const sim::World& world, const world::Env
                 }
             }
         }
+        const AcmiObject o{pose.id, pose.ecef,    pose.attitude, id.type,
+                           id.name, id.coalition, id.color};
         writer.object(o, undulation, props);
     }
+    writer.remove_all_but(written);
 }
 
 }  // namespace viper::flight

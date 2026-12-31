@@ -247,6 +247,9 @@ VIPER_TEST("flights: each has a recording that replays, and an ACMI file") {
     CHECK(flights.begin(state_of(on_the_runway())).ok);
     game.fly(3, &flights);
     CHECK(flights.begin(state_of(intercept())).ok);
+    CHECK(game.world.submit({0, fl::command::kMasterArm, 0, 1.0}));
+    CHECK(game.world.submit({0, fl::command::kSelectStation, 1, 1.0}));
+    CHECK(game.world.submit({sim::kBaseRateHz, fl::command::kRelease, 1, 1.0}));
     game.fly(2, &flights);
     CHECK(flights.again().ok);
     game.fly(1, &flights);
@@ -270,6 +273,7 @@ VIPER_TEST("flights: each has a recording that replays, and an ACMI file") {
         CHECK(has(acmi, "\n#0.10\n"));
         CHECK(has(acmi, "RadarMode=1"));
         CHECK(has(acmi, "Name=Bandit") == (i > 0));
+        CHECK(has(acmi, "Type=Weapon+Missile,Name=TEST_ROUND,Coalition=Allies") == (i == 1));
     }
 }
 

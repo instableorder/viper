@@ -124,7 +124,7 @@ def main() -> int:
         return 1
 
     drones = sorted(oid for oid, o in objects.items() if o["props"].get("Name") == "Drone")
-    muns = sorted(oid for oid, o in objects.items() if o["props"].get("Name") == "Munition")
+    muns = sorted(oid for oid, o in objects.items() if o["props"].get("Type") == "Weapon+Missile")
     if len(drones) != 2 or len(muns) != 1:
         names = sorted(o["props"].get("Name", "?") for o in objects.values())
         print(f"FAIL: expected two drones and one munition, got {names}")

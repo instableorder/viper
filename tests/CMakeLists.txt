@@ -365,15 +365,22 @@ add_test(NAME headless_release_record
   COMMAND viper_headless ${RELEASE_WORLD} --altitude 3000 --tas 200
           --loadout merlin,-,-,-,-,-,-,-,merlin --seconds 6
           --console-script ${PROJECT_SOURCE_DIR}/tests/headless/release.script
-          --record ${CMAKE_BINARY_DIR}/release.vrec)
+          --record ${CMAKE_BINARY_DIR}/release.vrec --acmi ${CMAKE_BINARY_DIR}/release.acmi)
 set_tests_properties(headless_release_record PROPERTIES
   FIXTURES_SETUP release_recording
   PASS_REGULAR_EXPRESSION "event Launch at tick 401[^\n]*\n(.|\n)*event Launch at tick 1201(.|\n)*recorded [0-9]+ commands")
 add_test(NAME headless_release_replay
-  COMMAND viper_headless ${RELEASE_WORLD} --replay ${CMAKE_BINARY_DIR}/release.vrec)
+  COMMAND viper_headless ${RELEASE_WORLD} --replay ${CMAKE_BINARY_DIR}/release.vrec
+          --acmi ${CMAKE_BINARY_DIR}/release-replay.acmi)
 set_tests_properties(headless_release_replay PROPERTIES
   FIXTURES_REQUIRED release_recording
+  FIXTURES_SETUP release_replay
   PASS_REGULAR_EXPRESSION "event Launch at tick 1201(.|\n)*OK: ticks 0 to 2400, [0-9]+ hashes checked")
+# The shots look the same in Tacview, whether the flight was flown or replayed.
+add_test(NAME headless_release_acmi
+  COMMAND ${CMAKE_COMMAND} -E compare_files ${CMAKE_BINARY_DIR}/release.acmi ${CMAKE_BINARY_DIR}/release-replay.acmi)
+set_tests_properties(headless_release_acmi PROPERTIES
+  FIXTURES_REQUIRED "release_recording;release_replay")
 # Without the store -> weapon setup the same recording diverges, loudly.
 add_test(NAME headless_release_replay_without_setup
   COMMAND viper_headless --world flight --no-terrain --replay ${CMAKE_BINARY_DIR}/release.vrec)
