@@ -88,8 +88,9 @@ render::DisplayPicture picture(std::string name, const displays::Picture& p, VkE
 
 }  // namespace
 
-void build_displays(double utc_days, const flight::JetView& jet, bool in_game, double ev100,
-                    render::Scene& scene) {
+void build_displays(double utc_days, const flight::JetView& jet, bool in_game,
+                    const std::optional<avionics::Destination>& destination, bool about_it,
+                    double ev100, render::Scene& scene) {
     scene.displays.clear();
     if (!scene.cockpit) {
         return;
@@ -130,8 +131,14 @@ void build_displays(double utc_days, const flight::JetView& jet, bool in_game, d
     displays::CniInput cni;
     // Days since J2000.0 start at noon.
     cni.seconds_of_day = std::fmod(utc_days + 0.5, 1.0) * 86400.0;
-    scene.displays.push_back(
-        picture("ded", displays::ded(displays::cni_page(cni)), {512, 180}, 2.0F, ded_luminance));
+    if (destination) {
+        cni.steerpoint = destination->number;
+    }
+    const displays::DedText ded =
+        destination && about_it
+            ? displays::steerpoint_page(destination->number, destination->steerpoint)
+            : displays::cni_page(cni);
+    scene.displays.push_back(picture("ded", displays::ded(ded), {512, 180}, 2.0F, ded_luminance));
 }
 
 FreeCamera free_camera(const render::SceneView& v) {
@@ -229,8 +236,9 @@ std::array<xr::EyeView, 2> level_eyes(std::array<xr::EyeView, 2> eyes) {
     return eyes;
 }
 
-void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene& scene,
-                        const std::array<xr::EyeView, 2>* eyes) const {
+void ViewControl::build(const flight::JetView& jet,
+                        const std::optional<avionics::Destination>& destination, double aspect,
+                        render::Scene& scene, const std::array<xr::EyeView, 2>* eyes) const {
     scene.views.clear();
     scene.hud.clear();
     render::SceneView v;
@@ -326,6 +334,13 @@ void ViewControl::build(const flight::JetView& jet, double aspect, render::Scene
     in.has_target = jet.has_target;
     in.target_ecef = jet.target_ecef;
     in.shoot_cue = jet.shoot_cue;
+    if (destination) {
+        in.steerpoint = destination->number;
+        in.steering = mission::steer_to(destination->steerpoint, {.ecef = jet.ecef,
+                                                                  .velocity = jet.velocity,
+                                                                  .attitude = jet.attitude,
+                                                                  .altitude = jet.data.altitude});
+    }
     const hud::Frame f = hud::build(in);
     scene.hud_field = {f.field.az_min, f.field.az_max, f.field.el_min, f.field.el_max};
     scene.hud.reserve(f.lines.size());

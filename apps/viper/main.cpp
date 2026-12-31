@@ -244,8 +244,8 @@
 // wrong; bindable as mark_log), F12 screenshot (to the log directory), right mouse drag to look
 // around, wheel to zoom, keypad 4/6/8/2 to slew the head, keypad 5 to centre (bindable as
 // view_centre). Flight world: Esc the pause menu, and the bindings (defaults: arrows stick, Z/X
-// rudder, Page Up/Down throttle, G gear, B speed brake, W wheel brakes, P pause without a menu, F2
-// binding screen). Testbed: Page
+// rudder, Page Up/Down throttle, G gear, B speed brake, W wheel brakes, E and Q next and previous
+// steerpoint, D the DED's page about it, P pause without a menu, F2 binding screen). Testbed: Page
 // Up/Down throttle, arrows pitch and roll, Pause pause. Console: help, set/get/reset tunables, save
 // FILE, pause, resume, timescale X, fullscreen, quit; in the flight world also load FILE (a new
 // flight that begins with a snapshot), restart (the last flight from its beginning) and ui reload
@@ -1566,6 +1566,7 @@ int main(int argc, char** argv) {
     bool quit = false;
     bool mouse_look = false;
     bool shot_requested = false;
+    bool ded_steerpoint = false;  // the DED's page about the steerpoint is on
     // While a menu is open, the sim stands still and no control reaches the jet. With the mutex
     // held.
     const auto menu_open = [&] { return menu && menu->screen() != Screen::None; };
@@ -2143,6 +2144,7 @@ int main(int argc, char** argv) {
                 case flight::action::kConsole:
                 case flight::action::kMarkLog:
                 case flight::action::kViewCentre:
+                case flight::action::kDedSteerpoint:
                 case flight::action::kBindingScreen: local_actions.push_back(e.action); break;
                 default: break;
             }
@@ -2398,6 +2400,8 @@ int main(int argc, char** argv) {
                     mark_log();
                 } else if (action == flight::action::kViewCentre) {
                     view.centre();
+                } else if (action == flight::action::kDedSteerpoint) {
+                    ded_steerpoint = !ded_steerpoint;
                 }
             }
             local_actions.clear();
@@ -2587,6 +2591,8 @@ int main(int argc, char** argv) {
             lock.lock();
             const std::uint64_t now_ns = platform::monotonic_ns();
             sim::Published<flight::JetView> jet_now;
+            const std::optional<viper::avionics::Destination> destination =
+                game ? flying->fight.destination(world) : std::nullopt;
             sim::Published<testbed::PlayerView> player_now;
             if (vr_draw && xr_frame->display_monotonic_ns != 0) {
                 const double lead_ns =
@@ -2706,7 +2712,7 @@ int main(int argc, char** argv) {
                         view.free ? view.free->pitch_deg : view.head.pitch_deg,
                         view.free ? view.free->roll_deg : view.head.roll_deg);
                 }
-                view.build(jet_view, aspect, scene,
+                view.build(jet_view, destination, aspect, scene,
                            bench_eyes ? &*bench_eyes
                            : vr_draw  ? &xr_frame->eyes
                            : two_eyes ? &*two_eyes
@@ -2728,8 +2734,8 @@ int main(int argc, char** argv) {
                 // elapsed time in the testbed. In game: the FCR page, search
                 // state included (review 189 m1).
                 viper::app::build_displays(of_the_sim ? days : days + sim::seconds(tick) / 86400.0,
-                                           jet_view, game != nullptr, renderer->exposure().ev100,
-                                           scene);
+                                           jet_view, game != nullptr, destination, ded_steerpoint,
+                                           renderer->exposure().ev100, scene);
                 scene.settings = settings;
                 if (menu && menu->screen() == Screen::Cover) {
                     scene.settings.exposure_at_once = true;  // right when the cover goes

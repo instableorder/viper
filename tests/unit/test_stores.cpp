@@ -1345,7 +1345,7 @@ VIPER_TEST("stores: the actions do what the commands do, and Tab picks the next 
 
 VIPER_TEST("stores: the stores actions are in the control set after the local ones") {
     const input::ControlSet& cs = fl::control_set();
-    CHECK(cs.actions.size() == fl::action::kCount + 2);
+    CHECK(cs.actions.size() == fl::action::kCount + 5);
     CHECK(cs.actions[fl::action::kMarkLog].name == "mark_log");
     CHECK(cs.actions[fl::action::kMarkLog].local);
     CHECK(cs.actions[fl::action::kViewCentre].name == "view_centre");

@@ -150,3 +150,28 @@ VIPER_TEST("displays: DED CNI page fits the 24 x 5 grid") {
     exact[0] = std::string(24, '8');
     CHECK(displays::ded(long_row).lines.size() == displays::ded(exact).lines.size());
 }
+
+VIPER_TEST("displays: the DED's page about a steerpoint") {
+    viper::mission::Steerpoint s;
+    s.lat_deg = 36.97;
+    s.lon_deg = -116.6;
+    s.altitude_ft = 14'000.0;
+    s.time_s = 18 * 3600 + 50 * 60;
+    const displays::DedText page = displays::steerpoint_page(9, s);
+    CHECK(page[0] == "     STPT   9");
+    CHECK(page[1] == "LAT  N 36 58.200");
+    CHECK(page[2] == "LNG  W 116 36.000");
+    CHECK(page[3] == "ELEV 14000 FT");
+    CHECK(page[4] == "TOS  18:50:00");
+    for (const std::string& row : page) {
+        CHECK(row.size() <= displays::kDedColumns);
+    }
+    CHECK(inside(displays::ded(page)));
+    s.lat_deg = -5.99999999;  // no 60 minutes
+    s.lon_deg = 7.5;
+    s.time_s.reset();
+    const displays::DedText other = displays::steerpoint_page(12, s);
+    CHECK(other[1] == "LAT  S 06 00.000");
+    CHECK(other[2] == "LNG  E 007 30.000");
+    CHECK(other[4] == "TOS  --:--:--");
+}

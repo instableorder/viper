@@ -251,7 +251,7 @@ VIPER_TEST("session: weapons.reload compares and swaps nothing") {
     CHECK(missing.size() == 1 && has(missing[0], "weapons.reload failed"));
 }
 
-VIPER_TEST("session: a bindings file from before the stores gets the release keys") {
+VIPER_TEST("session: a bindings file from before the stores gets the newer keys") {
     const auto parse = [](const char* text) {
         input::Bindings b;
         std::vector<input::ParseError> errors;
@@ -262,9 +262,12 @@ VIPER_TEST("session: a bindings file from before the stores gets the release key
         return std::ranges::count(b.buttons, std::string_view{action},
                                   &input::ButtonBinding::action);
     };
-    // An old file: a gear key and nothing about stores.
+    // An old file: a gear key and nothing about stores and steerpoints.
     input::Bindings old = parse("button gear_toggle keyboard key=G\n");
-    CHECK(fl::add_missing_default_bindings(old) == 3);
+    CHECK(fl::add_missing_default_bindings(old) == 6);
+    CHECK(action_count(old, "steerpoint_next") == 1 &&
+          action_count(old, "steerpoint_previous") == 1 &&
+          action_count(old, "ded_steerpoint") == 1);
     CHECK(action_count(old, "master_arm_toggle") == 1 && action_count(old, "station_next") == 1 &&
           action_count(old, "weapon_release") == 1);
     CHECK(action_count(old, "gear_toggle") == 1);       // what the pilot had is untouched
@@ -272,12 +275,12 @@ VIPER_TEST("session: a bindings file from before the stores gets the release key
 
     // The pilot put Space on the speed brake: release stays unbound, nothing is taken over.
     input::Bindings busy = parse("button speedbrake_toggle keyboard key=Space\n");
-    CHECK(fl::add_missing_default_bindings(busy) == 2);
+    CHECK(fl::add_missing_default_bindings(busy) == 5);
     CHECK(action_count(busy, "weapon_release") == 0);
     // A release already bound (a button on the stick, say) is left alone.
     input::Bindings own = parse(
         "device stick vid=0x4098 pid=0xbeaa instance=0 name=\"S\"\n"
         "button weapon_release stick button=5\n");
-    CHECK(fl::add_missing_default_bindings(own) == 2);
+    CHECK(fl::add_missing_default_bindings(own) == 5);
     CHECK(action_count(own, "weapon_release") == 1);
 }

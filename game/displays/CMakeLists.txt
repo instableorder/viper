@@ -4,5 +4,5 @@
 add_library(viper_displays STATIC src/displays.cpp)
 add_library(viper::displays ALIAS viper_displays)
 target_include_directories(viper_displays PUBLIC include)
-target_link_libraries(viper_displays PUBLIC viper::hud)
+target_link_libraries(viper_displays PUBLIC viper::hud viper::mission)
 viper_target(viper_displays)

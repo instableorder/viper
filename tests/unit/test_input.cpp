@@ -11,6 +11,7 @@
 #include <viper/sim/replay.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/world/ids.hpp>
 
 #include <array>
 #include <cmath>
@@ -505,4 +506,24 @@ VIPER_TEST("input: WinWing Orion 2 default profile (probe values from a real uni
     ts.buttons[40] = 1;
     m.update(sim::kTickSeconds, kb, f);
     CHECK(f.held[flight::action::kGearUp] == 1 && f.held[flight::action::kGearDown] == 0);
+}
+
+VIPER_TEST("input: an action with a command of its own sends it at the press") {
+    const input::ControlSet& cs = flight::control_set();
+    input::CommandEmitter em{cs, flight::command::kAxis, flight::command::kAction};
+    const std::size_t next = cs.action_index("steerpoint_next").value_or(0);
+    input::ControlFrame frame;
+    frame.held.assign(cs.actions.size(), 0);
+    frame.held[next] = 1;
+    frame.edges = {{next, true}};
+    std::vector<sim::Command> out;
+    em.emit(frame, 7, out);
+    CHECK(out.size() == 1);
+    CHECK(out[0].type == world::command::kSteerpoint && out[0].tick == 7);
+    CHECK(out[0].target == world::command::steerpoint::kNext && out[0].value == 1.0);
+    out.clear();
+    em.release_held(frame, 8, out);
+    frame.edges = {{next, false}};
+    em.emit(frame, 8, out);
+    CHECK(out.empty());
 }
