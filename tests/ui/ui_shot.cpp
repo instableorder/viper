@@ -163,7 +163,8 @@ int run(const std::filesystem::path& data, const std::filesystem::path& theatre,
     std::filesystem::create_directories(out);
 
     std::string error;
-    const std::unique_ptr<viper::map::Relief> relief = viper::map::Relief::open(theatre, error);
+    const std::unique_ptr<viper::map::Relief> relief =
+        viper::map::Relief::open(theatre, viper::map::Look::Photos, error);
     if (relief == nullptr) {
         std::fprintf(stderr, "%s\n", error.c_str());
         return 1;

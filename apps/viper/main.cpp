@@ -1593,7 +1593,7 @@ int main(int argc, char** argv) {
         }
         if (environment) {
             std::string error;
-            relief = viper::map::Relief::open(theatre_dir, error);
+            relief = viper::map::Relief::open(theatre_dir, viper::map::Look::Photos, error);
             if (!relief) {
                 VIPER_LOG_WARN("ui", "no map: {}", error);
             }

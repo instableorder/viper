@@ -20,8 +20,11 @@ constexpr double kKeyPan = 0.125;    // of the map's size
 
 constexpr float kGridWidth = 1.0F;    // px
 constexpr float kRunwayWidth = 3.0F;  // dp
-const Rml::Colourb kGridColour{109, 118, 196, 95};
+const Rml::Colourb kGridAtNight{109, 118, 196, 95};
+const Rml::Colourb kGridOnPhotos{245, 242, 234, 72};
 const Rml::Colourb kRunwayColour{245, 242, 234};
+const Rml::Colourb kRunwayEdge{11, 15, 36, 200};  // keeps it apart from bright ground
+constexpr float kRunwayEdgeWidth = 7.0F;          // dp
 
 constexpr std::array kEvents{Rml::EventId::Mousemove,   Rml::EventId::Mouseout,
                              Rml::EventId::Dragstart,   Rml::EventId::Drag,
@@ -259,17 +262,20 @@ void MapElement::draw_lines() {
         return Rml::Vector2f{static_cast<float>((p.x - corner.x) * view_.pixels_per_degree()),
                              static_cast<float>((p.y - corner.y) * view_.pixels_per_degree())};
     };
+    const Rml::Colourb grid = relief_.look() == map::Look::Photos ? kGridOnPhotos : kGridAtNight;
     Rml::Mesh mesh;
     for (const int lat : grid_lines(box.south, box.north, grid_minutes())) {
-        add_line(mesh, at(lat / 60.0, box.west), at(lat / 60.0, box.east), kGridWidth, kGridColour);
+        add_line(mesh, at(lat / 60.0, box.west), at(lat / 60.0, box.east), kGridWidth, grid);
     }
     for (const int lon : grid_lines(box.west, box.east, grid_minutes())) {
-        add_line(mesh, at(box.north, lon / 60.0), at(box.south, lon / 60.0), kGridWidth,
-                 kGridColour);
+        add_line(mesh, at(box.north, lon / 60.0), at(box.south, lon / 60.0), kGridWidth, grid);
     }
-    for (const terrain::RunwayInfo& r : relief_.runways()) {
-        add_line(mesh, at(r.lat[0], r.lon[0]), at(r.lat[1], r.lon[1]),
-                 kRunwayWidth * static_cast<float>(dp()), kRunwayColour);
+    for (const auto& [width, colour] :
+         {std::pair{kRunwayEdgeWidth, kRunwayEdge}, std::pair{kRunwayWidth, kRunwayColour}}) {
+        for (const terrain::RunwayInfo& r : relief_.runways()) {
+            add_line(mesh, at(r.lat[0], r.lon[0]), at(r.lat[1], r.lon[1]),
+                     width * static_cast<float>(dp()), colour);
+        }
     }
     lines_ = GetRenderManager()->MakeGeometry(std::move(mesh));
 }

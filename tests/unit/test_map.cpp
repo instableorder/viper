@@ -5,12 +5,19 @@
 #include <viper/map/relief.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
+
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_STATIC
+#include <stb_image_write.h>
 
 namespace map = viper::map;
 
@@ -37,6 +44,41 @@ int alpha(const map::Picture& p, int row, int col) {
 
 int red(const map::Picture& p, int row, int col) {
     return channel(p, row, col, 0);
+}
+
+std::unique_ptr<map::Relief> open(const std::filesystem::path& theatre, map::Look look) {
+    std::string error;
+    std::unique_ptr<map::Relief> relief = map::Relief::open(theatre, look, error);
+    CHECK(relief != nullptr);
+    return relief;
+}
+
+map::Picture paint(map::Relief& relief, const map::Tile& tile) {
+    relief.request({tile});
+    relief.wait();
+    std::vector<map::Picture> pictures = relief.take(1);
+    CHECK(pictures.size() == 1);
+    return std::move(pictures.front());
+}
+
+// The test theatre with one photograph of a single colour over all of it.
+std::filesystem::path theatre_with_photo(std::array<std::uint8_t, 3> colour) {
+    const std::filesystem::path copy =
+        std::filesystem::temp_directory_path() / "viper-test-photo-theatre";
+    std::filesystem::remove_all(copy);
+    std::filesystem::copy(kTheatre, copy, std::filesystem::copy_options::recursive);
+    constexpr int kSide = 256;
+    std::vector<std::uint8_t> rgb;
+    for (int i = 0; i < kSide * kSide; ++i) {
+        rgb.insert(rgb.end(), colour.begin(), colour.end());
+    }
+    // Level 8: 0.7 degrees a tile.
+    const std::filesystem::path column = copy / "image" / "8" / "92";
+    std::filesystem::create_directories(column);
+    CHECK(stbi_write_jpg((column / "76.jpg").string().c_str(), kSide, kSide, 3, rgb.data(), 95) !=
+          0);
+    std::ofstream{copy / "theatre.vtx", std::ios::app} << "image 8 92 76 92 76\n";
+    return copy;
 }
 
 // A tile in the middle of the test theatre.
@@ -113,14 +155,12 @@ VIPER_TEST("map: the tiles of a view cover it") {
 }
 
 VIPER_TEST("map: relief is painted inside of the theatre only, and fits at the edges") {
-    viper::terrain::Theatre theatre;
-    std::string error;
-    CHECK(theatre.open(kTheatre, error));
+    const std::unique_ptr<map::Relief> relief = open(kTheatre, map::Look::Night);
 
     // Far closer than the box is wide: all ground.
     const map::Tile tile = middle_tile(17);
-    const map::Picture left = map::paint(theatre, tile);
-    const map::Picture right = map::paint(theatre, {tile.z, tile.x + 1, tile.y});
+    const map::Picture left = paint(*relief, tile);
+    const map::Picture right = paint(*relief, {tile.z, tile.x + 1, tile.y});
     constexpr int kLast = map::Tile::kPixels - 1;
     int most_inside = 0;
     int most_between = 0;
@@ -133,10 +173,10 @@ VIPER_TEST("map: relief is painted inside of the theatre only, and fits at the e
     CHECK(most_between <= most_inside + 2);
 
     // The box is a small part of this one.
-    const map::Picture around = map::paint(theatre, middle_tile(10));
+    const map::Picture around = paint(*relief, middle_tile(10));
     const auto painted = std::ranges::count_if(
         around.rgba, [n = 0](std::uint8_t v) mutable { return n++ % 4 == 3 && v == 255; });
-    const map::Box box = map::box_of(theatre);
+    const map::Box box = relief->box();
     const map::Point low = map::project({box.north, box.west});
     const map::Point high = map::project({box.south, box.east});
     const double pixel = map::tile_span(10) / map::Tile::kPixels;
@@ -147,11 +187,10 @@ VIPER_TEST("map: relief is painted inside of the theatre only, and fits at the e
 
 VIPER_TEST("map: tiles are painted in the background, once each") {
     std::string error;
-    CHECK(map::Relief::open(kTheatre / "nowhere", error) == nullptr);
+    CHECK(map::Relief::open(kTheatre / "nowhere", map::Look::Night, error) == nullptr);
     CHECK(!error.empty());
 
-    const std::unique_ptr<map::Relief> relief = map::Relief::open(kTheatre, error);
-    CHECK(relief != nullptr);
+    const std::unique_ptr<map::Relief> relief = open(kTheatre, map::Look::Night);
     CHECK(relief->runways().size() == 2);
     const map::Tile a = middle_tile(15);
     const map::Tile b = a.parent();
@@ -177,4 +216,28 @@ VIPER_TEST("map: tiles are painted in the background, once each") {
     relief->wait();
     CHECK(relief->take(300).size() <= 2);
     relief->request(many);
+}
+
+VIPER_TEST("map: photographs show where a theatre has them") {
+    const map::Tile tile = middle_tile(15);
+    // Without any it has the look of the night.
+    const std::unique_ptr<map::Relief> without = open(kTheatre, map::Look::Photos);
+    CHECK(without->look() == map::Look::Night);
+    const map::Picture night = paint(*without, tile);
+
+    const std::filesystem::path theatre = theatre_with_photo({200, 120, 60});
+    {
+        const std::unique_ptr<map::Relief> with = open(theatre, map::Look::Photos);
+        CHECK(with->look() == map::Look::Photos);
+        const map::Picture photo = paint(*with, tile);
+        const int middle = map::Tile::kPixels / 2;
+        CHECK(alpha(photo, middle, middle) == 255);
+        // The photograph is red, the night blue.
+        CHECK(red(photo, middle, middle) > channel(photo, middle, middle, 2) + 50);
+        CHECK(red(night, middle, middle) < channel(night, middle, middle, 2));
+
+        const std::unique_ptr<map::Relief> at_night = open(theatre, map::Look::Night);
+        CHECK(paint(*at_night, tile).rgba == night.rgba);
+    }
+    std::filesystem::remove_all(theatre);
 }

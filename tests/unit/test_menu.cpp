@@ -60,8 +60,9 @@ struct RmlUi {
 
 std::unique_ptr<viper::map::Relief> open_relief() {
     std::string error;
-    auto relief = viper::map::Relief::open(
-        std::filesystem::path{VIPER_DATA_DIR} / "terrain" / "nellis-test", error);
+    auto relief =
+        viper::map::Relief::open(std::filesystem::path{VIPER_DATA_DIR} / "terrain" / "nellis-test",
+                                 viper::map::Look::Night, error);
     CHECK(relief != nullptr);
     return relief;
 }
