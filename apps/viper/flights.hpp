@@ -34,7 +34,7 @@ public:
     // saved snapshot). If it cannot be loaded, the world stays as it was, but the
     // files of the flight are finished.
     [[nodiscard]] sim::LoadResult begin(std::vector<std::uint8_t> state);
-    // The same flight from its beginning.
+    // The last flight from its beginning.
     [[nodiscard]] sim::LoadResult again();
     // Finish the files of the flight, if it has any.
     void end();

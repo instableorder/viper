@@ -165,12 +165,6 @@ std::uint8_t next_alternating(const fm::StoresState& stores, fm::Store kind,
     return best;
 }
 
-constexpr std::array<const char*, fm::kStoreKinds> kStoreNames{"none", "kestrel", "merlin",
-                                                               "tank370"};
-// A fifth store kind would leave a null name here: fm::kStoreKinds and this
-// list must grow together (one table in fm is the real fix, deferred).
-static_assert(fm::kStoreKinds == 4);
-
 // The ids in flight.hpp and the allocation table agree.
 static_assert(PilotControls::kComponentId == world::component::kPilotControls);
 static_assert(FmState::kComponentId == world::component::kFmState);
@@ -473,8 +467,9 @@ void F16Vehicle::arm(sim::World& world, const weapons::WeaponLibrary& library,
         }
         const std::optional<std::uint16_t> type = library.find(name);
         if (!type) {
-            throw std::runtime_error("store " + std::string(kStoreNames[k]) + " launches weapon '" +
-                                     name + "', which is not in the weapon library");
+            throw std::runtime_error(
+                "store " + std::string(fm::store_name(static_cast<fm::Store>(k))) +
+                " launches weapon '" + name + "', which is not in the weapon library");
         }
         resolved[k] = type;
     }

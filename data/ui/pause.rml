@@ -1,0 +1,36 @@
+<rml>
+<head>
+    <title>Paused</title>
+    <link type="text/rcss" href="theme.rcss"/>
+    <link type="text/rcss" href="kit.rcss"/>
+    <style>
+        body { display: flex; align-items: center; justify-content: center; }
+        .box { width: 430dp; padding: 3dp; background-color: var(--black); }
+        .box console { margin-bottom: 3dp; }
+        .box console.last { margin-bottom: 0; }
+        .now { display: flex; gap: 12dp; }
+        .now .counter { flex: 1; }
+        .box key { margin-top: 8dp; padding: 12dp 10dp 10dp 10dp; font-size: 19dp; }
+        .guard key { margin-top: 0; }
+    </style>
+</head>
+<body data-model="menu" data-event-keydown="key(ev.key_identifier)">
+    <div class="box">
+        <console>
+            <legend><div class="left"/><span>Paused</span><div class="right"/></legend>
+            <div class="now">
+                <div class="counter"><span class="name">Time Z</span><win>{{time}}</win></div>
+                <div class="counter"><span class="name">Flown</span><win>{{flown}}</win></div>
+            </div>
+        </console>
+        <console>
+            <plate autofocus data-event-click="choose('resume')">Resume</plate>
+            <key data-event-click="choose('controls')">Controls</key>
+            <key data-event-click="choose('again')">Start again</key>
+        </console>
+        <console class="last">
+            <div class="guard"><key data-event-click="choose('end')">End flight</key></div>
+        </console>
+    </div>
+</body>
+</rml>

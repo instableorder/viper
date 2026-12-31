@@ -65,6 +65,10 @@ if(TARGET viper::render)
   target_include_directories(viper_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/render/shaders")
   target_link_libraries(viper_unit_tests PRIVATE viper::render)
 endif()
+if(TARGET viper::ui)
+  target_sources(viper_unit_tests PRIVATE unit/test_menu.cpp "${PROJECT_SOURCE_DIR}/apps/viper/menu.cpp")
+  target_link_libraries(viper_unit_tests PRIVATE viper::ui)
+endif()
 add_test(NAME unit COMMAND viper_unit_tests)
 
 # Looks at the weather model without the game: statistics of years, fields for a map (tools/weather/map.py).
@@ -318,8 +322,9 @@ endif()
 # uploads them with its screenshots). Fails on any complaint of RmlUi's and on
 # anything the game's renderer cannot draw.
 if(TARGET viper::ui)
-  add_executable(viper_ui_shot ui/ui_shot.cpp ui/soft_render.cpp)
-  target_link_libraries(viper_ui_shot PRIVATE viper::ui viper_stb)
+  add_executable(viper_ui_shot ui/ui_shot.cpp ui/soft_render.cpp "${PROJECT_SOURCE_DIR}/apps/viper/menu.cpp")
+  target_include_directories(viper_ui_shot PRIVATE "${PROJECT_SOURCE_DIR}/apps/viper")
+  target_link_libraries(viper_ui_shot PRIVATE viper::ui viper::core viper_stb)
   viper_target(viper_ui_shot)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(viper_ui_shot PRIVATE -Wno-maybe-uninitialized)  # stb, as above

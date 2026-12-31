@@ -2,6 +2,7 @@
 #include <viper/fm/table.hpp>
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -43,6 +44,13 @@ F16StoresData::F16StoresData(const std::filesystem::path& data_fm) {
         station[8 - i] = {x, y[i], z};  // stations 9 to 6, right wing
     }
     station[4] = {x, 0.0, constant(k, "z_centre")};
+}
+
+std::string_view store_name(Store store) noexcept {
+    constexpr std::array<std::string_view, kStoreKinds> kNames{"none", "kestrel", "merlin",
+                                                               "tank370"};
+    static_assert(!kNames.back().empty());  // one for each kind
+    return kNames[static_cast<std::size_t>(store)];
 }
 
 std::optional<std::array<Store, kStations>> parse_loadout(std::string_view text) {

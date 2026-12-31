@@ -13,6 +13,11 @@ body {
     color: var(--white);
 }
 
+/* What one can press or pick. The arrows move between them, Enter presses; a
+   white edge shows where one is. */
+key, plate, row { tab-index: auto; nav: auto; cursor: pointer; }
+key:focus-visible, plate:focus-visible { border-color: var(--white); }
+
 /* A bay: one panel, bolted beside the next. */
 console {
     padding: 12dp 18dp 16dp 18dp;
@@ -55,7 +60,6 @@ key {
     font-family: Routed Gothic;
     font-size: 17dp;
     text-transform: uppercase;
-    cursor: pointer;
 }
 key:hover { background-color: var(--key-hover); }
 key.lit { background-color: var(--white); border-color: var(--white); color: var(--black); }
@@ -76,7 +80,6 @@ plate {
     font-family: Routed Gothic Wide;
     font-size: 30dp;
     text-transform: uppercase;
-    cursor: pointer;
 }
 plate.caution { background-color: var(--amber-plate); border-color: var(--amber-edge); color: var(--amber); }
 
@@ -101,6 +104,6 @@ win { padding: 6dp 8dp; font-size: 17dp; font-weight: bold; text-align: center; 
    the multifunction displays. */
 .table { padding: 4dp 0; }
 .columns { display: flex; padding: 0 12dp 4dp 12dp; font-family: Routed Gothic; text-transform: uppercase; }
-row { display: flex; padding: 4dp 10dp; }
+row { display: flex; padding: 4dp 10dp; text-transform: uppercase; }
 .columns span, row span { display: block; }
 row.selected { background-color: var(--white); color: var(--black); font-weight: bold; }

@@ -276,6 +276,7 @@ VIPER_TEST("flights: each has a recording that replays, and an ACMI file") {
 VIPER_TEST("flights: a state that cannot be loaded leaves the world as it was") {
     Game game;
     Flights flights{game.world, game.flying, {}};
+    CHECK(!flights.again().ok);  // none yet
     CHECK(flights.begin(state_of(intercept())).ok);
     const std::uint64_t start = game.world.state_hash();
     game.fly(1, &flights);

@@ -149,8 +149,13 @@ jobs:
           SDL_AUDIO_DRIVER=dummy xvfb-run -a -s "-screen 0 1920x1080x24" \
             $out/apps/viper --self-test --validation --video-driver x11 --log-dir $out/logs \
             --fight --record $out/self.vrec --acmi $out/self.acmi
-          # The self-test begins its flight a second time. Both must replay, as they were flown.
-          for f in self self-2; do
+          # Every flight of the main menu, one of them twice, with the keys a user would press.
+          SDL_AUDIO_DRIVER=dummy xvfb-run -a -s "-screen 0 1920x1080x24" \
+            $out/apps/viper --self-test --menu --validation --video-driver x11 --log-dir $out/logs \
+            --size 960x600 --render-scale 0.25 --msaa 1 --record $out/menu.vrec --acmi $out/menu.acmi
+          # The self-test begins its flight a second time, the menus fly four. All must replay as
+          # they were flown.
+          for f in self self-2 menu menu-2 menu-3 menu-4; do
             $out/apps/viper_headless --world flight --replay $out/$f.vrec --acmi $out/$f-replay.acmi
             cmp $out/$f.acmi $out/$f-replay.acmi
           done
@@ -167,8 +172,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1080x24" $app --validation --paused --video-driver x11 \
             --log-dir build/${{ matrix.preset }}/logs --air 36.20,-115.08,6000,30,350 \
             --screenshot $shots/air.png
-          # The product UI (RmlUi main menu, --menu) over the runway: no golden
-          # yet (its contents still change), but any validation message fails.
+          # The main menu, to look at: no reference picture, but any validation message fails.
           xvfb-run -a -s "-screen 0 1920x1080x24" $app --validation --paused --video-driver x11 \
             --log-dir build/${{ matrix.preset }}/logs --menu --screenshot $shots/menu.png
           ls -l $shots

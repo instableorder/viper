@@ -25,13 +25,13 @@ memory; no binary fixtures in the repository).
 Makes the two models the game flies with from the modelling agent's
 deliveries (not in the repository) and puts them into `~/.cache/viper/models`,
 where `viper` finds them: the cockpit with the jet around it, and the jet for
-the bandit of `--fight`. Needs numpy, Pillow and etcpak (all three are in
+the bandit and the main menu. Needs numpy, Pillow and etcpak (all three are in
 `tools/terrain/requirements.txt`).
 
 ```
 python3 tools/art/import_f16.py \
     --cockpit F16C_Cockpit_LOD0.glb --airframe F16C_Block50_LOD0.glb
-viper                    # the new cockpit; --cockpit none: the placeholder
+viper --fly              # the new cockpit; --cockpit none: the placeholder
 viper --fight            # the bandit is the new jet
 ```
 
@@ -51,7 +51,7 @@ measured design eye; it stands in until the hand-made cockpit replaces it.
 blender --background --python tools/art/cockpit_blockout.py -- \
     --out build/cockpit/f16c_cockpit_blockout.glb --blend build/cockpit/f16c_cockpit_blockout.blend
 python3 tools/art/check_model.py build/cockpit/f16c_cockpit_blockout.glb --kind cockpit
-viper --cockpit build/cockpit/f16c_cockpit_blockout.glb
+viper --fly --cockpit build/cockpit/f16c_cockpit_blockout.glb
 ```
 
 `python3 tools/art/cockpit_blockout.py ...` works too with the `bpy` module
